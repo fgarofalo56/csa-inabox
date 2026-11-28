@@ -7,8 +7,9 @@ import { execFileSync } from 'node:child_process';
 import { generateKeyPairSync } from 'node:crypto';
 import type { LookupAddress } from 'node:dns';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createServer as createHttpServer } from 'node:http';
 import { createServer, request as realRequest, type Server } from 'node:https';
-import type { AddressInfo } from 'node:net';
+import type { AddressInfo, LookupFunction } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { TLSSocket } from 'node:tls';
@@ -18,6 +19,8 @@ import {
   JwksFetchRefused,
   httpsJwksFetcher,
   pinnedJwksTransport,
+  pinnedTransportWithClassifier,
+  readCapped,
   verifyClientAssertion,
 } from '../src/auth/backend-auth.js';
 import { isPrivateHost, isPublicAddress } from '../src/auth/jwks-guard.js';
@@ -160,6 +163,67 @@ describe('pinnedJwksTransport vets at EVERY fetch (#5522)', () => {
     await expect(failing(new URL('https://nx.example/jwks'), {})).rejects.toMatchObject({ reason: 'dns_failed' });
     expect(request).not.toHaveBeenCalled();
   });
+
+  it('a resolver that never answers is refused as timeout within the request bound (S1)', async () => {
+    const request = neverConnect();
+    const f = httpsJwksFetcher(pinnedJwksTransport({ resolve: () => new Promise<LookupAddress[]>(() => {}), request }), 150);
+    const t0 = Date.now();
+    // breaks without the race: the await never settles and the test times out at 3 s
+    await expect(f('https://slow-dns.example/jwks')).rejects.toMatchObject({ reason: 'timeout' });
+    expect(Date.now() - t0).toBeLessThan(2000);
+    expect(request).not.toHaveBeenCalled();
+  }, 3000);
+
+  /** A request stub that reports the address the pinned lookup hands to the socket, then stops. */
+  function capturePin() {
+    const got: unknown[] = [];
+    const request = vi.fn((_u: URL, o: { lookup: LookupFunction }) => {
+      o.lookup('ignored', { all: true }, (_e, a) => got.push(a));
+      o.lookup('ignored', {}, (_e, a, fam) => got.push([a, fam]));
+      throw new Error('stop after capture');
+    }) as unknown as typeof realRequest;
+    return { request, got };
+  }
+  const PUBLIC_V6: LookupAddress = { address: '2606:4700:4700::1111', family: 6 };
+
+  it('prefers the first vetted IPv4 over an AAAA listed first (S2)', async () => {
+    const { request, got } = capturePin();
+    await expect(pinnedJwksTransport({ resolve: async () => [PUBLIC_V6, PUBLIC], request })(new URL('https://dual.example/jwks'), {})).rejects.toThrow('stop after capture');
+    expect(got).toEqual([[{ address: PUBLIC.address, family: 4 }], [PUBLIC.address, 4]]); // breaks (the v6 address) with pin = addrs[0]
+  });
+
+  it('falls back to the first vetted IPv6 when there is no IPv4; a private AAAA beside a public A is still refused (S2)', async () => {
+    const { request, got } = capturePin();
+    await expect(pinnedJwksTransport({ resolve: async () => [PUBLIC_V6], request })(new URL('https://v6.example/jwks'), {})).rejects.toThrow('stop after capture');
+    expect(got).toEqual([[{ address: PUBLIC_V6.address, family: 6 }], [PUBLIC_V6.address, 6]]);
+    const spy = neverConnect();
+    const mixed = pinnedJwksTransport({ resolve: async () => [PUBLIC, { address: 'fd00::1', family: 6 }], request: spy });
+    await expect(mixed(new URL('https://mixed.example/jwks'), {})).rejects.toMatchObject({ reason: 'private_address' }); // breaks if only the chosen v4 is vetted
+    expect(spy).not.toHaveBeenCalled();
+  });
+});
+
+describe('readCapped maps a post-abort stream error to timeout (S3)', () => {
+  function erroringBody(ac: AbortController | undefined) {
+    let pulls = 0;
+    return new Response(new ReadableStream<Uint8Array>({
+      pull(ctl) {
+        pulls++;
+        if (pulls === 1) return ctl.enqueue(new TextEncoder().encode('{"keys":['));
+        ac?.abort();
+        ctl.error(new Error('aborted'));
+      },
+    }, { highWaterMark: 0 }));
+  }
+  it('after the signal fired: JwksFetchRefused timeout', async () => {
+    const ac = new AbortController();
+    await expect(readCapped(erroringBody(ac), 1024, ac.signal)).rejects.toMatchObject({ reason: 'timeout' }); // breaks (Error: aborted) without the mapping
+  });
+  it('the same error with the signal NOT fired stays the raw error (paired: the mapping is keyed on the abort)', async () => {
+    const ac = new AbortController();
+    const err = await readCapped(erroringBody(undefined), 1024, ac.signal).catch((e: unknown) => e);
+    expect([err instanceof JwksFetchRefused, (err as Error).message]).toEqual([false, 'aborted']);
+  });
 });
 
 describe('pinnedJwksTransport pins the vetted address over real TLS (#5522)', () => {
@@ -185,6 +249,11 @@ describe('pinnedJwksTransport pins the vetted address over real TLS (#5522)', ()
 
   async function listen(p: { key: string; cert: string }): Promise<[Server, number]> {
     const s = createServer({ key: p.key, cert: p.cert }, (req, res) => {
+      if (req.url === '/stall') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.write('{"keys":[');
+        return; // never ends
+      }
       seen.push({ servername: (req.socket as TLSSocket).servername, host: req.headers.host, remote: req.socket.localAddress });
       const doc: { keys: Array<Record<string, string>> } = { keys: [jwk] };
       res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'max-age=60' });
@@ -206,6 +275,7 @@ describe('pinnedJwksTransport pins the vetted address over real TLS (#5522)', ()
     [otherServer, otherPort] = await listen(b);
   });
   afterAll(() => {
+    server?.closeAllConnections();
     server?.close();
     otherServer?.close();
     rmSync(dir, { recursive: true, force: true });
@@ -221,7 +291,7 @@ describe('pinnedJwksTransport pins the vetted address over real TLS (#5522)', ()
   it('with a test-only public override, the connection goes to the RESOLVED IP with SNI and Host = the hostname, resolving once', async () => {
     const before = seen.length;
     const resolve = vi.fn(async (): Promise<LookupAddress[]> => [{ address: '127.0.0.1', family: 4 }]);
-    const f = httpsJwksFetcher(pinnedJwksTransport({ resolve, isPublic: () => true, ca: [pem] }));
+    const f = httpsJwksFetcher(pinnedTransportWithClassifier({ resolve, ca: [pem] }, () => true));
     const got = await f(`https://${NAME}:${port}/jwks`);
     expect(got).toEqual({ keys: [jwk], maxAgeS: 60 });
     // breaks if the pin is removed: Node re-resolves jwks-pin.invalid itself and gets ENOTFOUND (connect_failed)
@@ -231,9 +301,27 @@ describe('pinnedJwksTransport pins the vetted address over real TLS (#5522)', ()
 
   it('certificate verification stays ON for the hostname: a cert for another name is refused as tls', async () => {
     const before = seen.length;
-    const f = httpsJwksFetcher(pinnedJwksTransport({ resolve: async () => [{ address: '127.0.0.1', family: 4 }], isPublic: () => true, ca: [otherPem] }));
+    const f = httpsJwksFetcher(pinnedTransportWithClassifier({ resolve: async () => [{ address: '127.0.0.1', family: 4 }], ca: [otherPem] }, () => true));
     await expect(f(`https://${NAME}:${otherPort}/jwks`)).rejects.toMatchObject({ reason: 'tls' }); // breaks if verification were disabled
     expect(seen.length).toBe(before);
+  });
+
+  it('a timeout that fires mid-body is logged as timeout, not fetch_failed (S3)', async () => {
+    const f = httpsJwksFetcher(pinnedTransportWithClassifier({ resolve: async () => [{ address: '127.0.0.1', family: 4 }], ca: [pem] }, () => true), 300);
+    // /stall sends headers and half a document, then never ends: the 300 ms signal cuts the body read.
+    await expect(f(`https://${NAME}:${port}/stall`)).rejects.toMatchObject({ reason: 'timeout' }); // breaks (plain Error: aborted) without the readCapped mapping
+  });
+
+  it('a peer that does not speak TLS (plain HTTP) is refused as tls via EPROTO (S3)', async () => {
+    const plain = createHttpServer((_req, res) => res.end('{}'));
+    await new Promise<void>((r) => plain.listen(0, '127.0.0.1', r));
+    try {
+      const p = (plain.address() as AddressInfo).port;
+      const f = httpsJwksFetcher(pinnedTransportWithClassifier({ resolve: async () => [{ address: '127.0.0.1', family: 4 }] }, () => true));
+      await expect(f(`https://${NAME}:${p}/jwks`)).rejects.toMatchObject({ reason: 'tls' }); // breaks (connect_failed) without EPROTO in TLS_ERROR
+    } finally {
+      plain.close();
+    }
   });
 
   it('JwksFetchRefused carries the reason (positive control for the shape the tests match on)', () => {
