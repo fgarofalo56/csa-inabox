@@ -474,9 +474,40 @@ computed): `x5t`, `issuer`, `cloud_instance_name`. All three were measured on
 every key of Entra's `common/discovery/v2.0/keys` on 2026-11-28. An inline key
 carrying any of them is still `400`.
 
-**Known gap (pre-existing).** `isPrivateHost` judges the `jwksUrl` host as
-written, at registration only. A public name that later resolves to a private
-or loopback address (DNS rebinding) is not caught at fetch time.
+**Fetch-time address control (#5522).** Registration refuses an internal-only
+`jwksUrl` name and any IP-literal host that is not public. That alone cannot
+stop DNS rebinding, so every fetch (`pinnedJwksTransport` in
+`apps/loom-health-cp/src/auth/backend-auth.ts`) resolves the host again with
+`dns.lookup(host, { all: true })` and refuses if **any** answer is not public
+(`isPublicAddress` in `jwks-guard.ts`, the same classifier registration
+uses). Refused: loopback, `0.0.0.0/8`, RFC1918, CGNAT `100.64/10`, link-local
+`169.254/16` (IMDS), the Azure wireserver `168.63.129.16`, multicast, reserved
+and documentation ranges, IPv6 `::`, `::1`, ULA `fc00::/7`, link-local, site-local,
+anything outside `2000::/3`, 6to4 `2002::/16` and `2001::/23` (Teredo). An
+IPv4-mapped `::ffff:a.b.c.d` is unwrapped and judged as IPv4. The lookup is
+raced against the 5 s request timeout (refused as `timeout`; the OS resolver
+thread itself cannot be cancelled). Every answer is vetted before one is
+chosen; the connection is then **pinned** to the first vetted IPv4 address (the
+first vetted IPv6 only when there is no IPv4): the `node:https` request and its
+Agent carry a `lookup` that returns only that address, so no second resolution
+happens between check and connect. SNI and `Host` stay the hostname,
+certificate verification runs against the hostname (never disabled), and
+keep-alive is off so no socket from an earlier resolution is reused. https
+only, no redirects (any non-2xx is refused), 5 s timeout, the 256 KiB byte cap
+and the 20-key cap still apply. Every refusal fails closed as `invalid_client`
+and logs `auth.jwks_fetch_refused {clientId, reason}`, where `reason` is
+`private_address`, `dns_failed`, `tls`, `too_large`, `too_many_keys`,
+`http_<status>`, `connect_failed`, `timeout` or `invalid_document`. The URL
+query and the body are never logged. Unit-tested with a resolver stub and a
+local TLS server; not yet exercised against a live estate in any cloud.
+
+**Limit.** The classifier knows the IANA special-purpose ranges, not this
+estate's address plan. Address space that is NOT RFC1918/CGNAT but is used
+privately inside the hub or a peered VNet (for example a VNet built on a
+public prefix the organisation does not announce) is classed **public**, so a
+`jwksUrl` resolving into it would be fetched. Mitigation: NSG (or firewall)
+egress rules on the control plane's subnet that deny those prefixes, so the
+network refuses what the classifier cannot recognise.
 
 Verification order on `POST token_endpoint` with
 `grant_type=client_credentials`,
