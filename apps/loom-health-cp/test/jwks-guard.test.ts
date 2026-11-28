@@ -7,7 +7,7 @@ describe('isPrivateHost range edges (#5134)', () => {
     ['172.15.255.255', false], ['172.16.0.1', true], ['172.31.255.255', true], ['172.32.0.1', false],
     ['100.63.255.255', false], ['100.64.0.1', true], ['100.127.255.255', true], ['100.128.0.1', false],
     ['169.253.0.1', false], ['169.254.0.1', true], ['192.168.1.1', true], ['192.167.1.1', false],
-    ['8.8.8.8', false], ['[fc00::1]', true], ['[fd12::1]', true], ['[fe80::1]', true], ['[2001:db8::1]', false],
+    ['8.8.8.8', false], ['[fc00::1]', true], ['[fd12::1]', true], ['[fe80::1]', true], ['[2001:db8::1]', true], ['[2606:4700::1111]', false],
     ['[::ffff:a00:1]', true], ['[::ffff:808:808]', false], ['keys.example.com', false], ['svc.internal', true],
   ];
   for (const [host, priv] of cases) {
