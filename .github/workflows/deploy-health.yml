@@ -120,7 +120,13 @@ jobs:
   # rg-csa-loom-health-<stamp>-<region>; every module with a power state (stamp,
   # control plane, PDP, edge) is scoped to it in health.bicep. Its hub-side writes
   # (vault private endpoint, Front Door issuer route) have no power state and wake
-  # nothing. The admin plane being paused therefore must not stand THIS lane down:
+  # nothing. ONE admin-plane write does touch a Container App: the "bind the console"
+  # step runs `az containerapp update` on loom-console in the admin resource group.
+  # That is safe while the admin plane is paused ONLY because the console is never
+  # paused (it is kept running so Estate Power can resume the estate; it is not in
+  # the pause snapshot). If the console ever joins the pause, this scope is wrong
+  # and that step must stand down on the unscoped verdict.
+  # The admin plane being paused therefore must not stand THIS lane down:
   # 2026-11-28 the admin plane was paused while the stamp ran, and every default
   # dispatch stood down green. The group name is derived exactly as health.bicep
   # derives it (healthStampName / healthLocation / healthRg), from the same params

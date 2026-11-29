@@ -560,3 +560,25 @@ test('measureScope: wrong cloud and unknown boundary are FAILED with no graph ca
   // Positive pair: the right cloud does query and does see the row.
   assert.equal(measureScope({ boundary: 'Commercial', spawn: sp, groups: [RGH] }).measured, 'RUNNING');
 });
+
+test('scoped: a measured RUNNING scope PROCEEDS over an UNKNOWN record (console unreachable), on purpose', async () => {
+  // Deliberate (header table): the measurement is evidence, an unreachable console is not.
+  // Breaks if reconcileScoped only flipped PAUSED/PAUSING (input: recorded UNKNOWN + scope RUNNING -> would stay UNKNOWN).
+  assert.equal(reconcileScoped({ recorded: 'UNKNOWN', measured: 'RUNNING' }).state, 'RUNNING');
+  for (const rec of ['RESUMING', 'RESUME_FAILED']) assert.equal(reconcileScoped({ recorded: rec, measured: 'RUNNING' }).state, 'RUNNING');
+  // End to end on a SCHEDULE, where UNKNOWN alone fails CLOSED: console 500 + stamp running must proceed.
+  // Breaks if the scoped RUNNING did not override UNKNOWN (standdown would be 'true', failClosed).
+  const sp = measSpawn({ rows: [GAGW('Running')] });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'epsu-'));
+  const outputFile = path.join(dir, 'out'); fs.writeFileSync(outputFile, '');
+  const env = { ...ENV, GITHUB_EVENT_NAME: 'schedule', OVERRIDE_ESTATE_PAUSE: 'false', MEASURE_RESOURCE_GROUPS: RGH };
+  await main(['--boundary', 'Commercial'], { env, spawn: sp, fetchFn: fakeFetch(() => bad(500, 'down')), sleep: instantSleep, outputFile, summaryFile: path.join(dir, 'sum'), log: () => {} });
+  const o = Object.fromEntries(fs.readFileSync(outputFile, 'utf8').trim().split('\n').map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]));
+  assert.equal(o.state, 'RUNNING');
+  assert.equal(o.standdown, 'false');
+  // Positive pair: the same unreachable console with a FAILED scope still fails closed on a schedule.
+  const o2file = path.join(dir, 'out2'); fs.writeFileSync(o2file, '');
+  await main(['--boundary', 'Commercial'], { env, spawn: measSpawn({ graphFails: true }), fetchFn: fakeFetch(() => bad(500, 'down')), sleep: instantSleep, outputFile: o2file, summaryFile: path.join(dir, 'sum2'), log: () => {} });
+  assert.match(fs.readFileSync(o2file, 'utf8'), /^standdown=true$/m);
+  assert.match(fs.readFileSync(o2file, 'utf8'), /^state=UNKNOWN$/m);
+});

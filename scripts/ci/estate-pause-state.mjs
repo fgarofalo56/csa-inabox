@@ -67,10 +67,22 @@
  * snapshot filter) and reconcileScoped() applies:
  *
  *   scope measured RUNNING (any row runs) -> RUNNING  (this lane's scope is not paused)
+ *     This holds for EVERY record, including UNKNOWN (console unreachable),
+ *     RESUMING and RESUME_FAILED: the measurement is evidence about the scope and
+ *     the record is not, so an unreachable console does NOT stand a scoped lane
+ *     down when its own resources measurably run. Deliberate (review of #5527).
  *   scope measured STOPPED (all classifiable rows stopped) -> PAUSED (stand down)
  *   scope measurement FAILED (az error, wrong cloud, nothing measurable,
  *     e.g. a greenfield stamp) -> the console record stands, and the log says so.
  *     A failed query is never read as RUNNING (R7).
+ *
+ * KNOWN LIMIT (not fixed; classifyRow is shared with the snapshot path): a
+ * Container App at minReplicas 0 classifies as STOPPED, because that is what the
+ * pause writes. A scoped group made ONLY of scale-to-zero Container Apps (no AKS,
+ * no Application Gateway, no ADX) would therefore measure STOPPED and stand down
+ * over a stamp that is in fact serving: the #5484 class again, narrower. Today's
+ * LHDS stamp carries an AKS cluster and an Application Gateway, so it does not
+ * hit this; a future scope that does needs a different running signal.
  *
  * Empty MEASURE_RESOURCE_GROUPS = the snapshot reconcile above, unchanged. On
  * every path one line logs the measured scope, the running/stopped counts and
