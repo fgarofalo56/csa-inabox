@@ -119,7 +119,7 @@ Proof of done: every receipt row has a run id/URL; prp_index.py check exits 0.
 ## Execution state
 | Item | Status | Branch | Model | Evidence | Updated |
 |---|---|---|---|---|---|
-| W00-1 tasks 1-3 residual (Actions) | verifying | docs/apim-w00-receipt | opus | W0-RECEIPT.md 2026-11-28: task 1 carried (run 40975571002), IL5/GCC unexercised; task 2 residual not measured (probe ELEMENTS lack the 3 elements at 20bb12355; gateway unreachable for 429); task 3 Prompt Shields UNVERIFIED (4 Learn pages, ms.date listed) | 2026-11-28 |
+| W00-1 tasks 1-3 residual (Actions) | merged | #5526 (4d31192fb) | opus | W0-RECEIPT.md: task 1 carried (run 40975571002); task 2 residual NOT measurable from hosted runners -> #5528; task 3 Prompt Shields Gov UNVERIFIED | 2026-11-29 |
 | W00-2 task 4 Q5 | merged | | | answered 2026-10-29 | 2026-11-14 |
-| W00-3 task 5 #4458 determination | verifying | docs/apim-w00-receipt | | operator determination 2026-11-28 | 2026-11-28 |
-| W00-4 task 6 DNS re-measure | verifying | docs/apim-w00-receipt | opus | W0-RECEIPT.md 2026-11-28: DMLZ az queries rc 0, one A record apim-csa-loom-centralus 10.0.4.4 | 2026-11-28 |
+| W00-3 task 5 #4458 determination | merged | #5526 (4d31192fb) |  | operator determination 2026-11-28: AIServices /contentsafety IS in IL5 audit scope (posted on #4458) | 2026-11-29 |
+| W00-4 task 6 DNS re-measure | merged | #5526 (4d31192fb) | opus | DMLZ az rc 0: one A record apim-csa-loom-centralus 10.0.4.4 | 2026-11-29 |
