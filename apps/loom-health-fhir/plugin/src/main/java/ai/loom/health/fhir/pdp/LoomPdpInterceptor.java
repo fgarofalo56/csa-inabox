@@ -407,10 +407,10 @@ public class LoomPdpInterceptor {
    * returns before this for every interaction but read/vread/history/search, and history and search always answer
    * with a Bundle, which takes the bundle branch and never calls this. It stays as a guard for a future caller.
    *
-   * <p>REASONED, NOT MEASURED (#5497): batch/transaction GET sub-requests through the HAPI 8.12 JPA dispatch path.
-   * Each sub-request is expected to carry its own partition (a sub-request naming {@code facility-b} carries partition
-   * {@code facility-b} and is denied here and by the PDP), but no test in this module drives the JPA transaction
-   * processor; the EngineHarness is a plain RestfulServer.
+   * <p>CORRECTED (#5497): batch/transaction entries never reach this interceptor's PRE_HANDLED hook (HAPI builds their
+   * sub-requests outside RestfulServer.handleRequest), so the PDP does not see them. An entry that names another
+   * partition is refused by {@code BundlePartitionGuardInterceptor}. Facility
+   * authorization through the PDP is W08a. No test here boots the JPA transaction processor.
    */
   private static boolean isOwnFhirUser(RequestDetails rd, FhirContext ctx, IBaseResource r, TokenView tv, String ix) {
     if (!(ix.equals("read") || ix.equals("vread")) || tv.fhirUser().isEmpty() || !"user".equals(tv.subType())

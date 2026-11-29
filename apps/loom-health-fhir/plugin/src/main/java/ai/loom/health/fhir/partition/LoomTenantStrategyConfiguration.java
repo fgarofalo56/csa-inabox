@@ -74,10 +74,15 @@ public class LoomTenantStrategyConfiguration {
 
   /** The strategy's companion (see {@link ImpliedDefaultPathInterceptor}); registered at most once per server. */
   private static void registerPathInterceptor(RestfulServer rs) {
-    boolean present = rs.getInterceptorService().getAllRegisteredInterceptors().stream()
-        .anyMatch(i -> i instanceof ImpliedDefaultPathInterceptor);
+    registerOnce(rs, ImpliedDefaultPathInterceptor.class, ImpliedDefaultPathInterceptor::new);
+    // #5497: refuses a batch/transaction entry that switches partition; see BundlePartitionGuardInterceptor.
+    registerOnce(rs, BundlePartitionGuardInterceptor.class, BundlePartitionGuardInterceptor::new);
+  }
+
+  private static <T> void registerOnce(RestfulServer rs, Class<T> type, java.util.function.Supplier<T> make) {
+    boolean present = rs.getInterceptorService().getAllRegisteredInterceptors().stream().anyMatch(type::isInstance);
     if (!present) {
-      rs.getInterceptorService().registerInterceptor(new ImpliedDefaultPathInterceptor());
+      rs.getInterceptorService().registerInterceptor(make.get());
     }
   }
 
