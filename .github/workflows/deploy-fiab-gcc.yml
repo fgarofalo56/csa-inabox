@@ -101,6 +101,10 @@ on:
         description: 'Deploy even though the estate is PAUSED (Estate Power). Default false: while the estate is PAUSING/PAUSED a scheduled or run_mode=full run STANDS DOWN (nothing deployed) because the apply would wake paused resources (#5111). true = you accept that. A scheduled run can never override.'
         type: boolean
         default: false
+      tenant_admin_oid:
+        description: 'Bootstrap tenant admin: an Entra USER object id in the GCC tenant. Optional: empty = the FIAB_GCC_TENANT_ADMIN_OID repo variable, else the value the live loom-console already runs with, else a user member of the FIAB_GCC_ADMIN_GROUP_ID group (#5533). Inert while gcc.bicepparam stamps no console (#3078).'
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -650,6 +654,48 @@ jobs:
           fi
           bash scripts/csa-loom/resolve-health-console-binding.sh --subscription "${CSA_LOOM_TARGET_SUBSCRIPTION:-$AZURE_SUBSCRIPTION_ID}"
 
+      # #5533 - the bootstrap admin OID, produced by the deploy. Same two steps as
+      # deploy-fiab-gcch.yml (see the comment there), on the GCC identity: public
+      # cloud (no az cloud set), AZURE_GCC_* login, FIAB_GCC_* group/variable.
+      # gcc.bicepparam stamps no console today (#3078), so the resolver reads
+      # deployAppsEnabled from it and resolves nothing until that flips.
+      # Supported-in-code, never exercised.
+      - name: Resolve the bootstrap tenant-admin OID (#5533)
+        id: admin_oid
+        env:
+          EXPLICIT_OID: ${{ inputs.tenant_admin_oid }}
+          REPO_VAR_OID: ${{ vars.FIAB_GCC_TENANT_ADMIN_OID }}
+          REPO_VAR_NAME: FIAB_GCC_TENANT_ADMIN_OID
+          ADMIN_GROUP_ID: ${{ secrets.FIAB_GCC_ADMIN_GROUP_ID }}
+          CONSOLE_SUBSCRIPTION: ${{ secrets.AZURE_GCC_SUBSCRIPTION_ID }}
+          PARAM_FILE: platform/fiab/bicep/params/gcc.bicepparam
+        run: |
+          set -euo pipefail
+          if [ "${CSA_LOOM_TOPOLOGY:-}" = "dlz-attach" ]; then
+            APPS=false
+          elif grep -qE '^[[:space:]]*param[[:space:]]+deployAppsEnabled[[:space:]]*=[[:space:]]*true' "$PARAM_FILE"; then
+            APPS=true
+          else
+            APPS=false
+          fi
+          echo "deploy_apps_enabled=$APPS" >> "$GITHUB_OUTPUT"
+          DEPLOY_APPS_ENABLED="$APPS" CONSOLE_RG="rg-csa-loom-admin-${AZURE_LOCATION}" \
+            node scripts/ci/resolve-bootstrap-admin-oid.mjs
+
+      - name: Bootstrap admin binding is a HUMAN admin (rejects a service-principal oid — #3109)
+        env:
+          TENANT_ADMIN_OID: ${{ steps.admin_oid.outputs.tenant_admin_oid }}
+          TENANT_ADMIN_OID_SOURCE: ${{ steps.admin_oid.outputs.tenant_admin_oid_source }}
+          # #5545: 'true' only for an EXPLICIT oid; the sovereign refusal then checks
+          # shape only and makes no Graph call (see sovereignExplicitVerdict).
+          TENANT_ADMIN_OID_EXPLICIT: ${{ steps.admin_oid.outputs.tenant_admin_oid_explicit }}
+          TENANT_ADMIN_GROUP_ID: ${{ secrets.FIAB_GCC_ADMIN_GROUP_ID }}
+          TENANT_ADMIN_GROUP_SOURCE: the FIAB_GCC_ADMIN_GROUP_ID secret
+          DEPLOY_APPS_ENABLED: ${{ steps.admin_oid.outputs.deploy_apps_enabled }}
+          DEPLOY_LANE: .github/workflows/deploy-fiab-gcc.yml
+          BOUNDARY: GCC
+        run: node scripts/ci/bootstrap-admin-principal.mjs
+
       - name: Bicep what-if
         run: |
           az deployment sub what-if \
@@ -660,6 +706,7 @@ jobs:
             --parameters platform/fiab/bicep/params/gcc.bicepparam \
             --parameters adminEntraGroupId=${{ secrets.FIAB_GCC_ADMIN_GROUP_ID }} \
             --parameters loomTenantAdminGroupId=${{ secrets.FIAB_GCC_ADMIN_GROUP_ID }} \
+            ${LOOM_TENANT_ADMIN_OID:+--parameters loomTenantAdminOid="$LOOM_TENANT_ADMIN_OID"} \
             ${LOOM_INTERNAL_TOKEN:+--parameters loomInternalTokenValue="$LOOM_INTERNAL_TOKEN"} \
             ${CSA_LOOM_TOPOLOGY:+--parameters topology="$CSA_LOOM_TOPOLOGY"} \
             ${CSA_LOOM_TARGET_SUBSCRIPTION:+--parameters targetSubscriptionId="$CSA_LOOM_TARGET_SUBSCRIPTION"}
@@ -751,6 +798,7 @@ jobs:
             --parameters "$GITHUB_WORKSPACE/platform/fiab/bicep/params/gcc.bicepparam" \
             --parameters adminEntraGroupId=${{ secrets.FIAB_GCC_ADMIN_GROUP_ID }} \
             --parameters loomTenantAdminGroupId=${{ secrets.FIAB_GCC_ADMIN_GROUP_ID }} \
+            ${LOOM_TENANT_ADMIN_OID:+--parameters loomTenantAdminOid="$LOOM_TENANT_ADMIN_OID"} \
             ${LOOM_INTERNAL_TOKEN:+--parameters loomInternalTokenValue="$LOOM_INTERNAL_TOKEN"} \
             ${CSA_LOOM_TOPOLOGY:+--parameters topology="$CSA_LOOM_TOPOLOGY"} \
             ${CSA_LOOM_TARGET_SUBSCRIPTION:+--parameters targetSubscriptionId="$CSA_LOOM_TARGET_SUBSCRIPTION"}

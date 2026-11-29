@@ -28,6 +28,8 @@ import {
   graphBase,
   splitIds,
   GUID_RE,
+  main as refusalMain,
+  SOVEREIGN_EXPLICIT_LANES,
 } from '../bootstrap-admin-principal.mjs';
 import {
   checkBicep,
@@ -322,14 +324,109 @@ test('BASELINE: the real workflow tree satisfies W1 + W2', () => {
   );
 });
 
-test('CLOUD PARITY is DERIVED: the sovereign lanes are enumerated as group-only', () => {
+// #5533 — this test USED to pin the sovereign lanes as group-only. That state
+// was the defect: group-only re-rendered the Gov console with an empty
+// LOOM_TENANT_ADMIN_OID and gov-gates went red 48/48. It now pins the opposite.
+// Breaking value: deleting the `loomTenantAdminOid` param line, or the refusal
+// step, or moving `az cloud set` below the refusal, from ANY of these lanes.
+const BOUNDARY_LANES = {
+  'deploy-fiab-commercial.yml': { gov: false, cred: 'AZURE_CLIENT_ID' },
+  'deploy-fiab-gcch.yml': { gov: true, cred: 'AZURE_GOV_CLIENT_ID' },
+  'deploy-fiab-il5.yml': { gov: true, cred: 'AZURE_GOV_CLIENT_ID' },
+  'deploy-fiab-gcc.yml': { gov: false, cred: 'AZURE_GCC_CLIENT_ID' },
+};
+
+test('CLOUD PARITY (#5533): every boundary lane binds an OID, refuses it before ARM, in the right cloud', () => {
   const lanes = readLanes();
-  for (const f of ['deploy-fiab-gcch.yml', 'deploy-fiab-il5.yml', 'deploy-fiab-gcc.yml']) {
+  for (const [f, want] of Object.entries(BOUNDARY_LANES)) {
     const lane = lanes.find((l) => l.file === f);
     assert.ok(lane, `${f} must be in the derived per-cloud table`);
     assert.ok(lane.bound.has('loomTenantAdminGroupId'), `${f} binds the admin group`);
-    assert.equal(lane.bound.has('loomTenantAdminOid'), false, `${f} binds no OID today — if it starts to, W1 applies`);
+    assert.ok(lane.bound.has('loomTenantAdminOid'), `${f} must bind loomTenantAdminOid (group-only is the #5533 defect)`);
+    assert.ok(lane.refusal, `${f} must run the refusal`);
+    assert.equal(lane.refusal.if.trim(), '', `${f}: the refusal must be unconditional`);
+    assert.ok(lane.refusal.startLine < lane.firstMutating.startLine, `${f}: refusal (L${lane.refusal.startLine}) must precede the first ARM call (L${lane.firstMutating.startLine})`);
+    assert.ok(lane.steps.some((s) => s.body.join('\n').includes(`secrets.${want.cred}`)), `${f} logs in with ${want.cred}`);
+    if (want.gov) {
+      assert.ok(lane.cloudSet, `${f} must run az cloud set --name AzureUSGovernment`);
+      assert.ok(lane.cloudSet.startLine < lane.refusal.startLine, `${f}: cloud set (L${lane.cloudSet.startLine}) must precede the refusal (L${lane.refusal.startLine})`);
+    }
+    if (f !== 'deploy-fiab-commercial.yml') {
+      assert.equal(lane.commercialSource, undefined, `${f} must not read a Commercial admin binding`);
+      const resolver = lane.steps.find((s) => s.raw.includes('scripts/ci/resolve-bootstrap-admin-oid.mjs'));
+      assert.ok(resolver, `${f} must PRODUCE the oid with resolve-bootstrap-admin-oid.mjs`);
+      assert.ok(resolver.startLine < lane.refusal.startLine, `${f}: the resolver must feed the refusal`);
+      const refusalEnv = lane.refusal.body.join('\n');
+      assert.match(refusalEnv, /TENANT_ADMIN_OID:\s*\$\{\{\s*steps\.admin_oid\.outputs\.tenant_admin_oid\s*\}\}/, `${f}: the refusal classifies the RESOLVED oid`);
+    }
   }
+});
+
+test('MUTATION W3 (#5533): the GCC-High lane as it was on main (group-only) FAILS the guard', () => {
+  // The REAL pre-fix shape, rebuilt from the current file by deleting exactly
+  // what this change added: the OID param lines and the two new steps.
+  const GCCH = readFileSync(path.join(REPO_ROOT, '.github', 'workflows', 'deploy-fiab-gcch.yml'), 'utf8').replace(/\r\n/g, '\n');
+  const groupOnly = GCCH.split('\n').filter((l) => !l.includes('--parameters loomTenantAdminOid=')).join('\n');
+  assert.notEqual(groupOnly, GCCH, 'the mutation must remove at least one OID binding');
+  const others = readLanes().filter((l) => l.file !== 'deploy-fiab-gcch.yml');
+  const r = checkLanes([...others, laneFromYaml('deploy-fiab-gcch.yml', groupOnly)]);
+  assert.deepEqual(r.violations.map((v) => v.code), ['boundary-lane-group-only']);
+  assert.match(r.violations[0].msg, /deploy-fiab-gcch\.yml/);
+});
+
+test('MUTATION W1 (#5533): the refusal step removed from GCC-High FAILS (oid bound, unclassified)', () => {
+  const GCCH = readFileSync(path.join(REPO_ROOT, '.github', 'workflows', 'deploy-fiab-gcch.yml'), 'utf8').replace(/\r\n/g, '\n');
+  const mutant = GCCH.replace('        run: node scripts/ci/bootstrap-admin-principal.mjs\n', '        run: echo skipped\n');
+  assert.notEqual(mutant, GCCH);
+  const others = readLanes().filter((l) => l.file !== 'deploy-fiab-gcch.yml');
+  assert.deepEqual(checkLanes([...others, laneFromYaml('deploy-fiab-gcch.yml', mutant)]).violations.map((v) => v.code), ['oid-lane-without-refusal']);
+});
+
+test('MUTATION W4: a Gov lane whose refusal runs before `az cloud set` FAILS', () => {
+  const yaml = `
+jobs:
+  deploy:
+    steps:
+      - name: Login
+        with:
+          creds: '{"clientId": "\${{ secrets.AZURE_GOV_CLIENT_ID }}"}'
+      - name: Bootstrap admin binding is a HUMAN admin
+        run: node scripts/ci/bootstrap-admin-principal.mjs
+      - name: Set Azure cloud to Gov
+        run: az cloud set --name AzureUSGovernment
+      - name: Apply
+        run: az deployment sub create --parameters loomTenantAdminOid=$O --parameters loomTenantAdminGroupId=$G
+`;
+  assert.deepEqual(checkLanes([laneFromYaml('deploy-fiab-x.yml', yaml)]).violations.map((v) => v.code), ['gov-graph-step-before-cloud-set']);
+  // Breaking value for the positive arm: the SAME lane with the two steps swapped passes.
+  const fixed = yaml.replace(
+    '      - name: Bootstrap admin binding is a HUMAN admin\n        run: node scripts/ci/bootstrap-admin-principal.mjs\n      - name: Set Azure cloud to Gov\n        run: az cloud set --name AzureUSGovernment\n',
+    '      - name: Set Azure cloud to Gov\n        run: az cloud set --name AzureUSGovernment\n      - name: Bootstrap admin binding is a HUMAN admin\n        run: node scripts/ci/bootstrap-admin-principal.mjs\n',
+  );
+  assert.notEqual(fixed, yaml);
+  assert.deepEqual(checkLanes([laneFromYaml('deploy-fiab-x.yml', fixed)]).violations.map((v) => v.code), []);
+});
+
+test('MUTATION W4 (#5533): the OID RESOLVER moved above `az cloud set` in GCC-High FAILS', () => {
+  // Breaking value: the resolver reading Graph while az is still on AzureCloud.
+  const GCCH = readFileSync(path.join(REPO_ROOT, '.github', 'workflows', 'deploy-fiab-gcch.yml'), 'utf8').replace(/\r\n/g, '\n');
+  const block = GCCH.match(/      - name: Resolve the bootstrap tenant-admin OID[\s\S]*?node scripts\/ci\/resolve-bootstrap-admin-oid\.mjs\n/)[0];
+  const anchor = '      - name: Set Azure cloud to Gov\n';
+  assert.equal(GCCH.split(anchor).length, 2, 'exactly one cloud-set anchor');
+  const mutant = GCCH.replace(block, '').replace(anchor, block + anchor);
+  assert.notEqual(mutant, GCCH);
+  const others = readLanes().filter((l) => l.file !== 'deploy-fiab-gcch.yml');
+  const r = checkLanes([...others, laneFromYaml('deploy-fiab-gcch.yml', mutant)]);
+  assert.deepEqual(r.violations.map((v) => v.code), ['gov-graph-step-before-cloud-set']);
+  assert.match(r.violations[0].msg, /resolve-bootstrap-admin-oid\.mjs/);
+});
+
+test('MUTATION W5: a sovereign lane reading the COMMERCIAL admin oid FAILS', () => {
+  const GCCH = readFileSync(path.join(REPO_ROOT, '.github', 'workflows', 'deploy-fiab-gcch.yml'), 'utf8').replace(/\r\n/g, '\n');
+  const mutant = GCCH.replace('REPO_VAR_OID: ${{ vars.FIAB_GOV_TENANT_ADMIN_OID }}', 'REPO_VAR_OID: ${{ vars.FIAB_TENANT_ADMIN_OID }}');
+  assert.notEqual(mutant, GCCH);
+  const others = readLanes().filter((l) => l.file !== 'deploy-fiab-gcch.yml');
+  assert.deepEqual(checkLanes([...others, laneFromYaml('deploy-fiab-gcch.yml', mutant)]).violations.map((v) => v.code), ['sovereign-lane-commercial-admin-source']);
 });
 
 test('MUTATION W1 (additive): a NEW lane that binds an oid without the refusal FAILS', () => {
@@ -414,4 +511,73 @@ test('the Commercial lane hands the COMPOSED values to the refusal, not the raw 
   assert.match(env, /TENANT_ADMIN_OID:\s*\$\{\{\s*steps\.params\.outputs\.tenant_admin_oid\s*\}\}/);
   assert.match(env, /TENANT_ADMIN_GROUP_ID:\s*\$\{\{\s*steps\.params\.outputs\.tenant_admin_group\s*\}\}/);
   assert.match(env, /DEPLOY_APPS_ENABLED:/);
+});
+
+// ---------------------------------------------------------------------------
+// #5545 — on a SOVEREIGN lane an EXPLICIT oid is shape-checked with NO Graph
+// read; Commercial, and the sovereign derive/carry path, still classify.
+// ---------------------------------------------------------------------------
+/** An `az` that records every call and answers like the live tenant. */
+function recordingAz() {
+  const calls = [];
+  const exec = (args) => {
+    calls.push(args);
+    if (args[0] === 'cloud') return { code: 0, stdout: args.includes('name') ? 'AzureUSGovernment\n' : 'https://graph.microsoft.us\n', stderr: '' };
+    const id = String(args[args.indexOf('--url') + 1]).split('/').pop();
+    const kind = DIRECTORY[id]?.kind === 'group' ? '#microsoft.graph.group' : '#microsoft.graph.user';
+    return { code: 0, stdout: JSON.stringify({ '@odata.type': kind }), stderr: '' };
+  };
+  return { exec, calls };
+}
+const SOVEREIGN_ENV = {
+  DEPLOY_LANE: '.github/workflows/deploy-fiab-gcch.yml',
+  BOUNDARY: 'GCC-High',
+  TENANT_ADMIN_OID: USER_OID,
+  TENANT_ADMIN_OID_SOURCE: 'the FIAB_GOV_TENANT_ADMIN_OID repo variable',
+  TENANT_ADMIN_OID_EXPLICIT: 'true',
+  TENANT_ADMIN_GROUP_ID: GROUP_OID,
+  DEPLOY_APPS_ENABLED: 'true',
+};
+
+test('SOVEREIGN EXPLICIT: ZERO Graph calls and exit 0 — breaking value: any az call on this path', () => {
+  for (const [lane, boundary] of SOVEREIGN_EXPLICIT_LANES) {
+    const { exec, calls } = recordingAz();
+    const logs = [];
+    assert.equal(refusalMain({ ...SOVEREIGN_ENV, DEPLOY_LANE: lane, BOUNDARY: boundary }, { exec, log: (l) => logs.push(l) }), 0, logs.join('\n'));
+    assert.equal(calls.length, 0, `${lane}: az was called ${JSON.stringify(calls)}`);
+    assert.match(logs.join('\n'), /SHAPE only/);
+  }
+});
+
+test('SOVEREIGN EXPLICIT: a non-GUID, a placeholder, or a list is REFUSED with zero Graph calls', () => {
+  for (const bad of ['not-a-guid', '00000000-0000-0000-0000-000000000001', `${USER_OID},${GROUP_OID}`]) {
+    const { exec, calls } = recordingAz();
+    assert.equal(refusalMain({ ...SOVEREIGN_ENV, TENANT_ADMIN_OID: bad }, { exec, log: () => {} }), 1, `breaking value: accepting ${bad}`);
+    assert.equal(calls.length, 0);
+  }
+});
+
+test('the skip is gated on LANE + BOUNDARY + explicit — breaking value: Commercial (or derive) skipping Graph', () => {
+  const variants = [
+    ['Commercial lane, even with explicit=true', { DEPLOY_LANE: '.github/workflows/deploy-fiab-commercial.yml', BOUNDARY: '' }],
+    ['sovereign lane, derived oid (explicit=false)', { TENANT_ADMIN_OID_EXPLICIT: 'false' }],
+    ['sovereign lane with a mismatched BOUNDARY', { BOUNDARY: 'AzureCloud' }],
+  ];
+  for (const [label, override] of variants) {
+    const { exec, calls } = recordingAz();
+    assert.equal(refusalMain({ ...SOVEREIGN_ENV, ...override }, { exec, log: () => {} }), 0, label);
+    assert.ok(calls.some((c) => c[0] === 'rest'), `${label}: must classify through Graph`);
+  }
+});
+
+test('each sovereign lane wires the explicit flag from the resolver, and Commercial does not', () => {
+  for (const f of ['deploy-fiab-gcch.yml', 'deploy-fiab-il5.yml', 'deploy-fiab-gcc.yml']) {
+    const y = readFileSync(path.join(REPO_ROOT, '.github', 'workflows', f), 'utf8').replace(/\r\n/g, '\n');
+    const step = parseWorkflowSteps(y).find((s) => rawRun(s.body).includes('bootstrap-admin-principal.mjs'));
+    assert.match(step.body.join('\n'), /TENANT_ADMIN_OID_EXPLICIT:\s*\$\{\{\s*steps\.admin_oid\.outputs\.tenant_admin_oid_explicit\s*\}\}/, f);
+    assert.ok(SOVEREIGN_EXPLICIT_LANES.has(`.github/workflows/${f}`), f);
+  }
+  // Absence paired with the positive arm above (the sovereign lanes DO carry it).
+  assert.doesNotMatch(COMMERCIAL, /TENANT_ADMIN_OID_EXPLICIT/, 'Commercial must never opt into the skip');
+  assert.equal(SOVEREIGN_EXPLICIT_LANES.has('.github/workflows/deploy-fiab-commercial.yml'), false);
 });

@@ -53,14 +53,14 @@
  * The Graph endpoint is read from `az cloud show`
  * (`endpoints.microsoftGraphResourceId`), never hard-coded — so this runs
  * unmodified in Commercial (graph.microsoft.com), GCC-High / IL5 / DoD
- * (graph.microsoft.us) and any other boundary `az` knows. As of #3109 the
- * COMMERCIAL lane (deploy-fiab-commercial.yml) is the only lane that binds
- * `loomTenantAdminOid`; deploy-fiab-gcch/il5/gcc bind only
- * `loomTenantAdminGroupId` (from FIAB_GOV_ADMIN_GROUP_ID) and therefore have no
- * OID to classify. That is a STATED, enforced boundary, not an assumption:
- * scripts/ci/check-bootstrap-admin-binding.mjs FAILS if any lane starts passing
- * an OID without running this refusal. The SP-as-bootstrap-admin path itself is
- * closed in every cloud by the bicep, which needs no Graph call at all.
+ * (graph.microsoft.us) and any other boundary `az` knows. Since #5533 every
+ * boundary lane binds `loomTenantAdminOid` and runs this refusal
+ * (check-admin-principal-kind.mjs W1/W3 enforce it). ONE carve-out: on the
+ * sovereign lanes, an OID supplied EXPLICITLY (dispatch input / boundary repo
+ * variable) is checked for shape only, with no Graph read — see
+ * sovereignExplicitVerdict() for why that is safe. Commercial is unchanged. The
+ * SP-as-bootstrap-admin path itself is closed in every cloud by the bicep,
+ * which needs no Graph call at all.
  *
  * Usage (CI):   node scripts/ci/bootstrap-admin-principal.mjs
  * Usage (dev):  TENANT_ADMIN_OID=<oid> TENANT_ADMIN_GROUP_ID=<gid> \
@@ -351,8 +351,58 @@ export function formatReport(result, { oidSource, groupSource, boundary, lane })
   return lines.join('\n');
 }
 
+/**
+ * The SOVEREIGN deploy lanes on which an operator-supplied OID is bound with a
+ * GUID check only and NO Graph read (operator decision 2026-11-29, #5533/#5545).
+ * Keyed to the lane FILE and the BOUNDARY together — never a global flag — so
+ * the Commercial lane cannot reach this path by setting one env var.
+ */
+export const SOVEREIGN_EXPLICIT_LANES = new Map([
+  ['.github/workflows/deploy-fiab-gcch.yml', 'GCC-High'],
+  ['.github/workflows/deploy-fiab-il5.yml', 'IL5'],
+  ['.github/workflows/deploy-fiab-gcc.yml', 'GCC'],
+]);
+
+/**
+ * WHY SKIPPING GRAPH IS SAFE ON THAT PATH. feature-gate.ts grants the tenant-admin
+ * bypass only when a SIGNED-IN user's `session.claims.oid === LOOM_TENANT_ADMIN_OID`.
+ * A wrong id, a group id or a service-principal id therefore binds to nobody: the
+ * failure mode is "no admin", never extra privilege. The value comes from the
+ * dispatch input or a repo variable, both settable only by repo admins. And the
+ * Gov deploy SP cannot hold Directory.Read.All — the operator's Gov account is
+ * refused the grant (403 Authorization_RequestDenied; it needs Global Admin or
+ * Privileged Role Admin) — so a Graph read here would make the lane unrunnable.
+ * The SHAPE is still checked: one GUID, not a placeholder, not a list.
+ *
+ * Returns null when this path does not apply (Commercial, or no explicit OID).
+ */
+export function sovereignExplicitVerdict(env) {
+  const lane = env.DEPLOY_LANE || '';
+  const boundary = SOVEREIGN_EXPLICIT_LANES.get(lane);
+  if (!boundary || env.BOUNDARY !== boundary || env.TENANT_ADMIN_OID_EXPLICIT !== 'true') return null;
+  const ids = splitIds(env.TENANT_ADMIN_OID);
+  const source = env.TENANT_ADMIN_OID_SOURCE || 'an explicit source';
+  if (ids.length !== 1 || !GUID_RE.test(ids[0]) || /^0{8}-0{4}-0{4}-0{4}-0{11}[0-9a-f]$/i.test(ids[0])) {
+    return {
+      ok: false,
+      line: `::error title=Bootstrap admin binding (explicit-oid-invalid)::The bootstrap admin OID from ${source} is not ONE real GUID ("${idHint(ids.join(','))}"). Supply a single Entra USER object id.`,
+    };
+  }
+  return {
+    ok: true,
+    line:
+      `::notice::[bootstrap-admin] ${boundary}: the bootstrap admin OID ${idHint(ids[0])} comes from ${source} and was checked for SHAPE only. ` +
+      'No Graph read on this path (operator decision #5545): a wrong id can only bind "no admin", never extra privilege. The admin group is not classified on this run.',
+  };
+}
+
 export function main(env = process.env, { exec = runAz, log = console.log } = {}) {
   const lane = env.DEPLOY_LANE || '.github/workflows/deploy-fiab-commercial.yml';
+  const explicitVerdict = sovereignExplicitVerdict(env);
+  if (explicitVerdict) {
+    log(explicitVerdict.line);
+    return explicitVerdict.ok ? 0 : 1;
+  }
   const oid = env.TENANT_ADMIN_OID || '';
   const groupRaw = env.TENANT_ADMIN_GROUP_ID || '';
   const oidSource = env.TENANT_ADMIN_OID_SOURCE || (oid ? 'source unknown' : '');

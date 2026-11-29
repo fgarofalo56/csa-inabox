@@ -97,6 +97,10 @@ on:
         description: 'Deploy even though the estate is PAUSED (Estate Power). Default false: while the estate is PAUSING/PAUSED a run_mode=full dispatch STANDS DOWN (nothing deployed, no approval requested) because the apply would wake paused resources (#5111). true = you accept that.'
         type: boolean
         default: false
+      tenant_admin_oid:
+        description: 'Bootstrap tenant admin: an Entra USER object id in the GOV tenant. Optional: empty = the FIAB_GOV_TENANT_ADMIN_OID repo variable, else the value the live loom-console already runs with, else a user member of the FIAB_GOV_ADMIN_GROUP_ID group (#5533).'
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -628,6 +632,50 @@ jobs:
       # the artifact an operator reads before approving a full run, and it
       # resolved `appImageTags` from a different source than the apply. Both now
       # read the $GITHUB_ENV `Adopt the image tags…` writes above (#3449).
+      #
+      # #5533 - the bootstrap admin OID, produced by the deploy. Same two steps as
+      # deploy-fiab-gcch.yml (see the comment there): resolve a GOV-tenant user oid
+      # (input, FIAB_GOV_TENANT_ADMIN_OID, the live console, else a user member of
+      # the Gov admin group via the active cloud's Graph), then refuse it unless it
+      # classifies as a human. The resolver also exports LOOM_TENANT_ADMIN_OID,
+      # which il5.bicepparam reads, so redeploy-gov.sh carries it too.
+      # Supported-in-code; this lane has no recorded run.
+      - name: Resolve the bootstrap tenant-admin OID (#5533)
+        id: admin_oid
+        env:
+          EXPLICIT_OID: ${{ inputs.tenant_admin_oid }}
+          REPO_VAR_OID: ${{ vars.FIAB_GOV_TENANT_ADMIN_OID }}
+          REPO_VAR_NAME: FIAB_GOV_TENANT_ADMIN_OID
+          ADMIN_GROUP_ID: ${{ secrets.FIAB_GOV_ADMIN_GROUP_ID }}
+          CONSOLE_SUBSCRIPTION: ${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}
+          PARAM_FILE: platform/fiab/bicep/params/il5.bicepparam
+        run: |
+          set -euo pipefail
+          if [ "${CSA_LOOM_TOPOLOGY:-}" = "dlz-attach" ]; then
+            APPS=false
+          elif grep -qE '^[[:space:]]*param[[:space:]]+deployAppsEnabled[[:space:]]*=[[:space:]]*true' "$PARAM_FILE"; then
+            APPS=true
+          else
+            APPS=false
+          fi
+          echo "deploy_apps_enabled=$APPS" >> "$GITHUB_OUTPUT"
+          DEPLOY_APPS_ENABLED="$APPS" CONSOLE_RG="rg-csa-loom-admin-${AZURE_LOCATION}" \
+            node scripts/ci/resolve-bootstrap-admin-oid.mjs
+
+      - name: Bootstrap admin binding is a HUMAN admin (rejects a service-principal oid — #3109)
+        env:
+          TENANT_ADMIN_OID: ${{ steps.admin_oid.outputs.tenant_admin_oid }}
+          TENANT_ADMIN_OID_SOURCE: ${{ steps.admin_oid.outputs.tenant_admin_oid_source }}
+          # #5545: 'true' only for an EXPLICIT oid; the sovereign refusal then checks
+          # shape only and makes no Graph call (see sovereignExplicitVerdict).
+          TENANT_ADMIN_OID_EXPLICIT: ${{ steps.admin_oid.outputs.tenant_admin_oid_explicit }}
+          TENANT_ADMIN_GROUP_ID: ${{ secrets.FIAB_GOV_ADMIN_GROUP_ID }}
+          TENANT_ADMIN_GROUP_SOURCE: the FIAB_GOV_ADMIN_GROUP_ID secret
+          DEPLOY_APPS_ENABLED: ${{ steps.admin_oid.outputs.deploy_apps_enabled }}
+          DEPLOY_LANE: .github/workflows/deploy-fiab-il5.yml
+          BOUNDARY: IL5
+        run: node scripts/ci/bootstrap-admin-principal.mjs
+
       - name: Bicep what-if (IL5 params)
         run: |
           az deployment sub what-if \
@@ -638,6 +686,7 @@ jobs:
             --parameters platform/fiab/bicep/params/il5.bicepparam \
             --parameters adminEntraGroupId=${{ secrets.FIAB_GOV_ADMIN_GROUP_ID }} \
             --parameters loomTenantAdminGroupId=${{ secrets.FIAB_GOV_ADMIN_GROUP_ID }} \
+            ${LOOM_TENANT_ADMIN_OID:+--parameters loomTenantAdminOid="$LOOM_TENANT_ADMIN_OID"} \
             ${LOOM_INTERNAL_TOKEN:+--parameters loomInternalTokenValue="$LOOM_INTERNAL_TOKEN"} \
             --parameters topology="$CSA_LOOM_TOPOLOGY" \
             ${CSA_LOOM_TARGET_SUBSCRIPTION:+--parameters targetSubscriptionId="$CSA_LOOM_TARGET_SUBSCRIPTION"}
@@ -963,6 +1012,7 @@ jobs:
               --parameters "$GITHUB_WORKSPACE/platform/fiab/bicep/params/il5.bicepparam" \
               --parameters adminEntraGroupId="$FIAB_GOV_ADMIN_GROUP_ID" \
               --parameters loomTenantAdminGroupId="$FIAB_GOV_ADMIN_GROUP_ID" \
+              ${LOOM_TENANT_ADMIN_OID:+--parameters loomTenantAdminOid="$LOOM_TENANT_ADMIN_OID"} \
               ${LOOM_INTERNAL_TOKEN:+--parameters loomInternalTokenValue="$LOOM_INTERNAL_TOKEN"} \
               --parameters topology="$CSA_LOOM_TOPOLOGY" \
               --parameters targetSubscriptionId="$CSA_LOOM_TARGET_SUBSCRIPTION"
