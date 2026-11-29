@@ -2,8 +2,8 @@
  * Unit tests for the workflow-shell guards.
  *
  * Run: node --test scripts/ci/__tests__/workflow-unset-vars.test.mjs
- * (also picked up by `node --test scripts/ci/__tests__/*.test.mjs` and by
- * check-node-test-suites.mjs.)
+ * (also picked up by a local `node --test scripts/ci/__tests__/*.test.mjs`, and in CI
+ * by check-node-test-suites.mjs.)
  *
  * FIXTURES ARE REAL SHAPES, NOT INVENTED ONES. The repo has been burned by
  * fixtures that modelled the code instead of reality (an `az` stub that emitted

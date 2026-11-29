@@ -167,9 +167,9 @@ rule Gov is never touched from a workstation `az` at all: Gov facts come from a 
 run inside the boundary. `scripts/ci/estate-pause-declaration.json` records the GCC-High
 cluster as one the operator resumes by hand for exactly that reason.
 
-The suite lives under `scripts/ci/__tests__/` because `loom-guardrails.yml` runs
-`node --test scripts/ci/__tests__/*.test.mjs` explicitly, so it is covered by both that step
-**and** the tree-wide discovery runner.
+The suite lives under `scripts/ci/__tests__/`, which `loom-guardrails.yml` covers through
+the tree-wide discovery runner (`check-node-test-suites.mjs`); the explicit glob step
+that also ran it was removed as a pure duplicate (#5529).
 
 A correction worth recording, because the premise was carried into the work item and would
 otherwise propagate: the reason given for that placement was that *"nothing in CI runs
