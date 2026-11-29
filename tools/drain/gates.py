@@ -3796,14 +3796,17 @@ def aggregate_shards_did_their_work(
     to it); a shard absent from or duplicated in the run's jobs; and any shard
     that did not do its work.
     """
-    shards = (
+    row = (
         effective.get("receipts", {})
         .get("ci_green_rule", {})
         .get("aggregates", {})
         .get(name)
     )
-    if shards is None:
+    if row is None:
         return True, ""
+    # `workflow` / `job` are the drift test's and the mutation sandbox's
+    # addressing (as in `scope_paths`); the verdict reads `shards` only.
+    shards = row.get("shards") if isinstance(row, dict) else row
     if (not isinstance(shards, list) or not shards
             or not all(isinstance(s, str) and s for s in shards)):
         return False, (

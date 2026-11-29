@@ -129,7 +129,8 @@ def _ev(name, **kw):
     # accompanied by its shard jobs in the same run. Default them to shards
     # that did their work; tests about a broken shard pass
     # `merged_workflow_jobs=` explicitly.
-    shards = POLICY["receipts"]["ci_green_rule"].get("aggregates", {}).get(name)
+    row = POLICY["receipts"]["ci_green_rule"].get("aggregates", {}).get(name)
+    shards = row["shards"] if row else None
     if shards and kw.get("merged_check") is not None and "merged_workflow_jobs" not in kw:
         kw["merged_workflow_jobs"] = (
             kw["merged_job"], *(_job(s, steps=("did the work",)) for s in shards))

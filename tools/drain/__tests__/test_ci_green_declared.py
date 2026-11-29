@@ -2202,7 +2202,8 @@ def test_the_absent_job_guard_refuses_rather_than_accepting_on_every_route():
 # judged under the same `ALL`. Every test below names the value that breaks it.
 
 AGG = "guardrails"
-SHARDS = tuple(POLICY["receipts"]["ci_green_rule"]["aggregates"][AGG])
+ROW = POLICY["receipts"]["ci_green_rule"]["aggregates"][AGG]
+SHARDS = tuple(ROW["shards"])
 
 
 def _shard_jobs(**over):
@@ -2229,8 +2230,8 @@ def test_the_aggregate_row_equals_the_aggregators_own_needs():
     root = _workflow_root()
     assert root is not None, "no .github/workflows above this package"
     doc = yaml.safe_load(
-        (pathlib.Path(root) / ".github/workflows/loom-guardrails.yml").read_text(encoding="utf-8"))
-    needs = doc["jobs"][AGG]["needs"]
+        (pathlib.Path(root) / ROW["workflow"]).read_text(encoding="utf-8"))
+    needs = doc["jobs"][ROW["job"]]["needs"]
     assert isinstance(needs, list), "the guardrails aggregator's needs is not a list"
     assert needs, "the guardrails aggregator declares no needs"
     assert set(SHARDS) == set(needs), {"row": sorted(SHARDS), "needs": sorted(needs)}
@@ -2307,7 +2308,7 @@ def test_a_malformed_aggregate_row_fails_closed():
     """Breaks if an empty or non-list row is read as 'no shards'."""
     for bad in ([], "guardrails-static", [""]):
         planted = copy.deepcopy(POLICY)
-        planted["receipts"]["ci_green_rule"]["aggregates"][AGG] = bad
+        planted["receipts"]["ci_green_rule"]["aggregates"][AGG]["shards"] = bad
         ok, evidence, _ = _accounted(_shard_jobs(), policy=planted)
         assert not ok, bad
         assert "not a non-empty list" in evidence, evidence

@@ -5014,6 +5014,25 @@ ARMS: list[tuple[str, str, str, str]] = [
          '              "and the re-pin will refuse on any commit they cannot read",\n'
          '              file=sys.stderr)\n'),
     ),
+    # -- #5529 L4: an AGGREGATE context is only as good as its shards --------
+    (
+        "AG1 aggregate shard verdict ignored (`guardrails` passes on its own two steps)",
+        "gates.py",
+        '    if not shards_ok:\n        return False, shards_evidence, ""\n',
+        '',
+    ),
+    (
+        "AG2 shard judged by conclusion only (a shard with a SKIPPED guard passes)",
+        "gates.py",
+        "        ok, why = context_did_its_work(name, matches[0], policy, declared_at=declared_at)\n",
+        '        ok, why = str(matches[0].get("conclusion")) == "success", "conclusion only"\n',
+    ),
+    (
+        "AG3 policy row drops a shard (its steps stop being checked)",
+        "policy.json",
+        '"shards": ["guardrails-static", "guardrails-suites", "guardrails-node-tests"]',
+        '"shards": ["guardrails-static", "guardrails-suites"]',
+    ),
 ]
 
 
@@ -6079,6 +6098,16 @@ def main(*, index: int = 1, count: int = 1, receipt: Path | None = None) -> int:
                 .get("scope_paths", {}))
         wanted = {
             row["workflow"] for name, row in rows.items()
+            if not name.startswith("_") and isinstance(row, dict) and row.get("workflow")
+        }
+        # #5529 L4: `aggregates` rows name their workflow the same way, and the
+        # drift test tying each row's shards to the aggregator's `needs:` reads
+        # it. Without the copy that test raised FileNotFoundError on every arm.
+        aggregates = (json.loads((HERE / "policy.json").read_text(encoding="utf-8"))
+                      .get("receipts", {}).get("ci_green_rule", {})
+                      .get("aggregates", {}))
+        wanted |= {
+            row["workflow"] for name, row in aggregates.items()
             if not name.startswith("_") and isinstance(row, dict) and row.get("workflow")
         }
         if not wanted:
