@@ -62,7 +62,9 @@ jobs:
           if [ -n "$URL_OVERRIDE" ]; then
             # Written to GITHUB_ENV, so a newline or odd character would inject
             # further variables: accept only a bare https origin.
-            if ! printf '%s' "$URL_OVERRIDE" | grep -Eq '^https://[A-Za-z0-9.-]+(:[0-9]+)?/?$'; then
+            # [[ =~ ]] anchors on the WHOLE value; a grep pipe matches line by line and
+            # would accept 'https://ok\nBASH_ENV=...'.
+            if ! [[ "$URL_OVERRIDE" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?/?$ ]]; then
               echo "::error::console_url override is not a plain https origin (https://host[:port]); refusing to write it to GITHUB_ENV."
               exit 1
             fi
