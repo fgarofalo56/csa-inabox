@@ -14,9 +14,7 @@
  * counts + last warm-failure reason — never a fabricated timing
  * (no-vaporware.md). Tenant-admin gated (it exercises pooled compute).
  */
-import { apiError, apiOk, apiServerError, apiUnauthorized } from '@/lib/api/respond';
-import { getSession } from '@/lib/auth/session';
-import { requireTenantAdmin } from '@/lib/auth/feature-gate';
+import { apiError, apiOk, apiServerError } from '@/lib/api/respond';
 import {
   acquireWarmSession,
   releaseSession,
@@ -25,15 +23,12 @@ import {
   getPoolStatus,
 } from '@/lib/azure/spark-session-pool';
 import { resolveDefaultSparkPool } from '@/lib/azure/spark-pool-resolver';
+import { withTenantAdmin } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function POST() {
-  const s = getSession();
-  if (!s) return apiUnauthorized();
-  const denied = requireTenantAdmin(s);
-  if (denied) return denied;
+export const POST = withTenantAdmin(async (_req, { session: s }) => {
 
   const gate = sparkPoolBackendStatus();
   if (!gate.configured) {
@@ -134,4 +129,4 @@ export async function POST() {
   } catch (e) {
     return apiServerError(e, 'Warm-session probe failed');
   }
-}
+});

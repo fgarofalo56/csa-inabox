@@ -28,7 +28,7 @@
  * configured; the full wizard surface still renders.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { withSession } from '@/lib/api/route-toolkit';
 import { itemsContainer } from '@/lib/azure/cosmos-client';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 import { isGovCloud } from '@/lib/azure/cloud-endpoints';
@@ -136,10 +136,8 @@ function extractSignatureFeatures(
 // GET — wizard pickers (feature candidates + input datastores + compute gate)
 // ============================================================
 
-export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return err('unauthenticated', 401);
-  const { id } = await ctx.params;
+export const GET = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
+  const { id } = params;
 
   let binding;
   try {
@@ -190,7 +188,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
     tracking: { configured: !!tracking },
     resultTypes: PREDICT_RESULT_TYPES,
   });
-}
+});
 
 // ============================================================
 // POST — build + submit the batch-scoring Spark job
@@ -210,10 +208,8 @@ interface PredictBody {
   writeMode?: 'overwrite' | 'append';
 }
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return err('unauthenticated', 401);
-  const { id } = await ctx.params;
+export const POST = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
+  const { id } = params;
 
   let binding: Awaited<ReturnType<typeof resolveModelBinding>>;
   try {
@@ -378,4 +374,4 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     if (e?.status && e.status < 500) return err(e.message, e.status, e?.hint);
     return apiServerError(e, 'scoring job submission failed', 'predict_submit_error');
   }
-}
+});
