@@ -69,6 +69,12 @@ vi.mock('@/lib/azure/synapse-livy-client', () => ({
   defaultSparkPool: () => 'loompool',
 }));
 
+// #5534 - the default group's pool is resolved against ARM; the real resolver is
+// covered in spark-pool-resolver.test.ts.
+vi.mock('@/lib/azure/spark-pool-resolver', () => ({
+  resolveDefaultSparkPool: async () => 'loompool',
+}));
+
 vi.mock('@/lib/azure/spark-lease-store', () => ({
   leaseStoreMode: () => h.state.storeMode,
   leaseStoreStatus: () => ({
@@ -155,11 +161,14 @@ beforeEach(() => {
 });
 
 describe('R3 #1 — default group is pre-registered on config apply (no lazy-first-run cold start)', () => {
-  it('registers the canonical default synapse group the instant config is applied', () => {
+  it('registers the canonical default synapse group the instant config is applied', async () => {
     // Before: nothing registered.
     expect(getPoolStatus().groups).toHaveLength(0);
     // Apply config (default-ON) — arms the pool.
     setSparkPoolConfig({ min: 1 });
+    // #5534 - the default pool is now resolved against ARM (async), so registration
+    // lands one tick after config apply instead of synchronously.
+    await new Promise((r) => setTimeout(r, 0));
     const st = getPoolStatus();
     const def = defaultSynapseSizing();
     const grp = st.groups.find((x) => x.poolName === 'loompool' && x.backend === 'synapse');

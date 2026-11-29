@@ -72,10 +72,10 @@ import {
   keepaliveLivySession,
   killLivySession,
   listLivySessionsResult,
-  defaultSparkPool,
   type LivyKind,
   type LivySession,
 } from '@/lib/azure/synapse-livy-client';
+import { resolveDefaultSparkPool } from '@/lib/azure/spark-pool-resolver';
 
 /** Summarize a session's Livy errorInfo (detailed=true) — '' when none. */
 function livyErrorDetail(sess: { errorInfo?: Array<{ message?: string; errorCode?: string }> | null }): string {
@@ -417,26 +417,32 @@ function registerGroup(g: PoolGroup): PoolGroup {
  * FIRST run is warm — instead of the old lazy path where the first run merely
  * registered the group and cold-started (R3 root cause #1).
  */
-function defaultBackendGroup(): PoolGroup {
+async function defaultBackendGroup(): Promise<PoolGroup> {
   const gate = sparkPoolBackendStatus();
   if (gate.backend === 'databricks') {
     const poolName = process.env.LOOM_DATABRICKS_DEFAULT_CLUSTER || '';
     const key = groupKey('databricks', poolName, 'pyspark', '');
     return { key, backend: 'databricks', poolName, kind: 'pyspark', sizingKey: '' };
   }
-  const poolName = defaultSparkPool();
+  const poolName = await resolveDefaultSparkPool(); // #5534 - env is a hint, ARM list is truth
   const { sizing, sizingKey } = defaultSynapseSizing();
   const key = groupKey('synapse', poolName, 'pyspark', sizingKey);
   return { key, backend: 'synapse', poolName, kind: 'pyspark', sizingKey, sizing };
 }
 
 /** Register the default group so the sweeper always has a warm target. */
-function registerDefaultGroup(): void {
+async function registerDefaultGroup(): Promise<void> {
   const gate = sparkPoolBackendStatus();
   // A Databricks default group needs a concrete default cluster; skip when unset
-  // (nothing to warm against) — the Synapse default (loompool) is always present.
+  // (nothing to warm against).
   if (gate.backend === 'databricks' && !process.env.LOOM_DATABRICKS_DEFAULT_CLUSTER) return;
-  registerGroup(defaultBackendGroup());
+  try {
+    registerGroup(await defaultBackendGroup());
+  } catch {
+    // #5534 - no Spark pool resolved (empty workspace / list unreadable): there is
+    // nothing to warm against, and we must NOT register a guessed literal pool.
+    // The resolver's honest error surfaces on the real notebook/probe paths.
+  }
 }
 
 /**
@@ -514,18 +520,19 @@ export async function adoptFromStore(): Promise<void> {
  */
 export function ensureWarmPoolStarted(): void {
   if (!sparkPoolConfig().enabled) return;
-  registerDefaultGroup();
+  const registered = registerDefaultGroup(); // never rejects
   ensureSweeper();
   if (store.started) {
     // Already armed on this replica — still make sure adoption ran (store may have
     // become configured after boot) and top up.
-    void adoptFromStore().then(() => refillPool()).catch(() => {});
+    void registered.then(() => adoptFromStore()).then(() => refillPool()).catch(() => {});
     return;
   }
   store.started = true;
   // Adopt persisted warm slots first (so refill counts them and doesn't re-warm),
   // then top up to `min` immediately.
-  void adoptFromStore()
+  void registered
+    .then(() => adoptFromStore())
     .then(() => refillPool())
     .catch(() => {});
 }
@@ -1172,7 +1179,7 @@ async function sweep(): Promise<void> {
   // A fresh (recycled) replica may have started the sweeper with an empty
   // registry — adopt any store-persisted warm slots + ensure the default group
   // is registered so warm doesn't stay 0 after a scale-to-zero recycle.
-  registerDefaultGroup();
+  await registerDefaultGroup();
   await adoptFromStore();
   // Promote any 'warming' slot whose backend session already reached idle — the
   // fire-and-forget pollLivyToIdle loop stalls between requests under serverless
@@ -1515,7 +1522,7 @@ export async function warmPool(target?: WarmTarget): Promise<{ group: Omit<PoolG
     poolName = target?.poolName || process.env.LOOM_DATABRICKS_DEFAULT_CLUSTER || '';
     sizingKey = '';
   } else {
-    poolName = target?.poolName || defaultSparkPool();
+    poolName = target?.poolName || (await resolveDefaultSparkPool()); // #5534
     const d = defaultSynapseSizing();
     sizing = d.sizing;
     sizingKey = d.sizingKey;

@@ -310,13 +310,20 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     }
 
     // ---- Synapse Spark via Livy (Azure-native default; only path in Gov) ----
-    const pool = scoringSparkPool();
-    if (!pool) {
-      return err(
-        'No Spark compute configured for PREDICT scoring jobs.',
-        503,
-        'Set LOOM_SYNAPSE_SPARK_POOL (or LOOM_SPARK_POOL) to a deployed Synapse Spark pool and grant the Console UAMI the "Synapse Compute Operator" role on it — or set LOOM_AML_SPARK to an Azure ML workspace for Serverless Spark (Commercial / GCC only).',
-      );
+    // #5534 - env is a HINT; resolve against the workspace's ARM pool list.
+    const { resolveSparkPoolOrThrow, SparkPoolUnresolvedError } = await import('@/lib/azure/spark-pool-resolver');
+    let pool: string;
+    try {
+      pool = (await resolveSparkPoolOrThrow(null)).pool;
+    } catch (e: any) {
+      if (e instanceof SparkPoolUnresolvedError) {
+        return err(
+          `No Spark compute for PREDICT scoring jobs. ${e.message}`,
+          e.status,
+          `${e.hint} Or set LOOM_AML_SPARK to an Azure ML workspace for Serverless Spark (Commercial / GCC only).`,
+        );
+      }
+      throw e;
     }
 
     // Reuse a warm pyspark session cached on the item if one is live; else create.

@@ -60,8 +60,9 @@ export async function collectPerfSignals(opts?: { includeArmProbes?: boolean; tr
   let livyQueue: PerfSignals['livyQueue'] = null;
   if (backend.backend === 'synapse' && backend.configured) {
     try {
-      const { listLivySessions, defaultSparkPool } = await import('@/lib/azure/synapse-livy-client');
-      const sessions = await listLivySessions(defaultSparkPool());
+      const { listLivySessions } = await import('@/lib/azure/synapse-livy-client');
+      const { resolveDefaultSparkPool } = await import('@/lib/azure/spark-pool-resolver');
+      const sessions = await listLivySessions(await resolveDefaultSparkPool());
       const queued = sessions.filter((s) =>
         ['not_started', 'starting', 'recovering'].includes(String(s.state).toLowerCase()),
       ).length;

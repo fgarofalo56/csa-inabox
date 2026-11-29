@@ -56,7 +56,7 @@ import {
 import { emitAuditEvent } from '@/lib/admin/audit-stream';
 import { getAccountName } from '@/lib/azure/adls-client';
 import { createLivySessionAsync } from '@/lib/azure/synapse-dev-client';
-import { defaultSparkPool } from '@/lib/azure/synapse-livy-client';
+import { resolveSparkPoolOrThrow, SparkPoolUnresolvedError } from '@/lib/azure/spark-pool-resolver';
 import { buildAbfssUri, buildMaintenancePySpark, validateMaintenanceRequest } from '@/lib/azure/delta-maintenance';
 import { icebergMetadataLocation } from '@/lib/azure/iceberg-metadata';
 import { logSafe } from '@/lib/util/log-safe';
@@ -206,7 +206,8 @@ export const GET = withSession(async (req, { session }) => {
     ...(accountGate ? { accountGate } : {}),
     ...(storeError ? { storeError } : {}),
     catalog: catalogBlock(originOf(req)),
-    defaultPool: defaultSparkPool(),
+    // #5534 - resolved against ARM; null (never a guessed literal) when none resolves.
+    defaultPool: await resolveSparkPoolOrThrow(null).then((r) => r.pool, () => null),
     defaultNamespace: itemNamespaceBase(lakehouseId),
     tables: mergeInteropTables(doc, legacyDoc).map((t) => ({
       ...t,
@@ -226,7 +227,7 @@ export const PUT = withSession(async (req, { session }) => {
   const lakehouseId = String(body?.lakehouseId ?? '').trim();
   const tableKey = normalizeTableKey(body?.tableName);
   const iceberg = body?.iceberg === true;
-  const pool = String(body?.pool ?? '').trim() || defaultSparkPool();
+  const requestedPool = String(body?.pool ?? '').trim();
 
   const requestedNamespace = String(body?.namespace ?? '').trim();
 
@@ -261,6 +262,18 @@ export const PUT = withSession(async (req, { session }) => {
         + 'LOOM_BRONZE_URL / LOOM_SILVER_URL / LOOM_GOLD_URL / LOOM_LANDING_URL on the Console Container App '
         + '(emitted by the DLZ storage bicep module).',
     }, { status: 503 });
+  }
+
+  // #5534 - a supplied pool is verified against the workspace's ARM list and the
+  // env default is only a hint; no literal fallback.
+  let pool: string;
+  try {
+    pool = (await resolveSparkPoolOrThrow(requestedPool)).pool;
+  } catch (e) {
+    if (e instanceof SparkPoolUnresolvedError) {
+      return NextResponse.json({ ok: false, code: e.code, error: e.message, hint: e.hint }, { status: e.status });
+    }
+    throw e;
   }
 
   // Reuse the SAME validated request shape + PySpark builder the maintenance

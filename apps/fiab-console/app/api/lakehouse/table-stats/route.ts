@@ -46,11 +46,12 @@ import {
   SPARK_POOL_NAME_RE, mintLakehouseJobHandle, verifyLakehouseJobHandle, type LakehouseJobScope,
 } from '../_lib/job-handle';
 import { sparkAbfssFor, type SparkAbfss } from '../_lib/spark-path';
+import { resolveSparkPoolOrThrow } from '@/lib/azure/spark-pool-resolver';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-const DEFAULT_POOL = process.env.LOOM_SPARK_POOL || 'loompool';
+// #5534 - no literal default: the pool is resolved against the workspace's ARM list at kick-off.
 
 function gate(): NextResponse | null {
   const g = synapseConfigGate();
@@ -265,8 +266,8 @@ export const GET = withSession(async (req: NextRequest, { session }) => {
     if (!path) {
       return badRequest('path is required', 'Open a file from the lakehouse explorer and retry.');
     }
-    const pool = poolParam || DEFAULT_POOL;
-    if (!SPARK_POOL_NAME_RE.test(pool)) {
+    const requestedPool = poolParam;
+    if (requestedPool && !SPARK_POOL_NAME_RE.test(requestedPool)) {
       return badRequest(
         'pool must be a Spark pool name: a letter, then letters or digits, 15 characters at most.',
         'Pick a Spark pool from the list, or leave it empty to use the default pool.',
@@ -280,6 +281,7 @@ export const GET = withSession(async (req: NextRequest, { session }) => {
     if (scoped instanceof NextResponse) return scoped;
     const abfss = abfssFor(scoped.account, scoped.container, scoped.path);
     if (!abfss.ok) return abfssRefusal(abfss);
+    const pool = (await resolveSparkPoolOrThrow(requestedPool)).pool;
     const fresh = await createLivySessionAsync(pool, 'pyspark', `loom-stats-${Date.now()}`);
     const sessionId = fresh.id;
     const s = await getLivySession(pool, sessionId);

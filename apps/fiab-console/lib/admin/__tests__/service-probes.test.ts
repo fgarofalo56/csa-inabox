@@ -23,6 +23,12 @@ const livyMock = {
 };
 vi.mock('@/lib/azure/synapse-livy-client', () => livyMock);
 
+// #5534 — the probe resolves its pool through the REAL spark-pool-resolver; only
+// the ARM list underneath it is mocked. The live estate: env says 'loompool'
+// (bicep default) but ARM only has 'loompool2' (post 2026-07-14 incident).
+const devMock = vi.hoisted(() => ({ listSparkPools: vi.fn(async () => [{ name: 'loompool2', properties: { provisioningState: 'Succeeded' } }]) }));
+vi.mock('@/lib/azure/synapse-dev-client', () => devMock);
+
 const sqlMock = {
   serverlessTarget: vi.fn(() => ({ server: 'ws-ondemand.sql.azuresynapse.net', database: 'master', cacheKey: 'serverless:ws:master' })),
   executeQuery: vi.fn(),
@@ -79,6 +85,7 @@ vi.mock('@/lib/azure/adf-client', () => adfMock);
 
 // ── helpers ──────────────────────────────────────────────────────────────────
 
+import { resetSparkPoolListCache } from '@/lib/azure/spark-pool-resolver';
 import { runServiceProbes, SERVICE_PROBES, isKnownService, probeTimeoutMs } from '../service-probes';
 
 const BASE = { tenantId: 't-1', who: 'admin@contoso.com' };
@@ -92,16 +99,20 @@ async function runOne(service: string) {
 const ENV_KEYS = [
   'LOOM_SYNAPSE_WORKSPACE', 'LOOM_COSMOS_ENDPOINT', 'COSMOS_ENDPOINT',
   'LOOM_EXERCISE_TIMEOUT_MS', 'LOOM_EXERCISE_SPARK_TIMEOUT_MS',
+  'LOOM_SYNAPSE_SPARK_POOL', 'LOOM_SPARK_POOL', 'LOOM_DEFAULT_SPARK_POOL',
 ];
 const saved: Record<string, string | undefined> = {};
 
 beforeEach(() => {
   for (const k of ENV_KEYS) { saved[k] = process.env[k]; delete process.env[k]; }
   process.env.LOOM_SYNAPSE_WORKSPACE = 'ws-loom';
+  process.env.LOOM_SYNAPSE_SPARK_POOL = 'loompool';
+  resetSparkPoolListCache();
   process.env.LOOM_COSMOS_ENDPOINT = 'https://cosmos.documents.azure.com:443/';
   vi.clearAllMocks();
   // restore default happy-path mock behaviors cleared by clearAllMocks
   livyMock.defaultSparkPool.mockReturnValue('loompool');
+  devMock.listSparkPools.mockResolvedValue([{ name: 'loompool2', properties: { provisioningState: 'Succeeded' } }]);
   livyMock.killLivySession.mockResolvedValue(undefined);
   livyMock.normalizeLivyOutput.mockImplementation((o: any) => o ?? null);
   sqlMock.serverlessTarget.mockReturnValue({ server: 'ws-ondemand.sql.azuresynapse.net', database: 'master', cacheKey: 'serverless:ws:master' });
@@ -169,7 +180,30 @@ describe('spark probe', () => {
     expect(r.status).toBe('pass');
     expect(r.detail).toContain('spark.range(1).count()');
     expect(r.evidence).toBe('1');
-    expect(livyMock.killLivySession).toHaveBeenCalledWith('loompool', 7);
+    // Env hint is 'loompool'; ARM lists only 'loompool2'. A probe that trusts the env
+    // (or the livy client's literal fallback) creates the session on 'loompool' and fails here.
+    expect(livyMock.createLivySession).toHaveBeenCalledWith('loompool2', expect.anything());
+    expect(r.detail).toContain("pool 'loompool2'");
+    expect(livyMock.killLivySession).toHaveBeenCalledWith('loompool2', 7);
+  });
+
+  it('reports an honest gate naming the env var and workspace when the workspace has NO Spark pool (never falls back to a literal)', async () => {
+    devMock.listSparkPools.mockResolvedValue([]);
+    const r = await runOne('spark');
+    expect(r.status).toBe('gate');
+    expect(r.detail).toContain('LOOM_SYNAPSE_SPARK_POOL');
+    expect(r.detail).toContain('ws-loom');
+    // positive pairing: nothing was created on a guessed pool
+    expect(livyMock.createLivySession).not.toHaveBeenCalled();
+  });
+
+  it('FAILS (not gates) when the pool list cannot be read - "could not read" is not "none exist"', async () => {
+    delete process.env.LOOM_SYNAPSE_SPARK_POOL;
+    devMock.listSparkPools.mockRejectedValue(new Error('ARM 403 Forbidden'));
+    const r = await runOne('spark');
+    expect(r.status).toBe('fail');
+    expect(r.detail).toContain('ARM 403 Forbidden');
+    expect(livyMock.createLivySession).not.toHaveBeenCalled();
   });
 
   it('FAILS on the faulted-pool signature (instant dead, appId=null) with the log tail — and still deletes the session', async () => {
@@ -183,7 +217,7 @@ describe('spark probe', () => {
     expect(r.detail).toContain('appId=null');
     expect(r.detail).toContain('faulted-pool');
     expect(r.evidence).toContain('unexpectedly reached final status dead');
-    expect(livyMock.killLivySession).toHaveBeenCalledWith('loompool', 42);
+    expect(livyMock.killLivySession).toHaveBeenCalledWith('loompool2', 42);
   });
 
   it('fails when the statement errors on a healthy session', async () => {
@@ -192,7 +226,7 @@ describe('spark probe', () => {
     const r = await runOne('spark');
     expect(r.status).toBe('fail');
     expect(r.detail).toContain('Py4JJavaError');
-    expect(livyMock.killLivySession).toHaveBeenCalledWith('loompool', 8);
+    expect(livyMock.killLivySession).toHaveBeenCalledWith('loompool2', 8);
   });
 
   it('times out via the probe budget (env override) and STILL deletes the session', async () => {
@@ -202,7 +236,7 @@ describe('spark probe', () => {
     const r = await runOne('spark');
     expect(r.status).toBe('fail');
     expect(r.detail).toContain('timed out');
-    expect(livyMock.killLivySession).toHaveBeenCalledWith('loompool', 9);
+    expect(livyMock.killLivySession).toHaveBeenCalledWith('loompool2', 9);
   });
 });
 

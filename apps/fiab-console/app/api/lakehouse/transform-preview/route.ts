@@ -62,6 +62,7 @@ import { apiBadRequest, apiError, apiNotFound, apiUnauthorized } from '@/lib/api
 import type { SessionPayload } from '@/lib/auth/session';
 import { authorizeLakehouse, scopeItemPath } from '../_lib/item-scope';
 import { sparkAbfssFor, type SparkAbfss } from '../_lib/spark-path';
+import { resolveSparkPoolOrThrow } from '@/lib/azure/spark-pool-resolver';
 import {
   SPARK_POOL_NAME_RE, hashJobCode, mintLakehouseJobHandle, verifyLakehouseJobHandle,
   type LakehouseJobScope,
@@ -70,7 +71,7 @@ import {
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-const DEFAULT_POOL = process.env.LOOM_SPARK_POOL || 'loompool';
+// #5534 - no literal default: the pool is resolved against the workspace's ARM list at kick-off.
 const MAX_SAMPLE_ROWS = 20_000;   // rows loaded into the scratch DataFrame
 const MAX_PREVIEW_ROWS = 100;     // rows collected back to the grid
 const MAX_CODE_CHARS = 8000;
@@ -240,8 +241,8 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
 
   if (!path) return apiBadRequest('path is required');
   if (!code) return apiBadRequest('code is required');
-  const pool = poolParam || DEFAULT_POOL;
-  if (!SPARK_POOL_NAME_RE.test(pool)) {
+  const requestedPool = poolParam;
+  if (requestedPool && !SPARK_POOL_NAME_RE.test(requestedPool)) {
     return apiBadRequest('pool must be a Spark pool name: a letter, then letters or digits, 15 characters at most.');
   }
 
@@ -256,6 +257,7 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
     const src = sourceFor(scoped.account, scoped.container, scoped.path);
     if (!src.ok) return sourceRefusal(src);
     const scope = jobScope(session, lakehouseId);
+    const pool = (await resolveSparkPoolOrThrow(requestedPool)).pool;
     const fresh = await createLivySessionAsync(pool, 'pyspark', `loom-wrangler-${Date.now()}`);
     const sessionId = fresh.id;
     const s = await getLivySession(pool, sessionId);

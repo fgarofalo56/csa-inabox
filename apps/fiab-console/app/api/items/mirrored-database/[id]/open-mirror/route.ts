@@ -27,6 +27,7 @@ import {
   openMirrorOpenrowset, MERGE_SCHEDULE_OPTIONS, type MergeSchedule,
 } from '@/lib/azure/mirror-engine';
 import { getSparkBatchJob } from '@/lib/azure/synapse-dev-client';
+import { resolveSparkPoolOrThrow } from '@/lib/azure/spark-pool-resolver';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -45,7 +46,7 @@ function openMirrorPoolName(): string {
     process.env.LOOM_OPEN_MIRROR_POOL ||
     process.env.LOOM_SYNAPSE_SPARK_POOL ||
     process.env.LOOM_SPARK_POOL ||
-    'loompool'
+    ''
   ).trim();
 }
 
@@ -106,7 +107,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
         return NextResponse.json({ ok: true, jobId, status: om.lastMergeStatus || 'Unknown', message: 'Synapse workspace not configured — cannot refresh live job state.' });
       }
       try {
-        const job = await getSparkBatchJob(openMirrorPoolName(), jobId);
+        const job = await getSparkBatchJob((await resolveSparkPoolOrThrow(openMirrorPoolName())).pool, jobId);
         const liveStatus = job.result || job.state || om.lastMergeStatus || 'Unknown';
         // Persist the refreshed terminal/running status back to Cosmos.
         if (liveStatus !== om.lastMergeStatus) {

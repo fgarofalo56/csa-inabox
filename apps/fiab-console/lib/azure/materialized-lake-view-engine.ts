@@ -23,7 +23,7 @@ import {
   resolveAbfssRoot,
   type KnownContainer,
 } from '@/lib/azure/adls-client';
-import { defaultSparkPool } from '@/lib/azure/synapse-livy-client';
+import { resolveSparkPoolOrThrow } from '@/lib/azure/spark-pool-resolver';
 import { submitSparkBatchJob, type SparkBatchJob } from '@/lib/azure/synapse-dev-client';
 import {
   buildRefreshPySpark,
@@ -140,7 +140,12 @@ export async function refreshMaterializedLakeView(
   }
 
   // 2. Submit the Synapse Spark batch that runs the driver.
-  const sparkPool = defaultSparkPool();
+  let sparkPool: string;
+  try {
+    sparkPool = (await resolveSparkPoolOrThrow(null)).pool; // #5534
+  } catch (e: unknown) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+  }
   try {
     const batch = await submitSparkBatchJob(sparkPool, {
       name: `mlv-refresh-${safeSegment(spec.viewName)}-${Date.now()}`,

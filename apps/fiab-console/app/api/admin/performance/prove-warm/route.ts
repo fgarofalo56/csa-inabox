@@ -24,7 +24,7 @@ import {
   sparkPoolBackendStatus,
   getPoolStatus,
 } from '@/lib/azure/spark-session-pool';
-import { defaultSparkPool } from '@/lib/azure/synapse-livy-client';
+import { resolveDefaultSparkPool } from '@/lib/azure/spark-pool-resolver';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -56,7 +56,7 @@ export async function POST() {
         return apiError('LOOM_DATABRICKS_DEFAULT_CLUSTER is not set — nothing to probe.', 200, { configured: false });
       }
     } else {
-      poolName = defaultSparkPool();
+      poolName = await resolveDefaultSparkPool(); // #5534 - resolver, not the env literal
       const d = defaultSynapseSizing();
       sizing = d.sizing;
       sizingKey = d.sizingKey;
