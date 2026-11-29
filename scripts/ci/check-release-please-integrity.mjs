@@ -324,6 +324,20 @@ function judgeTokenSplit(text, fail) {
     if (blocks.indexOf(minter) > blocks.indexOf(relCall[0])) {
       fail('app-token-order', 'the App token is minted AFTER the release call that reads it');
     }
+    // The preflight is the fail-loud, no-fallback control (deploy-integrity R7).
+    const pre = blocks.findIndex(
+      (b) => !/\buses:/.test(b) && /RELEASE_APP_ID/.test(b) && /\[\s*-z\s/.test(b) && /exit 1/.test(b),
+    );
+    if (pre === -1) {
+      fail('no-app-preflight', 'no preflight step tests RELEASE_APP_ID / RELEASE_APP_PRIVATE_KEY for emptiness and exits 1, so a missing App config would surface as an opaque mint error');
+    } else if (pre > blocks.indexOf(minter)) {
+      fail('app-preflight-order', 'the preflight runs AFTER the mint, so it cannot fail first with a truthful message');
+    }
+  }
+  // release-please's own order: createReleases BEFORE createPullRequests, which
+  // aborts with "untagged, merged release PRs outstanding" otherwise.
+  if (blocks.indexOf(relCall[0]) > blocks.indexOf(prCall[0])) {
+    fail('release-after-pr', 'the release-creation call runs AFTER the PR-management call; release-please v5.0.0 creates releases first and its PR step aborts while the merged PR is still untagged');
   }
 }
 
@@ -335,11 +349,11 @@ const GOOD = [
   'jobs:',
   '  release-please:',
   '    steps:',
-  '      - uses: googleapis/release-please-action@abc # v5',
-  '        id: release_pr',
-  '        with:',
-  '          token: ${{ secrets.GITHUB_TOKEN }}',
-  '          skip-github-release: true',
+  '      - name: preflight',
+  '        run: |',
+  '          if [ -z "${RELEASE_APP_ID}" ]; then',
+  '            exit 1 # missing App config',
+  '          fi',
   '      - uses: actions/create-github-app-token@abc # v3',
   '        id: app_token',
   '        with:',
@@ -351,6 +365,11 @@ const GOOD = [
   '        with:',
   '          token: ${{ steps.app_token.outputs.token }}',
   '          skip-github-pull-request: true',
+  '      - uses: googleapis/release-please-action@abc # v5',
+  '        id: release_pr',
+  '        with:',
+  '          token: ${{ secrets.GITHUB_TOKEN }}',
+  '          skip-github-release: true',
   '      - run: |',
   '          REQUIRED_CHECKS=(',
   ...Array.from({ length: MIN_REQUIRED_CONTEXTS }, (_, i) => `            "Ctx ${i}|producer.yml"`),
@@ -377,6 +396,21 @@ const GOOD = [
   '            echo "::error::ungraded"',
   '            exit 1',
   '          fi',
+].join('\n');
+
+const GOOD_REL_CALL = [
+  '      - uses: googleapis/release-please-action@abc # v5',
+  '        id: release',
+  '        with:',
+  '          token: ${{ steps.app_token.outputs.token }}',
+  '          skip-github-pull-request: true',
+].join('\n');
+const GOOD_PR_CALL = [
+  '      - uses: googleapis/release-please-action@abc # v5',
+  '        id: release_pr',
+  '        with:',
+  '          token: ${{ secrets.GITHUB_TOKEN }}',
+  '          skip-github-release: true',
 ].join('\n');
 
 /** @type {{name:string, text:string, expect:string|null}[]} */
@@ -478,6 +512,19 @@ export const SELF_TEST_CASES = [
     name: 'the PR call moved off GITHUB_TOKEN is caught',
     text: GOOD.replace('          token: ${{ secrets.GITHUB_TOKEN }}\n', '          token: ${{ steps.app_token.outputs.token }}\n'),
     expect: 'pr-call-token',
+  },
+  {
+    name: 'PR call BEFORE the release call (the order release-please aborts on) is caught',
+    text: GOOD.replace(`${GOOD_REL_CALL}\n${GOOD_PR_CALL}`, `${GOOD_PR_CALL}\n${GOOD_REL_CALL}`),
+    expect: 'release-after-pr',
+  },
+  {
+    name: 'deleting the preflight step is caught',
+    text: GOOD.replace(
+      '      - name: preflight\n        run: |\n          if [ -z "${RELEASE_APP_ID}" ]; then\n            exit 1 # missing App config\n          fi\n',
+      '',
+    ),
+    expect: 'no-app-preflight',
   },
   {
     name: 'a missing skip-github-release flag is caught',

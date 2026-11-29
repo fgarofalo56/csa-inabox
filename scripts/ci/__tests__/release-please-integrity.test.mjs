@@ -224,6 +224,28 @@ test('MUTATION (#5341): swapping the two release-please tokens on the REAL file 
   assert.ok(!clean.includes('release-call-token') && !clean.includes('pr-call-token'), `real file: ${clean}`);
 });
 
+test('MUTATION (#5341): flipping the call ORDER or deleting the preflight on the REAL file is caught', () => {
+  const text = readFileSync(WORKFLOW, 'utf8').replace(/\r\n/g, '\n');
+  const relAt = text.indexOf('      - name: Create the tag and GitHub release with the App token');
+  const prAt = text.indexOf('      # Manages the release PR with GITHUB_TOKEN');
+  const neutAt = text.indexOf('      - name: A release merge must close NOTHING');
+  assert.ok(0 < relAt && relAt < prAt && prAt < neutAt, 'real file: release call, then PR call, then neutralizer');
+  const rel = text.slice(relAt, prAt);
+  const pr = text.slice(prAt, neutAt);
+  const flipped = text.slice(0, relAt) + pr + rel + text.slice(neutAt);
+  assert.notEqual(flipped, text, 'the mutation must actually apply');
+  const ids = judgeWorkflow(flipped).failures.map((f) => f.id);
+  assert.ok(ids.includes('release-after-pr'), `expected release-after-pr, got ${ids}`);
+  assert.ok(!judgeWorkflow(text).failures.some((f) => f.id === 'release-after-pr'), 'real file is clean');
+
+  const startAt = text.indexOf('      - name: Release App is configured');
+  const mintAt = text.indexOf('      - name: Mint the release App token');
+  assert.ok(0 < startAt && startAt < mintAt, 'real file: preflight precedes the mint');
+  const noPre = text.slice(0, startAt) + text.slice(mintAt);
+  const ids2 = judgeWorkflow(noPre).failures.map((f) => f.id);
+  assert.ok(ids2.includes('no-app-preflight'), `expected no-app-preflight, got ${ids2}`);
+});
+
 test('MUTATION (#5341): dropping permission-workflows or a skip flag on the REAL file is caught', () => {
   const text = readFileSync(WORKFLOW, 'utf8');
   const noWf = text.replace('permission-workflows: write', 'permission-checks: read');
@@ -293,10 +315,11 @@ test('the guard reads LOGICAL lines — a continuation-split success post is sti
     'jobs:',
     '  j:',
     '    steps:',
-    '      - uses: googleapis/release-please-action@abc',
-    '        with:',
-    '          token: ${{ secrets.GITHUB_TOKEN }}',
-    '          skip-github-release: true',
+    '      - name: preflight',
+    '        run: |',
+    '          if [ -z "${RELEASE_APP_ID}" ]; then',
+    '            exit 1',
+    '          fi',
     '      - uses: actions/create-github-app-token@abc',
     '        id: app_token',
     '        with:',
@@ -306,6 +329,10 @@ test('the guard reads LOGICAL lines — a continuation-split success post is sti
     '        with:',
     '          token: ${{ steps.app_token.outputs.token }}',
     '          skip-github-pull-request: true',
+    '      - uses: googleapis/release-please-action@abc',
+    '        with:',
+    '          token: ${{ secrets.GITHUB_TOKEN }}',
+    '          skip-github-release: true',
     '      - run: |',
     '          REQUIRED_CHECKS=(',
     ...Array.from({ length: MIN_REQUIRED_CONTEXTS }, (_, i) => `            "C${i}|p.yml"`),
