@@ -13,14 +13,6 @@
  *
  * They drive the real script (spawn), the way whatif-drift-verdict.test.mjs does.
  *
- * MUTATION RECEIPT (sandbox copy, tracked tree untouched): dropping non-Kusto
- * leaves before the loop (`.filter(e => KUSTO_SIGNAL.test(...))`) turns the
- * "Kusto PLUS any other failing resource" test RED (7 pass / 1 fail). Replacing
- * the in-loop `!KUSTO_SIGNAL` guard with `false` stays GREEN: that arm is an
- * EQUIVALENT mutant for these fixtures because a non-Kusto leaf is also caught by
- * the cluster-attribution arm right after it. It is defence in depth, disclosed
- * here rather than counted as coverage.
- *
  * Run: node --test scripts/ci/__tests__/whatif-partial-coverage.test.mjs
  */
 import test from 'node:test';
@@ -125,4 +117,37 @@ test('unit: assessPartialCoverage extracts the cluster from the message when the
   const a = assessPartialCoverage([leaf], STOPPED);
   assert.equal(a.partial, true, `message-only attribution must work: ${a.reason}`);
   assert.deepEqual(a.excluded.length, 1);
+});
+
+test('a NON-Kusto resource whose message names the Stopped cluster must NOT be partial (breaks if the !KUSTO_SIGNAL guard is removed)', () => {
+  // CLUSTER_IN_MESSAGE matches `on 'adx-x/...'` for ANY provider, so only the
+  // KUSTO_SIGNAL guard separates this from a Kusto child. Sandbox mutation with
+  // the guard replaced by `false`: partial flips to true -> this test goes RED.
+  const storage = {
+    code: 'DeploymentWhatIfResourceError',
+    message: `Conflict on '${CLUSTER}/blob'`,
+    target: '/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg/providers/Microsoft.Storage/storageAccounts/st1',
+  };
+  const a = assessPartialCoverage([storage], STOPPED);
+  assert.equal(a.partial, false, `a Storage failure must not be excluded as Kusto: ${a.reason}`);
+});
+
+test('drift verdict: a clean second run after partial coverage publishes CleanPartialCoverage, never plain Clean', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'whatif-partial-clean-'));
+  const input = join(dir, 'whatif.json');
+  const out = join(dir, 'gh-output.txt');
+  writeFileSync(input, JSON.stringify({ status: 'Succeeded', changes: [] }));
+  const go = (extra) => {
+    writeFileSync(out, '');
+    const r = spawnSync(process.execPath, [resolve(HERE, '..', 'whatif-drift-verdict.mjs'), input, '--out-dir', dir, '--label', 'test', ...extra], {
+      encoding: 'utf8', env: { ...process.env, GITHUB_OUTPUT: out, GITHUB_STEP_SUMMARY: '' },
+    });
+    return { status: r.status, stdout: r.stdout, outputs: readFileSync(out, 'utf8') };
+  };
+  const partial = go(['--partial-coverage', 'ADX excluded']);
+  assert.equal(partial.status, 0);
+  assert.match(partial.outputs, /status<<[^\n]+\nCleanPartialCoverage\n/, 'partial clean must carry its own status');
+  assert.match(partial.stdout, /clean \(partial coverage: ADX excluded\)/);
+  const plain = go([]);
+  assert.match(plain.outputs, /status<<[^\n]+\nClean\n/, 'without the flag the status stays plain Clean');
 });

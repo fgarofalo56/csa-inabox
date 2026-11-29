@@ -203,6 +203,7 @@ jobs:
             # PARTIAL COVERAGE: compare everything EXCEPT ADX. adxEnabled=false
             # (last --parameters wins) drops the cluster and its children from the
             # template so the rest of the estate still gets a drift verdict.
+            PARTIAL_COVERAGE="ADX excluded - everything gated on adxEnabled not compared"
             echo "::warning::[$CLOUD_LABEL] PARTIAL COVERAGE - re-running the what-if with adxEnabled=false; the Microsoft.Kusto resources named above are NOT compared."
             # shellcheck disable=SC2086
             az deployment sub what-if \
@@ -240,7 +241,7 @@ jobs:
           # *_list to
           # $GITHUB_OUTPUT + the markdown block to $GITHUB_STEP_SUMMARY, and
           # exits 1 on REAL drift.
-          node scripts/ci/whatif-drift-verdict.mjs whatif.json --out-dir . --label "$CLOUD_LABEL"
+          node scripts/ci/whatif-drift-verdict.mjs whatif.json --out-dir . --label "$CLOUD_LABEL" --partial-coverage "${PARTIAL_COVERAGE:-}"
 
       - name: Upload full what-if JSON
         if: always()
@@ -733,6 +734,7 @@ jobs:
             # PARTIAL COVERAGE: compare everything EXCEPT ADX. adxEnabled=false
             # (last --parameters wins) drops the cluster and its children from the
             # template so the rest of the estate still gets a drift verdict.
+            PARTIAL_COVERAGE="ADX excluded - everything gated on adxEnabled not compared"
             echo "::warning::[$CLOUD_LABEL] PARTIAL COVERAGE - re-running the what-if with adxEnabled=false; the Microsoft.Kusto resources named above are NOT compared."
             # shellcheck disable=SC2086
             az deployment sub what-if \
@@ -755,7 +757,7 @@ jobs:
 
           # Same single-source verdict as the Commercial job — see the comment
           # block there and scripts/ci/whatif-noise-allowlist.json.
-          node scripts/ci/whatif-drift-verdict.mjs whatif.json --out-dir . --label "$CLOUD_LABEL"
+          node scripts/ci/whatif-drift-verdict.mjs whatif.json --out-dir . --label "$CLOUD_LABEL" --partial-coverage "${PARTIAL_COVERAGE:-}"
 
       - name: Upload full what-if JSON
         if: always()

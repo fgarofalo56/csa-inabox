@@ -382,7 +382,10 @@ const unresolvedLines = unresolvedChanges.map(({ change, type, unresolved, alsoD
     .join(', ')}${alsoDrift ? '\t(this resource ALSO has real drift — see drift-list.txt)' : ''}`);
 const shortCircuitLines = shortCircuited.map((d) => String(d.target || '').split('/deployments/').pop());
 
-const status = realDrift.length > 0 ? 'Drift' : 'Clean';
+// #5529: a clean second run after a Kusto-only what-if failure is clean for the
+// NON-ADX estate only, and must never publish as a plain "Clean".
+const partialNote = opts['partial-coverage'] ? String(opts['partial-coverage']) : '';
+const status = realDrift.length > 0 ? 'Drift' : (partialNote ? 'CleanPartialCoverage' : 'Clean');
 const coverageNote =
   `evaluated ${evaluated} resource(s); ${ignored} Ignore; ${shortCircuited.length} nested deployment(s) short-circuited`
   + `; ${unresolvedChanges.length} resource(s) with propert${unresolvedChanges.length === 1 ? 'y' : 'ies'} NOT COMPARED by what-if (unevaluated ARM expression)`;
@@ -397,6 +400,7 @@ md.push(`### [${label}] bicep-drift — ${realDrift.length} real delta(s), ${sup
 md.push('');
 md.push(`Change counts: \`${JSON.stringify(counts)}\``);
 md.push(`Coverage: ${coverageNote}`);
+if (partialNote) md.push(`> **PARTIAL COVERAGE: ${partialNote}.** Clean means clean for everything EXCEPT these.`);
 md.push('');
 if (driftLines.length > 0) {
   md.push('**Real drift**');
@@ -482,5 +486,7 @@ if (realDrift.length > 0) {
   console.log(`::error::[${label}] UNMANAGED DRIFT — ${realDrift.length} real Create/Delete/Modify delta(s) between platform/fiab/bicep and the live estate. Runbook: docs/fiab/runbooks/bicep-drift.md`);
   process.exit(1);
 }
-console.log(`::notice::[${label}] estate matches IaC — zero real deltas (${coverageNote}).`);
+console.log(partialNote
+  ? `::warning::[${label}] clean (partial coverage: ${partialNote}) — zero real deltas in the compared estate (${coverageNote}).`
+  : `::notice::[${label}] estate matches IaC — zero real deltas (${coverageNote}).`);
 process.exit(0);

@@ -11,8 +11,8 @@ name: csa-loom-spark-livy-probe
 # one-liners embedded in the `run:` block sat at column 0, which terminated
 # the YAML block scalar. GitHub accepted the file, created runs for it, and
 # every run had jobs=0: the probe never executed once. The probe body now
-# lives in scripts/csa-loom/spark-livy-probe.sh (shared with
-# csa-loom-spark-probe2.yml, which was an identical copy) and the workflow
+# lives in scripts/csa-loom/spark-livy-probe.sh (the identical
+# csa-loom-spark-probe2.yml copy was deleted, #5529) and the workflow
 # checks out the repo and runs the script.
 # ---------------------------------------------------------------------------
 

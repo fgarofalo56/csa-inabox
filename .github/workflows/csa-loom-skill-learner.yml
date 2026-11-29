@@ -67,7 +67,13 @@ jobs:
         run: |
           set -euo pipefail
           if [ -n "$URL_OVERRIDE" ]; then
-            echo "CONSOLE_URL=$URL_OVERRIDE" >> "$GITHUB_ENV"
+            # Written to GITHUB_ENV, so a newline or odd character would inject
+            # further variables: accept only a bare https origin.
+            if ! printf '%s' "$URL_OVERRIDE" | grep -Eq '^https://[A-Za-z0-9.-]+(:[0-9]+)?/?$'; then
+              echo "::error::console_url override is not a plain https origin (https://host[:port]); refusing to write it to GITHUB_ENV."
+              exit 1
+            fi
+            echo "CONSOLE_URL=${URL_OVERRIDE%/}" >> "$GITHUB_ENV"
             echo "Using the dispatched console_url override: $URL_OVERRIDE"
             exit 0
           fi
