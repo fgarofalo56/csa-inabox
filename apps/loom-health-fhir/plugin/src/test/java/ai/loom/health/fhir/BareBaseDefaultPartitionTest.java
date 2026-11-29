@@ -274,6 +274,9 @@ class BareBaseDefaultPartitionTest {
     assertEquals("{\"event\":\"tenant-strategy.installed\",\"replaced\":\"none\"}", LoomTenantStrategyConfiguration.install(rs));
     assertEquals(1, rs.getInterceptorService().getAllRegisteredInterceptors().stream()
         .filter(i -> i instanceof ai.loom.health.fhir.partition.ImpliedDefaultPathInterceptor).count());
+    // #5497: the bundle partition guard is registered with the strategy, once (0 = no guard, 2 = registered twice).
+    assertEquals(1, rs.getInterceptorService().getAllRegisteredInterceptors().stream()
+        .filter(i -> i instanceof ai.loom.health.fhir.partition.BundlePartitionGuardInterceptor).count());
   }
 
   @Test
