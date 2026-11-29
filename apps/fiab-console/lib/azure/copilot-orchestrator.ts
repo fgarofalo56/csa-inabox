@@ -50,6 +50,7 @@ import {
   ManagedIdentityCredential,
 } from '@azure/identity';
 import { AcaManagedIdentityCredential } from '@/lib/azure/aca-managed-identity';
+import { isUnsupportedSamplingParam, sendWithReasoningFallbacks } from './aoai-model-contract';
 
 import { listConnections, isSafetyConfigured, shieldPrompt, moderateContent } from './foundry-client';
 import {
@@ -1510,15 +1511,11 @@ export const SYSTEM_PROMPT = getPanePersona('default').systemPrompt({});
 
 
 /**
- * True when an AOAI 400 body is the "this model only supports the default
- * temperature" rejection that newer reasoning models (o1/o3/gpt-5/MAI-*) emit.
- * Those deployments reject any non-default temperature (and top_p); the right
- * move is to retry without the sampling params, not to fail the chat.
+ * `isUnsupportedSamplingParam` — the "only the default temperature" 400 test —
+ * now lives in the pure aoai-model-contract module beside the #5547
+ * tools+reasoning_effort test; re-exported here unchanged for existing callers.
  */
-export function isUnsupportedSamplingParam(body: string): boolean {
-  return /unsupported_value|does not support|Only the default \(1\) value is supported/i.test(body)
-    && /temperature|top_p/i.test(body);
-}
+export { isUnsupportedSamplingParam };
 
 /**
  * Unwrap a thrown fetch/network error into a human-readable cause chain. Node's
@@ -1600,31 +1597,34 @@ async function callAoai(
       ? `${call.endpoint}/openai/deployments/${encodeURIComponent(call.deployment)}/chat/completions?api-version=${call.apiVersion}`
       : url;
     const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json', ...aoaiApimHeaders(call) };
-    const send = async (withTemperature: boolean) =>
+    // #5547: a reasoning deployment rejects function tools at its default
+    // reasoning_effort — sendWithReasoningFallbacks resends once with
+    // reasoning_effort:'none' (and, as before, once without temperature).
+    const send = async (shape: { withTemperature: boolean; reasoningEffort?: string }) =>
       fetchWithTimeout(attemptUrl, {
         method: 'POST',
         headers,
-        body: JSON.stringify(withTemperature ? { ...body, temperature: 0.2 } : body),
+        body: JSON.stringify({
+          ...body,
+          ...(shape.withTemperature ? { temperature: 0.2 } : {}),
+          ...(shape.reasoningEffort !== undefined ? { reasoning_effort: shape.reasoningEffort } : {}),
+        }),
       }, LLM_FETCH_TIMEOUT_MS);
 
     let res: Response;
     try {
-      res = await send(true);
+      res = await sendWithReasoningFallbacks(send, {
+        label: 'copilot',
+        on400: (t) => new AoaiApiError(`AOAI chat-completions failed 400: ${t.slice(0, 400)}`),
+      });
     } catch (e: any) {
+      if (e instanceof AoaiApiError) throw e; // a real API error — not a transport failure
       console.error(
         `[copilot] AOAI chat-completions fetch THREW for host=${aoaiHost(call.endpoint)} deployment=${call.deployment}: ${describeFetchError(e)}`,
       );
       throw new Error(
         `AOAI chat endpoint unreachable (${aoaiHost(call.endpoint)}): ${describeFetchError(e)}`,
       );
-    }
-    if (res.status === 400) {
-      const t = await res.text();
-      if (isUnsupportedSamplingParam(t)) {
-        res = await send(false);
-      } else {
-        throw new AoaiApiError(`AOAI chat-completions failed 400: ${t.slice(0, 400)}`);
-      }
     }
     if (!res.ok) {
       const t = await res.text();
@@ -1645,6 +1645,9 @@ async function callAoai(
     return attempt(resolveAoaiCallTarget(target, { apimAvailable: false }));
   }
 }
+
+/** Test seam (#5547): the tool-loop chat-completions call, for request-body tests. */
+export const __callAoaiForTest = callAoai;
 
 /**
  * Plain single-shot AOAI completion (NO tools) — the engine behind the

@@ -8,6 +8,12 @@
 import { credential } from './credential.js';
 import { cogScope } from './cloud-scope.js';
 import type { ChatMessage } from './types.js';
+import {
+  attemptBody,
+  isUnsupportedSamplingParam,
+  sendWithReasoningFallbacks,
+  type AttemptShape,
+} from './reasoning-fallback.js';
 
 export interface AoaiTarget {
   endpoint: string;
@@ -40,16 +46,11 @@ async function aoaiToken(): Promise<string> {
 }
 
 /**
- * True when an AOAI 400 body is the "this model only supports the default
- * temperature" rejection newer reasoning models emit. Same heuristic as the
- * Console orchestrator so both tiers behave identically across model families.
+ * The "this model only supports the default temperature" 400 test — same
+ * heuristic as the Console orchestrator. Lives in reasoning-fallback.ts beside
+ * the #5547 tools+reasoning_effort test; re-exported for existing callers.
  */
-export function isUnsupportedSamplingParam(body: string): boolean {
-  return (
-    /unsupported_value|does not support|Only the default \(1\) value is supported/i.test(body) &&
-    /temperature|top_p/i.test(body)
-  );
-}
+export { isUnsupportedSamplingParam };
 
 export async function callAoai(
   target: AoaiTarget,
@@ -64,22 +65,17 @@ export async function callAoai(
     base.tool_choice = 'auto';
   }
 
-  const send = (withTemperature: boolean) =>
+  const send = (shape: AttemptShape) =>
     fetch(url, {
       method: 'POST',
       headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-      body: JSON.stringify(withTemperature ? { ...base, temperature: 0.2 } : base),
+      body: JSON.stringify(attemptBody(base, shape)),
     });
 
-  let res = await send(true);
-  if (res.status === 400) {
-    const t = await res.text();
-    if (isUnsupportedSamplingParam(t)) {
-      res = await send(false);
-    } else {
-      throw new Error(`AOAI chat-completions failed 400: ${t.slice(0, 400)}`);
-    }
-  }
+  const res = await sendWithReasoningFallbacks(
+    send,
+    (t) => new Error(`AOAI chat-completions failed 400: ${t.slice(0, 400)}`),
+  );
   if (!res.ok) {
     const t = await res.text();
     throw new Error(`AOAI chat-completions failed ${res.status}: ${t.slice(0, 400)}`);

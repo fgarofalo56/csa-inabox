@@ -38,6 +38,7 @@ import { AcaManagedIdentityCredential } from '@/lib/azure/aca-managed-identity';
 
 import { fetchWithTimeout, LLM_FETCH_TIMEOUT_MS } from './fetch-with-timeout';
 import { cogScope } from './cloud-endpoints';
+import { sendWithReasoningFallbacks } from './aoai-model-contract';
 import {
   orchestrate,
   resolveAoaiTarget,
@@ -202,23 +203,42 @@ export async function classifyIntent(
     const url = `${target.endpoint}/openai/deployments/${encodeURIComponent(deployment)}/chat/completions?api-version=${target.apiVersion}`;
     // No temperature — newer reasoning deployments reject non-default sampling,
     // and forced tool_choice already makes the call deterministic enough.
-    const res = await fetchWithTimeout(
-      url,
+    // #5547: on a reasoning deployment that rejects function tools at its default
+    // reasoning_effort, resend ONCE with reasoning_effort:'none' (logged) rather
+    // than silently degrading every turn to the build agent.
+    let rejected400 = false;
+    const res = await sendWithReasoningFallbacks(
+      (shape) =>
+        fetchWithTimeout(
+          url,
+          {
+            method: 'POST',
+            headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+            body: JSON.stringify({
+              messages: [
+                { role: 'system', content: ROUTER_SYSTEM },
+                { role: 'user', content: prompt.slice(0, 4000) },
+              ],
+              tools: [ROUTER_TOOL],
+              tool_choice: { type: 'function', function: { name: 'route' } },
+              ...(shape.reasoningEffort !== undefined ? { reasoning_effort: shape.reasoningEffort } : {}),
+            }),
+          },
+          LLM_FETCH_TIMEOUT_MS,
+        ),
       {
-        method: 'POST',
-        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-        body: JSON.stringify({
-          messages: [
-            { role: 'system', content: ROUTER_SYSTEM },
-            { role: 'user', content: prompt.slice(0, 4000) },
-          ],
-          tools: [ROUTER_TOOL],
-          tool_choice: { type: 'function', function: { name: 'route' } },
-        }),
+        label: 'copilot-router',
+        initialTemperature: false,
+        on400: () => {
+          rejected400 = true;
+          return new Error('router 400');
+        },
       },
-      LLM_FETCH_TIMEOUT_MS,
-    );
-    if (!res.ok) {
+    ).catch((e) => {
+      if (rejected400) return null; // a non-repairable 400 — same degrade as any non-OK
+      throw e;
+    });
+    if (!res || !res.ok) {
       return { agent: 'build', reason: 'Router unavailable — defaulted to the build & data agent.' };
     }
     const j = await res.json();
