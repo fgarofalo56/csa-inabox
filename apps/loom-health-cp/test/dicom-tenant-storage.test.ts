@@ -30,7 +30,10 @@ import { stampResourceGroup, tenantNames, type TenantArm, type TenantManifest } 
 import type { JobDoc } from '../src/jobs/types.js';
 import type { StampDoc, TenantDoc } from '../src/registry/types.js';
 import type { Cloud } from '../src/config.js';
-import { MemoryCollection } from './helpers.js';
+import { compose } from '../src/compose.js';
+import { PgContentHashHost, readContentHashSteps } from '../src/jobs/dicom-tenant-storage.js';
+import type { PgStep } from '../src/jobs/fhir-engine-host.js';
+import { ADMIN_APP, AUDIENCE, AUTHORITY, MemoryCollection, memoryStores, TENANT, testKeyResolver } from './helpers.js';
 
 const dir = dirname(fileURLToPath(import.meta.url));
 const bicepPath = process.env.LHDS_TENANT_BICEP ? resolve(process.env.LHDS_TENANT_BICEP) : resolve(dir, '../../../platform/fiab/bicep/modules/health/tenant.bicep');
@@ -157,7 +160,7 @@ describe('content hash table', () => {
     expect(steps).toHaveLength(1);
     expect(steps[0]?.db).toBe(DB);
     const sql = steps[0]?.sql ?? '';
-    expect(sql).toContain(`CREATE TABLE IF NOT EXISTS ${CONTENT_HASH_TABLE}`);
+    expect(sql).toContain(`CREATE TABLE IF NOT EXISTS public.${CONTENT_HASH_TABLE}`);
     expect(sql).toContain('sop_instance_uid text PRIMARY KEY');
     expect(sql).toContain("sha256 ~ '^[0-9a-f]{64}$'");
     // The reader's expected column order is the DDL order: a reordered or dropped column breaks this.
@@ -344,5 +347,60 @@ describe('RestDicomStorageHost', () => {
     const e = await host().readPosture(ACCT_ID, 'pixel').catch((x: unknown) => x as { code: string; message: string });
     expect((e as { code: string }).code).toBe('arm_forbidden');
     expect((e as { message: string }).message).not.toContain('secret-detail-xyz');
+  });
+});
+
+describe('PgContentHashHost (over the shared PG Job runner)', () => {
+  function runner(out: string) {
+    const calls: Array<{ tenantId: string; steps: PgStep[] }> = [];
+    return {
+      calls,
+      pg: {
+        runPgJob: async (tenantId: string, steps: PgStep[]) => {
+          calls.push({ tenantId, steps });
+          return out;
+        },
+      },
+    };
+  }
+  it('ensure sends exactly the DDL steps, for the tenant, in the tenant database', async () => {
+    const { calls, pg } = runner('LOOM_PG_DONE=1');
+    await new PgContentHashHost(pg).ensureContentHashTable(SLUG, DB);
+    expect(calls).toHaveLength(1); // 0 would mean it never ran the SQL
+    expect(calls[0]?.tenantId).toBe(SLUG);
+    expect(calls[0]?.steps).toEqual(contentHashSteps(DB));
+    expect(calls[0]?.steps.every((x) => x.db === DB)).toBe(true); // postgres here would mean DDL ran in the wrong database
+  });
+  it('read parses existence, ordered columns and primary key from the markers', async () => {
+    const out = ['LOOM_HASH_EXISTS=t', ...CONTENT_HASH_COLUMNS.map((c) => `LOOM_HASH_COL=${c}`), 'LOOM_HASH_PK=sop_instance_uid', 'LOOM_PG_DONE=1'].join('\n');
+    expect(await new PgContentHashHost(runner(out).pg).readContentHashTable(SLUG, DB)).toEqual({ exists: true, columns: [...CONTENT_HASH_COLUMNS], primaryKey: ['sop_instance_uid'] });
+    expect(await new PgContentHashHost(runner('LOOM_HASH_EXISTS=f\nLOOM_PG_DONE=1').pg).readContentHashTable(SLUG, DB)).toEqual({ exists: false, columns: [], primaryKey: [] });
+  });
+  it('a read-back that printed no EXISTS marker is unproven, never reported as absent', async () => {
+    await expect(new PgContentHashHost(runner('LOOM_PG_DONE=1').pg).readContentHashTable(SLUG, DB)).rejects.toMatchObject({ code: 'pg_job_unproven' });
+  });
+  it('the read SQL targets the same table and schema the DDL creates', () => {
+    const sql = readContentHashSteps(DB)[0]?.sql ?? '';
+    expect(sql).toContain(`to_regclass('public.${CONTENT_HASH_TABLE}')`);
+    expect(sql).toContain(`table_name = '${CONTENT_HASH_TABLE}'`);
+  });
+});
+
+describe('compose wiring of dicom-tenant.ensure-storage', () => {
+  const build = (dicom: { storage: DicomStorageHost; hashes: ContentHashHost } | undefined, tenantArm: TenantArm | undefined) =>
+    compose({
+      stores: memoryStores(),
+      auth: { authorityHost: AUTHORITY, entraTenantId: TENANT, audiences: [AUDIENCE], allowedCallerAppIds: [ADMIN_APP], keyResolver: testKeyResolver },
+      sloAvailabilityTarget: 0.999,
+      log: () => {},
+      tenantArm,
+      dicom,
+    });
+  const hosts = { storage: new FakeStorage(), hashes: new FakeHashes() };
+  it('registers the kind when the DICOM hosts and the ARM adapter are present, and not otherwise', () => {
+    expect(build(hosts, {} as TenantArm).jobs.kinds()).toContain(ENSURE_STORAGE_KIND);
+    // Breaks if registration ignores either input: the kind would then appear in one of these.
+    expect(build(undefined, {} as TenantArm).jobs.kinds()).not.toContain(ENSURE_STORAGE_KIND);
+    expect(build(hosts, undefined).jobs.kinds()).not.toContain(ENSURE_STORAGE_KIND);
   });
 });

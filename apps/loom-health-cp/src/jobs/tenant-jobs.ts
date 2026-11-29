@@ -41,6 +41,16 @@ export interface FhirChain {
   teardown(ctx: JobContext): Promise<void>;
 }
 
+/**
+ * The DICOM storage half of a tenant (W3-2, auto-bind-by-default). Supplied by compose.ts ONLY when the dicom-tenant.* kinds
+ * are registered. Storage is torn down by tenant.destroy itself (the pixel account and database are deleted below), so there
+ * is no teardown here.
+ */
+export interface DicomChain {
+  /** Submit dicom-tenant.ensure-storage through the JobRunner (id derived from kind+subject+key, so a repeat is the same job). */
+  submitEnsure(tenantId: string, idempotencyKey: string): Promise<{ jobId: string; created: boolean }>;
+}
+
 export interface TenantJobDeps {
   stamps: Collection<StampDoc>;
   tenants: Collection<TenantDoc>;
@@ -53,6 +63,8 @@ export interface TenantJobDeps {
   shredPollMs?: number;
   /** Chain the FHIR engine to create/destroy. Absent = engine kinds are not registered on this control plane. */
   fhir?: FhirChain;
+  /** Chain DICOM storage ensure to create. Absent = the dicom-tenant kinds are not registered on this control plane. */
+  dicom?: DicomChain;
 }
 
 /**
@@ -248,7 +260,10 @@ export function tenantCreateHandler(deps: TenantJobDeps): JobHandler {
         await deps.registry.updateTenant(r.tenant.id, { status: 'active' }, 'job:tenant.create');
         await ctx.receipt('tenant.active', `tenant=${r.tenant.id}`);
       }
-      if (r.tenant.status === 'creating' || r.tenant.status === 'active') await chainEngine(ctx, deps, r.tenant.id);
+      if (r.tenant.status === 'creating' || r.tenant.status === 'active') {
+        await chainEngine(ctx, deps, r.tenant.id);
+        await chainDicom(ctx, deps, r.tenant.id);
+      }
     },
   };
 }
@@ -268,6 +283,20 @@ async function chainEngine(ctx: JobContext, deps: TenantJobDeps, tenantId: strin
     await ctx.receipt('engine.chained', `fhir-tenant.create job=${jobId} created=${created}`);
   } catch (e) {
     await ctx.receipt('engine.chain_failed', publicErrorMessage(e, 'fhir-tenant.create could not be submitted; the next ensure re-submits it'));
+  }
+}
+
+/** Same shape as chainEngine: key derived from this job's key (create and each daily verify dedup separately); never fails the tenant. */
+async function chainDicom(ctx: JobContext, deps: TenantJobDeps, tenantId: string): Promise<void> {
+  if (!deps.dicom) {
+    await ctx.receipt('dicom.not_chained', 'dicom-tenant.ensure-storage was NOT submitted: this control plane has no DICOM storage host configured, so the dicom-tenant kinds are not registered');
+    return;
+  }
+  try {
+    const { jobId, created } = await deps.dicom.submitEnsure(tenantId, `dicom-${ctx.job.idempotencyKey}`.slice(0, 80));
+    await ctx.receipt('dicom.chained', `dicom-tenant.ensure-storage job=${jobId} created=${created}`);
+  } catch (e) {
+    await ctx.receipt('dicom.chain_failed', publicErrorMessage(e, 'dicom-tenant.ensure-storage could not be submitted; the next ensure re-submits it'));
   }
 }
 

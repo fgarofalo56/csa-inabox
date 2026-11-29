@@ -12,15 +12,17 @@
 //
 // Never an account key, never a SAS. Access is Entra/RBAC over the private endpoint only.
 //
-// Not wired in compose.ts (not this lane's file): the kind answers "unknown job kind" until the CP composes it with a
-// DicomStorageHost and a ContentHashHost. ContentHashHost's production adapter needs the PostgreSQL Job runner that is private to
-// fhir-engine-host.ts; see contentHashSteps() for the exact SQL it must run.
+// Registered by compose.ts when a DicomStorageHost and ContentHashHost are supplied (main.ts builds both whenever the FHIR engine host
+// exists: its PgSqlRunner is the one PostgreSQL Job runner, shared with the FHIR role steps) and chained from tenant.create, so a new
+// tenant gets its container, posture check and content-hash table with no user step. tenant.destroy removes them with the account and database.
 
+import { DefaultAzureCredential } from '@azure/identity';
 import { z } from 'zod';
 import type { Cloud } from '../config.js';
 import type { StampDoc, TenantDoc } from '../registry/types.js';
 import type { Collection } from '../store/types.js';
-import type { PgStep } from './fhir-engine-host.js';
+import type { PgSqlRunner, PgStep } from './fhir-engine-host.js';
+import type { TenantArmConfig } from './tenant-arm-config.js';
 import { classifyArm, stampResourceGroup, tenantNames, type TenantArm } from './tenant-arm.js';
 import { JobFailure, TENANT_ENGINE_GROUP, type JobContext, type JobHandler } from './types.js';
 
@@ -118,7 +120,7 @@ export function contentHashSteps(databaseName: string): PgStep[] {
     {
       db: databaseName,
       sql: [
-        `CREATE TABLE IF NOT EXISTS ${CONTENT_HASH_TABLE} (`,
+        `CREATE TABLE IF NOT EXISTS public.${CONTENT_HASH_TABLE} (`,
         '  sop_instance_uid text PRIMARY KEY CHECK (length(sop_instance_uid) <= 64),',
         '  study_instance_uid text NOT NULL CHECK (length(study_instance_uid) <= 64),',
         '  series_instance_uid text NOT NULL CHECK (length(series_instance_uid) <= 64),',
@@ -128,7 +130,7 @@ export function contentHashSteps(databaseName: string): PgStep[] {
         '  created_at timestamptz NOT NULL DEFAULT now(),',
         '  last_verified_at timestamptz',
         ');',
-        `CREATE INDEX IF NOT EXISTS ${CONTENT_HASH_TABLE}_study_idx ON ${CONTENT_HASH_TABLE} (study_instance_uid);`,
+        `CREATE INDEX IF NOT EXISTS ${CONTENT_HASH_TABLE}_study_idx ON public.${CONTENT_HASH_TABLE} (study_instance_uid);`,
       ].join('\n'),
     },
   ];
@@ -331,4 +333,51 @@ export class RestDicomStorageHost implements DicomStorageHost {
     if (!CONTAINER_NAME.test(container)) throw new JobFailure('bad_container', 'refusing a malformed container name');
     await this.call('PUT', this.url(accountId, `/blobServices/default/containers/${container}`), 'create the container', { properties: { publicAccess: 'None' } });
   }
+}
+
+// ── PostgreSQL adapter (content-hash table) ──────────────────────────────────
+
+/** The read-back SQL: markers only, no row data. Run in the tenant database. */
+export function readContentHashSteps(databaseName: string): PgStep[] {
+  if (!/^lhds_[a-z0-9_]{1,40}$/.test(databaseName)) throw new JobFailure('bad_database_name', 'refusing a malformed tenant database name; nothing was sent');
+  const reg = `to_regclass('public.${CONTENT_HASH_TABLE}')`;
+  return [
+    {
+      db: databaseName,
+      sql: [
+        `SELECT 'LOOM_HASH_EXISTS=' || CASE WHEN ${reg} IS NOT NULL THEN 't' ELSE 'f' END;`,
+        `SELECT 'LOOM_HASH_COL=' || column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = '${CONTENT_HASH_TABLE}' ORDER BY ordinal_position;`,
+        `SELECT 'LOOM_HASH_PK=' || a.attname FROM pg_index i JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY (i.indkey) WHERE i.indrelid = ${reg} AND i.indisprimary ORDER BY a.attnum;`,
+      ].join('\n'),
+    },
+  ];
+}
+
+/** ContentHashHost over the shared PostgreSQL Job runner (runs as the stamp PG administrator, in the tenant database only). */
+export class PgContentHashHost implements ContentHashHost {
+  constructor(private readonly pg: PgSqlRunner) {}
+
+  async ensureContentHashTable(tenantId: string, databaseName: string): Promise<void> {
+    await this.pg.runPgJob(tenantId, contentHashSteps(databaseName));
+  }
+
+  async readContentHashTable(tenantId: string, databaseName: string): Promise<ContentHashReadback> {
+    const logs = await this.pg.runPgJob(tenantId, readContentHashSteps(databaseName));
+    const ex = /^LOOM_HASH_EXISTS=([tf])$/m.exec(logs);
+    if (!ex) throw new JobFailure('pg_job_unproven', `the PostgreSQL read-back job completed but printed no LOOM_HASH_EXISTS line, so whether ${CONTENT_HASH_TABLE} exists is NOT established`);
+    return {
+      exists: ex[1] === 't',
+      columns: [...logs.matchAll(/^LOOM_HASH_COL=(\S+)$/gm)].map((m) => m[1] as string),
+      primaryKey: [...logs.matchAll(/^LOOM_HASH_PK=(\S+)$/gm)].map((m) => m[1] as string),
+    };
+  }
+}
+
+/** Production wiring: the ARM storage adapter and the PG adapter over the one shared runner. */
+export function dicomHostsFromConfig(t: TenantArmConfig, authorityHost: string, pg: PgSqlRunner): { storage: DicomStorageHost; hashes: ContentHashHost } {
+  const credential = new DefaultAzureCredential({ authorityHost: `https://${authorityHost}` });
+  return {
+    storage: new RestDicomStorageHost({ armEndpoint: t.armEndpoint, token: async (scope) => (await credential.getToken(scope)).token }),
+    hashes: new PgContentHashHost(pg),
+  };
 }
