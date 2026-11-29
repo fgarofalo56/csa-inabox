@@ -6,10 +6,39 @@
     "_generator": {
       "name": "bicep",
       "version": "0.47.16.16243",
-      "templateHash": "9099456760369360250"
+      "templateHash": "5582172164607314248"
     }
   },
   "definitions": {
+    "aoaiApimPoolMemberT": {
+      "type": "object",
+      "properties": {
+        "endpoint": {
+          "type": "string",
+          "metadata": {
+            "description": "Azure OpenAI / Foundry inference endpoint URL, e.g. https://aoai-ptu-eastus2.openai.azure.com"
+          }
+        },
+        "priority": {
+          "type": "int",
+          "nullable": true,
+          "minValue": 1,
+          "maxValue": 100,
+          "metadata": {
+            "description": "Pool priority. 1 = PTU primary, higher = spillover. Default 2. A member whose URL equals the Loom-provisioned endpoint OVERRIDES that endpoint priority and weight."
+          }
+        },
+        "weight": {
+          "type": "int",
+          "nullable": true,
+          "minValue": 1,
+          "maxValue": 100,
+          "metadata": {
+            "description": "Weight within a priority group. Default 1."
+          }
+        }
+      }
+    },
     "drConfigT": {
       "type": "object",
       "properties": {
@@ -1131,6 +1160,16 @@
       "defaultValue": "",
       "metadata": {
         "description": "#3056 — the LIVE value of the estate's shared internal trust token (the `loom-internal-token` Container Apps secret on loom-console). The ESTATE owns it; this deployment only ADOPTS it, so a redeploy re-applies the value the estate already had instead of minting a new one and stranding the jobs + the LOOM_INTERNAL_TOKEN GitHub secret. Resolve it with scripts/csa-loom/resolve-internal-token.sh (ARM control-plane read — no VNet, no Key Vault data plane) and pass it on EVERY deploy of an estate that already has a console. Empty = greenfield, bicep mints one. Threaded to admin-plane/main.bicep loomInternalTokenValue. See docs/fiab/runbooks/internal-token-ownership.md."
+      }
+    },
+    "aoaiApimExtraEndpoints": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/aoaiApimPoolMemberT"
+      },
+      "defaultValue": [],
+      "metadata": {
+        "description": "BYO extra pool members for the APIM AI-gateway backend pool (WA, #4442): array of { endpoint, priority? (1-100), weight? (1-100) }; priority 1 = PTU primary, default 2; an entry equal to the Loom endpoint overrides its priority/weight. Default [] = the Loom-provisioned endpoint only. Passed through to admin-plane/main.bicep aoaiApimExtraEndpoints; no effect unless loomBackends.aoaiGateway is apim."
       }
     },
     "adopt": {
@@ -2343,6 +2382,9 @@
           "loomInternalTokenValue": {
             "value": "[parameters('loomInternalTokenValue')]"
           },
+          "aoaiApimExtraEndpoints": {
+            "value": "[parameters('aoaiApimExtraEndpoints')]"
+          },
           "existingAiSearchService": {
             "value": "[variables('existingAiSearchService')]"
           },
@@ -2639,7 +2681,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.47.16.16243",
-              "templateHash": "284613496781325818"
+              "templateHash": "11354025100560575275"
             }
           },
           "definitions": {
@@ -3265,6 +3307,35 @@
                   "nullable": true,
                   "metadata": {
                     "description": "LHDS — \"verified\" only once the lakehouse isolation prerequisite is deployed and checked live (LOOM_HEALTH_LAKEHOUSE_ISOLATION). Empty keeps the health lakehouse sink disabled."
+                  }
+                }
+              }
+            },
+            "aoaiApimPoolMemberT": {
+              "type": "object",
+              "properties": {
+                "endpoint": {
+                  "type": "string",
+                  "metadata": {
+                    "description": "Azure OpenAI / Foundry inference endpoint URL, e.g. https://aoai-ptu-eastus2.openai.azure.com"
+                  }
+                },
+                "priority": {
+                  "type": "int",
+                  "nullable": true,
+                  "minValue": 1,
+                  "maxValue": 100,
+                  "metadata": {
+                    "description": "Pool priority. 1 = PTU primary, higher = spillover. Default 2. A member whose URL equals the Loom-provisioned endpoint OVERRIDES that endpoint priority and weight."
+                  }
+                },
+                "weight": {
+                  "type": "int",
+                  "nullable": true,
+                  "minValue": 1,
+                  "maxValue": 100,
+                  "metadata": {
+                    "description": "Weight within a priority group. Default 1."
                   }
                 }
               }
@@ -4616,6 +4687,16 @@
                 "description": "Resource group of the existing APIM service. Empty defaults to this admin RG."
               }
             },
+            "aoaiApimExtraEndpoints": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/aoaiApimPoolMemberT"
+              },
+              "defaultValue": [],
+              "metadata": {
+                "description": "BYO extra pool members for the APIM AI-gateway backend pool (WA, #4442): array of { endpoint, priority? 1-100 (default 2; 1 = PTU primary), weight? 1-100 (default 1) }. Appended after the Loom-provisioned endpoint (priority 1), deduped by normalised URL; an entry equal to the Loom endpoint overrides its priority/weight. Default [] = Loom endpoint only. No effect unless loomBackends.aoaiGateway is apim on a Loom-provisioned APIM."
+              }
+            },
             "existingAdxClusterName": {
               "type": "string",
               "defaultValue": "",
@@ -5355,6 +5436,7 @@
             "aoaiApimGatewayEnabled": "[equals(coalesce(tryGet(parameters('loomBackends'), 'aoaiGateway'), ''), 'apim')]",
             "aoaiViaApim": "[equals(toLower(coalesce(tryGet(parameters('loomBackends'), 'aoaiViaApim'), '')), 'true')]",
             "agentFoundryCreate": "[and(parameters('agentFoundryEnabled'), parameters('provisionAgentFoundry'))]",
+            "aoaiApimExtraNorm": "[filter(map(parameters('aoaiApimExtraEndpoints'), lambda('m', createObject('endpoint', toLower(if(endsWith(lambdaVariables('m').endpoint, '/'), take(lambdaVariables('m').endpoint, max(sub(length(lambdaVariables('m').endpoint), 1), 0)), lambdaVariables('m').endpoint)), 'priority', tryGet(lambdaVariables('m'), 'priority'), 'weight', tryGet(lambdaVariables('m'), 'weight')))), lambda('m', not(empty(lambdaVariables('m').endpoint))))]",
             "byoFoundryChatDeployment": "[string(coalesce(tryGet(parameters('byoExisting'), 'foundryChatDeployment'), ''))]",
             "byoFoundryEmbedDeployment": "[string(coalesce(tryGet(parameters('byoExisting'), 'foundryEmbedDeployment'), ''))]",
             "byoFoundryMiniDeployment": "[string(coalesce(tryGet(parameters('byoExisting'), 'foundryMiniDeployment'), ''))]",
@@ -13325,7 +13407,7 @@
                   "aoaiApimGatewayEnabled": {
                     "value": "[variables('aoaiApimGatewayEnabled')]"
                   },
-                  "aoaiBackendEndpoints": "[if(and(and(and(parameters('apimEnabled'), empty(parameters('existingApimName'))), variables('aoaiApimGatewayEnabled')), not(empty(if(variables('agentFoundryCreate'), reference('agentFoundry').outputs.aoaiEndpoint.value, if(not(empty(parameters('existingFoundryAccountName'))), variables('byoFoundryEndpoint'), if(and(parameters('aiFoundryEnabled'), empty(parameters('existingFoundryAccountName'))), reference('aiFoundry').outputs.aoaiInferenceEndpoint.value, '')))))), createObject('value', createArray(if(variables('agentFoundryCreate'), reference('agentFoundry').outputs.aoaiEndpoint.value, if(not(empty(parameters('existingFoundryAccountName'))), variables('byoFoundryEndpoint'), if(and(parameters('aiFoundryEnabled'), empty(parameters('existingFoundryAccountName'))), reference('aiFoundry').outputs.aoaiInferenceEndpoint.value, ''))))), createObject('value', createArray()))]",
+                  "aoaiBackendEndpoints": "[if(and(and(parameters('apimEnabled'), empty(parameters('existingApimName'))), variables('aoaiApimGatewayEnabled')), createObject('value', concat(if(not(empty(toLower(if(endsWith(if(variables('agentFoundryCreate'), reference('agentFoundry').outputs.aoaiEndpoint.value, if(not(empty(parameters('existingFoundryAccountName'))), variables('byoFoundryEndpoint'), if(and(parameters('aiFoundryEnabled'), empty(parameters('existingFoundryAccountName'))), reference('aiFoundry').outputs.aoaiInferenceEndpoint.value, ''))), '/'), take(if(variables('agentFoundryCreate'), reference('agentFoundry').outputs.aoaiEndpoint.value, if(not(empty(parameters('existingFoundryAccountName'))), variables('byoFoundryEndpoint'), if(and(parameters('aiFoundryEnabled'), empty(parameters('existingFoundryAccountName'))), reference('aiFoundry').outputs.aoaiInferenceEndpoint.value, ''))), max(sub(length(if(variables('agentFoundryCreate'), reference('agentFoundry').outputs.aoaiEndpoint.value, if(not(empty(parameters('existingFoundryAccountName'))), variables('byoFoundryEndpoint'), if(and(parameters('aiFoundryEnabled'), empty(parameters('existingFoundryAccountName'))), reference('aiFoundry').outputs.aoaiInferenceEndpoint.value, '')))), 1), 0)), if(variables('agentFoundryCreate'), reference('agentFoundry').outputs.aoaiEndpoint.value, if(not(empty(parameters('existingFoundryAccountName'))), variables('byoFoundryEndpoint'), if(and(parameters('aiFoundryEnabled'), empty(parameters('existingFoundryAccountName'))), reference('aiFoundry').outputs.aoaiInferenceEndpoint.value, ''))))))), createArray(createObject('endpoint', toLower(if(endsWith(if(variables('agentFoundryCreate'), reference('agentFoundry').outputs.aoaiEndpoint.value, if(not(empty(parameters('existingFoundryAccountName'))), variables('byoFoundryEndpoint'), if(and(parameters('aiFoundryEnabled'), empty(parameters('existingFoundryAccountName'))), reference('aiFoundry').outputs.aoaiInferenceEndpoint.value, ''))), '/'), take(if(variables('agentFoundryCreate'), reference('agentFoundry').outputs.aoaiEndpoint.value, if(not(empty(parameters('existingFoundryAccountName'))), variables('byoFoundryEndpoint'), if(and(parameters('aiFoundryEnabled'), empty(parameters('existingFoundryAccountName'))), reference('aiFoundry').outputs.aoaiInferenceEndpoint.value, ''))), max(sub(length(if(variables('agentFoundryCreate'), reference('agentFoundry').outputs.aoaiEndpoint.value, if(not(empty(parameters('existingFoundryAccountName'))), variables('byoFoundryEndpoint'), if(and(parameters('aiFoundryEnabled'), empty(parameters('existingFoundryAccountName'))), reference('aiFoundry').outputs.aoaiInferenceEndpoint.value, '')))), 1), 0)), if(variables('agentFoundryCreate'), reference('agentFoundry').outputs.aoaiEndpoint.value, if(not(empty(parameters('existingFoundryAccountName'))), variables('byoFoundryEndpoint'), if(and(parameters('aiFoundryEnabled'), empty(parameters('existingFoundryAccountName'))), reference('aiFoundry').outputs.aoaiInferenceEndpoint.value, ''))))), 'priority', coalesce(tryGet(tryGet(filter(variables('aoaiApimExtraNorm'), lambda('m', equals(lambdaVariables('m').endpoint, toLower(if(endsWith(if(variables('agentFoundryCreate'), reference('agentFoundry').outputs.aoaiEndpoint.value, if(not(empty(parameters('existingFoundryAccountName'))), variables('byoFoundryEndpoint'), if(and(parameters('aiFoundryEnabled'), empty(parameters('existingFoundryAccountName'))), reference('aiFoundry').outputs.aoaiInferenceEndpoint.value, ''))), '/'), take(if(variables('agentFoundryCreate'), reference('agentFoundry').outputs.aoaiEndpoint.value, if(not(empty(parameters('existingFoundryAccountName'))), variables('byoFoundryEndpoint'), if(and(parameters('aiFoundryEnabled'), empty(parameters('existingFoundryAccountName'))), reference('aiFoundry').outputs.aoaiInferenceEndpoint.value, ''))), max(sub(length(if(variables('agentFoundryCreate'), reference('agentFoundry').outputs.aoaiEndpoint.value, if(not(empty(parameters('existingFoundryAccountName'))), variables('byoFoundryEndpoint'), if(and(parameters('aiFoundryEnabled'), empty(parameters('existingFoundryAccountName'))), reference('aiFoundry').outputs.aoaiInferenceEndpoint.value, '')))), 1), 0)), if(variables('agentFoundryCreate'), reference('agentFoundry').outputs.aoaiEndpoint.value, if(not(empty(parameters('existingFoundryAccountName'))), variables('byoFoundryEndpoint'), if(and(parameters('aiFoundryEnabled'), empty(parameters('existingFoundryAccountName'))), reference('aiFoundry').outputs.aoaiInferenceEndpoint.value, '')))))))), 0), 'priority'), 1), 'weight', coalesce(tryGet(tryGet(filter(variables('aoaiApimExtraNorm'), lambda('m', equals(lambdaVariables('m').endpoint, toLower(if(endsWith(if(variables('agentFoundryCreate'), reference('agentFoundry').outputs.aoaiEndpoint.value, if(not(empty(parameters('existingFoundryAccountName'))), variables('byoFoundryEndpoint'), if(and(parameters('aiFoundryEnabled'), empty(parameters('existingFoundryAccountName'))), reference('aiFoundry').outputs.aoaiInferenceEndpoint.value, ''))), '/'), take(if(variables('agentFoundryCreate'), reference('agentFoundry').outputs.aoaiEndpoint.value, if(not(empty(parameters('existingFoundryAccountName'))), variables('byoFoundryEndpoint'), if(and(parameters('aiFoundryEnabled'), empty(parameters('existingFoundryAccountName'))), reference('aiFoundry').outputs.aoaiInferenceEndpoint.value, ''))), max(sub(length(if(variables('agentFoundryCreate'), reference('agentFoundry').outputs.aoaiEndpoint.value, if(not(empty(parameters('existingFoundryAccountName'))), variables('byoFoundryEndpoint'), if(and(parameters('aiFoundryEnabled'), empty(parameters('existingFoundryAccountName'))), reference('aiFoundry').outputs.aoaiInferenceEndpoint.value, '')))), 1), 0)), if(variables('agentFoundryCreate'), reference('agentFoundry').outputs.aoaiEndpoint.value, if(not(empty(parameters('existingFoundryAccountName'))), variables('byoFoundryEndpoint'), if(and(parameters('aiFoundryEnabled'), empty(parameters('existingFoundryAccountName'))), reference('aiFoundry').outputs.aoaiInferenceEndpoint.value, '')))))))), 0), 'weight'), 1))), createArray()), map(filter(variables('aoaiApimExtraNorm'), lambda('m', 'i', and(not(equals(lambdaVariables('m').endpoint, toLower(if(endsWith(if(variables('agentFoundryCreate'), reference('agentFoundry').outputs.aoaiEndpoint.value, if(not(empty(parameters('existingFoundryAccountName'))), variables('byoFoundryEndpoint'), if(and(parameters('aiFoundryEnabled'), empty(parameters('existingFoundryAccountName'))), reference('aiFoundry').outputs.aoaiInferenceEndpoint.value, ''))), '/'), take(if(variables('agentFoundryCreate'), reference('agentFoundry').outputs.aoaiEndpoint.value, if(not(empty(parameters('existingFoundryAccountName'))), variables('byoFoundryEndpoint'), if(and(parameters('aiFoundryEnabled'), empty(parameters('existingFoundryAccountName'))), reference('aiFoundry').outputs.aoaiInferenceEndpoint.value, ''))), max(sub(length(if(variables('agentFoundryCreate'), reference('agentFoundry').outputs.aoaiEndpoint.value, if(not(empty(parameters('existingFoundryAccountName'))), variables('byoFoundryEndpoint'), if(and(parameters('aiFoundryEnabled'), empty(parameters('existingFoundryAccountName'))), reference('aiFoundry').outputs.aoaiInferenceEndpoint.value, '')))), 1), 0)), if(variables('agentFoundryCreate'), reference('agentFoundry').outputs.aoaiEndpoint.value, if(not(empty(parameters('existingFoundryAccountName'))), variables('byoFoundryEndpoint'), if(and(parameters('aiFoundryEnabled'), empty(parameters('existingFoundryAccountName'))), reference('aiFoundry').outputs.aoaiInferenceEndpoint.value, ''))))))), equals(indexOf(map(variables('aoaiApimExtraNorm'), lambda('c', lambdaVariables('c').endpoint)), lambdaVariables('m').endpoint), lambdaVariables('i'))))), lambda('m', createObject('endpoint', lambdaVariables('m').endpoint, 'priority', coalesce(tryGet(lambdaVariables('m'), 'priority'), 2), 'weight', coalesce(tryGet(lambdaVariables('m'), 'weight'), 1)))))), createObject('value', createArray()))]",
                   "dnsZoneLinkName": {
                     "value": "[variables('apimDnsZoneLinkName')]"
                   }
@@ -13337,7 +13419,7 @@
                     "_generator": {
                       "name": "bicep",
                       "version": "0.47.16.16243",
-                      "templateHash": "12780627327181943450"
+                      "templateHash": "14164349545916337917"
                     }
                   },
                   "parameters": {
@@ -13461,7 +13543,7 @@
                       "type": "array",
                       "defaultValue": [],
                       "metadata": {
-                        "description": "Azure OpenAI / Foundry inference endpoint URLs (e.g. https://aifndry-loom-x.openai.azure.com) for the load-balanced GenAI backend pool. The first is the priority-1 primary; the rest are priority-2 spillover. Empty ⇒ the AI-gateway is not authored even when aoaiApimGatewayEnabled (nothing to point at). Managed-identity auth (no keys)."
+                        "description": "Pool members for the load-balanced GenAI backend pool: objects { endpoint: Azure OpenAI / Foundry inference URL (e.g. https://aifndry-loom-x.openai.azure.com), priority: 1-5 (1 = PTU primary, 2 = pay-go spillover; default 2), weight: 1-100 (default 1) }. The caller (admin-plane main.bicep) supplies them deduped by endpoint. Empty ⇒ the AI-gateway is not authored even when aoaiApimGatewayEnabled (nothing to point at). Managed-identity auth (no keys)."
                       }
                     },
                     "aoaiTokensPerMinute": {
@@ -13762,7 +13844,7 @@
                       "name": "[format('{0}/{1}', format('apim-csa-loom-{0}', parameters('location')), format('aoai-backend-{0}', copyIndex()))]",
                       "properties": {
                         "description": "[format('Loom GenAI backend {0} — Azure OpenAI (managed-identity auth).', copyIndex())]",
-                        "url": "[format('{0}/openai', parameters('aoaiBackendEndpoints')[copyIndex()])]",
+                        "url": "[format('{0}/openai', parameters('aoaiBackendEndpoints')[copyIndex()].endpoint)]",
                         "protocol": "http",
                         "circuitBreaker": {
                           "rules": [
@@ -13807,8 +13889,8 @@
                               "count": "[length(parameters('aoaiBackendEndpoints'))]",
                               "input": {
                                 "id": "[resourceId('Microsoft.ApiManagement/service/backends', format('apim-csa-loom-{0}', parameters('location')), format('aoai-backend-{0}', copyIndex('services')))]",
-                                "priority": "[if(equals(copyIndex('services'), 0), 1, 2)]",
-                                "weight": 1
+                                "priority": "[coalesce(tryGet(parameters('aoaiBackendEndpoints')[copyIndex('services')], 'priority'), 2)]",
+                                "weight": "[coalesce(tryGet(parameters('aoaiBackendEndpoints')[copyIndex('services')], 'weight'), 1)]"
                               }
                             }
                           ]
@@ -13832,7 +13914,7 @@
                           "https"
                         ],
                         "subscriptionRequired": false,
-                        "serviceUrl": "[format('{0}/openai', parameters('aoaiBackendEndpoints')[0])]"
+                        "serviceUrl": "[format('{0}/openai', parameters('aoaiBackendEndpoints')[0].endpoint)]"
                       },
                       "dependsOn": [
                         "[resourceId('Microsoft.ApiManagement/service', format('apim-csa-loom-{0}', parameters('location')))]"

@@ -53,7 +53,7 @@ Each criterion names the value or output that would make it fail.
 - `docs/fiab/apim-ai-gateway.md` (created here).
 
 ## Must NOT touch
-- The `loomBackends` switches `aoaiGateway`/`aoaiViaApim` values (WB1). - `capacity` (WC). - Any `params/*.bicepparam` except adding the new param to NONE of them (default empty array). - `apps/**`. - `PRPs/active/loom-api-gateway-plane/**`.
+- The `loomBackends` switches `aoaiGateway`/`aoaiViaApim` values (WB1). - `capacity` (WC). - Any `params/*.bicepparam` except adding the new param to NONE of them (default empty array). - `apps/**`, EXCEPT the generated artifact `apps/fiab-console/deploy-templates/main.json`, which MUST be regenerated (never hand-edited) with `az bicep build -f platform/fiab/bicep/main.bicep --outfile apps/fiab-console/deploy-templates/main.json` so the `deploy-template-sync` guard (#2945) stays green; operator-approved plan fix 2026-11-28. - `PRPs/active/loom-api-gateway-plane/**`.
 
 ## Consumes
 - `apim-W00` receipt (no blocking negative). - Existing M4 pool/circuit-breaker (`PRPs/completed/model-strategy/PRP.md`).

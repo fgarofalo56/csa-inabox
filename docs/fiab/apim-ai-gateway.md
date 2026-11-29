@@ -24,6 +24,14 @@ Members are derived in `platform/fiab/bicep/modules/admin-plane/main.bicep`
   `/`; members are then deduped by that value, **first occurrence wins** (so the
   Loom endpoint's priority 1 beats a BYO duplicate). No two backends ever share a
   URL. Entries with a missing or empty `endpoint` are dropped.
+- **BYO override of the Loom endpoint.** A BYO entry whose normalised URL equals
+  the Loom endpoint does not add a member; it OVERRIDES the Loom member's
+  `priority` and/or `weight` (only the fields it sets). Use this to make a BYO PTU
+  the sole priority-1 member while demoting the Loom pay-go endpoint:
+  `{ endpoint: <ptu>, priority: 1 }` plus `{ endpoint: <loom endpoint>, priority: 2 }`.
+  Without it the Loom endpoint stays priority 1 and shares group 1 with a BYO PTU.
+- **Typed input.** `endpoint: string`, `priority: int?` and `weight: int?`, each
+  1-100; the Bicep compiler rejects anything else.
 - **An empty pool authors nothing.** With zero members, or with the gateway not
   opted in, no backend, pool, `loom-aoai` API or gateway policy is authored
   (`aoaiGatewayActive`).

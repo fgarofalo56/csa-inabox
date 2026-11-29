@@ -79,21 +79,33 @@ def _bicep_literal(value: object) -> str:
 
 
 def _lift_derivation() -> str:
-    """The contiguous var block in main.bicep that builds the pool members."""
+    """The contiguous block in main.bicep from the Loom URL normalisation through the
+    final guarded aoaiApimBackendEndpoints var."""
     text = MAIN_BICEP.read_text(encoding="utf-8").replace("\r\n", "\n")
-    m = re.search(r"^var aoaiApimLoomMembers\b.*?^var aoaiApimPoolMembers\b[^\n]*\n", text, re.S | re.M)
-    assert m, "derivation block aoaiApimLoomMembers..aoaiApimPoolMembers not found in main.bicep"
+    m = re.search(r"^var aoaiApimLoomUrl\b.*?^var aoaiApimBackendEndpoints\b[^\n]*\n", text, re.S | re.M)
+    assert m, "derivation block aoaiApimLoomUrl..aoaiApimBackendEndpoints not found in main.bicep"
     return m.group(0)
 
 
-def _derive(tmp_path: Path, loom_endpoint: str, extras: list[dict]) -> list[dict]:
+def _derive(
+    tmp_path: Path,
+    loom_endpoint: str,
+    extras: list[dict],
+    *,
+    apim_enabled: bool = True,
+    existing_apim: str = "",
+    gateway: bool = True,
+) -> list[dict]:
     param = tmp_path / "derive.bicepparam"
     param.write_text(
         "using none\n\n"
         f"var loomAoaiEndpointValue = {_bicep_literal(loom_endpoint)}\n"
         f"var aoaiApimExtraEndpoints = {_bicep_literal(extras)}\n"
+        f"var apimEnabled = {_bicep_literal(apim_enabled)}\n"
+        f"var existingApimName = {_bicep_literal(existing_apim)}\n"
+        f"var aoaiApimGatewayEnabled = {_bicep_literal(gateway)}\n"
         f"{_lift_derivation()}\n"
-        "param members = aoaiApimPoolMembers\n",
+        "param members = aoaiApimBackendEndpoints\n",
         encoding="utf-8",
     )
     proc = _run(["build-params", str(param), "--stdout"])
@@ -215,9 +227,35 @@ class TestDerivation:
         assert urls == ["https://aifndry-loom.openai.azure.com", "https://dup.openai.azure.com"]
         assert [m["priority"] for m in members] == [1, 2], "first occurrence must win"
 
+    def test_byo_override_of_loom_endpoint_demotes_it(self, tmp_path: Path) -> None:
+        # BYO PTU at priority 1 PLUS an entry equal to the Loom endpoint at
+        # priority 2. Breaks if the Loom member stays hard-coded at priority 1
+        # (two priority-1 members, [1,1]) or if the override entry is added as a
+        # duplicate third member.
+        extras = [PTU, {"endpoint": "HTTPS://aifndry-loom.openai.azure.com/", "priority": 2, "weight": 5}]
+        members = _derive(tmp_path, LOOM, extras)
+        by_url = {m["endpoint"]: m for m in members}
+        assert len(members) == 2, f"override must not add a third member: {members}"
+        assert by_url["https://aoai-ptu.openai.azure.com"]["priority"] == 1
+        assert by_url["https://aifndry-loom.openai.azure.com"]["priority"] == 2, "Loom priority not overridden"
+        assert by_url["https://aifndry-loom.openai.azure.com"]["weight"] == 5, "Loom weight not overridden"
+
+    def test_guard_gateway_off_yields_no_members(self, tmp_path: Path) -> None:
+        # Breaks if the aoaiApimGatewayEnabled conjunct is deleted (2 members would survive).
+        assert _derive(tmp_path, LOOM, [PTU], gateway=False) == []
+
+    def test_guard_existing_apim_yields_no_members(self, tmp_path: Path) -> None:
+        # Breaks if the empty(existingApimName) conjunct is deleted: a BYO APIM
+        # must never get a Loom-authored pool.
+        assert _derive(tmp_path, LOOM, [PTU], existing_apim="customer-apim") == []
+
+    def test_guard_apim_disabled_yields_no_members(self, tmp_path: Path) -> None:
+        # Breaks if the apimEnabled conjunct is deleted.
+        assert _derive(tmp_path, LOOM, [PTU], apim_enabled=False) == []
+
     def test_blank_entries_dropped(self, tmp_path: Path) -> None:
-        # Breaks if a BYO entry with no/empty endpoint becomes a backend with url '/openai'.
-        members = _derive(tmp_path, LOOM, [{"priority": 1}, {"endpoint": ""}])
+        # Breaks if a BYO entry with an empty endpoint becomes a backend with url '/openai'.
+        members = _derive(tmp_path, LOOM, [{"endpoint": "", "priority": 1}])
         assert [m["endpoint"] for m in members] == ["https://aifndry-loom.openai.azure.com"]
 
 
