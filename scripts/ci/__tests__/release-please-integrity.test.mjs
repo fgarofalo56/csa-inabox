@@ -205,6 +205,35 @@ test('MUTATION: re-introducing a producer-less context on the REAL file is caugh
   assert.ok(ids.includes('producerless-context'), `expected producerless-context, got ${ids}`);
 });
 
+test('MUTATION (#5341): swapping the two release-please tokens on the REAL file is caught', () => {
+  // The checked-in file is CRLF; normalise so the verbatim anchors below match.
+  const text = readFileSync(WORKFLOW, 'utf8').replace(/\r\n/g, '\n');
+  const pr = 'token: ${{ secrets.GITHUB_TOKEN }}\n          skip-github-release: true';
+  const rel = 'token: ${{ steps.app_token.outputs.token }}\n          skip-github-pull-request: true';
+  assert.ok(text.includes(pr) && text.includes(rel), 'both real call sites must exist verbatim');
+  const swapped = text
+    .replace(pr, 'token: @@A@@\n          skip-github-release: true')
+    .replace(rel, 'token: ${{ secrets.GITHUB_TOKEN }}\n          skip-github-pull-request: true')
+    .replace('token: @@A@@', 'token: ${{ steps.app_token.outputs.token }}');
+  assert.notEqual(swapped, text, 'the mutation must actually apply');
+  const ids = judgeWorkflow(swapped).failures.map((f) => f.id);
+  assert.ok(ids.includes('release-call-token'), `expected release-call-token, got ${ids}`);
+  assert.ok(ids.includes('pr-call-token'), `expected pr-call-token, got ${ids}`);
+  // Positive control: the unmutated real file raises neither.
+  const clean = judgeWorkflow(text).failures.map((f) => f.id);
+  assert.ok(!clean.includes('release-call-token') && !clean.includes('pr-call-token'), `real file: ${clean}`);
+});
+
+test('MUTATION (#5341): dropping permission-workflows or a skip flag on the REAL file is caught', () => {
+  const text = readFileSync(WORKFLOW, 'utf8');
+  const noWf = text.replace('permission-workflows: write', 'permission-checks: read');
+  assert.notEqual(noWf, text, 'the mutation must actually apply');
+  assert.ok(judgeWorkflow(noWf).failures.some((f) => f.id === 'app-token-no-workflows'));
+  const noSkip = text.replace('skip-github-release: true', '');
+  assert.notEqual(noSkip, text, 'the mutation must actually apply');
+  assert.ok(judgeWorkflow(noSkip).failures.some((f) => f.id === 'skip-flags-misplaced'));
+});
+
 test('MUTATION: re-introducing a synthetic success post on the REAL file is caught', () => {
   const text = readFileSync(WORKFLOW, 'utf8');
   // The exact shape #3393 records: a second unconditional success status.
@@ -264,6 +293,19 @@ test('the guard reads LOGICAL lines — a continuation-split success post is sti
     'jobs:',
     '  j:',
     '    steps:',
+    '      - uses: googleapis/release-please-action@abc',
+    '        with:',
+    '          token: ${{ secrets.GITHUB_TOKEN }}',
+    '          skip-github-release: true',
+    '      - uses: actions/create-github-app-token@abc',
+    '        id: app_token',
+    '        with:',
+    '          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}',
+    '          permission-workflows: write',
+    '      - uses: googleapis/release-please-action@abc',
+    '        with:',
+    '          token: ${{ steps.app_token.outputs.token }}',
+    '          skip-github-pull-request: true',
     '      - run: |',
     '          REQUIRED_CHECKS=(',
     ...Array.from({ length: MIN_REQUIRED_CONTEXTS }, (_, i) => `            "C${i}|p.yml"`),

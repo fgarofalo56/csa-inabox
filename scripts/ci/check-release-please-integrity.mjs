@@ -246,7 +246,85 @@ export function judgeWorkflow(text, opts = {}) {
     }
   }
 
+  // I7 (#5341) — release creation uses a GitHub App token, release-PR
+  //      management keeps GITHUB_TOKEN, and the skip flags sit on the right calls.
+  judgeTokenSplit(text, fail);
+
   return { ok: failures.length === 0, failures };
+}
+
+/**
+ * Split the workflow into step blocks (comment lines dropped) keyed by the
+ * `- ` list marker's indent.
+ * @param {string} text
+ * @returns {string[]}
+ */
+function stepBlocks(text) {
+  const blocks = [];
+  let cur = null;
+  let indent = -1;
+  for (const raw of String(text).split(/\r?\n/)) {
+    if (/^\s*#/.test(raw)) continue;
+    const m = raw.match(/^(\s*)-\s+\S/);
+    if (m && (cur === null || m[1].length <= indent)) {
+      cur = [raw];
+      indent = m[1].length;
+      blocks.push(cur);
+    } else if (cur) {
+      cur.push(raw);
+    }
+  }
+  return blocks.map((b) => b.join('\n'));
+}
+
+function judgeTokenSplit(text, fail) {
+  const blocks = stepBlocks(text);
+  const rp = blocks.filter((b) => /uses:\s*googleapis\/release-please-action@/.test(b));
+  const mint = blocks.filter((b) => /uses:\s*actions\/create-github-app-token@/.test(b));
+  if (rp.length !== 2) {
+    fail(
+      'release-please-call-count',
+      `expected exactly 2 release-please-action steps (PR management + release creation), found ${rp.length}`,
+    );
+    return;
+  }
+  const prCall = rp.filter((b) => /^\s*skip-github-release:\s*true\s*$/m.test(b));
+  const relCall = rp.filter((b) => /^\s*skip-github-pull-request:\s*true\s*$/m.test(b));
+  if (prCall.length !== 1 || relCall.length !== 1 || prCall[0] === relCall[0]) {
+    fail(
+      'skip-flags-misplaced',
+      'one release-please call must carry `skip-github-release: true` (PR management) and the OTHER `skip-github-pull-request: true` (release creation); a call with both, or neither, breaks the split',
+    );
+    return;
+  }
+  if (!/^\s*token:\s*\$\{\{\s*secrets\.GITHUB_TOKEN\s*\}\}\s*$/m.test(prCall[0])) {
+    fail(
+      'pr-call-token',
+      'the release-PR call must keep `token: ${{ secrets.GITHUB_TOKEN }}` — the header\'s dispatch/status-bridging design depends on the PR being GITHUB_TOKEN-authored',
+    );
+  }
+  const idMatch = relCall[0].match(/^\s*token:\s*\$\{\{\s*steps\.([A-Za-z0-9_-]+)\.outputs\.token\s*\}\}\s*$/m);
+  if (!idMatch || /GITHUB_TOKEN/.test(relCall[0].replace(/^\s*#.*$/gm, ''))) {
+    fail(
+      'release-call-token',
+      'the release-creation call must use a minted App token (`token: ${{ steps.<id>.outputs.token }}`), never GITHUB_TOKEN: GITHUB_TOKEN cannot create a tag on a commit whose workflows differ from the head (#5341)',
+    );
+    return;
+  }
+  const minter = mint.find((b) => new RegExp(`^\\s*(?:-\\s+)?id:\\s*${idMatch[1]}\\s*$`, 'm').test(b));
+  if (!minter) {
+    fail('release-token-unminted', `the release call reads steps.${idMatch[1]}.outputs.token but no actions/create-github-app-token step has that id`);
+  } else {
+    if (!/^\s*permission-workflows:\s*write\s*$/m.test(minter)) {
+      fail('app-token-no-workflows', 'the App token step does not request `permission-workflows: write`, the permission whose absence caused #5341');
+    }
+    if (!/^\s*private-key:\s*\$\{\{\s*secrets\.RELEASE_APP_PRIVATE_KEY\s*\}\}\s*$/m.test(minter)) {
+      fail('app-token-key-source', 'the App token step must read `private-key` from secrets.RELEASE_APP_PRIVATE_KEY');
+    }
+    if (blocks.indexOf(minter) > blocks.indexOf(relCall[0])) {
+      fail('app-token-order', 'the App token is minted AFTER the release call that reads it');
+    }
+  }
 }
 
 // ── EMBEDDED CONTROLS ───────────────────────────────────────────────────────
@@ -257,6 +335,22 @@ const GOOD = [
   'jobs:',
   '  release-please:',
   '    steps:',
+  '      - uses: googleapis/release-please-action@abc # v5',
+  '        id: release_pr',
+  '        with:',
+  '          token: ${{ secrets.GITHUB_TOKEN }}',
+  '          skip-github-release: true',
+  '      - uses: actions/create-github-app-token@abc # v3',
+  '        id: app_token',
+  '        with:',
+  '          app-id: ${{ vars.RELEASE_APP_ID }}',
+  '          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}',
+  '          permission-workflows: write',
+  '      - uses: googleapis/release-please-action@abc # v5',
+  '        id: release',
+  '        with:',
+  '          token: ${{ steps.app_token.outputs.token }}',
+  '          skip-github-pull-request: true',
   '      - run: |',
   '          REQUIRED_CHECKS=(',
   ...Array.from({ length: MIN_REQUIRED_CONTEXTS }, (_, i) => `            "Ctx ${i}|producer.yml"`),
@@ -367,6 +461,33 @@ export const SELF_TEST_CASES = [
     name: 'an unpinned query merely ECHOED as operator advice is NOT flagged',
     text: `${GOOD}\n          echo "::error::  gh api repos/o/r/actions/runs?head_sha=abc --jq .path"`,
     expect: null,
+  },
+  {
+    name: 'SWAPPED tokens (release call on GITHUB_TOKEN, PR call on the App token) are caught',
+    text: GOOD.replace('token: ${{ secrets.GITHUB_TOKEN }}', 'token: ${{ steps.TMP.outputs.token }}')
+      .replace('token: ${{ steps.app_token.outputs.token }}', 'token: ${{ secrets.GITHUB_TOKEN }}')
+      .replace('token: ${{ steps.TMP.outputs.token }}', 'token: ${{ steps.app_token.outputs.token }}'),
+    expect: 'release-call-token',
+  },
+  {
+    name: 'a release call on GITHUB_TOKEN is caught (#5341)',
+    text: GOOD.replace('token: ${{ steps.app_token.outputs.token }}', 'token: ${{ secrets.GITHUB_TOKEN }}'),
+    expect: 'release-call-token',
+  },
+  {
+    name: 'the PR call moved off GITHUB_TOKEN is caught',
+    text: GOOD.replace('          token: ${{ secrets.GITHUB_TOKEN }}\n', '          token: ${{ steps.app_token.outputs.token }}\n'),
+    expect: 'pr-call-token',
+  },
+  {
+    name: 'a missing skip-github-release flag is caught',
+    text: GOOD.replace('          skip-github-release: true\n', ''),
+    expect: 'skip-flags-misplaced',
+  },
+  {
+    name: 'an App token without permission-workflows is caught',
+    text: GOOD.replace('          permission-workflows: write\n', ''),
+    expect: 'app-token-no-workflows',
   },
   {
     name: 'a success site on a BACKSLASH CONTINUATION is still seen (#3420)',
