@@ -558,10 +558,20 @@ test('CONTROL: the pre-existing independent lanes are untouched', () => {
     path.join(REPO_ROOT, '.github/workflows/fiab-console-ci.yml'),
     'utf8',
   );
-  const nodeTestJob = extractJobBlock(consoleCi, 'node-test-suites');
-  assert.ok(nodeTestJob, 'fiab-console-ci.yml lost its node-test-suites job');
-  assert.equal(findInvocation(nodeTestJob, RUNNER_PATH).found, true);
-  assert.ok(extractJobBlock(consoleCi, 'loom-sharing'), 'the loom-sharing control job was removed');
+  // #5529 L2: the duplicate `node-test-suites` job was removed on purpose (it
+  // re-ran this runner, which the required `guardrails` job already runs). Pin
+  // that it stays gone, and that its one unique step was moved, not dropped.
+  assert.equal(
+    extractJobBlock(consoleCi, 'node-test-suites'),
+    null,
+    'the duplicate node-test-suites job came back',
+  );
+  const sharingJob = extractJobBlock(consoleCi, 'loom-sharing');
+  assert.ok(sharingJob, 'the loom-sharing control job was removed');
+  assert.ok(
+    sharingJob.includes('scripts/ci/check-canvas-dock-resizable.mjs'),
+    'the canvas-dock ratchet lost its lane',
+  );
 
   const guardrails = fs.readFileSync(
     path.join(REPO_ROOT, '.github/workflows/loom-guardrails.yml'),

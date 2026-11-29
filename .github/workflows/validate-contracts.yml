@@ -12,6 +12,13 @@ on:
     paths:
       - 'examples/*/contracts/**'
 
+concurrency:
+  # #5529 L2 -- same shape as loom-guardrails.yml: a superseded PR push cancels the old run;
+  # push/dispatch/schedule/merge_group go per-SHA so a main commit is never left without a
+  # verdict (scripts/ci/check-required-lane-concurrency.mjs, #3426).
+  group: validate-contracts-${{ github.ref }}-${{ github.event_name == 'pull_request' && 'pr' || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   validate-contracts:
     name: Validate Contracts

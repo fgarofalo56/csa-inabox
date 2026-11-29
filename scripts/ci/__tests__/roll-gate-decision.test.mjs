@@ -798,7 +798,16 @@ test('COUPLING GUARD: fiab-console-ci actually emits job names this gate recogni
   // The UNEXPANDED template is the placeholder shape: prefixed, but not a shard.
   assert.ok(nameTemplate[1].startsWith(VITEST_SHARD_NAME_PREFIX));
   assert.doesNotMatch(nameTemplate[1], VITEST_SHARD_NAME_RE);
-  assert.equal(nameTemplate[1], SKIPPED_MATRIX.name, 'the measured placeholder fixture is stale');
+  // The fixture is a MEASURED 4-way placeholder (2026-09-23) and stays verbatim;
+  // the matrix is now wider (#5529 L2), so compare everything but the
+  // denominator. The denominator itself is pinned to values.length below.
+  // WHAT WOULD MAKE THIS FAIL: renaming the job prefix/suffix (not the width).
+  const noDenominator = (s) => s.replace(/\/\d+$/, '/N');
+  assert.equal(
+    noDenominator(nameTemplate[1]),
+    noDenominator(SKIPPED_MATRIX.name),
+    'the measured placeholder fixture is stale',
+  );
 
   // Every EXPANDED name must be one this gate can adjudicate, and the
   // denominator baked into the name must agree with the matrix length.
@@ -821,6 +830,14 @@ test('COUPLING GUARD: fiab-console-ci actually emits job names this gate recogni
     mergeBlock.includes(`\n    name: ${VITEST_CHECK_NAME}\n`),
     `the merge job must still be named '${VITEST_CHECK_NAME}' — the roll gate reads a check-run of exactly that name`,
   );
+
+  // The aggregator's missing-blob loop and blob file names must cover EXACTLY
+  // the matrix. WHAT WOULD MAKE THIS FAIL: `seq 1 5` (or `-5.json`) against a
+  // 6-way matrix -- a 6th shard that never ran would otherwise go unnoticed.
+  const loop = /for s in \$\(seq 1 (\d+)\); do\s+test -f "\.vitest-reports\/blob-\$s-(\d+)\.json"/.exec(mergeBlock);
+  assert.ok(loop, 'could not read the aggregator missing-blob loop (`seq 1 N` + blob-$s-N.json)');
+  assert.equal(Number(loop[1]), values.length, `aggregator loops over ${loop[1]} shards but the matrix has ${values.length}`);
+  assert.equal(Number(loop[2]), values.length, `aggregator blob name says -${loop[2]}.json but the matrix has ${values.length}`);
 
   // ── THE N-SENSITIVITY TRIPWIRE ─────────────────────────────────────────
   // The per-shard floor is a fixed number while a real shard's execution time
