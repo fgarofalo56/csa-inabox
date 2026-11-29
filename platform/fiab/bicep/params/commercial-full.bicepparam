@@ -511,6 +511,16 @@ param loomSelfHostedIrEnabled = true
 // and because the deployment is incremental a live budget is left untouched and
 // still alerting. Without this line that export is INERT.
 param observabilityConfig = {
+  // APIM AI gateway default-ON (WB1, #4442). Explicit beats default: the admin-plane
+  // loomBackends default is REPLACED by the root object, so THIS is the lever. Two
+  // separable switches: aoaiGateway authors the gateway, aoaiViaApim routes the console
+  // through it. OPT OUT: set aoaiViaApim '' (routing off, gateway stays authored) and/or
+  // aoaiGateway '' (no gateway). See docs/fiab/apim-ai-gateway.md "Opt out".
+  // Commercial (full): exercised estate; receipts are WB1-3.
+  backendOverrides: {
+    aoaiGateway: 'apim'
+    aoaiViaApim: 'true'
+  }
   // API Gateway Plane W1-2 - GatewayLlmLogs APIM diagnostic category. W0-9: offered on Commercial.
   apiplaneLlmLogs: true
   programBudgetStartDate: readEnvironmentVariable('LOOM_PROGRAM_BUDGET_START_DATE', '')

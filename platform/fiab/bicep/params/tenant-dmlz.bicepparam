@@ -336,6 +336,16 @@ param loomSelfHostedIrEnabled = true
 
 // API Gateway Plane W1-2 - GatewayLlmLogs APIM diagnostic category. W0-9: offered on Commercial.
 param observabilityConfig = {
+  // APIM AI gateway default-ON (WB1, #4442). Explicit beats default: the admin-plane
+  // loomBackends default is REPLACED by the root object, so THIS is the lever. Two
+  // separable switches: aoaiGateway authors the gateway, aoaiViaApim routes the console
+  // through it. OPT OUT: set aoaiViaApim '' (routing off, gateway stays authored) and/or
+  // aoaiGateway '' (no gateway). See docs/fiab/apim-ai-gateway.md "Opt out".
+  // Tenant DMLZ (Commercial cloud): exercised estate; receipts are WB1-3.
+  backendOverrides: {
+    aoaiGateway: 'apim'
+    aoaiViaApim: 'true'
+  }
   apiplaneLlmLogs: true
   // Health console bind (#5346): resolved from the deployed estate by
   // scripts/csa-loom/resolve-health-console-binding.sh so a bicep re-render of loom-console does not blank them.
