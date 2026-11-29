@@ -1597,9 +1597,8 @@ async function callAoai(
       ? `${call.endpoint}/openai/deployments/${encodeURIComponent(call.deployment)}/chat/completions?api-version=${call.apiVersion}`
       : url;
     const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json', ...aoaiApimHeaders(call) };
-    // #5547: a reasoning deployment rejects function tools at its default
-    // reasoning_effort — sendWithReasoningFallbacks resends once with
-    // reasoning_effort:'none' (and, as before, once without temperature).
+    // #5547: a reasoning deployment rejects tools at its default reasoning_effort; resend once
+    // with reasoning_effort:'none' (and, as before, once without temperature).
     const send = async (shape: { withTemperature: boolean; reasoningEffort?: string }) =>
       fetchWithTimeout(attemptUrl, {
         method: 'POST',
