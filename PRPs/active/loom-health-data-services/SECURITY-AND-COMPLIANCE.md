@@ -107,6 +107,25 @@ evidence list an agency authorization package needs from the platform.
   param, never a hard-coded host.
 - WAF: OWASP CRS 3.2 with FHIR/DICOMweb-specific exclusions (large multipart
   bodies for STOW-RS, `Prefer: respond-async`), rate-limit rules per tenant key.
+- **Tenant FHIR base through Front Door (#5495; operator decision 2026-11-29).**
+  The FHIR base is served by the existing Front Door Premium profile on a dedicated
+  endpoint with its own WAF policy (Prevention, DRS 2.1). Front Door refuses a
+  self-signed or internal-CA certificate on an HTTPS origin and cannot take a custom
+  root (Learn: azure/frontdoor/end-to-end-tls), so the Front Door to App Gateway leg
+  is **plain HTTP inside Front Door Premium Private Link** and TLS terminates at Front
+  Door. **End-to-end-TLS trade-off for PHI:** PHI crosses that one leg in clear text.
+  Compensating controls: the leg is Private Link on the Microsoft backbone and never
+  public; the gateway public listener is locked to Front Door (NSG deny for Internet
+  inbound, applied only after a fail-closed read through Front Door), so no internet
+  path bypasses the WAF; the gateway WAF (OWASP 3.2, body inspection) and the PDP (every
+  request, at the engine) still apply. Residual risk, accepted for the Front Door
+  boundaries: clear text between the Front Door edge and the gateway, and inside the
+  stamp VNet as before. A deployment that requires TLS on every hop uses a CA
+  certificate on the stamp gateway and the stamp ingress URL (the IL5 and DoD path,
+  which has no Front Door). Per-cloud status: Commercial and GCC-High supported in
+  code, not deployed; IL5 and DoD no Front Door, supported in code with a warning; GCC
+  never exercised. Detail: `docs/fiab/health/security.md` "Tenant FHIR base through
+  Front Door".
 
 ## 6. Audit
 

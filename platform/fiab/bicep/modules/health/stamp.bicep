@@ -93,6 +93,12 @@ param issuedTlsSecretUri string = ''
 @maxValue(1000000)
 param wafClientRateLimitPerMinute int = 6000
 
+@description('#5495: Front Door Premium reaches the gateway over Private Link (the FHIR base is served through Front Door). true = the gateway gets a Private Link configuration on its public frontend and an HTTP listener for that path, and the network gets the Private Link subnet. Decided by health.bicep from inputs only.')
+param frontDoorPrivateLinkEnabled bool = false
+
+@description('#5495 decision 3: the gateway public listener is reachable from Front Door only (NSG, network.bicep). deploy-health sets it after a fail-closed read through Front Door.')
+param publicListenerLocked bool = false
+
 @description('Audit blob retention in days applied as an Unlocked version-level immutability policy. 2190 = 6 years (45 CFR 164.316). Locking is irreversible and left to the operator.')
 param auditRetentionDays int = 2190
 
@@ -219,6 +225,8 @@ module network 'network.bicep' = {
     egressMode: egressMode
     acrLoginServer: acrLoginServer
     acrPrivateLinkEnabled: acrPrivateLinkEnabled
+    frontDoorPrivateLinkEnabled: frontDoorPrivateLinkEnabled
+    publicListenerLocked: publicListenerLocked
     extraAllowedFqdns: extraAllowedFqdns
     extraDnsLinkVnetIds: extraDnsLinkVnetIds
     tags: stampTags
@@ -400,6 +408,8 @@ module ingress 'ingress.bicep' = {
     issuedTlsSecretUri: issuedTlsSecretUri
     issuedCertificateName: issuedCertificateName
     wafClientRateLimitPerMinute: wafClientRateLimitPerMinute
+    frontDoorPrivateLinkEnabled: frontDoorPrivateLinkEnabled
+    privateLinkSubnetId: network.outputs.agwPrivateLinkSubnetId
     keyVaultId: keyvault.outputs.vaultId
     minCapacity: p.agwMin
     maxCapacity: p.agwMax
@@ -454,6 +464,11 @@ output stamp object = {
   ingressTlsSecretUri: ingress.outputs.tlsSecretUri
   ingressTlsExpectedIssuedSecretUri: ingress.outputs.tlsExpectedIssuedSecretUri
   wafPolicyId: ingress.outputs.wafPolicyId
+  // #5495: what the Front Door origin points at (empty / 0 when Front Door Private Link is not enabled).
+  ingressGatewayId: ingress.outputs.gatewayId
+  ingressFrontendName: ingress.outputs.privateLinkFrontendName
+  ingressFrontDoorPort: ingress.outputs.frontDoorListenerPort
+  ingressPublicListenerLocked: publicListenerLocked
 }
 
 @description('Stamp PG role-job identity (#5422 decision 10): a PostgreSQL Entra administrator federated to the ServiceAccount loom-health/lhds-pg-admin. The control plane reads it from the lhds-stamp-<id> deployment outputs.')

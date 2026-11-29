@@ -52,7 +52,10 @@
 //     which has no path to the control plane, and healthIssuerState says so),
 //   authIssuerUrl, authFhirBaseUrl (optional overrides: authIssuerUrl defaults to https://<Front Door issuer
 //     endpoint host>/auth when frontDoor is set, else https://<stamp ingress fqdn>/auth; authFhirBaseUrl
-//     defaults to https://<stamp ingress fqdn>), authAsClientId (the Entra app loom-health-cp-as; supplied by
+//     defaults to https://<Front Door FHIR endpoint host> when frontDoor is set (#5495: the tenant FHIR base is served
+//     through Front Door over Private Link, a dedicated endpoint and WAF; the engines' pinned server address and the
+//     routing registry's stamp base follow it, so token aud and engine base stay equal), else https://<stamp ingress
+//     fqdn>), authAsClientId (the Entra app loom-health-cp-as; supplied by
 //     deploy-health.yml; reported in healthControlPlaneState.authServerMissing when empty), authGraphConsentUrl
 //     (optional), authSigningKeyId (optional; default = a key created in the stamp vault),
 //   apim (object; publishes the lhds-tenant-routing fragment and grants the APIM identity
@@ -95,6 +98,9 @@ param issuedTlsSecretUri string = ''
 @description('#5439: the sha256 digest (sha256:<64 lowercase hex>) of loom-health-fhir:<controlPlaneConfig.imageTag> in the hub registry. deploy-health.yml resolves it before the deploy and passes it to BOTH health.bicep deployments. Non-empty = the control plane gets the DIGEST-pinned reference <acr>/loom-health-fhir@<digest> as LOOM_HEALTH_CP_FHIR_IMAGE, so a new build changes the reference and every engine\'s rendered revision, and the drift reconciler re-applies every engine. Empty = the tag reference (other callers; a node with the tag cached keeps the old image). A malformed value fails any deployment that renders the FHIR image (the PDP is deployed); with no PDP it is unused.')
 @maxLength(71)
 param fhirImageDigest string = ''
+
+@description('#5495 decision 3: lock the stamp App Gateway public listener to Front Door only (the gateway subnet NSG drops the Internet allow for 80/443 and denies Internet inbound). Ignored unless the FHIR route through Front Door is deployed (controlPlaneConfig.frontDoor). deploy-health.yml passes true only after a fail-closed read of the FHIR path through Front Door, and keeps it true on a stamp that is already locked: a redeploy without it would re-open the public listener.')
+param publicListenerLocked bool = false
 
 @description('Skip role assignments (re-deploys where the deployer cannot write RBAC).')
 param skipRoleGrants bool = false
@@ -144,6 +150,9 @@ module healthStamp 'modules/health/stamp.bicep' = if (healthDeploy) {
     tlsCertificateSecretUri: string(healthConfig.?tlsCertificateSecretUri ?? '')
     selfSignedTlsEnabled: bool(healthConfig.?selfSignedTls ?? true)
     issuedTlsSecretUri: issuedTlsSecretUri
+    // #5495: decided from inputs only (fdFhirDeploy), so the stamp does not wait on a Front Door module.
+    frontDoorPrivateLinkEnabled: fdFhirDeploy
+    publicListenerLocked: fdFhirDeploy && publicListenerLocked
     wafClientRateLimitPerMinute: int(healthConfig.?wafClientRateLimitPerMinute ?? 6000)
     auditRetentionDays: int(healthConfig.?auditRetentionDays ?? 2190)
     logRetentionDays: int(healthConfig.?logRetentionDays ?? 90)
@@ -207,7 +216,12 @@ var fdResourceGroup = string(fdCfg.?resourceGroup ?? hubResourceGroup)
 var fdIssuerDeploy = cpDeploy && cpPlatform == 'containerApps' && !empty(fdProfileName)
 var cpStampIssuerUrl = empty(cpIngressFqdn) ? '' : 'https://${cpIngressFqdn}/auth'
 var cpAuthIssuerUrl = string(controlPlaneConfig.?authIssuerUrl ?? (fdIssuerDeploy ? healthAuthEndpoint!.outputs.issuerUrl : cpStampIssuerUrl))
-var cpAuthFhirBaseUrl = string(controlPlaneConfig.?authFhirBaseUrl ?? (empty(cpIngressFqdn) ? '' : 'https://${cpIngressFqdn}'))
+// #5495: the tenant FHIR base is served through Front Door over Private Link on its own endpoint (afd-fhir.bicep), so the
+// edge base the AS derives aud / iss / fhirUser from is that host. It needs the Front Door profile, a resource group for it,
+// and the control plane (the AS lives there); no boundary term: IL5 / DoD have no profile in their params, so they keep the
+// stamp ingress URL and healthFhirEdgeState says why. controlPlaneConfig.authFhirBaseUrl (a custom domain) still wins.
+var fdFhirDeploy = cpDeploy && !empty(fdProfileName) && !empty(fdResourceGroup)
+var cpAuthFhirBaseUrl = string(controlPlaneConfig.?authFhirBaseUrl ?? (fdFhirDeploy ? healthFhirEdge!.outputs.fhirEdgeBaseUrl : (empty(cpIngressFqdn) ? '' : 'https://${cpIngressFqdn}')))
 var cpAuthAsClientId = string(controlPlaneConfig.?authAsClientId ?? '')
 var cpAuthMissing = concat(
   empty(cpAuthIssuerUrl) ? ['authIssuerUrl'] : [],
@@ -275,6 +289,25 @@ module healthAuthEndpoint 'modules/health/afd-issuer.bicep' = if (fdIssuerDeploy
   }
 }
 
+// #5495: the tenant FHIR base through Front Door. ONE invocation, BEFORE the control plane (which needs the host as its
+// authFhirBaseUrl): unlike the issuer route, its origin is the stamp gateway, which exists once the stamp does. It runs after the
+// issuer endpoint invocation (the stamp it reads consumes that host), so two writers do not race on the profile. The Private Link connection it raises on the gateway
+// is Pending until deploy-health.yml approves it (scripts/csa-loom/approve-agw-private-endpoints.sh).
+module healthFhirEdge 'modules/health/afd-fhir.bicep' = if (fdFhirDeploy) {
+  name: 'lhds-afd-fhir-${healthStampName}'
+  scope: resourceGroup(fdSubscriptionId, fdResourceGroup)
+  params: {
+    profileName: fdProfileName
+    stampName: healthStampName
+    gatewayId: string(healthStamp!.outputs.stamp.ingressGatewayId)
+    gatewayFrontendName: string(healthStamp!.outputs.stamp.ingressFrontendName)
+    gatewayHttpPort: int(healthStamp!.outputs.stamp.ingressFrontDoorPort)
+    gatewayLocation: healthLocation
+    originHostName: cpIngressFqdn
+    tags: tags
+  }
+}
+
 // The one tag the control plane image and the FHIR engine image are both pulled at (one build, one release).
 var cpImageTag = string(controlPlaneConfig.?imageTag ?? 'v0.1')
 
@@ -327,7 +360,9 @@ module healthControlPlane 'modules/health/control-plane.bicep' = if (cpDeploy) {
     stampId: healthStampName
     stampRegion: healthLocation
     stampClass: toUpper(string(healthConfig.?profile ?? 'dev')) == 'DEV' ? 'S' : toUpper(string(healthConfig.?profile ?? 'dev'))
-    stampBaseUrl: empty(cpIngressFqdn) ? '' : 'https://${cpIngressFqdn}'
+    // #5495: the SAME base the AS puts in the token aud. The engine pins <stampBaseUrl>/<tenant>/fhir as its server address and
+    // sends that to the PDP, which compares it with aud (decision 13), so the two must never differ.
+    stampBaseUrl: cpAuthFhirBaseUrl
     // #5422: the in-cluster PDP address the control plane writes into tenant engine config. It is computed from inputs
     // (pdpName/pdpNamespace), not read from the healthPdp module, which consumes this module's principal id: reading
     // its output here would be a cycle. It is the BASE url: the engine plugin (HttpPdpClient.DECISION_PATH) appends
@@ -546,6 +581,24 @@ output healthIssuerState object = fdIssuerDeploy ? {
   viaFrontDoor: false
   issuerUrl: cpAuthIssuerUrl
   reason: !cpDeploy ? 'control plane not deployed' : (cpPlatform != 'containerApps' ? 'control plane runs on aks: the issuer is not served through Front Door' : 'controlPlaneConfig.frontDoor.profileName is empty: no Front Door profile on this boundary, so the issuer URL has no path to the control plane (supported-in-code, follow-up)')
+}
+
+@description('Tenant FHIR base edge state (#5495). viaFrontDoor:true with the base URL, the Front Door host and the facts the deploy-health lock/verify steps read, or viaFrontDoor:false with the gap stated. Never reports a reachable FHIR base it did not deploy.')
+output healthFhirEdgeState object = fdFhirDeploy ? {
+  viaFrontDoor: true
+  fhirEdgeBaseUrl: healthFhirEdge!.outputs.fhirEdgeBaseUrl
+  frontDoorEndpointHost: healthFhirEdge!.outputs.endpointHostName
+  routePatterns: ['/*']
+  originProtocol: 'HTTP inside Front Door Premium Private Link (TLS terminates at Front Door)'
+  wafAttached: healthFhirEdge!.outputs.wafAttached
+  gatewayName: 'agw-lhds-${healthStampName}'
+  gatewayResourceGroup: healthRg.name
+  publicListenerLocked: publicListenerLocked
+  privateLinkApproval: 'not done by ARM: deploy-health.yml approves the Pending connection on the stamp Application Gateway'
+} : {
+  viaFrontDoor: false
+  fhirEdgeBaseUrl: cpAuthFhirBaseUrl
+  reason: !cpDeploy ? 'control plane not deployed' : (empty(fdProfileName) ? 'controlPlaneConfig.frontDoor.profileName is empty: no Front Door profile on this boundary (IL5 and DoD have none), so the FHIR base stays the stamp ingress URL with its self-signed certificate (supported-in-code, warning)' : 'no resource group for the Front Door profile: set controlPlaneConfig.frontDoor.resourceGroup')
 }
 
 @description('Control-plane state. deployed:true with the platform and endpoints, or deployed:false with the specific precondition that was missing. Never reports deployed over a skipped module.')
