@@ -79,7 +79,7 @@
 // than reporting everything clean.
 //
 // Run: node --test scripts/ci/__tests__/workflow-command-injection.test.mjs
-// CI:  loom-guardrails.yml runs `node --test scripts/ci/__tests__/*.test.mjs`
+// CI:  loom-guardrails.yml runs it via check-node-test-suites.mjs (discovery)
 //      in the required `guardrails` context.
 
 import test from 'node:test';

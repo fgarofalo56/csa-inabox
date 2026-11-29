@@ -167,8 +167,8 @@ test('END TO END CONTROL: a comment describing the bug is NOT flagged', () => {
  * scanSource() skips lines with no `.test(` / `.match(` / `new RegExp` on them.
  *
  * EVERY TEST IN THIS SECTION MUST FAIL IN BOUNDED TIME, NOT HANG. That is not a
- * nicety. `loom-guardrails.yml` runs the guard step and `node --test
- * scripts/ci/__tests__/*.test.mjs` in the SAME job, every step carries
+ * nicety. `loom-guardrails.yml` runs the guard step and the node:test
+ * discovery runner (check-node-test-suites.mjs) in the SAME job, every step carries
  * `if: ${{ !cancelled() }}`, and the job's budget is `timeout-minutes: 25`. So a
  * test file that hangs does not stop at the guard's ~10s failure — it burns the
  * whole 25 minutes, and GitHub reports the kill as `cancelled`, which in a run

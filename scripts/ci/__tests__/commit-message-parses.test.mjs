@@ -24,7 +24,7 @@
  *
  * WHY IT RUNS IN TWO LANES, AND WHY THE ALWAYS-ON HALF IS THE LOAD-BEARING ONE
  * ---------------------------------------------------------------------------
- * `loom-guardrails.yml` runs `node --test scripts/ci/__tests__/*.test.mjs`. That glob is
+ * `loom-guardrails.yml` runs check-node-test-suites.mjs. That discovery is
  * dynamic, so this file needs no registration — but it also means this file runs in the
  * REQUIRED `guardrails` lane, where `@conventional-commits/parser` is NOT installed
  * (only `commit-message-parses.yml` installs it, and there is no root package.json).

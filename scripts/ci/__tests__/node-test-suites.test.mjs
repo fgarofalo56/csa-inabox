@@ -550,7 +550,9 @@ test('checkMergeBlockingLane fails when the lane workflow is missing entirely', 
 // CONTROL — passes BOTH before and after this change, in both directions of the
 // mutation. It exists to catch an over-broad "fix" that gave the suites a
 // blocking lane by REMOVING the two independent controls #2838 deliberately
-// kept. Coverage must be added here, never traded.
+// kept. Coverage must be added here, never traded. (#5529 retired the guardrails
+// glob step after MEASURING it a strict subset of this runner; its guarantee is
+// now asserted as that subset, below, rather than as the step's existence.)
 test('CONTROL: the pre-existing independent lanes are untouched', () => {
   const consoleCi = fs.readFileSync(
     path.join(REPO_ROOT, '.github/workflows/fiab-console-ci.yml'),
@@ -565,10 +567,31 @@ test('CONTROL: the pre-existing independent lanes are untouched', () => {
     path.join(REPO_ROOT, '.github/workflows/loom-guardrails.yml'),
     'utf8',
   );
-  assert.ok(
-    findInvocation(extractJobBlock(guardrails, 'guardrails'), 'scripts/ci/__tests__').found,
-    'the hand-listed scripts/ci self-test step was removed',
-  );
+  // The guardrails half (#5529). This used to assert that the hand-listed
+  // `node --test scripts/ci/__tests__/*.test.mjs` step still existed. That step
+  // was a pure duplicate of THIS runner — every one of its 228 files is among
+  // the 271 discovered here — and it cost ~262s of the required job, so it was
+  // removed. What it guaranteed is asserted directly instead of by proxy:
+  // `guardrails` invokes this runner with teeth, and discovery reaches EVERY
+  // file that glob matched. Breaks if the runner step leaves the job or gains
+  // `|| true` / continue-on-error, or if discovery stops reaching any
+  // scripts/ci/__tests__ suite (a SKIP_DIRS name, a TEST_FILE_RE edit, an
+  // OTHER_RUNNER_TREES entry over scripts/ci).
+  const guardJob = extractJobBlock(guardrails, 'guardrails');
+  assert.ok(guardJob, 'loom-guardrails.yml lost its guardrails job');
+  const inv = findInvocation(guardJob, RUNNER_PATH);
+  assert.equal(inv.found, true, 'guardrails no longer runs the discovery runner, so scripts/ci/__tests__ runs in no required lane');
+  assert.deepEqual(inv.neutered, [], 'the discovery runner step in guardrails cannot fail');
+  const globbed = fs
+    .readdirSync(path.join(REPO_ROOT, 'scripts/ci/__tests__'))
+    .filter((n) => n.endsWith('.test.mjs'))
+    .map((n) => `scripts/ci/__tests__/${n}`);
+  // Population floor: 228 today. An empty listing would make the subset check
+  // below vacuously true.
+  assert.ok(globbed.length > 100, `only ${globbed.length} scripts/ci/__tests__/*.test.mjs found; the subset check would be vacuous`);
+  const discovered = new Set(realSuites());
+  const missing = globbed.filter((f) => !discovered.has(f));
+  assert.deepEqual(missing, [], 'scripts/ci/__tests__ suites the removed glob step ran but discovery does NOT');
 });
 
 // ── a FAILING lane must stay READABLE (#3466) ───────────────────────────────
