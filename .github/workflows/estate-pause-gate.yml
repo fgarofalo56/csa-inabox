@@ -18,6 +18,15 @@ name: estate-pause-gate
 # the record can go stale (#5325: PAUSED on record, Running in fact, 3 weeks of
 # stood-down deploys). See the header of scripts/ci/estate-pause-state.mjs.
 #
+# SCOPE (#5484). `measure_resource_groups` (optional) names the resource groups the
+# CALLING lane deploys into. When set, the resources there are measured directly
+# (not via the pause snapshot): any running -> proceed (that scope is not paused);
+# all stopped -> stand down; nothing measurable or a failed query -> the console
+# record stands, and the log says so. Empty (the default) = the snapshot reconcile,
+# unchanged. Only a lane whose deploy cannot wake the paused admin plane may set it
+# (deploy-health: the LHDS stamp group). full-app-deploy-commercial and the
+# deploy-fiab-* lanes stay unscoped: their roll WOULD wake the paused apps (#5111).
+#
 # OUTPUTS: state, standdown, paused_by, paused_at, measured_state. A caller skips ONLY the work
 # that would wake or rescale paused resources, using ONE expression:
 #
@@ -57,6 +66,11 @@ on:
         required: false
         type: boolean
         default: false
+      measure_resource_groups:
+        description: 'Optional comma-separated resource groups the calling lane deploys into (#5484). Set = measure their power state directly instead of the pause snapshot. Empty = unchanged (snapshot reconcile).'
+        required: false
+        type: string
+        default: ''
     outputs:
       state:
         description: 'RUNNING | PAUSING | PAUSED | RESUMING | RESUME_FAILED | UNKNOWN'
@@ -71,7 +85,7 @@ on:
         description: 'When the estate was paused (ISO), when the console reports it'
         value: ${{ jobs.gate.outputs.paused_at }}
       measured_state:
-        description: 'RUNNING | STOPPED | FAILED: measured power state of the resources the pause stopped (FAILED = not established; the console record was used)'
+        description: 'RUNNING | STOPPED | FAILED: measured power state of the resources the pause stopped, or of measure_resource_groups when set (FAILED = not established; the console record was used)'
         value: ${{ jobs.gate.outputs.measured_state }}
 
 permissions:
@@ -91,6 +105,7 @@ jobs:
     env:
       BOUNDARY: ${{ inputs.boundary }}
       OVERRIDE_ESTATE_PAUSE: ${{ inputs.override_estate_pause }}
+      MEASURE_RESOURCE_GROUPS: ${{ inputs.measure_resource_groups }}
       CSA_LOOM_CONSOLE_URL: ${{ inputs.boundary == 'GCC-High' && vars.CSA_LOOM_GCCH_CONSOLE_URL || inputs.boundary == 'IL5' && vars.CSA_LOOM_IL5_CONSOLE_URL || inputs.boundary == 'GCC' && vars.CSA_LOOM_GCC_CONSOLE_URL || vars.CSA_LOOM_CONSOLE_URL }}
       CSA_LOOM_CONSOLE_AUDIENCE: ${{ inputs.boundary == 'GCC-High' && vars.CSA_LOOM_GCCH_CONSOLE_AUDIENCE || inputs.boundary == 'IL5' && vars.CSA_LOOM_IL5_CONSOLE_AUDIENCE || inputs.boundary == 'GCC' && vars.CSA_LOOM_GCC_CONSOLE_AUDIENCE || vars.CSA_LOOM_CONSOLE_AUDIENCE }}
     steps:

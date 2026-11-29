@@ -26,7 +26,7 @@
 //                                               unreadable one
 //
 // Run: node --test scripts/ci/__tests__/retired-function-timers-apply-lag.test.mjs
-// CI:  loom-guardrails.yml runs `node --test scripts/ci/__tests__/*.test.mjs`.
+// CI:  loom-guardrails.yml runs it via check-node-test-suites.mjs (discovery).
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -550,4 +550,3 @@ test('--apply: an unreadable target and two stuck ones are scored separately in 
     rmSync(dir, { recursive: true, force: true });
   }
 });
-

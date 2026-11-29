@@ -1139,9 +1139,22 @@ function desugarStaticKeys(raw) {
  * goes through here, so {@link desugarStaticKeys}'s normalisation sits ABOVE the
  * detectors rather than beside them — a section added later inherits it without
  * knowing it exists, which is the property a per-detector fix would not have.
+ *
+ * MEMOISED PER PROCESS (#5529). The sections walk overlapping file sets, so one
+ * run made 22,673 calls over 4,513 distinct files, and read + desugar was ~31s
+ * of a ~34s profile. This guard never writes the tree, so a file's text cannot
+ * change within a run, and the result is a string (immutable) — caching it
+ * changes no verdict. The self-test mutates files BETWEEN runs, each of which is
+ * a fresh `node` process with an empty cache.
  */
+const SOURCE_CACHE = new Map();
 function readSource(file) {
-  return desugarStaticKeys(readFileSync(file, 'utf8'));
+  let src = SOURCE_CACHE.get(file);
+  if (src === undefined) {
+    src = desugarStaticKeys(readFileSync(file, 'utf8'));
+    SOURCE_CACHE.set(file, src);
+  }
+  return src;
 }
 
 /**

@@ -5,8 +5,8 @@
  *   node scripts/ci/__tests__/file-size-ratchet.mutations.mjs
  *
  * Not named `*.test.mjs` on purpose: it REWRITES `check-file-size.mjs` while it
- * runs, so it must not be swept up by `node --test scripts/ci/__tests__/*.test.mjs`
- * in the guardrails job or by check-node-test-suites.mjs's discovery walk. It
+ * runs, so it must not be swept up by a local `node --test scripts/ci/__tests__/*.test.mjs`
+ * or by check-node-test-suites.mjs's discovery walk in the guardrails job. It
  * restores the file in a `finally`, and re-asserts the restore at the end.
  *
  * WHY IT IS COMMITTED. A mutation result quoted in a PR body is a claim; a

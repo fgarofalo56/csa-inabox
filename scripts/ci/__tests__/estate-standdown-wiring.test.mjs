@@ -304,3 +304,58 @@ test('the lanes that stay running do NOT call the gate: console-only rolls', () 
     assert.ok(!wf(f).includes('estate-pause-gate.yml'), `${f} rolls only the console and must keep running while paused`);
   }
 });
+
+// ── #5484: deploy-health scopes the gate to the stamp resource group it deploys into ──
+test('deploy-health: the gate is scoped to the stamp group from stamp-scope; the lanes that wake the admin plane are NOT', () => {
+  const gate = jobBlock(wf(HEALTH), 'estate-gate');
+  // Breaks if the scope input is dropped (the #5484 green no-op returns) or wired to anything else.
+  assert.match(gate, /measure_resource_groups: \$\{\{ needs\.stamp-scope\.outputs\.resource_group \}\}/);
+  assert.match(gate, /needs: \[[^\]]*stamp-scope[^\]]*\]/, 'the gate must wait for the derived scope');
+  // A FAILED derivation skips the gate, which the verdict step reads as not-success: fail closed.
+  assert.ok(jobIf(gate).includes("needs.stamp-scope.result == 'success'"));
+  // Breaks if a lane whose roll wakes the paused apps (#5111) were scoped: they must keep the snapshot verdict.
+  for (const [file] of LANES) assert.ok(!jobBlock(wf(file), 'estate-gate').includes('measure_resource_groups'), `${file} must stay unscoped`);
+});
+
+test('the gate workflow: measure_resource_groups is optional, empty by default, and reaches the script env', () => {
+  const text = wf('estate-pause-gate.yml');
+  const m = text.match(/^ {6}measure_resource_groups:\n([\s\S]*?)(?=^ {4}\S)/m);
+  // Breaks if the input became required (every existing caller would fail) or lost its empty default.
+  assert.ok(m && /required: false/.test(m[1]) && /default: ''/.test(m[1]) && /type: string/.test(m[1]));
+  assert.match(jobBlock(text, 'gate'), /MEASURE_RESOURCE_GROUPS: \$\{\{ inputs\.measure_resource_groups \}\}/);
+});
+
+/** Run the stamp-scope derivation against a fake `az` that prints the given build-params parameters. */
+function stampScope(boundary, parameters) {
+  const dir = mkdtempSync(join(tmpdir(), 'health-scope-'));
+  const out = join(dir, 'out');
+  writeFileSync(out, '');
+  writeFileSync(join(dir, 'params.json'), JSON.stringify({ parametersJson: JSON.stringify({ parameters }) }));
+  writeFileSync(join(dir, 'az'), `#!/usr/bin/env bash\nif [ "$1 $2" = "bicep build-params" ]; then cat "${dir.replace(/\\/g, '/')}/params.json"; fi\nexit 0\n`, { mode: 0o755 });
+  const work = mkdtempSync(join(tmpdir(), 'health-scope-work-'));
+  const r = spawnSync('bash', ['-c', `export PATH="$FAKEDIR:$PATH"; ${stepScript(wf(HEALTH), 'Derive the LHDS stamp resource group')}`], {
+    cwd: work, env: { ...process.env, FAKEDIR: dir.replace(/\\/g, '/').replace(/^([A-Za-z]):/, (_, d) => `/${d.toLowerCase()}`), BOUNDARY: boundary, GITHUB_OUTPUT: out }, encoding: 'utf8',
+  });
+  const mm = readFileSync(out, 'utf8').match(/^resource_group=(.*)$/m);
+  return { status: r.status, rg: mm ? mm[1].trim() : null, stdout: r.stdout + r.stderr };
+}
+
+test('deploy-health stamp-scope: names the group exactly as health.bicep does, per boundary', () => {
+  // Commercial file shape: no healthConfig.location, so the params location (centralus) is used.
+  // Breaks if the location fallback ignored .location (would name a region-less group).
+  assert.equal(stampScope('Commercial', { location: { value: 'centralus' }, boundary: { value: 'Commercial' }, healthConfig: { value: { stampName: 'dev01' } } }).rg, 'rg-csa-loom-health-dev01-centralus');
+  // GCC-High file shape: healthConfig.location wins over the hub location.
+  assert.equal(stampScope('GCC-High', { location: { value: 'usgovvirginia' }, boundary: { value: 'GCC-High' }, healthConfig: { value: { stampName: 'dev01', location: 'usgovarizona' } } }).rg, 'rg-csa-loom-health-dev01-usgovarizona');
+  // Gov with no healthConfig.location defaults to usgovarizona (health.bicep healthLocation). Breaks if Gov used .location.
+  assert.equal(stampScope('GCC-High', { location: { value: 'usgovvirginia' }, boundary: { value: 'GCC-High' }, healthConfig: { value: {} } }).rg, 'rg-csa-loom-health-dev01-usgovarizona');
+  // A stamp name in the file is followed, not hard-coded dev01. Breaks if dev01 were a literal.
+  assert.equal(stampScope('Commercial', { location: { value: 'eastus2' }, boundary: { value: 'Commercial' }, healthConfig: { value: { stampName: 'prod02' } } }).rg, 'rg-csa-loom-health-prod02-eastus2');
+});
+
+test('deploy-health stamp-scope: an unnameable group FAILS the job (no scope is never an empty scope)', () => {
+  const r = stampScope('Commercial', { boundary: { value: 'Commercial' }, healthConfig: { value: { stampName: 'dev01' } } });
+  // Breaks if a missing location wrote resource_group=rg-csa-loom-health-dev01- (or empty) and exited 0.
+  assert.notEqual(r.status, 0);
+  assert.equal(r.rg, null);
+  assert.equal(stampScope('IL5', {}).status === 0, false, 'a boundary the lane does not offer fails');
+});

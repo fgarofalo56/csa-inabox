@@ -29,7 +29,7 @@
  *   it matter. Reverting either half fails a NAMED test here.
  *
  * DEPENDENCY-FREE ON PURPOSE. This suite runs under
- * `node --test scripts/ci/__tests__/*.test.mjs` in loom-guardrails.yml with no
+ * check-node-test-suites.mjs in loom-guardrails.yml with no
  * install step, so there is no YAML parser available. Steps are located by their
  * `- name:` lines at the job's step indent, and every anchor is asserted to
  * exist before anything is concluded from its position — a locator that found

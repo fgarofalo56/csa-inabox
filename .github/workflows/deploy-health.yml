@@ -20,7 +20,8 @@ name: deploy-health
 # commercial dispatch path: an UNKNOWN verdict (the gate job failed, timed out or was
 # skipped) also stands the apply down, because a missed apply is cheap and can be
 # repeated, and override_estate_pause is the explicit way past it. A what-if is
-# read-only, so it is not gated.
+# read-only, so it is not gated. The observed state is SCOPED to the stamp resource
+# group this lane deploys into (job stamp-scope, #5484), not the admin-plane snapshot.
 #
 # FAILURES are classified (permission / not found / transient / quota-capacity / template)
 # with a concrete remediation, and nothing here discards a result: no continue-on-error,
@@ -115,16 +116,67 @@ jobs:
           BOUNDARY: ${{ inputs.boundary }}
         run: node scripts/ci/estate-pause-declared.mjs --boundary "$BOUNDARY"
 
-  # The OBSERVED half: the console's Estate Power state, read as the deploy principal.
+  # SCOPE of the observed half (#5484). This lane deploys into ONE resource group,
+  # rg-csa-loom-health-<stamp>-<region>; every module with a power state (stamp,
+  # control plane, PDP, edge) is scoped to it in health.bicep. Its hub-side writes
+  # (vault private endpoint, Front Door issuer route) have no power state and wake
+  # nothing. ONE admin-plane write does touch a Container App: the "bind the console"
+  # step runs `az containerapp update` on loom-console in the admin resource group.
+  # That is safe while the admin plane is paused ONLY because the console is never
+  # paused (it is kept running so Estate Power can resume the estate; it is not in
+  # the pause snapshot). If the console ever joins the pause, this scope is wrong
+  # and that step must stand down on the unscoped verdict.
+  # The admin plane being paused therefore must not stand THIS lane down:
+  # 2026-11-28 the admin plane was paused while the stamp ran, and every default
+  # dispatch stood down green. The group name is derived exactly as health.bicep
+  # derives it (healthStampName / healthLocation / healthRg), from the same params
+  # file the deploy job compiles, so a stamp or region change follows the file.
+  stamp-scope:
+    name: Derive the ${{ inputs.boundary }} LHDS stamp resource group
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      resource_group: ${{ steps.rg.outputs.resource_group }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Derive the LHDS stamp resource group
+        id: rg
+        env:
+          BOUNDARY: ${{ inputs.boundary }}
+        run: |
+          set -euo pipefail
+          mkdir -p temp
+          case "$BOUNDARY" in
+            Commercial) PF=platform/fiab/bicep/health-params/commercial-health.bicepparam ;;
+            GCC-High)   PF=platform/fiab/bicep/health-params/gcc-high-health.bicepparam ;;
+            *) echo "::error::Boundary '$BOUNDARY' is not offered by this lane (Commercial and GCC-High only)."; exit 1 ;;
+          esac
+          az bicep install
+          az bicep build-params -f "$PF" --stdout > temp/scope-params.json
+          jq '.parametersJson | fromjson | .parameters' temp/scope-params.json > temp/scope-p.json
+          # health.bicep: effectiveBoundary GCC-High / IL5 (DoD maps to IL5) is Gov, whose default stamp region is usgovarizona.
+          STAMP=$(jq -r '.healthConfig.value.stampName // "dev01"' temp/scope-p.json)
+          LOC=$(jq -r '(.boundary.value // "") as $b | .healthConfig.value.location // (if ($b == "GCC-High" or $b == "IL5" or $b == "DoD") then "usgovarizona" else .location.value end) // ""' temp/scope-p.json)
+          if [ -z "$STAMP" ] || [ "$STAMP" = "null" ] || [ -z "$LOC" ] || [ "$LOC" = "null" ]; then
+            echo "::error::$PF gave stamp '$STAMP' and region '$LOC', so the stamp resource group cannot be named and the pause gate cannot be scoped."
+            exit 1
+          fi
+          RG="rg-csa-loom-health-${STAMP}-${LOC}"
+          echo "resource_group=$RG" >> "$GITHUB_OUTPUT"
+          echo "::notice::The estate pause gate measures $RG (the resource group this lane deploys into), not the admin-plane pause snapshot."
+
+  # The OBSERVED half: the console's Estate Power state, read as the deploy principal,
+  # reconciled against the measured power state of the stamp resource group.
   estate-gate:
     name: Estate pause gate
-    needs: precheck
-    if: ${{ needs.precheck.outputs.configured == 'true' }}
+    needs: [precheck, stamp-scope]
+    if: ${{ needs.precheck.outputs.configured == 'true' && needs.stamp-scope.result == 'success' }}
     uses: ./.github/workflows/estate-pause-gate.yml
     secrets: inherit
     with:
       boundary: ${{ inputs.boundary }}
       override_estate_pause: ${{ inputs.override_estate_pause == true }}
+      measure_resource_groups: ${{ needs.stamp-scope.outputs.resource_group }}
 
   # The GCC-High apply keeps the manual approval the GCC-High deploy lane has
   # (environment gcc-high-deploy). Commercial has no environment on its deploy lane,

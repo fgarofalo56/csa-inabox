@@ -19,7 +19,7 @@
  * A provisioning command is wrapped iff it sits behind deploy-retry's `-- `
  * handoff on its own line.
  *
- * Runs under `node --test scripts/ci/__tests__/*.test.mjs` (loom-guardrails).
+ * Runs under check-node-test-suites.mjs (loom-guardrails).
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
