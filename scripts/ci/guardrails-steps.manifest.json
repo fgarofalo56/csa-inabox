@@ -1,0 +1,721 @@
+{
+  "_": "The guardrails step set (#5529 L4). One row per step of every shard the `guardrails` aggregator needs, in file order: the shard and a key = step name + sha256 (first 16 hex) of the WHOLE step (run, env, if, with, uses, working-directory). scripts/ci/__tests__/guardrails-shard-inventory.test.mjs requires the shards to equal this list EXACTLY. A PR that adds, edits, moves, reorders or retires a guard step updates this file in the same diff; regenerate the keys with stepKey() in scripts/ci/check-guardrails-aggregate.mjs.",
+  "_origin": "Generated from the shard union and checked equal to the pre-split single job at 09b5ab9f37086b1b968d036e982ef0e3cc583540 (168 guard steps + Checkout/Setup Node), plus the one step #5529 L4 added: guardrails-aggregate self-test.",
+  "setupKeys": [
+    "Checkout #0adacdd4cf346aac",
+    "Set up Node.js 20 #730a2bb3ad8543d8"
+  ],
+  "_pinnedAfterInstall": "Steps that ran AFTER `Install pinned actionlint + shellcheck` in the single job; they must stay in the install step's shard, after it, so they see the pinned tools.",
+  "installKey": "Install pinned actionlint + shellcheck (workflow lint toolchain) #6e1fc6912467b845",
+  "pinnedAfterInstall": [
+    "workflow-unset-vars self-test (must detect the #3030 ADMIN_SUB defect) #2b3e4a4a43e12e9b",
+    "workflow-unset-vars (a `run:` step must not read a variable it never assigns — #3030) #a6682622aba74d0b",
+    "workflow-actionlint (pinned actionlint + shellcheck, ratcheted; probes prove shellcheck + invalid-YAML detection are live; unparseable = hard fail, #3034) #5caf8f38b1dd0b0c",
+    "msal-rotation-consistency (no out-of-band rotation marker; runbook names the Entra credential list + the UAMI — #3025) #8c4eef0f2221dedf",
+    "msal-credential-hygiene (mints are appended + gated by reuse, ceiling can fail, prune is dry-runnable, no value ever printed — #3335) #07dc5b7319f22930",
+    "function-app-producer-coverage (every deployed Function App has a bicep producer, not just an `existing` reference — #3429) #9c8a0a6381052120",
+    "guardrails-observability (every guard step runs even when a sibling fails — #3042) #b107ad193e4bf6c5"
+  ],
+  "steps": [
+    {
+      "shard": "guardrails-static",
+      "key": "Checkout #0adacdd4cf346aac"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "Set up Node.js 20 #730a2bb3ad8543d8"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "env-sync (LOOM_* read-but-not-emitted) #d07f95749d688337"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "adoption-catalog-sync (adopt-or-create catalog must match the bicep that honours it) #4bf575c74cb4b40f"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "fitness-messages (every adoption check records what it OBSERVED; unknown never claims non-existence) #44da2af1aebcecd5"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "platform-runs-it (no in-product string tells the operator to run a script a workflow already runs) #8525ab9cc8c4e4a7"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "route-guards (cross-tenant BFF authorization) #3535879d518da93d"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "credential-route-authz (routes returning keys must authorize, not just authenticate) #5045d844bcfc582e"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "tid-boundary-chokepoint (the cross-tenant boundary cannot be skipped by omission) #9d7c4d1d64452603"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "loom-content-id-chokepoint (a `loom:` bundle id must not 404 an item that exists — #89a40e798b2c8dba"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "kv-secret-purpose (every Key Vault read declares its name-space) #bb85d5c44f48c0a2"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "shortcut-secret-resolver (only the resolver imports getKeyVaultSecret / getShortcutSecretValue, and does not re-export them) #a28643f791d91fac"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "containerlog-query-scope (a log query must not be able to count its own output) #79db0b60a5a32ea0"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "no-freeform (raw-JSON config surfaces + hand-typed infrastructure values) #59d0ee8701aeb6af"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "no-optional-severity (the excusing readiness label stays deleted — #20bc798cb9153fe1"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "sql-quoting (inline identifier/literal quoting outside lib/sql/quoting.ts) #190b6e713b76d363"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "sql-literal-dialect (Spark SQL / KQL literals use the backslash rule, not T-SQL doubling) #a56d4b76ed8f2d69"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "bff-errors (raw exception text on 500 + raw-envelope helpers) #9977015704f5b1ec"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "editor-read-failure-honesty (a failed read must never look like empty content — C19 data loss) #9d2e2474f4826810"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "empty-claim-read-evidence (an empty-state claim must be gated on the read having SUCCEEDED — #a19a3366effe7847"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "installed-content-reachable (an install may not report content the editor cannot read — #3549/#3551) #510fdf91219963c2"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "quadratic-trims (the two ReDoS trim shapes closed to zero — PR #170c45f821d8a716"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "no-raw-px (raw-px inline styles vs Loom tokens — backlog DRAINED, now absolute) #cddc407344e2fab7"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "client-route-map drift (generated /api map vs app/api — R15) #5e0d80354fde1081"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "known-client-routes (every client /api call names a real BFF route — R17) #e2e6c11b5d4adfee"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "admin-page-reachability (a page nothing links to reads as unbuilt — #ace68d4a8c2d76b5"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "learn-doc-registry (Learning Hub slug sets vs authored guides/captures — loom-apex D1) #33822857f27d3e95"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "no-bare-client-fetch (client /api fetch must use clientFetch) #cca14c2594d3c956"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "route-toolkit (hand-rolled session-route ratchet — loom-next-level R3) #539441fa1869047e"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "owner-only-workspace-guard (a workspace point-read that asks \"did you CREATE it\" — #36fc366e30eb4501"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "url-boundary (no substring URL validation — parse the host instead) #4a65e5275a471a1f"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "remote-path-containment (no HTTP-response value becomes a filesystem path — js/http-to-file-access) #9645cff31157e353"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "regex-anchor (mixed-anchor alternation in a secret-name predicate — #392ed7f0197160aa"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "temp-artifact-safety (fixed path in a world-writable temp dir; decodes base64 payloads — CodeQL #9ae4f838c3dde875"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "log-injection (sanitizer stays CodeQL-recognisable + route console.* args are sanitized) #1a76b9940be2b4aa"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "prototype-pollution (request-derived object keys + the dismissal register) #40634e713f1e06b1"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "unity-audit-chokepoint (every Unity Catalog call is audited — loom-apex LU-3) #d791414924e14b6a"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "uc-token-exchange-params (client matches the live authz harness — F1) #4bfecf8de2e5a15a"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "breaker-coverage (unbounded-fetch ratchet — loom-next-level CH1) #382780c1f7e5ae2b"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "file-size (monolith-creep ratchet — WS-E E3) #eb3dba0a8a7b76c5"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "ws-credential-adoption (credential-factory ratchet — loom-next-level I5) #97a1145440563b96"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "cloud-endpoint-literals (bare Commercial host literals ratchet — X1) #988b458e5efe0748"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "arm-counted-fetch (ARM GETs must be counted in [arm-reads]) #7b7ef4dc2bbf3547"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "bicep-sync (orphan modules + env-sync core) #19458a0f5939d124"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "app-gateway-timeout-bounds (three declared bounds must agree — #e7ea9558c4082f2c"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "postgres-quota-gate (every PG flexible server consults the Gov quota gate — 3449d) #ef79bdef8a957fc7"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "deploy-script-reachability (every deploy-*-job.sh runs from CI — #16a3159fd7753ab0"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "setup-entrypoints (the deployment planner stays reachable — deploy-integrity R4/R5) #a803ba17e735310a"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "deploy-paths-coverage (the staleness watchdog measures what it claims — #b8d00fd148f737a5"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "retired VM images (no template references a denylisted marketplace image - #4b32225b7b672380"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "msal-resolver-before-deploy (an empty client id takes sign-in dark — #4224) #0132650f347d48aa"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "deploy-job-scripts (the job create can actually succeed — #7abb2210e3b4a1de"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "deploy-failure-handling (classified retries + true error messages — deploy-integrity R6/R7) #1a1eef0d183b22f0"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "roll-atomicity (apps sharing an image repository roll together) #176c2f6f4c38b7bc"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "role-assignment-determinism (a re-run is a real no-op — #027c2f2cb3edb3fc"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "role-guid-consistency (a role name and its GUID agree — #60c16993b2b29a2d"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "module-existing-scope (no module hunts a resource in the wrong RG — #c818eea4e80eae19"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "image-producer-coverage (every apps/*/Dockerfile is built by a workflow — #1aaf16795df68ad2"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "image-build-context (root-context Dockerfiles are not built with the app dir as context - #1d775a88961010a8"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "gov-image-producer-parity (every built image also builds for Gov — #d7fef08251b51a10"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "acr-agent-pool (no Gov build on the wedged pool; no silent pool build — #edc6c7d5dff8dc28"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "console-corpus-staged (the console image ships its Copilot corpus — #5e251a8b43ed7778"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "afd-endpoint-discovery (no CDN endpoint addressed by a name CI never discovered — #a4e60b0e3549a520"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "bicep-param-cap (ARM 256-param headroom — loom-next-level R0) #dedfa7fee0a3e67c"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "adoption-catalog-sync (brownfield catalog names match main.bicep) #4619df9f3cca1ff7"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "deploy-template-sync (the compiled ARM template that SHIPS must match its bicep — #c6df486e559b844d"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "internal-token single writer (a deploy must never re-mint the trust token — #a26e8537cddbe09f"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "appimagetags-coverage (every boundary's param bag carries every plainly-read image tag) #175be5761e880cac"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "tenant-admin-binding (every lane supplies a bootstrap admin — auto-bind §5) #1b7cf491670fc963"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "admin-principal-kind (the bound bootstrap admin is a principal a human can sign in as — #59da3df00cce8e8b"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "reconcile-safety (a scheduled reconcile is non-destructive — #60d7fc26f6f2a970"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "deploy-input-safety (a dispatch cannot tear down or mis-target the estate — #595be05303517e18"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "honest-gate-coverage (G2 Fix-it ratchet — no new bare remediation bars) #13c0d76b4c0366ba"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "prp-freshness (PRP ground-truth drift BLOCKS — FRESH0 / C15) #e793fdd60858dad9"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "pnpm-overrides (CVE floors declared for BOTH pnpm majors — #31b861c30df0a3d7"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "npm-cve-floors (npm overrides must govern something, reach the BUILD, and state their exposure honestly) #1813e45e17e03374"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "python-cve-floors (no advisory's fixed version may fall above a declared Python ceiling — #3474) #23de16fa9d2ac2ee"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "dockerfile-lockfiles (npm ci / --frozen-lockfile needs its lockfile in the context — #cd49aab5b5cc4465"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "dockerfile-copy-closure (hand-copied sources must carry their full import closure — #237ce88f72725a72"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "duplicate-env (env name emitted more than once per app) #9a209d2a96da8657"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "docs-hygiene (live estate identifiers + operator PII) #19b0926379dcf712"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "docs-deploy-refs (every script/workflow/bicep path a deploy doc names exists) #64e41cb6d1ff9b9d"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "operator-runbook-drift (the runbook must not re-acquire automated steps) #cbf3dba962f97f39"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "health-coverage (every Azure client + item family has a health check mapping) #a2c5502a6667bba8"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "parity-doc-freshness (parity docs vs their source files; warn-first) #476c7899d51a2404"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "acr-firewall-lease (ownership + fail-closed semantics — #97d74ef1ef830dab"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "aoai-deployment-pick (the model matcher must not age out silently) #0998e73e9d285aa5"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "acr-firewall-sweep-all (discovery must not read an az failure as \"empty\" — #a40025efe74f8c10"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "kv-firewall-window (the re-lock must be VERIFIED, not merely attempted — #8ac04eb737e5bebb"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "kv-firewall-restore (no unverified inline Key Vault firewall toggles — #948befdeac60a648"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "license-inventory (LIC0 — Python embeds + pinned upstream images) #917cd6ab7e29cfa9"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "upstream-image-mirror (MIR0 — ACR mirror + digest pinning, #e1733740e9ae04a9"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "mcr-image-pins (MCR0 — every MCR deploy ref resolves to immutable bits, C18) #2c47967d797b751f"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "mcr-image-pins mutation proof (the guard must go RED on each mutant, C18) #85f04974ad07039f"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "image-preflight self-test (assert-acr-image-tags — PR #25dcddf140aee4c8"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "runner-version-pin (RVP0 — the self-hosted runner can still register) #c9c08b2a6677c6b2"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "upstream-mirror digest read-back self-test (stdout is the value, stderr is the evidence — #7a4f85c00abcbaab"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "full-app-deploy image contract (matrix == cosign list == deploy contract — refs #c6ac58a9919f80f9"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "acr-digest resolver self-test (fails closed — #c7be8926266c7f86"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "brain-scan queue watchdog self-test (fails closed — #38658971f8a72ca4"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "route-inventory (route taxonomy drift gate — WS-D D3) #9b94a719626c2290"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "annotation-teeth (a step that prints ::error:: must be able to fail — #2837) #467faf6fe2894ffb"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "github-script-syntax (every github-script body must compile as the action compiles it) #43354c0c3458b462"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "codeql-action-pins (init/autobuild/analyze must run one release) #95be6312707da1dc"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "cargo-dependabot-coverage (every Rust crate has a version-update lane) #37f49a5d03f3b484"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "dependabot-group-order (no catch-all shadows a named group) #4f202ce8001593e6"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "lake-grant-gate (cross-sub lake: bind always, grant only when local) #375597432640dea9"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "teardown-not-on-schedule (a cron must never be able to tear down an estate) #a9711bb054b8221b"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "workflow-env-substitution self-test (must detect the #3137 CONSOLE_URL defect) #752650dd0f687df6"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "workflow-env-substitution (an `env:` value must not carry shell substitution — #3137) #7bf601bb000f86b6"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "workflow-lane-states (a switched-off lane must be DECLARED, not discovered — #3345) #01777d823e61a5c8"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "workflow-environments-exist (an `environment:` a lane names must EXIST, or the approval gate is imaginary — #4114) #6dfa04ee20ce607b"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "required-lane-concurrency (a required check must render a verdict for EVERY main commit — #3426) #e81f9708db40d13a"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "guard-import-side-effects (a CI guard must run as a script, never on import — #3436) #fc23eca258216873"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "external-origin-urls (a client-facing URL must use the FORWARDED origin — #3442, #3443, #3467, #3468) #baffbf40ee227ef5"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "release-please-integrity (no invented status, no invented closure — #3393) #90bcd43533b7a78e"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "acr-suffix-boundary-agnostic (a varying registry needs a varying suffix) #61e808686072b0b1"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "azd-service-paths (every azd service project resolves to a real directory) #13aaf29023e5f5c7"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "azd-provision-param-binding (azd cannot provision a module it cannot bind — #3415) #e3e109a315cb43f1"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "digest-read-chokepoint (a raw manifest-digest read bypasses the 3-state resolver) #cd372c5527770491"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "build-trigger-covers-matrix (every app a push builds is an app a push can trigger) #78cb407bc6e15190"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "python-deps-resolve-coverage (every requirements.txt that triggers the gate is a file the gate resolves) #e096395b21b783cf"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "acr-reachability-oracle (az acr login is a credential, not a probe) #9f2a62872856b5ee"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "acr-login-retry-adoption (a bare `az acr login` reds a deploy on a known transient) #eae486d701fdf554"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "acr-dataplane-probe-args (an argument at a call site can dial the #4067 floor away) #b53ddd729b564324"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "cosign-sign-retry-adoption (an in-process retry outlives its OIDC token) #d9b29b1618057a28"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "cosign-sign-retry self-test (the signing retry MUST be able to fail) #1c31f1bce48eb2e8"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "cosign-install-retry-adoption (a single-attempt binary download on a P0 path) #6cda3c9843d0b9e0"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "cosign-install-retry self-test (the install retry MUST be able to fail) #5ff92dda07fe223d"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "acr-buildable-dockerfiles (a platform flag on FROM can never ship) #65a1a8da5667bc7e"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "dockerfile-floating-refs (a third-party ref pinned to a moving branch) #f897b35cc0c2543c"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "domain-store-tenant-scope (tenant doc keyed by the caller, not the tenant) #ab9b30ed23143072"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "tenant-singleton-scope (one tenant doc, two partition schemes — #3753) #99b36415c2e59377"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "loaded-flag-honesty (a finally that promotes a FAILED read to loaded) #71fbea846799debb"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "indexer-health-honesty (object-level status rendered as pipeline health) #2b233dd5e0f0766a"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "session-claims-produced (a claim that is read but never written) #4d828d69a7556576"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "bicepparam-env-reaches-deploy (a param file reads a tag the deploy never sets) #3db672f7d12f27eb"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "bicepparam-compiled (every .bicepparam is inside a CI step that compiles it) #38e3bcef6620bd14"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "bootstrap-rg-subscription-scope (every $ADMIN_RG / $DLZ_RG az call names its subscription) #d73e812e86f801eb"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "curl-httpcode-fallback (`|| echo` concatenates onto the code curl already printed) #ca8e25d09c74723f"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "httpcode-probe-aborts (a probe that dies at the assignment never reaches its own branch) #1e4033542abf16b4"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "guard-logical-lines (a token on a `\\` continuation is invisible to a physical-line guard) #af8facf7c8c32ead"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "resolve-msal-client-id self-test (a failed source ends that source, not the search) #1860d029ba78a047"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "acr-login-retry self-test (the 180s token budget is measured, not grepped) #c478bfe42b069327"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "acr-dataplane-verdict-consumed (a discarded probe verdict is not a probe — #4079) #ddfc3097c01e05a4"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "acr-dataplane-gate self-test (it must DISTINGUISH 1 from 2, and claim neither is a refusal) #8e6a0216675e3a31"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "set-e-restore (a bare `set -e` where -e was never on is an ENABLE, not a restore) #ceb0b1dc1013edb3"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "vanity-edge-health self-test (unreadable route is UNKNOWN, never \"unbound\") #882c986a24f1dbfe"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "deploy-retry self-test (a failure on STDOUT classifies; stderr keeps precedence) #8df1687310773333"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "ui-verify-step-teeth (a browser step verdict must reach the job conclusion — refs #2875) #b35ea88911373fa7"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "ci-guard-reachability (every scripts/ci control is invoked by a workflow — refs #e797907dc800da25"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "route-smoke-floor (app/**/page.tsx coverage ratchet — WS-V V4) #a4396f70af82cac6"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "insecure-randomness (Math.random() shrink-only ratchet — #5b912527252be896"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "coverage-summary (published thresholds vs the ones CI enforces — WS-F1) #d98e788ee7879e77"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "merged-prs-had-check-runs (nothing reaches main ungraded — #de9c5220b33b65ca"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "workflow run-step size (a too-big step makes GitHub refuse the file — #1591fe9a9a330dbe"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "guardrails-aggregate self-test (a skipped or cancelled shard fails the required context) #ca79af905b07611f"
+    },
+    {
+      "shard": "guardrails-suites",
+      "key": "Checkout #0adacdd4cf346aac"
+    },
+    {
+      "shard": "guardrails-suites",
+      "key": "Set up Node.js 20 #730a2bb3ad8543d8"
+    },
+    {
+      "shard": "guardrails-suites",
+      "key": "tid-boundary-chokepoint SELF-TEST (section 10's stale-pin arm actually fires) #60077b899184c511"
+    },
+    {
+      "shard": "guardrails-suites",
+      "key": "estate-tag-coverage (every resource the deploy creates carries loom-estate-id — #15ac7277770247ae"
+    },
+    {
+      "shard": "guardrails-suites",
+      "key": "arm-self-ref (no ARM resource may reference its own id — #512f1853d5543810"
+    },
+    {
+      "shard": "guardrails-suites",
+      "key": "acr-dataplane-ready self-test (403 != ready; DNS failure != refusal) #f3b956c8584bb35b"
+    },
+    {
+      "shard": "guardrails-suites",
+      "key": "standalone vitest suites (azure-functions packages no other lane runs) #95f5c9adf58f2baa"
+    },
+    {
+      "shard": "guardrails-suites",
+      "key": "Install pinned actionlint + shellcheck (workflow lint toolchain) #6e1fc6912467b845"
+    },
+    {
+      "shard": "guardrails-suites",
+      "key": "workflow-unset-vars self-test (must detect the #3030 ADMIN_SUB defect) #2b3e4a4a43e12e9b"
+    },
+    {
+      "shard": "guardrails-suites",
+      "key": "workflow-unset-vars (a `run:` step must not read a variable it never assigns — #3030) #a6682622aba74d0b"
+    },
+    {
+      "shard": "guardrails-suites",
+      "key": "workflow-actionlint (pinned actionlint + shellcheck, ratcheted; probes prove shellcheck + invalid-YAML detection are live; unparseable = hard fail, #3034) #5caf8f38b1dd0b0c"
+    },
+    {
+      "shard": "guardrails-suites",
+      "key": "msal-rotation-consistency (no out-of-band rotation marker; runbook names the Entra credential list + the UAMI — #3025) #8c4eef0f2221dedf"
+    },
+    {
+      "shard": "guardrails-suites",
+      "key": "msal-credential-hygiene (mints are appended + gated by reuse, ceiling can fail, prune is dry-runnable, no value ever printed — #3335) #07dc5b7319f22930"
+    },
+    {
+      "shard": "guardrails-suites",
+      "key": "function-app-producer-coverage (every deployed Function App has a bicep producer, not just an `existing` reference — #3429) #9c8a0a6381052120"
+    },
+    {
+      "shard": "guardrails-suites",
+      "key": "guardrails-observability (every guard step runs even when a sibling fails — #3042) #b107ad193e4bf6c5"
+    },
+    {
+      "shard": "guardrails-node-tests",
+      "key": "Checkout #0adacdd4cf346aac"
+    },
+    {
+      "shard": "guardrails-node-tests",
+      "key": "Set up Node.js 20 #730a2bb3ad8543d8"
+    },
+    {
+      "shard": "guardrails-node-tests",
+      "key": "node:test suites (every suite in the tree — #2856) #33a9ed7aed635477"
+    }
+  ]
+}

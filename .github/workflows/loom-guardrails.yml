@@ -104,10 +104,13 @@ jobs:
   # (and the same vitest node_modules) they saw in the single job.
   #
   # PINNED, not described: scripts/ci/__tests__/guardrails-shard-inventory.test.mjs
-  # lifts the pre-split job's steps from git at runtime and fails if any one is
-  # missing, duplicated or altered across the shards, and if the aggregator
-  # stops needing every shard or stops failing on a skipped/cancelled one.
-  # Adding a guard: put the step in ANY shard (`guardrails-static` by default).
+  # holds the shards EXACTLY to scripts/ci/guardrails-steps.manifest.json, one
+  # row (shard + name + hash of the whole step) per step, generated from the
+  # pre-split job. It fails if a step is missing, extra, duplicated, altered or
+  # moved, if the aggregator stops needing every shard, or if it stops failing
+  # on a skipped/cancelled one.
+  # Adding, editing or retiring a guard: change the step AND its manifest row
+  # in the same diff (`guardrails-static` is the default shard for new guards).
   # Adding a SHARD: add it to the aggregator's `needs:` — the inventory test
   # fails on a `guardrails-*` job the aggregator does not need.
   guardrails-static:
@@ -1825,6 +1828,12 @@ jobs:
           sparse-checkout: |
             scripts/ci
             .github/workflows
+      # The same pinned Node the shards run, not the runner image's.
+      - name: Set up Node.js 20
+        if: ${{ always() }}
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "20"
       - name: every guardrails shard concluded success (skipped or cancelled is a FAIL)
         if: ${{ always() }}
         env:

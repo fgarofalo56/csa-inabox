@@ -23,6 +23,7 @@
  *   NEEDS_JSON='<toJSON(needs)>' node scripts/ci/check-guardrails-aggregate.mjs   # CHECK (CI)
  *   node scripts/ci/check-guardrails-aggregate.mjs --self-test                    # prove it can fail
  */
+import { createHash } from 'node:crypto';
 import { readFileSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -36,6 +37,41 @@ export const AGGREGATOR_JOB = 'guardrails';
 /** Shard jobs are named `guardrails-<what>`; every one must be in the aggregator's needs. */
 export const SHARD_PREFIX = 'guardrails-';
 export const VERDICT_SCRIPT = 'scripts/ci/check-guardrails-aggregate.mjs';
+/** The checked-in step manifest the shard-inventory test holds the shards to. */
+export const MANIFEST_REL = 'scripts/ci/guardrails-steps.manifest.json';
+
+/** Strip the reader's `line` positions so a step is compared on CONTENT only. */
+export function canonStep(node) {
+  if (Array.isArray(node)) return node.map(canonStep);
+  if (node && typeof node === 'object') {
+    if ('v' in node && 'line' in node) return node.v;
+    const out = {};
+    for (const k of Object.keys(node).sort()) out[k] = canonStep(node[k]);
+    return out;
+  }
+  return node;
+}
+
+/**
+ * A stable key for one step: its name plus a hash of EVERY key of the step
+ * (run, env, if, with, uses, working-directory, ...). Any byte of any of them
+ * changing changes the key.
+ */
+export function stepKey(step) {
+  const name = scalarValue(step?.name) ?? scalarValue(step?.uses) ?? '(unnamed)';
+  const h = createHash('sha256').update(JSON.stringify(canonStep(step))).digest('hex').slice(0, 16);
+  return `${name} #${h}`;
+}
+
+/** Every step of every shard the aggregator needs, in file order: `{ shard, key }`. */
+export function shardStepRows(workflowText) {
+  const doc = parseWorkflow(workflowText);
+  const rows = [];
+  for (const shard of declaredShards(workflowText)) {
+    for (const st of doc.jobs?.[shard]?.steps ?? []) rows.push({ shard, key: stepKey(st) });
+  }
+  return rows;
+}
 
 /**
  * A job's `needs:` as a list of job ids. Accepts the scalar form (`needs: x`),

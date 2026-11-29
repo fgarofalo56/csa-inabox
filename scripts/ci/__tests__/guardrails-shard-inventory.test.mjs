@@ -3,21 +3,21 @@
  *
  * loom-guardrails.yml's single `guardrails` job (~170 steps, the REQUIRED
  * context) was split into parallel shard jobs behind an aggregator that keeps
- * the job id `guardrails`. This suite is the proof that the split lost NO
- * coverage and that the aggregator cannot turn a shard that did not pass into
+ * the job id `guardrails`. This suite holds the shards to a CHECKED-IN step
+ * manifest and proves the aggregator cannot turn a shard that did not pass into
  * a green required context.
  *
- * THE BEFORE LIST IS LIFTED, NOT TRANSCRIBED. The pre-split job is read from
- * git at PRE_SPLIT_REF (`git show <ref>:<workflow>`) and parsed at runtime, so
- * no hand-copied step list can drift from what actually ran. Every one of its
- * steps must appear in EXACTLY ONE shard, byte-identical in every key (name,
- * run, if, env, with, uses), and the shards' Checkout + Node setup must be the
- * single job's. A guard that is DELIBERATELY retired later fails this suite —
- * that is the point: move PRE_SPLIT_REF to the commit that retired it, in the
- * same PR, so the removal is a reviewed decision rather than a silent drop.
+ * THE MANIFEST IS THE STEP SET. scripts/ci/guardrails-steps.manifest.json has
+ * one row per step of every needed shard, in file order: `{ shard, key }`.
+ * The key is the step name plus a hash of the WHOLE step (stepKey() in
+ * check-guardrails-aggregate.mjs). The shards must equal it EXACTLY. Nothing
+ * may be missing, added, duplicated, moved or reordered, and every byte of
+ * every run/env/if counts. The manifest was generated from the pre-split job
+ * at 09b5ab9f3 and checked equal to the shard union in the L4 commit.
  *
- * Needs full git history (every guardrails shard checks out with
- * fetch-depth: 0). With the ref unreadable it FAILS, never skips.
+ * TO ADD, EDIT, RENAME, MOVE OR RETIRE A GUARD STEP: update the manifest row
+ * in the SAME diff. This suite fails until you do, and the manifest diff is
+ * how that change shows up in review. A silent drop has no such diff.
  *
  * What breaks each test is named at the test.
  */
@@ -30,113 +30,81 @@ import { fileURLToPath } from 'node:url';
 import { parseWorkflow, scalarValue } from '../_workflow-yaml.mjs';
 import {
   AGGREGATOR_JOB,
+  MANIFEST_REL,
   SHARD_PREFIX,
   VERDICT_SCRIPT,
   WORKFLOW_REL,
   aggregateVerdict,
   declaredShards,
   needsList,
+  shardStepRows,
 } from '../check-guardrails-aggregate.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, '..', '..', '..');
-/** origin/main immediately before the split (#5537's merge). */
-const PRE_SPLIT_REF = '09b5ab9f37086b1b968d036e982ef0e3cc583540';
-/** Steps in the single job before the guards began: Checkout, Set up Node.js 20. */
-const SETUP_STEPS = 2;
-
-/** Strip the reader's `line` positions so two steps compare on CONTENT only. */
-function canon(node) {
-  if (Array.isArray(node)) return node.map(canon);
-  if (node && typeof node === 'object') {
-    if ('v' in node && 'line' in node) return node.v;
-    const out = {};
-    for (const k of Object.keys(node).sort()) out[k] = canon(node[k]);
-    return out;
-  }
-  return node;
-}
-const key = (step) => JSON.stringify(canon(step));
 const label = (step) => scalarValue(step?.name) ?? scalarValue(step?.uses) ?? '(unnamed)';
-
-function beforeSteps() {
-  const r = spawnSync('git', ['show', `${PRE_SPLIT_REF}:${WORKFLOW_REL}`], { cwd: REPO, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
-  assert.equal(
-    r.status,
-    0,
-    `could not read ${WORKFLOW_REL} at ${PRE_SPLIT_REF} (needs full history — fetch-depth: 0): ${String(r.stderr).trim()}`,
-  );
-  const doc = parseWorkflow(r.stdout);
-  const steps = doc.jobs?.guardrails?.steps;
-  assert.ok(Array.isArray(steps), `${PRE_SPLIT_REF} has no guardrails job steps`);
-  assert.ok(doc.jobs.guardrails.needs == null, `${PRE_SPLIT_REF} is already split — PRE_SPLIT_REF must name the single-job workflow`);
-  return steps;
-}
+const rowStr = (r) => `${r.shard} :: ${r.key}`;
 
 const AFTER_TEXT = readFileSync(join(REPO, WORKFLOW_REL), 'utf8');
 const AFTER = parseWorkflow(AFTER_TEXT);
 const SHARDS = declaredShards(AFTER_TEXT);
-const BEFORE = beforeSteps();
+const MANIFEST = JSON.parse(readFileSync(join(REPO, MANIFEST_REL), 'utf8'));
+const ROWS = shardStepRows(AFTER_TEXT);
 
-test('population floor: the lifted before-list and the shard list are real', () => {
-  // Breaks if the git read or the parse returns a stub: fewer than 150 guard
-  // steps would make every "nothing is missing" assertion below vacuous.
-  assert.ok(BEFORE.length - SETUP_STEPS > 150, `only ${BEFORE.length} steps lifted from ${PRE_SPLIT_REF}`);
+test('population floor: the manifest and the shard list are real', () => {
+  // Breaks if the manifest or the parse is a stub: under 150 guard rows would
+  // make every "nothing is missing" assertion below vacuous.
+  assert.ok(Array.isArray(MANIFEST.steps) && MANIFEST.steps.length > 150, `manifest has ${MANIFEST.steps?.length} rows`);
+  assert.ok(ROWS.length > 150, `the shards carry only ${ROWS.length} steps`);
   assert.ok(SHARDS.length >= 2, `the aggregator needs only ${SHARDS.length} job(s) — that is not a split`);
-  assert.equal(label(BEFORE[0]), 'Checkout');
-  assert.equal(label(BEFORE[1]), 'Set up Node.js 20');
+  assert.equal(MANIFEST.setupKeys?.length, 2);
 });
 
-test('every pre-split guardrails step runs in EXACTLY ONE shard, unchanged', () => {
-  // Breaks on: a step deleted from its shard; any byte of its run/env/if/name
-  // edited (it no longer matches, so it counts as missing); a step copied
-  // into a second shard (count 2); a step moved into a job the aggregator
-  // does not need (count 0 — only needed shards are searched).
-  const counts = new Map(BEFORE.slice(SETUP_STEPS).map((s) => [key(s), { step: s, n: 0 }]));
-  for (const id of SHARDS) {
-    for (const s of AFTER.jobs[id]?.steps ?? []) {
-      const row = counts.get(key(s));
-      if (row) row.n += 1;
-    }
-  }
-  const missing = [...counts.values()].filter((r) => r.n === 0).map((r) => label(r.step));
-  const doubled = [...counts.values()].filter((r) => r.n > 1).map((r) => `${label(r.step)} x${r.n}`);
-  assert.deepEqual(missing, [], `pre-split guardrails step(s) no longer run (or were altered): ${missing.join(' | ')}`);
-  assert.deepEqual(doubled, [], `step(s) run in more than one shard: ${doubled.join(' | ')}`);
-  assert.equal(counts.size, BEFORE.length - SETUP_STEPS, 'two pre-split steps were byte-identical — the count above cannot tell them apart');
+test('the shards equal the manifest EXACTLY: nothing missing, extra, moved or reordered', () => {
+  // Breaks on: a step dropped from a shard (manifest row with no step); a
+  // step added, or a run/env/if/name edited, without a manifest update (step
+  // with no row); a step moved between shards or reordered inside one; a
+  // manifest row naming a step that no longer exists.
+  const want = MANIFEST.steps.map(rowStr);
+  const got = ROWS.map(rowStr);
+  const missing = want.filter((r) => !got.includes(r));
+  const extra = got.filter((r) => !want.includes(r));
+  assert.deepEqual(missing, [], `manifest row(s) with no matching shard step (dropped, edited, or moved): ${missing.join(' | ')}`);
+  assert.deepEqual(extra, [], `shard step(s) absent from ${MANIFEST_REL} — update the manifest in the same diff: ${extra.join(' | ')}`);
+  assert.deepEqual(got, want, 'the shard steps are the manifest rows in a different ORDER');
 });
 
-test('every shard starts with the single job\'s exact Checkout + Node setup, and nothing else is a uses: step', () => {
-  // Breaks on: fetch-depth dropped from a shard's checkout (parity-doc-freshness
-  // and the git-reading guards need history), a different node-version, or a
-  // shard that skips setup.
+test('no guard step runs in two shards, and every shard starts with the same Checkout + Node setup', () => {
+  // Breaks on: a guard step copied into a second shard (each would still
+  // match its own manifest row), a shard whose checkout loses fetch-depth or
+  // whose node-version differs, or a shard that adds another uses: step.
+  const setup = new Set(MANIFEST.setupKeys);
+  const seen = new Map();
+  for (const r of ROWS) {
+    if (setup.has(r.key)) continue;
+    seen.set(r.key, [...(seen.get(r.key) ?? []), r.shard]);
+  }
+  const doubled = [...seen].filter(([, s]) => s.length > 1).map(([k, s]) => `${k} in ${s.join(', ')}`);
+  assert.deepEqual(doubled, [], `guard step(s) run in more than one shard: ${doubled.join(' | ')}`);
   for (const id of SHARDS) {
-    const steps = AFTER.jobs[id]?.steps ?? [];
-    for (let i = 0; i < SETUP_STEPS; i++) {
-      assert.equal(key(steps[i]), key(BEFORE[i]), `${id} step ${i} is not the single job's \`${label(BEFORE[i])}\``);
-    }
-    const extraUses = steps.slice(SETUP_STEPS).filter((s) => s.uses != null).map(label);
-    assert.deepEqual(extraUses, [], `${id} adds uses: step(s) the single job did not have`);
+    const keys = ROWS.filter((r) => r.shard === id).map((r) => r.key);
+    assert.deepEqual(keys.slice(0, 2), MANIFEST.setupKeys, `${id} does not start with the shared Checkout + Set up Node.js 20`);
+    const extraUses = (AFTER.jobs[id]?.steps ?? []).slice(2).filter((s) => s.uses != null).map(label);
+    assert.deepEqual(extraUses, [], `${id} adds uses: step(s)`);
   }
 });
 
-test('within each shard the pre-split ORDER is kept, and the actionlint install keeps everything that followed it', () => {
-  // Breaks on: two steps swapped inside a shard; any step that ran AFTER
-  // `Install pinned actionlint + shellcheck` in the single job moved to a
-  // shard without the install (it would run against the runner image's tools).
-  const pos = new Map(BEFORE.map((s, i) => [key(s), i]));
-  const shardOf = new Map();
-  for (const id of SHARDS) {
-    const idx = (AFTER.jobs[id]?.steps ?? []).slice(SETUP_STEPS).map((s) => pos.get(key(s))).filter((i) => i != null);
-    assert.deepEqual(idx, [...idx].sort((a, b) => a - b), `${id} reorders the pre-split steps`);
-    for (const i of idx) shardOf.set(i, id);
-  }
-  const install = BEFORE.findIndex((s) => /^Install pinned actionlint/.test(label(s)));
-  assert.ok(install > 0, 'positive control: the actionlint install step was not found in the before-list');
-  const home = shardOf.get(install);
-  const strays = [];
-  for (let i = install + 1; i < BEFORE.length; i++) if (shardOf.get(i) !== home) strays.push(label(BEFORE[i]));
-  assert.deepEqual(strays, [], `step(s) that ran after the actionlint install are not in its shard (${home}): ${strays.join(' | ')}`);
+test('every step that ran after the actionlint install in the single job still runs after it, in its shard', () => {
+  // Breaks on: workflow-actionlint (or any other pinned step) moved to a shard
+  // without the install, or above it: it would run against the runner
+  // image's unpinned tools.
+  const home = ROWS.filter((r) => r.key === MANIFEST.installKey);
+  assert.equal(home.length, 1, `the actionlint install step (${MANIFEST.installKey}) must run exactly once`);
+  assert.ok(MANIFEST.pinnedAfterInstall?.length >= 5, 'positive control: pinnedAfterInstall is empty');
+  const shardRows = ROWS.filter((r) => r.shard === home[0].shard).map((r) => r.key);
+  const at = shardRows.indexOf(MANIFEST.installKey);
+  const strays = MANIFEST.pinnedAfterInstall.filter((k) => shardRows.indexOf(k) <= at);
+  assert.deepEqual(strays, [], `step(s) pinned after the actionlint install are not after it in ${home[0].shard}: ${strays.join(' | ')}`);
 });
 
 test('every guardrails-* job is a shard the aggregator needs, and every need exists', () => {
