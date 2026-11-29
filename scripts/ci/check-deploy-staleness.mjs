@@ -753,6 +753,14 @@ export const WATCHED = [
       // before they were wired.
       'scripts/csa-loom/resolve-internal-token.sh',
       'scripts/csa-loom/resolve-msal-client-id.sh',
+      // #5533 - the bootstrap admin OID is now PRODUCED on this lane (resolver)
+      // and refused unless it classifies as a human (bootstrap-admin-principal).
+      // The resolver decides loomTenantAdminOid, i.e. who can open /admin/* on the
+      // console this lane renders; its two imports decide what it reads and prints.
+      'scripts/ci/resolve-bootstrap-admin-oid.mjs',
+      'scripts/ci/bootstrap-admin-principal.mjs',
+      'scripts/ci/resolve-automation-oid.mjs',
+      'scripts/ci/_azure-redact.mjs',
       // #3787 — the two image-tag decisions on this lane, newly VISIBLE now that
       // the coverage guard understands `node <path>.mjs`. Both are the same class
       // as the preflights above: they decide WHAT reaches the sovereign estate.
@@ -809,6 +817,14 @@ export const WATCHED = [
       // or an empty one, and an empty one takes sign-in dark. check-deploy-paths-
       // coverage flagged its absence the moment the step was added.
       'scripts/csa-loom/resolve-msal-client-id.sh',
+      // #5533 - the bootstrap admin OID is now PRODUCED on this lane (resolver)
+      // and refused unless it classifies as a human (bootstrap-admin-principal).
+      // The resolver decides loomTenantAdminOid, i.e. who can open /admin/* on the
+      // console this lane renders; its two imports decide what it reads and prints.
+      'scripts/ci/resolve-bootstrap-admin-oid.mjs',
+      'scripts/ci/bootstrap-admin-principal.mjs',
+      'scripts/ci/resolve-automation-oid.mjs',
+      'scripts/ci/_azure-redact.mjs',
       '.github/workflows/deploy-fiab-gcc.yml',
       'platform/fiab/bicep/main.bicep',
       'platform/fiab/bicep/modules/admin-plane/**',
@@ -968,6 +984,14 @@ export const WATCHED = [
       // re-mints the internal trust token or blanks sovereign sign-in.
       'scripts/csa-loom/resolve-internal-token.sh',
       'scripts/csa-loom/resolve-msal-client-id.sh',
+      // #5533 - the bootstrap admin OID is now PRODUCED on this lane (resolver)
+      // and refused unless it classifies as a human (bootstrap-admin-principal).
+      // The resolver decides loomTenantAdminOid, i.e. who can open /admin/* on the
+      // console this lane renders; its two imports decide what it reads and prints.
+      'scripts/ci/resolve-bootstrap-admin-oid.mjs',
+      'scripts/ci/bootstrap-admin-principal.mjs',
+      'scripts/ci/resolve-automation-oid.mjs',
+      'scripts/ci/_azure-redact.mjs',
       // ── Introduced by PR #3888, declared ahead of it (see the note above) ──
       // The ADX preflight MUTATES the estate (it starts a stopped cluster) and
       // gates whether the apply proceeds — #3449, ported so IL5 does not carry it

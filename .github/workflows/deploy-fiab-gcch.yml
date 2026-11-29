@@ -74,6 +74,10 @@ on:
         description: 'Deploy even though the estate is PAUSED (Estate Power). Default false: while the estate is PAUSING/PAUSED a run_mode=full dispatch STANDS DOWN (nothing deployed, no approval requested) because the apply would start ADX and rewrite the paused Container Apps (#5111). true = you accept that.'
         type: boolean
         default: false
+      tenant_admin_oid:
+        description: 'Bootstrap tenant admin: an Entra USER object id in the GOV tenant. Optional: empty = the FIAB_GOV_TENANT_ADMIN_OID repo variable, else the value the live loom-console already runs with, else a user member of the FIAB_GOV_ADMIN_GROUP_ID group (#5533).'
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -1174,6 +1178,55 @@ jobs:
             echo "LOOM_VANITY_CUSTOM_DOMAIN_NAME=$VD_NAME"
           } >> "$GITHUB_ENV"
 
+      # ── THE BOOTSTRAP ADMIN OID IS PRODUCED BY THE DEPLOY (#5533) ──────────
+      # Port of deploy-fiab-commercial.yml's admin binding (cloud-parity). This
+      # lane bound only the admin GROUP; since #3109 admin-plane/main.bicep binds
+      # no OID when a service principal deploys, so every apply re-rendered
+      # loom-console with LOOM_TENANT_ADMIN_OID EMPTY and gov-gates /
+      # gov-bff-verify went red 48/48. The OID is the only isTenantAdmin arm that
+      # fires (#3175). Commercial's FIAB_TENANT_ADMIN_OID is a Commercial-tenant
+      # oid and matches nobody here, so the resolver produces a GOV value: the
+      # dispatch input, else FIAB_GOV_TENANT_ADMIN_OID, else the live console's
+      # value, else a user member of the Gov admin group (Graph via the ACTIVE
+      # cloud, set to AzureUSGovernment above). An unreadable console or group
+      # is UNKNOWN and refuses before anything reaches ARM. No `if:` - the
+      # what-if must preview the same binding the apply writes.
+      - name: Resolve the bootstrap tenant-admin OID (#5533)
+        id: admin_oid
+        env:
+          EXPLICIT_OID: ${{ inputs.tenant_admin_oid }}
+          REPO_VAR_OID: ${{ vars.FIAB_GOV_TENANT_ADMIN_OID }}
+          REPO_VAR_NAME: FIAB_GOV_TENANT_ADMIN_OID
+          ADMIN_GROUP_ID: ${{ secrets.FIAB_GOV_ADMIN_GROUP_ID }}
+          CONSOLE_SUBSCRIPTION: ${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}
+          PARAM_FILE: platform/fiab/bicep/params/gcc-high.bicepparam
+        run: |
+          set -euo pipefail
+          if [ "${CSA_LOOM_TOPOLOGY:-}" = "dlz-attach" ]; then
+            APPS=false
+          elif grep -qE '^[[:space:]]*param[[:space:]]+deployAppsEnabled[[:space:]]*=[[:space:]]*true' "$PARAM_FILE"; then
+            APPS=true
+          else
+            APPS=false
+          fi
+          echo "deploy_apps_enabled=$APPS" >> "$GITHUB_OUTPUT"
+          DEPLOY_APPS_ENABLED="$APPS" CONSOLE_RG="rg-csa-loom-admin-${AZURE_LOCATION}" \
+            node scripts/ci/resolve-bootstrap-admin-oid.mjs
+
+      # Same refusal as deploy-fiab-commercial.yml (#3109): the bound OID and
+      # group are classified through the Gov Graph endpoint (az cloud show)
+      # before the what-if. Needs directory read on the Gov deploy SP.
+      - name: Bootstrap admin binding is a HUMAN admin (rejects a service-principal oid — #3109)
+        env:
+          TENANT_ADMIN_OID: ${{ steps.admin_oid.outputs.tenant_admin_oid }}
+          TENANT_ADMIN_OID_SOURCE: ${{ steps.admin_oid.outputs.tenant_admin_oid_source }}
+          TENANT_ADMIN_GROUP_ID: ${{ secrets.FIAB_GOV_ADMIN_GROUP_ID }}
+          TENANT_ADMIN_GROUP_SOURCE: the FIAB_GOV_ADMIN_GROUP_ID secret
+          DEPLOY_APPS_ENABLED: ${{ steps.admin_oid.outputs.deploy_apps_enabled }}
+          DEPLOY_LANE: .github/workflows/deploy-fiab-gcch.yml
+          BOUNDARY: GCC-High
+        run: node scripts/ci/bootstrap-admin-principal.mjs
+
       - name: Bicep what-if
         # STAND DOWN on a DECLARED-paused estate. ARM what-if cannot enumerate
         # Microsoft.Kusto/clusters/principalAssignments against a stopped engine
@@ -1197,6 +1250,7 @@ jobs:
             --parameters platform/fiab/bicep/params/gcc-high.bicepparam \
             --parameters adminEntraGroupId=${{ secrets.FIAB_GOV_ADMIN_GROUP_ID }} \
             --parameters loomTenantAdminGroupId=${{ secrets.FIAB_GOV_ADMIN_GROUP_ID }} \
+            ${LOOM_TENANT_ADMIN_OID:+--parameters loomTenantAdminOid="$LOOM_TENANT_ADMIN_OID"} \
             ${LOOM_INTERNAL_TOKEN:+--parameters loomInternalTokenValue="$LOOM_INTERNAL_TOKEN"} \
             ${LOOM_VANITY_DOMAIN:+--parameters loomVanityDomain="$LOOM_VANITY_DOMAIN"} \
             ${LOOM_VANITY_CUSTOM_DOMAIN_NAME:+--parameters loomVanityCustomDomainName="$LOOM_VANITY_CUSTOM_DOMAIN_NAME"} \
@@ -1746,6 +1800,7 @@ jobs:
             --parameters "$GITHUB_WORKSPACE/platform/fiab/bicep/params/gcc-high.bicepparam" \
             --parameters adminEntraGroupId=${{ secrets.FIAB_GOV_ADMIN_GROUP_ID }} \
             --parameters loomTenantAdminGroupId=${{ secrets.FIAB_GOV_ADMIN_GROUP_ID }} \
+            ${LOOM_TENANT_ADMIN_OID:+--parameters loomTenantAdminOid="$LOOM_TENANT_ADMIN_OID"} \
             ${LOOM_INTERNAL_TOKEN:+--parameters loomInternalTokenValue="$LOOM_INTERNAL_TOKEN"} \
             ${LOOM_VANITY_DOMAIN:+--parameters loomVanityDomain="$LOOM_VANITY_DOMAIN"} \
             ${LOOM_VANITY_CUSTOM_DOMAIN_NAME:+--parameters loomVanityCustomDomainName="$LOOM_VANITY_CUSTOM_DOMAIN_NAME"} \

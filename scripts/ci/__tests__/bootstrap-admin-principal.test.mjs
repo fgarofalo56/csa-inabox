@@ -322,14 +322,95 @@ test('BASELINE: the real workflow tree satisfies W1 + W2', () => {
   );
 });
 
-test('CLOUD PARITY is DERIVED: the sovereign lanes are enumerated as group-only', () => {
+// #5533 — this test USED to pin the sovereign lanes as group-only. That state
+// was the defect: group-only re-rendered the Gov console with an empty
+// LOOM_TENANT_ADMIN_OID and gov-gates went red 48/48. It now pins the opposite.
+// Breaking value: deleting the `loomTenantAdminOid` param line, or the refusal
+// step, or moving `az cloud set` below the refusal, from ANY of these lanes.
+const BOUNDARY_LANES = {
+  'deploy-fiab-commercial.yml': { gov: false, cred: 'AZURE_CLIENT_ID' },
+  'deploy-fiab-gcch.yml': { gov: true, cred: 'AZURE_GOV_CLIENT_ID' },
+  'deploy-fiab-il5.yml': { gov: true, cred: 'AZURE_GOV_CLIENT_ID' },
+  'deploy-fiab-gcc.yml': { gov: false, cred: 'AZURE_GCC_CLIENT_ID' },
+};
+
+test('CLOUD PARITY (#5533): every boundary lane binds an OID, refuses it before ARM, in the right cloud', () => {
   const lanes = readLanes();
-  for (const f of ['deploy-fiab-gcch.yml', 'deploy-fiab-il5.yml', 'deploy-fiab-gcc.yml']) {
+  for (const [f, want] of Object.entries(BOUNDARY_LANES)) {
     const lane = lanes.find((l) => l.file === f);
     assert.ok(lane, `${f} must be in the derived per-cloud table`);
     assert.ok(lane.bound.has('loomTenantAdminGroupId'), `${f} binds the admin group`);
-    assert.equal(lane.bound.has('loomTenantAdminOid'), false, `${f} binds no OID today — if it starts to, W1 applies`);
+    assert.ok(lane.bound.has('loomTenantAdminOid'), `${f} must bind loomTenantAdminOid (group-only is the #5533 defect)`);
+    assert.ok(lane.refusal, `${f} must run the refusal`);
+    assert.equal(lane.refusal.if.trim(), '', `${f}: the refusal must be unconditional`);
+    assert.ok(lane.refusal.startLine < lane.firstMutating.startLine, `${f}: refusal (L${lane.refusal.startLine}) must precede the first ARM call (L${lane.firstMutating.startLine})`);
+    assert.ok(lane.steps.some((s) => s.body.join('\n').includes(`secrets.${want.cred}`)), `${f} logs in with ${want.cred}`);
+    if (want.gov) {
+      assert.ok(lane.cloudSet, `${f} must run az cloud set --name AzureUSGovernment`);
+      assert.ok(lane.cloudSet.startLine < lane.refusal.startLine, `${f}: cloud set (L${lane.cloudSet.startLine}) must precede the refusal (L${lane.refusal.startLine})`);
+    }
+    if (f !== 'deploy-fiab-commercial.yml') {
+      assert.equal(lane.commercialSource, undefined, `${f} must not read a Commercial admin binding`);
+      const resolver = lane.steps.find((s) => s.raw.includes('scripts/ci/resolve-bootstrap-admin-oid.mjs'));
+      assert.ok(resolver, `${f} must PRODUCE the oid with resolve-bootstrap-admin-oid.mjs`);
+      assert.ok(resolver.startLine < lane.refusal.startLine, `${f}: the resolver must feed the refusal`);
+      const refusalEnv = lane.refusal.body.join('\n');
+      assert.match(refusalEnv, /TENANT_ADMIN_OID:\s*\$\{\{\s*steps\.admin_oid\.outputs\.tenant_admin_oid\s*\}\}/, `${f}: the refusal classifies the RESOLVED oid`);
+    }
   }
+});
+
+test('MUTATION W3 (#5533): the GCC-High lane as it was on main (group-only) FAILS the guard', () => {
+  // The REAL pre-fix shape, rebuilt from the current file by deleting exactly
+  // what this change added: the OID param lines and the two new steps.
+  const GCCH = readFileSync(path.join(REPO_ROOT, '.github', 'workflows', 'deploy-fiab-gcch.yml'), 'utf8').replace(/\r\n/g, '\n');
+  const groupOnly = GCCH.split('\n').filter((l) => !l.includes('--parameters loomTenantAdminOid=')).join('\n');
+  assert.notEqual(groupOnly, GCCH, 'the mutation must remove at least one OID binding');
+  const others = readLanes().filter((l) => l.file !== 'deploy-fiab-gcch.yml');
+  const r = checkLanes([...others, laneFromYaml('deploy-fiab-gcch.yml', groupOnly)]);
+  assert.deepEqual(r.violations.map((v) => v.code), ['boundary-lane-group-only']);
+  assert.match(r.violations[0].msg, /deploy-fiab-gcch\.yml/);
+});
+
+test('MUTATION W1 (#5533): the refusal step removed from GCC-High FAILS (oid bound, unclassified)', () => {
+  const GCCH = readFileSync(path.join(REPO_ROOT, '.github', 'workflows', 'deploy-fiab-gcch.yml'), 'utf8').replace(/\r\n/g, '\n');
+  const mutant = GCCH.replace('        run: node scripts/ci/bootstrap-admin-principal.mjs\n', '        run: echo skipped\n');
+  assert.notEqual(mutant, GCCH);
+  const others = readLanes().filter((l) => l.file !== 'deploy-fiab-gcch.yml');
+  assert.deepEqual(checkLanes([...others, laneFromYaml('deploy-fiab-gcch.yml', mutant)]).violations.map((v) => v.code), ['oid-lane-without-refusal']);
+});
+
+test('MUTATION W4: a Gov lane whose refusal runs before `az cloud set` FAILS', () => {
+  const yaml = `
+jobs:
+  deploy:
+    steps:
+      - name: Login
+        with:
+          creds: '{"clientId": "\${{ secrets.AZURE_GOV_CLIENT_ID }}"}'
+      - name: Bootstrap admin binding is a HUMAN admin
+        run: node scripts/ci/bootstrap-admin-principal.mjs
+      - name: Set Azure cloud to Gov
+        run: az cloud set --name AzureUSGovernment
+      - name: Apply
+        run: az deployment sub create --parameters loomTenantAdminOid=$O --parameters loomTenantAdminGroupId=$G
+`;
+  assert.deepEqual(checkLanes([laneFromYaml('deploy-fiab-x.yml', yaml)]).violations.map((v) => v.code), ['gov-refusal-before-cloud-set']);
+  // Breaking value for the positive arm: the SAME lane with the two steps swapped passes.
+  const fixed = yaml.replace(
+    '      - name: Bootstrap admin binding is a HUMAN admin\n        run: node scripts/ci/bootstrap-admin-principal.mjs\n      - name: Set Azure cloud to Gov\n        run: az cloud set --name AzureUSGovernment\n',
+    '      - name: Set Azure cloud to Gov\n        run: az cloud set --name AzureUSGovernment\n      - name: Bootstrap admin binding is a HUMAN admin\n        run: node scripts/ci/bootstrap-admin-principal.mjs\n',
+  );
+  assert.notEqual(fixed, yaml);
+  assert.deepEqual(checkLanes([laneFromYaml('deploy-fiab-x.yml', fixed)]).violations.map((v) => v.code), []);
+});
+
+test('MUTATION W5: a sovereign lane reading the COMMERCIAL admin oid FAILS', () => {
+  const GCCH = readFileSync(path.join(REPO_ROOT, '.github', 'workflows', 'deploy-fiab-gcch.yml'), 'utf8').replace(/\r\n/g, '\n');
+  const mutant = GCCH.replace('REPO_VAR_OID: ${{ vars.FIAB_GOV_TENANT_ADMIN_OID }}', 'REPO_VAR_OID: ${{ vars.FIAB_TENANT_ADMIN_OID }}');
+  assert.notEqual(mutant, GCCH);
+  const others = readLanes().filter((l) => l.file !== 'deploy-fiab-gcch.yml');
+  assert.deepEqual(checkLanes([...others, laneFromYaml('deploy-fiab-gcch.yml', mutant)]).violations.map((v) => v.code), ['sovereign-lane-commercial-admin-source']);
 });
 
 test('MUTATION W1 (additive): a NEW lane that binds an oid without the refusal FAILS', () => {

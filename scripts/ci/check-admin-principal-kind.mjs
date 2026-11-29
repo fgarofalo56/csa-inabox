@@ -45,6 +45,21 @@
  *       binding, W1 fails until it also runs the refusal. The SP-as-admin path
  *       itself is closed in every cloud by B1, which is ARM-side and needs no
  *       Graph call.
+ *   W3  (#5533) EVERY boundary deploy lane (`deploy-fiab-*.yml`) that binds the
+ *       admin GROUP also binds `loomTenantAdminOid`. Binding the group alone is
+ *       the defect, not a lesser binding: isTenantAdmin's group arm never fires
+ *       (#3175), so a group-only lane re-renders loom-console with an EMPTY
+ *       LOOM_TENANT_ADMIN_OID — gov-gates / gov-bff-verify were red 48/48 on
+ *       exactly that. W1 then forces the refusal in front of the OID.
+ *   W4  (#5533) A boundary lane that logs in with the Gov credential
+ *       (`secrets.AZURE_GOV_CLIENT_ID`) runs `az cloud set --name
+ *       AzureUSGovernment` BEFORE the refusal — the refusal and the OID resolver
+ *       read Graph through `az cloud show`, so a run still on AzureCloud would
+ *       classify against graph.microsoft.com, the wrong directory.
+ *   W5  (#5533) A boundary lane that logs in with a sovereign credential
+ *       (`secrets.AZURE_GOV_*` / `secrets.AZURE_GCC_*`) never sources an admin
+ *       binding from the COMMERCIAL tenant's values (`vars.FIAB_TENANT_ADMIN_OID`,
+ *       `FIAB_ADMIN_GROUP_ID`). A Commercial oid names nobody in another tenant.
  *
  * FAILING CLOSED ON AN EMPTY POPULATION. If the bicep variable disappears, if
  * the env entry disappears, or if NO workflow passes an admin binding at all,
@@ -205,6 +220,19 @@ export function checkBicep(text = read(ADMIN_PLANE)) {
   return { violations, found: 1 + envLines.length };
 }
 
+/** A boundary deploy lane — the workflows that stamp a console into a cloud (W3). */
+export const BOUNDARY_LANE = /^deploy-fiab-[a-z0-9-]+\.ya?ml$/;
+/** `az cloud set --name AzureUSGovernment`, executable text only (W4). */
+export const GOV_CLOUD_SET = /az\s+cloud\s+set\s+(--name|-n)\s+AzureUSGovernment\b/;
+/** Credentials that put a lane in a SOVEREIGN tenant (W4/W5). */
+export const GOV_LOGIN = /secrets\.AZURE_GOV_CLIENT_ID\b/;
+export const SOVEREIGN_LOGIN = /secrets\.AZURE_(GOV|GCC)_CLIENT_ID\b/;
+/** The COMMERCIAL tenant's admin-binding sources (W5). */
+export const COMMERCIAL_ADMIN_SOURCE = /\b(vars\.FIAB_TENANT_ADMIN_OID|(secrets|vars)\.FIAB_ADMIN_GROUP_ID)\b/;
+
+/** A step's text with whole-line comments removed — env/with blocks included. */
+const stepText = (s) => s.body.filter((l) => !/^\s*#/.test(l)).join('\n');
+
 /** One workflow, reduced to what the lane rules reason about. */
 export function laneFromYaml(file, yaml) {
   const steps = parseWorkflowSteps(yaml).map((s) => ({ ...s, raw: rawRun(s.body) }));
@@ -212,7 +240,11 @@ export function laneFromYaml(file, yaml) {
   for (const s of steps) for (const p of boundAdminParams(s.raw)) bound.add(p);
   const refusal = steps.find((s) => s.raw.includes(REFUSAL_SCRIPT));
   const firstMutating = steps.find((s) => MUTATING_RUN.test(s.raw));
-  return { file, steps, bound, refusal, firstMutating };
+  const govLogin = steps.some((s) => GOV_LOGIN.test(stepText(s)));
+  const sovereignLogin = steps.some((s) => SOVEREIGN_LOGIN.test(stepText(s)));
+  const cloudSet = steps.find((s) => GOV_CLOUD_SET.test(s.raw));
+  const commercialSource = steps.find((s) => COMMERCIAL_ADMIN_SOURCE.test(stepText(s)));
+  return { file, steps, bound, refusal, firstMutating, govLogin, sovereignLogin, cloudSet, commercialSource };
 }
 
 /** Every workflow file, parsed once. */
@@ -275,6 +307,44 @@ export function checkLanes(lanes = readLanes()) {
           `.github/workflows/${lane.file} runs ${REFUSAL_SCRIPT} at line ${lane.refusal.startLine}, AFTER the ` +
           `ARM-reaching step "${lane.firstMutating.name}" at line ${lane.firstMutating.startLine}. The binding must be ` +
           'refused before anything is submitted, not after.',
+      });
+    }
+  }
+
+  for (const lane of lanes) {
+    // W3 — a boundary lane that binds the group but no OID renders a console no
+    // session can pass the tenant-admin gate on.
+    if (BOUNDARY_LANE.test(lane.file) && lane.bound.has('loomTenantAdminGroupId') && !lane.bound.has('loomTenantAdminOid')) {
+      violations.push({
+        code: 'boundary-lane-group-only',
+        msg:
+          `.github/workflows/${lane.file} binds loomTenantAdminGroupId but never \`--parameters loomTenantAdminOid=\`. ` +
+          'The group arm of isTenantAdmin never fires (#3175), so every apply from this lane re-renders loom-console ' +
+          'with an EMPTY LOOM_TENANT_ADMIN_OID (#5533). Resolve a boundary-tenant user oid ' +
+          '(scripts/ci/resolve-bootstrap-admin-oid.mjs) and pass it to the what-if and the apply.',
+      });
+    }
+    // W4 — the Graph reads must target the Gov directory.
+    if (BOUNDARY_LANE.test(lane.file) && lane.govLogin && lane.refusal && (!lane.cloudSet || lane.cloudSet.startLine > lane.refusal.startLine)) {
+      const where = lane.cloudSet
+        ? 'at line ' + lane.refusal.startLine + ', BEFORE "az cloud set --name AzureUSGovernment" (line ' + lane.cloudSet.startLine + ')'
+        : 'with no "az cloud set --name AzureUSGovernment" step at all';
+      violations.push({
+        code: 'gov-refusal-before-cloud-set',
+        msg:
+          `.github/workflows/${lane.file} logs in with secrets.AZURE_GOV_CLIENT_ID but runs ${REFUSAL_SCRIPT} ${where}. ` +
+          'The refusal resolves Graph from "az cloud show", so it would classify against the Commercial directory.',
+      });
+    }
+    // W5 — a sovereign lane never borrows the Commercial tenant's admin ids.
+    if (BOUNDARY_LANE.test(lane.file) && lane.sovereignLogin && lane.commercialSource) {
+      violations.push({
+        code: 'sovereign-lane-commercial-admin-source',
+        msg:
+          `.github/workflows/${lane.file} logs in to a sovereign tenant but step "${lane.commercialSource.name}" ` +
+          `(line ${lane.commercialSource.startLine}) reads a COMMERCIAL admin binding ` +
+          `(${stepText(lane.commercialSource).match(COMMERCIAL_ADMIN_SOURCE)?.[0]}). A Commercial object id ` +
+          'names nobody in the Gov/GCC tenant; use the boundary\'s own FIAB_GOV_* / FIAB_GCC_* values.',
       });
     }
   }
