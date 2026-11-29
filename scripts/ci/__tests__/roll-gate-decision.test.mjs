@@ -798,7 +798,16 @@ test('COUPLING GUARD: fiab-console-ci actually emits job names this gate recogni
   // The UNEXPANDED template is the placeholder shape: prefixed, but not a shard.
   assert.ok(nameTemplate[1].startsWith(VITEST_SHARD_NAME_PREFIX));
   assert.doesNotMatch(nameTemplate[1], VITEST_SHARD_NAME_RE);
-  assert.equal(nameTemplate[1], SKIPPED_MATRIX.name, 'the measured placeholder fixture is stale');
+  // The fixture is a MEASURED 4-way placeholder (2026-09-23) and stays verbatim;
+  // the matrix is now wider (#5529 L2), so compare everything but the
+  // denominator. The denominator itself is pinned to values.length below.
+  // WHAT WOULD MAKE THIS FAIL: renaming the job prefix/suffix (not the width).
+  const noDenominator = (s) => s.replace(/\/\d+$/, '/N');
+  assert.equal(
+    noDenominator(nameTemplate[1]),
+    noDenominator(SKIPPED_MATRIX.name),
+    'the measured placeholder fixture is stale',
+  );
 
   // Every EXPANDED name must be one this gate can adjudicate, and the
   // denominator baked into the name must agree with the matrix length.

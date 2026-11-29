@@ -45,7 +45,7 @@ const STEP_NAME = 'Run the required checks for real on every open release PR';
  * The pre-fix step body, VENDORED rather than read from git at test time.
  *
  * `git show 22f7fa1b:…` cannot work in the lane that runs this suite — the
- * `node:test suites (node 20)` job checks out with the default depth of 1, so
+ * `loom-sharing` job (fiab-console-ci.yml, formerly node:test suites) checks out with the default depth of 1, so
  * the object is simply not present. A control that cannot run in CI is not a
  * control. The fixture is pinned by digest instead, so it cannot drift
  * silently, and a byte-comparison against git still runs wherever the object

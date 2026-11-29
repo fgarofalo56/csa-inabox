@@ -214,7 +214,7 @@ test('commitsIn returns the EXACT records of a built history, in order (#3865)',
   // The ambient-history case above is deliberately kept, but it cannot be the only
   // coverage, for two measured reasons.
   //
-  // 1. IT SKIPS IN A REAL LANE. `fiab-console-ci.yml`'s `node-test-suites` job checks out
+  // 1. IT SKIPS IN A REAL LANE. `fiab-console-ci.yml`'s `loom-sharing` job (formerly `node-test-suites`) checks out
   //    with no `fetch-depth`, so the clone is depth 1, `rev-list --count HEAD` returns 1,
   //    and the `< 6` guard skips. A skip asserts nothing. `loom-guardrails` and
   //    `commit-message-parses.yml` both set `fetch-depth: 0` and do run it, so the

@@ -438,7 +438,7 @@ test('on THIS machine the resolved interpreter is a real cmd.exe', { skip: proce
 });
 
 test('the interpreter path is WINDOWS-shaped on EVERY host, not the host separator', () => {
-  // Caught by the ubuntu-latest `node:test suites (node 20)` lane, not by a
+  // Caught by the ubuntu-latest `loom-guardrails` lane, not by a
   // Windows run: the resolver builds a Windows path, but with the bare
   // `path.*` helpers it inherits the HOST's semantics. Under POSIX,
   // `join('C:\\Windows','System32','cmd.exe')` is `C:\Windows/System32/cmd.exe`,
@@ -451,4 +451,3 @@ test('the interpreter path is WINDOWS-shaped on EVERY host, not the host separat
   assert.equal(p, 'C:\\Windows\\System32\\cmd.exe');
   assert.ok(!p.includes('/'), `built with the host's separator instead of Windows': ${p}`);
 });
-

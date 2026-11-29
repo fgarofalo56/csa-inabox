@@ -244,11 +244,38 @@ jobs:
         # and fails fast.
         run: pnpm guard:circular
 
+      - name: Resolve pnpm store path
+        id: pnpm-store
+        if: steps.changed.outputs.console == 'true'
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      # #5529 L2: the store is content-addressed, so a stale hit is safe even
+      # under --no-frozen-lockfile (pnpm fetches only what the store lacks).
+      - name: Cache pnpm store
+        if: steps.changed.outputs.console == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('apps/fiab-console/pnpm-lock.yaml') }}
+          restore-keys: |
+            pnpm-store-${{ runner.os }}-
       - name: Install dependencies
         if: steps.changed.outputs.console == 'true'
         # Match the Dockerfile (`pnpm install --no-frozen-lockfile`) so CI builds
         # exactly what deploy builds.
         run: pnpm install --no-frozen-lockfile
+
+      # #5529 L2: persist Next's incremental compile cache. Key = lockfile + source
+      # hash; restore-keys fall back to the newest cache for the same lockfile,
+      # then any, so a changed file recompiles only what it touches.
+      - name: Cache .next/cache
+        if: steps.changed.outputs.console == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: apps/fiab-console/.next/cache
+          key: nextjs-${{ runner.os }}-${{ hashFiles('apps/fiab-console/pnpm-lock.yaml') }}-${{ hashFiles('apps/fiab-console/**/*.ts', 'apps/fiab-console/**/*.tsx', 'apps/fiab-console/**/*.js', 'apps/fiab-console/**/*.jsx', 'apps/fiab-console/**/*.mjs', 'apps/fiab-console/**/*.css', '!apps/fiab-console/node_modules/**', '!apps/fiab-console/.next/**') }}
+          restore-keys: |
+            nextjs-${{ runner.os }}-${{ hashFiles('apps/fiab-console/pnpm-lock.yaml') }}-
+            nextjs-${{ runner.os }}-
 
       - name: Build (next build)
         if: steps.changed.outputs.console == 'true'
@@ -462,7 +489,7 @@ jobs:
   # `VITEST_SHARD_NAME_RE` = /^vitest shard (\d+)\/(\d+)$/ against the
   # check-run list and reads the shard count out of the denominator. So:
   #   * renaming this job, or
-  #   * changing `shard: [1, 2, 3, 4]` without changing the `/4` in the name
+  #   * changing `shard: [1..N]` without changing the `/N` in the name
   # breaks the roll gate. `scripts/ci/__tests__/roll-gate-decision.test.mjs`
   # ("COUPLING GUARD") parses THIS BLOCK and goes red if either happens, so the
   # breakage surfaces on the PR that causes it rather than on the next roll.
@@ -470,9 +497,9 @@ jobs:
   # `fail-fast: false` is load-bearing. A shard that dies must NOT cancel its
   # siblings, because the aggregator's missing-blob guard is what turns a dead
   # shard into a loud failure; cancelling the others would replace one honest
-  # error with four ambiguous ones.
+  # error with N ambiguous ones.
   vitest-shard:
-    name: vitest shard ${{ matrix.shard }}/4
+    name: vitest shard ${{ matrix.shard }}/6
     needs: vitest-detect
     if: needs.vitest-detect.outputs.console == 'true'
     runs-on: ${{ fromJSON(startsWith(vars.CI_RUNNER, '[') && vars.CI_RUNNER || '["ubuntu-latest"]') }}
@@ -480,7 +507,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
     defaults:
       run:
         working-directory: apps/fiab-console
@@ -499,12 +526,26 @@ jobs:
         if: needs.vitest-detect.outputs.console == 'true' || needs.vitest-detect.outputs.infra == 'true'
         run: npm install -g pnpm@9
 
+      - name: Resolve pnpm store path
+        id: pnpm-store
+        if: needs.vitest-detect.outputs.console == 'true' || needs.vitest-detect.outputs.infra == 'true'
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      # #5529 L2: the store is content-addressed, so a stale hit is safe even
+      # under --no-frozen-lockfile (pnpm fetches only what the store lacks).
+      - name: Cache pnpm store
+        if: needs.vitest-detect.outputs.console == 'true' || needs.vitest-detect.outputs.infra == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('apps/fiab-console/pnpm-lock.yaml') }}
+          restore-keys: |
+            pnpm-store-${{ runner.os }}-
       - name: Install dependencies
         if: needs.vitest-detect.outputs.console == 'true' || needs.vitest-detect.outputs.infra == 'true'
         run: pnpm install --no-frozen-lockfile
 
 
-      - name: Run vitest shard ${{ matrix.shard }}/4 (blob only)
+      - name: Run vitest shard ${{ matrix.shard }}/6 (blob only)
         env:
           # Unchanged from the single-job version, and still the reason sharding
           # exists at all: at 6144 per fork the whole suite OOM-killed a fork on
@@ -518,13 +559,13 @@ jobs:
         # could run, so the actual gate never executed. The blob carries every
         # test result, so the merge sees them all.
         #
-        # Thresholds MUST be off per shard: a shard sees a QUARTER of the files,
+        # Thresholds MUST be off per shard: a shard sees a SIXTH of the files,
         # so its coverage lands far under the whole-suite floor and would fail
         # every time for a reason that says nothing about the code.
         run: |
           set -euo pipefail
           rm -rf .vitest-reports
-          pnpm vitest run --shard="${{ matrix.shard }}/4" --reporter=blob \
+          pnpm vitest run --shard="${{ matrix.shard }}/6" --reporter=blob \
             --coverage --coverage.reporter=json \
             --coverage.thresholds.lines=0 --coverage.thresholds.statements=0 \
             --coverage.thresholds.functions=0 --coverage.thresholds.branches=0 \
@@ -532,14 +573,14 @@ jobs:
           # A shard that produced no blob is fatal HERE as well as in the
           # aggregator. Failing at the source names which shard died; the
           # aggregator can only report that one is missing.
-          test -f ".vitest-reports/blob-${{ matrix.shard }}-4.json" || {
+          test -f ".vitest-reports/blob-${{ matrix.shard }}-6.json" || {
             echo "::error::shard ${{ matrix.shard }} produced no blob"; exit 1; }
 
       - name: Upload shard blob
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: vitest-blob-${{ matrix.shard }}
-          path: apps/fiab-console/.vitest-reports/blob-${{ matrix.shard }}-4.json
+          path: apps/fiab-console/.vitest-reports/blob-${{ matrix.shard }}-6.json
           retention-days: 1
           if-no-files-found: error
 
@@ -589,6 +630,20 @@ jobs:
         if: needs.vitest-detect.outputs.console == 'true' || needs.vitest-detect.outputs.infra == 'true'
         run: npm install -g pnpm@9
 
+      - name: Resolve pnpm store path
+        id: pnpm-store
+        if: needs.vitest-detect.outputs.console == 'true' || needs.vitest-detect.outputs.infra == 'true'
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      # #5529 L2: the store is content-addressed, so a stale hit is safe even
+      # under --no-frozen-lockfile (pnpm fetches only what the store lacks).
+      - name: Cache pnpm store
+        if: needs.vitest-detect.outputs.console == 'true' || needs.vitest-detect.outputs.infra == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('apps/fiab-console/pnpm-lock.yaml') }}
+          restore-keys: |
+            pnpm-store-${{ runner.os }}-
       - name: Install dependencies
         if: needs.vitest-detect.outputs.console == 'true' || needs.vitest-detect.outputs.infra == 'true'
         run: pnpm install --no-frozen-lockfile
@@ -772,23 +827,23 @@ jobs:
 
       - name: Merge shard reports and enforce the coverage floor
         if: needs.vitest-detect.outputs.console == 'true'
-        # THE gate: every test from all four shards + the ratcheting floor.
+        # THE gate: every test from all six shards + the ratcheting floor.
         #
-        # WHY --merge-reports FOR THE FLOOR. Each shard sees a quarter of the
+        # WHY --merge-reports FOR THE FLOOR. Each shard sees a sixth of the
         # files, so its coverage is PARTIAL. Enforcing the floor per shard would
-        # compare a quarter of a numerator against a whole-suite floor and fail
+        # compare a sixth of a numerator against a whole-suite floor and fail
         # spuriously -- or, worse, pass while measuring less than it claims.
         #
         # The missing-blob guard is repeated here and that repetition is
         # deliberate: a shard job that never STARTED (runner shortage, a cancelled
         # sibling) leaves no blob and also leaves no failing shard to notice it.
-        # Without this, the merge would silently grade three quarters of the
+        # Without this, the merge would silently grade five sixths of the
         # suite and call the job green -- the exact failure the original
         # single-job guard was written for.
         run: |
           set -euo pipefail
-          for s in 1 2 3 4; do
-            test -f ".vitest-reports/blob-$s-4.json" || {
+          for s in 1 2 3 4 5 6; do
+            test -f ".vitest-reports/blob-$s-6.json" || {
               echo "::error::shard $s produced no blob — refusing to grade a partial suite"
               exit 1; }
           done
@@ -937,44 +992,11 @@ jobs:
       - name: Run the entrypoint fail-closed suite
         working-directory: apps/loom-sharing
         run: node --test tests/
-
-  # -- #2835: EVERY node:test suite in the repo, discovered not listed --------
-  #
-  # The `loom-sharing` job above and the scripts/ci self-test step in
-  # loom-guardrails.yml each reached the same conclusion -- "a test nobody runs
-  # is the same class of defect as a gate that measures nothing" -- and each
-  # fixed exactly ONE directory by hand. Neither generalized, so four suites
-  # (58 tests) were still dark: apps/loom-unity (Unity Catalog authorization is
-  # DEFAULT-ON and FAIL-CLOSED), apps/loom-onelake (path-traversal defenses and
-  # the no-Fabric-host invariant), scripts/csa-loom (the image preflight fails
-  # rather than deploying blind), and tools/ado-loom-task.
-  #
-  # Adding a third and fourth hand-written lane would close those four and leave
-  # the class open, so this job DISCOVERS instead: any node:test file added
-  # anywhere is picked up the day it lands. The runner fails closed when
-  # discovery matches nothing and when every suite skips, because both of those
-  # are green-while-measuring-nothing.
-  #
-  # `loom-sharing` above is deliberately left in place: it is an independent
-  # control proving this job changed no existing behaviour. The few seconds of
-  # overlap are worth that.
-  #
-  # Pure node:test -- no install, no network, ~20s.
-  node-test-suites:
-    name: 'node:test suites (node 20)'
-    runs-on: ${{ fromJSON(startsWith(vars.CI_RUNNER, '[') && vars.CI_RUNNER || '["ubuntu-latest"]') }}
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
-      - name: Use Node.js 20
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: '20'
-      - name: 'Discover and run every node:test suite'
-        run: node scripts/ci/check-node-test-suites.mjs
-      # Best-effort ratchet (#3699, #4957): a new canvas dock must not ship
-      # fixed-height or with a hand-rolled resize handle. Pattern matching, not
-      # a comprehensive guarantee -- see the script header. Pure node, no install.
+      # Moved here from the removed `node-test-suites` job (#5529 L2). That job
+      # re-ran check-node-test-suites.mjs, which the required `guardrails` job
+      # already runs, so only this ratchet was unique to it. Best-effort ratchet
+      # (#3699, #4957): a new canvas dock must not ship fixed-height or with a
+      # hand-rolled resize handle. Pure node, no install; depth-1 checkout.
       - name: 'Canvas docks are resizable (best-effort ratchet)'
         run: node scripts/ci/check-canvas-dock-resizable.mjs
 
@@ -1015,6 +1037,19 @@ jobs:
           node-version: '20'
       - name: Install pnpm
         run: npm install -g pnpm@9
+      - name: Resolve pnpm store path
+        id: pnpm-store
+        working-directory: apps/fiab-console
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      # #5529 L2: the store is content-addressed, so a stale hit is safe even
+      # under --no-frozen-lockfile (pnpm fetches only what the store lacks).
+      - name: Cache pnpm store
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('apps/fiab-console/pnpm-lock.yaml') }}
+          restore-keys: |
+            pnpm-store-${{ runner.os }}-
       - name: Install console dependencies (the extractor compiles with tsc)
         run: pnpm install --no-frozen-lockfile
         working-directory: apps/fiab-console
