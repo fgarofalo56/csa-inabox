@@ -232,26 +232,77 @@ token_calls() { [ -f "$STUB_DIR/.tokencalls" ] && wc -l < "$STUB_DIR/.tokencalls
 # assertion was written first and MEASURED not to move under the 0s-spacing
 # mutation — a gate that cannot fail. This records the argument instead: no
 # timing, no flake, and it fails the moment the spacing is lowered.
+#
+# THE RECORDER IS ALSO A FAKE CLOCK (#5529). Stubbing `sleep` alone removed the
+# pauses but not the WALL-CLOCK BUDGET: the probe reads its deadline from
+# `date +%s`, so a case that never reaches READY (9, 9b's four mixes, 7b, 7d)
+# kept spinning stub processes until 40-60 real seconds had elapsed — ~270s of
+# this suite's ~290s on `guardrails`. So the recorder installs a `date` stub
+# beside the `sleep` stub: `date +%s` reads a counter that ONLY the sleep stub
+# advances, by exactly the argument the probe asked for. The probe's budget
+# arithmetic, backoff clamp and exhaustion branch run unchanged against that
+# clock — a 60s budget still means 60s of the probe's OWN pauses — and the run
+# no longer depends on how fast this box spawns processes, which also retires
+# the load-dependent sample counts cases 9 and 9b were raised for. The probe is
+# not modified; any other `date` invocation passes through to the real one.
+#
+# A RUNAWAY CANNOT HANG THE JOB. If the probe stopped calling `sleep` (a
+# mutation that zeroes the pause), the fake clock would never advance and the
+# loop would never meet its deadline. The `date` stub counts its calls; past
+# FAKE_CLOCK_MAX_READS it jumps the clock a day forward (so the probe exits) and
+# drops `.clock_runaway`, which the final check below turns into a FAIL in the
+# parent shell — a runaway inside a `$(...)` would otherwise lose its `fail`.
+# The cap is 200 because the busiest legitimate case reads the clock 33 times
+# (measured): ~6x headroom, and the count is deterministic, not load-dependent.
+REAL_DATE="$(command -v date)"
+FAKE_CLOCK_EPOCH=1756000000
+FAKE_CLOCK_MAX_READS=200
 install_sleep_recorder() {
   cat > "$STUB_DIR/sleep" <<'SLEEP'
 #!/usr/bin/env bash
-echo "$1" >> "$(dirname "$0")/.sleeps"
+d="$(dirname "$0")"
+echo "$1" >> "$d/.sleeps"
+now="$(cat "$d/.clock")"
+echo $(( now + $1 )) > "$d/.clock"
 exit 0
 SLEEP
-  chmod +x "$STUB_DIR/sleep"
+  cat > "$STUB_DIR/date" <<DATE
+#!/usr/bin/env bash
+if [ "\$#" -eq 1 ] && [ "\$1" = "+%s" ]; then
+  d="\$(dirname "\$0")"
+  n=\$(( \$(cat "\$d/.clockreads") + 1 ))
+  echo "\$n" > "\$d/.clockreads"
+  if [ "\$n" -gt ${FAKE_CLOCK_MAX_READS} ]; then
+    : > "\$d/.clock_runaway"
+    echo \$(( \$(cat "\$d/.clock") + 86400 ))
+  else
+    cat "\$d/.clock"
+  fi
+  exit 0
+fi
+exec "${REAL_DATE}" "\$@"
+DATE
+  chmod +x "$STUB_DIR/sleep" "$STUB_DIR/date"
+  echo "$FAKE_CLOCK_EPOCH" > "$STUB_DIR/.clock"
+  echo 0 > "$STUB_DIR/.clockreads"
 }
-remove_sleep_recorder() { rm -f "$STUB_DIR/sleep"; }
+remove_sleep_recorder() { rm -f "$STUB_DIR/sleep" "$STUB_DIR/date"; }
 
 # Fast sampling config for the cases that are NOT measuring the defaults. The
 # spacing is 2s — the #4067 floor — because anything lower is now REFUSED by the
 # probe (exit 3) rather than silently accepted. Case 11b proves that refusal; the
 # helpers must not route around it with the opt-out flag, or every case below
-# would be running on a weakened probe.
+# would be running on a weakened probe. It runs on the fake clock (#5529): the
+# cases that use it assert a verdict and a sample count, never a real duration.
 run() {
+  install_sleep_recorder
   reset_samples
   PATH="$STUB_DIR:$PATH" bash "$PROBE" --acr testacr \
     --timeout-seconds "${1:-8}" --interval-seconds 2 \
     --sample-interval-seconds 2 --consecutive-samples 3 2>&1
+  local rc=$?
+  remove_sleep_recorder
+  return $rc
 }
 # Same, but with the pauses stubbed out. Cases that assert on a SEQUENCE and a
 # VERDICT (not on timing) use this.
@@ -491,8 +542,26 @@ fi
 #    sample count is checked FIRST so that a box too slow to take two samples
 #    reports THAT, instead of blaming the probe for a message it was never given
 #    the chance to print (deploy-integrity.md R7).
+#
+#    Since #5529 `run` is on the fake clock, so the 60s is the probe's own
+#    pauses, not this box's speed: the run is deterministic, and it costs about a
+#    second of real time instead of a minute. The two checks after the verdict
+#    PROVE that rather than assume it — a real clock cannot finish a 60s budget
+#    in under 60s, and cannot be relied on to land exactly 31 samples.
+CASE9_T0=$SECONDS
 OUT="$(STUB_CODES='401 403' run 60)"; RC=$?
+CASE9_REAL=$(( SECONDS - CASE9_T0 ))
 CALLS="$(samples)"
+# 31 = samples at t=0,2,...,60 of the fake clock: every pause is 2s (sample
+# spacing after the 401, --interval-seconds 2 after each 403) and the sample at
+# t=60 meets the deadline. A different count means the probe's pause or deadline
+# arithmetic changed, or the clock is not the fake one.
+[ "$CALLS" -eq 31 ] \
+  && pass "fake clock: a 60s budget at 2s pauses took exactly 31 samples" \
+  || fail "fake clock: a 60s budget at 2s pauses took ${CALLS} samples, expected 31 — the pause/deadline arithmetic changed, or the probe is not reading the fake clock"
+[ "$CASE9_REAL" -lt 60 ] \
+  && pass "fake clock: the 60s budget elapsed in ${CASE9_REAL}s of real time" \
+  || fail "fake clock: the 60s budget took ${CASE9_REAL}s of REAL time — the probe is sleeping or reading the real clock, and this suite is back to minutes"
 [ $RC -ne 0 ] && pass "401 then 403 forever => never READY (exit $RC)" || fail "401-then-403 reported READY — one sample is being treated as an observation (#4067)"
 if [ "$CALLS" -lt 2 ]; then
   fail "401-then-403: only ${CALLS} sample(s) completed inside the 60s budget, so this case never reached the 403 at all. That is a HARNESS-CAPACITY failure on this machine, not a verdict about the probe — raise the budget in this case."
@@ -1025,6 +1094,33 @@ remove_sleep_recorder
 [ "$TCALLS" -eq 0 ] \
   && pass "#4053: a 403 challenge short-circuits — no token request issued" \
   || fail "#4053: ${TCALLS} token request(s) were sent to a registry already refusing at /v2/; the short-circuit is gone"
+
+# 13. THE PRODUCTION DEFAULTS ARE UNCHANGED (#5529). The fake clock lives in this
+#     harness only; the probe takes NO clock override, so with no flags it must
+#     still announce the shipped values: 3 consecutive samples, 2s spacing, a 180s
+#     budget and a 10s denial backoff. Case 7 already proves 3 and 2 through the
+#     loop; this pins the BUDGET and BACKOFF too, which no other case reads (every
+#     other case passes --timeout-seconds and --interval-seconds). Changing any of
+#     BUDGET=180 / INTERVAL=10 / SAMPLE_INTERVAL=2 / CONSECUTIVE_REQUIRED=3 in the
+#     probe turns this red.
+install_sleep_recorder
+reset_samples
+OUT="$(STUB_CODE=401 PATH="$STUB_DIR:$PATH" bash "$PROBE" --acr testacr 2>&1)"; RC=$?
+remove_sleep_recorder
+[ $RC -eq 0 ] && pass "no flags at all => READY (exit 0)" || fail "the probe with no flags should reach READY against a 401 registry, got $RC: $OUT"
+case "$OUT" in
+  *"need 3 consecutive samples where BOTH answer 401/200, spaced 2s (budget 180s, 10s backoff after a denial)"*)
+    pass "production defaults unchanged: 3 samples, 2s spacing, 180s budget, 10s backoff" ;;
+  *) fail "the probe's no-flag defaults moved — expected 3 samples / 2s / 180s / 10s in the banner: $OUT" ;;
+esac
+
+# The runaway latch (see install_sleep_recorder). Checked here, in the parent
+# shell, because the probe usually runs inside `$(...)` where a `fail` is lost.
+if [ -e "$STUB_DIR/.clock_runaway" ]; then
+  fail "fake clock RUNAWAY: some case read the clock more than ${FAKE_CLOCK_MAX_READS} times without the probe sleeping — a pause went to zero and the probe was spinning"
+else
+  pass "fake clock: no case spun past ${FAKE_CLOCK_MAX_READS} clock reads"
+fi
 
 echo
 if [ $FAILED -eq 0 ]; then echo "acr-dataplane-ready: ALL CASES PASS"; else echo "acr-dataplane-ready: FAILURES ABOVE"; fi

@@ -14,8 +14,8 @@
  * the fact.
  *
  * WHY THIS SUITE LIVES UNDER scripts/ci/__tests__. loom-guardrails.yml runs
- * `node --test scripts/ci/__tests__/*.test.mjs` explicitly, so this file is
- * covered by that step AND by the tree-wide discovery runner.
+ * the tree-wide discovery runner (check-node-test-suites.mjs), which covers this
+ * file; its explicit glob step was removed as a pure duplicate (#5529).
  *
  * A CORRECTION, because the premise came in with the work item and would
  * otherwise propagate: the stated reason for this placement was that "nothing in

@@ -1074,7 +1074,7 @@ test('the scan enumeration DROPS a gitignored file and KEEPS an unadded one (#42
 //     artifact then merges naming a path the tree no longer carries, green.
 //
 // THIS suite runs on `guardrails` — a required context — via
-// `node --test scripts/ci/__tests__/*.test.mjs` in loom-guardrails.yml, with no
+// check-node-test-suites.mjs in loom-guardrails.yml, with no
 // install of any kind. So the check lands here as well as in the vitest census:
 // two required lanes, two independent enumerations (git below, `readdirSync`
 // there), which is the only way agreement between them means anything.

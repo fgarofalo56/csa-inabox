@@ -900,8 +900,8 @@ function judgeExemption(d, member, kind) {
 /**
  * Steps of the `deploy-validate` job, in order.
  *
- * Hand-rolled because this repo's `node --test scripts/ci/__tests__/*.test.mjs`
- * lane (loom-guardrails.yml) runs on a bare node with no dependency install —
+ * Hand-rolled because this repo's node:test lane (check-node-test-suites.mjs
+ * in loom-guardrails.yml) runs on a bare node with no dependency install —
  * there is no YAML parser to import. Indentation is fixed and asserted: steps
  * are `      - name:` (6) and their keys `        <key>:` (8). Comment lines
  * are dropped FIRST, because this workflow quotes old `if:` conditions inside
