@@ -434,3 +434,129 @@ test('buildMeasureQuery is scoped by resource group, never by tag, and strips qu
   assert.ok(!q.includes('loom-estate-id'));
   assert.ok(!q.includes("x')"), 'a quote in a resource group name must not break out of the literal');
 });
+
+// ── #5484: SCOPED measurement (MEASURE_RESOURCE_GROUPS) ─────────────────────
+// Measured 2026-11-28: the admin plane really was paused (ADX Stopped), the LHDS
+// stamp rg-csa-loom-health-dev01-centralus ran, and the stamp is NOT in the pause
+// snapshot. deploy-health inherited the admin verdict and stood down green.
+import { classifyScopedMeasurement, reconcileScoped, measureScope, parseScope } from '../estate-pause-state.mjs';
+
+const RGA = 'rg-csa-loom-admin-centralus';
+const ADX_ID = `${SUBP}/${RGA}/providers/Microsoft.Kusto/clusters/adxloom`;
+const SNAP_ADX = snap(ADX_ID, 'microsoft.kusto/clusters', 'adxloom', RGA);
+const GADX = (kstate) => ({ id: ADX_ID, name: 'adxloom', type: 'microsoft.kusto/clusters', kstate });
+const STAMP_CA_ID = `${SUBP}/${RGH}/providers/Microsoft.App/containerApps/loom-health-cp`;
+const GSTAMPCA = (minRep) => ({ id: STAMP_CA_ID, name: 'loom-health-cp', type: 'microsoft.app/containerapps', minRep });
+
+test('parseScope: comma / whitespace separated, de-duplicated, empty means unscoped', () => {
+  // Breaks if '' parsed to [''] (every lane would become scoped to nothing).
+  assert.deepEqual(parseScope(''), []);
+  assert.deepEqual(parseScope(undefined), []);
+  assert.deepEqual(parseScope(` ${RGH}, ${RGH} ${RGA}`), [RGH, RGA]);
+});
+
+test('classifyScopedMeasurement: any running row in scope is RUNNING, all stopped is STOPPED', () => {
+  // Breaks if a stopped row outranked a running one (input: one of each in scope).
+  assert.equal(classifyScopedMeasurement([GAGW('Stopped'), GAKS('Running')], [RGH]).measured, 'RUNNING');
+  const s = classifyScopedMeasurement([GAGW('Stopped'), GAKS('Stopped'), GSTAMPCA(0)], [RGH]);
+  assert.equal(s.measured, 'STOPPED');
+  assert.deepEqual(s.stopped, ['agw-lhds-dev01', 'aks-lhds-dev01', 'loom-health-cp']);
+  // NO snapshot filter: these stamp rows are in no inventory and still count.
+  // Breaks if the scoped path reused classifyMeasurement (inventory filter), which would read FAILED here.
+  assert.equal(classifyScopedMeasurement([GAGW('Running')], [RGH]).measured, 'RUNNING');
+});
+
+test('classifyScopedMeasurement: rows OUTSIDE the scope are ignored; empty / unclassifiable are FAILED, never RUNNING', () => {
+  // Input that breaks a missing RG filter: a RUNNING ADX row in the admin group with the scope = stamp group.
+  assert.equal(classifyScopedMeasurement([GADX('Running')], [RGH]).measured, 'FAILED');
+  // Positive pair: the same row IS counted when its group is in scope.
+  assert.equal(classifyScopedMeasurement([GADX('Running')], [RGA]).measured, 'RUNNING');
+  // Breaks if [] defaulted to RUNNING (a greenfield stamp, or a query that saw nothing).
+  assert.equal(classifyScopedMeasurement([], [RGH]).measured, 'FAILED');
+  assert.equal(classifyScopedMeasurement([GAGW(''), GAKS('')], [RGH]).measured, 'FAILED');
+  assert.equal(classifyScopedMeasurement([GAGW('Running')], []).measured, 'FAILED', 'no scope given is not a measurement');
+  // A prefix-sharing group must not match: rg-...-dev01-centralus is not rg-...-dev01-centralus2.
+  assert.equal(classifyScopedMeasurement([{ ...GAGW('Running'), id: AGW_ID.replace(RGH, `${RGH}2`) }], [RGH]).measured, 'FAILED');
+});
+
+test('reconcileScoped: the measured scope decides; FAILED leaves the record', () => {
+  // Input breaking a "only PAUSED flips" copy of reconcile(): RUNNING record + STOPPED scope must stand down.
+  assert.deepEqual(reconcileScoped({ recorded: 'RUNNING', measured: 'STOPPED' }).state, 'PAUSED');
+  assert.equal(reconcileScoped({ recorded: 'PAUSED', measured: 'RUNNING' }).state, 'RUNNING');
+  assert.equal(reconcileScoped({ recorded: 'PAUSED', measured: 'RUNNING' }).stale, true);
+  assert.equal(reconcileScoped({ recorded: 'PAUSING', measured: 'RUNNING' }).state, 'RUNNING', 'the scope is not in the pause, so a pause in flight does not reach it');
+  assert.equal(reconcileScoped({ recorded: 'RUNNING', measured: 'RUNNING' }).stale, false);
+  assert.equal(reconcileScoped({ recorded: 'PAUSED', measured: 'STOPPED' }).stale, false);
+  // Breaks if FAILED were read as RUNNING (R7): every record must survive a failed measurement.
+  for (const rec of ['PAUSED', 'PAUSING', 'RUNNING', 'UNKNOWN']) assert.equal(reconcileScoped({ recorded: rec, measured: 'FAILED' }).state, rec);
+});
+
+test('#5484 REAL SHAPE: admin plane PAUSED (ADX stopped) + stamp running, scoped to the stamp -> PROCEEDS', async () => {
+  // The same graph rows and console body, unscoped, stand down (see the paired test below).
+  // Breaks (red) if MEASURE_RESOURCE_GROUPS is ignored: the snapshot path measures only ADX, STOPPED.
+  const sp = measSpawn({ rows: [GADX('Stopped'), GAGW('Running'), GAKS('Running'), GSTAMPCA(1)] });
+  const h = rharness(sp, pausedWith([SNAP_ADX]), { GITHUB_EVENT_NAME: 'workflow_dispatch', MEASURE_RESOURCE_GROUPS: RGH });
+  await h.run();
+  const o = h.outputs();
+  assert.equal(o.standdown, 'false');
+  assert.equal(o.state, 'RUNNING');
+  assert.equal(o.measured_state, 'RUNNING');
+  const log = h.lines.join('\n');
+  assert.match(log, new RegExp(`measured scoped to resource group\\(s\\) ${RGH} .*: RUNNING; running 3 \\(agw-lhds-dev01, aks-lhds-dev01, loom-health-cp\\); stopped 0 \\(none\\)`));
+  assert.ok(!log.includes('adxloom'), 'the admin-plane ADX is outside the scope and must not be counted');
+  const q = sp.calls.find((c) => c[1] === 'graph').join(' ');
+  assert.ok(q.includes(`'${RGH}'`), 'the query targets the stamp group');
+  assert.ok(!q.includes(RGA), 'the query must not read the snapshot (admin) group when scoped');
+});
+
+test('#5484 paired control: the SAME body and rows UNSCOPED still stand down (byte-for-byte unscoped path)', async () => {
+  const h = rharness(measSpawn({ rows: [GADX('Stopped'), GAGW('Running')] }), pausedWith([SNAP_ADX]), { GITHUB_EVENT_NAME: 'workflow_dispatch', MEASURE_RESOURCE_GROUPS: '' });
+  await h.run();
+  assert.equal(h.outputs().standdown, 'true', 'full-app-deploy-commercial must still stand down on a paused admin plane');
+  assert.equal(h.outputs().measured_state, 'STOPPED');
+  assert.match(h.lines.join('\n'), /measured the pause snapshot \(1 measurable resource\(s\).*: STOPPED; running 0 \(none\); stopped 1 \(adxloom\)/);
+});
+
+test('scoped: a FAILED query falls back to the console record and SAYS so; never RUNNING', async () => {
+  // Breaks if a failed scoped query were read as RUNNING (standdown would be false).
+  const h = rharness(measSpawn({ graphFails: true }), pausedWith([SNAP_ADX]), { MEASURE_RESOURCE_GROUPS: RGH });
+  await h.run();
+  assert.equal(h.outputs().standdown, 'true');
+  assert.equal(h.outputs().state, 'PAUSED');
+  assert.equal(h.outputs().measured_state, 'FAILED');
+  const log = h.lines.join('\n');
+  assert.match(log, /: FAILED; running 0 \(none\); stopped 0 \(none\); reason: az graph query failed \(exit 1\): AuthorizationFailed/);
+  assert.match(log, /using the console record PAUSED unreconciled/);
+  // Positive pair: a failed query over a RUNNING record proceeds (the record, not a stand-down constant).
+  const h2 = rharness(measSpawn({ graphFails: true }), runningBody(), { MEASURE_RESOURCE_GROUPS: RGH });
+  await h2.run();
+  assert.equal(h2.outputs().standdown, 'false');
+});
+
+test('scoped: nothing measurable (greenfield stamp) falls back to the record', async () => {
+  const h = rharness(measSpawn({ rows: [GADX('Running')] }), pausedWith([SNAP_ADX]), { MEASURE_RESOURCE_GROUPS: RGH });
+  await h.run();
+  // Breaks if the out-of-scope RUNNING ADX row were counted (standdown would be false).
+  assert.equal(h.outputs().standdown, 'true');
+  assert.match(h.lines.join('\n'), /returned no measurable resource .* in 1 scoped resource group/);
+});
+
+test('scoped: every stamp resource stopped stands down even over a RUNNING record, and the notice names the measurement', async () => {
+  const h = rharness(measSpawn({ rows: [GAGW('Stopped'), GAKS('Stopped')] }), runningBody(), { MEASURE_RESOURCE_GROUPS: RGH });
+  await h.run();
+  // Breaks if the scoped path reused reconcile() (only PAUSED flips), which would proceed here.
+  assert.equal(h.outputs().standdown, 'true');
+  assert.equal(h.outputs().state, 'PAUSED');
+  const log = h.lines.join('\n');
+  assert.match(log, new RegExp(`^::notice::STOOD DOWN: the Commercial estate is PAUSED \\(measured: every classifiable resource in ${RGH} is stopped \\(agw-lhds-dev01, aks-lhds-dev01\\); the console record says RUNNING\\)`, 'm'));
+  assert.ok(!/paused by not reported/.test(log), 'must not claim a console pause the record does not say');
+});
+
+test('measureScope: wrong cloud and unknown boundary are FAILED with no graph call', () => {
+  const sp = measSpawn({ rows: [GAGW('Running')] });
+  assert.match(measureScope({ boundary: 'GCC-High', spawn: sp, groups: [RGH] }).reason, /not AzureUSGovernment/);
+  assert.equal(measureScope({ boundary: 'Nope', spawn: sp, groups: [RGH] }).measured, 'FAILED');
+  assert.ok(!sp.calls.some((c) => c[1] === 'graph'));
+  // Positive pair: the right cloud does query and does see the row.
+  assert.equal(measureScope({ boundary: 'Commercial', spawn: sp, groups: [RGH] }).measured, 'RUNNING');
+});
