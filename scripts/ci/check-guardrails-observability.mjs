@@ -24,6 +24,12 @@
  * workflow, which burns runner minutes reporting verdicts nobody will read
  * and delays the cancellation. `!cancelled()` is the precise condition.
  *
+ * ONE EXCEPTION, AND IT IS THE INVERSE RULE (#5529 L4). The guards now run in
+ * parallel shard jobs, and the job `guardrails` — the REQUIRED context — is an
+ * aggregator with `needs:` on every shard. It MUST be `always()` (job and run
+ * steps), because a skipped required check reads as passing: `!cancelled()`
+ * there would let a cancelled run publish `guardrails` as skipped-green.
+ *
  * MODES
  *   node scripts/ci/check-guardrails-observability.mjs              # CHECK
  *   node scripts/ci/check-guardrails-observability.mjs --self-test  # prove it can fail
@@ -38,6 +44,9 @@ const REPO_ROOT = join(__dirname, '..', '..');
 const SUBJECT = join(REPO_ROOT, '.github', 'workflows', 'loom-guardrails.yml');
 
 const REQUIRED_IF = '${{ !cancelled() }}';
+/** The aggregator job (#5529 L4): the required context, fail-closed on cancel. */
+const AGGREGATOR_JOB = 'guardrails';
+const AGGREGATOR_IF = '${{ always() }}';
 
 /** Analyze one workflow text: every run-step of every job needs the `if`. */
 export function analyze(text) {
@@ -81,6 +90,29 @@ export function analyze(text) {
       }
     }
 
+    // THE AGGREGATOR (#5529 L4) is the one job held to the OPPOSITE condition.
+    // It is the REQUIRED context, and a required check that is SKIPPED reads
+    // as passing: under `!cancelled()` a cancelled run skips it and turns
+    // `guardrails` green over shards that never finished. So the job AND its
+    // run steps must be `always()` — a `!cancelled()` step inside an
+    // `always()` job is skipped on cancel, and a job whose steps were all
+    // skipped concludes `success`. Breaking values: the job `if` set to
+    // `${{ !cancelled() }}` or removed; a verdict step set to `!cancelled()`.
+    const isAggregator = jobId === AGGREGATOR_JOB && job?.needs != null;
+    if (isAggregator) {
+      const jobCond = scalarValue(job?.if);
+      if (jobCond == null || jobCond.replace(/\s+/g, ' ').trim() !== AGGREGATOR_IF) {
+        findings.push({
+          job: jobId,
+          name: '(job-level)',
+          line: 0,
+          msg:
+            `is the aggregator of the REQUIRED context and has \`if: ${jobCond ?? '(none)'}\` — it must be exactly ` +
+            `\`${AGGREGATOR_IF}\`, or a cancelled run SKIPS it and a skipped required check reads as passing.`,
+        });
+      }
+    }
+
     for (const st of steps) {
       if (!st || typeof st !== 'object' || Array.isArray(st)) continue;
       const run = st.run;
@@ -89,6 +121,19 @@ export function analyze(text) {
       const name = scalarValue(st.name) ?? '(unnamed step)';
       const line = run.line ?? 0;
       const cond = scalarValue(st.if);
+      if (isAggregator) {
+        if (cond == null || cond.replace(/\s+/g, ' ').trim() !== AGGREGATOR_IF) {
+          findings.push({
+            job: jobId,
+            name,
+            line,
+            msg:
+              `is a verdict step of the aggregator and has \`if: ${cond ?? '(none)'}\` — it must be exactly ` +
+              `\`${AGGREGATOR_IF}\`: a skipped verdict step leaves the job concluding \`success\`.`,
+          });
+        }
+        continue;
+      }
       if (cond == null) {
         findings.push({
           job: jobId,
@@ -187,6 +232,34 @@ jobs:
       - uses: actions/checkout@v4
 `;
 
+// THE AGGREGATOR SHAPE (#5529 L4): shards keep `!cancelled()`, the aggregator
+// job and its verdict step are `always()`. The two broken shapes below are each
+// ONE edit away from the clean one.
+const aggregatorFixture = (jobIf, stepIf) => `
+name: fixture
+on: push
+jobs:
+  guardrails-a:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: guard one
+        if: \${{ !cancelled() }}
+        run: node scripts/ci/one.mjs
+  guardrails:
+    needs: [guardrails-a]
+${jobIf == null ? '' : `    if: ${jobIf}\n`}    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: verdict
+        if: ${stepIf}
+        run: node scripts/ci/check-guardrails-aggregate.mjs
+`;
+const FIX_AGG_CLEAN = aggregatorFixture('${{ always() }}', '${{ always() }}');
+const FIX_AGG_JOB_NOT_CANCELLED = aggregatorFixture('${{ !cancelled() }}', '${{ always() }}');
+const FIX_AGG_JOB_NO_IF = aggregatorFixture(null, '${{ always() }}');
+const FIX_AGG_STEP_NOT_CANCELLED = aggregatorFixture('${{ always() }}', '${{ !cancelled() }}');
+
 function selfTest() {
   let ok = true;
   const say = (pass, msg) => {
@@ -220,6 +293,25 @@ function selfTest() {
   say(
     noRunSteps.findings.length === 0,
     'a job with only `uses:` steps needs no budget for this rule (no false positive)',
+  );
+
+  // The aggregator (#5529 L4): `always()` is REQUIRED there, `!cancelled()` is the defect.
+  const aggClean = analyze(FIX_AGG_CLEAN);
+  say(
+    aggClean.findings.length === 0 && aggClean.runSteps === 2,
+    `aggregator with always() job + step and !cancelled() shard is silent (${aggClean.findings.length} finding(s))`,
+  );
+  const aggJob = analyze(FIX_AGG_JOB_NOT_CANCELLED);
+  say(
+    aggJob.findings.length === 1 && aggJob.findings[0].job === 'guardrails' && /aggregator/.test(aggJob.findings[0].msg),
+    'an aggregator JOB with `if: !cancelled()` is detected (a cancelled run would skip it -> skipped-green)',
+  );
+  const aggNoIf = analyze(FIX_AGG_JOB_NO_IF);
+  say(aggNoIf.findings.length === 1 && aggNoIf.findings[0].job === 'guardrails', 'an aggregator JOB with no `if:` is detected');
+  const aggStep = analyze(FIX_AGG_STEP_NOT_CANCELLED);
+  say(
+    aggStep.findings.length === 1 && aggStep.findings[0].name === 'verdict',
+    'an aggregator VERDICT STEP with `if: !cancelled()` is detected (skipped step -> job concludes success)',
   );
 
   console.log(ok ? '[guardrails-observability] self-test OK' : '[guardrails-observability] self-test FAILED');
@@ -259,7 +351,8 @@ function main() {
     return 1;
   }
   console.log(
-    `[guardrails-observability] OK — all ${res.runSteps} run step(s) carry \`if: \${{ !cancelled() }}\`; ` +
+    `[guardrails-observability] OK — all ${res.runSteps} run step(s) carry \`if: \${{ !cancelled() }}\` ` +
+      '(the `guardrails` aggregator and its verdict step: `always()`); ' +
       'two simultaneous guard failures are both visible from a single run.',
   );
   return 0;

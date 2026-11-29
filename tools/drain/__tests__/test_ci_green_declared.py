@@ -2192,3 +2192,123 @@ def test_the_absent_job_guard_refuses_rather_than_accepting_on_every_route():
     assert "no job record was read for it" in evidence
     # The discriminating half. Deleting the guard cannot produce this string.
     assert "not that its skip was scope-appropriate" in evidence
+
+
+# ── #5529 L4: `guardrails` is an AGGREGATE of parallel shard jobs ────────────
+#
+# The aggregator's own steps are a checkout and a verdict script, so "declared
+# ALL" over the aggregator alone would certify a context whose guards were never
+# shown to run. `receipts.ci_green_rule.aggregates` names its shards and each is
+# judged under the same `ALL`. Every test below names the value that breaks it.
+
+AGG = "guardrails"
+ROW = POLICY["receipts"]["ci_green_rule"]["aggregates"][AGG]
+SHARDS = tuple(ROW["shards"])
+
+
+def _shard_jobs(**over):
+    """The aggregator plus one job per declared shard; `over[shard]` replaces one."""
+    jobs = [_job(AGG, steps=("Checkout", "every guardrails shard concluded success"))]
+    for shard in SHARDS:
+        jobs.append(over.get(shard, _job(shard, steps=("guard one", "guard two"))))
+    return tuple(j for j in jobs if j is not None)
+
+
+def _accounted(sibling_jobs, policy=POLICY):
+    return gates.context_is_accounted_for(
+        AGG, sibling_jobs[0], MERGED_FILES, policy, sibling_jobs=sibling_jobs)
+
+
+def test_the_aggregate_row_equals_the_aggregators_own_needs():
+    """DATA_NOT_NAMESPACE's instrument for `aggregates`. Breaks on: a shard
+    dropped from the row (its steps would stop being checked), a shard invented
+    in the row, or the workflow's `needs:` changing without the row."""
+    import pathlib
+
+    import yaml
+
+    root = _workflow_root()
+    assert root is not None, "no .github/workflows above this package"
+    doc = yaml.safe_load(
+        (pathlib.Path(root) / ROW["workflow"]).read_text(encoding="utf-8"))
+    needs = doc["jobs"][ROW["job"]]["needs"]
+    assert isinstance(needs, list), "the guardrails aggregator's needs is not a list"
+    assert needs, "the guardrails aggregator declares no needs"
+    assert set(SHARDS) == set(needs), {"row": sorted(SHARDS), "needs": sorted(needs)}
+    assert len(SHARDS) == len(set(SHARDS)), "a shard is listed twice"
+
+
+def test_an_aggregate_whose_shards_all_did_their_work_is_accounted_for():
+    """Positive control: without it every refusal below could be a refusal of
+    everything. Breaks if the shard check refuses a fully green run."""
+    ok, evidence, route = _accounted(_shard_jobs())
+    assert ok, evidence
+    assert route == gates.ACCOUNTED_DID_WORK
+    for shard in SHARDS:
+        assert shard in evidence, evidence
+
+
+def test_a_shard_with_a_skipped_step_refuses_the_aggregate():
+    """THE property `ALL` exists for, now across jobs. Breaks if the shard is
+    judged by its conclusion alone, or not judged at all (the aggregator's own
+    two steps both ran, so `ALL` over it alone would pass)."""
+    hollow = _job(SHARDS[-1], steps=("guard one", "guard two"), skipped=("guard two",))
+    ok, evidence, route = _accounted(_shard_jobs(**{SHARDS[-1]: hollow}))
+    assert not ok
+    assert route == ""
+    assert SHARDS[-1] in evidence, evidence
+    assert "SKIPPED" in evidence, evidence
+
+
+def test_a_shard_that_did_not_succeed_refuses_the_aggregate():
+    """Breaks if a `failure`/`cancelled` shard is accepted because the
+    aggregator itself concluded success."""
+    for verdict in ("failure", "cancelled"):
+        bad = _job(SHARDS[0], steps=("guard one",), conclusion=verdict)
+        ok, evidence, _ = _accounted(_shard_jobs(**{SHARDS[0]: bad}))
+        assert not ok, verdict
+        assert SHARDS[0] in evidence, evidence
+        assert verdict in evidence, evidence
+
+
+def test_a_shard_absent_or_duplicated_in_the_run_refuses_the_aggregate():
+    """Breaks if a missing shard is treated as nothing-to-check, or the first
+    of two same-named jobs is taken."""
+    ok, evidence, _ = _accounted(_shard_jobs(**{SHARDS[1]: None}))
+    assert not ok
+    assert "appears 0 time(s)" in evidence, evidence
+    assert SHARDS[1] in evidence, evidence
+    doubled = (*_shard_jobs(), _job(SHARDS[1], steps=("guard one",)))
+    ok, evidence, _ = _accounted(doubled)
+    assert not ok
+    assert "appears 2 time(s)" in evidence, evidence
+
+
+def test_an_aggregate_with_no_sibling_list_refuses():
+    """The deferred-to-head route passes no siblings. Breaks if an absent
+    sibling list is read as 'no shards to check'."""
+    ok, evidence, _ = gates.context_is_accounted_for(AGG, _job(AGG), MERGED_FILES, POLICY)
+    assert not ok
+    assert "no sibling job list was read" in evidence
+
+
+def test_a_declaration_without_the_row_judges_the_single_job_alone():
+    """A sha from BEFORE the split carries no `aggregates` row, so its single
+    `guardrails` job must still be judged exactly as it always was. Breaks if
+    the shard check runs (and refuses) when the row is absent."""
+    pre_split = copy.deepcopy(POLICY)
+    del pre_split["receipts"]["ci_green_rule"]["aggregates"]
+    ok, evidence, route = gates.context_is_accounted_for(
+        AGG, _job(AGG, steps=tuple(f"Guard {i:03d}" for i in range(160))), MERGED_FILES, pre_split)
+    assert ok, evidence
+    assert route == gates.ACCOUNTED_DID_WORK
+
+
+def test_a_malformed_aggregate_row_fails_closed():
+    """Breaks if an empty or non-list row is read as 'no shards'."""
+    for bad in ([], "guardrails-static", [""]):
+        planted = copy.deepcopy(POLICY)
+        planted["receipts"]["ci_green_rule"]["aggregates"][AGG]["shards"] = bad
+        ok, evidence, _ = _accounted(_shard_jobs(), policy=planted)
+        assert not ok, bad
+        assert "not a non-empty list" in evidence, evidence

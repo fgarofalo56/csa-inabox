@@ -679,12 +679,27 @@ test('(d) the corpus stager + eval-set lint run on EVERY pull_request, in an ADV
   assert.deepEqual(g.pull_request.keys, [], `guardrails' pull_request carries keys (${g.pull_request.keys.join(', ')}) — it would no longer run on every PR event`);
 
   const jobs = parseJobs(GTEXT);
-  // Positive control: the required job must be FOUND, or the "not in guardrails" check below is vacuous.
-  assert.ok(jobs.guardrails && parseSteps(jobs.guardrails.text).length > 100, 'parseJobs did not find the guardrails job and its steps');
-  const inRequired = parseSteps(jobs.guardrails.text)
+  // #5529 L4: the REQUIRED context `guardrails` is an aggregator, so "the
+  // required job" is the aggregator PLUS every shard it `needs:`. Breaking
+  // values: either command added to a step of any of those jobs; the advisory
+  // job added to the aggregator's `needs:` (that makes it required too).
+  // Positive control: the required jobs must be FOUND with their steps, or the
+  // "not in guardrails" check below is vacuous.
+  assert.ok(jobs.guardrails, 'parseJobs did not find the guardrails job');
+  const needsLine = jobs.guardrails.lines.find((l) => /^ {4}needs:/.test(l)) ?? '';
+  const shardIds = needsLine.replace(/^ {4}needs:\s*/, '').replace(/^\[|\]\s*$/g, '').split(',').map((s) => s.trim()).filter(Boolean);
+  assert.ok(shardIds.length > 0, 'the guardrails aggregator declares no needs: — parsing found no shards');
+  assert.ok(!shardIds.includes(ADVISORY_JOB), `${ADVISORY_JOB} is in the guardrails aggregator's needs: — that makes it part of the REQUIRED context`);
+  const requiredJobs = ['guardrails', ...shardIds].map((id) => {
+    assert.ok(jobs[id], `the guardrails aggregator needs ${id}, which parseJobs did not find`);
+    return jobs[id];
+  });
+  const requiredSteps = requiredJobs.flatMap((j) => parseSteps(j.text));
+  assert.ok(requiredSteps.length > 100, `parseJobs found only ${requiredSteps.length} steps across the guardrails aggregator and its shards`);
+  const inRequired = requiredSteps
     .filter((s) => s.runLines.some((l) => l.includes('stage-copilot-corpus.sh') || l.includes('lint-eval-sets.mjs')))
     .map((s) => s.name);
-  assert.deepEqual(inRequired, [], 'the stager / eval lint must NOT run in the REQUIRED guardrails job (operator decision 2026-09-30)');
+  assert.deepEqual(inRequired, [], 'the stager / eval lint must NOT run in the REQUIRED guardrails job or its shards (operator decision 2026-09-30)');
 
   const job = jobs[ADVISORY_JOB];
   assert.ok(job, `${GUARDRAILS_REL} has no job ${ADVISORY_JOB}`);
