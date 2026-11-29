@@ -29,6 +29,7 @@ import { AcaManagedIdentityCredential } from '@/lib/azure/aca-managed-identity';
 import crypto from 'node:crypto';
 import { cogScope } from '../azure/cloud-endpoints';
 import type { AoaiTarget } from '../azure/copilot-orchestrator';
+import { sendWithReasoningFallbacks, type AoaiAttemptShape } from '../azure/aoai-model-contract';
 
 // ---------------------------------------------------------------------------
 // Intention model
@@ -159,22 +160,23 @@ export async function classifyOpsIntent(
     tool_choice: 'required',
   };
 
-  const send = (withTemp: boolean) =>
+  // #5547: sendWithReasoningFallbacks repairs the two reasoning-model 400s once
+  // each — no temperature, and reasoning_effort:'none' when tools are rejected.
+  const send = (shape: AoaiAttemptShape) =>
     fetch(url, {
       method: 'POST',
       headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-      body: JSON.stringify(withTemp ? { ...base, temperature: 0 } : base),
+      body: JSON.stringify({
+        ...base,
+        ...(shape.withTemperature ? { temperature: 0 } : {}),
+        ...(shape.reasoningEffort !== undefined ? { reasoning_effort: shape.reasoningEffort } : {}),
+      }),
     });
 
-  let res = await send(true);
-  if (res.status === 400) {
-    const t = await res.text();
-    if (/unsupported_value|does not support|Only the default \(1\) value is supported/i.test(t) && /temperature|top_p/i.test(t)) {
-      res = await send(false);
-    } else {
-      throw new Error(`AOAI classify failed 400: ${t.slice(0, 400)}`);
-    }
-  }
+  const res = await sendWithReasoningFallbacks(send, {
+    label: 'ops-classify',
+    on400: (t) => new Error(`AOAI classify failed 400: ${t.slice(0, 400)}`),
+  });
   if (!res.ok) {
     throw new Error(`AOAI classify failed ${res.status}: ${(await res.text()).slice(0, 400)}`);
   }

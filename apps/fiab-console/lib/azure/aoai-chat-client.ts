@@ -48,7 +48,13 @@ import {
   NoAoaiDeploymentError,
   type AoaiTarget,
 } from './copilot-orchestrator';
-import { buildAoaiBody, type AoaiChatMessage, type AoaiResponseFormat } from './aoai-model-contract';
+import {
+  buildAoaiBody,
+  sendWithReasoningFallbacks,
+  type AoaiAttemptShape,
+  type AoaiChatMessage,
+  type AoaiResponseFormat,
+} from './aoai-model-contract';
 import type { TenantCopilotConfig } from '../types/copilot-config';
 import { routeTurnTier, tierPolicyFromConfig, DEFAULT_TASK_TIER_MAP, type ModelTier, type TaskClass, type TierResolutionContext } from '@/lib/foundry/model-tier-router';
 import { peekLiveDeployments } from '@/lib/foundry/model-availability-runtime';
@@ -561,7 +567,7 @@ export async function aoaiChatRaw(opts: AoaiChatRawOptions): Promise<any> {
   return withApimFallback(target, async (call) => {
     const url = chatUrl(call);
     const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json', ...aoaiApimHeaders(call) };
-    const send = (withTemperature: boolean) =>
+    const send = (shape: AoaiAttemptShape) =>
       fetchWithTimeout(url, {
         method: 'POST',
         headers,
@@ -570,30 +576,32 @@ export async function aoaiChatRaw(opts: AoaiChatRawOptions): Promise<any> {
             messages,
             tools,
             toolChoice,
-            temperature: withTemperature ? temperature : undefined,
+            temperature: shape.withTemperature ? temperature : undefined,
             maxCompletionTokens,
+            // #5547 — set to 'none' only on the one retry after a reasoning
+            // deployment rejects function tools; absent on every first attempt.
+            reasoningEffort: shape.reasoningEffort,
           }),
         ),
       }, LLM_FETCH_TIMEOUT_MS);
 
     let res: Response;
     try {
-      res = await sendWithAoaiRetry(() => send(true), { label: 'chat-raw' });
+      res = await sendWithReasoningFallbacks(
+        (shape) => sendWithAoaiRetry(() => send(shape), { label: 'chat-raw' }),
+        {
+          label: 'chat-raw',
+          on400: (t) => new AoaiResponseError(`AOAI chat-completions failed 400: ${t.slice(0, 400)}`, 400),
+        },
+      );
     } catch (e: any) {
+      if (e instanceof AoaiResponseError) throw e; // a real API error — not a transport failure
       // Transport failure — let it propagate (NOT an AoaiResponseError) so the APIM
       // fallback can retry direct-with-MI when routing through the gateway.
       console.error(
         `[copilot] AOAI chat-completions fetch THREW for host=${aoaiHost(call.endpoint)} deployment=${call.deployment}: ${describeFetchError(e)}`,
       );
       throw new Error(`AOAI chat endpoint unreachable (${aoaiHost(call.endpoint)}): ${describeFetchError(e)}`);
-    }
-    if (res.status === 400) {
-      const t = await res.text();
-      if (isUnsupportedSamplingParam(t)) {
-        res = await sendWithAoaiRetry(() => send(false), { label: 'chat-raw' });
-      } else {
-        throw new AoaiResponseError(`AOAI chat-completions failed 400: ${t.slice(0, 400)}`, 400);
-      }
     }
     if (!res.ok) {
       const t = await res.text().catch(() => '');

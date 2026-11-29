@@ -90,6 +90,97 @@ export interface AoaiBodyParams {
   tools?: readonly unknown[];
   /** `tool_choice` (e.g. `'auto'`). Emitted as `tool_choice` when defined. */
   toolChoice?: unknown;
+  /**
+   * `reasoning_effort`. Emitted ONLY when defined — it is never sent on the
+   * first attempt; {@link sendWithReasoningFallbacks} sets it to `'none'` on the
+   * one retry after a reasoning model rejects function tools (#5547). gpt-4o
+   * class deployments therefore never see the key.
+   */
+  reasoningEffort?: string;
+}
+
+/**
+ * True when an AOAI 400 body is the "this model only supports the default
+ * temperature" rejection that newer reasoning models (o1/o3/gpt-5/MAI-*) emit.
+ * Those deployments reject any non-default temperature (and top_p); the right
+ * move is to retry without the sampling params, not to fail the chat.
+ * (Moved here from copilot-orchestrator.ts, which re-exports it unchanged.)
+ */
+export function isUnsupportedSamplingParam(body: string): boolean {
+  return /unsupported_value|does not support|Only the default \(1\) value is supported/i.test(body)
+    && /temperature|top_p/i.test(body);
+}
+
+/**
+ * True when an AOAI 400 body is the reasoning-model rejection of function tools
+ * on chat-completions (#5547):
+ *
+ *   "Function tools with reasoning_effort are not supported for this model in
+ *    /v1/chat/completions. To use function tools, use /v1/responses or set
+ *    reasoning_effort to 'none'."
+ *
+ * Detected from the response body — the same approach as
+ * {@link isUnsupportedSamplingParam} — so no model-name list is maintained.
+ */
+export function isToolsReasoningEffortUnsupported(body: string): boolean {
+  return /reasoning_effort/i.test(body)
+    && /function tools|tools/i.test(body)
+    && /not supported|unsupported/i.test(body);
+}
+
+/** The `reasoning_effort` value the AOAI error itself names as the remedy. */
+export const REASONING_EFFORT_NONE = 'none';
+
+/** The request shape for one attempt of {@link sendWithReasoningFallbacks}. */
+export interface AoaiAttemptShape {
+  /** Send the caller's sampling temperature (false after a sampling-param 400). */
+  withTemperature: boolean;
+  /** `'none'` after a tools+reasoning_effort 400; undefined otherwise. */
+  reasoningEffort?: string;
+}
+
+/**
+ * Send a chat-completions request, adapting the body to the two reasoning-model
+ * 400s Loom knows how to repair. Each repair is applied AT MOST ONCE, so there
+ * are at most three sends:
+ *
+ *   1. a sampling-param 400 ({@link isUnsupportedSamplingParam}) → resend without
+ *      `temperature` (the pre-existing behaviour);
+ *   2. a tools + reasoning_effort 400 ({@link isToolsReasoningEffortUnsupported})
+ *      → resend with `reasoning_effort: 'none'`, logged (#5547).
+ *
+ * Any other 400, or a repeat of a repair already applied, throws `on400(body)`.
+ * Non-400 responses are returned to the caller unread. Pure orchestration —
+ * the caller owns the fetch, the URL, auth and error types.
+ */
+export async function sendWithReasoningFallbacks(
+  send: (shape: AoaiAttemptShape) => Promise<Response>,
+  opts: {
+    label: string;
+    on400: (body: string) => Error;
+    /** False when the caller never sends a temperature (skips that repair). */
+    initialTemperature?: boolean;
+    log?: (msg: string) => void;
+  },
+): Promise<Response> {
+  const shape: AoaiAttemptShape = { withTemperature: opts.initialTemperature !== false };
+  let res = await send({ ...shape });
+  while (res.status === 400) {
+    const t = await res.text();
+    if (shape.withTemperature && isUnsupportedSamplingParam(t)) {
+      shape.withTemperature = false;
+    } else if (shape.reasoningEffort === undefined && isToolsReasoningEffortUnsupported(t)) {
+      shape.reasoningEffort = REASONING_EFFORT_NONE;
+      (opts.log ?? console.warn)(
+        `[${opts.label}] AOAI rejected function tools with the model's default reasoning_effort ` +
+          `(400); retrying ONCE with reasoning_effort:'none' (#5547).`,
+      );
+    } else {
+      throw opts.on400(t);
+    }
+    res = await send({ ...shape });
+  }
+  return res;
 }
 
 /**
@@ -110,6 +201,7 @@ export function buildAoaiBody(p: AoaiBodyParams): Record<string, unknown> {
   // max_completion_tokens — the ONLY accepted token cap across o-series/gpt-5
   // and gpt-4o. `max_tokens` is intentionally never emitted (systemic 400 bug).
   if (p.maxCompletionTokens !== undefined) body.max_completion_tokens = p.maxCompletionTokens;
+  if (p.reasoningEffort !== undefined) body.reasoning_effort = p.reasoningEffort;
   if (p.responseFormat !== undefined) {
     body.response_format =
       typeof p.responseFormat === 'string' ? { type: p.responseFormat } : p.responseFormat;

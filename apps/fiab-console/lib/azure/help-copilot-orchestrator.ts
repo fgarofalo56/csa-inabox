@@ -32,6 +32,7 @@ import {
   type AoaiTarget,
 } from './copilot-orchestrator';
 import { cogScope } from './cloud-endpoints';
+import { sendWithReasoningFallbacks, type AoaiAttemptShape } from './aoai-model-contract';
 import { copilotSessionsContainer } from './cosmos-client';
 import { isSafetyConfigured, shieldPrompt, moderateContent } from './foundry-client';
 import {
@@ -629,29 +630,27 @@ export async function getHelpSession(sessionId: string, userId: string): Promise
 
 // ---------- AOAI plumbing ----------
 
-/** Newer reasoning models (o1/o3/gpt-5/MAI-*) reject any non-default
- *  temperature/top_p; detect that 400 so we can retry without it. */
-function isUnsupportedSamplingParam(body: string): boolean {
-  return /unsupported_value|does not support|Only the default \(1\) value is supported/i.test(body)
-    && /temperature|top_p/i.test(body);
-}
-
+/** Newer reasoning models (o1/o3/gpt-5/MAI-*) reject a non-default
+ *  temperature/top_p, and (#5547) reject function tools at their default
+ *  reasoning_effort; sendWithReasoningFallbacks repairs each once. */
 async function callAoai(target: AoaiTarget, messages: ChatMessage[], tools: unknown[]): Promise<any> {
   const url = `${target.endpoint}/openai/deployments/${encodeURIComponent(target.deployment)}/chat/completions?api-version=${target.apiVersion}`;
   const token = await aoaiToken();
   const base: Record<string, unknown> = { messages, tools, tool_choice: 'auto' };
-  const send = async (withTemperature: boolean) =>
+  const send = async (shape: AoaiAttemptShape) =>
     fetchWithTimeout(url, {
       method: 'POST',
       headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-      body: JSON.stringify(withTemperature ? { ...base, temperature: 0.2 } : base),
+      body: JSON.stringify({
+        ...base,
+        ...(shape.withTemperature ? { temperature: 0.2 } : {}),
+        ...(shape.reasoningEffort !== undefined ? { reasoning_effort: shape.reasoningEffort } : {}),
+      }),
     }, LLM_FETCH_TIMEOUT_MS);
-  let res = await send(true);
-  if (res.status === 400) {
-    const t = await res.text();
-    if (isUnsupportedSamplingParam(t)) res = await send(false);
-    else throw new Error(`AOAI chat-completions failed 400: ${t.slice(0, 400)}`);
-  }
+  const res = await sendWithReasoningFallbacks(send, {
+    label: 'help-copilot',
+    on400: (t) => new Error(`AOAI chat-completions failed 400: ${t.slice(0, 400)}`),
+  });
   if (!res.ok) {
     const t = await res.text();
     throw new Error(`AOAI chat-completions failed ${res.status}: ${t.slice(0, 400)}`);
@@ -873,6 +872,7 @@ export const __internal = {
   parseHandoff,
   buildTools,
   SYSTEM_PROMPT,
+  callAoai,
 };
 
 export function newSessionId(): string {
