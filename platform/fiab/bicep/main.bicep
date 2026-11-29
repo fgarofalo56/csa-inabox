@@ -234,6 +234,22 @@ param storageRequireCmk bool = false
 @maxValue(365)
 param recycleRetentionDays int = 30
 
+// WA (#4442): one BYO member of the APIM AI-gateway backend pool.
+type aoaiApimPoolMemberT = {
+  @description('Azure OpenAI / Foundry inference endpoint URL, e.g. https://aoai-ptu-eastus2.openai.azure.com')
+  endpoint: string
+
+  @description('Pool priority. 1 = PTU primary, higher = spillover. Default 2. A member whose URL equals the Loom-provisioned endpoint OVERRIDES that endpoint priority and weight.')
+  @minValue(1)
+  @maxValue(100)
+  priority: int?
+
+  @description('Weight within a priority group. Default 1.')
+  @minValue(1)
+  @maxValue(100)
+  weight: int?
+}
+
 type drConfigT = {
   @description('DR0 — continuous-backup (PITR) tier for the Console Loom store. Continuous30Days = GA default (drill-wide restore window); Continuous7Days is the documented-preview lower tier. Switching is a hot in-place ARM update — no recreate, no downtime (Learn: cosmos-db/migrate-continuous-backup#change-continuous-mode-tiers).')
   cosmosBackupTier: ('Continuous7Days' | 'Continuous30Days')?
@@ -577,6 +593,9 @@ param loomPipelineCiEnabled bool = false
 @description('#3056 — the LIVE value of the estate\'s shared internal trust token (the `loom-internal-token` Container Apps secret on loom-console). The ESTATE owns it; this deployment only ADOPTS it, so a redeploy re-applies the value the estate already had instead of minting a new one and stranding the jobs + the LOOM_INTERNAL_TOKEN GitHub secret. Resolve it with scripts/csa-loom/resolve-internal-token.sh (ARM control-plane read — no VNet, no Key Vault data plane) and pass it on EVERY deploy of an estate that already has a console. Empty = greenfield, bicep mints one. Threaded to admin-plane/main.bicep loomInternalTokenValue. See docs/fiab/runbooks/internal-token-ownership.md.')
 @secure()
 param loomInternalTokenValue string = ''
+
+@description('BYO extra pool members for the APIM AI-gateway backend pool (WA, #4442): array of { endpoint, priority? (1-100), weight? (1-100) }; priority 1 = PTU primary, default 2; an entry equal to the Loom endpoint overrides its priority/weight. Default [] = the Loom-provisioned endpoint only. Passed through to admin-plane/main.bicep aoaiApimExtraEndpoints; no effect unless loomBackends.aoaiGateway is apim.')
+param aoaiApimExtraEndpoints aoaiApimPoolMemberT[] = []
 
 // ---------- ADOPT-OR-CREATE: the operator's per-service decision ----------
 // ONE object param carrying the whole adoption plan, keyed by the service key in
@@ -1440,6 +1459,7 @@ module adminPlane 'modules/admin-plane/main.bicep' = if (deployAdminPlane) {
     // #3056 — adopt the estate's LIVE internal trust token rather than minting a
     // new one on every deploy. Empty only on a genuinely greenfield estate.
     loomInternalTokenValue: loomInternalTokenValue
+    aoaiApimExtraEndpoints: aoaiApimExtraEndpoints
     existingAiSearchService: existingAiSearchService
     existingAiSearchRg: existingAiSearchRg
     existingApimName: existingApimName

@@ -53,7 +53,7 @@ Each criterion names the value or output that would make it fail.
 - `docs/fiab/apim-ai-gateway.md` (created here).
 
 ## Must NOT touch
-- The `loomBackends` switches `aoaiGateway`/`aoaiViaApim` values (WB1). - `capacity` (WC). - Any `params/*.bicepparam` except adding the new param to NONE of them (default empty array). - `apps/**`. - `PRPs/active/loom-api-gateway-plane/**`.
+- The `loomBackends` switches `aoaiGateway`/`aoaiViaApim` values (WB1). - `capacity` (WC). - Any `params/*.bicepparam` except adding the new param to NONE of them (default empty array). - `apps/**`, EXCEPT the generated artifact `apps/fiab-console/deploy-templates/main.json`, which MUST be regenerated (never hand-edited) with `az bicep build -f platform/fiab/bicep/main.bicep --outfile apps/fiab-console/deploy-templates/main.json` so the `deploy-template-sync` guard (#2945) stays green; operator-approved plan fix 2026-11-28. - `PRPs/active/loom-api-gateway-plane/**`.
 
 ## Consumes
 - `apim-W00` receipt (no blocking negative). - Existing M4 pool/circuit-breaker (`PRPs/completed/model-strategy/PRP.md`).
@@ -123,7 +123,7 @@ Proof: az bicep build-params on all 7 boundary params + check-bicepparam-compile
 ## Execution state
 | Item | Status | Branch | Model | Evidence | Updated |
 |---|---|---|---|---|---|
-| WA-1 pool derivation | todo | | sonnet | | 2026-11-14 |
-| WA-2 apim.bicep priority params | todo | | sonnet | | 2026-11-14 |
-| WA-3 fixtures + mutation proof | todo | | sonnet | | 2026-11-14 |
+| WA-1 pool derivation | verifying | feat/apim-wa | sonnet | derivation lifted + evaluated by tests/test_apim_ai_gateway_pool.py | 2026-11-28 |
+| WA-2 apim.bicep priority params | verifying | feat/apim-wa | sonnet | `bicep snapshot` shows pool priorities [1,2,2] | 2026-11-28 |
+| WA-3 fixtures + mutation proof | verifying | feat/apim-wa | sonnet | 12 tests green; sandbox m1 (no BYO concat) 6 RED, m2 (no dedupe) 2 RED; tracked tree hash-equal | 2026-11-28 |
 | WA-4 Commercial deploy receipt | todo | | | | 2026-11-14 |

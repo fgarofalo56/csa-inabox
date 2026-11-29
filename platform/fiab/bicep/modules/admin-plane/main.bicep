@@ -478,6 +478,22 @@ type observabilityConfigT = {
 @description('Observability settings bag (R0) — V1 synthetic-journey monitor + RUM1 client-RUM settings live here (+ the COST0 program-budget props, consumed at the top-level orchestrator); V5 bicep-drift and O1 alert-dispatch add properties to observabilityConfigT — never a new top-level param.')
 param observabilityConfig observabilityConfigT = {}
 
+// WA (#4442): one BYO member of the APIM AI-gateway backend pool.
+type aoaiApimPoolMemberT = {
+  @description('Azure OpenAI / Foundry inference endpoint URL, e.g. https://aoai-ptu-eastus2.openai.azure.com')
+  endpoint: string
+
+  @description('Pool priority. 1 = PTU primary, higher = spillover. Default 2. A member whose URL equals the Loom-provisioned endpoint OVERRIDES that endpoint priority and weight.')
+  @minValue(1)
+  @maxValue(100)
+  priority: int?
+
+  @description('Weight within a priority group. Default 1.')
+  @minValue(1)
+  @maxValue(100)
+  weight: int?
+}
+
 type drConfigT = {
   @description('DR0 — continuous-backup (PITR) tier for the Console Loom store (loom-console-cosmos.bicep). Continuous30Days = GA default with a drill-wide restore window; Continuous7Days is the documented-preview lower tier. Tier switch is a hot in-place ARM update (no recreate/downtime; see the module description for the Learn-cited 7↔30 window semantics).')
   cosmosBackupTier: ('Continuous7Days' | 'Continuous30Days')?
@@ -2074,6 +2090,8 @@ param existingAiSearchRg string = ''
 param existingApimName string = ''
 @description('Resource group of the existing APIM service. Empty defaults to this admin RG.')
 param existingApimRg string = ''
+@description('BYO extra pool members for the APIM AI-gateway backend pool (WA, #4442): array of { endpoint, priority? 1-100 (default 2; 1 = PTU primary), weight? 1-100 (default 1) }. Appended after the Loom-provisioned endpoint (priority 1), deduped by normalised URL; an entry equal to the Loom endpoint overrides its priority/weight. Default [] = Loom endpoint only. No effect unless loomBackends.aoaiGateway is apim on a Loom-provisioned APIM.')
+param aoaiApimExtraEndpoints aoaiApimPoolMemberT[] = []
 @description('Reuse an existing ADX/Kusto cluster (name) instead of provisioning one. Empty → provision new when adxEnabled.')
 param existingAdxClusterName string = ''
 @description('Resource group of the existing ADX cluster. Empty defaults to this admin RG.')
@@ -2157,7 +2175,35 @@ var agentFoundryCreate = agentFoundryEnabled && provisionAgentFoundry
 // The pool is populated ONLY when the AI-gateway is opted in on a Loom-provisioned
 // APIM and a real endpoint exists — an empty pool is never authored (no-vaporware).
 var loomAoaiEndpointValue = agentFoundryCreate ? agentFoundry!.outputs.aoaiEndpoint : (!empty(existingFoundryAccountName) ? byoFoundryEndpoint : ((aiFoundryEnabled && empty(existingFoundryAccountName)) ? aiFoundry!.outputs.aoaiInferenceEndpoint : ''))
-var aoaiApimBackendEndpoints = (apimEnabled && empty(existingApimName) && aoaiApimGatewayEnabled && !empty(loomAoaiEndpointValue)) ? [ loomAoaiEndpointValue ] : []
+// WA (#4442): the pool takes N members - the Loom-provisioned/adopted endpoint
+// (priority 1, the PTU primary where present) FIRST, then the operator's BYO
+// aoaiApimExtraEndpoints ({endpoint, priority?, weight?}; priority defaults 2).
+// URLs are normalised (lower-case, no trailing slash) and DEDUPED by that value,
+// first occurrence wins, so no two backends share a URL and the result is
+// deterministic. A BYO entry whose URL equals the Loom endpoint OVERRIDES the Loom
+// member's priority/weight (so a BYO PTU can be the sole priority-1 member and the
+// Loom pay-go endpoint can be demoted to spillover). The pool is authored ONLY when
+// the gateway is opted in on a Loom-provisioned APIM AND at least one member
+// survives (apim.bicep also guards on empty) - never an empty pool (no-vaporware).
+var aoaiApimLoomUrl = toLower(endsWith(loomAoaiEndpointValue, '/') ? take(loomAoaiEndpointValue, max(length(loomAoaiEndpointValue) - 1, 0)) : loomAoaiEndpointValue)
+var aoaiApimExtraNorm = filter(map(aoaiApimExtraEndpoints, m => {
+  endpoint: toLower(endsWith(m.endpoint, '/') ? take(m.endpoint, max(length(m.endpoint) - 1, 0)) : m.endpoint)
+  priority: m.?priority
+  weight: m.?weight
+}), m => !empty(m.endpoint))
+var aoaiApimLoomOverride = filter(aoaiApimExtraNorm, m => m.endpoint == aoaiApimLoomUrl)
+var aoaiApimLoomMembers = !empty(aoaiApimLoomUrl) ? [ {
+  endpoint: aoaiApimLoomUrl
+  priority: aoaiApimLoomOverride[?0].?priority ?? 1
+  weight: aoaiApimLoomOverride[?0].?weight ?? 1
+} ] : []
+var aoaiApimExtraMembers = map(filter(aoaiApimExtraNorm, (m, i) => m.endpoint != aoaiApimLoomUrl && indexOf(map(aoaiApimExtraNorm, c => c.endpoint), m.endpoint) == i), m => {
+  endpoint: m.endpoint
+  priority: m.?priority ?? 2
+  weight: m.?weight ?? 1
+})
+var aoaiApimPoolMembers = concat(aoaiApimLoomMembers, aoaiApimExtraMembers)
+var aoaiApimBackendEndpoints = (apimEnabled && empty(existingApimName) && aoaiApimGatewayEnabled) ? aoaiApimPoolMembers : []
 // The Foundry PROJECT NAME (#4185). One expression, consumed by both
 // LOOM_FOUNDRY_PROJECT and LOOM_FOUNDRY_PROJECT_NAME below, so the two names
 // cannot drift apart — which is the defect this fixes.
