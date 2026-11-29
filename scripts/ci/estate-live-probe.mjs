@@ -42,7 +42,7 @@
  */
 
 import { spawnSync } from 'node:child_process';
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 /**
@@ -210,6 +210,12 @@ function main() {
     process.stderr.write(`  [probe] FAILED: ${e.message}\n`);
     clusters = null; // -> classify() declines to suppress
   }
+
+  // #5529: the drift lane needs the per-cluster states (not just the paused
+  // boolean) to prove a failed what-if is Kusto-only AND on a measured-Stopped
+  // cluster. `null` is written verbatim when the probe failed: unmeasured.
+  const jsonIdx = argv.indexOf('--json-out');
+  if (jsonIdx >= 0 && argv[jsonIdx + 1]) writeFileSync(argv[jsonIdx + 1], JSON.stringify(clusters));
 
   const verdict = classify(clusters);
   process.stdout.write(`paused=${verdict.paused}\nreason=${verdict.reason}\ndetail=${verdict.detail}\n`);

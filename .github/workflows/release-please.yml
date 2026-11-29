@@ -228,19 +228,23 @@ jobs:
     # posted ahead of the run that justifies it.
     timeout-minutes: 60
     steps:
-      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
-        id: release
-        with:
-          config-file: .release-please-config.json
-          manifest-file: .release-please-manifest.json
-          token: ${{ secrets.GITHUB_TOKEN }}
-
+      # Checkout runs FIRST so the repo scripts exist even when the release-please
+      # step below fails: the #4046 audit at the end of this job is `if: !cancelled()`
+      # and previously died with MODULE_NOT_FOUND after a failed release step skipped
+      # a later checkout (#5529).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
         with:
           # The neutralizer below is a repo script, as is the #4046 check-run
           # audit near the end of this job, so the tree has to be here before
           # either runs.
           persist-credentials: false
+
+      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        id: release
+        with:
+          config-file: .release-please-config.json
+          manifest-file: .release-please-manifest.json
+          token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: A release merge must close NOTHING — strip closing keywords from the PR body
         # Runs BEFORE the required-checks step, and before that step's

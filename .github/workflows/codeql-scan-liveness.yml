@@ -17,11 +17,13 @@ name: CodeQL scan liveness
 # means a scan happened.
 #
 # Not a PR gate on purpose: a repo-wide scanner outage should not block every
-# unrelated PR. It runs hourly and on every push to main, so a silent outage
-# becomes a red run within the hour instead of within ten.
+# unrelated PR. It runs every 6 hours and on every push to main, so a silent outage
+# becomes a red run within six hours instead of ten.
 on:
   schedule:
-    - cron: '23 * * * *'
+    # Every 6 hours (operator decision, #5529; was hourly). The staleness backstop
+    # in codeql-scan-liveness.mjs is 192h, so the cadence change cannot trip it.
+    - cron: '23 */6 * * *'
   push:
     branches: [main]
     paths:

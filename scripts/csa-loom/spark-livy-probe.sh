@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # spark-livy-probe.sh — Synapse Spark Livy session probe (in-VNET diagnostic).
 # ---------------------------------------------------------------------------
-# Invoked by .github/workflows/csa-loom-spark-livy-probe.yml and
-# csa-loom-spark-probe2.yml (identical probes; one script so they cannot
-# drift). Extracted from their `run:` blocks per #3034: the embedded Python
+# Invoked by .github/workflows/csa-loom-spark-livy-probe.yml (the duplicate
+# csa-loom-spark-probe2.yml was deleted, #5529). Extracted from the run block per
+# #3034: the embedded Python
 # one-liners sat at column 0 inside the YAML block scalar, which terminated
 # the scalar and made BOTH workflow files invalid YAML — GitHub created runs
 # with jobs=0 and the probe never executed once. Python belongs in a script

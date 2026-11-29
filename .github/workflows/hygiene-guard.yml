@@ -244,7 +244,13 @@ jobs:
             gh issue edit "$EXISTING" --body "$BODY"
             echo "Updated existing issue #$EXISTING"
           else
-            gh issue create --title "$TITLE" --body "$BODY" --label "hygiene,housekeeping"
+            # A missing label must never fail the weekly report (#5529: both labels
+            # were absent and the lane was red every week since 08-24). Try with
+            # labels; on failure create the issue unlabelled and warn loudly.
+            if ! gh issue create --title "$TITLE" --body "$BODY" --label "hygiene,housekeeping"; then
+              echo "::warning::gh issue create with --label hygiene,housekeeping failed (label missing?). Creating the report WITHOUT labels. Create the labels: gh label create hygiene; gh label create housekeeping"
+              gh issue create --title "$TITLE" --body "$BODY"
+            fi
           fi
 
 

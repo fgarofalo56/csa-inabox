@@ -184,9 +184,45 @@ jobs:
             echo "::endgroup::"
             # Renders the verdict + outputs and ALWAYS exits non-zero. There is
             # no path through this script that reports a clean estate.
+            #
+            # #5529 — the ONE exit-0 path: every failing resource is a
+            # Microsoft.Kusto child of an ADX cluster MEASURED Stopped (auto-stop
+            # is deliberate, #4145; we do not wake it). The probe reads cluster
+            # state; a probe failure writes `null` = unmeasured = still FAIL.
+            node scripts/ci/estate-live-probe.mjs --json-out clusters.json || echo "::warning::estate probe failed; Kusto exclusion cannot be granted"
+            set +e
             node scripts/ci/whatif-failure-verdict.mjs \
               --label "$CLOUD_LABEL" --exit-code "$EXIT_CODE" \
-              --err whatif.err --json whatif.json --debug-log whatif-debug.log
+              --err whatif.err --json whatif.json --debug-log whatif-debug.log \
+              --clusters-json clusters.json
+            VERDICT_RC=$?
+            set -e
+            if [[ $VERDICT_RC -ne 0 ]]; then
+              exit "$VERDICT_RC"
+            fi
+            # PARTIAL COVERAGE: compare everything EXCEPT ADX. adxEnabled=false
+            # (last --parameters wins) drops the cluster and its children from the
+            # template so the rest of the estate still gets a drift verdict.
+            PARTIAL_COVERAGE="ADX excluded - everything gated on adxEnabled not compared"
+            echo "::warning::[$CLOUD_LABEL] PARTIAL COVERAGE - re-running the what-if with adxEnabled=false; the Microsoft.Kusto resources named above are NOT compared."
+            # shellcheck disable=SC2086
+            az deployment sub what-if \
+              --name loom-drift-${CLOUD_LABEL}-${{ github.run_id }}-noadx \
+              --location "$LOCATION" \
+              --template-file platform/fiab/bicep/main.bicep \
+              --parameters "platform/fiab/bicep/params/$PARAMS_FILE" \
+              --parameters location="$LOCATION" \
+              --parameters adminEntraGroupId="$ADMIN_GROUP_ID" \
+              --parameters deployAppsEnabled=false \
+              --parameters loomVanityDomain="$FIAB_VANITY_DOMAIN" \
+              $EXTRA_PARAMS \
+              $VALIDATION_ARGS \
+              --parameters adxEnabled=false \
+              --no-pretty-print --only-show-errors > whatif.json 2> whatif.err || {
+                echo "::error::[$CLOUD_LABEL] the adxEnabled=false what-if ALSO failed, so no part of the estate was compared (partial coverage not achievable)."
+                cat whatif.err
+                exit 1
+              }
           fi
 
           # Single-source verdict (shared with bicep-whatif.yml's PR lane):
@@ -205,7 +241,7 @@ jobs:
           # *_list to
           # $GITHUB_OUTPUT + the markdown block to $GITHUB_STEP_SUMMARY, and
           # exits 1 on REAL drift.
-          node scripts/ci/whatif-drift-verdict.mjs whatif.json --out-dir . --label "$CLOUD_LABEL"
+          node scripts/ci/whatif-drift-verdict.mjs whatif.json --out-dir . --label "$CLOUD_LABEL" --partial-coverage "${PARTIAL_COVERAGE:-}"
 
       - name: Upload full what-if JSON
         if: always()
@@ -679,14 +715,49 @@ jobs:
             echo "::endgroup::"
             # Renders the verdict + outputs and ALWAYS exits non-zero. There is
             # no path through this script that reports a clean estate.
+            #
+            # #5529 — the ONE exit-0 path: every failing resource is a
+            # Microsoft.Kusto child of an ADX cluster MEASURED Stopped (auto-stop
+            # is deliberate, #4145; we do not wake it). The probe reads cluster
+            # state; a probe failure writes `null` = unmeasured = still FAIL.
+            node scripts/ci/estate-live-probe.mjs --json-out clusters.json || echo "::warning::estate probe failed; Kusto exclusion cannot be granted"
+            set +e
             node scripts/ci/whatif-failure-verdict.mjs \
               --label "$CLOUD_LABEL" --exit-code "$EXIT_CODE" \
-              --err whatif.err --json whatif.json --debug-log whatif-debug.log
+              --err whatif.err --json whatif.json --debug-log whatif-debug.log \
+              --clusters-json clusters.json
+            VERDICT_RC=$?
+            set -e
+            if [[ $VERDICT_RC -ne 0 ]]; then
+              exit "$VERDICT_RC"
+            fi
+            # PARTIAL COVERAGE: compare everything EXCEPT ADX. adxEnabled=false
+            # (last --parameters wins) drops the cluster and its children from the
+            # template so the rest of the estate still gets a drift verdict.
+            PARTIAL_COVERAGE="ADX excluded - everything gated on adxEnabled not compared"
+            echo "::warning::[$CLOUD_LABEL] PARTIAL COVERAGE - re-running the what-if with adxEnabled=false; the Microsoft.Kusto resources named above are NOT compared."
+            # shellcheck disable=SC2086
+            az deployment sub what-if \
+              --name loom-drift-${CLOUD_LABEL}-${{ github.run_id }}-noadx \
+              --location "$LOCATION" \
+              --template-file platform/fiab/bicep/main.bicep \
+              --parameters "platform/fiab/bicep/params/$PARAMS_FILE" \
+              --parameters location="$LOCATION" \
+              --parameters adminEntraGroupId="$ADMIN_GROUP_ID" \
+              --parameters deployAppsEnabled=false \
+              $EXTRA_PARAMS \
+              $VALIDATION_ARGS \
+              --parameters adxEnabled=false \
+              --no-pretty-print --only-show-errors > whatif.json 2> whatif.err || {
+                echo "::error::[$CLOUD_LABEL] the adxEnabled=false what-if ALSO failed, so no part of the estate was compared (partial coverage not achievable)."
+                cat whatif.err
+                exit 1
+              }
           fi
 
           # Same single-source verdict as the Commercial job — see the comment
           # block there and scripts/ci/whatif-noise-allowlist.json.
-          node scripts/ci/whatif-drift-verdict.mjs whatif.json --out-dir . --label "$CLOUD_LABEL"
+          node scripts/ci/whatif-drift-verdict.mjs whatif.json --out-dir . --label "$CLOUD_LABEL" --partial-coverage "${PARTIAL_COVERAGE:-}"
 
       - name: Upload full what-if JSON
         if: always()
