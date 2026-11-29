@@ -51,8 +51,18 @@ public final class BundlePartitionGuardInterceptor {
     }
   }
 
+  /**
+   * Defence in depth. STORAGE_PARTITION_SELECTED is fired ONLY when the call names a resource type (8.12.0
+   * {@code validateAndNormalizePartition}), so it never fires for system history or a system-level {@code $op} entry.
+   * The primary check is therefore {@link LoomTenantPartitionInterceptor}, at STORAGE_PARTITION_IDENTIFY_ANY, which
+   * fires for read, create and generic calls whatever the resource type.
+   */
   @Hook(Pointcut.STORAGE_PARTITION_SELECTED)
   public void refuseForeignPartition(RequestPartitionId selected, RequestDetails rd) {
+    check(rd);
+  }
+
+  static void check(RequestDetails rd) {
     if (rd == null) {
       return;
     }
@@ -67,6 +77,8 @@ public final class BundlePartitionGuardInterceptor {
     if (!Objects.equals(parent, entry)) {
       throw refusal("the entry addresses partition '" + entry + "' but the bundle was sent to partition '" + parent + "'");
     }
+    // DEFENSIVE ONLY: HAPI honours X-Request-Partition-IDs only through RequestHeaderPartitionInterceptor, which Loom
+    // does not register today. This matters if someone ever does.
     if (rd.isSubRequest() && rd instanceof ServletRequestDetails srd && srd.getServletRequest() != null) {
       String own = rd.getHeader(Constants.HEADER_X_REQUEST_PARTITION_IDS);
       String bundles = srd.getServletRequest().getHeader(Constants.HEADER_X_REQUEST_PARTITION_IDS);

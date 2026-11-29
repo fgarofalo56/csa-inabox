@@ -184,7 +184,19 @@ class BundlePartitionGuardTest {
       }
       switch (verb) {
         case "GET" -> {
-          if (sub.getId() != null) {
+          String path = e.getRequest().getUrl();
+          if (path.endsWith("_history") || path.contains("/$")) {
+            // No resource type: the partition helper's path for system history and system-level operations
+            // (BaseHapiFhirSystemDao.history passes (rd, null, null)); STORAGE_PARTITION_SELECTED never fires here.
+            boolean history = path.endsWith("_history");
+            int pid = key(history
+                ? helper.determineReadPartitionForRequestForHistory(sub, (String) null, (org.hl7.fhir.instance.model.api.IIdType) null)
+                : helper.determineGenericPartitionForRequest(sub));
+            access.add((history ? "HISTORY|" : "GENERIC|") + pid);
+            Bundle all = new Bundle();
+            staged.getOrDefault(pid, Map.of()).values().forEach(p -> all.addEntry().setResource(p));
+            oe.setResource(all);
+          } else if (sub.getId() != null) {
             int pid = key(helper.determineReadPartitionForRequest(
                 sub, ReadPartitionIdRequestDetails.forRead(sub.getResourceName(), sub.getId(), false)));
             access.add("READ|" + pid + "|" + sub.getResourceName() + "/" + sub.getId().getIdPart());
@@ -270,9 +282,13 @@ class BundlePartitionGuardTest {
       LoomTenantStrategyConfiguration.install(rs); // what the plugin does: strategy + path interceptor + the guard
       rs.setServerAddressStrategy(new HardcodedServerAddressStrategy(PUBLIC));
       PartitionSettings settings = new PartitionSettings().setPartitioningEnabled(true);
-      RequestTenantPartitionInterceptor tenantToPartition = new RequestTenantPartitionInterceptor();
-      tenantToPartition.setPartitionSettings(settings);
-      rs.getInterceptorService().registerInterceptor(tenantToPartition);
+      // As the starter does: HAPI's own tenant-partition interceptor first; install(rs, settings) must REPLACE it.
+      RequestTenantPartitionInterceptor starters = new RequestTenantPartitionInterceptor();
+      starters.setPartitionSettings(settings);
+      rs.getInterceptorService().registerInterceptor(starters);
+      LoomTenantStrategyConfiguration.install(rs, settings);
+      assertEquals(1, rs.getInterceptorService().getAllRegisteredInterceptors().stream()
+          .filter(i -> i instanceof RequestTenantPartitionInterceptor).count(), "exactly one tenant-partition interceptor");
       try {
         holder[0] = new JpaStandIn(helper(rs.getInterceptorService(), settings));
       } catch (Exception ex) {
@@ -369,6 +385,13 @@ class BundlePartitionGuardTest {
       assertTrue(g.rec().selected.size() >= 3, "STORAGE_PARTITION_SELECTED rows: " + g.rec().selected);
       assertTrue(g.rec().selected.stream().allMatch("facility-a|sub=true"::equals),
           "every STORAGE_PARTITION_SELECTED carries the entry's own sub-request: " + g.rec().selected);
+      // System-level row: system history and a system op name no resource type, so SELECTED does NOT fire for them.
+      // This is why the primary check is at IDENTIFY_ANY. BREAKS when HAPI starts firing SELECTED for them (count rises).
+      int before = g.rec().selected.size();
+      Bundle sys = bundle(Bundle.BundleType.BATCH, Bundle.HTTPVerb.GET, "facility-a/_history", "facility-a/$export");
+      assertEquals("200", post(g.e(), "/facility-a", sys)[0]);
+      assertEquals(before, g.rec().selected.size(), "no SELECTED for typeless entries: " + g.rec().selected);
+      assertEquals(2, g.rec().preHandled.size(), "still one PRE_HANDLED per bundle request: " + g.rec().preHandled);
       g.e().drainAndClear();
     }
   }
@@ -416,6 +439,47 @@ class BundlePartitionGuardTest {
         assertFalse(r[1].contains("SecretB") || r[1].contains("OwnA") || r[1].contains("OwnDefault"), "leak: " + ctx);
         g.e().drainAndClear();
       }
+    }
+  }
+
+  @Test
+  void entriesWithNoResourceTypeAreRefusedToo_systemHistoryAndSystemOperations() throws Exception {
+    // BREAKS when: the check lives only at STORAGE_PARTITION_SELECTED, which HAPI 8.12.0 fires only when a resource
+    // type is named: facility-b's whole history (SecretB) comes back with status 200 and access holds HISTORY|2.
+    String[][] cases = {
+        {"/facility-a", "facility-b/_history"}, {"/", "facility-b/_history"}, {"/DEFAULT", "facility-b/_history"},
+        {"/facility-a", "facility-b/$export"}, {"/", "facility-b/$export"}, {"/facility-a", "DEFAULT/_history"},
+    };
+    for (Bundle.BundleType type : List.of(Bundle.BundleType.BATCH, Bundle.BundleType.TRANSACTION)) {
+      for (String[] c : cases) {
+        try (Eng g = engine()) {
+          String[] r = post(g.e(), c[0], bundle(type, Bundle.HTTPVerb.GET, c[1]));
+          String ctx = type + " at " + c[0] + " entry " + c[1] + ": " + r[1];
+          assertEquals(List.of("403"), statuses(r[1]), ctx);
+          assertEquals(List.of(), g.jpa().access, "nothing read from any partition: " + ctx);
+          assertFalse(r[1].contains("SecretB") || r[1].contains("OwnDefault") || r[1].contains("OwnA"), "leak: " + ctx);
+          g.e().drainAndClear();
+        }
+      }
+    }
+  }
+
+  @Test
+  void sameBaseNoResourceTypeEntriesStillSucceed() throws Exception {
+    // BREAKS when: the IDENTIFY_ANY check refuses a same-partition system history / system op (403), or resolves it
+    // to another partition (access names a pid other than 1 / 0). Positive pair for the test above.
+    try (Eng g = engine()) {
+      String[] r = post(g.e(), "/facility-a", bundle(Bundle.BundleType.BATCH, Bundle.HTTPVerb.GET, "facility-a/_history", "facility-a/$export"));
+      assertEquals(List.of("200", "200"), statuses(r[1]), r[1]);
+      assertEquals(List.of("HISTORY|1", "GENERIC|1"), g.jpa().access, r[1]);
+      assertTrue(r[1].contains("OwnA") && !r[1].contains("SecretB"), r[1]);
+      g.e().drainAndClear();
+    }
+    try (Eng g = engine()) {
+      String[] r = post(g.e(), "/DEFAULT", bundle(Bundle.BundleType.BATCH, Bundle.HTTPVerb.GET, "DEFAULT/_history"));
+      assertEquals(List.of("200"), statuses(r[1]), r[1]);
+      assertEquals(List.of("HISTORY|0"), g.jpa().access, r[1]);
+      g.e().drainAndClear();
     }
   }
 
