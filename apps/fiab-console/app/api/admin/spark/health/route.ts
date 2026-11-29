@@ -28,7 +28,8 @@ import { apiOk } from '@/lib/api/respond';
 import { apiHonestGateError } from '@/lib/api/gate-envelope';
 import { getPoolStatus, sparkPoolBackendStatus } from '@/lib/azure/spark-session-pool';
 import { listSparkPools, type SparkPool } from '@/lib/azure/synapse-dev-client';
-import { listLivySessions, defaultSparkPool, type LivySession } from '@/lib/azure/synapse-livy-client';
+import { listLivySessions, type LivySession } from '@/lib/azure/synapse-livy-client';
+import { resolveDefaultSparkPool } from '@/lib/azure/spark-pool-resolver';
 import { poolCountersSnapshot } from '@/lib/perf/pool-counters';
 import { summarizePool, type PoolHealthSummary, type SparkHealthPayload } from '@/lib/admin/spark-health';
 
@@ -99,7 +100,10 @@ export const GET = withTenantAdmin(async (_req: NextRequest) => {
   // Probe live Livy sessions for the pools that matter: the default pool +
   // every pool a warm-pool group targets, then remaining ARM pools up to the
   // cap (each probe is a real paged Livy list call).
-  const priority = new Set<string>([defaultSparkPool()]);
+  // #5534 - the default pool is resolved against ARM (env is only a hint); an
+  // unresolved default simply contributes no priority entry.
+  const priority = new Set<string>();
+  try { priority.add(await resolveDefaultSparkPool()); } catch { /* census below still lists every ARM pool */ }
   for (const g of status.groups) if (g.backend === 'synapse' && g.poolName) priority.add(g.poolName);
   const ordered = [
     ...armPools.filter((p) => priority.has(p.name)),

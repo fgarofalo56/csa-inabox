@@ -18,6 +18,11 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 vi.mock('@/lib/auth/session', () => ({ getSession: vi.fn() }));
 vi.mock('@/lib/auth/item-access', () => ({ resolveItemAccessByOid: vi.fn() }));
 vi.mock('@/lib/azure/synapse-dev-client', () => ({ runSparkSqlAndWait: vi.fn() }));
+// #5534 - the pool is resolved against ARM by the resolver (covered in spark-pool-resolver.test.ts).
+vi.mock('@/lib/azure/spark-pool-resolver', () => ({
+  resolveSparkPoolOrThrow: vi.fn(async (r?: string | null) => ({ ok: true, pool: r || 'loompool' })),
+  SparkPoolUnresolvedError: class extends Error {},
+}));
 vi.mock('@/lib/azure/lakehouse-schemas', async () => {
   const actual: any = await vi.importActual('@/lib/azure/lakehouse-schemas');
   return {

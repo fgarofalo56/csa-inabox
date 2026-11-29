@@ -31,6 +31,12 @@ vi.mock('@/lib/azure/adls-client', async () => {
     pathToHttpsUrlFor: (a: string, c: string, p: string) => `${ce.dfsUrl(a)}/${c}/${p.replace(/^\/+/, '')}`,
   };
 });
+// #5534 - plain function (not vi.fn) so resetAllMocks cannot strip it. The resolver
+// (env hint -> ARM list) is covered in spark-pool-resolver.test.ts and service-probes.test.ts.
+vi.mock('@/lib/azure/spark-pool-resolver', () => ({
+  SparkPoolUnresolvedError: class extends Error {},
+  resolveSparkPoolOrThrow: async (requested?: string | null) => ({ ok: true, pool: requested || 'loompool' }),
+}));
 vi.mock('@/lib/azure/synapse-dev-client', () => ({
   createLivySessionAsync: vi.fn(),
   getLivySession: vi.fn(),

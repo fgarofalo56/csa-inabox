@@ -147,12 +147,14 @@ async function runAmlSpark(s: ScheduleDoc): Promise<TriggerResult> {
 
 // ── Synapse Livy (Spark) ─────────────────────────────────────────────────────
 async function runSynapseLivy(s: ScheduleDoc): Promise<TriggerResult> {
-  const { createLivySession, getLivySession, submitLivyStatement, getLivyStatement, defaultSparkPool } =
+  const { createLivySession, getLivySession, submitLivyStatement, getLivyStatement } =
     await import('@/lib/azure/synapse-livy-client');
+  const { resolveSparkPoolOrThrow } = await import('@/lib/azure/spark-pool-resolver');
   const code = s.jobConfig.code?.trim();
   if (!code) return { status: 'failed', error: 'code is required for a Synapse Spark job' };
-  const pool = s.jobConfig.sparkPoolName?.trim() || defaultSparkPool();
   try {
+    // #5534 - a configured pool (or the env hint) is resolved against the workspace's ARM list.
+    const pool = (await resolveSparkPoolOrThrow(s.jobConfig.sparkPoolName?.trim() || null)).pool;
     const sess = await createLivySession(pool, { kind: 'pyspark', name: `loom-sched-${s.id}-${Date.now()}` });
     const sessionId = sess.id;
     // Bounded wait for the session to reach 'idle' before submitting the code.

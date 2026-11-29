@@ -47,8 +47,8 @@ import {
   submitLivyStatement,
   getLivyStatement,
   normalizeLivyOutput,
-  defaultSparkPool,
 } from '@/lib/azure/synapse-livy-client';
+import { resolveSparkPoolOrThrow, SparkPoolUnresolvedError } from '@/lib/azure/spark-pool-resolver';
 import {
   acquireWarmSession,
   releaseSession,
@@ -107,17 +107,21 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
       { status: 503 },
     );
   }
-  const pool = defaultSparkPool();
-  if (!pool) {
+  // #5534 - env is a HINT; the pool is resolved against the workspace's ARM list.
+  let pool: string;
+  try {
+    pool = (await resolveSparkPoolOrThrow(null)).pool;
+  } catch (e) {
+    if (!(e instanceof SparkPoolUnresolvedError)) throw e;
     return NextResponse.json(
       {
         ok: false,
         gate: true,
         missing: 'LOOM_SYNAPSE_SPARK_POOL',
-        error: 'Code interpreter requires a Synapse Spark pool. Set LOOM_SYNAPSE_SPARK_POOL in Admin → Config → Azure Services.',
-        hint: 'Set LOOM_SYNAPSE_SPARK_POOL (e.g. loompool) on the Console container app — the Spark pool must already exist in the Synapse workspace.',
+        error: e.message,
+        hint: e.hint,
       },
-      { status: 503 },
+      { status: e.status },
     );
   }
 

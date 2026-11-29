@@ -8,7 +8,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { loadMlvItem } from '../../_lib/load';
 import { listRecentSparkBatchJobs, type SparkBatchJob } from '@/lib/azure/synapse-dev-client';
-import { defaultSparkPool } from '@/lib/azure/synapse-livy-client';
+import { resolveSparkPoolOrThrow } from '@/lib/azure/spark-pool-resolver';
 import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
@@ -35,8 +35,8 @@ export const GET = withSession<{ id: string }>(async (req: NextRequest, { sessio
   }
 
   const size = Math.min(100, Math.max(1, parseInt(req.nextUrl.searchParams.get('size') || '25', 10) || 25));
-  const pool = defaultSparkPool();
   try {
+    const pool = (await resolveSparkPoolOrThrow(null)).pool; // #5534
     // MOST RECENT first. `listSparkBatchJobs(pool, 0, N)` would return the
     // pool's OLDEST N batches — `from` is an index into Livy's ASCENDING
     // batch-id list — and this grid is labelled "Runs". While the old size=100

@@ -600,11 +600,15 @@ export async function getLastLivyError(
  * without telemetry. The default Spark-pool resolver mirrors mirror-engine.ts.
  */
 export function defaultSparkPool(): string {
+  // #5534 - this is an env HINT only (empty when unset). It must NEVER be used
+  // as a pool name directly: the live estate moved to `loompool2` while the env
+  // still says `loompool`. Resolve via '@/lib/azure/spark-pool-resolver'. The
+  // old terminal literal 'loompool' is deliberately gone.
   return (
     process.env.LOOM_SYNAPSE_SPARK_POOL ||
     process.env.LOOM_SPARK_POOL ||
     process.env.LOOM_DEFAULT_SPARK_POOL ||
-    'loompool'
+    ''
   );
 }
 

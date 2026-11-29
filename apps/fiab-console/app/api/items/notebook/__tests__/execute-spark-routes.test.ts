@@ -55,6 +55,22 @@ vi.mock('@/lib/azure/synapse-livy-client', () => {
   };
 });
 
+// #5534 - the route resolves its pool via the resolver. This stub honours the env
+// hint and THROWS the resolver's unresolved error when there is none, so the honest
+// 503 gate stays covered; the real resolver is covered in spark-pool-resolver.test.ts.
+vi.mock('@/lib/azure/spark-pool-resolver', () => {
+  class SparkPoolUnresolvedError extends Error {
+    status = 503; hint = 'Deploy a pool or point LOOM_SYNAPSE_SPARK_POOL at an existing pool.';
+  }
+  return {
+    SparkPoolUnresolvedError,
+    resolveSparkPoolOrThrow: async () => {
+      const p = (process.env.LOOM_SYNAPSE_SPARK_POOL || process.env.LOOM_SPARK_POOL || '').trim();
+      if (!p) throw new SparkPoolUnresolvedError('workspace ws has no Spark pool');
+      return { ok: true, pool: p };
+    },
+  };
+});
 vi.mock('@/lib/azure/aml-spark-client', () => ({
   AmlSparkNotConfiguredError: class extends Error { hint = 'set LOOM_AML_SPARK'; },
   submitAmlSparkCell: vi.fn(),

@@ -61,6 +61,7 @@ import { decodeIdList } from '@/lib/install/secondary-id-list';
 import { withRequiredLibraryBootstrap } from '@/lib/install/provisioners/notebook'; // #3530
 import { runWithArmCaller } from '@/lib/azure/arm-read-gate';
 import { apiServerError } from '@/lib/api/respond';
+import { resolveSparkPoolOrThrow } from '@/lib/azure/spark-pool-resolver';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -442,8 +443,10 @@ async function runInstallJob(
     // a seed failure/gate is recorded but never fails the install.
     if (deploy && appWantsSuperchargeSeed(app.id)) {
       await persist({ phase: 'seeding' });
-      const seedPool = (process.env.LOOM_SYNAPSE_SPARK_POOL || process.env.LOOM_SYNAPSE_DEDICATED_POOL || 'loompool').trim();
+      // #5534 - resolved against the workspace's ARM pool list inside the try below (a failure is recorded, never fatal).
+      const seedPoolHint = '';
       try {
+        const seedPool = (await resolveSparkPoolOrThrow(seedPoolHint)).pool;
         const seedRes = await runSuperchargeSeed(seedPool);
         await persist({ seed: { status: seedRes.status, error: seedRes.error, gate: seedRes.gate, at: new Date().toISOString() } });
       } catch (e: any) {

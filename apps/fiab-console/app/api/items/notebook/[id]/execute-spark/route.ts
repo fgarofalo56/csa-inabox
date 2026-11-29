@@ -124,13 +124,16 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     }
 
     // ---- Synapse Livy default ----
-    const pool = notebookSparkPool();
-    if (!pool) {
-      return err(
-        'No Synapse Spark pool configured for %%pyspark cells.',
-        503,
-        'Set LOOM_SYNAPSE_SPARK_POOL (or LOOM_SPARK_POOL) to a deployed Synapse Spark pool, and grant the Console UAMI the "Synapse Compute Operator" role on it.',
-      );
+    // #5534 - env is a HINT; resolve against the workspace's ARM pool list.
+    const { resolveSparkPoolOrThrow, SparkPoolUnresolvedError } = await import('@/lib/azure/spark-pool-resolver');
+    let pool: string;
+    try {
+      pool = (await resolveSparkPoolOrThrow(null)).pool;
+    } catch (e: any) {
+      if (e instanceof SparkPoolUnresolvedError) {
+        return err(`No Synapse Spark pool for %%pyspark cells. ${e.message}`, e.status, e.hint);
+      }
+      throw e;
     }
     const state = (nb.state as any) || {};
     // Reuse a live pyspark session if one is cached for this pool.

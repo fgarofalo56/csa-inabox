@@ -16,9 +16,10 @@
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth/session';
-import { workspacesContainer } from '@/lib/azure/cosmos-client';
+import { authorizeWorkspace } from '@/lib/auth/workspace-guard';
 import { runSuperchargeSeed } from '@/lib/apps/supercharge-seed';
 import { logSafe } from '@/lib/util/log-safe';
+import { resolveSparkPoolOrThrow, SparkPoolUnresolvedError } from '@/lib/azure/spark-pool-resolver';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -31,17 +32,19 @@ export async function POST(req: NextRequest) {
   const workspaceId = (body?.workspaceId || '').toString().trim();
   if (!workspaceId) return NextResponse.json({ ok: false, error: 'workspaceId required' }, { status: 400 });
 
-  const pool = (body?.pool || process.env.LOOM_SYNAPSE_SPARK_POOL || process.env.LOOM_SYNAPSE_DEDICATED_POOL || 'loompool').toString().trim();
+  // Canonical workspace ladder (owner / shared ACL / tenant admin). MUTATING seed:
+  // write-capable roles only, so NO allowReadRoles - a read-only member is refused.
+  const denied = await authorizeWorkspace(s, workspaceId);
+  if (denied) return denied;
 
-  // Verify caller owns the workspace.
-  const ws = await workspacesContainer();
+  // #5534 - the body/env pool is a HINT resolved against the workspace's ARM pool list.
+  let pool: string;
   try {
-    const { resource } = await ws.item(workspaceId, s.claims.oid).read<any>();
-    if (!resource || resource.tenantId !== s.claims.oid) {
-      return NextResponse.json({ ok: false, error: 'workspace not found' }, { status: 404 });
+    pool = (await resolveSparkPoolOrThrow((body?.pool || '').toString())).pool;
+  } catch (e) {
+    if (e instanceof SparkPoolUnresolvedError) {
+      return NextResponse.json({ ok: false, error: e.message, hint: e.hint, code: e.code }, { status: e.status });
     }
-  } catch (e: any) {
-    if (e?.code === 404) return NextResponse.json({ ok: false, error: 'workspace not found' }, { status: 404 });
     throw e;
   }
 

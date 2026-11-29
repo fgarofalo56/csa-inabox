@@ -56,6 +56,7 @@ import {
   type LakehouseSchemaDoc,
 } from '@/lib/azure/lakehouse-schemas';
 import { runSparkSqlAndWait } from '@/lib/azure/synapse-dev-client';
+import { resolveSparkPoolOrThrow } from '@/lib/azure/spark-pool-resolver';
 import { withSession } from '@/lib/api/route-toolkit';
 import { quoteIdent } from '@/lib/sql/quoting';
 import { authorizeItem } from '../_lib/refusal-envelope';
@@ -66,8 +67,9 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 /** Resolve the Spark pool used for schema DDL (matches synapse.bicep default). */
-function sparkPool(): string {
-  return process.env.LOOM_DEFAULT_SPARK_POOL || 'loompool';
+async function sparkPool(): Promise<string> {
+  // #5534 - env is a HINT checked against the workspace's ARM pool list; no literal fallback.
+  return (await resolveSparkPoolOrThrow(null)).pool;
 }
 
 /** True when a Synapse Spark backend is wired for real DDL execution. */
@@ -77,7 +79,7 @@ function sparkConfigured(): boolean {
 
 const SPARK_GATE_HINT =
   'Schema DDL runs on a Synapse Spark pool via Livy. Set LOOM_SYNAPSE_WORKSPACE ' +
-  '(and LOOM_DEFAULT_SPARK_POOL if your pool is not named "loompool") on the ' +
+  '(and LOOM_SYNAPSE_SPARK_POOL as a hint; Loom resolves it against the actual workspace pools) on the ' +
   'Console Container App, and grant the Console UAMI Synapse Administrator on ' +
   'the workspace. The schema is registered in the catalog meanwhile.';
 
@@ -223,7 +225,7 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
   //    /api/apps/[id]/install.)
   void (async () => {
     try {
-      await runSparkSqlAndWait(sparkPool(), `CREATE SCHEMA IF NOT EXISTS ${sparkIdent(sparkDatabase)}`);
+      await runSparkSqlAndWait(await sparkPool(), `CREATE SCHEMA IF NOT EXISTS ${sparkIdent(sparkDatabase)}`);
       await updateSchemaStatus(lakehouseId, name, 'active');
     } catch (e: any) {
       await updateSchemaStatus(lakehouseId, name, 'error', sanitize(e));
@@ -289,7 +291,7 @@ export const DELETE = withSession(async (req: NextRequest, { session }) => {
     let sparkSchemaKept = !ownDatabase;
     if (ownDatabase && sparkConfigured()) {
       try {
-        await runSparkSqlAndWait(sparkPool(), `DROP SCHEMA IF EXISTS ${sparkIdent(ownDatabase)} CASCADE`);
+        await runSparkSqlAndWait(await sparkPool(), `DROP SCHEMA IF EXISTS ${sparkIdent(ownDatabase)} CASCADE`);
       } catch {
         // Best-effort: a missing or already-dropped database must not block the
         // registry-row delete. Report the database as kept so the UI says so.
@@ -395,7 +397,7 @@ export const PATCH = withSession(async (req: NextRequest, { session }) => {
     const toDb = sparkDatabaseFor(lakehouseId, toSchema);
     // ALTER TABLE `<from db>`.`<table>` RENAME TO `<to db>`.`<table>` — Spark 3.x move.
     const sql = `ALTER TABLE ${sparkIdent(fromDb)}.${sparkIdent(tableName)} RENAME TO ${sparkIdent(toDb)}.${sparkIdent(tableName)}`;
-    await runSparkSqlAndWait(sparkPool(), sql);
+    await runSparkSqlAndWait(await sparkPool(), sql);
     return NextResponse.json({
       ok: true,
       data: { tableName, fromSchema, toSchema, sparkTable: `${toDb}.${tableName}` },
