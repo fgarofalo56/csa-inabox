@@ -239,12 +239,73 @@ jobs:
           # either runs.
           persist-credentials: false
 
-      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+      # TWO release-please calls, split on purpose (#5341), in release-please's own
+      # order: RELEASE first, then PR (v5.0.0 src/index.ts runs createReleases
+      # before createPullRequests, and createPullRequests aborts with "untagged,
+      # merged release PRs outstanding" while the just-merged PR is still pending).
+      #
+      # The release call creates the tag/release with a GitHub App token. GitHub
+      # refuses a token without the `workflows` permission when the tagged commit's
+      # .github/workflows/** differs from the branch head, and GITHUB_TOKEN can
+      # never hold `workflows` (release v0.122.0 was stuck behind exactly this).
+      # It runs before the bridging poll (up to 60 min), which widens that gap.
+      # Inputs verified against action.yml at the pinned SHAs.
+      - name: Release App is configured (fail loudly, never fall back to GITHUB_TOKEN)
+        env:
+          # Presence is tested through env vars only; neither value is printed.
+          RELEASE_APP_ID: ${{ vars.RELEASE_APP_ID }}
+          RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          missing=0
+          if [ -z "${RELEASE_APP_ID}" ]; then
+            echo "::error::Repository variable RELEASE_APP_ID is empty or unset. Set it (Settings > Secrets and variables > Actions > Variables) to the numeric ID of the release GitHub App. Releases cannot be created with GITHUB_TOKEN (#5341), so this job refuses to fall back to it."
+            missing=1
+          fi
+          if [ -z "${RELEASE_APP_PRIVATE_KEY}" ]; then
+            echo "::error::Repository secret RELEASE_APP_PRIVATE_KEY is empty or unset. Add the release GitHub App's private key as that secret, and install the App on this repository with Contents, Workflows and Pull requests read/write. This job refuses to fall back to GITHUB_TOKEN (#5341)."
+            missing=1
+          fi
+          if [ "${missing}" -ne 0 ]; then
+            exit 1
+          fi
+          echo "Release App configuration present (values not printed)."
+
+      - name: Mint the release App token
+        id: app_token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          # owner/repositories omitted: action.yml says the token defaults to the
+          # CURRENT repository only.
+          permission-contents: write
+          permission-workflows: write
+          # release-please comments on and relabels the merged release PR
+          # (autorelease: pending -> tagged) when it creates the release.
+          permission-pull-requests: write
+
+      - name: Create the tag and GitHub release with the App token
+        uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
         id: release
         with:
           config-file: .release-please-config.json
           manifest-file: .release-please-manifest.json
+          token: ${{ steps.app_token.outputs.token }}
+          skip-github-pull-request: true
+
+      # Manages the release PR with GITHUB_TOKEN, UNCHANGED, so the header's whole
+      # dispatch/status-bridging design (a GITHUB_TOKEN-authored PR does not
+      # trigger downstream workflows) keeps describing reality.
+      # `skip-github-release` means it creates NO tag and NO release.
+      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        id: release_pr
+        with:
+          config-file: .release-please-config.json
+          manifest-file: .release-please-manifest.json
           token: ${{ secrets.GITHUB_TOKEN }}
+          skip-github-release: true
 
       - name: A release merge must close NOTHING — strip closing keywords from the PR body
         # Runs BEFORE the required-checks step, and before that step's
@@ -321,8 +382,11 @@ jobs:
           rm -f body.raw.txt body.clean.txt body.verify.txt
 
       - name: Run the required checks for real on every open release PR
+        # `!cancelled()`: a failed preflight/mint/release call must NOT skip the
+        # bridge, or open release PRs would be left without their real checks.
+        if: ${{ !cancelled() }}
         # Always run — discover open release PRs from the API rather than
-        # trusting `steps.release.outputs.prs`, which is empty on no-op runs
+        # trusting `steps.release_pr.outputs.prs`, which is empty on no-op runs
         # and stale on rebased runs. This makes the step idempotent and
         # safe to re-trigger via workflow_dispatch.
         env:
