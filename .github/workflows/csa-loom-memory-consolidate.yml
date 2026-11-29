@@ -9,8 +9,9 @@ name: csa-loom-memory-consolidate
 # SAME proven pattern as csa-loom-spark-keepwarm (the console reaches Cosmos +
 # AI Search in-VNet; this only triggers the pass).
 #
-# Auth: LOOM_INTERNAL_TOKEN (GitHub secret) as a Bearer token. The console is
-# reachable via Front Door.
+# Auth: LOOM_INTERNAL_TOKEN (GitHub secret) as a Bearer token. Runs on the
+# in-VNet loom-aca runner against the Console's ACA ingress FQDN (#4869); the console is
+# reachable via Front Door for browsers.
 # ---------------------------------------------------------------------------
 
 on:
@@ -19,9 +20,9 @@ on:
   workflow_dispatch:
     inputs:
       console_url:
-        description: 'Console base URL (default the Commercial vanity)'
+        description: 'Console base URL override (blank = resolve the in-VNet Console FQDN)'
         type: string
-        default: 'https://csa-loom.limitlessdata.ai'
+        default: ''
         required: false
 
 concurrency:
@@ -34,12 +35,47 @@ permissions:
 jobs:
   consolidate:
     name: 'Nightly memory consolidation'
-    runs-on: ${{ fromJSON(startsWith(vars.CI_RUNNER, '[') && vars.CI_RUNNER || '["ubuntu-latest"]') }}
+    # In-VNet runner (#4869): the Front Door WAF refuses internal-token routes
+    # arriving via the public host (#4868), so this job runs inside the network
+    # and calls the Console's ACA ingress FQDN directly, as the other loom-aca
+    # lanes do. Hard-pinned (not vars.CI_RUNNER) because the public path is dead.
+    runs-on: [self-hosted, loom-aca]
     timeout-minutes: 10
     steps:
+      - name: Azure login (Commercial)
+        uses: Azure/login@v2
+        with:
+          creds: |
+            {
+              "clientId": "${{ secrets.AZURE_CLIENT_ID }}",
+              "clientSecret": "${{ secrets.AZURE_CLIENT_SECRET }}",
+              "tenantId": "${{ secrets.AZURE_TENANT_ID }}",
+              "subscriptionId": "${{ secrets.AZURE_SUBSCRIPTION_ID }}"
+            }
+
+      - name: Resolve the in-VNet Console URL
+        env:
+          URL_OVERRIDE: ${{ inputs.console_url }}
+          ADMIN_RG: rg-csa-loom-admin-centralus
+        run: |
+          set -euo pipefail
+          if [ -n "$URL_OVERRIDE" ]; then
+            echo "CONSOLE_URL=$URL_OVERRIDE" >> "$GITHUB_ENV"
+            echo "Using the dispatched console_url override: $URL_OVERRIDE"
+            exit 0
+          fi
+          # NOT `|| true` and NOT 2>/dev/null: an unresolved FQDN must fail this
+          # step with az's own message, not become an empty URL (deploy-integrity R7).
+          FQDN=$(az containerapp show -n loom-console -g "$ADMIN_RG" --query "properties.configuration.ingress.fqdn" -o tsv | tr -d '\r')
+          if [ -z "$FQDN" ]; then
+            echo "::error::az containerapp show loom-console in $ADMIN_RG returned an empty ingress FQDN; cannot reach the Console from inside the network (#4869)."
+            exit 1
+          fi
+          echo "CONSOLE_URL=https://$FQDN" >> "$GITHUB_ENV"
+          echo "Resolved the in-VNet Console FQDN: $FQDN"
+
       - name: Trigger consolidation
         env:
-          CONSOLE_URL: ${{ inputs.console_url || 'https://csa-loom.limitlessdata.ai' }}
           INTERNAL_TOKEN: ${{ secrets.LOOM_INTERNAL_TOKEN }}
         run: |
           if [ -z "$INTERNAL_TOKEN" ]; then

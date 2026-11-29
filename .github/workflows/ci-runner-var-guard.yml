@@ -121,13 +121,13 @@ on:
     branches: [main]
   workflow_dispatch:
   schedule:
-    # Hourly, and it is the only TIME-BOUNDED trigger: the variable is written
+    # Every 6 hours (operator decision, #5529; was hourly), and it is the only TIME-BOUNDED trigger: the variable is written
     # out of band, so the other three fire only when somebody opens a PR,
     # merges, or dispatches. What that bounds changed on 2026-09-26 — before
     # then this guard read repository scope alone, so for the 19 converted jobs
     # that declare an `environment:` it bounded nothing at all. It now covers
     # repository scope and every environment scope.
-    - cron: '17 * * * *'
+    - cron: '17 */6 * * *'
 
 permissions:
   contents: read

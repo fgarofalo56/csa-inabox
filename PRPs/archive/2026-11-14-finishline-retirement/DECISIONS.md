@@ -505,6 +505,7 @@ R2 governs. None of them needs a decision, so none of them is below.
   `.github/workflows/csa-loom-spark-probe2.yml` and `csa-loom-spark-probe3.yml`
   exist at head, so the original "retire the duplicate?" has grown. Parts (2) and
   (3) of that row are obsolete — #3025 and #3034 are both CLOSED.
+  **DECIDED 2026-11-28 (operator, #5529):** `csa-loom-spark-probe2.yml` (a disabled byte-for-byte duplicate of `csa-loom-spark-livy-probe.yml`) is DELETED; its lane-states allowlist row is removed. `csa-loom-spark-probe3.yml` is untouched.
 - **OP-6** · the Gov SP UAA grant on the Gov admin RG, the Gov PG quota increase,
   and the tenant consents. All operator-only actions. Answer them against
   **#2698**'s current bucketing (OPEN), not the 2026-08-06 framing — #2330 merged
