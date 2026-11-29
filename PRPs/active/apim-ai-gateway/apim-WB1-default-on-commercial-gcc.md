@@ -48,6 +48,8 @@ Each criterion names the value or output that would make it fail.
 - `platform/fiab/bicep/params/{commercial,commercial-full,gcc,tenant-dmlz}.bicepparam`.
 - `docs/fiab/apim-ai-gateway.md` (opt-out section).
 
+- Ownership amended (operator approved 2026-11-29): `admin-plane/aoai-apim-rbac.bicep` (new), the `aoaiApimRbac` module call in `admin-plane/main.bicep`, and the comment-only rewrite at `apim.bicep:522-524`, so the APIM identity is auto-granted OpenAI User on the Loom AOAI account (BYO accounts: #5536).
+
 ## Must NOT touch
 - The pool derivation (WA). - `gcc-high`, `il5`, `dod`, `dlz-attach` params. - `apim.bicep`. - `apps/**` unless a test fixture needs the new default (then only the test).
 

@@ -39,7 +39,8 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[4]
 BICEP_ROOT = REPO_ROOT / "platform" / "fiab" / "bicep"
 ROOT_MAIN = Path(os.environ.get("WB1_MAIN_BICEP", BICEP_ROOT / "main.bicep"))
-ADMIN_MAIN = BICEP_ROOT / "modules" / "admin-plane" / "main.bicep"
+ADMIN_MAIN = Path(os.environ.get("WB1_ADMIN_MAIN", BICEP_ROOT / "modules" / "admin-plane" / "main.bicep"))
+RBAC_BICEP = Path(os.environ.get("WB1_RBAC_BICEP", BICEP_ROOT / "modules" / "admin-plane" / "aoai-apim-rbac.bicep"))
 PARAMS = BICEP_ROOT / "params"
 BUILT_DIR = os.environ.get("WB1_BUILT_DIR")
 
@@ -66,12 +67,19 @@ def _find_bicep() -> str | None:
 
 
 BICEP = _find_bicep()
-needs_bicep = pytest.mark.skipif(BICEP is None, reason="bicep CLI not available")
+# Skip locally with a loud reason, but NEVER in CI: a silent skip there would report a green
+# matrix that measured nothing (_run fails loudly when the CLI is missing under CI).
+IN_CI = bool(os.environ.get("CI"))
+needs_bicep = pytest.mark.skipif(
+    BICEP is None and not IN_CI,
+    reason="LOCAL SKIP: bicep CLI not found, the per-boundary matrix was NOT measured (this FAILS under CI)",
+)
 
 _BUILT: dict[str, dict] = {}
 
 
 def _run(args: list[str]) -> subprocess.CompletedProcess[str]:
+    assert BICEP is not None, "bicep CLI not available under CI: the matrix cannot be measured"
     env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
     return subprocess.run([BICEP, *args], capture_output=True, text=True, encoding="utf-8", env=env, check=False)
 

@@ -3913,6 +3913,30 @@ module apim 'apim.bicep' = if (apimEnabled && empty(existingApimName)) {
     dnsZoneLinkName: apimDnsZoneLinkName
   }
 }
+
+// WB1 (#4442) - the gateway policy calls AOAI as the APIM system-assigned identity,
+// so that identity needs Cognitive Services OpenAI User on the Loom account the pool
+// targets, or every routed call is a 401/403 the console does not fall back from.
+// Same account precedence as `output aiServicesAccountName` (agentFoundry > Foundry
+// hub > existing account in THIS RG); a cross-RG/BYO account yields '' and stays an
+// operator gate, as do BYO pool members (#5536). Gated like the pool itself, so an
+// ADOPTED APIM (existingApimName) is never touched.
+var aoaiApimGrantAccountName = (aoaiApimGatewayEnabled && apimEnabled && empty(existingApimName) && !empty(aoaiApimBackendEndpoints))
+  ? (agentFoundryCreate
+      ? agentFoundry!.outputs.accountNameOut
+      : ((aiFoundryEnabled && empty(existingFoundryAccountName))
+          ? aiFoundry!.outputs.aiServicesAccountName
+          : ((!empty(existingFoundryAccountName) && (empty(existingFoundryRg) || existingFoundryRg == resourceGroup().name)) ? existingFoundryAccountName : '')))
+  : ''
+
+module aoaiApimRbac 'aoai-apim-rbac.bicep' = if (aoaiApimGatewayEnabled && apimEnabled && empty(existingApimName)) {
+  name: 'aoai-apim-rbac'
+  params: {
+    aiServicesAccountName: aoaiApimGrantAccountName
+    apimPrincipalId: apim!.outputs.apimManagedIdentityPrincipalId
+    skipRoleGrants: skipRoleGrants
+  }
+}
 // =====================================================================
 // 9b. Shared ADX cluster (admin-plane scope). DLZ databases attach here.
 // =====================================================================

@@ -53,8 +53,11 @@ param aoaiApimExtraEndpoints = [
 Priority semantics: lower is preferred. APIM sends traffic to the lowest-numbered
 priority group that has a healthy member and spills to the next group when the
 breakers in the first one are open. Weight splits traffic within a group.
-Authentication is the APIM managed identity, so grant it
-"Cognitive Services OpenAI User" on every pool account (BYO accounts included).
+Authentication is the APIM managed identity. Bicep auto-grants it
+"Cognitive Services OpenAI User" on the Loom AOAI account the pool targets
+(`admin-plane/aoai-apim-rbac.bicep`; not for an adopted APIM). BYO pool accounts,
+and an existing account in another resource group, are not granted: that stays an
+operator step, tracked in #5536.
 
 ## Proof
 
