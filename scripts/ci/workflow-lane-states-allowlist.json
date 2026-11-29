@@ -33,13 +33,6 @@
   ],
   "allowed": [
     {
-      "path": ".github/workflows/csa-loom-spark-probe2.yml",
-      "state": "disabled_manually",
-      "owner": "fgarofalo56",
-      "reason": "RETIRED 2026-11-28 (operator decision, closes OP-16; PR for #5529 L3 deletes the file). This row is KEPT because GitHub keeps a workflow's registration after its file is deleted, so the API may go on listing this path as disabled_manually; without the row that ghost is a not-allowlisted finding. If the API stops listing it, this guard reports stale-entry and the row is removed then. History: dispatch-only Spark/Livy diagnostic, disabled 2026-08-06 (the workflow's updated_at is 2026-08-06T22:32:46-04:00). MEASURED: its last six runs are all `push` + `failure`, and GitHub's own verdict on run 31127336999 is 'This run likely failed because of a workflow file issue' — the file was invalid YAML from the day it was written (#3034), so every commit produced a red run that executed nothing. Commit 6a8242bf (#3061) repaired the YAML at 2026-08-06T22:32:44-04:00, two seconds before the disablement timestamp. ENABLEMENT RISK: none measurable — `on:` is `workflow_dispatch` only, there is no `schedule:` and no teardown step, so nothing fires unattended. Its own header calls it a byte-for-byte copy of csa-loom-spark-livy-probe.yml and a candidate for retirement; retiring it is the cleaner end-state, and that is an operator call, not a YAML fix.",
-      "reviewBy": "2026-12-11"
-    },
-    {
       "path": ".github/workflows/deploy-fiab-gcc.yml",
       "state": "disabled_manually",
       "owner": "fgarofalo56",
