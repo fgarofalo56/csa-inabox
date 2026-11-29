@@ -831,6 +831,14 @@ test('COUPLING GUARD: fiab-console-ci actually emits job names this gate recogni
     `the merge job must still be named '${VITEST_CHECK_NAME}' — the roll gate reads a check-run of exactly that name`,
   );
 
+  // The aggregator's missing-blob loop and blob file names must cover EXACTLY
+  // the matrix. WHAT WOULD MAKE THIS FAIL: `seq 1 5` (or `-5.json`) against a
+  // 6-way matrix -- a 6th shard that never ran would otherwise go unnoticed.
+  const loop = /for s in \$\(seq 1 (\d+)\); do\s+test -f "\.vitest-reports\/blob-\$s-(\d+)\.json"/.exec(mergeBlock);
+  assert.ok(loop, 'could not read the aggregator missing-blob loop (`seq 1 N` + blob-$s-N.json)');
+  assert.equal(Number(loop[1]), values.length, `aggregator loops over ${loop[1]} shards but the matrix has ${values.length}`);
+  assert.equal(Number(loop[2]), values.length, `aggregator blob name says -${loop[2]}.json but the matrix has ${values.length}`);
+
   // ── THE N-SENSITIVITY TRIPWIRE ─────────────────────────────────────────
   // The per-shard floor is a fixed number while a real shard's execution time
   // falls as N rises, so widening the matrix eventually makes this gate refuse

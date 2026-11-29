@@ -73,8 +73,8 @@ import { createRequire } from 'node:module';
  *
  * Loaded LAZILY and SYNCHRONOUSLY rather than with a module-level `await import`. That is
  * not a style preference — it is what makes this file testable without breaking a required
- * CI context. `loom-guardrails.yml` runs `node --test scripts/ci/__tests__/*.test.mjs` over
- * a GLOB, so any sibling test file is automatically picked up by that lane, and
+ * CI context. `loom-guardrails.yml` runs check-node-test-suites.mjs, which DISCOVERS
+ * every *.test.mjs, so any sibling test file is automatically picked up by that lane, and
  * `guardrails` IS a required context. The parser is installed only by
  * commit-message-parses.yml — there is no root package.json, so it is absent everywhere
  * else. With a module-level failure, merely importing this file would kill the importing

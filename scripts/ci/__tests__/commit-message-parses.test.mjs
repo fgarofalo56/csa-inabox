@@ -24,7 +24,7 @@
  *
  * WHY IT RUNS IN TWO LANES, AND WHY THE ALWAYS-ON HALF IS THE LOAD-BEARING ONE
  * ---------------------------------------------------------------------------
- * `loom-guardrails.yml` runs `node --test scripts/ci/__tests__/*.test.mjs`. That glob is
+ * `loom-guardrails.yml` runs check-node-test-suites.mjs. That discovery is
  * dynamic, so this file needs no registration — but it also means this file runs in the
  * REQUIRED `guardrails` lane, where `@conventional-commits/parser` is NOT installed
  * (only `commit-message-parses.yml` installs it, and there is no root package.json).
@@ -214,12 +214,11 @@ test('commitsIn returns the EXACT records of a built history, in order (#3865)',
   // The ambient-history case above is deliberately kept, but it cannot be the only
   // coverage, for two measured reasons.
   //
-  // 1. IT SKIPS IN A REAL LANE. `fiab-console-ci.yml`'s `loom-sharing` job (formerly `node-test-suites`) checks out
-  //    with no `fetch-depth`, so the clone is depth 1, `rev-list --count HEAD` returns 1,
-  //    and the `< 6` guard skips. A skip asserts nothing. `loom-guardrails` and
-  //    `commit-message-parses.yml` both set `fetch-depth: 0` and do run it, so the
-  //    assertion is not absent from CI — but it is absent from that lane, and this case
-  //    runs in all three because it brings its own history.
+  // 1. IT SKIPS ON A SHALLOW CLONE. At depth 1 `rev-list --count HEAD` returns 1 and the
+  //    `< 6` guard skips; a skip asserts nothing. This suite runs only in `loom-guardrails`
+  //    and `commit-message-parses.yml`, both `fetch-depth: 0`, so the ambient-history
+  //    assertion does run in CI -- but it is absent from any shallow lane, and this case
+  //    runs everywhere because it brings its own history.
   // 2. AMBIENT HISTORY CANNOT PIN AN EXACT ANSWER. Against unknown history the strongest
   //    available assertions are loose ones. #3853 measured what that costs on the sibling
   //    function: `Number.isInteger(n) && n >= 0` and `with_ >= without` BOTH held when

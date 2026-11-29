@@ -204,8 +204,8 @@ jobs:
       # removed while it keeps reporting green is precisely the defect class this whole file
       # exists to close, so this guard's own rails are themselves under test.
       #
-      # Measured, not assumed: the suite also runs in loom-guardrails.yml, whose runner globs
-      # `node --test scripts/ci/__tests__/*.test.mjs`, and the parser is NOT installed in that
+      # Measured, not assumed: the suite also runs in loom-guardrails.yml, whose discovery
+      # runner (check-node-test-suites.mjs) finds it, and the parser is NOT installed in that
       # lane. Verified by hiding node_modules/@conventional-commits and re-running: 12 tests,
       # 9 pass, 3 skip with an audible reason, exit 0. Both mutation proofs and the
       # degenerate-range refusal are among the nine, so the suite is non-vacuous there too.
