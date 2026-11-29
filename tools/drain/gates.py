@@ -367,6 +367,7 @@ OTHER_IMPLEMENTED_BY = {
     "receipts.ci_green_rule.substantive_steps": "gates.context_did_its_work",
     "receipts.ci_green_rule.scope_paths": "gates.scope_untouched_at_merge",
     "receipts.ci_green_rule.alternatives": "gates.alternative_accounted_for",
+    "receipts.ci_green_rule.aggregates": "gates.aggregate_shards_did_their_work",
     "stop_and_ask.publish_security_advisory": "gates.action_is_permitted",
     "stop_and_ask.move_live_acr_tags": "gates.action_is_permitted",
     "stop_and_ask.delete_data_or_schema": "gates.action_is_permitted",
@@ -453,6 +454,12 @@ DATA_NOT_NAMESPACE = {
         "__tests__/test_ci_green_declared.py, which requires every named "
         "alternative step to EXIST in that workflow and to be gated on a "
         "DIFFERENT output than the primary step it stands in for",
+    "receipts.ci_green_rule.aggregates":
+        "rows are checked against the producing workflow by "
+        "__tests__/test_ci_green_declared.py, which requires each row's shard "
+        "list to EQUAL the aggregator job's own `needs:` (set equality, so a "
+        "dropped or invented shard fails), and a malformed row fails closed at "
+        "runtime in gates.aggregate_shards_did_their_work",
 }
 
 
@@ -3762,6 +3769,73 @@ ACCOUNTED_ALTERNATIVE = "alternative-work-at-merge"
 ACCOUNTED_SCOPE_SKIP = "scope-untouched-at-merge"
 
 
+def aggregate_shards_did_their_work(
+    name: str, effective: dict, sibling_jobs: tuple[dict, ...], policy: dict,
+    declared_at: DeclarationAsOf | None = None,
+) -> tuple[bool, str]:
+    """For an AGGREGATE context: did every one of its declared shard jobs do its work?
+
+    #5529 L4 split `guardrails` -- one job of ~170 steps, declared `"ALL"` --
+    into parallel shard jobs behind an aggregator that keeps the job id and so
+    the required context. The aggregator's steps are a checkout and a verdict
+    script, so `"ALL"` over the aggregator ALONE would certify a context whose
+    guards were never shown to run. `receipts.ci_green_rule.aggregates[name]`
+    names the shard jobs (by the jobs API `name`, which for a job with no
+    `name:` is its id), and EACH is judged by `context_did_its_work` under the
+    SAME context's declaration -- so `"ALL"` keeps meaning "every guardrails
+    step ran", now across the shards.
+
+    Read from `effective`, the declaration AS OF the measured sha: a sha from
+    before the split carries no `aggregates` row, so its single job is judged
+    alone, exactly as it always was.
+
+    Returns `(ok, evidence)`. A context with no row returns `(True, "")`.
+    Fails closed on: a malformed row; no sibling job list (the deferred-to-head
+    route passes none, deliberately, so an aggregate context REFUSES there --
+    `guardrails` is never path-filtered on push, so that route does not apply
+    to it); a shard absent from or duplicated in the run's jobs; and any shard
+    that did not do its work.
+    """
+    shards = (
+        effective.get("receipts", {})
+        .get("ci_green_rule", {})
+        .get("aggregates", {})
+        .get(name)
+    )
+    if shards is None:
+        return True, ""
+    if (not isinstance(shards, list) or not shards
+            or not all(isinstance(s, str) and s for s in shards)):
+        return False, (
+            f"the aggregate declaration for {name!r} is {shards!r}, which is not a "
+            "non-empty list of shard job names (receipts.ci_green_rule.aggregates)"
+        )
+    siblings = [j for j in sibling_jobs if isinstance(j, dict)]
+    if not siblings:
+        return False, (
+            f"it is declared an AGGREGATE of {len(shards)} shard job(s) "
+            "(receipts.ci_green_rule.aggregates) and no sibling job list was read, "
+            "so none of its shards can be shown to have done its work"
+        )
+    notes = []
+    for shard in shards:
+        matches = [j for j in siblings if str(j.get("name") or "") == shard]
+        if len(matches) != 1:
+            return False, (
+                f"its declared shard {shard!r} appears {len(matches)} time(s) among the "
+                "run's jobs - exactly one is required, or the shard cannot be shown "
+                "to have done its work"
+            )
+        ok, why = context_did_its_work(name, matches[0], policy, declared_at=declared_at)
+        if not ok:
+            return False, f"its shard {shard!r} did not do its work: {why}"
+        notes.append(f"{shard}: {why}")
+    return True, (
+        f"; and each of its {len(shards)} declared shard job(s) did its work under "
+        f"the same declaration ({'; '.join(notes)})"
+    )
+
+
 def context_is_accounted_for(
     name: str, job: dict | None, changed_files, policy: dict,
     push_trigger: PushTrigger | None = None,
@@ -3956,9 +4030,18 @@ def context_is_accounted_for(
     # change to it is a deliberate edit rather than a silent one.
     effective, _provenance, _as_of_sha = _declaration_as_of(policy, declared_at)
 
+    # AN AGGREGATE CONTEXT IS ONLY AS GOOD AS ITS SHARDS (#5529 L4). Asked
+    # BEFORE every route, for the same reason the job verdict above is: an
+    # aggregator's own steps are a verdict script, so "declared ALL; every
+    # work step ran" over the aggregator alone says nothing about the guards.
+    shards_ok, shards_evidence = aggregate_shards_did_their_work(
+        name, effective, sibling_jobs, policy, declared_at=declared_at)
+    if not shards_ok:
+        return False, shards_evidence, ""
+
     did, evidence = context_did_its_work(name, job, policy, declared_at=declared_at)
     if did:
-        return True, evidence, ACCOUNTED_DID_WORK
+        return True, evidence + shards_evidence, ACCOUNTED_DID_WORK
     excused, why = scope_untouched_at_merge(
         name, job, changed_files, effective,
         push_trigger=push_trigger, infra_ere=infra_ere,

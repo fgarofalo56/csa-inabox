@@ -403,6 +403,50 @@ export function pullRequestTriggerIsUnfiltered(yamlText) {
 }
 
 /**
+ * A job block's `needs:` as job ids — `needs: x`, `needs: [a, b]`, or a block
+ * sequence. Empty when the job declares none.
+ * @returns {string[]}
+ */
+export function jobNeeds(jobBlock) {
+  const lines = jobBlock.split(/\r?\n/);
+  const i = lines.findIndex((l) => /^ {4}needs:/.test(l));
+  if (i === -1) return [];
+  const rest = lines[i].replace(/^ {4}needs:\s*/, '').replace(/\s+#.*$/, '').trim();
+  const unq = (s) => s.trim().replace(/^['"]|['"]$/g, '');
+  if (rest !== '') {
+    const inner = rest.startsWith('[') && rest.endsWith(']') ? rest.slice(1, -1) : rest;
+    return inner.split(',').map(unq).filter(Boolean);
+  }
+  const out = [];
+  for (let k = i + 1; k < lines.length; k++) {
+    const m = lines[k].match(/^ {6}- (.+?)\s*$/);
+    if (!m) break;
+    out.push(unq(m[1]));
+  }
+  return out;
+}
+
+/** The aggregator's verdict script (#5529 L4). */
+export const AGGREGATE_VERDICT_PATH = 'scripts/ci/check-guardrails-aggregate.mjs';
+
+/**
+ * An aggregator only carries its shards' red to the required context when it
+ * runs on every outcome (`if: always()` — under `!cancelled()` or the default
+ * a cancelled run SKIPS it, and a skipped required check reads as passing) and
+ * its verdict step can fail.
+ * @returns {{ok:boolean, reason:string}}
+ */
+export function aggregatorIsFailClosed(jobBlock) {
+  if (!/^ {4}if:\s*\$\{\{\s*always\(\)\s*\}\}\s*$/m.test(jobBlock)) {
+    return { ok: false, reason: 'is not `if: ${{ always() }}`, so a cancelled run skips it and a skipped required check reads as passing' };
+  }
+  const inv = findInvocation(jobBlock, AGGREGATE_VERDICT_PATH);
+  if (!inv.found) return { ok: false, reason: `does not run ${AGGREGATE_VERDICT_PATH}, so nothing turns a red shard into a red context` };
+  if (inv.neutered.length > 0) return { ok: false, reason: `runs ${AGGREGATE_VERDICT_PATH} but ${inv.neutered.join('; ')}` };
+  return { ok: true, reason: 'always(), and the verdict step can fail' };
+}
+
+/**
  * Assert at least one declared merge-blocking lane really invokes this runner.
  * @returns {{ok:boolean, problems:string[], lane:object|null}}
  */
@@ -435,16 +479,45 @@ export function checkMergeBlockingLane(root = REPO_ROOT, needle = RUNNER_PATH) {
       problems.push(`${lane.workflow}: ${trigger.reason} — a required check must report on every PR`);
       continue;
     }
-    const { found, neutered } = findInvocation(block, needle);
-    if (!found) {
-      problems.push(`${lane.workflow} job "${lane.job}" does not invoke ${needle}`);
+    // AN AGGREGATOR LANE (#5529 L4). When the required job `needs:` other jobs
+    // it is an aggregator: the runner must be invoked in one of the jobs it
+    // needs, AND the aggregator itself must be fail-closed — `if: always()`
+    // and running the verdict script — or a shard's red never reaches the
+    // required context. Breaking values: the runner step moved to a job the
+    // aggregator does not need; the aggregator's `if:` changed from always();
+    // the verdict step removed or given `|| true` / continue-on-error.
+    const needs = jobNeeds(block);
+    let workBlocks = [{ id: lane.job, block }];
+    if (needs.length > 0) {
+      const agg = aggregatorIsFailClosed(block);
+      if (!agg.ok) {
+        problems.push(`${lane.workflow} job "${lane.job}" aggregates ${needs.join(', ')} but ${agg.reason}`);
+        continue;
+      }
+      workBlocks = [];
+      const absent = [];
+      for (const id of needs) {
+        const b = extractJobBlock(text, id);
+        if (b === null) absent.push(id);
+        else workBlocks.push({ id, block: b });
+      }
+      if (absent.length > 0) {
+        problems.push(`${lane.workflow} job "${lane.job}" needs ${absent.join(', ')}, which the file does not declare`);
+        continue;
+      }
+    }
+    const hits = workBlocks.map((w) => ({ id: w.id, ...findInvocation(w.block, needle) })).filter((h) => h.found);
+    const where = needs.length > 0 ? `any job "${lane.job}" needs (${needs.join(', ')})` : `job "${lane.job}"`;
+    if (hits.length === 0) {
+      problems.push(`${lane.workflow} ${where} does not invoke ${needle}`);
       continue;
     }
+    const neutered = hits.flatMap((h) => h.neutered.map((n) => `${h.id}: ${n}`));
     if (neutered.length > 0) {
-      problems.push(`${lane.workflow} job "${lane.job}" invokes ${needle} but ${neutered.join('; ')}`);
+      problems.push(`${lane.workflow} ${where} invokes ${needle} but ${neutered.join('; ')}`);
       continue;
     }
-    return { ok: true, problems: [], lane }; // one good lane is enough
+    return { ok: true, problems: [], lane: { ...lane, via: hits.map((h) => h.id) } }; // one good lane is enough
   }
   return { ok: false, problems, lane: null };
 }

@@ -17747,7 +17747,7 @@
             "declaredSinkCount": 1,
             "sinks": [
               {
-                "id": "console:member:835",
+                "id": "console:member:923",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -27376,6 +27376,129 @@
           }
         },
         {
+          "id": "sec:publication:scripts/ci/check-guardrails-aggregate.mjs#module",
+          "kind": "publication",
+          "provenance": "declared",
+          "label": "scripts/ci/check-guardrails-aggregate.mjs",
+          "facet": {
+            "kind": "publication",
+            "module": "scripts/ci/check-guardrails-aggregate.mjs",
+            "declaredSinkCount": 11,
+            "sinks": [
+              {
+                "id": "console:member:115",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:120",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:128",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:136",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:143",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:148",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:155",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:159",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:161",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:162",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:165",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              }
+            ]
+          }
+        },
+        {
           "id": "sec:publication:scripts/ci/check-guardrails-observability.mjs#module",
           "kind": "publication",
           "provenance": "declared",
@@ -27386,7 +27509,7 @@
             "declaredSinkCount": 10,
             "sinks": [
               {
-                "id": "console:member:193",
+                "id": "console:member:266",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -27396,7 +27519,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:196",
+                "id": "console:member:269",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -27406,7 +27529,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:225",
+                "id": "console:member:317",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -27416,7 +27539,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:235",
+                "id": "console:member:327",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -27426,7 +27549,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:236",
+                "id": "console:member:328",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -27436,7 +27559,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:243",
+                "id": "console:member:335",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -27446,7 +27569,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:247",
+                "id": "console:member:339",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -27456,7 +27579,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:253",
+                "id": "console:member:345",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -27466,7 +27589,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:257",
+                "id": "console:member:349",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -27476,7 +27599,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:261",
+                "id": "console:member:353",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -31119,7 +31242,7 @@
             "declaredSinkCount": 12,
             "sinks": [
               {
-                "id": "stdout:member:510",
+                "id": "stdout:member:583",
                 "surface": "stdout",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -31129,7 +31252,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:458",
+                "id": "console:member:531",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -31139,7 +31262,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:460",
+                "id": "console:member:533",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -31149,7 +31272,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:462",
+                "id": "console:member:535",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -31159,7 +31282,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:463",
+                "id": "console:member:536",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -31169,7 +31292,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:469",
+                "id": "console:member:542",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -31179,7 +31302,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:482",
+                "id": "console:member:555",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -31189,7 +31312,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:486",
+                "id": "console:member:559",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -31199,7 +31322,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:497",
+                "id": "console:member:570",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -31209,7 +31332,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:500",
+                "id": "console:member:573",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -31219,7 +31342,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:514",
+                "id": "console:member:587",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -31229,7 +31352,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:519",
+                "id": "console:member:592",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -52758,6 +52881,11 @@
           "reason": "CI guard script — executes on a GitHub Actions runner, not in any deployed Azure resource. Painting it onto a Container App would assert an edge that does not exist."
         },
         {
+          "nodeId": "sec:publication:scripts/ci/check-guardrails-aggregate.mjs#module",
+          "codeModuleId": "code:scripts/ci/check-guardrails-aggregate.mjs",
+          "reason": "CI guard script — executes on a GitHub Actions runner, not in any deployed Azure resource. Painting it onto a Container App would assert an edge that does not exist."
+        },
+        {
           "nodeId": "sec:publication:scripts/ci/check-guardrails-observability.mjs#module",
           "codeModuleId": "code:scripts/ci/check-guardrails-observability.mjs",
           "reason": "CI guard script — executes on a GitHub Actions runner, not in any deployed Azure resource. Painting it onto a Container App would assert an edge that does not exist."
@@ -54223,6 +54351,10 @@
         {
           "subject": "scripts/ci/check-guard-logical-lines.mjs",
           "reason": "module declares no PUBLICATION-SINKS marker, so C4's declared-count drift check is INERT for it (declaredSinkCount is set to the observed 16). Recorded so the inertness is countable rather than invisible — a check that cannot fail must not be mistaken for a check that passed."
+        },
+        {
+          "subject": "scripts/ci/check-guardrails-aggregate.mjs",
+          "reason": "module declares no PUBLICATION-SINKS marker, so C4's declared-count drift check is INERT for it (declaredSinkCount is set to the observed 11). Recorded so the inertness is countable rather than invisible — a check that cannot fail must not be mistaken for a check that passed."
         },
         {
           "subject": "scripts/ci/check-guardrails-observability.mjs",

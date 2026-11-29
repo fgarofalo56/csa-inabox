@@ -125,6 +125,14 @@ def _ev(name, **kw):
     # tests that care about the hollow case pass `merged_job=` explicitly.
     if kw.get("merged_check") is not None and "merged_job" not in kw:
         kw["merged_job"] = _job(name)
+    # An AGGREGATE context (#5529 L4: `guardrails`) is, on GitHub, always
+    # accompanied by its shard jobs in the same run. Default them to shards
+    # that did their work; tests about a broken shard pass
+    # `merged_workflow_jobs=` explicitly.
+    shards = POLICY["receipts"]["ci_green_rule"].get("aggregates", {}).get(name)
+    if shards and kw.get("merged_check") is not None and "merged_workflow_jobs" not in kw:
+        kw["merged_workflow_jobs"] = (
+            kw["merged_job"], *(_job(s, steps=("did the work",)) for s in shards))
     return gates.ContextEvidence(name=name, **kw)
 
 

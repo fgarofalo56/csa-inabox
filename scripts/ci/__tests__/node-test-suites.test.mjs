@@ -16,8 +16,10 @@ import os from 'node:os';
 import path from 'node:path';
 
 import {
+  aggregatorIsFailClosed,
   checkMergeBlockingLane,
   decide,
+  jobNeeds,
   discoverSuites,
   extractJobBlock,
   findInvocation,
@@ -547,6 +549,82 @@ test('checkMergeBlockingLane fails when the lane workflow is missing entirely', 
   assert.ok(r.problems.length > 0);
 });
 
+// ── #5529 L4: the required lane is an AGGREGATOR over shard jobs ────────────
+// Each fixture is ONE edit from the clean one, and each names the value that
+// breaks it: the aggregator's `if:` (always() -> !cancelled()), the verdict
+// step (removed / `|| true`), the runner's shard (dropped from `needs:`).
+function aggregatorLaneRoot({ aggIf = '${{ always() }}', verdict = 'node scripts/ci/check-guardrails-aggregate.mjs', needs = '[guardrails-a, guardrails-b]' } = {}) {
+  const wf = [
+    'name: fixture',
+    'on:',
+    '  pull_request:',
+    'jobs:',
+    '  guardrails-a:',
+    '    runs-on: ubuntu-latest',
+    '    steps:',
+    '      - name: other',
+    '        run: node scripts/ci/check-other.mjs',
+    '  guardrails-b:',
+    '    runs-on: ubuntu-latest',
+    '    steps:',
+    '      - name: the runner',
+    `        run: node ${RUNNER_PATH}`,
+    '  guardrails:',
+    `    needs: ${needs}`,
+    `    if: ${aggIf}`,
+    '    runs-on: ubuntu-latest',
+    '    steps:',
+    '      - name: verdict',
+    `        if: \${{ always() }}`,
+    `        run: ${verdict}`,
+  ].join('\n');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'agg-lane-'));
+  const abs = path.join(root, MERGE_BLOCKING_LANES[0].workflow);
+  fs.mkdirSync(path.dirname(abs), { recursive: true });
+  fs.writeFileSync(abs, wf);
+  return root;
+}
+
+test('aggregator lane: runner in a NEEDED shard + always() + verdict script -> ok (positive control)', () => {
+  const r = checkMergeBlockingLane(aggregatorLaneRoot());
+  assert.equal(r.ok, true, r.problems.join(' | '));
+  assert.deepEqual(r.lane.via, ['guardrails-b']);
+});
+
+test('aggregator lane: `if: !cancelled()` on the aggregator FAILS (a cancelled run would skip it green)', () => {
+  const r = checkMergeBlockingLane(aggregatorLaneRoot({ aggIf: '${{ !cancelled() }}' }));
+  assert.equal(r.ok, false);
+  assert.match(r.problems.join(' '), /always\(\)/);
+});
+
+test('aggregator lane: a neutered or missing verdict step FAILS', () => {
+  const neutered = checkMergeBlockingLane(aggregatorLaneRoot({ verdict: 'node scripts/ci/check-guardrails-aggregate.mjs || true' }));
+  assert.equal(neutered.ok, false);
+  assert.match(neutered.problems.join(' '), /\|\| true/);
+  const missing = checkMergeBlockingLane(aggregatorLaneRoot({ verdict: 'echo ok' }));
+  assert.equal(missing.ok, false);
+  assert.match(missing.problems.join(' '), /does not run scripts\/ci\/check-guardrails-aggregate\.mjs/);
+});
+
+test('aggregator lane: the runner in a shard the aggregator does NOT need FAILS', () => {
+  const r = checkMergeBlockingLane(aggregatorLaneRoot({ needs: '[guardrails-a]' }));
+  assert.equal(r.ok, false);
+  assert.match(r.problems.join(' '), /does not invoke/);
+});
+
+test('aggregator lane: a `needs:` entry with no such job FAILS', () => {
+  const r = checkMergeBlockingLane(aggregatorLaneRoot({ needs: '[guardrails-a, guardrails-b, guardrails-gone]' }));
+  assert.equal(r.ok, false);
+  assert.match(r.problems.join(' '), /guardrails-gone/);
+});
+
+test('jobNeeds: scalar, flow and block-sequence forms', () => {
+  assert.deepEqual(jobNeeds('    needs: a'), ['a']);
+  assert.deepEqual(jobNeeds("    needs: [a, 'b', c]  # trailing"), ['a', 'b', 'c']);
+  assert.deepEqual(jobNeeds('    needs:\n      - a\n      - b\n    runs-on: x'), ['a', 'b']);
+  assert.deepEqual(jobNeeds('    runs-on: x'), []);
+});
+
 // CONTROL — passes BOTH before and after this change, in both directions of the
 // mutation. It exists to catch an over-broad "fix" that gave the suites a
 // blocking lane by REMOVING the two independent controls #2838 deliberately
@@ -587,11 +665,21 @@ test('CONTROL: the pre-existing independent lanes are untouched', () => {
   // `|| true` / continue-on-error, or if discovery stops reaching any
   // scripts/ci/__tests__ suite (a SKIP_DIRS name, a TEST_FILE_RE edit, an
   // OTHER_RUNNER_TREES entry over scripts/ci).
+  //
+  // #5529 L4: `guardrails` is now an AGGREGATOR, so "guardrails invokes the
+  // runner" means "a job the fail-closed `guardrails` aggregator NEEDS invokes
+  // it". Breaks if the runner step moves to a job outside the aggregator's
+  // `needs:`, or the aggregator stops being always() + verdict-script.
   const guardJob = extractJobBlock(guardrails, 'guardrails');
   assert.ok(guardJob, 'loom-guardrails.yml lost its guardrails job');
-  const inv = findInvocation(guardJob, RUNNER_PATH);
-  assert.equal(inv.found, true, 'guardrails no longer runs the discovery runner, so scripts/ci/__tests__ runs in no required lane');
-  assert.deepEqual(inv.neutered, [], 'the discovery runner step in guardrails cannot fail');
+  const shardIds = jobNeeds(guardJob);
+  assert.ok(shardIds.length > 0, 'guardrails is no longer an aggregator over shards');
+  assert.equal(aggregatorIsFailClosed(guardJob).ok, true, aggregatorIsFailClosed(guardJob).reason);
+  const invs = shardIds
+    .map((id) => findInvocation(extractJobBlock(guardrails, id) ?? '', RUNNER_PATH))
+    .filter((i) => i.found);
+  assert.equal(invs.length, 1, 'exactly one guardrails shard must run the discovery runner, so scripts/ci/__tests__ runs in the required lane');
+  assert.deepEqual(invs[0].neutered, [], 'the discovery runner step in guardrails cannot fail');
   const globbed = fs
     .readdirSync(path.join(REPO_ROOT, 'scripts/ci/__tests__'))
     .filter((n) => n.endsWith('.test.mjs'))

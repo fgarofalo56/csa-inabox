@@ -82,7 +82,35 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  guardrails:
+  # ── THE SPLIT (#5529 L4) ─────────────────────────────────────────────────
+  # `guardrails` used to be ONE job of ~170 sequential steps on one runner
+  # (~8.5-12 min after #5532). It is now three PARALLEL shards plus the
+  # aggregator at the bottom of this file, which keeps the job id — and so
+  # the REQUIRED status context — `guardrails`, and fails unless every shard
+  # concluded `success`.
+  #
+  # Every step moved VERBATIM: same `run:`, same `env:`, same
+  # `if: ${{ !cancelled() }}`, same relative order inside its shard. Each
+  # shard repeats the same Checkout (fetch-depth 0) + Node 20 setup the
+  # single job ran. The partition is by MEASURED cost (max of three post-#5532
+  # main runs, 46218833472 / 46217814762 / 46215869603):
+  #   guardrails-node-tests  node:test suites alone                ~236-282s
+  #   guardrails-suites      vitest, the two heavy self-tests, two ARM
+  #                          checks, and the actionlint toolchain + every
+  #                          step that ran after its install           ~158-228s
+  #   guardrails-static      every other static guard (~154 steps)  ~124-196s
+  # The install-actionlint step and everything that followed it stay together
+  # and in order in `guardrails-suites`, so those steps see the same tools
+  # (and the same vitest node_modules) they saw in the single job.
+  #
+  # PINNED, not described: scripts/ci/__tests__/guardrails-shard-inventory.test.mjs
+  # lifts the pre-split job's steps from git at runtime and fails if any one is
+  # missing, duplicated or altered across the shards, and if the aggregator
+  # stops needing every shard or stops failing on a skipped/cancelled one.
+  # Adding a guard: put the step in ANY shard (`guardrails-static` by default).
+  # Adding a SHARD: add it to the aggregator's `needs:` — the inventory test
+  # fails on a `guardrails-*` job the aggregator does not need.
+  guardrails-static:
     runs-on: ubuntu-latest
     # 10 was the original budget and the job has outgrown it: on 2026-08-11 it
     # ran 10m15s, was killed at step 94 of 98, and GitHub reported the kill as
@@ -124,9 +152,6 @@ jobs:
       - name: tid-boundary-chokepoint (the cross-tenant boundary cannot be skipped by omission)
         if: ${{ !cancelled() }}
         run: node scripts/ci/check-tid-boundary-chokepoint.mjs
-      - name: tid-boundary-chokepoint SELF-TEST (section 10's stale-pin arm actually fires)
-        if: ${{ !cancelled() }}
-        run: node scripts/ci/check-tid-boundary-chokepoint.selftest.mjs
       - name: loom-content-id-chokepoint (a `loom:` bundle id must not 404 an item that exists — #2830)
         if: ${{ !cancelled() }}
         run: node scripts/ci/check-loom-content-id-chokepoint.mjs
@@ -505,54 +530,6 @@ jobs:
       - name: deploy-template-sync (the compiled ARM template that SHIPS must match its bicep — #2945)
         if: ${{ !cancelled() }}
         run: node scripts/ci/check-deploy-template-sync.mjs
-      # OWNERSHIP (#3922, #4255). `loom-estate-id` is the ONLY signal that proves
-      # a resource is a given Loom install's, and until #3922 NOTHING stamped it:
-      # measured 2026-08-23 across six subscriptions, 105 container-tier
-      # resources, ZERO carrying it. The visible consequences were `dryRunPause`
-      # returning `wouldPause: []` against a ~$3k/mo pausable estate while the
-      # button rendered and accepted a click, and 0 of 17 Brain recommendations
-      # being approvable because `guardOwnership` could not prove even Loom's own
-      # `loom-risingwave` was Loom's.
-      #
-      # Stamping it once is a merge. Keeping it stamped is this. One new resource
-      # that lands without the tag gives a PARTIALLY owned estate, which is worse
-      # than an unowned one: the Brain then reports a confident inventory that
-      # silently omits whatever landed last.
-      #
-      # Like its sibling above this COMPILES (no Azure API call, no credentials)
-      # and is deliberately NOT path-filtered — main.bicep's transitive closure
-      # is ~200 modules and any filter would be the way this gate goes quiet.
-      - name: estate-tag-coverage (every resource the deploy creates carries loom-estate-id — #3922)
-        if: ${{ !cancelled() }}
-        run: node scripts/ci/check-estate-tag-coverage.mjs
-      # ARM SELF-REFERENCE (#3714). #3691 declared a
-      # `Microsoft.Resources/tags` resource whose scope expression WAS its own
-      # resource id, so ARM refused the whole template — "Circular dependency
-      # detected on resource: …/registries/<acr>/providers/Microsoft.Resources/
-      # tags/default" — and EVERY Commercial `az deployment sub create` failed
-      # for as long as it sat on main. It never completed one successful deploy.
-      #
-      # THE REASON THIS IS A STATIC CHECK AND NOT A PREFLIGHT STEP. Measured
-      # 2026-08-18 on the exact template: `az bicep build` exit 0,
-      # `az deployment sub what-if` Succeeded (run 32115429033), and
-      # `az deployment sub validate` Succeeded with "error": null — while
-      # `az deployment sub create` died on it. The module reaches ARM inside the
-      # `admin-plane` nested deployment, which carries
-      # `expressionEvaluationOptions: {scope: 'inner'}`, and ARM does not expand
-      # an inner-scoped nested template during preflight. So the deploy lane's
-      # what-if step was ALREADY GREEN on the broken template: adding another
-      # ARM preflight here would have been a gate that cannot fail. Isolating
-      # the same shape into a standalone template and running
-      # `az deployment group validate` DOES report it — which is what proves the
-      # blindness is the nesting, not the check.
-      #
-      # Compiles only; no Azure API call, no credentials. Carries embedded
-      # positive AND negative controls because its population in a healthy repo
-      # is zero, and a zero-population guard that returns green has demonstrated
-      # nothing (see check-arm-self-referential-resource.mjs for both fixtures).
-      - name: arm-self-ref (no ARM resource may reference its own id — #3714)
-        if: ${{ !cancelled() }}
-        run: node scripts/ci/check-arm-self-referential-resource.mjs
       # INTERNAL-TOKEN SINGLE WRITER (#3056). `LOOM_INTERNAL_TOKEN` had TWO
       # writers and no owner, and it broke the estate three times in two days.
       # bicep derived it from `loomGeneratedSecretSeed`, whose ARM default
@@ -1427,13 +1404,6 @@ jobs:
       - name: 'guard-logical-lines (a token on a `\` continuation is invisible to a physical-line guard)'
         if: ${{ !cancelled() }}
         run: node scripts/ci/check-guard-logical-lines.mjs
-      # The probe itself is mutation-proved offline against stub az/curl: 403 DENIED
-      # is NOT ready, a connect failure is exit 2 (not 1), and reinstating
-      # `CODE="$(curl … || echo 000)"` — which concatenates to `000000` and makes
-      # a DNS failure read as a firewall refusal — fails the suite.
-      - name: 'acr-dataplane-ready self-test (403 != ready; DNS failure != refusal)'
-        if: ${{ !cancelled() }}
-        run: bash scripts/ci/test-acr-dataplane-ready.sh
       # The same present/absent/UNKNOWN shape, one deploy step over: the MSAL
       # resolver. #4127 taught it that an unreadable source is not an absence and
       # shipped with only STATIC checks — one asserting the step is wired, one
@@ -1561,28 +1531,85 @@ jobs:
       - name: workflow run-step size (a too-big step makes GitHub refuse the file — #4586)
         if: ${{ !cancelled() }}
         run: node scripts/ci/check-workflow-run-step-size.mjs
-      # EVERY node:test suite in the tree (#2856), including all of
-      # scripts/ci/__tests__/*.test.mjs. Those suites used to ALSO run in a
-      # step of their own (`node --test scripts/ci/__tests__/*.test.mjs`, added
-      # when NOTHING ran them — #2819), which this runner made a pure duplicate.
-      # It was removed in #5529 after measuring the subset: the glob ran 228
-      # files, discovery runs 271, and all 228 are among them (0 missing). Same
-      # cwd, same env, same default `node --test` concurrency; the only
-      # difference is that this runner adds `--test-reporter=tap` and fails
-      # closed on zero discovered / all-skipped. The "~5s overlap" an earlier
-      # comment here claimed was ~262s on `guardrails`.
-      #
-      # The discovery runner was added by #2838 and wired ONLY into
-      # `node:test suites (node 20)` in fiab-console-ci.yml — a context that is
-      # not a required status check, and that the `Protect main` ruleset does
-      # not add either. So the 41 fail-closed assertions in apps/loom-unity
-      # (Unity Catalog authorization is DEFAULT-ON) and apps/loom-onelake
-      # (path traversal) could go red while the PR merged on green required
-      # checks. `guardrails` IS required, so running it here gives them teeth —
-      # no branch-protection change needed.
-      - name: 'node:test suites (every suite in the tree — #2856)'
+      # The aggregator's verdict (bottom of this file) must FAIL on a skipped,
+      # cancelled or failed shard. Proven here, on every PR, before the
+      # aggregator ever has to rely on it (#5529 L4).
+      - name: guardrails-aggregate self-test (a skipped or cancelled shard fails the required context)
         if: ${{ !cancelled() }}
-        run: node scripts/ci/check-node-test-suites.mjs
+        run: node scripts/ci/check-guardrails-aggregate.mjs --self-test
+
+  guardrails-suites:
+    runs-on: ubuntu-latest
+    # Same 25-minute budget as the single job had (see guardrails-static).
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # full history so check-parity-doc-freshness can read per-file commit dates
+          fetch-depth: 0
+      - name: Set up Node.js 20
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "20"
+      - name: tid-boundary-chokepoint SELF-TEST (section 10's stale-pin arm actually fires)
+        if: ${{ !cancelled() }}
+        run: node scripts/ci/check-tid-boundary-chokepoint.selftest.mjs
+      # OWNERSHIP (#3922, #4255). `loom-estate-id` is the ONLY signal that proves
+      # a resource is a given Loom install's, and until #3922 NOTHING stamped it:
+      # measured 2026-08-23 across six subscriptions, 105 container-tier
+      # resources, ZERO carrying it. The visible consequences were `dryRunPause`
+      # returning `wouldPause: []` against a ~$3k/mo pausable estate while the
+      # button rendered and accepted a click, and 0 of 17 Brain recommendations
+      # being approvable because `guardOwnership` could not prove even Loom's own
+      # `loom-risingwave` was Loom's.
+      #
+      # Stamping it once is a merge. Keeping it stamped is this. One new resource
+      # that lands without the tag gives a PARTIALLY owned estate, which is worse
+      # than an unowned one: the Brain then reports a confident inventory that
+      # silently omits whatever landed last.
+      #
+      # Like its sibling above this COMPILES (no Azure API call, no credentials)
+      # and is deliberately NOT path-filtered — main.bicep's transitive closure
+      # is ~200 modules and any filter would be the way this gate goes quiet.
+      - name: estate-tag-coverage (every resource the deploy creates carries loom-estate-id — #3922)
+        if: ${{ !cancelled() }}
+        run: node scripts/ci/check-estate-tag-coverage.mjs
+      # ARM SELF-REFERENCE (#3714). #3691 declared a
+      # `Microsoft.Resources/tags` resource whose scope expression WAS its own
+      # resource id, so ARM refused the whole template — "Circular dependency
+      # detected on resource: …/registries/<acr>/providers/Microsoft.Resources/
+      # tags/default" — and EVERY Commercial `az deployment sub create` failed
+      # for as long as it sat on main. It never completed one successful deploy.
+      #
+      # THE REASON THIS IS A STATIC CHECK AND NOT A PREFLIGHT STEP. Measured
+      # 2026-08-18 on the exact template: `az bicep build` exit 0,
+      # `az deployment sub what-if` Succeeded (run 32115429033), and
+      # `az deployment sub validate` Succeeded with "error": null — while
+      # `az deployment sub create` died on it. The module reaches ARM inside the
+      # `admin-plane` nested deployment, which carries
+      # `expressionEvaluationOptions: {scope: 'inner'}`, and ARM does not expand
+      # an inner-scoped nested template during preflight. So the deploy lane's
+      # what-if step was ALREADY GREEN on the broken template: adding another
+      # ARM preflight here would have been a gate that cannot fail. Isolating
+      # the same shape into a standalone template and running
+      # `az deployment group validate` DOES report it — which is what proves the
+      # blindness is the nesting, not the check.
+      #
+      # Compiles only; no Azure API call, no credentials. Carries embedded
+      # positive AND negative controls because its population in a healthy repo
+      # is zero, and a zero-population guard that returns green has demonstrated
+      # nothing (see check-arm-self-referential-resource.mjs for both fixtures).
+      - name: arm-self-ref (no ARM resource may reference its own id — #3714)
+        if: ${{ !cancelled() }}
+        run: node scripts/ci/check-arm-self-referential-resource.mjs
+      # The probe itself is mutation-proved offline against stub az/curl: 403 DENIED
+      # is NOT ready, a connect failure is exit 2 (not 1), and reinstating
+      # `CODE="$(curl … || echo 000)"` — which concatenates to `000000` and makes
+      # a DNS failure read as a firewall refusal — fails the suite.
+      - name: 'acr-dataplane-ready self-test (403 != ready; DNS failure != refusal)'
+        if: ${{ !cancelled() }}
+        run: bash scripts/ci/test-acr-dataplane-ready.sh
       # The step above closed the class for `node:test` and left the vitest half
       # open. At this step's merge-base EVERY vitest suite under
       # azure-functions/ was dark — five packages, five spec files, 121
@@ -1732,6 +1759,78 @@ jobs:
         run: |
           node scripts/ci/check-guardrails-observability.mjs --self-test
           node scripts/ci/check-guardrails-observability.mjs
+
+  guardrails-node-tests:
+    runs-on: ubuntu-latest
+    # Same 25-minute budget as the single job had (see guardrails-static).
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # full history so check-parity-doc-freshness can read per-file commit dates
+          fetch-depth: 0
+      - name: Set up Node.js 20
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "20"
+      # EVERY node:test suite in the tree (#2856), including all of
+      # scripts/ci/__tests__/*.test.mjs. Those suites used to ALSO run in a
+      # step of their own (`node --test scripts/ci/__tests__/*.test.mjs`, added
+      # when NOTHING ran them — #2819), which this runner made a pure duplicate.
+      # It was removed in #5529 after measuring the subset: the glob ran 228
+      # files, discovery runs 271, and all 228 are among them (0 missing). Same
+      # cwd, same env, same default `node --test` concurrency; the only
+      # difference is that this runner adds `--test-reporter=tap` and fails
+      # closed on zero discovered / all-skipped. The "~5s overlap" an earlier
+      # comment here claimed was ~262s on `guardrails`.
+      #
+      # The discovery runner was added by #2838 and wired ONLY into
+      # `node:test suites (node 20)` in fiab-console-ci.yml — a context that is
+      # not a required status check, and that the `Protect main` ruleset does
+      # not add either. So the 41 fail-closed assertions in apps/loom-unity
+      # (Unity Catalog authorization is DEFAULT-ON) and apps/loom-onelake
+      # (path traversal) could go red while the PR merged on green required
+      # checks. `guardrails` IS required, so running it here gives them teeth —
+      # no branch-protection change needed.
+      - name: 'node:test suites (every suite in the tree — #2856)'
+        if: ${{ !cancelled() }}
+        run: node scripts/ci/check-node-test-suites.mjs
+
+  # ── THE AGGREGATOR: the REQUIRED context `guardrails` ─────────────────────
+  # The job id stays `guardrails` and it has NO `name:`, so it still reports as
+  # the required context branch protection names (check-node-test-suites.mjs
+  # MERGE_BLOCKING_LANES verifies that). It decides nothing itself: it passes
+  # ONLY when every shard in `needs:` concluded `success`.
+  #
+  # `always()`, NOT this file's `!cancelled()`, and deliberately — on BOTH the
+  # job and its verdict step. A required check that is SKIPPED is treated as
+  # passing by branch protection. Under `!cancelled()` a cancelled run (a
+  # manual cancel, or a cancel racing a merge) would SKIP this job and turn the
+  # required context green over shards that never finished. Under `always()`
+  # it runs, sees `cancelled`/`skipped` shard results, and FAILS. The step
+  # needs `always()` too: a `!cancelled()` step in a cancelled run is skipped,
+  # and a job whose only step was skipped concludes `success`. Pinned by
+  # check-guardrails-observability.mjs and guardrails-shard-inventory.test.mjs.
+  guardrails:
+    needs: [guardrails-static, guardrails-suites, guardrails-node-tests]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout (the verdict script only)
+        if: ${{ always() }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            scripts/ci
+            .github/workflows
+      - name: every guardrails shard concluded success (skipped or cancelled is a FAIL)
+        if: ${{ always() }}
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: node scripts/ci/check-guardrails-aggregate.mjs
+
 
   # ── copilot-corpus-lint: ADVISORY, deliberately NOT a required check ────────
   #
