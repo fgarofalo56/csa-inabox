@@ -249,11 +249,24 @@ test('cloud parity: the branch has NO boundary term, so Commercial and GCC-High 
   assert.doesNotMatch(il5, /frontDoor/, 'IL5 params must not carry a Front Door profile (no Front Door in that boundary)');
 });
 
+test('aks guard: a hand-set frontDoor on the aks control plane deploys NO FHIR route and NO lock (a lock would close the stamp-ingress /auth issuer), and says why', () => {
+  // Breaks if the cpPlatform term is dropped from fdFhirDeploy: the lock flag would reach the stamp on aks.
+  assert.match(String(health.variables.fdFhirDeploy), /equals\(variables\('cpPlatform'\), 'containerApps'\)/);
+  const state = JSON.stringify(health.outputs.healthFhirEdgeState);
+  assert.match(state, /control plane runs on aks.*public listener is NOT locked/s);
+  // The stamp lock flag is derived from the guarded variable (positive control that the guard reaches the lock).
+  assert.equal(dep('lhds-stamp-').properties.parameters.publicListenerLocked.value, "[and(variables('fdFhirDeploy'), parameters('publicListenerLocked'))]");
+});
+
 // ── approve-agw-private-endpoints.sh, executed ───────────────────────────────
 
 const GW = '/subscriptions/00000000-0000-4000-8000-000000000000/resourceGroups/rg-csa-loom-health-dev01-centralus/providers/Microsoft.Network/applicationGateways/agw-lhds-dev01';
 const FD_DESC = 'Front Door Premium -> stamp Application Gateway (LHDS tenant FHIR base)';
-const conn = (name, status, description) => ({ id: `${GW}/privateEndpointConnections/${name}`, name, privateLinkServiceConnectionState: { status, description } });
+// Front Door's managed private endpoint (shape MEASURED 2026-11-29 on a live Front Door -> Container Apps connection): a Microsoft-owned
+// subscription, resource group eafd-<...>, privateEndpoints/<guid>. A spoofer's endpoint lives in a subscription of their own.
+const FD_PE = '/subscriptions/11111111-1111-4111-8111-111111111111/resourceGroups/eafd-Prod-centralus/providers/Microsoft.Network/privateEndpoints/e809765e-d6e6-4f2c-8ed3-cd93428f60df';
+const EVIL_PE = '/subscriptions/22222222-2222-4222-8222-222222222222/resourceGroups/rg-attacker/providers/Microsoft.Network/privateEndpoints/pe-evil';
+const conn = (name, status, description, pe = FD_PE) => ({ id: `${GW}/privateEndpointConnections/${name}`, name, privateEndpoint: { id: pe }, privateLinkServiceConnectionState: { status, description } });
 
 function runScript(path, args, { az = 'exit 0', curl = null, env = {}, files = {}, scriptBody = null } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'lhds-afd-fhir-run-'));
@@ -297,12 +310,26 @@ test('approve script: a Pending Front Door connection is approved by id, and suc
   assert.match(r.out, /is Approved/);
 });
 
-test('approve script: a Pending connection that is NOT Front Door is never approved and fails the run (PHI gateway)', () => {
-  const r = runScript(APPROVE_SH, [...approveArgs], { az: azList([conn('evil', 'Pending', 'please approve me'), conn('c1', 'Pending', FD_DESC)]) });
-  // Breaks if the marker filter is dropped (any pending private endpoint would be auto-approved), or the unknown one is ignored.
-  assert.notEqual(r.status, 0, r.out);
-  assert.match(r.out, /not Front Door's, so it was NOT approved/);
-  assert.doesNotMatch(r.calls, /approve --id/, 'no approve call may be made while an unknown connection is pending');
+test('approve script: a SPOOFED description on a non-Front-Door private endpoint id is never approved, only logged as skipped', () => {
+  // The spoof carries the EXACT Front Door request message. Breaks (goes RED) if approval is keyed on the description again:
+  // an approve call for 'evil' would appear. The real connection beside it must still be approved (positive control).
+  const r = runScript(APPROVE_SH, [...approveArgs, '--require-one'], { az: azList(
+    [conn('evil', 'Pending', FD_DESC, EVIL_PE), conn('c1', 'Pending', FD_DESC)],
+    [conn('evil', 'Pending', FD_DESC, EVIL_PE), conn('c1', 'Approved', FD_DESC)]) });
+  assert.equal(r.status, 0, r.out);
+  const approves = r.calls.split('\n').filter((l) => l.includes('private-endpoint-connection approve'));
+  assert.equal(approves.length, 1, `exactly one approve call expected, got: ${approves.join(' | ')}`);
+  assert.match(approves[0], /privateEndpointConnections\/c1/);
+  assert.doesNotMatch(r.calls, /approve --id [^\n]*evil/);
+  assert.match(r.out, /SKIPPED, left Pending.*evil/s);
+  // Only the spoof present: nothing is approved and --require-one fails (no real Front Door connection ever appeared).
+  const only = runScript(APPROVE_SH, [...approveArgs, '--require-one'], { az: azList([conn('evil', 'Pending', FD_DESC, EVIL_PE)]) });
+  assert.equal(only.status, 2, only.out);
+  assert.doesNotMatch(only.calls, /approve --id/);
+  // The right id shape without the marker is not Front Door's request either.
+  const noMsg = runScript(APPROVE_SH, [...approveArgs, '--require-one'], { az: azList([conn('x', 'Pending', 'please approve me')]) });
+  assert.equal(noMsg.status, 2, noMsg.out);
+  assert.doesNotMatch(noMsg.calls, /approve --id/);
 });
 
 test('approve script: an unreadable list is an UNKNOWN exit 1, never "nothing pending"; zero connections with --require-one is exit 2, without it exit 0', () => {

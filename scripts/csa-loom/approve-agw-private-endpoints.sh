@@ -10,10 +10,11 @@
 # #3203). Same pattern as approve-cae-private-endpoints.sh (the issuer): approving it is the DEPLOY's job,
 # never an operator's (auto-bind-by-default.md).
 #
-# WHAT IT APPROVES. Only Pending connections whose description carries the Front Door request message
-# ("Front Door Premium -> stamp Application Gateway ...", the requestMessage in afd-fhir.bicep). A Pending
-# connection from anything else is REPORTED and left Pending, and is a failure: this gateway fronts PHI, so
-# an unknown private endpoint is never auto-approved.
+# WHAT IT APPROVES. Only Pending connections whose PRIVATE ENDPOINT RESOURCE ID is Front Door's managed
+# private endpoint (resource group eafd-<...>, in a subscription other than the gateway's) AND whose description
+# carries the origin's requestMessage ("Front Door Premium -> stamp Application Gateway ...", afd-fhir.bicep).
+# The description alone is attacker-controlled text and is never enough. Every other Pending connection is
+# SKIPPED, left Pending, and logged with a warning; it never fails the run and is never approved.
 #
 # HONESTY (deploy-integrity.md R6/R7). Every az exit status is captured and classified. A read that fails is an
 # UNKNOWN that exits non-zero, never "nothing pending". The CLI form is the one Learn documents for this resource
@@ -85,13 +86,22 @@ while :; do
     exit 1
   fi
 
-  FD_PENDING="$(printf '%s' "$LIST_OUT" | jq -r --arg m "$MARKER" '.[] | select(.privateLinkServiceConnectionState.status=="Pending" and ((.privateLinkServiceConnectionState.description // "") | contains($m))) | .id')"
-  OTHER_PENDING="$(printf '%s' "$LIST_OUT" | jq -r --arg m "$MARKER" '.[] | select(.privateLinkServiceConnectionState.status=="Pending" and ((.privateLinkServiceConnectionState.description // "") | contains($m) | not)) | (.name + " (description: " + ((.privateLinkServiceConnectionState.description // "none") | .[0:80]) + ")")')"
-  FD_APPROVED="$(printf '%s' "$LIST_OUT" | jq --arg m "$MARKER" '[.[] | select(.privateLinkServiceConnectionState.status=="Approved" and ((.privateLinkServiceConnectionState.description // "") | contains($m)))] | length')"
+  # WHICH CONNECTION IS FRONT DOOR'S. A description is attacker-controlled text (anyone who knows the gateway resource id can request a
+  # private endpoint with any message), so it is NOT identity. Identity is the private endpoint resource id: Front Door's managed private
+  # endpoint lives in a Microsoft-owned subscription, in a resource group named eafd-<...>, as privateEndpoints/<guid>. Measured
+  # 2026-11-29 on a live Front Door -> Container Apps connection: /subscriptions/<ms-sub>/resourceGroups/eafd-Prod-eastus2/providers/
+  # Microsoft.Network/privateEndpoints/<guid>, description = the origin's requestMessage. A connection counts only when ALL hold: that
+  # id shape, a subscription other than the gateway's own, and the request message marker. Residual: an attacker who builds an
+  # "eafd-*" resource group in their own subscription AND copies the message still matches; the id check removes the trivial spoof, not that.
+  # shellcheck disable=SC2016  # a jq program: its $gwsub / $m are jq variables, not shell ones
+  ISFD='def pe: (.privateEndpoint.id // .properties.privateEndpoint.id // ""); def st: (.privateLinkServiceConnectionState // .properties.privateLinkServiceConnectionState // {}); def isfd: (pe | test("/resourceGroups/eafd-[^/]+/providers/Microsoft.Network/privateEndpoints/[^/]+$"; "i")) and ((pe | split("/")[2]) != $gwsub) and ((st.description // "") | contains($m));'
+  FD_PENDING="$(printf '%s' "$LIST_OUT" | jq -r --arg m "$MARKER" --arg gwsub "$GW_SUB" "$ISFD"' .[] | select(st.status=="Pending" and isfd) | .id')"
+  SKIPPED_PENDING="$(printf '%s' "$LIST_OUT" | jq -r --arg m "$MARKER" --arg gwsub "$GW_SUB" "$ISFD"' .[] | select(st.status=="Pending" and (isfd | not)) | (.name + " (private endpoint: " + (pe | split("/") | .[4:5] | join("")) + ", description: " + ((st.description // "none") | .[0:60]) + ")")')"
+  FD_APPROVED="$(printf '%s' "$LIST_OUT" | jq --arg m "$MARKER" --arg gwsub "$GW_SUB" "$ISFD"' [.[] | select(st.status=="Approved" and isfd)] | length')"
 
-  if [ -n "${OTHER_PENDING:-}" ]; then
-    echo "::error::approve-agw-private-endpoints: gateway '${GW_NAME}' has a Pending private-endpoint connection that is not Front Door's, so it was NOT approved (this gateway fronts PHI): ${OTHER_PENDING}. Reject it, or approve it by hand if it is expected." >&2
-    exit 1
+  if [ -n "${SKIPPED_PENDING:-}" ] && [ -z "${SKIP_LOGGED:-}" ]; then
+    SKIP_LOGGED=1
+    echo "::warning::approve-agw-private-endpoints: SKIPPED, left Pending, not approved (not Front Door's private endpoint by id; this gateway fronts PHI): ${SKIPPED_PENDING}. Reject it if it is not expected." >&2
   fi
 
   if [ -n "${FD_PENDING:-}" ]; then
@@ -135,7 +145,7 @@ if [ "$APPROVED" -gt 0 ]; then
   exit 1
 fi
 if [ "$REQUIRE_ONE" = "1" ]; then
-  echo "::error::approve-agw-private-endpoints: NO Front Door private-endpoint connection appeared on '${GW_NAME}' within ${BUDGET}s (read ${ATTEMPT} times; a connection counts only when its description contains '${MARKER}'). Either the origin did not raise its request (its privateLink.id or groupId does not match this gateway and its frontend IP configuration), or the request message is not carried in the connection description. The FHIR host answers 502/504 until a Front Door connection exists and is Approved." >&2
+  echo "::error::approve-agw-private-endpoints: NO Front Door private-endpoint connection appeared on '${GW_NAME}' within ${BUDGET}s (read ${ATTEMPT} times; a connection counts only when its private endpoint id is eafd-* and its description contains '${MARKER}'). Either the origin did not raise its request (its privateLink.id or groupId does not match this gateway and its frontend IP configuration), or the request message is not carried in the connection description. The FHIR host answers 502/504 until a Front Door connection exists and is Approved." >&2
   exit 2
 fi
 echo "::notice::approve-agw-private-endpoints: no Front Door connection on '${GW_NAME}' within ${BUDGET}s; nothing to approve (Front Door not enabled for this deploy)."

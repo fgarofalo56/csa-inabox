@@ -220,7 +220,10 @@ var cpAuthIssuerUrl = string(controlPlaneConfig.?authIssuerUrl ?? (fdIssuerDeplo
 // edge base the AS derives aud / iss / fhirUser from is that host. It needs the Front Door profile, a resource group for it,
 // and the control plane (the AS lives there); no boundary term: IL5 / DoD have no profile in their params, so they keep the
 // stamp ingress URL and healthFhirEdgeState says why. controlPlaneConfig.authFhirBaseUrl (a custom domain) still wins.
-var fdFhirDeploy = cpDeploy && !empty(fdProfileName) && !empty(fdResourceGroup)
+// cpPlatform == 'containerApps' (the same condition as the issuer, fdIssuerDeploy): on the aks path the control plane is inside the stamp VNet
+// and the issuer is served by the stamp ingress itself, so locking that listener to Front Door would close the /auth issuer. A hand-set
+// controlPlaneConfig.frontDoor on aks therefore deploys no FHIR route and no lock; healthFhirEdgeState says so.
+var fdFhirDeploy = cpDeploy && cpPlatform == 'containerApps' && !empty(fdProfileName) && !empty(fdResourceGroup)
 var cpAuthFhirBaseUrl = string(controlPlaneConfig.?authFhirBaseUrl ?? (fdFhirDeploy ? healthFhirEdge!.outputs.fhirEdgeBaseUrl : (empty(cpIngressFqdn) ? '' : 'https://${cpIngressFqdn}')))
 var cpAuthAsClientId = string(controlPlaneConfig.?authAsClientId ?? '')
 var cpAuthMissing = concat(
@@ -598,7 +601,7 @@ output healthFhirEdgeState object = fdFhirDeploy ? {
 } : {
   viaFrontDoor: false
   fhirEdgeBaseUrl: cpAuthFhirBaseUrl
-  reason: !cpDeploy ? 'control plane not deployed' : (empty(fdProfileName) ? 'controlPlaneConfig.frontDoor.profileName is empty: no Front Door profile on this boundary (IL5 and DoD have none), so the FHIR base stays the stamp ingress URL with its self-signed certificate (supported-in-code, warning)' : 'no resource group for the Front Door profile: set controlPlaneConfig.frontDoor.resourceGroup')
+  reason: !cpDeploy ? 'control plane not deployed' : (cpPlatform != 'containerApps' ? 'control plane runs on aks: the issuer is served by the stamp ingress, so the FHIR base stays the stamp ingress URL and the public listener is NOT locked to Front Door (a lock would close the issuer)' : (empty(fdProfileName) ? 'controlPlaneConfig.frontDoor.profileName is empty: no Front Door profile on this boundary (IL5 and DoD have none), so the FHIR base stays the stamp ingress URL with its self-signed certificate (supported-in-code, warning)' : 'no resource group for the Front Door profile: set controlPlaneConfig.frontDoor.resourceGroup'))
 }
 
 @description('Control-plane state. deployed:true with the platform and endpoints, or deployed:false with the specific precondition that was missing. Never reports deployed over a skipped module.')

@@ -706,7 +706,8 @@ jobs:
           fi
           RG="rg-csa-loom-health-${STAMP}-${LOC}"
           az group exists -n "$RG" > temp/lock-rgx.txt 2> temp/lock-rgx.err
-          if [ "$?" != "0" ]; then
+          RC=$?
+          if [ "$RC" != "0" ]; then
             echo "::error::Could not check whether $RG exists (az: $(head -c 300 temp/lock-rgx.err)). The lock state is UNKNOWN, and a redeploy on a wrong guess would re-open or wrongly close the gateway. Nothing was deployed."
             exit 1
           fi
