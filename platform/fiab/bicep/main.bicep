@@ -578,6 +578,9 @@ param loomPipelineCiEnabled bool = false
 @secure()
 param loomInternalTokenValue string = ''
 
+@description('BYO extra pool members for the APIM AI-gateway backend pool (WA, #4442): array of { endpoint, priority?, weight? }; priority 1 = PTU primary, default 2. Default [] = the Loom-provisioned endpoint only. Passed through to admin-plane/main.bicep aoaiApimExtraEndpoints; no effect unless loomBackends.aoaiGateway is apim.')
+param aoaiApimExtraEndpoints array = []
+
 // ---------- ADOPT-OR-CREATE: the operator's per-service decision ----------
 // ONE object param carrying the whole adoption plan, keyed by the service key in
 // `apps/fiab-console/lib/deploy/adoption-catalog.ts`. It REPLACES the 36
@@ -1440,6 +1443,7 @@ module adminPlane 'modules/admin-plane/main.bicep' = if (deployAdminPlane) {
     // #3056 — adopt the estate's LIVE internal trust token rather than minting a
     // new one on every deploy. Empty only on a genuinely greenfield estate.
     loomInternalTokenValue: loomInternalTokenValue
+    aoaiApimExtraEndpoints: aoaiApimExtraEndpoints
     existingAiSearchService: existingAiSearchService
     existingAiSearchRg: existingAiSearchRg
     existingApimName: existingApimName

@@ -2074,6 +2074,8 @@ param existingAiSearchRg string = ''
 param existingApimName string = ''
 @description('Resource group of the existing APIM service. Empty defaults to this admin RG.')
 param existingApimRg string = ''
+@description('BYO extra pool members for the APIM AI-gateway backend pool (WA, #4442): array of { endpoint: Azure OpenAI / Foundry inference URL, priority: 1-5 (default 2; use 1 for a PTU primary), weight: 1-100 (default 1) }. Appended after the Loom-provisioned endpoint (priority 1), deduped by normalised URL. Default [] = Loom endpoint only. No effect unless loomBackends.aoaiGateway is apim on a Loom-provisioned APIM.')
+param aoaiApimExtraEndpoints array = []
 @description('Reuse an existing ADX/Kusto cluster (name) instead of provisioning one. Empty → provision new when adxEnabled.')
 param existingAdxClusterName string = ''
 @description('Resource group of the existing ADX cluster. Empty defaults to this admin RG.')
@@ -2157,7 +2159,22 @@ var agentFoundryCreate = agentFoundryEnabled && provisionAgentFoundry
 // The pool is populated ONLY when the AI-gateway is opted in on a Loom-provisioned
 // APIM and a real endpoint exists — an empty pool is never authored (no-vaporware).
 var loomAoaiEndpointValue = agentFoundryCreate ? agentFoundry!.outputs.aoaiEndpoint : (!empty(existingFoundryAccountName) ? byoFoundryEndpoint : ((aiFoundryEnabled && empty(existingFoundryAccountName)) ? aiFoundry!.outputs.aoaiInferenceEndpoint : ''))
-var aoaiApimBackendEndpoints = (apimEnabled && empty(existingApimName) && aoaiApimGatewayEnabled && !empty(loomAoaiEndpointValue)) ? [ loomAoaiEndpointValue ] : []
+// WA (#4442): the pool takes N members - the Loom-provisioned/adopted endpoint
+// (priority 1, the PTU primary where present) FIRST, then the operator's BYO
+// aoaiApimExtraEndpoints ({endpoint, priority?, weight?}; priority defaults 2).
+// Endpoints are normalised (lower-case, no trailing slash) and DEDUPED by that
+// value, first occurrence wins, so two backends never share a URL and the result
+// is deterministic. The pool is authored ONLY when the gateway is opted in on a
+// Loom-provisioned APIM AND at least one member survives (apim.bicep also guards
+// on empty) - an empty pool is never authored (no-vaporware).
+var aoaiApimLoomMembers = !empty(loomAoaiEndpointValue) ? [ { endpoint: loomAoaiEndpointValue, priority: 1, weight: 1 } ] : []
+var aoaiApimPoolCandidates = filter(map(concat(aoaiApimLoomMembers, aoaiApimExtraEndpoints), m => {
+  endpoint: toLower(endsWith(string(m.?endpoint ?? ''), '/') ? substring(string(m.?endpoint ?? ''), 0, length(string(m.?endpoint ?? '')) - 1) : string(m.?endpoint ?? ''))
+  priority: m.?priority ?? 2
+  weight: m.?weight ?? 1
+}), m => !empty(m.endpoint))
+var aoaiApimPoolMembers = filter(aoaiApimPoolCandidates, (m, i) => indexOf(map(aoaiApimPoolCandidates, c => c.endpoint), m.endpoint) == i)
+var aoaiApimBackendEndpoints = (apimEnabled && empty(existingApimName) && aoaiApimGatewayEnabled) ? aoaiApimPoolMembers : []
 // The Foundry PROJECT NAME (#4185). One expression, consumed by both
 // LOOM_FOUNDRY_PROJECT and LOOM_FOUNDRY_PROJECT_NAME below, so the two names
 // cannot drift apart — which is the defect this fixes.

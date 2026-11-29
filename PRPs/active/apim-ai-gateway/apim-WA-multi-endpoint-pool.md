@@ -123,7 +123,7 @@ Proof: az bicep build-params on all 7 boundary params + check-bicepparam-compile
 ## Execution state
 | Item | Status | Branch | Model | Evidence | Updated |
 |---|---|---|---|---|---|
-| WA-1 pool derivation | todo | | sonnet | | 2026-11-14 |
-| WA-2 apim.bicep priority params | todo | | sonnet | | 2026-11-14 |
-| WA-3 fixtures + mutation proof | todo | | sonnet | | 2026-11-14 |
+| WA-1 pool derivation | verifying | feat/apim-wa | sonnet | derivation lifted + evaluated by tests/test_apim_ai_gateway_pool.py | 2026-11-28 |
+| WA-2 apim.bicep priority params | verifying | feat/apim-wa | sonnet | `bicep snapshot` shows pool priorities [1,2,2] | 2026-11-28 |
+| WA-3 fixtures + mutation proof | verifying | feat/apim-wa | sonnet | 12 tests green; sandbox m1 (no BYO concat) 6 RED, m2 (no dedupe) 2 RED; tracked tree hash-equal | 2026-11-28 |
 | WA-4 Commercial deploy receipt | todo | | | | 2026-11-14 |

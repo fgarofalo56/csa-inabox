@@ -80,7 +80,7 @@ param apiplaneLlmLogs bool = false
 @description('OPT-IN (default OFF): author the GenAI AI-gateway for Azure OpenAI/Foundry traffic (backend pool + llm-token-limit + circuit-breaker + optional semantic cache). Pending operator confirmation of the APIM direction; the console falls back to direct-with-managed-identity when unset.')
 param aoaiApimGatewayEnabled bool = false
 
-@description('Azure OpenAI / Foundry inference endpoint URLs (e.g. https://aifndry-loom-x.openai.azure.com) for the load-balanced GenAI backend pool. The first is the priority-1 primary; the rest are priority-2 spillover. Empty ⇒ the AI-gateway is not authored even when aoaiApimGatewayEnabled (nothing to point at). Managed-identity auth (no keys).')
+@description('Pool members for the load-balanced GenAI backend pool: objects { endpoint: Azure OpenAI / Foundry inference URL (e.g. https://aifndry-loom-x.openai.azure.com), priority: 1-5 (1 = PTU primary, 2 = pay-go spillover; default 2), weight: 1-100 (default 1) }. The caller (admin-plane main.bicep) supplies them deduped by endpoint. Empty ⇒ the AI-gateway is not authored even when aoaiApimGatewayEnabled (nothing to point at). Managed-identity auth (no keys).')
 param aoaiBackendEndpoints array = []
 
 @description('Per-consumer token-per-minute ceiling enforced by the llm-token-limit policy (token-based rate limit; counts prompt+completion tokens). Ignored in sovereign boundaries where the LLM policies are not authored.')
@@ -456,7 +456,7 @@ resource aoaiBackends 'Microsoft.ApiManagement/service/backends@2024-06-01-previ
     name: 'aoai-backend-${i}'
     properties: {
       description: 'Loom GenAI backend ${i} — Azure OpenAI (managed-identity auth).'
-      url: '${ep}/openai'
+      url: '${ep.endpoint}/openai'
       protocol: 'http'
       circuitBreaker: {
         rules: [
@@ -479,8 +479,9 @@ resource aoaiBackends 'Microsoft.ApiManagement/service/backends@2024-06-01-previ
   }
 ]
 
-// Load-balanced POOL over the per-endpoint backends. First endpoint = priority 1
-// (primary — e.g. a PTU backend), the rest priority 2 (Global-Standard spillover).
+// Load-balanced POOL over the per-endpoint backends. Each member carries its own
+// priority (1 = PTU primary, 2 = Global-Standard / pay-go spillover; default 2)
+// and optional weight (default 1), as supplied by the caller.
 resource aoaiPool 'Microsoft.ApiManagement/service/backends@2024-06-01-preview' = if (aoaiGatewayActive) {
   parent: apim
   name: 'aoai-pool'
@@ -491,8 +492,8 @@ resource aoaiPool 'Microsoft.ApiManagement/service/backends@2024-06-01-preview' 
       services: [
         for (ep, i) in aoaiBackendEndpoints: {
           id: resourceId('Microsoft.ApiManagement/service/backends', apim.name, 'aoai-backend-${i}')
-          priority: i == 0 ? 1 : 2
-          weight: 1
+          priority: ep.?priority ?? 2
+          weight: ep.?weight ?? 1
         }
       ]
     }
@@ -514,7 +515,7 @@ resource aoaiApi 'Microsoft.ApiManagement/service/apis@2024-06-01-preview' = if 
     path: 'openai'
     protocols: [ 'https' ]
     subscriptionRequired: false
-    serviceUrl: '${aoaiBackendEndpoints[0]}/openai'
+    serviceUrl: '${aoaiBackendEndpoints[0].endpoint}/openai'
   }
 }
 
