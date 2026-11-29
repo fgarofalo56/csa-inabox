@@ -83,13 +83,13 @@ describe('tenant.bicep orders every reference to a tenant storage account after 
     ]);
   });
 
-  it('the pixel account dependents are the role assignment and the capacity alert, and the audit dependent is the role assignment', () => {
+  it('the pixel account dependents are the role assignment, the capacity alert and the DICOM lifecycle policy (W3-2), and the audit dependent is the role assignment', () => {
     // Positive control for the edge assertion below: it pins that the scan reaches the resources #5380
     // broke. Inputs that break it: pixelRole/auditRole/capacityAlert no longer referencing the account
     // (scan finds nothing, so the edge test would pass vacuously), or a NEW reference to an account
     // (it must then be reviewed and added here, and the edge test already covers it).
     const types = (expr: string): string[] => dependentsOf(expr).map((r) => r.type).sort();
-    expect(types("variables('pixelAccountName')")).toEqual(['Microsoft.Authorization/roleAssignments', 'Microsoft.Insights/metricAlerts']);
+    expect(types("variables('pixelAccountName')")).toEqual(['Microsoft.Authorization/roleAssignments', 'Microsoft.Insights/metricAlerts', 'Microsoft.Storage/storageAccounts/managementPolicies']);
     expect(types("variables('auditAccountName')")).toEqual(['Microsoft.Authorization/roleAssignments']);
   });
 
@@ -105,6 +105,6 @@ describe('tenant.bicep orders every reference to a tenant storage account after 
       }
     }
     // Breaks if the loops above ran zero times (an empty template, or a scan that matched nothing).
-    expect(checked).toBe(3);
+    expect(checked).toBe(4);
   });
 });
