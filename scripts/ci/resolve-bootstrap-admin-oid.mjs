@@ -43,8 +43,10 @@
  *                   is taken, so the choice is DETERMINISTIC and, once bound,
  *                   tier 3 carries it while it stays valid. Count disclosed.
  *
- * GRAPH PERMISSION: every path of the lane needs Directory.Read.All (application,
- * admin-consented in the boundary's own tenant) — see GRAPH_PERMISSION_REMEDIATION.
+ * GRAPH PERMISSION: tiers 1-2 (an EXPLICIT OID) make NO Graph call, here or in
+ * the refusal step (operator decision #5545 — the Gov deploy SP cannot be granted
+ * Graph application permissions). Tiers 3-4 (carry-verify, derive) need
+ * Directory.Read.All — see GRAPH_PERMISSION_REMEDIATION.
  *
  * WHAT IT REFUSES TO GUESS (deploy-integrity R6/R7)
  * ------------------------------------------------
@@ -141,19 +143,20 @@ export function readLiveBinding({ app, rg, sub, exec = runAz, sleep }) {
 
 /**
  * The Microsoft Graph APPLICATION permission the deploy service principal needs
- * for every read on this path AND in bootstrap-admin-principal.mjs, which runs
- * next and ALWAYS classifies the bound admin GROUP through
- * GET /directoryObjects/{id} — so no OID source (input, repo variable, carry)
- * avoids the Graph dependency. Directory.Read.All covers all of them: the
- * directoryObjects read, the group's transitive user members with
- * accountEnabled, a user read and checkMemberGroups. It needs tenant admin
- * consent in the boundary's OWN tenant (the Gov tenant for GCC-High / IL5).
+ * on the CARRY-VERIFY and DERIVE paths only (no explicit OID): here, and in
+ * bootstrap-admin-principal.mjs, which then classifies the bound ids through
+ * GET /directoryObjects/{id}. Directory.Read.All covers all of them (that read,
+ * the group's transitive user members with accountEnabled, a user read,
+ * checkMemberGroups). Granting it needs a Global Administrator or Privileged
+ * Role Administrator to consent in the boundary's OWN tenant (the Gov tenant
+ * for GCC-High / IL5). An explicit OID avoids every one of these reads.
  */
 export const GRAPH_PERMISSION_REMEDIATION =
   'Grant the deploy service principal the Microsoft Graph APPLICATION permission Directory.Read.All in THIS ' +
   "boundary's tenant and have a tenant administrator grant admin consent for it (for GCC-High / IL5: the Gov " +
-  'tenant, on the AZURE_GOV_CLIENT_ID app). Every path of this lane needs it: the refusal step that follows ' +
-  'classifies the admin group through Graph whatever the OID source.';
+  'tenant, on the AZURE_GOV_CLIENT_ID app) - consent needs a Global Administrator or Privileged Role ' +
+  'Administrator. This read is needed only because no explicit OID was supplied: setting the tenant_admin_oid ' +
+  'input or the boundary FIAB_*_TENANT_ADMIN_OID repo variable binds the OID with no Graph call at all.';
 
 function graphGet(exec, url, sleep) {
   const r = withRetry(exec, ['rest', '--method', 'GET', '--url', url, '-o', 'json'], { sleep });
@@ -271,7 +274,7 @@ export function decideAdminOid({ explicit = '', repoVar = '', repoVarName = 'the
           'this boundary\'s tenant, or clear it and let the deploy carry/derive the binding.',
       );
     }
-    return out(v.value, source);
+    return { ...out(v.value, source), explicit: true };
   }
 
   const c = carried || { status: 'not-attempted' };
@@ -384,6 +387,9 @@ export function main(env = process.env, { exec = runAz, log = console.log, sleep
   if (env.GITHUB_OUTPUT) {
     appendFileSync(env.GITHUB_OUTPUT, `tenant_admin_oid=${verdict.oid}\n`);
     appendFileSync(env.GITHUB_OUTPUT, `tenant_admin_oid_source=${verdict.source}\n`);
+    // Consumed by bootstrap-admin-principal.mjs: 'true' ONLY when tiers 1-2 bound
+    // the value, which is what lets the sovereign refusal skip Graph (#5545).
+    appendFileSync(env.GITHUB_OUTPUT, `tenant_admin_oid_explicit=${verdict.explicit ? 'true' : 'false'}\n`);
   }
   const bound = verdict.oid ? verdict.source + ' (' + idHint(verdict.oid) + ')' : 'EMPTY';
   log(`[bootstrap-admin-oid] ${BINDING_VAR} <- ${bound}`);

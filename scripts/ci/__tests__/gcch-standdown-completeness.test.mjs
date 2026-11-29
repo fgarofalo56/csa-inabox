@@ -1797,14 +1797,14 @@ const DISPOSITIONS = new Map([
     'Resolve the bootstrap tenant-admin OID (#5533)',
     {
       mode: 'exempt',
-      why: 'READ-ONLY: one az containerapp show of the live console env plus a Microsoft Graph GET of the admin group members; writes only GITHUB_ENV / GITHUB_OUTPUT. A Container App read and a directory read work on a paused estate and start nothing. Not gated, because check-admin-principal-kind W1 forbids an off switch on the binding it feeds.',
+      why: 'READ-ONLY: with an explicit oid it reads nothing; otherwise one az containerapp show of the live console env plus Microsoft Graph directory reads (user, checkMemberGroups, group members); writes only GITHUB_ENV / GITHUB_OUTPUT. A Container App read and a directory read work on a paused estate and start nothing. Not gated, because check-admin-principal-kind W1 forbids an off switch on the binding it feeds.',
     },
   ],
   [
     'Bootstrap admin binding is a HUMAN admin (rejects a service-principal oid — #3109)',
     {
       mode: 'exempt',
-      why: 'READ-ONLY: Microsoft Graph GET /directoryObjects/{id} per bound id; no ARM call, no estate write. check-admin-principal-kind W1 requires it to run unconditionally before the first ARM call, so it cannot be gated on the pause verdict.',
+      why: 'READ-ONLY: a GUID shape check for an explicit sovereign oid, else a Microsoft Graph GET /directoryObjects/{id} per bound id; no ARM call, no estate write. check-admin-principal-kind W1 requires it to run unconditionally before the first ARM call, so it cannot be gated on the pause verdict.',
     },
   ],
   [

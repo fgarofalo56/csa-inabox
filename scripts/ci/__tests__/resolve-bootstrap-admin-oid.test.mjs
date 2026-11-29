@@ -125,16 +125,45 @@ test('an UNREADABLE console refuses (UNKNOWN, not absent) — breaking value: de
   assert.equal(decideAdminOid({ carried: { status: 'app-not-found' }, derived: { status: 'resolved', users: [on(A)] } }).oid, A, 'a MEASURED absence falls through');
 });
 
-test('a refused Graph read names Directory.Read.All + admin consent, and NOT the repo variable as a way out (R7)', () => {
+test('a refused Graph read names Directory.Read.All, who can consent, and the no-Graph explicit route (R7)', () => {
   const r = decideAdminOid({ carried: { status: 'absent' }, derived: { status: 'denied', detail: 'Authorization_RequestDenied' }, groupId: GROUP, repoVarName: 'FIAB_GOV_TENANT_ADMIN_OID' });
   assert.equal(r.ok, false);
   assert.match(r.error, /APPLICATION permission Directory\.Read\.All/);
-  assert.match(r.error, /admin consent/);
-  // Breaking value: the old "or set the boundary repo variable" escape, which is false — the refusal step
-  // classifies the GROUP through Graph whatever the OID source.
-  assert.doesNotMatch(r.error, /or set the/);
+  // Breaking value: a remediation that omits who can grant it (the operator's Gov account was refused).
+  assert.match(r.error, /Global Administrator or Privileged Role Administrator/);
+  // Since #5545 the explicit route IS true end to end (the sovereign refusal skips Graph for it).
+  assert.match(r.error, /binds the OID with no Graph call/);
   assert.match(r.error, /UNKNOWN, not "no users"/);
   assert.equal(GRAPH_PERMISSION_REMEDIATION.includes('Directory.Read.All'), true);
+});
+
+// ---------------------------------------------------------------------------
+// #5545 — the EXPLICIT path makes no Graph (or any az) call.
+// ---------------------------------------------------------------------------
+test('EXPLICIT repo variable: ZERO az calls, OID bound, explicit=true — breaking value: any Graph read', () => {
+  const { exec, calls } = fakeAz({ console: [{ name: 'LOOM_TENANT_ADMIN_OID', value: C }], users: [[on(A)]], directory: { [C]: { accountEnabled: true, groups: [GROUP] } } });
+  const r = runMain({ REPO_VAR_OID: B, REPO_VAR_NAME: 'FIAB_GOV_TENANT_ADMIN_OID' }, { exec });
+  assert.equal(r.code, 0, r.logs);
+  assert.equal(calls.length, 0, `az was called: ${JSON.stringify(calls)}`);
+  assert.equal(r.envFile, `LOOM_TENANT_ADMIN_OID=${B}\n`);
+  assert.match(r.outFile, /tenant_admin_oid_explicit=true\n/);
+});
+
+test('EXPLICIT: a non-GUID repo variable is REFUSED with zero az calls — breaking value: binding "not-a-guid"', () => {
+  const { exec, calls } = fakeAz({ users: [[on(A)]] });
+  const r = runMain({ REPO_VAR_OID: 'not-a-guid', REPO_VAR_NAME: 'FIAB_GOV_TENANT_ADMIN_OID' }, { exec });
+  assert.equal(r.code, 1);
+  assert.equal(calls.length, 0);
+  assert.match(r.logs, /FIAB_GOV_TENANT_ADMIN_OID repo variable is unusable/);
+});
+
+test('NO variable: falls back to DERIVE, which needs Graph, and is marked explicit=false', () => {
+  const { exec, calls } = fakeAz({ console: [], users: [[on(A)]] });
+  const r = runMain({}, { exec });
+  assert.equal(r.code, 0, r.logs);
+  assert.equal(r.envFile, `LOOM_TENANT_ADMIN_OID=${A}\n`);
+  assert.ok(calls.some((c) => c[0] === 'rest'), 'breaking value: deriving without a Graph read');
+  assert.match(r.outFile, /tenant_admin_oid_explicit=false\n/, 'breaking value: a derived oid flagged explicit (would skip the refusal)');
 });
 
 test('a group with ZERO enabled users yields an EMPTY oid plus a warning (Commercial group-only parity)', () => {

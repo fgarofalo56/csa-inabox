@@ -28,6 +28,8 @@ import {
   graphBase,
   splitIds,
   GUID_RE,
+  main as refusalMain,
+  SOVEREIGN_EXPLICIT_LANES,
 } from '../bootstrap-admin-principal.mjs';
 import {
   checkBicep,
@@ -509,4 +511,73 @@ test('the Commercial lane hands the COMPOSED values to the refusal, not the raw 
   assert.match(env, /TENANT_ADMIN_OID:\s*\$\{\{\s*steps\.params\.outputs\.tenant_admin_oid\s*\}\}/);
   assert.match(env, /TENANT_ADMIN_GROUP_ID:\s*\$\{\{\s*steps\.params\.outputs\.tenant_admin_group\s*\}\}/);
   assert.match(env, /DEPLOY_APPS_ENABLED:/);
+});
+
+// ---------------------------------------------------------------------------
+// #5545 — on a SOVEREIGN lane an EXPLICIT oid is shape-checked with NO Graph
+// read; Commercial, and the sovereign derive/carry path, still classify.
+// ---------------------------------------------------------------------------
+/** An `az` that records every call and answers like the live tenant. */
+function recordingAz() {
+  const calls = [];
+  const exec = (args) => {
+    calls.push(args);
+    if (args[0] === 'cloud') return { code: 0, stdout: args.includes('name') ? 'AzureUSGovernment\n' : 'https://graph.microsoft.us\n', stderr: '' };
+    const id = String(args[args.indexOf('--url') + 1]).split('/').pop();
+    const kind = DIRECTORY[id]?.kind === 'group' ? '#microsoft.graph.group' : '#microsoft.graph.user';
+    return { code: 0, stdout: JSON.stringify({ '@odata.type': kind }), stderr: '' };
+  };
+  return { exec, calls };
+}
+const SOVEREIGN_ENV = {
+  DEPLOY_LANE: '.github/workflows/deploy-fiab-gcch.yml',
+  BOUNDARY: 'GCC-High',
+  TENANT_ADMIN_OID: USER_OID,
+  TENANT_ADMIN_OID_SOURCE: 'the FIAB_GOV_TENANT_ADMIN_OID repo variable',
+  TENANT_ADMIN_OID_EXPLICIT: 'true',
+  TENANT_ADMIN_GROUP_ID: GROUP_OID,
+  DEPLOY_APPS_ENABLED: 'true',
+};
+
+test('SOVEREIGN EXPLICIT: ZERO Graph calls and exit 0 — breaking value: any az call on this path', () => {
+  for (const [lane, boundary] of SOVEREIGN_EXPLICIT_LANES) {
+    const { exec, calls } = recordingAz();
+    const logs = [];
+    assert.equal(refusalMain({ ...SOVEREIGN_ENV, DEPLOY_LANE: lane, BOUNDARY: boundary }, { exec, log: (l) => logs.push(l) }), 0, logs.join('\n'));
+    assert.equal(calls.length, 0, `${lane}: az was called ${JSON.stringify(calls)}`);
+    assert.match(logs.join('\n'), /SHAPE only/);
+  }
+});
+
+test('SOVEREIGN EXPLICIT: a non-GUID, a placeholder, or a list is REFUSED with zero Graph calls', () => {
+  for (const bad of ['not-a-guid', '00000000-0000-0000-0000-000000000001', `${USER_OID},${GROUP_OID}`]) {
+    const { exec, calls } = recordingAz();
+    assert.equal(refusalMain({ ...SOVEREIGN_ENV, TENANT_ADMIN_OID: bad }, { exec, log: () => {} }), 1, `breaking value: accepting ${bad}`);
+    assert.equal(calls.length, 0);
+  }
+});
+
+test('the skip is gated on LANE + BOUNDARY + explicit — breaking value: Commercial (or derive) skipping Graph', () => {
+  const variants = [
+    ['Commercial lane, even with explicit=true', { DEPLOY_LANE: '.github/workflows/deploy-fiab-commercial.yml', BOUNDARY: '' }],
+    ['sovereign lane, derived oid (explicit=false)', { TENANT_ADMIN_OID_EXPLICIT: 'false' }],
+    ['sovereign lane with a mismatched BOUNDARY', { BOUNDARY: 'AzureCloud' }],
+  ];
+  for (const [label, override] of variants) {
+    const { exec, calls } = recordingAz();
+    assert.equal(refusalMain({ ...SOVEREIGN_ENV, ...override }, { exec, log: () => {} }), 0, label);
+    assert.ok(calls.some((c) => c[0] === 'rest'), `${label}: must classify through Graph`);
+  }
+});
+
+test('each sovereign lane wires the explicit flag from the resolver, and Commercial does not', () => {
+  for (const f of ['deploy-fiab-gcch.yml', 'deploy-fiab-il5.yml', 'deploy-fiab-gcc.yml']) {
+    const y = readFileSync(path.join(REPO_ROOT, '.github', 'workflows', f), 'utf8').replace(/\r\n/g, '\n');
+    const step = parseWorkflowSteps(y).find((s) => rawRun(s.body).includes('bootstrap-admin-principal.mjs'));
+    assert.match(step.body.join('\n'), /TENANT_ADMIN_OID_EXPLICIT:\s*\$\{\{\s*steps\.admin_oid\.outputs\.tenant_admin_oid_explicit\s*\}\}/, f);
+    assert.ok(SOVEREIGN_EXPLICIT_LANES.has(`.github/workflows/${f}`), f);
+  }
+  // Absence paired with the positive arm above (the sovereign lanes DO carry it).
+  assert.doesNotMatch(COMMERCIAL, /TENANT_ADMIN_OID_EXPLICIT/, 'Commercial must never opt into the skip');
+  assert.equal(SOVEREIGN_EXPLICIT_LANES.has('.github/workflows/deploy-fiab-commercial.yml'), false);
 });

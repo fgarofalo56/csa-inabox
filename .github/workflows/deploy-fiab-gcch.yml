@@ -1215,12 +1215,16 @@ jobs:
 
       # Same refusal as deploy-fiab-commercial.yml (#3109): the bound OID and
       # group are classified through the Gov Graph endpoint (az cloud show)
-      # before the what-if. Needs Graph Directory.Read.All (application,
-      # admin-consented in the Gov tenant) on the Gov deploy SP, on EVERY path.
+      # before the what-if. With an EXPLICIT oid (FIAB_GOV_TENANT_ADMIN_OID or the
+      # input) it checks shape only and makes NO Graph call (#5545); on the carry /
+      # derive path it needs Graph Directory.Read.All on the Gov deploy SP.
       - name: Bootstrap admin binding is a HUMAN admin (rejects a service-principal oid — #3109)
         env:
           TENANT_ADMIN_OID: ${{ steps.admin_oid.outputs.tenant_admin_oid }}
           TENANT_ADMIN_OID_SOURCE: ${{ steps.admin_oid.outputs.tenant_admin_oid_source }}
+          # #5545: 'true' only for an EXPLICIT oid; the sovereign refusal then checks
+          # shape only and makes no Graph call (see sovereignExplicitVerdict).
+          TENANT_ADMIN_OID_EXPLICIT: ${{ steps.admin_oid.outputs.tenant_admin_oid_explicit }}
           TENANT_ADMIN_GROUP_ID: ${{ secrets.FIAB_GOV_ADMIN_GROUP_ID }}
           TENANT_ADMIN_GROUP_SOURCE: the FIAB_GOV_ADMIN_GROUP_ID secret
           DEPLOY_APPS_ENABLED: ${{ steps.admin_oid.outputs.deploy_apps_enabled }}
