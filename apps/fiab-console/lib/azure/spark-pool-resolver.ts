@@ -346,3 +346,39 @@ export async function createSessionOnResolvedPool<T>(
     return { session, pool: alt, note: resolution.note ? `${resolution.note} ${swap}` : swap };
   }
 }
+
+/**
+ * Thrown by {@link resolveSparkPoolOrThrow} when no pool could be resolved.
+ * Carries the resolver's own honest `error` / `hint` / `status` so a route can
+ * surface exactly what was ESTABLISHED (deploy-integrity R7) instead of
+ * falling back to a literal pool name (#5534).
+ */
+export class SparkPoolUnresolvedError extends Error {
+  readonly code: UnresolvedSparkPool['code'];
+  readonly status: 502 | 503;
+  readonly hint: string;
+  constructor(r: UnresolvedSparkPool) {
+    super(r.error);
+    this.name = 'SparkPoolUnresolvedError';
+    this.code = r.code;
+    this.status = r.status;
+    this.hint = r.hint;
+  }
+}
+
+/**
+ * Throwing form of {@link resolveSparkPool} for the many callers that only need
+ * a pool NAME (#5534). The env vars are a HINT checked against the workspace's
+ * ARM pool list, so `LOOM_SYNAPSE_SPARK_POOL=loompool` resolves to `loompool2`
+ * after the 2026-07-14 incident. Always verifies (these are BIND points).
+ */
+export async function resolveSparkPoolOrThrow(requested?: string | null): Promise<ResolvedSparkPool> {
+  const r = await resolveSparkPool(requested, { verifyRequested: true });
+  if (!r.ok) throw new SparkPoolUnresolvedError(r);
+  return r;
+}
+
+/** The pool NAME the platform auto-binds to (no caller-supplied pool). */
+export async function resolveDefaultSparkPool(): Promise<string> {
+  return (await resolveSparkPoolOrThrow(null)).pool;
+}

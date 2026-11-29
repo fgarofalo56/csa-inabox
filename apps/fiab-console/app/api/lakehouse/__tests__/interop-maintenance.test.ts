@@ -42,7 +42,12 @@ vi.mock('@/lib/azure/synapse-dev-client', () => ({
   submitLivyStatement: vi.fn(),
   getLivyStatement: vi.fn(),
 }));
-vi.mock('@/lib/azure/synapse-livy-client', () => ({ defaultSparkPool: () => 'loompool' }));
+// #5534 - the route resolves its pool through the resolver (env is only a hint);
+// the resolver itself is covered by spark-pool-resolver.test.ts and service-probes.test.ts.
+vi.mock('@/lib/azure/spark-pool-resolver', () => ({
+  resolveSparkPoolOrThrow: vi.fn(async (r?: string | null) => ({ ok: true, pool: r || 'loompool' })),
+  SparkPoolUnresolvedError: class extends Error {},
+}));
 vi.mock('@/lib/admin/audit-stream', () => ({ emitAuditEvent: () => {} }));
 
 const interopRead = vi.fn();

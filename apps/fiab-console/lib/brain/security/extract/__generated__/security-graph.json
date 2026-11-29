@@ -5932,25 +5932,6 @@
           }
         },
         {
-          "id": "sec:verdict-call:apps/fiab-console/app/api/admin/performance/prove-warm/route.ts#POST:requireTenantAdmin:4",
-          "kind": "verdict-call",
-          "provenance": "declared",
-          "label": "POST /api/admin/performance/prove-warm -> requireTenantAdmin",
-          "facet": {
-            "kind": "verdict-call",
-            "callSite": "POST /api/admin/performance/prove-warm:4",
-            "symbol": "requireTenantAdmin",
-            "returnsVerdictUnion": true,
-            "pathsToPrivilegedSink": 0,
-            "pathsConsumingAsRefusal": 0,
-            "consumption": "returned",
-            "allowlisted": false,
-            "allowlistPremiseTested": false,
-            "sinkPrivileged": false,
-            "sinkKind": "none"
-          }
-        },
-        {
           "id": "sec:authorizer:apps/fiab-console/app/api/admin/performance/recommendations/apply/route.ts#POST",
           "kind": "authorizer",
           "provenance": "declared",
@@ -10754,6 +10735,25 @@
             "kind": "verdict-call",
             "callSite": "POST /api/approval-policies:3",
             "symbol": "requireTenantAdmin",
+            "returnsVerdictUnion": true,
+            "pathsToPrivilegedSink": 0,
+            "pathsConsumingAsRefusal": 0,
+            "consumption": "returned",
+            "allowlisted": false,
+            "allowlistPremiseTested": false,
+            "sinkPrivileged": false,
+            "sinkKind": "none"
+          }
+        },
+        {
+          "id": "sec:verdict-call:apps/fiab-console/app/api/apps/supercharge/seed/route.ts#POST:authorizeWorkspace:11",
+          "kind": "verdict-call",
+          "provenance": "declared",
+          "label": "POST /api/apps/supercharge/seed -> authorizeWorkspace",
+          "facet": {
+            "kind": "verdict-call",
+            "callSite": "POST /api/apps/supercharge/seed:11",
+            "symbol": "authorizeWorkspace",
             "returnsVerdictUnion": true,
             "pathsToPrivilegedSink": 0,
             "pathsConsumingAsRefusal": 0,
@@ -48015,13 +48015,6 @@
           "provenance": "declared"
         },
         {
-          "id": "sec-edge:calls:sec:authorizer:apps/fiab-console/app/api/admin/performance/prove-warm/route.ts#POST->sec:verdict-call:apps/fiab-console/app/api/admin/performance/prove-warm/route.ts#POST:requireTenantAdmin:4",
-          "from": "sec:authorizer:apps/fiab-console/app/api/admin/performance/prove-warm/route.ts#POST",
-          "to": "sec:verdict-call:apps/fiab-console/app/api/admin/performance/prove-warm/route.ts#POST:requireTenantAdmin:4",
-          "kind": "calls",
-          "provenance": "declared"
-        },
-        {
           "id": "sec-edge:calls:sec:authorizer:apps/fiab-console/app/api/admin/performance/recommendations/apply/route.ts#POST->sec:verdict-call:apps/fiab-console/app/api/admin/performance/recommendations/apply/route.ts#POST:requireTenantAdmin:4",
           "from": "sec:authorizer:apps/fiab-console/app/api/admin/performance/recommendations/apply/route.ts#POST",
           "to": "sec:verdict-call:apps/fiab-console/app/api/admin/performance/recommendations/apply/route.ts#POST:requireTenantAdmin:4",
@@ -49934,11 +49927,6 @@
           "deployedAs": "loom-console"
         },
         {
-          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/admin/performance/prove-warm/route.ts#POST:requireTenantAdmin:4",
-          "codeModuleId": "code:apps/fiab-console/app/api/admin/performance/prove-warm/route.ts",
-          "deployedAs": "loom-console"
-        },
-        {
           "nodeId": "sec:authorizer:apps/fiab-console/app/api/admin/performance/recommendations/apply/route.ts#POST",
           "codeModuleId": "code:apps/fiab-console/app/api/admin/performance/recommendations/apply/route.ts",
           "deployedAs": "loom-console"
@@ -50991,6 +50979,11 @@
         {
           "nodeId": "sec:verdict-call:apps/fiab-console/app/api/approval-policies/route.ts#POST:requireTenantAdmin:3",
           "codeModuleId": "code:apps/fiab-console/app/api/approval-policies/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/apps/supercharge/seed/route.ts#POST:authorizeWorkspace:11",
+          "codeModuleId": "code:apps/fiab-console/app/api/apps/supercharge/seed/route.ts",
           "deployedAs": "loom-console"
         },
         {

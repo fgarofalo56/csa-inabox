@@ -29,6 +29,7 @@
  */
 
 import { submitSparkBatchJob, type SparkBatchRequest } from './synapse-dev-client';
+import { resolveSparkPoolOrThrow } from './spark-pool-resolver';
 import {
   uploadFile, listPaths, downloadFile, resolveAbfssRoot, type PathEntry,
 } from './adls-client';
@@ -85,7 +86,7 @@ function cdfPool(): string {
     process.env.LOOM_OPEN_MIRROR_POOL ||
     process.env.LOOM_SYNAPSE_SPARK_POOL ||
     process.env.LOOM_SPARK_POOL ||
-    'loompool'
+    ''
   ).trim();
 }
 
@@ -254,7 +255,7 @@ export async function provisionMirrorCdf(args: {
     driverMemory: '4g', driverCores: 2,
     executorMemory: '4g', executorCores: 2, numExecutors: 2,
   };
-  const batch = await submitSparkBatchJob(cdfPool(), job);
+  const batch = await submitSparkBatchJob((await resolveSparkPoolOrThrow(cdfPool())).pool, job);
   return {
     ok: true, status: 'Submitted', hub, fqdn, jobId: batch.id, stagePath, tables: tableSpecs,
     note: note + ` CDF reader batch ${batch.id} submitted for ${tableSpecs.length} table(s).`,

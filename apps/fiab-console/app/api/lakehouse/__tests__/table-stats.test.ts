@@ -25,6 +25,24 @@ vi.mock('@/lib/azure/adls-client', async () => {
     pathToHttpsUrlFor: (a: string, c: string, p: string) => `${ce.dfsUrl(a)}/${c}/${p.replace(/^\/+/, '')}`,
   };
 });
+// #5534 - plain functions (not vi.fn) so resetAllMocks cannot strip them. Models the
+// live estate: the workspace ARM list holds ONLY 'loompool2' while LOOM_SPARK_POOL
+// still says 'loompool'; the resolver (covered in spark-pool-resolver.test.ts) maps it.
+const poolOutcome = vi.hoisted(() => ({ unresolved: false }));
+vi.mock('@/lib/azure/spark-pool-resolver', () => {
+  class SparkPoolUnresolvedError extends Error {
+    status = 503; code = 'no_spark_pool'; hint = 'Deploy a pool or set LOOM_SYNAPSE_SPARK_POOL';
+  }
+  return {
+    SparkPoolUnresolvedError,
+    resolveSparkPoolOrThrow: async (requested?: string | null) => {
+      if (poolOutcome.unresolved) {
+        throw new SparkPoolUnresolvedError('workspace ws-loom has no Spark pools (LOOM_SYNAPSE_SPARK_POOL)');
+      }
+      return { ok: true, pool: requested || 'loompool2' };
+    },
+  };
+});
 vi.mock('@/lib/azure/synapse-dev-client', () => ({
   createLivySessionAsync: vi.fn(),
   getLivySession: vi.fn(),
@@ -105,8 +123,26 @@ describe('table-stats — kick-off', () => {
     expect(res.status).toBe(200);
     expect(submittedPath()).toBe(`abfss://${CONTAINER}@acct.dfs.core.windows.net/${INSIDE}`);
     expect(verifyLakehouseJobHandle(SCOPE, j.jobId)).toEqual({
-      pool: 'loompool', sessionId: 9, stmtId: 4, container: CONTAINER, path: INSIDE, account: 'acct',
+      pool: 'loompool2', sessionId: 9, stmtId: 4, container: CONTAINER, path: INSIDE, account: 'acct',
     });
+    // #5534 - breaks if the route goes back to `process.env.LOOM_SPARK_POOL || 'loompool'`:
+    // the session would be created on 'loompool', which the workspace no longer has.
+    expect((createLivySessionAsync as any).mock.calls[0][0]).toBe('loompool2');
+  });
+
+  it('#5534 - 502 with the resolver\'s honest message and NO session when no Spark pool resolves', async () => {
+    poolOutcome.unresolved = true;
+    try {
+      const res = await GET(req(`lakehouseId=${LH}&container=${CONTAINER}&path=${encodeURIComponent(INSIDE)}`));
+      const j = await res.json();
+      expect(res.status).toBe(502);
+      expect(j.error).toContain('LOOM_SYNAPSE_SPARK_POOL');
+      expect(j.error).toContain('ws-loom');
+      // positive pair: nothing was started on a guessed literal pool
+      expect(createLivySessionAsync).not.toHaveBeenCalled();
+    } finally {
+      poolOutcome.unresolved = false;
+    }
   });
 
   it('loads from the item\'s bound storage account, not the deployment default', async () => {

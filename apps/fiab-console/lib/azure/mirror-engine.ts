@@ -42,6 +42,7 @@ export { runMirrorAdfCopy, planCopyTrigger, type CopyTriggerPlan } from './mirro
 import { listTables, listTablesWithAuth, sqlConfigGate } from './sql-objects-client';
 import { uploadFile, pathToHttpsUrl, getAccountName, listPaths, resolveAbfssRoot, type PathEntry } from './adls-client';
 import { submitSparkBatchJob, type SparkBatchRequest } from './synapse-dev-client';
+import { resolveSparkPoolOrThrow } from './spark-pool-resolver';
 import { listPipelineRuns, adfConfigGate } from './adf-client';
 import { executePostgresQuery, listPostgresTables, postgresQueryGate, type PgExplicitAuth } from './postgres-flex-client';
 import { queryItems } from './cosmos-data-client';
@@ -1434,7 +1435,7 @@ function openMirrorPool(): string {
     process.env.LOOM_OPEN_MIRROR_POOL ||
     process.env.LOOM_SYNAPSE_SPARK_POOL ||
     process.env.LOOM_SPARK_POOL ||
-    'loompool'
+    ''
   ).trim();
 }
 
@@ -1533,7 +1534,7 @@ export async function runOpenMirrorMerge(
     executorMemory: '4g', executorCores: 2, numExecutors: 2,
   };
   try {
-    const batch = await submitSparkBatchJob(openMirrorPool(), job);
+    const batch = await submitSparkBatchJob((await resolveSparkPoolOrThrow(openMirrorPool())).pool, job);
     return { ok: true, status: 'Submitted', jobId: batch.id, landingPath: landingRoot, deltaPath: deltaRoot, filesFound: files.length, note };
   } catch (e: any) {
     return { ok: false, status: 'Error', landingPath: landingRoot, deltaPath: deltaRoot, filesFound: files.length, note, error: `Submitting the Spark merge batch failed: ${e?.message || String(e)}` };

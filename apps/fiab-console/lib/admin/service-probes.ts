@@ -134,7 +134,17 @@ const sparkProbe: ServiceProbe = {
       return gate('Synapse not configured — set LOOM_SYNAPSE_WORKSPACE (modules/landing-zone/synapse.bicep) to enable Spark notebooks; the Console UAMI needs "Synapse Compute Operator" on the pool.');
     }
     const livy = await import('@/lib/azure/synapse-livy-client');
-    const pool = livy.defaultSparkPool();
+    // #5534 — env is a HINT, not an answer: resolve against the workspace's ARM
+    // pool list (LOOM_SYNAPSE_SPARK_POOL=loompool -> loompool2 after 2026-07-14).
+    const { resolveSparkPool } = await import('@/lib/azure/spark-pool-resolver');
+    const resolved = await resolveSparkPool(null, { verifyRequested: true });
+    if (!resolved.ok) {
+      const text = `${resolved.error} ${resolved.hint}`;
+      // Empty list = established "no pool deployed" -> honest gate. A failed list call is
+      // NOT established absence (R7) -> fail.
+      return resolved.code === 'no_spark_pool' ? gate(text) : { status: 'fail', detail: text };
+    }
+    const pool = resolved.pool;
     const created = await livy.createLivySession(pool, {
       kind: 'pyspark',
       name: `loom-exercise-${Date.now()}`,

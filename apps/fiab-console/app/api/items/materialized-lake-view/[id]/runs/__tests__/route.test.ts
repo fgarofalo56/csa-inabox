@@ -36,6 +36,10 @@ vi.mock('@/lib/azure/synapse-dev-client', () => ({
 vi.mock('@/lib/azure/synapse-livy-client', () => ({
   defaultSparkPool: () => 'loompool',
 }));
+// #5534 - the route resolves via the resolver; the real one is covered in spark-pool-resolver.test.ts.
+vi.mock('@/lib/azure/spark-pool-resolver', () => ({
+  resolveSparkPoolOrThrow: async () => ({ ok: true, pool: 'loompool' }),
+}));
 
 import { NextRequest } from 'next/server';
 import { GET } from '../route';

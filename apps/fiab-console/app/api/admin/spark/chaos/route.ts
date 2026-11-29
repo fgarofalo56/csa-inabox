@@ -30,8 +30,8 @@ import { isValidInternalToken, INTERNAL_TOKEN_HEADER } from '@/lib/auth/internal
 import {
   listLivySessions,
   killLivySession,
-  defaultSparkPool,
 } from '@/lib/azure/synapse-livy-client';
+import { resolveSparkPoolOrThrow, SparkPoolUnresolvedError } from '@/lib/azure/spark-pool-resolver';
 import { markPoolFaultedForDrill, sparkPoolBackendStatus } from '@/lib/azure/spark-session-pool';
 
 export const runtime = 'nodejs';
@@ -67,7 +67,16 @@ export const POST = withTenantAdmin(async (req: NextRequest) => {
 
   const body = (await req.json().catch(() => ({}))) as { action?: unknown; poolName?: unknown; count?: unknown };
   const action = typeof body.action === 'string' ? body.action : '';
-  const poolName = typeof body.poolName === 'string' && body.poolName.trim() ? body.poolName.trim() : defaultSparkPool();
+  let poolName: string;
+  try {
+    // #5534 - a drill-supplied pool is honoured verbatim; otherwise resolve against ARM.
+    poolName = typeof body.poolName === 'string' && body.poolName.trim()
+      ? body.poolName.trim()
+      : (await resolveSparkPoolOrThrow(null)).pool;
+  } catch (e) {
+    if (e instanceof SparkPoolUnresolvedError) return apiError(`${e.message} ${e.hint}`, e.status);
+    throw e;
+  }
 
   try {
     if (action === 'kill-sessions') {
