@@ -1215,7 +1215,8 @@ jobs:
 
       # Same refusal as deploy-fiab-commercial.yml (#3109): the bound OID and
       # group are classified through the Gov Graph endpoint (az cloud show)
-      # before the what-if. Needs directory read on the Gov deploy SP.
+      # before the what-if. Needs Graph Directory.Read.All (application,
+      # admin-consented in the Gov tenant) on the Gov deploy SP, on EVERY path.
       - name: Bootstrap admin binding is a HUMAN admin (rejects a service-principal oid — #3109)
         env:
           TENANT_ADMIN_OID: ${{ steps.admin_oid.outputs.tenant_admin_oid }}

@@ -30,7 +30,10 @@
  *   3. CARRIED    — the value the LIVE loom-console already runs with. A
  *                   redeploy must never strip a working binding (the ACA
  *                   template rewrite drops every env var it does not declare).
- *   4. DERIVED    — a USER member of the boundary's admin GROUP, read from
+ *                   Carried ONLY while it is still an ENABLED user AND still a
+ *                   transitive member of the admin group (user read +
+ *                   checkMemberGroups); otherwise tier 4 re-derives.
+ *   4. DERIVED    — an ENABLED user member of the boundary's admin GROUP, from
  *                   Microsoft Graph through the ACTIVE cloud's endpoint
  *                   (`az cloud show` -> endpoints.microsoftGraphResourceId, the
  *                   same resolver bootstrap-admin-principal.mjs uses). The group
@@ -38,7 +41,10 @@
  *                   its human members grants nobody anything the group did not
  *                   already intend. Members are sorted and the lowest object id
  *                   is taken, so the choice is DETERMINISTIC and, once bound,
- *                   tier 3 carries it forever after. The count is disclosed.
+ *                   tier 3 carries it while it stays valid. Count disclosed.
+ *
+ * GRAPH PERMISSION: every path of the lane needs Directory.Read.All (application,
+ * admin-consented in the boundary's own tenant) — see GRAPH_PERMISSION_REMEDIATION.
  *
  * WHAT IT REFUSES TO GUESS (deploy-integrity R6/R7)
  * ------------------------------------------------
@@ -134,38 +140,102 @@ export function readLiveBinding({ app, rg, sub, exec = runAz, sleep }) {
 }
 
 /**
- * List the USER object ids that are (transitive) members of a group, through
- * the ACTIVE cloud's Graph endpoint. Returns { status:'resolved', ids } or a
- * failure status (notfound | denied | transient | unknown).
+ * The Microsoft Graph APPLICATION permission the deploy service principal needs
+ * for every read on this path AND in bootstrap-admin-principal.mjs, which runs
+ * next and ALWAYS classifies the bound admin GROUP through
+ * GET /directoryObjects/{id} — so no OID source (input, repo variable, carry)
+ * avoids the Graph dependency. Directory.Read.All covers all of them: the
+ * directoryObjects read, the group's transitive user members with
+ * accountEnabled, a user read and checkMemberGroups. It needs tenant admin
+ * consent in the boundary's OWN tenant (the Gov tenant for GCC-High / IL5).
  */
-export function listGroupUserIds({ groupId, base, exec = runAz, sleep, maxPages = MAX_GRAPH_PAGES }) {
-  const ids = [];
-  let url = `${base}/v1.0/groups/${groupId}/transitiveMembers/microsoft.graph.user?$select=id&$top=999`;
+export const GRAPH_PERMISSION_REMEDIATION =
+  'Grant the deploy service principal the Microsoft Graph APPLICATION permission Directory.Read.All in THIS ' +
+  "boundary's tenant and have a tenant administrator grant admin consent for it (for GCC-High / IL5: the Gov " +
+  'tenant, on the AZURE_GOV_CLIENT_ID app). Every path of this lane needs it: the refusal step that follows ' +
+  'classifies the admin group through Graph whatever the OID source.';
+
+function graphGet(exec, url, sleep) {
+  const r = withRetry(exec, ['rest', '--method', 'GET', '--url', url, '-o', 'json'], { sleep });
+  return parseGraph(r);
+}
+
+function parseGraph(r) {
+  if (r.code !== 0) {
+    return { status: classifyAzFailure(r.stderr), detail: redact(String(r.stderr)).split('\n').filter(Boolean).slice(-1)[0] || `az exited ${r.code}` };
+  }
+  try {
+    return { status: 'ok', body: JSON.parse(r.stdout) };
+  } catch {
+    return { status: 'unknown', detail: 'Graph returned a body that is not JSON' };
+  }
+}
+
+/**
+ * List the USER members (transitive) of a group, with accountEnabled, through
+ * the ACTIVE cloud's Graph endpoint. Returns { status:'resolved', users:[{id,
+ * accountEnabled}] } or a failure status (notfound | denied | transient | unknown).
+ */
+export function listGroupUsers({ groupId, base, exec = runAz, sleep, maxPages = MAX_GRAPH_PAGES }) {
+  const users = [];
+  let url = `${base}/v1.0/groups/${groupId}/transitiveMembers/microsoft.graph.user?$select=id,accountEnabled&$top=999`;
   for (let page = 0; url; page++) {
     if (page >= maxPages) {
       return { status: 'unknown', detail: `Graph paging did not terminate within ${maxPages} pages` };
     }
-    const r = withRetry(exec, ['rest', '--method', 'GET', '--url', url, '-o', 'json'], { sleep });
-    if (r.code !== 0) {
-      return { status: classifyAzFailure(r.stderr), detail: redact(String(r.stderr)).split('\n').filter(Boolean).slice(-1)[0] || `az exited ${r.code}` };
+    const g = graphGet(exec, url, sleep);
+    if (g.status !== 'ok') return g;
+    if (!Array.isArray(g.body?.value)) return { status: 'unknown', detail: 'Graph returned no `value` array' };
+    for (const m of g.body.value) {
+      if (m && typeof m.id === 'string') users.push({ id: m.id.trim(), accountEnabled: m.accountEnabled });
     }
-    let body;
-    try {
-      body = JSON.parse(r.stdout);
-    } catch {
-      return { status: 'unknown', detail: 'Graph returned a body that is not JSON' };
-    }
-    if (!Array.isArray(body?.value)) return { status: 'unknown', detail: 'Graph returned no `value` array' };
-    for (const m of body.value) if (m && typeof m.id === 'string') ids.push(m.id.trim());
-    url = typeof body['@odata.nextLink'] === 'string' ? body['@odata.nextLink'] : '';
+    url = typeof g.body['@odata.nextLink'] === 'string' ? g.body['@odata.nextLink'] : '';
   }
-  return { status: 'resolved', ids };
+  return { status: 'resolved', users };
 }
 
-/** Deterministic pick: the lowest-sorted valid user object id. */
-export function pickGroupMember(ids) {
-  const valid = [...new Set((ids || []).map((i) => String(i).toLowerCase()))].filter((i) => validateCandidate(i).ok).sort();
+/**
+ * Deterministic pick: the lowest-sorted valid object id among ENABLED users.
+ * `accountEnabled === false` is excluded; a missing value is kept (Graph
+ * omits nothing it was asked to $select, so absence is not evidence of disabled).
+ */
+export function pickGroupMember(users) {
+  const valid = [
+    ...new Set(
+      (users || [])
+        .filter((u) => u && u.accountEnabled !== false)
+        .map((u) => String(u.id).toLowerCase()),
+    ),
+  ]
+    .filter((i) => validateCandidate(i).ok)
+    .sort();
   return valid[0] || '';
+}
+
+/**
+ * Is a carried OID still a legitimate bootstrap admin? It must still be an
+ * ENABLED user AND still a transitive member of the admin group — a carried
+ * binding must not outlive the person's removal from the group or account
+ * disablement. Returns { status:'valid' } | { status:'stale', why } | a failure
+ * status (denied | transient | unknown).
+ */
+export function verifyCarried({ oid, groupId, base, exec = runAz, sleep }) {
+  const u = graphGet(exec, `${base}/v1.0/users/${oid}?$select=id,accountEnabled`, sleep);
+  if (u.status === 'notfound') return { status: 'stale', why: 'it no longer names a user in this tenant' };
+  if (u.status !== 'ok') return u;
+  if (u.body?.accountEnabled === false) return { status: 'stale', why: 'the user account is DISABLED' };
+  if (u.body?.accountEnabled !== true) return { status: 'unknown', detail: 'Graph returned no accountEnabled for the carried user' };
+  const r = withRetry(
+    exec,
+    ['rest', '--method', 'POST', '--url', `${base}/v1.0/users/${oid}/checkMemberGroups`,
+      '--headers', 'Content-Type=application/json', '--body', JSON.stringify({ groupIds: [groupId] }), '-o', 'json'],
+    { sleep },
+  );
+  const m = parseGraph(r);
+  if (m.status !== 'ok') return m;
+  if (!Array.isArray(m.body?.value)) return { status: 'unknown', detail: 'checkMemberGroups returned no `value` array' };
+  const member = m.body.value.some((g) => String(g).toLowerCase() === groupId.toLowerCase());
+  return member ? { status: 'valid' } : { status: 'stale', why: 'the user is no longer a member of the admin group' };
 }
 
 const UNKNOWN_READ = new Set(['denied', 'transient', 'unknown']);
@@ -174,15 +244,16 @@ const UNKNOWN_READ = new Set(['denied', 'transient', 'unknown']);
  * THE DECISION. Pure — every Azure read is done by the caller and handed in.
  *
  * @param {object} a
- * @param {string} [a.explicit]     dispatch input
- * @param {string} [a.repoVar]      the boundary's repo variable
- * @param {string} [a.repoVarName]  its name, for the source/message
- * @param {object} [a.carried]      readLiveBinding() result, or {status:'not-attempted'}
- * @param {object} [a.derived]      { status, ids?, detail? } from listGroupUserIds, or {status:'no-group'}
- * @param {string} [a.groupId]      the admin group id (for messages only)
+ * @param {string} [a.explicit]      dispatch input
+ * @param {string} [a.repoVar]       the boundary's repo variable
+ * @param {string} [a.repoVarName]   its name, for the source/message
+ * @param {object} [a.carried]       readLiveBinding() result, or {status:'not-attempted'}
+ * @param {object} [a.carriedCheck]  verifyCarried() result; undefined when no group is bound
+ * @param {object} [a.derived]       { status, users?, detail? } from listGroupUsers, or {status:'no-group'}
+ * @param {string} [a.groupId]       the admin group id (for messages only)
  * @returns {{ok:boolean, oid:string, source:string, warnings:string[], notices:string[], error?:string}}
  */
-export function decideAdminOid({ explicit = '', repoVar = '', repoVarName = 'the repo variable', carried, derived, groupId = '' } = {}) {
+export function decideAdminOid({ explicit = '', repoVar = '', repoVarName = 'the repo variable', carried, carriedCheck, derived, groupId = '' } = {}) {
   const warnings = [];
   const notices = [];
   const out = (oid, source) => ({ ok: true, oid, source, warnings, notices });
@@ -206,8 +277,20 @@ export function decideAdminOid({ explicit = '', repoVar = '', repoVarName = 'the
   const c = carried || { status: 'not-attempted' };
   if (c.status === 'resolved') {
     const v = validateCandidate(c.value);
-    if (v.ok) return out(v.value, 'carried from the live loom-console');
-    warnings.push(`The live loom-console carries an unusable ${BINDING_VAR} (${v.why}); it is NOT carried forward.`);
+    if (!v.ok) {
+      warnings.push(`The live loom-console carries an unusable ${BINDING_VAR} (${v.why}); it is NOT carried forward.`);
+    } else if (!carriedCheck || carriedCheck.status === 'valid') {
+      return out(v.value, carriedCheck ? 'carried from the live loom-console (still an enabled admin-group member)' : 'carried from the live loom-console');
+    } else if (carriedCheck.status === 'stale') {
+      warnings.push(`The live loom-console's ${BINDING_VAR} (${idHint(v.value)}) is NOT carried: ${carriedCheck.why}. Re-deriving from the admin group.`);
+    } else {
+      return refuse(
+        `Could not confirm the live loom-console's ${BINDING_VAR} (${idHint(v.value)}) is still an enabled admin-group member ` +
+          `(${carriedCheck.status}: ${carriedCheck.detail || 'no detail'}). That is UNKNOWN. ` +
+          (carriedCheck.status === 'denied' ? GRAPH_PERMISSION_REMEDIATION : 'Re-run; the Graph read did not complete.') +
+          ' Nothing has been submitted to ARM.',
+      );
+    }
   } else if (UNKNOWN_READ.has(c.status)) {
     return refuse(
       `Could not read ${BINDING_VAR} off the live loom-console (${c.status}: ${c.detail || 'no detail'}). That is UNKNOWN, ` +
@@ -227,26 +310,25 @@ export function decideAdminOid({ explicit = '', repoVar = '', repoVarName = 'the
     return out('', '');
   }
   if (d.status === 'resolved') {
-    const pick = pickGroupMember(d.ids);
+    const pick = pickGroupMember(d.users);
+    const enabled = new Set((d.users || []).filter((u) => u && u.accountEnabled !== false).map((u) => String(u.id).toLowerCase())).size;
     if (!pick) {
       warnings.push(
-        `The admin group ${idHint(groupId)} has no USER members, so there is no human to bind as ${BINDING_VAR}. loom-console ` +
-          'will render group-only, and no session can pass isTenantAdmin (#3175). Add a user to the admin group, or set ' +
-          `the ${repoVarName} repo variable, and re-run.`,
+        `The admin group ${idHint(groupId)} has no ENABLED user members, so there is no human to bind as ${BINDING_VAR}. ` +
+          'loom-console will render group-only, and no session can pass isTenantAdmin (#3175). Add an enabled user to the ' +
+          `admin group, or set the ${repoVarName} repo variable, and re-run.`,
       );
       return out('', '');
     }
-    const n = new Set(d.ids.map((i) => String(i).toLowerCase())).size;
     notices.push(
-      `Derived ${BINDING_VAR} from the admin group ${idHint(groupId)}: ${n} user member(s); bound the lowest object id ` +
-        `(${idHint(pick)}). Later deploys carry it from the live console. Set ${repoVarName} to choose a different admin.`,
+      `Derived ${BINDING_VAR} from the admin group ${idHint(groupId)}: ${enabled} enabled user member(s); bound the lowest ` +
+        `object id (${idHint(pick)}). Later deploys carry it while it stays an enabled member. Set ${repoVarName} to choose a different admin.`,
     );
-    return out(pick, `derived from the admin group's user members (${n})`);
+    return out(pick, `derived from the admin group's enabled user members (${enabled})`);
   }
   const remediation =
     d.status === 'denied'
-      ? 'Grant the deploy service principal the Microsoft Graph application permission GroupMember.Read.All (or ' +
-        'Directory.Read.All / the Directory Readers role) in this tenant, or set the boundary repo variable.'
+      ? GRAPH_PERMISSION_REMEDIATION
       : d.status === 'notfound'
         ? 'The admin group id names no group in this tenant. Correct the boundary admin-group secret.'
         : 'Re-run; the Graph read did not complete.';
@@ -264,6 +346,7 @@ export function main(env = process.env, { exec = runAz, log = console.log, sleep
   const appsKnownOff = String(env.DEPLOY_APPS_ENABLED ?? '').trim() === 'false';
 
   let carried = { status: 'not-attempted' };
+  let carriedCheck;
   let derived = { status: 'no-group' };
   const haveIntent = explicit.trim() !== '' || repoVar.trim() !== '';
 
@@ -274,16 +357,22 @@ export function main(env = process.env, { exec = runAz, log = console.log, sleep
     if (rg) {
       carried = readLiveBinding({ app: (env.CONSOLE_APP || 'loom-console').trim(), rg, sub: String(env.CONSOLE_SUBSCRIPTION || '').trim(), exec, sleep });
     }
-    const carriedOk = carried.status === 'resolved' && validateCandidate(carried.value).ok;
-    if (!carriedOk && !UNKNOWN_READ.has(carried.status) && carried.status !== 'secretref' && groupId) {
+    const carriedValid = carried.status === 'resolved' && validateCandidate(carried.value).ok;
+    const needGraph = groupId && !UNKNOWN_READ.has(carried.status) && carried.status !== 'secretref';
+    if (needGraph) {
       const g = graphBase(exec);
-      derived = g.ok
-        ? listGroupUserIds({ groupId, base: g.base, exec, sleep })
-        : { status: 'unknown', detail: `the active cloud's Graph endpoint could not be read (${g.detail})` };
+      if (!g.ok) {
+        const unreadable = { status: 'unknown', detail: `the active cloud's Graph endpoint could not be read (${g.detail})` };
+        if (carriedValid) carriedCheck = unreadable;
+        else derived = unreadable;
+      } else {
+        if (carriedValid) carriedCheck = verifyCarried({ oid: carried.value.trim(), groupId, base: g.base, exec, sleep });
+        if (!carriedValid || carriedCheck.status === 'stale') derived = listGroupUsers({ groupId, base: g.base, exec, sleep });
+      }
     }
   }
 
-  const verdict = appsKnownOff && !haveIntent ? { ok: true, oid: '', source: '', warnings: [], notices: [] } : decideAdminOid({ explicit, repoVar, repoVarName, carried, derived, groupId });
+  const verdict = appsKnownOff && !haveIntent ? { ok: true, oid: '', source: '', warnings: [], notices: [] } : decideAdminOid({ explicit, repoVar, repoVarName, carried, carriedCheck, derived, groupId });
   for (const n of verdict.notices) log(`::notice::[bootstrap-admin-oid] ${n}`);
   for (const w of verdict.warnings) log(`::warning::[bootstrap-admin-oid] ${w}`);
   if (!verdict.ok) {

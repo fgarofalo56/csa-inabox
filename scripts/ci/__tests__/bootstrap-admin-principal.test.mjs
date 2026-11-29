@@ -395,7 +395,7 @@ jobs:
       - name: Apply
         run: az deployment sub create --parameters loomTenantAdminOid=$O --parameters loomTenantAdminGroupId=$G
 `;
-  assert.deepEqual(checkLanes([laneFromYaml('deploy-fiab-x.yml', yaml)]).violations.map((v) => v.code), ['gov-refusal-before-cloud-set']);
+  assert.deepEqual(checkLanes([laneFromYaml('deploy-fiab-x.yml', yaml)]).violations.map((v) => v.code), ['gov-graph-step-before-cloud-set']);
   // Breaking value for the positive arm: the SAME lane with the two steps swapped passes.
   const fixed = yaml.replace(
     '      - name: Bootstrap admin binding is a HUMAN admin\n        run: node scripts/ci/bootstrap-admin-principal.mjs\n      - name: Set Azure cloud to Gov\n        run: az cloud set --name AzureUSGovernment\n',
@@ -403,6 +403,20 @@ jobs:
   );
   assert.notEqual(fixed, yaml);
   assert.deepEqual(checkLanes([laneFromYaml('deploy-fiab-x.yml', fixed)]).violations.map((v) => v.code), []);
+});
+
+test('MUTATION W4 (#5533): the OID RESOLVER moved above `az cloud set` in GCC-High FAILS', () => {
+  // Breaking value: the resolver reading Graph while az is still on AzureCloud.
+  const GCCH = readFileSync(path.join(REPO_ROOT, '.github', 'workflows', 'deploy-fiab-gcch.yml'), 'utf8').replace(/\r\n/g, '\n');
+  const block = GCCH.match(/      - name: Resolve the bootstrap tenant-admin OID[\s\S]*?node scripts\/ci\/resolve-bootstrap-admin-oid\.mjs\n/)[0];
+  const anchor = '      - name: Set Azure cloud to Gov\n';
+  assert.equal(GCCH.split(anchor).length, 2, 'exactly one cloud-set anchor');
+  const mutant = GCCH.replace(block, '').replace(anchor, block + anchor);
+  assert.notEqual(mutant, GCCH);
+  const others = readLanes().filter((l) => l.file !== 'deploy-fiab-gcch.yml');
+  const r = checkLanes([...others, laneFromYaml('deploy-fiab-gcch.yml', mutant)]);
+  assert.deepEqual(r.violations.map((v) => v.code), ['gov-graph-step-before-cloud-set']);
+  assert.match(r.violations[0].msg, /resolve-bootstrap-admin-oid\.mjs/);
 });
 
 test('MUTATION W5: a sovereign lane reading the COMMERCIAL admin oid FAILS', () => {

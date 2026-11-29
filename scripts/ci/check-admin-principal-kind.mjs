@@ -53,7 +53,7 @@
  *       exactly that. W1 then forces the refusal in front of the OID.
  *   W4  (#5533) A boundary lane that logs in with the Gov credential
  *       (`secrets.AZURE_GOV_CLIENT_ID`) runs `az cloud set --name
- *       AzureUSGovernment` BEFORE the refusal — the refusal and the OID resolver
+ *       AzureUSGovernment` BEFORE the refusal AND the OID resolver — both
  *       read Graph through `az cloud show`, so a run still on AzureCloud would
  *       classify against graph.microsoft.com, the wrong directory.
  *   W5  (#5533) A boundary lane that logs in with a sovereign credential
@@ -77,6 +77,8 @@ import { parseWorkflowSteps, REPO_ROOT, ADMIN_PLANE } from './check-reconcile-sa
 export const WORKFLOW_DIR = path.join(REPO_ROOT, '.github', 'workflows');
 /** The runtime refusal every OID-binding lane must run. */
 export const REFUSAL_SCRIPT = 'scripts/ci/bootstrap-admin-principal.mjs';
+/** The sovereign OID producer (#5533) — it also reads Graph, so W4 orders it too. */
+export const RESOLVER_SCRIPT = 'scripts/ci/resolve-bootstrap-admin-oid.mjs';
 /** Steps that reach ARM. The refusal must precede all of them. */
 export const MUTATING_RUN = /az\s+deployment\s+(sub|group|tenant|mg)\s+(create|what-if)|azd\s+(provision|up)/;
 /** The admin parameters a deploy lane can bind. */
@@ -239,12 +241,13 @@ export function laneFromYaml(file, yaml) {
   const bound = new Set();
   for (const s of steps) for (const p of boundAdminParams(s.raw)) bound.add(p);
   const refusal = steps.find((s) => s.raw.includes(REFUSAL_SCRIPT));
+  const resolver = steps.find((s) => s.raw.includes(RESOLVER_SCRIPT));
   const firstMutating = steps.find((s) => MUTATING_RUN.test(s.raw));
   const govLogin = steps.some((s) => GOV_LOGIN.test(stepText(s)));
   const sovereignLogin = steps.some((s) => SOVEREIGN_LOGIN.test(stepText(s)));
   const cloudSet = steps.find((s) => GOV_CLOUD_SET.test(s.raw));
   const commercialSource = steps.find((s) => COMMERCIAL_ADMIN_SOURCE.test(stepText(s)));
-  return { file, steps, bound, refusal, firstMutating, govLogin, sovereignLogin, cloudSet, commercialSource };
+  return { file, steps, bound, refusal, resolver, firstMutating, govLogin, sovereignLogin, cloudSet, commercialSource };
 }
 
 /** Every workflow file, parsed once. */
@@ -324,17 +327,22 @@ export function checkLanes(lanes = readLanes()) {
           '(scripts/ci/resolve-bootstrap-admin-oid.mjs) and pass it to the what-if and the apply.',
       });
     }
-    // W4 — the Graph reads must target the Gov directory.
-    if (BOUNDARY_LANE.test(lane.file) && lane.govLogin && lane.refusal && (!lane.cloudSet || lane.cloudSet.startLine > lane.refusal.startLine)) {
-      const where = lane.cloudSet
-        ? 'at line ' + lane.refusal.startLine + ', BEFORE "az cloud set --name AzureUSGovernment" (line ' + lane.cloudSet.startLine + ')'
-        : 'with no "az cloud set --name AzureUSGovernment" step at all';
-      violations.push({
-        code: 'gov-refusal-before-cloud-set',
-        msg:
-          `.github/workflows/${lane.file} logs in with secrets.AZURE_GOV_CLIENT_ID but runs ${REFUSAL_SCRIPT} ${where}. ` +
-          'The refusal resolves Graph from "az cloud show", so it would classify against the Commercial directory.',
-      });
+    // W4 — every Graph-reading step must target the Gov directory: the refusal
+    // AND the OID resolver, both of which resolve Graph from `az cloud show`.
+    if (BOUNDARY_LANE.test(lane.file) && lane.govLogin) {
+      for (const [step, script] of [[lane.refusal, REFUSAL_SCRIPT], [lane.resolver, RESOLVER_SCRIPT]]) {
+        if (!step) continue;
+        if (lane.cloudSet && lane.cloudSet.startLine < step.startLine) continue;
+        const where = lane.cloudSet
+          ? 'at line ' + step.startLine + ', BEFORE "az cloud set --name AzureUSGovernment" (line ' + lane.cloudSet.startLine + ')'
+          : 'with no "az cloud set --name AzureUSGovernment" step at all';
+        violations.push({
+          code: 'gov-graph-step-before-cloud-set',
+          msg:
+            `.github/workflows/${lane.file} logs in with secrets.AZURE_GOV_CLIENT_ID but runs ${script} ${where}. ` +
+            'It resolves Graph from "az cloud show", so it would read the Commercial directory.',
+        });
+      }
     }
     // W5 — a sovereign lane never borrows the Commercial tenant's admin ids.
     if (BOUNDARY_LANE.test(lane.file) && lane.sovereignLogin && lane.commercialSource) {
