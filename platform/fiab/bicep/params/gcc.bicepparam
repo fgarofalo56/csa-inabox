@@ -274,6 +274,16 @@ param loomMsalClientId = readEnvironmentVariable('LOOM_MSAL_CLIENT_ID', '')
 // and because the deployment is incremental a live budget is left untouched and
 // still alerting. Without this line that export is INERT.
 param observabilityConfig = {
+  // APIM AI gateway default-ON (WB1, #4442). Explicit beats default: the admin-plane
+  // loomBackends default is REPLACED by the root object, so THIS is the lever. Two
+  // separable switches: aoaiGateway authors the gateway, aoaiViaApim routes the console
+  // through it. OPT OUT: set aoaiViaApim '' (routing off, gateway stays authored) and/or
+  // aoaiGateway '' (no gateway). See docs/fiab/apim-ai-gateway.md "Opt out".
+  // GCC: supported-in-code, NEVER exercised (no GCC tenant; lane disabled_manually).
+  backendOverrides: {
+    aoaiGateway: 'apim'
+    aoaiViaApim: 'true'
+  }
   // API Gateway Plane W1-2 - GatewayLlmLogs. W0-9: GCC-High lacks the category; IL5 / GCC / DoD are unmeasured, so false.
   apiplaneLlmLogs: false
   programBudgetStartDate: readEnvironmentVariable('LOOM_PROGRAM_BUDGET_START_DATE', '')

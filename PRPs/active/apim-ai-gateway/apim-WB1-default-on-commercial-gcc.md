@@ -48,6 +48,8 @@ Each criterion names the value or output that would make it fail.
 - `platform/fiab/bicep/params/{commercial,commercial-full,gcc,tenant-dmlz}.bicepparam`.
 - `docs/fiab/apim-ai-gateway.md` (opt-out section).
 
+- Ownership amended (operator approved 2026-11-29): `admin-plane/aoai-apim-rbac.bicep` (new), the `aoaiApimRbac` module call in `admin-plane/main.bicep`, and the comment-only rewrite at `apim.bicep:522-524`, so the APIM identity is auto-granted OpenAI User on the Loom AOAI account (BYO accounts: #5536).
+
 ## Must NOT touch
 - The pool derivation (WA). - `gcc-high`, `il5`, `dod`, `dlz-attach` params. - `apim.bicep`. - `apps/**` unless a test fixture needs the new default (then only the test).
 
@@ -113,6 +115,6 @@ Proof: az bicep build-params x4 + check-bicepparam-compiled.mjs green; after dep
 ## Execution state
 | Item | Status | Branch | Model | Evidence | Updated |
 |---|---|---|---|---|---|
-| WB1-1 loomBackends defaults | todo | | sonnet | | 2026-11-14 |
-| WB1-2 four param files | todo | | sonnet | | 2026-11-14 |
+| WB1-1 loomBackends defaults | verifying | feat/apim-wb1 | sonnet | DEFAULT DELIBERATELY NOT FLIPPED: root main.bicep passes its own loomBackends object which REPLACES the admin-plane default, so a flip moves no boundary (measured, all 8 built before/after). Lever = observabilityConfig.backendOverrides in the 4 param files. Doc-guard in test_apim_default_on_matrix.py pins the default empty. | 2026-11-29 |
+| WB1-2 four param files | verifying | feat/apim-wb1 | sonnet | commercial, commercial-full, gcc, tenant-dmlz resolve aoaiGateway=apim, aoaiViaApim=true; gcc-high, il5, dod, dlz-attach unchanged (empty/false). tests/test_apim_default_on_matrix.py: 12 pass; mutation (base object ON) RED for gcc-high/il5/dod on a sandbox copy. main.json unchanged, 4031037 of 4194304 B. | 2026-11-29 |
 | WB1-3 Commercial receipts (on/off) | todo | | | | 2026-11-14 |

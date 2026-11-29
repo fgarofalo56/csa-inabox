@@ -520,8 +520,8 @@ resource aoaiApi 'Microsoft.ApiManagement/service/apis@2024-06-01-preview' = if 
 }
 
 // GenAI policies. authentication-managed-identity re-auths to AOAI with the APIM
-// system-assigned identity (grant it "Cognitive Services OpenAI User" on the AOAI
-// account to enable — an honest infra gate, per no-vaporware). set-backend-service
+// system-assigned identity (auto-granted "Cognitive Services OpenAI User" on the Loom AOAI
+// account by admin-plane/aoai-apim-rbac.bicep; BYO pool accounts: see #5536). set-backend-service
 // targets the pool. llm-token-limit + optional semantic cache are authored ONLY
 // where the LLM policies are supported (non-sovereign).
 var aoaiTokenLimitPolicy = aoaiLlmPoliciesSupported

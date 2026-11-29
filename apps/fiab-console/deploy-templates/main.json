@@ -6,7 +6,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.47.16.16243",
-      "templateHash": "5582172164607314248"
+      "templateHash": "12515796161744931748"
     }
   },
   "definitions": {
@@ -2681,7 +2681,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.47.16.16243",
-              "templateHash": "11354025100560575275"
+              "templateHash": "12352738151893967876"
             }
           },
           "definitions": {
@@ -14155,6 +14155,81 @@
                 "identity",
                 "monitoring",
                 "network"
+              ]
+            },
+            "aoaiApimRbac": {
+              "condition": "[and(and(variables('aoaiApimGatewayEnabled'), parameters('apimEnabled')), empty(parameters('existingApimName')))]",
+              "type": "Microsoft.Resources/deployments",
+              "apiVersion": "2025-04-01",
+              "name": "aoai-apim-rbac",
+              "properties": {
+                "expressionEvaluationOptions": {
+                  "scope": "inner"
+                },
+                "mode": "Incremental",
+                "parameters": {
+                  "aiServicesAccountName": "[if(and(and(and(variables('aoaiApimGatewayEnabled'), parameters('apimEnabled')), empty(parameters('existingApimName'))), not(empty(if(and(and(parameters('apimEnabled'), empty(parameters('existingApimName'))), variables('aoaiApimGatewayEnabled')), concat(if(not(empty(toLower(if(endsWith(if(variables('agentFoundryCreate'), reference('agentFoundry').outputs.aoaiEndpoint.value, if(not(empty(parameters('existingFoundryAccountName'))), variables('byoFoundryEndpoint'), if(and(parameters('aiFoundryEnabled'), empty(parameters('existingFoundryAccountName'))), reference('aiFoundry').outputs.aoaiInferenceEndpoint.value, ''))), '/'), take(if(variables('agentFoundryCreate'), reference('agentFoundry').outputs.aoaiEndpoint.value, if(not(empty(parameters('existingFoundryAccountName'))), variables('byoFoundryEndpoint'), if(and(parameters('aiFoundryEnabled'), empty(parameters('existingFoundryAccountName'))), reference('aiFoundry').outputs.aoaiInferenceEndpoint.value, ''))), max(sub(length(if(variables('agentFoundryCreate'), reference('agentFoundry').outputs.aoaiEndpoint.value, if(not(empty(parameters('existingFoundryAccountName'))), variables('byoFoundryEndpoint'), if(and(parameters('aiFoundryEnabled'), empty(parameters('existingFoundryAccountName'))), reference('aiFoundry').outputs.aoaiInferenceEndpoint.value, '')))), 1), 0)), if(variables('agentFoundryCreate'), reference('agentFoundry').outputs.aoaiEndpoint.value, if(not(empty(parameters('existingFoundryAccountName'))), variables('byoFoundryEndpoint'), if(and(parameters('aiFoundryEnabled'), empty(parameters('existingFoundryAccountName'))), reference('aiFoundry').outputs.aoaiInferenceEndpoint.value, ''))))))), createArray(createObject('endpoint', toLower(if(endsWith(if(variables('agentFoundryCreate'), reference('agentFoundry').outputs.aoaiEndpoint.value, if(not(empty(parameters('existingFoundryAccountName'))), variables('byoFoundryEndpoint'), if(and(parameters('aiFoundryEnabled'), empty(parameters('existingFoundryAccountName'))), reference('aiFoundry').outputs.aoaiInferenceEndpoint.value, ''))), '/'), take(if(variables('agentFoundryCreate'), reference('agentFoundry').outputs.aoaiEndpoint.value, if(not(empty(parameters('existingFoundryAccountName'))), variables('byoFoundryEndpoint'), if(and(parameters('aiFoundryEnabled'), empty(parameters('existingFoundryAccountName'))), reference('aiFoundry').outputs.aoaiInferenceEndpoint.value, ''))), max(sub(length(if(variables('agentFoundryCreate'), reference('agentFoundry').outputs.aoaiEndpoint.value, if(not(empty(parameters('existingFoundryAccountName'))), variables('byoFoundryEndpoint'), if(and(parameters('aiFoundryEnabled'), empty(parameters('existingFoundryAccountName'))), reference('aiFoundry').outputs.aoaiInferenceEndpoint.value, '')))), 1), 0)), if(variables('agentFoundryCreate'), reference('agentFoundry').outputs.aoaiEndpoint.value, if(not(empty(parameters('existingFoundryAccountName'))), variables('byoFoundryEndpoint'), if(and(parameters('aiFoundryEnabled'), empty(parameters('existingFoundryAccountName'))), reference('aiFoundry').outputs.aoaiInferenceEndpoint.value, ''))))), 'priority', coalesce(tryGet(tryGet(filter(variables('aoaiApimExtraNorm'), lambda('m', equals(lambdaVariables('m').endpoint, toLower(if(endsWith(if(variables('agentFoundryCreate'), reference('agentFoundry').outputs.aoaiEndpoint.value, if(not(empty(parameters('existingFoundryAccountName'))), variables('byoFoundryEndpoint'), if(and(parameters('aiFoundryEnabled'), empty(parameters('existingFoundryAccountName'))), reference('aiFoundry').outputs.aoaiInferenceEndpoint.value, ''))), '/'), take(if(variables('agentFoundryCreate'), reference('agentFoundry').outputs.aoaiEndpoint.value, if(not(empty(parameters('existingFoundryAccountName'))), variables('byoFoundryEndpoint'), if(and(parameters('aiFoundryEnabled'), empty(parameters('existingFoundryAccountName'))), reference('aiFoundry').outputs.aoaiInferenceEndpoint.value, ''))), max(sub(length(if(variables('agentFoundryCreate'), reference('agentFoundry').outputs.aoaiEndpoint.value, if(not(empty(parameters('existingFoundryAccountName'))), variables('byoFoundryEndpoint'), if(and(parameters('aiFoundryEnabled'), empty(parameters('existingFoundryAccountName'))), reference('aiFoundry').outputs.aoaiInferenceEndpoint.value, '')))), 1), 0)), if(variables('agentFoundryCreate'), reference('agentFoundry').outputs.aoaiEndpoint.value, if(not(empty(parameters('existingFoundryAccountName'))), variables('byoFoundryEndpoint'), if(and(parameters('aiFoundryEnabled'), empty(parameters('existingFoundryAccountName'))), reference('aiFoundry').outputs.aoaiInferenceEndpoint.value, '')))))))), 0), 'priority'), 1), 'weight', coalesce(tryGet(tryGet(filter(variables('aoaiApimExtraNorm'), lambda('m', equals(lambdaVariables('m').endpoint, toLower(if(endsWith(if(variables('agentFoundryCreate'), reference('agentFoundry').outputs.aoaiEndpoint.value, if(not(empty(parameters('existingFoundryAccountName'))), variables('byoFoundryEndpoint'), if(and(parameters('aiFoundryEnabled'), empty(parameters('existingFoundryAccountName'))), reference('aiFoundry').outputs.aoaiInferenceEndpoint.value, ''))), '/'), take(if(variables('agentFoundryCreate'), reference('agentFoundry').outputs.aoaiEndpoint.value, if(not(empty(parameters('existingFoundryAccountName'))), variables('byoFoundryEndpoint'), if(and(parameters('aiFoundryEnabled'), empty(parameters('existingFoundryAccountName'))), reference('aiFoundry').outputs.aoaiInferenceEndpoint.value, ''))), max(sub(length(if(variables('agentFoundryCreate'), reference('agentFoundry').outputs.aoaiEndpoint.value, if(not(empty(parameters('existingFoundryAccountName'))), variables('byoFoundryEndpoint'), if(and(parameters('aiFoundryEnabled'), empty(parameters('existingFoundryAccountName'))), reference('aiFoundry').outputs.aoaiInferenceEndpoint.value, '')))), 1), 0)), if(variables('agentFoundryCreate'), reference('agentFoundry').outputs.aoaiEndpoint.value, if(not(empty(parameters('existingFoundryAccountName'))), variables('byoFoundryEndpoint'), if(and(parameters('aiFoundryEnabled'), empty(parameters('existingFoundryAccountName'))), reference('aiFoundry').outputs.aoaiInferenceEndpoint.value, '')))))))), 0), 'weight'), 1))), createArray()), map(filter(variables('aoaiApimExtraNorm'), lambda('m', 'i', and(not(equals(lambdaVariables('m').endpoint, toLower(if(endsWith(if(variables('agentFoundryCreate'), reference('agentFoundry').outputs.aoaiEndpoint.value, if(not(empty(parameters('existingFoundryAccountName'))), variables('byoFoundryEndpoint'), if(and(parameters('aiFoundryEnabled'), empty(parameters('existingFoundryAccountName'))), reference('aiFoundry').outputs.aoaiInferenceEndpoint.value, ''))), '/'), take(if(variables('agentFoundryCreate'), reference('agentFoundry').outputs.aoaiEndpoint.value, if(not(empty(parameters('existingFoundryAccountName'))), variables('byoFoundryEndpoint'), if(and(parameters('aiFoundryEnabled'), empty(parameters('existingFoundryAccountName'))), reference('aiFoundry').outputs.aoaiInferenceEndpoint.value, ''))), max(sub(length(if(variables('agentFoundryCreate'), reference('agentFoundry').outputs.aoaiEndpoint.value, if(not(empty(parameters('existingFoundryAccountName'))), variables('byoFoundryEndpoint'), if(and(parameters('aiFoundryEnabled'), empty(parameters('existingFoundryAccountName'))), reference('aiFoundry').outputs.aoaiInferenceEndpoint.value, '')))), 1), 0)), if(variables('agentFoundryCreate'), reference('agentFoundry').outputs.aoaiEndpoint.value, if(not(empty(parameters('existingFoundryAccountName'))), variables('byoFoundryEndpoint'), if(and(parameters('aiFoundryEnabled'), empty(parameters('existingFoundryAccountName'))), reference('aiFoundry').outputs.aoaiInferenceEndpoint.value, ''))))))), equals(indexOf(map(variables('aoaiApimExtraNorm'), lambda('c', lambdaVariables('c').endpoint)), lambdaVariables('m').endpoint), lambdaVariables('i'))))), lambda('m', createObject('endpoint', lambdaVariables('m').endpoint, 'priority', coalesce(tryGet(lambdaVariables('m'), 'priority'), 2), 'weight', coalesce(tryGet(lambdaVariables('m'), 'weight'), 1))))), createArray())))), if(variables('agentFoundryCreate'), createObject('value', reference('agentFoundry').outputs.accountNameOut.value), if(and(parameters('aiFoundryEnabled'), empty(parameters('existingFoundryAccountName'))), createObject('value', reference('aiFoundry').outputs.aiServicesAccountName.value), if(and(not(empty(parameters('existingFoundryAccountName'))), or(empty(parameters('existingFoundryRg')), equals(parameters('existingFoundryRg'), resourceGroup().name))), createObject('value', parameters('existingFoundryAccountName')), createObject('value', '')))), createObject('value', ''))]",
+                  "apimPrincipalId": {
+                    "value": "[reference('apim').outputs.apimManagedIdentityPrincipalId.value]"
+                  },
+                  "skipRoleGrants": {
+                    "value": "[parameters('skipRoleGrants')]"
+                  }
+                },
+                "template": {
+                  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+                  "contentVersion": "1.0.0.0",
+                  "metadata": {
+                    "_generator": {
+                      "name": "bicep",
+                      "version": "0.47.16.16243",
+                      "templateHash": "14880645448042814461"
+                    }
+                  },
+                  "parameters": {
+                    "aiServicesAccountName": {
+                      "type": "string",
+                      "metadata": {
+                        "description": "Name of the Loom AOAI (AIServices) account the gateway pool targets, in THIS resource group. Empty skips the grant."
+                      }
+                    },
+                    "apimPrincipalId": {
+                      "type": "string",
+                      "metadata": {
+                        "description": "APIM system-assigned identity principalId (apim.bicep output apimManagedIdentityPrincipalId). Empty skips the grant."
+                      }
+                    },
+                    "skipRoleGrants": {
+                      "type": "bool",
+                      "defaultValue": false,
+                      "metadata": {
+                        "description": "When true, skip the role grant (re-deploy where RBAC already exists or the deployer lacks User Access Administrator)."
+                      }
+                    }
+                  },
+                  "variables": {
+                    "openAiUserRoleId": "5e0bd9bd-7b93-4f28-af87-19fc36ad61bd"
+                  },
+                  "resources": [
+                    {
+                      "condition": "[and(and(not(empty(parameters('aiServicesAccountName'))), not(empty(parameters('apimPrincipalId')))), not(parameters('skipRoleGrants')))]",
+                      "type": "Microsoft.Authorization/roleAssignments",
+                      "apiVersion": "2022-04-01",
+                      "scope": "[resourceId('Microsoft.CognitiveServices/accounts', parameters('aiServicesAccountName'))]",
+                      "name": "[guid(resourceId('Microsoft.CognitiveServices/accounts', parameters('aiServicesAccountName')), parameters('apimPrincipalId'), variables('openAiUserRoleId'))]",
+                      "properties": {
+                        "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('openAiUserRoleId'))]",
+                        "principalId": "[parameters('apimPrincipalId')]",
+                        "principalType": "ServicePrincipal"
+                      }
+                    }
+                  ]
+                }
+              },
+              "dependsOn": [
+                "agentFoundry",
+                "aiFoundry",
+                "apim"
               ]
             },
             "adxCluster": {

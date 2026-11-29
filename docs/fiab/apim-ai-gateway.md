@@ -53,8 +53,11 @@ param aoaiApimExtraEndpoints = [
 Priority semantics: lower is preferred. APIM sends traffic to the lowest-numbered
 priority group that has a healthy member and spills to the next group when the
 breakers in the first one are open. Weight splits traffic within a group.
-Authentication is the APIM managed identity, so grant it
-"Cognitive Services OpenAI User" on every pool account (BYO accounts included).
+Authentication is the APIM managed identity. Bicep auto-grants it
+"Cognitive Services OpenAI User" on the Loom AOAI account the pool targets
+(`admin-plane/aoai-apim-rbac.bicep`; not for an adopted APIM). BYO pool accounts,
+and an existing account in another resource group, are not granted: that stays an
+operator step, tracked in #5536.
 
 ## Proof
 
@@ -74,3 +77,36 @@ of `main.bicep` at run time, evaluates it with the Bicep compiler, then expands
 The pool and circuit breaker are backend properties, authored in every boundary.
 The `llm-token-limit` policy and the semantic cache are not authored in
 sovereign boundaries (`aoaiLlmPoliciesSupported`), unchanged by this work.
+
+## Default-ON and how to opt out (WB1)
+
+`aoaiGateway = 'apim'` (author the gateway) and `aoaiViaApim = 'true'` (route the
+console through it) are set in four param files, through
+`observabilityConfig.backendOverrides`: `commercial`, `commercial-full`, `gcc` and
+`tenant-dmlz`. The two switches are independent. The console routes only when
+`LOOM_AOAI_VIA_APIM=true` and `LOOM_AOAI_APIM_URL` is non-empty, and it falls back
+to the direct managed-identity endpoint otherwise.
+
+The `loomBackends` default in `admin-plane/main.bicep` is deliberately left at
+`''`. The root `main.bicep` passes its own `loomBackends` object, which replaces
+that default, so changing it moves no boundary. The per-boundary param override is
+the effective lever, and it keeps GCC-High, IL5 and DoD off.
+
+| Boundary | After WB1 | Opt out of routing (gateway stays authored) | Opt out of the gateway |
+|---|---|---|---|
+| Commercial, Commercial-full | ON, exercised estate | `backendOverrides.aoaiViaApim: ''` | also `aoaiGateway: ''` |
+| Tenant DMLZ | ON, exercised estate | same | same |
+| GCC | ON in code, **supported-in-code, never exercised** | same | same |
+| GCC-High | unchanged by WB1, still OFF, see WB2 | n/a | n/a |
+| IL5, DoD | unchanged by WB1, still OFF, see WB2 | n/a | n/a |
+| dlz-attach | not applicable (landing-zone template) | n/a | n/a |
+
+Cut over in two steps when you want to see the gateway before it takes traffic:
+deploy with `aoaiViaApim: ''`, check `az apim backend list`, then set it back to
+`'true'`. Rolling back is the same one-line change. Verify with
+`curl <console>/api/health/aoai`. With routing off, `LOOM_AOAI_APIM_URL` still
+carries the gateway URL but is inert, because the console needs both flags.
+
+Proof: `platform/fiab/bicep/tests/test_apim_default_on_matrix.py` evaluates the
+effective values for each boundary. Status: **merged, not deployed** until the
+operator-run Commercial deploy and a Copilot turn show an `ApiManagementGatewayLogs` row.
