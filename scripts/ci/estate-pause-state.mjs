@@ -56,6 +56,38 @@
  *   not found, only unclassifiable rows) -> the record stands and the cause is
  *   printed. A failed query is never read as RUNNING (deploy-integrity.md R7).
  *
+ * SCOPED MEASUREMENT (#5484). A lane that deploys only into resource groups the
+ * pause never touched must not inherit the admin plane's verdict: on 2026-11-28
+ * the admin plane was genuinely PAUSED (ADX Stopped, 20/29 Container Apps at
+ * min 0) while the LHDS stamp rg-csa-loom-health-dev01-centralus ran, and the
+ * stamp is not in the pause snapshot, so every default deploy-health dispatch
+ * stood down green. MEASURE_RESOURCE_GROUPS (comma/space separated; the gate's
+ * `measure_resource_groups` input) names what the calling lane would wake. When
+ * set, the GRAPH_TYPES resources in those groups are measured DIRECTLY (no
+ * snapshot filter) and reconcileScoped() applies:
+ *
+ *   scope measured RUNNING (any row runs) -> RUNNING  (this lane's scope is not paused)
+ *     This holds for EVERY record, including UNKNOWN (console unreachable),
+ *     RESUMING and RESUME_FAILED: the measurement is evidence about the scope and
+ *     the record is not, so an unreachable console does NOT stand a scoped lane
+ *     down when its own resources measurably run. Deliberate (review of #5527).
+ *   scope measured STOPPED (all classifiable rows stopped) -> PAUSED (stand down)
+ *   scope measurement FAILED (az error, wrong cloud, nothing measurable,
+ *     e.g. a greenfield stamp) -> the console record stands, and the log says so.
+ *     A failed query is never read as RUNNING (R7).
+ *
+ * KNOWN LIMIT (not fixed; classifyRow is shared with the snapshot path): a
+ * Container App at minReplicas 0 classifies as STOPPED, because that is what the
+ * pause writes. A scoped group made ONLY of scale-to-zero Container Apps (no AKS,
+ * no Application Gateway, no ADX) would therefore measure STOPPED and stand down
+ * over a stamp that is in fact serving: the #5484 class again, narrower. Today's
+ * LHDS stamp carries an AKS cluster and an Application Gateway, so it does not
+ * hit this; a future scope that does needs a different running signal.
+ *
+ * Empty MEASURE_RESOURCE_GROUPS = the snapshot reconcile above, unchanged. On
+ * every path one line logs the measured scope, the running/stopped counts and
+ * names (the verdict alone hid the cause of #5484).
+ *
  * DECISION (decideStandDown, pure):
  *   - PAUSING / PAUSED  -> stand down, unless an operator override on a
  *     workflow_dispatch run. A schedule / push / workflow_run event can NEVER
@@ -187,6 +219,77 @@ export function measureEstate({ boundary, spawn = defaultSpawn, inventory }) {
   }
 }
 
+/** PURE. Parse MEASURE_RESOURCE_GROUPS (comma / whitespace separated) into a de-duplicated list. */
+export function parseScope(raw) {
+  return [...new Set(String(raw ?? '').split(/[\s,]+/).map((g) => g.trim()).filter(Boolean))];
+}
+
+/**
+ * PURE. Classify Resource Graph rows for a SCOPED measurement: every GRAPH_TYPES
+ * row whose id sits in one of `groups` counts (no snapshot filter). RUNNING if any
+ * row runs; STOPPED when at least one is classifiable and none runs; otherwise
+ * FAILED (nothing in scope, or nothing classifiable - never RUNNING).
+ */
+export function classifyScopedMeasurement(rows, groups) {
+  const want = parseScope(Array.isArray(groups) ? groups.join(',') : groups).map((g) => `/resourcegroups/${g.toLowerCase()}/`);
+  if (want.length === 0) return { measured: 'FAILED', reason: 'no resource group was given to measure', running: [], stopped: [] };
+  const mine = (Array.isArray(rows) ? rows : []).filter((r) => {
+    const id = String(r?.id ?? '').toLowerCase();
+    return GRAPH_TYPES.includes(String(r?.type ?? '').toLowerCase()) && want.some((w) => id.includes(w));
+  });
+  if (mine.length === 0) return { measured: 'FAILED', reason: `Resource Graph returned no measurable resource (${GRAPH_TYPES.length} power-state types) in ${want.length} scoped resource group(s) (not deployed yet, or not visible to this login)`, running: [], stopped: [] };
+  const running = []; const stopped = [];
+  for (const r of mine) {
+    const c = classifyRow(r);
+    if (c === 'running') running.push(String(r.name ?? r.id));
+    else if (c === 'stopped') stopped.push(String(r.name ?? r.id));
+  }
+  if (running.length) return { measured: 'RUNNING', running, stopped };
+  if (stopped.length) return { measured: 'STOPPED', running, stopped };
+  return { measured: 'FAILED', reason: `none of the ${mine.length} scoped row(s) reported a recognisable power state`, running, stopped };
+}
+
+/** IO. Measure the power state of the scoped resource groups directly; NEVER throws. */
+export function measureScope({ boundary, spawn = defaultSpawn, groups }) {
+  const failed = (reason) => ({ measured: 'FAILED', reason, running: [], stopped: [] });
+  try {
+    const wantCloud = BOUNDARY_AZ_CLOUD[boundary];
+    if (!wantCloud) return failed(`unknown boundary ${JSON.stringify(boundary)}`);
+    const gs = parseScope(Array.isArray(groups) ? groups.join(',') : groups);
+    if (gs.length === 0) return failed('no resource group was given to measure');
+    const cloud = readActiveCloud(spawn);
+    if (cloud.environmentName !== wantCloud) return failed(`az is on cloud ${JSON.stringify(cloud.environmentName)}, not ${wantCloud}`);
+    const ext = spawn('az', ['extension', 'add', '--name', 'resource-graph', '--only-show-errors']);
+    if (ext.error || ext.status !== 0) return failed(`az extension add resource-graph failed (exit ${ext.status ?? 'none'}): ${String(ext.stderr ?? ext.error ?? '').slice(0, 200)}`);
+    const r = spawn('az', ['graph', 'query', '--first', '1000', '--query', 'data', '--output', 'json', '-q', buildMeasureQuery(gs)]);
+    if (r.error || r.status !== 0) return failed(`az graph query failed (exit ${r.status ?? 'none'}): ${String(r.stderr ?? r.error ?? '').slice(0, 200)}`);
+    let rows;
+    try { rows = JSON.parse(r.stdout); } catch { return failed('az graph query did not return JSON'); }
+    return classifyScopedMeasurement(rows, gs);
+  } catch (e) {
+    return failed(`scoped measurement threw: ${e?.message ?? 'unknown'}`);
+  }
+}
+
+/**
+ * PURE. Reconcile for a SCOPED lane (#5484, table in the header): the measured
+ * scope decides when it was established; a FAILED measurement leaves the record.
+ * @returns {{state:string, stale:boolean, note:string|null}}
+ */
+export function reconcileScoped({ recorded, measured }) {
+  if (measured === 'RUNNING') {
+    return recorded === ESTATE_STATE.running
+      ? { state: recorded, stale: false, note: null }
+      : { state: ESTATE_STATE.running, stale: true, note: `recorded ${recorded}, but the resource groups this lane deploys into measurably run, so its scope is not paused` };
+  }
+  if (measured === 'STOPPED') {
+    return STAND_DOWN_STATES.includes(recorded)
+      ? { state: recorded, stale: false, note: null }
+      : { state: ESTATE_STATE.paused, stale: true, note: `recorded ${recorded}, but every classifiable resource in the resource groups this lane deploys into is stopped, so its scope is paused` };
+  }
+  return { state: recorded, stale: false, note: null };
+}
+
 /**
  * PURE. Reconcile the recorded state with the measured one (table in the header).
  * Only PAUSED is ever overridden, and only by a measured RUNNING.
@@ -279,7 +382,7 @@ export async function readEstateState({ boundary, env, spawn = defaultSpawn, fet
 }
 
 /** PURE. The human-readable lines for a verdict. */
-export function renderVerdict({ boundary, state, pausedAt, pausedBy, reason, decision, event }) {
+export function renderVerdict({ boundary, state, pausedAt, pausedBy, reason, decision, event, basis }) {
   const who = pausedBy ?? 'not reported by the console state route (see the estate-power.pause audit rows)';
   const when = pausedAt ?? 'unknown';
   const how = 'Resume the estate in Admin > Scale by SKU > Estate power, or dispatch this workflow with override_estate_pause=true.';
@@ -298,11 +401,11 @@ export function renderVerdict({ boundary, state, pausedAt, pausedBy, reason, dec
   }
   if (decision.standdown) {
     return {
-      level: 'notice', text: `STOOD DOWN: the ${boundary} estate is ${state} (paused by ${who} at ${when}). The steps that would wake or rescale paused resources were skipped. ${how}`,
+      level: 'notice', text: `STOOD DOWN: the ${boundary} estate is ${state} (${basis ?? `paused by ${who} at ${when}`}). The steps that would wake or rescale paused resources were skipped. ${how}`,
       summary: [
         `### Stood down: estate paused (${boundary})`,
         '',
-        `**Nothing was deployed by this run.** The estate is **${state}**, paused by ${who} at ${when}. Deploying now would start ADX and rewrite the paused Container Apps, undoing the pause.`,
+        `**Nothing was deployed by this run.** The estate is **${state}**, ${basis ?? `paused by ${who} at ${when}`}. Deploying now would start ADX and rewrite the paused Container Apps, undoing the pause.`,
         '',
         how,
         '',
@@ -337,12 +440,22 @@ export async function main(argv, deps = {}) {
   const bi = argv.indexOf('--boundary');
   const boundary = bi >= 0 ? argv[bi + 1] : undefined;
   const recorded = await readEstateState({ boundary, env, spawn: deps.spawn, fetchFn: deps.fetchFn, sleep: deps.sleep });
-  const m = measureEstate({ boundary, spawn: deps.spawn, inventory: recorded.inventory });
-  const rec = reconcile({ recorded: recorded.state, measured: m.measured });
+  // #5484: a non-empty scope measures the lane's own resource groups, not the pause snapshot.
+  const scope = parseScope(env.MEASURE_RESOURCE_GROUPS);
+  const scoped = scope.length > 0;
+  const m = scoped
+    ? measureScope({ boundary, spawn: deps.spawn, groups: scope })
+    : measureEstate({ boundary, spawn: deps.spawn, inventory: recorded.inventory });
+  const rec = scoped
+    ? reconcileScoped({ recorded: recorded.state, measured: m.measured })
+    : reconcile({ recorded: recorded.state, measured: m.measured });
   const read = rec.stale ? { ...recorded, state: rec.state } : recorded;
   const event = env.GITHUB_EVENT_NAME ?? '';
   const decision = decideStandDown({ state: read.state, event, override: env.OVERRIDE_ESTATE_PAUSE });
-  const v = renderVerdict({ boundary, ...read, decision, event });
+  const basis = scoped && rec.stale && m.measured === 'STOPPED'
+    ? `measured: every classifiable resource in ${scope.join(', ')} is stopped (${m.stopped.join(', ')}); the console record says ${recorded.state}`
+    : undefined;
+  const v = renderVerdict({ boundary, ...read, decision, event, basis });
   const outputs = {
     state: read.state,
     paused_by: read.pausedBy ?? '',
@@ -351,7 +464,12 @@ export async function main(argv, deps = {}) {
     reason: read.reason ?? '',
     measured_state: m.measured,
   };
-  const extra = [];
+  const where = scoped
+    ? `scoped to resource group(s) ${scope.join(', ')} (MEASURE_RESOURCE_GROUPS; the pause snapshot is not consulted)`
+    : `the pause snapshot (${measurableInventory(recorded.inventory).length} measurable resource(s) that were running before the pause)`;
+  // Logged on EVERY path (#5484: the verdict alone hid which resources decided it).
+  const measuredLine = `estate-pause-state ${boundary}: measured ${where}: ${m.measured}; running ${m.running.length} (${m.running.join(', ') || 'none'}); stopped ${m.stopped.length} (${m.stopped.join(', ') || 'none'})${m.reason ? `; reason: ${m.reason}` : ''}.`;
+  const extra = [sanitizeLine(measuredLine)];
   if (rec.stale) {
     extra.push(`::warning::${sanitizeLine(`estate-pause-state ${boundary}: the console record is STALE (${rec.note}; recorded state ${recorded.state}, paused_at ${recorded.pausedAt ?? 'unknown'}; running: ${m.running.join(', ') || 'none'}; stopped: ${m.stopped.join(', ') || 'none'}). Using the measured state ${rec.state}.`)}`);
   } else if (m.measured === 'FAILED') {
