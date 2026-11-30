@@ -427,12 +427,15 @@ resource gateway 'Microsoft.Network/applicationGateways@2024-05-01' = {
     frontendIPConfigurations: [
       {
         name: feName
-        properties: union({ publicIPAddress: { id: pip.id } }, frontDoorPrivateLinkEnabled ? {
-          privateLinkConfiguration: { id: '${gwId}/privateLinkConfigurations/${plConfigName}' }
-        } : {})
+        properties: {
+          publicIPAddress: { id: pip.id }
+          // #5560: null OMITS the property, so with Private Link off the PUT body carries no privateLinkConfiguration at all
+          privateLinkConfiguration: frontDoorPrivateLinkEnabled ? { id: '${gwId}/privateLinkConfigurations/${plConfigName}' } : null
+        }
       }
     ]
-    privateLinkConfigurations: privateLinkConfigurations
+    // #5560: null omits the property entirely so the body is the pre-#5495 shape
+    privateLinkConfigurations: frontDoorPrivateLinkEnabled ? privateLinkConfigurations : null
     frontendPorts: frontendPorts
     sslCertificates: sslCertificates
     sslPolicy: {
