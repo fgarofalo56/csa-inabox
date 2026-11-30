@@ -20,11 +20,19 @@ import {
   EXPECT, ENGINE_NAMESPACE, SERVICE_PORT, engineBase, judge, parseProbeLogs, phaseCleanup, phaseCreate, phaseProbe,
   renderProbeScript, validate, parseArgs, workloadName, RESULT_MAX_POLLS, RESULT_POLL_MS,
   judgeEngineImage, IMAGE_UNREADABLE, ENGINE_CONTAINER, enginePodSelector, IMAGE_REF_RE,
+  readBundlesGranted, overallCode, BUNDLES_DENIED_NOTE, DEFAULT_ROLE_MAP,
 } from '../../measure/health/lhds-fhir-crud-probe-run.mjs';
 
 const ISSUER = 'https://issuer-front-door.example.test/auth';
 const CP_TOKEN = ['cp', 'bearer', 'sentinel'].join('-');
 const SIG = ['access', 'signature', 'sentinel'].join('-');
+// Role-map fixtures for phaseProbe: the probe lifts bundlesGranted from a file (#5563), so the existing phaseProbe tests point at a map that grants
+// $batch and the denied-branch tests at one that does not. The REAL map is read only by the 'real map' test below.
+const MAP_DIR = mkdtempSync(join(tmpdir(), 'fcp-map-'));
+process.on('exit', () => rmSync(MAP_DIR, { recursive: true, force: true }));
+const mapFile = (name, roles) => { const f = join(MAP_DIR, name); writeFileSync(f, typeof roles === 'string' ? roles : JSON.stringify({ version: 'lhds-scope-map/1', roles })); return f; };
+const GRANTED_MAP = mapFile('granted.json', [{ id: 'fhir-data-writer', operations: [] }, { id: 'bundle-role', operations: ['$batch'] }]);
+const DENIED_MAP = mapFile('denied.json', [{ id: 'fhir-data-writer', operations: [] }, { id: 'exporter', operations: ['$export'] }]);
 const b64u = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
 const ROOT = new URL('../../../', import.meta.url);
 const src = (p) => readFileSync(new URL(p, ROOT), 'utf8');
@@ -153,7 +161,7 @@ test('judge: the all-correct fixture passes every step and exits 0 (positive con
 });
 
 test('judge: EXPECT is a:200 b:401 c:201 d:200 e:403 f_ctrl:200 f:403 g:201 h:200 i:404 j_ctrl:200 j:403 k:403 l:403 (breaks if any expected code is edited)', () => {
-  assert.deepEqual({ ...EXPECT }, { a: 200, b: 401, c: 201, d: 200, e: 403, f_ctrl: 200, f: 403, g: 201, h: 200, i: 404, j_ctrl: 200, j: 403, k: 403, l: 403 });
+  assert.deepEqual({ ...EXPECT }, { a: 200, b: 401, c: 201, d: 200, e: 403, f_ctrl: 200, f: 403, g: 201, h: 200, i: 404, j_ctrl: 200, j: 403, k: 403, l: 403, j_denied: 403 });
 });
 
 // #5489 bare-base steps. Each names the value that breaks it.
@@ -400,13 +408,13 @@ const SH = spawnSync('sh', ['-c', 'command -v curl >/dev/null 2>&1 && echo ok'])
  * the DEFAULT partition: its create is Patient 88, and the facility Patient 77 is 404 there. `bareDefect` answers the bare
  * base the way HAPI's own strategy did (#5489: POST 400, GET 404); `defaultLeak` serves the facility Patient at the bare base.
  */
-function engines({ denyWriterOnA = false, leak = false, bareDefect = false, defaultLeak = false, locDefault = false, bundleLeak = false, histLeak = false, txLeak = false, noRollback = false, sameRefused = false, pretty = false, blindSearch = false } = {}) {
+function engines({ denyWriterOnA = false, leak = false, bareDefect = false, defaultLeak = false, locDefault = false, bundleLeak = false, histLeak = false, txLeak = false, noRollback = false, sameRefused = false, pretty = false, blindSearch = false, bundlesDenied = false } = {}) {
   const mk = (tenant) => new Promise((r) => {
     const stored = []; // identifier values of Patients created through a bundle
     const json = (o) => JSON.stringify(o, null, pretty ? 2 : 0);
     // A facility-partition bundle. Emulates #5497: an entry naming DEFAULT/... is 403 on THAT entry in a batch (outer 200) and refuses a transaction whole (403, nothing stored).
     const bundle = (send, role, body) => {
-      if (role !== 'w') return send(403);
+      if (role !== 'w' || bundlesDenied) return send(403);
       const b = JSON.parse(body);
       const foreign = (u) => u.startsWith('DEFAULT/');
       const entryFor = (rq) => {
@@ -459,7 +467,7 @@ async function runScript(opts) {
   const [a, b] = await engines(opts);
   const dir = mkdtempSync(join(tmpdir(), 'fcp-sh-'));
   try {
-    let s = renderProbeScript({ tenantA: 'fc-a-1', tenantB: 'fc-b-1', partition: 'probe-site', retrySeconds: 0 });
+    let s = renderProbeScript({ tenantA: 'fc-a-1', tenantB: 'fc-b-1', partition: 'probe-site', retrySeconds: 0, bundlesGranted: 'bundlesGranted' in opts ? opts.bundlesGranted : true });
     s = s.replace(engineBase('fc-a-1'), `http://127.0.0.1:${a.address().port}/fhir`).replace(engineBase('fc-b-1'), `http://127.0.0.1:${b.address().port}/fhir`);
     writeFileSync(join(dir, 'probe.sh'), s);
     writeFileSync(join(dir, 'hdrA'), 'Authorization: Bearer A|w\n');
@@ -554,7 +562,7 @@ test('under sh+curl, a writer the engine REFUSES fails (c) and a leaky engine fa
 // phaseProbe: tokens in files, never on a command line or in output
 
 const probeCfg = (over = {}) => ({ cpUrl: 'https://cp.example.test', cpToken: CP_TOKEN, stamp: 'dev01', a: 'fc-a-1', b: 'fc-b-1', partition: 'probe-site',
-  issuerPath: '/auth', aksRg: 'rg-x', aksName: 'aks-lhds-dev01', aksSub: '', retryS: 0, ...over });
+  issuerPath: '/auth', aksRg: 'rg-x', aksName: 'aks-lhds-dev01', aksSub: '', retryS: 0, roleMap: GRANTED_MAP, ...over });
 
 test('phaseProbe: tokens go ONLY into 0600 files (writer for A, reader for B), never into az args; stdout carries step lines and no token; the temp dir is deleted; both clients disabled', async () => {
   const cp = cpFake();
@@ -957,4 +965,194 @@ test('under sh+curl: kubectl Forbidden -> unreadable=forbidden; kubectl failing 
     assert.ok(!/Forbidden|Unauthorized|cannot list/.test(r.out), r.out);
     assert.ok(r.out.split('\n').filter(Boolean).every((l) => l.startsWith('PROBE ')), r.out);
   }
+});
+
+// ---- #5563: bundles stay DENIED until W08a adds per-entry authorization ----------------------------------------------------------
+
+const DENIED_OK = ALL_OK.split('\n').filter((l) => !/step=(j_ctrl|j|k|l) /.test(l)).concat('PROBE step=j_denied status=403').join('\n');
+const jdOf = (status, opts = { bundlesGranted: false }) => judge(parseProbeLogs(swap(DENIED_OK, 'PROBE step=j_denied status=403', `PROBE step=j_denied status=${status}`)), opts);
+const verdictsDenied = (logs) => Object.fromEntries(judge(parseProbeLogs(logs), { bundlesGranted: false }).results.map((r) => [r.step, r.verdict]));
+
+test('fixture shape: DENIED_OK is ALL_OK minus exactly the four bundle lines plus one j_denied line (breaks if the filter drops or keeps a wrong line, which would make the denied-branch tests vacuous)', () => {
+  assert.equal(ALL_OK.split('\n').length - DENIED_OK.split('\n').length, 3); // -4 bundle lines, +1 j_denied
+  assert.equal(/step=(j_ctrl|j|k|l) /.test(DENIED_OK), false);
+  assert.match(DENIED_OK, /^PROBE step=j_denied status=403$/m);
+});
+
+test('judge (denied): j_ctrl/j/k/l are NOT_APPLICABLE with the exact reason, j_denied PASSES, the run exits 0 (breaks if a bundle step is reported pass/unmeasured, or the reason text drifts)', () => {
+  const v = judge(parseProbeLogs(DENIED_OK), { bundlesGranted: false });
+  assert.deepEqual(v.results.map((r) => `${r.step}:${r.verdict}`),
+    ['a:pass', 'b:pass', 'c:pass', 'd:pass', 'e:pass', 'f_ctrl:pass', 'f:pass', 'g:pass', 'h:pass', 'i:pass', 'j_ctrl:not_applicable', 'j:not_applicable', 'k:not_applicable', 'l:not_applicable', 'j_denied:pass']);
+  assert.equal(v.code, 0);
+  assert.equal(BUNDLES_DENIED_NOTE, 'bundles denied by policy (no role grants $batch/$transaction; per-entry authz is W08a, #5563)');
+  for (const k of ['j_ctrl', 'j', 'k', 'l']) assert.equal(v.results.find((r) => r.step === k).note, BUNDLES_DENIED_NOTE, k);
+});
+
+test('judge (denied): j_denied OUTER 403 = PASS; any 2xx is a DEFECT exit 1; every other status is UNMEASURED exit 2 (breaks if 200 is accepted, or if 401/404/500/503/000 is read as a pass or a defect)', () => {
+  assert.equal(jdOf(403).results.find((r) => r.step === 'j_denied').verdict, 'pass');
+  assert.equal(jdOf(403).code, 0);
+  for (const st of [200, 201, 204]) {
+    const r = jdOf(st);
+    assert.equal(r.results.find((x) => x.step === 'j_denied').verdict, 'fail', `status ${st}`);
+    assert.match(r.results.find((x) => x.step === 'j_denied').note, /BUNDLES LIVE WITHOUT PER-ENTRY AUTHZ/);
+    assert.equal(r.code, 1, `status ${st}`);
+  }
+  for (const st of ['000', 401, 404, 500, 503, 400]) {
+    const r = jdOf(st);
+    assert.equal(r.results.find((x) => x.step === 'j_denied').verdict, 'unmeasured', `status ${st}`);
+    assert.equal(r.code, 2, `status ${st}`);
+  }
+  const none = judge(parseProbeLogs(DENIED_OK.replace('PROBE step=j_denied status=403', '')), { bundlesGranted: false });
+  assert.equal(none.results.find((x) => x.step === 'j_denied').verdict, 'unmeasured');
+  assert.equal(none.code, 2);
+});
+
+test('overallCode: NOT_APPLICABLE is never a pass: a run of ONLY not_applicable steps is 2 (breaks if the all-NA run exits 0); a pass beside NAs is 0; a fail beside NAs is 1; an unmeasured beside a pass is 2', () => {
+  const NA = { step: 'x', verdict: 'not_applicable' };
+  assert.equal(overallCode([NA, { ...NA }, { ...NA }]), 2);
+  assert.equal(overallCode([]), 2);
+  assert.equal(overallCode([NA, { step: 'a', verdict: 'pass' }]), 0);
+  assert.equal(overallCode([NA, { step: 'a', verdict: 'fail' }]), 1);
+  assert.equal(overallCode([{ step: 'a', verdict: 'pass' }, { step: 'b', verdict: 'unmeasured' }]), 2);
+});
+
+test('judge (denied): NA steps cannot rescue a broken run: a failing a is exit 1, an unmeasured a is exit 2, and no logs at all is exit 2 (breaks if NA counts as pass)', () => {
+  assert.equal(judge(parseProbeLogs(swap(DENIED_OK, 'PROBE step=a status=200', 'PROBE step=a status=500')), { bundlesGranted: false }).code, 1);
+  assert.equal(judge(parseProbeLogs(swap(DENIED_OK, 'PROBE step=a status=200', 'PROBE step=a status=000')), { bundlesGranted: false }).code, 2);
+  const empty = judge(parseProbeLogs(''), { bundlesGranted: false });
+  assert.equal(empty.code, 2);
+  assert.equal(empty.results.filter((r) => r.verdict === 'pass').length, 0);
+});
+
+test('judge (denied): stray j_ctrl/j/k/l lines in the pod logs are ignored, never judged (breaks if the denied branch still judges the granted-branch lines)', () => {
+  const v = verdictsDenied(`${DENIED_OK}\nPROBE step=j status=200 outer=200`);
+  assert.equal(v.j, 'not_applicable');
+});
+
+test('judge (granted): j_denied is NOT reported and NOT judged; j_ctrl/j/k/l are judged exactly as before (breaks if j_denied appears in the granted list, or a stray j_denied 200 fails a granted run)', () => {
+  const v = judge(parseProbeLogs(`${ALL_OK}\nPROBE step=j_denied status=200`), { bundlesGranted: true });
+  assert.equal(v.results.some((r) => r.step === 'j_denied'), false);
+  assert.deepEqual(v.results.map((r) => r.verdict), Array(14).fill('pass'));
+  assert.equal(v.code, 0);
+  assert.equal(judge(parseProbeLogs(ALL_OK)).results.some((r) => r.step === 'j_denied'), false, 'the default is the granted branch');
+});
+
+test('judge (unknown, bundlesGranted null): all five bundle steps are UNMEASURED and the run is 2 even though a..i passed (breaks if an unreadable role map falls through to pass or to NA)', () => {
+  const v = judge(parseProbeLogs(ALL_OK), { bundlesGranted: null, bundlesError: 'role map unreadable (ENOENT)' });
+  assert.deepEqual(v.results.filter((r) => r.verdict === 'unmeasured').map((r) => r.step), ['j_ctrl', 'j', 'k', 'l', 'j_denied']);
+  assert.equal(v.results.filter((r) => r.verdict === 'pass').length, 10);
+  assert.equal(v.code, 2);
+  assert.match(v.results.find((r) => r.step === 'j').note, /role map unreadable \(ENOENT\)/);
+});
+
+test('readBundlesGranted lifts the answer from the file: $batch OR $transaction in any role = granted; neither = denied (breaks if only one op is looked for, or a role id is matched instead of operations)', () => {
+  assert.deepEqual(readBundlesGranted(GRANTED_MAP), { granted: true });
+  assert.deepEqual(readBundlesGranted(mapFile('tx.json', [{ id: 'a', operations: ['$transaction'] }])), { granted: true });
+  assert.deepEqual(readBundlesGranted(DENIED_MAP), { granted: false });
+  // a role NAMED like the op, with no such operation, grants nothing
+  assert.deepEqual(readBundlesGranted(mapFile('named.json', [{ id: '$batch', operations: ['$export'] }])), { granted: false });
+});
+
+test('readBundlesGranted: a missing file, bad JSON or an unexpected shape is an ERROR (UNMEASURED), never granted:false (breaks if a read failure is read as "denied", which would let j_denied pass over nothing)', () => {
+  const bad = [
+    join(MAP_DIR, 'nope.json'),
+    mapFile('junk.json', '{not json'),
+    mapFile('noroles.json', '{"version":"x"}'),
+    mapFile('empty.json', []),
+    mapFile('opsstr.json', [{ id: 'a', operations: '$batch' }]),
+    mapFile('opsmissing.json', [{ id: 'a' }]),
+    mapFile('opsnum.json', [{ id: 'a', operations: [1] }]),
+    mapFile('null.json', 'null'),
+  ];
+  for (const f of bad) {
+    const r = readBundlesGranted(f);
+    assert.equal(typeof r.error, 'string', f);
+    assert.equal('granted' in r, false, f);
+  }
+});
+
+test('the REAL role map in the repo is readable and well-formed (documentation guard, not a claim about its value: it reads without error and yields a boolean)', () => {
+  const r = readBundlesGranted(DEFAULT_ROLE_MAP);
+  assert.equal(r.error, undefined);
+  assert.equal(typeof r.granted, 'boolean');
+  // Lifted, not transcribed: an independent read of the same file agrees.
+  const roles = JSON.parse(src('apps/loom-health-cp/src/auth/role-scope-map.v1.json')).roles;
+  assert.equal(r.granted, roles.flatMap((x) => x.operations).some((o) => o === '$batch' || o === '$transaction'));
+});
+
+test('renderProbeScript: bundlesGranted is true|false|null only, and each value selects exactly its bundle steps (breaks if a truthy string selects granted, or denied still runs j_ctrl)', () => {
+  const mk = (b) => renderProbeScript({ tenantA: 'fc-a-1', tenantB: 'fc-b-1', partition: 'probe-site', bundlesGranted: b });
+  assert.throws(() => mk('yes'), /bundlesGranted/);
+  assert.match(mk(true), /^BUNDLES=granted$/m);
+  assert.match(mk(false), /^BUNDLES=denied$/m);
+  assert.match(mk(null), /^BUNDLES=unknown$/m);
+  assert.match(renderProbeScript({ tenantA: 'fc-a-1', tenantB: 'fc-b-1', partition: 'probe-site' }), /^BUNDLES=granted$/m, 'default is granted');
+});
+
+const runPhase = async (over, logs, cp = cpFake()) => {
+  const root = mkdtempSync(join(tmpdir(), 'fcp-root-'));
+  const seen = {};
+  const exec = async (_c, _a, o) => { seen.script = readFileSync(join(o.cwd, 'probe.sh'), 'utf8'); return { code: 0, stdout: JSON.stringify({ exitCode: 0, logs }), stderr: '' }; };
+  try { return { r: await capture(() => phaseProbe(probeCfg(over), { ...cp.deps, exec, tmpRoot: root })), seen }; } finally { rmSync(root, { recursive: true, force: true }); }
+};
+
+test('phaseProbe (denied map): the pod is told BUNDLES=denied, the bundle steps print NOT_APPLICABLE, j_denied PASS, VERDICT PASS (breaks if the runner does not pass the flag or reports NA as PASS)', async () => {
+  const { r, seen } = await runPhase({ roleMap: DENIED_MAP }, DENIED_OK);
+  assert.equal(r.code, 0, r.text);
+  assert.match(seen.script, /^BUNDLES=denied$/m);
+  assert.match(r.text, /step j_ctrl NOT_APPLICABLE /);
+  assert.match(r.text, /step l NOT_APPLICABLE .*per-entry authz is W08a, #5563/);
+  assert.match(r.text, /step j_denied PASS expect=403 got=403/);
+  assert.match(r.text, /VERDICT PASS/);
+});
+
+test('phaseProbe (denied map): a j_denied 200 is exit 1 and VERDICT FAIL (breaks if the live-bundle defect is not fatal)', async () => {
+  const { r } = await runPhase({ roleMap: DENIED_MAP }, swap(DENIED_OK, 'PROBE step=j_denied status=403', 'PROBE step=j_denied status=200'));
+  assert.equal(r.code, 1, r.text);
+  assert.match(r.text, /step j_denied FAIL expect=403 got=200/);
+});
+
+test('phaseProbe (granted map): BUNDLES=granted, today\'s j_ctrl/j/k/l are judged and j_denied is absent (breaks if the granted map still runs the denial step)', async () => {
+  const { r, seen } = await runPhase({ roleMap: GRANTED_MAP }, ALL_OK);
+  assert.equal(r.code, 0, r.text);
+  assert.match(seen.script, /^BUNDLES=granted$/m);
+  assert.match(r.text, /step j_ctrl PASS expect=200/);
+  assert.equal(/j_denied/.test(r.text.replace(/the bundle steps[^\n]*/g, '')), false);
+});
+
+test('phaseProbe (unreadable role map): bundle steps UNMEASURED, exit 2, VERDICT UNMEASURED, pod told BUNDLES=unknown, even when every other step passed (breaks if the run passes or defaults to a branch)', async () => {
+  for (const roleMap of [join(MAP_DIR, 'absent.json'), mapFile('shape.json', '{"roles":"x"}')]) {
+    const { r, seen } = await runPhase({ roleMap }, ALL_OK);
+    assert.equal(r.code, 2, r.text);
+    assert.match(seen.script, /^BUNDLES=unknown$/m);
+    assert.match(r.text, /step j_ctrl UNMEASURED /);
+    assert.match(r.text, /step j_denied UNMEASURED /);
+    assert.match(r.text, /VERDICT UNMEASURED/);
+    assert.equal(/lhds-fhir-crud-probe: VERDICT PASS/.test(r.text), false, r.text);
+  }
+});
+
+test('parseArgs: --role-map defaults to the repo role map and an override is honoured (breaks if the flag is ignored)', () => {
+  assert.equal(parseArgs([], {}).roleMap, DEFAULT_ROLE_MAP);
+  assert.equal(parseArgs(['--role-map', '/x/y.json'], {}).roleMap, '/x/y.json');
+});
+
+test('under sh+curl (denied): the script runs ONLY j_denied among the bundle steps; an engine that refuses bundles gives j_denied 403 = PASS (breaks if denied mode still sends the bundle probes)', { skip: !SH && 'sh or curl is not available' }, async () => {
+  const r = await runScript({ bundlesGranted: false, bundlesDenied: true });
+  assert.match(r.out, /^PROBE step=j_denied status=403$/m);
+  assert.equal(/step=(j_ctrl|j|k|l) /.test(r.out), false, r.out);
+  const v = judge(parseProbeLogs(r.out), { bundlesGranted: false });
+  assert.equal(v.code, 0, r.out);
+  assert.equal(v.results.find((x) => x.step === 'j_denied').verdict, 'pass');
+});
+
+test('under sh+curl (denied): an engine whose bundles are LIVE answers j_denied 200 and the run is a DEFECT (breaks if the script misreads the outer status)', { skip: !SH && 'sh or curl is not available' }, async () => {
+  const r = await runScript({ bundlesGranted: false });
+  assert.match(r.out, /^PROBE step=j_denied status=200$/m);
+  assert.equal(judge(parseProbeLogs(r.out), { bundlesGranted: false }).code, 1);
+});
+
+test('under sh+curl (unknown): neither the denial nor any bundle step is sent (breaks if an unmeasured map still probes bundles)', { skip: !SH && 'sh or curl is not available' }, async () => {
+  const r = await runScript({ bundlesGranted: null });
+  assert.equal(/step=(j_ctrl|j|k|l|j_denied) /.test(r.out), false, r.out);
 });
