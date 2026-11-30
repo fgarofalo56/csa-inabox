@@ -600,7 +600,8 @@ test('PLS read-back: ready=true only when the service is Succeeded AND fronts th
   assert.equal(ok.status, 0, ok.out);
   assert.ok(ok.outputs.split('\n').includes('ready=true'), ok.outputs);
   // Breaks if the read uses anything but the id the template computed (a wrong service would be verified instead).
-  assert.match(ok.calls, new RegExp(`network private-link-service show --ids ${PLS.replace(/[/.]/g, '\\$&')}`));
+  // A plain substring check: the id is compared literally, so no regex escaping is involved (CodeQL js/incomplete-sanitization).
+  assert.ok(ok.calls.includes(`network private-link-service show --ids ${PLS}`), ok.calls);
   // Breaks if the frontend-address comparison is dropped: a service on ANOTHER frontend of the load balancer would be accepted and Front Door
   // would reach whatever listens there.
   const wrongIp = runStep(PLSREAD, { az: plsAz({ show: plsOk, ip: '10.60.3.99' }), files });
