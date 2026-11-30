@@ -263,6 +263,8 @@ resource aks 'Microsoft.ContainerService/managedClusters@2025-04-01' = {
 
 output clusterId string = aks.id
 output clusterName string = aks.name
+@description('Node resource group (MC_*): where AKS creates the internal load balancer and, with the azure-pls-create annotation, the FHIR edge router Private Link Service.')
+output nodeResourceGroup string = aks.properties.nodeResourceGroup
 output oidcIssuerUrl string = aks.properties.oidcIssuerProfile.issuerURL
 output clusterIdentityPrincipalId string = clusterIdentity.properties.principalId
 output kubeletIdentityObjectId string = aks.properties.identityProfile.kubeletidentity.objectId

@@ -55,10 +55,11 @@ describe('control-plane.bicep authorization-server infra (W1-4)', () => {
     // #5495: with a Front Door profile the FHIR edge base is the Front Door FHIR endpoint host; the stamp ingress URL is the fallback
     // (no profile: IL5 / DoD). Breaks if the Front Door branch is dropped (the base reverts to the self-signed stamp host) or the fallback is.
     expect(health).toContain("(fdFhirDeploy ? healthFhirEdge!.outputs.fhirEdgeBaseUrl : (empty(cpIngressFqdn) ? '' : 'https://${cpIngressFqdn}'))");
-    // #5560 flag OFF (default): the Front Door arm is unreachable, so the AS aud / fhirUser / discovery stay on the stamp host.
-    // Breaks if the param default flips to true (every isolated gateway gets a Private Link configuration, which ARM refuses) or if
-    // fdFhirDeploy stops requiring the flag (a Front Door profile alone would turn the path on).
-    expect(health).toMatch(/param fhirViaFrontDoorEnabled bool = false\b/);
+    // #5495: the flag defaults ON now that the origin is a Private Link Service on the edge router's AKS internal load balancer (the
+    // network-isolated stamp gateway, #5560, is no longer involved): the AS aud / fhirUser / discovery move to the Front Door host.
+    // Breaks if the param default flips back to false (the FHIR base reverts to the self-signed stamp host, the defect this lane
+    // fixes) or if fdFhirDeploy stops requiring the flag (a Front Door profile alone would turn the path on).
+    expect(health).toMatch(/param fhirViaFrontDoorEnabled bool = true\b/);
     expect(health).toMatch(/var fdFhirDeploy = fhirViaFrontDoorEnabled && cpDeploy/);
     expect(health).toContain('healthStamp!.outputs.stamp.ingressPublicFqdn');
     expect(health).toContain("var cpAuthAsClientId = string(controlPlaneConfig.?authAsClientId ?? '')");

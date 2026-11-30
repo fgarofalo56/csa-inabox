@@ -45,8 +45,8 @@ param extraAllowedFqdns array = []
 @description('Resource ids of additional VNets (for example the hub that hosts the control plane) to link to every private DNS zone so they resolve stamp endpoints privately.')
 param extraDnsLinkVnetIds array = []
 
-@description('Front Door Premium reaches the stamp App Gateway over Private Link (#5495): create the dedicated Private Link subnet (snet-agw-pl, a /24 distinct from the gateway subnet, which Learn requires) with Private Link service network policies disabled. false = no such subnet.')
-param frontDoorPrivateLinkEnabled bool = false
+@description('#5495: Front Door Premium reaches the FHIR edge router through a Private Link Service on the AKS internal load balancer (AKS creates the service, edge-router.bicep). true = create the dedicated NAT subnet for it (snet-fhir-pls, a /24, Private Link service network policies Disabled: Learn private-link-service-overview requires it for the NAT IP configuration). false = no such subnet. The stamp App Gateway is NETWORK-ISOLATED (EnableApplicationGatewayNetworkIsolation) and takes no Private Link configuration, so nothing here touches it.')
+param fhirPlsEnabled bool = false
 
 @description('#5495 decision 3: the gateway public listener is reachable from Front Door only. true = the NSG on the gateway subnet carries NO Internet allow for 80/443 and an explicit Internet deny, so no internet path to the gateway bypasses the Front Door WAF. deploy-health sets it only after a fail-closed read through Front Door (and keeps it set on a stamp that is already locked). The GatewayManager and AzureLoadBalancer rules App Gateway v2 requires are never removed.')
 param publicListenerLocked bool = false
@@ -65,9 +65,9 @@ var pePrefix = cidrSubnet(vnetAddressPrefix, 24, 4)
 var pgPrefix = cidrSubnet(vnetAddressPrefix, 24, 5)
 var agwPrefix = cidrSubnet(vnetAddressPrefix, 24, 6)
 var fwPrefix = cidrSubnet(vnetAddressPrefix, 26, 28)
-// #5495: Private Link subnet of the gateway (Front Door origin). /24 idx9, the previous note's "next free".
-var agwPlPrefix = cidrSubnet(vnetAddressPrefix, 24, 9)
-// Allocation map (10.60.0.0/16): /22 idx0 = .0-.3, /24 idx4 pe, 5 pg, 6 agw, 9 agw-pl (#5495), /26 idx28 = 10.60.7.0/26 (fw). idx8 was the certificate-script subnet removed in #5345: do not reuse it on a stamp deployed before then. Next free /24: idx10.
+// #5495: NAT subnet of the FHIR edge router's Private Link Service (Front Door origin). /24 idx10. idx9 was snet-agw-pl, created by deploy-health run 46342664556 for a gateway Private Link configuration ARM refused: it is NOT redeclared and idx9 is NOT reused, because the orphan subnet may still exist on a stamp that ran it (an overlapping prefix would fail the VNet update).
+var plsPrefix = cidrSubnet(vnetAddressPrefix, 24, 10)
+// Allocation map (10.60.0.0/16): /22 idx0 = .0-.3, /24 idx4 pe, 5 pg, 6 agw, 9 RETIRED (snet-agw-pl orphan), 10 fhir-pls (#5495), /26 idx28 = 10.60.7.0/26 (fw). idx8 was the certificate-script subnet removed in #5345: do not reuse it on a stamp deployed before then. Next free /24: idx11.
 
 // Fixed address inside the node subnet for the ingress controller's internal
 // load balancer; the App Gateway backend pool targets it. High host index so it
@@ -349,14 +349,15 @@ resource snetAgw 'Microsoft.Network/virtualNetworks/subnets@2024-05-01' = {
   dependsOn: [snetPostgres]
 }
 
-// Private Link configuration subnet of the stamp App Gateway (#5495). Learn (application-gateway/private-link-configure):
-// a dedicated subnet that is NOT the gateway subnet, with Private Link service network policies Disabled (a template
-// deployment must set that itself; only the portal does it for you).
-resource snetAgwPl 'Microsoft.Network/virtualNetworks/subnets@2024-05-01' = if (frontDoorPrivateLinkEnabled) {
+// NAT subnet of the FHIR edge router's Private Link Service (#5495). AKS creates the service from the Service annotations
+// (edge-router.bicep) and allocates its NAT IP in this subnet (annotation azure-pls-ip-configuration-subnet). Learn
+// (private-link/private-link-service-overview, create-private-link-service-portal): the subnet the NAT IP configuration uses
+// needs privateLinkServiceNetworkPolicies Disabled, which a template deployment must set itself.
+resource snetPls 'Microsoft.Network/virtualNetworks/subnets@2024-05-01' = if (fhirPlsEnabled) {
   parent: vnet
-  name: 'snet-agw-pl'
+  name: 'snet-fhir-pls'
   properties: {
-    addressPrefix: agwPlPrefix
+    addressPrefix: plsPrefix
     privateLinkServiceNetworkPolicies: 'Disabled'
   }
   dependsOn: [snetAgw]
@@ -369,7 +370,7 @@ resource snetAks 'Microsoft.Network/virtualNetworks/subnets@2024-05-01' = {
     addressPrefix: aksPrefix
     routeTable: useFirewall ? { id: routeTable.id } : null
   }
-  dependsOn: [snetAgw, snetAgwPl]
+  dependsOn: [snetAgw, snetPls]
 }
 
 // ── Private DNS zones + links ────────────────────────────────────────────────
@@ -429,8 +430,8 @@ output aksSubnetId string = snetAks.id
 output peSubnetId string = snetPe.id
 output postgresSubnetId string = snetPostgres.id
 output agwSubnetId string = snetAgw.id
-@description('Private Link subnet of the gateway; empty when Front Door Private Link is not enabled.')
-output agwPrivateLinkSubnetId string = frontDoorPrivateLinkEnabled ? snetAgwPl.id : ''
+@description('Name of the NAT subnet of the FHIR edge router Private Link Service; empty when fhirPlsEnabled is false.')
+output plsSubnetName string = fhirPlsEnabled ? snetPls.name : ''
 output ingressIlbIp string = ingressIlbIp
 output routeTableId string = useFirewall ? routeTable.id : ''
 output firewallPrivateIp string = useFirewall ? firewall!.properties.ipConfigurations[0].properties.privateIPAddress : ''

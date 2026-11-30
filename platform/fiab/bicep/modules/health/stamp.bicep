@@ -93,8 +93,8 @@ param issuedTlsSecretUri string = ''
 @maxValue(1000000)
 param wafClientRateLimitPerMinute int = 6000
 
-@description('#5495: Front Door Premium reaches the gateway over Private Link (the FHIR base is served through Front Door). true = the gateway gets a Private Link configuration on its public frontend and an HTTP listener for that path, and the network gets the Private Link subnet. Decided by health.bicep from inputs only.')
-param frontDoorPrivateLinkEnabled bool = false
+@description('#5495: Front Door Premium reaches the FHIR edge router through a Private Link Service on the AKS internal load balancer. true = the network gets the NAT subnet for that service (the service itself is created by AKS from the edge router Service annotations). The stamp App Gateway gets NO Private Link configuration (it is network-isolated and ARM refuses one, #5560). Decided by health.bicep from inputs only.')
+param fhirPlsEnabled bool = false
 
 @description('#5495 decision 3: the gateway public listener is reachable from Front Door only (NSG, network.bicep). deploy-health sets it after a fail-closed read through Front Door.')
 param publicListenerLocked bool = false
@@ -225,7 +225,7 @@ module network 'network.bicep' = {
     egressMode: egressMode
     acrLoginServer: acrLoginServer
     acrPrivateLinkEnabled: acrPrivateLinkEnabled
-    frontDoorPrivateLinkEnabled: frontDoorPrivateLinkEnabled
+    fhirPlsEnabled: fhirPlsEnabled
     publicListenerLocked: publicListenerLocked
     extraAllowedFqdns: extraAllowedFqdns
     extraDnsLinkVnetIds: extraDnsLinkVnetIds
@@ -408,8 +408,6 @@ module ingress 'ingress.bicep' = {
     issuedTlsSecretUri: issuedTlsSecretUri
     issuedCertificateName: issuedCertificateName
     wafClientRateLimitPerMinute: wafClientRateLimitPerMinute
-    frontDoorPrivateLinkEnabled: frontDoorPrivateLinkEnabled
-    privateLinkSubnetId: network.outputs.agwPrivateLinkSubnetId
     keyVaultId: keyvault.outputs.vaultId
     minCapacity: p.agwMin
     maxCapacity: p.agwMax
@@ -464,10 +462,10 @@ output stamp object = {
   ingressTlsSecretUri: ingress.outputs.tlsSecretUri
   ingressTlsExpectedIssuedSecretUri: ingress.outputs.tlsExpectedIssuedSecretUri
   wafPolicyId: ingress.outputs.wafPolicyId
-  // #5495: what the Front Door origin points at (empty / 0 when Front Door Private Link is not enabled).
   ingressGatewayId: ingress.outputs.gatewayId
-  ingressFrontendName: ingress.outputs.privateLinkFrontendName
-  ingressFrontDoorPort: ingress.outputs.frontDoorListenerPort
+  // #5495: the FHIR edge router's Private Link Service (the Front Door origin). AKS creates it in the node resource group, named by the Service annotation; the NAT subnet is network.bicep snet-fhir-pls. plsSubnetName is empty when fhirPlsEnabled is false.
+  aksNodeResourceGroup: aks.outputs.nodeResourceGroup
+  plsSubnetName: network.outputs.plsSubnetName
   ingressPublicListenerLocked: publicListenerLocked
 }
 
