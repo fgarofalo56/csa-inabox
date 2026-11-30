@@ -37,10 +37,10 @@ function ranges() {
 
 test('the lift found the default prefix and the subnet plan (positive control)', () => {
   assert.ok(defaultPrefix, 'param vnetAddressPrefix default not found');
-  // Breaks at 5 or 7: a dropped OR an added cidrSubnet var changes the count (aks, pe, pg, agw, fw, agwPl; agwPl is the #5495 Private Link subnet).
-  assert.equal(subnetVars.length, 6, `expected exactly 6 cidrSubnet vars (aks, pe, pg, agw, fw, agwPl), got ${subnetVars.length}: ${subnetVars.map((m) => m[1]).join(',')}`);
+  // Breaks at 5 or 7: a dropped OR an added cidrSubnet var changes the count (aks, pe, pg, agw, fw, pls; pls is the #5495 Private Link Service NAT subnet).
+  assert.equal(subnetVars.length, 6, `expected exactly 6 cidrSubnet vars (aks, pe, pg, agw, fw, pls), got ${subnetVars.length}: ${subnetVars.map((m) => m[1]).join(',')}`);
   // Breaks if any of these six names is renamed or removed while the count stays 6.
-  assert.deepEqual(subnetVars.map((m) => m[1]).sort(), ['agwPlPrefix', 'agwPrefix', 'aksPrefix', 'fwPrefix', 'pePrefix', 'pgPrefix']);
+  assert.deepEqual(subnetVars.map((m) => m[1]).sort(), ['agwPrefix', 'aksPrefix', 'fwPrefix', 'pePrefix', 'pgPrefix', 'plsPrefix']);
 });
 
 test('every subnet sits inside the VNet prefix', () => {
