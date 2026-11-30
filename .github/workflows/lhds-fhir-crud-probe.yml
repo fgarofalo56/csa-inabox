@@ -39,6 +39,11 @@ name: lhds fhir crud probe
 #   k  POST batch at the facility base, entry GET DEFAULT/_history         outer 200, entry 403     a 2xx entry, or a history Bundle in it, is a leak
 #   l  POST transaction at the facility base: valid POST Patient + GET DEFAULT/Patient/<g id>   outer 403, and a search by the valid entry's unique
 #      identifier returns total 0 (rolled back); a 2xx outer, or total > 0, is a defect. A control search (_id of the c Patient) must return 1.
+#   j_denied POST the same single-entry same-partition batch at the facility base, writer token A    OUTER 403   #5563: runs ONLY when no role grants $batch/$transaction;
+#      a 2xx is a DEFECT (bundles live with no per-entry authz, W08a); any other status is UNMEASURED.
+#   BUNDLES (#5563): the runner reads apps/loom-health-cp/src/auth/role-scope-map.v1.json (never a transcribed list) and computes bundlesGranted = some role's
+#   `operations` lists $batch or $transaction, then tells the pod. Not granted (today): j_denied runs and j_ctrl/j/k/l are reported NOT_APPLICABLE
+#   (not a pass, not a failure; a run of only NOT_APPLICABLE steps is never PASS). Granted: j_ctrl/j/k/l as below, no j_denied. Map unreadable or odd: UNMEASURED.
 #   A 403 counts as a PASS only when its paired positive control passed (c+d for e, f_ctrl for f, j_ctrl for j, k and l); i's 404 only after d and h passed.
 #   For j_ctrl, j and k `got` is the ENTRY status (the outer batch is 200); for l it is the OUTER status.
 #   c retries ONLY while the answer is 403 or 503 (a PDP that has not loaded the new bundle yet; the response cannot tell that from a real

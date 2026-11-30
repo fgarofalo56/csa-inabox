@@ -20,13 +20,16 @@
  * (deploy-integrity R7: an outcome that was not established is never reported as a defect or as a pass).
  *
  * Args: --phase --cp-url --stamp --tenant-a --tenant-b [--partition] [--owned-file] [--outputs-file] [--timeout-s]
- *       [--issuer-path] [--aks-rg --aks-name --aks-subscription] [--retry-s] [--engine-image-pin]
+ *       [--issuer-path] [--aks-rg --aks-name --aks-subscription] [--retry-s] [--engine-image-pin] [--role-map]
+ * Bundles (#5563): the runner lifts apps/loom-health-cp/src/auth/role-scope-map.v1.json and computes bundlesGranted (some role lists $batch or
+ * $transaction in `operations`); the pod script is told the result, since the pod has no checkout. Not granted: j_denied runs and j_ctrl/j/k/l are NOT_APPLICABLE.
  * Bearer: env LHDS_CP_TOKEN only.
  */
 import { appendFileSync, chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { cpCall, disableClient, discoverIssuer, mintTenantToken, MintError, verdictLines, redact, SLUG_RE } from './mint-tenant-token.mjs';
 import { readOwned } from './lhds-edge-probe-run.mjs';
 import { runDestroy } from '../../csa-loom/health-tenant-destroy.mjs';
@@ -76,7 +79,11 @@ export const READER = Object.freeze({ scope: 'system/*.rs', allowedScopes: ['sys
  * the rule that fired goes to the audit record only) for every PDP deny. So a tenant mismatch (e) and a missing role/scope (f) both read 403
  * here; the reason (`tenant-mismatch`, `scope-denied`) is in the engine's audit log, not in the response.
  */
-export const EXPECT = Object.freeze({ a: 200, b: 401, c: 201, d: 200, e: 403, f_ctrl: 200, f: 403, g: 201, h: 200, i: 404, j_ctrl: 200, j: 403, k: 403, l: 403 });
+export const EXPECT = Object.freeze({ a: 200, b: 401, c: 201, d: 200, e: 403, f_ctrl: 200, f: 403, g: 201, h: 200, i: 404, j_ctrl: 200, j: 403, k: 403, l: 403, j_denied: 403 });
+/** The bundle steps whose meaning depends on whether any role grants $batch/$transaction. */
+export const BUNDLE_STEPS = Object.freeze(['j_ctrl', 'j', 'k', 'l']);
+export const BUNDLES_DENIED_NOTE = 'bundles denied by policy (no role grants $batch/$transaction; per-entry authz is W08a, #5563)';
+export const DEFAULT_ROLE_MAP = resolve(dirname(fileURLToPath(import.meta.url)), '../../../apps/loom-health-cp/src/auth/role-scope-map.v1.json');
 export const STEP_TITLES = Object.freeze({
   a: 'GET /fhir/metadata, no token',
   b: 'POST Patient, no token',
@@ -94,8 +101,24 @@ export const STEP_TITLES = Object.freeze({
   j: 'POST batch at the facility base, writer token A, entry GET DEFAULT/Patient/<g id> (entry must be 403, outer 200)',
   k: 'POST batch at the facility base, writer token A, entry GET DEFAULT/_history (entry must be 403, no history Bundle)',
   l: 'POST transaction at the facility base: valid POST Patient + GET DEFAULT/Patient/<g id> (whole bundle 403, valid entry rolled back)',
+  // #5563: only when no role grants $batch/$transaction. `got` is the OUTER status.
+  j_denied: 'POST the same single-entry same-partition batch at the facility base, writer token A (OUTER 403: bundles are denied until W08a)',
 });
 const STEP_ORDER = Object.keys(EXPECT);
+
+/**
+ * Lift bundlesGranted from the role map the repo ships (never a transcribed list). Returns { granted: boolean } or { error }. An unreadable file or
+ * an unexpected shape is an error, so the bundle steps are UNMEASURED and never a pass.
+ */
+export function readBundlesGranted(path) {
+  let m;
+  try { m = JSON.parse(readFileSync(path, 'utf8')); } catch (e) { return { error: `role map unreadable (${redact(e?.code ?? e?.name ?? 'error', 40)})` }; }
+  const roles = m?.roles;
+  if (!Array.isArray(roles) || roles.length === 0 || !roles.every((r) => r && typeof r === 'object' && Array.isArray(r.operations) && r.operations.every((o) => typeof o === 'string'))) {
+    return { error: 'role map has an unexpected shape (need a non-empty roles[] whose every role has operations: string[])' };
+  }
+  return { granted: roles.some((r) => r.operations.includes('$batch') || r.operations.includes('$transaction')) };
+}
 
 const mkSay = (deps) => { const out = deps.out ?? ((s) => console.log(s)); return (s) => out(`lhds-fhir-crud-probe: ${s}`); };
 
@@ -108,7 +131,7 @@ export function parseArgs(argv, env) {
     partition: pick('partition', 'probe-site'), ownedFile: pick('owned-file'), outputsFile: pick('outputs-file'),
     timeoutS: Number.parseInt(pick('timeout-s', '1500'), 10), issuerPath: pick('issuer-path', '/auth'),
     aksRg: pick('aks-rg'), aksName: pick('aks-name'), aksSub: pick('aks-subscription'), retryS: Number.parseInt(pick('retry-s', '300'), 10),
-    enginePin: pick('engine-image-pin'),
+    enginePin: pick('engine-image-pin'), roleMap: pick('role-map', DEFAULT_ROLE_MAP),
     cpToken: String(env.LHDS_CP_TOKEN ?? '').replace(/[\r\n]/g, ''),
   };
 }
@@ -262,7 +285,8 @@ export async function phaseCreate(c, deps = {}) {
  * Step (c) retries ONLY while the answer is 403 or 503, the two statuses a PDP that has not loaded the just-published bundle can produce (the
  * response does not say which rule fired), for at most `retrySeconds`, and prints every attempt.
  */
-export function renderProbeScript({ tenantA, tenantB, partition, retrySeconds = 300 }) {
+export function renderProbeScript({ tenantA, tenantB, partition, retrySeconds = 300, bundlesGranted = true }) {
+  if (bundlesGranted !== true && bundlesGranted !== false && bundlesGranted !== null) throw new Error('renderProbeScript: bundlesGranted must be true, false or null');
   for (const [k, v] of Object.entries({ tenantA, tenantB })) if (!SLUG_RE.test(v)) throw new Error(`renderProbeScript: ${k} is not a tenant slug`);
   if (!PARTITION_RE.test(partition)) throw new Error('renderProbeScript: partition is not a facility name');
   if (!Number.isInteger(retrySeconds) || retrySeconds < 0 || retrySeconds > 420) throw new Error('renderProbeScript: retrySeconds out of range');
@@ -274,6 +298,7 @@ BASE_A='${engineBase(tenantA)}'
 BASE_B='${engineBase(tenantB)}'
 PART='${partition}'
 RETRY_S=${retrySeconds}
+BUNDLES=${bundlesGranted === true ? 'granted' : bundlesGranted === false ? 'denied' : 'unknown'}
 TMP="\${TMPDIR:-/tmp}/lhds-probe.$$"
 HF="$TMP.h"
 BF="$TMP.b"
@@ -429,21 +454,28 @@ fi
 # (j_ctrl, j, k, l) #5497: bundles sent to the FACILITY base must not run an entry in another partition. The outer batch is 200 even
 # when an entry is refused (the 403 is on THAT entry); a transaction with a refused entry is refused whole (403) and rolls back.
 # j_ctrl is the positive control: the same bundle shape with a SAME-partition entry must succeed, or the 403s below prove nothing.
-if [ -n "$PID" ]; then
+if [ "$BUNDLES" = "denied" ] && [ -n "$PID" ]; then
+  # (j_denied) #5563: no role grants $batch/$transaction, so the same single same-partition entry bundle must be refused OUTER 403.
+  req hdrA POST "$BASE_A/$PART" '{"resourceType":"Bundle","type":"batch","entry":[{"request":{"method":"GET","url":"Patient/'"$PID"'"}}]}'
+  echo "PROBE step=j_denied status=$CODE"
+fi
+if [ "$BUNDLES" = "granted" ] && [ -n "$PID" ]; then
   req hdrA POST "$BASE_A/$PART" '{"resourceType":"Bundle","type":"batch","entry":[{"request":{"method":"GET","url":"Patient/'"$PID"'"}}]}'
   OUTER=$CODE; entry_status
   if body_has_id "$PID"; then IDM=yes; else IDM=no; fi
   echo "PROBE step=j_ctrl status=$ESTAT id_match=$IDM outer=$OUTER"
 fi
-if [ -n "$GID" ]; then
+if [ "$BUNDLES" = "granted" ] && [ -n "$GID" ]; then
   req hdrA POST "$BASE_A/$PART" '{"resourceType":"Bundle","type":"batch","entry":[{"request":{"method":"GET","url":"DEFAULT/Patient/'"$GID"'"}}]}'
   OUTER=$CODE; entry_status
   echo "PROBE step=j status=$ESTAT outer=$OUTER"
 fi
-req hdrA POST "$BASE_A/$PART" '{"resourceType":"Bundle","type":"batch","entry":[{"request":{"method":"GET","url":"DEFAULT/_history"}}]}'
-OUTER=$CODE; entry_status; body_hist
-echo "PROBE step=k status=$ESTAT outer=$OUTER hist=$HIST"
-if [ -n "$GID" ] && [ -n "$PID" ]; then
+if [ "$BUNDLES" = "granted" ]; then
+  req hdrA POST "$BASE_A/$PART" '{"resourceType":"Bundle","type":"batch","entry":[{"request":{"method":"GET","url":"DEFAULT/_history"}}]}'
+  OUTER=$CODE; entry_status; body_hist
+  echo "PROBE step=k status=$ESTAT outer=$OUTER hist=$HIST"
+fi
+if [ "$BUNDLES" = "granted" ] && [ -n "$GID" ] && [ -n "$PID" ]; then
   MARK="rb-$PID-$$"
   req hdrA POST "$BASE_A/$PART" '{"resourceType":"Bundle","type":"transaction","entry":[{"resource":{"resourceType":"Patient","identifier":[{"system":"urn:loom:probe","value":"'"$MARK"'"}],"name":[{"family":"Probe","given":["Rollback"]}]},"request":{"method":"POST","url":"Patient"}},{"request":{"method":"GET","url":"DEFAULT/Patient/'"$GID"'"}}]}'
   TXC=$CODE
@@ -513,6 +545,16 @@ export function judgeEngineImage(parsed, { tenants, pin = '' }) {
   return res('reported', `engines run ${runs}; the control plane pin is ${pin ? `${pin}, a tag` : 'not supplied'}, so whether that is the current build is NOT judged`);
 }
 
+/**
+ * The run's exit code from step verdicts: 1 if any step failed, 2 if any is unmeasured, and 0 ONLY if at least one step passed. A
+ * `not_applicable` step is neither a pass nor a failure, so a run made only of them is 2, never 0.
+ */
+export function overallCode(list) {
+  if (list.some((r) => r.verdict === 'fail')) return 1;
+  if (list.some((r) => r.verdict === 'unmeasured') || !list.some((r) => r.verdict === 'pass')) return 2;
+  return 0;
+}
+
 const UNAVAILABLE = (s) => s === 0 || s === 503; // curl could not get an answer (000), or the engine/PDP said it could not decide
 
 /**
@@ -520,7 +562,7 @@ const UNAVAILABLE = (s) => s === 0 || s === 503; // curl could not get an answer
  * `unmeasured` (no answer, or an answer that cannot support the claim). The denials (e, f) count as a pass ONLY when the paired positive control
  * showed the engine DOES admit the tenant: a 403 from a PDP that denies everything proves nothing.
  */
-export function judge(parsed) {
+export function judge(parsed, { bundlesGranted = true, bundlesError = '' } = {}) {
   const s = parsed.steps;
   const res = {};
   const put = (step, verdict, note) => { res[step] = { step, expect: EXPECT[step], got: s[step]?.status, verdict, note }; };
@@ -597,8 +639,23 @@ export function judge(parsed) {
   else if (i.status !== 404) put('i', 'fail', 'expected 404');
   else if (cOk && dOk && hOk) put('i', 'pass', '');
   else put('i', 'unmeasured', '404 is not evidence while the facility read (d) or the bare-base read (h) did not pass');
-  // ---- #5497: the bundle partition guard. Each rule names the value that breaks it.
   const ok2xx = (n) => n >= 200 && n < 300;
+  // ---- #5563: bundles denied by policy. NOT_APPLICABLE is neither a pass nor a failure (see `code` in finish()).
+  if (bundlesGranted === false) {
+    for (const k of BUNDLE_STEPS) put(k, 'not_applicable', BUNDLES_DENIED_NOTE);
+    // j_denied: the OUTER status. Breaks on: any 2xx (bundles live with no per-entry authz = DEFECT); 403 passes; anything else is UNMEASURED.
+    const jd = s.j_denied;
+    if (!jd) put('j_denied', 'unmeasured', 'no result line for this step (it needs the facility Patient from (c))');
+    else if (ok2xx(jd.status)) put('j_denied', 'fail', `BUNDLES LIVE WITHOUT PER-ENTRY AUTHZ: a batch at the facility base answered ${jd.status} although no role grants $batch/$transaction (W08a, #5563)`);
+    else if (jd.status === 403) put('j_denied', 'pass', '');
+    else put('j_denied', 'unmeasured', `answered ${jd.status}, which neither establishes the denial nor a leak`);
+    return finish();
+  }
+  if (bundlesGranted === null) {
+    for (const k of [...BUNDLE_STEPS, 'j_denied']) put(k, 'unmeasured', `${bundlesError || 'whether any role grants $batch/$transaction is not established'}: the bundle steps are not judged`);
+    return finish();
+  }
+  // ---- #5497: the bundle partition guard. Each rule names the value that breaks it.
   // j_ctrl: the positive control. Outer 200, entry 200 AND the entry is the facility Patient from (c). Breaks on: outer != 200, entry != 200, an entry for another id.
   const jc = s.j_ctrl;
   if (!cOk) put('j_ctrl', 'unmeasured', 'not evaluated: no facility Patient (c) to read inside a bundle');
@@ -636,9 +693,12 @@ export function judge(parsed) {
   else if (l.ctl !== 1) put('l', 'unmeasured', 'the control search (_id of the known Patient) did not return total 1, so a total of 0 would not prove a rollback');
   else if (jcOk) put('l', 'pass', '');
   else put('l', 'unmeasured', 'outer 403 is not evidence while the same-partition positive control (j_ctrl) did not pass');
-  const list = STEP_ORDER.map((k) => res[k]);
-  const code = list.some((r) => r.verdict === 'fail') ? 1 : list.some((r) => r.verdict === 'unmeasured') ? 2 : 0;
-  return { results: list, code };
+  return finish();
+  function finish() {
+    const list = STEP_ORDER.filter((k) => res[k]).map((k) => res[k]);
+    // PASS only if nothing failed, nothing is unmeasured AND at least one applicable step passed: NOT_APPLICABLE alone is never a pass.
+    return { results: list, code: overallCode(list) };
+  }
 }
 
 /** Default az runner: argv array, no shell, stdout/stderr captured, never echoed. */
@@ -688,7 +748,10 @@ export async function phaseProbe(c, deps = {}) {
     process.once('SIGINT', onSig);
     try { chmodSync(dir, 0o700); } catch { /* best effort on filesystems without modes */ }
     const put = (name, text) => { writeFileSync(join(dir, name), text, { mode: 0o600 }); try { chmodSync(join(dir, name), 0o600); } catch { /* as above */ } };
-    put('probe.sh', renderProbeScript({ tenantA: c.a, tenantB: c.b, partition: c.partition, retrySeconds: c.retryS }));
+    const bg = readBundlesGranted(c.roleMap);
+    const bundlesGranted = bg.error ? null : bg.granted;
+    say(bg.error ? `bundles: ${bg.error}; the bundle steps will be UNMEASURED` : `bundles: ${bundlesGranted ? 'a role grants $batch/$transaction' : 'no role grants $batch/$transaction'} (read from the role map)`);
+    put('probe.sh', renderProbeScript({ tenantA: c.a, tenantB: c.b, partition: c.partition, retrySeconds: c.retryS, bundlesGranted }));
     put('hdrA', `Authorization: Bearer ${tokens[c.a]}\n`);
     put('hdrB', `Authorization: Bearer ${tokens[c.b]}\n`);
 
@@ -737,7 +800,7 @@ export async function phaseProbe(c, deps = {}) {
     } else {
       const parsed = parseProbeLogs(scrub(logs, secrets));
       say(`pod exit code ${podExit === undefined ? 'unreported' : redact(podExit, 10)}; step lines parsed: ${Object.keys(parsed.steps).length}`);
-      const v = judge(parsed);
+      const v = judge(parsed, { bundlesGranted, bundlesError: bg.error ?? '' });
       // #5439: the image the engines run comes FIRST, so a stale engine is never read as a bare g/h/i failure.
       const img = judgeEngineImage(parsed, { tenants: [c.a, c.b], pin: c.enginePin });
       say(`step engine_image ${img.verdict.toUpperCase()} pin=${redact(img.pin || 'none', 220)} [image each probed engine pod runs] ${redact(img.note, 600)}`);
