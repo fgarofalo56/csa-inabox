@@ -1534,7 +1534,16 @@ jobs:
             echo "::error::The Private Link Service has no load balancer frontend IP configuration, so it fronts nothing."
             exit 1
           fi
-          az network lb frontend-ip show --ids "$FE" --query privateIPAddress -o tsv > temp/pls-fe-ip.txt 2> temp/pls-fe.err
+          # `az network lb frontend-ip show` does NOT take --ids (measured, deploy-health run 46526938579: "the following arguments
+          # are required: --lb-name, --resource-group/-g, -n/--name"), so the id is split into its parts. A shape that does not
+          # parse is refused, never guessed.
+          FE_RE='^/subscriptions/([^/]+)/resourceGroups/([^/]+)/providers/Microsoft\.Network/loadBalancers/([^/]+)/frontendIPConfigurations/([^/]+)$'
+          if [[ ! "$FE" =~ $FE_RE ]]; then
+            echo "::error::The Private Link Service frontend IP configuration id '$FE' is not a load balancer frontend id, so its address cannot be read. The Front Door origin is NOT created."
+            exit 1
+          fi
+          az network lb frontend-ip show --subscription "${BASH_REMATCH[1]}" -g "${BASH_REMATCH[2]}" --lb-name "${BASH_REMATCH[3]}" -n "${BASH_REMATCH[4]}" \
+            --query privateIPAddress -o tsv > temp/pls-fe-ip.txt 2> temp/pls-fe.err
           RC=$?
           GOTIP=$(tr -d '\r\n ' < temp/pls-fe-ip.txt)
           if [ "$RC" != "0" ] || [ "$GOTIP" != "$ILB" ]; then
@@ -1604,9 +1613,10 @@ jobs:
       # that is the CRUD probe's and Inferno's receipt through this host.
       - name: Verify the FHIR base through Front Door
         id: fhirverify
-        # steps.fhirpls.outputs.ready != 'true' lets the router-not-deployed branch below report itself; whenever the origin was created the
-        # connection must have been approved (a failed approval fails the run and the lock never starts).
-        if: ${{ !cancelled() && steps.edgeapply.outcome == 'success' && (steps.fhirapprove.outcome == 'success' || steps.fhirpls.outputs.ready != 'true') && steps.verdict.outputs.standdown != 'true' && inputs.run_mode == 'full' && steps.hub.outputs.fd_profile != '' && inputs.fhir_via_front_door == true }}
+        # steps.fhirpls.outputs.ready == 'false' (written ONLY when the router was not deployed) lets that branch below report itself; whenever
+        # the origin was created the connection must have been approved (a failed approval fails the run and the lock never starts). A FAILED
+        # read-back writes no ready at all, so this step is skipped instead of waiting ~12 min on an origin that was never created (run 46526938579).
+        if: ${{ !cancelled() && steps.edgeapply.outcome == 'success' && (steps.fhirapprove.outcome == 'success' || steps.fhirpls.outputs.ready == 'false') &&steps.verdict.outputs.standdown != 'true' && inputs.run_mode == 'full' && steps.hub.outputs.fd_profile != '' && inputs.fhir_via_front_door == true }}
         run: |
           set -uo pipefail
           set +e
