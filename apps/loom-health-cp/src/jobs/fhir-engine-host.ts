@@ -493,7 +493,15 @@ export function parseEngineList(logs: string, ns: string): ListedEngine[] {
 
 // ── the host ─────────────────────────────────────────────────────────────────
 
-export class RunCommandFhirEngineHost implements FhirEngineHost {
+/**
+ * The one PostgreSQL Job runner (W3-2 extraction): runs `steps` through a Job as the stamp PG administrator and returns the Job's
+ * output once it printed LOOM_PG_DONE=1. Shared by this host (FHIR role) and the DICOM content-hash adapter; behaviour is unchanged.
+ */
+export interface PgSqlRunner {
+  runPgJob(tenantId: string, steps: PgStep[]): Promise<string>;
+}
+
+export class RunCommandFhirEngineHost implements FhirEngineHost, PgSqlRunner {
   private readonly ns: string;
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly log: (event: string, fields: Record<string, string | number>) => void;
@@ -532,7 +540,7 @@ export class RunCommandFhirEngineHost implements FhirEngineHost {
 
   // PostgreSQL principal, through a Job as lhds-pg-admin ───────────────────────
 
-  private async runPgJob(tenantId: string, steps: PgStep[]): Promise<string> {
+  async runPgJob(tenantId: string, steps: PgStep[]): Promise<string> {
     const t = await this.resolve(tenantId);
     const jobName = `pgp-${tenantId}-${randomBytes(3).toString('hex')}`;
     const manifest = renderPgJobManifest({

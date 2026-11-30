@@ -13,6 +13,7 @@ import { DefaultAzureCredential } from '@azure/identity';
 import { loadIngressCertConfig, scheduleIngressCert } from './tls/ingress-cert.js';
 import { StampIngressTrust } from './tls/stamp-trust.js';
 import { loadTenantArmConfig, tenantArmFromConfig } from './jobs/tenant-arm-config.js';
+import { dicomHostsFromConfig } from './jobs/dicom-tenant-storage.js';
 import { fhirEngineHostFromConfig, loadFhirEngineConfig } from './jobs/fhir-engine-config.js';
 import { loadStampSelfRegistration, scheduleStampSelfRegistration } from './registry/self-register.js';
 import { scheduleEngineReconcile } from './jobs/fhir-engine-reconcile.js';
@@ -52,8 +53,10 @@ function main(): void {
   const tenantArm = tenantArmFromConfig(tenantCfg, cfg.authorityHost);
   // W2-2b B2c: the per-tenant FHIR engine host (ARM runCommand). Off without its images AND the PDP url.
   let fhirEngine;
+  let fhirEngineHost;
   if (engineCfg && cfg.pdpUrl) {
-    fhirEngine = { host: fhirEngineHostFromConfig(engineCfg, tenantCfg, cfg.authorityHost, { stamps: stores.stamps, tenants: stores.tenants, arm: tenantArm }), pdpUrl: cfg.pdpUrl };
+    fhirEngineHost = fhirEngineHostFromConfig(engineCfg, tenantCfg, cfg.authorityHost, { stamps: stores.stamps, tenants: stores.tenants, arm: tenantArm });
+    fhirEngine = { host: fhirEngineHost, pdpUrl: cfg.pdpUrl };
   } else {
     log('fhir_engine.disabled', { reason: !engineCfg ? 'LOOM_HEALTH_CP_FHIR_IMAGE and LOOM_HEALTH_CP_PG_CLIENT_IMAGE unset' : 'LOOM_HEALTH_CP_PDP_URL unset (an engine without a PDP answers 503)' });
   }
@@ -73,6 +76,8 @@ function main(): void {
     authServer: { ...authServerInitFromConfig(cfg, authCfg), ...(stampTrust ? { fetchFhir: stampTrust.fetch } : {}) },
     tenantArm,
     fhirEngine,
+    // W3-2: DICOM storage jobs; the content-hash table needs the PG Job runner, which is the FHIR engine host, so they are on together.
+    dicom: fhirEngineHost ? dicomHostsFromConfig(tenantCfg, cfg.authorityHost, fhirEngineHost) : undefined,
     log,
   });
   const server = createServer((req, res) => {

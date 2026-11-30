@@ -28,6 +28,13 @@
 //   DNS         every private endpoint carries a privatelink zone group; the zone ids
 //               come from the stamp manifest, so the stamp's linked VNets (hub included,
 //               via extraDnsLinkVnetIds) resolve the tenant accounts privately.
+//   dicom       the DICOM pixel layout (W3-2, ADR-004) lives in the tenant pixel account: container `pixel`,
+//               blob path `<tenant>/<yyyy>/<studyUid>/<seriesUid>/<sopUid>` (yyyy = UTC year of receipt),
+//               CMK st-pixel, versioning + 30 d blob/container soft delete (storage.bicep), and a lifecycle
+//               policy `dicom-pixel-tiering` below (hot -> cool, optional archive, old versions purged).
+//               The blob endpoint is built from the environment's storage suffix, never a literal one.
+//               The `dicom_content_hash` table is a SQL object in the tenant database (not ARM): the
+//               control-plane job dicom-tenant.ensure-storage creates it.
 //   quotas      a Log Analytics-free metric alert on the pixel account UsedCapacity at
 //               the tenant's maxStorageGiB (the request-rate quota is enforced at the
 //               edge, W1-6). The alert is a signal, not a hard cap.
@@ -53,6 +60,21 @@ param maxStorageGiB int = 1024
 
 @description('Audit blob retention in days (Unlocked version-level immutability). 2190 = 6 years.')
 param auditRetentionDays int = 2190
+
+@description('DICOM pixel lifecycle: move blobs to Cool this many days after last modification. 0 disables tiering.')
+@minValue(0)
+@maxValue(36500)
+param dicomCoolAfterDays int = 90
+
+@description('DICOM pixel lifecycle: move blobs to Archive this many days after last modification. 0 (default) = never archive: an archived instance needs the 202 rehydration path (W03b lifecycle), so it is opt-in per tenant policy. Ignored unless greater than dicomCoolAfterDays, and ALWAYS ignored when dicomCoolAfterDays is 0 (archive only follows cool).')
+@minValue(0)
+@maxValue(36500)
+param dicomArchiveAfterDays int = 0
+
+@description('DICOM pixel lifecycle: delete NON-current blob versions this many days after they were created. 0 disables. Current versions are never deleted by policy.')
+@minValue(0)
+@maxValue(36500)
+param dicomPurgeVersionsAfterDays int = 365
 
 @description('Action group resource id that receives the capacity alert. Empty = the alert is created with no action.')
 param alertActionGroupId string = ''
@@ -297,6 +319,48 @@ resource hubReceiver 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (
   }
 }
 
+// ── DICOM pixel lifecycle (W3-2) ──────────────────────────────────────────────
+// Scoped to the `pixel/` container prefix. Only actions with a non-zero day count are emitted, and an action
+// KEY (baseBlob / version) is omitted when it would be empty, because ARM rejects an empty action object.
+// When cool AND purge are both 0 there is nothing to do, so the WHOLE POLICY is omitted (no rule is deployed).
+// Archive is ignored when cool is 0.
+var dicomArchiveEffective = dicomArchiveAfterDays > dicomCoolAfterDays && dicomCoolAfterDays > 0 ? dicomArchiveAfterDays : 0
+var dicomBaseBlobActions = union(
+  dicomCoolAfterDays > 0 ? { tierToCool: { daysAfterModificationGreaterThan: dicomCoolAfterDays } } : {},
+  dicomArchiveEffective > 0 ? { tierToArchive: { daysAfterModificationGreaterThan: dicomArchiveEffective } } : {}
+)
+var dicomVersionActions = dicomPurgeVersionsAfterDays > 0 ? { delete: { daysAfterCreationGreaterThan: dicomPurgeVersionsAfterDays } } : {}
+var dicomLifecycleActions = union(
+  !empty(dicomBaseBlobActions) ? { baseBlob: dicomBaseBlobActions } : {},
+  !empty(dicomVersionActions) ? { version: dicomVersionActions } : {}
+)
+
+resource pixelLifecycle 'Microsoft.Storage/storageAccounts/managementPolicies@2024-01-01' = if (!empty(dicomLifecycleActions)) {
+  parent: pixelAccount
+  name: 'default'
+  properties: {
+    policy: {
+      rules: [
+        {
+          name: 'dicom-pixel-tiering'
+          enabled: true
+          type: 'Lifecycle'
+          definition: {
+            filters: {
+              blobTypes: ['blockBlob']
+              prefixMatch: ['pixel/']
+            }
+            actions: dicomLifecycleActions
+          }
+        }
+      ]
+    }
+  }
+  dependsOn: [
+    pixelStorage
+  ]
+}
+
 // ── Quota signal ──────────────────────────────────────────────────────────────
 resource capacityAlert 'Microsoft.Insights/metricAlerts@2018-03-01' = {
   name: 'alert-lhds-${stampName}-${tenantSlug}-capacity'
@@ -354,6 +418,22 @@ output tenant object = {
     clientId: fhirIdentity.properties.clientId
     principalId: fhirIdentity.properties.principalId
   }
+}
+
+@description('DICOM storage layout the control plane records in the tenant state and the engine descriptor is rendered from. Names are derived, never typed.')
+output dicomStorage object = {
+  accountName: pixelAccountName
+  container: 'pixel'
+  blobEndpoint: 'https://${pixelAccountName}.blob.${environment().suffixes.storage}'
+  storageSuffix: environment().suffixes.storage
+  pathLayout: '${tenantSlug}/<yyyy>/<studyUid>/<seriesUid>/<sopUid>'
+  cmkKeyName: keyNameList[0]
+  lifecycleRule: 'dicom-pixel-tiering'
+  lifecycleDeployed: !empty(dicomLifecycleActions)
+  coolAfterDays: dicomCoolAfterDays
+  archiveAfterDays: dicomArchiveEffective
+  purgeVersionsAfterDays: dicomPurgeVersionsAfterDays
+  contentHashTable: 'dicom_content_hash'
 }
 
 @description('Resource ids of the four tenant keys, in the order st-pixel, st-audit, pg, backup.')
