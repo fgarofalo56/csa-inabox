@@ -106,7 +106,8 @@ describe('cloud endpoint suffix', () => {
   it('tenant.bicep builds the endpoint from the environment suffix and carries no literal storage suffix in code', () => {
     // Breaks when someone hard-codes core.windows.net (or the Gov one) into the output.
     expect(bicepCode).toMatch(/blobEndpoint: 'https:\/\/\$\{pixelAccountName\}\.blob\.\$\{environment\(\)\.suffixes\.storage\}'/);
-    expect(bicepCode).not.toMatch(/core\.windows\.net|usgovcloudapi\.net/);
+    expect(bicepCode).not.toContain('core.windows.net');
+    expect(bicepCode).not.toContain('usgovcloudapi.net');
   });
 });
 

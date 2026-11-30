@@ -38,7 +38,7 @@ def part_bytes(body: bytes, content_type: str) -> bytes:
     boundary = content_type.split(marker, 1)[1].split(";")[0].strip().strip('"').encode()
     delim = b"--" + boundary
     first = body.split(delim)[1]
-    head, _, payload = first.partition(b"\r\n\r\n")
+    _head, _, payload = first.partition(b"\r\n\r\n")
     if payload.endswith(b"\r\n"):
         payload = payload[:-2]
     return payload
