@@ -34,7 +34,13 @@ name: lhds fhir crud probe
 #   g  POST Patient at the BARE base, writer token A, engine A 201  #5489: bare base = DEFAULT partition; Location has no partition segment
 #   h  GET  that bare-base Patient at the bare base, token A    200  and the returned id equals the created one
 #   i  GET  the facility Patient from c at the bare base        404  DEFAULT is a distinct partition (a 2xx is a partition leak)
-#   A 403 counts as a PASS only when its paired positive control passed (c+d for e, f_ctrl for f); i's 404 only after d and h passed.
+#   j_ctrl POST batch at the FACILITY base, entry GET Patient/<c id>        outer 200, entry 200 + id  #5497 positive control for j, k, l
+#   j  POST batch at the facility base, entry GET DEFAULT/Patient/<g id>   outer 200, entry 403     a 2xx entry is a CROSS-PARTITION LEAK
+#   k  POST batch at the facility base, entry GET DEFAULT/_history         outer 200, entry 403     a 2xx entry, or a history Bundle in it, is a leak
+#   l  POST transaction at the facility base: valid POST Patient + GET DEFAULT/Patient/<g id>   outer 403, and a search by the valid entry's unique
+#      identifier returns total 0 (rolled back); a 2xx outer, or total > 0, is a defect. A control search (_id of the c Patient) must return 1.
+#   A 403 counts as a PASS only when its paired positive control passed (c+d for e, f_ctrl for f, j_ctrl for j, k and l); i's 404 only after d and h passed.
+#   For j_ctrl, j and k `got` is the ENTRY status (the outer batch is 200); for l it is the OUTER status.
 #   c retries ONLY while the answer is 403 or 503 (a PDP that has not loaded the new bundle yet; the response cannot tell that from a real
 #   deny), for at most retry_window_s, printing every attempt. Exit 0 pass, 1 defect, 2 unmeasured (R7: no claim of a cause that was not established).
 #

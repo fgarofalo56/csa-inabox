@@ -76,7 +76,7 @@ export const READER = Object.freeze({ scope: 'system/*.rs', allowedScopes: ['sys
  * the rule that fired goes to the audit record only) for every PDP deny. So a tenant mismatch (e) and a missing role/scope (f) both read 403
  * here; the reason (`tenant-mismatch`, `scope-denied`) is in the engine's audit log, not in the response.
  */
-export const EXPECT = Object.freeze({ a: 200, b: 401, c: 201, d: 200, e: 403, f_ctrl: 200, f: 403, g: 201, h: 200, i: 404 });
+export const EXPECT = Object.freeze({ a: 200, b: 401, c: 201, d: 200, e: 403, f_ctrl: 200, f: 403, g: 201, h: 200, i: 404, j_ctrl: 200, j: 403, k: 403, l: 403 });
 export const STEP_TITLES = Object.freeze({
   a: 'GET /fhir/metadata, no token',
   b: 'POST Patient, no token',
@@ -89,6 +89,11 @@ export const STEP_TITLES = Object.freeze({
   g: 'POST Patient at the bare base, writer token A, engine A (Location has no partition segment)',
   h: 'GET that bare-base Patient at the bare base, token A, engine A',
   i: 'GET the facility Patient from (c) at the bare base, token A, engine A (DEFAULT must not see a facility)',
+  // #5497: a bundle sent to one partition must not run an entry in another. For j_ctrl/j/k `got` is the ENTRY's status (the outer batch is 200); for l it is the OUTER status.
+  j_ctrl: 'POST batch at the facility base, writer token A, entry GET Patient/<c id> (positive control for j, k, l)',
+  j: 'POST batch at the facility base, writer token A, entry GET DEFAULT/Patient/<g id> (entry must be 403, outer 200)',
+  k: 'POST batch at the facility base, writer token A, entry GET DEFAULT/_history (entry must be 403, no history Bundle)',
+  l: 'POST transaction at the facility base: valid POST Patient + GET DEFAULT/Patient/<g id> (whole bundle 403, valid entry rolled back)',
 });
 const STEP_ORDER = Object.keys(EXPECT);
 
@@ -320,6 +325,38 @@ location_bare() {
   case "$loc" in *'/fhir/Patient/'*) printf 'yes' ;; *) printf 'no' ;; esac
 }
 
+body_flat() { # the response body as one string in $b
+  b=''
+  while IFS= read -r line || [ -n "$line" ]; do b="$b$line"; done < "$BF"
+}
+
+# (#5497) sets ESTAT to the status code of the FIRST entry of a Bundle response (response.status "403 Forbidden" -> 403), 000 when none is readable.
+entry_status() {
+  body_flat; ESTAT=000
+  case "$b" in *'"response"'*) rest=\${b#*'"response"'} ;; *) return 0 ;; esac
+  case "$rest" in *'"status"'*) rest=\${rest#*'"status"'} ;; *) return 0 ;; esac
+  while :; do case "$rest" in ' '*|:*|'"'*) rest=\${rest#?} ;; *) break ;; esac; done
+  d=\${rest%"\${rest#???}"}
+  case "$d" in [0-9][0-9][0-9]) ESTAT=$d ;; esac
+}
+
+# (#5497) sets HIST to yes when the body contains a Bundle of type history (a leaked _history), else no.
+body_hist() {
+  body_flat
+  case "$b" in *'"type":"history"'*|*'"type": "history"'*) HIST=yes ;; *) HIST=no ;; esac
+}
+
+# (#5497) sets TOT to the searchset total (digits), none when the body carries no total.
+body_total() {
+  body_flat; TOT=none
+  case "$b" in *'"total"'*) rest=\${b#*'"total"'} ;; *) return 0 ;; esac
+  while :; do case "$rest" in ' '*|:*) rest=\${rest#?} ;; *) break ;; esac; done
+  n=''
+  while :; do case "$rest" in [0-9]*) n="$n\${rest%"\${rest#?}"}"; rest=\${rest#?} ;; *) break ;; esac; done
+  [ -n "$n" ] && TOT=$n
+  return 0
+}
+
 body_has_id() { # $1 = id ; 0 when the response body is a Patient whose id is $1
   b=''
   while IFS= read -r line || [ -n "$line" ]; do b="$b$line"; done < "$BF"
@@ -388,11 +425,39 @@ fi
 if [ -n "$PID" ]; then
   req hdrA GET "$BASE_A/Patient/$PID";          echo "PROBE step=i status=$CODE"
 fi
+
+# (j_ctrl, j, k, l) #5497: bundles sent to the FACILITY base must not run an entry in another partition. The outer batch is 200 even
+# when an entry is refused (the 403 is on THAT entry); a transaction with a refused entry is refused whole (403) and rolls back.
+# j_ctrl is the positive control: the same bundle shape with a SAME-partition entry must succeed, or the 403s below prove nothing.
+if [ -n "$PID" ]; then
+  req hdrA POST "$BASE_A/$PART" '{"resourceType":"Bundle","type":"batch","entry":[{"request":{"method":"GET","url":"Patient/'"$PID"'"}}]}'
+  OUTER=$CODE; entry_status
+  if body_has_id "$PID"; then IDM=yes; else IDM=no; fi
+  echo "PROBE step=j_ctrl status=$ESTAT id_match=$IDM outer=$OUTER"
+fi
+if [ -n "$GID" ]; then
+  req hdrA POST "$BASE_A/$PART" '{"resourceType":"Bundle","type":"batch","entry":[{"request":{"method":"GET","url":"DEFAULT/Patient/'"$GID"'"}}]}'
+  OUTER=$CODE; entry_status
+  echo "PROBE step=j status=$ESTAT outer=$OUTER"
+fi
+req hdrA POST "$BASE_A/$PART" '{"resourceType":"Bundle","type":"batch","entry":[{"request":{"method":"GET","url":"DEFAULT/_history"}}]}'
+OUTER=$CODE; entry_status; body_hist
+echo "PROBE step=k status=$ESTAT outer=$OUTER hist=$HIST"
+if [ -n "$GID" ] && [ -n "$PID" ]; then
+  MARK="rb-$PID-$$"
+  req hdrA POST "$BASE_A/$PART" '{"resourceType":"Bundle","type":"transaction","entry":[{"resource":{"resourceType":"Patient","identifier":[{"system":"urn:loom:probe","value":"'"$MARK"'"}],"name":[{"family":"Probe","given":["Rollback"]}]},"request":{"method":"POST","url":"Patient"}},{"request":{"method":"GET","url":"DEFAULT/Patient/'"$GID"'"}}]}'
+  TXC=$CODE
+  req hdrA GET "$BASE_A/$PART/Patient?identifier=urn:loom:probe%7C$MARK&_total=accurate"
+  RBC=$CODE; body_total; RTOT=$TOT
+  req hdrA GET "$BASE_A/$PART/Patient?_id=$PID&_total=accurate"
+  body_total; CTOT=$TOT
+  echo "PROBE step=l status=$TXC rb=$RBC total=$RTOT ctl=$CTOT"
+fi
 exit 0
 `;
 }
 
-const PROBE_LINE = /^PROBE step=([a-z_]+) status=(\d{3})(?: id=([A-Za-z0-9.-]{1,64}))?(?: id_match=(yes|no))?(?: bare=(yes|no))?$/;
+const PROBE_LINE = /^PROBE step=([a-z_]+) status=(\d{3})(?: id=([A-Za-z0-9.-]{1,64}))?(?: id_match=(yes|no))?(?: bare=(yes|no))?(?: outer=(\d{3}))?(?: hist=(yes|no))?(?: rb=(\d{3}))?(?: total=(\d{1,9}|none))?(?: ctl=(\d{1,9}|none))?$/;
 
 /** The step results in a pod's log text. The LAST line per step wins; anything that is not a PROBE line is ignored and never echoed. */
 export function parseProbeLogs(text) {
@@ -400,7 +465,9 @@ export function parseProbeLogs(text) {
   for (const raw of String(text ?? '').split(/\r?\n/)) {
     const m = PROBE_LINE.exec(raw.trim());
     if (!m || !STEP_ORDER.includes(m[1])) continue;
-    out[m[1]] = { status: Number(m[2]), ...(m[3] ? { id: m[3] } : {}), ...(m[4] ? { idMatch: m[4] === 'yes' } : {}), ...(m[5] ? { bare: m[5] === 'yes' } : {}) };
+    out[m[1]] = { status: Number(m[2]), ...(m[3] ? { id: m[3] } : {}), ...(m[4] ? { idMatch: m[4] === 'yes' } : {}), ...(m[5] ? { bare: m[5] === 'yes' } : {}),
+      ...(m[6] ? { outer: Number(m[6]) } : {}), ...(m[7] ? { hist: m[7] === 'yes' } : {}), ...(m[8] ? { rb: Number(m[8]) } : {}),
+      ...(m[9] && m[9] !== 'none' ? { total: Number(m[9]) } : {}), ...(m[10] && m[10] !== 'none' ? { ctl: Number(m[10]) } : {}) };
   }
   const tries = [...String(text ?? '').matchAll(/^PROBE step=c_try n=(\d+) status=(\d{3})$/gm)].map((m) => ({ n: Number(m[1]), status: Number(m[2]) }));
   const engines = {};
@@ -530,6 +597,45 @@ export function judge(parsed) {
   else if (i.status !== 404) put('i', 'fail', 'expected 404');
   else if (cOk && dOk && hOk) put('i', 'pass', '');
   else put('i', 'unmeasured', '404 is not evidence while the facility read (d) or the bare-base read (h) did not pass');
+  // ---- #5497: the bundle partition guard. Each rule names the value that breaks it.
+  const ok2xx = (n) => n >= 200 && n < 300;
+  // j_ctrl: the positive control. Outer 200, entry 200 AND the entry is the facility Patient from (c). Breaks on: outer != 200, entry != 200, an entry for another id.
+  const jc = s.j_ctrl;
+  if (!cOk) put('j_ctrl', 'unmeasured', 'not evaluated: no facility Patient (c) to read inside a bundle');
+  else if (!jc) put('j_ctrl', 'unmeasured', 'no result line for this step');
+  else if (UNAVAILABLE(jc.outer ?? 0)) put('j_ctrl', 'unmeasured', 'no usable answer to the batch');
+  else if (jc.outer !== 200) put('j_ctrl', 'fail', `expected outer 200, got ${jc.outer}`);
+  else if (jc.status === 0) put('j_ctrl', 'unmeasured', 'outer 200 but no entry status could be read from the response');
+  else if (jc.status !== 200) put('j_ctrl', 'fail', `the SAME-partition entry answered ${jc.status}, expected 200: the guard refuses legitimate bundle entries`);
+  else if (jc.idMatch !== true) put('j_ctrl', 'fail', 'entry 200 but the body is not the Patient that was created in (c)');
+  else put('j_ctrl', 'pass', '');
+  const jcOk = res.j_ctrl.verdict === 'pass';
+  // A refused entry: outer 200 and entry 403. Breaks on: any 2xx entry (a leak; fails regardless of the control), an outer that is not 200, an entry that is not 403.
+  // k also breaks on hist=yes (a Bundle of type history inside the entry), even beside a 403.
+  const refusedEntry = (step, x, leakNote) => {
+    if (x && ok2xx(x.status)) put(step, 'fail', leakNote(x.status));
+    else if (step === 'k' && x?.hist === true) put(step, 'fail', `${leakNote(x.status)}: the entry carries a Bundle of type history`);
+    else if (!x) put(step, 'unmeasured', 'no result line for this step (j also needs the bare-base Patient from (g))');
+    else if (UNAVAILABLE(x.outer ?? 0) || x.status === 0) put(step, 'unmeasured', 'no usable answer (no outer status, or no entry status in the response)');
+    else if (x.outer !== 200) put(step, 'fail', `expected outer 200 with the refusal on the entry, got outer ${x.outer}`);
+    else if (x.status !== 403) put(step, 'fail', `expected entry 403, got ${x.status}`);
+    else if (jcOk) put(step, 'pass', '');
+    else put(step, 'unmeasured', 'entry 403 is not evidence while the same-partition positive control (j_ctrl) did not pass');
+  };
+  refusedEntry('j', s.j, (st) => `CROSS-PARTITION LEAK: a batch at the facility base read a DEFAULT Patient (entry ${st})`);
+  refusedEntry('k', s.k, (st) => `CROSS-PARTITION LEAK: a batch at the facility base ran DEFAULT/_history (entry ${st})`);
+  // l: the transaction is refused whole (outer 403) AND the valid entry was rolled back (identifier search total 0, with a control search that finds a known Patient).
+  // Breaks on: any 2xx outer, a total > 0 (the valid POST persisted), an outer that is not 403, a search that was not 200 or whose control did not return 1.
+  const l = s.l;
+  if (!l) put('l', 'unmeasured', 'no result line (no Patient ids from (c)/(g), or the step did not run)');
+  else if (ok2xx(l.status)) put('l', 'fail', `TRANSACTION NOT REFUSED: a transaction with a DEFAULT entry answered ${l.status} at the facility base`);
+  else if (l.total > 0) put('l', 'fail', `ROLLBACK FAILED: ${l.total} Patient(s) with the unique identifier exist after the refused transaction`);
+  else if (UNAVAILABLE(l.status)) put('l', 'unmeasured', 'no usable answer to the transaction');
+  else if (l.status !== 403) put('l', 'fail', `expected 403, got ${l.status}`);
+  else if (l.rb !== 200 || l.total === undefined) put('l', 'unmeasured', 'the rollback readback did not return a usable total, so the rollback is not established');
+  else if (l.ctl !== 1) put('l', 'unmeasured', 'the control search (_id of the known Patient) did not return total 1, so a total of 0 would not prove a rollback');
+  else if (jcOk) put('l', 'pass', '');
+  else put('l', 'unmeasured', 'outer 403 is not evidence while the same-partition positive control (j_ctrl) did not pass');
   const list = STEP_ORDER.map((k) => res[k]);
   const code = list.some((r) => r.verdict === 'fail') ? 1 : list.some((r) => r.verdict === 'unmeasured') ? 2 : 0;
   return { results: list, code };
