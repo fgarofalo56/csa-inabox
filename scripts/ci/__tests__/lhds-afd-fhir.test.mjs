@@ -586,10 +586,13 @@ const plsOutputs = (edge = { deployed: true, ilbIp: ILB }) => JSON.stringify({
   healthEdgeState: { value: edge },
 });
 // az stub for the service read: `show` answers `pls`, `lb frontend-ip show` answers `ip`.
+// The frontend read answers ONLY the split-argument form, exactly as the real CLI does: `--ids` was refused live with exit 2
+// (deploy-health run 46526938579). Breaks (the ok case goes red) if the step goes back to `--ids` or splits the id wrongly.
 const plsAz = ({ show, ip = ILB, showRc = 0, showErr = '' }) => `
 case "$*" in
   "network private-link-service show"*) if [ ${showRc} != 0 ]; then echo '${showErr}' >&2; exit ${showRc}; fi; echo '${JSON.stringify(show)}' ;;
-  "network lb frontend-ip show"*) echo '${ip}' ;;
+  "network lb frontend-ip show --subscription s -g MC_x --lb-name kubernetes-internal -n a1b2 "*) echo '${ip}' ;;
+  "network lb frontend-ip show"*) echo 'ERROR: the following arguments are required: --lb-name, --resource-group/-g, -n/--name' >&2; exit 2 ;;
   *) echo "unexpected az call: $*" >&2; exit 9 ;;
 esac`;
 const plsOk = { provisioningState: 'Succeeded', loadBalancerFrontendIpConfigurations: [{ id: '/subscriptions/s/resourceGroups/MC_x/providers/Microsoft.Network/loadBalancers/kubernetes-internal/frontendIPConfigurations/a1b2' }] };
@@ -624,6 +627,17 @@ test('PLS read-back: ready=true only when the service is Succeeded AND fronts th
   assert.equal(noEdge.status, 0, noEdge.out);
   assert.ok(noEdge.outputs.split('\n').includes('ready=false'));
   assert.equal(noEdge.calls, '', 'no az call for a router that was never deployed');
+  // The frontend read uses the split form the real CLI demands (run 46526938579 refused --ids). Breaks if --ids comes back.
+  assert.ok(ok.calls.includes('network lb frontend-ip show --subscription s -g MC_x --lb-name kubernetes-internal -n a1b2 '), ok.calls);
+  assert.equal(ok.calls.includes('frontend-ip show --ids'), false, ok.calls);
+  // A frontend id that is not a load balancer frontend id is refused before any az call. Breaks if the shape check is dropped (the
+  // split would hand az empty or wrong parts) or loosened to accept an application gateway frontend.
+  const badFe = { ...plsOk, loadBalancerFrontendIpConfigurations: [{ id: '/subscriptions/s/resourceGroups/MC_x/providers/Microsoft.Network/applicationGateways/agw/frontendIPConfigurations/a1b2' }] };
+  const notLb = runStep(PLSREAD, { az: plsAz({ show: badFe }), files });
+  assert.notEqual(notLb.status, 0);
+  assert.equal(notLb.outputs.includes('ready=true'), false);
+  assert.match(notLb.out, /is not a load balancer frontend id/);
+  assert.equal(notLb.calls.includes('frontend-ip show'), false, notLb.calls);
 });
 
 test('Front Door origin step: deploys the module STANDALONE on the profile resource group with plsReady=true and the template tags, and hands the request message to the approval; no message = no approval', () => {
@@ -669,6 +683,10 @@ test('ordering and gating: the origin follows the router apply, the approval fol
   assert.match(stepScript(PLSAPPROVE).script, /approve-pls-private-endpoints\.sh --pls-id "\$PLS_ID" --request-message "\$REQUEST_MESSAGE" --require-one/);
   assert.match(stepScript(PLSAPPROVE).block, /steps\.fhirorigin\.outcome == 'success'/);
   assert.match(stepScript(FHIRVERIFY).block, /steps\.fhirapprove\.outcome == 'success'/, 'the Front Door read must not run on an unapproved connection');
+  // Breaks if the fallback is `ready != 'true'` again: a FAILED read-back (no ready written) would run the ~12 min verify against an origin
+  // that was never created (run 46526938579). Only the explicit router-not-deployed `ready == 'false'` may bypass the approval.
+  assert.match(stepScript(FHIRVERIFY).block, /steps\.fhirpls\.outputs\.ready == 'false'/);
+  assert.equal(stepScript(FHIRVERIFY).block.includes("steps.fhirpls.outputs.ready != 'true'"), false);
   const lock = stepScript('Deploy health.bicep phase 3 (lock the public listener to Front Door)');
   assert.match(lock.block, /steps\.fhirverify\.outputs\.verified == 'true'/);
   assert.match(lock.block, /publicListenerLocked=true/);
