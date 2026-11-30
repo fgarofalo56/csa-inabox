@@ -40,6 +40,11 @@ public final class LoomTenantIdentificationStrategy implements ITenantIdentifica
 
   @Override
   public void extractTenant(UrlPathTokenizer tokenizer, RequestDetails rd) {
+    if (!tokenizer.hasMoreTokens() && rd.isSubRequest() && rd.getTenantId() != null) {
+      // A bundle entry with a blank URL (HAPI allows it for POST) keeps the bundle's partition, as HAPI's strategy does;
+      // DEFAULT here would put it in another facility than the bundle's (#5497).
+      return;
+    }
     if (!tokenizer.hasMoreTokens() || isResourceType(tokenizer.peek(), rd)) {
       // peek() does not consume: the resource type stays the first token RestfulServer parses.
       rd.setTenantId(DEFAULT_PARTITION);

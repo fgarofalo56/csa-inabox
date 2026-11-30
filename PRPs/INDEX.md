@@ -6,15 +6,15 @@
 
 | PRP | Priority | Progress | Items | Models | Review |
 |---|---|---|---|---|---|
-| [loom-health-data-services](active/loom-health-data-services/PRP.md) | P1 | n/a | no Execution state table | sonnet / sonnet | required |
+| [loom-health-data-services](active/loom-health-data-services/PRP.md) | P1 | 1/22 (4%) | todo 16, in-progress 4, merged 1, blocked 1 | sonnet / sonnet | required |
 | [W01-control-plane-identity-stamp](active/loom-health-data-services/W01-control-plane-identity-stamp.md) | P1 | 9/9 (100%) | merged 9 | sonnet / sonnet | required |
-| [W01b-close-deploy-receipts](active/loom-health-data-services/W01b-close-deploy-receipts.md) | P1 | 3/6 (50%) | todo 1, in-progress 2, merged 3 | sonnet / sonnet | required |
+| [W01b-close-deploy-receipts](active/loom-health-data-services/W01b-close-deploy-receipts.md) | P1 | 4/7 (57%) | todo 1, in-progress 2, merged 4 | sonnet / sonnet | required |
 | [W02a-fhir-core-build](active/loom-health-data-services/W02a-fhir-core-build.md) | P1 | 3/4 (75%) | in-progress 1, merged 3 | sonnet / sonnet | required |
 | [W03a-dicom-core-a](active/loom-health-data-services/W03a-dicom-core-a.md) | P1 | 2/3 (66%) | todo 1, merged 2 | sonnet / sonnet | required |
 | [loom-api-gateway-plane](active/loom-api-gateway-plane/PRP.md) | P1 | 2/11 (18%) | todo 9, merged 2 | sonnet / sonnet | none |
-| [apim-W00-prerequisite-measurements](active/apim-ai-gateway/apim-W00-prerequisite-measurements.md) | P1 | 1/4 (25%) | todo 3, merged 1 | opus / sonnet | none |
-| [apim-WA-multi-endpoint-pool](active/apim-ai-gateway/apim-WA-multi-endpoint-pool.md) | P1 | 0/4 (0%) | todo 4 | opus / sonnet | required |
-| [apim-WB1-default-on-commercial-gcc](active/apim-ai-gateway/apim-WB1-default-on-commercial-gcc.md) | P1 | 0/3 (0%) | todo 3 | opus / sonnet | required |
+| [apim-W00-prerequisite-measurements](active/apim-ai-gateway/apim-W00-prerequisite-measurements.md) | P1 | 4/4 (100%) | merged 4 | opus / sonnet | none |
+| [apim-WA-multi-endpoint-pool](active/apim-ai-gateway/apim-WA-multi-endpoint-pool.md) | P1 | 4/4 (100%) | merged 4 | opus / sonnet | required |
+| [apim-WB1-default-on-commercial-gcc](active/apim-ai-gateway/apim-WB1-default-on-commercial-gcc.md) | P1 | 2/3 (66%) | in-progress 1, merged 2 | opus / sonnet | required |
 | [apim-WC-sku-capacity-contract](active/apim-ai-gateway/apim-WC-sku-capacity-contract.md) | P1 | 0/3 (0%) | todo 3 | opus / sonnet | required |
 | [apim-WD-service-families-and-sovereign-spend-control](active/apim-ai-gateway/apim-WD-service-families-and-sovereign-spend-control.md) | P1 | 0/5 (0%) | todo 4, blocked 1 | opus / sonnet | required |
 | [apim-ai-gateway](active/apim-ai-gateway/PRP.md) | P2 | 0/9 (0%) | todo 8, blocked 1 | opus / sonnet | none |

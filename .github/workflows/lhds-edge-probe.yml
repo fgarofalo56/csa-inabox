@@ -42,7 +42,7 @@ on:
           - admin-contract
         default: mint-only
       edge_base_url:
-        description: https://<gateway> of the APIM edge (required for mode=probe)
+        description: https://<host> of the tenant FHIR base (required for mode=probe). Use the Front Door FHIR endpoint host (deploy-health output healthFhirEdgeState.frontDoorEndpointHost, #5495); the stamp gateway public listener is locked to Front Door, so the stamp ingress FQDN no longer answers from the Internet.
         type: string
         default: ''
       quota_rpm:

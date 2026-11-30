@@ -312,8 +312,8 @@ test('the verification key is fetched through Front Door AFTER the issuer is ver
   assert.match(fetch, /403\) skip_pdp/);
   assert.ok(wf.indexOf('- name: Verify the issuer through Front Door') < wf.indexOf('- name: Fetch the PDP bundle verification key'), 'key fetch before issuer verified');
   assert.ok(wf.indexOf('- name: Fetch the PDP bundle verification key') < wf.indexOf('- name: Deploy health.bicep phase 2'), 'key fetch after phase 2');
-  // roll-race pins the az deployment write count of this workflow at 2 (phase 1 + phase 2): a third deployment is a defect here.
-  assert.equal((wf.match(/^\s+az deployment sub create --name/gm) ?? []).length, 2);
+  // roll-race pins the az deployment write count of this workflow at 3 (phase 1 + phase 2 + the #5495 lock phase 3): a fourth deployment is a defect here.
+  assert.equal((wf.match(/^\s+az deployment sub create --name/gm) ?? []).length, 3);
   const phase2 = stepBlock(wf, 'Deploy health.bicep phase 2');
   assert.match(phase2, /steps\.pdpkey\.outputs\.fetched == 'true'/);
   assert.match(phase2, /TLS_ARG=\(\)/);
