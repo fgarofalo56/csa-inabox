@@ -267,7 +267,10 @@ public class LoomPdpInterceptor {
     if (status == 403) {
       return new ForbiddenOperationException(
           index >= 0 ? "Access denied: bundle entry " + index + " is not permitted; nothing was processed"
-              : "Access denied: the bundle could not be authorized; nothing was processed");
+              : reason.startsWith("bundle-too-large")
+                  ? "Access denied: a bundle may carry at most " + BundleEntries.MAX_ENTRIES
+                      + " entries; nothing was processed"
+                  : "Access denied: the bundle could not be authorized; nothing was processed");
     }
     return new UnclassifiedServerFailureException(503, "Authorization service unavailable");
   }

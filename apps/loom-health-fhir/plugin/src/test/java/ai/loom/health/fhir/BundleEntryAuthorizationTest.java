@@ -355,6 +355,84 @@ class BundleEntryAuthorizationTest {
   }
 
   @Test
+  void anOperationShapedUrlWithABodyCannotSmuggleACreateOfAnotherPatientsResource() throws Exception {
+    // HAPI 8.12.0 BaseTransactionProcessor runs a POST whose URL is not Type/id/$meta-add|$meta-delete as a CREATE
+    // chosen by the BODY's class (res.getClass()), URL ignored. BREAKS when: "$batch" / "Patient/$transaction" is
+    // decided as an OPERATION: the reader role lists both ops and the token has a data scope, so the PDP permits it and
+    // the Observation for p2 is created by a patient/*.rs token for p1 (200, handlerCalls 1, a PDP question for it).
+    String token = tok("patient/*.rs", "p1", "fhir-data-reader");
+    Observation forP2 = EngineHarness.obs("x", "p2", "vital-signs");
+    for (String url : List.of("$batch", "$transaction", "Patient/$transaction", "Observation/$batch", "$export",
+        "Patient/p1/$everything")) {
+      reset();
+      String[] r = post(token, bundle(Bundle.BundleType.TRANSACTION, entry(Bundle.HTTPVerb.POST, url, forP2)));
+      assertEquals("403", r[0], url + " " + r[1]);
+      assertEquals(0, engine.handlerCalls.get(), url);
+      assertTrue(r[1].contains("bundle entry 0"), url + " " + r[1]);
+      assertEquals(0, entryInputs().size(), "an operation-shaped entry is refused before any PDP question: " + url);
+      engine.awaitAudits(1);
+      assertTrue(engine.audits.get(0).reason().matches("bundle-entry\\[0\\]:entry-(nested-bundle|operation-not-allowed)"),
+          url + " " + engine.audits.get(0).reason());
+    }
+    // the same two entries as plain GET operations are refused too (the allow-list is empty), never decided as reads.
+    reset();
+    String[] g = post(token, bundle(Bundle.BundleType.TRANSACTION, entry(Bundle.HTTPVerb.GET, "Patient/p1/$everything", null)));
+    assertEquals("403", g[0], g[1]);
+  }
+
+  @Test
+  void aBodyMustBeOfTheUrlsTypeAndOnlyWhereTheInteractionCarriesOne() throws Exception {
+    // BREAKS when: any of these is decided: a GET or DELETE that carries a resource (200, handlerCalls 1), a create whose
+    // body is another type than the URL (HAPI would create the BODY's type), a lowercase type "patient" (HAPI routes it,
+    // the PDP compares exact strings, so the entry would be decided as an unknown type). Control: the canonical GET passes.
+    Object[][] cases = {
+        {Bundle.HTTPVerb.GET, "Patient/p1", EngineHarness.patient("p1")},
+        {Bundle.HTTPVerb.DELETE, "Observation/o3", EngineHarness.obs("o3", "p1", "vital-signs")},
+        {Bundle.HTTPVerb.POST, "Patient", EngineHarness.obs("x", "p1", "vital-signs")},
+        {Bundle.HTTPVerb.PUT, "Observation/o1", EngineHarness.patient("o1")},
+        {Bundle.HTTPVerb.GET, "patient/p1", null},
+        {Bundle.HTTPVerb.GET, "PATIENT/p1", null},
+    };
+    for (Object[] c : cases) {
+      reset();
+      String[] r = post(writer(), bundle(Bundle.BundleType.TRANSACTION,
+          entry((Bundle.HTTPVerb) c[0], (String) c[1], (Resource) c[2])));
+      String what = c[0] + " " + c[1];
+      assertEquals("403", r[0], what + " " + r[1]);
+      assertEquals(0, engine.handlerCalls.get(), what);
+      assertEquals(0, entryInputs().size(), "refused before any PDP question: " + what);
+    }
+    reset();
+    String[] ok = post(writer(), bundle(Bundle.BundleType.TRANSACTION, entry(Bundle.HTTPVerb.GET, "Patient/p1", null)));
+    assertEquals("200", ok[0], ok[1]);
+  }
+
+  @Test
+  void aBundleOverTheEntryCapIsRefusedBeforeAnyEntryIsAsked() throws Exception {
+    // BREAKS when: the cap is missing or applied after the loop (101 entries would cost PDP questions: inputs > 1) or is off
+    // by one (exactly 100 entries must still be allowed: the control below).
+    Bundle.BundleEntryComponent[] many = new Bundle.BundleEntryComponent[BundleEntryCap.MAX + 1];
+    for (int i = 0; i < many.length; i++) {
+      many[i] = entry(Bundle.HTTPVerb.GET, "Patient/p" + i, null);
+    }
+    String[] r = post(writer(), bundle(Bundle.BundleType.TRANSACTION, many));
+    assertEquals("403", r[0], r[1]);
+    assertEquals(0, engine.handlerCalls.get());
+    assertEquals(0, entryInputs().size(), "no entry was asked");
+    assertTrue(r[1].contains("at most " + BundleEntryCap.MAX + " entries"), r[1]);
+    reset();
+    Bundle.BundleEntryComponent[] exact = java.util.Arrays.copyOf(many, BundleEntryCap.MAX);
+    String[] ok = post(writer(), bundle(Bundle.BundleType.TRANSACTION, exact));
+    assertEquals("200", ok[0], ok[1]);
+    assertEquals(BundleEntryCap.MAX, entryInputs().size());
+  }
+
+  /** The cap, pinned LITERALLY (not read from the source) so a silent raise of the constant is a red test. */
+  static final class BundleEntryCap {
+    static final int MAX = 100;
+  }
+
+  @Test
   void anUnparseableBundleBodyIsRefused() throws Exception {
     // BREAKS when: a body nobody could read reaches the engine (handlerCalls 1) or answers 2xx. HAPI itself answers
     // 400 here (the body is parsed for the @TransactionParam after the interceptor hook, which then refuses it with

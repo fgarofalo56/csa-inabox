@@ -27,6 +27,20 @@ import org.hl7.fhir.r4.model.Bundle;
 final class BundleEntries {
   private static final Pattern ID = Pattern.compile("[A-Za-z0-9.-]{1,64}");
 
+  /**
+   * Most entries one bundle may carry. No bundle-size setting exists in this repo's engine config
+   * (HAPI's maximumTransactionBundleSize defaults to unlimited); the only bound there is max_page_size 200
+   * (apps/loom-health-fhir/config/application.yaml), so this is half of it.
+   */
+  static final int MAX_ENTRIES = 100;
+
+  /**
+   * Operations decided inside a bundle. EMPTY on purpose: no in-repo caller sends one (the CRUD probe and the console
+   * send read, search, create, update, delete only), and HAPI 8.12.0 runs only $meta-add/$meta-delete in a transaction.
+   * Add a name here only with a test that proves the engine routes it by URL.
+   */
+  static final Set<String> OPERATION_ALLOWLIST = Set.of();
+
   private BundleEntries() {}
 
   /** One decided-about entry. {@code request} is the full PDP input; {@code interaction} repeats its interaction. */
@@ -51,6 +65,10 @@ final class BundleEntries {
    *     it, never taken from the entry
    */
   static List<Entry> entriesOf(FhirContext ctx, Bundle bundle, Map<String, Object> envelope) {
+    if (bundle.getEntry().size() > MAX_ENTRIES) {
+      // Checked before ANY entry is mapped or sent to the PDP: one PDP round trip per distinct entry is the cost being capped.
+      throw new Unmappable(-1, "bundle-too-large:" + bundle.getEntry().size());
+    }
     List<Entry> out = new ArrayList<>();
     int i = 0;
     for (Bundle.BundleEntryComponent e : bundle.getEntry()) {
@@ -113,7 +131,13 @@ final class BundleEntries {
     } else {
       type = seg[0];
       try {
-        ctx.getResourceDefinition(type);
+        // HAPI's getResourceDefinition is case-insensitive ("patient" resolves), and so is the engine's own entry
+        // routing; the PDP compares types by exact string. Only the canonical spelling is decided, never a lowercase alias.
+        if (!ctx.getResourceDefinition(type).getName().equals(type)) {
+          throw new Unmappable(index, "entry-type-not-canonical");
+        }
+      } catch (Unmappable u) {
+        throw u;
       } catch (RuntimeException notAResourceType) {
         // includes "<partition>/Type/id": a bundle may not name another partition
         throw new Unmappable(index, "entry-type-unknown");
@@ -169,16 +193,34 @@ final class BundleEntries {
       }
     }
 
+    if (!op.isEmpty()) {
+      // HAPI 8.12.0 BaseTransactionProcessor (POST case): parseUrlForOperationInvocation recognises ONLY
+      // <Type>/<id>/$meta-add and $meta-delete. A POST to "$batch", "$transaction" or "Patient/$x" is NOT an operation
+      // there: it falls through to a CREATE whose DAO comes from the BODY's class (res.getClass()), URL type ignored.
+      // So an operation-shaped URL can never be decided as an operation. Nested bundles are named for the diagnostic.
+      if (op.equals("$batch") || op.equals("$transaction")) {
+        throw new Unmappable(index, "entry-nested-bundle");
+      }
+      if (!OPERATION_ALLOWLIST.contains(op)) {
+        throw new Unmappable(index, "entry-operation-not-allowed");
+      }
+    }
+
     IBaseResource body = e.getResource();
     boolean carriesResource = interaction.equals("create") || interaction.equals("update");
     if (carriesResource) {
+      // the engine picks the DAO of a create from the BODY's class, so the body's type MUST be the URL's type.
       if (body == null || !ctx.getResourceType(body).equals(type)) {
         throw new Unmappable(index, "entry-resource-mismatch");
       }
-    } else if (body != null && !interaction.equals("operation") && !interaction.equals("patch")
-        && !interaction.equals("search")) {
-      // a GET/DELETE that carries a resource is malformed; refusing is the only answer that cannot under-authorize
-      throw new Unmappable(index, "entry-resource-unexpected");
+    } else if (body != null) {
+      // A GET/DELETE/search carries no resource. A PATCH carries the patch document (Parameters or Binary), never a
+      // resource of the URL's type; anything else is refused, as is any other interaction with a body.
+      String bt = ctx.getResourceType(body);
+      boolean patchDoc = interaction.equals("patch") && (bt.equals("Parameters") || bt.equals("Binary"));
+      if (!patchDoc) {
+        throw new Unmappable(index, "entry-resource-unexpected");
+      }
     }
 
     Map<String, String[]> allParams = params;
