@@ -13,6 +13,7 @@ import type { BundleSource } from './pdp/bundles.js';
 import { createApp } from './http/app.js';
 import { builtinHandlers } from './jobs/builtin.js';
 import { JobRunner } from './jobs/runner.js';
+import { SubjectLocks } from './jobs/subject-lock.js';
 import { postgresRestartHandler, scheduleStampRestarts, type StampPowerDeps } from './jobs/stamp-power.js';
 import { createAuthenticator, type AuthOptions } from './middleware/auth.js';
 import { Registry } from './registry/registry.js';
@@ -59,6 +60,7 @@ export function compose(input: ComposeInput) {
     },
     log,
     now,
+    new SubjectLocks(stores.jobLocks, now),
   );
   for (const h of builtinHandlers({ routing })) jobs.register(h);
   // W1-8: registered only when an ARM adapter is supplied (main.ts does not pass one yet, like the tenant jobs).

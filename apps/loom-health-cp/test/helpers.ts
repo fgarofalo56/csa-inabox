@@ -27,6 +27,14 @@ export class MemoryCollection<T extends Doc> implements Collection<T> {
     if (this.failWith) throw this.failWith;
     return [...this.docs.values()].sort((a, b) => a.id.localeCompare(b.id)).slice(0, limit).map((d) => structuredClone(d));
   }
+  async listWhere(field: 'state' | 'subjectId', value: string, limit: number): Promise<T[]> {
+    if (this.failWith) throw this.failWith;
+    return [...this.docs.values()]
+      .filter((d) => (d as unknown as Record<string, unknown>)[field] === value)
+      .sort((a, b) => a.id.localeCompare(b.id))
+      .slice(0, limit)
+      .map((d) => structuredClone(d));
+  }
   async create(doc: T): Promise<T> {
     if (this.docs.has(doc.id)) throw new StoreConflictError('exists');
     const s = this.stamp(doc);
@@ -53,6 +61,7 @@ export function memoryStores(): Stores & { [K in keyof Stores]: MemoryCollection
     tenants: new MemoryCollection(),
     routing: new MemoryCollection(),
     jobs: new MemoryCollection(),
+    jobLocks: new MemoryCollection(),
     slo: new MemoryCollection(),
     pdpBundles: new MemoryCollection(),
   } as never;

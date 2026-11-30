@@ -50,6 +50,21 @@ export class CosmosCollection<T extends Doc> implements Collection<T> {
     return rows.slice(0, limit).map((r) => clean<T>(r));
   }
 
+  async listWhere(field: 'state' | 'subjectId', value: string, limit: number): Promise<T[]> {
+    // Fixed query text per field (a property name cannot be a parameter); the value is parameterised.
+    const query =
+      field === 'state'
+        ? 'SELECT * FROM c WHERE c.state = @v ORDER BY c.id'
+        : 'SELECT * FROM c WHERE c.subjectId = @v ORDER BY c.id';
+    const it = this.container.items.query({ query, parameters: [{ name: '@v', value }] }, { maxItemCount: limit });
+    const rows: Record<string, unknown>[] = [];
+    while (rows.length < limit && it.hasMoreResults()) {
+      const page = await it.fetchNext();
+      rows.push(...((page.resources as Record<string, unknown>[] | undefined) ?? []));
+    }
+    return rows.slice(0, limit).map((r) => clean<T>(r));
+  }
+
   async create(doc: T): Promise<T> {
     try {
       const { resource } = await this.container.items.create(doc);
@@ -89,6 +104,7 @@ export function createCosmosStores(cfg: Config): Stores {
     tenants: new CosmosCollection(c(CONTAINER_NAMES.tenants)),
     routing: new CosmosCollection(c(CONTAINER_NAMES.routing)),
     jobs: new CosmosCollection(c(CONTAINER_NAMES.jobs)),
+    jobLocks: new CosmosCollection(c(CONTAINER_NAMES.jobs)), // same container; lock ids are 'lock-...'
     slo: new CosmosCollection(c(CONTAINER_NAMES.slo)),
     pdpBundles: new CosmosCollection(c(CONTAINER_NAMES.pdpBundles)),
   };
