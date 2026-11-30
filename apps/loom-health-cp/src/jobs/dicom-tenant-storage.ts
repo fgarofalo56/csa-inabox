@@ -8,7 +8,7 @@
 //      and shared key OFF), so a container deleted out of band is re-created on the next run (auto-bind self-heal);
 //   2. the `dicom_content_hash` table in the tenant database (a SQL object, not ARM; ADR-004: SHA-256 per instance at STOW);
 //   3. the READ-BACK of the posture the acceptance names: CMK, versioning, soft delete, public access Disabled, shared key
-//      OFF, lifecycle rule present, and a blob endpoint whose suffix is the one of THIS cloud.
+//      OFF, a lifecycle rule receipt, and a blob endpoint whose suffix is the one of THIS cloud.
 //
 // Never an account key, never a SAS. Access is Entra/RBAC over the private endpoint only.
 //
@@ -81,6 +81,8 @@ export interface StoragePosture {
   blobSoftDeleteDays?: number;
   containerSoftDeleteEnabled?: boolean;
   containerExists: boolean;
+  /** Versions of SOFT-DELETED containers with the checked name (ARM list with $include=deleted). Present = restoring beats creating. */
+  softDeletedContainerVersions?: string[];
   /** Names of the enabled lifecycle rules. */
   lifecycleRules: string[];
 }
@@ -153,7 +155,8 @@ export function assessPosture(p: StoragePosture, want: { cmkKeyName: string; clo
   if (!p.blobEndpoint || !new RegExp(`^https://[a-z0-9]{3,24}\\.blob\\.${suffix.replaceAll('.', '\\.')}/?$`).test(p.blobEndpoint)) {
     problems.push(`blob endpoint host does not end in .blob.${suffix} for cloud ${want.cloud}`);
   }
-  if (!p.lifecycleRules.includes(LIFECYCLE_RULE)) problems.push(`lifecycle rule ${LIFECYCLE_RULE} is not present and enabled`);
+  // The lifecycle rule is NOT a posture requirement: tenant.bicep deploys no policy when cool and purge days are both 0, so
+  // its absence is a legitimate tenant policy. The job records it in a receipt (lifecycle=present|absent) instead.
   return problems;
 }
 
@@ -212,6 +215,16 @@ function ensureStorageHandler(deps: DicomTenantJobDeps): JobHandler {
       if (before.containerExists) {
         await ctx.receipt('container.unchanged', `container=${PIXEL_CONTAINER}`);
       } else {
+        // A soft-deleted container holds the tenant's PHI. Creating a new empty one under the same name would make restoring the
+        // original require deleting the new one first, so NEVER create over it: name the restore and leave the job retryable.
+        const deleted = before.softDeletedContainerVersions ?? [];
+        if (deleted.length > 0) {
+          const v = deleted[deleted.length - 1] as string;
+          throw new JobFailure(
+            'container_soft_deleted',
+            `container ${PIXEL_CONTAINER} on ${accountName} is not present but ${deleted.length} soft-deleted version(s) of it exist (deleted version id${deleted.length > 1 ? 's' : ''}: ${deleted.join(', ')}). Nothing was created. Restore it from inside the stamp network: az storage container restore --account-name ${accountName} --name ${PIXEL_CONTAINER} --deleted-version ${v} --auth-mode login (data plane Restore Container: PUT https://${accountName}.blob.<suffix>/${PIXEL_CONTAINER}?restype=container&comp=undelete with headers x-ms-deleted-container-name: ${PIXEL_CONTAINER} and x-ms-deleted-container-version: ${v}), then re-run dicom-tenant.ensure-storage. The job is retryable.`,
+          );
+        }
         try {
           await deps.storage.ensureContainer(accountId, PIXEL_CONTAINER);
         } catch (e) {
@@ -229,6 +242,7 @@ function ensureStorageHandler(deps: DicomTenantJobDeps): JobHandler {
       if (!after.containerExists) {
         throw new JobFailure('readback_mismatch', `container ${PIXEL_CONTAINER} was ensured but a read back does not show it on ${accountName}`);
       }
+      await ctx.receipt('lifecycle.readback', `rule=${LIFECYCLE_RULE} lifecycle=${after.lifecycleRules.includes(LIFECYCLE_RULE) ? 'present' : 'absent'}`);
       const problems = assessPosture(after, { cmkKeyName: names.keyNames[0] as string, cloud: stamp.cloud });
       await ctx.receipt('posture.readback', `problems=${problems.length} versioning=${String(after.versioningEnabled)} softDeleteDays=${String(after.blobSoftDeleteDays)} keySource=${after.keySource ?? 'unreported'}`);
       if (problems.length > 0) {
@@ -278,9 +292,9 @@ export class RestDicomStorageHost implements DicomStorageHost {
     this.f = o.fetchFn ?? fetch;
   }
 
-  private url(accountId: string, sub: string): string {
+  private url(accountId: string, sub: string, extra = ''): string {
     if (!ACCOUNT_ID.test(accountId)) throw new JobFailure('bad_resource_id', 'refusing a malformed storage account id');
-    return `${this.o.armEndpoint.replace(/\/+$/, '')}${accountId}${sub}?api-version=${STORAGE_API}`;
+    return `${this.o.armEndpoint.replace(/\/+$/, '')}${accountId}${sub}?api-version=${STORAGE_API}${extra}`;
   }
 
   private async call(method: 'GET' | 'PUT', url: string, what: string, body?: Json): Promise<{ status: number; json: Json }> {
@@ -308,6 +322,12 @@ export class RestDicomStorageHost implements DicomStorageHost {
     const del = obj(blobSvc.deleteRetentionPolicy);
     const cdel = obj(blobSvc.containerDeleteRetentionPolicy);
     const cont = await this.call('GET', this.url(accountId, `/blobServices/default/containers/${container}`), 'read the container');
+    // Blob Containers - List, $include=deleted: soft-deleted containers come back with deleted=true and a version id.
+    const listed = await this.call('GET', this.url(accountId, '/blobServices/default/containers', '&$include=deleted'), 'list containers including soft-deleted');
+    const softDeleted = (Array.isArray(listed.json.value) ? (listed.json.value as unknown[]) : [])
+      .map(obj)
+      .filter((c) => c.name === container && obj(c.properties).deleted === true && typeof obj(c.properties).version === 'string')
+      .map((c) => obj(c.properties).version as string);
     const pol = await this.call('GET', this.url(accountId, '/managementPolicies/default'), 'read the lifecycle policy');
     const rules = Array.isArray(obj(obj(obj(pol.json).properties).policy).rules) ? (obj(obj(obj(pol.json).properties).policy).rules as unknown[]) : [];
     return {
@@ -322,6 +342,7 @@ export class RestDicomStorageHost implements DicomStorageHost {
       ...(typeof del.days === 'number' ? { blobSoftDeleteDays: del.days } : {}),
       ...(typeof cdel.enabled === 'boolean' ? { containerSoftDeleteEnabled: cdel.enabled } : {}),
       containerExists: cont.status !== 404,
+      softDeletedContainerVersions: softDeleted,
       lifecycleRules: rules
         .map(obj)
         .filter((r) => r.enabled === true && typeof r.name === 'string')

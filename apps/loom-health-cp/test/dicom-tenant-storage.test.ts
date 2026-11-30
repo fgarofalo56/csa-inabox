@@ -140,7 +140,6 @@ describe('assessPosture', () => {
     ['soft delete off', { blobSoftDeleteEnabled: false }, /soft delete/],
     ['soft delete 29 days', { blobSoftDeleteDays: 29 }, /at least 30 days/],
     ['container soft delete off', { containerSoftDeleteEnabled: false }, /container soft delete/],
-    ['no lifecycle rule', { lifecycleRules: [] }, /lifecycle rule/],
   ];
   for (const [label, patch, re] of rows) {
     it(`turns red on: ${label}`, () => {
@@ -231,16 +230,40 @@ describe('dicom-tenant.ensure-storage', () => {
     const job = await run('k1');
     expect(job.state, JSON.stringify(job.error)).toBe('succeeded');
     expect([storage.ensureCalls, hashes.ensureCalls]).toEqual([1, 1]); // 0 would mean it skipped creating
-    expect(job.receipts.map((r) => r.step)).toEqual(['manifest.readback', 'container.ensured', 'posture.readback', 'hashtable.ensured', 'hashtable.readback']);
+    expect(job.receipts.map((r) => r.step)).toEqual(['manifest.readback', 'container.ensured', 'lifecycle.readback', 'posture.readback', 'hashtable.ensured', 'hashtable.readback']);
     expect(job.receipts[0]?.detail).toBe(`account=${ACCT} container=pixel endpoint=https://${ACCT}.blob.core.windows.net`);
     expect(JSON.stringify(job.receipts)).not.toMatch(/key=|sas|sig=|password/i);
+  });
+
+  it('a missing lifecycle rule is a receipt, not a failure (cool 0 + purge 0 deploys no policy)', async () => {
+    const { storage, run } = setup();
+    storage.posture = { ...GOOD(), lifecycleRules: [] };
+    const job = await run('k1');
+    expect(job.state, JSON.stringify(job.error)).toBe('succeeded');
+    expect(job.receipts.find((r) => r.step === 'lifecycle.readback')?.detail).toBe(`rule=${LIFECYCLE_RULE} lifecycle=absent`);
+  });
+
+  it('does NOT create a container over a soft-deleted one: fails naming the restore and the deleted version id, retryably', async () => {
+    const { storage, hashes, run } = setup();
+    storage.posture = { ...GOOD(), containerExists: false, softDeletedContainerVersions: ['01DBE4F0A1B2C3D4', '01DBE4F0FFFF0000'] };
+    const job = await run('k1');
+    expect(job.error?.code).toBe('container_soft_deleted');
+    // Breaks when the check is removed: ensureCalls becomes 1 and a new empty container shadows the PHI one.
+    expect(storage.ensureCalls).toBe(0);
+    expect(hashes.ensureCalls).toBe(0);
+    expect(job.error?.message).toContain(`az storage container restore --account-name ${ACCT} --name pixel --deleted-version 01DBE4F0FFFF0000`);
+    expect(job.error?.message).toContain('comp=undelete');
+    expect(job.error?.message).toContain('01DBE4F0A1B2C3D4');
+    // Retryable: once the operator restores it (container exists, nothing soft-deleted) the same job kind succeeds.
+    storage.posture = GOOD();
+    expect((await run('k2')).state).toBe('succeeded');
   });
 
   it('is idempotent and self-heals: a re-run changes nothing; a container deleted out of band is re-created', async () => {
     const { storage, hashes, run } = setup();
     expect((await run('k1')).state).toBe('succeeded');
     const second = await run('k2');
-    expect(second.receipts.map((r) => r.step)).toEqual(['manifest.readback', 'container.unchanged', 'posture.readback', 'hashtable.unchanged', 'hashtable.readback']);
+    expect(second.receipts.map((r) => r.step)).toEqual(['manifest.readback', 'container.unchanged', 'lifecycle.readback', 'posture.readback', 'hashtable.unchanged', 'hashtable.readback']);
     expect([storage.ensureCalls, hashes.ensureCalls]).toEqual([0, 1]); // container existed from the start; table created once
     storage.posture = { ...storage.posture, containerExists: false };
     const third = await run('k3');
@@ -333,6 +356,27 @@ describe('RestDicomStorageHost', () => {
     expect(put?.url).toContain('/blobServices/default/containers/pixel?api-version=');
     expect(JSON.parse(put?.body ?? '{}')).toEqual({ properties: { publicAccess: 'None' } });
     expect(calls.some((c) => c.url.includes('.blob.'))).toBe(false);
+  });
+
+  it('lists soft-deleted containers ($include=deleted) and surfaces only deleted versions of the checked name', async () => {
+    const { calls, host } = fake({
+      '/blobServices/default/containers?': {
+        status: 200,
+        body: {
+          value: [
+            { name: 'pixel', properties: { deleted: true, version: 'V-OLD' } },
+            { name: 'pixel', properties: { deleted: false, version: 'V-LIVE' } },
+            { name: 'other', properties: { deleted: true, version: 'V-OTHER' } },
+          ],
+        },
+      },
+      '/blobServices/default/containers/pixel': { status: 404 },
+      '/blobServices/default?': { status: 200, body: { properties: {} } },
+      [`/storageAccounts/${ACCT}?`]: { status: 200, body: { properties: {} } },
+    });
+    const p = await host().readPosture(ACCT_ID, 'pixel');
+    expect(p.softDeletedContainerVersions).toEqual(['V-OLD']); // V-LIVE or V-OTHER here means the filter is wrong
+    expect(calls.some((c) => c.url.includes('$include=deleted'))).toBe(true);
   });
 
   it('refuses a malformed account id or container name before any request', async () => {

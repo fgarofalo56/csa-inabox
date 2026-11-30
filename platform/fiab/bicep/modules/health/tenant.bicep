@@ -66,7 +66,7 @@ param auditRetentionDays int = 2190
 @maxValue(36500)
 param dicomCoolAfterDays int = 90
 
-@description('DICOM pixel lifecycle: move blobs to Archive this many days after last modification. 0 (default) = never archive: an archived instance needs the 202 rehydration path (W03b lifecycle), so it is opt-in per tenant policy. Ignored unless greater than dicomCoolAfterDays.')
+@description('DICOM pixel lifecycle: move blobs to Archive this many days after last modification. 0 (default) = never archive: an archived instance needs the 202 rehydration path (W03b lifecycle), so it is opt-in per tenant policy. Ignored unless greater than dicomCoolAfterDays, and ALWAYS ignored when dicomCoolAfterDays is 0 (archive only follows cool).')
 @minValue(0)
 @maxValue(36500)
 param dicomArchiveAfterDays int = 0
@@ -320,16 +320,22 @@ resource hubReceiver 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (
 }
 
 // ── DICOM pixel lifecycle (W3-2) ──────────────────────────────────────────────
-// Scoped to the `pixel/` container prefix. Only actions with a non-zero day count are emitted, so
-// the default tenant gets cool-after-90d and version purge, and no archive tier.
+// Scoped to the `pixel/` container prefix. Only actions with a non-zero day count are emitted, and an action
+// KEY (baseBlob / version) is omitted when it would be empty, because ARM rejects an empty action object.
+// When cool AND purge are both 0 there is nothing to do, so the WHOLE POLICY is omitted (no rule is deployed).
+// Archive is ignored when cool is 0.
 var dicomArchiveEffective = dicomArchiveAfterDays > dicomCoolAfterDays && dicomCoolAfterDays > 0 ? dicomArchiveAfterDays : 0
 var dicomBaseBlobActions = union(
   dicomCoolAfterDays > 0 ? { tierToCool: { daysAfterModificationGreaterThan: dicomCoolAfterDays } } : {},
   dicomArchiveEffective > 0 ? { tierToArchive: { daysAfterModificationGreaterThan: dicomArchiveEffective } } : {}
 )
 var dicomVersionActions = dicomPurgeVersionsAfterDays > 0 ? { delete: { daysAfterCreationGreaterThan: dicomPurgeVersionsAfterDays } } : {}
+var dicomLifecycleActions = union(
+  !empty(dicomBaseBlobActions) ? { baseBlob: dicomBaseBlobActions } : {},
+  !empty(dicomVersionActions) ? { version: dicomVersionActions } : {}
+)
 
-resource pixelLifecycle 'Microsoft.Storage/storageAccounts/managementPolicies@2024-01-01' = {
+resource pixelLifecycle 'Microsoft.Storage/storageAccounts/managementPolicies@2024-01-01' = if (!empty(dicomLifecycleActions)) {
   parent: pixelAccount
   name: 'default'
   properties: {
@@ -344,10 +350,7 @@ resource pixelLifecycle 'Microsoft.Storage/storageAccounts/managementPolicies@20
               blobTypes: ['blockBlob']
               prefixMatch: ['pixel/']
             }
-            actions: {
-              baseBlob: dicomBaseBlobActions
-              version: dicomVersionActions
-            }
+            actions: dicomLifecycleActions
           }
         }
       ]
@@ -426,6 +429,7 @@ output dicomStorage object = {
   pathLayout: '${tenantSlug}/<yyyy>/<studyUid>/<seriesUid>/<sopUid>'
   cmkKeyName: keyNameList[0]
   lifecycleRule: 'dicom-pixel-tiering'
+  lifecycleDeployed: !empty(dicomLifecycleActions)
   coolAfterDays: dicomCoolAfterDays
   archiveAfterDays: dicomArchiveEffective
   purgeVersionsAfterDays: dicomPurgeVersionsAfterDays

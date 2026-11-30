@@ -888,7 +888,8 @@ describe('DICOM storage chaining (W3-2)', () => {
     await run('tenant.create', 'k1');
     const job = await run('tenant.destroy', 'd1', { confirmTenantId: SLUG });
     expect(job.state, JSON.stringify(job.error)).toBe('succeeded');
-    // 0 would mean destroy stopped deleting the account that holds the DICOM container.
-    expect(arm.deleteCalls.some((id) => /storageAccounts\//i.test(id))).toBe(true);
+    // Breaks when destroy stops deleting THE manifest pixel account (PIXEL_ID = the manifest pixelAccountId): deleting only the
+    // audit account, or any other storage account, leaves the DICOM container behind and fails this.
+    expect(arm.deleteCalls).toContain(PIXEL_ID);
   });
 });
