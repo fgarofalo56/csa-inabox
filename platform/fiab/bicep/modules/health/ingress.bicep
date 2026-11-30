@@ -408,7 +408,7 @@ resource gateway 'Microsoft.Network/applicationGateways@2024-05-01' = {
       '${gwIdentity.id}': {}
     }
   }
-  properties: {
+  properties: union({
     sku: {
       name: 'WAF_v2'
       tier: 'WAF_v2'
@@ -427,12 +427,12 @@ resource gateway 'Microsoft.Network/applicationGateways@2024-05-01' = {
     frontendIPConfigurations: [
       {
         name: feName
+        // #5560: the key is ABSENT (not null) with Private Link off: the key exists only inside the flag-on arm of the union
         properties: union({ publicIPAddress: { id: pip.id } }, frontDoorPrivateLinkEnabled ? {
           privateLinkConfiguration: { id: '${gwId}/privateLinkConfigurations/${plConfigName}' }
         } : {})
       }
     ]
-    privateLinkConfigurations: privateLinkConfigurations
     frontendPorts: frontendPorts
     sslCertificates: sslCertificates
     sslPolicy: {
@@ -478,7 +478,10 @@ resource gateway 'Microsoft.Network/applicationGateways@2024-05-01' = {
     httpListeners: httpListeners
     redirectConfigurations: redirectConfigurations
     requestRoutingRules: routingRules
-  }
+  }, frontDoorPrivateLinkEnabled ? {
+    // #5560: absent (not null) with Private Link off, so the PUT body is the pre-#5495 shape
+    privateLinkConfigurations: privateLinkConfigurations
+  } : {})
   dependsOn: [
     gwSecretsRole
   ]

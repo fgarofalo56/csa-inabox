@@ -146,8 +146,8 @@ test('WAF: a DEDICATED policy (not the issuer one), Prevention, DRS 2.1, NO excl
 test('gateway: Private Link configuration on the PUBLIC frontend, a plain HTTP listener on a non-80/443 port, same WAF policy, same backend', () => {
   const [gw] = ofType(ingress, 'Microsoft.Network/applicationGateways');
   // Breaks if the configuration is not attached to the frontend the origin names: Front Door could not connect.
-  assert.match(JSON.stringify(gw.properties.frontendIPConfigurations), /privateLinkConfiguration.*privateLinkConfigurations/);
-  assert.equal(gw.properties.privateLinkConfigurations, "[variables('privateLinkConfigurations')]");
+  assert.match(JSON.stringify(gw.properties), /privateLinkConfiguration.*privateLinkConfigurations/);
+  assert.match(String(gw.properties), /if\(parameters\('frontDoorPrivateLinkEnabled'\), createObject\('privateLinkConfigurations', variables\('privateLinkConfigurations'\)\), createObject\(\)\)/);
   const plc = JSON.stringify(ingress.variables.privateLinkConfigurations);
   assert.match(plc, /privateLinkSubnetId/, 'the configuration must use the dedicated Private Link subnet input');
   assert.doesNotMatch(plc, /agwSubnetId/, 'Learn: the Private Link subnet cannot be the gateway subnet');
@@ -382,13 +382,13 @@ esac`;
 const lockFiles = { 'temp/params.json': paramsJson };
 
 test('lock state: reads LOCKED from the estate (deny rule present) so a redeploy keeps the lock; OPEN when only the allow rule exists; greenfield is unlocked', () => {
-  const locked = runStep(LOCKSTATE, { az: lockAz({ nsg: `echo '["allow-gateway-manager","allow-azure-load-balancer","deny-internet-inbound"]'` }), files: lockFiles, env: { UNLOCK: 'false' } });
+  const locked = runStep(LOCKSTATE, { az: lockAz({ nsg: `echo '["allow-gateway-manager","allow-azure-load-balancer","deny-internet-inbound"]'` }), files: lockFiles, env: { FHIR_FD: 'true', UNLOCK: 'false' } });
   assert.equal(locked.status, 0, locked.out);
   // Breaks if the deny rule name is not the one network.bicep creates: a locked estate would read as open and the next deploy would re-open it.
   assert.ok(locked.outputs.split('\n').includes('locked=true'), locked.outputs);
-  const open = runStep(LOCKSTATE, { az: lockAz({ nsg: `echo '["allow-gateway-manager","allow-https-http-inbound","allow-azure-load-balancer"]'` }), files: lockFiles, env: { UNLOCK: 'false' } });
+  const open = runStep(LOCKSTATE, { az: lockAz({ nsg: `echo '["allow-gateway-manager","allow-https-http-inbound","allow-azure-load-balancer"]'` }), files: lockFiles, env: { FHIR_FD: 'true', UNLOCK: 'false' } });
   assert.ok(open.outputs.split('\n').includes('locked=false'), open.outputs);
-  const green = runStep(LOCKSTATE, { az: lockAz({ exists: 'false', nsg: 'exit 9' }), files: lockFiles, env: { UNLOCK: 'false' } });
+  const green = runStep(LOCKSTATE, { az: lockAz({ exists: 'false', nsg: 'exit 9' }), files: lockFiles, env: { FHIR_FD: 'true', UNLOCK: 'false' } });
   assert.equal(green.status, 0, green.out);
   assert.ok(green.outputs.split('\n').includes('locked=false'));
   assert.doesNotMatch(green.calls, /nsg show/, 'no NSG read on a stamp that does not exist');
@@ -399,15 +399,15 @@ test('lock state: reads LOCKED from the estate (deny rule present) so a redeploy
 });
 
 test('lock state: an NSG that cannot be read is an UNKNOWN that stops the run; so is one with neither rule; unlock input forces unlocked with a warning', () => {
-  const denied = runStep(LOCKSTATE, { az: lockAz({ nsg: `echo 'AuthorizationFailed' >&2; exit 1` }), files: lockFiles, env: { UNLOCK: 'false' } });
+  const denied = runStep(LOCKSTATE, { az: lockAz({ nsg: `echo 'AuthorizationFailed' >&2; exit 1` }), files: lockFiles, env: { FHIR_FD: 'true', UNLOCK: 'false' } });
   // Breaks if a read failure defaults to either answer (R6/R7): unlocked would re-open a locked gateway, locked could skip a needed rule.
   assert.notEqual(denied.status, 0);
   assert.match(denied.out, /lock state is UNKNOWN/);
   assert.equal(denied.outputs.includes('locked='), false, 'no verdict may be written on an unreadable NSG');
-  const neither = runStep(LOCKSTATE, { az: lockAz({ nsg: `echo '["allow-gateway-manager"]'` }), files: lockFiles, env: { UNLOCK: 'false' } });
+  const neither = runStep(LOCKSTATE, { az: lockAz({ nsg: `echo '["allow-gateway-manager"]'` }), files: lockFiles, env: { FHIR_FD: 'true', UNLOCK: 'false' } });
   assert.notEqual(neither.status, 0);
   assert.match(neither.out, /cannot be classified/);
-  const unlock = runStep(LOCKSTATE, { az: 'exit 9', files: lockFiles, env: { UNLOCK: 'true' } });
+  const unlock = runStep(LOCKSTATE, { az: 'exit 9', files: lockFiles, env: { FHIR_FD: 'true', UNLOCK: 'true' } });
   assert.equal(unlock.status, 0, unlock.out);
   assert.ok(unlock.outputs.split('\n').includes('locked=false'));
   assert.match(unlock.out, /::warning::unlock_public_listener=true/);
@@ -504,4 +504,78 @@ test('ordering and gating: the lock runs only after a verified Front Door read; 
   for (const name of [LOCKSTATE, FHIRVERIFY, LOCKVERIFY, 'Approve the Front Door private-endpoint connection on the stamp Application Gateway']) {
     assert.doesNotMatch(stepScript(name).block, /\|\| true|continue-on-error/, name);
   }
+});
+
+// ── #5560: the Front Door FHIR path is OFF by default ────────────────────────
+// The subscription registers EnableApplicationGatewayNetworkIsolation, so every stamp gateway is network-isolated and ARM refuses
+// ANY Private Link configuration on it (ApplicationGatewayNetworkIsolationNotSupportedWithFeature). OFF must render the pre-#5495 gateway.
+
+test('flag OFF (default): no Private Link configuration, no 8080 listener, no route, no lock, stamp-host aud (breaks on a privateLinkConfigurations present when off)', () => {
+  // Breaks if the default flips to true: every stamp gateway would again carry privateLinkConfigurations and ARM would refuse it.
+  assert.equal(health.parameters.fhirViaFrontDoorEnabled.defaultValue, false, 'the flag must default to false');
+  assert.equal(ingress.parameters.frontDoorPrivateLinkEnabled.defaultValue, false);
+  // Breaks if the flag is not the FIRST conjunct of the gate (a Front Door profile alone would turn the path on).
+  assert.match(String(health.variables.fdFhirDeploy), /^\[and\(and\(and\(and\(parameters\('fhirViaFrontDoorEnabled'\), variables\('cpDeploy'\)\)/);
+  // The route/WAF/security-policy module and the stamp's Private Link + lock flags all key on that one variable.
+  assert.equal(dep('lhds-afd-fhir-').condition, "[variables('fdFhirDeploy')]");
+  assert.equal(dep('lhds-stamp-').properties.parameters.frontDoorPrivateLinkEnabled.value, "[variables('fdFhirDeploy')]");
+  assert.equal(dep('lhds-stamp-').properties.parameters.publicListenerLocked.value, "[and(variables('fdFhirDeploy'), parameters('publicListenerLocked'))]");
+  // The gateway body: strip every flag-on arm `if(parameters('frontDoorPrivateLinkEnabled'), <X>, createObject())` (what the expression
+  // evaluates to with the flag false) from the compiled gateway; NO privateLinkConfiguration(s) substring may remain, not even as a
+  // null. Breaking value: `privateLinkConfigurations: flag ? [...] : null` (the key present, even as null) leaves the key outside any arm.
+  const [gw] = ofType(ingress, 'Microsoft.Network/applicationGateways');
+  const ARM_OPEN = "if(parameters('frontDoorPrivateLinkEnabled'), ";
+  const stripArms = (text) => {
+    let s = text;
+    for (let i = s.indexOf(ARM_OPEN); i >= 0; i = s.indexOf(ARM_OPEN)) {
+      let depth = 1;
+      let j = i + ARM_OPEN.length - 0;
+      for (; depth > 0 && j < s.length; j += 1) { if (s[j] === '(') depth += 1; else if (s[j] === ')') depth -= 1; }
+      const call = s.slice(i, j);
+      assert.ok(call.endsWith(', createObject())'), `a flag arm must fall back to an EMPTY object (key absent), got ${call.slice(-60)}`);
+      s = s.slice(0, i) + 'createObject()' + s.slice(j);
+    }
+    return s;
+  };
+  const offBody = stripArms(JSON.stringify(gw.properties));
+  assert.doesNotMatch(offBody, /privateLinkConfiguration/);
+  // Positive control: the arms did contain the keys, so the strip removed something real.
+  assert.match(JSON.stringify(gw.properties), /privateLinkConfigurations/);
+  assert.match(JSON.stringify(gw.properties), /'privateLinkConfiguration', createObject/);
+  for (const v of ['frontendPorts', 'httpListeners', 'routingRules']) {
+    assert.match(JSON.stringify(ingress.variables[v]), /if\(parameters\('frontDoorPrivateLinkEnabled'\)/, `${v} must carry the 8080 listener/rule only when the flag is on`);
+  }
+  // NSG lock rules: the deny rule exists only inside the publicListenerLocked arm, which fdFhirDeploy gates (above).
+  assert.match(JSON.stringify(network.resources), /publicListenerLocked/);
+  // Stamp-host aud: with the flag off the FHIR base falls to the stamp ingress URL, and the engine base is the SAME variable.
+  const cp = dep('lhds-control-plane-');
+  assert.match(JSON.stringify(cp.properties.parameters.authFhirBaseUrl), /if\(variables\('fdFhirDeploy'\), .*outputs\.fhirEdgeBaseUrl\.value, if\(empty\(.*\), '', format\('https:\/\/\{0\}', /);
+  assert.equal(JSON.stringify(cp.properties.parameters.stampBaseUrl), JSON.stringify(cp.properties.parameters.authFhirBaseUrl));
+  assert.match(JSON.stringify(health.outputs.healthFhirEdgeState), /fhirViaFrontDoorEnabled is false \(default, #5560\)/);
+});
+
+test('flag OFF in deploy-health: every deployment passes the flag; approve, Front Door verify, lock and lock-verify are gated on it; lock state is not read; a notice says why', () => {
+  const FLAG = /fhir_via_front_door == true/;
+  const blockOf = (n) => stepScript(n).block;
+  for (const n of ['Approve the Front Door private-endpoint connection on the stamp Application Gateway', FHIRVERIFY, 'Deploy health.bicep phase 3 (lock the public listener to Front Door)', LOCKVERIFY]) {
+    // Breaks if the gate is dropped from one of them: that step would fail or claim a lock on a gateway that has none.
+    assert.match(blockOf(n), FLAG, n);
+  }
+  for (const n of ['Bicep what-if', 'Deploy health.bicep', 'Deploy health.bicep phase 2 (TLS listener on the issued certificate, stamp PDP)']) {
+    assert.match(stepScript(n).script, /fhirViaFrontDoorEnabled="\$\{FHIR_FD:-false\}"/, n);
+    assert.match(blockOf(n), /FHIR_FD: \$\{\{ inputs\.fhir_via_front_door \}\}/, n);
+  }
+  assert.match(stepScript('Deploy health.bicep phase 3 (lock the public listener to Front Door)').script, /fhirViaFrontDoorEnabled=true/);
+  assert.match(wfText, /fhir_via_front_door:\n {8}description: [^\n]*\n {8}type: boolean\n {8}default: false/);
+  // Lock-state step with the flag off: locked=false, NO estate read, a true notice, exit 0 (unlock_public_listener stays harmless either way).
+  for (const unlock of ['false', 'true']) {
+    const r = runStep(LOCKSTATE, { az: 'exit 9', files: lockFiles, env: { FHIR_FD: 'false', UNLOCK: unlock } });
+    assert.equal(r.status, 0, r.out);
+    assert.ok(r.outputs.split('\n').includes('locked=false'), r.outputs);
+    assert.equal(r.calls, '', 'flag off must not read the estate');
+    assert.match(r.out, /fhir_via_front_door is false \(#5560\)/);
+  }
+  const note = blockOf('Note that the FHIR base is not served through Front Door');
+  assert.match(note, /inputs\.fhir_via_front_door != true/);
+  assert.match(note, /NOT locked/);
 });

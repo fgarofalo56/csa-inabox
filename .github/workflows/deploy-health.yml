@@ -73,6 +73,10 @@ on:
         description: 'Deploy the stamp App Gateway public listener UNLOCKED and skip the lock phase (#5495). Default false: once the FHIR path through Front Door has been verified, the listener is locked to Front Door and every later run keeps it locked. true = the explicit way back if the Front Door path is ever broken; the Internet path to the gateway is open until the next run without it.'
         type: boolean
         default: false
+      fhir_via_front_door:
+        description: 'Serve the tenant FHIR base through Front Door over Private Link (#5495). Default false (#5560): the stamp App Gateway is network-isolated and ARM refuses a Private Link configuration on it, so with false the gateway, the FHIR base and stampBaseUrl render as before #5495 and the approve, Front Door verify and lock phases are skipped. true only on a subscription where the gateway is not network-isolated.'
+        type: boolean
+        default: false
       override_estate_pause:
         description: 'Apply even though the estate is PAUSED or its state is unknown. Default false: a full run then stands down and applies nothing. true = you accept that.'
         type: boolean
@@ -689,9 +693,15 @@ jobs:
         if: ${{ steps.verdict.outputs.standdown != 'true' }}
         env:
           UNLOCK: ${{ inputs.unlock_public_listener }}
+          FHIR_FD: ${{ inputs.fhir_via_front_door }}
         run: |
           set -uo pipefail
           set +e
+          if [ "$FHIR_FD" != "true" ]; then
+            echo "locked=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::fhir_via_front_door is false (#5560): the stamp gateway has no Private Link configuration and no lock NSG rules, so there is no lock state to read. The public listener is deployed as before #5495."
+            exit 0
+          fi
           if [ "$UNLOCK" = "true" ]; then
             echo "locked=false" >> "$GITHUB_OUTPUT"
             echo "::warning::unlock_public_listener=true: the gateway public listener is deployed UNLOCKED and the lock phase is skipped. The Internet path to the gateway is open until the next run without this input."
@@ -744,6 +754,7 @@ jobs:
         env:
           PF: ${{ steps.params.outputs.pf }}
           LOCKED: ${{ steps.lockstate.outputs.locked }}
+          FHIR_FD: ${{ inputs.fhir_via_front_door }}
           HUB_LOCATION: ${{ steps.params.outputs.hub_location }}
         run: |
           set -uo pipefail
@@ -751,7 +762,7 @@ jobs:
           if [ -f temp/cp.json ]; then CP_ARG=(--parameters controlPlaneConfig=@temp/cp.json); fi
           az deployment sub what-if --name "lhds-whatif-${GITHUB_RUN_ID}" --location "$HUB_LOCATION" \
             --template-file platform/fiab/bicep/health.bicep --parameters "$PF" \
-            --parameters healthEnabled=true adminEntraGroupId="$ADMIN_GROUP" publicListenerLocked="${LOCKED:-false}" "${CP_ARG[@]}" > temp/whatif.out 2> temp/whatif.err
+            --parameters healthEnabled=true adminEntraGroupId="$ADMIN_GROUP" publicListenerLocked="${LOCKED:-false}" fhirViaFrontDoorEnabled="${FHIR_FD:-false}" "${CP_ARG[@]}" > temp/whatif.out 2> temp/whatif.err
           RC=$?
           cat temp/whatif.out
           if [ "$RC" != "0" ]; then
@@ -765,6 +776,7 @@ jobs:
         env:
           PF: ${{ steps.params.outputs.pf }}
           LOCKED: ${{ steps.lockstate.outputs.locked }}
+          FHIR_FD: ${{ inputs.fhir_via_front_door }}
           HUB_LOCATION: ${{ steps.params.outputs.hub_location }}
           FHIR_DIGEST: ${{ steps.fhirdigest.outputs.digest }}
         run: |
@@ -781,7 +793,7 @@ jobs:
           if [ -n "$FHIR_DIGEST" ]; then FHIR_ARG=(--parameters fhirImageDigest="$FHIR_DIGEST"); fi
           az deployment sub create --name "lhds-${GITHUB_RUN_ID}" --location "$HUB_LOCATION" \
             --template-file platform/fiab/bicep/health.bicep --parameters "$PF" \
-            --parameters healthEnabled=true adminEntraGroupId="$ADMIN_GROUP" publicListenerLocked="${LOCKED:-false}" "${CP_ARG[@]}" "${FHIR_ARG[@]}" \
+            --parameters healthEnabled=true adminEntraGroupId="$ADMIN_GROUP" publicListenerLocked="${LOCKED:-false}" fhirViaFrontDoorEnabled="${FHIR_FD:-false}" "${CP_ARG[@]}" "${FHIR_ARG[@]}" \
             --query properties.outputs -o json > temp/outputs.json 2> temp/apply.err
           RC=$?
           if [ "$RC" != "0" ]; then
@@ -846,12 +858,20 @@ jobs:
           # The script exits 0 only when no connection remains Pending (it re-reads the list).
           echo "::notice::Front Door private-endpoint connection(s) on the hub environment approved; none pending."
 
+      # fhir_via_front_door=false (default, #5560): the stamp gateway is network-isolated and ARM refuses Private Link on it, so no
+      # route, no Private Link connection, no lock was deployed. Say so in the log; the approve, Front Door verify and lock steps
+      # below are skipped by their conditions and never claim a lock.
+      - name: Note that the FHIR base is not served through Front Door
+        if: ${{ steps.verdict.outputs.standdown != 'true' && inputs.run_mode == 'full' && inputs.fhir_via_front_door != true }}
+        run: |
+          echo "::notice::fhir_via_front_door is false (default, #5560): the tenant FHIR base stays the stamp ingress URL. SKIPPED: approve the Front Door private endpoint on the gateway, verify the FHIR path through Front Door, lock the public listener. The gateway public listener is NOT locked (no lock was deployed). unlock_public_listener has no effect."
+
       # TENANT FHIR BASE VIA FRONT DOOR (#5495). Front Door raises a Private Link connection on the stamp Application Gateway for the
       # FHIR origin; it is Pending until approved and ARM does not approve it. Same idea as the hub-environment step above:
       # idempotent, every az exit classified, an unreadable list is an UNKNOWN. --require-one: Front Door is known to be in play.
       - name: Approve the Front Door private-endpoint connection on the stamp Application Gateway
         id: fhirapprove
-        if: ${{ steps.verdict.outputs.standdown != 'true' && inputs.run_mode == 'full' && steps.hub.outputs.fd_profile != '' }}
+        if: ${{ steps.verdict.outputs.standdown != 'true' && inputs.run_mode == 'full' && steps.hub.outputs.fd_profile != '' && inputs.fhir_via_front_door == true }}
         run: |
           set -uo pipefail
           if [ "$(jq -r '.healthFhirEdgeState.value.viaFrontDoor' temp/outputs.json)" != "true" ]; then
@@ -1073,6 +1093,7 @@ jobs:
         env:
           PF: ${{ steps.params.outputs.pf }}
           LOCKED: ${{ steps.lockstate.outputs.locked }}
+          FHIR_FD: ${{ inputs.fhir_via_front_door }}
           HUB_LOCATION: ${{ steps.params.outputs.hub_location }}
           TLS_URI: ${{ steps.tlswait.outputs.uri }}
           PDP_FETCHED: ${{ steps.pdpkey.outputs.fetched }}
@@ -1095,7 +1116,7 @@ jobs:
           if [ -n "$FHIR_DIGEST" ]; then FHIR_ARG=(--parameters fhirImageDigest="$FHIR_DIGEST"); fi
           az deployment sub create --name "lhds-${GITHUB_RUN_ID}-tls" --location "$HUB_LOCATION" \
             --template-file platform/fiab/bicep/health.bicep --parameters "$PF" \
-            --parameters healthEnabled=true adminEntraGroupId="$ADMIN_GROUP" publicListenerLocked="${LOCKED:-false}" "${TLS_ARG[@]}" "${CP_ARG[@]}" "${FHIR_ARG[@]}" \
+            --parameters healthEnabled=true adminEntraGroupId="$ADMIN_GROUP" publicListenerLocked="${LOCKED:-false}" fhirViaFrontDoorEnabled="${FHIR_FD:-false}" "${TLS_ARG[@]}" "${CP_ARG[@]}" "${FHIR_ARG[@]}" \
             --query properties.outputs -o json > temp/outputs-phase2.json 2> temp/apply2.err
           RC=$?
           if [ "$RC" != "0" ]; then
@@ -1485,7 +1506,7 @@ jobs:
       # that is the CRUD probe's and Inferno's receipt through this host.
       - name: Verify the FHIR base through Front Door
         id: fhirverify
-        if: ${{ !cancelled() && steps.edgeapply.outcome == 'success' && steps.verdict.outputs.standdown != 'true' && inputs.run_mode == 'full' && steps.hub.outputs.fd_profile != '' }}
+        if: ${{ !cancelled() && steps.edgeapply.outcome == 'success' && steps.verdict.outputs.standdown != 'true' && inputs.run_mode == 'full' && steps.hub.outputs.fd_profile != '' && inputs.fhir_via_front_door == true }}
         run: |
           set -uo pipefail
           set +e
@@ -1533,7 +1554,7 @@ jobs:
       # A lock that ran before the Front Door path was proven could cut the only working path.
       - name: Deploy health.bicep phase 3 (lock the public listener to Front Door)
         id: lock
-        if: ${{ !cancelled() && steps.fhirverify.outputs.verified == 'true' && steps.lockstate.outputs.locked != 'true' && inputs.unlock_public_listener != true }}
+        if: ${{ !cancelled() && inputs.fhir_via_front_door == true && steps.fhirverify.outputs.verified == 'true' && steps.lockstate.outputs.locked != 'true' && inputs.unlock_public_listener != true }}
         env:
           PF: ${{ steps.params.outputs.pf }}
           HUB_LOCATION: ${{ steps.params.outputs.hub_location }}
@@ -1551,7 +1572,7 @@ jobs:
           if [ -n "$FHIR_DIGEST" ]; then FHIR_ARG=(--parameters fhirImageDigest="$FHIR_DIGEST"); fi
           az deployment sub create --name "lhds-${GITHUB_RUN_ID}-lock" --location "$HUB_LOCATION" \
             --template-file platform/fiab/bicep/health.bicep --parameters "$PF" \
-            --parameters healthEnabled=true adminEntraGroupId="$ADMIN_GROUP" publicListenerLocked=true "${TLS_ARG[@]}" "${CP_ARG[@]}" "${FHIR_ARG[@]}" \
+            --parameters healthEnabled=true adminEntraGroupId="$ADMIN_GROUP" publicListenerLocked=true fhirViaFrontDoorEnabled=true "${TLS_ARG[@]}" "${CP_ARG[@]}" "${FHIR_ARG[@]}" \
             --query properties.outputs -o json > temp/outputs-lock.json 2> temp/apply3.err
           RC=$?
           if [ "$RC" != "0" ]; then
@@ -1572,7 +1593,7 @@ jobs:
       # has outbound internet at this moment.
       - name: Verify the public gateway is closed and Front Door still serves
         id: lockverify
-        if: ${{ !cancelled() && steps.fhirverify.outputs.verified == 'true' && inputs.unlock_public_listener != true && (steps.lock.outcome == 'success' || steps.lockstate.outputs.locked == 'true') }}
+        if: ${{ !cancelled() && inputs.fhir_via_front_door == true && steps.fhirverify.outputs.verified == 'true' && inputs.unlock_public_listener != true && (steps.lock.outcome == 'success' || steps.lockstate.outputs.locked == 'true') }}
         run: |
           set -uo pipefail
           set +e
