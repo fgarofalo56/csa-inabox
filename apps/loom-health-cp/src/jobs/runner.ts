@@ -17,6 +17,7 @@ import {
   type JobHandler,
   type SubjectType,
 } from './types.js';
+import type { SubjectLease, SubjectLocks } from './subject-lock.js';
 
 export const LEASE_MS = 10 * 60 * 1000;
 const MAX_RECEIPTS = 200;
@@ -46,6 +47,8 @@ export class JobRunner {
     private readonly subjectExists: SubjectExists,
     private readonly log: (event: string, fields: Record<string, string | number>) => void = () => {},
     private readonly now: () => Date = () => new Date(),
+    /** Durable per-subject lock, authoritative across replicas (#5458). Absent only in tests that exercise the in-process path alone. */
+    private readonly locks?: SubjectLocks,
   ) {}
 
   register(handler: JobHandler): void {
@@ -109,8 +112,9 @@ export class JobRunner {
     return j;
   }
 
-  list(): Promise<JobDoc[]> {
-    return this.jobs.list(500);
+  async list(): Promise<JobDoc[]> {
+    // The jobs container also holds 'lock-...' documents (subject-lock.ts); they are not jobs.
+    return (await this.jobs.list(500)).filter((j) => j.id.startsWith('job-'));
   }
 
   async retry(id: string): Promise<JobDoc> {
@@ -131,7 +135,8 @@ export class JobRunner {
 
   /** Run every queued job and fail running jobs whose lease expired (crash recovery). Called on a timer. */
   async tick(): Promise<void> {
-    const all = await this.jobs.list(500);
+    // Targeted by state, so neither a window over the whole container nor the lock docs can hide a job.
+    const all = [...(await this.jobs.listWhere('state', 'running', 500)), ...(await this.jobs.listWhere('state', 'queued', 500))];
     const nowMs = this.now().getTime();
     for (const j of all) {
       if (j.state === 'running' && nowMs - Date.parse(j.updatedAt) > LEASE_MS) {
@@ -176,9 +181,9 @@ export class JobRunner {
   }
 
   /**
-   * Serialises claims per subject. Within this process the check and the claim of one subject run one at a time, so two jobs of the
-   * same exclusive group cannot both pass the check. ACROSS replicas the check-then-claim is not atomic (the store has no per-subject
-   * claim), so a second replica could still start a job in the same window; that residual race is disclosed, not closed.
+   * Serialises claims per subject. Within this process the check and the claim of one subject run one at a time (the fast path).
+   * ACROSS replicas the durable subject lock (subject-lock.ts, #5458) is authoritative: a replica that cannot take it leaves the job
+   * queued, and wake() or the next tick() retries it.
    */
   private readonly claimLocks = new Map<string, Promise<unknown>>();
 
@@ -197,8 +202,9 @@ export class JobRunner {
   /** True when another job of the same exclusive group is running for the subject with a live lease. */
   private async blockedByRunning(job: JobDoc, group: string): Promise<boolean> {
     const nowMs = this.now().getTime();
-    for (const j of await this.jobs.list(500)) {
-      if (j.id === job.id || j.state !== 'running' || j.subjectId !== job.subjectId) continue;
+    // Targeted query: a running job is found however many other jobs the store holds (a capped scan missed it past 500 records).
+    for (const j of await this.jobs.listWhere('subjectId', job.subjectId, 500)) {
+      if (j.id === job.id || j.state !== 'running') continue;
       if (this.handlers.get(j.kind)?.exclusiveGroup !== group) continue;
       if (nowMs - Date.parse(j.updatedAt) > LEASE_MS) continue; // a dead lease does not block (tick() fails it)
       return true;
@@ -208,19 +214,26 @@ export class JobRunner {
 
   /** After a job ends, give the same subject's waiting jobs their turn without waiting for the next sweep. */
   private async wake(subjectId: string, group: string): Promise<void> {
-    for (const j of await this.jobs.list(500)) {
-      if (j.state === 'queued' && j.subjectId === subjectId && this.handlers.get(j.kind)?.exclusiveGroup === group) this.schedule(j.id);
+    for (const j of await this.jobs.listWhere('subjectId', subjectId, 500)) {
+      if (j.state === 'queued' && this.handlers.get(j.kind)?.exclusiveGroup === group) this.schedule(j.id);
     }
   }
 
-  private async claim(queued: JobDoc, handler: JobHandler | undefined): Promise<JobDoc | undefined> {
+  private async claim(queued: JobDoc, handler: JobHandler | undefined): Promise<{ job: JobDoc; lease?: SubjectLease } | undefined> {
     const t0 = this.now().toISOString();
     const group = handler?.exclusiveGroup;
-    const doClaim = async (): Promise<JobDoc | undefined> => {
+    const doClaim = async (): Promise<{ job: JobDoc; lease?: SubjectLease } | undefined> => {
       if (group && (await this.blockedByRunning(queued, group))) return undefined; // stays queued; wake() or tick() retries it
+      let lease: SubjectLease | undefined;
+      if (group && this.locks) {
+        lease = await this.locks.acquire(group, queued.subjectId, queued.id);
+        if (!lease) return undefined; // another replica holds the subject; stays queued
+      }
       try {
-        return await this.jobs.replace({ ...queued, state: 'running', attempts: queued.attempts + 1, startedAt: t0, updatedAt: t0 });
+        const job = await this.jobs.replace({ ...queued, state: 'running', attempts: queued.attempts + 1, startedAt: t0, updatedAt: t0 });
+        return { job, lease };
       } catch (e) {
+        await this.releaseLease(lease, queued.id);
         if (e instanceof StoreConflictError) return undefined; // another replica claimed it
         throw e;
       }
@@ -228,21 +241,32 @@ export class JobRunner {
     return group ? this.withClaimLock(queued.subjectId, doClaim) : doClaim();
   }
 
+  /** A failed release is logged, never swallowed: the lease expires on its own (LOCK_LEASE_MS) and the subject unblocks then. */
+  private async releaseLease(lease: SubjectLease | undefined, jobId: string): Promise<void> {
+    if (!lease) return;
+    try {
+      await lease.release();
+    } catch (e) {
+      this.log('job.lock_release_failed', { jobId, error: e instanceof Error ? e.name : 'unknown' });
+    }
+  }
+
   private async execute(id: string): Promise<void> {
     const queued = await this.jobs.get(id);
     if (!queued || queued.state !== 'queued') return;
     const handler = this.handlers.get(queued.kind);
-    const current = await this.claim(queued, handler);
-    if (!current) return;
+    const claimed = await this.claim(queued, handler);
+    if (!claimed) return;
     const group = handler?.exclusiveGroup;
     try {
-      await this.runClaimed(id, current, handler);
+      await this.runClaimed(id, claimed.job, handler, claimed.lease);
     } finally {
+      await this.releaseLease(claimed.lease, id);
       if (group) await this.wake(queued.subjectId, group).catch(() => undefined);
     }
   }
 
-  private async runClaimed(id: string, claimed: JobDoc, handler: JobHandler | undefined): Promise<void> {
+  private async runClaimed(id: string, claimed: JobDoc, handler: JobHandler | undefined, lease?: SubjectLease): Promise<void> {
     let current: JobDoc = claimed;
 
     const finish = async (patch: Partial<JobDoc>): Promise<void> => {
@@ -259,6 +283,7 @@ export class JobRunner {
         job: current,
         input: current.input,
         receipt: async (step, detail) => {
+          await lease?.renew(); // progress keeps the durable lock alive; a lost lease throws and fails the job closed
           current = await this.jobs.replace({
             ...current,
             receipts: [
