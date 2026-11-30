@@ -146,8 +146,8 @@ test('WAF: a DEDICATED policy (not the issuer one), Prevention, DRS 2.1, NO excl
 test('gateway: Private Link configuration on the PUBLIC frontend, a plain HTTP listener on a non-80/443 port, same WAF policy, same backend', () => {
   const [gw] = ofType(ingress, 'Microsoft.Network/applicationGateways');
   // Breaks if the configuration is not attached to the frontend the origin names: Front Door could not connect.
-  assert.match(JSON.stringify(gw.properties.frontendIPConfigurations), /privateLinkConfiguration.*privateLinkConfigurations/);
-  assert.equal(gw.properties.privateLinkConfigurations, "[if(parameters('frontDoorPrivateLinkEnabled'), variables('privateLinkConfigurations'), null())]");
+  assert.match(JSON.stringify(gw.properties), /privateLinkConfiguration.*privateLinkConfigurations/);
+  assert.match(String(gw.properties), /if\(parameters\('frontDoorPrivateLinkEnabled'\), createObject\('privateLinkConfigurations', variables\('privateLinkConfigurations'\)\), createObject\(\)\)/);
   const plc = JSON.stringify(ingress.variables.privateLinkConfigurations);
   assert.match(plc, /privateLinkSubnetId/, 'the configuration must use the dedicated Private Link subnet input');
   assert.doesNotMatch(plc, /agwSubnetId/, 'Learn: the Private Link subnet cannot be the gateway subnet');
@@ -520,10 +520,28 @@ test('flag OFF (default): no Private Link configuration, no 8080 listener, no ro
   assert.equal(dep('lhds-afd-fhir-').condition, "[variables('fdFhirDeploy')]");
   assert.equal(dep('lhds-stamp-').properties.parameters.frontDoorPrivateLinkEnabled.value, "[variables('fdFhirDeploy')]");
   assert.equal(dep('lhds-stamp-').properties.parameters.publicListenerLocked.value, "[and(variables('fdFhirDeploy'), parameters('publicListenerLocked'))]");
-  // The gateway body: the properties are OMITTED (null) when off, not rendered empty.
+  // The gateway body: strip every flag-on arm `if(parameters('frontDoorPrivateLinkEnabled'), <X>, createObject())` (what the expression
+  // evaluates to with the flag false) from the compiled gateway; NO privateLinkConfiguration(s) substring may remain, not even as a
+  // null. Breaking value: `privateLinkConfigurations: flag ? [...] : null` (the key present, even as null) leaves the key outside any arm.
   const [gw] = ofType(ingress, 'Microsoft.Network/applicationGateways');
-  assert.match(String(gw.properties.privateLinkConfigurations), /^\[if\(parameters\('frontDoorPrivateLinkEnabled'\), .*, null\(\)\)\]$/);
-  assert.match(JSON.stringify(gw.properties.frontendIPConfigurations), /privateLinkConfiguration":"\[if\(parameters\('frontDoorPrivateLinkEnabled'\), .*, null\(\)\)\]/);
+  const ARM_OPEN = "if(parameters('frontDoorPrivateLinkEnabled'), ";
+  const stripArms = (text) => {
+    let s = text;
+    for (let i = s.indexOf(ARM_OPEN); i >= 0; i = s.indexOf(ARM_OPEN)) {
+      let depth = 1;
+      let j = i + ARM_OPEN.length - 0;
+      for (; depth > 0 && j < s.length; j += 1) { if (s[j] === '(') depth += 1; else if (s[j] === ')') depth -= 1; }
+      const call = s.slice(i, j);
+      assert.ok(call.endsWith(', createObject())'), `a flag arm must fall back to an EMPTY object (key absent), got ${call.slice(-60)}`);
+      s = s.slice(0, i) + 'createObject()' + s.slice(j);
+    }
+    return s;
+  };
+  const offBody = stripArms(JSON.stringify(gw.properties));
+  assert.doesNotMatch(offBody, /privateLinkConfiguration/);
+  // Positive control: the arms did contain the keys, so the strip removed something real.
+  assert.match(JSON.stringify(gw.properties), /privateLinkConfigurations/);
+  assert.match(JSON.stringify(gw.properties), /'privateLinkConfiguration', createObject/);
   for (const v of ['frontendPorts', 'httpListeners', 'routingRules']) {
     assert.match(JSON.stringify(ingress.variables[v]), /if\(parameters\('frontDoorPrivateLinkEnabled'\)/, `${v} must carry the 8080 listener/rule only when the flag is on`);
   }
