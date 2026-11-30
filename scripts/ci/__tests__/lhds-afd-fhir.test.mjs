@@ -691,14 +691,15 @@ test('ordering and gating: the origin follows the router apply, the approval fol
   }
 });
 
-// ── the flag: Front Door FHIR is ON by default, and OFF is a clean opt-out ───
+// ── the flag: Front Door FHIR is OFF by default until a live receipt (operator decision 2026-11-30), and OFF is a clean opt-out ───
 
-test('flag ON by default: health.bicep and the workflow input default true; plsReady defaults false; the gate keys on the flag FIRST (breaks if the default flips back to false)', () => {
-  // Breaks if the default is false again: the tenant FHIR base would stay the self-signed stamp host, the defect this lane fixes.
-  assert.equal(health.parameters.fhirViaFrontDoorEnabled.defaultValue, true, 'the flag must default to true');
+test('flag OFF by default until the live receipt: health.bicep and the workflow input default false; plsReady defaults false; the gate keys on the flag FIRST (breaks if the default flips to true before the receipt)', () => {
+  // Breaks if the default is true before a live deploy-health receipt exists: an unproven Private Link Service path would gate
+  // every default deploy-health run (the #5556 -> P0 #5560 shape). The flip to true is its own one-line PR after the receipt.
+  assert.equal(health.parameters.fhirViaFrontDoorEnabled.defaultValue, false, 'the flag must default to false until the live receipt');
   // Breaks if plsReady defaults true: the first deployment would create an origin on a service that does not exist yet.
   assert.equal(health.parameters.fhirPlsReady.defaultValue, false);
-  assert.match(wfText, /fhir_via_front_door:\n {8}description: [^\n]*\n {8}type: boolean\n {8}default: true/);
+  assert.match(wfText, /fhir_via_front_door:\n {8}description: [^\n]*\n {8}type: boolean\n {8}default: false/);
   // Breaks if the flag is not the FIRST conjunct of the gate (a Front Door profile alone would turn the path on).
   assert.match(String(health.variables.fdFhirDeploy), /^\[and\(and\(and\(and\(parameters\('fhirViaFrontDoorEnabled'\), variables\('cpDeploy'\)\)/);
   // The module, the stamp's NAT subnet and the lock flag all key on that one variable.
