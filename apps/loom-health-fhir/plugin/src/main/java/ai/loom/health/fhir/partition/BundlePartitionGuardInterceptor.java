@@ -12,7 +12,9 @@ import java.util.Objects;
 
 /**
  * Refuses a batch/transaction entry that runs in a different partition (facility) than the request that carried the
- * bundle (#5497, fail-closed; operator decision 2026-11-29). Facility AUTHORIZATION through the PDP stays W08a.
+ * bundle (#5497, fail-closed; operator decision 2026-11-29). Facility AUTHORIZATION through the PDP is
+ * {@code LoomPdpInterceptor.authorizeBundleEntries} (W08a, #5563), which runs first; this guard is the independent second
+ * layer and stays.
  *
  * <p>The defect: HAPI 8.12.0 {@code UrlBaseTenantIdentificationStrategy.resolveRelativeUrl} prefixes the parent's tenant
  * only when an entry URL starts with a resource type or {@code $op}. {@code facility-b/Patient/p1} is kept, so its

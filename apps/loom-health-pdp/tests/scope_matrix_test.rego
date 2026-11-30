@@ -1486,6 +1486,18 @@ test_ceiling_fhir_search_parameter_manager_client_credentials_system_SearchParam
 	d.reason == "permit"
 }
 
+test_fhirop_fhir_data_reader_batch if {
+	d := dec({"sub_type":"system","scope":"system/*.rs","lhds_roles":["fhir-data-reader"],"aud":"https://visn-01.health.example.test/fhir"},{"service":"fhir","interaction":"operation","tenant":"visn-01","base":"https://visn-01.health.example.test/fhir","resource_type":"Patient","op":"$batch"})
+	d.allow == true
+	d.reason == "permit"
+}
+
+test_fhirop_fhir_data_reader_transaction if {
+	d := dec({"sub_type":"system","scope":"system/*.rs","lhds_roles":["fhir-data-reader"],"aud":"https://visn-01.health.example.test/fhir"},{"service":"fhir","interaction":"operation","tenant":"visn-01","base":"https://visn-01.health.example.test/fhir","resource_type":"Patient","op":"$transaction"})
+	d.allow == true
+	d.reason == "permit"
+}
+
 test_fhirop_fhir_data_reader_purge_history if {
 	d := dec({"sub_type":"system","scope":"system/*.rs","lhds_roles":["fhir-data-reader"],"aud":"https://visn-01.health.example.test/fhir"},{"service":"fhir","interaction":"operation","tenant":"visn-01","base":"https://visn-01.health.example.test/fhir","resource_type":"Patient","op":"$purge-history"})
 	d.allow == false
@@ -1562,6 +1574,18 @@ test_fhirop_fhir_data_reader_mpi_everything if {
 	d := dec({"sub_type":"system","scope":"system/*.rs","lhds_roles":["fhir-data-reader"],"aud":"https://visn-01.health.example.test/fhir"},{"service":"fhir","interaction":"operation","tenant":"visn-01","base":"https://visn-01.health.example.test/fhir","resource_type":"Patient","op":"mpi:$everything"})
 	d.allow == false
 	d.reason == "role-denied"
+}
+
+test_fhirop_fhir_data_writer_batch if {
+	d := dec({"sub_type":"system","scope":"system/*.rs","lhds_roles":["fhir-data-writer"],"aud":"https://visn-01.health.example.test/fhir"},{"service":"fhir","interaction":"operation","tenant":"visn-01","base":"https://visn-01.health.example.test/fhir","resource_type":"Patient","op":"$batch"})
+	d.allow == true
+	d.reason == "permit"
+}
+
+test_fhirop_fhir_data_writer_transaction if {
+	d := dec({"sub_type":"system","scope":"system/*.rs","lhds_roles":["fhir-data-writer"],"aud":"https://visn-01.health.example.test/fhir"},{"service":"fhir","interaction":"operation","tenant":"visn-01","base":"https://visn-01.health.example.test/fhir","resource_type":"Patient","op":"$transaction"})
+	d.allow == true
+	d.reason == "permit"
 }
 
 test_fhirop_fhir_data_writer_purge_history if {
@@ -1642,6 +1666,18 @@ test_fhirop_fhir_data_writer_mpi_everything if {
 	d.reason == "role-denied"
 }
 
+test_fhirop_fhir_data_contributor_batch if {
+	d := dec({"sub_type":"system","scope":"system/*.rs","lhds_roles":["fhir-data-contributor"],"aud":"https://visn-01.health.example.test/fhir"},{"service":"fhir","interaction":"operation","tenant":"visn-01","base":"https://visn-01.health.example.test/fhir","resource_type":"Patient","op":"$batch"})
+	d.allow == true
+	d.reason == "permit"
+}
+
+test_fhirop_fhir_data_contributor_transaction if {
+	d := dec({"sub_type":"system","scope":"system/*.rs","lhds_roles":["fhir-data-contributor"],"aud":"https://visn-01.health.example.test/fhir"},{"service":"fhir","interaction":"operation","tenant":"visn-01","base":"https://visn-01.health.example.test/fhir","resource_type":"Patient","op":"$transaction"})
+	d.allow == true
+	d.reason == "permit"
+}
+
 test_fhirop_fhir_data_contributor_purge_history if {
 	d := dec({"sub_type":"system","scope":"system/*.rs","lhds_roles":["fhir-data-contributor"],"aud":"https://visn-01.health.example.test/fhir"},{"service":"fhir","interaction":"operation","tenant":"visn-01","base":"https://visn-01.health.example.test/fhir","resource_type":"Patient","op":"$purge-history"})
 	d.allow == true
@@ -1720,6 +1756,18 @@ test_fhirop_fhir_data_contributor_mpi_everything if {
 	d.reason == "role-denied"
 }
 
+test_fhirop_fhir_smart_user_batch if {
+	d := dec({"sub_type":"system","scope":"system/*.rs","lhds_roles":["fhir-smart-user"],"aud":"https://visn-01.health.example.test/fhir"},{"service":"fhir","interaction":"operation","tenant":"visn-01","base":"https://visn-01.health.example.test/fhir","resource_type":"Patient","op":"$batch"})
+	d.allow == true
+	d.reason == "permit"
+}
+
+test_fhirop_fhir_smart_user_transaction if {
+	d := dec({"sub_type":"system","scope":"system/*.rs","lhds_roles":["fhir-smart-user"],"aud":"https://visn-01.health.example.test/fhir"},{"service":"fhir","interaction":"operation","tenant":"visn-01","base":"https://visn-01.health.example.test/fhir","resource_type":"Patient","op":"$transaction"})
+	d.allow == true
+	d.reason == "permit"
+}
+
 test_fhirop_fhir_smart_user_purge_history if {
 	d := dec({"sub_type":"system","scope":"system/*.rs","lhds_roles":["fhir-smart-user"],"aud":"https://visn-01.health.example.test/fhir"},{"service":"fhir","interaction":"operation","tenant":"visn-01","base":"https://visn-01.health.example.test/fhir","resource_type":"Patient","op":"$purge-history"})
 	d.allow == false
@@ -1794,6 +1842,18 @@ test_fhirop_fhir_smart_user_mpi_match if {
 
 test_fhirop_fhir_smart_user_mpi_everything if {
 	d := dec({"sub_type":"system","scope":"system/*.rs","lhds_roles":["fhir-smart-user"],"aud":"https://visn-01.health.example.test/fhir"},{"service":"fhir","interaction":"operation","tenant":"visn-01","base":"https://visn-01.health.example.test/fhir","resource_type":"Patient","op":"mpi:$everything"})
+	d.allow == false
+	d.reason == "role-denied"
+}
+
+test_fhirop_fhir_data_exporter_batch if {
+	d := dec({"sub_type":"system","scope":"system/*.rs","lhds_roles":["fhir-data-exporter"],"aud":"https://visn-01.health.example.test/fhir"},{"service":"fhir","interaction":"operation","tenant":"visn-01","base":"https://visn-01.health.example.test/fhir","resource_type":"Patient","op":"$batch"})
+	d.allow == false
+	d.reason == "role-denied"
+}
+
+test_fhirop_fhir_data_exporter_transaction if {
+	d := dec({"sub_type":"system","scope":"system/*.rs","lhds_roles":["fhir-data-exporter"],"aud":"https://visn-01.health.example.test/fhir"},{"service":"fhir","interaction":"operation","tenant":"visn-01","base":"https://visn-01.health.example.test/fhir","resource_type":"Patient","op":"$transaction"})
 	d.allow == false
 	d.reason == "role-denied"
 }
@@ -1876,6 +1936,18 @@ test_fhirop_fhir_data_exporter_mpi_everything if {
 	d.reason == "role-denied"
 }
 
+test_fhirop_fhir_data_importer_batch if {
+	d := dec({"sub_type":"system","scope":"system/*.rs","lhds_roles":["fhir-data-importer"],"aud":"https://visn-01.health.example.test/fhir"},{"service":"fhir","interaction":"operation","tenant":"visn-01","base":"https://visn-01.health.example.test/fhir","resource_type":"Patient","op":"$batch"})
+	d.allow == false
+	d.reason == "role-denied"
+}
+
+test_fhirop_fhir_data_importer_transaction if {
+	d := dec({"sub_type":"system","scope":"system/*.rs","lhds_roles":["fhir-data-importer"],"aud":"https://visn-01.health.example.test/fhir"},{"service":"fhir","interaction":"operation","tenant":"visn-01","base":"https://visn-01.health.example.test/fhir","resource_type":"Patient","op":"$transaction"})
+	d.allow == false
+	d.reason == "role-denied"
+}
+
 test_fhirop_fhir_data_importer_purge_history if {
 	d := dec({"sub_type":"system","scope":"system/*.rs","lhds_roles":["fhir-data-importer"],"aud":"https://visn-01.health.example.test/fhir"},{"service":"fhir","interaction":"operation","tenant":"visn-01","base":"https://visn-01.health.example.test/fhir","resource_type":"Patient","op":"$purge-history"})
 	d.allow == false
@@ -1950,6 +2022,18 @@ test_fhirop_fhir_data_importer_mpi_match if {
 
 test_fhirop_fhir_data_importer_mpi_everything if {
 	d := dec({"sub_type":"system","scope":"system/*.rs","lhds_roles":["fhir-data-importer"],"aud":"https://visn-01.health.example.test/fhir"},{"service":"fhir","interaction":"operation","tenant":"visn-01","base":"https://visn-01.health.example.test/fhir","resource_type":"Patient","op":"mpi:$everything"})
+	d.allow == false
+	d.reason == "role-denied"
+}
+
+test_fhirop_fhir_data_converter_batch if {
+	d := dec({"sub_type":"system","scope":"system/*.rs","lhds_roles":["fhir-data-converter"],"aud":"https://visn-01.health.example.test/fhir"},{"service":"fhir","interaction":"operation","tenant":"visn-01","base":"https://visn-01.health.example.test/fhir","resource_type":"Patient","op":"$batch"})
+	d.allow == false
+	d.reason == "role-denied"
+}
+
+test_fhirop_fhir_data_converter_transaction if {
+	d := dec({"sub_type":"system","scope":"system/*.rs","lhds_roles":["fhir-data-converter"],"aud":"https://visn-01.health.example.test/fhir"},{"service":"fhir","interaction":"operation","tenant":"visn-01","base":"https://visn-01.health.example.test/fhir","resource_type":"Patient","op":"$transaction"})
 	d.allow == false
 	d.reason == "role-denied"
 }
@@ -2032,6 +2116,18 @@ test_fhirop_fhir_data_converter_mpi_everything if {
 	d.reason == "role-denied"
 }
 
+test_fhirop_fhir_bulk_operator_batch if {
+	d := dec({"sub_type":"system","scope":"system/*.rs","lhds_roles":["fhir-bulk-operator"],"aud":"https://visn-01.health.example.test/fhir"},{"service":"fhir","interaction":"operation","tenant":"visn-01","base":"https://visn-01.health.example.test/fhir","resource_type":"Patient","op":"$batch"})
+	d.allow == false
+	d.reason == "role-denied"
+}
+
+test_fhirop_fhir_bulk_operator_transaction if {
+	d := dec({"sub_type":"system","scope":"system/*.rs","lhds_roles":["fhir-bulk-operator"],"aud":"https://visn-01.health.example.test/fhir"},{"service":"fhir","interaction":"operation","tenant":"visn-01","base":"https://visn-01.health.example.test/fhir","resource_type":"Patient","op":"$transaction"})
+	d.allow == false
+	d.reason == "role-denied"
+}
+
 test_fhirop_fhir_bulk_operator_purge_history if {
 	d := dec({"sub_type":"system","scope":"system/*.rs","lhds_roles":["fhir-bulk-operator"],"aud":"https://visn-01.health.example.test/fhir"},{"service":"fhir","interaction":"operation","tenant":"visn-01","base":"https://visn-01.health.example.test/fhir","resource_type":"Patient","op":"$purge-history"})
 	d.allow == false
@@ -2106,6 +2202,18 @@ test_fhirop_fhir_bulk_operator_mpi_match if {
 
 test_fhirop_fhir_bulk_operator_mpi_everything if {
 	d := dec({"sub_type":"system","scope":"system/*.rs","lhds_roles":["fhir-bulk-operator"],"aud":"https://visn-01.health.example.test/fhir"},{"service":"fhir","interaction":"operation","tenant":"visn-01","base":"https://visn-01.health.example.test/fhir","resource_type":"Patient","op":"mpi:$everything"})
+	d.allow == false
+	d.reason == "role-denied"
+}
+
+test_fhirop_fhir_search_parameter_manager_batch if {
+	d := dec({"sub_type":"system","scope":"system/*.rs","lhds_roles":["fhir-search-parameter-manager"],"aud":"https://visn-01.health.example.test/fhir"},{"service":"fhir","interaction":"operation","tenant":"visn-01","base":"https://visn-01.health.example.test/fhir","resource_type":"Patient","op":"$batch"})
+	d.allow == false
+	d.reason == "role-denied"
+}
+
+test_fhirop_fhir_search_parameter_manager_transaction if {
+	d := dec({"sub_type":"system","scope":"system/*.rs","lhds_roles":["fhir-search-parameter-manager"],"aud":"https://visn-01.health.example.test/fhir"},{"service":"fhir","interaction":"operation","tenant":"visn-01","base":"https://visn-01.health.example.test/fhir","resource_type":"Patient","op":"$transaction"})
 	d.allow == false
 	d.reason == "role-denied"
 }
@@ -2188,6 +2296,18 @@ test_fhirop_fhir_search_parameter_manager_mpi_everything if {
 	d.reason == "role-denied"
 }
 
+test_fhirop_dicom_data_reader_batch if {
+	d := dec({"sub_type":"system","scope":"system/*.rs","lhds_roles":["dicom-data-reader"],"aud":"https://visn-01.health.example.test/fhir"},{"service":"fhir","interaction":"operation","tenant":"visn-01","base":"https://visn-01.health.example.test/fhir","resource_type":"Patient","op":"$batch"})
+	d.allow == false
+	d.reason == "role-denied"
+}
+
+test_fhirop_dicom_data_reader_transaction if {
+	d := dec({"sub_type":"system","scope":"system/*.rs","lhds_roles":["dicom-data-reader"],"aud":"https://visn-01.health.example.test/fhir"},{"service":"fhir","interaction":"operation","tenant":"visn-01","base":"https://visn-01.health.example.test/fhir","resource_type":"Patient","op":"$transaction"})
+	d.allow == false
+	d.reason == "role-denied"
+}
+
 test_fhirop_dicom_data_reader_purge_history if {
 	d := dec({"sub_type":"system","scope":"system/*.rs","lhds_roles":["dicom-data-reader"],"aud":"https://visn-01.health.example.test/fhir"},{"service":"fhir","interaction":"operation","tenant":"visn-01","base":"https://visn-01.health.example.test/fhir","resource_type":"Patient","op":"$purge-history"})
 	d.allow == false
@@ -2262,6 +2382,18 @@ test_fhirop_dicom_data_reader_mpi_match if {
 
 test_fhirop_dicom_data_reader_mpi_everything if {
 	d := dec({"sub_type":"system","scope":"system/*.rs","lhds_roles":["dicom-data-reader"],"aud":"https://visn-01.health.example.test/fhir"},{"service":"fhir","interaction":"operation","tenant":"visn-01","base":"https://visn-01.health.example.test/fhir","resource_type":"Patient","op":"mpi:$everything"})
+	d.allow == false
+	d.reason == "role-denied"
+}
+
+test_fhirop_dicom_data_owner_batch if {
+	d := dec({"sub_type":"system","scope":"system/*.rs","lhds_roles":["dicom-data-owner"],"aud":"https://visn-01.health.example.test/fhir"},{"service":"fhir","interaction":"operation","tenant":"visn-01","base":"https://visn-01.health.example.test/fhir","resource_type":"Patient","op":"$batch"})
+	d.allow == false
+	d.reason == "role-denied"
+}
+
+test_fhirop_dicom_data_owner_transaction if {
+	d := dec({"sub_type":"system","scope":"system/*.rs","lhds_roles":["dicom-data-owner"],"aud":"https://visn-01.health.example.test/fhir"},{"service":"fhir","interaction":"operation","tenant":"visn-01","base":"https://visn-01.health.example.test/fhir","resource_type":"Patient","op":"$transaction"})
 	d.allow == false
 	d.reason == "role-denied"
 }
@@ -2344,6 +2476,18 @@ test_fhirop_dicom_data_owner_mpi_everything if {
 	d.reason == "role-denied"
 }
 
+test_fhirop_mpi_batch if {
+	d := dec({"sub_type":"system","scope":"system/*.rs","lhds_roles":["mpi"],"aud":"https://visn-01.health.example.test/fhir"},{"service":"fhir","interaction":"operation","tenant":"visn-01","base":"https://visn-01.health.example.test/fhir","resource_type":"Patient","op":"$batch"})
+	d.allow == false
+	d.reason == "role-denied"
+}
+
+test_fhirop_mpi_transaction if {
+	d := dec({"sub_type":"system","scope":"system/*.rs","lhds_roles":["mpi"],"aud":"https://visn-01.health.example.test/fhir"},{"service":"fhir","interaction":"operation","tenant":"visn-01","base":"https://visn-01.health.example.test/fhir","resource_type":"Patient","op":"$transaction"})
+	d.allow == false
+	d.reason == "role-denied"
+}
+
 test_fhirop_mpi_purge_history if {
 	d := dec({"sub_type":"system","scope":"system/*.rs","lhds_roles":["mpi"],"aud":"https://visn-01.health.example.test/fhir"},{"service":"fhir","interaction":"operation","tenant":"visn-01","base":"https://visn-01.health.example.test/fhir","resource_type":"Patient","op":"$purge-history"})
 	d.allow == false
@@ -2422,6 +2566,18 @@ test_fhirop_mpi_mpi_everything if {
 	d.reason == "permit"
 }
 
+test_fhirop_health_tenant_admin_batch if {
+	d := dec({"sub_type":"system","scope":"system/*.rs","lhds_roles":["health-tenant-admin"],"aud":"https://visn-01.health.example.test/fhir"},{"service":"fhir","interaction":"operation","tenant":"visn-01","base":"https://visn-01.health.example.test/fhir","resource_type":"Patient","op":"$batch"})
+	d.allow == false
+	d.reason == "role-denied"
+}
+
+test_fhirop_health_tenant_admin_transaction if {
+	d := dec({"sub_type":"system","scope":"system/*.rs","lhds_roles":["health-tenant-admin"],"aud":"https://visn-01.health.example.test/fhir"},{"service":"fhir","interaction":"operation","tenant":"visn-01","base":"https://visn-01.health.example.test/fhir","resource_type":"Patient","op":"$transaction"})
+	d.allow == false
+	d.reason == "role-denied"
+}
+
 test_fhirop_health_tenant_admin_purge_history if {
 	d := dec({"sub_type":"system","scope":"system/*.rs","lhds_roles":["health-tenant-admin"],"aud":"https://visn-01.health.example.test/fhir"},{"service":"fhir","interaction":"operation","tenant":"visn-01","base":"https://visn-01.health.example.test/fhir","resource_type":"Patient","op":"$purge-history"})
 	d.allow == false
@@ -2496,6 +2652,18 @@ test_fhirop_health_tenant_admin_mpi_match if {
 
 test_fhirop_health_tenant_admin_mpi_everything if {
 	d := dec({"sub_type":"system","scope":"system/*.rs","lhds_roles":["health-tenant-admin"],"aud":"https://visn-01.health.example.test/fhir"},{"service":"fhir","interaction":"operation","tenant":"visn-01","base":"https://visn-01.health.example.test/fhir","resource_type":"Patient","op":"mpi:$everything"})
+	d.allow == false
+	d.reason == "role-denied"
+}
+
+test_fhirop_break_glass_batch if {
+	d := dec({"sub_type":"system","scope":"system/*.rs","lhds_roles":["break-glass"],"aud":"https://visn-01.health.example.test/fhir"},{"service":"fhir","interaction":"operation","tenant":"visn-01","base":"https://visn-01.health.example.test/fhir","resource_type":"Patient","op":"$batch"})
+	d.allow == false
+	d.reason == "role-denied"
+}
+
+test_fhirop_break_glass_transaction if {
+	d := dec({"sub_type":"system","scope":"system/*.rs","lhds_roles":["break-glass"],"aud":"https://visn-01.health.example.test/fhir"},{"service":"fhir","interaction":"operation","tenant":"visn-01","base":"https://visn-01.health.example.test/fhir","resource_type":"Patient","op":"$transaction"})
 	d.allow == false
 	d.reason == "role-denied"
 }

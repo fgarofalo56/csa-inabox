@@ -351,10 +351,10 @@ ceilings below are an LHDS decision, not a transcription.
 
 | Role id | Authorization-code ceiling | Client-credentials ceiling | Role-gated operations (wave) |
 |---|---|---|---|
-| `fhir-data-reader` | `user/*.rs` `patient/*.rs` | `system/*.rs` | none |
-| `fhir-data-writer` | `user/*.cruds` `patient/*.cruds` | `system/*.cruds` | none |
-| `fhir-data-contributor` | `user/*.cruds` `patient/*.cruds` | `system/*.cruds` | `$purge-history` (W7) |
-| `fhir-smart-user` | `user/*.rs` `patient/*.rs` | none | none |
+| `fhir-data-reader` | `user/*.rs` `patient/*.rs` | `system/*.rs` | `$batch` `$transaction` (W08a: envelope only, every entry is decided individually) |
+| `fhir-data-writer` | `user/*.cruds` `patient/*.cruds` | `system/*.cruds` | `$batch` `$transaction` (W08a) |
+| `fhir-data-contributor` | `user/*.cruds` `patient/*.cruds` | `system/*.cruds` | `$purge-history` (W7), `$batch` `$transaction` (W08a) |
+| `fhir-smart-user` | `user/*.rs` `patient/*.rs` | none | `$batch` `$transaction` (W08a) |
 | `fhir-data-exporter` | none | `system/*.rs` | `$export` (W6) |
 | `fhir-data-importer` | none | `system/*.cu` | `$import` (W6) |
 | `fhir-data-converter` | none | none | `$convert-data` (W5) |

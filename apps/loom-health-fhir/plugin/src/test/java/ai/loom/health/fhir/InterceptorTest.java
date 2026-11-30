@@ -578,26 +578,37 @@ class InterceptorTest {
   // ---- $batch / $transaction ------------------------------------------------------------------
 
   @Test
-  void noRoleGrantsBatchOrTransactionToday() throws Exception {
-    // BREAKS when: any role in role-scope-map.v1.json lists $batch or $transaction under operations. A bundle
-    // gets ONE decision and its entries are not authorized individually, so granting it would bypass every
-    // per-entry scope check; add per-entry authorization before changing this.
+  void onlyTheFourDataRolesGrantBatchAndTransactionAndAlwaysTogether() throws Exception {
+    // BREAKS when: a role outside the four data roles (reader, writer, contributor, smart-user) gains $batch or
+    // $transaction (e.g. fhir-data-exporter), a data role loses one, or only one of the two ops is granted. The
+    // envelope grant is safe ONLY because LoomPdpInterceptor decides every entry (BundleEntryAuthorizationTest).
     JsonNode map = JSON.readTree(Files.readString(ROOT.resolve("apps/loom-health-cp/src/auth/role-scope-map.v1.json")));
+    Set<String> withBatch = new LinkedHashSet<>();
+    Set<String> withTx = new LinkedHashSet<>();
     int roles = 0;
     for (JsonNode role : map.get("roles")) {
       roles++;
       for (JsonNode op : role.get("operations")) {
-        assertFalse(op.asText().equals("$batch") || op.asText().equals("$transaction"),
-            "role " + role.get("id").asText() + " gained " + op.asText());
+        if (op.asText().equals("$batch")) {
+          withBatch.add(role.get("id").asText());
+        }
+        if (op.asText().equals("$transaction")) {
+          withTx.add(role.get("id").asText());
+        }
       }
     }
+    Set<String> expected = new LinkedHashSet<>(List.of(
+        "fhir-data-reader", "fhir-data-writer", "fhir-data-contributor", "fhir-smart-user"));
+    assertEquals(expected, withBatch, "roles listing $batch");
+    assertEquals(expected, withTx, "roles listing $transaction");
     assertTrue(roles >= 10, "role map read failed or shrank: " + roles);
   }
 
   @Test
-  void batchAndTransactionBundlesAreDeniedAndNeverReachTheEngine() throws Exception {
+  void aBundleFromATokenWithNoRoleListingTheOpIsDeniedAndNeverReachesTheEngine() throws Exception {
     // BREAKS when: a bundle is sent to the PDP as something a role could hold (interaction other than
-    // "operation"), or the denial is bypassed: handlerCalls would be 1 and status 200.
+    // "operation"), or the denial is bypassed: handlerCalls would be 1 and status 200. The token carries NO
+    // lhds_roles, so the envelope itself is role-denied.
     for (String type : List.of("transaction", "batch")) {
       reset();
       String bundle = "{\"resourceType\":\"Bundle\",\"type\":\"" + type + "\",\"entry\":[]}";

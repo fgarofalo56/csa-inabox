@@ -129,9 +129,12 @@ public class LoomPdpInterceptor {
     }
     String token = auth.substring(7).trim();
 
+    boolean isBundle = opType == RestOperationTypeEnum.TRANSACTION || opType == RestOperationTypeEnum.BATCH;
     Set<String> compartment = new LinkedHashSet<>();
     Set<String> categories = new LinkedHashSet<>();
-    resolveFromRequest(ctx, rd, type, idPart, compartment, categories);
+    if (!isBundle) {
+      resolveFromRequest(ctx, rd, type, idPart, compartment, categories);
+    }
 
     Map<String, Object> request = new LinkedHashMap<>();
     request.put("service", "fhir");
@@ -174,6 +177,13 @@ public class LoomPdpInterceptor {
           new ArrayList<>(compartment), "deny", d.reason(), d.policyVersion(), 403, TokenView.EMPTY));
       throw new ForbiddenOperationException("Access denied");
     }
+    if (isBundle) {
+      // The envelope permit only says "this caller may submit a bundle". Entries never reach this hook (HAPI builds
+      // their sub-requests outside RestfulServer.handleRequest), so decide every one of them HERE, before the engine
+      // does any work. Any denial or undecidable entry refuses the whole bundle (transaction semantics).
+      List<BundleEntries.Entry> entries = authorizeBundleEntries(rd, ctx, token, tenant, interaction, type, op, d, request);
+      rd.getUserData().put(ENTRIES_KEY, entries);
+    }
     // allow==true means the PDP verified this exact token, so its claims are now trustworthy labels.
     TokenView tv = TokenView.of(token);
     rd.getUserData().put(PdpOutcome.KEY, outcome(tenant, interaction, type, idPart, op,
@@ -183,6 +193,84 @@ public class LoomPdpInterceptor {
   }
 
   private static final String STATE_KEY = "ai.loom.health.fhir.pdp.authorized";
+  private static final String ENTRIES_KEY = "ai.loom.health.fhir.pdp.bundle-entries";
+
+  /**
+   * Per-entry authorization of a batch/transaction (W08a, #5563). The bundle is read from the request body at the
+   * envelope hook and EVERY entry is sent to the PDP with the input a standalone request for it would carry
+   * ({@link BundleEntries}). Chosen over the per-entry sub-request hooks because HAPI 8.12.0 fires no authorization
+   * pointcut for read/search/delete entries before the DAO runs: {@code BaseTransactionProcessor} hands each
+   * sub-request straight to the DAO (see {@code BundlePartitionGuardInterceptor}), and the pointcuts that do fire
+   * (STORAGE_PARTITION_SELECTED, STORAGE_PRESTORAGE_RESOURCE_UPDATED) are partition/stored-state hooks that miss
+   * system-level entries and carry no entry body for a create. Deciding up front also means a denied entry stops the
+   * bundle before ANY entry has written (a mid-bundle throw would rely on the transaction rolling back, and a batch
+   * does not).
+   *
+   * <p>Order with the #5497 cross-facility guard: this runs first (PRE_HANDLED); an entry naming another facility
+   * prefix is refused here as an unknown type, and {@code BundlePartitionGuardInterceptor} still fires per entry at
+   * STORAGE_PARTITION_* during processing as the independent second layer. Neither depends on the other.
+   *
+   * <p>Failure: an entry the PDP denies, or one this code cannot map, is 403 naming the entry INDEX only (never a
+   * resource, an id or the PDP reason; the reason goes to the audit record). A PDP that cannot decide is 503, the same
+   * fail-closed answer the envelope gives: the bundle is refused, never allowed.
+   *
+   * @return the decided entries, kept for the response filter
+   */
+  private List<BundleEntries.Entry> authorizeBundleEntries(RequestDetails rd, FhirContext ctx, String token,
+      String tenant, String interaction, String type, String op, PdpDecision envelopeDecision,
+      Map<String, Object> envelope) {
+    List<BundleEntries.Entry> entries;
+    try {
+      byte[] body = rd.loadRequestContents();
+      if (body == null || body.length == 0) {
+        throw new BundleEntries.Unmappable(-1, "bundle-empty-body");
+      }
+      String s = new String(body, java.nio.charset.StandardCharsets.UTF_8);
+      IBaseResource r = s.stripLeading().startsWith("{")
+          ? ctx.newJsonParser().parseResource(s) : ctx.newXmlParser().parseResource(s);
+      if (!(r instanceof Bundle b)) {
+        throw new BundleEntries.Unmappable(-1, "bundle-not-a-bundle");
+      }
+      entries = BundleEntries.entriesOf(ctx, b, envelope);
+    } catch (BundleEntries.Unmappable u) {
+      throw refuseBundle(rd, tenant, interaction, type, op, u.index(), u.getMessage(), 403, envelopeDecision);
+    } catch (RuntimeException e) {
+      throw refuseBundle(rd, tenant, interaction, type, op, -1, "bundle-unparseable", 403, envelopeDecision);
+    }
+    // Identical inputs get one PDP round trip: a bundle of 200 creates of one type for one patient is one question.
+    Map<Map<String, Object>, PdpDecision> seen = new LinkedHashMap<>();
+    for (BundleEntries.Entry en : entries) {
+      PdpDecision d;
+      try {
+        d = seen.get(en.request());
+        if (d == null) {
+          d = pdp.decide(token, en.request());
+          seen.put(en.request(), d);
+        }
+      } catch (PdpUnavailableException | RuntimeException e) {
+        String code = e instanceof PdpUnavailableException pe ? pe.code() : "pdp-internal-error";
+        throw refuseBundle(rd, tenant, interaction, type, op, en.index(), code, 503, envelopeDecision);
+      }
+      if (!d.allow()) {
+        throw refuseBundle(rd, tenant, interaction, type, op, en.index(),
+            en.interaction() + ":" + d.reason(), 403, envelopeDecision);
+      }
+    }
+    return entries;
+  }
+
+  private static RuntimeException refuseBundle(RequestDetails rd, String tenant, String interaction, String type,
+      String op, int index, String reason, int status, PdpDecision envelopeDecision) {
+    String where = index >= 0 ? "bundle-entry[" + index + "]:" : "bundle:";
+    rd.getUserData().put(PdpOutcome.KEY, outcome(tenant, interaction, type, "", op, List.of(),
+        status == 403 ? "deny" : "error", where + reason, envelopeDecision.policyVersion(), status, TokenView.EMPTY));
+    if (status == 403) {
+      return new ForbiddenOperationException(
+          index >= 0 ? "Access denied: bundle entry " + index + " is not permitted; nothing was processed"
+              : "Access denied: the bundle could not be authorized; nothing was processed");
+    }
+    return new UnclassifiedServerFailureException(503, "Authorization service unavailable");
+  }
 
   /** What the second (stored-resource) check needs; lives only on the request. */
   private record Authorized(String token, Map<String, Object> request) {}
@@ -207,6 +295,22 @@ public class LoomPdpInterceptor {
     }
     FhirContext ctx = rd.getFhirContext();
     Map<String, Object> request = new LinkedHashMap<>(a.request());
+    if ("operation".equals(request.get("interaction")) && String.valueOf(request.get("op")).matches("\\$(batch|transaction)")) {
+      // A bundle entry's sub-request shares this request's userData, so `a` is the ENVELOPE's state. The envelope is an
+      // `operation` the role merely permits: re-asking it for the stored resource would approve anything. Ask the
+      // question this entry's update/patch actually is, for the resource it is about to overwrite.
+      RestOperationTypeEnum t = rd.getRestOperationType();
+      request.remove("op");
+      request.put("interaction", t == RestOperationTypeEnum.PATCH ? "patch" : "update");
+      request.put("resource_type", ctx.getResourceType(oldResource));
+      String oldId = oldResource.getIdElement() == null ? null : oldResource.getIdElement().getIdPart();
+      if (oldId != null && !oldId.isEmpty()) {
+        request.put("resource_id", oldId);
+      }
+      if (rd.getTenantId() != null && !rd.getTenantId().isEmpty()) {
+        request.put("partition", rd.getTenantId());
+      }
+    }
     request.put("patient_compartment", new ArrayList<>(ResourceFacts.owners(ctx, oldResource)));
     request.put("categories", new ArrayList<>(ResourceFacts.categories(ctx, oldResource)));
     String code;
@@ -281,10 +385,34 @@ public class LoomPdpInterceptor {
   /** Resolve patient_compartment / categories from the route, the query and (writes) the body. */
   private static void resolveFromRequest(FhirContext ctx, RequestDetails rd, String type, String idPart,
       Set<String> compartment, Set<String> categories) {
+    IBaseResource parsed = null;
+    RestOperationTypeEnum t = rd.getRestOperationType();
+    if (t == RestOperationTypeEnum.CREATE || t == RestOperationTypeEnum.UPDATE) {
+      try {
+        byte[] body = rd.loadRequestContents();
+        if (body != null && body.length > 0) {
+          String s = new String(body, java.nio.charset.StandardCharsets.UTF_8);
+          parsed = s.stripLeading().startsWith("{")
+              ? ctx.newJsonParser().parseResource(s) : ctx.newXmlParser().parseResource(s);
+        }
+      } catch (RuntimeException e) {
+        // unparseable body: leave compartment/categories empty (unbound), the engine will 400 it
+      }
+    }
+    resolveFacts(ctx, type, idPart, rd.getParameters(), parsed, compartment, categories);
+  }
+
+  /**
+   * The ONE compartment/category resolution, shared by a standalone request and by every bundle entry
+   * ({@link BundleEntries}) so the PDP input for an entry cannot drift from the input for the request it stands for.
+   *
+   * @param body the parsed create/update body, or null when the interaction carries none
+   */
+  static void resolveFacts(FhirContext ctx, String type, String idPart, Map<String, String[]> params,
+      IBaseResource body, Set<String> compartment, Set<String> categories) {
     if ("Patient".equals(type) && !idPart.isEmpty()) {
       compartment.add(idPart);
     }
-    Map<String, String[]> params = rd.getParameters();
     if (params != null) {
       addParam(params.get("patient"), compartment, true);
       addParam(params.get("subject"), compartment, true);
@@ -293,22 +421,11 @@ public class LoomPdpInterceptor {
       }
       addParam(params.get("category"), categories, false);
     }
-    RestOperationTypeEnum t = rd.getRestOperationType();
-    if (t == RestOperationTypeEnum.CREATE || t == RestOperationTypeEnum.UPDATE) {
-      try {
-        byte[] body = rd.loadRequestContents();
-        if (body != null && body.length > 0) {
-          String s = new String(body, java.nio.charset.StandardCharsets.UTF_8);
-          IBaseResource r = s.stripLeading().startsWith("{")
-              ? ctx.newJsonParser().parseResource(s) : ctx.newXmlParser().parseResource(s);
-          if (!"Patient".equals(type) || compartment.isEmpty()) {
-            compartment.addAll(ResourceFacts.owners(ctx, r));
-          }
-          categories.addAll(ResourceFacts.categories(ctx, r));
-        }
-      } catch (RuntimeException e) {
-        // unparseable body: leave compartment/categories empty (unbound), the engine will 400 it
+    if (body != null) {
+      if (!"Patient".equals(type) || compartment.isEmpty()) {
+        compartment.addAll(ResourceFacts.owners(ctx, body));
       }
+      categories.addAll(ResourceFacts.categories(ctx, body));
     }
   }
 
@@ -343,38 +460,18 @@ public class LoomPdpInterceptor {
       return true;
     }
     String ix = out.interaction();
+    FhirContext ctx = rd.getFhirContext();
+    SmartScopes scopes = SmartScopes.parse(tv.scope());
+    if (ix.equals("operation") && ("$batch".equals(out.op()) || "$transaction".equals(out.op()))) {
+      return filterBundleReply(rd, ctx, scopes, tv, response);
+    }
     if (!(ix.equals("read") || ix.equals("vread") || ix.equals("history") || ix.equals("search"))) {
       return true;
     }
-    FhirContext ctx = rd.getFhirContext();
-    SmartScopes scopes = SmartScopes.parse(tv.scope());
     if (response instanceof IBaseBundle) {
-      Bundle b = (Bundle) response;
       FilterOutcome.Builder fo = new FilterOutcome.Builder();
-      b.getEntry().removeIf(e -> {
-        if (!e.hasResource()) {
-          return false;
-        }
-        boolean keep = visible(ctx, scopes, e.getResource(), tv);
-        if (!(e.getResource() instanceof OperationOutcome)) {
-          Set<String> owners = ResourceFacts.owners(ctx, e.getResource());
-          if (keep) {
-            fo.kept(owners);
-          } else {
-            fo.removed(owners);
-          }
-        }
-        return !keep;
-      });
+      filterEntries(ctx, scopes, tv, (Bundle) response, fo);
       rd.getUserData().put(FilterOutcome.KEY, fo.build());
-      // Bundle.total is the engine's count of the UNFILTERED match set (and _summary=count carries no
-      // entries to subtract). Neither the entry count (a lie: it is one page) nor the engine's total
-      // (a leak: it counts what the caller may not see) is safe, and a policy-aware count would need the
-      // whole result set walked per request. So total is kept only when the token's scopes cannot hide
-      // anything, and omitted otherwise: absent is honest, a wrong or leaking number is not.
-      if (b.hasTotal() && !scopes.hidesNothing()) {
-        b.setTotalElement(null);
-      }
       return true;
     }
     if (response instanceof OperationOutcome) {
@@ -393,6 +490,91 @@ public class LoomPdpInterceptor {
     return true;
   }
 
+  /** Drops every entry the scopes do not cover and fixes Bundle.total; the one filter for search/history bundles. */
+  private static void filterEntries(FhirContext ctx, SmartScopes scopes, TokenView tv, Bundle b,
+      FilterOutcome.Builder fo) {
+    b.getEntry().removeIf(e -> {
+      if (!e.hasResource()) {
+        return false;
+      }
+      boolean keep = visible(ctx, scopes, e.getResource(), tv);
+      if (!(e.getResource() instanceof OperationOutcome)) {
+        Set<String> owners = ResourceFacts.owners(ctx, e.getResource());
+        if (keep) {
+          fo.kept(owners);
+        } else {
+          fo.removed(owners);
+        }
+      }
+      return !keep;
+    });
+    // Bundle.total is the engine's count of the UNFILTERED match set (and _summary=count carries no
+    // entries to subtract). Neither the entry count (a lie: it is one page) nor the engine's total
+    // (a leak: it counts what the caller may not see) is safe, and a policy-aware count would need the
+    // whole result set walked per request. So total is kept only when the token's scopes cannot hide
+    // anything, and omitted otherwise: absent is honest, a wrong or leaking number is not.
+    if (b.hasTotal() && !scopes.hidesNothing()) {
+      b.setTotalElement(null);
+    }
+  }
+
+  /**
+   * Response filtering for a {@code $batch}/{@code $transaction} reply (W08a, #5563). NOT proven unnecessary: the PDP
+   * decided each entry from its URL and body, but a read of {@code Observation/o1} names no patient until the engine
+   * loads it, and a search can return whatever the criteria match, so a reply entry can carry a resource the scopes do
+   * not cover. Every reply entry produced by a read-like request (read, vread, search, history, operation, or any entry
+   * whose request this interceptor did not record) therefore gets the same filter a standalone read gets: a single
+   * resource the scopes do not cover is removed and its entry becomes {@code 403 Forbidden}; a nested search Bundle loses
+   * the entries it may not show. Entries the caller WROTE (create/update/patch/delete) are returned as the engine
+   * echoes them, exactly as a standalone write is. Reply entries correspond to request entries by position (FHIR
+   * batch/transaction-response); if the counts differ the position is unknown and EVERY entry is filtered.
+   *
+   * <p>A reply that is neither a Bundle nor an OperationOutcome is refused (403): nothing else is a valid reply to a
+   * bundle, so nothing else is let through unfiltered.
+   */
+  @SuppressWarnings("unchecked")
+  private boolean filterBundleReply(RequestDetails rd, FhirContext ctx, SmartScopes scopes, TokenView tv,
+      IBaseResource response) {
+    if (response instanceof OperationOutcome) {
+      return true;
+    }
+    if (!(response instanceof Bundle reply)) {
+      throw new ForbiddenOperationException("Access denied");
+    }
+    List<BundleEntries.Entry> sent = (List<BundleEntries.Entry>) rd.getUserData().get(ENTRIES_KEY);
+    boolean aligned = sent != null && sent.size() == reply.getEntry().size();
+    FilterOutcome.Builder fo = new FilterOutcome.Builder();
+    for (int i = 0; i < reply.getEntry().size(); i++) {
+      Bundle.BundleEntryComponent e = reply.getEntry().get(i);
+      if (!e.hasResource() || e.getResource() instanceof OperationOutcome) {
+        continue;
+      }
+      BundleEntries.Entry req = aligned ? sent.get(i) : null;
+      String ix = req == null ? "read" : req.interaction();
+      if (ix.equals("create") || ix.equals("update") || ix.equals("patch") || ix.equals("delete")) {
+        continue; // what the caller just wrote, as for a standalone write
+      }
+      IBaseResource r = e.getResource();
+      if (r instanceof Bundle nested) {
+        filterEntries(ctx, scopes, tv, nested, fo);
+        continue;
+      }
+      Set<String> owners = ResourceFacts.owners(ctx, r);
+      if (visible(ctx, scopes, r, tv) || (req != null && isOwnFhirUser(req.request(), ctx, r, tv, ix))) {
+        fo.kept(owners);
+      } else {
+        fo.removed(owners);
+        e.setResource(null);
+        OperationOutcome oo = new OperationOutcome();
+        oo.addIssue().setSeverity(OperationOutcome.IssueSeverity.ERROR)
+            .setCode(OperationOutcome.IssueType.FORBIDDEN).setDiagnostics("Access denied");
+        e.getResponse().setStatus("403 Forbidden").setOutcome(oo);
+      }
+    }
+    rd.getUserData().put(FilterOutcome.KEY, fo.build());
+    return true;
+  }
+
   /**
    * Mirrors the PDP's fhirUser self-read rule (authz.rego fhir_user_self_read) for the response filter: a single
    * resource returned by a read/vread passes when it IS the token's fhirUser: a USER token granted the
@@ -407,21 +589,24 @@ public class LoomPdpInterceptor {
    * returns before this for every interaction but read/vread/history/search, and history and search always answer
    * with a Bundle, which takes the bundle branch and never calls this. It stays as a guard for a future caller.
    *
-   * <p>CORRECTED (#5497): batch/transaction entries never reach this interceptor's PRE_HANDLED hook (HAPI builds their
-   * sub-requests outside RestfulServer.handleRequest), so the PDP does not see them. An entry that names another
-   * partition is refused by {@code BundlePartitionGuardInterceptor}. Facility
-   * authorization through the PDP is W08a. No test here boots the JPA transaction processor.
+   * <p>CORRECTED (#5497), extended by W08a (#5563): batch/transaction entries never reach this interceptor's PRE_HANDLED
+   * hook (HAPI builds their sub-requests outside RestfulServer.handleRequest), so the bundle's entries are decided at the
+   * ENVELOPE ({@link #authorizeBundleEntries}); an entry that names another partition is refused there and again by
+   * {@code BundlePartitionGuardInterceptor}. A bundle's reply entries are filtered in {@link #filterBundleReply}. No test
+   * here boots the JPA transaction processor.
    */
   private static boolean isOwnFhirUser(RequestDetails rd, FhirContext ctx, IBaseResource r, TokenView tv, String ix) {
+    Authorized a = (Authorized) rd.getUserData().get(STATE_KEY);
+    return a != null && isOwnFhirUser(a.request(), ctx, r, tv, ix);
+  }
+
+  /** {@code req} is the PDP input the resource was authorized under: the request's, or a bundle ENTRY's own. */
+  private static boolean isOwnFhirUser(Map<String, Object> req, FhirContext ctx, IBaseResource r, TokenView tv,
+      String ix) {
     if (!(ix.equals("read") || ix.equals("vread")) || tv.fhirUser().isEmpty() || !"user".equals(tv.subType())
         || !List.of(tv.scope().trim().split("\\s+")).contains("fhirUser")) {
       return false;
     }
-    Authorized a = (Authorized) rd.getUserData().get(STATE_KEY);
-    if (a == null) {
-      return false;
-    }
-    Map<String, Object> req = a.request();
     String type = ctx.getResourceType(r);
     String id = r.getIdElement() == null ? null : r.getIdElement().getIdPart();
     if (!(req.get("base") instanceof String b) || b.isEmpty() || id == null || id.isEmpty()

@@ -272,7 +272,16 @@ class BundlePartitionGuardTest {
     }
   }
 
+  /**
+   * The GUARD in isolation: the PDP layer is NOT registered. Since W08a (#5563) the PDP interceptor refuses a
+   * foreign-partition entry itself, before the engine runs, so with it present these tests would stop reaching the
+   * guard and prove nothing about it. {@link #bothLayersRefuseAForeignEntryAndTheGuardIsStillTheSecond} runs both.
+   */
   private Eng engine() throws Exception {
+    return engine(false);
+  }
+
+  private Eng engine(boolean pdpLayer) throws Exception {
     Rec rec = new Rec();
     JpaStandIn[] holder = new JpaStandIn[1];
     PluginConfig cfg = new PluginConfig("", Duration.ofMillis(300), EngineHarness.TENANT, "", false);
@@ -295,8 +304,30 @@ class BundlePartitionGuardTest {
         throw new IllegalStateException(ex);
       }
       rs.setPlainProviders(List.of(holder[0]));
-    });
+    }, pdpLayer);
     return new Eng(e, holder[0], rec);
+  }
+
+  @Test
+  void bothLayersRefuseAForeignEntryAndTheGuardIsStillTheSecond() throws Exception {
+    // BREAKS when: the PDP layer stops refusing a foreign-facility entry before the engine runs (the bundle would
+    // be 200 with a per-entry 403 from the guard, statuses [403]) or the stand-in touches a row. Then the SAME bundle
+    // without the PDP layer must still be refused by the guard alone (the second layer is independent, not dead code).
+    Bundle foreign = bundle(Bundle.BundleType.BATCH, Bundle.HTTPVerb.GET, "facility-b/Patient/p1");
+    try (Eng g = engine(true)) {
+      String[] r = post(g.e(), "/facility-a", foreign);
+      assertEquals("403", r[0], r[1]);
+      assertTrue(r[1].contains("bundle entry 0"), "the PDP layer names the entry: " + r[1]);
+      assertEquals(List.of(), g.jpa().access, "nothing touched: " + r[1]);
+      g.e().drainAndClear();
+    }
+    try (Eng g = engine(false)) {
+      String[] r = post(g.e(), "/facility-a", foreign);
+      assertEquals("200", r[0], r[1]);
+      assertEquals(List.of("403"), statuses(r[1]), "the guard alone refuses the entry: " + r[1]);
+      assertEquals(List.of(), g.jpa().access, r[1]);
+      g.e().drainAndClear();
+    }
   }
 
   // ---- request helpers ----------------------------------------------------------------------

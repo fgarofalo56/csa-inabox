@@ -78,6 +78,12 @@ final class EngineHarness implements AutoCloseable {
   /** {@code serverSetup} runs inside initialize(), e.g. to pin a server address or turn on URL-base partitioning. */
   EngineHarness(PdpClient pdp, boolean registerPlugin, PluginConfig cfg, String contextPath,
       java.util.function.Consumer<RestfulServer> serverSetup) throws Exception {
+    this(pdp, registerPlugin, cfg, contextPath, serverSetup, true);
+  }
+
+  /** {@code pdpLayer=false} registers the audit interceptor only: isolates a LATER layer (the partition guard). */
+  EngineHarness(PdpClient pdp, boolean registerPlugin, PluginConfig cfg, String contextPath,
+      java.util.function.Consumer<RestfulServer> serverSetup, boolean pdpLayer) throws Exception {
     store.put("o1", obs("o1", "p1", "vital-signs"));
     store.put("o2", obs("o2", "p2", "vital-signs"));
     store.put("o3", obs("o3", "p1", "laboratory"));
@@ -101,7 +107,11 @@ final class EngineHarness implements AutoCloseable {
         setInterceptorService(svc);
         serverSetup.accept(this);
         if (registerPlugin) {
-          LoomPlugin.register(svc, pdp, cfg, sink);
+          if (pdpLayer) {
+            LoomPlugin.register(svc, pdp, cfg, sink);
+          } else {
+            svc.registerInterceptor(new ai.loom.health.fhir.audit.LoomAuditInterceptor(sink, cfg));
+          }
         }
       }
     };
@@ -145,6 +155,10 @@ final class EngineHarness implements AutoCloseable {
 
   final AtomicInteger sent = new AtomicInteger();
 
+  /** What the stand-in transaction processor answers; null echoes the request bundle. Reset by drainAndClear. */
+  volatile java.util.function.BiFunction<org.hl7.fhir.r4.model.Bundle,
+      ca.uhn.fhir.rest.server.servlet.ServletRequestDetails, org.hl7.fhir.r4.model.Bundle> txHandler;
+
   /** Extra request headers sent by {@link #call} (e.g. a client-supplied X-Forwarded-For). */
   volatile java.util.Map<String, String> extraHeaders = java.util.Map.of();
 
@@ -158,6 +172,7 @@ final class EngineHarness implements AutoCloseable {
     audits.clear();
     auditJson.clear();
     handlerCalls.set(0);
+    txHandler = null;
   }
 
   void awaitAudits(int n) throws InterruptedException {
@@ -318,9 +333,12 @@ final class EngineHarness implements AutoCloseable {
   /** System-level $batch / $transaction handler: counts as engine work if it is ever reached. */
   public class TxProvider {
     @ca.uhn.fhir.rest.annotation.Transaction
-    public org.hl7.fhir.r4.model.Bundle tx(@ca.uhn.fhir.rest.annotation.TransactionParam org.hl7.fhir.r4.model.Bundle b) {
+    public org.hl7.fhir.r4.model.Bundle tx(@ca.uhn.fhir.rest.annotation.TransactionParam org.hl7.fhir.r4.model.Bundle b,
+        ca.uhn.fhir.rest.server.servlet.ServletRequestDetails srd) {
       handlerCalls.incrementAndGet();
-      return b;
+      java.util.function.BiFunction<org.hl7.fhir.r4.model.Bundle, ca.uhn.fhir.rest.server.servlet.ServletRequestDetails,
+          org.hl7.fhir.r4.model.Bundle> h = txHandler;
+      return h == null ? b : h.apply(b, srd);
     }
   }
 
