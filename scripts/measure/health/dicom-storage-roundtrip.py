@@ -17,6 +17,7 @@ not 200/202, or a WADO that is not 200.
 import hashlib
 import os
 import sys
+import urllib.parse
 import urllib.request
 
 BOUNDARY = "loomw32boundary7f3a9c"
@@ -46,6 +47,12 @@ def part_bytes(body: bytes, content_type: str) -> bytes:
 
 def main() -> int:
     base = need("LHDS_DICOM_BASE_URL").rstrip("/")
+    # Only http(s) to a named host: urlopen would otherwise follow file:/ or custom schemes (bandit B310).
+    # http is allowed because the in-cluster gateway Service is plain http behind its NetworkPolicy.
+    parsed = urllib.parse.urlsplit(base)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        print("ERROR: LHDS_DICOM_BASE_URL must be an http(s) URL with a host", file=sys.stderr)
+        return 2
     token = need("LHDS_DICOM_TOKEN")
     path = need("LHDS_DICOM_FILE")
     study, series, sop = need("LHDS_STUDY_UID"), need("LHDS_SERIES_UID"), need("LHDS_SOP_UID")
@@ -73,7 +80,7 @@ def main() -> int:
             "Accept": "application/dicom+json",
         },
     )
-    with urllib.request.urlopen(req, timeout=300) as r:
+    with urllib.request.urlopen(req, timeout=300) as r:  # nosec B310
         stow = r.status
     print(f"stow_status={stow}")
     if stow not in (200, 202):
@@ -86,7 +93,7 @@ def main() -> int:
             "Accept": 'multipart/related; type="application/dicom"; transfer-syntax=*',
         },
     )
-    with urllib.request.urlopen(get, timeout=300) as r:
+    with urllib.request.urlopen(get, timeout=300) as r:  # nosec B310
         wado = r.status
         got = part_bytes(r.read(), r.headers.get("Content-Type", ""))
     have = hashlib.sha256(got).hexdigest()
