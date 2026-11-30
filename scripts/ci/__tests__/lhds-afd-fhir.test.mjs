@@ -3,13 +3,16 @@
  *
  * Defect: the FHIR base `{stamp ingress}/{tenant}/fhir` is the stamp Application Gateway, which presents a Key Vault
  * SELF-SIGNED certificate, so real SMART apps cannot trust it. It is now served by the existing Front Door Premium profile
- * on a dedicated endpoint (trusted certificate), whose only origin is the stamp gateway reached over Private Link, and the
- * gateway public listener is then locked to Front Door.
+ * on a dedicated endpoint (trusted certificate). The first design (#5556) made the stamp gateway the origin over Private
+ * Link; the gateway is network-isolated and ARM refuses a Private Link configuration on it (P0 #5560). The origin is now a
+ * PRIVATE LINK SERVICE that AKS creates on the edge router's internal load balancer, so FHIR traffic skips the gateway, and
+ * the gateway public listener is then locked to Front Door.
  *
  * Two methods, stated: (1) compile the bicep with `az bicep build` and read the compiled ARM (a missing `az` FAILS the suite);
- * (2) EXECUTE the shell (scripts/csa-loom/approve-agw-private-endpoints.sh and the deploy-health.yml step scripts) under bash with
- * a stub `az` / `curl`. Nothing here deploys, so nothing here proves a live route, a live Private Link connection or that the
- * NSG deny leaves Private Link traffic alone: that stays "merged, not deployed" until deploy-health has run on dev01.
+ * (2) EXECUTE the shell (scripts/csa-loom/approve-pls-private-endpoints.sh and the deploy-health.yml step scripts) under bash with
+ * a stub `az` / `curl`. Nothing here deploys, so nothing here proves a live route, a live Private Link connection, that AKS
+ * really creates the service from the annotations, or that the NSG deny leaves the Private Link path alone: that stays
+ * "merged, not deployed" until deploy-health has run on dev01.
  *
  * Each test names the value that breaks it (assertion-design.md). LHDS_REPO_ROOT points the suite at a sandbox copy for mutation runs.
  *
@@ -50,10 +53,13 @@ const afdMatches = (patterns, path) => patterns.some((pt) => (pt.endsWith('/*') 
 
 // ── afd-fhir.bicep ───────────────────────────────────────────────────────────
 
-test('route: ONE route, exactly /*, HTTP to the origin, HTTPS from the client (breaks on /{tenant}/fhir/*, a second route, HttpsOnly, or Http client protocol)', () => {
+test('route: ONE route, exactly /*, HTTP to the origin, HTTPS from the client, created only once the Private Link Service exists (breaks on /{tenant}/fhir/*, a second route, HttpsOnly, Http client protocol, or an unconditional route)', () => {
   const routes = ofType(fhir, 'Microsoft.Cdn/profiles/afdEndpoints/routes');
   // Breaks on a per-tenant route (tenant sprawl in Front Door, decision 4).
   assert.equal(routes.length, 1, 'exactly one route for all tenants');
+  // Breaks if the route is unconditional: the first health.bicep deployment (service not created yet) would point a route at an origin
+  // group with no origin, and Front Door would refuse it.
+  assert.equal(routes[0].condition, "[parameters('plsReady')]");
   const p = routes[0].properties;
   // '/{tenant}/fhir/*' is not expressible (a wildcard is valid only at the END of a path, Learn front-door-route-matching):
   // a pattern with a wildcard mid-path would be rejected by Front Door, and a literal one would match nothing.
@@ -75,20 +81,54 @@ test('endpoint is DEDICATED (lhds-fhir-*), distinct from the issuer endpoint, an
   assert.doesNotMatch(JSON.stringify(fhir), /lhds-auth-|lhds-cp-origin|waflhdsauth/);
 });
 
-test('origin: Private Link to the Application Gateway ITSELF, on its frontend IP configuration, HTTP port = the listener, host header = the endpoint', () => {
+test('origin: Private Link to the edge router Private Link SERVICE (not the gateway), NO groupId, HTTP port 80, host header = the endpoint, created only when plsReady', () => {
   const [o] = ofType(fhir, 'Microsoft.Cdn/profiles/originGroups/origins');
   assert.ok(o, 'no origin');
+  assert.equal(o.condition, "[parameters('plsReady')]", 'an unconditional origin names a service that does not exist yet and Front Door refuses it');
   const pl = o.properties.sharedPrivateLinkResource;
-  // Breaks if the target is not the gateway id (Front Door would raise the connection on another resource), or the groupId is not the
-  // frontend IP configuration name (Learn: "SharedPrivateLinkResourceGroupId is the name of the Azure Application Gateway frontend IP configuration").
-  assert.equal(pl.privateLink.id, "[parameters('gatewayId')]");
-  assert.equal(pl.groupId, "[parameters('gatewayFrontendName')]");
-  assert.equal(pl.privateLinkLocation, "[parameters('gatewayLocation')]");
-  // Breaks if httpPort is left at 80: the gateway's port 80 listener only redirects to https, so Front Door would follow a redirect to a self-signed host.
-  assert.equal(o.properties.httpPort, "[parameters('gatewayHttpPort')]");
-  // The router forwards X-Forwarded-Host from X-Original-Host: it must be the host the CLIENT used, not the stamp FQDN.
+  // Breaks if the target is anything but the service id input: the first design named the gateway id, which cannot take Private Link (#5560).
+  assert.equal(pl.privateLink.id, "[parameters('plsId')]");
+  assert.equal(pl.privateLinkLocation, "[parameters('plsLocation')]");
+  // Breaks if a groupId is set: a Private Link Service has no sub-resource, and a leftover gateway frontend name would make ARM refuse the origin.
+  assert.equal(Object.hasOwn(pl, 'groupId'), false, 'a PLS origin has no groupId');
+  // Breaks if any gateway input comes back (the module would again be a gateway origin): none of these parameters may exist.
+  for (const gone of ['gatewayId', 'gatewayFrontendName', 'gatewayHttpPort', 'gatewayLocation']) {
+    assert.equal(Object.hasOwn(fhir.parameters, gone), false, `parameter ${gone} must not exist: the gateway is not an origin`);
+  }
+  assert.equal(JSON.stringify(fhir).includes('applicationGateways'), false, 'no Application Gateway reference may remain in the Front Door module');
+  // Breaks if httpPort is not 80: the router Service listens on 80 (edge-router.bicep ports[0].port) and the ILB forwards only that.
+  assert.equal(o.properties.httpPort, 80);
+  assert.match(read(`${BICEP}/modules/health/edge-router.bicep`), /'      port: 80'/, 'the router Service must expose the port the origin uses');
+  // The router derives the forwarded host from the Host it receives (X-Original-Host is absent): it must be the host the CLIENT used.
   assert.match(String(o.properties.originHostHeader), /afdEndpoints.*hostName|reference\(/);
   assert.notEqual(o.properties.originHostHeader, "[parameters('originHostName')]");
+  // The request message is the approval's only non-reproducible identity: it names the profile + endpoint and hashes the profile id, and
+  // the module outputs it for the approval step (empty until the origin exists).
+  assert.equal(pl.requestMessage, "[variables('requestMessage')]");
+  assert.match(String(fhir.variables.requestMessage), /Front Door Premium.*profileName.*endpointName.*uniqueString\(.*stampName/s);
+  assert.match(String(fhir.outputs.requestMessage.value), /if\(parameters\('plsReady'\), variables\('requestMessage'\), ''\)/);
+});
+
+test('edge router: AKS creates the Private Link Service from azure-pls-* annotations on the internal LB Service; auto-approval and proxy protocol are NOT set', () => {
+  const src = read(`${BICEP}/modules/health/edge-router.bicep`);
+  const ann = src.slice(src.indexOf('var plsAnnotations'), src.indexOf('var nginxTemplate'));
+  // Breaks if the create annotation or the name annotation is dropped: no service, or one whose name bicep cannot compute.
+  assert.match(ann, /azure-pls-create: "true"/);
+  assert.match(ann, /azure-pls-name: "\$\{plsName\}"/);
+  assert.match(ann, /azure-pls-ip-configuration-subnet: "\$\{plsSubnetName\}"/);
+  // Breaks on azure-pls-auto-approval: every connection would be approved with no filter, by subscription list, which cannot name Front Door's
+  // Microsoft-managed subscription. Breaks on proxy-protocol true: nginx does not parse PROXY protocol, every request would fail.
+  assert.doesNotMatch(ann.replace(/\/\/.*$/gm, ''), /azure-pls-auto-approval/);
+  assert.doesNotMatch(ann, /azure-pls-proxy-protocol: "true"/);
+  // The annotations sit on the SAME Service as the pinned internal LB address (between its annotations and its spec), so the service
+  // fronts that frontend and not another.
+  const svc = src.slice(src.indexOf("'kind: Service'"));
+  assert.ok(svc.indexOf('azure-load-balancer-ipv4') < svc.indexOf('  plsAnnotations\n'), 'the pls annotations must follow the ilb ones');
+  assert.ok(svc.indexOf('  plsAnnotations\n') < svc.indexOf("'spec:'"), 'the pls annotations must precede spec');
+  // Visibility is omitted by default (RBAC only, the most restrictive) and emitted only when supplied.
+  assert.match(ann, /empty\(plsVisibility\) \? \[\] : \[/);
+  // Learn (aks/internal-lb): the default PLS name derives from a generated frontend config name, so the module must set it.
+  assert.match(src, /^param plsName string = ''$/m);
 });
 
 test('health probe: plain HTTP GET /healthz, the one location the edge router answers 200 without data (read from edge-router-nginx.conf)', () => {
@@ -143,27 +183,24 @@ test('WAF: a DEDICATED policy (not the issuer one), Prevention, DRS 2.1, NO excl
 
 // ── ingress.bicep / network.bicep ────────────────────────────────────────────
 
-test('gateway: Private Link configuration on the PUBLIC frontend, a plain HTTP listener on a non-80/443 port, same WAF policy, same backend', () => {
+test('gateway: NO Private Link configuration, NO Front Door listener, NO extra frontend port, anywhere in the compiled health.bicep (breaks on any privateLinkConfiguration* key coming back)', () => {
+  // The whole compiled deployment, nested modules included: ARM refuses ANY privateLinkConfigurations on the network-isolated gateway
+  // (ApplicationGatewayNetworkIsolationNotSupportedWithFeature, P0 #5560), so there must be no code path that renders one, flag or no flag.
+  const everything = JSON.stringify(health);
+  // Breaks if a privateLinkConfiguration(s) key or reference is re-added to the gateway in any arm.
+  assert.doesNotMatch(everything, /privateLinkConfiguration/i);
+  for (const gone of ['frontDoorPrivateLinkEnabled', 'privateLinkSubnetId', 'frontDoorListenerPort', 'port-fd', 'listener-fd', 'rule-fd-backend', 'snet-agw-pl', 'agwPlPrefix']) {
+    assert.equal(everything.includes(gone), false, `${gone} must not exist: the gateway is not a Front Door origin`);
+  }
+  // Positive control (the strings above would also be absent from an EMPTY compile): the gateway is still there with its public frontend,
+  // the HTTPS listener arm and the redirect rule, so the absence is not an artefact of a broken compile.
   const [gw] = ofType(ingress, 'Microsoft.Network/applicationGateways');
-  // Breaks if the configuration is not attached to the frontend the origin names: Front Door could not connect.
-  assert.match(JSON.stringify(gw.properties), /privateLinkConfiguration.*privateLinkConfigurations/);
-  assert.match(String(gw.properties), /if\(parameters\('frontDoorPrivateLinkEnabled'\), createObject\('privateLinkConfigurations', variables\('privateLinkConfigurations'\)\), createObject\(\)\)/);
-  const plc = JSON.stringify(ingress.variables.privateLinkConfigurations);
-  assert.match(plc, /privateLinkSubnetId/, 'the configuration must use the dedicated Private Link subnet input');
-  assert.doesNotMatch(plc, /agwSubnetId/, 'Learn: the Private Link subnet cannot be the gateway subnet');
-  assert.match(plc, /Dynamic/, 'Learn: static allocation is not supported');
-  // Breaks if the Front Door listener is HTTPS (Front Door cannot trust the self-signed certificate) or shares port 80 (the redirect listener).
-  const listeners = JSON.stringify(ingress.variables.httpListeners);
-  assert.match(listeners, /listener-fd.*?'protocol', 'Http'/);
-  const portParam = ingress.parameters.frontDoorListenerPort;
-  assert.equal(portParam.defaultValue, 8080);
-  assert.ok(portParam.minValue >= 1024, 'the Front Door port must never be 80 or 443');
-  assert.match(JSON.stringify(ingress.variables.frontendPorts), /port-fd/);
-  // The rule must reuse the SAME backend pool and settings as the HTTPS rule (the router), at a priority that does not collide (100, 110).
-  const rules = JSON.stringify(ingress.variables.routingRules);
-  assert.match(rules, /rule-fd-backend.*?'priority', 120.*?listener-fd.*?ingress-ilb.*?ingress-http/);
-  assert.equal(ingress.outputs.privateLinkFrontendName.value.includes("variables('feName')"), true);
+  assert.ok(gw, 'no gateway in the compiled ingress');
+  assert.match(JSON.stringify(gw.properties.frontendIPConfigurations), /publicIPAddress/);
+  assert.match(JSON.stringify(ingress.variables.httpListeners), /listener-https/);
+  assert.match(JSON.stringify(ingress.variables.routingRules), /rule-http-redirect/);
   assert.equal(ingress.variables.feName, 'fe-public');
+  assert.equal(Object.hasOwn(ingress.parameters, 'frontDoorPrivateLinkEnabled'), false);
 });
 
 test('NSG: the Internet allow for 80/443 is in the UNLOCKED arm only; the locked arm denies Internet; GatewayManager and AzureLoadBalancer are in the always arm', () => {
@@ -187,16 +224,21 @@ test('NSG: the Internet allow for 80/443 is in the UNLOCKED arm only; the locked
   assert.equal(network.parameters.publicListenerLocked.defaultValue, false, 'a default of true would lock before Front Door is verified');
 });
 
-test('network: the Private Link subnet is dedicated, not the gateway prefix, with Private Link service policies Disabled, and only when Front Door Private Link is on', () => {
-  const sn = ofType(network, 'Microsoft.Network/virtualNetworks/subnets').find((s) => /snet-agw-pl/.test(String(s.name)));
-  assert.ok(sn, 'no snet-agw-pl');
-  // Breaks if the policy is left enabled (Learn: Private Link service creation fails on the subnet) or the subnet shares the gateway prefix.
+test('network: the Private Link Service NAT subnet is dedicated, idx10 (NOT the retired idx9 orphan, NOT the gateway prefix), policies Disabled, only when fhirPlsEnabled; snet-agw-pl is gone', () => {
+  const subnets = ofType(network, 'Microsoft.Network/virtualNetworks/subnets');
+  // Breaks if the orphan subnet is redeclared (the user asked for it removed) under any spelling.
+  assert.equal(subnets.some((s) => /snet-agw-pl/.test(String(s.name))), false, 'snet-agw-pl must not be declared');
+  const sn = subnets.find((s) => /snet-fhir-pls/.test(String(s.name)));
+  assert.ok(sn, 'no snet-fhir-pls');
+  // Breaks if the policy is left enabled (Learn: the NAT IP configuration cannot be created on the subnet).
   assert.equal(sn.properties.privateLinkServiceNetworkPolicies, 'Disabled');
-  assert.equal(sn.properties.addressPrefix, "[variables('agwPlPrefix')]");
-  assert.match(String(network.variables.agwPlPrefix), /, 24, 9\)/);
+  assert.equal(sn.properties.addressPrefix, "[variables('plsPrefix')]");
+  // Breaks if idx9 is reused: the orphan snet-agw-pl from run 46342664556 still holds that /24 on dev01 and the VNet update would fail on the overlap.
+  assert.match(String(network.variables.plsPrefix), /, 24, 10\)/);
   assert.match(String(network.variables.agwPrefix), /, 24, 6\)/);
-  assert.equal(sn.condition, "[parameters('frontDoorPrivateLinkEnabled')]");
-  assert.equal(network.parameters.frontDoorPrivateLinkEnabled.defaultValue, false, 'a stamp without Front Door must keep its VNet unchanged');
+  assert.equal(sn.condition, "[parameters('fhirPlsEnabled')]");
+  assert.equal(network.parameters.fhirPlsEnabled.defaultValue, false, 'a stamp without Front Door must keep its VNet unchanged');
+  assert.match(String(network.outputs.plsSubnetName.value), /if\(parameters\('fhirPlsEnabled'\)/);
 });
 
 // ── health.bicep wiring ──────────────────────────────────────────────────────
@@ -217,18 +259,31 @@ test('AS host: the control plane gets the Front Door FHIR host as authFhirBaseUr
   // Breaks if the engine's pinned server address is computed separately again: then aud and the engine base can differ and the PDP refuses every token.
   assert.equal(stampBase, authBase);
   assert.ok(JSON.stringify(cp.dependsOn).includes('lhds-afd-fhir-'), 'the control plane must be ordered after the FHIR endpoint (it needs the host at creation)');
+  // The host does not depend on the origin: the endpoint host exists with plsReady=false, so the AS base is the same on every run.
+  assert.match(JSON.stringify(health.outputs.healthFhirEdgeState), /endpointHostName/);
 });
 
-test('the Front Door FHIR module deploys on the profile resource group, gated on fdFhirDeploy, after the stamp, and the stamp is told from INPUTS only', () => {
+test('the Front Door FHIR module deploys on the profile resource group, gated on fdFhirDeploy, after the stamp, with the Private Link Service id computed from the NODE resource group', () => {
   const fe = dep('lhds-afd-fhir-');
   assert.equal(fe.condition, "[variables('fdFhirDeploy')]");
   assert.equal(fe.resourceGroup, "[variables('fdResourceGroup')]");
-  assert.ok(JSON.stringify(fe.properties.parameters.gatewayId).includes('ingressGatewayId'), 'origin must be the stamp gateway id');
-  assert.ok(JSON.stringify(fe.properties.parameters.gatewayFrontendName).includes('ingressFrontendName'));
-  assert.ok(JSON.stringify(fe.properties.parameters.gatewayHttpPort).includes('ingressFrontDoorPort'));
+  const prm = fe.properties.parameters;
+  // Breaks if the origin target goes back to the gateway id, or the module is handed the gateway frontend / port.
+  for (const gone of ['gatewayId', 'gatewayFrontendName', 'gatewayHttpPort']) assert.equal(Object.hasOwn(prm, gone), false, gone);
+  assert.equal(prm.plsReady.value, "[parameters('fhirPlsReady')]");
+  // Breaks if the id is built in the STAMP resource group or from anything but the stamp's node resource group output: AKS creates the
+  // service in the node resource group (MC_*), so Front Door would be pointed at a service that cannot exist where the id says.
+  // The variable is inlined into the parameter expression by the compiler, so the expression itself is read.
+  const idExpr = JSON.stringify(prm.plsId);
+  assert.match(idExpr, /resourceId\(subscription\(\)\.subscriptionId, string\(reference\(.*\.outputs\.stamp\.value\.aksNodeResourceGroup\), 'Microsoft\.Network\/privateLinkServices', variables\('fhirPlsName'\)\)/);
+  assert.match(idExpr, /^"\[if\(variables\('fdFhirDeploy'\)/, 'the id must be empty when the path is off');
+  // The name the router asks AKS for and the name the origin targets are ONE variable, so they cannot drift.
+  const edge = dep('lhds-edge-');
+  assert.match(JSON.stringify(edge.properties.parameters.plsName), /variables\('fhirPlsName'\)/);
+  assert.match(JSON.stringify(edge.properties.parameters.plsSubnetName), /plsSubnetName/);
   const stamp = dep('lhds-stamp-');
   // Breaks if the stamp's flag reads a module output (a cycle: the stamp would wait on a module that waits on the stamp).
-  assert.equal(stamp.properties.parameters.frontDoorPrivateLinkEnabled.value, "[variables('fdFhirDeploy')]");
+  assert.equal(stamp.properties.parameters.fhirPlsEnabled.value, "[variables('fdFhirDeploy')]");
   // Breaks if the lock flag is not gated on the route actually being deployed (a lock with no Front Door path would cut the only path).
   assert.equal(stamp.properties.parameters.publicListenerLocked.value, "[and(variables('fdFhirDeploy'), parameters('publicListenerLocked'))]");
   assert.equal(health.parameters.publicListenerLocked.defaultValue, false);
@@ -247,6 +302,9 @@ test('cloud parity: the branch has NO boundary term, so Commercial and GCC-High 
   assert.match(wf, /GCC-High\) {3}PF=.*gcc-high-health\.bicepparam/);
   const il5 = read(`${BICEP}/health-params/il5-health.bicepparam`);
   assert.doesNotMatch(il5, /frontDoor/, 'IL5 params must not carry a Front Door profile (no Front Door in that boundary)');
+  // GCC-High takes the SAME branch (Front Door exists there) but a Private Link Service on an AKS ILB in usgovarizona has no receipt:
+  // the param file must say so (cloud-parity.md: an unexercised boundary is named as such).
+  assert.match(read(`${BICEP}/health-params/gcc-high-health.bicepparam`), /UNMEASURED.*Private Link Service/s);
 });
 
 test('aks guard: a hand-set frontDoor on the aks control plane deploys NO FHIR route and NO lock (a lock would close the stamp-ingress /auth issuer), and says why', () => {
@@ -258,15 +316,20 @@ test('aks guard: a hand-set frontDoor on the aks control plane deploys NO FHIR r
   assert.equal(dep('lhds-stamp-').properties.parameters.publicListenerLocked.value, "[and(variables('fdFhirDeploy'), parameters('publicListenerLocked'))]");
 });
 
-// ── approve-agw-private-endpoints.sh, executed ───────────────────────────────
+// ── approve-pls-private-endpoints.sh, executed ───────────────────────────────
 
-const GW = '/subscriptions/00000000-0000-4000-8000-000000000000/resourceGroups/rg-csa-loom-health-dev01-centralus/providers/Microsoft.Network/applicationGateways/agw-lhds-dev01';
-const FD_DESC = 'Front Door Premium -> stamp Application Gateway (LHDS tenant FHIR base)';
+const PLS = '/subscriptions/00000000-0000-4000-8000-000000000000/resourceGroups/MC_rg-csa-loom-health-dev01-centralus_aks-lhds-dev01_centralus/providers/Microsoft.Network/privateLinkServices/pls-lhds-fhir-dev01';
+// What afd-fhir.bicep emits as requestMessage (profile/endpoint + hash + the fixed tail). The script compares for EQUALITY.
+const FD_DESC = 'Front Door Premium fd-loom-abc/lhds-fhir-dev01 q7x2k4m9p1a3s -> LHDS FHIR edge router Private Link Service';
 // Front Door's managed private endpoint (shape MEASURED 2026-11-29 on a live Front Door -> Container Apps connection): a Microsoft-owned
 // subscription, resource group eafd-<...>, privateEndpoints/<guid>. A spoofer's endpoint lives in a subscription of their own.
 const FD_PE = '/subscriptions/11111111-1111-4111-8111-111111111111/resourceGroups/eafd-Prod-centralus/providers/Microsoft.Network/privateEndpoints/e809765e-d6e6-4f2c-8ed3-cd93428f60df';
 const EVIL_PE = '/subscriptions/22222222-2222-4222-8222-222222222222/resourceGroups/rg-attacker/providers/Microsoft.Network/privateEndpoints/pe-evil';
-const conn = (name, status, description, pe = FD_PE) => ({ id: `${GW}/privateEndpointConnections/${name}`, name, privateEndpoint: { id: pe }, privateLinkServiceConnectionState: { status, description } });
+// The attacker also copies the eafd-* shape in a subscription of their own AND the exact message (the residual #5558 named).
+const EVIL_EAFD_PE = '/subscriptions/22222222-2222-4222-8222-222222222222/resourceGroups/eafd-attacker/providers/Microsoft.Network/privateEndpoints/pe-evil2';
+// The same shape and message but in the PLS's OWN subscription: Front Door never hosts its endpoint there.
+const OWN_SUB_PE = '/subscriptions/00000000-0000-4000-8000-000000000000/resourceGroups/eafd-own/providers/Microsoft.Network/privateEndpoints/pe-own';
+const conn = (name, status, description, pe = FD_PE) => ({ id: `${PLS}/privateEndpointConnections/${name}`, name, privateEndpoint: { id: pe }, privateLinkServiceConnectionState: { status, description } });
 
 function runScript(path, args, { az = 'exit 0', curl = null, env = {}, files = {}, scriptBody = null } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'lhds-afd-fhir-run-'));
@@ -284,14 +347,14 @@ function runScript(path, args, { az = 'exit 0', curl = null, env = {}, files = {
   const r = spawnSync('bash', [target, ...args], {
     cwd: dir,
     encoding: 'utf8',
-    env: { ...process.env, MSYS_NO_PATHCONV: '1', VERIFY_ATTEMPTS: '3', PATH: `${d}/bin:${process.env.PATH}`, GITHUB_OUTPUT: `${d}/out.txt`, GITHUB_STEP_SUMMARY: `${d}/summary.md`, ...env },
+    env: { ...process.env, MSYS_NO_PATHCONV: '1', VERIFY_ATTEMPTS: '3', PLS_ATTEMPTS: '2', PATH: `${d}/bin:${process.env.PATH}`, GITHUB_OUTPUT: `${d}/out.txt`, GITHUB_STEP_SUMMARY: `${d}/summary.md`, ...env },
   });
   const rd = (f) => { try { return readFileSync(join(dir, f), 'utf8'); } catch { return ''; } };
   const result = { ...r, out: `${r.stdout}\n${r.stderr}`, outputs: rd('out.txt'), calls: rd('az-calls.log') };
   rmSync(dir, { recursive: true, force: true });
   return result;
 }
-const APPROVE_SH = resolve(root, 'scripts/csa-loom/approve-agw-private-endpoints.sh');
+const APPROVE_SH = resolve(root, 'scripts/csa-loom/approve-pls-private-endpoints.sh');
 // A stateful az stub: the list answers `before` until an `approve` call is made, then `after`.
 const azList = (before, after = before) => `
 case "$*" in
@@ -299,37 +362,65 @@ case "$*" in
   "network private-endpoint-connection approve"*) exit 0 ;;
   *) echo "unexpected az call: $*" >&2; exit 9 ;;
 esac`;
-const approveArgs = ['--gateway-id', GW, '--timeout-seconds', '1', '--interval-seconds', '0'];
+const approveArgs = ['--pls-id', PLS, '--request-message', FD_DESC, '--timeout-seconds', '1', '--interval-seconds', '0'];
+const approvesIn = (r) => r.calls.split('\n').filter((l) => l.includes('private-endpoint-connection approve'));
 
-test('approve script: a Pending Front Door connection is approved by id, and success is the READ-BACK showing Approved', () => {
+test('approve script: a Pending Front Door connection is approved by id, read with the PLS type, and success is the READ-BACK showing Approved', () => {
   const r = runScript(APPROVE_SH, [...approveArgs, '--require-one'], { az: azList([conn('c1', 'Pending', FD_DESC)], [conn('c1', 'Approved', FD_DESC)]) });
   assert.equal(r.status, 0, r.out);
-  // Breaks if approve is not called with the connection's id (nothing approved) or the list is not read with the documented type.
+  // Breaks if approve is not called with the connection's id (nothing approved) or the list is not read with the Private Link Service type
+  // (the gateway type would read the wrong resource and report an empty list).
   assert.match(r.calls, /network private-endpoint-connection approve --id \/subscriptions\/.*\/privateEndpointConnections\/c1/);
-  assert.match(r.calls, /--type Microsoft\.Network\/applicationgateways/);
+  assert.match(r.calls, /--type Microsoft\.Network\/privateLinkServices/);
+  assert.doesNotMatch(r.calls, /applicationgateways/i);
   assert.match(r.out, /is Approved/);
 });
 
-test('approve script: a SPOOFED description on a non-Front-Door private endpoint id is never approved, only logged as skipped', () => {
-  // The spoof carries the EXACT Front Door request message. Breaks (goes RED) if approval is keyed on the description again:
-  // an approve call for 'evil' would appear. The real connection beside it must still be approved (positive control).
-  const r = runScript(APPROVE_SH, [...approveArgs, '--require-one'], { az: azList(
-    [conn('evil', 'Pending', FD_DESC, EVIL_PE), conn('c1', 'Pending', FD_DESC)],
-    [conn('evil', 'Pending', FD_DESC, EVIL_PE), conn('c1', 'Approved', FD_DESC)]) });
-  assert.equal(r.status, 0, r.out);
-  const approves = r.calls.split('\n').filter((l) => l.includes('private-endpoint-connection approve'));
-  assert.equal(approves.length, 1, `exactly one approve call expected, got: ${approves.join(' | ')}`);
-  assert.match(approves[0], /privateEndpointConnections\/c1/);
-  assert.doesNotMatch(r.calls, /approve --id [^\n]*evil/);
-  assert.match(r.out, /SKIPPED, left Pending.*evil/s);
-  // Only the spoof present: nothing is approved and --require-one fails (no real Front Door connection ever appeared).
-  const only = runScript(APPROVE_SH, [...approveArgs, '--require-one'], { az: azList([conn('evil', 'Pending', FD_DESC, EVIL_PE)]) });
-  assert.equal(only.status, 2, only.out);
-  assert.doesNotMatch(only.calls, /approve --id/);
-  // The right id shape without the marker is not Front Door's request either.
-  const noMsg = runScript(APPROVE_SH, [...approveArgs, '--require-one'], { az: azList([conn('x', 'Pending', 'please approve me')]) });
-  assert.equal(noMsg.status, 2, noMsg.out);
-  assert.doesNotMatch(noMsg.calls, /approve --id/);
+test('approve script (#5558): a connection that is NOT Front Door is never approved, and its presence FAILS the run (exit 1), Pending or Approved', () => {
+  // Each stray below carries the EXACT message the real connection carries except where noted. Breaks (RED) if the filter drops its id-shape
+  // check, its foreign-subscription check, or its equality check: an approve call for the stray would appear, or the run would not fail.
+  const real = conn('c1', 'Pending', FD_DESC);
+  const strays = {
+    'a foreign subscription with the exact message but NOT an eafd-* resource group': conn('evil', 'Pending', FD_DESC, EVIL_PE),
+    'an eafd-* resource group in a foreign subscription whose message only STARTS with the real one (contains-match spoof)': conn('evil', 'Pending', `${FD_DESC} please approve`),
+    'the eafd-* shape and the exact message in the PLS own subscription': conn('evil', 'Pending', FD_DESC, OWN_SUB_PE),
+    'a generic fixed-prefix message (the old "Front Door Premium" marker)': conn('evil', 'Pending', 'Front Door Premium -> stamp Application Gateway (LHDS tenant FHIR base)'),
+    'an APPROVED stray (a private path round the WAF already exists)': conn('evil', 'Approved', 'someone else', EVIL_PE),
+  };
+  for (const [why, stray] of Object.entries(strays)) {
+    const r = runScript(APPROVE_SH, [...approveArgs, '--require-one'], { az: azList([real, stray], [conn('c1', 'Approved', FD_DESC), stray]) });
+    assert.equal(r.status, 1, `${why}: must fail closed, got ${r.status}: ${r.out}`);
+    assert.equal(approvesIn(r).length, 0, `${why}: NOTHING may be approved while a stray is live, got: ${approvesIn(r).join(' | ')}`);
+    assert.match(r.out, /REFUSED, nothing approved/, why);
+    assert.match(r.out, /evil/, why);
+  }
+  // Positive control: the same real connection alone IS approved (so the refusals above are the stray's doing, not a script that approves nothing).
+  const alone = runScript(APPROVE_SH, [...approveArgs, '--require-one'], { az: azList([real], [conn('c1', 'Approved', FD_DESC)]) });
+  assert.equal(alone.status, 0, alone.out);
+  assert.equal(approvesIn(alone).length, 1);
+  // A Rejected stray is history and does not block: the run still approves the real one (the strays above are refused for being LIVE).
+  const rejected = runScript(APPROVE_SH, [...approveArgs, '--require-one'], { az: azList([real, conn('old', 'Rejected', 'someone else', EVIL_PE)], [conn('c1', 'Approved', FD_DESC), conn('old', 'Rejected', 'someone else', EVIL_PE)]) });
+  assert.equal(rejected.status, 0, rejected.out);
+  // The attacker copying BOTH the eafd shape and the exact message in a foreign subscription is indistinguishable from Front Door by text:
+  // it matches, so the defence is the second rule, exactly one candidate. Two matching Pending connections must refuse to guess.
+  const twin = runScript(APPROVE_SH, [...approveArgs, '--require-one'], { az: azList([real, conn('twin', 'Pending', FD_DESC, EVIL_EAFD_PE)]) });
+  assert.equal(twin.status, 1, twin.out);
+  assert.equal(approvesIn(twin).length, 0, 'two look-alike candidates: approve neither');
+  assert.match(twin.out, /AMBIGUOUS/);
+});
+
+test('approve script: the id-shape and subscription checks each independently refuse (dropping either one approves a spoof)', () => {
+  // Only the spoof is present, so the run cannot succeed by approving something else. Each spoof differs from a real connection in EXACTLY one
+  // property, so each check is killed by its own spoof and not masked by the others.
+  const onlyShape = runScript(APPROVE_SH, [...approveArgs, '--require-one'], { az: azList([conn('x', 'Pending', FD_DESC, EVIL_PE)]) });
+  assert.equal(onlyShape.status, 1, `id shape ignored? ${onlyShape.out}`);
+  assert.equal(approvesIn(onlyShape).length, 0);
+  const onlySub = runScript(APPROVE_SH, [...approveArgs, '--require-one'], { az: azList([conn('x', 'Pending', FD_DESC, OWN_SUB_PE)]) });
+  assert.equal(onlySub.status, 1, `own-subscription check ignored? ${onlySub.out}`);
+  assert.equal(approvesIn(onlySub).length, 0);
+  const onlyMsg = runScript(APPROVE_SH, [...approveArgs, '--require-one'], { az: azList([conn('x', 'Pending', `${FD_DESC}!`)]) });
+  assert.equal(onlyMsg.status, 1, `equality ignored (contains-match)? ${onlyMsg.out}`);
+  assert.equal(approvesIn(onlyMsg).length, 0);
 });
 
 test('approve script: an unreadable list is an UNKNOWN exit 1, never "nothing pending"; zero connections with --require-one is exit 2, without it exit 0', () => {
@@ -347,14 +438,19 @@ test('approve script: an unreadable list is an UNKNOWN exit 1, never "nothing pe
 test('approve script: an approve call that succeeds but leaves the connection Pending FAILS (the call exit is not the verdict)', () => {
   const r = runScript(APPROVE_SH, approveArgs, { az: azList([conn('c1', 'Pending', FD_DESC)], [conn('c1', 'Pending', FD_DESC)]) });
   assert.notEqual(r.status, 0, r.out);
-  assert.match(r.out, /read-back .* never showed one Approved/);
+  assert.match(r.out, /read-back .* never showed exactly one Approved/);
 });
 
-test('approve script: refuses an id that is not an Application Gateway (exit 3) instead of reading a wrong list', () => {
-  const r = runScript(APPROVE_SH, ['--gateway-id', '/subscriptions/s/resourceGroups/r/providers/Microsoft.App/managedEnvironments/cae'], { az: 'exit 9' });
-  assert.equal(r.status, 3, r.out);
-  assert.equal(r.calls, '', 'az must not be called with a wrong resource type');
+test('approve script: refuses an id that is not a Private Link Service (exit 3), and a missing request message (exit 3), instead of reading a wrong list or approving blind', () => {
+  const gw = runScript(APPROVE_SH, ['--pls-id', '/subscriptions/s/resourceGroups/r/providers/Microsoft.Network/applicationGateways/agw', '--request-message', FD_DESC], { az: 'exit 9' });
+  assert.equal(gw.status, 3, gw.out);
+  assert.equal(gw.calls, '', 'az must not be called with a wrong resource type (the retired gateway target is refused)');
+  // Breaks if the message becomes optional: with no message the filter has nothing to compare, and everything shaped like Front Door would match.
+  const nomsg = runScript(APPROVE_SH, ['--pls-id', PLS], { az: 'exit 9' });
+  assert.equal(nomsg.status, 3, nomsg.out);
+  assert.equal(nomsg.calls, '');
 });
+
 
 // ── deploy-health.yml steps, executed ────────────────────────────────────────
 
@@ -418,7 +514,7 @@ const FHIRVERIFY = 'Verify the FHIR base through Front Door';
 const fdOutputs = (extra = {}) => JSON.stringify({
   healthFhirEdgeState: { value: { viaFrontDoor: true, frontDoorEndpointHost: 'lhds-fhir-dev01.z01.azurefd.net' } },
   healthEdgeState: { value: { deployed: true } },
-  healthStamp: { value: { ingressPublicFqdn: 'lhds-dev01-abc.centralus.cloudapp.azure.com', ingressGatewayId: GW } },
+  healthStamp: { value: { ingressPublicFqdn: 'lhds-dev01-abc.centralus.cloudapp.azure.com', ingressGatewayId: '/gw' } },
   ...extra,
 });
 // curl stub: -o body, status per URL. `fd` answers the Front Door host, `neg` the control-plane path, `pub` the stamp FQDN (000 + exit 28 = no TCP answer).
@@ -480,100 +576,169 @@ test('lock verify: passes only when Front Door STILL answers and the public gate
   assert.match(noFd.out, /The lock may have cut the Front Door path/);
 });
 
-test('ordering and gating: the lock runs only after a verified Front Door read; the three earlier deployments pass the READ lock state, never a literal true', () => {
+const RUNENV = { GITHUB_RUN_ID: '123' };
+const PLSREAD = 'Read the FHIR edge router Private Link Service back';
+const PLSORIGIN = 'Create the Front Door FHIR origin and route on the Private Link Service';
+const PLSAPPROVE = 'Approve the Front Door private-endpoint connection on the Private Link Service';
+const ILB = '10.60.3.232';
+const plsOutputs = (edge = { deployed: true, ilbIp: ILB }) => JSON.stringify({
+  healthFhirEdgeState: { value: { viaFrontDoor: true, privateLinkService: { id: PLS }, completion: { subscriptionId: '33333333-3333-4333-8333-333333333333', resourceGroup: 'rg-hub', profileName: 'fd-loom-abc', stampName: 'dev01', plsId: PLS, plsLocation: 'centralus', originHostName: 'lhds-dev01-abc.centralus.cloudapp.azure.com', tags: { app: 'lhds' } } } },
+  healthEdgeState: { value: edge },
+});
+// az stub for the service read: `show` answers `pls`, `lb frontend-ip show` answers `ip`.
+const plsAz = ({ show, ip = ILB, showRc = 0, showErr = '' }) => `
+case "$*" in
+  "network private-link-service show"*) if [ ${showRc} != 0 ]; then echo '${showErr}' >&2; exit ${showRc}; fi; echo '${JSON.stringify(show)}' ;;
+  "network lb frontend-ip show"*) echo '${ip}' ;;
+  *) echo "unexpected az call: $*" >&2; exit 9 ;;
+esac`;
+const plsOk = { provisioningState: 'Succeeded', loadBalancerFrontendIpConfigurations: [{ id: '/subscriptions/s/resourceGroups/MC_x/providers/Microsoft.Network/loadBalancers/kubernetes-internal/frontendIPConfigurations/a1b2' }] };
+
+test('PLS read-back: ready=true only when the service is Succeeded AND fronts the router pinned ILB address; a different address, a missing service and an unreadable one all fail closed', () => {
+  const files = { 'temp/outputs.json': plsOutputs() };
+  const ok = runStep(PLSREAD, { az: plsAz({ show: plsOk }), files });
+  assert.equal(ok.status, 0, ok.out);
+  assert.ok(ok.outputs.split('\n').includes('ready=true'), ok.outputs);
+  // Breaks if the read uses anything but the id the template computed (a wrong service would be verified instead).
+  // A plain substring check: the id is compared literally, so no regex escaping is involved (CodeQL js/incomplete-sanitization).
+  assert.ok(ok.calls.includes(`network private-link-service show --ids ${PLS}`), ok.calls);
+  // Breaks if the frontend-address comparison is dropped: a service on ANOTHER frontend of the load balancer would be accepted and Front Door
+  // would reach whatever listens there.
+  const wrongIp = runStep(PLSREAD, { az: plsAz({ show: plsOk, ip: '10.60.3.99' }), files });
+  assert.notEqual(wrongIp.status, 0, 'a service fronting 10.60.3.99 must not pass for a router on ' + ILB);
+  assert.equal(wrongIp.outputs.includes('ready=true'), false);
+  assert.match(wrongIp.out, /10\.60\.3\.99.*not the router's 10\.60\.3\.232/s);
+  // Never created (the AKS cloud provider failed): bounded, then a failure that names what to read; ready is never written.
+  const missing = runStep(PLSREAD, { az: plsAz({ show: {}, showRc: 3, showErr: 'ResourceNotFound: The Resource Microsoft.Network/privateLinkServices was not found' }), files });
+  assert.notEqual(missing.status, 0);
+  assert.equal(missing.outputs.includes('ready=true'), false);
+  assert.match(missing.out, /did not reach Succeeded/);
+  // R7: a permission failure is an UNKNOWN, not "does not exist"; it must stop at once and not claim the service is missing.
+  const denied = runStep(PLSREAD, { az: plsAz({ show: {}, showRc: 1, showErr: 'AuthorizationFailed: no read' }), files });
+  assert.notEqual(denied.status, 0);
+  assert.match(denied.out, /Could not READ the Private Link Service/);
+  assert.match(denied.out, /Not established: whether it exists/);
+  assert.doesNotMatch(denied.out, /did not reach Succeeded/);
+  // A router that was not deployed has no service: ready=false and exit 0, so the verify step reports it (it is not a silent pass).
+  const noEdge = runStep(PLSREAD, { az: 'exit 9', files: { 'temp/outputs.json': plsOutputs({ deployed: false, reason: 'PDP not deployed' }) } });
+  assert.equal(noEdge.status, 0, noEdge.out);
+  assert.ok(noEdge.outputs.split('\n').includes('ready=false'));
+  assert.equal(noEdge.calls, '', 'no az call for a router that was never deployed');
+});
+
+test('Front Door origin step: deploys the module STANDALONE on the profile resource group with plsReady=true and the template tags, and hands the request message to the approval; no message = no approval', () => {
+  const files = { 'temp/outputs.json': plsOutputs() };
+  const az = (out) => `case "$*" in "deployment group create"*) echo '${JSON.stringify(out)}' ;; *) echo "unexpected az call: $*" >&2; exit 9 ;; esac`;
+  const ok = runStep(PLSORIGIN, { az: az({ requestMessage: { value: FD_DESC }, originDeployed: { value: true } }), files, env: RUNENV });
+  assert.equal(ok.status, 0, ok.out);
+  // Breaks if plsReady is not true (no origin is created), the id is not the computed one, or the profile resource group is not used.
+  assert.match(ok.calls, /deployment group create .*--resource-group rg-hub/);
+  assert.match(ok.calls, /--template-file platform\/fiab\/bicep\/modules\/health\/afd-fhir\.bicep/);
+  assert.match(ok.calls, /plsReady=true/);
+  assert.ok(ok.calls.includes(`plsId=${PLS}`), ok.calls);
+  assert.match(ok.calls, /tags=@temp\/fhir-tags\.json/);
+  // Breaks if the message is not forwarded (the approval would then have nothing to compare).
+  assert.ok(ok.outputs.split('\n').includes(`message=${FD_DESC}`), ok.outputs);
+  // A module that reports no origin / no message is a failure: it would otherwise reach the approval with nothing to match on.
+  const nothing = runStep(PLSORIGIN, { az: az({ requestMessage: { value: '' }, originDeployed: { value: false } }), files, env: RUNENV });
+  assert.notEqual(nothing.status, 0);
+  assert.equal(nothing.outputs.includes('message='), false);
+  assert.match(nothing.out, /nothing is approved/);
+  // A completion object missing an input stops BEFORE any deployment.
+  const bad = JSON.parse(plsOutputs());
+  delete bad.healthFhirEdgeState.value.completion.plsId;
+  const missing = runStep(PLSORIGIN, { az: 'exit 9', files: { 'temp/outputs.json': JSON.stringify(bad) }, env: RUNENV });
+  assert.notEqual(missing.status, 0);
+  assert.equal(missing.calls, '');
+  assert.match(missing.out, /no 'plsId'/);
+});
+
+test('ordering and gating: the origin follows the router apply, the approval follows the origin, the lock follows a verified Front Door read; earlier deployments pass the READ lock state and never plsReady', () => {
   const idx = (n) => wfText.indexOf(`- name: ${n}\n`);
-  const order = ['Read the stamp public-listener lock state', 'Bicep what-if', 'Deploy health.bicep', 'Approve the Front Door private-endpoint connection on the stamp Application Gateway',
-    'Apply the stamp FHIR edge router manifest (az aks command invoke)', FHIRVERIFY, 'Deploy health.bicep phase 3 (lock the public listener to Front Door)', LOCKVERIFY].map(idx);
+  const order = ['Read the stamp public-listener lock state', 'Bicep what-if', 'Deploy health.bicep',
+    'Apply the stamp FHIR edge router manifest (az aks command invoke)', PLSREAD, PLSORIGIN, PLSAPPROVE, FHIRVERIFY,
+    'Deploy health.bicep phase 3 (lock the public listener to Front Door)', LOCKVERIFY].map(idx);
   assert.ok(order.every((i) => i > 0), `a step is missing: ${order}`);
-  // Breaks if the lock is moved before the router apply / the Front Door read (it could cut the only working path).
+  // Breaks if the origin is created before the router manifest is applied (the service does not exist: Front Door refuses the origin), the
+  // approval runs before the origin (nothing to approve), or the lock runs before the Front Door read (it could cut the only working path).
   assert.deepEqual([...order].sort((a, b) => a - b), order, 'steps are out of order');
+  // The retired gateway approval must be gone from the workflow: no step, no script reference.
+  assert.equal(idx('Approve the Front Door private-endpoint connection on the stamp Application Gateway'), -1);
+  assert.equal(wfText.includes('approve-agw-private-endpoints'), false);
+  assert.equal(wfText.includes('--gateway-id'), false);
+  assert.match(stepScript(PLSAPPROVE).script, /approve-pls-private-endpoints\.sh --pls-id "\$PLS_ID" --request-message "\$REQUEST_MESSAGE" --require-one/);
+  assert.match(stepScript(PLSAPPROVE).block, /steps\.fhirorigin\.outcome == 'success'/);
+  assert.match(stepScript(FHIRVERIFY).block, /steps\.fhirapprove\.outcome == 'success'/, 'the Front Door read must not run on an unapproved connection');
   const lock = stepScript('Deploy health.bicep phase 3 (lock the public listener to Front Door)');
   assert.match(lock.block, /steps\.fhirverify\.outputs\.verified == 'true'/);
   assert.match(lock.block, /publicListenerLocked=true/);
   assert.match(lock.block, /inputs\.unlock_public_listener != true/);
+  // Breaks if the lock deployment drops plsReady: health.bicep would compute the module without the origin and (once ARM stops merging) lose it.
+  assert.match(lock.script, /fhirPlsReady=true/);
   for (const name of ['Bicep what-if', 'Deploy health.bicep', 'Deploy health.bicep phase 2 (TLS listener on the issued certificate, stamp PDP)']) {
     const { script, block } = stepScript(name);
     // Breaks if an earlier deployment hard-codes true (locks before verification) or false (re-opens a locked estate).
     assert.match(script, /publicListenerLocked="\$\{LOCKED:-false\}"/, name);
     assert.match(block, /LOCKED: \$\{\{ steps\.lockstate\.outputs\.locked \}\}/, name);
     assert.doesNotMatch(script, /publicListenerLocked=(true|false)\b/, name);
+    // Breaks if plsReady=true is passed before the service exists (ARM would refuse the origin).
+    assert.doesNotMatch(script, /fhirPlsReady/, `${name} runs before the service exists`);
   }
   // The certificate check dials the Internet path the lock closes: it must be skipped on a locked stamp.
   assert.match(stepScript('Verify the ingress presents the issued certificate').block, /steps\.lockstate\.outputs\.locked != 'true'/);
   // No discarded results in the new steps (R6/R7).
-  for (const name of [LOCKSTATE, FHIRVERIFY, LOCKVERIFY, 'Approve the Front Door private-endpoint connection on the stamp Application Gateway']) {
+  for (const name of [LOCKSTATE, PLSREAD, PLSORIGIN, PLSAPPROVE, FHIRVERIFY, LOCKVERIFY]) {
     assert.doesNotMatch(stepScript(name).block, /\|\| true|continue-on-error/, name);
   }
 });
 
-// ── #5560: the Front Door FHIR path is OFF by default ────────────────────────
-// The subscription registers EnableApplicationGatewayNetworkIsolation, so every stamp gateway is network-isolated and ARM refuses
-// ANY Private Link configuration on it (ApplicationGatewayNetworkIsolationNotSupportedWithFeature). OFF must render the pre-#5495 gateway.
+// ── the flag: Front Door FHIR is OFF by default until a live receipt (operator decision 2026-11-30), and OFF is a clean opt-out ───
 
-test('flag OFF (default): no Private Link configuration, no 8080 listener, no route, no lock, stamp-host aud (breaks on a privateLinkConfigurations present when off)', () => {
-  // Breaks if the default flips to true: every stamp gateway would again carry privateLinkConfigurations and ARM would refuse it.
-  assert.equal(health.parameters.fhirViaFrontDoorEnabled.defaultValue, false, 'the flag must default to false');
-  assert.equal(ingress.parameters.frontDoorPrivateLinkEnabled.defaultValue, false);
+test('flag OFF by default until the live receipt: health.bicep and the workflow input default false; plsReady defaults false; the gate keys on the flag FIRST (breaks if the default flips to true before the receipt)', () => {
+  // Breaks if the default is true before a live deploy-health receipt exists: an unproven Private Link Service path would gate
+  // every default deploy-health run (the #5556 -> P0 #5560 shape). The flip to true is its own one-line PR after the receipt.
+  assert.equal(health.parameters.fhirViaFrontDoorEnabled.defaultValue, false, 'the flag must default to false until the live receipt');
+  // Breaks if plsReady defaults true: the first deployment would create an origin on a service that does not exist yet.
+  assert.equal(health.parameters.fhirPlsReady.defaultValue, false);
+  assert.match(wfText, /fhir_via_front_door:\n {8}description: [^\n]*\n {8}type: boolean\n {8}default: false/);
   // Breaks if the flag is not the FIRST conjunct of the gate (a Front Door profile alone would turn the path on).
   assert.match(String(health.variables.fdFhirDeploy), /^\[and\(and\(and\(and\(parameters\('fhirViaFrontDoorEnabled'\), variables\('cpDeploy'\)\)/);
-  // The route/WAF/security-policy module and the stamp's Private Link + lock flags all key on that one variable.
+  // The module, the stamp's NAT subnet and the lock flag all key on that one variable.
   assert.equal(dep('lhds-afd-fhir-').condition, "[variables('fdFhirDeploy')]");
-  assert.equal(dep('lhds-stamp-').properties.parameters.frontDoorPrivateLinkEnabled.value, "[variables('fdFhirDeploy')]");
+  assert.equal(dep('lhds-stamp-').properties.parameters.fhirPlsEnabled.value, "[variables('fdFhirDeploy')]");
   assert.equal(dep('lhds-stamp-').properties.parameters.publicListenerLocked.value, "[and(variables('fdFhirDeploy'), parameters('publicListenerLocked'))]");
-  // The gateway body: strip every flag-on arm `if(parameters('frontDoorPrivateLinkEnabled'), <X>, createObject())` (what the expression
-  // evaluates to with the flag false) from the compiled gateway; NO privateLinkConfiguration(s) substring may remain, not even as a
-  // null. Breaking value: `privateLinkConfigurations: flag ? [...] : null` (the key present, even as null) leaves the key outside any arm.
-  const [gw] = ofType(ingress, 'Microsoft.Network/applicationGateways');
-  const ARM_OPEN = "if(parameters('frontDoorPrivateLinkEnabled'), ";
-  const stripArms = (text) => {
-    let s = text;
-    for (let i = s.indexOf(ARM_OPEN); i >= 0; i = s.indexOf(ARM_OPEN)) {
-      let depth = 1;
-      let j = i + ARM_OPEN.length - 0;
-      for (; depth > 0 && j < s.length; j += 1) { if (s[j] === '(') depth += 1; else if (s[j] === ')') depth -= 1; }
-      const call = s.slice(i, j);
-      assert.ok(call.endsWith(', createObject())'), `a flag arm must fall back to an EMPTY object (key absent), got ${call.slice(-60)}`);
-      s = s.slice(0, i) + 'createObject()' + s.slice(j);
-    }
-    return s;
-  };
-  const offBody = stripArms(JSON.stringify(gw.properties));
-  assert.doesNotMatch(offBody, /privateLinkConfiguration/);
-  // Positive control: the arms did contain the keys, so the strip removed something real.
-  assert.match(JSON.stringify(gw.properties), /privateLinkConfigurations/);
-  assert.match(JSON.stringify(gw.properties), /'privateLinkConfiguration', createObject/);
-  for (const v of ['frontendPorts', 'httpListeners', 'routingRules']) {
-    assert.match(JSON.stringify(ingress.variables[v]), /if\(parameters\('frontDoorPrivateLinkEnabled'\)/, `${v} must carry the 8080 listener/rule only when the flag is on`);
-  }
-  // NSG lock rules: the deny rule exists only inside the publicListenerLocked arm, which fdFhirDeploy gates (above).
-  assert.match(JSON.stringify(network.resources), /publicListenerLocked/);
-  // Stamp-host aud: with the flag off the FHIR base falls to the stamp ingress URL, and the engine base is the SAME variable.
+  // OFF means NO Private Link Service is requested from AKS (an empty name drops every azure-pls-* annotation).
+  assert.match(JSON.stringify(dep('lhds-edge-').properties.parameters.plsName), /if\(variables\('fdFhirDeploy'\), createObject\('value', variables\('fhirPlsName'\)\), createObject\('value', ''\)\)/);
+  assert.match(JSON.stringify(dep('lhds-afd-fhir-').properties.parameters.plsId), /if\(variables\('fdFhirDeploy'\), createObject\('value', resourceId\(/);
+  // Stamp-host aud on the fallback: with the flag off the FHIR base falls to the stamp ingress URL, and the engine base is the SAME variable.
   const cp = dep('lhds-control-plane-');
   assert.match(JSON.stringify(cp.properties.parameters.authFhirBaseUrl), /if\(variables\('fdFhirDeploy'\), .*outputs\.fhirEdgeBaseUrl\.value, if\(empty\(.*\), '', format\('https:\/\/\{0\}', /);
   assert.equal(JSON.stringify(cp.properties.parameters.stampBaseUrl), JSON.stringify(cp.properties.parameters.authFhirBaseUrl));
-  assert.match(JSON.stringify(health.outputs.healthFhirEdgeState), /fhirViaFrontDoorEnabled is false \(default, #5560\)/);
+  assert.match(JSON.stringify(health.outputs.healthFhirEdgeState), /fhirViaFrontDoorEnabled is false: the FHIR base stays the stamp ingress URL/);
 });
 
-test('flag OFF in deploy-health: every deployment passes the flag; approve, Front Door verify, lock and lock-verify are gated on it; lock state is not read; a notice says why', () => {
+test('flag OFF in deploy-health: every deployment passes the flag; the service read, origin, approval, Front Door verify, lock and lock-verify are gated on it; lock state is not read; a notice says why', () => {
   const FLAG = /fhir_via_front_door == true/;
   const blockOf = (n) => stepScript(n).block;
-  for (const n of ['Approve the Front Door private-endpoint connection on the stamp Application Gateway', FHIRVERIFY, 'Deploy health.bicep phase 3 (lock the public listener to Front Door)', LOCKVERIFY]) {
-    // Breaks if the gate is dropped from one of them: that step would fail or claim a lock on a gateway that has none.
+  for (const n of [PLSREAD, FHIRVERIFY, 'Deploy health.bicep phase 3 (lock the public listener to Front Door)', LOCKVERIFY]) {
+    // Breaks if the gate is dropped from one of them: that step would fail or claim a lock on a stamp that has none.
     assert.match(blockOf(n), FLAG, n);
   }
+  // The origin and the approval inherit the gate through the service read (they require its ready output / the origin's outcome).
+  assert.match(blockOf(PLSORIGIN), /steps\.fhirpls\.outputs\.ready == 'true'/);
+  assert.match(blockOf(PLSAPPROVE), /steps\.fhirorigin\.outcome == 'success'/);
   for (const n of ['Bicep what-if', 'Deploy health.bicep', 'Deploy health.bicep phase 2 (TLS listener on the issued certificate, stamp PDP)']) {
     assert.match(stepScript(n).script, /fhirViaFrontDoorEnabled="\$\{FHIR_FD:-false\}"/, n);
     assert.match(blockOf(n), /FHIR_FD: \$\{\{ inputs\.fhir_via_front_door \}\}/, n);
   }
   assert.match(stepScript('Deploy health.bicep phase 3 (lock the public listener to Front Door)').script, /fhirViaFrontDoorEnabled=true/);
-  assert.match(wfText, /fhir_via_front_door:\n {8}description: [^\n]*\n {8}type: boolean\n {8}default: false/);
   // Lock-state step with the flag off: locked=false, NO estate read, a true notice, exit 0 (unlock_public_listener stays harmless either way).
   for (const unlock of ['false', 'true']) {
     const r = runStep(LOCKSTATE, { az: 'exit 9', files: lockFiles, env: { FHIR_FD: 'false', UNLOCK: unlock } });
     assert.equal(r.status, 0, r.out);
     assert.ok(r.outputs.split('\n').includes('locked=false'), r.outputs);
     assert.equal(r.calls, '', 'flag off must not read the estate');
-    assert.match(r.out, /fhir_via_front_door is false \(#5560\)/);
+    assert.match(r.out, /fhir_via_front_door is false/);
   }
   const note = blockOf('Note that the FHIR base is not served through Front Door');
   assert.match(note, /inputs\.fhir_via_front_door != true/);

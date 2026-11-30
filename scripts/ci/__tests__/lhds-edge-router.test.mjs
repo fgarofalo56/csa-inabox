@@ -216,6 +216,29 @@ test('deploy-health applies the edge manifest through aks-apply-manifest.sh, fai
   assert.ok(start < wf.indexOf('- name: Fail the run when the PDP was not deployed'), 'before the final step');
 });
 
+// ── #5495: the second entrance, Front Door through the Private Link Service ────
+
+test('Front Door entrance: the Service exposes port 80 -> the router port, Host passes through as the forwarded host, and X-Original-Host stays the gateway-only override', () => {
+  // The Front Door origin dials port 80 on the Private Link Service (afd-fhir.bicep httpPort); the internal LB forwards it to the Service
+  // port. Breaks if the Service port changes without the origin (every request would be refused), or targetPort stops naming the pod port
+  // nginx listens on.
+  assert.match(src, /'    - name: http'\n\s+'      port: 80'\n\s+'      targetPort: http'/);
+  assert.match(src, /'            - name: http'\n\s+'              containerPort: \$\{containerPort\}'/);
+  assert.match(src, /'__PORT__', string\(containerPort\)\)/);
+  assert.match(conf, /^\s+listen __PORT__;$/m);
+  // Front Door sends Host = the endpoint host and NO X-Original-Host. Lift the map from the template and evaluate it: with the header empty
+  // the forwarded host is $host (the Front Door endpoint host), so the engine derives its public base from the host the client used.
+  const m = conf.match(/map \$http_x_original_host \$loom_fwd_host \{\s*""\s+(\$host);\s*default\s+(\$http_x_original_host);\s*\}/);
+  assert.ok(m, 'the forwarded-host map changed shape: re-read the Front Door path before accepting it');
+  assert.equal(m[1], '$host', 'an empty X-Original-Host must fall to the Host header (the Front Door path sends none)');
+  assert.equal(m[2], '$http_x_original_host', 'the gateway path still relies on X-Original-Host');
+  // Residual, disclosed: a client can SEND X-Original-Host through Front Door and so choose the forwarded host of its OWN response links;
+  // there is no cache and no cross-tenant effect (the PDP authorizes the token, not the host). Pinned so removing the map is a conscious act.
+  assert.match(conf, /# The App Gateway sends Host = its backend host name and carries the client's host in X-Original-Host\./);
+  // /healthz is the origin's probe path and must answer without a tenant (afd-fhir.bicep probePath).
+  assert.match(conf, /location = \/healthz \{[^}]*return 200 "ok\\n"/s);
+});
+
 // ── opt-in: nginx -t and a functional curl in the pinned image ────────────────
 
 const dockerOptIn = process.env.LHDS_EDGE_DOCKER === '1';

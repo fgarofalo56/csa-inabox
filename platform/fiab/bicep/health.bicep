@@ -102,8 +102,11 @@ param fhirImageDigest string = ''
 @description('#5495 decision 3: lock the stamp App Gateway public listener to Front Door only (the gateway subnet NSG drops the Internet allow for 80/443 and denies Internet inbound). Ignored unless the FHIR route through Front Door is deployed (controlPlaneConfig.frontDoor). deploy-health.yml passes true only after a fail-closed read of the FHIR path through Front Door, and keeps it true on a stamp that is already locked: a redeploy without it would re-open the public listener.')
 param publicListenerLocked bool = false
 
-@description('#5560: serve the tenant FHIR base through Front Door over Private Link (#5495). DEFAULT FALSE: the stamp App Gateway is network-isolated (subscription feature EnableApplicationGatewayNetworkIsolation, network.bicep) and ARM refuses a Private Link configuration on an isolated gateway (ApplicationGatewayNetworkIsolationNotSupportedWithFeature). false = no gateway Private Link configuration, no 8080 listener, no Front Door FHIR route or WAF, no lock NSG rules, and the FHIR base and stampBaseUrl stay the stamp ingress URL. Set true only where the gateway is not network-isolated.')
+@description('#5495: serve the tenant FHIR base through Front Door Premium (trusted certificate) over a PRIVATE LINK SERVICE on the FHIR edge router AKS internal load balancer. DEFAULT FALSE until a live deploy-health receipt (Private Link Service Succeeded, connection approved, /{tenant}/fhir/metadata 200 through Front Door) exists, then flipped by a one-line PR (operator decision 2026-11-30, the #5556 -> P0 #5560 lesson). The stamp App Gateway is NOT involved: it is network-isolated (subscription feature EnableApplicationGatewayNetworkIsolation) and ARM refuses a Private Link configuration on it (ApplicationGatewayNetworkIsolationNotSupportedWithFeature, P0 #5560), so the first design (#5556, Front Door -> gateway) was retired and no template path puts a Private Link configuration on the gateway any more. true = the NAT subnet for the service, the router Service annotations that make AKS create it, the Front Door FHIR endpoint, WAF policy, and (once fhirPlsReady) origin and route, and the lock NSG rules; the FHIR base and stampBaseUrl are the Front Door host. false = none of that: the FHIR base and stampBaseUrl stay the stamp ingress URL (self-signed). Needs the Front Door profile (controlPlaneConfig.frontDoor) and the control plane on Container Apps; IL5 and DoD have no profile and fall back (supported-in-code, warning).')
 param fhirViaFrontDoorEnabled bool = false
+
+@description('#5495: the edge router Private Link Service exists, so the Front Door origin and route can be created. deploy-health.yml passes true only after it has read the service back from the AKS node resource group (the service is created when the edge router manifest is applied, AFTER this deployment). false (default) deploys the Front Door FHIR endpoint, origin group, WAF policy and security policy without origin and route: the endpoint host exists, so the authorization server can derive aud / iss / fhirUser from it.')
+param fhirPlsReady bool = false
 
 @description('Skip role assignments (re-deploys where the deployer cannot write RBAC).')
 param skipRoleGrants bool = false
@@ -154,7 +157,7 @@ module healthStamp 'modules/health/stamp.bicep' = if (healthDeploy) {
     selfSignedTlsEnabled: bool(healthConfig.?selfSignedTls ?? true)
     issuedTlsSecretUri: issuedTlsSecretUri
     // #5495: decided from inputs only (fdFhirDeploy), so the stamp does not wait on a Front Door module.
-    frontDoorPrivateLinkEnabled: fdFhirDeploy
+    fhirPlsEnabled: fdFhirDeploy
     publicListenerLocked: fdFhirDeploy && publicListenerLocked
     wafClientRateLimitPerMinute: int(healthConfig.?wafClientRateLimitPerMinute ?? 6000)
     auditRetentionDays: int(healthConfig.?auditRetentionDays ?? 2190)
@@ -228,6 +231,11 @@ var cpAuthIssuerUrl = string(controlPlaneConfig.?authIssuerUrl ?? (fdIssuerDeplo
 // controlPlaneConfig.frontDoor on aks therefore deploys no FHIR route and no lock; healthFhirEdgeState says so.
 var fdFhirDeploy = fhirViaFrontDoorEnabled && cpDeploy && cpPlatform == 'containerApps' && !empty(fdProfileName) && !empty(fdResourceGroup)
 var cpAuthFhirBaseUrl = string(controlPlaneConfig.?authFhirBaseUrl ?? (fdFhirDeploy ? healthFhirEdge!.outputs.fhirEdgeBaseUrl : (empty(cpIngressFqdn) ? '' : 'https://${cpIngressFqdn}')))
+// #5495: the edge router Private Link Service. AKS creates it in the node resource group (MC_*), named by the azure-pls-name
+// annotation, so its id is computable without reading it: the node resource group comes from the stamp (aks.properties.nodeResourceGroup),
+// the name is set here. deploy-health.yml reads the service back before it passes fhirPlsReady=true.
+var fhirPlsName = take('pls-lhds-fhir-${healthStampName}', 80)
+var fhirPlsId = fdFhirDeploy ? resourceId(subscription().subscriptionId, string(healthStamp!.outputs.stamp.aksNodeResourceGroup), 'Microsoft.Network/privateLinkServices', fhirPlsName) : ''
 var cpAuthAsClientId = string(controlPlaneConfig.?authAsClientId ?? '')
 var cpAuthMissing = concat(
   empty(cpAuthIssuerUrl) ? ['authIssuerUrl'] : [],
@@ -296,19 +304,21 @@ module healthAuthEndpoint 'modules/health/afd-issuer.bicep' = if (fdIssuerDeploy
 }
 
 // #5495: the tenant FHIR base through Front Door. ONE invocation, BEFORE the control plane (which needs the host as its
-// authFhirBaseUrl): unlike the issuer route, its origin is the stamp gateway, which exists once the stamp does. It runs after the
-// issuer endpoint invocation (the stamp it reads consumes that host), so two writers do not race on the profile. The Private Link connection it raises on the gateway
-// is Pending until deploy-health.yml approves it (scripts/csa-loom/approve-agw-private-endpoints.sh).
+// authFhirBaseUrl): the endpoint host exists as soon as this runs, whether or not the origin does. It runs after the issuer
+// endpoint invocation (the stamp it reads consumes that host), so two writers do not race on the profile. The origin is the edge
+// router's Private Link Service, which AKS creates when deploy-health.yml applies the router manifest: until then fhirPlsReady is
+// false and only the endpoint, origin group, WAF policy and security policy deploy. deploy-health.yml deploys the module again
+// (standalone, resource group scope) with plsReady=true, then approves the Pending connection
+// (scripts/csa-loom/approve-pls-private-endpoints.sh).
 module healthFhirEdge 'modules/health/afd-fhir.bicep' = if (fdFhirDeploy) {
   name: 'lhds-afd-fhir-${healthStampName}'
   scope: resourceGroup(fdSubscriptionId, fdResourceGroup)
   params: {
     profileName: fdProfileName
     stampName: healthStampName
-    gatewayId: string(healthStamp!.outputs.stamp.ingressGatewayId)
-    gatewayFrontendName: string(healthStamp!.outputs.stamp.ingressFrontendName)
-    gatewayHttpPort: int(healthStamp!.outputs.stamp.ingressFrontDoorPort)
-    gatewayLocation: healthLocation
+    plsReady: fhirPlsReady
+    plsId: fhirPlsId
+    plsLocation: healthLocation
     originHostName: cpIngressFqdn
     tags: tags
   }
@@ -472,6 +482,10 @@ module healthEdge 'modules/health/edge-router.bicep' = if (edgeDeploy) {
     issuerUrl: cpAuthIssuerUrl
     image: '${cpAcrLoginServer}/${edgeImageSpec.acrRepository}@${edgeImageSpec.digest}'
     engineNamespace: pdpNamespace
+    // #5495: the Private Link Service on the router's internal load balancer (the Front Door origin). Empty name = none requested.
+    plsName: fdFhirDeploy ? fhirPlsName : ''
+    plsSubnetName: fdFhirDeploy ? string(healthStamp!.outputs.stamp.plsSubnetName) : ''
+    plsVisibility: string(healthConfig.?fhirPlsVisibility ?? '')
   }
 }
 
@@ -589,7 +603,7 @@ output healthIssuerState object = fdIssuerDeploy ? {
   reason: !cpDeploy ? 'control plane not deployed' : (cpPlatform != 'containerApps' ? 'control plane runs on aks: the issuer is not served through Front Door' : 'controlPlaneConfig.frontDoor.profileName is empty: no Front Door profile on this boundary, so the issuer URL has no path to the control plane (supported-in-code, follow-up)')
 }
 
-@description('Tenant FHIR base edge state (#5495). viaFrontDoor:true with the base URL, the Front Door host and the facts the deploy-health lock/verify steps read, or viaFrontDoor:false with the gap stated. Never reports a reachable FHIR base it did not deploy.')
+@description('Tenant FHIR base edge state (#5495). viaFrontDoor:true with the base URL, the Front Door host, the Private Link Service the origin targets, and everything deploy-health.yml needs to deploy the origin and route once the service exists (completion) and to approve and verify the connection; or viaFrontDoor:false with the gap stated. Never reports a reachable FHIR base it did not deploy.')
 output healthFhirEdgeState object = fdFhirDeploy ? {
   viaFrontDoor: true
   fhirEdgeBaseUrl: healthFhirEdge!.outputs.fhirEdgeBaseUrl
@@ -597,14 +611,33 @@ output healthFhirEdgeState object = fdFhirDeploy ? {
   routePatterns: ['/*']
   originProtocol: 'HTTP inside Front Door Premium Private Link (TLS terminates at Front Door)'
   wafAttached: healthFhirEdge!.outputs.wafAttached
+  originDeployed: healthFhirEdge!.outputs.originDeployed
+  privateLinkService: {
+    name: fhirPlsName
+    id: fhirPlsId
+    resourceGroup: string(healthStamp!.outputs.stamp.aksNodeResourceGroup)
+    createdBy: 'AKS, from the azure-pls-* annotations on the edge router Service (applied by deploy-health.yml)'
+  }
+  // The inputs of modules/health/afd-fhir.bicep for the standalone deployment with plsReady=true. deploy-health.yml runs it in the Front
+  // Door profile resource group once it has read the Private Link Service back.
+  completion: {
+    subscriptionId: fdSubscriptionId
+    resourceGroup: fdResourceGroup
+    profileName: fdProfileName
+    stampName: healthStampName
+    plsId: fhirPlsId
+    plsLocation: healthLocation
+    originHostName: cpIngressFqdn
+    tags: tags
+  }
   gatewayName: 'agw-lhds-${healthStampName}'
   gatewayResourceGroup: healthRg.name
   publicListenerLocked: publicListenerLocked
-  privateLinkApproval: 'not done by ARM: deploy-health.yml approves the Pending connection on the stamp Application Gateway'
+  privateLinkApproval: 'not done by ARM: deploy-health.yml approves the Pending connection on the Private Link Service, only Front Door\'s'
 } : {
   viaFrontDoor: false
   fhirEdgeBaseUrl: cpAuthFhirBaseUrl
-  reason: !cpDeploy ? 'control plane not deployed' : (!fhirViaFrontDoorEnabled ? 'fhirViaFrontDoorEnabled is false (default, #5560): the network-isolated stamp gateway refuses Private Link, so the FHIR base stays the stamp ingress URL and nothing is locked' : (cpPlatform != 'containerApps' ? 'control plane runs on aks: the issuer is served by the stamp ingress, so the FHIR base stays the stamp ingress URL and the public listener is NOT locked to Front Door (a lock would close the issuer)' : (empty(fdProfileName) ? 'controlPlaneConfig.frontDoor.profileName is empty: no Front Door profile on this boundary (IL5 and DoD have none), so the FHIR base stays the stamp ingress URL with its self-signed certificate (supported-in-code, warning)' : 'no resource group for the Front Door profile: set controlPlaneConfig.frontDoor.resourceGroup')))
+  reason: !cpDeploy ? 'control plane not deployed' : (!fhirViaFrontDoorEnabled ? 'fhirViaFrontDoorEnabled is false: the FHIR base stays the stamp ingress URL (self-signed certificate) and nothing is locked' : (cpPlatform != 'containerApps' ? 'control plane runs on aks: the issuer is served by the stamp ingress, so the FHIR base stays the stamp ingress URL and the public listener is NOT locked to Front Door (a lock would close the issuer)' : (empty(fdProfileName) ? 'controlPlaneConfig.frontDoor.profileName is empty: no Front Door profile on this boundary (IL5 and DoD have none), so the FHIR base stays the stamp ingress URL with its self-signed certificate (supported-in-code, warning)' : 'no resource group for the Front Door profile: set controlPlaneConfig.frontDoor.resourceGroup')))
 }
 
 @description('Control-plane state. deployed:true with the platform and endpoints, or deployed:false with the specific precondition that was missing. Never reports deployed over a skipped module.')

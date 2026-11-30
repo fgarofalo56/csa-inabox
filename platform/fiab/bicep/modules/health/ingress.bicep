@@ -109,16 +109,11 @@ param controlPlaneAudience string = ''
 @minValue(1)
 param defaultTenantRequestsPerMinute int = 600
 
-@description('#5495: serve the FHIR base through Front Door Premium over Private Link. true = a Private Link configuration on the public frontend (privateLinkSubnetId) and a plain-HTTP listener on frontDoorListenerPort for that path. TLS terminates at Front Door: Front Door refuses a self-signed or internal-CA certificate on an HTTPS origin and cannot take a custom root (Learn azure/frontdoor/end-to-end-tls), so the origin leg is HTTP inside Private Link (operator decision 2026-11-29). The WAF policy above inspects it.')
-param frontDoorPrivateLinkEnabled bool = false
-
-@description('Resource id of the dedicated Private Link subnet (network.bicep snet-agw-pl). Required when frontDoorPrivateLinkEnabled.')
-param privateLinkSubnetId string = ''
-
-@description('Port of the Front Door HTTP listener. Not 80 (the redirect listener) and not 443. The gateway NSG never allows it from the Internet, so it is reachable only through Private Link even before the public listener is locked.')
-@minValue(1024)
-@maxValue(65199)
-param frontDoorListenerPort int = 8080
+// #5495: this gateway takes NO Private Link configuration. It is network-isolated (subscription feature
+// EnableApplicationGatewayNetworkIsolation, network.bicep) and ARM refuses privateLinkConfigurations on it
+// (ApplicationGatewayNetworkIsolationNotSupportedWithFeature, deploy-health run 46342664556, P0 #5560). The Front Door FHIR origin is a
+// Private Link Service on the edge router's AKS internal load balancer instead (edge-router.bicep, afd-fhir.bicep): FHIR traffic
+// skips this gateway.
 
 @description('Log Analytics workspace id for diagnostics. Empty skips the diagnostic setting.')
 param workspaceId string = ''
@@ -278,34 +273,10 @@ var sslCertificates = hasTls ? [
   }
 ] : []
 
-var plConfigName = 'pl-frontdoor'
-
-// Learn (application-gateway/private-link-configure): the configuration sits on a frontend IP, public or private, in a
-// dedicated subnet; the Front Door origin names that frontend IP configuration as the Private Link sub-resource.
-var privateLinkConfigurations = frontDoorPrivateLinkEnabled ? [
-  {
-    name: plConfigName
-    properties: {
-      ipConfigurations: [
-        {
-          name: 'pl-ipconfig'
-          properties: {
-            primary: true
-            privateIPAllocationMethod: 'Dynamic'
-            subnet: { id: privateLinkSubnetId }
-          }
-        }
-      ]
-    }
-  }
-] : []
-
 var frontendPorts = concat([
   { name: 'port80', properties: { port: 80 } }
 ], hasTls ? [
   { name: 'port443', properties: { port: 443 } }
-] : [], frontDoorPrivateLinkEnabled ? [
-  { name: 'port-fd', properties: { port: frontDoorListenerPort } }
 ] : [])
 
 var httpListeners = concat([
@@ -325,17 +296,6 @@ var httpListeners = concat([
       frontendPort: { id: '${gwId}/frontendPorts/port443' }
       protocol: 'Https'
       sslCertificate: { id: '${gwId}/sslCertificates/stamp-tls' }
-      firewallPolicy: { id: wafPolicy.id }
-    }
-  }
-] : [], frontDoorPrivateLinkEnabled ? [
-  {
-    // Front Door path (#5495): plain HTTP on the Private Link leg, inspected by the same WAF policy.
-    name: 'listener-fd'
-    properties: {
-      frontendIPConfiguration: { id: '${gwId}/frontendIPConfigurations/${feName}' }
-      frontendPort: { id: '${gwId}/frontendPorts/port-fd' }
-      protocol: 'Http'
       firewallPolicy: { id: wafPolicy.id }
     }
   }
@@ -384,17 +344,6 @@ var routingRules = concat([
       backendHttpSettings: { id: '${gwId}/backendHttpSettingsCollection/ingress-http' }
     }
   }
-] : [], frontDoorPrivateLinkEnabled ? [
-  {
-    name: 'rule-fd-backend'
-    properties: {
-      priority: 120
-      ruleType: 'Basic'
-      httpListener: { id: '${gwId}/httpListeners/listener-fd' }
-      backendAddressPool: { id: '${gwId}/backendAddressPools/ingress-ilb' }
-      backendHttpSettings: { id: '${gwId}/backendHttpSettingsCollection/ingress-http' }
-    }
-  }
 ] : [])
 
 resource gateway 'Microsoft.Network/applicationGateways@2024-05-01' = {
@@ -408,7 +357,7 @@ resource gateway 'Microsoft.Network/applicationGateways@2024-05-01' = {
       '${gwIdentity.id}': {}
     }
   }
-  properties: union({
+  properties: {
     sku: {
       name: 'WAF_v2'
       tier: 'WAF_v2'
@@ -427,10 +376,7 @@ resource gateway 'Microsoft.Network/applicationGateways@2024-05-01' = {
     frontendIPConfigurations: [
       {
         name: feName
-        // #5560: the key is ABSENT (not null) with Private Link off: the key exists only inside the flag-on arm of the union
-        properties: union({ publicIPAddress: { id: pip.id } }, frontDoorPrivateLinkEnabled ? {
-          privateLinkConfiguration: { id: '${gwId}/privateLinkConfigurations/${plConfigName}' }
-        } : {})
+        properties: { publicIPAddress: { id: pip.id } }
       }
     ]
     frontendPorts: frontendPorts
@@ -478,10 +424,7 @@ resource gateway 'Microsoft.Network/applicationGateways@2024-05-01' = {
     httpListeners: httpListeners
     redirectConfigurations: redirectConfigurations
     requestRoutingRules: routingRules
-  }, frontDoorPrivateLinkEnabled ? {
-    // #5560: absent (not null) with Private Link off, so the PUT body is the pre-#5495 shape
-    privateLinkConfigurations: privateLinkConfigurations
-  } : {})
+  }
   dependsOn: [
     gwSecretsRole
   ]
@@ -506,10 +449,6 @@ output gatewayName string = gateway.name
 output wafPolicyId string = wafPolicy.id
 output publicIp string = pip.properties.ipAddress
 output publicFqdn string = pip.properties.dnsSettings.fqdn
-@description('Name of the frontend IP configuration that carries the Private Link configuration: the Front Door origin names it as the Private Link sub-resource (groupId). Empty when Front Door Private Link is not enabled.')
-output privateLinkFrontendName string = frontDoorPrivateLinkEnabled ? feName : ''
-@description('Port of the Front Door HTTP listener (the Front Door origin httpPort). 0 when Front Door Private Link is not enabled.')
-output frontDoorListenerPort int = frontDoorPrivateLinkEnabled ? frontDoorListenerPort : 0
 output gatewayIdentityPrincipalId string = gwIdentity.properties.principalId
 output tlsConfigured bool = hasTls
 @description('supplied (CA certificate from tlsCertificateSecretUri), selfSigned (control-plane-issued, listener built), selfSignedPending (control-plane-issued wanted, listener not yet built: phase 1) or none.')

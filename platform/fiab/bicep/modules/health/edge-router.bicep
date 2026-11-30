@@ -9,6 +9,11 @@
 // Not ingress-nginx and not the AKS app-routing add-on (operator decision 2026-11-25: managed NGINX loses Azure support in
 // Nov 2026; the Gateway API add-on needs an AKS API bump and its Gov availability is undocumented).
 //
+// TWO ENTRANCES (#5495). (1) the stamp App Gateway, as above. (2) Front Door Premium: the internal LoadBalancer Service also
+// carries azure-pls-* annotations, so AKS creates a Private Link Service on it (the Front Door origin, afd-fhir.bicep). The
+// tenant FHIR base through Front Door therefore SKIPS the App Gateway: the gateway is network-isolated and cannot take a Private
+// Link configuration (P0 #5560). The service listens on port 80 on both paths and the router answers both with the same locations.
+//
 // NO AUTHORIZATION happens in the router. The tenant boundary is the engine's PDP interceptor (bearer token passed through).
 //
 // DELIVERY is the PDP's (engines.bicep): this module deploys NO Kubernetes object itself. Its output `manifest` is the single
@@ -47,6 +52,16 @@ param engineNamespace string = 'loom-health'
 @minValue(1)
 param replicas int = 2
 
+@description('#5495: name of the Private Link Service AKS creates in front of the internal load balancer (annotation azure-pls-name). It is the Front Door Premium origin (afd-fhir.bicep). Empty = no Private Link Service is requested (the router is reachable from the stamp gateway only). It must be set by NAME so bicep can compute the service id deterministically: left unnamed AKS derives "pls-<load balancer frontend config name>", which carries a generated Service uid.')
+@maxLength(80)
+param plsName string = ''
+
+@description('#5495: name of the subnet the Private Link Service NAT IP is allocated in (network.bicep snet-fhir-pls, Private Link service network policies Disabled). Required when plsName is set. Same virtual network as the node subnet (Learn aks/internal-lb).')
+param plsSubnetName string = ''
+
+@description('#5495: space-separated subscription ids the Private Link Service is VISIBLE to (annotation azure-pls-visibility), or "*". Empty (default) = role-based access control only, the most restrictive state (Learn aks/internal-lb): nobody can even request a connection without RBAC on the service. Front Door raises its private endpoint from a Microsoft-managed subscription that Learn does not name, so it cannot be allow-listed by subscription; if a live deploy shows Front Door cannot reach an RBAC-only service, set "*" and rely on the approval filter (scripts/csa-loom/approve-pls-private-endpoints.sh), which approves only Front Door\'s connection and fails the run on any other.')
+param plsVisibility string = ''
+
 // The namespace and pod label the control plane admits on every engine NetworkPolicy (fhir-engine-host.ts EDGE_NAMESPACE /
 // EDGE_APP_LABEL). Changing one side without the other drops every edge request at the engine; the CI test pins both.
 var edgeNamespace = 'loom-health-edge'
@@ -84,6 +99,24 @@ var issuerRest = issuerIsHttps ? substring(issuerTrimmed, length('https://')) : 
 var issuerHost = issuerIsHttps ? split(issuerRest, '/')[0] : ''
 var issuerPath = issuerIsHttps ? substring(issuerRest, length(issuerHost)) : ''
 var discoveryProxied = issuerIsHttps && !empty(issuerHost) && toLower(issuerHost) != toLower(stampIngressFqdn)
+
+// #5495: Private Link Service on the internal load balancer, created by AKS from Service annotations. Chosen over a bicep-owned
+// Microsoft.Network/privateLinkServices because that resource must name the load balancer's FRONTEND IP CONFIGURATION, which
+// AKS creates and names itself (a generated id derived from the Service), so bicep cannot reference it deterministically.
+// Learn aks/internal-lb ("Connect Azure Private Link Service to an AKS internal load balancer"): azure-pls-create "true" on an
+// internal LoadBalancer Service creates the service on that Service's frontend IP configuration, here the pinned ilbIp.
+// azure-pls-name sets its name; it lands in the NODE resource group (MC_*) unless azure-pls-resource-group says otherwise.
+// azure-pls-ip-configuration-subnet puts the NAT IP in snet-fhir-pls.
+// NOT set, on purpose: azure-pls-auto-approval (every connection is approved by the deploy after the filter, never by
+// subscription: Front Door's private endpoint lives in a Microsoft-managed subscription), azure-pls-proxy-protocol (nginx does not
+// parse PROXY protocol: enabling it would break every request), azure-pls-fqdns.
+var plsAnnotations = empty(plsName) ? '    # no azure-pls-* annotations: no Private Link Service is requested' : join(concat([
+  '    service.beta.kubernetes.io/azure-pls-create: "true"'
+  '    service.beta.kubernetes.io/azure-pls-name: "${plsName}"'
+  '    service.beta.kubernetes.io/azure-pls-ip-configuration-subnet: "${plsSubnetName}"'
+], empty(plsVisibility) ? [] : [
+  '    service.beta.kubernetes.io/azure-pls-visibility: "${plsVisibility}"'
+]), '\n')
 
 var nginxTemplate = replace(loadTextContent('edge-router-nginx.conf'), '\r', '')
 var nginxConf = replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(nginxTemplate,
@@ -202,6 +235,7 @@ var manifest = join([
   '    service.beta.kubernetes.io/azure-load-balancer-internal: "true"'
   '    service.beta.kubernetes.io/azure-load-balancer-ipv4: "${ilbIp}"'
   '    service.beta.kubernetes.io/azure-load-balancer-internal-subnet: "${nodeSubnetName}"'
+  plsAnnotations
   'spec:'
   '  type: LoadBalancer'
   '  selector:'
@@ -263,3 +297,6 @@ output discoveryProxied bool = discoveryProxied
 
 @description('Issuer host discovery is proxied to (empty when not proxied).')
 output issuerHost string = discoveryProxied ? issuerHost : ''
+
+@description('#5495: name of the Private Link Service AKS creates for the Front Door origin (azure-pls-name); empty when none is requested. It appears in the node resource group once the manifest is applied and the cloud provider has reconciled the Service.')
+output privateLinkServiceName string = plsName
