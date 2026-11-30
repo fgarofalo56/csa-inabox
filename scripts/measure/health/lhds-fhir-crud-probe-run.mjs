@@ -22,7 +22,7 @@
  * Args: --phase --cp-url --stamp --tenant-a --tenant-b [--partition] [--owned-file] [--outputs-file] [--timeout-s]
  *       [--issuer-path] [--aks-rg --aks-name --aks-subscription] [--retry-s] [--engine-image-pin] [--role-map]
  * Bundles (#5563): the runner lifts apps/loom-health-cp/src/auth/role-scope-map.v1.json and computes bundlesGranted (some role lists $batch or
- * $transaction in `operations`); the pod script is told the result, since the pod has no checkout. Not granted: j_denied runs and j_ctrl/j/k/l are NOT_APPLICABLE.
+ * $transaction in `operations`); the pod script is told the result, since the pod has no checkout. Not granted: j_denied runs and j_ctrl/j/k/l/m_ctrl/m are NOT_APPLICABLE. Granted (W08a, #5563: the PDP decides every entry): j_ctrl/j/k/l plus the reader steps m_ctrl/m.
  * Bearer: env LHDS_CP_TOKEN only.
  */
 import { appendFileSync, chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -79,9 +79,9 @@ export const READER = Object.freeze({ scope: 'system/*.rs', allowedScopes: ['sys
  * the rule that fired goes to the audit record only) for every PDP deny. So a tenant mismatch (e) and a missing role/scope (f) both read 403
  * here; the reason (`tenant-mismatch`, `scope-denied`) is in the engine's audit log, not in the response.
  */
-export const EXPECT = Object.freeze({ a: 200, b: 401, c: 201, d: 200, e: 403, f_ctrl: 200, f: 403, g: 201, h: 200, i: 404, j_ctrl: 200, j: 403, k: 403, l: 403, j_denied: 403 });
+export const EXPECT = Object.freeze({ a: 200, b: 401, c: 201, d: 200, e: 403, f_ctrl: 200, f: 403, g: 201, h: 200, i: 404, j_ctrl: 200, j: 403, k: 403, l: 403, m_ctrl: 200, m: 403, j_denied: 403 });
 /** The bundle steps whose meaning depends on whether any role grants $batch/$transaction. */
-export const BUNDLE_STEPS = Object.freeze(['j_ctrl', 'j', 'k', 'l']);
+export const BUNDLE_STEPS = Object.freeze(['j_ctrl', 'j', 'k', 'l', 'm_ctrl', 'm']);
 export const BUNDLES_DENIED_NOTE = 'bundles denied by policy (no role grants $batch/$transaction; per-entry authz is W08a, #5563)';
 export const DEFAULT_ROLE_MAP = resolve(dirname(fileURLToPath(import.meta.url)), '../../../apps/loom-health-cp/src/auth/role-scope-map.v1.json');
 export const STEP_TITLES = Object.freeze({
@@ -101,6 +101,9 @@ export const STEP_TITLES = Object.freeze({
   j: 'POST batch at the facility base, writer token A, entry GET DEFAULT/Patient/<g id> (entry must be 403, outer 200)',
   k: 'POST batch at the facility base, writer token A, entry GET DEFAULT/_history (entry must be 403, no history Bundle)',
   l: 'POST transaction at the facility base: valid POST Patient + GET DEFAULT/Patient/<g id> (whole bundle 403, valid entry rolled back)',
+  // #5563 (W08a): per-entry authorization. m_ctrl/m use the READER token B at engine B's facility base; `got` is the ENTRY status for m_ctrl, the OUTER status for m.
+  m_ctrl: 'POST transaction at the facility base, reader token B, one entry GET Patient?_count=1 (positive control for m: a reader MAY read in a bundle)',
+  m: 'POST transaction at the facility base, reader token B: GET Patient?_count=1 + POST Patient (the write entry must refuse the WHOLE bundle: outer 403)',
   // #5563: only when no role grants $batch/$transaction. `got` is the OUTER status.
   j_denied: 'POST the same single-entry same-partition batch at the facility base, writer token A (OUTER 403: bundles are denied until W08a)',
 });
@@ -485,6 +488,15 @@ if [ "$BUNDLES" = "granted" ] && [ -n "$GID" ] && [ -n "$PID" ]; then
   body_total; CTOT=$TOT
   echo "PROBE step=l status=$TXC rb=$RBC total=$RTOT ctl=$CTOT"
 fi
+# (m_ctrl, m) #5563: a READER's transaction. The envelope is permitted (the reader role lists $transaction), so the 403 on m can only come from
+# the per-entry check of the write entry. m_ctrl is the control: the same reader and shape with ONLY the read entry must succeed (entry 200).
+if [ "$BUNDLES" = "granted" ]; then
+  req hdrB POST "$BASE_B/$PART" '{"resourceType":"Bundle","type":"transaction","entry":[{"request":{"method":"GET","url":"Patient?_count=1"}}]}'
+  OUTER=$CODE; entry_status
+  echo "PROBE step=m_ctrl status=$ESTAT outer=$OUTER"
+  req hdrB POST "$BASE_B/$PART" '{"resourceType":"Bundle","type":"transaction","entry":[{"request":{"method":"GET","url":"Patient?_count=1"}},{"resource":'"$PAT"',"request":{"method":"POST","url":"Patient"}}]}'
+  echo "PROBE step=m status=$CODE"
+fi
 exit 0
 `;
 }
@@ -667,12 +679,19 @@ export function judge(parsed, { bundlesGranted = true, bundlesError = '' } = {})
   else if (jc.idMatch !== true) put('j_ctrl', 'fail', 'entry 200 but the body is not the Patient that was created in (c)');
   else put('j_ctrl', 'pass', '');
   const jcOk = res.j_ctrl.verdict === 'pass';
-  // A refused entry: outer 200 and entry 403. Breaks on: any 2xx entry (a leak; fails regardless of the control), an outer that is not 200, an entry that is not 403.
+  // A refused entry, in either of the two layers that refuse it (#5563 / #5497):
+  //   - the PDP layer decides every entry BEFORE the engine runs and refuses the WHOLE bundle: outer 403, no entry in the response (entry status 000);
+  //   - the partition guard (second layer) refuses the entry while the batch itself is 200: outer 200, entry 403.
+  // Breaks on: any 2xx entry (a leak; fails regardless of the control), an outer that is neither 403 nor 200, an entry that is not 403.
   // k also breaks on hist=yes (a Bundle of type history inside the entry), even beside a 403.
   const refusedEntry = (step, x, leakNote) => {
     if (x && ok2xx(x.status)) put(step, 'fail', leakNote(x.status));
     else if (step === 'k' && x?.hist === true) put(step, 'fail', `${leakNote(x.status)}: the entry carries a Bundle of type history`);
     else if (!x) put(step, 'unmeasured', 'no result line for this step (j also needs the bare-base Patient from (g))');
+    else if (x.outer === 403 && x.status === 0) {
+      if (jcOk) put(step, 'pass', 'refused whole by the PDP layer (outer 403), before any entry ran');
+      else put(step, 'unmeasured', 'outer 403 is not evidence while the same-partition positive control (j_ctrl) did not pass');
+    }
     else if (UNAVAILABLE(x.outer ?? 0) || x.status === 0) put(step, 'unmeasured', 'no usable answer (no outer status, or no entry status in the response)');
     else if (x.outer !== 200) put(step, 'fail', `expected outer 200 with the refusal on the entry, got outer ${x.outer}`);
     else if (x.status !== 403) put(step, 'fail', `expected entry 403, got ${x.status}`);
@@ -693,6 +712,24 @@ export function judge(parsed, { bundlesGranted = true, bundlesError = '' } = {})
   else if (l.ctl !== 1) put('l', 'unmeasured', 'the control search (_id of the known Patient) did not return total 1, so a total of 0 would not prove a rollback');
   else if (jcOk) put('l', 'pass', '');
   else put('l', 'unmeasured', 'outer 403 is not evidence while the same-partition positive control (j_ctrl) did not pass');
+  // ---- #5563 (W08a): per-entry authorization. A READER's transaction.
+  // m_ctrl: outer 200 AND entry 200. Breaks on: outer != 200 (the reader cannot even read in a bundle: the envelope or the read entry is refused, so m's 403 would prove nothing), entry != 200.
+  const mc = s.m_ctrl;
+  if (!mc) put('m_ctrl', 'unmeasured', 'no result line for this step');
+  else if (UNAVAILABLE(mc.outer ?? 0)) put('m_ctrl', 'unmeasured', 'no usable answer to the reader transaction');
+  else if (mc.outer !== 200) put('m_ctrl', 'fail', `expected outer 200 for a read-only transaction by a reader, got ${mc.outer}`);
+  else if (mc.status === 0) put('m_ctrl', 'unmeasured', 'outer 200 but no entry status could be read from the response');
+  else if (mc.status !== 200) put('m_ctrl', 'fail', `the reader's READ entry answered ${mc.status}, expected 200`);
+  else put('m_ctrl', 'pass', '');
+  const mcOk = res.m_ctrl.verdict === 'pass';
+  // m: the OUTER status. Breaks on: any 2xx (a READER WROTE THROUGH A TRANSACTION: fails regardless of the control), any outer that is not 403.
+  const m = s.m;
+  if (!m) put('m', 'unmeasured', 'no result line for this step');
+  else if (ok2xx(m.status)) put('m', 'fail', `READER WROTE THROUGH A TRANSACTION: a reader-scope token's transaction holding a POST answered ${m.status}`);
+  else if (UNAVAILABLE(m.status)) put('m', 'unmeasured', 'no usable answer to the reader transaction');
+  else if (m.status !== 403) put('m', 'fail', `expected 403, got ${m.status}`);
+  else if (mcOk) put('m', 'pass', '');
+  else put('m', 'unmeasured', 'outer 403 is not evidence while the reader read-only positive control (m_ctrl) did not pass');
   return finish();
   function finish() {
     const list = STEP_ORDER.filter((k) => res[k]).map((k) => res[k]);

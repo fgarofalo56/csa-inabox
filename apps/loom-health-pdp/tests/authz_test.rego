@@ -323,6 +323,33 @@ test_operation_without_op_denied if {
 	d.reason == "unknown-interaction"
 }
 
+# --- batch/transaction envelope (W08a, #5563) ------------------------------------------
+# The envelope permit means ONLY "proceed to per-entry checks": the engine
+# (LoomPdpInterceptor.authorizeBundleEntries) then asks this PDP once per entry with the
+# entry's own interaction. These tests pin that the PDP's answer to the envelope never
+# stands in for an entry decision.
+envelope := {"interaction": "operation", "op": "$transaction", "resource_type": "Bundle"}
+
+# Breaks if: the reader role stops listing $transaction/$batch (the envelope would 403 every
+# bundle) or the role gate is skipped (a token with no role would proceed to entries).
+test_transaction_envelope_requires_a_role_that_lists_it if {
+	dec(fx.tokens.system_reader_role, rq(envelope)).allow == true
+	dec(fx.tokens.system_reader_role, rq(object.union(envelope, {"op": "$batch"}))).allow == true
+	d := dec(fx.tokens.system_no_role, rq(envelope))
+	d.allow == false
+	d.reason == "role-denied"
+}
+
+# Breaks if: a reader-scope token's WRITE entry is permitted. Same token as the envelope above:
+# the envelope permits, the create entry (what the engine asks per entry) is scope-denied.
+test_envelope_permit_does_not_permit_a_write_entry if {
+	dec(fx.tokens.system_reader_role, rq(envelope)).allow == true
+	d := dec(fx.tokens.system_reader_role, rq({"interaction": "create", "resource_type": "Observation"}))
+	d.allow == false
+	d.reason == "scope-denied"
+	dec(fx.tokens.system_reader_role, rq({"interaction": "read", "resource_type": "Observation"})).allow == true
+}
+
 # Breaks if: DICOM is scope-based (a wildcard FHIR scope must not grant DICOM) or the
 # owner/reader distinction is lost (reader may not STOW).
 test_dicom_roles if {

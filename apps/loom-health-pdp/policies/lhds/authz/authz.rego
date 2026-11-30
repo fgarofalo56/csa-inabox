@@ -217,6 +217,14 @@ authorized if {
 	role_has_op(ix.dicom[req.interaction])
 }
 
+# $batch / $transaction (W08a, #5563): a permit for these two ops is the ENVELOPE decision and
+# means ONLY "the caller may submit a bundle; now decide every entry". It authorizes NOTHING
+# inside the bundle. The engine (LoomPdpInterceptor.authorizeBundleEntries) asks this PDP once
+# per entry, with the interaction/type/compartment/partition a standalone request for that
+# entry would carry, and refuses the whole bundle when any entry is denied or undecidable. The
+# generic operation rule below is deliberately unchanged: the per-entry decisions are ordinary
+# interaction requests, so no bundle can be wider than the scopes the token holds.
+#
 # FHIR operation ($export, ...): a held role must list the op, AND the token must
 # carry at least one data scope valid for its sub_type. The per-operation scope
 # letter is not defined by W1-4; this is the minimum, flagged in the README.

@@ -18,7 +18,7 @@
         "authorization_code": ["user/*.rs", "patient/*.rs"],
         "client_credentials": ["system/*.rs"]
       },
-      "operations": [],
+      "operations": ["$batch", "$transaction"],
       "wave": "W1"
     },
     {
@@ -28,7 +28,7 @@
         "authorization_code": ["user/*.cruds", "patient/*.cruds"],
         "client_credentials": ["system/*.cruds"]
       },
-      "operations": [],
+      "operations": ["$batch", "$transaction"],
       "wave": "W1"
     },
     {
@@ -38,7 +38,7 @@
         "authorization_code": ["user/*.cruds", "patient/*.cruds"],
         "client_credentials": ["system/*.cruds"]
       },
-      "operations": ["$purge-history"],
+      "operations": ["$purge-history", "$batch", "$transaction"],
       "wave": "W1 (scopes); W7 (operations)"
     },
     {
@@ -48,7 +48,7 @@
         "authorization_code": ["user/*.rs", "patient/*.rs"],
         "client_credentials": []
       },
-      "operations": [],
+      "operations": ["$batch", "$transaction"],
       "wave": "W1"
     },
     {

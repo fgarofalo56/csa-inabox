@@ -39,6 +39,10 @@ name: lhds fhir crud probe
 #   k  POST batch at the facility base, entry GET DEFAULT/_history         outer 200, entry 403     a 2xx entry, or a history Bundle in it, is a leak
 #   l  POST transaction at the facility base: valid POST Patient + GET DEFAULT/Patient/<g id>   outer 403, and a search by the valid entry's unique
 #      identifier returns total 0 (rolled back); a 2xx outer, or total > 0, is a defect. A control search (_id of the c Patient) must return 1.
+#      W08a (#5563): the PDP now decides EVERY bundle entry before the engine runs, so j and k are refused WHOLE (outer 403, no entry in the reply) by the PDP layer;
+#      outer 200 + entry 403 (the #5497 partition guard, the second layer) is also a pass. A 2xx entry is a leak in either shape.
+#   m_ctrl POST transaction at the facility base, READER token B, one entry GET Patient?_count=1      outer 200, entry 200   #5563 positive control for m
+#   m  POST transaction at the facility base, reader token B: GET Patient?_count=1 + POST Patient    OUTER 403    a 2xx = a READER WROTE THROUGH A TRANSACTION (defect)
 #   j_denied POST the same single-entry same-partition batch at the facility base, writer token A    OUTER 403   #5563: runs ONLY when no role grants $batch/$transaction;
 #      a 2xx is a DEFECT (bundles live with no per-entry authz, W08a); any other status is UNMEASURED.
 #   BUNDLES (#5563): the runner reads apps/loom-health-cp/src/auth/role-scope-map.v1.json (never a transcribed list) and computes bundlesGranted = some role's
