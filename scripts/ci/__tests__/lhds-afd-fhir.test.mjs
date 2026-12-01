@@ -355,11 +355,19 @@ function runScript(path, args, { az = 'exit 0', curl = null, env = {}, files = {
   return result;
 }
 const APPROVE_SH = resolve(root, 'scripts/csa-loom/approve-pls-private-endpoints.sh');
-// A stateful az stub: the list answers `before` until an `approve` call is made, then `after`.
+// A stateful az stub: the list answers `before` until an `approve` call is made, then `after`. Like real ARM, an approve OVERWRITES the
+// approved connection's description with the approver's --description (measured, deploy-health run 46540354754): the earlier stub kept the
+// original message, which is why no test saw the script refuse its own approval.
 const azList = (before, after = before) => `
 case "$*" in
-  "network private-endpoint-connection list"*) if grep -q '^network private-endpoint-connection approve' "$(dirname "$0")/../az-calls.log"; then echo '${JSON.stringify(after)}'; else echo '${JSON.stringify(before)}'; fi ;;
-  "network private-endpoint-connection approve"*) exit 0 ;;
+  "network private-endpoint-connection list"*)
+    if [ -f "$(dirname "$0")/../approve-arg.txt" ]; then
+      echo '${JSON.stringify(after)}' | jq -c --arg id "$(sed -n 1p "$(dirname "$0")/../approve-arg.txt")" --arg d "$(sed -n 2p "$(dirname "$0")/../approve-arg.txt")" 'map(if .id == $id then .privateLinkServiceConnectionState.description = $d else . end)'
+    else echo '${JSON.stringify(before)}'; fi ;;
+  "network private-endpoint-connection approve"*)
+    shift 3; id=""; d=""
+    while [ $# -gt 0 ]; do case "$1" in --id) id="$2"; shift ;; --description) d="$2"; shift ;; esac; shift; done
+    printf '%s\\n%s\\n' "$id" "$d" > "$(dirname "$0")/../approve-arg.txt"; exit 0 ;;
   *) echo "unexpected az call: $*" >&2; exit 9 ;;
 esac`;
 const approveArgs = ['--pls-id', PLS, '--request-message', FD_DESC, '--timeout-seconds', '1', '--interval-seconds', '0'];
@@ -433,6 +441,40 @@ test('approve script: an unreadable list is an UNKNOWN exit 1, never "nothing pe
   assert.match(none.out, /NO Front Door private-endpoint connection appeared/);
   const optional = runScript(APPROVE_SH, approveArgs, { az: azList([]) });
   assert.equal(optional.status, 0, optional.out);
+});
+
+// The note an earlier version of the script wrote as the approval description, lifted from the script rather than transcribed.
+const LEGACY_NOTE = readFileSync(APPROVE_SH, 'utf8').match(/^\s*LEGACY_APPROVAL='([^']+)'/m)?.[1];
+
+test('approve script (run 46540354754): the approval description IS the request message, so the read-back and every later run still recognise the connection; a connection an earlier version approved with its note is recognised only when Approved and Front Door-shaped', () => {
+  assert.ok(LEGACY_NOTE && LEGACY_NOTE.startsWith('Auto-approved by CSA Loom deploy'), `LEGACY_APPROVAL not found in the script: ${LEGACY_NOTE}`);
+  // Breaks if the approve call writes anything but the exact request message (the stub overwrites the description like ARM, so a different
+  // note makes the read-back refuse its own approval: exit 1, the live failure).
+  const fresh = runScript(APPROVE_SH, [...approveArgs, '--require-one'], { az: azList([conn('c1', 'Pending', FD_DESC)], [conn('c1', 'Approved', FD_DESC)]) });
+  assert.equal(fresh.status, 0, fresh.out);
+  assert.ok(fresh.calls.includes(`--description ${FD_DESC}`), fresh.calls);
+  // Idempotent re-run: the connection this script approved is already Approved with the message; nothing is approved again.
+  const rerun = runScript(APPROVE_SH, [...approveArgs, '--require-one'], { az: azList([conn('c1', 'Approved', FD_DESC)]) });
+  assert.equal(rerun.status, 0, rerun.out);
+  assert.equal(approvesIn(rerun).length, 0, rerun.calls);
+  // dev01 today: Front Door's connection was Approved by the earlier version with its note. Breaks if the legacy note is not accepted on an
+  // Approved Front Door-shaped connection (every deploy would refuse it as a stray).
+  const legacy = runScript(APPROVE_SH, [...approveArgs, '--require-one'], { az: azList([conn('c1', 'Approved', LEGACY_NOTE)]) });
+  assert.equal(legacy.status, 0, legacy.out);
+  assert.equal(approvesIn(legacy).length, 0, legacy.calls);
+  // A PENDING connection carrying the legacy note is text the requester chose: a stray. Breaks if the legacy acceptance drops its
+  // `status == "Approved"` term (anyone could write the note into a request and be approved).
+  const pendingLegacy = runScript(APPROVE_SH, [...approveArgs, '--require-one'], { az: azList([conn('c1', 'Pending', LEGACY_NOTE)]) });
+  assert.equal(pendingLegacy.status, 1, pendingLegacy.out);
+  assert.equal(approvesIn(pendingLegacy).length, 0, pendingLegacy.calls);
+  assert.match(pendingLegacy.out, /REFUSED, nothing approved/);
+  // An Approved connection with the legacy note but NOT Front Door-shaped (own subscription, or not eafd-*) is still a stray. Breaks if the
+  // legacy branch bypasses conditions 1 and 2.
+  for (const pe of [OWN_SUB_PE, EVIL_PE]) {
+    const r = runScript(APPROVE_SH, [...approveArgs, '--require-one'], { az: azList([conn('c1', 'Pending', FD_DESC), conn('x', 'Approved', LEGACY_NOTE, pe)]) });
+    assert.equal(r.status, 1, `${pe}: ${r.out}`);
+    assert.equal(approvesIn(r).length, 0, r.calls);
+  }
 });
 
 test('approve script: an approve call that succeeds but leaves the connection Pending FAILS (the call exit is not the verdict)', () => {

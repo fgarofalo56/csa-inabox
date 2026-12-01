@@ -17,6 +17,12 @@
 #   2. that endpoint is in a subscription OTHER than the Private Link Service's own;
 #   3. its description EQUALS --request-message exactly (afd-fhir.bicep output requestMessage: profile, endpoint and a hash of the
 #      profile id). Equality, not "contains": the old marker was a fixed prefix anyone could write.
+#      APPROVING OVERWRITES THE DESCRIPTION with the approver's --description (measured, deploy-health run 46540354754: the run
+#      approved Front Door's connection, re-read it, no longer recognised it, and refused it as a stray). So the approval passes
+#      --request-message itself as the description, and an Approved connection keeps matching on every later run. The one
+#      exception is LEGACY_APPROVAL below: an Approved connection carrying the note an earlier version of this script wrote.
+#      Only the service owner can approve, so an APPROVED connection carrying that exact note was approved by this deploy; a
+#      PENDING one carrying it is text a requester chose, and is a stray.
 # Conditions 1 and 3 are text an attacker with the service alias could reproduce, so they are not trusted alone:
 #   4. exactly ONE connection may match and be Pending, and
 #   5. ANY other connection that is Pending or Approved FAILS the run before anything is approved (exit 1, "fail closed"). It is
@@ -103,13 +109,16 @@ while :; do
     exit 1
   fi
 
-  # shellcheck disable=SC2016  # a jq program: its $plssub / $m are jq variables, not shell ones
-  ISFD='def pe: (.privateEndpoint.id // .properties.privateEndpoint.id // ""); def st: (.privateLinkServiceConnectionState // .properties.privateLinkServiceConnectionState // {}); def live: (st.status == "Pending" or st.status == "Approved"); def isfd: (pe | test("/resourceGroups/eafd-[^/]+/providers/Microsoft.Network/privateEndpoints/[^/]+$"; "i")) and ((pe | split("/")[2]) != $plssub) and ((st.description // "") == $m);'
+  # The note an earlier version of this script wrote as the approval description (see condition 3 above). Accepted ONLY on an Approved
+  # connection that also passes conditions 1 and 2.
+  LEGACY_APPROVAL='Auto-approved by CSA Loom deploy (Front Door Premium -> FHIR edge router Private Link Service)'
+  # shellcheck disable=SC2016  # a jq program: its $plssub / $m / $legacy are jq variables, not shell ones
+  ISFD='def pe: (.privateEndpoint.id // .properties.privateEndpoint.id // ""); def st: (.privateLinkServiceConnectionState // .properties.privateLinkServiceConnectionState // {}); def live: (st.status == "Pending" or st.status == "Approved"); def isfd: (pe | test("/resourceGroups/eafd-[^/]+/providers/Microsoft.Network/privateEndpoints/[^/]+$"; "i")) and ((pe | split("/")[2]) != $plssub) and (((st.description // "") == $m) or (st.status == "Approved" and (st.description // "") == $legacy));'
   # Anything live (Pending or Approved) that is NOT Front Door's: fail closed BEFORE approving anything.
-  STRAY="$(printf '%s' "$LIST_OUT" | jq -r --arg m "$MESSAGE" --arg plssub "$PLS_SUB" "$ISFD"' .[] | select(live and (isfd | not)) | (.name + " [" + st.status + "] (private endpoint: " + (pe | split("/") | .[4:5] | join("")) + ", description: " + ((st.description // "none") | .[0:60]) + ")")')"
-  FD_PENDING="$(printf '%s' "$LIST_OUT" | jq -r --arg m "$MESSAGE" --arg plssub "$PLS_SUB" "$ISFD"' .[] | select(st.status=="Pending" and isfd) | .id')"
-  FD_APPROVED="$(printf '%s' "$LIST_OUT" | jq --arg m "$MESSAGE" --arg plssub "$PLS_SUB" "$ISFD"' [.[] | select(st.status=="Approved" and isfd)] | length')"
-  FD_PENDING_N="$(printf '%s' "$LIST_OUT" | jq --arg m "$MESSAGE" --arg plssub "$PLS_SUB" "$ISFD"' [.[] | select(st.status=="Pending" and isfd)] | length')"
+  STRAY="$(printf '%s' "$LIST_OUT" | jq -r --arg m "$MESSAGE" --arg plssub "$PLS_SUB" --arg legacy "$LEGACY_APPROVAL" "$ISFD"' .[] | select(live and (isfd | not)) | (.name + " [" + st.status + "] (private endpoint: " + (pe | split("/") | .[4:5] | join("")) + ", description: " + ((st.description // "none") | .[0:60]) + ")")')"
+  FD_PENDING="$(printf '%s' "$LIST_OUT" | jq -r --arg m "$MESSAGE" --arg plssub "$PLS_SUB" --arg legacy "$LEGACY_APPROVAL" "$ISFD"' .[] | select(st.status=="Pending" and isfd) | .id')"
+  FD_APPROVED="$(printf '%s' "$LIST_OUT" | jq --arg m "$MESSAGE" --arg plssub "$PLS_SUB" --arg legacy "$LEGACY_APPROVAL" "$ISFD"' [.[] | select(st.status=="Approved" and isfd)] | length')"
+  FD_PENDING_N="$(printf '%s' "$LIST_OUT" | jq --arg m "$MESSAGE" --arg plssub "$PLS_SUB" --arg legacy "$LEGACY_APPROVAL" "$ISFD"' [.[] | select(st.status=="Pending" and isfd)] | length')"
 
   if [ -n "${STRAY:-}" ]; then
     echo "::error::approve-pls-private-endpoints: REFUSED, nothing approved. A connection that is not Front Door's own is Pending or Approved on '${PLS_NAME}' (a Front Door connection is a private endpoint in an eafd-* resource group of another subscription whose description equals the origin's request message; this service fronts PHI): ${STRAY}. An Approved stray is a private path that skips the Front Door WAF; a Pending one needs a human decision. Reject it (az network private-endpoint-connection reject --id <connection id> --description ...) if it is not expected, then re-run." >&2
@@ -123,8 +132,9 @@ while :; do
   if [ -n "${FD_PENDING:-}" ]; then
     conn="$FD_PENDING"
     echo "[pls-pe] approving Front Door connection '${conn##*/}'"
-    APV_OUT="$(az network private-endpoint-connection approve --id "$conn" \
-      --description "Auto-approved by CSA Loom deploy (Front Door Premium -> FHIR edge router Private Link Service)" -o none 2>&1)"
+    # The description IS the request message: approving overwrites it, and condition 3 must still hold on the read-back below and on
+    # every later run (run 46540354754 refused its own approval when this wrote a different note).
+    APV_OUT="$(az network private-endpoint-connection approve --id "$conn" --description "$MESSAGE" -o none 2>&1)"
     APV_RC=$?
     if [ "$APV_RC" -ne 0 ]; then
       echo "::error::approve-pls-private-endpoints: APPROVE failed for '${conn##*/}' on '${PLS_NAME}' (az exit ${APV_RC}): $(printf '%s' "$APV_OUT" | tr -d '\r' | tr '\n' ' ' | cut -c1-300). Front Door answers 502/504 on the FHIR host until this connection is Approved, so this is not skippable." >&2
