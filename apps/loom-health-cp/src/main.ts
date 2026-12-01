@@ -16,7 +16,7 @@ import { loadTenantArmConfig, tenantArmFromConfig } from './jobs/tenant-arm-conf
 import { dicomHostsFromConfig } from './jobs/dicom-tenant-storage.js';
 import { dicomEngineHostFromConfig, loadDicomEngineConfig } from './jobs/dicom-tenant-host.js';
 import { fhirEngineHostFromConfig, loadFhirEngineConfig } from './jobs/fhir-engine-config.js';
-import { loadStampSelfRegistration, scheduleStampSelfRegistration } from './registry/self-register.js';
+import { assertStampBaseMatchesTokenAudience, loadStampSelfRegistration, scheduleStampSelfRegistration } from './registry/self-register.js';
 import { scheduleEngineReconcile } from './jobs/fhir-engine-reconcile.js';
 
 // One JSON line per event. Fields are ids, counts and status codes only: no
@@ -39,6 +39,7 @@ function main(): void {
     tenantCfg = loadTenantArmConfig(cfg.cloud);
     tlsCfg = loadIngressCertConfig(cfg.cloud);
     stampCfg = loadStampSelfRegistration(cfg.cloud);
+    assertStampBaseMatchesTokenAudience(stampCfg, authCfg.fhirEdgeBase);
     engineCfg = loadFhirEngineConfig(cfg.cloud);
     dicomCfg = loadDicomEngineConfig(cfg.cloud);
   } catch (e) {
@@ -116,7 +117,7 @@ function main(): void {
   // is logged and retried on a timer; the server is already listening and keeps serving.
   let stopSelfRegister = (): void => {};
   if (stampCfg) {
-    stopSelfRegister = scheduleStampSelfRegistration({ registry: app.registry, arm: tenantArm, log }, stampCfg);
+    stopSelfRegister = scheduleStampSelfRegistration({ registry: app.registry, arm: tenantArm, log, jobs: app.jobs }, stampCfg);
   } else {
     log('stamp.self_register_disabled', { reason: 'LOOM_HEALTH_CP_STAMP_ID unset' });
   }
