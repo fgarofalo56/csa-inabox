@@ -128,6 +128,11 @@ export function resolveAoaiCallTarget(base: AoaiTarget, opts: ResolveAoaiCallOpt
     };
   }
 
+  // #5550: flag ON but still direct for a CONFIG reason (not the Gov policy gate, not an
+  // explicit apimAvailable:false fallback) is a silent bypass — say so once.
+  if (via && !apimUrl && opts.apimAvailable !== false && apimLlmPoliciesSupported(cloud)) {
+    warnDirectDespiteFlag('LOOM_AOAI_APIM_URL is empty, so the gateway URL is unknown');
+  }
   // DEFAULT (and the direct-with-MI fallback): the resolved AOAI endpoint, unchanged.
   return {
     endpoint: base.endpoint,
@@ -149,4 +154,70 @@ export function aoaiApimHeaders(call: AoaiCallTarget): Record<string, string> {
   return call.viaApim && call.subscriptionKey
     ? { [APIM_SUBSCRIPTION_KEY_HEADER]: call.subscriptionKey }
     : {};
+}
+
+// ── #5550: ONE shared gateway path for every Copilot AOAI call site ─────────
+
+/** `…/openai/deployments/<dep>/chat/completions?api-version=<v>` on the resolved target. */
+export function aoaiChatCompletionsUrl(call: AoaiCallTarget): string {
+  return `${call.endpoint}/openai/deployments/${encodeURIComponent(call.deployment)}/chat/completions?api-version=${call.apiVersion}`;
+}
+
+let apimFallbackCount = 0;
+let warnedDirectWithFlag = false;
+
+/** Number of APIM→direct fallbacks since process start (the #5550 "make it visible" metric). */
+export function getApimFallbackCount(): number {
+  return apimFallbackCount;
+}
+
+/** Test seam. */
+export function __resetApimFallbackState(): void {
+  apimFallbackCount = 0;
+  warnedDirectWithFlag = false;
+}
+
+/**
+ * LOUD fallback record (deploy-integrity R7): a silent APIM→direct fallback hides
+ * a gateway outage AND bypasses the gateway's token limits / metrics. Every
+ * fallback logs a greppable line and bumps {@link getApimFallbackCount}.
+ */
+export function noteApimFallback(label: string, call: AoaiCallTarget, err: unknown): void {
+  apimFallbackCount += 1;
+  let host = '(unparseable)';
+  try { host = new URL(call.endpoint).host; } catch { /* keep placeholder */ }
+  const msg = err instanceof Error ? err.message : String(err);
+  console.error(
+    `[aoai-gateway] metric=loom.aoai.apim_fallback count=${apimFallbackCount} label=${label} ` +
+    `gateway=${host} deployment=${call.deployment} — APIM attempt failed, retrying DIRECT (gateway policies bypassed): ${msg.slice(0, 300)}`,
+  );
+}
+
+/** Warn once when the flag is ON but the resolver still returns direct for a config reason. */
+function warnDirectDespiteFlag(reason: string): void {
+  if (warnedDirectWithFlag) return;
+  warnedDirectWithFlag = true;
+  console.warn(`[aoai-gateway] LOOM_AOAI_VIA_APIM is on but calls go DIRECT: ${reason}`);
+}
+
+/**
+ * Fetch-level gateway wrapper for call sites whose `doFetch` RETURNS a Response
+ * (HTTP statuses are never treated as a gateway outage). Resolves the target,
+ * runs `doFetch(call)`, and on a THROWN transport error while routed via APIM
+ * retries once direct with managed identity — loudly ({@link noteApimFallback}).
+ * Flag off → a single pass-through, byte-identical to the direct path.
+ */
+export async function gatewayFetch(
+  base: AoaiTarget,
+  label: string,
+  doFetch: (call: AoaiCallTarget) => Promise<Response>,
+): Promise<Response> {
+  const primary = resolveAoaiCallTarget(base);
+  if (!primary.viaApim) return doFetch(primary);
+  try {
+    return await doFetch(primary);
+  } catch (e) {
+    noteApimFallback(label, primary, e);
+    return doFetch(resolveAoaiCallTarget(base, { apimAvailable: false }));
+  }
 }

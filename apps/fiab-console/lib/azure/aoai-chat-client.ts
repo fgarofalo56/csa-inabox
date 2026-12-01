@@ -59,7 +59,7 @@ import type { TenantCopilotConfig } from '../types/copilot-config';
 import { routeTurnTier, tierPolicyFromConfig, DEFAULT_TASK_TIER_MAP, type ModelTier, type TaskClass, type TierResolutionContext } from '@/lib/foundry/model-tier-router';
 import { peekLiveDeployments } from '@/lib/foundry/model-availability-runtime';
 import { detectLoomCloud } from './cloud-endpoints';
-import { resolveAoaiCallTarget, aoaiApimHeaders, type AoaiCallTarget } from './aoai-apim-gateway';
+import { resolveAoaiCallTarget, aoaiApimHeaders, noteApimFallback, type AoaiCallTarget } from './aoai-apim-gateway';
 // N13 — per-workspace/per-agent token budgets. Enforced AFTER the E6 tier router
 // has chosen the deployment (the tier is an INPUT here — the price coefficient
 // the spend is attributed at) and BEFORE the real AOAI fetch. Fails open on any
@@ -84,9 +84,9 @@ function aoaiHost(endpoint: string): string {
   try { return new URL(endpoint).host; } catch { return endpoint; }
 }
 
-/** Build the chat-completions data-plane URL for a resolved target. */
-function chatUrl(target: AoaiTarget | AoaiCallTarget): string {
-  return `${target.endpoint}/openai/deployments/${encodeURIComponent(target.deployment)}/chat/completions?api-version=${target.apiVersion}`;
+/** Build the chat-completions data-plane URL for a RESOLVED call target (#5550: never a raw base). */
+function chatUrl(call: AoaiCallTarget): string {
+  return `${call.endpoint}/openai/deployments/${encodeURIComponent(call.deployment)}/chat/completions?api-version=${call.apiVersion}`;
 }
 
 /**
@@ -153,7 +153,8 @@ async function withApimFallback<T>(
     return await attempt(primary);
   } catch (e) {
     if (e instanceof AoaiResponseError) throw e; // a real API error, not a gateway outage
-    // APIM gateway unreachable → direct-with-managed-identity fallback.
+    // APIM gateway unreachable → direct-with-managed-identity fallback (#5550: loud).
+    noteApimFallback('aoai-chat-client', primary, e);
     return attempt(resolveAoaiCallTarget(base, { apimAvailable: false }));
   }
 }
