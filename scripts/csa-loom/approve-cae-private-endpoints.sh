@@ -46,7 +46,16 @@
 # USAGE
 #   bash scripts/csa-loom/approve-cae-private-endpoints.sh \
 #        --cae-id <resourceId of the Container Apps managed environment> \
-#        [--timeout-seconds 600] [--require-one]
+#        [--timeout-seconds 600] [--require-one] [--request-message "<exact origin request message>"]
+#
+#   --request-message  (#5558) approve ONLY a Pending connection that is Front Door's: its private endpoint id is
+#                  .../resourceGroups/eafd-<...>/providers/Microsoft.Network/privateEndpoints/<name>, in a subscription OTHER than the
+#                  environment's own, AND its description EQUALS this message (the origin's sharedPrivateLinkResource.requestMessage).
+#                  Any OTHER Pending connection fails the run (exit 1) before anything is approved: it is a decision for a human, and
+#                  silently approving it would open a private path round the Front Door WAF. LIMIT, stated plainly: the issuer origin's
+#                  message is a fixed string in afd-issuer.bicep, so anyone who reads the repo can copy it; an unforgeable per-deploy
+#                  nonce needs the bicep to write one (follow-up). Without this flag the script approves every Pending connection
+#                  (the console callers; unchanged).
 #
 #   --require-one  fail if no connection was ever seen (use when Front Door is
 #                  known to be enabled, so "zero connections" means the origin
@@ -64,6 +73,7 @@ CAE_ID=""
 BUDGET=600
 REQUIRE_ONE=0
 INTERVAL=15
+MESSAGE=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -71,6 +81,7 @@ while [ $# -gt 0 ]; do
     --timeout-seconds) BUDGET="${2:-600}"; shift 2 ;;
     --interval-seconds) INTERVAL="${2:-15}"; shift 2 ;;
     --require-one) REQUIRE_ONE=1; shift ;;
+    --request-message) MESSAGE="${2:-}"; shift 2 ;;
     -h|--help) sed -n '1,60p' "$0"; exit 0 ;;
     *) echo "approve-cae-private-endpoints: unknown argument '$1'" >&2; exit 3 ;;
   esac
@@ -164,8 +175,25 @@ while :; do
   fi
   [ "$TOTAL" -gt 0 ] && SEEN_ANY=1
 
-  PENDING="$(printf '%s' "$LIST_OUT" \
-    | jq -r '.value[] | select(.properties.privateLinkServiceConnectionState.status=="Pending") | .id' 2>/dev/null)"
+  if [ -n "$MESSAGE" ]; then
+    # #5558. A connection is Front Door's only with the eafd-* private-endpoint shape, a foreign subscription AND the exact message.
+    CAE_SUB="$(printf '%s' "$CAE_ID" | cut -d/ -f3)"
+    # shellcheck disable=SC2016  # a jq program: $m / $sub are jq variables
+    ISFD='def pe: (.properties.privateEndpoint.id // ""); def st: (.properties.privateLinkServiceConnectionState // {}); def isfd: (pe | test("/resourceGroups/eafd-[^/]+/providers/Microsoft.Network/privateEndpoints/[^/]+$"; "i")) and ((pe | split("/")[2]) != $sub) and ((st.description // "") == $m);'
+    STRAY="$(printf '%s' "$LIST_OUT" | jq -r --arg m "$MESSAGE" --arg sub "$CAE_SUB" "$ISFD"' .value[] | select(st.status=="Pending" and (isfd | not)) | (.name + " (private endpoint: " + (pe | split("/") | .[4:5] | join("")) + ", description: " + ((st.description // "none") | .[0:60]) + ")")')"
+    if [ -n "${STRAY:-}" ]; then
+      echo "::error::approve-cae-private-endpoints: REFUSED, nothing approved. A Pending connection on '${CAE_NAME}' is not Front Door's own (a Front Door connection is a private endpoint in an eafd-* resource group of another subscription whose description equals the origin's request message): ${STRAY}. Approving it would open a private path round the Front Door WAF. Reject it (az network private-endpoint-connection reject) if it is not expected, then re-run." >&2
+      exit 1
+    fi
+    PENDING="$(printf '%s' "$LIST_OUT" | jq -r --arg m "$MESSAGE" --arg sub "$CAE_SUB" "$ISFD"' .value[] | select(st.status=="Pending" and isfd) | .id')"
+    if [ "$(printf '%s' "$PENDING" | grep -c .)" -gt 1 ]; then
+      echo "::error::approve-cae-private-endpoints: AMBIGUOUS, nothing approved. More than one Pending connection on '${CAE_NAME}' looks like Front Door's; exactly one is expected. Reject the extras, then re-run." >&2
+      exit 1
+    fi
+  else
+    PENDING="$(printf '%s' "$LIST_OUT" \
+      | jq -r '.value[] | select(.properties.privateLinkServiceConnectionState.status=="Pending") | .id' 2>/dev/null)"
+  fi
 
   if [ -n "${PENDING:-}" ]; then
     while IFS= read -r conn; do

@@ -854,7 +854,9 @@ jobs:
             echo "::error::A Front Door profile was resolved but the deployment reports the issuer is NOT served through it: $(jq -c '.healthIssuerState.value' temp/outputs.json | head -c 600)"
             exit 1
           fi
-          bash scripts/csa-loom/approve-cae-private-endpoints.sh --cae-id "$CAE_ID" --require-one
+          # #5558: approve only the connection carrying the issuer origin's request message (afd-issuer.bicep) from an eafd-* endpoint in
+          # another subscription; any other Pending connection fails the run.
+          bash scripts/csa-loom/approve-cae-private-endpoints.sh --cae-id "$CAE_ID" --require-one --request-message 'Front Door Premium -> ACA env (LHDS authorization server issuer)'
           # The script exits 0 only when no connection remains Pending (it re-reads the list).
           echo "::notice::Front Door private-endpoint connection(s) on the hub environment approved; none pending."
 
