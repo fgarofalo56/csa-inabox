@@ -70,8 +70,34 @@ describe('stamp self-registration: base URL reconcile (#5591)', () => {
     const w = await world(FD);
     const etag = w.stamps.docs.get('dev01')!._etag;
     expect(await ensureStampRegistered(w.deps, cfgFor(`${FD}/`))).toBe('already_healthy');
-    expect(w.submitted).toEqual([]);
+    // Routing is republished on every healthy pass (no drift reconciler exists for it); nothing else is submitted.
+    expect(w.submitted.map((r) => r.kind)).toEqual(['routing.publish']);
     expect(w.stamps.docs.get('dev01')!._etag).toBe(etag);
+  });
+
+  it('equal bases still submit routing.publish exactly once per pass, and a listTenants throw during a reconcile still publishes it', async () => {
+    // Breaks if publishing stays inside the base-changed branch (crash between update and submits = stale routing forever) or a throw aborts it.
+    const w = await world(FD);
+    await ensureStampRegistered(w.deps, cfgFor(FD));
+    await ensureStampRegistered(w.deps, cfgFor(FD));
+    expect(w.submitted.filter((r) => r.kind === 'routing.publish')).toHaveLength(2);
+    const boom = await world(OLD);
+    (boom.deps.registry as unknown as { listTenants: () => Promise<never> }).listTenants = async () => { throw new Error('cosmos down'); };
+    expect(await ensureStampRegistered(boom.deps, cfgFor(FD))).toBe('base_reconciled');
+    expect(boom.submitted.filter((r) => r.kind === 'routing.publish')).toHaveLength(1);
+    expect(boom.events.some((e) => e.event === 'stamp.base_reconcile_followup_failed' && e.fields.step === 'listTenants')).toBe(true);
+  });
+
+  it('two separate A -> B reconciles each submit fresh ensure jobs, and a non-active tenant is skipped with a log line', async () => {
+    // Breaks if the key is only before>after: the second A -> B would replay the first, finished job and re-ensure nothing.
+    const w = await world(OLD);
+    await ensureStampRegistered(w.deps, cfgFor(FD));
+    await ensureStampRegistered(w.deps, cfgFor(OLD));
+    await ensureStampRegistered(w.deps, cfgFor(FD));
+    const keys = w.submitted.filter((r) => r.subjectId === 't-a' && r.kind === 'fhir-tenant.create').map((r) => r.idempotencyKey);
+    expect(keys).toHaveLength(3);
+    expect(new Set(keys).size).toBe(3);
+    expect(w.events.some((e) => e.event === 'stamp.base_reconcile_tenant_skipped' && e.fields.tenant === 't-gone' && e.fields.status === 'destroying')).toBe(true);
   });
 
   it('leaves an operator-paused stamp with a different base untouched', async () => {

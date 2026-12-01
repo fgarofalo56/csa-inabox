@@ -11,13 +11,14 @@
 // service's job. If the read cannot be made (403, 404, no outputs, ARM down) the stamp stays `creating`
 // and the failure is logged and retried; nothing is asserted.
 
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { ConfigError, type Cloud } from '../config.js';
 import type { JobRunner } from '../jobs/runner.js';
 import { HttpError } from '../http/errors.js';
 import { ArmError, stampResourceGroup, type TenantArm } from '../jobs/tenant-arm.js';
 import { authoredMessage, logSafe, publicErrorMessage } from '../safe-error.js';
 import type { Registry } from './registry.js';
+import type { TenantDoc } from './types.js';
 import { SLUG, StampCreateSchema } from './types.js';
 
 export interface StampSelfRegistration {
@@ -92,21 +93,27 @@ export function sameBase(a: string, b: string): boolean {
  * token was denied audience-mismatch. Correct the record, then make it take effect with no operator step: republish routing and
  * re-ensure each tenant engine on THIS stamp through the job system (TENANT_ENGINE_GROUP serialization, never a direct engine call).
  */
-async function reconcileBase(d: SelfRegisterDeps, cfg: StampSelfRegistration, before: string): Promise<void> {
+async function reconcileBase(d: SelfRegisterDeps, cfg: StampSelfRegistration, before: string, version: string): Promise<void> {
   await d.registry.updateStamp(cfg.id, { baseUrl: cfg.baseUrl }, ACTOR);
   d.log('stamp.base_reconciled', { stamp: cfg.id, before: logSafe(before, 200), after: logSafe(cfg.baseUrl, 200) });
   if (!d.jobs) {
     d.log('stamp.base_reconcile_followup_skipped', { stamp: cfg.id, reason: 'no job runner: routing needs a manual publish; the engine drift reconciler re-applies engines' });
     return;
   }
-  // The key names both values, so A -> B -> A is a new request and not a replay of the first one.
-  const key = `base-${createHash('sha256').update(`${before}>${cfg.baseUrl}`).digest('hex').slice(0, 16)}`;
+  // The key names both values AND the stamp record version read before the update, so neither A -> B -> A nor a later repeat of the
+  // same A -> B is a replay of an earlier succeeded job. (Routing is republished by every healthy pass, see publishRouting.)
+  const key = `base-${createHash('sha256').update(`${before}>${cfg.baseUrl}@${version}`).digest('hex').slice(0, 16)}`;
+  let onStamp: TenantDoc[] = [];
   try {
-    await d.jobs.submit({ kind: 'routing.publish', subjectType: 'routing', subjectId: 'current', idempotencyKey: key, requestedBy: ACTOR });
+    onStamp = (await d.registry.listTenants()).filter((t) => t.stampId === cfg.id);
   } catch (e) {
-    d.log('stamp.base_reconcile_followup_failed', { stamp: cfg.id, step: 'routing.publish', error: logSafe(publicErrorMessage(e, 'unexpected error'), 200) });
+    d.log('stamp.base_reconcile_followup_failed', { stamp: cfg.id, step: 'listTenants', error: logSafe(publicErrorMessage(e, 'unexpected error'), 200) });
   }
-  const tenants = (await d.registry.listTenants()).filter((t) => t.stampId === cfg.id && t.status !== 'destroying' && t.status !== 'creating');
+  const tenants = onStamp.filter((t) => {
+    if (t.status === 'active') return true;
+    d.log('stamp.base_reconcile_tenant_skipped', { stamp: cfg.id, tenant: t.id, status: t.status });
+    return false;
+  });
   for (const t of tenants) {
     try {
       const { job, created } = await d.jobs.submit({ kind: 'fhir-tenant.create', subjectType: 'tenant', subjectId: t.id, idempotencyKey: key, requestedBy: ACTOR });
@@ -118,8 +125,28 @@ async function reconcileBase(d: SelfRegisterDeps, cfg: StampSelfRegistration, be
   }
 }
 
+/**
+ * Routing has no drift reconciler, so a crash between the registry update and the job submits would leave the map stale for good (the next
+ * start sees equal bases). Every pass that ends with a healthy stamp therefore republishes it; routing.publish rebuilds from the registries,
+ * so it is idempotent. The key is unique per pass so the runner never replays an old job.
+ */
+async function publishRouting(d: SelfRegisterDeps, cfg: StampSelfRegistration): Promise<void> {
+  if (!d.jobs) return;
+  try {
+    await d.jobs.submit({ kind: 'routing.publish', subjectType: 'routing', subjectId: 'current', idempotencyKey: `selfreg-routing-${Date.now()}-${randomBytes(3).toString('hex')}`, requestedBy: ACTOR });
+  } catch (e) {
+    d.log('stamp.base_reconcile_followup_failed', { stamp: cfg.id, step: 'routing.publish', error: logSafe(publicErrorMessage(e, 'unexpected error'), 200) });
+  }
+}
+
 /** One pass. Idempotent; safe on concurrent replicas. Throws only for a failure the caller should log and retry. */
 export async function ensureStampRegistered(d: SelfRegisterDeps, cfg: StampSelfRegistration): Promise<SelfRegisterOutcome> {
+  const outcome = await registerPass(d, cfg);
+  if (outcome === 'healthy' || outcome === 'already_healthy' || outcome === 'base_reconciled') await publishRouting(d, cfg);
+  return outcome;
+}
+
+async function registerPass(d: SelfRegisterDeps, cfg: StampSelfRegistration): Promise<SelfRegisterOutcome> {
   let created = false;
   let stamp;
   try {
@@ -138,7 +165,7 @@ export async function ensureStampRegistered(d: SelfRegisterDeps, cfg: StampSelfR
   // A paused / draining / evacuated stamp is an operator's: not touched at all.
   let reconciled = false;
   if (!created && (stamp.status === 'healthy' || stamp.status === 'creating') && !sameBase(stamp.baseUrl, cfg.baseUrl)) {
-    await reconcileBase(d, cfg, stamp.baseUrl);
+    await reconcileBase(d, cfg, stamp.baseUrl, stamp._etag ?? stamp.updatedAt);
     reconciled = true;
   }
   if (stamp.status === 'healthy') return reconciled ? 'base_reconciled' : 'already_healthy';

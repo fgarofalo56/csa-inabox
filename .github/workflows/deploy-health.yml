@@ -1667,7 +1667,14 @@ jobs:
           # request is denied audience-mismatch (run 46708181722), and /healthz and the unauthenticated /metadata stay green. HAPI reports its
           # server address as implementation.url in /metadata, which needs no token: require it to be on the Front Door host. Engines re-apply
           # asynchronously after a base change, so a mismatch is retried (bounded) before it fails the run.
+          VERIFY_TENANT="${VERIFY_TENANT:-}"; IMPL_ATTEMPTS="${IMPL_ATTEMPTS:-40}"
           if [ -z "$VERIFY_TENANT" ]; then
+            echo "impl_exercised=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "### deploy-health: implementation.url: NOT EXERCISED"
+              echo
+              echo "LOOM_HEALTH_FHIR_VERIFY_TENANT is unset, so the engines' /metadata implementation.url was not compared with https://$HOST. verified=true below covers only /healthz and the negative control."
+            } >> "$GITHUB_STEP_SUMMARY"
             echo "::warning::NOT EXERCISED: no tenant to read /metadata for (repo variable LOOM_HEALTH_FHIR_VERIFY_TENANT is unset), so whether the engines report implementation.url on https://$HOST is NOT established by this run. The CRUD probe (lhds-fhir-crud-probe) asserts it per tenant."
           else
             IMPL_OK=0; IMPL=''; MCODE=000
@@ -1687,6 +1694,7 @@ jobs:
               fi
               exit 1
             fi
+            echo "impl_exercised=true" >> "$GITHUB_OUTPUT"
             echo "::notice::Engine address verified through Front Door: tenant $VERIFY_TENANT reports implementation.url $IMPL."
           fi
           echo "verified=true" >> "$GITHUB_OUTPUT"

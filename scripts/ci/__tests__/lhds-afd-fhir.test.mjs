@@ -350,7 +350,7 @@ function runScript(path, args, { az = 'exit 0', curl = null, env = {}, files = {
     env: { ...process.env, MSYS_NO_PATHCONV: '1', VERIFY_ATTEMPTS: '3', PLS_ATTEMPTS: '2', PATH: `${d}/bin:${process.env.PATH}`, GITHUB_OUTPUT: `${d}/out.txt`, GITHUB_STEP_SUMMARY: `${d}/summary.md`, ...env },
   });
   const rd = (f) => { try { return readFileSync(join(dir, f), 'utf8'); } catch { return ''; } };
-  const result = { ...r, out: `${r.stdout}\n${r.stderr}`, outputs: rd('out.txt'), calls: rd('az-calls.log') };
+  const result = { ...r, out: `${r.stdout}\n${r.stderr}`, outputs: rd('out.txt'), summary: rd('summary.md'), calls: rd('az-calls.log') };
   rmSync(dir, { recursive: true, force: true });
   return result;
 }
@@ -560,12 +560,13 @@ const fdOutputs = (extra = {}) => JSON.stringify({
   ...extra,
 });
 // curl stub: -o body, status per URL. `fd` answers the Front Door host, `neg` the control-plane path, `pub` the stamp FQDN (000 + exit 28 = no TCP answer).
-const curlFor = ({ fdCode = 200, fdBody = 'ok', neg = 404, pub = '000' }) => `
+const curlFor = ({ fdCode = 200, fdBody = 'ok', neg = 404, pub = '000', meta = '' }) => `
 OUT=""; URL=""
 while [ $# -gt 0 ]; do case "$1" in -o) OUT="$2"; shift 2 ;; http*) URL="$1"; shift ;; *) shift ;; esac; done
 case "$URL" in
   https://lhds-fhir-dev01.z01.azurefd.net/healthz) [ "$OUT" != /dev/null ] && printf '%s' '${fdBody}' > "$OUT"; printf '%s' ${fdCode} ;;
   https://lhds-fhir-dev01.z01.azurefd.net/api/health/tenants) printf '%s' ${neg} ;;
+  https://lhds-fhir-dev01.z01.azurefd.net/t-demo/fhir/metadata) printf '%s' '${meta}' > "$OUT"; printf '%s' 200 ;;
   http://lhds-dev01-abc*|https://lhds-dev01-abc*) printf '%s' ${pub}; [ "${pub}" = 000 ] && exit 28; exit 0 ;;
   *) echo "unexpected curl: $URL" >&2; exit 9 ;;
 esac`;
@@ -803,4 +804,31 @@ test('flag OFF in deploy-health: every deployment passes the flag; the service r
   const note = blockOf('Note that the FHIR base is not served through Front Door');
   assert.match(note, /inputs\.fhir_via_front_door != true/);
   assert.match(note, /NOT locked/);
+});
+
+// #5591: the implementation.url check. Each test names the value that breaks it.
+const META_FD = '{"resourceType":"CapabilityStatement","implementation":{"url":"https://lhds-fhir-dev01.z01.azurefd.net/t-demo/fhir"}}';
+const META_OLD = '{"resourceType":"CapabilityStatement","implementation":{"url":"https://lhds-dev01-abc.centralus.cloudapp.azure.com/t-demo/fhir"}}';
+
+test('fhir verify: with no verify tenant, implementation.url is reported NOT EXERCISED (impl_exercised=false, warning, summary); verified=true stays for /healthz only', () => {
+  // Breaks if an unset tenant is silently treated as a pass of the implementation.url check.
+  const r = runStep(FHIRVERIFY, { curl: curlFor({}), files: { 'temp/outputs.json': fdOutputs() } });
+  assert.equal(r.status, 0, r.out);
+  const lines = r.outputs.split('\n');
+  assert.ok(lines.includes('verified=true'));
+  assert.ok(lines.includes('impl_exercised=false'));
+  assert.equal(lines.includes('impl_exercised=true'), false);
+  assert.match(r.out, /::warning::NOT EXERCISED/);
+  assert.match(r.summary, /implementation\.url: NOT EXERCISED/);
+});
+
+test('fhir verify: with a verify tenant, an engine still on the OLD host fails the step (verified=false), and the Front Door host passes with impl_exercised=true', () => {
+  const env = { VERIFY_TENANT: 't-demo', IMPL_ATTEMPTS: '2' };
+  const stale = runStep(FHIRVERIFY, { curl: curlFor({ meta: META_OLD }), env, files: { 'temp/outputs.json': fdOutputs() } });
+  assert.notEqual(stale.status, 0, stale.out);
+  assert.ok(stale.outputs.split('\n').includes('verified=false'));
+  assert.ok(stale.out.includes('cloudapp.azure.com/t-demo/fhir') && stale.out.includes('https://lhds-fhir-dev01.z01.azurefd.net/t-demo/fhir'), stale.out);
+  const ok = runStep(FHIRVERIFY, { curl: curlFor({ meta: META_FD }), env, files: { 'temp/outputs.json': fdOutputs() } });
+  assert.equal(ok.status, 0, ok.out);
+  assert.ok(ok.outputs.split('\n').includes('verified=true') && ok.outputs.split('\n').includes('impl_exercised=true'));
 });
