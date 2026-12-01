@@ -161,7 +161,13 @@ test('STORAGE_SUFFIX is required', opts, () => {
 
 test('the Gov endpoint passes through unchanged (the suffix comes from the caller, never a literal in the script)', opts, () => {
   const src = readFileSync(SCRIPT, 'utf8');
-  assert.doesNotMatch(src, /core\.windows\.net|usgovcloudapi\.net/, 'a literal cloud suffix in the script would leak across clouds');
+  // The suffixes are LIFTED from the control plane's own per-cloud table at runtime (assertion-design rule 3), never
+  // transcribed, so a cloud added to that table is covered here too. Breaking value: any of them written into the script.
+  const table = readFileSync(join(APP, '../loom-health-cp/src/jobs/dicom-tenant-storage.ts'), 'utf8');
+  const block = table.slice(table.indexOf('STORAGE_SUFFIX_BY_CLOUD'), table.indexOf('};', table.indexOf('STORAGE_SUFFIX_BY_CLOUD')));
+  const suffixes = [...new Set([...block.matchAll(/:\s*'([^']+)'/g)].map((m) => m[1]))];
+  assert.ok(suffixes.length >= 2, `positive control: the per-cloud table was read (got ${JSON.stringify(suffixes)})`);
+  for (const s of suffixes) assert.equal(src.indexOf(s), -1, `a literal cloud suffix (${s}) in the script would leak across clouds`);
   assert.match(src, /STORAGE_SUFFIX/, 'positive control: the suffix is read from the environment');
   const gov = 'https://sthpxacme.blob.core.usgovcloudapi.net';
   const r = run({ STUB_SD_RC: '32', BLOB_ENDPOINT: gov, STORAGE_SUFFIX: 'core.usgovcloudapi.net' });
