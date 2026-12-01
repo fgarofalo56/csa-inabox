@@ -10,6 +10,8 @@ export interface Doc {
 export interface Collection<T extends Doc> {
   get(id: string): Promise<T | undefined>;
   list(limit: number): Promise<T[]>;
+  /** Targeted query: docs whose `field` equals `value` (not subject to the list() window over the whole container). */
+  listWhere(field: 'state' | 'subjectId', value: string, limit: number): Promise<T[]>;
   /** Fails with StoreConflictError if the id already exists. */
   create(doc: T): Promise<T>;
   /** Fails with StoreConflictError if the stored etag differs from doc._etag. */
@@ -32,6 +34,8 @@ export interface Stores {
   tenants: Collection<import('../registry/types.js').TenantDoc>;
   routing: Collection<import('../routing/types.js').RoutingMapDoc>;
   jobs: Collection<import('../jobs/types.js').JobDoc>;
+  /** Per-subject lock documents. Same container as `jobs` (ids are 'lock-...'), so no new container is needed. */
+  jobLocks: Collection<import('../jobs/subject-lock.js').LockDoc>;
   slo: Collection<import('../slo/types.js').SloSampleDoc>;
   pdpBundles: Collection<import('../pdp/bundles.js').PdpBundleDoc>;
 }

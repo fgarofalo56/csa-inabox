@@ -68,7 +68,7 @@ import {
 } from '../types/copilot-config';
 import { resolveTierForTurn, type ModelTier, type TaskClass } from '@/lib/foundry/model-tier-router';
 import { recordCopilotTurn, recentFullTurnBurn } from '@/lib/perf/copilot-latency-tracker';
-import { resolveAoaiCallTarget, aoaiApimHeaders, type AoaiCallTarget } from './aoai-apim-gateway';
+import { resolveAoaiCallTarget, aoaiApimHeaders, noteApimFallback, type AoaiCallTarget } from './aoai-apim-gateway';
 import { applyAvailabilityFallback } from '@/lib/foundry/model-availability-runtime';
 import {
   executeQuery as synapseExecute,
@@ -1575,7 +1575,6 @@ async function callAoai(
     const { aoaiChatRaw } = await import('./aoai-chat-client');
     return aoaiChatRaw({ target, messages, tools, toolChoice: 'auto', temperature: 0.2 });
   }
-  const url = `${target.endpoint}/openai/deployments/${encodeURIComponent(target.deployment)}/chat/completions?api-version=${target.apiVersion}`;
   let token: string;
   try {
     token = await aoaiToken();
@@ -1593,9 +1592,7 @@ async function callAoai(
   // once with the default sampling (no temperature). Works across classic chat
   // models and the newer reasoning models.
   const attempt = async (call: AoaiCallTarget): Promise<any> => {
-    const attemptUrl = call.viaApim
-      ? `${call.endpoint}/openai/deployments/${encodeURIComponent(call.deployment)}/chat/completions?api-version=${call.apiVersion}`
-      : url;
+    const attemptUrl = `${call.endpoint}/openai/deployments/${encodeURIComponent(call.deployment)}/chat/completions?api-version=${call.apiVersion}`;
     const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json', ...aoaiApimHeaders(call) };
     // #5547: a reasoning deployment rejects tools at its default reasoning_effort; resend once
     // with reasoning_effort:'none' (and, as before, once without temperature).
@@ -1641,6 +1638,7 @@ async function callAoai(
     return await attempt(primary);
   } catch (e) {
     if (e instanceof AoaiApiError) throw e; // real API error — not a gateway outage
+    noteApimFallback('orchestrator-tool-loop', primary, e); // #5550: never silent
     return attempt(resolveAoaiCallTarget(target, { apimAvailable: false }));
   }
 }
@@ -1699,6 +1697,7 @@ async function aoaiCompleteText(
     return await attempt(primary);
   } catch (e) {
     if (e instanceof AoaiApiError) throw e;
+    noteApimFallback('orchestrator-single-shot', primary, e); // #5550: never silent
     return attempt(resolveAoaiCallTarget(target, { apimAvailable: false }));
   }
 }
@@ -1773,6 +1772,7 @@ export async function aoaiCompleteJson<T = Record<string, unknown>>(
     return await attempt(primary);
   } catch (e) {
     if (e instanceof AoaiApiError) throw e;
+    noteApimFallback('orchestrator-single-shot', primary, e); // #5550: never silent
     return attempt(resolveAoaiCallTarget(target, { apimAvailable: false }));
   }
 }

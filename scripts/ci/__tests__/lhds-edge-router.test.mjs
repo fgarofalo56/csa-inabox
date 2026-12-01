@@ -216,6 +216,30 @@ test('deploy-health applies the edge manifest through aks-apply-manifest.sh, fai
   assert.ok(start < wf.indexOf('- name: Fail the run when the PDP was not deployed'), 'before the final step');
 });
 
+// ── #5495: the second entrance, Front Door through the Private Link Service ────
+
+test('Front Door entrance: the Service exposes port 80 -> the router port, Host is the ONLY forwarded host, and a client X-Original-Host is ignored', () => {
+  // The Front Door origin dials port 80 on the Private Link Service (afd-fhir.bicep httpPort); the internal LB forwards it to the Service
+  // port. Breaks if the Service port changes without the origin (every request would be refused), or targetPort stops naming the pod port
+  // nginx listens on.
+  assert.match(src, /'    - name: http'\n\s+'      port: 80'\n\s+'      targetPort: http'/);
+  assert.match(src, /'            - name: http'\n\s+'              containerPort: \$\{containerPort\}'/);
+  assert.match(src, /'__PORT__', string\(containerPort\)\)/);
+  assert.match(conf, /^\s+listen __PORT__;$/m);
+  // #5495: the forwarded host is $host and nothing else. Front Door sets Host to the endpoint host (afd-fhir.bicep originHostHeader), so the
+  // client cannot choose it; X-Original-Host is client-supplied (nothing in this stamp sets it) and must never reach the engine's base URL.
+  // Comments are stripped first so the explanation in the conf cannot satisfy or trip the check.
+  const live = conf.split('\n').filter((l) => !l.trim().startsWith('#')).join('\n');
+  // Positive: breaks if X-Forwarded-Host stops being $host (the engine would build absolute URLs from a wrong or empty host).
+  assert.match(live, /proxy_set_header X-Forwarded-Host \$host;/);
+  // Breaks on the old map: any directive that READS the client's X-Original-Host ($http_x_original_host) or the map variable $loom_fwd_host.
+  assert.doesNotMatch(live, /\$http_x_original_host|\$loom_fwd_host/, 'a client-settable X-Original-Host must not feed the forwarded host');
+  // Breaks if the header is not blanked: nginx would pass the client's X-Original-Host through to the engine unchanged.
+  assert.match(live, /proxy_set_header X-Original-Host "";/);
+  // /healthz is the origin's probe path and must answer without a tenant (afd-fhir.bicep probePath).
+  assert.match(conf, /location = \/healthz \{[^}]*return 200 "ok\\n"/s);
+});
+
 // ── opt-in: nginx -t and a functional curl in the pinned image ────────────────
 
 const dockerOptIn = process.env.LHDS_EDGE_DOCKER === '1';

@@ -6,6 +6,15 @@
 // usgovtexas; usgovvirginia is offer-restricted for PostgreSQL on the measured
 // subscription. PostgreSQL resolves to the v4 SKU generation (Gov has no v5 E-series).
 // Supported-in-code; no GCC-High receipt exists until deploy-health.yml has run.
+//
+// FHIR base through Front Door (#5495, fhirViaFrontDoorEnabled, default true since the Commercial live receipt, deploy-health run 46570027031). GCC-High takes the SAME branch as Commercial:
+// there is no boundary term, and the Front Door profile is resolved by deploy-health.yml in the hub resource group. Front Door
+// Premium exists in Azure Government, but a Front Door Private Link to a Private Link Service that AKS creates on an internal
+// load balancer in usgovarizona is UNMEASURED: no deploy has exercised it, and Learn does not state its availability for that
+// region. Treat it as supported-in-code, never exercised (cloud-parity.md) until a deploy-health GCC-High run has produced the
+// receipt (Private Link Service Succeeded, connection Approved, /{tenant}/fhir/metadata 200 through the Front Door host).
+// IL5 / DoD have no Front Door profile (health-params/il5-health.bicepparam) and keep the stamp ingress URL with its self-signed
+// certificate (supported-in-code, warning).
 
 using '../health.bicep'
 

@@ -26,7 +26,11 @@ describe('stamp self-registration wiring (#5377)', () => {
     expect(health).toContain("name: 'rg-csa-loom-health-${healthStampName}-${healthLocation}'");
     expect(health).toContain('stampId: healthStampName');
     expect(health).toContain('stampRegion: healthLocation');
-    expect(health).toContain("stampBaseUrl: empty(cpIngressFqdn) ? '' : 'https://${cpIngressFqdn}'");
+    // #5495: the stamp base the engine pins as its server address MUST be the base the AS puts in the token aud (decision 13), so it is
+    // the same variable, not a second expression. Breaks if either side is rewritten to its own expression again (the engine would
+    // pin the stamp ingress host while tokens name the Front Door host: every token refused by the PDP).
+    expect(health).toContain('stampBaseUrl: cpAuthFhirBaseUrl');
+    expect(health).toContain('authFhirBaseUrl: cpAuthFhirBaseUrl');
     expect(health).toContain("== 'DEV' ? 'S'");
   });
 

@@ -115,6 +115,6 @@ Proof: az bicep build-params x4 + check-bicepparam-compiled.mjs green; after dep
 ## Execution state
 | Item | Status | Branch | Model | Evidence | Updated |
 |---|---|---|---|---|---|
-| WB1-1 loomBackends defaults | verifying | feat/apim-wb1 | sonnet | DEFAULT DELIBERATELY NOT FLIPPED: root main.bicep passes its own loomBackends object which REPLACES the admin-plane default, so a flip moves no boundary (measured, all 8 built before/after). Lever = observabilityConfig.backendOverrides in the 4 param files. Doc-guard in test_apim_default_on_matrix.py pins the default empty. | 2026-11-29 |
-| WB1-2 four param files | verifying | feat/apim-wb1 | sonnet | commercial, commercial-full, gcc, tenant-dmlz resolve aoaiGateway=apim, aoaiViaApim=true; gcc-high, il5, dod, dlz-attach unchanged (empty/false). tests/test_apim_default_on_matrix.py: 12 pass; mutation (base object ON) RED for gcc-high/il5/dod on a sandbox copy. main.json unchanged, 4031037 of 4194304 B. | 2026-11-29 |
-| WB1-3 Commercial receipts (on/off) | todo | | | | 2026-11-14 |
+| WB1-1 loomBackends defaults | merged | #5543 (d7cdfe5e2) | sonnet | default NOT flipped (root passes its own loomBackends); APIM->AOAI OpenAI User grant added (aoai-apim-rbac.bicep), operator-approved scope amendment | 2026-11-29 |
+| WB1-2 four param files | merged | #5543 (d7cdfe5e2) | sonnet | commercial, commercial-full, gcc, tenant-dmlz ON via backendOverrides; gcc-high/il5/dod unchanged | 2026-11-29 |
+| WB1-3 Commercial receipts (on/off) | in-progress | deploy run 46287038671 |  | LIVE: APIM identity 0->1 role (OpenAI User on aifndry); console LOOM_AOAI_VIA_APIM=True; GatewayLogs loom-aoai 153x200. OPEN: G1 Copilot answer blocked by #5547 (fix #5549 rolling); routing-off contrast not run; some Copilot calls bypass gateway #5550 | 2026-11-29 |

@@ -224,3 +224,34 @@ Every pass logs `engine_reconcile.pass` with counts; a stamp that cannot be list
 Cost per pass, per replica: one runCommand per healthy stamp (a command pod on the stamp AKS) plus two ARM GETs per
 active tenant with an engine. A reconcile that applies costs what a `fhir-tenant.configure` costs (a PostgreSQL role
 Job and a rollout).
+
+## DICOM tenant storage (W3-2)
+
+**Status: in code, not deployed, not verified live.** STOW then WADO byte-equality has NOT run, and cannot until the
+dcm4chee Blob storage descriptor and the ADR-002 bearer-token refresher exist (neither is part of W3-2). Cloud status:
+Commercial and GCC-High are supported in code and have no receipt; GCC is supported in code, never exercised.
+
+Layout (ADR-004), in each tenant's own pixel account (`sthpx...`, created by `tenant.create`):
+
+- Container `pixel`; blob path `<tenant>/<yyyy>/<studyUid>/<seriesUid>/<sopUid>`, `yyyy` = UTC year of receipt.
+- CMK `t-<slug>-st-pixel`, versioning on, 30 d blob and container soft delete, public network access Disabled, shared key
+  off. Data-plane access is Entra/RBAC over the private endpoint only: no account key, no SAS.
+- Blob endpoint `https://<account>.blob.<suffix>`, the suffix from the environment (`core.windows.net`, or
+  `core.usgovcloudapi.net` in the Gov clouds).
+- `dicom_content_hash` (SHA-256 per instance) lives in the tenant database `lhds_<slug>`.
+
+Lifecycle (`tenant.bicep` params, rule `dicom-pixel-tiering` on prefix `pixel/`): `dicomCoolAfterDays` (default 90, 0 =
+off); `dicomArchiveAfterDays` (default 0 = never archive, because an archived read needs the 202 rehydration path in
+W03b; used only when greater than the cool value); `dicomPurgeVersionsAfterDays` (default 365, non-current versions only,
+0 = off). Changing a value means re-running `tenant.create` for the tenant (incremental deployment).
+
+Auto-bind: `tenant.create` chains `dicom-tenant.ensure-storage` (key `dicom-<tenant.create key>`, so the daily
+`verify-<day>` run re-ensures). It re-creates a missing container through ARM, reads the posture back (CMK, versioning,
+soft delete, public access, shared key, endpoint suffix for the stamp's cloud, lifecycle rule) and fails closed naming each
+mismatch, then creates the table through the shared PostgreSQL Job. It runs in the per-tenant `tenant-engine` group.
+
+Destroy: no separate teardown. `tenant.destroy` deletes the pixel account (container, versions and policy go with it) and
+the tenant database (the table goes with it), and crypto-shreds the CMK; the existing immutability checks apply.
+
+On-stamp receipt, once the descriptor exists: `bash scripts/measure/health/dicom-engine-ops.sh storage` (header lists the
+env). Unrun.

@@ -28,6 +28,7 @@ import {
 import { AcaManagedIdentityCredential } from '@/lib/azure/aca-managed-identity';
 import crypto from 'node:crypto';
 import { cogScope } from '../azure/cloud-endpoints';
+import { gatewayFetch, aoaiChatCompletionsUrl, aoaiApimHeaders } from '../azure/aoai-apim-gateway';
 import type { AoaiTarget } from '../azure/copilot-orchestrator';
 import { sendWithReasoningFallbacks, type AoaiAttemptShape } from '../azure/aoai-model-contract';
 
@@ -148,7 +149,6 @@ export async function classifyOpsIntent(
   target: AoaiTarget,
   systemPrompt: string,
 ): Promise<OpsClassification> {
-  const url = `${target.endpoint}/openai/deployments/${encodeURIComponent(target.deployment)}/chat/completions?api-version=${target.apiVersion}`;
   const token = await aoaiToken();
   const messages = [
     { role: 'system', content: systemPrompt },
@@ -163,15 +163,15 @@ export async function classifyOpsIntent(
   // #5547: sendWithReasoningFallbacks repairs the two reasoning-model 400s once
   // each — no temperature, and reasoning_effort:'none' when tools are rejected.
   const send = (shape: AoaiAttemptShape) =>
-    fetch(url, {
+    gatewayFetch(target, 'ops-classify', (call) => fetch(aoaiChatCompletionsUrl(call), {
       method: 'POST',
-      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', ...aoaiApimHeaders(call) },
       body: JSON.stringify({
         ...base,
         ...(shape.withTemperature ? { temperature: 0 } : {}),
         ...(shape.reasoningEffort !== undefined ? { reasoning_effort: shape.reasoningEffort } : {}),
       }),
-    });
+    }));
 
   const res = await sendWithReasoningFallbacks(send, {
     label: 'ops-classify',

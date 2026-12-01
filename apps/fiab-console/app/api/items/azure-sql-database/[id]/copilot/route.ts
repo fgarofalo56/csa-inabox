@@ -44,6 +44,7 @@ import {
 } from '@/lib/azure/copilot-orchestrator';
 import { loadTenantCopilotConfig } from '@/lib/azure/copilot-config-store';
 import { buildAoaiBody } from '@/lib/azure/aoai-model-contract';
+import { gatewayFetch, aoaiChatCompletionsUrl, aoaiApimHeaders } from '@/lib/azure/aoai-apim-gateway';
 import { uamiArmCredential } from '@/lib/azure/arm-credential';
 import { cogScope, getOpenAiSuffix } from '@/lib/azure/cloud-endpoints';
 import { executeQuery } from '@/lib/azure/azure-sql-client';
@@ -281,14 +282,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       let full = '';
       try {
         const token = await aoaiToken();
-        const url = `${target.endpoint}/openai/deployments/${encodeURIComponent(
-          target.deployment,
-        )}/chat/completions?api-version=${target.apiVersion}`;
-
         const callWithTemperature = (temp?: number) =>
-          fetch(url, {
+          gatewayFetch(target, 'sql-copilot', (call) => fetch(aoaiChatCompletionsUrl(call), {
             method: 'POST',
-            headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+            headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', ...aoaiApimHeaders(call) },
             body: JSON.stringify(
               buildAoaiBody({
                 messages,
@@ -297,7 +294,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
                 stream: true,
               }),
             ),
-          });
+          }));
 
         let res = await callWithTemperature(0.2);
         if (res.status === 400) {

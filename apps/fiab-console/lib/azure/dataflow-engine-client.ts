@@ -20,6 +20,7 @@
 import { fetchWithTimeout } from '@/lib/azure/fetch-with-timeout';
 import { AcaManagedIdentityCredential } from '@/lib/azure/aca-managed-identity';
 import { cogScope } from './cloud-endpoints';
+import { gatewayFetch, aoaiChatCompletionsUrl, aoaiApimHeaders } from './aoai-apim-gateway';
 import { buildAoaiBody } from './aoai-model-contract';
 import type { AoaiTarget } from './copilot-orchestrator';
 import { DATAFLOW_COPILOT_PERSONA } from './copilot-personas-dataflow';
@@ -144,9 +145,6 @@ interface ChatMessage {
  * Returns the assistant message content string.
  */
 async function chat(target: AoaiTarget, messages: ChatMessage[], jsonObject: boolean): Promise<string> {
-  const url = `${target.endpoint}/openai/deployments/${encodeURIComponent(
-    target.deployment,
-  )}/chat/completions?api-version=${target.apiVersion}`;
   const token = await aoaiToken();
 
   // Body built via the single-source-of-truth contract (buildAoaiBody centralizes
@@ -155,9 +153,9 @@ async function chat(target: AoaiTarget, messages: ChatMessage[], jsonObject: boo
   // retry once dropping BOTH temperature AND response_format — a shape the unified
   // aoaiChatJson cannot reproduce (its retry omits temperature/top_p only).
   const send = (withTemperature: boolean, withJson: boolean) =>
-    fetchWithTimeout(url, {
+    gatewayFetch(target, 'dataflow-engine', (call) => fetchWithTimeout(aoaiChatCompletionsUrl(call), {
       method: 'POST',
-      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', ...aoaiApimHeaders(call) },
       body: JSON.stringify(
         buildAoaiBody({
           messages,
@@ -166,7 +164,7 @@ async function chat(target: AoaiTarget, messages: ChatMessage[], jsonObject: boo
           responseFormat: withJson ? 'json_object' : undefined,
         }),
       ),
-    });
+    }));
 
   let res = await send(true, jsonObject);
   if (res.status === 400) {

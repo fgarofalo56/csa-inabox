@@ -31,18 +31,35 @@ final class FakePdp implements AutoCloseable {
   private final JsonNode interactions;
   volatile Mode mode = Mode.NORMAL;
   volatile long slowMs = 1500;
+  /** From the Nth call on, answer HTTP 500: lets a test have the envelope decided and an ENTRY then fail. */
+  volatile int http500AfterCalls = Integer.MAX_VALUE;
+  /** From the Nth call on, sleep {@link #slowMs} first (a timeout on an ENTRY's decision). */
+  volatile int slowAfterCalls = Integer.MAX_VALUE;
+  /** role id -> operations, from the real role map; empty when the map is not found (operations then deny). */
+  private final java.util.Map<String, java.util.Set<String>> roleOps = new java.util.HashMap<>();
   final List<JsonNode> inputs = new CopyOnWriteArrayList<>();
   final AtomicInteger calls = new AtomicInteger();
 
   FakePdp(Path interactionsJson) throws IOException {
     this.interactions = JSON.readTree(Files.readString(interactionsJson));
+    try {
+      Path map = Path.of(System.getProperty("loom.repo.root", "../../.."))
+          .resolve("apps/loom-health-cp/src/auth/role-scope-map.v1.json");
+      for (JsonNode role : JSON.readTree(Files.readString(map)).get("roles")) {
+        java.util.Set<String> ops = new java.util.HashSet<>();
+        role.get("operations").forEach(o -> ops.add(o.asText()));
+        roleOps.put(role.get("id").asText(), ops);
+      }
+    } catch (IOException | RuntimeException noRoleMap) {
+      roleOps.clear(); // every role-gated operation then answers role-denied
+    }
     this.server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
     server.createContext("/v1/data/lhds/authz/decision", ex -> {
       byte[] reqBytes = ex.getRequestBody().readAllBytes();
       JsonNode input = JSON.readTree(reqBytes).get("input");
       inputs.add(input);
-      calls.incrementAndGet();
-      Mode m = mode;
+      int callNo = calls.incrementAndGet();
+      Mode m = callNo > http500AfterCalls ? Mode.HTTP_500 : callNo > slowAfterCalls ? Mode.SLOW : mode;
       try {
         if (m == Mode.SLOW) {
           Thread.sleep(slowMs);
@@ -103,6 +120,8 @@ final class FakePdp implements AutoCloseable {
 
   void reset(Mode m) {
     mode = m;
+    http500AfterCalls = Integer.MAX_VALUE;
+    slowAfterCalls = Integer.MAX_VALUE;
     inputs.clear();
     calls.set(0);
   }
@@ -125,6 +144,16 @@ final class FakePdp implements AutoCloseable {
       return new String[] {"false", "tenant-mismatch"};
     }
     String ix = req.get("interaction").asText();
+    if (ix.equals("operation")) {
+      // authz.rego role_has_op + at least one data scope: a held role must LIST the op.
+      String op = req.path("op").asText();
+      boolean held = false;
+      for (JsonNode r : claims.path("lhds_roles")) {
+        held |= roleOps.getOrDefault(r.asText(), java.util.Set.of()).contains(op);
+      }
+      return held && !claims.path("scope").asText("").isBlank()
+          ? new String[] {"true", "permit"} : new String[] {"false", "role-denied"};
+    }
     JsonNode letterNode = interactions.get("fhir").get(ix);
     if (letterNode == null) {
       return new String[] {"false", ix.equals("operation") ? "role-denied" : "unknown-interaction"};

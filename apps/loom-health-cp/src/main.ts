@@ -13,8 +13,10 @@ import { DefaultAzureCredential } from '@azure/identity';
 import { loadIngressCertConfig, scheduleIngressCert } from './tls/ingress-cert.js';
 import { StampIngressTrust } from './tls/stamp-trust.js';
 import { loadTenantArmConfig, tenantArmFromConfig } from './jobs/tenant-arm-config.js';
+import { dicomHostsFromConfig } from './jobs/dicom-tenant-storage.js';
+import { dicomEngineHostFromConfig, loadDicomEngineConfig } from './jobs/dicom-tenant-host.js';
 import { fhirEngineHostFromConfig, loadFhirEngineConfig } from './jobs/fhir-engine-config.js';
-import { loadStampSelfRegistration, scheduleStampSelfRegistration } from './registry/self-register.js';
+import { assertStampBaseMatchesTokenAudience, loadStampSelfRegistration, scheduleStampSelfRegistration } from './registry/self-register.js';
 import { scheduleEngineReconcile } from './jobs/fhir-engine-reconcile.js';
 
 // One JSON line per event. Fields are ids, counts and status codes only: no
@@ -30,13 +32,16 @@ function main(): void {
   let tlsCfg;
   let stampCfg;
   let engineCfg;
+  let dicomCfg;
   try {
     cfg = loadConfig();
     authCfg = loadAuthServerConfig(cfg.cloud);
     tenantCfg = loadTenantArmConfig(cfg.cloud);
     tlsCfg = loadIngressCertConfig(cfg.cloud);
     stampCfg = loadStampSelfRegistration(cfg.cloud);
+    assertStampBaseMatchesTokenAudience(stampCfg, authCfg.fhirEdgeBase);
     engineCfg = loadFhirEngineConfig(cfg.cloud);
+    dicomCfg = loadDicomEngineConfig(cfg.cloud);
   } catch (e) {
     process.stderr.write(`loom-health-cp: ${e instanceof ConfigError ? authoredMessage(e) : 'invalid configuration'}\n`);
     process.exit(1);
@@ -52,10 +57,20 @@ function main(): void {
   const tenantArm = tenantArmFromConfig(tenantCfg, cfg.authorityHost);
   // W2-2b B2c: the per-tenant FHIR engine host (ARM runCommand). Off without its images AND the PDP url.
   let fhirEngine;
+  let fhirEngineHost;
   if (engineCfg && cfg.pdpUrl) {
-    fhirEngine = { host: fhirEngineHostFromConfig(engineCfg, tenantCfg, cfg.authorityHost, { stamps: stores.stamps, tenants: stores.tenants, arm: tenantArm }), pdpUrl: cfg.pdpUrl };
+    fhirEngineHost = fhirEngineHostFromConfig(engineCfg, tenantCfg, cfg.authorityHost, { stamps: stores.stamps, tenants: stores.tenants, arm: tenantArm });
+    fhirEngine = { host: fhirEngineHost, pdpUrl: cfg.pdpUrl };
   } else {
     log('fhir_engine.disabled', { reason: !engineCfg ? 'LOOM_HEALTH_CP_FHIR_IMAGE and LOOM_HEALTH_CP_PG_CLIENT_IMAGE unset' : 'LOOM_HEALTH_CP_PDP_URL unset (an engine without a PDP answers 503)' });
+  }
+  // W3-4: the per-tenant DICOM engine. OFF unless both digest-pinned DICOM images are set (and the FHIR host exists: it provides the PG runner
+  // and the pg client image). The deploy sets them only once the archive image carries the PostgreSQL Entra datasource plugin.
+  let dicomEngineHost;
+  if (fhirEngineHost && engineCfg && dicomCfg) {
+    dicomEngineHost = dicomEngineHostFromConfig(dicomCfg, engineCfg.pgClientImage, tenantCfg, cfg.authorityHost, { stamps: stores.stamps, tenants: stores.tenants, arm: tenantArm }, fhirEngineHost);
+  } else {
+    log('dicom_engine.disabled', { reason: !dicomCfg ? 'LOOM_HEALTH_CP_DICOM_IMAGE and LOOM_HEALTH_CP_DICOM_LDAP_IMAGE unset' : 'the FHIR engine host is off, and it provides the PostgreSQL runner' });
   }
   // Interim until #5495 (Front Door + a trusted cert): the AS patient search trusts the self-signed ingress
   // certificate THIS control plane issued, for the stamp ingress origin only (tls/stamp-trust.ts).
@@ -73,6 +88,8 @@ function main(): void {
     authServer: { ...authServerInitFromConfig(cfg, authCfg), ...(stampTrust ? { fetchFhir: stampTrust.fetch } : {}) },
     tenantArm,
     fhirEngine,
+    // W3-2: DICOM storage jobs; the content-hash table needs the PG Job runner, which is the FHIR engine host, so they are on together.
+    dicom: fhirEngineHost ? { ...dicomHostsFromConfig(tenantCfg, cfg.authorityHost, fhirEngineHost), engine: dicomEngineHost } : undefined,
     log,
   });
   const server = createServer((req, res) => {
@@ -100,7 +117,7 @@ function main(): void {
   // is logged and retried on a timer; the server is already listening and keeps serving.
   let stopSelfRegister = (): void => {};
   if (stampCfg) {
-    stopSelfRegister = scheduleStampSelfRegistration({ registry: app.registry, arm: tenantArm, log }, stampCfg);
+    stopSelfRegister = scheduleStampSelfRegistration({ registry: app.registry, arm: tenantArm, log, jobs: app.jobs }, stampCfg);
   } else {
     log('stamp.self_register_disabled', { reason: 'LOOM_HEALTH_CP_STAMP_ID unset' });
   }

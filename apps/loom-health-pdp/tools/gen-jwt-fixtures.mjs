@@ -75,6 +75,7 @@ const variants = [
   ['fhiruser_system', (c) => { c.sub_type = 'system'; delete c.idp_tid; c.scope = 'system/Observation.rs fhirUser'; c.fhirUser = `${FHIR}/Practitioner/1000`; }],
   // roles / operations
   ['system_exporter', (c) => { c.sub_type = 'system'; delete c.idp_tid; c.scope = 'system/*.rs'; c.lhds_roles = ['fhir-data-exporter']; }],
+  ['system_reader_role', (c) => { c.sub_type = 'system'; delete c.idp_tid; c.scope = 'system/*.rs'; c.lhds_roles = ['fhir-data-reader']; }],
   ['system_no_role', (c) => { c.sub_type = 'system'; delete c.idp_tid; c.scope = 'system/*.rs'; c.lhds_roles = []; }],
   ['system_exporter_no_scope', (c) => { c.sub_type = 'system'; delete c.idp_tid; c.scope = ''; c.lhds_roles = ['fhir-data-exporter']; }],
   ['dicom_reader', (c) => { c.sub_type = 'system'; delete c.idp_tid; c.scope = ''; c.lhds_roles = ['dicom-data-reader']; c.aud = DICOM; }],

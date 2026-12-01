@@ -41,7 +41,8 @@ const ROLE = 'Microsoft.Authorization/roleAssignments';
 describe('tenant.bicep: dedicated FHIR identity (decision 9)', () => {
   const t = compile(pick(process.env.LHDS_TENANT_BICEP, 'tenant.bicep'));
   const fhir = ofType(t, UAMI).find((r) => String(r.name).includes('-fhir'));
-  const cred = ofType(t, FED_CRED);
+  // W3-4 added ONE more credential, on the tenant identity (cp-bicep-dicom-identity.test.ts pins it); this file pins the FHIR one.
+  const cred = ofType(t, FED_CRED).filter((r) => String((r.properties as { subject?: string }).subject).includes(':fhir-'));
 
   it('creates id-lhds-<stamp>-<slug>-fhir, separate from the tenant identity', () => {
     // Breaks if the -fhir identity is dropped, or the FHIR engine reuses id-lhds-<stamp>-<slug> (DICOM/Event Hubs reach).

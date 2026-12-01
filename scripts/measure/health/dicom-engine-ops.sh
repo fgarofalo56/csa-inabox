@@ -3,6 +3,7 @@
 #
 #   ldap   LDAP backup + restore-check + restart probe (ADR-002 pass bar: "LDAP/WildFly cannot be
 #          run as a supportable workload (no clean restart, no backup path)").
+#   storage  W3-2 receipt: STOW then WADO byte-equal (sha256), blob layout, CMK/versioning/soft delete/endpoint suffix. Reads only.
 #   blob   Blob 503-onset probe: ramp concurrent 512 KiB PUTs straight at a storage account and
 #          record the first concurrency step that returns any HTTP 503 (ServerBusy).
 #
@@ -35,7 +36,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$here/dicom-engine-lib.sh"
 
 sub="${1:-}"
-[[ "$sub" == "ldap" || "$sub" == "blob" ]] || die "usage: dicom-engine-ops.sh ldap|blob"
+[[ "$sub" == "ldap" || "$sub" == "blob" || "$sub" == "storage" ]] || die "usage: dicom-engine-ops.sh ldap|blob|storage"
 need_env LHDS_DICOM_RESULTS_DIR LHDS_DICOM_ENV_LABEL
 OUT="$LHDS_DICOM_RESULTS_DIR"
 mkdir -p "$OUT/ops"
@@ -238,8 +239,52 @@ PUT
   fi
 }
 
+# ============================ STORAGE (W3-2) ============================
+# On-stamp receipt for the DICOM storage layout. NOT run in the session that wrote it (no stamp had W3-2 deployed).
+# Reads only: az show/list calls and one STOW + WADO against the gateway. Entra data plane (--auth-mode login) over the
+# private endpoint, so run it from inside the stamp network (an Actions runner on the hub, or the AKS command pod).
+# storage env: LHDS_BLOB_ACCOUNT LHDS_BLOB_RG LHDS_BLOB_CONTAINER(default pixel) LHDS_DICOM_TENANT LHDS_CLOUD(commercial|gov)
+#   LHDS_DICOM_BASE_URL LHDS_DICOM_TOKEN LHDS_DICOM_FILE LHDS_STUDY_UID LHDS_SERIES_UID LHDS_SOP_UID
+# Values that break each check: byte_equal=false; no blob name matching <tenant>/<yyyy>/<study>/<series>/<sop>;
+# keySource != Microsoft.Keyvault; versioning false; a blob endpoint carrying the other cloud's suffix.
+storage_probe() {
+  need_env LHDS_BLOB_ACCOUNT LHDS_BLOB_RG LHDS_DICOM_TENANT LHDS_CLOUD LHDS_DICOM_BASE_URL LHDS_DICOM_TOKEN LHDS_DICOM_FILE LHDS_STUDY_UID LHDS_SERIES_UID LHDS_SOP_UID
+  local container="${LHDS_BLOB_CONTAINER:-pixel}" suffix
+  case "$LHDS_CLOUD" in
+    commercial) suffix="core.windows.net" ;;
+    gov) suffix="core.usgovcloudapi.net" ;;
+    *) die "LHDS_CLOUD must be commercial or gov" ;;
+  esac
+  local here_py; here_py="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/dicom-storage-roundtrip.py"
+  # 1) STOW then WADO, sha256 compared.
+  local rt rc=0
+  rt="$(python "$here_py")" || rc=$?
+  echo "$rt"
+  metric "$M" storage_byte_equal "$(printf '%s\n' "$rt" | sed -n 's/^byte_equal=//p' | head -1 | grep . || echo unknown)" bool "$CTX; roundtrip_rc=$rc"
+  [[ "$rc" -eq 0 ]] || die "STOW/WADO round trip failed or the bytes differ (see output above)"
+  # 2) The blob listing matches the tenant-year layout.
+  local names n_match pat
+  pat="^${LHDS_DICOM_TENANT}/[0-9]{4}/${LHDS_STUDY_UID//./\\.}/${LHDS_SERIES_UID//./\\.}/${LHDS_SOP_UID//./\\.}\$"
+  names="$(az storage blob list --auth-mode login --account-name "$LHDS_BLOB_ACCOUNT" --blob-endpoint "https://$LHDS_BLOB_ACCOUNT.blob.$suffix" \
+    -c "$container" --prefix "$LHDS_DICOM_TENANT/" --query '[].name' -o tsv)"
+  n_match="$(printf '%s\n' "$names" | grep -Ec "$pat" || true)"
+  metric "$M" storage_layout_matches "$n_match" count "$CTX; pattern=<tenant>/<yyyy>/<study>/<series>/<sop>"
+  [[ "$n_match" -ge 1 ]] || die "no blob under $LHDS_DICOM_TENANT/ matches the documented layout for the instance just stored"
+  # 3) Posture: CMK, versioning, soft delete, public access, shared key, endpoint suffix.
+  local acct bsp
+  acct="$(az storage account show -n "$LHDS_BLOB_ACCOUNT" -g "$LHDS_BLOB_RG" --query '[encryption.keySource,publicNetworkAccess,allowSharedKeyAccess,primaryEndpoints.blob]' -o tsv)"
+  bsp="$(az storage account blob-service-properties show --account-name "$LHDS_BLOB_ACCOUNT" -g "$LHDS_BLOB_RG" --query '[isVersioningEnabled,deleteRetentionPolicy.enabled,deleteRetentionPolicy.days]' -o tsv)"
+  metric "$M" storage_posture "$(printf '%s %s' "$acct" "$bsp" | tr '\t\n' '  ')" fields "$CTX; order=keySource publicNetwork sharedKey blobEndpoint versioning softDelete softDeleteDays"
+  printf '%s\n' "$acct" | head -1 | grep -qx 'Microsoft.Keyvault' || die "encryption keySource is not Microsoft.Keyvault (CMK)"
+  printf '%s\n' "$acct" | grep -q "^https://$LHDS_BLOB_ACCOUNT\\.blob\\.${suffix//./\\.}/" || die "blob endpoint is not on .blob.$suffix for LHDS_CLOUD=$LHDS_CLOUD"
+  printf '%s\n' "$bsp" | head -1 | grep -qix 'true' || die "blob versioning is not on"
+  printf '%s\n' "$bsp" | sed -n 2p | grep -qix 'true' || die "blob soft delete is not on"
+  echo "storage probe passed: byte-equal, layout matched ($n_match), CMK, versioning, soft delete, endpoint suffix .blob.$suffix"
+}
+
 case "$sub" in
   ldap) ldap_probe ;;
   blob) blob_probe ;;
+  storage) storage_probe ;;
 esac
 echo "metrics: $M"

@@ -1,6 +1,8 @@
 package ai.loom.health.fhir.partition;
 
+import ca.uhn.fhir.jpa.model.config.PartitionSettings;
 import ca.uhn.fhir.rest.server.RestfulServer;
+import ca.uhn.fhir.rest.server.interceptor.partition.RequestTenantPartitionInterceptor;
 import ca.uhn.fhir.rest.server.tenant.ITenantIdentificationStrategy;
 import ca.uhn.fhir.rest.server.tenant.UrlBaseTenantIdentificationStrategy;
 import java.lang.reflect.Field;
@@ -38,24 +40,34 @@ public class LoomTenantStrategyConfiguration {
   private static final Logger LOG = LoggerFactory.getLogger("ai.loom.health.fhir.partition");
 
   @Bean
-  public static SmartInitializingSingleton loomTenantStrategyInstaller(ObjectProvider<RestfulServer> server) {
+  public static SmartInitializingSingleton loomTenantStrategyInstaller(ObjectProvider<RestfulServer> server,
+      ObjectProvider<PartitionSettings> settings) {
     return () -> {
       RestfulServer rs = server.getIfAvailable();
       if (rs == null) {
         throw new IllegalStateException("tenant-strategy.install-failed: no RestfulServer bean in the context");
       }
-      LOG.info(install(rs));
+      PartitionSettings ps = settings.getIfAvailable();
+      if (ps == null) {
+        throw new IllegalStateException("tenant-strategy.install-failed: no PartitionSettings bean in the context");
+      }
+      LOG.info(install(rs, ps));
     };
   }
 
-  /** Returns the JSON log line; throws when the engine must not start. Separated so it is tested without Spring. */
+  /** Without settings the tenant-partition interceptor is not swapped (tests without Spring); the Spring path always passes them. */
   public static String install(RestfulServer rs) {
+    return install(rs, null);
+  }
+
+  /** Returns the JSON log line; throws when the engine must not start. Separated so it is tested without Spring. */
+  public static String install(RestfulServer rs, PartitionSettings settings) {
     ITenantIdentificationStrategy current = current(rs);
     if (current == null) {
       return "{\"event\":\"tenant-strategy.skipped\",\"reason\":\"request tenant partitioning is off\"}";
     }
     if (current instanceof LoomTenantIdentificationStrategy) {
-      registerPathInterceptor(rs);
+      registerPathInterceptor(rs, settings);
       return "{\"event\":\"tenant-strategy.installed\",\"replaced\":\"none\"}";
     }
     if (current.getClass() != UrlBaseTenantIdentificationStrategy.class) {
@@ -68,16 +80,30 @@ public class LoomTenantStrategyConfiguration {
       throw new IllegalStateException("tenant-strategy.install-failed: read-back is "
           + (after == null ? "null" : after.getClass().getName()));
     }
-    registerPathInterceptor(rs);
+    registerPathInterceptor(rs, settings);
     return "{\"event\":\"tenant-strategy.installed\",\"replaced\":\"" + current.getClass().getName() + "\"}";
   }
 
   /** The strategy's companion (see {@link ImpliedDefaultPathInterceptor}); registered at most once per server. */
-  private static void registerPathInterceptor(RestfulServer rs) {
-    boolean present = rs.getInterceptorService().getAllRegisteredInterceptors().stream()
-        .anyMatch(i -> i instanceof ImpliedDefaultPathInterceptor);
+  private static void registerPathInterceptor(RestfulServer rs, PartitionSettings settings) {
+    registerOnce(rs, ImpliedDefaultPathInterceptor.class, ImpliedDefaultPathInterceptor::new);
+    // #5497: refuses a batch/transaction entry that switches partition; see BundlePartitionGuardInterceptor.
+    registerOnce(rs, BundlePartitionGuardInterceptor.class, BundlePartitionGuardInterceptor::new);
+    if (settings != null) {
+      // Exactly one tenant-partition interceptor: drop the starter's, register ours (IDENTIFY_ANY check first).
+      for (Object i : new java.util.ArrayList<>(rs.getInterceptorService().getAllRegisteredInterceptors())) {
+        if (i instanceof RequestTenantPartitionInterceptor && !(i instanceof LoomTenantPartitionInterceptor)) {
+          rs.getInterceptorService().unregisterInterceptor(i);
+        }
+      }
+      registerOnce(rs, LoomTenantPartitionInterceptor.class, () -> new LoomTenantPartitionInterceptor(settings));
+    }
+  }
+
+  private static <T> void registerOnce(RestfulServer rs, Class<T> type, java.util.function.Supplier<T> make) {
+    boolean present = rs.getInterceptorService().getAllRegisteredInterceptors().stream().anyMatch(type::isInstance);
     if (!present) {
-      rs.getInterceptorService().registerInterceptor(new ImpliedDefaultPathInterceptor());
+      rs.getInterceptorService().registerInterceptor(make.get());
     }
   }
 

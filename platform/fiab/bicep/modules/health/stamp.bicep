@@ -93,6 +93,12 @@ param issuedTlsSecretUri string = ''
 @maxValue(1000000)
 param wafClientRateLimitPerMinute int = 6000
 
+@description('#5495: Front Door Premium reaches the FHIR edge router through a Private Link Service on the AKS internal load balancer. true = the network gets the NAT subnet for that service (the service itself is created by AKS from the edge router Service annotations). The stamp App Gateway gets NO Private Link configuration (it is network-isolated and ARM refuses one, #5560). Decided by health.bicep from inputs only.')
+param fhirPlsEnabled bool = false
+
+@description('#5495 decision 3: the gateway public listener is reachable from Front Door only (NSG, network.bicep). deploy-health sets it after a fail-closed read through Front Door.')
+param publicListenerLocked bool = false
+
 @description('Audit blob retention in days applied as an Unlocked version-level immutability policy. 2190 = 6 years (45 CFR 164.316). Locking is irreversible and left to the operator.')
 param auditRetentionDays int = 2190
 
@@ -219,6 +225,8 @@ module network 'network.bicep' = {
     egressMode: egressMode
     acrLoginServer: acrLoginServer
     acrPrivateLinkEnabled: acrPrivateLinkEnabled
+    fhirPlsEnabled: fhirPlsEnabled
+    publicListenerLocked: publicListenerLocked
     extraAllowedFqdns: extraAllowedFqdns
     extraDnsLinkVnetIds: extraDnsLinkVnetIds
     tags: stampTags
@@ -454,6 +462,11 @@ output stamp object = {
   ingressTlsSecretUri: ingress.outputs.tlsSecretUri
   ingressTlsExpectedIssuedSecretUri: ingress.outputs.tlsExpectedIssuedSecretUri
   wafPolicyId: ingress.outputs.wafPolicyId
+  ingressGatewayId: ingress.outputs.gatewayId
+  // #5495: the FHIR edge router's Private Link Service (the Front Door origin). AKS creates it in the node resource group, named by the Service annotation; the NAT subnet is network.bicep snet-fhir-pls. plsSubnetName is empty when fhirPlsEnabled is false.
+  aksNodeResourceGroup: aks.outputs.nodeResourceGroup
+  plsSubnetName: network.outputs.plsSubnetName
+  ingressPublicListenerLocked: publicListenerLocked
 }
 
 @description('Stamp PG role-job identity (#5422 decision 10): a PostgreSQL Entra administrator federated to the ServiceAccount loom-health/lhds-pg-admin. The control plane reads it from the lhds-stamp-<id> deployment outputs.')

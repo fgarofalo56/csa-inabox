@@ -69,6 +69,14 @@ on:
         description: 'Reconcile an LHDS stamp that already exists in this subscription. Default false: if an rg-csa-loom-health-* group exists the run refuses rather than silently adopting or duplicating it (deploy-integrity R5). The hub itself (registry + Container Apps environment) must already exist either way.'
         type: boolean
         default: false
+      unlock_public_listener:
+        description: 'Deploy the stamp App Gateway public listener UNLOCKED and skip the lock phase (#5495). Default false: once the FHIR path through Front Door has been verified, the listener is locked to Front Door and every later run keeps it locked. true = the explicit way back if the Front Door path is ever broken; the Internet path to the gateway is open until the next run without it.'
+        type: boolean
+        default: false
+      fhir_via_front_door:
+        description: 'Serve the tenant FHIR base through Front Door Premium over a Private Link Service on the FHIR edge router AKS internal load balancer (#5495). Default true since the live receipt (deploy-health run 46570027031). The stamp App Gateway is NOT involved (it is network-isolated and takes no Private Link, #5560). true = create the Front Door FHIR origin and route once AKS has created the service, approve the one private-endpoint connection Front Door raises, verify the FHIR base through Front Door, then lock the gateway public listener. false = none of that: the FHIR base stays the stamp ingress URL (self-signed) and nothing is locked.'
+        type: boolean
+        default: true
       override_estate_pause:
         description: 'Apply even though the estate is PAUSED or its state is unknown. Default false: a full run then stands down and applies nothing. true = you accept that.'
         type: boolean
@@ -674,10 +682,79 @@ jobs:
           echo "::notice::FHIR engine image pinned: $PIN (the content of $REF now, signature verified)."
           echo "FHIR engine image pinned: loom-health-fhir@$DIGESTS (resolved from $REF in $ACR, signature verified)." >> "$GITHUB_STEP_SUMMARY"
 
+      # PUBLIC LISTENER LOCK STATE (#5495 decision 3). Once the stamp App Gateway public listener is locked to Front Door
+      # (NSG rule deny-internet-inbound, network.bicep), EVERY later deploy must keep passing publicListenerLocked=true: a
+      # redeploy without it would re-open the Internet path that bypasses the Front Door WAF. So the state is READ from the
+      # estate, not remembered. Greenfield (no stamp resource group) is unlocked. A stamp whose NSG cannot be read is an
+      # UNKNOWN and fails the run (R6/R7): it must not default to either answer. unlock_public_listener=true is the explicit
+      # way back if the Front Door path is ever broken (it forces unlocked and skips the lock phase).
+      - name: Read the stamp public-listener lock state
+        id: lockstate
+        if: ${{ steps.verdict.outputs.standdown != 'true' }}
+        env:
+          UNLOCK: ${{ inputs.unlock_public_listener }}
+          FHIR_FD: ${{ inputs.fhir_via_front_door }}
+        run: |
+          set -uo pipefail
+          set +e
+          if [ "$FHIR_FD" != "true" ]; then
+            echo "locked=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::fhir_via_front_door is false: no Front Door FHIR route was deployed and no lock NSG rules exist, so there is no lock state to read. The public listener is deployed as before #5495."
+            exit 0
+          fi
+          if [ "$UNLOCK" = "true" ]; then
+            echo "locked=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::unlock_public_listener=true: the gateway public listener is deployed UNLOCKED and the lock phase is skipped. The Internet path to the gateway is open until the next run without this input."
+            exit 0
+          fi
+          P=$(jq '.parametersJson | fromjson | .parameters' temp/params.json 2> temp/lock-params.err)
+          STAMP=$(printf '%s' "$P" | jq -r '.healthConfig.value.stampName // "dev01"')
+          LOC=$(printf '%s' "$P" | jq -r '(.boundary.value // "") as $b | .healthConfig.value.location // (if ($b == "GCC-High" or $b == "IL5" or $b == "DoD") then "usgovarizona" else .location.value end) // ""')
+          if [ -z "$STAMP" ] || [ "$STAMP" = "null" ] || [ -z "$LOC" ] || [ "$LOC" = "null" ]; then
+            echo "::error::The params file gave stamp '$STAMP' and region '$LOC', so the stamp resource group cannot be named and the public-listener lock state cannot be read. Nothing was deployed."
+            exit 1
+          fi
+          RG="rg-csa-loom-health-${STAMP}-${LOC}"
+          az group exists -n "$RG" > temp/lock-rgx.txt 2> temp/lock-rgx.err
+          RC=$?
+          if [ "$RC" != "0" ]; then
+            echo "::error::Could not check whether $RG exists (az: $(head -c 300 temp/lock-rgx.err)). The lock state is UNKNOWN, and a redeploy on a wrong guess would re-open or wrongly close the gateway. Nothing was deployed."
+            exit 1
+          fi
+          if [ "$(tr -d '\r\n' < temp/lock-rgx.txt)" != "true" ]; then
+            echo "locked=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::No $RG yet (greenfield): the public listener starts unlocked and is locked after the Front Door path is verified."
+            exit 0
+          fi
+          NSG="nsg-lhds-${STAMP}-agw"
+          az network nsg show -g "$RG" -n "$NSG" --query "securityRules[].name" -o json > temp/lock-nsg.json 2> temp/lock-nsg.err
+          RC=$?
+          if [ "$RC" != "0" ]; then
+            if grep -qiE 'ResourceNotFound|could not be found' temp/lock-nsg.err; then
+              echo "locked=false" >> "$GITHUB_OUTPUT"
+              echo "::notice::$RG exists but has no $NSG yet (a partial stamp): treated as unlocked."
+              exit 0
+            fi
+            echo "::error::Could not read the gateway NSG $NSG in $RG (az exit $RC: $(head -c 300 temp/lock-nsg.err)). The lock state is UNKNOWN. Not defaulting to either answer. Nothing was deployed."
+            exit 1
+          fi
+          if jq -e 'index("deny-internet-inbound") != null' temp/lock-nsg.json > /dev/null 2>&1; then
+            echo "locked=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::The gateway public listener is already LOCKED to Front Door; this run keeps it locked."
+          elif jq -e 'index("allow-https-http-inbound") != null' temp/lock-nsg.json > /dev/null 2>&1; then
+            echo "locked=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::The gateway public listener is currently open (Internet allow rule present)."
+          else
+            echo "::error::$NSG has neither deny-internet-inbound nor allow-https-http-inbound ($(jq -c . temp/lock-nsg.json | head -c 300)), so its lock state cannot be classified. Nothing was deployed."
+            exit 1
+          fi
+
       - name: Bicep what-if
         if: ${{ steps.verdict.outputs.standdown != 'true' && inputs.run_mode != 'full' }}
         env:
           PF: ${{ steps.params.outputs.pf }}
+          LOCKED: ${{ steps.lockstate.outputs.locked }}
+          FHIR_FD: ${{ inputs.fhir_via_front_door }}
           HUB_LOCATION: ${{ steps.params.outputs.hub_location }}
         run: |
           set -uo pipefail
@@ -685,7 +762,7 @@ jobs:
           if [ -f temp/cp.json ]; then CP_ARG=(--parameters controlPlaneConfig=@temp/cp.json); fi
           az deployment sub what-if --name "lhds-whatif-${GITHUB_RUN_ID}" --location "$HUB_LOCATION" \
             --template-file platform/fiab/bicep/health.bicep --parameters "$PF" \
-            --parameters healthEnabled=true adminEntraGroupId="$ADMIN_GROUP" "${CP_ARG[@]}" > temp/whatif.out 2> temp/whatif.err
+            --parameters healthEnabled=true adminEntraGroupId="$ADMIN_GROUP" publicListenerLocked="${LOCKED:-false}" fhirViaFrontDoorEnabled="${FHIR_FD:-false}" "${CP_ARG[@]}" > temp/whatif.out 2> temp/whatif.err
           RC=$?
           cat temp/whatif.out
           if [ "$RC" != "0" ]; then
@@ -698,6 +775,8 @@ jobs:
         if: ${{ steps.verdict.outputs.standdown != 'true' && inputs.run_mode == 'full' }}
         env:
           PF: ${{ steps.params.outputs.pf }}
+          LOCKED: ${{ steps.lockstate.outputs.locked }}
+          FHIR_FD: ${{ inputs.fhir_via_front_door }}
           HUB_LOCATION: ${{ steps.params.outputs.hub_location }}
           FHIR_DIGEST: ${{ steps.fhirdigest.outputs.digest }}
         run: |
@@ -714,7 +793,7 @@ jobs:
           if [ -n "$FHIR_DIGEST" ]; then FHIR_ARG=(--parameters fhirImageDigest="$FHIR_DIGEST"); fi
           az deployment sub create --name "lhds-${GITHUB_RUN_ID}" --location "$HUB_LOCATION" \
             --template-file platform/fiab/bicep/health.bicep --parameters "$PF" \
-            --parameters healthEnabled=true adminEntraGroupId="$ADMIN_GROUP" "${CP_ARG[@]}" "${FHIR_ARG[@]}" \
+            --parameters healthEnabled=true adminEntraGroupId="$ADMIN_GROUP" publicListenerLocked="${LOCKED:-false}" fhirViaFrontDoorEnabled="${FHIR_FD:-false}" "${CP_ARG[@]}" "${FHIR_ARG[@]}" \
             --query properties.outputs -o json > temp/outputs.json 2> temp/apply.err
           RC=$?
           if [ "$RC" != "0" ]; then
@@ -775,9 +854,19 @@ jobs:
             echo "::error::A Front Door profile was resolved but the deployment reports the issuer is NOT served through it: $(jq -c '.healthIssuerState.value' temp/outputs.json | head -c 600)"
             exit 1
           fi
-          bash scripts/csa-loom/approve-cae-private-endpoints.sh --cae-id "$CAE_ID" --require-one
+          # #5558: approve only the connection carrying the issuer origin's request message (afd-issuer.bicep) from an eafd-* endpoint in
+          # another subscription; any other Pending connection fails the run.
+          bash scripts/csa-loom/approve-cae-private-endpoints.sh --cae-id "$CAE_ID" --require-one --request-message 'Front Door Premium -> ACA env (LHDS authorization server issuer)'
           # The script exits 0 only when no connection remains Pending (it re-reads the list).
           echo "::notice::Front Door private-endpoint connection(s) on the hub environment approved; none pending."
+
+      # fhir_via_front_door=false (opt-out): no Front Door FHIR route, no Private Link Service request, no lock was deployed. Say so in
+      # the log; the Private Link Service read, origin, approve, Front Door verify and lock steps below are skipped by their conditions
+      # and never claim a lock.
+      - name: Note that the FHIR base is not served through Front Door
+        if: ${{ steps.verdict.outputs.standdown != 'true' && inputs.run_mode == 'full' && inputs.fhir_via_front_door != true }}
+        run: |
+          echo "::notice::fhir_via_front_door is false (opt-out): the tenant FHIR base stays the stamp ingress URL (self-signed certificate). SKIPPED: the Private Link Service read, the Front Door origin and route, the private-endpoint approval, the FHIR path verification through Front Door, the lock of the public listener. The gateway public listener is NOT locked (no lock was deployed). unlock_public_listener has no effect."
 
       # Prove the issuer answers through Front Door (the receipt for #5410), with a negative control:
       # the route is /auth/* only, so /api/health/* must NOT be served on the same host. Bounded wait (Front
@@ -985,6 +1074,8 @@ jobs:
         if: ${{ steps.verdict.outputs.standdown != 'true' && inputs.run_mode == 'full' && (steps.tlswait.outputs.wait == 'true' || steps.pdpkey.outputs.fetched == 'true') }}
         env:
           PF: ${{ steps.params.outputs.pf }}
+          LOCKED: ${{ steps.lockstate.outputs.locked }}
+          FHIR_FD: ${{ inputs.fhir_via_front_door }}
           HUB_LOCATION: ${{ steps.params.outputs.hub_location }}
           TLS_URI: ${{ steps.tlswait.outputs.uri }}
           PDP_FETCHED: ${{ steps.pdpkey.outputs.fetched }}
@@ -1007,7 +1098,7 @@ jobs:
           if [ -n "$FHIR_DIGEST" ]; then FHIR_ARG=(--parameters fhirImageDigest="$FHIR_DIGEST"); fi
           az deployment sub create --name "lhds-${GITHUB_RUN_ID}-tls" --location "$HUB_LOCATION" \
             --template-file platform/fiab/bicep/health.bicep --parameters "$PF" \
-            --parameters healthEnabled=true adminEntraGroupId="$ADMIN_GROUP" "${TLS_ARG[@]}" "${CP_ARG[@]}" "${FHIR_ARG[@]}" \
+            --parameters healthEnabled=true adminEntraGroupId="$ADMIN_GROUP" publicListenerLocked="${LOCKED:-false}" fhirViaFrontDoorEnabled="${FHIR_FD:-false}" "${TLS_ARG[@]}" "${CP_ARG[@]}" "${FHIR_ARG[@]}" \
             --query properties.outputs -o json > temp/outputs-phase2.json 2> temp/apply2.err
           RC=$?
           if [ "$RC" != "0" ]; then
@@ -1039,7 +1130,9 @@ jobs:
       # The gateway is public: prove it presents a certificate for ITS OWN FQDN, not just that a
       # listener exists. Bounded retries (the gateway applies the new listener asynchronously).
       - name: Verify the ingress presents the issued certificate
-        if: ${{ steps.verdict.outputs.standdown != 'true' && inputs.run_mode == 'full' && steps.tlswait.outputs.wait == 'true' }}
+        # Skipped on a stamp whose public listener is LOCKED to Front Door (#5495): this check connects from the Internet, which is
+        # exactly the path the lock closes. The FHIR path is then proven through Front Door by the verify steps at the end.
+        if: ${{ steps.verdict.outputs.standdown != 'true' && inputs.run_mode == 'full' && steps.tlswait.outputs.wait == 'true' && steps.lockstate.outputs.locked != 'true' }}
         run: |
           set -uo pipefail
           set +e
@@ -1386,6 +1479,309 @@ jobs:
             exit 1
           fi
           echo "FHIR edge router: manifest applied, $NS/$DEP rolled out in $CLUSTER, and its internal load balancer reports $ILB (read back). Discovery proxied: $(jq -r '.healthEdgeState.value.discoveryProxied' temp/outputs.json). Not established here: a request through the stamp ingress." >> "$GITHUB_STEP_SUMMARY"
+
+      # TENANT FHIR BASE VIA FRONT DOOR (#5495), the Private Link Service path. The origin is a Private Link Service that AKS creates on the
+      # FHIR edge router's internal load balancer when the router manifest is APPLIED (the step above), so the origin and route cannot be
+      # part of the health.bicep deployment: the service does not exist yet when it runs. Three steps, in this order: read the service back
+      # (and prove it fronts the router's pinned internal load balancer address), deploy the Front Door origin + route onto it, approve the
+      # one connection Front Door raises. The stamp App Gateway is not involved: it is network-isolated and takes no Private Link (P0 #5560).
+      - name: Read the FHIR edge router Private Link Service back
+        id: fhirpls
+        if: ${{ !cancelled() && steps.edgeapply.outcome == 'success' && steps.verdict.outputs.standdown != 'true' && inputs.run_mode == 'full' && steps.hub.outputs.fd_profile != '' && inputs.fhir_via_front_door == true }}
+        run: |
+          set -uo pipefail
+          set +e
+          if [ "$(jq -r '.healthFhirEdgeState.value.viaFrontDoor' temp/outputs.json)" != "true" ]; then
+            echo "::error::A Front Door profile was resolved but the deployment reports the tenant FHIR base is NOT served through it: $(jq -c '.healthFhirEdgeState.value' temp/outputs.json | head -c 600)"
+            exit 1
+          fi
+          if [ "$(jq -r '.healthEdgeState.value.deployed' temp/outputs.json)" != "true" ]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::The FHIR edge router was not deployed by this run, so it has no Private Link Service and the Front Door origin and route are NOT created. The verify step reports this and the public listener is NOT locked."
+            exit 0
+          fi
+          PLS_ID=$(jq -r '.healthFhirEdgeState.value.privateLinkService.id // ""' temp/outputs.json)
+          ILB=$(jq -r '.healthEdgeState.value.ilbIp // ""' temp/outputs.json)
+          if [ -z "$PLS_ID" ] || [ -z "$ILB" ]; then
+            echo "::error::healthFhirEdgeState carries no Private Link Service id ('$PLS_ID') or healthEdgeState no ilbIp ('$ILB'). This is a template defect."
+            exit 1
+          fi
+          # The service is created by the AKS cloud provider shortly AFTER the Service is applied: bounded wait, every az exit classified.
+          OK=0
+          for i in $(seq 1 "${PLS_ATTEMPTS:-24}"); do
+            az network private-link-service show --ids "$PLS_ID" -o json > temp/pls.json 2> temp/pls.err
+            RC=$?
+            if [ "$RC" != "0" ]; then
+              if grep -qiE 'ResourceNotFound|could not be found|was not found' temp/pls.err; then
+                echo "attempt $i: the Private Link Service does not exist yet (the AKS cloud provider creates it after the Service is applied)"
+              else
+                echo "::error::Could not READ the Private Link Service $PLS_ID (az exit $RC: $(head -c 300 temp/pls.err)). Not established: whether it exists. The deploy identity needs read on the AKS node resource group."
+                exit 1
+              fi
+            elif [ "$(jq -r '.provisioningState // ""' temp/pls.json)" = "Succeeded" ]; then
+              OK=1
+              break
+            else
+              echo "attempt $i: provisioningState is '$(jq -r '.provisioningState // "unknown"' temp/pls.json)'"
+            fi
+            sleep 15
+          done
+          if [ "$OK" != "1" ]; then
+            echo "::error::The Private Link Service $PLS_ID did not reach Succeeded within ${PLS_ATTEMPTS:-24} attempts 15s apart. The router Service is applied and its load balancer reported $ILB, so the cause is on the AKS side: read the Service events (kubectl describe service in the loom-health-edge namespace, through az aks command invoke) for a failure to create the Private Link Service (the cluster identity needs Network Contributor on the stamp virtual network, and the NAT subnet needs Private Link service network policies Disabled). The Front Door origin is NOT created."
+            exit 1
+          fi
+          # It must front the router's PINNED address, not some other frontend of the load balancer.
+          FE=$(jq -r '.loadBalancerFrontendIpConfigurations[0].id // ""' temp/pls.json)
+          if [ -z "$FE" ]; then
+            echo "::error::The Private Link Service has no load balancer frontend IP configuration, so it fronts nothing."
+            exit 1
+          fi
+          # `az network lb frontend-ip show` does NOT take --ids (measured, deploy-health run 46526938579: "the following arguments
+          # are required: --lb-name, --resource-group/-g, -n/--name"), so the id is split into its parts. A shape that does not
+          # parse is refused, never guessed.
+          FE_RE='^/subscriptions/([^/]+)/resourceGroups/([^/]+)/providers/Microsoft\.Network/loadBalancers/([^/]+)/frontendIPConfigurations/([^/]+)$'
+          if [[ ! "$FE" =~ $FE_RE ]]; then
+            echo "::error::The Private Link Service frontend IP configuration id '$FE' is not a load balancer frontend id, so its address cannot be read. The Front Door origin is NOT created."
+            exit 1
+          fi
+          az network lb frontend-ip show --subscription "${BASH_REMATCH[1]}" -g "${BASH_REMATCH[2]}" --lb-name "${BASH_REMATCH[3]}" -n "${BASH_REMATCH[4]}" \
+            --query privateIPAddress -o tsv > temp/pls-fe-ip.txt 2> temp/pls-fe.err
+          RC=$?
+          GOTIP=$(tr -d '\r\n ' < temp/pls-fe-ip.txt)
+          if [ "$RC" != "0" ] || [ "$GOTIP" != "$ILB" ]; then
+            echo "::error::The Private Link Service fronts load balancer address '${GOTIP:-unreadable}' (az exit $RC: $(head -c 200 temp/pls-fe.err)), not the router's $ILB. Front Door would reach the wrong backend, or none. The Front Door origin is NOT created."
+            exit 1
+          fi
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+          echo "::notice::Private Link Service $PLS_ID is Succeeded and fronts the router's internal load balancer address $ILB (read back)."
+
+      - name: Create the Front Door FHIR origin and route on the Private Link Service
+        id: fhirorigin
+        if: ${{ !cancelled() && steps.fhirpls.outputs.ready == 'true' && steps.verdict.outputs.standdown != 'true' && inputs.run_mode == 'full' }}
+        run: |
+          set -uo pipefail
+          set +e
+          C=temp/fhir-completion.json
+          jq -c '.healthFhirEdgeState.value.completion // {}' temp/outputs.json > "$C"
+          for K in subscriptionId resourceGroup profileName stampName plsId plsLocation originHostName; do
+            if [ -z "$(jq -r --arg k "$K" '.[$k] // ""' "$C")" ]; then
+              echo "::error::healthFhirEdgeState.completion has no '$K' ($(head -c 300 "$C")). This is a template defect; the Front Door origin is NOT created."
+              exit 1
+            fi
+          done
+          jq -c '.tags // {}' "$C" > temp/fhir-tags.json
+          az deployment group create --name "lhds-${GITHUB_RUN_ID}-fhir-origin" \
+            --subscription "$(jq -r .subscriptionId "$C")" --resource-group "$(jq -r .resourceGroup "$C")" \
+            --template-file platform/fiab/bicep/modules/health/afd-fhir.bicep \
+            --parameters profileName="$(jq -r .profileName "$C")" stampName="$(jq -r .stampName "$C")" plsReady=true plsId="$(jq -r .plsId "$C")" \
+              plsLocation="$(jq -r .plsLocation "$C")" originHostName="$(jq -r .originHostName "$C")" tags=@temp/fhir-tags.json \
+            --query properties.outputs -o json > temp/fhir-origin.json 2> temp/fhir-origin.err
+          RC=$?
+          if [ "$RC" != "0" ]; then
+            echo "::error::Creating the Front Door FHIR origin and route failed (az exit $RC): $(head -c 900 temp/fhir-origin.err). The endpoint, WAF policy and Private Link Service exist; the route does not, so the FHIR host answers 404 and the public listener is NOT locked."
+            exit 1
+          fi
+          MSG=$(jq -r '.requestMessage.value // ""' temp/fhir-origin.json)
+          if [ -z "$MSG" ] || [ "$(jq -r '.originDeployed.value' temp/fhir-origin.json)" != "true" ]; then
+            echo "::error::The origin deployment reported no request message or no origin (originDeployed=$(jq -r '.originDeployed.value' temp/fhir-origin.json)). Without the message the private-endpoint connection cannot be told from anyone else's, so nothing is approved."
+            exit 1
+          fi
+          echo "message=$MSG" >> "$GITHUB_OUTPUT"
+          echo "::notice::Front Door FHIR origin and route created on the Private Link Service; the connection is Pending until the next step approves it."
+
+      # Approve ONLY the connection Front Door raised (private endpoint id shape + subscription + the origin's exact request message) and fail the
+      # run on any other connection that is Pending or Approved (#5558). Same idea as the hub-environment step: idempotent, every az exit
+      # classified, an unreadable list is an UNKNOWN. --require-one: Front Door is known to be in play.
+      - name: Approve the Front Door private-endpoint connection on the Private Link Service
+        id: fhirapprove
+        if: ${{ !cancelled() && steps.fhirorigin.outcome == 'success' && steps.verdict.outputs.standdown != 'true' && inputs.run_mode == 'full' }}
+        env:
+          REQUEST_MESSAGE: ${{ steps.fhirorigin.outputs.message }}
+        run: |
+          set -uo pipefail
+          PLS_ID=$(jq -r '.healthFhirEdgeState.value.privateLinkService.id // ""' temp/outputs.json)
+          if [ -z "$PLS_ID" ] || [ -z "$REQUEST_MESSAGE" ]; then
+            echo "::error::No Private Link Service id ('$PLS_ID') or no request message, so the Front Door connection cannot be told from anyone else's. Nothing was approved."
+            exit 1
+          fi
+          bash scripts/csa-loom/approve-pls-private-endpoints.sh --pls-id "$PLS_ID" --request-message "$REQUEST_MESSAGE" --require-one
+          echo "::notice::Front Door private-endpoint connection on the Private Link Service approved; no other connection is Pending or Approved."
+
+      # FHIR BASE THROUGH FRONT DOOR (#5495). The router and the approved connection (the previous steps) are the origin's last hops, so
+      # this is the first moment the whole path can be read: Front Door -> Private Link Service -> internal LB -> router (no gateway). /healthz is the router's
+      # own liveness location (200, body "ok", no data). curl has no -k: a 200 also proves Front Door presents a TRUSTED certificate,
+      # the defect this lane fixes. Bounded (a new Front Door route takes about 10 minutes to reach the edge, measured on the issuer
+      # route) and fail-closed with a message that says what was and was not established. This does NOT prove an engine answers:
+      # that is the CRUD probe's and Inferno's receipt through this host.
+      - name: Verify the FHIR base through Front Door
+        id: fhirverify
+        # steps.fhirpls.outputs.ready == 'false' (written ONLY when the router was not deployed) lets that branch below report itself; whenever
+        # the origin was created the connection must have been approved (a failed approval fails the run and the lock never starts). A FAILED
+        # read-back writes no ready at all, so this step is skipped instead of waiting ~12 min on an origin that was never created (run 46526938579).
+        if: ${{ !cancelled() && steps.edgeapply.outcome == 'success' && (steps.fhirapprove.outcome == 'success' || steps.fhirpls.outputs.ready == 'false') &&steps.verdict.outputs.standdown != 'true' && inputs.run_mode == 'full' && steps.hub.outputs.fd_profile != '' && inputs.fhir_via_front_door == true }}
+        env:
+          # A tenant slug whose engine is reachable through this FHIR host (#5591). Optional; unset = the implementation.url check below is reported NOT EXERCISED.
+          VERIFY_TENANT: ${{ vars.LOOM_HEALTH_FHIR_VERIFY_TENANT || '' }}
+          IMPL_ATTEMPTS: ${{ vars.LOOM_HEALTH_FHIR_IMPL_ATTEMPTS || '40' }}
+        run: |
+          set -uo pipefail
+          set +e
+          if [ "$(jq -r '.healthFhirEdgeState.value.viaFrontDoor' temp/outputs.json)" != "true" ]; then
+            echo "::error::A Front Door profile was resolved but the deployment reports the tenant FHIR base is NOT served through it: $(jq -c '.healthFhirEdgeState.value' temp/outputs.json | head -c 600)"
+            exit 1
+          fi
+          if [ "$(jq -r '.healthEdgeState.value.deployed' temp/outputs.json)" != "true" ]; then
+            echo "verified=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::The FHIR edge router was not deployed by this run, so the Front Door path to it cannot be verified and the public listener is NOT locked. This run is failed by the PDP step below."
+            exit 0
+          fi
+          HOST=$(jq -r '.healthFhirEdgeState.value.frontDoorEndpointHost // ""' temp/outputs.json)
+          if [ -z "$HOST" ]; then
+            echo "::error::The deploy outputs carry no Front Door FHIR host, so the FHIR base cannot be verified and the public listener is NOT locked."
+            exit 1
+          fi
+          OK=0
+          CODE=000
+          START=$SECONDS
+          for i in $(seq 1 "${VERIFY_ATTEMPTS:-48}"); do
+            CODE=$(curl -sS -o temp/fhir-health.txt -w '%{http_code}' --max-time 20 "https://$HOST/healthz" 2> temp/fhir-health.err)
+            if [ "$CODE" = "200" ] && [ "$(tr -d '\r\n ' < temp/fhir-health.txt)" = "ok" ]; then OK=1; break; fi
+            echo "attempt $i: HTTP $CODE (the Front Door route and the Private Link apply asynchronously)"
+            sleep 15
+          done
+          ELAPSED=$((SECONDS - START))
+          if [ "$OK" != "1" ]; then
+            echo "verified=false" >> "$GITHUB_OUTPUT"
+            echo "::error::https://$HOST/healthz did not answer 200 with body 'ok' after ${VERIFY_ATTEMPTS:-48} attempts (about ${ELAPSED}s); the last answer was HTTP $CODE with body '$(head -c 80 temp/fhir-health.txt | tr -d '\r\n')' (curl: $(head -c 200 temp/fhir-health.err)). The deployment succeeded; the FHIR base is NOT verified reachable and the public listener is NOT locked. Not established which hop failed: check the origin health in Front Door, that the Private Link Service connection is Approved, and that the router is Ready."
+            exit 1
+          fi
+          # NEGATIVE CONTROL, single shot and AFTER the positive read: this host serves the FHIR edge only, never the control plane API.
+          NEG=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 "https://$HOST/api/health/tenants" 2> temp/fhir-neg.err)
+          if [ "$NEG" = "200" ] || [ "$NEG" = "401" ] || [ "$NEG" = "403" ]; then
+            echo "verified=false" >> "$GITHUB_OUTPUT"
+            echo "::error::NEGATIVE CONTROL FAILED: https://$HOST/api/health/tenants answered HTTP $NEG, so something other than the FHIR edge router answers on the FHIR host. The public listener is NOT locked."
+            exit 1
+          fi
+          # (#5591) /healthz proves the router answers; it does not prove the ENGINES know this base. The control plane builds the token audience
+          # from the Front Door host while each engine's HAPI_FHIR_SERVER_ADDRESS comes from the stamp registry; if they differ every authenticated
+          # request is denied audience-mismatch (run 46708181722), and /healthz and the unauthenticated /metadata stay green. HAPI reports its
+          # server address as implementation.url in /metadata, which needs no token: require it to be on the Front Door host. Engines re-apply
+          # asynchronously after a base change, so a mismatch is retried (bounded) before it fails the run.
+          VERIFY_TENANT="${VERIFY_TENANT:-}"; IMPL_ATTEMPTS="${IMPL_ATTEMPTS:-40}"
+          if [ -z "$VERIFY_TENANT" ]; then
+            echo "impl_exercised=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "### deploy-health: implementation.url: NOT EXERCISED"
+              echo
+              echo "LOOM_HEALTH_FHIR_VERIFY_TENANT is unset, so the engines' /metadata implementation.url was not compared with https://$HOST. verified=true below covers only /healthz and the negative control."
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning::NOT EXERCISED: no tenant to read /metadata for (repo variable LOOM_HEALTH_FHIR_VERIFY_TENANT is unset), so whether the engines report implementation.url on https://$HOST is NOT established by this run. The CRUD probe (lhds-fhir-crud-probe) asserts it per tenant."
+          else
+            IMPL_OK=0; IMPL=''; MCODE=000
+            for i in $(seq 1 "$IMPL_ATTEMPTS"); do
+              MCODE=$(curl -sS -o temp/fhir-meta.json -w '%{http_code}' --max-time 30 "https://$HOST/$VERIFY_TENANT/fhir/metadata" 2> temp/fhir-meta.err)
+              IMPL=$(jq -r '.implementation.url // ""' temp/fhir-meta.json 2> temp/fhir-meta.jqerr)
+              if [ "$MCODE" = "200" ] && [ "${IMPL%/}" = "https://$HOST/$VERIFY_TENANT/fhir" ]; then IMPL_OK=1; break; fi
+              echo "attempt $i/$IMPL_ATTEMPTS: HTTP $MCODE implementation.url='$IMPL' (want https://$HOST/$VERIFY_TENANT/fhir; engines re-apply after a base change)"
+              sleep 15
+            done
+            if [ "$IMPL_OK" != "1" ]; then
+              echo "verified=false" >> "$GITHUB_OUTPUT"
+              if [ "$MCODE" = "200" ]; then
+                echo "::error::The engine for tenant $VERIFY_TENANT reports implementation.url '$IMPL' but the FHIR base through Front Door is 'https://$HOST/$VERIFY_TENANT/fhir'. Tokens carry the Front Door audience, so every authenticated request would be denied audience-mismatch. The stamp registry base was not reconciled or the engine has not re-applied (see the control plane log stamp.base_reconciled)."
+              else
+                echo "::error::GET https://$HOST/$VERIFY_TENANT/fhir/metadata answered HTTP $MCODE after $IMPL_ATTEMPTS attempts, so implementation.url is NOT established (curl: $(head -c 200 temp/fhir-meta.err)). Not read as a mismatch and not read as a pass."
+              fi
+              exit 1
+            fi
+            echo "impl_exercised=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::Engine address verified through Front Door: tenant $VERIFY_TENANT reports implementation.url $IMPL."
+          fi
+          echo "verified=true" >> "$GITHUB_OUTPUT"
+          echo "::notice::FHIR base verified through Front Door: https://$HOST/healthz returned 200 'ok' with a trusted certificate after about ${ELAPSED}s; /api/health/tenants answered HTTP $NEG (not served)."
+
+      # LOCK (#5495 decision 3). Only after the read above: the same health.bicep, same inputs as phase 2, plus publicListenerLocked=true
+      # (the gateway subnet NSG drops the Internet allow for 80/443 and denies Internet inbound; GatewayManager and AzureLoadBalancer stay).
+      # A lock that ran before the Front Door path was proven could cut the only working path.
+      - name: Deploy health.bicep phase 3 (lock the public listener to Front Door)
+        id: lock
+        if: ${{ !cancelled() && inputs.fhir_via_front_door == true && steps.fhirverify.outputs.verified == 'true' && steps.lockstate.outputs.locked != 'true' && inputs.unlock_public_listener != true }}
+        env:
+          PF: ${{ steps.params.outputs.pf }}
+          HUB_LOCATION: ${{ steps.params.outputs.hub_location }}
+          TLS_URI: ${{ steps.tlswait.outputs.uri }}
+          FHIR_DIGEST: ${{ steps.fhirdigest.outputs.digest }}
+        run: |
+          set -uo pipefail
+          set +e
+          CP_ARG=()
+          if [ -f temp/cp.json ]; then CP_ARG=(--parameters controlPlaneConfig=@temp/cp.json); fi
+          TLS_ARG=()
+          if [ -n "$TLS_URI" ]; then TLS_ARG=(--parameters issuedTlsSecretUri="$TLS_URI"); fi
+          FHIR_ARG=()
+          FHIR_DIGEST="${FHIR_DIGEST:-}"
+          if [ -n "$FHIR_DIGEST" ]; then FHIR_ARG=(--parameters fhirImageDigest="$FHIR_DIGEST"); fi
+          az deployment sub create --name "lhds-${GITHUB_RUN_ID}-lock" --location "$HUB_LOCATION" \
+            --template-file platform/fiab/bicep/health.bicep --parameters "$PF" \
+            --parameters healthEnabled=true adminEntraGroupId="$ADMIN_GROUP" publicListenerLocked=true fhirViaFrontDoorEnabled=true fhirPlsReady=true "${TLS_ARG[@]}" "${CP_ARG[@]}" "${FHIR_ARG[@]}" \
+            --query properties.outputs -o json > temp/outputs-lock.json 2> temp/apply3.err
+          RC=$?
+          if [ "$RC" != "0" ]; then
+            echo "::error::Phase 3 (lock the public listener) failed with exit $RC: $(head -c 900 temp/apply3.err). Everything before it succeeded and the Front Door path was verified, so the stamp is deployed with the public listener still OPEN. Re-run with allow_existing_hub=true after fixing the cause."
+            exit 1
+          fi
+          if [ "$(jq -r '.healthStamp.value.ingressPublicListenerLocked' temp/outputs-lock.json)" != "true" ]; then
+            echo "::error::Phase 3 deployed but the stamp manifest does not report the public listener locked (ingressPublicListenerLocked=$(jq -r '.healthStamp.value.ingressPublicListenerLocked' temp/outputs-lock.json))."
+            exit 1
+          fi
+          echo "::notice::Phase 3 deployed: the gateway subnet NSG no longer allows the Internet to ports 80 and 443."
+
+      # AFTER THE LOCK (or on a stamp that was already locked): the Front Door path must STILL answer, and the public gateway must NOT.
+      # The first is the proof the lock did not cut the only path (Private Link traffic enters from inside the virtual network, which
+      # the NSG deny does not touch; this reads that rather than assuming it). The second is bounded because an NSG change takes a
+      # minute or two to apply. "Blocked" here means: no TCP answer from this runner within 10 s on 80 and 443. It cannot tell an NSG
+      # drop from a runner-side network fault, which is why the Front Door read above runs in the same step: that proves the runner
+      # has outbound internet at this moment.
+      - name: Verify the public gateway is closed and Front Door still serves
+        id: lockverify
+        if: ${{ !cancelled() && inputs.fhir_via_front_door == true && steps.fhirverify.outputs.verified == 'true' && inputs.unlock_public_listener != true && (steps.lock.outcome == 'success' || steps.lockstate.outputs.locked == 'true') }}
+        run: |
+          set -uo pipefail
+          set +e
+          HOST=$(jq -r '.healthFhirEdgeState.value.frontDoorEndpointHost // ""' temp/outputs.json)
+          FQDN=$(jq -r '.healthStamp.value.ingressPublicFqdn // ""' temp/outputs.json)
+          if [ -z "$HOST" ] || [ -z "$FQDN" ]; then
+            echo "::error::The deploy outputs carry no Front Door host ('$HOST') or stamp ingress FQDN ('$FQDN'), so the lock cannot be verified."
+            exit 1
+          fi
+          FD=0
+          CODE=000
+          for i in $(seq 1 20); do
+            CODE=$(curl -sS -o temp/fhir-health2.txt -w '%{http_code}' --max-time 20 "https://$HOST/healthz" 2> temp/fhir-health2.err)
+            if [ "$CODE" = "200" ] && [ "$(tr -d '\r\n ' < temp/fhir-health2.txt)" = "ok" ]; then FD=1; break; fi
+            echo "attempt $i: Front Door answered HTTP $CODE after the lock"
+            sleep 15
+          done
+          if [ "$FD" != "1" ]; then
+            echo "::error::After the lock, https://$HOST/healthz no longer answers 200 'ok' (last HTTP $CODE; curl: $(head -c 200 temp/fhir-health2.err)). The lock may have cut the Front Door path. Not established: that it did. Re-run with unlock_public_listener=true to deploy the listener unlocked, then investigate."
+            exit 1
+          fi
+          BLOCKED=0
+          C80=000
+          C443=000
+          for i in $(seq 1 20); do
+            C80=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "http://$FQDN/" 2> /dev/null)
+            C443=$(curl -ksS -o /dev/null -w '%{http_code}' --max-time 10 "https://$FQDN/" 2> /dev/null)
+            if [ "$C80" = "000" ] && [ "$C443" = "000" ]; then BLOCKED=1; break; fi
+            echo "attempt $i: the public gateway still answers (port 80: HTTP $C80, port 443: HTTP $C443); the NSG change applies asynchronously"
+            sleep 15
+          done
+          if [ "$BLOCKED" != "1" ]; then
+            echo "::error::The stamp gateway at $FQDN still answers from the Internet (port 80: HTTP $C80, port 443: HTTP $C443) after the lock and 20 attempts 15s apart, so a client can reach the gateway WITHOUT the Front Door WAF. Check that the NSG on snet-agw carries deny-internet-inbound and has no Internet allow."
+            exit 1
+          fi
+          echo "::notice::Public gateway closed ($FQDN: no answer on 80 or 443) and https://$HOST/healthz still answers 200 through Front Door."
+          echo "Tenant FHIR base: https://$HOST/{tenant}/fhir (Front Door, trusted certificate). Public gateway $FQDN: locked, no answer from the Internet." >> "$GITHUB_STEP_SUMMARY"
 
       # LAST STEP (#5422). TLS phase 2 and the console bind have run by now. If the PDP key could not be fetched the PDP was
       # not deployed, and this run must not read as a deployed PDP: fail it here with the reason the fetch step recorded.

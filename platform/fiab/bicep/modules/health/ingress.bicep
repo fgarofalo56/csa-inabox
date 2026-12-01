@@ -109,6 +109,12 @@ param controlPlaneAudience string = ''
 @minValue(1)
 param defaultTenantRequestsPerMinute int = 600
 
+// #5495: this gateway takes NO Private Link configuration. It is network-isolated (subscription feature
+// EnableApplicationGatewayNetworkIsolation, network.bicep) and ARM refuses privateLinkConfigurations on it
+// (ApplicationGatewayNetworkIsolationNotSupportedWithFeature, deploy-health run 46342664556, P0 #5560). The Front Door FHIR origin is a
+// Private Link Service on the edge router's AKS internal load balancer instead (edge-router.bicep, afd-fhir.bicep): FHIR traffic
+// skips this gateway.
+
 @description('Log Analytics workspace id for diagnostics. Empty skips the diagnostic setting.')
 param workspaceId string = ''
 

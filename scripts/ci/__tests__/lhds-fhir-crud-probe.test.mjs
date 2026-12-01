@@ -19,12 +19,20 @@ import { mintTenantToken } from '../../measure/health/mint-tenant-token.mjs';
 import {
   EXPECT, ENGINE_NAMESPACE, SERVICE_PORT, engineBase, judge, parseProbeLogs, phaseCleanup, phaseCreate, phaseProbe,
   renderProbeScript, validate, parseArgs, workloadName, RESULT_MAX_POLLS, RESULT_POLL_MS,
-  judgeEngineImage, IMAGE_UNREADABLE, ENGINE_CONTAINER, enginePodSelector, IMAGE_REF_RE,
+  judgeEngineImage, judgeImplementationUrl, IMAGE_UNREADABLE, ENGINE_CONTAINER, enginePodSelector, IMAGE_REF_RE,
+  readBundlesGranted, overallCode, BUNDLES_DENIED_NOTE, DEFAULT_ROLE_MAP,
 } from '../../measure/health/lhds-fhir-crud-probe-run.mjs';
 
 const ISSUER = 'https://issuer-front-door.example.test/auth';
 const CP_TOKEN = ['cp', 'bearer', 'sentinel'].join('-');
 const SIG = ['access', 'signature', 'sentinel'].join('-');
+// Role-map fixtures for phaseProbe: the probe lifts bundlesGranted from a file (#5563), so the existing phaseProbe tests point at a map that grants
+// $batch and the denied-branch tests at one that does not. The REAL map is read only by the 'real map' test below.
+const MAP_DIR = mkdtempSync(join(tmpdir(), 'fcp-map-'));
+process.on('exit', () => rmSync(MAP_DIR, { recursive: true, force: true }));
+const mapFile = (name, roles) => { const f = join(MAP_DIR, name); writeFileSync(f, typeof roles === 'string' ? roles : JSON.stringify({ version: 'lhds-scope-map/1', roles })); return f; };
+const GRANTED_MAP = mapFile('granted.json', [{ id: 'fhir-data-writer', operations: [] }, { id: 'bundle-role', operations: ['$batch'] }]);
+const DENIED_MAP = mapFile('denied.json', [{ id: 'fhir-data-writer', operations: [] }, { id: 'exporter', operations: ['$export'] }]);
 const b64u = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
 const ROOT = new URL('../../../', import.meta.url);
 const src = (p) => readFileSync(new URL(p, ROOT), 'utf8');
@@ -56,7 +64,7 @@ function cpFake(opts = {}) {
       const form = new URLSearchParams(init.body);
       st.forms.push(Object.fromEntries(form));
       const scope = opts.scopeFor ? opts.scopeFor(tm[1], form.get('scope')) : form.get('scope');
-      const payload = { iss: ISSUER, tenant: tm[1], exp: Math.floor(Date.now() / 1000) + 300, scope };
+      const payload = { iss: ISSUER, aud: `${FHIR_BASE}/${tm[1]}/fhir`, tenant: tm[1], exp: Math.floor(Date.now() / 1000) + 300, scope };
       const token = `${b64u({ alg: 'ES384', typ: 'at+jwt' })}.${b64u(payload)}.${SIG}-${tm[1]}`;
       return res(200, { access_token: token, token_type: 'bearer', expires_in: 300, scope });
     }
@@ -129,13 +137,21 @@ test('mint refuses a malformed grant before any network call (breaks if an empty
 // ---------------------------------------------------------------------------------------------------------------------
 // the probe-output parser and the per-step verdicts
 
+// #5591: the FHIR base the token audience is built from (the CP env LOOM_HEALTH_CP_FHIR_BASE_URL); the engines must report the same.
+const FHIR_BASE = 'https://lhds-fhir-dev01.b02.azurefd.net';
 const ALL_OK = [
   'PROBE tool sleep=yes', 'PROBE step=a status=200', 'PROBE step=b status=401', 'PROBE step=c_try n=1 status=201',
   'PROBE step=c status=201 id=77', 'PROBE step=d status=200 id_match=yes', 'PROBE step=e status=403',
   'PROBE step=f_ctrl status=200', 'PROBE step=f status=403',
   'PROBE step=g status=201 id=88 bare=yes', 'PROBE step=h status=200 id_match=yes', 'PROBE step=i status=404',
+  // #5497: batch/transaction entries that switch partition. j_ctrl/j/k carry the ENTRY status and the outer status; l carries the outer status and the readback.
+  'PROBE step=j_ctrl status=200 id_match=yes outer=200', 'PROBE step=j status=403 outer=200', 'PROBE step=k status=403 outer=200 hist=no',
+  'PROBE step=l status=403 rb=200 total=0 ctl=1',
+  // #5563 (W08a): a READER's transaction. m_ctrl carries the entry status and the outer status; m carries the outer status.
+  'PROBE step=m_ctrl status=200 outer=200', 'PROBE step=m status=403',
   // #5439: what each probed engine pod runs (the in-cluster script prints these before step a; judge() ignores them).
   `PROBE engine_image tenant=fc-a-1 digest=sha256:${'1'.repeat(64)}`, `PROBE engine_image tenant=fc-b-1 digest=sha256:${'1'.repeat(64)}`,
+  `PROBE impl_url tenant=fc-a-1 url=${FHIR_BASE}/fc-a-1/fhir`, `PROBE impl_url tenant=fc-b-1 url=${FHIR_BASE}/fc-b-1/fhir`,
 ].join('\n');
 const RUN_D = `sha256:${'1'.repeat(64)}`;
 const OTHER_D = `sha256:${'2'.repeat(64)}`;
@@ -145,12 +161,12 @@ const swap = (logs, from, to) => { assert.ok(logs.includes(from), `fixture drift
 test('judge: the all-correct fixture passes every step and exits 0 (positive control: breaks if a correct run is reported as a failure)', () => {
   const v = judge(parseProbeLogs(ALL_OK));
   assert.deepEqual(v.results.map((r) => `${r.step}:${r.verdict}`),
-    ['a:pass', 'b:pass', 'c:pass', 'd:pass', 'e:pass', 'f_ctrl:pass', 'f:pass', 'g:pass', 'h:pass', 'i:pass']);
+    ['a:pass', 'b:pass', 'c:pass', 'd:pass', 'e:pass', 'f_ctrl:pass', 'f:pass', 'g:pass', 'h:pass', 'i:pass', 'j_ctrl:pass', 'j:pass', 'k:pass', 'l:pass', 'm_ctrl:pass', 'm:pass']);
   assert.equal(v.code, 0);
 });
 
-test('judge: EXPECT is a:200 b:401 c:201 d:200 e:403 f_ctrl:200 f:403 g:201 h:200 i:404 (breaks if any expected code is edited)', () => {
-  assert.deepEqual({ ...EXPECT }, { a: 200, b: 401, c: 201, d: 200, e: 403, f_ctrl: 200, f: 403, g: 201, h: 200, i: 404 });
+test('judge: EXPECT is a:200 b:401 c:201 d:200 e:403 f_ctrl:200 f:403 g:201 h:200 i:404 j_ctrl:200 j:403 k:403 l:403 m_ctrl:200 m:403 (breaks if any expected code is edited)', () => {
+  assert.deepEqual({ ...EXPECT }, { a: 200, b: 401, c: 201, d: 200, e: 403, f_ctrl: 200, f: 403, g: 201, h: 200, i: 404, j_ctrl: 200, j: 403, k: 403, l: 403, m_ctrl: 200, m: 403, j_denied: 403 });
 });
 
 // #5489 bare-base steps. Each names the value that breaks it.
@@ -193,6 +209,98 @@ test('judge: (i) a 200 for the facility Patient at the bare base is a PARTITION 
   assert.equal(verdictOf(swap(ALL_OK, 'PROBE step=h status=200 id_match=yes', 'PROBE step=h status=200 id_match=no')).i, 'unmeasured');
   assert.equal(verdictOf(swap(ALL_OK, 'PROBE step=d status=200 id_match=yes', 'PROBE step=d status=200 id_match=no')).i, 'unmeasured');
   assert.equal(verdictOf(swap(ALL_OK, 'PROBE step=i status=404', 'PROBE step=i status=400')).i, 'fail');
+});
+
+// #5497 bundle partition guard. Each test names the value that breaks it.
+const J_CTRL = 'PROBE step=j_ctrl status=200 id_match=yes outer=200';
+const J = 'PROBE step=j status=403 outer=200';
+const K = 'PROBE step=k status=403 outer=200 hist=no';
+const L = 'PROBE step=l status=403 rb=200 total=0 ctl=1';
+const stepOf = (logs, step) => judge(parseProbeLogs(logs)).results.find((r) => r.step === step);
+
+test('parseProbeLogs reads the bundle fields: entry status, outer, hist, rb, total, ctl; total=none is absent, not 0 (breaks if a missing total parses as 0, which would make an unreadable rollback look proven)', () => {
+  const p = parseProbeLogs(ALL_OK).steps;
+  assert.deepEqual(p.j_ctrl, { status: 200, idMatch: true, outer: 200 });
+  assert.deepEqual(p.j, { status: 403, outer: 200 });
+  assert.deepEqual(p.k, { status: 403, outer: 200, hist: false });
+  assert.deepEqual(p.l, { status: 403, rb: 200, total: 0, ctl: 1 });
+  const none = parseProbeLogs('PROBE step=l status=403 rb=500 total=none ctl=none').steps.l;
+  assert.equal(none.total, undefined);
+  assert.equal(none.ctl, undefined);
+});
+
+test('judge: (j_ctrl) needs outer 200, entry 200 AND the created id; an entry 403 or a wrong id FAILS it (breaks if the control passes while the guard refuses same-partition entries)', () => {
+  assert.equal(stepOf(ALL_OK, 'j_ctrl').verdict, 'pass');
+  assert.equal(stepOf(swap(ALL_OK, J_CTRL, 'PROBE step=j_ctrl status=403 id_match=no outer=200'), 'j_ctrl').verdict, 'fail');
+  assert.equal(stepOf(swap(ALL_OK, J_CTRL, 'PROBE step=j_ctrl status=200 id_match=no outer=200'), 'j_ctrl').verdict, 'fail');
+  assert.equal(stepOf(swap(ALL_OK, J_CTRL, 'PROBE step=j_ctrl status=200 id_match=yes outer=403'), 'j_ctrl').verdict, 'fail');
+  assert.equal(stepOf(swap(ALL_OK, J_CTRL, 'PROBE step=j_ctrl status=000 id_match=no outer=200'), 'j_ctrl').verdict, 'unmeasured');
+  assert.equal(stepOf(swap(ALL_OK, J_CTRL, 'PROBE step=j_ctrl status=000 id_match=no outer=000'), 'j_ctrl').verdict, 'unmeasured');
+});
+
+test('judge: (j) entry 403 with outer 200 PASSES only with j_ctrl; a 2xx entry is a CROSS-PARTITION LEAK and fails (breaks if j accepts any 2xx entry, or an outer that is not 200)', () => {
+  assert.equal(stepOf(ALL_OK, 'j').verdict, 'pass');
+  for (const entry of [200, 201, 204]) {
+    const leak = stepOf(swap(ALL_OK, J, `PROBE step=j status=${entry} outer=200`), 'j');
+    assert.equal(leak.verdict, 'fail', `entry ${entry}`);
+    assert.match(leak.note, /LEAK/);
+  }
+  assert.equal(stepOf(swap(ALL_OK, J, 'PROBE step=j status=403 outer=403'), 'j').verdict, 'fail'); // outer must be 200
+  assert.equal(stepOf(swap(ALL_OK, J, 'PROBE step=j status=404 outer=200'), 'j').verdict, 'fail'); // entry must be exactly 403
+  assert.equal(stepOf(swap(ALL_OK, J, 'PROBE step=j status=000 outer=200'), 'j').verdict, 'unmeasured');
+  assert.equal(stepOf(swap(ALL_OK, J, 'PROBE step=j status=403 outer=503'), 'j').verdict, 'unmeasured');
+  assert.equal(stepOf(swap(ALL_OK, `${J}\n`, ''), 'j').verdict, 'unmeasured'); // no (g) id, so the step never ran
+});
+
+test('judge: (j) UNPAIRED: when j_ctrl failed, an entry 403 is unmeasured, never a pass; a leak still fails (breaks if j credits a 403 from a guard that refuses everything)', () => {
+  const noCtrl = swap(ALL_OK, J_CTRL, 'PROBE step=j_ctrl status=403 id_match=no outer=200');
+  assert.equal(stepOf(noCtrl, 'j_ctrl').verdict, 'fail');
+  assert.equal(stepOf(noCtrl, 'j').verdict, 'unmeasured');
+  assert.equal(stepOf(noCtrl, 'k').verdict, 'unmeasured');
+  assert.equal(stepOf(noCtrl, 'l').verdict, 'unmeasured');
+  assert.equal(stepOf(swap(noCtrl, J, 'PROBE step=j status=200 outer=200'), 'j').verdict, 'fail');
+  // c failed: j_ctrl is not evaluated at all, so the three denials cannot pass either.
+  const noC = swap(ALL_OK, 'PROBE step=c status=201 id=77', 'PROBE step=c status=403');
+  assert.equal(stepOf(noC, 'j_ctrl').verdict, 'unmeasured');
+  assert.equal(stepOf(noC, 'j').verdict, 'unmeasured');
+});
+
+test('judge: (k) entry 403 PASSES only with j_ctrl; a 2xx entry or a Bundle of type history even beside a 403 is a LEAK (breaks if k looks only at the status)', () => {
+  assert.equal(stepOf(ALL_OK, 'k').verdict, 'pass');
+  assert.equal(stepOf(swap(ALL_OK, K, 'PROBE step=k status=200 outer=200 hist=yes'), 'k').verdict, 'fail');
+  assert.match(stepOf(swap(ALL_OK, K, 'PROBE step=k status=200 outer=200 hist=no'), 'k').note, /LEAK/);
+  const histOn403 = stepOf(swap(ALL_OK, K, 'PROBE step=k status=403 outer=200 hist=yes'), 'k');
+  assert.equal(histOn403.verdict, 'fail');
+  assert.match(histOn403.note, /history/);
+  assert.equal(stepOf(swap(ALL_OK, K, 'PROBE step=k status=403 outer=500 hist=no'), 'k').verdict, 'fail');
+  assert.equal(stepOf(swap(ALL_OK, J_CTRL, 'PROBE step=j_ctrl status=403 id_match=no outer=200'), 'k').verdict, 'unmeasured');
+});
+
+test('judge: (l) outer 403 AND total 0 AND a working control search PASSES; a 2xx outer, a total above 0, or a search that proves nothing does not (breaks if l credits a refusal without the rollback readback)', () => {
+  assert.equal(stepOf(ALL_OK, 'l').verdict, 'pass');
+  const notRefused = stepOf(swap(ALL_OK, L, 'PROBE step=l status=200 rb=200 total=0 ctl=1'), 'l');
+  assert.equal(notRefused.verdict, 'fail');
+  assert.match(notRefused.note, /NOT REFUSED/);
+  assert.equal(stepOf(swap(ALL_OK, L, 'PROBE step=l status=201 rb=200 total=1 ctl=1'), 'l').verdict, 'fail');
+  const persisted = stepOf(swap(ALL_OK, L, 'PROBE step=l status=403 rb=200 total=1 ctl=1'), 'l');
+  assert.equal(persisted.verdict, 'fail');
+  assert.match(persisted.note, /ROLLBACK FAILED/);
+  assert.equal(stepOf(swap(ALL_OK, L, 'PROBE step=l status=400 rb=200 total=0 ctl=1'), 'l').verdict, 'fail'); // refused for some other reason
+  assert.equal(stepOf(swap(ALL_OK, L, 'PROBE step=l status=403 rb=500 total=none ctl=none'), 'l').verdict, 'unmeasured');
+  assert.equal(stepOf(swap(ALL_OK, L, 'PROBE step=l status=403 rb=200 total=0 ctl=0'), 'l').verdict, 'unmeasured'); // a search that finds nothing, ever
+  assert.equal(stepOf(swap(ALL_OK, L, 'PROBE step=l status=403 rb=200 total=0 ctl=none'), 'l').verdict, 'unmeasured');
+});
+
+test('judge: (l) UNPAIRED: with j_ctrl failed, outer 403 + total 0 is unmeasured; a persisted entry still fails (breaks if l ignores the positive control)', () => {
+  const noCtrl = swap(ALL_OK, J_CTRL, 'PROBE step=j_ctrl status=403 id_match=no outer=200');
+  assert.equal(stepOf(noCtrl, 'l').verdict, 'unmeasured');
+  assert.equal(stepOf(swap(noCtrl, L, 'PROBE step=l status=403 rb=200 total=2 ctl=1'), 'l').verdict, 'fail');
+});
+
+test('judge: any new-step leak makes the run exit 1, and a fully correct run still exits 0 (breaks if the code only reads a..i)', () => {
+  assert.equal(judge(parseProbeLogs(ALL_OK)).code, 0);
+  assert.equal(judge(parseProbeLogs(swap(ALL_OK, J, 'PROBE step=j status=200 outer=200'))).code, 1);
+  assert.equal(judge(parseProbeLogs(swap(ALL_OK, `${L}\n`, ''))).code, 2);
 });
 
 test('judge: a 403 where 201 is expected for (c) FAILS the create, and (d)/(e) are then NOT passes (breaks if a denied create is reported as success)', () => {
@@ -305,15 +413,52 @@ const SH = spawnSync('sh', ['-c', 'command -v curl >/dev/null 2>&1 && echo ok'])
  * the DEFAULT partition: its create is Patient 88, and the facility Patient 77 is 404 there. `bareDefect` answers the bare
  * base the way HAPI's own strategy did (#5489: POST 400, GET 404); `defaultLeak` serves the facility Patient at the bare base.
  */
-function engines({ denyWriterOnA = false, leak = false, bareDefect = false, defaultLeak = false, locDefault = false } = {}) {
+function engines({ denyWriterOnA = false, leak = false, bareDefect = false, defaultLeak = false, locDefault = false, bundleLeak = false, histLeak = false, txLeak = false, noRollback = false, sameRefused = false, pretty = false, blindSearch = false, bundlesDenied = false, wholeRefusal = false, readerWrites = false, implUrl = undefined } = {}) {
   const mk = (tenant) => new Promise((r) => {
+    const stored = []; // identifier values of Patients created through a bundle
+    const json = (o) => JSON.stringify(o, null, pretty ? 2 : 0);
+    // A facility-partition bundle. Emulates #5497: an entry naming DEFAULT/... is 403 on THAT entry in a batch (outer 200) and refuses a transaction whole (403, nothing stored).
+    const bundle = (send, role, body) => {
+      if (bundlesDenied) return send(403);
+      const b = JSON.parse(body);
+      // #5563: a reader may bundle READS; any non-GET entry refuses the whole bundle (outer 403) unless readerWrites simulates the defect.
+      const readerWrite = role !== 'w' && b.entry.some((e) => e.request.method !== 'GET');
+      if (readerWrite && !readerWrites) return send(403, {}, json({ resourceType: 'OperationOutcome' }));
+      if (readerWrite) return send(200, {}, json({ resourceType: 'Bundle', type: 'transaction-response', entry: b.entry.map(() => ({ response: { status: '201 Created' } })) }));
+      const foreign = (u) => u.startsWith('DEFAULT/');
+      // W08a: the PDP layer refuses the WHOLE bundle (batch too) when any entry names another partition, before any entry runs.
+      if (wholeRefusal && b.entry.some((e) => foreign(e.request.url))) return send(403, {}, json({ resourceType: 'OperationOutcome' }));
+      const entryFor = (rq) => {
+        if (rq.method === 'POST') return { response: { status: '201 Created' } };
+        if (foreign(rq.url)) {
+          if (rq.url.endsWith('_history')) return bundleLeak && histLeak ? { response: { status: '200 OK' }, resource: { resourceType: 'Bundle', type: 'history', total: 1 } } : bundleLeak ? { response: { status: '200 OK' }, resource: { resourceType: 'OperationOutcome' } } : { response: { status: '403 Forbidden', outcome: { resourceType: 'OperationOutcome' } } };
+          return bundleLeak ? { response: { status: '200 OK' }, resource: { resourceType: 'Patient', id: rq.url.split('/').pop() } } : { response: { status: '403 Forbidden', outcome: { resourceType: 'OperationOutcome' } } };
+        }
+        if (sameRefused) return { response: { status: '403 Forbidden' } };
+        return { response: { status: '200 OK' }, resource: { resourceType: 'Patient', id: rq.url.split('/').pop() } };
+      };
+      const persist = () => { for (const e of b.entry) if (e.request.method === 'POST' && e.resource?.identifier?.[0]?.value) stored.push(e.resource.identifier[0].value); };
+      if (b.type === 'transaction') {
+        if (b.entry.some((e) => foreign(e.request.url)) && !txLeak) { if (noRollback) persist(); return send(403, {}, json({ resourceType: 'OperationOutcome' })); }
+        persist();
+      }
+      return send(200, {}, json({ resourceType: 'Bundle', id: 'bundle-1', type: `${b.type}-response`, entry: b.entry.map((e) => entryFor(e.request)) }));
+    };
     const srv = createServer((req, res) => {
       const send = (c, h = {}, b = '') => { res.writeHead(c, h); res.end(b); };
-      if (req.url.endsWith('/metadata')) return send(200, {}, '{}');
+      if (req.url.endsWith('/metadata')) return send(200, {}, JSON.stringify({ resourceType: 'CapabilityStatement', implementation: { description: 'HAPI FHIR Server', url: (implUrl ?? ((t) => `${FHIR_BASE}/${t}/fhir`))(tenant === 'A' ? 'fc-a-1' : 'fc-b-1') } }, null, 2));
       const auth = req.headers.authorization ?? '';
       if (!auth) return send(401);
       const [who, role] = auth.slice(7).split('|');
       if (who !== tenant && !leak) return send(403);
+      if (req.method === 'POST' && /^\/fhir\/probe-site\/?$/.test(req.url)) { let body = ''; req.on('data', (d) => { body += d; }); req.on('end', () => bundle(send, role, body)); return; }
+      // Rollback readback and its control search (facility base only).
+      if (req.method === 'GET' && req.url.startsWith('/fhir/probe-site/Patient?')) {
+        const q = new URL(req.url, 'http://x').searchParams;
+        const ident = q.get('identifier') ?? '';
+        const total = blindSearch ? 0 : q.get('_id') ? 1 : stored.filter((v) => ident.endsWith(`|${v}`)).length;
+        return send(200, {}, json({ resourceType: 'Bundle', type: 'searchset', total }));
+      }
       if (req.url.startsWith('/fhir/Patient')) {
         if (bareDefect) return send(req.method === 'POST' ? 400 : 404);
         if (req.method === 'POST') return role === 'w' && !(denyWriterOnA && tenant === 'A') ? send(201, { location: `http://x/fhir/${locDefault ? 'DEFAULT/' : ''}Patient/88/_history/1` }, '{}') : send(403);
@@ -333,7 +478,7 @@ async function runScript(opts) {
   const [a, b] = await engines(opts);
   const dir = mkdtempSync(join(tmpdir(), 'fcp-sh-'));
   try {
-    let s = renderProbeScript({ tenantA: 'fc-a-1', tenantB: 'fc-b-1', partition: 'probe-site', retrySeconds: 0 });
+    let s = renderProbeScript({ tenantA: 'fc-a-1', tenantB: 'fc-b-1', partition: 'probe-site', retrySeconds: 0, bundlesGranted: 'bundlesGranted' in opts ? opts.bundlesGranted : true });
     s = s.replace(engineBase('fc-a-1'), `http://127.0.0.1:${a.address().port}/fhir`).replace(engineBase('fc-b-1'), `http://127.0.0.1:${b.address().port}/fhir`);
     writeFileSync(join(dir, 'probe.sh'), s);
     writeFileSync(join(dir, 'hdrA'), 'Authorization: Bearer A|w\n');
@@ -354,14 +499,14 @@ async function runScript(opts) {
   } finally { a.close(); b.close(); rmSync(dir, { recursive: true, force: true }); }
 }
 
-test('the generated script runs under sh+curl against two loopback engines: a correct system passes all ten steps, and ONLY PROBE lines are printed', { skip: !SH && 'sh or curl is not available' }, async () => {
+test('the generated script runs under sh+curl against two loopback engines: a correct system passes all sixteen steps, and ONLY PROBE lines are printed', { skip: !SH && 'sh or curl is not available' }, async () => {
   const r = await runScript({});
   assert.equal(r.code, 0);
   assert.ok(r.out.split('\n').filter(Boolean).every((l) => l.startsWith('PROBE ')), r.out);
   assert.equal(r.out.includes('Bearer'), false);
   const v = judge(parseProbeLogs(r.out));
   assert.deepEqual(v.results.map((x) => `${x.step}:${x.verdict}`),
-    ['a:pass', 'b:pass', 'c:pass', 'd:pass', 'e:pass', 'f_ctrl:pass', 'f:pass', 'g:pass', 'h:pass', 'i:pass'], r.out);
+    ['a:pass', 'b:pass', 'c:pass', 'd:pass', 'e:pass', 'f_ctrl:pass', 'f:pass', 'g:pass', 'h:pass', 'i:pass', 'j_ctrl:pass', 'j:pass', 'k:pass', 'l:pass', 'm_ctrl:pass', 'm:pass'], r.out);
   assert.equal(parseProbeLogs(r.out).steps.c.id, '77');
   assert.equal(parseProbeLogs(r.out).steps.g.id, '88');
   assert.equal(parseProbeLogs(r.out).steps.g.bare, true);
@@ -370,7 +515,7 @@ test('the generated script runs under sh+curl against two loopback engines: a co
 test('under sh+curl, an engine with the #5489 defect fails (g) and a DEFAULT that serves the facility Patient fails (i); (a)..(f) are unchanged (breaks if the script misreads either)', { skip: !SH && 'sh or curl is not available' }, async () => {
   const defect = judge(parseProbeLogs((await runScript({ bareDefect: true })).out));
   assert.deepEqual(defect.results.map((x) => `${x.step}:${x.verdict}`),
-    ['a:pass', 'b:pass', 'c:pass', 'd:pass', 'e:pass', 'f_ctrl:pass', 'f:pass', 'g:fail', 'h:unmeasured', 'i:unmeasured']);
+    ['a:pass', 'b:pass', 'c:pass', 'd:pass', 'e:pass', 'f_ctrl:pass', 'f:pass', 'g:fail', 'h:unmeasured', 'i:unmeasured', 'j_ctrl:pass', 'j:unmeasured', 'k:pass', 'l:unmeasured', 'm_ctrl:pass', 'm:pass']);
   assert.equal(defect.code, 1);
   const leaky = judge(parseProbeLogs((await runScript({ defaultLeak: true })).out));
   assert.equal(leaky.results.find((x) => x.step === 'i').verdict, 'fail');
@@ -380,6 +525,39 @@ test('under sh+curl, an engine with the #5489 defect fails (g) and a DEFAULT tha
   const loc = (await runScript({ locDefault: true })).out;
   assert.match(loc, /^PROBE step=g status=201 id=88 bare=no$/m);
   assert.equal(judge(parseProbeLogs(loc)).results.find((x) => x.step === 'g').verdict, 'fail');
+});
+
+const verdictsOf = async (opts) => Object.fromEntries(judge(parseProbeLogs((await runScript(opts)).out)).results.map((x) => [x.step, x.verdict]));
+const BUNDLE_OK = { j_ctrl: 'pass', j: 'pass', k: 'pass', l: 'pass', m_ctrl: 'pass', m: 'pass' };
+
+test('under sh+curl, the bundle steps parse the engine response (compact AND pretty-printed JSON): a correct guard passes j_ctrl, j, k, l with the Patient ids from c and g', { skip: !SH && 'sh or curl is not available' }, async () => {
+  for (const pretty of [false, true]) {
+    const r = await runScript({ pretty });
+    assert.deepEqual(await verdictsOf({ pretty }), { a: 'pass', b: 'pass', c: 'pass', d: 'pass', e: 'pass', f_ctrl: 'pass', f: 'pass', g: 'pass', h: 'pass', i: 'pass', ...BUNDLE_OK }, `pretty=${pretty}`);
+    assert.match(r.out, /^PROBE step=j_ctrl status=200 id_match=yes outer=200$/m);
+    assert.match(r.out, /^PROBE step=j status=403 outer=200$/m);
+    assert.match(r.out, /^PROBE step=k status=403 outer=200 hist=no$/m);
+    assert.match(r.out, /^PROBE step=l status=403 rb=200 total=0 ctl=1$/m);
+    assert.ok(r.out.split('\n').filter(Boolean).every((l) => l.startsWith('PROBE ')), r.out);
+  }
+});
+
+test('under sh+curl, an engine that runs a DEFAULT entry in a facility batch FAILS j; a leaked _history Bundle FAILS k; a transaction that is not refused FAILS l; a refused one that still persisted FAILS l (breaks if the script misreads the entry status, the history type or the readback total)', { skip: !SH && 'sh or curl is not available' }, async () => {
+  const leak = await verdictsOf({ bundleLeak: true });
+  assert.equal(leak.j, 'fail');
+  assert.equal(leak.k, 'fail');
+  assert.equal(leak.j_ctrl, 'pass');
+  const hist = parseProbeLogs((await runScript({ bundleLeak: true, histLeak: true })).out).steps.k;
+  assert.equal(hist.hist, true);
+  assert.equal((await verdictsOf({ txLeak: true })).l, 'fail');
+  assert.equal((await verdictsOf({ noRollback: true })).l, 'fail');
+  // The pretty-printed form of the same leak is read the same way.
+  assert.equal((await verdictsOf({ bundleLeak: true, pretty: true })).j, 'fail');
+});
+
+test('under sh+curl, a guard that refuses the SAME-partition entry fails j_ctrl and leaves j, k, l unmeasured; a search that finds nothing ever leaves l unmeasured (breaks if either 403/0 is credited without its control)', { skip: !SH && 'sh or curl is not available' }, async () => {
+  assert.deepEqual(await verdictsOf({ sameRefused: true }), { a: 'pass', b: 'pass', c: 'pass', d: 'pass', e: 'pass', f_ctrl: 'pass', f: 'pass', g: 'pass', h: 'pass', i: 'pass', j_ctrl: 'fail', j: 'unmeasured', k: 'unmeasured', l: 'unmeasured', m_ctrl: 'fail', m: 'unmeasured' });
+  assert.equal((await verdictsOf({ blindSearch: true })).l, 'unmeasured');
 });
 
 test('under sh+curl, a writer the engine REFUSES fails (c) and a leaky engine fails (e) (breaks if the script reports the wrong code for either)', { skip: !SH && 'sh or curl is not available' }, async () => {
@@ -395,7 +573,7 @@ test('under sh+curl, a writer the engine REFUSES fails (c) and a leaky engine fa
 // phaseProbe: tokens in files, never on a command line or in output
 
 const probeCfg = (over = {}) => ({ cpUrl: 'https://cp.example.test', cpToken: CP_TOKEN, stamp: 'dev01', a: 'fc-a-1', b: 'fc-b-1', partition: 'probe-site',
-  issuerPath: '/auth', aksRg: 'rg-x', aksName: 'aks-lhds-dev01', aksSub: '', retryS: 0, ...over });
+  issuerPath: '/auth', aksRg: 'rg-x', aksName: 'aks-lhds-dev01', aksSub: '', retryS: 0, roleMap: GRANTED_MAP, ...over });
 
 test('phaseProbe: tokens go ONLY into 0600 files (writer for A, reader for B), never into az args; stdout carries step lines and no token; the temp dir is deleted; both clients disabled', async () => {
   const cp = cpFake();
@@ -797,5 +975,304 @@ test('under sh+curl: kubectl Forbidden -> unreadable=forbidden; kubectl failing 
     assert.deepEqual(p.engines['fc-a-1'], { digests: [], unreadable: [why] }, `${why}: ${r.out}`);
     assert.ok(!/Forbidden|Unauthorized|cannot list/.test(r.out), r.out);
     assert.ok(r.out.split('\n').filter(Boolean).every((l) => l.startsWith('PROBE ')), r.out);
+  }
+});
+
+// ---- #5563: bundles stay DENIED until W08a adds per-entry authorization ----------------------------------------------------------
+
+const DENIED_OK = ALL_OK.split('\n').filter((l) => !/step=(j_ctrl|j|k|l|m_ctrl|m) /.test(l)).concat('PROBE step=j_denied status=403').join('\n');
+const jdOf = (status, opts = { bundlesGranted: false }) => judge(parseProbeLogs(swap(DENIED_OK, 'PROBE step=j_denied status=403', `PROBE step=j_denied status=${status}`)), opts);
+const verdictsDenied = (logs) => Object.fromEntries(judge(parseProbeLogs(logs), { bundlesGranted: false }).results.map((r) => [r.step, r.verdict]));
+
+test('fixture shape: DENIED_OK is ALL_OK minus exactly the four bundle lines plus one j_denied line (breaks if the filter drops or keeps a wrong line, which would make the denied-branch tests vacuous)', () => {
+  assert.equal(ALL_OK.split('\n').length - DENIED_OK.split('\n').length, 5); // -6 bundle lines, +1 j_denied
+  assert.equal(/step=(j_ctrl|j|k|l|m_ctrl|m) /.test(DENIED_OK), false);
+  assert.match(DENIED_OK, /^PROBE step=j_denied status=403$/m);
+});
+
+test('judge (denied): j_ctrl/j/k/l are NOT_APPLICABLE with the exact reason, j_denied PASSES, the run exits 0 (breaks if a bundle step is reported pass/unmeasured, or the reason text drifts)', () => {
+  const v = judge(parseProbeLogs(DENIED_OK), { bundlesGranted: false });
+  assert.deepEqual(v.results.map((r) => `${r.step}:${r.verdict}`),
+    ['a:pass', 'b:pass', 'c:pass', 'd:pass', 'e:pass', 'f_ctrl:pass', 'f:pass', 'g:pass', 'h:pass', 'i:pass', 'j_ctrl:not_applicable', 'j:not_applicable', 'k:not_applicable', 'l:not_applicable', 'm_ctrl:not_applicable', 'm:not_applicable', 'j_denied:pass']);
+  assert.equal(v.code, 0);
+  assert.equal(BUNDLES_DENIED_NOTE, 'bundles denied by policy (no role grants $batch/$transaction; per-entry authz is W08a, #5563)');
+  for (const k of ['j_ctrl', 'j', 'k', 'l', 'm_ctrl', 'm']) assert.equal(v.results.find((r) => r.step === k).note, BUNDLES_DENIED_NOTE, k);
+});
+
+test('judge (denied): j_denied OUTER 403 = PASS; any 2xx is a DEFECT exit 1; every other status is UNMEASURED exit 2 (breaks if 200 is accepted, or if 401/404/500/503/000 is read as a pass or a defect)', () => {
+  assert.equal(jdOf(403).results.find((r) => r.step === 'j_denied').verdict, 'pass');
+  assert.equal(jdOf(403).code, 0);
+  for (const st of [200, 201, 204]) {
+    const r = jdOf(st);
+    assert.equal(r.results.find((x) => x.step === 'j_denied').verdict, 'fail', `status ${st}`);
+    assert.match(r.results.find((x) => x.step === 'j_denied').note, /BUNDLES LIVE WITHOUT PER-ENTRY AUTHZ/);
+    assert.equal(r.code, 1, `status ${st}`);
+  }
+  for (const st of ['000', 401, 404, 500, 503, 400]) {
+    const r = jdOf(st);
+    assert.equal(r.results.find((x) => x.step === 'j_denied').verdict, 'unmeasured', `status ${st}`);
+    assert.equal(r.code, 2, `status ${st}`);
+  }
+  const none = judge(parseProbeLogs(DENIED_OK.replace('PROBE step=j_denied status=403', '')), { bundlesGranted: false });
+  assert.equal(none.results.find((x) => x.step === 'j_denied').verdict, 'unmeasured');
+  assert.equal(none.code, 2);
+});
+
+test('overallCode: NOT_APPLICABLE is never a pass: a run of ONLY not_applicable steps is 2 (breaks if the all-NA run exits 0); a pass beside NAs is 0; a fail beside NAs is 1; an unmeasured beside a pass is 2', () => {
+  const NA = { step: 'x', verdict: 'not_applicable' };
+  assert.equal(overallCode([NA, { ...NA }, { ...NA }]), 2);
+  assert.equal(overallCode([]), 2);
+  assert.equal(overallCode([NA, { step: 'a', verdict: 'pass' }]), 0);
+  assert.equal(overallCode([NA, { step: 'a', verdict: 'fail' }]), 1);
+  assert.equal(overallCode([{ step: 'a', verdict: 'pass' }, { step: 'b', verdict: 'unmeasured' }]), 2);
+});
+
+test('judge (denied): NA steps cannot rescue a broken run: a failing a is exit 1, an unmeasured a is exit 2, and no logs at all is exit 2 (breaks if NA counts as pass)', () => {
+  assert.equal(judge(parseProbeLogs(swap(DENIED_OK, 'PROBE step=a status=200', 'PROBE step=a status=500')), { bundlesGranted: false }).code, 1);
+  assert.equal(judge(parseProbeLogs(swap(DENIED_OK, 'PROBE step=a status=200', 'PROBE step=a status=000')), { bundlesGranted: false }).code, 2);
+  const empty = judge(parseProbeLogs(''), { bundlesGranted: false });
+  assert.equal(empty.code, 2);
+  assert.equal(empty.results.filter((r) => r.verdict === 'pass').length, 0);
+});
+
+test('judge (denied): stray j_ctrl/j/k/l lines in the pod logs are ignored, never judged (breaks if the denied branch still judges the granted-branch lines)', () => {
+  const v = verdictsDenied(`${DENIED_OK}\nPROBE step=j status=200 outer=200`);
+  assert.equal(v.j, 'not_applicable');
+});
+
+test('judge (granted): j_denied is NOT reported and NOT judged; j_ctrl/j/k/l are judged exactly as before (breaks if j_denied appears in the granted list, or a stray j_denied 200 fails a granted run)', () => {
+  const v = judge(parseProbeLogs(`${ALL_OK}\nPROBE step=j_denied status=200`), { bundlesGranted: true });
+  assert.equal(v.results.some((r) => r.step === 'j_denied'), false);
+  assert.deepEqual(v.results.map((r) => r.verdict), Array(16).fill('pass'));
+  assert.equal(v.code, 0);
+  assert.equal(judge(parseProbeLogs(ALL_OK)).results.some((r) => r.step === 'j_denied'), false, 'the default is the granted branch');
+});
+
+test('judge (unknown, bundlesGranted null): all five bundle steps are UNMEASURED and the run is 2 even though a..i passed (breaks if an unreadable role map falls through to pass or to NA)', () => {
+  const v = judge(parseProbeLogs(ALL_OK), { bundlesGranted: null, bundlesError: 'role map unreadable (ENOENT)' });
+  assert.deepEqual(v.results.filter((r) => r.verdict === 'unmeasured').map((r) => r.step), ['j_ctrl', 'j', 'k', 'l', 'm_ctrl', 'm', 'j_denied']);
+  assert.equal(v.results.filter((r) => r.verdict === 'pass').length, 10);
+  assert.equal(v.code, 2);
+  assert.match(v.results.find((r) => r.step === 'j').note, /role map unreadable \(ENOENT\)/);
+});
+
+test('readBundlesGranted lifts the answer from the file: $batch OR $transaction in any role = granted; neither = denied (breaks if only one op is looked for, or a role id is matched instead of operations)', () => {
+  assert.deepEqual(readBundlesGranted(GRANTED_MAP), { granted: true });
+  assert.deepEqual(readBundlesGranted(mapFile('tx.json', [{ id: 'a', operations: ['$transaction'] }])), { granted: true });
+  assert.deepEqual(readBundlesGranted(DENIED_MAP), { granted: false });
+  // a role NAMED like the op, with no such operation, grants nothing
+  assert.deepEqual(readBundlesGranted(mapFile('named.json', [{ id: '$batch', operations: ['$export'] }])), { granted: false });
+});
+
+test('readBundlesGranted: a missing file, bad JSON or an unexpected shape is an ERROR (UNMEASURED), never granted:false (breaks if a read failure is read as "denied", which would let j_denied pass over nothing)', () => {
+  const bad = [
+    join(MAP_DIR, 'nope.json'),
+    mapFile('junk.json', '{not json'),
+    mapFile('noroles.json', '{"version":"x"}'),
+    mapFile('empty.json', []),
+    mapFile('opsstr.json', [{ id: 'a', operations: '$batch' }]),
+    mapFile('opsmissing.json', [{ id: 'a' }]),
+    mapFile('opsnum.json', [{ id: 'a', operations: [1] }]),
+    mapFile('null.json', 'null'),
+  ];
+  for (const f of bad) {
+    const r = readBundlesGranted(f);
+    assert.equal(typeof r.error, 'string', f);
+    assert.equal('granted' in r, false, f);
+  }
+});
+
+test('the REAL role map in the repo is readable and well-formed (documentation guard, not a claim about its value: it reads without error and yields a boolean)', () => {
+  const r = readBundlesGranted(DEFAULT_ROLE_MAP);
+  assert.equal(r.error, undefined);
+  assert.equal(typeof r.granted, 'boolean');
+  // Lifted, not transcribed: an independent read of the same file agrees.
+  const roles = JSON.parse(src('apps/loom-health-cp/src/auth/role-scope-map.v1.json')).roles;
+  assert.equal(r.granted, roles.flatMap((x) => x.operations).some((o) => o === '$batch' || o === '$transaction'));
+});
+
+test('renderProbeScript: bundlesGranted is true|false|null only, and each value selects exactly its bundle steps (breaks if a truthy string selects granted, or denied still runs j_ctrl)', () => {
+  const mk = (b) => renderProbeScript({ tenantA: 'fc-a-1', tenantB: 'fc-b-1', partition: 'probe-site', bundlesGranted: b });
+  assert.throws(() => mk('yes'), /bundlesGranted/);
+  assert.match(mk(true), /^BUNDLES=granted$/m);
+  assert.match(mk(false), /^BUNDLES=denied$/m);
+  assert.match(mk(null), /^BUNDLES=unknown$/m);
+  assert.match(renderProbeScript({ tenantA: 'fc-a-1', tenantB: 'fc-b-1', partition: 'probe-site' }), /^BUNDLES=granted$/m, 'default is granted');
+});
+
+const runPhase = async (over, logs, cp = cpFake()) => {
+  const root = mkdtempSync(join(tmpdir(), 'fcp-root-'));
+  const seen = {};
+  const exec = async (_c, _a, o) => { seen.script = readFileSync(join(o.cwd, 'probe.sh'), 'utf8'); return { code: 0, stdout: JSON.stringify({ exitCode: 0, logs }), stderr: '' }; };
+  try { return { r: await capture(() => phaseProbe(probeCfg(over), { ...cp.deps, exec, tmpRoot: root })), seen }; } finally { rmSync(root, { recursive: true, force: true }); }
+};
+
+test('phaseProbe (denied map): the pod is told BUNDLES=denied, the bundle steps print NOT_APPLICABLE, j_denied PASS, VERDICT PASS (breaks if the runner does not pass the flag or reports NA as PASS)', async () => {
+  const { r, seen } = await runPhase({ roleMap: DENIED_MAP }, DENIED_OK);
+  assert.equal(r.code, 0, r.text);
+  assert.match(seen.script, /^BUNDLES=denied$/m);
+  assert.match(r.text, /step j_ctrl NOT_APPLICABLE /);
+  assert.match(r.text, /step l NOT_APPLICABLE .*per-entry authz is W08a, #5563/);
+  assert.match(r.text, /step j_denied PASS expect=403 got=403/);
+  assert.match(r.text, /VERDICT PASS/);
+});
+
+test('phaseProbe (denied map): a j_denied 200 is exit 1 and VERDICT FAIL (breaks if the live-bundle defect is not fatal)', async () => {
+  const { r } = await runPhase({ roleMap: DENIED_MAP }, swap(DENIED_OK, 'PROBE step=j_denied status=403', 'PROBE step=j_denied status=200'));
+  assert.equal(r.code, 1, r.text);
+  assert.match(r.text, /step j_denied FAIL expect=403 got=200/);
+});
+
+test('phaseProbe (granted map): BUNDLES=granted, today\'s j_ctrl/j/k/l are judged and j_denied is absent (breaks if the granted map still runs the denial step)', async () => {
+  const { r, seen } = await runPhase({ roleMap: GRANTED_MAP }, ALL_OK);
+  assert.equal(r.code, 0, r.text);
+  assert.match(seen.script, /^BUNDLES=granted$/m);
+  assert.match(r.text, /step j_ctrl PASS expect=200/);
+  assert.equal(/j_denied/.test(r.text.replace(/the bundle steps[^\n]*/g, '')), false);
+});
+
+test('phaseProbe (unreadable role map): bundle steps UNMEASURED, exit 2, VERDICT UNMEASURED, pod told BUNDLES=unknown, even when every other step passed (breaks if the run passes or defaults to a branch)', async () => {
+  for (const roleMap of [join(MAP_DIR, 'absent.json'), mapFile('shape.json', '{"roles":"x"}')]) {
+    const { r, seen } = await runPhase({ roleMap }, ALL_OK);
+    assert.equal(r.code, 2, r.text);
+    assert.match(seen.script, /^BUNDLES=unknown$/m);
+    assert.match(r.text, /step j_ctrl UNMEASURED /);
+    assert.match(r.text, /step j_denied UNMEASURED /);
+    assert.match(r.text, /VERDICT UNMEASURED/);
+    assert.equal(/lhds-fhir-crud-probe: VERDICT PASS/.test(r.text), false, r.text);
+  }
+});
+
+test('parseArgs: --role-map defaults to the repo role map and an override is honoured (breaks if the flag is ignored)', () => {
+  assert.equal(parseArgs([], {}).roleMap, DEFAULT_ROLE_MAP);
+  assert.equal(parseArgs(['--role-map', '/x/y.json'], {}).roleMap, '/x/y.json');
+});
+
+test('under sh+curl (denied): the script runs ONLY j_denied among the bundle steps; an engine that refuses bundles gives j_denied 403 = PASS (breaks if denied mode still sends the bundle probes)', { skip: !SH && 'sh or curl is not available' }, async () => {
+  const r = await runScript({ bundlesGranted: false, bundlesDenied: true });
+  assert.match(r.out, /^PROBE step=j_denied status=403$/m);
+  assert.equal(/step=(j_ctrl|j|k|l|m_ctrl|m) /.test(r.out), false, r.out);
+  const v = judge(parseProbeLogs(r.out), { bundlesGranted: false });
+  assert.equal(v.code, 0, r.out);
+  assert.equal(v.results.find((x) => x.step === 'j_denied').verdict, 'pass');
+});
+
+test('under sh+curl (denied): an engine whose bundles are LIVE answers j_denied 200 and the run is a DEFECT (breaks if the script misreads the outer status)', { skip: !SH && 'sh or curl is not available' }, async () => {
+  const r = await runScript({ bundlesGranted: false });
+  assert.match(r.out, /^PROBE step=j_denied status=200$/m);
+  assert.equal(judge(parseProbeLogs(r.out), { bundlesGranted: false }).code, 1);
+});
+
+test('under sh+curl (unknown): neither the denial nor any bundle step is sent (breaks if an unmeasured map still probes bundles)', { skip: !SH && 'sh or curl is not available' }, async () => {
+  const r = await runScript({ bundlesGranted: null });
+  assert.equal(/step=(j_ctrl|j|k|l|m_ctrl|m|j_denied) /.test(r.out), false, r.out);
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// #5563 (W08a): per-entry authorization. The PDP layer refuses a foreign entry WHOLE (outer 403) and a reader's write entry WHOLE (outer 403).
+
+const M_CTRL = 'PROBE step=m_ctrl status=200 outer=200';
+const M = 'PROBE step=m status=403';
+
+test('judge: (j, k) outer 403 with no entry (the PDP layer refused the whole bundle) PASSES only with j_ctrl; the guard shape (outer 200, entry 403) still passes (breaks if either shape is not credited, or outer 403 is credited without the control)', () => {
+  const whole = (logs) => swap(swap(logs, J, 'PROBE step=j status=000 outer=403'), K, 'PROBE step=k status=000 outer=403 hist=no');
+  const refused = whole(ALL_OK);
+  assert.equal(stepOf(refused, 'j').verdict, 'pass');
+  assert.equal(stepOf(refused, 'k').verdict, 'pass');
+  assert.equal(stepOf(ALL_OK, 'j').verdict, 'pass'); // the other shape
+  // unpaired: the same-partition control failed, so a refusal of everything proves nothing.
+  const noCtrl = swap(refused, J_CTRL, 'PROBE step=j_ctrl status=403 id_match=no outer=200');
+  assert.equal(stepOf(noCtrl, 'j').verdict, 'unmeasured');
+  assert.equal(stepOf(noCtrl, 'k').verdict, 'unmeasured');
+  // a leak is a leak whatever the outer says; and 000 with a 503 outer is no answer.
+  assert.equal(stepOf(swap(ALL_OK, J, 'PROBE step=j status=200 outer=200'), 'j').verdict, 'fail');
+  assert.equal(stepOf(swap(refused, 'PROBE step=j status=000 outer=403', 'PROBE step=j status=000 outer=503'), 'j').verdict, 'unmeasured');
+  assert.equal(stepOf(swap(refused, 'PROBE step=k status=000 outer=403 hist=no', 'PROBE step=k status=000 outer=403 hist=yes'), 'k').verdict, 'fail');
+});
+
+test('judge: (m_ctrl, m) a reader transaction with a write entry is refused whole: outer 403 PASSES with m_ctrl; a 2xx is READER WROTE THROUGH A TRANSACTION and fails with or without the control (breaks if m credits a 403 whose control failed, or any 2xx)', () => {
+  assert.equal(stepOf(ALL_OK, 'm_ctrl').verdict, 'pass');
+  assert.equal(stepOf(ALL_OK, 'm').verdict, 'pass');
+  for (const st of [200, 201, 204]) {
+    const leak = stepOf(swap(ALL_OK, M, `PROBE step=m status=${st}`), 'm');
+    assert.equal(leak.verdict, 'fail', `status ${st}`);
+    assert.match(leak.note, /READER WROTE THROUGH A TRANSACTION/);
+  }
+  assert.equal(stepOf(swap(ALL_OK, M, 'PROBE step=m status=400'), 'm').verdict, 'fail'); // refused for some other reason is not the per-entry denial
+  assert.equal(stepOf(swap(ALL_OK, M, 'PROBE step=m status=503'), 'm').verdict, 'unmeasured');
+  assert.equal(stepOf(swap(ALL_OK, M, 'PROBE step=m status=000'), 'm').verdict, 'unmeasured');
+  // unpaired: the reader cannot even read in a bundle, so m's 403 would be the envelope, not the entry.
+  const noCtrl = swap(ALL_OK, M_CTRL, 'PROBE step=m_ctrl status=000 outer=403');
+  assert.equal(stepOf(noCtrl, 'm_ctrl').verdict, 'fail');
+  assert.equal(stepOf(noCtrl, 'm').verdict, 'unmeasured');
+  assert.equal(stepOf(swap(noCtrl, M, 'PROBE step=m status=201'), 'm').verdict, 'fail'); // a leak still fails
+  assert.equal(stepOf(swap(ALL_OK, M_CTRL, 'PROBE step=m_ctrl status=403 outer=200'), 'm_ctrl').verdict, 'fail');
+  assert.equal(stepOf(swap(ALL_OK, M_CTRL, 'PROBE step=m_ctrl status=000 outer=200'), 'm_ctrl').verdict, 'unmeasured');
+  assert.equal(stepOf(ALL_OK.replace(`\n${M}`, ''), 'm').verdict, 'unmeasured'); // no result line
+});
+
+test('under sh+curl, W08a: an engine whose PDP layer refuses a foreign entry WHOLE passes j, k and l (outer 403, entry 000), and a reader transaction with a write entry passes m behind m_ctrl (breaks if the script misreads an outer-403 reply or sends the reader bundle with the wrong token)', { skip: !SH && 'sh or curl is not available' }, async () => {
+  const r = await runScript({ wholeRefusal: true });
+  assert.match(r.out, /^PROBE step=j status=000 outer=403$/m);
+  assert.match(r.out, /^PROBE step=k status=000 outer=403 hist=no$/m);
+  assert.match(r.out, /^PROBE step=m_ctrl status=200 outer=200$/m);
+  assert.match(r.out, /^PROBE step=m status=403$/m);
+  const v = Object.fromEntries(judge(parseProbeLogs(r.out)).results.map((x) => [x.step, x.verdict]));
+  assert.deepEqual(v, { a: 'pass', b: 'pass', c: 'pass', d: 'pass', e: 'pass', f_ctrl: 'pass', f: 'pass', g: 'pass', h: 'pass', i: 'pass', ...BUNDLE_OK });
+});
+
+test('under sh+curl, W08a: an engine that lets a READER write through a transaction FAILS m while m_ctrl passes (breaks if the script does not send the write entry, or sends it with the writer token)', { skip: !SH && 'sh or curl is not available' }, async () => {
+  const v = await verdictsOf({ readerWrites: true });
+  assert.equal(v.m_ctrl, 'pass');
+  assert.equal(v.m, 'fail');
+  assert.equal(judge(parseProbeLogs((await runScript({ readerWrites: true })).out)).code, 1);
+});
+
+// #5591: engine /metadata implementation.url must equal the token audience. Each test names the value that breaks it.
+const AUDS = { 'fc-a-1': `${FHIR_BASE}/fc-a-1/fhir`, 'fc-b-1': `${FHIR_BASE}/fc-b-1/fhir` };
+const OLD_HOST = 'https://lhds-dev01-xpmsalxj5i7bs.centralus.cloudapp.azure.com';
+const iu = (logs, auds = AUDS) => judgeImplementationUrl(parseProbeLogs(logs), { tenants: ['fc-a-1', 'fc-b-1'], auds });
+
+test('judgeImplementationUrl: the Front Door host passes; the OLD ingress host FAILS naming both values (breaks if the comparison is dropped or names only one side)', () => {
+  assert.equal(iu(ALL_OK).verdict, 'pass');
+  const stale = swap(ALL_OK, `url=${FHIR_BASE}/fc-a-1/fhir`, `url=${OLD_HOST}/fc-a-1/fhir`);
+  const r = iu(stale);
+  assert.equal(r.verdict, 'fail');
+  // The note is '; '-joined per-tenant sentences; the stale tenant's sentence must be exactly this, naming both values (breaks if either is wrong or absent).
+  assert.ok(r.note.split('. Every')[0].split('; ').includes(`tenant fc-a-1: engine implementation.url is ${OLD_HOST}/fc-a-1/fhir but the token audience is ${FHIR_BASE}/fc-a-1/fhir`), r.note);
+  assert.equal(iu(swap(ALL_OK, `url=${FHIR_BASE}/fc-b-1/fhir`, `url=${OLD_HOST}/fc-b-1/fhir`)).verdict, 'fail', 'tenant B is judged too');
+});
+
+test('judgeImplementationUrl: a missing line, an unreadable url or a missing aud is UNMEASURED, never a pass (breaks if absence is read as a match)', () => {
+  assert.equal(iu(ALL_OK.split('\n').filter((l) => !l.startsWith('PROBE impl_url')).join('\n')).verdict, 'unmeasured');
+  assert.equal(iu(swap(ALL_OK, `url=${FHIR_BASE}/fc-a-1/fhir`, 'unreadable=no_url')).verdict, 'unmeasured');
+  assert.equal(iu(ALL_OK, { 'fc-a-1': '', 'fc-b-1': AUDS['fc-b-1'] }).verdict, 'unmeasured');
+  assert.equal(iu(`${ALL_OK}/`.replace(/\/$/, '')).verdict, 'pass', 'positive control: the same fixture still passes');
+});
+
+test('the pod script reads implementation.url from /metadata for both engines (breaks if the helper or either call is removed)', () => {
+  const sh = renderProbeScript({ tenantA: 'fc-a-1', tenantB: 'fc-b-1', partition: 'probe-site' });
+  assert.match(sh, /impl_url\(\) \{/);
+  assert.match(sh, /impl_url 'fc-a-1'/);
+  assert.match(sh, /impl_url 'fc-b-1'/);
+});
+
+test('phaseProbe: an engine on the OLD host (the #5591 shape) is a named impl_url FAIL and exit 1 even though every step code is as expected', async () => {
+  const logs = swap(ALL_OK, `url=${FHIR_BASE}/fc-a-1/fhir`, `url=${OLD_HOST}/fc-a-1/fhir`);
+  const { r } = await runPhase({ roleMap: GRANTED_MAP }, logs);
+  assert.match(r.text, /step impl_url FAIL/, r.text);
+  assert.equal(r.code, 1, r.text);
+});
+
+test('under sh+curl, the pod reads implementation.url out of a pretty-printed /metadata body, and an engine still on the OLD host FAILS impl_url (breaks if the sh extraction misreads the body or the judge ignores the line)', { skip: !SH && 'sh or curl is not available' }, async () => {
+  const ok = parseProbeLogs((await runScript({})).out);
+  assert.deepEqual(ok.implUrls, { 'fc-a-1': { url: AUDS['fc-a-1'] }, 'fc-b-1': { url: AUDS['fc-b-1'] } });
+  assert.equal(judgeImplementationUrl(ok, { tenants: ['fc-a-1', 'fc-b-1'], auds: AUDS }).verdict, 'pass');
+  const stale = parseProbeLogs((await runScript({ implUrl: (t) => `${OLD_HOST}/${t}/fhir` })).out);
+  const r = judgeImplementationUrl(stale, { tenants: ['fc-a-1', 'fc-b-1'], auds: AUDS });
+  assert.equal(r.verdict, 'fail');
+  const sentences = r.note.split('. Every')[0].split('; ');
+  for (const t of ['fc-a-1', 'fc-b-1']) {
+    assert.ok(sentences.includes(`tenant ${t}: engine implementation.url is ${OLD_HOST}/${t}/fhir but the token audience is ${FHIR_BASE}/${t}/fhir`), r.note);
   }
 });
