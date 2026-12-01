@@ -589,3 +589,60 @@ describe('compose wiring', () => {
     expect(off).not.toContain(TEARDOWN_KIND);
   });
 });
+
+describe('flag OFF at compose level (no engine host)', () => {
+  it('tenant.create chains ensure-storage, keeps its handler, and registers neither ensure-engine nor teardown', async () => {
+    const stores = memoryStores();
+    const ts = '2026-12-01T00:00:00.000Z';
+    stores.tenants.docs.set(SLUG, { id: SLUG, displayName: 'Acme', stampId: STAMP, status: 'active', quotas: { maxRequestsPerMinute: 600, maxStorageGiB: 100 }, createdAt: ts, updatedAt: ts, updatedBy: 't', _etag: 'e0' } as TenantDoc);
+    const c = compose({
+      stores,
+      auth: { authorityHost: AUTHORITY, entraTenantId: TENANT, audiences: [AUDIENCE], allowedCallerAppIds: [ADMIN_APP], keyResolver: testKeyResolver },
+      sloAvailabilityTarget: 0.999,
+      log: () => {},
+      tenantArm: {} as TenantArm,
+      dicom: { storage: new FakeStorage(), hashes: new FakeHashes() },
+    });
+    const kinds = c.jobs.kinds();
+    expect(kinds).toContain('dicom-tenant.ensure-storage'); // breaks if the storage handler is dropped when the flag is off
+    expect(kinds).not.toContain(ENSURE_ENGINE_KIND);
+    expect(kinds).not.toContain(TEARDOWN_KIND);
+    expect(c.dicomChain).toBeDefined();
+    const { jobId } = await c.dicomChain!.submitEnsure(SLUG, 'dicom-create-1');
+    // Breaks if compose picks ensure-engine with the flag off (the job kind would then be unregistered and never run).
+    expect((await c.jobs.get(jobId))?.kind).toBe('dicom-tenant.ensure-storage');
+    expect(c.dicomChain!.kind).toBe('dicom-tenant.ensure-storage');
+  });
+});
+
+describe('teardown of a tenant created before this PR (flag on)', () => {
+  it('role absent from the start and no engine objects: teardown succeeds and removes nothing it cannot find', async () => {
+    const { engine, run } = jobsRig({ tenantStatus: 'destroying' });
+    expect(engine.access.roleExists).toBe(false); // the precondition: no principal was ever created
+    expect(engine.present).toEqual({ archivePresent: false, ldapPresent: false, refresherPresent: false });
+    const job = await run(TEARDOWN_KIND, 'd1', { confirmTenantId: SLUG });
+    expect(job.state, JSON.stringify(job.error)).toBe('succeeded');
+    expect(job.receipts.find((r) => r.step === 'dicom.access.removed')?.detail).toContain('exists=false');
+  });
+  it('the removal SQL cannot error on a missing role: every DROP / REASSIGN sits inside an IF EXISTS (pg_roles) guard', () => {
+    const r = hostRigForRemoval();
+    return r.then((steps) => {
+      const sql = steps.map((s) => s.sql);
+      expect(sql.length).toBeGreaterThan(0); // positive control: steps were produced
+      for (const s of sql) {
+        expect(s).toMatch(/DROP|REASSIGN/);
+        expect(s).toMatch(/IF EXISTS \(SELECT 1 FROM pg_roles WHERE rolname = '/); // breaks if a bare DROP ROLE is issued: it errors on an absent role
+        expect(s).not.toMatch(/REVOKE/);
+      }
+      // The tenant database step is skipped when the database is already gone.
+      expect(steps.some((s) => s.requireDb === DB)).toBe(true);
+    });
+  });
+});
+
+async function hostRigForRemoval(): Promise<PgStep[]> {
+  const seen: PgStep[][] = [];
+  const host = new RunCommandDicomEngineHost({ run: { run: async () => ({ exitCode: 0, logs: '' }) }, target: async () => TARGET, pg: { runPgJob: async (_t, steps) => { seen.push(steps); return 'LOOM_PG_DONE=1'; } }, images: IMAGES });
+  await host.removeDatabaseAccess(SLUG, IDN, DB);
+  return seen[0] ?? [];
+}

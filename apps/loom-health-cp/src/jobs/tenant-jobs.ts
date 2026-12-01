@@ -48,6 +48,8 @@ export interface FhirChain {
  */
 export interface DicomChain {
   /** Submit dicom-tenant.ensure-storage through the JobRunner (id derived from kind+subject+key, so a repeat is the same job). */
+  /** The kind submitEnsure submits (ensure-storage or ensure-engine), known before any submit so a FAILED submit can still name it. */
+  readonly kind?: string;
   submitEnsure(tenantId: string, idempotencyKey: string): Promise<{ jobId: string; created: boolean; kind?: string }>;
   /** W3-4: the body of dicom-tenant.teardown, run inside the destroy job so the DICOM engine is gone before the database and identity are. Absent = no DICOM engine host. */
   teardown?(ctx: JobContext): Promise<void>;
@@ -298,7 +300,7 @@ async function chainDicom(ctx: JobContext, deps: TenantJobDeps, tenantId: string
     const { jobId, created, kind } = await deps.dicom.submitEnsure(tenantId, `dicom-${ctx.job.idempotencyKey}`.slice(0, 80));
     await ctx.receipt('dicom.chained', `${kind ?? 'dicom-tenant.ensure-storage'} job=${jobId} created=${created}`);
   } catch (e) {
-    await ctx.receipt('dicom.chain_failed', publicErrorMessage(e, 'dicom-tenant.ensure-storage could not be submitted; the next ensure re-submits it'));
+    await ctx.receipt('dicom.chain_failed', publicErrorMessage(e, `${deps.dicom.kind ?? 'dicom-tenant.ensure-storage'} could not be submitted; the next ensure re-submits it`));
   }
 }
 

@@ -951,3 +951,23 @@ describe('DICOM engine teardown on tenant.destroy (W3-4)', () => {
     expect(job.receipts.find((r) => r.step === 'dicom.teardown_skipped')?.detail).toContain('no DICOM engine host');
   });
 });
+
+describe('dicom.chain_failed names the kind actually chained (W3-4 review)', () => {
+  it('with the engine host the receipt says ensure-engine, never the fixed ensure-storage string', async () => {
+    const chain: DicomChain = { kind: 'dicom-tenant.ensure-engine', submitEnsure: async () => { throw new Error('secret-internal-detail'); } };
+    const { run } = setup('healthy', 'creating', undefined, chain);
+    const job = await run('tenant.create', 'k1');
+    expect(job.state).toBe('succeeded');
+    const detail = JSON.stringify(job.receipts.find((x) => x.step === 'dicom.chain_failed'));
+    // Breaks on the old fixed text: it said "ensure-storage" whatever was chained.
+    expect(detail).toContain('dicom-tenant.ensure-engine could not be submitted');
+    expect(detail).not.toContain('ensure-storage');
+    expect(detail).not.toContain('secret-internal-detail');
+  });
+  it('without a kind it falls back to ensure-storage (positive control for the text)', async () => {
+    const chain: DicomChain = { submitEnsure: async () => { throw new Error('x'); } };
+    const { run } = setup('healthy', 'creating', undefined, chain);
+    const job = await run('tenant.create', 'k1');
+    expect(JSON.stringify(job.receipts.find((x) => x.step === 'dicom.chain_failed'))).toContain('dicom-tenant.ensure-storage could not be submitted');
+  });
+});
