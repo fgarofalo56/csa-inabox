@@ -98,7 +98,10 @@ describe('rendered manifest', () => {
     const params = new URLSearchParams(env.POSTGRES_JDBC_PARAMS);
     expect([...params.keys()]).toEqual(['sslmode', 'authenticationPluginClassName']); // positive: both present; the absence of "password" is this exact list
     expect(params.get('authenticationPluginClassName')).toBe('com.azure.identity.extensions.jdbc.postgresql.AzurePostgresqlAuthenticationPlugin'); // literal, not the imported const: renaming the const must not move the test
-    expect(Object.keys(env)).not.toContain('POSTGRES_PASSWORD'); // password auth is Disabled on the stamp; a literal here would be a fake credential
+    // BREAKS when: POSTGRES_PASSWORD is unset or empty (setenv.sh then injects the well-known default "pacs" into the PHI pod), is "pacs", or is a secretKeyRef.
+    // The literal is asserted, not the imported constant, so changing the constant cannot move the test.
+    expect(env.POSTGRES_PASSWORD).toBe('entra-token-only');
+    expect(env.POSTGRES_PASSWORD).not.toBe('pacs'); // password auth is Disabled on the stamp; a literal here would be a fake credential
   });
 
   it('the ServiceAccount is the one the tenant.bicep federated credential names, carrying the tenant identity client id', () => {
@@ -130,7 +133,7 @@ describe('rendered manifest', () => {
     expect([env.AE_ENFORCE, env.HL7_AUTH, env.DIMSE_ENABLED]).toEqual(['true', 'true', 'false']); // breaks if the init container loosens any of them
   });
 
-  it('the archive env names equal the chart archive env names, except the one documented difference (POSTGRES_PASSWORD)', () => {
+  it('the archive env names equal the chart archive env names', () => {
     const tpl = read(resolve(chartDir, 'chart/templates/workloads.tpl'));
     const block = /name: arc\n[\s\S]*?readinessProbe/.exec(tpl)?.[0] ?? '';
     const chartNames = [...block.matchAll(/(?:\{name: |- name: |name: )([A-Z][A-Z_]+)\b/g)].map((m) => m[1] as string);
@@ -138,7 +141,7 @@ describe('rendered manifest', () => {
     expect(unique.length).toBeGreaterThan(8); // positive control: the block was actually lifted
     const arc = byKind(items, 'Deployment').spec.template.spec.containers[0];
     const mine = arc.env.map((e: { name: string }) => e.name).sort();
-    expect(mine).toEqual(unique.filter((x) => x !== 'POSTGRES_PASSWORD'));
+    expect(mine).toEqual(unique); // POSTGRES_PASSWORD is now rendered by both (chart: secretKeyRef; CP: the Entra sentinel, never the image default)
   });
 
   it('descriptor refresh period leaves two token lifetimes of margin (89 min token: a 60 min period would break this)', () => {

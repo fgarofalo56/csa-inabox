@@ -89,6 +89,21 @@ RUN set -eu; \
     [ "$(grep -c 'resource-root' module.xml)" -eq "$(ls ./*.jar | wc -l)" ]; \
     chown wildfly:wildfly ./*.jar module.xml
 
+# BUILD-TIME PROOF, every build: load the plugin and create azure-core's real HTTP client through pgjdbc's own module
+# class loader (the probe is a throwaway module, removed afterwards). A module that cannot link java.net.http, or a plugin
+# pgjdbc cannot see, fails the build. scripts/verify-jdbc-auth.sh runs the same probe against a built image.
+COPY jdbc-auth-probe/JdbcAuthProbe.java /tmp/probe-src/JdbcAuthProbe.java
+RUN set -eu; \
+    M=/opt/wildfly/modules; P=$M/ai/loom/probe/main; \
+    mkdir -p "$P"; \
+    javac -d "$P" -cp "$M/org/postgresql/main/postgresql-42.7.3.jar" /tmp/probe-src/JdbcAuthProbe.java; \
+    printf '%s\n' '<module xmlns="urn:jboss:module:1.1" name="ai.loom.probe">' '  <main-class name="JdbcAuthProbe"/>' \
+      '  <resources><resource-root path="."/></resources>' \
+      '  <dependencies><module name="org.postgresql"/><module name="java.se"/></dependencies>' '</module>' > "$P/module.xml"; \
+    java -jar /opt/wildfly/jboss-modules.jar -mp "$M" ai.loom.probe com.azure.identity.extensions.jdbc.postgresql.AzurePostgresqlAuthenticationPlugin | tee /tmp/probe.json; \
+    grep -q '"implementsAuthenticationPlugin":true' /tmp/probe.json; grep -q 'JdkHttpClient' /tmp/probe.json; \
+    rm -rf "$M/ai" /tmp/probe-src /tmp/probe.json
+
 LABEL org.opencontainers.image.title="Loom Health DICOM Engine (dcm4chee-arc-light)"
 LABEL org.opencontainers.image.source="https://github.com/fgarofalo56/csa-inabox"
 LABEL org.opencontainers.image.licenses="MPL-1.1 OR LGPL-2.1-or-later"

@@ -54,6 +54,16 @@ test('the Dockerfile verifies every jar by sha256 at build time and writes them 
   assert.doesNotMatch(dockerfile, /ai\.loom\.azure-jdbc-auth/, 'a separate plugin module cycles with org.postgresql');
 });
 
+test('the build runs the probe (plugin load + real HTTP client) and the probe really creates the client', () => {
+  // BREAKS when: the build-time probe RUN is removed, the probe stops asserting the JDK client class, or the probe source leaves the build context.
+  assert.match(dockerfile, /^COPY jdbc-auth-probe\/JdbcAuthProbe\.java /m);
+  assert.match(dockerfile, /java -jar \/opt\/wildfly\/jboss-modules\.jar -mp "\$M" ai\.loom\.probe /);
+  assert.match(dockerfile, /grep -q 'JdkHttpClient' \/tmp\/probe\.json/);
+  const probe = read(join(APP, 'jdbc-auth-probe/JdbcAuthProbe.java'));
+  assert.match(probe, /getMethod\("createDefault"\)\.invoke\(null\)/);
+  assert.ok(!dockerignore.split('\n').map((l) => l.trim()).includes('jdbc-auth-probe'), 'the probe dir must not be dockerignored');
+});
+
 test('no Node tooling in the image (the CP build was frozen by a CRITICAL in npm bundled cross-spawn)', () => {
   // BREAKS when: the Dockerfile installs node/npm/yarn/pnpm.
   assert.doesNotMatch(dockerfile, /\b(npm|npx|yarn|pnpm|nodejs)\b/i);

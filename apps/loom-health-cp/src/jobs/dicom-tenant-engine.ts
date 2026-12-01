@@ -34,6 +34,8 @@ export const TENANT_LABEL = 'loom.health/tenant';
 export const DESCRIPTOR_STORAGE_ID = 'azure1';
 export const ARCHIVE_AE_TITLE = 'DCM4CHEE';
 export const ARCHIVE_PORT = 8080;
+/** Non-secret placeholder for POSTGRES_PASSWORD; replaces the image default "pacs" (setenv.sh maps empty to it). */
+export const ENTRA_PASSWORD_SENTINEL = 'entra-token-only';
 /** Token lifetime is ~89 min (W0). Refreshing every 30 min keeps two valid tokens' worth of margin at every instant. */
 export const REFRESH_SCHEDULE = '*/30 * * * *';
 /** Entra scope for Azure Storage tokens. The resource is the same in every cloud; the AUTHORITY host differs and comes from the pod (AZURE_AUTHORITY_HOST). */
@@ -264,6 +266,10 @@ export function renderDicomManifest(i: RenderInput): string {
                     // pgjdbc silently dropped sslmode (measured on pgjdbc 42.7.3, #5555). The plugin jars are baked into the archive image.
                     { name: 'POSTGRES_JDBC_PARAMS', value: `sslmode=require&authenticationPluginClassName=${JDBC_AUTH_PLUGIN}` },
                     { name: 'POSTGRES_USER', value: i.spec.identity.name },
+                    // Not a credential: the image setenv.sh turns an UNSET or EMPTY password into the well-known default "pacs" (measured), which
+                    // would sit in this PHI pod's environment. A fixed sentinel replaces it; the Entra plugin supplies the real token, and
+                    // password auth is Disabled on the stamp server, so this value cannot authenticate anywhere.
+                    { name: 'POSTGRES_PASSWORD', value: ENTRA_PASSWORD_SENTINEL },
                     { name: 'LDAP_URL', value: `ldap://${n.ldap}:389` },
                     { name: 'LDAP_ROOTPASS', valueFrom: { secretKeyRef: { name: n.ldapSecret, key: 'rootpass' } } },
                     { name: 'WILDFLY_CHOWN', value: '/opt/wildfly/standalone /storage' },

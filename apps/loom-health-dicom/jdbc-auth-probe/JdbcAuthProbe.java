@@ -20,7 +20,15 @@ public class JdbcAuthProbe {
       httpProvider = true;
       providers += (providers.isEmpty() ? "" : ",") + p.getClass().getName();
     }
-    System.out.println("{\"loadable\":true,\"implementsAuthenticationPlugin\":" + implementsPgPlugin
+    // Create the REAL client inside the module loader: finding the provider is not enough, building the JDK client
+    // links java.net.http and can still die with NoClassDefFoundError if the module does not see it.
+    Object client = Class.forName("com.azure.core.http.HttpClient", true, pg).getMethod("createDefault").invoke(null);
+    String clientClass = client.getClass().getName();
+    if (!clientClass.startsWith("com.azure.core.http.jdk.httpclient.")) {
+      System.out.println("{\"loadable\":true,\"httpClient\":\"" + clientClass + "\",\"error\":\"not the JDK client\"}");
+      System.exit(1);
+    }
+    System.out.println("{\"httpClient\":\"" + clientClass + "\",\"loadable\":true,\"implementsAuthenticationPlugin\":" + implementsPgPlugin
         + ",\"instantiated\":" + (inst != null) + ",\"httpClientProvider\":" + httpProvider + ",\"providers\":\"" + providers + "\"}");
     if (!implementsPgPlugin || !httpProvider) System.exit(1);
   }

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Live check of the Entra JDBC auth layer in the built archive image (LHDS W3-4 slice 2). Needs docker only.
 #   verify-jdbc-auth.sh <arc-image>
-# Compiles scripts/JdbcAuthProbe.java INSIDE the image, runs it as a JBoss module that depends on org.postgresql, and
+# Compiles jdbc-auth-probe/JdbcAuthProbe.java INSIDE the image, runs it as a JBoss module that depends on org.postgresql, and
 # loads the plugin through pgjdbc's own class loader. It does not reach Azure or PostgreSQL: it proves wiring
 # (class visible from the org.postgresql module loader, implements pgjdbc's AuthenticationPlugin, an HTTP client provider is found),
 # not a token exchange. The token exchange is the on-stamp receipt.
@@ -9,7 +9,7 @@
 set -eu
 ARC="$1"
 export MSYS_NO_PATHCONV=1
-HERE=$(cd "$(dirname "$0")" && pwd)
+HERE=$(cd "$(dirname "$0")/../jdbc-auth-probe" && pwd)
 case "$(uname -s)" in MINGW*|MSYS*) HP=$(cd "$HERE" && pwd -W) ;; *) HP="$HERE" ;; esac
 PLUGIN="com.azure.identity.extensions.jdbc.postgresql.AzurePostgresqlAuthenticationPlugin"
 MUT="${LHDS_VERIFY_SKIP_MODULE_EDGE:-0}"
