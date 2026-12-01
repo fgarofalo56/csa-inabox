@@ -19,8 +19,11 @@
 #
 # Env (all required unless a default is shown):
 #   LDAP_URL (ldap://ldap:389)  LDAP_ROOTPASS  AE_TITLE (DCM4CHEE)  STORAGE_ID (azure1)
-#   BLOB_ACCOUNT  BLOB_ENDPOINT (https://<account>.blob.<this cloud's suffix>)  BLOB_CONTAINER
+#   BLOB_ACCOUNT  BLOB_ENDPOINT  STORAGE_SUFFIX (this cloud storage suffix, from the control plane per-cloud table)  BLOB_CONTAINER
+#   BLOB_ENDPOINT must EQUAL https://$BLOB_ACCOUNT.blob.$STORAGE_SUFFIX (one trailing slash allowed): the archive sends Entra storage
+#   tokens to whatever host it names, so a lookalike host is refused (exit 2).
 #   AZURE_TENANT_ID  TOKEN_FILE (/work/token)
+# shellcheck disable=SC2086  # $AUTH is a deliberate word-split option string (same as harden.sh)
 set -eu
 LDAP_URL="${LDAP_URL:-ldap://ldap:389}"
 : "${LDAP_ROOTPASS:?LDAP_ROOTPASS is required}"
@@ -28,10 +31,13 @@ AE_TITLE="${AE_TITLE:-DCM4CHEE}"
 STORAGE_ID="${STORAGE_ID:-azure1}"
 : "${BLOB_ACCOUNT:?BLOB_ACCOUNT is required}"
 : "${BLOB_ENDPOINT:?BLOB_ENDPOINT is required}"
+: "${STORAGE_SUFFIX:?STORAGE_SUFFIX is required}"
 : "${BLOB_CONTAINER:?BLOB_CONTAINER is required}"
 : "${AZURE_TENANT_ID:?AZURE_TENANT_ID is required}"
 TOKEN_FILE="${TOKEN_FILE:-/work/token}"
-case "$BLOB_ENDPOINT" in https://*.blob.*) ;; *) echo "FAIL BLOB_ENDPOINT is not an https blob endpoint" >&2; exit 2 ;; esac
+WANT="https://${BLOB_ACCOUNT}.blob.${STORAGE_SUFFIX}"
+case "$BLOB_ENDPOINT" in "$WANT"|"$WANT"/) ;; *) echo "FAIL BLOB_ENDPOINT is not exactly https://<BLOB_ACCOUNT>.blob.<STORAGE_SUFFIX>" >&2; exit 2 ;; esac
+BLOB_ENDPOINT="${BLOB_ENDPOINT%/}"
 [ -s "$TOKEN_FILE" ] || { echo "FAIL no token in TOKEN_FILE (the token initContainer produced nothing)" >&2; exit 3; }
 TOKEN="$(tr -d '\r\n' < "$TOKEN_FILE")"
 # A bearer token is three dot-separated base64url segments. Anything else (an error body, an HTML page) is refused

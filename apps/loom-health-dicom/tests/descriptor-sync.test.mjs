@@ -40,7 +40,7 @@ function run(env, token = JWT) {
     const r = spawnSync('sh', [SCRIPT], {
       env: {
         ...process.env, PATH: dir + delimiter + process.env.PATH, LDAP_ROOTPASS: 'stub', BLOB_ACCOUNT: 'sthpxacme', BLOB_ENDPOINT: ENDPOINT,
-        BLOB_CONTAINER: 'pixel', AZURE_TENANT_ID: '00000000-0000-0000-0000-000000000000', TOKEN_FILE: tok, ...env,
+        BLOB_CONTAINER: 'pixel', STORAGE_SUFFIX: 'core.windows.net', AZURE_TENANT_ID: '00000000-0000-0000-0000-000000000000', TOKEN_FILE: tok, ...env,
       },
       encoding: 'utf8',
     });
@@ -127,11 +127,44 @@ test('a non-blob endpoint is refused (a typo must not register a descriptor poin
   assert.equal(r.ldif, '');
 });
 
+test('lookalike hosts are refused: the endpoint must EQUAL https://<account>.blob.<suffix> (the archive sends Entra tokens there)', opts, () => {
+  // BREAKS when: the check is a glob (https://*.blob.*) instead of equality: each of these would be accepted and
+  // storage bearer tokens would be sent to a host the tenant does not own.
+  const bad = [
+    'https://sthpxacme.blob.core.windows.net.evil.example', // suffix with a tail
+    'https://other.blob.core.windows.net', // wrong account
+    'https://sthpxacme.blob.attacker.example', // right account, foreign suffix
+    'https://sthpxacme.blob.core.usgovcloudapi.net', // Gov host on a Commercial tenant
+    'https://sthpxacme.blob.core.windows.net//', // two slashes
+    'https://x.sthpxacme.blob.core.windows.net', // prefix
+  ];
+  for (const b of bad) {
+    const r = run({ STUB_SD_RC: '32', BLOB_ENDPOINT: b });
+    assert.equal(r.status, 2, `${b}: ${r.stderr}`);
+    assert.equal(r.ldif, '', `${b}: nothing may be written`);
+  }
+  // Positive controls: the genuine Commercial endpoint, with and without one trailing slash, and the Gov pair, pass.
+  for (const ep of [ENDPOINT, `${ENDPOINT}/`]) {
+    const r = run({ STUB_SD_RC: '32', BLOB_ENDPOINT: ep });
+    assert.equal(r.status, 0, `${ep}: ${r.stderr}`);
+    assert.ok(r.ldif.includes(`dcmURI: jclouds:azureblob:${ENDPOINT}\n`), 'the trailing slash is normalised away');
+  }
+  const gov = run({ STUB_SD_RC: '32', BLOB_ENDPOINT: 'https://sthpxacme.blob.core.usgovcloudapi.net', STORAGE_SUFFIX: 'core.usgovcloudapi.net' });
+  assert.equal(gov.status, 0, gov.stderr);
+  // The same Gov host with the Commercial suffix is refused: the suffix is bound to the cloud, not inferred from the endpoint.
+  assert.equal(run({ BLOB_ENDPOINT: 'https://sthpxacme.blob.core.usgovcloudapi.net' }).status, 2);
+});
+
+test('STORAGE_SUFFIX is required', opts, () => {
+  assert.notEqual(run({ STORAGE_SUFFIX: '' }).status, 0);
+});
+
 test('the Gov endpoint passes through unchanged (the suffix comes from the caller, never a literal in the script)', opts, () => {
   const src = readFileSync(SCRIPT, 'utf8');
-  assert.ok(!src.includes('core.windows.net') && !src.includes('usgovcloudapi.net'), 'a literal cloud suffix in the script would leak across clouds');
+  assert.doesNotMatch(src, /core\.windows\.net|usgovcloudapi\.net/, 'a literal cloud suffix in the script would leak across clouds');
+  assert.match(src, /STORAGE_SUFFIX/, 'positive control: the suffix is read from the environment');
   const gov = 'https://sthpxacme.blob.core.usgovcloudapi.net';
-  const r = run({ STUB_SD_RC: '32', BLOB_ENDPOINT: gov });
+  const r = run({ STUB_SD_RC: '32', BLOB_ENDPOINT: gov, STORAGE_SUFFIX: 'core.usgovcloudapi.net' });
   assert.equal(r.status, 0, r.stderr);
   assert.ok(r.ldif.includes(`dcmURI: jclouds:azureblob:${gov}`));
 });

@@ -60,7 +60,7 @@ const spec = (slug = SLUG): DicomEngineSpec => ({
   tenantId: slug,
   databaseName: tenantNames(STAMP, slug).databaseName,
   identity: { name: tenantNames(STAMP, slug).identityName, clientId: CLIENT, principalId: PRINCIPAL },
-  blob: { account: ACCT, endpoint: `https://${ACCT}.blob.core.windows.net`, container: 'pixel' },
+  blob: { account: ACCT, endpoint: `https://${ACCT}.blob.core.windows.net`, suffix: STORAGE_SUFFIX_BY_CLOUD.commercial, container: 'pixel' },
 });
 
 type Item = { kind: string; metadata: { name: string; labels?: Record<string, string>; annotations?: Record<string, string> }; spec: any };
@@ -154,7 +154,13 @@ describe('rendered manifest', () => {
     expect(envNames).toContain('TOKEN_FILE');
     const script = storageTokenScript();
     expect(script).toContain('> /work/token'); // positive control: the token is written to the file
-    expect(script).not.toMatch(/echo[^\n]*\$TOKEN|printf[^\n]*\$TOKEN[^\n]*(?<!> \/work\/token)$/m);
+    const lines = script.split('\n');
+    // Breaks on an input line such as `echo "$TOKEN"` (the token on stdout, so in the job log).
+    expect(lines.filter((l) => /\becho\s+[^;}]*\$TOKEN/.test(l))).toEqual([]);
+    // Breaks on `printf '%s' "$TOKEN"` with no redirect to the file (or any other redirect): every printf carrying $TOKEN must end in `> /work/token`.
+    const printing = lines.filter((l) => /\bprintf\b/.test(l) && l.includes('$TOKEN'));
+    expect(printing.length).toBeGreaterThan(0); // positive control: the writing line exists
+    for (const l of printing) expect(l.trimEnd().endsWith('> /work/token'), l).toBe(true);
     expect(pod.initContainers[0].image).toBe(IMAGES.pgClient);
     expect(pod.containers[0].image).toBe(IMAGES.ldap);
   });
@@ -162,7 +168,7 @@ describe('rendered manifest', () => {
   it('the descriptor endpoint env is the cloud-specific suffix passed in, not a literal in the renderer', () => {
     expect(engineSrc).not.toContain('core.windows.net'); // breaks if a Commercial suffix is hard-coded here (Gov would leak it)
     expect(engineSrc).not.toContain('usgovcloudapi.net');
-    const gov = { ...spec(), blob: { ...spec().blob, endpoint: `https://${ACCT}.blob.${STORAGE_SUFFIX_BY_CLOUD['gcc-high']}` } };
+    const gov = { ...spec(), blob: { ...spec().blob, endpoint: `https://${ACCT}.blob.${STORAGE_SUFFIX_BY_CLOUD['gcc-high']}`, suffix: STORAGE_SUFFIX_BY_CLOUD['gcc-high'] } };
     const cj = (JSON.parse(renderDicomManifest({ spec: gov, images: IMAGES, namespace: 'loom-health', postgresFqdn: 'pg.example' })) as { items: Item[] }).items.find((i) => i.kind === 'CronJob');
     const env = cj?.spec.jobTemplate.spec.template.spec.containers[0].env.find((e: { name: string }) => e.name === 'BLOB_ENDPOINT');
     expect(env.value).toBe(`https://${ACCT}.blob.core.usgovcloudapi.net`);

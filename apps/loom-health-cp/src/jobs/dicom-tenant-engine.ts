@@ -22,7 +22,7 @@ import type { Cloud } from '../config.js';
 import type { StampDoc, TenantDoc } from '../registry/types.js';
 import type { Collection } from '../store/types.js';
 import { JDBC_AUTH_PLUGIN, IDENTITY_NAME } from './fhir-tenant-config.js';
-import { CONTENT_HASH_TABLE, dicomBlobEndpoint, ENSURE_STORAGE_KIND, ensureStorageHandler, PIXEL_CONTAINER, type ContentHashHost, type DicomStorageHost } from './dicom-tenant-storage.js';
+import { CONTENT_HASH_TABLE, dicomBlobEndpoint, ENSURE_STORAGE_KIND, ensureStorageHandler, PIXEL_CONTAINER, STORAGE_SUFFIX_BY_CLOUD, type ContentHashHost, type DicomStorageHost } from './dicom-tenant-storage.js';
 import { classifyArm, stampResourceGroup, tenantNames, type TenantArm } from './tenant-arm.js';
 import { JobFailure, TENANT_ENGINE_GROUP, type JobContext, type JobHandler } from './types.js';
 
@@ -64,7 +64,7 @@ export interface DicomEngineSpec {
   databaseName: string;
   /** The tenant identity: UAMI name = PostgreSQL principal name; clientId goes on the ServiceAccount annotation. */
   identity: { name: string; clientId: string; principalId: string };
-  blob: { account: string; endpoint: string; container: string };
+  blob: { account: string; endpoint: string; suffix: string; container: string };
 }
 
 export interface DicomEngineImages {
@@ -148,6 +148,7 @@ function refresherPodSpec(i: RenderInput): Record<string, unknown> {
           { name: 'STORAGE_ID', value: DESCRIPTOR_STORAGE_ID },
           { name: 'BLOB_ACCOUNT', value: i.spec.blob.account },
           { name: 'BLOB_ENDPOINT', value: i.spec.blob.endpoint },
+          { name: 'STORAGE_SUFFIX', value: i.spec.blob.suffix },
           { name: 'BLOB_CONTAINER', value: i.spec.blob.container },
           { name: 'TOKEN_FILE', value: '/work/token' },
         ],
@@ -476,7 +477,7 @@ export function ensureEngineHandler(deps: DicomEngineJobDeps): JobHandler {
         tenantId: tenant.id,
         databaseName: names.databaseName,
         identity: { name: names.identityName, clientId, principalId: m.identityPrincipalId },
-        blob: { account: m.pixelAccountName, endpoint: dicomBlobEndpoint(m.pixelAccountName, stamp.cloud as Cloud), container: PIXEL_CONTAINER },
+        blob: { account: m.pixelAccountName, endpoint: dicomBlobEndpoint(m.pixelAccountName, stamp.cloud as Cloud), suffix: STORAGE_SUFFIX_BY_CLOUD[stamp.cloud as Cloud], container: PIXEL_CONTAINER },
       };
 
       // 2. PostgreSQL principal + least-privilege grant, read back from the catalog.
