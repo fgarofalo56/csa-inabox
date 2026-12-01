@@ -131,9 +131,14 @@ describe('stamp self-registration: base URL reconcile (#5591)', () => {
 describe('stamp self-registration: token-audience invariant (#5591)', () => {
   it('refuses to start naming BOTH values when they differ', () => {
     // Breaks if the check is removed, or names only one value.
-    expect(() => assertStampBaseMatchesTokenAudience(cfgFor('https://fd.example.net'), 'https://ingress.example.net')).toThrow(
-      /ingress\.example\.net.*fd\.example\.net/s,
-    );
+    let msg = '';
+    try {
+      assertStampBaseMatchesTokenAudience(cfgFor('https://fd.example.net'), 'https://ingress.example.net');
+    } catch (e) {
+      msg = (e as Error).message;
+    }
+    // The two values are the parenthesised fields, FHIR base first, stamp base second; compare each exactly.
+    expect([...msg.matchAll(/\(([^)]*)\)/g)].map((m) => m[1]).slice(0, 2)).toEqual(['https://ingress.example.net', 'https://fd.example.net']);
   });
 
   it('accepts equal values (trailing slash tolerated) and is off without self-registration', () => {

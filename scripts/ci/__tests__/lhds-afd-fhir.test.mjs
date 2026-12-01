@@ -827,7 +827,11 @@ test('fhir verify: with a verify tenant, an engine still on the OLD host fails t
   const stale = runStep(FHIRVERIFY, { curl: curlFor({ meta: META_OLD }), env, files: { 'temp/outputs.json': fdOutputs() } });
   assert.notEqual(stale.status, 0, stale.out);
   assert.ok(stale.outputs.split('\n').includes('verified=false'));
-  assert.ok(stale.out.includes('cloudapp.azure.com/t-demo/fhir') && stale.out.includes('https://lhds-fhir-dev01.z01.azurefd.net/t-demo/fhir'), stale.out);
+  // The error names the engine's value and the Front Door value as two quoted fields; compare each exactly (breaks if either value is wrong or missing).
+  const fields = /implementation\.url '([^']*)' but the FHIR base through Front Door is '([^']*)'/.exec(stale.out);
+  assert.ok(fields, stale.out);
+  assert.equal(fields[1], 'https://lhds-dev01-abc.centralus.cloudapp.azure.com/t-demo/fhir');
+  assert.equal(fields[2], 'https://lhds-fhir-dev01.z01.azurefd.net/t-demo/fhir');
   const ok = runStep(FHIRVERIFY, { curl: curlFor({ meta: META_FD }), env, files: { 'temp/outputs.json': fdOutputs() } });
   assert.equal(ok.status, 0, ok.out);
   assert.ok(ok.outputs.split('\n').includes('verified=true') && ok.outputs.split('\n').includes('impl_exercised=true'));

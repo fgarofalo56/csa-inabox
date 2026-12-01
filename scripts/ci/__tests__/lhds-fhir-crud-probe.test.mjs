@@ -1238,7 +1238,8 @@ test('judgeImplementationUrl: the Front Door host passes; the OLD ingress host F
   const stale = swap(ALL_OK, `url=${FHIR_BASE}/fc-a-1/fhir`, `url=${OLD_HOST}/fc-a-1/fhir`);
   const r = iu(stale);
   assert.equal(r.verdict, 'fail');
-  assert.ok(r.note.includes(`${OLD_HOST}/fc-a-1/fhir`) && r.note.includes(`${FHIR_BASE}/fc-a-1/fhir`), r.note);
+  // The note is '; '-joined per-tenant sentences; the stale tenant's sentence must be exactly this, naming both values (breaks if either is wrong or absent).
+  assert.ok(r.note.split('. Every')[0].split('; ').includes(`tenant fc-a-1: engine implementation.url is ${OLD_HOST}/fc-a-1/fhir but the token audience is ${FHIR_BASE}/fc-a-1/fhir`), r.note);
   assert.equal(iu(swap(ALL_OK, `url=${FHIR_BASE}/fc-b-1/fhir`, `url=${OLD_HOST}/fc-b-1/fhir`)).verdict, 'fail', 'tenant B is judged too');
 });
 
@@ -1270,5 +1271,8 @@ test('under sh+curl, the pod reads implementation.url out of a pretty-printed /m
   const stale = parseProbeLogs((await runScript({ implUrl: (t) => `${OLD_HOST}/${t}/fhir` })).out);
   const r = judgeImplementationUrl(stale, { tenants: ['fc-a-1', 'fc-b-1'], auds: AUDS });
   assert.equal(r.verdict, 'fail');
-  assert.ok(r.note.includes(OLD_HOST) && r.note.includes(FHIR_BASE), r.note);
+  const sentences = r.note.split('. Every')[0].split('; ');
+  for (const t of ['fc-a-1', 'fc-b-1']) {
+    assert.ok(sentences.includes(`tenant ${t}: engine implementation.url is ${OLD_HOST}/${t}/fhir but the token audience is ${FHIR_BASE}/${t}/fhir`), r.note);
+  }
 });
