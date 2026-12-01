@@ -14,6 +14,7 @@ import { loadIngressCertConfig, scheduleIngressCert } from './tls/ingress-cert.j
 import { StampIngressTrust } from './tls/stamp-trust.js';
 import { loadTenantArmConfig, tenantArmFromConfig } from './jobs/tenant-arm-config.js';
 import { dicomHostsFromConfig } from './jobs/dicom-tenant-storage.js';
+import { dicomEngineHostFromConfig, loadDicomEngineConfig } from './jobs/dicom-tenant-host.js';
 import { fhirEngineHostFromConfig, loadFhirEngineConfig } from './jobs/fhir-engine-config.js';
 import { loadStampSelfRegistration, scheduleStampSelfRegistration } from './registry/self-register.js';
 import { scheduleEngineReconcile } from './jobs/fhir-engine-reconcile.js';
@@ -31,6 +32,7 @@ function main(): void {
   let tlsCfg;
   let stampCfg;
   let engineCfg;
+  let dicomCfg;
   try {
     cfg = loadConfig();
     authCfg = loadAuthServerConfig(cfg.cloud);
@@ -38,6 +40,7 @@ function main(): void {
     tlsCfg = loadIngressCertConfig(cfg.cloud);
     stampCfg = loadStampSelfRegistration(cfg.cloud);
     engineCfg = loadFhirEngineConfig(cfg.cloud);
+    dicomCfg = loadDicomEngineConfig(cfg.cloud);
   } catch (e) {
     process.stderr.write(`loom-health-cp: ${e instanceof ConfigError ? authoredMessage(e) : 'invalid configuration'}\n`);
     process.exit(1);
@@ -60,6 +63,14 @@ function main(): void {
   } else {
     log('fhir_engine.disabled', { reason: !engineCfg ? 'LOOM_HEALTH_CP_FHIR_IMAGE and LOOM_HEALTH_CP_PG_CLIENT_IMAGE unset' : 'LOOM_HEALTH_CP_PDP_URL unset (an engine without a PDP answers 503)' });
   }
+  // W3-4: the per-tenant DICOM engine. OFF unless both digest-pinned DICOM images are set (and the FHIR host exists: it provides the PG runner
+  // and the pg client image). The deploy sets them only once the archive image carries the PostgreSQL Entra datasource plugin.
+  let dicomEngineHost;
+  if (fhirEngineHost && engineCfg && dicomCfg) {
+    dicomEngineHost = dicomEngineHostFromConfig(dicomCfg, engineCfg.pgClientImage, tenantCfg, cfg.authorityHost, { stamps: stores.stamps, tenants: stores.tenants, arm: tenantArm }, fhirEngineHost);
+  } else {
+    log('dicom_engine.disabled', { reason: !dicomCfg ? 'LOOM_HEALTH_CP_DICOM_IMAGE and LOOM_HEALTH_CP_DICOM_LDAP_IMAGE unset' : 'the FHIR engine host is off, and it provides the PostgreSQL runner' });
+  }
   // Interim until #5495 (Front Door + a trusted cert): the AS patient search trusts the self-signed ingress
   // certificate THIS control plane issued, for the stamp ingress origin only (tls/stamp-trust.ts).
   const stampTrust = tlsCfg ? new StampIngressTrust({ fqdn: tlsCfg.fqdn, log }) : undefined;
@@ -77,7 +88,7 @@ function main(): void {
     tenantArm,
     fhirEngine,
     // W3-2: DICOM storage jobs; the content-hash table needs the PG Job runner, which is the FHIR engine host, so they are on together.
-    dicom: fhirEngineHost ? dicomHostsFromConfig(tenantCfg, cfg.authorityHost, fhirEngineHost) : undefined,
+    dicom: fhirEngineHost ? { ...dicomHostsFromConfig(tenantCfg, cfg.authorityHost, fhirEngineHost), engine: dicomEngineHost } : undefined,
     log,
   });
   const server = createServer((req, res) => {

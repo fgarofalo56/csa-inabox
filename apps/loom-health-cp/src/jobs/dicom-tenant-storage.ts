@@ -174,7 +174,7 @@ export function dicomTenantHandlers(deps: DicomTenantJobDeps): JobHandler[] {
   return [ensureStorageHandler(deps)];
 }
 
-function ensureStorageHandler(deps: DicomTenantJobDeps): JobHandler {
+export function ensureStorageHandler(deps: DicomTenantJobDeps): JobHandler {
   return {
     kind: ENSURE_STORAGE_KIND,
     subjectType: 'tenant',

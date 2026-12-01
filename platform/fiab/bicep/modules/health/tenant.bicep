@@ -248,6 +248,20 @@ resource fhirFederation 'Microsoft.ManagedIdentity/userAssignedIdentities/federa
   }
 }
 
+// The DICOM engine (W3-4) runs as the tenant identity, which already holds Storage Blob Data Contributor on the pixel
+// account (pixelRole below): its pods reach the Blob endpoint and PostgreSQL with workload identity, no key or secret.
+// This is the ONE federated credential on tenantIdentity, so no serialisation edge is needed (add dependsOn if a second
+// is ever added). No new role assignment, so the control plane's ABAC-conditioned RBAC Administrator grant stays valid.
+resource dicomFederation 'Microsoft.ManagedIdentity/userAssignedIdentities/federatedIdentityCredentials@2023-01-31' = {
+  parent: tenantIdentity
+  name: 'dicom-${tenantSlug}'
+  properties: {
+    issuer: string(stamp.aksOidcIssuerUrl)
+    subject: 'system:serviceaccount:${fhirNamespace}:dcm-${tenantSlug}'
+    audiences: ['api://AzureADTokenExchange']
+  }
+}
+
 // These two `existing` handles point at accounts the pixelStorage / auditStorage
 // modules above CREATE. An `existing` reference carries no edge to the module, so
 // every resource that scopes to or references them MUST name its storage module in
@@ -410,6 +424,7 @@ output tenant object = {
   eventHubName: tenantHub.name
   identityId: tenantIdentity.id
   identityPrincipalId: tenantIdentity.properties.principalId
+  identityClientId: tenantIdentity.properties.clientId
   capacityAlertId: capacityAlert.id
   maxStorageGiB: maxStorageGiB
   fhirIdentity: {
