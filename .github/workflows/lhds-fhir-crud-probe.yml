@@ -207,11 +207,66 @@ jobs:
             --outputs-file "$GITHUB_OUTPUT" --cp-url "$LOOM_HEALTH_CP_URL" --stamp "$STAMP_ID" \
             --tenant-a "$TENANT_A" --tenant-b "$TENANT_B" --timeout-s 1500
 
+  # Pre-publish gate (#5563). The published bundle carries the role map that grants $batch/$transaction (#5569); that grant is safe
+  # only on engines running the image with per-entry authorization. The probe job's own engine_image check runs AFTER publish and
+  # covers only the two fresh tenants, so an existing tenant's older engine would already be live behind the new bundle. This gate
+  # reads EVERY engine pod on the stamp and fails closed (see the script header). cleanup still runs and destroys the owned tenants.
+  engines-pinned:
+    name: Every FHIR engine on the stamp runs the control plane pinned image
+    needs: create
+    runs-on: [self-hosted, loom-aca]
+    timeout-minutes: 30
+    env:
+      STAMP_ID: dev01
+      REGION: centralus
+      SUB: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Require the subscription secret
+        run: |
+          set -euo pipefail
+          if [ -z "$SUB" ]; then echo "::error::AZURE_SUBSCRIPTION_ID secret is empty"; exit 1; fi
+
+      - name: Azure login (Commercial - limitlessdata_deploy SP)
+        uses: azure/login@v2
+        with:
+          creds: |
+            {
+              "clientId": "${{ secrets.AZURE_CLIENT_ID }}",
+              "clientSecret": "${{ secrets.AZURE_CLIENT_SECRET }}",
+              "subscriptionId": "${{ env.SUB }}",
+              "tenantId": "${{ secrets.AZURE_TENANT_ID }}"
+            }
+
+      - name: Locate the stamp resource group (subscription of record)
+        run: |
+          set -euo pipefail
+          RG="rg-csa-loom-health-${STAMP_ID}-${REGION}"
+          FOUND=""
+          for s in $(az account list --query "[].id" -o tsv | tr -d '\r'); do
+            exists="$(az group exists --subscription "$s" -n "$RG" | tr -d '\r')"
+            if [ "$exists" = "true" ]; then FOUND="$s"; break; fi
+          done
+          if [ -z "$FOUND" ]; then
+            echo "::error::resource group $RG is not visible to the deploy SP in any of its subscriptions"
+            exit 1
+          fi
+          echo "::add-mask::$FOUND"
+          {
+            echo "STAMP_SUB=$FOUND"
+            echo "STAMP_RG=$RG"
+          } >> "$GITHUB_ENV"
+          echo "stamp RG $RG found (subscription id withheld from output)"
+
+      - name: Check every engine pod runs the pinned digest
+        run: bash scripts/measure/health/lhds-engines-pinned.sh
+
   # The PDP denies everything until a bundle that homes the tenants is published. mode=publish needs the operator's
   # approval on the `health-pdp-publish` environment (inside the called workflow), so the run pauses here until approved.
   publish:
     name: Publish the PDP bundle that homes the synthetic tenants
-    needs: create
+    needs: [create, engines-pinned]
     uses: ./.github/workflows/health-pdp-bundle-publish.yml
     with:
       boundary: Commercial
@@ -336,7 +391,7 @@ jobs:
 
   cleanup:
     name: Cleanup - disable clients, destroy the tenants this run created, remove their engines
-    needs: [create, publish, probe]
+    needs: [create, engines-pinned, publish, probe]
     # Not gated on create's OUTPUT: a cancelled or lost create step may leave the job result unset; the first step skips the rest when nothing is owned.
     if: always() && needs.create.result != 'skipped'
     runs-on: [self-hosted, loom-aca]
