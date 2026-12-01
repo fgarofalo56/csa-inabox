@@ -1619,6 +1619,10 @@ jobs:
         # the origin was created the connection must have been approved (a failed approval fails the run and the lock never starts). A FAILED
         # read-back writes no ready at all, so this step is skipped instead of waiting ~12 min on an origin that was never created (run 46526938579).
         if: ${{ !cancelled() && steps.edgeapply.outcome == 'success' && (steps.fhirapprove.outcome == 'success' || steps.fhirpls.outputs.ready == 'false') &&steps.verdict.outputs.standdown != 'true' && inputs.run_mode == 'full' && steps.hub.outputs.fd_profile != '' && inputs.fhir_via_front_door == true }}
+        env:
+          # A tenant slug whose engine is reachable through this FHIR host (#5591). Optional; unset = the implementation.url check below is reported NOT EXERCISED.
+          VERIFY_TENANT: ${{ vars.LOOM_HEALTH_FHIR_VERIFY_TENANT || '' }}
+          IMPL_ATTEMPTS: ${{ vars.LOOM_HEALTH_FHIR_IMPL_ATTEMPTS || '40' }}
         run: |
           set -uo pipefail
           set +e
@@ -1657,6 +1661,41 @@ jobs:
             echo "verified=false" >> "$GITHUB_OUTPUT"
             echo "::error::NEGATIVE CONTROL FAILED: https://$HOST/api/health/tenants answered HTTP $NEG, so something other than the FHIR edge router answers on the FHIR host. The public listener is NOT locked."
             exit 1
+          fi
+          # (#5591) /healthz proves the router answers; it does not prove the ENGINES know this base. The control plane builds the token audience
+          # from the Front Door host while each engine's HAPI_FHIR_SERVER_ADDRESS comes from the stamp registry; if they differ every authenticated
+          # request is denied audience-mismatch (run 46708181722), and /healthz and the unauthenticated /metadata stay green. HAPI reports its
+          # server address as implementation.url in /metadata, which needs no token: require it to be on the Front Door host. Engines re-apply
+          # asynchronously after a base change, so a mismatch is retried (bounded) before it fails the run.
+          VERIFY_TENANT="${VERIFY_TENANT:-}"; IMPL_ATTEMPTS="${IMPL_ATTEMPTS:-40}"
+          if [ -z "$VERIFY_TENANT" ]; then
+            echo "impl_exercised=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "### deploy-health: implementation.url: NOT EXERCISED"
+              echo
+              echo "LOOM_HEALTH_FHIR_VERIFY_TENANT is unset, so the engines' /metadata implementation.url was not compared with https://$HOST. verified=true below covers only /healthz and the negative control."
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning::NOT EXERCISED: no tenant to read /metadata for (repo variable LOOM_HEALTH_FHIR_VERIFY_TENANT is unset), so whether the engines report implementation.url on https://$HOST is NOT established by this run. The CRUD probe (lhds-fhir-crud-probe) asserts it per tenant."
+          else
+            IMPL_OK=0; IMPL=''; MCODE=000
+            for i in $(seq 1 "$IMPL_ATTEMPTS"); do
+              MCODE=$(curl -sS -o temp/fhir-meta.json -w '%{http_code}' --max-time 30 "https://$HOST/$VERIFY_TENANT/fhir/metadata" 2> temp/fhir-meta.err)
+              IMPL=$(jq -r '.implementation.url // ""' temp/fhir-meta.json 2> temp/fhir-meta.jqerr)
+              if [ "$MCODE" = "200" ] && [ "${IMPL%/}" = "https://$HOST/$VERIFY_TENANT/fhir" ]; then IMPL_OK=1; break; fi
+              echo "attempt $i/$IMPL_ATTEMPTS: HTTP $MCODE implementation.url='$IMPL' (want https://$HOST/$VERIFY_TENANT/fhir; engines re-apply after a base change)"
+              sleep 15
+            done
+            if [ "$IMPL_OK" != "1" ]; then
+              echo "verified=false" >> "$GITHUB_OUTPUT"
+              if [ "$MCODE" = "200" ]; then
+                echo "::error::The engine for tenant $VERIFY_TENANT reports implementation.url '$IMPL' but the FHIR base through Front Door is 'https://$HOST/$VERIFY_TENANT/fhir'. Tokens carry the Front Door audience, so every authenticated request would be denied audience-mismatch. The stamp registry base was not reconciled or the engine has not re-applied (see the control plane log stamp.base_reconciled)."
+              else
+                echo "::error::GET https://$HOST/$VERIFY_TENANT/fhir/metadata answered HTTP $MCODE after $IMPL_ATTEMPTS attempts, so implementation.url is NOT established (curl: $(head -c 200 temp/fhir-meta.err)). Not read as a mismatch and not read as a pass."
+              fi
+              exit 1
+            fi
+            echo "impl_exercised=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::Engine address verified through Front Door: tenant $VERIFY_TENANT reports implementation.url $IMPL."
           fi
           echo "verified=true" >> "$GITHUB_OUTPUT"
           echo "::notice::FHIR base verified through Front Door: https://$HOST/healthz returned 200 'ok' with a trusted certificate after about ${ELAPSED}s; /api/health/tenants answered HTTP $NEG (not served)."

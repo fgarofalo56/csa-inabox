@@ -174,6 +174,8 @@ export function checkClaims(token, { tenant, issuer, nowMs = Date.now() }) {
     tenantOk: p.tenant === tenant,
     issOk: typeof p.iss === 'string' && p.iss.replace(/\/+$/, '') === issuer,
     expOk: typeof p.exp === 'number' && p.exp * 1000 > nowMs,
+    // #5591: the audience the engines compare with their own base (authz.rego aud_ok); '' when absent or not a single string.
+    aud: typeof p.aud === 'string' ? p.aud : Array.isArray(p.aud) && p.aud.length === 1 && typeof p.aud[0] === 'string' ? p.aud[0] : '',
     scope: typeof p.scope === 'string' ? p.scope : Array.isArray(p.scope) ? p.scope.join(' ') : '',
   };
 }
