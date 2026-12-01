@@ -14,9 +14,14 @@
  * runner cannot curl them. Like fiab-post-provision-validate.sh it runs the
  * request INSIDE the replica (`az containerapp exec`, TTY faked via script(1),
  * payload shipped as one base64 argv token because the slim images carry no
- * curl). A scale-to-zero app with no replica cannot be exec'd; for that ONE
- * case the gate falls back to the revision's ARM state and says so in its
- * output ("revision-state only") - it is never a silent pass.
+ * curl). A scale-to-zero app (minReplicas 0) has no replica to exec into, so
+ * it is probed THROUGH a running loom-console replica instead: exec into the
+ * console and request the app's INTERNAL FQDN health URL (read from ARM
+ * `properties.configuration.ingress.fqdn`, never hard-coded). That request goes
+ * over the environment's internal ingress and WAKES the app through its HTTP
+ * scale rule, so the gate sees a real status, retried until a deadline that
+ * covers a cold start. There is NO revision-state-only pass: if the console
+ * exec itself fails the app is UNVERIFIED and the gate FAILS (R6).
  *
  * FAIL CLOSED. An app that is not healthy, whose health could not be
  * established, or whose ARM lookup errored, fails the gate and the output names
@@ -49,8 +54,30 @@ export const HEALTH_TARGETS = Object.freeze([
   { app: 'loom-migrate', path: '/health', port: 8080 },
 ]);
 
-const BAD_REVISION_STATES = new Set(['Failed', 'Degraded', 'Unhealthy', 'Stopped']);
 const SAFE_NAME = /^[A-Za-z0-9._()-]+$/;
+const SAFE_FQDN = /^[A-Za-z0-9.-]+$/;
+export const CONSOLE_APP = 'loom-console';
+
+/** The exact internal health URL the console requests. Throws on an unsafe FQDN. */
+export function buildInternalUrl(fqdn, path) {
+  if (typeof fqdn !== 'string' || !SAFE_FQDN.test(fqdn)) throw new Error(`refusing to probe unsafe ingress fqdn ${JSON.stringify(fqdn)}`);
+  return `https://${fqdn}${path}`;
+}
+
+/** Exec command that makes a RUNNING console replica GET `url` with node fetch. */
+export function buildConsoleFetchCommand(rg, url) {
+  if (!SAFE_NAME.test(rg)) throw new Error(`refusing to build a shell command from unsafe name ${JSON.stringify(rg)}`);
+  const njs = `fetch('${url}',{signal:AbortSignal.timeout(40000)}).then((r)=>console.log('HCODE',r.status)).catch(()=>console.log('HCODE ERR'));`;
+  const b64 = Buffer.from(njs).toString('base64');
+  return `az containerapp exec --resource-group ${rg} --name ${CONSOLE_APP} --command "node -e eval(atob(process.argv[1])) ${b64}"`;
+}
+
+/** Request `url` from inside the console. Returns '200' | '500' | 'ERR' | '' (exec itself produced nothing). */
+export function consoleFetch(rg, url) {
+  const r = spawnSync('script', ['-qec', buildConsoleFetchCommand(rg, url), '/dev/null'], { encoding: 'utf8', timeout: 120_000 });
+  const m = /HCODE ([0-9A-Z]+)/.exec(String(r.stdout || '').replace(/\r/g, ''));
+  return m ? m[1] : '';
+}
 
 /** Build the quote-free in-replica probe command (same shape as the shell gate). */
 export function buildExecCommands(rg, target) {
@@ -93,10 +120,11 @@ export function azJson(args) {
 
 /**
  * Judge one app. Pure over `deps` so tests drive every branch.
- * deps: { az(args) -> {ok,json,text}, exec(target) -> string, sleep(ms) }
- * @returns {{app:string, verdict:'healthy'|'state-only'|'absent'|'unhealthy', detail:string}}
+ * deps: { az(args) -> {ok,json,text}, exec(target) -> string,
+ *         consoleFetch(url) -> string, sleep(ms), now() -> ms }
+ * @returns {{app:string, verdict:'healthy'|'absent'|'unhealthy', detail:string}}
  */
-export function judgeApp(rg, target, deps, { retries = 12, intervalMs = 20_000 } = {}) {
+export function judgeApp(rg, target, deps, { retries = 12, intervalMs = 20_000, deadlineMs = 120_000 } = {}) {
   const { app, path, port } = target;
   const show = deps.az(['containerapp', 'show', '-g', rg, '-n', app]);
   if (!show.ok) {
@@ -109,32 +137,44 @@ export function judgeApp(rg, target, deps, { retries = 12, intervalMs = 20_000 }
   const rev = props.latestRevisionName;
   const minReplicas = props.template?.scale?.minReplicas ?? 0;
 
-  // A scale-to-zero app usually has no replica to exec into; a long warm-up
-  // wait would only burn minutes, so it gets a short budget before the
-  // revision-state fallback below.
-  const attempts = minReplicas === 0 ? Math.min(retries, 2) : retries;
+  const ctx = `revision ${rev ?? '?'}, minReplicas=${minReplicas}`;
+
+  if (minReplicas === 0) {
+    // PRIMARY signal for a scale-to-zero app: request its INTERNAL FQDN health
+    // URL from inside a running console replica. The request wakes the app via
+    // its HTTP scale rule; retry until the deadline covers a cold start.
+    const fqdn = props.configuration?.ingress?.fqdn;
+    if (!fqdn) {
+      return { app, verdict: 'unhealthy', detail: `${app} reports no ingress fqdn in ARM, so there is no health surface to reach (${ctx}); UNVERIFIED, failing closed` };
+    }
+    const url = buildInternalUrl(fqdn, path);
+    const t0 = deps.now();
+    let last = '';
+    let attempt = 0;
+    for (;;) {
+      attempt++;
+      last = deps.consoleFetch(url);
+      if (last === '200') return { app, verdict: 'healthy', detail: `GET ${url} -> 200 via a running ${CONSOLE_APP} replica (attempt ${attempt}, scale-to-zero app woken)` };
+      if (deps.now() - t0 + intervalMs >= deadlineMs) break;
+      deps.sleep(intervalMs);
+    }
+    const seen = last === ''
+      ? `the ${CONSOLE_APP} exec returned no HTTP status at all, so the app is UNVERIFIED (R6: failing closed, not passing on revision state)`
+      : last === 'ERR' ? 'the request from the console errored (connection refused/reset/timeout)' : `HTTP ${last}`;
+    return { app, verdict: 'unhealthy', detail: `GET ${url} after ${attempt} attempts over ${Math.round((deps.now() - t0) / 1000)}s: ${seen} (${ctx})` };
+  }
+
+  // minReplicas >= 1: a replica exists, so probe it in-replica.
   let last = '';
-  for (let i = 1; i <= attempts; i++) {
+  for (let i = 1; i <= retries; i++) {
     last = deps.exec(target);
     if (last === '200') return { app, verdict: 'healthy', detail: `GET ${path} :${port} -> 200 in-replica (attempt ${i}, revision ${rev})` };
-    if (i < attempts) deps.sleep(intervalMs);
+    if (i < retries) deps.sleep(intervalMs);
   }
-
   const revShow = rev ? deps.az(['containerapp', 'revision', 'show', '-g', rg, '--revision', rev]) : { ok: false, text: 'no latestRevisionName' };
   const rp = revShow.ok ? revShow.json?.properties ?? {} : {};
-  const replicas = rp.replicas ?? 0;
-  const runningState = rp.runningState ?? 'unknown';
-  const healthState = rp.healthState ?? 'unknown';
-  const seen = last === '' ? 'no HTTP status came back (exec transport failed or no replica to exec into)' : `HTTP ${last}`;
-  const ctx = `revision ${rev ?? '?'}, runningState=${runningState}, healthState=${healthState}, replicas=${replicas}, minReplicas=${minReplicas}`;
-
-  if (minReplicas === 0 && replicas === 0 && revShow.ok) {
-    if (BAD_REVISION_STATES.has(runningState) || healthState === 'Unhealthy') {
-      return { app, verdict: 'unhealthy', detail: `scale-to-zero app, no replica to probe, and the revision is ${runningState}/${healthState} (${ctx})` };
-    }
-    return { app, verdict: 'state-only', detail: `scale-to-zero with no replica, so GET ${path} could not run; revision-state only: ${ctx}. This is WEAKER than a 200` };
-  }
-  return { app, verdict: 'unhealthy', detail: `GET ${path} :${port} after ${attempts} attempts: ${seen} (${ctx})` };
+  const seen = last === '' ? 'no HTTP status came back (exec transport failed or the replica is not running)' : `HTTP ${last}`;
+  return { app, verdict: 'unhealthy', detail: `GET ${path} :${port} after ${retries} attempts: ${seen} (${ctx}, runningState=${rp.runningState ?? 'unknown'}, healthState=${rp.healthState ?? 'unknown'}, replicas=${rp.replicas ?? 0})` };
 }
 
 export function runGate(rg, deps, opts, targets = HEALTH_TARGETS) {
@@ -151,15 +191,17 @@ function main(argv) {
   const deps = {
     az: azJson,
     exec: (t) => execProbe(rg, t),
+    consoleFetch: (url) => consoleFetch(rg, url),
+    now: () => Date.now(),
     sleep: (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); },
   };
   const { results, failed } = runGate(rg, deps, { retries, intervalMs });
   console.log(`-- post-roll health gate: ${results.length} app(s) (${rg}) --`);
   for (const r of results) {
-    const mark = { healthy: 'OK    ', 'state-only': 'WEAK  ', absent: 'ABSENT', unhealthy: 'FAIL  ' }[r.verdict];
+    const mark = { healthy: 'OK    ', absent: 'ABSENT', unhealthy: 'FAIL  ' }[r.verdict];
     console.log(`  ${mark} ${r.app}: ${r.detail}`);
     if (r.verdict === 'unhealthy') console.log(`::error::${r.app} is not healthy after the roll: ${r.detail}`);
-    if (r.verdict === 'absent' || r.verdict === 'state-only') console.log(`::warning::${r.app}: ${r.detail}`);
+    if (r.verdict === 'absent') console.log(`::warning::${r.app}: ${r.detail}`);
   }
   if (failed.length) {
     console.log(`::error::post-roll health gate FAILED for ${failed.map((f) => f.app).join(', ')}. The roll is NOT validated.`);
