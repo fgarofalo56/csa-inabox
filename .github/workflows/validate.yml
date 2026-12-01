@@ -614,7 +614,7 @@ jobs:
         # the explicit skip-list with one-line rationale per check ID; PR #103
         # closed 33 findings and PR #104 closed another ~50.  When the residual
         # parser-limitation findings clear we will flip soft_fail off.
-        uses: bridgecrewio/checkov-action@c10e2438743528f9e4549758fad8b7a62052541d # v12
+        uses: bridgecrewio/checkov-action@b782b35c8411ff565b881fba67ceebdb426d7dc4 # v12
         with:
           directory: deploy/
           config_file: .checkov.yaml
