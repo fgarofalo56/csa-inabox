@@ -8013,7 +8013,10 @@ resource prptRendererAcrPull 'Microsoft.Authorization/roleAssignments@2022-04-01
 module prptRenderer '../integration/prpt-renderer.bicep' = if (prptRendererActive) {
   name: 'prpt-renderer'
   params: {
-    name: prptRendererName
+    // LITERAL on purpose (like loom-wrangler-host / loom-migrate): lib/brain-actions/scalability.ts
+    // reads the compiled ARM and a name it cannot resolve statically becomes an
+    // 'unnamed' declaration that makes every scale-to-zero perform refuse.
+    name: 'loom-prpt-renderer'
     location: location
     environmentId: containerPlatformModule.outputs.caeId
     uamiId: prptRendererUami.id

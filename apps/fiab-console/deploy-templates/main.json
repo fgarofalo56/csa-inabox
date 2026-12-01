@@ -6,7 +6,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.47.16.16243",
-      "templateHash": "14925233948288610321"
+      "templateHash": "15181926003169228346"
     }
   },
   "definitions": {
@@ -2682,7 +2682,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.47.16.16243",
-              "templateHash": "17761026881179119056"
+              "templateHash": "2185414001755447411"
             }
           },
           "definitions": {
@@ -22471,7 +22471,7 @@
                 "mode": "Incremental",
                 "parameters": {
                   "name": {
-                    "value": "[variables('prptRendererName')]"
+                    "value": "loom-prpt-renderer"
                   },
                   "location": {
                     "value": "[parameters('location')]"
