@@ -762,7 +762,7 @@ Routing (`edge-router-nginx.conf`):
 | Request | Goes to |
 |---|---|
 | `/{tenant}/fhir/.well-known/smart-configuration` | `{issuer}/{tenant}/.well-known/smart-configuration` over TLS (SNI on, certificate verified), no `Authorization` or `Cookie` forwarded. Not proxied when the issuer is the stamp ingress itself (it would loop): 404 OperationOutcome. |
-| `/{tenant}/fhir[/...]` | `http://fhir-{tenant}.loom-health.svc.cluster.local:80/fhir[/...]`, query string kept, `Authorization` unchanged, `X-Forwarded-Proto: https`, `X-Forwarded-Host` (the gateway's `X-Original-Host`), `X-Forwarded-For`, `X-Forwarded-Prefix: /{tenant}` |
+| `/{tenant}/fhir[/...]` | `http://fhir-{tenant}.loom-health.svc.cluster.local:80/fhir[/...]`, query string kept, `Authorization` unchanged, `X-Forwarded-Proto: https`, `X-Forwarded-Host` (always the `Host` the router received, which Front Door sets; a client-sent `X-Original-Host` is ignored and blanked), `X-Forwarded-For`, `X-Forwarded-Prefix: /{tenant}` |
 | unknown tenant (no Service: NXDOMAIN) | 404 OperationOutcome (`not-found`) |
 | engine did not answer (incl. a policy drop) | 504 OperationOutcome (`timeout`) |
 | anything else | 404 OperationOutcome |

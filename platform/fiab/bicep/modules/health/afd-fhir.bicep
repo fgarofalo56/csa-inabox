@@ -138,8 +138,8 @@ resource origin 'Microsoft.Cdn/profiles/originGroups/origins@2024-02-01' = if (p
     hostName: originHostName
     httpPort: 80
     httpsPort: 443
-    // Front Door sends this as Host (and X-Forwarded-Host): the host the CLIENT used, not the stamp FQDN. The router reads it as
-    // $host when no X-Original-Host is present (edge-router-nginx.conf).
+    // Front Door sends this as Host (and X-Forwarded-Host): the host the CLIENT used, not the stamp FQDN. The router forwards
+    // $host as X-Forwarded-Host and ignores any client X-Original-Host (edge-router-nginx.conf).
     originHostHeader: endpoint.properties.hostName
     priority: 1
     weight: 1000

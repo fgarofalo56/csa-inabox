@@ -179,7 +179,7 @@ while :; do
     # #5558. A connection is Front Door's only with the eafd-* private-endpoint shape, a foreign subscription AND the exact message.
     CAE_SUB="$(printf '%s' "$CAE_ID" | cut -d/ -f3)"
     # shellcheck disable=SC2016  # a jq program: $m / $sub are jq variables
-    ISFD='def pe: (.properties.privateEndpoint.id // ""); def st: (.properties.privateLinkServiceConnectionState // {}); def isfd: (pe | test("/resourceGroups/eafd-[^/]+/providers/Microsoft.Network/privateEndpoints/[^/]+$"; "i")) and ((pe | split("/")[2]) != $sub) and ((st.description // "") == $m);'
+    ISFD='def pe: (.properties.privateEndpoint.id // ""); def st: (.properties.privateLinkServiceConnectionState // {}); def isfd: (pe | test("/resourceGroups/eafd-[^/]+/providers/Microsoft.Network/privateEndpoints/[^/]+$"; "i")) and ((pe | split("/")[2] | ascii_downcase) != ($sub | ascii_downcase)) and ((st.description // "") == $m);'
     STRAY="$(printf '%s' "$LIST_OUT" | jq -r --arg m "$MESSAGE" --arg sub "$CAE_SUB" "$ISFD"' .value[] | select(st.status=="Pending" and (isfd | not)) | (.name + " (private endpoint: " + (pe | split("/") | .[4:5] | join("")) + ", description: " + ((st.description // "none") | .[0:60]) + ")")')"
     if [ -n "${STRAY:-}" ]; then
       echo "::error::approve-cae-private-endpoints: REFUSED, nothing approved. A Pending connection on '${CAE_NAME}' is not Front Door's own (a Front Door connection is a private endpoint in an eafd-* resource group of another subscription whose description equals the origin's request message): ${STRAY}. Approving it would open a private path round the Front Door WAF. Reject it (az network private-endpoint-connection reject) if it is not expected, then re-run." >&2

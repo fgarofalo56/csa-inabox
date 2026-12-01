@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 
 const REPO_ROOT = process.env.LHDS_REPO_ROOT ?? path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const SCRIPT = path.join(REPO_ROOT, 'scripts/csa-loom/approve-cae-private-endpoints.sh');
-const OWN_SUB = '11111111-1111-1111-1111-111111111111';
+const OWN_SUB = 'abcdef01-1111-1111-1111-111111111111';
 const FD_SUB = '99999999-9999-9999-9999-999999999999';
 const CAE = `/subscriptions/${OWN_SUB}/resourceGroups/rg/providers/Microsoft.App/managedEnvironments/cae-x`;
 const MSG = 'Front Door Premium -> ACA env (LHDS authorization server issuer)';
@@ -95,6 +95,26 @@ test('two connections that both look genuine are ambiguous: nothing approved', (
   assert.notEqual(r.status, 0, out);
   assert.deepEqual(puts, []);
   assert.match(out, /AMBIGUOUS/);
+});
+
+test('subscription comparison ignores case: the environment\'s own subscription in UPPER case is still the same subscription (refused)', () => {
+  // Breaks if only one side is lowercased (or neither): ARM returns ids in mixed case, so this own-subscription endpoint
+  // would be taken as foreign and approved.
+  const upper = OWN_SUB.toUpperCase();
+  // Guard the fixture: the two spellings must differ as text, or no casing bug could make this fail.
+  assert.notEqual(upper, OWN_SUB);
+  const { r, puts, out } = run([conn('z', 'Pending', MSG, pe(upper, 'eafd-abc123'))]);
+  assert.notEqual(r.status, 0, out);
+  assert.deepEqual(puts, []);
+});
+
+test('an already-Approved connection whose description was rewritten at approval, with nothing Pending, exits 0 and approves nothing', () => {
+  // The #5571 shape: approval overwrote the description. Breaks if Approved connections are compared to the request message
+  // (it would be seen as a stray and the run would fail) or if the script re-approves it (a PUT would appear).
+  const approved = conn('fd', 'Approved', 'Auto-approved by CSA Loom deploy (Front Door -> Container Apps env)', pe(FD_SUB, 'eafd-abc123'));
+  const { r, puts, out } = run([approved]);
+  assert.equal(r.status, 0, out);
+  assert.deepEqual(puts, []);
 });
 
 test('without --request-message the script still approves a Pending connection (console callers unchanged)', () => {
