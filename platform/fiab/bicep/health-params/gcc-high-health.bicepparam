@@ -7,7 +7,7 @@
 // subscription. PostgreSQL resolves to the v4 SKU generation (Gov has no v5 E-series).
 // Supported-in-code; no GCC-High receipt exists until deploy-health.yml has run.
 //
-// FHIR base through Front Door (#5495, fhirViaFrontDoorEnabled, default false until a Commercial live receipt). GCC-High takes the SAME branch as Commercial:
+// FHIR base through Front Door (#5495, fhirViaFrontDoorEnabled, default true since the Commercial live receipt, deploy-health run 46570027031). GCC-High takes the SAME branch as Commercial:
 // there is no boundary term, and the Front Door profile is resolved by deploy-health.yml in the hub resource group. Front Door
 // Premium exists in Azure Government, but a Front Door Private Link to a Private Link Service that AKS creates on an internal
 // load balancer in usgovarizona is UNMEASURED: no deploy has exercised it, and Learn does not state its availability for that

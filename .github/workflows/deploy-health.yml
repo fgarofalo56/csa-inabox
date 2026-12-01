@@ -74,9 +74,9 @@ on:
         type: boolean
         default: false
       fhir_via_front_door:
-        description: 'Serve the tenant FHIR base through Front Door Premium over a Private Link Service on the FHIR edge router AKS internal load balancer (#5495). Default false until a live receipt exists (operator decision 2026-11-30); dispatch with true to prove it. The stamp App Gateway is NOT involved (it is network-isolated and takes no Private Link, #5560). true = create the Front Door FHIR origin and route once AKS has created the service, approve the one private-endpoint connection Front Door raises, verify the FHIR base through Front Door, then lock the gateway public listener. false = none of that: the FHIR base stays the stamp ingress URL (self-signed) and nothing is locked.'
+        description: 'Serve the tenant FHIR base through Front Door Premium over a Private Link Service on the FHIR edge router AKS internal load balancer (#5495). Default true since the live receipt (deploy-health run 46570027031). The stamp App Gateway is NOT involved (it is network-isolated and takes no Private Link, #5560). true = create the Front Door FHIR origin and route once AKS has created the service, approve the one private-endpoint connection Front Door raises, verify the FHIR base through Front Door, then lock the gateway public listener. false = none of that: the FHIR base stays the stamp ingress URL (self-signed) and nothing is locked.'
         type: boolean
-        default: false
+        default: true
       override_estate_pause:
         description: 'Apply even though the estate is PAUSED or its state is unknown. Default false: a full run then stands down and applies nothing. true = you accept that.'
         type: boolean
