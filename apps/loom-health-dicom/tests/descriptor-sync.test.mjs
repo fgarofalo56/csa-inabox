@@ -181,3 +181,15 @@ test('the Dockerfile ships and marks executable the script the chart and CP run'
   assert.match(df, /^RUN chmod 0555 .*\/opt\/loom\/descriptor-sync\.sh/m);
   assert.match(df, /^COPY harden\.sh /m, 'positive control: the Dockerfile was actually read');
 });
+
+// The ldap build context's .dockerignore is an ALLOWLIST (`*` then `!file`). A COPY source missing from it fails the
+// ACR build with "file not found in build context" (build-fiab-images run 46745496902). Breaking value: a COPY whose
+// source has no `!<source>` line, e.g. deleting `!descriptor-sync.sh`.
+test('every COPY source in the ldap Dockerfile is admitted by its allowlist .dockerignore', () => {
+  const df = readFileSync(join(APP, 'ldap/Dockerfile'), 'utf8').replace(/\r\n/g, '\n');
+  const ignore = readFileSync(join(APP, 'ldap/.dockerignore'), 'utf8').replace(/\r\n/g, '\n').split('\n').map((l) => l.trim());
+  assert.equal(ignore[0], '*', 'the .dockerignore is an allowlist: it starts by excluding everything');
+  const sources = [...df.matchAll(/^COPY (?!--from)(\S+) /gm)].map((m) => m[1]);
+  assert.ok(sources.length >= 2, `positive control: the COPY lines were parsed (got ${JSON.stringify(sources)})`);
+  for (const s of sources) assert.ok(ignore.includes(`!${s}`), `COPY ${s} is not admitted by ldap/.dockerignore`);
+});

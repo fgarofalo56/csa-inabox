@@ -27,6 +27,10 @@ RUN az bicep install && az bicep build --file health/tenant.bicep --outfile /ten
 # ---- runtime stage ---------------------------------------------------------
 FROM node:22-slim AS runtime
 WORKDIR /app
+# The control plane runs `node dist/main.js` and never invokes npm or npx. The npm bundled in the base image carries its
+# own dependency tree, and Trivy's CRITICAL gate failed on it (cross-spawn 7.0.6, CVE-2026-137199; build-fiab-images run
+# 46745496902), which froze every CP image. Remove it, as apps/fiab-console, apps/copilot-maf and apps/loom-onelake do.
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx /root/.npm
 ENV NODE_ENV=production
 COPY --from=template /tenant.json ./templates/tenant.json
 COPY --from=build /build/package.json ./package.json
