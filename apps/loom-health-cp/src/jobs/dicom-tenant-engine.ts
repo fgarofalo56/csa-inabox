@@ -260,7 +260,9 @@ export function renderDicomManifest(i: RenderInput): string {
                     { name: 'POSTGRES_HOST', value: i.postgresFqdn },
                     { name: 'POSTGRES_DB', value: i.spec.databaseName },
                     // Passwordless: the tenant identity authenticates through the datasource plugin (password auth is Disabled on the stamp server).
-                    { name: 'POSTGRES_JDBC_PARAMS', value: `?sslmode=require&authenticationPluginClassName=${JDBC_AUTH_PLUGIN}` },
+                    // NO leading "?": the image's setenv.sh prepends one to any non-empty value, so "?sslmode=..." became "??sslmode=..." and
+                    // pgjdbc silently dropped sslmode (measured on pgjdbc 42.7.3, #5555). The plugin jars are baked into the archive image.
+                    { name: 'POSTGRES_JDBC_PARAMS', value: `sslmode=require&authenticationPluginClassName=${JDBC_AUTH_PLUGIN}` },
                     { name: 'POSTGRES_USER', value: i.spec.identity.name },
                     { name: 'LDAP_URL', value: `ldap://${n.ldap}:389` },
                     { name: 'LDAP_ROOTPASS', valueFrom: { secretKeyRef: { name: n.ldapSecret, key: 'rootpass' } } },

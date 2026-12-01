@@ -92,8 +92,12 @@ describe('rendered manifest', () => {
     const env = Object.fromEntries(arc.env.map((e: { name: string; value?: string }) => [e.name, e.value]));
     expect(env.POSTGRES_DB).toBe(DB); // breaks if it points at another tenant's database or a shared one
     expect(env.POSTGRES_USER).toBe(IDN);
-    expect(env.POSTGRES_JDBC_PARAMS).toContain(`authenticationPluginClassName=${JDBC_AUTH_PLUGIN}`);
-    expect(env.POSTGRES_JDBC_PARAMS).toContain('sslmode=require');
+    // Whole-string equality (no substring probes). BREAKS when: the plugin parameter is dropped, sslmode changes, a password parameter is added,
+    // or a leading "?" returns (the image's setenv.sh adds its own, and "??sslmode=" makes pgjdbc silently ignore sslmode).
+    expect(env.POSTGRES_JDBC_PARAMS).toBe(`sslmode=require&authenticationPluginClassName=${JDBC_AUTH_PLUGIN}`);
+    const params = new URLSearchParams(env.POSTGRES_JDBC_PARAMS);
+    expect([...params.keys()]).toEqual(['sslmode', 'authenticationPluginClassName']); // positive: both present; the absence of "password" is this exact list
+    expect(params.get('authenticationPluginClassName')).toBe('com.azure.identity.extensions.jdbc.postgresql.AzurePostgresqlAuthenticationPlugin'); // literal, not the imported const: renaming the const must not move the test
     expect(Object.keys(env)).not.toContain('POSTGRES_PASSWORD'); // password auth is Disabled on the stamp; a literal here would be a fake credential
   });
 
