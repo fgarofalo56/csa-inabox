@@ -1203,6 +1203,15 @@ jobs:
         env:
           RG_NAME: ${{ needs.resolve.outputs.rg }}
           BOUNDARY: Commercial
+      # #5524: the six apps no lane rolled before this (mcp-bridge, wrangler-host,
+      # dbt-runner, transform-runner, duckdb, migrate) join the roll set ON
+      # CONDITION that a broken one turns the roll red. The step above gates only
+      # loom-console; this one is BLOCKING for the six, with each app's real
+      # health route (scripts/ci/post-roll-health-gate.mjs). No continue-on-error.
+      - name: Post-roll health gate (newly-rolled apps)
+        run: node scripts/ci/post-roll-health-gate.mjs --rg "$RG"
+        env:
+          RG: ${{ needs.resolve.outputs.rg }}
 
   # dlz-brownfield: publish the COMPILED main.json to the admin storage account
   # and wire LOOM_DLZ_TEMPLATE_URI / LOOM_SETUP_TEMPLATE_URI on the running apps.

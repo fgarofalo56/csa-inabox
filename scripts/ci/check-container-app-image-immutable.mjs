@@ -198,7 +198,7 @@ export function classifyImage(expr, src, depth = 0, seen = new Set()) {
   return classifyTag(e.slice(at + 1), src, depth, seen);
 }
 
-/** Every `az containerapp update|create … --image X` site in one file. */
+/** Every `az containerapp update|create … --image X` site in one file. PHYSICAL-LINES-OK: this joins its own backslash continuations (the while loop below) and reports 1-based physical line numbers. */
 export function findImageSites(src) {
   const lines = src.split(/\r?\n/);
   const sites = [];
