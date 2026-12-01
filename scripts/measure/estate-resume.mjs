@@ -106,12 +106,16 @@ export const BOUNDARY = 'Commercial';
 export const APPS = [
   { name: 'loom-capacity-broker', rg: RG_ADMIN, min: 2 },
   { name: 'loom-activator', rg: RG_ADMIN, min: 1 },
-  { name: 'loom-dbt-r2', rg: RG_ADMIN, min: 1 },
   { name: 'loom-direct-lake-shim', rg: RG_ADMIN, min: 1 },
   { name: 'loom-mirroring', rg: RG_ADMIN, min: 1 },
   { name: 'loom-onelake', rg: RG_ADMIN, min: 1 },
-  { name: 'loom-prpt-r3', rg: RG_ADMIN, min: 1 },
-  { name: 'loom-wrangler-h2', rg: RG_ADMIN, min: 1 },
+  // #5524: the hand-made loom-prpt-r3 is replaced by the bicep-owned renderer
+  // (admin-plane/main.bicep; min 0, stateless, scales from zero on first call).
+  // loom-dbt-r2 / loom-wrangler-h2 were hand-made strays of the bicep-owned
+  // loom-dbt-runner / loom-wrangler-host (both min 0, so nothing to resume) and
+  // are deliberately NOT listed: this loop `az containerapp update`s each name,
+  // so a listed name that was deleted turns the resume red.
+  { name: 'loom-prpt-renderer', rg: RG_ADMIN, min: 0 },
 ];
 export const AAS = [
   { name: 'aasloomk6mvh5sm6z7do', rg: RG_ADMIN, note: 'S1' },

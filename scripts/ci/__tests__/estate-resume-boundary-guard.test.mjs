@@ -317,3 +317,18 @@ test('#4149 — every resource this file names passes the KQL-safe name rule', (
     assert.match(r.rg, /-centralus$/, `${r.rg} is not in the Commercial estate's region`);
   }
 });
+
+test('#5524 — resume never names the hand-made strays; the bicep-owned renderer is listed at min 0', () => {
+  const names = APPS.map((a) => a.name);
+  // Breaks if any of the three out-of-band apps is put back: a resume would
+  // `az containerapp update` a name the operator has deleted and go red.
+  for (const stray of ['loom-dbt-r2', 'loom-wrangler-h2', 'loom-prpt-r3']) {
+    assert.ok(!names.includes(stray), `${stray} is an out-of-band app (#5524) and must not be resumed`);
+  }
+  // Positive pair (assertion-design #4): removing the strays must not have
+  // emptied the table, and the replacement must still be there at min 0.
+  const renderer = APPS.find((a) => a.name === 'loom-prpt-renderer');
+  assert.ok(renderer, 'loom-prpt-renderer must be resumed/verified');
+  assert.equal(renderer.min, 0, 'the stateless renderer scales from zero; min 1 would add idle cost');
+  assert.ok(names.includes('loom-activator'), 'the rest of the table is intact');
+});

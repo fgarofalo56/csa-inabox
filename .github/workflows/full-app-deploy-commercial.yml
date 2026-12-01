@@ -476,6 +476,13 @@ jobs:
           # App PUT with MANIFEST_UNKNOWN, not just the feature).
           - app: loom-migrate
             ctx: ./apps/loom-migrate
+          # #5524 — paginated-report (RDL) renderer. DEFAULT-ON: admin-plane/
+          # main.bicep deploys integration/prpt-renderer.bicep and derives
+          # LOOM_PAGINATED_RENDER_URL / LOOM_REPORT_RENDERER from its internal
+          # FQDN, so this image is a hard prerequisite of phase 2. It was
+          # produced by NOTHING before (loom-prpt-r3 was hand-made).
+          - app: loom-prpt-renderer
+            ctx: ./apps/fiab-prpt-renderer
           # N7a — stateful streaming-SQL tier (single-node RisingWave, Apache-2.0).
           # Also DEFAULT-ON (LOOM_RISINGWAVE_URL), same hard prerequisite. The
           # image is a thin pin over the upstream engine binary.
@@ -1091,7 +1098,7 @@ jobs:
           # asserts it matches ROLL_APPS in scripts/ci/deploy-image-roles.mjs
           # exactly, both directions. Add an app here and you MUST add it there
           # — otherwise the roll would ship an image no signature gate covered.
-          APPS=(loom-console loom-mcp loom-setup-orchestrator loom-activator loom-mirroring loom-direct-lake-shim)
+          APPS=(loom-console loom-mcp loom-setup-orchestrator loom-activator loom-mirroring loom-direct-lake-shim loom-prpt-renderer)
           # RETRY WITH CLASSIFICATION + AN HONEST EXISTENCE PROBE.
           #
           # This block used to hand-roll its own retry (`for attempt in 1 2 3 4

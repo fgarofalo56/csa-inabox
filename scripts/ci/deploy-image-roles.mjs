@@ -86,6 +86,8 @@ export const ROLL_APPS = Object.freeze([
   'loom-activator',
   'loom-mirroring',
   'loom-direct-lake-shim',
+  // #5524 — bicep-owned paginated-report renderer (replaces hand-made loom-prpt-r3).
+  'loom-prpt-renderer',
 ]);
 
 /**
