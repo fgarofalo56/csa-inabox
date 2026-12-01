@@ -42,6 +42,20 @@ swaps in netty-handler 4.1.137.Final and bcprov 1.85 (sha256-verified at build) 
 the server, is removed. netty-handler is now one patch release ahead of its sibling netty modules (4.1.136);
 patch releases are binary compatible and the live run boots and serves with this mix.
 
+## Blob descriptor and token refresher (W3-4, #5555)
+
+`ldap/descriptor-sync.sh` writes the tenant's `jclouds:azureblob` descriptor (`azureAd` mode) into the LDAP store and, on
+every later run, rewrites only its `credential` (ADR-002: jclouds 2.7.0 has no managed-identity flow, shared key is refused,
+a bearer token lives 89 minutes). The control plane (`apps/loom-health-cp/src/jobs/dicom-tenant-engine.ts`) delivers the
+engine per tenant WITHOUT this chart (it has no helm in the runCommand pod) and keeps the two in step: a test lifts this chart's
+hardened values and archive env names and compares them with what the control plane renders. The refresher is a CronJob
+(`*/30`) whose pod template also runs once at delivery; an initContainer fetches the token with workload identity and hands
+it over as a file. A newly created descriptor restarts the archive once; a refresh never does.
+
+Not established: that a running archive uses a rewritten credential without a restart (the ADR-002 kill criterion: two token
+expiries under STOW load, zero failed STOWs, else Fallback B), and that the image can authenticate to PostgreSQL with Entra
+(the stamp server has password auth Disabled; the image needs the Azure datasource plugin the FHIR engine image carries).
+
 ## Not covered here
 
 - DICOMweb itself is unauthenticated (the upstream `unsecure` WAR): it is reachable only through the Loom

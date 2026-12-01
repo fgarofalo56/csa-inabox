@@ -1,0 +1,591 @@
+// W3-4: per-tenant DICOM engine delivery (renderers, NetworkPolicy, least-privilege grant, ensure-engine / teardown jobs, host, config).
+//
+// assertion-design.md: each load-bearing assertion names the value that breaks it. Chart facts (hardening values, env names) are
+// LIFTED from apps/loom-health-dicom at runtime, never transcribed. LHDS_DICOM_ENGINE_SRC points the source-text tests at a sandbox
+// copy for a mutation run; product code never reads it.
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+import {
+  assessAccess,
+  dicomEngineHandlers,
+  dicomEnsureKind,
+  dicomNames,
+  ENSURE_ENGINE_KIND,
+  GATEWAY_NAME_LABEL,
+  HARDENING,
+  hashGrantSteps,
+  readHashGrantSteps,
+  REFRESH_SCHEDULE,
+  renderDicomManifest,
+  storageTokenScript,
+  TEARDOWN_KIND,
+  type DicomAccessReadback,
+  type DicomEngineHost,
+  type DicomEngineRead,
+  type DicomEngineSpec,
+} from '../src/jobs/dicom-tenant-engine.js';
+import { applyScript, loadDicomEngineConfig, RunCommandDicomEngineHost } from '../src/jobs/dicom-tenant-host.js';
+import { CONTENT_HASH_COLUMNS, type ContentHashHost, type DicomStorageHost, type StoragePosture, LIFECYCLE_RULE, STORAGE_SUFFIX_BY_CLOUD } from '../src/jobs/dicom-tenant-storage.js';
+import type { AksRunCommand } from '../src/jobs/aks-run-command.js';
+import type { PgSqlRunner, PgStep, EngineTarget } from '../src/jobs/fhir-engine-host.js';
+import { JDBC_AUTH_PLUGIN } from '../src/jobs/fhir-tenant-config.js';
+import { JobRunner } from '../src/jobs/runner.js';
+import { stampResourceGroup, tenantNames, type TenantArm, type TenantManifest } from '../src/jobs/tenant-arm.js';
+import type { JobDoc } from '../src/jobs/types.js';
+import { JobFailure } from '../src/jobs/types.js';
+import type { StampDoc, TenantDoc } from '../src/registry/types.js';
+import { compose } from '../src/compose.js';
+import { ADMIN_APP, AUDIENCE, AUTHORITY, MemoryCollection, memoryStores, TENANT, testKeyResolver } from './helpers.js';
+
+const dir = dirname(fileURLToPath(import.meta.url));
+const chartDir = resolve(dir, '../../loom-health-dicom');
+const read = (p: string): string => readFileSync(p, 'utf8').replace(/\r\n/g, '\n');
+const srcPath = process.env.LHDS_DICOM_ENGINE_SRC ? resolve(process.env.LHDS_DICOM_ENGINE_SRC) : resolve(dir, '../src/jobs/dicom-tenant-engine.ts');
+const engineSrc = read(srcPath);
+
+const STAMP = 'dev01';
+const SLUG = 'acme-health';
+const OTHER = 'zeta-clinic';
+const ACCT = 'sthpxacmehealth0a1b2c3d';
+const DB = tenantNames(STAMP, SLUG).databaseName;
+const IDN = tenantNames(STAMP, SLUG).identityName;
+const CLIENT = '11111111-2222-3333-4444-555555555555';
+const PRINCIPAL = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+const DIGEST = (c: string) => `acr.example/loom-health-dicom@sha256:${c.repeat(64)}`;
+const IMAGES = { archive: DIGEST('a'), ldap: DIGEST('b'), pgClient: DIGEST('c') };
+
+const spec = (slug = SLUG): DicomEngineSpec => ({
+  tenantId: slug,
+  databaseName: tenantNames(STAMP, slug).databaseName,
+  identity: { name: tenantNames(STAMP, slug).identityName, clientId: CLIENT, principalId: PRINCIPAL },
+  blob: { account: ACCT, endpoint: `https://${ACCT}.blob.core.windows.net`, container: 'pixel' },
+});
+
+type Item = { kind: string; metadata: { name: string; labels?: Record<string, string>; annotations?: Record<string, string> }; spec: any };
+const render = (slug = SLUG): Item[] => (JSON.parse(renderDicomManifest({ spec: spec(slug), images: IMAGES, namespace: 'loom-health', postgresFqdn: 'pg.example.postgres.database.azure.com' })) as { items: Item[] }).items;
+const byKind = (items: Item[], kind: string, name?: string): Item => {
+  const hit = items.find((i) => i.kind === kind && (name === undefined || i.metadata.name === name));
+  if (!hit) throw new Error(`no ${kind}${name ? ` ${name}` : ''} in the manifest`);
+  return hit;
+};
+
+describe('rendered manifest', () => {
+  const items = render();
+  const n = dicomNames(SLUG);
+
+  it('has the nine objects of the engine, every one namespaced and named for THIS tenant', () => {
+    expect(items.map((i) => i.kind).sort()).toEqual(['CronJob', 'Deployment', 'NetworkPolicy', 'NetworkPolicy', 'PersistentVolumeClaim', 'Service', 'Service', 'ServiceAccount', 'StatefulSet']);
+    for (const i of items) expect(i.metadata.name, i.kind).toContain(SLUG); // breaks if a name stops carrying the tenant slug (two tenants would collide)
+  });
+
+  it('two tenants share no object name (a shared name would let tenant B overwrite tenant A)', () => {
+    const a = new Set(items.map((i) => `${i.kind}/${i.metadata.name}`));
+    const b = render(OTHER).map((i) => `${i.kind}/${i.metadata.name}`);
+    expect(b).toHaveLength(items.length);
+    expect(b.filter((x) => a.has(x))).toEqual([]);
+  });
+
+  it('the archive connects as the tenant identity, passwordlessly, to the tenant database only', () => {
+    const arc = byKind(items, 'Deployment', n.archive).spec.template.spec.containers[0];
+    const env = Object.fromEntries(arc.env.map((e: { name: string; value?: string }) => [e.name, e.value]));
+    expect(env.POSTGRES_DB).toBe(DB); // breaks if it points at another tenant's database or a shared one
+    expect(env.POSTGRES_USER).toBe(IDN);
+    expect(env.POSTGRES_JDBC_PARAMS).toContain(`authenticationPluginClassName=${JDBC_AUTH_PLUGIN}`);
+    expect(env.POSTGRES_JDBC_PARAMS).toContain('sslmode=require');
+    expect(Object.keys(env)).not.toContain('POSTGRES_PASSWORD'); // password auth is Disabled on the stamp; a literal here would be a fake credential
+  });
+
+  it('the ServiceAccount is the one the tenant.bicep federated credential names, carrying the tenant identity client id', () => {
+    const sa = byKind(items, 'ServiceAccount');
+    expect(sa.metadata.name).toBe(n.archive);
+    expect(sa.metadata.annotations?.['azure.workload.identity/client-id']).toBe(CLIENT);
+    for (const k of ['Deployment']) expect(byKind(items, k).spec.template.spec.serviceAccountName).toBe(n.archive);
+    expect(byKind(items, 'CronJob').spec.jobTemplate.spec.template.spec.serviceAccountName).toBe(n.archive);
+  });
+
+  it('the archive pod label opts into workload identity and carries the tenant label the policies select on', () => {
+    const labels = byKind(items, 'Deployment').spec.template.metadata.labels;
+    expect(labels['azure.workload.identity/use']).toBe('true');
+    expect(labels['loom.health/tenant']).toBe(SLUG);
+  });
+
+  it('hardened defaults equal the chart values (lifted from apps/loom-health-dicom/chart/values.yaml)', () => {
+    const values = read(resolve(chartDir, 'chart/values.yaml'));
+    expect(values).toMatch(/^ {2}aeEnforce: true$/m);
+    expect(HARDENING.aeEnforce).toBe('true');
+    expect(values).toContain(`aeAllowedCalling: [${HARDENING.aeAllowedCalling}]`);
+    expect(values).toContain(`hl7AllowedSending: ["${HARDENING.hl7AllowedSending}"]`);
+    expect(values).toMatch(/^ {2}hl7Auth: true$/m);
+    expect(values).toMatch(/^ {2}dimseEnabled: false$/m);
+    expect(values).toContain(`javaOpts: "${HARDENING.javaOpts}"`);
+    const harden = byKind(items, 'Deployment').spec.template.spec.initContainers[0];
+    expect(harden.name).toBe('harden');
+    const env = Object.fromEntries(harden.env.map((e: { name: string; value?: string }) => [e.name, e.value]));
+    expect([env.AE_ENFORCE, env.HL7_AUTH, env.DIMSE_ENABLED]).toEqual(['true', 'true', 'false']); // breaks if the init container loosens any of them
+  });
+
+  it('the archive env names equal the chart archive env names, except the one documented difference (POSTGRES_PASSWORD)', () => {
+    const tpl = read(resolve(chartDir, 'chart/templates/workloads.tpl'));
+    const block = /name: arc\n[\s\S]*?readinessProbe/.exec(tpl)?.[0] ?? '';
+    const chartNames = [...block.matchAll(/(?:\{name: |- name: |name: )([A-Z][A-Z_]+)\b/g)].map((m) => m[1] as string);
+    const unique = [...new Set(chartNames)].sort();
+    expect(unique.length).toBeGreaterThan(8); // positive control: the block was actually lifted
+    const arc = byKind(items, 'Deployment').spec.template.spec.containers[0];
+    const mine = arc.env.map((e: { name: string }) => e.name).sort();
+    expect(mine).toEqual(unique.filter((x) => x !== 'POSTGRES_PASSWORD'));
+  });
+
+  it('descriptor refresh period leaves two token lifetimes of margin (89 min token: a 60 min period would break this)', () => {
+    const m = /^\*\/(\d+) \* \* \* \*$/.exec(REFRESH_SCHEDULE);
+    expect(m, REFRESH_SCHEDULE).not.toBeNull();
+    const period = Number(m?.[1]);
+    expect(period * 2).toBeLessThan(89);
+    const cj = byKind(items, 'CronJob');
+    expect(cj.spec.schedule).toBe(REFRESH_SCHEDULE);
+    expect(cj.spec.concurrencyPolicy).toBe('Forbid'); // two overlapping refreshes could interleave LDAP writes
+  });
+
+  it('the token reaches the sync container through a file, never an env var or a printed line', () => {
+    const pod = byKind(items, 'CronJob').spec.jobTemplate.spec.template.spec;
+    const envNames = pod.containers[0].env.map((e: { name: string }) => e.name);
+    expect(envNames).not.toContain('TOKEN');
+    expect(envNames).toContain('TOKEN_FILE');
+    const script = storageTokenScript();
+    expect(script).toContain('> /work/token'); // positive control: the token is written to the file
+    expect(script).not.toMatch(/echo[^\n]*\$TOKEN|printf[^\n]*\$TOKEN[^\n]*(?<!> \/work\/token)$/m);
+    expect(pod.initContainers[0].image).toBe(IMAGES.pgClient);
+    expect(pod.containers[0].image).toBe(IMAGES.ldap);
+  });
+
+  it('the descriptor endpoint env is the cloud-specific suffix passed in, not a literal in the renderer', () => {
+    expect(engineSrc).not.toContain('core.windows.net'); // breaks if a Commercial suffix is hard-coded here (Gov would leak it)
+    expect(engineSrc).not.toContain('usgovcloudapi.net');
+    const gov = { ...spec(), blob: { ...spec().blob, endpoint: `https://${ACCT}.blob.${STORAGE_SUFFIX_BY_CLOUD['gcc-high']}` } };
+    const cj = (JSON.parse(renderDicomManifest({ spec: gov, images: IMAGES, namespace: 'loom-health', postgresFqdn: 'pg.example' })) as { items: Item[] }).items.find((i) => i.kind === 'CronJob');
+    const env = cj?.spec.jobTemplate.spec.template.spec.containers[0].env.find((e: { name: string }) => e.name === 'BLOB_ENDPOINT');
+    expect(env.value).toBe(`https://${ACCT}.blob.core.usgovcloudapi.net`);
+  });
+});
+
+describe('NetworkPolicy per engine', () => {
+  const n = dicomNames(SLUG);
+  const items = render();
+  const arc = byKind(items, 'NetworkPolicy', n.archive).spec;
+  const ldap = byKind(items, 'NetworkPolicy', n.ldap).spec;
+
+  it('admits ONLY this tenant gateway pods to the archive, on 8080 only', () => {
+    expect(arc.policyTypes).toEqual(['Ingress']); // breaks if Ingress is dropped (policy would select nothing)
+    expect(arc.ingress).toHaveLength(1);
+    expect(arc.ingress[0].from).toEqual([{ podSelector: { matchLabels: { [GATEWAY_NAME_LABEL.key]: GATEWAY_NAME_LABEL.value, 'loom.health/tenant': SLUG } } }]);
+    expect(arc.ingress[0].ports).toEqual([{ protocol: 'TCP', port: 8080 }]);
+  });
+  it('a gateway of ANOTHER tenant is not admitted: the selector carries this tenant id, not a wildcard', () => {
+    // Breaks if the tenant label is dropped from the selector (every tenant gateway could then reach every archive).
+    expect(JSON.stringify(arc.ingress[0].from)).toContain(`"loom.health/tenant":"${SLUG}"`);
+    expect(JSON.stringify(render(OTHER).filter((i) => i.kind === 'NetworkPolicy').map((i) => i.spec.ingress[0].from))).not.toContain(SLUG);
+  });
+  it('HL7 (2575) and DIMSE (11112) are admitted to nobody', () => {
+    const ports = JSON.stringify(arc.ingress.flatMap((r: { ports: unknown[] }) => r.ports));
+    expect(ports).toContain('8080'); // positive control
+    expect(ports).not.toContain('2575');
+    expect(ports).not.toContain('11112');
+  });
+  it('the LDAP store admits only this tenant archive and refresher pods, on 389', () => {
+    expect(ldap.ingress[0].ports).toEqual([{ protocol: 'TCP', port: 389 }]);
+    expect(ldap.ingress[0].from.map((f: { podSelector: { matchLabels: { app: string } } }) => f.podSelector.matchLabels.app).sort()).toEqual([n.archive, n.refresher].sort());
+    for (const f of ldap.ingress[0].from) expect(f.podSelector.matchLabels['loom.health/tenant']).toBe(SLUG);
+  });
+  it('the policies select pods the workloads actually label (a selector matching nothing would admit everything for free)', () => {
+    const dep = byKind(items, 'Deployment').spec.template.metadata.labels;
+    for (const [k, v] of Object.entries(arc.podSelector.matchLabels)) expect(dep[k], k).toBe(v);
+    const sts = byKind(items, 'StatefulSet').spec.template.metadata.labels;
+    for (const [k, v] of Object.entries(ldap.podSelector.matchLabels)) expect(sts[k], k).toBe(v);
+  });
+});
+
+describe('least-privilege grant on dicom_content_hash', () => {
+  it('grants SELECT, INSERT and UPDATE of last_verified_at ONLY; never DELETE, ALL, or a sha256 update', () => {
+    const sql = hashGrantSteps(DB, IDN)[0]?.sql ?? '';
+    expect(sql).toContain(`GRANT SELECT, INSERT ON TABLE public.dicom_content_hash TO "${IDN}"`);
+    expect(sql).toContain(`GRANT UPDATE (last_verified_at) ON TABLE public.dicom_content_hash TO "${IDN}"`);
+    expect(sql).not.toMatch(/DELETE|ALL|TRUNCATE|UPDATE \(sha256|blob_path/i);
+    expect(CONTENT_HASH_COLUMNS).toContain('last_verified_at'); // the granted column exists in the DDL
+  });
+  it('refuses a name that could inject SQL', () => {
+    expect(() => hashGrantSteps(DB, 'x"; DROP TABLE y; --')).toThrow(/malformed/);
+    expect(() => hashGrantSteps('postgres', IDN)).toThrow(/malformed/);
+    expect(() => readHashGrantSteps(DB, "x'; --")).toThrow(/malformed/);
+  });
+  it('the read-back SQL does not raise for a role that does not exist (CASE guards has_table_privilege)', () => {
+    const sql = readHashGrantSteps(DB, IDN)[0]?.sql ?? '';
+    expect((sql.match(/CASE WHEN EXISTS \(SELECT 1 FROM pg_roles/g) ?? []).length).toBe(2); // 1 would leave one query able to raise
+  });
+  const good: DicomAccessReadback = { roleExists: true, connectableDatabases: [DB], tablePrivileges: ['INSERT', 'SELECT'], updatableColumns: ['last_verified_at'] };
+  it('assessAccess: exactly the intended access is clean, and each deviation is named', () => {
+    expect(assessAccess(good, { databaseName: DB })).toEqual([]);
+    expect(assessAccess({ ...good, tablePrivileges: ['DELETE', 'INSERT', 'SELECT'] }, { databaseName: DB }).join(';')).toContain('[DELETE,INSERT,SELECT]');
+    expect(assessAccess({ ...good, tablePrivileges: ['SELECT'] }, { databaseName: DB }).join(';')).toContain('[SELECT]');
+    expect(assessAccess({ ...good, updatableColumns: ['last_verified_at', 'sha256'] }, { databaseName: DB }).join(';')).toContain('sha256');
+    expect(assessAccess({ ...good, connectableDatabases: [DB, 'lhds_other'] }, { databaseName: DB }).join(';')).toContain('lhds_other');
+    expect(assessAccess({ ...good, roleExists: false }, { databaseName: DB })).toEqual(['the PostgreSQL principal does not exist']);
+  });
+});
+
+// ── jobs ─────────────────────────────────────────────────────────────────────
+
+class FakeStorage implements DicomStorageHost {
+  async readPosture(): Promise<StoragePosture> {
+    return {
+      accountExists: true, keySource: 'Microsoft.Keyvault', cmkKeyName: tenantNames(STAMP, SLUG).keyNames[0] as string, publicNetworkAccess: 'Disabled', allowSharedKeyAccess: false,
+      blobEndpoint: `https://${ACCT}.blob.core.windows.net/`, versioningEnabled: true, blobSoftDeleteEnabled: true, blobSoftDeleteDays: 30, containerSoftDeleteEnabled: true, containerExists: true, lifecycleRules: [LIFECYCLE_RULE],
+    };
+  }
+  async ensureContainer(): Promise<void> {}
+}
+class FakeHashes implements ContentHashHost {
+  async ensureContentHashTable(): Promise<void> {}
+  async readContentHashTable() {
+    return { exists: true, columns: [...CONTENT_HASH_COLUMNS], primaryKey: ['sop_instance_uid'] };
+  }
+}
+
+class FakeEngine implements DicomEngineHost {
+  calls: string[] = [];
+  access: DicomAccessReadback = { roleExists: false, connectableDatabases: [], tablePrivileges: [], updatableColumns: [] };
+  /** What ensureDatabaseAccess produces; a test sets a wrong shape to prove the read-back is not trusted blindly. */
+  afterEnsure: DicomAccessReadback = { roleExists: true, connectableDatabases: [DB], tablePrivileges: ['INSERT', 'SELECT'], updatableColumns: ['last_verified_at'] };
+  mode: 'created' | 'refreshed' = 'created';
+  present: DicomEngineRead = { archivePresent: false, ldapPresent: false, refresherPresent: false };
+  removeLeavesArchive = false;
+  restarts: boolean[] = [];
+  specs: DicomEngineSpec[] = [];
+  async ensureDatabaseAccess(): Promise<void> {
+    this.calls.push('ensureAccess');
+    this.access = this.afterEnsure;
+  }
+  async readDatabaseAccess(): Promise<DicomAccessReadback> {
+    this.calls.push('readAccess');
+    return this.access;
+  }
+  async removeDatabaseAccess(): Promise<void> {
+    this.calls.push('removeAccess');
+    this.access = { roleExists: false, connectableDatabases: [], tablePrivileges: [], updatableColumns: [] };
+  }
+  async applyEngine(s: DicomEngineSpec): Promise<void> {
+    this.calls.push('apply');
+    this.specs.push(s);
+    this.present = { archivePresent: true, ldapPresent: true, refresherPresent: true };
+  }
+  async syncDescriptor(): Promise<{ mode: 'created' | 'refreshed' }> {
+    this.calls.push('sync');
+    return { mode: this.mode };
+  }
+  async rolloutArchive(_s: DicomEngineSpec, restart: boolean): Promise<void> {
+    this.calls.push('rollout');
+    this.restarts.push(restart);
+  }
+  async readEngine(): Promise<DicomEngineRead> {
+    this.calls.push('readEngine');
+    return this.present;
+  }
+  async removeEngine(): Promise<void> {
+    this.calls.push('removeEngine');
+    if (!this.removeLeavesArchive) this.present = { archivePresent: false, ldapPresent: false, refresherPresent: false };
+  }
+}
+
+function jobsRig(opts: { manifest?: Partial<TenantManifest>; tenantStatus?: TenantDoc['status'] } = {}) {
+  const stamps = new MemoryCollection<StampDoc>();
+  const tenants = new MemoryCollection<TenantDoc>();
+  const ts = '2026-12-01T00:00:00.000Z';
+  stamps.docs.set(STAMP, { id: STAMP, displayName: 'Dev', cloud: 'commercial', region: 'eastus2', class: 'S', status: 'healthy', baseUrl: 'https://x.example', engineVersions: {}, createdAt: ts, updatedAt: ts, updatedBy: 't', _etag: 'e0' });
+  tenants.docs.set(SLUG, { id: SLUG, displayName: 'Acme', stampId: STAMP, status: opts.tenantStatus ?? 'active', quotas: { maxRequestsPerMinute: 600, maxStorageGiB: 100 }, createdAt: ts, updatedAt: ts, updatedBy: 't', _etag: 'e0' });
+  const manifest = { pixelAccountId: `/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/${stampResourceGroup(STAMP, 'eastus2')}/providers/Microsoft.Storage/storageAccounts/${ACCT}`, pixelAccountName: ACCT, identityPrincipalId: PRINCIPAL, identityClientId: CLIENT, ...opts.manifest } as TenantManifest;
+  const arm = { getTenantManifest: async () => ({ state: 'found' as const, value: manifest }) } as unknown as TenantArm;
+  const engine = new FakeEngine();
+  const runner = new JobRunner(new MemoryCollection<JobDoc>(), async (_t, i) => i === SLUG, () => {});
+  for (const h of dicomEngineHandlers({ stamps, tenants, arm, storage: new FakeStorage(), hashes: new FakeHashes(), engine })) runner.register(h);
+  const run = async (kind: string, key: string, input: Record<string, unknown> = {}) => {
+    const { job } = await runner.submit({ kind, subjectType: 'tenant', subjectId: SLUG, idempotencyKey: key, input, requestedBy: 't' });
+    await runner.idle();
+    return runner.get(job.id);
+  };
+  return { engine, run, tenants };
+}
+
+describe('dicom-tenant.ensure-engine', () => {
+  it('first run: access, apply, descriptor, then a RESTART of the archive (the new descriptor needs the AE rebound), in that order', async () => {
+    const { engine, run } = jobsRig();
+    const job = await run(ENSURE_ENGINE_KIND, 'k1');
+    expect(job.state, JSON.stringify(job.error)).toBe('succeeded');
+    expect(engine.calls).toEqual(['readAccess', 'ensureAccess', 'readAccess', 'apply', 'sync', 'rollout', 'readEngine']);
+    expect(engine.restarts).toEqual([true]); // breaks if a freshly created descriptor does not restart the archive
+    expect(engine.specs[0]?.identity).toEqual({ name: IDN, clientId: CLIENT, principalId: PRINCIPAL });
+    expect(engine.specs[0]?.blob.endpoint).toBe(`https://${ACCT}.blob.core.windows.net`);
+    const steps = job.receipts.map((r) => r.step);
+    expect(steps).toEqual(expect.arrayContaining(['container.unchanged', 'access.ensured', 'access.readback', 'engine.applied', 'descriptor.synced', 'engine.readback']));
+    expect(JSON.stringify(job.receipts)).not.toMatch(/password|eyJ|token=|sig=/i);
+  });
+
+  it('self-heal: a second run with access in place and a refreshed descriptor does NOT re-grant and does NOT restart the archive', async () => {
+    const { engine, run } = jobsRig();
+    await run(ENSURE_ENGINE_KIND, 'k1');
+    engine.calls.length = 0;
+    engine.restarts.length = 0;
+    engine.mode = 'refreshed';
+    const job = await run(ENSURE_ENGINE_KIND, 'k2');
+    expect(job.state, JSON.stringify(job.error)).toBe('succeeded');
+    expect(engine.calls).not.toContain('ensureAccess'); // breaks if it re-grants every time
+    expect(engine.calls).toContain('apply'); // re-applied: an engine object deleted out of band comes back
+    expect(engine.restarts).toEqual([false]); // breaks if every refresh restarts the archive (it would drop STOWs in flight)
+  });
+
+  it('fails closed, applying NOTHING, when the access read-back shows more than the intended privileges', async () => {
+    const { engine, run } = jobsRig();
+    engine.afterEnsure = { roleExists: true, connectableDatabases: [DB], tablePrivileges: ['DELETE', 'INSERT', 'SELECT'], updatableColumns: ['last_verified_at'] };
+    const job = await run(ENSURE_ENGINE_KIND, 'k1');
+    expect(job.error?.code).toBe('readback_mismatch');
+    expect(job.error?.message).toContain('[DELETE,INSERT,SELECT]');
+    expect(engine.calls).not.toContain('apply'); // breaks if the engine is delivered on an unproven grant
+  });
+
+  it('refuses a tenant manifest without the DICOM identity, naming the redeploy, delivering nothing', async () => {
+    const { engine, run } = jobsRig({ manifest: { identityClientId: undefined } });
+    const job = await run(ENSURE_ENGINE_KIND, 'k1');
+    expect(job.error?.code).toBe('tenant_manifest_dicom_identity_missing');
+    expect(job.error?.message).toContain('tenant.create');
+    expect(engine.calls).toEqual([]);
+  });
+
+  it('refuses a malformed client id (not a GUID) rather than rendering it into a ServiceAccount annotation', async () => {
+    const { engine, run } = jobsRig({ manifest: { identityClientId: 'not-a-guid' } });
+    expect((await run(ENSURE_ENGINE_KIND, 'k1')).error?.code).toBe('tenant_manifest_dicom_identity_missing');
+    expect(engine.calls).toEqual([]);
+  });
+
+  it('a destroying tenant is not given an engine', async () => {
+    const { engine, run } = jobsRig({ tenantStatus: 'destroying' });
+    expect((await run(ENSURE_ENGINE_KIND, 'k1')).error?.code).toBe('tenant_not_active');
+    expect(engine.calls).toEqual([]);
+  });
+
+  it('an engine whose objects do not read back after the apply fails the job', async () => {
+    const { engine, run } = jobsRig();
+    engine.applyEngine = async () => {
+      engine.calls.push('apply');
+    };
+    const job = await run(ENSURE_ENGINE_KIND, 'k1');
+    expect(job.error?.code).toBe('readback_mismatch');
+  });
+});
+
+describe('dicom-tenant.teardown', () => {
+  it('removes the engine, reads it back, THEN removes the principal, in that order', async () => {
+    const { engine, run } = jobsRig({ tenantStatus: 'destroying' });
+    const job = await run(TEARDOWN_KIND, 'd1', { confirmTenantId: SLUG });
+    expect(job.state, JSON.stringify(job.error)).toBe('succeeded');
+    expect(engine.calls).toEqual(['removeEngine', 'readEngine', 'removeAccess', 'readAccess']); // breaks if the principal is dropped while the engine may still use it
+  });
+  it('an engine object left behind fails closed and the principal is KEPT', async () => {
+    const { engine, run } = jobsRig({ tenantStatus: 'destroying' });
+    engine.removeLeavesArchive = true;
+    engine.present = { archivePresent: true, ldapPresent: false, refresherPresent: false };
+    const job = await run(TEARDOWN_KIND, 'd1', { confirmTenantId: SLUG });
+    expect(job.error?.code).toBe('teardown_incomplete');
+    expect(engine.calls).not.toContain('removeAccess');
+  });
+  it('refuses a tenant that is not destroying, and a wrong confirmation, changing nothing', async () => {
+    const a = jobsRig({ tenantStatus: 'active' });
+    expect((await a.run(TEARDOWN_KIND, 'd1', { confirmTenantId: SLUG })).error?.code).toBe('tenant_not_destroying');
+    expect(a.engine.calls).toEqual([]);
+    const b = jobsRig({ tenantStatus: 'destroying' });
+    expect((await b.run(TEARDOWN_KIND, 'd1', { confirmTenantId: 'someone-else' })).error?.code).toBe('confirmation_mismatch');
+    expect(b.engine.calls).toEqual([]);
+  });
+  it('a principal that still exists after removal fails the job (the read-back is not trusted blindly)', async () => {
+    const { engine, run } = jobsRig({ tenantStatus: 'destroying' });
+    engine.removeDatabaseAccess = async () => {
+      engine.calls.push('removeAccess');
+    };
+    engine.access = { roleExists: true, connectableDatabases: [DB], tablePrivileges: [], updatableColumns: [] };
+    expect((await run(TEARDOWN_KIND, 'd1', { confirmTenantId: SLUG })).error?.code).toBe('teardown_incomplete');
+  });
+});
+
+// ── host (kubectl through runCommand) ────────────────────────────────────────
+
+const TARGET: EngineTarget = { resourceGroup: 'rg-x', cluster: 'aks-x', postgresFqdn: 'pg.example.postgres.database.azure.com', pgAdminName: 'lhds-pg-admin' };
+
+function hostRig(script: (cmd: string) => { exitCode: number; logs: string }) {
+  const cmds: string[] = [];
+  const run: AksRunCommand = {
+    run: async (_t, cmd) => {
+      cmds.push(cmd);
+      return script(cmd);
+    },
+  };
+  const pgSteps: PgStep[][] = [];
+  const pg: PgSqlRunner = {
+    runPgJob: async (_t, steps) => {
+      pgSteps.push(steps);
+      return 'LOOM_ROLE_EXISTS=t\nLOOM_ROLE_DB=' + DB + '\nLOOM_PRIV=INSERT\nLOOM_PRIV=SELECT\nLOOM_COLUPD=last_verified_at\nLOOM_PG_DONE=1';
+    },
+  };
+  const host = new RunCommandDicomEngineHost({ run, target: async () => TARGET, pg, images: IMAGES, sleep: async () => {}, jobPollMs: 0, jobMaxPolls: 3 });
+  return { host, cmds, pgSteps };
+}
+
+describe('RunCommandDicomEngineHost', () => {
+  const n = dicomNames(SLUG);
+
+  it('apply: the LDAP secret is generated IN the pod, only if absent; no secret value is in the command text', async () => {
+    const { host, cmds } = hostRig(() => ({ exitCode: 0, logs: 'LOOM_APPLIED=1' }));
+    await host.applyEngine(spec());
+    const c = cmds[0] ?? '';
+    expect(c).toContain(`kubectl get secret/${n.ldapSecret} -n loom-health --ignore-not-found -o name`); // the existence check: breaks if the secret is re-created (rotated) every run
+    expect(c).toContain('/dev/urandom'); // generated in the pod
+    expect(c.indexOf('kubectl create secret')).toBeLessThan(c.indexOf('kubectl apply -f -')); // the pods that mount it must find it
+    expect(c).toContain(`kubectl rollout status statefulset/${n.ldap}`);
+    expect(c).not.toMatch(/--from-literal=rootpass=[A-Za-z0-9]{8,}/); // the value is "$P", never a literal
+  });
+
+  it('apply: a failure before the apply marker is "apply failed"; after it, "LDAP rollout failed, cause not established"', async () => {
+    await expect(hostRig(() => ({ exitCode: 1, logs: 'error: boom' })).host.applyEngine(spec())).rejects.toMatchObject({ code: 'dicom_apply_failed' });
+    const r = hostRig(() => ({ exitCode: 1, logs: 'LOOM_APPLIED=1\ntimed out' }));
+    await expect(r.host.applyEngine(spec())).rejects.toMatchObject({ code: 'dicom_ldap_rollout_failed' });
+  });
+
+  it('apply: a Kubernetes refusal is reported as permission, naming what the control plane holds', async () => {
+    const r = hostRig(() => ({ exitCode: 1, logs: 'Error from server (Forbidden): secrets is forbidden' }));
+    await expect(r.host.applyEngine(spec())).rejects.toMatchObject({ code: 'permission' });
+  });
+
+  it('descriptor: runs a Job FROM the refresher CronJob (same pod template) and returns the mode it printed', async () => {
+    const out = (mode: string) => (cmd: string) => {
+      if (cmd.includes('kubectl get job/')) return { exitCode: 0, logs: 'SUCCEEDED=1 FAILED=' };
+      if (cmd.includes('kubectl logs')) return { exitCode: 0, logs: `LOOM_TOKEN_WRITTEN=1\nLOOM_DESCRIPTOR=${mode}\nLOOM_CREDENTIAL_READBACK=1\nLOOM_AE_BOUND=1` };
+      return { exitCode: 0, logs: '' };
+    };
+    const a = hostRig(out('created'));
+    expect(await a.host.syncDescriptor(spec())).toEqual({ mode: 'created' });
+    expect(a.cmds[0]).toMatch(new RegExp(`^kubectl create job ${n.refresher}-[0-9a-f]{6} --from=cronjob/${n.refresher} -n loom-health$`));
+    expect(a.cmds.some((c) => c.startsWith('kubectl delete job/'))).toBe(true); // the one-shot Job is cleaned up
+    expect(await hostRig(out('refreshed')).host.syncDescriptor(spec())).toEqual({ mode: 'refreshed' });
+  });
+
+  it('descriptor: a Job that succeeded but printed no read-back markers is NOT accepted (green over nothing)', async () => {
+    const r = hostRig((cmd) => {
+      if (cmd.includes('kubectl get job/')) return { exitCode: 0, logs: 'SUCCEEDED=1 FAILED=' };
+      if (cmd.includes('kubectl logs')) return { exitCode: 0, logs: 'LOOM_DESCRIPTOR=created' };
+      return { exitCode: 0, logs: '' };
+    });
+    await expect(r.host.syncDescriptor(spec())).rejects.toMatchObject({ code: 'dicom_descriptor_unproven' });
+  });
+
+  it('descriptor: a failed Job reports its output with any JWT masked', async () => {
+    const jwt = 'eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ4In0.c2ln';
+    const r = hostRig((cmd) => {
+      if (cmd.includes('kubectl get job/')) return { exitCode: 0, logs: 'SUCCEEDED= FAILED=1' };
+      if (cmd.includes('kubectl logs')) return { exitCode: 0, logs: `FAIL the credential read back differs ${jwt}` };
+      return { exitCode: 0, logs: '' };
+    });
+    const e = await r.host.syncDescriptor(spec()).catch((x: JobFailure) => x);
+    expect((e as JobFailure).code).toBe('dicom_descriptor_unproven');
+    expect((e as JobFailure).message).toContain('<jwt>');
+    expect((e as JobFailure).message).not.toContain(jwt);
+  });
+
+  it('archive rollout restarts ONLY when asked', async () => {
+    const a = hostRig(() => ({ exitCode: 0, logs: '' }));
+    await a.host.rolloutArchive(spec(), true);
+    await a.host.rolloutArchive(spec(), false);
+    expect(a.cmds[0]).toContain(`kubectl rollout restart deployment/${n.archive}`);
+    expect(a.cmds[1]).not.toContain('rollout restart');
+    expect(a.cmds[1]).toContain(`kubectl rollout status deployment/${n.archive}`); // positive control: it still waits
+  });
+
+  it('remove: deletes every object and fails closed when one is still listed afterwards', async () => {
+    const ok = hostRig(() => ({ exitCode: 0, logs: '' }));
+    await ok.host.removeEngine(SLUG);
+    for (const obj of [`cronjob/${n.refresher}`, `statefulset/${n.ldap}`, `deployment/${n.archive}`, `networkpolicy/${n.archive}`, `networkpolicy/${n.ldap}`, `secret/${n.ldapSecret}`, `pvc/${n.storageClaim}`]) {
+      expect(ok.cmds[0], obj).toContain(obj);
+    }
+    expect(ok.cmds[0]).toContain('loom.health/component=ldap'); // the StatefulSet PVCs are not deleted with it
+    const left = hostRig((cmd) => (cmd.startsWith('kubectl get') ? { exitCode: 0, logs: `deployment.apps/${n.archive}\n` } : { exitCode: 0, logs: '' }));
+    await expect(left.host.removeEngine(SLUG)).rejects.toMatchObject({ code: 'teardown_incomplete' });
+  });
+
+  it('read: reports which of the three objects exist, by exact name (a prefix match would credit another tenant)', async () => {
+    const r = hostRig(() => ({ exitCode: 0, logs: `deployment.apps/${n.archive}\ncronjob.batch/${n.refresher}-extra\n` }));
+    expect(await r.host.readEngine(SLUG)).toEqual({ archivePresent: true, ldapPresent: false, refresherPresent: false });
+  });
+
+  it('PostgreSQL: ensure sends the principal steps AND the grant in one job; read parses the markers', async () => {
+    const r = hostRig(() => ({ exitCode: 0, logs: '' }));
+    await r.host.ensureDatabaseAccess({ tenantId: SLUG, databaseName: DB, roleName: IDN, principalId: PRINCIPAL });
+    const sql = (r.pgSteps[0] ?? []).map((s) => s.sql).join('\n');
+    expect(sql).toContain('pgaadauth_create_principal_with_oid');
+    expect(sql).toContain('GRANT UPDATE (last_verified_at)');
+    expect(await r.host.readDatabaseAccess(SLUG, IDN, DB)).toEqual({ roleExists: true, connectableDatabases: [DB], tablePrivileges: ['INSERT', 'SELECT'], updatableColumns: ['last_verified_at'] });
+  });
+
+  it('PostgreSQL: a read-back that printed no LOOM_ROLE_EXISTS is "not established", not "absent"', async () => {
+    const run: AksRunCommand = { run: async () => ({ exitCode: 0, logs: '' }) };
+    const host = new RunCommandDicomEngineHost({ run, target: async () => TARGET, pg: { runPgJob: async () => 'LOOM_PG_DONE=1' }, images: IMAGES });
+    await expect(host.readDatabaseAccess(SLUG, IDN, DB)).rejects.toMatchObject({ code: 'pg_job_unproven' });
+  });
+
+  it('refuses a tag-pinned image (a digest is the only thing that cannot move under a running tenant)', () => {
+    expect(() => new RunCommandDicomEngineHost({ run: { run: async () => ({ exitCode: 0, logs: '' }) }, target: async () => TARGET, pg: { runPgJob: async () => '' }, images: { ...IMAGES, archive: 'acr.example/loom-health-dicom:5.35.2' } })).toThrow(/pinned by digest/);
+  });
+
+  it('applyScript refuses a manifest containing the heredoc delimiter', () => {
+    expect(() => applyScript('x LOOM_MANIFEST_EOF y', { namespace: 'ns', ldapSecret: 's', ldap: 'l', rolloutSeconds: 1 })).toThrow(/delimiter/);
+  });
+});
+
+describe('loadDicomEngineConfig', () => {
+  const env = (e: Record<string, string>) => e as NodeJS.ProcessEnv;
+  it('is OFF (undefined) with neither image set: the default state of every deploy', () => {
+    expect(loadDicomEngineConfig('commercial', env({}))).toBeUndefined();
+  });
+  it('is ON with both digest-pinned images', () => {
+    expect(loadDicomEngineConfig('commercial', env({ LOOM_HEALTH_CP_DICOM_IMAGE: IMAGES.archive, LOOM_HEALTH_CP_DICOM_LDAP_IMAGE: IMAGES.ldap }))).toEqual({ archiveImage: IMAGES.archive, ldapImage: IMAGES.ldap });
+  });
+  it('refuses one image without the other, naming the missing variable', () => {
+    expect(() => loadDicomEngineConfig('commercial', env({ LOOM_HEALTH_CP_DICOM_IMAGE: IMAGES.archive }))).toThrow(/LOOM_HEALTH_CP_DICOM_LDAP_IMAGE/);
+  });
+  it('refuses a tag reference', () => {
+    expect(() => loadDicomEngineConfig('commercial', env({ LOOM_HEALTH_CP_DICOM_IMAGE: 'r/x:1', LOOM_HEALTH_CP_DICOM_LDAP_IMAGE: IMAGES.ldap }))).toThrow(/pinned by digest/);
+  });
+});
+
+describe('chain kind', () => {
+  it('tenant.create chains ensure-engine when an engine host exists, ensure-storage otherwise (the kinds are different strings)', () => {
+    expect(dicomEnsureKind(true)).toBe(ENSURE_ENGINE_KIND); // breaks if the engine is never chained: auto-bind would need a user step
+    expect(dicomEnsureKind(false)).toBe('dicom-tenant.ensure-storage');
+    expect(dicomEnsureKind(true)).not.toBe(dicomEnsureKind(false));
+  });
+});
+
+describe('compose wiring', () => {
+  const build = (engine: DicomEngineHost | undefined) =>
+    compose({
+      stores: memoryStores(),
+      auth: { authorityHost: AUTHORITY, entraTenantId: TENANT, audiences: [AUDIENCE], allowedCallerAppIds: [ADMIN_APP], keyResolver: testKeyResolver },
+      sloAvailabilityTarget: 0.999,
+      log: () => {},
+      tenantArm: {} as TenantArm,
+      dicom: { storage: new FakeStorage(), hashes: new FakeHashes(), ...(engine ? { engine } : {}) },
+    });
+  it('registers ensure-engine and teardown only when the engine host is supplied; ensure-storage stays either way', () => {
+    const on = build(new FakeEngine()).jobs.kinds();
+    const off = build(undefined).jobs.kinds();
+    expect(on).toEqual(expect.arrayContaining([ENSURE_ENGINE_KIND, TEARDOWN_KIND, 'dicom-tenant.ensure-storage']));
+    expect(off).toContain('dicom-tenant.ensure-storage'); // positive control for the absence checks
+    expect(off).not.toContain(ENSURE_ENGINE_KIND);
+    expect(off).not.toContain(TEARDOWN_KIND);
+  });
+});
