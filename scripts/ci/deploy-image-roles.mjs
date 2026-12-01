@@ -77,6 +77,13 @@ import { fileURLToPath } from 'node:url';
  * (`az containerapp list -o tsv`, rg-csa-loom-admin-centralus): all six exist
  * as Container Apps.
  *
+ * #5524 added the last six. Measured 2026-11-29 (Resource Graph): each runs a
+ * Container App of the same name on `:v0.1`, and no lane rolled it, so the
+ * bicep apply carried the mutable tag forward and every build that overwrote
+ * `:v0.1` reached it at its next scale-from-zero start. The roll now moves them
+ * to the immutable `<app>:<github.sha>` tag, which deploy-fiab-commercial's
+ * pin-refresh then carries forward instead.
+ *
  * @type {ReadonlyArray<string>}
  */
 export const ROLL_APPS = Object.freeze([
@@ -86,6 +93,12 @@ export const ROLL_APPS = Object.freeze([
   'loom-activator',
   'loom-mirroring',
   'loom-direct-lake-shim',
+  'loom-mcp-bridge',
+  'loom-wrangler-host',
+  'loom-dbt-runner',
+  'loom-transform-runner',
+  'loom-duckdb',
+  'loom-migrate',
 ]);
 
 /**
