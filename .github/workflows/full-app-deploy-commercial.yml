@@ -17,7 +17,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Image tag (default v0.1)'
+        description: 'Convenience alias tag the build ALSO pushes (default v0.1). The roll never uses it: built images roll to the immutable <app>:<commit SHA> tag (#5524). With skip_build=true this must BE a 40-char commit SHA.'
         type: string
         default: v0.1
       skip_build:
@@ -743,6 +743,9 @@ jobs:
     needs: [resolve, build]
     if: ${{ !cancelled() && !inputs.skip_build && needs.resolve.result == 'success' }}
     runs-on: ubuntu-latest
+    outputs:
+      # #5524: the rolled apps whose IMMUTABLE commit-SHA tag this run pushed.
+      rollable: ${{ steps.rolltags.outputs.rollable }}
     steps:
       # Needed for scripts/ci/deploy-classify.mjs and
       # scripts/ci/assert-acr-image-tags.sh — the gates below distinguish
@@ -919,6 +922,52 @@ jobs:
           fi
           echo "::notice::SC1 supply-chain gate PASSED — every existing :$TAG image is cosign-signed by a trusted workflow ($PROVENANCE)."
 
+      # ── #5524: ROLL BY THE IMMUTABLE COMMIT-SHA TAG, NEVER BY :$TAG ──────
+      # `tag` defaults to v0.1 and the next build overwrites it, so a Container
+      # App rolled onto `:v0.1` pulls NEW, unverified bytes the next time a
+      # replica starts (scale from zero) — no roll, no health gate, no cosign
+      # verify, nothing in /build-marker.txt. The build pushes
+      # `<app>:${{ github.sha }}` in the same `az acr build`, so the roll uses
+      # that. This step names which rolled apps have it (a failed build leg has
+      # none, and the roll skips that app rather than rolling a stale tag), and
+      # proves it is the SAME manifest as the `:$TAG` the gate above verified,
+      # so the signature check covers the bytes that are rolled. Runs under
+      # skip_supply_chain too: it is a roll-reference gate, not a signature gate.
+      - name: Resolve the immutable roll tag per rolled app (#5524)
+        id: rolltags
+        if: ${{ !cancelled() }}
+        run: |
+          set -uo pipefail
+          ACR_NAME="${{ needs.resolve.outputs.acr_name }}"
+          TAG="${{ inputs.tag || 'v0.1' }}"
+          SHA="${{ github.sha }}"
+          if ! ROLL_SET=$(node scripts/ci/deploy-image-roles.mjs --print roll-apps) || [ -z "${ROLL_SET// /}" ]; then
+            echo "::error::scripts/ci/deploy-image-roles.mjs produced no roll set. Refusing to hand the roll an empty list: that would report success having rolled nothing."
+            exit 1
+          fi
+          ROLLABLE=()
+          while read -r APP; do
+            [ -n "$APP" ] || continue
+            SHA_DIGEST=$(bash scripts/ci/resolve-acr-digest.sh --acr "$ACR_NAME" --image "$APP:$SHA")
+            RC=$?
+            case "$RC" in
+              0) : ;;
+              3) echo "::warning::$APP:$SHA is absent — the registry answered not-found, so this run built no $APP image. The roll SKIPS $APP (it stays on the image it runs now)."; continue ;;
+              *) echo "::error::Could not resolve $APP:$SHA in $ACR_NAME (resolver exit $RC). Whether the immutable roll tag exists is UNPROVEN, so the roll is refused rather than narrowed."; exit 1 ;;
+            esac
+            if [ "$TAG" != "$SHA" ]; then
+              TAG_DIGEST=$(bash scripts/ci/resolve-acr-digest.sh --acr "$ACR_NAME" --image "$APP:$TAG")
+              RC=$?
+              if [ "$RC" -ne 0 ] || [ "$TAG_DIGEST" != "$SHA_DIGEST" ]; then
+                echo "::error::$APP:$SHA is $SHA_DIGEST but $APP:$TAG is '${TAG_DIGEST:-unreadable}' (resolver exit $RC). The signature gate verified :$TAG, so it does not establish anything about the bytes the roll would ship. Refusing to roll."
+                exit 1
+              fi
+            fi
+            echo "::notice::$APP rolls to :$SHA ($SHA_DIGEST)"
+            ROLLABLE+=("$APP")
+          done <<< "$ROLL_SET"
+          echo "rollable=${ROLLABLE[*]}" >> "$GITHUB_OUTPUT"
+
       # ── The image contract (refs #2958) ───────────────────────────────────
       # The cosign gate above is deliberately LENIENT about a missing image: it
       # `continue`s past any :$TAG it cannot find so a partial build failure
@@ -1071,23 +1120,33 @@ jobs:
       # an image. `az containerapp update --image` creates a new revision that
       # pulls the updated tag, which is all the app-roll needs.
       - name: Roll Container Apps
+        env:
+          ROLLABLE: ${{ needs.verify-images.outputs.rollable }}
+          IN_TAG: ${{ inputs.tag }}
         run: |
           set -e
-          if [[ "${{ inputs.skip_build }}" == "true" ]]; then
-            echo "::warning::skip_build=true — rolling PRE-EXISTING images that were NOT signature-verified by this run (the SC1 verify-images gate only covers images built in-run). Use loom-roll-and-validate for a verified roll of an existing tag."
-          fi
           RG='${{ needs.resolve.outputs.rg }}'
           ACR='${{ needs.resolve.outputs.acr_login_server }}'
-          TAG='${{ inputs.tag || 'v0.1' }}'
-          # Unique per run+attempt so the roll ALWAYS creates a fresh revision.
-          # Critical: the image tag (:v0.1) is mutable and overwritten in place,
-          # so on a redeploy the only change is the image *digest* behind the
-          # unchanged tag. `az containerapp update --image …:v0.1` with an
-          # otherwise-identical template is then a NO-OP — no new revision is
-          # created and the running revision stays pinned to the OLD digest
-          # (Container Apps pins digest at revision-creation). The deploy goes
-          # green but Front Door serves stale code. A unique --revision-suffix
-          # forces a new revision that re-pulls :v0.1 and gets the new digest.
+          # #5524: the roll names an IMMUTABLE commit-SHA tag, never the mutable
+          # `tag` input (default v0.1). A Container App on `:v0.1` re-pulls
+          # whatever v0.1 names when a replica next starts, so the next build's
+          # overwrite would reach every scale-from-zero app unverified.
+          #  - built in this run: the `<app>:<github.sha>` tag the build pushed,
+          #    for the apps verify-images proved carry it (ROLLABLE).
+          #  - skip_build: the `tag` input, which must itself be a commit SHA.
+          if [[ "${{ inputs.skip_build }}" == "true" ]]; then
+            echo "::warning::skip_build=true — rolling PRE-EXISTING images that were NOT signature-verified by this run (the SC1 verify-images gate only covers images built in-run). Use loom-roll-and-validate for a verified roll of an existing tag."
+            ROLL_TAG="$(printf '%s' "$IN_TAG" | tr -d '[:space:]')"
+            if ! node scripts/ci/check-container-app-image-immutable.mjs --assert-tag "$ROLL_TAG"; then
+              echo "::error::skip_build=true needs tag=<the 40-character commit SHA the images were built at>. Nothing was rolled."
+              exit 1
+            fi
+          else
+            ROLL_TAG='${{ github.sha }}'
+          fi
+          # Unique per run+attempt so the roll ALWAYS creates a fresh revision,
+          # including a re-run of the same SHA (Container Apps pins the digest at
+          # revision creation; an identical template creates no revision).
           SUFFIX="r${{ github.run_id }}-${{ github.run_attempt }}"
           # loom-uat is deliberately NOT here: it is a Container App JOB image
           # (loom-synthetic-monitor), not a Container App, so each scheduled
@@ -1098,7 +1157,11 @@ jobs:
           # asserts it matches ROLL_APPS in scripts/ci/deploy-image-roles.mjs
           # exactly, both directions. Add an app here and you MUST add it there
           # — otherwise the roll would ship an image no signature gate covered.
-          APPS=(loom-console loom-mcp loom-setup-orchestrator loom-activator loom-mirroring loom-direct-lake-shim loom-prpt-renderer)
+          # The six after loom-direct-lake-shim joined in #5552: no other lane rolls
+          # them, so the bicep apply carried them on :v0.1 forever and every
+          # build's overwrite reached them at their next cold start.
+          # loom-prpt-renderer (#5524) is the bicep-owned paginated-report renderer.
+          APPS=(loom-console loom-mcp loom-setup-orchestrator loom-activator loom-mirroring loom-direct-lake-shim loom-mcp-bridge loom-wrangler-host loom-dbt-runner loom-transform-runner loom-duckdb loom-migrate loom-prpt-renderer)
           # RETRY WITH CLASSIFICATION + AN HONEST EXISTENCE PROBE.
           #
           # This block used to hand-roll its own retry (`for attempt in 1 2 3 4
@@ -1114,6 +1177,10 @@ jobs:
           # report success having rolled a SUBSET (deploy-integrity.md R7).
           # Absence is now claimed only when ARM answered ResourceNotFound.
           for app in "${APPS[@]}"; do
+            if [[ "${{ inputs.skip_build }}" != "true" && " ${ROLLABLE:-} " != *" $app "* ]]; then
+              echo "::warning::$app has no :$ROLL_TAG image from this run (verify-images found none) — not rolled; it stays on the image it runs now."
+              continue
+            fi
             set +e
             SHOW_OUT=$(az containerapp show -g "$RG" -n "$app" -o none 2>&1)
             SHOW_RC=$?
@@ -1128,22 +1195,31 @@ jobs:
               echo "::error::Refusing to skip it: a roll that silently omits an app reports success having deployed only a subset."
               exit 1
             fi
-            echo "::group::roll $app -> $ACR/$app:$TAG"
+            echo "::group::roll $app -> $ACR/$app:$ROLL_TAG"
             node scripts/ci/deploy-retry.mjs \
               --class-allow transient,eventual-consistency \
               --max-attempts 6 --backoff 30 --jitter 0.3 --wall-clock 15m \
               --step "az containerapp update ($app)" \
               --artifact "$GITHUB_WORKSPACE/deploy-failure.json" \
-              -- az containerapp update -g "$RG" -n "$app" --image "$ACR/$app:$TAG" --revision-suffix "$SUFFIX" -o none
+              -- az containerapp update -g "$RG" -n "$app" --image "$ACR/$app:$ROLL_TAG" --revision-suffix "$SUFFIX" -o none
             echo "::endgroup::"
           done
           CONSOLE_FQDN=$(az containerapp show -g "$RG" -n loom-console --query "properties.configuration.ingress.fqdn" -o tsv 2>/dev/null || echo "")
-          echo "::notice::Apps rolled to :$TAG. Console: https://$CONSOLE_FQDN"
+          echo "::notice::Apps rolled to the immutable tag :$ROLL_TAG. Console: https://$CONSOLE_FQDN"
       - name: From-cluster app health
         run: bash .github/scripts/fiab-post-provision-validate.sh
         env:
           RG_NAME: ${{ needs.resolve.outputs.rg }}
           BOUNDARY: Commercial
+      # #5524: the six apps no lane rolled before this (mcp-bridge, wrangler-host,
+      # dbt-runner, transform-runner, duckdb, migrate) join the roll set ON
+      # CONDITION that a broken one turns the roll red. The step above gates only
+      # loom-console; this one is BLOCKING for the six, with each app's real
+      # health route (scripts/ci/post-roll-health-gate.mjs). No continue-on-error.
+      - name: Post-roll health gate (newly-rolled apps)
+        run: node scripts/ci/post-roll-health-gate.mjs --rg "$RG"
+        env:
+          RG: ${{ needs.resolve.outputs.rg }}
 
   # dlz-brownfield: publish the COMPILED main.json to the admin storage account
   # and wire LOOM_DLZ_TEMPLATE_URI / LOOM_SETUP_TEMPLATE_URI on the running apps.
