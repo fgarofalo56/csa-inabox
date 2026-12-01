@@ -32,6 +32,7 @@ import {
   type AoaiTarget,
 } from './copilot-orchestrator';
 import { cogScope } from './cloud-endpoints';
+import { gatewayFetch, aoaiChatCompletionsUrl, aoaiApimHeaders } from './aoai-apim-gateway';
 import { sendWithReasoningFallbacks, type AoaiAttemptShape } from './aoai-model-contract';
 import { copilotSessionsContainer } from './cosmos-client';
 import { isSafetyConfigured, shieldPrompt, moderateContent } from './foundry-client';
@@ -634,19 +635,20 @@ export async function getHelpSession(sessionId: string, userId: string): Promise
  *  temperature/top_p, and (#5547) reject function tools at their default
  *  reasoning_effort; sendWithReasoningFallbacks repairs each once. */
 async function callAoai(target: AoaiTarget, messages: ChatMessage[], tools: unknown[]): Promise<any> {
-  const url = `${target.endpoint}/openai/deployments/${encodeURIComponent(target.deployment)}/chat/completions?api-version=${target.apiVersion}`;
   const token = await aoaiToken();
   const base: Record<string, unknown> = { messages, tools, tool_choice: 'auto' };
+  // #5550: route through the shared APIM gateway resolver (direct when the flag is off).
   const send = async (shape: AoaiAttemptShape) =>
-    fetchWithTimeout(url, {
-      method: 'POST',
-      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-      body: JSON.stringify({
-        ...base,
-        ...(shape.withTemperature ? { temperature: 0.2 } : {}),
-        ...(shape.reasoningEffort !== undefined ? { reasoning_effort: shape.reasoningEffort } : {}),
-      }),
-    }, LLM_FETCH_TIMEOUT_MS);
+    gatewayFetch(target, 'help-copilot', (call) =>
+      fetchWithTimeout(aoaiChatCompletionsUrl(call), {
+        method: 'POST',
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', ...aoaiApimHeaders(call) },
+        body: JSON.stringify({
+          ...base,
+          ...(shape.withTemperature ? { temperature: 0.2 } : {}),
+          ...(shape.reasoningEffort !== undefined ? { reasoning_effort: shape.reasoningEffort } : {}),
+        }),
+      }, LLM_FETCH_TIMEOUT_MS));
   const res = await sendWithReasoningFallbacks(send, {
     label: 'help-copilot',
     on400: (t) => new Error(`AOAI chat-completions failed 400: ${t.slice(0, 400)}`),

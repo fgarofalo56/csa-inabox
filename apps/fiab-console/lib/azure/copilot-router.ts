@@ -38,6 +38,7 @@ import { AcaManagedIdentityCredential } from '@/lib/azure/aca-managed-identity';
 
 import { fetchWithTimeout, LLM_FETCH_TIMEOUT_MS } from './fetch-with-timeout';
 import { cogScope } from './cloud-endpoints';
+import { gatewayFetch, aoaiChatCompletionsUrl, aoaiApimHeaders } from './aoai-apim-gateway';
 import { sendWithReasoningFallbacks } from './aoai-model-contract';
 import {
   orchestrate,
@@ -200,7 +201,8 @@ export async function classifyIntent(
     const routerDeployment = tenantConfig?.routerDeployment?.trim();
     const deployment = routerDeployment || target.deployment;
     const token = await aoaiToken();
-    const url = `${target.endpoint}/openai/deployments/${encodeURIComponent(deployment)}/chat/completions?api-version=${target.apiVersion}`;
+    // #5550: gateway-aware (the router deployment may differ from the turn's).
+    const routerTarget = { ...target, deployment };
     // No temperature — newer reasoning deployments reject non-default sampling,
     // and forced tool_choice already makes the call deterministic enough.
     // #5547: on a reasoning deployment that rejects function tools at its default
@@ -209,11 +211,11 @@ export async function classifyIntent(
     let rejected400 = false;
     const res = await sendWithReasoningFallbacks(
       (shape) =>
-        fetchWithTimeout(
-          url,
+        gatewayFetch(routerTarget, 'copilot-router', (call) => fetchWithTimeout(
+          aoaiChatCompletionsUrl(call),
           {
             method: 'POST',
-            headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+            headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', ...aoaiApimHeaders(call) },
             body: JSON.stringify({
               messages: [
                 { role: 'system', content: ROUTER_SYSTEM },
@@ -225,7 +227,7 @@ export async function classifyIntent(
             }),
           },
           LLM_FETCH_TIMEOUT_MS,
-        ),
+        )),
       {
         label: 'copilot-router',
         initialTemperature: false,
