@@ -41,6 +41,14 @@ import {
 
 const DIRECT = 'https://fake-aoai.openai.azure.com';
 const GATEWAY = 'https://fake-apim.azure-api.net/loom-aoai';
+// Compare parsed ORIGINS, never string prefixes: `https://fake-aoai.openai.azure.com.evil.example` starts with DIRECT.
+const isDirect = (u: string): boolean => new URL(u).origin === new URL(DIRECT).origin;
+const isGatewayOrigin = (u: string): boolean => new URL(u).origin === new URL(GATEWAY).origin;
+const isGatewayDeployment = (u: string): boolean => {
+  const url = new URL(u);
+  const gw = new URL(GATEWAY);
+  return url.origin === gw.origin && url.pathname.startsWith(`${gw.pathname}/openai/deployments/`);
+};
 const target = { endpoint: DIRECT, deployment: 'gpt-6-astra', apiVersion: '2024-10-21' };
 const messages = [{ role: 'user' as const, content: 'hi' }];
 const TOOLS = [{ type: 'function', function: { name: 'noop', description: 'noop', parameters: { type: 'object', properties: {} } } }];
@@ -91,9 +99,9 @@ describe('#5550 every Copilot site routes through the gateway when the flag is o
     await run();
     expect(urls.length, 'the site must have issued a request').toBeGreaterThan(0);
     // Breaks if any request still goes to the raw AOAI host.
-    expect(urls.filter((u) => u.startsWith(DIRECT))).toEqual([]);
+    expect(urls.filter(isDirect)).toEqual([]);
     // Breaks if the request does not land on the gateway's openai path.
-    for (const u of urls) expect(u.startsWith(`${GATEWAY}/openai/deployments/`)).toBe(true);
+    for (const u of urls) expect(isGatewayDeployment(u), u).toBe(true);
     expect(getApimFallbackCount()).toBe(0);
   });
 
@@ -103,7 +111,7 @@ describe('#5550 every Copilot site routes through the gateway when the flag is o
     await helpInternal.callAoai(target, messages as any, TOOLS);
     await classifyIntent('how do I make a lakehouse', null);
     expect(urls.length).toBeGreaterThanOrEqual(2);
-    for (const u of urls) expect(u.startsWith(DIRECT)).toBe(true);
+    for (const u of urls) expect(isDirect(u), u).toBe(true);
   });
 });
 
@@ -111,7 +119,7 @@ describe('#5550 the APIM -> direct fallback is LOUD, and only for transport fail
   it('gateway transport error: retries direct, logs the metric line, bumps the counter', async () => {
     const err = vi.spyOn(console, 'error').mockImplementation(() => {});
     install((u) => {
-      if (u.startsWith(GATEWAY)) throw new TypeError('fetch failed');
+      if (isGatewayOrigin(u)) throw new TypeError('fetch failed');
       return json(OK);
     });
     const res = await gatewayFetch(target, 'unit', (call) => fetch(`${call.endpoint}/x`));
@@ -126,7 +134,7 @@ describe('#5550 the APIM -> direct fallback is LOUD, and only for transport fail
   });
 
   it('gateway HTTP 503 is NOT an outage: returned as-is, never re-sent direct', async () => {
-    install((u) => (u.startsWith(GATEWAY) ? json({ error: 'busy' }, 503) : json(OK)));
+    install((u) => (isGatewayOrigin(u) ? json({ error: 'busy' }, 503) : json(OK)));
     const res = await gatewayFetch(target, 'unit', (call) => fetch(`${call.endpoint}/x`));
     // Breaks if a gateway 5xx/429 (token-limit) is silently bypassed via direct.
     expect(res.status).toBe(503);
