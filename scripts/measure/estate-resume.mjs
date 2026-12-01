@@ -258,6 +258,9 @@ export function classifySubResolution({ name, rg, type = null, rows }) {
       return {
         ok: false,
         sub: null,
+        // A SUCCESSFUL query that returned zero rows (a failed query throws
+        // before here, and a non-list answer is the UNKNOWN branch above).
+        notFound: true,
         reason: `no resource named '${name}' is visible to this session. That is not proof it does not `
           + 'exist — it may be in a subscription this identity cannot read — so this refuses rather '
           + 'than reporting an absence it did not establish.',
@@ -331,7 +334,11 @@ function resolveSub(name, rg, type, azImpl) {
     );
   }
   const verdict = classifySubResolution({ name, rg, type, rows });
-  if (!verdict.ok) throw new MeasurementError(verdict.reason);
+  if (!verdict.ok) {
+    const err = new MeasurementError(verdict.reason);
+    err.notFound = verdict.notFound === true;
+    throw err;
+  }
   return verdict.sub;
 }
 
@@ -412,6 +419,14 @@ export function main({
       say(sub, `${a.name.padEnd(24)} ${before} -> ${after} ${Number(after) === a.min ? 'OK' : 'MISMATCH'}`);
       changed++;
     } catch (e) {
+      if (e?.notFound === true && a.min === 0) {
+        // #5524: a min-0 app that is not there has nothing to resume (it scales
+        // from zero when it exists). Reported, not failed. NOT applied to
+        // min >= 1: a missing always-on app is a real gap. The wording keeps the
+        // RBAC caveat: "not visible" is not proof of absence.
+        say('unresolved', `${a.name.padEnd(24)} not deployed / not visible to this session — min 0, nothing to resume — skip`);
+        skipped++; continue;
+      }
       say(sub ?? 'unresolved', `${a.name.padEnd(24)} FAILED: ${String(e.message).slice(0, 200)}`);
       failed++;
     }

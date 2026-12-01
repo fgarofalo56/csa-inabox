@@ -326,7 +326,10 @@ LOOM_SUBSCRIPTION_LOGIC_APP_NAME  logic-loom-report-subs-centralus
 > **empty**, so paginated-report export was unwired. The renderer is now the
 > bicep-owned Container App **`loom-prpt-renderer`**, deployed default-on by
 > `admin-plane/main.bicep` in every Container Apps boundary (Commercial, GCC,
-> GCC-High, IL5; opt-out `loomBackends.prptRenderer='disabled'`). Its internal
+> GCC-High, IL5). **Opt-out:** pass `loomBackends='{ "prptRenderer": "disabled" }'`
+> (`loomBackends.prptRenderer='disabled'`) and the app is skipped, with
+> `LOOM_PAGINATED_RENDER_URL` / `LOOM_REPORT_RENDERER` left empty (the editor's
+> honest export gate). Its internal
 > FQDN (`loom-prpt-renderer.internal.<cae-default-domain>`) is **derived in
 > bicep** and wired to the Console (`LOOM_PAGINATED_RENDER_URL`,
 > `LOOM_REPORT_RENDERER`) and to this job (`LOOM_REPORT_RENDERER_URL`); an
@@ -335,10 +338,16 @@ LOOM_SUBSCRIPTION_LOGIC_APP_NAME  logic-loom-report-subs-centralus
 > onto the old name would take over an unknown out-of-band resource.
 > **`loom-prpt-r3` is deletable once the new renderer is live and a Console
 > paginated-report render is verified** (the operator deletes it; this change
-> does not). Status: merged is not deployed. Per-cloud: supported-in-code on all
-> four; exercised on none yet. Image producers: `build-fiab-images-acr-tasks.yml`
-> (Commercial + GCC-High/IL5 via its `boundary` input),
-> `full-app-deploy-commercial.yml` (also rolls it).
+> does not). Status: merged is not deployed. Per-cloud: **Gov: supported-in-code,
+> untested** (GCC-High / IL5 / DoD); GCC supported-in-code, never exercised;
+> Commercial image is in the ACR, the app is not yet deployed. Image producers:
+> `full-app-deploy-commercial.yml` (builds and rolls it),
+> `build-fiab-images-acr-tasks.yml` (manual, also Gov), and for Gov
+> **`gov-provision-dataplane-images.yml`** (`az acr build` step plus its tag in
+> that lane's assert list; the GCC-High / IL5 deploy preflight also asserts
+> `loom-prpt-renderer:$LOOM_PRPT_RENDERER_TAG`). `check-gov-image-producer-parity`
+> now fails if this image has no Gov producer other than the manual
+> acr-tasks lane.
 
 ### Not proven, stated plainly
 

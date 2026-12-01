@@ -223,6 +223,36 @@ test('#4149 — CONTROL: on AzureCloud the script DOES run (the guard is not a b
   assert.equal(h.mutations.length, 0, 'a dry run mutates nothing even on the right cloud');
 });
 
+/** A resume dry-run in which the graph answers an EMPTY list for `missing` only. */
+function resumeWithMissing(missing) {
+  const SUB = '11111111-2222-3333-4444-555555555555';
+  const h = harness({
+    account: { environmentName: 'AzureCloud', id: SUB, name: 'CSA Loom Commercial', tenantId: 't' },
+    azAnswer: (args) => (args[0] === 'graph'
+      ? (nameFromArgs(args) === missing ? { data: [] } : graphAnswerFor(args, SUB))
+      : 0),
+  });
+  const code = main({ argv: ['node', 'estate-resume.mjs', '--dry-run'], az: h.az, run: h.run, log: h.log });
+  return { code, out: h.lines.join('\n') };
+}
+
+test('#5524 — a not-deployed min-0 app is reported and skipped, NOT failed', () => {
+  // Breaks if the min-0 not-found branch is removed: the exit code goes non-zero
+  // and the line reads FAILED (live Commercial before the renderer rolls).
+  const { code, out } = resumeWithMissing('loom-prpt-renderer');
+  assert.equal(code, 0, out);
+  assert.match(out, /loom-prpt-renderer\s+not deployed \/ not visible to this session — min 0, nothing to resume/);
+  assert.doesNotMatch(out, /loom-prpt-renderer\s+FAILED/);
+});
+
+test('#5524 — a not-found app with min >= 1 STILL fails the resume', () => {
+  // Pairs with the test above: breaks if the skip is widened to every app
+  // (loom-activator is min 1, so its absence is a real gap).
+  const { code, out } = resumeWithMissing('loom-activator');
+  assert.notEqual(code, 0, out);
+  assert.match(out, /loom-activator\s+FAILED/);
+});
+
 test('#4149 — every printed line names the boundary AND a subscription', () => {
   // The audit property: a pasted transcript must say which estate it is about.
   const SUB = '11111111-2222-3333-4444-555555555555';
