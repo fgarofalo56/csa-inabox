@@ -99,7 +99,7 @@ test('origin: Private Link to the edge router Private Link SERVICE (not the gate
   // Breaks if httpPort is not 80: the router Service listens on 80 (edge-router.bicep ports[0].port) and the ILB forwards only that.
   assert.equal(o.properties.httpPort, 80);
   assert.match(read(`${BICEP}/modules/health/edge-router.bicep`), /'      port: 80'/, 'the router Service must expose the port the origin uses');
-  // The router derives the forwarded host from the Host it receives (X-Original-Host is absent): it must be the host the CLIENT used.
+  // The router derives the forwarded host from the Host it receives (a client X-Original-Host is ignored): it must be the host the CLIENT used.
   assert.match(String(o.properties.originHostHeader), /afdEndpoints.*hostName|reference\(/);
   assert.notEqual(o.properties.originHostHeader, "[parameters('originHostName')]");
   // The request message is the approval's only non-reproducible identity: it names the profile + endpoint and hashes the profile id, and
