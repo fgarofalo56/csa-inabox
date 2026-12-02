@@ -99,6 +99,8 @@ export const ROLL_APPS = Object.freeze([
   'loom-transform-runner',
   'loom-duckdb',
   'loom-migrate',
+  // #5524 — bicep-owned paginated-report renderer (replaces hand-made loom-prpt-r3).
+  'loom-prpt-renderer',
 ]);
 
 /**

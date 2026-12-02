@@ -73,7 +73,6 @@ const ROOT = rootFlag >= 0 ? process.argv[rootFlag + 1] : process.cwd();
  * its Container App PUT with MANIFEST_UNKNOWN. Wire the producer FIRST.
  */
 const KNOWN_UNBUILT = new Map([
-  ['fiab-prpt-renderer', 'integration/prpt-renderer.bicep is a standalone entrypoint not invoked by admin-plane/main.bicep, so no deploy references the image yet. Needs a producer before it is wired.'],
   ['loom-capacity-broker', 'compute/loom-capacity-broker-app.bicep is a standalone entrypoint not invoked by admin-plane/main.bicep. Needs a producer before it is wired.'],
   // loom-health-cp was here (W1-3); REMOVED when health/control-plane.bicep landed with producers in full-app-deploy-commercial.yml, build-fiab-images-acr-tasks.yml and gov-provision-dataplane-images.yml.
   // loom-directlake was here. REMOVED (#3291): the HYP-5 Direct Lake columnar

@@ -476,6 +476,13 @@ jobs:
           # App PUT with MANIFEST_UNKNOWN, not just the feature).
           - app: loom-migrate
             ctx: ./apps/loom-migrate
+          # #5524 — paginated-report (RDL) renderer. DEFAULT-ON: admin-plane/
+          # main.bicep deploys integration/prpt-renderer.bicep and derives
+          # LOOM_PAGINATED_RENDER_URL / LOOM_REPORT_RENDERER from its internal
+          # FQDN, so this image is a hard prerequisite of phase 2. It was
+          # produced by NOTHING before (loom-prpt-r3 was hand-made).
+          - app: loom-prpt-renderer
+            ctx: ./apps/fiab-prpt-renderer
           # N7a — stateful streaming-SQL tier (single-node RisingWave, Apache-2.0).
           # Also DEFAULT-ON (LOOM_RISINGWAVE_URL), same hard prerequisite. The
           # image is a thin pin over the upstream engine binary.
@@ -1150,10 +1157,11 @@ jobs:
           # asserts it matches ROLL_APPS in scripts/ci/deploy-image-roles.mjs
           # exactly, both directions. Add an app here and you MUST add it there
           # — otherwise the roll would ship an image no signature gate covered.
-          # The last six joined in #5524: no other lane rolls them, so the bicep
-          # apply carried them on :v0.1 forever and every build's overwrite
-          # reached them at their next cold start.
-          APPS=(loom-console loom-mcp loom-setup-orchestrator loom-activator loom-mirroring loom-direct-lake-shim loom-mcp-bridge loom-wrangler-host loom-dbt-runner loom-transform-runner loom-duckdb loom-migrate)
+          # The six after loom-direct-lake-shim joined in #5552: no other lane rolls
+          # them, so the bicep apply carried them on :v0.1 forever and every
+          # build's overwrite reached them at their next cold start.
+          # loom-prpt-renderer (#5524) is the bicep-owned paginated-report renderer.
+          APPS=(loom-console loom-mcp loom-setup-orchestrator loom-activator loom-mirroring loom-direct-lake-shim loom-mcp-bridge loom-wrangler-host loom-dbt-runner loom-transform-runner loom-duckdb loom-migrate loom-prpt-renderer)
           # RETRY WITH CLASSIFICATION + AN HONEST EXISTENCE PROBE.
           #
           # This block used to hand-roll its own retry (`for attempt in 1 2 3 4

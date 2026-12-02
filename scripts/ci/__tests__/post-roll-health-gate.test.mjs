@@ -14,8 +14,8 @@ const GATE_SRC = join(HERE, '..', 'post-roll-health-gate.mjs');
 const read = (p) => readFileSync(join(ROOT, p), 'utf8');
 
 // LITERAL list (not derived from HEALTH_TARGETS, which would make the check
-// vacuous): the six apps no lane rolled before #5524.
-const NEWLY_ROLLED = ['loom-mcp-bridge', 'loom-wrangler-host', 'loom-dbt-runner', 'loom-transform-runner', 'loom-duckdb', 'loom-migrate'];
+// vacuous): the six apps no lane rolled before #5552 plus loom-prpt-renderer (#5524).
+const NEWLY_ROLLED = ['loom-mcp-bridge', 'loom-wrangler-host', 'loom-dbt-runner', 'loom-transform-runner', 'loom-duckdb', 'loom-migrate', 'loom-prpt-renderer'];
 
 /** Apps in `required` that `targets` does not probe. Non-empty = a coverage hole. */
 const uncovered = (targets, required) => required.filter((a) => !targets.some((t) => t.app === a));
@@ -23,7 +23,7 @@ const uncovered = (targets, required) => required.filter((a) => !targets.some((t
 test('every newly-rolled app is probed, and each is a real ROLL_APPS member', () => {
   assert.deepEqual(uncovered(HEALTH_TARGETS, NEWLY_ROLLED), []);
   for (const a of NEWLY_ROLLED) assert.ok(ROLL_APPS.includes(a), `${a} is not in ROLL_APPS`);
-  assert.equal(HEALTH_TARGETS.length, 6, 'no duplicate or extra targets');
+  assert.equal(HEALTH_TARGETS.length, 7, 'no duplicate or extra targets');
 });
 
 test('each probed path is a route the app source really declares (lifted from the source)', () => {
@@ -34,6 +34,8 @@ test('each probed path is a route the app source really declares (lifted from th
     'loom-transform-runner': ['apps/loom-transform-runner/app/main.py', /@app\.get\("(\/health)"\)/],
     'loom-duckdb': ['apps/loom-duckdb/app/main.py', /@app\.get\("(\/health)"\)/],
     'loom-migrate': ['apps/loom-migrate/app/main.py', /@app\.get\("(\/health)"\)/],
+    // Lifted from the Flask source: breaks if the route or the gate's path drifts.
+    'loom-prpt-renderer': ['apps/fiab-prpt-renderer/app.py', /@app\.get\("(\/api\/health)"\)/],
   };
   for (const t of HEALTH_TARGETS) {
     const [file, re] = src[t.app];
@@ -51,6 +53,7 @@ test('each probed port is the one the app Dockerfile serves/exposes', () => {
     'loom-transform-runner': 'apps/loom-transform-runner/Dockerfile',
     'loom-duckdb': 'apps/loom-duckdb/Dockerfile',
     'loom-migrate': 'apps/loom-migrate/Dockerfile',
+    'loom-prpt-renderer': 'apps/fiab-prpt-renderer/Dockerfile',
   };
   for (const t of HEALTH_TARGETS) {
     assert.match(read(dockerfiles[t.app]), new RegExp(`EXPOSE[^\\n]*\\b${t.port}\\b`), `${t.app} does not EXPOSE ${t.port}`);
@@ -172,7 +175,7 @@ test('runGate: one broken min-0 app fails the gate and only that app is in `fail
     now: () => 0,
   };
   const { results, failed } = runGate('rg', d, { retries: 1, intervalMs: 10_000, deadlineMs: 0 });
-  assert.equal(results.length, 6);
+  assert.equal(results.length, 7);
   assert.deepEqual(failed.map((f) => f.app), ['loom-migrate']);
 });
 

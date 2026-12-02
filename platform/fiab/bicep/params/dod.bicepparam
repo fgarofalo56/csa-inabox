@@ -313,6 +313,7 @@ param appImageTags = {
   // sovereign publicNetworkAccess=Disabled registry (it now hard-fails if
   // dispatched with a Gov boundary rather than silently no-op'ing).
   loomMigrate: readEnvironmentVariable('LOOM_MIGRATE_TAG', 'v0.1')
+  prptRenderer: readEnvironmentVariable('LOOM_PRPT_RENDERER_TAG', 'v0.1')
   risingwave: readEnvironmentVariable('LOOM_RISINGWAVE_TAG', 'v0.1')
   // loom-directlake (#3291) -- the HYP-5 Direct Lake columnar scan/frame service,
   // DEFAULT-ON via compute/loom-directlake-app.bicep. A SEPARATE key from

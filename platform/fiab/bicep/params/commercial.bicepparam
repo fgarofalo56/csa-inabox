@@ -351,6 +351,7 @@ param appImageTags = {
   mapsTiles: readEnvironmentVariable('LOOM_MAPS_TILES_TAG', 'v1')
   duckdb: readEnvironmentVariable('LOOM_DUCKDB_TAG', 'v0.1')
   loomMigrate: readEnvironmentVariable('LOOM_MIGRATE_TAG', 'v0.1')
+  prptRenderer: readEnvironmentVariable('LOOM_PRPT_RENDERER_TAG', 'v0.1')
   risingwave: readEnvironmentVariable('LOOM_RISINGWAVE_TAG', 'v0.1')
   // loom-directlake (#3291) -- the HYP-5 Direct Lake columnar scan/frame service,
   // DEFAULT-ON via compute/loom-directlake-app.bicep. A SEPARATE key from

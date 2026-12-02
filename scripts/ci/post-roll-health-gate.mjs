@@ -52,6 +52,8 @@ export const HEALTH_TARGETS = Object.freeze([
   { app: 'loom-transform-runner', path: '/health', port: 8080 },
   { app: 'loom-duckdb', path: '/health', port: 8080 },
   { app: 'loom-migrate', path: '/health', port: 8080 },
+  // #5524 — apps/fiab-prpt-renderer/app.py `@app.get("/api/health")`; gunicorn binds 8080.
+  { app: 'loom-prpt-renderer', path: '/api/health', port: 8080 },
 ]);
 
 const SAFE_NAME = /^[A-Za-z0-9._()-]+$/;

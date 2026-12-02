@@ -227,6 +227,8 @@ export const APP_IMAGE_TAGS = Object.freeze([
   { key: 'mapsTiles', repo: 'loom-maps-tileserver', envVar: 'LOOM_MAPS_TILES_TAG' },
   { key: 'duckdb', repo: 'loom-duckdb', envVar: 'LOOM_DUCKDB_TAG' },
   { key: 'loomMigrate', repo: 'loom-migrate', envVar: 'LOOM_MIGRATE_TAG' },
+  // loom-prpt-renderer (#5524) — DEFAULT-ON paginated-report renderer.
+  { key: 'prptRenderer', repo: 'loom-prpt-renderer', envVar: 'LOOM_PRPT_RENDERER_TAG' },
   { key: 'risingwave', repo: 'loom-risingwave', envVar: 'LOOM_RISINGWAVE_TAG' },
   // loom-unity (#2681). admin-plane/main.bicep now deploys the Unity-Catalog-
   // compatible OSS metastore DEFAULT-ON on every boundary and binds
