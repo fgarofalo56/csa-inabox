@@ -19,10 +19,12 @@ const stampDoc = { id: 'dev01', displayName: 'dev01', cloud: 'commercial', regio
 const tenantDoc = (id: string): TenantDoc =>
   ({ id, displayName: id, stampId: 'dev01', status: 'active', quotas: { maxRequestsPerMinute: 60, maxStorageGiB: 1 }, createdAt: 't', updatedAt: 't', updatedBy: 'op' }) as TenantDoc;
 
-async function boot(withEngine: boolean) {
-  const stores = memoryStores();
-  await stores.stamps.create(stampDoc as never);
-  for (const id of [T1, T2]) await stores.tenants.create(tenantDoc(id) as never);
+async function boot(withEngine: boolean, opts: { stores?: ReturnType<typeof memoryStores>; tenantIds?: string[] } = {}) {
+  const stores = opts.stores ?? memoryStores();
+  if (!opts.stores) {
+    await stores.stamps.create(stampDoc as never);
+    for (const id of opts.tenantIds ?? [T1, T2]) await stores.tenants.create(tenantDoc(id) as never);
+  }
   const events: { event: string; fields: Record<string, string | number> }[] = [];
   // The Azure seams are stubs that refuse: the jobs may run after submit and fail, which this test does not look at.
   const refuse = async (): Promise<never> => {
@@ -58,16 +60,43 @@ describe('stamp base reconcile through the real composition (#5599)', () => {
     expect(stores.stamps.docs.get('dev01')!.baseUrl).toBe(FD);
   });
 
-  it('with the engine host OFF it says why once, and submits no fhir-tenant.create (not N opaque unknown-kind errors)', async () => {
-    const { stores, app, events } = await boot(false);
-    const stop = app.scheduleSelfRegistration!(cfg, 3_600_000);
-    await vi.waitFor(() => expect(events.some((e) => e.event === 'stamp.self_register')).toBe(true));
+  const creates = (stores: ReturnType<typeof memoryStores>) =>
+    [...(stores.jobs as unknown as { docs: Map<string, JobDoc> }).docs.values()].filter((j) => j.kind === 'fhir-tenant.create').map((j) => j.subjectId).sort();
+  const runOnce = async (b: Awaited<ReturnType<typeof boot>>): Promise<void> => {
+    const n = b.events.filter((e) => e.event === 'stamp.self_register').length;
+    const stop = b.app.scheduleSelfRegistration!(cfg, 3_600_000);
+    await vi.waitFor(() => expect(b.events.filter((e) => e.event === 'stamp.self_register').length).toBe(n + 1));
     stop();
-    await app.jobs.idle();
-    const skipped = events.filter((e) => e.event === 'stamp.base_reconcile_followup_skipped');
-    expect(skipped.length).toBe(1);
-    expect(String(skipped[0]!.fields.reason)).toContain('fhir-tenant.create is not registered');
-    expect(events.filter((e) => e.event === 'stamp.base_reconcile_followup_failed')).toEqual([]);
-    expect([...(stores.jobs as unknown as { docs: Map<string, JobDoc> }).docs.values()].filter((j) => j.kind === 'fhir-tenant.create')).toEqual([]);
+    await b.app.jobs.idle();
+  };
+
+  it('(a) engine host OFF + active tenants: DEFERS, so the registry base is NOT written and nothing is submitted', async () => {
+    // Breaks (value: registry baseUrl === FD) if reconcileBase writes the registry before it checks the kind: the next revision then sees equal bases.
+    const b = await boot(false);
+    await runOnce(b);
+    expect(b.stores.stamps.docs.get('dev01')!.baseUrl).toBe(OLD);
+    expect(creates(b.stores)).toEqual([]);
+    const deferred = b.events.filter((e) => e.event === 'stamp.base_reconcile_deferred');
+    expect(deferred.length).toBe(1);
+    expect(deferred[0]!.fields).toMatchObject({ missingKind: 'fhir-tenant.create', activeTenants: 2 });
+    expect(b.events.filter((e) => e.event === 'stamp.base_reconciled' || e.event === 'stamp.base_reconcile_followup_failed')).toEqual([]);
+  });
+
+  it('(b) a LATER boot with the engine host ON performs the whole reconcile: registry written AND one fhir-tenant.create per tenant', async () => {
+    // Breaks (value: 0 creates) under write-then-skip: boot 1 writes FD, boot 2 sees equal bases and submits nothing.
+    const first = await boot(false);
+    await runOnce(first);
+    const second = await boot(true, { stores: first.stores });
+    await runOnce(second);
+    expect(second.stores.stamps.docs.get('dev01')!.baseUrl).toBe(FD);
+    expect(creates(second.stores)).toEqual([T1, T2]);
+  });
+
+  it('(c) engine host OFF + ZERO active tenants: nothing to re-ensure, so the registry IS written', async () => {
+    const b = await boot(false, { tenantIds: [] });
+    await runOnce(b);
+    expect(b.stores.stamps.docs.get('dev01')!.baseUrl).toBe(FD);
+    expect(b.events.filter((e) => e.event === 'stamp.base_reconcile_deferred')).toEqual([]);
+    expect(creates(b.stores)).toEqual([]);
   });
 });

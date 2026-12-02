@@ -93,19 +93,30 @@ export function sameBase(a: string, b: string): boolean {
  * token was denied audience-mismatch. Correct the record, then make it take effect with no operator step: republish routing and
  * re-ensure each tenant engine on THIS stamp through the job system (TENANT_ENGINE_GROUP serialization, never a direct engine call).
  */
-async function reconcileBase(d: SelfRegisterDeps, cfg: StampSelfRegistration, before: string, version: string): Promise<void> {
+async function reconcileBase(d: SelfRegisterDeps, cfg: StampSelfRegistration, before: string, version: string): Promise<boolean> {
+  // #5599: DEFER, never write-then-skip. A runner without fhir-tenant.create (engine host off: deploy-health's phase-1 CP revision has no
+  // LOOM_HEALTH_CP_FHIR_IMAGE) cannot re-ensure the engines. Writing the base first would make the next revision (engine host on) see equal
+  // bases and do nothing, losing the re-ensure for good. So with active tenants and the kind missing, change nothing here: the registry keeps
+  // the old base, and so does routing (publishRouting rebuilds from the registry), until the revision that CAN re-ensure performs the whole
+  // reconcile. With no active tenants there is nothing to re-ensure, so the write below is safe.
+  const kinds = d.jobs?.kinds?.();
+  if (d.jobs && kinds && !kinds.includes('fhir-tenant.create')) {
+    let active: number | undefined;
+    try {
+      active = (await d.registry.listTenants()).filter((t) => t.stampId === cfg.id && t.status === 'active').length;
+    } catch (e) {
+      d.log('stamp.base_reconcile_followup_failed', { stamp: cfg.id, step: 'listTenants', error: logSafe(publicErrorMessage(e, 'unexpected error'), 200) });
+    }
+    if (active === undefined || active > 0) {
+      d.log('stamp.base_reconcile_deferred', { stamp: cfg.id, missingKind: 'fhir-tenant.create', activeTenants: active ?? -1, reason: 'the FHIR engine host is off on this revision; the registry base is NOT written so a revision with the engine host performs the whole reconcile' });
+      return false;
+    }
+  }
   await d.registry.updateStamp(cfg.id, { baseUrl: cfg.baseUrl }, ACTOR);
   d.log('stamp.base_reconciled', { stamp: cfg.id, before: logSafe(before, 200), after: logSafe(cfg.baseUrl, 200) });
   if (!d.jobs) {
     d.log('stamp.base_reconcile_followup_skipped', { stamp: cfg.id, reason: 'no job runner: routing needs a manual publish; the engine drift reconciler re-applies engines' });
-    return;
-  }
-  // #5599: do not claim a follow-up that cannot be submitted. A runner without the engine kinds (engine host off, or called before
-  // compose registered them) answers 'unknown job kind' per tenant, which hides WHY. Say why once, truthfully.
-  const kinds = d.jobs.kinds?.();
-  if (kinds && !kinds.includes('fhir-tenant.create')) {
-    d.log('stamp.base_reconcile_followup_skipped', { stamp: cfg.id, reason: 'fhir-tenant.create is not registered on the job runner (FHIR engine host off, or handlers not yet registered); the drift reconciler runs only when the engine host is on' });
-    return;
+    return true;
   }
   // The key names both values AND the stamp record version read before the update, so neither A -> B -> A nor a later repeat of the
   // same A -> B is a replay of an earlier succeeded job. (Routing is republished by every healthy pass, see publishRouting.)
@@ -130,6 +141,7 @@ async function reconcileBase(d: SelfRegisterDeps, cfg: StampSelfRegistration, be
       d.log('stamp.base_reconcile_followup_failed', { stamp: cfg.id, tenant: t.id, step: 'fhir-tenant.create', error: logSafe(publicErrorMessage(e, 'unexpected error'), 200) });
     }
   }
+  return true;
 }
 
 /**
@@ -172,8 +184,7 @@ async function registerPass(d: SelfRegisterDeps, cfg: StampSelfRegistration): Pr
   // A paused / draining / evacuated stamp is an operator's: not touched at all.
   let reconciled = false;
   if (!created && (stamp.status === 'healthy' || stamp.status === 'creating') && !sameBase(stamp.baseUrl, cfg.baseUrl)) {
-    await reconcileBase(d, cfg, stamp.baseUrl, stamp._etag ?? stamp.updatedAt);
-    reconciled = true;
+    reconciled = await reconcileBase(d, cfg, stamp.baseUrl, stamp._etag ?? stamp.updatedAt);
   }
   if (stamp.status === 'healthy') return reconciled ? 'base_reconciled' : 'already_healthy';
   if (stamp.status !== 'creating') return 'left_alone';
