@@ -14,6 +14,7 @@ import type { BundleSource } from './pdp/bundles.js';
 import { createApp } from './http/app.js';
 import { builtinHandlers } from './jobs/builtin.js';
 import { JobRunner } from './jobs/runner.js';
+import { scheduleStampSelfRegistration, type StampSelfRegistration } from './registry/self-register.js';
 import { SubjectLocks } from './jobs/subject-lock.js';
 import { postgresRestartHandler, scheduleStampRestarts, type StampPowerDeps } from './jobs/stamp-power.js';
 import { createAuthenticator, type AuthOptions } from './middleware/auth.js';
@@ -120,5 +121,11 @@ export function compose(input: ComposeInput) {
         if (!(await authServer.handle(req, res))) await app(req, res);
       }
     : app;
-  return { handler, registry, jobs, routing, slo, scheduleRestarts, reconcileEngines, dicomChain };
+  // #5599: self-registration submits job kinds, so it is only reachable from here, after EVERY handler above is registered. main.ts
+  // cannot schedule it against a half-built runner.
+  const tenantArm = input.tenantArm;
+  const scheduleSelfRegistration = tenantArm
+    ? (cfg: StampSelfRegistration, intervalMs?: number) => scheduleStampSelfRegistration({ registry, arm: tenantArm, log, jobs }, cfg, intervalMs)
+    : undefined;
+  return { handler, registry, jobs, routing, slo, scheduleRestarts, reconcileEngines, scheduleSelfRegistration, dicomChain };
 }

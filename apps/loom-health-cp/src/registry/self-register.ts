@@ -79,7 +79,7 @@ export interface SelfRegisterDeps {
   arm: TenantArm;
   log: Log;
   /** Submits the follow-up jobs of a base-URL reconcile. Absent: the registry is still corrected and the skipped follow-up is logged. */
-  jobs?: Pick<JobRunner, 'submit'>;
+  jobs?: Pick<JobRunner, 'submit'> & Partial<Pick<JobRunner, 'kinds'>>;
 }
 
 /** The stamp base the token audience is built from, compared without a trailing slash. */
@@ -98,6 +98,13 @@ async function reconcileBase(d: SelfRegisterDeps, cfg: StampSelfRegistration, be
   d.log('stamp.base_reconciled', { stamp: cfg.id, before: logSafe(before, 200), after: logSafe(cfg.baseUrl, 200) });
   if (!d.jobs) {
     d.log('stamp.base_reconcile_followup_skipped', { stamp: cfg.id, reason: 'no job runner: routing needs a manual publish; the engine drift reconciler re-applies engines' });
+    return;
+  }
+  // #5599: do not claim a follow-up that cannot be submitted. A runner without the engine kinds (engine host off, or called before
+  // compose registered them) answers 'unknown job kind' per tenant, which hides WHY. Say why once, truthfully.
+  const kinds = d.jobs.kinds?.();
+  if (kinds && !kinds.includes('fhir-tenant.create')) {
+    d.log('stamp.base_reconcile_followup_skipped', { stamp: cfg.id, reason: 'fhir-tenant.create is not registered on the job runner (FHIR engine host off, or handlers not yet registered); the drift reconciler runs only when the engine host is on' });
     return;
   }
   // The key names both values AND the stamp record version read before the update, so neither A -> B -> A nor a later repeat of the
