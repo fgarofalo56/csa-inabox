@@ -16,7 +16,7 @@ import { loadTenantArmConfig, tenantArmFromConfig } from './jobs/tenant-arm-conf
 import { dicomHostsFromConfig } from './jobs/dicom-tenant-storage.js';
 import { dicomEngineHostFromConfig, loadDicomEngineConfig } from './jobs/dicom-tenant-host.js';
 import { fhirEngineHostFromConfig, loadFhirEngineConfig } from './jobs/fhir-engine-config.js';
-import { assertStampBaseMatchesTokenAudience, loadStampSelfRegistration, scheduleStampSelfRegistration } from './registry/self-register.js';
+import { assertStampBaseMatchesTokenAudience, loadStampSelfRegistration } from './registry/self-register.js';
 import { scheduleEngineReconcile } from './jobs/fhir-engine-reconcile.js';
 
 // One JSON line per event. Fields are ids, counts and status codes only: no
@@ -116,8 +116,8 @@ function main(): void {
   // #5377: register this stamp in our own registry and mark it healthy once its deployment reads back. A failure
   // is logged and retried on a timer; the server is already listening and keeps serving.
   let stopSelfRegister = (): void => {};
-  if (stampCfg) {
-    stopSelfRegister = scheduleStampSelfRegistration({ registry: app.registry, arm: tenantArm, log, jobs: app.jobs }, stampCfg);
+  if (stampCfg && app.scheduleSelfRegistration) {
+    stopSelfRegister = app.scheduleSelfRegistration(stampCfg);
   } else {
     log('stamp.self_register_disabled', { reason: 'LOOM_HEALTH_CP_STAMP_ID unset' });
   }
