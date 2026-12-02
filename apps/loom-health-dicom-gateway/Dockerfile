@@ -21,6 +21,11 @@ RUN npm run build && npm prune --omit=dev
 # ---- runtime stage ---------------------------------------------------------
 FROM node:22-slim AS runtime
 WORKDIR /app
+# The gateway runs `node dist/main.js` (and a node healthcheck) and never invokes npm or npx. The npm bundled in the
+# base image carries its own dependency tree, and Trivy's CRITICAL gate failed on it (cross-spawn 7.0.6,
+# CVE-2026-137199; build-fiab-images runs 46778991589 and 46795067589). Remove it, as apps/loom-health-cp (#5593) does.
+# The build stage keeps npm: it runs `npm ci` and is not shipped.
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx /root/.npm
 ENV NODE_ENV=production
 COPY --from=build /build/package.json ./package.json
 COPY --from=build /build/dist ./dist
