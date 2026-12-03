@@ -6,6 +6,7 @@ import { itemsContainer, workspacesContainer } from '@/lib/azure/cosmos-client';
 import { upsertLoomDoc, deleteLoomDoc, docForWorkspace } from '@/lib/azure/loom-search';
 import { cleanupWorkspaceMetadata, type CleanupItem } from '@/lib/azure/lineage-gc';
 import { teardownWorkspaceBackends, type TeardownItem, type TeardownOutcome } from '@/lib/azure/resource-teardown';
+import { teardownWorkspaceBindings } from '@/lib/azure/workspace-bindings';
 import {
   cascadeDeleteWorkspaceIdentity,
   workspaceIdentityProvisioningEnabled,
@@ -206,10 +207,26 @@ export async function DELETE(req: NextRequest, props: { params: Promise<{ id: st
         console.warn(`[workspace-delete] identity cascade failed for ${logSafe(ws.id)}: ${logSafe(identityCascade.error)}`);
       }
     }
+    // #5612 - remove the Purview entity + marketplace listing create registered
+    // and, on cascade, the Loom-created backing RG. Failures are reported as
+    // orphans (never swallowed); they do not block the delete.
+    const bindingsTeardown = await teardownWorkspaceBindings(ws, { cascade });
+    const orphans = bindingsTeardown.filter((r) => r.result === 'error');
+    if (orphans.length) {
+      console.warn(`[workspace-delete] ${orphans.length} binding(s) left behind for ${logSafe(ws.id)}`);
+    }
     const wsContainer = await workspacesContainer();
     await wsContainer.item(ws.id, ws.tenantId).delete();
     void deleteLoomDoc(`ws:${ws.id}`);
-    return NextResponse.json({ ok: true, ...(teardown ? { teardown } : {}), ...(identityCascade ? { identityCascade } : {}) });
+    return NextResponse.json({
+      ok: true,
+      ...(teardown ? { teardown } : {}),
+      ...(identityCascade ? { identityCascade } : {}),
+      ...(bindingsTeardown.length ? { bindingsTeardown } : {}),
+      ...(orphans.length
+        ? { orphans, warning: `Workspace deleted, but ${orphans.length} registration(s)/resource(s) could not be removed and remain orphaned: ${orphans.map((o) => o.kind).join(', ')}.` }
+        : {}),
+    });
   } catch (e: any) {
     return err(e?.message || 'Failed to delete workspace', 500, 'cosmos_error');
   }

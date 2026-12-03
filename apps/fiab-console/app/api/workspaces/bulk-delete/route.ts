@@ -88,6 +88,8 @@ import { itemsContainer, workspacesContainer } from '@/lib/azure/cosmos-client';
 import { deleteLoomDoc } from '@/lib/azure/loom-search';
 import { cleanupWorkspaceMetadata, type CleanupItem } from '@/lib/azure/lineage-gc';
 import { teardownWorkspaceBackends, type TeardownItem, type TeardownOutcome } from '@/lib/azure/resource-teardown';
+import { teardownWorkspaceBindings } from '@/lib/azure/workspace-bindings';
+import type { TeardownResourceResult } from '@/lib/azure/resource-teardown';
 import {
   resolveWorkspaceAccessByOid,
   type WorkspaceAccessDiagnostics,
@@ -158,7 +160,10 @@ interface BulkDeleteFailure {
  * workspace. When `cascade` is set, ALSO tear down each item's underlying Azure
  * backend (best-effort, serial) BEFORE the item docs are deleted, returning the
  * per-item teardown receipts so the caller can surface them. */
-async function deleteOne(ws: Workspace, cascade: boolean): Promise<TeardownOutcome[] | undefined> {
+async function deleteOne(
+  ws: Workspace,
+  cascade: boolean,
+): Promise<{ teardown?: TeardownOutcome[]; bindings: TeardownResourceResult[] }> {
   const items = await itemsContainer();
   const { resources: children } = await items.items
     .query<CleanupItem & { displayName?: string }>(
@@ -186,10 +191,12 @@ async function deleteOne(ws: Workspace, cascade: boolean): Promise<TeardownOutco
   // edges. This is the exact path the 07-08 UAT purge took that left 160
   // workspaces' worth of lineage debris. Best-effort, never blocks the delete.
   void cleanupWorkspaceMetadata(children, ws.tenantId);
+  // #5612 - Purview entity + marketplace listing (+ Loom-created RG on cascade).
+  const bindings = await teardownWorkspaceBindings(ws, { cascade });
   const wsContainer = await workspacesContainer();
   await wsContainer.item(ws.id, ws.tenantId).delete();
   void deleteLoomDoc(`ws:${ws.id}`);
-  return teardown;
+  return { teardown, bindings };
 }
 
 export async function GET() {
@@ -240,6 +247,9 @@ export async function POST(req: NextRequest) {
   // Per-workspace teardown receipts (only populated when cascade is set).
   // Workspace ids are request-derived (CodeQL #627).
   const teardown = safeRecord<TeardownOutcome[]>();
+  // #5612 - per-workspace binding teardown receipts + the ones that FAILED (orphans).
+  const bindingsTeardown = safeRecord<TeardownResourceResult[]>();
+  const orphans = safeRecord<TeardownResourceResult[]>();
   // #3838 §3 — the budget clock. Started before the first access resolution so it bounds
   // the WHOLE loop, including the resolver work, not just the deletes.
   const startedAt = Date.now();
@@ -288,7 +298,10 @@ export async function POST(req: NextRequest) {
       }
       const ws: Workspace = access.workspace;
       const receipts = await deleteOne(ws, cascade);
-      if (receipts) teardown[id] = receipts;
+      if (receipts.teardown) teardown[id] = receipts.teardown;
+      if (receipts.bindings.length) bindingsTeardown[id] = receipts.bindings;
+      const left = receipts.bindings.filter((r) => r.result === 'error');
+      if (left.length) orphans[id] = left;
       deleted.push(id);
     } catch (e: any) {
       failed.push({ id, error: e?.message || 'delete_failed' });
@@ -318,5 +331,9 @@ export async function POST(req: NextRequest) {
       ? { budgetExhausted: true, notAttempted, elapsedMs: Date.now() - startedAt }
       : {}),
     ...(cascade ? { teardown } : {}),
+    ...(Object.keys(bindingsTeardown).length ? { bindingsTeardown } : {}),
+    ...(Object.keys(orphans).length
+      ? { orphans, warning: `${Object.keys(orphans).length} deleted workspace(s) left registrations/resources orphaned; see orphans.` }
+      : {}),
   });
 }

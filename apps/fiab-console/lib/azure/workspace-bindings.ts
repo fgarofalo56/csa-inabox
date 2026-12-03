@@ -19,7 +19,8 @@ import { armCountedFetch } from '@/lib/azure/arm-counted-fetch';
 import { workspaceScopedCredential } from '@/lib/azure/workspace-credential-factory';
 import type { Workspace } from '@/lib/types/workspace';
 import { assignWorkspaceToCapacity, FabricError } from './fabric-client';
-import { registerAtlasEntity, PurviewError, PurviewNotConfiguredError } from './purview-client';
+import { registerAtlasEntity, deleteAtlasEntityByQualifiedName, PurviewError, PurviewNotConfiguredError } from './purview-client';
+import type { TeardownResourceResult } from './resource-teardown';
 import { marketplaceListingsContainer } from './cosmos-client';
 import { armBase, armScope } from './cloud-endpoints';
 import {
@@ -227,6 +228,92 @@ async function tryProvisionBackingRg(ws: Workspace): Promise<Workspace['backingR
   }
 }
 
+/** Atlas identity create registers; delete must target the same pair. */
+const WS_ATLAS_TYPE = 'fabric_workspace';
+const wsAtlasQualifiedName = (id: string) => `https://app.fabric.microsoft.com/groups/${id}`;
+/** Marketplace listing id create publishes. */
+export const workspaceListingId = (id: string) => `ws-${id}`;
+
+const errMsg = (e: any) => (e?.message || String(e)).slice(0, 300);
+const isGone = (e: any) => e?.code === 404 || e?.statusCode === 404 || (e instanceof PurviewError && e.status === 404);
+
+/**
+ * #5612 - undo the registrations create made: the Purview Atlas entity, the
+ * marketplace listing `ws-<id>`, and (cascade only) the dedicated backing RG.
+ * Idempotent (already-gone = `not_found`, counted as removed). NEVER throws;
+ * a failure is returned as `result:'error'` so callers surface it as an orphan.
+ * Does nothing for a workspace that never registered or provisioned anything.
+ */
+export async function teardownWorkspaceBindings(
+  ws: Workspace,
+  opts: { cascade?: boolean } = {},
+): Promise<TeardownResourceResult[]> {
+  const out: TeardownResourceResult[] = [];
+  const registered = !!(ws.domainRegistration || ws.domain);
+
+  if (registered) {
+    const qn = wsAtlasQualifiedName(ws.id);
+    try {
+      const removed = await deleteAtlasEntityByQualifiedName(WS_ATLAS_TYPE, qn);
+      out.push({ kind: 'purview-atlas-entity', ref: qn, result: removed ? 'deleted' : 'not_found' });
+    } catch (e: any) {
+      if (e instanceof PurviewNotConfiguredError && !ws.domainRegistration?.purviewAssetGuid) {
+        out.push({ kind: 'purview-atlas-entity', ref: qn, result: 'skipped', error: 'Purview not configured and no asset was ever recorded.' });
+      } else if (isGone(e)) {
+        out.push({ kind: 'purview-atlas-entity', ref: qn, result: 'not_found' });
+      } else {
+        out.push({ kind: 'purview-atlas-entity', ref: qn, result: 'error', error: errMsg(e) });
+      }
+    }
+
+    const listingId = workspaceListingId(ws.id);
+    try {
+      const c = await marketplaceListingsContainer();
+      await c.item(listingId, ws.tenantId).delete();
+      out.push({ kind: 'marketplace-listing', ref: listingId, result: 'deleted' });
+    } catch (e: any) {
+      out.push(isGone(e)
+        ? { kind: 'marketplace-listing', ref: listingId, result: 'not_found' }
+        : { kind: 'marketplace-listing', ref: listingId, result: 'error', error: errMsg(e) });
+    }
+  }
+
+  const rg = ws.backingRgProvision;
+  if (opts.cascade && rg?.status === 'provisioned' && rg.rgName) {
+    out.push(await teardownBackingRg(ws, rg.rgName));
+  }
+  return out;
+}
+
+/** Delete the dedicated RG only when Loom provably created it (recorded + derived name + tags). */
+async function teardownBackingRg(ws: Workspace, rgName: string): Promise<TeardownResourceResult> {
+  const kind = 'backing-resource-group';
+  if (rgName !== backingRgName(ws)) {
+    return { kind, ref: rgName, result: 'skipped', error: 'Recorded RG name is not the Loom-derived name for this workspace; not deleted.' };
+  }
+  const sub = process.env.LOOM_SUBSCRIPTION_ID;
+  if (!sub) return { kind, ref: rgName, result: 'error', error: 'LOOM_SUBSCRIPTION_ID is not set - cannot verify or delete the backing resource group.' };
+  try {
+    const t = await armCredential.getToken(armScope());
+    if (!t?.token) return { kind, ref: rgName, result: 'error', error: 'Failed to acquire ARM token for resource-group delete.' };
+    const url = `${armBase()}/subscriptions/${sub}/resourceGroups/${encodeURIComponent(rgName)}?api-version=${ARM_RG_API}`;
+    const headers = { authorization: `Bearer ${t.token}` };
+    const got = await armCountedFetch(url, { method: 'GET', headers, cache: 'no-store' });
+    if (got.status === 404) return { kind, ref: rgName, result: 'not_found' };
+    if (!got.ok) return { kind, ref: rgName, result: 'error', error: `ARM ${got.status} reading the resource group; not deleted.` };
+    const body: any = await got.json().catch(() => ({}));
+    if (body?.tags?.loomWorkspaceId !== ws.id || body?.tags?.managedBy !== 'csa-loom') {
+      return { kind, ref: rgName, result: 'skipped', error: 'Resource group is not tagged as created by Loom for this workspace; not deleted.' };
+    }
+    const del = await armCountedFetch(url, { method: 'DELETE', headers, cache: 'no-store' });
+    if (del.status === 404) return { kind, ref: rgName, result: 'not_found' };
+    if (!del.ok) return { kind, ref: rgName, result: 'error', error: `ARM ${del.status} deleting the resource group.` };
+    return { kind, ref: rgName, result: 'deleted' };
+  } catch (e: any) {
+    return { kind, ref: rgName, result: 'error', error: errMsg(e) };
+  }
+}
+
 async function tryRegisterInPurview(ws: Workspace): Promise<{ guid?: string; error?: string }> {
   try {
     // CLASSIC Data Map: register the workspace as an Atlas entity. (Data
@@ -234,8 +321,8 @@ async function tryRegisterInPurview(ws: Workspace): Promise<{ guid?: string; err
     // classic Data Map account — see purview-client.ts.) Atlas dedupes on the
     // qualifiedName, so re-creating a workspace with the same id is idempotent.
     const upsert = await registerAtlasEntity({
-      typeName: 'fabric_workspace',
-      qualifiedName: `https://app.fabric.microsoft.com/groups/${ws.id}`,
+      typeName: WS_ATLAS_TYPE,
+      qualifiedName: wsAtlasQualifiedName(ws.id),
       displayName: ws.name,
       comment: ws.description || `Loom workspace ${ws.name}`,
       owner: ws.createdBy,
@@ -266,7 +353,7 @@ async function publishToMarketplace(ws: Workspace, purviewGuid?: string): Promis
   try {
     const c = await marketplaceListingsContainer();
     const listing = {
-      id: `ws-${ws.id}`,
+      id: workspaceListingId(ws.id),
       tenantId: ws.tenantId,
       workspaceId: ws.id,
       name: ws.name,
