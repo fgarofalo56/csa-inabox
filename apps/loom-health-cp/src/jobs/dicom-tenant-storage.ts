@@ -65,6 +65,18 @@ export function dicomBlobPath(tenant: string, receivedAt: Date, studyUid: string
   return `${tenant}/${String(receivedAt.getUTCFullYear()).padStart(4, '0')}/${studyUid}/${seriesUid}/${sopUid}`;
 }
 
+/**
+ * The dcm4chee `dcmStoragePathFormat` (AttributesFormat syntax, dcm4che 5.35.2) that lays blobs out as `dicomBlobPath` documents.
+ * Pinned from the source, not remembered: StorageDescriptor.DEFAULT_PATH_FORMAT_STR is
+ * `{now,date,yyyy/MM/dd}/{0020000D,hash}/{0020000E,hash}/{00080018,hash}` (a date tree and HASHED uids), which is NOT ADR-004.
+ * `{now,date,yyyy}` is the receipt year (the archive JVM's zone: the container runs UTC); `{0020000D}` / `{0020000E}` / `{00080018}`
+ * are the raw Study / Series / SOP Instance UIDs. The tenant slug is a literal prefix, validated like dicomBlobPath (no quote or brace).
+ */
+export function dicomStoragePathFormat(tenant: string): string {
+  if (!TENANT_SLUG.test(tenant)) throw new JobFailure('bad_tenant', 'refusing a malformed tenant slug in a storage path format');
+  return `${tenant}/{now,date,yyyy}/{0020000D}/{0020000E}/{00080018}`;
+}
+
 /** Posture of a tenant pixel account as ARM reports it. Booleans/numbers/identifiers only. */
 export interface StoragePosture {
   accountExists: boolean;
