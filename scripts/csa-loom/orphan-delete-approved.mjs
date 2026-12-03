@@ -8,7 +8,9 @@
  *   - ALLOWED_POPULATIONS is a literal list: asa-jobs, uat-logic-apps,
  *     loom-app-containers. `uat-storage-accounts`, `one-off-jobs`, `workspaces`
  *     and every non-orphan row can never be selected.
- *   - `confirm` must equal `DELETE-<classifier_run_id>` exactly.
+ *   - `confirm` must equal `DELETE-<classifier_run_id>-<first 12 hex of artifact_sha256>`;
+ *     the artifact's sha256 must equal artifact_sha256, and the run must be a
+ *     successful main-branch dispatch/schedule of the classifier (validateRunMeta).
  *   - `expected_counts` must name exactly the requested populations and each
  *     artifact orphan count must equal it (the list can neither grow nor shrink).
  *   - A row is deleted only if the live classifier (imported from
@@ -16,7 +18,7 @@
  *     same-resourceId resource `orphan`. Anything else is SKIPPED with a reason.
  *   - 0 Cosmos items/workspaces aborts everything (wrong/empty database).
  *
- * Env: CLASSIFIER_RUN_ID, POPULATIONS, EXPECTED_COUNTS, CONFIRM, ARTIFACT_DIR
+ * Env: CLASSIFIER_RUN_ID, ARTIFACT_SHA256, RUN_META_FILE (the gh api run JSON), POPULATIONS, EXPECTED_COUNTS, CONFIRM, ARTIFACT_DIR
  *      (dir holding orphan-classification.json), LOOM_SUBSCRIPTIONS,
  *      LOOM_COSMOS_ACCOUNT?, LOOM_COSMOS_DATABASE?, MIN_AGE_DAYS?, CONCURRENCY?
  *      (default 8), OUT_DIR (default temp/orphan-delete), GITHUB_STEP_SUMMARY?.
@@ -24,6 +26,7 @@
  *       any failed row, or any still-present row.
  */
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { readFileSync, mkdirSync, writeFileSync, appendFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import {
@@ -43,7 +46,24 @@ const TYPE_SEGMENT = {
 const LIVE_KEY = { 'asa-jobs': 'asaJobs', 'uat-logic-apps': 'logicApps', 'loom-app-containers': 'apps' };
 
 const TRANSIENT_RE = /\b(429|500|502|503|504)\b|TooManyRequests|throttl|timed? ?out|ETIMEDOUT|ECONNRESET|EAI_AGAIN|temporarily unavailable|ServerBusy|InternalServerError/i;
-const ABSENT_RE = /ResourceNotFound|ResourceGroupNotFound|could not be found|was not found|NotFound/i;
+// ARM's absent codes only. A bare `NotFound` (e.g. inside an AuthorizationFailed message) must NOT match.
+const ABSENT_RE = /\b(?:ResourceNotFound|ResourceGroupNotFound)\b|\(404\)|\bHTTP 404\b|\bStatus(?:Code)?[: =]+404\b/i;
+export const CLASSIFIER_WORKFLOW_PATH = '.github/workflows/orphan-classify-commercial.yml';
+export const sha256Hex = (buf) => createHash('sha256').update(buf).digest('hex');
+
+/** Provenance of the classifier run: the right workflow, succeeded, on main, dispatched or scheduled. */
+export function validateRunMeta(meta) {
+  if (!meta || typeof meta !== 'object') throw new Abort('classifier run metadata is missing or not an object; provenance unverified, nothing was deleted.');
+  const checks = [
+    ['path', meta.path === CLASSIFIER_WORKFLOW_PATH, CLASSIFIER_WORKFLOW_PATH],
+    ['conclusion', meta.conclusion === 'success', 'success'],
+    ['head_branch', meta.head_branch === 'main', 'main'],
+    ['event', meta.event === 'workflow_dispatch' || meta.event === 'schedule', 'workflow_dispatch or schedule'],
+  ];
+  for (const [field, ok, want] of checks) {
+    if (!ok) throw new Abort(`classifier run provenance FAILED on field "${field}": got ${JSON.stringify(meta[field] ?? null)}, required ${want}. Nothing was deleted.`);
+  }
+}
 const lc = (s) => String(s ?? '').toLowerCase();
 
 // ---- input validation ------------------------------------------------------
@@ -51,7 +71,9 @@ const lc = (s) => String(s ?? '').toLowerCase();
 export function parseInputs(env) {
   const runId = (env.CLASSIFIER_RUN_ID || '').trim();
   if (!/^\d+$/.test(runId)) throw new Abort(`classifier_run_id ${JSON.stringify(env.CLASSIFIER_RUN_ID ?? '')} is not a numeric run id.`);
-  const expectedConfirm = `DELETE-${runId}`;
+  const sha = (env.ARTIFACT_SHA256 || '').trim().toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(sha)) throw new Abort(`artifact_sha256 ${JSON.stringify(env.ARTIFACT_SHA256 ?? '')} is not 64 hex characters.`);
+  const expectedConfirm = `DELETE-${runId}-${sha.slice(0, 12)}`;
   if ((env.CONFIRM ?? '') !== expectedConfirm) throw new Abort(`confirm does not equal "${expectedConfirm}" exactly. Nothing was read or deleted.`);
   const pops = (env.POPULATIONS || '').split(',').map((s) => s.trim()).filter(Boolean);
   if (pops.length === 0) throw new Abort('populations is empty: nothing to delete.');
@@ -73,7 +95,7 @@ export function parseInputs(env) {
   if (missing.length || extra.length) throw new Abort(`expected_counts must name exactly the requested populations; missing [${missing.join(',')}], not requested [${extra.join(',')}].`);
   const conc = Number(env.CONCURRENCY || 8);
   if (!Number.isInteger(conc) || conc < 1 || conc > 16) throw new Abort(`CONCURRENCY=${JSON.stringify(env.CONCURRENCY)} must be an integer 1..16.`);
-  return { runId, pops, expected, concurrency: conc };
+  return { runId, sha, pops, expected, concurrency: conc };
 }
 
 /** Select orphan rows of the allowed populations; abort unless each count equals the approved one. */
@@ -191,8 +213,16 @@ export function renderSummary(res) {
 export async function run({ env = process.env, az = realAz(), azAsync = realAzAsync(), now = Date.now(), cosmosQuery, sleep } = {}) {
   const inputs = parseInputs(env); // confirm / populations / counts validated BEFORE any read
   const artifactPath = `${env.ARTIFACT_DIR || 'temp/orphan-approved-in'}/orphan-classification.json`;
+  let meta;
+  const metaPath = env.RUN_META_FILE || 'temp/orphan-approved-in/run-meta.json';
+  try { meta = JSON.parse(readFileSync(metaPath, 'utf8')); } catch (e) { throw new Abort(`cannot read the classifier run metadata ${metaPath}: ${e.message}; provenance unverified.`); }
+  validateRunMeta(meta);
+  let raw;
+  try { raw = readFileSync(artifactPath); } catch (e) { throw new Abort(`cannot read ${artifactPath}: ${e.message}`); }
+  const actual = sha256Hex(raw);
+  if (actual !== inputs.sha) throw new Abort(`orphan-classification.json sha256 is ${actual} but artifact_sha256 says ${inputs.sha}. The artifact is not the one the operator approved; nothing was deleted.`);
   let artifact;
-  try { artifact = JSON.parse(readFileSync(artifactPath, 'utf8')); } catch (e) { throw new Abort(`cannot read ${artifactPath}: ${e.message}`); }
+  try { artifact = JSON.parse(raw.toString('utf8')); } catch (e) { throw new Abort(`cannot parse ${artifactPath}: ${e.message}`); }
   const selected = selectApproved(artifact, inputs.pops, inputs.expected);
 
   const subs = [...new Set((env.LOOM_SUBSCRIPTIONS || '').split(',').map((s) => s.trim()).filter(Boolean))];
@@ -243,6 +273,17 @@ export async function main(env = process.env, io = {}) {
   }
 }
 
+/** `--validate-run`: provenance check only (used by the workflow BEFORE any artifact is downloaded). */
+export function validateRunFile(path) {
+  try {
+    validateRunMeta(JSON.parse(readFileSync(path, 'utf8')));
+    return 0;
+  } catch (e) {
+    console.error(`::error::orphan delete ABORTED: ${e instanceof Abort ? e.message : `cannot validate run metadata ${path}: ${e.message}`}`);
+    return 1;
+  }
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  process.exit(await main());
+  process.exit(process.argv[2] === '--validate-run' ? validateRunFile(process.argv[3]) : await main());
 }

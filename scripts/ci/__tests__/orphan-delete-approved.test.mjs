@@ -17,7 +17,7 @@ import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  parseInputs, selectApproved, deleteOne, deleteArgs, run, main, ALLOWED_POPULATIONS,
+  sha256Hex, validateRunMeta, validateRunFile, parseInputs, selectApproved, deleteOne, deleteArgs, run, main, ALLOWED_POPULATIONS,
 } from '../../csa-loom/orphan-delete-approved.mjs';
 import { Abort } from '../../csa-loom/orphan-classify.mjs';
 
@@ -69,14 +69,20 @@ const io = (w, extra = {}) => ({ az: fakeAz(w), azAsync: fakeAzAsync(w), cosmosQ
 
 function mkEnv(rows, over = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'odel-'));
-  writeFileSync(join(dir, 'orphan-classification.json'), JSON.stringify({ meta: {}, summaries: [], rows }));
+  const body = JSON.stringify({ meta: {}, summaries: [], rows });
+  writeFileSync(join(dir, 'orphan-classification.json'), body);
+  writeFileSync(join(dir, 'run-meta.json'), JSON.stringify({ ...GOOD_META, ...(over.META ?? {}) }));
+  const sha = sha256Hex(Buffer.from(body));
+  delete over.META;
   return {
-    CLASSIFIER_RUN_ID: '47045562938', CONFIRM: 'DELETE-47045562938',
+    ARTIFACT_SHA256: sha, RUN_META_FILE: join(dir, 'run-meta.json'),
+    CLASSIFIER_RUN_ID: '47045562938', CONFIRM: `DELETE-47045562938-${sha.slice(0, 12)}`,
     POPULATIONS: 'asa-jobs,uat-logic-apps,loom-app-containers',
     EXPECTED_COUNTS: 'asa-jobs=2,uat-logic-apps=1,loom-app-containers=1',
     ARTIFACT_DIR: dir, LOOM_SUBSCRIPTIONS: SUB, OUT_DIR: join(dir, 'out'), ...over,
   };
 }
+const GOOD_META = { path: '.github/workflows/orphan-classify-commercial.yml', conclusion: 'success', head_branch: 'main', event: 'workflow_dispatch' };
 const go = (env, w, extra = {}) => run({ env, ...io(w, extra) });
 
 test('happy path: exactly the 4 approved orphans deleted, storage and live untouched', async () => {
@@ -100,8 +106,11 @@ test('count mismatch aborts before any delete (3 orphans vs expected 2, and 2 vs
 
 test('wrong confirm aborts (one char off, case, trailing space, empty)', async () => {
   const w = makeWorld();
-  for (const c of ['DELETE-47045562939', 'delete-47045562938', 'DELETE-47045562938 ', '']) {
-    await assert.rejects(go(mkEnv(baseRows(), { CONFIRM: c }), w), (e) => e instanceof Abort && /confirm does not equal "DELETE-47045562938"/.test(e.message), JSON.stringify(c));
+  const sha = sha256Hex(Buffer.from(JSON.stringify({ meta: {}, summaries: [], rows: baseRows() })));
+  const good = `DELETE-47045562938-${sha.slice(0, 12)}`;
+  // 'DELETE-47045562938' is the OLD run-id-only form: without the sha prefix it must be refused.
+  for (const c of ['DELETE-47045562938', `DELETE-47045562939-${sha.slice(0, 12)}`, good.replace('DELETE', 'delete'), `${good} `, `DELETE-47045562938-${sha.slice(0, 11)}${sha[11] === '0' ? '1' : '0'}`, '']) {
+    await assert.rejects(go(mkEnv(baseRows(), { CONFIRM: c }), w), (e) => e instanceof Abort && /confirm does not equal "DELETE-47045562938-[0-9a-f]{12}"/.test(e.message), JSON.stringify(c));
   }
   assert.equal(w.deleteCalls.length, 0);
 });
@@ -217,4 +226,56 @@ test('main writes the JSON artifact with the five counts', async () => {
   assert.equal(await main(env, io(w)), 0);
   const j = JSON.parse(readFileSync(join(env.OUT_DIR, 'orphan-delete-result.json'), 'utf8'));
   assert.deepEqual(j.counts, { selected: 4, deleted: 4, skipped: 0, failed: 0, stillPresent: 0 });
+});
+
+// ---- provenance (review BLOCK on #5625) -----------------------------------
+
+for (const [field, bad] of [
+  ['path', '.github/workflows/some-other-workflow.yml'],
+  ['conclusion', 'failure'],
+  ['head_branch', 'feat/some-pr-branch'],
+  ['event', 'pull_request'],
+]) {
+  test(`provenance: ${field}=${JSON.stringify(bad)} aborts naming the field, nothing deleted`, async () => {
+    const w = makeWorld();
+    await assert.rejects(go(mkEnv(baseRows(), { META: { [field]: bad } }), w), (e) => e instanceof Abort && e.message.includes(`field "${field}"`), field);
+    assert.equal(w.deleteCalls.length, 0);
+    assert.throws(() => validateRunMeta({ ...GOOD_META, [field]: bad }), new RegExp(`field "${field}"`));
+  });
+}
+
+test('provenance: schedule is accepted; missing metadata fails closed', async () => {
+  validateRunMeta({ ...GOOD_META, event: 'schedule' });
+  assert.throws(() => validateRunMeta(null), /provenance unverified/);
+  const w = makeWorld();
+  const env = mkEnv(baseRows());
+  env.RUN_META_FILE = join(env.ARTIFACT_DIR, 'does-not-exist.json');
+  await assert.rejects(go(env, w), /provenance unverified/);
+  assert.equal(validateRunFile(env.RUN_META_FILE), 1);
+  assert.equal(w.deleteCalls.length, 0);
+});
+
+test('sha256 mismatch aborts: an artifact other than the approved one is refused', async () => {
+  const w = makeWorld();
+  const env = mkEnv(baseRows());
+  const other = '0'.repeat(63) + (env.ARTIFACT_SHA256.endsWith('0') ? '1' : '0');
+  const env2 = { ...env, ARTIFACT_SHA256: other, CONFIRM: `DELETE-47045562938-${other.slice(0, 12)}` };
+  await assert.rejects(go(env2, w), (e) => e instanceof Abort && /sha256 is [0-9a-f]{64} but artifact_sha256 says/.test(e.message));
+  assert.equal(w.deleteCalls.length, 0);
+  assert.throws(() => parseInputs({ ...env, ARTIFACT_SHA256: 'abc' }), /not 64 hex/);
+});
+
+test('sha256Hex is over the raw bytes: known vector', () => {
+  assert.equal(sha256Hex(Buffer.from('abc')), 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+});
+
+test('a permission error that CONTAINS "NotFound" text is FAILED, never skipped; real absent codes are skipped', async () => {
+  const row = arow('asa-jobs', 'a', asaId('a'));
+  const perm = async () => { throw Object.assign(new Error('x'), { stderr: 'AuthorizationFailed: The client does not have authorization ... NotFound role assignment for scope' }); };
+  const r = await deleteOne(row, perm, async () => {});
+  assert.equal(r.result, 'failed');
+  for (const s of ['(ResourceNotFound) The Resource was not found', 'ResourceGroupNotFound: rg', 'ERROR: (404) Not Found']) {
+    const a = async () => { throw Object.assign(new Error('x'), { stderr: s }); };
+    assert.equal((await deleteOne(row, a, async () => {})).result, 'skipped', s);
+  }
 });

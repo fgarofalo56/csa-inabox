@@ -45116,10 +45116,10 @@
           "facet": {
             "kind": "publication",
             "module": "scripts/csa-loom/orphan-delete-approved.mjs",
-            "declaredSinkCount": 4,
+            "declaredSinkCount": 5,
             "sinks": [
               {
-                "id": "console:member:231",
+                "id": "console:member:261",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -45129,7 +45129,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:233",
+                "id": "console:member:263",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -45139,7 +45139,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:240",
+                "id": "console:member:270",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -45149,7 +45149,17 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:241",
+                "id": "console:member:271",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:282",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -55155,7 +55165,7 @@
         },
         {
           "subject": "scripts/csa-loom/orphan-delete-approved.mjs",
-          "reason": "module declares no PUBLICATION-SINKS marker, so C4's declared-count drift check is INERT for it (declaredSinkCount is set to the observed 4). Recorded so the inertness is countable rather than invisible — a check that cannot fail must not be mistaken for a check that passed."
+          "reason": "module declares no PUBLICATION-SINKS marker, so C4's declared-count drift check is INERT for it (declaredSinkCount is set to the observed 5). Recorded so the inertness is countable rather than invisible — a check that cannot fail must not be mistaken for a check that passed."
         },
         {
           "subject": "scripts/csa-loom/parity-autopilot.mjs",
