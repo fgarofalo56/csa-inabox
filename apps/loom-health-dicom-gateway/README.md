@@ -5,9 +5,15 @@ tenant's dcm4chee archive (`apps/loom-health-dicom`, whose DICOMweb is the unaut
 upstream WAR). Authorizes every request through the PDP, audits every interaction,
 streams STOW and WADO. Holds no clinical data. Azure-native, no Fabric dependency.
 
-**Pod label contract.** Gateway pods MUST carry `app.kubernetes.io/name: loom-health-dicom-gateway`.
-The archive's NetworkPolicy admits only that label on port 8080. The workload bicep
-(not part of this PR) must set it.
+**Deployment.** One gateway PER TENANT, rendered by the control plane next to that tenant's
+archive (`apps/loom-health-cp/src/jobs/dicom-tenant-gateway.ts`, applied by
+`dicom-tenant.ensure-engine`): Deployment and Service `dcm-<tenant>-gw` in `loom-health`, port 8080.
+Gateway pods carry `app.kubernetes.io/name: loom-health-dicom-gateway` AND `loom.health/tenant=<tenant>`;
+the archive's NetworkPolicy admits only pods with both labels on port 8080. The control plane sets
+`LOOM_DICOM_GW_PDP_URL` (the PDP base, no path), `LOOM_DICOM_GW_PUBLIC_BASE` (the stamp base the PDP
+bundle's bases derive from) and `LOOM_DICOM_GW_ARCHIVE_URL_TEMPLATE=http://dcm-{tenant}.loom-health.svc:8080`
+(no path: the gateway appends `/dcm4chee-arc/aets/<AET>/rs`). The image is delivered by the
+digest-pinned control-plane variable `LOOM_HEALTH_CP_DICOM_GATEWAY_IMAGE`. Not deployed until that variable is set.
 
 ## Surface
 
