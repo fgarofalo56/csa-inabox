@@ -219,5 +219,36 @@ reset
 LOOM_ACR_LEASE_OWNER=runA bash "$LEASE" acquire --acr acrtest.azurecr.io >/dev/null 2>&1
 check "opened" "Enabled" "$(get PNA)"
 
+echo "17. READ-ONLY JOIN (#5626): a live foreign holder with the registry OPEN does not block a reader"
+reset; open_; put OWNER runA; put EXPIRES "$(future)"
+out=$(LOOM_ACR_LEASE_OWNER=runB bash "$LEASE" acquire --acr acrtest --read-only 2>&1); rc=$?
+check "joined: exit 0"        "0"       "$rc"
+check "owner NOT overwritten" "runA"    "$(get OWNER)"
+check "still open"            "Enabled" "$(get PNA)"
+grep_ok "named the join"      "JOINED" "$out"
+out=$(LOOM_ACR_LEASE_OWNER=runB bash "$LEASE" release --acr acrtest 2>&1)
+check "joiner release leaves holder's firewall open" "Enabled" "$(get PNA)"
+check "holder lease intact after joiner release"     "runA"    "$(get OWNER)"
+
+echo "18. a plain (non-read-only) acquire behind the SAME open live lease still waits and fails (join is opt-in)"
+reset; open_; put OWNER runA; put EXPIRES "$(future)"
+out=$(LOOM_ACR_LEASE_OWNER=runB bash "$LEASE" acquire --acr acrtest 2>&1); rc=$?
+check "nonzero exit" "1" "$rc"
+grep_ok "bounded" "TIMED OUT" "$out"
+
+echo "19. read-only does NOT join a holder whose firewall is still LOCKED (claim-only): bounded wait, fails closed"
+reset; put OWNER runA; put EXPIRES "$(future)"
+out=$(LOOM_ACR_LEASE_OWNER=runB bash "$LEASE" acquire --acr acrtest --read-only 2>&1); rc=$?
+check "nonzero exit" "1"        "$rc"
+check "left locked"  "Disabled" "$(get PNA)"
+grep_ok "bounded, not a join" "TIMED OUT" "$out"
+
+echo "20. read-only on a FREE registry takes the normal lease"
+reset
+LOOM_ACR_LEASE_OWNER=runB bash "$LEASE" acquire --acr acrtest --read-only >/dev/null 2>&1; rc=$?
+check "exit 0"     "0"       "$rc"
+check "owner=runB" "runB"    "$(get OWNER)"
+check "opened"     "Enabled" "$(get PNA)"
+
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

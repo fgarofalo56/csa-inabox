@@ -651,7 +651,7 @@ jobs:
             return 0
           }
           trap 'relock' EXIT
-          if ! LOOM_ACR_LEASE_TTL_MINUTES=15 bash scripts/csa-loom/acr-firewall-lease.sh acquire --acr "$ACR"; then
+          if ! LOOM_ACR_LEASE_TTL_MINUTES=15 bash scripts/csa-loom/acr-firewall-lease.sh acquire --acr "$ACR" --read-only; then
             echo "::error::COULD NOT CHECK the signature of $PIN: the registry firewall lease could not be acquired (see the acr-lease output above). This is not a claim that the image is unsigned. Nothing was deployed."
             exit 1
           fi
@@ -752,7 +752,7 @@ jobs:
             return 0
           }
           trap 'relock' EXIT
-          if ! LOOM_ACR_LEASE_TTL_MINUTES=15 bash scripts/csa-loom/acr-firewall-lease.sh acquire --acr "$ACR"; then
+          if ! LOOM_ACR_LEASE_TTL_MINUTES=15 bash scripts/csa-loom/acr-firewall-lease.sh acquire --acr "$ACR" --read-only; then
             echo "::error::COULD NOT CHECK the DICOM image signatures: the registry firewall lease could not be acquired. This is not a claim that an image is unsigned. Nothing was deployed."
             exit 1
           fi

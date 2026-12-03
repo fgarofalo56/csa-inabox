@@ -162,7 +162,7 @@ _release_lease() {
 
 if [ "$USE_LEASE" = "1" ] && [ -f "$LEASE_SCRIPT" ]; then
   if ! LOOM_ACR_LEASE_TTL_MINUTES="${LOOM_ACR_LEASE_TTL_MINUTES:-15}" \
-        bash "$LEASE_SCRIPT" acquire --acr "$ACR"; then
+        bash "$LEASE_SCRIPT" acquire --acr "$ACR" --read-only; then
     echo "::error::resolve-acr-digest: could NOT acquire the ACR firewall lease on '$ACR', so the data plane is unreachable from this hosted runner and the existence of ${IMAGE} is UNPROVEN. Not probing anyway — a lookup that is guaranteed to fail would produce exactly the false verdict this script exists to prevent (#3090). See the acr-lease output above for the reason." >&2
     exit 4
   fi
