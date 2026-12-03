@@ -624,12 +624,25 @@ acr_lease_acquire() {
       # holder is claim-only (firewall still Disabled/Deny) there is nothing to join, so fall through and wait.
       if [ "${_LEASE_READ_ONLY:-false}" = "true" ]; then
         if joined_state="$(_lease_read_firewall)" && [ "$joined_state" = "$(printf 'Enabled\tAllow')" ]; then
-          _lease_note "JOINED the open ACR '$_LEASE_ACR' read-only: live holder '$owner' ($holder_url) has it open for another ${remaining}s. Wrote no lease tag and will not re-lock; the holder re-locks on its own release."
-          _lease_persist_state joined
+          # ARM saying "open" is NOT the data plane being open (30-90s propagation), and the holder may be mid-open or
+          # mid-close (#5626, live: a reader that lost the claim race read a CLOSED registry for 2.5 min and got 403s).
+          # So wait the propagation window, then RE-VERIFY that the same live holder is still recorded and the
+          # registry is still open. Only then may the reader proceed; otherwise keep waiting in this loop.
           sleep "${LOOM_ACR_LEASE_OPEN_SECONDS:-35}"
-          return 0
+          owner2="$(_lease_acr_q "tags.${ACR_LEASE_TAG_OWNER}")"
+          expires2="$(_lease_acr_q "tags.${ACR_LEASE_TAG_EXPIRES}")"
+          case "$expires2" in ''|*[!0-9]*) expires2=0 ;; esac
+          joined_state2=""
+          if [ "$owner2" = "$owner" ] && _lease_is_live "$owner2" "$expires2" \
+             && joined_state2="$(_lease_read_firewall)" && [ "$joined_state2" = "$(printf 'Enabled\tAllow')" ]; then
+            _lease_note "JOINED the open ACR '$_LEASE_ACR' read-only: live holder '$owner' ($holder_url) held it open across a ${LOOM_ACR_LEASE_OPEN_SECONDS:-35}s propagation window. Wrote no lease tag and will not re-lock; the holder re-locks on its own release."
+            _lease_persist_state joined
+            return 0
+          fi
+          _lease_log "read-only join of '$_LEASE_ACR' NOT confirmed: the holder or the firewall changed during the propagation wait (now owner='${owner2:-none}', ${joined_state2:-firewall unreadable}) — NOT reading; waiting for the holder"
+        else
+          _lease_log "read-only join not possible on '$_LEASE_ACR' (${joined_state:-firewall unreadable: ${_LEASE_READ_ERROR:-unknown}}) — NOT reading; waiting for the holder"
         fi
-        _lease_log "read-only join not possible on '$_LEASE_ACR' (${joined_state:-firewall unreadable: ${_LEASE_READ_ERROR:-unknown}}) — waiting for the holder"
       fi
       _lease_log "ACR '$_LEASE_ACR' firewall lease is held by '$owner' ($holder_url) for another ${remaining}s — waiting (bounded)"
     fi

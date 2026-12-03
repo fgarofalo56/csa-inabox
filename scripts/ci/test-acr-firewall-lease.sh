@@ -93,7 +93,9 @@ case "${1:-}:${2:-}" in
         loomAcrFwExpiresEpoch=*) _put EXPIRES "${a#*=}" ;;
         loomAcrFwHolderUrl=*)    _put URL "${a#*=}" ;;
       esac
-    done ;;
+    done
+    # RACE=1: another process (the build) writes the owner tag AFTER us, so our read-back loses the claim race.
+    if [ "${RACE:-0}" = "1" ]; then _put OWNER runA; _put EXPIRES "$(( $(date -u +%s) + 3600 ))"; fi ;;
 esac
 exit 0
 FAKEAZ
@@ -113,7 +115,7 @@ check() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (want=$2 got=$3)"; fi; 
 grep_ok() { case "$3" in *"$2"*) ok "$1" ;; *) bad "$1 — output lacked '$2'" ;; esac; }
 
 reset() {
-  printf 'PNA=Disabled\nDA=Deny\nOWNER=\nEXPIRES=\nURL=\nTAGWRITE=ok\n' > "$STATE"
+  printf 'PNA=Disabled\nDA=Deny\nOWNER=\nEXPIRES=\nURL=\nTAGWRITE=ok\nRACE=0\n' > "$STATE"
 }
 get()  { ( . "$STATE"; eval "printf '%s' \"\${$1}\"" ); }
 put()  { sed -i "s|^${1}=.*|${1}=${2}|" "$STATE"; }
@@ -249,6 +251,55 @@ LOOM_ACR_LEASE_OWNER=runB bash "$LEASE" acquire --acr acrtest --read-only >/dev/
 check "exit 0"     "0"       "$rc"
 check "owner=runB" "runB"    "$(get OWNER)"
 check "opened"     "Enabled" "$(get PNA)"
+
+# 21-23 (#5626, live deploy-health run 47198721469): the reader LOST the claim race to a build and then read a CLOSED
+# registry (403 x6). The breaking value for each case is a read attempted (acquire returns 0) before hold or join.
+# `sleep` is stubbed: a call with 7 seconds is the join's propagation wait, and flips the registry to LOCKED while the
+# reader sleeps (the holder closing mid-wait); every other sleep returns at once.
+cat > "$WORK/bin/sleep" <<'FAKESLEEP'
+#!/usr/bin/env bash
+if [ "${1:-}" = "7" ] && [ "${CLOSE_DURING_WAIT:-0}" = "1" ]; then
+  sed -i "s|^PNA=.*|PNA=Disabled|; s|^DA=.*|DA=Deny|" "${STATE:?}"
+fi
+# Fake clock: a sleep advances `date -u +%s` by its argument, so the acquire deadline is reached without waiting.
+echo $(( $(cat "${CLOCK:?}" 2>/dev/null || echo 0) + ${1:-0} )) > "$CLOCK"
+exit 0
+FAKESLEEP
+cat > "$WORK/bin/date" <<'FAKEDATE'
+#!/usr/bin/env bash
+if [ "$*" = "-u +%s" ]; then echo $(( $("${REAL_DATE:?}" -u +%s) + $(cat "${CLOCK:?}" 2>/dev/null || echo 0) )); exit 0; fi
+exec "${REAL_DATE:?}" "$@"
+FAKEDATE
+chmod +x "$WORK/bin/sleep" "$WORK/bin/date"
+export CLOCK="$WORK/clock"
+REAL_DATE="$(PATH=/usr/bin:/bin command -v date)"; export REAL_DATE
+export LOOM_ACR_LEASE_WAIT_MINUTES=1
+reset_clock() { echo 0 > "$CLOCK"; }
+
+echo "21. LOST CLAIM RACE, then the holder is CLAIM-ONLY (registry still locked): the reader must NOT proceed to read"
+reset; reset_clock; put RACE 1
+out=$(LOOM_ACR_LEASE_OWNER=runB bash "$LEASE" acquire --acr acrtest --read-only 2>&1); rc=$?
+check "acquire refused (no read allowed)" "1"        "$rc"
+check "left locked"                       "Disabled" "$(get PNA)"
+check "holder's owner tag intact"         "runA"     "$(get OWNER)"
+grep_ok "it did lose the race"            "lost the claim race" "$out"
+grep_ok "it said it was NOT reading"      "NOT reading" "$out"
+case "$out" in *JOINED*) bad "claim-only holder was joined" ;; *) ok "claim-only holder was not joined" ;; esac
+
+echo "22. LOST CLAIM RACE, then the holder OPENS the registry: the reader joins, then may read"
+reset; reset_clock; put RACE 1; open_
+out=$(LOOM_ACR_LEASE_OWNER=runB LOOM_ACR_LEASE_OPEN_SECONDS=7 bash "$LEASE" acquire --acr acrtest --read-only 2>&1); rc=$?
+check "joined: exit 0"        "0"       "$rc"
+check "owner NOT overwritten" "runA"    "$(get OWNER)"
+check "still open"            "Enabled" "$(get PNA)"
+grep_ok "named the join"      "JOINED" "$out"
+
+echo "23. the holder CLOSES the registry during the join's propagation wait: the join is NOT confirmed, no read"
+reset; reset_clock; put RACE 1; open_
+out=$(CLOSE_DURING_WAIT=1 LOOM_ACR_LEASE_OWNER=runB LOOM_ACR_LEASE_OPEN_SECONDS=7 bash "$LEASE" acquire --acr acrtest --read-only 2>&1); rc=$?
+check "acquire refused" "1" "$rc"
+grep_ok "join not confirmed" "NOT confirmed" "$out"
+case "$out" in *JOINED*) bad "joined a registry that closed during the wait" ;; *) ok "no JOINED line" ;; esac
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
