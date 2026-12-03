@@ -76,6 +76,9 @@ param dicomArchiveAfterDays int = 0
 @maxValue(36500)
 param dicomPurgeVersionsAfterDays int = 365
 
+@description('#5555 guard: true when the tenant has time-based immutability or a legal hold on the pixel container. It forces the EFFECTIVE version purge to 0 (disabled), so a lifecycle delete can never remove a held version. The 365-day default of dicomPurgeVersionsAfterDays is the tamper-evidence window (how long a superseded or overwritten pixel version stays recoverable); a hold overrides it. See ADR-004 retention line.')
+param dicomImmutabilityOrLegalHold bool = false
+
 @description('Action group resource id that receives the capacity alert. Empty = the alert is created with no action.')
 param alertActionGroupId string = ''
 
@@ -343,7 +346,8 @@ var dicomBaseBlobActions = union(
   dicomCoolAfterDays > 0 ? { tierToCool: { daysAfterModificationGreaterThan: dicomCoolAfterDays } } : {},
   dicomArchiveEffective > 0 ? { tierToArchive: { daysAfterModificationGreaterThan: dicomArchiveEffective } } : {}
 )
-var dicomVersionActions = dicomPurgeVersionsAfterDays > 0 ? { delete: { daysAfterCreationGreaterThan: dicomPurgeVersionsAfterDays } } : {}
+var dicomPurgeEffective = dicomImmutabilityOrLegalHold ? 0 : dicomPurgeVersionsAfterDays
+var dicomVersionActions = dicomPurgeEffective > 0 ? { delete: { daysAfterCreationGreaterThan: dicomPurgeEffective } } : {}
 var dicomLifecycleActions = union(
   !empty(dicomBaseBlobActions) ? { baseBlob: dicomBaseBlobActions } : {},
   !empty(dicomVersionActions) ? { version: dicomVersionActions } : {}
@@ -447,7 +451,7 @@ output dicomStorage object = {
   lifecycleDeployed: !empty(dicomLifecycleActions)
   coolAfterDays: dicomCoolAfterDays
   archiveAfterDays: dicomArchiveEffective
-  purgeVersionsAfterDays: dicomPurgeVersionsAfterDays
+  purgeVersionsAfterDays: dicomPurgeEffective
   contentHashTable: 'dicom_content_hash'
 }
 
