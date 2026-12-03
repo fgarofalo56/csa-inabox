@@ -326,9 +326,10 @@ export function judgeReceipt(parsed, { expectedSha }) {
 /** The blob layout (ADR-004): <tenant>/<yyyy>/<study>/<series>/<sop> in container pixel. `names` is the in-VNet listing; `error` means it could not be read. */
 export function judgeBlobs({ names, error, tenant, study, series, sop }) {
   if (error) return { step: 'blob_layout', verdict: 'unmeasured', note: `the in-VNet listing could not be read: ${error}. The blob layout is NOT established` };
-  const esc = (x) => x.replace(/\./g, '\\.');
-  const re = new RegExp(`^${esc(tenant)}/[0-9]{4}/${esc(study)}/${esc(series)}/${esc(sop)}$`);
-  if (names.some((n) => re.test(n))) return { step: 'blob_layout', verdict: 'pass', note: `${names.filter((n) => re.test(n))[0]}` };
+  // Exact segment compare, no pattern built from input: <tenant>/<yyyy>/<study>/<series>/<sop>.
+  const matches = (n) => { const p = String(n).split('/'); return p.length === 5 && p[0] === tenant && /^[0-9]{4}$/.test(p[1]) && p[2] === study && p[3] === series && p[4] === sop; };
+  const hits = names.filter(matches);
+  if (hits.length > 0) return { step: 'blob_layout', verdict: 'pass', note: hits[0] };
   const near = names.filter((n) => n.includes(sop));
   const shown = (near.length ? near : names).slice(0, 5);
   return { step: 'blob_layout', verdict: 'fail', note: `no blob matches ${tenant}/<yyyy>/${study}/${series}/${sop}; ${names.length} blob(s) under ${tenant}/; actual path(s): ${shown.length ? shown.join(', ') : '(none)'}` };

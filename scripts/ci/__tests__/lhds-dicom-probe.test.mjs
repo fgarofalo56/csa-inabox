@@ -146,6 +146,14 @@ test('judgeBlobs: matches <tenant>/<yyyy>/<study>/<series>/<sop>; FAIL names the
   assert.equal(judgeBlobs({ error: 'az exited 1' }).verdict, 'unmeasured');
 });
 
+test('judgeBlobs: hostile identifiers (.* \\ ( [) are compared literally: they neither match another path nor throw', () => {
+  for (const evil of ['.*', 'a\\', '(', '[a-z]+', 'x|y']) {
+    const own = `${T}/2026/${evil}/${SERIES}/${SOP}`;
+    assert.equal(judgeBlobs({ names: [own], tenant: T, study: evil, series: SERIES, sop: SOP }).verdict, 'pass', `${evil}: the literal path must match itself`);
+    assert.equal(judgeBlobs({ names: [`${T}/2026/${STUDY}/${SERIES}/${SOP}`], tenant: T, study: evil, series: SERIES, sop: SOP }).verdict, 'fail', `${evil}: must not act as a pattern`);
+  }
+});
+
 test('overallCode: any fail 1; any unmeasured 2; all-unmeasured never 0; pass only with a pass and nothing else', () => {
   assert.equal(overallCode([{ verdict: 'pass' }, { verdict: 'fail' }, { verdict: 'unmeasured' }]), 1);
   assert.equal(overallCode([{ verdict: 'pass' }, { verdict: 'unmeasured' }]), 2);
