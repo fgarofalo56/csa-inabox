@@ -96,7 +96,6 @@ import {
 } from '@/lib/auth/workspace-access';
 import type { Workspace } from '@/lib/types/workspace';
 import { apiError } from '@/lib/api/respond';
-import { safeRecord } from '@/lib/security/safe-object';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -246,10 +245,10 @@ export async function POST(req: NextRequest) {
   const failed: BulkDeleteFailure[] = [];
   // Per-workspace teardown receipts (only populated when cascade is set).
   // Workspace ids are request-derived (CodeQL #627).
-  const teardown = safeRecord<TeardownOutcome[]>();
+  const teardown = new Map<string, TeardownOutcome[]>();
   // #5612 - per-workspace binding teardown receipts + the ones that FAILED (orphans).
-  const bindingsTeardown = safeRecord<TeardownResourceResult[]>();
-  const orphans = safeRecord<TeardownResourceResult[]>();
+  const bindingsTeardown = new Map<string, TeardownResourceResult[]>();
+  const orphans = new Map<string, TeardownResourceResult[]>();
   // #3838 §3 — the budget clock. Started before the first access resolution so it bounds
   // the WHOLE loop, including the resolver work, not just the deletes.
   const startedAt = Date.now();
@@ -298,10 +297,10 @@ export async function POST(req: NextRequest) {
       }
       const ws: Workspace = access.workspace;
       const receipts = await deleteOne(ws, cascade);
-      if (receipts.teardown) teardown[id] = receipts.teardown;
-      if (receipts.bindings.length) bindingsTeardown[id] = receipts.bindings;
+      if (receipts.teardown) teardown.set(id, receipts.teardown);
+      if (receipts.bindings.length) bindingsTeardown.set(id, receipts.bindings);
       const left = receipts.bindings.filter((r) => r.result === 'error');
-      if (left.length) orphans[id] = left;
+      if (left.length) orphans.set(id, left);
       deleted.push(id);
     } catch (e: any) {
       failed.push({ id, error: e?.message || 'delete_failed' });
@@ -330,10 +329,10 @@ export async function POST(req: NextRequest) {
     ...(notAttempted.length > 0
       ? { budgetExhausted: true, notAttempted, elapsedMs: Date.now() - startedAt }
       : {}),
-    ...(cascade ? { teardown } : {}),
-    ...(Object.keys(bindingsTeardown).length ? { bindingsTeardown } : {}),
-    ...(Object.keys(orphans).length
-      ? { orphans, warning: `${Object.keys(orphans).length} deleted workspace(s) left registrations/resources orphaned; see orphans.` }
+    ...(cascade ? { teardown: Object.fromEntries(teardown) } : {}),
+    ...(bindingsTeardown.size ? { bindingsTeardown: Object.fromEntries(bindingsTeardown) } : {}),
+    ...(orphans.size
+      ? { orphans: Object.fromEntries(orphans), warning: `${orphans.size} deleted workspace(s) left registrations/resources orphaned; see orphans.` }
       : {}),
   });
 }
