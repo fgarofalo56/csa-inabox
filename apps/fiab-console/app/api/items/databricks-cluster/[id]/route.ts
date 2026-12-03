@@ -7,7 +7,7 @@
  *   → { ok }
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { withSession } from '@/lib/api/route-toolkit';
 import {
   getCluster,
   editCluster,
@@ -23,9 +23,7 @@ function clusterIdFrom(req: NextRequest): string | null {
   return req.nextUrl.searchParams.get('clusterId');
 }
 
-export async function GET(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(async (req: NextRequest) => {
   const cid = clusterIdFrom(req);
   if (!cid) return NextResponse.json({ ok: false, error: 'clusterId is required' }, { status: 400 });
   try {
@@ -35,11 +33,9 @@ export async function GET(req: NextRequest) {
     const status = e?.status === 404 ? 404 : e?.status === 403 ? 403 : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status });
   }
-}
+});
 
-export async function PATCH(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ error: 'unauthenticated' }, { status: 401 });
+export const PATCH = withSession(async (req: NextRequest) => {
   const cid = clusterIdFrom(req);
   if (!cid) return NextResponse.json({ ok: false, error: 'clusterId is required' }, { status: 400 });
   const body = await req.json().catch(() => ({}));
@@ -62,11 +58,9 @@ export async function PATCH(req: NextRequest) {
     const status = e?.status === 404 ? 404 : e?.status === 403 ? 403 : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status });
   }
-}
+});
 
-export async function DELETE(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ error: 'unauthenticated' }, { status: 401 });
+export const DELETE = withSession(async (req: NextRequest) => {
   const cid = clusterIdFrom(req);
   if (!cid) return NextResponse.json({ ok: false, error: 'clusterId is required' }, { status: 400 });
   const permanent = req.nextUrl.searchParams.get('permanent') === 'true';
@@ -78,4 +72,4 @@ export async function DELETE(req: NextRequest) {
     const status = e?.status === 403 ? 403 : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status });
   }
-}
+});

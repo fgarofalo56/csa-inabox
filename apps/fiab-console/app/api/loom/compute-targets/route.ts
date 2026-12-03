@@ -20,11 +20,11 @@
  * other editor that needs to pick a compute backend.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import { listSparkPools } from '@/lib/azure/synapse-dev-client';
 import { listClusters, createCluster, type ClusterSpec } from '@/lib/azure/databricks-client';
 import { clampAutotermination } from '@/lib/databricks/autotermination';
 import { findPreset, databricksConfFor, databricksClusterLogConf } from '@/lib/spark/config-presets';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -60,9 +60,7 @@ function withTimeout<T>(p: Promise<T>, ms: number, kind: string): Promise<T> {
   ]);
 }
 
-export async function GET() {
-  const s = getSession();
-  if (!s) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(async (_req, { session: s }) => {
 
   const computes: ComputeTarget[] = [];
   const errors: { kind: string; error: string }[] = [];
@@ -167,7 +165,7 @@ export async function GET() {
   }
 
   return NextResponse.json({ ok: true, computes, errors });
-}
+});
 
 /**
  * POST /api/loom/compute-targets — create a new compute target.
@@ -185,9 +183,7 @@ export async function GET() {
  * Returns the new cluster id so the caller can select + start it. Failures
  * (insufficient permission, bad node type, quota) surface verbatim — no mocks.
  */
-export async function POST(req: NextRequest) {
-  const s = getSession();
-  if (!s) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withSession(async (req: NextRequest) => {
 
   const body = (await req.json().catch(() => ({}))) as {
     kind?: string;
@@ -280,4 +276,4 @@ export async function POST(req: NextRequest) {
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
-}
+});

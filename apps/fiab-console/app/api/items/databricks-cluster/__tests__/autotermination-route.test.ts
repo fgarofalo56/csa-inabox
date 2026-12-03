@@ -30,8 +30,9 @@ import { PATCH } from '../[id]/route';
 import { clampAutotermination } from '@/lib/databricks/autotermination';
 
 const base = { cluster_name: 'x', node_type_id: 'Standard_DS3_v2', spark_version: '15.4.x-scala2.12' };
+const CTX = { params: Promise.resolve({}) };
 const post = (spec: any) =>
-  POST(new NextRequest('http://t/api/items/databricks-cluster', { method: 'POST', body: JSON.stringify({ spec }) }));
+  POST(new NextRequest('http://t/api/items/databricks-cluster', { method: 'POST', body: JSON.stringify({ spec }) }), CTX);
 
 beforeEach(() => vi.clearAllMocks());
 
@@ -69,6 +70,7 @@ describe('PATCH /api/items/databricks-cluster/[id]', () => {
         method: 'PATCH',
         body: JSON.stringify({ spec: { ...base, autotermination_minutes: 0 } }),
       }),
+      CTX,
     );
     expect(res.status).toBe(200);
     expect(h.editCluster.mock.calls[0][1].autotermination_minutes).toBe(30);

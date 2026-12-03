@@ -23,7 +23,7 @@ import { POST } from '../route';
 
 const base = { cluster_name: 'x', node_type_id: 'Standard_DS3_v2', spark_version: '15.4.x-scala2.12' };
 const post = (b: any) =>
-  POST(new NextRequest('http://t/api/loom/compute-targets', { method: 'POST', body: JSON.stringify(b) }));
+  POST(new NextRequest('http://t/api/loom/compute-targets', { method: 'POST', body: JSON.stringify(b) }), { params: Promise.resolve({}) });
 
 beforeEach(() => vi.clearAllMocks());
 

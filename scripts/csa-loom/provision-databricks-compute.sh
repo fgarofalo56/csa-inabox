@@ -243,12 +243,20 @@ CONSOLE_APP="${CONSOLE_APP:-loom-console}"
 if [ -z "${SHARED_CLUSTER_ID:-}" ]; then
   echo "::warning::loom-cluster-s id unknown (create failed or pool missing) — LOOM_DATABRICKS_CLUSTER_ID NOT set on $CONSOLE_APP; the Console will fall back to listing."
 else
-  cur_env="$(az containerapp show -n "$CONSOLE_APP" -g "$ADMIN_RG" --subscription "$ADMIN_SUB" \
-    --query "properties.template.containers[0].env[?name=='LOOM_DATABRICKS_CLUSTER_ID'].value | [0]" -o tsv 2>&1)"
+  # Presence is settled by the env NAMES (a value read cannot tell "absent" from
+  # "emitted empty", #3344 layer 4); only then is the value read.
+  cur_names="$(az containerapp show -n "$CONSOLE_APP" -g "$ADMIN_RG" --subscription "$ADMIN_SUB" \
+    --query "properties.template.containers[0].env[?name=='LOOM_DATABRICKS_CLUSTER_ID'].name" -o tsv 2>&1)"
   show_rc=$?
+  cur_env=""
+  if [ $show_rc -eq 0 ] && [ -n "$cur_names" ]; then
+    cur_env="$(az containerapp show -n "$CONSOLE_APP" -g "$ADMIN_RG" --subscription "$ADMIN_SUB" \
+      --query "properties.template.containers[0].env[?name=='LOOM_DATABRICKS_CLUSTER_ID'].value | [0]" -o tsv 2>&1)"
+    show_rc=$?
+  fi
   if [ $show_rc -ne 0 ]; then
-    echo "::warning::could not read $CONSOLE_APP env ($cur_env) — LOOM_DATABRICKS_CLUSTER_ID NOT set; unknown whether it is already configured."
-  elif [ -n "$cur_env" ] && [ "$cur_env" != "null" ]; then
+    echo "::warning::could not read $CONSOLE_APP env ($cur_names $cur_env) — LOOM_DATABRICKS_CLUSTER_ID NOT set; unknown whether it is already configured."
+  elif [ -n "$cur_names" ] && [ -n "$cur_env" ] && [ "$cur_env" != "null" ]; then
     echo "   ✓ LOOM_DATABRICKS_CLUSTER_ID already set on $CONSOLE_APP ($cur_env) — left unchanged."
   elif upd_out="$(az containerapp update -n "$CONSOLE_APP" -g "$ADMIN_RG" --subscription "$ADMIN_SUB" \
       --set-env-vars "LOOM_DATABRICKS_CLUSTER_ID=$SHARED_CLUSTER_ID" -o none 2>&1)"; then
