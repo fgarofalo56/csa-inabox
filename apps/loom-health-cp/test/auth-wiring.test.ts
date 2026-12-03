@@ -144,3 +144,13 @@ describe('authorization server config fails closed with the variable named', () 
     expect(loadAuthServerConfig('commercial', env).signingKeyId).toBe(env.LOOM_HEALTH_CP_SIGNING_KEY_ID); // paired permit: same id, right cloud
   });
 });
+
+describe('production wiring supplies the DICOM audience (#5555)', () => {
+  it('authServerInitFromConfig derives dicomBaseFor from the PDP tenantBases on the edge base', () => {
+    const cfg = { cloud: 'gcc-high', authorityHost: AUTHORITY, entraTenantId: TENANT, cosmosEndpoint: 'https://cosmos.test:443/', cosmosDatabase: 'db' } as unknown as Config;
+    const init = authServerInitFromConfig(cfg, { issuer: ISSUER, fhirEdgeBase: 'https://edge.test', asClientId: 'x', signingKeyId: `https://kv-x.vault.usgovcloudapi.net/keys/lhds-sign/${'a'.repeat(32)}` });
+    // Breaks (TypeError: not a function) if wire.ts stops wiring it; or on any base other than <edge>/<tenant>/dicomweb.
+    expect(init.dicomBaseFor!('visn-01')).toBe('https://edge.test/visn-01/dicomweb');
+    expect(init.dicomBaseFor!('visn-01')).not.toBe(init.fhirBaseFor('visn-01'));
+  });
+});

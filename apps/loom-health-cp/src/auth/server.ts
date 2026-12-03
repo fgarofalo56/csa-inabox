@@ -103,6 +103,12 @@ export interface AuthServerDeps {
   federation: Federation;
   graph: GraphMembership;
   fhirBaseFor: (tenant: string) => string;
+  /**
+   * The tenant's DICOMweb base: the ONLY other audience a token may carry (RFC 8707 `resource`, #5555). wire.ts lifts it
+   * from tenantBases (pdp-stamp-data.ts), the PDP's own derivation. Absent => no DICOM audience: a `resource` naming
+   * anything but the FHIR base is invalid_target.
+   */
+  dicomBaseFor?: (tenant: string) => string;
   authenticate: Authenticator;
   fetchJwks: JwksFetcher;
   /**
@@ -1038,6 +1044,30 @@ export function createAuthServer(deps: AuthServerDeps) {
    * because confidential and backend clients must send an assertion. It is also set once a request resolves to a
    * public app client. A confidential client's token response never carries it.
    */
+  /**
+   * RFC 8707 `resource` on the token request (#5555). 'fhir' = absent or exactly this tenant's FHIR base (today's
+   * behaviour, byte for byte); 'dicom' = exactly this tenant's DICOM base. Every other value (another tenant, another
+   * stamp, an unknown path, a malformed URL, a repeated parameter) is invalid_target. Exact string compares only. One
+   * audience per token, so more than one `resource` is refused rather than turned into a multi-aud token. The message
+   * names what was wrong and the valid (public) bases; it never echoes the supplied value.
+   */
+  function resourceAudience(tenantSlug: string, p: URLSearchParams): 'fhir' | 'dicom' {
+    const all = p.getAll('resource');
+    if (all.length === 0) return 'fhir';
+    if (all.length > 1) throw new OAuthError('invalid_target', 'exactly one resource is allowed: a token carries one audience');
+    const r = all[0] as string;
+    const fhirBase = deps.fhirBaseFor(tenantSlug);
+    if (r === fhirBase) return 'fhir';
+    const dicomBase = deps.dicomBaseFor?.(tenantSlug);
+    if (dicomBase !== undefined && r === dicomBase) return 'dicom';
+    let shape = 'is not an absolute URL';
+    try {
+      new URL(r);
+      shape = "is not this tenant's FHIR base or DICOM base on this stamp";
+    } catch { /* keep the malformed-URL wording */ }
+    throw new OAuthError('invalid_target', `resource ${shape} (valid: ${fhirBase}${dicomBase !== undefined ? ` or ${dicomBase}` : ''})`);
+  }
+
   async function token(tenantSlug: string, p: URLSearchParams, cors: { publicClient: boolean }): Promise<Record<string, unknown>> {
     await activeTenant(tenantSlug);
     const tokenUrl = `${issuer}/${tenantSlug}/token`;
@@ -1052,6 +1082,28 @@ export function createAuthServer(deps: AuthServerDeps) {
         throw new OAuthError('invalid_client', 'client authentication failed');
       }
       await authenticateClient(client, p, tokenUrl);
+      const audKind = resourceAudience(tenantSlug, p);
+      if (audKind === 'dicom') {
+        // DICOM is role-only at the PDP (authz.rego): the client must hold a dicom-data-* role, the token carries no
+        // SMART scope, and its single audience is the tenant's DICOM base (#5555).
+        if (!client.roleIds.some((r) => r.startsWith('dicom-data-'))) {
+          throw new OAuthError('invalid_target', 'the client holds no dicom-data-* role, so it may not request the DICOM audience');
+        }
+        const dicomBase = deps.dicomBaseFor?.(tenantSlug) as string;
+        const dat = await inStep('mint', () => mintAccessToken(stepSigner, {
+          issuer,
+          audience: dicomBase,
+          tenant: tenantSlug,
+          subType: 'system',
+          sub: client.clientId,
+          clientId: client.clientId,
+          scope: [],
+          roles: client.roleIds,
+          pou: [client.pou],
+          now: now(),
+        }));
+        return { access_token: dat, token_type: 'bearer', expires_in: ACCESS_TOKEN_TTL_S, scope: '' };
+      }
       const g = await inStep('grant', () => computeGrant({
         grant: 'client_credentials',
         request: parseRequest(p.get('scope') ?? '', { v1: false, introspect: true }),
@@ -1096,6 +1148,11 @@ export function createAuthServer(deps: AuthServerDeps) {
       if (!formId && !confidential) throw new OAuthError('invalid_client', 'client authentication failed');
       if (!confidential) cors.publicClient = true;
       await authenticateClient(client, p, tokenUrl);
+      // The DICOM audience is minted for client_credentials only (#5555): a user token never silently gets the FHIR
+      // audience when the caller asked for another one.
+      if (resourceAudience(tenantSlug, p) !== 'fhir') {
+        throw new OAuthError('invalid_target', 'the DICOM audience is available to client_credentials only');
+      }
 
       if (grantType === 'authorization_code') {
         const codeIn = p.get('code') ?? '';
