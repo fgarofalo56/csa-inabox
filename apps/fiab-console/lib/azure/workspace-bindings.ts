@@ -204,6 +204,24 @@ async function tryProvisionBackingRg(ws: Workspace): Promise<Workspace['backingR
     const t = await armCredential.getToken(armScope());
     if (!t?.token) return { status: 'failed', rgName, error: 'Failed to acquire ARM token for resource-group provision.', at };
     const url = `${armBase()}/subscriptions/${sub}/resourceGroups/${encodeURIComponent(rgName)}?api-version=${ARM_RG_API}`;
+    // GET BEFORE PUT (#5612): a PUT on an existing RG would overwrite its tags
+    // and make a customer's RG indistinguishable from one Loom created.
+    const probe = await armCountedFetch(url, { method: 'GET', headers: { authorization: `Bearer ${t.token}` }, cache: 'no-store' });
+    if (probe.ok) {
+      const existing: any = await probe.json().catch(() => ({}));
+      const ours = existing?.tags?.loomWorkspaceId === ws.id && existing?.tags?.managedBy === 'csa-loom';
+      // Self-heal keeps the recorded ownership; adopting a foreign RG is NOT ownership. No PUT either way.
+      return {
+        status: 'provisioned',
+        rgName,
+        createdByLoom: ours ? ws.backingRgProvision?.createdByLoom === true : false,
+        ...(ours ? {} : { adopted: true }),
+        at,
+      };
+    }
+    if (probe.status !== 404) {
+      return { status: 'failed', rgName, error: `ARM ${probe.status} probing the resource group before create; not created.`, at };
+    }
     const res = await armCountedFetch(url, {
       method: 'PUT',
       headers: { authorization: `Bearer ${t.token}`, 'content-type': 'application/json' },
@@ -222,7 +240,7 @@ async function tryProvisionBackingRg(ws: Workspace): Promise<Workspace['backingR
         at,
       };
     }
-    return { status: 'provisioned', rgName, at };
+    return { status: 'provisioned', rgName, createdByLoom: true, creationEvidence: `GET 404 then PUT ${res.status}`, at };
   } catch (e: any) {
     return { status: 'failed', rgName, error: e?.message || String(e), at };
   }
@@ -288,6 +306,9 @@ export async function teardownWorkspaceBindings(
 /** Delete the dedicated RG only when Loom provably created it (recorded + derived name + tags). */
 async function teardownBackingRg(ws: Workspace, rgName: string): Promise<TeardownResourceResult> {
   const kind = 'backing-resource-group';
+  if (ws.backingRgProvision?.createdByLoom !== true) {
+    return { kind, ref: rgName, result: 'skipped', error: 'Not recorded as created by Loom (adopted, or created before ownership was recorded); not deleted.' };
+  }
   if (rgName !== backingRgName(ws)) {
     return { kind, ref: rgName, result: 'skipped', error: 'Recorded RG name is not the Loom-derived name for this workspace; not deleted.' };
   }

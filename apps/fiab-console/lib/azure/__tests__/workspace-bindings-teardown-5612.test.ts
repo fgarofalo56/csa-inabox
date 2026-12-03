@@ -123,7 +123,7 @@ describe('teardownWorkspaceBindings (#5612)', () => {
 });
 
 describe('teardownWorkspaceBindings backing RG (#5612)', () => {
-  const provisioned = () => ws({ domain: undefined, backingRgProvision: { status: 'provisioned', rgName: backingRgName({ id: WS_ID }) } });
+  const provisioned = () => ws({ domain: undefined, backingRgProvision: { status: 'provisioned', createdByLoom: true, rgName: backingRgName({ id: WS_ID }) } });
   const loomTags = { loomWorkspaceId: WS_ID, managedBy: 'csa-loom' };
 
   it('cascade deletes a Loom-tagged RG (ARM DELETE issued on the derived name)', async () => {
@@ -156,10 +156,23 @@ describe('teardownWorkspaceBindings backing RG (#5612)', () => {
 
   it('skips a recorded RG name that is not the Loom-derived one, without any ARM call', async () => {
     // Breaks if a user-supplied RG name stored in state were deleted.
-    const w = ws({ domain: undefined, backingRgProvision: { status: 'provisioned', rgName: 'rg-customer-prod' } });
+    const w = ws({ domain: undefined, backingRgProvision: { status: 'provisioned', createdByLoom: true, rgName: 'rg-customer-prod' } });
     const out = await teardownWorkspaceBindings(w, { cascade: true });
     expect(kinds(out)).toEqual({ 'backing-resource-group': 'skipped' });
     expect(arm.fetch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['no createdByLoom flag (workspace created before ownership was recorded)', undefined],
+    ['createdByLoom=false (adopted RG)', false],
+  ])('skips with NO ARM call when %s, even if the RG carries Loom tags', async (_l, flag) => {
+    // Breaks if a missing/false flag fell through to delete: tags would match
+    // here, so only the flag check stands between this RG and a DELETE.
+    const w = ws({ domain: undefined, backingRgProvision: { status: 'provisioned', rgName: backingRgName({ id: WS_ID }), createdByLoom: flag as any } });
+    arm.fetch.mockResolvedValue(res(200, { tags: loomTags }));
+    const out = await teardownWorkspaceBindings(w, { cascade: true });
+    expect(kinds(out)).toEqual({ 'backing-resource-group': 'skipped' });
+    expect(arm.fetch.mock.calls.map((c) => c[1].method)).not.toContain('DELETE');
   });
 
   it('an RG that is already gone is not_found; a failed DELETE is an error', async () => {
@@ -167,5 +180,44 @@ describe('teardownWorkspaceBindings backing RG (#5612)', () => {
     expect(kinds(await teardownWorkspaceBindings(provisioned(), { cascade: true }))['backing-resource-group']).toBe('not_found');
     arm.fetch.mockResolvedValueOnce(res(200, { tags: loomTags })).mockResolvedValueOnce(res(403, {}));
     expect(kinds(await teardownWorkspaceBindings(provisioned(), { cascade: true }))['backing-resource-group']).toBe('error');
+  });
+});
+
+describe('applyWorkspaceBindings backing-RG provision ownership (#5612)', () => {
+  const methods = () => arm.fetch.mock.calls.map((c) => c[1].method);
+  const base = () => ws({ domain: undefined });
+
+  it('creates an absent RG (GET 404 then PUT) and records createdByLoom=true with evidence', async () => {
+    // Breaks if the create path stopped recording ownership: delete would then never fire.
+    arm.fetch.mockResolvedValueOnce(res(404)).mockResolvedValueOnce(res(201));
+    const out = await applyWorkspaceBindings(base(), { provisionBackingRg: true });
+    expect(methods()).toEqual(['GET', 'PUT']);
+    expect(out.backingRgProvision).toMatchObject({ status: 'provisioned', createdByLoom: true });
+    expect(out.backingRgProvision?.creationEvidence).toContain('PUT 201');
+  });
+
+  it('a pre-existing UNTAGGED RG is adopted: never PUT (not retagged), createdByLoom=false', async () => {
+    // Breaks if the PUT ran unconditionally: it would retag the customer's RG as Loom's.
+    arm.fetch.mockResolvedValueOnce(res(200, { tags: { team: 'x' } }));
+    const out = await applyWorkspaceBindings(base(), { provisionBackingRg: true });
+    expect(methods()).toEqual(['GET']);
+    expect(out.backingRgProvision).toMatchObject({ status: 'provisioned', createdByLoom: false, adopted: true });
+  });
+
+  it('an RG already tagged for this workspace self-heals without PUT and keeps the recorded flag', async () => {
+    const tags = { loomWorkspaceId: WS_ID, managedBy: 'csa-loom' };
+    arm.fetch.mockResolvedValue(res(200, { tags }));
+    const owned = ws({ domain: undefined, backingRgProvision: { status: 'provisioned', createdByLoom: true } });
+    expect((await applyWorkspaceBindings(owned, { provisionBackingRg: true })).backingRgProvision?.createdByLoom).toBe(true);
+    // Legacy (no flag) must not be upgraded to owned just because the tags match.
+    expect((await applyWorkspaceBindings(base(), { provisionBackingRg: true })).backingRgProvision?.createdByLoom).toBe(false);
+    expect(methods()).not.toContain('PUT');
+  });
+
+  it('a failed probe (403) creates nothing', async () => {
+    arm.fetch.mockResolvedValueOnce(res(403));
+    const out = await applyWorkspaceBindings(base(), { provisionBackingRg: true });
+    expect(out.backingRgProvision?.status).toBe('failed');
+    expect(methods()).toEqual(['GET']);
   });
 });
