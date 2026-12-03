@@ -124,3 +124,37 @@ test('workflow: cron after the suite, age bound passed, no discarded results', (
   }
   assert.match(w, /Refusing to purge while a suite owns workspaces/);
 });
+
+/** Lift the real APPLY decision block out of the workflow and execute it. */
+function decideApply(env) {
+  const m = /( {10}APPLY=false\n[\s\S]*?\n {10}fi\n)(?= {10}if \[\[ "\$APPLY")/.exec(wf());
+  assert.ok(m, 'APPLY decision block not found in the workflow');
+  const r = spawnSync('bash', ['-c', `set -eu\n${m[1]}\necho "$APPLY"`], {
+    env: { PATH: process.env.PATH, SCHEDULED_APPLY: 'false', ...env }, encoding: 'utf8',
+  });
+  assert.equal(r.status, 0, r.stderr);
+  return r.stdout.trim();
+}
+
+test('the SCHEDULE never applies while SCHEDULED_APPLY is false (input: schedule passes --apply)', () => {
+  assert.match(wf(), /^ {2}SCHEDULED_APPLY: 'false'$/m);
+  assert.equal(decideApply({ EVENT: 'schedule', DISPATCH_DRY_RUN: '' }), 'false');
+  // a schedule event must ignore a dispatch input even if one were present
+  assert.equal(decideApply({ EVENT: 'schedule', DISPATCH_DRY_RUN: 'false' }), 'false');
+});
+
+test('dispatch deletes only with dry_run=false; default and true stay dry (input: dispatch default flips)', () => {
+  assert.equal(decideApply({ EVENT: 'workflow_dispatch', DISPATCH_DRY_RUN: 'false' }), 'true');
+  assert.equal(decideApply({ EVENT: 'workflow_dispatch', DISPATCH_DRY_RUN: 'true' }), 'false');
+  assert.match(wf(), /dry_run:[\s\S]*?default: 'true'/);
+});
+
+test('the switch is one line: SCHEDULED_APPLY=true makes the schedule apply', () => {
+  assert.equal(decideApply({ EVENT: 'schedule', DISPATCH_DRY_RUN: '', SCHEDULED_APPLY: 'true' }), 'true');
+});
+
+test('dry-run summary lists names capped at 50 and states the total', () => {
+  assert.match(wf(), /head -n 50/);
+  assert.match(wf(), /Selected for purge/);
+  assert.match(wf(), /GITHUB_STEP_SUMMARY/);
+});

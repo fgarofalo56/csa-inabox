@@ -10,8 +10,11 @@ name: loom-uat-purge
 # purge never selects a workspace younger than MIN_AGE_HOURS, and it also refuses
 # to start while a loom-uat execution is Running.
 #
-# DRY-RUN is the script default; this workflow passes --apply on the schedule and
-# on dispatch unless `dry_run` is true.
+# The SCHEDULED run is a DRY-RUN report only, until the reviewed backlog cleanup
+# (#5615) is done (operator decision 2026-12-02). It lists what WOULD be deleted
+# in the job summary. Only a workflow_dispatch with dry_run=false deletes. The
+# follow-up that turns on scheduled auto-delete is the one line
+# `SCHEDULED_APPLY: 'false'` -> 'true' in the env block below.
 #
 # Boundary: Commercial only. Gov has its own estate and is NOT covered here
 # (cloud-parity.md: untested boundary, named as such).
@@ -41,6 +44,8 @@ env:
   LOOM_URL: ${{ vars.LOOM_VERIFY_URL || 'https://csa-loom.limitlessdata.ai' }}
   RG_NAME: rg-csa-loom-admin-centralus
   MIN_AGE_HOURS: '6'
+  # THE SWITCH: whether the SCHEDULE deletes. 'false' = dry-run report only.
+  SCHEDULED_APPLY: 'false'
 
 jobs:
   purge:
@@ -142,10 +147,26 @@ jobs:
       - name: Purge
         if: steps.pause.outputs.declared_paused != 'true'
         env:
-          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || 'false' }}
+          EVENT: ${{ github.event_name }}
+          DISPATCH_DRY_RUN: ${{ inputs.dry_run }}
           LOOM_AUTOMATION_OID: ${{ env.LOOM_AUTOMATION_OID }}
         run: |
           set -euo pipefail
           ARGS=(--account "$COSMOS_ACCOUNT" --resource-group "$RG_NAME" --min-age-hours "$MIN_AGE_HOURS")
-          if [[ "$DRY_RUN" != "true" ]]; then ARGS+=(--apply --yes); fi
-          bash scripts/csa-loom/purge-test-workspaces.sh "${ARGS[@]}"
+          APPLY=false
+          if [[ "$EVENT" == "workflow_dispatch" ]]; then
+            if [[ "$DISPATCH_DRY_RUN" == "false" ]]; then APPLY=true; fi
+          elif [[ "$SCHEDULED_APPLY" == "true" ]]; then
+            APPLY=true
+          fi
+          if [[ "$APPLY" == "true" ]]; then ARGS+=(--apply --yes); fi
+          LOG="$RUNNER_TEMP/purge.log"
+          bash scripts/csa-loom/purge-test-workspaces.sh "${ARGS[@]}" 2>&1 | tee "$LOG"
+          {
+            echo "### UAT workspace purge ($([[ "$APPLY" == "true" ]] && echo APPLY || echo 'DRY-RUN: nothing deleted'))"
+            grep -E '^(Workspaces total|Selected for purge|Matched but)' "$LOG"
+            echo ""
+            echo "Workspaces selected (first 50 shown; the total is the Selected count above):"
+            # grep exit 1 = no selected workspaces (a valid, empty list); >1 is a real error.
+            { grep -E '^  .+  id=' "$LOG" || test $? -eq 1; } | head -n 50
+          } >> "$GITHUB_STEP_SUMMARY"
