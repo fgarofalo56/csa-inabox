@@ -102,9 +102,9 @@ describe('cascade mode: shared lakehouse roots are never deleted', () => {
     await cascade(it1('lakehouse', prov({ container: 'silver', rootPath: 'lakehouses/sales' })));
     expect(deletePath.mock.calls).toEqual([['silver', 'lakehouses/sales/', true]]);
   });
-  it('no recorded root: the derived lakehouses/<name> path (2 segments) still deletes, as before', async () => {
+  it('no recorded root: the derived lakehouses/<name> path is NOT deleted (#5624; was "still deletes")', async () => {
     await cascade(it1('lakehouse', prov({ container: 'silver' }), 'i', 'Sales Lake'));
-    expect(deletePath.mock.calls).toEqual([['silver', 'lakehouses/Sales Lake/', true]]);
+    expect(deletePath).not.toHaveBeenCalled();
   });
 });
 
