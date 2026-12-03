@@ -113,3 +113,34 @@ test('the env names control-plane.bicep emits are the ones the service reads (li
   // Absent pool => absent env (a selector for a label no node carries would leave every engine Pending).
   assert.match(cp, /empty\(engineNodeLabel\) \? \[\]/);
 });
+
+// #5627 (second defect): ARM rejects "a new agent pool" inside a managed-cluster PUT on an EXISTING cluster (deploy-health 47206871300).
+// Breaking values: `engines` back inside agentPoolProfiles -> the two inline tests go RED; `egress` or `system` removed from the inline list
+// -> the pin goes RED (ARM would try to delete a live pool); the child resource loses `if (hasEngines)` / `parent: aks` -> the child test goes RED.
+test('agentPoolProfiles is EXACTLY [system, egress]: the pools live clusters already carry inline, and nothing new', () => {
+  const m = /^    agentPoolProfiles: \[([^\]]*)\]$/m.exec(aks);
+  assert.ok(m, 'agentPoolProfiles must be a literal list of the two pre-existing inline profiles (no concat, no conditional pool)');
+  assert.deepEqual(m[1].split(',').map((x) => x.trim()), ['systemPoolProfile', 'egressPoolProfile']);
+  assert.match(aks, /^var systemPoolProfile = \{\n  name: 'system'/m);
+  assert.match(aks, /^var egressPoolProfile = \{\n  name: 'egress'/m);
+});
+
+test('engines is NOT declared inline anywhere in aks.bicep', () => {
+  assert.doesNotMatch(aks, /enginesPoolProfile/, 'a var feeding agentPoolProfiles is back');
+  assert.doesNotMatch(aks, /name: 'engines'\n\s+mode: 'User'/, 'an inline profile literal for engines is back');
+  // Positive pair: the pool is still declared, as the child resource.
+  assert.match(aks, /resource enginesAgentPool 'Microsoft\.ContainerService\/managedClusters\/agentPools@[\d-]+'/);
+});
+
+test('the engines child agentPool has parent aks, the hasEngines condition, mode User, autoscale bounds, and the lifted label and taint', () => {
+  const m = /resource enginesAgentPool '[^']+' = if \(hasEngines\) \{\n([\s\S]*?)\n\}\n/.exec(aks);
+  assert.ok(m, 'engines child resource with `if (hasEngines)` not found');
+  const b = m[1];
+  assert.match(b, /^  parent: aks$/m);
+  assert.match(b, /^  name: 'engines'$/m);
+  assert.match(b, /mode: 'User'/);
+  assert.match(b, /enableAutoScaling: true/);
+  for (const k of ['vmSize', 'count', 'minCount', 'maxCount']) assert.match(b, new RegExp(`${k}: enginesPool\\.${k}\\b`), k);
+  assert.match(b, /nodeLabels: \{ '\$\{enginesLabel\.key\}': enginesLabel\.value \}/);
+  assert.match(b, /nodeTaints: isolateEnginesPool \? /);
+});
