@@ -22,7 +22,7 @@ import type { Cloud } from '../config.js';
 import type { StampDoc, TenantDoc } from '../registry/types.js';
 import type { Collection } from '../store/types.js';
 import { JDBC_AUTH_PLUGIN, IDENTITY_NAME } from './fhir-tenant-config.js';
-import { CONTENT_HASH_TABLE, dicomBlobEndpoint, ENSURE_STORAGE_KIND, ensureStorageHandler, PIXEL_CONTAINER, STORAGE_SUFFIX_BY_CLOUD, type ContentHashHost, type DicomStorageHost } from './dicom-tenant-storage.js';
+import { CONTENT_HASH_TABLE, dicomBlobEndpoint, dicomStoragePathFormat, ENSURE_STORAGE_KIND, ensureStorageHandler, PIXEL_CONTAINER, STORAGE_SUFFIX_BY_CLOUD, type ContentHashHost, type DicomStorageHost } from './dicom-tenant-storage.js';
 import { classifyArm, stampResourceGroup, tenantNames, type TenantArm } from './tenant-arm.js';
 import { JobFailure, TENANT_ENGINE_GROUP, type JobContext, type JobHandler } from './types.js';
 
@@ -119,6 +119,15 @@ export function storageTokenScript(): string {
   ].join('\n');
 }
 
+/**
+ * dcm4chee-arc-light 5.35.2 `ArchiveCtrl` (`@Path("/ctrl")`, `@POST @Path("reload")`): re-reads the device configuration from LDAP, so the next
+ * store/retrieve session builds its jclouds Storage from the rewritten descriptor. The `unsecure` WAR has no auth on it: the NetworkPolicy
+ * (renderArchivePolicy) is the only control.
+ */
+export function archiveReloadUrl(tenantId: string): string {
+  return `http://${dicomNames(tenantId).archive}:${ARCHIVE_PORT}/dcm4chee-arc/ctrl/reload`;
+}
+
 /** The pod template shared by the refresher CronJob and the one-shot Job created from it, so the first write and every refresh are the same code path. */
 function refresherPodSpec(i: RenderInput): Record<string, unknown> {
   const n = dicomNames(i.spec.tenantId);
@@ -152,6 +161,8 @@ function refresherPodSpec(i: RenderInput): Record<string, unknown> {
           { name: 'BLOB_ENDPOINT', value: i.spec.blob.endpoint },
           { name: 'STORAGE_SUFFIX', value: i.spec.blob.suffix },
           { name: 'BLOB_CONTAINER', value: i.spec.blob.container },
+          { name: 'STORAGE_PATH_FORMAT', value: dicomStoragePathFormat(i.spec.tenantId) },
+          { name: 'ARCHIVE_RELOAD_URL', value: archiveReloadUrl(i.spec.tenantId) },
           { name: 'TOKEN_FILE', value: '/work/token' },
         ],
         securityContext: sec,
@@ -314,7 +325,10 @@ export function renderDicomManifest(i: RenderInput): string {
   return JSON.stringify(list);
 }
 
-/** Ingress to the archive: ONLY this tenant's gateway pods, on 8080 only. 2575 (HL7) and 11112 (DIMSE) are admitted to nobody. */
+/**
+ * Ingress to the archive: this tenant's gateway pods and its refresher pod (for the bounded config reload), on 8080 only.
+ * 2575 (HL7) and 11112 (DIMSE) are admitted to nobody. The refresher peer has the same shape renderLdapPolicy uses.
+ */
 export function renderArchivePolicy(tenantId: string, ns: string, labels: Record<string, string>): Record<string, unknown> {
   const n = dicomNames(tenantId);
   return {
@@ -324,7 +338,15 @@ export function renderArchivePolicy(tenantId: string, ns: string, labels: Record
     spec: {
       podSelector: { matchLabels: { app: n.archive, [TENANT_LABEL]: tenantId } },
       policyTypes: ['Ingress'],
-      ingress: [{ from: [{ podSelector: { matchLabels: { [GATEWAY_NAME_LABEL.key]: GATEWAY_NAME_LABEL.value, [TENANT_LABEL]: tenantId } } }], ports: [{ protocol: 'TCP', port: ARCHIVE_PORT }] }],
+      ingress: [
+        {
+          from: [
+            { podSelector: { matchLabels: { [GATEWAY_NAME_LABEL.key]: GATEWAY_NAME_LABEL.value, [TENANT_LABEL]: tenantId } } },
+            { podSelector: { matchLabels: { app: n.refresher, [TENANT_LABEL]: tenantId } } },
+          ],
+          ports: [{ protocol: 'TCP', port: ARCHIVE_PORT }],
+        },
+      ],
     },
   };
 }
