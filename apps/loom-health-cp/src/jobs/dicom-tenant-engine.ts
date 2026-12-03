@@ -21,6 +21,7 @@ import { z } from 'zod';
 import type { Cloud } from '../config.js';
 import type { StampDoc, TenantDoc } from '../registry/types.js';
 import type { Collection } from '../store/types.js';
+import { podPlacement, type EnginePlacement } from './engine-placement.js';
 import { JDBC_AUTH_PLUGIN, IDENTITY_NAME } from './fhir-tenant-config.js';
 import { CONTENT_HASH_TABLE, dicomBlobEndpoint, dicomStoragePathFormat, ENSURE_STORAGE_KIND, ensureStorageHandler, PIXEL_CONTAINER, STORAGE_SUFFIX_BY_CLOUD, type ContentHashHost, type DicomStorageHost } from './dicom-tenant-storage.js';
 import { classifyArm, stampResourceGroup, tenantNames, type TenantArm } from './tenant-arm.js';
@@ -86,6 +87,8 @@ export interface RenderInput {
   images: DicomEngineImages;
   namespace: string;
   postgresFqdn: string;
+  /** Engines node pool selector and toleration (#5627); undefined on a stamp without the pool. */
+  placement?: EnginePlacement;
 }
 
 /** Hardened defaults, identical to apps/loom-health-dicom/chart/values.yaml (a test lifts both and compares). */
@@ -138,6 +141,7 @@ export function archiveReloadUrl(tenantId: string): string {
 function refresherPodSpec(i: RenderInput): Record<string, unknown> {
   const n = dicomNames(i.spec.tenantId);
   return {
+    ...podPlacement(i.placement),
     serviceAccountName: n.archive,
     restartPolicy: 'Never',
     securityContext: { runAsNonRoot: false, seccompProfile: { type: 'RuntimeDefault' } },
@@ -219,6 +223,7 @@ export function renderDicomManifest(i: RenderInput): string {
           template: {
             metadata: { labels: { app: n.ldap, [TENANT_LABEL]: t } },
             spec: {
+              ...podPlacement(i.placement),
               containers: [
                 {
                   name: 'ldap',
@@ -254,6 +259,7 @@ export function renderDicomManifest(i: RenderInput): string {
           template: {
             metadata: { labels: archivePod },
             spec: {
+              ...podPlacement(i.placement),
               serviceAccountName: n.archive,
               initContainers: [
                 {
@@ -461,6 +467,10 @@ export interface DicomEngineHost {
   /** Delete the gateway objects (idempotent). Runs BEFORE removeEngine: nothing may serve a tenant whose archive is going away. */
   removeGateway(tenantId: string): Promise<void>;
   readEngine(tenantId: string): Promise<DicomEngineRead>;
+  /** The engines node pool placement this host renders (#5627); the placement reconciler hashes it. Absent = no pool. */
+  readonly enginePlacement?: EnginePlacement;
+  /** Tenant gateways of a stamp and the placement term each was applied with (#5627). Absent on a host that cannot list. */
+  listGatewayPlacements?(stampId: string): Promise<Array<{ tenantId: string; placement: string }>>;
   /** Delete every object of the engine (idempotent) and read the removal back. */
   removeEngine(tenantId: string): Promise<void>;
 }
