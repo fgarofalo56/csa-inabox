@@ -60,17 +60,19 @@ beforeEach(() => {
 
 describe('bulk-delete keyed receipts survive hostile workspace ids (js/remote-property-injection)', () => {
   it.each([['__proto__'], ['constructor']])('id %s is neither dropped nor pollutes the prototype', async (hostile) => {
-    // Breaks if per-id receipts go into a plain `{}`: `{}['__proto__'] = [...]`
-    // swaps the prototype and the key vanishes from JSON (dropped), and the
-    // `orphans` key set would then lack the id.
+    // Breaks if the id is used as an object KEY (a plain `{}` drops `__proto__`
+    // from JSON) or an entry loses its workspaceId: the hostile id must come
+    // back as a VALUE on every entry. `teardown` (safeRecord, unchanged from
+    // main) must still keep it as an own key.
     teardownBindings.mockResolvedValue(bad);
     const res = await BULK({ json: async () => ({ ids: [hostile], cascade: true }) } as any);
     const j = JSON.parse(JSON.stringify(await res.json()));
-    for (const field of ['orphans', 'bindingsTeardown', 'teardown']) {
-      expect(Object.keys(j[field])).toEqual([hostile]);
-      expect(Object.getPrototypeOf(j[field])).toBe(Object.prototype);
-    }
-    expect(Array.isArray(j.orphans[hostile])).toBe(true);
+    expect(Object.keys(j.teardown)).toEqual([hostile]);
+    expect(Object.getPrototypeOf(j.teardown)).toBe(Object.prototype);
+    expect(j.bindingsTeardown).toHaveLength(2); // both results of `bad`
+    expect(j.orphans).toHaveLength(1); // only the error result
+    for (const e of [...j.bindingsTeardown, ...j.orphans]) expect(e.workspaceId).toBe(hostile);
+    expect(j.orphans[0].error).toBe('purview 500');
     expect(({} as any).kind).toBeUndefined(); // global prototype untouched
     expect(j.deleted).toEqual([hostile]);
   });

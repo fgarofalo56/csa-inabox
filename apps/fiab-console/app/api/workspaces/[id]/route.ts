@@ -210,7 +210,7 @@ export async function DELETE(req: NextRequest, props: { params: Promise<{ id: st
     // #5612 - remove the Purview entity + marketplace listing create registered
     // and, on cascade, the Loom-created backing RG. Failures are reported as
     // orphans (never swallowed); they do not block the delete.
-    const bindingsTeardown = await teardownWorkspaceBindings(ws, { cascade });
+    const bindingsTeardown = (await teardownWorkspaceBindings(ws, { cascade })).map((r) => ({ workspaceId: ws.id, ...r }));
     const orphans = bindingsTeardown.filter((r) => r.result === 'error');
     if (orphans.length) {
       console.warn(`[workspace-delete] ${orphans.length} binding(s) left behind for ${logSafe(ws.id)}`);

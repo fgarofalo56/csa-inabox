@@ -248,8 +248,8 @@ export async function POST(req: NextRequest) {
   // Workspace ids are request-derived (CodeQL #627).
   const teardown = safeRecord<TeardownOutcome[]>();
   // #5612 - per-workspace binding teardown receipts + the ones that FAILED (orphans).
-  const bindingsTeardown = safeRecord<TeardownResourceResult[]>();
-  const orphans = safeRecord<TeardownResourceResult[]>();
+  const bindingsTeardown: Array<TeardownResourceResult & { workspaceId: string }> = [];
+  const orphans: Array<TeardownResourceResult & { workspaceId: string }> = [];
   // #3838 §3 — the budget clock. Started before the first access resolution so it bounds
   // the WHOLE loop, including the resolver work, not just the deletes.
   const startedAt = Date.now();
@@ -299,9 +299,9 @@ export async function POST(req: NextRequest) {
       const ws: Workspace = access.workspace;
       const receipts = await deleteOne(ws, cascade);
       if (receipts.teardown) teardown[id] = receipts.teardown;
-      if (receipts.bindings.length) bindingsTeardown[id] = receipts.bindings;
+      for (const r of receipts.bindings) bindingsTeardown.push({ workspaceId: id, ...r });
       const left = receipts.bindings.filter((r) => r.result === 'error');
-      if (left.length) orphans[id] = left;
+      for (const r of left) orphans.push({ workspaceId: id, ...r });
       deleted.push(id);
     } catch (e: any) {
       failed.push({ id, error: e?.message || 'delete_failed' });
@@ -330,10 +330,10 @@ export async function POST(req: NextRequest) {
     ...(notAttempted.length > 0
       ? { budgetExhausted: true, notAttempted, elapsedMs: Date.now() - startedAt }
       : {}),
-    ...(cascade ? { teardown: teardown } : {}),
-    ...(Object.keys(bindingsTeardown).length ? { bindingsTeardown: bindingsTeardown } : {}),
-    ...(Object.keys(orphans).length
-      ? { orphans, warning: `${Object.keys(orphans).length} deleted workspace(s) left registrations/resources orphaned; see orphans.` }
+    ...(cascade ? { teardown } : {}),
+    ...(bindingsTeardown.length ? { bindingsTeardown } : {}),
+    ...(orphans.length
+      ? { orphans, warning: `${new Set(orphans.map((o) => o.workspaceId)).size} deleted workspace(s) left registrations/resources orphaned; see orphans.` }
       : {}),
   });
 }
