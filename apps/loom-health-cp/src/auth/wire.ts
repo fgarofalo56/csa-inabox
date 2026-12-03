@@ -9,6 +9,7 @@ import { DefaultAzureCredential } from '@azure/identity';
 import { createRemoteJWKSet } from 'jose';
 import type { Config } from '../config.js';
 import { jwksUrl } from '../middleware/auth.js';
+import { tenantBases } from '../pdp/pdp-stamp-data.js';
 import { cachingJwksFetcher, httpsJwksFetcher } from './backend-auth.js';
 import { TOKEN_EXCHANGE_SCOPE_BY_CLOUD } from './clouds.js';
 import type { AuthServerConfig } from './config.js';
@@ -56,6 +57,8 @@ export function authServerInitFromConfig(cfg: Config, a: AuthServerConfig): Auth
   const getToken = async (scope: string): Promise<string> => (await credential.getToken(scope)).token;
   const stores = createCosmosAuthStores(cfg);
   const fhirBaseFor = (tenant: string): string => `${a.fhirEdgeBase}/${tenant}/fhir`;
+  // The DICOM audience (#5555): index 1 of the PDP's own tenantBases, so token aud and bundle bases cannot drift.
+  const dicomBaseFor = (tenant: string): string => tenantBases(a.fhirEdgeBase, tenant)[1] as string;
   return {
     issuer: a.issuer,
     cloud: cfg.cloud,
@@ -82,6 +85,7 @@ export function authServerInitFromConfig(cfg: Config, a: AuthServerConfig): Auth
       getToken,
     }),
     fhirBaseFor,
+    dicomBaseFor,
     // SMART fhirUser from the operator-managed mapping (#5454 A4); same base as the token audience.
     resolveFhirUser: createFhirUserResolver(stores.fhirUsers, fhirBaseFor),
     fetchJwks: cachingJwksFetcher(httpsJwksFetcher(), () => new Date()),
