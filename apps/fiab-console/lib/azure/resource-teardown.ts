@@ -39,7 +39,6 @@ import { asaJobNameForItem } from '@/lib/azure/asa-job-name';
 import { deleteMonitorActivatorRule } from '@/lib/azure/activator-monitor';
 import { deletePipeline as adfDeletePipeline, deleteAdfCdc } from '@/lib/azure/adf-client';
 import {
-  deleteUcCatalog,
   deleteJob as dbxDeleteJob,
   deleteWarehouse as dbxDeleteWarehouse,
   permanentDeleteCluster,
@@ -85,7 +84,9 @@ export interface TeardownOptions {
    * deleted only when the item's persisted state NAMES it. Every fallback that
    * derives a name from the display name or the item id is disabled, and a
    * recorded ref that points at a SHARED resource (the shared dedicated SQL
-   * pool, the workspace-monitor database) is skipped rather than deleted. The
+   * pool, the workspace-monitor database) is skipped rather than deleted; that
+   * shared-object protection (#5622) is UNCONDITIONAL, applying in every mode
+   * including the cascade (`recordedOnly` only governs name derivation). The
    * workspace-delete cascade keeps its historical derive-on-missing behaviour
    * (default `false`) because the operator opted into `?cascade=true`.
    */
@@ -340,7 +341,7 @@ export async function teardownItemBackend(
       const rootSegments = rootPath ? rootPath.split('/').length : 0;
       if (rawRoot.replace(/\\/g, '/').split('/').some((s) => s.trim() === '..')) {
         push(skip('adls-path', `${container || '(unknown)'}/${rawRoot}`, 'The recorded ADLS root contains a ".." segment; refused, data left in place.'));
-      } else if (recordedOnly && rootSegments < 2) {
+      } else if (rootSegments < 2) {
         // A single segment is a top-level folder shared by the container, and an
         // empty root is the container itself.
         push(skip('adls-path', container || '(unknown)', rootSegments === 0
@@ -388,11 +389,11 @@ export async function teardownItemBackend(
       const shared = process.env.LOOM_SYNAPSE_DEDICATED_POOL;
       if (!db) {
         push(skip('synapse-dedicated-sql-pool', '(unknown)', 'No dedicated SQL pool recorded on the item state.'));
-      } else if (recordedOnly && !shared) {
+      } else if (!shared) {
         // The shared-pool env is the only way to tell a per-item pool from the
         // shared one. Unset means "cannot tell", and unknown is not deletable.
         push(skip('synapse-dedicated-sql-pool', db, 'LOOM_SYNAPSE_DEDICATED_POOL is not set, so it cannot be verified that the recorded pool is not the shared one; pool retained.'));
-      } else if (shared && db === shared) {
+      } else if (shared && db.toLowerCase() === shared.toLowerCase()) {
         push(
           skip(
             'synapse-dedicated-sql-pool',
@@ -410,7 +411,7 @@ export async function teardownItemBackend(
     case 'kql-database':
     case 'eventhouse': {
       const db = sid(item, 'database') || st(item, 'databaseName') || resourceId(item);
-      if (db && recordedOnly && isSharedAdxDatabase(db)) {
+      if (db && isSharedAdxDatabase(db)) {
         push(skip('adx-database', db, 'The recorded database is the shared workspace-monitor database; retained.'));
       } else if (db) {
         // Deleting the ADX database drops its tables + any child data connections.
@@ -532,7 +533,10 @@ export async function teardownItemBackend(
     // --- Mirrored Databricks → Unity Catalog catalog --------------------------
     case 'mirrored-databricks': {
       const cat = resourceId(item) || sid(item, 'catalog') || sid(item, 'catalogName');
-      if (cat) push(await attempt('databricks-uc-catalog', cat, () => deleteUcCatalog(cat, true)));
+      // MOUNTED, not owned (#5622 review): the provisioner attaches a user-picked EXISTING
+      // Unity Catalog and only validates it + self-grants Loom read privileges. Force-dropping
+      // it would destroy the customer's source catalog and every table in it. Never deleted.
+      if (cat) push(skip('databricks-uc-catalog', cat, 'The Unity Catalog is mounted, not owned by Loom (the provisioner attaches an existing catalog); it was NOT deleted.'));
       else push(skip('databricks-uc-catalog', '(unknown)', 'No UC catalog recorded on the item state.'));
       break;
     }
@@ -614,7 +618,7 @@ export async function teardownItemBackend(
       const mlvSegs = parsed ? parsed.path.split('/') : [];
       if (parsed && mlvSegs.some((s) => s === '..' || s === '.' || s === '')) {
         push(skip('adls-path', `${parsed.container}/${parsed.path}`, 'The recorded Delta path has an empty, "." or ".." segment; refused, data left in place.'));
-      } else if (parsed && recordedOnly && mlvSegs.length < 2) {
+      } else if (parsed && mlvSegs.length < 2) {
         push(skip('adls-path', `${parsed.container}/${parsed.path}`, 'The recorded Delta path has fewer than 2 segments (could be a shared top-level folder); data left in place.'));
       } else if (parsed) {
         push(
@@ -650,7 +654,7 @@ export async function teardownItemBackend(
     // --- Workspace monitor → ADX usage/perf database --------------------------
     case 'workspace-monitor': {
       const db = sid(item, 'database') || resourceId(item);
-      if (db && recordedOnly && isSharedAdxDatabase(db)) {
+      if (db && isSharedAdxDatabase(db)) {
         // The monitor DB is a platform-wide constant (workspace-monitor.ts
         // MONITOR_DB), not per item: one item's delete must not drop it.
         push(skip('adx-database', db, 'The workspace-monitor database is shared by the whole platform; retained.'));
