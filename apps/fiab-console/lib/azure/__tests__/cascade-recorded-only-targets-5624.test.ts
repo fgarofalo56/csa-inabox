@@ -40,7 +40,10 @@ vi.mock('@/lib/azure/stream-analytics-client', () => ({
 }));
 vi.mock('@/lib/azure/activator-monitor', () => ({
   deleteMonitorActivatorRule: (...a: any[]) => deleteMonitorActivatorRule(...a),
+  LOOM_RULE_TAG_ITEM_ID: 'loom-item-id',
 }));
+let liveRules: Array<{ name: string; tags?: Record<string, string> }> = [];
+vi.mock('@/lib/azure/monitor-client', () => ({ listScheduledQueryRules: async () => liveRules }));
 vi.mock('@/lib/azure/adf-client', () => ({
   deletePipeline: (...a: any[]) => adfDeletePipeline(...a),
   deleteAdfCdc: (...a: any[]) => deleteAdfCdc(...a),
@@ -72,6 +75,7 @@ const rows = (o: Awaited<ReturnType<typeof cascade>>) => o.flatMap((x) => x.reso
 
 beforeEach(() => {
   vi.clearAllMocks();
+  liveRules = [];
 });
 
 describe('lakehouse: no recorded root => never lakehouses/<displayName>', () => {
@@ -163,6 +167,23 @@ describe('user-editable top-level state is never a delete target', () => {
     expect(permanentDeleteCluster).toHaveBeenCalledWith('mine');
     expect(deleteWorkspaceObject).toHaveBeenCalledWith('/Shared/mine', true);
     expect(deleteIndex).toHaveBeenCalledWith('mine-idx', undefined);
+  });
+});
+
+describe('activator: live rules are deleted only on a loom-item-id TAG match', () => {
+  it('NEGATIVE: a rule tagged for another item (named like a user-edited rules[] entry) is not deleted', async () => {
+    liveRules = [{ name: 'victim-rule', tags: { 'loom-item-id': 'other-item' } }, { name: 'untagged-rule' }];
+    await cascade(mk('activator', { rules: [{ azureRuleName: 'victim-rule' }, { azureRuleName: 'untagged-rule' }] }));
+    expect(deleteMonitorActivatorRule).not.toHaveBeenCalled();
+  });
+  it('POSITIVE: rules tagged with THIS item id are deleted, and only those', async () => {
+    liveRules = [
+      { name: 'mine-a', tags: { 'loom-item-id': 'item-1' } },
+      { name: 'mine-b', tags: { 'loom-item-id': 'item-1' } },
+      { name: 'theirs', tags: { 'loom-item-id': 'other-item' } },
+    ];
+    await cascade(mk('activator', {}));
+    expect(deleteMonitorActivatorRule.mock.calls.map((c) => c[0]).sort()).toEqual(['mine-a', 'mine-b']);
   });
 });
 

@@ -37,8 +37,9 @@ import { deleteKustoDatabase } from '@/lib/azure/kusto-arm-client';
 import { deleteEventHub } from '@/lib/azure/eventhubs-client';
 import { deleteStreamingJob, getJobTags, readAsaConfig } from '@/lib/azure/stream-analytics-client';
 import { asaJobNameForItem } from '@/lib/azure/asa-job-name';
-import { deleteMonitorActivatorRule } from '@/lib/azure/activator-monitor';
-import { deletePipeline as adfDeletePipeline, deleteAdfCdc } from '@/lib/azure/adf-client';
+import { deleteMonitorActivatorRule, LOOM_RULE_TAG_ITEM_ID } from '@/lib/azure/activator-monitor';
+import { deletePipeline as adfDeletePipelineRaw, deleteAdfCdc } from '@/lib/azure/adf-client';
+import { withFactoryOverride } from '@/lib/azure/adf-factory-context';
 import {
   deleteJob as dbxDeleteJob,
   deleteWarehouse as dbxDeleteWarehouse,
@@ -230,6 +231,21 @@ async function attemptDelete(
     }
     return { kind, ref, result: 'error', error: msg.slice(0, 300) };
   }
+}
+
+/**
+ * ADF pipeline delete in the factory the receipt recorded (#5624): auto-bind may
+ * create the pipeline in a discovered factory that is not the env default, and a
+ * same-named pipeline in the default factory is not this item's.
+ */
+function adfDeleteRecorded(item: TeardownItem, name: string): Promise<void> {
+  const factoryName = sid(item, 'factoryName');
+  const subscriptionId = sid(item, 'factorySubscriptionId');
+  const resourceGroup = sid(item, 'factoryResourceGroup');
+  if (factoryName && subscriptionId && resourceGroup) {
+    return withFactoryOverride({ factoryName, subscriptionId, resourceGroup }, () => adfDeletePipelineRaw(name));
+  }
+  return adfDeletePipelineRaw(name);
 }
 
 function skip(kind: string, ref: string, reason: string): TeardownResourceResult {
@@ -461,12 +477,31 @@ export async function teardownItemBackend(
     // --- Activator → Azure Monitor scheduled-query alert rule(s) --------------
     case 'activator': {
       // `state.rules[].azureRuleName` is a top-level, user-editable key: never
-      // read, in any mode (only the receipt's last authored rule is trusted).
+      // read, in any mode. Targets are (1) the receipt's last authored rule and,
+      // in the cascade, (2) every LIVE rule whose ARM tag `loom-item-id` equals
+      // this item's id. The tag is stamped server-side at authoring time and is
+      // conclusive both ways (a name is only a label), so a user cannot aim this
+      // at another item's rule. #5624.
       const names: string[] = [];
       const rid = resourceId(item); // last authored azureRuleName
-      if (names.length === 0 && rid) names.push(rid);
+      if (rid) names.push(rid);
+      if (!recordedOnly) {
+        try {
+          const { listScheduledQueryRules } = await import('@/lib/azure/monitor-client');
+          for (const r of await listScheduledQueryRules()) {
+            if (r?.name && r.tags?.[LOOM_RULE_TAG_ITEM_ID] === item.id && !names.includes(r.name)) names.push(r.name);
+          }
+        } catch (e: any) {
+          push({
+            kind: 'monitor-alert-rule',
+            ref: '(listing)',
+            result: 'error',
+            error: `Could not list Azure Monitor rules to find this activator's tagged rules (${(e?.message || String(e)).slice(0, 200)}); none were deleted by tag.`,
+          });
+        }
+      }
       if (names.length === 0) {
-        push(skip('monitor-alert-rule', '(unknown)', 'No Azure Monitor alert rules recorded on the item state.'));
+        push(skip('monitor-alert-rule', '(unknown)', 'No Azure Monitor alert rule is recorded or tagged for this item; retained.'));
       }
       for (const name of names) {
         push(await attempt('monitor-alert-rule', name, () => deleteMonitorActivatorRule(name)));
@@ -483,7 +518,7 @@ export async function teardownItemBackend(
     }
     case 'adf-pipeline': {
       const name = sid(item, 'pipelineName') || resourceId(item);
-      if (name) push(await attempt('adf-pipeline', name, () => adfDeletePipeline(name)));
+      if (name) push(await attempt('adf-pipeline', name, () => adfDeleteRecorded(item, name)));
       else push(skip('adf-pipeline', '(unknown)', 'No pipeline name recorded on the item state.'));
       break;
     }
@@ -492,7 +527,7 @@ export async function teardownItemBackend(
       if (!name) {
         push(skip('data-pipeline', '(unknown)', 'No pipeline name recorded on the item state.'));
       } else if (routeBe === 'adf') {
-        push(await attempt('adf-pipeline', name, () => adfDeletePipeline(name)));
+        push(await attempt('adf-pipeline', name, () => adfDeleteRecorded(item, name)));
       } else {
         push(await attempt('synapse-pipeline', name, () => synapseDeletePipeline(name)));
       }
