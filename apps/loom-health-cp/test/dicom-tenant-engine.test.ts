@@ -54,13 +54,16 @@ const IDN = tenantNames(STAMP, SLUG).identityName;
 const CLIENT = '11111111-2222-3333-4444-555555555555';
 const PRINCIPAL = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
 const DIGEST = (c: string) => `acr.example/loom-health-dicom@sha256:${c.repeat(64)}`;
-const IMAGES = { archive: DIGEST('a'), ldap: DIGEST('b'), pgClient: DIGEST('c') };
+const IMAGES = { archive: DIGEST('a'), ldap: DIGEST('b'), pgClient: DIGEST('c'), gateway: DIGEST('d') };
+const PDP_URL = 'http://loom-health-pdp.loom-health.svc.cluster.local';
+const NONE: DicomEngineRead = { archivePresent: false, ldapPresent: false, refresherPresent: false, gatewayPresent: false };
 
 const spec = (slug = SLUG): DicomEngineSpec => ({
   tenantId: slug,
   databaseName: tenantNames(STAMP, slug).databaseName,
   identity: { name: tenantNames(STAMP, slug).identityName, clientId: CLIENT, principalId: PRINCIPAL },
   blob: { account: ACCT, endpoint: `https://${ACCT}.blob.core.windows.net`, suffix: STORAGE_SUFFIX_BY_CLOUD.commercial, container: 'pixel' },
+  stampBaseUrl: 'https://x.example',
 });
 
 type Item = { kind: string; metadata: { name: string; labels?: Record<string, string>; annotations?: Record<string, string> }; spec: any };
@@ -270,7 +273,7 @@ class FakeEngine implements DicomEngineHost {
   /** What ensureDatabaseAccess produces; a test sets a wrong shape to prove the read-back is not trusted blindly. */
   afterEnsure: DicomAccessReadback = { roleExists: true, connectableDatabases: [DB], tablePrivileges: ['INSERT', 'SELECT'], updatableColumns: ['last_verified_at'] };
   mode: 'created' | 'refreshed' = 'created';
-  present: DicomEngineRead = { archivePresent: false, ldapPresent: false, refresherPresent: false };
+  present: DicomEngineRead = { ...NONE };
   removeLeavesArchive = false;
   restarts: boolean[] = [];
   specs: DicomEngineSpec[] = [];
@@ -289,7 +292,20 @@ class FakeEngine implements DicomEngineHost {
   async applyEngine(s: DicomEngineSpec): Promise<void> {
     this.calls.push('apply');
     this.specs.push(s);
-    this.present = { archivePresent: true, ldapPresent: true, refresherPresent: true };
+    this.present = { archivePresent: true, ldapPresent: true, refresherPresent: true, gatewayPresent: this.present.gatewayPresent };
+  }
+  gatewayApplies = 0;
+  async applyGateway(): Promise<void> {
+    this.calls.push('applyGateway');
+    this.gatewayApplies++;
+    this.present = { ...this.present, gatewayPresent: true };
+  }
+  async rolloutGateway(): Promise<void> {
+    this.calls.push('rolloutGateway');
+  }
+  async removeGateway(): Promise<void> {
+    this.calls.push('removeGateway');
+    this.present = { ...this.present, gatewayPresent: false };
   }
   async syncDescriptor(): Promise<{ mode: 'created' | 'refreshed' }> {
     this.calls.push('sync');
@@ -305,7 +321,7 @@ class FakeEngine implements DicomEngineHost {
   }
   async removeEngine(): Promise<void> {
     this.calls.push('removeEngine');
-    if (!this.removeLeavesArchive) this.present = { archivePresent: false, ldapPresent: false, refresherPresent: false };
+    if (!this.removeLeavesArchive) this.present = { ...NONE, gatewayPresent: this.present.gatewayPresent };
   }
 }
 
@@ -333,7 +349,7 @@ describe('dicom-tenant.ensure-engine', () => {
     const { engine, run } = jobsRig();
     const job = await run(ENSURE_ENGINE_KIND, 'k1');
     expect(job.state, JSON.stringify(job.error)).toBe('succeeded');
-    expect(engine.calls).toEqual(['readAccess', 'ensureAccess', 'readAccess', 'apply', 'sync', 'rollout', 'readEngine']);
+    expect(engine.calls).toEqual(['readAccess', 'ensureAccess', 'readAccess', 'apply', 'sync', 'rollout', 'applyGateway', 'rolloutGateway', 'readEngine']);
     expect(engine.restarts).toEqual([true]); // breaks if a freshly created descriptor does not restart the archive
     expect(engine.specs[0]?.identity).toEqual({ name: IDN, clientId: CLIENT, principalId: PRINCIPAL });
     expect(engine.specs[0]?.blob.endpoint).toBe(`https://${ACCT}.blob.core.windows.net`);
@@ -399,12 +415,12 @@ describe('dicom-tenant.teardown', () => {
     const { engine, run } = jobsRig({ tenantStatus: 'destroying' });
     const job = await run(TEARDOWN_KIND, 'd1', { confirmTenantId: SLUG });
     expect(job.state, JSON.stringify(job.error)).toBe('succeeded');
-    expect(engine.calls).toEqual(['removeEngine', 'readEngine', 'removeAccess', 'readAccess']); // breaks if the principal is dropped while the engine may still use it
+    expect(engine.calls).toEqual(['removeGateway', 'removeEngine', 'readEngine', 'removeAccess', 'readAccess']); // breaks if the principal is dropped while the engine may still use it
   });
   it('an engine object left behind fails closed and the principal is KEPT', async () => {
     const { engine, run } = jobsRig({ tenantStatus: 'destroying' });
     engine.removeLeavesArchive = true;
-    engine.present = { archivePresent: true, ldapPresent: false, refresherPresent: false };
+    engine.present = { ...NONE, archivePresent: true };
     const job = await run(TEARDOWN_KIND, 'd1', { confirmTenantId: SLUG });
     expect(job.error?.code).toBe('teardown_incomplete');
     expect(engine.calls).not.toContain('removeAccess');
@@ -446,7 +462,7 @@ function hostRig(script: (cmd: string) => { exitCode: number; logs: string }) {
       return 'LOOM_ROLE_EXISTS=t\nLOOM_ROLE_DB=' + DB + '\nLOOM_PRIV=INSERT\nLOOM_PRIV=SELECT\nLOOM_COLUPD=last_verified_at\nLOOM_PG_DONE=1';
     },
   };
-  const host = new RunCommandDicomEngineHost({ run, target: async () => TARGET, pg, images: IMAGES, sleep: async () => {}, jobPollMs: 0, jobMaxPolls: 3 });
+  const host = new RunCommandDicomEngineHost({ run, target: async () => TARGET, pg, images: IMAGES, pdpUrl: PDP_URL, sleep: async () => {}, jobPollMs: 0, jobMaxPolls: 3 });
   return { host, cmds, pgSteps };
 }
 
@@ -532,7 +548,7 @@ describe('RunCommandDicomEngineHost', () => {
 
   it('read: reports which of the three objects exist, by exact name (a prefix match would credit another tenant)', async () => {
     const r = hostRig(() => ({ exitCode: 0, logs: `deployment.apps/${n.archive}\ncronjob.batch/${n.refresher}-extra\n` }));
-    expect(await r.host.readEngine(SLUG)).toEqual({ archivePresent: true, ldapPresent: false, refresherPresent: false });
+    expect(await r.host.readEngine(SLUG)).toEqual({ ...NONE, archivePresent: true });
   });
 
   it('PostgreSQL: ensure sends the principal steps AND the grant in one job; read parses the markers', async () => {
@@ -546,12 +562,12 @@ describe('RunCommandDicomEngineHost', () => {
 
   it('PostgreSQL: a read-back that printed no LOOM_ROLE_EXISTS is "not established", not "absent"', async () => {
     const run: AksRunCommand = { run: async () => ({ exitCode: 0, logs: '' }) };
-    const host = new RunCommandDicomEngineHost({ run, target: async () => TARGET, pg: { runPgJob: async () => 'LOOM_PG_DONE=1' }, images: IMAGES });
+    const host = new RunCommandDicomEngineHost({ run, target: async () => TARGET, pg: { runPgJob: async () => 'LOOM_PG_DONE=1' }, images: IMAGES, pdpUrl: PDP_URL });
     await expect(host.readDatabaseAccess(SLUG, IDN, DB)).rejects.toMatchObject({ code: 'pg_job_unproven' });
   });
 
   it('refuses a tag-pinned image (a digest is the only thing that cannot move under a running tenant)', () => {
-    expect(() => new RunCommandDicomEngineHost({ run: { run: async () => ({ exitCode: 0, logs: '' }) }, target: async () => TARGET, pg: { runPgJob: async () => '' }, images: { ...IMAGES, archive: 'acr.example/loom-health-dicom:5.35.2' } })).toThrow(/pinned by digest/);
+    expect(() => new RunCommandDicomEngineHost({ run: { run: async () => ({ exitCode: 0, logs: '' }) }, target: async () => TARGET, pg: { runPgJob: async () => '' }, images: { ...IMAGES, archive: 'acr.example/loom-health-dicom:5.35.2' }, pdpUrl: PDP_URL })).toThrow(/pinned by digest/);
   });
 
   it('applyScript refuses a manifest containing the heredoc delimiter', () => {
@@ -564,14 +580,23 @@ describe('loadDicomEngineConfig', () => {
   it('is OFF (undefined) with neither image set: the default state of every deploy', () => {
     expect(loadDicomEngineConfig('commercial', env({}))).toBeUndefined();
   });
-  it('is ON with both digest-pinned images', () => {
-    expect(loadDicomEngineConfig('commercial', env({ LOOM_HEALTH_CP_DICOM_IMAGE: IMAGES.archive, LOOM_HEALTH_CP_DICOM_LDAP_IMAGE: IMAGES.ldap }))).toEqual({ archiveImage: IMAGES.archive, ldapImage: IMAGES.ldap });
+  const all = { LOOM_HEALTH_CP_DICOM_IMAGE: IMAGES.archive, LOOM_HEALTH_CP_DICOM_LDAP_IMAGE: IMAGES.ldap, LOOM_HEALTH_CP_DICOM_GATEWAY_IMAGE: IMAGES.gateway };
+  it('is ON with all three digest-pinned images', () => {
+    expect(loadDicomEngineConfig('commercial', env(all))).toEqual({ archiveImage: IMAGES.archive, ldapImage: IMAGES.ldap, gatewayImage: IMAGES.gateway });
   });
-  it('refuses one image without the other, naming the missing variable', () => {
-    expect(() => loadDicomEngineConfig('commercial', env({ LOOM_HEALTH_CP_DICOM_IMAGE: IMAGES.archive }))).toThrow(/LOOM_HEALTH_CP_DICOM_LDAP_IMAGE/);
+  it('refuses any one or two images without the third, naming exactly the missing variable (two images are NOT enough)', () => {
+    expect(() => loadDicomEngineConfig('commercial', env({ LOOM_HEALTH_CP_DICOM_IMAGE: IMAGES.archive }))).toThrow(/LOOM_HEALTH_CP_DICOM_LDAP_IMAGE, LOOM_HEALTH_CP_DICOM_GATEWAY_IMAGE/);
+    // breaks if the gateway image is dropped from the check: archive + ldap would then start a host with no gateway image
+    const { LOOM_HEALTH_CP_DICOM_GATEWAY_IMAGE: _g, ...two } = all;
+    expect(() => loadDicomEngineConfig('commercial', env(two))).toThrow(/missing: LOOM_HEALTH_CP_DICOM_GATEWAY_IMAGE$/);
+    const { LOOM_HEALTH_CP_DICOM_LDAP_IMAGE: _l, ...other } = all;
+    expect(() => loadDicomEngineConfig('commercial', env(other))).toThrow(/missing: LOOM_HEALTH_CP_DICOM_LDAP_IMAGE$/);
   });
   it('refuses a tag reference', () => {
-    expect(() => loadDicomEngineConfig('commercial', env({ LOOM_HEALTH_CP_DICOM_IMAGE: 'r/x:1', LOOM_HEALTH_CP_DICOM_LDAP_IMAGE: IMAGES.ldap }))).toThrow(/pinned by digest/);
+    expect(() => loadDicomEngineConfig('commercial', env({ ...all, LOOM_HEALTH_CP_DICOM_IMAGE: 'r/x:1' }))).toThrow(/pinned by digest/);
+  });
+  it('refuses a TAG gateway image, naming the gateway variable', () => {
+    expect(() => loadDicomEngineConfig('commercial', env({ ...all, LOOM_HEALTH_CP_DICOM_GATEWAY_IMAGE: 'acr.example/loom-health-dicom-gateway:1.0' }))).toThrow(/LOOM_HEALTH_CP_DICOM_GATEWAY_IMAGE must be pinned by digest/);
   });
 });
 
@@ -632,7 +657,7 @@ describe('teardown of a tenant created before this PR (flag on)', () => {
   it('role absent from the start and no engine objects: teardown succeeds and removes nothing it cannot find', async () => {
     const { engine, run } = jobsRig({ tenantStatus: 'destroying' });
     expect(engine.access.roleExists).toBe(false); // the precondition: no principal was ever created
-    expect(engine.present).toEqual({ archivePresent: false, ldapPresent: false, refresherPresent: false });
+    expect(engine.present).toEqual(NONE);
     const job = await run(TEARDOWN_KIND, 'd1', { confirmTenantId: SLUG });
     expect(job.state, JSON.stringify(job.error)).toBe('succeeded');
     expect(job.receipts.find((r) => r.step === 'dicom.access.removed')?.detail).toContain('exists=false');
@@ -655,7 +680,7 @@ describe('teardown of a tenant created before this PR (flag on)', () => {
 
 async function hostRigForRemoval(): Promise<PgStep[]> {
   const seen: PgStep[][] = [];
-  const host = new RunCommandDicomEngineHost({ run: { run: async () => ({ exitCode: 0, logs: '' }) }, target: async () => TARGET, pg: { runPgJob: async (_t, steps) => { seen.push(steps); return 'LOOM_PG_DONE=1'; } }, images: IMAGES });
+  const host = new RunCommandDicomEngineHost({ run: { run: async () => ({ exitCode: 0, logs: '' }) }, target: async () => TARGET, pg: { runPgJob: async (_t, steps) => { seen.push(steps); return 'LOOM_PG_DONE=1'; } }, images: IMAGES, pdpUrl: PDP_URL });
   await host.removeDatabaseAccess(SLUG, IDN, DB);
   return seen[0] ?? [];
 }
