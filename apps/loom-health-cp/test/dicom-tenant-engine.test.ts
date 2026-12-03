@@ -191,10 +191,10 @@ describe('NetworkPolicy per engine', () => {
   const arc = byKind(items, 'NetworkPolicy', n.archive).spec;
   const ldap = byKind(items, 'NetworkPolicy', n.ldap).spec;
 
-  it('admits ONLY this tenant gateway pods to the archive, on 8080 only', () => {
+  it('admits ONLY this tenant gateway pods and its refresher pod to the archive, on 8080 only', () => {
     expect(arc.policyTypes).toEqual(['Ingress']); // breaks if Ingress is dropped (policy would select nothing)
     expect(arc.ingress).toHaveLength(1);
-    expect(arc.ingress[0].from).toEqual([{ podSelector: { matchLabels: { [GATEWAY_NAME_LABEL.key]: GATEWAY_NAME_LABEL.value, 'loom.health/tenant': SLUG } } }]);
+    expect(arc.ingress[0].from).toEqual([{ podSelector: { matchLabels: { [GATEWAY_NAME_LABEL.key]: GATEWAY_NAME_LABEL.value, 'loom.health/tenant': SLUG } } }, { podSelector: { matchLabels: { app: n.refresher, 'loom.health/tenant': SLUG } } }]);
     expect(arc.ingress[0].ports).toEqual([{ protocol: 'TCP', port: 8080 }]);
   });
   it('a gateway of ANOTHER tenant is not admitted: the selector carries this tenant id, not a wildcard', () => {

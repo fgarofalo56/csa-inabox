@@ -17,6 +17,8 @@ const APP = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const SCRIPT = process.env.LHDS_DESCRIPTOR_SCRIPT ? resolve(process.env.LHDS_DESCRIPTOR_SCRIPT) : join(APP, 'ldap/descriptor-sync.sh');
 const JWT = 'eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJlLXZhbHVl';
 const ENDPOINT = 'https://sthpxacme.blob.core.windows.net';
+const FORMAT = 'acme-health/{now,date,yyyy}/{0020000D}/{0020000E}/{00080018}';
+const RELOAD_URL = 'http://dicom-acme-health:8080/dcm4chee-arc/ctrl/reload';
 const haveSh = spawnSync('sh', ['-c', 'exit 0']).status === 0;
 const opts = { skip: !haveSh && 'no sh on PATH' };
 
@@ -33,18 +35,22 @@ function run(env, token = JWT) {
       'case "$last" in',
       '  dn) case "$base" in dcmStorageID=*) [ "${STUB_SD_RC:-32}" = 0 ] && { echo "dn: $base"; exit 0; }; exit "${STUB_SD_RC:-32}";; esac; echo "dn: $base"; exit 0;;',
       `  dcmProperty) [ "\${STUB_STALE:-}" = 1 ] && { echo "dcmProperty: credential=OLD"; exit 0; }; grep '^dcmProperty:' "${out}" | grep -v '^dcmProperty: ' ; grep '^dcmProperty: ' "${out}"; exit 0;;`,
+      `  dcmStoragePathFormat) [ "\${STUB_PF_STALE:-}" = 1 ] && { echo "dcmStoragePathFormat: OLD"; exit 0; }; grep '^dcmStoragePathFormat:' "${out}"; exit 0;;`,
       `  dcmObjectStorageID) [ "\${STUB_AE_WRONG:-}" = 1 ] && { echo "dcmObjectStorageID: fs1"; exit 0; }; grep '^dcmObjectStorageID:' "${out}"; exit 0;;`,
       'esac',
       'exit 0',
     ].join('\n'));
+    const d = dir.replace(/\\/g, '/');
+    stub('wget', `n=$(cat "${d}/wget.n" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "${d}/wget.n"; echo "$*" >> "${d}/wget.log"; [ "$n" -le "\${STUB_WGET_FAILS:-0}" ] && { echo "wget: server returned error: HTTP/1.1 500 Internal Server Error" >&2; exit 1; }; exit 0`);
     const r = spawnSync('sh', [SCRIPT], {
       env: {
         ...process.env, PATH: dir + delimiter + process.env.PATH, LDAP_ROOTPASS: 'stub', BLOB_ACCOUNT: 'sthpxacme', BLOB_ENDPOINT: ENDPOINT,
-        BLOB_CONTAINER: 'pixel', STORAGE_SUFFIX: 'core.windows.net', AZURE_TENANT_ID: '00000000-0000-0000-0000-000000000000', TOKEN_FILE: tok, ...env,
+        BLOB_CONTAINER: 'pixel', STORAGE_SUFFIX: 'core.windows.net', AZURE_TENANT_ID: '00000000-0000-0000-0000-000000000000', TOKEN_FILE: tok, STORAGE_PATH_FORMAT: FORMAT, ARCHIVE_RELOAD_URL: RELOAD_URL, RELOAD_SLEEP: '0', ...env,
       },
       encoding: 'utf8',
     });
-    return { status: r.status, stdout: r.stdout, stderr: r.stderr, ldif: existsSync(out) ? readFileSync(out, 'utf8').replace(/\r\n/g, '\n') : '' };
+    const wgets = existsSync(join(dir, 'wget.log')) ? readFileSync(join(dir, 'wget.log'), 'utf8').split('\n').filter(Boolean) : [];
+    return { wgets, status: r.status, stdout: r.stdout, stderr: r.stderr, ldif: existsSync(out) ? readFileSync(out, 'utf8').replace(/\r\n/g, '\n') : '' };
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
@@ -173,6 +179,77 @@ test('the Gov endpoint passes through unchanged (the suffix comes from the calle
   const r = run({ STUB_SD_RC: '32', BLOB_ENDPOINT: gov, STORAGE_SUFFIX: 'core.usgovcloudapi.net' });
   assert.equal(r.status, 0, r.stderr);
   assert.ok(r.ldif.includes(`dcmURI: jclouds:azureblob:${gov}`));
+});
+
+// ---- W3-4 slice 3: ADR-004 path format + bounded reload ---------------------------------------------------------
+
+test('the descriptor carries the identity property: CloudStorage only passes `credential` to jclouds when `identity` is set', opts, () => {
+  // BREAKS when: `dcmProperty: identity=` is dropped from props(): the bearer token would be written and never used (dcm4chee-arc-light 5.35.2 CloudStorage ctor).
+  for (const rc of ['32', '0']) {
+    const r = run({ STUB_SD_RC: rc });
+    assert.ok(r.ldif.includes('dcmProperty: identity=sthpxacme\n'), `rc=${rc}: identity = the account name (as in the W0 run)`);
+  }
+});
+
+test('the path format is written on BOTH the add and the refresh path and read back', opts, () => {
+  // BREAKS when: dcmStoragePathFormat is dropped from either branch (the archive would fall back to its default date tree with HASHED uids),
+  // or a read-back that returns another value is accepted (STUB_PF_STALE=1 returns OLD).
+  const add = run({ STUB_SD_RC: '32' });
+  assert.ok(add.ldif.includes(`dcmStoragePathFormat: ${FORMAT}\n`));
+  const ref = run({ STUB_SD_RC: '0' });
+  assert.ok(ref.ldif.includes(`replace: dcmStoragePathFormat\ndcmStoragePathFormat: ${FORMAT}\n`));
+  assert.match(ref.stdout, /^LOOM_PATH_FORMAT=1$/m);
+  const stale = run({ STUB_SD_RC: '0', STUB_PF_STALE: '1' });
+  assert.equal(stale.status, 1);
+  assert.match(stale.stderr, /storage path format read back/);
+});
+
+test('a path format outside the AttributesFormat alphabet is refused before anything is written', opts, () => {
+  // BREAKS when: the allowlist case is dropped: a space, quote, newline or `*` would reach LDAP (an LDIF line break would inject attributes).
+  for (const bad of ['', "acme/{now,date,yyyy}/it's", 'acme health/{0020000D}', 'acme/{0020000D}\ndcmURI: x', 'acme/*']) {
+    const r = run({ STUB_SD_RC: '32', STORAGE_PATH_FORMAT: bad });
+    assert.notEqual(r.status, 0, JSON.stringify(bad));
+    assert.equal(r.ldif, '', `${JSON.stringify(bad)}: nothing may be written`);
+  }
+});
+
+test('refresh: POSTs the reload endpoint once, AFTER the credential read-back, and exits 0', opts, () => {
+  // BREAKS when: the reload call is removed (wgets empty), points elsewhere, uses GET (no --post-data), or runs before the read-back.
+  const r = run({ STUB_SD_RC: '0' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.wgets.length, 1, 'exactly one reload call');
+  assert.ok(r.wgets[0].includes('--post-data='), 'a POST (busybox wget sends one with --post-data)');
+  assert.ok(r.wgets[0].endsWith(RELOAD_URL), `the URL is ARCHIVE_RELOAD_URL: ${r.wgets[0]}`);
+  assert.match(r.stdout, /^LOOM_RELOAD=done$/m);
+  assert.ok(r.stdout.indexOf('LOOM_CREDENTIAL_READBACK=1') < r.stdout.indexOf('LOOM_RELOAD=done'), 'reload follows the read-back');
+});
+
+test('a reload that fails twice is retried, and the job still succeeds', opts, () => {
+  // BREAKS when: the retry loop is removed (the first failure would exit non-zero) or never reloads again.
+  const r = run({ STUB_SD_RC: '0', STUB_WGET_FAILS: '2' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.wgets.length, 3, '2 failures then the success');
+});
+
+test('a reload that never succeeds fails the job (exit 4) after exactly RELOAD_TRIES attempts, and says so truthfully', opts, () => {
+  // BREAKS when: failure is swallowed (exit 0), the loop is unbounded (never returns), or the count differs from RELOAD_TRIES.
+  const r = run({ STUB_SD_RC: '0', STUB_WGET_FAILS: '99', RELOAD_TRIES: '3' });
+  assert.equal(r.status, 4);
+  assert.equal(r.wgets.length, 3);
+  assert.doesNotMatch(r.stdout, /LOOM_RELOAD=done/);
+  assert.match(r.stderr, /did not succeed after 3 attempts/);
+  assert.match(r.stderr, /last wget output: wget: server returned error: HTTP\/1\.1 500/, 'the HTTP status is in the message (breaks if werr is dropped)');
+  assert.ok(!r.stderr.includes(JWT.slice(10, 40)), 'the token is never in the failure message');
+});
+
+test('a just-created entry is not reloaded (the archive restart binds it) and a non-reload URL is refused', opts, () => {
+  // BREAKS when: created also reloads (wgets non-empty) or any URL is accepted (the script would POST to an arbitrary host).
+  const c = run({ STUB_SD_RC: '32' });
+  assert.equal(c.wgets.length, 0);
+  assert.match(c.stdout, /^LOOM_RELOAD=skipped_created$/m);
+  const bad = run({ STUB_SD_RC: '0', ARCHIVE_RELOAD_URL: 'http://evil.example/other' });
+  assert.equal(bad.status, 2);
+  assert.equal(bad.ldif, '');
 });
 
 test('the Dockerfile ships and marks executable the script the chart and CP run', () => {

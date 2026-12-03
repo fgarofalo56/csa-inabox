@@ -14,8 +14,11 @@
 #   LOOM_CREDENTIAL_READBACK=1             an LDAP read-back shows exactly the credential just written
 #   LOOM_AE_BOUND=1                        the archive AE points at the descriptor
 #
-# Whether a RUNNING archive picks up a rewritten credential without a restart is NOT established here: it is the
-# ADR-002 kill criterion, proven live (two token expiries under STOW load, zero failed STOWs) or Fallback B.
+#   LOOM_PATH_FORMAT=1                     the descriptor's dcmStoragePathFormat reads back as written (ADR-004 layout)
+#   LOOM_RELOAD=done|skipped_created       after a refresh the archive's configuration was reloaded (POST /ctrl/reload)
+#
+# That a reload makes a RUNNING archive use the rewritten credential is established from the dcm4chee-arc-light 5.35.2 source (see the
+# reload block below), not yet measured live: the ADR-002 kill criterion (two token expiries under STOW load, zero failed STOWs) or Fallback B.
 #
 # Env (all required unless a default is shown):
 #   LDAP_URL (ldap://ldap:389)  LDAP_ROOTPASS  AE_TITLE (DCM4CHEE)  STORAGE_ID (azure1)
@@ -23,6 +26,8 @@
 #   BLOB_ENDPOINT must EQUAL https://$BLOB_ACCOUNT.blob.$STORAGE_SUFFIX (one trailing slash allowed): the archive sends Entra storage
 #   tokens to whatever host it names, so a lookalike host is refused (exit 2).
 #   AZURE_TENANT_ID  TOKEN_FILE (/work/token)
+#   STORAGE_PATH_FORMAT (dcm4chee AttributesFormat, from the control plane: dicomStoragePathFormat)
+#   ARCHIVE_RELOAD_URL (http://<archive service>:8080/dcm4chee-arc/ctrl/reload)  RELOAD_TRIES (5)  RELOAD_SLEEP (6 s)
 # shellcheck disable=SC2086  # $AUTH is a deliberate word-split option string (same as harden.sh)
 set -eu
 LDAP_URL="${LDAP_URL:-ldap://ldap:389}"
@@ -34,7 +39,14 @@ STORAGE_ID="${STORAGE_ID:-azure1}"
 : "${STORAGE_SUFFIX:?STORAGE_SUFFIX is required}"
 : "${BLOB_CONTAINER:?BLOB_CONTAINER is required}"
 : "${AZURE_TENANT_ID:?AZURE_TENANT_ID is required}"
+: "${STORAGE_PATH_FORMAT:?STORAGE_PATH_FORMAT is required}"
+: "${ARCHIVE_RELOAD_URL:?ARCHIVE_RELOAD_URL is required}"
+RELOAD_TRIES="${RELOAD_TRIES:-5}"
+RELOAD_SLEEP="${RELOAD_SLEEP:-6}"
 TOKEN_FILE="${TOKEN_FILE:-/work/token}"
+# The path format reaches LDAP verbatim: only the AttributesFormat alphabet the control plane renders is accepted.
+case "$STORAGE_PATH_FORMAT" in *[!A-Za-z0-9{},./-]*|"") echo "FAIL STORAGE_PATH_FORMAT holds characters outside [A-Za-z0-9{},./-]; nothing was written" >&2; exit 2 ;; esac
+case "$ARCHIVE_RELOAD_URL" in http://*/dcm4chee-arc/ctrl/reload) ;; *) echo "FAIL ARCHIVE_RELOAD_URL is not http://<host>/dcm4chee-arc/ctrl/reload" >&2; exit 2 ;; esac
 WANT="https://${BLOB_ACCOUNT}.blob.${STORAGE_SUFFIX}"
 case "$BLOB_ENDPOINT" in "$WANT"|"$WANT"/) ;; *) echo "FAIL BLOB_ENDPOINT is not exactly https://<BLOB_ACCOUNT>.blob.<STORAGE_SUFFIX>" >&2; exit 2 ;; esac
 BLOB_ENDPOINT="${BLOB_ENDPOINT%/}"
@@ -64,6 +76,9 @@ until ldapsearch -LLL $AUTH -b "$AEDN" -s base dn 2>/dev/null | grep -q '^dn:'; 
 done
 
 props() {
+  # CloudStorage (dcm4chee-arc-light 5.35.2) hands `credential` to jclouds ONLY when `identity` is set, so without this line the
+  # bearer token below is never used. W0 ran with identity=<account name>.
+  echo "dcmProperty: identity=$BLOB_ACCOUNT"
   echo "dcmProperty: container=$BLOB_CONTAINER"
   echo "dcmProperty: containerExists=true"
   echo "dcmProperty: jclouds.azureblob.auth=azureAd"
@@ -84,6 +99,8 @@ if [ "$rc" -eq 0 ]; then
     echo "dn: $SDN"; echo "changetype: modify"
     echo "replace: dcmURI"; echo "dcmURI: jclouds:azureblob:$BLOB_ENDPOINT"
     echo "-"
+    echo "replace: dcmStoragePathFormat"; echo "dcmStoragePathFormat: $STORAGE_PATH_FORMAT"
+    echo "-"
     echo "replace: dcmProperty"; props
     echo
   } > /tmp/descriptor.ldif
@@ -95,6 +112,7 @@ elif [ "$rc" -eq 32 ]; then
     echo "dcmStorageID: $STORAGE_ID"
     echo "dcmURI: jclouds:azureblob:$BLOB_ENDPOINT"
     echo "dcmDigestAlgorithm: MD5"
+    echo "dcmStoragePathFormat: $STORAGE_PATH_FORMAT"
     props
     echo
   } > /tmp/descriptor.ldif
@@ -120,3 +138,27 @@ if ! ae="$(ldapsearch -LLL -o ldif-wrap=no $AUTH -b "$AEDN" -s base dcmObjectSto
 fi
 printf '%s\n' "$ae" | grep -qxF "dcmObjectStorageID: $STORAGE_ID" || { echo "FAIL the archive AE $AE_TITLE does not point at $STORAGE_ID" >&2; exit 1; }
 echo "LOOM_AE_BOUND=1"
+if ! pf="$(ldapsearch -LLL -o ldif-wrap=no $AUTH -b "$SDN" -s base dcmStoragePathFormat)"; then
+  echo "FAIL ldapsearch exited non-zero reading dcmStoragePathFormat from $SDN" >&2; exit 1
+fi
+printf '%s\n' "$pf" | grep -qxF "dcmStoragePathFormat: $STORAGE_PATH_FORMAT" || { echo "FAIL the storage path format read back from LDAP is not the one just written" >&2; exit 1; }
+echo "LOOM_PATH_FORMAT=1"
+
+# Bounded reload. The archive keeps the device configuration (descriptors included) in memory, loaded at start; a Storage is built from
+# that descriptor once per store/retrieve session (StoreSessionImpl.getStorage / RetrieveServiceImpl.getStorage, dcm4chee-arc-light 5.35.2),
+# so a reload (POST /ctrl/reload -> ArchiveServiceImpl.reload -> device.reconfigure from LDAP) makes the NEXT session use the new credential.
+# A just-created entry is bound by the archive's restart instead (LOOM_DESCRIPTOR=created above). On a refresh the reload runs EVERY time,
+# not only when the stored token differs: Entra returns the same cached token while it is still valid, so "unchanged in LDAP" does not mean
+# "loaded by the archive" (a failed reload on the previous run would be skipped for ever). Reload is idempotent.
+# Fail closed: RELOAD_TRIES attempts, RELOAD_SLEEP seconds apart, then exit 4 (the Job fails and is visible).
+if [ "$MODE" = created ]; then
+  echo "LOOM_RELOAD=skipped_created"
+else
+  n=0
+  until werr="$(wget -q -T 20 -O /dev/null --post-data= "$ARCHIVE_RELOAD_URL" 2>&1)"; do
+    n=$((n + 1))
+    [ "$n" -lt "$RELOAD_TRIES" ] || { echo "FAIL the archive configuration reload did not succeed after $RELOAD_TRIES attempts (last wget output: ${werr:-none}); the archive may still hold the previous credential" >&2; exit 4; }
+    sleep "$RELOAD_SLEEP"
+  done
+  echo "LOOM_RELOAD=done"
+fi
