@@ -3,16 +3,15 @@
  * POST /api/items/databricks-cluster body { spec }   → { ok, cluster_id }
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { withSession } from '@/lib/api/route-toolkit';
 import { listClusters, createCluster } from '@/lib/azure/databricks-client';
+import { clampAutotermination } from '@/lib/databricks/autotermination';
 import { databricksClusterLogConf } from '@/lib/spark/config-presets';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function GET() {
-  const session = getSession();
-  if (!session) return NextResponse.json({ error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(async () => {
   try {
     const clusters = await listClusters();
     return NextResponse.json({ ok: true, clusters });
@@ -22,11 +21,9 @@ export async function GET() {
       { status: e?.status === 403 ? 403 : 502 },
     );
   }
-}
+});
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ error: 'unauthenticated' }, { status: 401 });
+export const POST = withSession(async (req: NextRequest) => {
   const body = await req.json().catch(() => ({}));
   const spec = body?.spec ?? body;
   if (!spec?.cluster_name || !spec?.node_type_id || !spec?.spark_version) {
@@ -39,6 +36,8 @@ export async function POST(req: NextRequest) {
   // inject honest log delivery when LOOM_DATABRICKS_CLUSTER_LOG_PATH is set —
   // so every editor-created cluster is Loom-managed + auditable, matching the
   // compute-targets create path.
+  // Never an immortal cluster: missing/0 -> 30, else clamped to 10..120 (#5613).
+  spec.autotermination_minutes = clampAutotermination(spec.autotermination_minutes);
   spec.custom_tags = { 'loom-managed': 'true', ...(spec.custom_tags || {}) };
   if (!spec.cluster_log_conf) {
     const logConf = databricksClusterLogConf();
@@ -53,4 +52,4 @@ export async function POST(req: NextRequest) {
       { status: e?.status === 403 ? 403 : 502 },
     );
   }
-}
+});
