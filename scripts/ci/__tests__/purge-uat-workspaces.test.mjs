@@ -136,6 +136,29 @@ function decideApply(env) {
   return r.stdout.trim();
 }
 
+function runPurge(args) {
+  const f = process.env.PURGE_SH_FILE || path.join(ROOT, 'scripts/csa-loom/purge-test-workspaces.sh');
+  // Fake endpoint: a pattern rejection must happen BEFORE any Cosmos/az call.
+  return spawnSync('bash', [f, '--cosmos-endpoint', 'https://invalid.example', ...args], { encoding: 'utf8' });
+}
+
+test('empty / whitespace / unanchored --pattern is refused (input: --pattern \'\' accepted)', () => {
+  for (const [p, why] of [['', /empty or whitespace-only/], ['   ', /empty or whitespace-only/],
+    ['uat-', /not anchored/], ['(^uat-)', /not anchored/]]) {
+    const r = runPurge(['--pattern', p]);
+    assert.equal(r.status, 2, `pattern ${JSON.stringify(p)} must exit 2, got ${r.status}: ${r.stderr}`);
+    assert.match(r.stderr, why);
+    assert.doesNotMatch(r.stdout, /Pattern\s*:/, 'must refuse before printing the run banner');
+  }
+});
+
+test('an anchored pattern is not rejected by the pattern guard', () => {
+  const r = runPurge(['--pattern', '^uat-', '--min-age-hours', 'x']);
+  // Passes the pattern guard and trips the NEXT guard (min-age), proving the guard is not blanket-refusing.
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /min-age-hours/);
+});
+
 test('the SCHEDULE never applies while SCHEDULED_APPLY is false (input: schedule passes --apply)', () => {
   assert.match(wf(), /^ {2}SCHEDULED_APPLY: 'false'$/m);
   assert.equal(decideApply({ EVENT: 'schedule', DISPATCH_DRY_RUN: '' }), 'false');

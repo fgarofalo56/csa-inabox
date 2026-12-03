@@ -74,6 +74,16 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+# An empty pattern matches EVERY workspace; an unanchored one matches mid-name.
+if [[ -z "${PATTERN//[[:space:]]/}" ]]; then
+  echo "ERROR: --pattern is empty or whitespace-only; that would match every workspace. Nothing was selected or deleted." >&2
+  exit 2
+fi
+if [[ "$PATTERN" != ^* ]]; then
+  echo "ERROR: --pattern '$PATTERN' is not anchored with '^'; refusing a mid-name match. Nothing was selected or deleted." >&2
+  exit 2
+fi
+
 if ! [[ "$MIN_AGE_HOURS" =~ ^[0-9]+$ ]]; then
   echo "ERROR: --min-age-hours must be a non-negative integer, got '$MIN_AGE_HOURS'." >&2
   exit 2
