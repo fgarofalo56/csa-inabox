@@ -41,7 +41,7 @@ function run(env, token = JWT) {
       'exit 0',
     ].join('\n'));
     const d = dir.replace(/\\/g, '/');
-    stub('wget', `n=$(cat "${d}/wget.n" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "${d}/wget.n"; echo "$*" >> "${d}/wget.log"; [ "$n" -le "\${STUB_WGET_FAILS:-0}" ] && exit 1; exit 0`);
+    stub('wget', `n=$(cat "${d}/wget.n" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "${d}/wget.n"; echo "$*" >> "${d}/wget.log"; [ "$n" -le "\${STUB_WGET_FAILS:-0}" ] && { echo "wget: server returned error: HTTP/1.1 500 Internal Server Error" >&2; exit 1; }; exit 0`);
     const r = spawnSync('sh', [SCRIPT], {
       env: {
         ...process.env, PATH: dir + delimiter + process.env.PATH, LDAP_ROOTPASS: 'stub', BLOB_ACCOUNT: 'sthpxacme', BLOB_ENDPOINT: ENDPOINT,
@@ -238,6 +238,8 @@ test('a reload that never succeeds fails the job (exit 4) after exactly RELOAD_T
   assert.equal(r.wgets.length, 3);
   assert.doesNotMatch(r.stdout, /LOOM_RELOAD=done/);
   assert.match(r.stderr, /did not succeed after 3 attempts/);
+  assert.match(r.stderr, /last wget output: wget: server returned error: HTTP\/1\.1 500/, 'the HTTP status is in the message (breaks if werr is dropped)');
+  assert.ok(!r.stderr.includes(JWT.slice(10, 40)), 'the token is never in the failure message');
 });
 
 test('a just-created entry is not reloaded (the archive restart binds it) and a non-reload URL is refused', opts, () => {

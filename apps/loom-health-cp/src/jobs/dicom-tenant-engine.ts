@@ -89,7 +89,7 @@ export const HARDENING = {
   hl7Auth: 'true',
   hl7AllowedSending: 'LOOMGW|LOOM',
   dimseEnabled: 'false',
-  javaOpts: '-Xms256m -Xmx4g -XX:MetaspaceSize=96M -XX:MaxMetaspaceSize=256m -Djava.net.preferIPv4Stack=true -Djboss.modules.system.pkgs=org.jboss.byteman -Djava.awt.headless=true',
+  javaOpts: '-Xms256m -Xmx4g -XX:MetaspaceSize=96M -XX:MaxMetaspaceSize=256m -Djava.net.preferIPv4Stack=true -Djboss.modules.system.pkgs=org.jboss.byteman -Djava.awt.headless=true -Duser.timezone=UTC',
 } as const;
 
 const baseLabels = (tenantId: string, component: string): Record<string, string> => ({

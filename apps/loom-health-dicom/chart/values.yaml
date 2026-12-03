@@ -45,7 +45,7 @@ postgres:
   jdbcParams: "sslmode=require"
 
 archive:
-  javaOpts: "-Xms256m -Xmx4g -XX:MetaspaceSize=96M -XX:MaxMetaspaceSize=256m -Djava.net.preferIPv4Stack=true -Djboss.modules.system.pkgs=org.jboss.byteman -Djava.awt.headless=true"
+  javaOpts: "-Xms256m -Xmx4g -XX:MetaspaceSize=96M -XX:MaxMetaspaceSize=256m -Djava.net.preferIPv4Stack=true -Djboss.modules.system.pkgs=org.jboss.byteman -Djava.awt.headless=true -Duser.timezone=UTC"
   storage: 32Gi
   resources:
     requests: {cpu: "1", memory: 5Gi}

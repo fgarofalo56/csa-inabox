@@ -155,9 +155,9 @@ if [ "$MODE" = created ]; then
   echo "LOOM_RELOAD=skipped_created"
 else
   n=0
-  until wget -q -T 20 -O /dev/null --post-data= "$ARCHIVE_RELOAD_URL"; do
+  until werr="$(wget -q -T 20 -O /dev/null --post-data= "$ARCHIVE_RELOAD_URL" 2>&1)"; do
     n=$((n + 1))
-    [ "$n" -lt "$RELOAD_TRIES" ] || { echo "FAIL the archive configuration reload did not succeed after $RELOAD_TRIES attempts; the archive may still hold the previous credential" >&2; exit 4; }
+    [ "$n" -lt "$RELOAD_TRIES" ] || { echo "FAIL the archive configuration reload did not succeed after $RELOAD_TRIES attempts (last wget output: ${werr:-none}); the archive may still hold the previous credential" >&2; exit 4; }
     sleep "$RELOAD_SLEEP"
   done
   echo "LOOM_RELOAD=done"

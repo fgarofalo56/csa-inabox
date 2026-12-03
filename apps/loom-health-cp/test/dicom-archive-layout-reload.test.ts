@@ -86,6 +86,16 @@ describe('A: the archive storage path format is the ADR-004 layout', () => {
     expect(dicomStoragePathFormat(SLUG)).not.toBe(dicomStoragePathFormat(OTHER));
   });
 
+  it('the archive JVM is pinned to UTC so {now,date,yyyy} agrees with dicomBlobPath (getUTCFullYear)', () => {
+    // BREAKS when: -Duser.timezone=UTC leaves the archive container's JAVA_OPTS (a receipt near New Year would land in another year than the CP computes).
+    // JAVA_OPTS is honoured: the 5.35.2 image's standalone.conf only applies its defaults when JAVA_OPTS is empty.
+    const sts = items().find((i) => JSON.stringify(i).includes('"JAVA_OPTS"'))!;
+    const env = sts.spec.template.spec.containers.flatMap((c: { env?: { name: string; value?: string }[] }) => c.env ?? []);
+    const opts = env.find((e: { name: string }) => e.name === 'JAVA_OPTS')?.value as string;
+    expect(opts, 'positive control: JAVA_OPTS is rendered').toContain('-Xmx');
+    expect(opts.split(' ')).toContain('-Duser.timezone=UTC');
+  });
+
   it('the lifecycle rule prefix `pixel/` matches the container the blobs land in (read-only check of the bicep)', () => {
     // BREAKS when: the container constant and the lifecycle prefixMatch diverge (tiering would silently apply to nothing).
     const bicep = read(resolve(dir, '../../../platform/fiab/bicep/modules/health/tenant.bicep'));
