@@ -1,0 +1,172 @@
+name: loom-uat-purge
+
+# Daily purge of throwaway UAT / tutorial workspaces AND their Azure backends
+# (#5611). Counterpart to loom-uat-full-suite: that run's own afterAll teardown
+# is best-effort, so anything it could not delete is swept here.
+#
+# SCHEDULE: loom-uat-full-suite starts 07:23 UTC and takes ~84 min. This runs at
+# 15:23 UTC, so every workspace that run created is already older than the
+# 6-hour age bound. The bound (not the clock) is what protects a live run: the
+# purge never selects a workspace younger than MIN_AGE_HOURS, and it also refuses
+# to start while a loom-uat execution is Running.
+#
+# The SCHEDULED run is a DRY-RUN report only, until the reviewed backlog cleanup
+# (#5615) is done (operator decision 2026-12-02). It lists what WOULD be deleted
+# in the job summary. Only a workflow_dispatch with dry_run=false deletes. The
+# follow-up that turns on scheduled auto-delete is the one line
+# `SCHEDULED_APPLY: 'false'` -> 'true' in the env block below.
+#
+# Boundary: Commercial only. Gov has its own estate and is NOT covered here
+# (cloud-parity.md: untested boundary, named as such).
+#
+# No result-discarding constructs on any load-bearing step: every az call
+# captures stderr to a file and prints it on failure (deploy-integrity R7).
+
+on:
+  schedule:
+    - cron: '23 15 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'List what would be deleted without deleting (true/false).'
+        type: string
+        default: 'true'
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: loom-uat-purge
+  cancel-in-progress: false
+
+env:
+  LOOM_URL: ${{ vars.LOOM_VERIFY_URL || 'https://csa-loom.limitlessdata.ai' }}
+  RG_NAME: rg-csa-loom-admin-centralus
+  MIN_AGE_HOURS: '6'
+  # THE SWITCH: whether the SCHEDULE deletes. 'false' = dry-run report only.
+  SCHEDULED_APPLY: 'false'
+
+jobs:
+  purge:
+    name: Purge UAT workspaces (cascade)
+    # In-VNet runner: Key Vault and Cosmos are private-endpoint-locked.
+    runs-on: [self-hosted, loom-aca]
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Is the Commercial estate DECLARED paused?
+        id: pause
+        run: node scripts/ci/estate-pause-declared.mjs --boundary Commercial
+
+      - name: Stand down - estate is declared paused
+        if: steps.pause.outputs.declared_paused == 'true'
+        run: |
+          echo "::warning::Estate is DECLARED paused - the UAT purge was NOT run. This day is UNMEASURED, not clean."
+
+      - name: Azure login (OIDC)
+        if: steps.pause.outputs.declared_paused != 'true'
+        uses: azure/login@v2
+        with:
+          client-id:       ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id:       ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Refuse to run while a loom-uat execution is Running
+        if: steps.pause.outputs.declared_paused != 'true'
+        run: |
+          set -euo pipefail
+          ERR=$(mktemp)
+          if ! RUNNING=$(az containerapp job execution list -n loom-uat -g "$RG_NAME" \
+              --query "[?properties.status=='Running'].name" -o tsv 2>"$ERR"); then
+            echo "::error::Could not list loom-uat executions, so whether a suite is running is UNKNOWN; refusing to purge. az stderr:"
+            cat "$ERR" >&2
+            exit 1
+          fi
+          RUNNING=$(echo "$RUNNING" | tr -d '\r' | tr '\n' ' ')
+          if [[ -n "${RUNNING// /}" ]]; then
+            echo "::error::loom-uat execution(s) still Running: $RUNNING. Refusing to purge while a suite owns workspaces. Nothing was deleted."
+            exit 1
+          fi
+
+      - name: Resolve Key Vault, Cosmos account and SESSION_SECRET
+        if: steps.pause.outputs.declared_paused != 'true'
+        env:
+          VAR_KV: ${{ vars.LOOM_KV_NAME }}
+        run: |
+          set -euo pipefail
+          ERR=$(mktemp)
+          KV="${VAR_KV:-}"
+          if [[ -z "$KV" ]]; then
+            if ! KV=$(az keyvault list -g "$RG_NAME" --query "[0].name" -o tsv 2>"$ERR"); then
+              echo "::error::'az keyvault list' failed in $RG_NAME. az stderr:"; cat "$ERR" >&2; exit 1
+            fi
+          fi
+          if [[ -z "$KV" ]]; then
+            echo "::error::No Key Vault name was returned for $RG_NAME. Set the LOOM_KV_NAME repo variable."; exit 1
+          fi
+          SS=""
+          for name in session-secret loom-session-secret; do
+            if SS=$(az keyvault secret show --vault-name "$KV" --name "$name" --query value -o tsv 2>"$ERR") && [[ -n "$SS" ]]; then
+              break
+            fi
+            SS=""
+          done
+          if [[ -z "$SS" ]]; then
+            echo "::error::Could not read session-secret or loom-session-secret from Key Vault $KV (last az stderr follows). The SP needs Key Vault Secrets User."
+            cat "$ERR" >&2
+            exit 1
+          fi
+          echo "::add-mask::$SS"
+          echo "SESSION_SECRET=$SS" >> "$GITHUB_ENV"
+          if ! ACCT=$(az cosmosdb list -g "$RG_NAME" --query "[0].name" -o tsv 2>"$ERR"); then
+            echo "::error::'az cosmosdb list' failed in $RG_NAME. az stderr:"; cat "$ERR" >&2; exit 1
+          fi
+          if [[ -z "$ACCT" ]]; then
+            echo "::error::No Cosmos account was returned for $RG_NAME."; exit 1
+          fi
+          echo "COSMOS_ACCOUNT=$ACCT" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-node@v7.1.0
+        if: steps.pause.outputs.declared_paused != 'true'
+        with:
+          node-version: '20'
+
+      - name: Resolve automation identity
+        if: steps.pause.outputs.declared_paused != 'true'
+        env:
+          EXPLICIT_OID: ${{ vars.LOOM_AUTOMATION_OID || '' }}
+          CONSOLE_RG: ${{ vars.LOOM_ADMIN_RG }}
+        run: node scripts/ci/resolve-automation-oid.mjs
+
+      - name: Install Cosmos client
+        if: steps.pause.outputs.declared_paused != 'true'
+        run: python3 -m pip install --quiet azure-cosmos azure-identity
+
+      - name: Purge
+        if: steps.pause.outputs.declared_paused != 'true'
+        env:
+          EVENT: ${{ github.event_name }}
+          DISPATCH_DRY_RUN: ${{ inputs.dry_run }}
+          LOOM_AUTOMATION_OID: ${{ env.LOOM_AUTOMATION_OID }}
+        run: |
+          set -euo pipefail
+          ARGS=(--account "$COSMOS_ACCOUNT" --resource-group "$RG_NAME" --min-age-hours "$MIN_AGE_HOURS")
+          APPLY=false
+          if [[ "$EVENT" == "workflow_dispatch" ]]; then
+            if [[ "$DISPATCH_DRY_RUN" == "false" ]]; then APPLY=true; fi
+          elif [[ "$SCHEDULED_APPLY" == "true" ]]; then
+            APPLY=true
+          fi
+          if [[ "$APPLY" == "true" ]]; then ARGS+=(--apply --yes); fi
+          LOG="$RUNNER_TEMP/purge.log"
+          bash scripts/csa-loom/purge-test-workspaces.sh "${ARGS[@]}" 2>&1 | tee "$LOG"
+          {
+            echo "### UAT workspace purge ($([[ "$APPLY" == "true" ]] && echo APPLY || echo 'DRY-RUN: nothing deleted'))"
+            grep -E '^(Workspaces total|Selected for purge|Matched but)' "$LOG"
+            echo ""
+            echo "Workspaces selected (first 50 shown; the total is the Selected count above):"
+            # grep exit 1 = no selected workspaces (a valid, empty list); >1 is a real error.
+            { grep -E '^  .+  id=' "$LOG" || test $? -eq 1; } | head -n 50
+          } >> "$GITHUB_STEP_SUMMARY"

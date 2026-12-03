@@ -1,0 +1,132 @@
+name: Orphan delete (Commercial, operator-approved list only)
+
+# #5615 delete half. Deletes EXACTLY the `orphan` rows of one classifier run in
+# the approved populations, after re-verifying each against live Cosmos + ARM,
+# then reads back. Populations are limited in code to asa-jobs, uat-logic-apps,
+# loom-app-containers; uat-storage-accounts can never be selected.
+#
+# Same in-VNet runner and the same login as orphan-classify-commercial.yml. The
+# identity needs, and this workflow grants NOTHING: Reader + Contributor-class
+# delete rights on the target resources, and Cosmos DB Built-in Data Reader on
+# cosmos-loom-*. A missing right surfaces as a per-row `failed` with az stderr.
+
+on:
+  workflow_dispatch:
+    inputs:
+      classifier_run_id:
+        description: 'Run id of the orphan-classify-commercial run whose artifact is the approved list'
+        type: string
+        required: true
+      populations:
+        description: 'Comma list. Allowed ONLY: asa-jobs, uat-logic-apps, loom-app-containers'
+        type: string
+        required: true
+      expected_counts:
+        description: 'e.g. asa-jobs=833,uat-logic-apps=56,loom-app-containers=2 (aborts on any difference)'
+        type: string
+        required: true
+      artifact_sha256:
+        description: 'sha256 (64 hex) of the approved orphan-classification.json; the downloaded file must match'
+        type: string
+        required: true
+      confirm:
+        description: 'Must equal exactly DELETE-<classifier_run_id>-<first 12 hex of artifact_sha256>'
+        type: string
+        required: true
+      subscriptions:
+        description: 'Comma-separated subscription ids (blank = the AZURE_SUBSCRIPTION_ID secret only)'
+        type: string
+        default: ''
+      cosmos_account:
+        description: 'Cosmos account name, only needed when more than one cosmos-loom* account is found'
+        type: string
+        default: ''
+
+permissions:
+  id-token: write   # OIDC token for azure/login
+  contents: read
+  actions: read     # gh run download of the classifier artifact
+
+jobs:
+  delete:
+    name: 'Delete approved orphans (re-verified, read-back)'
+    runs-on: [self-hosted, loom-aca]
+    timeout-minutes: 120
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7.0.1
+
+      - name: Azure login (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id:       ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id:       ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '20'
+
+      - name: Validate inputs before touching anything
+        env:
+          CLASSIFIER_RUN_ID: ${{ inputs.classifier_run_id }}
+          ARTIFACT_SHA256: ${{ inputs.artifact_sha256 }}
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          set -euo pipefail
+          case "$CLASSIFIER_RUN_ID" in ''|*[!0-9]*) echo "::error::classifier_run_id is not numeric"; exit 1;; esac
+          case "$ARTIFACT_SHA256" in *[!0-9a-f]*) echo "::error::artifact_sha256 must be 64 lowercase hex"; exit 1;; esac
+          if [ "${#ARTIFACT_SHA256}" -ne 64 ]; then echo "::error::artifact_sha256 must be 64 lowercase hex"; exit 1; fi
+          WANT="DELETE-$CLASSIFIER_RUN_ID-${ARTIFACT_SHA256:0:12}"
+          if [ "$CONFIRM" != "$WANT" ]; then
+            echo "::error::confirm must equal exactly $WANT. Nothing was read or deleted."
+            exit 1
+          fi
+
+      - name: Verify the classifier run's provenance (before any download)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CLASSIFIER_RUN_ID: ${{ inputs.classifier_run_id }}
+        run: |
+          set -euo pipefail
+          mkdir -p temp/orphan-approved-in
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CLASSIFIER_RUN_ID" > temp/orphan-approved-in/run-meta.json
+          node scripts/csa-loom/orphan-delete-approved.mjs --validate-run temp/orphan-approved-in/run-meta.json
+
+      - name: Download the approved classification artifact
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CLASSIFIER_RUN_ID: ${{ inputs.classifier_run_id }}
+        run: |
+          set -euo pipefail
+          gh run download "$CLASSIFIER_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+            --name orphan-classification --dir temp/orphan-approved-in
+          test -s temp/orphan-approved-in/orphan-classification.json
+
+      - name: Re-verify, delete, read back
+        env:
+          CLASSIFIER_RUN_ID: ${{ inputs.classifier_run_id }}
+          POPULATIONS: ${{ inputs.populations }}
+          EXPECTED_COUNTS: ${{ inputs.expected_counts }}
+          CONFIRM: ${{ inputs.confirm }}
+          ARTIFACT_SHA256: ${{ inputs.artifact_sha256 }}
+          RUN_META_FILE: temp/orphan-approved-in/run-meta.json
+          INPUT_SUBS: ${{ inputs.subscriptions }}
+          DEFAULT_SUB: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          LOOM_COSMOS_ACCOUNT: ${{ inputs.cosmos_account }}
+          ARTIFACT_DIR: temp/orphan-approved-in
+          OUT_DIR: temp/orphan-delete
+        run: |
+          set -euo pipefail
+          LOOM_SUBSCRIPTIONS="${INPUT_SUBS:-$DEFAULT_SUB}"
+          export LOOM_SUBSCRIPTIONS
+          node scripts/csa-loom/orphan-delete-approved.mjs
+
+      - name: Upload delete result artifact
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: orphan-delete-result
+          path: temp/orphan-delete/
+          if-no-files-found: ignore
