@@ -23,6 +23,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth/session';
 import { listSparkPools } from '@/lib/azure/synapse-dev-client';
 import { listClusters, createCluster, type ClusterSpec } from '@/lib/azure/databricks-client';
+import { clampAutotermination } from '@/lib/databricks/autotermination';
 import { findPreset, databricksConfFor, databricksClusterLogConf } from '@/lib/spark/config-presets';
 
 export const runtime = 'nodejs';
@@ -243,10 +244,12 @@ export async function POST(req: NextRequest) {
 
   const photon = typeof body.photon === 'boolean' ? body.photon : !!shape?.photon;
   const spot = typeof body.spot === 'boolean' ? body.spot : !!shape?.spot;
-  const autoterm =
+  // Server-side floor: 0 / missing never reaches Databricks (#5613).
+  const autoterm = clampAutotermination(
     typeof body.autotermination_minutes === 'number'
       ? body.autotermination_minutes
-      : shape?.autoterminationMinutes ?? 30;
+      : shape?.autoterminationMinutes,
+  );
 
   const spec: ClusterSpec = {
     cluster_name: body.cluster_name!,

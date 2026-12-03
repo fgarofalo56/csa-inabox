@@ -49,6 +49,7 @@ ADMIN_RG="${ADMIN_RG:-rg-csa-loom-admin-${REGION}}"
 DBX_WS="${DBX_WS:-adb-loom-default-${REGION}}"
 DBX_HOST="${DBX_HOST:-}"
 IDLE_MIN="${IDLE_MIN:-15}"
+SHARED_CLUSTER_ID=""
 LAW_NAME="${LAW_NAME:-law-csa-loom-${REGION}}"
 # Databricks AAD application id (constant across Azure clouds).
 DBX_AAD_RESOURCE="2ff814a6-3304-4ab8-85cb-cd0e6f879c1d"
@@ -128,8 +129,14 @@ JSON
 }
 
 ensure_pool "loom-pool-s" "Standard_DS3_v2"   8
-ensure_pool "loom-pool-m" "Standard_E8ds_v4"  16
-ensure_pool "loom-pool-l" "Standard_E16ds_v4" 32
+# Compute is SHARED by default (operator decision 2026-12-02, #5614 / #5613): only
+# the small tier is created unless the operator explicitly opts in to -m / -l.
+# Existing -m / -l pools and clusters are never deleted by this script.
+LARGE_TIERS="${LOOM_DATABRICKS_COMPUTE_LARGE_TIERS:-false}"
+if [ "$LARGE_TIERS" = "true" ]; then
+  ensure_pool "loom-pool-m" "Standard_E8ds_v4"  16
+  ensure_pool "loom-pool-l" "Standard_E16ds_v4" 32
+fi
 
 # --- 2) Loom cluster policy (best-practice spark_conf + log delivery) --------
 POLICY_NAME="Loom Standard"
@@ -181,7 +188,9 @@ ensure_cluster() { # name  pool-name  min-workers  max-workers
   existing="$(dbx_api GET /api/2.0/clusters/list 2>/dev/null \
     | jq -r --arg n "$name" '.clusters[]? | select(.cluster_name==$n) | .cluster_id' 2>/dev/null | head -1)"
   if [ -n "$existing" ] && [ "$existing" != "null" ]; then
-    echo "   ✓ cluster exists: $name ($existing)"; return
+    echo "   ✓ cluster exists: $name ($existing)"
+    [ "$name" = "loom-cluster-s" ] && SHARED_CLUSTER_ID="$existing"
+    return
   fi
   local pid; pid="$(pool_id "$poolname")"
   if [ -z "$pid" ] || [ "$pid" = "null" ]; then
@@ -208,6 +217,7 @@ JSON
   cid="$(echo "$resp" | jq -r '.cluster_id // empty' 2>/dev/null)"
   if [ -n "$cid" ]; then
     echo "   ✓ cluster created: $name ($cid)"
+    [ "$name" = "loom-cluster-s" ] && SHARED_CLUSTER_ID="$cid"
     dbx_api POST /api/2.0/clusters/delete "{\"cluster_id\":\"$cid\"}" >/dev/null 2>&1 || true
   else
     echo "::warning::   cluster create failed: $name — RAW: $(printf '%s' "$resp" | tr '\n' ' ' | head -c 400)"
@@ -215,8 +225,38 @@ JSON
 }
 
 ensure_cluster "loom-cluster-s" "loom-pool-s" 1 2
-ensure_cluster "loom-cluster-m" "loom-pool-m" 2 8
-ensure_cluster "loom-cluster-l" "loom-pool-l" 2 16
+if [ "$LARGE_TIERS" = "true" ]; then
+  ensure_cluster "loom-cluster-m" "loom-pool-m" 2 8
+  ensure_cluster "loom-cluster-l" "loom-pool-l" 2 16
+else
+  echo "   (loom-cluster-m / -l not created: set LOOM_DATABRICKS_COMPUTE_LARGE_TIERS=true to opt in; existing ones are left untouched.)"
+fi
+
+# --- 2c) Publish the shared cluster id to the Console ------------------------
+# LOOM_DATABRICKS_CLUSTER_ID makes the shared default explicit instead of being
+# rediscovered by listing clusters on every open (#5613). Same out-of-band
+# `az containerapp update` path the SQL-warehouse id uses (csa-loom-post-deploy-
+# bootstrap.yml). NOT durable across a full bicep redeploy (admin-plane does not
+# yet emit this env var); a durable param is a follow-up bicep change. Never
+# overwrites a value an operator already set. Non-fatal, and says so honestly.
+CONSOLE_APP="${CONSOLE_APP:-loom-console}"
+if [ -z "${SHARED_CLUSTER_ID:-}" ]; then
+  echo "::warning::loom-cluster-s id unknown (create failed or pool missing) — LOOM_DATABRICKS_CLUSTER_ID NOT set on $CONSOLE_APP; the Console will fall back to listing."
+else
+  cur_env="$(az containerapp show -n "$CONSOLE_APP" -g "$ADMIN_RG" --subscription "$ADMIN_SUB" \
+    --query "properties.template.containers[0].env[?name=='LOOM_DATABRICKS_CLUSTER_ID'].value | [0]" -o tsv 2>&1)"
+  show_rc=$?
+  if [ $show_rc -ne 0 ]; then
+    echo "::warning::could not read $CONSOLE_APP env ($cur_env) — LOOM_DATABRICKS_CLUSTER_ID NOT set; unknown whether it is already configured."
+  elif [ -n "$cur_env" ] && [ "$cur_env" != "null" ]; then
+    echo "   ✓ LOOM_DATABRICKS_CLUSTER_ID already set on $CONSOLE_APP ($cur_env) — left unchanged."
+  elif upd_out="$(az containerapp update -n "$CONSOLE_APP" -g "$ADMIN_RG" --subscription "$ADMIN_SUB" \
+      --set-env-vars "LOOM_DATABRICKS_CLUSTER_ID=$SHARED_CLUSTER_ID" -o none 2>&1)"; then
+    echo "   ✓ LOOM_DATABRICKS_CLUSTER_ID=$SHARED_CLUSTER_ID set on $CONSOLE_APP."
+  else
+    echo "::warning::az containerapp update failed — LOOM_DATABRICKS_CLUSTER_ID NOT set on $CONSOLE_APP: $(printf '%s' "$upd_out" | tr '\n' ' ' | head -c 300)"
+  fi
+fi
 
 # --- 3) Workspace → Log Analytics diagnostic settings (idempotent) ----------
 # databricks.bicep already sets these (all categories); re-assert for a
@@ -235,4 +275,4 @@ if [ -n "$LAW_ID" ] && [ -n "$DBX_ID" ]; then
     || echo "   (Databricks workspace diagnostics already present via bicep — continuing)."
 fi
 
-echo "== Databricks compute provisioning complete (pools: loom-pool-s/m/l; policy: '$POLICY_NAME'). =="
+echo "== Databricks compute provisioning complete (pools: loom-pool-s + m/l only when LOOM_DATABRICKS_COMPUTE_LARGE_TIERS=true; policy: '$POLICY_NAME'). =="

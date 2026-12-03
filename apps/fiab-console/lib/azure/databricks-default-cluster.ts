@@ -8,8 +8,8 @@
  * auto-terminates and eventually removes idle clusters, so any pre-seeded
  * loom-cluster-* eventually disappears and the gate returns.
  *
- * `ensureRunnableCluster()` makes the default path self-healing: it resolves an
- * existing all-purpose cluster (RUNNING preferred, else a startable one), and
+ * `ensureRunnableCluster()` makes the default path self-healing: it resolves the SHARED Loom
+ * cluster (loom-notebook-default, else loom-cluster-s; RUNNING preferred, else start it), and
  * when NONE exists it AUTO-CREATES a stable, reusable `loom-notebook-default`
  * all-purpose cluster — pool-backed when a Loom instance pool exists, else a
  * small standalone cluster on the latest LTS runtime with a 30-min auto-term.
@@ -151,17 +151,76 @@ async function buildDefaultClusterSpec(): Promise<ClusterSpec> {
   return spec;
 }
 
+/** The pre-provisioned shared small cluster (scripts/csa-loom/provision-databricks-compute.sh). */
+export const SHARED_SMALL_CLUSTER_NAME = 'loom-cluster-s';
+
+/**
+ * The ONLY clusters the default path will pick or auto-start, in preference
+ * order. `loom-cluster-m` / `loom-cluster-l` (2-16 workers) and any user-created
+ * cluster are deliberately absent: compute is SHARED-by-default and dedicated
+ * only on explicit request (operator decision 2026-12-02, #5614) — a caller who
+ * wants one passes its id explicitly (notebook-exec-scope `asked`) or sets
+ * LOOM_DATABRICKS_CLUSTER_ID.
+ */
+const SHARED_CLUSTER_PREFERENCE = [DEFAULT_CLUSTER_NAME, SHARED_SMALL_CLUSTER_NAME] as const;
+
+/** States from which `clusters/start` is meaningless or will fail. */
+const UNUSABLE_STATES = ['TERMINATING', 'ERROR', 'UNKNOWN'];
+
+/** In-process single-flight for the create path. LIMIT: this serializes
+ *  concurrent callers within ONE Console replica only. Across replicas the
+ *  pre-create re-list + post-create convergence (lowest cluster_id wins) bound
+ *  the duplicate window; a losing duplicate is left to auto-terminate (we never
+ *  delete a cluster here). */
+let inflightCreate: Promise<ClusterResolution> | null = null;
+
+function sharedCandidates(allPurpose: Cluster[]): Cluster[] {
+  const out: Cluster[] = [];
+  for (const name of SHARED_CLUSTER_PREFERENCE) {
+    out.push(...allPurpose.filter((c) => c.cluster_name === name));
+  }
+  return out;
+}
+
+async function createDefaultOnce(): Promise<ClusterResolution> {
+  // Re-list inside the single-flight: another replica (or an earlier caller whose
+  // list predates its create) may have made the default since our first list.
+  try {
+    const fresh = (await listClusters()).filter(isAllPurposeCluster);
+    const existing = fresh.find((c) => c.cluster_name === DEFAULT_CLUSTER_NAME);
+    if (existing) return { clusterId: existing.cluster_id, starting: existing.state !== 'RUNNING' };
+  } catch { /* fall through to create; the create itself reports a real failure */ }
+
+  const spec = await buildDefaultClusterSpec();
+  const { cluster_id } = await createCluster(spec);
+
+  // Cross-replica convergence: if a concurrent replica also created one, every
+  // replica deterministically adopts the lowest cluster_id.
+  try {
+    const dupes = (await listClusters())
+      .filter(isAllPurposeCluster)
+      .filter((c) => c.cluster_name === DEFAULT_CLUSTER_NAME)
+      .map((c) => c.cluster_id)
+      .sort();
+    if (dupes.length > 1 && dupes.includes(cluster_id) && dupes[0] !== cluster_id) {
+      return { clusterId: dupes[0], created: false, starting: true };
+    }
+  } catch { /* convergence is best-effort */ }
+  return { clusterId: cluster_id, created: true, starting: true };
+}
+
 /**
  * Resolve — or, when necessary, auto-create — a runnable all-purpose Databricks
  * cluster for the notebook run path.
  *
- * Preference order:
+ * Preference order (SHARED compute by default, #5613):
  *   1. LOOM_DATABRICKS_CLUSTER_ID (explicit override).
- *   2. A RUNNING all-purpose cluster the UAMI can see.
- *   3. A startable all-purpose cluster (non-terminated preferred, else a
- *      TERMINATED one — runs/submit auto-starts it; editor autoStart starts it).
+ *   2. A RUNNING Loom-managed cluster: `loom-notebook-default`, then `loom-cluster-s`.
+ *   3. START a non-running `loom-notebook-default`, then `loom-cluster-s`
+ *      (runs/submit auto-starts it; editor autoStart starts it). NEVER
+ *      `loom-cluster-m`/`-l` and never an arbitrary user cluster.
  *   4. AUTO-CREATE `loom-notebook-default` (pool-backed if a Loom pool exists),
- *      returning it PENDING.
+ *      single-flighted so concurrent opens cannot create duplicates.
  * Only returns a gate when Databricks can't be listed/created at all (config /
  * RBAC) — a missing cluster is NEVER a terminal gate on its own.
  *
@@ -201,28 +260,45 @@ export async function ensureRunnableCluster(
   // returns recently-run JOB clusters — filtering them out avoids the
   // "INVALID_PARAMETER_VALUE … is not an all-purpose cluster" error.
   const allPurpose = clusters.filter(isAllPurposeCluster);
+  const shared = sharedCandidates(allPurpose);
 
-  const running = allPurpose.find((c) => c.state === 'RUNNING');
+  const running = shared.find((c) => c.state === 'RUNNING');
   if (running) return { clusterId: running.cluster_id };
 
-  const startable =
-    allPurpose.find(
-      (c) => c.state && !['TERMINATED', 'TERMINATING', 'ERROR'].includes(c.state),
-    ) || allPurpose.find((c) => c.state === 'TERMINATED');
+  const startable = shared.find((c) => !c.state || !UNUSABLE_STATES.includes(c.state));
   if (startable) {
-    if (autoStart && startable.state !== 'RUNNING') {
+    if (autoStart && startable.state === 'TERMINATED') {
       await startCluster(startable.cluster_id).catch(() => { /* best-effort start */ });
     }
-    return { clusterId: startable.cluster_id, starting: startable.state !== 'RUNNING' };
+    return { clusterId: startable.cluster_id, starting: true };
   }
 
-  // No all-purpose cluster exists → auto-create the stable default. (A pre-existing
-  // loom-notebook-default in any state would already be in `allPurpose` above, so
-  // reaching here means we genuinely need to create one — idempotent by construction.)
+  // A default that exists but is ERROR/TERMINATING must not be duplicated by a
+  // create (Databricks permits duplicate names); report it honestly instead.
+  const stuck = allPurpose.find((c) => c.cluster_name === DEFAULT_CLUSTER_NAME);
+  if (stuck) {
+    return {
+      gate: {
+        reason: `${DEFAULT_CLUSTER_NAME} (${stuck.cluster_id}) is in state ${stuck.state}; it cannot be started right now.`,
+        remediation:
+          'Retry in a minute if it is TERMINATING; if it is in ERROR, delete or edit it in the ' +
+          'Databricks workspace, or set LOOM_DATABRICKS_CLUSTER_ID to a cluster id the UAMI can run.',
+      },
+    };
+  }
+
+  // No shared cluster exists → auto-create the stable default, single-flighted.
   try {
-    const spec = await buildDefaultClusterSpec();
-    const { cluster_id } = await createCluster(spec);
-    return { clusterId: cluster_id, created: true, starting: true };
+    if (inflightCreate) {
+      const joined = await inflightCreate;
+      return joined.clusterId ? { ...joined, created: false } : joined;
+    }
+    inflightCreate = createDefaultOnce();
+    try {
+      return await inflightCreate;
+    } finally {
+      inflightCreate = null;
+    }
   } catch (e: any) {
     return {
       gate: {

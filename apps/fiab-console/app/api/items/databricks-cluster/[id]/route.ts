@@ -14,6 +14,7 @@ import {
   terminateCluster,
   permanentDeleteCluster,
 } from '@/lib/azure/databricks-client';
+import { clampAutotermination } from '@/lib/databricks/autotermination';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -49,6 +50,8 @@ export async function PATCH(req: NextRequest) {
       { status: 400 },
     );
   }
+  // An edit must not be able to remove auto-termination either (#5613).
+  spec.autotermination_minutes = clampAutotermination(spec.autotermination_minutes);
   try {
     // Databricks /clusters/edit only succeeds when the cluster is RUNNING or
     // TERMINATED; any other state returns 400 INVALID_STATE. We let the real
