@@ -21,6 +21,7 @@ import { z } from 'zod';
 import type { Cloud } from '../config.js';
 import type { StampDoc, TenantDoc } from '../registry/types.js';
 import type { Collection } from '../store/types.js';
+import { podPlacement, type EnginePlacement } from './engine-placement.js';
 import { JDBC_AUTH_PLUGIN, IDENTITY_NAME } from './fhir-tenant-config.js';
 import { CONTENT_HASH_TABLE, dicomBlobEndpoint, dicomStoragePathFormat, ENSURE_STORAGE_KIND, ensureStorageHandler, PIXEL_CONTAINER, STORAGE_SUFFIX_BY_CLOUD, type ContentHashHost, type DicomStorageHost } from './dicom-tenant-storage.js';
 import { classifyArm, stampResourceGroup, tenantNames, type TenantArm } from './tenant-arm.js';
@@ -86,6 +87,8 @@ export interface RenderInput {
   images: DicomEngineImages;
   namespace: string;
   postgresFqdn: string;
+  /** Engines node pool selector and toleration (#5627); undefined on a stamp without the pool. */
+  placement?: EnginePlacement;
 }
 
 /** Hardened defaults, identical to apps/loom-health-dicom/chart/values.yaml (a test lifts both and compares). */
@@ -138,6 +141,7 @@ export function archiveReloadUrl(tenantId: string): string {
 function refresherPodSpec(i: RenderInput): Record<string, unknown> {
   const n = dicomNames(i.spec.tenantId);
   return {
+    ...podPlacement(i.placement),
     serviceAccountName: n.archive,
     restartPolicy: 'Never',
     securityContext: { runAsNonRoot: false, seccompProfile: { type: 'RuntimeDefault' } },
@@ -219,6 +223,7 @@ export function renderDicomManifest(i: RenderInput): string {
           template: {
             metadata: { labels: { app: n.ldap, [TENANT_LABEL]: t } },
             spec: {
+              ...podPlacement(i.placement),
               containers: [
                 {
                   name: 'ldap',
@@ -254,6 +259,7 @@ export function renderDicomManifest(i: RenderInput): string {
           template: {
             metadata: { labels: archivePod },
             spec: {
+              ...podPlacement(i.placement),
               serviceAccountName: n.archive,
               initContainers: [
                 {
@@ -408,6 +414,8 @@ export function readHashGrantSteps(db: string, role: string): PgStepLike[] {
   return [
     {
       db,
+      // Skipped (LOOM_SKIPPED_n=database_absent, decided through the admin connection) when the tenant database was never created.
+      requireDb: db,
       sql: [
         `SELECT 'LOOM_PRIV=' || p FROM unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER']) AS p WHERE CASE WHEN ${roleHas} THEN has_table_privilege('${role}', '${tbl}', p) ELSE false END ORDER BY p;`,
         `SELECT 'LOOM_COLUPD=' || column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = '${CONTENT_HASH_TABLE}' AND CASE WHEN ${roleHas} THEN has_column_privilege('${role}', '${tbl}', column_name, 'UPDATE') ELSE false END ORDER BY ordinal_position;`,
@@ -418,6 +426,8 @@ export function readHashGrantSteps(db: string, role: string): PgStepLike[] {
 
 export interface DicomAccessReadback {
   roleExists: boolean;
+  /** Read through the admin connection to `postgres`. undefined = not established by this read. */
+  databaseExists?: boolean;
   connectableDatabases: string[];
   tablePrivileges: string[];
   updatableColumns: string[];
@@ -461,6 +471,10 @@ export interface DicomEngineHost {
   /** Delete the gateway objects (idempotent). Runs BEFORE removeEngine: nothing may serve a tenant whose archive is going away. */
   removeGateway(tenantId: string): Promise<void>;
   readEngine(tenantId: string): Promise<DicomEngineRead>;
+  /** The engines node pool placement this host renders (#5627); the placement reconciler hashes it. Absent = no pool. */
+  readonly enginePlacement?: EnginePlacement;
+  /** Tenant gateways of a stamp and the placement term each was applied with (#5627). Absent on a host that cannot list. */
+  listGatewayPlacements?(stampId: string): Promise<Array<{ tenantId: string; placement: string }>>;
   /** Delete every object of the engine (idempotent) and read the removal back. */
   removeEngine(tenantId: string): Promise<void>;
 }
@@ -582,7 +596,8 @@ export function dicomTenantTeardownHandler(deps: Pick<DicomEngineJobDeps, 'stamp
       const names = tenantNames(stamp.id, tenant.id);
       await deps.engine.removeDatabaseAccess(tenant.id, names.identityName, names.databaseName);
       const rb = await deps.engine.readDatabaseAccess(tenant.id, names.identityName, names.databaseName);
-      await ctx.receipt('dicom.access.removed', `role=${names.identityName} exists=${rb.roleExists}`);
+      // A database that was never created (create died first) is already removed: success, recorded as not_found.
+      await ctx.receipt('dicom.access.removed', `role=${names.identityName} exists=${rb.roleExists} database=${names.databaseName} database_exists=${rb.databaseExists ?? 'unknown'}${rb.databaseExists === false ? ' outcome=not_found' : ''}`);
       if (rb.roleExists) throw new JobFailure('teardown_incomplete', `the principal ${names.identityName} still exists after removal; retry the job before tenant.destroy drops the database`);
     },
   };

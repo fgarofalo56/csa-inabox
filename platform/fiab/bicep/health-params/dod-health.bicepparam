@@ -10,6 +10,9 @@ param healthEnabled = false
 param healthConfig = {
   stampName: 'dev01'
   profile: 'dev'
+  // #5627: autoscaling engines node pool (tenant FHIR/DICOM engines), bounds in nodes. min 1 keeps tenant create from waiting on a scale-up.
+  enginesPoolMin: 1
+  enginesPoolMax: 3
   location: 'usgovarizona'
   pairedLocation: 'usgovtexas'
   postgres: 'enabled'

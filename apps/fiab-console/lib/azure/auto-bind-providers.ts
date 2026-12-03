@@ -292,6 +292,16 @@ export const adfPipelineAutoBind: AutoBindProvider = {
 
   /** Adopt a pre-existing hand-bound / installer-provisioned pipeline. */
   existingBinding: (ctx) => stateString(ctx, 'pipelineName') || stateString(ctx, 'adfPipelineName'),
+
+  // #5624 - teardown receipt (only for a pipeline Loom CREATED). The factory is
+  // recorded so the delete targets the factory the pipeline lives in.
+  receiptIds: (name, coords) => ({
+    pipelineName: name,
+    backend: 'adf',
+    factoryName: coords.factoryName,
+    factorySubscriptionId: coords.subscriptionId,
+    factoryResourceGroup: coords.resourceGroup,
+  }),
 };
 
 // ===========================================================================
@@ -375,6 +385,9 @@ export const synapsePipelineAutoBind: AutoBindProvider = {
   }),
 
   existingBinding: (ctx) => stateString(ctx, 'pipelineName'),
+
+  /** #5624 - teardown receipt (only for a pipeline Loom CREATED). */
+  receiptIds: (name) => ({ pipelineName: name, backend: 'synapse' }),
 };
 
 // ===========================================================================
@@ -445,6 +458,9 @@ export const eventstreamAutoBind: AutoBindProvider = {
   }),
 
   existingBinding: (ctx) => stateString(ctx, 'transportHub'),
+
+  /** #5624 - teardown receipt (only for a hub Loom CREATED). */
+  receiptIds: (name) => ({ eventHub: name }),
 };
 
 // ===========================================================================
@@ -512,6 +528,9 @@ export const adxDatabaseAutoBind: AutoBindProvider = {
   }),
 
   existingBinding: (ctx) => stateString(ctx, 'kqlDatabase') || stateString(ctx, 'database'),
+
+  /** #5624 - teardown receipt (only for a database Loom CREATED). */
+  receiptIds: (name) => ({ database: name }),
 };
 
 // ===========================================================================
@@ -624,6 +643,15 @@ export const lakehouseAutoBind: AutoBindProvider = {
   }),
 
   existingBinding: (ctx) => stateString(ctx, 'lakehouseRoot'),
+
+  /**
+   * #5624 - teardown receipt. The id-bearing item root (`lakehouses/<name>--<itemId>`)
+   * is exclusive to this item even when found rather than created, so it is
+   * recorded on any path. A legacy name-only root is NOT (another workspace's
+   * lakehouse can share it): no receipt, teardown skips it.
+   */
+  ownsAttached: (name, ctx) => isLakehouseItemRootOf(name, ctx.itemId),
+  receiptIds: (name, coords) => ({ container: coords.container, rootPath: name }),
 };
 
 /**

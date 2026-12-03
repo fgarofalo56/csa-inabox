@@ -19,8 +19,9 @@
  *   - 0 Cosmos items/workspaces aborts everything (wrong/empty database).
  *
  * Env: CLASSIFIER_RUN_ID, ARTIFACT_SHA256, RUN_META_FILE (the gh api run JSON), POPULATIONS, EXPECTED_COUNTS, CONFIRM, ARTIFACT_DIR
- *      (dir holding orphan-classification.json), LOOM_SUBSCRIPTIONS,
- *      LOOM_COSMOS_ACCOUNT?, LOOM_COSMOS_DATABASE?, MIN_AGE_DAYS?, CONCURRENCY?
+ *      (dir holding orphan-classification.json), LOOM_SUBSCRIPTIONS? (blank = the
+ *      artifact's meta.subs; any other set aborts, #5629),
+ *      LOOM_COSMOS_ACCOUNT? (blank = resolved from the loom-console app env), LOOM_COSMOS_DATABASE?, MIN_AGE_DAYS?, CONCURRENCY?
  *      (default 8), OUT_DIR (default temp/orphan-delete), GITHUB_STEP_SUMMARY?.
  * Exit: 0 every selected row deleted-or-skipped and read back absent; 1 abort,
  *       any failed row, or any still-present row.
@@ -210,6 +211,27 @@ export function renderSummary(res) {
   return L.join('\n');
 }
 
+const parseSubs = (s) => [...new Set(String(s || '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean))];
+
+/**
+ * Delete scope must equal classification scope (#5629). Blank explicit input = the
+ * classifier artifact's meta.subs. An explicit list that is not the same SET aborts: a
+ * narrower one skips approved rows, a wider one re-verifies in a scope nobody classified.
+ * Ids are not printed (public Actions log); only the counts and how many differ.
+ */
+export function resolveDeleteScope(artifact, explicitRaw) {
+  const metaSubs = parseSubs(Array.isArray(artifact?.meta?.subs) ? artifact.meta.subs.join(',') : '');
+  if (metaSubs.length === 0) throw new Abort('the classifier artifact has no meta.subs, so its classification scope is unknown; nothing was deleted.');
+  const explicit = parseSubs(explicitRaw);
+  if (explicit.length === 0) return metaSubs;
+  const onlyExplicit = explicit.filter((s) => !metaSubs.includes(s)).length;
+  const onlyMeta = metaSubs.filter((s) => !explicit.includes(s)).length;
+  if (onlyExplicit || onlyMeta) {
+    throw new Abort(`the subscriptions input (${explicit.length} subscription(s)) differs from the classifier's meta.subs (${metaSubs.length} subscription(s)): ${onlyExplicit} only in the input, ${onlyMeta} only in meta.subs. Delete scope must equal classification scope. Leave the input blank to use meta.subs. Nothing was deleted.`);
+  }
+  return metaSubs;
+}
+
 export async function run({ env = process.env, az = realAz(), azAsync = realAzAsync(), now = Date.now(), cosmosQuery, sleep } = {}) {
   const inputs = parseInputs(env); // confirm / populations / counts validated BEFORE any read
   const artifactPath = `${env.ARTIFACT_DIR || 'temp/orphan-approved-in'}/orphan-classification.json`;
@@ -225,8 +247,7 @@ export async function run({ env = process.env, az = realAz(), azAsync = realAzAs
   try { artifact = JSON.parse(raw.toString('utf8')); } catch (e) { throw new Abort(`cannot parse ${artifactPath}: ${e.message}`); }
   const selected = selectApproved(artifact, inputs.pops, inputs.expected);
 
-  const subs = [...new Set((env.LOOM_SUBSCRIPTIONS || '').split(',').map((s) => s.trim()).filter(Boolean))];
-  if (subs.length === 0) throw new Abort('LOOM_SUBSCRIPTIONS is empty: cannot re-verify, so nothing was deleted.');
+  const subs = resolveDeleteScope(artifact, env.LOOM_SUBSCRIPTIONS);
   const minAgeDays = Number(env.MIN_AGE_DAYS || 7);
   const db = env.LOOM_COSMOS_DATABASE || 'loom';
   const cosmosPick = env.LOOM_COSMOS_ACCOUNT || '';

@@ -12,7 +12,7 @@
  *
  * Input (args override env):
  *   --cp-url          / LHDS_CP_URL           https:// base of loom-health-cp
- *   --tenant          / LHDS_TENANT           tenant id; must match ^g1-[0-9]{12}$ (a G1 synthetic
+ *   --tenant          / LHDS_TENANT           tenant id; must be synthetic: g1-/fc-a-/fc-b-/dc-a-/dc-b- + 12 digits (a G1/probe synthetic
  *                                             tenant) unless --allow-non-synthetic true
  *   --stamp           / LHDS_STAMP            the stamp the tenant MUST be on (refused otherwise)
  *   --idempotency-key / LHDS_IDEMPOTENCY_KEY  required; the same key re-reads the same job
@@ -35,7 +35,8 @@
 const GUID_RE = /[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/g;
 // eslint-disable-next-line no-control-regex
 const CTRL_RE = /[\u0000-\u001f\u007f]+/g;
-export const SYNTHETIC_RE = /^g1-[0-9]{12}$/;
+import { SYNTHETIC_TENANT_RE } from '../measure/health/synthetic-tenant.mjs';
+export const SYNTHETIC_RE = SYNTHETIC_TENANT_RE; // one shared definition (#5629)
 // The binding cap is 20 (tenant.bicep @maxLength, #5383); the CP subject regex is wider.
 export const SLUG_RE = /^[a-z0-9][a-z0-9-]{1,19}$/;
 const STAMP_RE = /^[a-z0-9]{1,20}$/;
@@ -80,7 +81,7 @@ export function validate(c) {
   if (u.username || u.password || u.search || u.hash) return 'cp-url must be a bare https origin';
   if (!SLUG_RE.test(c.tenant)) return 'tenant must match ^[a-z0-9][a-z0-9-]{1,19}$';
   if (!c.allowNonSynthetic && !SYNTHETIC_RE.test(c.tenant)) {
-    return `tenant ${c.tenant} is not a G1 synthetic tenant (^g1-[0-9]{12}$); pass --allow-non-synthetic true to destroy it`;
+    return `tenant ${c.tenant} is not a synthetic tenant (g1-, fc-a-, fc-b-, dc-a- or dc-b- + 12 digits); pass --allow-non-synthetic true to destroy it`;
   }
   if (!STAMP_RE.test(c.stamp)) return 'stamp must match ^[a-z0-9]{1,20}$';
   if (!KEY_RE.test(c.idempotencyKey)) return 'idempotency-key must be 1-80 chars of A-Za-z0-9._:-';
