@@ -22,6 +22,7 @@ import {
   type DicomEngineRead,
   type DicomEngineSpec,
 } from './dicom-tenant-engine.js';
+import { gatewayApplyScript, renderGatewayManifest } from './dicom-tenant-gateway.js';
 import { armEngineTarget, ENGINE_NAMESPACE, ensurePrincipalSteps, excerpt, readPrincipalSteps, removePrincipalSteps, type EngineTarget, type PgSqlRunner } from './fhir-engine-host.js';
 import { JobFailure } from './types.js';
 
@@ -29,12 +30,17 @@ import { JobFailure } from './types.js';
 const IMAGE_BY_DIGEST = /^[a-z0-9][a-z0-9.\-/:_]{0,200}@sha256:[0-9a-f]{64}$/;
 const SLUG = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])$/;
 const DEFAULT_ROLLOUT_SECONDS = 420;
+const DEFAULT_GATEWAY_ROLLOUT_SECONDS = 180;
 
 export interface DicomHostOptions {
   run: AksRunCommand;
   target: (tenantId: string) => Promise<EngineTarget>;
   pg: PgSqlRunner;
   images: DicomEngineImages;
+  /** In-cluster PDP BASE url the gateways authorize against: the same value the FHIR engines are given (LOOM_HEALTH_CP_PDP_URL). */
+  pdpUrl: string;
+  /** Bound on the gateway readiness wait. */
+  gatewayRolloutSeconds?: number;
   namespace?: string;
   sleep?: (ms: number) => Promise<void>;
   jobPollMs?: number;
@@ -187,13 +193,38 @@ export class RunCommandDicomEngineHost implements DicomEngineHost {
     }
   }
 
+  async applyGateway(spec: DicomEngineSpec): Promise<void> {
+    const t = await this.resolve(spec.tenantId);
+    const manifest = renderGatewayManifest({ tenantId: spec.tenantId, image: this.o.images.gateway, namespace: this.ns, pdpUrl: this.o.pdpUrl, stampBaseUrl: spec.stampBaseUrl });
+    const r = await this.o.run.run(t, gatewayApplyScript(manifest));
+    if (r.exitCode !== 0 || !r.logs.includes('LOOM_GATEWAY_APPLIED=1')) throw this.failure('dicom_gateway_apply_failed', `applying the DICOMweb gateway manifest for ${spec.tenantId} failed`, r);
+  }
+
+  async rolloutGateway(spec: DicomEngineSpec): Promise<void> {
+    const t = await this.resolve(spec.tenantId);
+    const n = dicomNames(spec.tenantId);
+    const secs = this.o.gatewayRolloutSeconds ?? DEFAULT_GATEWAY_ROLLOUT_SECONDS;
+    const r = await this.o.run.run(t, `kubectl rollout status deployment/${n.gateway} -n ${this.ns} --timeout=${secs}s`);
+    if (r.exitCode !== 0) {
+      throw this.failure('dicom_gateway_rollout_failed', `deployment/${n.gateway} did not finish rolling out within ${secs} s; whether the gateway serves is NOT established (the usual causes are the image pull or a rejected environment value)`, r);
+    }
+  }
+
+  async removeGateway(tenantId: string): Promise<void> {
+    const t = await this.resolve(tenantId);
+    const n = dicomNames(tenantId);
+    const named = `deployment/${n.gateway} service/${n.gateway} networkpolicy/${n.gateway}`;
+    const del = await this.o.run.run(t, `set -e\nkubectl delete ${named} -n ${this.ns} --ignore-not-found --wait=true --timeout=120s`);
+    if (del.exitCode !== 0) throw this.failure('dicom_gateway_remove_failed', `removing the DICOMweb gateway of ${tenantId} failed`, del);
+  }
+
   async readEngine(tenantId: string): Promise<DicomEngineRead> {
     const t = await this.resolve(tenantId);
     const n = dicomNames(tenantId);
-    const r = await this.o.run.run(t, `kubectl get deployment/${n.archive} statefulset/${n.ldap} cronjob/${n.refresher} -n ${this.ns} --ignore-not-found -o name`);
+    const r = await this.o.run.run(t, `kubectl get deployment/${n.archive} statefulset/${n.ldap} cronjob/${n.refresher} deployment/${n.gateway} -n ${this.ns} --ignore-not-found -o name`);
     if (r.exitCode !== 0) throw this.failure('dicom_engine_read_failed', `reading the DICOM engine objects of ${tenantId} failed`, r);
     const has = (name: string): boolean => r.logs.split('\n').some((l) => l.trim().endsWith(`/${name}`));
-    return { archivePresent: has(n.archive), ldapPresent: has(n.ldap), refresherPresent: has(n.refresher) };
+    return { archivePresent: has(n.archive), ldapPresent: has(n.ldap), refresherPresent: has(n.refresher), gatewayPresent: has(n.gateway) };
   }
 
   async removeEngine(tenantId: string): Promise<void> {
@@ -218,6 +249,7 @@ export function dicomEngineHostFromConfig(
   pgClientImage: string,
   t: TenantArmConfig,
   authorityHost: string,
+  pdpUrl: string,
   d: { stamps: Collection<StampDoc>; tenants: Collection<TenantDoc>; arm: TenantArm },
   pg: PgSqlRunner,
 ): RunCommandDicomEngineHost {
@@ -231,7 +263,8 @@ export function dicomEngineHostFromConfig(
     run,
     target: armEngineTarget(d),
     pg,
-    images: { archive: c.archiveImage, ldap: c.ldapImage, pgClient: pgClientImage },
+    images: { archive: c.archiveImage, ldap: c.ldapImage, pgClient: pgClientImage, gateway: c.gatewayImage },
+    pdpUrl,
     log: (event, fields) => process.stdout.write(JSON.stringify({ ts: new Date().toISOString(), event, ...fields }) + '\n'),
   });
 }
@@ -239,19 +272,22 @@ export function dicomEngineHostFromConfig(
 export interface DicomEngineConfig {
   archiveImage: string;
   ldapImage: string;
+  gatewayImage: string;
 }
 
 /**
- * OFF unless BOTH images are set (digest-pinned). One set, or a malformed one, refuses to start and names the variable, like the
- * FHIR loader. The deploy sets them only after the archive image carries the PostgreSQL Entra datasource plugin (see the PR for #5555).
+ * OFF unless ALL THREE images are set (archive, LDAP config store, per-tenant gateway), each digest-pinned. One or two set, or a
+ * malformed one, refuses to start and names the variable, like the FHIR loader. The deploy sets them only after the archive image
+ * carries the PostgreSQL Entra datasource plugin (see the PR for #5555).
  */
 export function loadDicomEngineConfig(_cloud: Cloud, env: NodeJS.ProcessEnv = process.env): DicomEngineConfig | undefined {
-  const archiveImage = (env.LOOM_HEALTH_CP_DICOM_IMAGE ?? '').trim();
-  const ldapImage = (env.LOOM_HEALTH_CP_DICOM_LDAP_IMAGE ?? '').trim();
-  if (!archiveImage && !ldapImage) return undefined;
-  const missing = [!archiveImage && 'LOOM_HEALTH_CP_DICOM_IMAGE', !ldapImage && 'LOOM_HEALTH_CP_DICOM_LDAP_IMAGE'].filter(Boolean);
-  if (missing.length > 0) throw new ConfigError(`the DICOM engine host needs both images; missing: ${missing.join(', ')}`);
-  if (!IMAGE_BY_DIGEST.test(archiveImage)) throw new ConfigError('LOOM_HEALTH_CP_DICOM_IMAGE must be pinned by digest (name@sha256:<64 hex>)');
-  if (!IMAGE_BY_DIGEST.test(ldapImage)) throw new ConfigError('LOOM_HEALTH_CP_DICOM_LDAP_IMAGE must be pinned by digest (name@sha256:<64 hex>)');
-  return { archiveImage, ldapImage };
+  const vars = ['LOOM_HEALTH_CP_DICOM_IMAGE', 'LOOM_HEALTH_CP_DICOM_LDAP_IMAGE', 'LOOM_HEALTH_CP_DICOM_GATEWAY_IMAGE'] as const;
+  const [archiveImage, ldapImage, gatewayImage] = vars.map((k) => (env[k] ?? '').trim()) as [string, string, string];
+  if (!archiveImage && !ldapImage && !gatewayImage) return undefined;
+  const missing = vars.filter((k) => !(env[k] ?? '').trim());
+  if (missing.length > 0) throw new ConfigError(`the DICOM engine host needs all three images; missing: ${missing.join(', ')}`);
+  for (const [k, v] of [[vars[0], archiveImage], [vars[1], ldapImage], [vars[2], gatewayImage]] as const) {
+    if (!IMAGE_BY_DIGEST.test(v)) throw new ConfigError(`${k} must be pinned by digest (name@sha256:<64 hex>)`);
+  }
+  return { archiveImage, ldapImage, gatewayImage };
 }
