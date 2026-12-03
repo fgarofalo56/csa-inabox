@@ -1,0 +1,77 @@
+name: Orphan classifier (Commercial, read-only dry-run)
+
+# #5615 dry-run half. READ-ONLY: lists cleanup candidates and classifies each as
+# orphan / live / unknown against live Loom state in Cosmos. There is NO delete
+# step and NO delete capability in this workflow or in the script it runs. A
+# separate, later change deletes an operator-approved list.
+#
+# Runs on the in-VNet scale-to-zero runner (loom-aca) because the Loom Cosmos
+# account is private (PNA Disabled, local auth off). Commercial only; Gov is a
+# follow-up (it has no in-VNet runner, #5360).
+#
+# The run identity (AZURE_CLIENT_ID) needs, and this workflow grants NOTHING:
+#   - Reader on every subscription listed in `subscriptions`
+#   - Cosmos DB Built-in Data Reader (00000000-0000-0000-0000-000000000001) on the
+#     cosmos-loom-* account. The script names the exact scope when it is missing.
+
+on:
+  workflow_dispatch:
+    inputs:
+      subscriptions:
+        description: 'Comma-separated subscription ids to list (blank = the AZURE_SUBSCRIPTION_ID secret only)'
+        type: string
+        default: ''
+      cosmos_account:
+        description: 'Cosmos account name, only needed when more than one cosmos-loom* account is found'
+        type: string
+        default: ''
+      min_age_days:
+        description: 'A uat-/tut-/supercharge- workspace younger than this is live (may be an in-flight run)'
+        type: string
+        default: '7'
+
+permissions:
+  id-token: write   # OIDC token for azure/login
+  contents: read
+
+jobs:
+  classify:
+    name: 'Classify orphan candidates (read-only)'
+    runs-on: [self-hosted, loom-aca]
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7.0.1
+
+      - name: Azure login (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id:       ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id:       ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '20'
+
+      - name: Classify (read-only)
+        env:
+          INPUT_SUBS: ${{ inputs.subscriptions }}
+          DEFAULT_SUB: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          LOOM_COSMOS_ACCOUNT: ${{ inputs.cosmos_account }}
+          MIN_AGE_DAYS: ${{ inputs.min_age_days }}
+          OUT_DIR: temp/orphan-classifier
+        run: |
+          set -euo pipefail
+          LOOM_SUBSCRIPTIONS="${INPUT_SUBS:-$DEFAULT_SUB}"
+          export LOOM_SUBSCRIPTIONS
+          node scripts/csa-loom/orphan-classify.mjs
+
+      - name: Upload classification artifact
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: orphan-classification
+          path: temp/orphan-classifier/
+          if-no-files-found: ignore

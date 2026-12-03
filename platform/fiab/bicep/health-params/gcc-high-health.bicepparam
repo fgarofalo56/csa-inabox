@@ -29,4 +29,6 @@ param healthConfig = {
   // PostgreSQL Flexible measured available in usgovarizona (W0-RECEIPT s4.1b); the Gov
   // main.bicep param files hold postgresQuotaAvailable=false as an Airflow posture hold.
   postgres: 'enabled'
+  // #5555: the DICOM engine is not delivered here. #5123 owns the Gov receipt; until it lands this stays false (supported-in-code, never exercised).
+  dicomEngine: false
 }
