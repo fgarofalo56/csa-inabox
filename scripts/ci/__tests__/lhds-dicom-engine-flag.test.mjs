@@ -29,9 +29,20 @@ const wf = readFileSync(resolve(root, '.github/workflows/deploy-health.yml'), 'u
 const az = (args) => spawnSync('az', args, { encoding: 'utf8', shell: process.platform === 'win32', maxBuffer: 64 * 1024 * 1024 });
 
 // ── a bicep CLI that evaluates ──────────────────────────────────────────────────
-const bicepBin = join(homedir(), '.azure', 'bin', process.platform === 'win32' ? 'bicep.exe' : 'bicep');
-if (!existsSync(bicepBin)) az(['bicep', 'install']);
-assert.ok(existsSync(bicepBin), `bicep CLI not found at ${bicepBin} (az bicep install failed): the suite cannot evaluate templates`);
+// `bicep snapshot` needs a recent CLI. Candidates, in order: the one on PATH (ubuntu-latest preinstalls bicep and `az` then USES it, so
+// `az bicep install` leaves ~/.azure/bin empty: the CI failure this fixes), then ~/.azure/bin; the first that answers `snapshot --help`
+// wins. If none does, install the pinned version through az (forcing az's own binary), and look again. Still none = the suite FAILS.
+const BICEP_PIN = 'v0.47.16';
+const exe = process.platform === 'win32' ? 'bicep.exe' : 'bicep';
+const supportsSnapshot = (bin) => !!bin && spawnSync(bin, ['snapshot', '--help'], { encoding: 'utf8' }).status === 0;
+const azBin = join(homedir(), '.azure', 'bin', exe);
+const findBicep = () => [azBin, 'bicep'].find(supportsSnapshot);
+let bicepBin = findBicep();
+if (!bicepBin) {
+  spawnSync('az', ['bicep', 'install', '--version', BICEP_PIN], { encoding: 'utf8', shell: process.platform === 'win32', env: { ...process.env, AZURE_BICEP_USE_BINARY_FROM_PATH: 'false' } });
+  bicepBin = findBicep();
+}
+assert.ok(bicepBin, `no bicep CLI with the \`snapshot\` command on PATH or at ${azBin}, and az bicep install ${BICEP_PIN} did not provide one: the suite cannot evaluate templates`);
 
 const ZERO = '00000000-0000-0000-0000-000000000000';
 const D_ARCHIVE = 'sha256:' + '3'.repeat(64);
