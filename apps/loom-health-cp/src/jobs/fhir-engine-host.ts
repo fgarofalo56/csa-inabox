@@ -523,6 +523,11 @@ export class RunCommandFhirEngineHost implements FhirEngineHost, PgSqlRunner {
     return this.o.fhirImage;
   }
 
+  /** The placement renderEngineManifest applies; render() hashes the same value into the revision (#5627). */
+  get enginePlacement(): EnginePlacement | undefined {
+    return this.o.placement;
+  }
+
   private async resolve(tenantId: string): Promise<EngineTarget> {
     if (!SLUG.test(tenantId)) throw new JobFailure('bad_tenant_id', 'refusing a malformed tenant id; nothing was sent');
     const t = await this.o.target(tenantId);

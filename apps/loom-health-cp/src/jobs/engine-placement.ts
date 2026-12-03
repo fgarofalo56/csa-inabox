@@ -5,6 +5,7 @@
 // A stamp WITHOUT the pool emits neither variable, and then no nodeSelector and no toleration are rendered: a selector for
 // a label no node carries would leave every engine Pending, which is worse than sharing the system pool.
 
+import { createHash } from 'node:crypto';
 import { ConfigError } from '../config.js';
 
 export const ENGINE_NODE_LABEL_ENV = 'LOOM_HEALTH_CP_ENGINE_NODE_LABEL';
@@ -51,3 +52,15 @@ export function podPlacement(p: EnginePlacement | undefined): Record<string, unk
   if (!p) return {};
   return { nodeSelector: { ...p.nodeSelector }, ...(p.tolerations.length > 0 ? { tolerations: p.tolerations.map((t) => ({ ...t })) } : {}) };
 }
+
+/**
+ * Revision term for a placement: 'none' without a pool, else sha256 of exactly what podPlacement renders. It is hashed into the FHIR
+ * revision and written as the `loom.health/placement` annotation on the DICOM gateway Deployment, so a placement change makes every
+ * running engine stale and the reconcilers re-apply it (#5627). Without it a placement-only deploy read as `config.unchanged`.
+ */
+export function placementTerm(p: EnginePlacement | undefined): string {
+  if (!p) return 'none';
+  return createHash('sha256').update(JSON.stringify(podPlacement(p))).digest('hex');
+}
+
+export const ANN_PLACEMENT = 'loom.health/placement';

@@ -6,7 +6,7 @@
 // the pods this file renders: namespace loom-health, BOTH labels app.kubernetes.io/name=loom-health-dicom-gateway AND
 // loom.health/tenant=<tenant>, on 8080. Drop either label and the archive refuses the gateway (tests pin both sides).
 
-import { podPlacement, type EnginePlacement } from './engine-placement.js';
+import { ANN_PLACEMENT, placementTerm, podPlacement, type EnginePlacement } from './engine-placement.js';
 import { JobFailure } from './types.js';
 import { ARCHIVE_AE_TITLE, ARCHIVE_PORT, dicomNames, GATEWAY_NAME_LABEL, TENANT_LABEL } from './dicom-tenant-engine.js';
 import { ENGINE_EDGE_PEERS, ENGINE_INGRESS_PEERS, type IngressPeer } from './fhir-tenant-config.js';
@@ -111,7 +111,8 @@ export function renderGatewayManifest(i: GatewayRenderInput): string {
       {
         apiVersion: 'apps/v1',
         kind: 'Deployment',
-        metadata: { name: n.gateway, namespace: ns, labels },
+        // Applied LAST in ensure-engine, so this annotation being current means every DICOM workload of the tenant was applied with it (#5627).
+        metadata: { name: n.gateway, namespace: ns, labels, annotations: { [ANN_PLACEMENT]: placementTerm(i.placement) } },
         spec: {
           replicas: 1,
           selector: { matchLabels: { app: n.gateway } },

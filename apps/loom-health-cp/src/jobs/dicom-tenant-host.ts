@@ -24,7 +24,7 @@ import {
   type DicomEngineSpec,
 } from './dicom-tenant-engine.js';
 import { gatewayApplyScript, renderGatewayManifest } from './dicom-tenant-gateway.js';
-import { armEngineTarget, ENGINE_NAMESPACE, ensurePrincipalSteps, excerpt, readPrincipalSteps, removePrincipalSteps, type EngineTarget, type PgSqlRunner } from './fhir-engine-host.js';
+import { armEngineTarget, armStampTarget, ENGINE_NAMESPACE, ensurePrincipalSteps, excerpt, readPrincipalSteps, removePrincipalSteps, type EngineTarget, type PgSqlRunner } from './fhir-engine-host.js';
 import { JobFailure } from './types.js';
 
 
@@ -49,6 +49,8 @@ export interface DicomHostOptions {
   rolloutSeconds?: number;
   /** Engines node pool selector and toleration (#5627); undefined on a stamp without the pool. */
   placement?: EnginePlacement;
+  /** The stamp's AKS, for listGatewayPlacements (the placement reconciler). */
+  stampTarget?: (stampId: string) => Promise<AksTarget>;
   log?: (event: string, fields: Record<string, string | number>) => void;
 }
 
@@ -221,6 +223,28 @@ export class RunCommandDicomEngineHost implements DicomEngineHost {
     if (del.exitCode !== 0) throw this.failure('dicom_gateway_remove_failed', `removing the DICOMweb gateway of ${tenantId} failed`, del);
   }
 
+  /** The placement this host renders: the reconciler compares it with what each gateway Deployment carries (#5627). */
+  get enginePlacement(): EnginePlacement | undefined {
+    return this.o.placement;
+  }
+
+  /** One entry per tenant gateway Deployment on the stamp: tenant and the placement term it was applied with ('' = no annotation). */
+  async listGatewayPlacements(stampId: string): Promise<Array<{ tenantId: string; placement: string }>> {
+    if (!this.o.stampTarget) throw new JobFailure('engine_list_unavailable', 'this DICOM host was built without a stamp target, so the gateways of a stamp cannot be listed');
+    const t = await this.o.stampTarget(stampId);
+    const sel = "loom.health/component=gateway,app.kubernetes.io/managed-by=loom-health-cp";
+    const jp = `'{range .items[*]}LOOM_GW={.metadata.labels.loom\\.health/tenant}{"\\t"}PLC={.metadata.annotations.loom\\.health/placement}{"\\n"}{end}'`;
+    const r = await this.o.run.run(t, `set -e\nkubectl get deployments -n ${this.ns} -l ${sel} -o jsonpath=${jp}\necho LOOM_LIST_DONE=1`);
+    if (r.exitCode !== 0) throw this.failure('dicom_engine_read_failed', `listing the DICOM gateways of stamp ${stampId} failed`, r);
+    if (!/^LOOM_LIST_DONE=1$/m.test(r.logs)) throw new JobFailure('engine_list_unproven', `listing the DICOM gateways of stamp ${stampId} printed no completion marker, so which gateways exist is NOT established`);
+    const out: Array<{ tenantId: string; placement: string }> = [];
+    for (const line of r.logs.split('\n')) {
+      const m = /^LOOM_GW=([a-z0-9-]+)\tPLC=(.*)$/.exec(line.replace(/\r$/, ''));
+      if (m && SLUG.test(m[1] as string)) out.push({ tenantId: m[1] as string, placement: (m[2] as string).trim() });
+    }
+    return out;
+  }
+
   async readEngine(tenantId: string): Promise<DicomEngineRead> {
     const t = await this.resolve(tenantId);
     const n = dicomNames(tenantId);
@@ -269,6 +293,7 @@ export function dicomEngineHostFromConfig(
     images: { archive: c.archiveImage, ldap: c.ldapImage, pgClient: pgClientImage, gateway: c.gatewayImage },
     pdpUrl,
     placement: c.placement,
+    stampTarget: armStampTarget(d),
     log: (event, fields) => process.stdout.write(JSON.stringify({ ts: new Date().toISOString(), event, ...fields }) + '\n'),
   });
 }

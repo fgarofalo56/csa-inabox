@@ -467,6 +467,10 @@ export interface DicomEngineHost {
   /** Delete the gateway objects (idempotent). Runs BEFORE removeEngine: nothing may serve a tenant whose archive is going away. */
   removeGateway(tenantId: string): Promise<void>;
   readEngine(tenantId: string): Promise<DicomEngineRead>;
+  /** The engines node pool placement this host renders (#5627); the placement reconciler hashes it. Absent = no pool. */
+  readonly enginePlacement?: EnginePlacement;
+  /** Tenant gateways of a stamp and the placement term each was applied with (#5627). Absent on a host that cannot list. */
+  listGatewayPlacements?(stampId: string): Promise<Array<{ tenantId: string; placement: string }>>;
   /** Delete every object of the engine (idempotent) and read the removal back. */
   removeEngine(tenantId: string): Promise<void>;
 }

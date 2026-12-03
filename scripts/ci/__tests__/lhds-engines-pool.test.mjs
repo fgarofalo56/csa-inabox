@@ -3,8 +3,8 @@
  * system node that every control-plane runCommand pod needs.
  *
  * Breaking values (assertion-design.md):
- *  - dev aksSystem maxCount 1 -> 2 : the "system pool stays at its bicep value" test goes RED (the live max=2 drift is
- *    the operator-approved temporary fix; bicep must reset it, not adopt it);
+ *  - dev aksSystem maxCount 2 -> 1 : the "system pool keeps runCommand headroom" test goes RED. The live max=2 was the temporary fix; it is now
+ *    the bicep value, because a deploy that resets it to 1 while old engines still sit on the system node recreates the #5627 deadlock;
  *  - dev aksEngines maxCount 0 : no pool, the "dev has an engines pool" test goes RED;
  *  - a health-params file without enginesPoolMin/Max (e.g. gcc-high) : that file's test goes RED (cloud-parity);
  *  - `workload: 'engines'` transcribed into nodeLabels, or an output that spells the label out : the "lifted" test goes RED;
@@ -52,9 +52,9 @@ test('dev has an autoscaling engines pool, min >= 1 (tenant create never waits f
   assert.equal(e.count, e.min);
 });
 
-test('the dev system pool stays at its bicep value: one node, min = max = 1 (the live max=2 is drift this deploy resets)', () => {
+test('the dev system pool keeps runCommand headroom: min 1, max 2 (max 1 deadlocks the cutover while old engines are still on it)', () => {
   const s = pool(devProfile(), 'aksSystem');
-  assert.deepEqual({ count: s.count, min: s.min, max: s.max }, { count: 1, min: 1, max: 1 });
+  assert.deepEqual({ count: s.count, min: s.min, max: s.max }, { count: 1, min: 1, max: 2 });
   assert.match(devProfile(), /isolateSystemPool: false/, 'dev system pool must stay untainted: it hosts the control-plane runCommand pods');
   assert.match(devProfile(), /isolateEnginesPool: true/, 'dev engines pool must be tainted so engines never return to the system node');
 });
@@ -76,9 +76,12 @@ test('the label and taint are defined once in aks.bicep and LIFTED (nodeLabels, 
   assert.match(aks, /nodeTaints: isolateEnginesPool \? \['\$\{enginesTaint\.key\}=\$\{enginesTaint\.value\}:\$\{enginesTaint\.effect\}'\] : \[\]/);
   assert.match(aks, /output enginesNodeLabel string = hasEngines \? '\$\{enginesLabel\.key\}=\$\{enginesLabel\.value\}' : ''/);
   assert.match(aks, /output enginesNodeTaint string = hasEngines && isolateEnginesPool \? /);
-  // The value is spelled out exactly three times (label def, taint def, and the pool's own name: 'engines'), so a transcribed copy anywhere else raises the count.
-  const spelled = aks.split(`'${def[2]}'`).length - 1;
-  assert.equal(spelled, 3, `'${def[2]}' appears ${spelled} times in aks.bicep; a transcribed label/taint would add one`);
+  // Structural: outside the two constant definitions, no line may spell the label key/value as a literal pair (`workload: 'engines'` or
+  // `'workload=engines...'`); the readers above go through the constants.
+  const rest = aks.split('\n').filter((l) => !/^var enginesLabel = /.test(l) && !/^var enginesTaint = /.test(l)).join('\n');
+  const pair = new RegExp(`['"]?${def[1]}['"]?\\s*[:=]\\s*['"]?${def[2]}\\b`);
+  const hit = rest.split('\n').filter((l) => pair.test(l) && !/^\s*\/\//.test(l));
+  assert.deepEqual(hit, [], `aks.bicep transcribes the ${def[1]}=${def[2]} label instead of reading enginesLabel`);
 });
 
 test('every boundary health-params file sets the engines pool bounds (cloud-parity; GCC-High is supported-in-code, never exercised)', () => {

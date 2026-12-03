@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { ENGINE_INGRESS_PEERS, renderEngineConfig } from '../src/jobs/fhir-tenant-config.js';
 import { fhirTenantHandlers, RECONCILE_KIND, type AppliedEngineConfig, type EngineProbe, type FhirEngineHost, type ListedEngine, type RoleReadback } from '../src/jobs/fhir-tenant-jobs.js';
 import { reconcileEnginesOnce, reconcileKey, type ReconcileDeps } from '../src/jobs/fhir-engine-reconcile.js';
+import { loadEnginePlacement, type EnginePlacement } from '../src/jobs/engine-placement.js';
 import { JobRunner } from '../src/jobs/runner.js';
 import { stampResourceGroup, type TenantArm } from '../src/jobs/tenant-arm.js';
 import type { JobDoc } from '../src/jobs/types.js';
@@ -30,6 +31,8 @@ const ident = (slug: string) => ({ name: `id-lhds-${STAMP}-${slug}-fhir`, client
 class FakeHost implements FhirEngineHost {
   /** The reference this control plane renders (deploy-health pins it by digest, #5439). A test re-pins it to simulate a new build + deploy. */
   engineImage = IMG_BUILD_1;
+  /** The engines node pool placement this control plane renders (#5627). A test sets it to simulate the deploy that adds the pool. */
+  enginePlacement: EnginePlacement | undefined;
   configs = new Map<string, AppliedEngineConfig>();
   applyCalls: Array<{ tenantId: string; revision: string }> = [];
   listCalls = 0;
@@ -168,6 +171,34 @@ describe('engine drift reconciler (#5482 item 6)', () => {
     // Settled: a second pass on the same image submits nothing (breaks on a term that is not deterministic, e.g. hashes a timestamp).
     const after = await s.a.pass();
     expect([[...after.current].sort(), after.submitted]).toEqual([['acme-health', 'beta-clinic'], []]);
+  });
+
+  it('#5627: a placement-only change (the deploy that adds the engines pool) makes every existing engine stale and one pass re-applies each', async () => {
+    const s = setup(['acme-health', 'beta-clinic']);
+    await s.create('acme-health');
+    await s.create('beta-clinic');
+    const before = new Map([...s.host.configs].map(([id, c]) => [id, c.revision]));
+    const applied = s.host.applyCalls.length;
+    // The control plane restarts with the pool env; nothing else changed.
+    s.host.enginePlacement = loadEnginePlacement({ LOOM_HEALTH_CP_ENGINE_NODE_LABEL: 'workload=engines', LOOM_HEALTH_CP_ENGINE_NODE_TAINT: 'workload=engines:NoSchedule' });
+    const pass = await s.a.pass();
+    await s.a.runner.idle();
+    // Input that breaks it: a revision that ignores placement renders the SAME revision before and after, so submitted is []
+    // and the old engines stay on the single system node (the #5627 deadlock).
+    expect([...pass.submitted].sort()).toEqual(['acme-health', 'beta-clinic']);
+    expect(pass.current).toEqual([]);
+    const reapplied = s.host.applyCalls.slice(applied);
+    expect(reapplied.map((c) => c.tenantId).sort()).toEqual(['acme-health', 'beta-clinic']);
+    for (const c of reapplied) expect(c.revision).not.toBe(before.get(c.tenantId));
+    const after = await s.a.pass();
+    expect([[...after.current].sort(), after.submitted]).toEqual([['acme-health', 'beta-clinic'], []]);
+  });
+
+  it('#5627: a stamp WITHOUT the pool keeps its existing revision (no placement term is hashed, so no mass restart)', () => {
+    const base = { tenantId: 'acme-health', stampId: STAMP, stampBaseUrl: BASE, postgresFqdn: PG_FQDN, identity: ident('acme-health'), maxRequestsPerMinute: RPM, pdpUrl: PDP, pgAdminName: PG_ADMIN, partitions: [] as never[] };
+    expect(renderEngineConfig({ ...base, placement: undefined }).revision).toBe(renderEngineConfig(base).revision);
+    const withPool = renderEngineConfig({ ...base, placement: loadEnginePlacement({ LOOM_HEALTH_CP_ENGINE_NODE_LABEL: 'workload=engines' }) });
+    expect(withPool.revision).not.toBe(renderEngineConfig(base).revision);
   });
 
   it('an equal revision submits nothing and applies nothing', async () => {

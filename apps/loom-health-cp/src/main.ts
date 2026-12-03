@@ -130,6 +130,14 @@ function main(): void {
     log('engine_reconcile.disabled', { reason: 'the fhir-tenant job kinds are not registered (see fhir_engine.disabled)' });
   }
 
+  // #5627: re-apply DICOM engines whose gateway carries a different placement than this control plane renders (startup + timer).
+  let stopDicomPlacement = (): void => {};
+  if (app.reconcileDicomPlacement) {
+    stopDicomPlacement = scheduleEngineReconcile(app.reconcileDicomPlacement, log);
+  } else {
+    log('dicom_placement.disabled', { reason: 'the DICOM engine host is off (see dicom_engine.disabled)' });
+  }
+
   // Pick up queued jobs and fail leases left behind by a crashed replica.
   const sweep = setInterval(() => {
     app.jobs.tick().catch((e: unknown) => log('job.sweep_error', { error: e instanceof Error ? e.name : 'unknown' }));
@@ -140,6 +148,7 @@ function main(): void {
     clearInterval(sweep);
     stopSelfRegister();
     stopReconcile();
+    stopDicomPlacement();
     server.close(() => {
       app.jobs.idle().finally(() => process.exit(0));
     });

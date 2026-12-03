@@ -134,7 +134,10 @@ var stampTags = union(tags, {
 // PostgreSQL size is the v5 name without generation; Gov resolves to _v4.
 var profiles = {
   dev: {
-    aksSystem: { vmSize: 'Standard_D8s_v5', count: 1, minCount: 1, maxCount: 1 }
+    // #5627: min 1 / max 2 is PERMANENT. The system node is the only untainted one, so it must hold the control-plane runCommand pods while the
+    // engines pool takes over the engines. Existing engines are moved off it by the placement reconcilers (FHIR revision, DICOM annotation), and
+    // until that finishes a max of 1 would be the original deadlock: Unschedulable runCommand cannot move anything. The autoscaler returns to 1 node when idle.
+    aksSystem: { vmSize: 'Standard_D8s_v5', count: 1, minCount: 1, maxCount: 2 }
     // #5627: dev engines get their own autoscaling pool (1 to 3 x D8s_v5, about 4 DICOM tenants per node by memory) so they stop starving the one system node.
     aksEngines: { vmSize: 'Standard_D8s_v5', count: 1, minCount: 1, maxCount: 3 }
     aksEgress: { vmSize: 'Standard_D4s_v5', count: 0, minCount: 0, maxCount: 2 }
