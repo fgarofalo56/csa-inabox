@@ -163,24 +163,6 @@ var systemPoolProfile = {
   nodeTaints: isolateSystemPool ? ['CriticalAddonsOnly=true:NoSchedule'] : []
 }
 
-var enginesPoolProfile = [
-  {
-    name: 'engines'
-    mode: 'User'
-    osType: 'Linux'
-    osSKU: 'AzureLinux'
-    vmSize: enginesPool.vmSize
-    count: enginesPool.count
-    minCount: enginesPool.minCount
-    maxCount: enginesPool.maxCount
-    enableAutoScaling: true
-    vnetSubnetID: aksSubnetId
-    availabilityZones: zones
-    nodeLabels: { '${enginesLabel.key}': enginesLabel.value }
-    nodeTaints: isolateEnginesPool ? ['${enginesTaint.key}=${enginesTaint.value}:${enginesTaint.effect}'] : []
-  }
-]
-
 var egressPoolProfile = {
   name: 'egress'
   mode: 'User'
@@ -226,7 +208,7 @@ resource aks 'Microsoft.ContainerService/managedClusters@2025-04-01' = {
       privateDNSZone: 'system'
       enablePrivateClusterPublicFQDN: false
     }
-    agentPoolProfiles: concat([systemPoolProfile], hasEngines ? enginesPoolProfile : [], [egressPoolProfile])
+    agentPoolProfiles: [systemPoolProfile, egressPoolProfile]
     networkProfile: {
       networkPlugin: 'azure'
       networkPluginMode: 'overlay'
@@ -273,6 +255,32 @@ resource aks 'Microsoft.ContainerService/managedClusters@2025-04-01' = {
     vnetRole
     routeTableRole
   ]
+}
+
+// The engines pool is a CHILD resource, never an inline agentPoolProfiles entry (#5627). ARM refuses to add a pool to an EXISTING
+// cluster through a managed-cluster PUT ("Adding agent pools to an existing cluster is not allowed through managed cluster
+// operations", deploy-health 47206871300), so an inline engines pool deploys on a greenfield cluster and fails on every brownfield one.
+// A child agentPools resource works for both. `system` and `egress` stay inline: the live clusters already carry exactly those two
+// pools inline, and dropping an existing pool from agentPoolProfiles would let ARM try to delete it. Do not move them.
+// Implicit dependsOn via `parent: aks`; the placement outputs below are plain strings and the control plane module only runs after
+// this module returns, i.e. after the pool exists.
+resource enginesAgentPool 'Microsoft.ContainerService/managedClusters/agentPools@2025-04-01' = if (hasEngines) {
+  parent: aks
+  name: 'engines'
+  properties: {
+    mode: 'User'
+    osType: 'Linux'
+    osSKU: 'AzureLinux'
+    vmSize: enginesPool.vmSize
+    count: enginesPool.count
+    minCount: enginesPool.minCount
+    maxCount: enginesPool.maxCount
+    enableAutoScaling: true
+    vnetSubnetID: aksSubnetId
+    availabilityZones: zones
+    nodeLabels: { '${enginesLabel.key}': enginesLabel.value }
+    nodeTaints: isolateEnginesPool ? ['${enginesTaint.key}=${enginesTaint.value}:${enginesTaint.effect}'] : []
+  }
 }
 
 output clusterId string = aks.id
