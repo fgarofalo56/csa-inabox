@@ -13,4 +13,6 @@ param healthConfig = {
   location: 'usgovarizona'
   pairedLocation: 'usgovtexas'
   postgres: 'enabled'
+  // #5555: the DICOM engine is not delivered here. #5123 owns the Gov receipt; until it lands this stays false (supported-in-code, never exercised).
+  dicomEngine: false
 }
