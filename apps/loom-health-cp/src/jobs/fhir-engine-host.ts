@@ -242,14 +242,16 @@ export function ensurePrincipalSteps(principal: string, db: string, principalId:
 }
 
 /** Print the principal's existence and every application database it can CONNECT to (postgres + azure_* are system, not tenant data). */
-export function readPrincipalSteps(principal: string): PgStep[] {
-  assertPgNames(principal);
+export function readPrincipalSteps(principal: string, db?: string): PgStep[] {
+  assertPgNames(principal, db);
   const exists = `EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${principal}')`;
   return [
     {
       db: 'postgres',
       sql: [
         `SELECT 'LOOM_ROLE_EXISTS=' || CASE WHEN ${exists} THEN 't' ELSE 'f' END;`,
+        // Database existence, read through this admin connection BEFORE any step connects to the tenant database.
+        ...(db ? [`SELECT 'LOOM_DB_EXISTS=' || CASE WHEN EXISTS (SELECT 1 FROM pg_database WHERE datname = '${db}') THEN 't' ELSE 'f' END;`] : []),
         `SELECT 'LOOM_ROLE_DB=' || datname FROM pg_database WHERE datallowconn AND NOT datistemplate AND datname <> 'postgres' AND datname NOT LIKE 'azure\\_%' AND CASE WHEN ${exists} THEN has_database_privilege('${principal}', oid, 'CONNECT') ELSE false END ORDER BY datname;`,
       ].join('\n'),
     },
@@ -281,8 +283,11 @@ export function pgJobScript(steps: PgStep[]): string {
     const i = k + 1;
     const run = `printf '%s\\n' "$LOOM_SQL_${i}" | psql -X -q -v ON_ERROR_STOP=1 -At -d "$LOOM_DB_${i}" -f -`;
     if (step.requireDb) {
+      // The existence probe runs through the ADMIN connection to `postgres`, never the tenant database. Its own failure (cannot
+      // connect, token rejected) must NOT read as "absent" (R7): `|| exit 13` makes that a hard failure with psql's real message.
       lines.push(
-        `if [ "$(psql -X -At -d postgres -c "SELECT 1 FROM pg_database WHERE datname = '$LOOM_REQ_DB_${i}'")" = "1" ]; then ${run}; else echo "LOOM_SKIPPED_${i}=database_absent"; fi`,
+        `EX_${i}=$(psql -X -At -d postgres -c "SELECT 1 FROM pg_database WHERE datname = '$LOOM_REQ_DB_${i}'") || { echo "LOOM_ERR=database_existence_check_failed"; exit 13; }`,
+        `if [ "$EX_${i}" = "1" ]; then ${run}; else echo "LOOM_SKIPPED_${i}=database_absent"; fi`,
       );
     } else lines.push(run);
   });
