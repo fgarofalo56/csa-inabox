@@ -281,13 +281,18 @@ class FakeEngine implements DicomEngineHost {
     this.calls.push('ensureAccess');
     this.access = this.afterEnsure;
   }
+  /** Set by a test to make the next read-backs throw (a real psql failure). */
+  readFailure: JobFailure | undefined;
+  /** What the admin-connection database probe reports after a removal; undefined = the marker is absent from the read. */
+  afterRemoveDatabaseExists: boolean | undefined;
   async readDatabaseAccess(): Promise<DicomAccessReadback> {
     this.calls.push('readAccess');
+    if (this.readFailure) throw this.readFailure;
     return this.access;
   }
   async removeDatabaseAccess(): Promise<void> {
     this.calls.push('removeAccess');
-    this.access = { roleExists: false, connectableDatabases: [], tablePrivileges: [], updatableColumns: [] };
+    this.access = { roleExists: false, ...(this.afterRemoveDatabaseExists === undefined ? {} : { databaseExists: this.afterRemoveDatabaseExists }), connectableDatabases: [], tablePrivileges: [], updatableColumns: [] };
   }
   async applyEngine(s: DicomEngineSpec): Promise<void> {
     this.calls.push('apply');
@@ -684,3 +689,32 @@ async function hostRigForRemoval(): Promise<PgStep[]> {
   await host.removeDatabaseAccess(SLUG, IDN, DB);
   return seen[0] ?? [];
 }
+
+describe('teardown of a tenant whose database was never created (#5633)', () => {
+  it('database_exists=false: teardown succeeds and the receipt records outcome=not_found', async () => {
+    const { engine, run } = jobsRig({ tenantStatus: 'destroying' });
+    engine.afterRemoveDatabaseExists = false;
+    const job = await run(TEARDOWN_KIND, 'd1', { confirmTenantId: SLUG });
+    expect(job.state, JSON.stringify(job.error)).toBe('succeeded');
+    // Breaks if the not_found receipt is removed, or if it is emitted for a database that exists (next test).
+    const d = job.receipts.find((r) => r.step === 'dicom.access.removed')?.detail ?? '';
+    expect(d).toContain('outcome=not_found');
+    expect(d).toContain('database_exists=false');
+  });
+  it('positive control: an existing database is NOT reported not_found', async () => {
+    const { engine, run } = jobsRig({ tenantStatus: 'destroying' });
+    engine.afterRemoveDatabaseExists = true;
+    const job = await run(TEARDOWN_KIND, 'd1', { confirmTenantId: SLUG });
+    expect(job.state, JSON.stringify(job.error)).toBe('succeeded');
+    const d = job.receipts.find((r) => r.step === 'dicom.access.removed')?.detail ?? '';
+    expect(d).toContain('database_exists=true');
+    expect(d).not.toContain('not_found');
+  });
+  it('a real connection failure in the read-back fails the job closed with the true message', async () => {
+    const { engine, run } = jobsRig({ tenantStatus: 'destroying' });
+    engine.readFailure = new JobFailure('pg_job_failed', 'psql: error: connection to server failed: timeout expired');
+    const job = await run(TEARDOWN_KIND, 'd1', { confirmTenantId: SLUG });
+    expect(job.state).toBe('failed');
+    expect(JSON.stringify(job.error)).toContain('timeout expired');
+  });
+});

@@ -110,12 +110,14 @@ export class RunCommandDicomEngineHost implements DicomEngineHost {
   }
 
   async readDatabaseAccess(tenantId: string, roleName: string, databaseName: string): Promise<DicomAccessReadback> {
-    const logs = await this.o.pg.runPgJob(tenantId, [...readPrincipalSteps(roleName), ...readHashGrantSteps(databaseName, roleName)]);
+    const logs = await this.o.pg.runPgJob(tenantId, [...readPrincipalSteps(roleName, databaseName), ...readHashGrantSteps(databaseName, roleName)]);
     const ex = /^LOOM_ROLE_EXISTS=([tf])$/m.exec(logs);
     if (!ex) throw new JobFailure('pg_job_unproven', 'the PostgreSQL read-back job completed but printed no LOOM_ROLE_EXISTS line, so whether the principal exists is NOT established');
+    const dbx = /^LOOM_DB_EXISTS=([tf])$/m.exec(logs);
     const all = (re: RegExp): string[] => [...logs.matchAll(re)].map((m) => m[1] as string);
     return {
       roleExists: ex[1] === 't',
+      ...(dbx ? { databaseExists: dbx[1] === 't' } : {}),
       connectableDatabases: all(/^LOOM_ROLE_DB=(\S+)$/gm),
       tablePrivileges: all(/^LOOM_PRIV=(\S+)$/gm),
       updatableColumns: all(/^LOOM_COLUPD=(\S+)$/gm),

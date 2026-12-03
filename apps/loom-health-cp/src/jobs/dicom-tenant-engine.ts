@@ -414,6 +414,8 @@ export function readHashGrantSteps(db: string, role: string): PgStepLike[] {
   return [
     {
       db,
+      // Skipped (LOOM_SKIPPED_n=database_absent, decided through the admin connection) when the tenant database was never created.
+      requireDb: db,
       sql: [
         `SELECT 'LOOM_PRIV=' || p FROM unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER']) AS p WHERE CASE WHEN ${roleHas} THEN has_table_privilege('${role}', '${tbl}', p) ELSE false END ORDER BY p;`,
         `SELECT 'LOOM_COLUPD=' || column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = '${CONTENT_HASH_TABLE}' AND CASE WHEN ${roleHas} THEN has_column_privilege('${role}', '${tbl}', column_name, 'UPDATE') ELSE false END ORDER BY ordinal_position;`,
@@ -424,6 +426,8 @@ export function readHashGrantSteps(db: string, role: string): PgStepLike[] {
 
 export interface DicomAccessReadback {
   roleExists: boolean;
+  /** Read through the admin connection to `postgres`. undefined = not established by this read. */
+  databaseExists?: boolean;
   connectableDatabases: string[];
   tablePrivileges: string[];
   updatableColumns: string[];
@@ -592,7 +596,8 @@ export function dicomTenantTeardownHandler(deps: Pick<DicomEngineJobDeps, 'stamp
       const names = tenantNames(stamp.id, tenant.id);
       await deps.engine.removeDatabaseAccess(tenant.id, names.identityName, names.databaseName);
       const rb = await deps.engine.readDatabaseAccess(tenant.id, names.identityName, names.databaseName);
-      await ctx.receipt('dicom.access.removed', `role=${names.identityName} exists=${rb.roleExists}`);
+      // A database that was never created (create died first) is already removed: success, recorded as not_found.
+      await ctx.receipt('dicom.access.removed', `role=${names.identityName} exists=${rb.roleExists} database=${names.databaseName} database_exists=${rb.databaseExists ?? 'unknown'}${rb.databaseExists === false ? ' outcome=not_found' : ''}`);
       if (rb.roleExists) throw new JobFailure('teardown_incomplete', `the principal ${names.identityName} still exists after removal; retry the job before tenant.destroy drops the database`);
     },
   };
