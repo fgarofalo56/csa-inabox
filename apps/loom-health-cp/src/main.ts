@@ -64,13 +64,13 @@ function main(): void {
   } else {
     log('fhir_engine.disabled', { reason: !engineCfg ? 'LOOM_HEALTH_CP_FHIR_IMAGE and LOOM_HEALTH_CP_PG_CLIENT_IMAGE unset' : 'LOOM_HEALTH_CP_PDP_URL unset (an engine without a PDP answers 503)' });
   }
-  // W3-4: the per-tenant DICOM engine. OFF unless both digest-pinned DICOM images are set (and the FHIR host exists: it provides the PG runner
+  // W3-4: the per-tenant DICOM engine. OFF unless all three digest-pinned DICOM images are set (and the FHIR host exists: it provides the PG runner
   // and the pg client image). The deploy sets them only once the archive image carries the PostgreSQL Entra datasource plugin.
   let dicomEngineHost;
   if (fhirEngineHost && engineCfg && dicomCfg) {
-    dicomEngineHost = dicomEngineHostFromConfig(dicomCfg, engineCfg.pgClientImage, tenantCfg, cfg.authorityHost, { stamps: stores.stamps, tenants: stores.tenants, arm: tenantArm }, fhirEngineHost);
+    dicomEngineHost = dicomEngineHostFromConfig(dicomCfg, engineCfg.pgClientImage, tenantCfg, cfg.authorityHost, cfg.pdpUrl, { stamps: stores.stamps, tenants: stores.tenants, arm: tenantArm }, fhirEngineHost);
   } else {
-    log('dicom_engine.disabled', { reason: !dicomCfg ? 'LOOM_HEALTH_CP_DICOM_IMAGE and LOOM_HEALTH_CP_DICOM_LDAP_IMAGE unset' : 'the FHIR engine host is off, and it provides the PostgreSQL runner' });
+    log('dicom_engine.disabled', { reason: !dicomCfg ? 'LOOM_HEALTH_CP_DICOM_IMAGE, LOOM_HEALTH_CP_DICOM_LDAP_IMAGE and LOOM_HEALTH_CP_DICOM_GATEWAY_IMAGE unset' : 'the FHIR engine host is off, and it provides the PostgreSQL runner' });
   }
   // Interim until #5495 (Front Door + a trusted cert): the AS patient search trusts the self-signed ingress
   // certificate THIS control plane issued, for the stamp ingress origin only (tls/stamp-trust.ts).
