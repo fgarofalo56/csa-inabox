@@ -2,6 +2,7 @@
 // Both main.ts (Cosmos + remote JWKS) and the tests (fakes at the Stores and
 // keyResolver seams) go through here, so the tested graph is the shipped graph.
 
+import { reconcileDicomPlacementOnce } from './jobs/dicom-placement-reconcile.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createAuthServer, type AuthServerInit } from './auth/server.js';
 import { tenantHandlers } from './jobs/tenant-jobs.js';
@@ -111,6 +112,12 @@ export function compose(input: ComposeInput) {
   }
   // #5482 item 6: the engine drift reconciler (main.ts runs it at startup and on a timer). Absent with the engine kinds.
   const reconcileEngines = fhirDeps ? () => reconcileEnginesOnce({ ...fhirDeps, jobs, log, now }) : undefined;
+  // #5627: DICOM workloads have no revision, so a placement-only deploy is detected by the annotation on each gateway (dicom-placement-reconcile.ts).
+  const dicomEngine = input.dicom?.engine;
+  const reconcileDicomPlacement =
+    input.tenantArm && dicomEngine?.listGatewayPlacements
+      ? () => reconcileDicomPlacementOnce({ stamps: stores.stamps, tenants: stores.tenants, jobs, log, now, engine: { enginePlacement: dicomEngine.enginePlacement, listGatewayPlacements: (s) => dicomEngine.listGatewayPlacements!(s) } })
+      : undefined;
   const app = createApp({ authenticate, registry, jobs, routing, slo, bundles: input.bundles, bundleKey: input.bundleKey, log });
   // W1-4: the Authorization Server answers its own paths and hands everything else to the control-plane app.
   const authServer = input.authServer
@@ -127,5 +134,5 @@ export function compose(input: ComposeInput) {
   const scheduleSelfRegistration = tenantArm
     ? (cfg: StampSelfRegistration, intervalMs?: number) => scheduleStampSelfRegistration({ registry, arm: tenantArm, log, jobs }, cfg, intervalMs)
     : undefined;
-  return { handler, registry, jobs, routing, slo, scheduleRestarts, reconcileEngines, scheduleSelfRegistration, dicomChain };
+  return { handler, registry, jobs, routing, slo, scheduleRestarts, reconcileEngines, reconcileDicomPlacement, scheduleSelfRegistration, dicomChain };
 }

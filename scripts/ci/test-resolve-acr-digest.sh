@@ -192,6 +192,59 @@ reset
 bash "$UNDER_TEST" --image loom-console:abc >/dev/null 2>&1
 [ "$?" = "2" ] && pass "missing --acr -> usage exit 2" || fail "missing --acr did not exit 2"
 
+# ── 8. THE LEASE IS HELD BY ANOTHER RUN (#5626) ─────────────────────────────
+# A console build holds the ACR firewall lease for hours and has the registry OPEN. The resolver, run with --lease,
+# used to wait out that lease and fail UNKNOWN (exit 4). It must now JOIN the open registry read-only and resolve.
+# This drives the REAL scripts/csa-loom/acr-firewall-lease.sh against a fake `az` that models a live foreign holder.
+# Input that breaks it: a resolver that calls `acquire` WITHOUT --read-only waits out runA's lease -> TIMED OUT -> exit 4.
+cat > "$STUB_DIR/leaseaz" <<'STUB'
+#!/usr/bin/env bash
+# Models: lease held by runA (live), firewall PNA/DA from LEASE_PNA / LEASE_DA, registry data plane answers only when open.
+case "$1:$2" in
+  acr:show)
+    q=""; while [ $# -gt 0 ]; do [ "$1" = "--query" ] && q="$2"; shift; done
+    case "$q" in
+      id) echo /subscriptions/0/resourceGroups/rg/providers/Microsoft.ContainerRegistry/registries/stubacr ;;
+      publicNetworkAccess) echo "$LEASE_PNA" ;;
+      networkRuleSet.defaultAction) echo "$LEASE_DA" ;;
+      tags.loomAcrFwOwner) echo runA ;;
+      tags.loomAcrFwExpiresEpoch) echo $(( $(date -u +%s) + 3600 )) ;;
+      tags.loomAcrFwHolderUrl) echo https://github.com/x/y/actions/runs/1 ;;
+    esac ;;
+  acr:repository)
+    if [ "$LEASE_PNA" = "Enabled" ]; then
+      echo '{"digest": "sha256:a38a93e826a73f7afd1e812835f064f0c12808cd38db06c070a3a36318a5aed7"}'
+    else
+      echo "denied: client with IP '20.42.13.7' is not allowed access." >&2; exit 1
+    fi ;;
+  acr:update) echo "UNEXPECTED acr update by a read-only joiner: $*" >> "$STUB_DIR/leaseaz.writes" ;;
+  tag:update) echo "UNEXPECTED tag update by a read-only joiner: $*" >> "$STUB_DIR/leaseaz.writes" ;;
+esac
+exit 0
+STUB
+chmod +x "$STUB_DIR/leaseaz"
+mkdir -p "$STUB_DIR/pathbin"; cp "$STUB_DIR/leaseaz" "$STUB_DIR/pathbin/az"
+export STUB_DIR
+LEASE_ENV=(LOOM_ACR_LEASE_OPEN_SECONDS=0 LOOM_ACR_LEASE_SETTLE_SECONDS=0 LOOM_ACR_LEASE_WAIT_MINUTES=0 LOOM_ACR_LEASE_OWNER=runB
+           LOOM_DIGEST_ATTEMPTS=2 "PATH=$STUB_DIR/pathbin:$PATH" "LOOM_AZ_BIN=$STUB_DIR/leaseaz")
+rm -f "$STUB_DIR/leaseaz.writes"
+OUT="$(env "${LEASE_ENV[@]}" LEASE_PNA=Enabled LEASE_DA=Allow bash "$UNDER_TEST" --acr stubacr --image loom-console:248dbc83 --lease 2>"$STUB_DIR/err.l")"; RC=$?
+[ "$RC" = "0" ] && pass "lease held by ANOTHER run with the registry open -> still resolves (exit 0)" || fail "lease held elsewhere — expected exit 0, got $RC: $(head -c 300 "$STUB_DIR/err.l")"
+case "$OUT" in
+  *sha256:a38a93e826a73f7afd1e812835f064f0c12808cd38db06c070a3a36318a5aed7*) pass "the joined lookup returns the real digest" ;;
+  *) fail "joined lookup printed no digest: $OUT" ;;
+esac
+[ ! -s "$STUB_DIR/leaseaz.writes" ] && pass "the joiner wrote no tag and changed no firewall rule" || fail "joiner mutated the registry: $(cat "$STUB_DIR/leaseaz.writes")"
+
+# Fail closed + TRUE: holder's registry is NOT open (claim-only / locked) -> the reader cannot join, must say UNKNOWN (4), never absent.
+OUT="$(env "${LEASE_ENV[@]}" LEASE_PNA=Disabled LEASE_DA=Deny bash "$UNDER_TEST" --acr stubacr --image loom-console:248dbc83 --lease 2>"$STUB_DIR/err.l")"; RC=$?
+[ "$RC" = "4" ] && pass "held lease + LOCKED registry -> fails closed UNKNOWN (4)" || fail "held lease + locked registry — expected exit 4, got $RC"
+case "$(cat "$STUB_DIR/err.l")" in
+  *"does not exist"*|*"NOT FOUND"*) fail "an unreadable registry was reported as the tag missing (R7)" ;;
+  *"could NOT acquire the ACR firewall lease"*) pass "message says the lease could not be acquired, not that the tag is missing" ;;
+  *) fail "unexpected message: $(head -c 300 "$STUB_DIR/err.l")" ;;
+esac
+
 echo
 if [ "$FAILURES" -gt 0 ]; then
   echo "::error::resolve-acr-digest self-test FAILED ($FAILURES check(s))." >&2

@@ -21,7 +21,8 @@
 //     healthEnabled=true adminEntraGroupId=<group> controlPlaneConfig=@cp.json
 //
 // One stamp = one resource group (ADR-005): rg-csa-loom-health-<stamp>-<region>.
-// healthConfig keys (all optional): dicomEngine (bool, default false; #5555 per-stamp DICOM engine delivery), stampName, profile (dev|S|M|L), location,
+// healthConfig keys (all optional): dicomEngine (bool, default false; #5555 per-stamp DICOM engine delivery), enginesPoolMin / enginesPoolMax (int, default the
+//   profile's: dev 1 and 3; #5627 autoscaling engines node pool; max 0 omits it), stampName, profile (dev|S|M|L), location,
 //   pairedLocation, adminEntraGroupId, vnetAddressPrefix, egressMode
 //   ('firewall'|'loadBalancer'), postgresHa, useAvailabilityZones, kubernetesVersion,
 //   acrLoginServer, extraAllowedFqdns, extraDnsLinkVnetIds, tlsCertificateSecretUri,
@@ -177,6 +178,9 @@ module healthStamp 'modules/health/stamp.bicep' = if (healthDeploy) {
     wafClientRateLimitPerMinute: int(healthConfig.?wafClientRateLimitPerMinute ?? 6000)
     auditRetentionDays: int(healthConfig.?auditRetentionDays ?? 2190)
     logRetentionDays: int(healthConfig.?logRetentionDays ?? 90)
+    // #5627: engines node pool bounds; -1 = the profile default (dev: 1 to 3).
+    enginesPoolMin: int(healthConfig.?enginesPoolMin ?? -1)
+    enginesPoolMax: int(healthConfig.?enginesPoolMax ?? -1)
     tags: tags
   }
 }
@@ -417,6 +421,9 @@ module healthControlPlane 'modules/health/control-plane.bicep' = if (cpDeploy) {
     // /v1/data/lhds/authz/decision itself. The full endpoint here doubled the path, OPA answered an undefined document
     // (200, no result), and every token-bearing FHIR request was a 503 (B3 probe run 45201088369).
     pdpUrl: pdpDeploy ? pdpBaseUrl : ''
+    // #5627: where tenant engines schedule. Empty strings (no engines pool) make the control plane render no selector.
+    engineNodeLabel: healthStamp!.outputs.stamp.aksEnginesNodeLabel
+    engineNodeTaint: healthStamp!.outputs.stamp.aksEnginesNodeTaint
     // #5422 B2d: the images the control plane's fhir-tenant.* jobs deliver, emitted only with the PDP (an engine without a
     // PDP answers 503, and main.ts registers the jobs only when both images AND the PDP url are set). The FHIR image is
     // DIGEST-pinned when deploy-health passes fhirImageDigest (#5439; cpFhirImage above): build-fiab-images-acr-tasks.yml

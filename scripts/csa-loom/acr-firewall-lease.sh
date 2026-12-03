@@ -461,7 +461,7 @@ _lease_close_firewall() {
 
 # Parse the shared --acr / --subscription / --owner flags into _LEASE_* vars.
 _lease_parse_args() {
-  _LEASE_ACR=""; _LEASE_SUB=""; _LEASE_OWNER=""; _LEASE_FORCE="false"; _LEASE_NO_OPEN="false"
+  _LEASE_ACR=""; _LEASE_SUB=""; _LEASE_OWNER=""; _LEASE_FORCE="false"; _LEASE_NO_OPEN="false"; _LEASE_READ_ONLY="false"
   while [ $# -gt 0 ]; do
     case "$1" in
       --acr)          _LEASE_ACR="${2:-}"; shift 2 ;;
@@ -469,6 +469,7 @@ _lease_parse_args() {
       --owner)        _LEASE_OWNER="${2:-}"; shift 2 ;;
       --force)        _LEASE_FORCE="true"; shift ;;
       --no-open)      _LEASE_NO_OPEN="true"; shift ;;
+      --read-only)    _LEASE_READ_ONLY="true"; shift ;;
       *) _lease_err "unknown argument: $1"; return 2 ;;
     esac
   done
@@ -617,6 +618,19 @@ acr_lease_acquire() {
       fi
     else
       remaining=$(( expires - now ))
+      # READ-ONLY JOIN (#5626). A short read-only lookup (digest resolve, cosign verify) does not need the MUTEX; it
+      # needs the data plane to be reachable. When a live foreign holder has the registry VERIFIED open, join it: write
+      # no tag, open nothing, and never close (release is already a no-op against a live foreign holder). If the
+      # holder is claim-only (firewall still Disabled/Deny) there is nothing to join, so fall through and wait.
+      if [ "${_LEASE_READ_ONLY:-false}" = "true" ]; then
+        if joined_state="$(_lease_read_firewall)" && [ "$joined_state" = "$(printf 'Enabled\tAllow')" ]; then
+          _lease_note "JOINED the open ACR '$_LEASE_ACR' read-only: live holder '$owner' ($holder_url) has it open for another ${remaining}s. Wrote no lease tag and will not re-lock; the holder re-locks on its own release."
+          _lease_persist_state joined
+          sleep "${LOOM_ACR_LEASE_OPEN_SECONDS:-35}"
+          return 0
+        fi
+        _lease_log "read-only join not possible on '$_LEASE_ACR' (${joined_state:-firewall unreadable: ${_LEASE_READ_ERROR:-unknown}}) — waiting for the holder"
+      fi
       _lease_log "ACR '$_LEASE_ACR' firewall lease is held by '$owner' ($holder_url) for another ${remaining}s — waiting (bounded)"
     fi
 
@@ -829,12 +843,16 @@ _acr_lease_usage() {
   cat >&2 <<'EOF'
 
 usage:
-  acr-firewall-lease.sh acquire --acr <name> [--subscription <sub>] [--owner <id>] [--no-open]
+  acr-firewall-lease.sh acquire --acr <name> [--subscription <sub>] [--owner <id>] [--no-open] [--read-only]
   acr-firewall-lease.sh release --acr <name> [--subscription <sub>] [--owner <id>]
   acr-firewall-lease.sh status  --acr <name> [--subscription <sub>]
   acr-firewall-lease.sh sweep   --acr <name> [--subscription <sub>] [--force]
   acr-firewall-lease.sh verify  --acr <name> [--subscription <sub>]
 
+  --read-only  for a short read-only lookup: if a live foreign holder already has the
+             registry verified OPEN, join it (no tag write, no open, never closes)
+             instead of waiting out its lease. A free or stale lease is taken
+             normally (#5626).
   --no-open  take the MUTEX without opening the firewall. For a holder that is
              about to REWRITE the registry resource (an ARM deployment whose
              template carries the ACR) rather than push to it: that write flips
