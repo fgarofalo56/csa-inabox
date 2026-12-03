@@ -27,7 +27,7 @@
  * warehouse) — these surfaces gate themselves via MessageBar already.
  */
 import { test, expect } from '@playwright/test';
-import { BASE, signIn, createWorkspace, createItem } from './_lib/uat';
+import { BASE, signIn, createWorkspace, createItem, cleanupWorkspaces } from './_lib/uat';
 
 interface RibbonProbe {
   type: string;
@@ -57,6 +57,14 @@ const PROBES: RibbonProbe[] = [
   { type: 'databricks-sql-warehouse', id: process.env.UAT_DBX_WH_ID || 'main', buttonLabel: /^Query history$/, expectsDialog: true, expectedRequest: /\/query-history/ },
 ];
 
+// Every workspace this suite mints. Torn down (cascade) in afterAll, which runs
+// even when an assertion throws, so a red night does not leak workspaces (#5611).
+const createdWorkspaces: string[] = [];
+
+test.afterAll(async () => {
+  await cleanupWorkspaces(createdWorkspaces);
+});
+
 for (const p of PROBES) {
   test(`ribbon[${p.type}] ${p.buttonLabel}`, async ({ browser }) => {
     const ctx = await browser.newContext();
@@ -74,6 +82,7 @@ for (const p of PROBES) {
     let itemId = p.id;
     try {
       const wsId = await createWorkspace(page, `uat-nocuts-${p.type}-${Date.now()}`);
+      createdWorkspaces.push(wsId);
       itemId = await createItem(page, wsId, p.type, `nocuts ${p.type}`);
     } catch {
       // Fall back to the configured id if creation fails (e.g. a non-creatable
