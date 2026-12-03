@@ -39,7 +39,6 @@ import { asaJobNameForItem } from '@/lib/azure/asa-job-name';
 import { deleteMonitorActivatorRule } from '@/lib/azure/activator-monitor';
 import { deletePipeline as adfDeletePipeline, deleteAdfCdc } from '@/lib/azure/adf-client';
 import {
-  deleteUcCatalog,
   deleteJob as dbxDeleteJob,
   deleteWarehouse as dbxDeleteWarehouse,
   permanentDeleteCluster,
@@ -394,7 +393,7 @@ export async function teardownItemBackend(
         // The shared-pool env is the only way to tell a per-item pool from the
         // shared one. Unset means "cannot tell", and unknown is not deletable.
         push(skip('synapse-dedicated-sql-pool', db, 'LOOM_SYNAPSE_DEDICATED_POOL is not set, so it cannot be verified that the recorded pool is not the shared one; pool retained.'));
-      } else if (shared && db === shared) {
+      } else if (shared && db.toLowerCase() === shared.toLowerCase()) {
         push(
           skip(
             'synapse-dedicated-sql-pool',
@@ -534,7 +533,10 @@ export async function teardownItemBackend(
     // --- Mirrored Databricks → Unity Catalog catalog --------------------------
     case 'mirrored-databricks': {
       const cat = resourceId(item) || sid(item, 'catalog') || sid(item, 'catalogName');
-      if (cat) push(await attempt('databricks-uc-catalog', cat, () => deleteUcCatalog(cat, true)));
+      // MOUNTED, not owned (#5622 review): the provisioner attaches a user-picked EXISTING
+      // Unity Catalog and only validates it + self-grants Loom read privileges. Force-dropping
+      // it would destroy the customer's source catalog and every table in it. Never deleted.
+      if (cat) push(skip('databricks-uc-catalog', cat, 'The Unity Catalog is mounted, not owned by Loom (the provisioner attaches an existing catalog); it was NOT deleted.'));
       else push(skip('databricks-uc-catalog', '(unknown)', 'No UC catalog recorded on the item state.'));
       break;
     }

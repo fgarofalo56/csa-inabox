@@ -13,6 +13,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 const deletePath = vi.fn(async (..._a: any[]) => undefined);
 const deleteDedicatedSqlPool = vi.fn(async (..._a: any[]) => undefined);
 const deleteKustoDatabase = vi.fn(async (..._a: any[]) => undefined);
+const deleteUcCatalog = vi.fn(async (..._a: any[]) => undefined);
 
 vi.mock('@/lib/azure/adls-client', () => ({ deletePath: (...a: any[]) => deletePath(...a) }));
 vi.mock('@/lib/azure/synapse-dev-client', () => ({
@@ -29,7 +30,7 @@ vi.mock('@/lib/azure/stream-analytics-client', () => ({
 vi.mock('@/lib/azure/activator-monitor', () => ({ deleteMonitorActivatorRule: vi.fn() }));
 vi.mock('@/lib/azure/adf-client', () => ({ deletePipeline: vi.fn(), deleteAdfCdc: vi.fn(async () => undefined) }));
 vi.mock('@/lib/azure/databricks-client', () => ({
-  deleteUcCatalog: vi.fn(), deleteJob: vi.fn(), deleteWarehouse: vi.fn(), permanentDeleteCluster: vi.fn(),
+  deleteUcCatalog: (...a: any[]) => deleteUcCatalog(...a), deleteJob: vi.fn(), deleteWarehouse: vi.fn(), permanentDeleteCluster: vi.fn(),
   deleteWorkspaceObject: vi.fn(), deleteRegisteredModel: vi.fn(), deleteServingEndpoint: vi.fn(),
 }));
 vi.mock('@/lib/azure/synapse-artifacts-client', () => ({ deleteNotebook: vi.fn() }));
@@ -131,5 +132,37 @@ describe('cascade mode: shared MLV top-level folders are never deleted', () => {
   it('a 2-segment Delta path IS deleted (positive control)', async () => {
     await cascade(it1('materialized-lake-view', prov({ deltaUrl: 'abfss://gold@acct.dfs.core.windows.net/mlv/v1' })));
     expect(deletePath.mock.calls).toEqual([['gold', 'mlv/v1/', true]]);
+  });
+});
+
+describe('cascade mode: a MOUNTED Unity Catalog is never force-dropped (review of #5623)', () => {
+  it('mirrored-databricks: deleteUcCatalog is NOT called and the row is skipped', async () => {
+    const o = await cascade(it1('mirrored-databricks', prov({ catalogName: 'customer_src' }, 'customer_src')));
+    expect(deleteUcCatalog).not.toHaveBeenCalled();
+    const r = rows(o, 'databricks-uc-catalog');
+    expect(r.map((x) => x.result)).toEqual(['skipped']);
+    expect(r[0].error).toContain('mounted');
+  });
+  it('same cascade: nothing external is deleted, while a Loom-owned per-item kql db beside it IS (the mount provisioner creates no other Loom-owned artefact)', async () => {
+    await cascade(
+      it1('mirrored-databricks', prov({ catalogName: 'customer_src' }, 'customer_src'), 'a'),
+      it1('kql-database', prov({ database: 'owned_db' }), 'b'),
+    );
+    expect(deleteUcCatalog).not.toHaveBeenCalled();
+    expect(deleteKustoDatabase.mock.calls).toEqual([['owned_db']]);
+  });
+});
+
+describe('cascade mode: shared pool compare is case-insensitive (Synapse pool names are)', () => {
+  it('SharedPool recorded vs sharedpool env: retained', async () => {
+    process.env.LOOM_SYNAPSE_DEDICATED_POOL = 'sharedpool';
+    const o = await cascade(it1('warehouse', prov({ database: 'SharedPool' })));
+    expect(deleteDedicatedSqlPool).not.toHaveBeenCalled();
+    expect(rows(o, 'synapse-dedicated-sql-pool')[0].result).toBe('skipped');
+  });
+  it('a different name (SharedPool2) is still deleted (positive control)', async () => {
+    process.env.LOOM_SYNAPSE_DEDICATED_POOL = 'sharedpool';
+    await cascade(it1('warehouse', prov({ database: 'SharedPool2' })));
+    expect(deleteDedicatedSqlPool.mock.calls).toEqual([['SharedPool2']]);
   });
 });
