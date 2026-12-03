@@ -87,7 +87,7 @@ describe('teardownItemBackend(eventstream) ASA job', () => {
   it('does not derive when ASA is unconfigured (no error row for a deploy without ASA)', async () => {
     readAsaConfig.mockImplementation(() => { throw new Error('not configured'); });
     const out = await teardownItemBackend(
-      { id: ITEM_ID, workspaceId: 'w', itemType: 'eventstream', state: { transportHub: 'h' } },
+      { id: ITEM_ID, workspaceId: 'w', itemType: 'eventstream', state: { provisioning: { status: 'created', secondaryIds: { eventHub: 'h' } } } },
       't',
     );
     expect(deleteStreamingJob).not.toHaveBeenCalled();

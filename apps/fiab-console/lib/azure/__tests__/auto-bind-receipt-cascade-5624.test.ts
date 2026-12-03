@@ -1,0 +1,160 @@
+/**
+ * #5624 - an object auto-bind CREATES is recorded in the server-owned
+ * `state.provisioning` receipt, so the workspace cascade deletes it; an object
+ * auto-bind ADOPTS (it already existed) gets no receipt and is never deleted.
+ *
+ * REAL `ensureAutoBinding` + the REAL provider objects + REAL
+ * `teardownWorkspaceBackends`; only the Azure clients are fakes. Each positive
+ * test's breaking value is "the receipt was not written" (the delete fake is then
+ * never called, so the test goes RED); each negative test's is "an adopted object
+ * got a receipt" (the delete fake is then called with the adopted name).
+ */
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+
+const live = { hubs: new Set<string>(), dbs: new Set<string>(), pipes: new Set<string>(), roots: new Set<string>() };
+const deleteEventHub = vi.fn(async (..._a: any[]) => undefined);
+const deleteKustoDatabase = vi.fn(async (..._a: any[]) => undefined);
+const synapseDeletePipeline = vi.fn(async (..._a: any[]) => undefined);
+const adfDeletePipeline = vi.fn(async (..._a: any[]) => undefined);
+const deletePath = vi.fn(async (..._a: any[]) => undefined);
+
+const nf = () => Object.assign(new Error('404 not found'), { status: 404 });
+
+vi.mock('@/lib/azure/eventhubs-client', () => ({
+  eventhubsConfigGate: () => null,
+  readEventHubsConfig: () => ({ namespace: 'ns', subscriptionId: 's', resourceGroup: 'rg' }),
+  listEventHubsIn: async () => [...live.hubs].map((name) => ({ name })),
+  ensureEventHub: async (_c: any, o: { name: string }) => { live.hubs.add(o.name); },
+  deleteEventHub: (...a: any[]) => deleteEventHub(...a),
+}));
+vi.mock('@/lib/azure/kusto-client', () => ({
+  kustoConfigGate: () => null,
+  listDatabases: async () => [...live.dbs].map((name) => ({ name })),
+  createDatabase: async (name: string) => { live.dbs.add(name); return { provisioningState: 'Succeeded' }; },
+}));
+vi.mock('@/lib/azure/kusto-arm-client', () => ({ deleteKustoDatabase: (...a: any[]) => deleteKustoDatabase(...a) }));
+vi.mock('@/lib/azure/synapse-dev-client', () => ({
+  synapseConfigGate: () => null,
+  getPipeline: async (n: string) => { if (!live.pipes.has(n)) throw nf(); return { properties: { activities: [] } }; },
+  upsertPipeline: async (n: string) => { live.pipes.add(n); },
+  deletePipeline: (...a: any[]) => synapseDeletePipeline(...a),
+  deleteDedicatedSqlPool: vi.fn(),
+}));
+vi.mock('@/lib/azure/adf-client', () => ({
+  adfConfigGate: () => null,
+  resolveFactoryCoords: () => ({ factoryName: 'f1', subscriptionId: 's1', resourceGroup: 'rg1' }),
+  getPipeline: async (n: string) => { if (!live.pipes.has(n)) throw nf(); return { properties: { activities: [] } }; },
+  upsertPipeline: async (n: string) => { live.pipes.add(n); },
+  deletePipeline: (...a: any[]) => adfDeletePipeline(...a),
+  deleteAdfCdc: vi.fn(),
+}));
+vi.mock('@/lib/azure/adls-client', () => ({
+  configuredContainerNames: () => ['landing'],
+  deletePath: (...a: any[]) => deletePath(...a),
+}));
+vi.mock('@/lib/azure/lakehouse-abfss', () => ({
+  readLakehouseRootOwner: async (_c: string, root: string) => ({ exists: live.roots.has(root), owner: null }),
+  stampLakehouseRootOwner: vi.fn(),
+  createOwnedLakehouseRoot: async (_c: string, root: string) => { live.roots.add(root); },
+}));
+vi.mock('@/lib/azure/stream-analytics-client', () => ({
+  deleteStreamingJob: vi.fn(), getJobTags: vi.fn(async () => null),
+  readAsaConfig: () => { throw new Error('ASA not configured'); },
+}));
+vi.mock('@/lib/azure/activator-monitor', () => ({ deleteMonitorActivatorRule: vi.fn(), LOOM_RULE_TAG_ITEM_ID: 'loom-item-id' }));
+vi.mock('@/lib/azure/databricks-client', () => ({
+  deleteJob: vi.fn(), deleteWarehouse: vi.fn(), permanentDeleteCluster: vi.fn(),
+  deleteWorkspaceObject: vi.fn(), deleteRegisteredModel: vi.fn(), deleteServingEndpoint: vi.fn(),
+}));
+vi.mock('@/lib/azure/synapse-artifacts-client', () => ({ deleteNotebook: vi.fn() }));
+vi.mock('@/lib/azure/search-index-client', () => ({ deleteIndex: vi.fn() }));
+vi.mock('@/lib/azure/foundry-client', () => ({ deletePromptFlow: vi.fn() }));
+vi.mock('@/lib/azure/synapse-sql-client', () => ({ executeQuery: vi.fn(), serverlessTarget: vi.fn() }));
+
+import { ensureAutoBinding, autoBindContextFromItem } from '../auto-bind';
+import {
+  eventstreamAutoBind, adxDatabaseAutoBind, synapsePipelineAutoBind, adfPipelineAutoBind, lakehouseAutoBind,
+} from '../auto-bind-providers';
+import { teardownWorkspaceBackends } from '../resource-teardown';
+
+const item = (itemType: string, state: Record<string, unknown> = {}, id = 'item-1', displayName = 'Sales') =>
+  ({ id, workspaceId: 'ws-1', itemType, displayName, state }) as any;
+
+/** auto-bind the item (persisting the patch in memory exactly as autoBindOnOpen does), then cascade-delete it. */
+async function bindThenCascade(it: any, provider: any, slugHint?: string) {
+  const out = await ensureAutoBinding(autoBindContextFromItem(it, slugHint), { providers: [provider] });
+  if (out.status !== 'bound') throw new Error(`not bound: ${JSON.stringify(out)}`);
+  it.state = { ...it.state, ...out.statePatch };
+  await teardownWorkspaceBackends([it], 't');
+  return out;
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  live.hubs.clear(); live.dbs.clear(); live.pipes.clear(); live.roots.clear();
+});
+
+describe('auto-bound items: created object is recorded and cascade-deleted', () => {
+  it('eventstream: hub created -> receipt.eventHub -> deleteEventHub(hub)', async () => {
+    const out: any = await bindThenCascade(item('eventstream'), eventstreamAutoBind);
+    expect(out.record.via).toBe('created');
+    expect(out.statePatch.provisioning.secondaryIds.eventHub).toBe('sales');
+    expect(deleteEventHub).toHaveBeenCalledWith('sales');
+  });
+  it('kql-database: db created -> receipt.database -> deleteKustoDatabase(db)', async () => {
+    const out: any = await bindThenCascade(item('kql-database'), adxDatabaseAutoBind);
+    expect(out.statePatch.provisioning.secondaryIds.database).toBe('Sales');
+    expect(deleteKustoDatabase).toHaveBeenCalledWith('Sales');
+  });
+  it('data-pipeline (synapse): receipt.backend=synapse -> synapse delete, never ADF', async () => {
+    const out: any = await bindThenCascade(item('data-pipeline'), synapsePipelineAutoBind);
+    expect(out.statePatch.provisioning.secondaryIds).toMatchObject({ pipelineName: 'Sales', backend: 'synapse' });
+    expect(synapseDeletePipeline).toHaveBeenCalledWith('Sales');
+    expect(adfDeletePipeline).not.toHaveBeenCalled();
+  });
+  it('data-pipeline (adf): receipt.backend=adf -> ADF delete, never Synapse', async () => {
+    const out: any = await bindThenCascade(item('data-pipeline'), adfPipelineAutoBind);
+    expect(out.statePatch.provisioning.secondaryIds).toMatchObject({ pipelineName: 'Sales', backend: 'adf', factoryName: 'f1' });
+    expect(adfDeletePipeline).toHaveBeenCalledWith('Sales');
+    expect(synapseDeletePipeline).not.toHaveBeenCalled();
+  });
+  it('lakehouse: item root created -> receipt container+rootPath -> deletePath(root/)', async () => {
+    const out: any = await bindThenCascade(item('lakehouse'), lakehouseAutoBind);
+    expect(out.statePatch.provisioning.secondaryIds).toEqual({ container: 'landing', rootPath: 'lakehouses/Sales--item-1' });
+    expect(deletePath).toHaveBeenCalledWith('landing', 'lakehouses/Sales--item-1/', true);
+  });
+});
+
+describe('auto-bound items: an ADOPTED object gets no receipt and is never deleted', () => {
+  it('eventstream: hub already existed (another workspace\'s) -> attached -> not deleted', async () => {
+    live.hubs.add('sales');
+    const out: any = await bindThenCascade(item('eventstream'), eventstreamAutoBind);
+    expect(out.record.via).toBe('attached');
+    expect(out.statePatch.provisioning).toBeUndefined();
+    expect(deleteEventHub).not.toHaveBeenCalled();
+  });
+  it('kql-database: db already existed -> not deleted', async () => {
+    live.dbs.add('Sales');
+    const out: any = await bindThenCascade(item('kql-database'), adxDatabaseAutoBind);
+    expect(out.statePatch.provisioning).toBeUndefined();
+    expect(deleteKustoDatabase).not.toHaveBeenCalled();
+  });
+  it('pipelines (synapse + adf): pipeline already existed -> not deleted', async () => {
+    live.pipes.add('Sales');
+    await bindThenCascade(item('data-pipeline'), synapsePipelineAutoBind);
+    await bindThenCascade(item('data-pipeline'), adfPipelineAutoBind);
+    expect(synapseDeletePipeline).not.toHaveBeenCalled();
+    expect(adfDeletePipeline).not.toHaveBeenCalled();
+  });
+  it('lakehouse: a legacy name-only root (state.lakehouseRoot, not this item\'s id root) -> not deleted', async () => {
+    live.roots.add('lakehouses/Sales');
+    const out: any = await bindThenCascade(item('lakehouse', { lakehouseRoot: 'lakehouses/Sales' }), lakehouseAutoBind);
+    expect(out.statePatch.provisioning).toBeUndefined();
+    expect(deletePath).not.toHaveBeenCalled();
+  });
+  it('a user-edited state.pipelineName pointing at an existing pipeline is adopted, not deleted', async () => {
+    live.pipes.add('victim');
+    await bindThenCascade(item('data-pipeline', { pipelineName: 'victim' }), synapsePipelineAutoBind);
+    expect(synapseDeletePipeline).not.toHaveBeenCalled();
+  });
+});

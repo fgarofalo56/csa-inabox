@@ -323,6 +323,35 @@ export interface AutoBindProvider {
    * eventstream). Lets the engine adopt it instead of creating a second object.
    */
   existingBinding?(ctx: AutoBindContext): string | null;
+  /**
+   * #5624 - the teardown receipt for an object Loom CREATED (or, with
+   * `ownsAttached`, exclusively owns). Returned as `state.provisioning.secondaryIds`
+   * in the exact keys `resource-teardown.ts` reads. The engine stamps it ONLY on
+   * `created` / `recreated` (or when `ownsAttached` proves exclusive ownership);
+   * an `attached` / `existing` object is ADOPTED and gets no receipt, so cascade
+   * teardown skips it. Omitted -> the provider never writes a receipt.
+   */
+  receiptIds?(name: string, coords: Record<string, string>, ctx: AutoBindContext): Record<string, string>;
+  /**
+   * True when `name` is provably exclusive to this item even though it was found
+   * rather than created (the lakehouse's id-bearing item root). Never true for a
+   * name derived from a display name alone.
+   */
+  ownsAttached?(name: string, ctx: AutoBindContext): boolean;
+}
+
+/**
+ * Merge a created-object receipt into the item's server-owned
+ * `state.provisioning` (#5624). Existing receipt fields are kept; the new
+ * secondaryIds win on a key collision.
+ */
+export function mergeProvisioningReceipt(
+  current: unknown,
+  secondaryIds: Record<string, string>,
+): Record<string, unknown> {
+  const cur = current && typeof current === 'object' ? (current as Record<string, unknown>) : {};
+  const curSids = cur.secondaryIds && typeof cur.secondaryIds === 'object' ? (cur.secondaryIds as Record<string, string>) : {};
+  return { ...cur, status: typeof cur.status === 'string' ? cur.status : 'created', secondaryIds: { ...curSids, ...secondaryIds } };
 }
 
 /** The `state` key the provenance record lives under. */
@@ -562,6 +591,12 @@ export async function ensureAutoBinding(
     // read `null` and the editor fell back to the manual picker. That is the
     // #2942 dead end returning through a side door.
     const keysAlreadyPresent = Object.entries(keys).every(([k, v]) => ctx.state?.[k] === v);
+    // #5624 - the server-owned teardown receipt, for objects Loom CREATED (or
+    // provably exclusively owns). Adopted objects (attached / existing) get none.
+    const owned = via === 'created' || via === 'recreated' || (provider.ownsAttached?.(name, ctx) ?? false);
+    const receiptIds = owned && provider.receiptIds ? provider.receiptIds(name, coords, ctx) : undefined;
+    const curSids = ((ctx.state?.provisioning as any)?.secondaryIds || {}) as Record<string, string>;
+    const receiptChanged = !!receiptIds && Object.entries(receiptIds).some(([k, v]) => curSids[k] !== v);
     // `changed` drives whether the caller writes at all. A steady-state open
     // (same name, same provider, no drift change, keys already on the item)
     // writes NOTHING — the editor hits this on every subsequent open, so it must
@@ -569,6 +604,7 @@ export async function ensureAutoBinding(
     const changed =
       !record ||
       !keysAlreadyPresent ||
+      receiptChanged ||
       record.provider !== next.provider ||
       record.backingName !== next.backingName ||
       record.sourceName !== next.sourceName ||
@@ -585,6 +621,7 @@ export async function ensureAutoBinding(
       statePatch: {
         ...(seed?.statePatch ?? {}),
         ...keys,
+        ...(receiptIds ? { provisioning: mergeProvisioningReceipt(ctx.state?.provisioning, receiptIds) } : {}),
         [AUTO_BIND_STATE_KEY]: next,
       },
       changed,
