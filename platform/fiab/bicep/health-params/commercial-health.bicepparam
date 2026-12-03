@@ -15,4 +15,7 @@ param healthEnabled = false
 param healthConfig = {
   stampName: 'dev01'
   profile: 'dev'
+  // #5555 (W3-4): deliver the DICOM engine images to this stamp's control plane. Commercial dev01 ONLY (operator decision 2026-12-02);
+  // Gov is supported-in-code and never exercised (#5123).
+  dicomEngine: true
 }

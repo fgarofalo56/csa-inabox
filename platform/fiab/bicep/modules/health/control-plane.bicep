@@ -141,6 +141,15 @@ param pdpUrl string = ''
 @description('Hub-ACR reference of the HAPI FHIR engine image (loom-health-fhir), emitted as LOOM_HEALTH_CP_FHIR_IMAGE. Digest-pinned (<acr>/loom-health-fhir@sha256:<hex>) when deploy-health passes health.bicep fhirImageDigest (#5439), else tag-pinned. The control plane refuses :latest and a malformed digest. Empty = no env emitted.')
 param fhirImage string = ''
 
+@description('#5555 (W3-4): digest-pinned hub-ACR reference of the DICOM archive image (loom-health-dicom), emitted as LOOM_HEALTH_CP_DICOM_IMAGE. The three DICOM images are emitted together or not at all; empty = none.')
+param dicomImage string = ''
+
+@description('#5555 (W3-4): digest-pinned reference of loom-health-dicom-ldap, emitted as LOOM_HEALTH_CP_DICOM_LDAP_IMAGE. See dicomImage.')
+param dicomLdapImage string = ''
+
+@description('#5555 (W3-4): digest-pinned reference of loom-health-dicom-gateway, emitted as LOOM_HEALTH_CP_DICOM_GATEWAY_IMAGE. See dicomImage.')
+param dicomGatewayImage string = ''
+
 @description('Digest-pinned hub-ACR reference (repo@sha256:...) of the PG client image the engine role job runs, emitted as LOOM_HEALTH_CP_PG_CLIENT_IMAGE. Empty = no env emitted.')
 param pgClientImage string = ''
 
@@ -521,11 +530,18 @@ var engineImageEnv = (empty(fhirImage) || empty(pgClientImage)) ? [] : [
   { name: 'LOOM_HEALTH_CP_PG_CLIENT_IMAGE', value: pgClientImage }
 ]
 
+// #5555 (W3-4): all three DICOM images or none (a partial set would deliver an engine the control plane cannot stand up).
+var dicomImageEnv = (empty(dicomImage) || empty(dicomLdapImage) || empty(dicomGatewayImage)) ? [] : [
+  { name: 'LOOM_HEALTH_CP_DICOM_IMAGE', value: dicomImage }
+  { name: 'LOOM_HEALTH_CP_DICOM_LDAP_IMAGE', value: dicomLdapImage }
+  { name: 'LOOM_HEALTH_CP_DICOM_GATEWAY_IMAGE', value: dicomGatewayImage }
+]
+
 var pdpSigningEnv = empty(pdpSigningKeyId) ? [] : [
   { name: 'LOOM_HEALTH_CP_PDP_SIGNING_KEY_ID', value: pdpSigningKeyId }
 ]
 
-var cpEnv = concat(authEnv, tlsEnv, stampEnv, pdpEnv, engineImageEnv, pdpSigningEnv, [
+var cpEnv = concat(authEnv, tlsEnv, stampEnv, pdpEnv, engineImageEnv, dicomImageEnv, pdpSigningEnv, [
   { name: 'PORT', value: string(servicePort) }
   { name: 'LOOM_HEALTH_CP_CLOUD', value: cloudName }
   { name: 'LOOM_HEALTH_CP_TENANT_ID', value: entraTenantId }
