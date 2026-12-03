@@ -151,10 +151,10 @@ export function classifyWorkspace(ws, idx, now, minAgeDays) {
   const items = idx.itemsPerWorkspace.get(ws.id) ?? 0;
   const created = Date.parse(ws.createdAt ?? '');
   if (!Number.isFinite(created)) {
-    return row('workspaces', ws.name, 'unknown', `createdAt ${JSON.stringify(ws.createdAt ?? null)} is not a parseable date, so age cannot be established`, { id: ws.id, items });
+    return row('workspaces', ws.name, 'unknown', `createdAt ${JSON.stringify(ws.createdAt ?? null)} is not a parseable date, so age cannot be established`, { id: ws.id, items, itemsCount: items });
   }
   const ageDays = Math.floor((now - created) / 86_400_000);
-  const base = { id: ws.id, items, ageDays, createdAt: ws.createdAt };
+  const base = { id: ws.id, items, itemsCount: items, ageDays, createdAt: ws.createdAt };
   return ageDays >= minAgeDays
     ? row('workspaces', ws.name, 'orphan', `test-prefixed workspace aged ${ageDays}d >= ${minAgeDays}d (a finished run, not an in-flight one); it holds ${items} items`, base)
     : row('workspaces', ws.name, 'live', `test-prefixed workspace aged ${ageDays}d < ${minAgeDays}d: may belong to a run in flight`, base);
@@ -297,6 +297,12 @@ export function realCosmosQuery(az, db) {
   };
 }
 
+/** An empty items/workspaces read means a wrong or empty database; classifying against it would call every candidate an orphan. */
+export function assertLiveStateNonEmpty(pop, db) {
+  const empty = [['items', pop.items], ['workspaces', pop.workspaces]].filter(([, v]) => v.length === 0).map(([k]) => k);
+  if (empty.length) throw new Abort(`Cosmos account "${pop.cosmosAccount}" database "${db}" returned 0 ${empty.join(' and ')}. That is a wrong or empty database, not a clean estate; classifying against it would mark every candidate an orphan. Nothing was classified.`);
+}
+
 // ---- orchestration --------------------------------------------------------
 
 export function classifyAll(pop, now, minAgeDays) {
@@ -356,6 +362,7 @@ export async function run({ env = process.env, az = realAz(), now = Date.now(), 
     az, subs, cosmosPick: env.LOOM_COSMOS_ACCOUNT || '',
     cosmosQuery: cosmosQuery ?? realCosmosQuery(az, env.LOOM_COSMOS_DATABASE || 'loom'),
   });
+  assertLiveStateNonEmpty(pop, env.LOOM_COSMOS_DATABASE || 'loom');
   const result = classifyAll(pop, now, minAgeDays);
   const metaInfo = { cosmosAccount: pop.cosmosAccount, subs, minAgeDays, liveItemCount: result.liveItemCount, liveWorkspaceCount: result.liveWorkspaceCount, generatedAt: new Date(now).toISOString() };
   return { ...result, meta: metaInfo };

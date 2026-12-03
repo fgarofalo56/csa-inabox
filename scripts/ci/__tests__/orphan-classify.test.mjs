@@ -159,3 +159,22 @@ test('run: tool is read-only (no mutating az verb in source)', () => {
     assert.ok(!src.includes(verb), `${verb} must not appear`);
   }
 });
+
+test('empty Cosmos read aborts: 0 items (or 0 workspaces) must not yield orphans', async () => {
+  const az = fakeAz();
+  for (const [label, q] of [
+    ['0 items', async () => ({ items: [], workspaces, cosmosAccount: 'cosmos-loom-x' })],
+    ['0 workspaces', async () => ({ items, workspaces: [], cosmosAccount: 'cosmos-loom-x' })],
+  ]) {
+    await assert.rejects(run({ env: { LOOM_SUBSCRIPTIONS: 's1', LOOM_COSMOS_DATABASE: 'loomdb' }, az, cosmosQuery: q, now: NOW }),
+      (e) => e instanceof Abort && e.message.includes('cosmos-loom-x') && e.message.includes('loomdb'), label);
+  }
+  // Positive control: with items present the same job is classified orphan, so the abort is what stops it.
+  const ok = await run({ env: { LOOM_SUBSCRIPTIONS: 's1' }, az, cosmosQuery: okCosmos, now: NOW });
+  assert.equal(ok.rows.find((r) => r.name === 'asa-loom-zzzzzzzz').class, 'orphan');
+});
+
+test('workspace rows carry itemsCount', () => {
+  assert.equal(classifyWorkspace(workspaces[1], idx, NOW, 7).itemsCount, 1, 'w2 holds exactly one item');
+  assert.equal(classifyWorkspace(workspaces[3], idx, NOW, 7).itemsCount, 0);
+});
