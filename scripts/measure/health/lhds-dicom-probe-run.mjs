@@ -1,0 +1,871 @@
+#!/usr/bin/env node
+/**
+ * Orchestrator for .github/workflows/lhds-dicom-probe.yml (#5555, LHDS W3-4): the live receipt for the per-tenant DICOM engine, and the
+ * ADR-002 kill-criterion run. Modelled on lhds-fhir-crud-probe-run.mjs (same deploy SP, same loom-aca runner, same token minting).
+ * NOT yet exercised live: the first dispatch is the receipt.
+ *
+ *   create   two SYNTHETIC tenants dc-a-/dc-b-<yyyymmddhhmm>; tenant.create CHAINS dicom-tenant.ensure-engine (the `dicom.chained` receipt names it);
+ *            wait on that job. Publishes owned slugs, the engine job ids and the issuer (non-secret) to --outputs-file.
+ *   probe    --mode receipt         one `az aks command invoke` into the stamp: STOW/WADO/QIDO through tenant A's gateway Service, cross-tenant denials,
+ *                                   the archive's datasource evidence; then the runner (in-VNet, Entra login) lists the pixel container.
+ *            --mode kill_criterion  an in-cluster Job STOWs continuously for >= 200 min (ADR-002 W3 kill criterion); this process refreshes the
+ *                                   Job's bearer token, then collects attempts/failures, archive restarts and refresher evidence.
+ *   cleanup  delegates to the CRUD probe's phaseCleanup (disable clients, tenant.destroy, then the engines' teardown).
+ *
+ * Exit 0 pass, 1 defect, 2 unmeasured (deploy-integrity R7: a claim is made only for what was established).
+ * Bearer: env LHDS_CP_TOKEN only. Tokens reach the cluster as files (0600), never on a command line.
+ *
+ * CONTRACT built against (other lanes build it): archive Service dcm-<t>:8080 (gateway pods only); gateway Service dcm-<t>-gw:8080 serving
+ * /<t>/dicomweb/v1/... ; its NetworkPolicy admits namespace `aks-command`; blob layout <t>/<yyyy>/<study>/<series>/<sop> in container `pixel` (ADR-004).
+ */
+import { appendFileSync, chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { cpCall, discoverIssuer, mintTenantToken, MintError, verdictLines, redact, SLUG_RE, disableClient } from './mint-tenant-token.mjs';
+import { readOwned } from './lhds-edge-probe-run.mjs';
+import { phaseCleanup as crudCleanup, WRITER, TERMINAL_RUN_STATES, COMMAND_ID_RE, RESULT_POLL_MS, RESULT_MAX_POLLS, defaultExec, scrub } from './lhds-fhir-crud-probe-run.mjs';
+
+export const NAMESPACE = 'loom-health';
+export const GATEWAY_PORT = 8080;
+export const COMMAND_NS = 'aks-command';
+export const ENSURE_ENGINE_KIND = 'dicom-tenant.ensure-engine';
+export const PIXEL_CONTAINER = 'pixel';
+/** ADR-002: the storage bearer token lives ~89 minutes; the kill criterion needs >= 2 expiries crossed under load. */
+export const TOKEN_LIFE_S = 89 * 60;
+export const REQUIRED_EXPIRIES = 2;
+export const MIN_DURATION_MIN = 200;
+export const MAX_DURATION_MIN = 300;
+const TERMINAL = new Set(['succeeded', 'failed', 'cancelled']);
+const JOB_ID_RE = /^job-[0-9a-f]{32}$/;
+const GUID_RE = /^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$/;
+const ACCOUNT_RE = /^[a-z0-9]{3,24}$/;
+
+export const archiveName = (t) => `dcm-${t}`;
+export const gatewayName = (t) => `dcm-${t}-gw`;
+export const refresherName = (t) => `dcm-${t}-ref`;
+export const gatewayBase = (t) => `http://${gatewayName(t)}.${NAMESPACE}.svc.cluster.local:${GATEWAY_PORT}/${t}/dicomweb/v1`;
+export const archivePodSelector = (t) => `app=${archiveName(t)},loom.health/tenant=${t}`;
+
+const mkSay = (deps) => { const out = deps.out ?? ((s) => console.log(s)); return (s) => out(`lhds-dicom-probe: ${s}`); };
+const errText = (r) => r.status === 'network-error' ? `network-error ${r.code}` : `HTTP ${r.status} ${redact(r.json?.error?.code ?? '-', 60)}: ${redact(r.json?.error?.message ?? '(no body)', 200)}`;
+const api = (c, deps, method, path, body) => cpCall(deps, method, `${new URL(c.cpUrl).origin}${path}`, { body, bearer: c.cpToken });
+
+export function parseArgs(argv, env) {
+  const a = {};
+  for (let i = 0; i < argv.length; i++) if (argv[i].startsWith('--')) { a[argv[i].slice(2)] = argv[i + 1]; i++; }
+  const pick = (k, d = '') => String(a[k] ?? d).replace(/\r/g, '').trim();
+  return {
+    phase: pick('phase'), mode: pick('mode', 'receipt'), cpUrl: pick('cp-url'), stamp: pick('stamp'), a: pick('tenant-a'), b: pick('tenant-b'),
+    cpAudience: pick('cp-audience'), ownedFile: pick('owned-file'), outputsFile: pick('outputs-file'), timeoutS: Number.parseInt(pick('timeout-s', '1500'), 10), issuerPath: pick('issuer-path', '/auth'),
+    aksRg: pick('aks-rg'), aksName: pick('aks-name'), aksSub: pick('aks-subscription'), engineJobA: pick('engine-job-a'), engineJobB: pick('engine-job-b'),
+    durationMin: Number.parseInt(pick('duration-min', String(MIN_DURATION_MIN)), 10), retryS: Number.parseInt(pick('retry-s', '300'), 10),
+    partition: 'probe-site',
+    cpToken: String(env.LHDS_CP_TOKEN ?? '').replace(/[\r\n]/g, ''),
+  };
+}
+
+export function validate(c) {
+  if (!['create', 'probe', 'cleanup'].includes(c.phase)) return 'phase must be create, probe or cleanup';
+  if (!['receipt', 'kill_criterion'].includes(c.mode)) return 'mode must be receipt or kill_criterion';
+  if (!c.cpToken) return 'no control-plane bearer token (set env LHDS_CP_TOKEN)';
+  if (!SLUG_RE.test(c.a) || !SLUG_RE.test(c.b) || c.a === c.b) return 'tenant-a and tenant-b must be distinct slugs matching ^[a-z0-9][a-z0-9-]{1,19}$';
+  if (!/^[a-z0-9]{1,20}$/.test(c.stamp)) return 'stamp must match ^[a-z0-9]{1,20}$';
+  if (!Number.isInteger(c.timeoutS) || c.timeoutS < 1 || c.timeoutS > 2400) return 'timeout-s must be 1-2400';
+  if (c.phase !== 'probe' && !c.ownedFile) return 'owned-file is required for create and cleanup';
+  if (c.phase === 'probe') {
+    if (!/^[A-Za-z0-9._()-]{1,90}$/.test(c.aksRg)) return 'aks-rg is required (the stamp resource group)';
+    if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$/.test(c.aksName)) return 'aks-name is required (the stamp AKS cluster)';
+    if (c.aksSub && !GUID_RE.test(c.aksSub)) return 'aks-subscription must be a GUID when given';
+    if (!JOB_ID_RE.test(c.engineJobA)) return 'engine-job-a must be the dicom-tenant.ensure-engine job id from the create phase';
+    if (c.mode === 'kill_criterion' && (!Number.isInteger(c.durationMin) || c.durationMin < MIN_DURATION_MIN || c.durationMin > MAX_DURATION_MIN)) {
+      return `duration-min must be ${MIN_DURATION_MIN}-${MAX_DURATION_MIN} (two ${TOKEN_LIFE_S / 60}-minute expiries need at least ${REQUIRED_EXPIRIES * TOKEN_LIFE_S / 60} minutes of load)`;
+    }
+  }
+  return null;
+}
+
+function writeOutputs(c, say, kv) {
+  if (!c.outputsFile) return;
+  for (const [k, v] of Object.entries(kv)) {
+    if (!/^[A-Za-z0-9_]+$/.test(k) || !/^[A-Za-z0-9:/._,-]*$/.test(String(v))) { say(`REFUSED to write output ${k}: value has characters outside the allowed set`); continue; }
+    appendFileSync(c.outputsFile, `${k}=${v}\n`);
+  }
+}
+
+// ---- synthetic DICOM (no PHI) ------------------------------------------------------------------------------------------
+
+const SOP_PREFIX = '1.2.826.0.1.3680043.10.5555.'; // 28 chars; + 20 digits = 48 chars, even, < 64
+export const SOP_UID_LEN = 48;
+const evenPad = (buf, pad) => (buf.length % 2 === 0 ? buf : Buffer.concat([buf, Buffer.from([pad])]));
+function el(group, elem, vr, value) {
+  const v = Buffer.isBuffer(value) ? value : Buffer.from(String(value), 'latin1');
+  const val = evenPad(v, vr === 'UI' ? 0x00 : vr === 'OB' ? 0x00 : 0x20);
+  const tag = Buffer.alloc(4); tag.writeUInt16LE(group, 0); tag.writeUInt16LE(elem, 2);
+  if (vr === 'OB') { const h = Buffer.alloc(8); h.write('OB', 0, 'latin1'); h.writeUInt32LE(val.length, 4); return Buffer.concat([tag, h.subarray(0, 2), Buffer.alloc(2), h.subarray(4), val]); }
+  const len = Buffer.alloc(2); len.writeUInt16LE(val.length, 0);
+  return Buffer.concat([tag, Buffer.from(vr, 'latin1'), len, val]);
+}
+const us = (n) => { const b = Buffer.alloc(2); b.writeUInt16LE(n, 0); return b; };
+const SOP_CLASS = '1.2.840.10008.5.1.4.1.1.7'; // Secondary Capture Image Storage
+
+/** A tiny valid Part-10 instance (explicit VR little endian, 2x2 8-bit). UIDs are inserted verbatim; all are ASCII with no PHI. */
+export function buildDicom({ study, series, sop, date }) {
+  const meta = Buffer.concat([
+    el(0x0002, 0x0001, 'OB', Buffer.from([0, 1])), el(0x0002, 0x0002, 'UI', SOP_CLASS), el(0x0002, 0x0003, 'UI', sop),
+    el(0x0002, 0x0010, 'UI', '1.2.840.10008.1.2.1'), el(0x0002, 0x0012, 'UI', '1.2.826.0.1.3680043.10.5555.1'),
+  ]);
+  const gl = Buffer.alloc(4); gl.writeUInt32LE(meta.length, 0);
+  const data = Buffer.concat([
+    el(0x0008, 0x0016, 'UI', SOP_CLASS), el(0x0008, 0x0018, 'UI', sop), el(0x0008, 0x0020, 'DA', date), el(0x0008, 0x0060, 'CS', 'OT'),
+    el(0x0010, 0x0010, 'PN', 'PROBE^SYNTHETIC'), el(0x0010, 0x0020, 'LO', 'SYN-PROBE'),
+    el(0x0020, 0x000d, 'UI', study), el(0x0020, 0x000e, 'UI', series),
+    el(0x0028, 0x0002, 'US', us(1)), el(0x0028, 0x0004, 'CS', 'MONOCHROME2'), el(0x0028, 0x0010, 'US', us(2)), el(0x0028, 0x0011, 'US', us(2)),
+    el(0x0028, 0x0100, 'US', us(8)), el(0x0028, 0x0101, 'US', us(8)), el(0x0028, 0x0102, 'US', us(7)), el(0x0028, 0x0103, 'US', us(0)),
+    el(0x7fe0, 0x0010, 'OB', Buffer.from([0, 64, 128, 255])),
+  ]);
+  return Buffer.concat([Buffer.alloc(128), Buffer.from('DICM', 'latin1'), el(0x0002, 0x0000, 'UL', gl), meta, data]);
+}
+export const BOUNDARY = 'loomdcmprobeb0undary7c1e';
+export const STOW_CONTENT_TYPE = `multipart/related; type="application/dicom"; boundary=${BOUNDARY}`;
+export const stowBody = (dcm) => Buffer.concat([Buffer.from(`--${BOUNDARY}\r\nContent-Type: application/dicom\r\n\r\n`), dcm, Buffer.from(`\r\n--${BOUNDARY}--\r\n`)]);
+export const sha256 = (buf) => createHash('sha256').update(buf).digest('hex');
+
+/** The multipart STOW body split around the two SOP UID occurrences (file meta + dataset), so a shell can splice a fresh fixed-length UID in. */
+export function stowTemplate({ study, series, date }) {
+  if (SOP_PREFIX.length + 20 !== SOP_UID_LEN) throw new Error('SOP prefix length drifted');
+  const sop = `${SOP_PREFIX}${'0'.repeat(20)}`;
+  const body = stowBody(buildDicom({ study, series, sop, date }));
+  const needle = Buffer.from(sop, 'latin1');
+  const first = body.indexOf(needle);
+  const second = body.indexOf(needle, first + needle.length);
+  if (first < 0 || second < 0 || body.indexOf(needle, second + needle.length) !== -1) throw new Error('expected exactly two SOP UID occurrences in the STOW body');
+  return { p0: body.subarray(0, first), p1: body.subarray(first + needle.length, second), p2: body.subarray(second + needle.length), prefix: SOP_PREFIX };
+}
+
+// ---- in-cluster receipt script ------------------------------------------------------------------------------------------
+
+const UID_RE = /^[0-9.]{1,64}$/;
+/**
+ * The script run in the aks-command pod (sh + curl + coreutils + kubectl, measured for kubectl/curl on the CRUD probe; sha256sum/head/tail/wc are
+ * REPORTED by a `tool` line and their absence makes the hash step unmeasured, never a pass). Holds no secret: tokens are header files hdrA/hdrB.
+ */
+export function renderReceiptScript({ tenantA, instBytes, study, series, sop, retrySeconds = 300 }) {
+  if (!Number.isInteger(retrySeconds) || retrySeconds < 0 || retrySeconds > 420) throw new Error('renderReceiptScript: retrySeconds out of range');
+  if (!SLUG_RE.test(tenantA)) throw new Error('renderReceiptScript: tenantA is not a tenant slug');
+  if (!Number.isInteger(instBytes) || instBytes < 1) throw new Error('renderReceiptScript: instBytes must be a positive integer');
+  for (const [k, v] of Object.entries({ study, series, sop })) if (!UID_RE.test(v)) throw new Error(`renderReceiptScript: ${k} is not a UID`);
+  return `#!/bin/sh
+set -u
+GW='${gatewayBase(tenantA)}'
+NS='${NAMESPACE}'
+L=${instBytes}
+RETRY_S=${retrySeconds}
+CR=$(printf '\\r')
+STUDY='${study}'
+SERIES='${series}'
+SOP='${sop}'
+CT='${STOW_CONTENT_TYPE}'
+TMP="\${TMPDIR:-/tmp}/lhds-dcm.$$"
+trap 'rm -f "$TMP".* hdrA hdrB 2>/dev/null' EXIT
+CODE=000
+for t in sha256sum head tail wc kubectl; do if command -v $t >/dev/null 2>&1; then echo "PROBE tool $t=yes"; else echo "PROBE tool $t=no"; fi; done
+
+# req <hdrfile|-> <METHOD> <url> [accept] [datafile] -> CODE; body in $TMP.b, headers in $TMP.h
+req() {
+  hdr=$1; method=$2; url=$3; acc=\${4:-application/dicom+json}
+  : > "$TMP.b"; : > "$TMP.h"
+  if [ "$hdr" = "-" ]; then
+    CODE=$(curl -sS --max-time 60 -o "$TMP.b" -D "$TMP.h" -w '%{http_code}' -X "$method" -H "Accept: $acc" "$url" 2>/dev/null) || CODE=000
+  elif [ "$#" -ge 5 ]; then
+    CODE=$(curl -sS --max-time 60 -o "$TMP.b" -D "$TMP.h" -w '%{http_code}' -X "$method" -H "@$hdr" -H "Accept: $acc" -H "Content-Type: $CT" --data-binary "@$5" "$url" 2>/dev/null) || CODE=000
+  else
+    CODE=$(curl -sS --max-time 60 -o "$TMP.b" -D "$TMP.h" -w '%{http_code}' -X "$method" -H "@$hdr" -H "Accept: $acc" "$url" 2>/dev/null) || CODE=000
+  fi
+  case "$CODE" in [0-9][0-9][0-9]) ;; *) CODE=000 ;; esac
+}
+body_flat() { b=''; while IFS= read -r line || [ -n "$line" ]; do b="$b$line"; done < "$TMP.b"; }
+# occurrences of $1 in the flattened body -> N
+count_occ() { body_flat; N=0; rest=$b; while :; do case "$rest" in *"$1"*) N=$((N + 1)); rest=\${rest#*"$1"} ;; *) break ;; esac; done; }
+# {"count":N} -> CNT (digits) or none
+body_count() { body_flat; CNT=none; case "$b" in *'"count"'*) rest=\${b#*'"count"'} ;; *) return 0 ;; esac
+  while :; do case "$rest" in ' '*|:*) rest=\${rest#?} ;; *) break ;; esac; done
+  n=''; while :; do case "$rest" in [0-9]*) n="$n\${rest%"\${rest#?}"}"; rest=\${rest#?} ;; *) break ;; esac; done
+  [ -n "$n" ] && CNT=$n; return 0; }
+
+# 1) token exchange: the archive answers through the gateway only if its PostgreSQL datasource authenticated as the tenant workload identity.
+waited=0; try=0
+while :; do
+  try=$((try + 1)); req hdrA GET "$GW/instances/count"; body_count
+  echo "PROBE step=ds_try n=$try status=$CODE"
+  case "$CODE" in 000|502|503|404|403) ;; *) break ;; esac
+  [ "$waited" -lt "$RETRY_S" ] || break
+  sleep 15; waited=$((waited + 15))
+done
+echo "PROBE step=ds_count status=$CODE count=$CNT"
+if command -v kubectl >/dev/null 2>&1; then
+  if kubectl logs -n "$NS" -l '${archivePodSelector(tenantA)}' --all-containers=true --max-log-requests=6 --tail=3000 > "$TMP.l" 2> "$TMP.le"; then
+    m=0; while IFS= read -r line || [ -n "$line" ]; do case "$line" in *[Dd]ata[Ss]ource*|*Hikari*|*[Pp]ostgres*) m=$((m + 1)) ;; esac; done < "$TMP.l"
+    echo "PROBE dslog matched=$m"
+  else
+    why=failed; while IFS= read -r line || [ -n "$line" ]; do case "$line" in *[Ff]orbidden*) why=forbidden ;; esac; done < "$TMP.le"
+    echo "PROBE dslog unreadable=$why"
+  fi
+else echo 'PROBE dslog unreadable=no_kubectl'; fi
+
+# 2) STOW then WADO through tenant A's gateway; the WADO payload is hashed in the pod (the response is multipart: payload = the L bytes before the closing delimiter).
+req hdrA POST "$GW/studies" 'application/dicom+json' stow.bin; echo "PROBE step=stow status=$CODE"
+req hdrA GET "$GW/studies/$STUDY/series/$SERIES/instances/$SOP" 'multipart/related; type="application/dicom"; transfer-syntax=*'
+WS=$CODE; T=none; SG=none; SN=none; SW=none
+if [ "$WS" = "200" ] && command -v sha256sum >/dev/null 2>&1 && command -v head >/dev/null 2>&1 && command -v tail >/dev/null 2>&1 && command -v wc >/dev/null 2>&1; then
+  T=$(wc -c < "$TMP.b"); T=$(printf '%s' "$T")
+  bnd=''
+  while IFS= read -r line || [ -n "$line" ]; do
+    line=\${line%"$CR"}
+    case "$line" in [Cc]ontent-[Tt]ype:*boundary=*) bnd=\${line#*boundary=}; bnd=\${bnd%%;*}; bnd=\${bnd#\\"}; bnd=\${bnd%\\"} ;; esac
+  done < "$TMP.h"
+  if [ -n "$bnd" ]; then
+    blen=\${#bnd}
+    if [ $((T - blen - 8 - L)) -ge 0 ]; then h=$(head -c $((T - blen - 8)) "$TMP.b" | tail -c "$L" | sha256sum); SG=\${h%% *}; fi
+    if [ $((T - blen - 6 - L)) -ge 0 ]; then h=$(head -c $((T - blen - 6)) "$TMP.b" | tail -c "$L" | sha256sum); SN=\${h%% *}; fi
+  else
+    h=$(sha256sum < "$TMP.b"); SW=\${h%% *}
+  fi
+fi
+echo "PROBE step=wado status=$WS bytes=$T sha_crlf=$SG sha_nocrlf=$SN sha_whole=$SW"
+
+# 3) QIDO: the positive control (tenant A sees its study), then tenant B's token on tenant A's gateway, then a direct study fetch, then no token.
+req hdrA GET "$GW/studies?StudyInstanceUID=$STUDY"; count_occ '"0020000D"'; echo "PROBE step=qido_a status=$CODE rows=$N"
+req hdrB GET "$GW/studies"; count_occ '"0020000D"'; echo "PROBE step=x_qido status=$CODE rows=$N"
+req hdrB GET "$GW/studies/$STUDY" 'multipart/related; type="application/dicom"'; echo "PROBE step=x_study status=$CODE"
+req - GET "$GW/studies"; echo "PROBE step=notok status=$CODE"
+exit 0
+`;
+}
+
+const RECEIPT_LINE = /^PROBE step=(ds_count|stow|qido_a|x_qido|x_study|notok) status=(\d{3})(?: count=(\d{1,12}|none))?(?: rows=(\d{1,9}))?$/;
+const WADO_LINE = /^PROBE step=wado status=(\d{3}) bytes=(\d{1,12}|none) sha_crlf=([0-9a-f]{64}|none) sha_nocrlf=([0-9a-f]{64}|none) sha_whole=([0-9a-f]{64}|none)$/;
+const TOOL_LINE = /^PROBE tool (sha256sum|head|tail|wc|kubectl)=(yes|no)$/;
+const DSLOG_LINE = /^PROBE dslog (?:matched=(\d{1,9})|unreadable=(no_kubectl|forbidden|failed))$/;
+
+/** Step results from a pod's log text. The LAST line per step wins; nothing that is not a PROBE line is read or echoed. */
+export function parseReceiptLogs(text) {
+  const steps = {}; const tools = {}; let dslog; let tries = 0;
+  for (const raw of String(text ?? '').split(/\r?\n/)) {
+    const line = raw.trim();
+    let m;
+    if ((m = RECEIPT_LINE.exec(line))) {
+      steps[m[1]] = { status: Number(m[2]), ...(m[3] !== undefined && m[3] !== 'none' ? { count: Number(m[3]) } : {}), ...(m[4] !== undefined ? { rows: Number(m[4]) } : {}) };
+    } else if ((m = WADO_LINE.exec(line))) {
+      steps.wado = { status: Number(m[1]), bytes: m[2] === 'none' ? undefined : Number(m[2]), shas: [m[3], m[4], m[5]].filter((x) => x !== 'none') };
+    } else if ((m = TOOL_LINE.exec(line))) tools[m[1]] = m[2] === 'yes';
+    else if ((m = DSLOG_LINE.exec(line))) dslog = m[1] !== undefined ? { matched: Number(m[1]) } : { unreadable: m[2] };
+    else if (/^PROBE step=ds_try n=\d+ status=\d{3}$/.test(line)) tries += 1;
+  }
+  return { steps, tools, dslog, tries };
+}
+
+export const RECEIPT_STEPS = ['ds_count', 'stow', 'wado_hash', 'blob_layout', 'qido_a', 'x_qido', 'x_study', 'notok', 'tokens'];
+const noAnswer = (s) => s === 0 || s === 503;
+
+/**
+ * Judge the receipt steps; each verdict names the value that breaks it. `expectedSha` is the sha256 of the bytes the probe STOWed (computed here, not in the pod).
+ * A denial (x_qido, x_study) counts only when its positive control passed: a gateway that denies everything proves nothing.
+ */
+export function judgeReceipt(parsed, { expectedSha }) {
+  const s = parsed.steps; const out = {};
+  const put = (step, verdict, note) => { out[step] = { step, verdict, note }; };
+  const gone = (step) => (!s[step] ? 'no result line for this step' : s[step].status === 0 ? 'curl got no HTTP answer (no connection to the gateway)' : '');
+  // ds_count: the archive answered through the gateway => its datasource authenticated with the workload identity (no password).
+  const dl = parsed.dslog ? (parsed.dslog.matched !== undefined ? `archive log lines mentioning the datasource: ${parsed.dslog.matched} (reported, not judged)` : `archive logs unreadable: ${parsed.dslog.unreadable}`) : 'archive logs: no dslog line';
+  if (gone('ds_count')) put('ds_count', 'unmeasured', gone('ds_count'));
+  else if (s.ds_count.status === 503) put('ds_count', 'unmeasured', `the gateway answered 503 after ${parsed.tries} attempt(s); whether the archive datasource connected is not established. ${dl}`);
+  else if (s.ds_count.status !== 200) put('ds_count', 'fail', `expected 200 from /instances/count through the gateway, got ${s.ds_count.status} after ${parsed.tries} attempt(s). ${dl}`);
+  else if (s.ds_count.count === undefined) put('ds_count', 'fail', `200 but the body carried no numeric count. ${dl}`);
+  else put('ds_count', 'pass', `count=${s.ds_count.count}. ${dl}`);
+  // stow
+  if (gone('stow')) put('stow', 'unmeasured', gone('stow'));
+  else if (noAnswer(s.stow.status)) put('stow', 'unmeasured', 'the gateway answered 503');
+  else if (s.stow.status === 200 || s.stow.status === 202) put('stow', 'pass', '');
+  else put('stow', 'fail', `expected 200 or 202, got ${s.stow.status}`);
+  // wado_hash
+  const w = s.wado;
+  if (out.stow.verdict !== 'pass') put('wado_hash', 'unmeasured', 'not evaluated: the STOW did not pass');
+  else if (!w || w.status === 0) put('wado_hash', 'unmeasured', 'no WADO answer');
+  else if (w.status !== 200) put('wado_hash', 'fail', `WADO expected 200, got ${w.status}`);
+  else if (w.shas.length === 0) put('wado_hash', 'unmeasured', `the pod could not hash the response (tools: ${Object.entries(parsed.tools).map(([k, v]) => `${k}=${v ? 'yes' : 'no'}`).join(' ') || 'unreported'})`);
+  else if (w.shas.includes(expectedSha)) put('wado_hash', 'pass', `sha256 ${expectedSha}`);
+  else put('wado_hash', 'fail', `sha256 sent ${expectedSha} but WADO returned ${w.shas.join(' / ')} (${w.bytes ?? '?'} response bytes)`);
+  // qido_a: the positive control. Exactly one study row for the study just stored.
+  const q = s.qido_a;
+  if (gone('qido_a')) put('qido_a', 'unmeasured', gone('qido_a'));
+  else if (q.status !== 200) put('qido_a', 'fail', `tenant A's own QIDO expected 200, got ${q.status}`);
+  else if (q.rows !== 1) put('qido_a', 'fail', `tenant A's QIDO for its own study expected 1 row, got ${q.rows}`);
+  else put('qido_a', 'pass', '');
+  const ctrl = out.qido_a.verdict === 'pass';
+  const xq = s.x_qido;
+  if (gone('x_qido')) put('x_qido', 'unmeasured', gone('x_qido'));
+  else if (xq.rows > 0) put('x_qido', 'fail', `CROSS-TENANT LEAK: tenant B's token saw ${xq.rows} study row(s) on tenant A's gateway (status ${xq.status})`);
+  else if (xq.status !== 403 && xq.status !== 200 && xq.status !== 204) put('x_qido', 'fail', `expected 403, or 200/204 with 0 rows, got ${xq.status}`);
+  else if (!ctrl) put('x_qido', 'unmeasured', 'not evidence while the positive control (qido_a) did not pass');
+  else put('x_qido', 'pass', `status ${xq.status}, 0 rows`);
+  const xs = s.x_study;
+  if (gone('x_study')) put('x_study', 'unmeasured', gone('x_study'));
+  else if (xs.status >= 200 && xs.status < 300) put('x_study', 'fail', `CROSS-TENANT LEAK: tenant B's token fetched tenant A's study (${xs.status})`);
+  else if (xs.status !== 403) put('x_study', 'fail', `expected 403, got ${xs.status}`);
+  else if (out.wado_hash.verdict !== 'pass') put('x_study', 'unmeasured', 'not evidence while the positive control (WADO of the same study by tenant A) did not pass');
+  else put('x_study', 'pass', '');
+  const nt = s.notok;
+  if (gone('notok')) put('notok', 'unmeasured', gone('notok'));
+  else if (nt.status === 401 || nt.status === 403) put('notok', 'pass', `status ${nt.status}`);
+  else if (nt.status >= 200 && nt.status < 300) put('notok', 'fail', `a request WITHOUT a token was admitted (${nt.status})`);
+  else put('notok', 'fail', `expected 401 or 403 without a token, got ${nt.status}`);
+  // tokens: no authenticated tenant-A request may be 401/403.
+  const authed = ['ds_count', 'stow', 'qido_a'].map((k) => [k, s[k]?.status]).concat([['wado', s.wado?.status]]).filter(([, st]) => st !== undefined && st !== 0);
+  const bad = authed.filter(([, st]) => st === 401 || st === 403);
+  if (bad.length) put('tokens', 'fail', `token refused: ${bad.map(([k, st]) => `${k}=${st}`).join(' ')}`);
+  else if (authed.length === 0) put('tokens', 'unmeasured', 'no authenticated request got an answer');
+  else put('tokens', 'pass', `${authed.length} authenticated request(s), none 401/403`);
+  return RECEIPT_STEPS.filter((k) => out[k]).map((k) => out[k]);
+}
+
+/** The blob layout (ADR-004): <tenant>/<yyyy>/<study>/<series>/<sop> in container pixel. `names` is the in-VNet listing; `error` means it could not be read. */
+export function judgeBlobs({ names, error, tenant, study, series, sop }) {
+  if (error) return { step: 'blob_layout', verdict: 'unmeasured', note: `the in-VNet listing could not be read: ${error}. The blob layout is NOT established` };
+  const esc = (x) => x.replace(/\./g, '\\.');
+  const re = new RegExp(`^${esc(tenant)}/[0-9]{4}/${esc(study)}/${esc(series)}/${esc(sop)}$`);
+  if (names.some((n) => re.test(n))) return { step: 'blob_layout', verdict: 'pass', note: `${names.filter((n) => re.test(n))[0]}` };
+  const near = names.filter((n) => n.includes(sop));
+  const shown = (near.length ? near : names).slice(0, 5);
+  return { step: 'blob_layout', verdict: 'fail', note: `no blob matches ${tenant}/<yyyy>/${study}/${series}/${sop}; ${names.length} blob(s) under ${tenant}/; actual path(s): ${shown.length ? shown.join(', ') : '(none)'}` };
+}
+
+export function overallCode(list) {
+  if (list.some((r) => r.verdict === 'fail')) return 1;
+  if (list.some((r) => r.verdict === 'unmeasured') || !list.some((r) => r.verdict === 'pass')) return 2;
+  return 0;
+}
+
+// ---- kill criterion: the in-cluster STOW load + collectors ---------------------------------------------------------------
+
+const LOAD_JOB = 'dcm-kill-load';
+const KILL_SECRET = 'dcm-kill-token';
+const KILL_CM = 'dcm-kill-tpl';
+
+/** The shell the Job pod runs (busybox sh + wget, the image the refresher's token initContainer uses). The token is read from a mounted header file at every STOW and never printed. */
+export function renderLoadScript() {
+  return `#!/bin/sh
+# Generated by lhds-dicom-probe-run.mjs. STOWs a fresh synthetic instance every few seconds until END; prints KILL lines only.
+set -u
+END=$(( $(date +%s) + DUR ))
+n=0; ok=0; fail=0; first=0; last=0; lst=none; shown=0
+while [ "$(date +%s)" -lt "$END" ]; do
+  n=$((n + 1)); now=$(date +%s)
+  uid="$PFX$(printf '%020d' $((now * 100000 + n)))"
+  { cat /tpl/p0; printf '%s' "$uid"; cat /tpl/p1; printf '%s' "$uid"; cat /tpl/p2; } > /tmp/body
+  H=$(cat /tok/hdr)
+  out=$(wget -S -q -O /dev/null --header "$H" --header "Content-Type: $CT" --header 'Accept: application/dicom+json' --post-file /tmp/body "$GW/studies" 2>&1); rc=$?
+  if [ "$rc" -eq 0 ]; then
+    ok=$((ok + 1)); [ "$first" -ne 0 ] || first=$now; last=$now
+  else
+    fail=$((fail + 1)); st=none
+    for w in $out; do case "$w" in [0-9][0-9][0-9]) st=$w ;; esac; done
+    lst=$st
+    if [ "$shown" -lt 20 ]; then shown=$((shown + 1)); echo "KILL fail n=$n t=$now status=$st"; fi
+  fi
+  if [ $((n % 50)) -eq 0 ]; then echo "KILL load attempts=$n ok=$ok fail=$fail first_ok=$first last_ok=$last last_status=$lst done=0"; fi
+  sleep 5
+done
+echo "KILL load attempts=$n ok=$ok fail=$fail first_ok=$first last_ok=$last last_status=$lst done=1"
+`;
+}
+
+/** kill.sh <setup|refresh|sample|final|cleanup>, run in the aks-command pod through `az aks command invoke`. Prints KILL lines only. */
+export function renderKillScript({ tenant, durationS }) {
+  if (!SLUG_RE.test(tenant)) throw new Error('renderKillScript: tenant is not a slug');
+  if (!Number.isInteger(durationS) || durationS < 60) throw new Error('renderKillScript: durationS must be an integer >= 60');
+  return `#!/bin/sh
+set -u
+PNS='${NAMESPACE}'; NS='${COMMAND_NS}'; JOB='${LOAD_JOB}'; REF='${refresherName(tenant)}'
+SEL='${archivePodSelector(tenant)}'
+TMP="\${TMPDIR:-/tmp}/lhds-kill.$$"
+trap 'rm -f "$TMP".* hdrA 2>/dev/null' EXIT
+act=\${1:-}
+
+sample() {
+  if kubectl get pods -n "$PNS" -l "$SEL" -o jsonpath='{range .items[*]}{.metadata.uid}{" "}{range .status.containerStatuses[*]}{.restartCount}{" "}{end}{"\\n"}{end}' > "$TMP.p" 2> "$TMP.pe"; then
+    n=0
+    while read -r uid rest; do
+      [ -n "$uid" ] || continue
+      s=0; for r in $rest; do s=$((s + r)); done
+      echo "KILL pod uid=$uid restarts=$s"; n=$((n + 1))
+    done < "$TMP.p"
+    [ "$n" -gt 0 ] || echo 'KILL pod unreadable=no_pod'
+  else echo 'KILL pod unreadable=kubectl_failed'; fi
+  ls=$(kubectl get cronjob "$REF" -n "$PNS" -o jsonpath='{.status.lastSuccessfulTime}' 2> "$TMP.ce") || ls=''
+  echo "KILL cron last_success=\${ls:-none}"
+  S=0; F=0
+  if kubectl get jobs -n "$PNS" -l "app=$REF" -o jsonpath='{range .items[*]}{.status.succeeded}{","}{.status.failed}{"\\n"}{end}' > "$TMP.j" 2> "$TMP.je"; then
+    while IFS=, read -r a b; do [ -n "$a$b" ] || continue; S=$((S + \${a:-0})); F=$((F + \${b:-0})); done < "$TMP.j"
+    echo "KILL refjobs succeeded=$S failed=$F"
+  fi
+  js=$(kubectl get job "$JOB" -n "$NS" -o jsonpath='{.status.succeeded}' 2> "$TMP.je") || js=''
+  jf=$(kubectl get job "$JOB" -n "$NS" -o jsonpath='{.status.failed}' 2> "$TMP.je") || jf=''
+  echo "KILL job succeeded=\${js:-0} failed=\${jf:-0}"
+  if kubectl logs -n "$NS" "job/$JOB" --tail=400 > "$TMP.o" 2> "$TMP.oe"; then
+    last=''; shown=0
+    while IFS= read -r line || [ -n "$line" ]; do
+      case "$line" in
+        'KILL load '*) last=$line ;;
+        'KILL fail '*) if [ "$shown" -lt 20 ]; then shown=$((shown + 1)); echo "$line"; fi ;;
+      esac
+    done < "$TMP.o"
+    [ -z "$last" ] || echo "$last"
+  fi
+}
+apply_token() {
+  if kubectl create secret generic '${KILL_SECRET}' -n "$NS" --from-file=hdr=hdrA --dry-run=client -o yaml > "$TMP.s" 2> "$TMP.se" && kubectl apply -f "$TMP.s" > /dev/null 2> "$TMP.se"; then return 0; fi
+  return 1
+}
+
+case "$act" in
+  setup)
+    if ! kubectl get ns "$NS" -o name > /dev/null 2> "$TMP.ne"; then echo 'KILL setup error=no_namespace'; exit 0; fi
+    IMG=$(kubectl get cronjob "$REF" -n "$PNS" -o jsonpath='{.spec.jobTemplate.spec.template.spec.initContainers[0].image}' 2> "$TMP.ie") || IMG=''
+    case "$IMG" in ''|*[!A-Za-z0-9./:@_-]*) echo 'KILL setup error=no_image'; exit 0 ;; esac
+    kubectl delete job "$JOB" -n "$NS" --ignore-not-found > /dev/null 2>&1
+    if ! apply_token; then echo 'KILL setup error=apply_failed'; exit 0; fi
+    if ! { kubectl create configmap '${KILL_CM}' -n "$NS" --from-file=p0=p0 --from-file=p1=p1 --from-file=p2=p2 --from-file=load.sh=load.sh --dry-run=client -o yaml > "$TMP.c" 2> "$TMP.ce" && kubectl apply -f "$TMP.c" > /dev/null 2> "$TMP.ce"; }; then echo 'KILL setup error=apply_failed'; exit 0; fi
+    cat > "$TMP.job" <<JOBEOF
+apiVersion: batch/v1
+kind: Job
+metadata: { name: $JOB, namespace: $NS, labels: { app: $JOB } }
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: $(( ${durationS} + 900 ))
+  ttlSecondsAfterFinished: 7200
+  template:
+    metadata: { labels: { app: $JOB } }
+    spec:
+      restartPolicy: Never
+      securityContext: { runAsNonRoot: true, runAsUser: 70, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: load
+          image: $IMG
+          command: ['sh', '/tpl/load.sh']
+          env:
+            - { name: GW, value: '${gatewayBase(tenant)}' }
+            - { name: DUR, value: '${durationS}' }
+            - { name: PFX, value: '${SOP_PREFIX}' }
+            - { name: CT, value: '${STOW_CONTENT_TYPE}' }
+          securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: ['ALL'] } }
+          resources: { requests: { cpu: 20m, memory: 32Mi }, limits: { memory: 128Mi } }
+          volumeMounts:
+            - { name: tpl, mountPath: /tpl }
+            - { name: tok, mountPath: /tok }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - { name: tpl, configMap: { name: '${KILL_CM}' } }
+        - { name: tok, secret: { secretName: '${KILL_SECRET}' } }
+        - { name: tmp, emptyDir: {} }
+JOBEOF
+    if kubectl apply -f "$TMP.job" > /dev/null 2> "$TMP.je"; then echo "KILL setup ok image=$IMG"; else echo 'KILL setup error=apply_failed'; fi
+    sample ;;
+  refresh)
+    if apply_token; then echo 'KILL refresh ok'; else echo 'KILL refresh error=apply_failed'; fi
+    sample ;;
+  sample) sample ;;
+  final)
+    if kubectl wait --for=condition=complete "job/$JOB" -n "$NS" --timeout=420s > /dev/null 2> "$TMP.we"; then echo 'KILL final complete=yes'; else echo 'KILL final complete=no'; fi
+    sample ;;
+  cleanup)
+    r=ok
+    kubectl delete job "$JOB" -n "$NS" --ignore-not-found > /dev/null 2> "$TMP.de" || r=error
+    kubectl delete secret '${KILL_SECRET}' -n "$NS" --ignore-not-found > /dev/null 2> "$TMP.de" || r=error
+    kubectl delete configmap '${KILL_CM}' -n "$NS" --ignore-not-found > /dev/null 2> "$TMP.de" || r=error
+    echo "KILL cleanup $r" ;;
+  *) echo 'KILL error=unknown_action' ;;
+esac
+exit 0
+`;
+}
+
+const K = {
+  pod: /^KILL pod uid=([0-9a-f-]{36}) restarts=(\d{1,6})$/,
+  podBad: /^KILL pod unreadable=(kubectl_failed|no_pod)$/,
+  cron: /^KILL cron last_success=([0-9TZ:+-]{1,40}|none)$/,
+  refjobs: /^KILL refjobs succeeded=(\d{1,6}) failed=(\d{1,6})$/,
+  job: /^KILL job succeeded=(\d{1,6}) failed=(\d{1,6})$/,
+  load: /^KILL load attempts=(\d+) ok=(\d+) fail=(\d+) first_ok=(\d+) last_ok=(\d+) last_status=(\d{3}|none) done=([01])$/,
+  fail: /^KILL fail n=(\d+) t=(\d+) status=(\d{3}|none)$/,
+  setup: /^KILL setup (?:ok image=([A-Za-z0-9./:@_-]{1,300})|error=(no_namespace|no_image|apply_failed))$/,
+  refresh: /^KILL refresh (?:ok|error=(apply_failed))$/,
+  final: /^KILL final complete=(yes|no)$/,
+  cleanup: /^KILL cleanup (ok|error)$/,
+};
+
+/** One kill.sh invocation's log text -> structured evidence. Anything that is not an exact KILL line is ignored and never echoed. */
+export function parseKillLogs(text) {
+  const r = { pods: [], failLines: [] };
+  for (const raw of String(text ?? '').split(/\r?\n/)) {
+    const line = raw.trim();
+    let m;
+    if ((m = K.pod.exec(line))) r.pods.push({ uid: m[1], restarts: Number(m[2]) });
+    else if ((m = K.podBad.exec(line))) r.podUnreadable = m[1];
+    else if ((m = K.cron.exec(line))) r.lastSuccess = m[1];
+    else if ((m = K.refjobs.exec(line))) r.refjobs = { succeeded: Number(m[1]), failed: Number(m[2]) };
+    else if ((m = K.job.exec(line))) r.job = { succeeded: Number(m[1]), failed: Number(m[2]) };
+    else if ((m = K.load.exec(line))) r.load = { attempts: Number(m[1]), ok: Number(m[2]), fail: Number(m[3]), firstOk: Number(m[4]), lastOk: Number(m[5]), lastStatus: m[6], done: m[7] === '1' };
+    else if ((m = K.fail.exec(line))) r.failLines.push({ n: Number(m[1]), t: Number(m[2]), status: m[3] });
+    else if ((m = K.setup.exec(line))) r.setup = m[1] ? { ok: true, image: m[1] } : { ok: false, error: m[2] };
+    else if ((m = K.refresh.exec(line))) r.refresh = m[1] ? { ok: false, error: m[1] } : { ok: true };
+    else if ((m = K.final.exec(line))) r.complete = m[1] === 'yes';
+    else if ((m = K.cleanup.exec(line))) r.cleanup = m[1];
+  }
+  return r;
+}
+
+/**
+ * The ADR-002 kill criterion. Inputs: `fin` (the final parsed collector), `before` (first parsed sample: archive pods), `crons` (distinct refresher lastSuccessfulTime
+ * values seen across samples = observed credential rewrites). Expiries crossed = floor((last_ok - first_ok) / 89 min), counted from the load pod's own clock; the
+ * refresher does not log the token exp, so the 89-minute life is the ADR's figure, not a measured one (disclosed in each note).
+ * Every verdict names the value that failed it. PASS needs: failures == 0, restarts == 0, >= 2 expiries crossed, and a rewrite observed per expiry.
+ */
+export function judgeKill({ fin, before, crons }) {
+  const out = [];
+  const put = (step, verdict, note) => out.push({ step, verdict, note });
+  const l = fin?.load;
+  if (!l) { put('load', 'unmeasured', 'no `KILL load` summary line was readable: the load pod\'s result is not established'); }
+  else if (!l.done || fin.complete === false) put('load', 'unmeasured', `the load pod had not finished (done=${l.done ? 1 : 0}, job complete=${fin.complete === undefined ? 'unreported' : fin.complete}); counters are partial`);
+  else if (l.attempts < 1 || l.ok < 1) put('load', 'fail', `the load made ${l.attempts} attempt(s) and ${l.ok} succeeded: no STOW load was applied`);
+  else put('load', 'pass', `attempts=${l.attempts} ok=${l.ok}`);
+  if (!l) put('stow_failures', 'unmeasured', 'no load summary');
+  else if (l.fail > 0) put('stow_failures', 'fail', `${l.fail} failed STOW(s) of ${l.attempts} attempts (last status ${l.lastStatus}; first failures: ${(fin.failLines ?? []).slice(0, 5).map((f) => `n=${f.n} status=${f.status}`).join(', ') || 'none captured'}). Kill criterion needs 0`);
+  else put('stow_failures', 'pass', `0 failed of ${l.attempts}`);
+  // restarts: same archive pod uid, restartCount unchanged.
+  if (!before?.pods?.length || !fin?.pods?.length) put('archive_restarts', 'unmeasured', `archive pod state not readable (before: ${before?.podUnreadable ?? (before?.pods?.length ? 'ok' : 'no pod line')}; after: ${fin?.podUnreadable ?? (fin?.pods?.length ? 'ok' : 'no pod line')})`);
+  else {
+    const bad = [];
+    for (const b of before.pods) {
+      const a = fin.pods.find((p) => p.uid === b.uid);
+      if (!a) bad.push(`pod ${b.uid} is gone (replaced)`);
+      else if (a.restarts !== b.restarts) bad.push(`pod ${b.uid} restartCount ${b.restarts} -> ${a.restarts}`);
+    }
+    if (bad.length) put('archive_restarts', 'fail', `${bad.join('; ')}. Kill criterion allows no restart (or a bounded reload, which is not a restart)`);
+    else put('archive_restarts', 'pass', `${before.pods.length} archive pod(s) unchanged, restarts=${before.pods.map((p) => p.restarts).join('+')}`);
+  }
+  const crossed = l && l.firstOk > 0 && l.lastOk >= l.firstOk ? Math.floor((l.lastOk - l.firstOk) / TOKEN_LIFE_S) : undefined;
+  if (crossed === undefined) put('expiries_crossed', 'unmeasured', 'no successful STOW time span');
+  else if (crossed < REQUIRED_EXPIRIES) put('expiries_crossed', 'fail', `the STOW load spanned ${l.lastOk - l.firstOk} s = ${crossed} expiry(ies) of the ${TOKEN_LIFE_S / 60}-minute storage token (ADR figure); need >= ${REQUIRED_EXPIRIES} (>= ${REQUIRED_EXPIRIES * TOKEN_LIFE_S} s)`);
+  else put('expiries_crossed', 'pass', `${crossed} expiries crossed over ${l.lastOk - l.firstOk} s`);
+  const rewrites = [...new Set((crons ?? []).filter((x) => x && x !== 'none'))];
+  if (crossed === undefined) put('credential_rewrites', 'unmeasured', 'no span to compare against');
+  else if ((crons ?? []).every((x) => x === 'none')) put('credential_rewrites', 'unmeasured', 'the refresher CronJob reported no lastSuccessfulTime in any sample, so no credential rewrite was observed');
+  else if (rewrites.length < Math.max(crossed, 1)) put('credential_rewrites', 'fail', `observed ${rewrites.length} distinct refresher success time(s) [${rewrites.join(', ')}] but ${crossed} expiry(ies) were crossed`);
+  else put('credential_rewrites', 'pass', `${rewrites.length} rewrites observed: ${rewrites.join(', ')}`);
+  return out;
+}
+
+// ---- az aks command invoke ----------------------------------------------------------------------------------------------
+
+/**
+ * One `az aks command invoke` with `files` attached by name (cwd = dir). Follows a non-terminal answer with `az aks command result` (az stops
+ * waiting at about 300 s). Returns { ok, logs, podExit, note }: never raw az output.
+ */
+async function aksRun(c, deps, dir, command, files, secrets) {
+  const exec = deps.exec ?? defaultExec;
+  const sleep = deps.sleep ?? ((ms) => new Promise((res) => setTimeout(res, ms)));
+  const base = ['-g', c.aksRg, '-n', c.aksName, ...(c.aksSub ? ['--subscription', c.aksSub] : [])];
+  const args = ['aks', 'command', 'invoke', ...base, '--command', command, ...files.flatMap((f) => ['--file', f]), '-o', 'json'];
+  let r = await exec('az', args, { cwd: dir });
+  let logs = ''; let podExit; let state = '';
+  const read = (out) => { try { const j = JSON.parse(out.stdout); logs = String(j.logs ?? ''); podExit = j.exitCode; state = String(j.provisioningState ?? ''); return j; } catch { logs = ''; podExit = undefined; state = 'unparseable'; return undefined; } };
+  const first = read(r);
+  const cmdId = String(first?.id ?? '');
+  if (r.code === 0 && first && !TERMINAL_RUN_STATES.has(state) && COMMAND_ID_RE.test(cmdId)) {
+    for (let i = 1; i <= RESULT_MAX_POLLS && !TERMINAL_RUN_STATES.has(state); i++) {
+      await sleep(RESULT_POLL_MS);
+      r = await exec('az', ['aks', 'command', 'result', ...base, '--command-id', cmdId, '-o', 'json'], { cwd: dir });
+      if (r.code !== 0 || !read(r)) break;
+    }
+  }
+  if (r.code !== 0 || !logs) {
+    const what = r.code !== 0 ? `exited ${r.code}` : `returned no pod logs (state=${redact(state || 'unreported', 20)})`;
+    return { ok: false, logs: '', podExit, note: `az aks command ${what}: ${redact(scrub(r.stderr || '(no stderr)', secrets), 300)}` };
+  }
+  return { ok: true, logs: scrub(logs, secrets), podExit, note: '' };
+}
+
+// ---- phases -------------------------------------------------------------------------------------------------------------
+
+async function waitJobs(c, deps, say, jobs) {
+  const sleep = deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
+  const now = deps.now ?? (() => Date.now());
+  const deadline = now() + c.timeoutS * 1000;
+  let failures = 0;
+  while (jobs.some((j) => !TERMINAL.has(j.state))) {
+    if (now() >= deadline) { say(`TIMEOUT after ${c.timeoutS}s: ${jobs.filter((j) => !TERMINAL.has(j.state)).map((j) => `${j.t}/${j.kind}=${j.state}`).join(' ')}. Outcome NOT verified.`); return 1; }
+    await sleep(15_000);
+    for (const j of jobs.filter((x) => !TERMINAL.has(x.state))) {
+      const g = await api(c, deps, 'GET', `/api/health/jobs/${encodeURIComponent(j.id)}`);
+      if (g.status !== 200 || !g.json?.data) {
+        failures += 1; say(`read of job ${j.id} failed (${failures}/5): ${errText(g)}`);
+        if (failures >= 5) { say('COULD NOT READ the job after 5 consecutive failures. Outcome NOT verified.'); return 1; }
+        continue;
+      }
+      failures = 0; j.state = g.json.data.state;
+      const rs = Array.isArray(g.json.data.receipts) ? g.json.data.receipts : [];
+      for (; j.printed < rs.length; j.printed++) say(`receipt ${j.t}/${j.kind} ${redact(rs[j.printed]?.step, 60)} ${redact(rs[j.printed]?.detail, 300)}`);
+      if (j.state === 'failed' || j.state === 'cancelled') say(`${j.kind} for ${j.t} ${j.state}: ${redact(g.json.data.error?.code ?? '-', 60)}: ${redact(g.json.data.error?.message ?? '(none)', 300)}`);
+      else if (j.state === 'succeeded') say(`${j.kind} for ${j.t} succeeded`);
+    }
+  }
+  return jobs.every((j) => j.state === 'succeeded') ? 0 : 1;
+}
+
+/** The engine job tenant.create CHAINED: the `dicom.chained` receipt `<kind> job=<id> created=<bool>`. Only ensure-engine is acceptable here (ensure-storage alone has no archive). */
+async function chainedDicomJob(c, deps, say, tj) {
+  const g = await api(c, deps, 'GET', `/api/health/jobs/${encodeURIComponent(tj.id)}`);
+  const rs = g.status === 200 && Array.isArray(g.json?.data?.receipts) ? g.json.data.receipts : undefined;
+  if (!rs) { say(`COULD NOT READ the tenant.create job ${tj.id} for ${tj.t}: ${errText(g)}`); return undefined; }
+  const chained = rs.find((r) => r?.step === 'dicom.chained');
+  const m = /^(\S+) job=(job-[0-9a-f]{32})\b/.exec(String(chained?.detail ?? ''));
+  if (m && m[1] === ENSURE_ENGINE_KIND) { say(`tenant=${tj.t} chained ${ENSURE_ENGINE_KIND} job=${m[2]}`); return m[2]; }
+  if (m) { say(`tenant.create for ${tj.t} chained ${redact(m[1], 60)}, not ${ENSURE_ENGINE_KIND}: this control plane has no DICOM engine host, so there is nothing to probe`); return undefined; }
+  const why = rs.find((r) => r?.step === 'dicom.not_chained' || r?.step === 'dicom.chain_failed');
+  say(`tenant.create for ${tj.t} did NOT chain a DICOM job: ${why ? `${why.step}: ${redact(why.detail, 300)}` : 'no dicom.chained / dicom.not_chained receipt on the job'}`);
+  return undefined;
+}
+
+export async function phaseCreate(c, deps = {}) {
+  const say = mkSay(deps);
+  try {
+    const tenantJobs = [];
+    for (const t of [c.a, c.b]) {
+      const r = await api(c, deps, 'POST', '/api/health/tenants', { id: t, displayName: `dicom probe ${t}`, stampId: c.stamp, quotas: { maxRequestsPerMinute: 30, maxStorageGiB: 1 } });
+      if (r.status === 409) { say(`COLLISION: tenant ${t} already exists (HTTP 409). This run did not create it and will NOT destroy it.`); return 1; }
+      if (r.status !== 201) { say(`REFUSED creating tenant ${t}: ${errText(r)}`); return 1; }
+      appendFileSync(c.ownedFile, `${t}\n`);
+      writeOutputs(c, say, { owned: [...readOwned(c.ownedFile)].join(',') });
+      const j = await api(c, deps, 'POST', '/api/health/jobs', { kind: 'tenant.create', subjectType: 'tenant', subjectId: t, idempotencyKey: `dp-create-${t}` });
+      if ((j.status !== 202 && j.status !== 200) || !JOB_ID_RE.test(String(j.json?.data?.id ?? ''))) { say(`REFUSED submitting tenant.create for ${t}: ${errText(j)}`); return 1; }
+      say(`tenant=${t} kind=tenant.create job=${j.json.data.id} state=${redact(j.json.data.state, 20)}`);
+      tenantJobs.push({ t, kind: 'tenant.create', id: j.json.data.id, state: j.json.data.state, printed: 0 });
+    }
+    if (await waitJobs(c, deps, say, tenantJobs) !== 0) return 1;
+    const engines = [];
+    for (const tj of tenantJobs) {
+      const id = await chainedDicomJob(c, deps, say, tj);
+      if (!id) return 1;
+      engines.push({ t: tj.t, kind: ENSURE_ENGINE_KIND, id, state: 'queued', printed: 0 });
+    }
+    writeOutputs(c, say, { engine_job_a: engines[0].id, engine_job_b: engines[1].id });
+    if (await waitJobs(c, deps, say, engines) !== 0) return 1;
+    say(`both ${ENSURE_ENGINE_KIND} jobs succeeded`);
+    let disc;
+    try { disc = await discoverIssuer({ ...deps, cpUrl: c.cpUrl, issuerPath: c.issuerPath }); } catch (e) {
+      say(`COULD NOT DISCOVER the issuer: ${redact(e?.message ?? '', 300)}. The publish step needs it; nothing was published.`);
+      return e instanceof MintError ? e.exit : 1;
+    }
+    writeOutputs(c, say, { issuer_url: disc.issuer });
+    say(`issuer discovered: ${redact(disc.issuer, 200)}`);
+    return 0;
+  } finally {
+    writeOutputs(c, say, { owned: [...readOwned(c.ownedFile)].join(',') });
+  }
+}
+
+/** A fresh control-plane bearer from the az login (the one in env lives about an hour; the kill run lasts hours). No audience = keep the one we have. */
+export async function refreshCpToken(c, deps, secrets) {
+  if (!c.cpAudience) return true;
+  const r = await (deps.exec ?? defaultExec)('az', ['account', 'get-access-token', '--resource', c.cpAudience, '--query', 'accessToken', '-o', 'tsv'], {});
+  const tok = String(r.stdout ?? '').replace(/[\r\n]/g, '');
+  if (r.code !== 0 || !tok) return false;
+  c.cpToken = tok; secrets.push(tok);
+  return true;
+}
+
+const defaultHex =() => randomBytes(16).toString('hex');
+const rndUid = (deps) => `2.25.${BigInt(`0x${(deps.randomHex ?? defaultHex)().slice(0, 30)}`)}`;
+
+async function mintBoth(c, deps, say, minted, secrets, grants) {
+  const tokens = {}; const claims = {}; let ok = true;
+  for (const [t, label] of grants) {
+    const m = await mintTenantToken({ ...deps, cpUrl: c.cpUrl, cpToken: c.cpToken, tenant: t, issuerPath: c.issuerPath, ...WRITER });
+    minted.push(m.clientId); secrets.push(m.accessToken); tokens[t] = m.accessToken; claims[t] = m.claims;
+    const v = verdictLines(t, m);
+    for (const l of v.lines) say(`${label} ${l}`);
+    if (!v.ok) ok = false;
+  }
+  return { tokens, claims, ok };
+}
+
+/** The pixel account the tenant's ensure-engine job read back (`manifest.readback account=<name> container=pixel ...`). */
+export async function pixelAccountFromJob(c, deps, jobId) {
+  const g = await api(c, deps, 'GET', `/api/health/jobs/${encodeURIComponent(jobId)}`);
+  const rs = g.status === 200 && Array.isArray(g.json?.data?.receipts) ? g.json.data.receipts : undefined;
+  if (!rs) return { error: `job ${jobId} unreadable: ${errText(g)}` };
+  const m = /\baccount=([a-z0-9]{3,24})\b/.exec(String(rs.find((r) => r?.step === 'manifest.readback')?.detail ?? ''));
+  return m && ACCOUNT_RE.test(m[1]) ? { account: m[1] } : { error: `job ${jobId} has no manifest.readback receipt naming the pixel account` };
+}
+
+async function listBlobs(c, deps, account, tenant) {
+  const exec = deps.exec ?? defaultExec;
+  const args = ['storage', 'blob', 'list', '--auth-mode', 'login', '--account-name', account, '--container-name', PIXEL_CONTAINER, '--prefix', `${tenant}/`, '--query', '[].name', '-o', 'tsv'];
+  const r = await exec('az', args, {});
+  if (r.code !== 0) return { error: `az storage blob list exited ${r.code}: ${redact(r.stderr || '(no stderr)', 300)}` };
+  return { names: String(r.stdout).split(/\r?\n/).map((x) => x.trim()).filter(Boolean) };
+}
+
+export async function phaseReceipt(c, deps = {}) {
+  const say = mkSay(deps);
+  const minted = []; const secrets = [];
+  let code = 0; let dir;
+  const wipe = () => { if (dir) { rmSync(dir, { recursive: true, force: true }); dir = undefined; } };
+  try {
+    const t = await mintBoth(c, deps, say, minted, secrets, [[c.a, 'tenant-A'], [c.b, 'tenant-B']]);
+    if (!t.ok) { say('VERDICT FAIL: the minted tokens are not what the probe needs; the gateways were not contacted.'); return 1; }
+    const study = rndUid(deps); const series = rndUid(deps);
+    const sop = `${SOP_PREFIX}${String(Date.now()).padStart(20, '0')}`;
+    const date = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+    const dcm = buildDicom({ study, series, sop, date });
+    const expectedSha = sha256(dcm);
+    say(`synthetic instance: ${dcm.length} bytes sha256=${expectedSha} study=${study} series=${series} sop=${sop}`);
+    dir = mkdtempSync(join(deps.tmpRoot ?? process.env.RUNNER_TEMP ?? tmpdir(), 'lhds-dcp-'));
+    try { chmodSync(dir, 0o700); } catch { /* best effort */ }
+    const put = (name, data) => { writeFileSync(join(dir, name), data, { mode: 0o600 }); };
+    put('probe.sh', renderReceiptScript({ tenantA: c.a, instBytes: dcm.length, study, series, sop, retrySeconds: c.retryS }));
+    put('hdrA', `Authorization: Bearer ${t.tokens[c.a]}\n`);
+    put('hdrB', `Authorization: Bearer ${t.tokens[c.b]}\n`);
+    put('stow.bin', stowBody(dcm));
+    say(`running the receipt in the aks-command pod of ${redact(c.aksName, 60)} (one az aks command invoke; gateway ${gatewayBase(c.a)})`);
+    const run = await aksRun(c, deps, dir, 'sh probe.sh', ['probe.sh', 'hdrA', 'hdrB', 'stow.bin'], secrets);
+    wipe();
+    if (!run.ok) { say(`UNMEASURED: ${run.note}. Nothing is established about the gateway.`); code = 2; } else {
+      const parsed = parseReceiptLogs(run.logs);
+      say(`pod exit code ${run.podExit === undefined ? 'unreported' : redact(run.podExit, 10)}; step lines parsed: ${Object.keys(parsed.steps).length}`);
+      const list = judgeReceipt(parsed, { expectedSha });
+      // The blob listing runs HERE (the runner is in-VNet and logged in with Entra): the account has no public access and no shared key.
+      const acct = await pixelAccountFromJob(c, deps, c.engineJobA);
+      let blob;
+      if (acct.error) blob = judgeBlobs({ error: acct.error });
+      else {
+        let lst = await listBlobs(c, deps, acct.account, c.a);
+        for (let i = 0; i < 3 && !lst.error && !judgeBlobsHit(lst.names, c.a, study, series, sop); i++) { await (deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))))(20_000); lst = await listBlobs(c, deps, acct.account, c.a); }
+        blob = judgeBlobs({ ...lst, tenant: c.a, study, series, sop });
+      }
+      const all = [...list.slice(0, 3), blob, ...list.slice(3)];
+      for (const x of all) say(`step ${x.step} ${x.verdict.toUpperCase()} ${redact(x.note, 600)}`);
+      code = overallCode(all);
+    }
+  } catch (e) {
+    if (e instanceof MintError) { say(`mint failed class=${e.cls}: ${redact(scrub(e.message, secrets), 500)}`); code = e.exit; }
+    else { say(`unexpected ${redact(e?.name ?? 'error', 40)}: ${redact(scrub(e?.message ?? '', secrets), 200)}`); code = 1; }
+  } finally {
+    wipe();
+    for (const id of minted) {
+      const ok = await disableClient({ ...deps, cpUrl: c.cpUrl, cpToken: c.cpToken }, id).catch(() => false);
+      say(`cleanup client ${id} disabled=${ok}`);
+      if (!ok && code === 0) code = 2;
+    }
+  }
+  say(`VERDICT ${code === 0 ? 'PASS' : code === 1 ? 'FAIL' : 'UNMEASURED'}`);
+  return code;
+}
+function judgeBlobsHit(names, tenant, study, series, sop) { return judgeBlobs({ names, tenant, study, series, sop }).verdict === 'pass'; }
+
+export async function phaseKill(c, deps = {}) {
+  const say = mkSay(deps);
+  const sleep = deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
+  const now = deps.now ?? (() => Date.now());
+  const minted = []; const secrets = [];
+  let code = 0; let dir; let started = false;
+  const wipe = () => { if (dir) { rmSync(dir, { recursive: true, force: true }); dir = undefined; } };
+  const durationS = c.durationMin * 60;
+  try {
+    dir = mkdtempSync(join(deps.tmpRoot ?? process.env.RUNNER_TEMP ?? tmpdir(), 'lhds-dck-'));
+    try { chmodSync(dir, 0o700); } catch { /* best effort */ }
+    const put = (name, data) => { writeFileSync(join(dir, name), data, { mode: 0o600 }); };
+    const tpl = stowTemplate({ study: rndUid(deps), series: rndUid(deps), date: new Date().toISOString().slice(0, 10).replace(/-/g, '') });
+    put('kill.sh', renderKillScript({ tenant: c.a, durationS })); put('load.sh', renderLoadScript());
+    put('p0', tpl.p0); put('p1', tpl.p1); put('p2', tpl.p2);
+    const mint = async () => {
+      if (!await refreshCpToken(c, deps, secrets)) throw new Error('could not re-acquire a control-plane token from the az login');
+      const t = await mintBoth(c, deps, say, minted, secrets, [[c.a, 'load']]);
+      if (!t.ok) throw new Error('the minted token is not what the load needs');
+      put('hdrA', `Authorization: Bearer ${t.tokens[c.a]}\n`);
+      return t.claims[c.a];
+    };
+    let claims = await mint();
+    const ttl = Number.isFinite(claims?.exp) ? Math.max(120, claims.exp - Math.floor(now() / 1000)) : 1200;
+    const refreshS = Math.min(900, Math.floor(ttl / 2));
+    say(`token life ${ttl} s (exp ${claims?.exp ?? 'unreported'}); the Job's token is refreshed every ${refreshS} s through a Kubernetes Secret; load duration ${c.durationMin} min`);
+    const samples = [];
+    const rec = (parsed) => { samples.push(parsed); };
+    const invoke = async (action, files) => {
+      const r = await aksRun(c, deps, dir, `sh kill.sh ${action}`, ['kill.sh', ...files], secrets);
+      if (!r.ok) { say(`UNMEASURED: kill.sh ${action}: ${r.note}`); return undefined; }
+      return parseKillLogs(r.logs);
+    };
+    started = true;
+    const setup = await invoke('setup', ['kill.sh', 'load.sh', 'p0', 'p1', 'p2', 'hdrA']);
+    if (!setup?.setup?.ok) { say(`UNMEASURED: the load Job was not started (${setup ? `setup error=${setup.setup?.error ?? 'no setup line'}` : 'invoke failed'}). Nothing is established.`); code = 2; } else {
+      say(`load Job started in namespace ${COMMAND_NS} with image ${redact(setup.setup.image, 200)}`);
+      rec(setup);
+      const startMs = now();
+      const endMs = startMs + durationS * 1000;
+      const before = setup;
+      while (now() + refreshS * 1000 < endMs) {
+        await sleep(refreshS * 1000);
+        claims = await mint();
+        const r = await invoke('refresh', ['kill.sh', 'hdrA']);
+        if (r) { rec(r); say(`refresh at +${Math.round((now() - startMs) / 1000)} s: ${r.refresh?.ok ? 'token rewritten' : `FAILED ${r.refresh?.error ?? 'no refresh line'}`}; token exp ${claims?.exp ?? 'unreported'}; load ${r.load ? `attempts=${r.load.attempts} ok=${r.load.ok} fail=${r.load.fail}` : 'no line'}`); }
+      }
+      const rest = endMs - now();
+      if (rest > 0) await sleep(rest);
+      const fin = await invoke('final', ['kill.sh']);
+      if (!fin) { code = 2; } else {
+        rec(fin);
+        const crons = samples.map((s) => s.lastSuccess).filter(Boolean);
+        const list = judgeKill({ fin, before, crons });
+        for (const x of list) say(`step ${x.step} ${x.verdict.toUpperCase()} ${redact(x.note, 600)}`);
+        if (fin.refjobs) say(`refresher Jobs still on record: succeeded=${fin.refjobs.succeeded} failed=${fin.refjobs.failed} (history is limited by the CronJob, so this is not a full count)`);
+        say(`observed credential rewrite times (CronJob lastSuccessfulTime): ${[...new Set(crons.filter((x) => x !== 'none'))].join(', ') || 'none'}`);
+        code = overallCode(list);
+      }
+    }
+  } catch (e) {
+    if (e instanceof MintError) { say(`mint failed class=${e.cls}: ${redact(scrub(e.message, secrets), 500)}`); code = e.exit; }
+    else { say(`unexpected ${redact(e?.name ?? 'error', 40)}: ${redact(scrub(e?.message ?? '', secrets), 200)}`); code = code || 1; }
+  } finally {
+    if (started && dir) {
+      try {
+        const r = await aksRun(c, deps, dir, 'sh kill.sh cleanup', ['kill.sh'], secrets);
+        const p = r.ok ? parseKillLogs(r.logs) : undefined;
+        say(`cleanup of the load Job, Secret and ConfigMap: ${p?.cleanup ?? `UNKNOWN (${redact(r.note, 200)}); they may remain in namespace ${COMMAND_NS}`}`);
+        if (p?.cleanup !== 'ok' && code === 0) code = 2;
+      } catch (e) { say(`cleanup of the load Job threw ${redact(e?.name ?? 'error', 40)}; objects may remain in namespace ${COMMAND_NS}`); if (code === 0) code = 2; }
+    }
+    wipe();
+    if (!await refreshCpToken(c, deps, secrets)) say('COULD NOT re-acquire a control-plane token; disabling the minted clients may fail (the cleanup job also disables fc- clients of owned tenants)');
+    for (const id of minted) {
+      const ok = await disableClient({ ...deps, cpUrl: c.cpUrl, cpToken: c.cpToken }, id).catch(() => false);
+      say(`cleanup client ${id} disabled=${ok}`);
+      if (!ok && code === 0) code = 2;
+    }
+  }
+  say(`VERDICT ${code === 0 ? 'PASS' : code === 1 ? 'FAIL' : 'UNMEASURED'}`);
+  return code;
+}
+
+export async function main(argv, env, deps = {}) {
+  const c = parseArgs(argv, env);
+  const bad = validate(c);
+  if (bad) { mkSay(deps)(`REFUSED (input): ${redact(bad, 200)}. Nothing was contacted.`); return 2; }
+  if (c.phase === 'create') return phaseCreate(c, deps);
+  if (c.phase === 'cleanup') return crudCleanup({ ...c, partition: c.partition }, deps);
+  return c.mode === 'kill_criterion' ? phaseKill(c, deps) : phaseReceipt(c, deps);
+}
+
+const isMain = process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, '/').split('/').pop());
+if (isMain) main(process.argv.slice(2), process.env).then((code) => process.exit(code));

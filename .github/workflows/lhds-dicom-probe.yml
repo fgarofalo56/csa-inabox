@@ -1,0 +1,396 @@
+name: lhds dicom probe
+
+# Dispatch-only, in-VNet (#5555, LHDS W3-4). NOT yet exercised live: the first dispatch is the receipt.
+# Modelled on lhds-fhir-crud-probe.yml (same runner fleet, deploy SP, synthetic tenants, PDP publish gate, cleanup).
+#
+# mode=receipt        two SYNTHETIC tenants dc-a-<yyyymmddhhmm> / dc-b-<...>; tenant.create chains dicom-tenant.ensure-engine and the probe waits on it.
+#                     Through tenant A's gateway Service (dcm-<tenant>-gw:8080, /<tenant>/dicomweb/v1), from the aks-command pod:
+#                       token exchange   /instances/count answers (the archive datasource authenticates as the tenant workload identity, no password) + archive log evidence
+#                       STOW/WADO        a generated synthetic instance, sha256 compared (FAIL names both hashes)
+#                       blob layout      the runner (in-VNet, Entra login; the account has public access off and shared key off) lists container `pixel`
+#                                        and matches <tenant>/<yyyy>/<study>/<series>/<sop> (ADR-004); FAIL names the actual path
+#                       cross-tenant     tenant B's token on A's gateway: QIDO 0 rows or 403, study fetch 403 (positive control: A sees 1 row)
+#                       tokens           no authenticated request is 401/403
+# mode=kill_criterion the ADR-002 W3 kill criterion: an in-cluster Job (namespace aks-command, admitted by the gateway NetworkPolicy) STOWs every ~5 s for
+#                     duration_min minutes (>= 200, i.e. >= 2 expiries of the ~89-minute storage token). This job refreshes the Job's bearer through a Secret
+#                     (the workload cannot mint). PASS only if failed STOWs == 0 AND archive restartCount unchanged AND >= 2 expiries crossed AND the refresher
+#                     CronJob's lastSuccessfulTime moved; each FAIL names the value. Expiries are counted from the load pod's own clock against the ADR's 89 min.
+# Both modes publish the PDP bundle (environment `health-pdp-publish`, THE RUN PAUSES THERE for approval), then ALWAYS clean up.
+#
+# SCOPE: Commercial dev01 only (the in-VNet `loom-aca` fleet exists only there; Gov has no equivalent runner, a disclosed gap per cloud-parity.md).
+# Caller needs: HealthCP.Admin + CP allowlist, `az aks command invoke` on aks-lhds-dev01, and Storage Blob Data Reader on the tenant pixel account.
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: receipt = the live DICOM receipt; kill_criterion = the ADR-002 token-expiry run (>= 200 min).
+        type: choice
+        options: [receipt, kill_criterion]
+        default: receipt
+      duration_min:
+        description: kill_criterion only - minutes of continuous STOW load (200-300; 200 is the minimum for two 89-minute expiries).
+        type: string
+        default: '200'
+      retry_window_s:
+        description: Seconds the receipt may keep retrying while the new PDP bundle propagates (0-420).
+        type: string
+        default: '300'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lhds-dicom-probe
+  cancel-in-progress: false
+
+jobs:
+  create:
+    name: Create two synthetic tenants and their DICOM engines, Commercial dev01
+    runs-on: [self-hosted, loom-aca]
+    timeout-minutes: 120
+    outputs:
+      tenant_a: ${{ steps.names.outputs.tenant_a }}
+      tenant_b: ${{ steps.names.outputs.tenant_b }}
+      owned: ${{ steps.create.outputs.owned }}
+      issuer_url: ${{ steps.create.outputs.issuer_url }}
+      engine_job_a: ${{ steps.create.outputs.engine_job_a }}
+      engine_job_b: ${{ steps.create.outputs.engine_job_b }}
+      cp_url: ${{ steps.export.outputs.cp_url }}
+      cp_audience: ${{ steps.export.outputs.cp_audience }}
+    env:
+      STAMP_ID: dev01
+      REGION: centralus
+      MODE: ${{ inputs.mode }}
+      DURATION_MIN: ${{ inputs.duration_min }}
+      RETRY_S: ${{ inputs.retry_window_s }}
+      SUB: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '20'
+
+      - name: Validate inputs and name the synthetic tenants
+        id: names
+        run: |
+          set -euo pipefail
+          [[ "$MODE" =~ ^(receipt|kill_criterion)$ ]] || { echo "::error::mode must be receipt or kill_criterion"; exit 1; }
+          [[ "$DURATION_MIN" =~ ^[0-9]{3}$ ]] && [ "$DURATION_MIN" -ge 200 ] && [ "$DURATION_MIN" -le 300 ] || { echo "::error::duration_min must be 200-300 (two 89-minute token expiries need at least 178 minutes of load)"; exit 1; }
+          [[ "$RETRY_S" =~ ^[0-9]{1,3}$ ]] && [ "$RETRY_S" -le 420 ] || { echo "::error::retry_window_s must be 0-420"; exit 1; }
+          if [ -z "$SUB" ]; then echo "::error::AZURE_SUBSCRIPTION_ID secret is empty"; exit 1; fi
+          STAMP_TS="$(date -u +%Y%m%d%H%M)"
+          {
+            echo "TENANT_A=dc-a-${STAMP_TS}"
+            echo "TENANT_B=dc-b-${STAMP_TS}"
+            echo "OWNED_FILE=${RUNNER_TEMP}/lhds-dicom-owned.txt"
+          } >> "$GITHUB_ENV"
+          {
+            echo "tenant_a=dc-a-${STAMP_TS}"
+            echo "tenant_b=dc-b-${STAMP_TS}"
+          } >> "$GITHUB_OUTPUT"
+          echo "synthetic tenants: dc-a-${STAMP_TS} dc-b-${STAMP_TS} (mode ${MODE})"
+
+      - name: Azure login (Commercial - limitlessdata_deploy SP)
+        uses: azure/login@v2
+        with:
+          creds: |
+            {
+              "clientId": "${{ secrets.AZURE_CLIENT_ID }}",
+              "clientSecret": "${{ secrets.AZURE_CLIENT_SECRET }}",
+              "subscriptionId": "${{ env.SUB }}",
+              "tenantId": "${{ secrets.AZURE_TENANT_ID }}"
+            }
+
+      - name: Locate the stamp resource group (subscription of record)
+        run: |
+          set -euo pipefail
+          RG="rg-csa-loom-health-${STAMP_ID}-${REGION}"
+          FOUND=""
+          for s in $(az account list --query "[].id" -o tsv | tr -d '\r'); do
+            exists="$(az group exists --subscription "$s" -n "$RG" | tr -d '\r')"
+            if [ "$exists" = "true" ]; then FOUND="$s"; break; fi
+          done
+          if [ -z "$FOUND" ]; then
+            echo "::error::resource group $RG is not visible to the deploy SP in any of its subscriptions"
+            exit 1
+          fi
+          echo "::add-mask::$FOUND"
+          echo "STAMP_SUB=$FOUND" >> "$GITHUB_ENV"
+          echo "stamp RG $RG found (subscription id withheld from output)"
+
+      - name: Pre-install the containerapp CLI extension
+        run: |
+          set -euo pipefail
+          az extension add --name containerapp --upgrade --only-show-errors -o none
+          echo "containerapp extension version: $(az extension show --name containerapp --query version -o tsv | tr -d '\r')"
+
+      - name: Resolve the control plane URL and audience from the deployed estate
+        id: binding
+        env:
+          HEALTH_CP_APP_CLIENT_ID: ${{ vars.LOOM_HEALTH_CP_APP_CLIENT_ID || '' }}
+        run: bash scripts/csa-loom/resolve-health-console-binding.sh --subscription "$STAMP_SUB"
+
+      - name: Require a resolved binding on stamp dev01
+        id: require
+        env:
+          BINDING: ${{ steps.binding.outputs.health_binding }}
+          BINDING_REASON: ${{ steps.binding.outputs.health_binding_reason }}
+        run: |
+          set -euo pipefail
+          if [ "$BINDING" != "resolved" ]; then
+            echo "::error::the control plane binding is '$BINDING', not 'resolved' ($BINDING_REASON). Nothing was created."
+            exit 1
+          fi
+          if [ "${LOOM_HEALTH_DEFAULT_STAMP_ID:-}" != "$STAMP_ID" ]; then
+            echo "::error::the control plane in this subscription serves stamp '${LOOM_HEALTH_DEFAULT_STAMP_ID:-}', not '$STAMP_ID'. Nothing was created."
+            exit 1
+          fi
+          case "${LOOM_HEALTH_CP_URL:-}" in https://*) ;; *) echo "::error::resolved control plane URL is not https. Nothing was created."; exit 1;; esac
+          echo "control plane resolved for stamp $STAMP_ID"
+
+      - name: Export the control plane URL and audience (not secrets) for the later jobs
+        id: export
+        run: |
+          set -euo pipefail
+          # unset-var-ok: LOOM_HEALTH_CP_AUDIENCE
+          # unset-var-ok: LOOM_HEALTH_CP_URL
+          [[ "$LOOM_HEALTH_CP_URL" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?$ ]] || { echo "::error::the control plane URL is not a bare https origin"; exit 1; }
+          [[ "$LOOM_HEALTH_CP_AUDIENCE" =~ ^[A-Za-z0-9:/._-]{1,200}$ ]] || { echo "::error::the control plane audience has an unexpected shape"; exit 1; }
+          {
+            echo "cp_url=$LOOM_HEALTH_CP_URL"
+            echo "cp_audience=$LOOM_HEALTH_CP_AUDIENCE"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Create the two synthetic tenants and wait for their DICOM engines
+        id: create
+        run: |
+          set -euo pipefail
+          # unset-var-ok: LOOM_HEALTH_CP_AUDIENCE
+          # unset-var-ok: LOOM_HEALTH_CP_URL
+          TOKEN="$(az account get-access-token --resource "$LOOM_HEALTH_CP_AUDIENCE" --query accessToken -o tsv | tr -d '\r\n')"
+          if [ -z "$TOKEN" ]; then echo "::error::empty access token for the control plane audience"; exit 1; fi
+          echo "::add-mask::$TOKEN"
+          LHDS_CP_TOKEN="$TOKEN" node scripts/measure/health/lhds-dicom-probe-run.mjs --phase create --owned-file "$OWNED_FILE" \
+            --outputs-file "$GITHUB_OUTPUT" --cp-url "$LOOM_HEALTH_CP_URL" --stamp "$STAMP_ID" \
+            --tenant-a "$TENANT_A" --tenant-b "$TENANT_B" --timeout-s 1500
+
+  # Same pre-publish gate as the FHIR CRUD probe: the published bundle is stamp-wide, so every FHIR engine on the stamp must run the pinned image first.
+  engines-pinned:
+    name: Every FHIR engine on the stamp runs the control plane pinned image
+    needs: create
+    runs-on: [self-hosted, loom-aca]
+    timeout-minutes: 30
+    env:
+      STAMP_ID: dev01
+      REGION: centralus
+      SUB: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Require the subscription secret
+        run: |
+          set -euo pipefail
+          if [ -z "$SUB" ]; then echo "::error::AZURE_SUBSCRIPTION_ID secret is empty"; exit 1; fi
+
+      - name: Azure login (Commercial - limitlessdata_deploy SP)
+        uses: azure/login@v2
+        with:
+          creds: |
+            {
+              "clientId": "${{ secrets.AZURE_CLIENT_ID }}",
+              "clientSecret": "${{ secrets.AZURE_CLIENT_SECRET }}",
+              "subscriptionId": "${{ env.SUB }}",
+              "tenantId": "${{ secrets.AZURE_TENANT_ID }}"
+            }
+
+      - name: Locate the stamp resource group (subscription of record)
+        run: |
+          set -euo pipefail
+          RG="rg-csa-loom-health-${STAMP_ID}-${REGION}"
+          FOUND=""
+          for s in $(az account list --query "[].id" -o tsv | tr -d '\r'); do
+            exists="$(az group exists --subscription "$s" -n "$RG" | tr -d '\r')"
+            if [ "$exists" = "true" ]; then FOUND="$s"; break; fi
+          done
+          if [ -z "$FOUND" ]; then
+            echo "::error::resource group $RG is not visible to the deploy SP in any of its subscriptions"
+            exit 1
+          fi
+          echo "::add-mask::$FOUND"
+          {
+            echo "STAMP_SUB=$FOUND"
+            echo "STAMP_RG=$RG"
+          } >> "$GITHUB_ENV"
+          echo "stamp RG $RG found (subscription id withheld from output)"
+
+      - name: Check every engine pod runs the pinned digest
+        run: bash scripts/measure/health/lhds-engines-pinned.sh
+
+  # The PDP denies everything until a bundle that homes the tenants is published; needs the operator's approval on `health-pdp-publish`.
+  publish:
+    name: Publish the PDP bundle that homes the synthetic tenants
+    needs: [create, engines-pinned]
+    uses: ./.github/workflows/health-pdp-bundle-publish.yml
+    with:
+      boundary: Commercial
+      mode: publish
+      stamp_id: dev01
+      control_plane_url: ${{ needs.create.outputs.cp_url }}
+      control_plane_audience: ${{ needs.create.outputs.cp_audience }}
+      issuer_url: ${{ needs.create.outputs.issuer_url }}
+    secrets: inherit
+
+  probe:
+    name: ${{ inputs.mode == 'kill_criterion' && 'ADR-002 kill-criterion STOW load' || 'DICOM receipt through the gateway' }}
+    needs: [create, publish]
+    runs-on: [self-hosted, loom-aca]
+    # kill_criterion: >= 200 min of load + setup, refreshes and collection stays under the 6 h job limit (max duration_min 300 + ~45 min).
+    timeout-minutes: ${{ inputs.mode == 'kill_criterion' && 350 || 60 }}
+    env:
+      STAMP_ID: dev01
+      REGION: centralus
+      MODE: ${{ inputs.mode }}
+      DURATION_MIN: ${{ inputs.duration_min }}
+      RETRY_S: ${{ inputs.retry_window_s }}
+      SUB: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      TENANT_A: ${{ needs.create.outputs.tenant_a }}
+      TENANT_B: ${{ needs.create.outputs.tenant_b }}
+      ENGINE_JOB_A: ${{ needs.create.outputs.engine_job_a }}
+      ENGINE_JOB_B: ${{ needs.create.outputs.engine_job_b }}
+      CP_URL: ${{ needs.create.outputs.cp_url }}
+      CP_AUDIENCE: ${{ needs.create.outputs.cp_audience }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '20'
+
+      - name: Validate the values handed over by the create job
+        run: |
+          set -euo pipefail
+          [[ "$TENANT_A" =~ ^dc-a-[0-9]{12}$ && "$TENANT_B" =~ ^dc-b-[0-9]{12}$ ]] || { echo "::error::tenant names from the create job have an unexpected shape"; exit 1; }
+          [[ "$ENGINE_JOB_A" =~ ^job-[0-9a-f]{32}$ && "$ENGINE_JOB_B" =~ ^job-[0-9a-f]{32}$ ]] || { echo "::error::engine job ids from the create job have an unexpected shape"; exit 1; }
+          [[ "$CP_URL" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?$ ]] || { echo "::error::control plane URL from the create job is not a bare https origin"; exit 1; }
+          [[ "$CP_AUDIENCE" =~ ^[A-Za-z0-9:/._-]{1,200}$ ]] || { echo "::error::control plane audience from the create job has an unexpected shape"; exit 1; }
+          [[ "$MODE" =~ ^(receipt|kill_criterion)$ ]] || { echo "::error::mode has an unexpected value"; exit 1; }
+          [[ "$DURATION_MIN" =~ ^[0-9]{3}$ ]] || { echo "::error::duration_min has an unexpected shape"; exit 1; }
+          [[ "$RETRY_S" =~ ^[0-9]{1,3}$ ]] && [ "$RETRY_S" -le 420 ] || { echo "::error::retry_window_s must be 0-420"; exit 1; }
+          if [ -z "$SUB" ]; then echo "::error::AZURE_SUBSCRIPTION_ID secret is empty"; exit 1; fi
+
+      - name: Azure login (Commercial - limitlessdata_deploy SP)
+        uses: azure/login@v2
+        with:
+          creds: |
+            {
+              "clientId": "${{ secrets.AZURE_CLIENT_ID }}",
+              "clientSecret": "${{ secrets.AZURE_CLIENT_SECRET }}",
+              "subscriptionId": "${{ env.SUB }}",
+              "tenantId": "${{ secrets.AZURE_TENANT_ID }}"
+            }
+
+      - name: Locate the stamp resource group (subscription of record)
+        run: |
+          set -euo pipefail
+          RG="rg-csa-loom-health-${STAMP_ID}-${REGION}"
+          FOUND=""
+          for s in $(az account list --query "[].id" -o tsv | tr -d '\r'); do
+            exists="$(az group exists --subscription "$s" -n "$RG" | tr -d '\r')"
+            if [ "$exists" = "true" ]; then FOUND="$s"; break; fi
+          done
+          if [ -z "$FOUND" ]; then
+            echo "::error::resource group $RG is not visible to the deploy SP in any of its subscriptions"
+            exit 1
+          fi
+          echo "::add-mask::$FOUND"
+          {
+            echo "STAMP_SUB=$FOUND"
+            echo "STAMP_RG=$RG"
+          } >> "$GITHUB_ENV"
+          echo "stamp RG $RG found (subscription id withheld from output)"
+
+      - name: Run the probe (mode ${{ inputs.mode }})
+        run: |
+          set -euo pipefail
+          TOKEN="$(az account get-access-token --resource "$CP_AUDIENCE" --query accessToken -o tsv | tr -d '\r\n')"
+          if [ -z "$TOKEN" ]; then echo "::error::empty access token for the control plane audience"; exit 1; fi
+          echo "::add-mask::$TOKEN"
+          {
+            echo "## lhds dicom probe ($MODE): $TENANT_A / $TENANT_B"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          set +e
+          # unset-var-ok: STAMP_RG
+          # unset-var-ok: STAMP_SUB
+          # The CP bearer lives about an hour; a 200-minute run mints a client token per refresh. --cp-audience lets the runner re-acquire a fresh CP bearer
+          # from this az login before every mint and before the client disable at the end (it never reuses the one above past its life).
+          LHDS_CP_TOKEN="$TOKEN" node scripts/measure/health/lhds-dicom-probe-run.mjs --phase probe --mode "$MODE" \
+            --cp-url "$CP_URL" --cp-audience "$CP_AUDIENCE" --stamp "$STAMP_ID" --tenant-a "$TENANT_A" --tenant-b "$TENANT_B" \
+            --engine-job-a "$ENGINE_JOB_A" --engine-job-b "$ENGINE_JOB_B" \
+            --aks-rg "$STAMP_RG" --aks-name "aks-lhds-${STAMP_ID}" --aks-subscription "$STAMP_SUB" \
+            --retry-s "$RETRY_S" --duration-min "$DURATION_MIN" | tee -a "$GITHUB_STEP_SUMMARY"
+          rc="${PIPESTATUS[0]}"
+          set -e
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          echo "exit code: $rc (0 = pass, 1 = defect/failed, 2 = UNMEASURED: nothing here is a claim the engine, gateway or PDP is broken)"
+          exit "$rc"
+
+  cleanup:
+    name: Cleanup - disable clients, destroy the tenants this run created, remove their engines
+    needs: [create, engines-pinned, publish, probe]
+    if: always() && needs.create.result != 'skipped'
+    runs-on: [self-hosted, loom-aca]
+    timeout-minutes: 120
+    env:
+      STAMP_ID: dev01
+      SUB: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      TENANT_A: ${{ needs.create.outputs.tenant_a }}
+      TENANT_B: ${{ needs.create.outputs.tenant_b }}
+      OWNED: ${{ needs.create.outputs.owned }}
+      CP_URL: ${{ needs.create.outputs.cp_url }}
+      CP_AUDIENCE: ${{ needs.create.outputs.cp_audience }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '20'
+
+      - name: Validate the values handed over by the create job
+        run: |
+          set -euo pipefail
+          if [ -z "$OWNED" ]; then echo "HAVE_OWNED=false" >> "$GITHUB_ENV"; echo "this run created no tenant (no ownership record); nothing to clean up"; exit 0; fi
+          [[ "$TENANT_A" =~ ^dc-a-[0-9]{12}$ && "$TENANT_B" =~ ^dc-b-[0-9]{12}$ ]] || { echo "::error::tenant names from the create job have an unexpected shape; nothing was destroyed"; exit 1; }
+          [[ "$OWNED" =~ ^(dc-[ab]-[0-9]{12})(,dc-[ab]-[0-9]{12})?$ ]] || { echo "::error::the owned list from the create job has an unexpected shape; nothing was destroyed"; exit 1; }
+          [[ "$CP_URL" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?$ ]] || { echo "::error::control plane URL from the create job is not a bare https origin; nothing was destroyed"; exit 1; }
+          [[ "$CP_AUDIENCE" =~ ^[A-Za-z0-9:/._-]{1,200}$ ]] || { echo "::error::control plane audience from the create job has an unexpected shape; nothing was destroyed"; exit 1; }
+          if [ -z "$SUB" ]; then echo "::error::AZURE_SUBSCRIPTION_ID secret is empty"; exit 1; fi
+          OWNED_FILE="${RUNNER_TEMP}/lhds-dicom-owned.txt"
+          printf '%s\n' "${OWNED//,/$'\n'}" > "$OWNED_FILE"
+          echo "OWNED_FILE=$OWNED_FILE" >> "$GITHUB_ENV"
+          echo "tenants this run created: $OWNED"
+
+      - name: Azure login (Commercial - limitlessdata_deploy SP)
+        if: env.HAVE_OWNED != 'false'
+        uses: azure/login@v2
+        with:
+          creds: |
+            {
+              "clientId": "${{ secrets.AZURE_CLIENT_ID }}",
+              "clientSecret": "${{ secrets.AZURE_CLIENT_SECRET }}",
+              "subscriptionId": "${{ env.SUB }}",
+              "tenantId": "${{ secrets.AZURE_TENANT_ID }}"
+            }
+
+      - name: Disable clients, destroy owned tenants, then tear down their engines
+        if: env.HAVE_OWNED != 'false'
+        run: |
+          set -euo pipefail
+          TOKEN="$(az account get-access-token --resource "$CP_AUDIENCE" --query accessToken -o tsv | tr -d '\r\n')"
+          if [ -z "$TOKEN" ]; then echo "::error::empty access token; the tenants $OWNED were NOT destroyed"; exit 1; fi
+          echo "::add-mask::$TOKEN"
+          # unset-var-ok: OWNED_FILE
+          LHDS_CP_TOKEN="$TOKEN" node scripts/measure/health/lhds-dicom-probe-run.mjs --phase cleanup --owned-file "$OWNED_FILE" \
+            --cp-url "$CP_URL" --stamp "$STAMP_ID" --tenant-a "$TENANT_A" --tenant-b "$TENANT_B" --timeout-s 1800
