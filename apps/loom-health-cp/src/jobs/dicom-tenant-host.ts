@@ -3,6 +3,7 @@
 // `loom-health`). PostgreSQL work goes through the one shared PgSqlRunner (a Job as the stamp PG administrator).
 // Every result is read back and every message states only what was established (deploy-integrity R6/R7).
 
+import { loadEnginePlacement, type EnginePlacement } from './engine-placement.js';
 import { randomBytes } from 'node:crypto';
 import { DefaultAzureCredential } from '@azure/identity';
 import { ConfigError, type Cloud } from '../config.js';
@@ -46,6 +47,8 @@ export interface DicomHostOptions {
   jobPollMs?: number;
   jobMaxPolls?: number;
   rolloutSeconds?: number;
+  /** Engines node pool selector and toleration (#5627); undefined on a stamp without the pool. */
+  placement?: EnginePlacement;
   log?: (event: string, fields: Record<string, string | number>) => void;
 }
 
@@ -132,7 +135,7 @@ export class RunCommandDicomEngineHost implements DicomEngineHost {
     if (!t.postgresFqdn) throw new JobFailure('stamp_manifest_incomplete', 'the stamp manifest has no postgresFqdn; the DICOM engine cannot be delivered');
     const n = dicomNames(spec.tenantId);
     const secs = this.o.rolloutSeconds ?? DEFAULT_ROLLOUT_SECONDS;
-    const manifest = renderDicomManifest({ spec, images: this.images(), namespace: this.ns, postgresFqdn: t.postgresFqdn });
+    const manifest = renderDicomManifest({ spec, images: this.images(), namespace: this.ns, postgresFqdn: t.postgresFqdn, placement: this.o.placement });
     const r = await this.o.run.run(t, applyScript(manifest, { namespace: this.ns, ldapSecret: n.ldapSecret, ldap: n.ldap, rolloutSeconds: secs }));
     if (r.exitCode === 0) return;
     if (!r.logs.includes('LOOM_APPLIED=1')) throw this.failure('dicom_apply_failed', `applying the DICOM engine manifest for ${spec.tenantId} failed`, r);
@@ -195,7 +198,7 @@ export class RunCommandDicomEngineHost implements DicomEngineHost {
 
   async applyGateway(spec: DicomEngineSpec): Promise<void> {
     const t = await this.resolve(spec.tenantId);
-    const manifest = renderGatewayManifest({ tenantId: spec.tenantId, image: this.o.images.gateway, namespace: this.ns, pdpUrl: this.o.pdpUrl, stampBaseUrl: spec.stampBaseUrl });
+    const manifest = renderGatewayManifest({ tenantId: spec.tenantId, image: this.o.images.gateway, namespace: this.ns, pdpUrl: this.o.pdpUrl, stampBaseUrl: spec.stampBaseUrl, placement: this.o.placement });
     const r = await this.o.run.run(t, gatewayApplyScript(manifest));
     if (r.exitCode !== 0 || !r.logs.includes('LOOM_GATEWAY_APPLIED=1')) throw this.failure('dicom_gateway_apply_failed', `applying the DICOMweb gateway manifest for ${spec.tenantId} failed`, r);
   }
@@ -265,6 +268,7 @@ export function dicomEngineHostFromConfig(
     pg,
     images: { archive: c.archiveImage, ldap: c.ldapImage, pgClient: pgClientImage, gateway: c.gatewayImage },
     pdpUrl,
+    placement: c.placement,
     log: (event, fields) => process.stdout.write(JSON.stringify({ ts: new Date().toISOString(), event, ...fields }) + '\n'),
   });
 }
@@ -273,6 +277,8 @@ export interface DicomEngineConfig {
   archiveImage: string;
   ldapImage: string;
   gatewayImage: string;
+  /** Engines node pool selector and toleration (#5627); undefined when the stamp has no engines pool. */
+  placement?: EnginePlacement;
 }
 
 /**
@@ -289,5 +295,5 @@ export function loadDicomEngineConfig(_cloud: Cloud, env: NodeJS.ProcessEnv = pr
   for (const [k, v] of [[vars[0], archiveImage], [vars[1], ldapImage], [vars[2], gatewayImage]] as const) {
     if (!IMAGE_BY_DIGEST.test(v)) throw new ConfigError(`${k} must be pinned by digest (name@sha256:<64 hex>)`);
   }
-  return { archiveImage, ldapImage, gatewayImage };
+  return { archiveImage, ldapImage, gatewayImage, placement: loadEnginePlacement(env) };
 }

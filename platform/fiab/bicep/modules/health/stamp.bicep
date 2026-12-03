@@ -107,6 +107,16 @@ param auditRetentionDays int = 2190
 @maxValue(730)
 param logRetentionDays int = 90
 
+@description('Engines node pool minimum nodes (#5627). -1 = profile default. The dev default is 1 so a tenant create never waits for a node scale-up.')
+@minValue(-1)
+@maxValue(100)
+param enginesPoolMin int = -1
+
+@description('Engines node pool maximum nodes (#5627). -1 = profile default. 0 omits the pool.')
+@minValue(-1)
+@maxValue(100)
+param enginesPoolMax int = -1
+
 @description('Tags applied to every resource.')
 param tags object = {}
 
@@ -125,9 +135,11 @@ var stampTags = union(tags, {
 var profiles = {
   dev: {
     aksSystem: { vmSize: 'Standard_D8s_v5', count: 1, minCount: 1, maxCount: 1 }
-    aksEngines: { vmSize: 'Standard_D8s_v5', count: 0, minCount: 0, maxCount: 0 }
+    // #5627: dev engines get their own autoscaling pool (1 to 3 x D8s_v5, about 4 DICOM tenants per node by memory) so they stop starving the one system node.
+    aksEngines: { vmSize: 'Standard_D8s_v5', count: 1, minCount: 1, maxCount: 3 }
     aksEgress: { vmSize: 'Standard_D4s_v5', count: 0, minCount: 0, maxCount: 2 }
     isolateSystemPool: false
+    isolateEnginesPool: true
     pgSize: 'D2ds'
     pgTier: 'GeneralPurpose'
     pgStorageGB: 128
@@ -145,6 +157,7 @@ var profiles = {
     aksEngines: { vmSize: 'Standard_D8s_v5', count: 6, minCount: 6, maxCount: 12 }
     aksEgress: { vmSize: 'Standard_D4s_v5', count: 0, minCount: 0, maxCount: 3 }
     isolateSystemPool: true
+    isolateEnginesPool: false
     pgSize: 'E8ds'
     pgTier: 'MemoryOptimized'
     pgStorageGB: 8192
@@ -162,6 +175,7 @@ var profiles = {
     aksEngines: { vmSize: 'Standard_D16s_v5', count: 12, minCount: 12, maxCount: 20 }
     aksEgress: { vmSize: 'Standard_D4s_v5', count: 0, minCount: 0, maxCount: 4 }
     isolateSystemPool: true
+    isolateEnginesPool: false
     pgSize: 'E16ds'
     pgTier: 'MemoryOptimized'
     pgStorageGB: 32767
@@ -179,6 +193,7 @@ var profiles = {
     aksEngines: { vmSize: 'Standard_D16s_v5', count: 24, minCount: 24, maxCount: 36 }
     aksEgress: { vmSize: 'Standard_D8s_v5', count: 0, minCount: 0, maxCount: 6 }
     isolateSystemPool: true
+    isolateEnginesPool: false
     pgSize: 'E32ds'
     pgTier: 'MemoryOptimized'
     pgStorageGB: 32767
@@ -193,6 +208,14 @@ var profiles = {
   }
 }
 var p = profiles[profile]
+var enginesMin = enginesPoolMin >= 0 ? enginesPoolMin : p.aksEngines.minCount
+var enginesMax = enginesPoolMax >= 0 ? enginesPoolMax : p.aksEngines.maxCount
+var enginesPoolShape = {
+  vmSize: p.aksEngines.vmSize
+  count: enginesMin
+  minCount: enginesMin
+  maxCount: enginesMax
+}
 var egressMode = empty(egressModeOverride) ? p.egressMode : egressModeOverride
 var pgHa = empty(postgresHaOverride) ? p.pgHa : postgresHaOverride
 var pgSkuName = 'Standard_${p.pgSize}_${isGov ? 'v4' : 'v5'}'
@@ -386,7 +409,8 @@ module aks 'aks.bicep' = {
     outboundType: egressMode == 'firewall' ? 'userDefinedRouting' : 'loadBalancer'
     useAvailabilityZones: useAvailabilityZones
     systemPool: p.aksSystem
-    enginesPool: p.aksEngines
+    enginesPool: enginesPoolShape
+    isolateEnginesPool: p.isolateEnginesPool
     egressPool: p.aksEgress
     isolateSystemPool: p.isolateSystemPool
     adminGroupObjectIds: empty(adminEntraGroupId) ? [] : [adminEntraGroupId]
@@ -455,6 +479,9 @@ output stamp object = {
   aksClusterName: aks.outputs.clusterName
   aksOidcIssuerUrl: aks.outputs.oidcIssuerUrl
   kedaAddon: aks.outputs.kedaAddon
+  // #5627: the engines pool's label and taint, produced once in aks.bicep, passed on to the control plane.
+  aksEnginesNodeLabel: aks.outputs.enginesNodeLabel
+  aksEnginesNodeTaint: aks.outputs.enginesNodeTaint
   ingressPublicFqdn: ingress.outputs.publicFqdn
   ingressTlsConfigured: ingress.outputs.tlsConfigured
   ingressTlsMode: ingress.outputs.tlsMode

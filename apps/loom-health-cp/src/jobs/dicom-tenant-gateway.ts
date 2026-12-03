@@ -6,6 +6,7 @@
 // the pods this file renders: namespace loom-health, BOTH labels app.kubernetes.io/name=loom-health-dicom-gateway AND
 // loom.health/tenant=<tenant>, on 8080. Drop either label and the archive refuses the gateway (tests pin both sides).
 
+import { podPlacement, type EnginePlacement } from './engine-placement.js';
 import { JobFailure } from './types.js';
 import { ARCHIVE_AE_TITLE, ARCHIVE_PORT, dicomNames, GATEWAY_NAME_LABEL, TENANT_LABEL } from './dicom-tenant-engine.js';
 import { ENGINE_EDGE_PEERS, ENGINE_INGRESS_PEERS, type IngressPeer } from './fhir-tenant-config.js';
@@ -25,6 +26,8 @@ export interface GatewayRenderInput {
   pdpUrl: string;
   /** The registry's stamp.baseUrl: the root of the bases the PDP bundle holds (pdp-stamp-data.ts tenantBases). */
   stampBaseUrl: string;
+  /** Engines node pool selector and toleration (#5627); undefined on a stamp without the pool. */
+  placement?: EnginePlacement;
 }
 
 /**
@@ -115,6 +118,7 @@ export function renderGatewayManifest(i: GatewayRenderInput): string {
           template: {
             metadata: { labels: gatewayPodLabels(i.tenantId) },
             spec: {
+              ...podPlacement(i.placement),
               // The gateway makes no Azure or Kubernetes API call: no token is mounted and no workload identity is requested.
               automountServiceAccountToken: false,
               securityContext: { runAsNonRoot: true, runAsUser: GATEWAY_RUN_AS_USER, seccompProfile: { type: 'RuntimeDefault' } },
