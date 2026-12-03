@@ -34,11 +34,11 @@ on:
         type: string
         required: true
       subscriptions:
-        description: 'Comma-separated subscription ids (blank = the AZURE_SUBSCRIPTION_ID secret only)'
+        description: 'Comma-separated subscription ids. Blank = the classifier artifact meta.subs. Any other set aborts (delete scope must equal classification scope)'
         type: string
         default: ''
       cosmos_account:
-        description: 'Cosmos account name, only needed when more than one cosmos-loom* account is found'
+        description: 'Cosmos account name override. Blank = read LOOM_COSMOS_ACCOUNT from the loom-console Container App via ARM'
         type: string
         default: ''
 
@@ -112,15 +112,12 @@ jobs:
           CONFIRM: ${{ inputs.confirm }}
           ARTIFACT_SHA256: ${{ inputs.artifact_sha256 }}
           RUN_META_FILE: temp/orphan-approved-in/run-meta.json
-          INPUT_SUBS: ${{ inputs.subscriptions }}
-          DEFAULT_SUB: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          LOOM_SUBSCRIPTIONS: ${{ inputs.subscriptions }}
           LOOM_COSMOS_ACCOUNT: ${{ inputs.cosmos_account }}
           ARTIFACT_DIR: temp/orphan-approved-in
           OUT_DIR: temp/orphan-delete
         run: |
           set -euo pipefail
-          LOOM_SUBSCRIPTIONS="${INPUT_SUBS:-$DEFAULT_SUB}"
-          export LOOM_SUBSCRIPTIONS
           node scripts/csa-loom/orphan-delete-approved.mjs
 
       - name: Upload delete result artifact
