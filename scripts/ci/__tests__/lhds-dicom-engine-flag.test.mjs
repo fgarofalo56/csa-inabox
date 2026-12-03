@@ -73,7 +73,7 @@ const CP_CONFIG = `{
 const healthParams = (healthConfig, digests = {}) => [
   `param location = 'centralus'`, `param boundary = 'Commercial'`, `param healthEnabled = true`,
   `param adminEntraGroupId = '${ZERO}'`, `param healthConfig = ${lit(healthConfig)}`, `param controlPlaneConfig = ${CP_CONFIG}`,
-  ...Object.entries(digests).map(([k, v]) => `param ${k} = '${v}'`),
+  ...Object.entries(digests).map(([k, v]) => `param ${k} = ${typeof v === 'string' ? `'${v}'` : v}`),
 ].join('\n');
 const ALL = { dicomImageDigest: D_ARCHIVE, dicomLdapImageDigest: D_LDAP, dicomGatewayImageDigest: D_GATEWAY };
 /** The control-plane container app env, as the single string expression the snapshot leaves (it holds reference() calls). */
@@ -303,4 +303,54 @@ test('dicomdigest step: ONE unresolvable image fails the step with no output', (
     assert.equal(r.outputs, '');
     assert.match(r.out, /UNPROVEN/);
   }
+});
+
+// ── what-if (default run_mode): no digests are resolved there, so the preview must not fail the render ──────────
+
+function runWhatIf(dicomEngine) {
+  const dir = mkdtempSync(join(tmp, 'wi-'));
+  for (const d of ['temp', 'bin']) mkdirSync(join(dir, d), { recursive: true });
+  writeFileSync(join(dir, 'temp/cp.json'), JSON.stringify({ acrLoginServer: 'acrtest.azurecr.io' }));
+  writeFileSync(join(dir, 'bin', 'az'), ['#!/usr/bin/env bash', 'echo "$*" >> "$STUB_LOG"', 'exit 0', ''].join('\n'));
+  chmodSync(join(dir, 'bin', 'az'), 0o755);
+  writeFileSync(join(dir, 'step.sh'), stepScript('Bicep what-if'));
+  writeFileSync(join(dir, 'log.txt'), '');
+  const d = posix(dir);
+  const r = spawnSync('bash', ['-c', 'export PATH="$STUB_BIN:$PATH"; bash -e step.sh'], {
+    cwd: dir, encoding: 'utf8',
+    env: { ...process.env, STUB_BIN: `${d}/bin`, STUB_LOG: `${d}/log.txt`, PF: 'platform/fiab/bicep/health-params/commercial-health.bicepparam', LOCKED: 'false', FHIR_FD: 'false', HUB_LOCATION: 'centralus', ADMIN_GROUP: ZERO, DICOM_ENGINE: dicomEngine, GITHUB_RUN_ID: '1' },
+  });
+  return { status: r.status, out: r.stdout + r.stderr, args: readFileSync(join(dir, 'log.txt'), 'utf8') };
+}
+
+test('what-if step: with the flag on it passes dicomDigestsRequired=false and NO digests, and says the images are not resolved', () => {
+  const r = runWhatIf('true');
+  assert.equal(r.status, 0, r.out);
+  // Breaks (the reviewed defect) if the what-if args carry neither digests nor dicomDigestsRequired=false: health.bicep fail()s the preview.
+  assert.match(r.args, /dicomDigestsRequired=false/);
+  assert.doesNotMatch(r.args, /ImageDigest=/, 'what-if must not pass a DICOM digest it did not resolve');
+  assert.match(r.out, /DICOM engine images are NOT resolved in what-if/);
+  // The step env must bind the flag, or the branch above never fires in the workflow.
+  assert.match(stepBlock('Bicep what-if').block, /DICOM_ENGINE: \$\{\{ steps\.params\.outputs\.dicom_engine \}\}/);
+});
+
+test('what-if step: with the flag off it adds nothing DICOM (same args as before this feature)', () => {
+  const r = runWhatIf('false');
+  assert.equal(r.status, 0, r.out);
+  assert.doesNotMatch(r.args, /dicom/i);
+  assert.match(r.args, /deployment sub what-if/, 'positive: the what-if still ran');
+});
+
+test('what-if args against the REAL flag-on Commercial config render (no fail()); the full-deploy default still fails closed', () => {
+  const cfg = healthConfigOf('commercial-health.bicepparam');
+  assert.equal(cfg.dicomEngine, true);
+  const optOut = runWhatIf('true').args.includes('dicomDigestsRequired=false');
+  const r = snapshot('platform/fiab/bicep/health.bicep', healthParams(cfg, optOut ? { dicomDigestsRequired: false } : {}));
+  // Breaks if the what-if step stops passing the opt-out: this render then hits fail('...must ALL be sha256...').
+  assert.equal(r.status, 0, r.stderr.slice(0, 400));
+  assert.deepEqual(dicomEnvNames(cpEnv(r.snapshot)), [], 'what-if rendered DICOM images it did not resolve');
+  // Paired: without the opt-out (a full deploy missing its digests) the render fails closed.
+  const full = snapshot('platform/fiab/bicep/health.bicep', healthParams(cfg, {}));
+  assert.notEqual(full.status, 0);
+  assert.match(full.stderr, /must ALL be sha256/);
 });

@@ -871,13 +871,22 @@ jobs:
           LOCKED: ${{ steps.lockstate.outputs.locked }}
           FHIR_FD: ${{ inputs.fhir_via_front_door }}
           HUB_LOCATION: ${{ steps.params.outputs.hub_location }}
+          DICOM_ENGINE: ${{ steps.params.outputs.dicom_engine }}
         run: |
           set -uo pipefail
           CP_ARG=()
           if [ -f temp/cp.json ]; then CP_ARG=(--parameters controlPlaneConfig=@temp/cp.json); fi
+          # #5555: like the FHIR digest, no DICOM digest is resolved in what-if (fhirdigest and dicomdigest run only in full mode; the
+          # FHIR image falls back to its tag reference). With healthConfig.dicomEngine on, health.bicep would fail() on missing digests,
+          # so the preview passes dicomDigestsRequired=false: the DICOM images are NOT rendered, never a fabricated digest (R7).
+          DICOM_ARG=()
+          if [ "${DICOM_ENGINE:-false}" = "true" ]; then
+            DICOM_ARG=(--parameters dicomDigestsRequired=false)
+            echo "::notice::healthConfig.dicomEngine is true: the DICOM engine images are NOT resolved in what-if, so this preview does not show the LOOM_HEALTH_CP_DICOM_* env. A full run resolves, verifies and renders them."
+          fi
           az deployment sub what-if --name "lhds-whatif-${GITHUB_RUN_ID}" --location "$HUB_LOCATION" \
             --template-file platform/fiab/bicep/health.bicep --parameters "$PF" \
-            --parameters healthEnabled=true adminEntraGroupId="$ADMIN_GROUP" publicListenerLocked="${LOCKED:-false}" fhirViaFrontDoorEnabled="${FHIR_FD:-false}" "${CP_ARG[@]}" > temp/whatif.out 2> temp/whatif.err
+            --parameters healthEnabled=true adminEntraGroupId="$ADMIN_GROUP" publicListenerLocked="${LOCKED:-false}" fhirViaFrontDoorEnabled="${FHIR_FD:-false}" "${CP_ARG[@]}" "${DICOM_ARG[@]}" > temp/whatif.out 2> temp/whatif.err
           RC=$?
           cat temp/whatif.out
           if [ "$RC" != "0" ]; then

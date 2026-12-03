@@ -103,6 +103,9 @@ param fhirImageDigest string = ''
 @maxLength(71)
 param dicomImageDigest string = ''
 
+@description('#5555 (W3-4): true (default) = with healthConfig.dicomEngine on, all three DICOM digests are REQUIRED and a missing one fails the render. false is set ONLY by the deploy-health what-if step, which resolves no digests (as it resolves no FHIR digest): the DICOM images are then not rendered at all, never a tag or a made-up digest, and the preview says so. Never pass false to a deployment that creates.')
+param dicomDigestsRequired bool = true
+
 @description('#5555 (W3-4): the sha256 digest of loom-health-dicom-ldap:<controlPlaneConfig.imageTag>. See dicomImageDigest.')
 @maxLength(71)
 param dicomLdapImageDigest string = ''
@@ -363,7 +366,7 @@ var cpFhirImage = !pdpDeploy
 var dicomEngineEnabled = bool(healthConfig.?dicomEngine ?? false)
 var dicomDigestsIn = [dicomImageDigest, dicomLdapImageDigest, dicomGatewayImageDigest]
 var dicomDigestsValid = length(filter(dicomDigestsIn, d => length(d) == 71 && startsWith(d, 'sha256:') && empty(filter(map(range(0, 64), i => substring(d, 7 + i, 1)), c => !contains('0123456789abcdef', c))))) == 3
-var cpDicomImages = (!cpDeploy || !dicomEngineEnabled)
+var cpDicomImages = (!cpDeploy || !dicomEngineEnabled || !dicomDigestsRequired)
   ? { archive: '', ldap: '', gateway: '' }
   : (dicomDigestsValid
       ? {
