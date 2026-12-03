@@ -49,6 +49,8 @@ export interface DicomNames {
   archive: string;
   ldap: string;
   refresher: string;
+  /** Per-tenant DICOMweb gateway Deployment, Service and NetworkPolicy (dicom-tenant-gateway.ts). */
+  gateway: string;
   /** Secret holding the LDAP admin password (key rootpass). Created once, in the cluster, never rotated under a live LDAP volume. */
   ldapSecret: string;
   storageClaim: string;
@@ -57,7 +59,7 @@ export interface DicomNames {
 export function dicomNames(tenantId: string): DicomNames {
   if (!SLUG.test(tenantId)) throw new JobFailure('bad_tenant_id', 'refusing a malformed tenant id; nothing was sent');
   const archive = `dcm-${tenantId}`;
-  return { archive, ldap: `${archive}-ldap`, refresher: `${archive}-ref`, ldapSecret: `${archive}-ldap`, storageClaim: `${archive}-storage` };
+  return { archive, ldap: `${archive}-ldap`, refresher: `${archive}-ref`, gateway: `${archive}-gw`, ldapSecret: `${archive}-ldap`, storageClaim: `${archive}-storage` };
 }
 
 /** What the handler establishes about a tenant; the host adds the stamp-level facts (PostgreSQL host, images). */
@@ -67,12 +69,16 @@ export interface DicomEngineSpec {
   /** The tenant identity: UAMI name = PostgreSQL principal name; clientId goes on the ServiceAccount annotation. */
   identity: { name: string; clientId: string; principalId: string };
   blob: { account: string; endpoint: string; suffix: string; container: string };
+  /** The registry's stamp.baseUrl: the gateway's LOOM_DICOM_GW_PUBLIC_BASE derives from the same value the PDP bundle's bases do. */
+  stampBaseUrl: string;
 }
 
 export interface DicomEngineImages {
   archive: string;
   ldap: string;
   pgClient: string;
+  /** The per-tenant DICOMweb gateway (apps/loom-health-dicom-gateway). */
+  gateway: string;
 }
 
 export interface RenderInput {
@@ -434,6 +440,8 @@ export interface DicomEngineRead {
   archivePresent: boolean;
   ldapPresent: boolean;
   refresherPresent: boolean;
+  /** The gateway Deployment exists. */
+  gatewayPresent: boolean;
 }
 
 export interface DicomEngineHost {
@@ -446,6 +454,12 @@ export interface DicomEngineHost {
   syncDescriptor(spec: DicomEngineSpec): Promise<{ mode: 'created' | 'refreshed' }>;
   /** Wait for the archive to roll out ready; `restart` first restarts it (the AE binding of a newly created descriptor). */
   rolloutArchive(spec: DicomEngineSpec, restart: boolean): Promise<void>;
+  /** Apply the tenant's gateway (Deployment, Service, NetworkPolicy). Idempotent: this is also the self-heal of a deleted gateway. */
+  applyGateway(spec: DicomEngineSpec): Promise<void>;
+  /** Wait, bounded, for the gateway Deployment to roll out ready. */
+  rolloutGateway(spec: DicomEngineSpec): Promise<void>;
+  /** Delete the gateway objects (idempotent). Runs BEFORE removeEngine: nothing may serve a tenant whose archive is going away. */
+  removeGateway(tenantId: string): Promise<void>;
   readEngine(tenantId: string): Promise<DicomEngineRead>;
   /** Delete every object of the engine (idempotent) and read the removal back. */
   removeEngine(tenantId: string): Promise<void>;
@@ -508,6 +522,7 @@ export function ensureEngineHandler(deps: DicomEngineJobDeps): JobHandler {
         databaseName: names.databaseName,
         identity: { name: names.identityName, clientId, principalId: m.identityPrincipalId },
         blob: { account: m.pixelAccountName, endpoint: dicomBlobEndpoint(m.pixelAccountName, stamp.cloud as Cloud), suffix: STORAGE_SUFFIX_BY_CLOUD[stamp.cloud as Cloud], container: PIXEL_CONTAINER },
+        stampBaseUrl: stamp.baseUrl,
       };
 
       // 2. PostgreSQL principal + least-privilege grant, read back from the catalog.
@@ -527,10 +542,14 @@ export function ensureEngineHandler(deps: DicomEngineJobDeps): JobHandler {
       const sync = await deps.engine.syncDescriptor(spec);
       await ctx.receipt('descriptor.synced', `mode=${sync.mode} storageId=${DESCRIPTOR_STORAGE_ID} endpoint=${spec.blob.endpoint}`);
       await deps.engine.rolloutArchive(spec, sync.mode === 'created');
+      // 4. The gateway, only after the archive is ready. Applied on EVERY ensure, so a gateway deleted out of band is re-created.
+      await deps.engine.applyGateway(spec);
+      await ctx.receipt('gateway.applied', `tenant=${tenant.id} gateway=${dicomNames(tenant.id).gateway}`);
+      await deps.engine.rolloutGateway(spec);
       const present = await deps.engine.readEngine(tenant.id);
-      await ctx.receipt('engine.readback', `archive=${present.archivePresent} ldap=${present.ldapPresent} refresher=${present.refresherPresent}`);
-      if (!present.archivePresent || !present.ldapPresent || !present.refresherPresent) {
-        throw new JobFailure('readback_mismatch', `after the apply the engine objects read back archive=${present.archivePresent} ldap=${present.ldapPresent} refresher=${present.refresherPresent}`);
+      await ctx.receipt('engine.readback', `archive=${present.archivePresent} ldap=${present.ldapPresent} refresher=${present.refresherPresent} gateway=${present.gatewayPresent}`);
+      if (!present.archivePresent || !present.ldapPresent || !present.refresherPresent || !present.gatewayPresent) {
+        throw new JobFailure('readback_mismatch', `after the apply the engine objects read back archive=${present.archivePresent} ldap=${present.ldapPresent} refresher=${present.refresherPresent} gateway=${present.gatewayPresent}`);
       }
     },
   };
@@ -551,10 +570,12 @@ export function dicomTenantTeardownHandler(deps: Pick<DicomEngineJobDeps, 'stamp
       }
       const stamp = await deps.stamps.get(tenant.stampId);
       if (!stamp) throw new JobFailure('stamp_missing', 'the tenant references a stamp that is not registered');
+      // The gateway first: it must not outlive the archive it fronts.
+      await deps.engine.removeGateway(tenant.id);
       await deps.engine.removeEngine(tenant.id);
       const left = await deps.engine.readEngine(tenant.id);
-      await ctx.receipt('dicom.engine.removed', `tenant=${tenant.id} archive=${left.archivePresent} ldap=${left.ldapPresent} refresher=${left.refresherPresent}`);
-      if (left.archivePresent || left.ldapPresent || left.refresherPresent) {
+      await ctx.receipt('dicom.engine.removed', `tenant=${tenant.id} archive=${left.archivePresent} ldap=${left.ldapPresent} refresher=${left.refresherPresent} gateway=${left.gatewayPresent}`);
+      if (left.archivePresent || left.ldapPresent || left.refresherPresent || left.gatewayPresent) {
         throw new JobFailure('teardown_incomplete', 'part of the DICOM engine is still present after removal; the tenant database was NOT touched and the principal was kept. Retry the job.');
       }
       // The principal goes only after the engine that used it. The name is derived (tenantNames), so this needs no manifest.
