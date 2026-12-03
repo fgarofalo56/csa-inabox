@@ -57,7 +57,7 @@ export function parseArgs(argv, env) {
   const pick = (k, d = '') => String(a[k] ?? d).replace(/\r/g, '').trim();
   return {
     phase: pick('phase'), mode: pick('mode', 'receipt'), cpUrl: pick('cp-url'), stamp: pick('stamp'), a: pick('tenant-a'), b: pick('tenant-b'),
-    cpAudience: pick('cp-audience'), ownedFile: pick('owned-file'), outputsFile: pick('outputs-file'), timeoutS: Number.parseInt(pick('timeout-s', '1500'), 10), issuerPath: pick('issuer-path', '/auth'),
+    cpAudience: pick('cp-audience'), publicBase: pick('public-base'), blobGrantNote: pick('blob-grant-note'), ownedFile: pick('owned-file'), outputsFile: pick('outputs-file'), timeoutS: Number.parseInt(pick('timeout-s', '1500'), 10), issuerPath: pick('issuer-path', '/auth'),
     aksRg: pick('aks-rg'), aksName: pick('aks-name'), aksSub: pick('aks-subscription'), engineJobA: pick('engine-job-a'), engineJobB: pick('engine-job-b'),
     durationMin: Number.parseInt(pick('duration-min', String(MIN_DURATION_MIN)), 10), retryS: Number.parseInt(pick('retry-s', '300'), 10),
     partition: 'probe-site',
@@ -187,22 +187,17 @@ req() {
 body_flat() { b=''; while IFS= read -r line || [ -n "$line" ]; do b="$b$line"; done < "$TMP.b"; }
 # occurrences of $1 in the flattened body -> N
 count_occ() { body_flat; N=0; rest=$b; while :; do case "$rest" in *"$1"*) N=$((N + 1)); rest=\${rest#*"$1"} ;; *) break ;; esac; done; }
-# {"count":N} -> CNT (digits) or none
-body_count() { body_flat; CNT=none; case "$b" in *'"count"'*) rest=\${b#*'"count"'} ;; *) return 0 ;; esac
-  while :; do case "$rest" in ' '*|:*) rest=\${rest#?} ;; *) break ;; esac; done
-  n=''; while :; do case "$rest" in [0-9]*) n="$n\${rest%"\${rest#?}"}"; rest=\${rest#?} ;; *) break ;; esac; done
-  [ -n "$n" ] && CNT=$n; return 0; }
 
 # 1) token exchange: the archive answers through the gateway only if its PostgreSQL datasource authenticated as the tenant workload identity.
 waited=0; try=0
 while :; do
-  try=$((try + 1)); req hdrA GET "$GW/instances/count"; body_count
+  try=$((try + 1)); req hdrA GET "$GW/studies?limit=1"
   echo "PROBE step=ds_try n=$try status=$CODE"
   case "$CODE" in 000|502|503|404|403) ;; *) break ;; esac
   [ "$waited" -lt "$RETRY_S" ] || break
   sleep 15; waited=$((waited + 15))
 done
-echo "PROBE step=ds_count status=$CODE count=$CNT"
+echo "PROBE step=ds_count status=$CODE"
 if command -v kubectl >/dev/null 2>&1; then
   if kubectl logs -n "$NS" -l '${archivePodSelector(tenantA)}' --all-containers=true --max-log-requests=6 --tail=3000 > "$TMP.l" 2> "$TMP.le"; then
     m=0; while IFS= read -r line || [ -n "$line" ]; do case "$line" in *[Dd]ata[Ss]ource*|*Hikari*|*[Pp]ostgres*) m=$((m + 1)) ;; esac; done < "$TMP.l"
@@ -280,9 +275,8 @@ export function judgeReceipt(parsed, { expectedSha }) {
   const dl = parsed.dslog ? (parsed.dslog.matched !== undefined ? `archive log lines mentioning the datasource: ${parsed.dslog.matched} (reported, not judged)` : `archive logs unreadable: ${parsed.dslog.unreadable}`) : 'archive logs: no dslog line';
   if (gone('ds_count')) put('ds_count', 'unmeasured', gone('ds_count'));
   else if (s.ds_count.status === 503) put('ds_count', 'unmeasured', `the gateway answered 503 after ${parsed.tries} attempt(s); whether the archive datasource connected is not established. ${dl}`);
-  else if (s.ds_count.status !== 200) put('ds_count', 'fail', `expected 200 from /instances/count through the gateway, got ${s.ds_count.status} after ${parsed.tries} attempt(s). ${dl}`);
-  else if (s.ds_count.count === undefined) put('ds_count', 'fail', `200 but the body carried no numeric count. ${dl}`);
-  else put('ds_count', 'pass', `count=${s.ds_count.count}. ${dl}`);
+  else if (s.ds_count.status !== 200 && s.ds_count.status !== 204) put('ds_count', 'fail', `expected 200 or 204 from QIDO GET /studies?limit=1 through the gateway, got ${s.ds_count.status} after ${parsed.tries} attempt(s). ${dl}`);
+  else put('ds_count', 'pass', `QIDO /studies?limit=1 answered ${s.ds_count.status} through the gateway (the archive's PostgreSQL datasource answered). ${dl}`);
   // stow
   if (gone('stow')) put('stow', 'unmeasured', gone('stow'));
   else if (noAnswer(s.stow.status)) put('stow', 'unmeasured', 'the gateway answered 503');
@@ -409,6 +403,13 @@ sample() {
     while IFS=, read -r a b; do [ -n "$a$b" ] || continue; S=$((S + \${a:-0})); F=$((F + \${b:-0})); done < "$TMP.j"
     echo "KILL refjobs succeeded=$S failed=$F"
   fi
+  for p in $(kubectl get pods -n "$PNS" -l "app=$REF" -o jsonpath='{.items[*].metadata.name}' 2> "$TMP.re"); do
+    rv=none
+    if kubectl logs -n "$PNS" "$p" --all-containers=true --tail=200 > "$TMP.r" 2> "$TMP.re"; then
+      while IFS= read -r line || [ -n "$line" ]; do case "$line" in *LOOM_RELOAD=done*) rv=done ;; esac; done < "$TMP.r"
+    else rv=unreadable; fi
+    echo "KILL reload pod=$p value=$rv"
+  done
   js=$(kubectl get job "$JOB" -n "$NS" -o jsonpath='{.status.succeeded}' 2> "$TMP.je") || js=''
   jf=$(kubectl get job "$JOB" -n "$NS" -o jsonpath='{.status.failed}' 2> "$TMP.je") || jf=''
   echo "KILL job succeeded=\${js:-0} failed=\${jf:-0}"
@@ -424,7 +425,7 @@ sample() {
   fi
 }
 apply_token() {
-  if kubectl create secret generic '${KILL_SECRET}' -n "$NS" --from-file=hdr=hdrA --dry-run=client -o yaml > "$TMP.s" 2> "$TMP.se" && kubectl apply -f "$TMP.s" > /dev/null 2> "$TMP.se"; then return 0; fi
+  if kubectl create secret generic '${KILL_SECRET}' -n "$NS" --from-file=hdr=hdrA --dry-run=client -o yaml > "$TMP.s" 2> "$TMP.se" && kubectl apply --server-side --force-conflicts -f "$TMP.s" > /dev/null 2> "$TMP.se"; then return 0; fi
   return 1
 }
 
@@ -435,7 +436,7 @@ case "$act" in
     case "$IMG" in ''|*[!A-Za-z0-9./:@_-]*) echo 'KILL setup error=no_image'; exit 0 ;; esac
     kubectl delete job "$JOB" -n "$NS" --ignore-not-found > /dev/null 2>&1
     if ! apply_token; then echo 'KILL setup error=apply_failed'; exit 0; fi
-    if ! { kubectl create configmap '${KILL_CM}' -n "$NS" --from-file=p0=p0 --from-file=p1=p1 --from-file=p2=p2 --from-file=load.sh=load.sh --dry-run=client -o yaml > "$TMP.c" 2> "$TMP.ce" && kubectl apply -f "$TMP.c" > /dev/null 2> "$TMP.ce"; }; then echo 'KILL setup error=apply_failed'; exit 0; fi
+    if ! { kubectl create configmap '${KILL_CM}' -n "$NS" --from-file=p0=p0 --from-file=p1=p1 --from-file=p2=p2 --from-file=load.sh=load.sh --dry-run=client -o yaml > "$TMP.c" 2> "$TMP.ce" && kubectl apply --server-side --force-conflicts -f "$TMP.c" > /dev/null 2> "$TMP.ce"; }; then echo 'KILL setup error=apply_failed'; exit 0; fi
     cat > "$TMP.job" <<JOBEOF
 apiVersion: batch/v1
 kind: Job
@@ -469,7 +470,7 @@ spec:
         - { name: tok, secret: { secretName: '${KILL_SECRET}' } }
         - { name: tmp, emptyDir: {} }
 JOBEOF
-    if kubectl apply -f "$TMP.job" > /dev/null 2> "$TMP.je"; then echo "KILL setup ok image=$IMG"; else echo 'KILL setup error=apply_failed'; fi
+    if kubectl apply --server-side --force-conflicts -f "$TMP.job" > /dev/null 2> "$TMP.je"; then echo "KILL setup ok image=$IMG"; else echo 'KILL setup error=apply_failed'; fi
     sample ;;
   refresh)
     if apply_token; then echo 'KILL refresh ok'; else echo 'KILL refresh error=apply_failed'; fi
@@ -497,6 +498,7 @@ const K = {
   refjobs: /^KILL refjobs succeeded=(\d{1,6}) failed=(\d{1,6})$/,
   job: /^KILL job succeeded=(\d{1,6}) failed=(\d{1,6})$/,
   load: /^KILL load attempts=(\d+) ok=(\d+) fail=(\d+) first_ok=(\d+) last_ok=(\d+) last_status=(\d{3}|none) done=([01])$/,
+  reload: /^KILL reload pod=([a-z0-9.-]{1,80}) value=(done|none|unreadable)$/,
   fail: /^KILL fail n=(\d+) t=(\d+) status=(\d{3}|none)$/,
   setup: /^KILL setup (?:ok image=([A-Za-z0-9./:@_-]{1,300})|error=(no_namespace|no_image|apply_failed))$/,
   refresh: /^KILL refresh (?:ok|error=(apply_failed))$/,
@@ -506,7 +508,7 @@ const K = {
 
 /** One kill.sh invocation's log text -> structured evidence. Anything that is not an exact KILL line is ignored and never echoed. */
 export function parseKillLogs(text) {
-  const r = { pods: [], failLines: [] };
+  const r = { pods: [], failLines: [], reloads: [] };
   for (const raw of String(text ?? '').split(/\r?\n/)) {
     const line = raw.trim();
     let m;
@@ -516,6 +518,7 @@ export function parseKillLogs(text) {
     else if ((m = K.refjobs.exec(line))) r.refjobs = { succeeded: Number(m[1]), failed: Number(m[2]) };
     else if ((m = K.job.exec(line))) r.job = { succeeded: Number(m[1]), failed: Number(m[2]) };
     else if ((m = K.load.exec(line))) r.load = { attempts: Number(m[1]), ok: Number(m[2]), fail: Number(m[3]), firstOk: Number(m[4]), lastOk: Number(m[5]), lastStatus: m[6], done: m[7] === '1' };
+    else if ((m = K.reload.exec(line))) r.reloads.push({ pod: m[1], value: m[2] });
     else if ((m = K.fail.exec(line))) r.failLines.push({ n: Number(m[1]), t: Number(m[2]), status: m[3] });
     else if ((m = K.setup.exec(line))) r.setup = m[1] ? { ok: true, image: m[1] } : { ok: false, error: m[2] };
     else if ((m = K.refresh.exec(line))) r.refresh = m[1] ? { ok: false, error: m[1] } : { ok: true };
@@ -531,7 +534,7 @@ export function parseKillLogs(text) {
  * refresher does not log the token exp, so the 89-minute life is the ADR's figure, not a measured one (disclosed in each note).
  * Every verdict names the value that failed it. PASS needs: failures == 0, restarts == 0, >= 2 expiries crossed, and a rewrite observed per expiry.
  */
-export function judgeKill({ fin, before, crons }) {
+export function judgeKill({ fin, before, crons, reloads = [] }) {
   const out = [];
   const put = (step, verdict, note) => out.push({ step, verdict, note });
   const l = fin?.load;
@@ -563,6 +566,12 @@ export function judgeKill({ fin, before, crons }) {
   else if ((crons ?? []).every((x) => x === 'none')) put('credential_rewrites', 'unmeasured', 'the refresher CronJob reported no lastSuccessfulTime in any sample, so no credential rewrite was observed');
   else if (rewrites.length < Math.max(crossed, 1)) put('credential_rewrites', 'fail', `observed ${rewrites.length} distinct refresher success time(s) [${rewrites.join(', ')}] but ${crossed} expiry(ies) were crossed`);
   else put('credential_rewrites', 'pass', `${rewrites.length} rewrites observed: ${rewrites.join(', ')}`);
+  // #5607 descriptor-sync.sh prints LOOM_RELOAD=done after a refresh. Distinct refresher pods whose log shows it, seen in samples AFTER the load started.
+  const done = [...new Set(reloads.filter((x) => x.value === 'done').map((x) => x.pod))];
+  if (reloads.length === 0) put('reload_evidence', 'unmeasured', 'no refresher pod was listed in any sample after the load started (pods are kept only briefly by the CronJob history), so no LOOM_RELOAD line was read');
+  else if (reloads.every((x) => x.value === 'unreadable')) put('reload_evidence', 'unmeasured', 'every refresher pod log was unreadable');
+  else if (done.length < 2) put('reload_evidence', 'fail', `only ${done.length} distinct refresher pod(s) logged LOOM_RELOAD=done inside the load window (${reloads.length} pod observation(s)); need >= 2`);
+  else put('reload_evidence', 'pass', `${done.length} refresher pods logged LOOM_RELOAD=done: ${done.join(', ')}`);
   return out;
 }
 
@@ -637,6 +646,27 @@ async function chainedDicomJob(c, deps, say, tj) {
   return undefined;
 }
 
+export const BLOB_LIST_ATTEMPTS = 8;
+export const BLOB_LIST_WAIT_MS = 30_000;
+export const BLOB_READER_ROLE = 'Storage Blob Data Reader';
+
+/** `az role assignment create` for the signed-in service principal on one storage account. Never ok on a failure: { ok:false, note:<az error> }. */
+export async function grantBlobReader(c, deps, account) {
+  const exec = deps.exec ?? defaultExec;
+  const sub = c.aksSub ? ['--subscription', c.aksSub] : [];
+  const who = await exec('az', ['account', 'show', '--query', 'user.name', '-o', 'tsv'], {});
+  const appId = String(who.stdout ?? '').trim();
+  if (who.code !== 0 || !GUID_RE.test(appId)) return { ok: false, note: `could not read the signed-in service principal (az account show exit ${who.code}, user.name ${GUID_RE.test(appId) ? 'ok' : 'is not a GUID'})` };
+  const found = await exec('az', ['resource', 'list', ...sub, '--name', account, '--resource-type', 'Microsoft.Storage/storageAccounts', '--query', '[0].id', '-o', 'tsv'], {});
+  const scope = String(found.stdout ?? '').trim();
+  if (found.code !== 0 || !/^\/subscriptions\/[^/]+\/resourceGroups\/[^/]+\/providers\/Microsoft\.Storage\/storageAccounts\/[a-z0-9]{3,24}$/i.test(scope)) {
+    return { ok: false, note: `could not resolve the resource id of ${account} (az exit ${found.code}): ${redact(found.stderr || 'no matching account', 300)}` };
+  }
+  const r = await exec('az', ['role', 'assignment', 'create', '--assignee', appId, '--assignee-principal-type', 'ServicePrincipal', '--role', BLOB_READER_ROLE, '--scope', scope, '-o', 'none'], {});
+  if (r.code !== 0) return { ok: false, note: `az role assignment create exited ${r.code}: ${redact(r.stderr || '(no stderr)', 400)}` };
+  return { ok: true, note: '' };
+}
+
 export async function phaseCreate(c, deps = {}) {
   const say = mkSay(deps);
   try {
@@ -662,6 +692,12 @@ export async function phaseCreate(c, deps = {}) {
     writeOutputs(c, say, { engine_job_a: engines[0].id, engine_job_b: engines[1].id });
     if (await waitJobs(c, deps, say, engines) !== 0) return 1;
     say(`both ${ENSURE_ENGINE_KIND} jobs succeeded`);
+    // The probe lists tenant A's pixel container as the CI deploy identity. Grant it Storage Blob Data Reader on THAT synthetic account only, now, so the
+    // assignment propagates while the PDP publish waits for approval. The assignment is scoped to the account, so it is deleted with the account at tenant.destroy.
+    const acct = await pixelAccountFromJob(c, deps, engines[0].id);
+    const grant = acct.error ? { ok: false, note: acct.error } : await grantBlobReader(c, deps, acct.account);
+    say(grant.ok ? `Storage Blob Data Reader granted to the CI identity on ${acct.account} only` : `BLOB READ GRANT FAILED (the blob layout step will be UNMEASURED): ${redact(grant.note, 400)}`);
+    writeOutputs(c, say, grant.ok ? { blob_grant: 'ok' } : { blob_grant: 'failed', blob_grant_note: String(grant.note).replace(/[^A-Za-z0-9:/._,-]/g, '_').slice(0, 200) });
     let disc;
     try { disc = await discoverIssuer({ ...deps, cpUrl: c.cpUrl, issuerPath: c.issuerPath }); } catch (e) {
       say(`COULD NOT DISCOVER the issuer: ${redact(e?.message ?? '', 300)}. The publish step needs it; nothing was published.`);
@@ -688,10 +724,28 @@ export async function refreshCpToken(c, deps, secrets) {
 const defaultHex =() => randomBytes(16).toString('hex');
 const rndUid = (deps) => `2.25.${BigInt(`0x${(deps.randomHex ?? defaultHex)().slice(0, 30)}`)}`;
 
-async function mintBoth(c, deps, say, minted, secrets, grants) {
+/** DICOM is role-only in the PDP: STOW needs `dicom-data-owner`. The client asks for an RFC 8707 resource indicator so the CP mints aud = the DICOM base. */
+export const DICOM_ROLE_IDS = Object.freeze(['dicom-data-owner']);
+export const dicomResource = (publicBase, tenant) => `${String(publicBase).replace(/\/+$/, '')}/${tenant}/dicomweb`;
+
+/** The stamp public base: --public-base if given, else the aud of a default (FHIR) token for tenant A minus `/<A>/fhir`. */
+export async function resolvePublicBase(c, deps, say, minted, secrets) {
+  if (c.publicBase) return c.publicBase.replace(/\/+$/, '');
+  const m = await (deps.mintToken ?? mintTenantToken)({ ...deps, cpUrl: c.cpUrl, cpToken: c.cpToken, tenant: c.a, issuerPath: c.issuerPath });
+  minted.push(m.clientId); secrets.push(m.accessToken);
+  const aud = String(m.claims?.aud ?? '');
+  const suffix = `/${c.a}/fhir`;
+  if (!aud.endsWith(suffix)) throw new MintError('config', `cannot derive the stamp public base: the FHIR token audience does not end in ${suffix}; pass --public-base`);
+  const base = aud.slice(0, -suffix.length);
+  say(`stamp public base (from the FHIR token audience): ${redact(base, 200)}`);
+  return base;
+}
+
+export async function mintBoth(c, deps, say, minted, secrets, grants, publicBase) {
   const tokens = {}; const claims = {}; let ok = true;
   for (const [t, label] of grants) {
-    const m = await mintTenantToken({ ...deps, cpUrl: c.cpUrl, cpToken: c.cpToken, tenant: t, issuerPath: c.issuerPath, ...WRITER });
+    const grant = { ...WRITER, roleIds: [...DICOM_ROLE_IDS], resource: dicomResource(publicBase, t) };
+    const m = await (deps.mintToken ?? mintTenantToken)({ ...deps, cpUrl: c.cpUrl, cpToken: c.cpToken, tenant: t, issuerPath: c.issuerPath, ...grant });
     minted.push(m.clientId); secrets.push(m.accessToken); tokens[t] = m.accessToken; claims[t] = m.claims;
     const v = verdictLines(t, m);
     for (const l of v.lines) say(`${label} ${l}`);
@@ -723,7 +777,8 @@ export async function phaseReceipt(c, deps = {}) {
   let code = 0; let dir;
   const wipe = () => { if (dir) { rmSync(dir, { recursive: true, force: true }); dir = undefined; } };
   try {
-    const t = await mintBoth(c, deps, say, minted, secrets, [[c.a, 'tenant-A'], [c.b, 'tenant-B']]);
+    const base = await resolvePublicBase(c, deps, say, minted, secrets);
+    const t = await mintBoth(c, deps, say, minted, secrets, [[c.a, 'tenant-A'], [c.b, 'tenant-B']], base);
     if (!t.ok) { say('VERDICT FAIL: the minted tokens are not what the probe needs; the gateways were not contacted.'); return 1; }
     const study = rndUid(deps); const series = rndUid(deps);
     const sop = `${SOP_PREFIX}${String(Date.now()).padStart(20, '0')}`;
@@ -751,7 +806,8 @@ export async function phaseReceipt(c, deps = {}) {
       if (acct.error) blob = judgeBlobs({ error: acct.error });
       else {
         let lst = await listBlobs(c, deps, acct.account, c.a);
-        for (let i = 0; i < 3 && !lst.error && !judgeBlobsHit(lst.names, c.a, study, series, sop); i++) { await (deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))))(20_000); lst = await listBlobs(c, deps, acct.account, c.a); }
+        for (let i = 0; i < BLOB_LIST_ATTEMPTS - 1 && (lst.error || !judgeBlobsHit(lst.names, c.a, study, series, sop)); i++) { await (deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))))(BLOB_LIST_WAIT_MS); lst = await listBlobs(c, deps, acct.account, c.a); }
+        if (lst.error && c.blobGrantNote) lst = { error: `${lst.error}; the create job reported the Storage Blob Data Reader grant FAILED: ${c.blobGrantNote}` };
         blob = judgeBlobs({ ...lst, tenant: c.a, study, series, sop });
       }
       const all = [...list.slice(0, 3), blob, ...list.slice(3)];
@@ -779,7 +835,7 @@ export async function phaseKill(c, deps = {}) {
   const sleep = deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
   const now = deps.now ?? (() => Date.now());
   const minted = []; const secrets = [];
-  let code = 0; let dir; let started = false;
+  let code = 0; let dir; let started = false; let publicBase;
   const wipe = () => { if (dir) { rmSync(dir, { recursive: true, force: true }); dir = undefined; } };
   const durationS = c.durationMin * 60;
   try {
@@ -791,7 +847,8 @@ export async function phaseKill(c, deps = {}) {
     put('p0', tpl.p0); put('p1', tpl.p1); put('p2', tpl.p2);
     const mint = async () => {
       if (!await refreshCpToken(c, deps, secrets)) throw new Error('could not re-acquire a control-plane token from the az login');
-      const t = await mintBoth(c, deps, say, minted, secrets, [[c.a, 'load']]);
+      publicBase ??= await resolvePublicBase(c, deps, say, minted, secrets);
+      const t = await mintBoth(c, deps, say, minted, secrets, [[c.a, 'load']], publicBase);
       if (!t.ok) throw new Error('the minted token is not what the load needs');
       put('hdrA', `Authorization: Bearer ${t.tokens[c.a]}\n`);
       return t.claims[c.a];
@@ -827,7 +884,8 @@ export async function phaseKill(c, deps = {}) {
       if (!fin) { code = 2; } else {
         rec(fin);
         const crons = samples.map((s) => s.lastSuccess).filter(Boolean);
-        const list = judgeKill({ fin, before, crons });
+        const reloads = samples.slice(1).flatMap((x) => x.reloads ?? []);
+        const list = judgeKill({ fin, before, crons, reloads });
         for (const x of list) say(`step ${x.step} ${x.verdict.toUpperCase()} ${redact(x.note, 600)}`);
         if (fin.refjobs) say(`refresher Jobs still on record: succeeded=${fin.refjobs.succeeded} failed=${fin.refjobs.failed} (history is limited by the CronJob, so this is not a full count)`);
         say(`observed credential rewrite times (CronJob lastSuccessfulTime): ${[...new Set(crons.filter((x) => x !== 'none'))].join(', ') || 'none'}`);

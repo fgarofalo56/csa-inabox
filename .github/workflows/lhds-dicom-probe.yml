@@ -56,6 +56,7 @@ jobs:
       issuer_url: ${{ steps.create.outputs.issuer_url }}
       engine_job_a: ${{ steps.create.outputs.engine_job_a }}
       engine_job_b: ${{ steps.create.outputs.engine_job_b }}
+      blob_grant_note: ${{ steps.create.outputs.blob_grant_note }}
       cp_url: ${{ steps.export.outputs.cp_url }}
       cp_audience: ${{ steps.export.outputs.cp_audience }}
     env:
@@ -172,9 +173,10 @@ jobs:
           TOKEN="$(az account get-access-token --resource "$LOOM_HEALTH_CP_AUDIENCE" --query accessToken -o tsv | tr -d '\r\n')"
           if [ -z "$TOKEN" ]; then echo "::error::empty access token for the control plane audience"; exit 1; fi
           echo "::add-mask::$TOKEN"
+          # unset-var-ok: STAMP_SUB
           LHDS_CP_TOKEN="$TOKEN" node scripts/measure/health/lhds-dicom-probe-run.mjs --phase create --owned-file "$OWNED_FILE" \
             --outputs-file "$GITHUB_OUTPUT" --cp-url "$LOOM_HEALTH_CP_URL" --stamp "$STAMP_ID" \
-            --tenant-a "$TENANT_A" --tenant-b "$TENANT_B" --timeout-s 1500
+            --tenant-a "$TENANT_A" --tenant-b "$TENANT_B" --timeout-s 1500 --aks-subscription "$STAMP_SUB"
 
   # Same pre-publish gate as the FHIR CRUD probe: the published bundle is stamp-wide, so every FHIR engine on the stamp must run the pinned image first.
   engines-pinned:
@@ -259,6 +261,7 @@ jobs:
       TENANT_B: ${{ needs.create.outputs.tenant_b }}
       ENGINE_JOB_A: ${{ needs.create.outputs.engine_job_a }}
       ENGINE_JOB_B: ${{ needs.create.outputs.engine_job_b }}
+      BLOB_GRANT_NOTE: ${{ needs.create.outputs.blob_grant_note }}
       CP_URL: ${{ needs.create.outputs.cp_url }}
       CP_AUDIENCE: ${{ needs.create.outputs.cp_audience }}
     steps:
@@ -330,7 +333,7 @@ jobs:
             --cp-url "$CP_URL" --cp-audience "$CP_AUDIENCE" --stamp "$STAMP_ID" --tenant-a "$TENANT_A" --tenant-b "$TENANT_B" \
             --engine-job-a "$ENGINE_JOB_A" --engine-job-b "$ENGINE_JOB_B" \
             --aks-rg "$STAMP_RG" --aks-name "aks-lhds-${STAMP_ID}" --aks-subscription "$STAMP_SUB" \
-            --retry-s "$RETRY_S" --duration-min "$DURATION_MIN" | tee -a "$GITHUB_STEP_SUMMARY"
+            --retry-s "$RETRY_S" --duration-min "$DURATION_MIN" --blob-grant-note "${BLOB_GRANT_NOTE:-}" | tee -a "$GITHUB_STEP_SUMMARY"
           rc="${PIPESTATUS[0]}"
           set -e
           echo '```' >> "$GITHUB_STEP_SUMMARY"

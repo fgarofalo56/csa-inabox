@@ -16,7 +16,7 @@ import { join } from 'node:path';
 import {
   BOUNDARY, MAX_DURATION_MIN, MIN_DURATION_MIN, REQUIRED_EXPIRIES, SOP_UID_LEN, TOKEN_LIFE_S, archivePodSelector, buildDicom, gatewayBase, gatewayName,
   judgeBlobs, judgeKill, judgeReceipt, overallCode, parseArgs, parseKillLogs, parseReceiptLogs, refresherName, renderKillScript, renderLoadScript,
-  renderReceiptScript, sha256, stowBody, stowTemplate, validate,
+  renderReceiptScript, sha256, stowBody, stowTemplate, validate, mintBoth, dicomResource, resolvePublicBase, grantBlobReader,
 } from '../../measure/health/lhds-dicom-probe-run.mjs';
 
 const ROOT = new URL('../../../', import.meta.url);
@@ -67,7 +67,7 @@ test('names match apps/loom-health-cp dicomNames (archive dcm-<t>, refresher dcm
 
 const good = () => ({
   steps: {
-    ds_count: { status: 200, count: 3 }, stow: { status: 200 }, wado: { status: 200, bytes: 900, shas: ['b'.repeat(64), EXPECTED] },
+    ds_count: { status: 200 }, stow: { status: 200 }, wado: { status: 200, bytes: 900, shas: ['b'.repeat(64), EXPECTED] },
     qido_a: { status: 200, rows: 1 }, x_qido: { status: 403, rows: 0 }, x_study: { status: 403 }, notok: { status: 401 },
   },
   tools: {}, dslog: { matched: 4 }, tries: 1,
@@ -79,11 +79,12 @@ test('receipt: the all-good fixture passes every step (positive control for ever
   for (const k of ['ds_count', 'stow', 'wado_hash', 'qido_a', 'x_qido', 'x_study', 'notok', 'tokens']) assert.equal(v[k].verdict, 'pass', `${k}: ${v[k].note}`);
 });
 
-test('receipt ds_count: 502 FAILs naming the status; 000 is unmeasured; 200 without a count FAILs', () => {
+test('receipt ds_count (QIDO /studies?limit=1): 502 and 404 FAIL naming the status (404 is what the nonexistent /instances/count route returned); 000 is unmeasured; 204 passes', () => {
   const p = good(); p.steps.ds_count = { status: 502 };
   assert.equal(verdicts(p).ds_count.verdict, 'fail'); assert.match(verdicts(p).ds_count.note, /got 502/);
   p.steps.ds_count = { status: 0 }; assert.equal(verdicts(p).ds_count.verdict, 'unmeasured');
-  p.steps.ds_count = { status: 200 }; assert.equal(verdicts(p).ds_count.verdict, 'fail');
+  p.steps.ds_count = { status: 404 }; assert.equal(verdicts(p).ds_count.verdict, 'fail'); assert.match(verdicts(p).ds_count.note, /got 404/);
+  p.steps.ds_count = { status: 204 }; assert.equal(verdicts(p).ds_count.verdict, 'pass');
 });
 
 test('receipt wado_hash: a differing hash FAILs and the note carries BOTH the sent and the returned hash (the value that breaks it)', () => {
@@ -155,11 +156,11 @@ test('overallCode: any fail 1; any unmeasured 2; all-unmeasured never 0; pass on
 test('parseReceiptLogs: reads strict PROBE lines, ignores a forged-looking line with extra fields, never echoes other text', () => {
   const sha = 'e'.repeat(64);
   const p = parseReceiptLogs([
-    'PROBE tool sha256sum=yes', 'PROBE step=ds_try n=1 status=503', 'PROBE step=ds_try n=2 status=200', 'PROBE step=ds_count status=200 count=7', 'PROBE dslog matched=3',
+    'PROBE tool sha256sum=yes', 'PROBE step=ds_try n=1 status=503', 'PROBE step=ds_try n=2 status=200', 'PROBE step=ds_count status=200', 'PROBE dslog matched=3',
     'PROBE step=stow status=200', `PROBE step=wado status=200 bytes=812 sha_crlf=${sha} sha_nocrlf=none sha_whole=none`,
     'PROBE step=qido_a status=200 rows=1', 'PROBE step=x_qido status=403 rows=0', 'PROBE step=notok status=401 token=SECRET', 'garbage',
   ].join('\n'));
-  assert.deepEqual(p.steps.ds_count, { status: 200, count: 7 });
+  assert.deepEqual(p.steps.ds_count, { status: 200 });
   assert.deepEqual(p.steps.wado, { status: 200, bytes: 812, shas: [sha] });
   assert.equal(p.tries, 2); assert.deepEqual(p.dslog, { matched: 3 }); assert.equal(p.tools.sha256sum, true);
   assert.equal(p.steps.notok, undefined, 'a PROBE line carrying an unexpected field must not parse');
@@ -174,11 +175,12 @@ const fin = (over = {}) => ({
 });
 const before = () => ({ pods: [{ uid: POD, restarts: 0 }] });
 const crons = ['2026-12-02T10:00:00Z', '2026-12-02T10:30:00Z', '2026-12-02T11:00:00Z'];
-const kv = (o) => Object.fromEntries(judgeKill(o).map((r) => [r.step, r]));
+const RELOADS = [{ pod: 'dcm-x-ref-1', value: 'done' }, { pod: 'dcm-x-ref-2', value: 'done' }];
+const kv = (o) => Object.fromEntries(judgeKill({ reloads: RELOADS, ...o }).map((r) => [r.step, r]));
 
 test('kill: the good fixture passes every verdict; the overall code is 0', () => {
   const v = kv({ fin: fin(), before: before(), crons });
-  for (const k of ['load', 'stow_failures', 'archive_restarts', 'expiries_crossed', 'credential_rewrites']) assert.equal(v[k].verdict, 'pass', `${k}: ${v[k].note}`);
+  for (const k of ['load', 'stow_failures', 'archive_restarts', 'expiries_crossed', 'credential_rewrites', 'reload_evidence']) assert.equal(v[k].verdict, 'pass', `${k}: ${v[k].note}`);
   assert.equal(overallCode(Object.values(v)), 0);
 });
 
@@ -273,6 +275,62 @@ test('validate: probe needs the engine job id; kill duration is bounded to 200-3
   assert.match(validate({ ...base, mode: 'kill_criterion', durationMin: MIN_DURATION_MIN - 1 }), /duration-min/, '199 min cannot cross two 89-minute expiries');
   assert.match(validate({ ...base, mode: 'kill_criterion', durationMin: MAX_DURATION_MIN + 1 }), /duration-min/);
   assert.equal(parseArgs(['--duration-min', '250'], {}).durationMin, 250);
+});
+
+test('kill reload_evidence: one distinct LOOM_RELOAD=done pod fails naming 1; two pass; the same pod twice counts once; none listed is unmeasured', () => {
+  assert.equal(kv({ fin: fin(), before: before(), crons, reloads: [{ pod: 'a', value: 'done' }, { pod: 'b', value: 'none' }] }).reload_evidence.verdict, 'fail');
+  assert.match(kv({ fin: fin(), before: before(), crons, reloads: [{ pod: 'a', value: 'done' }, { pod: 'a', value: 'done' }] }).reload_evidence.note, /only 1 distinct/);
+  assert.equal(kv({ fin: fin(), before: before(), crons, reloads: [] }).reload_evidence.verdict, 'unmeasured');
+  assert.deepEqual(parseKillLogs('KILL reload pod=dcm-x-ref-29.a value=done\nKILL reload pod=bad pod value=done').reloads, [{ pod: 'dcm-x-ref-29.a', value: 'done' }]);
+});
+
+test('gateway token-exchange evidence is QIDO GET /studies?limit=1, never /instances/count (the gateway has no such route, so it answers 404)', () => {
+  const s = renderReceiptScript({ tenantA: T, instBytes: 300, study: STUDY, series: SERIES, sop: SOP });
+  assert.match(s, /req hdrA GET "\$GW\/studies\?limit=1"/);
+  assert.doesNotMatch(s, /instances\/count/);
+});
+
+test('DICOM client: role dicom-data-owner and an RFC 8707 resource = <public base>/<tenant>/dicomweb, per tenant (B gets B\'s own base)', async () => {
+  const calls = [];
+  const mintToken = async (a) => { calls.push(a); return { accessToken: `tok-${a.tenant}`, clientId: `fc-${a.tenant}`, issuer: 'https://i.example.test/auth', scope: a.scope, expiresIn: 300, claims: { aud: 'x', iss: 'https://i.example.test/auth', tenant: a.tenant } }; };
+  const minted = []; const secrets = [];
+  await mintBoth({ cpUrl: 'https://cp.example.test', cpToken: 'cp', issuerPath: '/auth', a: T, b: 'dc-b-1' }, { mintToken }, () => {}, minted, secrets, [[T, 'A'], ['dc-b-1', 'B']], 'https://stamp.example.test/');
+  assert.deepEqual(calls.map((x) => x.roleIds), [['dicom-data-owner'], ['dicom-data-owner']]);
+  assert.deepEqual(calls.map((x) => x.resource), [`https://stamp.example.test/${T}/dicomweb`, 'https://stamp.example.test/dc-b-1/dicomweb']);
+  assert.deepEqual(minted, [`fc-${T}`, 'fc-dc-b-1']);
+  assert.equal(dicomResource('https://h.test//', 't1'), 'https://h.test/t1/dicomweb');
+});
+
+test('public base is the FHIR token audience minus /<tenant>/fhir; an audience without that suffix is refused, not guessed', async () => {
+  const mk = (aud) => async (a) => ({ accessToken: 't', clientId: 'ep-x', claims: { aud }, tenant: a.tenant });
+  const c = { cpUrl: 'https://cp.example.test', cpToken: 'cp', issuerPath: '/auth', a: T };
+  assert.equal(await resolvePublicBase(c, { mintToken: mk(`https://stamp.example.test/${T}/fhir`) }, () => {}, [], []), 'https://stamp.example.test');
+  await assert.rejects(resolvePublicBase(c, { mintToken: mk('https://stamp.example.test/other') }, () => {}, [], []), /cannot derive/);
+});
+
+test('blob read grant: scoped to the one pixel account with the Reader role; every az failure is { ok:false } carrying the az text (so the layout verdict is UNMEASURED, never a pass)', async () => {
+  const GUID = '11111111-2222-3333-4444-555555555555';
+  const SCOPE = '/subscriptions/s/resourceGroups/rg/providers/Microsoft.Storage/storageAccounts/pixa1';
+  const run = (failAt) => { const seen = []; const exec = async (cmd, args) => {
+    seen.push(args.join(' '));
+    const k = args[0] === 'account' ? 'who' : args[0] === 'resource' ? 'find' : 'assign';
+    if (k === failAt) return { code: 1, stdout: '', stderr: 'AuthorizationFailed: no roleAssignments/write' };
+    return { code: 0, stdout: k === 'who' ? `${GUID}\n` : k === 'find' ? `${SCOPE}\n` : '', stderr: '' };
+  }; return { seen, p: grantBlobReader({ aksSub: '' }, { exec }, 'pixa1') }; };
+  const ok = run(null); assert.deepEqual(await ok.p, { ok: true, note: '' });
+  const assign = ok.seen.find((x) => x.startsWith('role assignment create'));
+  assert.ok(assign.includes(`--scope ${SCOPE}`) && assign.includes('--role Storage Blob Data Reader') && assign.includes(`--assignee ${GUID}`), assign);
+  const bad = await run('assign').p; assert.equal(bad.ok, false); assert.match(bad.note, /AuthorizationFailed/);
+  assert.equal((await run('find').p).ok, false); assert.equal((await run('who').p).ok, false);
+  assert.equal(judgeBlobs({ error: bad.note }).verdict, 'unmeasured');
+});
+
+test('kill script never uses client-side apply (it writes the token into the last-applied-configuration annotation); server-side apply only', () => {
+  const s = renderKillScript({ tenant: T, durationS: 12000 });
+  const applies = s.split('\n').filter((l) => /kubectl apply/.test(l));
+  assert.ok(applies.length >= 3, 'the token Secret, the ConfigMap and the Job are all applied');
+  for (const l of applies) assert.match(l, /kubectl apply --server-side /, `client-side apply returned: ${l.trim().slice(0, 80)}`);
+  for (const l of s.split('\n').filter((x) => /kubectl (create|replace)/.test(x))) assert.match(l, /--dry-run=client -o yaml/, `create must only render, then apply server-side: ${l.trim().slice(0, 80)}`);
 });
 
 test('dicom-engine-ops.sh posture reads: both list queries are split per field (one tsv line made head -1 / sed -n 2p read the whole row)', (t) => {
