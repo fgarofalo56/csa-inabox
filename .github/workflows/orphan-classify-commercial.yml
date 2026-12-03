@@ -22,7 +22,7 @@ on:
         type: string
         default: ''
       cosmos_account:
-        description: 'Cosmos account name, only needed when more than one cosmos-loom* account is found'
+        description: 'Cosmos account name override. Blank = read LOOM_COSMOS_ACCOUNT from the loom-console Container App via ARM'
         type: string
         default: ''
       min_age_days:

@@ -23,7 +23,8 @@ name: lhds tenant destroy
 # SCOPE, deliberately narrow (operator pre-authorization 2026-11-15: create and
 # destroy SYNTHETIC tenants on the Commercial dev01 stamp only):
 #   * stamp is fixed to dev01, not an input;
-#   * the tenant id must be a G1 synthetic (^g1-[0-9]{12}$) unless
+#   * the tenant id must be a synthetic (g1-, fc-a-, fc-b-, dc-a-, dc-b- + 12 digits,
+#     scripts/measure/health/synthetic-tenant.mjs, #5629) unless
 #     allow_non_synthetic is ticked, which is an explicit operator act;
 #   * Commercial only: the in-VNet `loom-aca` fleet exists only in the
 #     Commercial DMLZ subscription. Gov has no equivalent runner; a Gov leak
@@ -44,11 +45,11 @@ on:
   workflow_dispatch:
     inputs:
       tenant_id:
-        description: Tenant id to destroy (a G1 synthetic, g1-<12 digits>, unless allow_non_synthetic)
+        description: Tenant id to destroy (a synthetic - g1-, fc-a-, fc-b-, dc-a- or dc-b- plus 12 digits - unless allow_non_synthetic)
         type: string
         required: true
       allow_non_synthetic:
-        description: Allow a tenant id that is NOT a G1 synthetic (irreversible; an explicit operator act)
+        description: Allow a tenant id that is NOT a synthetic (irreversible; an explicit operator act)
         type: boolean
         default: false
       allow_missing_storage:
@@ -101,8 +102,9 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$TENANT_ID" =~ ^[a-z0-9][a-z0-9-]{1,19}$ ]] || { echo "::error::tenant_id must match ^[a-z0-9][a-z0-9-]{1,19}$"; exit 1; }
-          if [ "$ALLOW_NON_SYNTHETIC" != "true" ] && ! [[ "$TENANT_ID" =~ ^g1-[0-9]{12}$ ]]; then
-            echo "::error::tenant_id $TENANT_ID is not a G1 synthetic tenant (g1-<12 digits>); tick allow_non_synthetic to destroy it"
+          # The synthetic shapes live in ONE module, shared with health-tenant-destroy.mjs (#5629).
+          if [ "$ALLOW_NON_SYNTHETIC" != "true" ] && ! node scripts/measure/health/synthetic-tenant.mjs "$TENANT_ID"; then
+            echo "::error::tenant_id $TENANT_ID is not a synthetic tenant (g1-, fc-a-, fc-b-, dc-a- or dc-b- followed by 12 digits); tick allow_non_synthetic to destroy it"
             exit 1
           fi
           # Capped under the job's timeout-minutes (45 min) so the script's own TIMEOUT verdict prints

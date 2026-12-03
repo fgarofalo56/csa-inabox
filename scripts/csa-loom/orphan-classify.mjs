@@ -30,7 +30,7 @@
  *   workspaces
  *
  * Env: LOOM_SUBSCRIPTIONS (comma list, required), LOOM_COSMOS_ACCOUNT (optional
- *      pick when >1 cosmos-loom* account), LOOM_COSMOS_DATABASE (default loom),
+ *      override; blank = read from the loom-console Container App's env via ARM, #5629), LOOM_COSMOS_DATABASE (default loom),
  *      MIN_AGE_DAYS (default 7), OUT_DIR (default temp/orphan-classifier),
  *      GITHUB_STEP_SUMMARY (optional).
  * Exit: 0 classified; 1 abort (a query failed, an RBAC gap, or the invariant broke).
@@ -244,9 +244,38 @@ export async function collect({ az, cosmosQuery, subs, cosmosPick }) {
   return { asaJobs, logicApps, storage, apps, jobs, ...cosmos };
 }
 
+export const CONSOLE_APP_NAME = 'loom-console';
+export const COSMOS_ENV_VAR = 'LOOM_COSMOS_ACCOUNT';
+
+/**
+ * Resolve the live Cosmos account NAME from the deployed `loom-console` Container App's
+ * LOOM_COSMOS_ACCOUNT env, read through ARM (#5629). An explicit pick wins and is returned
+ * untouched. Otherwise every listed subscription is searched for the app BY NAME; never a
+ * guess from a list of accounts. Any miss aborts naming exactly what was looked up.
+ */
+export function resolveCosmosPick(az, subs, explicit) {
+  if (explicit) return explicit;
+  const found = [];
+  for (const s of subs) {
+    const apps = azJson(az, `container app ${CONSOLE_APP_NAME} @ ${s}`, ['containerapp', 'list', '--subscription', s, '--query', `[?name=='${CONSOLE_APP_NAME}'].{id:id}`]);
+    if (!Array.isArray(apps)) throw new Abort(`population query FAILED [container app ${CONSOLE_APP_NAME} @ ${s}]: expected a JSON array.`);
+    for (const a of apps) found.push({ ...a, subscription: s });
+  }
+  const what = `the Container App "${CONSOLE_APP_NAME}" in ${subs.length} subscription(s) (env ${COSMOS_ENV_VAR})`;
+  if (found.length === 0) throw new Abort(`cannot resolve the Loom Cosmos account: looked up ${what} and it was not found. Pass the cosmos_account input. The live item set is UNKNOWN, so nothing was classified.`);
+  if (found.length > 1) throw new Abort(`cannot resolve the Loom Cosmos account: ${found.length} Container Apps named "${CONSOLE_APP_NAME}" were found across ${subs.length} subscription(s), so the right one is ambiguous. Pass the cosmos_account input. Nothing was classified.`);
+  const envs = azJson(az, `container app ${CONSOLE_APP_NAME} env`, ['resource', 'show', '--ids', found[0].id, '--query', 'properties.template.containers[].env[]']);
+  const matches = (Array.isArray(envs) ? envs : []).filter((e) => e && e.name === COSMOS_ENV_VAR);
+  const values = [...new Set(matches.map((e) => (typeof e.value === 'string' ? e.value.trim() : '')).filter(Boolean))];
+  if (values.length === 0) throw new Abort(`cannot resolve the Loom Cosmos account: the Container App "${CONSOLE_APP_NAME}" was found but its env has no literal ${COSMOS_ENV_VAR} value (${matches.length} entry/entries named so, none with a plain value). Pass the cosmos_account input. Nothing was classified.`);
+  if (values.length > 1) throw new Abort(`cannot resolve the Loom Cosmos account: the Container App "${CONSOLE_APP_NAME}" carries ${values.length} different ${COSMOS_ENV_VAR} values across its containers. Pass the cosmos_account input. Nothing was classified.`);
+  return values[0];
+}
+
 /** Cosmos AAD data-plane SELECTs (read-only), same transport as seed-automation-feature-grant.mjs. */
 export function realCosmosQuery(az, db) {
-  return async (subs, pick) => {
+  return async (subs, explicitPick) => {
+    const pick = resolveCosmosPick(az, subs, explicitPick);
     const accounts = [];
     for (const s of subs) {
       for (const a of azJson(az, `cosmos accounts @ ${s}`, ['cosmosdb', 'list', '--subscription', s, '--query', "[?starts_with(name,'cosmos-loom')].{name:name,id:id,endpoint:documentEndpoint}"])) {

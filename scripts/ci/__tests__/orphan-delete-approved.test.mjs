@@ -69,11 +69,11 @@ const io = (w, extra = {}) => ({ az: fakeAz(w), azAsync: fakeAzAsync(w), cosmosQ
 
 function mkEnv(rows, over = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'odel-'));
-  const body = JSON.stringify({ meta: {}, summaries: [], rows });
+  const body = JSON.stringify({ meta: { subs: over.META_SUBS ?? [SUB] }, summaries: [], rows });
   writeFileSync(join(dir, 'orphan-classification.json'), body);
   writeFileSync(join(dir, 'run-meta.json'), JSON.stringify({ ...GOOD_META, ...(over.META ?? {}) }));
   const sha = sha256Hex(Buffer.from(body));
-  delete over.META;
+  delete over.META; delete over.META_SUBS;
   return {
     ARTIFACT_SHA256: sha, RUN_META_FILE: join(dir, 'run-meta.json'),
     CLASSIFIER_RUN_ID: '47045562938', CONFIRM: `DELETE-47045562938-${sha.slice(0, 12)}`,
@@ -106,7 +106,7 @@ test('count mismatch aborts before any delete (3 orphans vs expected 2, and 2 vs
 
 test('wrong confirm aborts (one char off, case, trailing space, empty)', async () => {
   const w = makeWorld();
-  const sha = sha256Hex(Buffer.from(JSON.stringify({ meta: {}, summaries: [], rows: baseRows() })));
+  const sha = sha256Hex(Buffer.from(JSON.stringify({ meta: { subs: [SUB] }, summaries: [], rows: baseRows() })));
   const good = `DELETE-47045562938-${sha.slice(0, 12)}`;
   // 'DELETE-47045562938' is the OLD run-id-only form: without the sha prefix it must be refused.
   for (const c of ['DELETE-47045562938', `DELETE-47045562939-${sha.slice(0, 12)}`, good.replace('DELETE', 'delete'), `${good} `, `DELETE-47045562938-${sha.slice(0, 11)}${sha[11] === '0' ? '1' : '0'}`, '']) {
