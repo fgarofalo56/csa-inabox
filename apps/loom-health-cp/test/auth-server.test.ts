@@ -15,6 +15,8 @@ import { REDIRECT_URI_RULE } from '../src/auth/redirect-uri.js';
 import { GraphConsentRequiredError, createEntraFederation, type Federation, type GraphMembership } from '../src/auth/federation.js';
 import { LocalRsaSigner, LocalSigner, type IdTokenSigner } from '../src/auth/signer.js';
 import { createFhirUserResolver } from '../src/auth/fhir-user.js';
+import { tenantBases } from '../src/pdp/pdp-stamp-data.js';
+import { readFileSync } from 'node:fs';
 import type { AuthStores, FhirUserDoc, FhirUserStore } from '../src/auth/types.js';
 import { PatientSearchUnavailableError, type PatientQuery, type PatientSearch, type PatientSummary } from '../src/auth/patient-search.js';
 import type { TenantDoc } from '../src/registry/types.js';
@@ -25,6 +27,9 @@ import { selfSignedCertB64 } from './self-signed-cert.js';
 
 const ISSUER = 'https://cp.test/auth';
 const fhir = (t: string) => `https://${t}.health.test/fhir`;
+// The DICOM audience is lifted from the PDP's own derivation (tenantBases[1]), never re-derived here.
+const STAMP_BASE = 'https://stamp-a.health.test';
+const dicomBase = (t: string) => tenantBases(STAMP_BASE, t)[1] as string;
 const USER = 'aaaaaaaa-1111-1111-1111-000000000001';
 const OTHER_USER = 'aaaaaaaa-1111-1111-1111-000000000002';
 const G_SMART = 'bbbbbbbb-0000-0000-0000-000000000001';
@@ -134,6 +139,7 @@ async function boot(over: {
     federation: over.federation ?? fed,
     graph: over.graph ?? graph,
     fhirBaseFor: fhir,
+    dicomBaseFor: dicomBase,
     // The production resolver over the fake store, exactly as wire.ts builds it (#5454 A4).
     resolveFhirUser: createFhirUserResolver(stores.fhirUsers, fhir),
     authenticate: createAuthenticator({ authorityHost: AUTHORITY, entraTenantId: TENANT, audiences: [AUDIENCE], allowedCallerAppIds: [], keyResolver: testKeyResolver }),
@@ -2163,13 +2169,13 @@ describe('token introspection (RFC 7662, #5151)', () => {
   const INACTIVE_BODY = { active: false };
 
   /** A backend client; `introspect` is the admin-granted privilege. Returns a bearer minter and an assertion minter. */
-  async function backendClient(c: Ctx, id: string, o: { introspect?: boolean; tenant?: string } = {}) {
+  async function backendClient(c: Ctx, id: string, o: { introspect?: boolean; tenant?: string; roles?: string[] } = {}) {
     const tenant = o.tenant ?? 'visn-01';
     const { publicKey, privateKey } = await generateKeyPair('ES384');
     const jwksUrl = `https://${id}.client.test/jwks.json`;
     c.jwksByUrl.set(jwksUrl, [{ ...(await exportJWK(publicKey)), kid: 'k1', alg: 'ES384' } as JWK]);
     const r = await c.admin('POST', '/api/health/auth/clients', {
-      clientId: id, tenant, clientType: 'backend', displayName: id, allowedScopes: ['system/*.rs'], roleIds: ['fhir-data-exporter'], jwksUrl,
+      clientId: id, tenant, clientType: 'backend', displayName: id, allowedScopes: ['system/*.rs'], roleIds: o.roles ?? ['fhir-data-exporter'], jwksUrl,
       ...(o.introspect === undefined ? {} : { introspect: o.introspect }),
     });
     expect(r.status).toBe(201);
@@ -2177,8 +2183,8 @@ describe('token introspection (RFC 7662, #5151)', () => {
       new SignJWT({}).setProtectedHeader({ alg: 'ES384', typ: 'JWT', kid: 'k1' }).setIssuer(id).setSubject(id).setAudience(aud)
         .setJti(randomBytes(8).toString('hex')).setExpirationTime(Math.floor(Date.now() / 1000) + 120).sign(privateKey);
     /** The token response for `scope`; the Inferno header token asks `system/*.rs introspect` (#5516). */
-    const tokenResponse = async (scope: string) => c.call('POST', `/auth/${tenant}/token`, {
-      form: { grant_type: 'client_credentials', scope, client_assertion_type: ASSERTION_TYPE, client_assertion: await assertion(`${ISSUER}/${tenant}/token`) },
+    const tokenResponse = async (scope: string, resource?: string) => c.call('POST', `/auth/${tenant}/token`, {
+      form: { grant_type: 'client_credentials', scope, ...(resource ? { resource } : {}), client_assertion_type: ASSERTION_TYPE, client_assertion: await assertion(`${ISSUER}/${tenant}/token`) },
     });
     const bearer = async (scope = 'system/*.rs introspect'): Promise<string> => {
       const t = await tokenResponse(scope);
@@ -2207,6 +2213,16 @@ describe('token introspection (RFC 7662, #5151)', () => {
     const rs = await backendClient(c, 'rs-1', { introspect: true });
     return { c, rs };
   }
+
+  it('a DICOM-audience token (RFC 8707, #5555) introspects as active with its DICOM aud: introspection is not pinned to the FHIR base', async () => {
+    const c = await boot();
+    const rs = await backendClient(c, 'rs-dcm', { introspect: true, roles: ['fhir-data-exporter', 'dicom-data-reader'] });
+    const dicom = await rs.tokenResponse('system/*.rs', dicomBase('visn-01'));
+    expect(dicom.status).toBe(200);
+    const r = await introspect(c, dicom.json.access_token, { bearer: await rs.bearer() });
+    // Breaks (active:false) if introspection starts comparing aud to fhirBaseFor; paired with the aud assertion.
+    expect([r.status, r.json.active, r.json.aud]).toEqual([200, true, dicomBase('visn-01')]);
+  });
 
   describe('the Bearer credential must carry the introspect scope (#5516)', () => {
     it('a flagged client token WITH introspect is a caller; the same client token WITHOUT it is 401', async () => {
@@ -2497,5 +2513,119 @@ describe('token introspection (RFC 7662, #5151)', () => {
     for (const secret of [at, at.split('.')[2]!, createHash('sha256').update(at).digest('hex'), bearer, 'pat-1', 'Practitioner/p1']) {
       expect(all.includes(secret)).toBe(false);
     }
+  });
+});
+
+describe('DICOM token audience via RFC 8707 resource (#5555)', () => {
+  async function dicomClient(c: Ctx, id: string, roles: string[], scopes = ['system/*.rs']) {
+    const { publicKey, privateKey } = await generateKeyPair('ES384');
+    const pub = { ...(await exportJWK(publicKey)), kid: 'k1', alg: 'ES384' } as JWK;
+    const r = await c.admin('POST', '/api/health/auth/clients', {
+      clientId: id, tenant: 'visn-01', clientType: 'backend', displayName: id, allowedScopes: scopes, roleIds: roles, jwks: { keys: [pub] },
+    });
+    expect(r.status).toBe(201);
+    const token = async (form: Record<string, string>, repeat: string[] = []) => {
+      const a = await new SignJWT({}).setProtectedHeader({ alg: 'ES384', typ: 'JWT', kid: 'k1' })
+        .setIssuer(id).setSubject(id).setAudience(`${ISSUER}/visn-01/token`).setJti(randomBytes(8).toString('hex'))
+        .setExpirationTime(Math.floor(Date.now() / 1000) + 120).sign(privateKey);
+      const body = new URLSearchParams({ grant_type: 'client_credentials', client_assertion_type: ASSERTION_TYPE, client_assertion: a, ...form });
+      for (const x of repeat) body.append('resource', x);
+      const res = await fetch(`${c.url}/auth/visn-01/token`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body });
+      return { status: res.status, json: (await res.json()) as any };
+    };
+    return { token };
+  }
+
+  it('a dicom-data-owner client asking for the tenant DICOM base gets a token whose aud is exactly that one string', async () => {
+    const c = await boot();
+    const d = await dicomClient(c, 'dcm-a', ['dicom-data-owner']);
+    const r = await d.token({ resource: dicomBase('visn-01') });
+    expect(r.status).toBe(200);
+    const p = await claims(c, r.json.access_token);
+    // aud is a STRING equal to the DICOM base: breaks on an array (multi-aud), on the FHIR base, or on another tenant's base.
+    expect(p.aud).toBe(dicomBase('visn-01'));
+    expect(typeof p.aud).toBe('string');
+    expect(p).toMatchObject({ tenant: 'visn-01', sub_type: 'system', client_id: 'dcm-a', lhds_roles: ['dicom-data-owner'], scope: '' });
+    expect(r.json.scope).toBe('');
+  });
+
+  it('the DICOM token aud equals the base the DICOM gateway sends the PDP (lifted from its source)', async () => {
+    const src = readFileSync(new URL('../../loom-health-dicom-gateway/src/server.ts', import.meta.url), 'utf8');
+    // Lift the template literal assigned to `base:`; it is evaluated with cfg.publicBase and route.tenant.
+    const m = /\bbase: `([^`]*)`/.exec(src);
+    expect(m, 'gateway server.ts no longer builds `base: ...` as a template literal; update this lift').not.toBeNull();
+    const gatewayBase = (publicBase: string, tenant: string) => new Function('cfg', 'route', `return \`${(m as RegExpExecArray)[1]}\`;`)({ publicBase }, { tenant }) as string;
+    const c = await boot();
+    const d = await dicomClient(c, 'dcm-a', ['dicom-data-reader']);
+    const p = await claims(c, (await d.token({ resource: dicomBase('visn-01') })).json.access_token);
+    // Breaks if either side changes its shape (suffix, tenant position, trailing slash).
+    expect(p.aud).toBe(gatewayBase(STAMP_BASE, 'visn-01'));
+    expect(gatewayBase(STAMP_BASE, 'visn-01')).not.toBe(gatewayBase(STAMP_BASE, 'visn-02')); // the lift really uses the tenant
+  });
+
+  it('without resource, or with the FHIR base, the token is the unchanged FHIR token; the empty-scope refusal stays for FHIR', async () => {
+    const c = await boot();
+    const d = await dicomClient(c, 'dcm-a', ['dicom-data-owner', 'fhir-data-reader']);
+    const none = await d.token({ scope: 'system/*.rs' });
+    const viaFhir = await d.token({ scope: 'system/*.rs', resource: fhir('visn-01') });
+    for (const r of [none, viaFhir]) {
+      expect(r.status).toBe(200);
+      expect((await claims(c, r.json.access_token)).aud).toBe(fhir('visn-01'));
+    }
+    // DICOM-only client, FHIR audience: no FHIR scope can be granted, so invalid_scope exactly as before.
+    const only = await dicomClient(c, 'dcm-b', ['dicom-data-owner']);
+    const empty = await only.token({ scope: 'system/*.rs' });
+    expect([empty.status, empty.json.error]).toEqual([400, 'invalid_scope']);
+    const emptyViaFhir = await only.token({ scope: 'system/*.rs', resource: fhir('visn-01') });
+    expect([emptyViaFhir.status, emptyViaFhir.json.error]).toEqual([400, 'invalid_scope']);
+    // Paired control: the same client with the DICOM audience is allowed an empty scope.
+    expect((await only.token({ scope: 'system/*.rs', resource: dicomBase('visn-01') })).status).toBe(200);
+  });
+
+  it('a DICOM audience without any dicom-data-* role is invalid_target; with one it is granted', async () => {
+    const c = await boot();
+    const none = await dicomClient(c, 'dcm-none', ['fhir-data-reader']);
+    const r = await none.token({ resource: dicomBase('visn-01') });
+    expect([r.status, r.json.error]).toEqual([400, 'invalid_target']);
+    expect(r.json.error_description).toMatch(/dicom-data-\*/);
+    const ok = await dicomClient(c, 'dcm-ok', ['fhir-data-reader', 'dicom-data-reader']);
+    expect((await ok.token({ resource: dicomBase('visn-01') })).status).toBe(200);
+  });
+
+  it.each([
+    ['another tenant on this stamp', () => dicomBase('visn-02')],
+    ['another stamp', () => tenantBases('https://stamp-b.health.test', 'visn-01')[1] as string],
+    ['an unknown path on this tenant', () => `${STAMP_BASE}/visn-01/hl7`],
+    ['the DICOM base with a trailing slash', () => `${dicomBase('visn-01')}/`],
+    ['another tenant FHIR base', () => fhir('visn-02')],
+    ['a malformed URL', () => 'not a url'],
+    ['an empty value', () => ''],
+  ])('resource naming %s is invalid_target and is never echoed', async (_n, value) => {
+    const c = await boot();
+    const d = await dicomClient(c, 'dcm-a', ['dicom-data-owner']);
+    const v = value();
+    const r = await d.token({ resource: v });
+    expect([r.status, r.json.error]).toEqual([400, 'invalid_target']);
+    if (v.length > 0) expect(String(r.json.error_description).split(' ')).not.toContain(v); // supplied value not echoed back
+    expect((await d.token({ resource: dicomBase('visn-01') })).status).toBe(200); // paired: the exact base passes
+  });
+
+  it('two resource values are refused: one audience per token, never a multi-aud array', async () => {
+    const c = await boot();
+    const d = await dicomClient(c, 'dcm-a', ['dicom-data-owner', 'fhir-data-reader']);
+    const r = await d.token({ scope: 'system/*.rs' }, [fhir('visn-01'), dicomBase('visn-01')]);
+    expect([r.status, r.json.error]).toEqual([400, 'invalid_target']);
+  });
+
+  it('the authorization_code exchange refuses a DICOM resource instead of minting a FHIR-audience token', async () => {
+    const c = await boot();
+    await c.registerApp('app-1');
+    await c.bind({ [G_SMART]: 'fhir-smart-user' });
+    c.graph.members.set(USER, new Set([G_SMART]));
+    const { verifier, challenge } = pkce();
+    const { redirect } = await c.authorizeAndLogin({ scope: 'user/*.rs', challenge });
+    const form = { grant_type: 'authorization_code', client_id: 'app-1', code: redirect.searchParams.get('code') as string, redirect_uri: 'https://app.test/cb', code_verifier: verifier, resource: dicomBase('visn-01') };
+    const r = await c.call('POST', '/auth/visn-01/token', { form });
+    expect([r.status, r.json.error]).toEqual([400, 'invalid_target']);
   });
 });
