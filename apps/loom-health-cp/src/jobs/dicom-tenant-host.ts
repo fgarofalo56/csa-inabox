@@ -27,6 +27,7 @@ import {
 import { gatewayApplyScript, renderGatewayManifest } from './dicom-tenant-gateway.js';
 import { armEngineTarget, armStampTarget, ENGINE_NAMESPACE, ensurePrincipalSteps, excerpt, readPrincipalSteps, removePrincipalSteps, type EngineTarget, type PgSqlRunner } from './fhir-engine-host.js';
 import { JobFailure } from './types.js';
+import { captureRolloutDiagnostics, redactTail } from './rollout-diagnostics.js';
 import { describeRolloutOutcome, endedOnWaitTimer, ROLLOUT_CHUNK_SECONDS, waitForRollout } from './rollout-wait.js';
 
 
@@ -117,17 +118,7 @@ export function parsePodLogs(logs: string): PodLog[] {
   return out;
 }
 
-/** Logs flattened for a log field or error message with credential shapes masked (the scripts never print the token; this is the belt). */
-export function redactTail(text: string): string {
-  return text
-    .replace(/eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*/g, '<jwt>')
-    .replace(/Bearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, 'Bearer <redacted>')
-    .replace(/("?(?:access_token|client_assertion|id_token|refresh_token)"?\s*[=:]\s*"?)[A-Za-z0-9._~+/=%-]{8,}/gi, '$1<redacted>')
-    .replace(/(dcmProperty: credential=|rootpass=|password=)\S+/gi, '$1<redacted>')
-    .replace(/[\u0000-\u0009\u000B-\u001F\u007F]+/g, ' ')
-    .replace(/\n+/g, ' | ')
-    .trim();
-}
+export { redactTail };
 
 export class RunCommandDicomEngineHost implements DicomEngineHost {
   private readonly ns: string;
@@ -203,14 +194,24 @@ export class RunCommandDicomEngineHost implements DicomEngineHost {
       await this.awaitRollout(t, `statefulset/${n.ldap}`, secs - first, 'dicom_ldap_rollout_failed', `the DICOM manifest for ${spec.tenantId} was applied but`, `the cause is NOT established`);
       return;
     }
-    throw this.failure('dicom_ldap_rollout_failed', `the DICOM manifest for ${spec.tenantId} was applied but statefulset/${n.ldap} did not finish rolling out within ${first} s; the cause is NOT established`, r);
+    throw await this.withDiagnostics(t, `statefulset/${n.ldap}`, this.failure('dicom_ldap_rollout_failed', `the DICOM manifest for ${spec.tenantId} was applied but statefulset/${n.ldap} did not finish rolling out within ${first} s; the cause is NOT established`, r));
   }
 
   /** Bounded chunked wait for one workload; throws a JobFailure whose text says whether it was merely incomplete or reported failed. */
   private async awaitRollout(t: AksTarget, resource: string, totalSeconds: number, code: string, prefix: string, suffix: string): Promise<void> {
     const res = await waitForRollout(this.o.run, t, resource, this.ns, totalSeconds);
     if (res.state === 'ready') return;
-    throw this.failure(code, `${prefix} ${resource} ${describeRolloutOutcome(res, totalSeconds)}; ${suffix}`, res.last);
+    throw await this.withDiagnostics(t, resource, this.failure(code, `${prefix} ${resource} ${describeRolloutOutcome(res, totalSeconds)}; ${suffix}`, res.last));
+  }
+
+  /**
+   * A stalled or failed rollout: one more bounded command reads the pods, events and log tails and the digest is appended. A refused
+   * command (permission) is returned as is: the capture would be refused too. The capture never throws and never replaces the message.
+   */
+  private async withDiagnostics(t: AksTarget, resource: string, base: JobFailure): Promise<JobFailure> {
+    if (base.code === 'permission') return base;
+    const digest = await captureRolloutDiagnostics({ run: this.o.run, target: t, namespace: this.ns, resource, event: 'dicom_engine.rollout_stalled_detail', log: this.log });
+    return new JobFailure(base.code, `${base.message} ${digest}`);
   }
 
   /**

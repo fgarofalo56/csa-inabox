@@ -179,7 +179,7 @@ describe('hosts: rollout waits', () => {
   it('gateway rollout (180 s) is two bounded chunks and declares each timeout', async () => {
     const { host, sent } = dicomHost(() => ({ exitCode: 1, logs: TIMER }));
     await host.rolloutGateway(spec()).catch(() => {});
-    expect(sent.map((s) => s.opts?.timeoutSeconds)).toEqual([120, 60]);
+    expect(sent.filter((s) => s.cmd.includes("rollout status")).map((s) => s.opts?.timeoutSeconds)).toEqual([120, 60]);
     expectClientBudgetCoversEveryWait(sent);
   });
 
@@ -188,7 +188,7 @@ describe('hosts: rollout waits', () => {
     const err = (await host.applyEngine(spec()).catch((e: unknown) => e)) as Error & { code: string };
     expect(sent[0]?.opts?.timeoutSeconds).toBe(120);
     expect(sent[0]?.cmd).toContain('--timeout=120s'); // breaks if the apply command still carries the full 420 s
-    expect(sent.slice(1).map((s) => s.opts?.timeoutSeconds)).toEqual([120, 120, 60]); // 420 - 120 = 300 s remaining
+    expect(sent.slice(1).filter((s) => s.cmd.includes("rollout status")).map((s) => s.opts?.timeoutSeconds)).toEqual([120, 120, 60]); // 420 - 120 = 300 s remaining
     expect(err.code).toBe('dicom_ldap_rollout_failed');
     expectClientBudgetCoversEveryWait(sent);
   });
@@ -205,7 +205,7 @@ describe('hosts: rollout waits', () => {
     const cfg = renderEngineConfig({ tenantId: 'acme-health', stampId: 'dev01', stampBaseUrl: 'https://x.example', postgresFqdn: ETARGET.postgresFqdn as string, identity: { name: 'id-x', clientId: '11111111-2222-3333-4444-555555555555', principalId: 'aaaaaaaa-2222-3333-4444-555555555555' }, maxRequestsPerMinute: 600, pdpUrl: 'http://pdp.example', pgAdminName: ETARGET.pgAdminName });
     await a.host.applyEngineConfig(cfg).catch(() => {});
     expect(a.sent[0]?.opts?.timeoutSeconds).toBe(120);
-    expect(a.sent.slice(1).map((s) => s.opts?.timeoutSeconds)).toEqual([120]); // 240 - 120 remaining
+    expect(a.sent.slice(1).filter((s) => s.cmd.includes("rollout status")).map((s) => s.opts?.timeoutSeconds)).toEqual([120]); // 240 - 120 remaining
     expectClientBudgetCoversEveryWait(a.sent);
 
     const p = mk((cmd) => (cmd.includes('rollout status') ? { exitCode: 1, logs: TIMER } : { exitCode: 1, logs: 'unreadable' }));
