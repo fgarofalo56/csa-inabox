@@ -23,7 +23,7 @@ Hardening lives in the LDAP configuration store, not the image, because that is 
 - **HL7 auth on** (`HL7_AUTH=true`): `hl7AcceptedSendingApplication` replaces the accept-any wildcard sender.
 - **DIMSE listener off** (`DIMSE_ENABLED=false`): the DICOM connections get no `dicomPort`, so nothing binds 11112.
   The chart exposes 11112 only when `hardening.dimseEnabled=true`.
-- The allow-list is applied to EVERY archive AE under the device (`dicomAETitle=*`, e.g. `DCM4CHEE_ADMIN`, `IOCM_*`),
+- The allow-list is applied to EVERY archive AE under the device (`objectClass=dcmNetworkAE`, e.g. `DCM4CHEE_ADMIN`, `IOCM_*`),
   and every write is read back (a failed `ldapsearch` fails the init container; `cn=dicom`, `cn=dicom-tls` and HL7
   are all read).
 - The chart refuses `aeEnforce` other than true unless `allowUnenforced=true` (compared as a string, so a quoted

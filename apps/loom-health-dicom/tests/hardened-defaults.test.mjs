@@ -99,7 +99,10 @@ function runHarden(env) {
       'DEVDN="dicomDeviceName=dcm4chee-arc,cn=Devices,cn=DICOM Configuration,dc=dcm4che,dc=org"',
       'for last; do :; done; base=""; prev=""; for a; do [ "$prev" = -b ] && base="$a"; prev="$a"; done',
       'case " $* " in',
-      '  *"(dicomAETitle=*)"*) for t in $(echo "${STUB_AES:-DCM4CHEE}" | tr , " "); do echo "dn: dicomAETitle=$t,$DEVDN"; done; exit 0;;',
+      // Models the real directory: dcmWebApp entries ($STUB_WEBAPPS) also carry dicomAETitle, so a
+      // filter that does not require objectClass=dcmNetworkAE returns them as well.
+      '  *"(dicomAETitle=*)"*) for t in $(echo "${STUB_AES:-DCM4CHEE}" | tr , " "); do echo "dn: dicomAETitle=$t,$DEVDN"; done;',
+      '    case " $* " in *"objectClass=dcmNetworkAE"*) ;; *) for w in $(echo "${STUB_WEBAPPS:-}" | tr , " "); do echo "dn: dcmWebAppName=$w,$DEVDN"; done;; esac; exit 0;;',
       '  *"(hl7ApplicationName=*)"*) echo "dn: hl7ApplicationName=*,$DEVDN"; exit 0;;',
       'esac',
       '[ "$last" = dn ] && { echo "dn: x"; exit 0; }',
@@ -348,4 +351,37 @@ test('helm: NetworkPolicy port sets are EXACT (set equality, not containment)', 
     'dimse adds exactly 11112',
   );
   assert.deepEqual(portSet(ldap()), [389], 'ldap policy: 389 only');
+});
+
+// ---- #5555: the allow-list may only be written on an entry whose objectClass allows it ----
+// Pinned from dcm4che 5.35.2, dcm4che-conf/dcm4che-conf-ldap-schema/src/main/resources/ldap/schema/dcm4che.schema
+// (not vendored: 800+ lines). objectclass 'dcmNetworkAE' (AUXILIARY) :736-741 has MAY dcmAcceptedCallingAETitle;
+// objectclass 'dcmWebApp' (STRUCTURAL) :809-819 has MAY dicomAETitle and NO dcmAcceptedCallingAETitle.
+// default-config.ldif (dcm4chee-arc-light 5.35.2) gives every dicomAETitle=* entry
+// `objectClass: dcmNetworkAE` and every dcmWebAppName=* entry `objectClass: dcmWebApp`.
+const SCHEMA_MAY = { dcmNetworkAE: ['dcmAcceptedCallingAETitle'], dcmWebApp: ['dicomAETitle', 'dcmWebAppName'] };
+const CLASSES_BY_RDN = { dicomAETitle: ['dicomNetworkAE', 'dcmNetworkAE', 'dcmArchiveNetworkAE'], dcmWebAppName: ['dcmWebApp'] };
+
+test('harden.sh never writes dcmAcceptedCallingAETitle on an entry whose objectClasses disallow it', { skip: skipSh }, () => {
+  // BREAKS when: the AE enumeration filter is a bare (dicomAETitle=*). The stub then also returns the
+  // two dcmWebAppName=* entries, the LDIF modifies them, and the schema check below names them
+  // (live: ldap_modify "Object class violation (65)", probe 47336517637).
+  const r = runHarden({ STUB_AES: 'DCM4CHEE,IOCM_QUALITY', STUB_WEBAPPS: 'DCM4CHEE,WORKLIST' });
+  assert.equal(r.status, 0, r.stderr);
+  const blocks = r.ldif.split('\n\n').filter((b) => /^replace: dcmAcceptedCallingAETitle$/m.test(b));
+  assert.equal(blocks.length, 2, `expected exactly the 2 AE entries, got ${blocks.length}`); // positive: still written
+  for (const b of blocks) {
+    const dn = b.match(/^dn: (.+)$/m)[1];
+    const rdn = dn.split(',')[0].split('=')[0];
+    const allowed = (CLASSES_BY_RDN[rdn] ?? []).some((c) => (SCHEMA_MAY[c] ?? []).includes('dcmAcceptedCallingAETitle'));
+    assert.ok(allowed, `dcmAcceptedCallingAETitle written on ${dn}: no objectClass of a ${rdn}= entry allows it`);
+  }
+});
+
+test('harden.sh enumeration filter requires objectClass=dcmNetworkAE (static)', () => {
+  // BREAKS when: the filter reverts to (dicomAETitle=*) alone.
+  const m = harden.match(/^AE_DNS="\$\(list_dns '([^']+)'\)"$/m);
+  assert.ok(m, 'AE_DNS enumeration line not found');
+  assert.match(m[1], /objectClass=dcmNetworkAE/);
+  assert.match(m[1], /dicomAETitle=\*/);
 });

@@ -8,7 +8,7 @@
 #                       accepted; false removes the allow-list (accept any).
 #   AE_TITLE            the archive's own AE title (default DCM4CHEE; must already exist in LDAP)
 #                       The calling-AE allow-list is applied to EVERY archive AE enumerated under
-#                       the device (dicomAETitle=*, e.g. DCM4CHEE_ADMIN, IOCM_*), not to this one only.
+#                       the device (objectClass=dcmNetworkAE, e.g. DCM4CHEE_ADMIN, IOCM_*), not to this one only.
 #   AE_ALLOWED_CALLING  comma list of calling AE titles accepted when enforced (default LOOMGW)
 #   HL7_AUTH            true|false, default true. true = hl7AcceptedSendingApplication is set
 #   HL7_ALLOWED_SENDING comma list of "Application|Facility" (default LOOMGW|LOOM)
@@ -49,7 +49,13 @@ list_dns() { # filter
   out="$(ldapsearch -LLL -o ldif-wrap=no $AUTH -b "$DEV" -s one "$1" dn)"
   printf '%s\n' "$out" | sed -n 's/^dn: //p'
 }
-AE_DNS="$(list_dns '(dicomAETitle=*)')"
+# Only entries carrying objectClass dcmNetworkAE may hold dcmAcceptedCallingAETitle (that class
+# is AUXILIARY, MAY dcmAcceptedCallingAETitle: dcm4che 5.35.2 dcm4che-conf-ldap-schema
+# ldap/schema/dcm4che.schema:736-741). A bare (dicomAETitle=*) also matches the device's
+# dcmWebAppName=* entries (objectClass dcmWebApp, dcm4che.schema:809-819: MAY dicomAETitle,
+# NOT dcmAcceptedCallingAETitle); writing to one fails with ldap_modify "Object class
+# violation (65)" and crash-loops this init container (DICOM probe 47336517637).
+AE_DNS="$(list_dns '(&(objectClass=dcmNetworkAE)(dicomAETitle=*))')"
 HL7_DNS="$(list_dns '(hl7ApplicationName=*)')"
 printf '%s\n' "$AE_DNS" | grep -qxF "$AEDN" || { echo "FAIL enumeration did not return the archive AE $AEDN" >&2; exit 1; }
 [ -n "$HL7_DNS" ] || { echo "FAIL no hl7ApplicationName found under $DEV" >&2; exit 1; }

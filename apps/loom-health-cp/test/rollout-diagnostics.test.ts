@@ -69,7 +69,16 @@ describe('stalled rollout diagnostics', () => {
     expect(sent.filter(isDiag)).toHaveLength(1);
     expect(sent.findIndex(isDiag)).toBe(4);
     const diag = sent.find(isDiag) as string;
-    for (const needle of ['kubectl get pods', '-o wide', 'kubectl describe pod', 'kubectl get events', '--field-selector involvedObject.name=', '--prefix', '--previous', '-l app=dcm-']) expect(diag).toContain(needle);
+    for (const needle of ['kubectl get pods', '-o wide', 'SECTION conditions', '.status.initContainerStatuses[*]', 'kubectl get events', '--field-selector involvedObject.name=', '--prefix', '--previous', '-l app=dcm-']) expect(diag).toContain(needle);
+  });
+
+  it('the capture runs no sed/awk/grep/jq: the aks-command image has none (live: "sed: not found"; red if any is reintroduced)', async () => {
+    const { h, sent } = host(stalled);
+    await h.rolloutArchive(spec(), false).catch(() => {});
+    const diag = sent.find(isDiag) as string;
+    expect(diag).toContain('kubectl get pods'); // positive: the command is the real one, not empty
+    // Only tools that are in the image: kubectl (+ the shell builtins and tail). Match a command word, after a pipe/;/&&/newline/$( or line start.
+    expect(diag).not.toMatch(/(^|[|;&(`\n]\s*)(sed|awk|grep|jq|cut|tr)\s/m);
   });
 
   it('a ready rollout sends NO diagnostics (red if the capture runs on success)', async () => {
