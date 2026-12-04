@@ -28,6 +28,7 @@ import { classifyArm, stampResourceGroup, type TenantArm } from './tenant-arm.js
 import type { StampDoc, TenantDoc } from '../registry/types.js';
 import type { Collection } from '../store/types.js';
 import { JobFailure } from './types.js';
+import { captureRolloutDiagnostics } from './rollout-diagnostics.js';
 import { describeRolloutOutcome, endedOnWaitTimer, ROLLOUT_CHUNK_SECONDS, waitForRollout } from './rollout-wait.js';
 
 export const ENGINE_NAMESPACE = 'loom-health';
@@ -553,6 +554,13 @@ export class RunCommandFhirEngineHost implements FhirEngineHost, PgSqlRunner {
     );
   }
 
+  /** A stalled rollout: append what the cluster shows (pods, events, log tails). Never throws, never replaces the message (#5555). */
+  private async withDiagnostics(t: AksTarget, resource: string, base: JobFailure): Promise<JobFailure> {
+    if (base.code === 'permission') return base;
+    const digest = await captureRolloutDiagnostics({ run: this.o.run, target: t, namespace: this.ns, resource, event: 'fhir_engine.rollout_stalled_detail', log: this.log });
+    return new JobFailure(base.code, `${base.message} ${digest}`);
+  }
+
   // PostgreSQL principal, through a Job as lhds-pg-admin ───────────────────────
 
   async runPgJob(tenantId: string, steps: PgStep[]): Promise<string> {
@@ -636,7 +644,7 @@ export class RunCommandFhirEngineHost implements FhirEngineHost, PgSqlRunner {
     if (endedOnWaitTimer(r) && secs > first) {
       const rest = await waitForRollout(this.o.run, t, `deployment/${name}`, this.ns, secs - first);
       if (rest.state === 'ready') return;
-      throw this.failure('engine_rollout_failed', `the engine manifest for ${cfg.tenantId} was applied but deployment/${name} ${describeRolloutOutcome(rest, secs)}; the cause is NOT established`, rest.last);
+      throw await this.withDiagnostics(t, `deployment/${name}`, this.failure('engine_rollout_failed', `the engine manifest for ${cfg.tenantId} was applied but deployment/${name} ${describeRolloutOutcome(rest, secs)}; the cause is NOT established`, rest.last));
     }
     throw this.failure(
       'engine_rollout_failed',
@@ -731,7 +739,7 @@ export class RunCommandFhirEngineHost implements FhirEngineHost, PgSqlRunner {
         : rows
           ? `${hfjRead(rows.length)} and none conflicts with the desired partitions, so a partition conflict is ruled out; the cause is NOT established`
           : `${PARTITION_TABLE} could not be read; the cause is NOT established`;
-      throw this.failure('engine_rollout_failed', `deployment/${name} ${describeRolloutOutcome(waited, secs)}, so its partitions cannot have been reconciled; ${cause}`, roll);
+      throw await this.withDiagnostics(t, `deployment/${name}`, this.failure('engine_rollout_failed', `deployment/${name} ${describeRolloutOutcome(waited, secs)}, so its partitions cannot have been reconciled; ${cause}`, roll));
     }
     const found = await this.readPartitions(tenantId);
     const cmp = comparePartitions(desired, found);
