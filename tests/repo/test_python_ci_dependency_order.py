@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import fnmatch
 import re
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -65,6 +66,7 @@ def parse_pins(text: str) -> dict[str, str]:
     parsed: dict[str, str] = _pins.parse_pins(text)
     return parsed
 
+
 #: `name`, `name[extra]`, and whatever follows. Only the NAME is needed; the
 #: version specifier is validated by its leading character rather than by a
 #: nested-quantifier pattern, which CodeQL correctly flagged as exponential
@@ -87,11 +89,7 @@ class InstallEvent:
 
 
 def _strip_comments(script: str) -> list[str]:
-    return [
-        line.strip()
-        for line in script.splitlines()
-        if line.strip() and not line.strip().startswith("#")
-    ]
+    return [line.strip() for line in script.splitlines() if line.strip() and not line.strip().startswith("#")]
 
 
 def _find_requirements(find_command: str) -> list[Path]:
@@ -208,9 +206,7 @@ def install_events() -> list[InstallEvent]:
             continue
 
         specs = [tok for tok in args.split() if tok not in {"-U", "--upgrade"}]
-        events.append(
-            InstallEvent(label=f"pip install {args}", constraints=_constraints_from_specs(specs))
-        )
+        events.append(InstallEvent(label=f"pip install {args}", constraints=_constraints_from_specs(specs)))
 
     return events
 
@@ -246,9 +242,7 @@ def test_the_install_loop_is_not_empty(events: list[InstallEvent]) -> None:
     assert loop[0].constraints, "the loop expanded to zero pins — the `find` emulation is broken"
 
 
-def test_the_model_sees_the_competing_fastapi_pins(
-    events: list[InstallEvent], shipped_pins: dict[str, str]
-) -> None:
+def test_the_model_sees_the_competing_fastapi_pins(events: list[InstallEvent], shipped_pins: dict[str, str]) -> None:
     """The hazard must be real: other files DO pin a different fastapi."""
     loop = next(e for e in events if e.label.startswith("per-domain requirements loop"))
     assert "fastapi" in loop.constraints, (
@@ -275,9 +269,7 @@ def test_the_compiled_locks_are_excluded_from_the_install_loop() -> None:
         for line in _strip_comments(
             next(
                 s["run"]
-                for s in yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"][
-                    "python-tests"
-                ]["steps"]
+                for s in yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["python-tests"]["steps"]
                 if s.get("name") == "Install dependencies"
             )
         )
@@ -289,8 +281,7 @@ def test_the_compiled_locks_are_excluded_from_the_install_loop() -> None:
         "the compiled locks are in the per-domain install loop. They are 495 exact "
         "pins — including fastapi and starlette — installed into the ONE shared test "
         "environment, which is #2615 verbatim. Add "
-        '`-not -path "./requirements/locks/*"` to the find. Leaked: '
-        + ", ".join(p.as_posix() for p in leaked)
+        '`-not -path "./requirements/locks/*"` to the find. Leaked: ' + ", ".join(p.as_posix() for p in leaked)
     )
 
     # The exclusion must be excluding something that EXISTS, or this passes for
@@ -301,11 +292,7 @@ def test_the_compiled_locks_are_excluded_from_the_install_loop() -> None:
         "if the layout moved, move the exclusion with it"
     )
     # And they must be the kind of file that WOULD have decided the stack.
-    pinned = {
-        name
-        for lock in locks
-        for name in parse_pins(lock.read_text(encoding="utf-8"))
-    }
+    pinned = {name for lock in locks for name in parse_pins(lock.read_text(encoding="utf-8"))}
     assert {"fastapi", "starlette"} <= pinned, (
         "the locks no longer pin fastapi/starlette, so this test would pass even "
         "without the exclusion; re-derive the hazard before weakening it"
@@ -320,9 +307,7 @@ def test_the_compiled_locks_are_excluded_from_the_install_loop() -> None:
 
 
 @pytest.mark.parametrize("name", ["duckdb", "pyarrow"])
-def test_engine_pins_are_the_last_word(
-    events: list[InstallEvent], shipped_pins: dict[str, str], name: str
-) -> None:
+def test_engine_pins_are_the_last_word(events: list[InstallEvent], shipped_pins: dict[str, str], name: str) -> None:
     last = _last_constraint(events, name)
     assert last is not None, f"nothing in the install step constrains {name}"
     _, constraint = last
@@ -334,9 +319,7 @@ def test_engine_pins_are_the_last_word(
 # ---------------------------------------------------------------------------
 
 
-def test_loom_duckdb_pins_are_the_last_word(
-    events: list[InstallEvent], shipped_pins: dict[str, str]
-) -> None:
+def test_loom_duckdb_pins_are_the_last_word(events: list[InstallEvent], shipped_pins: dict[str, str]) -> None:
     """Every pin in the shipped requirements must survive to the end of install.
 
     A pin whose LAST constraint comes from somewhere else is a pin the tests do
@@ -358,8 +341,7 @@ def test_loom_duckdb_pins_are_the_last_word(
 
     assert not skew, (
         "tests/loom_duckdb would run against a different stack than the image ships "
-        "(#2615). Install apps/loom-duckdb/requirements.txt LAST.\n  - "
-        + "\n  - ".join(skew)
+        "(#2615). Install apps/loom-duckdb/requirements.txt LAST.\n  - " + "\n  - ".join(skew)
     )
 
 
@@ -378,8 +360,7 @@ def test_no_later_pin_fights_the_shipped_fastapi(events: list[InstallEvent]) -> 
         if "starlette" in event.constraints and not event.label.startswith("pip install -r")
     ]
     assert not offenders, (
-        "an independent starlette pin decides which fastapi generation CI measures "
-        "(#2615): " + "; ".join(offenders)
+        "an independent starlette pin decides which fastapi generation CI measures (#2615): " + "; ".join(offenders)
     )
 
 
@@ -469,6 +450,19 @@ class TestPinParsing:
             "uvicorn": "0.51.0",
             "duckdb": "1.5.5",
         }
+
+    def test_a_pin_whose_marker_is_false_here_is_ignored(self) -> None:
+        # Two mutually exclusive pins, one per interpreter side. Whatever python
+        # runs this, exactly ONE applies, so the parse must return exactly the
+        # matching one (swapping the markers' sides, or ignoring them so the
+        # later line wins, turns this RED on one of the two interpreter sides).
+        on_new = sys.version_info >= (3, 11)
+        parsed = parse_pins(
+            'duckdb==2.0.1; python_version >= "3.11"\n'
+            'duckdb==1.5.6; python_version < "3.11"\n'
+            'never==9.9.9; python_version < "1.0"\n'
+        )
+        assert parsed == {"duckdb": "2.0.1" if on_new else "1.5.6"}
 
     def test_ranges_are_not_treated_as_pins(self) -> None:
         assert parse_pins("fastapi>=0.115.0,<1.0.0\nstarlette>=0.40,<0.42\n") == {}

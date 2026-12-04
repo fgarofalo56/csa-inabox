@@ -34,6 +34,8 @@ import sys
 from importlib import metadata
 from pathlib import Path
 
+from packaging.markers import Marker
+
 #: ``name[extra1,extra2]==1.2.3`` -> ("name", "1.2.3"). Environment markers
 #: (``; python_version < "3.11"``) and trailing comments are tolerated and
 #: stripped by the caller before this is applied.
@@ -66,7 +68,16 @@ def parse_pins(text: str) -> dict[str, str]:
     for raw in text.splitlines():
         # Strip inline comments, then environment markers, then a trailing
         # line-continuation backslash, then whitespace.
-        line = raw.split("#", 1)[0].split(";", 1)[0].strip()
+        line, _, marker = raw.split("#", 1)[0].partition(";")
+        line = line.strip()
+        # A pin whose marker is FALSE on this interpreter does not apply here.
+        # Ignoring the marker made the last of two mutually exclusive pins
+        # (`duckdb==2.0.1; python_version >= "3.11"` / `duckdb==1.5.6;
+        # python_version < "3.11"`) always win, so the guard reported SKEW on
+        # every interpreter that is not the one the last line targets.
+        marker = marker.strip().rstrip("\\").strip()
+        if marker and not Marker(marker).evaluate():
+            continue
         if line.endswith("\\"):
             line = line[:-1].strip()
         if not line or line.startswith("-"):
