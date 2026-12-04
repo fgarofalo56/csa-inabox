@@ -489,7 +489,7 @@ jobs:
           echo "::notice::provision OK — ${FUNCTION_APP_NAME} now exists in ${FUNCTION_APP_RG} (state: $(printf '%s' "$NEW_STATE" | tr -d '\r')). The code deploy follows."
 
       - name: Deploy to Azure Functions
-        uses: Azure/functions-action@c9cc8ee93d1285e2a17312cc8357dc1775955272 # v1
+        uses: Azure/functions-action@c5060b3b8bb1ebbcb531abd00c822ecbaa8ea656 # v1
         with:
           app-name: ${{ env.FUNCTION_APP_NAME }}
           package: ${{ env.FUNCTION_PATH }}
