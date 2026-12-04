@@ -13,6 +13,7 @@ import { RestAksRunCommand, type AksRunCommand, type AksTarget, type RunCommandR
 import type { TenantArmConfig } from './tenant-arm-config.js';
 import type { TenantArm } from './tenant-arm.js';
 import {
+  DESCRIPTOR_JOB_DEADLINE_SECONDS,
   dicomNames,
   hashGrantSteps,
   readHashGrantSteps,
@@ -26,6 +27,7 @@ import {
 import { gatewayApplyScript, renderGatewayManifest } from './dicom-tenant-gateway.js';
 import { armEngineTarget, armStampTarget, ENGINE_NAMESPACE, ensurePrincipalSteps, excerpt, readPrincipalSteps, removePrincipalSteps, type EngineTarget, type PgSqlRunner } from './fhir-engine-host.js';
 import { JobFailure } from './types.js';
+import { describeRolloutOutcome, endedOnWaitTimer, ROLLOUT_CHUNK_SECONDS, waitForRollout } from './rollout-wait.js';
 
 
 const IMAGE_BY_DIGEST = /^[a-z0-9][a-z0-9.\-/:_]{0,200}@sha256:[0-9a-f]{64}$/;
@@ -191,10 +193,24 @@ export class RunCommandDicomEngineHost implements DicomEngineHost {
     const n = dicomNames(spec.tenantId);
     const secs = this.o.rolloutSeconds ?? DEFAULT_ROLLOUT_SECONDS;
     const manifest = renderDicomManifest({ spec, images: this.images(), namespace: this.ns, postgresFqdn: t.postgresFqdn, placement: this.o.placement });
-    const r = await this.o.run.run(t, applyScript(manifest, { namespace: this.ns, ldapSecret: n.ldapSecret, ldap: n.ldap, rolloutSeconds: secs }));
+    // The wait inside the apply command is at most one chunk, so the command can never outlive the client's poll budget; the rest of
+    // the budget, if the first chunk ended on kubectl's own timer, is spent in bounded rollout-status commands.
+    const first = Math.min(secs, ROLLOUT_CHUNK_SECONDS);
+    const r = await this.o.run.run(t, applyScript(manifest, { namespace: this.ns, ldapSecret: n.ldapSecret, ldap: n.ldap, rolloutSeconds: first }), { timeoutSeconds: first });
     if (r.exitCode === 0) return;
     if (!r.logs.includes('LOOM_APPLIED=1')) throw this.failure('dicom_apply_failed', `applying the DICOM engine manifest for ${spec.tenantId} failed`, r);
-    throw this.failure('dicom_ldap_rollout_failed', `the DICOM manifest for ${spec.tenantId} was applied but statefulset/${n.ldap} did not finish rolling out within ${secs} s; the cause is NOT established`, r);
+    if (endedOnWaitTimer(r) && secs > first) {
+      await this.awaitRollout(t, `statefulset/${n.ldap}`, secs - first, 'dicom_ldap_rollout_failed', `the DICOM manifest for ${spec.tenantId} was applied but`, `the cause is NOT established`);
+      return;
+    }
+    throw this.failure('dicom_ldap_rollout_failed', `the DICOM manifest for ${spec.tenantId} was applied but statefulset/${n.ldap} did not finish rolling out within ${first} s; the cause is NOT established`, r);
+  }
+
+  /** Bounded chunked wait for one workload; throws a JobFailure whose text says whether it was merely incomplete or reported failed. */
+  private async awaitRollout(t: AksTarget, resource: string, totalSeconds: number, code: string, prefix: string, suffix: string): Promise<void> {
+    const res = await waitForRollout(this.o.run, t, resource, this.ns, totalSeconds);
+    if (res.state === 'ready') return;
+    throw this.failure(code, `${prefix} ${resource} ${describeRolloutOutcome(res, totalSeconds)}; ${suffix}`, res.last);
   }
 
   /**
@@ -204,7 +220,8 @@ export class RunCommandDicomEngineHost implements DicomEngineHost {
    * under that retry (#5555 first live run: "Found 2 pods").
    */
   private async runJobToCompletion(target: AksTarget, jobName: string): Promise<{ ok: boolean; logs: string }> {
-    const maxPolls = this.o.jobMaxPolls ?? 60;
+    // Derived from the Job's own activeDeadlineSeconds (+60 s for status-read latency), never a constant that can be shorter than it.
+    const maxPolls = this.o.jobMaxPolls ?? descriptorJobPolls(this.o.jobPollMs ?? 6000);
     try {
       for (let k = 0; k < maxPolls; k++) {
         await this.sleep(this.o.jobPollMs ?? 6000);
@@ -258,10 +275,13 @@ export class RunCommandDicomEngineHost implements DicomEngineHost {
     const t = await this.resolve(spec.tenantId);
     const n = dicomNames(spec.tenantId);
     const secs = this.o.rolloutSeconds ?? DEFAULT_ROLLOUT_SECONDS;
-    const r = await this.o.run.run(t, `set -e\n${restart ? `kubectl rollout restart deployment/${n.archive} -n ${this.ns}\n` : ''}kubectl rollout status deployment/${n.archive} -n ${this.ns} --timeout=${secs}s`);
-    if (r.exitCode !== 0) {
-      throw this.failure('dicom_archive_rollout_failed', `deployment/${n.archive} did not finish rolling out within ${secs} s; whether the archive serves is NOT established (the usual causes are the image lacking the PostgreSQL Entra datasource plugin, or the descriptor)`, r);
+    // The restart is its own command (sent once); the wait is a bounded loop of short commands, because a first dcm4chee JVM boot
+    // can outlive one runCommand (#5555, run 47251417420: 420 s wait vs a 300 s client budget).
+    if (restart) {
+      const rs = await this.o.run.run(t, `kubectl rollout restart deployment/${n.archive} -n ${this.ns}`);
+      if (rs.exitCode !== 0) throw this.failure('dicom_archive_rollout_failed', `restarting deployment/${n.archive} failed`, rs);
     }
+    await this.awaitRollout(t, `deployment/${n.archive}`, secs, 'dicom_archive_rollout_failed', '', 'whether the archive serves is NOT established (the usual causes are the image lacking the PostgreSQL Entra datasource plugin, or the descriptor)');
   }
 
   async applyGateway(spec: DicomEngineSpec): Promise<void> {
@@ -275,10 +295,7 @@ export class RunCommandDicomEngineHost implements DicomEngineHost {
     const t = await this.resolve(spec.tenantId);
     const n = dicomNames(spec.tenantId);
     const secs = this.o.gatewayRolloutSeconds ?? DEFAULT_GATEWAY_ROLLOUT_SECONDS;
-    const r = await this.o.run.run(t, `kubectl rollout status deployment/${n.gateway} -n ${this.ns} --timeout=${secs}s`);
-    if (r.exitCode !== 0) {
-      throw this.failure('dicom_gateway_rollout_failed', `deployment/${n.gateway} did not finish rolling out within ${secs} s; whether the gateway serves is NOT established (the usual causes are the image pull or a rejected environment value)`, r);
-    }
+    await this.awaitRollout(t, `deployment/${n.gateway}`, secs, 'dicom_gateway_rollout_failed', '', 'whether the gateway serves is NOT established (the usual causes are the image pull or a rejected environment value)');
   }
 
   async removeGateway(tenantId: string): Promise<void> {
@@ -387,4 +404,9 @@ export function loadDicomEngineConfig(_cloud: Cloud, env: NodeJS.ProcessEnv = pr
     if (!IMAGE_BY_DIGEST.test(v)) throw new ConfigError(`${k} must be pinned by digest (name@sha256:<64 hex>)`);
   }
   return { archiveImage, ldapImage, gatewayImage, placement: loadEnginePlacement(env) };
+}
+
+/** Status polls needed to outlast the descriptor Job's activeDeadlineSeconds (+60 s). At the default 6 s that is 110 (was a fixed 60 = 360 s against a 600 s Job). */
+export function descriptorJobPolls(pollMs: number): number {
+  return Math.ceil(((DESCRIPTOR_JOB_DEADLINE_SECONDS + 60) * 1000) / Math.max(1, pollMs));
 }
