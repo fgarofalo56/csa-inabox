@@ -25,6 +25,19 @@ This file is maintained automatically by
 [Conventional Commits](https://www.conventionalcommits.org/). See
 [RELEASE.md](RELEASE.md) for the release process.
 
+## [0.125.1](https://github.com/fgarofalo56/csa-inabox/compare/csa-inabox-v0.125.0...csa-inabox-v0.125.1) (2026-12-04)
+
+
+### Bug Fixes
+
+* **health:** runCommand waits are derived from each command's own timeout (dcm4chee first boot outlived the 300 s client budget) ([#5643](https://github.com/fgarofalo56/csa-inabox/issues/5643)) ([fc669f4](https://github.com/fgarofalo56/csa-inabox/commit/fc669f49fb4b51bfeaab75c375683ca3d6ce4ec5)), closes [#5555](https://github.com/fgarofalo56/csa-inabox/issues/5555)
+
+
+### Continuous Integration
+
+* CI_RUNNER settings guard skips explicitly on Dependabot runs that cannot read variables ([#5641](https://github.com/fgarofalo56/csa-inabox/issues/5641)) ([f71d5a8](https://github.com/fgarofalo56/csa-inabox/commit/f71d5a816998511885c4665fcd6c379ed2dea17e))
+* **deps:** hold datafusion majors for loom-directlake until deltalake-core supports arrow 60 ([#5642](https://github.com/fgarofalo56/csa-inabox/issues/5642)) ([0a39aff](https://github.com/fgarofalo56/csa-inabox/commit/0a39aff10013bb68c96662f3d0dfb8ffae5506d5))
+
 ## [0.125.0](https://github.com/fgarofalo56/csa-inabox/compare/csa-inabox-v0.124.0...csa-inabox-v0.125.0) (2026-12-04)
 
 
