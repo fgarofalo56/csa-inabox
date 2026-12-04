@@ -14,8 +14,9 @@ import { loadIngressCertConfig, scheduleIngressCert } from './tls/ingress-cert.j
 import { StampIngressTrust } from './tls/stamp-trust.js';
 import { loadTenantArmConfig, tenantArmFromConfig } from './jobs/tenant-arm-config.js';
 import { dicomHostsFromConfig } from './jobs/dicom-tenant-storage.js';
+import { dicomEngineHostFromConfig, loadDicomEngineConfig } from './jobs/dicom-tenant-host.js';
 import { fhirEngineHostFromConfig, loadFhirEngineConfig } from './jobs/fhir-engine-config.js';
-import { loadStampSelfRegistration, scheduleStampSelfRegistration } from './registry/self-register.js';
+import { assertStampBaseMatchesTokenAudience, loadStampSelfRegistration } from './registry/self-register.js';
 import { scheduleEngineReconcile } from './jobs/fhir-engine-reconcile.js';
 
 // One JSON line per event. Fields are ids, counts and status codes only: no
@@ -31,13 +32,16 @@ function main(): void {
   let tlsCfg;
   let stampCfg;
   let engineCfg;
+  let dicomCfg;
   try {
     cfg = loadConfig();
     authCfg = loadAuthServerConfig(cfg.cloud);
     tenantCfg = loadTenantArmConfig(cfg.cloud);
     tlsCfg = loadIngressCertConfig(cfg.cloud);
     stampCfg = loadStampSelfRegistration(cfg.cloud);
+    assertStampBaseMatchesTokenAudience(stampCfg, authCfg.fhirEdgeBase);
     engineCfg = loadFhirEngineConfig(cfg.cloud);
+    dicomCfg = loadDicomEngineConfig(cfg.cloud);
   } catch (e) {
     process.stderr.write(`loom-health-cp: ${e instanceof ConfigError ? authoredMessage(e) : 'invalid configuration'}\n`);
     process.exit(1);
@@ -60,6 +64,14 @@ function main(): void {
   } else {
     log('fhir_engine.disabled', { reason: !engineCfg ? 'LOOM_HEALTH_CP_FHIR_IMAGE and LOOM_HEALTH_CP_PG_CLIENT_IMAGE unset' : 'LOOM_HEALTH_CP_PDP_URL unset (an engine without a PDP answers 503)' });
   }
+  // W3-4: the per-tenant DICOM engine. OFF unless all three digest-pinned DICOM images are set (and the FHIR host exists: it provides the PG runner
+  // and the pg client image). The deploy sets them only once the archive image carries the PostgreSQL Entra datasource plugin.
+  let dicomEngineHost;
+  if (fhirEngineHost && engineCfg && dicomCfg) {
+    dicomEngineHost = dicomEngineHostFromConfig(dicomCfg, engineCfg.pgClientImage, tenantCfg, cfg.authorityHost, cfg.pdpUrl, { stamps: stores.stamps, tenants: stores.tenants, arm: tenantArm }, fhirEngineHost);
+  } else {
+    log('dicom_engine.disabled', { reason: !dicomCfg ? 'LOOM_HEALTH_CP_DICOM_IMAGE, LOOM_HEALTH_CP_DICOM_LDAP_IMAGE and LOOM_HEALTH_CP_DICOM_GATEWAY_IMAGE unset' : 'the FHIR engine host is off, and it provides the PostgreSQL runner' });
+  }
   // Interim until #5495 (Front Door + a trusted cert): the AS patient search trusts the self-signed ingress
   // certificate THIS control plane issued, for the stamp ingress origin only (tls/stamp-trust.ts).
   const stampTrust = tlsCfg ? new StampIngressTrust({ fqdn: tlsCfg.fqdn, log }) : undefined;
@@ -77,7 +89,7 @@ function main(): void {
     tenantArm,
     fhirEngine,
     // W3-2: DICOM storage jobs; the content-hash table needs the PG Job runner, which is the FHIR engine host, so they are on together.
-    dicom: fhirEngineHost ? dicomHostsFromConfig(tenantCfg, cfg.authorityHost, fhirEngineHost) : undefined,
+    dicom: fhirEngineHost ? { ...dicomHostsFromConfig(tenantCfg, cfg.authorityHost, fhirEngineHost), engine: dicomEngineHost } : undefined,
     log,
   });
   const server = createServer((req, res) => {
@@ -104,8 +116,8 @@ function main(): void {
   // #5377: register this stamp in our own registry and mark it healthy once its deployment reads back. A failure
   // is logged and retried on a timer; the server is already listening and keeps serving.
   let stopSelfRegister = (): void => {};
-  if (stampCfg) {
-    stopSelfRegister = scheduleStampSelfRegistration({ registry: app.registry, arm: tenantArm, log }, stampCfg);
+  if (stampCfg && app.scheduleSelfRegistration) {
+    stopSelfRegister = app.scheduleSelfRegistration(stampCfg);
   } else {
     log('stamp.self_register_disabled', { reason: 'LOOM_HEALTH_CP_STAMP_ID unset' });
   }
@@ -118,6 +130,14 @@ function main(): void {
     log('engine_reconcile.disabled', { reason: 'the fhir-tenant job kinds are not registered (see fhir_engine.disabled)' });
   }
 
+  // #5627: re-apply DICOM engines whose gateway carries a different placement than this control plane renders (startup + timer).
+  let stopDicomPlacement = (): void => {};
+  if (app.reconcileDicomPlacement) {
+    stopDicomPlacement = scheduleEngineReconcile(app.reconcileDicomPlacement, log);
+  } else {
+    log('dicom_placement.disabled', { reason: 'the DICOM engine host is off (see dicom_engine.disabled)' });
+  }
+
   // Pick up queued jobs and fail leases left behind by a crashed replica.
   const sweep = setInterval(() => {
     app.jobs.tick().catch((e: unknown) => log('job.sweep_error', { error: e instanceof Error ? e.name : 'unknown' }));
@@ -128,6 +148,7 @@ function main(): void {
     clearInterval(sweep);
     stopSelfRegister();
     stopReconcile();
+    stopDicomPlacement();
     server.close(() => {
       app.jobs.idle().finally(() => process.exit(0));
     });

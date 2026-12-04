@@ -77,6 +77,32 @@ console):
 | IL5, DoD | none (Front Door is disabled) | Supported-in-code with a **known gap**: the issuer falls back to the stamp ingress URL, which has no path to the control plane. The workflow emits `::warning::issuer unreachable: no Front Door on this boundary`. An Application Gateway path is a tracked follow-up |
 | GCC | Front Door | Supported-in-code, never exercised (no GCC tenant) |
 
+## The stamp base URL: one value, reconciled on start (#5591)
+
+Three things are built from the stamp's FHIR base: the token audience
+(`LOOM_HEALTH_CP_FHIR_BASE_URL` + `/<tenant>/fhir`, read from the control plane
+environment), each engine's `HAPI_FHIR_SERVER_ADDRESS`, and the PDP bundle
+bases (both read from the stamp registry's `baseUrl`). An engine denies any
+token whose `aud` is not its own base (`audience-mismatch`), so these must be
+the same value. When a deploy moves the base (the switch to Front Door was the
+first), nothing the operator does is needed:
+
+- **Self-registration reconciles.** On start the control plane compares
+  `LOOM_HEALTH_CP_STAMP_BASE_URL` with the registered stamp. If they differ on a
+  `healthy` or `creating` stamp it updates `baseUrl` (log `stamp.base_reconciled`
+  with `before` and `after`), submits `routing.publish`, and submits
+  `fhir-tenant.create` (the idempotent ensure) for every non-destroying tenant of
+  that stamp, so each engine restarts on the new address. Equal values do nothing.
+  Paused, draining and evacuated stamps are an operator's and are never touched.
+- **The two env values must be equal.** The control plane refuses to start, naming
+  both values, when `LOOM_HEALTH_CP_FHIR_BASE_URL` and
+  `LOOM_HEALTH_CP_STAMP_BASE_URL` differ, rather than mint tokens no engine accepts.
+- **Detected without a token.** HAPI reports its address as `implementation.url` in
+  the unauthenticated `/metadata`. The CRUD probe asserts it equals each minted
+  token's `aud` (step `impl_url`), and the deploy-health Front Door verify asserts
+  it is on the Front Door host for the tenant named by the repo variable
+  `LOOM_HEALTH_FHIR_VERIFY_TENANT` (unset: the run says NOT EXERCISED).
+
 ## Ingress TLS: self-signed by default, issued by the control plane
 
 With `healthConfig.tlsCertificateSecretUri` empty (the default on every param

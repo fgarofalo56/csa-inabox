@@ -152,7 +152,7 @@ _release_lease() {
     # No `|| true` (C24 / #3088): a re-lock that did not happen must not be
     # reported as one. The digest itself is already on stdout by then, so this
     # only converts a genuinely-unlocked registry into a non-zero exit.
-    if ! bash "$LEASE_SCRIPT" release --acr "$ACR"; then
+    if ! bash "$LEASE_SCRIPT" release --acr "$ACR" >&2; then
       echo "::error::resolve-acr-digest: the ACR firewall lease on '$ACR' could NOT be verified re-locked after the lookup. The registry may be PUBLICLY REACHABLE — see the acr-lease output above." >&2
       return 1
     fi
@@ -162,7 +162,7 @@ _release_lease() {
 
 if [ "$USE_LEASE" = "1" ] && [ -f "$LEASE_SCRIPT" ]; then
   if ! LOOM_ACR_LEASE_TTL_MINUTES="${LOOM_ACR_LEASE_TTL_MINUTES:-15}" \
-        bash "$LEASE_SCRIPT" acquire --acr "$ACR"; then
+        bash "$LEASE_SCRIPT" acquire --acr "$ACR" --read-only >&2; then
     echo "::error::resolve-acr-digest: could NOT acquire the ACR firewall lease on '$ACR', so the data plane is unreachable from this hosted runner and the existence of ${IMAGE} is UNPROVEN. Not probing anyway — a lookup that is guaranteed to fail would produce exactly the false verdict this script exists to prevent (#3090). See the acr-lease output above for the reason." >&2
     exit 4
   fi

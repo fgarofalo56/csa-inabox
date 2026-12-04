@@ -21,7 +21,8 @@
 //     healthEnabled=true adminEntraGroupId=<group> controlPlaneConfig=@cp.json
 //
 // One stamp = one resource group (ADR-005): rg-csa-loom-health-<stamp>-<region>.
-// healthConfig keys (all optional): stampName, profile (dev|S|M|L), location,
+// healthConfig keys (all optional): dicomEngine (bool, default false; #5555 per-stamp DICOM engine delivery), enginesPoolMin / enginesPoolMax (int, default the
+//   profile's: dev 1 and 3; #5627 autoscaling engines node pool; max 0 omits it), stampName, profile (dev|S|M|L), location,
 //   pairedLocation, adminEntraGroupId, vnetAddressPrefix, egressMode
 //   ('firewall'|'loadBalancer'), postgresHa, useAvailabilityZones, kubernetesVersion,
 //   acrLoginServer, extraAllowedFqdns, extraDnsLinkVnetIds, tlsCertificateSecretUri,
@@ -99,6 +100,21 @@ param issuedTlsSecretUri string = ''
 @maxLength(71)
 param fhirImageDigest string = ''
 
+@description('#5555 (W3-4): the sha256 digest (sha256:<64 lowercase hex>) of loom-health-dicom:<controlPlaneConfig.imageTag> in the hub registry. Used ONLY when healthConfig.dicomEngine is true; ignored (and not rendered) otherwise. With the flag on, all three DICOM digests are required and a missing or malformed one FAILS the deployment: the control plane carries all three DICOM image envs or none.')
+@maxLength(71)
+param dicomImageDigest string = ''
+
+@description('#5555 (W3-4): true (default) = with healthConfig.dicomEngine on, all three DICOM digests are REQUIRED and a missing one fails the render. false is set ONLY by the deploy-health what-if step, which resolves no digests (as it resolves no FHIR digest): the DICOM images are then not rendered at all, never a tag or a made-up digest, and the preview says so. Never pass false to a deployment that creates.')
+param dicomDigestsRequired bool = true
+
+@description('#5555 (W3-4): the sha256 digest of loom-health-dicom-ldap:<controlPlaneConfig.imageTag>. See dicomImageDigest.')
+@maxLength(71)
+param dicomLdapImageDigest string = ''
+
+@description('#5555 (W3-4): the sha256 digest of loom-health-dicom-gateway:<controlPlaneConfig.imageTag>. See dicomImageDigest.')
+@maxLength(71)
+param dicomGatewayImageDigest string = ''
+
 @description('#5495 decision 3: lock the stamp App Gateway public listener to Front Door only (the gateway subnet NSG drops the Internet allow for 80/443 and denies Internet inbound). Ignored unless the FHIR route through Front Door is deployed (controlPlaneConfig.frontDoor). deploy-health.yml passes true only after a fail-closed read of the FHIR path through Front Door, and keeps it true on a stamp that is already locked: a redeploy without it would re-open the public listener.')
 param publicListenerLocked bool = false
 
@@ -162,6 +178,9 @@ module healthStamp 'modules/health/stamp.bicep' = if (healthDeploy) {
     wafClientRateLimitPerMinute: int(healthConfig.?wafClientRateLimitPerMinute ?? 6000)
     auditRetentionDays: int(healthConfig.?auditRetentionDays ?? 2190)
     logRetentionDays: int(healthConfig.?logRetentionDays ?? 90)
+    // #5627: engines node pool bounds; -1 = the profile default (dev: 1 to 3).
+    enginesPoolMin: int(healthConfig.?enginesPoolMin ?? -1)
+    enginesPoolMax: int(healthConfig.?enginesPoolMax ?? -1)
     tags: tags
   }
 }
@@ -344,6 +363,23 @@ var cpFhirImage = !pdpDeploy
           ? '${cpAcrLoginServer}/loom-health-fhir@${fhirImageDigest}'
           : fail('fhirImageDigest must be sha256:<64 lowercase hex> (deploy-health.yml resolves it from loom-health-fhir:<imageTag>); refusing to deploy a malformed FHIR engine image reference')))
 
+// #5555 (W3-4): DICOM engine delivery is a per-stamp opt-in (operator decision 2026-12-02): healthConfig.dicomEngine, default false,
+// true only in health-params/commercial-health.bicepparam. Commercial-only; Gov supported-in-code, never exercised (#5123).
+// Flag off = the three DICOM envs are NOT rendered, so the control plane env is byte-identical to a stamp that never had them.
+// Flag on = all three digests must be exactly 'sha256:' + 64 lowercase hex, else the deployment FAILS (no tag fallback, no partial set).
+var dicomEngineEnabled = bool(healthConfig.?dicomEngine ?? false)
+var dicomDigestsIn = [dicomImageDigest, dicomLdapImageDigest, dicomGatewayImageDigest]
+var dicomDigestsValid = length(filter(dicomDigestsIn, d => length(d) == 71 && startsWith(d, 'sha256:') && empty(filter(map(range(0, 64), i => substring(d, 7 + i, 1)), c => !contains('0123456789abcdef', c))))) == 3
+var cpDicomImages = (!cpDeploy || !dicomEngineEnabled || !dicomDigestsRequired)
+  ? { archive: '', ldap: '', gateway: '' }
+  : (dicomDigestsValid
+      ? {
+          archive: '${cpAcrLoginServer}/loom-health-dicom@${dicomImageDigest}'
+          ldap: '${cpAcrLoginServer}/loom-health-dicom-ldap@${dicomLdapImageDigest}'
+          gateway: '${cpAcrLoginServer}/loom-health-dicom-gateway@${dicomGatewayImageDigest}'
+        }
+      : fail('healthConfig.dicomEngine is true, so dicomImageDigest, dicomLdapImageDigest and dicomGatewayImageDigest must ALL be sha256:<64 lowercase hex> (deploy-health.yml resolves and cosign-verifies them from loom-health-dicom, loom-health-dicom-ldap, loom-health-dicom-gateway); refusing to deploy a partial or malformed DICOM image set'))
+
 module healthControlPlane 'modules/health/control-plane.bicep' = if (cpDeploy) {
   name: 'lhds-control-plane-${healthStampName}'
   scope: healthRg
@@ -385,12 +421,18 @@ module healthControlPlane 'modules/health/control-plane.bicep' = if (cpDeploy) {
     // /v1/data/lhds/authz/decision itself. The full endpoint here doubled the path, OPA answered an undefined document
     // (200, no result), and every token-bearing FHIR request was a 503 (B3 probe run 45201088369).
     pdpUrl: pdpDeploy ? pdpBaseUrl : ''
+    // #5627: where tenant engines schedule. Empty strings (no engines pool) make the control plane render no selector.
+    engineNodeLabel: healthStamp!.outputs.stamp.aksEnginesNodeLabel
+    engineNodeTaint: healthStamp!.outputs.stamp.aksEnginesNodeTaint
     // #5422 B2d: the images the control plane's fhir-tenant.* jobs deliver, emitted only with the PDP (an engine without a
     // PDP answers 503, and main.ts registers the jobs only when both images AND the PDP url are set). The FHIR image is
     // DIGEST-pinned when deploy-health passes fhirImageDigest (#5439; cpFhirImage above): build-fiab-images-acr-tasks.yml
     // pushes loom-health-fhir under the same tag as loom-health-cp, so the two are one release, and the digest is that tag's
     // content at deploy time. The PG client image is DIGEST-pinned from pg-client-image.json, the file deploy-health imports.
     fhirImage: cpFhirImage
+    dicomImage: cpDicomImages.archive
+    dicomLdapImage: cpDicomImages.ldap
+    dicomGatewayImage: cpDicomImages.gateway
     pgClientImage: pdpDeploy ? '${cpAcrLoginServer}/${pgClientImageSpec.acrRepository}@${pgClientImageSpec.digest}' : ''
     workspaceId: healthStamp!.outputs.stamp.lawId
     tags: tags
@@ -652,6 +694,10 @@ output healthControlPlaneState object = cpDeploy ? {
   authFederatedCredential: healthControlPlane!.outputs.authFederatedCredential
   // #5439: the FHIR engine reference the control plane was given (digest-pinned when deploy-health passed fhirImageDigest; empty without the PDP). deploy-health reads it back after phase 2.
   fhirImage: cpFhirImage
+  // #5555: the DICOM engine references the control plane was given (all empty when healthConfig.dicomEngine is false). deploy-health reads them back.
+  dicomImage: cpDicomImages.archive
+  dicomLdapImage: cpDicomImages.ldap
+  dicomGatewayImage: cpDicomImages.gateway
 } : {
   deployed: false
   platform: cpPlatform

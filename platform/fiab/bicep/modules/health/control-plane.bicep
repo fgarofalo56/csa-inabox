@@ -138,8 +138,23 @@ param stampBaseUrl string = ''
 @description('In-cluster BASE url of the stamp PDP (no path: the engine appends /v1/data/lhds/authz/decision), emitted as LOOM_HEALTH_CP_PDP_URL for the tenant engine config. Empty = PDP not deployed, no env emitted.')
 param pdpUrl string = ''
 
+@description('#5627: `key=value` label of the stamp engines node pool, emitted as LOOM_HEALTH_CP_ENGINE_NODE_LABEL so tenant engines select it. Empty = the stamp has no engines pool and no env is emitted (engines then schedule anywhere).')
+param engineNodeLabel string = ''
+
+@description('#5627: `key=value:effect` taint of the engines pool, emitted as LOOM_HEALTH_CP_ENGINE_NODE_TAINT so engines tolerate it. Empty = untainted pool, no env.')
+param engineNodeTaint string = ''
+
 @description('Hub-ACR reference of the HAPI FHIR engine image (loom-health-fhir), emitted as LOOM_HEALTH_CP_FHIR_IMAGE. Digest-pinned (<acr>/loom-health-fhir@sha256:<hex>) when deploy-health passes health.bicep fhirImageDigest (#5439), else tag-pinned. The control plane refuses :latest and a malformed digest. Empty = no env emitted.')
 param fhirImage string = ''
+
+@description('#5555 (W3-4): digest-pinned hub-ACR reference of the DICOM archive image (loom-health-dicom), emitted as LOOM_HEALTH_CP_DICOM_IMAGE. The three DICOM images are emitted together or not at all; empty = none.')
+param dicomImage string = ''
+
+@description('#5555 (W3-4): digest-pinned reference of loom-health-dicom-ldap, emitted as LOOM_HEALTH_CP_DICOM_LDAP_IMAGE. See dicomImage.')
+param dicomLdapImage string = ''
+
+@description('#5555 (W3-4): digest-pinned reference of loom-health-dicom-gateway, emitted as LOOM_HEALTH_CP_DICOM_GATEWAY_IMAGE. See dicomImage.')
+param dicomGatewayImage string = ''
 
 @description('Digest-pinned hub-ACR reference (repo@sha256:...) of the PG client image the engine role job runs, emitted as LOOM_HEALTH_CP_PG_CLIENT_IMAGE. Empty = no env emitted.')
 param pgClientImage string = ''
@@ -515,17 +530,30 @@ var pdpEnv = empty(pdpUrl) ? [] : [
   { name: 'LOOM_HEALTH_CP_PDP_URL', value: pdpUrl }
 ]
 
+// #5627: engines node pool placement. Both absent on a stamp without the pool, so the control plane renders no nodeSelector.
+var enginePlacementEnv = concat(
+  empty(engineNodeLabel) ? [] : [{ name: 'LOOM_HEALTH_CP_ENGINE_NODE_LABEL', value: engineNodeLabel }],
+  empty(engineNodeLabel) || empty(engineNodeTaint) ? [] : [{ name: 'LOOM_HEALTH_CP_ENGINE_NODE_TAINT', value: engineNodeTaint }]
+)
+
 // #5422 B2d: the FHIR engine host needs BOTH images (it throws on one), so they are emitted together or not at all.
 var engineImageEnv = (empty(fhirImage) || empty(pgClientImage)) ? [] : [
   { name: 'LOOM_HEALTH_CP_FHIR_IMAGE', value: fhirImage }
   { name: 'LOOM_HEALTH_CP_PG_CLIENT_IMAGE', value: pgClientImage }
 ]
 
+// #5555 (W3-4): all three DICOM images or none (a partial set would deliver an engine the control plane cannot stand up).
+var dicomImageEnv = (empty(dicomImage) || empty(dicomLdapImage) || empty(dicomGatewayImage)) ? [] : [
+  { name: 'LOOM_HEALTH_CP_DICOM_IMAGE', value: dicomImage }
+  { name: 'LOOM_HEALTH_CP_DICOM_LDAP_IMAGE', value: dicomLdapImage }
+  { name: 'LOOM_HEALTH_CP_DICOM_GATEWAY_IMAGE', value: dicomGatewayImage }
+]
+
 var pdpSigningEnv = empty(pdpSigningKeyId) ? [] : [
   { name: 'LOOM_HEALTH_CP_PDP_SIGNING_KEY_ID', value: pdpSigningKeyId }
 ]
 
-var cpEnv = concat(authEnv, tlsEnv, stampEnv, pdpEnv, engineImageEnv, pdpSigningEnv, [
+var cpEnv = concat(authEnv, tlsEnv, stampEnv, pdpEnv, engineImageEnv, dicomImageEnv, pdpSigningEnv, enginePlacementEnv, [
   { name: 'PORT', value: string(servicePort) }
   { name: 'LOOM_HEALTH_CP_CLOUD', value: cloudName }
   { name: 'LOOM_HEALTH_CP_TENANT_ID', value: entraTenantId }

@@ -329,7 +329,10 @@ test('the derived verify set is the roll ∪ contract images, and EXCLUDES loom-
   // 17 -> 18 in #3291: loom-directlake joined the deploy contract when
   // admin-plane/main.bicep started deploying it DEFAULT-ON, so it is now an
   // image the roll must signature-verify like any other.
-  assert.equal(apps.length, 18);
+  // 18 -> 19 in #5524: loom-prpt-renderer is BOTH a ROLL_APPS member and a
+  // contract image (appImageTags.prptRenderer), so it is verified before the roll.
+  assert.equal(apps.length, 19);
+  assert.ok(apps.includes('loom-prpt-renderer'), 'the renderer is rolled and in the contract: it must be signature-verified');
   assert.ok(!apps.includes('loom-uat'), 'loom-uat must not be roll-blocking');
   // Non-weakening: every app the roll actually ships is still in the set.
   for (const app of [

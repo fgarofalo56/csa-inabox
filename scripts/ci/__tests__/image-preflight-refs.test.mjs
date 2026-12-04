@@ -248,6 +248,11 @@ test('commercial.bicepparam + the live running set => exactly the unpinned apps 
   assert.deepEqual(r.unpinned, [
     'loom-copilot-maf:v0.1',
     'loom-duckdb:v0.1',
+    // #5524: the renderer is now bicep-owned and DEFAULT-ON, so the deploy pulls
+    // loom-prpt-renderer:v0.1. It is unpinned here because the live set above
+    // runs the hand-made loom-prpt-r3 (a different app name), not this one.
+    // Breaks if the prptRenderer key leaves commercial.bicepparam/APP_IMAGE_TAGS.
+    'loom-prpt-renderer:v0.1',
     'loom-risingwave:v0.1',
     'loom-unity:v0.1',
     'loom-trino:v0.1',
@@ -259,7 +264,8 @@ test('commercial.bicepparam + the live running set => exactly the unpinned apps 
   );
   assert.equal(r.pinned.length, 12);
   // 17 -> 18 with loom-directlake (#3291): 12 pinned + 6 unpinned.
-  assert.equal(r.refs.length, 18);
+  // 18 -> 19 with loom-prpt-renderer (#5524): 12 pinned + 7 unpinned.
+  assert.equal(r.refs.length, 19);
 });
 
 test('on GCC-High the SAME inputs additionally assert the maps tile server', () => {

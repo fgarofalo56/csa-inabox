@@ -153,6 +153,10 @@ jobs:
           - app: loom-risingwave
             context: ./apps/loom-risingwave
             dockerfile: Dockerfile
+          # #5524 — paginated-report renderer (DEFAULT-ON, admin-plane/main.bicep).
+          - app: loom-prpt-renderer
+            context: ./apps/fiab-prpt-renderer
+            dockerfile: Dockerfile
     steps:
       - uses: actions/checkout@v7.0.1
 

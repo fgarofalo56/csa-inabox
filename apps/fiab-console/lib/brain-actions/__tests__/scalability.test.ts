@@ -918,7 +918,7 @@ describe(`the COMMITTED ${SCALABILITY_SOURCE}`, () => {
     // min=max=1, and a cache scaled to zero is a cache emptied, which is the
     // #4257 shape. Elastic stays 21 and performable stays the same 7, which is
     // the check that this is one new pinned app and not a shift in the rest.
-    expect(derived.declarations.size).toBe(27);
+    expect(derived.declarations.size).toBe(28);
     expect(pinned.map(nameOf).sort()).toEqual([
       'iceberg-catalog',
       'loom-airflow',
@@ -934,8 +934,8 @@ describe(`the COMMITTED ${SCALABILITY_SOURCE}`, () => {
       'loom-trino',
       'loom-unity',
     ]);
-    expect(elastic).toHaveLength(20);
-    // 6 of 27 stay performable. The five apps from the generic `apps[]` loop are
+    expect(elastic).toHaveLength(21);
+    // 7 of 28 stay performable (#5524: loom-prpt-renderer, a stateless min-0/max-3 renderer, joined the keyed set as one more ELASTIC app: 27 -> 28, elastic 20 -> 21, pinned and unresolved unchanged). The five apps from the generic `apps[]` loop are
     // there because expanding that loop turned them from an UNBOUNDED population
     // hole into real, elastic declarations. `loom-console` is NOT among them —
     // the `self` arm refuses it. Over-refusal on a destructive action is the safe
@@ -947,6 +947,7 @@ describe(`the COMMITTED ${SCALABILITY_SOURCE}`, () => {
       'loom-mirroring',
       'loom-presidio-analyzer',
       'loom-presidio-anonymizer',
+      'loom-prpt-renderer',
     ]);
     expect(performable).not.toContain('loom-console');
     // THE ONE REMAINING POPULATION HOLE, and it is BOUNDED: the dlz-attach

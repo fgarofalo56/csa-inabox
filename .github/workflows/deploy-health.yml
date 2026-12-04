@@ -278,7 +278,15 @@ jobs:
           fi
           PLATFORM="$CP_PLATFORM_INPUT"
           if [ "$PLATFORM" = "auto" ]; then PLATFORM=containerApps; fi
+          # #5555: healthConfig.dicomEngine, read from the SAME compiled params health.bicep reads. Absent = false (health.bicep's
+          # `healthConfig.?dicomEngine ?? false`). Anything but a JSON boolean is an unknown and fails the run: it must not default.
+          DICOM_ENGINE=$(jq -r '.parametersJson | fromjson | .parameters.healthConfig.value.dicomEngine // false | if type == "boolean" then tostring else "INVALID" end' temp/params.json)
+          if [ "$DICOM_ENGINE" != "true" ] && [ "$DICOM_ENGINE" != "false" ]; then
+            echo "::error::$PF has healthConfig.dicomEngine that is not a boolean, so whether to deliver the DICOM engine images is unknown. Nothing was deployed."
+            exit 1
+          fi
           {
+            echo "dicom_engine=$DICOM_ENGINE"
             echo "pf=$PF"
             echo "hub_location=$HUB_LOCATION"
             echo "platform=$PLATFORM"
@@ -643,7 +651,7 @@ jobs:
             return 0
           }
           trap 'relock' EXIT
-          if ! LOOM_ACR_LEASE_TTL_MINUTES=15 bash scripts/csa-loom/acr-firewall-lease.sh acquire --acr "$ACR"; then
+          if ! LOOM_ACR_LEASE_TTL_MINUTES=15 bash scripts/csa-loom/acr-firewall-lease.sh acquire --acr "$ACR" --read-only; then
             echo "::error::COULD NOT CHECK the signature of $PIN: the registry firewall lease could not be acquired (see the acr-lease output above). This is not a claim that the image is unsigned. Nothing was deployed."
             exit 1
           fi
@@ -681,6 +689,113 @@ jobs:
           echo "digest=$DIGESTS" >> "$GITHUB_OUTPUT"
           echo "::notice::FHIR engine image pinned: $PIN (the content of $REF now, signature verified)."
           echo "FHIR engine image pinned: loom-health-fhir@$DIGESTS (resolved from $REF in $ACR, signature verified)." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Install cosign (DICOM engine image signature check)
+        if: ${{ steps.verdict.outputs.standdown != 'true' && inputs.run_mode == 'full' && steps.audiences.outputs.resolved == 'true' && steps.params.outputs.dicom_engine == 'true' }}
+        # Separate from the FHIR install above: that one runs only with Front Door, the DICOM engine does not depend on it.
+        run: bash scripts/ci/cosign-install-retry.sh --version v2.6.1
+
+      # #5555 (W3-4): the DICOM engine images, digest-pinned and signature-verified, ONLY when healthConfig.dicomEngine is true (Commercial
+      # dev01; Gov is supported-in-code, never exercised, #5123). The control plane carries all three (loom-health-dicom,
+      # loom-health-dicom-ldap, loom-health-dicom-gateway) or none, so this step is all-or-nothing and fails closed: any one image that is
+      # missing, unreadable, unsigned or unverifiable stops the run before anything is deployed. Same resolve + keyless cosign contract as
+      # the fhirdigest step above (signature BEFORE pin; build-fiab-images-acr-tasks.yml is the only producer). Flag off = skipped, no
+      # digest outputs, and health.bicep renders none of the DICOM envs.
+      - name: Resolve and verify the DICOM engine image digests (loom-health-dicom, -ldap, -gateway)
+        id: dicomdigest
+        if: ${{ steps.verdict.outputs.standdown != 'true' && inputs.run_mode == 'full' && steps.audiences.outputs.resolved == 'true' && steps.params.outputs.dicom_engine == 'true' }}
+        env:
+          ACR: ${{ steps.hub.outputs.acr }}
+          LOOM_ACR_LEASE_OPEN_SECONDS: '90'
+          SIGNER_RE: '^https://github\.com/${{ github.repository }}/\.github/workflows/build-fiab-images-acr-tasks\.yml@'
+        run: |
+          set -uo pipefail
+          set +e
+          TAG=v0.1
+          if [ -f temp/cp.json ]; then
+            TAG=$(jq -r '.imageTag // "v0.1"' temp/cp.json) || { echo "::error::could not read imageTag from temp/cp.json, so the DICOM engine tag to pin is unknown. Nothing was deployed."; exit 1; }
+          fi
+          LOGIN=$(jq -r '.acrLoginServer // ""' temp/cp.json 2> temp/dicom-login.err)
+          if [ -z "$LOGIN" ]; then
+            echo "::error::COULD NOT CHECK the DICOM image signatures: temp/cp.json has no acrLoginServer ($(head -c 200 temp/dicom-login.err)). Nothing was deployed."
+            exit 1
+          fi
+          DICOM_NAMES="loom-health-dicom loom-health-dicom-ldap loom-health-dicom-gateway"
+          for NAME in $DICOM_NAMES; do
+            REF="$NAME:$TAG"
+            bash scripts/ci/resolve-acr-digest.sh --acr "$ACR" --image "$REF" --lease > "temp/$NAME-digest.out" 2> "temp/$NAME-digest.err"
+            RC=$?
+            cat "temp/$NAME-digest.err"
+            case "$RC" in
+              0) ;;
+              3) echo "::error::MISSING: the registry answered and $REF is not in $ACR. The DICOM engine needs all three images. Build them: build-fiab-images-acr-tasks.yml with boundary set to this estate. Nothing was deployed."; exit 1 ;;
+              4) echo "::error::UNPROVEN: $ACR could not be read, so the digest of $REF is unknown. This is NOT a claim that the image is missing. Nothing was deployed; re-run."; exit 1 ;;
+              5) echo "::error::$REF was resolved, but the registry firewall lease could not be verified re-locked afterwards (resolve-acr-digest.sh exit 5): $ACR may be PUBLICLY REACHABLE. Nothing was deployed."; exit 1 ;;
+              *) echo "::error::resolve-acr-digest.sh exited $RC (usage or unclassified) resolving $REF. Nothing was deployed."; exit 1 ;;
+            esac
+            D=$(tr -d '\r' < "temp/$NAME-digest.out" | grep -E '^sha256:[0-9a-f]{64}$' | sort -u)
+            N=$(printf '%s' "$D" | grep -c '^sha256:')
+            if [ "$N" != "1" ]; then
+              echo "::error::resolve-acr-digest.sh exited 0 for $REF, but its output has $N distinct sha256 lines (exactly 1 is required). The digest could NOT be read; this is not a claim that the image is missing. Nothing was deployed."
+              exit 1
+            fi
+            printf '%s' "$D" > "temp/$NAME.digest"
+          done
+          LEASE_HELD=0
+          relock() {
+            [ "$LEASE_HELD" = "1" ] || return 0
+            LEASE_HELD=0
+            if ! bash scripts/csa-loom/acr-firewall-lease.sh release --acr "$ACR"; then
+              echo "::error::The registry firewall lease on $ACR could NOT be verified re-locked after the DICOM signature checks: $ACR may be PUBLICLY REACHABLE. Nothing was deployed."
+              return 1
+            fi
+            return 0
+          }
+          trap 'relock' EXIT
+          if ! LOOM_ACR_LEASE_TTL_MINUTES=15 bash scripts/csa-loom/acr-firewall-lease.sh acquire --acr "$ACR" --read-only; then
+            echo "::error::COULD NOT CHECK the DICOM image signatures: the registry firewall lease could not be acquired. This is not a claim that an image is unsigned. Nothing was deployed."
+            exit 1
+          fi
+          LEASE_HELD=1
+          if ! bash scripts/ci/acr-login-retry.sh --acr "$ACR"; then
+            relock
+            echo "::error::COULD NOT CHECK the DICOM image signatures: no registry token could be minted. This is not a claim that an image is unsigned. Nothing was deployed."
+            exit 1
+          fi
+          for NAME in $DICOM_NAMES; do
+            PIN="$LOGIN/$NAME@$(cat "temp/$NAME.digest")"
+            VERDICT=""
+            for attempt in 1 2 3; do
+              if cosign verify "$PIN" --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+                  --certificate-identity-regexp "$SIGNER_RE" --output text > "temp/$NAME-cosign.log" 2>&1; then
+                VERDICT=signed; break
+              fi
+              if grep -qiE 'no matching signatures|no signatures found|none of the expected identities matched|invalid signature|signature verification failed' "temp/$NAME-cosign.log"; then
+                VERDICT=unsigned; break
+              fi
+              if grep -qiE 'DENIED|is not allowed access|no route to host|TLS handshake|connection refused|i/o timeout|502 Bad Gateway|503 Service' "temp/$NAME-cosign.log"; then
+                VERDICT=unreachable
+                echo "::warning::cosign attempt $attempt/3 for $NAME could not REACH the registry (not a signature verdict)."
+                sleep "${LOOM_COSIGN_RETRY_SECONDS:-30}"
+                continue
+              fi
+              VERDICT=unclassified; break
+            done
+            sed -n '1,40p' "temp/$NAME-cosign.log"
+            case "$VERDICT" in
+              signed) echo "::notice::$PIN carries a valid keyless signature from build-fiab-images-acr-tasks.yml." ;;
+              unsigned) relock; echo "::error::SIGNATURE ABSENT OR INVALID: $PIN has no valid cosign signature from build-fiab-images-acr-tasks.yml (cosign output above). Refusing to pin it. Rebuild with build-fiab-images-acr-tasks.yml for this boundary. Nothing was deployed."; exit 1 ;;
+              unreachable) relock; echo "::error::COULD NOT CHECK the signature of $PIN: cosign could not reach $ACR on 3 attempts. This says NOTHING about whether the image is signed. Nothing was deployed; re-run."; exit 1 ;;
+              *) relock; echo "::error::COULD NOT CHECK the signature of $PIN: cosign failed with output this step does not classify (above). This is not a claim that the image is unsigned. Nothing was deployed."; exit 1 ;;
+            esac
+          done
+          relock || exit 1
+          {
+            echo "archive=$(cat temp/loom-health-dicom.digest)"
+            echo "ldap=$(cat temp/loom-health-dicom-ldap.digest)"
+            echo "gateway=$(cat temp/loom-health-dicom-gateway.digest)"
+          } >> "$GITHUB_OUTPUT"
+          echo "DICOM engine images pinned (signature verified): loom-health-dicom@$(cat temp/loom-health-dicom.digest), loom-health-dicom-ldap@$(cat temp/loom-health-dicom-ldap.digest), loom-health-dicom-gateway@$(cat temp/loom-health-dicom-gateway.digest)." >> "$GITHUB_STEP_SUMMARY"
 
       # PUBLIC LISTENER LOCK STATE (#5495 decision 3). Once the stamp App Gateway public listener is locked to Front Door
       # (NSG rule deny-internet-inbound, network.bicep), EVERY later deploy must keep passing publicListenerLocked=true: a
@@ -756,13 +871,22 @@ jobs:
           LOCKED: ${{ steps.lockstate.outputs.locked }}
           FHIR_FD: ${{ inputs.fhir_via_front_door }}
           HUB_LOCATION: ${{ steps.params.outputs.hub_location }}
+          DICOM_ENGINE: ${{ steps.params.outputs.dicom_engine }}
         run: |
           set -uo pipefail
           CP_ARG=()
           if [ -f temp/cp.json ]; then CP_ARG=(--parameters controlPlaneConfig=@temp/cp.json); fi
+          # #5555: like the FHIR digest, no DICOM digest is resolved in what-if (fhirdigest and dicomdigest run only in full mode; the
+          # FHIR image falls back to its tag reference). With healthConfig.dicomEngine on, health.bicep would fail() on missing digests,
+          # so the preview passes dicomDigestsRequired=false: the DICOM images are NOT rendered, never a fabricated digest (R7).
+          DICOM_ARG=()
+          if [ "${DICOM_ENGINE:-false}" = "true" ]; then
+            DICOM_ARG=(--parameters dicomDigestsRequired=false)
+            echo "::notice::healthConfig.dicomEngine is true: the DICOM engine images are NOT resolved in what-if, so this preview does not show the LOOM_HEALTH_CP_DICOM_* env. A full run resolves, verifies and renders them."
+          fi
           az deployment sub what-if --name "lhds-whatif-${GITHUB_RUN_ID}" --location "$HUB_LOCATION" \
             --template-file platform/fiab/bicep/health.bicep --parameters "$PF" \
-            --parameters healthEnabled=true adminEntraGroupId="$ADMIN_GROUP" publicListenerLocked="${LOCKED:-false}" fhirViaFrontDoorEnabled="${FHIR_FD:-false}" "${CP_ARG[@]}" > temp/whatif.out 2> temp/whatif.err
+            --parameters healthEnabled=true adminEntraGroupId="$ADMIN_GROUP" publicListenerLocked="${LOCKED:-false}" fhirViaFrontDoorEnabled="${FHIR_FD:-false}" "${CP_ARG[@]}" "${DICOM_ARG[@]}" > temp/whatif.out 2> temp/whatif.err
           RC=$?
           cat temp/whatif.out
           if [ "$RC" != "0" ]; then
@@ -779,6 +903,10 @@ jobs:
           FHIR_FD: ${{ inputs.fhir_via_front_door }}
           HUB_LOCATION: ${{ steps.params.outputs.hub_location }}
           FHIR_DIGEST: ${{ steps.fhirdigest.outputs.digest }}
+          DICOM_ENGINE: ${{ steps.params.outputs.dicom_engine }}
+          DICOM_DIGEST: ${{ steps.dicomdigest.outputs.archive }}
+          DICOM_LDAP_DIGEST: ${{ steps.dicomdigest.outputs.ldap }}
+          DICOM_GATEWAY_DIGEST: ${{ steps.dicomdigest.outputs.gateway }}
         run: |
           set -uo pipefail
           # The runner shell is `bash -e`, and `set -uo pipefail` does not clear -e. Without
@@ -791,9 +919,19 @@ jobs:
           FHIR_ARG=()
           FHIR_DIGEST="${FHIR_DIGEST:-}"
           if [ -n "$FHIR_DIGEST" ]; then FHIR_ARG=(--parameters fhirImageDigest="$FHIR_DIGEST"); fi
+          # #5555: the DICOM engine digests ride EVERY health.bicep deployment when healthConfig.dicomEngine is true: all three or the run
+          # stops here (health.bicep would fail the render anyway). Flag off = no argument, and health.bicep renders none of the envs.
+          DICOM_ARG=()
+          if [ "${DICOM_ENGINE:-false}" = "true" ]; then
+            if [ -z "${DICOM_DIGEST:-}" ] || [ -z "${DICOM_LDAP_DIGEST:-}" ] || [ -z "${DICOM_GATEWAY_DIGEST:-}" ]; then
+              echo "::error::healthConfig.dicomEngine is true but step dicomdigest did not resolve all three DICOM image digests. Nothing was deployed."
+              exit 1
+            fi
+            DICOM_ARG=(--parameters dicomImageDigest="$DICOM_DIGEST" dicomLdapImageDigest="$DICOM_LDAP_DIGEST" dicomGatewayImageDigest="$DICOM_GATEWAY_DIGEST")
+          fi
           az deployment sub create --name "lhds-${GITHUB_RUN_ID}" --location "$HUB_LOCATION" \
             --template-file platform/fiab/bicep/health.bicep --parameters "$PF" \
-            --parameters healthEnabled=true adminEntraGroupId="$ADMIN_GROUP" publicListenerLocked="${LOCKED:-false}" fhirViaFrontDoorEnabled="${FHIR_FD:-false}" "${CP_ARG[@]}" "${FHIR_ARG[@]}" \
+            --parameters healthEnabled=true adminEntraGroupId="$ADMIN_GROUP" publicListenerLocked="${LOCKED:-false}" fhirViaFrontDoorEnabled="${FHIR_FD:-false}" "${CP_ARG[@]}" "${FHIR_ARG[@]}" "${DICOM_ARG[@]}" \
             --query properties.outputs -o json > temp/outputs.json 2> temp/apply.err
           RC=$?
           if [ "$RC" != "0" ]; then
@@ -854,7 +992,9 @@ jobs:
             echo "::error::A Front Door profile was resolved but the deployment reports the issuer is NOT served through it: $(jq -c '.healthIssuerState.value' temp/outputs.json | head -c 600)"
             exit 1
           fi
-          bash scripts/csa-loom/approve-cae-private-endpoints.sh --cae-id "$CAE_ID" --require-one
+          # #5558: approve only the connection carrying the issuer origin's request message (afd-issuer.bicep) from an eafd-* endpoint in
+          # another subscription; any other Pending connection fails the run.
+          bash scripts/csa-loom/approve-cae-private-endpoints.sh --cae-id "$CAE_ID" --require-one --request-message 'Front Door Premium -> ACA env (LHDS authorization server issuer)'
           # The script exits 0 only when no connection remains Pending (it re-reads the list).
           echo "::notice::Front Door private-endpoint connection(s) on the hub environment approved; none pending."
 
@@ -1078,6 +1218,10 @@ jobs:
           TLS_URI: ${{ steps.tlswait.outputs.uri }}
           PDP_FETCHED: ${{ steps.pdpkey.outputs.fetched }}
           FHIR_DIGEST: ${{ steps.fhirdigest.outputs.digest }}
+          DICOM_ENGINE: ${{ steps.params.outputs.dicom_engine }}
+          DICOM_DIGEST: ${{ steps.dicomdigest.outputs.archive }}
+          DICOM_LDAP_DIGEST: ${{ steps.dicomdigest.outputs.ldap }}
+          DICOM_GATEWAY_DIGEST: ${{ steps.dicomdigest.outputs.gateway }}
         run: |
           set -uo pipefail
           set +e
@@ -1094,9 +1238,19 @@ jobs:
           fi
           FHIR_ARG=()
           if [ -n "$FHIR_DIGEST" ]; then FHIR_ARG=(--parameters fhirImageDigest="$FHIR_DIGEST"); fi
+          # #5555: the DICOM engine digests ride EVERY health.bicep deployment when healthConfig.dicomEngine is true: all three or the run
+          # stops here (health.bicep would fail the render anyway). Flag off = no argument, and health.bicep renders none of the envs.
+          DICOM_ARG=()
+          if [ "${DICOM_ENGINE:-false}" = "true" ]; then
+            if [ -z "${DICOM_DIGEST:-}" ] || [ -z "${DICOM_LDAP_DIGEST:-}" ] || [ -z "${DICOM_GATEWAY_DIGEST:-}" ]; then
+              echo "::error::healthConfig.dicomEngine is true but step dicomdigest did not resolve all three DICOM image digests. Nothing was deployed."
+              exit 1
+            fi
+            DICOM_ARG=(--parameters dicomImageDigest="$DICOM_DIGEST" dicomLdapImageDigest="$DICOM_LDAP_DIGEST" dicomGatewayImageDigest="$DICOM_GATEWAY_DIGEST")
+          fi
           az deployment sub create --name "lhds-${GITHUB_RUN_ID}-tls" --location "$HUB_LOCATION" \
             --template-file platform/fiab/bicep/health.bicep --parameters "$PF" \
-            --parameters healthEnabled=true adminEntraGroupId="$ADMIN_GROUP" publicListenerLocked="${LOCKED:-false}" fhirViaFrontDoorEnabled="${FHIR_FD:-false}" "${TLS_ARG[@]}" "${CP_ARG[@]}" "${FHIR_ARG[@]}" \
+            --parameters healthEnabled=true adminEntraGroupId="$ADMIN_GROUP" publicListenerLocked="${LOCKED:-false}" fhirViaFrontDoorEnabled="${FHIR_FD:-false}" "${TLS_ARG[@]}" "${CP_ARG[@]}" "${FHIR_ARG[@]}" "${DICOM_ARG[@]}" \
             --query properties.outputs -o json > temp/outputs-phase2.json 2> temp/apply2.err
           RC=$?
           if [ "$RC" != "0" ]; then
@@ -1122,6 +1276,21 @@ jobs:
               */loom-health-fhir@"$FHIR_DIGEST") echo "::notice::The control plane renders engines from $GOT_IMG (digest-pinned)." ;;
               *) echo "::error::Phase 2 deployed, but the control plane was given FHIR engine image '${GOT_IMG}', not <acr>/loom-health-fhir@${FHIR_DIGEST}. Engines would not roll to the resolved build (#5439)."; exit 1 ;;
             esac
+          fi
+          # #5555: read the DICOM pins back from what was deployed: all three digest references, or (flag off) none.
+          if [ "$(jq -r '.healthControlPlaneState.value.deployed' temp/outputs-phase2.json)" = "true" ]; then
+            for K in dicomImage:loom-health-dicom:"${DICOM_DIGEST:-}" dicomLdapImage:loom-health-dicom-ldap:"${DICOM_LDAP_DIGEST:-}" dicomGatewayImage:loom-health-dicom-gateway:"${DICOM_GATEWAY_DIGEST:-}"; do
+              KEY=${K%%:*}; REST=${K#*:}; NAME=${REST%%:*}; WANT=${REST#*:}
+              GOT=$(jq -r --arg k "$KEY" '.healthControlPlaneState.value[$k] // ""' temp/outputs-phase2.json)
+              if [ "${DICOM_ENGINE:-false}" = "true" ]; then
+                case "$GOT" in
+                  */"$NAME"@"$WANT") ;;
+                  *) echo "::error::Phase 2 deployed, but the control plane was given DICOM image '${GOT}' for $KEY, not <acr>/${NAME}@${WANT} (#5555)."; exit 1 ;;
+                esac
+              elif [ -n "$GOT" ]; then
+                echo "::error::healthConfig.dicomEngine is false but the control plane was given DICOM image '${GOT}' for $KEY (#5555)."; exit 1
+              fi
+            done
           fi
           mv temp/outputs-phase2.json temp/outputs.json
 
@@ -1617,6 +1786,10 @@ jobs:
         # the origin was created the connection must have been approved (a failed approval fails the run and the lock never starts). A FAILED
         # read-back writes no ready at all, so this step is skipped instead of waiting ~12 min on an origin that was never created (run 46526938579).
         if: ${{ !cancelled() && steps.edgeapply.outcome == 'success' && (steps.fhirapprove.outcome == 'success' || steps.fhirpls.outputs.ready == 'false') &&steps.verdict.outputs.standdown != 'true' && inputs.run_mode == 'full' && steps.hub.outputs.fd_profile != '' && inputs.fhir_via_front_door == true }}
+        env:
+          # A tenant slug whose engine is reachable through this FHIR host (#5591). Optional; unset = the implementation.url check below is reported NOT EXERCISED.
+          VERIFY_TENANT: ${{ vars.LOOM_HEALTH_FHIR_VERIFY_TENANT || '' }}
+          IMPL_ATTEMPTS: ${{ vars.LOOM_HEALTH_FHIR_IMPL_ATTEMPTS || '40' }}
         run: |
           set -uo pipefail
           set +e
@@ -1656,6 +1829,41 @@ jobs:
             echo "::error::NEGATIVE CONTROL FAILED: https://$HOST/api/health/tenants answered HTTP $NEG, so something other than the FHIR edge router answers on the FHIR host. The public listener is NOT locked."
             exit 1
           fi
+          # (#5591) /healthz proves the router answers; it does not prove the ENGINES know this base. The control plane builds the token audience
+          # from the Front Door host while each engine's HAPI_FHIR_SERVER_ADDRESS comes from the stamp registry; if they differ every authenticated
+          # request is denied audience-mismatch (run 46708181722), and /healthz and the unauthenticated /metadata stay green. HAPI reports its
+          # server address as implementation.url in /metadata, which needs no token: require it to be on the Front Door host. Engines re-apply
+          # asynchronously after a base change, so a mismatch is retried (bounded) before it fails the run.
+          VERIFY_TENANT="${VERIFY_TENANT:-}"; IMPL_ATTEMPTS="${IMPL_ATTEMPTS:-40}"
+          if [ -z "$VERIFY_TENANT" ]; then
+            echo "impl_exercised=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "### deploy-health: implementation.url: NOT EXERCISED"
+              echo
+              echo "LOOM_HEALTH_FHIR_VERIFY_TENANT is unset, so the engines' /metadata implementation.url was not compared with https://$HOST. verified=true below covers only /healthz and the negative control."
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning::NOT EXERCISED: no tenant to read /metadata for (repo variable LOOM_HEALTH_FHIR_VERIFY_TENANT is unset), so whether the engines report implementation.url on https://$HOST is NOT established by this run. The CRUD probe (lhds-fhir-crud-probe) asserts it per tenant."
+          else
+            IMPL_OK=0; IMPL=''; MCODE=000
+            for i in $(seq 1 "$IMPL_ATTEMPTS"); do
+              MCODE=$(curl -sS -o temp/fhir-meta.json -w '%{http_code}' --max-time 30 "https://$HOST/$VERIFY_TENANT/fhir/metadata" 2> temp/fhir-meta.err)
+              IMPL=$(jq -r '.implementation.url // ""' temp/fhir-meta.json 2> temp/fhir-meta.jqerr)
+              if [ "$MCODE" = "200" ] && [ "${IMPL%/}" = "https://$HOST/$VERIFY_TENANT/fhir" ]; then IMPL_OK=1; break; fi
+              echo "attempt $i/$IMPL_ATTEMPTS: HTTP $MCODE implementation.url='$IMPL' (want https://$HOST/$VERIFY_TENANT/fhir; engines re-apply after a base change)"
+              sleep 15
+            done
+            if [ "$IMPL_OK" != "1" ]; then
+              echo "verified=false" >> "$GITHUB_OUTPUT"
+              if [ "$MCODE" = "200" ]; then
+                echo "::error::The engine for tenant $VERIFY_TENANT reports implementation.url '$IMPL' but the FHIR base through Front Door is 'https://$HOST/$VERIFY_TENANT/fhir'. Tokens carry the Front Door audience, so every authenticated request would be denied audience-mismatch. The stamp registry base was not reconciled or the engine has not re-applied (see the control plane log stamp.base_reconciled)."
+              else
+                echo "::error::GET https://$HOST/$VERIFY_TENANT/fhir/metadata answered HTTP $MCODE after $IMPL_ATTEMPTS attempts, so implementation.url is NOT established (curl: $(head -c 200 temp/fhir-meta.err)). Not read as a mismatch and not read as a pass."
+              fi
+              exit 1
+            fi
+            echo "impl_exercised=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::Engine address verified through Front Door: tenant $VERIFY_TENANT reports implementation.url $IMPL."
+          fi
           echo "verified=true" >> "$GITHUB_OUTPUT"
           echo "::notice::FHIR base verified through Front Door: https://$HOST/healthz returned 200 'ok' with a trusted certificate after about ${ELAPSED}s; /api/health/tenants answered HTTP $NEG (not served)."
 
@@ -1670,6 +1878,10 @@ jobs:
           HUB_LOCATION: ${{ steps.params.outputs.hub_location }}
           TLS_URI: ${{ steps.tlswait.outputs.uri }}
           FHIR_DIGEST: ${{ steps.fhirdigest.outputs.digest }}
+          DICOM_ENGINE: ${{ steps.params.outputs.dicom_engine }}
+          DICOM_DIGEST: ${{ steps.dicomdigest.outputs.archive }}
+          DICOM_LDAP_DIGEST: ${{ steps.dicomdigest.outputs.ldap }}
+          DICOM_GATEWAY_DIGEST: ${{ steps.dicomdigest.outputs.gateway }}
         run: |
           set -uo pipefail
           set +e
@@ -1680,9 +1892,19 @@ jobs:
           FHIR_ARG=()
           FHIR_DIGEST="${FHIR_DIGEST:-}"
           if [ -n "$FHIR_DIGEST" ]; then FHIR_ARG=(--parameters fhirImageDigest="$FHIR_DIGEST"); fi
+          # #5555: the DICOM engine digests ride EVERY health.bicep deployment when healthConfig.dicomEngine is true: all three or the run
+          # stops here (health.bicep would fail the render anyway). Flag off = no argument, and health.bicep renders none of the envs.
+          DICOM_ARG=()
+          if [ "${DICOM_ENGINE:-false}" = "true" ]; then
+            if [ -z "${DICOM_DIGEST:-}" ] || [ -z "${DICOM_LDAP_DIGEST:-}" ] || [ -z "${DICOM_GATEWAY_DIGEST:-}" ]; then
+              echo "::error::healthConfig.dicomEngine is true but step dicomdigest did not resolve all three DICOM image digests. Nothing was deployed."
+              exit 1
+            fi
+            DICOM_ARG=(--parameters dicomImageDigest="$DICOM_DIGEST" dicomLdapImageDigest="$DICOM_LDAP_DIGEST" dicomGatewayImageDigest="$DICOM_GATEWAY_DIGEST")
+          fi
           az deployment sub create --name "lhds-${GITHUB_RUN_ID}-lock" --location "$HUB_LOCATION" \
             --template-file platform/fiab/bicep/health.bicep --parameters "$PF" \
-            --parameters healthEnabled=true adminEntraGroupId="$ADMIN_GROUP" publicListenerLocked=true fhirViaFrontDoorEnabled=true fhirPlsReady=true "${TLS_ARG[@]}" "${CP_ARG[@]}" "${FHIR_ARG[@]}" \
+            --parameters healthEnabled=true adminEntraGroupId="$ADMIN_GROUP" publicListenerLocked=true fhirViaFrontDoorEnabled=true fhirPlsReady=true "${TLS_ARG[@]}" "${CP_ARG[@]}" "${FHIR_ARG[@]}" "${DICOM_ARG[@]}" \
             --query properties.outputs -o json > temp/outputs-lock.json 2> temp/apply3.err
           RC=$?
           if [ "$RC" != "0" ]; then

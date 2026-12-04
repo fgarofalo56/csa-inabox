@@ -70,6 +70,8 @@ export interface TenantManifest {
   eventHubName: string;
   identityId: string;
   identityPrincipalId: string;
+  /** Client id of the tenant identity the DICOM engine runs as (federated to loom-health/dcm-<slug>); absent on a manifest written before W3-4. */
+  identityClientId?: string;
   capacityAlertId: string;
   maxStorageGiB: number;
   /** Dedicated FHIR identity; federated to loom-health/fhir-<slug>, holds no role assignment. */
@@ -788,6 +790,7 @@ function manifestFromOutputs(outputs: Json | undefined): TenantManifest | undefi
     eventHubName: s('eventHubName'),
     identityId: s('identityId'),
     identityPrincipalId: s('identityPrincipalId'),
+    ...(s('identityClientId') ? { identityClientId: s('identityClientId') } : {}),
     capacityAlertId: s('capacityAlertId'),
     maxStorageGiB: Number(t.maxStorageGiB ?? 0),
     fhirIdentity,

@@ -20,6 +20,7 @@ import {
 } from '@azure/identity';
 import { AcaManagedIdentityCredential } from '@/lib/azure/aca-managed-identity';
 import { cogScope } from '../azure/cloud-endpoints';
+import { gatewayFetch, aoaiChatCompletionsUrl, aoaiApimHeaders } from '../azure/aoai-apim-gateway';
 import type { AoaiTarget } from '../azure/copilot-orchestrator';
 import type { PipelineSpec } from '../components/pipeline/types';
 import * as adf from '../azure/adf-client';
@@ -178,10 +179,6 @@ export async function handlePipelineGenerate(
   const tok = await credential.getToken(cogScope());
   if (!tok?.token) throw new Error('Failed to acquire Azure OpenAI token for pipeline generation.');
 
-  const url = `${aoaiTarget.endpoint}/openai/deployments/${encodeURIComponent(
-    aoaiTarget.deployment,
-  )}/chat/completions?api-version=${aoaiTarget.apiVersion}`;
-
   const messages = [
     { role: 'system', content: PIPELINE_GEN_SYSTEM(connList) },
     { role: 'user', content: `Pipeline name: ${name}\nDescription: ${description}` },
@@ -190,15 +187,15 @@ export async function handlePipelineGenerate(
   // Try with temperature:0 + json_object response_format; fall back without
   // sampling params for reasoning models that reject temperature (o1/o3/gpt-5).
   const send = (withTemperature: boolean) =>
-    fetch(url, {
+    gatewayFetch(aoaiTarget, 'pipeline-gen', (call) => fetch(aoaiChatCompletionsUrl(call), {
       method: 'POST',
-      headers: { authorization: `Bearer ${tok.token}`, 'content-type': 'application/json' },
+      headers: { authorization: `Bearer ${tok.token}`, 'content-type': 'application/json', ...aoaiApimHeaders(call) },
       body: JSON.stringify({
         messages,
         response_format: { type: 'json_object' },
         ...(withTemperature ? { temperature: 0 } : {}),
       }),
-    });
+    }));
 
   let res = await send(true);
   if (res.status === 400) {

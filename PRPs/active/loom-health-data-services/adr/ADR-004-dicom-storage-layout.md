@@ -48,7 +48,15 @@ Date: 2026-10-22 (decision 2026-10-24). Evidence: `../research/scale-evidence-va
   lossless HTJ2K/JPEG 2000 transcoding as a lifecycle job is D16), CMK per
   tenant, versioning on, soft delete 30 days, lifecycle hot -> cool -> archive
   per tenant policy, optional time-based immutability per tenant (legal
-  retention).
+  retention). Non-current blob versions are purged after 365 days
+  (`dicomPurgeVersionsAfterDays`), the tamper-evidence window; a tenant with
+  immutability or a legal hold (`dicomImmutabilityOrLegalHold`) has the purge
+  forced to 0 (disabled), so a lifecycle delete never removes a held version
+  (#5555). In the blob path, `{yyyy}` is the **UTC year the archive received
+  the instance** (dcm4chee `{now,date,yyyy}` with the archive JVM pinned to
+  UTC; the control plane's `dicomBlobPath` uses `getUTCFullYear()` of the
+  receipt time), NOT the study year. The layout is irreversible once data
+  lands.
 - **Sharding**: a tenant gets a new storage account per year once an account
   passes 2 PiB or 50 % of its request-rate limit (5 PiB / 40 k req/s in US Gov
   Virginia, cited); dcm4chee storage descriptors are per tenant-year with the

@@ -37,6 +37,7 @@ import { NoAoaiDeploymentError } from '@/lib/azure/copilot-orchestrator';
 import { buildAoaiBody } from '@/lib/azure/aoai-model-contract';
 import { resolveCompletionTarget } from '@/lib/copilot/inline-complete';
 import { cogScope } from '@/lib/azure/cloud-endpoints';
+import { gatewayFetch, aoaiChatCompletionsUrl, aoaiApimHeaders } from '@/lib/azure/aoai-apim-gateway';
 import { uamiArmCredential } from '@/lib/azure/arm-credential';
 import { tenantSettingsContainer } from '@/lib/azure/cosmos-client';
 import { defaultSettings, type TenantSettingsDoc } from '@/lib/types/tenant-settings';
@@ -152,20 +153,19 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
   try {
     const token = await aoaiToken();
     const apiVersion = process.env.LOOM_AOAI_API_VERSION || '2024-10-21';
-    const url = `${target.endpoint}/openai/deployments/${encodeURIComponent(
-      target.deployment,
-    )}/chat/completions?api-version=${apiVersion}`;
+    // #5550: gateway-aware (direct when LOOM_AOAI_VIA_APIM is off).
+    const gwTarget = { ...target, apiVersion };
 
     const callWithTemperature = (temp?: number) =>
-      fetch(url, {
+      gatewayFetch(gwTarget, 'inline-complete', (call) => fetch(aoaiChatCompletionsUrl(call), {
         method: 'POST',
-        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', ...aoaiApimHeaders(call) },
         body: JSON.stringify({
           ...buildAoaiBody({ messages, maxCompletionTokens: 256, temperature: temp }),
           // Stop at a blank line so ghost text stays a focused completion.
           stop: ['\n\n', '```'],
         }),
-      });
+      }));
 
     let res = await callWithTemperature(0);
     if (res.status === 400) {

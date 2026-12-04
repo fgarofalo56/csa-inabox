@@ -1,0 +1,42 @@
+{
+  "$comment": "Sites check-container-app-image-immutable.mjs cannot resolve statically, each with the reason the reference it passes is immutable (or knownMutable + a tracking issue). An entry matching no site fails the guard. refs #5524.",
+  "entries": [
+    {
+      "file": ".github/workflows/deploy-portal.yml",
+      "image": "${{ needs.build-backend.outputs.image }}",
+      "why": "A job output: build-backend's `outputs.image` is `steps.meta.outputs.tags`, which that step writes as ghcr.io/<repo>/portal-backend:${{ github.sha }} (deploy-portal.yml, id: meta). The guard follows step outputs within a job, not job outputs across jobs."
+    },
+    {
+      "file": ".github/workflows/deploy-portal.yml",
+      "image": "${{ needs.build-frontend.outputs.image }}",
+      "why": "A job output: build-frontend's `outputs.image` is `steps.meta.outputs.tags`, written as ghcr.io/<repo>/portal-frontend:${{ github.sha }}. Same shape as the backend entry."
+    },
+    {
+      "file": ".github/workflows/gov-console-roll.yml",
+      "image": "$ROLLBACK_IMAGE",
+      "why": "The ROLLBACK target, not a new reference: it is the image the console was running before this roll (read from ARM), or the operator's `lastgood` override. Restoring the prior state cannot be what makes a reference mutable; the forward roll on the line above is resolved immutable."
+    },
+    {
+      "file": ".github/workflows/loom-dataplane-roll.yml",
+      "image": "$IMAGE",
+      "why": "Read from .roll/rows.tsv, which roll-plan.mjs composes as <acr>/<repo>:$TAG. The resolve step asserts $TAG with --assert-tag before any of that runs, so a mutable tag is refused at run time (#5524)."
+    },
+    {
+      "file": ".github/workflows/loom-dataplane-roll.yml",
+      "image": "$PREV",
+      "why": "The ROLLBACK anchor: the image each app was running before the roll, read from ARM in the capture step. Restoring it puts back exactly what was there."
+    },
+    {
+      "file": ".github/workflows/loom-roll-and-validate.yml",
+      "image": "$PREV_IMAGE",
+      "why": "The ROLLBACK target: the previous revision's image, read from ARM after a failed live validation. Restoring it puts back exactly what was there."
+    },
+    {
+      "file": ".github/workflows/gov-provision-mongo.yml",
+      "image": "$ACR_LOGIN/loom-mongo:7",
+      "knownMutable": true,
+      "tracking": "#5524",
+      "why": "KNOWN MUTABLE. loom-mongo:7 is `az acr import`ed from docker.io/library/mongo:7 by the same step, so the tag moves with upstream. Fix: import by digest via platform/fiab/images/upstream-images.json and roll <repo>@<digest>. Gov-only, dispatch-only provisioning lane."
+    }
+  ]
+}

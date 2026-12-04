@@ -48,7 +48,11 @@ export interface FhirChain {
  */
 export interface DicomChain {
   /** Submit dicom-tenant.ensure-storage through the JobRunner (id derived from kind+subject+key, so a repeat is the same job). */
-  submitEnsure(tenantId: string, idempotencyKey: string): Promise<{ jobId: string; created: boolean }>;
+  /** The kind submitEnsure submits (ensure-storage or ensure-engine), known before any submit so a FAILED submit can still name it. */
+  readonly kind?: string;
+  submitEnsure(tenantId: string, idempotencyKey: string): Promise<{ jobId: string; created: boolean; kind?: string }>;
+  /** W3-4: the body of dicom-tenant.teardown, run inside the destroy job so the DICOM engine is gone before the database and identity are. Absent = no DICOM engine host. */
+  teardown?(ctx: JobContext): Promise<void>;
 }
 
 export interface TenantJobDeps {
@@ -293,10 +297,10 @@ async function chainDicom(ctx: JobContext, deps: TenantJobDeps, tenantId: string
     return;
   }
   try {
-    const { jobId, created } = await deps.dicom.submitEnsure(tenantId, `dicom-${ctx.job.idempotencyKey}`.slice(0, 80));
-    await ctx.receipt('dicom.chained', `dicom-tenant.ensure-storage job=${jobId} created=${created}`);
+    const { jobId, created, kind } = await deps.dicom.submitEnsure(tenantId, `dicom-${ctx.job.idempotencyKey}`.slice(0, 80));
+    await ctx.receipt('dicom.chained', `${kind ?? 'dicom-tenant.ensure-storage'} job=${jobId} created=${created}`);
   } catch (e) {
-    await ctx.receipt('dicom.chain_failed', publicErrorMessage(e, 'dicom-tenant.ensure-storage could not be submitted; the next ensure re-submits it'));
+    await ctx.receipt('dicom.chain_failed', publicErrorMessage(e, `${deps.dicom.kind ?? 'dicom-tenant.ensure-storage'} could not be submitted; the next ensure re-submits it`));
   }
 }
 
@@ -350,6 +354,21 @@ export function tenantDestroyHandler(deps: TenantJobDeps): JobHandler {
         }
       } else {
         await ctx.receipt('engine.teardown_skipped', 'no FHIR engine host is configured on this control plane, so no engine was removed or looked for');
+      }
+
+      // W3-4: the DICOM engine goes the same way and for the same reason (it uses the tenant database and identity). Same fail-closed rule.
+      if (deps.dicom?.teardown) {
+        try {
+          await deps.dicom.teardown(ctx);
+        } catch (e) {
+          if (!(e instanceof JobFailure) || !ENGINE_UNREACHABLE_CODES.has(e.code)) throw e;
+          if (ctx.input.allowMissingEngine !== true) {
+            throw new JobFailure(e.code, `${e.message} Nothing was deleted and no key was shredded. If the stamp's engine host is unreachable and you accept that any DICOM engine there is left in place, resubmit with allowMissingEngine=true.`);
+          }
+          await ctx.receipt('dicom.teardown_skipped', `allowMissingEngine=true; DICOM teardown failed with ${e.code} (host or stamp unreachable); the DICOM engine, if any, may be left in place: ${e.message}`);
+        }
+      } else {
+        await ctx.receipt('dicom.teardown_skipped', 'no DICOM engine host is configured on this control plane, so no DICOM engine was removed or looked for');
       }
 
       let lookup;

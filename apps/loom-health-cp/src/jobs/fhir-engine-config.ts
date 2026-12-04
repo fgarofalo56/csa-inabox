@@ -6,6 +6,7 @@
 
 import { DefaultAzureCredential } from '@azure/identity';
 import { ConfigError, type Cloud } from '../config.js';
+import { loadEnginePlacement, type EnginePlacement } from './engine-placement.js';
 import { RestAksRunCommand } from './aks-run-command.js';
 import { armEngineTarget, armStampTarget, assertEngineImagePinned, RunCommandFhirEngineHost } from './fhir-engine-host.js';
 import type { TenantArmConfig } from './tenant-arm-config.js';
@@ -26,6 +27,8 @@ export interface FhirEngineConfig {
   fhirImage: string;
   pgClientImage: string;
   pgScope: string;
+  /** Engines node pool selector and toleration (#5627); undefined when the stamp has no engines pool. */
+  placement?: EnginePlacement;
 }
 
 // A tag reference, or a digest reference (`repo@sha256:<64 hex>`): deploy-health pins LOOM_HEALTH_CP_FHIR_IMAGE by digest (#5439).
@@ -46,7 +49,7 @@ export function loadFhirEngineConfig(cloud: Cloud, env: NodeJS.ProcessEnv = proc
     throw new ConfigError('LOOM_HEALTH_CP_FHIR_IMAGE must carry an explicit tag other than latest, or a digest');
   }
   if (!IMAGE_BY_DIGEST.test(pgClientImage)) throw new ConfigError('LOOM_HEALTH_CP_PG_CLIENT_IMAGE must be pinned by digest (name@sha256:<64 hex>)');
-  return { fhirImage, pgClientImage, pgScope: PG_SCOPE_BY_CLOUD[cloud] };
+  return { fhirImage, pgClientImage, pgScope: PG_SCOPE_BY_CLOUD[cloud], placement: loadEnginePlacement(env) };
 }
 
 export function fhirEngineHostFromConfig(
@@ -68,6 +71,7 @@ export function fhirEngineHostFromConfig(
     fhirImage: c.fhirImage,
     pgClientImage: c.pgClientImage,
     pgScope: c.pgScope,
+    placement: c.placement,
     log: (event, fields) => process.stdout.write(JSON.stringify({ ts: new Date().toISOString(), event, ...fields }) + '\n'),
   });
 }

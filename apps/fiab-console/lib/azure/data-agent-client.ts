@@ -23,6 +23,7 @@ import { AcaManagedIdentityCredential } from '@/lib/azure/aca-managed-identity';
 import { resolveAoaiTarget, NoAoaiDeploymentError, type AoaiTarget } from './copilot-orchestrator';
 import { buildAoaiBody, type AoaiChatMessage } from './aoai-model-contract';
 import { cogScope } from './cloud-endpoints';
+import { gatewayFetch, aoaiChatCompletionsUrl, aoaiApimHeaders } from './aoai-apim-gateway';
 import { executeSourceQuery, executionToText, type SourceExecution } from './data-agent-execute';
 
 const uamiClientId = process.env.LOOM_UAMI_CLIENT_ID || process.env.AZURE_CLIENT_ID;
@@ -308,17 +309,17 @@ export async function aoaiChatTurn(
 ): Promise<{ content: string; usage: any; finishReason?: string }> {
   const token = await aoaiToken();
   const deployment = opts.deployment?.trim() || target.deployment;
-  const url = `${target.endpoint}/openai/deployments/${encodeURIComponent(deployment)}/chat/completions?api-version=${target.apiVersion}`;
+  const deployTarget = { ...target, deployment }; // #5550: gateway-aware per-call target
   const maxCompletionTokens = opts.maxCompletionTokens ?? 1200;
   // Caller-supplied sampling temperature (e.g. a Spindle function's model/settings
   // panel) overrides the default 0.2; the unsupported-param retry still drops it
   // entirely for reasoning deployments that reject any non-default temperature.
   const temp = typeof opts.temperature === 'number' ? opts.temperature : 0.2;
-  const send = async (withTemp: boolean) => fetchWithTimeout(url, {
+  const send = async (withTemp: boolean) => gatewayFetch(deployTarget, 'data-agent', (call) => fetchWithTimeout(aoaiChatCompletionsUrl(call), {
     method: 'POST',
-    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', ...aoaiApimHeaders(call) },
     body: JSON.stringify(buildAoaiBody({ messages: messages as AoaiChatMessage[], maxCompletionTokens, temperature: withTemp ? temp : undefined })),
-  }, LLM_FETCH_TIMEOUT_MS);
+  }, LLM_FETCH_TIMEOUT_MS));
   let res = await send(true);
   if (res.status === 400) {
     const t = await res.text();

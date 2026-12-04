@@ -142,9 +142,9 @@ test('allowMissingStorage=true is passed through only when set', async () => {
 });
 
 test('validate: synthetic-only by default, explicit opt-in for others', () => {
-  assert.match(validate(cfg({ tenant: 'contoso' })), /not a G1 synthetic tenant/, 'breaks if a non-g1 tenant passes without opt-in');
+  assert.match(validate(cfg({ tenant: 'contoso' })), /not a synthetic tenant/, 'breaks if a non-g1 tenant passes without opt-in');
   assert.equal(validate(cfg({ tenant: 'contoso', allowNonSynthetic: true })), null, 'control: the opt-in admits it');
-  assert.match(validate(cfg({ tenant: 'g1-2026112008' })), /not a G1 synthetic/, '10 digits is not the 12-digit G1 shape');
+  assert.match(validate(cfg({ tenant: 'g1-2026112008' })), /not a synthetic tenant/, '10 digits is not the 12-digit shape');
   assert.match(validate(cfg({ tenant: 'g1-202611200813-x'.padEnd(22, 'x'), allowNonSynthetic: true })), /tenant must match/, '22 chars exceeds the 20 cap');
   assert.match(validate(cfg({ tenant: '../x', allowNonSynthetic: true })), /tenant must match/, 'path characters refused');
   assert.match(validate(cfg({ cpUrl: 'http://cp' })), /https/, 'plain http refused');

@@ -19,12 +19,13 @@
  *     their objects live in the opt-in Fabric/PBI workspace, not in the
  *     Azure-native estate this cascade owns.
  *
- * Backend refs are read from the item's real state (`state.provisioning`, the
- * shape stamped by the install engine: `{ status, resourceId, secondaryIds }`),
- * plus any top-level state keys individual provisioners write back (eventstream
- * → state.transportHub/asaJobName, activator → state.rules[].azureRuleName,
- * kql → state.databaseName). When a backend id isn't recorded, we fall back to
- * the deterministic naming each provisioner used at install time.
+ * Backend refs are read ONLY from the server-owned `state.provisioning`
+ * receipt (`{ status, resourceId, secondaryIds }`, stamped by the install
+ * engine). #5624: top-level state keys (transportHub, warehouseId, databaseName,
+ * rules[], ...) are user-editable and are never a delete target, and no target is
+ * derived from the display name or item id. With no record the resource is
+ * SKIPPED with a reason ("retained"): a leak for the reviewed orphan cleanup
+ * (#5615), never a loss.
  */
 
 import { deletePath } from '@/lib/azure/adls-client';
@@ -36,10 +37,10 @@ import { deleteKustoDatabase } from '@/lib/azure/kusto-arm-client';
 import { deleteEventHub } from '@/lib/azure/eventhubs-client';
 import { deleteStreamingJob, getJobTags, readAsaConfig } from '@/lib/azure/stream-analytics-client';
 import { asaJobNameForItem } from '@/lib/azure/asa-job-name';
-import { deleteMonitorActivatorRule } from '@/lib/azure/activator-monitor';
-import { deletePipeline as adfDeletePipeline, deleteAdfCdc } from '@/lib/azure/adf-client';
+import { deleteMonitorActivatorRule, LOOM_RULE_TAG_ITEM_ID } from '@/lib/azure/activator-monitor';
+import { deletePipeline as adfDeletePipelineRaw, deleteAdfCdc } from '@/lib/azure/adf-client';
+import { withFactoryOverride } from '@/lib/azure/adf-factory-context';
 import {
-  deleteUcCatalog,
   deleteJob as dbxDeleteJob,
   deleteWarehouse as dbxDeleteWarehouse,
   permanentDeleteCluster,
@@ -81,13 +82,13 @@ export interface TeardownOutcome {
 
 export interface TeardownOptions {
   /**
-   * RECORDED-ONLY mode (the generic item-delete route, #5046). A resource is
-   * deleted only when the item's persisted state NAMES it. Every fallback that
-   * derives a name from the display name or the item id is disabled, and a
-   * recorded ref that points at a SHARED resource (the shared dedicated SQL
-   * pool, the workspace-monitor database) is skipped rather than deleted. The
-   * workspace-delete cascade keeps its historical derive-on-missing behaviour
-   * (default `false`) because the operator opted into `?cascade=true`.
+   * RECORDED-ONLY mode (the generic item-delete route, #5046). On top of the
+   * receipt-only target selection that applies in EVERY mode (#5624: no
+   * display-name / item-id derived names, no user-editable top-level state), it
+   * requires a non-empty receipt and a cross-item `sharedCheck` before any
+   * delete. The shared-object protection (#5622) is UNCONDITIONAL as well. The
+   * workspace-delete cascade (`?cascade=true`, default `false`) therefore has the
+   * same target selection but no cross-item lookup.
    */
   recordedOnly?: boolean;
   /**
@@ -232,6 +233,21 @@ async function attemptDelete(
   }
 }
 
+/**
+ * ADF pipeline delete in the factory the receipt recorded (#5624): auto-bind may
+ * create the pipeline in a discovered factory that is not the env default, and a
+ * same-named pipeline in the default factory is not this item's.
+ */
+function adfDeleteRecorded(item: TeardownItem, name: string): Promise<void> {
+  const factoryName = sid(item, 'factoryName');
+  const subscriptionId = sid(item, 'factorySubscriptionId');
+  const resourceGroup = sid(item, 'factoryResourceGroup');
+  if (factoryName && subscriptionId && resourceGroup) {
+    return withFactoryOverride({ factoryName, subscriptionId, resourceGroup }, () => adfDeletePipelineRaw(name));
+  }
+  return adfDeletePipelineRaw(name);
+}
+
 function skip(kind: string, ref: string, reason: string): TeardownResourceResult {
   return { kind, ref, result: 'skipped', error: reason };
 }
@@ -255,15 +271,18 @@ export async function teardownItemBackend(
   const resources: TeardownResourceResult[] = [];
   const push = (r: TeardownResourceResult) => resources.push(r);
 
-  // #5046 review blocker 2 - in recorded-only mode ONLY the server-owned
+  // #5046 review blocker 2 / #5624 - in EVERY mode ONLY the server-owned
   // `state.provisioning` receipt is trusted. Every plain top-level state key
   // (transportHub, asaJobName, databaseName, pipelineName, notebookPath,
   // indexName, rules[], ...) is writable by any Member who can PATCH the item,
   // so reading one would let that Member aim a delete at another workspace's
-  // resource. `st` is shadowed to "absent" so no case below can reach one.
+  // resource. No case below reads one; routing uses the receipt's backend.
   // `provisioning` itself is in SERVER_DERIVED_SCOPE_KEYS: PATCH can neither set
   // nor drop it. (`state.autoBind` is NOT protected, so it is not read either.)
-  const st = (i: TeardownItem, k: string): string | undefined => (recordedOnly ? undefined : stField(i, k));
+  // #5624 - the CASCADE selects targets the same way: only the receipt names a
+  // delete target, in every mode. `recordedOnly` additionally requires the
+  // cross-item `sharedCheck` and a non-empty receipt; it no longer governs which
+  // fields are trusted. A missing record is a leak (skip + orphan), never a loss.
   if (recordedOnly && Object.keys(provRecord(item)).length === 0) {
     push(skip(type, '(none)', 'The item has no server-owned provisioning receipt (state.provisioning), so there is no trustworthy record of a backing resource; nothing was deleted.'));
     return { itemId: item.id, itemType: type, displayName, resources };
@@ -298,6 +317,7 @@ export async function teardownItemBackend(
     return attemptDelete(kind, ref, fn);
   };
   const be = backendOf(item);
+  const routeBe = sid(item, 'backend'); // receipt-only: top-level state.backend is user-editable
   const sids = provRecord(item).secondaryIds || {};
 
   // Fabric / Power BI-backed (opt-in) items: their backend object lives in the
@@ -332,7 +352,7 @@ export async function teardownItemBackend(
       // Recorded-only never falls back to `lakehouses/<displayName>`: a recursive
       // ADLS delete on a name guessed from the display name is the exact blind
       // delete #5046 forbids. An empty root would also be the container itself.
-      const rawRoot = recordedRoot || (recordedOnly ? '' : `lakehouses/${safeName(displayName) || item.id}`);
+      const rawRoot = recordedRoot || '';
       // The value handed to deletePath is the SANITISED one: `safeName` drops
       // '', '.' and '..' segments, and a root that tried traversal is refused
       // outright rather than quietly rewritten to a different (shallower) path.
@@ -340,7 +360,7 @@ export async function teardownItemBackend(
       const rootSegments = rootPath ? rootPath.split('/').length : 0;
       if (rawRoot.replace(/\\/g, '/').split('/').some((s) => s.trim() === '..')) {
         push(skip('adls-path', `${container || '(unknown)'}/${rawRoot}`, 'The recorded ADLS root contains a ".." segment; refused, data left in place.'));
-      } else if (recordedOnly && rootSegments < 2) {
+      } else if (rootSegments < 2) {
         // A single segment is a top-level folder shared by the container, and an
         // empty root is the container itself.
         push(skip('adls-path', container || '(unknown)', rootSegments === 0
@@ -388,11 +408,11 @@ export async function teardownItemBackend(
       const shared = process.env.LOOM_SYNAPSE_DEDICATED_POOL;
       if (!db) {
         push(skip('synapse-dedicated-sql-pool', '(unknown)', 'No dedicated SQL pool recorded on the item state.'));
-      } else if (recordedOnly && !shared) {
+      } else if (!shared) {
         // The shared-pool env is the only way to tell a per-item pool from the
         // shared one. Unset means "cannot tell", and unknown is not deletable.
         push(skip('synapse-dedicated-sql-pool', db, 'LOOM_SYNAPSE_DEDICATED_POOL is not set, so it cannot be verified that the recorded pool is not the shared one; pool retained.'));
-      } else if (shared && db === shared) {
+      } else if (shared && db.toLowerCase() === shared.toLowerCase()) {
         push(
           skip(
             'synapse-dedicated-sql-pool',
@@ -409,8 +429,8 @@ export async function teardownItemBackend(
     // --- KQL database / Eventhouse → ADX database -----------------------------
     case 'kql-database':
     case 'eventhouse': {
-      const db = sid(item, 'database') || st(item, 'databaseName') || resourceId(item);
-      if (db && recordedOnly && isSharedAdxDatabase(db)) {
+      const db = sid(item, 'database') || resourceId(item);
+      if (db && isSharedAdxDatabase(db)) {
         push(skip('adx-database', db, 'The recorded database is the shared workspace-monitor database; retained.'));
       } else if (db) {
         // Deleting the ADX database drops its tables + any child data connections.
@@ -423,7 +443,7 @@ export async function teardownItemBackend(
 
     // --- Eventstream → Event Hub (+ Stream Analytics transform job) -----------
     case 'eventstream': {
-      const hub = st(item, 'transportHub') || sid(item, 'eventHub') || resourceId(item);
+      const hub = sid(item, 'eventHub') || resourceId(item);
       if (hub) {
         // transportHub / eventHub are the hub NAME; ehId is the ARM id — take the leaf.
         const hubName = (hub.includes('/') ? hub.split('/').pop()! : hub).trim();
@@ -456,16 +476,32 @@ export async function teardownItemBackend(
 
     // --- Activator → Azure Monitor scheduled-query alert rule(s) --------------
     case 'activator': {
-      // `state.rules[].azureRuleName` is a top-level, user-editable key: ignored
-      // in recorded-only mode (only the receipt's last authored rule is trusted).
-      const rules = recordedOnly ? undefined : (item.state as any)?.rules;
-      const names: string[] = Array.isArray(rules)
-        ? rules.map((r: any) => r?.azureRuleName).filter((n: any) => typeof n === 'string' && n)
-        : [];
+      // `state.rules[].azureRuleName` is a top-level, user-editable key: never
+      // read, in any mode. Targets are (1) the receipt's last authored rule and,
+      // in the cascade, (2) every LIVE rule whose ARM tag `loom-item-id` equals
+      // this item's id. The tag is stamped server-side at authoring time and is
+      // conclusive both ways (a name is only a label), so a user cannot aim this
+      // at another item's rule. #5624.
+      const names: string[] = [];
       const rid = resourceId(item); // last authored azureRuleName
-      if (names.length === 0 && rid) names.push(rid);
+      if (rid) names.push(rid);
+      if (!recordedOnly) {
+        try {
+          const { listScheduledQueryRules } = await import('@/lib/azure/monitor-client');
+          for (const r of await listScheduledQueryRules()) {
+            if (r?.name && r.tags?.[LOOM_RULE_TAG_ITEM_ID] === item.id && !names.includes(r.name)) names.push(r.name);
+          }
+        } catch (e: any) {
+          push({
+            kind: 'monitor-alert-rule',
+            ref: '(listing)',
+            result: 'error',
+            error: `Could not list Azure Monitor rules to find this activator's tagged rules (${(e?.message || String(e)).slice(0, 200)}); none were deleted by tag.`,
+          });
+        }
+      }
       if (names.length === 0) {
-        push(skip('monitor-alert-rule', '(unknown)', 'No Azure Monitor alert rules recorded on the item state.'));
+        push(skip('monitor-alert-rule', '(unknown)', 'No Azure Monitor alert rule is recorded or tagged for this item; retained.'));
       }
       for (const name of names) {
         push(await attempt('monitor-alert-rule', name, () => deleteMonitorActivatorRule(name)));
@@ -475,23 +511,23 @@ export async function teardownItemBackend(
 
     // --- Pipelines → Synapse / ADF pipeline -----------------------------------
     case 'synapse-pipeline': {
-      const name = sid(item, 'pipelineName') || st(item, 'pipelineName') || resourceId(item);
+      const name = sid(item, 'pipelineName') || resourceId(item);
       if (name) push(await attempt('synapse-pipeline', name, () => synapseDeletePipeline(name)));
       else push(skip('synapse-pipeline', '(unknown)', 'No pipeline name recorded on the item state.'));
       break;
     }
     case 'adf-pipeline': {
-      const name = sid(item, 'pipelineName') || st(item, 'pipelineName') || resourceId(item);
-      if (name) push(await attempt('adf-pipeline', name, () => adfDeletePipeline(name)));
+      const name = sid(item, 'pipelineName') || resourceId(item);
+      if (name) push(await attempt('adf-pipeline', name, () => adfDeleteRecorded(item, name)));
       else push(skip('adf-pipeline', '(unknown)', 'No pipeline name recorded on the item state.'));
       break;
     }
     case 'data-pipeline': {
-      const name = sid(item, 'pipelineName') || st(item, 'pipelineName') || resourceId(item);
+      const name = sid(item, 'pipelineName') || resourceId(item);
       if (!name) {
         push(skip('data-pipeline', '(unknown)', 'No pipeline name recorded on the item state.'));
-      } else if (be === 'adf') {
-        push(await attempt('adf-pipeline', name, () => adfDeletePipeline(name)));
+      } else if (routeBe === 'adf') {
+        push(await attempt('adf-pipeline', name, () => adfDeleteRecorded(item, name)));
       } else {
         push(await attempt('synapse-pipeline', name, () => synapseDeletePipeline(name)));
       }
@@ -504,7 +540,7 @@ export async function teardownItemBackend(
       if (pipeline) push(await attempt('adf-cdc-pipeline', pipeline, () => deleteAdfCdc(pipeline)));
       else push(skip('adf-cdc-pipeline', '(unknown)', 'No CDC pipeline recorded on the item state.'));
       // The mirror engine lands each table under bronze/mirrors/<ws>/<itemId>/…
-      if (recordedOnly) {
+      {
         // The provisioner records that root as `secondaryIds.adlsRoot` (abfss).
         // Recorded-only deletes THAT, not a path rebuilt from ids.
         const root = parseAbfss(sid(item, 'adlsRoot') || '');
@@ -519,12 +555,6 @@ export async function teardownItemBackend(
         } else {
           push(skip('adls-path', '(unknown)', 'No Bronze mirror root (adlsRoot) is recorded on the item state; landed data left in place.'));
         }
-      } else {
-        push(
-          await attempt('adls-path', `bronze/mirrors/${item.workspaceId}/${item.id}`, () =>
-            deletePath('bronze', `mirrors/${item.workspaceId}/${item.id}/`, true),
-          ),
-        );
       }
       break;
     }
@@ -532,7 +562,10 @@ export async function teardownItemBackend(
     // --- Mirrored Databricks → Unity Catalog catalog --------------------------
     case 'mirrored-databricks': {
       const cat = resourceId(item) || sid(item, 'catalog') || sid(item, 'catalogName');
-      if (cat) push(await attempt('databricks-uc-catalog', cat, () => deleteUcCatalog(cat, true)));
+      // MOUNTED, not owned (#5622 review): the provisioner attaches a user-picked EXISTING
+      // Unity Catalog and only validates it + self-grants Loom read privileges. Force-dropping
+      // it would destroy the customer's source catalog and every table in it. Never deleted.
+      if (cat) push(skip('databricks-uc-catalog', cat, 'The Unity Catalog is mounted, not owned by Loom (the provisioner attaches an existing catalog); it was NOT deleted.'));
       else push(skip('databricks-uc-catalog', '(unknown)', 'No UC catalog recorded on the item state.'));
       break;
     }
@@ -550,7 +583,7 @@ export async function teardownItemBackend(
 
     // --- Databricks SQL warehouse ---------------------------------------------
     case 'databricks-sql-warehouse': {
-      const id = st(item, 'warehouseId') || sid(item, 'warehouseId') || resourceId(item) || st(item, 'id');
+      const id = sid(item, 'warehouseId') || resourceId(item);
       if (id) push(await attempt('databricks-sql-warehouse', id, () => dbxDeleteWarehouse(id)));
       else push(skip('databricks-sql-warehouse', '(unknown)', 'No SQL warehouse id recorded on the item state.'));
       break;
@@ -558,7 +591,7 @@ export async function teardownItemBackend(
 
     // --- Databricks cluster ---------------------------------------------------
     case 'databricks-cluster': {
-      const cid = st(item, 'clusterId') || sid(item, 'clusterId') || resourceId(item);
+      const cid = sid(item, 'clusterId') || resourceId(item);
       if (cid) push(await attempt('databricks-cluster', cid, () => permanentDeleteCluster(cid)));
       else push(skip('databricks-cluster', '(unknown)', 'No cluster id recorded on the item state.'));
       break;
@@ -566,7 +599,7 @@ export async function teardownItemBackend(
 
     // --- Databricks notebook --------------------------------------------------
     case 'databricks-notebook': {
-      const path = sid(item, 'notebookPath') || st(item, 'notebookPath') || resourceId(item);
+      const path = sid(item, 'notebookPath') || resourceId(item);
       if (path && !/^\d+$/.test(path)) {
         push(await attempt('databricks-notebook', path, () => deleteWorkspaceObject(path, true)));
       } else {
@@ -577,11 +610,11 @@ export async function teardownItemBackend(
 
     // --- Notebook (synapse or databricks backend) -----------------------------
     case 'notebook': {
-      if (be === 'synapse') {
+      if (routeBe === 'synapse') {
         const name = sid(item, 'synapseNotebook');
         if (name) push(await attempt('synapse-notebook', name, () => synapseDeleteNotebook(name)));
         else push(skip('synapse-notebook', '(unknown)', 'No Synapse notebook name recorded on the item state.'));
-      } else if (be === 'databricks') {
+      } else if (routeBe === 'databricks') {
         const path = sid(item, 'databricksPath');
         if (path) push(await attempt('databricks-notebook', path, () => deleteWorkspaceObject(path, true)));
         else push(skip('databricks-notebook', '(unknown)', 'No Databricks notebook path recorded on the item state.'));
@@ -594,13 +627,13 @@ export async function teardownItemBackend(
     // --- ML model → UC/MLflow registered model (+ serving endpoint) -----------
     case 'ml-model': {
       const recordedModel = sid(item, 'modelName');
-      if (recordedOnly && !recordedModel) {
+      if (!recordedModel) {
         // ml-model.ts records the notebook path / run id, never the registered
         // model name, so a display-name-derived delete would be a blind one.
         push(skip('databricks-registered-model', '(unknown)', 'No registered model name is recorded on the item state; the model and any serving endpoint are left in place.'));
         break;
       }
-      const model = recordedModel || safeName(displayName) || item.id;
+      const model = recordedModel;
       push(await attempt('databricks-registered-model', model, () => deleteRegisteredModel(model)));
       // Best-effort: a matching serving endpoint (may not exist → not_found).
       push(await attempt('databricks-serving-endpoint', model, () => deleteServingEndpoint(model)));
@@ -614,7 +647,7 @@ export async function teardownItemBackend(
       const mlvSegs = parsed ? parsed.path.split('/') : [];
       if (parsed && mlvSegs.some((s) => s === '..' || s === '.' || s === '')) {
         push(skip('adls-path', `${parsed.container}/${parsed.path}`, 'The recorded Delta path has an empty, "." or ".." segment; refused, data left in place.'));
-      } else if (parsed && recordedOnly && mlvSegs.length < 2) {
+      } else if (parsed && mlvSegs.length < 2) {
         push(skip('adls-path', `${parsed.container}/${parsed.path}`, 'The recorded Delta path has fewer than 2 segments (could be a shared top-level folder); data left in place.'));
       } else if (parsed) {
         push(
@@ -631,7 +664,7 @@ export async function teardownItemBackend(
 
     // --- AI Search index ------------------------------------------------------
     case 'ai-search-index': {
-      const idx = resourceId(item) || st(item, 'indexName') || sid(item, 'index');
+      const idx = resourceId(item) || sid(item, 'index');
       const svc = sid(item, 'service');
       if (idx) push(await attempt('ai-search-index', idx, () => deleteIndex(idx, svc)));
       else push(skip('ai-search-index', '(unknown)', 'No AI Search index recorded on the item state.'));
@@ -650,7 +683,7 @@ export async function teardownItemBackend(
     // --- Workspace monitor → ADX usage/perf database --------------------------
     case 'workspace-monitor': {
       const db = sid(item, 'database') || resourceId(item);
-      if (db && recordedOnly && isSharedAdxDatabase(db)) {
+      if (db && isSharedAdxDatabase(db)) {
         // The monitor DB is a platform-wide constant (workspace-monitor.ts
         // MONITOR_DB), not per item: one item's delete must not drop it.
         push(skip('adx-database', db, 'The workspace-monitor database is shared by the whole platform; retained.'));

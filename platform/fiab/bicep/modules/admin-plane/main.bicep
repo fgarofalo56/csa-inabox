@@ -757,6 +757,9 @@ param appImageTags object = {
   // DEFAULT-ON. Read with `?? 'v0.1'` at the use site so an operator-supplied bag
   // that predates this key (every params/*.bicepparam today) keeps deploying.
   loomMigrate: 'v0.1'
+  // loom-prpt-renderer — paginated-report (RDL) renderer (#5524), DEFAULT-ON
+  // (integration/prpt-renderer.bicep). Read with `?? 'v0.1'` at the use site.
+  prptRenderer: 'v0.1'
   // loom-risingwave — N7a stateful streaming-SQL tier
   // (data-plane/loom-risingwave-aca.bicep), DEFAULT-ON. Same `?? 'v0.1'` read.
   risingwave: 'v0.1'
@@ -1182,6 +1185,32 @@ var trinoPolicyRulesUrl = trinoEngineActive ? 'http://loom-console/api/governanc
 // ADMIN OPT-OUT: loomBackends.loomMigrate = 'disabled'.
 var loomMigrateEnabled = (loomBackends.?loomMigrate ?? 'enabled') != 'disabled'
 var loomMigrateActive = loomMigrateEnabled && containerPlatform == 'containerApps' && deployAppsEnabled
+
+// ── #5524 loom-prpt-renderer — paginated-report (RDL) renderer, DEFAULT-ON ────
+// Backs LOOM_PAGINATED_RENDER_URL + LOOM_REPORT_RENDERER (paginated-report
+// export, the report designer's high-fidelity export, and the
+// report-subscriptions job's render step). The only renderer in the estate was
+// the hand-made `loom-prpt-r3` Container App (no bicep, no workflow), and both
+// env vars were EMPTY on the Console, so paginated-report export was unwired —
+// an auto-bind-by-default defect. integration/prpt-renderer.bicep was a
+// standalone entrypoint nothing invoked; it is now deployed BY THIS ORCHESTRATOR
+// in EVERY Container Apps boundary (stock python:3.12-slim + Flask/ReportLab/
+// openpyxl/python-docx: no sovereign-unavailable dependency, so no boundary
+// gate). Same `var` + loomBackends shape as loomMigrate (admin-plane/main.bicep
+// is at the ARM 256-parameter cap). ADMIN OPT-OUT: loomBackends.prptRenderer =
+// 'disabled'. An explicit loomPaginatedRenderUrl (an externally hosted Function
+// renderer) always wins over the in-estate app.
+var prptRendererEnabled = (loomBackends.?prptRenderer ?? 'enabled') != 'disabled'
+var prptRendererActive = prptRendererEnabled && containerPlatform == 'containerApps' && deployAppsEnabled
+var prptRendererName = 'loom-prpt-renderer'
+// The URL every consumer reads. ACA's documented internal-ingress FQDN is
+// `<app>.internal.<env-default-domain>` — derived here (same string
+// loom-migrate's LOOM_MIGRATE_URL uses) rather than read from the module's
+// `fqdn` output, so the Console app does not take a dependency on the renderer
+// module (the appDeployments-dependsOn cycle documented at LOOM_MIGRATE_URL).
+var paginatedRenderUrlEffective = !empty(loomPaginatedRenderUrl)
+  ? loomPaginatedRenderUrl
+  : (prptRendererActive ? 'https://${prptRendererName}.internal.${containerPlatformModule.outputs.caeDefaultDomain}' : '')
 
 // ── N7a loom-risingwave streaming-SQL tier — DEFAULT-ON deploy toggle ─────────
 // Backs LOOM_RISINGWAVE_URL (the streaming-sql item + /api/streaming-sql/*).
@@ -5676,13 +5705,15 @@ module appDeployments 'app-deployments.bicep' = if (containerPlatform == 'contai
             { name: 'LOOM_POSTURE_FUNCTION_URL', value: loomPostureFunctionUrl }
             // Paginated-report (RDL) export renderer Function — PDF/Excel/Word.
             // Empty → honest export gate in the designer; authoring still works.
-            { name: 'LOOM_PAGINATED_RENDER_URL', value: loomPaginatedRenderUrl }
+            // #5524: bicep-derived internal FQDN of loom-prpt-renderer unless an
+            // explicit loomPaginatedRenderUrl (external Function) overrides it.
+            { name: 'LOOM_PAGINATED_RENDER_URL', value: paginatedRenderUrlEffective }
             // Loom-native report designer export renderer — the SAME headless
             // Functions host as the paginated (RDL) renderer above (both POST
             // HTML to ${base}/api/render). app/api/items/report/[id]/export
             // reads LOOM_REPORT_RENDERER; empty → its honest 412 gate (the
             // client Print / PNG paths still work). One param, two consumers.
-            { name: 'LOOM_REPORT_RENDERER', value: loomPaginatedRenderUrl }
+            { name: 'LOOM_REPORT_RENDERER', value: paginatedRenderUrlEffective }
             // CSA Loom family sweep (Power Platform / ML / Geo / Graph) —
             // see scripts/csa-loom/powerplatform-tenant-bootstrap.sh for
             // the one-time tenant config required to use them.
@@ -7943,6 +7974,66 @@ module loomMigrate '../data-plane/loom-migrate-aca.bicep' = if (loomMigrateActiv
 }
 
 // =====================================================================
+// #5524 — loom-prpt-renderer: paginated-report (RDL) renderer. Backs
+// LOOM_PAGINATED_RENDER_URL / LOOM_REPORT_RENDERER (wired above from
+// paginatedRenderUrlEffective). Adopts, as bicep-owned IaC, the role of the
+// hand-made `loom-prpt-r3` app (image loom-prpt-renderer:v0.1, no bicep, no
+// workflow). A NEW name rather than adopting `loom-prpt-r3` in place: ARM
+// cannot rename a Container App, a bicep PUT onto the old name would silently
+// take over an out-of-band resource with unknown revision/secret/scale state,
+// and the repo convention (loom-<app>, integration/prpt-renderer.bicep default,
+// wire-bindings.ts) already says `loom-prpt-renderer`. The old app stays up
+// until this one is verified, then is deleted by the operator.
+//
+// LEAST-PRIVILEGE identity (mirrors wrangler / loom-migrate): a dedicated
+// uami-loom-prpt-renderer holding AcrPull ONLY — the renderer is stateless and
+// touches no data plane, so an IMDS-minted token can do nothing but pull an
+// image. Every boundary with containerPlatform=='containerApps' (Commercial,
+// GCC, GCC-High, IL5): no sovereign-unavailable dependency.
+// =====================================================================
+resource prptRendererUami 'Microsoft.ManagedIdentity/userAssignedIdentities@2024-11-30' = if (prptRendererActive) {
+  name: 'uami-loom-prpt-renderer-${location}'
+  location: location
+  tags: complianceTags
+}
+
+resource prptRendererAcrPull 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (prptRendererActive && !skipRoleGrants) {
+  scope: acrForScriptRunner
+  name: guid(acrForScriptRunner.id, prptRendererUami!.id, '7f951dda-4ed3-4680-a7ca-43fe172d538d')
+  properties: {
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '7f951dda-4ed3-4680-a7ca-43fe172d538d')
+    principalId: prptRendererUami!.properties.principalId
+    principalType: 'ServicePrincipal'
+  }
+  dependsOn: [
+    registry
+  ]
+}
+
+module prptRenderer '../integration/prpt-renderer.bicep' = if (prptRendererActive) {
+  name: 'prpt-renderer'
+  params: {
+    // LITERAL on purpose (like loom-wrangler-host / loom-migrate): lib/brain-actions/scalability.ts
+    // reads the compiled ARM and a name it cannot resolve statically becomes an
+    // 'unnamed' declaration that makes every scale-to-zero perform refuse.
+    name: 'loom-prpt-renderer'
+    location: location
+    environmentId: containerPlatformModule.outputs.caeId
+    uamiId: prptRendererUami.id
+    acrLoginServer: registry.outputs.acrLoginServer
+    image: '${registry.outputs.acrLoginServer}/loom-prpt-renderer:${appImageTags.?prptRenderer ?? 'v0.1'}'
+    targetPort: 8080
+    complianceTags: complianceTags
+  }
+  // AcrPull must land before the first revision or a from-scratch deploy races
+  // role propagation and the image pull fails (the loom-wrangler-host failure,
+  // 2026-08-06). A dependsOn on a false-condition resource is a no-op.
+  dependsOn: [
+    prptRendererAcrPull
+  ]
+}
+
+// =====================================================================
 // LU (#2681) — Loom Unity: the Unity-Catalog-compatible OSS metastore.
 // Backs LOOM_UNITY_URL for lib/azure/uc-backend.ts when the OSS backend is
 // selected — which is ALWAYS the case in Azure Government, where Databricks
@@ -8916,7 +9007,7 @@ module reportSubscriptions 'report-subscriptions-job.bicep' = if (reportSubscrip
     // C3 fix: src/clients.ts has always read LOOM_REPORT_RENDERER_URL and bicep
     // set it NOWHERE, so every render threw before this. Wired from the same
     // renderer URL the Console consumes as LOOM_PAGINATED_RENDER_URL.
-    reportRendererUrl: loomPaginatedRenderUrl
+    reportRendererUrl: paginatedRenderUrlEffective
     adlsAccount: loomStorageAccount
     loomSubscriptionId: subscription().subscriptionId
     subscriptionLogicAppName: loomSubscriptionLogicAppName

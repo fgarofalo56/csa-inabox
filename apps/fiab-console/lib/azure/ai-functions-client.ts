@@ -31,6 +31,7 @@ import {
 import { AcaManagedIdentityCredential } from '@/lib/azure/aca-managed-identity';
 import { resolveAoaiTarget, NoAoaiDeploymentError } from './copilot-orchestrator';
 import { aoaiEmbed } from './aoai-chat-client';
+import { gatewayFetch, aoaiChatCompletionsUrl, aoaiApimHeaders } from './aoai-apim-gateway';
 import { buildAoaiBody } from './aoai-model-contract';
 import { cogScope } from './cloud-endpoints';
 import type { TenantCopilotConfig } from '@/lib/types/copilot-config';
@@ -397,7 +398,7 @@ async function chatComplete(
   // FGC-19 model-tier: swap ONLY the deployment segment when an explicit
   // Advanced-tier deployment is supplied (same endpoint host + api-version).
   const deployment = (options.deployment && options.deployment.trim()) || target.deployment;
-  const url = `${target.endpoint}/openai/deployments/${encodeURIComponent(deployment)}/chat/completions?api-version=${target.apiVersion}`;
+  const deployTarget = { ...target, deployment }; // #5550: gateway-aware per-call target
 
   // G2 multimodal: when visionInput is set, `input` is an image/document ref
   // (https URL or data: URI) sent as an AOAI vision content part. Otherwise the
@@ -418,11 +419,11 @@ async function chatComplete(
       temperature: full ? 0 : undefined,
     });
     if (full && reasoningEffort) body.reasoning_effort = reasoningEffort;
-    return fetchWithTimeout(url, {
+    return gatewayFetch(deployTarget, 'ai-functions', (call) => fetchWithTimeout(aoaiChatCompletionsUrl(call), {
       method: 'POST',
-      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', ...aoaiApimHeaders(call) },
       body: JSON.stringify(body),
-    }, LLM_FETCH_TIMEOUT_MS);
+    }, LLM_FETCH_TIMEOUT_MS));
   };
 
   let res = await send(true);

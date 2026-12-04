@@ -15,4 +15,10 @@ param healthEnabled = false
 param healthConfig = {
   stampName: 'dev01'
   profile: 'dev'
+  // #5627: autoscaling engines node pool (tenant FHIR/DICOM engines), bounds in nodes. min 1 keeps tenant create from waiting on a scale-up.
+  enginesPoolMin: 1
+  enginesPoolMax: 3
+  // #5555 (W3-4): deliver the DICOM engine images to this stamp's control plane. Commercial dev01 ONLY (operator decision 2026-12-02);
+  // Gov is supported-in-code and never exercised (#5123).
+  dicomEngine: true
 }
