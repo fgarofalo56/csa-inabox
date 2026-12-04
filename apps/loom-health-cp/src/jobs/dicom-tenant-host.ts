@@ -76,6 +76,57 @@ export function applyScript(manifest: string, o: { namespace: string; ldapSecret
   ].join('\n');
 }
 
+/** Per pod, the bytes of log kept. The END of a pod's log explains a failure; the head is init-container progress noise. */
+export const POD_LOG_TAIL_BYTES = 4096;
+const MESSAGE_TAIL_CHARS = 1500;
+
+/**
+ * One shell command that prints, for EVERY pod of the Job (a failed attempt and its retry are separate pods, and
+ * `kubectl logs job/X` shows only one of them), a `=== POD <name> PHASE <phase>` header and that pod's last 4 KB across all
+ * containers, init containers included, each line prefixed with pod/container. An unreadable pod says so instead of vanishing.
+ */
+export function podLogsCommand(ns: string, jobName: string): string {
+  return [
+    `for p in $(kubectl get pods -n ${ns} -l job-name=${jobName} -o name); do`,
+    '  p=${p#pod/}',
+    `  echo "=== POD $p PHASE $(kubectl get pod/$p -n ${ns} -o jsonpath='{.status.phase}')"`,
+    `  L=$(kubectl logs -n ${ns} pod/$p --all-containers --prefix --tail=200 2>&1) || echo "LOOM_LOGS_UNREADABLE pod=$p"`,
+    `  printf '%s\n' "$L" | tail -c ${POD_LOG_TAIL_BYTES}`,
+    'done',
+  ].join('\n');
+}
+
+export interface PodLog {
+  name: string;
+  phase: string;
+  text: string;
+}
+
+export function parsePodLogs(logs: string): PodLog[] {
+  const out: PodLog[] = [];
+  let cur: PodLog | undefined;
+  for (const line of logs.split('\n')) {
+    const h = /^=== POD (\S+) PHASE (\S*)\s*$/.exec(line);
+    if (h) {
+      cur = { name: h[1] as string, phase: h[2] as string, text: '' };
+      out.push(cur);
+    } else if (cur) cur.text += `${line}\n`;
+  }
+  return out;
+}
+
+/** Logs flattened for a log field or error message with credential shapes masked (the scripts never print the token; this is the belt). */
+export function redactTail(text: string): string {
+  return text
+    .replace(/eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*/g, '<jwt>')
+    .replace(/Bearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, 'Bearer <redacted>')
+    .replace(/("?(?:access_token|client_assertion|id_token|refresh_token)"?\s*[=:]\s*"?)[A-Za-z0-9._~+/=%-]{8,}/gi, '$1<redacted>')
+    .replace(/(dcmProperty: credential=|rootpass=|password=)\S+/gi, '$1<redacted>')
+    .replace(/[\u0000-\u0009\u000B-\u001F\u007F]+/g, ' ')
+    .replace(/\n+/g, ' | ')
+    .trim();
+}
+
 export class RunCommandDicomEngineHost implements DicomEngineHost {
   private readonly ns: string;
   private readonly sleep: (ms: number) => Promise<void>;
@@ -146,20 +197,25 @@ export class RunCommandDicomEngineHost implements DicomEngineHost {
     throw this.failure('dicom_ldap_rollout_failed', `the DICOM manifest for ${spec.tenantId} was applied but statefulset/${n.ldap} did not finish rolling out within ${secs} s; the cause is NOT established`, r);
   }
 
-  /** Poll a Job to completion and return its combined logs. Always deletes it. */
+  /**
+   * Poll a Job to a TERMINAL state and return the bounded log tail of EVERY pod it ran. Always deletes the Job.
+   * Terminal = status.succeeded=1, or the Job's own `Failed` condition (backoffLimit exhausted or deadline). One failed pod
+   * (status.failed>=1) is NOT terminal: the Job controller is about to start the retry, and treating it as final deleted the Job
+   * under that retry (#5555 first live run: "Found 2 pods").
+   */
   private async runJobToCompletion(target: AksTarget, jobName: string): Promise<{ ok: boolean; logs: string }> {
-    const maxPolls = this.o.jobMaxPolls ?? 40;
+    const maxPolls = this.o.jobMaxPolls ?? 60;
     try {
       for (let k = 0; k < maxPolls; k++) {
         await this.sleep(this.o.jobPollMs ?? 6000);
-        const st = await this.o.run.run(target, `kubectl get job/${jobName} -n ${this.ns} -o jsonpath='SUCCEEDED={.status.succeeded} FAILED={.status.failed}'`);
+        const st = await this.o.run.run(target, `kubectl get job/${jobName} -n ${this.ns} -o jsonpath='SUCCEEDED={.status.succeeded} FAILED={.status.failed} JOBFAILED={.status.conditions[?(@.type=="Failed")].status}'`);
         if (st.exitCode !== 0) throw this.failure('dicom_job_status_failed', `reading the status of job ${jobName} failed`, st);
         const done = /SUCCEEDED=1\b/.test(st.logs);
-        const failed = /FAILED=[1-9]/.test(st.logs);
+        const failed = /JOBFAILED=True\b/.test(st.logs);
         if (!done && !failed) continue;
-        const out = await this.o.run.run(target, `kubectl logs -n ${this.ns} job/${jobName} --all-containers --tail=60`);
+        const out = await this.o.run.run(target, podLogsCommand(this.ns, jobName));
         if (out.exitCode !== 0) throw this.failure('dicom_job_logs_failed', `reading the output of job ${jobName} failed`, out);
-        return { ok: done && !failed, logs: out.logs };
+        return { ok: done, logs: out.logs };
       }
       throw new JobFailure('dicom_job_timeout', `job ${jobName} did not finish within ${maxPolls} status polls; whether it wrote the descriptor is NOT established (it is idempotent: retry is safe)`);
     } finally {
@@ -179,12 +235,20 @@ export class RunCommandDicomEngineHost implements DicomEngineHost {
     const created = await this.o.run.run(t, `kubectl create job ${jobName} --from=cronjob/${n.refresher} -n ${this.ns}`);
     if (created.exitCode !== 0) throw this.failure('dicom_descriptor_job_failed', `creating the descriptor job ${jobName} from cronjob/${n.refresher} failed`, created);
     const { ok, logs } = await this.runJobToCompletion(t, jobName);
-    const mode = /^LOOM_DESCRIPTOR=(created|refreshed)$/m.exec(logs)?.[1] as 'created' | 'refreshed' | undefined;
-    const readback = /^LOOM_CREDENTIAL_READBACK=1$/m.test(logs) && /^LOOM_AE_BOUND=1$/m.test(logs);
+    const pods = parsePodLogs(logs);
+    // Markers count only from a pod that SUCCEEDED: an earlier failed attempt that printed markers before dying proves nothing.
+    const proof = pods.filter((p) => p.phase === 'Succeeded').map((p) => p.text).join('\n');
+    const mode = /^(?:\[[^\]\n]*\] )?LOOM_DESCRIPTOR=(created|refreshed)$/m.exec(proof)?.[1] as 'created' | 'refreshed' | undefined;
+    const readback = /^(?:\[[^\]\n]*\] )?LOOM_CREDENTIAL_READBACK=1$/m.test(proof) && /^(?:\[[^\]\n]*\] )?LOOM_AE_BOUND=1$/m.test(proof);
     if (!ok || !mode || !readback) {
+      const tail = redactTail(logs);
+      // Each pod gets its own share of the message, so a long first attempt cannot push the retry's (or its own) cause out.
+      const per = Math.floor(MESSAGE_TAIL_CHARS / Math.max(1, pods.length));
+      const messageTail = pods.length > 0 ? pods.map((p) => `[${p.name}] ${redactTail(p.text).slice(-per)}`).join(' // ') : tail.slice(-MESSAGE_TAIL_CHARS);
+      this.log('dicom_engine.descriptor_failed', { job: jobName, jobSucceeded: ok ? 'true' : 'false', pods: pods.map((p) => `${p.name}:${p.phase}`).join(','), tail });
       throw new JobFailure(
         'dicom_descriptor_unproven',
-        `the descriptor job ${jobName} ${ok ? 'finished' : 'failed'} but ${readback ? 'printed no LOOM_DESCRIPTOR marker' : 'did not print both read-back markers (credential, AE binding)'}, so the Blob descriptor is NOT established. Its output: ${excerpt(logs) || 'none'}`,
+        `the descriptor job ${jobName} ${ok ? 'finished' : 'failed'} but ${readback ? 'printed no LOOM_DESCRIPTOR marker' : 'did not print both read-back markers (credential, AE binding)'}, so the Blob descriptor is NOT established. Pods: ${pods.map((p) => `${p.name}=${p.phase || '?'}`).join(', ') || 'none found'}. Log tail per pod (secrets redacted): ${messageTail || 'none'}`,
       );
     }
     return { mode };

@@ -26,7 +26,7 @@ import {
   type DicomEngineRead,
   type DicomEngineSpec,
 } from '../src/jobs/dicom-tenant-engine.js';
-import { applyScript, loadDicomEngineConfig, RunCommandDicomEngineHost } from '../src/jobs/dicom-tenant-host.js';
+import { applyScript, loadDicomEngineConfig, POD_LOG_TAIL_BYTES, RunCommandDicomEngineHost } from '../src/jobs/dicom-tenant-host.js';
 import { CONTENT_HASH_COLUMNS, type ContentHashHost, type DicomStorageHost, type StoragePosture, LIFECYCLE_RULE, STORAGE_SUFFIX_BY_CLOUD } from '../src/jobs/dicom-tenant-storage.js';
 import type { AksRunCommand } from '../src/jobs/aks-run-command.js';
 import type { PgSqlRunner, PgStep, EngineTarget } from '../src/jobs/fhir-engine-host.js';
@@ -452,7 +452,11 @@ describe('dicom-tenant.teardown', () => {
 
 const TARGET: EngineTarget = { resourceGroup: 'rg-x', cluster: 'aks-x', postgresFqdn: 'pg.example.postgres.database.azure.com', pgAdminName: 'lhds-pg-admin' };
 
-function hostRig(script: (cmd: string) => { exitCode: number; logs: string }) {
+const podSection = (name: string, phase: string, text: string): string => `=== POD ${name} PHASE ${phase}
+${text}
+`;
+
+function hostRig(script: (cmd: string) => { exitCode: number; logs: string }, log?: (event: string, fields: Record<string, string | number>) => void) {
   const cmds: string[] = [];
   const run: AksRunCommand = {
     run: async (_t, cmd) => {
@@ -467,7 +471,7 @@ function hostRig(script: (cmd: string) => { exitCode: number; logs: string }) {
       return 'LOOM_ROLE_EXISTS=t\nLOOM_ROLE_DB=' + DB + '\nLOOM_PRIV=INSERT\nLOOM_PRIV=SELECT\nLOOM_COLUPD=last_verified_at\nLOOM_PG_DONE=1';
     },
   };
-  const host = new RunCommandDicomEngineHost({ run, target: async () => TARGET, pg, images: IMAGES, pdpUrl: PDP_URL, sleep: async () => {}, jobPollMs: 0, jobMaxPolls: 3 });
+  const host = new RunCommandDicomEngineHost({ run, target: async () => TARGET, pg, images: IMAGES, pdpUrl: PDP_URL, sleep: async () => {}, jobPollMs: 0, jobMaxPolls: 3, ...(log ? { log } : {}) });
   return { host, cmds, pgSteps };
 }
 
@@ -498,8 +502,8 @@ describe('RunCommandDicomEngineHost', () => {
 
   it('descriptor: runs a Job FROM the refresher CronJob (same pod template) and returns the mode it printed', async () => {
     const out = (mode: string) => (cmd: string) => {
-      if (cmd.includes('kubectl get job/')) return { exitCode: 0, logs: 'SUCCEEDED=1 FAILED=' };
-      if (cmd.includes('kubectl logs')) return { exitCode: 0, logs: `LOOM_TOKEN_WRITTEN=1\nLOOM_DESCRIPTOR=${mode}\nLOOM_CREDENTIAL_READBACK=1\nLOOM_AE_BOUND=1` };
+      if (cmd.includes('kubectl get job/')) return { exitCode: 0, logs: 'SUCCEEDED=1 FAILED= JOBFAILED=' };
+      if (cmd.includes('kubectl logs')) return { exitCode: 0, logs: `${podSection('p1', 'Succeeded', `LOOM_TOKEN_WRITTEN=1\nLOOM_DESCRIPTOR=${mode}\nLOOM_CREDENTIAL_READBACK=1\nLOOM_AE_BOUND=1`)}` };
       return { exitCode: 0, logs: '' };
     };
     const a = hostRig(out('created'));
@@ -511,8 +515,8 @@ describe('RunCommandDicomEngineHost', () => {
 
   it('descriptor: a Job that succeeded but printed no read-back markers is NOT accepted (green over nothing)', async () => {
     const r = hostRig((cmd) => {
-      if (cmd.includes('kubectl get job/')) return { exitCode: 0, logs: 'SUCCEEDED=1 FAILED=' };
-      if (cmd.includes('kubectl logs')) return { exitCode: 0, logs: 'LOOM_DESCRIPTOR=created' };
+      if (cmd.includes('kubectl get job/')) return { exitCode: 0, logs: 'SUCCEEDED=1 FAILED= JOBFAILED=' };
+      if (cmd.includes('kubectl logs')) return { exitCode: 0, logs: podSection('p1', 'Succeeded', 'LOOM_DESCRIPTOR=created') };
       return { exitCode: 0, logs: '' };
     });
     await expect(r.host.syncDescriptor(spec())).rejects.toMatchObject({ code: 'dicom_descriptor_unproven' });
@@ -521,14 +525,72 @@ describe('RunCommandDicomEngineHost', () => {
   it('descriptor: a failed Job reports its output with any JWT masked', async () => {
     const jwt = 'eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ4In0.c2ln';
     const r = hostRig((cmd) => {
-      if (cmd.includes('kubectl get job/')) return { exitCode: 0, logs: 'SUCCEEDED= FAILED=1' };
-      if (cmd.includes('kubectl logs')) return { exitCode: 0, logs: `FAIL the credential read back differs ${jwt}` };
+      if (cmd.includes('kubectl get job/')) return { exitCode: 0, logs: 'SUCCEEDED= FAILED=3 JOBFAILED=True' };
+      if (cmd.includes('kubectl logs')) return { exitCode: 0, logs: podSection('p1', 'Failed', `FAIL the credential read back differs ${jwt}`) };
       return { exitCode: 0, logs: '' };
     });
     const e = await r.host.syncDescriptor(spec()).catch((x: JobFailure) => x);
     expect((e as JobFailure).code).toBe('dicom_descriptor_unproven');
     expect((e as JobFailure).message).toContain('<jwt>');
     expect((e as JobFailure).message).not.toContain(jwt);
+  });
+
+  it('descriptor: the failure carries the TAIL of EVERY pod (not the head of one), redacted, in the error and in a log line', async () => {
+    const jwt = 'eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ4In0.c2ln';
+    const noise = '[pod/p1/token] Connecting to login.microsoftonline.com (20.190.155.1:443)\n'.repeat(30); // > the old 400-char head
+    const logs =
+      podSection('p1', 'Failed', `${noise}[pod/p1/sync] FAIL LDAP did not return the AE within 240s`) +
+      podSection('p2', 'Failed', `${noise}[pod/p2/sync] FAIL ldapsearch exited 255 token=${jwt} access_token=aaaaaaaaaaaaaaaa dcmProperty: credential=SECRETVALUE99`);
+    const cmds: string[] = [];
+    const lines: Array<{ event: string; fields: Record<string, string | number> }> = [];
+    const r = hostRig((cmd) => {
+      cmds.push(cmd);
+      if (cmd.includes('kubectl get job/')) return { exitCode: 0, logs: 'SUCCEEDED= FAILED=3 JOBFAILED=True' };
+      if (cmd.includes('kubectl logs')) return { exitCode: 0, logs };
+      return { exitCode: 0, logs: '' };
+    }, (event, fields) => lines.push({ event, fields }));
+    const e = (await r.host.syncDescriptor(spec()).catch((x: JobFailure) => x)) as JobFailure;
+    expect(e.message).toContain('p1=Failed, p2=Failed'); // every pod, by name
+    expect(e.message).toContain('FAIL LDAP did not return the AE within 240s'); // pod 1's tail
+    expect(e.message).toContain('FAIL ldapsearch exited 255'); // pod 2's tail
+    for (const secret of [jwt, 'aaaaaaaaaaaaaaaa', 'SECRETVALUE99']) expect(e.message).not.toContain(secret);
+    const logged = lines.find((l) => l.event === 'dicom_engine.descriptor_failed');
+    expect(logged?.fields.pods).toBe('p1:Failed,p2:Failed');
+    expect(String(logged?.fields.tail)).toContain('FAIL ldapsearch exited 255');
+    for (const secret of [jwt, 'aaaaaaaaaaaaaaaa', 'SECRETVALUE99']) expect(String(logged?.fields.tail)).not.toContain(secret);
+    // the capture command asks for EVERY pod and the init containers, with a bounded tail
+    const cap = cmds.find((c) => c.includes('kubectl logs')) ?? '';
+    expect(cap).toContain('-l job-name=');
+    expect(cap).toContain('--all-containers --prefix');
+    expect(cap).toContain(`tail -c ${POD_LOG_TAIL_BYTES}`);
+    expect(cap).not.toContain('kubectl logs -n loom-health job/'); // the single-pod form that hid the cause
+  });
+
+  it('descriptor: one failed pod is NOT terminal; the Job is only judged failed on its own Failed condition, and a retry that succeeds is accepted', async () => {
+    let polls = 0;
+    const r = hostRig((cmd) => {
+      if (cmd.includes('kubectl get job/')) {
+        polls += 1;
+        return { exitCode: 0, logs: polls === 1 ? 'SUCCEEDED= FAILED=1 JOBFAILED=' : 'SUCCEEDED=1 FAILED=1 JOBFAILED=' }; // attempt 1 failed, attempt 2 running, then done
+      }
+      if (cmd.includes('kubectl logs')) {
+        return { exitCode: 0, logs: podSection('p1', 'Failed', 'LOOM_DESCRIPTOR=created\nFAIL reload') + podSection('p2', 'Succeeded', 'LOOM_DESCRIPTOR=refreshed\nLOOM_CREDENTIAL_READBACK=1\nLOOM_AE_BOUND=1') };
+      }
+      return { exitCode: 0, logs: '' };
+    });
+    expect(await r.host.syncDescriptor(spec())).toEqual({ mode: 'refreshed' }); // markers come from the pod that SUCCEEDED
+    expect(polls).toBe(2);
+  });
+
+  it('descriptor: markers printed by a FAILED pod are not proof even when the Job succeeded without printing them', async () => {
+    const r = hostRig((cmd) => {
+      if (cmd.includes('kubectl get job/')) return { exitCode: 0, logs: 'SUCCEEDED=1 FAILED=1 JOBFAILED=' };
+      if (cmd.includes('kubectl logs')) {
+        return { exitCode: 0, logs: podSection('p1', 'Failed', 'LOOM_DESCRIPTOR=created\nLOOM_CREDENTIAL_READBACK=1\nLOOM_AE_BOUND=1') + podSection('p2', 'Succeeded', 'nothing useful') };
+      }
+      return { exitCode: 0, logs: '' };
+    });
+    await expect(r.host.syncDescriptor(spec())).rejects.toMatchObject({ code: 'dicom_descriptor_unproven' });
   });
 
   it('archive rollout restarts ONLY when asked', async () => {
