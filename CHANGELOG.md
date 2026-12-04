@@ -25,6 +25,46 @@ This file is maintained automatically by
 [Conventional Commits](https://www.conventionalcommits.org/). See
 [RELEASE.md](RELEASE.md) for the release process.
 
+## [0.125.0](https://github.com/fgarofalo56/csa-inabox/compare/csa-inabox-v0.124.0...csa-inabox-v0.125.0) (2026-12-04)
+
+
+### Features
+
+* **estate:** delete exactly an operator-approved orphan list (re-verified, read-back) ([#5625](https://github.com/fgarofalo56/csa-inabox/issues/5625)) ([dafd282](https://github.com/fgarofalo56/csa-inabox/commit/dafd28283c32eb9b55d3e0d1a0b4c4cb28b8867f))
+* **estate:** read-only orphan classifier for Commercial cleanup candidates (dry-run) ([#5618](https://github.com/fgarofalo56/csa-inabox/issues/5618)) ([d36cb5a](https://github.com/fgarofalo56/csa-inabox/commit/d36cb5a87491830dc55d39ecd363dd7300499dda))
+* **lhds:** DICOM token audience via RFC 8707 resource indicator (W3-4) ([#5610](https://github.com/fgarofalo56/csa-inabox/issues/5610)) ([26d54b0](https://github.com/fgarofalo56/csa-inabox/commit/26d54b080e6eb471abe8751bad3954be89447539))
+* **lhds:** per-tenant DICOMweb gateway workload delivered by the control plane (W3-4) ([#5606](https://github.com/fgarofalo56/csa-inabox/issues/5606)) ([9e1f00b](https://github.com/fgarofalo56/csa-inabox/commit/9e1f00ba8f1796e2818d57e3fb5cc05cd7e70041)), closes [#5555](https://github.com/fgarofalo56/csa-inabox/issues/5555)
+* **lhds:** wire the DICOM engine images, ON for Commercial dev01 only, plus the version-purge guard (W3-4) ([#5609](https://github.com/fgarofalo56/csa-inabox/issues/5609)) ([a5d7f23](https://github.com/fgarofalo56/csa-inabox/commit/a5d7f23f9367617b0165f24f48008149b9293e31))
+
+
+### Bug Fixes
+
+* **console:** cascade teardown deletes only recorded targets, never display-name-derived or user-editable ones ([#5634](https://github.com/fgarofalo56/csa-inabox/issues/5634)) ([7d1c180](https://github.com/fgarofalo56/csa-inabox/commit/7d1c180ef9d5941e20c413508c5e2a8e13c4ef97))
+* **console:** teardown never deletes shared objects in any mode (cascade dropped the shared monitor database) ([#5623](https://github.com/fgarofalo56/csa-inabox/issues/5623)) ([c867dbf](https://github.com/fgarofalo56/csa-inabox/commit/c867dbf052a2a102dc4cefc20027edc778f222f5))
+* **console:** workspace delete removes its Purview entity, marketplace listing and Loom-created RG ([#5619](https://github.com/fgarofalo56/csa-inabox/issues/5619)) ([b932472](https://github.com/fgarofalo56/csa-inabox/commit/b9324722b9f169edc9ae80bbb3609685659fe03a))
+* **databricks:** shared-default compute picks loom-notebook-default/s, never auto-starts m/l, enforces autotermination ([#5620](https://github.com/fgarofalo56/csa-inabox/issues/5620)) ([e2bb834](https://github.com/fgarofalo56/csa-inabox/commit/e2bb8342fea286935c0dfa27f78c529578e6f4bc))
+* **deploy:** a read-only lease join must be confirmed across the propagation window before any read ([#5638](https://github.com/fgarofalo56/csa-inabox/issues/5638)) ([ca71b01](https://github.com/fgarofalo56/csa-inabox/commit/ca71b01f0ca8f596d5856bad8e30082bb2af8e80)), closes [#5626](https://github.com/fgarofalo56/csa-inabox/issues/5626)
+* **deploy:** resolve engine digests without depending on the ACR firewall lease ([#5632](https://github.com/fgarofalo56/csa-inabox/issues/5632)) ([f0c79d1](https://github.com/fgarofalo56/csa-inabox/commit/f0c79d1435aa25c0b93094ab3b4195d8570cc1b6)), closes [#5626](https://github.com/fgarofalo56/csa-inabox/issues/5626)
+* **health:** tenant.destroy treats a never-created PostgreSQL database/role as already removed ([#5636](https://github.com/fgarofalo56/csa-inabox/issues/5636)) ([2522e2d](https://github.com/fgarofalo56/csa-inabox/commit/2522e2dae55e585fd8a245e665d209354618b8d3))
+* **lhds:** add the engines node pool as a child agentPool so existing clusters can deploy (P0) ([#5639](https://github.com/fgarofalo56/csa-inabox/issues/5639)) ([ca63f53](https://github.com/fgarofalo56/csa-inabox/commit/ca63f53a32c5cb8a582e3f91c8d589417ffd423e))
+* **lhds:** autoscaling engines node pool so tenant engines stop starving the system node (P0) ([#5630](https://github.com/fgarofalo56/csa-inabox/issues/5630)) ([13408f1](https://github.com/fgarofalo56/csa-inabox/commit/13408f19940caacf7a72c79db9faa6e32f12228a))
+* **lhds:** DICOM archive ADR-004 storage layout and bounded reload after token refresh (W3-4) ([#5607](https://github.com/fgarofalo56/csa-inabox/issues/5607)) ([78c8f8d](https://github.com/fgarofalo56/csa-inabox/commit/78c8f8dd7027f82d72186ebf104830c285804973))
+* **lhds:** DICOM descriptor job first live run - one failed pod ended the Job, and the failure output hid the cause ([#5640](https://github.com/fgarofalo56/csa-inabox/issues/5640)) ([23900ee](https://github.com/fgarofalo56/csa-inabox/commit/23900ee4fe4ba2183e45f0d803230f44f13650fb)), closes [#5555](https://github.com/fgarofalo56/csa-inabox/issues/5555)
+* **lhds:** unblock the scrubber and dicom-gateway image builds (Trivy CRITICAL cross-spawn in npm) ([#5603](https://github.com/fgarofalo56/csa-inabox/issues/5603)) ([4d1d0b5](https://github.com/fgarofalo56/csa-inabox/commit/4d1d0b52b4bc43936e3778400a47fc990b2be735))
+* **ops:** probe tenants are synthetic to the destroy guard; orphan tools resolve Cosmos account and scope ([#5631](https://github.com/fgarofalo56/csa-inabox/issues/5631)) ([0178830](https://github.com/fgarofalo56/csa-inabox/commit/017883049418023f8f82d11a8012c197ee87bfd0))
+* **uat:** stop UAT runs leaking workspaces and backends; schedule the purge ([#5617](https://github.com/fgarofalo56/csa-inabox/issues/5617)) ([3dc717d](https://github.com/fgarofalo56/csa-inabox/commit/3dc717de908ab6b46b17b68521cbaeede2e12ea7))
+
+
+### Documentation
+
+* **lhds:** record [#5603](https://github.com/fgarofalo56/csa-inabox/issues/5603) build fix and [#5600](https://github.com/fgarofalo56/csa-inabox/issues/5600) deploy receipt (refs [#5599](https://github.com/fgarofalo56/csa-inabox/issues/5599)) ([#5604](https://github.com/fgarofalo56/csa-inabox/issues/5604)) ([df56ea3](https://github.com/fgarofalo56/csa-inabox/commit/df56ea347b80d0a780daa4ac5601208c6d6a54cb))
+* **prp:** record 2026-12-02 LHDS and apim state ([#5601](https://github.com/fgarofalo56/csa-inabox/issues/5601)) ([4db9376](https://github.com/fgarofalo56/csa-inabox/commit/4db93765958ebdf209eaa2e6d67f6a41cace6172))
+
+
+### Continuous Integration
+
+* **lhds:** DICOM live probe and ADR-002 kill-criterion run (W3-4) ([#5608](https://github.com/fgarofalo56/csa-inabox/issues/5608)) ([b28c4c3](https://github.com/fgarofalo56/csa-inabox/commit/b28c4c33a5786681dc50a4cd0ad8943d1af2053e))
+
 ## [0.124.0](https://github.com/fgarofalo56/csa-inabox/compare/csa-inabox-v0.123.0...csa-inabox-v0.124.0) (2026-12-02)
 
 
