@@ -1,11 +1,19 @@
-fastapi==0.165.0
+# fastapi 0.162.6+ declares Requires-Python >=3.11. The image is python:3.11-slim,
+# so it takes 0.165.0; the CI 3.10 leg (the repo floor) cannot install that and
+# takes the last 3.10-compatible release.
+fastapi==0.165.0; python_version >= "3.11"
+fastapi==0.162.5; python_version < "3.11"
 uvicorn[standard]==0.55.0
 pydantic==2.14.4
 # --- the engine ---------------------------------------------------------------
 # DuckDB is a single embedded OSS binary; the azure/httpfs/delta/iceberg
 # extensions are INSTALLed into the image at build time (see Dockerfile) so a
 # disconnected IL5 enclave never reaches an extension repository at runtime.
-duckdb==2.0.1
+# duckdb 2.0 declares Requires-Python >=3.11 (the image is 3.11); the 3.10 CI leg
+# stays on 1.5.6. engine.py uses to_arrow_table/to_arrow_reader, present in both
+# (2.0 removed fetch_arrow_table/fetch_record_batch).
+duckdb==2.0.1; python_version >= "3.11"
+duckdb==1.5.6; python_version < "3.11"
 # pyarrow provides both the Arrow IPC serialization for the HTTP tier and the
 # Flight SQL server for the ADBC/JDBC serving wire (N3).
 pyarrow==25.0.1
