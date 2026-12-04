@@ -3,7 +3,9 @@
 # takes the last 3.10-compatible release.
 fastapi==0.165.0; python_version >= "3.11"
 fastapi==0.162.5; python_version < "3.11"
-uvicorn[standard]==0.55.0
+# uvicorn 0.55.0 is also Requires-Python >=3.11; 0.54.0 is the last 3.10 release.
+uvicorn[standard]==0.55.0; python_version >= "3.11"
+uvicorn[standard]==0.54.0; python_version < "3.11"
 pydantic==2.14.4
 # --- the engine ---------------------------------------------------------------
 # DuckDB is a single embedded OSS binary; the azure/httpfs/delta/iceberg
