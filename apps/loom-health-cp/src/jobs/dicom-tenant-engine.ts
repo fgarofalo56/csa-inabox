@@ -35,6 +35,8 @@ export const TENANT_LABEL = 'loom.health/tenant';
 export const DESCRIPTOR_STORAGE_ID = 'azure1';
 export const ARCHIVE_AE_TITLE = 'DCM4CHEE';
 export const ARCHIVE_PORT = 8080;
+/** The descriptor refresher Job's own wall-clock limit; the host's status-poll budget is derived from it (dicom-tenant-host.ts runJobToCompletion). */
+export const DESCRIPTOR_JOB_DEADLINE_SECONDS = 600;
 /** Non-secret placeholder for POSTGRES_PASSWORD; replaces the image default "pacs" (setenv.sh maps empty to it). */
 export const ENTRA_PASSWORD_SENTINEL = 'entra-token-only';
 /** Token lifetime is ~89 min (W0). Refreshing every 30 min keeps two valid tokens' worth of margin at every instant. */
@@ -325,7 +327,7 @@ export function renderDicomManifest(i: RenderInput): string {
           jobTemplate: {
             spec: {
               backoffLimit: 2,
-              activeDeadlineSeconds: 600,
+              activeDeadlineSeconds: DESCRIPTOR_JOB_DEADLINE_SECONDS,
               ttlSecondsAfterFinished: 3600,
               template: { metadata: { labels: { app: n.refresher, [TENANT_LABEL]: t, 'azure.workload.identity/use': 'true' } }, spec: refresherPodSpec(i) },
             },
