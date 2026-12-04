@@ -45,8 +45,10 @@ export function diagnosticsCommand(ns: string, app: string): string {
     `echo "=== SECTION status ${app}"`,
     `kubectl get pods ${sel} -o jsonpath='{range .items[*]}POD={.metadata.name} PHASE={.status.phase} RESTARTS={.status.containerStatuses[*].restartCount} WAITING={.status.containerStatuses[*].state.waiting.reason} INITWAITING={.status.initContainerStatuses[*].state.waiting.reason}{"\\n"}{end}' 2>&1 || echo LOOM_CMD_FAILED`,
     `for p in $(kubectl get pods ${sel} -o jsonpath='{.items[*].metadata.name}'); do`,
-    `  echo "=== SECTION describe $p"`,
-    `  kubectl describe pod/$p -n ${ns} 2>&1 | sed -n '/^Conditions:/,/^Volumes:/p;/^Events:/,$p' | tail -c ${DESCRIBE_TAIL_BYTES}`,
+    // Conditions + per-container state/last-termination via kubectl's own jsonpath: the aks-command image has NO sed (the first live
+    // capture failed with "sed: not found" on the old `kubectl describe | sed`). Warning events are the next section.
+    `  echo "=== SECTION conditions $p"`,
+    `  kubectl get pod/$p -n ${ns} -o jsonpath='{range .status.conditions[*]}COND {.type}={.status} reason={.reason} msg={.message}{"\\n"}{end}{range .status.initContainerStatuses[*]}INIT {.name} ready={.ready} restarts={.restartCount} waiting={.state.waiting.reason} lastExit={.lastState.terminated.exitCode} lastReason={.lastState.terminated.reason}{"\\n"}{end}{range .status.containerStatuses[*]}CTR {.name} ready={.ready} restarts={.restartCount} waiting={.state.waiting.reason} lastExit={.lastState.terminated.exitCode} lastReason={.lastState.terminated.reason}{"\\n"}{end}' 2>&1 | tail -c ${DESCRIBE_TAIL_BYTES}`,
     `  echo "=== SECTION events $p"`,
     `  kubectl get events -n ${ns} --field-selector involvedObject.name=$p --sort-by=.lastTimestamp 2>&1 | tail -n 40`,
     `  R=$(kubectl get pod/$p -n ${ns} -o jsonpath='{.status.containerStatuses[*].restartCount}')`,

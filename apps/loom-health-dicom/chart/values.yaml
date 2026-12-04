@@ -12,7 +12,7 @@ hardening:
   aeEnforce: true
   allowUnenforced: false
   # Same explicit escape for DIMSE: dimseEnabled=true is refused unless allowDimse=true. The
-  # calling-AE allow-list covers every archive AE (ldap/harden.sh enumerates dicomAETitle=*).
+  # calling-AE allow-list covers every archive AE (ldap/harden.sh enumerates objectClass=dcmNetworkAE).
   allowDimse: false
   aeTitle: DCM4CHEE
   aeAllowedCalling: [LOOMGW]
