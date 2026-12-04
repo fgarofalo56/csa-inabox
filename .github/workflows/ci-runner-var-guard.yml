@@ -186,7 +186,19 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
+      # A DEPENDABOT-TRIGGERED pull_request run gets a restricted read-only token and
+      # NO repository variables and NO environment access, so this audit cannot
+      # establish anything there: it fails closed on 11 of 11 environments (R7). The
+      # guard audits REPOSITORY SETTINGS, which a Dependabot PR cannot change, and it
+      # still runs on every other PR, on push to main, on schedule and on dispatch.
+      # The job stays (a job-level `if:` would show a silent 'skipped'); the notice
+      # states the reason and the audit step is skipped only by this predicate.
+      # Tested: scripts/ci/__tests__/ci-runner-var-guard-dependabot.test.mjs
+      - name: Settings audit not possible on a Dependabot run (explicit skip)
+        if: github.event_name == 'pull_request' && (github.actor == 'dependabot[bot]' || github.event.pull_request.user.login == 'dependabot[bot]')
+        run: echo "::notice title=CI_RUNNER scope audit skipped::Dependabot-triggered runs get no repository variables and no environment read access, so environment scopes cannot be audited here. The audit runs on push to main, schedule and workflow_dispatch."
       - name: Audit every environment scope
+        if: ${{ !(github.event_name == 'pull_request' && (github.actor == 'dependabot[bot]' || github.event.pull_request.user.login == 'dependabot[bot]')) }}
         env:
           CI_RUNNER_REPO_RAW: ${{ vars.CI_RUNNER }}
           TARGET_REPO: ${{ github.repository }}
