@@ -28,6 +28,7 @@ import { classifyArm, stampResourceGroup, type TenantArm } from './tenant-arm.js
 import type { StampDoc, TenantDoc } from '../registry/types.js';
 import type { Collection } from '../store/types.js';
 import { JobFailure } from './types.js';
+import { describeRolloutOutcome, endedOnWaitTimer, ROLLOUT_CHUNK_SECONDS, waitForRollout } from './rollout-wait.js';
 
 export const ENGINE_NAMESPACE = 'loom-health';
 /** The stamp-wide ServiceAccount federated to the PG administrator UAMI (B2a, stamp manifest). */
@@ -626,12 +627,20 @@ export class RunCommandFhirEngineHost implements FhirEngineHost, PgSqlRunner {
     // ingressPeersTerm), so an engine rendered before a peer change differs in revision and is re-applied on its next ensure.
     const manifest = renderEngineManifest(cfg, { image: this.o.fhirImage, namespace: this.ns, placement: this.o.placement, edgePeers: ENGINE_EDGE_PEERS });
     const secs = this.o.rolloutSeconds ?? DEFAULT_ROLLOUT_SECONDS;
-    const r = await this.o.run.run(t, applyCommand(manifest, `kubectl rollout status deployment/${name} -n ${this.ns} --timeout=${secs}s`));
+    // At most one chunk of waiting rides inside the apply command (it must finish inside the client's poll budget); the remainder is
+    // bounded rollout-status commands.
+    const first = Math.min(secs, ROLLOUT_CHUNK_SECONDS);
+    const r = await this.o.run.run(t, applyCommand(manifest, `kubectl rollout status deployment/${name} -n ${this.ns} --timeout=${first}s`), { timeoutSeconds: first });
     if (r.exitCode === 0) return;
     if (!r.logs.includes('LOOM_APPLIED=1')) throw this.failure('engine_apply_failed', `applying the engine manifest for ${cfg.tenantId} failed`, r);
+    if (endedOnWaitTimer(r) && secs > first) {
+      const rest = await waitForRollout(this.o.run, t, `deployment/${name}`, this.ns, secs - first);
+      if (rest.state === 'ready') return;
+      throw this.failure('engine_rollout_failed', `the engine manifest for ${cfg.tenantId} was applied but deployment/${name} ${describeRolloutOutcome(rest, secs)}; the cause is NOT established`, rest.last);
+    }
     throw this.failure(
       'engine_rollout_failed',
-      `the engine manifest for ${cfg.tenantId} was applied but deployment/${name} did not finish rolling out within ${secs} s; the cause is NOT established`,
+      `the engine manifest for ${cfg.tenantId} was applied but deployment/${name} did not finish rolling out within ${first} s; the cause is NOT established`,
       r,
     );
   }
@@ -710,8 +719,9 @@ export class RunCommandFhirEngineHost implements FhirEngineHost, PgSqlRunner {
     assertPartitions(desired);
     const name = fhirNames(tenantId).workloadName;
     const secs = this.o.rolloutSeconds ?? DEFAULT_ROLLOUT_SECONDS;
-    const roll = await this.o.run.run(t, `kubectl rollout status deployment/${name} -n ${this.ns} --timeout=${secs}s`);
-    if (roll.exitCode !== 0) {
+    const waited = await waitForRollout(this.o.run, t, `deployment/${name}`, this.ns, secs);
+    if (waited.state !== 'ready') {
+      const roll = waited.last;
       // The usual cause of a crash-looping engine here is partitions.conflict. Name it only if the table can be read and shows one.
       const rows = await this.readPartitionRows(tenantId);
       const cmp = rows ? comparePartitions(desired, rows) : undefined;
@@ -721,7 +731,7 @@ export class RunCommandFhirEngineHost implements FhirEngineHost, PgSqlRunner {
         : rows
           ? `${hfjRead(rows.length)} and none conflicts with the desired partitions, so a partition conflict is ruled out; the cause is NOT established`
           : `${PARTITION_TABLE} could not be read; the cause is NOT established`;
-      throw this.failure('engine_rollout_failed', `deployment/${name} is not rolled out, so its partitions cannot have been reconciled; ${cause}`, roll);
+      throw this.failure('engine_rollout_failed', `deployment/${name} ${describeRolloutOutcome(waited, secs)}, so its partitions cannot have been reconciled; ${cause}`, roll);
     }
     const found = await this.readPartitions(tenantId);
     const cmp = comparePartitions(desired, found);
