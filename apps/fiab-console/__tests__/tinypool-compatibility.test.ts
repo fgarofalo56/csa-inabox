@@ -29,10 +29,14 @@ const cmp = (a: string, b: string) => {
 };
 
 describe('tinypool advisory floor (>= 2.1.2 if present at all)', () => {
-  it('CONTROL: the lockfile parser sees vitest 4.1.11 (so "no tinypool" is a real absence)', () => {
+  it('CONTROL: the lockfile parser sees the pinned vitest (so "no tinypool" is a real absence)', () => {
     const versions = [...lock.matchAll(/^ {2}vitest@(\d+\.\d+\.\d+)[(:]/gm)].map((m) => m[1]);
     expect(versions.length).toBeGreaterThan(0);
-    expect(versions).toContain('4.1.11');
+    // Lift the pin from package.json so a vitest bump cannot strand this control;
+    // a parser pointed at nothing (or at a stale lockfile) still fails here.
+    const pinned = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).devDependencies.vitest;
+    expect(pinned, 'vitest must be an exact pin in package.json').toMatch(/^\d+\.\d+\.\d+$/);
+    expect(versions).toContain(pinned);
   });
 
   it('no locked tinypool is below 2.1.2; the stale vitest>tinypool override is gone', () => {
