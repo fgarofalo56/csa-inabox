@@ -247,6 +247,15 @@ updates:
         update-types: ["version-update:semver-major"]
       - dependency-name: "parquet-*"
         update-types: ["version-update:semver-major"]
+      # datafusion 56 depends on `arrow ^60`; deltalake-core 1.x requires
+      # `datafusion ^55` / `arrow ^59`. PR #5584 CI (2026-12-01) failed with the
+      # dual-arrow E0308 at src/scan.rs:203,229,236,422,433 (arrow 59.3.3 AND
+      # 60.2.0 in the lock). Lift together with the arrow/parquet ignores above
+      # once deltalake-core supports arrow 60.
+      - dependency-name: "datafusion"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "datafusion-*"
+        update-types: ["version-update:semver-major"]
     groups:
       arrow-stack:
         patterns:
