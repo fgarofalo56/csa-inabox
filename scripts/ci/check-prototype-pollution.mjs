@@ -93,6 +93,14 @@ const DISMISSAL_REGISTER = [
   },
   {
     kind: 'dismissal',
+    alert: 1508,
+    rule: 'js/remote-property-injection',
+    file: 'apps/fiab-console/app/api/workspaces/bulk-delete/route.ts',
+    requires: /const teardown = safeRecord</,
+    why: "alert #627's construct re-identified after a line shift (#5619): the same teardown[id] write, unchanged, now at a new line",
+  },
+  {
+    kind: 'dismissal',
     alert: 578,
     rule: 'js/remote-property-injection',
     file: 'apps/fiab-console/app/api/items/report/[id]/data-source/route.ts',

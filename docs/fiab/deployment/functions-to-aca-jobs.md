@@ -156,7 +156,7 @@ function definitions; see the per-app table in §1.
 | 1 | `copilot-evaluator` | Node | timer → schedule | `func-cpeval-*` | **job** `loom-copilot-evaluator` `0 7 * * *` | ✅ done (pre-C3) |
 | 2 | `lineage-extractor` | Node | timer → schedule | — | **job** `loom-lineage-extractor` `*/15 * * * *` | ✅ done (pre-C3) |
 | 3 | `secret-expiry-monitor` | Node | timer → schedule | `func-secexp-*` | **job** `loom-secret-expiry-monitor` `0 6 * * *` | ✅ done (pre-C3) |
-| 4 | `paginated-report-renderer` | Python | 2× HTTP | `func-loom-prpt-renderer-*` | **app** `loom-prpt-r3` (`loom-prpt-renderer:v0.1`, source `apps/fiab-prpt-renderer`) | ✅ done (pre-C3) |
+| 4 | `paginated-report-renderer` | Python | 2× HTTP | `func-loom-prpt-renderer-*` | **app** `loom-prpt-renderer` (`loom-prpt-renderer:<tag>`, source `apps/fiab-prpt-renderer`, `integration/prpt-renderer.bicep` invoked by `admin-plane/main.bicep`; **#5524**: bicep-owned, default-on, every boundary). Replaces the hand-made `loom-prpt-r3` | ✅ done in bicep (#5524) — merged is not deployed; live receipt pending |
 | 5 | `mcp-server` | Python | 2× HTTP | `func-csa-loom-mcp` | **app** `loom-mcp` (`loom-mcp:0.80.0`, source `apps/loom-mcp`) | ✅ superseded (pre-C3) |
 | 6 | `report-subscriptions` | Node | 1× timer | `func-rptsub-*` | **job** `loom-report-subscriptions` `*/15 * * * *` | ✅ **this PR — proven live** |
 | 7 | `posture-refresh` | Python | 1× timer `*/5` + 3× HTTP | `func-loom-posture-refresh-*` | — | ❌ |
@@ -319,6 +319,35 @@ LOOM_COSMOS_ENDPOINT              https://cosmos-loom-default-….documents.azur
 LOOM_REPORT_RENDERER_URL          https://loom-prpt-r3.internal.….centralus.azurecontainerapps.io
 LOOM_SUBSCRIPTION_LOGIC_APP_NAME  logic-loom-report-subs-centralus
 ```
+
+> **Update (#5524, 2026-12-01).** The URL above was the hand-made, out-of-band
+> `loom-prpt-r3` app (systemData `User`, no bicep, no workflow). At that time
+> the Console's own `LOOM_PAGINATED_RENDER_URL` / `LOOM_REPORT_RENDERER` were
+> **empty**, so paginated-report export was unwired. The renderer is now the
+> bicep-owned Container App **`loom-prpt-renderer`**, deployed default-on by
+> `admin-plane/main.bicep` in every Container Apps boundary (Commercial, GCC,
+> GCC-High, IL5). **Opt-out:** pass `loomBackends='{ "prptRenderer": "disabled" }'`
+> (`loomBackends.prptRenderer='disabled'`) and the app is skipped, with
+> `LOOM_PAGINATED_RENDER_URL` / `LOOM_REPORT_RENDERER` left empty (the editor's
+> honest export gate). Its internal
+> FQDN (`loom-prpt-renderer.internal.<cae-default-domain>`) is **derived in
+> bicep** and wired to the Console (`LOOM_PAGINATED_RENDER_URL`,
+> `LOOM_REPORT_RENDERER`) and to this job (`LOOM_REPORT_RENDERER_URL`); an
+> explicit `loomPaginatedRenderUrl` still overrides it. A fresh name rather than
+> adopting `loom-prpt-r3` in place: ARM cannot rename a Container App, and a PUT
+> onto the old name would take over an unknown out-of-band resource.
+> **`loom-prpt-r3` is deletable once the new renderer is live and a Console
+> paginated-report render is verified** (the operator deletes it; this change
+> does not). Status: merged is not deployed. Per-cloud: **Gov: supported-in-code,
+> untested** (GCC-High / IL5 / DoD); GCC supported-in-code, never exercised;
+> Commercial image is in the ACR, the app is not yet deployed. Image producers:
+> `full-app-deploy-commercial.yml` (builds and rolls it),
+> `build-fiab-images-acr-tasks.yml` (manual, also Gov), and for Gov
+> **`gov-provision-dataplane-images.yml`** (`az acr build` step plus its tag in
+> that lane's assert list; the GCC-High / IL5 deploy preflight also asserts
+> `loom-prpt-renderer:$LOOM_PRPT_RENDERER_TAG`). `check-gov-image-producer-parity`
+> now fails if this image has no Gov producer other than the manual
+> acr-tasks lane.
 
 ### Not proven, stated plainly
 
@@ -498,7 +527,7 @@ from-scratch deploy re-creates them and removal is purely an estate action.
 | `func-loom-posture-refresh-*` | `azure-functions/posture-refresh/deploy/main.bicep` | `csa-loom-post-deploy-bootstrap.yml:2248`, `gov-provision-posture.yml:92` — both **deploy targets** | **KEEP.** §4.1: still the *intended* runtime for a live console surface, with no ACA replacement built. Deleting it removes a capability |
 | `func-lblprop-*` | `label-propagation-function.bicep`, wired at `admin-plane/main.bicep:8572` (`labelPropagationEnabled`, default true) | `grant-navigator-rbac.sh:217` (no-ops when absent) | **KEEP.** §4.4: intended runtime, no replacement |
 | `func-csa-loom-mcp` | `builtin-mcp.bicep`, wired at `admin-plane/main.bicep:3234` (`loomBuiltinMcpActive`, default ON) | Console `LOOM_BUILTIN_MCP_URL` (BFF route, env-check, health probe) + the generated `deploy-templates/main.json` | superseded by Container App `loom-mcp`, but removal is a **multi-file Console change** — tracked separately, see 8.4 |
-| `func-loom-prpt-renderer-*` | `azure-functions/paginated-report-renderer/deploy/main.bicep` | Console `LOOM_PAGINATED_RENDER_URL` / `LOOM_PAGINATED_RENDER_KEY` | superseded by Container App `loom-prpt-r3` / `integration/prpt-renderer.bicep` — same shape, see 8.4 |
+| `func-loom-prpt-renderer-*` | `azure-functions/paginated-report-renderer/deploy/main.bicep` | Console `LOOM_PAGINATED_RENDER_URL` / `LOOM_PAGINATED_RENDER_KEY` | superseded by Container App `loom-prpt-renderer` (`integration/prpt-renderer.bicep`, deployed by `admin-plane/main.bicep` since #5524) — same shape, see 8.4 |
 
 Operator commands for the three unblocked deletes (run in the DMLZ
 subscription; each is idempotent and removes only the app, not its RG). Use the

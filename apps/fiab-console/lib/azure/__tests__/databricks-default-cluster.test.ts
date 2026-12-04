@@ -58,13 +58,124 @@ beforeEach(() => {
 });
 
 describe('ensureRunnableCluster', () => {
-  it('(a) reuses a RUNNING all-purpose cluster without creating one', async () => {
+  it('(a) reuses a RUNNING loom-notebook-default without creating one', async () => {
     listClusters.mockResolvedValue([
-      { cluster_id: 'run-1', cluster_name: 'user', state: 'RUNNING', cluster_source: 'UI' },
+      { cluster_id: 'run-1', cluster_name: DEFAULT_CLUSTER_NAME, state: 'RUNNING', cluster_source: 'UI' },
     ]);
     const res = await ensureRunnableCluster();
     expect(res.clusterId).toBe('run-1');
     expect(res.created).toBeFalsy();
+    expect(createCluster).not.toHaveBeenCalled();
+  });
+
+  // #5613. Breaks if the picker falls back to "any running all-purpose cluster":
+  // the RUNNING 'someone-else' cluster would be returned instead of creating.
+  it('does NOT adopt a RUNNING arbitrary user cluster — creates the shared default instead', async () => {
+    listClusters.mockResolvedValue([
+      { cluster_id: 'user-1', cluster_name: 'someone-else', state: 'RUNNING', cluster_source: 'UI' },
+    ]);
+    createCluster.mockResolvedValue({ cluster_id: 'new-1' });
+    const res = await ensureRunnableCluster({ autoStart: true });
+    expect(res.clusterId).toBe('new-1');
+    expect(startCluster).not.toHaveBeenCalled();
+  });
+
+  // Breaks if size-tier order flips (-l preferred over -s) or -l is eligible while RUNNING.
+  it('prefers loom-cluster-s over a RUNNING loom-cluster-l / -m', async () => {
+    listClusters.mockResolvedValue([
+      { cluster_id: 'l-1', cluster_name: 'loom-cluster-l', state: 'RUNNING', cluster_source: 'API' },
+      { cluster_id: 'm-1', cluster_name: 'loom-cluster-m', state: 'RUNNING', cluster_source: 'API' },
+      { cluster_id: 's-1', cluster_name: 'loom-cluster-s', state: 'RUNNING', cluster_source: 'API' },
+    ]);
+    const res = await ensureRunnableCluster();
+    expect(res.clusterId).toBe('s-1');
+  });
+
+  it('prefers loom-notebook-default over a RUNNING loom-cluster-s', async () => {
+    listClusters.mockResolvedValue([
+      { cluster_id: 's-1', cluster_name: 'loom-cluster-s', state: 'RUNNING', cluster_source: 'API' },
+      { cluster_id: 'd-1', cluster_name: DEFAULT_CLUSTER_NAME, state: 'RUNNING', cluster_source: 'API' },
+    ]);
+    expect((await ensureRunnableCluster()).clusterId).toBe('d-1');
+  });
+
+  // Breaks if the "startable" fallback is widened to any TERMINATED cluster:
+  // 'l-1' (listed first) would be started.
+  it('never auto-starts loom-cluster-m/-l or an arbitrary TERMINATED cluster; starts loom-cluster-s', async () => {
+    listClusters.mockResolvedValue([
+      { cluster_id: 'l-1', cluster_name: 'loom-cluster-l', state: 'TERMINATED', cluster_source: 'API' },
+      { cluster_id: 'm-1', cluster_name: 'loom-cluster-m', state: 'TERMINATED', cluster_source: 'API' },
+      { cluster_id: 'u-1', cluster_name: 'adhoc', state: 'TERMINATED', cluster_source: 'UI' },
+      { cluster_id: 's-1', cluster_name: 'loom-cluster-s', state: 'TERMINATED', cluster_source: 'API' },
+    ]);
+    const res = await ensureRunnableCluster({ autoStart: true });
+    expect(res.clusterId).toBe('s-1');
+    expect(startCluster).toHaveBeenCalledTimes(1);
+    expect(startCluster).toHaveBeenCalledWith('s-1');
+    expect(createCluster).not.toHaveBeenCalled();
+  });
+
+  it('with only -m/-l/user clusters TERMINATED, creates the default and starts none of them', async () => {
+    listClusters.mockResolvedValue([
+      { cluster_id: 'l-1', cluster_name: 'loom-cluster-l', state: 'TERMINATED', cluster_source: 'API' },
+      { cluster_id: 'u-1', cluster_name: 'adhoc', state: 'TERMINATED', cluster_source: 'UI' },
+    ]);
+    createCluster.mockResolvedValue({ cluster_id: 'new-d' });
+    const res = await ensureRunnableCluster({ autoStart: true });
+    expect(res.clusterId).toBe('new-d');
+    expect(startCluster).not.toHaveBeenCalled();
+  });
+
+  // Breaks if the create path is not single-flighted: createCluster would be
+  // called 3 times (listClusters is empty for every caller, as in the race).
+  it('concurrent callers with no cluster create the default exactly ONCE', async () => {
+    listClusters.mockResolvedValue([]);
+    let release!: (v: { cluster_id: string }) => void;
+    createCluster.mockImplementation(
+      () => new Promise((r) => { release = r; }),
+    );
+    const calls = [ensureRunnableCluster(), ensureRunnableCluster(), ensureRunnableCluster()];
+    // let all three reach the single-flight before the create resolves
+    await new Promise((r) => setTimeout(r, 20));
+    release({ cluster_id: 'only-1' });
+    const res = await Promise.all(calls);
+    expect(createCluster).toHaveBeenCalledTimes(1);
+    expect(res.map((r) => r.clusterId)).toEqual(['only-1', 'only-1', 'only-1']);
+    expect(res.filter((r) => r.created).length).toBe(1);
+  });
+
+  it('adopts a default created by another replica between the first list and the create', async () => {
+    listClusters
+      .mockResolvedValueOnce([]) // first list: nothing
+      .mockResolvedValueOnce([   // re-list inside single-flight: someone else created it
+        { cluster_id: 'other-1', cluster_name: DEFAULT_CLUSTER_NAME, state: 'PENDING', cluster_source: 'API' },
+      ]);
+    const res = await ensureRunnableCluster();
+    expect(res.clusterId).toBe('other-1');
+    expect(createCluster).not.toHaveBeenCalled();
+  });
+
+  it('after its own create, converges on the lowest cluster_id when a duplicate raced in', async () => {
+    listClusters
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([
+        { cluster_id: 'aaa-0', cluster_name: DEFAULT_CLUSTER_NAME, state: 'PENDING', cluster_source: 'API' },
+        { cluster_id: 'zzz-9', cluster_name: DEFAULT_CLUSTER_NAME, state: 'PENDING', cluster_source: 'API' },
+      ]);
+    createCluster.mockResolvedValue({ cluster_id: 'zzz-9' });
+    const res = await ensureRunnableCluster();
+    expect(res.clusterId).toBe('aaa-0');
+    expect(res.created).toBe(false);
+  });
+
+  it('does not duplicate a loom-notebook-default stuck in ERROR — gates honestly', async () => {
+    listClusters.mockResolvedValue([
+      { cluster_id: 'err-1', cluster_name: DEFAULT_CLUSTER_NAME, state: 'ERROR', cluster_source: 'API' },
+    ]);
+    const res = await ensureRunnableCluster();
+    expect(res.clusterId).toBeUndefined();
+    expect(res.gate?.reason).toMatch(/err-1.*ERROR/);
     expect(createCluster).not.toHaveBeenCalled();
   });
 

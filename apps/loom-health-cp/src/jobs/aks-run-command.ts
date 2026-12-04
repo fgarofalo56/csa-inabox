@@ -31,7 +31,27 @@ export interface AksTarget {
 
 /** The port the production FhirEngineHost talks to; tests inject a fake. */
 export interface AksRunCommand {
-  run(target: AksTarget, command: string): Promise<RunCommandResult>;
+  /**
+   * `timeoutSeconds` is the command's OWN internal wait (e.g. the `--timeout` of a `kubectl rollout status`). The client's poll budget
+   * is derived from it (see pollsFor), so the client can never give up before the command itself would.
+   */
+  run(target: AksTarget, command: string, opts?: RunCommandOptions): Promise<RunCommandResult>;
+}
+
+export interface RunCommandOptions {
+  timeoutSeconds?: number;
+}
+
+/** ARM runCommand overhead on top of a command's own wait: the 60 s pod-scheduling timeout (Learn) plus result propagation. */
+export const RUN_COMMAND_OVERHEAD_SECONDS = 120;
+
+/**
+ * Polls one send may use. Never fewer than `floor` (the default budget for commands without a declared wait), and always enough to
+ * cover `timeoutSeconds + RUN_COMMAND_OVERHEAD_SECONDS`.
+ */
+export function pollsFor(timeoutSeconds: number | undefined, pollMs: number, floor: number): number {
+  if (!timeoutSeconds || timeoutSeconds <= 0 || pollMs <= 0) return floor;
+  return Math.max(floor, Math.ceil(((timeoutSeconds + RUN_COMMAND_OVERHEAD_SECONDS) * 1000) / pollMs));
 }
 
 /** api-version used for the same operation by apps/fiab-console/lib/azure/aks-arm-client.ts (verified live there). */
@@ -146,11 +166,12 @@ export class RestAksRunCommand implements AksRunCommand {
     return { status: res.status, ...(json ? { json } : {}), headers: res.headers };
   }
 
-  async run(target: AksTarget, command: string): Promise<RunCommandResult> {
+  async run(target: AksTarget, command: string, opts: RunCommandOptions = {}): Promise<RunCommandResult> {
     const base = this.clusterPath(target);
+    const maxPolls = pollsFor(opts.timeoutSeconds, this.pollMs, this.maxPolls);
     let last = '';
     for (let attempt = 1; attempt <= RUN_COMMAND_ATTEMPTS; attempt++) {
-      const outcome = await this.sendOnce(base, command);
+      const outcome = await this.sendOnce(base, command, maxPolls);
       if (outcome.kind === 'result') return outcome.result;
       last = outcome.detail;
       this.log('aks.run_command_no_exit_code', { attempt, of: RUN_COMMAND_ATTEMPTS, cluster: target.cluster, detail: last });
@@ -162,7 +183,7 @@ export class RestAksRunCommand implements AksRunCommand {
     );
   }
 
-  private async sendOnce(base: string, command: string): Promise<{ kind: 'result'; result: RunCommandResult } | { kind: 'none'; detail: string }> {
+  private async sendOnce(base: string, command: string, maxPolls: number): Promise<{ kind: 'result'; result: RunCommandResult } | { kind: 'none'; detail: string }> {
     // The cluster token is fetched per send (a retry may come minutes later) and goes ONLY into the request body, which
     // nothing logs: errors carry ARM's response diagnostics, never the request.
     let clusterToken: string;
@@ -187,7 +208,7 @@ export class RestAksRunCommand implements AksRunCommand {
       throw new JobFailure('run_command_unreadable', 'runCommand was accepted but ARM returned no command id to poll, so its outcome cannot be read. Whether kubectl ran is NOT established.');
     }
     let transient = 0;
-    for (let n = 0; n < this.maxPolls; n++) {
+    for (let n = 0; n < maxPolls; n++) {
       await this.sleep(this.pollMs);
       let r;
       try {
@@ -202,7 +223,7 @@ export class RestAksRunCommand implements AksRunCommand {
     }
     throw new JobFailure(
       'run_command_timeout',
-      `runCommand ${id} was still not finished after ${this.maxPolls} poll(s) of ${this.pollMs} ms. Whether it completed is NOT established; every command this client is given is written to be safe to re-send, so retrying the job is safe.`,
+      `runCommand ${id} was still not finished after ${maxPolls} poll(s) of ${this.pollMs} ms. Whether it completed is NOT established; every command this client is given is written to be safe to re-send, so retrying the job is safe.`,
     );
   }
 }

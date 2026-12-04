@@ -76,6 +76,9 @@ param dicomArchiveAfterDays int = 0
 @maxValue(36500)
 param dicomPurgeVersionsAfterDays int = 365
 
+@description('#5555 guard: true when the tenant has time-based immutability or a legal hold on the pixel container. It forces the EFFECTIVE version purge to 0 (disabled), so a lifecycle delete can never remove a held version. The 365-day default of dicomPurgeVersionsAfterDays is the tamper-evidence window (how long a superseded or overwritten pixel version stays recoverable); a hold overrides it. See ADR-004 retention line.')
+param dicomImmutabilityOrLegalHold bool = false
+
 @description('Action group resource id that receives the capacity alert. Empty = the alert is created with no action.')
 param alertActionGroupId string = ''
 
@@ -248,6 +251,20 @@ resource fhirFederation 'Microsoft.ManagedIdentity/userAssignedIdentities/federa
   }
 }
 
+// The DICOM engine (W3-4) runs as the tenant identity, which already holds Storage Blob Data Contributor on the pixel
+// account (pixelRole below): its pods reach the Blob endpoint and PostgreSQL with workload identity, no key or secret.
+// This is the ONE federated credential on tenantIdentity, so no serialisation edge is needed (add dependsOn if a second
+// is ever added). No new role assignment, so the control plane's ABAC-conditioned RBAC Administrator grant stays valid.
+resource dicomFederation 'Microsoft.ManagedIdentity/userAssignedIdentities/federatedIdentityCredentials@2023-01-31' = {
+  parent: tenantIdentity
+  name: 'dicom-${tenantSlug}'
+  properties: {
+    issuer: string(stamp.aksOidcIssuerUrl)
+    subject: 'system:serviceaccount:${fhirNamespace}:dcm-${tenantSlug}'
+    audiences: ['api://AzureADTokenExchange']
+  }
+}
+
 // These two `existing` handles point at accounts the pixelStorage / auditStorage
 // modules above CREATE. An `existing` reference carries no edge to the module, so
 // every resource that scopes to or references them MUST name its storage module in
@@ -329,7 +346,8 @@ var dicomBaseBlobActions = union(
   dicomCoolAfterDays > 0 ? { tierToCool: { daysAfterModificationGreaterThan: dicomCoolAfterDays } } : {},
   dicomArchiveEffective > 0 ? { tierToArchive: { daysAfterModificationGreaterThan: dicomArchiveEffective } } : {}
 )
-var dicomVersionActions = dicomPurgeVersionsAfterDays > 0 ? { delete: { daysAfterCreationGreaterThan: dicomPurgeVersionsAfterDays } } : {}
+var dicomPurgeEffective = dicomImmutabilityOrLegalHold ? 0 : dicomPurgeVersionsAfterDays
+var dicomVersionActions = dicomPurgeEffective > 0 ? { delete: { daysAfterCreationGreaterThan: dicomPurgeEffective } } : {}
 var dicomLifecycleActions = union(
   !empty(dicomBaseBlobActions) ? { baseBlob: dicomBaseBlobActions } : {},
   !empty(dicomVersionActions) ? { version: dicomVersionActions } : {}
@@ -410,6 +428,7 @@ output tenant object = {
   eventHubName: tenantHub.name
   identityId: tenantIdentity.id
   identityPrincipalId: tenantIdentity.properties.principalId
+  identityClientId: tenantIdentity.properties.clientId
   capacityAlertId: capacityAlert.id
   maxStorageGiB: maxStorageGiB
   fhirIdentity: {
@@ -432,7 +451,7 @@ output dicomStorage object = {
   lifecycleDeployed: !empty(dicomLifecycleActions)
   coolAfterDays: dicomCoolAfterDays
   archiveAfterDays: dicomArchiveEffective
-  purgeVersionsAfterDays: dicomPurgeVersionsAfterDays
+  purgeVersionsAfterDays: dicomPurgeEffective
   contentHashTable: 'dicom_content_hash'
 }
 

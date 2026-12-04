@@ -106,12 +106,16 @@ export const BOUNDARY = 'Commercial';
 export const APPS = [
   { name: 'loom-capacity-broker', rg: RG_ADMIN, min: 2 },
   { name: 'loom-activator', rg: RG_ADMIN, min: 1 },
-  { name: 'loom-dbt-r2', rg: RG_ADMIN, min: 1 },
   { name: 'loom-direct-lake-shim', rg: RG_ADMIN, min: 1 },
   { name: 'loom-mirroring', rg: RG_ADMIN, min: 1 },
   { name: 'loom-onelake', rg: RG_ADMIN, min: 1 },
-  { name: 'loom-prpt-r3', rg: RG_ADMIN, min: 1 },
-  { name: 'loom-wrangler-h2', rg: RG_ADMIN, min: 1 },
+  // #5524: the hand-made loom-prpt-r3 is replaced by the bicep-owned renderer
+  // (admin-plane/main.bicep; min 0, stateless, scales from zero on first call).
+  // loom-dbt-r2 / loom-wrangler-h2 were hand-made strays of the bicep-owned
+  // loom-dbt-runner / loom-wrangler-host (both min 0, so nothing to resume) and
+  // are deliberately NOT listed: this loop `az containerapp update`s each name,
+  // so a listed name that was deleted turns the resume red.
+  { name: 'loom-prpt-renderer', rg: RG_ADMIN, min: 0 },
 ];
 export const AAS = [
   { name: 'aasloomk6mvh5sm6z7do', rg: RG_ADMIN, note: 'S1' },
@@ -254,6 +258,9 @@ export function classifySubResolution({ name, rg, type = null, rows }) {
       return {
         ok: false,
         sub: null,
+        // A SUCCESSFUL query that returned zero rows (a failed query throws
+        // before here, and a non-list answer is the UNKNOWN branch above).
+        notFound: true,
         reason: `no resource named '${name}' is visible to this session. That is not proof it does not `
           + 'exist — it may be in a subscription this identity cannot read — so this refuses rather '
           + 'than reporting an absence it did not establish.',
@@ -327,7 +334,11 @@ function resolveSub(name, rg, type, azImpl) {
     );
   }
   const verdict = classifySubResolution({ name, rg, type, rows });
-  if (!verdict.ok) throw new MeasurementError(verdict.reason);
+  if (!verdict.ok) {
+    const err = new MeasurementError(verdict.reason);
+    err.notFound = verdict.notFound === true;
+    throw err;
+  }
   return verdict.sub;
 }
 
@@ -408,6 +419,14 @@ export function main({
       say(sub, `${a.name.padEnd(24)} ${before} -> ${after} ${Number(after) === a.min ? 'OK' : 'MISMATCH'}`);
       changed++;
     } catch (e) {
+      if (e?.notFound === true && a.min === 0) {
+        // #5524: a min-0 app that is not there has nothing to resume (it scales
+        // from zero when it exists). Reported, not failed. NOT applied to
+        // min >= 1: a missing always-on app is a real gap. The wording keeps the
+        // RBAC caveat: "not visible" is not proof of absence.
+        say('unresolved', `${a.name.padEnd(24)} not deployed / not visible to this session — min 0, nothing to resume — skip`);
+        skipped++; continue;
+      }
       say(sub ?? 'unresolved', `${a.name.padEnd(24)} FAILED: ${String(e.message).slice(0, 200)}`);
       failed++;
     }

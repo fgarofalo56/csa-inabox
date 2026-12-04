@@ -1219,6 +1219,9 @@ param appImageTags object = {
   // omits these keys still deploys; present here so a release pipeline can pin
   // them the same way as every other app image.
   loomMigrate: 'v0.1'
+  // loom-prpt-renderer (#5524) — paginated-report renderer, DEFAULT-ON; read in
+  // admin-plane/main.bicep with `?? 'v0.1'`.
+  prptRenderer: 'v0.1'
   risingwave: 'v0.1'
   // loom-unity (#2681) — the Unity-Catalog-compatible OSS metastore. Now a
   // DEFAULT-ON data-plane Container App deployed by admin-plane/main.bicep on

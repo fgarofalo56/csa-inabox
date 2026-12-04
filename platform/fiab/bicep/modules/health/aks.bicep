@@ -10,7 +10,13 @@
 // Pools:
 //   system  - the AKS system pool. In the dev profile it is the ONLY pool with
 //             nodes (one D8s_v5), so it also runs the engines.
-//   engines - user pool for the FHIR, DICOM, terminology and PDP pods (S/M/L).
+//   engines - autoscaling user pool for the per-tenant engines (FHIR, DICOM archive, LDAP, refresher, gateway). #5627: in dev
+//             the engines used to share the single system node with the control-plane runCommand pods and starved them.
+//             The label and taint are the constants below; stamp.bicep -> health.bicep -> control-plane.bicep pass them to
+//             the control plane as LOOM_HEALTH_CP_ENGINE_NODE_LABEL / _TAINT, which renders the matching nodeSelector and
+//             toleration. In dev the pool is tainted (the untainted system node keeps system and runCommand pods); in S/M/L
+//             the system pool is already tainted CriticalAddonsOnly, so the pool is NOT tainted there, because the control
+//             plane's own pods need an untainted pool.
 //   egress  - user pool for workloads that must reach the internet through the
 //             egress firewall allow-list. Scales from zero (0 nodes in dev),
 //             tainted so nothing else lands on it.
@@ -63,13 +69,16 @@ param systemPool object = {
   maxCount: 5
 }
 
-@description('Engines pool shape. Set count to 0 and maxCount to 0 to omit the pool (dev profile).')
+@description('Engines pool shape. Set maxCount to 0 to omit the pool; a stamp without it emits no placement to the control plane, so engines then schedule wherever there is room.')
 param enginesPool object = {
   vmSize: 'Standard_D8s_v5'
   count: 6
   minCount: 6
   maxCount: 12
 }
+
+@description('Taint the engines pool so only engine pods (which tolerate it) schedule there. Only valid while another UNTAINTED pool exists for system and control-plane pods, which is the dev profile (isolateSystemPool false).')
+param isolateEnginesPool bool = false
 
 @description('Egress pool shape. Scales from zero.')
 param egressPool object = {
@@ -94,6 +103,10 @@ param tags object = {}
 var isGov = boundary == 'GCC-High' || boundary == 'IL5'
 var zones = useAvailabilityZones ? ['1', '2', '3'] : null
 var hasEngines = enginesPool.maxCount > 0
+
+// The ONE definition of the engines pool's label and taint (#5627). nodeLabels, nodeTaints and the outputs below all read these.
+var enginesLabel = { key: 'workload', value: 'engines' }
+var enginesTaint = { key: 'workload', value: 'engines', effect: 'NoSchedule' }
 
 resource vnet 'Microsoft.Network/virtualNetworks@2024-05-01' existing = {
   name: vnetName
@@ -150,23 +163,6 @@ var systemPoolProfile = {
   nodeTaints: isolateSystemPool ? ['CriticalAddonsOnly=true:NoSchedule'] : []
 }
 
-var enginesPoolProfile = [
-  {
-    name: 'engines'
-    mode: 'User'
-    osType: 'Linux'
-    osSKU: 'AzureLinux'
-    vmSize: enginesPool.vmSize
-    count: enginesPool.count
-    minCount: enginesPool.minCount
-    maxCount: enginesPool.maxCount
-    enableAutoScaling: true
-    vnetSubnetID: aksSubnetId
-    availabilityZones: zones
-    nodeLabels: { workload: 'engines' }
-  }
-]
-
 var egressPoolProfile = {
   name: 'egress'
   mode: 'User'
@@ -212,7 +208,7 @@ resource aks 'Microsoft.ContainerService/managedClusters@2025-04-01' = {
       privateDNSZone: 'system'
       enablePrivateClusterPublicFQDN: false
     }
-    agentPoolProfiles: concat([systemPoolProfile], hasEngines ? enginesPoolProfile : [], [egressPoolProfile])
+    agentPoolProfiles: [systemPoolProfile, egressPoolProfile]
     networkProfile: {
       networkPlugin: 'azure'
       networkPluginMode: 'overlay'
@@ -261,6 +257,32 @@ resource aks 'Microsoft.ContainerService/managedClusters@2025-04-01' = {
   ]
 }
 
+// The engines pool is a CHILD resource, never an inline agentPoolProfiles entry (#5627). ARM refuses to add a pool to an EXISTING
+// cluster through a managed-cluster PUT ("Adding agent pools to an existing cluster is not allowed through managed cluster
+// operations", deploy-health 47206871300), so an inline engines pool deploys on a greenfield cluster and fails on every brownfield one.
+// A child agentPools resource works for both. `system` and `egress` stay inline: the live clusters already carry exactly those two
+// pools inline, and dropping an existing pool from agentPoolProfiles would let ARM try to delete it. Do not move them.
+// Implicit dependsOn via `parent: aks`; the placement outputs below are plain strings and the control plane module only runs after
+// this module returns, i.e. after the pool exists.
+resource enginesAgentPool 'Microsoft.ContainerService/managedClusters/agentPools@2025-04-01' = if (hasEngines) {
+  parent: aks
+  name: 'engines'
+  properties: {
+    mode: 'User'
+    osType: 'Linux'
+    osSKU: 'AzureLinux'
+    vmSize: enginesPool.vmSize
+    count: enginesPool.count
+    minCount: enginesPool.minCount
+    maxCount: enginesPool.maxCount
+    enableAutoScaling: true
+    vnetSubnetID: aksSubnetId
+    availabilityZones: zones
+    nodeLabels: { '${enginesLabel.key}': enginesLabel.value }
+    nodeTaints: isolateEnginesPool ? ['${enginesTaint.key}=${enginesTaint.value}:${enginesTaint.effect}'] : []
+  }
+}
+
 output clusterId string = aks.id
 output clusterName string = aks.name
 @description('Node resource group (MC_*): where AKS creates the internal load balancer and, with the azure-pls-create annotation, the FHIR edge router Private Link Service.')
@@ -269,3 +291,7 @@ output oidcIssuerUrl string = aks.properties.oidcIssuerProfile.issuerURL
 output clusterIdentityPrincipalId string = clusterIdentity.properties.principalId
 output kubeletIdentityObjectId string = aks.properties.identityProfile.kubeletidentity.objectId
 output kedaAddon bool = !isGov
+@description('`key=value` label of the engines pool for the control plane (LOOM_HEALTH_CP_ENGINE_NODE_LABEL). Empty = no engines pool.')
+output enginesNodeLabel string = hasEngines ? '${enginesLabel.key}=${enginesLabel.value}' : ''
+@description('`key=value:effect` taint of the engines pool (LOOM_HEALTH_CP_ENGINE_NODE_TAINT). Empty = no pool or untainted pool.')
+output enginesNodeTaint string = hasEngines && isolateEnginesPool ? '${enginesTaint.key}=${enginesTaint.value}:${enginesTaint.effect}' : ''

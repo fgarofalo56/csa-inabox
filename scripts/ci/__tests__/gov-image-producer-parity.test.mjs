@@ -299,3 +299,18 @@ test('the embedded controls are reported by count, and there are six of them', (
   assert.match(r.out, /6 embedded control\(s\) held/);
   rmSync(root, { recursive: true, force: true });
 });
+
+// ── #5524: Gov DEPLOY-LANE producers ────────────────────────────────────────
+import { hasGovDeployLaneProducer } from '../check-gov-image-producer-parity.mjs';
+
+test('#5524 — a Gov producer list holding ONLY the manual acr-tasks lane is NOT a deploy-lane producer', () => {
+  // Breaks if build-fiab-images-acr-tasks.yml is counted: that was exactly the
+  // state of loom-prpt-renderer before round 2 of PR #5597 (green parity, red first apply).
+  assert.equal(hasGovDeployLaneProducer(['build-fiab-images-acr-tasks.yml']), false);
+  assert.equal(hasGovDeployLaneProducer([]), false);
+});
+
+test('#5524 — adding gov-provision-dataplane-images.yml makes it a deploy-lane producer', () => {
+  // Positive pair: the predicate is not simply always-false.
+  assert.equal(hasGovDeployLaneProducer(['build-fiab-images-acr-tasks.yml', 'gov-provision-dataplane-images.yml']), true);
+});

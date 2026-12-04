@@ -25,6 +25,84 @@ This file is maintained automatically by
 [Conventional Commits](https://www.conventionalcommits.org/). See
 [RELEASE.md](RELEASE.md) for the release process.
 
+## [0.125.0](https://github.com/fgarofalo56/csa-inabox/compare/csa-inabox-v0.124.0...csa-inabox-v0.125.0) (2026-12-04)
+
+
+### Features
+
+* **estate:** delete exactly an operator-approved orphan list (re-verified, read-back) ([#5625](https://github.com/fgarofalo56/csa-inabox/issues/5625)) ([dafd282](https://github.com/fgarofalo56/csa-inabox/commit/dafd28283c32eb9b55d3e0d1a0b4c4cb28b8867f))
+* **estate:** read-only orphan classifier for Commercial cleanup candidates (dry-run) ([#5618](https://github.com/fgarofalo56/csa-inabox/issues/5618)) ([d36cb5a](https://github.com/fgarofalo56/csa-inabox/commit/d36cb5a87491830dc55d39ecd363dd7300499dda))
+* **lhds:** DICOM token audience via RFC 8707 resource indicator (W3-4) ([#5610](https://github.com/fgarofalo56/csa-inabox/issues/5610)) ([26d54b0](https://github.com/fgarofalo56/csa-inabox/commit/26d54b080e6eb471abe8751bad3954be89447539))
+* **lhds:** per-tenant DICOMweb gateway workload delivered by the control plane (W3-4) ([#5606](https://github.com/fgarofalo56/csa-inabox/issues/5606)) ([9e1f00b](https://github.com/fgarofalo56/csa-inabox/commit/9e1f00ba8f1796e2818d57e3fb5cc05cd7e70041)), closes [#5555](https://github.com/fgarofalo56/csa-inabox/issues/5555)
+* **lhds:** wire the DICOM engine images, ON for Commercial dev01 only, plus the version-purge guard (W3-4) ([#5609](https://github.com/fgarofalo56/csa-inabox/issues/5609)) ([a5d7f23](https://github.com/fgarofalo56/csa-inabox/commit/a5d7f23f9367617b0165f24f48008149b9293e31))
+
+
+### Bug Fixes
+
+* **console:** cascade teardown deletes only recorded targets, never display-name-derived or user-editable ones ([#5634](https://github.com/fgarofalo56/csa-inabox/issues/5634)) ([7d1c180](https://github.com/fgarofalo56/csa-inabox/commit/7d1c180ef9d5941e20c413508c5e2a8e13c4ef97))
+* **console:** teardown never deletes shared objects in any mode (cascade dropped the shared monitor database) ([#5623](https://github.com/fgarofalo56/csa-inabox/issues/5623)) ([c867dbf](https://github.com/fgarofalo56/csa-inabox/commit/c867dbf052a2a102dc4cefc20027edc778f222f5))
+* **console:** workspace delete removes its Purview entity, marketplace listing and Loom-created RG ([#5619](https://github.com/fgarofalo56/csa-inabox/issues/5619)) ([b932472](https://github.com/fgarofalo56/csa-inabox/commit/b9324722b9f169edc9ae80bbb3609685659fe03a))
+* **databricks:** shared-default compute picks loom-notebook-default/s, never auto-starts m/l, enforces autotermination ([#5620](https://github.com/fgarofalo56/csa-inabox/issues/5620)) ([e2bb834](https://github.com/fgarofalo56/csa-inabox/commit/e2bb8342fea286935c0dfa27f78c529578e6f4bc))
+* **deploy:** a read-only lease join must be confirmed across the propagation window before any read ([#5638](https://github.com/fgarofalo56/csa-inabox/issues/5638)) ([ca71b01](https://github.com/fgarofalo56/csa-inabox/commit/ca71b01f0ca8f596d5856bad8e30082bb2af8e80)), closes [#5626](https://github.com/fgarofalo56/csa-inabox/issues/5626)
+* **deploy:** resolve engine digests without depending on the ACR firewall lease ([#5632](https://github.com/fgarofalo56/csa-inabox/issues/5632)) ([f0c79d1](https://github.com/fgarofalo56/csa-inabox/commit/f0c79d1435aa25c0b93094ab3b4195d8570cc1b6)), closes [#5626](https://github.com/fgarofalo56/csa-inabox/issues/5626)
+* **health:** tenant.destroy treats a never-created PostgreSQL database/role as already removed ([#5636](https://github.com/fgarofalo56/csa-inabox/issues/5636)) ([2522e2d](https://github.com/fgarofalo56/csa-inabox/commit/2522e2dae55e585fd8a245e665d209354618b8d3))
+* **lhds:** add the engines node pool as a child agentPool so existing clusters can deploy (P0) ([#5639](https://github.com/fgarofalo56/csa-inabox/issues/5639)) ([ca63f53](https://github.com/fgarofalo56/csa-inabox/commit/ca63f53a32c5cb8a582e3f91c8d589417ffd423e))
+* **lhds:** autoscaling engines node pool so tenant engines stop starving the system node (P0) ([#5630](https://github.com/fgarofalo56/csa-inabox/issues/5630)) ([13408f1](https://github.com/fgarofalo56/csa-inabox/commit/13408f19940caacf7a72c79db9faa6e32f12228a))
+* **lhds:** DICOM archive ADR-004 storage layout and bounded reload after token refresh (W3-4) ([#5607](https://github.com/fgarofalo56/csa-inabox/issues/5607)) ([78c8f8d](https://github.com/fgarofalo56/csa-inabox/commit/78c8f8dd7027f82d72186ebf104830c285804973))
+* **lhds:** DICOM descriptor job first live run - one failed pod ended the Job, and the failure output hid the cause ([#5640](https://github.com/fgarofalo56/csa-inabox/issues/5640)) ([23900ee](https://github.com/fgarofalo56/csa-inabox/commit/23900ee4fe4ba2183e45f0d803230f44f13650fb)), closes [#5555](https://github.com/fgarofalo56/csa-inabox/issues/5555)
+* **lhds:** unblock the scrubber and dicom-gateway image builds (Trivy CRITICAL cross-spawn in npm) ([#5603](https://github.com/fgarofalo56/csa-inabox/issues/5603)) ([4d1d0b5](https://github.com/fgarofalo56/csa-inabox/commit/4d1d0b52b4bc43936e3778400a47fc990b2be735))
+* **ops:** probe tenants are synthetic to the destroy guard; orphan tools resolve Cosmos account and scope ([#5631](https://github.com/fgarofalo56/csa-inabox/issues/5631)) ([0178830](https://github.com/fgarofalo56/csa-inabox/commit/017883049418023f8f82d11a8012c197ee87bfd0))
+* **uat:** stop UAT runs leaking workspaces and backends; schedule the purge ([#5617](https://github.com/fgarofalo56/csa-inabox/issues/5617)) ([3dc717d](https://github.com/fgarofalo56/csa-inabox/commit/3dc717de908ab6b46b17b68521cbaeede2e12ea7))
+
+
+### Documentation
+
+* **lhds:** record [#5603](https://github.com/fgarofalo56/csa-inabox/issues/5603) build fix and [#5600](https://github.com/fgarofalo56/csa-inabox/issues/5600) deploy receipt (refs [#5599](https://github.com/fgarofalo56/csa-inabox/issues/5599)) ([#5604](https://github.com/fgarofalo56/csa-inabox/issues/5604)) ([df56ea3](https://github.com/fgarofalo56/csa-inabox/commit/df56ea347b80d0a780daa4ac5601208c6d6a54cb))
+* **prp:** record 2026-12-02 LHDS and apim state ([#5601](https://github.com/fgarofalo56/csa-inabox/issues/5601)) ([4db9376](https://github.com/fgarofalo56/csa-inabox/commit/4db93765958ebdf209eaa2e6d67f6a41cace6172))
+
+
+### Continuous Integration
+
+* **lhds:** DICOM live probe and ADR-002 kill-criterion run (W3-4) ([#5608](https://github.com/fgarofalo56/csa-inabox/issues/5608)) ([b28c4c3](https://github.com/fgarofalo56/csa-inabox/commit/b28c4c33a5786681dc50a4cd0ad8943d1af2053e))
+
+## [0.124.0](https://github.com/fgarofalo56/csa-inabox/compare/csa-inabox-v0.123.0...csa-inabox-v0.124.0) (2026-12-02)
+
+
+### Features
+
+* **lhds:** DICOM engine delivery per tenant, Blob descriptor, token refresher (W3-4 slice 1, flag OFF) ([#5581](https://github.com/fgarofalo56/csa-inabox/issues/5581)) ([0e2acaf](https://github.com/fgarofalo56/csa-inabox/commit/0e2acafd708790d1fbdef9a301b15d8ed84a264f))
+* **lhds:** Entra JDBC auth for the DICOM archive image (W3-4 slice 2) ([#5595](https://github.com/fgarofalo56/csa-inabox/issues/5595)) ([7673dc9](https://github.com/fgarofalo56/csa-inabox/commit/7673dc953fcec0f6c19c0542872a505758a59c4a))
+* **lhds:** Front Door FHIR origin = Private Link Service on the edge router ILB, flag off (refs [#5495](https://github.com/fgarofalo56/csa-inabox/issues/5495)) ([#5567](https://github.com/fgarofalo56/csa-inabox/issues/5567)) ([ad51dee](https://github.com/fgarofalo56/csa-inabox/commit/ad51deec4f44b058b6423a161c9b9c3f42014be8))
+* **lhds:** Front Door FHIR path ON by default after the live receipt (refs [#5495](https://github.com/fgarofalo56/csa-inabox/issues/5495)) ([#5572](https://github.com/fgarofalo56/csa-inabox/issues/5572)) ([71c7d76](https://github.com/fgarofalo56/csa-inabox/commit/71c7d76b3b2953a9c70375901a39997526ad4423))
+* **lhds:** per-entry PDP authorization for FHIR batch/transaction (refs [#5563](https://github.com/fgarofalo56/csa-inabox/issues/5563)) ([#5569](https://github.com/fgarofalo56/csa-inabox/issues/5569)) ([57319db](https://github.com/fgarofalo56/csa-inabox/commit/57319dbd217ea8c9c249ba0b7577e78f5315b59f))
+* **lhds:** W3-2 DICOM tenant storage layout, lifecycle and content-hash table (auto-bound by tenant.create) ([#5559](https://github.com/fgarofalo56/csa-inabox/issues/5559)) ([dac8ecb](https://github.com/fgarofalo56/csa-inabox/commit/dac8ecbaaebc138ce923eda92c6dc25029e63e8a))
+
+
+### Bug Fixes
+
+* **apim:** route every Copilot AOAI call through the gateway resolver; loud fallback (refs [#5550](https://github.com/fgarofalo56/csa-inabox/issues/5550)) ([#5579](https://github.com/fgarofalo56/csa-inabox/issues/5579)) ([2bfee05](https://github.com/fgarofalo56/csa-inabox/commit/2bfee054287b2fed553cec437879f15102e81eee))
+* **deploy:** roll Container Apps by immutable commit-SHA tag, never :v0.1 (refs [#5524](https://github.com/fgarofalo56/csa-inabox/issues/5524)) ([#5552](https://github.com/fgarofalo56/csa-inabox/issues/5552)) ([c1844ac](https://github.com/fgarofalo56/csa-inabox/commit/c1844ac24f248273e61a35da26fc56cf13d20601))
+* **lhds:** bind issuer PE approval to the origin request message; ignore client X-Original-Host ([#5577](https://github.com/fgarofalo56/csa-inabox/issues/5577)) ([425aa55](https://github.com/fgarofalo56/csa-inabox/commit/425aa551dd547de08770959a9e64ad8e3357bb8c))
+* **lhds:** CRUD probe publishes the PDP bundle only after every engine runs the pinned image (refs [#5563](https://github.com/fgarofalo56/csa-inabox/issues/5563)) ([#5573](https://github.com/fgarofalo56/csa-inabox/issues/5573)) ([4936644](https://github.com/fgarofalo56/csa-inabox/commit/49366445757dd803756ad57d9476ad37fd49ca42))
+* **lhds:** durable per-tenant job lock across control-plane replicas (refs [#5458](https://github.com/fgarofalo56/csa-inabox/issues/5458)) ([#5568](https://github.com/fgarofalo56/csa-inabox/issues/5568)) ([b5a8dac](https://github.com/fgarofalo56/csa-inabox/commit/b5a8dac3b1e83188dea5659e0c2696f5aa87871a))
+* **lhds:** Front Door FHIR path off by default - isolated App Gateway refuses Private Link (refs [#5560](https://github.com/fgarofalo56/csa-inabox/issues/5560)) ([#5561](https://github.com/fgarofalo56/csa-inabox/issues/5561)) ([8b33c42](https://github.com/fgarofalo56/csa-inabox/commit/8b33c42f45941c93f6cf3bf39e1a3a047ad17522))
+* **lhds:** PLS approval keeps the request message as its description, so it recognises its own approval (refs [#5495](https://github.com/fgarofalo56/csa-inabox/issues/5495)) ([#5571](https://github.com/fgarofalo56/csa-inabox/issues/5571)) ([c10bef3](https://github.com/fgarofalo56/csa-inabox/commit/c10bef311c44c24dd90a078241d04b282f7d96f4))
+* **lhds:** read the PLS frontend address with split args; skip the Front Door verify on a failed read-back (refs [#5495](https://github.com/fgarofalo56/csa-inabox/issues/5495)) ([#5570](https://github.com/fgarofalo56/csa-inabox/issues/5570)) ([da5d422](https://github.com/fgarofalo56/csa-inabox/commit/da5d42213eda94e618e4b1a1ed7a4016f8e79c45))
+* **lhds:** reconcile stamp base on self-registration; assert engine implementation.url (refs [#5591](https://github.com/fgarofalo56/csa-inabox/issues/5591)) ([#5592](https://github.com/fgarofalo56/csa-inabox/issues/5592)) ([7de7396](https://github.com/fgarofalo56/csa-inabox/commit/7de7396846a50a1b49f96bf1b348db28822dc98a))
+* **lhds:** self-registration only after all job handlers; truthful skipped follow-up (refs [#5599](https://github.com/fgarofalo56/csa-inabox/issues/5599)) ([#5600](https://github.com/fgarofalo56/csa-inabox/issues/5600)) ([c0bafc9](https://github.com/fgarofalo56/csa-inabox/commit/c0bafc975bc77484cfe40c4fa36e48b490ddbf6f))
+* **lhds:** unblock the CP and dicom-ldap image builds (Trivy CRITICAL cross-spawn in npm; .dockerignore allowlist) ([#5593](https://github.com/fgarofalo56/csa-inabox/issues/5593)) ([8633e19](https://github.com/fgarofalo56/csa-inabox/commit/8633e195e6df45823451ee0e089c7fff96a26024))
+* **loom:** adopt paginated-report renderer into bicep; stop estate-resume recreating strays (refs [#5524](https://github.com/fgarofalo56/csa-inabox/issues/5524)) ([#5597](https://github.com/fgarofalo56/csa-inabox/issues/5597)) ([70d9602](https://github.com/fgarofalo56/csa-inabox/commit/70d96026d95bf0ee0d438583ad4cf8d336bd1e3e))
+
+
+### Documentation
+
+* **lhds:** record 2026-11-30 receipts - [#5497](https://github.com/fgarofalo56/csa-inabox/issues/5497) guard and W3-2 deployed, P0 [#5560](https://github.com/fgarofalo56/csa-inabox/issues/5560) fixed, [#5495](https://github.com/fgarofalo56/csa-inabox/issues/5495) redesign ([#5566](https://github.com/fgarofalo56/csa-inabox/issues/5566)) ([955e134](https://github.com/fgarofalo56/csa-inabox/commit/955e134735a118e637832a78ec14c773e7c7dccb))
+
+
+### Tests
+
+* **lhds:** CRUD probe asserts FHIR bundles stay denied until W08a (refs [#5563](https://github.com/fgarofalo56/csa-inabox/issues/5563)) ([#5564](https://github.com/fgarofalo56/csa-inabox/issues/5564)) ([20a738e](https://github.com/fgarofalo56/csa-inabox/commit/20a738e31ff0f1f23680abf1369390dc4b97ef46))
+
 ## [0.123.0](https://github.com/fgarofalo56/csa-inabox/compare/csa-inabox-v0.122.0...csa-inabox-v0.123.0) (2026-11-30)
 
 

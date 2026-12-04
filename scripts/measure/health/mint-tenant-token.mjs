@@ -21,7 +21,11 @@
  *
  * CLI (mint-only verdict for ONE tenant; the client is disabled afterwards):
  *   LHDS_CP_TOKEN=<cp bearer> node mint-tenant-token.mjs --cp-url https://<cp> --tenant <slug>
- *     [--issuer-path /auth] [--client-prefix ep]
+ *     [--issuer-path /auth] [--client-prefix ep] [--role-ids dicom-data-owner,...] [--resource <url>]
+ *
+ * `--resource` (RFC 8707, #5555) asks for the token audience: the tenant's DICOM base
+ * (`<stamp base>/<tenant>/dicomweb`) with `--role-ids dicom-data-owner` (or any dicom-data-*) mints a token the
+ * DICOM gateway accepts; absent, the token is the FHIR one, unchanged.
  *
  * Exit codes (deploy-integrity R6/R7: an outcome that was not established is not a pass):
  *   0 minted AND every claim check passed
@@ -174,6 +178,8 @@ export function checkClaims(token, { tenant, issuer, nowMs = Date.now() }) {
     tenantOk: p.tenant === tenant,
     issOk: typeof p.iss === 'string' && p.iss.replace(/\/+$/, '') === issuer,
     expOk: typeof p.exp === 'number' && p.exp * 1000 > nowMs,
+    // #5591: the audience the engines compare with their own base (authz.rego aud_ok); '' when absent or not a single string.
+    aud: typeof p.aud === 'string' ? p.aud : Array.isArray(p.aud) && p.aud.length === 1 && typeof p.aud[0] === 'string' ? p.aud[0] : '',
     scope: typeof p.scope === 'string' ? p.scope : Array.isArray(p.scope) ? p.scope.join(' ') : '',
   };
 }
@@ -199,6 +205,7 @@ export async function mintTenantToken(c) {
   if (typeof scope !== 'string' || !/^\S+( \S+)*$/.test(scope)) throw new MintError('config', 'scope must be a space separated list of scopes');
   if (!Array.isArray(allowedScopes) || allowedScopes.length === 0 || allowedScopes.some((x) => typeof x !== 'string' || !/^\S+$/.test(x))) throw new MintError('config', 'allowedScopes must be a non-empty array of scope strings');
   if (!Array.isArray(roleIds) || roleIds.length === 0 || roleIds.some((x) => typeof x !== 'string' || !/^[a-z0-9-]{1,64}$/.test(x))) throw new MintError('config', 'roleIds must be a non-empty array of role ids');
+  if (c.resource !== undefined && (typeof c.resource !== 'string' || !isAbsoluteUrl(c.resource))) throw new MintError('config', 'resource must be an absolute URL (RFC 8707), e.g. the tenant DICOM base');
   if (typeof prefix !== 'string' || !/^[a-z0-9](?:[a-z0-9-]{0,18}[a-z0-9])?$/.test(prefix)) throw new MintError('config', 'clientPrefix must be 1-20 chars of a-z0-9 and hyphen, not starting or ending with a hyphen');
   const disc = await discoverIssuer(c);
   const km = newKeyMaterial();
@@ -230,7 +237,7 @@ export async function mintTenantToken(c) {
     const now = Math.floor((c.nowMs ?? Date.now()) / 1000);
     const assertion = km.signAssertion({ iss: clientId, sub: clientId, aud, jti: randomUUID(), iat: now, exp: now + ASSERTION_TTL_S });
     return cpCall(c, 'POST', `${disc.tokenBase}/${c.tenant}/token`, {
-      form: { grant_type: 'client_credentials', client_assertion_type: ASSERTION_TYPE, client_assertion: assertion, scope },
+      form: { grant_type: 'client_credentials', client_assertion_type: ASSERTION_TYPE, client_assertion: assertion, scope, ...(c.resource ? { resource: c.resource } : {}) },
     }).then((r) => { attempts.push(r); return r; });
   }).catch(async (e) => { await disableClient(c, clientId).catch(() => false); throw e; });
   if (tok.status !== 200 || typeof tok.json?.access_token !== 'string') {
@@ -268,6 +275,8 @@ export function verdictLines(tenant, m) {
   };
 }
 
+function isAbsoluteUrl(v) { try { new URL(v); return true; } catch { return false; } }
+
 export function parseArgs(argv, env) {
   const a = {};
   for (let i = 0; i < argv.length; i++) if (argv[i].startsWith('--')) { a[argv[i].slice(2)] = argv[i + 1]; i++; }
@@ -276,6 +285,8 @@ export function parseArgs(argv, env) {
     tenant: String(a.tenant ?? env.LHDS_TENANT ?? '').trim(),
     issuerPath: String(a['issuer-path'] ?? env.LHDS_ISSUER_PATH ?? DEFAULT_ISSUER_PATH).trim(),
     clientPrefix: String(a['client-prefix'] ?? 'ep').trim(),
+    ...(a.resource === undefined ? {} : { resource: String(a.resource).trim() }),
+    ...(a['role-ids'] === undefined ? {} : { roleIds: String(a['role-ids']).split(',').map((x) => x.trim()) }),
     cpToken: String(env.LHDS_CP_TOKEN ?? '').replace(/[\r\n]/g, ''),
   };
 }

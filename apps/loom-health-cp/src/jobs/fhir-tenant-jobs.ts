@@ -15,6 +15,7 @@
 // The engine authenticates to PostgreSQL PASSWORDLESS (#5422 decision 9): its own UAMI is a PG Entra principal, so
 // there is no credential role and no Key Vault entry to create or remove.
 
+import type { EnginePlacement } from './engine-placement.js';
 import { z } from 'zod';
 import type { StampDoc, TenantDoc } from '../registry/types.js';
 import type { Collection } from '../store/types.js';
@@ -67,6 +68,8 @@ export interface EngineProbe {
 export interface FhirEngineHost {
   /** The engine image reference this host renders into every engine Deployment. Hashed into the rendered revision (#5439). */
   readonly engineImage: string;
+  /** The engines node pool placement this host renders into every engine pod (#5627); hashed into the revision. Absent = no pool. */
+  readonly enginePlacement?: EnginePlacement;
   /**
    * Idempotent: ensure the Entra PostgreSQL principal `roleName` (the tenant FHIR identity's name) exists, grant CONNECT
    * on `databaseName` only, and the schema privileges the engine needs to create its tables. No credential is involved.
@@ -286,6 +289,7 @@ function render(deps: FhirTenantJobDeps, r: Resolved, overrides: EngineOverrides
     overrides,
     // The image the host renders is part of the revision (#5439): a re-pinned digest makes every engine stale, so the reconciler rolls it.
     engineImage: deps.engine.engineImage,
+    placement: deps.engine.enginePlacement,
   });
 }
 

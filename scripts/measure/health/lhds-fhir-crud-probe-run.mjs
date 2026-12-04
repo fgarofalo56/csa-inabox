@@ -417,7 +417,23 @@ engine_image() { # $1 = tenant slug
 engine_image '${tenantA}'
 engine_image '${tenantB}'
 
+# (#5591) The server address HAPI reports in /metadata (implementation.url). It is what the engine compares a token audience with, and it is readable
+# without a token, so a base the engine was configured with that differs from the token audience shows here. Prints a fixed reason word on failure.
+impl_url() { # $1 = tenant slug ; the /metadata body is in $BF
+  body_flat
+  case "$b" in *'"implementation"'*) rest=\${b#*'"implementation"'} ;; *) echo "PROBE impl_url tenant=$1 unreadable=no_implementation"; return 0 ;; esac
+  case "$rest" in *'"url"'*) rest=\${rest#*'"url"'} ;; *) echo "PROBE impl_url tenant=$1 unreadable=no_url"; return 0 ;; esac
+  while :; do case "$rest" in ' '*|:*) rest=\${rest#?} ;; *) break ;; esac; done
+  case "$rest" in '"'*) rest=\${rest#?} ;; *) echo "PROBE impl_url tenant=$1 unreadable=no_url"; return 0 ;; esac
+  u=\${rest%%'"'*}
+  case "$u" in ''|*[!A-Za-z0-9._~:/-]*) echo "PROBE impl_url tenant=$1 unreadable=odd_url"; return 0 ;; esac
+  echo "PROBE impl_url tenant=$1 url=$u"
+}
+
 req - GET "$BASE_A/metadata";                   echo "PROBE step=a status=$CODE"
+[ "$CODE" = "200" ] && impl_url '${tenantA}'
+req - GET "$BASE_B/metadata"
+[ "$CODE" = "200" ] && impl_url '${tenantB}'
 req - POST "$BASE_A/$PART/Patient" "$PAT";      echo "PROBE step=b status=$CODE"
 
 # (c) writer token A creates a Patient. Retry ONLY on 403/503 (PDP not yet admitting the tenant), bounded by RETRY_S.
@@ -521,8 +537,15 @@ export function parseProbeLogs(text) {
     const e = (engines[m[1]] ??= { digests: [], unreadable: [] });
     if (m[2]) { if (!e.digests.includes(m[2])) e.digests.push(m[2]); } else if (!e.unreadable.includes(m[3])) e.unreadable.push(m[3]);
   }
-  return { steps: out, tries, engines };
+  const implUrls = {};
+  for (const raw of String(text ?? '').split(/\r?\n/)) {
+    const m = IMPL_LINE.exec(raw.trim());
+    if (m) implUrls[m[1]] = m[2] ? { url: m[2] } : { unreadable: m[3] };
+  }
+  return { steps: out, tries, engines, implUrls };
 }
+
+const IMPL_LINE = /^PROBE impl_url tenant=([a-z0-9-]{1,20}) (?:url=([A-Za-z0-9._~:/-]{1,300})|unreadable=(no_implementation|no_url|odd_url))$/;
 
 const ENGINE_LINE = new RegExp(`^PROBE engine_image tenant=([a-z0-9-]{1,20}) (?:digest=(sha256:[0-9a-f]{64})|unreadable=(${Object.keys(IMAGE_UNREADABLE).join('|')}))$`);
 
@@ -555,6 +578,32 @@ export function judgeEngineImage(parsed, { tenants, pin = '' }) {
   }
   if (pinDigest) return res('pass', `every probed engine pod runs the pinned ${pinDigest}`);
   return res('reported', `engines run ${runs}; the control plane pin is ${pin ? `${pin}, a tag` : 'not supplied'}, so whether that is the current build is NOT judged`);
+}
+
+/**
+ * #5591: the engine's own idea of its address (/metadata implementation.url = HAPI_FHIR_SERVER_ADDRESS) against the audience of the token the
+ * probe minted (`<FHIR base>/<tenant>/fhir`, from the token's aud claim). The engine only accepts a token whose aud equals its base, so a
+ * difference is audience-mismatch on every authenticated request, found here WITHOUT a token being refused. Verdicts:
+ *   fail        some tenant's implementation.url differs from that tenant's token aud (both values named);
+ *   unmeasured  a url or an aud could not be read (never a pass);
+ *   pass        every probed tenant's implementation.url equals its token aud.
+ */
+export function judgeImplementationUrl(parsed, { tenants, auds }) {
+  const norm = (u) => String(u ?? '').replace(/\/+$/, '');
+  const res = (verdict, note) => ({ step: 'impl_url', verdict, note });
+  const bad = [];
+  const unread = [];
+  for (const t of tenants) {
+    const got = parsed.implUrls?.[t];
+    const aud = norm(auds?.[t]);
+    if (!aud) { unread.push(`tenant ${t}: the token aud claim was not readable`); continue; }
+    if (!got) { unread.push(`tenant ${t}: no impl_url line (the /metadata read did not return 200)`); continue; }
+    if (got.unreadable) { unread.push(`tenant ${t}: implementation.url ${got.unreadable}`); continue; }
+    if (norm(got.url) !== aud) bad.push(`tenant ${t}: engine implementation.url is ${got.url} but the token audience is ${aud}`);
+  }
+  if (bad.length) return res('fail', `${bad.join('; ')}. Every authenticated request is denied audience-mismatch until the engine is re-applied on the token audience base (#5591)`);
+  if (unread.length) return res('unmeasured', `${unread.join('; ')}. Whether the engine address matches the token audience is NOT established`);
+  return res('pass', `every probed engine reports implementation.url equal to its token audience`);
 }
 
 /**
@@ -763,11 +812,13 @@ export async function phaseProbe(c, deps = {}) {
   const onSig = () => { wipe(); process.exit(143); };
   try {
     const tokens = {};
+    const auds = {};
     for (const [t, grant, label] of [[c.a, WRITER, 'writer'], [c.b, READER, 'reader']]) {
       const m = await mintTenantToken({ ...deps, cpUrl: c.cpUrl, cpToken: c.cpToken, tenant: t, issuerPath: c.issuerPath, ...grant });
       minted.push(m.clientId);
       secrets.push(m.accessToken);
       tokens[t] = m.accessToken;
+      auds[t] = m.claims.aud;
       const v = verdictLines(t, m);
       for (const l of v.lines) say(`${label} ${l}`);
       if (!v.ok) code = 1;
@@ -841,12 +892,14 @@ export async function phaseProbe(c, deps = {}) {
       // #5439: the image the engines run comes FIRST, so a stale engine is never read as a bare g/h/i failure.
       const img = judgeEngineImage(parsed, { tenants: [c.a, c.b], pin: c.enginePin });
       say(`step engine_image ${img.verdict.toUpperCase()} pin=${redact(img.pin || 'none', 220)} [image each probed engine pod runs] ${redact(img.note, 600)}`);
+      const iu = judgeImplementationUrl(parsed, { tenants: [c.a, c.b], auds });
+      say(`step impl_url ${iu.verdict.toUpperCase()} [engine /metadata implementation.url equals the token audience] ${redact(iu.note, 700)}`);
       const stale = img.verdict === 'fail' ? ` (NOT attributable to the pinned build: ${redact(img.note.split('. ')[0], 400)})` : '';
       for (const x of v.results) {
         say(`step ${x.step} ${x.verdict.toUpperCase()} expect=${x.expect} got=${x.got === undefined ? 'none' : x.got} [${STEP_TITLES[x.step]}]${x.note ? ` ${redact(x.note, 300)}` : ''}${x.verdict === 'pass' ? '' : stale}`);
       }
       if (parsed.steps.c?.id) say(`created Patient id=${parsed.steps.c.id} (synthetic, in tenant ${c.a}'s partition ${c.partition}; it is deleted with the tenant database)`);
-      code = img.verdict === 'fail' ? 1 : img.verdict === 'unmeasured' && v.code === 0 ? 2 : v.code;
+      code = img.verdict === 'fail' || iu.verdict === 'fail' ? 1 : (img.verdict === 'unmeasured' || iu.verdict === 'unmeasured') && v.code === 0 ? 2 : v.code;
     }
   } catch (e) {
     if (e instanceof MintError) { say(`mint failed class=${e.cls}: ${redact(scrub(e.message, secrets), 500)}`); code = e.exit; }

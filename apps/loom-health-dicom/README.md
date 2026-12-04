@@ -42,6 +42,33 @@ swaps in netty-handler 4.1.137.Final and bcprov 1.85 (sha256-verified at build) 
 the server, is removed. netty-handler is now one patch release ahead of its sibling netty modules (4.1.136);
 patch releases are binary compatible and the live run boots and serves with this mix.
 
+## Blob descriptor and token refresher (W3-4, #5555)
+
+`ldap/descriptor-sync.sh` writes the tenant's `jclouds:azureblob` descriptor (`azureAd` mode) into the LDAP store and, on
+every later run, rewrites only its `credential` (ADR-002: jclouds 2.7.0 has no managed-identity flow, shared key is refused,
+a bearer token lives 89 minutes). The control plane (`apps/loom-health-cp/src/jobs/dicom-tenant-engine.ts`) delivers the
+engine per tenant WITHOUT this chart (it has no helm in the runCommand pod) and keeps the two in step: a test lifts this chart's
+hardened values and archive env names and compares them with what the control plane renders. The refresher is a CronJob
+(`*/30`) whose pod template also runs once at delivery; an initContainer fetches the token with workload identity and hands
+it over as a file. A newly created descriptor restarts the archive once; a refresh reloads its configuration (below) and never restarts it.
+
+**Storage layout (ADR-004).** The descriptor also sets `dcmStoragePathFormat` to `<tenant>/{now,date,yyyy}/{0020000D}/{0020000E}/{00080018}`
+(raw Study/Series/SOP UIDs, receipt year), rendered by `dicomStoragePathFormat` and tested equal to `dicomBlobPath`. The upstream default is a
+`yyyy/MM/dd` tree with HASHED uids. The descriptor sets `identity=<account>`: dcm4chee-arc-light's `CloudStorage` hands `credential` to jclouds only when
+`identity` is set.
+
+**Bounded reload.** After a refresh the script POSTs `/dcm4chee-arc/ctrl/reload` on the tenant's archive Service (busybox `wget`, 5 tries 6 s apart, then
+exit 4: the Job fails visibly). Source (dcm4chee-arc-light 5.35.2): `ArchiveCtrl.reload` -> `ArchiveServiceImpl.reload` -> `ArchiveDeviceProducer.reloadConfiguration`
+-> `device.reconfigure(findDevice())` re-reads LDAP, `ArchiveDeviceExtension.reconfigure` replaces the in-memory storage descriptors; a jclouds `Storage` is built
+from the descriptor per store/retrieve session (`StoreSessionImpl.getStorage`, `RetrieveServiceImpl.getStorage`), so the NEXT session uses the new credential.
+Sessions already open keep the old token (valid ~89 min, refresh every 30). The reload runs on every refresh, not only when the token differs: Entra returns a
+cached token while it is valid, so "unchanged in LDAP" does not prove the archive loaded it. The REST is unauthenticated (the `unsecure` WAR); the archive
+NetworkPolicy admits this tenant's refresher pod on 8080 as the only control. Established from source and a busybox wget request capture, NOT yet measured live.
+
+Not measured live: that a running archive uses a rewritten credential after the reload (the ADR-002 kill criterion: two token
+expiries under STOW load, zero failed STOWs, else Fallback B), and that the image can authenticate to PostgreSQL with Entra
+(the stamp server has password auth Disabled; the image needs the Azure datasource plugin the FHIR engine image carries).
+
 ## Not covered here
 
 - DICOMweb itself is unauthenticated (the upstream `unsecure` WAR): it is reachable only through the Loom
@@ -49,3 +76,12 @@ patch releases are binary compatible and the live run boots and serves with this
 - Hostname validation of calling AEs/HL7 senders is not set: pod IPs are dynamic.
 - Cosign signing and Trivy gating are CI steps; Blob storage and the token refresher are W3-2.
 - GCC-High / IL5: supported-in-code only, never exercised (`cloud-parity.md`).
+
+## Entra (passwordless) PostgreSQL auth (W3-4 slice 2, #5555)
+
+The stamp PostgreSQL has password auth disabled. The image bakes the Azure identity JDBC extension
+(`jdbc-auth.lock.tsv`, sha256-pinned, `azure-identity-extensions` 1.3.1) as resource-roots of WildFly's
+`org.postgresql` module, so pgjdbc loads `authenticationPluginClassName` from its own class loader. The control plane
+renders `POSTGRES_JDBC_PARAMS=sslmode=require&authenticationPluginClassName=...` (no leading `?`: `setenv.sh` adds one)
+and `POSTGRES_USER=<tenant identity>`; the token comes from the pod workload identity. `scripts/verify-jdbc-auth.sh <image>`
+proves the wiring without Azure.
