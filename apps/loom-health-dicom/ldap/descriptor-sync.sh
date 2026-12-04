@@ -15,7 +15,7 @@
 #   LOOM_AE_BOUND=1                        the archive AE points at the descriptor
 #
 #   LOOM_PATH_FORMAT=1                     the descriptor's dcmStoragePathFormat reads back as written (ADR-004 layout)
-#   LOOM_RELOAD=done|skipped_created       after a refresh the archive's configuration was reloaded (POST /ctrl/reload)
+#   LOOM_RELOAD=done|skipped_created|skipped_delivery       after a refresh the archive's configuration was reloaded (POST /ctrl/reload)
 #
 # That a reload makes a RUNNING archive use the rewritten credential is established from the dcm4chee-arc-light 5.35.2 source (see the
 # reload block below), not yet measured live: the ADR-002 kill criterion (two token expiries under STOW load, zero failed STOWs) or Fallback B.
@@ -28,6 +28,10 @@
 #   AZURE_TENANT_ID  TOKEN_FILE (/work/token)
 #   STORAGE_PATH_FORMAT (dcm4chee AttributesFormat, from the control plane: dicomStoragePathFormat)
 #   ARCHIVE_RELOAD_URL (http://<archive service>:8080/dcm4chee-arc/ctrl/reload)  RELOAD_TRIES (5)  RELOAD_SLEEP (6 s)
+#   LOOM_DESCRIPTOR_RELOAD (always)  never = the DELIVERY one-shot (ensure-engine): the archive has not started yet, so there is nothing to
+#     reload and the script never contacts it, on a first run AND on a retry of that Job (a retry sees "refreshed"). always = the
+#     refresher CronJob against a RUNNING archive: strict, fails closed (exit 4). Set by the control plane renderer, not inferred.
+#   LDAP_WAIT_TRIES (120)  LDAP_WAIT_SLEEP (2 s): bounded wait for LDAP to answer before EVERY ldap operation.
 # shellcheck disable=SC2086  # $AUTH is a deliberate word-split option string (same as harden.sh)
 set -eu
 LDAP_URL="${LDAP_URL:-ldap://ldap:389}"
@@ -41,6 +45,10 @@ STORAGE_ID="${STORAGE_ID:-azure1}"
 : "${AZURE_TENANT_ID:?AZURE_TENANT_ID is required}"
 : "${STORAGE_PATH_FORMAT:?STORAGE_PATH_FORMAT is required}"
 : "${ARCHIVE_RELOAD_URL:?ARCHIVE_RELOAD_URL is required}"
+LOOM_DESCRIPTOR_RELOAD="${LOOM_DESCRIPTOR_RELOAD:-always}"
+case "$LOOM_DESCRIPTOR_RELOAD" in never|always) ;; *) echo "FAIL LOOM_DESCRIPTOR_RELOAD must be never or always" >&2; exit 2 ;; esac
+LDAP_WAIT_TRIES="${LDAP_WAIT_TRIES:-120}"
+LDAP_WAIT_SLEEP="${LDAP_WAIT_SLEEP:-2}"
 RELOAD_TRIES="${RELOAD_TRIES:-5}"
 RELOAD_SLEEP="${RELOAD_SLEEP:-6}"
 TOKEN_FILE="${TOKEN_FILE:-/work/token}"
@@ -69,11 +77,16 @@ umask 077
 printf '%s' "$LDAP_ROOTPASS" > /tmp/.rootpw
 trap 'rm -f /tmp/.rootpw /tmp/descriptor.ldif' EXIT
 
-i=0
-until ldapsearch -LLL $AUTH -b "$AEDN" -s base dn 2>/dev/null | grep -q '^dn:'; do
-  i=$((i + 1)); [ "$i" -le 120 ] || { echo "FAIL LDAP did not return $AEDN within 240s" >&2; exit 1; }
-  sleep 2
-done
+# LDAP can be briefly unreachable mid-run (measured: "Can't contact LDAP server" after the write, probe 47407995974). Every ldap
+# operation is preceded by this bounded wait, so one blip is not a failed Job; a server that never answers still fails (exit 1).
+ldap_up() {
+  i=0
+  until ldapsearch -LLL $AUTH -b "$AEDN" -s base dn 2>/dev/null | grep -q '^dn:'; do
+    i=$((i + 1)); [ "$i" -le "$LDAP_WAIT_TRIES" ] || { echo "FAIL LDAP did not return $AEDN after $LDAP_WAIT_TRIES attempts" >&2; exit 1; }
+    sleep "$LDAP_WAIT_SLEEP"
+  done
+}
+ldap_up
 
 props() {
   # CloudStorage (dcm4chee-arc-light 5.35.2) hands `credential` to jclouds ONLY when `identity` is set, so without this line the
@@ -92,6 +105,7 @@ props() {
 # Existence is decided by the search RESULT CODE: 32 (no such object) is "absent"; any other failure aborts, so a
 # broken LDAP never reads as "absent" and never leads to an add over a live entry.
 rc=0
+ldap_up
 ldapsearch -LLL $AUTH -b "$SDN" -s base dn > /dev/null 2>&1 || rc=$?
 if [ "$rc" -eq 0 ]; then
   MODE=refreshed
@@ -124,20 +138,24 @@ fi
   echo "replace: dcmObjectStorageID"; echo "dcmObjectStorageID: $STORAGE_ID"
   echo
 } >> /tmp/descriptor.ldif
+ldap_up
 ldapmodify $AUTH -f /tmp/descriptor.ldif > /dev/null
 echo "LOOM_DESCRIPTOR=$MODE"
 
 # Read back, never report a state that was not observed. A failed search is a failed read-back.
+ldap_up
 if ! got="$(ldapsearch -LLL -o ldif-wrap=no $AUTH -b "$SDN" -s base dcmProperty)"; then
   echo "FAIL ldapsearch exited non-zero reading dcmProperty from $SDN" >&2; exit 1
 fi
 printf '%s\n' "$got" | grep -qxF "dcmProperty: credential=$TOKEN" || { echo "FAIL the credential read back from LDAP is not the one just written" >&2; exit 1; }
 echo "LOOM_CREDENTIAL_READBACK=1"
+ldap_up
 if ! ae="$(ldapsearch -LLL -o ldif-wrap=no $AUTH -b "$AEDN" -s base dcmObjectStorageID)"; then
   echo "FAIL ldapsearch exited non-zero reading dcmObjectStorageID from $AEDN" >&2; exit 1
 fi
 printf '%s\n' "$ae" | grep -qxF "dcmObjectStorageID: $STORAGE_ID" || { echo "FAIL the archive AE $AE_TITLE does not point at $STORAGE_ID" >&2; exit 1; }
 echo "LOOM_AE_BOUND=1"
+ldap_up
 if ! pf="$(ldapsearch -LLL -o ldif-wrap=no $AUTH -b "$SDN" -s base dcmStoragePathFormat)"; then
   echo "FAIL ldapsearch exited non-zero reading dcmStoragePathFormat from $SDN" >&2; exit 1
 fi
@@ -151,7 +169,9 @@ echo "LOOM_PATH_FORMAT=1"
 # not only when the stored token differs: Entra returns the same cached token while it is still valid, so "unchanged in LDAP" does not mean
 # "loaded by the archive" (a failed reload on the previous run would be skipped for ever). Reload is idempotent.
 # Fail closed: RELOAD_TRIES attempts, RELOAD_SLEEP seconds apart, then exit 4 (the Job fails and is visible).
-if [ "$MODE" = created ]; then
+if [ "$LOOM_DESCRIPTOR_RELOAD" = never ]; then
+  echo "LOOM_RELOAD=skipped_delivery"
+elif [ "$MODE" = created ]; then
   echo "LOOM_RELOAD=skipped_created"
 else
   n=0

@@ -104,11 +104,18 @@ spec:
             - {name: WILDFLY_CHOWN, value: "/opt/wildfly/standalone /storage"}
             - {name: WILDFLY_WAIT_FOR, value: "{{ include "lhd.name" . }}-ldap:389 {{ .Values.postgres.host }}:5432"}
             - {name: JAVA_OPTS, value: {{ .Values.archive.javaOpts | quote }}}
+          # timeoutSeconds 10: the count endpoint is a DB round trip (Entra JDBC token + Hibernate init on the first call); the default 1 s failed it.
+          # startupProbe judges the boot (60 x 10 s = 600 s) so readiness only runs on a started archive.
+          startupProbe:
+            httpGet: {path: /dcm4chee-arc/aets/{{ .Values.hardening.aeTitle }}/rs/instances/count, port: 8080}
+            periodSeconds: 10
+            timeoutSeconds: 10
+            failureThreshold: 60
           readinessProbe:
             httpGet: {path: /dcm4chee-arc/aets/{{ .Values.hardening.aeTitle }}/rs/instances/count, port: 8080}
-            initialDelaySeconds: 30
             periodSeconds: 10
-            failureThreshold: 60
+            timeoutSeconds: 10
+            failureThreshold: 3
           resources: {{- toYaml .Values.archive.resources | nindent 12 }}
           volumeMounts:
             - {name: storage, mountPath: /storage}

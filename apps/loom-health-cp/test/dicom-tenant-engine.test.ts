@@ -78,8 +78,8 @@ describe('rendered manifest', () => {
   const items = render();
   const n = dicomNames(SLUG);
 
-  it('has the nine objects of the engine, every one namespaced and named for THIS tenant', () => {
-    expect(items.map((i) => i.kind).sort()).toEqual(['CronJob', 'Deployment', 'NetworkPolicy', 'NetworkPolicy', 'PersistentVolumeClaim', 'Service', 'Service', 'ServiceAccount', 'StatefulSet']);
+  it('has the ten objects of the engine (the delivery CronJob template included), every one namespaced and named for THIS tenant', () => {
+    expect(items.map((i) => i.kind).sort()).toEqual(['CronJob', 'CronJob', 'Deployment', 'NetworkPolicy', 'NetworkPolicy', 'PersistentVolumeClaim', 'Service', 'Service', 'ServiceAccount', 'StatefulSet']);
     for (const i of items) expect(i.metadata.name, i.kind).toContain(SLUG); // breaks if a name stops carrying the tenant slug (two tenants would collide)
   });
 
@@ -500,7 +500,7 @@ describe('RunCommandDicomEngineHost', () => {
     await expect(r.host.applyEngine(spec())).rejects.toMatchObject({ code: 'permission' });
   });
 
-  it('descriptor: runs a Job FROM the refresher CronJob (same pod template) and returns the mode it printed', async () => {
+  it('descriptor: runs a Job FROM the delivery CronJob (the refresher pod template with reload=never) and returns the mode it printed', async () => {
     const out = (mode: string) => (cmd: string) => {
       if (cmd.includes('kubectl get job/')) return { exitCode: 0, logs: 'SUCCEEDED=1 FAILED= JOBFAILED=' };
       if (cmd.includes('kubectl logs')) return { exitCode: 0, logs: `${podSection('p1', 'Succeeded', `LOOM_TOKEN_WRITTEN=1\nLOOM_DESCRIPTOR=${mode}\nLOOM_CREDENTIAL_READBACK=1\nLOOM_AE_BOUND=1`)}` };
@@ -508,7 +508,7 @@ describe('RunCommandDicomEngineHost', () => {
     };
     const a = hostRig(out('created'));
     expect(await a.host.syncDescriptor(spec())).toEqual({ mode: 'created' });
-    expect(a.cmds[0]).toMatch(new RegExp(`^kubectl create job ${n.refresher}-[0-9a-f]{6} --from=cronjob/${n.refresher} -n loom-health$`));
+    expect(a.cmds[0]).toMatch(new RegExp(`^kubectl create job ${n.refresher}-[0-9a-f]{6} --from=cronjob/${n.delivery} -n loom-health$`));
     expect(a.cmds.some((c) => c.startsWith('kubectl delete job/'))).toBe(true); // the one-shot Job is cleaned up
     expect(await hostRig(out('refreshed')).host.syncDescriptor(spec())).toEqual({ mode: 'refreshed' });
   });
@@ -605,7 +605,7 @@ describe('RunCommandDicomEngineHost', () => {
   it('remove: deletes every object and fails closed when one is still listed afterwards', async () => {
     const ok = hostRig(() => ({ exitCode: 0, logs: '' }));
     await ok.host.removeEngine(SLUG);
-    for (const obj of [`cronjob/${n.refresher}`, `statefulset/${n.ldap}`, `deployment/${n.archive}`, `networkpolicy/${n.archive}`, `networkpolicy/${n.ldap}`, `secret/${n.ldapSecret}`, `pvc/${n.storageClaim}`]) {
+    for (const obj of [`cronjob/${n.refresher}`, `cronjob/${n.delivery}`, `statefulset/${n.ldap}`, `deployment/${n.archive}`, `networkpolicy/${n.archive}`, `networkpolicy/${n.ldap}`, `secret/${n.ldapSecret}`, `pvc/${n.storageClaim}`]) {
       expect(ok.cmds[0], obj).toContain(obj);
     }
     expect(ok.cmds[0]).toContain('loom.health/component=ldap'); // the StatefulSet PVCs are not deleted with it
@@ -778,5 +778,62 @@ describe('teardown of a tenant whose database was never created (#5633)', () => 
     const job = await run(TEARDOWN_KIND, 'd1', { confirmTenantId: SLUG });
     expect(job.state).toBe('failed');
     expect(JSON.stringify(job.error)).toContain('timeout expired');
+  });
+});
+
+describe('W3-4 delivery vs refresh, and archive boot readiness (#5555, probe 47407995974)', () => {
+  const items = render();
+  const n = dicomNames(SLUG);
+  const cron = (name: string) => items.find((i) => i.kind === 'CronJob' && i.metadata.name === name) as Item;
+  const envOf = (c: Item) => Object.fromEntries((c.spec.jobTemplate.spec.template.spec.containers[0].env as Array<{ name: string; value?: string }>).map((e) => [e.name, e.value]));
+
+  it('the DELIVERY template says never, the CronJob refresher says always (red if either flips or the env is dropped: value would be undefined)', () => {
+    expect(envOf(cron(n.delivery)).LOOM_DESCRIPTOR_RELOAD).toBe('never');
+    expect(envOf(cron(n.refresher)).LOOM_DESCRIPTOR_RELOAD).toBe('always');
+  });
+
+  it('the delivery template is SUSPENDED and the refresher is not; the one-shot is created from the delivery template, never the refresher', async () => {
+    expect(cron(n.delivery).spec.suspend).toBe(true);
+    expect(cron(n.refresher).spec.suspend).not.toBe(true);
+    expect(cron(n.refresher).spec.schedule).toBe(REFRESH_SCHEDULE);
+    const cmds: string[] = [];
+    const r = hostRig((cmd) => {
+      cmds.push(cmd);
+      if (cmd.includes('kubectl get job/')) return { exitCode: 0, logs: 'SUCCEEDED=1 FAILED= JOBFAILED=' };
+      if (cmd.includes('kubectl logs')) return { exitCode: 0, logs: podSection('p1', 'Succeeded', 'LOOM_DESCRIPTOR=refreshed\nLOOM_CREDENTIAL_READBACK=1\nLOOM_AE_BOUND=1') };
+      return { exitCode: 0, logs: '' };
+    });
+    await r.host.syncDescriptor(spec());
+    const create = cmds.find((c) => c.startsWith('kubectl create job')) as string;
+    expect(create).toContain(`--from=cronjob/${n.delivery}`);
+    expect(create).not.toContain(`--from=cronjob/${n.refresher} `);
+  });
+
+  it('delivery and refresher pods differ ONLY in the reload mode (red if the delivery pod drifts, e.g. loses the token init container)', () => {
+    const strip = (c: Item) => JSON.stringify(c.spec.jobTemplate.spec.template.spec).replace(/"LOOM_DESCRIPTOR_RELOAD","value":"(?:always|never)"/, 'X');
+    expect(strip(cron(n.delivery))).toBe(strip(cron(n.refresher)));
+    expect(cron(n.delivery).spec.jobTemplate.spec.template.metadata.labels.app).toBe(n.refresher); // the NetworkPolicies admit this label
+  });
+
+  it('archive probes: timeoutSeconds >= 10 on BOTH (the K8s default 1 s failed the first DB count), and a startupProbe that allows >= 600 s of boot', () => {
+    const arc = byKind(items, 'Deployment').spec.template.spec.containers[0];
+    for (const k of ['readinessProbe', 'startupProbe']) {
+      expect(arc[k].httpGet.path, k).toBe('/dcm4chee-arc/aets/DCM4CHEE/rs/instances/count');
+      expect(arc[k].timeoutSeconds, `${k}.timeoutSeconds (undefined = default 1 s)`).toBeGreaterThanOrEqual(10);
+    }
+    expect(arc.startupProbe.failureThreshold * arc.startupProbe.periodSeconds).toBeGreaterThanOrEqual(600);
+    expect(arc.readinessProbe.initialDelaySeconds).toBeUndefined(); // startupProbe now gates the boot
+  });
+
+  it('the chart carries the same probe timeouts and failure thresholds as the renderer (red if one drifts)', () => {
+    const tpl = read(resolve(chartDir, 'chart/templates/workloads.tpl'));
+    const arc = byKind(items, 'Deployment').spec.template.spec.containers[0];
+    for (const k of ['startupProbe', 'readinessProbe']) {
+      const f = new RegExp(`${k}:\\n[^]*?failureThreshold: (\\d+)`).exec(tpl);
+      expect(f, `${k} in the chart`).not.toBeNull();
+      expect(Number(f?.[1])).toBe(arc[k].failureThreshold);
+      const t = new RegExp(`${k}:\\n[^]*?timeoutSeconds: (\\d+)`).exec(tpl);
+      expect(Number(t?.[1])).toBe(arc[k].timeoutSeconds);
+    }
   });
 });

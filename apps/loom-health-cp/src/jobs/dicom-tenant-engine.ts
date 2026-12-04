@@ -40,6 +40,12 @@ export const DESCRIPTOR_JOB_DEADLINE_SECONDS = 600;
 /** Non-secret placeholder for POSTGRES_PASSWORD; replaces the image default "pacs" (setenv.sh maps empty to it). */
 export const ENTRA_PASSWORD_SENTINEL = 'entra-token-only';
 /** Token lifetime is ~89 min (W0). Refreshing every 30 min keeps two valid tokens' worth of margin at every instant. */
+/** Archive probe: the DICOMweb count endpoint (a real DB round trip). timeoutSeconds 10 outlasts the first Hibernate/JDBC-token call; the K8s default is 1. */
+export const ARCHIVE_PROBE_TIMEOUT = 10;
+export const ARCHIVE_PROBE_PERIOD = 10;
+/** Startup budget = ARCHIVE_STARTUP_FAILURES x ARCHIVE_PROBE_PERIOD = 600 s (W0 measured ~71 s on 8 vCPU; the stamp pod has 1 vCPU request). */
+export const ARCHIVE_STARTUP_FAILURES = 60;
+const ARCHIVE_PROBE_PATH = `/dcm4chee-arc/aets/${ARCHIVE_AE_TITLE}/rs/instances/count`;
 export const REFRESH_SCHEDULE = '*/30 * * * *';
 /** Entra scope for Azure Storage tokens. The resource is the same in every cloud; the AUTHORITY host differs and comes from the pod (AZURE_AUTHORITY_HOST). */
 export const STORAGE_TOKEN_SCOPE = 'https://storage.azure.com/.default';
@@ -52,6 +58,8 @@ export interface DicomNames {
   archive: string;
   ldap: string;
   refresher: string;
+  /** Suspended CronJob used ONLY as the template of the delivery one-shot (LOOM_DESCRIPTOR_RELOAD=never); its pods carry the refresher's labels. */
+  delivery: string;
   /** Per-tenant DICOMweb gateway Deployment, Service and NetworkPolicy (dicom-tenant-gateway.ts). */
   gateway: string;
   /** Secret holding the LDAP admin password (key rootpass). Created once, in the cluster, never rotated under a live LDAP volume. */
@@ -62,7 +70,7 @@ export interface DicomNames {
 export function dicomNames(tenantId: string): DicomNames {
   if (!SLUG.test(tenantId)) throw new JobFailure('bad_tenant_id', 'refusing a malformed tenant id; nothing was sent');
   const archive = `dcm-${tenantId}`;
-  return { archive, ldap: `${archive}-ldap`, refresher: `${archive}-ref`, gateway: `${archive}-gw`, ldapSecret: `${archive}-ldap`, storageClaim: `${archive}-storage` };
+  return { archive, ldap: `${archive}-ldap`, refresher: `${archive}-ref`, delivery: `${archive}-dlv`, gateway: `${archive}-gw`, ldapSecret: `${archive}-ldap`, storageClaim: `${archive}-storage` };
 }
 
 /** What the handler establishes about a tenant; the host adds the stamp-level facts (PostgreSQL host, images). */
@@ -140,7 +148,7 @@ export function archiveReloadUrl(tenantId: string): string {
 }
 
 /** The pod template shared by the refresher CronJob and the one-shot Job created from it, so the first write and every refresh are the same code path. */
-function refresherPodSpec(i: RenderInput): Record<string, unknown> {
+function refresherPodSpec(i: RenderInput, reload: 'always' | 'never'): Record<string, unknown> {
   const n = dicomNames(i.spec.tenantId);
   return {
     ...podPlacement(i.placement),
@@ -175,6 +183,8 @@ function refresherPodSpec(i: RenderInput): Record<string, unknown> {
           { name: 'BLOB_CONTAINER', value: i.spec.blob.container },
           { name: 'STORAGE_PATH_FORMAT', value: dicomStoragePathFormat(i.spec.tenantId) },
           { name: 'ARCHIVE_RELOAD_URL', value: archiveReloadUrl(i.spec.tenantId) },
+          // Explicit, never inferred from the descriptor mode: a retry of the delivery one-shot reads "refreshed" and must still not reload.
+          { name: 'LOOM_DESCRIPTOR_RELOAD', value: reload },
           { name: 'TOKEN_FILE', value: '/work/token' },
         ],
         securityContext: sec,
@@ -301,7 +311,11 @@ export function renderDicomManifest(i: RenderInput): string {
                     { name: 'WILDFLY_WAIT_FOR', value: `${n.ldap}:389 ${i.postgresFqdn}:5432` },
                     { name: 'JAVA_OPTS', value: HARDENING.javaOpts },
                   ],
-                  readinessProbe: { httpGet: { path: `/dcm4chee-arc/aets/${ARCHIVE_AE_TITLE}/rs/instances/count`, port: ARCHIVE_PORT }, initialDelaySeconds: 30, periodSeconds: 10, failureThreshold: 60 },
+                  // /rs/instances/count runs a DB COUNT over the Entra-token JDBC datasource; the first call also pays token acquisition and
+                  // Hibernate init, and the Kubernetes default timeoutSeconds of 1 s failed it ("Client.Timeout exceeded while awaiting headers",
+                  // probe 47407995974). startupProbe judges the boot (up to 60 x 10 s = 10 min) so readiness only runs on a started archive.
+                  startupProbe: { httpGet: { path: ARCHIVE_PROBE_PATH, port: ARCHIVE_PORT }, periodSeconds: ARCHIVE_PROBE_PERIOD, timeoutSeconds: ARCHIVE_PROBE_TIMEOUT, failureThreshold: ARCHIVE_STARTUP_FAILURES },
+                  readinessProbe: { httpGet: { path: ARCHIVE_PROBE_PATH, port: ARCHIVE_PORT }, periodSeconds: ARCHIVE_PROBE_PERIOD, timeoutSeconds: ARCHIVE_PROBE_TIMEOUT, failureThreshold: 3 },
                   resources: { requests: { cpu: '1', memory: '5Gi' }, limits: { memory: '6Gi' } },
                   volumeMounts: [{ name: 'storage', mountPath: '/storage' }],
                 },
@@ -329,7 +343,30 @@ export function renderDicomManifest(i: RenderInput): string {
               backoffLimit: 2,
               activeDeadlineSeconds: DESCRIPTOR_JOB_DEADLINE_SECONDS,
               ttlSecondsAfterFinished: 3600,
-              template: { metadata: { labels: { app: n.refresher, [TENANT_LABEL]: t, 'azure.workload.identity/use': 'true' } }, spec: refresherPodSpec(i) },
+              template: { metadata: { labels: { app: n.refresher, [TENANT_LABEL]: t, 'azure.workload.identity/use': 'true' } }, spec: refresherPodSpec(i, 'always') },
+            },
+          },
+        },
+      },
+      {
+        // The delivery one-shot's template (syncDescriptor runs `kubectl create job --from=cronjob/<this>`). Suspended: it never fires on
+        // a schedule. Same pod template as the refresher except LOOM_DESCRIPTOR_RELOAD=never, because during ensure-engine the archive
+        // has not started and a reload can only fail (probe 47407995974: "Connection refused" x5, exit 4).
+        apiVersion: 'batch/v1',
+        kind: 'CronJob',
+        metadata: { name: n.delivery, namespace: ns, labels: L('refresher') },
+        spec: {
+          schedule: REFRESH_SCHEDULE,
+          suspend: true,
+          concurrencyPolicy: 'Forbid',
+          successfulJobsHistoryLimit: 1,
+          failedJobsHistoryLimit: 1,
+          jobTemplate: {
+            spec: {
+              backoffLimit: 2,
+              activeDeadlineSeconds: DESCRIPTOR_JOB_DEADLINE_SECONDS,
+              ttlSecondsAfterFinished: 3600,
+              template: { metadata: { labels: { app: n.refresher, [TENANT_LABEL]: t, 'azure.workload.identity/use': 'true' } }, spec: refresherPodSpec(i, 'never') },
             },
           },
         },

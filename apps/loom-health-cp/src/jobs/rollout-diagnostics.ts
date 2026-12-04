@@ -12,6 +12,8 @@ import type { AksRunCommand, AksTarget } from './aks-run-command.js';
 
 /** Per container, the bytes of log kept. The END of a log explains a failure. */
 export const DIAG_LOG_TAIL_BYTES = 4096;
+/** Per container, the bytes of the START of the log kept as well: the tail alone hid what a slow boot was waiting on (#5555). */
+export const DIAG_LOG_HEAD_BYTES = 3072;
 /** Per container, the characters of log tail carried into the job message (the full tail goes to the log event). */
 const DIGEST_LOG_CHARS = 300;
 const DIGEST_MAX_WARNINGS = 3;
@@ -53,6 +55,8 @@ export function diagnosticsCommand(ns: string, app: string): string {
     `  kubectl get events -n ${ns} --field-selector involvedObject.name=$p --sort-by=.lastTimestamp 2>&1 | tail -n 40`,
     `  R=$(kubectl get pod/$p -n ${ns} -o jsonpath='{.status.containerStatuses[*].restartCount}')`,
     `  for c in $(kubectl get pod/$p -n ${ns} -o jsonpath='{.spec.initContainers[*].name} {.spec.containers[*].name}'); do`,
+    `    echo "=== SECTION head $p $c"`,
+    `    kubectl logs pod/$p -n ${ns} -c $c --prefix --limit-bytes=${DIAG_LOG_HEAD_BYTES} 2>&1`,
     `    echo "=== SECTION log $p $c"`,
     `    kubectl logs pod/$p -n ${ns} -c $c --prefix --tail=200 2>&1 | tail -c ${DIAG_LOG_TAIL_BYTES}`,
     `    if [ -n "$R" ] && [ "$R" != "0" ]; then`,
@@ -115,6 +119,7 @@ export function buildDigest(out: string, redact: (s: string) => string = redactT
     if (warnings.length > 0) bits.push(`last ${warnings.length} warning event(s): ${warnings.map((w) => `"${redact(w).slice(0, 200)}"`).join('; ')}`);
     const logs = sections.filter((s) => (s.kind === 'log' || s.kind === 'previous') && s.pod === p.name);
     const logBits = logs.map((s) => `${s.kind === 'previous' ? 'previous ' : ''}log tail [${s.container}]: ${redact(s.text).slice(-DIGEST_LOG_CHARS) || 'empty'}`);
+    for (const h of sections.filter((x) => x.kind === 'head' && x.pod === p.name)) logBits.push(`log head [${h.container}]: ${redact(h.text).slice(0, DIGEST_LOG_CHARS) || 'empty'}`);
     if (logBits.length === 0) logBits.push('no container log was returned');
     parts.push(`pod ${p.name}: ${bits.join(', ')}; ${logBits.join('; ')}`);
   }
