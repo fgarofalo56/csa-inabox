@@ -17,7 +17,7 @@ import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
 import { createPublicKey, verify } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { cli, mintTenantToken, discoverIssuer, redact, classifyStatus, MintError, checkClaims } from '../../measure/health/mint-tenant-token.mjs';
+import { cli, parseArgs, mintTenantToken, discoverIssuer, redact, classifyStatus, MintError, checkClaims } from '../../measure/health/mint-tenant-token.mjs';
 import { phaseProbe } from '../../measure/health/lhds-edge-probe-run.mjs';
 
 // The DISCOVERED issuer is deliberately NOT the stub's own address (the real one will be a Front Door host).
@@ -57,6 +57,7 @@ function stub(opts = {}) {
       if (tm && req.method === 'POST') {
         st.tokenCalls += 1;
         const p = new URLSearchParams(raw);
+        st.tokenForms = [...(st.tokenForms ?? []), Object.fromEntries(p)];
         const a = p.get('client_assertion') ?? '';
         st.assertions.push(a);
         const refuse = () => send(401, { error: 'invalid_client', error_description: 'client authentication failed' });
@@ -384,4 +385,55 @@ test('R7: a persistent post-auth 500 is reported as the 500 (first failure), nev
     });
     assert.equal([...st.clients.values()][0].status, 'disabled');
   } finally { srv.close(); }
+});
+
+// ---- RFC 8707 resource indicator (#5555) ----
+const DICOM_RESOURCE = 'https://stamp.example.test/ten-a/dicomweb';
+
+test('--resource is sent on the token request and the client is registered with the requested dicom role', async () => {
+  const { srv, st, url } = await stub();
+  try {
+    const lines = [];
+    const code = await cli(
+      ['--cp-url', url, '--tenant', 'ten-a', '--role-ids', 'dicom-data-owner', '--resource', DICOM_RESOURCE],
+      { LHDS_CP_TOKEN: CP_TOKEN }, (l) => lines.push(l), noSleep,
+    );
+    assert.equal(code, 0);
+    // Breaks (undefined) if the resource is dropped between argv and the token form.
+    assert.equal(st.tokenForms.length, 1);
+    assert.equal(st.tokenForms[0].resource, DICOM_RESOURCE);
+    // Breaks (['fhir-data-reader']) if --role-ids is not threaded into the client registration.
+    assert.deepEqual([...st.clients.values()][0].roleIds, ['dicom-data-owner']);
+  } finally { srv.close(); }
+});
+
+test('no --resource: the token form carries no resource key and the default reader role is registered (unchanged FHIR mint)', async () => {
+  const { srv, st, url } = await stub();
+  try {
+    const m = await mintTenantToken(cfg(url));
+    assert.equal(m.scope, 'system/*.rs'); // positive: the mint still works
+    // Breaks if a resource key (even an empty one) is always sent.
+    assert.equal('resource' in st.tokenForms[0], false);
+    assert.deepEqual([...st.clients.values()][0].roleIds, ['fhir-data-reader']);
+  } finally { srv.close(); }
+});
+
+test('a malformed --resource is a config error (exit 2) before any client is registered', async () => {
+  const { srv, st, url } = await stub();
+  try {
+    const lines = [];
+    const code = await cli(['--cp-url', url, '--tenant', 'ten-a', '--resource', 'not a url'], { LHDS_CP_TOKEN: CP_TOKEN }, (l) => lines.push(l), noSleep);
+    assert.equal(code, 2); // breaks if a relative / non-URL value is passed through to the AS
+    assert.equal(st.regCalls, 0);
+    assert.match(lines.join('\n'), /resource must be an absolute URL/);
+  } finally { srv.close(); }
+});
+
+test('parseArgs reads --resource and --role-ids, and omits both when absent', () => {
+  const on = parseArgs(['--resource', DICOM_RESOURCE, '--role-ids', 'dicom-data-owner, dicom-data-reader'], {});
+  assert.equal(on.resource, DICOM_RESOURCE);
+  assert.deepEqual(on.roleIds, ['dicom-data-owner', 'dicom-data-reader']);
+  const off = parseArgs([], {});
+  assert.equal('resource' in off, false);
+  assert.equal('roleIds' in off, false);
 });

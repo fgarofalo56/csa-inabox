@@ -19,7 +19,7 @@ import { mintTenantToken } from '../../measure/health/mint-tenant-token.mjs';
 import {
   EXPECT, ENGINE_NAMESPACE, SERVICE_PORT, engineBase, judge, parseProbeLogs, phaseCleanup, phaseCreate, phaseProbe,
   renderProbeScript, validate, parseArgs, workloadName, RESULT_MAX_POLLS, RESULT_POLL_MS,
-  judgeEngineImage, IMAGE_UNREADABLE, ENGINE_CONTAINER, enginePodSelector, IMAGE_REF_RE,
+  judgeEngineImage, judgeImplementationUrl, IMAGE_UNREADABLE, ENGINE_CONTAINER, enginePodSelector, IMAGE_REF_RE,
   readBundlesGranted, overallCode, BUNDLES_DENIED_NOTE, DEFAULT_ROLE_MAP,
 } from '../../measure/health/lhds-fhir-crud-probe-run.mjs';
 
@@ -64,7 +64,7 @@ function cpFake(opts = {}) {
       const form = new URLSearchParams(init.body);
       st.forms.push(Object.fromEntries(form));
       const scope = opts.scopeFor ? opts.scopeFor(tm[1], form.get('scope')) : form.get('scope');
-      const payload = { iss: ISSUER, tenant: tm[1], exp: Math.floor(Date.now() / 1000) + 300, scope };
+      const payload = { iss: ISSUER, aud: `${FHIR_BASE}/${tm[1]}/fhir`, tenant: tm[1], exp: Math.floor(Date.now() / 1000) + 300, scope };
       const token = `${b64u({ alg: 'ES384', typ: 'at+jwt' })}.${b64u(payload)}.${SIG}-${tm[1]}`;
       return res(200, { access_token: token, token_type: 'bearer', expires_in: 300, scope });
     }
@@ -137,6 +137,8 @@ test('mint refuses a malformed grant before any network call (breaks if an empty
 // ---------------------------------------------------------------------------------------------------------------------
 // the probe-output parser and the per-step verdicts
 
+// #5591: the FHIR base the token audience is built from (the CP env LOOM_HEALTH_CP_FHIR_BASE_URL); the engines must report the same.
+const FHIR_BASE = 'https://lhds-fhir-dev01.b02.azurefd.net';
 const ALL_OK = [
   'PROBE tool sleep=yes', 'PROBE step=a status=200', 'PROBE step=b status=401', 'PROBE step=c_try n=1 status=201',
   'PROBE step=c status=201 id=77', 'PROBE step=d status=200 id_match=yes', 'PROBE step=e status=403',
@@ -149,6 +151,7 @@ const ALL_OK = [
   'PROBE step=m_ctrl status=200 outer=200', 'PROBE step=m status=403',
   // #5439: what each probed engine pod runs (the in-cluster script prints these before step a; judge() ignores them).
   `PROBE engine_image tenant=fc-a-1 digest=sha256:${'1'.repeat(64)}`, `PROBE engine_image tenant=fc-b-1 digest=sha256:${'1'.repeat(64)}`,
+  `PROBE impl_url tenant=fc-a-1 url=${FHIR_BASE}/fc-a-1/fhir`, `PROBE impl_url tenant=fc-b-1 url=${FHIR_BASE}/fc-b-1/fhir`,
 ].join('\n');
 const RUN_D = `sha256:${'1'.repeat(64)}`;
 const OTHER_D = `sha256:${'2'.repeat(64)}`;
@@ -410,7 +413,7 @@ const SH = spawnSync('sh', ['-c', 'command -v curl >/dev/null 2>&1 && echo ok'])
  * the DEFAULT partition: its create is Patient 88, and the facility Patient 77 is 404 there. `bareDefect` answers the bare
  * base the way HAPI's own strategy did (#5489: POST 400, GET 404); `defaultLeak` serves the facility Patient at the bare base.
  */
-function engines({ denyWriterOnA = false, leak = false, bareDefect = false, defaultLeak = false, locDefault = false, bundleLeak = false, histLeak = false, txLeak = false, noRollback = false, sameRefused = false, pretty = false, blindSearch = false, bundlesDenied = false, wholeRefusal = false, readerWrites = false } = {}) {
+function engines({ denyWriterOnA = false, leak = false, bareDefect = false, defaultLeak = false, locDefault = false, bundleLeak = false, histLeak = false, txLeak = false, noRollback = false, sameRefused = false, pretty = false, blindSearch = false, bundlesDenied = false, wholeRefusal = false, readerWrites = false, implUrl = undefined } = {}) {
   const mk = (tenant) => new Promise((r) => {
     const stored = []; // identifier values of Patients created through a bundle
     const json = (o) => JSON.stringify(o, null, pretty ? 2 : 0);
@@ -443,7 +446,7 @@ function engines({ denyWriterOnA = false, leak = false, bareDefect = false, defa
     };
     const srv = createServer((req, res) => {
       const send = (c, h = {}, b = '') => { res.writeHead(c, h); res.end(b); };
-      if (req.url.endsWith('/metadata')) return send(200, {}, '{}');
+      if (req.url.endsWith('/metadata')) return send(200, {}, JSON.stringify({ resourceType: 'CapabilityStatement', implementation: { description: 'HAPI FHIR Server', url: (implUrl ?? ((t) => `${FHIR_BASE}/${t}/fhir`))(tenant === 'A' ? 'fc-a-1' : 'fc-b-1') } }, null, 2));
       const auth = req.headers.authorization ?? '';
       if (!auth) return send(401);
       const [who, role] = auth.slice(7).split('|');
@@ -1223,4 +1226,53 @@ test('under sh+curl, W08a: an engine that lets a READER write through a transact
   assert.equal(v.m_ctrl, 'pass');
   assert.equal(v.m, 'fail');
   assert.equal(judge(parseProbeLogs((await runScript({ readerWrites: true })).out)).code, 1);
+});
+
+// #5591: engine /metadata implementation.url must equal the token audience. Each test names the value that breaks it.
+const AUDS = { 'fc-a-1': `${FHIR_BASE}/fc-a-1/fhir`, 'fc-b-1': `${FHIR_BASE}/fc-b-1/fhir` };
+const OLD_HOST = 'https://lhds-dev01-xpmsalxj5i7bs.centralus.cloudapp.azure.com';
+const iu = (logs, auds = AUDS) => judgeImplementationUrl(parseProbeLogs(logs), { tenants: ['fc-a-1', 'fc-b-1'], auds });
+
+test('judgeImplementationUrl: the Front Door host passes; the OLD ingress host FAILS naming both values (breaks if the comparison is dropped or names only one side)', () => {
+  assert.equal(iu(ALL_OK).verdict, 'pass');
+  const stale = swap(ALL_OK, `url=${FHIR_BASE}/fc-a-1/fhir`, `url=${OLD_HOST}/fc-a-1/fhir`);
+  const r = iu(stale);
+  assert.equal(r.verdict, 'fail');
+  // The note is '; '-joined per-tenant sentences; the stale tenant's sentence must be exactly this, naming both values (breaks if either is wrong or absent).
+  assert.ok(r.note.split('. Every')[0].split('; ').includes(`tenant fc-a-1: engine implementation.url is ${OLD_HOST}/fc-a-1/fhir but the token audience is ${FHIR_BASE}/fc-a-1/fhir`), r.note);
+  assert.equal(iu(swap(ALL_OK, `url=${FHIR_BASE}/fc-b-1/fhir`, `url=${OLD_HOST}/fc-b-1/fhir`)).verdict, 'fail', 'tenant B is judged too');
+});
+
+test('judgeImplementationUrl: a missing line, an unreadable url or a missing aud is UNMEASURED, never a pass (breaks if absence is read as a match)', () => {
+  assert.equal(iu(ALL_OK.split('\n').filter((l) => !l.startsWith('PROBE impl_url')).join('\n')).verdict, 'unmeasured');
+  assert.equal(iu(swap(ALL_OK, `url=${FHIR_BASE}/fc-a-1/fhir`, 'unreadable=no_url')).verdict, 'unmeasured');
+  assert.equal(iu(ALL_OK, { 'fc-a-1': '', 'fc-b-1': AUDS['fc-b-1'] }).verdict, 'unmeasured');
+  assert.equal(iu(`${ALL_OK}/`.replace(/\/$/, '')).verdict, 'pass', 'positive control: the same fixture still passes');
+});
+
+test('the pod script reads implementation.url from /metadata for both engines (breaks if the helper or either call is removed)', () => {
+  const sh = renderProbeScript({ tenantA: 'fc-a-1', tenantB: 'fc-b-1', partition: 'probe-site' });
+  assert.match(sh, /impl_url\(\) \{/);
+  assert.match(sh, /impl_url 'fc-a-1'/);
+  assert.match(sh, /impl_url 'fc-b-1'/);
+});
+
+test('phaseProbe: an engine on the OLD host (the #5591 shape) is a named impl_url FAIL and exit 1 even though every step code is as expected', async () => {
+  const logs = swap(ALL_OK, `url=${FHIR_BASE}/fc-a-1/fhir`, `url=${OLD_HOST}/fc-a-1/fhir`);
+  const { r } = await runPhase({ roleMap: GRANTED_MAP }, logs);
+  assert.match(r.text, /step impl_url FAIL/, r.text);
+  assert.equal(r.code, 1, r.text);
+});
+
+test('under sh+curl, the pod reads implementation.url out of a pretty-printed /metadata body, and an engine still on the OLD host FAILS impl_url (breaks if the sh extraction misreads the body or the judge ignores the line)', { skip: !SH && 'sh or curl is not available' }, async () => {
+  const ok = parseProbeLogs((await runScript({})).out);
+  assert.deepEqual(ok.implUrls, { 'fc-a-1': { url: AUDS['fc-a-1'] }, 'fc-b-1': { url: AUDS['fc-b-1'] } });
+  assert.equal(judgeImplementationUrl(ok, { tenants: ['fc-a-1', 'fc-b-1'], auds: AUDS }).verdict, 'pass');
+  const stale = parseProbeLogs((await runScript({ implUrl: (t) => `${OLD_HOST}/${t}/fhir` })).out);
+  const r = judgeImplementationUrl(stale, { tenants: ['fc-a-1', 'fc-b-1'], auds: AUDS });
+  assert.equal(r.verdict, 'fail');
+  const sentences = r.note.split('. Every')[0].split('; ');
+  for (const t of ['fc-a-1', 'fc-b-1']) {
+    assert.ok(sentences.includes(`tenant ${t}: engine implementation.url is ${OLD_HOST}/${t}/fhir but the token audience is ${FHIR_BASE}/${t}/fhir`), r.note);
+  }
 });

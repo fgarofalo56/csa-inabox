@@ -13,6 +13,10 @@
 FROM node:22-slim
 
 WORKDIR /app
+# The scrubber runs `node src/cli.mjs` and never invokes npm or npx. The npm bundled in the base image carries its own
+# dependency tree, and Trivy's CRITICAL gate failed on it (cross-spawn 7.0.6, CVE-2026-137199; build-fiab-images runs
+# 46778991589 and 46795067589). Remove it, as apps/loom-health-cp (#5593) and apps/fiab-console do.
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx /root/.npm
 COPY package.json ./
 COPY src ./src
 

@@ -3,7 +3,8 @@
 FROM dcm4che/slapd-dcm4chee@sha256:a9c28ec51052979844158eacf78458a3438f7f4b6cfe4d4d4f458642ddda8417
 
 COPY harden.sh /opt/loom/harden.sh
-RUN chmod 0555 /opt/loom/harden.sh
+COPY descriptor-sync.sh /opt/loom/descriptor-sync.sh
+RUN chmod 0555 /opt/loom/harden.sh /opt/loom/descriptor-sync.sh
 
 LABEL org.opencontainers.image.title="Loom Health DICOM LDAP config store"
 LABEL org.opencontainers.image.source="https://github.com/fgarofalo56/csa-inabox"

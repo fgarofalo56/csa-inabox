@@ -893,3 +893,81 @@ describe('DICOM storage chaining (W3-2)', () => {
     expect(arm.deleteCalls).toContain(PIXEL_ID);
   });
 });
+
+// W3-4: tenant.destroy removes the DICOM engine (it uses the tenant database and identity) BEFORE anything is deleted, like the FHIR engine.
+describe('DICOM engine teardown on tenant.destroy (W3-4)', () => {
+  function chainWith(events: string[], teardown?: DicomChain['teardown']): DicomChain {
+    return {
+      submitEnsure: async () => ({ jobId: 'j', created: true, kind: 'dicom-tenant.ensure-engine' }),
+      teardown: teardown ?? (async (ctx) => { events.push('dicom-teardown'); await ctx.receipt('dicom.engine.removed', 'archive=false'); }),
+    };
+  }
+
+  it('runs the DICOM teardown exactly once, BEFORE the first delete, and the chain receipt names the kind it submitted', async () => {
+    const events: string[] = [];
+    const s = setup('healthy', 'creating', undefined, chainWith(events));
+    const created = await s.run('tenant.create', 'k1');
+    expect(created.state, JSON.stringify(created.error)).toBe('succeeded');
+    expect(created.receipts.find((r) => r.step === 'dicom.chained')?.detail).toMatch(/^dicom-tenant\.ensure-engine job=j created=true$/);
+    const del = s.arm.deleteResource.bind(s.arm);
+    s.arm.deleteResource = async (rid: string) => { events.push('delete'); return del(rid); };
+    const job = await s.run('tenant.destroy', 'd1', { confirmTenantId: SLUG });
+    expect(job.state, JSON.stringify(job.error)).toBe('succeeded');
+    expect(events[0], 'teardown precedes the first delete').toBe('dicom-teardown'); // breaks if the call is removed (events[0] is then "delete")
+    expect(events.filter((e) => e === 'dicom-teardown')).toHaveLength(1);
+    expect(events).toContain('delete'); // positive control: deletes did happen
+  });
+
+  it('a failed DICOM teardown fails destroy typed and deletes NOTHING', async () => {
+    const events: string[] = [];
+    const s = setup('healthy', 'creating', undefined, chainWith(events, async () => { throw new JobFailure('teardown_incomplete', 'archive still present'); }));
+    await s.run('tenant.create', 'k1');
+    const del = s.arm.deleteResource.bind(s.arm);
+    s.arm.deleteResource = async (rid: string) => { events.push('delete'); return del(rid); };
+    const job = await s.run('tenant.destroy', 'd1', { confirmTenantId: SLUG });
+    expect(job.error?.code).toBe('teardown_incomplete');
+    expect(events).toEqual([]);
+  });
+
+  it('an unreachable host fails closed by default and proceeds only with allowMissingEngine=true, saying so', async () => {
+    const unreachable = async () => { throw new JobFailure('stamp_manifest_missing', 'stamp gone'); };
+    const a = setup('healthy', 'creating', undefined, chainWith([], unreachable));
+    await a.run('tenant.create', 'k1');
+    const denied = await a.run('tenant.destroy', 'd1', { confirmTenantId: SLUG });
+    expect(denied.error?.code).toBe('stamp_manifest_missing');
+    expect(denied.error?.message).toContain('allowMissingEngine=true');
+    const b = setup('healthy', 'creating', undefined, chainWith([], unreachable));
+    await b.run('tenant.create', 'k1');
+    const ok = await b.run('tenant.destroy', 'd2', { confirmTenantId: SLUG, allowMissingEngine: true });
+    expect(ok.state, JSON.stringify(ok.error)).toBe('succeeded');
+    expect(ok.receipts.find((r) => r.step === 'dicom.teardown_skipped')?.detail).toContain('may be left in place');
+  });
+
+  it('with no DICOM engine host, destroy says it looked for nothing (never pretends it removed one)', async () => {
+    const s = setup('healthy', 'creating', undefined, { submitEnsure: async () => ({ jobId: 'j', created: true }) });
+    await s.run('tenant.create', 'k1');
+    const job = await s.run('tenant.destroy', 'd1', { confirmTenantId: SLUG });
+    expect(job.state, JSON.stringify(job.error)).toBe('succeeded');
+    expect(job.receipts.find((r) => r.step === 'dicom.teardown_skipped')?.detail).toContain('no DICOM engine host');
+  });
+});
+
+describe('dicom.chain_failed names the kind actually chained (W3-4 review)', () => {
+  it('with the engine host the receipt says ensure-engine, never the fixed ensure-storage string', async () => {
+    const chain: DicomChain = { kind: 'dicom-tenant.ensure-engine', submitEnsure: async () => { throw new Error('secret-internal-detail'); } };
+    const { run } = setup('healthy', 'creating', undefined, chain);
+    const job = await run('tenant.create', 'k1');
+    expect(job.state).toBe('succeeded');
+    const detail = JSON.stringify(job.receipts.find((x) => x.step === 'dicom.chain_failed'));
+    // Breaks on the old fixed text: it said "ensure-storage" whatever was chained.
+    expect(detail).toContain('dicom-tenant.ensure-engine could not be submitted');
+    expect(detail).not.toContain('ensure-storage');
+    expect(detail).not.toContain('secret-internal-detail');
+  });
+  it('without a kind it falls back to ensure-storage (positive control for the text)', async () => {
+    const chain: DicomChain = { submitEnsure: async () => { throw new Error('x'); } };
+    const { run } = setup('healthy', 'creating', undefined, chain);
+    const job = await run('tenant.create', 'k1');
+    expect(JSON.stringify(job.receipts.find((x) => x.step === 'dicom.chain_failed'))).toContain('dicom-tenant.ensure-storage could not be submitted');
+  });
+});

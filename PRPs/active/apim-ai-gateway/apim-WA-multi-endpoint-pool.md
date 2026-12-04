@@ -14,6 +14,8 @@ allow_parallel: true
 
 # PRP: APIM AI Gateway - Wave A: the multi-endpoint pool
 
+**Status (2026-12-02): every item in the Execution state table is `merged`; this PRP is complete and ready for `/prp:prp-close`.**
+
 Hub: `PRPs/active/apim-ai-gateway/PRP.md`. Shared measured context (read the cited section only):
 `PRPs/active/apim-ai-gateway/REFERENCE.md`. Rules: no-vaporware, cloud-parity, auto-bind-by-default, deploy-integrity, assertion-design (`.claude/rules/`).
 

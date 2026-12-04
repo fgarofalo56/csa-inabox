@@ -63,3 +63,27 @@ One more service in the control plane with a strict security review
 ## Reversal cost
 Low-medium: tokens are standard JWTs; another authorizer can be swapped in
 behind the same discovery document.
+
+## DICOM audience (2026-12-02, #5555)
+
+**Decision (operator, 2026-12-02).** A token carries ONE audience. The default stays the tenant FHIR base. A client
+that needs the DICOMweb gateway asks for it with an RFC 8707 `resource` parameter on the token request:
+`resource=<stamp public base>/<tenant>/dicomweb`.
+
+- The control plane compares it EXACTLY to the tenant's DICOM base, taken from `tenantBases(...)[1]`
+  (`apps/loom-health-cp/src/pdp/pdp-stamp-data.ts`), the same derivation the PDP bundle's `bases` uses. Another
+  tenant, another stamp, an unknown path, a trailing slash, a malformed URL or a repeated `resource` is
+  `invalid_target` (RFC 8707 section 2); the message names what was wrong and never echoes the value.
+- The client must hold at least one `dicom-data-*` role (else `invalid_target`). DICOM is role-only at the PDP, so
+  the token carries no SMART scope and an empty granted scope is allowed. For the FHIR audience the empty-scope
+  `invalid_scope` refusal is unchanged.
+- No `resource`, or `resource` = the FHIR base, is byte-identical to the previous behaviour.
+- Granted on `client_credentials` only. The `authorization_code` / `refresh_token` exchange refuses a DICOM
+  `resource` (`invalid_target`) rather than silently minting a FHIR-audience token; a user-facing DICOM flow is a
+  later decision.
+- Introspection never compared `aud` to the FHIR base, so a DICOM-audience token introspects as active unchanged.
+
+**Why.** Before this the CP always minted `aud = <FHIR base>` while the PDP requires `claims.aud == req.base` and
+the gateway sends `<publicBase>/<tenant>/dicomweb`, so no token could ever pass the gateway. Separate audiences per
+service is the Azure Health Data Services model (the FHIR and DICOM services are distinct resource audiences), and
+a single-audience token means a leaked FHIR token is not a DICOM credential.

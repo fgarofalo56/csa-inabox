@@ -1088,6 +1088,13 @@ export const WATCHED = [
       // leaves an artifact in ACR. check-deploy-paths-coverage flagged its
       // absence the moment the four bare `cosign sign` sites adopted it.
       'scripts/ci/cosign-sign-retry.sh',
+      // #5524 — the roll names an immutable commit-SHA tag and refuses a mutable
+      // one (--assert-tag), resolves the per-app digest, and the BLOCKING
+      // post-roll health gate fails the roll when a newly-rolled app is
+      // unhealthy. Each can decide whether this lane deploys or goes red.
+      'scripts/ci/check-container-app-image-immutable.mjs',
+      'scripts/ci/resolve-acr-digest.sh',
+      'scripts/ci/post-roll-health-gate.mjs',
       // The INSTALLER for that same signer (#4156). Same argument one step
       // earlier: if cosign is not on the runner, nothing is signed and nothing
       // is verified — so a commit here can decide whether this lane deploys at
@@ -1193,6 +1200,8 @@ export const WATCHED = [
       '.github/workflows/loom-dataplane-roll.yml',
       ...ESTATE_STAND_DOWN_PATHS,
       'scripts/ci/resolve-acr-digest.sh',
+      // #5524 — the run-time --assert-tag refusal of a mutable tag.
+      'scripts/ci/check-container-app-image-immutable.mjs',
       'scripts/ci/roll-plan.mjs',
       // #4240 — roll-plan.mjs IMPORTS this to derive the consequence of an
       // atomic-closure split from the reconcile's own key table (whether the

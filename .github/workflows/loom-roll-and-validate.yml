@@ -518,6 +518,14 @@ jobs:
             exit 1
           fi
 
+          # #5524: the console is only ever pointed at an IMMUTABLE commit-SHA
+          # tag (':latest' was resolved to one above). A mutable tag would be
+          # re-pulled at the next replica start, i.e. an unverified roll.
+          if ! node scripts/ci/check-container-app-image-immutable.mjs --assert-tag "$TAG"; then
+            echo "::error::Refusing to roll ${{ env.APP_NAME }} to '$TAG'. Dispatch with a commit SHA image_tag, or 'latest' to resolve the newest built one."
+            exit 1
+          fi
+
           URL="${{ inputs.url }}"
           [[ -z "$URL" ]] && URL='https://csa-loom.limitlessdata.ai'
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"

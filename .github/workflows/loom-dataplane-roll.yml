@@ -169,7 +169,7 @@ on:
         required: false
         default: 'all'
       tag:
-        description: 'Image tag to roll to (a commit SHA is strongly preferred over a mutable tag).'
+        description: 'Commit SHA to roll to. A mutable tag (v0.1, latest) is refused (#5524).'
         type: string
         required: true
       location:
@@ -413,6 +413,15 @@ jobs:
           fi
           if ! printf '%s' "$TAG" | grep -Eq '^[A-Za-z0-9._-]+$'; then
             echo "::error::tag '$TAG' is not a legal OCI tag (letters, digits, '.', '_', '-')."
+            exit 1
+          fi
+          # #5524: roll only to an IMMUTABLE commit-SHA tag. A Container App on
+          # a mutable tag (v0.1, latest) re-pulls whatever it names at its next
+          # scale-from-zero start, so a later build would roll it unverified.
+          # The :v0.1 pin below stays — as an alias for bicep, never the
+          # reference the roll writes.
+          if ! node scripts/ci/check-container-app-image-immutable.mjs --assert-tag "$TAG"; then
+            echo "::error::Refusing to roll to '$TAG'. Dispatch with the commit SHA the images were built at (the producer pushes <repo>:<sha> for every image)."
             exit 1
           fi
           case "$BOUNDARY_IN" in

@@ -411,6 +411,10 @@
     },
     {
       "shard": "guardrails-static",
+      "key": "Container App images are immutable — SHA tag or digest (#5524) #ee431efd9ef86b1c"
+    },
+    {
+      "shard": "guardrails-static",
       "key": "acr-digest resolver self-test (fails closed — #c7be8926266c7f86"
     },
     {

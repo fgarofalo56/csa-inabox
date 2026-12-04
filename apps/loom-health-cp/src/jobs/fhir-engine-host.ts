@@ -9,6 +9,7 @@
 // Every result is read back (deploy-integrity R6/R7): an error states what kubectl/psql printed and what is NOT
 // established; output is excerpted, masked and bounded before it reaches a job message.
 
+import { podPlacement, type EnginePlacement } from './engine-placement.js';
 import { randomBytes } from 'node:crypto';
 import {
   assertPartitions,
@@ -85,6 +86,8 @@ export interface RunCommandHostOptions {
   /** Polls before the PG Job is declared not finished (default 40 * 6 s). */
   jobMaxPolls?: number;
   rolloutSeconds?: number;
+  /** Engines node pool selector and toleration (#5627); undefined on a stamp without the pool. */
+  placement?: EnginePlacement;
   log?: (event: string, fields: Record<string, string | number>) => void;
 }
 
@@ -135,7 +138,7 @@ export function renderEngineNetworkPolicy(o: { name: string; tenantId: string; n
 }
 
 /** ServiceAccount + Deployment + Service + NetworkPolicy of one tenant engine, as a kubectl `List` (JSON is valid YAML). */
-export function renderEngineManifest(cfg: RenderedEngineConfig, o: { image: string; namespace: string; edgePeers?: readonly IngressPeer[] }): string {
+export function renderEngineManifest(cfg: RenderedEngineConfig, o: { image: string; namespace: string; edgePeers?: readonly IngressPeer[]; placement?: EnginePlacement }): string {
   const { workloadName: name } = fhirNames(cfg.tenantId);
   const labels = { app: name, 'app.kubernetes.io/managed-by': 'loom-health-cp', 'loom.health/tenant': cfg.tenantId };
   const list = {
@@ -162,6 +165,7 @@ export function renderEngineManifest(cfg: RenderedEngineConfig, o: { image: stri
           template: {
             metadata: { labels: { app: name, 'azure.workload.identity/use': 'true', 'loom.health/tenant': cfg.tenantId }, annotations: { [ANN_REVISION]: cfg.revision } },
             spec: {
+              ...podPlacement(o.placement),
               serviceAccountName: name,
               securityContext: { runAsNonRoot: true, runAsUser: 65532, seccompProfile: { type: 'RuntimeDefault' } },
               containers: [
@@ -242,14 +246,16 @@ export function ensurePrincipalSteps(principal: string, db: string, principalId:
 }
 
 /** Print the principal's existence and every application database it can CONNECT to (postgres + azure_* are system, not tenant data). */
-export function readPrincipalSteps(principal: string): PgStep[] {
-  assertPgNames(principal);
+export function readPrincipalSteps(principal: string, db?: string): PgStep[] {
+  assertPgNames(principal, db);
   const exists = `EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${principal}')`;
   return [
     {
       db: 'postgres',
       sql: [
         `SELECT 'LOOM_ROLE_EXISTS=' || CASE WHEN ${exists} THEN 't' ELSE 'f' END;`,
+        // Database existence, read through this admin connection BEFORE any step connects to the tenant database.
+        ...(db ? [`SELECT 'LOOM_DB_EXISTS=' || CASE WHEN EXISTS (SELECT 1 FROM pg_database WHERE datname = '${db}') THEN 't' ELSE 'f' END;`] : []),
         `SELECT 'LOOM_ROLE_DB=' || datname FROM pg_database WHERE datallowconn AND NOT datistemplate AND datname <> 'postgres' AND datname NOT LIKE 'azure\\_%' AND CASE WHEN ${exists} THEN has_database_privilege('${principal}', oid, 'CONNECT') ELSE false END ORDER BY datname;`,
       ].join('\n'),
     },
@@ -281,8 +287,11 @@ export function pgJobScript(steps: PgStep[]): string {
     const i = k + 1;
     const run = `printf '%s\\n' "$LOOM_SQL_${i}" | psql -X -q -v ON_ERROR_STOP=1 -At -d "$LOOM_DB_${i}" -f -`;
     if (step.requireDb) {
+      // The existence probe runs through the ADMIN connection to `postgres`, never the tenant database. Its own failure (cannot
+      // connect, token rejected) must NOT read as "absent" (R7): `|| exit 13` makes that a hard failure with psql's real message.
       lines.push(
-        `if [ "$(psql -X -At -d postgres -c "SELECT 1 FROM pg_database WHERE datname = '$LOOM_REQ_DB_${i}'")" = "1" ]; then ${run}; else echo "LOOM_SKIPPED_${i}=database_absent"; fi`,
+        `EX_${i}=$(psql -X -At -d postgres -c "SELECT 1 FROM pg_database WHERE datname = '$LOOM_REQ_DB_${i}'") || { echo "LOOM_ERR=database_existence_check_failed"; exit 13; }`,
+        `if [ "$EX_${i}" = "1" ]; then ${run}; else echo "LOOM_SKIPPED_${i}=database_absent"; fi`,
       );
     } else lines.push(run);
   });
@@ -519,6 +528,11 @@ export class RunCommandFhirEngineHost implements FhirEngineHost, PgSqlRunner {
     return this.o.fhirImage;
   }
 
+  /** The placement renderEngineManifest applies; render() hashes the same value into the revision (#5627). */
+  get enginePlacement(): EnginePlacement | undefined {
+    return this.o.placement;
+  }
+
   private async resolve(tenantId: string): Promise<EngineTarget> {
     if (!SLUG.test(tenantId)) throw new JobFailure('bad_tenant_id', 'refusing a malformed tenant id; nothing was sent');
     const t = await this.o.target(tenantId);
@@ -610,7 +624,7 @@ export class RunCommandFhirEngineHost implements FhirEngineHost, PgSqlRunner {
     const name = fhirNames(cfg.tenantId).workloadName;
     // The edge router is admitted on every apply. The same peer list is hashed into cfg.revision (fhir-tenant-config.ts
     // ingressPeersTerm), so an engine rendered before a peer change differs in revision and is re-applied on its next ensure.
-    const manifest = renderEngineManifest(cfg, { image: this.o.fhirImage, namespace: this.ns, edgePeers: ENGINE_EDGE_PEERS });
+    const manifest = renderEngineManifest(cfg, { image: this.o.fhirImage, namespace: this.ns, placement: this.o.placement, edgePeers: ENGINE_EDGE_PEERS });
     const secs = this.o.rolloutSeconds ?? DEFAULT_ROLLOUT_SECONDS;
     const r = await this.o.run.run(t, applyCommand(manifest, `kubectl rollout status deployment/${name} -n ${this.ns} --timeout=${secs}s`));
     if (r.exitCode === 0) return;

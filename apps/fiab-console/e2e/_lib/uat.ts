@@ -439,7 +439,9 @@ export async function createWorkspace(page: Page, name?: string, domain = 'defau
 }
 
 export async function deleteWorkspace(page: Page, wsId: string) {
-  try { await page.request.delete(`${BASE}/api/workspaces/${wsId}`); } catch { /* best-effort */ }
+  // cascade=true also tears down the Azure backends each item provisioned.
+  // Without it only the Cosmos doc goes and the backends leak (#5611).
+  try { await page.request.delete(`${BASE}/api/workspaces/${wsId}?cascade=true`); } catch { /* best-effort */ }
 }
 
 /**

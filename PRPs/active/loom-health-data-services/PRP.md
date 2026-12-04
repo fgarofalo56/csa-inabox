@@ -14,6 +14,19 @@ started: 2026-10-24
 # PRP: Loom Health Data Services (LHDS) — program hub
 
 **Status (2026-11-25): ACTIVE.** **Update 2026-11-25 late: the FHIR edge is VERIFIED on Commercial dev01 for existing AND newly created engines. #5486 (the engine drift reconciler) is DEPLOYED and VERIFIED. A NEW Inferno blocker is #5489.**
+**Update 2026-12-02: #5591 (P1, every authenticated FHIR call denied `audience-mismatch` after the Front Door switch) is FIXED, DEPLOYED and VERIFIED on Commercial dev01. #5563 (W08a per-entry batch/transaction authz) is DEPLOYED and VERIFIED. GCC-High is not exercised (#5123).**
+- **#5591.** The stamp registry base was never reconciled after the Front Door switch. Fix #5592: self-registration reconciles the base, and the probe and deploy-health assert `implementation.url`. deploy-health 46786546651: `stamp.base_reconciled` cloudapp to Front Door, and all 4 live tenants' `implementation.url` on the Front Door base by 02:19Z. CRUD probe 46791351367 VERDICT PASS (`impl_url`, a through m).
+- **#5563 (#5569), W08a per-entry authz:** DEPLOYED and VERIFIED in that same probe: j/k/l refused, m_ctrl 200, m 403.
+- **#5599:** the base-reconcile re-ensures failed in deploy-health's phase-1 CP revision (engine host off). Fix #5600 (`c0bafc975`) defers the reconcile.
+  - **2026-12-02:** #5600 is DEPLOYED (deploy-health 46807376626, 40 steps; CP `--0000053` then `--0000054`) with a clean startup (no `unknown job kind`). Its path was NOT exercised: both revisions logged `self_register already_healthy` because the base was already on Front Door, so #5599 stays open (receipt on #5599).
+  - The drift reconciler converged all 6 engines under its per-pass cap of 2 (04:26Z and 04:56Z, then `current 6, submitted 0`). All 4 live tenants report `implementation.url` on the Front Door base, read through Front Door.
+  - CRUD probe 46811774545 VERDICT PASS: `engine_image`, `impl_url`, steps a-m, and cleanup verified (the probe tenants return 404 afterwards).
+- **#5577** (Front Door PE approval bound to the request message; client `X-Original-Host` ignored) rolled in deploy-health 46786546651. Follow-up nonce work: #5578.
+- **#5593:** the CP image build had been frozen since `2bfee0542` by a Trivy CRITICAL (npm's bundled cross-spawn, CVE-2026-137199) plus a dicom-ldap `.dockerignore` gap. Fixed for the CP and dicom-ldap. The same CVE still froze `loom-health-scrubber` and `loom-health-dicom-gateway` (build runs 46778991589, 46795067589, 46796406817). #5603 (`4d1d0b52b`) removes the bundled npm from both runtime images. VERIFIED: main build 46802851271 succeeded on 25/25 jobs.
+- **W3-4 (#5555):** slice 1 #5581 (DICOM engine delivery, flag off) and slice 2 #5595 (PG Entra via the Azure JDBC plugin, operator decision) are merged and built. The flag `LOOM_HEALTH_CP_DICOM_IMAGE` stays OFF. Owed before the flip: a live token exchange, the ADR-002 kill-criterion run, STOW/WADO byte-equality, and the gateway workload.
+- **Deploy path (merged, not deployed):** #5552 rolls the Commercial full-app set by immutable commit-SHA tags with a fail-closed post-roll health gate covering 7 more apps (Gov parity: #5596). #5597 adopts the report renderer `loom-prpt-renderer` into bicep and wires it to the console; strays `loom-dbt-r2` and `loom-wrangler-h2` were deleted (ARM ResourceNotFound); `loom-prpt-r3` is kept until the new renderer is verified. `loom-mcp` ActivationFailed is open (#5594).
+- Next: exercise #5600's reconcile path live, or decide the composition test suffices (#5599); W3-4 live receipts (#5555); #5578 nonce; W1b-5 Gov (#5123).
+
 - #5486 `3878aa279`: the CP re-applies any engine whose rendered revision differs, at startup and every 30 min. Rolled at 17:43Z. Its startup pass logged `engine_reconcile.submitted` for the demo tenant (rendered `8887bbb47f67` vs running `d0604d0daf43`), and the demo tenant's `/fhir/metadata` through the edge went 504 -> **200**.
 - Fresh engines (`fc-a`/`fc-b-202611251808`) through the edge: `/fhir/metadata` **200**, discovery **200** (the per-tenant issuer), `Patient` without a token **401**. CRUD probe 45574659735 concluded `success` (create, approved publish, in-cluster create/read with cross-tenant and scope denials, cleanup).
 - **#5489 blocks Inferno and the live A5 picker.** HAPI URL partitioning serves `/{tenant}/fhir/{partition}/{type}`. The AS advertises `/{tenant}/fhir` (`wire.ts` `fhirBaseFor`), and resource requests there answer 400/404. It needs a design decision: serve a default partition at the bare base, or advertise a per-facility base.
@@ -139,9 +152,9 @@ Wave number = execution tier, not the file stem. Files in the same tier with dif
 |---|---|---|---|---|---|---|
 | W00-measurement-spike | 1 | [] | 0 | none | no | shipped (lane A file) |
 | W01-control-plane-identity-stamp | 2 | [W00-measurement-spike] | 1 | W01b | yes | main (in progress) |
-| W01b-close-deploy-receipts | 3 | [W00-measurement-spike] | 1 | W01 tail | see file | feat/lhds-w1b-close-receipts |
-| W02a-fhir-core-build | 4 | [W01b-close-deploy-receipts] | 2 | W03a, W10 | see file | feat/lhds-w2a-fhir-build |
-| W03a-dicom-core-a | 6 | [W01b-close-deploy-receipts] | 2 | W02a, W10 | see file | feat/lhds-w3a-dicom-core |
+| W01b-close-deploy-receipts | 3 | [W00-measurement-spike] | 1 | W01 tail | see file<br>2026-12-02: see the 2026-12-02 update above. #5591 FIXED, DEPLOYED and VERIFIED (#5592; deploy-health 46786546651, CRUD probe 46791351367 PASS); #5599 fix #5600 merged, not deployed. | 2026-12-02 |
+| W02a-fhir-core-build | 4 | [W01b-close-deploy-receipts] | 2 | W03a, W10 | see file<br>2026-12-02: see the 2026-12-02 update above. #5591 DEPLOYED and VERIFIED; #5563 per-entry authz DEPLOYED and VERIFIED (probe 46791351367: j/k/l refused, m_ctrl 200, m 403). | 2026-12-02 |
+| W03a-dicom-core-a | 6 | [W01b-close-deploy-receipts] | 2 | W02a, W10 | see file<br>2026-12-02: see the 2026-12-02 update above. W3-4 #5555 slices 1 (#5581) and 2 (#5595) merged and built; `LOOM_HEALTH_CP_DICOM_IMAGE` stays OFF. Owed: live token exchange, ADR-002 kill-criterion run, STOW/WADO byte-equality, gateway workload. | 2026-12-02 |
 | W04-terminology | 8 | [W02a-fhir-core-build, W02b-fhir-core-ops] | 4 | W03b, W05 (health.ts appenders) | see file | feat/lhds-w4-terminology |
 | W10-device-ingest | 14 | [W01b-close-deploy-receipts, W05-conversion-hl7v2-ccda] | 5 | W06a, W07, W08a | yes (tenant.bicep) | feat/lhds-w10-device-ingest |
 | W02b-fhir-core-ops | 5 | [W02a-fhir-core-build] | 3 | none | see file | feat/lhds-w2b-fhir-ops |
@@ -149,7 +162,7 @@ Wave number = execution tier, not the file stem. Files in the same tier with dif
 | W05-conversion-hl7v2-ccda | 9 | [W02a-fhir-core-build, W02b-fhir-core-ops] (soft: W04 for enrichment acceptance) | 4 | W03b, W04 (health.ts appenders) | see file | feat/lhds-w5-conversion |
 | W06a-bulk-export-import | 20 | [W02b-fhir-core-ops, W03b-dicom-core-b] | 5 | W07, W08a, W10 | no | feat/lhds-w06a-bulk-export-import |
 | W07-search-performance-at-scale | 23 | [W02b-fhir-core-ops, W03b-dicom-core-b] | 5 | W06a, W08a, W10 | yes (ingress.bicep) | feat/lhds-w07-search-performance |
-| W08a-labels-pdp | 24 | [W02b-fhir-core-ops, W03b-dicom-core-b, W04-terminology] | 5 | W06a, W07, W10 | no | feat/lhds-w08a-labels-pdp |
+| W08a-labels-pdp | 24 | [W02b-fhir-core-ops, W03b-dicom-core-b, W04-terminology] | 5 | W06a, W07, W10 | no<br>2026-12-02: see the 2026-12-02 update above. #5563 (per-entry batch/transaction authz, #5569) DEPLOYED and VERIFIED (probe 46791351367: j/k/l refused, m_ctrl 200, m 403). | 2026-12-02 |
 | W06b-deid | 21 | [W06a-bulk-export-import] | 6 | W06c, W08b | yes (engines.bicep) | feat/lhds-w06b-deid |
 | W06c-lakehouse-sink | 22 | [W06a-bulk-export-import] | 6 | W06b, W08b | yes (engines.bicep) | feat/lhds-w06c-lakehouse-sink |
 | W08b-breakglass-audit-siem | 25 | [W08a-labels-pdp] | 6 | W06b, W06c | yes (stamp.bicep) | feat/lhds-w08b-breakglass-audit |

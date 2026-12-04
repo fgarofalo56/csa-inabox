@@ -127,6 +127,28 @@ const GOV_EXEMPT = new Map([
 ]);
 
 /**
+ * #5524 — GOV DEPLOY-LANE PRODUCERS. The rule above counts ANY Gov-credentialed
+ * builder, and `build-fiab-images-acr-tasks.yml` is one: a manual, push-less lane
+ * no Gov deploy depends on. So an image whose only Gov producer is that lane
+ * passes the rule while the first GCC-High / IL5 apply (deployAppsEnabled=true)
+ * fails its Container App PUT with MANIFEST_UNKNOWN — measured on
+ * loom-prpt-renderer in review of PR #5597.
+ *
+ * Subjects listed here are default-on on the Gov boundaries and MUST also have a
+ * Gov producer outside MANUAL_ONLY_GOV_LANES (a `gov-provision-*` lane whose
+ * assert list the deploy preflight reads). This is a ratchet, not a census: other
+ * default-on apps predate it; add a subject here when you wire one.
+ */
+const MANUAL_ONLY_GOV_LANES = new Set(['build-fiab-images-acr-tasks.yml']);
+const GOV_DEPLOY_LANE_REQUIRED = [
+  { name: 'fiab-prpt-renderer', context: 'apps/fiab-prpt-renderer' },
+];
+/** Pure: does this Gov producer list include a lane a Gov deploy actually runs? */
+export function hasGovDeployLaneProducer(govProducers) {
+  return govProducers.some((wf) => !MANUAL_ONLY_GOV_LANES.has(wf));
+}
+
+/**
  * The verdict for one subject. Pure, so the embedded controls below can drive it
  * with synthetic input and prove it still discriminates.
  */
@@ -341,6 +363,19 @@ function main() {
       detail: `is built by ${producers.join(', ')} — none of which can authenticate to Azure Government (no AZURE_GOV_CLIENT_ID). ${s.why || ''}`.trim(),
     });
     rows.push({ status: 'GOV-MISSING', name: s.name, via: producers.join(', ') });
+  }
+
+  if (!FIXTURE_MODE) {
+    for (const r of GOV_DEPLOY_LANE_REQUIRED) {
+      const { govProducers } = producersFor(builders, r.context);
+      if (!hasGovDeployLaneProducer(govProducers)) {
+        failures.push({
+          name: r.name,
+          detail: `is default-on on the Gov boundaries but its only Gov producer(s) are [${govProducers.join(', ') || 'none'}] — manual lanes no Gov deploy runs. Add a server-side \`az acr build\` to gov-provision-dataplane-images.yml (and its assert list), or the first Gov apply fails MANIFEST_UNKNOWN.`,
+        });
+        rows.push({ status: 'NO-DEPLOY-LANE', name: r.name, via: govProducers.join(', ') || '-' });
+      }
+    }
   }
 
   for (const name of GOV_EXEMPT.keys()) {

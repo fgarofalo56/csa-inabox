@@ -12,6 +12,7 @@
 // token into the connection credential. The datasource therefore has a username (the UAMI name = the PG Entra
 // principal) and no credential property at all.
 
+import { placementTerm, type EnginePlacement } from './engine-placement.js';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { tenantFhirBase } from '../pdp/pdp-stamp-data.js';
@@ -200,6 +201,11 @@ export interface RenderInput {
    * (#5486) re-applies every engine, existing ones included. Without it a new image never reached a running engine.
    */
   engineImage?: string;
+  /**
+   * Engines node pool placement the host renders into the pod spec (#5627). Hashed into the revision ONLY when set, so a stamp without the
+   * pool keeps its existing revisions, and a placement change re-applies every engine through the reconciler.
+   */
+  placement?: EnginePlacement;
 }
 
 export interface RenderedEngineConfig {
@@ -313,7 +319,7 @@ export function renderEngineConfig(i: RenderInput): RenderedEngineConfig {
   // renders beside it. A peer change therefore re-applies (and, through the pod-template revision annotation, restarts) every engine once.
   // The engine image is in the revision for the same reason (#5439): a new digest re-applies and restarts every engine once.
   const revision = createHash('sha256')
-    .update(canonical({ ...body, ingressPeers: ingressPeersTerm(i.ingressPeers), engineImage: i.engineImage ?? '' }))
+    .update(canonical({ ...body, ingressPeers: ingressPeersTerm(i.ingressPeers), engineImage: i.engineImage ?? '', ...(i.placement ? { placement: placementTerm(i.placement) } : {}) }))
     .digest('hex');
   return { ...body, revision };
 }

@@ -114,6 +114,11 @@ export interface Workspace {
   backingRgProvision?: {
     status: 'provisioned' | 'failed';
     rgName?: string;
+    /** True only when Loom itself created the RG (GET 404 then PUT). Cascade delete requires it. */
+    createdByLoom?: boolean;
+    /** True when a pre-existing RG was bound without being tagged or owned. */
+    adopted?: boolean;
+    creationEvidence?: string;
     error?: string;
     at?: string;
   };

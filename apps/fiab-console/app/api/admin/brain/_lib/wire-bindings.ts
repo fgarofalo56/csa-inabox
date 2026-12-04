@@ -174,7 +174,7 @@ export const WIRE_BINDINGS: readonly WireBinding[] = [
   {
     envVar: 'LOOM_PAGINATED_RENDER_URL',
     targetAppName: 'loom-prpt-renderer',
-    evidence: "integration/prpt-renderer.bicep:20 `param name string = 'loom-prpt-renderer'`",
+    evidence: "integration/prpt-renderer.bicep:24 `param name string = 'loom-prpt-renderer'`",
   },
   {
     envVar: 'LOOM_DAB_PREVIEW_URL',

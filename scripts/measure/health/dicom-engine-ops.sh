@@ -272,8 +272,9 @@ storage_probe() {
   [[ "$n_match" -ge 1 ]] || die "no blob under $LHDS_DICOM_TENANT/ matches the documented layout for the instance just stored"
   # 3) Posture: CMK, versioning, soft delete, public access, shared key, endpoint suffix.
   local acct bsp
-  acct="$(az storage account show -n "$LHDS_BLOB_ACCOUNT" -g "$LHDS_BLOB_RG" --query '[encryption.keySource,publicNetworkAccess,allowSharedKeyAccess,primaryEndpoints.blob]' -o tsv)"
-  bsp="$(az storage account blob-service-properties show --account-name "$LHDS_BLOB_ACCOUNT" -g "$LHDS_BLOB_RG" --query '[isVersioningEnabled,deleteRetentionPolicy.enabled,deleteRetentionPolicy.days]' -o tsv)"
+  acct="$(az storage account show -n "$LHDS_BLOB_ACCOUNT" -g "$LHDS_BLOB_RG" --query '[encryption.keySource,publicNetworkAccess,allowSharedKeyAccess,primaryEndpoints.blob]' -o tsv | tr '\t' '\n')"
+  bsp="$(az storage account blob-service-properties show --account-name "$LHDS_BLOB_ACCOUNT" -g "$LHDS_BLOB_RG" --query '[isVersioningEnabled,deleteRetentionPolicy.enabled,deleteRetentionPolicy.days]' -o tsv | tr '\t' '\n')"
+  # A list query with -o tsv prints ONE tab-separated line; split it so head -1 / sed -n 2p address one field each (a single line made every posture check read the whole row).
   metric "$M" storage_posture "$(printf '%s %s' "$acct" "$bsp" | tr '\t\n' '  ')" fields "$CTX; order=keySource publicNetwork sharedKey blobEndpoint versioning softDelete softDeleteDays"
   printf '%s\n' "$acct" | head -1 | grep -qx 'Microsoft.Keyvault' || die "encryption keySource is not Microsoft.Keyvault (CMK)"
   printf '%s\n' "$acct" | grep -q "^https://$LHDS_BLOB_ACCOUNT\\.blob\\.${suffix//./\\.}/" || die "blob endpoint is not on .blob.$suffix for LHDS_CLOUD=$LHDS_CLOUD"

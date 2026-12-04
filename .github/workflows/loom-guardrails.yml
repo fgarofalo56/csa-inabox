@@ -887,6 +887,13 @@ jobs:
       - name: full-app-deploy image contract (matrix == cosign list == deploy contract — refs #2958)
         if: ${{ !cancelled() }}
         run: node scripts/ci/check-full-app-deploy-contract.mjs
+      # A Container App rolled onto a MUTABLE tag (:v0.1, :latest) re-pulls
+      # whatever it names at its next scale-from-zero start: an unverified,
+      # unrecorded roll (#5524). Every `az containerapp update|create --image`
+      # in a workflow or script must name a commit-SHA tag or a digest.
+      - name: Container App images are immutable — SHA tag or digest (#5524)
+        if: ${{ !cancelled() }}
+        run: node scripts/ci/check-container-app-image-immutable.mjs
       # The roll's digest resolution used to be `az … 2>/dev/null || echo ""`
       # and called an empty result "the tag does not exist" — a false statement
       # printed about images that were in the registry (#2980/#2982). Its

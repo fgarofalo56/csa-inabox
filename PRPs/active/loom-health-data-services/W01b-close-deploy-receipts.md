@@ -32,6 +32,9 @@ that do not exist yet (child services, per-tenant evacuate) - see Assumptions; G
 > ASSUMPTION: `LOOM_HEALTH_CP_FHIR_BASE_URL` is a deploy-time value derived from the stamp ingress (App Gateway hostname +
 > `/fhir`), not from a running FHIR engine, so W1b does not depend on W02. Today's "no FHIR edge exists until W02" note in `PRP.md`
 > means the engine behind it is absent, not the URL.
+> CORRECTION (#5591, 2026-12-01): that value is also the token AUDIENCE, and the engines and PDP bundle take their base from the stamp registry,
+> which self-registration used to create once and never update (create-only). Self-registration now reconciles a changed base and re-ensures the
+> stamp's engines; the control plane refuses to start when the two env values differ. See `docs/fiab/health/greenfield.md`.
 > ASSUMPTION: the parity rows for `health-tenant` that need engines (child services, per-tenant evacuate/cost/evidence) move to
 > W09 (Lane B owns it); W1b builds only rows whose backend exists now (Access, Keys list/rotate if `tenant-jobs.ts` supports it).
 > Operator CONFIRMED that descoping on 2026-11-15; the rows are tracked to W09 in #5309.

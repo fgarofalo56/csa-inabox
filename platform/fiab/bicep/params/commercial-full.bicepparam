@@ -260,6 +260,7 @@ param appImageTags = {
   // full-app-deploy-commercial.yml and build-fiab-images-acr-tasks.yml push by
   // default; both images must exist in ACR before an apps-enabled deploy.
   loomMigrate: readEnvironmentVariable('LOOM_MIGRATE_TAG', 'v0.1')
+  prptRenderer: readEnvironmentVariable('LOOM_PRPT_RENDERER_TAG', 'v0.1')
   risingwave: readEnvironmentVariable('LOOM_RISINGWAVE_TAG', 'v0.1')
   // loom-directlake (#3291) -- the HYP-5 Direct Lake columnar scan/frame service,
   // DEFAULT-ON via compute/loom-directlake-app.bicep. A SEPARATE key from
