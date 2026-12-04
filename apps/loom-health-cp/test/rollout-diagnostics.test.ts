@@ -6,7 +6,7 @@ import { RunCommandDicomEngineHost } from '../src/jobs/dicom-tenant-host.js';
 import type { DicomEngineSpec } from '../src/jobs/dicom-tenant-engine.js';
 import { STORAGE_SUFFIX_BY_CLOUD } from '../src/jobs/dicom-tenant-storage.js';
 import type { EngineTarget } from '../src/jobs/fhir-engine-host.js';
-import { buildDigest, diagnosticsCommand, redactTail } from '../src/jobs/rollout-diagnostics.js';
+import { buildDigest, DIAG_LOG_HEAD_BYTES, diagnosticsCommand, redactTail } from '../src/jobs/rollout-diagnostics.js';
 import { tenantNames } from '../src/jobs/tenant-arm.js';
 
 const TIMER = 'error: timed out waiting for the condition';
@@ -37,6 +37,8 @@ const CAPTURE = [
   '3m Warning BackOff pod/dcm-dc-a-7d9 EVT-WARN-TWO',
   '2m Warning Failed pod/dcm-dc-a-7d9 EVT-WARN-THREE',
   '1m Warning Failed pod/dcm-dc-a-7d9 EVT-WARN-FOUR',
+  '=== SECTION head dcm-dc-a-7d9 archive',
+  '[pod/dcm-dc-a-7d9/archive] LOG-HEAD-MARK WildFly starting',
   '=== SECTION log dcm-dc-a-7d9 archive',
   `[pod/dcm-dc-a-7d9/archive] jdbc:postgresql://pg?user=x&password=hunter2secret&accessToken=${FAKE_JWT} LOG-TAIL-MARK`,
   '=== SECTION previous dcm-dc-a-7d9 archive',
@@ -175,5 +177,24 @@ describe('stalled rollout diagnostics', () => {
     const c = diagnosticsCommand('ns', 'app-x');
     expect(c).not.toContain('/dev/null');
     expect(c).toContain('2>&1'); // positive: stderr is merged into the output instead
+  });
+});
+
+describe('log HEAD capture (#5555: the tail alone hid what the boot was waiting on)', () => {
+  it('the command reads the first DIAG_LOG_HEAD_BYTES of every container log (red if the head command is dropped or loses its byte limit)', () => {
+    const cmd = diagnosticsCommand('ns', 'dcm-x');
+    expect(DIAG_LOG_HEAD_BYTES).toBeGreaterThanOrEqual(3000);
+    expect(cmd).toContain(`--limit-bytes=${DIAG_LOG_HEAD_BYTES}`);
+    expect(cmd).toContain('SECTION head $p $c');
+    expect(cmd).toContain('SECTION log $p $c'); // positive: the tail section is still there
+    expect(cmd).not.toMatch(/(^|[|;&(`\n]\s*)head\s/m); // the aks-command image has no head binary: --limit-bytes does the cut
+  });
+
+  it('the digest and the full capture carry the head text next to the tail (red if the head section is parsed away)', () => {
+    const b = buildDigest(CAPTURE);
+    expect(b.digest).toContain('log head [archive]');
+    expect(b.digest).toContain('LOG-HEAD-MARK');
+    expect(b.digest).toContain('LOG-TAIL-MARK');
+    expect(b.full).toContain('LOG-HEAD-MARK');
   });
 });

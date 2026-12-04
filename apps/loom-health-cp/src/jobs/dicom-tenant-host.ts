@@ -250,8 +250,8 @@ export class RunCommandDicomEngineHost implements DicomEngineHost {
     const t = await this.resolve(spec.tenantId);
     const n = dicomNames(spec.tenantId);
     const jobName = `${n.refresher}-${randomBytes(3).toString('hex')}`;
-    const created = await this.o.run.run(t, `kubectl create job ${jobName} --from=cronjob/${n.refresher} -n ${this.ns}`);
-    if (created.exitCode !== 0) throw this.failure('dicom_descriptor_job_failed', `creating the descriptor job ${jobName} from cronjob/${n.refresher} failed`, created);
+    const created = await this.o.run.run(t, `kubectl create job ${jobName} --from=cronjob/${n.delivery} -n ${this.ns}`);
+    if (created.exitCode !== 0) throw this.failure('dicom_descriptor_job_failed', `creating the descriptor job ${jobName} from cronjob/${n.delivery} failed`, created);
     const { ok, logs } = await this.runJobToCompletion(t, jobName);
     const pods = parsePodLogs(logs);
     // Markers count only from a pod that SUCCEEDED: an earlier failed attempt that printed markers before dying proves nothing.
@@ -341,7 +341,7 @@ export class RunCommandDicomEngineHost implements DicomEngineHost {
   async removeEngine(tenantId: string): Promise<void> {
     const t = await this.resolve(tenantId);
     const n = dicomNames(tenantId);
-    const named = `cronjob/${n.refresher} statefulset/${n.ldap} deployment/${n.archive} service/${n.ldap} service/${n.archive} serviceaccount/${n.archive} networkpolicy/${n.archive} networkpolicy/${n.ldap} secret/${n.ldapSecret} pvc/${n.storageClaim}`;
+    const named = `cronjob/${n.refresher} cronjob/${n.delivery} statefulset/${n.ldap} deployment/${n.archive} service/${n.ldap} service/${n.archive} serviceaccount/${n.archive} networkpolicy/${n.archive} networkpolicy/${n.ldap} secret/${n.ldapSecret} pvc/${n.storageClaim}`;
     // The StatefulSet's PVCs are not deleted with it; they carry the labels the template gave them. Jobs made from the CronJob go with it (ownerReferences).
     const sel = `loom.health/tenant=${tenantId},loom.health/component=ldap`;
     const del = await this.o.run.run(t, `set -e\nkubectl delete ${named} -n ${this.ns} --ignore-not-found --wait=true --timeout=120s\nkubectl delete pvc -n ${this.ns} -l ${sel} --ignore-not-found --wait=true --timeout=120s\nkubectl delete job -n ${this.ns} -l loom.health/tenant=${tenantId},loom.health/component=refresher --ignore-not-found --wait=false`);

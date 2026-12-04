@@ -28,12 +28,13 @@ function run(env, token = JWT) {
     const out = join(dir, 'written.ldif').replace(/\\/g, '/');
     const tok = join(dir, 'token').replace(/\\/g, '/');
     if (token !== null) writeFileSync(tok, token);
+    const dd = dir.replace(/\\/g, '/');
     const stub = (name, body) => { writeFileSync(join(dir, name), `#!/bin/sh\n${body}\n`); chmodSync(join(dir, name), 0o755); };
     stub('ldapmodify', `while [ $# -gt 0 ]; do [ "$1" = -f ] && cp "$2" "${out}"; shift; done`);
     stub('ldapsearch', [
       'for last; do :; done; base=""; prev=""; for a; do [ "$prev" = -b ] && base="$a"; prev="$a"; done',
       'case "$last" in',
-      '  dn) case "$base" in dcmStorageID=*) [ "${STUB_SD_RC:-32}" = 0 ] && { echo "dn: $base"; exit 0; }; exit "${STUB_SD_RC:-32}";; esac; echo "dn: $base"; exit 0;;',
+      `  dn) case "$base" in dicomAETitle=*) n=$(cat "${dd}/ae.n" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "${dd}/ae.n"; if [ "$n" -ge "\${STUB_LDAP_DOWN_FROM:-9999}" ] && [ "$n" -lt $(( \${STUB_LDAP_DOWN_FROM:-9999} + \${STUB_LDAP_DOWN_COUNT:-0} )) ]; then echo "ldap_sasl_bind(SIMPLE): Can't contact LDAP server (-1)" >&2; exit 255; fi;; esac; case "$base" in dcmStorageID=*) [ "\${STUB_SD_RC:-32}" = 0 ] && { echo "dn: $base"; exit 0; }; exit "\${STUB_SD_RC:-32}";; esac; echo "dn: $base"; exit 0;;`,
       `  dcmProperty) [ "\${STUB_STALE:-}" = 1 ] && { echo "dcmProperty: credential=OLD"; exit 0; }; grep '^dcmProperty:' "${out}" | grep -v '^dcmProperty: ' ; grep '^dcmProperty: ' "${out}"; exit 0;;`,
       `  dcmStoragePathFormat) [ "\${STUB_PF_STALE:-}" = 1 ] && { echo "dcmStoragePathFormat: OLD"; exit 0; }; grep '^dcmStoragePathFormat:' "${out}"; exit 0;;`,
       `  dcmObjectStorageID) [ "\${STUB_AE_WRONG:-}" = 1 ] && { echo "dcmObjectStorageID: fs1"; exit 0; }; grep '^dcmObjectStorageID:' "${out}"; exit 0;;`,
@@ -45,12 +46,13 @@ function run(env, token = JWT) {
     const r = spawnSync('sh', [SCRIPT], {
       env: {
         ...process.env, PATH: dir + delimiter + process.env.PATH, LDAP_ROOTPASS: 'stub', BLOB_ACCOUNT: 'sthpxacme', BLOB_ENDPOINT: ENDPOINT,
-        BLOB_CONTAINER: 'pixel', STORAGE_SUFFIX: 'core.windows.net', AZURE_TENANT_ID: '00000000-0000-0000-0000-000000000000', TOKEN_FILE: tok, STORAGE_PATH_FORMAT: FORMAT, ARCHIVE_RELOAD_URL: RELOAD_URL, RELOAD_SLEEP: '0', ...env,
+        BLOB_CONTAINER: 'pixel', STORAGE_SUFFIX: 'core.windows.net', AZURE_TENANT_ID: '00000000-0000-0000-0000-000000000000', TOKEN_FILE: tok, STORAGE_PATH_FORMAT: FORMAT, ARCHIVE_RELOAD_URL: RELOAD_URL, RELOAD_SLEEP: '0', LDAP_WAIT_SLEEP: '0', ...env,
       },
       encoding: 'utf8',
     });
     const wgets = existsSync(join(dir, 'wget.log')) ? readFileSync(join(dir, 'wget.log'), 'utf8').split('\n').filter(Boolean) : [];
-    return { wgets, status: r.status, stdout: r.stdout, stderr: r.stderr, ldif: existsSync(out) ? readFileSync(out, 'utf8').replace(/\r\n/g, '\n') : '' };
+    const aeProbes = existsSync(join(dir, 'ae.n')) ? Number(readFileSync(join(dir, 'ae.n'), 'utf8')) : 0;
+    return { aeProbes, wgets, status: r.status, stdout: r.stdout, stderr: r.stderr, ldif: existsSync(out) ? readFileSync(out, 'utf8').replace(/\r\n/g, '\n') : '' };
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
@@ -269,4 +271,41 @@ test('every COPY source in the ldap Dockerfile is admitted by its allowlist .doc
   const sources = [...df.matchAll(/^COPY (?!--from)(\S+) /gm)].map((m) => m[1]);
   assert.ok(sources.length >= 2, `positive control: the COPY lines were parsed (got ${JSON.stringify(sources)})`);
   for (const s of sources) assert.ok(ignore.includes(`!${s}`), `COPY ${s} is not admitted by ldap/.dockerignore`);
+});
+
+test('delivery one-shot (LOOM_DESCRIPTOR_RELOAD=never) NEVER calls the reload: first run (created) AND a retry (refreshed)', opts, () => {
+  // BREAKS when: never is ignored. The retry case (STUB_SD_RC=0 -> "refreshed") is the measured defect: wget is called and the
+  // run exits 4 with "Connection refused" against an archive that has not started (wgets.length would be 5, status 4).
+  for (const rc of ['32', '0']) {
+    const r = run({ STUB_SD_RC: rc, LOOM_DESCRIPTOR_RELOAD: 'never', STUB_WGET_FAILS: '99' });
+    assert.equal(r.status, 0, `rc=${rc}: ${r.stderr}`);
+    assert.equal(r.wgets.length, 0, `rc=${rc}: no reload call`);
+    assert.match(r.stdout, /^LOOM_RELOAD=skipped_delivery$/m);
+    assert.match(r.stdout, /^LOOM_AE_BOUND=1$/m, 'positive control: the rest of the script still ran');
+  }
+});
+
+test('refresher (LOOM_DESCRIPTOR_RELOAD=always) still reloads and fails closed on a refusing archive; a bad value is refused', opts, () => {
+  // BREAKS when: always stops reloading (wgets empty) or stops failing closed (status != 4).
+  const ok = run({ STUB_SD_RC: '0', LOOM_DESCRIPTOR_RELOAD: 'always' });
+  assert.equal(ok.wgets.length, 1);
+  const bad = run({ STUB_SD_RC: '0', LOOM_DESCRIPTOR_RELOAD: 'always', STUB_WGET_FAILS: '99', RELOAD_TRIES: '2' });
+  assert.equal(bad.status, 4);
+  const junk = run({ STUB_SD_RC: '0', LOOM_DESCRIPTOR_RELOAD: 'maybe' });
+  assert.equal(junk.status, 2);
+  assert.equal(junk.ldif, '');
+});
+
+test('LDAP unavailable mid-run is waited out (bounded), not fatal; a server that never answers still fails', opts, () => {
+  // BREAKS when: the ldap_up guards after the first are removed. AE-dn probes: #1 initial, #2 before the descriptor search, #3 before
+  // the modify, #4.. before each read-back. Down for probes 3-4: with guards the script probes again until up (>= 8 probes total);
+  // without them aeProbes stays 6 and the outage is never waited out.
+  const r = run({ STUB_SD_RC: '32', STUB_LDAP_DOWN_FROM: '3', STUB_LDAP_DOWN_COUNT: '2', LOOM_DESCRIPTOR_RELOAD: 'never' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /^LOOM_PATH_FORMAT=1$/m);
+  assert.ok(r.aeProbes >= 8, `guards probed through the outage: ${r.aeProbes}`);
+  const dead = run({ STUB_LDAP_DOWN_FROM: '3', STUB_LDAP_DOWN_COUNT: '9999', LDAP_WAIT_TRIES: '3' });
+  assert.equal(dead.status, 1);
+  assert.match(dead.stderr, /LDAP did not return .* after 3 attempts/);
+  assert.equal(dead.ldif, '', 'nothing written when LDAP never came back before the write');
 });
