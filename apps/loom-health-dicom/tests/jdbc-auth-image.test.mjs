@@ -76,5 +76,5 @@ test('.dockerignore admits the lock (the build context is this directory) and th
   const ignored = dockerignore.split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
   assert.ok(ignored.length > 0, 'positive control: .dockerignore was read');
   assert.equal(ignored.filter((l) => l === 'jdbc-auth.lock.tsv' || l === '*.tsv' || l === '*').length, 0);
-  assert.match(values, /^ {2}jdbcParams: "sslmode=require"/m);
+  assert.match(values, /^ {2}jdbcParams: "sslmode=require&currentSchema=dcm4chee"/m);
 });

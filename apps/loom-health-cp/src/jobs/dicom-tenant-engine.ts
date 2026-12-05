@@ -326,7 +326,7 @@ export function renderDicomManifest(i: RenderInput): string {
                     // Passwordless: the tenant identity authenticates through the datasource plugin (password auth is Disabled on the stamp server).
                     // NO leading "?": the image's setenv.sh prepends one to any non-empty value, so "?sslmode=..." became "??sslmode=..." and
                     // pgjdbc silently dropped sslmode (measured on pgjdbc 42.7.3, #5555). The plugin jars are baked into the archive image.
-                    { name: 'POSTGRES_JDBC_PARAMS', value: `sslmode=require&authenticationPluginClassName=${JDBC_AUTH_PLUGIN}` },
+                    { name: 'POSTGRES_JDBC_PARAMS', value: `sslmode=require&currentSchema=${ARCHIVE_PG_SCHEMA}&authenticationPluginClassName=${JDBC_AUTH_PLUGIN}` },
                     { name: 'POSTGRES_USER', value: i.spec.identity.name },
                     // Not a credential: the image setenv.sh turns an UNSET or EMPTY password into the well-known default "pacs" (measured), which
                     // would sit in this PHI pod's environment. A fixed sentinel replaces it; the Entra plugin supplies the real token, and
@@ -503,37 +503,57 @@ export const ARCHIVE_SEQUENCES: readonly string[] = namesIn(/^create sequence (\
 /** What the archive's runtime needs on its tables. No TRUNCATE, REFERENCES or TRIGGER, and nothing on dicom_content_hash from this grant. */
 export const ARCHIVE_TABLE_PRIVILEGES = ['SELECT', 'INSERT', 'UPDATE', 'DELETE'] as const;
 const sqlList = (xs: readonly string[]): string => `ARRAY[${xs.map((x) => `'${x}'`).join(', ')}]`;
-const tablesNotHash = `schemaname = 'public' AND tablename <> '${CONTENT_HASH_TABLE}'`;
+/**
+ * The archive owns its OWN Postgres schema inside the tenant database. The tenant's FHIR engine (HAPI: bt2_*, hfj_* tables) shares the same
+ * database AND its `public` schema, so with the archive in `public` whichever engine booted first made the other's guard read a conflict
+ * (probe 47493754481: dc-a refused with HAPI's 60 tables in public). Everything archive-side is qualified to this schema; `public` and HAPI's
+ * tables are never read for the present/absent decision and never touched. dicom_content_hash stays in public (other code reads it there).
+ */
+export const ARCHIVE_PG_SCHEMA = 'dcm4chee';
+/** The present/absent/conflict decision looks ONLY here. */
+const archiveSchemaTables = `schemaname = '${ARCHIVE_PG_SCHEMA}'`;
+/** Archive-named tables an earlier release created in `public`. Matched by NAME, never by count, so HAPI's tables cannot match. */
+const legacyPublicTables = `schemaname = 'public' AND tablename = ANY(${sqlList(ARCHIVE_TABLES)})`;
 
 /**
- * Create the archive schema when, and only when, the tenant database holds NO archive table; then grant the identity DML on exactly the
- * archive tables and USAGE on exactly its sequences. One psql run decides from the catalog (\\gset + \\if), so the apply is a single
- * transaction (a failure rolls the whole schema back, never half of it) and an existing schema is NEVER altered:
- *   absent   -> BEGIN; <upstream SQL>; COMMIT   (LOOM_ARC_SCHEMA=applied)
- *   present  -> the exact table set of this version: nothing is created (LOOM_ARC_SCHEMA=present), the grants are (re)applied
- *   conflict -> some other table set (a different version, or a partial schema): NOTHING is touched, no grant (LOOM_ARC_SCHEMA=conflict)
+ * Create the archive schema when, and only when, the archive's own schema holds NO table; then grant the identity DML on exactly the
+ * archive tables and USAGE on exactly its sequences, all qualified to the schema. One psql run decides from the catalog (\\gset + \\if), so
+ * the apply is a single transaction (a failure rolls the whole schema back, never half of it) and an existing schema is NEVER altered:
+ *   absent        -> BEGIN; CREATE SCHEMA; SET LOCAL search_path; <upstream SQL>; COMMIT   (LOOM_ARC_SCHEMA=applied)
+ *   present       -> the exact table set of this version: nothing is created (LOOM_ARC_SCHEMA=present), the grants are (re)applied
+ *   legacy_public -> schema absent but archive tables sit in public (an earlier release): NOTHING is touched, no grant. Live data is never
+ *                    moved blindly; the tenant database is recreated (synthetic/dev tenants) or migrated by hand.
+ *   conflict      -> some other table set in the schema (a different version, or a partial one): NOTHING is touched, no grant
  * Sent gzip+base64 (gz): the SQL is ~41 KB and travels inside a runCommand body and a Job env var.
  */
 export function archiveSchemaSteps(db: string, role: string): PgStepLike[] {
   if (!DB_NAME.test(db)) throw new JobFailure('bad_database_name', 'refusing a malformed tenant database name; nothing was sent');
   if (!IDENTITY_NAME.test(role)) throw new JobFailure('bad_principal_name', 'refusing a malformed PostgreSQL principal name; nothing was sent');
   const n = ARCHIVE_TABLES.length;
+  const S = ARCHIVE_PG_SCHEMA;
   const sql = [
-    `SELECT (count(*) = 0) AS loom_absent, (count(*) = ${n} AND count(*) FILTER (WHERE tablename = ANY(${sqlList(ARCHIVE_TABLES)})) = ${n}) AS loom_present FROM pg_tables WHERE ${tablesNotHash} \\gset`,
-    `SELECT (:'loom_absent'::boolean OR :'loom_present'::boolean) AS loom_ok \\gset`,
-    '\\if :loom_absent',
+    `SELECT (count(*) = 0) AS loom_absent, (count(*) = ${n} AND count(*) FILTER (WHERE tablename = ANY(${sqlList(ARCHIVE_TABLES)})) = ${n}) AS loom_present FROM pg_tables WHERE ${archiveSchemaTables} \\gset`,
+    `SELECT (count(*) > 0) AS loom_legacy_any FROM pg_tables WHERE ${legacyPublicTables} \\gset`,
+    `SELECT (:'loom_absent'::boolean AND NOT :'loom_legacy_any'::boolean) AS loom_fresh, (:'loom_absent'::boolean AND :'loom_legacy_any'::boolean) AS loom_legacy \\gset`,
+    `SELECT (:'loom_fresh'::boolean OR :'loom_present'::boolean) AS loom_ok \\gset`,
+    '\\if :loom_fresh',
     'BEGIN;',
+    `CREATE SCHEMA IF NOT EXISTS ${S} AUTHORIZATION CURRENT_USER;`,
+    `SET LOCAL search_path = ${S};`,
     ARCHIVE_SCHEMA_SQL.trimEnd(),
     'COMMIT;',
     '\\echo LOOM_ARC_SCHEMA=applied',
     '\\elif :loom_present',
     '\\echo LOOM_ARC_SCHEMA=present',
+    '\\elif :loom_legacy',
+    '\\echo LOOM_ARC_SCHEMA=legacy_public',
     '\\else',
     '\\echo LOOM_ARC_SCHEMA=conflict',
     '\\endif',
     '\\if :loom_ok',
-    `GRANT ${ARCHIVE_TABLE_PRIVILEGES.join(', ')} ON TABLE ${ARCHIVE_TABLES.map((t) => `public.${t}`).join(', ')} TO "${role}";`,
-    `GRANT USAGE ON SEQUENCE ${ARCHIVE_SEQUENCES.map((s) => `public.${s}`).join(', ')} TO "${role}";`,
+    `GRANT USAGE ON SCHEMA ${S} TO "${role}";`,
+    `GRANT ${ARCHIVE_TABLE_PRIVILEGES.join(', ')} ON TABLE ${ARCHIVE_TABLES.map((t) => `${S}.${t}`).join(', ')} TO "${role}";`,
+    `GRANT USAGE ON SEQUENCE ${ARCHIVE_SEQUENCES.map((q) => `${S}.${q}`).join(', ')} TO "${role}";`,
     '\\endif',
     '',
   ].join('\n');
@@ -544,7 +564,9 @@ export function archiveSchemaSteps(db: string, role: string): PgStepLike[] {
 export function readArchiveSchemaSteps(db: string, role: string): PgStepLike[] {
   if (!DB_NAME.test(db)) throw new JobFailure('bad_database_name', 'refusing a malformed tenant database name; nothing was sent');
   if (!IDENTITY_NAME.test(role)) throw new JobFailure('bad_principal_name', 'refusing a malformed PostgreSQL principal name; nothing was sent');
+  const S = ARCHIVE_PG_SCHEMA;
   const roleHas = `EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${role}')`;
+  const schemaHas = `EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = '${S}')`;
   const privs = (list: readonly string[]) => `unnest(ARRAY[${list.map((p) => `'${p}'`).join(', ')}]) AS p`;
   return [
     {
@@ -552,19 +574,24 @@ export function readArchiveSchemaSteps(db: string, role: string): PgStepLike[] {
       requireDb: db,
       sql: [
         `SELECT 'LOOM_ARC_READ=1';`,
-        `SELECT 'LOOM_ARC_TABLE=' || tablename FROM pg_tables WHERE ${tablesNotHash} ORDER BY tablename;`,
+        `SELECT 'LOOM_ARC_TABLE=' || tablename FROM pg_tables WHERE ${archiveSchemaTables} ORDER BY tablename;`,
+        `SELECT 'LOOM_ARC_LEGACY=' || tablename FROM pg_tables WHERE ${legacyPublicTables} ORDER BY tablename;`,
         // A missing role reads as "every privilege missing": has_*_privilege raises on an unknown role, CASE fixes the evaluation order.
-        `SELECT 'LOOM_ARC_PRIV_GAP=' || t || ':' || p FROM unnest(${sqlList(ARCHIVE_TABLES)}) AS t CROSS JOIN ${privs(ARCHIVE_TABLE_PRIVILEGES)} WHERE to_regclass('public.' || t) IS NOT NULL AND CASE WHEN ${roleHas} THEN NOT has_table_privilege('${role}', 'public.' || t, p) ELSE true END ORDER BY 1;`,
-        `SELECT 'LOOM_ARC_EXCESS=' || t || ':' || p FROM unnest(${sqlList(ARCHIVE_TABLES)}) AS t CROSS JOIN ${privs(['TRUNCATE', 'REFERENCES', 'TRIGGER'])} WHERE to_regclass('public.' || t) IS NOT NULL AND CASE WHEN ${roleHas} THEN has_table_privilege('${role}', 'public.' || t, p) ELSE false END ORDER BY 1;`,
-        `SELECT 'LOOM_ARC_SEQ_GAP=' || s FROM unnest(${sqlList(ARCHIVE_SEQUENCES)}) AS s WHERE to_regclass('public.' || s) IS NOT NULL AND CASE WHEN ${roleHas} THEN NOT has_sequence_privilege('${role}', 'public.' || s, 'USAGE') ELSE true END ORDER BY 1;`,
+        `SELECT 'LOOM_ARC_PRIV_GAP=${S}:USAGE' WHERE ${schemaHas} AND CASE WHEN ${roleHas} THEN NOT has_schema_privilege('${role}', '${S}', 'USAGE') ELSE true END;`,
+        `SELECT 'LOOM_ARC_EXCESS=${S}:CREATE' WHERE ${schemaHas} AND CASE WHEN ${roleHas} THEN has_schema_privilege('${role}', '${S}', 'CREATE') ELSE false END;`,
+        `SELECT 'LOOM_ARC_PRIV_GAP=' || t || ':' || p FROM unnest(${sqlList(ARCHIVE_TABLES)}) AS t CROSS JOIN ${privs(ARCHIVE_TABLE_PRIVILEGES)} WHERE to_regclass('${S}.' || t) IS NOT NULL AND CASE WHEN ${roleHas} THEN NOT has_table_privilege('${role}', '${S}.' || t, p) ELSE true END ORDER BY 1;`,
+        `SELECT 'LOOM_ARC_EXCESS=' || t || ':' || p FROM unnest(${sqlList(ARCHIVE_TABLES)}) AS t CROSS JOIN ${privs(['TRUNCATE', 'REFERENCES', 'TRIGGER'])} WHERE to_regclass('${S}.' || t) IS NOT NULL AND CASE WHEN ${roleHas} THEN has_table_privilege('${role}', '${S}.' || t, p) ELSE false END ORDER BY 1;`,
+        `SELECT 'LOOM_ARC_SEQ_GAP=' || s FROM unnest(${sqlList(ARCHIVE_SEQUENCES)}) AS s WHERE to_regclass('${S}.' || s) IS NOT NULL AND CASE WHEN ${roleHas} THEN NOT has_sequence_privilege('${role}', '${S}.' || s, 'USAGE') ELSE true END ORDER BY 1;`,
       ].join('\n'),
     },
   ];
 }
 
 export interface ArchiveSchemaReadback {
-  /** Every public table except dicom_content_hash. */
+  /** Every table in the archive's own schema (dcm4chee). */
   tables: string[];
+  /** Archive-named tables found in `public` (an earlier release applied the schema there). */
+  legacyPublicTables: string[];
   /** `<table>:<privilege>` the identity lacks on an archive table that exists. */
   privilegeGaps: string[];
   /** `<table>:<privilege>` the identity holds beyond DML. */
@@ -584,7 +611,12 @@ export function archiveSchemaConflict(tables: readonly string[]): string {
   const have = new Set(tables);
   const missing = ARCHIVE_TABLES.filter((t) => !have.has(t));
   const extra = tables.filter((t) => !ARCHIVE_TABLES.includes(t));
-  return `the tenant database holds ${tables.length} table(s) in public besides ${CONTENT_HASH_TABLE}, which is not the ${ARCHIVE_TABLES.length}-table dcm4chee-arc ${ARCHIVE_SCHEMA_VERSION} schema (missing: ${missing.slice(0, 5).join(',') || 'none'}${missing.length > 5 ? ',...' : ''}; unexpected: ${extra.slice(0, 5).join(',') || 'none'}${extra.length > 5 ? ',...' : ''}). It was NOT altered and no grant was made. A schema of another version or a partial one needs a reviewed migration; refusing is the safe state.`;
+  return `the tenant database's ${ARCHIVE_PG_SCHEMA} schema holds ${tables.length} table(s), which is not the ${ARCHIVE_TABLES.length}-table dcm4chee-arc ${ARCHIVE_SCHEMA_VERSION} schema (missing: ${missing.slice(0, 5).join(',') || 'none'}${missing.length > 5 ? ',...' : ''}; unexpected: ${extra.slice(0, 5).join(',') || 'none'}${extra.length > 5 ? ',...' : ''}). It was NOT altered and no grant was made. A schema of another version or a partial one needs a reviewed migration; refusing is the safe state.`;
+}
+
+/** An earlier release applied the archive schema in `public`; the archive now lives in its own schema. Refuse, never move live data. */
+export function archiveLegacyPublicMessage(legacy: readonly string[], db: string): string {
+  return `the tenant database ${db} holds ${legacy.length} dcm4chee archive table(s) in the public schema (e.g. ${legacy.slice(0, 3).join(',')}), applied by an earlier release; the archive now owns the "${ARCHIVE_PG_SCHEMA}" schema. Nothing was moved, altered or granted, because live DICOM metadata is never relocated blindly. Remediation: for a synthetic or dev tenant, destroy and recreate the tenant (its database is recreated); for a tenant with data to keep, move the tables with ALTER TABLE ... SET SCHEMA ${ARCHIVE_PG_SCHEMA} in a reviewed migration, then re-run. The engine was NOT delivered.`;
 }
 
 /** What is wrong with the grants, once the schema is present. Empty = exactly the intended access. */
@@ -729,6 +761,7 @@ export function ensureEngineHandler(deps: DicomEngineJobDeps): JobHandler {
 
       // 2b. The archive schema, BEFORE the archive starts: the image ships none, so without this every archive query is an HTTP 500.
       let sb = await deps.engine.readArchiveSchema(tenant.id, spec.identity.name, spec.databaseName);
+      if (archiveSchemaState(sb.tables) === 'absent' && sb.legacyPublicTables.length > 0) throw new JobFailure('archive_schema_legacy_public', archiveLegacyPublicMessage(sb.legacyPublicTables, spec.databaseName));
       if (archiveSchemaState(sb.tables) === 'conflict') throw new JobFailure('archive_schema_conflict', `${archiveSchemaConflict(sb.tables)} The engine was NOT delivered.`);
       if (assessArchiveSchema(sb).length > 0) {
         await deps.engine.ensureArchiveSchema({ tenantId: tenant.id, databaseName: spec.databaseName, roleName: spec.identity.name });
