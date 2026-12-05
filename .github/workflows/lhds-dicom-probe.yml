@@ -6,8 +6,8 @@ name: lhds dicom probe
 # mode=receipt        two SYNTHETIC tenants dc-a-<yyyymmddhhmm> / dc-b-<...>; tenant.create chains dicom-tenant.ensure-engine and the probe waits on it.
 #                     Through tenant A's gateway Service (dcm-<tenant>-gw:8080, /<tenant>/dicomweb/v1), from the aks-command pod:
 #                       token exchange   /instances/count answers (the archive datasource authenticates as the tenant workload identity, no password) + archive log evidence
-#                       STOW/WADO        a generated synthetic instance, sha256 compared (FAIL names both hashes)
-#                       blob layout      the runner (in-VNet, Entra login; the account has public access off and shared key off) lists container `pixel`
+#                       STOW/WADO        a generated synthetic instance WADOed at the archive-returned RetrieveURL, sha256 compared (FAIL names both hashes; a non-200 records URL, headers, 1 KB body)
+#                       blob layout      a one-shot pod IN THE CLUSTER (tenant workload identity; the runner cannot resolve the storage privatelink zone) lists container `pixel`
 #                                        and matches <tenant>/<yyyy>/<study>/<series>/<sop> (ADR-004); FAIL names the actual path
 #                       cross-tenant     tenant B's token on A's gateway: QIDO 0 rows or 403, study fetch 403 (positive control: A sees 1 row)
 #                       tokens           no authenticated request is 401/403
@@ -18,7 +18,7 @@ name: lhds dicom probe
 # Both modes publish the PDP bundle (environment `health-pdp-publish`, THE RUN PAUSES THERE for approval), then ALWAYS clean up.
 #
 # SCOPE: Commercial dev01 only (the in-VNet `loom-aca` fleet exists only there; Gov has no equivalent runner, a disclosed gap per cloud-parity.md).
-# Caller needs: HealthCP.Admin + CP allowlist, `az aks command invoke` on aks-lhds-dev01, and Storage Blob Data Reader on the tenant pixel account.
+# Caller needs: HealthCP.Admin + CP allowlist, `az aks command invoke` on aks-lhds-dev01. The blob listing runs in-cluster as the tenant identity, so it needs no runner-side storage role.
 
 on:
   workflow_dispatch:
