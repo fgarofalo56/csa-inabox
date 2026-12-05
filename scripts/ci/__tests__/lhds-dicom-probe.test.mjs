@@ -16,13 +16,13 @@ import { join } from 'node:path';
 import {
   BOUNDARY, MAX_DURATION_MIN, MIN_DURATION_MIN, REQUIRED_EXPIRIES, SOP_UID_LEN, TOKEN_LIFE_S, archivePodSelector, buildDicom, gatewayBase, gatewayName,
   judgeBlobs, judgeKill, judgeReceipt, overallCode, parseArgs, parseKillLogs, parseReceiptLogs, refresherName, renderKillScript, renderLoadScript,
-  renderReceiptScript, sha256, stowBody, stowTemplate, validate, mintBoth, dicomResource, resolvePublicBase, grantBlobReader,
+  renderReceiptScript, renderBlobListScript, blobListJobShell, wadoFailNote, sopUid, sha256, stowBody, stowTemplate, validate, mintBoth, dicomResource, resolvePublicBase, grantBlobReader,
 } from '../../measure/health/lhds-dicom-probe-run.mjs';
 
 const ROOT = new URL('../../../', import.meta.url);
 const src = (p) => readFileSync(new URL(p, ROOT), 'utf8');
 const T = 'dc-a-202612021200';
-const STUDY = '2.25.111'; const SERIES = '2.25.222'; const SOP = '1.2.826.0.1.3680043.10.5555.00000000000000000042';
+const STUDY = '2.25.111'; const SERIES = '2.25.222'; const SOP = sopUid(42);
 const EXPECTED = 'a'.repeat(64);
 
 // ---- the DICOM fixture -----------------------------------------------------------------------------------------------
@@ -352,4 +352,106 @@ test('dicom-engine-ops.sh posture reads: both list queries are split per field (
   assert.equal(r.stdout.trim(), 'Microsoft.Keyvault');
   const b = spawnSync('sh', ['-c', "printf 'true\\ttrue\\t7\\n' | tr '\\t' '\\n' | sed -n 2p"], { encoding: 'utf8' });
   assert.equal(b.stdout.trim(), 'true');
+});
+
+// ---- #5555: WADO URL / evidence / in-cluster blob listing ---------------------------------------------------------------
+
+// The UID grammar is LIFTED from the gateway source (assertion-design #3), never transcribed.
+const gwUid = () => { const m = /const UID = (\/.+\/);/.exec(src('apps/loom-health-dicom-gateway/src/routes.ts')); assert.ok(m, 'routes.ts no longer declares `const UID = /.../;`'); return (0, eval)(m[1]); };
+
+test('sopUid: 48 chars and accepted by the gateway UID grammar; the old zero-padded clock (a leading-zero component, the 404) is REJECTED by that same grammar', () => {
+  const re = gwUid();
+  const now = 1764979200000;
+  assert.equal(sopUid(now).length, SOP_UID_LEN);
+  assert.ok(re.test(sopUid(now)), `${sopUid(now)} must pass the gateway grammar`);
+  assert.ok(re.test(sopUid(7)), 'a tiny clock value must still start with a non-zero digit');
+  const old = `1.2.826.0.1.3680043.10.5555.${String(now).padStart(20, '0')}`;
+  assert.equal(re.test(old), false, 'positive control: the pre-fix UID shape really is rejected, so this test can fail');
+});
+
+const wadoParsed = (over = {}) => ({
+  ...good(), target: { src: 'retrieve_url', sameAsSent: true, path: 'studies/2.25.1/series/2.25.2/instances/1.2.3' },
+  evid: { wado_body: '{"error":"not-found"}', wado_hdr: 'HTTP/1.1 404 Not Found|content-type: application/json', stow_body: '{"00081190":{"vr":"UR"}}' }, ...over,
+});
+test('wado 404 note carries the URL path, the response headers, the body and the STOW body; a gateway not-found body is attributed to the gateway', () => {
+  const p = wadoParsed(); p.steps.wado = { status: 404, shas: [] }; p.steps.wado_qido = { status: 200, rows: 1 };
+  const r = verdicts(p).wado_hash;
+  assert.equal(r.verdict, 'fail');
+  for (const must of ['studies/2.25.1/series/2.25.2/instances/1.2.3', 'retrieve_url', 'HTTP/1.1 404 Not Found', '{"error":"not-found"}', '00081190', 'status 200 rows 1', 'GATEWAY']) assert.ok(r.note.includes(must), `note must contain ${must}: ${r.note}`);
+  const a = wadoParsed({ evid: { wado_body: '{"errorMessage":"nope"}' } }); a.steps.wado = { status: 404, shas: [] };
+  assert.match(verdicts(a).wado_hash.note, /the ARCHIVE/, 'a 404 that is not the gateway body is the archive');
+  assert.match(wadoFailNote({ steps: {}, evid: {} }, 404), /no wado_target line.*no body captured/s, 'missing evidence is stated, not omitted');
+});
+
+test('parseReceiptLogs reads wado_target, evid, wado_qido and blob lines strictly; a forged path or a blob name with a space is dropped', () => {
+  const pr = parseReceiptLogs([
+    'PROBE wado_target src=retrieve_url same_as_sent=no path=studies/2.25.1/series/2.25.2/instances/1.2.3',
+    'PROBE evid wado_body={"error":"not-found"}', 'PROBE step=wado_qido status=200 rows=0',
+    `PROBE blob name=${T}/2026/2.25.1/2.25.2/1.2.3`, 'PROBE blob name=a b', 'PROBE blob listed=1', 'PROBE blob attempt=2 http=403',
+    'PROBE wado_target src=constructed same_as_sent=yes path=studies/x;rm',
+  ].join('\n'));
+  assert.deepEqual(pr.target, { src: 'retrieve_url', sameAsSent: false, path: 'studies/2.25.1/series/2.25.2/instances/1.2.3' });
+  assert.equal(pr.evid.wado_body, '{"error":"not-found"}');
+  assert.deepEqual(pr.steps.wado_qido, { status: 200, rows: 0 });
+  assert.deepEqual(pr.blob.names, [`${T}/2026/2.25.1/2.25.2/1.2.3`]);
+  assert.equal(pr.blob.listed, 1);
+});
+
+test('receipt script WADOs the archive-stated retrieve URL (else the sent UIDs) and records evidence; behaviour under a stub curl', (t) => {
+  if (spawnSync('sh', ['-c', 'true']).status !== 0) return t.skip('no sh on this host');
+  const d = mkdtempSync(join(tmpdir(), 'dcp-t-'));
+  const dp = d.replace(/\\/g, '/');
+  try {
+    const sop = SOP;
+    const retr = '2.25.777/series/2.25.888/instances/1.9.9';
+    // stub curl: POST -> a STOW answer naming the archive's own retrieve URL; GET -> the gateway's 404 body; every call is logged.
+    writeFileSync(join(d, 'curl'), [
+      '#!/bin/sh', "o=''; h=''; m=''; u=''",
+      'while [ $# -gt 0 ]; do case "$1" in -o) o=$2; shift ;; -D) h=$2; shift ;; -X) m=$2; shift ;; -w|-H|--max-time|--data-binary) shift ;; -sS) ;; *) u=$1 ;; esac; shift; done',
+      `echo "$m $u" >> "${dp}/calls"`,
+      'case "$m" in',
+      `  POST) printf '{"00081190":{"vr":"UR","Value":["https://pub.example/x/dicomweb/v1/studies/2.25.777"]},"00081199":[{"00081190":{"vr":"UR","Value":["https://pub.example/x/dicomweb/v1/studies/${retr}"]}}]}' > "$o"; printf 'HTTP/1.1 200 OK\\r\\n' > "$h"; printf 200 ;;`,
+      `  *) printf '{"error":"not-found"}' > "$o"; printf 'HTTP/1.1 404 Not Found\\r\\ncontent-type: application/json\\r\\n' > "$h"; printf 404 ;;`,
+      'esac', '',
+    ].join('\n'), { mode: 0o755 });
+    writeFileSync(join(d, 'probe.sh'), renderReceiptScript({ tenantA: T, instBytes: 300, study: STUDY, series: SERIES, sop, retrySeconds: 0 }));
+    writeFileSync(join(d, 'stow.bin'), 'x'); writeFileSync(join(d, 'hdrA'), 'Authorization: Bearer t\n'); writeFileSync(join(d, 'hdrB'), 'Authorization: Bearer t\n');
+    const r = spawnSync('sh', ['probe.sh'], { cwd: d, encoding: 'utf8', env: { ...process.env, PATH: `${dp}:${process.env.PATH}`, TMPDIR: dp } });
+    const pr = parseReceiptLogs(r.stdout);
+    assert.equal(pr.target?.src, 'retrieve_url', r.stdout + r.stderr);
+    assert.equal(pr.target.path, `studies/${retr}`, 'the WADO path must be the one the archive returned, not the one built from the sent UIDs');
+    assert.equal(pr.target.sameAsSent, false);
+    const calls = readFileSync(join(d, 'calls'), 'utf8');
+    assert.ok(calls.includes(`GET ${gatewayBase(T)}/studies/${retr}`), `WADO GET must use the retrieve URL path:\n${calls}`);
+    assert.equal(pr.steps.wado.status, 404);
+    assert.equal(pr.evid.wado_body, '{"error":"not-found"}', 'a 404 must record its body');
+    assert.match(pr.evid.wado_hdr, /404 Not Found/);
+    assert.match(pr.evid.stow_body, /00081190/);
+    assert.ok(calls.includes(`SOPInstanceUID=${sop}`), 'a non-200 WADO must run the archive QIDO for the same SOP');
+    assert.equal(pr.blob.error, 'no_bloblist_script', 'no listing script attached -> an explicit error line, never silence');
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test('blob layout is listed IN-CLUSTER: the runner source never calls `az storage blob list`; the receipt attaches bloblist.sh; the Job runs as the tenant workload identity', () => {
+  const s = src('scripts/measure/health/lhds-dicom-probe-run.mjs');
+  assert.doesNotMatch(s, /'storage', 'blob', 'list'/, 'the runner cannot resolve the storage privatelink zone');
+  assert.match(s, /renderBlobListScript\(\{ tenantA: c\.a, sop \}\)/, 'positive: the listing script is generated per receipt');
+  assert.match(s, /'stow\.bin', 'bloblist\.sh'\]/, 'positive: and attached to the aks-command invoke');
+  const b = renderBlobListScript({ tenantA: T, sop: SOP });
+  assert.match(b, /serviceAccountName: \$SA/); assert.match(b, new RegExp(`SA='dcm-${T}'`));
+  assert.match(b, /azure\.workload\.identity\/use: 'true'/);
+  assert.match(b, /BLOB_ENDPOINT/);
+  assert.doesNotMatch(b, /--account-key|sas=|AccountKey/i, 'no shared key');
+  assert.doesNotMatch(blobListJobShell(), /echo[^\n]*\$TOKEN|echo[^\n]*\$RESP/, 'the token is never printed');
+  assert.match(blobListJobShell(), /Authorization: Bearer \$TOKEN/, 'positive: it does send the bearer');
+  assert.throws(() => renderBlobListScript({ tenantA: T, sop: "1'; x" }), /not a UID/);
+});
+
+test('blob verdicts from the in-cluster listing: the ADR-004 path passes; a wrong path FAILs naming it; both generated scripts parse under sh -n', (t) => {
+  const ok = `${T}/2026/${STUDY}/${SERIES}/${SOP}`;
+  assert.equal(judgeBlobs({ names: [ok], tenant: T, study: STUDY, series: SERIES, sop: SOP }).verdict, 'pass');
+  const bad = judgeBlobs({ names: [`${T}/${STUDY}/${SERIES}/${SOP}`], tenant: T, study: STUDY, series: SERIES, sop: SOP });
+  assert.equal(bad.verdict, 'fail'); assert.ok(bad.note.includes(`${T}/${STUDY}/${SERIES}/${SOP}`));
+  if (spawnSync('sh', ['-c', 'true']).status !== 0) return t.skip('no sh on this host');
+  for (const [n, s] of [['bl.sh', renderBlobListScript({ tenantA: T, sop: SOP })], ['job.sh', blobListJobShell()]]) { const r = sh(n, s); assert.equal(r.status, 0, `${n}: ${r.stderr}`); }
 });

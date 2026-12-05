@@ -97,6 +97,11 @@ function writeOutputs(c, say, kv) {
 
 const SOP_PREFIX = '1.2.826.0.1.3680043.10.5555.'; // 28 chars; + 20 digits = 48 chars, even, < 64
 export const SOP_UID_LEN = 48;
+/**
+ * The probe's SOP Instance UID: prefix + a 20-digit last component. A DICOM UID component never has a leading zero, and the gateway's route grammar rejects
+ * one (404 not-found on the WADO path), so the component starts with '1' and the zero-padded clock fills the rest: 28 + 1 + 19 = 48 characters.
+ */
+export const sopUid = (nowMs) => `${SOP_PREFIX}1${String(nowMs).padStart(19, '0')}`;
 const evenPad = (buf, pad) => (buf.length % 2 === 0 ? buf : Buffer.concat([buf, Buffer.from([pad])]));
 function el(group, elem, vr, value) {
   const v = Buffer.isBuffer(value) ? value : Buffer.from(String(value), 'latin1');
@@ -185,6 +190,14 @@ req() {
   case "$CODE" in [0-9][0-9][0-9]) ;; *) CODE=000 ;; esac
 }
 body_flat() { b=''; while IFS= read -r line || [ -n "$line" ]; do b="$b$line"; done < "$TMP.b"; }
+# evid <label> [h]: the first 1 KB of the last response body (or its headers, with h) as ONE line of a safe charset; never a token, never raw bytes
+evid() {
+  f="$TMP.b"; [ "\${2:-}" = "h" ] && f="$TMP.h"
+  if command -v head >/dev/null 2>&1 && command -v tr >/dev/null 2>&1; then
+    d=$(head -c 1024 "$f" | tr '\\r\\n' '||' | tr -c 'A-Za-z0-9 .,:_/={}|"[-' '_')
+    echo "PROBE evid $1=$d"
+  else echo "PROBE evid $1=(no head or tr in the pod)"; fi
+}
 # occurrences of $1 in the flattened body -> N
 count_occ() { body_flat; N=0; rest=$b; while :; do case "$rest" in *"$1"*) N=$((N + 1)); rest=\${rest#*"$1"} ;; *) break ;; esac; done; }
 
@@ -210,7 +223,14 @@ else echo 'PROBE dslog unreadable=no_kubectl'; fi
 
 # 2) STOW then WADO through tenant A's gateway; the WADO payload is hashed in the pod (the response is multipart: payload = the L bytes before the closing delimiter).
 req hdrA POST "$GW/studies" 'application/dicom+json' stow.bin; echo "PROBE step=stow status=$CODE"
-req hdrA GET "$GW/studies/$STUDY/series/$SERIES/instances/$SOP" 'multipart/related; type="application/dicom"; transfer-syntax=*'
+evid stow_body
+# The archive states where it put the instance (RetrieveURL, rewritten by the gateway to its public path): WADO that, else the URL built from the sent UIDs.
+body_flat; RU=$(printf '%s' "$b" | sed -n 's/.*"\\(https\\{0,1\\}:[^"]*\\/studies\\/[0-9.]*\\/series\\/[0-9.]*\\/instances\\/[0-9.]*\\)".*/\\1/p')
+WP="studies/$STUDY/series/$SERIES/instances/$SOP"; WSRC=constructed
+if [ -n "$RU" ]; then case "\${RU#*/studies/}" in *[!0-9.a-z/]*) ;; *) WP="studies/\${RU#*/studies/}"; WSRC=retrieve_url ;; esac; fi
+if [ "$WP" = "studies/$STUDY/series/$SERIES/instances/$SOP" ]; then WSAME=yes; else WSAME=no; fi
+echo "PROBE wado_target src=$WSRC same_as_sent=$WSAME path=$WP"
+req hdrA GET "$GW/$WP" 'multipart/related; type="application/dicom"; transfer-syntax=*'
 WS=$CODE; T=none; SG=none; SN=none; SW=none
 if [ "$WS" = "200" ] && command -v sha256sum >/dev/null 2>&1 && command -v head >/dev/null 2>&1 && command -v tail >/dev/null 2>&1 && command -v wc >/dev/null 2>&1; then
   T=$(wc -c < "$TMP.b"); T=$(printf '%s' "$T")
@@ -228,24 +248,142 @@ if [ "$WS" = "200" ] && command -v sha256sum >/dev/null 2>&1 && command -v head 
   fi
 fi
 echo "PROBE step=wado status=$WS bytes=$T sha_crlf=$SG sha_nocrlf=$SN sha_whole=$SW"
+if [ "$WS" != "200" ]; then
+  evid wado_body; evid wado_hdr h
+  req hdrA GET "$GW/studies/$STUDY/instances?SOPInstanceUID=$SOP"; count_occ '"00080018"'; echo "PROBE step=wado_qido status=$CODE rows=$N"
+fi
 
 # 3) QIDO: the positive control (tenant A sees its study), then tenant B's token on tenant A's gateway, then a direct study fetch, then no token.
 req hdrA GET "$GW/studies?StudyInstanceUID=$STUDY"; count_occ '"0020000D"'; echo "PROBE step=qido_a status=$CODE rows=$N"
 req hdrB GET "$GW/studies"; count_occ '"0020000D"'; echo "PROBE step=x_qido status=$CODE rows=$N"
 req hdrB GET "$GW/studies/$STUDY" 'multipart/related; type="application/dicom"'; echo "PROBE step=x_study status=$CODE"
 req - GET "$GW/studies"; echo "PROBE step=notok status=$CODE"
+
+# 4) blob layout, listed FROM INSIDE THE CLUSTER (bloblist.sh): the CI runner cannot resolve the storage privatelink zone, and the account has no public access.
+if [ -f bloblist.sh ]; then sh bloblist.sh; else echo 'PROBE blob error=no_bloblist_script'; fi
 exit 0
 `;
 }
 
-const RECEIPT_LINE = /^PROBE step=(ds_count|stow|qido_a|x_qido|x_study|notok) status=(\d{3})(?: count=(\d{1,12}|none))?(?: rows=(\d{1,9}))?$/;
+const BLOB_JOB = (t) => `dcm-${t}-bl`;
+const BLOB_CM = (t) => `dcm-${t}-bl-tpl`;
+export const BLOB_NAME_RE = /^[A-Za-z0-9._/-]{1,200}$/;
+
+/**
+ * Run in the aks-command pod after the receipt. Creates a one-shot Job from the refresher CronJob's own image and BLOB_ENDPOINT, running as the tenant's
+ * ServiceAccount with the refresher's pod labels (the workload-identity webhook injects the federated token; the namespace NetworkPolicies are ingress-only).
+ * The pod lists container pixel with the tenant's own Entra identity: no shared key, no public endpoint, nothing on the CI runner. Prints strict
+ * `PROBE blob` lines only.
+ */
+export function renderBlobListScript({ tenantA, sop }) {
+  if (!SLUG_RE.test(tenantA)) throw new Error('renderBlobListScript: tenantA is not a tenant slug');
+  if (!UID_RE.test(sop)) throw new Error('renderBlobListScript: sop is not a UID');
+  return `#!/bin/sh
+set -u
+NS='${NAMESPACE}'
+T='${tenantA}'
+REF='${refresherName(tenantA)}'
+SA='${archiveName(tenantA)}'
+JOB='${BLOB_JOB(tenantA)}'
+CM='${BLOB_CM(tenantA)}'
+SOP='${sop}'
+TMP="\${TMPDIR:-/tmp}/lhds-bl.$$"
+trap 'rm -f "$TMP".* 2>/dev/null; kubectl delete job "$JOB" -n "$NS" --ignore-not-found > "$TMP.d1" 2>&1; kubectl delete configmap "$CM" -n "$NS" --ignore-not-found > "$TMP.d2" 2>&1; rm -f "$TMP".d1 "$TMP".d2' EXIT
+fail() { echo "PROBE blob error=$1"; exit 0; }
+command -v kubectl > "$TMP.k" 2>&1 || fail no_kubectl
+IMG=$(kubectl get cronjob "$REF" -n "$NS" -o jsonpath='{.spec.jobTemplate.spec.template.spec.initContainers[0].image}' 2> "$TMP.e1") || fail no_refresher_cronjob
+EP=$(kubectl get cronjob "$REF" -n "$NS" -o jsonpath='{.spec.jobTemplate.spec.template.spec.containers[0].env[?(@.name=="BLOB_ENDPOINT")].value}' 2> "$TMP.e2") || fail no_refresher_cronjob
+case "$IMG" in ''|*[!A-Za-z0-9./:@_-]*) fail no_refresher_image ;; esac
+case "$EP" in https://*.blob.*) ;; *) fail no_blob_endpoint ;; esac
+case "$EP" in *[!A-Za-z0-9./:_-]*) fail no_blob_endpoint ;; esac
+cat > "$TMP.sh" <<'LISTEOF'
+${blobListJobShell()}
+LISTEOF
+kubectl delete job "$JOB" -n "$NS" --ignore-not-found > "$TMP.e3" 2>&1
+kubectl create configmap "$CM" -n "$NS" --from-file=bl.sh="$TMP.sh" --dry-run=client -o yaml > "$TMP.c" 2> "$TMP.e4" || fail apply_failed
+kubectl apply --server-side --force-conflicts -f "$TMP.c" > "$TMP.e5" 2>&1 || fail apply_failed
+cat > "$TMP.job" <<JOBEOF
+apiVersion: batch/v1
+kind: Job
+metadata: { name: $JOB, namespace: $NS, labels: { app: $JOB } }
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 420
+  ttlSecondsAfterFinished: 600
+  template:
+    metadata: { labels: { app: $REF, loom.health/tenant: $T, azure.workload.identity/use: 'true' } }
+    spec:
+      serviceAccountName: $SA
+      restartPolicy: Never
+      securityContext: { runAsNonRoot: true, runAsUser: 70, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: list
+          image: $IMG
+          command: ['/bin/sh', '/tpl/bl.sh']
+          env:
+            - { name: LOOM_STORAGE_SCOPE_ENC, value: '${encodeURIComponent('https://storage.azure.com/.default')}' }
+            - { name: ENDPOINT, value: '$EP' }
+            - { name: CONTAINER, value: '${PIXEL_CONTAINER}' }
+            - { name: PREFIX, value: '$T/' }
+            - { name: SOP, value: '$SOP' }
+          securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: ['ALL'] }, readOnlyRootFilesystem: true }
+          resources: { requests: { cpu: 20m, memory: 32Mi }, limits: { memory: 64Mi } }
+          volumeMounts: [ { name: tpl, mountPath: /tpl }, { name: tmp, mountPath: /tmp } ]
+      volumes:
+        - { name: tpl, configMap: { name: $CM } }
+        - { name: tmp, emptyDir: {} }
+JOBEOF
+kubectl apply --server-side --force-conflicts -f "$TMP.job" > "$TMP.e6" 2>&1 || fail apply_failed
+if ! kubectl wait --for=condition=complete "job/$JOB" -n "$NS" --timeout=400s > "$TMP.e7" 2>&1; then echo 'PROBE blob note=job_not_complete'; fi
+kubectl logs "job/$JOB" -n "$NS" > "$TMP.l" 2> "$TMP.e8" || fail logs_unreadable
+n=0
+while IFS= read -r line || [ -n "$line" ]; do
+  case "$line" in "BLOB "*) n=$((n + 1)); if [ "$n" -le 300 ]; then echo "PROBE $line"; fi ;; esac
+done < "$TMP.l"
+[ "$n" -gt 0 ] || echo 'PROBE blob error=job_printed_nothing'
+exit 0
+`;
+}
+
+/**
+ * The shell the listing Job runs: the token initContainer's request (workload identity -> storage scope), then List Blobs with the bearer, retried while the
+ * instance's blob is not there yet. The token is never printed. busybox wget/sed/tr only.
+ */
+export function blobListJobShell() {
+  return `set -u
+AUTH="\${AZURE_AUTHORITY_HOST%/}"
+RESP=$(wget -q -O - --post-data "client_id=\${AZURE_CLIENT_ID}&grant_type=client_credentials&scope=\${LOOM_STORAGE_SCOPE_ENC}&client_assertion_type=urn%3Aietf%3Aparams%3Aoauth%3Aclient-assertion-type%3Ajwt-bearer&client_assertion=$(cat "$AZURE_FEDERATED_TOKEN_FILE")" "$AUTH/$AZURE_TENANT_ID/oauth2/v2.0/token") || { echo "BLOB error=token_request_failed"; exit 0; }
+TOKEN=$(printf '%s' "$RESP" | sed -n 's/.*"access_token":"\\([^"]*\\)".*/\\1/p')
+[ -n "$TOKEN" ] || { echo "BLOB error=no_access_token"; exit 0; }
+i=0
+while [ "$i" -lt 8 ]; do
+  i=$((i + 1))
+  if wget -q -O /tmp/list.xml --header "Authorization: Bearer $TOKEN" --header "x-ms-version: 2023-11-03" "$ENDPOINT/$CONTAINER?restype=container&comp=list&prefix=$PREFIX&maxresults=5000" 2> /tmp/list.err; then
+    tr '<' '\\n' < /tmp/list.xml | sed -n 's/^Name>//p' > /tmp/names
+    if grep -q "$SOP" /tmp/names || [ "$i" -ge 8 ]; then
+      while IFS= read -r nm || [ -n "$nm" ]; do echo "BLOB name=$nm"; done < /tmp/names
+      echo "BLOB listed=$(wc -l < /tmp/names | tr -d ' ')"; exit 0
+    fi
+  else
+    code=$(sed -n 's/.*HTTP\\/[0-9.]* \\([0-9][0-9][0-9]\\).*/\\1/p' /tmp/list.err | head -n 1)
+    echo "BLOB attempt=$i http=\${code:-none}"
+    if [ "$i" -ge 8 ]; then echo "BLOB error=list_failed_http_\${code:-none}"; exit 0; fi
+  fi
+  sleep 20
+done`;
+}
+
+const RECEIPT_LINE = /^PROBE step=(ds_count|stow|qido_a|x_qido|x_study|notok|wado_qido) status=(\d{3})(?: count=(\d{1,12}|none))?(?: rows=(\d{1,9}))?$/;
 const WADO_LINE = /^PROBE step=wado status=(\d{3}) bytes=(\d{1,12}|none) sha_crlf=([0-9a-f]{64}|none) sha_nocrlf=([0-9a-f]{64}|none) sha_whole=([0-9a-f]{64}|none)$/;
+const TARGET_LINE = /^PROBE wado_target src=(retrieve_url|constructed) same_as_sent=(yes|no) path=(studies\/[0-9.]{1,64}\/series\/[0-9.]{1,64}\/instances\/[0-9.]{1,64})$/;
+const EVID_LINE = /^PROBE evid (stow_body|wado_body|wado_hdr)=([A-Za-z0-9 .,:_/={}|"[-]{0,1100})$/;
+const BLOB_LINE = /^PROBE blob (?:name=([A-Za-z0-9._/-]{1,200})|listed=(\d{1,6})|error=([a-z0-9_]{1,60})|note=([a-z0-9_]{1,60})|attempt=\d{1,2} http=(?:\d{3}|none))$/;
 const TOOL_LINE = /^PROBE tool (sha256sum|head|tail|wc|kubectl)=(yes|no)$/;
 const DSLOG_LINE = /^PROBE dslog (?:matched=(\d{1,9})|unreadable=(no_kubectl|forbidden|failed))$/;
 
 /** Step results from a pod's log text. The LAST line per step wins; nothing that is not a PROBE line is read or echoed. */
 export function parseReceiptLogs(text) {
-  const steps = {}; const tools = {}; let dslog; let tries = 0;
+  const steps = {}; const tools = {}; let dslog; let tries = 0; let target; const evid = {}; const blob = { names: [] };
   for (const raw of String(text ?? '').split(/\r?\n/)) {
     const line = raw.trim();
     let m;
@@ -253,11 +391,15 @@ export function parseReceiptLogs(text) {
       steps[m[1]] = { status: Number(m[2]), ...(m[3] !== undefined && m[3] !== 'none' ? { count: Number(m[3]) } : {}), ...(m[4] !== undefined ? { rows: Number(m[4]) } : {}) };
     } else if ((m = WADO_LINE.exec(line))) {
       steps.wado = { status: Number(m[1]), bytes: m[2] === 'none' ? undefined : Number(m[2]), shas: [m[3], m[4], m[5]].filter((x) => x !== 'none') };
+    } else if ((m = TARGET_LINE.exec(line))) target = { src: m[1], sameAsSent: m[2] === 'yes', path: m[3] };
+    else if ((m = EVID_LINE.exec(line))) evid[m[1]] = m[2];
+    else if ((m = BLOB_LINE.exec(line))) {
+      if (m[1] !== undefined) blob.names.push(m[1]); else if (m[2] !== undefined) blob.listed = Number(m[2]); else if (m[3] !== undefined) blob.error = m[3]; else if (m[4] !== undefined) blob.note = m[4];
     } else if ((m = TOOL_LINE.exec(line))) tools[m[1]] = m[2] === 'yes';
     else if ((m = DSLOG_LINE.exec(line))) dslog = m[1] !== undefined ? { matched: Number(m[1]) } : { unreadable: m[2] };
     else if (/^PROBE step=ds_try n=\d+ status=\d{3}$/.test(line)) tries += 1;
   }
-  return { steps, tools, dslog, tries };
+  return { steps, tools, dslog, tries, target, evid, blob };
 }
 
 export const RECEIPT_STEPS = ['ds_count', 'stow', 'wado_hash', 'blob_layout', 'qido_a', 'x_qido', 'x_study', 'notok', 'tokens'];
@@ -286,7 +428,7 @@ export function judgeReceipt(parsed, { expectedSha }) {
   const w = s.wado;
   if (out.stow.verdict !== 'pass') put('wado_hash', 'unmeasured', 'not evaluated: the STOW did not pass');
   else if (!w || w.status === 0) put('wado_hash', 'unmeasured', 'no WADO answer');
-  else if (w.status !== 200) put('wado_hash', 'fail', `WADO expected 200, got ${w.status}`);
+  else if (w.status !== 200) put('wado_hash', 'fail', wadoFailNote(parsed, w.status));
   else if (w.shas.length === 0) put('wado_hash', 'unmeasured', `the pod could not hash the response (tools: ${Object.entries(parsed.tools).map(([k, v]) => `${k}=${v ? 'yes' : 'no'}`).join(' ') || 'unreported'})`);
   else if (w.shas.includes(expectedSha)) put('wado_hash', 'pass', `sha256 ${expectedSha}`);
   else put('wado_hash', 'fail', `sha256 sent ${expectedSha} but WADO returned ${w.shas.join(' / ')} (${w.bytes ?? '?'} response bytes)`);
@@ -321,6 +463,19 @@ export function judgeReceipt(parsed, { expectedSha }) {
   else if (authed.length === 0) put('tokens', 'unmeasured', 'no authenticated request got an answer');
   else put('tokens', 'pass', `${authed.length} authenticated request(s), none 401/403`);
   return RECEIPT_STEPS.filter((k) => out[k]).map((k) => out[k]);
+}
+
+/**
+ * A non-200 WADO must carry its own evidence: the exact URL path asked (and where it came from), the archive-direct QIDO for the same SOP, the response
+ * headers and the first 1 KB of the body. A bare status is the defect this replaces (#5555: "WADO expected 200, got 404" named nothing).
+ * The gateway answers its own unrouted paths with exactly {"error":"not-found"}; anything else on a 404 is the archive's.
+ */
+export function wadoFailNote(parsed, status) {
+  const t = parsed.target; const e = parsed.evid ?? {}; const q = parsed.steps.wado_qido;
+  const body = e.wado_body ?? '(no body captured)';
+  const layer = /^\{"error":"not-found"\}$/.test(body.replace(/\|/g, '').trim()) ? 'the GATEWAY route grammar (the path did not classify, so it never reached the archive)' : status === 404 ? 'the ARCHIVE (the gateway forwarded it)' : 'undetermined';
+  return `WADO expected 200, got ${status}. url=${t ? `${t.path} (from ${t.src}${t.sameAsSent ? '' : ', DIFFERS from the sent UIDs'})` : '(no wado_target line)'}; 404 layer: ${layer}; `
+    + `archive QIDO for the same SOP: ${q ? `status ${q.status} rows ${q.rows ?? '?'}` : 'not run'}; headers: ${e.wado_hdr ?? '(none)'}; body[0..1KB]: ${body}; STOW body[0..1KB]: ${e.stow_body ?? '(none)'}`;
 }
 
 /** The blob layout (ADR-004): <tenant>/<yyyy>/<study>/<series>/<sop> in container pixel. `names` is the in-VNet listing; `error` means it could not be read. */
@@ -647,8 +802,6 @@ async function chainedDicomJob(c, deps, say, tj) {
   return undefined;
 }
 
-export const BLOB_LIST_ATTEMPTS = 8;
-export const BLOB_LIST_WAIT_MS = 30_000;
 export const BLOB_READER_ROLE = 'Storage Blob Data Reader';
 
 /** `az role assignment create` for the signed-in service principal on one storage account. Never ok on a failure: { ok:false, note:<az error> }. */
@@ -764,14 +917,6 @@ export async function pixelAccountFromJob(c, deps, jobId) {
   return m && ACCOUNT_RE.test(m[1]) ? { account: m[1] } : { error: `job ${jobId} has no manifest.readback receipt naming the pixel account` };
 }
 
-async function listBlobs(c, deps, account, tenant) {
-  const exec = deps.exec ?? defaultExec;
-  const args = ['storage', 'blob', 'list', '--auth-mode', 'login', '--account-name', account, '--container-name', PIXEL_CONTAINER, '--prefix', `${tenant}/`, '--query', '[].name', '-o', 'tsv'];
-  const r = await exec('az', args, {});
-  if (r.code !== 0) return { error: `az storage blob list exited ${r.code}: ${redact(r.stderr || '(no stderr)', 300)}` };
-  return { names: String(r.stdout).split(/\r?\n/).map((x) => x.trim()).filter(Boolean) };
-}
-
 export async function phaseReceipt(c, deps = {}) {
   const say = mkSay(deps);
   const minted = []; const secrets = [];
@@ -782,7 +927,7 @@ export async function phaseReceipt(c, deps = {}) {
     const t = await mintBoth(c, deps, say, minted, secrets, [[c.a, 'tenant-A'], [c.b, 'tenant-B']], base);
     if (!t.ok) { say('VERDICT FAIL: the minted tokens are not what the probe needs; the gateways were not contacted.'); return 1; }
     const study = rndUid(deps); const series = rndUid(deps);
-    const sop = `${SOP_PREFIX}${String(Date.now()).padStart(20, '0')}`;
+    const sop = sopUid(Date.now());
     const date = new Date().toISOString().slice(0, 10).replace(/-/g, '');
     const dcm = buildDicom({ study, series, sop, date });
     const expectedSha = sha256(dcm);
@@ -794,23 +939,19 @@ export async function phaseReceipt(c, deps = {}) {
     put('hdrA', `Authorization: Bearer ${t.tokens[c.a]}\n`);
     put('hdrB', `Authorization: Bearer ${t.tokens[c.b]}\n`);
     put('stow.bin', stowBody(dcm));
+    put('bloblist.sh', renderBlobListScript({ tenantA: c.a, sop }));
     say(`running the receipt in the aks-command pod of ${redact(c.aksName, 60)} (one az aks command invoke; gateway ${gatewayBase(c.a)})`);
-    const run = await aksRun(c, deps, dir, 'sh probe.sh', ['probe.sh', 'hdrA', 'hdrB', 'stow.bin'], secrets);
+    const run = await aksRun(c, deps, dir, 'sh probe.sh', ['probe.sh', 'hdrA', 'hdrB', 'stow.bin', 'bloblist.sh'], secrets);
     wipe();
     if (!run.ok) { say(`UNMEASURED: ${run.note}. Nothing is established about the gateway.`); code = 2; } else {
       const parsed = parseReceiptLogs(run.logs);
       say(`pod exit code ${run.podExit === undefined ? 'unreported' : redact(run.podExit, 10)}; step lines parsed: ${Object.keys(parsed.steps).length}`);
       const list = judgeReceipt(parsed, { expectedSha });
-      // The blob listing runs HERE (the runner is in-VNet and logged in with Entra): the account has no public access and no shared key.
-      const acct = await pixelAccountFromJob(c, deps, c.engineJobA);
-      let blob;
-      if (acct.error) blob = judgeBlobs({ error: acct.error });
-      else {
-        let lst = await listBlobs(c, deps, acct.account, c.a);
-        for (let i = 0; i < BLOB_LIST_ATTEMPTS - 1 && (lst.error || !judgeBlobsHit(lst.names, c.a, study, series, sop)); i++) { await (deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))))(BLOB_LIST_WAIT_MS); lst = await listBlobs(c, deps, acct.account, c.a); }
-        if (lst.error && c.blobGrantNote) lst = { error: `${lst.error}; the create job reported the Storage Blob Data Reader grant FAILED: ${c.blobGrantNote}` };
-        blob = judgeBlobs({ ...lst, tenant: c.a, study, series, sop });
-      }
+      // The blob listing ran INSIDE the cluster (bloblist.sh, as the tenant's workload identity): the runner cannot resolve the storage privatelink zone.
+      const bl = parsed.blob;
+      const blob = judgeBlobs(bl.error || (bl.names.length === 0 && bl.listed === undefined)
+        ? { error: `in-cluster listing: ${bl.error ?? 'no blob line in the pod output'}${bl.note ? ` (${bl.note})` : ''}` }
+        : { names: bl.names, tenant: c.a, study, series, sop });
       const all = [...list.slice(0, 3), blob, ...list.slice(3)];
       for (const x of all) say(`step ${x.step} ${x.verdict.toUpperCase()} ${redact(x.note, 600)}`);
       code = overallCode(all);
@@ -829,7 +970,6 @@ export async function phaseReceipt(c, deps = {}) {
   say(`VERDICT ${code === 0 ? 'PASS' : code === 1 ? 'FAIL' : 'UNMEASURED'}`);
   return code;
 }
-function judgeBlobsHit(names, tenant, study, series, sop) { return judgeBlobs({ names, tenant, study, series, sop }).verdict === 'pass'; }
 
 export async function phaseKill(c, deps = {}) {
   const say = mkSay(deps);
