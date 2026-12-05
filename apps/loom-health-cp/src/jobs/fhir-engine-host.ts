@@ -11,6 +11,7 @@
 
 import { podPlacement, type EnginePlacement } from './engine-placement.js';
 import { randomBytes } from 'node:crypto';
+import { gzipSync } from 'node:zlib';
 import {
   assertPartitions,
   ENGINE_EDGE_PEERS,
@@ -212,6 +213,11 @@ export interface PgStep {
   sql: string;
   /** Run the step only if this database exists (checked in `postgres` first); otherwise print LOOM_SKIPPED_<n>=database_absent. */
   requireDb?: string;
+  /**
+   * The SQL is large (the vendored dcm4chee schema is ~41 KB): it travels gzip+base64 in the Job env var and the Job decodes it
+   * (`base64 -d | gunzip`, busybox applets of the postgres:16-alpine client image) in front of psql.
+   */
+  gz?: boolean;
 }
 
 function assertPgNames(principal: string, db?: string): void {
@@ -287,7 +293,8 @@ export function pgJobScript(steps: PgStep[]): string {
   ];
   steps.forEach((step, k) => {
     const i = k + 1;
-    const run = `printf '%s\\n' "$LOOM_SQL_${i}" | psql -X -q -v ON_ERROR_STOP=1 -At -d "$LOOM_DB_${i}" -f -`;
+    const feed = step.gz ? `printf '%s' "$LOOM_SQL_${i}" | base64 -d | gunzip` : `printf '%s\\n' "$LOOM_SQL_${i}"`;
+    const run = `${feed} | psql -X -q -v ON_ERROR_STOP=1 -At -d "$LOOM_DB_${i}" -f -`;
     if (step.requireDb) {
       // The existence probe runs through the ADMIN connection to `postgres`, never the tenant database. Its own failure (cannot
       // connect, token rejected) must NOT read as "absent" (R7): `|| exit 13` makes that a hard failure with psql's real message.
@@ -338,7 +345,7 @@ export function renderPgJobManifest(i: {
     { name: 'LOOM_PG_SCOPE_ENC', value: encodeURIComponent(i.pgScope) },
     ...i.steps.flatMap((s, n) => [
       { name: `LOOM_DB_${n + 1}`, value: s.db },
-      { name: `LOOM_SQL_${n + 1}`, value: s.sql },
+      { name: `LOOM_SQL_${n + 1}`, value: s.gz ? gzipSync(Buffer.from(s.sql, 'utf8'), { level: 9 }).toString('base64') : s.sql },
       ...(s.requireDb ? [{ name: `LOOM_REQ_DB_${n + 1}`, value: s.requireDb }] : []),
     ]),
   ];

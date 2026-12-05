@@ -64,12 +64,12 @@ const isDiag = (c: string) => c.includes('SECTION pods');
 const stalled = (c: string): RunCommandResult => (c.includes('rollout status') ? { exitCode: 1, logs: TIMER } : isDiag(c) ? { exitCode: 0, logs: CAPTURE } : { exitCode: 0, logs: '' });
 
 describe('stalled rollout diagnostics', () => {
-  it('a stalled archive rollout sends exactly ONE diagnostics command, after the 4 waits (red if not attempted, sent twice, or sent first)', async () => {
+  it('a stalled archive rollout sends exactly ONE diagnostics command, after the 6 waits (720 s = 600 s startup window + 120 s margin; red if not attempted, sent twice, or sent first)', async () => {
     const { h, sent } = host(stalled);
     await h.rolloutArchive(spec(), false).catch(() => {});
-    expect(sent.filter((c) => c.includes('rollout status'))).toHaveLength(4);
+    expect(sent.filter((c) => c.includes('rollout status'))).toHaveLength(6);
     expect(sent.filter(isDiag)).toHaveLength(1);
-    expect(sent.findIndex(isDiag)).toBe(4);
+    expect(sent.findIndex(isDiag)).toBe(6);
     const diag = sent.find(isDiag) as string;
     for (const needle of ['kubectl get pods', '-o wide', 'SECTION conditions', '.status.initContainerStatuses[*]', 'kubectl get events', '--field-selector involvedObject.name=', '--prefix', '--previous', '-l app=dcm-']) expect(diag).toContain(needle);
   });
@@ -93,7 +93,7 @@ describe('stalled rollout diagnostics', () => {
     const { h } = host(stalled);
     const err = (await h.rolloutArchive(spec(), false).catch((e: unknown) => e)) as Error & { code: string };
     expect(err.code).toBe('dicom_archive_rollout_failed');
-    expect(err.message).toContain('still not ready after 420 s'); // red if the digest replaces the message
+    expect(err.message).toContain('still not ready after 720 s'); // red if the digest replaces the message
     for (const needle of ['phase Running', 'restartCount 3', 'CrashLoopBackOff', 'no cause inferred']) expect(err.message).toContain(needle);
     expect(err.message).toContain('Readiness probe failed: HTTP probe failed with statuscode: 500'); // red if events are omitted
     expect(err.message).toContain('EVT-WARN-FOUR');
@@ -141,7 +141,7 @@ describe('stalled rollout diagnostics', () => {
     });
     const err = (await h.rolloutArchive(spec(), false).catch((e: unknown) => e)) as Error & { code: string };
     expect(err.code).toBe('dicom_archive_rollout_failed'); // not run_command_timeout
-    expect(err.message).toContain('still not ready after 420 s');
+    expect(err.message).toContain('still not ready after 720 s');
     expect(err.message).toContain('Diagnostics unavailable');
     expect(err.message).not.toContain('ARM-EXPLODED');
   });
@@ -151,7 +151,7 @@ describe('stalled rollout diagnostics', () => {
     const err = (await h.rolloutArchive(spec(), false).catch((e: unknown) => e)) as Error;
     expect(err.message).toContain('Diagnostics unavailable');
     expect(err.message).toContain('exited 7');
-    expect(err.message).toContain('still not ready after 420 s');
+    expect(err.message).toContain('still not ready after 720 s');
   });
 
   it('a reported failure and the LDAP statefulset are diagnosed too (red if only the incomplete branch captures)', async () => {

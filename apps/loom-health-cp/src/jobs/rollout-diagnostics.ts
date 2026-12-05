@@ -14,9 +14,26 @@ import type { AksRunCommand, AksTarget } from './aks-run-command.js';
 export const DIAG_LOG_TAIL_BYTES = 4096;
 /** Per container, the bytes of the START of the log kept as well: the tail alone hid what a slow boot was waiting on (#5555). */
 export const DIAG_LOG_HEAD_BYTES = 3072;
+/** For the ONE container a caller names as the subject (the archive `arc`): a post-boot ERROR stack trace is several KB and the 4 KB tail cut it off (#5555). */
+export const DIAG_DEEP_LOG_TAIL_BYTES = 16384;
+const DEEP_TAIL_LINES = 1000;
+/** Bound on the response body kept from the in-pod HTTP probe (the body of an unready archive's 500). */
+export const DIAG_PROBE_BODY_BYTES = 2048;
+
+/** Optional deepening of the capture for the workload's subject container. */
+export interface DiagnosticsFocus {
+  /** Container whose log tail is DIAG_DEEP_LOG_TAIL_BYTES and which is probed over HTTP from inside its own pod. */
+  container: string;
+  /** Absolute http://localhost:<port>/<path> URL curl is run against INSIDE that container (kubectl exec). A validated constant, never user text. */
+  probeUrl: string;
+}
 /** Per container, the characters of log tail carried into the job message (the full tail goes to the log event). */
 const DIGEST_LOG_CHARS = 300;
+const PROBE_DIGEST_CHARS = 400;
+const DIGEST_MAX_ERROR_LINES = 3;
 const DIGEST_MAX_WARNINGS = 3;
+/** The log event carries the whole redacted capture (arc tail 16 KB + heads + probe); App Insights truncates a message at 32 KB. */
+const EVENT_DETAIL_CHARS = 30000;
 const DESCRIBE_TAIL_BYTES = 6000;
 const SECTION = /^=== SECTION (\w+) (\S+)(?: (\S+))?\s*$/;
 
@@ -39,8 +56,10 @@ export function redactTail(text: string): string {
  * rest still run. stderr is merged into the output (never discarded) so a refusal is readable. Output is bounded per section.
  * `app` and `ns` are validated names, never user text.
  */
-export function diagnosticsCommand(ns: string, app: string): string {
+export function diagnosticsCommand(ns: string, app: string, focus?: DiagnosticsFocus): string {
   const sel = `-n ${ns} -l app=${app}`;
+  if (focus && !/^[a-z0-9][a-z0-9-]{0,62}$/.test(focus.container)) throw new Error('diagnostics focus container is not a plain DNS label');
+  if (focus && !/^http:\/\/localhost:\d{2,5}\/[A-Za-z0-9._~\/-]*$/.test(focus.probeUrl)) throw new Error('diagnostics focus probe URL is not a plain localhost URL');
   return [
     `echo "=== SECTION pods ${app}"`,
     `kubectl get pods ${sel} -o wide 2>&1 || echo LOOM_CMD_FAILED`,
@@ -56,9 +75,21 @@ export function diagnosticsCommand(ns: string, app: string): string {
     `  R=$(kubectl get pod/$p -n ${ns} -o jsonpath='{.status.containerStatuses[*].restartCount}')`,
     `  for c in $(kubectl get pod/$p -n ${ns} -o jsonpath='{.spec.initContainers[*].name} {.spec.containers[*].name}'); do`,
     `    echo "=== SECTION head $p $c"`,
-    `    kubectl logs pod/$p -n ${ns} -c $c --prefix --limit-bytes=${DIAG_LOG_HEAD_BYTES} 2>&1`,
+    `    kubectl logs pod/$p -n ${ns} -c $c --prefix --timestamps --limit-bytes=${DIAG_LOG_HEAD_BYTES} 2>&1`,
     `    echo "=== SECTION log $p $c"`,
-    `    kubectl logs pod/$p -n ${ns} -c $c --prefix --tail=200 2>&1 | tail -c ${DIAG_LOG_TAIL_BYTES}`,
+    `    TB=${DIAG_LOG_TAIL_BYTES}; TL=200`,
+    ...(focus ? [`    if [ "$c" = "${focus.container}" ]; then TB=${DIAG_DEEP_LOG_TAIL_BYTES}; TL=${DEEP_TAIL_LINES}; fi`] : []),
+    `    kubectl logs pod/$p -n ${ns} -c $c --prefix --timestamps --tail=$TL 2>&1 | tail -c $TB`,
+    ...(focus
+      ? [
+          // The body of the 500 is the only place the archive says WHICH query failed. curl runs inside the container (no port-forward, no new
+          // network path); -m bounds it, tail -c bounds the output, stderr is merged. A container without curl prints that, and nothing is hidden.
+          `    if [ "$c" = "${focus.container}" ]; then`,
+          `      echo "=== SECTION probe $p $c"`,
+          `      kubectl exec pod/$p -n ${ns} -c $c --request-timeout=20s -- curl -sS -m 8 -w '\\nLOOM_HTTP=%{http_code}\\n' ${focus.probeUrl} 2>&1 | tail -c ${DIAG_PROBE_BODY_BYTES}`,
+          '    fi',
+        ]
+      : []),
     `    if [ -n "$R" ] && [ "$R" != "0" ]; then`,
     `      echo "=== SECTION previous $p $c"`,
     `      kubectl logs pod/$p -n ${ns} -c $c --prefix --previous --tail=200 2>&1 | tail -c ${DIAG_LOG_TAIL_BYTES}`,
@@ -119,7 +150,14 @@ export function buildDigest(out: string, redact: (s: string) => string = redactT
     if (warnings.length > 0) bits.push(`last ${warnings.length} warning event(s): ${warnings.map((w) => `"${redact(w).slice(0, 200)}"`).join('; ')}`);
     const logs = sections.filter((s) => (s.kind === 'log' || s.kind === 'previous') && s.pod === p.name);
     const logBits = logs.map((s) => `${s.kind === 'previous' ? 'previous ' : ''}log tail [${s.container}]: ${redact(s.text).slice(-DIGEST_LOG_CHARS) || 'empty'}`);
+    // A post-boot failure sits above the last 300 characters: keep the last few lines that name an error, as printed.
+    for (const s of logs.filter((x) => x.kind === 'log')) {
+      const errs = s.text.split('\n').filter((l) => /\b(ERROR|SEVERE|Exception|Caused by)\b/.test(l)).slice(-DIGEST_MAX_ERROR_LINES);
+      if (errs.length > 0) logBits.push(`last ${errs.length} error line(s) [${s.container}]: ${errs.map((l) => `"${redact(l).slice(0, 240)}"`).join('; ')}`);
+    }
     for (const h of sections.filter((x) => x.kind === 'head' && x.pod === p.name)) logBits.push(`log head [${h.container}]: ${redact(h.text).slice(0, DIGEST_LOG_CHARS) || 'empty'}`);
+    // The in-pod HTTP probe: the status line and the start of the body, as printed (a 500 body names the failing query).
+    for (const pr of sections.filter((x) => x.kind === 'probe' && x.pod === p.name)) logBits.push(`in-pod probe [${pr.container}]: ${redact(pr.text).slice(0, PROBE_DIGEST_CHARS) || 'empty'}`);
     if (logBits.length === 0) logBits.push('no container log was returned');
     parts.push(`pod ${p.name}: ${bits.join(', ')}; ${logBits.join('; ')}`);
   }
@@ -136,6 +174,8 @@ export interface CaptureOptions {
   event: string;
   log: (event: string, fields: Record<string, string | number>) => void;
   redact?: (s: string) => string;
+  /** Deepen the capture for the subject container (larger log tail, in-pod HTTP probe). */
+  focus?: DiagnosticsFocus;
 }
 
 /**
@@ -147,12 +187,12 @@ export async function captureRolloutDiagnostics(o: CaptureOptions): Promise<stri
   const app = o.resource.split('/')[1] ?? '';
   try {
     if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(app)) return 'Diagnostics unavailable: the workload name was not a plain DNS label, so no command was sent.';
-    const r = await o.run.run(o.target, diagnosticsCommand(o.namespace, app), { timeoutSeconds: 60 });
+    const r = await o.run.run(o.target, diagnosticsCommand(o.namespace, app, o.focus), { timeoutSeconds: 60 });
     if (r.exitCode !== 0 && parseSections(r.logs).length === 0) {
       return `Diagnostics unavailable: the capture command exited ${r.exitCode} with ${redact(r.logs).slice(0, 200) || 'no output'}.`;
     }
     const built = buildDigest(r.logs, redact);
-    o.log(o.event, { resource: o.resource, exit: r.exitCode, detail: built.full.slice(-12000) });
+    o.log(o.event, { resource: o.resource, exit: r.exitCode, detail: built.full.slice(-EVENT_DETAIL_CHARS) });
     return built.digest;
   } catch (e) {
     const code = (e as { code?: string }).code ?? 'error';

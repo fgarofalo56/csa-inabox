@@ -69,6 +69,15 @@ Not measured live: that a running archive uses a rewritten credential after the 
 expiries under STOW load, zero failed STOWs, else Fallback B), and that the image can authenticate to PostgreSQL with Entra
 (the stamp server has password auth Disabled; the image needs the Azure datasource plugin the FHIR engine image carries).
 
+## Archive schema (W3-4, #5555)
+
+This image ships **no database schema**: upstream delivers it through the separate `dcm4che/postgres-dcm4chee` image, which the
+managed stamp PostgreSQL never ran. Without it every archive query, including the startup probe's `/rs/instances/count`, returns HTTP 500.
+The control plane applies it: `dicom-tenant.ensure-engine` runs the vendored dcm4chee-arc 5.35.2 SQL (`apps/loom-health-cp/src/jobs/dicom-archive-schema-sql.ts`,
+byte-pinned by sha256 in its test) before the archive starts, only when the tenant database holds no archive table, in one transaction, then
+grants the tenant identity SELECT/INSERT/UPDATE/DELETE on exactly the archive tables and USAGE on exactly its sequences. A database holding any
+other table set (another version, or a partial schema) is refused untouched, never altered. Teardown removes it with the tenant database.
+
 ## Not covered here
 
 - DICOMweb itself is unauthenticated (the upstream `unsecure` WAR): it is reachable only through the Loom

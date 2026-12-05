@@ -13,11 +13,17 @@ import { RestAksRunCommand, type AksRunCommand, type AksTarget, type RunCommandR
 import type { TenantArmConfig } from './tenant-arm-config.js';
 import type { TenantArm } from './tenant-arm.js';
 import {
+  archiveRolloutBudgetSeconds,
+  ARCHIVE_PORT,
+  ARCHIVE_PROBE_PATH,
+  archiveSchemaSteps,
   DESCRIPTOR_JOB_DEADLINE_SECONDS,
   dicomNames,
   hashGrantSteps,
+  readArchiveSchemaSteps,
   readHashGrantSteps,
   renderDicomManifest,
+  type ArchiveSchemaReadback,
   type DicomAccessReadback,
   type DicomEngineHost,
   type DicomEngineImages,
@@ -27,7 +33,7 @@ import {
 import { gatewayApplyScript, renderGatewayManifest } from './dicom-tenant-gateway.js';
 import { armEngineTarget, armStampTarget, ENGINE_NAMESPACE, ensurePrincipalSteps, excerpt, readPrincipalSteps, removePrincipalSteps, type EngineTarget, type PgSqlRunner } from './fhir-engine-host.js';
 import { JobFailure } from './types.js';
-import { captureRolloutDiagnostics, redactTail } from './rollout-diagnostics.js';
+import { captureRolloutDiagnostics, redactTail, type DiagnosticsFocus } from './rollout-diagnostics.js';
 import { describeRolloutOutcome, endedOnWaitTimer, ROLLOUT_CHUNK_SECONDS, waitForRollout } from './rollout-wait.js';
 
 
@@ -172,6 +178,26 @@ export class RunCommandDicomEngineHost implements DicomEngineHost {
     await this.o.pg.runPgJob(tenantId, removePrincipalSteps(roleName, databaseName));
   }
 
+  async ensureArchiveSchema(i: { tenantId: string; databaseName: string; roleName: string }): Promise<void> {
+    const logs = await this.o.pg.runPgJob(i.tenantId, archiveSchemaSteps(i.databaseName, i.roleName));
+    const st = /^LOOM_ARC_SCHEMA=(applied|present|conflict)$/m.exec(logs)?.[1];
+    if (!st) throw new JobFailure('pg_job_unproven', 'the archive schema job completed but printed no LOOM_ARC_SCHEMA line, so whether the schema was applied is NOT established');
+    // The Job never alters a conflicting schema and makes no grant; failing here keeps the message true.
+    if (st === 'conflict') throw new JobFailure('archive_schema_conflict', 'the tenant database holds tables that are not the dcm4chee-arc schema of this version; the Job changed nothing and granted nothing. The engine was NOT delivered.');
+  }
+
+  async readArchiveSchema(tenantId: string, roleName: string, databaseName: string): Promise<ArchiveSchemaReadback> {
+    const logs = await this.o.pg.runPgJob(tenantId, readArchiveSchemaSteps(databaseName, roleName));
+    if (!/^LOOM_ARC_READ=1$/m.test(logs)) throw new JobFailure('pg_job_unproven', 'the archive schema read-back printed no LOOM_ARC_READ marker (the database was absent or the step did not run), so the schema state is NOT established');
+    const all = (re: RegExp): string[] => [...logs.matchAll(re)].map((m) => m[1] as string);
+    return {
+      tables: all(/^LOOM_ARC_TABLE=(\S+)$/gm),
+      privilegeGaps: all(/^LOOM_ARC_PRIV_GAP=(\S+)$/gm),
+      excess: all(/^LOOM_ARC_EXCESS=(\S+)$/gm),
+      sequenceGaps: all(/^LOOM_ARC_SEQ_GAP=(\S+)$/gm),
+    };
+  }
+
   // The engine ────────────────────────────────────────────────────────────────
 
   private images(): DicomEngineImages {
@@ -198,19 +224,19 @@ export class RunCommandDicomEngineHost implements DicomEngineHost {
   }
 
   /** Bounded chunked wait for one workload; throws a JobFailure whose text says whether it was merely incomplete or reported failed. */
-  private async awaitRollout(t: AksTarget, resource: string, totalSeconds: number, code: string, prefix: string, suffix: string): Promise<void> {
+  private async awaitRollout(t: AksTarget, resource: string, totalSeconds: number, code: string, prefix: string, suffix: string, focus?: DiagnosticsFocus): Promise<void> {
     const res = await waitForRollout(this.o.run, t, resource, this.ns, totalSeconds);
     if (res.state === 'ready') return;
-    throw await this.withDiagnostics(t, resource, this.failure(code, `${prefix} ${resource} ${describeRolloutOutcome(res, totalSeconds)}; ${suffix}`, res.last));
+    throw await this.withDiagnostics(t, resource, this.failure(code, `${prefix} ${resource} ${describeRolloutOutcome(res, totalSeconds)}; ${suffix}`, res.last), focus);
   }
 
   /**
    * A stalled or failed rollout: one more bounded command reads the pods, events and log tails and the digest is appended. A refused
    * command (permission) is returned as is: the capture would be refused too. The capture never throws and never replaces the message.
    */
-  private async withDiagnostics(t: AksTarget, resource: string, base: JobFailure): Promise<JobFailure> {
+  private async withDiagnostics(t: AksTarget, resource: string, base: JobFailure, focus?: DiagnosticsFocus): Promise<JobFailure> {
     if (base.code === 'permission') return base;
-    const digest = await captureRolloutDiagnostics({ run: this.o.run, target: t, namespace: this.ns, resource, event: 'dicom_engine.rollout_stalled_detail', log: this.log });
+    const digest = await captureRolloutDiagnostics({ run: this.o.run, target: t, namespace: this.ns, resource, event: 'dicom_engine.rollout_stalled_detail', log: this.log, ...(focus ? { focus } : {}) });
     return new JobFailure(base.code, `${base.message} ${digest}`);
   }
 
@@ -275,14 +301,17 @@ export class RunCommandDicomEngineHost implements DicomEngineHost {
   async rolloutArchive(spec: DicomEngineSpec, restart: boolean): Promise<void> {
     const t = await this.resolve(spec.tenantId);
     const n = dicomNames(spec.tenantId);
-    const secs = this.o.rolloutSeconds ?? DEFAULT_ROLLOUT_SECONDS;
+    // The wait is DERIVED from the rendered startupProbe window (+ margin), never a separate constant: a CP that stops at 420 s while the
+    // pod's own startup window is 600 s abandons a slow-but-healthy boot (probe 47468267688). A smaller configured value cannot undercut it.
+    const rendered = renderDicomManifest({ spec, images: this.images(), namespace: this.ns, postgresFqdn: t.postgresFqdn, placement: this.o.placement });
+    const secs = Math.max(this.o.rolloutSeconds ?? 0, archiveRolloutBudgetSeconds(rendered));
     // The restart is its own command (sent once); the wait is a bounded loop of short commands, because a first dcm4chee JVM boot
     // can outlive one runCommand (#5555, run 47251417420: 420 s wait vs a 300 s client budget).
     if (restart) {
       const rs = await this.o.run.run(t, `kubectl rollout restart deployment/${n.archive} -n ${this.ns}`);
       if (rs.exitCode !== 0) throw this.failure('dicom_archive_rollout_failed', `restarting deployment/${n.archive} failed`, rs);
     }
-    await this.awaitRollout(t, `deployment/${n.archive}`, secs, 'dicom_archive_rollout_failed', '', 'whether the archive serves is NOT established (the usual causes are the image lacking the PostgreSQL Entra datasource plugin, or the descriptor)');
+    await this.awaitRollout(t, `deployment/${n.archive}`, secs, 'dicom_archive_rollout_failed', '', 'whether the archive serves is NOT established (the usual causes are the image lacking the PostgreSQL Entra datasource plugin, or the descriptor)', { container: 'arc', probeUrl: `http://localhost:${ARCHIVE_PORT}${ARCHIVE_PROBE_PATH}` });
   }
 
   async applyGateway(spec: DicomEngineSpec): Promise<void> {

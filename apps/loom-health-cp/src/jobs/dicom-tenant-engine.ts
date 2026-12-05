@@ -9,6 +9,8 @@
 //   1. dicom-tenant.ensure-storage's own body (container, posture, dicom_content_hash), so the table the grant needs exists;
 //   2. the PostgreSQL principal for the tenant identity (CONNECT on the tenant database only) and the LEAST-PRIVILEGE grant on
 //      dicom_content_hash (SELECT, INSERT, and UPDATE of last_verified_at only); read back from the catalog;
+//   2b. the dcm4chee archive SCHEMA (the image ships none; upstream delivers it through the separate postgres-dcm4chee image), applied only
+//      when the tenant database holds no archive table, and the identity's DML grant on exactly those tables (archiveSchemaSteps);
 //   3. the engine: LDAP config store (StatefulSet), archive (Deployment, hardened by an initContainer before it boots),
 //      Services, ServiceAccount (workload identity), NetworkPolicies, and the descriptor refresher CronJob;
 //   4. the Blob descriptor, written by the refresher's own pod template run once (ldap/descriptor-sync.sh), read back; the archive
@@ -21,6 +23,7 @@ import { z } from 'zod';
 import type { Cloud } from '../config.js';
 import type { StampDoc, TenantDoc } from '../registry/types.js';
 import type { Collection } from '../store/types.js';
+import { ARCHIVE_SCHEMA_VERSION, CREATE_CASE_INSENSITIVE_INDEX_SQL, CREATE_FK_INDEX_SQL, CREATE_PSQL_SQL } from './dicom-archive-schema-sql.js';
 import { podPlacement, type EnginePlacement } from './engine-placement.js';
 import { JDBC_AUTH_PLUGIN, IDENTITY_NAME } from './fhir-tenant-config.js';
 import { CONTENT_HASH_TABLE, dicomBlobEndpoint, dicomStoragePathFormat, ENSURE_STORAGE_KIND, ensureStorageHandler, PIXEL_CONTAINER, STORAGE_SUFFIX_BY_CLOUD, type ContentHashHost, type DicomStorageHost } from './dicom-tenant-storage.js';
@@ -45,10 +48,32 @@ export const ARCHIVE_PROBE_TIMEOUT = 10;
 export const ARCHIVE_PROBE_PERIOD = 10;
 /** Startup budget = ARCHIVE_STARTUP_FAILURES x ARCHIVE_PROBE_PERIOD = 600 s (W0 measured ~71 s on 8 vCPU; the stamp pod has 1 vCPU request). */
 export const ARCHIVE_STARTUP_FAILURES = 60;
-const ARCHIVE_PROBE_PATH = `/dcm4chee-arc/aets/${ARCHIVE_AE_TITLE}/rs/instances/count`;
+/** Added to the startup window by the control plane's rollout wait and the Deployment's progress deadline: the pod may use its whole window and still be judged. */
+export const ARCHIVE_ROLLOUT_MARGIN_SECONDS = 120;
+export const ARCHIVE_PROBE_PATH = `/dcm4chee-arc/aets/${ARCHIVE_AE_TITLE}/rs/instances/count`;
 export const REFRESH_SCHEDULE = '*/30 * * * *';
 /** Entra scope for Azure Storage tokens. The resource is the same in every cloud; the AUTHORITY host differs and comes from the pod (AZURE_AUTHORITY_HOST). */
 export const STORAGE_TOKEN_SCOPE = 'https://storage.azure.com/.default';
+
+/** The probe the CP's rollout budget is derived from; the renderer uses this same object, and the budget is read back from the RENDERED manifest. */
+function archiveStartupProbe(): Record<string, unknown> {
+  return { httpGet: { path: ARCHIVE_PROBE_PATH, port: ARCHIVE_PORT }, periodSeconds: ARCHIVE_PROBE_PERIOD, timeoutSeconds: ARCHIVE_PROBE_TIMEOUT, failureThreshold: ARCHIVE_STARTUP_FAILURES };
+}
+
+/**
+ * The control plane's total wait for the archive rollout, DERIVED from the rendered Deployment's startupProbe (failureThreshold x
+ * periodSeconds) plus ARCHIVE_ROLLOUT_MARGIN_SECONDS. A separate constant let the CP give up at 420 s while the pod's own window was 600 s
+ * (probe 47468267688): it stopped, and captured diagnostics, before the pod's startup window ended. Throws if the manifest has no such probe.
+ */
+export function archiveRolloutBudgetSeconds(renderedManifest: string): number {
+  const list = JSON.parse(renderedManifest) as { items: Array<{ kind: string; spec?: { template?: { spec?: { containers?: Array<{ name: string; startupProbe?: { failureThreshold?: number; periodSeconds?: number } }> } } } }> };
+  const dep = list.items.find((it) => it.kind === 'Deployment' && it.spec?.template?.spec?.containers?.some((c) => c.name === 'arc'));
+  const probe = dep?.spec?.template?.spec?.containers?.find((c) => c.name === 'arc')?.startupProbe;
+  if (!probe || !Number.isInteger(probe.failureThreshold) || !Number.isInteger(probe.periodSeconds)) {
+    throw new JobFailure('archive_probe_missing', 'the rendered archive Deployment has no startupProbe with failureThreshold and periodSeconds, so the rollout budget cannot be derived. Nothing was waited on.');
+  }
+  return (probe.failureThreshold as number) * (probe.periodSeconds as number) + ARCHIVE_ROLLOUT_MARGIN_SECONDS;
+}
 
 const SLUG = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])$/;
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -267,6 +292,8 @@ export function renderDicomManifest(i: RenderInput): string {
         spec: {
           replicas: 1,
           strategy: { type: 'Recreate' },
+          // The default (600 s) equals the startup window, so a pod that used all of it was already judged failed. Window + margin.
+          progressDeadlineSeconds: ARCHIVE_STARTUP_FAILURES * ARCHIVE_PROBE_PERIOD + ARCHIVE_ROLLOUT_MARGIN_SECONDS,
           selector: { matchLabels: { app: n.archive } },
           template: {
             metadata: { labels: archivePod },
@@ -314,7 +341,7 @@ export function renderDicomManifest(i: RenderInput): string {
                   // /rs/instances/count runs a DB COUNT over the Entra-token JDBC datasource; the first call also pays token acquisition and
                   // Hibernate init, and the Kubernetes default timeoutSeconds of 1 s failed it ("Client.Timeout exceeded while awaiting headers",
                   // probe 47407995974). startupProbe judges the boot (up to 60 x 10 s = 10 min) so readiness only runs on a started archive.
-                  startupProbe: { httpGet: { path: ARCHIVE_PROBE_PATH, port: ARCHIVE_PORT }, periodSeconds: ARCHIVE_PROBE_PERIOD, timeoutSeconds: ARCHIVE_PROBE_TIMEOUT, failureThreshold: ARCHIVE_STARTUP_FAILURES },
+                  startupProbe: archiveStartupProbe(),
                   readinessProbe: { httpGet: { path: ARCHIVE_PROBE_PATH, port: ARCHIVE_PORT }, periodSeconds: ARCHIVE_PROBE_PERIOD, timeoutSeconds: ARCHIVE_PROBE_TIMEOUT, failureThreshold: 3 },
                   resources: { requests: { cpu: '1', memory: '5Gi' }, limits: { memory: '6Gi' } },
                   volumeMounts: [{ name: 'storage', mountPath: '/storage' }],
@@ -428,6 +455,8 @@ export interface PgStepLike {
   db: string;
   sql: string;
   requireDb?: string;
+  /** The SQL travels gzip+base64 and the Job decodes it (too large to send inline). */
+  gz?: boolean;
 }
 
 const DB_NAME = /^lhds_[a-z0-9_]{1,40}$/;
@@ -461,6 +490,112 @@ export function readHashGrantSteps(db: string, role: string): PgStepLike[] {
       ].join('\n'),
     },
   ];
+}
+
+// ── the dcm4chee archive schema (vendored upstream SQL, dicom-archive-schema-sql.ts) ─────────────────────────────────────────────
+
+/** postgres-dcm4chee's own order: 10_create-psql, 20_create-fk-index, 30_create-case-insensitive-index. */
+export const ARCHIVE_SCHEMA_SQL = [CREATE_PSQL_SQL, CREATE_FK_INDEX_SQL, CREATE_CASE_INSENSITIVE_INDEX_SQL].join('\n');
+const namesIn = (re: RegExp): string[] => [...new Set([...CREATE_PSQL_SQL.matchAll(re)].map((m) => (m[1] as string).toLowerCase()))].sort();
+/** The tables / sequences the vendored SQL creates, LIFTED from it (never transcribed): the fingerprint of "this schema, this version" and the grant list. */
+export const ARCHIVE_TABLES: readonly string[] = namesIn(/^create table (\w+) \(/gim);
+export const ARCHIVE_SEQUENCES: readonly string[] = namesIn(/^create sequence (\w+) /gim);
+/** What the archive's runtime needs on its tables. No TRUNCATE, REFERENCES or TRIGGER, and nothing on dicom_content_hash from this grant. */
+export const ARCHIVE_TABLE_PRIVILEGES = ['SELECT', 'INSERT', 'UPDATE', 'DELETE'] as const;
+const sqlList = (xs: readonly string[]): string => `ARRAY[${xs.map((x) => `'${x}'`).join(', ')}]`;
+const tablesNotHash = `schemaname = 'public' AND tablename <> '${CONTENT_HASH_TABLE}'`;
+
+/**
+ * Create the archive schema when, and only when, the tenant database holds NO archive table; then grant the identity DML on exactly the
+ * archive tables and USAGE on exactly its sequences. One psql run decides from the catalog (\\gset + \\if), so the apply is a single
+ * transaction (a failure rolls the whole schema back, never half of it) and an existing schema is NEVER altered:
+ *   absent   -> BEGIN; <upstream SQL>; COMMIT   (LOOM_ARC_SCHEMA=applied)
+ *   present  -> the exact table set of this version: nothing is created (LOOM_ARC_SCHEMA=present), the grants are (re)applied
+ *   conflict -> some other table set (a different version, or a partial schema): NOTHING is touched, no grant (LOOM_ARC_SCHEMA=conflict)
+ * Sent gzip+base64 (gz): the SQL is ~41 KB and travels inside a runCommand body and a Job env var.
+ */
+export function archiveSchemaSteps(db: string, role: string): PgStepLike[] {
+  if (!DB_NAME.test(db)) throw new JobFailure('bad_database_name', 'refusing a malformed tenant database name; nothing was sent');
+  if (!IDENTITY_NAME.test(role)) throw new JobFailure('bad_principal_name', 'refusing a malformed PostgreSQL principal name; nothing was sent');
+  const n = ARCHIVE_TABLES.length;
+  const sql = [
+    `SELECT (count(*) = 0) AS loom_absent, (count(*) = ${n} AND count(*) FILTER (WHERE tablename = ANY(${sqlList(ARCHIVE_TABLES)})) = ${n}) AS loom_present FROM pg_tables WHERE ${tablesNotHash} \\gset`,
+    `SELECT (:'loom_absent'::boolean OR :'loom_present'::boolean) AS loom_ok \\gset`,
+    '\\if :loom_absent',
+    'BEGIN;',
+    ARCHIVE_SCHEMA_SQL.trimEnd(),
+    'COMMIT;',
+    '\\echo LOOM_ARC_SCHEMA=applied',
+    '\\elif :loom_present',
+    '\\echo LOOM_ARC_SCHEMA=present',
+    '\\else',
+    '\\echo LOOM_ARC_SCHEMA=conflict',
+    '\\endif',
+    '\\if :loom_ok',
+    `GRANT ${ARCHIVE_TABLE_PRIVILEGES.join(', ')} ON TABLE ${ARCHIVE_TABLES.map((t) => `public.${t}`).join(', ')} TO "${role}";`,
+    `GRANT USAGE ON SEQUENCE ${ARCHIVE_SEQUENCES.map((s) => `public.${s}`).join(', ')} TO "${role}";`,
+    '\\endif',
+    '',
+  ].join('\n');
+  return [{ db, sql, gz: true }];
+}
+
+/** Markers only. LOOM_ARC_READ=1 proves the step ran (a skipped step prints LOOM_SKIPPED_n instead). */
+export function readArchiveSchemaSteps(db: string, role: string): PgStepLike[] {
+  if (!DB_NAME.test(db)) throw new JobFailure('bad_database_name', 'refusing a malformed tenant database name; nothing was sent');
+  if (!IDENTITY_NAME.test(role)) throw new JobFailure('bad_principal_name', 'refusing a malformed PostgreSQL principal name; nothing was sent');
+  const roleHas = `EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${role}')`;
+  const privs = (list: readonly string[]) => `unnest(ARRAY[${list.map((p) => `'${p}'`).join(', ')}]) AS p`;
+  return [
+    {
+      db,
+      requireDb: db,
+      sql: [
+        `SELECT 'LOOM_ARC_READ=1';`,
+        `SELECT 'LOOM_ARC_TABLE=' || tablename FROM pg_tables WHERE ${tablesNotHash} ORDER BY tablename;`,
+        // A missing role reads as "every privilege missing": has_*_privilege raises on an unknown role, CASE fixes the evaluation order.
+        `SELECT 'LOOM_ARC_PRIV_GAP=' || t || ':' || p FROM unnest(${sqlList(ARCHIVE_TABLES)}) AS t CROSS JOIN ${privs(ARCHIVE_TABLE_PRIVILEGES)} WHERE to_regclass('public.' || t) IS NOT NULL AND CASE WHEN ${roleHas} THEN NOT has_table_privilege('${role}', 'public.' || t, p) ELSE true END ORDER BY 1;`,
+        `SELECT 'LOOM_ARC_EXCESS=' || t || ':' || p FROM unnest(${sqlList(ARCHIVE_TABLES)}) AS t CROSS JOIN ${privs(['TRUNCATE', 'REFERENCES', 'TRIGGER'])} WHERE to_regclass('public.' || t) IS NOT NULL AND CASE WHEN ${roleHas} THEN has_table_privilege('${role}', 'public.' || t, p) ELSE false END ORDER BY 1;`,
+        `SELECT 'LOOM_ARC_SEQ_GAP=' || s FROM unnest(${sqlList(ARCHIVE_SEQUENCES)}) AS s WHERE to_regclass('public.' || s) IS NOT NULL AND CASE WHEN ${roleHas} THEN NOT has_sequence_privilege('${role}', 'public.' || s, 'USAGE') ELSE true END ORDER BY 1;`,
+      ].join('\n'),
+    },
+  ];
+}
+
+export interface ArchiveSchemaReadback {
+  /** Every public table except dicom_content_hash. */
+  tables: string[];
+  /** `<table>:<privilege>` the identity lacks on an archive table that exists. */
+  privilegeGaps: string[];
+  /** `<table>:<privilege>` the identity holds beyond DML. */
+  excess: string[];
+  /** Archive sequences the identity cannot USAGE. */
+  sequenceGaps: string[];
+}
+
+/** absent = no archive table; present = EXACTLY the table set of this vendored version; conflict = anything else (never altered). */
+export function archiveSchemaState(tables: readonly string[]): 'absent' | 'present' | 'conflict' {
+  if (tables.length === 0) return 'absent';
+  const have = new Set(tables);
+  return have.size === ARCHIVE_TABLES.length && ARCHIVE_TABLES.every((t) => have.has(t)) ? 'present' : 'conflict';
+}
+
+export function archiveSchemaConflict(tables: readonly string[]): string {
+  const have = new Set(tables);
+  const missing = ARCHIVE_TABLES.filter((t) => !have.has(t));
+  const extra = tables.filter((t) => !ARCHIVE_TABLES.includes(t));
+  return `the tenant database holds ${tables.length} table(s) in public besides ${CONTENT_HASH_TABLE}, which is not the ${ARCHIVE_TABLES.length}-table dcm4chee-arc ${ARCHIVE_SCHEMA_VERSION} schema (missing: ${missing.slice(0, 5).join(',') || 'none'}${missing.length > 5 ? ',...' : ''}; unexpected: ${extra.slice(0, 5).join(',') || 'none'}${extra.length > 5 ? ',...' : ''}). It was NOT altered and no grant was made. A schema of another version or a partial one needs a reviewed migration; refusing is the safe state.`;
+}
+
+/** What is wrong with the grants, once the schema is present. Empty = exactly the intended access. */
+export function assessArchiveSchema(rb: ArchiveSchemaReadback): string[] {
+  const p: string[] = [];
+  const state = archiveSchemaState(rb.tables);
+  if (state !== 'present') p.push(`the archive schema reads back as ${state} (${rb.tables.length} of ${ARCHIVE_TABLES.length} tables)`);
+  if (rb.privilegeGaps.length > 0) p.push(`the identity lacks ${rb.privilegeGaps.slice(0, 4).join(',')}${rb.privilegeGaps.length > 4 ? `,... (${rb.privilegeGaps.length} total)` : ''}`);
+  if (rb.sequenceGaps.length > 0) p.push(`the identity lacks USAGE on ${rb.sequenceGaps.length} archive sequence(s), first ${rb.sequenceGaps[0]}`);
+  if (rb.excess.length > 0) p.push(`the identity holds more than DML on the archive tables: ${rb.excess.slice(0, 4).join(',')}`);
+  return p;
 }
 
 export interface DicomAccessReadback {
@@ -497,6 +632,9 @@ export interface DicomEngineHost {
   ensureDatabaseAccess(i: { tenantId: string; databaseName: string; roleName: string; principalId: string }): Promise<void>;
   readDatabaseAccess(tenantId: string, roleName: string, databaseName: string): Promise<DicomAccessReadback>;
   removeDatabaseAccess(tenantId: string, roleName: string, databaseName: string): Promise<void>;
+  /** Create the dcm4chee archive schema if the database holds none, and grant the identity its DML. Throws archive_schema_conflict instead of altering a schema. */
+  ensureArchiveSchema(i: { tenantId: string; databaseName: string; roleName: string }): Promise<void>;
+  readArchiveSchema(tenantId: string, roleName: string, databaseName: string): Promise<ArchiveSchemaReadback>;
   /** Apply the manifest, create the LDAP secret if absent, and wait for the LDAP store to be ready. */
   applyEngine(spec: DicomEngineSpec): Promise<void>;
   /** Run the refresher pod once and return whether the descriptor was newly created. Throws unless the read-back markers were printed. */
@@ -588,6 +726,18 @@ export function ensureEngineHandler(deps: DicomEngineJobDeps): JobHandler {
       const wrong = assessAccess(rb, spec);
       await ctx.receipt('access.readback', `problems=${wrong.length} privileges=${rb.tablePrivileges.join('+')} updatable=${rb.updatableColumns.join('+')}`);
       if (wrong.length > 0) throw new JobFailure('readback_mismatch', `the database access of ${spec.identity.name} does not read back as intended: ${wrong.join('; ')}. The engine was NOT delivered.`);
+
+      // 2b. The archive schema, BEFORE the archive starts: the image ships none, so without this every archive query is an HTTP 500.
+      let sb = await deps.engine.readArchiveSchema(tenant.id, spec.identity.name, spec.databaseName);
+      if (archiveSchemaState(sb.tables) === 'conflict') throw new JobFailure('archive_schema_conflict', `${archiveSchemaConflict(sb.tables)} The engine was NOT delivered.`);
+      if (assessArchiveSchema(sb).length > 0) {
+        await deps.engine.ensureArchiveSchema({ tenantId: tenant.id, databaseName: spec.databaseName, roleName: spec.identity.name });
+        await ctx.receipt('archive.schema.ensured', `version=${ARCHIVE_SCHEMA_VERSION} database=${spec.databaseName} role=${spec.identity.name}`);
+        sb = await deps.engine.readArchiveSchema(tenant.id, spec.identity.name, spec.databaseName);
+      }
+      const schemaProblems = assessArchiveSchema(sb);
+      await ctx.receipt('archive.schema.readback', `problems=${schemaProblems.length} tables=${sb.tables.length}/${ARCHIVE_TABLES.length} privilegeGaps=${sb.privilegeGaps.length} sequenceGaps=${sb.sequenceGaps.length} excess=${sb.excess.length}`);
+      if (schemaProblems.length > 0) throw new JobFailure('readback_mismatch', `the dcm4chee archive schema of ${spec.databaseName} does not read back as intended: ${schemaProblems.join('; ')}. The engine was NOT delivered.`);
 
       // 3. The engine objects, then the descriptor, then the archive.
       await deps.engine.applyEngine(spec);
