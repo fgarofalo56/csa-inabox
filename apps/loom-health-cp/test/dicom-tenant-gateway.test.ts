@@ -14,6 +14,8 @@ import {
   ENSURE_ENGINE_KIND,
   renderArchivePolicy,
   TEARDOWN_KIND,
+  ARCHIVE_TABLES,
+  type ArchiveSchemaReadback,
   type DicomAccessReadback,
   type DicomEngineHost,
   type DicomEngineRead,
@@ -288,6 +290,11 @@ class Engine implements DicomEngineHost {
   }
   async readDatabaseAccess(): Promise<DicomAccessReadback> {
     return this.access;
+  }
+  // The archive schema is the same in every gateway scenario: present, exactly this version's tables, granted.
+  async ensureArchiveSchema(): Promise<void> {}
+  async readArchiveSchema(): Promise<ArchiveSchemaReadback> {
+    return { tables: [...ARCHIVE_TABLES], privilegeGaps: [], excess: [], sequenceGaps: [] };
   }
   async removeDatabaseAccess(): Promise<void> {
     this.calls.push('removeAccess');

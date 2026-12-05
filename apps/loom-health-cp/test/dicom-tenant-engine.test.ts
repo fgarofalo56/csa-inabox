@@ -8,6 +8,9 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
+  archiveRolloutBudgetSeconds,
+  ARCHIVE_TABLES,
+  type ArchiveSchemaReadback,
   assessAccess,
   dicomEngineHandlers,
   dicomEnsureKind,
@@ -290,6 +293,18 @@ class FakeEngine implements DicomEngineHost {
     if (this.readFailure) throw this.readFailure;
     return this.access;
   }
+  /** The archive schema as the database holds it. An empty database; a test sets another shape to prove each refusal. */
+  schema: ArchiveSchemaReadback = { tables: [], privilegeGaps: [], excess: [], sequenceGaps: [] };
+  /** What ensureArchiveSchema produces. A test sets a wrong shape to prove the read-back is not trusted blindly. */
+  afterSchemaEnsure: ArchiveSchemaReadback = { tables: [...ARCHIVE_TABLES], privilegeGaps: [], excess: [], sequenceGaps: [] };
+  async ensureArchiveSchema(): Promise<void> {
+    this.calls.push('ensureSchema');
+    this.schema = this.afterSchemaEnsure;
+  }
+  async readArchiveSchema(): Promise<ArchiveSchemaReadback> {
+    this.calls.push('readSchema');
+    return this.schema;
+  }
   async removeDatabaseAccess(): Promise<void> {
     this.calls.push('removeAccess');
     this.access = { roleExists: false, ...(this.afterRemoveDatabaseExists === undefined ? {} : { databaseExists: this.afterRemoveDatabaseExists }), connectableDatabases: [], tablePrivileges: [], updatableColumns: [] };
@@ -354,12 +369,12 @@ describe('dicom-tenant.ensure-engine', () => {
     const { engine, run } = jobsRig();
     const job = await run(ENSURE_ENGINE_KIND, 'k1');
     expect(job.state, JSON.stringify(job.error)).toBe('succeeded');
-    expect(engine.calls).toEqual(['readAccess', 'ensureAccess', 'readAccess', 'apply', 'sync', 'rollout', 'applyGateway', 'rolloutGateway', 'readEngine']);
+    expect(engine.calls).toEqual(['readAccess', 'ensureAccess', 'readAccess', 'readSchema', 'ensureSchema', 'readSchema', 'apply', 'sync', 'rollout', 'applyGateway', 'rolloutGateway', 'readEngine']);
     expect(engine.restarts).toEqual([true]); // breaks if a freshly created descriptor does not restart the archive
     expect(engine.specs[0]?.identity).toEqual({ name: IDN, clientId: CLIENT, principalId: PRINCIPAL });
     expect(engine.specs[0]?.blob.endpoint).toBe(`https://${ACCT}.blob.core.windows.net`);
     const steps = job.receipts.map((r) => r.step);
-    expect(steps).toEqual(expect.arrayContaining(['container.unchanged', 'access.ensured', 'access.readback', 'engine.applied', 'descriptor.synced', 'engine.readback']));
+    expect(steps).toEqual(expect.arrayContaining(['container.unchanged', 'access.ensured', 'access.readback', 'archive.schema.ensured', 'archive.schema.readback', 'engine.applied', 'descriptor.synced', 'engine.readback']));
     expect(JSON.stringify(job.receipts)).not.toMatch(/password|eyJ|token=|sig=/i);
   });
 
@@ -383,6 +398,57 @@ describe('dicom-tenant.ensure-engine', () => {
     expect(job.error?.code).toBe('readback_mismatch');
     expect(job.error?.message).toContain('[DELETE,INSERT,SELECT]');
     expect(engine.calls).not.toContain('apply'); // breaks if the engine is delivered on an unproven grant
+  });
+
+  it('archive schema: runs AFTER the access grant and BEFORE the engine is applied (red if the archive can start on an empty database)', async () => {
+    const { engine, run } = jobsRig();
+    await run(ENSURE_ENGINE_KIND, 'k1');
+    expect(engine.calls.indexOf('ensureSchema')).toBeGreaterThan(engine.calls.indexOf('ensureAccess'));
+    expect(engine.calls.indexOf('ensureSchema')).toBeLessThan(engine.calls.indexOf('apply'));
+  });
+
+  it('archive schema: a database that already holds exactly this schema with the grants is NOT re-applied (self-heal never re-runs DDL)', async () => {
+    const { engine, run } = jobsRig();
+    engine.schema = { tables: [...ARCHIVE_TABLES], privilegeGaps: [], excess: [], sequenceGaps: [] };
+    const job = await run(ENSURE_ENGINE_KIND, 'k1');
+    expect(job.state, JSON.stringify(job.error)).toBe('succeeded');
+    expect(engine.calls).not.toContain('ensureSchema'); // breaks if every ensure re-applies
+    expect(engine.calls).toContain('apply'); // positive control: the job still delivered the engine
+  });
+
+  it('archive schema: present but a grant is missing re-applies the step ONCE (the step is idempotent), then reads back clean', async () => {
+    const { engine, run } = jobsRig();
+    engine.schema = { tables: [...ARCHIVE_TABLES], privilegeGaps: ['patient:DELETE'], excess: [], sequenceGaps: [] };
+    const job = await run(ENSURE_ENGINE_KIND, 'k1');
+    expect(job.state, JSON.stringify(job.error)).toBe('succeeded');
+    expect(engine.calls.filter((c) => c === 'ensureSchema')).toHaveLength(1);
+    expect(JSON.stringify(job.receipts)).toContain('tables=41/41');
+  });
+
+  it('archive schema: ANOTHER table set (partial, or another version) is refused untouched: no ensure, no engine, a message that says nothing was altered', async () => {
+    const { engine, run } = jobsRig();
+    engine.schema = { tables: ARCHIVE_TABLES.slice(1), privilegeGaps: [], excess: [], sequenceGaps: [] }; // one table short of the version
+    const job = await run(ENSURE_ENGINE_KIND, 'k1');
+    expect(job.error?.code).toBe('archive_schema_conflict');
+    expect(job.error?.message).toContain('NOT altered');
+    expect(engine.calls).not.toContain('ensureSchema'); // breaks if a partial schema is "completed" by running the create script over it
+    expect(engine.calls).not.toContain('apply');
+  });
+
+  it('archive schema: a read-back that still shows a missing grant after the ensure fails closed, delivering no engine', async () => {
+    const { engine, run } = jobsRig();
+    engine.afterSchemaEnsure = { tables: [...ARCHIVE_TABLES], privilegeGaps: ['instance:INSERT'], excess: [], sequenceGaps: [] };
+    const job = await run(ENSURE_ENGINE_KIND, 'k1');
+    expect(job.error?.code).toBe('readback_mismatch');
+    expect(job.error?.message).toContain('instance:INSERT');
+    expect(engine.calls).not.toContain('apply');
+  });
+
+  it('archive schema: an over-grant (TRUNCATE) read back after the ensure fails closed', async () => {
+    const { engine, run } = jobsRig();
+    engine.afterSchemaEnsure = { tables: [...ARCHIVE_TABLES], privilegeGaps: [], excess: ['patient:TRUNCATE'], sequenceGaps: [] };
+    expect((await run(ENSURE_ENGINE_KIND, 'k1')).error?.message).toContain('more than DML');
+    expect(engine.calls).not.toContain('apply');
   });
 
   it('refuses a tenant manifest without the DICOM identity, naming the redeploy, delivering nothing', async () => {

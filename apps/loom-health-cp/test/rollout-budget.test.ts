@@ -148,7 +148,7 @@ function expectClientBudgetCoversEveryWait(sent: Array<{ cmd: string; opts: RunC
 }
 
 describe('hosts: rollout waits', () => {
-  it('archive rollout: restart is its own command, then 420 s of bounded chunks, each declaring its timeout to the client', async () => {
+  it('archive rollout: restart is its own command, then the derived budget in bounded chunks, each declaring its timeout to the client', async () => {
     const { host, sent } = dicomHost((cmd) => (cmd.includes('rollout status') ? { exitCode: 0, logs: 'ok' } : { exitCode: 0, logs: '' }));
     await host.rolloutArchive(spec(), true);
     expect(sent[0]?.cmd).toMatch(/^kubectl rollout restart deployment\//);
@@ -156,13 +156,13 @@ describe('hosts: rollout waits', () => {
     expectClientBudgetCoversEveryWait(sent);
   });
 
-  it('archive rollout that stays incomplete for 420 s sends exactly 4 waits and says INCOMPLETE, not failed', async () => {
+  it('archive rollout that stays incomplete for its derived 720 s sends exactly 6 waits and says INCOMPLETE, not failed', async () => {
     const { host, sent } = dicomHost((cmd) => (cmd.includes('rollout status') ? { exitCode: 1, logs: TIMER } : { exitCode: 0, logs: '' }));
     const err = (await host.rolloutArchive(spec(), false).catch((e: unknown) => e)) as Error & { code: string };
-    expect(sent.filter((s) => s.cmd.includes('rollout status'))).toHaveLength(4);
+    expect(sent.filter((s) => s.cmd.includes('rollout status'))).toHaveLength(6);
     expect(err.code).toBe('dicom_archive_rollout_failed');
     // The message must claim only what was measured: kubectl's timer ran out, Kubernetes never reported a failure.
-    expect(err.message).toContain('still not ready after 420 s');
+    expect(err.message).toContain('still not ready after 720 s');
     expect(err.message).toContain('did not report the rollout as failed');
     expect(err.message).not.toContain('reported a failed rollout');
   });
