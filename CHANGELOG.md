@@ -25,6 +25,17 @@ This file is maintained automatically by
 [Conventional Commits](https://www.conventionalcommits.org/). See
 [RELEASE.md](RELEASE.md) for the release process.
 
+## [0.125.2](https://github.com/fgarofalo56/csa-inabox/compare/csa-inabox-v0.125.1...csa-inabox-v0.125.2) (2026-12-05)
+
+
+### Bug Fixes
+
+* **health:** a stalled DICOM rollout self-diagnoses (pod events, readiness failure, container log tails) ([#5651](https://github.com/fgarofalo56/csa-inabox/issues/5651)) ([460ba16](https://github.com/fgarofalo56/csa-inabox/commit/460ba16e62aca8b72abf071322dd80809273aa2c)), closes [#5555](https://github.com/fgarofalo56/csa-inabox/issues/5555)
+* **lhds:** create and grant the dcm4chee archive schema on the stamp PG; rollout budget covers the startup window ([#5656](https://github.com/fgarofalo56/csa-inabox/issues/5656)) ([cb4e5bc](https://github.com/fgarofalo56/csa-inabox/commit/cb4e5bcb76ffbc049122b391a9a8dc732707ff4e))
+* **lhds:** dcm4chee archive gets its own Postgres schema so it coexists with HAPI FHIR in the tenant DB ([#5657](https://github.com/fgarofalo56/csa-inabox/issues/5657)) ([7b068fe](https://github.com/fgarofalo56/csa-inabox/commit/7b068fe5b06bf9c51b14a60414a5d86efdd4804f))
+* **lhds:** DICOM delivery never reloads a not-yet-started archive; realistic archive readiness during first boot ([#5654](https://github.com/fgarofalo56/csa-inabox/issues/5654)) ([09c877c](https://github.com/fgarofalo56/csa-inabox/commit/09c877c87af847d9f845c8936eac0b52f1f3658d)), closes [#5555](https://github.com/fgarofalo56/csa-inabox/issues/5555)
+* **lhds:** DICOM harden init writes dcmAcceptedCallingAETitle on a schema-valid entry ([#5653](https://github.com/fgarofalo56/csa-inabox/issues/5653)) ([bcc9445](https://github.com/fgarofalo56/csa-inabox/commit/bcc944577820a31824c9cd7e99019be35327d652)), closes [#5555](https://github.com/fgarofalo56/csa-inabox/issues/5555)
+
 ## [0.125.1](https://github.com/fgarofalo56/csa-inabox/compare/csa-inabox-v0.125.0...csa-inabox-v0.125.1) (2026-12-04)
 
 
