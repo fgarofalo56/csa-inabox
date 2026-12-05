@@ -180,9 +180,10 @@ export class RunCommandDicomEngineHost implements DicomEngineHost {
 
   async ensureArchiveSchema(i: { tenantId: string; databaseName: string; roleName: string }): Promise<void> {
     const logs = await this.o.pg.runPgJob(i.tenantId, archiveSchemaSteps(i.databaseName, i.roleName));
-    const st = /^LOOM_ARC_SCHEMA=(applied|present|conflict)$/m.exec(logs)?.[1];
+    const st = /^LOOM_ARC_SCHEMA=(applied|present|conflict|legacy_public)$/m.exec(logs)?.[1];
     if (!st) throw new JobFailure('pg_job_unproven', 'the archive schema job completed but printed no LOOM_ARC_SCHEMA line, so whether the schema was applied is NOT established');
     // The Job never alters a conflicting schema and makes no grant; failing here keeps the message true.
+    if (st === 'legacy_public') throw new JobFailure('archive_schema_legacy_public', 'the tenant database holds the dcm4chee archive tables in the public schema (an earlier release); the Job changed nothing and granted nothing. Destroy and recreate a synthetic/dev tenant, or migrate the tables with ALTER TABLE ... SET SCHEMA dcm4chee. The engine was NOT delivered.');
     if (st === 'conflict') throw new JobFailure('archive_schema_conflict', 'the tenant database holds tables that are not the dcm4chee-arc schema of this version; the Job changed nothing and granted nothing. The engine was NOT delivered.');
   }
 
@@ -192,6 +193,7 @@ export class RunCommandDicomEngineHost implements DicomEngineHost {
     const all = (re: RegExp): string[] => [...logs.matchAll(re)].map((m) => m[1] as string);
     return {
       tables: all(/^LOOM_ARC_TABLE=(\S+)$/gm),
+      legacyPublicTables: all(/^LOOM_ARC_LEGACY=(\S+)$/gm),
       privilegeGaps: all(/^LOOM_ARC_PRIV_GAP=(\S+)$/gm),
       excess: all(/^LOOM_ARC_EXCESS=(\S+)$/gm),
       sequenceGaps: all(/^LOOM_ARC_SEQ_GAP=(\S+)$/gm),

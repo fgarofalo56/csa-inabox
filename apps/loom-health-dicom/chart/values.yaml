@@ -42,7 +42,7 @@ postgres:
   host: tenant-pg.invalid    # placeholder (RFC 6761, never resolves): the stamp pipeline MUST override
   database: pacsdb
   # NO leading "?": the image setenv.sh prepends one to any non-empty value (a doubled "??" silently drops sslmode).
-  jdbcParams: "sslmode=require"
+  jdbcParams: "sslmode=require&currentSchema=dcm4chee"
 
 archive:
   javaOpts: "-Xms256m -Xmx4g -XX:MetaspaceSize=96M -XX:MaxMetaspaceSize=256m -Djava.net.preferIPv4Stack=true -Djboss.modules.system.pkgs=org.jboss.byteman -Djava.awt.headless=true -Duser.timezone=UTC"

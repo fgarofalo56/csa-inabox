@@ -18,6 +18,7 @@ import {
   ARCHIVE_TABLES,
   ARCHIVE_TABLE_PRIVILEGES,
   archiveRolloutBudgetSeconds,
+  archiveLegacyPublicMessage,
   archiveSchemaConflict,
   archiveSchemaState,
   archiveSchemaSteps,
@@ -79,46 +80,61 @@ describe('archiveSchemaSteps', () => {
   const sql = step?.sql ?? '';
   const branch = (from: string, to: string): string => sql.slice(sql.indexOf(from) + from.length, sql.indexOf(to));
 
-  it('is ONE gzip step in the tenant database; the vendored SQL sits ONLY in the absent branch, inside a transaction', () => {
+  it('is ONE gzip step in the tenant database; the vendored SQL sits ONLY in the fresh branch, inside a transaction that creates the schema and sets search_path FIRST', () => {
     expect(archiveSchemaSteps(DB, ROLE)).toHaveLength(1);
     expect(step?.db).toBe(DB);
     expect(step?.gz).toBe(true);
-    const absent = branch('\\if :loom_absent\n', '\\elif :loom_present');
-    expect(absent.startsWith('BEGIN;\n')).toBe(true);
-    expect(absent).toContain(ARCHIVE_SCHEMA_SQL.trimEnd());
-    expect(absent.trimEnd().endsWith('COMMIT;\n\\echo LOOM_ARC_SCHEMA=applied')).toBe(true);
-    // the SQL appears exactly once in the whole script: red if it is also run on the present/conflict branches
+    const fresh = branch('\\if :loom_fresh\n', '\\elif :loom_present');
+    // BREAKS when: the SQL runs without search_path (it would create the 41 tables in public, beside HAPI's), or the CREATE SCHEMA / SET LOCAL move after it.
+    expect(fresh.startsWith('BEGIN;\nCREATE SCHEMA IF NOT EXISTS dcm4chee AUTHORIZATION CURRENT_USER;\nSET LOCAL search_path = dcm4chee;\n')).toBe(true);
+    expect(fresh).toContain(ARCHIVE_SCHEMA_SQL.trimEnd());
+    expect(fresh.trimEnd().endsWith('COMMIT;\n\\echo LOOM_ARC_SCHEMA=applied')).toBe(true);
+    // the SQL appears exactly once in the whole script: red if it is also run on the present/legacy/conflict branches
     expect(sql.split(CREATE_PSQL_SQL.trimEnd()).length - 1).toBe(1);
   });
 
-  it('never alters, drops or truncates anything outside the vendored text; the present and conflict branches only echo', () => {
+  it('the decision counts ONLY the dcm4chee schema: the present/absent query never reads public tables in bulk (HAPI bt2_* in public must not conflict)', () => {
+    const first = sql.split('\n')[0] ?? '';
+    // BREAKS when: the presence check goes back to schemaname = 'public' (HAPI's tables then count as "unexpected" and the archive refuses).
+    expect(first).toContain("FROM pg_tables WHERE schemaname = 'dcm4chee' \\gset");
+    expect(first).not.toContain("'public'");
+    // the only public read is the NAME-matched legacy probe, which HAPI's names cannot satisfy
+    const pub = sql.split('\n').filter((l) => l.includes("schemaname = 'public'"));
+    expect(pub).toHaveLength(1);
+    expect(pub[0]).toContain('tablename = ANY(');
+  });
+
+  it('never alters, drops or truncates anything outside the vendored text; the present, legacy and conflict branches only echo', () => {
     const wrapper = sql.replace(ARCHIVE_SCHEMA_SQL.trimEnd(), '');
     expect(wrapper).not.toMatch(/\b(alter|drop|truncate|delete\s+from|revoke)\b/i);
-    expect(branch('\\elif :loom_present\n', '\\else')).toBe('\\echo LOOM_ARC_SCHEMA=present\n');
+    expect(branch('\\elif :loom_present\n', '\\elif :loom_legacy')).toBe('\\echo LOOM_ARC_SCHEMA=present\n');
+    expect(branch('\\elif :loom_legacy\n', '\\else')).toBe('\\echo LOOM_ARC_SCHEMA=legacy_public\n');
     expect(branch('\\else\n', '\\endif\n')).toBe('\\echo LOOM_ARC_SCHEMA=conflict\n');
   });
 
-  it('the grants run only when the schema is absent or exactly present (loom_ok), never on a conflict', () => {
+  it('the grants run only when the schema is fresh or exactly present (loom_ok), never on legacy_public or a conflict', () => {
     const tail = sql.slice(sql.indexOf('\\if :loom_ok'));
-    expect(tail).toMatch(/^\\if :loom_ok\nGRANT [^\n]+\nGRANT [^\n]+\n\\endif\n$/);
+    expect(tail).toMatch(/^\\if :loom_ok\nGRANT [^\n]+\nGRANT [^\n]+\nGRANT [^\n]+\n\\endif\n$/);
     expect(sql.indexOf('GRANT')).toBeGreaterThan(sql.indexOf('\\if :loom_ok')); // red if a GRANT is moved ahead of the guard
-    expect(sql).toContain(`(:'loom_absent'::boolean OR :'loom_present'::boolean) AS loom_ok`);
-    expect(sql).not.toMatch(/loom_ok.*loom_conflict/s);
+    expect(sql).toContain(`(:'loom_fresh'::boolean OR :'loom_present'::boolean) AS loom_ok`);
+    expect(sql).toContain(`(:'loom_absent'::boolean AND NOT :'loom_legacy_any'::boolean) AS loom_fresh`); // legacy tables in public must NOT read as fresh
   });
 
-  it('grants DML on EXACTLY the archive tables and USAGE on EXACTLY its sequences: nothing on dicom_content_hash, no ALL, no TRUNCATE', () => {
+  it('grants USAGE on the schema, DML on EXACTLY the archive tables and USAGE on EXACTLY its sequences, ALL schema-qualified: nothing on dicom_content_hash, no ALL, no CREATE', () => {
     const grants = sql.split('\n').filter((l) => l.startsWith('GRANT '));
-    expect(grants).toHaveLength(2);
-    const [tbl, seq] = grants as [string, string];
+    expect(grants).toHaveLength(3);
+    const [sch, tbl, seq] = grants as [string, string, string];
+    expect(sch).toBe(`GRANT USAGE ON SCHEMA dcm4chee TO "${ROLE}";`);
     const m = /^GRANT (.+) ON TABLE (.+) TO "(.+)";$/.exec(tbl);
     expect(m?.[1]).toBe('SELECT, INSERT, UPDATE, DELETE');
     expect(ARCHIVE_TABLE_PRIVILEGES.join(', ')).toBe('SELECT, INSERT, UPDATE, DELETE');
-    expect((m?.[2] ?? '').split(', ')).toEqual(ARCHIVE_TABLES.map((t) => `public.${t}`));
+    // BREAKS when: any name loses its "dcm4chee." qualifier (it would then grant on a same-named table in whatever schema is first on the path).
+    expect((m?.[2] ?? '').split(', ')).toEqual(ARCHIVE_TABLES.map((t) => `dcm4chee.${t}`));
     expect(m?.[3]).toBe(ROLE);
     const s = /^GRANT (.+) ON SEQUENCE (.+) TO "(.+)";$/.exec(seq);
     expect(s?.[1]).toBe('USAGE');
-    expect((s?.[2] ?? '').split(', ')).toEqual(ARCHIVE_SEQUENCES.map((q) => `public.${q}`));
-    expect(grants.join('\n')).not.toMatch(/dicom_content_hash|\bALL\b|TRUNCATE|REFERENCES|TRIGGER|ON SCHEMA|ON DATABASE/i);
+    expect((s?.[2] ?? '').split(', ')).toEqual(ARCHIVE_SEQUENCES.map((q) => `dcm4chee.${q}`));
+    expect(grants.join('\n')).not.toMatch(/dicom_content_hash|\bALL\b|TRUNCATE|REFERENCES|TRIGGER|\bCREATE\b|ON DATABASE|public\./i);
   });
 
   it('refuses a name that could inject SQL, sending nothing', () => {
@@ -133,12 +149,16 @@ describe('archiveSchemaSteps', () => {
     expect(r?.sql).toContain(`SELECT 'LOOM_ARC_READ=1';`);
     expect(r?.sql).toMatch(/CASE WHEN EXISTS \(SELECT 1 FROM pg_roles WHERE rolname = '[^']+'\) THEN NOT has_table_privilege/);
     expect(r?.sql).toContain('LOOM_ARC_EXCESS='); // an over-grant is read back, not just a missing one
+    // BREAKS when: the read-back qualifies with public. instead of dcm4chee. (it would then inspect the wrong tables).
+    expect(r?.sql).not.toContain("'public.'");
+    expect(r?.sql).toContain("to_regclass('dcm4chee.' || t)");
+    expect(r?.sql).toContain("has_schema_privilege('" + ROLE + "', 'dcm4chee', 'CREATE')"); // CREATE on the schema is an excess
   });
 });
 
 describe('archive schema state and assessment', () => {
   const full = [...ARCHIVE_TABLES];
-  const ok = { tables: full, privilegeGaps: [], excess: [], sequenceGaps: [] };
+  const ok = { tables: full, legacyPublicTables: [] as string[], privilegeGaps: [], excess: [], sequenceGaps: [] };
 
   it('empty = absent; exactly the version table set = present; ANY other set = conflict', () => {
     expect(archiveSchemaState([])).toBe('absent');
@@ -147,6 +167,14 @@ describe('archive schema state and assessment', () => {
     expect(archiveSchemaState([...full, 'extra_from_another_version'])).toBe('conflict');
     expect(archiveSchemaState(['patient'])).toBe('conflict');
     expect(archiveSchemaState([...full.slice(1), 'zzz_other'])).toBe('conflict'); // same COUNT as present, different set: a count-only check passes it
+  });
+
+  it('the legacy_public message names the table count and the remediation, and says nothing was moved', () => {
+    const msg = archiveLegacyPublicMessage(['patient', 'study', 'series', 'task'], DB);
+    expect(msg).toContain('4 dcm4chee archive table(s) in the public schema');
+    expect(msg).toContain(DB);
+    expect(msg).toContain('Nothing was moved');
+    expect(msg).toContain('SET SCHEMA dcm4chee');
   });
 
   it('the conflict message names the counts and says nothing was altered (R7: only what was established)', () => {
@@ -219,8 +247,8 @@ function rig(pgLogs: string, script: (cmd: string) => { exitCode: number; logs: 
 
 describe('host: archive schema markers (R7: absence of a marker is "not established", never "fine")', () => {
   it('read-back parses tables, gaps and excess from the markers', async () => {
-    const { host } = rig(['LOOM_ARC_READ=1', 'LOOM_ARC_TABLE=patient', 'LOOM_ARC_TABLE=study', 'LOOM_ARC_PRIV_GAP=study:DELETE', 'LOOM_ARC_EXCESS=study:TRUNCATE', 'LOOM_ARC_SEQ_GAP=study_pk_seq', 'LOOM_PG_DONE=1'].join('\n'));
-    expect(await host.readArchiveSchema('acme-health', ROLE, DB)).toEqual({ tables: ['patient', 'study'], privilegeGaps: ['study:DELETE'], excess: ['study:TRUNCATE'], sequenceGaps: ['study_pk_seq'] });
+    const { host } = rig(['LOOM_ARC_READ=1', 'LOOM_ARC_TABLE=patient', 'LOOM_ARC_TABLE=study', 'LOOM_ARC_LEGACY=task', 'LOOM_ARC_PRIV_GAP=study:DELETE', 'LOOM_ARC_EXCESS=study:TRUNCATE', 'LOOM_ARC_SEQ_GAP=study_pk_seq', 'LOOM_PG_DONE=1'].join('\n'));
+    expect(await host.readArchiveSchema('acme-health', ROLE, DB)).toEqual({ tables: ['patient', 'study'], legacyPublicTables: ['task'], privilegeGaps: ['study:DELETE'], excess: ['study:TRUNCATE'], sequenceGaps: ['study_pk_seq'] });
   });
 
   it('a read-back that never ran (database absent: no LOOM_ARC_READ) throws pg_job_unproven instead of reading as an empty schema', async () => {
@@ -231,6 +259,7 @@ describe('host: archive schema markers (R7: absence of a marker is "not establis
   it('ensure: applied and present are accepted; a conflict throws archive_schema_conflict; no marker throws pg_job_unproven', async () => {
     await expect(rig('LOOM_ARC_SCHEMA=applied\nLOOM_PG_DONE=1').host.ensureArchiveSchema({ tenantId: 'acme-health', databaseName: DB, roleName: ROLE })).resolves.toBeUndefined();
     await expect(rig('LOOM_ARC_SCHEMA=present\nLOOM_PG_DONE=1').host.ensureArchiveSchema({ tenantId: 'acme-health', databaseName: DB, roleName: ROLE })).resolves.toBeUndefined();
+    await expect(rig('LOOM_ARC_SCHEMA=legacy_public\nLOOM_PG_DONE=1').host.ensureArchiveSchema({ tenantId: 'acme-health', databaseName: DB, roleName: ROLE })).rejects.toMatchObject({ code: 'archive_schema_legacy_public' });
     await expect(rig('LOOM_ARC_SCHEMA=conflict\nLOOM_PG_DONE=1').host.ensureArchiveSchema({ tenantId: 'acme-health', databaseName: DB, roleName: ROLE })).rejects.toMatchObject({ code: 'archive_schema_conflict' });
     await expect(rig('LOOM_PG_DONE=1').host.ensureArchiveSchema({ tenantId: 'acme-health', databaseName: DB, roleName: ROLE })).rejects.toMatchObject({ code: 'pg_job_unproven' });
   });

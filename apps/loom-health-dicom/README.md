@@ -91,6 +91,6 @@ other table set (another version, or a partial schema) is refused untouched, nev
 The stamp PostgreSQL has password auth disabled. The image bakes the Azure identity JDBC extension
 (`jdbc-auth.lock.tsv`, sha256-pinned, `azure-identity-extensions` 1.3.1) as resource-roots of WildFly's
 `org.postgresql` module, so pgjdbc loads `authenticationPluginClassName` from its own class loader. The control plane
-renders `POSTGRES_JDBC_PARAMS=sslmode=require&authenticationPluginClassName=...` (no leading `?`: `setenv.sh` adds one)
+renders `POSTGRES_JDBC_PARAMS=sslmode=require&currentSchema=dcm4chee&authenticationPluginClassName=...` (the archive owns the `dcm4chee` schema; the tenant FHIR engine keeps `public`) (no leading `?`: `setenv.sh` adds one)
 and `POSTGRES_USER=<tenant identity>`; the token comes from the pod workload identity. `scripts/verify-jdbc-auth.sh <image>`
 proves the wiring without Azure.

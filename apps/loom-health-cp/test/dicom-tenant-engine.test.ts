@@ -100,9 +100,11 @@ describe('rendered manifest', () => {
     expect(env.POSTGRES_USER).toBe(IDN);
     // Whole-string equality (no substring probes). BREAKS when: the plugin parameter is dropped, sslmode changes, a password parameter is added,
     // or a leading "?" returns (the image's setenv.sh adds its own, and "??sslmode=" makes pgjdbc silently ignore sslmode).
-    expect(env.POSTGRES_JDBC_PARAMS).toBe(`sslmode=require&authenticationPluginClassName=${JDBC_AUTH_PLUGIN}`);
+    expect(env.POSTGRES_JDBC_PARAMS).toBe(`sslmode=require&currentSchema=dcm4chee&authenticationPluginClassName=${JDBC_AUTH_PLUGIN}`);
     const params = new URLSearchParams(env.POSTGRES_JDBC_PARAMS);
-    expect([...params.keys()]).toEqual(['sslmode', 'authenticationPluginClassName']); // positive: both present; the absence of "password" is this exact list
+    expect([...params.keys()]).toEqual(['sslmode', 'currentSchema', 'authenticationPluginClassName']); // positive: both present; the absence of "password" is this exact list
+    // BREAKS when: currentSchema is dropped or points elsewhere (the archive would then read/write public, where HAPI's tables live).
+    expect(params.get('currentSchema')).toBe('dcm4chee');
     expect(params.get('authenticationPluginClassName')).toBe('com.azure.identity.extensions.jdbc.postgresql.AzurePostgresqlAuthenticationPlugin'); // literal, not the imported const: renaming the const must not move the test
     // BREAKS when: POSTGRES_PASSWORD is unset or empty (setenv.sh then injects the well-known default "pacs" into the PHI pod), is "pacs", or is a secretKeyRef.
     // The literal is asserted, not the imported constant, so changing the constant cannot move the test.
@@ -294,9 +296,9 @@ class FakeEngine implements DicomEngineHost {
     return this.access;
   }
   /** The archive schema as the database holds it. An empty database; a test sets another shape to prove each refusal. */
-  schema: ArchiveSchemaReadback = { tables: [], privilegeGaps: [], excess: [], sequenceGaps: [] };
+  schema: ArchiveSchemaReadback = { tables: [], legacyPublicTables: [], privilegeGaps: [], excess: [], sequenceGaps: [] };
   /** What ensureArchiveSchema produces. A test sets a wrong shape to prove the read-back is not trusted blindly. */
-  afterSchemaEnsure: ArchiveSchemaReadback = { tables: [...ARCHIVE_TABLES], privilegeGaps: [], excess: [], sequenceGaps: [] };
+  afterSchemaEnsure: ArchiveSchemaReadback = { tables: [...ARCHIVE_TABLES], legacyPublicTables: [], privilegeGaps: [], excess: [], sequenceGaps: [] };
   async ensureArchiveSchema(): Promise<void> {
     this.calls.push('ensureSchema');
     this.schema = this.afterSchemaEnsure;
@@ -409,7 +411,7 @@ describe('dicom-tenant.ensure-engine', () => {
 
   it('archive schema: a database that already holds exactly this schema with the grants is NOT re-applied (self-heal never re-runs DDL)', async () => {
     const { engine, run } = jobsRig();
-    engine.schema = { tables: [...ARCHIVE_TABLES], privilegeGaps: [], excess: [], sequenceGaps: [] };
+    engine.schema = { tables: [...ARCHIVE_TABLES], legacyPublicTables: [], privilegeGaps: [], excess: [], sequenceGaps: [] };
     const job = await run(ENSURE_ENGINE_KIND, 'k1');
     expect(job.state, JSON.stringify(job.error)).toBe('succeeded');
     expect(engine.calls).not.toContain('ensureSchema'); // breaks if every ensure re-applies
@@ -418,7 +420,7 @@ describe('dicom-tenant.ensure-engine', () => {
 
   it('archive schema: present but a grant is missing re-applies the step ONCE (the step is idempotent), then reads back clean', async () => {
     const { engine, run } = jobsRig();
-    engine.schema = { tables: [...ARCHIVE_TABLES], privilegeGaps: ['patient:DELETE'], excess: [], sequenceGaps: [] };
+    engine.schema = { tables: [...ARCHIVE_TABLES], legacyPublicTables: [], privilegeGaps: ['patient:DELETE'], excess: [], sequenceGaps: [] };
     const job = await run(ENSURE_ENGINE_KIND, 'k1');
     expect(job.state, JSON.stringify(job.error)).toBe('succeeded');
     expect(engine.calls.filter((c) => c === 'ensureSchema')).toHaveLength(1);
@@ -427,7 +429,7 @@ describe('dicom-tenant.ensure-engine', () => {
 
   it('archive schema: ANOTHER table set (partial, or another version) is refused untouched: no ensure, no engine, a message that says nothing was altered', async () => {
     const { engine, run } = jobsRig();
-    engine.schema = { tables: ARCHIVE_TABLES.slice(1), privilegeGaps: [], excess: [], sequenceGaps: [] }; // one table short of the version
+    engine.schema = { tables: ARCHIVE_TABLES.slice(1), legacyPublicTables: [], privilegeGaps: [], excess: [], sequenceGaps: [] }; // one table short of the version
     const job = await run(ENSURE_ENGINE_KIND, 'k1');
     expect(job.error?.code).toBe('archive_schema_conflict');
     expect(job.error?.message).toContain('NOT altered');
@@ -435,9 +437,26 @@ describe('dicom-tenant.ensure-engine', () => {
     expect(engine.calls).not.toContain('apply');
   });
 
+  it('archive schema: archive tables left in public by an earlier release are refused untouched (legacy_public): no ensure, no engine, nothing moved', async () => {
+    const { engine, run } = jobsRig();
+    engine.schema = { tables: [], legacyPublicTables: ['patient', 'study'], privilegeGaps: [], excess: [], sequenceGaps: [] };
+    const job = await run(ENSURE_ENGINE_KIND, 'k1');
+    expect(job.error?.code).toBe('archive_schema_legacy_public');
+    expect(job.error?.message).toContain('Nothing was moved');
+    expect(engine.calls).not.toContain('ensureSchema'); // breaks if a fresh schema is created beside live data in public
+    expect(engine.calls).not.toContain('apply');
+  });
+
+  it('archive schema: the dcm4chee schema present AND stale public copies is NOT refused (the own schema is authoritative)', async () => {
+    const { engine, run } = jobsRig();
+    engine.schema = { tables: [...ARCHIVE_TABLES], legacyPublicTables: ['patient'], privilegeGaps: [], excess: [], sequenceGaps: [] };
+    const job = await run(ENSURE_ENGINE_KIND, 'k1');
+    expect(job.state, JSON.stringify(job.error)).toBe('succeeded');
+  });
+
   it('archive schema: a read-back that still shows a missing grant after the ensure fails closed, delivering no engine', async () => {
     const { engine, run } = jobsRig();
-    engine.afterSchemaEnsure = { tables: [...ARCHIVE_TABLES], privilegeGaps: ['instance:INSERT'], excess: [], sequenceGaps: [] };
+    engine.afterSchemaEnsure = { tables: [...ARCHIVE_TABLES], legacyPublicTables: [], privilegeGaps: ['instance:INSERT'], excess: [], sequenceGaps: [] };
     const job = await run(ENSURE_ENGINE_KIND, 'k1');
     expect(job.error?.code).toBe('readback_mismatch');
     expect(job.error?.message).toContain('instance:INSERT');
@@ -446,7 +465,7 @@ describe('dicom-tenant.ensure-engine', () => {
 
   it('archive schema: an over-grant (TRUNCATE) read back after the ensure fails closed', async () => {
     const { engine, run } = jobsRig();
-    engine.afterSchemaEnsure = { tables: [...ARCHIVE_TABLES], privilegeGaps: [], excess: ['patient:TRUNCATE'], sequenceGaps: [] };
+    engine.afterSchemaEnsure = { tables: [...ARCHIVE_TABLES], legacyPublicTables: [], privilegeGaps: [], excess: ['patient:TRUNCATE'], sequenceGaps: [] };
     expect((await run(ENSURE_ENGINE_KIND, 'k1')).error?.message).toContain('more than DML');
     expect(engine.calls).not.toContain('apply');
   });
