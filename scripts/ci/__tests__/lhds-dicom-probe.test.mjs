@@ -455,3 +455,155 @@ test('blob verdicts from the in-cluster listing: the ADR-004 path passes; a wron
   if (spawnSync('sh', ['-c', 'true']).status !== 0) return t.skip('no sh on this host');
   for (const [n, s] of [['bl.sh', renderBlobListScript({ tenantA: T, sop: SOP })], ['job.sh', blobListJobShell()]]) { const r = sh(n, s); assert.equal(r.status, 0, `${n}: ${r.stderr}`); }
 });
+
+// ---- WADO byte comparison + blob relay (#5555, probe 47577604538) ---------------------------------------------------------------
+// The first live run: whole-file sha256 differed. dcm4chee-arc-light 5.35.2 retrieves through a Transcoder (file meta regenerated, dataset re-encoded), so
+// the probe now judges the DATASET and prints an element diff. Each test below names the value that breaks it.
+import { WADO_EXCLUDED_GROUPS, WADO_MAY_ADD, compareWado, judgeWadoBytes, parsePart10, firstMultipartPart } from '../../measure/health/lhds-dicom-probe-run.mjs';
+
+const DATE = '20261202';
+const sentDcm = () => buildDicom({ study: STUDY, series: SERIES, sop: SOP, date: DATE });
+const shortEl = (g, e, vr, v) => { const val = Buffer.from(v); const pad = val.length % 2 ? Buffer.concat([val, Buffer.from([vr === 'UI' ? 0 : 0x20])]) : val; const h = Buffer.alloc(8); h.writeUInt16LE(g, 0); h.writeUInt16LE(e, 2); h.write(vr, 4, 'latin1'); h.writeUInt16LE(pad.length, 6); return Buffer.concat([h, pad]); };
+/** A returned file the way a Transcoder writes it: DIFFERENT, longer file meta, then the sent dataset starting at (0008,0016), with `mut` applied to the dataset bytes. */
+const returnedDcm = (sent, mut = (d) => d) => {
+  const ds = sent.subarray(sent.indexOf(Buffer.from([0x08, 0x00, 0x16, 0x00, 0x55, 0x49])));
+  const meta = Buffer.concat([
+    shortEl(0x0002, 0x0002, 'UI', '1.2.840.10008.5.1.4.1.1.7'), shortEl(0x0002, 0x0003, 'UI', SOP), shortEl(0x0002, 0x0010, 'UI', '1.2.840.10008.1.2.1'),
+    shortEl(0x0002, 0x0012, 'UI', '1.2.40.0.13.1.3'), shortEl(0x0002, 0x0013, 'SH', 'dcm4che-5.35.2'),
+  ]);
+  const gl = Buffer.alloc(4); gl.writeUInt32LE(meta.length, 0);
+  const glEl = Buffer.concat([Buffer.from([0x02, 0, 0, 0, 0x55, 0x4c, 4, 0]), gl]);
+  return Buffer.concat([Buffer.alloc(128), Buffer.from('DICM'), glEl, meta, mut(ds)]);
+};
+const multipart = (file, b = 'dcm4chee-boundary') => Buffer.concat([Buffer.from(`--${b}\r\nContent-Type: application/dicom\r\n\r\n`), file, Buffer.from(`\r\n--${b}--\r\n`)]);
+const inDs = (ds, from, to) => { const i = ds.indexOf(Buffer.from(from)); assert.ok(i >= 0, `fixture lacks ${from}`); const o = Buffer.from(ds); Buffer.from(to).copy(o, i); return o; };
+
+test('compareWado: an identical file is `exact`; a rewritten file meta alone is `equal` but NOT exact (sha differs, sizes named)', () => {
+  const s = sentDcm();
+  const same = compareWado(s, multipart(s));
+  assert.equal(same.exact, true);
+  const r = returnedDcm(s);
+  assert.notEqual(sha256(r), sha256(s), 'fixture precondition: the returned file must differ as a whole, or this test cannot tell the two verdicts apart');
+  const c = compareWado(s, multipart(r));
+  assert.equal(c.exact, false); assert.equal(c.equal, true, c.lines.join('\n'));
+  const j = judgeWadoBytes(c);
+  assert.equal(j.verdict, 'pass');
+  assert.match(j.note, /whole-file sha256 DIFFERS/); assert.match(j.note, /W3-2 whole-file acceptance is NOT met/);
+  assert.ok(j.note.includes(String(s.length)) && j.note.includes(String(r.length)), 'both sizes are named');
+  assert.ok(j.detail.some((l) => /\(0002,0012\)/.test(l) && /EXCLUDED-DIFF/.test(l)), 'the excluded file meta elements are listed by tag, not hidden');
+});
+
+test('compareWado: ONE changed Pixel Data byte FAILs and names (7FE0,0010) (the value that breaks it: pixel 255 -> 254)', () => {
+  const s = sentDcm();
+  const px = Buffer.from([0, 64, 128, 255]);
+  const r = returnedDcm(s, (ds) => { const o = Buffer.from(ds); const i = o.indexOf(px); assert.ok(i > 0, 'fixture: pixel bytes located'); o[i + 3] = 254; return o; });
+  const j = judgeWadoBytes(compareWado(s, multipart(r)));
+  assert.equal(j.verdict, 'fail');
+  assert.ok(j.detail.some((l) => /^CHANGED \(7FE0,0010\) OB sent=4B sha=[0-9a-f]{12} returned=4B sha=[0-9a-f]{12}$/.test(l)), j.detail.join('\n'));
+  assert.match(j.note, /Pixel Data \(7FE0,0010\) NOT identical/);
+});
+
+test('compareWado: a changed dataset element, a missing one and an unexpected addition each FAIL; an allowed addition (0008,0054) passes; patient values are never printed', () => {
+  const s = sentDcm();
+  const changed = judgeWadoBytes(compareWado(s, multipart(returnedDcm(s, (d) => inDs(d, 'SYN-PROBE', 'SYN-PROBX')))));
+  assert.equal(changed.verdict, 'fail');
+  const line = changed.detail.find((l) => /\(0010,0020\)/.test(l)); assert.ok(line, changed.detail.join('\n'));
+  assert.doesNotMatch(line, /SYN-PRO|sha=/, 'a patient-group element prints lengths only: no value, no digest');
+  assert.match(line, /^CHANGED \(0010,0020\) LO sent=\d+B returned=\d+B$/);
+  const missing = judgeWadoBytes(compareWado(s, multipart(returnedDcm(s, (d) => { const i = d.indexOf(Buffer.from([0x08, 0x00, 0x60, 0x00])); return Buffer.concat([d.subarray(0, i), d.subarray(i + 10)]); }))));
+  assert.equal(missing.verdict, 'fail'); assert.ok(missing.detail.some((l) => /^MISSING \(0008,0060\) CS/.test(l)), missing.detail.join('\n'));
+  const addAt = (el) => (d) => { const i = d.indexOf(Buffer.from([0x08, 0x00, 0x60, 0x00])); return Buffer.concat([d.subarray(0, i), el, d.subarray(i)]); };
+  const odd = judgeWadoBytes(compareWado(s, multipart(returnedDcm(s, addAt(shortEl(0x0008, 0x0050, 'SH', 'ACC1'))))));
+  assert.equal(odd.verdict, 'fail'); assert.ok(odd.detail.some((l) => /^ADDED-UNEXPECTED \(0008,0050\) SH/.test(l)));
+  const ok = judgeWadoBytes(compareWado(s, multipart(returnedDcm(s, addAt(shortEl(0x0008, 0x0054, 'AE', 'DCM4CHEE'))))));
+  assert.equal(ok.verdict, 'pass', ok.note); assert.ok(ok.detail.some((l) => /^allowed addition: ADDED-ALLOWED \(0008,0054\) AE/.test(l)));
+});
+
+test('the exclusion lists hide nothing that matters: only file meta is excluded, and no allowed addition is Pixel Data or an element the probe sends', () => {
+  assert.deepEqual([...WADO_EXCLUDED_GROUPS], [0x0002], 'excluding any other group (7FE0 = pixel) would hide a pixel change; a new exclusion needs a source citation and an operator decision');
+  const sentTags = new Set(parsePart10(sentDcm()).els.map((e) => e.tag));
+  for (const w of WADO_MAY_ADD) { assert.notEqual(w.tag, 0x7fe00010); assert.equal(sentTags.has(w.tag), false, 'an allowed ADDITION that the probe also sends would be an allowed CHANGE'); }
+  assert.ok(sentTags.has(0x7fe00010), 'positive: the fixture does carry Pixel Data, so the pixel assertions above have something to bite');
+});
+
+test('compareWado reports, never throws: a non-multipart body and a truncated file are FAIL verdicts with the reason', () => {
+  const s = sentDcm();
+  assert.match(judgeWadoBytes(compareWado(s, Buffer.from('{"error":"x"}'))).note, /does not open with a multipart delimiter/);
+  assert.equal(judgeWadoBytes(compareWado(s, Buffer.from('{"error":"x"}'))).verdict, 'fail');
+  const trunc = returnedDcm(s).subarray(0, 200);
+  assert.match(judgeWadoBytes(compareWado(s, multipart(trunc))).note, /returned file does not parse/);
+  assert.deepEqual(firstMultipartPart(multipart(s, 'zz')).part, s, 'the first part is the file, delimiter CRLFs excluded');
+});
+
+test('end to end through the log grammar: b64 and hex dumps parse to the same bytes; a dump short of its declared length is unmeasured, never a pass', () => {
+  const s = sentDcm(); const body = multipart(returnedDcm(s));
+  const b64 = body.toString('base64').match(/.{1,76}/g).map((l) => `PROBE wado_b64 ${l}`);
+  const hex = (body.toString('hex').match(/.{1,32}/g) ?? []).map((l) => `PROBE wado_hex ${l.match(/../g).join(' ')}`);
+  const mk = (head, lines) => { const p = good(); p.wadoDump = parseReceiptLogs([head, ...lines].join('\n')).wadoDump; p.steps.wado = { status: 200, bytes: body.length, shas: ['e'.repeat(64)] }; return p; };
+  const verd = (p) => Object.fromEntries(judgeReceipt(p, { expectedSha: sha256(s), sentDicom: s }).map((r) => [r.step, r]));
+  assert.equal(verd(mk(`PROBE wado_dump format=b64 bytes=${body.length}`, b64)).wado_hash.verdict, 'pass');
+  assert.equal(verd(mk(`PROBE wado_dump format=hex bytes=${body.length}`, hex)).wado_hash.verdict, 'pass');
+  const short = verd(mk(`PROBE wado_dump format=b64 bytes=${body.length}`, b64.slice(0, -2)));
+  assert.equal(short.wado_hash.verdict, 'unmeasured'); assert.match(short.wado_hash.note, /truncated/);
+  assert.equal(parseReceiptLogs('PROBE wado_b64 a b').wadoDump, undefined, 'a malformed dump line is not read');
+});
+
+test('the receipt script dumps a <= 64 KiB WADO response and skips a larger one by name', (t) => {
+  if (spawnSync('sh', ['-c', 'true']).status !== 0) return t.skip('no sh on this host');
+  const d = mkdtempSync(join(tmpdir(), 'dcp-w-')); const dp = d.replace(/\\/g, '/');
+  try {
+    const run = (size) => {
+      writeFileSync(join(d, 'curl'), ['#!/bin/sh', "o=''; h=''; m=''", 'while [ $# -gt 0 ]; do case "$1" in -o) o=$2; shift ;; -D) h=$2; shift ;; -X) m=$2; shift ;; -w|-H|--max-time|--data-binary) shift ;; esac; shift; done',
+        `case "$m" in POST) printf '{}' > "$o"; printf 200 ;; *) head -c ${size} /dev/zero | tr '\\000' 'a' > "$o"; printf 'HTTP/1.1 200 OK\\r\\ncontent-type: multipart/related; boundary=zz\\r\\n' > "$h"; printf 200 ;; esac`, ''].join('\n'), { mode: 0o755 });
+      writeFileSync(join(d, 'probe.sh'), renderReceiptScript({ tenantA: T, instBytes: 10, study: STUDY, series: SERIES, sop: SOP, retrySeconds: 0 }));
+      for (const f of ['stow.bin', 'hdrA', 'hdrB']) writeFileSync(join(d, f), 'x');
+      return parseReceiptLogs(spawnSync('sh', ['probe.sh'], { cwd: d, encoding: 'utf8', env: { ...process.env, PATH: `${dp}:${process.env.PATH}`, TMPDIR: dp } }).stdout);
+    };
+    const small = run(300); assert.equal(small.wadoDump?.bytes, 300, JSON.stringify(small.wadoDump)); assert.equal(small.wadoDump.complete, true); assert.equal(small.wadoDump.buf.length, 300);
+    const big = run(70000); assert.deepEqual(big.wadoDump, { skipped: 'too_large', bytes: 70000 });
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+// ---- blob listing: "no blob line" (probe 47577604538) -----------------------------------------------------------------------------------
+test('bloblist.sh relays the Job output as the receipt grammar (`PROBE blob`, lower case); an EMPTY container reads as 0 blobs with the HTTP status, never "no blob line"', (t) => {
+  if (spawnSync('sh', ['-c', 'true']).status !== 0) return t.skip('no sh on this host');
+  const d = mkdtempSync(join(tmpdir(), 'dcp-b-')); const dp = d.replace(/\\/g, '/');
+  try {
+    writeFileSync(join(d, 'kubectl'), ['#!/bin/sh', 'case "$*" in',
+      '  *"get cronjob"*initContainers*) printf "img.example/refresher:1" ;;', '  *"get cronjob"*BLOB_ENDPOINT*) printf "https://acct.blob.core.windows.net" ;;',
+      '  *"create configmap"*) printf "kind: ConfigMap\\n" ;;', `  *"logs job/"*) cat "${dp}/joblog" ;;`, '  *) : ;;', 'esac', 'exit 0', ''].join('\n'), { mode: 0o755 });
+    writeFileSync(join(d, 'bloblist.sh'), renderBlobListScript({ tenantA: T, sop: SOP }));
+    const relay = (jobLog) => { writeFileSync(join(d, 'joblog'), jobLog); return parseReceiptLogs(spawnSync('sh', ['bloblist.sh'], { cwd: d, encoding: 'utf8', env: { ...process.env, PATH: `${dp}:${process.env.PATH}`, TMPDIR: dp } }).stdout); };
+    const empty = relay('BLOB attempt=8 http=200\nBLOB listed=0\nBLOB resp=<EnumerationResults><Blobs />\n');
+    assert.equal(empty.blob.listed, 0, `the empty listing must reach the parser: unparsed=${empty.blob.unparsed}`);
+    assert.equal(empty.blob.http, '200'); assert.match(empty.blob.resp, /EnumerationResults/); assert.deepEqual(empty.blob.unparsed, []);
+    const v = judgeBlobs({ names: empty.blob.names, tenant: T, study: STUDY, series: SERIES, sop: SOP, http: empty.blob.http, resp: empty.blob.resp });
+    assert.equal(v.verdict, 'fail'); assert.match(v.note, /^0 blobs under /); assert.match(v.note, /HTTP 200/); assert.doesNotMatch(v.note, /no blob line/);
+    const hit = `${T}/2026/${STUDY}/${SERIES}/${SOP}`;
+    const full = relay(`BLOB attempt=1 http=200\nBLOB name=${hit}\nBLOB listed=1\n`);
+    assert.deepEqual(full.blob.names, [hit]); assert.equal(judgeBlobs({ names: full.blob.names, tenant: T, study: STUDY, series: SERIES, sop: SOP }).verdict, 'pass');
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test('parseReceiptLogs keeps a blob line that fits no grammar (the upper-case `PROBE BLOB` defect) instead of dropping it silently', () => {
+  const pr = parseReceiptLogs('PROBE BLOB listed=0\nPROBE BLOB name=x y');
+  assert.equal(pr.blob.listed, undefined, 'the strict grammar still refuses it');
+  assert.deepEqual(pr.blob.unparsed, ['PROBE BLOB listed=0', 'PROBE BLOB name=x y'], 'but it is reported, so "no blob line" can never again hide printed output');
+});
+
+test('the listing Job shell prints the HTTP status each attempt and the first 300 bytes of the response on a non-match (under a stub wget)', (t) => {
+  if (spawnSync('sh', ['-c', 'true']).status !== 0) return t.skip('no sh on this host');
+  const d = mkdtempSync(join(tmpdir(), 'dcp-j-')); const dp = d.replace(/\\/g, '/');
+  try {
+    writeFileSync(join(d, 'wget'), ['#!/bin/sh', 'for a in "$@"; do [ "$a" = "--post-data" ] && { printf \'{"access_token":"tok123"}\'; exit 0; }; done',
+      "o=''; while [ $# -gt 0 ]; do case \"$1\" in -O) o=$2; shift ;; esac; shift; done", 'printf \'<EnumerationResults><Prefix>t/</Prefix><Blobs><Blob><Name>t/2026/a/b/other</Name></Blob></Blobs></EnumerationResults>\' > "$o"', "echo '  HTTP/1.1 200 OK' >&2", 'exit 0', ''].join('\n'), { mode: 0o755 });
+    writeFileSync(join(d, 'ft'), 'federated');
+    writeFileSync(join(d, 'job.sh'), blobListJobShell());
+    const env = { ...process.env, PATH: `${dp}:${process.env.PATH}`, LIST_TRIES: '2', LIST_PAUSE: '0', LIST_DIR: dp, AZURE_AUTHORITY_HOST: 'https://login.example/', AZURE_CLIENT_ID: 'c', AZURE_TENANT_ID: 't', AZURE_FEDERATED_TOKEN_FILE: `${dp}/ft`, ENDPOINT: 'https://acct.blob.core.windows.net', CONTAINER: 'pixel', PREFIX: 't/', SOP: SOP, LOOM_STORAGE_SCOPE_ENC: 's' };
+    const r = spawnSync('sh', ['job.sh'], { cwd: d, encoding: 'utf8', env });
+    const pr = parseReceiptLogs(r.stdout.split(/\r?\n/).map((l) => (l.startsWith('BLOB ') ? `PROBE blob ${l.slice(5)}` : l)).join('\n'));
+    assert.deepEqual(pr.blob.names, ['t/2026/a/b/other'], r.stdout + r.stderr); assert.equal(pr.blob.listed, 1); assert.equal(pr.blob.http, '200');
+    assert.match(pr.blob.resp, /EnumerationResults/, 'the list response head is reported on a non-match');
+    assert.doesNotMatch(r.stdout, /tok123/, 'the bearer is never printed');
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
