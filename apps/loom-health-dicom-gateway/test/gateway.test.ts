@@ -155,6 +155,21 @@ describe('proxying', () => {
     expect(r.headers['cache-control']).toBe('no-store');
   });
 
+  it('an INSTANCE WADO body that is binary and contains the archive RS URL is forwarded byte-identical (only QIDO/STOW bodies are rewritten; #5555)', async () => {
+    // The body a text rewrite would damage twice over: the archive's own RS URL (which `split(archiveRs).join(publicRs)` would change) and bytes that are not valid UTF-8
+    // (0xFF 0xFE 0xC3 0x28 would become U+FFFD through toString('utf8')). Either damage changes the sha256 and the length.
+    const rs = `${a.url}/dcm4chee-arc/aets/DCM4CHEE/rs`;
+    const evil = Buffer.concat([Buffer.from('--b\r\nContent-Type: application/dicom\r\n\r\nDICM'), Buffer.from([0xff, 0xfe, 0xc3, 0x28, 0x00, 0x80]), Buffer.from(`${rs}/studies/${STUDY_A1}`), Buffer.from('\r\n--b--\r\n')]);
+    a.studies.set(STUDY_A1, evil);
+    await boot();
+    const r = await call(gw.url, P('acme', `studies/${STUDY_A1}/series/1.2.3/instances/4.5.6`), { token: 'acme.reader', headers: { accept: 'multipart/related; type="application/dicom"; transfer-syntax=*' } });
+    expect(r.status).toBe(200);
+    expect(r.body.length, 'a rewrite or re-encode changes the length').toBe(evil.length);
+    expect(sha(r.body)).toBe(sha(evil));
+    expect(r.body.includes(Buffer.from(rs)), 'positive: the archive URL really is in the body, so byte-equality proves it was NOT rewritten').toBe(true);
+    expect(a.hits[0]!.headers.accept).toBe('multipart/related; type="application/dicom"; transfer-syntax=*');
+  });
+
   it('archive RetrieveURL values are rewritten to the public gateway URL (QIDO and STOW)', async () => {
     await boot();
     const q = await call(gw.url, P('acme', 'studies'), { token: 'acme.reader' });

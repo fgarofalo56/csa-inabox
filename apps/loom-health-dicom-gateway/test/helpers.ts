@@ -55,7 +55,7 @@ export async function stubArchive(tenantLabel: string, studies: Record<string, B
         res.end(JSON.stringify(rows));
         return;
       }
-      const m = /^\/dcm4chee-arc\/aets\/DCM4CHEE\/rs\/studies\/([0-9.]+)$/.exec(u.pathname);
+      const m = /^\/dcm4chee-arc\/aets\/DCM4CHEE\/rs\/studies\/([0-9.]+)(?:\/series\/[0-9.]+\/instances\/[0-9.]+)?$/.exec(u.pathname);
       const body = m ? store.get(m[1]!) : undefined;
       if (body) {
         res.writeHead(200, { 'content-type': 'multipart/related; type="application/dicom"', 'content-length': body.length, 'set-cookie': 'archive=1', server: 'dcm4chee' });
