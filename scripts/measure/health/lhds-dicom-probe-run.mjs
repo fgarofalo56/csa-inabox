@@ -174,7 +174,7 @@ CT='${STOW_CONTENT_TYPE}'
 TMP="\${TMPDIR:-/tmp}/lhds-dcm.$$"
 trap 'rm -f "$TMP".* hdrA hdrB 2>/dev/null' EXIT
 CODE=000
-for t in sha256sum head tail wc kubectl; do if command -v $t >/dev/null 2>&1; then echo "PROBE tool $t=yes"; else echo "PROBE tool $t=no"; fi; done
+for t in sha256sum head tail wc kubectl base64 od; do if command -v $t >/dev/null 2>&1; then echo "PROBE tool $t=yes"; else echo "PROBE tool $t=no"; fi; done
 
 # req <hdrfile|-> <METHOD> <url> [accept] [datafile] -> CODE; body in $TMP.b, headers in $TMP.h
 req() {
@@ -248,6 +248,22 @@ if [ "$WS" = "200" ] && command -v sha256sum >/dev/null 2>&1 && command -v head 
   fi
 fi
 echo "PROBE step=wado status=$WS bytes=$T sha_crlf=$SG sha_nocrlf=$SN sha_whole=$SW"
+# The whole WADO response (<= 64 KiB) is brought back so the RUNNER can parse the DICOM and diff it element by element (this pod has no python).
+# Only the bytes of the synthetic probe instance; the runner prints tags, lengths and digests, never a value.
+if [ "$WS" = "200" ]; then
+  if ! command -v wc >/dev/null 2>&1; then echo 'PROBE wado_dump skipped=no_wc'
+  else
+    DB=$(wc -c < "$TMP.b"); DB=$(printf '%s' "$DB")
+    if [ "$DB" -gt 65536 ]; then echo "PROBE wado_dump skipped=too_large bytes=$DB"
+    elif command -v base64 >/dev/null 2>&1; then
+      echo "PROBE wado_dump format=b64 bytes=$DB"
+      base64 < "$TMP.b" | while IFS= read -r l; do echo "PROBE wado_b64 $l"; done
+    elif command -v od >/dev/null 2>&1; then
+      echo "PROBE wado_dump format=hex bytes=$DB"
+      od -An -v -tx1 < "$TMP.b" | while read -r l; do echo "PROBE wado_hex $l"; done
+    else echo 'PROBE wado_dump skipped=no_base64_or_od'; fi
+  fi
+fi
 if [ "$WS" != "200" ]; then
   evid wado_body; evid wado_hdr h
   req hdrA GET "$GW/studies/$STUDY/instances?SOPInstanceUID=$SOP"; count_occ '"00080018"'; echo "PROBE step=wado_qido status=$CODE rows=$N"
@@ -338,7 +354,9 @@ if ! kubectl wait --for=condition=complete "job/$JOB" -n "$NS" --timeout=400s > 
 kubectl logs "job/$JOB" -n "$NS" > "$TMP.l" 2> "$TMP.e8" || fail logs_unreadable
 n=0
 while IFS= read -r line || [ -n "$line" ]; do
-  case "$line" in "BLOB "*) n=$((n + 1)); if [ "$n" -le 300 ]; then echo "PROBE $line"; fi ;; esac
+  # The Job prints \`BLOB k=v\`; the receipt's grammar is the LOWER-case \`PROBE blob k=v\`. (#5555: relaying it as \`PROBE BLOB\` made every listing line
+  # unparseable and the runner reported "no blob line" for a listing that had run.)
+  case "$line" in "BLOB "*) n=$((n + 1)); if [ "$n" -le 300 ]; then echo "PROBE blob \${line#BLOB }"; fi ;; esac
 done < "$TMP.l"
 [ "$n" -gt 0 ] || echo 'PROBE blob error=job_printed_nothing'
 exit 0
@@ -355,21 +373,29 @@ AUTH="\${AZURE_AUTHORITY_HOST%/}"
 RESP=$(wget -q -O - --post-data "client_id=\${AZURE_CLIENT_ID}&grant_type=client_credentials&scope=\${LOOM_STORAGE_SCOPE_ENC}&client_assertion_type=urn%3Aietf%3Aparams%3Aoauth%3Aclient-assertion-type%3Ajwt-bearer&client_assertion=$(cat "$AZURE_FEDERATED_TOKEN_FILE")" "$AUTH/$AZURE_TENANT_ID/oauth2/v2.0/token") || { echo "BLOB error=token_request_failed"; exit 0; }
 TOKEN=$(printf '%s' "$RESP" | sed -n 's/.*"access_token":"\\([^"]*\\)".*/\\1/p')
 [ -n "$TOKEN" ] || { echo "BLOB error=no_access_token"; exit 0; }
+TRIES=\${LIST_TRIES:-8}; PAUSE=\${LIST_PAUSE:-20}; W=\${LIST_DIR:-/tmp}
 i=0
-while [ "$i" -lt 8 ]; do
+while [ "$i" -lt "$TRIES" ]; do
   i=$((i + 1))
-  if wget -q -O /tmp/list.xml --header "Authorization: Bearer $TOKEN" --header "x-ms-version: 2023-11-03" "$ENDPOINT/$CONTAINER?restype=container&comp=list&prefix=$PREFIX&maxresults=5000" 2> /tmp/list.err; then
-    tr '<' '\\n' < /tmp/list.xml | sed -n 's/^Name>//p' > /tmp/names
-    if grep -q "$SOP" /tmp/names || [ "$i" -ge 8 ]; then
-      while IFS= read -r nm || [ -n "$nm" ]; do echo "BLOB name=$nm"; done < /tmp/names
-      echo "BLOB listed=$(wc -l < /tmp/names | tr -d ' ')"; exit 0
+  : > "$W/list.xml"
+  # -S puts the response status line on stderr; it is read in BOTH outcomes, so an empty listing and a refused one are told apart by the status, not by silence.
+  if wget -S -q -O "$W/list.xml" --header "Authorization: Bearer $TOKEN" --header "x-ms-version: 2023-11-03" "$ENDPOINT/$CONTAINER?restype=container&comp=list&prefix=$PREFIX&maxresults=5000" 2> "$W/list.err"; then ok=1; else ok=0; fi
+  code=$(sed -n 's/.*HTTP\\/[0-9.]* \\([0-9][0-9][0-9]\\).*/\\1/p' "$W/list.err" | tail -n 1)
+  echo "BLOB attempt=$i http=\${code:-none}"
+  if [ "$ok" -eq 1 ]; then
+    tr '<' '\\n' < "$W/list.xml" | sed -n 's/^Name>//p' > "$W/names"
+    if grep -q "$SOP" "$W/names" || [ "$i" -ge "$TRIES" ]; then
+      while IFS= read -r nm || [ -n "$nm" ]; do echo "BLOB name=$nm"; done < "$W/names"
+      echo "BLOB listed=$(wc -l < "$W/names" | tr -d ' ')"
+      # Evidence for a non-match: the first 300 bytes of the List Blobs response (names, never a token) reduced to a safe charset on one line.
+      if ! grep -q "$SOP" "$W/names"; then echo "BLOB resp=$(head -c 300 "$W/list.xml" | tr '\\r\\n' '||' | tr -c 'A-Za-z0-9 .,:_/={}|"<>[-' '_')"; fi
+      exit 0
     fi
-  else
-    code=$(sed -n 's/.*HTTP\\/[0-9.]* \\([0-9][0-9][0-9]\\).*/\\1/p' /tmp/list.err | head -n 1)
-    echo "BLOB attempt=$i http=\${code:-none}"
-    if [ "$i" -ge 8 ]; then echo "BLOB error=list_failed_http_\${code:-none}"; exit 0; fi
+  elif [ "$i" -ge "$TRIES" ]; then
+    echo "BLOB resp=$(head -c 300 "$W/list.err" | tr '\\r\\n' '||' | tr -c 'A-Za-z0-9 .,:_/={}|"<>[-' '_')"
+    echo "BLOB error=list_failed_http_\${code:-none}"; exit 0
   fi
-  sleep 20
+  sleep "$PAUSE"
 done`;
 }
 
@@ -377,17 +403,26 @@ const RECEIPT_LINE = /^PROBE step=(ds_count|stow|qido_a|x_qido|x_study|notok|wad
 const WADO_LINE = /^PROBE step=wado status=(\d{3}) bytes=(\d{1,12}|none) sha_crlf=([0-9a-f]{64}|none) sha_nocrlf=([0-9a-f]{64}|none) sha_whole=([0-9a-f]{64}|none)$/;
 const TARGET_LINE = /^PROBE wado_target src=(retrieve_url|constructed) same_as_sent=(yes|no) path=(studies\/[0-9.]{1,64}\/series\/[0-9.]{1,64}\/instances\/[0-9.]{1,64})$/;
 const EVID_LINE = /^PROBE evid (stow_body|wado_body|wado_hdr)=([A-Za-z0-9 .,:_/={}|"[-]{0,1100})$/;
-const BLOB_LINE = /^PROBE blob (?:name=([A-Za-z0-9._/-]{1,200})|listed=(\d{1,6})|error=([a-z0-9_]{1,60})|note=([a-z0-9_]{1,60})|attempt=\d{1,2} http=(?:\d{3}|none))$/;
-const TOOL_LINE = /^PROBE tool (sha256sum|head|tail|wc|kubectl)=(yes|no)$/;
+const BLOB_LINE = /^PROBE blob (?:name=([A-Za-z0-9._/-]{1,200})|listed=(\d{1,6})|error=([a-z0-9_]{1,60})|note=([a-z0-9_]{1,60})|attempt=\d{1,2} http=(\d{3}|none)|resp=([A-Za-z0-9 .,:_/={}|"<>[-]{0,320}))$/;
+const TOOL_LINE = /^PROBE tool (sha256sum|head|tail|wc|kubectl|base64|od)=(yes|no)$/;
+const DUMP_LINE = /^PROBE wado_dump (?:format=(b64|hex) bytes=(\d{1,7})|skipped=([a-z_]{1,24})(?: bytes=(\d{1,12}))?)$/;
+const B64_LINE = /^PROBE wado_b64 ([A-Za-z0-9+/=]{1,200})$/;
+const HEX_LINE = /^PROBE wado_hex ((?:[0-9a-f]{2} ?){1,64})$/;
 const DSLOG_LINE = /^PROBE dslog (?:matched=(\d{1,9})|unreadable=(no_kubectl|forbidden|failed))$/;
 
 /** Step results from a pod's log text. The LAST line per step wins; nothing that is not a PROBE line is read or echoed. */
 export function parseReceiptLogs(text) {
-  const steps = {}; const tools = {}; let dslog; let tries = 0; let target; const evid = {}; const blob = { names: [] };
+  const steps = {}; const tools = {}; let dslog; let tries = 0; let target; const evid = {}; const blob = { names: [], unparsed: [] };
+  let dump; const dumpParts = [];
   for (const raw of String(text ?? '').split(/\r?\n/)) {
     const line = raw.trim();
     let m;
-    if ((m = RECEIPT_LINE.exec(line))) {
+    // A line that mentions the blob listing but fits no grammar is KEPT (sanitised, first 3): "no blob line" must never hide output that was printed.
+    if (/^PROBE\s+blob/i.test(line) && !BLOB_LINE.test(line)) { if (blob.unparsed.length < 3) blob.unparsed.push(line.replace(/[^A-Za-z0-9 .,:_/={}|"<>[-]/g, '_').slice(0, 160)); continue; }
+    if ((m = DUMP_LINE.exec(line))) dump = m[1] ? { format: m[1], bytes: Number(m[2]) } : { skipped: m[3], ...(m[4] ? { bytes: Number(m[4]) } : {}) };
+    else if ((m = B64_LINE.exec(line))) dumpParts.push(Buffer.from(m[1], 'base64'));
+    else if ((m = HEX_LINE.exec(line))) dumpParts.push(Buffer.from(m[1].replace(/ /g, ''), 'hex'));
+    else if ((m = RECEIPT_LINE.exec(line))) {
       steps[m[1]] = { status: Number(m[2]), ...(m[3] !== undefined && m[3] !== 'none' ? { count: Number(m[3]) } : {}), ...(m[4] !== undefined ? { rows: Number(m[4]) } : {}) };
     } else if ((m = WADO_LINE.exec(line))) {
       steps.wado = { status: Number(m[1]), bytes: m[2] === 'none' ? undefined : Number(m[2]), shas: [m[3], m[4], m[5]].filter((x) => x !== 'none') };
@@ -395,11 +430,121 @@ export function parseReceiptLogs(text) {
     else if ((m = EVID_LINE.exec(line))) evid[m[1]] = m[2];
     else if ((m = BLOB_LINE.exec(line))) {
       if (m[1] !== undefined) blob.names.push(m[1]); else if (m[2] !== undefined) blob.listed = Number(m[2]); else if (m[3] !== undefined) blob.error = m[3]; else if (m[4] !== undefined) blob.note = m[4];
+      else if (m[5] !== undefined) blob.http = m[5];
+      else if (m[6] !== undefined) blob.resp = m[6];
     } else if ((m = TOOL_LINE.exec(line))) tools[m[1]] = m[2] === 'yes';
     else if ((m = DSLOG_LINE.exec(line))) dslog = m[1] !== undefined ? { matched: Number(m[1]) } : { unreadable: m[2] };
     else if (/^PROBE step=ds_try n=\d+ status=\d{3}$/.test(line)) tries += 1;
   }
-  return { steps, tools, dslog, tries, target, evid, blob };
+  const wadoDump = dump ? { ...dump, ...(dump.format ? { buf: Buffer.concat(dumpParts), complete: Buffer.concat(dumpParts).length === dump.bytes } : {}) } : undefined;
+  return { steps, tools, dslog, tries, target, evid, blob, wadoDump };
+}
+
+// ---- WADO byte comparison (#5555) -------------------------------------------------------------------------------------------
+//
+// WHY the whole-file sha256 of the first live run (probe 47577604538) could not hold: dcm4chee-arc-light 5.35.2 does not hand back the stored file.
+// WADO-RS application/dicom is written by DicomObjectOutput.write (dcm4chee-arc-retrieve/.../retrieve/stream/DicomObjectOutput.java:68-93): it opens a
+// dcm4che Transcoder over the stored blob (RetrieveServiceImpl.openTranscoder, :722-737, setIncludeFileMetaInformation(true)), so the DICOM file meta
+// (group 0002: group length, Implementation Class UID, Implementation Version Name, ...) is REGENERATED by the Transcoder, and the dataset is
+// re-encoded; then getAttributesCoercion (RetrieveServiceImpl.java:911-919) merges the archive's own instance attributes back in
+// (MergeAttributesCoercion over inst.getAttributes()). Source: github.com/dcm4che/dcm4chee-arc-light tag 5.35.2, read 2026-12-06. The CITED code proves the
+// file CAN differ; WHICH elements differ is measured by the next live run (the element diff this runner prints), not asserted here.
+//
+// The strict invariant implemented in place of whole-file equality: every dataset element the probe SENT comes back with the same VR, length and value
+// bytes (Pixel Data (7FE0,0010) included, checked by name), and nothing comes back that was not sent unless it is in WADO_MAY_ADD. Excluded: all of group 0002.
+// The breaking value is ANY OTHER difference.
+export const WADO_EXCLUDED_GROUPS = Object.freeze([0x0002]);
+/** Elements dcm4chee may ADD to a retrieved dataset (never change one that was sent): RetrieveAETitle and InstanceAvailability are instance attributes the archive supplies (RetrieveServiceImpl.java:656-657). Unverified until the element diff of a live run shows them. */
+export const WADO_MAY_ADD = Object.freeze([{ tag: 0x00080054, vr: 'AE' }, { tag: 0x00080056, vr: 'CS' }]);
+const PIXEL_DATA = 0x7fe00010;
+const LONG_VR = new Set(['OB', 'OD', 'OF', 'OL', 'OV', 'OW', 'SQ', 'SV', 'UC', 'UN', 'UR', 'UT', 'UV']);
+const tagStr = (t) => `(${(t >>> 16).toString(16).padStart(4, '0').toUpperCase()},${(t & 0xffff).toString(16).padStart(4, '0').toUpperCase()})`;
+
+/** Minimal Part-10 reader: explicit VR little endian, defined lengths only. Throws a plain Error naming what is unsupported. */
+export function parsePart10(buf) {
+  if (buf.length < 132 || buf.subarray(128, 132).toString('latin1') !== 'DICM') throw new Error('no DICM magic at byte 128');
+  const els = []; let pos = 132;
+  while (pos < buf.length) {
+    if (pos + 8 > buf.length) throw new Error(`truncated element header at byte ${pos}`);
+    const tag = ((buf.readUInt16LE(pos) << 16) | buf.readUInt16LE(pos + 2)) >>> 0;
+    const vr = buf.toString('latin1', pos + 4, pos + 6);
+    if (!/^[A-Z]{2}$/.test(vr)) throw new Error(`${tagStr(tag)} at byte ${pos} has no explicit VR (implicit-VR or malformed)`);
+    let len; let hdr;
+    if (LONG_VR.has(vr)) { len = buf.readUInt32LE(pos + 8); hdr = 12; } else { len = buf.readUInt16LE(pos + 6); hdr = 8; }
+    if (len === 0xffffffff) throw new Error(`${tagStr(tag)} has undefined length (unsupported by this minimal reader)`);
+    if (pos + hdr + len > buf.length) throw new Error(`${tagStr(tag)} length ${len} runs past the end of the file`);
+    els.push({ tag, vr, len, val: buf.subarray(pos + hdr, pos + hdr + len) });
+    pos += hdr + len;
+  }
+  const ts = els.find((e) => e.tag === 0x00020010);
+  const tsuid = ts ? ts.val.toString('latin1').replace(/[\0 ]+$/, '') : '';
+  if (tsuid !== '1.2.840.10008.1.2.1') throw new Error(`transfer syntax ${tsuid || '(none)'} is not Explicit VR Little Endian; the element diff does not read it`);
+  return { els, tsuid };
+}
+
+/** The first body part of a multipart/related response and its boundary; the body must open with --boundary. */
+export function firstMultipartPart(buf) {
+  const head = buf.subarray(0, Math.min(buf.length, 256)).toString('latin1');
+  const m = /^--([!-~]{1,70}?)\r\n/.exec(head);
+  if (!m) return { error: 'the WADO body does not open with a multipart delimiter (--boundary CRLF)' };
+  const bnd = m[1];
+  const start = buf.indexOf('\r\n\r\n', 0, 'latin1');
+  if (start < 0) return { error: 'no blank line ends the first part headers' };
+  const close = buf.lastIndexOf(`\r\n--${bnd}`, undefined, 'latin1');
+  if (close < start + 4) return { error: 'no closing delimiter after the first part' };
+  return { part: buf.subarray(start + 4, close), boundary: bnd };
+}
+
+const dig = (v) => sha256(v).slice(0, 12);
+/** One diff line: tag, VR, lengths and a value digest. Patient-group (0010) values get a length only, never a digest. */
+function diffLine(kind, tag, vr, sent, got) {
+  const g = tag >>> 16; const d = (e) => (e ? `${e.len}B${g === 0x0010 ? '' : ` sha=${dig(e.val)}`}` : '-');
+  return `${kind} ${tagStr(tag)} ${vr} sent=${d(sent)} returned=${d(got)}`;
+}
+
+/**
+ * Compare what was SENT with what WADO RETURNED. `equal` is true only when every non-excluded sent element is present and byte-identical and the
+ * returned dataset adds nothing outside WADO_MAY_ADD. `exact` is whole-file equality of the returned part. Never throws on a parse failure: it says so.
+ */
+export function compareWado(sent, returnedBody) {
+  const out = { exact: false, equal: false, lines: [], excluded: [], added: [], sentBytes: sent.length };
+  const p = firstMultipartPart(returnedBody);
+  if (p.error) return { ...out, error: p.error };
+  const got = p.part; out.returnedBytes = got.length; out.sentSha = sha256(sent); out.returnedSha = sha256(got);
+  if (out.sentSha === out.returnedSha) return { ...out, exact: true, equal: true };
+  let a; let b;
+  try { a = parsePart10(sent); } catch (e) { return { ...out, error: `the SENT file does not parse (probe defect): ${e.message}` }; }
+  try { b = parsePart10(got); } catch (e) { return { ...out, error: `the returned file does not parse: ${e.message}` }; }
+  const excl = (e) => WADO_EXCLUDED_GROUPS.includes(e.tag >>> 16);
+  const sd = a.els.filter((e) => !excl(e)); const gd = b.els.filter((e) => !excl(e));
+  for (const e of a.els.filter(excl)) { const o = b.els.find((x) => x.tag === e.tag); out.excluded.push(diffLine(o && o.val.equals(e.val) ? 'same ' : 'EXCLUDED-DIFF', e.tag, e.vr, e, o)); }
+  for (const e of b.els.filter(excl)) if (!a.els.some((x) => x.tag === e.tag)) out.excluded.push(diffLine('EXCLUDED-ADDED', e.tag, e.vr, undefined, e));
+  if (!sd.some((e) => e.tag === PIXEL_DATA)) return { ...out, error: 'the SENT dataset has no Pixel Data (7FE0,0010): the probe cannot establish pixel integrity (probe defect)' };
+  const diffs = [];
+  for (const e of sd) {
+    const o = gd.find((x) => x.tag === e.tag);
+    if (!o) diffs.push(diffLine('MISSING', e.tag, e.vr, e, undefined));
+    else if (o.vr !== e.vr || o.len !== e.len || !o.val.equals(e.val)) diffs.push(diffLine('CHANGED', e.tag, e.vr, e, o));
+  }
+  for (const o of gd) {
+    if (sd.some((e) => e.tag === o.tag)) continue;
+    const allowed = WADO_MAY_ADD.some((w) => w.tag === o.tag && w.vr === o.vr);
+    (allowed ? out.added : diffs).push(diffLine(allowed ? 'ADDED-ALLOWED' : 'ADDED-UNEXPECTED', o.tag, o.vr, undefined, o));
+  }
+  const px = gd.find((x) => x.tag === PIXEL_DATA); const sx = sd.find((x) => x.tag === PIXEL_DATA);
+  out.pixelEqual = !!(px && sx && px.val.equals(sx.val)); out.pixelBytes = sx.len;
+  out.lines = diffs; out.equal = diffs.length === 0 && out.pixelEqual;
+  return out;
+}
+
+/** The wado_hash verdict when the pod brought the whole response back. */
+export function judgeWadoBytes(cmp) {
+  if (cmp.error) return { verdict: 'fail', note: `WADO returned 200 but the bytes cannot be compared: ${cmp.error}`, detail: [] };
+  if (cmp.exact) return { verdict: 'pass', note: `sha256 ${cmp.sentSha} (the returned file is byte-identical to the sent file)`, detail: [] };
+  const sizes = `sent ${cmp.sentBytes} B sha256 ${cmp.sentSha}; returned ${cmp.returnedBytes} B sha256 ${cmp.returnedSha}`;
+  const detail = [...cmp.excluded.map((l) => `file meta (excluded, group 0002): ${l}`), ...cmp.added.map((l) => `allowed addition: ${l}`), ...cmp.lines];
+  if (!cmp.equal) return { verdict: 'fail', note: `WADO returned different content: ${sizes}; ${cmp.lines.length} dataset difference(s) outside the excluded group 0002${cmp.pixelEqual ? '' : ', Pixel Data (7FE0,0010) NOT identical'}`, detail };
+  return { verdict: 'pass', note: `whole-file sha256 DIFFERS (${sizes}) but every sent dataset element is byte-identical outside group 0002 (file meta), Pixel Data (7FE0,0010) identical (${cmp.pixelBytes} B); W3-2 whole-file acceptance is NOT met, the dataset-equivalence invariant is (operator decision, #5555)`, detail };
 }
 
 export const RECEIPT_STEPS = ['ds_count', 'stow', 'wado_hash', 'blob_layout', 'qido_a', 'x_qido', 'x_study', 'notok', 'tokens'];
@@ -409,9 +554,9 @@ const noAnswer = (s) => s === 0 || s === 503;
  * Judge the receipt steps; each verdict names the value that breaks it. `expectedSha` is the sha256 of the bytes the probe STOWed (computed here, not in the pod).
  * A denial (x_qido, x_study) counts only when its positive control passed: a gateway that denies everything proves nothing.
  */
-export function judgeReceipt(parsed, { expectedSha }) {
+export function judgeReceipt(parsed, { expectedSha, sentDicom }) {
   const s = parsed.steps; const out = {};
-  const put = (step, verdict, note) => { out[step] = { step, verdict, note }; };
+  const put = (step, verdict, note, detail) => { out[step] = { step, verdict, note, ...(detail?.length ? { detail } : {}) }; };
   const gone = (step) => (!s[step] ? 'no result line for this step' : s[step].status === 0 ? 'curl got no HTTP answer (no connection to the gateway)' : '');
   // ds_count: the archive answered through the gateway => its datasource authenticated with the workload identity (no password).
   const dl = parsed.dslog ? (parsed.dslog.matched !== undefined ? `archive log lines mentioning the datasource: ${parsed.dslog.matched} (reported, not judged)` : `archive logs unreadable: ${parsed.dslog.unreadable}`) : 'archive logs: no dslog line';
@@ -429,6 +574,8 @@ export function judgeReceipt(parsed, { expectedSha }) {
   if (out.stow.verdict !== 'pass') put('wado_hash', 'unmeasured', 'not evaluated: the STOW did not pass');
   else if (!w || w.status === 0) put('wado_hash', 'unmeasured', 'no WADO answer');
   else if (w.status !== 200) put('wado_hash', 'fail', wadoFailNote(parsed, w.status));
+  else if (sentDicom && parsed.wadoDump?.buf && parsed.wadoDump.complete) { const j = judgeWadoBytes(compareWado(sentDicom, parsed.wadoDump.buf)); put('wado_hash', j.verdict, j.note, j.detail); }
+  else if (sentDicom && parsed.wadoDump?.buf) put('wado_hash', 'unmeasured', `the WADO response came back truncated through the pod output (${parsed.wadoDump.buf.length} of ${parsed.wadoDump.bytes} bytes); pod hashes: ${w.shas.join(' / ') || 'none'}`);
   else if (w.shas.length === 0) put('wado_hash', 'unmeasured', `the pod could not hash the response (tools: ${Object.entries(parsed.tools).map(([k, v]) => `${k}=${v ? 'yes' : 'no'}`).join(' ') || 'unreported'})`);
   else if (w.shas.includes(expectedSha)) put('wado_hash', 'pass', `sha256 ${expectedSha}`);
   else put('wado_hash', 'fail', `sha256 sent ${expectedSha} but WADO returned ${w.shas.join(' / ')} (${w.bytes ?? '?'} response bytes)`);
@@ -479,7 +626,9 @@ export function wadoFailNote(parsed, status) {
 }
 
 /** The blob layout (ADR-004): <tenant>/<yyyy>/<study>/<series>/<sop> in container pixel. `names` is the in-VNet listing; `error` means it could not be read. */
-export function judgeBlobs({ names, error, tenant, study, series, sop }) {
+export function judgeBlobs({ names, error, tenant, study, series, sop, http, resp }) {
+  const ev = `${http ? `last list HTTP ${http}` : 'no list HTTP status reported'}${resp ? `; list response[0..300]: ${resp}` : ''}`;
+  if (!error && names.length === 0) return { step: 'blob_layout', verdict: 'fail', note: `0 blobs under ${tenant}/ in container ${PIXEL_CONTAINER}: the listing ran and the container holds nothing for this tenant (${ev})` };
   if (error) return { step: 'blob_layout', verdict: 'unmeasured', note: `the in-VNet listing could not be read: ${error}. The blob layout is NOT established` };
   // Exact segment compare, no pattern built from input: <tenant>/<yyyy>/<study>/<series>/<sop>.
   const matches = (n) => { const p = String(n).split('/'); return p.length === 5 && p[0] === tenant && /^[0-9]{4}$/.test(p[1]) && p[2] === study && p[3] === series && p[4] === sop; };
@@ -487,7 +636,7 @@ export function judgeBlobs({ names, error, tenant, study, series, sop }) {
   if (hits.length > 0) return { step: 'blob_layout', verdict: 'pass', note: hits[0] };
   const near = names.filter((n) => n.includes(sop));
   const shown = (near.length ? near : names).slice(0, 5);
-  return { step: 'blob_layout', verdict: 'fail', note: `no blob matches ${tenant}/<yyyy>/${study}/${series}/${sop}; ${names.length} blob(s) under ${tenant}/; actual path(s): ${shown.length ? shown.join(', ') : '(none)'}` };
+  return { step: 'blob_layout', verdict: 'fail', note: `no blob matches ${tenant}/<yyyy>/${study}/${series}/${sop}; ${names.length} blob(s) under ${tenant}/; actual path(s): ${shown.length ? shown.join(', ') : '(none)'} (${ev})` };
 }
 
 export function overallCode(list) {
@@ -946,14 +1095,18 @@ export async function phaseReceipt(c, deps = {}) {
     if (!run.ok) { say(`UNMEASURED: ${run.note}. Nothing is established about the gateway.`); code = 2; } else {
       const parsed = parseReceiptLogs(run.logs);
       say(`pod exit code ${run.podExit === undefined ? 'unreported' : redact(run.podExit, 10)}; step lines parsed: ${Object.keys(parsed.steps).length}`);
-      const list = judgeReceipt(parsed, { expectedSha });
+      const list = judgeReceipt(parsed, { expectedSha, sentDicom: dcm });
+      if (parsed.wadoDump) say(`wado dump: ${redact(JSON.stringify({ ...parsed.wadoDump, buf: undefined, got: parsed.wadoDump.buf?.length }), 200)}`);
       // The blob listing ran INSIDE the cluster (bloblist.sh, as the tenant's workload identity): the runner cannot resolve the storage privatelink zone.
       const bl = parsed.blob;
       const blob = judgeBlobs(bl.error || (bl.names.length === 0 && bl.listed === undefined)
-        ? { error: `in-cluster listing: ${bl.error ?? 'no blob line in the pod output'}${bl.note ? ` (${bl.note})` : ''}` }
-        : { names: bl.names, tenant: c.a, study, series, sop });
+        ? { error: `in-cluster listing: ${bl.error ?? `no \`PROBE blob\` line in the pod output${bl.unparsed.length ? `; ${bl.unparsed.length} unrecognised blob line(s): ${bl.unparsed.join(' // ')}` : ' (and no unrecognised ones either: the listing never ran)'}`}${bl.note ? ` (${bl.note})` : ''}${bl.http ? ` (last list HTTP ${bl.http})` : ''}${bl.resp ? ` (list response[0..300]: ${bl.resp})` : ''}` }
+        : { names: bl.names, tenant: c.a, study, series, sop, http: bl.http, resp: bl.resp });
       const all = [...list.slice(0, 3), blob, ...list.slice(3)];
-      for (const x of all) say(`step ${x.step} ${x.verdict.toUpperCase()} ${redact(x.note, 600)}`);
+      for (const x of all) {
+        say(`step ${x.step} ${x.verdict.toUpperCase()} ${redact(x.note, 900)}`);
+        for (const d of x.detail ?? []) say(`  ${x.step} diff: ${redact(d, 260)}`);
+      }
       code = overallCode(all);
     }
   } catch (e) {
