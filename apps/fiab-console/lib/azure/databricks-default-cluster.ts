@@ -30,6 +30,7 @@
  */
 import {
   listClusters,
+  getCluster,
   createCluster,
   startCluster,
   listSparkVersions,
@@ -236,9 +237,48 @@ export async function ensureRunnableCluster(
 
   const explicit = process.env.LOOM_DATABRICKS_CLUSTER_ID;
   if (explicit) {
+    // The configured id is a PREFERRED HINT, not a hard pin (auto-bind-by-default
+    // §3, self-healing): the cluster is READ first. Only a definite "does not
+    // exist" falls through to discover-or-create-by-name; any other failure
+    // (403, 5xx, network) is UNKNOWN and must NOT trigger a create (R7).
+    try {
+      await getCluster(explicit);
+    } catch (e: any) {
+      if (isClusterMissing(e)) {
+        console.warn(
+          `[databricks-default-cluster] LOOM_DATABRICKS_CLUSTER_ID=${explicit} no longer exists ` +
+            `(${e?.status ?? 'no status'}); falling back to discover-or-create by name.`,
+        );
+        return resolveByName(autoStart);
+      }
+      return {
+        gate: {
+          reason:
+            `Could not verify the configured Databricks cluster ${explicit} ` +
+            `(${e?.message || String(e)}). Whether it exists is UNKNOWN, so no cluster was created.`,
+          remediation:
+            'Grant the Console UAMI workspace access on the Databricks workspace (SCIM bootstrap) ' +
+            'so it can read clusters, or correct LOOM_DATABRICKS_CLUSTER_ID.',
+        },
+      };
+    }
     if (autoStart) await startCluster(explicit).catch(() => { /* may already be running */ });
     return { clusterId: explicit };
   }
+  return resolveByName(autoStart);
+}
+
+/** True only for a definite "this cluster id does not exist" answer. Databricks
+ *  answers clusters/get on an unknown id with 404 RESOURCE_DOES_NOT_EXIST, and on
+ *  some paths with 400 INVALID_PARAMETER_VALUE "Cluster ... does not exist". */
+function isClusterMissing(e: any): boolean {
+  const body = String(e?.body ?? e?.message ?? '');
+  if (e?.status === 404) return true;
+  if (/RESOURCE_DOES_NOT_EXIST/.test(body)) return true;
+  return e?.status === 400 && /INVALID_PARAMETER_VALUE/.test(body) && /does not exist/i.test(body);
+}
+
+async function resolveByName(autoStart: boolean): Promise<ClusterResolution> {
 
   let clusters: Cluster[];
   try {

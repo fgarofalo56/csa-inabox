@@ -17,12 +17,14 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 // ── Mocks ───────────────────────────────────────────────────────────────────
 const listClusters = vi.fn();
+const getCluster = vi.fn();
 const createCluster = vi.fn();
 const startCluster = vi.fn();
 const listSparkVersions = vi.fn();
 
 vi.mock('@/lib/azure/databricks-client', () => ({
   listClusters: (...a: any[]) => listClusters(...a),
+  getCluster: (...a: any[]) => getCluster(...a),
   createCluster: (...a: any[]) => createCluster(...a),
   startCluster: (...a: any[]) => startCluster(...a),
   listSparkVersions: (...a: any[]) => listSparkVersions(...a),
@@ -261,11 +263,52 @@ describe('ensureRunnableCluster', () => {
     expect(res.gate?.reason).toMatch(/Could not auto-create/);
   });
 
-  it('honors an explicit LOOM_DATABRICKS_CLUSTER_ID override', async () => {
+  // #5621 - the pinned id is a HINT: read first, fall back only on a definite "missing".
+  const apiErr = (status: number, body: string) =>
+    Object.assign(new Error(`getCluster failed ${status}: ${body}`), { status, body });
+
+  it('pinned id OK (positive control): used as-is, discovery NOT called', async () => {
     process.env.LOOM_DATABRICKS_CLUSTER_ID = 'explicit-1';
+    getCluster.mockResolvedValue({ cluster_id: 'explicit-1' });
     const res = await ensureRunnableCluster();
     expect(res.clusterId).toBe('explicit-1');
+    expect(getCluster).toHaveBeenCalledWith('explicit-1');
     expect(listClusters).not.toHaveBeenCalled();
+    expect(createCluster).not.toHaveBeenCalled();
+  });
+
+  it('pinned id 404 / RESOURCE_DOES_NOT_EXIST: warns naming the stale id and falls back to discovery', async () => {
+    // Breaks if the fallback is removed: the result would be the stale 'gone-1'.
+    process.env.LOOM_DATABRICKS_CLUSTER_ID = 'gone-1';
+    getCluster.mockRejectedValue(apiErr(404, '{"error_code":"RESOURCE_DOES_NOT_EXIST"}'));
+    listClusters.mockResolvedValue([
+      { cluster_id: 'live-9', cluster_name: DEFAULT_CLUSTER_NAME, state: 'RUNNING' },
+    ]);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const res = await ensureRunnableCluster();
+    expect(res.clusterId).toBe('live-9');
+    expect(listClusters).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls.map((c) => String(c[0])).join(' ')).toContain('gone-1');
+    warn.mockRestore();
+  });
+
+  it('pinned id 400 INVALID_PARAMETER_VALUE "does not exist" is also a definite miss', async () => {
+    process.env.LOOM_DATABRICKS_CLUSTER_ID = 'gone-2';
+    getCluster.mockRejectedValue(apiErr(400, '{"error_code":"INVALID_PARAMETER_VALUE","message":"Cluster gone-2 does not exist"}'));
+    listClusters.mockResolvedValue([{ cluster_id: 'live-9', cluster_name: DEFAULT_CLUSTER_NAME, state: 'RUNNING' }]);
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    expect((await ensureRunnableCluster()).clusterId).toBe('live-9');
+  });
+
+  it('pinned id 403: honest UNKNOWN gate, NO discovery, NO create', async () => {
+    // Breaks if 403 falls back: createCluster/listClusters would be called and no gate returned.
+    process.env.LOOM_DATABRICKS_CLUSTER_ID = 'explicit-1';
+    getCluster.mockRejectedValue(apiErr(403, 'PERMISSION_DENIED'));
+    const res = await ensureRunnableCluster();
+    expect(res.clusterId).toBeUndefined();
+    expect(res.gate?.reason).toMatch(/explicit-1.*UNKNOWN/s);
+    expect(listClusters).not.toHaveBeenCalled();
+    expect(createCluster).not.toHaveBeenCalled();
   });
 });
 

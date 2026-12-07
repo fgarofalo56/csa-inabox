@@ -37,7 +37,8 @@ export const POST = withSession(async (req: NextRequest) => {
   // so every editor-created cluster is Loom-managed + auditable, matching the
   // compute-targets create path.
   // Never an immortal cluster: missing/0 -> 30, else clamped to 10..120 (#5613).
-  spec.autotermination_minutes = clampAutotermination(spec.autotermination_minutes);
+  const requestedAutoterm = spec.autotermination_minutes;
+  spec.autotermination_minutes = clampAutotermination(requestedAutoterm);
   spec.custom_tags = { 'loom-managed': 'true', ...(spec.custom_tags || {}) };
   if (!spec.cluster_log_conf) {
     const logConf = databricksClusterLogConf();
@@ -45,7 +46,12 @@ export const POST = withSession(async (req: NextRequest) => {
   }
   try {
     const r = await createCluster(spec);
-    return NextResponse.json({ ok: true, ...r });
+    return NextResponse.json({
+      ok: true,
+      ...r,
+      autoterminationApplied: spec.autotermination_minutes,
+      autoterminationClamped: spec.autotermination_minutes !== Number(requestedAutoterm),
+    });
   } catch (e: any) {
     return NextResponse.json(
       { ok: false, error: e?.message || String(e) },
