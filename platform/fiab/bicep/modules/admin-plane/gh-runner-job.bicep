@@ -208,8 +208,8 @@ param minExecutions int = 0
 @description('Scaler polling interval (seconds).')
 param pollingInterval int = 30
 
-@description('Max seconds a runner replica may execute before it is terminated. MUST exceed the longest `timeout-minutes` of any job that targets this fleet, or ACA kills the replica mid-job and the check reports CANCELLED - indistinguishable from a human cancel. Measured 2026-09-13: 40 job definitions declare 40-150 minutes, the longest being deploy-fiab-il5 and dr-drill at 150. 9600s = 160 minutes leaves headroom over that maximum.')
-param replicaTimeout int = 9600
+@description('Max seconds a runner replica may execute before it is terminated. MUST exceed the longest `timeout-minutes` of any job that targets this fleet, or ACA kills the replica mid-job and GitHub reports "The self-hosted runner lost communication with the server" - indistinguishable from a human cancel, and the job log is never uploaded. 22200s = 370 minutes = the 350-minute ADR-002 kill-criterion cap in lhds-dicom-probe.yml plus a 20-minute margin. Measured 2026-12-07: at the old 9600s (160 min) ACA killed the kill-criterion replica at 160 min and GitHub reported the lost runner after 2 h 49 m. A scale-to-zero replica lives only as long as its job, so a higher ceiling costs nothing on jobs that finish early. scripts/ci/check-runner-timeout-envelope.mjs reads THIS default and fails CI when any loom-aca job can run longer (a job with no timeout-minutes defaults to 360 in GitHub).')
+param replicaTimeout int = 22200
 
 @description('vCPU per runner replica. Matches the 4 vCPU of a GitHub-hosted ubuntu-latest runner; the workflows are written against that and the caps assume it.')
 param cpu string = '4.0'

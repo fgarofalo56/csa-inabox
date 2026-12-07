@@ -1541,6 +1541,11 @@ jobs:
       - name: workflow run-step size (a too-big step makes GitHub refuse the file — #4586)
         if: ${{ !cancelled() }}
         run: node scripts/ci/check-workflow-run-step-size.mjs
+      # A loom-aca job that can outlive the runner job's replicaTimeout is killed by
+      # Container Apps first and its log is lost (2026-12-07, ADR-002 kill-criterion).
+      - name: runner-timeout-envelope (every loom-aca job's timeout-minutes fits inside replicaTimeout)
+        if: ${{ !cancelled() }}
+        run: node scripts/ci/check-runner-timeout-envelope.mjs
       # The aggregator's verdict (bottom of this file) must FAIL on a skipped,
       # cancelled or failed shard. Proven here, on every PR, before the
       # aggregator ever has to rely on it (#5529 L4).
