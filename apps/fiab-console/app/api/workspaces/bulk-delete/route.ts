@@ -87,6 +87,7 @@ import { isTenantAdmin } from '@/lib/auth/feature-gate';
 import { itemsContainer, workspacesContainer } from '@/lib/azure/cosmos-client';
 import { deleteLoomDoc } from '@/lib/azure/loom-search';
 import { cleanupWorkspaceMetadata, type CleanupItem } from '@/lib/azure/lineage-gc';
+import { cascadeSharedCheck } from '@/lib/azure/item-teardown-registry';
 import { teardownWorkspaceBackends, type TeardownItem, type TeardownOutcome } from '@/lib/azure/resource-teardown';
 import { teardownWorkspaceBindings } from '@/lib/azure/workspace-bindings';
 import type { TeardownResourceResult } from '@/lib/azure/resource-teardown';
@@ -179,7 +180,7 @@ async function deleteOne(
 
   let teardown: TeardownOutcome[] | undefined;
   if (cascade) {
-    teardown = await teardownWorkspaceBackends(children as TeardownItem[], ws.tenantId);
+    teardown = await teardownWorkspaceBackends(children as TeardownItem[], ws.tenantId, cascadeSharedCheck(children.map((c) => c.id)));
   }
 
   for (const child of children) {

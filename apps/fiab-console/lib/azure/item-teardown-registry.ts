@@ -103,6 +103,7 @@ const REF_KEYS = [
 export async function findOtherItemRecording(
   selfItemId: string,
   values: string[],
+  excludeIds: string[] = [],
 ): Promise<{ id: string; workspaceId: string; itemType: string } | null> {
   const vals = [...new Set(values.map((v) => (v || '').trim()).filter(Boolean))];
   if (!vals.length) return null;
@@ -112,14 +113,25 @@ export async function findOtherItemRecording(
   const items = await itemsContainer();
   const { resources } = await items.items
     .query<{ id: string; workspaceId: string; itemType: string }>({
-      query: `SELECT TOP 1 c.id, c.workspaceId, c.itemType FROM c WHERE c.id != @self AND (${where})`,
+      query: `SELECT TOP 1 c.id, c.workspaceId, c.itemType FROM c WHERE c.id != @self AND NOT ARRAY_CONTAINS(@excl, c.id) AND (${where})`,
       parameters: [
         { name: '@self', value: selfItemId },
         { name: '@vals', value: vals },
+        { name: '@excl', value: [...new Set(excludeIds)] },
       ],
     })
     .fetchAll();
   return resources[0] ?? null;
+}
+
+/**
+ * #5635 - the cascade's cross-item check. `cascadeIds` are the items being
+ * deleted in this same cascade; they are not "other" holders (their docs go
+ * right after), but any SURVIVING item recording the same name is. A failed read
+ * throws, which `teardownItemBackend` turns into a retained + unverified row.
+ */
+export function cascadeSharedCheck(cascadeIds: string[]) {
+  return (selfItemId: string, values: string[]) => findOtherItemRecording(selfItemId, values, cascadeIds);
 }
 
 export interface ItemDeleteTeardownReport {

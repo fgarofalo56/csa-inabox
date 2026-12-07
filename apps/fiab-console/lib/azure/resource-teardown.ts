@@ -298,7 +298,9 @@ export async function teardownItemBackend(
     fn: () => Promise<unknown>,
     sharedValues: string[] = [ref],
   ): Promise<TeardownResourceResult> => {
-    if (recordedOnly) {
+    // #5635 - the cascade passes a sharedCheck too, so the shared-name lookup
+    // runs whenever one is supplied; recorded-only additionally REQUIRES it.
+    if (recordedOnly || opts.sharedCheck) {
       if (!opts.sharedCheck) {
         return { ...skip(kind, ref, 'No cross-item lookup is available, so it could not be verified that no other item records this resource; not deleted.'), unverified: true };
       }
@@ -716,11 +718,12 @@ export async function teardownItemBackend(
 export async function teardownWorkspaceBackends(
   items: TeardownItem[],
   tenantId: string,
+  sharedCheck?: TeardownOptions['sharedCheck'],
 ): Promise<TeardownOutcome[]> {
   const out: TeardownOutcome[] = [];
   for (const item of items) {
     try {
-      out.push(await teardownItemBackend(item, tenantId));
+      out.push(await teardownItemBackend(item, tenantId, sharedCheck ? { sharedCheck } : {}));
     } catch (e: any) {
       // teardownItemBackend never throws, but belt-and-braces: record it.
       out.push({
