@@ -459,6 +459,39 @@ export interface RestTenantArmOptions {
 export const NON_ARM_403_ATTEMPTS = 3;
 export const NON_ARM_403_BACKOFF_MS = [2000, 4000] as const;
 
+/**
+ * Transport-failure retry policy (#5555, live 2026-12-07 run 47842541857): a fetch that REJECTS, i.e. no HTTP response
+ * arrived at all (undici `TypeError: fetch failed`, ECONNRESET, ETIMEDOUT, EAI_AGAIN, socket hang up). Bounded: at most 3
+ * requests and 7 s of waiting per call, then fail closed. An HTTP answer of any status is never retried by this path.
+ */
+export const TRANSPORT_ATTEMPTS = 3;
+export const TRANSPORT_BACKOFF_MS = [2000, 5000] as const;
+
+/** The request got no HTTP answer. Internal to the retry loop; callers see the JobFailure built on exhaustion. */
+export class TransportError extends Error {
+  constructor(
+    readonly causeError: unknown,
+    readonly causeCode: string,
+  ) {
+    super(`no HTTP response (${causeCode})`);
+  }
+}
+
+/** Identifier-only cause of a fetch rejection: undici nests the errno under `.cause.code`. Closed character class, bounded. */
+export function transportCauseCode(e: unknown): string {
+  const c = (e as { cause?: { code?: unknown } } | null)?.cause?.code ?? (e as { code?: unknown } | null)?.code;
+  const raw = typeof c === 'string' ? c : e instanceof Error ? e.name : 'unknown';
+  return raw.replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 40) || 'unknown';
+}
+
+/** Exhaustion error. R7: says only what is established (no HTTP answer); never claims the request did or did not take effect. */
+export function transportExhausted(op: string, e: TransportError): JobFailure {
+  return new JobFailure(
+    'transient',
+    `${op}: the request did not get an HTTP answer from Azure after ${TRANSPORT_ATTEMPTS} attempt(s) (last error: ${e.causeCode}). Whether Azure received or acted on any attempt is not established; retry the job.`,
+  );
+}
+
 function stdoutLog(event: string, fields: Record<string, string | number>): void {
   process.stdout.write(JSON.stringify({ ts: new Date().toISOString(), event, ...fields }) + '\n');
 }
@@ -532,6 +565,15 @@ export class RestTenantArm implements TenantArm {
       try {
         return await this.callOnce(method, url, scope, op, attempt, body);
       } catch (e) {
+        if (e instanceof TransportError) {
+          // Retry safety (R6): GET is read-only; PUT/PATCH/DELETE here are idempotent (see above). A transport error AFTER ARM
+          // received the request can repeat it; a repeat converges (same deployment name, Incremental) or 409s, never duplicates.
+          const last = attempt >= TRANSPORT_ATTEMPTS;
+          this.log('arm.transport_retry', { op, method, attempt, of: TRANSPORT_ATTEMPTS, outcome: last ? 'exhausted' : 'retrying', cause: e.causeCode });
+          if (last) throw transportExhausted(op, e);
+          await this.sleep(TRANSPORT_BACKOFF_MS[attempt - 1] ?? 5000);
+          continue;
+        }
         if (!(e instanceof ArmError) || !e.nonArm) throw e;
         const last = attempt >= NON_ARM_403_ATTEMPTS;
         this.log('arm.non_arm_403', { op, method, attempt, of: NON_ARM_403_ATTEMPTS, outcome: last ? 'exhausted' : 'retrying', ...fingerprint(e) });
@@ -542,14 +584,18 @@ export class RestTenantArm implements TenantArm {
   }
 
   private async callOnce(method: string, url: string, scope: string, op: string, attempt: number, body?: Json): Promise<{ status: number; json?: Json }> {
-    const res = await this.f(url, {
-      method,
-      headers: {
-        authorization: `Bearer ${await this.o.token(scope)}`,
-        ...(body ? { 'content-type': 'application/json' } : {}),
-      },
-      ...(body ? { body: JSON.stringify(body) } : {}),
-    });
+    // The token is fetched OUTSIDE the transport guard: a credential failure is not a transport failure and is not retried here.
+    const authorization = `Bearer ${await this.o.token(scope)}`;
+    let res: Response;
+    try {
+      res = await this.f(url, {
+        method,
+        headers: { authorization, ...(body ? { 'content-type': 'application/json' } : {}) },
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      });
+    } catch (e) {
+      throw new TransportError(e, transportCauseCode(e));
+    }
     let json: Json | undefined;
     let parsed = true;
     // Read once as text so a non-JSON body can still be classified; JSON.parse keeps the old semantics.

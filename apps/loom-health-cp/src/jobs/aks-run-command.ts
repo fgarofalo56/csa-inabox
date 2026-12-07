@@ -14,7 +14,18 @@
 // The token callback, ARM endpoint per cloud, bounded non-ARM-403 retry and classifyArm are those of RestTenantArm
 // (tenant-arm.ts), reused rather than reinvented.
 
-import { ArmError, armDiagnostics, classifyArm, NON_ARM_403_ATTEMPTS, NON_ARM_403_BACKOFF_MS } from './tenant-arm.js';
+import {
+  ArmError,
+  armDiagnostics,
+  classifyArm,
+  NON_ARM_403_ATTEMPTS,
+  NON_ARM_403_BACKOFF_MS,
+  TRANSPORT_ATTEMPTS,
+  TRANSPORT_BACKOFF_MS,
+  TransportError,
+  transportCauseCode,
+  transportExhausted,
+} from './tenant-arm.js';
 import { JobFailure } from './types.js';
 
 export interface RunCommandResult {
@@ -126,6 +137,16 @@ export class RestAksRunCommand implements AksRunCommand {
       try {
         return await this.callOnce(method, url, op, attempt, body);
       } catch (e) {
+        if (e instanceof TransportError) {
+          // Retry safety (R6): GET polls are read-only. The runCommand POST is safe to re-send by this file's contract (every
+          // command is written to be re-sendable). A transport error AFTER ARM received the POST can start a second command run;
+          // that is the same accepted property as the no-exit-code re-send in run(). The POST is the only non-GET caller of call().
+          const last = attempt >= TRANSPORT_ATTEMPTS;
+          this.log('arm.transport_retry', { op, method, attempt, of: TRANSPORT_ATTEMPTS, outcome: last ? 'exhausted' : 'retrying', cause: e.causeCode });
+          if (last) throw transportExhausted(op, e);
+          await this.sleep(TRANSPORT_BACKOFF_MS[attempt - 1] ?? 5000);
+          continue;
+        }
         if (!(e instanceof ArmError) || !e.nonArm) throw e;
         const last = attempt >= NON_ARM_403_ATTEMPTS;
         this.log('arm.non_arm_403', { op, method, attempt, of: NON_ARM_403_ATTEMPTS, outcome: last ? 'exhausted' : 'retrying', status: e.status, code: e.code });
@@ -136,14 +157,18 @@ export class RestAksRunCommand implements AksRunCommand {
   }
 
   private async callOnce(method: 'POST' | 'GET', url: string, op: string, attempt: number, body?: Json): Promise<{ status: number; json?: Json; headers?: Headers }> {
-    const res = await this.f(url, {
-      method,
-      headers: {
-        authorization: `Bearer ${await this.o.token(`${this.o.armEndpoint}/.default`)}`,
-        ...(body ? { 'content-type': 'application/json' } : {}),
-      },
-      ...(body ? { body: JSON.stringify(body) } : {}),
-    });
+    // The token is fetched OUTSIDE the transport guard: a credential failure is not a transport failure and is not retried here.
+    const authorization = `Bearer ${await this.o.token(`${this.o.armEndpoint}/.default`)}`;
+    let res: Response;
+    try {
+      res = await this.f(url, {
+        method,
+        headers: { authorization, ...(body ? { 'content-type': 'application/json' } : {}) },
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      });
+    } catch (e) {
+      throw new TransportError(e, transportCauseCode(e));
+    }
     let text: string | undefined;
     try {
       text = await res.text();
