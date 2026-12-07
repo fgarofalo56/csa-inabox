@@ -459,7 +459,7 @@ test('blob verdicts from the in-cluster listing: the ADR-004 path passes; a wron
 // ---- WADO byte comparison + blob relay (#5555, probe 47577604538) ---------------------------------------------------------------
 // The first live run: whole-file sha256 differed. dcm4chee-arc-light 5.35.2 retrieves through a Transcoder (file meta regenerated, dataset re-encoded), so
 // the probe now judges the DATASET and prints an element diff. Each test below names the value that breaks it.
-import { WADO_EXCLUDED_GROUPS, WADO_MAY_ADD, compareWado, judgeWadoBytes, parsePart10, firstMultipartPart } from '../../measure/health/lhds-dicom-probe-run.mjs';
+import { WADO_EXCLUDED_GROUPS, WADO_MAY_ADD, expectedIssuerOfPatientId, javaHashHex, compareWado, judgeWadoBytes, parsePart10, firstMultipartPart } from '../../measure/health/lhds-dicom-probe-run.mjs';
 
 const DATE = '20261202';
 const sentDcm = () => buildDicom({ study: STUDY, series: SERIES, sop: SOP, date: DATE });
@@ -476,6 +476,10 @@ const returnedDcm = (sent, mut = (d) => d) => {
   return Buffer.concat([Buffer.alloc(128), Buffer.from('DICM'), glEl, meta, mut(ds)]);
 };
 const multipart = (file, b = 'dcm4chee-boundary') => Buffer.concat([Buffer.from(`--${b}\r\nContent-Type: application/dicom\r\n\r\n`), file, Buffer.from(`\r\n--${b}--\r\n`)]);
+/** The issuer dcm4chee 5.35.2 derives for the probe patient: DCM4CHEE.{PatientName,hash}.{PatientBirthDate,hash}; Java hashCode("PROBE^SYNTHETIC") = 0xB9801C17 (computed independently, literal on purpose), no birth date sent -> "null". 9 + 8 + 5 = 22 chars. */
+const ISSUER = 'DCM4CHEE.B9801C17.null';
+const ISSUER_EL = shortEl(0x0010, 0x0021, 'LO', ISSUER);
+const addAt = (el) => (d) => { const i = d.indexOf(Buffer.from([0x08, 0x00, 0x60, 0x00])); return Buffer.concat([d.subarray(0, i), el, d.subarray(i)]); };
 const inDs = (ds, from, to) => { const i = ds.indexOf(Buffer.from(from)); assert.ok(i >= 0, `fixture lacks ${from}`); const o = Buffer.from(ds); Buffer.from(to).copy(o, i); return o; };
 
 test('compareWado: an identical file is `exact`; a rewritten file meta alone is `equal` but NOT exact (sha differs, sizes named)', () => {
@@ -503,7 +507,7 @@ test('compareWado: ONE changed Pixel Data byte FAILs and names (7FE0,0010) (the 
   assert.match(j.note, /Pixel Data \(7FE0,0010\) NOT identical/);
 });
 
-test('compareWado: a changed dataset element, a missing one and an unexpected addition each FAIL; an allowed addition (0008,0054) passes; patient values are never printed', () => {
+test('compareWado: a changed dataset element, a missing one and an unexpected addition each FAIL; the pinned Issuer of Patient ID addition (0010,0021) passes; patient values are never printed', () => {
   const s = sentDcm();
   const changed = judgeWadoBytes(compareWado(s, multipart(returnedDcm(s, (d) => inDs(d, 'SYN-PROBE', 'SYN-PROBX')))));
   assert.equal(changed.verdict, 'fail');
@@ -512,11 +516,15 @@ test('compareWado: a changed dataset element, a missing one and an unexpected ad
   assert.match(line, /^CHANGED \(0010,0020\) LO sent=\d+B returned=\d+B$/);
   const missing = judgeWadoBytes(compareWado(s, multipart(returnedDcm(s, (d) => { const i = d.indexOf(Buffer.from([0x08, 0x00, 0x60, 0x00])); return Buffer.concat([d.subarray(0, i), d.subarray(i + 10)]); }))));
   assert.equal(missing.verdict, 'fail'); assert.ok(missing.detail.some((l) => /^MISSING \(0008,0060\) CS/.test(l)), missing.detail.join('\n'));
-  const addAt = (el) => (d) => { const i = d.indexOf(Buffer.from([0x08, 0x00, 0x60, 0x00])); return Buffer.concat([d.subarray(0, i), el, d.subarray(i)]); };
   const odd = judgeWadoBytes(compareWado(s, multipart(returnedDcm(s, addAt(shortEl(0x0008, 0x0050, 'SH', 'ACC1'))))));
   assert.equal(odd.verdict, 'fail'); assert.ok(odd.detail.some((l) => /^ADDED-UNEXPECTED \(0008,0050\) SH/.test(l)));
-  const ok = judgeWadoBytes(compareWado(s, multipart(returnedDcm(s, addAt(shortEl(0x0008, 0x0054, 'AE', 'DCM4CHEE'))))));
-  assert.equal(ok.verdict, 'pass', ok.note); assert.ok(ok.detail.some((l) => /^allowed addition: ADDED-ALLOWED \(0008,0054\) AE/.test(l)));
+  const notAllowed = judgeWadoBytes(compareWado(s, multipart(returnedDcm(s, addAt(shortEl(0x0008, 0x0054, 'AE', 'DCM4CHEE'))))));
+  assert.equal(notAllowed.verdict, 'fail', '(0008,0054) never appeared live (probe 47712403922) and is no longer allowed'); assert.ok(notAllowed.detail.some((l) => /^ADDED-UNEXPECTED \(0008,0054\)/.test(l)));
+  const extra = judgeWadoBytes(compareWado(s, multipart(returnedDcm(s, addAt(Buffer.concat([ISSUER_EL, shortEl(0x0010, 0x1000, 'LO', 'OTHER-ID')]))))));
+  assert.equal(extra.verdict, 'fail', 'the right issuer does not excuse a second added tag (0010,1000)'); assert.ok(extra.detail.some((l) => /^ADDED-UNEXPECTED \(0010,1000\)/.test(l)), extra.detail.join('\n'));
+  const ok = judgeWadoBytes(compareWado(s, multipart(returnedDcm(s, addAt(ISSUER_EL)))));
+  assert.equal(ok.verdict, 'pass', ok.note); assert.ok(ok.detail.some((l) => /^allowed addition: ADDED-ALLOWED \(0010,0021\) LO sent=- returned=22B$/.test(l)), ok.detail.join('\n'));
+  assert.match(ok.note, /archive additions, each equal to its pinned expected value: \(0010,0021\)/);
 });
 
 test('the exclusion lists hide nothing that matters: only file meta is excluded, and no allowed addition is Pixel Data or an element the probe sends', () => {
@@ -606,4 +614,24 @@ test('the listing Job shell prints the HTTP status each attempt and the first 30
     assert.match(pr.blob.resp, /EnumerationResults/, 'the list response head is reported on a non-match');
     assert.doesNotMatch(r.stdout, /tok123/, 'the bearer is never printed');
   } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test('issuer allowlist: the pinned value is the 22-char literal, and each way of breaking it FAILs', () => {
+  assert.equal(ISSUER.length, 22, 'matches the 22 B observed live');
+  assert.equal(expectedIssuerOfPatientId(parsePart10(sentDcm()).els), ISSUER, 'the runner derives the literal from the sent dataset');
+  assert.equal(javaHashHex('Hello'), '042628B2', 'Java "Hello".hashCode() = 69609650 = 0x042628B2 (zero-padded)');
+  const s = sentDcm();
+  // breaking value 1: right shape, wrong hash (B9801C17 -> B9801C18)
+  const wrong = judgeWadoBytes(compareWado(s, multipart(returnedDcm(s, addAt(shortEl(0x0010, 0x0021, 'LO', 'DCM4CHEE.B9801C18.null'))))));
+  assert.equal(wrong.verdict, 'fail'); assert.ok(wrong.detail.some((l) => /^ADDED-WRONG-VALUE \(0010,0021\) LO sent=- returned=22B$/.test(l)), wrong.detail.join('\n'));
+  // breaking value 2: present in sent with value X, returned changed (a CHANGE, never an addition)
+  const cut = s.indexOf(Buffer.from([0x20, 0x00, 0x0d, 0x00]));
+  const withIssuer = Buffer.concat([s.subarray(0, cut), shortEl(0x0010, 0x0021, 'LO', 'SITE-A'), s.subarray(cut)]);
+  const changed = judgeWadoBytes(compareWado(withIssuer, multipart(returnedDcm(withIssuer, (d) => inDs(d, 'SITE-A', 'SITE-B')))));
+  assert.equal(changed.verdict, 'fail'); assert.ok(changed.detail.some((l) => /^CHANGED \(0010,0021\) LO/.test(l)), changed.detail.join('\n'));
+  const same = judgeWadoBytes(compareWado(withIssuer, multipart(returnedDcm(withIssuer))));
+  assert.equal(same.verdict, 'pass', 'positive control: a sent issuer returned unchanged is equivalence, not an addition');
+  // breaking value 3: the allowlist relaxed to accept anything. The rule MUST carry a computed expectation, not a bare tag.
+  for (const w of WADO_MAY_ADD) assert.equal(typeof w.expected, 'function', 'an allowlist entry without an expected-value function accepts any value');
+  assert.equal(WADO_MAY_ADD.length, 1); assert.equal(WADO_MAY_ADD[0].tag, 0x00100021);
 });

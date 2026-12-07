@@ -454,8 +454,26 @@ export function parseReceiptLogs(text) {
 // bytes (Pixel Data (7FE0,0010) included, checked by name), and nothing comes back that was not sent unless it is in WADO_MAY_ADD. Excluded: all of group 0002.
 // The breaking value is ANY OTHER difference.
 export const WADO_EXCLUDED_GROUPS = Object.freeze([0x0002]);
-/** Elements dcm4chee may ADD to a retrieved dataset (never change one that was sent): RetrieveAETitle and InstanceAvailability are instance attributes the archive supplies (RetrieveServiceImpl.java:656-657). Unverified until the element diff of a live run shows them. */
-export const WADO_MAY_ADD = Object.freeze([{ tag: 0x00080054, vr: 'AE' }, { tag: 0x00080056, vr: 'CS' }]);
+/** Java String.hashCode over UTF-16 code units, as 8 upper-case hex digits: dcm4che TagUtils.toHexString(s.hashCode()) (dcm4che-core 5.35.2 util/TagUtils.java:79-90, HEX_DIGITS upper-case). */
+export function javaHashHex(str) { let h = 0; for (let i = 0; i < str.length; i += 1) h = (Math.imul(31, h) + str.charCodeAt(i)) | 0; return (h >>> 0).toString(16).toUpperCase().padStart(8, '0'); }
+const trimPad = (b) => b.toString('latin1').replace(/[\0 ]+$/, '');
+/**
+ * The Issuer of Patient ID (0010,0021) dcm4chee-arc-light 5.35.2 supplies on a patient that arrives without one. SOURCE: the shipped default archive config
+ * (dcm4chee-arc-conf-test ArchiveDeviceFactory.java:1569-1576, also assembly ldap/sample-config.ldif:5200-5207) defines on AE DCM4CHEE the coercion
+ * "SupplementIssuerOfPatientID" (merge-attrs:, condition IssuerOfPatientID!=.+) with dcmMergeAttribute
+ * IssuerOfPatientID=DCM4CHEE.{PatientName,hash}.{PatientBirthDate,hash}. AttributesFormat (dcm4che-core 5.35.2 util/AttributesFormat.java:334-340) renders
+ * {tag,hash} as TagUtils.toHexString(value.hashCode()) or null when the attribute is absent, and java.text.MessageFormat prints a null argument as the text
+ * "null". This repo's ldap/ and chart/ ship no override of it (no Issuer string anywhere under apps/loom-health-dicom). The probe sends a PatientName and no
+ * PatientBirthDate, so the value is DCM4CHEE.<8 hex>.null = 22 characters, which matches the 22 B observed live (probe 47712403922: returned=22B). The value is
+ * DERIVED from the sent dataset by the same formula, never "anything"; a returned value that differs from it FAILs.
+ */
+export function expectedIssuerOfPatientId(sentEls) {
+  const str = (tag) => { const e = sentEls.find((x) => x.tag === tag); return e ? trimPad(e.val) : null; };
+  const pn = str(0x00100010); const bd = str(0x00100030);
+  return `DCM4CHEE.${pn === null ? 'null' : javaHashHex(pn)}.${bd === null ? 'null' : javaHashHex(bd)}`;
+}
+/** Elements dcm4chee may ADD to a retrieved dataset (never change one that was sent), each with the VR and the function that computes its ONLY acceptable value. Retrieve AE Title (0008,0054) and Instance Availability (0008,0056) were predicted from RetrieveServiceImpl.java:656-657 but did NOT appear live (probe 47712403922) and are not allowed. */
+export const WADO_MAY_ADD = Object.freeze([{ tag: 0x00100021, vr: 'LO', expected: expectedIssuerOfPatientId }]);
 const PIXEL_DATA = 0x7fe00010;
 const LONG_VR = new Set(['OB', 'OD', 'OF', 'OL', 'OV', 'OW', 'SQ', 'SV', 'UC', 'UN', 'UR', 'UT', 'UV']);
 const tagStr = (t) => `(${(t >>> 16).toString(16).padStart(4, '0').toUpperCase()},${(t & 0xffff).toString(16).padStart(4, '0').toUpperCase()})`;
@@ -504,7 +522,7 @@ function diffLine(kind, tag, vr, sent, got) {
 
 /**
  * Compare what was SENT with what WADO RETURNED. `equal` is true only when every non-excluded sent element is present and byte-identical and the
- * returned dataset adds nothing outside WADO_MAY_ADD. `exact` is whole-file equality of the returned part. Never throws on a parse failure: it says so.
+ * returned dataset adds nothing outside WADO_MAY_ADD, and each such addition carries exactly its expected value. `exact` is whole-file equality of the returned part. Never throws on a parse failure: it says so.
  */
 export function compareWado(sent, returnedBody) {
   const out = { exact: false, equal: false, lines: [], excluded: [], added: [], sentBytes: sent.length };
@@ -528,8 +546,10 @@ export function compareWado(sent, returnedBody) {
   }
   for (const o of gd) {
     if (sd.some((e) => e.tag === o.tag)) continue;
-    const allowed = WADO_MAY_ADD.some((w) => w.tag === o.tag && w.vr === o.vr);
-    (allowed ? out.added : diffs).push(diffLine(allowed ? 'ADDED-ALLOWED' : 'ADDED-UNEXPECTED', o.tag, o.vr, undefined, o));
+    const rule = WADO_MAY_ADD.find((w) => w.tag === o.tag && w.vr === o.vr);
+    const wrong = rule && trimPad(o.val) !== rule.expected(a.els);
+    const kind = !rule ? 'ADDED-UNEXPECTED' : wrong ? 'ADDED-WRONG-VALUE' : 'ADDED-ALLOWED';
+    (kind === 'ADDED-ALLOWED' ? out.added : diffs).push(diffLine(kind, o.tag, o.vr, undefined, o));
   }
   const px = gd.find((x) => x.tag === PIXEL_DATA); const sx = sd.find((x) => x.tag === PIXEL_DATA);
   out.pixelEqual = !!(px && sx && px.val.equals(sx.val)); out.pixelBytes = sx.len;
@@ -544,7 +564,7 @@ export function judgeWadoBytes(cmp) {
   const sizes = `sent ${cmp.sentBytes} B sha256 ${cmp.sentSha}; returned ${cmp.returnedBytes} B sha256 ${cmp.returnedSha}`;
   const detail = [...cmp.excluded.map((l) => `file meta (excluded, group 0002): ${l}`), ...cmp.added.map((l) => `allowed addition: ${l}`), ...cmp.lines];
   if (!cmp.equal) return { verdict: 'fail', note: `WADO returned different content: ${sizes}; ${cmp.lines.length} dataset difference(s) outside the excluded group 0002${cmp.pixelEqual ? '' : ', Pixel Data (7FE0,0010) NOT identical'}`, detail };
-  return { verdict: 'pass', note: `whole-file sha256 DIFFERS (${sizes}) but every sent dataset element is byte-identical outside group 0002 (file meta), Pixel Data (7FE0,0010) identical (${cmp.pixelBytes} B); W3-2 whole-file acceptance is NOT met, the dataset-equivalence invariant is (operator decision, #5555)`, detail };
+  return { verdict: 'pass', note: `whole-file sha256 DIFFERS (${sizes}) but every sent dataset element is byte-identical outside group 0002 (file meta), Pixel Data (7FE0,0010) identical (${cmp.pixelBytes} B)${cmp.added.length ? `; archive additions, each equal to its pinned expected value: ${cmp.added.map((l) => l.split(' ').slice(1, 2).join('')).join(', ')}` : '; no additions'}; W3-2 whole-file acceptance is NOT met, the dataset-equivalence invariant is (operator decision, #5555)`, detail };
 }
 
 export const RECEIPT_STEPS = ['ds_count', 'stow', 'wado_hash', 'blob_layout', 'qido_a', 'x_qido', 'x_study', 'notok', 'tokens'];
