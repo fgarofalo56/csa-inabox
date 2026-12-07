@@ -3245,8 +3245,9 @@ fallback (never a wrong or partial accel result).
 | --- | --- | --- |
 | `LOOM_DATABRICKS_HOSTNAME` | `loom-console` | The Databricks workspace URL (e.g. `adb-<id>.<n>.azuredatabricks.net`). Same var the SQL Warehouse editor + Databricks navigator use. Unset ⇒ accel disabled, cache + Serverless only. |
 | `LOOM_DATABRICKS_SQL_WAREHOUSE_ID` | `loom-console` | The SQL warehouse (Photon) id the accelerated query runs on. Same var `runWarehouseStatement` / the SQL Warehouse editor read. Unset ⇒ accel disabled. |
+| `LOOM_DATABRICKS_CLUSTER_ID` | `loom-console` | The SHARED all-purpose cluster Loom items run on until a user deploys a dedicated one (#5614). Deploy-produced (#5621): `discover-dlz-adopt-plan.sh` adopts `loom-notebook-default` (else `loom-cluster-s`) into the adopt plan, `main.bicep` passes it as `loomDatabricksClusterId`, and admin-plane emits it, so a full redeploy keeps it. Empty (no such cluster yet) ⇒ the Console discovers/creates the cluster by name, and `provision-databricks-compute.sh` creates `loom-cluster-s` post-deploy. **Autotermination: 30 min idle** for both shared clusters (the `Loom Standard` policy bounds clusters to 10-120 min). Same on Commercial, GCC, GCC-High and IL5 (all four deploy lanes run the discover script); where the workspace is unreachable from the runner the lookup warns UNKNOWN and the id stays empty. |
 
-Both env vars are already emitted to `loom-console` by
+`LOOM_DATABRICKS_HOSTNAME` and `LOOM_DATABRICKS_SQL_WAREHOUSE_ID` are already emitted to `loom-console` by
 `modules/admin-plane/main.bicep` (the Databricks navigator + SQL warehouse
 bindings), so no new env plumbing is required — binding a warehouse lights up the
 accelerated tier.

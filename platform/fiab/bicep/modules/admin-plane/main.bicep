@@ -2047,6 +2047,9 @@ param loomSemanticModelBackend string = ''
 @description('Optional Databricks SQL Warehouse id used for lakehouse ALTER TABLE … CLUSTER BY (liquid clustering). When blank, the lakehouse settings route auto-selects the first RUNNING warehouse in the workspace. Empty by default so existing deployments are unaffected.')
 param loomDatabricksSqlWarehouseId string = ''
 
+@description('Id of the SHARED Databricks all-purpose cluster Loom items run on until a user deploys a dedicated one (#5614) -> LOOM_DATABRICKS_CLUSTER_ID. Produced by the deploy: discover-dlz-adopt-plan.sh adopts it from the workspace (clusters loom-notebook-default / loom-cluster-s), and provision-databricks-compute.sh creates loom-cluster-s post-deploy. Empty = none exists yet; the Console then discovers/creates the cluster by name. Shared clusters auto-terminate after 30 min idle (policy range 10-120).')
+param loomDatabricksClusterId string = ''
+
 @description('Enable the Direct-Lake-shim (Azure-native parity for Fabric Direct Lake). When true, the shim app gets its Cosmos/Service Bus/Event Grid env, the Console exposes the Direct Lake (shim) tab as active, and aas.bicep deploys the Service Bus queue + Event Grid system topic. Requires a Power BI Premium / PPU workspace + XMLA endpoint. Opt-in (default false) per no-fabric-dependency.md.')
 param loomDirectLakeShimEnabled bool = false
 
@@ -5148,6 +5151,11 @@ module appDeployments 'app-deployments.bicep' = if (containerPlatform == 'contai
             // (ALTER TABLE … CLUSTER BY). Blank → route auto-selects the first
             // RUNNING SQL Warehouse.
             { name: 'LOOM_DATABRICKS_SQL_WAREHOUSE_ID', value: loomDatabricksSqlWarehouseId }
+            // Shared all-purpose cluster (#5621). Bicep-owned so a full redeploy keeps it
+            // instead of dropping an out-of-band `az containerapp update` value. Blank
+            // -> the Console discovers/creates 'loom-notebook-default' by name.
+            // Autotermination of the shared clusters: 30 min idle (policy range 10-120).
+            { name: 'LOOM_DATABRICKS_CLUSTER_ID', value: loomDatabricksClusterId }
             // dbt visual builder (audit-t144) Synapse/Fabric execution runtime.
             // The dbt-job item's Databricks target runs natively as a Databricks
             // Job dbt_task (no extra infra). The Synapse / opt-in Fabric targets

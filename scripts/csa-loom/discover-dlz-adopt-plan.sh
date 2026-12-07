@@ -49,6 +49,7 @@
 #   eventhubs.extra.schemaGroup      → LOOM_EH_SCHEMA_GROUP
 #   databricks.extra.hostname        → LOOM_DATABRICKS_HOSTNAME (pre-existing)
 #   databricks.extra.sqlWarehouseId  → LOOM_DATABRICKS_SQL_WAREHOUSE_ID
+#   databricks.extra.clusterId       → LOOM_DATABRICKS_CLUSTER_ID (shared cluster, #5621)
 # Each is omitted — never guessed — when it cannot be established, and the
 # stderr line says WHICH of "absent" or "could not read" it was.
 set -euo pipefail
@@ -467,8 +468,86 @@ else:
   esac
   return 0
 }
+# ── Databricks SHARED CLUSTER (loom-notebook-default | loom-cluster-s) → LOOM_DATABRICKS_CLUSTER_ID (#5621) ──
+#
+# WHY. The console env var was set by hand / by provision-databricks-compute.sh
+# (`az containerapp update`), and admin-plane/main.bicep did not emit it, so the
+# next full deploy dropped it. admin-plane now emits `loomDatabricksClusterId`;
+# this lookup is what PRODUCES the value on every deploy lane (Commercial, GCC,
+# GCC-High, IL5 all run this script), exactly as the SQL warehouse id above.
+# PREFERENCE mirrors the Console's SHARED_CLUSTER_PREFERENCE
+# (apps/fiab-console/lib/azure/databricks-default-cluster.ts): loom-notebook-default,
+# then loom-cluster-s; only all-purpose (source UI/API) clusters count; each name
+# must match EXACTLY ONE cluster (two of the preferred name adopts NONE).
+# THREE STATES, never collapsed: found → id; API answered, no match → '' + ::notice::;
+# token/HTTP/parse failure → '' + ::warning:: (UNKNOWN, not "absent"). Never fatal:
+# '' is the admin-plane default and the Console discovers/creates by name.
+# Autotermination of these clusters is NOT touched here (30 min; see main.bicep).
+dbx_shared_cluster_id() { # dbx_shared_cluster_id <workspace host> → id or '' on stdout
+  local host="$1" tok err body code rc=0 pick
+  err="$(mktemp)"; body="$(mktemp)"
+  tok="$(az account get-access-token --resource "$DBX_AAD_RESOURCE" --query accessToken -o tsv 2>"$err")" || rc=$?
+  tok="$(printf '%s' "$tok" | tr -d '\r\n')"
+  if [ "$rc" -ne 0 ] || [ -z "$tok" ]; then
+    echo "::warning::[discover-dlz-adopt] could NOT obtain an Azure Databricks AAD token (az exit $rc), so whether a shared cluster exists on '$host' is UNKNOWN — not 'absent'. The plan carries no clusterId, so LOOM_DATABRICKS_CLUSTER_ID would render '' if this run applies the console env." >&2
+    rm -f "$err" "$body"; return 0
+  fi
+  rc=0
+  code="$(printf 'header = "Authorization: Bearer %s"\n' "$tok" \
+            | curl -sS --config - --max-time 30 -o "$body" -w '%{http_code}' \
+                   "https://$host/api/2.0/clusters/list" 2>"$err")" || rc=$?
+  tok=""
+  code="$(printf '%s' "${code:-}" | tr -d '\r\n')"
+  if [ "$code" != "200" ]; then
+    echo "::warning::[discover-dlz-adopt] the Databricks Clusters API on '$host' returned a non-200 status (HTTP ${code:-000}, curl exit $rc), so whether a shared cluster exists is UNKNOWN — not 'absent'. The plan carries no clusterId, so LOOM_DATABRICKS_CLUSTER_ID would render '' if this run applies the console env; the Console then discovers the cluster by name. Detail:" >&2
+    { sed 's/^/  /' "$err"; head -c 300 "$body" | sed 's/^/  /'; echo; } >&2 || true
+    rm -f "$err" "$body"; return 0
+  fi
+  if [ -z "$PY" ]; then
+    echo "::warning::[discover-dlz-adopt] the Clusters API answered but no python is on PATH to read it — the shared cluster is UNKNOWN. The plan carries no clusterId." >&2
+    rm -f "$err" "$body"; return 0
+  fi
+  pick="$("$PY" -c '
+import json, sys
+PREFER = ("loom-notebook-default", "loom-cluster-s")
+try:
+    d = json.load(open(sys.argv[1], encoding="utf-8"))
+    cs = [c for c in (d.get("clusters") or []) if c.get("cluster_source") in ("UI", "API", None)]
+    by = {n: [str(c["cluster_id"]) for c in cs if c.get("cluster_name") == n and c.get("cluster_id")] for n in PREFER}
+except Exception as e:
+    print("ERR:" + type(e).__name__); sys.exit(0)
+for n in PREFER:
+    ids = by[n]
+    if len(ids) == 1:
+        print("ID:" + n + ":" + ids[0]); break
+    if ids:
+        print("AMBIG:" + n + ":" + str(len(ids))); break
+else:
+    print("NONE")
+' "$body" | tr -d '\r')" || pick="ERR:python-exit"
+  rm -f "$err" "$body"
+  case "$pick" in
+    ID:*)
+      pick="${pick#ID:}"
+      printf '%s' "${pick#*:}"
+      echo "[discover-dlz-adopt] databricks shared cluster '${pick%%:*}' = ${pick#*:} (preference: loom-notebook-default, then loom-cluster-s)" >&2 ;;
+    NONE)
+      echo "::notice::[discover-dlz-adopt] the Databricks Clusters API on '$host' answered 200 and lists NO all-purpose cluster named 'loom-notebook-default' or 'loom-cluster-s' — the plan carries no clusterId, so LOOM_DATABRICKS_CLUSTER_ID renders '' and the Console discovers/creates the cluster by name (provision-databricks-compute.sh creates loom-cluster-s post-deploy)." >&2 ;;
+    AMBIG:*)
+      pick="${pick#AMBIG:}"
+      echo "::warning::[discover-dlz-adopt] '$host' lists ${pick#*:} clusters named '${pick%%:*}'; adopting NONE rather than guessing." >&2 ;;
+    *)
+      echo "::warning::[discover-dlz-adopt] the Clusters API on '$host' answered 200 with a body that could not be read ($pick) — the shared cluster is UNKNOWN. The plan carries no clusterId." >&2 ;;
+  esac
+  return 0
+}
+# Cluster lookup runs BEFORE the warehouse lookup on purpose: the last curl call
+# of the run stays the SQL Warehouses one (scripts/ci/__tests__/adopt-plan-extras.test.mjs
+# pins that endpoint from the final curl argv).
+DBX_CL=""
 DBX_WH=""
 if [ -n "$DBX_N" ] && [ -n "$DBX_H" ]; then
+  DBX_CL="$(dbx_shared_cluster_id "$DBX_H")"
   DBX_WH="$(dbx_sql_warehouse_id "$DBX_H")"
 fi
 
@@ -511,7 +590,7 @@ sys.stdout.write(json.dumps(d, separators=(",", ":")) if d else "")
   return 0
 }
 EH_EXTRA="$(json_obj schemaGroup "$EH_SCHEMA_GROUP")"
-DBX_EXTRA="$(json_obj hostname "$DBX_H" sqlWarehouseId "$DBX_WH")"
+DBX_EXTRA="$(json_obj hostname "$DBX_H" sqlWarehouseId "$DBX_WH" clusterId "$DBX_CL")"
 
 entries=""
 add() { # add <key> <name> <rg> <sub> [extraJson]
