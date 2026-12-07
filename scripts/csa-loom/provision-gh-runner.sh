@@ -142,7 +142,7 @@ TARGET_QUEUE_LEN="${TARGET_QUEUE_LEN:-1}"            # 1 pending run -> 1 execut
 MAX_EXECUTIONS="${MAX_EXECUTIONS:-8}"                # operator cap on concurrent executions
 MIN_EXECUTIONS="${MIN_EXECUTIONS:-0}"                # scale-to-zero
 POLLING_INTERVAL="${POLLING_INTERVAL:-30}"
-REPLICA_TIMEOUT="${REPLICA_TIMEOUT:-9600}"           # 160 min > the longest job cap (150)
+REPLICA_TIMEOUT="${REPLICA_TIMEOUT:-22200}"          # 370 min > the longest job cap (350, lhds-dicom-probe kill_criterion)
 CPU="${CPU:-4.0}"                                    # matches ubuntu-latest
 MEMORY="${MEMORY:-16.0Gi}"                           # matches ubuntu-latest
 

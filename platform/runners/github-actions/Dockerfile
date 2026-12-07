@@ -283,7 +283,7 @@ RUN set -euo pipefail; \
 # slower than ubuntu-latest and four REQUIRED contexts were CANCELLED at exactly
 # their `timeout-minutes` -- `next build` missed by 35 seconds.
 #
-# Raising `replicaTimeout` (done, 9600s) stops ACA killing the replica; it does
+# Raising `replicaTimeout` (done, 22200s = 370 min, above the 350-min kill-criterion cap) stops ACA killing the replica; it does
 # NOT stop GitHub cancelling the job at its own cap, and it does not make the
 # over-subscription go away. These variables do, by telling each toolchain the
 # number it should have measured.
