@@ -10,6 +10,7 @@ import { NextRequest } from 'next/server';
 const h = vi.hoisted(() => ({
   createCluster: vi.fn(async (_spec: any) => ({ cluster_id: 'c-1' })),
   editCluster: vi.fn(async (_id: string, _spec: any) => {}),
+  getCluster: vi.fn(async (_id: string) => ({ autotermination_minutes: 45 }) as any),
 }));
 
 vi.mock('@/lib/auth/session', () => ({
@@ -20,7 +21,7 @@ vi.mock('@/lib/azure/databricks-client', () => ({
   listClusters: async () => [],
   createCluster: (...a: any[]) => (h.createCluster as any)(...a),
   editCluster: (...a: any[]) => (h.editCluster as any)(...a),
-  getCluster: async () => ({}),
+  getCluster: (...a: any[]) => (h.getCluster as any)(...a),
   terminateCluster: async () => {},
   permanentDeleteCluster: async () => {},
 }));
@@ -74,5 +75,41 @@ describe('PATCH /api/items/databricks-cluster/[id]', () => {
     );
     expect(res.status).toBe(200);
     expect(h.editCluster.mock.calls[0][1].autotermination_minutes).toBe(30);
+  });
+
+  const patch = (spec: any) =>
+    PATCH(
+      new NextRequest('http://t/api/items/databricks-cluster/c-1?clusterId=c-1', {
+        method: 'PATCH',
+        body: JSON.stringify({ spec }),
+      }),
+      CTX,
+    );
+
+  it('PATCH with NO autotermination value keeps the existing 45 (breaks if it resets to 30)', async () => {
+    const res = await patch({ ...base });
+    expect(res.status).toBe(200);
+    expect(h.editCluster.mock.calls[0][1].autotermination_minutes).toBe(45);
+    const j = await res.json();
+    expect(j.autoterminationApplied).toBe(45);
+    expect(j.autoterminationClamped).toBe(false);
+  });
+
+  it('PATCH reports autoterminationApplied=30 and clamped=true for a sent 0', async () => {
+    const j = await (await patch({ ...base, autotermination_minutes: 0 })).json();
+    expect(j.autoterminationApplied).toBe(30);
+    expect(j.autoterminationClamped).toBe(true);
+  });
+
+  it('PATCH in-range 60 is applied unclamped', async () => {
+    const j = await (await patch({ ...base, autotermination_minutes: 60 })).json();
+    expect(j.autoterminationApplied).toBe(60);
+    expect(j.autoterminationClamped).toBe(false);
+  });
+
+  it('POST reports autoterminationApplied and clamped for a sent 100000', async () => {
+    const j = await (await post({ ...base, autotermination_minutes: 100000 })).json();
+    expect(j.autoterminationApplied).toBe(120);
+    expect(j.autoterminationClamped).toBe(true);
   });
 });

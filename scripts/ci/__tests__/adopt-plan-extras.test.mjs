@@ -862,3 +862,76 @@ test('compiled template: servicebus and batch take the ADOPT branch into byoExis
   assertEnvEntry(env, 'LOOM_BATCH_ACCOUNT', "variables('loomBatchAccount')");
   assertEnvEntry(env, 'LOOM_BATCH_RG', "if(empty(variables('loomBatchAccount')), '', variables('loomBatchRg'))");
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// #5621 — LOOM_DATABRICKS_CLUSTER_ID is PRODUCED by the deploy (adopt plan ->
+// main.bicep -> admin-plane -> console env), not hand-set. The stub curl returns
+// ONE body for every URL, so these bodies carry both `warehouses` and `clusters`.
+// ─────────────────────────────────────────────────────────────────────────────
+const CL_BODY = (clusters) => JSON.stringify({ warehouses: [], clusters });
+
+// BREAKS ON: the script not looking up clusters (clusterId undefined), or
+// emitting the wrong cluster (c-small instead of c-default = preference order
+// inverted), or adopting a JOB cluster named like a shared one (c-job).
+test('CLUSTER: loom-notebook-default wins over loom-cluster-s; a JOB-source cluster of that name is ignored', () => {
+  const { plan, status } = discover({
+    dbx: true,
+    body: CL_BODY([
+      { cluster_id: 'c-small', cluster_name: 'loom-cluster-s', cluster_source: 'API' },
+      { cluster_id: 'c-job', cluster_name: 'loom-notebook-default', cluster_source: 'JOB' },
+      { cluster_id: 'c-default', cluster_name: 'loom-notebook-default', cluster_source: 'API' },
+    ]),
+  });
+  assert.equal(status, 0);
+  assert.equal(plan.databricks?.extra?.clusterId, 'c-default');
+  assert.equal(plan.databricks?.extra?.hostname, DBX_HOST, 'the base databricks extra must survive');
+});
+
+// BREAKS ON: falling back to a guessed/first cluster when only an unrelated
+// cluster exists (clusterId would be 'c-other'), or losing the loom-cluster-s fallback.
+test('CLUSTER: only loom-cluster-s present -> that id; only an unrelated cluster -> NO key and a ::notice::', () => {
+  const only = discover({ dbx: true, body: CL_BODY([{ cluster_id: 'c-small', cluster_name: 'loom-cluster-s' }]) });
+  assert.equal(only.plan.databricks?.extra?.clusterId, 'c-small');
+  const none = discover({ dbx: true, body: CL_BODY([{ cluster_id: 'c-other', cluster_name: 'someone-elses' }]) });
+  assert.equal(none.plan.databricks?.extra?.clusterId, undefined);
+  assert.match(none.stderr, /::notice::.*lists NO all-purpose cluster named 'loom-notebook-default' or 'loom-cluster-s'/);
+});
+
+// BREAKS ON: adopting one of two same-named clusters (clusterId would be c-1).
+test('CLUSTER: two clusters of the preferred name adopt NONE and warn', () => {
+  const { plan, stderr } = discover({
+    dbx: true,
+    body: CL_BODY([
+      { cluster_id: 'c-1', cluster_name: 'loom-notebook-default' },
+      { cluster_id: 'c-2', cluster_name: 'loom-notebook-default' },
+    ]),
+  });
+  assert.equal(plan.databricks?.extra?.clusterId, undefined);
+  assert.match(stderr, /::warning::.*lists 2 clusters named 'loom-notebook-default'; adopting NONE/);
+});
+
+// BREAKS ON: reporting a refused Clusters API as "no cluster" (UNKNOWN != absent).
+test('CLUSTER: API refused (403) -> no key and a ::warning:: that says UNKNOWN, not a "lists NO" notice', () => {
+  const { plan, stderr } = discover({ dbx: true, httpCode: '403', body: '{"error_code":"PERMISSION_DENIED"}' });
+  assert.equal(plan.databricks?.extra?.clusterId, undefined);
+  assert.match(stderr, /Clusters API on .* returned a non-200 status \(HTTP 403.*UNKNOWN — not 'absent'/);
+  assert.doesNotMatch(stderr, /lists NO all-purpose cluster/);
+});
+
+// WIRING, compiled artifact (what deploys). BREAKS ON: main.bicep not passing
+// the param, passing a literal ''/'x' instead of the adopt-derived variable,
+// the var reading another adopt key, admin-plane not declaring the param with a
+// '' default, or the env entry being a literal / duplicated / reading another param.
+test('compiled template: the cluster id flows adopt plan -> main.bicep -> admin-plane param -> LOOM_DATABRICKS_CLUSTER_ID', () => {
+  const tpl = JSON.parse(readFileSync(TEMPLATE, 'utf8'));
+  assert.equal(
+    tpl.variables.existingDatabricksClusterId,
+    "[__bicep.adoptExtra(parameters('adopt'), 'databricks', 'clusterId')]",
+  );
+  const m = adminPlaneModule(tpl);
+  assert.equal(m.properties.parameters.loomDatabricksClusterId?.value, "[variables('existingDatabricksClusterId')]");
+  const declared = m.properties.template.parameters.loomDatabricksClusterId;
+  assert.ok(declared, 'admin-plane must declare loomDatabricksClusterId');
+  assert.equal(declared.defaultValue, '', 'default is "" (Console discovers by name), never a placeholder id');
+  assertEnvEntry(consoleEnv(m.properties.template), 'LOOM_DATABRICKS_CLUSTER_ID', "parameters('loomDatabricksClusterId')");
+});

@@ -697,6 +697,16 @@ var existingDatabricksHostname = adoptExtra(adopt, 'databricks', 'hostname')
 // of the preferred name was found; a workspace with neither name (or one this
 // lookup could not read) yields '' — the admin-plane default — never a guessed id.
 var existingDatabricksSqlWarehouseId = adoptExtra(adopt, 'databricks', 'sqlWarehouseId')
+// The id of the shared all-purpose cluster (#5621, #5614: shared by default, dedicated
+// on demand) -> LOOM_DATABRICKS_CLUSTER_ID. discover-dlz-adopt-plan.sh lists the
+// workspace's clusters and emits the key ONLY when exactly one cluster of the
+// preferred name ('loom-notebook-default', else 'loom-cluster-s' -- the Console's own
+// SHARED_CLUSTER_PREFERENCE) exists; otherwise '' = the admin-plane default, and the
+// Console falls back to discover-by-name (and creates it). Never a guessed id.
+// AUTOTERMINATION of both shared clusters is 30 minutes (databricks-default-cluster.ts
+// DEFAULT_AUTOTERM_MINUTES; provision-databricks-compute.sh ensure_cluster); the Loom
+// Standard cluster policy bounds it to 10-120 min. Pinning the id does not change it.
+var existingDatabricksClusterId = adoptExtra(adopt, 'databricks', 'clusterId')
 var existingAdfFactory = adoptName(adopt, 'adf')
 var existingAdfRg = adoptRg(adopt, 'adf')
 var existingAdfSub = adoptSub(adopt, 'adf')
@@ -1351,6 +1361,9 @@ module adminPlane 'modules/admin-plane/main.bicep' = if (deployAdminPlane) {
     loomDatabricksAccountHost: empty(databricksAccountId) ? '' : databricksAccountHost
     // Adopted workspace's 'loom-default' (else 'loom-governance') SQL warehouse (see the var's comment).
     // '' until the warehouse exists — the admin-plane param default.
+    // Shared all-purpose cluster id (see existingDatabricksClusterId). '' until a shared
+    // cluster exists -- the admin-plane param default; the Console then discovers by name.
+    loomDatabricksClusterId: existingDatabricksClusterId
     loomDatabricksSqlWarehouseId: existingDatabricksSqlWarehouseId
     // Same warehouse id, same source var: csa-loom-post-deploy-bootstrap.yml:1380-1381 sets both
     // LOOM_DATABRICKS_SQL_WAREHOUSE_ID and LOOM_DATABRICKS_LINEAGE_WAREHOUSE_ID to the one

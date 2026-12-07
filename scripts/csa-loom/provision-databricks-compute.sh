@@ -236,8 +236,8 @@ fi
 # LOOM_DATABRICKS_CLUSTER_ID makes the shared default explicit instead of being
 # rediscovered by listing clusters on every open (#5613). Same out-of-band
 # `az containerapp update` path the SQL-warehouse id uses (csa-loom-post-deploy-
-# bootstrap.yml). NOT durable across a full bicep redeploy (admin-plane does not
-# yet emit this env var); a durable param is a follow-up bicep change. Never
+# bootstrap.yml). Durable across a full bicep redeploy since #5621: admin-plane now
+# emits LOOM_DATABRICKS_CLUSTER_ID from the adopt plan (discover-dlz-adopt-plan.sh). Never
 # overwrites a value an operator already set. Non-fatal, and says so honestly.
 CONSOLE_APP="${CONSOLE_APP:-loom-console}"
 if [ -z "${SHARED_CLUSTER_ID:-}" ]; then
