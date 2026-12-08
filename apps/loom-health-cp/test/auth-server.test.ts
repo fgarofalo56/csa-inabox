@@ -2686,6 +2686,10 @@ describe('DICOM token audience via RFC 8707 resource (#5555)', () => {
       expect(redirect.searchParams.get('error')).toBe('invalid_target');
       expect(redirect.searchParams.get('state')).toBe('client-state');
       expect(redirect.searchParams.get('code')).toBeNull();
+      // Public text only: the resolver's message (it names the valid bases) must not reach the redirect (R3).
+      const desc = redirect.searchParams.get('error_description') ?? '';
+      expect(desc).toMatch(/^the resource parameter does not name this tenant FHIR or DICOM audience \(ref: [0-9a-f]{8}\)$/);
+      expect(desc).not.toContain(STAMP_BASE);
     });
 
     it('an unknown or foreign-tenant resource on /token is invalid_target even when authorize had none', async () => {

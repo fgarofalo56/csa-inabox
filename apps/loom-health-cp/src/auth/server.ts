@@ -24,7 +24,7 @@ import { z } from 'zod';
 import { HttpError, StoreConflictError, badRequest, conflict, notFound } from '../http/errors.js';
 import type { Authenticator } from '../middleware/auth.js';
 import { SLUG, type TenantDoc } from '../registry/types.js';
-import { authoredMessage, classifyError } from '../safe-error.js';
+import { authoredMessage, classifyError, publicErrorMessage } from '../safe-error.js';
 import type { Collection } from '../store/types.js';
 import { ASSERTION_TYPE, verifyClientAssertion, type JwksFetcher } from './backend-auth.js';
 import { FHIR_ID, FHIR_USER_RESOURCE, fhirUserDocId } from './fhir-user.js';
@@ -472,7 +472,7 @@ export function createAuthServer(deps: AuthServerDeps) {
     try {
       audKind = resourceAudience(tenantSlug, q);
     } catch (e) {
-      if (e instanceof OAuthError) return fail(e.code, e.message);
+      if (e instanceof OAuthError) return fail(e.code, publicErrorMessage(e, 'the resource parameter does not name this tenant FHIR or DICOM audience'));
       throw e;
     }
     const scope = q.get('scope') ?? '';
