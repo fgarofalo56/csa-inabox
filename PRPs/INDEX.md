@@ -10,7 +10,7 @@
 | [W01-control-plane-identity-stamp](active/loom-health-data-services/W01-control-plane-identity-stamp.md) | P1 | 9/9 (100%) | merged 9 | sonnet / sonnet | required |
 | [W01b-close-deploy-receipts](active/loom-health-data-services/W01b-close-deploy-receipts.md) | P1 | 4/7 (57%) | todo 1, in-progress 2, merged 4 | sonnet / sonnet | required |
 | [W02a-fhir-core-build](active/loom-health-data-services/W02a-fhir-core-build.md) | P1 | 3/4 (75%) | in-progress 1, merged 3 | sonnet / sonnet | required |
-| [W03a-dicom-core-a](active/loom-health-data-services/W03a-dicom-core-a.md) | P1 | 3/4 (75%) | todo 1, merged 3 | sonnet / sonnet | required |
+| [W03a-dicom-core-a](active/loom-health-data-services/W03a-dicom-core-a.md) | P1 | 3/4 (75%) | merged 3 | sonnet / sonnet | required |
 | [loom-api-gateway-plane](active/loom-api-gateway-plane/PRP.md) | P1 | 2/11 (18%) | todo 9, merged 2 | sonnet / sonnet | none |
 | [apim-W00-prerequisite-measurements](active/apim-ai-gateway/apim-W00-prerequisite-measurements.md) | P1 | 4/4 (100%) | merged 4 | opus / sonnet | none |
 | [apim-WA-multi-endpoint-pool](active/apim-ai-gateway/apim-WA-multi-endpoint-pool.md) | P1 | 4/4 (100%) | merged 4 | opus / sonnet | required |
@@ -66,6 +66,7 @@
 | [apigw-W07c-adopt-day-one](active/loom-api-gateway-plane/apigw-W07c-adopt-day-one.md) | P1 | 45 | apigw-W07a-pools-health, apigw-W07b-pool-access-deploy | apigw-W07a-pools-health (backlog); apigw-W07b-pool-access-deploy (backlog) | sonnet / sonnet | required |
 | [apigw-W08-cross-cloud-connections](active/loom-api-gateway-plane/apigw-W08-cross-cloud-connections.md) | P1 | 46 | apigw-W01b-close-gaps, apigw-W02b-endpoints, apigw-W04a-cost-centers-pricing, apigw-W04b-diagnostics-rollup-job, apigw-W05-budgets-notifications | apigw-W01b-close-gaps (backlog); apigw-W02b-endpoints (backlog); apigw-W04a-cost-centers-pricing (backlog); apigw-W04b-diagnostics-rollup-job (backlog); apigw-W05-budgets-notifications (backlog) | sonnet / sonnet | required |
 | [apigw-W09-approvals-copilot-hardening](active/loom-api-gateway-plane/apigw-W09-approvals-copilot-hardening.md) | P1 | 50 | apigw-W02c-workbench-adopt, apigw-W03c-requests-marketplace, apigw-W04c-analytics-verifier, apigw-W05-budgets-notifications, apigw-W06c-mcp-on-behalf-docs, apigw-W07c-adopt-day-one, apigw-W08-cross-cloud-connections | apigw-W02c-workbench-adopt (backlog); apigw-W03c-requests-marketplace (backlog); apigw-W04c-analytics-verifier (backlog); apigw-W05-budgets-notifications (backlog); apigw-W06c-mcp-on-behalf-docs (backlog); apigw-W07c-adopt-day-one (backlog); apigw-W08-cross-cloud-connections (backlog) | sonnet / sonnet | none |
+| [shared-by-default](backlog/shared-by-default.md) | P1 | 113 | - | - | opus / sonnet | required |
 | [per-workspace-spark-identity](backlog/per-workspace-spark-identity/PRP.md) | P2 | 1 | - | - | opus / sonnet | required |
 | [brain-ownership](backlog/loom-brain/brain-ownership.md) | P2 | 1 | - | - | sonnet / sonnet | required |
 | [spark-id-W00-spike](backlog/per-workspace-spark-identity/spark-id-W00-spike.md) | P2 | 1 | - | - | opus / sonnet | required |
