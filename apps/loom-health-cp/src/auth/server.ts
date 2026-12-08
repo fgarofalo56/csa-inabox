@@ -24,7 +24,7 @@ import { z } from 'zod';
 import { HttpError, StoreConflictError, badRequest, conflict, notFound } from '../http/errors.js';
 import type { Authenticator } from '../middleware/auth.js';
 import { SLUG, type TenantDoc } from '../registry/types.js';
-import { authoredMessage, classifyError } from '../safe-error.js';
+import { authoredMessage, classifyError, publicErrorMessage } from '../safe-error.js';
 import type { Collection } from '../store/types.js';
 import { ASSERTION_TYPE, verifyClientAssertion, type JwksFetcher } from './backend-auth.js';
 import { FHIR_ID, FHIR_USER_RESOURCE, fhirUserDocId } from './fhir-user.js';
@@ -467,6 +467,14 @@ export function createAuthServer(deps: AuthServerDeps) {
       return fail('invalid_request', 'PKCE with S256 is required');
     }
     if (q.get('aud') !== deps.fhirBaseFor(tenantSlug)) return fail('invalid_request', 'aud must be the tenant FHIR base');
+    // RFC 8707 `resource` (#5628): same resolver as client_credentials, so a foreign-tenant / unknown value is refused here.
+    let audKind: 'fhir' | 'dicom';
+    try {
+      audKind = resourceAudience(tenantSlug, q);
+    } catch (e) {
+      if (e instanceof OAuthError) return fail(e.code, publicErrorMessage(e, 'the resource parameter does not name this tenant FHIR or DICOM audience'));
+      throw e;
+    }
     const scope = q.get('scope') ?? '';
     const b = await bindingFor(tenantSlug);
     const parsed = parseRequest(scope, { v1: b?.v1Scopes ?? false });
@@ -494,6 +502,7 @@ export function createAuthServer(deps: AuthServerDeps) {
       entraVerifier,
       requestedScope: scope,
       aud: q.get('aud') as string,
+      ...(audKind === 'dicom' ? { audKind } : {}),
       ...(q.get('launch') ? { launchHandle: sha256hex(q.get('launch') as string) } : {}),
     });
     // SameSite=Lax: the Entra redirect back is a top-level GET, which Lax sends; a cross-site POST/subresource does not.
@@ -616,6 +625,7 @@ export function createAuthServer(deps: AuthServerDeps) {
         requestedScope: ar.requestedScope ?? '',
         v1Scopes: b?.v1Scopes ?? false,
         aud: ar.aud as string,
+        ...(ar.audKind ? { audKind: ar.audKind } : {}),
         oid: identity.oid,
         idpTid: identity.tid,
         echo,
@@ -640,6 +650,7 @@ export function createAuthServer(deps: AuthServerDeps) {
       grantedScope: g.scope,
       echo,
       aud: ar.aud as string,
+      ...(ar.audKind ? { audKind: ar.audKind } : {}),
       ...(ar.clientNonce ? { clientNonce: ar.clientNonce } : {}),
       ...(ar.launchHandle ? { launchHandle: ar.launchHandle } : {}),
       ...(patient ? { patient } : {}),
@@ -879,6 +890,7 @@ export function createAuthServer(deps: AuthServerDeps) {
       grantedScope: g.scope,
       echo: doc.echo ?? {},
       aud: doc.aud as string,
+      ...(doc.audKind ? { audKind: doc.audKind } : {}),
       ...(patient ? { patient } : {}),
       ...(doc.clientNonce ? { clientNonce: doc.clientNonce } : {}),
       ...(doc.fhirUser ? { fhirUser: doc.fhirUser } : {}),
@@ -924,6 +936,8 @@ export function createAuthServer(deps: AuthServerDeps) {
     fhirContext?: FhirContextItem[];
     nonce?: string;
     aud: string;
+    /** 'dicom' = `aud` is the tenant's DICOM base; carried into the refresh document so a refresh keeps the audience (#5628). */
+    audKind?: 'dicom';
     roles: string[];
     refresh: boolean;
     launched: boolean;
@@ -989,6 +1003,7 @@ export function createAuthServer(deps: AuthServerDeps) {
         grantedScope: g.scope,
         echo: g.echo,
         aud: g.aud,
+        ...(g.audKind ? { audKind: g.audKind } : {}),
         ...(g.patient ? { patient: g.patient } : {}),
         ...(g.encounter ? { encounter: g.encounter } : {}),
         ...(g.fhirUser ? { fhirUser: g.fhirUser } : {}),
@@ -1148,11 +1163,24 @@ export function createAuthServer(deps: AuthServerDeps) {
       if (!formId && !confidential) throw new OAuthError('invalid_client', 'client authentication failed');
       if (!confidential) cors.publicClient = true;
       await authenticateClient(client, p, tokenUrl);
-      // The DICOM audience is minted for client_credentials only (#5555): a user token never silently gets the FHIR
-      // audience when the caller asked for another one.
-      if (resourceAudience(tenantSlug, p) !== 'fhir') {
-        throw new OAuthError('invalid_target', 'the DICOM audience is available to client_credentials only');
-      }
+      // RFC 8707 (#5628): an unknown / foreign-tenant / repeated `resource` fails here; the value is then compared with
+      // the audience the grant was issued for (`sameAudience`), so it can neither switch nor widen it.
+      const reqKind = resourceAudience(tenantSlug, p);
+      const sameAudience = (doc: GrantDoc): void => {
+        if (p.has('resource') && reqKind !== (doc.audKind ?? 'fhir')) {
+          throw new OAuthError('invalid_target', 'resource does not match the audience this grant was issued for');
+        }
+      };
+      /** The audience a user grant mints for. DICOM needs a dicom-data-* role NOW and is derived from the doc's own tenant. */
+      const audienceFor = (doc: GrantDoc, roles: readonly string[]): string => {
+        if (doc.audKind !== 'dicom') return doc.aud as string;
+        const dicomBase = deps.dicomBaseFor?.(doc.tenant);
+        if (dicomBase === undefined) throw new OAuthError('invalid_target', 'no DICOM audience is available for this tenant');
+        if (!roles.some((r) => r.startsWith('dicom-data-'))) {
+          throw new OAuthError('invalid_target', 'the user holds no dicom-data-* role, so the DICOM audience cannot be issued');
+        }
+        return dicomBase;
+      };
 
       if (grantType === 'authorization_code') {
         const codeIn = p.get('code') ?? '';
@@ -1163,6 +1191,10 @@ export function createAuthServer(deps: AuthServerDeps) {
         if (p.get('redirect_uri') !== doc.redirectUri) throw new OAuthError('invalid_grant', 'grant is invalid or already used');
         const verifier = p.get('code_verifier') ?? '';
         if (!verifier || !safeEq(s256(verifier), doc.codeChallenge ?? '')) throw new OAuthError('invalid_grant', 'PKCE verification failed');
+        sameAudience(doc);
+        // Roles and the DICOM audience are resolved BEFORE the code is burned: a refusal must not cost the user the code.
+        const codeRoles = await rolesForUser(doc.tenant, doc.oid as string);
+        const codeAud = audienceFor(doc, codeRoles);
         await markUsed(doc);
         const scope = doc.grantedScope ?? [];
         return userTokenResponse({
@@ -1177,8 +1209,9 @@ export function createAuthServer(deps: AuthServerDeps) {
           ...(doc.fhirUser ? { fhirUser: doc.fhirUser } : {}),
           ...fhirContextOf(doc),
           ...(doc.clientNonce ? { nonce: doc.clientNonce } : {}),
-          aud: doc.aud as string,
-          roles: await rolesForUser(doc.tenant, doc.oid as string),
+          aud: codeAud,
+          ...(doc.audKind ? { audKind: doc.audKind } : {}),
+          roles: codeRoles,
           refresh: scope.includes('offline_access'),
           launched: !!doc.launchHandle,
         });
@@ -1207,6 +1240,8 @@ export function createAuthServer(deps: AuthServerDeps) {
       await activeTenant(doc.tenant);
       // Group re-check BEFORE the token is burned: a transient Graph failure must not cost the user their refresh token (#5134).
       const roles = await rolesForUser(doc.tenant, doc.oid as string);
+      sameAudience(doc);
+      const refreshAud = audienceFor(doc, roles);
       await markUsed(doc);
       const original = doc.grantedScope ?? [];
       const originalData = dataScopesOf(original);
@@ -1241,7 +1276,8 @@ export function createAuthServer(deps: AuthServerDeps) {
         ...(doc.fhirUser ? { fhirUser: doc.fhirUser } : {}),
         ...fhirContextOf(doc),
         ...(doc.clientNonce ? { nonce: doc.clientNonce } : {}),
-        aud: doc.aud as string,
+        aud: refreshAud,
+        ...(doc.audKind ? { audKind: doc.audKind } : {}),
         roles,
         refresh: g.scope.includes('offline_access'),
         launched: !!doc.launchHandle,

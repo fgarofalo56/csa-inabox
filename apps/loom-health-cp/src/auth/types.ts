@@ -120,6 +120,8 @@ export interface GrantDoc extends Doc {
   entraVerifier?: string;
   requestedScope?: string;
   aud?: string;
+  /** authreq/pick/code/refresh: 'dicom' when the RFC 8707 `resource` named the tenant's DICOM base (#5628); absent = FHIR. */
+  audKind?: 'dicom';
   launchHandle?: string;
   // code + refresh: the identity and the grant it carries
   oid?: string;

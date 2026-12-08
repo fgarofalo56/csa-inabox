@@ -92,7 +92,7 @@ interface Ctx {
   admin(method: string, path: string, json?: unknown): Promise<{ status: number; json: any }>;
   registerApp(id: string, o?: { scopes?: string[]; tenant?: string }): Promise<void>;
   bind(groups: Record<string, string>, v1?: boolean, tenant?: string): Promise<void>;
-  authorizeAndLogin(o: { client?: string; scope: string; launch?: string; tenant?: string; challenge?: string; method?: string }): Promise<{ redirect: URL }>;
+  authorizeAndLogin(o: { client?: string; scope: string; resource?: string; launch?: string; tenant?: string; challenge?: string; method?: string }): Promise<{ redirect: URL }>;
   exchange(o: { client?: string; redirect: URL; verifier: string; tenant?: string }): Promise<{ status: number; json: any }>;
   close(): Promise<void>;
 }
@@ -209,6 +209,7 @@ async function boot(over: {
         response_type: 'code', client_id: o.client ?? 'app-1', redirect_uri: 'https://app.test/cb', scope: o.scope, state: 'client-state',
         aud: fhir(tenant), code_challenge: o.challenge ?? 'x'.repeat(43), code_challenge_method: o.method ?? 'S256',
         ...(o.launch ? { launch: o.launch } : {}),
+        ...(o.resource !== undefined ? { resource: o.resource } : {}),
       });
       const a = await call('GET', `/auth/${tenant}/authorize?${q}`);
       expect(a.status).toBe(302);
@@ -2617,15 +2618,120 @@ describe('DICOM token audience via RFC 8707 resource (#5555)', () => {
     expect([r.status, r.json.error]).toEqual([400, 'invalid_target']);
   });
 
-  it('the authorization_code exchange refuses a DICOM resource instead of minting a FHIR-audience token', async () => {
-    const c = await boot();
-    await c.registerApp('app-1');
-    await c.bind({ [G_SMART]: 'fhir-smart-user' });
-    c.graph.members.set(USER, new Set([G_SMART]));
-    const { verifier, challenge } = pkce();
-    const { redirect } = await c.authorizeAndLogin({ scope: 'user/*.rs', challenge });
-    const form = { grant_type: 'authorization_code', client_id: 'app-1', code: redirect.searchParams.get('code') as string, redirect_uri: 'https://app.test/cb', code_verifier: verifier, resource: dicomBase('visn-01') };
-    const r = await c.call('POST', '/auth/visn-01/token', { form });
-    expect([r.status, r.json.error]).toEqual([400, 'invalid_target']);
+  describe('SMART authorization_code flow honours the resource indicator (#5628)', () => {
+    const G_DICOM = 'bbbbbbbb-0000-0000-0000-000000000009';
+    async function setup(roles: Record<string, string> = { [G_SMART]: 'fhir-smart-user', [G_READER]: 'fhir-data-reader', [G_DICOM]: 'dicom-data-reader' }) {
+      const c = await boot();
+      await c.registerApp('app-1');
+      await c.bind(roles);
+      c.graph.members.set(USER, new Set(Object.keys(roles)));
+      return c;
+    }
+    const exchangeWith = (c: Ctx, redirect: URL, verifier: string, extra: Record<string, string> = {}) =>
+      c.call('POST', '/auth/visn-01/token', { form: { grant_type: 'authorization_code', client_id: 'app-1', code: redirect.searchParams.get('code') as string, redirect_uri: 'https://app.test/cb', code_verifier: verifier, ...extra } });
+
+    it('resource=DICOM base on authorize yields a token whose aud is exactly the DICOM base; repeating it on /token is accepted', async () => {
+      const c = await setup();
+      const { verifier, challenge } = pkce();
+      const { redirect } = await c.authorizeAndLogin({ scope: 'user/Patient.rs', challenge, resource: dicomBase('visn-01') });
+      const r = await exchangeWith(c, redirect, verifier, { resource: dicomBase('visn-01') });
+      expect(r.status).toBe(200);
+      const p = await claims(c, r.json.access_token);
+      // Breaks if `resource` is ignored (aud would be the FHIR base) or the aud becomes an array.
+      expect(p.aud).toBe(dicomBase('visn-01'));
+      expect(typeof p.aud).toBe('string');
+      expect(p).toMatchObject({ tenant: 'visn-01', sub_type: 'user', sub: USER });
+    });
+
+    it('no resource gives the unchanged FHIR aud (paired control for the DICOM case)', async () => {
+      const c = await setup();
+      const { verifier, challenge } = pkce();
+      const { redirect } = await c.authorizeAndLogin({ scope: 'user/Patient.rs', challenge });
+      const r = await exchangeWith(c, redirect, verifier);
+      expect(r.status).toBe(200);
+      expect((await claims(c, r.json.access_token)).aud).toBe(fhir('visn-01'));
+    });
+
+    it('resource=FHIR base on both legs is the FHIR token', async () => {
+      const c = await setup();
+      const { verifier, challenge } = pkce();
+      const { redirect } = await c.authorizeAndLogin({ scope: 'user/Patient.rs', challenge, resource: fhir('visn-01') });
+      const r = await exchangeWith(c, redirect, verifier, { resource: fhir('visn-01') });
+      expect((await claims(c, r.json.access_token)).aud).toBe(fhir('visn-01'));
+    });
+
+    it('authorize said DICOM, /token says FHIR (or DICOM when none was asked): invalid_target, and the code survives', async () => {
+      const c = await setup();
+      const a = pkce();
+      const d = await c.authorizeAndLogin({ scope: 'user/Patient.rs', challenge: a.challenge, resource: dicomBase('visn-01') });
+      const bad = await exchangeWith(c, d.redirect, a.verifier, { resource: fhir('visn-01') });
+      expect([bad.status, bad.json.error]).toEqual([400, 'invalid_target']);
+      // A mismatch must not burn the code: the matching exchange still succeeds.
+      expect((await exchangeWith(c, d.redirect, a.verifier, { resource: dicomBase('visn-01') })).status).toBe(200);
+      const b = pkce();
+      const f = await c.authorizeAndLogin({ scope: 'user/Patient.rs', challenge: b.challenge });
+      const up = await exchangeWith(c, f.redirect, b.verifier, { resource: dicomBase('visn-01') });
+      expect([up.status, up.json.error]).toEqual([400, 'invalid_target']);
+      expect((await exchangeWith(c, f.redirect, b.verifier)).status).toBe(200); // paired
+    });
+
+    it.each([
+      ['a foreign tenant DICOM base', () => dicomBase('visn-02')],
+      ['an unknown path', () => `${STAMP_BASE}/visn-01/hl7`],
+      ['a malformed URL', () => 'not a url'],
+    ])('authorize with resource naming %s is refused to the redirect_uri as invalid_target; no sign-in starts', async (_n, v) => {
+      const c = await setup();
+      const { redirect } = await c.authorizeAndLogin({ scope: 'user/Patient.rs', resource: v() });
+      expect(redirect.host).toBe('app.test'); // error redirect, never Entra
+      expect(redirect.searchParams.get('error')).toBe('invalid_target');
+      expect(redirect.searchParams.get('state')).toBe('client-state');
+      expect(redirect.searchParams.get('code')).toBeNull();
+      // Public text only: the resolver's message (it names the valid bases) must not reach the redirect (R3).
+      const desc = redirect.searchParams.get('error_description') ?? '';
+      expect(desc).toMatch(/^the resource parameter does not name this tenant FHIR or DICOM audience \(ref: [0-9a-f]{8}\)$/);
+      expect(desc).not.toContain(STAMP_BASE);
+    });
+
+    it('an unknown or foreign-tenant resource on /token is invalid_target even when authorize had none', async () => {
+      const c = await setup();
+      for (const v of [dicomBase('visn-02'), `${STAMP_BASE}/visn-01/hl7`]) {
+        const { verifier, challenge } = pkce();
+        const { redirect } = await c.authorizeAndLogin({ scope: 'user/Patient.rs', challenge });
+        const r = await exchangeWith(c, redirect, verifier, { resource: v });
+        expect([r.status, r.json.error]).toEqual([400, 'invalid_target']);
+      }
+    });
+
+    it('a user with no dicom-data-* role cannot obtain the DICOM audience', async () => {
+      const c = await setup({ [G_SMART]: 'fhir-smart-user', [G_READER]: 'fhir-data-reader' });
+      const { verifier, challenge } = pkce();
+      const { redirect } = await c.authorizeAndLogin({ scope: 'user/Patient.rs', challenge, resource: dicomBase('visn-01') });
+      const r = await exchangeWith(c, redirect, verifier);
+      expect([r.status, r.json.error]).toEqual([400, 'invalid_target']);
+      expect(r.json.error_description).toMatch(/dicom-data-\*/);
+    });
+
+    it('a refresh keeps the DICOM audience and can never switch it either way', async () => {
+      const c = await setup();
+      const { verifier, challenge } = pkce();
+      const { redirect } = await c.authorizeAndLogin({ scope: 'user/Patient.rs offline_access', challenge, resource: dicomBase('visn-01') });
+      const first = await exchangeWith(c, redirect, verifier);
+      expect(first.status).toBe(200);
+      const refresh = (rt: string, extra: Record<string, string> = {}) =>
+        c.call('POST', '/auth/visn-01/token', { form: { grant_type: 'refresh_token', client_id: 'app-1', refresh_token: rt, ...extra } });
+      const sw = await refresh(first.json.refresh_token, { resource: fhir('visn-01') });
+      expect([sw.status, sw.json.error]).toEqual([400, 'invalid_target']);
+      const kept = await refresh(first.json.refresh_token);
+      expect(kept.status).toBe(200);
+      expect((await claims(c, kept.json.access_token)).aud).toBe(dicomBase('visn-01'));
+      const again = await refresh(kept.json.refresh_token, { resource: dicomBase('visn-01') });
+      expect((await claims(c, again.json.access_token)).aud).toBe(dicomBase('visn-01'));
+      // A FHIR grant cannot be refreshed into DICOM.
+      const f = pkce();
+      const fr = await c.authorizeAndLogin({ scope: 'user/Patient.rs offline_access', challenge: f.challenge });
+      const ft = await exchangeWith(c, fr.redirect, f.verifier);
+      const up = await refresh(ft.json.refresh_token, { resource: dicomBase('visn-01') });
+      expect([up.status, up.json.error]).toEqual([400, 'invalid_target']);
+    });
   });
 });
