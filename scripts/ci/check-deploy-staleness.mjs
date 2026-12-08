@@ -179,6 +179,8 @@ export const WATCHED = [
       'scripts/ci/resolve-automation-oid.mjs',
       'scripts/ci/_azure-redact.mjs',
       'scripts/csa-loom/bootstrap-weave-pg.sh',
+      // The SCIM step's 409 branch (lookup + entitlement PATCH) runs through this script.
+      'scripts/csa-loom/databricks-scim-patch-existing-sp.sh',
       'scripts/csa-loom/dataverse-add-appuser.sh',
       'scripts/csa-loom/enable-all-diagnostics.sh',
       'scripts/csa-loom/enable-unity-catalog.sh',

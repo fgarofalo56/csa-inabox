@@ -1384,20 +1384,12 @@ jobs:
           cat /tmp/scim.json
           echo
           if [[ "$STATUS" == "409" ]] || grep -q "already exists\|exists" /tmp/scim.json 2>/dev/null; then
-            echo "SP already exists — looking up id + PATCHing entitlements"
-            SP_LOOKUP=$(curl -sS \
-              "https://$DBX_HOST/api/2.0/preview/scim/v2/ServicePrincipals?filter=applicationId%20eq%20%22$CONSOLE_UAMI_CLIENT%22" \
-              -H "Authorization: Bearer $TOKEN")
-            SP_ID=$(echo "$SP_LOOKUP" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d['Resources'][0]['id'])")
-            echo "Existing SP id: $SP_ID"
-            PATCH_RESP=$(curl -sS -w "%{http_code}" -o /tmp/scim_patch.json -X PATCH \
-              "https://$DBX_HOST/api/2.0/preview/scim/v2/ServicePrincipals/$SP_ID" \
-              -H "Authorization: Bearer $TOKEN" \
-              -H "Content-Type: application/scim+json" \
-              -d '{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"replace","path":"entitlements","value":[{"value":"workspace-access"},{"value":"databricks-sql-access"},{"value":"allow-cluster-create"},{"value":"allow-instance-pool-create"}]}]}')
-            echo "SCIM PATCH status: $PATCH_RESP"
-            cat /tmp/scim_patch.json
-            echo
+            # Lookup + PATCH with status capture, bounded retry of transient
+            # outcomes, fail-closed + classified ::error:: (deploy-integrity R6/R7).
+            # Was an unchecked curl piped into json.load: an empty body crashed
+            # with JSONDecodeError (run 47976958945).
+            DBX_HOST="$DBX_HOST" TOKEN="$TOKEN" CONSOLE_UAMI_CLIENT="$CONSOLE_UAMI_CLIENT" \
+              bash scripts/csa-loom/databricks-scim-patch-existing-sp.sh || exit 1
           fi
 
       - name: Provision Databricks instance pools + Loom cluster policy
