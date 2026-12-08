@@ -712,15 +712,30 @@ trap 'rm -f "$TMP".* hdrA 2>/dev/null' EXIT
 act=\${1:-}
 
 sample() {
-  if kubectl get pods -n "$PNS" -l "$SEL" -o jsonpath='{range .items[*]}{.metadata.uid}{" "}{range .status.containerStatuses[*]}{.restartCount}{" "}{end}{"\\n"}{end}' > "$TMP.p" 2> "$TMP.pe"; then
+  if kubectl get pods -n "$PNS" -l "$SEL" -o jsonpath='{range .items[*]}{.metadata.uid}{"|"}{.spec.nodeName}{"|"}{range .status.containerStatuses[*]}{.restartCount}{","}{.lastState.terminated.reason}{","}{.lastState.terminated.exitCode}{" "}{end}{"\\n"}{end}' > "$TMP.p" 2> "$TMP.pe"; then
     n=0
-    while read -r uid rest; do
+    while IFS='|' read -r uid node rest; do
       [ -n "$uid" ] || continue
-      s=0; for r in $rest; do s=$((s + r)); done
-      echo "KILL pod uid=$uid restarts=$s"; n=$((n + 1))
+      s=0; term=''; ex=''
+      for r in $rest; do c=\${r%%,*}; t=\${r#*,}; rs=\${t%%,*}; x=\${t#*,}; s=$((s + c)); if [ -n "$rs" ]; then term=$rs; ex=$x; fi; done
+      line="KILL pod uid=$uid restarts=$s"
+      [ -z "$node" ] || line="$line node=$node"
+      [ -z "$term" ] || line="$line term=$term"
+      [ -z "$ex" ] || line="$line exit=$ex"
+      echo "$line"; n=$((n + 1))
     done < "$TMP.p"
     [ "$n" -gt 0 ] || echo 'KILL pod unreadable=no_pod'
   else echo 'KILL pod unreadable=kubectl_failed'; fi
+  if kubectl get events -A --field-selector involvedObject.kind=Node -o jsonpath='{range .items[*]}{.reason}{" "}{.involvedObject.name}{" "}{.lastTimestamp}{"\\n"}{end}' > "$TMP.n" 2> "$TMP.ne"; then
+    en=0
+    while read -r rs nd lt; do
+      case "$rs" in Rebooted|NodeNotReady|Drain|Draining|NodeShutdown|Shutdown|Cordoned) ;; *) continue ;; esac
+      [ "$en" -lt 30 ] || break
+      en=$((en + 1)); echo "KILL nodeevent node=$nd reason=$rs t=\${lt:-unknown}"
+    done < "$TMP.n"
+  fi
+  lpn=$(kubectl get pods -n "$NS" -l "app=$JOB" -o jsonpath='{.items[0].spec.nodeName}' 2> "$TMP.lpe") || lpn=''
+  [ -z "$lpn" ] || echo "KILL loadpod node=$lpn"
   ls=$(kubectl get cronjob "$REF" -n "$PNS" -o jsonpath='{.status.lastSuccessfulTime}' 2> "$TMP.ce") || ls=''
   echo "KILL cron last_success=\${ls:-none}"
   S=0; F=0
@@ -817,7 +832,9 @@ exit 0
 }
 
 const K = {
-  pod: /^KILL pod uid=([0-9a-f-]{36}) restarts=(\d{1,6})$/,
+  pod: /^KILL pod uid=([0-9a-f-]{36}) restarts=(\d{1,6})(?: node=([a-z0-9.-]{1,80}))?(?: term=([A-Za-z0-9_]{1,40}))?(?: exit=(\d{1,3}))?$/,
+  nodeEvent: /^KILL nodeevent node=([a-z0-9.-]{1,80}) reason=(Rebooted|NodeNotReady|Drain|Draining|NodeShutdown|Shutdown|Cordoned) t=([0-9TZ:+-]{1,40}|unknown)$/,
+  loadPod: /^KILL loadpod node=([a-z0-9.-]{1,80})$/,
   podBad: /^KILL pod unreadable=(kubectl_failed|no_pod)$/,
   cron: /^KILL cron last_success=([0-9TZ:+-]{1,40}|none)$/,
   refjobs: /^KILL refjobs succeeded=(\d{1,6}) failed=(\d{1,6})$/,
@@ -833,11 +850,13 @@ const K = {
 
 /** One kill.sh invocation's log text -> structured evidence. Anything that is not an exact KILL line is ignored and never echoed. */
 export function parseKillLogs(text) {
-  const r = { pods: [], failLines: [], reloads: [] };
+  const r = { pods: [], failLines: [], reloads: [], nodeEvents: [] };
   for (const raw of String(text ?? '').split(/\r?\n/)) {
     const line = raw.trim();
     let m;
-    if ((m = K.pod.exec(line))) r.pods.push({ uid: m[1], restarts: Number(m[2]) });
+    if ((m = K.pod.exec(line))) r.pods.push({ uid: m[1], restarts: Number(m[2]), ...(m[3] ? { node: m[3] } : {}), ...(m[4] ? { term: m[4] } : {}), ...(m[5] ? { exit: Number(m[5]) } : {}) });
+    else if ((m = K.nodeEvent.exec(line))) r.nodeEvents.push({ node: m[1], reason: m[2], t: m[3] });
+    else if ((m = K.loadPod.exec(line))) r.loadNode = m[1];
     else if ((m = K.podBad.exec(line))) r.podUnreadable = m[1];
     else if ((m = K.cron.exec(line))) r.lastSuccess = m[1];
     else if ((m = K.refjobs.exec(line))) r.refjobs = { succeeded: Number(m[1]), failed: Number(m[2]) };
@@ -859,11 +878,17 @@ export function parseKillLogs(text) {
  * refresher does not log the token exp, so the 89-minute life is the ADR's figure, not a measured one (disclosed in each note).
  * Every verdict names the value that failed it. PASS needs: failures == 0, restarts == 0, >= 2 expiries crossed, and a rewrite observed per expiry.
  */
-export function judgeKill({ fin, before, crons, reloads = [] }) {
+export function judgeKill({ fin, before, crons, reloads = [], nodeEvents = [], lastSeen = {}, windowStartMs, loadNode }) {
   const out = [];
   const put = (step, verdict, note) => out.push({ step, verdict, note });
   const l = fin?.load;
-  if (!l) { put('load', 'unmeasured', 'no `KILL load` summary line was readable: the load pod\'s result is not established'); }
+  // Node maintenance (drain/reboot/NotReady) seen inside the run window. An event older than the window start is another night's maintenance and explains nothing.
+  const inWin = (nodeEvents ?? []).filter((e) => { const ms = Date.parse(e.t); return !Number.isFinite(windowStartMs) || !Number.isFinite(ms) || ms >= windowStartMs; });
+  const explain = (node) => (node ? inWin.filter((e) => e.node === node) : inWin);
+  const fmtEv = (e) => `${e.node} ${e.reason} ${e.t}`;
+  const loadEv = explain(loadNode);
+  if (!l && loadEv.length) put('load', 'unmeasured', `no \`KILL load\` summary line was readable and the load pod's node had maintenance in the run window (${fmtEv(loadEv[0])}); the load pod was probably disrupted, so its result is not established`);
+  else if (!l) { put('load', 'unmeasured', 'no `KILL load` summary line was readable: the load pod\'s result is not established'); }
   else if (!l.done || fin.complete === false) put('load', 'unmeasured', `the load pod had not finished (done=${l.done ? 1 : 0}, job complete=${fin.complete === undefined ? 'unreported' : fin.complete}); counters are partial`);
   else if (l.attempts < 1 || l.ok < 1) put('load', 'fail', `the load made ${l.attempts} attempt(s) and ${l.ok} succeeded: no STOW load was applied`);
   else put('load', 'pass', `attempts=${l.attempts} ok=${l.ok}`);
@@ -873,13 +898,20 @@ export function judgeKill({ fin, before, crons, reloads = [] }) {
   // restarts: same archive pod uid, restartCount unchanged.
   if (!before?.pods?.length || !fin?.pods?.length) put('archive_restarts', 'unmeasured', `archive pod state not readable (before: ${before?.podUnreadable ?? (before?.pods?.length ? 'ok' : 'no pod line')}; after: ${fin?.podUnreadable ?? (fin?.pods?.length ? 'ok' : 'no pod line')})`);
   else {
-    const bad = [];
+    const bad = []; const maint = [];
     for (const b of before.pods) {
       const a = fin.pods.find((p) => p.uid === b.uid);
-      if (!a) bad.push(`pod ${b.uid} is gone (replaced)`);
-      else if (a.restarts !== b.restarts) bad.push(`pod ${b.uid} restartCount ${b.restarts} -> ${a.restarts}`);
+      if (a && a.restarts === b.restarts) continue;
+      const seen = lastSeen?.[b.uid] ?? b;
+      const term = a?.term ?? seen.term; const ex = a?.exit ?? seen.exit;
+      const why = term ? `last-terminated reason ${term}${Number.isFinite(ex) ? ` (exit ${ex})` : ''}` : 'last-terminated reason not readable';
+      const what = a ? `pod ${b.uid} restartCount ${b.restarts} -> ${a.restarts}` : `pod ${b.uid} is gone (replaced)`;
+      const ev = explain(a?.node ?? seen.node ?? b.node);
+      if (term !== 'OOMKilled' && ev.length) maint.push(`${what}; replaced by node maintenance (${fmtEv(ev[0])})`);
+      else bad.push(`${what}; no node maintenance event explains it; ${why}`);
     }
     if (bad.length) put('archive_restarts', 'fail', `${bad.join('; ')}. Kill criterion allows no restart (or a bounded reload, which is not a restart)`);
+    else if (maint.length) put('archive_restarts', 'unmeasured', `${maint.join('; ')}; the kill criterion is not evidenced either way`);
     else put('archive_restarts', 'pass', `${before.pods.length} archive pod(s) unchanged, restarts=${before.pods.map((p) => p.restarts).join('+')}`);
   }
   const crossed = l && l.firstOk > 0 && l.lastOk >= l.firstOk ? Math.floor((l.lastOk - l.firstOk) / TOKEN_LIFE_S) : undefined;
@@ -973,7 +1005,7 @@ async function chainedDicomJob(c, deps, say, tj) {
 
 export const BLOB_READER_ROLE = 'Storage Blob Data Reader';
 
-/** `az role assignment create` for the signed-in service principal on one storage account. Never ok on a failure: { ok:false, note:<az error> }. */
+/** `az role assignment create` for the signed-in service principal (app id in `--assignee`; `--assignee-principal-type` is valid ONLY beside `--assignee-object-id`, and pairing it with `--assignee` was the usage error of run 47909696490) on one storage account. Never ok on a failure: { ok:false, note:<az error> }. */
 export async function grantBlobReader(c, deps, account) {
   const exec = deps.exec ?? defaultExec;
   const sub = c.aksSub ? ['--subscription', c.aksSub] : [];
@@ -985,7 +1017,7 @@ export async function grantBlobReader(c, deps, account) {
   if (found.code !== 0 || !/^\/subscriptions\/[^/]+\/resourceGroups\/[^/]+\/providers\/Microsoft\.Storage\/storageAccounts\/[a-z0-9]{3,24}$/i.test(scope)) {
     return { ok: false, note: `could not resolve the resource id of ${account} (az exit ${found.code}): ${redact(found.stderr || 'no matching account', 300)}` };
   }
-  const r = await exec('az', ['role', 'assignment', 'create', '--assignee', appId, '--assignee-principal-type', 'ServicePrincipal', '--role', BLOB_READER_ROLE, '--scope', scope, '-o', 'none'], {});
+  const r = await exec('az', ['role', 'assignment', 'create', '--assignee', appId, '--role', BLOB_READER_ROLE, '--scope', scope, '-o', 'none'], {});
   if (r.code !== 0) return { ok: false, note: `az role assignment create exited ${r.code}: ${redact(r.stderr || '(no stderr)', 400)}` };
   return { ok: true, note: '' };
 }
@@ -1144,6 +1176,60 @@ export async function phaseReceipt(c, deps = {}) {
   return code;
 }
 
+export const PREFLIGHT_MARGIN_MIN = 45;
+const DAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+const MS_DAY = 86400000;
+const utcOffsetMs = (o) => { const m = /^([+-])(\d{2}):(\d{2})$/.exec(String(o ?? '+00:00')); return m ? (m[1] === '-' ? -1 : 1) * (Number(m[2]) * 60 + Number(m[3])) * 60000 : undefined; };
+
+/**
+ * Windows of one `az aks maintenanceconfiguration` object that touch [fromMs, toMs]. Weekly, daily and absoluteMonthly schedules are read; intervals greater
+ * than 1 are treated as every period (conservative: a false overlap refuses, a missed one lets a drain through). Anything else (relativeMonthly, timeInWeek)
+ * comes back as `unsupported`, never as "no overlap".
+ */
+export function windowsTouching(cfg, fromMs, toMs) {
+  const w = cfg?.maintenanceWindow ?? cfg?.properties?.maintenanceWindow;
+  const name = String(cfg?.name ?? 'unnamed');
+  if (!w) return { name, hits: [], unsupported: `${name}: no maintenanceWindow (timeInWeek/legacy schedule)` };
+  const sch = w.schedule ?? {}; const off = utcOffsetMs(w.utcOffset); const tm = /^(\d{1,2}):(\d{2})$/.exec(String(w.startTime ?? ''));
+  const dur = Number(w.durationHours);
+  if (off === undefined || !tm || !Number.isFinite(dur) || dur <= 0) return { name, hits: [], unsupported: `${name}: unreadable startTime/utcOffset/durationHours` };
+  const kind = ['daily', 'weekly', 'absoluteMonthly'].find((k) => sch[k]);
+  if (!kind) return { name, hits: [], unsupported: `${name}: schedule ${Object.keys(sch).join(',') || 'none'} is not daily/weekly/absoluteMonthly` };
+  const hits = [];
+  const day0 = Math.floor(fromMs / MS_DAY) - 2;
+  const days = Math.ceil((toMs - fromMs) / MS_DAY) + 5;
+  for (let d = day0; d < day0 + days; d++) {
+    const dt = new Date(d * MS_DAY);
+    const match = kind === 'daily' || (kind === 'weekly' && DAYS[dt.getUTCDay()] === String(sch.weekly.dayOfWeek).toLowerCase()) || (kind === 'absoluteMonthly' && dt.getUTCDate() === Number(sch.absoluteMonthly.dayOfMonth));
+    if (!match) continue;
+    const start = d * MS_DAY + (Number(tm[1]) * 60 + Number(tm[2])) * 60000 - off;
+    const end = start + dur * 3600000;
+    if (start < toMs && end > fromMs) hits.push({ startMs: start, endMs: end });
+  }
+  return { name, hits };
+}
+
+/** Kill-criterion preflight. Refuses (ok:false) only when a configured window overlaps the planned run; a cluster with none, or an unreadable list, proceeds with a disclosure. */
+export async function preflightMaintenance(c, deps, nowMs) {
+  const exec = deps.exec ?? defaultExec;
+  const sub = c.aksSub ? ['--subscription', c.aksSub] : [];
+  const r = await exec('az', ['aks', 'maintenanceconfiguration', 'list', '-g', c.aksRg, '--cluster-name', c.aksName, ...sub, '-o', 'json'], {});
+  if (r.code !== 0) return { ok: true, note: `could not read the maintenance configurations (az exit ${r.code}: ${redact(r.stderr || '(no stderr)', 200)}); a node-maintenance overlap is NOT ruled out` };
+  let list; try { list = JSON.parse(r.stdout); } catch { list = undefined; }
+  if (!Array.isArray(list)) return { ok: true, note: 'the maintenance configuration list was not JSON; a node-maintenance overlap is NOT ruled out' };
+  if (list.length === 0) return { ok: true, note: 'the cluster has no maintenance configuration, so node image / auto upgrades are not window-limited; a node-maintenance overlap is NOT ruled out' };
+  const toMs = nowMs + (c.durationMin + PREFLIGHT_MARGIN_MIN) * 60000;
+  const unsupported = []; const clash = [];
+  for (const cfg of list) {
+    const x = windowsTouching(cfg, nowMs, toMs);
+    if (x.unsupported) unsupported.push(x.unsupported);
+    for (const h of x.hits) clash.push(`${x.name} ${new Date(h.startMs).toISOString()} .. ${new Date(h.endMs).toISOString()}`);
+  }
+  if (clash.length) return { ok: false, note: `the planned run (${c.durationMin} min load + ${PREFLIGHT_MARGIN_MIN} min setup/teardown, from ${new Date(nowMs).toISOString()}) overlaps the AKS maintenance window ${clash[0]}; node maintenance would replace the archive pod and the run could not evidence the kill criterion. Re-dispatch outside the window` };
+  if (unsupported.length) return { ok: false, note: `cannot establish that the planned run avoids node maintenance: ${unsupported.join('; ')}` };
+  return { ok: true, note: `${list.length} maintenance configuration(s); none overlaps the next ${c.durationMin + PREFLIGHT_MARGIN_MIN} min` };
+}
+
 export async function phaseKill(c, deps = {}) {
   const say = mkSay(deps);
   const sleep = deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
@@ -1152,6 +1238,9 @@ export async function phaseKill(c, deps = {}) {
   let code = 0; let dir; let started = false; let publicBase;
   const wipe = () => { if (dir) { rmSync(dir, { recursive: true, force: true }); dir = undefined; } };
   const durationS = c.durationMin * 60;
+  const pf = await preflightMaintenance(c, deps, now());
+  say(`preflight maintenance window: ${pf.ok ? 'OK' : 'REFUSED'}: ${pf.note}`);
+  if (!pf.ok) { say('VERDICT UNMEASURED'); return 2; }
   try {
     dir = mkdtempSync(join(deps.tmpRoot ?? process.env.RUNNER_TEMP ?? tmpdir(), 'lhds-dck-'));
     try { chmodSync(dir, 0o700); } catch { /* best effort */ }
@@ -1199,7 +1288,11 @@ export async function phaseKill(c, deps = {}) {
         rec(fin);
         const crons = samples.map((s) => s.lastSuccess).filter(Boolean);
         const reloads = samples.slice(1).flatMap((x) => x.reloads ?? []);
-        const list = judgeKill({ fin, before, crons, reloads });
+        const lastSeen = {};
+        for (const x of samples) for (const p of x.pods ?? []) lastSeen[p.uid] = p;
+        const nodeEvents = samples.flatMap((x) => x.nodeEvents ?? []);
+        const loadNode = [...samples].reverse().map((x) => x.loadNode).find(Boolean);
+        const list = judgeKill({ fin, before, crons, reloads, nodeEvents, lastSeen, windowStartMs: startMs, loadNode });
         for (const x of list) say(`step ${x.step} ${x.verdict.toUpperCase()} ${redact(x.note, 600)}`);
         if (fin.refjobs) say(`refresher Jobs still on record: succeeded=${fin.refjobs.succeeded} failed=${fin.refjobs.failed} (history is limited by the CronJob, so this is not a full count)`);
         say(`observed credential rewrite times (CronJob lastSuccessfulTime): ${[...new Set(crons.filter((x) => x !== 'none'))].join(', ') || 'none'}`);

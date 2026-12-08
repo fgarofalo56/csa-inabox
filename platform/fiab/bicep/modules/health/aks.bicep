@@ -97,6 +97,14 @@ param adminGroupObjectIds array = []
 @description('Log Analytics workspace resource id (container insights + Defender). Empty = both off.')
 param workspaceId string = ''
 
+@description('Weekly maintenance window applied to BOTH `aksManagedAutoUpgradeSchedule` (Kubernetes patch upgrades) and `aksManagedNodeOSUpgradeSchedule` (node image upgrades). Default: Sunday 06:00 UTC for 4 hours, every week. Without it the cluster runs `upgradeChannel: patch` + `nodeOSUpgradeChannel: NodeImage` at ANY time, which drained and rebooted the system and engines nodes mid kill-criterion run 47909696490 (#5555). The DICOM kill-criterion probe reads these configurations and refuses to start a run that overlaps the next window. Same value in every boundary; override per params file if a boundary needs another slot.')
+param maintenanceWindow object = {
+  dayOfWeek: 'Sunday'
+  startTime: '06:00'
+  durationHours: 4
+  utcOffset: '+00:00'
+}
+
 @description('Tags applied to every resource.')
 param tags object = {}
 
@@ -281,6 +289,31 @@ resource enginesAgentPool 'Microsoft.ContainerService/managedClusters/agentPools
     nodeLabels: { '${enginesLabel.key}': enginesLabel.value }
     nodeTaints: isolateEnginesPool ? ['${enginesTaint.key}=${enginesTaint.value}:${enginesTaint.effect}'] : []
   }
+}
+
+// The two managed-upgrade maintenance configurations (Microsoft.ContainerService/managedClusters/maintenanceConfigurations; the names are
+// fixed by the service). A child of `aks`, so it deploys on greenfield and brownfield alike and never touches the inline pools. They are
+// siblings: ARM serialises writes to one cluster, so the second waits on the first rather than racing it (ARM `dependsOn`).
+var windowProps = {
+  maintenanceWindow: {
+    schedule: { weekly: { intervalWeeks: 1, dayOfWeek: maintenanceWindow.dayOfWeek } }
+    durationHours: maintenanceWindow.durationHours
+    utcOffset: maintenanceWindow.utcOffset
+    startTime: maintenanceWindow.startTime
+  }
+}
+
+resource autoUpgradeWindow 'Microsoft.ContainerService/managedClusters/maintenanceConfigurations@2025-04-01' = {
+  parent: aks
+  name: 'aksManagedAutoUpgradeSchedule'
+  properties: windowProps
+}
+
+resource nodeOsUpgradeWindow 'Microsoft.ContainerService/managedClusters/maintenanceConfigurations@2025-04-01' = {
+  parent: aks
+  name: 'aksManagedNodeOSUpgradeSchedule'
+  properties: windowProps
+  dependsOn: [autoUpgradeWindow]
 }
 
 output clusterId string = aks.id

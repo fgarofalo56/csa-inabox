@@ -635,3 +635,128 @@ test('issuer allowlist: the pinned value is the 22-char literal, and each way of
   for (const w of WADO_MAY_ADD) assert.equal(typeof w.expected, 'function', 'an allowlist entry without an expected-value function accepts any value');
   assert.equal(WADO_MAY_ADD.length, 1); assert.equal(WADO_MAY_ADD[0].tag, 0x00100021);
 });
+
+// ---- #5555: node maintenance honesty, preflight, blob-grant argv --------------------------------------------------------------
+
+import { PREFLIGHT_MARGIN_MIN, phaseKill, preflightMaintenance, windowsTouching } from '../../measure/health/lhds-dicom-probe-run.mjs';
+
+const T0 = Date.parse('2026-12-07T22:00:00Z'); // a Monday
+const NODE = 'aks-engines-1234-vmss000000';
+const POD_N = { uid: POD, restarts: 0, node: NODE };
+const REBOOT = { node: NODE, reason: 'Rebooted', t: '2026-12-07T22:31:00Z' };
+const OTHER_POD = '99999999-2222-3333-4444-555555555555';
+
+test('archive_restarts: replaced pod + a Rebooted event on ITS node is UNMEASURED naming node, reason and time (value that breaks it: no node event -> FAIL)', () => {
+  const gone = fin({ pods: [{ uid: OTHER_POD, restarts: 0, node: NODE }] });
+  const v = kv({ fin: gone, before: { pods: [POD_N] }, crons, nodeEvents: [REBOOT], windowStartMs: T0 });
+  assert.equal(v.archive_restarts.verdict, 'unmeasured');
+  assert.match(v.archive_restarts.note, new RegExp(`replaced by node maintenance \\(${NODE} Rebooted 2026-12-07T22:31:00Z\\).*not evidenced either way`));
+  assert.equal(overallCode(Object.values(v)), 2, 'an unmeasured step with no fail is exit 2');
+});
+
+test('archive_restarts: replaced pod, NO node event, last-terminated OOMKilled -> FAIL naming OOMKilled and the exit code', () => {
+  const gone = fin({ pods: [{ uid: OTHER_POD, restarts: 0 }] });
+  const v = kv({ fin: gone, before: { pods: [POD_N] }, crons, nodeEvents: [], lastSeen: { [POD]: { ...POD_N, term: 'OOMKilled', exit: 137 } }, windowStartMs: T0 });
+  assert.equal(v.archive_restarts.verdict, 'fail');
+  assert.match(v.archive_restarts.note, /no node maintenance event explains it; last-terminated reason OOMKilled \(exit 137\)/);
+});
+
+test('archive_restarts: OOMKilled on a node that ALSO rebooted stays FAIL; a reboot on ANOTHER node, or from before the window, explains nothing', () => {
+  const oom = { ...POD_N, term: 'OOMKilled', exit: 137 };
+  let v = kv({ fin: fin({ pods: [{ ...oom, restarts: 1 }] }), before: { pods: [POD_N] }, crons, nodeEvents: [REBOOT], windowStartMs: T0 });
+  assert.equal(v.archive_restarts.verdict, 'fail'); assert.match(v.archive_restarts.note, /OOMKilled/);
+  const gone = fin({ pods: [{ uid: OTHER_POD, restarts: 0 }] });
+  v = kv({ fin: gone, before: { pods: [POD_N] }, crons, nodeEvents: [{ ...REBOOT, node: 'aks-other-vmss000003' }], windowStartMs: T0 });
+  assert.equal(v.archive_restarts.verdict, 'fail', 'another node rebooting does not explain this pod');
+  v = kv({ fin: gone, before: { pods: [POD_N] }, crons, nodeEvents: [{ ...REBOOT, t: '2026-12-07T21:40:00Z' }], windowStartMs: T0 });
+  assert.equal(v.archive_restarts.verdict, 'fail', 'an event before the run started explains nothing');
+});
+
+test('archive_restarts: pod not replaced and unchanged is still PASS even with node events present', () => {
+  const v = kv({ fin: fin(), before: before(), crons, nodeEvents: [REBOOT], windowStartMs: T0 });
+  assert.equal(v.archive_restarts.verdict, 'pass');
+});
+
+test('load: missing summary + maintenance on the load pod node names the event; without one it keeps the plain unmeasured note', () => {
+  let v = kv({ fin: { pods: [POD_N] }, before: before(), crons, nodeEvents: [REBOOT], loadNode: NODE, windowStartMs: T0 });
+  assert.equal(v.load.verdict, 'unmeasured'); assert.match(v.load.note, /maintenance in the run window \(aks-engines-1234-vmss000000 Rebooted/);
+  v = kv({ fin: { pods: [POD_N] }, before: before(), crons, nodeEvents: [], loadNode: NODE, windowStartMs: T0 });
+  assert.equal(v.load.verdict, 'unmeasured'); assert.doesNotMatch(v.load.note, /maintenance/); assert.match(v.load.note, /not established/);
+});
+
+test('parseKillLogs reads node, term, exit, nodeevent and loadpod lines; a forged nodeevent reason is dropped', () => {
+  const p = parseKillLogs([`KILL pod uid=${POD} restarts=1 node=${NODE} term=OOMKilled exit=137`, `KILL nodeevent node=${NODE} reason=Rebooted t=2026-12-07T22:31:00Z`,
+    `KILL nodeevent node=${NODE} reason=Pwned t=unknown`, `KILL loadpod node=${NODE}`].join('\n'));
+  assert.deepEqual(p.pods, [{ uid: POD, restarts: 1, node: NODE, term: 'OOMKilled', exit: 137 }]);
+  assert.deepEqual(p.nodeEvents, [REBOOT]); assert.equal(p.loadNode, NODE);
+});
+
+test('kill.sh sample emits node / term / exit / nodeevent / loadpod lines under a stub kubectl (the output grammar the parser reads)', (t) => {
+  const d = mkdtempSync(join(tmpdir(), 'dcp-k-')); t.after(() => rmSync(d, { recursive: true, force: true }));
+  writeFileSync(join(d, 'kubectl'), `#!/bin/sh
+case "$*" in
+  *"get events"*) printf 'Rebooted ${NODE} 2026-12-07T22:31:00Z\\nNodeReady ${NODE} 2026-12-07T22:35:00Z\\n' ;;
+  *"get pods"*"loom.health/tenant"*) printf '${POD}|${NODE}|1,OOMKilled,137 \\n' ;;
+  *"get pods"*"app=lhds"*|*"get pods"*"-n aks-command"*) echo ${NODE} ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o755 });
+  writeFileSync(join(d, 'kill.sh'), renderKillScript({ tenant: T, durationS: 600 }));
+  const r = spawnSync('sh', ['kill.sh', 'sample'], { cwd: d, encoding: 'utf8', env: { ...process.env, PATH: `${d}:${process.env.PATH}`, TMPDIR: d } });
+  const p = parseKillLogs(r.stdout);
+  assert.deepEqual(p.pods, [{ uid: POD, restarts: 1, node: NODE, term: 'OOMKilled', exit: 137 }], r.stdout + r.stderr);
+  assert.deepEqual(p.nodeEvents, [REBOOT], 'NodeReady is not a disruption and must be filtered; Rebooted must pass');
+  assert.equal(p.loadNode, NODE);
+});
+
+const WEEKLY = (extra = {}) => ({ name: 'aksManagedNodeOSUpgradeSchedule', maintenanceWindow: { schedule: { weekly: { dayOfWeek: 'Sunday', intervalWeeks: 1 } }, durationHours: 4, utcOffset: '+00:00', startTime: '06:00', ...extra } });
+const KC = (durationMin = 200) => ({ aksRg: 'rg', aksName: 'aks', aksSub: '', durationMin });
+const execList = (list, code = 0) => { const seen = []; return { seen, exec: async (cmd, args) => { seen.push([cmd, ...args]); return { code, stdout: JSON.stringify(list), stderr: code ? 'AuthorizationFailed' : '' }; } }; };
+
+test('windowsTouching: Sunday 06:00 +00:00 for 4 h touches a range crossing it and not one ending exactly at its start (boundary)', () => {
+  const sun = Date.parse('2026-12-13T06:00:00Z');
+  assert.equal(windowsTouching(WEEKLY(), sun - 3600000, sun + 1).hits.length, 1);
+  assert.equal(windowsTouching(WEEKLY(), sun - 3600000, sun).hits.length, 0, 'a run ending exactly at the window start does not overlap');
+  assert.equal(windowsTouching(WEEKLY(), sun + 4 * 3600000, sun + 5 * 3600000).hits.length, 0, 'a run starting exactly at the window end does not overlap');
+  assert.equal(windowsTouching(WEEKLY({ utcOffset: '-06:00' }), sun - 3600000, sun + 1).hits.length, 0, 'the offset moves the window to 12:00Z');
+  assert.match(windowsTouching({ name: 'x', maintenanceWindow: { schedule: { relativeMonthly: {} }, durationHours: 4, utcOffset: '+00:00', startTime: '06:00' } }, 0, 1).unsupported, /not daily/);
+});
+
+test('preflight: a run from Mon 22:00Z does not touch Sunday 06:00; one started Sun 03:00Z does -> refuse naming the window; edges are exact', async () => {
+  const ok = await preflightMaintenance(KC(), execList([WEEKLY()]), T0);
+  assert.equal(ok.ok, true, ok.note);
+  const sat = Date.parse('2026-12-13T03:00:00Z');
+  const bad = await preflightMaintenance(KC(), execList([WEEKLY()]), sat);
+  assert.equal(bad.ok, false); assert.match(bad.note, /overlaps the AKS maintenance window aksManagedNodeOSUpgradeSchedule 2026-12-13T06:00:00.000Z/);
+  const edge = Date.parse('2026-12-13T06:00:00Z') - (200 + PREFLIGHT_MARGIN_MIN) * 60000;
+  assert.equal((await preflightMaintenance(KC(), execList([WEEKLY()]), edge)).ok, true, 'run ends exactly at window start');
+  assert.equal((await preflightMaintenance(KC(), execList([WEEKLY()]), edge + 1000)).ok, false, 'one second later it overlaps');
+});
+
+test('preflight: no configuration and an unreadable list proceed with a disclosure; an unsupported schedule refuses; the call is `az aks maintenanceconfiguration list`', async () => {
+  const none = execList([]); const r0 = await preflightMaintenance(KC(), none, T0);
+  assert.equal(r0.ok, true); assert.match(r0.note, /no maintenance configuration/);
+  assert.deepEqual(none.seen[0].slice(0, 4), ['az', 'aks', 'maintenanceconfiguration', 'list']);
+  const r1 = await preflightMaintenance(KC(), execList([], 1), T0);
+  assert.equal(r1.ok, true); assert.match(r1.note, /NOT ruled out/);
+  const r2 = await preflightMaintenance(KC(), execList([{ name: 'x', maintenanceWindow: { schedule: { relativeMonthly: {} }, durationHours: 4, utcOffset: '+00:00', startTime: '06:00' } }]), T0);
+  assert.equal(r2.ok, false); assert.match(r2.note, /cannot establish/);
+});
+
+test('phaseKill refuses before minting anything when the plan overlaps the window: exit 2, only the maintenance list ran, VERDICT UNMEASURED', async () => {
+  const out = []; let calls = 0;
+  const sat = Date.parse('2026-12-13T03:00:00Z');
+  const exec = async () => { calls++; return { code: 0, stdout: JSON.stringify([WEEKLY()]), stderr: '' }; };
+  const code = await phaseKill({ ...KC(), a: 'dc-a', b: 'dc-b' }, { exec, now: () => sat, out: (s) => out.push(s) });
+  assert.equal(code, 2); assert.equal(calls, 1); assert.ok(out.some((l) => /preflight maintenance window: REFUSED/.test(l)));
+  assert.ok(out.some((l) => /VERDICT UNMEASURED/.test(l)));
+});
+
+test('blob grant argv is exactly `role assignment create --assignee <appId> --role ... --scope ... -o none` with NO --assignee-principal-type (valid only beside --assignee-object-id)', async () => {
+  const GUID = '11111111-2222-3333-4444-555555555555';
+  const SCOPE = '/subscriptions/s/resourceGroups/rg/providers/Microsoft.Storage/storageAccounts/pixa1';
+  let argv;
+  const exec = async (cmd, args) => { if (args[0] === 'role') argv = args; return { code: 0, stdout: args[0] === 'account' ? GUID : args[0] === 'resource' ? SCOPE : '', stderr: '' }; };
+  await grantBlobReader({ aksSub: '' }, { exec }, 'pixa1');
+  assert.deepEqual(argv, ['role', 'assignment', 'create', '--assignee', GUID, '--role', 'Storage Blob Data Reader', '--scope', SCOPE, '-o', 'none']);
+});
