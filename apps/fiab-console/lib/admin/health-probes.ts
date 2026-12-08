@@ -733,9 +733,13 @@ async function probeKeyVault(h: ProbeHelpers): Promise<CheckResult> {
 
 // ── loom runtime substrates (internal HTTP services) ─────────────────────────
 
-async function probeHttpService(
+export async function probeHttpService(
   id: string, category: CheckResult['category'], title: string, envVar: string,
   featureWhenUp: string, deployHint: string, h: ProbeHelpers,
+  /** `coldStartMs`: for a `minReplicas: 0` Container App. A scale-from-zero start
+   *  routinely exceeds the 6s steady-state budget, so the first request is allowed
+   *  this long before the host is called unreachable. Omit for always-on targets. */
+  opts: { coldStartMs?: number } = {},
 ): Promise<CheckResult> {
   const base = { id, category, title, severity: 'recommended' as const };
   const url = env(envVar);
@@ -751,8 +755,17 @@ async function probeHttpService(
   try {
     // Reachability: ANY HTTP answer proves the host is up + routable from the
     // Console (401/404 on the bare base path are normal for these runtimes).
-    const res = await withTimeout(fetch(url.replace(/\/+$/, ''), { method: 'GET', redirect: 'manual' as RequestRedirect }), 6000);
-    return { ...base, status: 'pass', detail: `${title.split(' — ')[0]} reachable (HTTP ${res.status} from ${url}).` };
+    const steadyMs = 6000;
+    const budgetMs = Math.max(steadyMs, opts.coldStartMs ?? 0);
+    const t0 = Date.now();
+    const res = await withTimeout(fetch(url.replace(/\/+$/, ''), { method: 'GET', redirect: 'manual' as RequestRedirect }), budgetMs);
+    const tookMs = Date.now() - t0;
+    return {
+      ...base, status: 'pass',
+      detail: tookMs > steadyMs
+        ? `${title.split(' — ')[0]} reachable after cold start (${Math.round(tookMs / 1000)}s; HTTP ${res.status} from ${url}) — scale-to-zero host, the first request woke it.`
+        : `${title.split(' — ')[0]} reachable (HTTP ${res.status} from ${url}).`,
+    };
   } catch (e: any) {
     return {
       ...base, status: 'warn',
@@ -1381,7 +1394,9 @@ export async function probeDatabricksAccountAdmin(h: ProbeHelpers): Promise<Chec
       'the built-in MCP server path (catalog list renders regardless)', 'Deployed + wired by the post-deploy bootstrap (built-in MCP Container App).', h),
     probeHttpService(
       'probe-paginated-renderer', 'builders', 'Paginated-report renderer reachable — RDL export', 'LOOM_PAGINATED_RENDER_URL',
-      'paginated-report (RDL) export', 'Deployed by the paginated-report-renderer Azure Function (post-deploy bootstrap); authoring persists in Cosmos regardless.', h),
+      'paginated-report (RDL) export', 'Deployed by the loom-prpt-renderer Container App (platform/fiab/bicep/modules/integration/prpt-renderer.bicep, wired from modules/admin-plane/main.bicep; default-on); authoring persists in Cosmos regardless.', h,
+      // prpt-renderer.bicep:126 `minReplicas: 0` — a cold start exceeds the 6s steady-state budget.
+      { coldStartMs: 30000 }),
     // WS-G / G2 — Help Copilot docs-RAG corpus freshness (incremental-index manifest).
     probeCopilotCorpus(h),
     // DR0 — restore posture (Cosmos PITR tier + lake soft-delete/change-feed, live ARM).
