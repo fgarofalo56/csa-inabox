@@ -5,6 +5,7 @@
  * Mutation record (sandbox copy of the runner, never the tracked tree; see the PR body): flipping `>= REQUIRED_EXPIRIES` to `>`, deleting the
  * restartCount comparison, and swapping the two SOP UID splice points each turned the tests named below RED. Kill run 47982744625 follow-up: reverting
  * the load UID to `$PFX$(printf '%020d' ...)` turned 'load.sh SOP UID' RED, and deleting the fail-fast abort line turned 'load.sh fail-fast' RED.
+ * Review round: the old last-3-digit-word status parse turned 'load.sh status parse' RED; `if (false)` for the early stop turned 'phaseKill stops waiting' RED.
  *
  * Run: node --test scripts/ci/__tests__/lhds-dicom-probe.test.mjs
  */
@@ -821,11 +822,33 @@ test('phaseKill fails CLOSED when the token lifetime is unknown: exit 2, UNMEASU
   assert.ok(k.invoked.length >= 1, 'with a known lifetime the setup invoke is attempted');
 });
 
+test('phaseKill stops waiting when a refresh sample shows the load done=1 (fail-fast abort): final is invoked after ONE 100 s sleep, not after the 200-minute window', async () => {
+  const DONE = 'KILL abort reason=zero_ok attempts=50\nKILL loadstatus 500=50\nKILL load attempts=50 ok=0 fail=50 first_ok=0 last_ok=0 last_status=500 done=1';
+  const LOGS = { setup: 'KILL setup ok image=acr.example/pg:1', refresh: `KILL refresh ok\n${DONE}`, final: `KILL final complete=yes\nKILL pod uid=${POD} restarts=0\n${DONE}`, cleanup: 'KILL cleanup ok' };
+  let clock = T0; const slept = []; const actions = []; const out = [];
+  const exec = async (cmd, args) => {
+    if (args[1] === 'maintenanceconfiguration') return { code: 0, stdout: '[]', stderr: '' };
+    const action = /^sh kill\.sh (\w+)$/.exec(args[args.indexOf('--command') + 1] ?? '')?.[1];
+    actions.push(action);
+    return { code: 0, stdout: JSON.stringify({ provisioningState: 'Succeeded', exitCode: 0, logs: LOGS[action] ?? '' }), stderr: '' };
+  };
+  const mintToken = async (a) => ({ accessToken: `tok-${a.tenant}`, clientId: `fc-${a.tenant}`, scope: '', expiresIn: 300, claims: { decoded: true, tenantOk: true, issOk: true, expOk: true, aud: 'x' } });
+  const fetchImpl = async () => new Response(JSON.stringify({ data: { status: 'disabled' } }), { status: 200 });
+  const code = await phaseKill({ ...KC(), a: T, b: 'dc-b-1', publicBase: 'https://stamp.example.test', cpUrl: 'https://cp.example.test', cpToken: 'cp', issuerPath: '/auth' },
+    { exec, mintToken, fetchImpl, now: () => clock, sleep: async (ms) => { slept.push(ms); clock += ms; }, out: (s) => out.push(s) });
+  assert.deepEqual(actions, ['setup', 'refresh', 'final', 'cleanup'], out.join('\n'));
+  // Without the early stop the loop keeps refreshing to the end of the 12000 s window and then sleeps the rest: total slept ~12000000 ms.
+  assert.deepEqual(slept, [100_000], `one refresh interval only; the mutant (no early stop) sleeps ${KC().durationMin * 60_000} ms in total`);
+  assert.ok(out.some((l) => /the load Job finished at \+100 s \(aborted: 0 of 50 succeeded\)/.test(l)), out.join('\n'));
+  assert.ok(out.some((l) => /step load FAIL aborted early: 0 of 50 succeeded/.test(l)), 'positive: the final sample was judged');
+  assert.equal(code, 1, 'an aborted load is a FAIL');
+});
+
 /**
  * Run the RENDERED load.sh (not a transcription of it) under sh with stub wget/sleep. Only its absolute mount paths are re-pointed at a temp dir; the UID
  * expression, the counters and the KILL lines are the shipped text. `plan` is an ORDERED list of [HTTP status (200 = success), sh case pattern over the attempt n] (an object would reorder numeric keys).
  */
-const runLoad = (t, { plan, dur }) => {
+const runLoad = (t, { plan, dur, trailer = false }) => {
   if (spawnSync('sh', ['-c', 'true']).status !== 0) { t.skip('no sh on this host'); return undefined; }
   const d = mkdtempSync(join(tmpdir(), 'dcp-l-')); t.after(() => rmSync(d, { recursive: true, force: true }));
   const dp = d.replace(/\\/g, '/');
@@ -841,7 +864,9 @@ case $n in
 ${cases}
 esac
 [ "$st" = 200 ] && exit 0
-printf '  HTTP/1.1 %s Error\\n  Content-Length: 123\\nwget: server returned error: HTTP/1.1 %s Error\\n' $st $st >&2
+${trailer
+    ? "printf '  HTTP/1.1 %s Unauthorized\\n  Content-Length: 123\\n' $st >&2"
+    : "printf '  HTTP/1.1 %s Error\\n  Content-Length: 123\\nwget: server returned error: HTTP/1.1 %s Error\\n' $st $st >&2"}
 exit 1
 `, { mode: 0o755 });
   writeFileSync(join(d, 'sleep'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
@@ -874,10 +899,10 @@ test('load.sh SOP UID (run from the rendered script): 48 chars, last component 2
     assert.ok(re.test(u), `${u} must pass the gateway UID grammar (the zero-padded load UID failed it on every one of 2384 STOWs in run 47982744625)`);
   }
   assert.equal(new Set(x.uids).size, x.uids.length, 'every attempt must carry a fresh SOP UID');
-  // positive control: the OLD expression, evaluated by the same sh on the same value, is rejected by the same grammar, so this test can fail.
-  const v = x.uids[0].slice(x.prefix.length + 1);
-  const old = spawnSync('sh', ['-c', `printf '%020d' ${v}`], { encoding: 'utf8' }).stdout;
-  assert.equal(old.length, 20);
+  // positive control: the OLD shape (a 20-char last component with a leading zero, which is what printf '%020d' of a 15-digit value gives) is rejected by
+  // the same grammar, so this test can fail. Built in JS: handing a leading-zero literal back to sh printf risks an octal read.
+  const old = `0${x.uids[0].slice(x.prefix.length + 1)}`;
+  assert.equal(old.length, 20); assert.equal(old[0], '0');
   assert.equal(re.test(`${x.prefix}${old}`), false, `${x.prefix}${old} (the %020d form) must be REJECTED`);
 });
 
@@ -893,6 +918,15 @@ test(`load.sh fail-fast: zero successes after ${LOAD_ABORT_AT} attempts aborts w
   assert.equal(v.load.verdict, 'fail'); assert.match(v.load.note, new RegExp(`aborted early: 0 of ${LOAD_ABORT_AT} succeeded`));
   assert.equal(v.stow_failures.verdict, 'fail'); assert.match(v.stow_failures.note, /failures by status: 500=30 401=20; status changes: n=1 start->500, n=31 500->401/);
   assert.equal(overallCode(Object.values(v)), 1, 'an aborted run is a FAIL, never unmeasured or pass');
+});
+
+test('load.sh status parse: a stray 3-digit word AFTER the status line (Content-Length: 123 after HTTP/1.1 401) still reads 401, never 123', (t) => {
+  const x = runLoad(t, { plan: [[401, '1'], [200, '*']], dur: 2, trailer: true });
+  if (!x) return;
+  const p = x.parsed;
+  assert.deepEqual(p.failLines.map((f) => [f.n, f.status]), [[1, '401']], `the status is the word after HTTP/x.y; the pre-fix "last 3-digit word" parse reads 123 here: ${x.r.stdout}`);
+  assert.deepEqual(p.loadStatus, [{ status: '401', count: 1 }]);
+  assert.ok(p.load.ok >= 1, 'positive: later STOWs succeeded and were counted');
 });
 
 test('load.sh does NOT abort once any STOW succeeded (one early 500, then 200s): no abort line, done=1, the 500 is still counted', (t) => {
