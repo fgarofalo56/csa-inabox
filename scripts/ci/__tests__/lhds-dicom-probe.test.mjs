@@ -3,7 +3,8 @@
  * kill-criterion run. Every test names the value that would break it. Nothing here touches a cluster.
  *
  * Mutation record (sandbox copy of the runner, never the tracked tree; see the PR body): flipping `>= REQUIRED_EXPIRIES` to `>`, deleting the
- * restartCount comparison, and swapping the two SOP UID splice points each turned the tests named below RED.
+ * restartCount comparison, and swapping the two SOP UID splice points each turned the tests named below RED. Kill run 47982744625 follow-up: reverting
+ * the load UID to `$PFX$(printf '%020d' ...)` turned 'load.sh SOP UID' RED, and deleting the fail-fast abort line turned 'load.sh fail-fast' RED.
  *
  * Run: node --test scripts/ci/__tests__/lhds-dicom-probe.test.mjs
  */
@@ -759,4 +760,126 @@ test('blob grant argv is exactly `role assignment create --assignee <appId> --ro
   const exec = async (cmd, args) => { if (args[0] === 'role') argv = args; return { code: 0, stdout: args[0] === 'account' ? GUID : args[0] === 'resource' ? SCOPE : '', stderr: '' }; };
   await grantBlobReader({ aksSub: '' }, { exec }, 'pixa1');
   assert.deepEqual(argv, ['role', 'assignment', 'create', '--assignee', GUID, '--role', 'Storage Blob Data Reader', '--scope', SCOPE, '-o', 'none']);
+});
+
+// ---- #5555 kill run 47982744625: load SOP UID, fail-fast at zero successes, per-status failure counts ------------------------
+
+import { LOAD_ABORT_AT } from '../../measure/health/lhds-dicom-probe-run.mjs';
+
+/**
+ * Run the RENDERED load.sh (not a transcription of it) under sh with stub wget/sleep. Only its absolute mount paths are re-pointed at a temp dir; the UID
+ * expression, the counters and the KILL lines are the shipped text. `plan` is an ORDERED list of [HTTP status (200 = success), sh case pattern over the attempt n] (an object would reorder numeric keys).
+ */
+const runLoad = (t, { plan, dur }) => {
+  if (spawnSync('sh', ['-c', 'true']).status !== 0) { t.skip('no sh on this host'); return undefined; }
+  const d = mkdtempSync(join(tmpdir(), 'dcp-l-')); t.after(() => rmSync(d, { recursive: true, force: true }));
+  const dp = d.replace(/\\/g, '/');
+  for (const x of ['tpl', 'bodies']) spawnSync('mkdir', ['-p', `${dp}/${x}`]);
+  writeFileSync(join(d, 'tpl', 'p0'), '<P0>'); writeFileSync(join(d, 'tpl', 'p1'), '<P1>'); writeFileSync(join(d, 'tpl', 'p2'), '<P2>');
+  writeFileSync(join(d, 'hdr'), 'Authorization: Bearer t');
+  const cases = plan.map(([st, range]) => `  ${range}) st=${st} ;;`).join('\n');
+  writeFileSync(join(d, 'wget'), `#!/bin/sh
+n=$(( $(cat "${dp}/count" 2>/dev/null || echo 0) + 1 )); echo $n > "${dp}/count"
+while [ $# -gt 0 ]; do [ "$1" = --post-file ] && cp "$2" "${dp}/bodies/$n"; shift; done
+st=500
+case $n in
+${cases}
+esac
+[ "$st" = 200 ] && exit 0
+printf '  HTTP/1.1 %s Error\\n  Content-Length: 123\\nwget: server returned error: HTTP/1.1 %s Error\\n' $st $st >&2
+exit 1
+`, { mode: 0o755 });
+  writeFileSync(join(d, 'sleep'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  const script = renderLoadScript().replaceAll('/tpl/', `${dp}/tpl/`).replaceAll('/tok/hdr', `${dp}/hdr`).replaceAll('/tmp/body', `${dp}/body`);
+  writeFileSync(join(d, 'load.sh'), script);
+  const tpl = stowTemplate({ study: STUDY, series: SERIES, date: '20261202' });
+  // A load that never aborts (the fail-fast mutant) would run to DUR=100000 s; the timeout kills it so the abort assertion fails instead of the suite hanging.
+  const r = spawnSync('sh', ['load.sh'], { cwd: d, encoding: 'utf8', timeout: 90000, env: { ...process.env, PATH: `${dp}:${process.env.PATH}`, DUR: String(dur), PFX: tpl.prefix, CT: 'x', GW: 'http://gw' } });
+  const count = Number(readFileSync(join(d, 'count'), 'utf8').trim());
+  const uids = [];
+  for (let i = 1; i <= count; i++) {
+    const b = readFileSync(join(d, 'bodies', String(i)), 'latin1');
+    const m = /^<P0>(.*)<P1>(.*)<P2>$/s.exec(b);
+    assert.ok(m, `body ${i} is not p0 uid p1 uid p2: ${b.slice(0, 120)}`);
+    assert.equal(m[1], m[2], 'both splice points must carry the same UID');
+    uids.push(m[1]);
+  }
+  return { r, uids, prefix: tpl.prefix, parsed: parseKillLogs(r.stdout) };
+};
+
+test('load.sh SOP UID (run from the rendered script): 48 chars, last component 20 digits with no leading zero, accepted by the gateway grammar, unique per attempt; the pre-fix printf %020d form is rejected', (t) => {
+  const x = runLoad(t, { plan: [[200, '*']], dur: 2 });
+  if (!x) return;
+  const re = gwUid();
+  assert.ok(x.uids.length >= 2, `need >= 2 attempts to check uniqueness, got ${x.uids.length}: ${x.r.stderr}`);
+  for (const u of x.uids) {
+    assert.equal(u.length, SOP_UID_LEN, `${u}: stowTemplate splices exactly ${SOP_UID_LEN} chars`);
+    const last = u.slice(x.prefix.length);
+    assert.match(last, /^[1-9][0-9]{19}$/, `${u}: the last component must be 20 digits starting non-zero; the pre-#5555 load printed printf '%020d' (now*100000+n) = 00000<15 digits>, which breaks this`);
+    assert.ok(re.test(u), `${u} must pass the gateway UID grammar (the zero-padded load UID failed it on every one of 2384 STOWs in run 47982744625)`);
+  }
+  assert.equal(new Set(x.uids).size, x.uids.length, 'every attempt must carry a fresh SOP UID');
+  // positive control: the OLD expression, evaluated by the same sh on the same value, is rejected by the same grammar, so this test can fail.
+  const v = x.uids[0].slice(x.prefix.length + 1);
+  const old = spawnSync('sh', ['-c', `printf '%020d' ${v}`], { encoding: 'utf8' }).stdout;
+  assert.equal(old.length, 20);
+  assert.equal(re.test(`${x.prefix}${old}`), false, `${x.prefix}${old} (the %020d form) must be REJECTED`);
+});
+
+test(`load.sh fail-fast: zero successes after ${LOAD_ABORT_AT} attempts aborts with an abort line, per-status counts, status changes and a done=1 summary`, (t) => {
+  const x = runLoad(t, { plan: [[500, '[1-9]|[12][0-9]|30'], [401, '*']], dur: 100000 });
+  if (!x) return;
+  const p = x.parsed;
+  assert.deepEqual(p.abort, { reason: 'zero_ok', attempts: LOAD_ABORT_AT }, `no abort line: ${x.r.stdout.slice(-400)} ${x.r.stderr}`);
+  assert.deepEqual(p.load, { attempts: LOAD_ABORT_AT, ok: 0, fail: LOAD_ABORT_AT, firstOk: 0, lastOk: 0, lastStatus: '401', done: true }, 'the final summary must still match the K.load grammar with done=1');
+  assert.deepEqual(p.loadStatus, [{ status: '500', count: 30 }, { status: '401', count: 20 }], 'a count that ignores the flip at n=31 (all 500 or all 401) breaks this');
+  assert.deepEqual(p.statusChanges.map((c) => [c.n, c.from, c.to]), [[1, 'start', '500'], [31, '500', '401']]);
+  const v = kv({ fin: { ...p, complete: true, pods: [{ uid: POD, restarts: 0 }] }, before: before(), crons });
+  assert.equal(v.load.verdict, 'fail'); assert.match(v.load.note, new RegExp(`aborted early: 0 of ${LOAD_ABORT_AT} succeeded`));
+  assert.equal(v.stow_failures.verdict, 'fail'); assert.match(v.stow_failures.note, /failures by status: 500=30 401=20; status changes: n=1 start->500, n=31 500->401/);
+  assert.equal(overallCode(Object.values(v)), 1, 'an aborted run is a FAIL, never unmeasured or pass');
+});
+
+test('load.sh does NOT abort once any STOW succeeded (one early 500, then 200s): no abort line, done=1, the 500 is still counted', (t) => {
+  const x = runLoad(t, { plan: [[500, '1'], [200, '*']], dur: 3 });
+  if (!x) return;
+  const p = x.parsed;
+  assert.equal(p.abort, undefined, 'a run with successes must run to END (a fail-fast on any failure would break this)');
+  assert.equal(p.load.done, true); assert.ok(p.load.ok >= 1, x.r.stdout);
+  assert.deepEqual(p.loadStatus, [{ status: '500', count: 1 }]);
+});
+
+test('parseKillLogs: loadstatus / abort / statuschange are read strictly; forged trailing text or an unknown reason is dropped', () => {
+  const p = parseKillLogs(['KILL loadstatus 500=123 401=2261 none=1', 'KILL loadstatus 500=1 token=SECRET', 'KILL abort reason=zero_ok attempts=50',
+    'KILL abort reason=whatever attempts=50', 'KILL statuschange n=31 t=1765200000 from=500 to=401', 'KILL statuschange n=1 t=1 from=500 to=$(id)'].join('\n'));
+  assert.deepEqual(p.loadStatus, [{ status: '500', count: 123 }, { status: '401', count: 2261 }, { status: 'none', count: 1 }]);
+  assert.deepEqual(p.abort, { reason: 'zero_ok', attempts: 50 });
+  assert.deepEqual(p.statusChanges, [{ n: 31, t: 1765200000, from: '500', to: '401' }]);
+});
+
+test('judgeKill: no abort line keeps the plain zero-success note; an abort with ok=0 names it; absent status counts are stated as not reported', () => {
+  const l0 = { attempts: 2384, ok: 0, fail: 2384, firstOk: 0, lastOk: 0, lastStatus: '401', done: true };
+  let v = kv({ fin: fin({ load: l0 }), before: before(), crons });
+  assert.equal(v.load.verdict, 'fail'); assert.doesNotMatch(v.load.note, /aborted/); assert.match(v.load.note, /2384 attempt\(s\) and 0 succeeded/);
+  assert.match(v.stow_failures.note, /failures by status: not reported/);
+  v = kv({ fin: fin({ load: { ...l0, attempts: 50, fail: 50 }, abort: { reason: 'zero_ok', attempts: 50 } }), before: before(), crons });
+  assert.equal(v.load.verdict, 'fail'); assert.match(v.load.note, /^aborted early: 0 of 50 succeeded/);
+});
+
+test('kill.sh sample forwards the load Job abort, loadstatus and statuschange lines (else the runner never sees them)', (t) => {
+  if (spawnSync('sh', ['-c', 'true']).status !== 0) return t.skip('no sh on this host');
+  const d = mkdtempSync(join(tmpdir(), 'dcp-f-')); t.after(() => rmSync(d, { recursive: true, force: true }));
+  writeFileSync(join(d, 'kubectl'), `#!/bin/sh
+case "$*" in
+  *"logs -n aks-command job/"*) printf 'KILL statuschange n=1 t=5 from=start to=500\\nKILL abort reason=zero_ok attempts=50\\nKILL loadstatus 500=50\\nKILL load attempts=50 ok=0 fail=50 first_ok=0 last_ok=0 last_status=500 done=1\\n' ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o755 });
+  writeFileSync(join(d, 'kill.sh'), renderKillScript({ tenant: T, durationS: 600 }));
+  const r = spawnSync('sh', ['kill.sh', 'sample'], { cwd: d, encoding: 'utf8', env: { ...process.env, PATH: `${d.replace(/\\/g, '/')}:${process.env.PATH}`, TMPDIR: d } });
+  const p = parseKillLogs(r.stdout);
+  assert.deepEqual(p.abort, { reason: 'zero_ok', attempts: 50 }, r.stdout + r.stderr);
+  assert.deepEqual(p.loadStatus, [{ status: '500', count: 50 }]);
+  assert.deepEqual(p.statusChanges, [{ n: 1, t: 5, from: 'start', to: '500' }]);
+  assert.equal(p.load.done, true);
 });
