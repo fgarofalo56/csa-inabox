@@ -885,6 +885,9 @@ case "$st" in 2??) exit 0 ;; esac
 exit 1
 `, { mode: 0o755 });
   writeFileSync(join(d, 'sleep'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  // A counting clock: load.sh reads only `date +%s` (once for END, twice per attempt), so DUR=2 is ~19 attempts on ANY host. A wall clock made the
+  // attempt count depend on process-spawn speed: on a slow Windows host DUR=2 s ran 2 attempts and a plan's n=3 case was never reached.
+  writeFileSync(join(d, 'date'), `#!/bin/sh\nc=$(( $(cat "${dp}/dcount" 2>/dev/null || echo 0) + 1 )); echo $c > "${dp}/dcount"\necho $(( 1796790000 + c / 20 ))\n`, { mode: 0o755 });
   const script = renderLoadScript().replaceAll('/tpl/', `${dp}/tpl/`).replaceAll('/tok/hdr', `${dp}/hdr`);
   writeFileSync(join(d, 'load.sh'), script);
   // A load that never aborts (the fail-fast mutant) would run to DUR=100000 s; the timeout kills it so the abort assertion fails instead of the suite hanging.
@@ -1001,7 +1004,8 @@ test('kill.sh setup runs the load in the command pod\'s OWN image (read from its
   const x = runSetup(t, { podImage: img });
   if (!x) return;
   assert.deepEqual(x.parsed.setup, { ok: true, image: img }, x.r.stdout + x.r.stderr);
-  assert.match(x.job, new RegExp(`image: ${img.replace(/[.]/g, '\\.')}\\n`), `the Job must run ${img}: ${x.job}`);
+  // Exact line compare (no regex built from the image string): breaks if the Job's image line is any other image, e.g. the refresher's.
+  assert.ok(x.job.split('\n').some((l) => l.trim() === `image: ${img}`), `the Job must run exactly ${img}: ${x.job}`);
   assert.doesNotMatch(x.calls, /initContainers\[0\].image/, 'the refresher CronJob image is no longer consulted');
 });
 
