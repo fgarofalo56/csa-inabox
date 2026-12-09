@@ -870,11 +870,11 @@ ${trailer
 exit 1
 `, { mode: 0o755 });
   writeFileSync(join(d, 'sleep'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
-  const script = renderLoadScript().replaceAll('/tpl/', `${dp}/tpl/`).replaceAll('/tok/hdr', `${dp}/hdr`).replaceAll('/tmp/body', `${dp}/body`);
+  const script = renderLoadScript().replaceAll('/tpl/', `${dp}/tpl/`).replaceAll('/tok/hdr', `${dp}/hdr`);
   writeFileSync(join(d, 'load.sh'), script);
   const tpl = stowTemplate({ study: STUDY, series: SERIES, date: '20261202' });
   // A load that never aborts (the fail-fast mutant) would run to DUR=100000 s; the timeout kills it so the abort assertion fails instead of the suite hanging.
-  const r = spawnSync('sh', ['load.sh'], { cwd: d, encoding: 'utf8', timeout: 90000, env: { ...process.env, PATH: `${dp}:${process.env.PATH}`, DUR: String(dur), PFX: tpl.prefix, CT: 'x', GW: 'http://gw' } });
+  const r = spawnSync('sh', ['load.sh'], { cwd: d, encoding: 'utf8', timeout: 90000, env: { ...process.env, PATH: `${dp}:${process.env.PATH}`, TMPDIR: dp, DUR: String(dur), PFX: tpl.prefix, CT: 'x', GW: 'http://gw' } });
   const count = Number(readFileSync(join(d, 'count'), 'utf8').trim());
   const uids = [];
   for (let i = 1; i <= count; i++) {
