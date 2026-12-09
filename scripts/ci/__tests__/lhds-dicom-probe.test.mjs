@@ -3,7 +3,9 @@
  * kill-criterion run. Every test names the value that would break it. Nothing here touches a cluster.
  *
  * Mutation record (sandbox copy of the runner, never the tracked tree; see the PR body): flipping `>= REQUIRED_EXPIRIES` to `>`, deleting the
- * restartCount comparison, and swapping the two SOP UID splice points each turned the tests named below RED.
+ * restartCount comparison, and swapping the two SOP UID splice points each turned the tests named below RED. Kill run 47982744625 follow-up: reverting
+ * the load UID to `$PFX$(printf '%020d' ...)` turned 'load.sh SOP UID' RED, and deleting the fail-fast abort line turned 'load.sh fail-fast' RED.
+ * Review round: the old last-3-digit-word status parse turned 'load.sh status parse' RED; `if (false)` for the early stop turned 'phaseKill stops waiting' RED.
  *
  * Run: node --test scripts/ci/__tests__/lhds-dicom-probe.test.mjs
  */
@@ -759,4 +761,214 @@ test('blob grant argv is exactly `role assignment create --assignee <appId> --ro
   const exec = async (cmd, args) => { if (args[0] === 'role') argv = args; return { code: 0, stdout: args[0] === 'account' ? GUID : args[0] === 'resource' ? SCOPE : '', stderr: '' }; };
   await grantBlobReader({ aksSub: '' }, { exec }, 'pixa1');
   assert.deepEqual(argv, ['role', 'assignment', 'create', '--assignee', GUID, '--role', 'Storage Blob Data Reader', '--scope', SCOPE, '-o', 'none']);
+});
+
+// ---- #5555 kill run 47982744625: load SOP UID, fail-fast at zero successes, per-status failure counts ------------------------
+
+import { LOAD_ABORT_AT, MIN_KILL_TTL_S, SECRET_PROPAGATION_S, killRefreshCadence, killTokenTtl } from '../../measure/health/lhds-dicom-probe-run.mjs';
+
+// ---- #5555 kill run 47982744625: the load token expired between refreshes (300 s health AS token, 600 s cadence) --------------
+
+// LITERAL, not the module's constant: a control derived from the subject cannot witness it. Kubelet Secret-volume sync (60 s) + Secret cache TTL.
+const LAG_S = 120;
+const cadenceAt = (expiresIn) => killRefreshCadence(killTokenTtl({ claims: { decoded: true }, expiresIn, nowS: 1_765_000_000 }));
+
+test('kill token cadence: a 300 s expires_in (the health AS ACCESS_TOKEN_TTL_S) is refreshed so that cadence + 120 s Secret lag < 300; the old 600 s cadence breaks it', () => {
+  const c = cadenceAt(300);
+  assert.equal(c.ok, true, c.note);
+  assert.ok(c.refreshS + LAG_S < 300, `refresh every ${c.refreshS} s + ${LAG_S} s propagation must stay under the 300 s token life; the pre-fix runner ignored expires_in, assumed 1200 s and refreshed every 600 s (600 + 120 = 720 > 300)`);
+  assert.equal(c.refreshS, 100, 'min(900, 300 - 150, 300 / 3) = 100');
+  assert.ok(SECRET_PROPAGATION_S >= LAG_S, 'the module must not assume a shorter propagation lag than the kubelet default');
+});
+
+test('kill token cadence: every TTL from the 200 s floor up keeps cadence + 120 s lag under the TTL (ttl/2 breaks it at 200 and 240); below 200 s it refuses', () => {
+  for (const ttl of [MIN_KILL_TTL_S, 240, 300, 600, 1200, 3600, 86400]) {
+    const c = cadenceAt(ttl);
+    assert.equal(c.ok, true, `${ttl}: ${c.note}`);
+    assert.ok(c.refreshS >= 30 && c.refreshS <= 900, `${ttl}: cadence ${c.refreshS} out of [30, 900]`);
+    assert.ok(c.refreshS + LAG_S < ttl, `ttl ${ttl}: cadence ${c.refreshS} + ${LAG_S} s lag must be < ${ttl} (ttl/2 gives ${Math.floor(ttl / 2)} + ${LAG_S}, which breaks this at 200 and 240)`);
+  }
+  assert.equal(MIN_KILL_TTL_S, 200);
+  const short = cadenceAt(MIN_KILL_TTL_S - 1);
+  assert.equal(short.ok, false); assert.match(short.note, /199 s is below 200 s/);
+});
+
+test('kill token ttl: exp claim wins; expires_in is used when no exp; missing, zero, negative or non-numeric expires_in is UNKNOWN (no 1200 s default)', () => {
+  assert.equal(killTokenTtl({ claims: { exp: 1_765_000_300 }, expiresIn: 9999, nowS: 1_765_000_000 }), 300);
+  assert.equal(killTokenTtl({ claims: {}, expiresIn: 300, nowS: 0 }), 300);
+  assert.equal(killTokenTtl({ claims: {}, expiresIn: '300', nowS: 0 }), 300, 'a JSON string expires_in is still a lifetime');
+  for (const bad of [undefined, null, '', 0, -5, 'abc']) assert.equal(killTokenTtl({ claims: {}, expiresIn: bad, nowS: 0 }), undefined, `expires_in=${JSON.stringify(bad)} must be unknown, never 1200`);
+  const u = killRefreshCadence(undefined);
+  assert.equal(u.ok, false); assert.match(u.note, /token lifetime unknown/);
+});
+
+const phaseKillWith = async (expiresIn) => {
+  const seen = []; const out = [];
+  const exec = async (cmd, args) => { seen.push(args.join(' ')); return args[1] === 'maintenanceconfiguration' ? { code: 0, stdout: '[]', stderr: '' } : { code: 1, stdout: '', stderr: 'stub' }; };
+  const mintToken = async (a) => ({ accessToken: `tok-${a.tenant}`, clientId: `fc-${a.tenant}`, scope: '', expiresIn, claims: { decoded: true, tenantOk: true, issOk: true, expOk: true, aud: 'x' } });
+  const fetchImpl = async () => new Response(JSON.stringify({ data: { status: 'disabled' } }), { status: 200 });
+  const code = await phaseKill({ ...KC(), a: T, b: 'dc-b-1', publicBase: 'https://stamp.example.test', cpUrl: 'https://cp.example.test', cpToken: 'cp', issuerPath: '/auth' },
+    { exec, mintToken, fetchImpl, now: () => T0, sleep: async () => {}, out: (s) => out.push(s) });
+  return { code, out, invoked: seen.filter((s) => s.startsWith('aks command invoke')) };
+};
+
+test('phaseKill fails CLOSED when the token lifetime is unknown: exit 2, UNMEASURED named, no load Job invoked; a 300 s expires_in proceeds at a 100 s cadence', async () => {
+  const u = await phaseKillWith(undefined);
+  assert.equal(u.code, 2);
+  assert.ok(u.out.some((l) => /UNMEASURED: token lifetime unknown/.test(l)), u.out.join('\n'));
+  assert.equal(u.invoked.length, 0, 'the load must not start on an assumed lifetime (the pre-fix runner assumed 1200 s and started)');
+  const k = await phaseKillWith(300);
+  assert.ok(k.out.some((l) => /token life 300 s .*refreshed every 100 s/.test(l)), `positive control: a known lifetime reaches setup: ${k.out.join('\n')}`);
+  assert.ok(k.invoked.length >= 1, 'with a known lifetime the setup invoke is attempted');
+});
+
+test('phaseKill stops waiting when a refresh sample shows the load done=1 (fail-fast abort): final is invoked after ONE 100 s sleep, not after the 200-minute window', async () => {
+  const DONE = 'KILL abort reason=zero_ok attempts=50\nKILL loadstatus 500=50\nKILL load attempts=50 ok=0 fail=50 first_ok=0 last_ok=0 last_status=500 done=1';
+  const LOGS = { setup: 'KILL setup ok image=acr.example/pg:1', refresh: `KILL refresh ok\n${DONE}`, final: `KILL final complete=yes\nKILL pod uid=${POD} restarts=0\n${DONE}`, cleanup: 'KILL cleanup ok' };
+  let clock = T0; const slept = []; const actions = []; const out = [];
+  const exec = async (cmd, args) => {
+    if (args[1] === 'maintenanceconfiguration') return { code: 0, stdout: '[]', stderr: '' };
+    const action = /^sh kill\.sh (\w+)$/.exec(args[args.indexOf('--command') + 1] ?? '')?.[1];
+    actions.push(action);
+    return { code: 0, stdout: JSON.stringify({ provisioningState: 'Succeeded', exitCode: 0, logs: LOGS[action] ?? '' }), stderr: '' };
+  };
+  const mintToken = async (a) => ({ accessToken: `tok-${a.tenant}`, clientId: `fc-${a.tenant}`, scope: '', expiresIn: 300, claims: { decoded: true, tenantOk: true, issOk: true, expOk: true, aud: 'x' } });
+  const fetchImpl = async () => new Response(JSON.stringify({ data: { status: 'disabled' } }), { status: 200 });
+  const code = await phaseKill({ ...KC(), a: T, b: 'dc-b-1', publicBase: 'https://stamp.example.test', cpUrl: 'https://cp.example.test', cpToken: 'cp', issuerPath: '/auth' },
+    { exec, mintToken, fetchImpl, now: () => clock, sleep: async (ms) => { slept.push(ms); clock += ms; }, out: (s) => out.push(s) });
+  assert.deepEqual(actions, ['setup', 'refresh', 'final', 'cleanup'], out.join('\n'));
+  // Without the early stop the loop keeps refreshing to the end of the 12000 s window and then sleeps the rest: total slept ~12000000 ms.
+  assert.deepEqual(slept, [100_000], `one refresh interval only; the mutant (no early stop) sleeps ${KC().durationMin * 60_000} ms in total`);
+  assert.ok(out.some((l) => /the load Job finished at \+100 s \(aborted: 0 of 50 succeeded\)/.test(l)), out.join('\n'));
+  assert.ok(out.some((l) => /step load FAIL aborted early: 0 of 50 succeeded/.test(l)), 'positive: the final sample was judged');
+  assert.equal(code, 1, 'an aborted load is a FAIL');
+});
+
+/**
+ * Run the RENDERED load.sh (not a transcription of it) under sh with stub wget/sleep. Only its absolute mount paths are re-pointed at a temp dir; the UID
+ * expression, the counters and the KILL lines are the shipped text. `plan` is an ORDERED list of [HTTP status (200 = success), sh case pattern over the attempt n] (an object would reorder numeric keys).
+ */
+const runLoad = (t, { plan, dur, trailer = false }) => {
+  if (spawnSync('sh', ['-c', 'true']).status !== 0) { t.skip('no sh on this host'); return undefined; }
+  const d = mkdtempSync(join(tmpdir(), 'dcp-l-')); t.after(() => rmSync(d, { recursive: true, force: true }));
+  const dp = d.replace(/\\/g, '/');
+  for (const x of ['tpl', 'bodies']) spawnSync('mkdir', ['-p', `${dp}/${x}`]);
+  writeFileSync(join(d, 'tpl', 'p0'), '<P0>'); writeFileSync(join(d, 'tpl', 'p1'), '<P1>'); writeFileSync(join(d, 'tpl', 'p2'), '<P2>');
+  writeFileSync(join(d, 'hdr'), 'Authorization: Bearer t');
+  const cases = plan.map(([st, range]) => `  ${range}) st=${st} ;;`).join('\n');
+  writeFileSync(join(d, 'wget'), `#!/bin/sh
+n=$(( $(cat "${dp}/count" 2>/dev/null || echo 0) + 1 )); echo $n > "${dp}/count"
+while [ $# -gt 0 ]; do [ "$1" = --post-file ] && cp "$2" "${dp}/bodies/$n"; shift; done
+st=500
+case $n in
+${cases}
+esac
+[ "$st" = 200 ] && exit 0
+${trailer
+    ? "printf '  HTTP/1.1 %s Unauthorized\\n  Content-Length: 123\\n' $st >&2"
+    : "printf '  HTTP/1.1 %s Error\\n  Content-Length: 123\\nwget: server returned error: HTTP/1.1 %s Error\\n' $st $st >&2"}
+exit 1
+`, { mode: 0o755 });
+  writeFileSync(join(d, 'sleep'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  const script = renderLoadScript().replaceAll('/tpl/', `${dp}/tpl/`).replaceAll('/tok/hdr', `${dp}/hdr`);
+  writeFileSync(join(d, 'load.sh'), script);
+  const tpl = stowTemplate({ study: STUDY, series: SERIES, date: '20261202' });
+  // A load that never aborts (the fail-fast mutant) would run to DUR=100000 s; the timeout kills it so the abort assertion fails instead of the suite hanging.
+  const r = spawnSync('sh', ['load.sh'], { cwd: d, encoding: 'utf8', timeout: 90000, env: { ...process.env, PATH: `${dp}:${process.env.PATH}`, TMPDIR: dp, DUR: String(dur), PFX: tpl.prefix, CT: 'x', GW: 'http://gw' } });
+  const count = Number(readFileSync(join(d, 'count'), 'utf8').trim());
+  const uids = [];
+  for (let i = 1; i <= count; i++) {
+    const b = readFileSync(join(d, 'bodies', String(i)), 'latin1');
+    const m = /^<P0>(.*)<P1>(.*)<P2>$/s.exec(b);
+    assert.ok(m, `body ${i} is not p0 uid p1 uid p2: ${b.slice(0, 120)}`);
+    assert.equal(m[1], m[2], 'both splice points must carry the same UID');
+    uids.push(m[1]);
+  }
+  return { r, uids, prefix: tpl.prefix, parsed: parseKillLogs(r.stdout) };
+};
+
+test('load.sh SOP UID (run from the rendered script): 48 chars, last component 20 digits with no leading zero, accepted by the gateway grammar, unique per attempt; the pre-fix printf %020d form is rejected', (t) => {
+  const x = runLoad(t, { plan: [[200, '*']], dur: 2 });
+  if (!x) return;
+  const re = gwUid();
+  assert.ok(x.uids.length >= 2, `need >= 2 attempts to check uniqueness, got ${x.uids.length}: ${x.r.stderr}`);
+  for (const u of x.uids) {
+    assert.equal(u.length, SOP_UID_LEN, `${u}: stowTemplate splices exactly ${SOP_UID_LEN} chars`);
+    const last = u.slice(x.prefix.length);
+    assert.match(last, /^[1-9][0-9]{19}$/, `${u}: the last component must be 20 digits starting non-zero; the pre-#5555 load printed printf '%020d' (now*100000+n) = 00000<15 digits>, which breaks this`);
+    assert.ok(re.test(u), `${u} must pass the gateway UID grammar (the zero-padded load UID failed it on every one of 2384 STOWs in run 47982744625)`);
+  }
+  assert.equal(new Set(x.uids).size, x.uids.length, 'every attempt must carry a fresh SOP UID');
+  // positive control: the OLD shape (a 20-char last component with a leading zero, which is what printf '%020d' of a 15-digit value gives) is rejected by
+  // the same grammar, so this test can fail. Built in JS: handing a leading-zero literal back to sh printf risks an octal read.
+  const old = `0${x.uids[0].slice(x.prefix.length + 1)}`;
+  assert.equal(old.length, 20); assert.equal(old[0], '0');
+  assert.equal(re.test(`${x.prefix}${old}`), false, `${x.prefix}${old} (the %020d form) must be REJECTED`);
+});
+
+test(`load.sh fail-fast: zero successes after ${LOAD_ABORT_AT} attempts aborts with an abort line, per-status counts, status changes and a done=1 summary`, (t) => {
+  const x = runLoad(t, { plan: [[500, '[1-9]|[12][0-9]|30'], [401, '*']], dur: 100000 });
+  if (!x) return;
+  const p = x.parsed;
+  assert.deepEqual(p.abort, { reason: 'zero_ok', attempts: LOAD_ABORT_AT }, `no abort line: ${x.r.stdout.slice(-400)} ${x.r.stderr}`);
+  assert.deepEqual(p.load, { attempts: LOAD_ABORT_AT, ok: 0, fail: LOAD_ABORT_AT, firstOk: 0, lastOk: 0, lastStatus: '401', done: true }, 'the final summary must still match the K.load grammar with done=1');
+  assert.deepEqual(p.loadStatus, [{ status: '500', count: 30 }, { status: '401', count: 20 }], 'a count that ignores the flip at n=31 (all 500 or all 401) breaks this');
+  assert.deepEqual(p.statusChanges.map((c) => [c.n, c.from, c.to]), [[1, 'start', '500'], [31, '500', '401']]);
+  const v = kv({ fin: { ...p, complete: true, pods: [{ uid: POD, restarts: 0 }] }, before: before(), crons });
+  assert.equal(v.load.verdict, 'fail'); assert.match(v.load.note, new RegExp(`aborted early: 0 of ${LOAD_ABORT_AT} succeeded`));
+  assert.equal(v.stow_failures.verdict, 'fail'); assert.match(v.stow_failures.note, /failures by status: 500=30 401=20; status changes: n=1 start->500, n=31 500->401/);
+  assert.equal(overallCode(Object.values(v)), 1, 'an aborted run is a FAIL, never unmeasured or pass');
+});
+
+test('load.sh status parse: a stray 3-digit word AFTER the status line (Content-Length: 123 after HTTP/1.1 401) still reads 401, never 123', (t) => {
+  const x = runLoad(t, { plan: [[401, '1'], [200, '*']], dur: 2, trailer: true });
+  if (!x) return;
+  const p = x.parsed;
+  assert.deepEqual(p.failLines.map((f) => [f.n, f.status]), [[1, '401']], `the status is the word after HTTP/x.y; the pre-fix "last 3-digit word" parse reads 123 here: ${x.r.stdout}`);
+  assert.deepEqual(p.loadStatus, [{ status: '401', count: 1 }]);
+  assert.ok(p.load.ok >= 1, 'positive: later STOWs succeeded and were counted');
+});
+
+test('load.sh does NOT abort once any STOW succeeded (one early 500, then 200s): no abort line, done=1, the 500 is still counted', (t) => {
+  const x = runLoad(t, { plan: [[500, '1'], [200, '*']], dur: 3 });
+  if (!x) return;
+  const p = x.parsed;
+  assert.equal(p.abort, undefined, 'a run with successes must run to END (a fail-fast on any failure would break this)');
+  assert.equal(p.load.done, true); assert.ok(p.load.ok >= 1, x.r.stdout);
+  assert.deepEqual(p.loadStatus, [{ status: '500', count: 1 }]);
+});
+
+test('parseKillLogs: loadstatus / abort / statuschange are read strictly; forged trailing text or an unknown reason is dropped', () => {
+  const p = parseKillLogs(['KILL loadstatus 500=123 401=2261 none=1', 'KILL loadstatus 500=1 token=SECRET', 'KILL abort reason=zero_ok attempts=50',
+    'KILL abort reason=whatever attempts=50', 'KILL statuschange n=31 t=1765200000 from=500 to=401', 'KILL statuschange n=1 t=1 from=500 to=$(id)'].join('\n'));
+  assert.deepEqual(p.loadStatus, [{ status: '500', count: 123 }, { status: '401', count: 2261 }, { status: 'none', count: 1 }]);
+  assert.deepEqual(p.abort, { reason: 'zero_ok', attempts: 50 });
+  assert.deepEqual(p.statusChanges, [{ n: 31, t: 1765200000, from: '500', to: '401' }]);
+});
+
+test('judgeKill: no abort line keeps the plain zero-success note; an abort with ok=0 names it; absent status counts are stated as not reported', () => {
+  const l0 = { attempts: 2384, ok: 0, fail: 2384, firstOk: 0, lastOk: 0, lastStatus: '401', done: true };
+  let v = kv({ fin: fin({ load: l0 }), before: before(), crons });
+  assert.equal(v.load.verdict, 'fail'); assert.doesNotMatch(v.load.note, /aborted/); assert.match(v.load.note, /2384 attempt\(s\) and 0 succeeded/);
+  assert.match(v.stow_failures.note, /failures by status: not reported/);
+  v = kv({ fin: fin({ load: { ...l0, attempts: 50, fail: 50 }, abort: { reason: 'zero_ok', attempts: 50 } }), before: before(), crons });
+  assert.equal(v.load.verdict, 'fail'); assert.match(v.load.note, /^aborted early: 0 of 50 succeeded/);
+});
+
+test('kill.sh sample forwards the load Job abort, loadstatus and statuschange lines (else the runner never sees them)', (t) => {
+  if (spawnSync('sh', ['-c', 'true']).status !== 0) return t.skip('no sh on this host');
+  const d = mkdtempSync(join(tmpdir(), 'dcp-f-')); t.after(() => rmSync(d, { recursive: true, force: true }));
+  writeFileSync(join(d, 'kubectl'), `#!/bin/sh
+case "$*" in
+  *"logs -n aks-command job/"*) printf 'KILL statuschange n=1 t=5 from=start to=500\\nKILL abort reason=zero_ok attempts=50\\nKILL loadstatus 500=50\\nKILL load attempts=50 ok=0 fail=50 first_ok=0 last_ok=0 last_status=500 done=1\\n' ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o755 });
+  writeFileSync(join(d, 'kill.sh'), renderKillScript({ tenant: T, durationS: 600 }));
+  const r = spawnSync('sh', ['kill.sh', 'sample'], { cwd: d, encoding: 'utf8', env: { ...process.env, PATH: `${d.replace(/\\/g, '/')}:${process.env.PATH}`, TMPDIR: d } });
+  const p = parseKillLogs(r.stdout);
+  assert.deepEqual(p.abort, { reason: 'zero_ok', attempts: 50 }, r.stdout + r.stderr);
+  assert.deepEqual(p.loadStatus, [{ status: '500', count: 50 }]);
+  assert.deepEqual(p.statusChanges, [{ n: 1, t: 5, from: 'start', to: '500' }]);
+  assert.equal(p.load.done, true);
 });
