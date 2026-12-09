@@ -682,11 +682,15 @@ const KILL_CM = 'dcm-kill-tpl';
 export const LOAD_ABORT_AT = 50;
 
 /**
- * The shell the Job pod runs (busybox sh + wget, the image the refresher's token initContainer uses). The token is read from a mounted header file at every STOW and never printed.
+ * The shell the Job pod runs, in the `az aks command invoke` runtime image (kill.sh setup reads it from its own pod and checks curl/date/sleep/cat).
+ * The body is sent with `curl --data-binary @file`, which is binary-safe. Kill run 48228606096 (abort at 50, 500=50) used busybox wget --post-file,
+ * which reads the file and sends strlen() of it: the body stopped at the first NUL of the 128-byte DICOM preamble, so the gateway only ever got the
+ * multipart part header. The token goes to curl as a header FILE (-H @/tok/hdr), never as an argument.
  * The SOP UID last component is '1' + the 19-digit zero-padded `now*100000+n` (the shell twin of sopUid): 20 characters, no leading zero, strictly
  * increasing per attempt. now*100000+n stays at 15 digits until a clock of 1e10 s (year 2286), far inside 19 digits, and 64-bit shell arithmetic only wraps
  * past 9.2e18 (a clock of 9.2e13 s). The pre-#5555 `printf '%020d'` produced a component with five leading zeros, which the gateway UID grammar rejects.
- * Failures are counted per HTTP status (the word after an `HTTP/x.y` token in wget -S output) and every status flip is logged, capped at 20 lines.
+ * The status is curl's %{http_code}; 000 means no HTTP answer (connect/timeout), kept distinct from every HTTP status. 2xx is ok. Failures are counted
+ * per status and every status flip is logged, capped at 20 lines.
  */
 export function renderLoadScript() {
   return `#!/bin/sh
@@ -711,16 +715,16 @@ while [ "$(date +%s)" -lt "$END" ]; do
   n=$((n + 1)); now=$(date +%s)
   uid="\${PFX}1$(printf '%019d' $((now * 100000 + n)))"
   { cat /tpl/p0; printf '%s' "$uid"; cat /tpl/p1; printf '%s' "$uid"; cat /tpl/p2; } > "$BODY"
-  H=$(cat /tok/hdr)
-  out=$(wget -S -q -O /dev/null --header "$H" --header "Content-Type: $CT" --header 'Accept: application/dicom+json' --post-file "$BODY" "$GW/studies" 2>&1); rc=$?
-  if [ "$rc" -eq 0 ]; then
-    ok=$((ok + 1)); [ "$first" -ne 0 ] || first=$now; last=$now; cur=ok
-  else
-    fail=$((fail + 1)); st=none; pw=''
-    for w in $out; do case "$pw" in HTTP/*) case "$w" in [0-9][0-9][0-9]) st=$w ;; esac ;; esac; pw=$w; done
+  st=$(curl -sS --max-time 60 -o /dev/null -w '%{http_code}' -X POST -H "@/tok/hdr" -H "Content-Type: $CT" -H 'Accept: application/dicom+json' --data-binary "@$BODY" "$GW/studies" 2>/dev/null) || true
+  case "$st" in [0-9][0-9][0-9]) ;; *) st=000 ;; esac
+  case "$st" in
+  2[0-9][0-9])
+    ok=$((ok + 1)); [ "$first" -ne 0 ] || first=$now; last=$now; cur=ok ;;
+  *)
+    fail=$((fail + 1))
     lst=$st; cur=$st; stc="$stc $st"
-    if [ "$shown" -lt 20 ]; then shown=$((shown + 1)); echo "KILL fail n=$n t=$now status=$st"; fi
-  fi
+    if [ "$shown" -lt 20 ]; then shown=$((shown + 1)); echo "KILL fail n=$n t=$now status=$st"; fi ;;
+  esac
   if [ "$cur" != "$prev" ] && [ "$chg" -lt 20 ]; then chg=$((chg + 1)); echo "KILL statuschange n=$n t=$now from=\${prev:-start} to=$cur"; fi
   prev=$cur
   if [ "$ok" -eq 0 ] && [ "$n" -ge "$ABORT_AT" ]; then echo "KILL abort reason=zero_ok attempts=$n"; break; fi
@@ -810,8 +814,14 @@ apply_token() {
 case "$act" in
   setup)
     if ! kubectl get ns "$NS" -o name > /dev/null 2> "$TMP.ne"; then echo 'KILL setup error=no_namespace'; exit 0; fi
-    IMG=$(kubectl get cronjob "$REF" -n "$PNS" -o jsonpath='{.spec.jobTemplate.spec.template.spec.initContainers[0].image}' 2> "$TMP.ie") || IMG=''
-    case "$IMG" in ''|*[!A-Za-z0-9./:@_-]*) echo 'KILL setup error=no_image'; exit 0 ;; esac
+    # The load runs in THIS pod's image (the az aks command invoke runtime): it has curl, which the receipt proves sends a binary body intact. The
+    # refresher's busybox image is NOT a fallback: busybox wget --post-file strlen()s the body and cuts it at the DICOM preamble's first NUL (#5555).
+    for t in curl date sleep cat; do command -v "$t" > /dev/null 2>&1 || { echo "KILL setup error=no_tool_$t"; exit 0; }; done
+    SELF=\${HOSTNAME:-}
+    [ -n "$SELF" ] || { [ -r /etc/hostname ] && read -r SELF < /etc/hostname; } || SELF=''
+    case "$SELF" in ''|*[!a-z0-9.-]*) echo 'KILL setup error=no_command_image'; exit 0 ;; esac
+    IMG=$(kubectl get pod "$SELF" -n "$NS" -o jsonpath='{.spec.containers[0].image}' 2> "$TMP.ie") || IMG=''
+    case "$IMG" in ''|*[!A-Za-z0-9./:@_-]*) echo 'KILL setup error=no_command_image'; exit 0 ;; esac
     kubectl delete job "$JOB" -n "$NS" --ignore-not-found > /dev/null 2>&1
     if ! apply_token; then echo 'KILL setup error=apply_failed'; exit 0; fi
     if ! { kubectl create configmap '${KILL_CM}' -n "$NS" --from-file=p0=p0 --from-file=p1=p1 --from-file=p2=p2 --from-file=load.sh=load.sh --dry-run=client -o yaml > "$TMP.c" 2> "$TMP.ce" && kubectl apply --server-side --force-conflicts -f "$TMP.c" > /dev/null 2> "$TMP.ce"; }; then echo 'KILL setup error=apply_failed'; exit 0; fi
@@ -883,7 +893,7 @@ const K = {
   loadStatus: /^KILL loadstatus((?: (?:\d{3}|none)=\d{1,7}){1,20})$/,
   abort: /^KILL abort reason=(zero_ok) attempts=(\d{1,7})$/,
   statusChange: /^KILL statuschange n=(\d{1,7}) t=(\d{1,12}) from=(\d{3}|none|ok|start) to=(\d{3}|none|ok)$/,
-  setup: /^KILL setup (?:ok image=([A-Za-z0-9./:@_-]{1,300})|error=(no_namespace|no_image|apply_failed))$/,
+  setup: /^KILL setup (?:ok image=([A-Za-z0-9./:@_-]{1,300})|error=(no_namespace|no_image|no_command_image|no_tool_(?:curl|date|sleep|cat)|apply_failed))$/,
   refresh: /^KILL refresh (?:ok|error=(apply_failed))$/,
   final: /^KILL final complete=(yes|no)$/,
   cleanup: /^KILL cleanup (ok|error)$/,
@@ -1281,15 +1291,17 @@ export async function preflightMaintenance(c, deps, nowMs) {
 }
 
 /**
- * The load token's lifetime in seconds: the `exp` claim when one is decoded, else the token endpoint's `expires_in`, else undefined. There is NO default:
- * run 47982744625 assumed 1200 s while the health AS mints 300 s tokens (apps/loom-health-cp/src/auth/tokens.ts ACCESS_TOKEN_TTL_S), refreshed every
- * 600 s, and the load ended on 401s.
+ * The load token's lifetime in seconds: the SHORTER of the `exp`-derived life and the token endpoint's `expires_in` when both are reported (absorbs
+ * issuer/runner clock skew: a runner clock behind the issuer makes exp - now look longer than the token really lives), else whichever one is reported,
+ * else undefined. There is NO default: run 47982744625 assumed 1200 s while the health AS mints 300 s tokens
+ * (apps/loom-health-cp/src/auth/tokens.ts ACCESS_TOKEN_TTL_S), refreshed every 600 s, and the load ended on 401s.
  */
 export function killTokenTtl({ claims, expiresIn, nowS }) {
-  if (Number.isFinite(claims?.exp)) return claims.exp - nowS;
+  const fromExp = Number.isFinite(claims?.exp) ? claims.exp - nowS : undefined;
   const e = Number(expiresIn);
-  if (expiresIn !== undefined && expiresIn !== null && expiresIn !== '' && Number.isFinite(e) && e > 0) return e;
-  return undefined;
+  const fromIn = expiresIn !== undefined && expiresIn !== null && expiresIn !== '' && Number.isFinite(e) && e > 0 ? e : undefined;
+  if (fromExp !== undefined && fromIn !== undefined) return Math.min(fromExp, fromIn);
+  return fromExp ?? fromIn;
 }
 
 /** Kubelet Secret-volume propagation: the sync period (default 60 s) plus the Secret cache TTL; a rewritten Secret can reach the pod this late. */
