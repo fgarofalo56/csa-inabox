@@ -6,6 +6,8 @@
  * restartCount comparison, and swapping the two SOP UID splice points each turned the tests named below RED. Kill run 47982744625 follow-up: reverting
  * the load UID to `$PFX$(printf '%020d' ...)` turned 'load.sh SOP UID' RED, and deleting the fail-fast abort line turned 'load.sh fail-fast' RED.
  * Review round: the old last-3-digit-word status parse turned 'load.sh status parse' RED; `if (false)` for the early stop turned 'phaseKill stops waiting' RED.
+ * Kill run 48228606096 follow-up: putting `wget --post-file` back (stub models BusyBox's strlen() send) turned 'load.sh sends the WHOLE binary STOW body'
+ * RED at 63 of 705 bytes. The wget status-parse test was retired with wget; 'load.sh status from curl %{http_code}' replaces it.
  *
  * Run: node --test scripts/ci/__tests__/lhds-dicom-probe.test.mjs
  */
@@ -793,8 +795,10 @@ test('kill token cadence: every TTL from the 200 s floor up keeps cadence + 120 
   assert.equal(short.ok, false); assert.match(short.note, /199 s is below 200 s/);
 });
 
-test('kill token ttl: exp claim wins; expires_in is used when no exp; missing, zero, negative or non-numeric expires_in is UNKNOWN (no 1200 s default)', () => {
+test('kill token ttl: the SHORTER of exp-derived and expires_in wins (clock skew); expires_in is used when no exp; missing, zero, negative or non-numeric expires_in is UNKNOWN (no 1200 s default)', () => {
   assert.equal(killTokenTtl({ claims: { exp: 1_765_000_300 }, expiresIn: 9999, nowS: 1_765_000_000 }), 300);
+  assert.equal(killTokenTtl({ claims: { exp: 1_765_000_400 }, expiresIn: 300, nowS: 1_765_000_000 }), 300, 'runner clock 100 s behind the issuer: exp says 400 s, the token lives 300 s; taking exp alone (400) breaks this');
+  assert.equal(killTokenTtl({ claims: { exp: 1_765_000_250 }, expiresIn: 300, nowS: 1_765_000_000 }), 250, 'runner clock 50 s ahead: exp-derived 250 is shorter; taking expires_in alone (300) breaks this');
   assert.equal(killTokenTtl({ claims: {}, expiresIn: 300, nowS: 0 }), 300);
   assert.equal(killTokenTtl({ claims: {}, expiresIn: '300', nowS: 0 }), 300, 'a JSON string expires_in is still a lifetime');
   for (const bad of [undefined, null, '', 0, -5, 'abc']) assert.equal(killTokenTtl({ claims: {}, expiresIn: bad, nowS: 0 }), undefined, `expires_in=${JSON.stringify(bad)} must be unknown, never 1200`);
@@ -845,47 +849,76 @@ test('phaseKill stops waiting when a refresh sample shows the load done=1 (fail-
 });
 
 /**
- * Run the RENDERED load.sh (not a transcription of it) under sh with stub wget/sleep. Only its absolute mount paths are re-pointed at a temp dir; the UID
- * expression, the counters and the KILL lines are the shipped text. `plan` is an ORDERED list of [HTTP status (200 = success), sh case pattern over the attempt n] (an object would reorder numeric keys).
+ * Run the RENDERED load.sh (not a transcription of it) under sh with stub curl/sleep. Only its absolute mount paths are re-pointed at a temp dir; the UID
+ * expression, the client invocation, the counters and the KILL lines are the shipped text. `plan` is an ORDERED list of [status, sh case pattern over
+ * the attempt n] (an object would reorder numeric keys); a status of 000 makes the stub behave like curl with no HTTP answer (prints 000, exits 7).
+ * `binary` splices the REAL stowTemplate parts (multipart header + 128-byte zero preamble) instead of text markers.
+ * The stub curl keeps the exact bytes `--data-binary @file` would send. A stub wget models BusyBox wget --post-file, which reads the file and sends
+ * strlen() of it (networking/wget.c), i.e. the bytes up to the first NUL: it exists so a regression back to wget is measured at the byte count it causes.
  */
-const runLoad = (t, { plan, dur, trailer = false }) => {
+const runLoad = (t, { plan, dur, binary = false }) => {
   if (spawnSync('sh', ['-c', 'true']).status !== 0) { t.skip('no sh on this host'); return undefined; }
   const d = mkdtempSync(join(tmpdir(), 'dcp-l-')); t.after(() => rmSync(d, { recursive: true, force: true }));
   const dp = d.replace(/\\/g, '/');
+  const node = process.execPath.replace(/\\/g, '/');
   for (const x of ['tpl', 'bodies']) spawnSync('mkdir', ['-p', `${dp}/${x}`]);
-  writeFileSync(join(d, 'tpl', 'p0'), '<P0>'); writeFileSync(join(d, 'tpl', 'p1'), '<P1>'); writeFileSync(join(d, 'tpl', 'p2'), '<P2>');
+  const tpl = stowTemplate({ study: STUDY, series: SERIES, date: '20261202' });
+  const parts = binary ? [tpl.p0, tpl.p1, tpl.p2] : ['<P0>', '<P1>', '<P2>'].map((s) => Buffer.from(s));
+  parts.forEach((b, i) => writeFileSync(join(d, 'tpl', `p${i}`), b));
   writeFileSync(join(d, 'hdr'), 'Authorization: Bearer t');
   const cases = plan.map(([st, range]) => `  ${range}) st=${st} ;;`).join('\n');
-  writeFileSync(join(d, 'wget'), `#!/bin/sh
+  const head = `#!/bin/sh
 n=$(( $(cat "${dp}/count" 2>/dev/null || echo 0) + 1 )); echo $n > "${dp}/count"
-while [ $# -gt 0 ]; do [ "$1" = --post-file ] && cp "$2" "${dp}/bodies/$n"; shift; done
+printf '%s\\n' "$*" >> "${dp}/args"
 st=500
 case $n in
 ${cases}
 esac
-[ "$st" = 200 ] && exit 0
-${trailer
-    ? "printf '  HTTP/1.1 %s Unauthorized\\n  Content-Length: 123\\n' $st >&2"
-    : "printf '  HTTP/1.1 %s Error\\n  Content-Length: 123\\nwget: server returned error: HTTP/1.1 %s Error\\n' $st $st >&2"}
+`;
+  writeFileSync(join(d, 'curl'), `${head}while [ $# -gt 0 ]; do [ "$1" = --data-binary ] && cp "\${2#@}" "${dp}/bodies/$n"; shift; done
+printf '%s' "$st"
+[ "$st" = 000 ] && exit 7
+exit 0
+`, { mode: 0o755 });
+  writeFileSync(join(d, 'wget'), `${head}while [ $# -gt 0 ]; do [ "$1" = --post-file ] && "${node}" -e "const fs=require('fs');const b=fs.readFileSync(process.argv[1]);const z=b.indexOf(0);fs.writeFileSync(process.argv[2],z<0?b:b.subarray(0,z))" "$2" "${dp}/bodies/$n"; shift; done
+case "$st" in 2??) exit 0 ;; esac
 exit 1
 `, { mode: 0o755 });
   writeFileSync(join(d, 'sleep'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
   const script = renderLoadScript().replaceAll('/tpl/', `${dp}/tpl/`).replaceAll('/tok/hdr', `${dp}/hdr`);
   writeFileSync(join(d, 'load.sh'), script);
-  const tpl = stowTemplate({ study: STUDY, series: SERIES, date: '20261202' });
   // A load that never aborts (the fail-fast mutant) would run to DUR=100000 s; the timeout kills it so the abort assertion fails instead of the suite hanging.
   const r = spawnSync('sh', ['load.sh'], { cwd: d, encoding: 'utf8', timeout: 90000, env: { ...process.env, PATH: `${dp}:${process.env.PATH}`, TMPDIR: dp, DUR: String(dur), PFX: tpl.prefix, CT: 'x', GW: 'http://gw' } });
   const count = Number(readFileSync(join(d, 'count'), 'utf8').trim());
-  const uids = [];
+  const bodies = []; const uids = [];
   for (let i = 1; i <= count; i++) {
-    const b = readFileSync(join(d, 'bodies', String(i)), 'latin1');
-    const m = /^<P0>(.*)<P1>(.*)<P2>$/s.exec(b);
-    assert.ok(m, `body ${i} is not p0 uid p1 uid p2: ${b.slice(0, 120)}`);
+    const b = readFileSync(join(d, 'bodies', String(i)));
+    bodies.push(b);
+    if (binary) continue;
+    const m = /^<P0>(.*)<P1>(.*)<P2>$/s.exec(b.toString('latin1'));
+    assert.ok(m, `body ${i} is not p0 uid p1 uid p2: ${b.toString('latin1').slice(0, 120)}`);
     assert.equal(m[1], m[2], 'both splice points must carry the same UID');
     uids.push(m[1]);
   }
-  return { r, uids, prefix: tpl.prefix, parsed: parseKillLogs(r.stdout) };
+  return { r, uids, bodies, tpl, prefix: tpl.prefix, args: readFileSync(join(d, 'args'), 'utf8'), dp, parsed: parseKillLogs(r.stdout) };
 };
+
+test('load.sh sends the WHOLE binary STOW body (NULs included): every received body is byte-identical to the STOW body for its UID; truncation at the first NUL (BusyBox wget) breaks it', (t) => {
+  const x = runLoad(t, { plan: [[200, '*']], dur: 2, binary: true });
+  if (!x) return;
+  const firstNul = x.tpl.p0.indexOf(0);
+  assert.ok(firstNul > 0 && firstNul < x.tpl.p0.length, 'positive control: the template really carries a NUL before the first UID splice (the DICOM preamble)');
+  assert.ok(x.bodies.length >= 1, x.r.stderr);
+  for (const b of x.bodies) {
+    const full = x.tpl.p0.length + x.tpl.p1.length + x.tpl.p2.length + 2 * (SOP_UID_LEN);
+    assert.equal(b.length, full, `received ${b.length} bytes; the full body is ${full}; BusyBox wget --post-file sends only ${firstNul} (cut at the first NUL)`);
+    const sop = b.subarray(x.tpl.p0.length, x.tpl.p0.length + SOP_UID_LEN).toString('latin1');
+    assert.ok(sop.startsWith(x.prefix), `the spliced UID ${sop} sits right after p0`);
+    assert.ok(b.equals(stowBody(buildDicom({ study: STUDY, series: SERIES, sop, date: '20261202' }))), 'the received bytes must equal the STOW body built directly for that UID');
+  }
+  assert.match(x.args, new RegExp(`-H @${x.dp}/hdr`), 'the token goes to curl as a header FILE');
+  assert.doesNotMatch(x.args, /Bearer/, 'and never as an argument');
+});
 
 test('load.sh SOP UID (run from the rendered script): 48 chars, last component 20 digits with no leading zero, accepted by the gateway grammar, unique per attempt; the pre-fix printf %020d form is rejected', (t) => {
   const x = runLoad(t, { plan: [[200, '*']], dur: 2 });
@@ -920,13 +953,14 @@ test(`load.sh fail-fast: zero successes after ${LOAD_ABORT_AT} attempts aborts w
   assert.equal(overallCode(Object.values(v)), 1, 'an aborted run is a FAIL, never unmeasured or pass');
 });
 
-test('load.sh status parse: a stray 3-digit word AFTER the status line (Content-Length: 123 after HTTP/1.1 401) still reads 401, never 123', (t) => {
-  const x = runLoad(t, { plan: [[401, '1'], [200, '*']], dur: 2, trailer: true });
+test('load.sh status from curl %{http_code}: no answer reads 000 (distinct from any HTTP status), 202 counts as ok (2xx), 401 is a failure', (t) => {
+  const x = runLoad(t, { plan: [['000', '1'], [202, '2'], [401, '3'], [200, '*']], dur: 2 });
   if (!x) return;
   const p = x.parsed;
-  assert.deepEqual(p.failLines.map((f) => [f.n, f.status]), [[1, '401']], `the status is the word after HTTP/x.y; the pre-fix "last 3-digit word" parse reads 123 here: ${x.r.stdout}`);
-  assert.deepEqual(p.loadStatus, [{ status: '401', count: 1 }]);
-  assert.ok(p.load.ok >= 1, 'positive: later STOWs succeeded and were counted');
+  assert.deepEqual(p.failLines.map((f) => [f.n, f.status]), [[1, '000'], [3, '401']], `000 must stay 000 (a parse that maps it to none/500 breaks this) and 202 must not fail (a 200-only ok breaks this): ${x.r.stdout}`);
+  assert.deepEqual(p.loadStatus, [{ status: '000', count: 1 }, { status: '401', count: 1 }]);
+  assert.deepEqual(p.statusChanges.slice(0, 3).map((c) => [c.n, c.from, c.to]), [[1, 'start', '000'], [2, '000', 'ok'], [3, 'ok', '401']], `the 202 at n=2 is ok: ${x.r.stdout}`);
+  assert.equal(p.load.firstOk > 0, true, 'positive: first_ok was stamped by the 202');
 });
 
 test('load.sh does NOT abort once any STOW succeeded (one early 500, then 200s): no abort line, done=1, the 500 is still counted', (t) => {
@@ -936,6 +970,50 @@ test('load.sh does NOT abort once any STOW succeeded (one early 500, then 200s):
   assert.equal(p.abort, undefined, 'a run with successes must run to END (a fail-fast on any failure would break this)');
   assert.equal(p.load.done, true); assert.ok(p.load.ok >= 1, x.r.stdout);
   assert.deepEqual(p.loadStatus, [{ status: '500', count: 1 }]);
+});
+
+/** kill.sh setup under a stub kubectl. `podImage` is what `kubectl get pod <self>` prints; undefined makes that call fail. Returns stdout + the Job YAML. */
+const runSetup = (t, { podImage, hostname = 'command-5f2a9c' }) => {
+  if (spawnSync('sh', ['-c', 'true']).status !== 0) { t.skip('no sh on this host'); return undefined; }
+  const d = mkdtempSync(join(tmpdir(), 'dcp-s-')); t.after(() => rmSync(d, { recursive: true, force: true }));
+  const dp = d.replace(/\\/g, '/');
+  writeFileSync(join(d, 'kubectl'), `#!/bin/sh
+echo "$*" >> "${dp}/calls"
+case "$*" in
+  "get ns aks-command -o name") echo namespace/aks-command ;;
+  "get pod ${hostname} -n aks-command -o jsonpath={.spec.containers[0].image}") ${podImage === undefined ? 'echo "Error from server (Forbidden)" >&2; exit 1' : `printf '%s' '${podImage}'`} ;;
+  *"--dry-run=client"*) echo 'kind: x' ;;
+  "apply --server-side --force-conflicts -f "*) f=$(echo "$*" | sed 's/.* -f //'); case "$f" in *.job) cp "$f" "${dp}/job.yaml" ;; esac ;;
+  "delete job"*) ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o755 });
+  writeFileSync(join(d, 'curl'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  writeFileSync(join(d, 'kill.sh'), renderKillScript({ tenant: T, durationS: 12000 }));
+  for (const f of ['load.sh', 'p0', 'p1', 'p2', 'hdrA']) writeFileSync(join(d, f), 'x');
+  const r = spawnSync('sh', ['kill.sh', 'setup'], { cwd: d, encoding: 'utf8', env: { ...process.env, PATH: `${dp}:${process.env.PATH}`, TMPDIR: dp, HOSTNAME: hostname } });
+  let job = ''; try { job = readFileSync(join(d, 'job.yaml'), 'utf8'); } catch { /* not applied */ }
+  return { r, job, parsed: parseKillLogs(r.stdout), calls: readFileSync(join(d, 'calls'), 'utf8') };
+};
+
+test('kill.sh setup runs the load in the command pod\'s OWN image (read from its pod spec), never the refresher busybox image', (t) => {
+  const img = 'mcr.microsoft.com/aks/command/runtime:2026.12.01';
+  const x = runSetup(t, { podImage: img });
+  if (!x) return;
+  assert.deepEqual(x.parsed.setup, { ok: true, image: img }, x.r.stdout + x.r.stderr);
+  assert.match(x.job, new RegExp(`image: ${img.replace(/[.]/g, '\\.')}\\n`), `the Job must run ${img}: ${x.job}`);
+  assert.doesNotMatch(x.calls, /initContainers\[0\].image/, 'the refresher CronJob image is no longer consulted');
+});
+
+test('kill.sh setup with an unreadable command-pod image emits `KILL setup error=no_command_image` and applies NO Job (no silent fallback); the runner reads it as not started', (t) => {
+  const x = runSetup(t, { podImage: undefined });
+  if (!x) return;
+  assert.deepEqual(x.parsed.setup, { ok: false, error: 'no_command_image' }, x.r.stdout + x.r.stderr);
+  assert.equal(x.job, '', 'no Job may be applied when the image is unknown');
+  assert.doesNotMatch(x.calls, /initContainers\[0\].image/, 'and the busybox refresher image is not a fallback');
+  const bad = runSetup(t, { podImage: 'evil;image' });
+  assert.deepEqual(bad.parsed.setup, { ok: false, error: 'no_command_image' }, 'an image string outside [A-Za-z0-9./:@_-] is refused too');
+  assert.deepEqual(parseKillLogs('KILL setup error=no_tool_curl\nKILL setup error=no_tool_wget').setup, { ok: false, error: 'no_tool_curl' }, 'tool errors parse; an unknown tool is dropped');
 });
 
 test('parseKillLogs: loadstatus / abort / statuschange are read strictly; forged trailing text or an unknown reason is dropped', () => {
