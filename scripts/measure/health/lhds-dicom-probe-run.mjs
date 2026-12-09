@@ -674,8 +674,10 @@ const KILL_CM = 'dcm-kill-tpl';
 /**
  * Fail-fast: a load still at ok=0 after this many attempts ends early. The kill criterion needs 0 failures, so once the first attempt failed the verdict
  * is already FAIL, and a run with zero successes cannot evidence a token-expiry crossing either. 50 attempts (about 4-5 min at one STOW per ~5 s) is
- * past any gateway/archive cold start, and lands before the runner's first token refresh (600 s on the default 1200 s life), so the runner reads the
- * finished summary at that first refresh instead of holding the stamp and a runner for the full 200 minutes (run 47982744625: 2384 attempts, 0 ok).
+ * past any gateway/archive cold start. The count does not depend on the refresh cadence: with the health AS's 300 s token the runner refreshes every
+ * 100 s (killRefreshCadence), so it sees done=1 at the first refresh after the abort, i.e. within ~100 s of it, instead of holding the stamp and a
+ * runner for the full 200 minutes (run 47982744625: 2384 attempts, 0 ok). A STOW that failed only on 401 before the first refreshed token reached the
+ * pod still counts; 50 attempts span 2-3 refreshes, so a fresh token has had its chance before the abort.
  */
 export const LOAD_ABORT_AT = 50;
 
@@ -1143,16 +1145,16 @@ export async function resolvePublicBase(c, deps, say, minted, secrets) {
 }
 
 export async function mintBoth(c, deps, say, minted, secrets, grants, publicBase) {
-  const tokens = {}; const claims = {}; let ok = true;
+  const tokens = {}; const claims = {}; const ttls = {}; let ok = true;
   for (const [t, label] of grants) {
     const grant = { ...WRITER, roleIds: [...DICOM_ROLE_IDS], resource: dicomResource(publicBase, t) };
     const m = await (deps.mintToken ?? mintTenantToken)({ ...deps, cpUrl: c.cpUrl, cpToken: c.cpToken, tenant: t, issuerPath: c.issuerPath, ...grant });
-    minted.push(m.clientId); secrets.push(m.accessToken); tokens[t] = m.accessToken; claims[t] = m.claims;
+    minted.push(m.clientId); secrets.push(m.accessToken); tokens[t] = m.accessToken; claims[t] = m.claims; ttls[t] = m.expiresIn;
     const v = verdictLines(t, m);
     for (const l of v.lines) say(`${label} ${l}`);
     if (!v.ok) ok = false;
   }
-  return { tokens, claims, ok };
+  return { tokens, claims, ttls, ok };
 }
 
 /** The pixel account the tenant's ensure-engine job read back (`manifest.readback account=<name> container=pixel ...`). */
@@ -1276,6 +1278,37 @@ export async function preflightMaintenance(c, deps, nowMs) {
   return { ok: true, note: `${list.length} maintenance configuration(s); none overlaps the next ${c.durationMin + PREFLIGHT_MARGIN_MIN} min` };
 }
 
+/**
+ * The load token's lifetime in seconds: the `exp` claim when one is decoded, else the token endpoint's `expires_in`, else undefined. There is NO default:
+ * run 47982744625 assumed 1200 s while the health AS mints 300 s tokens (apps/loom-health-cp/src/auth/tokens.ts ACCESS_TOKEN_TTL_S), refreshed every
+ * 600 s, and the load ended on 401s.
+ */
+export function killTokenTtl({ claims, expiresIn, nowS }) {
+  if (Number.isFinite(claims?.exp)) return claims.exp - nowS;
+  const e = Number(expiresIn);
+  if (expiresIn !== undefined && expiresIn !== null && expiresIn !== '' && Number.isFinite(e) && e > 0) return e;
+  return undefined;
+}
+
+/** Kubelet Secret-volume propagation: the sync period (default 60 s) plus the Secret cache TTL; a rewritten Secret can reach the pod this late. */
+export const SECRET_PROPAGATION_S = 120;
+/** Below this TTL no cadence keeps the pod's token valid across SECRET_PROPAGATION_S plus a refresh interval, so the run is refused, not attempted. */
+export const MIN_KILL_TTL_S = 200;
+/**
+ * Refresh cadence for the load Job's token. The pod reads a token minted up to (refreshS + mint/invoke time) ago and delivered up to
+ * SECRET_PROPAGATION_S late, so the bound that matters is refreshS + SECRET_PROPAGATION_S < ttl, not refreshS < ttl. refreshS = min(900, ttl - 150,
+ * ttl/3), floored at 30: ttl - 150 leaves the 120 s propagation lag plus ~30 s for the mint + `az aks command invoke` (measured ~13 s per refresh in
+ * run 47982744625); ttl/3 is the tighter bound for short tokens so a single slow refresh does not expire the pod's copy. At ttl 300: min(900, 150, 100)
+ * = 100 s, so the worst token age at use is ~100 + 13 + 120 = 233 s < 300. The old ttl/2 off a 1200 s default gave 600 s, older than the token itself.
+ */
+export function killRefreshCadence(ttl) {
+  if (!Number.isFinite(ttl)) return { ok: false, note: 'token lifetime unknown: neither an exp claim nor expires_in was reported, so no refresh cadence can be shown to keep the load token valid' };
+  if (ttl < MIN_KILL_TTL_S) return { ok: false, note: `token lifetime ${ttl} s is below ${MIN_KILL_TTL_S} s: no refresh cadence keeps the pod's token valid across the ${SECRET_PROPAGATION_S} s Secret propagation lag` };
+  return { ok: true, refreshS: Math.max(30, Math.min(900, ttl - 150, Math.floor(ttl / 3))) };
+}
+
+class KillRefused extends Error {}
+
 export async function phaseKill(c, deps = {}) {
   const say = mkSay(deps);
   const sleep = deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
@@ -1300,12 +1333,14 @@ export async function phaseKill(c, deps = {}) {
       const t = await mintBoth(c, deps, say, minted, secrets, [[c.a, 'load']], publicBase);
       if (!t.ok) throw new Error('the minted token is not what the load needs');
       put('hdrA', `Authorization: Bearer ${t.tokens[c.a]}\n`);
-      return t.claims[c.a];
+      return { ...t.claims[c.a], expiresIn: t.ttls?.[c.a] };
     };
     let claims = await mint();
-    const ttl = Number.isFinite(claims?.exp) ? Math.max(120, claims.exp - Math.floor(now() / 1000)) : 1200;
-    const refreshS = Math.min(900, Math.floor(ttl / 2));
-    say(`token life ${ttl} s (exp ${claims?.exp ?? 'unreported'}); the Job's token is refreshed every ${refreshS} s through a Kubernetes Secret; load duration ${c.durationMin} min`);
+    const ttl = killTokenTtl({ claims, expiresIn: claims.expiresIn, nowS: Math.floor(now() / 1000) });
+    const cad = killRefreshCadence(ttl);
+    if (!cad.ok) throw new KillRefused(`UNMEASURED: ${cad.note}. The load was NOT started`);
+    const refreshS = cad.refreshS;
+    say(`token life ${ttl} s (exp ${claims?.exp ?? 'unreported'}, expires_in ${claims?.expiresIn ?? 'unreported'}); the Job's token is refreshed every ${refreshS} s through a Kubernetes Secret (worst age at use ~${refreshS + SECRET_PROPAGATION_S} s + mint time); load duration ${c.durationMin} min`);
     const samples = [];
     const rec = (parsed) => { samples.push(parsed); };
     const invoke = async (action, files) => {
@@ -1350,6 +1385,7 @@ export async function phaseKill(c, deps = {}) {
     }
   } catch (e) {
     if (e instanceof MintError) { say(`mint failed class=${e.cls}: ${redact(scrub(e.message, secrets), 500)}`); code = e.exit; }
+    else if (e instanceof KillRefused) { say(e.message); code = 2; }
     else { say(`unexpected ${redact(e?.name ?? 'error', 40)}: ${redact(scrub(e?.message ?? '', secrets), 200)}`); code = code || 1; }
   } finally {
     if (started && dir) {

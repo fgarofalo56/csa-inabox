@@ -764,7 +764,62 @@ test('blob grant argv is exactly `role assignment create --assignee <appId> --ro
 
 // ---- #5555 kill run 47982744625: load SOP UID, fail-fast at zero successes, per-status failure counts ------------------------
 
-import { LOAD_ABORT_AT } from '../../measure/health/lhds-dicom-probe-run.mjs';
+import { LOAD_ABORT_AT, MIN_KILL_TTL_S, SECRET_PROPAGATION_S, killRefreshCadence, killTokenTtl } from '../../measure/health/lhds-dicom-probe-run.mjs';
+
+// ---- #5555 kill run 47982744625: the load token expired between refreshes (300 s health AS token, 600 s cadence) --------------
+
+// LITERAL, not the module's constant: a control derived from the subject cannot witness it. Kubelet Secret-volume sync (60 s) + Secret cache TTL.
+const LAG_S = 120;
+const cadenceAt = (expiresIn) => killRefreshCadence(killTokenTtl({ claims: { decoded: true }, expiresIn, nowS: 1_765_000_000 }));
+
+test('kill token cadence: a 300 s expires_in (the health AS ACCESS_TOKEN_TTL_S) is refreshed so that cadence + 120 s Secret lag < 300; the old 600 s cadence breaks it', () => {
+  const c = cadenceAt(300);
+  assert.equal(c.ok, true, c.note);
+  assert.ok(c.refreshS + LAG_S < 300, `refresh every ${c.refreshS} s + ${LAG_S} s propagation must stay under the 300 s token life; the pre-fix runner ignored expires_in, assumed 1200 s and refreshed every 600 s (600 + 120 = 720 > 300)`);
+  assert.equal(c.refreshS, 100, 'min(900, 300 - 150, 300 / 3) = 100');
+  assert.ok(SECRET_PROPAGATION_S >= LAG_S, 'the module must not assume a shorter propagation lag than the kubelet default');
+});
+
+test('kill token cadence: every TTL from the 200 s floor up keeps cadence + 120 s lag under the TTL (ttl/2 breaks it at 200 and 240); below 200 s it refuses', () => {
+  for (const ttl of [MIN_KILL_TTL_S, 240, 300, 600, 1200, 3600, 86400]) {
+    const c = cadenceAt(ttl);
+    assert.equal(c.ok, true, `${ttl}: ${c.note}`);
+    assert.ok(c.refreshS >= 30 && c.refreshS <= 900, `${ttl}: cadence ${c.refreshS} out of [30, 900]`);
+    assert.ok(c.refreshS + LAG_S < ttl, `ttl ${ttl}: cadence ${c.refreshS} + ${LAG_S} s lag must be < ${ttl} (ttl/2 gives ${Math.floor(ttl / 2)} + ${LAG_S}, which breaks this at 200 and 240)`);
+  }
+  assert.equal(MIN_KILL_TTL_S, 200);
+  const short = cadenceAt(MIN_KILL_TTL_S - 1);
+  assert.equal(short.ok, false); assert.match(short.note, /199 s is below 200 s/);
+});
+
+test('kill token ttl: exp claim wins; expires_in is used when no exp; missing, zero, negative or non-numeric expires_in is UNKNOWN (no 1200 s default)', () => {
+  assert.equal(killTokenTtl({ claims: { exp: 1_765_000_300 }, expiresIn: 9999, nowS: 1_765_000_000 }), 300);
+  assert.equal(killTokenTtl({ claims: {}, expiresIn: 300, nowS: 0 }), 300);
+  assert.equal(killTokenTtl({ claims: {}, expiresIn: '300', nowS: 0 }), 300, 'a JSON string expires_in is still a lifetime');
+  for (const bad of [undefined, null, '', 0, -5, 'abc']) assert.equal(killTokenTtl({ claims: {}, expiresIn: bad, nowS: 0 }), undefined, `expires_in=${JSON.stringify(bad)} must be unknown, never 1200`);
+  const u = killRefreshCadence(undefined);
+  assert.equal(u.ok, false); assert.match(u.note, /token lifetime unknown/);
+});
+
+const phaseKillWith = async (expiresIn) => {
+  const seen = []; const out = [];
+  const exec = async (cmd, args) => { seen.push(args.join(' ')); return args[1] === 'maintenanceconfiguration' ? { code: 0, stdout: '[]', stderr: '' } : { code: 1, stdout: '', stderr: 'stub' }; };
+  const mintToken = async (a) => ({ accessToken: `tok-${a.tenant}`, clientId: `fc-${a.tenant}`, scope: '', expiresIn, claims: { decoded: true, tenantOk: true, issOk: true, expOk: true, aud: 'x' } });
+  const fetchImpl = async () => new Response(JSON.stringify({ data: { status: 'disabled' } }), { status: 200 });
+  const code = await phaseKill({ ...KC(), a: T, b: 'dc-b-1', publicBase: 'https://stamp.example.test', cpUrl: 'https://cp.example.test', cpToken: 'cp', issuerPath: '/auth' },
+    { exec, mintToken, fetchImpl, now: () => T0, sleep: async () => {}, out: (s) => out.push(s) });
+  return { code, out, invoked: seen.filter((s) => s.startsWith('aks command invoke')) };
+};
+
+test('phaseKill fails CLOSED when the token lifetime is unknown: exit 2, UNMEASURED named, no load Job invoked; a 300 s expires_in proceeds at a 100 s cadence', async () => {
+  const u = await phaseKillWith(undefined);
+  assert.equal(u.code, 2);
+  assert.ok(u.out.some((l) => /UNMEASURED: token lifetime unknown/.test(l)), u.out.join('\n'));
+  assert.equal(u.invoked.length, 0, 'the load must not start on an assumed lifetime (the pre-fix runner assumed 1200 s and started)');
+  const k = await phaseKillWith(300);
+  assert.ok(k.out.some((l) => /token life 300 s .*refreshed every 100 s/.test(l)), `positive control: a known lifetime reaches setup: ${k.out.join('\n')}`);
+  assert.ok(k.invoked.length >= 1, 'with a known lifetime the setup invoke is attempted');
+});
 
 /**
  * Run the RENDERED load.sh (not a transcription of it) under sh with stub wget/sleep. Only its absolute mount paths are re-pointed at a temp dir; the UID
