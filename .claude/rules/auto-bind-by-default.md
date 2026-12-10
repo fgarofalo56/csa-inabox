@@ -68,6 +68,9 @@ binding is now a DEFECT, not a compliant state.**
   not exist because the platform already did the work".
 - `no-fabric-dependency.md` still governs WHICH backend is the default (always
   Azure-native); this rule governs that the default backend is **wired for you**.
+- `shared-by-default.md` governs WHAT the binding attaches to: shared binding
+  is the default and a dedicated per-item resource is an explicit opt-in, never
+  a gate.
 
 ## How to spot a violation
 

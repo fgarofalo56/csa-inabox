@@ -1,0 +1,138 @@
+# fiab-0013: Shared by default, dedicated on demand
+
+**Status:** Accepted
+**Implementation:** pending #5614
+**Date:** 2026-12-10
+**Locked decision ref:** LD-10
+
+## Context
+
+`auto-bind-by-default.md` made every Loom item bind its own backing service
+with no user step. Several provisioners met that rule by creating a NEW Azure
+object for every item, which does not scale and does not price:
+
+1. **Eventstream** creates an Event Hub per item
+   (`apps/fiab-console/lib/azure/auto-bind-providers.ts`,
+   `apps/fiab-console/lib/azure/eventstream-standup.ts`). A Standard Event Hubs
+   namespace holds at most 10 event hubs, so the eleventh eventstream in a
+   namespace cannot bind.
+2. **KQL database** creates an ADX database per item
+   (`apps/fiab-console/lib/install/provisioners/kql-db.ts`). That contradicts
+   LD-10, which locks the ADX model as a shared cluster per Admin Plane and a
+   database per DLZ.
+3. **Spark environment** publish rewrites the shared Synapse Spark pool's spec
+   (`apps/fiab-console/app/api/spark-environment/[id]/publish/route.ts`), so
+   one item's libraries and settings change every other item's runtime.
+
+Databricks compute had the same shape and is tracked separately by #5613
+(fix PR #5620, merged). The three surfaces above are tracked by #5614.
+
+## Decision
+
+**Backing services are shared per Admin Plane / DLZ, or per a narrower
+boundary where that boundary is the isolation unit (the Loom workspace, for
+the eventstream hub). A dedicated per-item
+resource exists only when a user explicitly opts in.** The binding rule is
+`.claude/rules/shared-by-default.md`.
+
+- **Shared binding stays zero-touch** (`auto-bind-by-default.md`): creating an
+  item binds it into the shared object with no form and no gate.
+- **Dedicated is an opt-in, off by default.** The choice is recorded in the
+  item's server-owned `provisioning` receipt, never in user-writable state, and
+  its cost is disclosed in the gate registry through `GateProvision.costNote`
+  (`apps/fiab-console/lib/gates/registry/types.ts`).
+- **Isolation inside the shared object ships in the same change as the
+  sharing.**
+- **Teardown removes only the item's slice**, never the shared object.
+
+### Per-surface models
+
+**Eventstream (Event Hubs).**
+
+- One shared hub per Loom workspace (the workspace is the isolation unit).
+- A consumer group per eventstream and destination.
+- Every event carries the item id as the user property `loomItemId`; readers
+  filter on it, so an item only consumes its own events.
+- When a hub nears its consumer-group ceiling (a Standard hub allows 20), new
+  eventstreams go to a spill hub at 20 consumer groups.
+- When the namespace runs out of hubs, spill namespaces are deployed by bicep,
+  not requested from the user. Default: 1 extra Standard namespace, about
+  1 throughput unit — the only added cost of this model.
+- Dedicated opt-in: a hub of the item's own.
+
+**KQL database (ADX).**
+
+- The shared DLZ database `loomdb_<domain>`; where no domain database exists,
+  the deployment default `LOOM_KUSTO_DEFAULT_DB`.
+- Deterministic table names prefixed from the item id, in a folder named
+  with the item's display name. The display name → prefix mapping is recorded
+  in the item's `provisioning` receipt.
+- Retention and caching are set as table-level policies, so each item keeps its
+  own policy without changing the database's.
+- A server-side table-scope guard limits an item's queries and commands to its
+  own tables.
+- Dedicated opt-in: a database of the item's own.
+
+**Spark environment (Synapse Spark).**
+
+- Environment settings (libraries, Spark properties) apply at session level
+  when a notebook or job attached to the environment starts.
+- Publish never mutates the shared pool.
+- Dedicated opt-in: a dedicated pool named `envp<short-id>`, which publish may
+  then configure because the item owns it.
+
+### Migration
+
+Non-destructive. Existing per-item hubs, databases and pools are classified
+`dedicated (legacy)` and keep working; nothing is deleted or moved. New items
+bind shared. Moving a legacy item onto the shared object is a separate,
+user-initiated action.
+
+## Consequences
+
+### Positive
+
+- Eventstream scales past the 10-hubs-per-namespace ceiling.
+- KQL matches LD-10 again.
+- Publishing one Spark environment no longer changes other items' runtime.
+- Idle per-item resources stop accruing cost.
+
+### Negative
+
+- Isolation becomes Loom's job: the consumer-group filter, the table-scope
+  guard and the session config are load-bearing code that needs tests and
+  mutation runs (`assertion-design.md`).
+- Noisy-neighbour risk on shared capacity. Dedicated on demand is the escape
+  hatch.
+- Two code paths per surface (shared and dedicated) plus the legacy
+  classification.
+
+### Neutral
+
+- Spill hubs and spill namespaces add a placement step to binding.
+- Per-cloud parity is unchanged: the same model ships to every boundary
+  (`cloud-parity.md`).
+
+## Cost
+
+Shared is the cheaper default. The only standing addition is the bicep-deployed
+spill capacity for Event Hubs: by default one extra Standard namespace at about
+1 throughput unit. ADX and Spark add no resources. Every dedicated opt-in
+states its cost through `GateProvision.costNote` before the user confirms it.
+
+## Alternatives considered
+
+| Alternative | Why not chosen |
+|---|---|
+| Keep per-item resources | Hits the 10-hub namespace ceiling, contradicts LD-10, and bills per item. |
+| Dedicated by default, shared on opt-in | Same scaling and cost problems for every user who does not opt out. |
+| Ask the user on create | A binding step in front of the editor, forbidden by `auto-bind-by-default.md` and `ux-baseline.md` G2. |
+| Delete legacy per-item resources | Destructive and hard to reverse; users may depend on them. |
+
+## References
+
+- Rule: `.claude/rules/shared-by-default.md`
+- Related rule: `.claude/rules/auto-bind-by-default.md`
+- Issues: #5614 (this decision's work), #5613 (Databricks compute, fix PR #5620)
+- Locked decisions: LD-10 in [`docs/fiab/index.md`](../index.md)
+- Tenancy: [fiab-0011](0011-tenancy-model.md)

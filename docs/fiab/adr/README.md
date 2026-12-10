@@ -23,6 +23,7 @@ numbering style but for the broader project).
 | fiab-0010 | [Container host — Container Apps in Commercial/GCC; AKS in GCC-High/IL5](0010-container-host.md) | Accepted | — |
 | fiab-0011 | [Tenancy model — DMZ + DLZ + workspace-as-data-product](0011-tenancy-model.md) | Accepted | LD-6 |
 | fiab-0012 | [Forward migration — OneLake shortcut + hybrid topology first-class](0012-forward-migration.md) | Accepted | LD-13 |
+| fiab-0013 | [Shared by default, dedicated on demand](0013-shared-by-default.md) | Accepted | LD-10 |
 
 ## How CSA Loom ADRs relate to the parent csa-inabox ADRs
 
