@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import { SYNTHETIC_TENANT_RE } from '../../measure/health/synthetic-tenant.mjs';
+import { SYNTHETIC_PREFIXES, SYNTHETIC_TENANT_RE } from '../../measure/health/synthetic-tenant.mjs';
 import { SYNTHETIC_RE, validate } from '../../csa-loom/health-tenant-destroy.mjs';
 
 const read = (p) => readFileSync(new URL(`../../../${p}`, import.meta.url), 'utf8');
@@ -20,15 +20,23 @@ test('the guard USES the shared pattern object (a transcribed copy is a differen
   assert.match(read('.github/workflows/lhds-tenant-destroy.yml'), /node scripts\/measure\/health\/synthetic-tenant\.mjs/, 'the workflow asks the shared module');
 });
 
+test('#5691: the prefix list IS the control plane JSON (the CP picks 2048-bit keys from the same list)', () => {
+  const cpList = JSON.parse(read('apps/loom-health-cp/src/jobs/synthetic-tenant-prefixes.json'));
+  // Breaks if synthetic-tenant.mjs retypes its own list: any difference from the CP file shows here.
+  assert.deepEqual(SYNTHETIC_PREFIXES, cpList);
+  assert.ok(cpList.includes('ep-a-') && cpList.includes('dc-a-'), 'control: the list is not empty or truncated');
+});
+
 test('every name the probe workflows mint is synthetic (lifted from their text, not typed here)', () => {
   const minted = [];
-  for (const wf of ['lhds-fhir-crud-probe.yml', 'lhds-dicom-probe.yml']) {
+  for (const wf of ['lhds-fhir-crud-probe.yml', 'lhds-dicom-probe.yml', 'lhds-edge-probe.yml']) {
     const src = read(`.github/workflows/${wf}`);
     const found = [...src.matchAll(/echo "TENANT_[AB]=([a-z0-9-]+?)\$\{STAMP_TS\}"/g)].map((m) => m[1]);
     assert.equal(found.length, 2, `${wf}: expected two minted TENANT_A/TENANT_B prefixes`);
     minted.push(...found);
   }
-  assert.deepEqual(new Set(minted), new Set(['fc-a-', 'fc-b-', 'dc-a-', 'dc-b-']));
+  // #5691: ep-a-/ep-b- are the edge probe's tenants (lhds-edge-probe.yml mints them per run and destroys them in its cleanup job).
+  assert.deepEqual(new Set(minted), new Set(['fc-a-', 'fc-b-', 'dc-a-', 'dc-b-', 'ep-a-', 'ep-b-']));
   for (const p of minted) {
     assert.ok(SYNTHETIC_TENANT_RE.test(`${p}${D}`), `${p}<12 digits> must be synthetic`);
     assert.equal(validate(cfg(`${p}${D}`)), null, `${p}<12 digits> must pass the destroy guard without allow_non_synthetic`);
@@ -37,7 +45,7 @@ test('every name the probe workflows mint is synthetic (lifted from their text, 
 });
 
 test('near misses are NOT synthetic (they still need allow_non_synthetic)', () => {
-  for (const bad of [`dc-c-${D}`, `fc-${D}`, `dc-a-${D.slice(1)}`, `dc-a-${D}0`, `xdc-a-${D}`, `dc-a-${D}x`, `DC-A-${D}`, `g1-${D.slice(2)}`, 'contoso', '']) {
+  for (const bad of [`dc-c-${D}`, `fc-${D}`, `ep-${D}`, `ep-c-${D}`, `dc-a-${D.slice(1)}`, `dc-a-${D}0`, `xdc-a-${D}`, `dc-a-${D}x`, `DC-A-${D}`, `g1-${D.slice(2)}`, 'contoso', '']) {
     assert.ok(!SYNTHETIC_TENANT_RE.test(bad), `${bad} must not be synthetic`);
     if (bad) assert.match(validate(cfg(bad)) ?? '', /not a synthetic tenant|tenant must match/, bad);
   }

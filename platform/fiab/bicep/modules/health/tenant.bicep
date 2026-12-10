@@ -4,7 +4,8 @@
 // once per tenant, as the deployment `lhds-tenant-<tenantSlug>`. It consumes the
 // stamp manifest (stamp.bicep output `stamp`) so it never re-derives a stamp name.
 //
-//   keys        4 HSM-backed per-tenant keys in the STAMP vault (ADR-012):
+//   keys        4 HSM-backed per-tenant keys in the STAMP vault (ADR-012), RSA-HSM `keySize` bits
+//               (3072; 2048 only for a synthetic probe tenant on Commercial, #5691):
 //                 t-<slug>-st-pixel  CMK of the tenant pixel account (in use at creation)
 //                 t-<slug>-st-audit  CMK of the tenant audit account (in use at creation)
 //                 t-<slug>-pg        reserved for the W2 engine's envelope encryption of
@@ -91,6 +92,10 @@ param fhirNamespace string = 'loom-health'
 @description('Tags applied to every resource.')
 param tags object = {}
 
+@description('#5691: RSA-HSM size of the 4 per-tenant keys. 3072 (default) bills as an Azure Key Vault "Advanced" HSM key; 2048 bills at the standard HSM key price. The control plane passes 2048 ONLY for a synthetic probe tenant on the Commercial cloud (apps/loom-health-cp/src/jobs/tenant-key-size.ts); every real tenant and every Gov / GCC / IL5 / DoD tenant gets 3072. Applied at key CREATION only: the keys resource PUT is create-if-not-exist (it never creates a new version or updates an existing key), so a different value on a redeploy leaves an existing tenant key as it is.')
+@allowed([2048, 3072])
+param keySize int = 3072
+
 var location = string(stamp.location)
 var stampName = string(stamp.stampName)
 var cleanSlug = replace(tenantSlug, '-', '')
@@ -133,7 +138,7 @@ resource keys 'Microsoft.KeyVault/vaults/keys@2024-11-01' = [for (k, i) in keySu
   tags: tenantTags
   properties: {
     kty: 'RSA-HSM'
-    keySize: 3072
+    keySize: keySize
     keyOps: ['wrapKey', 'unwrapKey']
     attributes: { enabled: true }
     rotationPolicy: {
