@@ -1,0 +1,475 @@
+/**
+ * hourly-compute.mjs - the hourly-billed compute the console's estate pause does not
+ * keep down (#5691). Runs on the Actions runner as the deploy service principal,
+ * AFTER the console has verified its own pause or resume.
+ *
+ * MEASURED 2026-12-10 (the reason this exists):
+ *   1. Synapse dedicated SQL pool `loompool`. The console pause DOES pause it (it is
+ *      in the deploy manifest, pause-orchestrator.ts) and it did: pause 2026-11-29
+ *      18:31Z. An operator identity resumed it out of band at 2026-12-01 19:28Z, the
+ *      estate stayed PAUSED, and nothing re-paused it until 2026-12-08 05:04Z: the
+ *      idle lane skips a PAUSED boundary and pause-reassert.ts re-stops only
+ *      PostgreSQL/MySQL. ~$43/day for six days.
+ *   2. LHDS stamp AKS (`rg-csa-loom-health-<stamp>-<region>`). Never in the pause
+ *      set: stamp resources carry `lhds-stamp`, not `loom-estate-id`, so the
+ *      console's tag discovery (pause-tag-discovery.ts) cannot see them.
+ *   3. `loom-airflow`. On the console's NEVER_PAUSE_CONTAINER_APPS list
+ *      (pause-guards.ts) because nothing woke it; this module is what wakes it.
+ *
+ * WHAT IT DOES, per action:
+ *   pause   SQL pool(s) the console names -> Paused; every stamp AKS -> Stopped;
+ *           loom-airflow minReplicas -> 0. Also the idle lane's RE-ASSERT under an
+ *           already-PAUSED estate (a pool resumed out of band is re-paused).
+ *   resume  SQL pool(s) -> Online; every stamp AKS -> Running, then its FHIR Private
+ *           Link Service's Front Door connection is VERIFIED Approved (approved if
+ *           Pending) through scripts/csa-loom/approve-pls-private-endpoints.sh, the
+ *           same script deploy-health runs; loom-airflow minReplicas -> its bicep value.
+ *
+ * HONESTY (deploy-integrity R6/R7). Every az call's exit status is captured and its
+ * stderr classified (transient / permission / not-found / quota / config / defect).
+ * Reads retry transient failures, bounded. A mutation is retried only when the
+ * service said it did not process it (429/503). Every target state is READ BACK; a
+ * budget that runs out is "not verified", never success. A discovery that is
+ * truncated or unreadable fails the run; it is never read as "nothing to do".
+ * `guard()` re-reads the console state before every mutation, so a resume that
+ * starts while the idle lane is re-asserting is not undone.
+ *
+ * PUBLICATION-SINKS: 1
+ */
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { FIELD } from './contract.mjs';
+import { defaultSpawn, sanitizeLine } from './token.mjs';
+
+export const SQL_POOL_TYPE = 'microsoft.synapse/workspaces/sqlpools';
+export const STAMP_RG_PREFIX = 'rg-csa-loom-health-';
+export const STAMP_TAG = 'lhds-stamp';
+export const AIRFLOW_APP = 'loom-airflow';
+/** platform/fiab/bicep/modules/admin-plane/airflow.bicep `scale.minReplicas` (pinned by test against the source). */
+export const AIRFLOW_BICEP_MIN_REPLICAS = 1;
+/** afd-fhir.bicep: origin group and origin names of the FHIR Private Link origin. */
+export const FHIR_ORIGIN_PATH = 'originGroups/lhds-fhir-pls/origins/lhds-pls-origin';
+export const PLS_NAME_PREFIX = 'pls-lhds-';
+
+export const API = Object.freeze({
+  sqlPool: '2021-06-01',
+  aks: '2024-02-01',
+  containerApp: '2024-03-01',
+  network: '2023-09-01',
+  cdn: '2024-02-01',
+  graph: '2022-10-01',
+});
+
+export const BUDGET = Object.freeze({
+  readAttempts: 3,
+  mutateAttempts: 3,
+  backoffMs: 5000,
+  intervalMs: 30000,
+  sqlPoolMs: 15 * 60000,
+  aksStopMs: 20 * 60000,
+  aksStartMs: 25 * 60000,
+  airflowMs: 10 * 60000,
+  plsMs: 8 * 60000,
+  approveSeconds: 600,
+});
+
+const APPROVE_SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'csa-loom', 'approve-pls-private-endpoints.sh');
+
+// ── pure helpers ────────────────────────────────────────────────────────────
+
+/**
+ * Classify a failed az call from its stderr. Order matters: a 429 inside a longer
+ * message is transient even if the message also says "Bad Request".
+ * @returns {'transient'|'permission'|'notfound'|'quota'|'config'|'defect'}
+ */
+export function classifyAzFailure(stderr) {
+  const m = String(stderr ?? '');
+  if (/Too Many Requests|\b429\b|Service Unavailable|\b503\b|Bad Gateway|\b502\b|Gateway Time-?out|\b504\b|Internal Server Error|\b500\b|timed out|ECONNRESET|Connection aborted|temporarily unavailable/i.test(m)) return 'transient';
+  if (/AuthorizationFailed|Forbidden|\b403\b|Unauthorized|\b401\b|LinkedAuthorizationFailed/i.test(m)) return 'permission';
+  if (/ResourceNotFound|ResourceGroupNotFound|Not Found|\b404\b|could not be found|was not found/i.test(m)) return 'notfound';
+  if (/QuotaExceeded|SkuNotAvailable|quota/i.test(m)) return 'quota';
+  if (/Conflict|\b409\b|OperationNotAllowed|AnotherOperationInProgress|Bad Request|\b400\b|InvalidParameter|InvalidRequest/i.test(m)) return 'config';
+  return 'defect';
+}
+
+/** A mutation is re-sent only when the service said it did not process it. */
+export function mutationRetryable(stderr) {
+  return /Too Many Requests|\b429\b|Service Unavailable|\b503\b/i.test(String(stderr ?? ''));
+}
+
+export function remediation(kind, what) {
+  switch (kind) {
+    case 'permission': return `the deploy service principal was refused on ${what}. Grant it Contributor (or the service's operator role) on that resource's resource group, then re-run.`;
+    case 'notfound': return `${what} was not found where it was expected. If it was deleted or renamed, redeploy it; nothing was assumed.`;
+    case 'quota': return `Azure reported a quota/capacity condition on ${what}. No retry resolves it; free capacity or change the SKU, then re-run.`;
+    case 'config': return `Azure rejected the request on ${what} for its current state (another operation may be in flight). Read the message, wait for it to settle, then re-run.`;
+    case 'transient': return `${what} did not answer after bounded retries. Re-run; read its activity log if it persists.`;
+    default: return `the failure on ${what} is unclassified. Read the message above; nothing was assumed about the cause.`;
+  }
+}
+
+/** ARM id -> {sub, rg, name}. Null when it is not a resource id. */
+export function parseArmId(id) {
+  const m = /^\/subscriptions\/([^/]+)\/resourceGroups\/([^/]+)\/providers\/.+\/([^/]+)$/i.exec(String(id ?? ''));
+  return m ? { sub: m[1], rg: m[2], name: m[3] } : null;
+}
+
+/**
+ * PURE. The dedicated SQL pool ids the console names in any of the bodies it
+ * returns (preview rows, snapshot resources, progress rows). Nothing is
+ * hard-coded: if the console's manifest names no pool there is none to act on.
+ */
+export function sqlPoolIdsFromState(...bodies) {
+  const ids = new Map();
+  for (const data of bodies) {
+    const prev = data?.[FIELD.preview];
+    const lists = [prev?.[FIELD.wouldPause], prev?.[FIELD.wouldLeaveRunning], data?.[FIELD.resources], data?.[FIELD.progress]];
+    for (const list of lists) {
+      if (!Array.isArray(list)) continue;
+      for (const r of list) {
+        const id = String(r?.[FIELD.rowResourceId] ?? '');
+        if (String(r?.[FIELD.rowType] ?? '').toLowerCase() === SQL_POOL_TYPE && parseArmId(id)) ids.set(id.toLowerCase(), id);
+      }
+    }
+  }
+  return [...ids.values()];
+}
+
+const tagValue = (tags, key) => {
+  if (!tags || typeof tags !== 'object') return '';
+  for (const [k, v] of Object.entries(tags)) if (k.toLowerCase() === key) return String(v ?? '').trim();
+  return '';
+};
+
+/**
+ * PURE. Classify Resource Graph rows into the stamp AKS clusters this module acts
+ * on and those it deliberately leaves alone. The query already filters; every row
+ * is RE-CHECKED so a wrong query cannot widen the set.
+ */
+export function classifyStampClusters(rows) {
+  const act = [];
+  const held = [];
+  for (const r of rows) {
+    const rg = String(r?.resourceGroup ?? '').toLowerCase();
+    if (String(r?.type ?? '').toLowerCase() !== 'microsoft.containerservice/managedclusters') continue;
+    if (!rg.startsWith(STAMP_RG_PREFIX) || tagValue(r?.tags, STAMP_TAG) === '' || !parseArmId(r?.id)) continue;
+    if (tagValue(r.tags, 'loom-estate-pause').toLowerCase() === 'exempt') {
+      held.push({ id: r.id, name: r.name, reason: `${r.name} is tagged loom-estate-pause=exempt. Left as is.` });
+    } else if (tagValue(r.tags, 'loom-health-tier').toLowerCase() === 'production') {
+      held.push({ id: r.id, name: r.name, reason: `${r.name} belongs to a production health stamp (loom-health-tier=production), excluded from estate power (LHDS D18). Left as is.` });
+    } else {
+      act.push({ id: r.id, name: r.name });
+    }
+  }
+  return { act, held };
+}
+
+export function stampQuery() {
+  return "resources | where type =~ 'microsoft.containerservice/managedclusters' "
+    + `| where resourceGroup startswith '${STAMP_RG_PREFIX}' | where isnotempty(tostring(tags['${STAMP_TAG}'])) `
+    + '| project id, name, type, resourceGroup, subscriptionId, tags';
+}
+
+const ESTATE_ID_RE = /^[A-Za-z0-9:._-]{1,200}$/;
+export function airflowQuery(estateId) {
+  return "resources | where type =~ 'microsoft.app/containerapps' "
+    + `| where name =~ '${AIRFLOW_APP}' | where tostring(tags['loom-estate-id']) == '${estateId}' | project id, name, tags`;
+}
+
+// ── az transport ────────────────────────────────────────────────────────────
+
+/** One az call, bounded retry. Returns {ok, json} or {ok:false, kind, message}. */
+async function azCall(ctx, args, { mutating = false, what }) {
+  const max = mutating ? BUDGET.mutateAttempts : BUDGET.readAttempts;
+  for (let attempt = 1; ; attempt += 1) {
+    const r = ctx.spawn('az', [...args, '--only-show-errors', '--output', 'json']);
+    if (!r.error && r.status === 0) {
+      const raw = String(r.stdout ?? '').trim();
+      if (raw === '') return { ok: true, json: null };
+      try { return { ok: true, json: JSON.parse(raw) }; } catch {
+        return { ok: false, kind: 'defect', message: `az ${args[0]} on ${what} exited 0 but did not return JSON` };
+      }
+    }
+    const stderr = String(r.stderr ?? r.error ?? '').trim();
+    const kind = r.error ? 'defect' : classifyAzFailure(stderr);
+    const retry = kind === 'transient' && attempt < max && (!mutating || mutationRetryable(stderr));
+    if (retry) { await ctx.sleep(BUDGET.backoffMs * 2 ** (attempt - 1)); continue; }
+    return { ok: false, kind, message: `az ${args[0]} on ${what} failed [${kind}] after ${attempt} attempt(s) (exit ${r.status ?? 'none'}): ${stderr.slice(0, 300) || 'no stderr'}` };
+  }
+}
+
+const restGet = (ctx, url, what) => azCall(ctx, ['rest', '--method', 'get', '--url', url], { what });
+const restSend = (ctx, method, url, what, body) => azCall(ctx, ['rest', '--method', method, '--url', url, ...(body ? ['--body', JSON.stringify(body)] : [])], { mutating: true, what });
+
+/** Resource Graph through az rest (no extension needed). Truncation is a failure. */
+async function graphQuery(ctx, query, what) {
+  const r = await azCall(ctx, ['rest', '--method', 'post', '--url', `/providers/Microsoft.ResourceGraph/resources?api-version=${API.graph}`,
+    '--body', JSON.stringify({ query, options: { $top: 1000, resultFormat: 'objectArray' } })], { what });
+  if (!r.ok) return r;
+  const data = r.json?.data;
+  if (!Array.isArray(data)) return { ok: false, kind: 'defect', message: `Resource Graph answered ${what} without a data array, so the set is not established` };
+  if (r.json.$skipToken || (Number.isFinite(r.json.totalRecords) && r.json.totalRecords > data.length)) {
+    return { ok: false, kind: 'defect', message: `Resource Graph truncated ${what} (${data.length} of ${r.json.totalRecords ?? 'unknown'} rows), so the set is not established` };
+  }
+  return { ok: true, rows: data };
+}
+
+// ── converge: read -> act once -> poll to the target, bounded ───────────────
+
+/**
+ * @param {object} p
+ *   read(): Promise<{ok, state?, message?, kind?}>  state is a string
+ *   target / trigger: states. `transitional`: states worth waiting through.
+ *   act(): the mutation, sent at most once when the read shows `trigger`.
+ */
+async function converge(ctx, p) {
+  const deadline = ctx.now() + p.budgetMs;
+  let sent = false;
+  let last = '';
+  for (;;) {
+    const r = await p.read();
+    if (!r.ok) return { outcome: 'failed', detail: `${r.message}. REMEDIATION: ${remediation(r.kind, p.label)}` };
+    last = r.state;
+    if (r.state === p.target) {
+      return { outcome: sent ? 'done' : 'already', detail: sent ? `${p.label} read back ${p.target} after ${p.verb}.` : `${p.label} already reads ${p.target}; nothing sent.` };
+    }
+    if (r.state === p.trigger && !sent) {
+      if (ctx.dryRun) return { outcome: 'would', detail: `${p.label} reads ${r.state}; would ${p.verb} it (dry run, nothing sent).` };
+      const g = await ctx.guard();
+      if (!g.ok) return { outcome: g.failed ? 'failed' : 'held', detail: `${p.label} reads ${r.state} and was NOT ${p.verbPast}: ${g.reason}` };
+      const a = await p.act();
+      if (!a.ok) return { outcome: 'failed', detail: `${a.message}. REMEDIATION: ${remediation(a.kind, p.label)}` };
+      sent = true;
+    } else if (r.state !== p.trigger && !p.transitional.includes(r.state)) {
+      return { outcome: 'failed', detail: `${p.label} reads '${r.state}', which is neither ${p.target} nor a state this run waits through; not acted on. Read its activity log.` };
+    } else if (ctx.dryRun) {
+      return { outcome: 'would', detail: `${p.label} reads ${r.state}; would wait for it to settle (dry run).` };
+    }
+    if (ctx.now() >= deadline) {
+      return { outcome: 'failed', detail: `${p.label} is NOT verified ${p.target} within ${Math.round(p.budgetMs / 60000)} min (last read '${last}'${sent ? `, ${p.verb} was accepted` : ''}). REMEDIATION: re-run once it settles; read its activity log if it stays.` };
+    }
+    await ctx.sleep(BUDGET.intervalMs);
+  }
+}
+
+// ── per-resource actions ────────────────────────────────────────────────────
+
+function sqlPool(ctx, id, action) {
+  const name = parseArmId(id).name;
+  const label = `dedicated SQL pool ${name}`;
+  const pause = action === 'pause';
+  return converge(ctx, {
+    label,
+    target: pause ? 'Paused' : 'Online',
+    trigger: pause ? 'Online' : 'Paused',
+    transitional: ['Pausing', 'Resuming', 'Scaling'],
+    verb: pause ? 'pause' : 'resume',
+    verbPast: pause ? 'paused' : 'resumed',
+    budgetMs: BUDGET.sqlPoolMs,
+    read: async () => {
+      const r = await restGet(ctx, `${id}?api-version=${API.sqlPool}`, label);
+      return r.ok ? { ok: true, state: String(r.json?.properties?.status ?? 'Unknown') } : r;
+    },
+    act: () => restSend(ctx, 'post', `${id}/${pause ? 'pause' : 'resume'}?api-version=${API.sqlPool}`, label),
+  });
+}
+
+async function readAks(ctx, id, label) {
+  const r = await restGet(ctx, `${id}?api-version=${API.aks}`, label);
+  if (!r.ok) return r;
+  const prov = String(r.json?.properties?.provisioningState ?? '');
+  const power = String(r.json?.properties?.powerState?.code ?? '');
+  return { ok: true, state: prov === 'Succeeded' ? power || 'Unknown' : (prov || 'Unknown'), nodeResourceGroup: String(r.json?.properties?.nodeResourceGroup ?? '') };
+}
+
+function aks(ctx, id, action) {
+  const name = parseArmId(id).name;
+  const label = `AKS cluster ${name}`;
+  const stop = action === 'pause';
+  return converge(ctx, {
+    label,
+    target: stop ? 'Stopped' : 'Running',
+    trigger: stop ? 'Running' : 'Stopped',
+    transitional: ['Stopping', 'Starting', 'Updating', 'Upgrading', 'Scaling', 'Creating'],
+    verb: stop ? 'stop' : 'start',
+    verbPast: stop ? 'stopped' : 'started',
+    budgetMs: stop ? BUDGET.aksStopMs : BUDGET.aksStartMs,
+    read: () => readAks(ctx, id, label),
+    act: () => restSend(ctx, 'post', `${id}/${stop ? 'stop' : 'start'}?api-version=${API.aks}`, label),
+  });
+}
+
+/**
+ * After a stamp AKS is Running: its FHIR Private Link Service must carry an
+ * Approved Front Door connection. The request message (the only identity the
+ * approval binds to) is read from the Front Door origin that targets the service.
+ */
+async function fhirPrivateLink(ctx, clusterId) {
+  const cname = parseArmId(clusterId).name;
+  const label = `FHIR Private Link Service of ${cname}`;
+  const a = await readAks(ctx, clusterId, `AKS cluster ${cname}`);
+  if (!a.ok) return { outcome: 'failed', detail: `${a.message}. REMEDIATION: ${remediation(a.kind, label)}` };
+  if (!a.nodeResourceGroup) return { outcome: 'failed', detail: `${cname} reports no nodeResourceGroup, so its Private Link Service cannot be located. Not verified.` };
+  const { sub } = parseArmId(clusterId);
+  const nodeRg = a.nodeResourceGroup;
+
+  const profiles = await graphQuery(ctx, "resources | where type =~ 'microsoft.cdn/profiles' | where sku.name =~ 'Premium_AzureFrontDoor' | project id, name", 'the Front Door Premium profiles');
+  if (!profiles.ok) return { outcome: 'failed', detail: `${profiles.message}. Not verified.` };
+  const bindings = [];
+  for (const p of profiles.rows) {
+    const o = await restGet(ctx, `${p.id}/${FHIR_ORIGIN_PATH}?api-version=${API.cdn}`, `Front Door origin on ${p.name}`);
+    if (!o.ok && o.kind === 'notfound') continue;
+    if (!o.ok) return { outcome: 'failed', detail: `${o.message}. The Front Door origin that names the request message could not be read, so the connection cannot be verified. REMEDIATION: ${remediation(o.kind, `profile ${p.name}`)}` };
+    const spl = o.json?.properties?.sharedPrivateLinkResource;
+    const plsId = String(spl?.privateLink?.id ?? '');
+    const pid = parseArmId(plsId);
+    if (pid && pid.rg.toLowerCase() === nodeRg.toLowerCase()) bindings.push({ plsId, message: String(spl?.requestMessage ?? ''), profile: p.name });
+  }
+
+  const deadline = ctx.now() + BUDGET.plsMs;
+  let plsList;
+  for (;;) {
+    const l = await restGet(ctx, `/subscriptions/${sub}/resourceGroups/${nodeRg}/providers/Microsoft.Network/privateLinkServices?api-version=${API.network}`, `Private Link Services in ${nodeRg}`);
+    if (!l.ok) return { outcome: 'failed', detail: `${l.message}. Not verified. REMEDIATION: ${remediation(l.kind, nodeRg)}` };
+    plsList = (Array.isArray(l.json?.value) ? l.json.value : []).filter((x) => String(x?.name ?? '').toLowerCase().startsWith(PLS_NAME_PREFIX));
+    const missing = bindings.filter((b) => !plsList.some((x) => String(x.id).toLowerCase() === b.plsId.toLowerCase() && x?.properties?.provisioningState === 'Succeeded'));
+    if (missing.length === 0 || ctx.dryRun) break;
+    if (ctx.now() >= deadline) {
+      return { outcome: 'failed', detail: `the Front Door origin targets ${missing.map((b) => b.plsId.split('/').pop()).join(', ')}, which is not present and Succeeded in ${nodeRg} within ${Math.round(BUDGET.plsMs / 60000)} min of the start. The AKS cloud provider recreates it from the edge router Service; read that Service's events. Front Door answers 502/504 on the FHIR host until it is back. Not verified.` };
+    }
+    await ctx.sleep(BUDGET.intervalMs);
+  }
+
+  if (bindings.length === 0 && plsList.length === 0) {
+    return { outcome: 'not-applicable', detail: `${nodeRg} holds no ${PLS_NAME_PREFIX}* Private Link Service and none of the ${profiles.rows.length} Front Door Premium profile(s) has an FHIR origin targeting it (read, not assumed): this stamp serves FHIR without the Front Door path.` };
+  }
+  const orphan = plsList.filter((x) => !bindings.some((b) => b.plsId.toLowerCase() === String(x.id).toLowerCase()));
+  if (orphan.length > 0) {
+    return { outcome: 'failed', detail: `${orphan.map((x) => x.name).join(', ')} in ${nodeRg} has no Front Door origin targeting it, so there is no request message to verify its connection against. Re-run deploy-health (fhir_via_front_door) to recreate the origin. Not verified.` };
+  }
+  const results = [];
+  for (const b of bindings) {
+    const pname = b.plsId.split('/').pop();
+    if (!b.message) { results.push({ ok: false, text: `the Front Door origin on ${b.profile} carries no request message for ${pname}, so its connection cannot be told from anyone else's. Not verified.` }); continue; }
+    if (ctx.dryRun) { results.push({ ok: true, would: true, text: `would verify the Front Door connection on ${pname} is Approved (approve if Pending) - dry run.` }); continue; }
+    const g = await ctx.guard();
+    if (!g.ok) { results.push({ ok: false, held: !g.failed, text: `${pname} was NOT verified: ${g.reason}` }); continue; }
+    const r = ctx.spawn('bash', [ctx.approveScript, '--pls-id', b.plsId, '--request-message', b.message, '--require-one', '--timeout-seconds', String(BUDGET.approveSeconds)]);
+    const tail = `${String(r.stderr ?? '')}`.trim().split('\n').slice(-3).join(' | ').slice(0, 400);
+    if (!r.error && r.status === 0) results.push({ ok: true, text: `${pname}: the Front Door connection is Approved and no other connection is live (approve-pls-private-endpoints.sh exit 0).` });
+    else results.push({ ok: false, text: `${pname}: approve-pls-private-endpoints.sh exit ${r.status ?? 'none'}${r.error ? ` (${r.error})` : ''}: ${tail || 'no stderr'}. The FHIR host through Front Door is NOT verified.` });
+  }
+  const text = results.map((x) => x.text).join(' ');
+  if (results.every((x) => x.would)) return { outcome: 'would', detail: text };
+  if (results.some((x) => !x.ok && !x.held)) return { outcome: 'failed', detail: text };
+  if (results.some((x) => x.held)) return { outcome: 'held', detail: text };
+  return { outcome: 'done', detail: text };
+}
+
+async function airflow(ctx, estateId, action) {
+  const desired = action === 'pause' ? 0 : AIRFLOW_BICEP_MIN_REPLICAS;
+  if (typeof estateId !== 'string' || !ESTATE_ID_RE.test(estateId)) {
+    return [{ kind: 'airflow', name: AIRFLOW_APP, outcome: 'failed', detail: `the console state carried no usable estateId (${JSON.stringify(estateId ?? null)}), so ${AIRFLOW_APP} cannot be tied to this estate. Not acted on.` }];
+  }
+  const q = await graphQuery(ctx, airflowQuery(estateId), `the ${AIRFLOW_APP} Container App of this estate`);
+  if (!q.ok) return [{ kind: 'airflow', name: AIRFLOW_APP, outcome: 'failed', detail: `${q.message}. Not acted on.` }];
+  const rows = q.rows.filter((r) => String(r?.name ?? '').toLowerCase() === AIRFLOW_APP && tagValue(r?.tags, 'loom-estate-id') === estateId && parseArmId(r?.id));
+  if (rows.length === 0) {
+    return [{ kind: 'airflow', name: AIRFLOW_APP, outcome: 'not-applicable', detail: `no ${AIRFLOW_APP} Container App carries loom-estate-id=${estateId} (Resource Graph read, not assumed): Airflow is not deployed in this estate.` }];
+  }
+  const out = [];
+  for (const row of rows) {
+    const label = `Container App ${row.name} (${parseArmId(row.id).rg})`;
+    const url = `${row.id}?api-version=${API.containerApp}`;
+    const r = await converge(ctx, {
+      label,
+      target: `min=${desired}`,
+      trigger: 'other',
+      transitional: ['InProgress'],
+      verb: `set minReplicas ${desired}`,
+      verbPast: 'scaled',
+      budgetMs: BUDGET.airflowMs,
+      read: async () => {
+        const g = await restGet(ctx, url, label);
+        if (!g.ok) return g;
+        const prov = String(g.json?.properties?.provisioningState ?? '');
+        if (prov === 'InProgress') return { ok: true, state: 'InProgress' };
+        const min = Number(g.json?.properties?.template?.scale?.minReplicas ?? 0);
+        return { ok: true, state: min === desired && prov === 'Succeeded' ? `min=${desired}` : 'other' };
+      },
+      act: () => restSend(ctx, 'patch', url, label, { properties: { template: { scale: { minReplicas: desired } } } }),
+    });
+    out.push({ kind: 'airflow', name: row.name, ...r });
+  }
+  return out;
+}
+
+// ── orchestration ───────────────────────────────────────────────────────────
+
+/**
+ * @param {{action:'pause'|'resume', states:object[], estateId:string, dryRun?:boolean}} args
+ * @param {{spawn?, sleep?, now?, out?, guard?, approveScript?}} deps
+ * @returns {Promise<{ok:boolean, items:object[]}>}
+ */
+export async function runHourlyCompute(args, deps = {}) {
+  const ctx = {
+    spawn: deps.spawn ?? defaultSpawn,
+    sleep: deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))),
+    now: deps.now ?? (() => Date.now()),
+    guard: deps.guard ?? (async () => ({ ok: true })),
+    dryRun: args.dryRun === true,
+    approveScript: deps.approveScript ?? APPROVE_SCRIPT,
+  };
+  const out = deps.out ?? ((s) => process.stdout.write(`${s}\n`));
+  const action = args.action;
+  if (action !== 'pause' && action !== 'resume') throw new Error(`hourly-compute action must be pause or resume, got ${action}`);
+  const items = [];
+
+  // 1. Synapse dedicated SQL pool(s) the console names.
+  const pools = sqlPoolIdsFromState(...(args.states ?? []));
+  if (pools.length === 0) {
+    items.push({ kind: 'sql-pool', name: '-', outcome: 'not-applicable', detail: 'the console names no Synapse dedicated SQL pool (LOOM_SYNAPSE_WORKSPACE / LOOM_SYNAPSE_DEDICATED_POOL unset in its manifest).' });
+  }
+  for (const id of pools) items.push({ kind: 'sql-pool', name: parseArmId(id).name, ...(await sqlPool(ctx, id, action)) });
+
+  // 2. LHDS stamp AKS cluster(s), discovered (never hard-coded), then the FHIR Private Link check on resume.
+  const found = await graphQuery(ctx, stampQuery(), 'the LHDS stamp AKS clusters');
+  if (!found.ok) {
+    items.push({ kind: 'aks', name: '-', outcome: 'failed', detail: `${found.message}. No stamp cluster was acted on.` });
+  } else {
+    const { act, held } = classifyStampClusters(found.rows);
+    for (const h of held) items.push({ kind: 'aks', name: h.name, outcome: 'held', detail: h.reason });
+    if (act.length === 0 && held.length === 0) items.push({ kind: 'aks', name: '-', outcome: 'not-applicable', detail: `no AKS cluster in a ${STAMP_RG_PREFIX}* resource group carries the ${STAMP_TAG} tag (Resource Graph read, not assumed).` });
+    for (const c of act) {
+      const r = await aks(ctx, c.id, action);
+      items.push({ kind: 'aks', name: c.name, ...r });
+      if (action === 'resume' && (r.outcome === 'done' || r.outcome === 'already' || (ctx.dryRun && r.outcome === 'would'))) {
+        items.push({ kind: 'pls', name: c.name, ...(await fhirPrivateLink(ctx, c.id)) });
+      }
+    }
+  }
+
+  // 3. loom-airflow.
+  items.push(...(await airflow(ctx, args.estateId, action)));
+
+  for (const i of items) out(sanitizeLine(`HOURLY ${action} ${i.kind} ${i.name}: ${i.outcome.toUpperCase()} - ${i.detail}`));
+  const ok = !items.some((i) => i.outcome === 'failed');
+  out(ok
+    ? `HOURLY ${action}: every item reads back at its target, is held with a stated reason, or is absent (read).`
+    : `ERROR: HOURLY ${action} is NOT verified for ${items.filter((i) => i.outcome === 'failed').length} item(s) above.`);
+  return { ok, items };
+}
+
+/**
+ * A guard that re-reads the console state before a mutation. `want` is the state
+ * the estate must still be in; a failed read is a failure, a different state is a
+ * deliberate hold (the operator moved the estate; this run does not fight it).
+ */
+export function consoleStateGuard(readState, want) {
+  return async () => {
+    const s = await readState();
+    if (!s.ok) return { ok: false, failed: true, reason: `the console state could not be re-read before acting (${s.message}); nothing was sent` };
+    const st = s.data?.[FIELD.state];
+    return st === want ? { ok: true } : { ok: false, failed: false, reason: `the estate is now ${JSON.stringify(st ?? null)}, not ${want}; this run does not act against that` };
+  };
+}

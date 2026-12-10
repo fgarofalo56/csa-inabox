@@ -46772,7 +46772,7 @@
             "declaredSinkCount": 2,
             "sinks": [
               {
-                "id": "stdout:member:26",
+                "id": "stdout:member:27",
                 "surface": "stdout",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -46782,7 +46782,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "stderr:member:27",
+                "id": "stderr:member:28",
                 "surface": "stderr",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -46805,7 +46805,7 @@
             "declaredSinkCount": 2,
             "sinks": [
               {
-                "id": "stdout:member:158",
+                "id": "stdout:member:159",
                 "surface": "stdout",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -46815,8 +46815,31 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "stderr:member:159",
+                "id": "stderr:member:160",
                 "surface": "stderr",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              }
+            ]
+          }
+        },
+        {
+          "id": "sec:publication:scripts/estate-power/hourly-compute.mjs#module",
+          "kind": "publication",
+          "provenance": "declared",
+          "label": "scripts/estate-power/hourly-compute.mjs",
+          "facet": {
+            "kind": "publication",
+            "module": "scripts/estate-power/hourly-compute.mjs",
+            "declaredSinkCount": 1,
+            "sinks": [
+              {
+                "id": "stdout:member:423",
+                "surface": "stdout",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
                 "boundary": null,
@@ -54059,6 +54082,11 @@
         {
           "nodeId": "sec:publication:scripts/estate-power/estate-power.mjs#module",
           "codeModuleId": "code:scripts/estate-power/estate-power.mjs",
+          "reason": "repository tooling — run by a developer or by CI, never by a deployed Loom service."
+        },
+        {
+          "nodeId": "sec:publication:scripts/estate-power/hourly-compute.mjs#module",
+          "codeModuleId": "code:scripts/estate-power/hourly-compute.mjs",
           "reason": "repository tooling — run by a developer or by CI, never by a deployed Loom service."
         },
         {

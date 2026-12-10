@@ -185,7 +185,7 @@ inventory with zero rows.
 | `loom-risingwave` | Holds materialized-view and meta state in process; scale-to-zero loses every MV. |
 | `iceberg-catalog`, `loom-unity` | Cold start is 23-30 s against a hard 30 s Front Door ceiling, so the first call after a pause returns a 504; where the durable Postgres store is not wired, scale-to-zero also destroys the catalog. |
 | `loom-activator`, `loom-mirroring` | Background workers with no inbound traffic, pinned to minReplicas 1 on purpose (`admin-plane/main.bicep`). Pausing them silently stops Activator rules and Mirroring replication, and nothing wakes them. |
-| `loom-airflow` | LocalExecutor runs the webserver and the singleton scheduler in one replica pinned to minReplicas 1 (`airflow.bicep`). Pausing it silently stops every cron DAG. |
+| `loom-airflow` | LocalExecutor runs the webserver and the singleton scheduler in one replica pinned to minReplicas 1 (`airflow.bicep`). The console never scales it; the `estate-power` and `estate-idle-autopause` workflows do (minReplicas 0 on pause, the bicep value on resume), see [Hourly-billed compute the workflows keep down](#hourly-billed-compute-the-workflows-keep-down-5691). Cron DAGs do not run while the estate is paused. |
 | `loom-mcp`, `loom-mcp-bridge` | The console calls them synchronously on user request paths (agent flows, MCP server list and test-connection, the External-MCP panel) with a 5 s client timeout. Their wake time from zero is unmeasured, so the first call could report a false timeout; unverified wake time is treated as a reason to hold them out. |
 | `loom-redis-oss` | A shared cache that scales to zero loses every key. |
 | `loom-capacity-broker` | HA-critical admission control (minReplicas 2). |
@@ -322,10 +322,62 @@ The console's state body does not yet carry who paused the estate, so the notice
 (their console variables `CSA_LOOM_GCC_CONSOLE_*` / `CSA_LOOM_IL5_CONSOLE_*` do not
 exist); both are supported-in-code, never exercised.
 
+## Hourly-billed compute the workflows keep down (#5691)
+
+Measured 2026-12-10, three hourly-billed items escaped the pause:
+
+- **Synapse dedicated SQL pool** (`loompool`). The console pause does pause it (it is
+  in the deploy manifest), and it did on 2026-11-29. An operator identity resumed it
+  out of band on 2026-12-01 19:28Z; the estate stayed PAUSED and nothing re-paused it
+  until 2026-12-08 05:04Z (Azure activity log), about $43/day. The idle lane skipped
+  the PAUSED boundary on every run (e.g. run 47260899033: `SKIP (not-running)`), and
+  the console's re-stop covers only PostgreSQL/MySQL.
+- **LHDS stamp AKS** (`rg-csa-loom-health-<stamp>-<region>`). Stamp resources carry
+  `lhds-stamp`, not `loom-estate-id`, so tag discovery never saw them.
+- **`loom-airflow`**, on the never-pause list above.
+
+`scripts/estate-power/hourly-compute.mjs` now covers them. It runs on the Actions
+runner as the deploy service principal, only after the console has verified its own
+pause or resume, and the run is red if any item is not verified:
+
+| When | SQL pool(s) the console names | Every stamp AKS (`rg-csa-loom-health-*` with an `lhds-stamp` tag) | `loom-airflow` (tagged with this estate id) |
+|---|---|---|---|
+| `estate-power` pause, and every idle-lane run that finds the estate PAUSED | paused, read back `Paused` | stopped, read back `Stopped` | minReplicas 0, read back |
+| `estate-power` resume (also when the estate is already RUNNING) | resumed, read back `Online` | started, read back `Running`, then the FHIR Private Link check below | minReplicas set to the `airflow.bicep` value (1), read back |
+
+**FHIR Private Link check after an AKS start.** The Front Door FHIR origin is a
+Private Link Service (`pls-lhds-*`) that AKS creates in the node (`MC_`) resource
+group. After the start, the script finds the Front Door Premium origin
+`lhds-fhir-pls/lhds-pls-origin` that targets a service in that node resource group,
+waits (bounded) for the service to read `Succeeded`, and runs
+`scripts/csa-loom/approve-pls-private-endpoints.sh` with the origin's own request
+message, the same script deploy-health uses. Its exit 0 means the Front Door
+connection is Approved (approved here if it was Pending) and no other connection is
+live; anything else fails the run. A stamp with no `pls-lhds-*` service and no origin
+targeting it is reported "not applicable" (read, not assumed).
+
+Held, with the reason printed: stamps tagged `loom-health-tier=production` or
+`loom-estate-pause=exempt`. Before every mutation the console state is re-read; if
+the estate has moved (for example a resume started while the idle lane re-asserts),
+nothing is sent and the item is reported held. A failed re-read fails the item.
+
+Every az call's exit status is classified (transient, permission, not found, quota,
+config, defect). Reads retry transient failures up to 3 times with backoff; a
+mutation is re-sent only on 429/503, where Azure did not process it. A Resource Graph
+answer that is truncated or unreadable fails the run; it is never read as "nothing
+to pause". The workflow job timeouts are 90 min (`estate-power`) and 75 min (idle
+lane) to fit an AKS stop or start.
+
+**Not covered yet:** the console still shows only its own pause set, so the stamp
+AKS and airflow do not appear in the panel or the banner. The runs' logs and step
+summaries are the record.
+
 ## How to resume
 
-1. Click **Resume** in the banner, or **Resume estate** in the panel; or
-2. run the `estate-power` workflow with `action: resume` for the boundary.
+1. Click **Resume** in the banner, or **Resume estate** in the panel; then run the
+   `estate-power` workflow with `action: resume` so the stamp AKS, the FHIR Private
+   Link check and `loom-airflow` come back (the console button does not do those); or
+2. run the `estate-power` workflow with `action: resume` for the boundary (does both).
 
 ## Clouds
 
