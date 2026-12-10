@@ -72,6 +72,8 @@ const ESTATE_STAND_DOWN_PATHS = [
   'scripts/estate-power/estate-power.mjs',
   'scripts/estate-power/token.mjs',
   'scripts/estate-power/contract.mjs',
+  // imported by estate-power.mjs (#5691: the hourly-billed compute pass after a verified pause/resume)
+  'scripts/estate-power/hourly-compute.mjs',
 ];
 
 /**

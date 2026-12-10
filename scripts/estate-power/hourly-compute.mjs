@@ -75,6 +75,48 @@ export const BUDGET = Object.freeze({
 
 const APPROVE_SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'csa-loom', 'approve-pls-private-endpoints.sh');
 
+// ── power hold ──────────────────────────────────────────────────────────────
+
+/**
+ * A bounded POWER HOLD: tag `loom-power-hold=<ISO-8601 UTC expiry>` on a resource
+ * keeps this module from pausing / stopping / scaling it in until the expiry. Set by
+ * the LHDS lanes that need the stamp up while the admin plane is PAUSED (probes run
+ * ~3.5 h), and by an operator for a work session (power-hold.mjs).
+ */
+export const HOLD_TAG = 'loom-power-hold';
+/** A hold may reach at most this far ahead: a forgotten hold cannot keep a cluster up for a week. */
+export const HOLD_MAX_MS = 12 * 3600e3;
+const HOLD_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,3})?)?Z$/;
+
+/**
+ * PURE. Read a hold tag value at `nowMs`. FAILS TOWARD SAVING MONEY: an absent,
+ * unparseable, expired, or over-cap value is NOT a hold (the last two with a reason,
+ * the garbage and over-cap ones with a warning).
+ * @returns {{held:boolean, until?:string, warning?:string, expired?:boolean}}
+ */
+export function parseHold(value, nowMs) {
+  const v = String(value ?? '').trim();
+  if (v === '') return { held: false };
+  const m = HOLD_RE.exec(v);
+  const t = m ? Date.parse(v) : NaN;
+  if (!m || !Number.isFinite(t) || new Date(t).toISOString().slice(0, 16) !== `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}`) {
+    return { held: false, warning: `${HOLD_TAG}=${JSON.stringify(v.slice(0, 40))} is not an ISO-8601 UTC time (YYYY-MM-DDTHH:MM[:SS]Z); treated as NO hold.` };
+  }
+  if (t <= nowMs) return { held: false, expired: true };
+  if (t - nowMs > HOLD_MAX_MS) {
+    return { held: false, warning: `${HOLD_TAG}=${v} is more than ${HOLD_MAX_MS / 3600e3} h ahead (the cap); treated as NO hold. Set holds with scripts/estate-power/power-hold.mjs, which clamps them.` };
+  }
+  return { held: true, until: new Date(t).toISOString().replace(/\.\d{3}Z$/, 'Z') };
+}
+
+/** PURE. The expiry a hold of `minutes` gets, clamped to the cap. */
+export function holdUntil(minutes, nowMs) {
+  const want = Number(minutes);
+  if (!Number.isFinite(want) || want <= 0) throw new Error('--minutes must be a positive number');
+  const ms = Math.min(want * 60000, HOLD_MAX_MS);
+  return { until: new Date(nowMs + ms).toISOString().replace(/\.\d{3}Z$/, 'Z'), clamped: want * 60000 > HOLD_MAX_MS };
+}
+
 // ── pure helpers ────────────────────────────────────────────────────────────
 
 /**
@@ -233,6 +275,13 @@ async function converge(ctx, p) {
     if (r.state === p.target) {
       return { outcome: sent ? 'done' : 'already', detail: sent ? `${p.label} read back ${p.target} after ${p.verb}.` : `${p.label} already reads ${p.target}; nothing sent.` };
     }
+    // A power hold only blocks the DOWN direction (pause/stop/scale-in). It is read on
+    // EVERY pass, so a hold set while this run waits through Starting is honoured.
+    if (p.holdBlocks && !sent) {
+      const h = parseHold(r.holdTag, ctx.now());
+      if (h.warning) ctx.warn(`${p.label}: ${h.warning}`);
+      if (h.held) return { outcome: 'held', detail: `${p.label} reads ${r.state}: HOLD until ${h.until} (${HOLD_TAG} tag); not ${p.verbPast}.` };
+    }
     if (r.state === p.trigger && !sent) {
       if (ctx.dryRun) return { outcome: 'would', detail: `${p.label} reads ${r.state}; would ${p.verb} it (dry run, nothing sent).` };
       const g = await ctx.guard();
@@ -266,9 +315,10 @@ function sqlPool(ctx, id, action) {
     verb: pause ? 'pause' : 'resume',
     verbPast: pause ? 'paused' : 'resumed',
     budgetMs: BUDGET.sqlPoolMs,
+    holdBlocks: pause,
     read: async () => {
       const r = await restGet(ctx, `${id}?api-version=${API.sqlPool}`, label);
-      return r.ok ? { ok: true, state: String(r.json?.properties?.status ?? 'Unknown') } : r;
+      return r.ok ? { ok: true, state: String(r.json?.properties?.status ?? 'Unknown'), holdTag: tagValue(r.json?.tags, HOLD_TAG) } : r;
     },
     act: () => restSend(ctx, 'post', `${id}/${pause ? 'pause' : 'resume'}?api-version=${API.sqlPool}`, label),
   });
@@ -279,7 +329,7 @@ async function readAks(ctx, id, label) {
   if (!r.ok) return r;
   const prov = String(r.json?.properties?.provisioningState ?? '');
   const power = String(r.json?.properties?.powerState?.code ?? '');
-  return { ok: true, state: prov === 'Succeeded' ? power || 'Unknown' : (prov || 'Unknown'), nodeResourceGroup: String(r.json?.properties?.nodeResourceGroup ?? '') };
+  return { ok: true, state: prov === 'Succeeded' ? power || 'Unknown' : (prov || 'Unknown'), nodeResourceGroup: String(r.json?.properties?.nodeResourceGroup ?? ''), holdTag: tagValue(r.json?.tags, HOLD_TAG) };
 }
 
 function aks(ctx, id, action) {
@@ -294,6 +344,7 @@ function aks(ctx, id, action) {
     verb: stop ? 'stop' : 'start',
     verbPast: stop ? 'stopped' : 'started',
     budgetMs: stop ? BUDGET.aksStopMs : BUDGET.aksStartMs,
+    holdBlocks: stop,
     read: () => readAks(ctx, id, label),
     act: () => restSend(ctx, 'post', `${id}/${stop ? 'stop' : 'start'}?api-version=${API.aks}`, label),
   });
@@ -389,13 +440,15 @@ async function airflow(ctx, estateId, action) {
       verb: `set minReplicas ${desired}`,
       verbPast: 'scaled',
       budgetMs: BUDGET.airflowMs,
+      holdBlocks: action === 'pause',
       read: async () => {
         const g = await restGet(ctx, url, label);
         if (!g.ok) return g;
+        const holdTag = tagValue(g.json?.tags, HOLD_TAG);
         const prov = String(g.json?.properties?.provisioningState ?? '');
-        if (prov === 'InProgress') return { ok: true, state: 'InProgress' };
+        if (prov === 'InProgress') return { ok: true, state: 'InProgress', holdTag };
         const min = Number(g.json?.properties?.template?.scale?.minReplicas ?? 0);
-        return { ok: true, state: min === desired && prov === 'Succeeded' ? `min=${desired}` : 'other' };
+        return { ok: true, state: min === desired && prov === 'Succeeded' ? `min=${desired}` : 'other', holdTag };
       },
       act: () => restSend(ctx, 'patch', url, label, { properties: { template: { scale: { minReplicas: desired } } } }),
     });
@@ -412,7 +465,9 @@ async function airflow(ctx, estateId, action) {
  * @returns {Promise<{ok:boolean, items:object[]}>}
  */
 export async function runHourlyCompute(args, deps = {}) {
+  const out = deps.out ?? ((s) => process.stdout.write(`${s}\n`));
   const ctx = {
+    warn: (s) => out(`::warning::${sanitizeLine(s)}`),
     spawn: deps.spawn ?? defaultSpawn,
     sleep: deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))),
     now: deps.now ?? (() => Date.now()),
@@ -420,7 +475,6 @@ export async function runHourlyCompute(args, deps = {}) {
     dryRun: args.dryRun === true,
     approveScript: deps.approveScript ?? APPROVE_SCRIPT,
   };
-  const out = deps.out ?? ((s) => process.stdout.write(`${s}\n`));
   const action = args.action;
   if (action !== 'pause' && action !== 'resume') throw new Error(`hourly-compute action must be pause or resume, got ${action}`);
   const items = [];
@@ -472,4 +526,97 @@ export function consoleStateGuard(readState, want) {
     const st = s.data?.[FIELD.state];
     return st === want ? { ok: true } : { ok: false, failed: false, reason: `the estate is now ${JSON.stringify(st ?? null)}, not ${want}; this run does not act against that` };
   };
+}
+
+// ── setting and clearing a hold (power-hold.mjs, the LHDS lanes) ────────────
+
+const TAGS_API = '2021-04-01';
+const tagsUrl = (id) => `${id}/providers/Microsoft.Resources/tags/default?api-version=${TAGS_API}`;
+
+function holdCtx(deps) {
+  return {
+    spawn: deps.spawn ?? defaultSpawn,
+    sleep: deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))),
+    now: deps.now ?? (() => Date.now()),
+    guard: async () => ({ ok: true }),
+    warn: () => {},
+    dryRun: false,
+  };
+}
+
+/**
+ * Resolve the target(s): an explicit resource id, or every stamp AKS (lhds-stamp tag)
+ * in the named `rg-csa-loom-health-*` resource group. Returns {ok, ids} | {ok:false, message}.
+ */
+export async function resolveHoldTargets({ resourceId, stampRg }, deps = {}) {
+  const ctx = holdCtx(deps);
+  if (resourceId) {
+    return parseArmId(resourceId) ? { ok: true, ids: [resourceId] } : { ok: false, message: `--resource-id ${JSON.stringify(resourceId)} is not an ARM resource id` };
+  }
+  const rg = String(stampRg ?? '').trim().toLowerCase();
+  if (!/^rg-csa-loom-health-[a-z0-9-]{1,60}$/.test(rg)) return { ok: false, message: `--stamp-rg must name an rg-csa-loom-health-* resource group, got ${JSON.stringify(stampRg ?? null)}` };
+  const q = await graphQuery(ctx, `${stampQuery()} | where resourceGroup =~ '${rg}'`, `the stamp AKS in ${rg}`);
+  if (!q.ok) return { ok: false, message: q.message };
+  const { act, held } = classifyStampClusters(q.rows.filter((r) => String(r?.resourceGroup ?? '').toLowerCase() === rg));
+  return { ok: true, ids: [...act, ...held].map((c) => c.id) };
+}
+
+async function readTag(ctx, id) {
+  const r = await restGet(ctx, tagsUrl(id), `the tags of ${parseArmId(id).name}`);
+  return r.ok ? { ok: true, value: tagValue(r.json?.properties?.tags, HOLD_TAG) } : r;
+}
+
+/**
+ * Set `loom-power-hold` (clamped to the cap) and read it back. With ensureRunning,
+ * an AKS cluster that is Stopped is started and read back Running, so a lane that
+ * assumes a running stamp gets one. The hold is written FIRST where Azure accepts it,
+ * so the idle lane cannot stop the cluster while it starts.
+ * @returns {Promise<{ok:boolean, lines:string[]}>}
+ */
+export async function setHold({ id, minutes, ensureRunning = false }, deps = {}) {
+  const ctx = holdCtx(deps);
+  const name = parseArmId(id).name;
+  const lines = [];
+  const { until, clamped } = holdUntil(minutes, ctx.now());
+  if (clamped) lines.push(`::warning::the requested ${minutes} min hold on ${name} exceeds the ${HOLD_MAX_MS / 3600e3} h cap; clamped to ${until}.`);
+  const isAks = /\/providers\/Microsoft\.ContainerService\/managedClusters\//i.test(id);
+  const writeTag = () => restSend(ctx, 'patch', tagsUrl(id), `the tags of ${name}`, { operation: 'Merge', properties: { tags: { [HOLD_TAG]: until } } });
+  let w = await writeTag();
+  let started = false;
+  if (!w.ok && isAks && ensureRunning) {
+    // A stopped managed cluster can refuse a tag update; start it, then write the hold.
+    lines.push(`writing the hold on ${name} failed (${w.message}); starting the cluster first, then writing it again.`);
+    const s = await aks(ctx, id, 'resume');
+    lines.push(`${s.outcome.toUpperCase()} - ${s.detail}`);
+    if (s.outcome !== 'done' && s.outcome !== 'already') return { ok: false, lines };
+    started = true;
+    w = await writeTag();
+  }
+  if (!w.ok) { lines.push(`ERROR: ${w.message}. REMEDIATION: ${remediation(w.kind, name)}`); return { ok: false, lines }; }
+  const rb = await readTag(ctx, id);
+  if (!rb.ok || rb.value !== until) {
+    lines.push(`ERROR: the hold on ${name} did not read back (${rb.ok ? `read ${JSON.stringify(rb.value)}` : rb.message}); it is NOT established.`);
+    return { ok: false, lines };
+  }
+  lines.push(`HOLD set on ${name} until ${until} (read back).`);
+  if (isAks && ensureRunning && !started) {
+    const s = await aks(ctx, id, 'resume');
+    lines.push(`${s.outcome.toUpperCase()} - ${s.detail}`);
+    if (s.outcome !== 'done' && s.outcome !== 'already') return { ok: false, lines };
+  }
+  return { ok: true, lines };
+}
+
+/** Remove `loom-power-hold` and read back that it is gone. An absent tag is already clear. */
+export async function clearHold({ id }, deps = {}) {
+  const ctx = holdCtx(deps);
+  const name = parseArmId(id).name;
+  const cur = await readTag(ctx, id);
+  if (!cur.ok) return { ok: false, lines: [`ERROR: ${cur.message}. The hold on ${name} was NOT cleared. REMEDIATION: ${remediation(cur.kind, name)}`] };
+  if (cur.value === '') return { ok: true, lines: [`no hold on ${name}; nothing to clear.`] };
+  const d = await restSend(ctx, 'patch', tagsUrl(id), `the tags of ${name}`, { operation: 'Delete', properties: { tags: { [HOLD_TAG]: cur.value } } });
+  if (!d.ok) return { ok: false, lines: [`ERROR: ${d.message}. The hold until ${cur.value} on ${name} stays (it expires on its own). REMEDIATION: ${remediation(d.kind, name)}`] };
+  const rb = await readTag(ctx, id);
+  if (!rb.ok || rb.value !== '') return { ok: false, lines: [`ERROR: the hold on ${name} still reads ${rb.ok ? JSON.stringify(rb.value) : `unknown (${rb.message})`} after the delete.`] };
+  return { ok: true, lines: [`HOLD cleared on ${name} (was until ${cur.value}; read back absent).`] };
 }

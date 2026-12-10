@@ -6,7 +6,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  AIRFLOW_BICEP_MIN_REPLICAS, BUDGET, classifyAzFailure, classifyStampClusters, runHourlyCompute, sqlPoolIdsFromState,
+  AIRFLOW_BICEP_MIN_REPLICAS, BUDGET, HOLD_MAX_MS, HOLD_TAG, classifyAzFailure, classifyStampClusters, clearHold, holdUntil, parseHold,
+  runHourlyCompute, setHold, sqlPoolIdsFromState,
 } from '../hourly-compute.mjs';
 import { runAutopause } from '../autopause.mjs';
 import { runPower, EXIT } from '../estate-power.mjs';
@@ -44,6 +45,8 @@ function world(over = {}) {
     approveStatus: 0,
     graphOverride: null,
     failOn: null, // (method, url) => result | null
+    tags: {}, // resourceId -> tags object (loom-power-hold lives here)
+    tagRefusedWhenStopped: false,
     ...over,
   };
   const calls = [];
@@ -64,15 +67,28 @@ function world(over = {}) {
       return OKR({ totalRecords: data.length, count: data.length, data });
     }
     const base = url.split('?')[0];
-    if (base === POOL_ID && method === 'get') return OKR({ properties: { status: w.pool } });
+    const tagsOf = (id) => w.tags[id] ?? {};
+    if (base.endsWith('/providers/Microsoft.Resources/tags/default')) {
+      const id = base.slice(0, -'/providers/Microsoft.Resources/tags/default'.length);
+      if (method === 'get') return OKR({ properties: { tags: tagsOf(id) } });
+      if (w.tagRefusedWhenStopped && w.aks[id] === 'Stopped') return ERR('OperationNotAllowed: managed cluster is stopped (Conflict 409)');
+      const t = { ...tagsOf(id) };
+      for (const [k, v] of Object.entries(body.properties.tags)) {
+        if (body.operation === 'Merge') t[k] = v;
+        else if (body.operation === 'Delete' && t[k] === v) delete t[k];
+      }
+      w.tags[id] = t;
+      return OKR({ properties: { tags: t } });
+    }
+    if (base === POOL_ID && method === 'get') return OKR({ tags: tagsOf(POOL_ID), properties: { status: w.pool } });
     if (base === `${POOL_ID}/pause`) { w.pool = 'Paused'; return OKR(null); }
     if (base === `${POOL_ID}/resume`) { w.pool = 'Online'; return OKR(null); }
     for (const id of Object.keys(w.aks)) {
-      if (base === id && method === 'get') return OKR({ properties: { provisioningState: 'Succeeded', powerState: { code: w.aks[id] }, nodeResourceGroup: id === AKS1 ? NODE_RG : `MC_${id.split('/')[4]}` } });
+      if (base === id && method === 'get') return OKR({ tags: tagsOf(id), properties: { provisioningState: 'Succeeded', powerState: { code: w.aks[id] }, nodeResourceGroup: id === AKS1 ? NODE_RG : `MC_${id.split('/')[4]}` } });
       if (base === `${id}/stop`) { w.aks[id] = 'Stopped'; return OKR(null); }
       if (base === `${id}/start`) { w.aks[id] = 'Running'; return OKR(null); }
     }
-    if (base === AIRFLOW_ID && method === 'get') return OKR({ properties: { provisioningState: 'Succeeded', template: { scale: { minReplicas: w.airflowMin } } } });
+    if (base === AIRFLOW_ID && method === 'get') return OKR({ tags: tagsOf(AIRFLOW_ID), properties: { provisioningState: 'Succeeded', template: { scale: { minReplicas: w.airflowMin } } } });
     if (base === AIRFLOW_ID && method === 'patch') { w.airflowMin = body.properties.template.scale.minReplicas; return OKR({}); }
     if (base.endsWith('/providers/Microsoft.Network/privateLinkServices')) return OKR({ value: base.includes(NODE_RG) ? w.plsList : [] });
     if (base.startsWith(FD_ID) && base.includes('/origins/')) return w.origin ? OKR(w.origin) : ERR('Not Found({"error":{"code":"NotFound"}})');
@@ -282,3 +298,108 @@ test('estate-power resume: hourly-compute runs AFTER the verified resume, and it
     assert.equal(code, want);
   }
 });
+
+// ── power hold (loom-power-hold) ─────────────────────────────────────────────
+const T0 = Date.parse('2026-10-13T12:00:00Z'); // fakeClock() start
+const iso = (ms) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
+
+test('a FUTURE hold skips the AKS stop, the pool pause and the airflow scale-in, and logs HOLD until', async () => {
+  // Breaks if the hold is ignored: a stop/pause POST or an airflow PATCH would be sent (counts 1, not 0).
+  const until = iso(T0 + 2 * 3600e3);
+  const wd = world();
+  for (const id of [AKS1, AKS2, POOL_ID, AIRFLOW_ID]) wd.w.tags[id] = { [HOLD_TAG]: until };
+  const r = await run('pause', wd);
+  assert.equal(posts(wd.calls, '/stop').length, 0);
+  assert.equal(posts(wd.calls, '/sqlPools/loompool/pause').length, 0);
+  assert.equal(patches(wd.calls).length, 0);
+  assert.equal(r.item('aks', 'aks-lhds-dev01').outcome, 'held');
+  assert.match(r.lines.join('\n'), new RegExp(`HOLD until ${until}`));
+  assert.equal(r.ok, true, 'a held item is not a failure');
+});
+
+test('a hold does NOT block the up direction: resume still starts a held, Stopped cluster', async () => {
+  // Breaks if holdBlocks is applied to resume (no start POST).
+  const wd = world({ aks: { [AKS1]: 'Stopped' } });
+  wd.w.clusterRows = wd.w.clusterRows.slice(0, 1);
+  wd.w.tags[AKS1] = { [HOLD_TAG]: iso(T0 + 3600e3) };
+  await run('resume', wd);
+  assert.equal(posts(wd.calls, '/aks-lhds-dev01/start').length, 1);
+});
+
+test('an EXPIRED hold, a GARBAGE value and an OVER-CAP value do not skip the stop (fail toward saving money)', async () => {
+  // Breaks if any of these is honoured as a hold (stop count 0), or garbage/over-cap is silent (no ::warning::).
+  for (const [value, warns] of [[iso(T0 - 60e3), false], ['next tuesday', true], ['2026-13-40T99:00Z', true], [iso(T0 + HOLD_MAX_MS + 3600e3), true]]) {
+    const wd = world();
+    wd.w.clusterRows = wd.w.clusterRows.slice(0, 1);
+    wd.w.tags[AKS1] = { [HOLD_TAG]: value };
+    const r = await run('pause', wd);
+    assert.equal(posts(wd.calls, '/aks-lhds-dev01/stop').length, 1, `value ${value} must not hold`);
+    assert.equal(r.lines.some((l) => l.startsWith('::warning::') && l.includes(HOLD_TAG)), warns, `warning for ${value}`);
+  }
+});
+
+test('parseHold / holdUntil: boundary values', () => {
+  // Breaks if `<=` becomes `<` (a hold expiring NOW would hold) or the clamp is dropped (until = T0 + 15 h).
+  assert.equal(parseHold(iso(T0), T0).held, false, 'a hold expiring exactly now is expired');
+  assert.equal(parseHold(iso(T0 + 1000), T0).held, true);
+  assert.equal(parseHold(iso(T0 + HOLD_MAX_MS), T0).held, true, 'exactly the cap is allowed');
+  assert.equal(parseHold('', T0).held, false);
+  const c = holdUntil(900, T0);
+  assert.equal(c.until, iso(T0 + HOLD_MAX_MS));
+  assert.equal(c.clamped, true);
+  assert.deepEqual(holdUntil(60, T0), { until: iso(T0 + 3600e3), clamped: false });
+});
+
+test('setHold writes the clamped tag, reads it back, and starts a Stopped cluster; clearHold removes it', async () => {
+  // Breaks if the read-back is skipped (a refused write would report ok), ensure-running is dropped (cluster stays Stopped),
+  // or clear leaves the tag (read back non-empty).
+  const clock = fakeClock();
+  const wd = world({ aks: { [AKS1]: 'Stopped' }, tagRefusedWhenStopped: true });
+  const s = await setHold({ id: AKS1, minutes: 2000, ensureRunning: true }, { spawn: wd.spawn, sleep: clock.sleep, now: clock.now });
+  assert.equal(s.ok, true, s.lines.join(' | '));
+  assert.equal(wd.w.aks[AKS1], 'Running');
+  assert.equal(wd.w.tags[AKS1][HOLD_TAG], iso(T0 + HOLD_MAX_MS), 'clamped to the cap');
+  assert.match(s.lines.join('\n'), /clamped/);
+  const c = await clearHold({ id: AKS1 }, { spawn: wd.spawn, sleep: clock.sleep, now: clock.now });
+  assert.equal(c.ok, true);
+  assert.equal(wd.w.tags[AKS1][HOLD_TAG], undefined);
+  const refused = world({ failOn: (m, u) => (m === 'patch' && u.includes('/tags/default') ? ERR('AuthorizationFailed (403)') : null) });
+  const f = await setHold({ id: POOL_ID, minutes: 60 }, { spawn: refused.spawn, sleep: clock.sleep, now: clock.now });
+  assert.equal(f.ok, false);
+});
+
+// Static wiring: every LHDS lane that needs the stamp sets the hold BEFORE its first cluster call and clears it under always().
+const LANES = ['deploy-health.yml', 'lhds-fhir-crud-probe.yml', 'lhds-dicom-probe.yml', 'lhds-tenant-destroy.yml'];
+// deploy-health's `az deployment sub create` PUTs the stamp AKS; the probes reach the cluster through `az aks command invoke`
+// (--aks-name / the probe runners); tenant destroy removes engines on it through the control plane.
+const CLUSTER_CALL = /az aks |--aks-name|aks-apply-manifest|lhds-[a-z-]+-probe-run\.mjs|health-tenant-destroy\.mjs|az deployment sub create/;
+for (const lane of LANES) {
+  test(`${lane}: power hold set before the first cluster call, cleared under always()`, () => {
+    // Breaks if the set step moves after (or is removed from before) the first cluster call, or the clear loses always().
+    const src = fs.readFileSync(path.join(ROOT, '.github/workflows', lane), 'utf8');
+    const lines = src.split(/\r?\n/); // CRLF-safe: `.` does not match \r, so a CRLF checkout would blind the `if:` read
+    const code = lines.map((l) => (l.trim().startsWith('#') ? '' : l));
+    const setAt = code.findIndex((l) => /power-hold\.mjs set /.test(l) && /--ensure-running/.test(l));
+    const callAt = code.findIndex((l) => CLUSTER_CALL.test(l));
+    assert.ok(setAt >= 0, 'a power-hold set --ensure-running step exists');
+    assert.ok(callAt >= 0, 'positive control: the lane has a recognisable cluster call');
+    assert.ok(setAt < callAt, `set at line ${setAt + 1} must precede the first cluster call at line ${callAt + 1}`);
+    const clearAt = code.findIndex((l) => /power-hold\.mjs clear /.test(l));
+    assert.ok(clearAt > callAt, 'a clear runs after the cluster work');
+    // The governing `if:` is the clear step's own (8 spaces, inside `      - name:`), else its job's (4 spaces).
+    let gov = '';
+    let i = clearAt;
+    for (; i >= 0 && !/^ {6}- /.test(code[i]); i -= 1) { const m = /^ {8}if: (.*)$/.exec(code[i]); if (m) gov = m[1]; }
+    if (i >= 0) { const m = /^ {8}if: (.*)$/.exec(code[i].replace(/^ {6}- /, '        ')); if (m) gov = m[1]; }
+    if (!gov) {
+      for (; i >= 0 && !/^ {2}[a-z0-9_-]+:\s*$/.test(code[i]); i -= 1) { const m = /^ {4}if: (.*)$/.exec(code[i]); if (m) gov = m[1]; }
+    }
+    assert.match(gov, /always\(\)/, `the clear is governed by always(), got ${JSON.stringify(gov)}`);
+    const jobStart = code.slice(0, clearAt).map((l, i) => (/^ {2}[a-z0-9_-]+:\s*$/.test(l) ? i : -1)).filter((i) => i >= 0).pop();
+    if (/^ {2}release-power-hold:/.test(code[jobStart])) {
+      const jobs = code.slice(code.findIndex((l) => /^jobs:\s*$/.test(l))).map((l) => /^ {2}([a-z0-9_-]+):\s*$/.exec(l)).filter(Boolean).map((m) => m[1]).filter((j) => j !== 'release-power-hold');
+      const needs = /needs: \[([^\]]*)\]/.exec(code.slice(jobStart, clearAt).join('\n'))[1].split(',').map((s) => s.trim());
+      assert.deepEqual([...needs].sort(), [...jobs].sort(), 'the release job waits for every other job');
+    }
+  });
+}

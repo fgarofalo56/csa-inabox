@@ -368,6 +368,45 @@ answer that is truncated or unreadable fails the run; it is never read as "nothi
 to pause". The workflow job timeouts are 90 min (`estate-power`) and 75 min (idle
 lane) to fit an AKS stop or start.
 
+**Power hold: keeping one of them up on purpose.** LHDS probes deliberately run while
+the admin plane is PAUSED (the DICOM kill-criterion run is about 3.5 h), and an
+operator may resume the pool for a work session. A tag
+`loom-power-hold=<ISO-8601 UTC expiry>` (for example `2026-12-10T22:00Z`) on the SQL
+pool, a stamp AKS or `loom-airflow` stops the pause and the idle lane from pausing,
+stopping or scaling it in until the expiry. The log says `HOLD until <ts>`. It never
+blocks the up direction (resume still starts a held cluster). These do not hold, and
+the item is paused as usual:
+
+- an expired value;
+- a value that is not ISO-8601 UTC (logged as a `::warning::`);
+- a value more than 12 h ahead (logged as a `::warning::`).
+
+This way a forgotten or mistyped hold costs nothing.
+
+Set and clear holds with the helper, which clamps to 12 h and reads the tag back:
+
+```bash
+# a 4 h work session on the SQL pool
+node scripts/estate-power/power-hold.mjs set --resource-id <pool resource id> --minutes 240
+# the stamp AKS, started if Stopped
+node scripts/estate-power/power-hold.mjs set --stamp-rg rg-csa-loom-health-dev01-centralus --minutes 240 --ensure-running
+node scripts/estate-power/power-hold.mjs clear --stamp-rg rg-csa-loom-health-dev01-centralus
+```
+
+Each LHDS lane that needs the stamp sets the hold on the stamp AKS before its first
+cluster call. The hold covers the job timeouts plus a margin, and the step starts the
+cluster if it is Stopped. Each lane clears the hold under `always()`:
+
+| Lane | Hold | Released by |
+|---|---|---|
+| `deploy-health` (full runs) | 150 min | a step at the end of the deploy job |
+| `lhds-fhir-crud-probe` | 390 min | the `release-power-hold` job |
+| `lhds-dicom-probe` | 680 min for `kill_criterion`, 390 min for `receipt` | the `release-power-hold` job |
+| `lhds-tenant-destroy` | 60 min | a step at the end of the job |
+
+The G1 gate tenants (`g1-*`) are created outside a workflow, so whoever runs G1 sets
+the hold with the helper.
+
 **Not covered yet:** the console still shows only its own pause set, so the stamp
 AKS and airflow do not appear in the panel or the banner. The runs' logs and step
 summaries are the record.

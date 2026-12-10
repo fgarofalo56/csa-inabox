@@ -150,6 +150,12 @@ jobs:
           echo "STAMP_SUB=$FOUND" >> "$GITHUB_ENV"
           echo "stamp RG $RG found (subscription id withheld from output)"
 
+      # POWER HOLD (#5691): this probe runs while the admin plane is PAUSED, and the idle auto-pause stops the stamp AKS then.
+      # Before the first cluster call: hold it for the sum of the job timeouts + 30 min (capped at 12 h) and start it if Stopped.
+      # Released by the release-power-hold job (always()).
+      - name: Hold the stamp AKS up for this run (loom-power-hold) and start it if Stopped
+        run: node scripts/estate-power/power-hold.mjs set --stamp-rg "rg-csa-loom-health-${STAMP_ID}-${REGION}" --minutes 390 --ensure-running
+
       - name: Pre-install the containerapp CLI extension
         run: |
           set -euo pipefail
@@ -448,3 +454,35 @@ jobs:
           # unset-var-ok: OWNED_FILE
           LHDS_CP_TOKEN="$TOKEN" node scripts/measure/health/lhds-fhir-crud-probe-run.mjs --phase cleanup --owned-file "$OWNED_FILE" \
             --cp-url "$CP_URL" --stamp "$STAMP_ID" --tenant-a "$TENANT_A" --tenant-b "$TENANT_B" --timeout-s 1800
+
+  # POWER HOLD release (#5691): always, after cleanup, so a failed or cancelled run does not keep the stamp up until the hold expires.
+  release-power-hold:
+    name: Release the stamp AKS power hold
+    needs: [create, engines-pinned, publish, probe, cleanup]
+    if: always()
+    runs-on: [self-hosted, loom-aca]
+    timeout-minutes: 15
+    env:
+      STAMP_ID: dev01
+      REGION: centralus
+      SUB: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '20'
+
+      - name: Azure login (Commercial - limitlessdata_deploy SP)
+        uses: azure/login@v2
+        with:
+          creds: |
+            {
+              "clientId": "${{ secrets.AZURE_CLIENT_ID }}",
+              "clientSecret": "${{ secrets.AZURE_CLIENT_SECRET }}",
+              "subscriptionId": "${{ env.SUB }}",
+              "tenantId": "${{ secrets.AZURE_TENANT_ID }}"
+            }
+
+      - name: Clear loom-power-hold on the stamp AKS
+        run: node scripts/estate-power/power-hold.mjs clear --stamp-rg "rg-csa-loom-health-${STAMP_ID}-${REGION}" --missing-ok
