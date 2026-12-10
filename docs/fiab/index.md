@@ -203,7 +203,7 @@ Short, accurate answers to the most common questions:
 | LD-7 | Direct Lake parity | Azure Analysis Services warm-cache materializer (default); Power BI Premium Import Direct-Lake-Shim (opt-in) |
 | LD-8 | IL5 catalog (v1.1) | Apache Atlas on AKS |
 | LD-9 | Mirroring engine | OSS Debezium + Spark Structured Streaming + Delta MERGE |
-| LD-10 | ADX model | Shared cluster per Admin Plane; database per DLZ, with a folder and item-prefixed tables per KQL item. A dedicated per-item database is an explicit opt-in ([ADR fiab-0013](adr/0013-shared-by-default.md)) |
+| LD-10 | ADX model | Shared cluster per Admin Plane; database per DLZ, with a folder and item-prefixed tables per KQL item. A dedicated per-item database is an explicit opt-in ([ADR fiab-0013](adr/0013-shared-by-default.md)) (target; #5614) |
 | LD-11 | Workshops | Federal CoE + Commercial CoE day-one |
 | LD-12 | Industry examples | 8 in v1; 17 in v1.1 |
 | LD-13 | Forward migration | Both directions + hybrid topology first-class |

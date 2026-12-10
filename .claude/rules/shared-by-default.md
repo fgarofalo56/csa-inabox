@@ -1,6 +1,6 @@
 # SHARED BY DEFAULT — dedicated only on explicit opt-in (die-hard rule)
 
-**Effective: 2026-12-08. Scope: every CSA Loom item type, provisioner,
+**Effective: 2026-12-10. Scope: every CSA Loom item type, provisioner,
 auto-bind provider, API route, teardown path and bicep module that places an
 item on a backing Azure service (Event Hubs, ADX, Synapse Spark, Databricks
 compute, and any service added later). All branches, all contributors (human
@@ -9,8 +9,9 @@ because it was the easiest thing to bind is a DEFECT, not a design choice.**
 
 ## The rule
 
-**Backing services are SHARED per admin plane / Data Landing Zone (DLZ).** An
-item gets a slice of the shared object: a consumer group, a folder and its
+**Backing services are SHARED per admin plane / Data Landing Zone (DLZ)**, or
+per a narrower boundary where that boundary is the isolation unit (the Loom
+workspace, for the eventstream hub). An item gets a slice of the shared object: a consumer group, a folder and its
 tables, a session's configuration. An item gets its OWN Azure resource only
 when a user explicitly opts in to dedicated capacity.
 
@@ -54,7 +55,10 @@ The decision record is `docs/fiab/adr/0013-shared-by-default.md`.
    shared hub, the shared database or the shared pool.
 5. **Names stay deterministic and inspectable.** The slice an item owns is
    derived from the item id and recorded in its receipt, so the mapping is read,
-   never guessed (`auto-bind-by-default.md` §2).
+   never guessed. This departs deliberately from `auto-bind-by-default.md` §2
+   (backing object named exactly like the item): display names are mutable and
+   can collide, a shared object holds many items, and the receipt makes the
+   mapping inspectable. See "Relationship to the other rules".
 
 ## Explicitly forbidden
 
@@ -99,6 +103,12 @@ Databricks compute is tracked separately by #5613 (fix PR #5620, merged).
   backing service for you; this rule says WHAT it binds to by default — the
   shared object, not a new one. Dedicated is opt-in and never a gate, so it
   cannot reintroduce a binding step.
+- **Shared slices and `auto-bind-by-default.md` §2 (name-match)**: for a slice
+  inside a shared object, §2 is satisfied by the item's server-owned receipt
+  mapping — display name → item-id-derived slice (consumer-group names, table
+  prefix) — with the display name used as the human-visible label (for example
+  the KQL folder). The shared object itself carries the platform name. A
+  dedicated (opt-in) resource still follows §2 exactly.
 - Reinforces `ux-baseline.md` **G2 (zero day-one gates)**: the dedicated
   opt-in is an option on a working item, not a precondition.
 - `cloud-parity.md` applies unchanged: the shared model and its isolation ship
@@ -123,7 +133,10 @@ grep -rn "upsertSparkPool" apps/fiab-console/app/api
 ```
 
 The first two greps hit per-item creation sites today; the third hits the
-spark-environment publish route. A hit is a candidate violation: triage it at
+spark-environment publish route. The `createDatabase(` hit in
+`apps/fiab-console/lib/install/provisioners/workspace-monitor.ts` is expected
+and allowed: it creates the platform-owned shared database. Bicep-deployed spill
+capacity is planned (#5614), not yet a named module. A hit is a candidate violation: triage it at
 every PR. Once a site is fixed, its grep becomes a regression guard, and a
 clean result proves only that these call names are absent — not that no
 per-item resource is created by another name.

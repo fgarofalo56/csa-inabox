@@ -1,6 +1,7 @@
 # fiab-0013: Shared by default, dedicated on demand
 
 **Status:** Accepted
+**Implementation:** pending #5614
 **Date:** 2026-12-10
 **Locked decision ref:** LD-10
 
@@ -28,7 +29,9 @@ Databricks compute had the same shape and is tracked separately by #5613
 
 ## Decision
 
-**Backing services are shared per Admin Plane / DLZ. A dedicated per-item
+**Backing services are shared per Admin Plane / DLZ, or per a narrower
+boundary where that boundary is the isolation unit (the Loom workspace, for
+the eventstream hub). A dedicated per-item
 resource exists only when a user explicitly opts in.** The binding rule is
 `.claude/rules/shared-by-default.md`.
 
@@ -46,7 +49,7 @@ resource exists only when a user explicitly opts in.** The binding rule is
 
 **Eventstream (Event Hubs).**
 
-- One shared hub per Loom workspace.
+- One shared hub per Loom workspace (the workspace is the isolation unit).
 - A consumer group per eventstream and destination.
 - Every event carries the item id as the user property `loomItemId`; readers
   filter on it, so an item only consumes its own events.
@@ -61,7 +64,9 @@ resource exists only when a user explicitly opts in.** The binding rule is
 
 - The shared DLZ database `loomdb_<domain>`; where no domain database exists,
   the deployment default `LOOM_KUSTO_DEFAULT_DB`.
-- A folder per item, and deterministic table names prefixed from the item id.
+- Deterministic table names prefixed from the item id, in a folder named
+  with the item's display name. The display name → prefix mapping is recorded
+  in the item's `provisioning` receipt.
 - Retention and caching are set as table-level policies, so each item keeps its
   own policy without changing the database's.
 - A server-side table-scope guard limits an item's queries and commands to its
