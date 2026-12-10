@@ -680,6 +680,10 @@ const KILL_CM = 'dcm-kill-tpl';
  * pod still counts; 50 attempts span 2-3 refreshes, so a fresh token has had its chance before the abort.
  */
 export const LOAD_ABORT_AT = 50;
+/** How many 000 attempts print a `KILL noanswer` line with curl's exit code. The causes of the first few are what explains a no-answer run. */
+export const LOAD_NOANSWER_SHOWN = 5;
+/** curl exit codes (curl(1) EXIT CODES) a 000 commonly carries, in words. Any other code is printed as its number only. */
+export const CURL_RC_WORDS = Object.freeze({ 6: 'could not resolve host', 7: 'connection refused', 28: 'timeout', 35: 'TLS handshake failed', 52: 'empty reply', 56: 'receive failure' });
 
 /**
  * The shell the Job pod runs, in the `az aks command invoke` runtime image (kill.sh setup reads it from its own pod and checks curl/date/sleep/cat).
@@ -691,6 +695,9 @@ export const LOAD_ABORT_AT = 50;
  * past 9.2e18 (a clock of 9.2e13 s). The pre-#5555 `printf '%020d'` produced a component with five leading zeros, which the gateway UID grammar rejects.
  * The status is curl's %{http_code}; 000 means no HTTP answer (connect/timeout), kept distinct from every HTTP status. 2xx is ok. Failures are counted
  * per status and every status flip is logged, capped at 20 lines.
+ * A 000 explains itself (deploy-integrity R7, #5675): curl's exit code is captured, and the first LOAD_NOANSWER_SHOWN 000s each print
+ * `KILL noanswer n=<n> rc=<curl exit>`. Only the number is printed; curl's stderr goes to a file under $TMPDIR that is never echoed, and the words for
+ * each code are mapped in JS (CURL_RC_WORDS), never in shell.
  */
 export function renderLoadScript() {
   return `#!/bin/sh
@@ -698,9 +705,11 @@ export function renderLoadScript() {
 set -u
 END=$(( $(date +%s) + DUR ))
 BODY="\${TMPDIR:-/tmp}/lhds-load.$$.body"
-trap 'rm -f "$BODY"' EXIT
+CERR="\${TMPDIR:-/tmp}/lhds-load.$$.err"
+trap 'rm -f "$BODY" "$CERR"' EXIT
 ABORT_AT=${LOAD_ABORT_AT}
-n=0; ok=0; fail=0; first=0; last=0; lst=none; shown=0; stc=''; prev=''; chg=0
+NA_SHOWN=${LOAD_NOANSWER_SHOWN}
+n=0; ok=0; fail=0; first=0; last=0; lst=none; shown=0; stc=''; prev=''; chg=0; na=0
 counts() {
   seen=' '; line=''
   for s in $stc; do
@@ -715,8 +724,10 @@ while [ "$(date +%s)" -lt "$END" ]; do
   n=$((n + 1)); now=$(date +%s)
   uid="\${PFX}1$(printf '%019d' $((now * 100000 + n)))"
   { cat /tpl/p0; printf '%s' "$uid"; cat /tpl/p1; printf '%s' "$uid"; cat /tpl/p2; } > "$BODY"
-  st=$(curl -sS --max-time 60 -o /dev/null -w '%{http_code}' -X POST -H "@/tok/hdr" -H "Content-Type: $CT" -H 'Accept: application/dicom+json' --data-binary "@$BODY" "$GW/studies" 2>/dev/null) || true
+  rc=0
+  st=$(curl -sS --max-time 60 -o /dev/null -w '%{http_code}' -X POST -H "@/tok/hdr" -H "Content-Type: $CT" -H 'Accept: application/dicom+json' --data-binary "@$BODY" "$GW/studies" 2> "$CERR") || rc=$?
   case "$st" in [0-9][0-9][0-9]) ;; *) st=000 ;; esac
+  if [ "$st" = 000 ] && [ "$na" -lt "$NA_SHOWN" ]; then na=$((na + 1)); echo "KILL noanswer n=$n rc=$rc"; fi
   case "$st" in
   2[0-9][0-9])
     ok=$((ok + 1)); [ "$first" -ne 0 ] || first=$now; last=$now; cur=ok ;;
@@ -791,7 +802,7 @@ sample() {
   jf=$(kubectl get job "$JOB" -n "$NS" -o jsonpath='{.status.failed}' 2> "$TMP.je") || jf=''
   echo "KILL job succeeded=\${js:-0} failed=\${jf:-0}"
   if kubectl logs -n "$NS" "job/$JOB" --tail=400 > "$TMP.o" 2> "$TMP.oe"; then
-    last=''; shown=0; lsl=''; abl=''; sc=0
+    last=''; shown=0; lsl=''; abl=''; sc=0; nas=0
     while IFS= read -r line || [ -n "$line" ]; do
       case "$line" in
         'KILL load '*) last=$line ;;
@@ -799,6 +810,7 @@ sample() {
         'KILL loadstatus '*) lsl=$line ;;
         'KILL abort '*) abl=$line ;;
         'KILL statuschange '*) if [ "$sc" -lt 20 ]; then sc=$((sc + 1)); echo "$line"; fi ;;
+        'KILL noanswer '*) if [ "$nas" -lt ${LOAD_NOANSWER_SHOWN} ]; then nas=$((nas + 1)); echo "$line"; fi ;;
       esac
     done < "$TMP.o"
     [ -z "$abl" ] || echo "$abl"
@@ -893,6 +905,7 @@ const K = {
   loadStatus: /^KILL loadstatus((?: (?:\d{3}|none)=\d{1,7}){1,20})$/,
   abort: /^KILL abort reason=(zero_ok) attempts=(\d{1,7})$/,
   statusChange: /^KILL statuschange n=(\d{1,7}) t=(\d{1,12}) from=(\d{3}|none|ok|start) to=(\d{3}|none|ok)$/,
+  noAnswer: /^KILL noanswer n=(\d{1,7}) rc=(\d{1,3})$/,
   setup: /^KILL setup (?:ok image=([A-Za-z0-9./:@_-]{1,300})|error=(no_namespace|no_image|no_command_image|no_tool_(?:curl|date|sleep|cat)|apply_failed))$/,
   refresh: /^KILL refresh (?:ok|error=(apply_failed))$/,
   final: /^KILL final complete=(yes|no)$/,
@@ -901,7 +914,7 @@ const K = {
 
 /** One kill.sh invocation's log text -> structured evidence. Anything that is not an exact KILL line is ignored and never echoed. */
 export function parseKillLogs(text) {
-  const r = { pods: [], failLines: [], reloads: [], nodeEvents: [], statusChanges: [] };
+  const r = { pods: [], failLines: [], reloads: [], nodeEvents: [], statusChanges: [], noAnswer: [] };
   for (const raw of String(text ?? '').split(/\r?\n/)) {
     const line = raw.trim();
     let m;
@@ -918,12 +931,28 @@ export function parseKillLogs(text) {
     else if ((m = K.loadStatus.exec(line))) r.loadStatus = m[1].trim().split(' ').map((kv) => { const [s, c] = kv.split('='); return { status: s, count: Number(c) }; });
     else if ((m = K.abort.exec(line))) r.abort = { reason: m[1], attempts: Number(m[2]) };
     else if ((m = K.statusChange.exec(line))) r.statusChanges.push({ n: Number(m[1]), t: Number(m[2]), from: m[3], to: m[4] });
+    else if ((m = K.noAnswer.exec(line))) r.noAnswer.push({ n: Number(m[1]), rc: Number(m[2]) });
     else if ((m = K.setup.exec(line))) r.setup = m[1] ? { ok: true, image: m[1] } : { ok: false, error: m[2] };
     else if ((m = K.refresh.exec(line))) r.refresh = m[1] ? { ok: false, error: m[1] } : { ok: true };
     else if ((m = K.final.exec(line))) r.complete = m[1] === 'yes';
     else if ((m = K.cleanup.exec(line))) r.cleanup = m[1];
   }
   return r;
+}
+
+/**
+ * What the 000s were, from the `KILL noanswer` lines: `000 causes: rc=7 x3 (connection refused), rc=28 x2 (timeout)`, in order of first appearance,
+ * plus ` (first N logged of M)` when more 000s were counted than logged. '' when no 000 was counted and none logged; `000 causes: not reported` when
+ * 000s were counted but no noanswer line was read (an older load.sh, or the lines fell outside the sampled log tail).
+ */
+export function noAnswerCauses(fin) {
+  const na = fin?.noAnswer ?? [];
+  const total = (fin?.loadStatus ?? []).find((x) => x.status === '000')?.count;
+  if (!na.length) return total ? '000 causes: not reported' : '';
+  const by = new Map();
+  for (const x of na) by.set(x.rc, (by.get(x.rc) ?? 0) + 1);
+  const list = [...by].map(([rc, k]) => `rc=${rc} x${k}${CURL_RC_WORDS[rc] ? ` (${CURL_RC_WORDS[rc]})` : ''}`).join(', ');
+  return `000 causes: ${list}${total && total > na.length ? ` (first ${na.length} logged of ${total})` : ''}`;
 }
 
 /**
@@ -952,7 +981,8 @@ export function judgeKill({ fin, before, crons, reloads = [], nodeEvents = [], l
     // Counts first: the runner prints this note through redact(.., 600), so the most informative evidence leads.
     const byStatus = fin.loadStatus?.length ? fin.loadStatus.map((x) => `${x.status}=${x.count}`).join(' ') : 'not reported';
     const changes = fin.statusChanges?.length ? fin.statusChanges.slice(0, 10).map((x) => `n=${x.n} ${x.from}->${x.to}`).join(', ') : 'not reported';
-    put('stow_failures', 'fail', `${l.fail} failed STOW(s) of ${l.attempts} attempts (failures by status: ${byStatus}; status changes: ${changes}; last status ${l.lastStatus}; first failures: ${(fin.failLines ?? []).slice(0, 5).map((f) => `n=${f.n} status=${f.status}`).join(', ') || 'none captured'}). Kill criterion needs 0`);
+    const causes = noAnswerCauses(fin);
+    put('stow_failures', 'fail', `${l.fail} failed STOW(s) of ${l.attempts} attempts (failures by status: ${byStatus}${causes ? `; ${causes}` : ''}; status changes: ${changes}; last status ${l.lastStatus}; first failures: ${(fin.failLines ?? []).slice(0, 5).map((f) => `n=${f.n} status=${f.status}`).join(', ') || 'none captured'}). Kill criterion needs 0`);
   }
   else put('stow_failures', 'pass', `0 failed of ${l.attempts}`);
   // restarts: same archive pod uid, restartCount unchanged.
@@ -1353,7 +1383,8 @@ export async function phaseKill(c, deps = {}) {
     const ttl = killTokenTtl({ claims, expiresIn: claims.expiresIn, nowS: Math.floor(now() / 1000) });
     const cad = killRefreshCadence(ttl);
     if (!cad.ok) throw new KillRefused(`UNMEASURED: ${cad.note}. The load was NOT started`);
-    const refreshS = cad.refreshS;
+    let refreshS = cad.refreshS;
+    const unproven = [];
     say(`token life ${ttl} s (exp ${claims?.exp ?? 'unreported'}, expires_in ${claims?.expiresIn ?? 'unreported'}); the Job's token is refreshed every ${refreshS} s through a Kubernetes Secret (worst age at use ~${refreshS + SECRET_PROPAGATION_S} s + mint time); load duration ${c.durationMin} min`);
     const samples = [];
     const rec = (parsed) => { samples.push(parsed); };
@@ -1374,6 +1405,24 @@ export async function phaseKill(c, deps = {}) {
       while (now() + refreshS * 1000 < endMs) {
         await sleep(refreshS * 1000);
         claims = await mint();
+        // #5675 note 4: every re-mint re-derives the cadence from ITS lifetime, so a shorter expires_in shortens the next interval.
+        const at = Math.round((now() - startMs) / 1000);
+        const ttlN = killTokenTtl({ claims, expiresIn: claims.expiresIn, nowS: Math.floor(now() / 1000) });
+        const cadN = killRefreshCadence(ttlN);
+        if (cadN.ok) {
+          if (cadN.refreshS !== refreshS) say(`re-mint at +${at} s: token life ${ttlN} s; refresh cadence ${refreshS} s -> ${cadN.refreshS} s`);
+          refreshS = cadN.refreshS;
+        } else {
+          // An unusable lifetime mid-run. Before any STOW has succeeded, stop exactly as the first mint does (UNMEASURED, cleanup in finally): there is
+          // nothing to keep, and a load whose token validity cannot be shown would only produce 401s nobody can attribute. Once STOWs have succeeded,
+          // stopping would throw away a run that may still be evidence, and it cannot turn into a false PASS: every STOW authenticates, so a token the
+          // cadence failed to keep valid shows up as 401 failures and stow_failures FAILs. So the run continues at the last proven cadence, the new
+          // token is still pushed (it is the freshest one), and the gap is disclosed now AND beside the verdict, never silently ignored.
+          const okSoFar = [...samples].reverse().find((x) => x.load)?.load?.ok ?? 0;
+          if (okSoFar < 1) throw new KillRefused(`UNMEASURED: re-mint at +${at} s: ${cadN.note}. No STOW had succeeded yet, so the load was stopped (same as an unusable first mint); nothing is established`);
+          unproven.push(`+${at} s (${ttlN === undefined ? 'lifetime unknown' : `${ttlN} s`})`);
+          say(`re-mint at +${at} s: ${cadN.note}. ${okSoFar} STOW(s) had already succeeded, so the load continues at the last proven cadence ${refreshS} s; any token this leaves expired fails STOWs with 401 (stow_failures FAILs), so a PASS stays real`);
+        }
         const r = await invoke('refresh', ['kill.sh', 'hdrA']);
         if (r) { rec(r); say(`refresh at +${Math.round((now() - startMs) / 1000)} s: ${r.refresh?.ok ? 'token rewritten' : `FAILED ${r.refresh?.error ?? 'no refresh line'}`}; token exp ${claims?.exp ?? 'unreported'}; load ${r.load ? `attempts=${r.load.attempts} ok=${r.load.ok} fail=${r.load.fail}` : 'no line'}${r.loadStatus?.length ? ` by status ${r.loadStatus.map((x) => `${x.status}=${x.count}`).join(' ')}` : ''}`); }
         // The load script ended itself (fail-fast at zero successes): nothing more can be evidenced, so collect now instead of holding the stamp to endMs.
@@ -1392,6 +1441,7 @@ export async function phaseKill(c, deps = {}) {
         const loadNode = [...samples].reverse().map((x) => x.loadNode).find(Boolean);
         const list = judgeKill({ fin, before, crons, reloads, nodeEvents, lastSeen, windowStartMs: startMs, loadNode });
         for (const x of list) say(`step ${x.step} ${x.verdict.toUpperCase()} ${redact(x.note, 600)}`);
+        if (unproven.length) say(`disclosure: ${unproven.length} re-mint(s) had no usable token lifetime (${unproven.join(', ')}); the cadence stayed at ${refreshS} s, unproven for those tokens; a 401 in stow_failures may be the probe's, not the stamp's`);
         if (fin.refjobs) say(`refresher Jobs still on record: succeeded=${fin.refjobs.succeeded} failed=${fin.refjobs.failed} (history is limited by the CronJob, so this is not a full count)`);
         say(`observed credential rewrite times (CronJob lastSuccessfulTime): ${[...new Set(crons.filter((x) => x !== 'none'))].join(', ') || 'none'}`);
         code = overallCode(list);
