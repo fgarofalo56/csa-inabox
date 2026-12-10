@@ -205,21 +205,24 @@ env:
   # Rollback switch for the build submit path: dispatch with submit_mode=legacy,
   # or set repo variable LOOM_ACR_SUBMIT_MODE=legacy. Default poll.
   SUBMIT_MODE: ${{ inputs.submit_mode || vars.LOOM_ACR_SUBMIT_MODE || 'poll' }}
-  # Build-pool size for the loom-console compile (the only app on the dedicated
-  # pool). Raw value; clamped to 1..4 by `acr-build-pool.mjs clamp` at use.
-  # Commercial defaults to 2; Gov lanes stay at 1 (the same guaranteed
-  # scale-down applies to them, but the 2026-10-21 decision was Commercial).
-  POOL_AGENT_COUNT: ${{ inputs.pool_agent_count || ((inputs.boundary == 'GCC-High' || inputs.boundary == 'IL5') && '1' || '2') }}
+  # Build-pool size. Raw value; clamped to 1..4 by `acr-build-pool.mjs clamp` at use.
+  # 1 on every boundary since #5691 (operator cost decision 2026-12-10): Commercial
+  # routes only loom-console to the pool now (see POOL_APPS_DEFAULT), so a second
+  # S3 agent would bill with nothing to run. Gov was already 1. pool_agent_count
+  # still overrides per dispatch.
+  POOL_AGENT_COUNT: ${{ inputs.pool_agent_count || '1' }}
   BUILD_POOL_NAME: loombuild2
-  # Apps built on the dedicated S3 pool (--agent-pool): the two long poles.
-  # loom-console (Next.js compile, OOMs the 8 GB default agent) and
-  # loom-directlake (Rust release build; sat 52 min queued on the shared default
-  # agents, ACR run cj90w, 2026-10-21). Everything else stays on default agents:
-  # moving all 14 would only re-serialize them behind POOL_AGENT_COUNT agents.
-  # Comma-separated, exact names. Sized with POOL_AGENT_COUNT=2 = one agent per
-  # heavy app (Learn documents S3 = 8 CPU / 16 GB PER INSTANCE and does not state
-  # how many task runs one instance executes concurrently, so we assume 1).
-  POOL_APPS_DEFAULT: loom-console,loom-directlake
+  # Apps built on the dedicated S3 pool (--agent-pool).
+  # loom-console REQUIRES it: the Next.js compile OOMs the 8 GB default agent
+  # (cgroup SIGKILL, runs cjdq..cjdv, 2026-07-16). That is a hard requirement.
+  # loom-directlake (Rust release build) was added 2026-10-21 for LATENCY only
+  # (52 min queued on the shared default agents, ACR run cj90w), not because the
+  # default agent cannot build it. #5691 (operator decision 2026-12-10, Commercial
+  # dev cost cut): Commercial moves loom-directlake back to the shared default
+  # agents and accepts that queue time; Gov (GCC-High / IL5) keeps both on the pool.
+  # Revert per dispatch with pool_apps=loom-console,loom-directlake.
+  # Comma-separated, exact names. Everything else stays on default agents.
+  POOL_APPS_DEFAULT: ${{ (inputs.boundary == 'GCC-High' || inputs.boundary == 'IL5') && 'loom-console,loom-directlake' || 'loom-console' }}
   # Raw operator override: 'default' | 'none' | comma list. Resolved (and
   # shape-validated) by `acr-build-pool.mjs pool-apps`; push runs have no
   # inputs so they get 'default'.

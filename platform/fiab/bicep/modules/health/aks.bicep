@@ -105,6 +105,10 @@ param maintenanceWindow object = {
   utcOffset: '+00:00'
 }
 
+@description('AKS pricing tier (#5691). Standard (the default, every boundary and every non-dev stamp) carries the uptime SLA on the API server; Free has no SLA and suits a dev stamp only. Changing it on a live cluster is an in-place update. Premium is deliberately not offered: it adds LTS, which no stamp uses.')
+@allowed(['Free', 'Standard'])
+param skuTier string = 'Standard'
+
 @description('Tags applied to every resource.')
 param tags object = {}
 
@@ -199,7 +203,7 @@ resource aks 'Microsoft.ContainerService/managedClusters@2025-04-01' = {
   }
   sku: {
     name: 'Base'
-    tier: 'Standard'
+    tier: skuTier
   }
   properties: {
     dnsPrefix: 'lhds-${stampName}'

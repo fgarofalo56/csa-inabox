@@ -22,7 +22,8 @@
 //
 // One stamp = one resource group (ADR-005): rg-csa-loom-health-<stamp>-<region>.
 // healthConfig keys (all optional): dicomEngine (bool, default false; #5555 per-stamp DICOM engine delivery), enginesPoolMin / enginesPoolMax (int, default the
-//   profile's: dev 1 and 3; #5627 autoscaling engines node pool; max 0 omits it), stampName, profile (dev|S|M|L), location,
+//   profile's: dev 1 and 3; #5627 autoscaling engines node pool; max 0 omits it), aksTier ('Free'|'Standard', default Standard;
+//   #5691 Free = no API-server uptime SLA, Commercial dev01 only), stampName, profile (dev|S|M|L), location,
 //   pairedLocation, adminEntraGroupId, vnetAddressPrefix, egressMode
 //   ('firewall'|'loadBalancer'), postgresHa, useAvailabilityZones, kubernetesVersion,
 //   acrLoginServer, extraAllowedFqdns, extraDnsLinkVnetIds, tlsCertificateSecretUri,
@@ -181,6 +182,9 @@ module healthStamp 'modules/health/stamp.bicep' = if (healthDeploy) {
     // #5627: engines node pool bounds; -1 = the profile default (dev: 1 to 3).
     enginesPoolMin: int(healthConfig.?enginesPoolMin ?? -1)
     enginesPoolMax: int(healthConfig.?enginesPoolMax ?? -1)
+    // #5691: AKS pricing tier; Standard (uptime SLA) unless the params file says exactly 'Free' (Commercial dev01 only). Any other value,
+    // a typo included, lands on Standard: the safe direction is the SLA, never the cheaper tier.
+    aksSkuTier: string(healthConfig.?aksTier ?? 'Standard') == 'Free' ? 'Free' : 'Standard'
     tags: tags
   }
 }

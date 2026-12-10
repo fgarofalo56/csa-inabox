@@ -117,6 +117,10 @@ param enginesPoolMin int = -1
 @maxValue(100)
 param enginesPoolMax int = -1
 
+@description('AKS pricing tier (#5691). Standard (default) = uptime SLA; Free = no SLA, for a Commercial dev stamp only. health.bicep forwards healthConfig.aksTier.')
+@allowed(['Free', 'Standard'])
+param aksSkuTier string = 'Standard'
+
 @description('Tags applied to every resource.')
 param tags object = {}
 
@@ -418,6 +422,7 @@ module aks 'aks.bicep' = {
     isolateSystemPool: p.isolateSystemPool
     adminGroupObjectIds: empty(adminEntraGroupId) ? [] : [adminEntraGroupId]
     workspaceId: law.id
+    skuTier: aksSkuTier
     tags: stampTags
   }
 }

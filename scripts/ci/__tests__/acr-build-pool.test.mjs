@@ -156,34 +156,46 @@ test('workflow: scale-up uses the clamped shared count, never a literal --count 
     assert.doesNotMatch(J[j], /agentpool update/, `${j}: no direct az scale; the scripted acquire/release own every scale call`);
   }
 });
-test('workflow: POOL_AGENT_COUNT defaults 2 for Commercial and 1 for Gov', () => {
+// #5691 (operator decision 2026-12-10): one pool agent on every boundary. Breaking values: a `|| '2'` (or any
+// boundary branch) back in the expression; a default other than '1'; dropping the pool_agent_count override.
+test('workflow: POOL_AGENT_COUNT defaults to 1 on every boundary, overridable per dispatch', () => {
   const line = /^ {2}POOL_AGENT_COUNT: (.*)$/m.exec(text);
   assert.ok(line, 'env POOL_AGENT_COUNT must exist');
-  assert.match(line[1], /'GCC-High'/);
-  assert.match(line[1], /'IL5'/);
-  assert.match(line[1], /&& '1' \|\| '2'/, 'Gov -> 1, otherwise 2');
+  assert.equal(line[1].trim(), "${{ inputs.pool_agent_count || '1' }}", 'POOL_AGENT_COUNT must be the dispatch override, else 1');
 });
 
 // ---- routing: exactly the declared heavy images use the pool -------------
-const HEAVY = ['loom-console', 'loom-directlake'];
-const poolApps = () => {
-  const m = /^ {2}POOL_APPS_DEFAULT: (.*)$/m.exec(text);
-  assert.ok(m, 'env POOL_APPS_DEFAULT must exist');
-  return m[1].trim().split(',').map((x) => x.trim());
+// #5691: loom-console REQUIRES the pool (OOMs the 8 GB default agent). loom-directlake was there for queue latency
+// only, so Commercial moved it back to the shared default agents; Gov (GCC-High / IL5) keeps both.
+// Breaking values: directlake back in the Commercial branch; directlake dropped from the Gov branch; console dropped
+// from either; the branches swapped (Gov would get console-only); a third boundary added to the Gov test.
+const REQUIRED = ['loom-console'];
+const GOV_HEAVY = ['loom-console', 'loom-directlake'];
+const poolAppsByBoundary = () => {
+  const m = /^ {2}POOL_APPS_DEFAULT: \$\{\{ \(inputs\.boundary == 'GCC-High' \|\| inputs\.boundary == 'IL5'\) && '([a-z0-9,-]+)' \|\| '([a-z0-9,-]+)' \}\}$/m.exec(text);
+  assert.ok(m, 'env POOL_APPS_DEFAULT must be the Gov-vs-Commercial expression');
+  const split = (v) => v.split(',').map((x) => x.trim());
+  return { gov: split(m[1]), commercial: split(m[2]) };
 };
-test('routing: POOL_APPS is exactly console + directlake', () => {
-  assert.deepEqual(poolApps(), HEAVY, 'adding or dropping an app in POOL_APPS changes which builds hit the pool');
+test('routing: Commercial pools only loom-console; Gov pools console + directlake', () => {
+  const { gov, commercial } = poolAppsByBoundary();
+  assert.deepEqual(commercial, REQUIRED, 'Commercial POOL_APPS must be exactly loom-console (#5691)');
+  assert.deepEqual(gov, GOV_HEAVY, 'Gov POOL_APPS must stay console + directlake (cloud-parity: the cost cut is Commercial dev only)');
 });
 test('routing: every POOL_APPS name is a real matrix app, and the other apps are NOT routed', () => {
   const names = [...text.matchAll(/\{"name":"([a-z0-9-]+)","ctx"/g)].map((x) => x[1]);
   const all = [...new Set(names)];
   assert.ok(all.length >= 13, `positive control: parsed ${all.length} apps from the default matrix`);
-  for (const h of HEAVY) assert.ok(all.includes(h), `${h} is not in the matrix: a typo routes nothing`);
-  const routed = all.filter((n) => poolApps().includes(n));
-  const unrouted = all.filter((n) => !poolApps().includes(n));
-  assert.deepEqual([...routed].sort(), [...HEAVY].sort());
-  assert.equal(unrouted.length, all.length - HEAVY.length, 'every non-heavy app must stay on default agents');
-  for (const n of ['loom-unity', 'loom-trino', 'loom-migrate']) assert.ok(unrouted.includes(n), `${n} must stay on default agents`);
+  const { gov, commercial } = poolAppsByBoundary();
+  for (const [label, list] of [['commercial', commercial], ['gov', gov]]) {
+    for (const h of list) assert.ok(all.includes(h), `${label}: ${h} is not in the matrix: a typo routes nothing`);
+    const routed = all.filter((n) => list.includes(n));
+    const unrouted = all.filter((n) => !list.includes(n));
+    assert.deepEqual([...routed].sort(), [...list].sort(), label);
+    assert.equal(unrouted.length, all.length - list.length, `${label}: every non-heavy app must stay on default agents`);
+    for (const n of ['loom-unity', 'loom-trino', 'loom-migrate']) assert.ok(unrouted.includes(n), `${label}: ${n} must stay on default agents`);
+  }
+  assert.ok(!commercial.includes('loom-directlake') && all.includes('loom-directlake'), 'Commercial builds loom-directlake on default agents (#5691)');
 });
 test('routing: --agent-pool is applied only through the POOL_APPS case gate', () => {
   const step = J.build;
