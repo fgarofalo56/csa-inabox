@@ -34,7 +34,7 @@ import {
   deletePipeline as synapseDeletePipeline,
 } from '@/lib/azure/synapse-dev-client';
 import { deleteKustoDatabase } from '@/lib/azure/kusto-arm-client';
-import { deleteEventHub } from '@/lib/azure/eventhubs-client';
+import { deleteEventHub, deleteConsumerGroup } from '@/lib/azure/eventhubs-client';
 import { deleteStreamingJob, getJobTags, readAsaConfig } from '@/lib/azure/stream-analytics-client';
 import { asaJobNameForItem } from '@/lib/azure/asa-job-name';
 import { deleteMonitorActivatorRule, LOOM_RULE_TAG_ITEM_ID } from '@/lib/azure/activator-monitor';
@@ -162,9 +162,82 @@ function parseAbfss(url: string): { container: string; path: string } | null {
   return { container: m[1], path: m[2].replace(/\/+$/, '') };
 }
 
-/** The platform-wide workspace-monitor ADX database (workspace-monitor.ts MONITOR_DB). */
-function isSharedAdxDatabase(db: string): boolean {
-  return db === (process.env.LOOM_WORKSPACE_MONITOR_DB || 'loomdb_workspace_monitor');
+// ---------------------------------------------------------------------------
+// #5614 - shared backing objects (one Event Hub per workspace, one ADX DB per DLZ)
+// ---------------------------------------------------------------------------
+
+/**
+ * The receipt a provider stamps for a binding onto a SHARED backing object. It
+ * names the shared object (retained by teardown) and ONLY this item's slice of
+ * it (deleted by teardown). Persisted inside `state.provisioning.secondaryIds`,
+ * which is a string map: the auto-bind engine encodes `shared` as `'true'` and
+ * arrays with `encodeIdList`; the readers below accept both the encoded and the
+ * raw form.
+ */
+export interface SharedEventHubReceipt {
+  shared: true;
+  eventHub: string;
+  eventHubNamespace: string;
+  consumerGroups: string[];
+}
+export interface SharedAdxReceipt {
+  shared: true;
+  database: string;
+  tablePrefix: string;
+  folder: string;
+}
+export type SharedBackingReceipt = SharedEventHubReceipt | SharedAdxReceipt;
+
+export type SharedBackingKind = 'adx-database' | 'event-hub';
+
+/** Minimum length of a shared ADX `tablePrefix`; a shorter one is refused (it could match a sibling's tables). */
+export const MIN_SHARED_TABLE_PREFIX = 3;
+
+/** The receipt's explicit sharing marker: true / false, or undefined for a legacy receipt with no `shared` key. */
+export function receiptSharedFlag(receipt?: Record<string, unknown> | null): boolean | undefined {
+  const v = receipt?.shared;
+  if (v === true || v === 'true') return true;
+  if (v === false || v === 'false') return false;
+  return undefined;
+}
+
+/**
+ * Is `name` a backing object other items also use, so deleting it would destroy
+ * their data? A `shared: true` receipt always says yes. Beyond that:
+ *   - event-hub: ONLY the receipt marker. Hub names carry no reserved shape, so
+ *     a name pattern would either miss shared hubs or retain dedicated ones.
+ *   - adx-database: the workspace-monitor DB (LOOM_WORKSPACE_MONITOR_DB, default
+ *     `loomdb_workspace_monitor`), the platform default DB (LOOM_KUSTO_DEFAULT_DB),
+ *     both spellings `loomdb_default` / `loomdb-default`, and every per-DLZ DB
+ *     bicep `landing-zone/adx.bicep` creates (`loomdb_<domain>`). These are
+ *     retained whatever the receipt says, including an explicit `shared: false`.
+ *     Comparison is case-insensitive: a false "shared" is a leak (the #5615
+ *     orphan cleanup finds it), a false "dedicated" is data loss.
+ * NOTE: a per-item DB whose display name sanitises to `loomdb_<x>` (the ADX
+ * rules in backing-name.ts keep `[A-Za-z0-9_]`) matches the per-DLZ shape and
+ * is retained too - deliberately, since a name alone cannot tell them apart.
+ */
+export function isSharedBacking(
+  kind: SharedBackingKind,
+  name: string,
+  receipt?: Record<string, unknown> | null,
+): boolean {
+  if (receiptSharedFlag(receipt) === true) return true;
+  if (kind === 'event-hub') return false;
+  const n = String(name || '').trim().toLowerCase();
+  if (!n) return false;
+  const monitor = (process.env.LOOM_WORKSPACE_MONITOR_DB || 'loomdb_workspace_monitor').trim().toLowerCase();
+  if (n === monitor) return true;
+  const def = (process.env.LOOM_KUSTO_DEFAULT_DB || '').trim().toLowerCase();
+  if (def && n === def) return true;
+  if (n === 'loomdb_default' || n === 'loomdb-default') return true;
+  return /^loomdb_[a-z0-9_]+$/.test(n);
+}
+
+/** The raw receipt map (values may be encoded strings or, from fixtures / older writers, raw arrays and booleans). */
+function rawReceipt(item: TeardownItem): Record<string, unknown> {
+  const s = (provRecord(item) as { secondaryIds?: unknown }).secondaryIds;
+  return s && typeof s === 'object' ? (s as Record<string, unknown>) : {};
 }
 
 /**
@@ -250,6 +323,88 @@ function adfDeleteRecorded(item: TeardownItem, name: string): Promise<void> {
 
 function skip(kind: string, ref: string, reason: string): TeardownResourceResult {
   return { kind, ref, result: 'skipped', error: reason };
+}
+
+type Attempt = (
+  kind: string,
+  ref: string,
+  fn: () => Promise<unknown>,
+  sharedValues?: string[],
+) => Promise<TeardownResourceResult>;
+
+/**
+ * ADX database teardown for one item (#5614). Dedicated -> delete the DB.
+ * Shared (receipt `shared: true`, or a known shared name) -> retain the DB; a
+ * `shared: true` receipt additionally drops ONLY the tables whose name starts
+ * with the recorded `tablePrefix` (>= MIN_SHARED_TABLE_PREFIX chars, else
+ * refused). A Kusto folder is only a grouping label on those tables, so
+ * dropping them empties the item's folder; it is not a separate entity.
+ */
+async function teardownAdxBacking(item: TeardownItem, db: string, attempt: Attempt): Promise<TeardownResourceResult[]> {
+  const receipt = rawReceipt(item);
+  if (!isSharedBacking('adx-database', db, receipt)) {
+    return [await attempt('adx-database', db, () => deleteKustoDatabase(db))];
+  }
+  const out: TeardownResourceResult[] = [];
+  const marked = receiptSharedFlag(receipt) === true;
+  out.push(skip('adx-database', db, marked
+    ? "The recorded ADX database is SHARED (receipt shared: true) by other items; database retained, only this item's prefixed tables are dropped."
+    : 'The recorded ADX database is a shared database (workspace monitor, platform default, or a per-landing-zone loomdb_* database); retained.'));
+  if (!marked) return out;
+  const prefix = typeof receipt.tablePrefix === 'string' ? receipt.tablePrefix.trim() : '';
+  const folder = typeof receipt.folder === 'string' ? receipt.folder.trim() : '';
+  if (prefix.length < MIN_SHARED_TABLE_PREFIX) {
+    out.push(skip('adx-table', `${db}.(prefix '${prefix}')`, `The shared receipt's tablePrefix '${prefix}' is shorter than ${MIN_SHARED_TABLE_PREFIX} characters, so it could match a sibling item's tables; no table was dropped.`));
+    return out;
+  }
+  let tables: string[];
+  try {
+    const { listTables } = await import('@/lib/azure/kusto-client');
+    tables = (await listTables(db)).map((t) => t.name).filter((n) => typeof n === 'string' && n.startsWith(prefix));
+  } catch (e: any) {
+    out.push({ kind: 'adx-table', ref: `${db}.${prefix}*`, result: 'error', error: `Could not list tables in '${db}' (${(e?.message || String(e)).slice(0, 200)}); no table was dropped.` });
+    return out;
+  }
+  if (tables.length === 0) {
+    out.push({ kind: 'adx-table', ref: `${db}.${prefix}*${folder ? ` (folder ${folder})` : ''}`, result: 'not_found' });
+    return out;
+  }
+  for (const t of tables) {
+    out.push(await attempt('adx-table', `${db}.${t}`, async () => {
+      const { executeMgmtCommand, qName } = await import('@/lib/azure/kusto-client');
+      return executeMgmtCommand(db, `.drop table ${qName(t)} ifexists`);
+    }, [`${db}.${t}`]));
+  }
+  return out;
+}
+
+/**
+ * Shared Event Hub slice teardown (#5614): delete ONLY the consumer groups the
+ * receipt records for this item. `$Default` is never deleted, and a receipt
+ * naming a namespace other than the configured one is refused
+ * (deleteConsumerGroup targets the configured namespace, where a same-named hub
+ * is not this item's).
+ */
+async function teardownSharedHubSlice(item: TeardownItem, hub: string, attempt: Attempt): Promise<TeardownResourceResult[]> {
+  const receipt = rawReceipt(item);
+  const cgs = decodeIdList(receipt.consumerGroups);
+  const ns = typeof receipt.eventHubNamespace === 'string' ? receipt.eventHubNamespace.trim() : '';
+  const configured = (process.env.LOOM_EVENTHUB_NAMESPACE || '').trim();
+  if (cgs.length === 0) {
+    return [skip('event-hub-consumer-group', `${hub}/(none)`, 'The shared receipt records no consumer groups for this item; nothing was deleted.')];
+  }
+  if (ns && configured && ns.toLowerCase() !== configured.toLowerCase()) {
+    return [skip('event-hub-consumer-group', `${ns}/${hub}`, `The shared receipt names namespace '${ns}', not the configured '${configured}'; no consumer group was deleted.`)];
+  }
+  const out: TeardownResourceResult[] = [];
+  for (const cg of cgs) {
+    if (cg.toLowerCase() === '$default') {
+      out.push(skip('event-hub-consumer-group', `${hub}/${cg}`, 'The $Default consumer group belongs to the hub, not to an item; not deleted.'));
+      continue;
+    }
+    out.push(await attempt('event-hub-consumer-group', `${hub}/${cg}`, () => deleteConsumerGroup(hub, cg), [`${hub}/${cg}`]));
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -432,11 +587,10 @@ export async function teardownItemBackend(
     case 'kql-database':
     case 'eventhouse': {
       const db = sid(item, 'database') || resourceId(item);
-      if (db && isSharedAdxDatabase(db)) {
-        push(skip('adx-database', db, 'The recorded database is the shared workspace-monitor database; retained.'));
-      } else if (db) {
-        // Deleting the ADX database drops its tables + any child data connections.
-        push(await attempt('adx-database', db, () => deleteKustoDatabase(db)));
+      if (db) {
+        // Dedicated: deleting the ADX database drops its tables + data connections.
+        // Shared (#5614): the database is retained and only this item's slice goes.
+        for (const r of await teardownAdxBacking(item, db, attempt)) push(r);
       } else {
         push(skip('adx-database', '(unknown)', 'No ADX database recorded on the item state.'));
       }
@@ -449,7 +603,11 @@ export async function teardownItemBackend(
       if (hub) {
         // transportHub / eventHub are the hub NAME; ehId is the ARM id — take the leaf.
         const hubName = (hub.includes('/') ? hub.split('/').pop()! : hub).trim();
-        if (hubName) {
+        if (hubName && isSharedBacking('event-hub', hubName, rawReceipt(item))) {
+          // #5614 - one hub per workspace: retain it, delete only this item's consumer groups.
+          push(skip('event-hub', hubName, "The recorded Event Hub is SHARED (receipt shared: true) by other items in the workspace; hub retained, only this item's consumer groups are deleted."));
+          for (const r of await teardownSharedHubSlice(item, hubName, attempt)) push(r);
+        } else if (hubName) {
           push(await attempt('event-hub', hubName, () => deleteEventHub(hubName)));
         } else {
           push(skip('event-hub', hub, 'The recorded Event Hub reference has an empty name segment; nothing was deleted.'));
@@ -685,11 +843,10 @@ export async function teardownItemBackend(
     // --- Workspace monitor → ADX usage/perf database --------------------------
     case 'workspace-monitor': {
       const db = sid(item, 'database') || resourceId(item);
-      if (db && isSharedAdxDatabase(db)) {
-        // The monitor DB is a platform-wide constant (workspace-monitor.ts
-        // MONITOR_DB), not per item: one item's delete must not drop it.
-        push(skip('adx-database', db, 'The workspace-monitor database is shared by the whole platform; retained.'));
-      } else if (db) push(await attempt('adx-database', db, () => deleteKustoDatabase(db)));
+      // The monitor DB is a platform-wide constant (workspace-monitor.ts
+      // MONITOR_DB), not per item: isSharedBacking retains it, like every other
+      // shared ADX database (#5614).
+      if (db) for (const r of await teardownAdxBacking(item, db, attempt)) push(r);
       else push(skip('adx-database', '(unknown)', 'No ADX database recorded on the item state.'));
       break;
     }
