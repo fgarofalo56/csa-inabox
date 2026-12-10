@@ -8,6 +8,8 @@
  * Review round: the old last-3-digit-word status parse turned 'load.sh status parse' RED; `if (false)` for the early stop turned 'phaseKill stops waiting' RED.
  * Kill run 48228606096 follow-up: putting `wget --post-file` back (stub models BusyBox's strlen() send) turned 'load.sh sends the WHOLE binary STOW body'
  * RED at 63 of 705 bytes. The wget status-parse test was retired with wget; 'load.sh status from curl %{http_code}' replaces it.
+ * #5675: `|| rc=$?` back to `|| true` (no exit code recorded) turned 'load.sh records curl's exit code' RED; deleting the per-re-mint
+ * `refreshS = cadN.refreshS` turned 'phaseKill re-derives the cadence' RED; `if (false) throw` for the mid-run unknown ttl turned 'BEFORE any success' RED.
  *
  * Run: node --test scripts/ci/__tests__/lhds-dicom-probe.test.mjs
  */
@@ -866,19 +868,20 @@ const runLoad = (t, { plan, dur, binary = false }) => {
   const parts = binary ? [tpl.p0, tpl.p1, tpl.p2] : ['<P0>', '<P1>', '<P2>'].map((s) => Buffer.from(s));
   parts.forEach((b, i) => writeFileSync(join(d, 'tpl', `p${i}`), b));
   writeFileSync(join(d, 'hdr'), 'Authorization: Bearer t');
-  const cases = plan.map(([st, range]) => `  ${range}) st=${st} ;;`).join('\n');
+  // A third plan element is curl's exit code for that attempt; a 000 without one exits 7, anything else 0.
+  const cases = plan.map(([st, range, rc]) => `  ${range}) st=${st}; rc=${rc ?? (String(st) === '000' ? 7 : 0)} ;;`).join('\n');
   const head = `#!/bin/sh
 n=$(( $(cat "${dp}/count" 2>/dev/null || echo 0) + 1 )); echo $n > "${dp}/count"
 printf '%s\\n' "$*" >> "${dp}/args"
-st=500
+st=500; rc=0
 case $n in
 ${cases}
 esac
 `;
   writeFileSync(join(d, 'curl'), `${head}while [ $# -gt 0 ]; do [ "$1" = --data-binary ] && cp "\${2#@}" "${dp}/bodies/$n"; shift; done
 printf '%s' "$st"
-[ "$st" = 000 ] && exit 7
-exit 0
+[ "$rc" = 0 ] || echo "curl: ($rc) STUB-STDERR-MUST-NOT-BE-ECHOED" >&2
+exit $rc
 `, { mode: 0o755 });
   writeFileSync(join(d, 'wget'), `${head}while [ $# -gt 0 ]; do [ "$1" = --post-file ] && "${node}" -e "const fs=require('fs');const b=fs.readFileSync(process.argv[1]);const z=b.indexOf(0);fs.writeFileSync(process.argv[2],z<0?b:b.subarray(0,z))" "$2" "${dp}/bodies/$n"; shift; done
 case "$st" in 2??) exit 0 ;; esac
@@ -1042,7 +1045,7 @@ test('kill.sh sample forwards the load Job abort, loadstatus and statuschange li
   const d = mkdtempSync(join(tmpdir(), 'dcp-f-')); t.after(() => rmSync(d, { recursive: true, force: true }));
   writeFileSync(join(d, 'kubectl'), `#!/bin/sh
 case "$*" in
-  *"logs -n aks-command job/"*) printf 'KILL statuschange n=1 t=5 from=start to=500\\nKILL abort reason=zero_ok attempts=50\\nKILL loadstatus 500=50\\nKILL load attempts=50 ok=0 fail=50 first_ok=0 last_ok=0 last_status=500 done=1\\n' ;;
+  *"logs -n aks-command job/"*) printf 'KILL noanswer n=1 rc=7\\nKILL statuschange n=1 t=5 from=start to=500\\nKILL abort reason=zero_ok attempts=50\\nKILL loadstatus 500=50\\nKILL load attempts=50 ok=0 fail=50 first_ok=0 last_ok=0 last_status=500 done=1\\n' ;;
   *) exit 1 ;;
 esac
 `, { mode: 0o755 });
@@ -1052,5 +1055,80 @@ esac
   assert.deepEqual(p.abort, { reason: 'zero_ok', attempts: 50 }, r.stdout + r.stderr);
   assert.deepEqual(p.loadStatus, [{ status: '500', count: 50 }]);
   assert.deepEqual(p.statusChanges, [{ n: 1, t: 5, from: 'start', to: '500' }]);
+  assert.deepEqual(p.noAnswer, [{ n: 1, rc: 7 }], 'the noanswer line must be forwarded too (a collector without its case drops it: [])');
   assert.equal(p.load.done, true);
+});
+
+// ---- #5675: a 000 explains itself; the cadence follows every re-mint ------------------------------------------------------------
+
+import { CURL_RC_WORDS, LOAD_NOANSWER_SHOWN, noAnswerCauses } from '../../measure/health/lhds-dicom-probe-run.mjs';
+
+test('load.sh records curl\'s exit code behind each 000 (first 5 only); the stow_failures note names the causes in words; curl stderr is never echoed', (t) => {
+  // n=1-3 refused (7), n=4-5 timeout (28), n=6-7 refused again (past the cap of 5), then 200s. The breaking value is the pre-#5675 line
+  // `2>/dev/null) || true`, which records no exit code: every noanswer line would read rc=0 and the note would name no cause.
+  const x = runLoad(t, { plan: [['000', '[1-3]', 7], ['000', '[45]', 28], ['000', '[67]', 7], [200, '*']], dur: 2 });
+  if (!x) return;
+  const p = x.parsed;
+  assert.equal(LOAD_NOANSWER_SHOWN, 5);
+  assert.deepEqual(p.noAnswer, [{ n: 1, rc: 7 }, { n: 2, rc: 7 }, { n: 3, rc: 7 }, { n: 4, rc: 28 }, { n: 5, rc: 28 }], `${x.r.stdout}`);
+  assert.deepEqual(p.loadStatus, [{ status: '000', count: 7 }], 'positive: all seven 000s are still counted; only the noanswer lines are capped');
+  assert.equal(x.r.stdout.includes('STUB-STDERR'), false, 'curl stderr must never reach the KILL output');
+  assert.ok(x.r.stdout.split('\n').every((l) => l === '' || l.startsWith('KILL ')), `load.sh prints KILL lines only: ${x.r.stdout}`);
+  const v = kv({ fin: { ...p, complete: true, pods: [{ uid: POD, restarts: 0 }] }, before: before(), crons });
+  assert.equal(v.stow_failures.verdict, 'fail');
+  const want = 'failures by status: 000=7; 000 causes: rc=7 x3 (connection refused), rc=28 x2 (timeout) (first 5 logged of 7); status changes:';
+  assert.ok(v.stow_failures.note.includes(want), `want "${want}" in: ${v.stow_failures.note}`);
+});
+
+test('noAnswerCauses: unmapped codes print the number only; 000s with no noanswer line say "not reported"; no 000 at all adds nothing (existing notes unchanged)', () => {
+  assert.equal(noAnswerCauses({ noAnswer: [{ n: 1, rc: 77 }, { n: 2, rc: 6 }], loadStatus: [{ status: '000', count: 2 }] }), `000 causes: rc=77 x1, rc=6 x1 (${CURL_RC_WORDS[6]})`);
+  assert.equal(noAnswerCauses({ noAnswer: [], loadStatus: [{ status: '000', count: 3 }] }), '000 causes: not reported');
+  assert.equal(noAnswerCauses({ noAnswer: [], loadStatus: [{ status: '500', count: 3 }] }), '', 'a run with no 000 must keep the pre-#5675 note byte-for-byte');
+  assert.deepEqual(parseKillLogs('KILL noanswer n=3 rc=28\nKILL noanswer n=4 rc=28 curl: (28) secret\nKILL noanswer n=5 rc=$(id)').noAnswer, [{ n: 3, rc: 28 }], 'strict: trailing text or a non-number is dropped');
+});
+
+/**
+ * phaseKill under stubs where the i-th mint returns ttls[i] as expires_in and the k-th refresh returns logs(k). Returns sleeps, kill.sh actions, output.
+ */
+const phaseKillSeq = async (ttls, refreshLogs) => {
+  let clock = T0; const slept = []; const actions = []; const out = []; let mints = 0; let refreshes = 0;
+  const DONE = 'KILL loadstatus 500=0\nKILL load attempts=60 ok=60 fail=0 first_ok=1 last_ok=2 last_status=none done=1';
+  const exec = async (cmd, args) => {
+    if (args[1] === 'maintenanceconfiguration') return { code: 0, stdout: '[]', stderr: '' };
+    const action = /^sh kill\.sh (\w+)$/.exec(args[args.indexOf('--command') + 1] ?? '')?.[1];
+    actions.push(action);
+    const logs = action === 'setup' ? 'KILL setup ok image=acr.example/pg:1' : action === 'refresh' ? `KILL refresh ok\n${refreshLogs(++refreshes)}`
+      : action === 'final' ? `KILL final complete=yes\nKILL pod uid=${POD} restarts=0\n${DONE}` : action === 'cleanup' ? 'KILL cleanup ok' : '';
+    return { code: 0, stdout: JSON.stringify({ provisioningState: 'Succeeded', exitCode: 0, logs }), stderr: '' };
+  };
+  const mintToken = async (a) => ({ accessToken: `tok-${a.tenant}-${mints}`, clientId: `fc-${a.tenant}`, scope: '', expiresIn: ttls[Math.min(mints++, ttls.length - 1)], claims: { decoded: true, tenantOk: true, issOk: true, expOk: true, aud: 'x' } });
+  const fetchImpl = async () => new Response(JSON.stringify({ data: { status: 'disabled' } }), { status: 200 });
+  const code = await phaseKill({ ...KC(), a: T, b: 'dc-b-1', publicBase: 'https://stamp.example.test', cpUrl: 'https://cp.example.test', cpToken: 'cp', issuerPath: '/auth' },
+    { exec, mintToken, fetchImpl, now: () => clock, sleep: async (ms) => { slept.push(ms); clock += ms; }, out: (s) => out.push(String(s).replace(/^lhds-dicom-probe: /, '')) });
+  return { code, slept, actions, out };
+};
+const DONE_LINE = 'KILL load attempts=60 ok=60 fail=0 first_ok=1 last_ok=2 last_status=none done=1';
+
+test('phaseKill re-derives the cadence from EACH re-mint: 300 s then 240 s expires_in sleeps 100 s then 80 s (a cadence fixed at the first mint sleeps 100 s twice)', async () => {
+  const x = await phaseKillSeq([300, 240], (k) => (k >= 2 ? DONE_LINE : 'KILL load attempts=20 ok=20 fail=0 first_ok=1 last_ok=2 last_status=none done=0'));
+  // killRefreshCadence(240) = max(30, min(900, 90, 80)) = 80; the mutant (refreshS never reassigned) gives [100000, 100000].
+  assert.deepEqual(x.slept, [100_000, 80_000], x.out.join('\n'));
+  assert.ok(x.out.includes('re-mint at +100 s: token life 240 s; refresh cadence 100 s -> 80 s'), x.out.join('\n'));
+  assert.deepEqual(x.actions, ['setup', 'refresh', 'refresh', 'final', 'cleanup']);
+});
+
+test('phaseKill: an unknown lifetime on a re-mint BEFORE any success stops fail-closed (UNMEASURED, exit 2, no final, cleanup still runs)', async () => {
+  const x = await phaseKillSeq([300, undefined], () => 'KILL load attempts=20 ok=0 fail=20 first_ok=0 last_ok=0 last_status=500 done=0');
+  assert.equal(x.code, 2, x.out.join('\n'));
+  assert.deepEqual(x.actions, ['setup', 'cleanup'], 'no refresh with an unproven token and no final sample; cleanup must still run (ignoring the unknown ttl breaks this: refresh follows)');
+  assert.ok(x.out.some((l) => l.startsWith('UNMEASURED: re-mint at +100 s: token lifetime unknown')), x.out.join('\n'));
+  assert.equal(x.out.at(-1), 'VERDICT UNMEASURED');
+});
+
+test('phaseKill: an unknown lifetime on a re-mint AFTER successes keeps the run at the last proven cadence and discloses it beside the verdict', async () => {
+  const x = await phaseKillSeq([300, 300, undefined], (k) => (k >= 2 ? DONE_LINE : 'KILL load attempts=20 ok=20 fail=0 first_ok=1 last_ok=2 last_status=none done=0'));
+  assert.deepEqual(x.slept, [100_000, 100_000], x.out.join('\n'));
+  assert.deepEqual(x.actions, ['setup', 'refresh', 'refresh', 'final', 'cleanup'], 'a run with 20 successes is not discarded');
+  assert.ok(x.out.some((l) => l.startsWith('re-mint at +200 s: token lifetime unknown') && l.includes('20 STOW(s) had already succeeded')), x.out.join('\n'));
+  assert.ok(x.out.some((l) => l.startsWith('disclosure: 1 re-mint(s) had no usable token lifetime (+200 s (lifetime unknown))')), `never silently ignored: ${x.out.join('\n')}`);
 });
