@@ -20,6 +20,12 @@ name: estate-idle-autopause
 #
 # Declared pause: if the boundary is already paused per the console state, or
 # declared in scripts/ci/estate-pause-declaration.json, the policy skips.
+#
+# RE-ASSERT (#5691): when the console state is PAUSED, the run does not just skip.
+# scripts/estate-power/hourly-compute.mjs re-pauses a Synapse dedicated SQL pool
+# resumed out of band (measured: loompool billed 2026-12-01..12-08 under a PAUSED
+# estate), keeps every LHDS stamp AKS stopped and loom-airflow at minReplicas 0. It
+# re-reads the console state before every mutation, so it never fights a resume.
 
 run-name: estate-idle-autopause${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && ' - DRY RUN (no pause sent)' || '' }}
 
@@ -41,7 +47,7 @@ jobs:
     name: Idle auto-pause - Commercial
     # DELIBERATELY LITERAL (PR 4492): the estate pause and resume control must not ride the fleet it can pause.
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 75   # pause poll (20 min) + hourly-compute re-assert: SQL pool (15), AKS stop (20), airflow (10), #5691
     concurrency:
       group: estate-idle-autopause-commercial
       cancel-in-progress: false
@@ -107,7 +113,7 @@ jobs:
     name: Idle auto-pause - GCC-High
     # DELIBERATELY LITERAL (PR 4492): the estate pause and resume control must not ride the fleet it can pause.
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 75   # pause poll (20 min) + hourly-compute re-assert: SQL pool (15), AKS stop (20), airflow (10), #5691
     concurrency:
       group: estate-idle-autopause-gcch
       cancel-in-progress: false

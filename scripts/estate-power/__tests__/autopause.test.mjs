@@ -166,7 +166,9 @@ test('read-activity: unsupported kind and az failure are surfaced, not swallowed
 
 // ── console-side pipeline activity (server-side read; the runner cannot reach a
 // private Synapse endpoint, run 39242926745) ────────────────────────────────
-const azReads = (h) => h.spawn.calls.filter((a) => a[1] === 'rest' || a[1] === 'resource').length;
+// Pipeline-activity reads only: the post-pause hourly-compute pass (#5691) queries
+// Resource Graph after a pause, which is not a re-read of pipeline runs.
+const azReads = (h) => h.spawn.calls.filter((a) => (a[1] === 'rest' && !a.join(' ').includes('Microsoft.ResourceGraph')) || a[1] === 'resource').length;
 
 test('console-sent pipelineActivity ok + no runs => pauses WITHOUT any runner-side az read (the fix)', async () => {
   // Breaks if autopause ignores the console block: the runner read would run

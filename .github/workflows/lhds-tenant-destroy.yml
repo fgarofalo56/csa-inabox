@@ -145,6 +145,13 @@ jobs:
           echo "STAMP_SUB=$FOUND" >> "$GITHUB_ENV"
           echo "stamp RG $RG found (subscription id withheld from output)"
 
+      # POWER HOLD (#5691): the destroy job removes the tenant's engines on the stamp AKS, and this lane runs while the admin
+      # plane is PAUSED, when the idle auto-pause stops that cluster. Hold it for the job timeout + 15 min and start it if
+      # Stopped; released by the always() step at the end of this job.
+      - name: Hold the stamp AKS up for this run (loom-power-hold) and start it if Stopped
+        id: powerhold
+        run: node scripts/estate-power/power-hold.mjs set --stamp-rg "rg-csa-loom-health-${STAMP_ID}-${REGION}" --minutes 60 --ensure-running
+
       # The resolver calls `az containerapp list`; install the extension UP FRONT so a
       # missing extension is a clear failure here, not an "UNKNOWN" verdict from the resolver.
       - name: Pre-install the containerapp CLI extension
@@ -203,3 +210,8 @@ jobs:
           echo '```' >> "$GITHUB_STEP_SUMMARY"
           echo "exit code: $rc (0 = destroy job succeeded, 1 = refused/failed/unverified, 2 = bad input)"
           exit "$rc"
+
+      # POWER HOLD release (#5691): always, so a failed or cancelled run does not keep the stamp up until the hold expires.
+      - name: Release the stamp AKS power hold
+        if: ${{ always() && steps.powerhold.outcome != 'skipped' }}
+        run: node scripts/estate-power/power-hold.mjs clear --stamp-rg "rg-csa-loom-health-${STAMP_ID}-${REGION}" --missing-ok

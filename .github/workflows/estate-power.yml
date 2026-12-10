@@ -8,6 +8,14 @@ name: estate-power
 # owns the snapshot; this workflow authenticates as the deploy SP (Estate.Power
 # app role) and calls POST /api/estate/power. All logic is in scripts/estate-power.
 #
+# HOURLY-BILLED COMPUTE (#5691). After the console VERIFIES its pause or resume,
+# scripts/estate-power/hourly-compute.mjs acts with az as the deploy SP on what the
+# console does not keep down: the Synapse dedicated SQL pool (re-assert), every LHDS
+# stamp AKS in rg-csa-loom-health-* (stop / start, then the FHIR Private Link
+# Service's Front Door connection is verified Approved via
+# scripts/csa-loom/approve-pls-private-endpoints.sh), and loom-airflow (minReplicas
+# 0 / its bicep value). Its failure makes the run red.
+#
 # GCC-High follows deploy-fiab-gcch.yml: the same secrets, the same four
 # sovereign endpoint URLs, `az cloud set --name AzureUSGovernment`, and the same
 # manual-approval environment. Gov actions run ONLY here, never from a workstation.
@@ -121,7 +129,7 @@ jobs:
     if: inputs.boundary == 'Commercial' && needs.precheck.outputs.configured == 'true'
     # DELIBERATELY LITERAL (PR 4492): the estate pause and resume control must not ride the fleet it can pause.
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 90   # console poll (20 min) + hourly compute: AKS stop/start (20-25 min each), FHIR PLS approval (10 min), #5691
     steps:
       - uses: actions/checkout@v7.0.1
 
@@ -159,7 +167,7 @@ jobs:
     if: inputs.boundary == 'GCC-High' && needs.precheck.outputs.configured == 'true'
     # DELIBERATELY LITERAL (PR 4492): the estate pause and resume control must not ride the fleet it can pause.
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 90   # console poll (20 min) + hourly compute: AKS stop/start (20-25 min each), FHIR PLS approval (10 min), #5691
     environment: gcc-high-deploy   # requires manual approval (same gate as deploy-fiab-gcch.yml)
     steps:
       - uses: actions/checkout@v7.0.1

@@ -201,7 +201,7 @@ jobs:
 
   deploy:
     name: ${{ inputs.run_mode == 'full' && 'Deploy' || 'What-if' }} LHDS (${{ inputs.boundary }})
-    needs: [precheck, pause-declaration, estate-gate, approve-gov]
+    needs: [precheck, pause-declaration, stamp-scope, estate-gate, approve-gov]
     # !cancelled() so a failed or skipped gate still reaches the verdict step, which
     # fails closed; without it a gate failure would skip this job and read as a pass.
     # approve-gov is skipped on Commercial and on what-if; a REJECTED approval fails it.
@@ -219,6 +219,7 @@ jobs:
       GATE_RESULT: ${{ needs.estate-gate.result }}
       GATE_STANDDOWN: ${{ needs.estate-gate.outputs.standdown }}
       GATE_STATE: ${{ needs.estate-gate.outputs.state }}
+      STAMP_RG: ${{ needs.stamp-scope.outputs.resource_group }}
       ADMIN_GROUP: ${{ inputs.boundary == 'GCC-High' && secrets.FIAB_GOV_ADMIN_GROUP_ID || secrets.FIAB_ADMIN_GROUP_ID }}
     steps:
       - uses: actions/checkout@v7.0.1
@@ -329,6 +330,15 @@ jobs:
               echo "Nothing was applied. This run is not a deployed SHA and is UNMEASURED, not clean."
             } >> "$GITHUB_STEP_SUMMARY"
           fi
+
+      # POWER HOLD (#5691). The idle auto-pause stops the stamp AKS while the admin plane is PAUSED, and this lane
+      # may apply then (override_estate_pause). Before the first cluster call: tag the stamp AKS loom-power-hold for
+      # the job timeout + 30 min (capped at 12 h) and start it if Stopped. A greenfield stamp has no cluster yet
+      # (--missing-ok). Released in the always() step at the end of this job.
+      - name: Hold the stamp AKS up for this run (loom-power-hold) and start it if Stopped
+        id: powerhold
+        if: ${{ steps.verdict.outputs.standdown != 'true' && inputs.run_mode == 'full' }}
+        run: node scripts/estate-power/power-hold.mjs set --stamp-rg "$STAMP_RG" --minutes 150 --ensure-running --missing-ok
 
       # AUTO-BIND (#5346): the control plane's token audiences used to be typed in by hand, and an empty
       # input gave a GREEN run with no control plane and no TLS (run 44235231240). Same order as the
@@ -1994,3 +2004,8 @@ jobs:
           set -uo pipefail
           echo "::error::The stamp PDP was NOT deployed: ${PDP_REASON:-no reason recorded}. The rest of the lane (infrastructure, TLS, console bind) completed; re-run after fixing the above."
           exit 1
+
+      # POWER HOLD release (#5691): always, so a failed or cancelled run does not keep the stamp up until the hold expires.
+      - name: Release the stamp AKS power hold
+        if: ${{ always() && steps.powerhold.outcome != 'skipped' }}
+        run: node scripts/estate-power/power-hold.mjs clear --stamp-rg "$STAMP_RG" --missing-ok

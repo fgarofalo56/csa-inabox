@@ -24,6 +24,7 @@ import {
   boundaryInfo, parseEnvelope, pauseSetOf, rowsOf,
 } from './contract.mjs';
 import { acquireToken, assertBoundary, defaultSpawn, sanitizeLine, scrub } from './token.mjs';
+import { consoleStateGuard, runHourlyCompute } from './hourly-compute.mjs';
 
 export const EXIT = Object.freeze({ OK: 0, FAILED: 1, USAGE: 2, BOUNDARY: 3 });
 export const MAX_ATTEMPTS = 3;
@@ -256,6 +257,16 @@ export async function runPower(args, deps = {}) {
       + `${FIELD.lastPausedAt}=${p?.[FIELD.lastPausedAt] ?? 'n/a'} ${FIELD.lastResumedAt}=${p?.[FIELD.lastResumedAt] ?? 'n/a'}`);
   };
 
+  // #5691: the hourly-billed compute the console pause does not keep down (Synapse
+  // pool re-assert, LHDS stamp AKS, loom-airflow). Runs only AFTER the console has
+  // verified its own side; a failure here makes the run RED.
+  const hourly = async (action, states, want) => {
+    const estateId = states.map((d) => d?.[FIELD.estateId]).find((x) => typeof x === 'string' && x !== '');
+    const guard = consoleStateGuard(() => call({ action: 'state' }), want);
+    const r = await (deps.hourlyCompute ?? runHourlyCompute)({ action, states, estateId, dryRun: args.dryRun }, { spawn, sleep, now, out, guard });
+    return r.ok ? EXIT.OK : EXIT.FAILED;
+  };
+
   if (args.action === 'state' || args.action === 'preview') {
     const r = await callOrFail({ action: args.action }, false, `action=${args.action}`);
     if (!r) return EXIT.FAILED;
@@ -277,7 +288,7 @@ export async function runPower(args, deps = {}) {
   }
   if (isPause && curState === ESTATE_STATE.paused) {
     const v = verifyPaused(cur.data, []);
-    if (v.ok) { out('already PAUSED and every resource reads back at its expected state; no pause sent.'); return EXIT.OK; }
+    if (v.ok) { out('already PAUSED and every resource reads back at its expected state; no pause sent.'); return hourly('pause', [cur.data], ESTATE_STATE.paused); }
     return fail(EXIT.FAILED, `estate state is PAUSED but not verified: ${v.note}. Nothing was sent.`);
   }
   if (isPause && curState !== ESTATE_STATE.running) {
@@ -285,7 +296,7 @@ export async function runPower(args, deps = {}) {
   }
   if (!isPause && curState === ESTATE_STATE.running) {
     out('estate is already RUNNING per the console; no resume sent.');
-    return EXIT.OK;
+    return hourly('resume', [cur.data], ESTATE_STATE.running);
   }
   if (!isPause && curState !== ESTATE_STATE.paused && curState !== ESTATE_STATE.resumeFailed) {
     return fail(EXIT.FAILED, `estate state is ${JSON.stringify(curState ?? null)}; resume needs PAUSED or RESUME_FAILED. Nothing was sent.`);
@@ -308,7 +319,7 @@ export async function runPower(args, deps = {}) {
 
   if (args.dryRun) {
     out('dry-run: no mutation was sent.');
-    return EXIT.OK;
+    return hourly(args.action, [cur.data, pre.data], isPause ? ESTATE_STATE.running : curState);
   }
 
   const body = { action: args.action };
@@ -339,7 +350,7 @@ export async function runPower(args, deps = {}) {
     if (last.ok) {
       out(`VERIFIED: the console reports ${isPause ? ESTATE_STATE.paused : ESTATE_STATE.running}.`);
       if (lastProgress) for (const p of lastProgress) out(`  - ${p?.[FIELD.rowName]} | ${p?.[FIELD.rowType]} | ${p?.[FIELD.progressPowerState]}`);
-      return EXIT.OK;
+      return hourly(args.action, [pre.data, s.data], isPause ? ESTATE_STATE.paused : ESTATE_STATE.running);
     }
     if (last.terminal || now() >= deadline) break;
     await sleep(POLL_INTERVAL_MS);
