@@ -28,6 +28,7 @@ import {
   type TenantManifest,
 } from './tenant-arm.js';
 import { publicErrorMessage } from '../safe-error.js';
+import { tenantKeySize } from './tenant-key-size.js';
 import { JobFailure, TENANT_ENGINE_GROUP, type JobContext, type JobHandler } from './types.js';
 
 /**
@@ -217,6 +218,8 @@ export function tenantCreateHandler(deps: TenantJobDeps): JobHandler {
       const r = await resolve(ctx, deps, true);
       if (r.tenant.status === 'destroying') throw new JobFailure('tenant_destroying', 'the tenant is being destroyed and cannot be created');
       let manifest: TenantManifest;
+      // #5691: 2048 only for a synthetic probe tenant on Commercial; tenant.bicep applies it at key creation only.
+      const keySize = tenantKeySize(r.stamp.cloud, r.tenant.id);
       try {
         manifest = await deps.arm.deployTenant({
           resourceGroup: r.rg,
@@ -224,11 +227,12 @@ export function tenantCreateHandler(deps: TenantJobDeps): JobHandler {
           displayName: r.tenant.displayName,
           maxStorageGiB: r.tenant.quotas.maxStorageGiB,
           stamp: r.stampManifest,
+          keySize,
         });
       } catch (e) {
         throw classifyArm(e);
       }
-      await ctx.receipt('tenant.deployed', `deployment=lhds-tenant-${r.tenant.id} rg=${r.rg}`);
+      await ctx.receipt('tenant.deployed', `deployment=lhds-tenant-${r.tenant.id} rg=${r.rg} keySize=${keySize}`);
 
       // Readback: every resource must exist AND carry the derived name.
       const expected = expectedResources(manifest, r.stamp.id, r.tenant.id);

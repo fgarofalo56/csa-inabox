@@ -163,6 +163,8 @@ export interface TenantArm {
     displayName: string;
     maxStorageGiB: number;
     stamp: Record<string, unknown>;
+    /** tenant.bicep `keySize` (#5691): tenantKeySize(cloud, slug), 3072 unless a synthetic tenant on Commercial. */
+    keySize: number;
   }): Promise<TenantManifest>;
   readResource(id: string): Promise<ResourceReadback>;
   /** Delete and wait until a read says it is gone. */
@@ -690,7 +692,7 @@ export class RestTenantArm implements TenantArm {
     return { state: 'in_flight', provisioningState: state, polls: reads };
   }
 
-  async deployTenant(i: { resourceGroup: string; slug: string; displayName: string; maxStorageGiB: number; stamp: Json }): Promise<TenantManifest> {
+  async deployTenant(i: { resourceGroup: string; slug: string; displayName: string; maxStorageGiB: number; stamp: Json; keySize: number }): Promise<TenantManifest> {
     const path = this.deploymentPath(i.resourceGroup, tenantDeploymentName(i.slug));
     await this.call('PUT', this.arm(path), this.armScope, 'start tenant deployment', {
       properties: {
@@ -701,6 +703,7 @@ export class RestTenantArm implements TenantArm {
           tenantSlug: { value: i.slug },
           displayName: { value: i.displayName },
           maxStorageGiB: { value: i.maxStorageGiB },
+          keySize: { value: i.keySize },
         },
       },
     });
