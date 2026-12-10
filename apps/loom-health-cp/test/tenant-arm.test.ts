@@ -101,7 +101,7 @@ describe('RestTenantArm', () => {
       { status: 200, body: { properties: { provisioningState: 'Running' } } },
       { status: 200, body: { properties: { provisioningState: 'Succeeded', outputs } } },
     ]);
-    const m = await arm.deployTenant({ resourceGroup: RG, slug: 'a', displayName: 'A', maxStorageGiB: 5, stamp: { s: 1 } });
+    const m = await arm.deployTenant({ resourceGroup: RG, slug: 'a', displayName: 'A', maxStorageGiB: 5, stamp: { s: 1 }, keySize: 2048 });
     expect(m.eventHubId).toBe(HUB);
     expect(m.keyNames).toEqual(['t-a-st-pixel']);
     // Breaks if manifestFromOutputs drops fhirIdentity or reads another field into it (each value is distinct).
@@ -110,19 +110,21 @@ describe('RestTenantArm', () => {
     const put = JSON.parse(calls[0]?.body ?? '{}');
     expect(put.properties.mode).toBe('Incremental'); // Complete would delete the stamp's own resources
     expect(put.properties.parameters.maxStorageGiB.value).toBe(5);
+    // #5691. Breaks if the adapter drops keySize (tenant.bicep then defaults to 3072) or hard-codes it: 2048 is not the default.
+    expect(put.properties.parameters.keySize).toEqual({ value: 2048 });
     expect(calls[0]?.auth).toBe(`Bearer tok:${ARM}/.default`);
   });
 
   it('a Failed deployment surfaces its code; a deployment that never finishes times out', async () => {
     const failed = rig([{ status: 201 }, { status: 200, body: { properties: { provisioningState: 'Failed', error: { code: 'QuotaExceeded', message: 'x' } } } }]);
-    await expect(failed.arm.deployTenant({ resourceGroup: RG, slug: 'a', displayName: 'A', maxStorageGiB: 5, stamp: {} })).rejects.toMatchObject({ code: 'deployment_failed' });
+    await expect(failed.arm.deployTenant({ resourceGroup: RG, slug: 'a', displayName: 'A', maxStorageGiB: 5, stamp: {}, keySize: 3072 })).rejects.toMatchObject({ code: 'deployment_failed' });
     const stuck = rig([{ status: 201 }, { status: 200, body: { properties: { provisioningState: 'Running' } } }]);
-    await expect(stuck.arm.deployTenant({ resourceGroup: RG, slug: 'a', displayName: 'A', maxStorageGiB: 5, stamp: {} })).rejects.toMatchObject({ code: 'deployment_timeout' });
+    await expect(stuck.arm.deployTenant({ resourceGroup: RG, slug: 'a', displayName: 'A', maxStorageGiB: 5, stamp: {}, keySize: 3072 })).rejects.toMatchObject({ code: 'deployment_timeout' });
   });
 
   it('a Succeeded deployment without a tenant output is a failure, not an empty manifest', async () => {
     const { arm } = rig([{ status: 201 }, { status: 200, body: { properties: { provisioningState: 'Succeeded', outputs: {} } } }]);
-    await expect(arm.deployTenant({ resourceGroup: RG, slug: 'a', displayName: 'A', maxStorageGiB: 5, stamp: {} })).rejects.toMatchObject({ code: 'no_outputs' });
+    await expect(arm.deployTenant({ resourceGroup: RG, slug: 'a', displayName: 'A', maxStorageGiB: 5, stamp: {}, keySize: 3072 })).rejects.toMatchObject({ code: 'no_outputs' });
   });
 
   describe('fhirIdentity in the tenant manifest (#5422 decision 9)', () => {
@@ -131,7 +133,7 @@ describe('RestTenantArm', () => {
         { status: 201 },
         { status: 200, body: { properties: { provisioningState: 'Succeeded', outputs: { tenant: { value: { tenantSlug: 'a', fhirIdentity } }, keyIds: { value: [] }, keyNames: { value: [] } } } } },
       ]).arm
-        .deployTenant({ resourceGroup: RG, slug: 'a', displayName: 'A', maxStorageGiB: 5, stamp: {} })
+        .deployTenant({ resourceGroup: RG, slug: 'a', displayName: 'A', maxStorageGiB: 5, stamp: {}, keySize: 3072 })
         .catch((x: unknown) => x);
 
     it('an absent fhirIdentity fails closed with a message that says to redeploy the tenant', async () => {
@@ -237,7 +239,7 @@ describe('ARM refusal diagnostics (#5380)', () => {
   const SCOPE = `/subscriptions/${SUB}/resourceGroups/${RG}/providers/Microsoft.Authorization/roleAssignments/7a1b`;
   const AUTHZ_MSG = `The client '${OID}' with object id '${OID}' does not have authorization to perform action 'Microsoft.Authorization/roleAssignments/write' over scope '${SCOPE}' or the scope is invalid. If access was recently granted, please refresh your credentials.`;
   const put = (canned: Canned) =>
-    rig([canned]).arm.deployTenant({ resourceGroup: RG, slug: 'a', displayName: 'A', maxStorageGiB: 5, stamp: {} }).catch((x: unknown) => x);
+    rig([canned]).arm.deployTenant({ resourceGroup: RG, slug: 'a', displayName: 'A', maxStorageGiB: 5, stamp: {}, keySize: 3072 }).catch((x: unknown) => x);
 
   it('AuthorizationFailed: the job failure names the denied action and scope, and never the client id or the prose', async () => {
     const e = (await put({ status: 403, body: { error: { code: 'AuthorizationFailed', message: AUTHZ_MSG } } })) as ArmError;
@@ -400,7 +402,7 @@ describe('non-ARM HTML 403: fingerprint and bounded retry (#5380)', () => {
   const REF = '20251120T101500Z-17d8c9b4f5b6xyzq';
   const PAGE = '<!DOCTYPE html><html><head><title>403 Forbidden</title></head><body><h1>403 Forbidden</h1><p>Request blocked.</p></body></html>';
   const HTML_403: Canned = { status: 403, text: PAGE, nonJson: true, headers: { 'content-type': 'text/html; charset=utf-8', 'x-azure-ref': REF } };
-  const deploy = (arm: RestTenantArm) => arm.deployTenant({ resourceGroup: RG, slug: 'a', displayName: 'A', maxStorageGiB: 5, stamp: {} });
+  const deploy = (arm: RestTenantArm) => arm.deployTenant({ resourceGroup: RG, slug: 'a', displayName: 'A', maxStorageGiB: 5, stamp: {}, keySize: 3072 });
 
   it('HTML 403 then 200: succeeds on the second attempt and logs the fingerprint of the refused one', async () => {
     const { arm, calls, logs, sleeps } = rig([HTML_403, { status: 200, body: { properties: { outputs: { stamp: { value: { stampName: 'dev01' } } } } } }]);

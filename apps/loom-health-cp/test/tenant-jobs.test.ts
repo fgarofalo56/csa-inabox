@@ -36,6 +36,7 @@ class FakeArm implements TenantArm {
   resources = new Map<string, string>(); // id -> name as ARM reports it
   keys = new Map<string, KeyReadback>();
   deployCalls = 0;
+  deployKeySizes: number[] = []; // #5691: the keySize each deployTenant call was given
   deleteCalls: string[] = [];
   keyOps: string[] = [];
   stampState: 'absent' | 'no_outputs' | 'found' = 'found';
@@ -84,7 +85,8 @@ class FakeArm implements TenantArm {
     const all = [...this.resources.keys()].filter((k) => k.includes('storageAccounts/'));
     return this.storageQuery === 'pixelOnly' ? all.filter((k) => k.includes('/sthpx')) : all;
   }
-  async deployTenant(i: { slug: string }): Promise<TenantManifest> {
+  async deployTenant(i: { slug: string; keySize: number }): Promise<TenantManifest> {
+    this.deployKeySizes.push(i.keySize);
     this.deployCalls++;
     if (this.throwOnDeploy) throw this.throwOnDeploy;
     const n = tenantNames(STAMP, i.slug);
@@ -171,22 +173,23 @@ class FakeArm implements TenantArm {
   }
 }
 
-function setup(stampStatus: StampDoc['status'] = 'healthy', tenantStatus: TenantDoc['status'] = 'creating', fhir?: FhirChain, dicom?: DicomChain) {
+function setup(stampStatus: StampDoc['status'] = 'healthy', tenantStatus: TenantDoc['status'] = 'creating', fhir?: FhirChain, dicom?: DicomChain, opts: { slug?: string; cloud?: StampDoc['cloud'] } = {}) {
+  const slug = opts.slug ?? SLUG;
   const stamps = new MemoryCollection<StampDoc>();
   const tenants = new MemoryCollection<TenantDoc>();
   const jobsStore = new MemoryCollection<JobDoc>();
   const ts = '2026-10-26T00:00:00.000Z';
   stamps.docs.set(STAMP, {
-    id: STAMP, displayName: 'Dev', cloud: 'commercial', region: 'eastus2', class: 'S', status: stampStatus,
+    id: STAMP, displayName: 'Dev', cloud: opts.cloud ?? 'commercial', region: 'eastus2', class: 'S', status: stampStatus,
     baseUrl: 'https://x.example', engineVersions: {}, createdAt: ts, updatedAt: ts, updatedBy: 't', _etag: 'e0',
   });
-  tenants.docs.set(SLUG, {
-    id: SLUG, displayName: 'Acme', stampId: STAMP, status: tenantStatus,
+  tenants.docs.set(slug, {
+    id: slug, displayName: 'Acme', stampId: STAMP, status: tenantStatus,
     quotas: { maxRequestsPerMinute: 10, maxStorageGiB: 100 }, createdAt: ts, updatedAt: ts, updatedBy: 't', _etag: 'e0',
   });
   const arm = new FakeArm();
   const registry = new Registry(stamps, tenants);
-  const runner = new JobRunner(jobsStore, async (_t, i) => i === SLUG, () => {});
+  const runner = new JobRunner(jobsStore, async (_t, i) => i === slug, () => {});
   // A recording sleep: no test waits for real, and the shred poll's waits are observable.
   const sleeps: number[] = [];
   const sleep = async (ms: number) => {
@@ -194,7 +197,7 @@ function setup(stampStatus: StampDoc['status'] = 'healthy', tenantStatus: Tenant
   };
   for (const h of tenantHandlers({ stamps, tenants, registry, arm, sleep, shredReads: 6, shredPollMs: 5000, fhir, dicom })) runner.register(h);
   const run = async (kind: 'tenant.create' | 'tenant.destroy', key: string, input: Record<string, unknown> = {}) => {
-    const { job } = await runner.submit({ kind, subjectType: 'tenant', subjectId: SLUG, idempotencyKey: key, input, requestedBy: 't' });
+    const { job } = await runner.submit({ kind, subjectType: 'tenant', subjectId: slug, idempotencyKey: key, input, requestedBy: 't' });
     await runner.idle();
     return runner.get(job.id);
   };
@@ -969,5 +972,32 @@ describe('dicom.chain_failed names the kind actually chained (W3-4 review)', () 
     const { run } = setup('healthy', 'creating', undefined, chain);
     const job = await run('tenant.create', 'k1');
     expect(JSON.stringify(job.receipts.find((x) => x.step === 'dicom.chain_failed'))).toContain('dicom-tenant.ensure-storage could not be submitted');
+  });
+});
+
+// #5691: the job, not only the pure function, chooses the key size. The seam is what deployTenant receives.
+describe('tenant.create key size (seam: the keySize deployTenant is given)', () => {
+  const D = '202612041200';
+  const create = async (slug: string, cloud: StampDoc['cloud']) => {
+    const s = setup('healthy', 'creating', undefined, undefined, { slug, cloud });
+    const job = await s.run('tenant.create', `ks-${slug}-${cloud}`);
+    expect(job.state, JSON.stringify(job.error)).toBe('succeeded');
+    return { sizes: s.arm.deployKeySizes, deployed: job.receipts.find((r) => r.step === 'tenant.deployed')?.detail ?? '' };
+  };
+
+  it('a synthetic probe tenant on Commercial gets 2048 (breaks if the job always passes 3072)', async () => {
+    const r = await create(`dc-a-${D}`, 'commercial');
+    expect(r.sizes).toEqual([2048]);
+    expect(r.deployed).toMatch(/ keySize=2048$/);
+  });
+
+  it('the SAME synthetic id on a Gov stamp gets 3072 (breaks if the cloud is not consulted: 2048 here)', async () => {
+    expect((await create(`dc-a-${D}`, 'gcc-high')).sizes).toEqual([3072]);
+  });
+
+  it('a real tenant on Commercial gets 3072 (breaks if the synthetic check is dropped: 2048 here)', async () => {
+    const r = await create(SLUG, 'commercial');
+    expect(r.sizes).toEqual([3072]);
+    expect(r.deployed).toMatch(/ keySize=3072$/);
   });
 });
