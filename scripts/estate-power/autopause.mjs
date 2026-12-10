@@ -16,7 +16,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { FIELD, boundaryInfo, pauseSetOf } from './contract.mjs';
+import { ESTATE_STATE, FIELD, boundaryInfo, pauseSetOf } from './contract.mjs';
+import { consoleStateGuard, runHourlyCompute } from './hourly-compute.mjs';
 import { acquireToken, assertBoundary, defaultSpawn, sanitizeLine, scrub } from './token.mjs';
 import { callConsole, endpointUrl, EXIT, runPower } from './estate-power.mjs';
 import { decideIdlePause } from './idle-policy.mjs';
@@ -104,7 +105,19 @@ export async function runAutopause({ boundary, dryRun = false }, deps = {}) {
   const cheap = decideIdlePause({ state, activity: { ok: true, runs: [] }, now: nowDate, declared });
   if (cheap.decision !== 'pause') {
     skip(cheap);
-    return EXIT.OK;
+    if (state[FIELD.state] !== ESTATE_STATE.paused) return EXIT.OK;
+    // RE-ASSERT under a PAUSED estate (#5691). Measured: loompool was resumed out of
+    // band on 2026-12-01 under a PAUSED estate and billed six days, because this lane
+    // skipped and nothing else re-paused it. The same pass keeps the stamp AKS and
+    // loom-airflow down. The guard re-reads the console before each mutation.
+    out(`AUTOPAUSE ${boundary}: estate is PAUSED; re-asserting the hourly-billed compute (Synapse pool, LHDS stamp AKS, loom-airflow).`);
+    const guard = consoleStateGuard(() => callConsole({ url, token: tok.token, body: { action: 'state' }, mutating: false, fetchFn, sleep, boundary }), ESTATE_STATE.paused);
+    const r = await (deps.hourlyCompute ?? runHourlyCompute)(
+      { action: 'pause', states: [state], estateId: state[FIELD.estateId], dryRun },
+      { spawn, sleep, now: deps.now, out, guard },
+    );
+    summary(r.ok ? 'Hourly-billed compute re-asserted paused (see the log for each item).' : '**Hourly-billed compute NOT verified paused** - see the HOURLY lines in the log.');
+    return r.ok ? EXIT.OK : EXIT.FAILED;
   }
 
   // Prefer the console's SERVER-SIDE read: the runner cannot reach a private

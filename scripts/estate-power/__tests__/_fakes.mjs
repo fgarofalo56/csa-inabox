@@ -11,11 +11,16 @@ export const AAS_ID = `/subscriptions/${SUB}/resourceGroups/${RG}/providers/Micr
 export const ADX_ID = `/subscriptions/${SUB}/resourceGroups/${RG}/providers/Microsoft.Kusto/clusters/adx-one`;
 
 /** spawn fake: routes on argv, records every call. */
-export function fakeSpawn({ cloud = 'AzureCloud', accountFails = false, tokenFails = false, rest = null, list = null } = {}) {
+export function fakeSpawn({ cloud = 'AzureCloud', accountFails = false, tokenFails = false, rest = null, list = null, graph = null } = {}) {
   const calls = [];
   const fn = (cmd, args) => {
     calls.push([cmd, ...args]);
     const key = args.slice(0, 2).join(' ');
+    // Resource Graph (hourly-compute discovery, #5691) is routed apart from `rest`, so a
+    // test's pipeline-run handler never answers it. Default: an empty, complete answer.
+    if (args[0] === 'rest' && args.join(' ').includes('Microsoft.ResourceGraph')) {
+      return graph ? graph(args) : { status: 0, stdout: JSON.stringify({ totalRecords: 0, count: 0, data: [] }), stderr: '', error: null };
+    }
     if (key === 'account show') {
       return accountFails
         ? { status: 1, stdout: '', stderr: 'boom', error: null }
