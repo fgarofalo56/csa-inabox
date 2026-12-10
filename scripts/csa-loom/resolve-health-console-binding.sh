@@ -14,9 +14,12 @@
 #   LOOM_HEALTH_DEFAULT_STAMP_ID  <stamp> from that app's resource group rg-csa-loom-health-<stamp>-<region>
 #                                 (health.bicep names the stamp RG that way, so this AGREES with the
 #                                 healthStamp.stampName deploy-health.yml binds)
-#   LOOM_HEALTH_CP_AUDIENCE       api://<appId>; appId from $HEALTH_CP_APP_CLIENT_ID (OPTIONAL repo variable
-#                                 LOOM_HEALTH_CP_APP_CLIENT_ID), else the ONE Entra app named loom-health-cp
-#                                 (the default path: no variable needs to exist)
+#   LOOM_HEALTH_CP_AUDIENCE       api://<appId>; appId from $HEALTH_CP_APP_CLIENT_ID (the caller passes the
+#                                 OPTIONAL repo variable for ITS boundary: LOOM_HEALTH_CP_APP_CLIENT_ID for
+#                                 Commercial, LOOM_HEALTH_CP_APP_CLIENT_ID_GCCH for GCC-High, none for GCC/IL5,
+#                                 #5123), else the ONE Entra app named loom-health-cp (the default path: no
+#                                 variable needs to exist). $HEALTH_CP_APP_VAR_NAME names that variable in
+#                                 messages; unset = LOOM_HEALTH_CP_APP_CLIENT_ID, empty = no variable serves it.
 #
 # This script NEVER fails the deploy it runs ahead of: a health-only value must not take the whole
 # daily admin-plane apply down (deploy-integrity R1). It reports through $GITHUB_OUTPUT instead:
@@ -103,16 +106,18 @@ STAMP=$(printf '%s' "$CPRG" | sed -nE 's/^rg-csa-loom-health-(.+)-[a-z0-9]+$/\1/
 [ -n "$STAMP" ] || unknown "loom-health-cp is in resource group '$CPRG', which does not match rg-csa-loom-health-<stamp>-<region>, so the stamp id is UNKNOWN."
 
 APP="${HEALTH_CP_APP_CLIENT_ID:-}"
-SRC="repository variable LOOM_HEALTH_CP_APP_CLIENT_ID"
+VAR_NAME="${HEALTH_CP_APP_VAR_NAME-LOOM_HEALTH_CP_APP_CLIENT_ID}"
+if [ -n "$VAR_NAME" ]; then SET_VAR="set the repository variable $VAR_NAME"; else SET_VAR="no repository variable serves this boundary"; fi
+SRC="repository variable $VAR_NAME"
 if [ -z "$APP" ]; then
   SRC="Entra lookup by display name loom-health-cp"
   az ad app list --filter "displayName eq 'loom-health-cp'" --query "[].appId" -o json > "$TMP/app.json" 2> "$TMP/app.err"
   RC=$?
-  [ "$RC" = "0" ] || unknown "Could not read Entra to find the app loom-health-cp (az exit $RC: $(head -c 300 "$TMP/app.err")). Whether it exists is UNKNOWN. Optionally set the repository variable LOOM_HEALTH_CP_APP_CLIENT_ID."
+  [ "$RC" = "0" ] || unknown "Could not read Entra to find the app loom-health-cp (az exit $RC: $(head -c 300 "$TMP/app.err")). Whether it exists is UNKNOWN. Optionally $SET_VAR."
   AN=$(jq 'length' "$TMP/app.json" 2> /dev/null)
   printf '%s' "$AN" | grep -Eq '^[0-9]+$' || unknown "The Entra lookup for loom-health-cp returned output that could not be parsed as a JSON list (got '$(head -c 120 "$TMP/app.json")'), so whether the app exists is UNKNOWN."
-  [ "$AN" != "0" ] || unknown "loom-health-cp is deployed ($FQDN) but no Entra app named loom-health-cp was found, so the console audience cannot be resolved. Create the app registration or set the repository variable LOOM_HEALTH_CP_APP_CLIENT_ID."
-  [ "$AN" = "1" ] || unknown "Found $AN Entra apps named loom-health-cp; exactly 1 is required and this lane will not guess. Set the repository variable LOOM_HEALTH_CP_APP_CLIENT_ID to choose."
+  [ "$AN" != "0" ] || unknown "loom-health-cp is deployed ($FQDN) but no Entra app named loom-health-cp was found, so the console audience cannot be resolved. Create the app registration (or $SET_VAR)."
+  [ "$AN" = "1" ] || unknown "Found $AN Entra apps named loom-health-cp; exactly 1 is required and this lane will not guess. To choose: $SET_VAR."
   APP=$(jq -r '.[0]' "$TMP/app.json")
 fi
 printf '%s' "$APP" | grep -Eq "$GUID" || unknown "The control plane app client id from the $SRC is not a GUID."

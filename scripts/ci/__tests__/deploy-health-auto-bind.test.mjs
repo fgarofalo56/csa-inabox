@@ -56,11 +56,11 @@ function sandbox(azBody, step, env, files = {}) {
     env: { ...process.env, PATH: `${d}/bin:${process.env.PATH}`, GITHUB_OUTPUT: `${d}/out.txt`, GITHUB_STEP_SUMMARY: `${d}/summary.md`, BOUNDARY: 'Commercial', ...env },
   });
   const read = (f) => { try { return readFileSync(join(dir, f), 'utf8'); } catch { return ''; } };
-  return { ...r, out: `${r.stdout}\n${r.stderr}`, outputs: read('out.txt'), calls: read('az-calls.log'), summary: read('summary.md') };
+  return { ...r, out: `${r.stdout}\n${r.stderr}`, outputs: read('out.txt'), calls: read('az-calls.log'), summary: read('summary.md'), read };
 }
 
 const resolveStep = 'Resolve the control plane token audiences';
-const base = { RUN_MODE: 'full', AUD_INPUT: '', CP_APP_VAR: '' };
+const base = { RUN_MODE: 'full', AUD_INPUT: '', CP_APP_VAR_COMMERCIAL: '', CP_APP_VAR_GCCH: '' };
 
 test('full run, nothing supplied, Entra finds ZERO loom-health-cp apps: FAILS, never a green no-op', () => {
   const r = sandbox(`echo '[]'`, resolveStep, base);
@@ -90,7 +90,7 @@ test('the dispatch input wins and Entra is never queried; the repo variable beat
   assert.equal(typed.status, 0, typed.out);
   assert.ok(typed.outputs.split('\n').includes('audiences=api://typed'));
   assert.equal(typed.calls, '', 'az must not be called when the input is supplied');
-  const viaVar = sandbox(`echo '["${APP2}"]'`, resolveStep, { ...base, CP_APP_VAR: APP });
+  const viaVar = sandbox(`echo '["${APP2}"]'`, resolveStep, { ...base, CP_APP_VAR_COMMERCIAL: APP });
   assert.equal(viaVar.status, 0, viaVar.out);
   assert.ok(viaVar.outputs.split('\n').includes(`audiences=${APP},api://${APP}`));
   assert.equal(viaVar.calls, '', 'the variable must beat the lookup');
@@ -101,7 +101,7 @@ test('an Entra read that ERRORS says UNKNOWN, not "found 0" (R7), and a non-GUID
   assert.notEqual(r.status, 0);
   assert.match(r.out, /UNKNOWN/);
   assert.doesNotMatch(r.out, /found 0/);
-  const bad = sandbox(`echo '[]'`, resolveStep, { ...base, CP_APP_VAR: 'not-a-guid' });
+  const bad = sandbox(`echo '[]'`, resolveStep, { ...base, CP_APP_VAR_COMMERCIAL: 'not-a-guid' });
   assert.notEqual(bad.status, 0);
   assert.match(bad.out, /is not a GUID/);
 });
@@ -188,4 +188,62 @@ test('R7: the bind step, az list exits 0 with GARBAGE: says UNKNOWN, no count cl
   assert.match(r.out, /could not be parsed.*UNKNOWN/);
   assert.doesNotMatch(r.out, /Found \d* ?Container Apps/);
   assert.doesNotMatch(r.calls, /containerapp update/);
+});
+
+// ── boundary-scoped app id variables (#5123) ─────────────────────────────────────────────────────
+// Commercial and GCC-High are different Entra tenants, so each boundary reads ITS OWN variable and never the
+// other's. APP stands in for the Commercial app id, APP2 for the GCC-High one: distinct values, so a test
+// cannot pass by reading the wrong variable. The stub az is DENIED (the measured GCC-High state, what-if
+// 48463964501), so a variable is the only thing that can resolve.
+// Breaking value: the Commercial id (APP) reaching a GCC-High run. A step that reads one repo-wide variable
+// regardless of boundary (the pre-#5123 shape) resolves APP there, and the "ONLY the Commercial variable"
+// tests go RED.
+const denied = `echo 'Insufficient privileges to complete the operation.' >&2; exit 1`;
+const gcch = { ...base, BOUNDARY: 'GCC-High' };
+
+test('#5123 audiences: GCC-High with ONLY the Commercial variable set resolves NOTHING and fails naming the GCC-High variable', () => {
+  const r = sandbox(denied, resolveStep, { ...gcch, CP_APP_VAR_COMMERCIAL: APP });
+  assert.notEqual(r.status, 0, 'a GCC-High full run with no GCC-High id must fail');
+  assert.ok(!r.outputs.includes(APP), `the Commercial app id leaked into a GCC-High run: ${r.outputs}`);
+  assert.match(r.outputs, /resolved=false/);
+  assert.match(r.out, /::error::could not read Entra.*UNKNOWN.*LOOM_HEALTH_CP_APP_CLIENT_ID_GCCH \(boundary GCC-High\)/);
+  assert.match(r.calls, /ad app list/, 'with no GCC-High variable the step must fall through to the lookup');
+});
+
+test('#5123 audiences: GCC-High with the _GCCH variable set resolves it (not the Commercial one), no Entra call', () => {
+  const r = sandbox(denied, resolveStep, { ...gcch, CP_APP_VAR_COMMERCIAL: APP, CP_APP_VAR_GCCH: APP2 });
+  assert.equal(r.status, 0, r.out);
+  assert.ok(r.outputs.split('\n').includes(`audiences=${APP2},api://${APP2}`), `got: ${r.outputs}`);
+  assert.equal(r.calls, '', 'the variable must beat the (denied) lookup');
+  assert.match(r.out, /resolved from the repository variable LOOM_HEALTH_CP_APP_CLIENT_ID_GCCH /);
+});
+
+test('#5123 audiences: Commercial is unchanged: reads LOOM_HEALTH_CP_APP_CLIENT_ID and never the _GCCH one', () => {
+  const r = sandbox(denied, resolveStep, { ...base, BOUNDARY: 'Commercial', CP_APP_VAR_COMMERCIAL: APP, CP_APP_VAR_GCCH: APP2 });
+  assert.equal(r.status, 0, r.out);
+  assert.ok(r.outputs.split('\n').includes(`audiences=${APP},api://${APP}`), `got: ${r.outputs}`);
+  assert.ok(!r.outputs.includes(APP2), 'the GCC-High id leaked into a Commercial run');
+  const none = sandbox(denied, resolveStep, { ...base, BOUNDARY: 'Commercial', CP_APP_VAR_GCCH: APP2 });
+  assert.notEqual(none.status, 0, 'Commercial with only the GCC-High variable must not resolve it');
+  assert.ok(!none.outputs.includes(APP2), `got: ${none.outputs}`);
+  assert.match(none.out, /LOOM_HEALTH_CP_APP_CLIENT_ID \(boundary Commercial\)/);
+});
+
+const asStep = 'Resolve the authorization-server Entra app client id';
+const asBase = { RUN_MODE: 'full', AS_INPUT: '', AS_VAR_COMMERCIAL: '', AS_VAR_GCCH: '' };
+const cpFile = { 'temp/cp.json': '{}' };
+const asOf = (r) => { try { return JSON.parse(r.read('temp/cp.json')).authAsClientId; } catch { return undefined; } };
+
+test('#5123 AS client id: GCC-High never takes the Commercial variable; its _GCCH variable resolves; Commercial unchanged', () => {
+  const leak = sandbox(denied, asStep, { ...asBase, BOUNDARY: 'GCC-High', AS_VAR_COMMERCIAL: APP }, cpFile);
+  assert.notEqual(leak.status, 0);
+  assert.equal(asOf(leak), undefined, 'the Commercial AS id must not reach a GCC-High controlPlaneConfig');
+  assert.match(leak.out, /UNKNOWN.*LOOM_HEALTH_CP_AS_CLIENT_ID_GCCH \(boundary GCC-High\)/);
+  const ok = sandbox(denied, asStep, { ...asBase, BOUNDARY: 'GCC-High', AS_VAR_COMMERCIAL: APP, AS_VAR_GCCH: APP2 }, cpFile);
+  assert.equal(ok.status, 0, ok.out);
+  assert.equal(asOf(ok), APP2);
+  assert.equal(ok.calls, '');
+  const com = sandbox(denied, asStep, { ...asBase, BOUNDARY: 'Commercial', AS_VAR_COMMERCIAL: APP, AS_VAR_GCCH: APP2 }, cpFile);
+  assert.equal(com.status, 0, com.out);
+  assert.equal(asOf(com), APP, 'Commercial must keep reading LOOM_HEALTH_CP_AS_CLIENT_ID');
 });

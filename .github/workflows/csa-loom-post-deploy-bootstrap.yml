@@ -3012,7 +3012,11 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           AZURE_CLOUD: ${{ ((inputs.boundary == 'GCC-High' || inputs.boundary == 'IL5') && 'AzureUSGovernment') || 'AzureCloud' }}
-          LHDS_CP_APP_CLIENT_ID_OVERRIDE: ${{ vars.LOOM_HEALTH_CP_APP_CLIENT_ID || '' }}
+          # BOUNDARY-SCOPED (#5123): Commercial and GCC-High are different Entra tenants. GCC-High reads
+          # LOOM_HEALTH_CP_APP_CLIENT_ID_GCCH and NEVER the Commercial variable (wrong-tenant audience);
+          # GCC and IL5 have no variable and fall through to the deployed audience below.
+          LHDS_CP_APP_CLIENT_ID_OVERRIDE: ${{ (inputs.boundary == 'Commercial' && vars.LOOM_HEALTH_CP_APP_CLIENT_ID) || (inputs.boundary == 'GCC-High' && vars.LOOM_HEALTH_CP_APP_CLIENT_ID_GCCH) || '' }}
+          LHDS_CP_APP_VAR_NAME: ${{ (inputs.boundary == 'Commercial' && 'LOOM_HEALTH_CP_APP_CLIENT_ID') || (inputs.boundary == 'GCC-High' && 'LOOM_HEALTH_CP_APP_CLIENT_ID_GCCH') || '' }}
           # The CI deploy SP = the identity this job's azure/login step uses for the boundary
           # (operator decision 2026-11-15: it gets HealthCP.Admin + a caller-allowlist entry so
           # CI receipt workflows can call the control plane). Same secret the login step reads.
@@ -3037,13 +3041,15 @@ jobs:
           AS_CLIENT=$(envval LOOM_HEALTH_CP_AS_CLIENT_ID)
           AUDIENCES=$(envval LOOM_HEALTH_CP_AUDIENCE)
           [ -n "$AS_CLIENT" ] || fail "configuration" "loom-health-cp has no LOOM_HEALTH_CP_AS_CLIENT_ID, so there is no authorization-server Entra app to attach the federated credential to. Set controlPlaneConfig.authAsClientId and re-run deploy-health (health.bicep reports it in healthControlPlaneState.authServerMissing)."
-          # The token audience app (carries the HealthCP.* roles): repo var wins, else the first
+          # The token audience app (carries the HealthCP.* roles): the boundary's repo var wins, else the first
           # audience that is a bare GUID or api://<GUID>.
           CP_APP="$LHDS_CP_APP_CLIENT_ID_OVERRIDE"
           if [ -z "$CP_APP" ]; then
             CP_APP=$(printf '%s' "$AUDIENCES" | tr ',' '\n' | sed -E 's#^api://##' | grep -E '^[0-9a-fA-F-]{36}$' | head -n 1 || true)
           fi
-          [ -n "$CP_APP" ] || fail "configuration" "no control-plane app client id: LOOM_HEALTH_CP_AUDIENCE='$AUDIENCES' holds no GUID or api://<GUID>. Set the repo variable LOOM_HEALTH_CP_APP_CLIENT_ID to the app registration that carries the HealthCP roles."
+          if [ -n "${LHDS_CP_APP_VAR_NAME:-}" ]; then CP_HINT="Set the repo variable $LHDS_CP_APP_VAR_NAME (boundary ${{ inputs.boundary }}) to the app registration that carries the HealthCP roles."
+          else CP_HINT="No repo variable serves boundary ${{ inputs.boundary }}; re-run deploy-health with control_plane_audiences naming the app registration that carries the HealthCP roles."; fi
+          [ -n "$CP_APP" ] || fail "configuration" "no control-plane app client id: LOOM_HEALTH_CP_AUDIENCE='$AUDIENCES' holds no GUID or api://<GUID>. $CP_HINT"
           CP_IDENTITY=$(jq -r '[.[0].identity.userAssignedIdentities // {} | to_entries[].value.principalId] | if length==1 then .[0] else "" end' temp/lhds-cp.json)
           [ -n "$CP_IDENTITY" ] || fail "configuration" "loom-health-cp does not have exactly one user-assigned identity, so the federated credential subject is ambiguous."
           # APIM gateway: system-assigned identity. An unreadable list fails; an empty one is "no APIM".

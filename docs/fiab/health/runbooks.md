@@ -8,10 +8,27 @@
 1. Actions, `deploy-health`, Run workflow. Choose `boundary` (Commercial or
    GCC-High) and `run_mode=whatif-only` first.
 2. For `full`: leave `control_plane_audiences` empty. It is resolved for you:
-   the input if typed, else repo variable `LOOM_HEALTH_CP_APP_CLIENT_ID`, else
-   the Entra app `loom-health-cp` by display name (must be exactly one), giving
+   the input if typed, else the boundary's repo variable, else the Entra app
+   `loom-health-cp` by display name (must be exactly one), giving
    `<appId>,api://<appId>`. A full run that cannot resolve it fails; it never
-   deploys without the control plane. After the deploy, the run sets
+   deploys without the control plane. The authorization-server app id
+   (`control_plane_as_client_id`) resolves the same way.
+
+   The repo variables are **boundary-scoped** (#5123), because Commercial and
+   GCC-High are different Entra tenants with different app ids:
+
+   | Boundary | Control-plane app id | Authorization-server app id |
+   |---|---|---|
+   | Commercial | `LOOM_HEALTH_CP_APP_CLIENT_ID` | `LOOM_HEALTH_CP_AS_CLIENT_ID` |
+   | GCC-High (supported-in-code, never exercised with these variables) | `LOOM_HEALTH_CP_APP_CLIENT_ID_GCCH` | `LOOM_HEALTH_CP_AS_CLIENT_ID_GCCH` |
+   | GCC, IL5 | none (Entra lookup only) | none |
+
+   A GCC-High run never reads the Commercial variable: a Commercial app id in a
+   Gov deploy is a wrong-tenant audience. In GCC-High the Entra lookup is denied
+   to the deploy identity (`Insufficient privileges`, what-if run 48463964501),
+   so there the `_GCCH` variables (or the dispatch inputs) are the only path
+   that resolves; with neither, the run fails naming the `_GCCH` variable.
+   After the deploy, the run sets
    `LOOM_HEALTH_CP_URL`, `LOOM_HEALTH_CP_AUDIENCE` and
    `LOOM_HEALTH_DEFAULT_STAMP_ID` on `loom-console` and reads them back. A later
    `deploy-fiab-commercial` used to reset them (#5346). It now carries them:
@@ -19,8 +36,12 @@
    `scripts/csa-loom/resolve-health-console-binding.sh` before the what-if, which
    exports the three values from the deployed estate (the one `loom-health-cp`
    app, its stamp resource group, and the Entra app `loom-health-cp`; the Entra
-   lookup is the default path, and repo variable `LOOM_HEALTH_CP_APP_CLIENT_ID`
-   is an optional override). The script never stops the deploy. If a lookup is
+   lookup is the default path, and the boundary's repo variable from the table
+   above is an optional override: `-commercial` reads
+   `LOOM_HEALTH_CP_APP_CLIENT_ID`, `-gcch` reads
+   `LOOM_HEALTH_CP_APP_CLIENT_ID_GCCH`, `-gcc` and `-il5` read none).
+   The post-deploy bootstrap's LHDS Entra wiring step reads the same
+   boundary-scoped control-plane variable. The script never stops the deploy. If a lookup is
    unknown it keeps the values the live console already carries (a warning); if
    that read also fails the deploy still completes and the run is failed at the
    end naming the reason. Re-run this lane to re-bind. Leave `allow_existing_hub` and

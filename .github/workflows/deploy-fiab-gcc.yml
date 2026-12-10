@@ -645,7 +645,10 @@ jobs:
         id: health_binding
         env:
           AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_GCC_SUBSCRIPTION_ID }}
-          HEALTH_CP_APP_CLIENT_ID: ${{ vars.LOOM_HEALTH_CP_APP_CLIENT_ID || '' }}
+          # GCC is its own tenant: no app id variable serves it, and the Commercial one would be a wrong-tenant
+          # audience (#5123). Empty = the Entra lookup by display name.
+          HEALTH_CP_APP_CLIENT_ID: ''
+          HEALTH_CP_APP_VAR_NAME: ''
         run: |
           set -euo pipefail
           if [ "${CSA_LOOM_TOPOLOGY:-}" = "dlz-attach" ]; then
