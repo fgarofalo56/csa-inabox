@@ -1089,7 +1089,9 @@ jobs:
         if: steps.adx_preflight.outputs.estate_paused != 'true'
         env:
           AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}
-          HEALTH_CP_APP_CLIENT_ID: ${{ vars.LOOM_HEALTH_CP_APP_CLIENT_ID || '' }}
+          # GCC-High is a different Entra tenant from Commercial: its OWN variable, never the Commercial one (#5123).
+          HEALTH_CP_APP_CLIENT_ID: ${{ vars.LOOM_HEALTH_CP_APP_CLIENT_ID_GCCH || '' }}
+          HEALTH_CP_APP_VAR_NAME: LOOM_HEALTH_CP_APP_CLIENT_ID_GCCH
         run: |
           set -euo pipefail
           if [ "${CSA_LOOM_TOPOLOGY:-}" = "dlz-attach" ]; then

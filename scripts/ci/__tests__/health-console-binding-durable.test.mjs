@@ -173,6 +173,65 @@ test('bad arguments are the ONLY non-zero exit', () => {
   assert.equal(r.status, 2);
 });
 
+// ── boundary-scoped app id variable (#5123) ──────────────────────────────────────────────────────
+test('#5123 the UNKNOWN message names the CALLER\'S variable: _GCCH for GCC-High, none for GCC/IL5, the Commercial name when unset', () => {
+  // Breaking value: a hard-coded LOOM_HEALTH_CP_APP_CLIENT_ID in the message tells a GCC-High operator to set
+  // the Commercial variable, i.e. to put a wrong-tenant id into Gov.
+  const gov = run({ cpOut: one, appFail: 'Insufficient privileges' }, { HEALTH_CP_APP_VAR_NAME: 'LOOM_HEALTH_CP_APP_CLIENT_ID_GCCH' });
+  assert.equal(gov.state, 'unknown');
+  assert.match(gov.out, /::error::Could not read Entra.*UNKNOWN\. Optionally set the repository variable LOOM_HEALTH_CP_APP_CLIENT_ID_GCCH\./);
+  const none = run({ cpOut: one, appFail: 'Insufficient privileges' }, { HEALTH_CP_APP_VAR_NAME: '' });
+  assert.match(none.out, /no repository variable serves this boundary/);
+  assert.doesNotMatch(none.out, /set the repository variable/);
+  const com = run({ cpOut: one, appFail: 'Insufficient privileges' }); // HEALTH_CP_APP_VAR_NAME unset (Commercial caller)
+  assert.match(com.out, /Optionally set the repository variable LOOM_HEALTH_CP_APP_CLIENT_ID\./);
+});
+
+// Each deploy-fiab lane hands the resolver the variable for ITS boundary. Literal expectations, one per lane:
+// breaking value = deploy-fiab-gcch (or gcc / il5) passing vars.LOOM_HEALTH_CP_APP_CLIENT_ID, the Commercial id.
+const LANE_APP_VAR = {
+  commercial: "${{ vars.LOOM_HEALTH_CP_APP_CLIENT_ID || '' }}",
+  gcch: "${{ vars.LOOM_HEALTH_CP_APP_CLIENT_ID_GCCH || '' }}",
+  gcc: "''",
+  il5: "''",
+};
+for (const [lane, expected] of Object.entries(LANE_APP_VAR)) {
+  test(`#5123 deploy-fiab-${lane}.yml: the resolver gets HEALTH_CP_APP_CLIENT_ID = ${expected}`, () => {
+    const wf = read(`.github/workflows/deploy-fiab-${lane}.yml`);
+    const start = wf.indexOf('      - name: Resolve the console health binding (#5346)\n');
+    assert.ok(start > 0, `${lane}: resolver step missing`);
+    const block = wf.slice(start, wf.indexOf('\n      - name: ', start + 10));
+    const got = block.split('\n').filter((l) => /^ {10}HEALTH_CP_APP_CLIENT_ID:/.test(l)).map((l) => l.replace(/^ {10}HEALTH_CP_APP_CLIENT_ID: /, ''));
+    assert.deepEqual(got, [expected], `${lane}: wrong app id source`);
+  });
+}
+
+// Every reader of the Commercial variable across the workflows is either in a Commercial-only workflow (literal
+// list, each verified to log in with the Commercial secrets on the Commercial runner), selected by the
+// boundary in-script (deploy-health.yml, behaviour-tested in deploy-health-auto-bind.test.mjs), or guarded by
+// `inputs.boundary == 'Commercial' &&`. Breaking value: any new unguarded read in a Gov-capable workflow, e.g.
+// reverting the post-deploy bootstrap to `vars.LOOM_HEALTH_CP_APP_CLIENT_ID || ''`.
+test('#5123 no Gov-capable workflow reads the Commercial health-cp app id variables unguarded', () => {
+  const COMMERCIAL_ONLY = ['deploy-fiab-commercial.yml', 'lhds-dicom-probe.yml', 'lhds-edge-probe.yml', 'lhds-fhir-crud-probe.yml',
+    'lhds-fhiruser-map.yml', 'lhds-tenant-destroy.yml', 'health-pdp-bundle-publish.yml', 'deploy-health.yml'];
+  const dir = resolve(root, '.github/workflows');
+  const offenders = [];
+  let guarded = 0;
+  for (const f of readdirSync(dir).filter((n) => n.endsWith('.yml'))) {
+    const text = read(`.github/workflows/${f}`);
+    for (const m of text.matchAll(/vars\.LOOM_HEALTH_CP_(APP|AS)_CLIENT_ID(?![A-Z0-9_])/g)) {
+      if (COMMERCIAL_ONLY.includes(f)) continue;
+      if (text.slice(Math.max(0, m.index - 40), m.index).endsWith("inputs.boundary == 'Commercial' && ")) { guarded += 1; continue; }
+      offenders.push(`${f}@${m.index}`);
+    }
+  }
+  assert.deepEqual(offenders, [], 'an unguarded Commercial app id read in a Gov-capable workflow');
+  assert.ok(guarded >= 1, 'positive control: the post-deploy bootstrap\'s guarded read was not found, so the scan saw nothing');
+  const boot = read('.github/workflows/csa-loom-post-deploy-bootstrap.yml');
+  assert.ok(boot.includes("LHDS_CP_APP_CLIENT_ID_OVERRIDE: ${{ (inputs.boundary == 'Commercial' && vars.LOOM_HEALTH_CP_APP_CLIENT_ID) || (inputs.boundary == 'GCC-High' && vars.LOOM_HEALTH_CP_APP_CLIENT_ID_GCCH) || '' }}"),
+    'bootstrap: the GCC-High override must read the _GCCH variable');
+});
+
 // ── wiring ───────────────────────────────────────────────────────────────────────────────────────
 const LANES = [
   { lane: 'commercial', resolver: '- name: Resolve the console health binding (#5346)', whatIf: '- name: Bicep what-if (preview)', apply: '- name: Provision (idempotent)' },

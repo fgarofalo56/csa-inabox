@@ -48,7 +48,7 @@ on:
           - whatif-only
           - full
       control_plane_audiences:
-        description: 'Comma-separated accepted token audiences (app id URI and/or client id) for loom-health-cp. Empty = resolved for you: repository variable LOOM_HEALTH_CP_APP_CLIENT_ID, else an Entra lookup of the app loom-health-cp by display name that must find exactly one, giving <appId>,api://<appId>. A full run that cannot resolve it FAILS; it never deploys without the control plane.'
+        description: 'Comma-separated accepted token audiences (app id URI and/or client id) for loom-health-cp. Empty = resolved for you: the per-boundary repository variable (LOOM_HEALTH_CP_APP_CLIENT_ID for Commercial, LOOM_HEALTH_CP_APP_CLIENT_ID_GCCH for GCC-High; never the other one), else an Entra lookup of the app loom-health-cp by display name that must find exactly one, giving <appId>,api://<appId>. A full run that cannot resolve it FAILS; it never deploys without the control plane.'
         type: string
         required: false
         default: ''
@@ -61,7 +61,7 @@ on:
           - containerApps
           - aks
       control_plane_as_client_id:
-        description: 'Optional client id (GUID) of the authorization-server Entra app loom-health-cp-as. Empty = repository variable LOOM_HEALTH_CP_AS_CLIENT_ID, else an Entra lookup by display name that must find exactly one app. The issuer URL and FHIR edge base are derived from the stamp ingress, not supplied.'
+        description: 'Optional client id (GUID) of the authorization-server Entra app loom-health-cp-as. Empty = the per-boundary repository variable (LOOM_HEALTH_CP_AS_CLIENT_ID for Commercial, LOOM_HEALTH_CP_AS_CLIENT_ID_GCCH for GCC-High; never the other one), else an Entra lookup by display name that must find exactly one app. The issuer URL and FHIR edge base are derived from the stamp ingress, not supplied.'
         type: string
         required: false
         default: ''
@@ -332,16 +332,21 @@ jobs:
 
       # AUTO-BIND (#5346): the control plane's token audiences used to be typed in by hand, and an empty
       # input gave a GREEN run with no control plane and no TLS (run 44235231240). Same order as the
-      # authorization-server app below: dispatch input, then repository variable
-      # LOOM_HEALTH_CP_APP_CLIENT_ID (the variable the post-deploy bootstrap already reads), then an Entra
-      # lookup by display name that must find EXACTLY one app. A full run that cannot resolve it FAILS; a
-      # what-if says so and continues, because it applies nothing.
+      # authorization-server app below: dispatch input, then the BOUNDARY'S repository variable, then an
+      # Entra lookup by display name that must find EXACTLY one app. A full run that cannot resolve it FAILS;
+      # a what-if says so and continues, because it applies nothing.
+      # BOUNDARY-SCOPED (#5123): Commercial and GCC-High are different Entra tenants with different app ids.
+      # Commercial reads LOOM_HEALTH_CP_APP_CLIENT_ID (the variable the post-deploy bootstrap also reads);
+      # GCC-High reads LOOM_HEALTH_CP_APP_CLIENT_ID_GCCH and NEVER the Commercial one (a Commercial app id
+      # in a Gov deploy is a wrong-tenant audience). In GCC-High the Entra lookup is denied (Insufficient
+      # privileges, what-if 48463964501), so there the variable is the only path that can work.
       - name: Resolve the control plane token audiences
         id: audiences
         if: ${{ steps.verdict.outputs.standdown != 'true' }}
         env:
           AUD_INPUT: ${{ inputs.control_plane_audiences }}
-          CP_APP_VAR: ${{ vars.LOOM_HEALTH_CP_APP_CLIENT_ID || '' }}
+          CP_APP_VAR_COMMERCIAL: ${{ vars.LOOM_HEALTH_CP_APP_CLIENT_ID || '' }}
+          CP_APP_VAR_GCCH: ${{ vars.LOOM_HEALTH_CP_APP_CLIENT_ID_GCCH || '' }}
         run: |
           set -uo pipefail
           # The runner shell is `bash -e` and `set -uo pipefail` does not clear it: without this, a failing
@@ -359,20 +364,26 @@ jobs:
           AUD=""; SRC=""
           if [ -n "$AUD_INPUT" ]; then AUD="$AUD_INPUT"; SRC="dispatch input control_plane_audiences"
           else
+            # Select the ONE variable for this boundary; the other boundary's value is never read (#5123).
+            case "$BOUNDARY" in
+              Commercial) VAR_NAME=LOOM_HEALTH_CP_APP_CLIENT_ID; CP_APP_VAR="$CP_APP_VAR_COMMERCIAL" ;;
+              GCC-High) VAR_NAME=LOOM_HEALTH_CP_APP_CLIENT_ID_GCCH; CP_APP_VAR="$CP_APP_VAR_GCCH" ;;
+              *) problem "boundary '$BOUNDARY' has no control plane app id variable (this lane offers Commercial and GCC-High). Supply the dispatch input control_plane_audiences." ;;
+            esac
             APP=""
-            if [ -n "$CP_APP_VAR" ]; then APP="$CP_APP_VAR"; SRC="repository variable LOOM_HEALTH_CP_APP_CLIENT_ID"
+            if [ -n "$CP_APP_VAR" ]; then APP="$CP_APP_VAR"; SRC="repository variable $VAR_NAME"
             else
               az ad app list --filter "displayName eq 'loom-health-cp'" --query "[].appId" -o json > temp/cp-app.json 2> temp/cp-app.err
               RC=$?
               if [ "$RC" != "0" ]; then
-                problem "could not read Entra to find the app loom-health-cp (az exit $RC: $(head -c 300 temp/cp-app.err)). Whether it exists is UNKNOWN. Set the repository variable LOOM_HEALTH_CP_APP_CLIENT_ID or the dispatch input control_plane_audiences, or grant the deploy identity Graph Application.Read.All."
+                problem "could not read Entra to find the app loom-health-cp (az exit $RC: $(head -c 300 temp/cp-app.err)). Whether it exists is UNKNOWN. Set the repository variable $VAR_NAME (boundary $BOUNDARY) or the dispatch input control_plane_audiences, or grant the deploy identity Graph Application.Read.All."
               fi
               N=$(jq 'length' temp/cp-app.json 2> /dev/null)
               if ! printf '%s' "$N" | grep -Eq '^[0-9]+$'; then
-                problem "az returned output for the loom-health-cp lookup that could not be parsed as a JSON list (got '$(head -c 120 temp/cp-app.json)'), so whether the app exists is UNKNOWN (not a claim that it is missing). Set the repository variable LOOM_HEALTH_CP_APP_CLIENT_ID or the dispatch input control_plane_audiences."
+                problem "az returned output for the loom-health-cp lookup that could not be parsed as a JSON list (got '$(head -c 120 temp/cp-app.json)'), so whether the app exists is UNKNOWN (not a claim that it is missing). Set the repository variable $VAR_NAME (boundary $BOUNDARY) or the dispatch input control_plane_audiences."
               fi
               if [ "$N" != "1" ]; then
-                problem "found $N Entra apps named loom-health-cp; exactly 1 is required and this lane will not guess (and will not deploy without a control plane). Create the app registration, or set LOOM_HEALTH_CP_APP_CLIENT_ID / control_plane_audiences."
+                problem "found $N Entra apps named loom-health-cp; exactly 1 is required and this lane will not guess (and will not deploy without a control plane). Create the app registration, or set $VAR_NAME (boundary $BOUNDARY) / control_plane_audiences."
               fi
               APP=$(jq -r '.[0]' temp/cp-app.json); SRC="Entra lookup by display name loom-health-cp"
             fi
@@ -477,7 +488,8 @@ jobs:
       # W1b-1 (#5151): the authorization-server Entra app client id has no ARM source (it is an Entra
       # object), so it is resolved HERE and handed to health.bicep as controlPlaneConfig.authAsClientId.
       # The issuer and the FHIR edge base are derived inside health.bicep from the stamp ingress FQDN.
-      # Order: dispatch input, then repo variable LOOM_HEALTH_CP_AS_CLIENT_ID, then an Entra lookup by
+      # Order: dispatch input, then the BOUNDARY'S repo variable (LOOM_HEALTH_CP_AS_CLIENT_ID for Commercial,
+      # LOOM_HEALTH_CP_AS_CLIENT_ID_GCCH for GCC-High, never the other one: #5123), then an Entra lookup by
       # display name that must find EXACTLY one app (never guess between several). A full run that
       # cannot resolve it FAILS here rather than deploying a control plane that crash-loops.
       - name: Resolve the authorization-server Entra app client id
@@ -485,7 +497,8 @@ jobs:
         if: ${{ steps.verdict.outputs.standdown != 'true' && steps.audiences.outputs.resolved == 'true' }}
         env:
           AS_INPUT: ${{ inputs.control_plane_as_client_id }}
-          AS_VAR: ${{ vars.LOOM_HEALTH_CP_AS_CLIENT_ID || '' }}
+          AS_VAR_COMMERCIAL: ${{ vars.LOOM_HEALTH_CP_AS_CLIENT_ID || '' }}
+          AS_VAR_GCCH: ${{ vars.LOOM_HEALTH_CP_AS_CLIENT_ID_GCCH || '' }}
         run: |
           set -uo pipefail
           # The runner shell is `bash -e` and `set -uo pipefail` does not clear it: without this, a failing
@@ -498,17 +511,23 @@ jobs:
             exit 0
           }
           AS=""; SRC=""
+          # Select the ONE variable for this boundary; the other boundary's value is never read (#5123).
+          case "$BOUNDARY" in
+            Commercial) VAR_NAME=LOOM_HEALTH_CP_AS_CLIENT_ID; AS_VAR="$AS_VAR_COMMERCIAL" ;;
+            GCC-High) VAR_NAME=LOOM_HEALTH_CP_AS_CLIENT_ID_GCCH; AS_VAR="$AS_VAR_GCCH" ;;
+            *) VAR_NAME="(no variable for boundary $BOUNDARY)"; AS_VAR="" ;;
+          esac
           if [ -n "$AS_INPUT" ]; then AS="$AS_INPUT"; SRC="dispatch input control_plane_as_client_id"
-          elif [ -n "$AS_VAR" ]; then AS="$AS_VAR"; SRC="repository variable LOOM_HEALTH_CP_AS_CLIENT_ID"
+          elif [ -n "$AS_VAR" ]; then AS="$AS_VAR"; SRC="repository variable $VAR_NAME"
           else
             az ad app list --filter "displayName eq 'loom-health-cp-as'" --query "[].appId" -o json > temp/as-app.json 2> temp/as-app.err
             RC=$?
             if [ "$RC" != "0" ]; then
-              problem "could not read Entra to find the app loom-health-cp-as (az exit $RC: $(head -c 300 temp/as-app.err)). Whether it exists is UNKNOWN. Set the repository variable LOOM_HEALTH_CP_AS_CLIENT_ID or the dispatch input control_plane_as_client_id, or grant the deploy identity Graph Application.Read.All."
+              problem "could not read Entra to find the app loom-health-cp-as (az exit $RC: $(head -c 300 temp/as-app.err)). Whether it exists is UNKNOWN. Set the repository variable $VAR_NAME (boundary $BOUNDARY) or the dispatch input control_plane_as_client_id, or grant the deploy identity Graph Application.Read.All."
             fi
             N=$(jq 'length' temp/as-app.json)
             if [ "$N" != "1" ]; then
-              problem "found $N Entra apps named loom-health-cp-as; exactly 1 is required and this lane will not guess. Create it, or set LOOM_HEALTH_CP_AS_CLIENT_ID / control_plane_as_client_id."
+              problem "found $N Entra apps named loom-health-cp-as; exactly 1 is required and this lane will not guess. Create it, or set $VAR_NAME (boundary $BOUNDARY) / control_plane_as_client_id."
             fi
             AS=$(jq -r '.[0]' temp/as-app.json); SRC="Entra lookup by display name loom-health-cp-as"
           fi
