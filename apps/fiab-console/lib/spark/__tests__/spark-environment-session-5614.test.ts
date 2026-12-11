@@ -4,7 +4,28 @@
  *
  * Every load-bearing assertion names the input that breaks it.
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+
+// A fake Cosmos items container for the PRODUCTION `defaultLoader` (no
+// `loadEnvironment` injected). Like Cosmos, `item(id, partitionKey).read()`
+// only finds a document inside the named partition; a miss throws code 404.
+const cosmos = vi.hoisted(() => {
+  const docs: Array<{ id: string; workspaceId: string }> = [];
+  const reads: Array<[string, string]> = [];
+  const container = {
+    item: (id: string, pk: string) => ({
+      read: async () => {
+        reads.push([id, pk]);
+        const resource = docs.find((d) => d.id === id && d.workspaceId === pk);
+        if (!resource) throw Object.assign(new Error('Entity with the specified id does not exist'), { code: 404 });
+        return { resource };
+      },
+    }),
+  };
+  return { docs, reads, container };
+});
+vi.mock('@/lib/azure/cosmos-client', () => ({ itemsContainer: async () => cosmos.container }));
+
 import {
   dedicatedPoolNameFor,
   mergeSessionConf,
@@ -99,7 +120,10 @@ describe('resolveSessionEnvironment', () => {
   });
 
   it('a cross-workspace environment is not found through the partitioned read either', async () => {
-    // Breaks if the default read were not confined to the item's own workspace partition.
+    // DISCLOSURE: this case injects a FAKE loader, so the production
+    // `defaultLoader` never runs here. It pins only the resolver's handling of
+    // a null load (breaks if a null load returned additions or no reason). The
+    // production read is pinned by the `defaultLoader` describe block below.
     const r = await resolveSessionEnvironment(notebook(ENV_ID), { loadEnvironment: partitionedLoader([envItem('ws-B')]) });
     expect(r.applied).toBe(false);
     expect(r.conf).toEqual({});
@@ -139,6 +163,33 @@ describe('resolveSessionEnvironment', () => {
     const r = await resolveSessionEnvironment(notebook(ENV_ID), { loadEnvironment: partitionedLoader([env]) });
     expect(r.notApplied.join('\n')).toMatch(/b\.whl/);
     expect(r.notApplied.join('\n')).toMatch(/requirements\.txt/);
+  });
+});
+
+describe('resolveSessionEnvironment — production defaultLoader (mocked Cosmos container)', () => {
+  beforeEach(() => { cosmos.docs.length = 0; cosmos.reads.length = 0; });
+
+  it('positive control: an environment in the item\'s own workspace is read and applied', async () => {
+    // Breaks if defaultLoader read with the wrong partition key (e.g. the
+    // environment id) or swallowed the found resource.
+    cosmos.docs.push(envItem('ws-A'));
+    const r = await resolveSessionEnvironment(notebook(ENV_ID));
+    expect(r.applied).toBe(true);
+    expect(r.conf['spark.sql.shuffle.partitions']).toBe('64');
+    expect(cosmos.reads).toEqual([[ENV_ID, 'ws-A']]);
+  });
+
+  it('an environment stored only in ANOTHER workspace partition is not found (404 → null)', async () => {
+    // Breaks if defaultLoader read the partition of anything other than the
+    // item's own workspaceId (a read keyed 'ws-B' would find it and the
+    // resolver would answer "different workspace" instead), or if a 404 were
+    // rethrown (reason would become "could not be read").
+    cosmos.docs.push(envItem('ws-B'));
+    const r = await resolveSessionEnvironment(notebook(ENV_ID));
+    expect(r.applied).toBe(false);
+    expect(r.conf).toEqual({});
+    expect(r.reason).toMatch(/not found in this item's workspace/);
+    expect(cosmos.reads).toEqual([[ENV_ID, 'ws-A']]);
   });
 });
 

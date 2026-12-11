@@ -121,6 +121,10 @@ describe('publish #5614 — default (session) target', () => {
     const res = await POST(req({ poolName: 'sharedpool' }), ctx);
     expect(res.status).toBe(200);
     const original = sharedPool().properties as Record<string, unknown>;
+    // DISCLOSURE (assertion-design #5): this per-key loop has no kill power of
+    // its own — with zero pool writes it iterates nothing and passes. It only
+    // improves the FAILURE MESSAGE (which key a stray write dropped). The kill
+    // power is the `toHaveLength(0)` below: any pool write at all turns it red.
     for (const w of poolWrites()) {
       for (const k of Object.keys(original)) {
         expect(w.properties, `${w.fn}(${w.pool}) dropped or changed "${k}"`).toHaveProperty(k);

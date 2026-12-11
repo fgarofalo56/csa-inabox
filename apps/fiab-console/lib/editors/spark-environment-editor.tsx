@@ -77,6 +77,8 @@ const useLocalStyles = makeStyles({
     display: 'flex', alignItems: 'center', gap: tokens.spacingHorizontalS,
     color: tokens.colorBrandForeground1,
   },
+  sessionReqHint: { color: tokens.colorPaletteMarigoldForeground2 },
+  notAppliedList: { margin: 0, paddingLeft: tokens.spacingHorizontalXL, overflowWrap: 'anywhere' },
   targetGroup: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalS, minWidth: 0 },
   targetOption: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalXXS, minWidth: 0 },
   hint: { color: tokens.colorNeutralForeground3, paddingLeft: tokens.spacingHorizontalXXL },
@@ -153,6 +155,9 @@ export function SparkEnvironmentEditor({ item, id }: { item: FabricItemType; id:
   const [publishedAt, setPublishedAt] = useState<string | null>(null);
   const [publishStatus, setPublishStatus] = useState<string | null>(null);
   const [publishedTarget, setPublishedTarget] = useState<PublishTarget | null>(null);
+  // #5614 — what the last session-level publish could NOT apply (wheels,
+  // requirements.txt / environment.yml). Shown as a warning, never as success.
+  const [notAppliedAtSession, setNotAppliedAtSession] = useState<string[]>([]);
 
   // --- publish target (#5614): session-level by default, dedicated on opt-in ---
   const [target, setTarget] = useState<PublishTarget>('session');
@@ -296,7 +301,7 @@ export function SparkEnvironmentEditor({ item, id }: { item: FabricItemType; id:
   // #5614 — session-level by default (no pool is reconfigured); a dedicated pool
   // only when the user opts in. Compute applies only to the dedicated pool.
   const publish = useCallback(async () => {
-    setBusy(true); setErr(null); setMsg(null);
+    setBusy(true); setErr(null); setMsg(null); setNotAppliedAtSession([]);
     try {
       if (dirty) { const ok = await save(); if (!ok) return; }
       const r = await clientFetch(`/api/spark-environment/${encodeURIComponent(id)}/publish`, {
@@ -309,12 +314,18 @@ export function SparkEnvironmentEditor({ item, id }: { item: FabricItemType; id:
       setPublishedToPool(j.target === 'dedicated' ? j.poolName : null);
       setPublishedAt(j.publishedAt);
       setPublishStatus(j.publishStatus);
+      const notApplied: string[] = Array.isArray(j.notAppliedAtSessionLevel)
+        ? j.notAppliedAtSessionLevel.filter((x: unknown): x is string => typeof x === 'string')
+        : [];
+      setNotAppliedAtSession(j.target === 'dedicated' ? [] : notApplied);
       const slp = j.sessionLevelPackagesEnabledWrite?.pool
         ? ` Session-level packages were enabled on pool "${j.sessionLevelPackagesEnabledWrite.pool}".`
         : '';
+      // A session publish that skipped packages is NOT a plain success — the
+      // warning bar in the footer carries it instead of the green message.
       setMsg(j.target === 'dedicated'
         ? (j.hint || `Published to dedicated pool "${j.poolName}" (${j.provisioningState}).`)
-        : `${j.hint || 'Published at session level.'}${slp}`);
+        : (notApplied.length ? null : `${j.hint || 'Published at session level.'}${slp}`));
       // The publish receipt lives in server-owned state.provisioning — re-read
       // it so the next Save round-trips the CURRENT receipt, not a stale one.
       await reload();
@@ -557,6 +568,11 @@ export function SparkEnvironmentEditor({ item, id }: { item: FabricItemType; id:
                   </Dropdown>
                 </div>
               </div>
+              {target === 'session' && (
+                <Caption1 className={styles.sessionReqHint}>
+                  Requirements are not applied at session level. Choose Dedicated pool, or run %pip install in the session.
+                </Caption1>
+              )}
               <Caption1>{requirementsType === 'conda'
                 ? 'Conda environment.yml — packages resolved from conda-forge at session start.'
                 : 'requirements.txt — one PyPI spec per line (e.g. pandas==2.2.2).'}</Caption1>
@@ -654,8 +670,9 @@ export function SparkEnvironmentEditor({ item, id }: { item: FabricItemType; id:
                 <Radio value="session" label="Session (default)" />
                 <Caption1 className={styles.hint}>
                   Attached notebooks and Spark job definitions apply this environment&apos;s Spark properties and
-                  JARs when their next session starts. No shared pool is reconfigured; Python packages are
-                  installed per session with %pip.
+                  JARs when their next session starts. No shared pool is reconfigured. Loom does not install
+                  Python packages at session level — run %pip install in your own session, or choose
+                  Dedicated pool.
                 </Caption1>
               </div>
               <div className={styles.targetOption}>
@@ -698,7 +715,23 @@ export function SparkEnvironmentEditor({ item, id }: { item: FabricItemType; id:
               </MessageBarBody>
             </MessageBar>
           )}
-          {publishedTarget === 'session' && publishedAt && (
+          {publishedTarget === 'session' && publishedAt && notAppliedAtSession.length > 0 && (
+            <MessageBar intent="warning">
+              <MessageBarBody>
+                <MessageBarTitle>Published at session level — some libraries were not applied</MessageBarTitle>
+                Spark properties and JARs apply when the next session starts, but Loom does not install these at
+                session level:
+                <ul className={styles.notAppliedList}>
+                  {notAppliedAtSession.map((entry) => <li key={entry}>{entry}</li>)}
+                </ul>
+                Choose a dedicated pool, or run %pip install in your session.
+              </MessageBarBody>
+              <MessageBarActions>
+                <Button size="small" onClick={() => setTarget('dedicated')}>Use a dedicated pool</Button>
+              </MessageBarActions>
+            </MessageBar>
+          )}
+          {publishedTarget === 'session' && publishedAt && notAppliedAtSession.length === 0 && (
             <MessageBar intent="success">
               <MessageBarBody>
                 <MessageBarTitle>Published at session level</MessageBarTitle>
