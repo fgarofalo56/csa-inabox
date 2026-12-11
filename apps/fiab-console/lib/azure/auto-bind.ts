@@ -87,6 +87,8 @@ import type { WorkspaceItem } from '@/lib/types/workspace';
 import type { SessionPayload } from '@/lib/auth/session';
 import type { EnsureDeps, EnsureOutcome } from '@/lib/install/provisioners/health-tenant';
 import { withoutLakehouseCreateState } from './backing-name';
+import { encodeIdList } from '@/lib/install/secondary-id-list';
+import type { SharedBackingReceipt } from './resource-teardown';
 
 /** The item facts a provider needs. Deliberately not the whole `WorkspaceItem`. */
 export interface AutoBindContext {
@@ -330,8 +332,21 @@ export interface AutoBindProvider {
    * `created` / `recreated` (or when `ownsAttached` proves exclusive ownership);
    * an `attached` / `existing` object is ADOPTED and gets no receipt, so cascade
    * teardown skips it. Omitted -> the provider never writes a receipt.
+   *
+   * #5614 - a provider binding to a SHARED backing object (one Event Hub per
+   * workspace, one ADX database per DLZ) returns a `SharedBackingReceipt`
+   * (`shared: true` + the item's own slice: consumer groups / table prefix).
+   * That receipt is stamped on `attached` and `existing` TOO, because the
+   * second item onto a shared hub still owns its slice; teardown retains the
+   * shared object and deletes only the slice. The engine flattens it into the
+   * string-valued secondaryIds (`shared: 'true'`, arrays via `encodeIdList`).
+   * A flat `Record<string, string>` keeps the pre-#5614 behaviour exactly.
    */
-  receiptIds?(name: string, coords: Record<string, string>, ctx: AutoBindContext): Record<string, string>;
+  receiptIds?(
+    name: string,
+    coords: Record<string, string>,
+    ctx: AutoBindContext,
+  ): Record<string, string> | SharedBackingReceipt;
   /**
    * True when `name` is provably exclusive to this item even though it was found
    * rather than created (the lakehouse's id-bearing item root). Never true for a
@@ -352,6 +367,27 @@ export function mergeProvisioningReceipt(
   const cur = current && typeof current === 'object' ? (current as Record<string, unknown>) : {};
   const curSids = cur.secondaryIds && typeof cur.secondaryIds === 'object' ? (cur.secondaryIds as Record<string, string>) : {};
   return { ...cur, status: typeof cur.status === 'string' ? cur.status : 'created', secondaryIds: { ...curSids, ...secondaryIds } };
+}
+
+/** #5614 - true when a provider's receipt is a shared-backing receipt (`shared: true`). */
+export function isSharedReceipt(r: unknown): r is SharedBackingReceipt {
+  return !!r && typeof r === 'object' && (r as { shared?: unknown }).shared === true;
+}
+
+/**
+ * #5614 - flatten a provider receipt into the string map `state.provisioning.
+ * secondaryIds` holds. A flat string receipt is returned unchanged (byte-for-byte
+ * the pre-#5614 shape); a shared receipt gets `shared: 'true'` and its arrays
+ * encoded with `encodeIdList`, which `resource-teardown.ts` decodes.
+ */
+export function flattenReceipt(r: Record<string, string> | SharedBackingReceipt): Record<string, string> {
+  if (!isSharedReceipt(r)) return r as Record<string, string>;
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(r)) {
+    if (v === undefined || v === null) continue;
+    out[k] = Array.isArray(v) ? encodeIdList(v) : String(v);
+  }
+  return out;
 }
 
 /** The `state` key the provenance record lives under. */
@@ -593,8 +629,12 @@ export async function ensureAutoBinding(
     const keysAlreadyPresent = Object.entries(keys).every(([k, v]) => ctx.state?.[k] === v);
     // #5624 - the server-owned teardown receipt, for objects Loom CREATED (or
     // provably exclusively owns). Adopted objects (attached / existing) get none.
+    // #5614 - a SHARED receipt is stamped on every path (attached / existing
+    // included): it names only this item's slice, never the shared object as
+    // a delete target. A flat receipt keeps the owned-only rule above.
     const owned = via === 'created' || via === 'recreated' || (provider.ownsAttached?.(name, ctx) ?? false);
-    const receiptIds = owned && provider.receiptIds ? provider.receiptIds(name, coords, ctx) : undefined;
+    const rawReceipt = provider.receiptIds ? provider.receiptIds(name, coords, ctx) : undefined;
+    const receiptIds = rawReceipt && (owned || isSharedReceipt(rawReceipt)) ? flattenReceipt(rawReceipt) : undefined;
     const curSids = ((ctx.state?.provisioning as any)?.secondaryIds || {}) as Record<string, string>;
     const receiptChanged = !!receiptIds && Object.entries(receiptIds).some(([k, v]) => curSids[k] !== v);
     // `changed` drives whether the caller writes at all. A steady-state open
