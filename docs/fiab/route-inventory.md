@@ -1780,7 +1780,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `items/spark-job-definition/[id]/runs/[runId]/cancel/route.ts` | POST | owner-scoped | ● | ARM, Cosmos, Microsoft Graph, Synapse |
 | `items/spark-job-definition/[id]/runs/[runId]/route.ts` | GET | owner-scoped | ● | ARM, Azure Monitor, Cosmos, Microsoft Graph, Purview, Synapse |
 | `items/spark-job-definition/[id]/runs/route.ts` | GET | owner-scoped | ● | ARM, Cosmos, Microsoft Graph, Synapse |
-| `items/spark-job-definition/[id]/submit/route.ts` | POST | owner-scoped |  | ARM, Cosmos, Microsoft Graph, Synapse |
+| `items/spark-job-definition/[id]/submit/route.ts` | POST | owner-scoped |  | ADLS, ARM, Cosmos, Microsoft Graph, Synapse |
 | `items/spark-job-definition/route.ts` | GET POST | owner-scoped |  | ADF, ADLS, ADX, AI Search, ARM, Azure SQL, Azure Storage, Compute, Cosmos, Loom service, Microsoft Graph, PostgreSQL, Purview, Resource Graph, Synapse |
 | `items/sql-analytics-endpoint/[id]/objects/route.ts` | — | public |  | — |
 | `items/sql-analytics-endpoint/[id]/query/route.ts` | — | public |  | — |
@@ -2270,8 +2270,8 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | --- | --- | --- | :---: | --- |
 | `spark-environment/[id]/attach/route.ts` | GET POST | owner-scoped |  | AI Search, ARM, Cosmos, Microsoft Graph |
 | `spark-environment/[id]/libraries/route.ts` | POST DELETE | owner-scoped |  | ADLS, AI Search, ARM, Azure Storage, Cosmos, Managed Identity, Microsoft Graph |
-| `spark-environment/[id]/publish/route.ts` | POST | owner-scoped |  | AI Search, ARM, Cosmos, Microsoft Graph, Resource Graph, Synapse |
-| `spark-environment/[id]/validate/route.ts` | GET POST | owner-scoped |  | AI Search, ARM, Cosmos, Microsoft Graph, Synapse |
+| `spark-environment/[id]/publish/route.ts` | POST | owner-scoped |  | ADLS, ARM, Cosmos, Microsoft Graph, Resource Graph, Synapse |
+| `spark-environment/[id]/validate/route.ts` | GET POST | owner-scoped |  | AI Search, ARM, Cosmos, Microsoft Graph, Resource Graph, Synapse |
 
 ## sql
 

@@ -1,7 +1,7 @@
 /**
  * Live validation that the spark-environment's libraries are importable.
  *
- *   POST /api/spark-environment/[id]/validate   body { poolName }
+ *   POST /api/spark-environment/[id]/validate   body { poolName? }  (default pool when omitted)
  *        → creates a Livy interactive session on the pool, stores the
  *          bootstrap code keyed by runId, returns { runId } immediately
  *          (Spark cold-start exceeds the 30s Front Door budget, so we poll).
@@ -20,7 +20,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { withSession } from '@/lib/api/route-toolkit';
 import {
   createLivySessionAsync, getLivySession, submitLivyStatement, getLivyStatement,
 } from '@/lib/azure/synapse-dev-client';
@@ -78,15 +78,18 @@ function buildBootstrap(state: any): string {
   ].join('\n');
 }
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return jerr('unauthenticated', 401);
-  const id = (await ctx.params).id;
+export const POST = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
+  const id = params.id;
   const body = await req.json().catch(() => ({}));
-  const poolName = (body?.poolName || '').toString().trim();
-  if (!poolName) return jerr('poolName is required', 400);
+  const requestedPool = (body?.poolName || '').toString().trim();
 
   try {
+    // #5614 — a session-level environment has no pool of its own, so with no
+    // poolName the validation session runs on the platform's default pool
+    // (verified against the workspace's ARM pool list). Validation only starts
+    // a Livy session; it never reconfigures a pool.
+    const { resolveSparkPoolOrThrow } = await import('@/lib/azure/spark-pool-resolver');
+    const poolName = (await resolveSparkPoolOrThrow(requestedPool || null)).pool;
     const item = await loadOwnedItem(id, ITEM_TYPE, session.claims.oid);
     if (!item) return jerr('not found', 404);
     const s: any = item.state || {};
@@ -108,12 +111,10 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   } catch (e: any) {
     return jerr(e?.message || String(e), 502);
   }
-}
+});
 
-export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return jerr('unauthenticated', 401);
-  const id = (await ctx.params).id;
+export const GET = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
+  const id = params.id;
   const runId = req.nextUrl.searchParams.get('runId');
   if (!runId || !runId.startsWith('spark:')) return jerr('valid runId required', 400);
 
@@ -184,4 +185,4 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
   } catch (e: any) {
     return jerr(e?.message || String(e), 502);
   }
-}
+});
