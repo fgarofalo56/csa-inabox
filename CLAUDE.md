@@ -14,11 +14,11 @@ live in `.claude/rules/` and load automatically — they are not restated here.
 
 ## The die-hard rules
 
-`.claude/rules/*.md` auto-load — eleven globally, plus the path-scoped
-`tool-specifications.md` (twelve files in the directory). **Eight carry a
+`.claude/rules/*.md` auto-load — twelve globally, plus the path-scoped
+`tool-specifications.md` (thirteen files in the directory). **Nine carry a
 `die-hard` marker in the file itself** (`no-vaporware`, `no-fabric-dependency`,
-`cloud-parity`, `auto-bind-by-default`, `deploy-integrity`, `ux-baseline`,
-`web3-ui`, `assertion-design`); the table below lists those eight plus
+`cloud-parity`, `auto-bind-by-default`, `shared-by-default`, `deploy-integrity`,
+`ux-baseline`, `web3-ui`, `assertion-design`); the table below lists those nine plus
 `ui-parity`, `session-end` and `task-tracking`, which define what *done* means
 without carrying the marker. All of them sit above convenience and above "it
 works". Read the rule itself before arguing with it — each one states its scope
@@ -34,6 +34,7 @@ before anyone measured it.
 | `no-fabric-dependency.md` | No capability may hard-depend on real Microsoft Fabric. |
 | `cloud-parity.md` | Same capabilities in Commercial, GCC, GCC-High, IL5, DoD. |
 | `auto-bind-by-default.md` | Backing services bind themselves; no user-performed plumbing. |
+| `shared-by-default.md` | Backing services are shared per admin plane / DLZ; dedicated only on explicit opt-in. |
 | `deploy-integrity.md` | Merged is not done. A broken deploy is P0. |
 | `ui-parity.md` | Surfaces match Azure & Fabric one-for-one. |
 | `ux-baseline.md` | Fabric-grade floor on every front-end surface. |
