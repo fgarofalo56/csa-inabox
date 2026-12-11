@@ -121,16 +121,22 @@ describe('sendEvents — single event', () => {
     expect(out).toEqual({ ok: true, sent: 1, status: 201, batched: false });
   });
 
-  it('serializes a JSON object body and puts custom props in the UserProperties header', async () => {
+  it('#5614: a SINGLE event with properties uses the batch envelope, loomItemId inside the body', async () => {
     const calls: Call[] = [];
     mockFetch(() => ({ _status: 201 }), calls);
 
-    await sendEvents('orders-hub', [{ body: { temp: 37 }, properties: { source: 'loom', n: 2 } }]);
+    const out = await sendEvents('orders-hub', [{ body: { temp: 37 }, properties: { loomItemId: 'item-A', n: 2 } }]);
 
     const { init } = calls[0];
-    expect(init.body).toBe(JSON.stringify({ temp: 37 }));
-    // UserProperties ride on the header for a single send.
-    expect(JSON.parse(init.headers['UserProperties'])).toEqual({ source: 'loom', n: 2 });
+    // Breaks if the single-event header path returns: content-type would be the
+    // atom entry and the body the raw payload, with loomItemId only in a header
+    // the REST single send does not read as a custom property.
+    expect(init.headers['content-type']).toBe(BATCH_SEND_CONTENT_TYPE);
+    expect(init.headers['UserProperties']).toBeUndefined();
+    expect(JSON.parse(init.body)).toEqual([
+      { Body: JSON.stringify({ temp: 37 }), UserProperties: { loomItemId: 'item-A', n: 2 } },
+    ]);
+    expect(out).toEqual({ ok: true, sent: 1, status: 201, batched: true });
   });
 
   it('adds the PartitionKey BrokerProperties header when a partition key is given', async () => {

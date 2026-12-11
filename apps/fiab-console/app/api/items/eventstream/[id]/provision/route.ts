@@ -33,6 +33,8 @@ import { enforceRateLimit } from '@/lib/azure/rate-limiter';
 import { loadKustoItem, saveItemState, KustoError } from '@/lib/azure/kusto-client';
 import { EventHubsArmError, EventHubConsumerGroupCapError } from '@/lib/azure/eventhubs-client';
 import { mergeProvisioningReceipt, flattenReceipt } from '@/lib/azure/auto-bind';
+import { decodeIdList } from '@/lib/install/secondary-id-list';
+import { SaqlScopeError } from '@/lib/azure/eventstream-saql-scope';
 import {
   standUpEventstreamAzure,
   EventstreamConfigGateError,
@@ -58,6 +60,24 @@ function resolveTopology(state: Record<string, any> | undefined): {
     : s.sink ? [s.sink] : [];
   const transforms: EsTransformNode[] = Array.isArray(s.transforms) ? s.transforms : [];
   return { sources, sinks, transforms };
+}
+
+/**
+ * #5614 - the receipt's consumer groups NEVER shrink. A renamed or removed
+ * destination's group still exists on the shared hub until teardown deletes
+ * it, and teardown deletes only what the receipt lists, so the receipt keeps
+ * the UNION of what it listed before and what this stand-up created.
+ */
+function unionConsumerGroups(prior: unknown, fresh: readonly string[]): string[] {
+  const sids = prior && typeof prior === 'object' ? (prior as { secondaryIds?: Record<string, unknown> }).secondaryIds : undefined;
+  const old = decodeIdList(sids?.consumerGroups);
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const cg of [...old, ...fresh]) {
+    const k = cg.toLowerCase();
+    if (!seen.has(k)) { seen.add(k); out.push(cg); }
+  }
+  return out;
 }
 
 export const POST = withSession<{ id: string }>(async (_req: NextRequest, { session, params }) => {
@@ -89,6 +109,7 @@ export const POST = withSession<{ id: string }>(async (_req: NextRequest, { sess
       workspaceId: item.workspaceId,
       state: item.state as Record<string, unknown> | undefined,
     });
+    const priorReceipt = (item.state as Record<string, unknown> | undefined)?.provisioning;
 
     // Persist the backend refs so GET reports runtimeStatus:'live' (not draft),
     // and - on the shared hub - this item's slice in its server-owned receipt so
@@ -102,11 +123,11 @@ export const POST = withSession<{ id: string }>(async (_req: NextRequest, { sess
       provisionedAt: result.provisionedAt,
       ...(result.placement === 'shared'
         ? {
-            provisioning: mergeProvisioningReceipt((item.state as Record<string, unknown> | undefined)?.provisioning, flattenReceipt({
+            provisioning: mergeProvisioningReceipt(priorReceipt, flattenReceipt({
               shared: true,
               eventHub: result.transportHub,
               eventHubNamespace: result.eventHubNamespace,
-              consumerGroups: result.consumerGroups,
+              consumerGroups: unionConsumerGroups(priorReceipt, result.consumerGroups),
             })),
           }
         : {}),
@@ -132,6 +153,9 @@ export const POST = withSession<{ id: string }>(async (_req: NextRequest, { sess
         },
         { status: 503 },
       );
+    }
+    if (e instanceof SaqlScopeError) {
+      return NextResponse.json({ ok: false, code: e.code, error: e.message }, { status: 400 });
     }
     if (e instanceof EventHubConsumerGroupCapError) {
       return NextResponse.json({ ok: false, code: e.code, error: e.message }, { status: 409 });

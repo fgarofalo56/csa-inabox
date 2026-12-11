@@ -2,9 +2,18 @@
  * PUT /api/items/stream-analytics-job/[name]/query
  *   Body: { query: string }
  *   Persists a new ASA query (transformation) via ARM. Real PUT, no mocks.
+ *
+ * #5614 - a job whose input reads a SHARED workspace Event Hub (`loom-ws-<ws>`)
+ * belongs to an eventstream, and its query is the one thing keeping that item
+ * from reading every sibling eventstream's events. This generic editor cannot
+ * know which item the job serves, so it REFUSES (409) to replace such a query
+ * and points at the eventstream's own SQL operator, which builds the scoped
+ * query server-side. If the job's inputs cannot be read, nothing is saved
+ * (fail closed).
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { saveTransformation, AsaNotConfiguredError } from '@/lib/azure/stream-analytics-client';
+import { listAsaJobInputs, sharedHubInputs } from '@/lib/azure/asa-job-inputs';
 import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
@@ -32,6 +41,29 @@ export const PUT = withSession<{ name: string }>(async (req: NextRequest, { para
     return NextResponse.json({ ok: false, error: 'body must be { query: string }' }, { status: 400 });
   }
   try {
+    let inputs;
+    try {
+      inputs = await listAsaJobInputs(name);
+    } catch (e: any) {
+      if (e instanceof AsaNotConfiguredError) throw e;
+      return NextResponse.json({
+        ok: false,
+        code: 'asa_inputs_unreadable',
+        error: `The query was not saved: the inputs of job '${name}' could not be read (${e?.message || String(e)}), `
+          + 'so Loom could not check whether the job reads a shared workspace Event Hub.',
+      }, { status: 502 });
+    }
+    const shared = sharedHubInputs(inputs);
+    if (shared.length) {
+      return NextResponse.json({
+        ok: false,
+        code: 'shared_hub_query_refused',
+        error: `Job '${name}' reads the shared workspace Event Hub '${shared[0].eventHubName}' (input '${shared[0].name}'), `
+          + "which carries other eventstreams' events; its query is what keeps one eventstream's events apart. Edit it from "
+          + 'the eventstream\'s SQL operator tab, which scopes the query to that eventstream, or select "Dedicated Event Hub" '
+          + 'on the eventstream to give it its own hub.',
+      }, { status: 409 });
+    }
     await saveTransformation(name, body.query);
     return NextResponse.json({ ok: true });
   } catch (e: any) {

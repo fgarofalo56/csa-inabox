@@ -87,12 +87,46 @@ which both the auto-bind provider (`eventstreamAutoBind`) and the stand-up
   than 64) gets `-<hash>` so ids differing only in case never share a hub.
 - **Item-scoped events.** `POST /api/items/eventstream/[id]/events` stamps the
   user property `loomItemId=<item id>` on every event (a caller-supplied value
-  is overwritten) and passes the caller's `partitionKey` through unchanged. The
-  item's Stream Analytics query on a shared hub starts with
-  `WHERE GetMetadataPropertyValue([input-eh], '[User].[loomItemId]') = '<id>'`
-  (user filters are AND-ed after it), and its output rows carry
+  is overwritten) and passes the caller's `partitionKey` through unchanged.
+  Every send that carries properties uses the batch envelope
+  (`application/vnd.microsoft.servicebus.json`), even for one event, because
+  `UserProperties` only reaches the service inside that body. The item's Stream
+  Analytics query on a shared hub opens with a server-built step,
+  `WITH loomScoped AS (SELECT * FROM [input-eh] TIMESTAMP BY EventEnqueuedUtcTime
+  WHERE GetMetadataPropertyValue([input-eh], '[User].[loomItemId]') = '<id>')`,
+  and every user filter, group-by and window applies to `loomScoped`, so no user
+  expression can reach the item predicate. Its output rows carry
   `'<id>' AS loomItemId`. The editor preview on a shared hub lists only this
   item's events.
+- **The SQL operator is scoped the same way**
+  (`POST /api/items/eventstream/[id]/sql-operator`, `lib/azure/eventstream-asa-query.ts`).
+  The job is always the item's own (`asaJobNameForItem`); an `asaJobName` in the
+  body is ignored. When the item's placement is shared, or the job's live inputs
+  read a `loom-ws-` hub, the pushed text is the `loomScoped` step followed by the
+  user's query. A query or canvas fragment that names a stream input (`input-eh`
+  or any other stream alias the job lists, bracketed or not, any case) or defines
+  `loomScoped` is refused with 400 (`saql_scope_violation`) before anything is
+  written. The check runs on the raw text as well as with comments and literals
+  stripped, so a literal that merely mentions `input-eh` is refused too. If the
+  job's inputs cannot be read, the query is saved to the item but not pushed,
+  and the response says so. Test Query feeds the caller's sample events through
+  an unfiltered `loomScoped`, because typed samples carry no `loomItemId` and no
+  hub data is read.
+- **Other routes that could read a shared hub refuse it (409):** the generic
+  `PUT /api/items/stream-analytics-job/[name]/query` (`shared_hub_query_refused`)
+  for a job whose input reads a `loom-ws-` hub, and fails closed (502) when the
+  inputs can't be read; `PUT /api/items/stream-analytics-job/[name]/inputs`
+  (`shared_hub_input_refused`); and the eventhouse
+  `POST /api/items/eventhouse/[id]/ingest` `kind:'eventhub'` data connection
+  (`shared_hub_data_connection_refused`).
+- **Trust boundary: the workspace.** A custom-app sender holds a Send SAS on the
+  shared hub, so a producer in one workspace can send events labelled with a
+  sibling item's `loomItemId`. Item scoping isolates what an item READS; it does
+  not authenticate who wrote an event. Use **Dedicated Event Hub** when producers
+  need isolating from each other.
+- **Preview can be starved.** The events preview peeks a bounded batch from the
+  shared hub and then keeps this item's events, so a busy sibling can fill the
+  batch and leave the preview empty even when this item has events.
 - **Event Hub destinations** write to ONE shared workspace sink hub
   `loom-ws-<workspace id>-out`; each row carries `loomItemId` in its payload.
   (ASA `propertyColumns` would carry it as a user property instead; the

@@ -8,6 +8,7 @@
  * property name and of the stamp/filter.
  */
 import type { SendEvent } from './eventhubs-data-client';
+import { escapeSqlLiteral } from '@/lib/sql/quoting';
 
 /** The user (application) property every event sent through Loom carries. */
 export const LOOM_ITEM_ID_PROPERTY = 'loomItemId';
@@ -29,9 +30,13 @@ export function eventsForItem<T extends { properties?: Record<string, unknown> }
   return events.filter((e) => e?.properties?.[LOOM_ITEM_ID_PROPERTY] === itemId);
 }
 
-/** Escape a value for a single-quoted Stream Analytics string literal (`'` doubles). */
+/**
+ * A single-quoted Stream Analytics string literal. SAQL follows the T-SQL
+ * literal rule (a quote doubles), so the escape is the shared T-SQL one in
+ * `@/lib/sql/quoting` - never an inline copy.
+ */
 export function saqlStringLiteral(v: string): string {
-  return `'${String(v).replace(/'/g, "''")}'`;
+  return `'${escapeSqlLiteral(String(v))}'`;
 }
 
 /**

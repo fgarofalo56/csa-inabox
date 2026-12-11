@@ -57,6 +57,7 @@ import { isSharedWorkspaceHubName, resolveEventstreamHubPlacement } from './back
 export function sharedHubDataConnectionRefusal(
   eventHubResourceIdOrName: string,
   sharedEventstreams: readonly { id: string; displayName: string }[] = [],
+  consumer: 'adx-data-connection' | 'asa-input' = 'adx-data-connection',
 ): { code: string; error: string; eventstreams: string[] } | null {
   const leaf = String(eventHubResourceIdOrName || '').split('/').filter(Boolean).pop() || '';
   if (!isSharedWorkspaceHubName(leaf) && sharedEventstreams.length === 0) return null;
@@ -64,13 +65,16 @@ export function sharedHubDataConnectionRefusal(
   const which = named.length
     ? `Open the eventstream ${named.join(' or ')} and select the "Dedicated Event Hub" checkbox above its designer tabs `
     : 'Open the eventstream whose events you want and select the "Dedicated Event Hub" checkbox above its designer tabs ';
+  const asa = consumer === 'asa-input';
   return {
-    code: 'shared_hub_data_connection_refused',
+    code: asa ? 'shared_hub_input_refused' : 'shared_hub_data_connection_refused',
     error:
-      `Event Hub '${leaf}' is the SHARED workspace hub: it carries other eventstream items' events, and an ADX `
-      + 'data connection on it would ingest all of them into one table. '
+      `Event Hub '${leaf}' is the SHARED workspace hub: it carries other eventstream items' events, and `
+      + (asa
+        ? 'a Stream Analytics input on it would read all of them. '
+        : 'an ADX data connection on it would ingest all of them into one table. ')
       + which
-      + '(it gives that eventstream its own Event Hub), then create the data connection on that hub - or add an ADX '
+      + `(it gives that eventstream its own Event Hub), then create the ${asa ? 'input' : 'data connection'} on that hub - or add an ADX `
       + '(KQL database) destination to the eventstream, which ingests only that eventstream\'s events through its Stream '
       + 'Analytics job.',
     eventstreams: sharedEventstreams.map((e) => e.id),

@@ -252,6 +252,40 @@ describe('AC3 - item-scoped events on the shared hub', () => {
     expect(saqlA).toContain("GetMetadataPropertyValue([input-eh], '[User].[loomItemId]') = 'item-A'");
   });
 
+  it("B2: a user filter '1=1) OR (1=1' cannot widen the item filter - the predicate sits inside the WITH, the user expression only after FROM loomScoped", () => {
+    const saql = buildSaql([{ kind: 'filter', expression: '1=1) OR (1=1' }], 'input-eh', 'output-kusto', { itemId: 'item-A' });
+    // Exact string. Breaks if the item predicate and the user expression share
+    // one WHERE again (the pre-fix `WHERE <item> AND (1=1) OR (1=1)`, which is
+    // `(<item> AND 1=1) OR 1=1` and selects every item's events).
+    expect(saql).toBe(
+      'WITH loomScoped AS (\n'
+      + '  SELECT * FROM [input-eh] TIMESTAMP BY EventEnqueuedUtcTime\n'
+      + "  WHERE GetMetadataPropertyValue([input-eh], '[User].[loomItemId]') = 'item-A'\n"
+      + ')\n'
+      + "SELECT *, 'item-A' AS loomItemId\n"
+      + 'INTO [output-kusto]\n'
+      + 'FROM loomScoped\n'
+      + 'WHERE (1=1) OR (1=1)',
+    );
+    // Structure: the CTE closes before the user's text begins, and the only
+    // FROM after it reads loomScoped.
+    const cteEnd = saql.indexOf('\n)\n');
+    expect(saql.indexOf('1=1')).toBeGreaterThan(cteEnd);
+    expect(saql.slice(cteEnd).match(/FROM\s+(\S+)/g)).toEqual(['FROM loomScoped']);
+  });
+
+  it.each([
+    ['filter naming the raw input', [{ kind: 'filter', expression: '1=1 UNION SELECT * FROM [input-eh]' }]],
+    ['filter injecting a statement on the raw input (unbracketed)', [{ kind: 'filter', expression: '1=1; SELECT * INTO [o] FROM Input-EH WHERE (1=1' }]],
+    ['group-by column naming the raw input', [{ kind: 'group-by', groupBy: ['a FROM [input-eh]'] }]],
+  ])('B2: buildSaql refuses a %s (SaqlScopeError)', (_l, transforms) => {
+    expect(() => buildSaql(transforms as any, 'input-eh', 'output-kusto', { itemId: 'item-A' })).toThrow(/references the stream input \[input-eh\]/);
+  });
+
+  it('B2: an item id that is not an id is refused before it reaches the query text', () => {
+    expect(() => buildSaql([], 'input-eh', 'o', { itemId: "x') OR ('1'='1" })).toThrow(/not a valid item id/);
+  });
+
   it('an own (legacy/dedicated) hub query is byte-identical to pre-#5614 (no item filter)', () => {
     expect(buildSaql([{ kind: 'filter', expression: 'x > 1' }], 'in', 'out')).toBe(
       'SELECT *\nINTO [out]\nFROM [in] TIMESTAMP BY EventEnqueuedUtcTime\nWHERE (x > 1)',

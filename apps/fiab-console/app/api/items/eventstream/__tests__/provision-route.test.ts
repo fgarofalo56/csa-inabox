@@ -169,6 +169,26 @@ describe('POST /api/items/eventstream/[id]/provision', () => {
     expect(JSON.parse(patch.provisioning.secondaryIds.consumerGroups)).toEqual(cgs);
   });
 
+  it('the receipt never shrinks: after a destination rename the OLD consumer group is still listed (#5614)', async () => {
+    (getSession as any).mockReturnValue({ claims: { oid: 'o' } });
+    const OLD_CG = 'esoldslice0000000000000-to-old-dst';
+    (loadKustoItem as any).mockResolvedValue(item({
+      source: { kind: 'eventhub', name: 'src' },
+      sink: { kind: 'eventhub', name: 'renamed-dst' },
+      transforms: [],
+      provisioning: { status: 'created', secondaryIds: { shared: 'true', consumerGroups: JSON.stringify([OLD_CG]) } },
+    }));
+    const res = await POST(req, ctx);
+    expect((await res.json()).ok).toBe(true);
+    const listed: string[] = JSON.parse((saveItemState as any).mock.calls[0][1].provisioning.secondaryIds.consumerGroups);
+    // Breaks if the fresh list replaces the old one (no union): OLD_CG would be
+    // gone from the receipt and teardown would leave it on the shared hub.
+    expect(listed).toContain(OLD_CG);
+    // Positive: the new destination's group is listed too.
+    expect(listed.some((c) => /-to-renamed-dst$/.test(c))).toBe(true);
+    expect(listed).toHaveLength(3); // OLD_CG + <slice>asa + <slice>to-renamed-dst
+  });
+
   it('legacy item already on its own hub keeps it: no shared hub, historical names (#5614)', async () => {
     (getSession as any).mockReturnValue({ claims: { oid: 'o' } });
     (listEventHubs as any).mockResolvedValue([{ name: 'orders-stream' }]);
@@ -206,8 +226,10 @@ describe('POST /api/items/eventstream/[id]/provision', () => {
     expect(out.datasourceType).toBe('Microsoft.Kusto/clusters/databases');
     expect(out.kustoDatabase).toBe('OrdersDb');
     const saql = (saveTransformation as any).mock.calls[0][1] as string;
-    // Shared hub: the item filter comes first, the user filter is AND-ed after it.
-    expect(saql).toContain("WHERE GetMetadataPropertyValue([input-eh], '[User].[loomItemId]') = 'es-abcdef12-0000'\n  AND (amount > 100)");
+    // Shared hub (#5614 B2): the item filter lives only in the server WITH step;
+    // the user filter applies to loomScoped.
+    expect(saql).toContain("WHERE GetMetadataPropertyValue([input-eh], '[User].[loomItemId]') = 'es-abcdef12-0000'\n)");
+    expect(saql).toContain('FROM loomScoped\nWHERE (amount > 100)');
     expect(saql).toContain('INTO [output-kusto]');
   });
 

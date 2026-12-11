@@ -54,7 +54,8 @@ import {
   type EventstreamHubPlacement,
 } from './backing-name';
 import { ensureSharedHubSlice } from './eventstream-shared-hub';
-import { loomItemIdWhere, saqlStringLiteral, LOOM_ITEM_ID_PROPERTY } from './eventstream-item-events';
+import { saqlStringLiteral, LOOM_ITEM_ID_PROPERTY } from './eventstream-item-events';
+import { assertReadsOnlyLoomScoped, loomScopedStep, LOOM_SCOPED_ALIAS } from './eventstream-saql-scope';
 
 // ── Topology shapes (mirror the visual designer + bundle EventstreamContent) ──
 export interface EsSourceNode { kind?: string; name?: string; namespace?: string; consumerGroup?: string; }
@@ -142,9 +143,11 @@ export function safeCgName(s: string, i: number): string {
 export interface BuildSaqlOptions {
   /**
    * #5614 - the item whose events this query may read. Set on a SHARED hub:
-   * the query then keeps only events whose user property `loomItemId` equals
-   * this id (`loomItemIdWhere`), so one item's job never reads a sibling's
-   * events. Unset (own hub) -> the query is byte-identical to before #5614.
+   * the query opens with the server-built `WITH loomScoped AS (...)` step that
+   * keeps only events whose user property `loomItemId` equals this id, and
+   * every user filter / group-by / window applies to `loomScoped`, never to
+   * the raw input (a fragment naming the raw input throws `SaqlScopeError`).
+   * Unset (own hub) -> the query is byte-identical to before #5614.
    */
   itemId?: string;
 }
@@ -157,37 +160,42 @@ export function buildSaql(
 ): string {
   const filters = transforms.filter((t) => (t.kind === 'filter') && !!t.expression);
   const groups = transforms.filter((t) => t.kind === 'aggregate' || t.kind === 'group-by');
-  // The item filter comes FIRST and is always present on a shared hub, so no
-  // user filter expression can widen it (each user filter is parenthesised and
-  // AND-ed after it).
-  const predicates = [
-    ...(opts.itemId ? [loomItemIdWhere(inputAlias, opts.itemId)] : []),
-    ...filters.map((f) => `(${f.expression})`),
-  ];
+  const g = groups[0];
+  const cols = g && Array.isArray(g.groupBy) && g.groupBy.length ? g.groupBy.join(', ') : null;
+  const win = g ? (g.window || 'TumblingWindow(second, 30)') : '';
+
+  // #5614 - on a SHARED hub the item filter lives ONLY inside the server-built
+  // `loomScoped` step, a closed CTE emitted before any user text; the user's
+  // filters, group-by columns and window then apply to `loomScoped`. A user
+  // expression therefore cannot reach the item predicate whatever parentheses
+  // it carries (`1=1) OR (1=1` only ORs within the outer WHERE over
+  // `loomScoped`). What it COULD do is name the raw input in an injected second
+  // statement, so every user fragment that references it is refused.
+  let prefix = '';
+  let from = `[${inputAlias}] TIMESTAMP BY EventEnqueuedUtcTime`;
+  if (opts.itemId) {
+    const fragments: Array<[string, string]> = [
+      ...filters.map((f): [string, string] => [String(f.expression), `The filter expression on '${f.name || 'filter'}'`]),
+      ...(cols ? [[cols, 'The group-by columns'] as [string, string]] : []),
+      ...(g ? [[win, 'The window'] as [string, string]] : []),
+    ];
+    for (const [text, what] of fragments) assertReadsOnlyLoomScoped(text, [inputAlias], what);
+    prefix = `WITH ${loomScopedStep(opts.itemId, { inputAlias })}\n`;
+    from = LOOM_SCOPED_ALIAS;
+  }
+  const where = filters.length > 0 ? `\nWHERE ${filters.map((f) => `(${f.expression})`).join('\n  AND ')}` : '';
   // On a shared hub the output carries the item id too, so a shared sink hub's
   // readers can tell the items apart.
   const tag = opts.itemId ? `${saqlStringLiteral(opts.itemId)} AS ${LOOM_ITEM_ID_PROPERTY}, ` : '';
 
-  if (groups.length > 0) {
-    const g = groups[0];
-    const cols = Array.isArray(g.groupBy) && g.groupBy.length ? g.groupBy.join(', ') : null;
-    const win = g.window || 'TumblingWindow(second, 30)';
+  if (g) {
     const groupCols = cols ? `${cols}, ${win}` : win;
     const selectCols = cols ? `${cols}, ` : '';
-    let q = `SELECT ${tag}${selectCols}System.Timestamp() AS windowEnd, COUNT(*) AS eventCount\nINTO [${outputAlias}]\nFROM [${inputAlias}] TIMESTAMP BY EventEnqueuedUtcTime`;
-    if (predicates.length > 0) {
-      q += `\nWHERE ${predicates.join('\n  AND ')}`;
-    }
-    q += `\nGROUP BY ${groupCols}`;
-    return q;
+    return `${prefix}SELECT ${tag}${selectCols}System.Timestamp() AS windowEnd, COUNT(*) AS eventCount\nINTO [${outputAlias}]\nFROM ${from}${where}\nGROUP BY ${groupCols}`;
   }
 
   const starTag = opts.itemId ? `, ${saqlStringLiteral(opts.itemId)} AS ${LOOM_ITEM_ID_PROPERTY}` : '';
-  let q = `SELECT *${starTag}\nINTO [${outputAlias}]\nFROM [${inputAlias}] TIMESTAMP BY EventEnqueuedUtcTime`;
-  if (predicates.length > 0) {
-    q += `\nWHERE ${predicates.join('\n  AND ')}`;
-  }
-  return q;
+  return `${prefix}SELECT *${starTag}\nINTO [${outputAlias}]\nFROM ${from}${where}`;
 }
 
 // ── Bundle EventstreamContent → designer topology ───────────────────────────

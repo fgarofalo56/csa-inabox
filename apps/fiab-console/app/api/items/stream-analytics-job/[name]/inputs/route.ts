@@ -16,6 +16,7 @@ import {
   AsaNotConfiguredError,
   type AsaInputCreateSpec,
 } from '@/lib/azure/stream-analytics-client';
+import { sharedHubDataConnectionRefusal } from '@/lib/azure/eventstream-shared-hub';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -52,6 +53,10 @@ export const PUT = withSession<{ name: string }>(async (req: NextRequest, { para
   if (!spec.inputType) return bad(400, 'inputType (Stream|Reference) required');
   if (!spec.datasourceType) return bad(400, 'datasourceType required');
   if (!spec.serialization) return bad(400, 'serialization (Json|Csv|Avro) required');
+  // #5614 - an input on a SHARED workspace hub would read every eventstream's
+  // events through a query this editor cannot scope. Refuse before the PUT.
+  const refusal = sharedHubDataConnectionRefusal(String(spec.eventHubName || ''), [], 'asa-input');
+  if (refusal) return NextResponse.json({ ok: false, ...refusal }, { status: 409 });
 
   try {
     const created = await createOrUpdateInput(jobName, spec);
