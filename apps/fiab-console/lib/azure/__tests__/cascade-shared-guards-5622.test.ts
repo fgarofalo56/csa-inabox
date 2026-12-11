@@ -64,8 +64,11 @@ describe('cascade mode: the shared monitor ADX database is never deleted', () =>
     expect(rows(o, 'adx-database')[0].result).toBe('skipped');
   });
   it('workspace-monitor with a per-item db IS deleted (positive control)', async () => {
-    await cascade(it1('workspace-monitor', prov({ database: 'loomdb_item_x' }, 'loomdb_item_x')));
-    expect(deleteKustoDatabase.mock.calls).toEqual([['loomdb_item_x']]);
+    // Non-`loomdb_` name on purpose: `loomdb_*` is retained by the #5614 per-DLZ
+    // fail-safe, so a `loomdb_` fixture here could never reach the delete path.
+    // Breaks if the delete path is removed or the guard over-matches `item_x_db`.
+    await cascade(it1('workspace-monitor', prov({ database: 'item_x_db' }, 'item_x_db')));
+    expect(deleteKustoDatabase.mock.calls).toEqual([['item_x_db']]);
   });
   it.each(['kql-database', 'eventhouse'])('%s on the shared db: skipped, deleteKustoDatabase NOT called', async (t) => {
     const o = await cascade(it1(t, prov({ database: SHARED })));
@@ -76,12 +79,28 @@ describe('cascade mode: the shared monitor ADX database is never deleted', () =>
     await cascade(it1('kql-database', prov({ database: 'mydb' })));
     expect(deleteKustoDatabase.mock.calls).toEqual([['mydb']]);
   });
-  it('the guard follows LOOM_WORKSPACE_MONITOR_DB: a renamed shared db is protected, the default name is then per-item', async () => {
+  it('the guard follows LOOM_WORKSPACE_MONITOR_DB: a renamed shared db is protected; the old default stays protected by the per-DLZ fail-safe', async () => {
     process.env.LOOM_WORKSPACE_MONITOR_DB = 'custom_monitor';
+    // `custom_monitor` does not match `^loomdb_`, so ONLY the env lookup protects
+    // it. Breaks if resource-teardown.ts stops reading LOOM_WORKSPACE_MONITOR_DB.
     await cascade(it1('workspace-monitor', prov({ database: 'custom_monitor' })));
-    expect(deleteKustoDatabase).not.toHaveBeenCalled();
+    expect(
+      deleteKustoDatabase.mock.calls,
+      'custom_monitor deleted: the guard no longer follows LOOM_WORKSPACE_MONITOR_DB',
+    ).toEqual([]);
+    // Positive control under the same env: a non-loomdb per-item kql db IS deleted.
+    // Breaks if the guard over-matches `item_kql_db` or the delete path is gone.
+    await cascade(it1('kql-database', prov({ database: 'item_kql_db' })));
+    expect(deleteKustoDatabase.mock.calls, 'per-item item_kql_db was not deleted').toEqual([['item_kql_db']]);
+    // The old default name is no longer the monitor db, but it matches
+    // `^loomdb_[a-z0-9_]+$`, so the #5614 per-DLZ fail-safe retains it.
+    // Breaks if that pattern is removed or narrowed to exclude it.
+    deleteKustoDatabase.mockClear();
     await cascade(it1('kql-database', prov({ database: SHARED })));
-    expect(deleteKustoDatabase.mock.calls).toEqual([[SHARED]]);
+    expect(
+      deleteKustoDatabase.mock.calls,
+      '#5614: loomdb_workspace_monitor must be retained by the per-DLZ ^loomdb_[a-z0-9_]+$ fail-safe',
+    ).toEqual([]);
   });
   it('a whole cascade: shared monitor db retained while a sibling kql db is deleted', async () => {
     await cascade(
