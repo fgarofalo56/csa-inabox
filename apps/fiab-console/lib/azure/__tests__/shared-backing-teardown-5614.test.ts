@@ -228,3 +228,41 @@ describe('(e) auto-bind engine stamps a shared receipt on attached', () => {
     expect(out.statePatch.transportHub).toBe('loom-ws-abc');
   });
 });
+
+describe('(f) item-3 review fold-ins', () => {
+  it('$Default in the receipt is never deleted; the sibling CG still is', async () => {
+    // Breaks if the $Default skip is removed: deleteConsumerGroup('loom-ws-abc', '$Default').
+    const o = await cascade(mk('eventstream', prov({
+      shared: true, eventHub: 'loom-ws-abc', eventHubNamespace: 'ns', consumerGroups: ['$Default', 'i1-asa'],
+    })));
+    expect(deleteConsumerGroup.mock.calls).toEqual([['loom-ws-abc', 'i1-asa']]);
+    expect(rows(o, 'event-hub-consumer-group').map((r) => [r.ref, r.result]))
+      .toEqual([['loom-ws-abc/$Default', 'skipped'], ['loom-ws-abc/i1-asa', 'deleted']]);
+  });
+
+  it.each(['LoomDB_Finance', 'LOOMDB_DEFAULT', 'loomdb', 'LoomDB'])('shared name %s is matched case-insensitively', async (db) => {
+    // Breaks if the lower-casing is dropped (LoomDB_Finance fails /^loomdb_/) or bare loomdb is not listed.
+    expect(isSharedBacking('adx-database', db)).toBe(true);
+    await cascade(mk('kql-database', prov({ shared: false, database: db })));
+    expect(deleteKustoDatabase).not.toHaveBeenCalled();
+  });
+
+  it('a near-miss of bare loomdb (loomdbx) is NOT shared (paired positive)', async () => {
+    await cascade(mk('kql-database', prov({ shared: false, database: 'loomdbx' })));
+    expect(deleteKustoDatabase.mock.calls).toEqual([['loomdbx']]);
+  });
+
+  it('listTables error during prefixed-table drop -> error row retained, no drop, no throw', async () => {
+    // Breaks if the try/catch is removed (the throw escapes to the outer per-item
+    // catch, so no adx-table row exists) or a failed list is reported as not_found.
+    listTables.mockRejectedValueOnce(new Error('Kusto 503'));
+    const o = await cascade(mk('kql-database', prov({
+      shared: true, database: 'loomdb_finance', tablePrefix: 't_ab12_', folder: 'i1',
+    })));
+    expect(executeMgmtCommand).not.toHaveBeenCalled();
+    expect(deleteKustoDatabase).not.toHaveBeenCalled();
+    const t = rows(o, 'adx-table');
+    expect(t.map((r) => [r.ref, r.result])).toEqual([['loomdb_finance.t_ab12_*', 'error']]);
+    expect(t[0].error).toMatch(/Could not list tables.*Kusto 503.*no table was dropped/);
+  });
+});
