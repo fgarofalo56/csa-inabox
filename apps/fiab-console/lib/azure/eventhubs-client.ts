@@ -414,10 +414,9 @@ export const SHARED_WORKSPACE_HUB_SPEC = { partitionCount: 4, messageRetentionIn
  * The shared workspace hub has no room for this item's consumer groups. A
  * TRUE, classified error (deploy-integrity.md R6/R7): it names the cap it hit
  * and the remedy, instead of surfacing ARM's raw 400. `status` is 409 and
- * `code` is stable for routes. NOTE: the auto-bind engine's `classifyThrow`
- * (auto-bind.ts) splits only 401/403 vs everything-else, so there this
- * surfaces as `status:'retry'` CARRYING this message; a capacity-specific
- * outcome there is item 5's (spill) concern.
+ * `code` is stable for routes. The auto-bind engine's `classifyThrow`
+ * (auto-bind.ts) maps the allocator's `eventhubs_capacity_exhausted` to
+ * `unavailable` (not retryable); this per-hub code still surfaces as `retry`.
  */
 export class EventHubConsumerGroupCapError extends Error {
   readonly status = 409;
