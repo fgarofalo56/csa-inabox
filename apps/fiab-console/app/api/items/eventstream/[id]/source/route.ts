@@ -15,9 +15,14 @@
  *   cdc-mirror  → ADF Copy pipeline (source DB linked service → EH sink linked
  *                 service) created + started via adf-client. The EH hub is the
  *                 ingest endpoint downstream operators read.
- *   custom-app  → create a dedicated Event Hub (createEventHub) + a Send SAS
- *                 rule; return the ingest endpoint (connection string only when
- *                 the namespace permits local auth — otherwise Entra/HTTPS REST).
+ *   custom-app  → on a shared-placement item (#5614, the default): the
+ *                 workspace's shared Event Hub + this item's consumer groups
+ *                 (ensureSharedHubSlice), and the endpoint names the
+ *                 `loomItemId` application property every event must carry.
+ *                 A dedicated or legacy item keeps its per-source hub
+ *                 (createEventHub). Either way a Send SAS rule; the connection
+ *                 string only when the namespace permits local auth — otherwise
+ *                 Entra/HTTPS REST.
  *
  * Body: { nodeIdx: number, kind: SourceKind, config: { ...SourceNode } }
  * 200  { ok: true, endpoint: {...}, hint?, adf? }
@@ -49,6 +54,9 @@ import {
 import { provisionMirrorCdf } from '@/lib/azure/mirror-cdf-producer';
 import { withSession } from '@/lib/api/route-toolkit';
 import { isDeviceCodeSession } from '@/lib/auth/device-code-policy';
+import { resolveEventstreamHubPlacement } from '@/lib/azure/backing-name';
+import { ensureSharedHubSlice } from '@/lib/azure/eventstream-shared-hub';
+import { LOOM_ITEM_ID_PROPERTY } from '@/lib/azure/eventstream-item-events';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -64,6 +72,8 @@ interface ProvisionedEndpoint {
   connectionString?: string | null;
   localAuthDisabled?: boolean;
   saslConfig?: string;
+  /** #5614 — application properties every event must carry (the shared-hub item filter). */
+  userProperties?: Record<string, string>;
 }
 
 interface SourceConfig {
@@ -374,9 +384,20 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
     } else if (kind === 'custom-app') {
       const g = eventhubsConfigGate();
       if (g) return gate(g.missing, `Set ${g.missing} so a custom-app ingest Event Hub can be provisioned.`);
-      const hubName = safeName(cfg.eventHubName || cfg.name || '', '') || safeName(cfg.name || `custom-${id}`, `custom-${id}`);
-      // 1) Provision the dedicated ingest Event Hub (idempotent PUT).
-      await createEventHub({ name: hubName, partitionCount: 4, messageRetentionInDays: 1 });
+      // #5614 — a shared-placement item ingests on the workspace hub through
+      // its own consumer groups; only a dedicated or legacy item keeps the
+      // per-source hub it always had (existing senders keep working).
+      const placement = resolveEventstreamHubPlacement({
+        itemId: item.id, displayName: item.displayName, workspaceId: item.workspaceId, state: item.state,
+      });
+      const shared = placement.mode === 'shared';
+      const hubName = shared
+        ? placement.hub
+        : safeName(cfg.eventHubName || cfg.name || '', '') || safeName(cfg.name || `custom-${id}`, `custom-${id}`);
+      // 1) The ingest Event Hub: the shared hub + this item's slice (created
+      //    once per workspace), or the item's own per-source hub (idempotent PUT).
+      if (shared) await ensureSharedHubSlice(readEventHubsConfig(), hubName, placement.consumerGroups);
+      else await createEventHub({ name: hubName, partitionCount: 4, messageRetentionInDays: 1 });
       const fqdn = nsFqdn();
       // 2) Optional Send SAS rule — keys only usable when local auth is enabled.
       //    The connection string is a durable credential, so a CLI / VS Code
@@ -400,13 +421,18 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
         auth: localAuthDisabled ? 'entra' : 'sas',
         connectionString,
         localAuthDisabled,
+        ...(shared ? { userProperties: { [LOOM_ITEM_ID_PROPERTY]: item.id } } : {}),
       };
-      hint = localAuthDisabled
+      const stampNote = shared
+        ? ` This is the workspace's shared Event Hub: every event must carry the application property ${LOOM_ITEM_ID_PROPERTY}=${item.id}, or this eventstream will not read it (events sent through Loom are stamped automatically).`
+        : '';
+      hint = (localAuthDisabled
         ? `The namespace has disableLocalAuth: true — push events to https://${fqdn}/${hubName}/messages with an Entra bearer token (or Kafka OAUTHBEARER). Set disableLocalAuth=false in eventhubs.bicep (Commercial only) to enable SAS connection strings.`
         : withholdSas
           ? 'A Send SAS rule was created. Its connection string is shown only to an interactive browser sign-in; open this source in the Loom console to copy it, or use Entra auth.'
-          : 'A Send SAS connection string was issued. Prefer Entra auth where possible.';
+          : 'A Send SAS connection string was issued. Prefer Entra auth where possible.') + stampNote;
       cfg.eventHubName = hubName;
+      if (shared) cfg.userProperties = { [LOOM_ITEM_ID_PROPERTY]: item.id };
     } else if (kind === 'mirror-cdf') {
       if (!cfg.mirrorItemId || !cfg.mirrorWorkspaceId) {
         return NextResponse.json({ ok: false, error: 'Select a mirrored database for the change-feed source.' }, { status: 422 });

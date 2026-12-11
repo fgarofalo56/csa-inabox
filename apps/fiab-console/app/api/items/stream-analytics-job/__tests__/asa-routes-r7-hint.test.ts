@@ -165,6 +165,14 @@ vi.mock('@/lib/azure/stream-analytics-client', () => ({
   AsaTestNotAvailableError: H.AsaTestNotAvailableError,
 }));
 vi.mock('@/lib/azure/monitor-client', () => ({ fetchMetrics: vi.fn(async () => []) }));
+// #5614 - `[name]/query` reads the job's inputs (shared-hub check) before its
+// PUT. Return no inputs so the row reaches `saveTransformation`, the call it
+// arranges to fail; the shared-hub refusal is pinned in
+// eventstream/__tests__/sql-operator-scope-5614.test.ts.
+vi.mock('@/lib/azure/asa-job-inputs', async (orig) => ({
+  ...(await orig<typeof import('@/lib/azure/asa-job-inputs')>()),
+  listAsaJobInputs: vi.fn(async () => []),
+}));
 vi.mock('@/lib/auth/session', () => ({ getSession: vi.fn() }));
 
 // `[name]/route.ts` reaches Cosmos and the Phase-2 provisioner on its 404 branch.

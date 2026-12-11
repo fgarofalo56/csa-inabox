@@ -53,6 +53,7 @@ import { armBase, armScope } from '@/lib/azure/cloud-endpoints';
 import { guardAdxItemRequest, scopeAdxDatabase } from '../../../_lib/adx-item-scope';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 import { armCountedRawFetch } from '@/lib/util/arm-counted-raw-fetch';
+import { sharedHubDataConnectionRefusal } from '@/lib/azure/eventstream-shared-hub';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -74,6 +75,9 @@ const INGEST_FORMATS = new Set(['csv', 'tsv', 'json', 'multijson', 'parquet', 'o
 function sanitizeId(s: string, max = 200): string {
   return String(s || '').trim().slice(0, max);
 }
+
+/** An Event Hub entity name (Azure rules: alnum start, then alnum . - _, max 256). */
+const EVENT_HUB_ENTITY_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,255}$/;
 
 function validKustoIdent(s: string): boolean {
   return /^[A-Za-z0-9_][A-Za-z0-9_\-]{0,127}$/.test(s);
@@ -201,6 +205,17 @@ async function handleEventHub(item: WorkspaceItem, body: any): Promise<NextRespo
   if (!validKustoIdent(requested) || !validKustoIdent(table)) {
     return NextResponse.json({ ok: false, error: 'invalid database or table name' }, { status: 400 });
   }
+  // #5614 - the hub name becomes the last segment of an ARM id, so it must be
+  // exactly an Event Hub entity name (no `/`, no traversal) before the shared
+  // check below judges it.
+  if (!EVENT_HUB_ENTITY_RE.test(eventHubName)) {
+    return NextResponse.json({ ok: false, error: `invalid eventHubName '${eventHubName.slice(0, 64)}' (letters, digits, '.', '-', '_'; starts with a letter or digit)` }, { status: 400 });
+  }
+  // A SHARED workspace hub carries every eventstream's events, and an ADX data
+  // connection on it would ingest all of them into this table. Refuse before
+  // any ARM request is built.
+  const sharedRefusal = sharedHubDataConnectionRefusal(eventHubName);
+  if (sharedRefusal) return NextResponse.json({ ok: false, ...sharedRefusal }, { status: 409 });
   // LAYER 2 — an ARM dataConnections PUT is a PERSISTENT ingestion pipe into the
   // named database. Bind it before the ARM request is built, not after.
   const scoped = await scopeAdxDatabase(item, requested);

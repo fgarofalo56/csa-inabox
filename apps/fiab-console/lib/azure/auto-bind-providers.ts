@@ -85,6 +85,12 @@ import {
   lakehouseItemRootPath,
   lakehouseContainerOrder,
   isLakehouseItemRootOf,
+  resolveEventstreamHubPlacement,
+  sharedWorkspaceEventHubName,
+  eventstreamItemConsumerGroups,
+  eventstreamDestinationNames,
+  eventstreamRecordedHub,
+  eventstreamDedicatedOptIn,
 } from './backing-name';
 import { DEFAULT_PIPELINE_RUNTIME } from '@/lib/components/pipeline/types';
 import type { AutoBindContext, AutoBindPreflight, AutoBindProvider } from './auto-bind';
@@ -391,16 +397,49 @@ export const synapsePipelineAutoBind: AutoBindProvider = {
 };
 
 // ===========================================================================
-// eventstream → Event Hubs entity
+// eventstream → the SHARED workspace Event Hub + this item's consumer groups
+// (#5614, `.claude/rules/shared-by-default.md`); an own hub only on the
+// dedicated opt-in or for a legacy item that already has one.
 // ===========================================================================
+
+/** The placement the provider and the stand-up share (one pure decision in `./backing-name`). */
+function eventstreamPlacement(ctx: AutoBindContext) {
+  return resolveEventstreamHubPlacement({
+    itemId: ctx.itemId,
+    displayName: ctx.displayName,
+    workspaceId: ctx.workspaceId,
+    state: ctx.state,
+  });
+}
+
+/** True when `name` is THIS workspace's shared hub (not merely `loom-ws-`-shaped). */
+function isThisWorkspacesSharedHub(name: string, ctx: AutoBindContext): boolean {
+  try {
+    return name.toLowerCase() === sharedWorkspaceEventHubName(ctx.workspaceId).toLowerCase();
+  } catch {
+    return false;
+  }
+}
+
+/** The item's slice on the shared hub, from its persisted topology. */
+function eventstreamSlice(ctx: AutoBindContext): string[] {
+  return eventstreamItemConsumerGroups(ctx.itemId, eventstreamDestinationNames(ctx.state));
+}
 
 export const eventstreamAutoBind: AutoBindProvider = {
   provider: 'eventstream',
   itemTypes: ['eventstream'],
 
+  /**
+   * Shared workspace hub by default; the display-name hub only when the
+   * server-owned receipt opted into dedicated (or a legacy own hub exists, which
+   * `existingBinding` adopts before this target is ever consulted).
+   */
   backingNameFor: (ctx) => {
+    const place = eventstreamPlacement(ctx);
+    if (place.mode === 'shared') return { name: place.hub, sanitized: true };
     const r = sanitizeBackingName(ctx.displayName, EVENT_HUB_NAME_RULES);
-    return { name: r.name, sanitized: r.sanitized };
+    return { name: place.hub, sanitized: place.hub !== ctx.displayName || r.sanitized };
   },
 
   preflight: async (): Promise<AutoBindPreflight> => {
@@ -412,7 +451,8 @@ export const eventstreamAutoBind: AutoBindProvider = {
         kind: 'unavailable',
         reason:
           `The Event Hubs namespace that backs eventstreams is not wired into the Console (${gate.missing}). `
-          + 'Deploy it with platform/fiab/bicep/modules/streaming/eventhubs.bicep.',
+          + 'It is deployed by platform/fiab/bicep/modules/landing-zone/eventhubs.bicep and wired into the '
+          + 'Console env by platform/fiab/bicep/modules/admin-plane/main.bicep.',
         missing: gate.missing,
       };
     }
@@ -423,27 +463,36 @@ export const eventstreamAutoBind: AutoBindProvider = {
     };
   },
 
-  probe: async (name, coords) => {
-    const { listEventHubsIn } = await import('./eventhubs-client');
-    const hubs = await listEventHubsIn({
-      namespace: coords.namespace,
-      subscriptionId: coords.subscriptionId,
-      resourceGroup: coords.resourceGroup,
-    });
-    return hubs.some((h) => h.name.toLowerCase() === name.toLowerCase());
+  /**
+   * Own hub: does it exist. Shared hub: does it exist AND does this item's
+   * slice exist on it — so the second item onto an existing shared hub still
+   * reaches `create`, which adds its consumer groups (and never re-creates the hub).
+   */
+  probe: async (name, coords, ctx) => {
+    const { listEventHubsIn, listConsumerGroupsIn } = await import('./eventhubs-client');
+    const cfg = { namespace: coords.namespace, subscriptionId: coords.subscriptionId, resourceGroup: coords.resourceGroup };
+    const hubs = await listEventHubsIn(cfg);
+    if (!hubs.some((h) => h.name.toLowerCase() === name.toLowerCase())) return false;
+    if (!isThisWorkspacesSharedHub(name, ctx)) return true;
+    const have = new Set((await listConsumerGroupsIn(cfg, name)).map((c) => (c.name || '').toLowerCase()));
+    return eventstreamSlice(ctx).every((cg) => have.has(cg.toLowerCase()));
   },
 
-  create: async (name, coords) => {
+  create: async (name, coords, ctx) => {
+    const cfg = { namespace: coords.namespace, subscriptionId: coords.subscriptionId, resourceGroup: coords.resourceGroup };
+    if (isThisWorkspacesSharedHub(name, ctx)) {
+      // The hub is created once per workspace; this item gets only its slice.
+      const { ensureSharedHubSlice } = await import('./eventstream-shared-hub');
+      await ensureSharedHubSlice(cfg, name, eventstreamSlice(ctx));
+      return;
+    }
     const { ensureEventHub } = await import('./eventhubs-client');
-    await ensureEventHub(
-      { namespace: coords.namespace, subscriptionId: coords.subscriptionId, resourceGroup: coords.resourceGroup },
-      { name },
-    );
+    await ensureEventHub(cfg, { name });
   },
 
   /**
-   * #3549. `create` makes the transport hub and stops, so a bundle eventstream
-   * declaring destinations + transforms landed as a bare hub with no consumer
+   * #3549. `create` makes the transport (or the slice) and stops, so a bundle
+   * eventstream declaring destinations + transforms landed with no consumer
    * groups and no Stream Analytics job — the streaming shape of `activities:[]`.
    */
   seedFromContent: async (name, _coords, ctx) => {
@@ -457,10 +506,22 @@ export const eventstreamAutoBind: AutoBindProvider = {
     eventHubNamespace: coords.namespace,
   }),
 
-  existingBinding: (ctx) => stateString(ctx, 'transportHub'),
+  existingBinding: (ctx) => eventstreamRecordedHub(ctx.state),
 
-  /** #5624 - teardown receipt (only for a hub Loom CREATED). */
-  receiptIds: (name) => ({ eventHub: name }),
+  /**
+   * #5614 - shared hub: the SHARED receipt (the hub is retained by teardown,
+   * only this item's consumer groups go), stamped on every path including
+   * `attached`. Own hub: the pre-#5614 flat receipt (stamped only when Loom
+   * created it), marked `shared:'false'` when it is a dedicated opt-in.
+   */
+  receiptIds: (name, coords, ctx) => {
+    if (isThisWorkspacesSharedHub(name, ctx)) {
+      return { shared: true, eventHub: name, eventHubNamespace: coords.namespace, consumerGroups: eventstreamSlice(ctx) };
+    }
+    const flat: Record<string, string> = { eventHub: name };
+    if (eventstreamDedicatedOptIn(ctx.state)) flat.shared = 'false';
+    return flat;
+  },
 };
 
 // ===========================================================================

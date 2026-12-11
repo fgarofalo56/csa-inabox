@@ -17,7 +17,8 @@
 import { ChainedTokenCredential, DefaultAzureCredential, ManagedIdentityCredential } from '@azure/identity';
 import { AcaManagedIdentityCredential } from '@/lib/azure/aca-managed-identity';
 import { FabricError, fabricHint } from '@/lib/azure/fabric-client';
-import { EventHubsArmError } from '@/lib/azure/eventhubs-client';
+import { EventHubsArmError, EventHubConsumerGroupCapError } from '@/lib/azure/eventhubs-client';
+import { encodeIdList } from '@/lib/install/secondary-id-list';
 import {
   standUpEventstreamAzure,
   bundleContentToTopology,
@@ -85,7 +86,7 @@ type PersistOutcome =
 
 async function persistBackendRefs(
   input: any,
-  refs: { ehId: string; transportHub: string; asaJobId: string | null; asaJobName: string | null; provisionedAt: string },
+  refs: { ehId: string; transportHub: string; asaJobId: string | null; asaJobName: string | null; provisionedAt: string; eventHubNamespace?: string },
   steps: string[],
 ): Promise<PersistOutcome> {
   let reason: 'item-not-found' | 'write-failed' = 'write-failed';
@@ -108,6 +109,7 @@ async function persistBackendRefs(
             ...(cur.state || {}),
             ehId: refs.ehId,
             transportHub: refs.transportHub,
+            ...(refs.eventHubNamespace ? { eventHubNamespace: refs.eventHubNamespace } : {}),
             asaJobId: refs.asaJobId,
             asaJobName: refs.asaJobName,
             provisionedAt: refs.provisionedAt,
@@ -139,10 +141,44 @@ async function persistBackendRefs(
 // Delegates to the SHARED standUpEventstreamAzure() — the SAME code path the
 // editor's "Provision to Azure" button calls — so an installed eventstream
 // stands up the identical live backend a hand-provisioned one does.
+/**
+ * #5614 - the item's current state, so the stand-up keeps a legacy item on its
+ * own hub and honours a recorded dedicated opt-in. A fresh install has none
+ * (-> shared workspace hub). A failed read is NOT fatal and NOT silent: it is
+ * logged, and the stand-up proceeds on the shared default - which cannot
+ * create a per-item hub, so the worst case is a legacy item gaining a slice.
+ */
+async function readCurrentState(input: any, steps: string[]): Promise<Record<string, unknown> | null> {
+  try {
+    const items = await itemsContainer();
+    const { resource } = await items.item(input.cosmosItemId, input.workspaceId).read<WorkspaceItem>();
+    return (resource?.state as Record<string, unknown> | undefined) ?? null;
+  } catch (e: any) {
+    steps.push(`Could not read the item's current state to place its Event Hub (${e?.message || e}); using the shared workspace hub.`);
+    return null;
+  }
+}
+
+/** #5614 - the teardown receipt fields for the placement the stand-up used. */
+function placementReceipt(result: { placement?: string; eventHubNamespace?: string; consumerGroups?: string[] }): Record<string, string> {
+  if (result.placement === 'shared') {
+    return {
+      shared: 'true',
+      eventHubNamespace: result.eventHubNamespace || '',
+      consumerGroups: encodeIdList(result.consumerGroups || []),
+    };
+  }
+  return result.placement === 'dedicated' ? { shared: 'false' } : {};
+}
+
 async function provisionEventHubs(input: any, steps: string[]): Promise<ProvisionResult> {
   const topology = bundleContentToTopology(input.content);
   try {
-    const result = await standUpEventstreamAzure(input.displayName, input.cosmosItemId, topology, steps);
+    const state = await readCurrentState(input, steps);
+    const result = await standUpEventstreamAzure(input.displayName, input.cosmosItemId, topology, steps, {
+      workspaceId: input.workspaceId,
+      state,
+    });
 
     // Write the backend refs back onto the item so the editor opens 'live'.
     const persisted = await persistBackendRefs(input, result, steps);
@@ -184,6 +220,7 @@ async function provisionEventHubs(input: any, steps: string[]): Promise<Provisio
             ...(result.asaJobId ? { asaJobId: result.asaJobId } : {}),
             provisionedAt: result.provisionedAt,
             refsPersisted: 'false',
+            ...placementReceipt(result),
           },
           steps,
         },
@@ -201,6 +238,7 @@ async function provisionEventHubs(input: any, steps: string[]): Promise<Provisio
         ...(result.asaJobId ? { asaJobId: result.asaJobId } : {}),
         provisionedAt: result.provisionedAt,
         refsPersisted: 'true',
+        ...placementReceipt(result),
       },
       steps,
     };
@@ -213,6 +251,20 @@ async function provisionEventHubs(input: any, steps: string[]): Promise<Provisio
           reason: 'Azure Event Hubs namespace is not configured for this deployment.',
           remediation: `Set ${e.missing} (and LOOM_EVENTHUB_SUB / LOOM_EVENTHUB_RG, or LOOM_SUBSCRIPTION_ID / LOOM_DLZ_RG) so the eventstream can create its Event Hub. No Microsoft Fabric required.`,
           link: 'https://learn.microsoft.com/azure/event-hubs/event-hubs-create',
+        },
+        steps,
+      };
+    }
+    if (e instanceof EventHubConsumerGroupCapError) {
+      // #5614 - the shared workspace hub is full. The message names the cap
+      // and the remedy; it is not an ARM 400 passed through. No gateId: this is
+      // a capacity fact on a configured namespace, not a missing env value.
+      return {
+        status: 'remediation',
+        gate: {
+          reason: e.message,
+          remediation: 'Delete an unused eventstream (or destination) in this workspace, or turn on "Dedicated Event Hub" for this eventstream so it gets its own hub.',
+          link: 'https://learn.microsoft.com/azure/event-hubs/event-hubs-quotas',
         },
         steps,
       };

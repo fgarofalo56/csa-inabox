@@ -177,8 +177,9 @@ function bodyToString(b: SendEvent['body']): string {
 /**
  * Publish one or more events to `eventHub` via the real HTTPS data-plane REST.
  *
- *  - 1 event  → single send (atom entry) with BrokerProperties/UserProperties headers.
- *  - N events → batch send (servicebus JSON) with per-event Body/UserProperties.
+ *  - 1 event, no properties → single send (atom entry), raw body.
+ *  - N events, or ANY event with properties → batch send (servicebus JSON)
+ *    with per-event Body/UserProperties (#5614: properties ride in the body).
  *
  * The connection is request-scoped: fetch opens it, the service replies 201,
  * and the request completes — no long-lived AMQP link (serverless-safe).
@@ -198,7 +199,13 @@ export async function sendEvents(
   const url = `${dataEndpoint(cfg)}/${encodeURIComponent(hub)}/messages`;
   const partitionKey = opts.partitionKey?.trim() || undefined;
 
-  const batched = events.length > 1;
+  // #5614 - ANY event carrying properties goes in the batch envelope, even a
+  // single one. On the REST single send, custom properties are individual HTTP
+  // headers; a `UserProperties: <json>` header is not one of them, so the
+  // service dropped `loomItemId` and the item-scoped query never matched it.
+  // The batch body carries `UserProperties` per event, which the service reads.
+  const batched = events.length > 1
+    || events.some((e) => !!e.properties && Object.keys(e.properties).length > 0);
   const headers: Record<string, string> = {
     authorization: `Bearer ${token}`,
   };
@@ -222,13 +229,9 @@ export async function sendEvents(
       }),
     );
   } else {
+    // A single event with NO properties: the plain single send (raw body).
     headers['content-type'] = SINGLE_SEND_CONTENT_TYPE;
-    const single = events[0];
-    if (single.properties && Object.keys(single.properties).length > 0) {
-      // UserProperties header is a comma-separated list of name:value pairs.
-      headers['UserProperties'] = JSON.stringify(single.properties);
-    }
-    payload = bodyToString(single.body);
+    payload = bodyToString(events[0].body);
   }
 
   const res = await fetchWithTimeout(url, { method: 'POST', headers, body: payload });

@@ -55,6 +55,9 @@ import {
   PIPELINE_NAME_RULES,
   EVENT_HUB_NAME_RULES,
   ADX_DATABASE_NAME_RULES,
+  resolveEventstreamHubPlacement,
+  sharedWorkspaceEventHubName,
+  dedicatedEventHubName,
 } from '@/lib/azure/backing-name';
 import { safeHubName } from '@/lib/azure/eventstream-standup';
 import { lakehouseAutoBind, AUTO_BIND_PROVIDERS } from '@/lib/azure/auto-bind-providers';
@@ -144,6 +147,35 @@ describe('Event Hub names — eventstream-standup and auto-bind are ONE function
   it('falls back to loom-eventstream and truncates at 200', () => {
     expect(safeHubName('###')).toBe('loom-eventstream');
     expect(safeHubName('a'.repeat(300))).toHaveLength(200);
+  });
+});
+
+describe('#5614 shared workspace hub — the auto-bind provider and the stand-up place an item identically', () => {
+  const es = AUTO_BIND_PROVIDERS.find((p) => p.provider === 'eventstream')!;
+  const ctxOf = (state: Record<string, unknown> = {}, displayName = 'Daily Orders'): AutoBindContext => ({
+    itemId: 'item-1', itemType: 'eventstream', displayName, workspaceId: 'ws-1', state,
+  });
+  const standUpHub = (c: AutoBindContext) =>
+    resolveEventstreamHubPlacement({ itemId: c.itemId, displayName: c.displayName, workspaceId: c.workspaceId, state: c.state }).hub;
+
+  it('default: both bind the ONE shared workspace hub, never a display-name hub', () => {
+    const c = ctxOf();
+    // Breaks if the provider reverts to the per-item display-name mapping ('daily-orders').
+    expect(es.backingNameFor(c).name).toBe('loom-ws-ws-1');
+    expect(es.backingNameFor(c).name).toBe(sharedWorkspaceEventHubName('ws-1'));
+    expect(standUpHub(c)).toBe(es.backingNameFor(c).name);
+  });
+
+  it('dedicated opt-in: both use the pre-#5614 display-name hub (safeHubName)', () => {
+    const c = ctxOf({ provisioning: { dedicatedEventHub: true } });
+    expect(es.backingNameFor(c).name).toBe(safeHubName('Daily Orders'));
+    expect(standUpHub(c)).toBe(es.backingNameFor(c).name);
+  });
+
+  it('a dedicated display name in the reserved loom-ws- namespace is moved out of it', () => {
+    expect(dedicatedEventHubName('loom-ws-evil')).toBe('es-loom-ws-evil');
+    const c = ctxOf({ provisioning: { dedicatedEventHub: true } }, 'loom-ws-evil');
+    expect(es.backingNameFor(c).name).toBe('es-loom-ws-evil');
   });
 });
 

@@ -46,6 +46,9 @@ import {
   type AsaOutputCreateSpec,
 } from '@/lib/azure/stream-analytics-client';
 import { withSession } from '@/lib/api/route-toolkit';
+import { asaJobNameForItem } from '@/lib/azure/asa-job-name';
+import { SaqlScopeError, scopeUserQuery, LOOM_SCOPED_ALIAS, EVENTSTREAM_ASA_INPUT_ALIAS } from '@/lib/azure/eventstream-saql-scope';
+import { eventstreamIsShared, eventstreamAsaProvisioned, pushEventstreamQuery } from '@/lib/azure/eventstream-asa-query';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -102,6 +105,22 @@ SELECT
 INTO [aggregates]
 FROM [eventstream-input]
 GROUP BY TumblingWindow(minute, 5);`;
+
+/**
+ * #5614 - the default for an item on the SHARED workspace hub. Its job's input
+ * carries every eventstream's events, so the query reads only from
+ * [loomScoped], the server-built step that keeps this item's events (see
+ * lib/azure/eventstream-saql-scope.ts).
+ */
+const SHARED_DEFAULT_QUERY = `-- Code-first T-SQL (Stream Analytics SAQL) operator.
+-- This eventstream is on the shared workspace Event Hub: read from ${LOOM_SCOPED_ALIAS},
+-- which the server defines as THIS item's events only. Naming the raw input is refused.
+-- Write one SELECT ... INTO [<sink alias>] per named destination.
+
+SELECT *
+INTO [hot-path]
+FROM ${LOOM_SCOPED_ALIAS}
+WHERE [eventType] = 'order';`;
 
 /** Sanitize a SqlSink from untrusted input. */
 function cleanSink(raw: any): SqlSink {
@@ -232,16 +251,33 @@ function aliasesInQuery(query: string): string[] {
   return [...out];
 }
 
-function readOperator(state: any): SqlOperator {
+/**
+ * The persisted operator. `asaJobName` is the item's OWN job (derived from the
+ * item id) once a stand-up recorded one - never a name stored from a request.
+ */
+function readOperator(item: { id: string; state?: any; displayName?: string; workspaceId?: string }): SqlOperator {
+  const state = item.state;
+  const fallback = eventstreamIsShared(item) ? SHARED_DEFAULT_QUERY : DEFAULT_QUERY;
+  const asaJobName = eventstreamAsaProvisioned(state) ? asaJobNameForItem(item.id) : undefined;
   const op = state?.sqlOperator;
   if (op && typeof op === 'object') {
     return {
-      query: typeof op.query === 'string' && op.query.trim() ? op.query : DEFAULT_QUERY,
+      query: typeof op.query === 'string' && op.query.trim() ? op.query : fallback,
       sinks: Array.isArray(op.sinks) ? op.sinks.map(cleanSink) : [],
-      asaJobName: typeof op.asaJobName === 'string' ? op.asaJobName : (state?.asaJobName ?? undefined),
+      asaJobName,
     };
   }
-  return { query: DEFAULT_QUERY, sinks: [], asaJobName: state?.asaJobName ?? undefined };
+  return { query: fallback, sinks: [], asaJobName };
+}
+
+/** 409 when the item has no Stream Analytics job of its own yet. */
+function asaNotProvisioned(): NextResponse {
+  return NextResponse.json({
+    ok: false,
+    code: 'asa_not_provisioned',
+    error: 'This eventstream has no Stream Analytics job yet. Add a transform, then Provision the eventstream; '
+      + 'its job is created for it and used here (a job name in the request is ignored).',
+  }, { status: 409 });
 }
 
 export const GET = withSession<{ id: string }>(async (_req: NextRequest, { session, params }) => {
@@ -249,7 +285,7 @@ export const GET = withSession<{ id: string }>(async (_req: NextRequest, { sessi
     const id = params.id;
     const item = await loadKustoItem(id, 'eventstream', session.claims.oid);
     if (!item) return NextResponse.json({ ok: false, error: 'not found' }, { status: 404 });
-    return NextResponse.json({ ok: true, sqlOperator: readOperator(item.state) });
+    return NextResponse.json({ ok: true, sqlOperator: readOperator(item) });
   } catch (e: any) {
     const status = e instanceof KustoError ? e.status : 500;
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status });
@@ -264,14 +300,22 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
   try {
     const id = params.id;
 
-    // -------- compile: no Cosmos record needed, validate raw text --------
+    // -------- compile: validate the text ASA would run --------------------
+    // On a shared item that is the user's query behind the server's
+    // `loomScoped` step, so compile sees exactly what save pushes.
     if (action === 'compile') {
       const query = typeof body?.query === 'string' ? body.query : '';
       if (!query.trim()) return NextResponse.json({ ok: false, error: 'query is required' }, { status: 400 });
-      const inputNames: string[] = Array.isArray(body?.inputNames)
+      let inputNames: string[] = Array.isArray(body?.inputNames)
         ? body.inputNames.filter((s: any) => typeof s === 'string')
         : ['eventstream-input'];
-      const res = await compileQuery(query, { inputNames });
+      const owner = await loadKustoItem(id, 'eventstream', session.claims.oid);
+      let text = query;
+      if (owner && eventstreamIsShared(owner)) {
+        text = scopeUserQuery(id, query);
+        inputNames = [EVENTSTREAM_ASA_INPUT_ALIAS];
+      }
+      const res = await compileQuery(text, { inputNames });
       return NextResponse.json({
         ok: true,
         valid: res.ok,
@@ -286,37 +330,24 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
     const item = await loadKustoItem(id, 'eventstream', session.claims.oid);
     if (!item) return NextResponse.json({ ok: false, error: 'not found' }, { status: 404 });
 
-    // -------- save: persist query + named sinks; push to ASA if job set ----
+    // -------- save: persist query + named sinks; push to the item's own job --
+    // #5614: the job is the item's own (a body `asaJobName` is ignored), and on
+    // a shared hub the pushed text is the server `loomScoped` step + the user's
+    // query; a query naming the raw input is refused (400) before any write.
     if (action === 'save') {
-      const query = typeof body?.query === 'string' && body.query.trim() ? body.query : DEFAULT_QUERY;
+      const query = typeof body?.query === 'string' && body.query.trim() ? body.query : readOperator(item).query;
       const sinks: SqlSink[] = Array.isArray(body?.sinks) ? body.sinks.map(cleanSink) : [];
-      const asaJobName = typeof body?.asaJobName === 'string' ? body.asaJobName.trim() : '';
-      const op: SqlOperator = { query, sinks, asaJobName: asaJobName || undefined };
-
-      let asaPushed = false;
-      let asaPushHint: string | null = null;
-      if (asaJobName) {
-        try {
-          await saveTransformation(asaJobName, query);
-          asaPushed = true;
-        } catch (e: any) {
-          if (e instanceof AsaNotConfiguredError) {
-            asaPushHint = `Saved locally, but the ASA transformation was not updated: ${e.message}`;
-          } else {
-            asaPushHint = `Saved locally, but the ASA transformation push failed: ${e?.message || String(e)}`;
-          }
-        }
-      }
-
-      await saveItemState(item, { sqlOperator: op, ...(asaJobName ? { asaJobName } : {}) });
-      return NextResponse.json({ ok: true, sqlOperator: op, asaPushed, hint: asaPushHint });
+      const push = await pushEventstreamQuery(item, query);
+      const op: SqlOperator = { query, sinks, asaJobName: eventstreamAsaProvisioned(item.state) ? push.jobName : undefined };
+      await saveItemState(item, { sqlOperator: op });
+      return NextResponse.json({ ok: true, sqlOperator: op, asaPushed: push.pushed, scoped: push.scoped, hint: push.hint });
     }
 
     // -------- apply-sinks: materialize each named sink as an ASA output ----
     if (action === 'apply-sinks') {
-      const asaJobName = typeof body?.asaJobName === 'string' ? body.asaJobName.trim() : '';
-      if (!asaJobName) return NextResponse.json({ ok: false, error: 'asaJobName is required' }, { status: 400 });
-      const sinks: SqlSink[] = Array.isArray(body?.sinks) ? body.sinks.map(cleanSink) : readOperator(item.state).sinks;
+      if (!eventstreamAsaProvisioned(item.state)) return asaNotProvisioned();
+      const asaJobName = asaJobNameForItem(id);
+      const sinks: SqlSink[] = Array.isArray(body?.sinks) ? body.sinks.map(cleanSink) : readOperator(item).sinks;
       if (!sinks.length) {
         return NextResponse.json({ ok: false, error: 'No named sinks defined. Add at least one sink.' }, { status: 400 });
       }
@@ -327,7 +358,6 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
         const out = await createOrUpdateOutput(asaJobName, mapped.spec);
         created.push({ name: mapped.spec.name, type: mapped.spec.datasourceType, id: out.id });
       }
-      await saveItemState(item, { asaJobName });
       return NextResponse.json({ ok: true, asaJobName, outputs: created });
     }
 
@@ -337,14 +367,15 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
       const outputAlias = typeof body?.outputAlias === 'string' ? body.outputAlias.trim() : '';
       if (!query.trim()) return NextResponse.json({ ok: false, error: 'query is required' }, { status: 400 });
       if (!outputAlias) return NextResponse.json({ ok: false, error: 'outputAlias is required for per-output test' }, { status: 400 });
-      const op = readOperator(item.state);
-      const asaJobName = (typeof body?.asaJobName === 'string' && body.asaJobName.trim()) || op.asaJobName || '';
-      if (!asaJobName) {
-        return NextResponse.json({ ok: false, error: 'asaJobName is required to run a test (the ASA job whose topology backs the test).' }, { status: 400 });
-      }
+      if (!eventstreamAsaProvisioned(item.state)) return asaNotProvisioned();
+      const asaJobName = asaJobNameForItem(id);
       const sampleInput = Array.isArray(body?.sampleInput) ? body.sampleInput : [];
-      const scoped = filterQueryToOutput(query, outputAlias);
-      const res = await testTransformation(asaJobName, scoped, sampleInput);
+      const perOutput = filterQueryToOutput(query, outputAlias);
+      // Test Query runs over the caller's RAW sample events only (no hub read),
+      // so the shared step here passes them through; the query is still refused
+      // if it names the raw input, exactly as save would refuse it.
+      const text = eventstreamIsShared(item) ? scopeUserQuery(id, perOutput, { forSampleTest: true }) : perOutput;
+      const res = await testTransformation(asaJobName, text, sampleInput);
       return NextResponse.json({
         ok: true,
         outputAlias,
@@ -357,6 +388,9 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
 
     return NextResponse.json({ ok: false, error: `unknown action "${action}"` }, { status: 400 });
   } catch (e: any) {
+    if (e instanceof SaqlScopeError) {
+      return NextResponse.json({ ok: false, code: e.code, error: e.message }, { status: 400 });
+    }
     if (e instanceof AsaNotConfiguredError) {
       return NextResponse.json({ ok: false, error: e.message, hint: HINT }, { status: 501 });
     }

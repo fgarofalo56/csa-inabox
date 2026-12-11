@@ -11,8 +11,11 @@
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
-const live = { hubs: new Set<string>(), dbs: new Set<string>(), pipes: new Set<string>(), roots: new Set<string>() };
+const live = { hubs: new Set<string>(), dbs: new Set<string>(), pipes: new Set<string>(), roots: new Set<string>(), cgs: new Map<string, Set<string>>() };
 const deleteEventHub = vi.fn(async (..._a: any[]) => undefined);
+const deleteConsumerGroup = vi.fn(async (..._a: any[]) => undefined);
+/** #5614 - eventstreams are SHARED by default; the per-item hub is the dedicated opt-in. */
+const DEDICATED = { provisioning: { dedicatedEventHub: true } };
 const deleteKustoDatabase = vi.fn(async (..._a: any[]) => undefined);
 const synapseDeletePipeline = vi.fn(async (..._a: any[]) => undefined);
 const adfDeletePipeline = vi.fn(async (..._a: any[]) => undefined);
@@ -26,6 +29,18 @@ vi.mock('@/lib/azure/eventhubs-client', () => ({
   listEventHubsIn: async () => [...live.hubs].map((name) => ({ name })),
   ensureEventHub: async (_c: any, o: { name: string }) => { live.hubs.add(o.name); },
   deleteEventHub: (...a: any[]) => deleteEventHub(...a),
+  // #5614 - the shared workspace hub path (ensureSharedHubSlice) + slice teardown.
+  EVENT_HUBS_STANDARD_MAX_CONSUMER_GROUPS_PER_HUB: 20,
+  SHARED_WORKSPACE_HUB_SPEC: { partitionCount: 4, messageRetentionInDays: 1 },
+  EventHubConsumerGroupCapError: class extends Error {},
+  isConsumerGroupQuotaFailure: () => false,
+  createEventHubIn: async (_c: any, o: { name: string }) => { live.hubs.add(o.name); return { name: o.name }; },
+  listConsumerGroupsIn: async (_c: any, hub: string) => [...(live.cgs.get(hub) ?? [])].map((name) => ({ name })),
+  createConsumerGroupIn: async (_c: any, hub: string, name: string) => {
+    live.cgs.set(hub, new Set([...(live.cgs.get(hub) ?? []), name]));
+    return { name };
+  },
+  deleteConsumerGroup: (...a: any[]) => deleteConsumerGroup(...a),
 }));
 vi.mock('@/lib/azure/kusto-client', () => ({
   kustoConfigGate: () => null,
@@ -91,15 +106,25 @@ async function bindThenCascade(it: any, provider: any, slugHint?: string) {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  live.hubs.clear(); live.dbs.clear(); live.pipes.clear(); live.roots.clear();
+  live.hubs.clear(); live.dbs.clear(); live.pipes.clear(); live.roots.clear(); live.cgs.clear();
 });
 
 describe('auto-bound items: created object is recorded and cascade-deleted', () => {
-  it('eventstream: hub created -> receipt.eventHub -> deleteEventHub(hub)', async () => {
-    const out: any = await bindThenCascade(item('eventstream'), eventstreamAutoBind);
+  it('eventstream (dedicated opt-in): hub created -> receipt.eventHub -> deleteEventHub(hub)', async () => {
+    const out: any = await bindThenCascade(item('eventstream', { ...DEDICATED }), eventstreamAutoBind);
     expect(out.record.via).toBe('created');
     expect(out.statePatch.provisioning.secondaryIds.eventHub).toBe('sales');
+    expect(out.statePatch.provisioning.secondaryIds.shared).toBe('false');
     expect(deleteEventHub).toHaveBeenCalledWith('sales');
+  });
+  it('eventstream (shared default, #5614): slice recorded -> only its consumer group deleted, never the shared hub', async () => {
+    const out: any = await bindThenCascade(item('eventstream'), eventstreamAutoBind);
+    expect(out.statePatch.provisioning.secondaryIds.shared).toBe('true');
+    expect(out.statePatch.provisioning.secondaryIds.eventHub).toBe('loom-ws-ws-1');
+    // Breaks if the shared receipt is lost (teardown would then delete the shared hub).
+    expect(deleteEventHub).not.toHaveBeenCalled();
+    expect(deleteConsumerGroup).toHaveBeenCalledTimes(1);
+    expect(deleteConsumerGroup.mock.calls[0][0]).toBe('loom-ws-ws-1');
   });
   it('kql-database: db created -> receipt.database -> deleteKustoDatabase(db)', async () => {
     const out: any = await bindThenCascade(item('kql-database'), adxDatabaseAutoBind);
@@ -126,9 +151,9 @@ describe('auto-bound items: created object is recorded and cascade-deleted', () 
 });
 
 describe('auto-bound items: an ADOPTED object gets no receipt and is never deleted', () => {
-  it('eventstream: hub already existed (another workspace\'s) -> attached -> not deleted', async () => {
+  it('eventstream (dedicated opt-in): hub already existed (another workspace\'s) -> attached -> not deleted', async () => {
     live.hubs.add('sales');
-    const out: any = await bindThenCascade(item('eventstream'), eventstreamAutoBind);
+    const out: any = await bindThenCascade(item('eventstream', { ...DEDICATED }), eventstreamAutoBind);
     expect(out.record.via).toBe('attached');
     expect(out.statePatch.provisioning).toBeUndefined();
     expect(deleteEventHub).not.toHaveBeenCalled();

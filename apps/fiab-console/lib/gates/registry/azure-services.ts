@@ -5,7 +5,7 @@
  * fragment into the same exported GATE_META shape (public API unchanged).
  * Import ONLY from './types' here — never './index' (barrel-cycle rule).
  */
-import { L, type GateMeta } from './types';
+import { L, type GateMeta, type GateProvision } from './types';
 
 export const AZURE_SERVICES_GATE_META: Record<string, GateMeta> = {
   // ── azure services ──
@@ -639,3 +639,70 @@ export const AZURE_SERVICES_GATE_META: Record<string, GateMeta> = {
     fixit: { kind: 'env-picker' },
   },
 };
+
+// ── #5614 dedicated opt-ins (shared-by-default.md §2) ───────────────────────
+//
+// A dedicated per-item resource is an OPT-IN on a working item, never a gate,
+// so these are NOT entries in AZURE_SERVICES_GATE_META: that map is 1:1 with
+// the ENV_CHECKS specs (lib/gates/__tests__/registry.test.ts fails on an
+// orphan), and a `provision` fix-it must name a real deploy-workflow input
+// (provision-check.ts), which a per-item toggle does not have. They carry the
+// `GateProvision.costNote` field so the bill is stated on the toggle before it
+// is pressed, and the toggle surfaces import the note from here (one string).
+
+/** One dedicated opt-in and the cost it adds. */
+export interface DedicatedOptInCost extends Pick<GateProvision, 'costNote'> {
+  id: string;
+  title: string;
+  surfaces: GateMeta['surfaces'];
+  /** The receipt key in `state.provisioning` that records the opt-in. */
+  receiptKey: string;
+  /** How the opt-in reads inside that receipt (the key alone may not be the flag). */
+  receiptMarker: string;
+}
+
+export const DEDICATED_EVENT_HUB_COST_NOTE =
+  'Dedicated Event Hub: opting in creates an Event Hub of this eventstream\'s own in the Event Hubs namespace '
+  + '(4 partitions, plus a second "-out" hub for an Event Hub destination) instead of a consumer group on the shared '
+  + 'workspace hub. It uses one of the namespace\'s 10 Standard-tier hub slots and shares the namespace\'s throughput '
+  + 'units; if the namespace is at its throughput ceiling, more throughput units bill hourly. Off by default.';
+
+export const DEDICATED_SPARK_POOL_COST_NOTE =
+  'Dedicated Spark environment pool: opting in creates a separate Synapse Spark pool (envp…) for one environment. '
+  + 'It bills its own vCore-hours whenever it runs, and each session after auto-pause pays a 2–4 min cold start. '
+  + 'The session-level default adds no pool.';
+
+export const AZURE_SERVICES_DEDICATED_OPT_INS: readonly DedicatedOptInCost[] = [
+  {
+    id: 'opt-in-dedicated-event-hub',
+    title: 'Dedicated Event Hub (eventstream)',
+    surfaces: [
+      { path: '/items/eventstream', label: 'Eventstream editor — Dedicated Event Hub' },
+      { path: '/api/items/eventstream/[id]/dedicated-hub', label: 'Eventstream dedicated-hub opt-in' },
+    ],
+    receiptKey: 'dedicatedEventHub',
+    receiptMarker: 'provisioning.dedicatedEventHub === true (POST /api/items/eventstream/[id]/dedicated-hub)',
+    costNote: DEDICATED_EVENT_HUB_COST_NOTE,
+  },
+  {
+    id: 'opt-in-dedicated-spark-pool',
+    title: 'Dedicated Spark environment pool',
+    surfaces: [{ path: '/items/spark-environment', label: 'Spark environment — Dedicated pool' }],
+    // The receipt `POST /api/spark-environment/[id]/publish` writes
+    // (PUBLISHED_ENVIRONMENT_RECEIPT_KEY in lib/spark/spark-environment-session.ts).
+    receiptKey: 'sparkEnvironment',
+    receiptMarker: "provisioning.sparkEnvironment.target === 'dedicated' (POST /api/spark-environment/[id]/publish)",
+    costNote: DEDICATED_SPARK_POOL_COST_NOTE,
+  },
+];
+
+/**
+ * The cost note a dedicated toggle renders, looked up by opt-in id so every
+ * surface shows the registry entry's text (one string, no drift). Throws on an
+ * unknown id: a toggle wired to a missing entry is a defect, not a blank note.
+ */
+export function dedicatedOptInCostNote(id: string): string {
+  const entry = AZURE_SERVICES_DEDICATED_OPT_INS.find((o) => o.id === id);
+  if (!entry) throw new Error(`No dedicated opt-in '${id}' in AZURE_SERVICES_DEDICATED_OPT_INS.`);
+  return entry.costNote;
+}

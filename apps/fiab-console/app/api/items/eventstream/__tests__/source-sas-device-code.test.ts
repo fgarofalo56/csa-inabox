@@ -29,6 +29,9 @@ vi.mock('@/lib/azure/eventhubs-client', () => {
     listEventHubKeys: async () => ({ localAuthDisabled: false, primaryConnectionString: FAKE_CS }),
   };
 });
+vi.mock('@/lib/azure/eventstream-shared-hub', () => ({
+  ensureSharedHubSlice: async () => ({ hubCreated: false, createdConsumerGroups: [] }),
+}));
 vi.mock('@/lib/azure/eventhubs-data-client', () => ({
   readEventHubsDataConfig: () => ({ fullyQualifiedNamespace: 'ns.servicebus.windows.net' }),
 }));
@@ -36,7 +39,8 @@ vi.mock('@/lib/azure/kusto-client', () => {
   class KustoError extends Error { status = 500; }
   return {
     KustoError,
-    loadKustoItem: async () => ({ id: 'es1', state: {} }),
+    // A shared-placement item (#5614): the source lands on the workspace hub.
+    loadKustoItem: async () => ({ id: 'es1', workspaceId: 'ws-1', displayName: 'Es1', state: {} }),
     saveItemState: async () => undefined,
   };
 });

@@ -54,6 +54,8 @@ import {
   type GeoAlertPreset, type GeoAlertOperator,
 } from '@/lib/editors/eventstream/geo-sql';
 import { GeoOperatorConfig } from '@/lib/components/eventstream/geo-operator-config';
+import { DedicatedHubToggle } from '@/lib/editors/eventstream/dedicated-hub-toggle';
+import { AzureBackedField } from '@/lib/components/azure/azure-backed-field';
 import type { FabricItemType } from '@/lib/catalog/fabric-item-types';
 import type { RibbonTab } from '@/lib/components/ribbon';
 import { useWorkspaces, WorkspacePicker } from './workspace-picker';
@@ -1000,18 +1002,12 @@ export function EventstreamEditor({ item, id }: { item: FabricItemType; id: stri
               <DialogTitle>Publish to Fabric Eventstream</DialogTitle>
               <DialogContent>
                 <Caption1>
-                  Publishes this pipeline as a real Fabric Eventstream item. Enter the target
-                  Fabric workspace GUID (app.fabric.microsoft.com &rarr; workspace &rarr; Settings).
+                  Publishes this pipeline as a real Fabric Eventstream item. Pick the target
+                  Fabric workspace from the ones the Console identity can see.
                   The Console UAMI must be a Contributor (or higher) on that workspace and the tenant
                   must have &quot;Service principals can use Fabric APIs&quot; enabled.
                 </Caption1>
-                <Field label="Fabric workspace ID" required style={{ marginTop: tokens.spacingVerticalM}}>
-                  <Input
-                    value={fabricWsId}
-                    onChange={(_: unknown, d: any) => setFabricWsId(d.value)}
-                    placeholder="00000000-0000-0000-0000-000000000000"
-                  />
-                </Field>
+                {publishOpen && <FabricWorkspaceDropdown value={fabricWsId} onChange={setFabricWsId} />}
                 {publishErr && (
                   <MessageBar intent="error" style={{ marginTop: tokens.spacingVerticalM}}>
                     <MessageBarBody>
@@ -1218,6 +1214,9 @@ export function EventstreamEditor({ item, id }: { item: FabricItemType; id: stri
           </MessageBar>
         )}
 
+        {/* #5614 — shared workspace hub by default; Dedicated is an opt-in, never a gate. */}
+        <DedicatedHubToggle itemId={id} />
+
         <TabList selectedValue={activeTab} onTabSelect={(_: unknown, d: any) => setActiveTab((d.value as 'designer' | 'operators' | 'sql' | 'definition' | 'copilot' | 'business-events') || 'designer')}>
           <Tab value="designer" icon={<Flowchart20Regular />}>Visual designer</Tab>
           <Tab value="operators" icon={<Filter20Regular />}>Operators</Tab>
@@ -1332,6 +1331,63 @@ SELECT
 INTO [aggregates]
 FROM [eventstream-input]
 GROUP BY TumblingWindow(minute, 5);`;
+
+/** OPT-IN Fabric publish target (no-fabric-dependency.md): mounted only while the dialog is open; lists GET /api/fabric/workspaces. */
+export function FabricWorkspaceDropdown({ value, onChange }: { value: string; onChange: (id: string) => void }) {
+  const [list, setList] = useState<{ id: string; name: string }[] | null>(null);
+  const [err, setErr] = useState<{ error: string; hint?: string } | null>(null);
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    let live = true; setList(null); setErr(null);
+    clientFetch('/api/fabric/workspaces').then(async (r) => {
+      const j = await r.json().catch(() => ({}));
+      if (!live) return;
+      if (j?.ok && Array.isArray(j.workspaces)) setList(j.workspaces.map((w: any) => ({ id: String(w.id), name: String(w.name || w.id) })));
+      else { setErr({ error: j?.error || `HTTP ${r.status}`, hint: j?.hint }); setList([]); }
+    }).catch((e: any) => { if (live) { setErr({ error: e?.message || String(e) }); setList([]); } });
+    return () => { live = false; };
+  }, [tick]);
+  const selected = list?.find((w) => w.id === value);
+  return (
+    <Field label="Fabric workspace" required style={{ marginTop: tokens.spacingVerticalM, minWidth: 0 }}>
+      {list === null ? <Spinner size="tiny" label="Loading Fabric workspaces…" /> : (
+        <Dropdown aria-label="Fabric workspace" placeholder={list.length ? 'Select a Fabric workspace' : 'No Fabric workspaces visible'}
+          value={selected?.name ?? ''} selectedOptions={value ? [value] : []} disabled={list.length === 0}
+          onOptionSelect={(_: unknown, d: any) => onChange(d.optionValue || '')}>
+          {list.map((w) => <Option key={w.id} value={w.id} text={w.name}>{w.name}</Option>)}
+        </Dropdown>
+      )}
+      {err && (
+        <MessageBar intent="warning" style={{ marginTop: tokens.spacingVerticalS }}>
+          <MessageBarBody>
+            <MessageBarTitle>Could not list Fabric workspaces</MessageBarTitle>
+            {err.error}{err.hint ? <><br /><Caption1>{err.hint}</Caption1></> : null}
+          </MessageBarBody>
+          <MessageBarActions><Button size="small" onClick={() => setTick((t) => t + 1)}>Retry</Button></MessageBarActions>
+        </MessageBar>
+      )}
+    </Field>
+  );
+}
+
+/** Lakehouse sink fields: the storage account is PICKED (Resource Graph discovery), never typed; empty = LOOM_ADLS_ACCOUNT. */
+export function LakehouseSinkFields({ sink, onPatch }: { sink: Pick<SqlSinkRow, 'storageAccount' | 'container' | 'pathPattern'>; onPatch: (p: Partial<SqlSinkRow>) => void }) {
+  return (
+    <div style={{ display: 'flex', gap: tokens.spacingVerticalS, flexWrap: 'wrap', minWidth: 0 }}>
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <AzureBackedField kind="storage" label="Storage account" value={sink.storageAccount || ''} surface="Eventstream lakehouse sink"
+          placeholder="Platform default (LOOM_ADLS_ACCOUNT)" hint="Leave empty to use the platform default lake account."
+          onChange={(v) => onPatch({ storageAccount: v || '' })} />
+      </div>
+      <Field label="Container" style={{ flex: 1, minWidth: 120 }}>
+        <Input value={sink.container || ''} onChange={(_: unknown, d: any) => onPatch({ container: d.value })} placeholder="bronze" />
+      </Field>
+      <Field label="Path pattern" style={{ flex: 1, minWidth: 120 }}>
+        <Input value={sink.pathPattern || ''} onChange={(_: unknown, d: any) => onPatch({ pathPattern: d.value })} placeholder="events/{date}/{time}" />
+      </Field>
+    </div>
+  );
+}
 
 function aliasesFromQuery(query: string): string[] {
   const out = new Set<string>();
@@ -1629,17 +1685,7 @@ function EventstreamSqlOperatorTab({
                 </div>
               )}
               {sink.kind === 'lakehouse' && (
-                <div style={{ display: 'flex', gap: tokens.spacingVerticalS, flexWrap: 'wrap' }}>
-                  <Field label="Storage account" style={{ flex: 1, minWidth: 120 }}>
-                    <Input value={sink.storageAccount || ''} onChange={(_: unknown, d: any) => updateSink(idx, { storageAccount: d.value })} placeholder="(or LOOM_ADLS_ACCOUNT)" />
-                  </Field>
-                  <Field label="Container" style={{ flex: 1, minWidth: 120 }}>
-                    <Input value={sink.container || ''} onChange={(_: unknown, d: any) => updateSink(idx, { container: d.value })} placeholder="bronze" />
-                  </Field>
-                  <Field label="Path pattern" style={{ flex: 1, minWidth: 120 }}>
-                    <Input value={sink.pathPattern || ''} onChange={(_: unknown, d: any) => updateSink(idx, { pathPattern: d.value })} placeholder="events/{date}/{time}" />
-                  </Field>
-                </div>
+                <LakehouseSinkFields sink={sink} onPatch={(p) => updateSink(idx, p)} />
               )}
               {(sink.kind === 'eventhub' || sink.kind === 'reflex') && (
                 <div style={{ display: 'flex', gap: tokens.spacingVerticalS}}>
