@@ -35,14 +35,9 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
-import {
-  enableSessionLevelPackages,
-  getSparkPool,
-  upsertSparkPool,
-  SPARK_ENVIRONMENT_POOL_TAG,
-  type SparkPool,
-} from '@/lib/azure/synapse-dev-client';
+import { withSession } from '@/lib/api/route-toolkit';
+import { getSparkPool, upsertSparkPool, type SparkPool } from '@/lib/azure/synapse-dev-client';
+import { enableSessionLevelPackages, SPARK_ENVIRONMENT_POOL_TAG } from '@/lib/azure/synapse-spark-pool-ops';
 import { loadOwnedItem, jerr } from '@/app/api/items/_lib/item-crud';
 import { itemsContainer } from '@/lib/azure/cosmos-client';
 import type { WorkspaceItem } from '@/lib/types/workspace';
@@ -146,10 +141,8 @@ function errStatus(e: any): number | undefined {
   return typeof e?.status === 'number' ? e.status : undefined;
 }
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return jerr('unauthenticated', 401);
-  const id = (await ctx.params).id;
+export const POST = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
+  const id = params.id;
   const body = await req.json().catch(() => ({}));
   const rawTarget = body?.target ?? 'session';
   if (rawTarget !== 'session' && rawTarget !== 'dedicated') return jerr("target must be 'session' or 'dedicated'", 400);
@@ -293,4 +286,4 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   } catch (e: any) {
     return jerr(e?.message || String(e), typeof e?.status === 'number' && e.status >= 400 ? e.status : 502);
   }
-}
+});

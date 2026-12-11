@@ -18,7 +18,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { withSession } from '@/lib/api/route-toolkit';
 import { submitSparkBatchJob, type SparkBatchRequest } from '@/lib/azure/synapse-dev-client';
 import { jerr, loadOwnedItem } from '../../../_lib/item-crud';
 import { mergeSessionConf, resolveSessionEnvironment } from '@/lib/spark/spark-environment-session';
@@ -55,16 +55,14 @@ function clean(arr?: string[]): string[] | undefined {
   return out.length ? out : undefined;
 }
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return jerr('unauthenticated', 401);
+export const POST = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
   const override = (await req.json().catch(() => ({}))) as Partial<SparkSpec> & { name?: string };
   // #5614 — the environment a job runs with is read from the item's STORED
   // state only. A request body cannot name one: `environmentId` is dropped from
   // the one-off override before it is merged.
   delete (override as Partial<SparkSpec>).environmentId;
   try {
-    const item = await loadOwnedItem((await ctx.params).id, ITEM_TYPE, session.claims.oid);
+    const item = await loadOwnedItem(params.id, ITEM_TYPE, session.claims.oid);
     if (!item) return jerr('not found', 404);
     const storedSpec: SparkSpec = (item.state as any)?.spec || {};
     const spec: SparkSpec = { ...storedSpec, ...override, environmentId: storedSpec.environmentId };
@@ -132,4 +130,4 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   } catch (e: any) {
     return jerr(e?.message || String(e), 502);
   }
-}
+});

@@ -20,7 +20,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { withSession } from '@/lib/api/route-toolkit';
 import {
   createLivySessionAsync, getLivySession, submitLivyStatement, getLivyStatement,
 } from '@/lib/azure/synapse-dev-client';
@@ -78,10 +78,8 @@ function buildBootstrap(state: any): string {
   ].join('\n');
 }
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return jerr('unauthenticated', 401);
-  const id = (await ctx.params).id;
+export const POST = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
+  const id = params.id;
   const body = await req.json().catch(() => ({}));
   const requestedPool = (body?.poolName || '').toString().trim();
 
@@ -113,12 +111,10 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   } catch (e: any) {
     return jerr(e?.message || String(e), 502);
   }
-}
+});
 
-export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return jerr('unauthenticated', 401);
-  const id = (await ctx.params).id;
+export const GET = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
+  const id = params.id;
   const runId = req.nextUrl.searchParams.get('runId');
   if (!runId || !runId.startsWith('spark:')) return jerr('valid runId required', 400);
 
@@ -189,4 +185,4 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
   } catch (e: any) {
     return jerr(e?.message || String(e), 502);
   }
-}
+});

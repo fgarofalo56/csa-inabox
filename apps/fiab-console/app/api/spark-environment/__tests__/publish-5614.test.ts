@@ -14,6 +14,8 @@ vi.mock('@/lib/auth/session', () => ({ getSession: vi.fn() }));
 vi.mock('@/lib/azure/synapse-dev-client', () => ({
   getSparkPool: vi.fn(),
   upsertSparkPool: vi.fn(),
+}));
+vi.mock('@/lib/azure/synapse-spark-pool-ops', () => ({
   enableSessionLevelPackages: vi.fn(),
   SPARK_ENVIRONMENT_POOL_TAG: 'loom-spark-environment',
 }));
@@ -35,7 +37,8 @@ vi.mock('@/app/api/items/_lib/item-crud', async () => {
 
 import { POST } from '../[id]/publish/route';
 import { getSession } from '@/lib/auth/session';
-import { enableSessionLevelPackages, getSparkPool, upsertSparkPool } from '@/lib/azure/synapse-dev-client';
+import { getSparkPool, upsertSparkPool } from '@/lib/azure/synapse-dev-client';
+import { enableSessionLevelPackages } from '@/lib/azure/synapse-spark-pool-ops';
 import { loadOwnedItem } from '@/app/api/items/_lib/item-crud';
 
 const ENV_ID = '7f3a9c2e-51b4-4d8e-9a10-2b6c7d8e9f01';

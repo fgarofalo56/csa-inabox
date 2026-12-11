@@ -85,6 +85,7 @@ function livyErrorDetail(sess: { errorInfo?: Array<{ message?: string; errorCode
     .join('; ');
 }
 import { defaultSynapseSizing as computeDefaultSynapseSizing } from '@/lib/spark/spark-sizing';
+import { groupKey, environmentIdFromGroupKey } from '@/lib/spark/spark-environment-pool-key'; // #5614 warm-pool keys
 import {
   leaseStoreMode,
   leaseStoreStatus,
@@ -385,36 +386,6 @@ export function defaultSynapseSizing(): { sizing?: LivySessionSizing; sizingKey:
   // session is never leasable (R3 #1). The default now carries the editor's
   // default executor sizing (2 · 4g · 3600s) + the env-gated LA conf.
   return computeDefaultSynapseSizing();
-}
-
-/**
- * The warm-pool group a session belongs to.
- *
- * #5614 — a session that carries an attached Spark environment (its published
- * Spark conf + `spark.jars`, applied at session create) is keyed by the
- * environment id DELIBERATELY, on top of the sizing fingerprint: a blank warm
- * session must never be handed to a run that expects the environment, and an
- * environment session must never serve a run that does not. The environment's
- * conf is already inside `sizingKey`; the explicit `|env:` segment keeps two
- * environments with identical conf apart too, and lets refill recognise an
- * environment group whose sizing it does not know (see refillPool).
- *
- * COST, disclosed: every distinct environment is its own group, so the FIRST
- * run of an environment-bearing notebook cold-starts (2-4 min on Synapse) and
- * only later runs are warm — and each such group the sweeper keeps at `min`
- * holds its own idle session(s), i.e. extra vCores per environment in use.
- */
-function groupKey(backend: SparkPoolBackend, poolName: string, kind: LivyKind, sizingKey: string, environmentId?: string): string {
-  const base = `${backend}|${poolName}|${kind}|${sizingKey}`;
-  return environmentId ? `${base}|env:${environmentId}` : base;
-}
-
-/** The environment id encoded in a group key by {@link groupKey}, if any. */
-function environmentIdFromGroupKey(key: string): string | undefined {
-  // Ids are `[A-Za-z0-9:_-]`; a sizingKey always ends in `}`, so a conf VALUE
-  // containing "|env:" cannot be mistaken for this segment.
-  const m = /\|env:([A-Za-z0-9:_-]+)$/.exec(key);
-  return m ? m[1] : undefined;
 }
 
 /**
