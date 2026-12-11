@@ -1,6 +1,7 @@
 'use client';
 
 import { clientFetch } from '@/lib/client-fetch';
+import { dedicatedOptInCostNote } from '@/lib/gates/registry/azure-services';
 /**
  * Spark environment editor (F18) — full lifecycle parity with the Synapse
  * Studio "Packages + configuration" surface and Fabric's Environment item,
@@ -681,10 +682,8 @@ export function SparkEnvironmentEditor({ item, id }: { item: FabricItemType; id:
                   Creates a Synapse Spark pool of its own for this environment, with its libraries, Spark
                   properties and compute baked in. Attached notebooks default to it.
                 </Caption1>
-                <Caption1 className={styles.costHint}>
-                  Cost: a dedicated pool bills its own vCore-hours whenever it runs, and each session after
-                  auto-pause pays a cold start.
-                </Caption1>
+                {/* #5614 — the bill comes from the gate registry's opt-in entry (one string, no drift). */}
+                <Caption1 className={styles.costHint}>{dedicatedOptInCostNote('opt-in-dedicated-spark-pool')}</Caption1>
               </div>
             </RadioGroup>
           </Field>

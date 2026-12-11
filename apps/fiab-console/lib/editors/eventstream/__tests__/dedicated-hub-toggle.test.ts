@@ -7,7 +7,9 @@ import {
   AZURE_SERVICES_DEDICATED_OPT_INS,
   DEDICATED_EVENT_HUB_COST_NOTE,
   DEDICATED_SPARK_POOL_COST_NOTE,
+  dedicatedOptInCostNote,
 } from '@/lib/gates/registry/azure-services';
+import { PUBLISHED_ENVIRONMENT_RECEIPT_KEY } from '@/lib/spark/spark-environment-session';
 
 describe('DedicatedHubToggle copy', () => {
   it('names the shared hub for a shared item and the own hub for a dedicated one', () => {
@@ -23,9 +25,21 @@ describe('dedicated opt-in cost notes (gate registry)', () => {
     expect(AZURE_SERVICES_DEDICATED_OPT_INS.map((o) => o.id)).toEqual(['opt-in-dedicated-event-hub', 'opt-in-dedicated-spark-pool']);
     for (const o of AZURE_SERVICES_DEDICATED_OPT_INS) {
       expect(o.costNote.trim().length).toBeGreaterThan(40);
-      expect(o.receiptKey).toMatch(/^dedicated[A-Z]/);
+      expect(o.receiptMarker).toContain(`provisioning.${o.receiptKey}`);
     }
     expect(AZURE_SERVICES_DEDICATED_OPT_INS[0].costNote).toBe(DEDICATED_EVENT_HUB_COST_NOTE);
+    expect(dedicatedOptInCostNote('opt-in-dedicated-spark-pool')).toBe(DEDICATED_SPARK_POOL_COST_NOTE);
+    expect(() => dedicatedOptInCostNote('opt-in-nope')).toThrow(/No dedicated opt-in/);
+  });
+
+  it('receipt keys match what the server routes actually write in state.provisioning', () => {
+    // Breaks if a key drifts from the writer: the eventstream route writes
+    // provisioning.dedicatedEventHub (eventstream-dedicated-hub.ts); the Spark
+    // publish route writes provisioning[PUBLISHED_ENVIRONMENT_RECEIPT_KEY]
+    // (= 'sparkEnvironment', #5708). The old guess 'dedicatedSparkPool' fails here.
+    const byId = Object.fromEntries(AZURE_SERVICES_DEDICATED_OPT_INS.map((o) => [o.id, o.receiptKey]));
+    expect(byId['opt-in-dedicated-event-hub']).toBe('dedicatedEventHub');
+    expect(byId['opt-in-dedicated-spark-pool']).toBe(PUBLISHED_ENVIRONMENT_RECEIPT_KEY);
   });
 
   it('the Spark pool note is the operator-specified text', () => {

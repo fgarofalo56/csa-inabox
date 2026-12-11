@@ -23,6 +23,11 @@
  *              IoT Hub authenticates via the hub's shared-access policy (ARM
  *              reads the keys; the ADX cluster MI needs IoT Hub Contributor).
  *
+ *          An Event Hubs source that is a SHARED workspace hub (#5614) is
+ *          refused with 409 { ok:false, code:'shared_hub_data_connection_refused' }:
+ *          that hub carries other eventstream items' events. Placement is read
+ *          from the eventstream items' stored state (`eventstreamsOnSharedHub`).
+ *
  *   DELETE Removes a connection. Body { connectionName } or ?name=<name>.
  *
  * Auth: session-gated (same as all /api/items/* routes).
@@ -35,10 +40,11 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import {
-  loadKustoItem, resolveDatabase, listTables, KustoError,
+  loadKustoItem, resolveDatabase, listTables, KustoError, type KustoItem,
 } from '@/lib/azure/kusto-client';
+import { itemsContainer } from '@/lib/azure/cosmos-client';
+import { eventstreamsOnSharedHub, sharedHubDataConnectionRefusal } from '@/lib/azure/eventstream-shared-hub';
 import {
   readKustoArmConfig, KustoArmError, KustoNotConfiguredError,
   listDataConnections, createOrUpdateDataConnection, createIotHubDataConnection,
@@ -48,6 +54,7 @@ import {
   readEventHubsConfig, eventhubsConfigGate, listEventHubs, listConsumerGroups,
   EventHubsArmError,
 } from '@/lib/azure/eventhubs-client';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -138,9 +145,41 @@ function armError(e: unknown): NextResponse {
 }
 
 async function resolveDb(id: string, oid: string): Promise<string> {
+  return (await resolveDbItem(id, oid)).database;
+}
+
+async function resolveDbItem(id: string, oid: string): Promise<{ database: string; item: KustoItem }> {
   const item = await loadKustoItem(id, 'kql-database', oid);
   if (!item) throw new KustoError('KQL database item not found', 404);
-  return resolveDatabase(item);
+  return { database: resolveDatabase(item), item };
+}
+
+/** The eventstream items of a workspace, with their stored state (placement is derived from it). */
+async function loadWorkspaceEventstreams(workspaceId: string): Promise<KustoItem[]> {
+  if (!workspaceId) return [];
+  const items = await itemsContainer();
+  const { resources } = await items.items
+    .query<KustoItem>({
+      query: 'SELECT * FROM c WHERE c.workspaceId = @w AND c.itemType = @t',
+      parameters: [{ name: '@w', value: workspaceId }, { name: '@t', value: 'eventstream' }],
+    }, { partitionKey: workspaceId })
+    .fetchAll();
+  return resources;
+}
+
+/**
+ * #5614 — refuse an ADX data connection whose source is a SHARED workspace
+ * Event Hub (it carries other eventstream items' events). Only hubs in Loom's
+ * own Event Hubs namespace are judged: a customer's namespace is not Loom's
+ * shared hub whatever its hubs are called.
+ */
+async function sharedHubRefusal(eventHubResourceId: string, workspaceId: string): Promise<NextResponse | null> {
+  const ns = /\/namespaces\/([^/]+)\/eventhubs\//i.exec(eventHubResourceId)?.[1];
+  const loomNs = eventhubsConfigGate() ? null : readEventHubsConfig().namespace;
+  if (ns && loomNs && ns.toLowerCase() !== loomNs.toLowerCase()) return null;
+  const onHub = eventstreamsOnSharedHub(eventHubResourceId, await loadWorkspaceEventstreams(workspaceId));
+  const refusal = sharedHubDataConnectionRefusal(eventHubResourceId, onHub);
+  return refusal ? NextResponse.json({ ok: false, ...refusal }, { status: 409 }) : null;
 }
 
 /**
@@ -162,15 +201,13 @@ function flattenConnection(c: any) {
   };
 }
 
-export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
 
   const gate = armConfiguredOr503();
   if (gate) return gate;
 
   try {
-    const item = await loadKustoItem((await ctx.params).id, 'kql-database', session.claims.oid);
+    const item = await loadKustoItem(params.id, 'kql-database', session.claims.oid);
     if (!item) return NextResponse.json({ ok: false, error: 'not found' }, { status: 404 });
     const database = resolveDatabase(item);
 
@@ -208,7 +245,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
   } catch (e) {
     return armError(e);
   }
-}
+});
 
 /** IoT Hub data connection (source-picker wizard). */
 async function handleIotHub(database: string, body: any): Promise<NextResponse> {
@@ -258,7 +295,7 @@ async function handleIotHub(database: string, body: any): Promise<NextResponse> 
  *   • env-pinned: { eventHubName, consumerGroup, tableName?, mappingRuleName?, dataFormat?, compression?, name? }
  * Both create an EventHub data connection authenticated by the cluster MI.
  */
-async function handleEventHub(database: string, body: any, explicit: boolean): Promise<NextResponse> {
+async function handleEventHub(database: string, workspaceId: string, body: any, explicit: boolean): Promise<NextResponse> {
   const armCfg = readKustoArmConfig();
   const consumerGroup = String(body?.consumerGroup || '').trim() || '$Default';
   const tableName = String(body?.tableName || '').trim();
@@ -298,6 +335,9 @@ async function handleEventHub(database: string, body: any, explicit: boolean): P
     }
   }
 
+  const refused = await sharedHubRefusal(eventHubResourceId, workspaceId);
+  if (refused) return refused;
+
   // ADX authenticates to Event Hubs via the cluster's system-assigned MI.
   const clusterResourceId =
     `/subscriptions/${armCfg.subscriptionId}/resourceGroups/${armCfg.resourceGroup}` +
@@ -325,9 +365,7 @@ async function handleEventHub(database: string, body: any, explicit: boolean): P
   });
 }
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
 
   const gate = armConfiguredOr503();
   if (gate) return gate;
@@ -335,19 +373,17 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   const body = await req.json().catch(() => ({}));
   const kind = String(body?.kind || '').toLowerCase();
   try {
-    const database = await resolveDb((await ctx.params).id, session.claims.oid);
+    const { database, item } = await resolveDbItem(params.id, session.claims.oid);
     if (kind === 'iothub') return await handleIotHub(database, body);
-    if (kind === 'eventhub') return await handleEventHub(database, body, true);
+    if (kind === 'eventhub') return await handleEventHub(database, item.workspaceId, body, true);
     // No `kind` → the env-pinned Event Hubs wizard.
-    return await handleEventHub(database, body, false);
+    return await handleEventHub(database, item.workspaceId, body, false);
   } catch (e) {
     return armError(e);
   }
-}
+});
 
-export async function DELETE(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const DELETE = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
 
   const gate = armConfiguredOr503();
   if (gate) return gate;
@@ -362,10 +398,10 @@ export async function DELETE(req: NextRequest, ctx: { params: Promise<{ id: stri
     return NextResponse.json({ ok: false, error: 'valid connectionName is required' }, { status: 400 });
   }
   try {
-    const database = await resolveDb((await ctx.params).id, session.claims.oid);
+    const database = await resolveDb(params.id, session.claims.oid);
     await deleteDataConnection(database, dcName);
     return NextResponse.json({ ok: true, deleted: dcName });
   } catch (e) {
     return armError(e);
   }
-}
+});

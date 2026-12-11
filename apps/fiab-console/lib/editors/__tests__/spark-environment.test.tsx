@@ -5,6 +5,7 @@ import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
 import { render, screen, waitFor, cleanup, fireEvent } from '@testing-library/react';
 import { SparkEnvironmentEditor } from '../spark-environment-editor';
 import { makeItem, installFetchMock } from './test-helpers';
+import { AZURE_SERVICES_DEDICATED_OPT_INS } from '@/lib/gates/registry/azure-services';
 
 describe('SparkEnvironmentEditor', () => {
   beforeEach(() => {
@@ -100,6 +101,15 @@ describe('SparkEnvironmentEditor', () => {
     expect(screen.queryByText('Published at session level')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Use a dedicated pool' }));
     await waitFor(() => expect(screen.getByRole('radio', { name: 'Dedicated pool' })).toBeChecked());
+  });
+
+  it('the Dedicated pool cost hint is the gate registry\'s Spark opt-in note (#5614)', async () => {
+    // Breaking input: hard-code different cost text in the editor, or drop the hint.
+    const expected = AZURE_SERVICES_DEDICATED_OPT_INS.find((o) => o.id === 'opt-in-dedicated-spark-pool')!.costNote;
+    render(<SparkEnvironmentEditor item={makeItem('spark-environment', 'Spark environment')} id="env-1" />);
+    await waitFor(() => expect(screen.getByRole('radio', { name: 'Dedicated pool' })).toBeInTheDocument());
+    expect(screen.getByText(expected)).toBeInTheDocument();
+    expect(expected).toContain('2–4 min cold start');
   });
 
   it('shows the Publish action', async () => {

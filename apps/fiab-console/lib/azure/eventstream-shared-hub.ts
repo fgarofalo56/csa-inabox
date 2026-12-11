@@ -27,7 +27,7 @@ import {
   isConsumerGroupQuotaFailure,
   type EventHubsConfig,
 } from './eventhubs-client';
-import { isSharedWorkspaceHubName } from './backing-name';
+import { isSharedWorkspaceHubName, resolveEventstreamHubPlacement } from './backing-name';
 
 /**
  * ADX data connections from a SHARED hub (#5614): REFUSE, don't filter.
@@ -46,18 +46,55 @@ import { isSharedWorkspaceHubName } from './backing-name';
  * Returns null for a non-shared hub, else the refusal the data-connection
  * route returns (409). The switch is
  * `POST /api/items/eventstream/<id>/dedicated-hub { dedicated: true }`.
+ *
+ * A hub is shared when (a) an eventstream item's STORED state places it there
+ * (`resolveEventstreamHubPlacement` -> mode 'shared', its hub or the `-out`
+ * sink hub) - see `eventstreamsOnSharedHub` - or (b) its name carries the
+ * reserved `loom-ws-` prefix, which a dedicated or legacy hub can never carry
+ * (`dedicatedEventHubName` prefixes `es-`). Nothing the caller sends besides
+ * the hub itself is consulted.
  */
-export function sharedHubDataConnectionRefusal(eventHubResourceIdOrName: string): { code: string; error: string } | null {
+export function sharedHubDataConnectionRefusal(
+  eventHubResourceIdOrName: string,
+  sharedEventstreams: readonly { id: string; displayName: string }[] = [],
+): { code: string; error: string; eventstreams: string[] } | null {
   const leaf = String(eventHubResourceIdOrName || '').split('/').filter(Boolean).pop() || '';
-  if (!isSharedWorkspaceHubName(leaf)) return null;
+  if (!isSharedWorkspaceHubName(leaf) && sharedEventstreams.length === 0) return null;
+  const named = sharedEventstreams.map((e) => `'${e.displayName}'`);
+  const which = named.length
+    ? `Open the eventstream ${named.join(' or ')} and select the "Dedicated Event Hub" checkbox above its designer tabs `
+    : 'Open the eventstream whose events you want and select the "Dedicated Event Hub" checkbox above its designer tabs ';
   return {
     code: 'shared_hub_data_connection_refused',
     error:
-      `Event Hub '${leaf}' is the SHARED workspace hub: it carries every eventstream's events in this workspace, and an ADX `
-      + 'data connection on it would ingest all of them into one table. Turn on "Dedicated Event Hub" for the eventstream '
-      + 'whose events you want, then connect to its own hub - or add an ADX (KQL database) destination to the eventstream, '
-      + 'which ingests only that eventstream\'s events through its Stream Analytics job.',
+      `Event Hub '${leaf}' is the SHARED workspace hub: it carries other eventstream items' events, and an ADX `
+      + 'data connection on it would ingest all of them into one table. '
+      + which
+      + '(it gives that eventstream its own Event Hub), then create the data connection on that hub - or add an ADX '
+      + '(KQL database) destination to the eventstream, which ingests only that eventstream\'s events through its Stream '
+      + 'Analytics job.',
+    eventstreams: sharedEventstreams.map((e) => e.id),
   };
+}
+
+/**
+ * The eventstream items whose STORED placement is the shared hub `hub` (or its
+ * `-out` sink hub). Placement comes from `resolveEventstreamHubPlacement`, i.e.
+ * the server-owned receipt and recorded hub - never a request flag. Pure.
+ */
+export function eventstreamsOnSharedHub<T extends { id: string; displayName: string; workspaceId: string; state?: Record<string, unknown> | null }>(
+  hubResourceIdOrName: string,
+  eventstreams: readonly T[],
+): T[] {
+  const leaf = (String(hubResourceIdOrName || '').split('/').filter(Boolean).pop() || '').toLowerCase();
+  if (!leaf) return [];
+  return eventstreams.filter((e) => {
+    if (!e?.id || !e.workspaceId) return false;
+    const p = resolveEventstreamHubPlacement({ itemId: e.id, displayName: e.displayName || '', workspaceId: e.workspaceId, state: e.state || {} });
+    if (p.mode !== 'shared') return false;
+    const hub = p.hub.toLowerCase();
+    return leaf === hub || leaf === `${hub}-out`;
+  });
 }
 
 export interface SharedHubSliceResult {

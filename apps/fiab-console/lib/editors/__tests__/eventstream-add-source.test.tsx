@@ -45,11 +45,13 @@ describe('EventstreamEditor — add source persists (no load-loop revert)', () =
   // the regression signal is stability, not an absolute count.
   // A14's collab push transport opens ONE `/collab/stream` SSE GET under the
   // same item path — a different subsystem, excluded so this stays a pure
-  // CONFIG-fetch signal.
+  // CONFIG-fetch signal. The Dedicated Event Hub toggle's ONE `/dedicated-hub`
+  // status GET (#5614) is excluded for the same reason.
   const configCalls = () =>
     calls.filter((c) =>
       c.url.includes('/api/items/eventstream/es-new-fixture') &&
       !c.url.includes('/collab/') &&
+      !c.url.includes('/dedicated-hub') &&
       (!c.init?.method || c.init.method === 'GET')).length;
 
   it('the config fetch settles (the old bug re-fetched on every render)', async () => {

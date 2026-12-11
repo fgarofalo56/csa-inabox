@@ -8,7 +8,7 @@
  *
  * Follows the Checkbox + Caption1 cost-hint pattern of the workspace-create
  * wizard's "dedicated resource group" option. The cost note is the gate
- * registry's (`DEDICATED_EVENT_HUB_COST_NOTE`), so the bill shown here and the
+ * registry's (`AZURE_SERVICES_DEDICATED_OPT_INS` entry `opt-in-dedicated-event-hub`), so the bill shown here and the
  * registry cannot drift. The choice is written by
  * `POST /api/items/eventstream/[id]/dedicated-hub` into the server-owned
  * receipt; this component never writes item state itself.
@@ -25,7 +25,10 @@ import {
   tokens,
 } from '@fluentui/react-components';
 import { clientFetch } from '@/lib/client-fetch';
-import { DEDICATED_EVENT_HUB_COST_NOTE } from '@/lib/gates/registry/azure-services';
+import { dedicatedOptInCostNote } from '@/lib/gates/registry/azure-services';
+
+/** The registry entry (AZURE_SERVICES_DEDICATED_OPT_INS) whose cost note this toggle shows. */
+export const DEDICATED_EVENT_HUB_OPT_IN_ID = 'opt-in-dedicated-event-hub';
 
 const useStyles = makeStyles({
   root: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalS, minWidth: 0 },
@@ -99,7 +102,7 @@ export function DedicatedHubToggle({ itemId }: { itemId: string }) {
         />
         {busy && <Spinner size="tiny" />}
       </div>
-      <Caption1 className={styles.hint}>{DEDICATED_EVENT_HUB_COST_NOTE}</Caption1>
+      <Caption1 className={styles.hint}>{dedicatedOptInCostNote(DEDICATED_EVENT_HUB_OPT_IN_ID)}</Caption1>
       {status && <Caption1 className={styles.hint}>{placementSummary(status)}</Caption1>}
       {warning && (
         <MessageBar intent="warning"><MessageBarBody>{warning}</MessageBarBody></MessageBar>

@@ -54,6 +54,7 @@ import {
   type GeoAlertPreset, type GeoAlertOperator,
 } from '@/lib/editors/eventstream/geo-sql';
 import { GeoOperatorConfig } from '@/lib/components/eventstream/geo-operator-config';
+import { DedicatedHubToggle } from '@/lib/editors/eventstream/dedicated-hub-toggle';
 import type { FabricItemType } from '@/lib/catalog/fabric-item-types';
 import type { RibbonTab } from '@/lib/components/ribbon';
 import { useWorkspaces, WorkspacePicker } from './workspace-picker';
@@ -1217,6 +1218,9 @@ export function EventstreamEditor({ item, id }: { item: FabricItemType; id: stri
             </MessageBarBody>
           </MessageBar>
         )}
+
+        {/* #5614 — shared workspace hub by default; Dedicated is an opt-in, never a gate. */}
+        <DedicatedHubToggle itemId={id} />
 
         <TabList selectedValue={activeTab} onTabSelect={(_: unknown, d: any) => setActiveTab((d.value as 'designer' | 'operators' | 'sql' | 'definition' | 'copilot' | 'business-events') || 'designer')}>
           <Tab value="designer" icon={<Flowchart20Regular />}>Visual designer</Tab>

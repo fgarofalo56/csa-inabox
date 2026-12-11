@@ -105,21 +105,30 @@ which both the auto-bind provider (`eventstreamAutoBind`) and the stand-up
   Event Hubs data connection reads the whole hub through one consumer group, and
   the connector maps event SYSTEM properties to columns, not custom application
   properties, so an update policy has no `loomItemId` to filter on: it would
-  ingest every item's events. `sharedHubDataConnectionRefusal` (in
-  `lib/azure/eventstream-shared-hub.ts`) returns the 409 the data-connection
-  route must give, pointing at the Dedicated Event Hub switch. An eventstream's
-  own KQL destination is unaffected: its ASA job already filters on the item.
-  **Not yet wired** into `app/api/items/kql-database/[id]/data-connections/route.ts`
-  (outside this change's file ownership).
+  ingest every item's events. `POST /api/items/kql-database/[id]/data-connections`
+  returns 409 `{ ok:false, code:'shared_hub_data_connection_refused' }` for a
+  source hub in Loom's namespace that is a shared hub — found from the
+  workspace's eventstream items' stored placement (`eventstreamsOnSharedHub`,
+  which names them in the message) or the reserved `loom-ws-` prefix — and points
+  at the eventstream's "Dedicated Event Hub" checkbox. A dedicated or legacy hub
+  still connects. The KQL database wizard shows the message; it has no one-click
+  switch (the switch lives on the eventstream). An eventstream's own KQL
+  destination is unaffected: its ASA job already filters on the item.
+- **Custom-app sources** (`POST /api/items/eventstream/[id]/source`, kind
+  `custom-app`) on a shared item use the workspace hub plus the item's consumer
+  groups — no per-source hub — and the endpoint returns
+  `userProperties: { loomItemId: <item id> }`, which every event an external app
+  sends must carry. A dedicated or legacy item keeps its per-source hub.
 - **Dedicated Event Hub** (opt-in, off by default):
   `GET|POST /api/items/eventstream/[id]/dedicated-hub` writes
   `state.provisioning.dedicatedEventHub` (server-owned; the generic PATCH cannot
   set it). Turning it on for a shared-bound item stands the item up on its own
   hub and deletes its groups from the shared hub. Turning it off on a live own
   hub is refused (409): moving back is a migration, not a setting. Cost note:
-  `DEDICATED_EVENT_HUB_COST_NOTE` in `lib/gates/registry/azure-services.ts`.
-  Toggle component: `lib/editors/eventstream/dedicated-hub-toggle.tsx`
-  (**not yet mounted** in `lib/editors/phase3/eventstream-editor.tsx`).
+  the `opt-in-dedicated-event-hub` entry of `AZURE_SERVICES_DEDICATED_OPT_INS`
+  in `lib/gates/registry/azure-services.ts`. Toggle component:
+  `lib/editors/eventstream/dedicated-hub-toggle.tsx`, mounted in
+  `lib/editors/phase3/eventstream-editor.tsx` above the designer tabs.
 
 Clouds: the same code path runs in every boundary; no boundary was exercised
 live by this change (unit tests only).

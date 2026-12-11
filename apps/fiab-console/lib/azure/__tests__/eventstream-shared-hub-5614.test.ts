@@ -51,8 +51,32 @@ vi.mock('@/lib/azure/eventhubs-client', () => {
       set.add(name.toLowerCase());
       return { name, eventHub: hub };
     }),
+    // The source route's per-source path (env-config form of createEventHubIn).
+    createEventHub: vi.fn(async (spec: { name: string }) => {
+      ns.hubs.set(key(spec.name), new Set(['$default']));
+      return { name: spec.name };
+    }),
+    createEventHubAuthRule: vi.fn(async () => ({})),
+    listEventHubKeys: vi.fn(async () => ({ localAuthDisabled: true, primaryConnectionString: null })),
   };
 });
+
+// ── the source route's item + session boundary (AC2 custom-app) ─────────────
+process.env.SESSION_SECRET = 'test-secret-test-secret-test-secret-0123456789';
+const srcItem = vi.hoisted(() => ({ id: 'es-ac2', workspaceId: 'ws-1', itemType: 'eventstream', displayName: 'AC2 stream', state: {} as Record<string, unknown> }));
+const session = vi.hoisted(() => ({ cookie: undefined as string | undefined }));
+vi.mock('@/lib/azure/kusto-client', async (orig) => ({
+  ...(await orig<typeof import('@/lib/azure/kusto-client')>()),
+  loadKustoItem: async () => srcItem,
+  saveItemState: async () => undefined,
+}));
+vi.mock('@/lib/azure/eventhubs-data-client', async (orig) => ({
+  ...(await orig<typeof import('@/lib/azure/eventhubs-data-client')>()),
+  readEventHubsDataConfig: () => ({ fullyQualifiedNamespace: 'ns1.servicebus.windows.net' }),
+}));
+vi.mock('next/headers', () => ({
+  cookies: () => ({ get: (name: string) => (session.cookie ? { name, value: session.cookie } : undefined) }),
+}));
 
 import * as eh from '@/lib/azure/eventhubs-client';
 import { ensureAutoBinding, type AutoBindContext } from '@/lib/azure/auto-bind';
@@ -66,7 +90,10 @@ import {
   sharedWorkspaceSinkHubName,
   CONSUMER_GROUP_NAME_MAX,
 } from '@/lib/azure/backing-name';
-import { ensureSharedHubSlice, sharedHubDataConnectionRefusal } from '@/lib/azure/eventstream-shared-hub';
+import { ensureSharedHubSlice, sharedHubDataConnectionRefusal, eventstreamsOnSharedHub } from '@/lib/azure/eventstream-shared-hub';
+import { NextRequest } from 'next/server';
+import { encodeSessionCookie } from '@/lib/auth/session';
+import { POST as sourcePOST } from '@/app/api/items/eventstream/[id]/source/route';
 import { buildSaql } from '@/lib/azure/eventstream-standup';
 import { stampLoomItemId, LOOM_ITEM_ID_PROPERTY } from '@/lib/azure/eventstream-item-events';
 import { decodeIdList } from '@/lib/install/secondary-id-list';
@@ -246,6 +273,64 @@ describe('ADX data connection from a shared hub', () => {
     expect(sharedHubDataConnectionRefusal(id)?.error).toContain('Dedicated Event Hub');
     // Positive control: a dedicated / legacy hub is not refused.
     expect(sharedHubDataConnectionRefusal(id.replace('loom-ws-ws-1', 'orders'))).toBeNull();
+  });
+
+  it('finds the eventstreams on a shared hub from their STORED placement, not from the hub name alone', () => {
+    const items = [
+      { id: 'a', displayName: 'A', workspaceId: 'ws-1', state: { transportHub: 'loom-ws-ws-1' } },
+      { id: 'b', displayName: 'B', workspaceId: 'ws-1', state: {} },
+      { id: 'd', displayName: 'D', workspaceId: 'ws-1', state: { provisioning: { dedicatedEventHub: true } } },
+      { id: 'l', displayName: 'L', workspaceId: 'ws-1', state: { transportHub: 'old-hub' } },
+    ];
+    // Breaks if a dedicated (receipt opt-in) or legacy item were counted as shared.
+    expect(eventstreamsOnSharedHub('loom-ws-ws-1', items).map((e) => e.id)).toEqual(['a', 'b']);
+    expect(eventstreamsOnSharedHub('loom-ws-ws-1-out', items).map((e) => e.id)).toEqual(['a', 'b']);
+    expect(eventstreamsOnSharedHub('old-hub', items)).toEqual([]);
+    const r = sharedHubDataConnectionRefusal('loom-ws-ws-1', items.slice(0, 1));
+    expect(r?.eventstreams).toEqual(['a']);
+    expect(r?.error).toContain("Open the eventstream 'A'");
+  });
+});
+
+describe('AC2 - a custom-app source on a shared item uses the workspace hub', () => {
+  const claims = { oid: 'aaaaaaaa-0000-0000-0000-0000000000e1', tid: 'bbbbbbbb-0000-0000-0000-000000000002', name: 'Eve', upn: 'eve@contoso.com' };
+  const post = async (itemState: Record<string, unknown>, name: string) => {
+    srcItem.state = itemState;
+    session.cookie = encodeSessionCookie({ claims: { ...claims }, exp: Math.floor(Date.now() / 1000) + 600 });
+    const req = new NextRequest('https://loom.example/api/items/eventstream/es-ac2/source', {
+      method: 'POST', body: JSON.stringify({ kind: 'custom-app', config: { name } }),
+    });
+    return sourcePOST(req, { params: Promise.resolve({ id: 'es-ac2' }) } as any);
+  };
+  const allHubCreates = () => [
+    ...createEventHubIn.mock.calls.map((c) => c[1].name as string),
+    ...(eh.createEventHub as unknown as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0].name as string),
+  ];
+
+  it('shared item: 0 hub creates for any name other than the workspace hub; slice + loomItemId on the endpoint', async () => {
+    const res = await post({}, 'orders-app');
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    // Breaks if the per-source create is restored: 'orders-app' would be created.
+    expect(allHubCreates().filter((n) => n !== 'loom-ws-ws-1')).toEqual([]);
+    expect(allHubCreates()).toEqual(['loom-ws-ws-1']);
+    expect(ns.hubs.get('loom-ws-ws-1')!.has(eventstreamAsaConsumerGroup('es-ac2'))).toBe(true);
+    expect(body.endpoint.entityPath).toBe('loom-ws-ws-1');
+    expect(body.endpoint.userProperties).toEqual({ [LOOM_ITEM_ID_PROPERTY]: 'es-ac2' });
+    expect(body.hint).toContain('loomItemId=es-ac2');
+  });
+
+  it('positive control: a legacy item keeps its per-source hub and touches no shared hub', async () => {
+    const res = await post({ transportHub: 'old-hub' }, 'orders-app');
+    expect(res.status).toBe(200);
+    expect(allHubCreates()).toEqual(['orders-app']);
+    expect((await res.json()).endpoint.userProperties).toBeUndefined();
+  });
+
+  it('positive control: a dedicated item keeps its per-source hub', async () => {
+    const res = await post({ provisioning: { dedicatedEventHub: true } }, 'orders-app');
+    expect(res.status).toBe(200);
+    expect(allHubCreates()).toEqual(['orders-app']);
   });
 });
 

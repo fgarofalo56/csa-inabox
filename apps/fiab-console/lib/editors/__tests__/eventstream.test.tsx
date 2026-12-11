@@ -12,8 +12,9 @@
  *   - pre-save id === 'new' gate skips the config fetch
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import { EventstreamEditor } from '../phase3-editors';
+import { AZURE_SERVICES_DEDICATED_OPT_INS } from '@/lib/gates/registry/azure-services';
 import { makeItem, installFetchMock } from './test-helpers';
 
 describe('EventstreamEditor', () => {
@@ -34,6 +35,11 @@ describe('EventstreamEditor', () => {
           sink: { kind: 'kusto', database: 'loomdb-default', table: 'raw_orders' },
         },
       }),
+      '/api/items/eventstream/es-fixture/dedicated-hub': (_u, init) => (
+        init?.method === 'POST'
+          ? { ok: true, dedicated: true, mode: 'dedicated', hub: 'es-eventstream', bound: true }
+          : { ok: true, dedicated: false, mode: 'shared', hub: 'loom-ws-ws1', bound: true }
+      ),
     });
     calls = m.calls;
   });
@@ -66,6 +72,29 @@ describe('EventstreamEditor', () => {
     const publishButtons = screen.getAllByRole('button', { name: /^publish to fabric$/i });
     expect(publishButtons.length).toBeGreaterThan(0);
     expect(publishButtons.some((b) => !(b as HTMLButtonElement).disabled)).toBe(true);
+  });
+
+  it('mounts the Dedicated Event Hub toggle with the registry cost note, wired to the dedicated-hub route (#5614)', async () => {
+    // Breaking inputs: remove <DedicatedHubToggle> from the editor (no checkbox,
+    // no GET), or hard-code different cost text (the toBe below fails).
+    render(<EventstreamEditor item={makeItem('eventstream', 'Eventstream')} id="es-fixture" />);
+    const expected = AZURE_SERVICES_DEDICATED_OPT_INS.find((o) => o.id === 'opt-in-dedicated-event-hub')!.costNote;
+    await waitFor(() => {
+      expect(screen.getAllByRole('checkbox', { name: 'Dedicated Event Hub' }).length).toBeGreaterThan(0);
+    });
+    const notes = screen.getAllByText((_c, el) => el?.tagName !== 'BODY' && el?.textContent === expected && el.children.length === 0);
+    expect(notes.length).toBeGreaterThan(0);
+    await waitFor(() => {
+      expect(screen.getAllByText(/Shared workspace Event Hub 'loom-ws-ws1'/).length).toBeGreaterThan(0);
+    });
+    // The toggle POSTs the opt-in to the server route that writes state.provisioning.
+    const box = screen.getAllByRole('checkbox', { name: 'Dedicated Event Hub' })[0];
+    fireEvent.click(box);
+    await waitFor(() => {
+      const post = calls.find((c) => c.url.endsWith('/api/items/eventstream/es-fixture/dedicated-hub') && c.init?.method === 'POST');
+      expect(post).toBeTruthy();
+      expect(JSON.parse(String(post!.init!.body))).toEqual({ dedicated: true });
+    });
   });
 
   it('skips the config fetch when id is "new" (pre-save gate)', () => {
