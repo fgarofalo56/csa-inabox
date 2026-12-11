@@ -54,6 +54,8 @@ import { deletePromptFlow } from '@/lib/azure/foundry-client';
 import { executeQuery as synapseExec, serverlessTarget } from '@/lib/azure/synapse-sql-client';
 import { escapeSqlLiteral } from '@/lib/sql/quoting';
 import { decodeIdList } from '@/lib/install/secondary-id-list'; // #3920 — list-valued secondaryIds decoder.
+import { SPARK_ENVIRONMENT_POOL_TAG } from '@/lib/azure/synapse-spark-pool-ops';
+import { dedicatedPoolNameFor, PUBLISHED_ENVIRONMENT_RECEIPT_KEY } from '@/lib/spark/spark-environment-session';
 
 // ---------------------------------------------------------------------------
 // Public shapes
@@ -208,7 +210,7 @@ export function receiptSharedFlag(receipt?: Record<string, unknown> | null): boo
  *     a name pattern would either miss shared hubs or retain dedicated ones.
  *   - adx-database: the workspace-monitor DB (LOOM_WORKSPACE_MONITOR_DB, default
  *     `loomdb_workspace_monitor`), the platform default DB (LOOM_KUSTO_DEFAULT_DB),
- *     both spellings `loomdb_default` / `loomdb-default`, and every per-DLZ DB
+ *     both spellings `loomdb_default` / `loomdb-default`, bare `loomdb`, and every per-DLZ DB
  *     bicep `landing-zone/adx.bicep` creates (`loomdb_<domain>`). These are
  *     retained whatever the receipt says, including an explicit `shared: false`.
  *     Comparison is case-insensitive: a false "shared" is a leak (the #5615
@@ -230,8 +232,28 @@ export function isSharedBacking(
   if (n === monitor) return true;
   const def = (process.env.LOOM_KUSTO_DEFAULT_DB || '').trim().toLowerCase();
   if (def && n === def) return true;
-  if (n === 'loomdb_default' || n === 'loomdb-default') return true;
+  // Bare `loomdb`: admin-plane/monitor-ops-agent-aca.bicep defaults
+  // `kustoDefaultDb = 'loomdb'`, so that literal is a shared DB on any estate.
+  if (n === 'loomdb' || n === 'loomdb_default' || n === 'loomdb-default') return true;
   return /^loomdb_[a-z0-9_]+$/.test(n);
+}
+
+/**
+ * Is `name` a SHARED Synapse Spark pool (#5614)? The env hints the resolver
+ * reads (spark-pool-resolver.ts ENV_HINTS: LOOM_SYNAPSE_SPARK_POOL,
+ * LOOM_SPARK_POOL, LOOM_DEFAULT_SPARK_POOL), the open-mirror pool
+ * (LOOM_OPEN_MIRROR_POOL), and the platform's literal pools `loompool`,
+ * `loometl`, `loombatch` plus their numbered drift (`loompool2`).
+ * Case-insensitive: Synapse pool names are.
+ */
+export function isSharedSparkPool(name: string): boolean {
+  const n = String(name || '').trim().toLowerCase();
+  if (!n) return false;
+  for (const v of ['LOOM_SYNAPSE_SPARK_POOL', 'LOOM_SPARK_POOL', 'LOOM_DEFAULT_SPARK_POOL', 'LOOM_OPEN_MIRROR_POOL']) {
+    const e = (process.env[v] || '').trim().toLowerCase();
+    if (e && n === e) return true;
+  }
+  return /^loom(pool|etl|batch)\d*$/.test(n);
 }
 
 /** The raw receipt map (values may be encoded strings or, from fixtures / older writers, raw arrays and booleans). */
@@ -405,6 +427,58 @@ async function teardownSharedHubSlice(item: TeardownItem, hub: string, attempt: 
     out.push(await attempt('event-hub-consumer-group', `${hub}/${cg}`, () => deleteConsumerGroup(hub, cg), [`${hub}/${cg}`]));
   }
   return out;
+}
+
+/**
+ * Spark environment teardown (#5614): delete ONLY the dedicated pool this
+ * environment's own publish created. The source is the server-owned receipt
+ * `state.provisioning.sparkEnvironment` (publish route). Deletes only when
+ * every check holds, each failure a classified, retained row:
+ *   - receipt absent                     -> skipped, no Synapse call
+ *   - receipt has no `shared` key        -> skipped (legacy)
+ *   - `shared: true` (session-level)     -> skipped, the shared pool is never touched
+ *   - a shared pool name                 -> skipped
+ *   - name != envp<id> derivation        -> skipped
+ *   - GET 404                            -> not_found
+ *   - GET failed                         -> error, "could not verify ownership"
+ *   - tag `loom-spark-environment` != id -> skipped
+ */
+async function teardownSparkEnvironment(item: TeardownItem, attempt: Attempt): Promise<TeardownResourceResult> {
+  const kind = 'synapse-spark-pool';
+  const r = (provRecord(item) as Record<string, unknown>)[PUBLISHED_ENVIRONMENT_RECEIPT_KEY];
+  if (!r || typeof r !== 'object') {
+    return skip(kind, '(none)', 'No published-environment receipt (state.provisioning.sparkEnvironment); the environment owns no pool and nothing was deleted.');
+  }
+  const receipt = r as Record<string, unknown>;
+  const pool = typeof receipt.pool === 'string' ? receipt.pool.trim() : '';
+  const flag = receiptSharedFlag(receipt);
+  if (flag === undefined) {
+    return skip(kind, pool || '(unknown)', 'The published-environment receipt is a legacy one with no shared/dedicated marker, so pool ownership cannot be established; retained.');
+  }
+  if (flag === true || receipt.target !== 'dedicated') {
+    return skip(kind, pool || '(session)', 'The environment is published at session level on a SHARED Spark pool; the pool is retained.');
+  }
+  if (!pool) return skip(kind, '(unknown)', 'The dedicated receipt records no pool name; nothing was deleted.');
+  if (isSharedSparkPool(pool)) {
+    return skip(kind, pool, `'${pool}' is a shared Spark pool (an env-named or platform pool); it is never deleted for one item.`);
+  }
+  let expected = '';
+  try { expected = dedicatedPoolNameFor(item.id); } catch { /* no alphanumerics -> no match */ }
+  if (pool.toLowerCase() !== expected) {
+    return skip(kind, pool, `The recorded pool '${pool}' is not this environment's derived dedicated pool name '${expected || '(none)'}'; retained.`);
+  }
+  const { getSparkPool, deleteSparkPool } = await import('@/lib/azure/synapse-dev-client');
+  let tag: string | undefined;
+  try {
+    tag = (await getSparkPool(pool)).tags?.[SPARK_ENVIRONMENT_POOL_TAG];
+  } catch (e: any) {
+    if (e?.status === 404) return { kind, ref: pool, result: 'not_found' };
+    return { kind, ref: pool, result: 'error', error: `Could not verify ownership of Spark pool '${pool}' (read failed: ${(e?.message || String(e)).slice(0, 200)}); it was NOT deleted.` };
+  }
+  if (tag !== item.id) {
+    return skip(kind, pool, `Pool '${pool}' exists but its ${SPARK_ENVIRONMENT_POOL_TAG} tag is ${tag ? `'${tag}'` : 'absent'}, not this environment's id; not deleted.`);
+  }
+  return attempt(kind, pool, () => deleteSparkPool(pool));
 }
 
 // ---------------------------------------------------------------------------
@@ -848,6 +922,12 @@ export async function teardownItemBackend(
       // shared ADX database (#5614).
       if (db) for (const r of await teardownAdxBacking(item, db, attempt)) push(r);
       else push(skip('adx-database', '(unknown)', 'No ADX database recorded on the item state.'));
+      break;
+    }
+
+    // --- Spark environment → its OWN dedicated Synapse Spark pool (#5614) ----
+    case 'spark-environment': {
+      push(await teardownSparkEnvironment(item, attempt));
       break;
     }
 
