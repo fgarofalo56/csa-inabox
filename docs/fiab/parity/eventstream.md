@@ -45,7 +45,7 @@ a node/edge canvas with a per-node config panel.
 | --- | --- |
 | Create (/new) | `POST /api/cosmos-items/eventstream` (Cosmos) |
 | Save | `PUT /api/items/eventstream/[id]` → `saveItemState` (Cosmos) |
-| **Provision to Azure** | `POST /api/items/eventstream/[id]/provision` → `eventhubs-client` (`createEventHub`, `createConsumerGroup`, `listNamespaceKeys`) + `stream-analytics-client` (`createOrUpdateJob`, `createOrUpdateInput`, `createOrUpdateOutput`, `saveTransformation`). SAQL is compiled from the canvas transform nodes (filter → WHERE; aggregate/group-by → windowed GROUP BY). |
+| **Provision to Azure** | `POST /api/items/eventstream/[id]/provision` → `eventhubs-client` (shared workspace hub + this item's consumer groups via `ensureSharedHubSlice`; an own hub via `createEventHub`/`createConsumerGroup` only for a dedicated or legacy item — see `## Shared workspace Event Hub`; `listNamespaceKeys`) + `stream-analytics-client` (`createOrUpdateJob`, `createOrUpdateInput`, `createOrUpdateOutput`, `saveTransformation`). SAQL is compiled from the canvas transform nodes (filter → WHERE; aggregate/group-by → windowed GROUP BY). |
 | Publish to Fabric (opt-in) | `publishEventstream` → `POST /v1/workspaces/{ws}/eventstreams` or `.../updateDefinition` |
 | Pull from Fabric | `getEventstreamDefinition` → `POST /v1/workspaces/{ws}/eventstreams/{id}/getDefinition` |
 
@@ -62,6 +62,67 @@ Contributor on the RG); new env `LOOM_ASA_LOCATION` wired in `admin-plane/main.b
 Honest infra-gate (Fabric path): when the Console UAMI is not authorized in
 Fabric, the publish/pull route surfaces the verbatim 401/403 + remediation hint
 ("enable Service principals can use Fabric APIs"; add UAMI to the workspace).
+
+## Shared workspace Event Hub (#5614, shared by default)
+
+Rule: `.claude/rules/shared-by-default.md`; decision: `docs/fiab/adr/0013-shared-by-default.md`.
+A Standard Event Hubs namespace holds 10 hubs, so a hub per eventstream stopped
+working at the eleventh item. Placement is now decided by ONE pure function,
+`resolveEventstreamHubPlacement` in `apps/fiab-console/lib/azure/backing-name.ts`,
+which both the auto-bind provider (`eventstreamAutoBind`) and the stand-up
+(`standUpEventstreamAzure`) call.
+
+| Item state | Hub | Consumer groups | Teardown receipt |
+| --- | --- | --- | --- |
+| New item (default) | `loom-ws-<workspace id>` — one per workspace, created once | `<slice>asa` + `<slice>to-<dest>` | `shared: true` + this item's groups; delete drops only them |
+| Dedicated opt-in | the item's own hub, named from its display name (pre-#5614 mapping) | historical names (`asa-input`, `<dest>`) | `shared: false`; delete removes the hub |
+| Legacy (already on its own hub) | unchanged, never migrated | unchanged | unchanged |
+
+- **Slice** (`eventstreamConsumerGroupSlice`): `es` + the first 12 `[a-z0-9]`
+  characters of the ITEM ID (zero-padded) + an 8-hex FNV-1a hash of the full
+  id + `-`. Always 23 characters; the body contains no `-`, so slices are
+  prefix-free. Consumer-group names stay inside 50 characters and `[a-z0-9-]`.
+- **Shared hub name** (`sharedWorkspaceEventHubName`): lower-cased workspace id,
+  runs outside `[a-z0-9]` become `-`; an id the sanitiser changed (or longer
+  than 64) gets `-<hash>` so ids differing only in case never share a hub.
+- **Item-scoped events.** `POST /api/items/eventstream/[id]/events` stamps the
+  user property `loomItemId=<item id>` on every event (a caller-supplied value
+  is overwritten) and passes the caller's `partitionKey` through unchanged. The
+  item's Stream Analytics query on a shared hub starts with
+  `WHERE GetMetadataPropertyValue([input-eh], '[User].[loomItemId]') = '<id>'`
+  (user filters are AND-ed after it), and its output rows carry
+  `'<id>' AS loomItemId`. The editor preview on a shared hub lists only this
+  item's events.
+- **Event Hub destinations** write to ONE shared workspace sink hub
+  `loom-ws-<workspace id>-out`; each row carries `loomItemId` in its payload.
+  (ASA `propertyColumns` would carry it as a user property instead; the
+  output client does not expose that field yet.)
+- **Capacity.** A Standard hub holds 20 consumer groups (`$Default` included).
+  A full shared hub returns `EventHubConsumerGroupCapError` (409,
+  `eventhub_consumer_group_cap`) naming the cap and the remedy, never ARM's raw
+  400. Automatic spill to a second hub / namespace is the next #5614 item.
+- **ADX data connections from a shared hub are refused, not filtered.** An ADX
+  Event Hubs data connection reads the whole hub through one consumer group, and
+  the connector maps event SYSTEM properties to columns, not custom application
+  properties, so an update policy has no `loomItemId` to filter on: it would
+  ingest every item's events. `sharedHubDataConnectionRefusal` (in
+  `lib/azure/eventstream-shared-hub.ts`) returns the 409 the data-connection
+  route must give, pointing at the Dedicated Event Hub switch. An eventstream's
+  own KQL destination is unaffected: its ASA job already filters on the item.
+  **Not yet wired** into `app/api/items/kql-database/[id]/data-connections/route.ts`
+  (outside this change's file ownership).
+- **Dedicated Event Hub** (opt-in, off by default):
+  `GET|POST /api/items/eventstream/[id]/dedicated-hub` writes
+  `state.provisioning.dedicatedEventHub` (server-owned; the generic PATCH cannot
+  set it). Turning it on for a shared-bound item stands the item up on its own
+  hub and deletes its groups from the shared hub. Turning it off on a live own
+  hub is refused (409): moving back is a migration, not a setting. Cost note:
+  `DEDICATED_EVENT_HUB_COST_NOTE` in `lib/gates/registry/azure-services.ts`.
+  Toggle component: `lib/editors/eventstream/dedicated-hub-toggle.tsx`
+  (**not yet mounted** in `lib/editors/phase3/eventstream-editor.tsx`).
+
+Clouds: the same code path runs in every boundary; no boundary was exercised
+live by this change (unit tests only).
 
 ## Destination → Azure Stream Analytics output (Azure-native, no Fabric)
 

@@ -44,7 +44,17 @@ import {
 import { clusterUri, defaultDatabase } from './kusto-client';
 import { asaJobNameForItem } from './asa-job-name';
 import { trimEdges } from '@/lib/util/trim';
-import { EVENT_HUB_NAME_RULES, sanitizeBackingName } from './backing-name';
+import {
+  EVENT_HUB_NAME_RULES,
+  sanitizeBackingName,
+  resolveEventstreamHubPlacement,
+  sharedWorkspaceSinkHubName,
+  eventstreamAsaConsumerGroup,
+  eventstreamItemConsumerGroups,
+  type EventstreamHubPlacement,
+} from './backing-name';
+import { ensureSharedHubSlice } from './eventstream-shared-hub';
+import { loomItemIdWhere, saqlStringLiteral, LOOM_ITEM_ID_PROPERTY } from './eventstream-item-events';
 
 // ── Topology shapes (mirror the visual designer + bundle EventstreamContent) ──
 export interface EsSourceNode { kind?: string; name?: string; namespace?: string; consumerGroup?: string; }
@@ -91,6 +101,19 @@ export interface EsStandUpResult {
   kustoHint?: string;
   /** Human-readable step log. */
   steps: string[];
+  /** #5614 - where the transport lives: the shared workspace hub, a dedicated hub, or a legacy own hub. */
+  placement: EventstreamHubPlacement['mode'];
+  /** #5614 - the Event Hubs namespace the transport hub is in. */
+  eventHubNamespace: string;
+  /** #5614 - this item's consumer groups on the SHARED hub (its slice); empty for an own hub. */
+  consumerGroups: string[];
+}
+
+/** #5614 - which item, in which workspace, so the stand-up can place it. */
+export interface EsPlacementInput {
+  workspaceId: string;
+  /** The item's current state (recorded hub + the server-owned dedicated opt-in). */
+  state?: Record<string, unknown> | null;
 }
 
 /**
@@ -116,9 +139,34 @@ export function safeCgName(s: string, i: number): string {
  * COUNT. Default windowing is a 30-second tumbling window — operators refine
  * the query in the Stream Analytics editor.
  */
-export function buildSaql(transforms: EsTransformNode[], inputAlias: string, outputAlias: string): string {
+export interface BuildSaqlOptions {
+  /**
+   * #5614 - the item whose events this query may read. Set on a SHARED hub:
+   * the query then keeps only events whose user property `loomItemId` equals
+   * this id (`loomItemIdWhere`), so one item's job never reads a sibling's
+   * events. Unset (own hub) -> the query is byte-identical to before #5614.
+   */
+  itemId?: string;
+}
+
+export function buildSaql(
+  transforms: EsTransformNode[],
+  inputAlias: string,
+  outputAlias: string,
+  opts: BuildSaqlOptions = {},
+): string {
   const filters = transforms.filter((t) => (t.kind === 'filter') && !!t.expression);
   const groups = transforms.filter((t) => t.kind === 'aggregate' || t.kind === 'group-by');
+  // The item filter comes FIRST and is always present on a shared hub, so no
+  // user filter expression can widen it (each user filter is parenthesised and
+  // AND-ed after it).
+  const predicates = [
+    ...(opts.itemId ? [loomItemIdWhere(inputAlias, opts.itemId)] : []),
+    ...filters.map((f) => `(${f.expression})`),
+  ];
+  // On a shared hub the output carries the item id too, so a shared sink hub's
+  // readers can tell the items apart.
+  const tag = opts.itemId ? `${saqlStringLiteral(opts.itemId)} AS ${LOOM_ITEM_ID_PROPERTY}, ` : '';
 
   if (groups.length > 0) {
     const g = groups[0];
@@ -126,17 +174,18 @@ export function buildSaql(transforms: EsTransformNode[], inputAlias: string, out
     const win = g.window || 'TumblingWindow(second, 30)';
     const groupCols = cols ? `${cols}, ${win}` : win;
     const selectCols = cols ? `${cols}, ` : '';
-    let q = `SELECT ${selectCols}System.Timestamp() AS windowEnd, COUNT(*) AS eventCount\nINTO [${outputAlias}]\nFROM [${inputAlias}] TIMESTAMP BY EventEnqueuedUtcTime`;
-    if (filters.length > 0) {
-      q += `\nWHERE ${filters.map((f) => `(${f.expression})`).join('\n  AND ')}`;
+    let q = `SELECT ${tag}${selectCols}System.Timestamp() AS windowEnd, COUNT(*) AS eventCount\nINTO [${outputAlias}]\nFROM [${inputAlias}] TIMESTAMP BY EventEnqueuedUtcTime`;
+    if (predicates.length > 0) {
+      q += `\nWHERE ${predicates.join('\n  AND ')}`;
     }
     q += `\nGROUP BY ${groupCols}`;
     return q;
   }
 
-  let q = `SELECT *\nINTO [${outputAlias}]\nFROM [${inputAlias}] TIMESTAMP BY EventEnqueuedUtcTime`;
-  if (filters.length > 0) {
-    q += `\nWHERE ${filters.map((f) => `(${f.expression})`).join('\n  AND ')}`;
+  const starTag = opts.itemId ? `, ${saqlStringLiteral(opts.itemId)} AS ${LOOM_ITEM_ID_PROPERTY}` : '';
+  let q = `SELECT *${starTag}\nINTO [${outputAlias}]\nFROM [${inputAlias}] TIMESTAMP BY EventEnqueuedUtcTime`;
+  if (predicates.length > 0) {
+    q += `\nWHERE ${predicates.join('\n  AND ')}`;
   }
   return q;
 }
@@ -205,25 +254,40 @@ export function bundleContentToTopology(content: any): EsTopology {
   return { sources, sinks, transforms };
 }
 
+
 /**
  * Stand up the Azure-native Eventstream backend for `topology`.
  *
- * Idempotent: reuses an existing transport hub / consumer groups / ASA job.
- * Throws EventstreamConfigGateError (EH namespace unset) and EventHubsArmError
- * (401/403) for the caller to map; returns `partial:true` when only the ASA
- * transform side is un-provisionable (EH stream is always stood up first).
+ * #5614 - SHARED BY DEFAULT. The transport is the workspace's shared hub
+ * (`loom-ws-<workspace>`), created once; the item gets its own consumer groups
+ * (`<slice>asa` + `<slice>to-<dest>`), its ASA input reads through its own
+ * group and its query keeps only events carrying `loomItemId=<id>`. An EH
+ * destination writes to the ONE shared workspace sink hub (`<shared>-out`),
+ * tagging each output row with `loomItemId`. No per-item hub is created.
+ * A dedicated opt-in (server-owned receipt) or a legacy own hub keeps the
+ * pre-#5614 path exactly: own hub, historical consumer-group names, own
+ * `-out` sink hub, unfiltered query.
  *
- * @param displayName item display name (→ transport hub name)
- * @param id          Cosmos item id (→ deterministic ASA job name)
+ * Idempotent: reuses an existing transport hub / consumer groups / ASA job.
+ * Throws EventstreamConfigGateError (EH namespace unset), EventHubsArmError
+ * (401/403) and EventHubConsumerGroupCapError (shared hub full) for the caller
+ * to map; returns `partial:true` when only the ASA transform side is
+ * un-provisionable (EH stream is always stood up first).
+ *
+ * @param displayName item display name (→ a dedicated hub's name)
+ * @param id          Cosmos item id (→ consumer-group slice + ASA job name)
  * @param topology    normalized { sources, sinks, transforms }
  * @param steps       running step log (appended to; also returned)
+ * @param placement   the item's workspace + current state
  */
 export async function standUpEventstreamAzure(
   displayName: string,
   id: string,
   topology: EsTopology,
-  steps: string[] = [],
+  steps: string[] | undefined,
+  placement: EsPlacementInput,
 ): Promise<EsStandUpResult> {
+  const log = steps ?? [];
   // ── Event Hubs gate (Azure infra, not Fabric) ──────────────────────────
   const ehGate = eventhubsConfigGate();
   if (ehGate) throw new EventstreamConfigGateError(ehGate.missing);
@@ -233,55 +297,74 @@ export async function standUpEventstreamAzure(
   const ehResId = (hub: string) =>
     `/subscriptions/${ehCfg.subscriptionId}/resourceGroups/${ehCfg.resourceGroup}/providers/Microsoft.EventHub/namespaces/${ehCfg.namespace}/eventhubs/${hub}`;
 
-  // ── Transport hub (the stream) ─────────────────────────────────────────
-  const transportHub = safeHubName(displayName);
+  const place = resolveEventstreamHubPlacement({
+    itemId: id,
+    displayName,
+    workspaceId: placement.workspaceId,
+    state: placement.state,
+  });
+  const shared = place.mode === 'shared';
+  const transportHub = place.hub;
+  // The slice is computed from the TOPOLOGY being stood up (authoritative here).
+  const consumerGroups = shared ? eventstreamItemConsumerGroups(id, sinks.map((s) => s?.name || '')) : [];
+
   let existingHubs = new Set<string>();
-  try {
-    const hubs = await listEventHubs();
-    existingHubs = new Set(hubs.map((h) => (h.name || '').toLowerCase()));
-  } catch { /* RBAC/list miss — create will surface a real error */ }
-
-  if (!existingHubs.has(transportHub.toLowerCase())) {
-    await createEventHub({ name: transportHub, partitionCount: 4, messageRetentionInDays: 1 });
-    steps.push(`Created Event Hub '${transportHub}' (4 partitions, 1-day retention).`);
-  } else {
-    steps.push(`Event Hub '${transportHub}' already exists; reusing.`);
-  }
-
-  // One consumer group per destination (each downstream reads independently).
   let existingCgs = new Set<string>();
-  try {
-    const cgs = await listConsumerGroups(transportHub);
-    existingCgs = new Set(cgs.map((c) => (c.name || '').toLowerCase()));
-  } catch { /* fine */ }
-  for (let i = 0; i < sinks.length; i++) {
-    const cg = safeCgName(sinks[i]?.name || '', i);
-    if (cg === '$default' || existingCgs.has(cg.toLowerCase())) continue;
+  if (shared) {
+    // ── Shared workspace hub: create once, then this item's slice ───────
+    await ensureSharedHubSlice(ehCfg, transportHub, consumerGroups, log);
+    existingCgs = new Set(consumerGroups.map((c) => c.toLowerCase()));
+  } else {
+    // ── Own hub (dedicated opt-in or legacy): the pre-#5614 path ────────
     try {
-      await createConsumerGroup(transportHub, cg, `Loom eventstream destination ${sinks[i]?.name || i}`);
-      existingCgs.add(cg.toLowerCase());
-      steps.push(`Created consumer group '${cg}'.`);
-    } catch (e: any) {
-      steps.push(`Could not create consumer group '${cg}': ${e?.message || e}`);
+      const hubs = await listEventHubs();
+      existingHubs = new Set(hubs.map((h) => (h.name || '').toLowerCase()));
+    } catch { /* RBAC/list miss — create will surface a real error */ }
+
+    if (!existingHubs.has(transportHub.toLowerCase())) {
+      await createEventHub({ name: transportHub, partitionCount: 4, messageRetentionInDays: 1 });
+      log.push(`Created Event Hub '${transportHub}' (4 partitions, 1-day retention).`);
+    } else {
+      log.push(`Event Hub '${transportHub}' already exists; reusing.`);
+    }
+
+    // One consumer group per destination (each downstream reads independently).
+    try {
+      const cgs = await listConsumerGroups(transportHub);
+      existingCgs = new Set(cgs.map((c) => (c.name || '').toLowerCase()));
+    } catch { /* fine */ }
+    for (let i = 0; i < sinks.length; i++) {
+      const cg = safeCgName(sinks[i]?.name || '', i);
+      if (cg === '$default' || existingCgs.has(cg.toLowerCase())) continue;
+      try {
+        await createConsumerGroup(transportHub, cg, `Loom eventstream destination ${sinks[i]?.name || i}`);
+        existingCgs.add(cg.toLowerCase());
+        log.push(`Created consumer group '${cg}'.`);
+      } catch (e: any) {
+        log.push(`Could not create consumer group '${cg}': ${e?.message || e}`);
+      }
     }
   }
 
   const ehId = ehResId(transportHub);
   const provisionedAt = new Date().toISOString();
+  const base = {
+    ehId, transportHub, provisionedAt, steps: log,
+    placement: place.mode, eventHubNamespace: ehCfg.namespace, consumerGroups,
+  };
 
   // ── Transforms? If none, we're done — EH-only stream. ──────────────────
   if (transforms.length === 0) {
-    steps.push('No transforms in the topology — Stream Analytics job skipped.');
-    return { ehId, transportHub, asaJobId: null, asaJobName: null, provisionedAt, partial: false, steps };
+    log.push('No transforms in the topology — Stream Analytics job skipped.');
+    return { ...base, asaJobId: null, asaJobName: null, partial: false };
   }
 
   // ── Stream Analytics not available in DoD regions ──────────────────────
   const cloud = (process.env.AZURE_CLOUD || 'AzureCloud').toLowerCase();
   if (cloud === 'azuredod') {
     return {
-      ehId, transportHub, asaJobId: null, asaJobName: null, provisionedAt, partial: true,
+      ...base, asaJobId: null, asaJobName: null, partial: true,
       hint: 'Azure Stream Analytics is not available in DoD (IL5) regions. The Event Hub transport stream + consumer groups are provisioned; run the transform on an alternative Kafka-compatible processor (e.g. AKS + Kafka Streams).',
-      steps,
     };
   }
 
@@ -292,9 +375,8 @@ export async function standUpEventstreamAzure(
   }
   if (!asaCfgOk) {
     return {
-      ehId, transportHub, asaJobId: null, asaJobName: null, provisionedAt, partial: true,
+      ...base, asaJobId: null, asaJobName: null, partial: true,
       hint: 'Stream Analytics is not configured (set LOOM_ASA_RG and LOOM_ASA_SUB, or LOOM_DLZ_RG / LOOM_SUBSCRIPTION_ID). Deployed by platform/fiab/bicep/modules/landing-zone/stream-analytics.bicep (enableStreamAnalytics=true). The Event Hub transport stream is live.',
-      steps,
     };
   }
 
@@ -302,14 +384,15 @@ export async function standUpEventstreamAzure(
   const jobName = asaJobNameForItem(id);
   const location = process.env.LOOM_ASA_LOCATION || process.env.LOOM_LOCATION || 'eastus';
   const job = await createOrUpdateJob({ name: jobName, location, tags: { loomItemId: id } });
-  steps.push(`Created Stream Analytics job '${jobName}' (${location}).`);
+  log.push(`Created Stream Analytics job '${jobName}' (${location}).`);
 
-  // ASA needs a dedicated consumer group on the transport hub to read from.
-  const asaInputCg = 'asa-input';
-  if (!existingCgs.has(asaInputCg)) {
+  // ASA needs its own consumer group on the transport hub to read from. On the
+  // shared hub that is the item's `<slice>asa`, created above with the slice.
+  const asaInputCg = shared ? eventstreamAsaConsumerGroup(id) : 'asa-input';
+  if (!existingCgs.has(asaInputCg.toLowerCase())) {
     try {
       await createConsumerGroup(transportHub, asaInputCg, `Stream Analytics input for ${jobName}`);
-      steps.push(`Created consumer group '${asaInputCg}' for the ASA input.`);
+      log.push(`Created consumer group '${asaInputCg}' for the ASA input.`);
     } catch { /* may already exist */ }
   }
 
@@ -328,7 +411,10 @@ export async function standUpEventstreamAzure(
     consumerGroupName: asaInputCg,
     serialization: 'Json',
   });
-  steps.push(`Wired ASA input 'input-eh' ← Event Hub '${transportHub}'.`);
+  log.push(`Wired ASA input 'input-eh' ← Event Hub '${transportHub}' (consumer group '${asaInputCg}').`);
+  // On the shared hub the query keeps ONLY this item's events.
+  const saqlOpts = shared ? { itemId: id } : {};
+  if (shared) log.push(`The query keeps only events whose user property ${LOOM_ITEM_ID_PROPERTY} is '${id}'.`);
 
   // Output: Kusto/ADX when the destination is a kusto sink, else a sink EH.
   const sink = sinks[0];
@@ -344,17 +430,24 @@ export async function standUpEventstreamAzure(
       kustoDatabase: db,
       kustoTable: table,
     });
-    steps.push(`Wired ASA output 'output-kusto' → ADX ${db}/${table}.`);
+    log.push(`Wired ASA output 'output-kusto' → ADX ${db}/${table}.`);
     kustoHint = `Grant the ASA job '${jobName}' managed identity 'Database Ingestor' (or 'Database Admin') on ADX database '${db}' so it can write the transformed stream.`;
-    await saveTransformation(jobName, buildSaql(transforms, 'input-eh', 'output-kusto'));
+    await saveTransformation(jobName, buildSaql(transforms, 'input-eh', 'output-kusto', saqlOpts));
   } else {
-    // Sink Event Hub entity (idempotent), then ASA EH output.
-    const sinkHub = safeHubName(`${transportHub}-out`);
+    // Sink Event Hub entity (idempotent), then ASA EH output. Shared: the ONE
+    // workspace sink hub (never per item); own hub: its historical `-out` hub.
+    const sinkHub = shared ? sharedWorkspaceSinkHubName(placement.workspaceId) : safeHubName(`${transportHub}-out`);
+    if (shared) {
+      try {
+        const hubs = await listEventHubs();
+        existingHubs = new Set(hubs.map((h) => (h.name || '').toLowerCase()));
+      } catch { /* create will surface a real error */ }
+    }
     if (!existingHubs.has(sinkHub.toLowerCase())) {
       try {
         await createEventHub({ name: sinkHub, partitionCount: 2, messageRetentionInDays: 1 });
-        steps.push(`Created sink Event Hub '${sinkHub}'.`);
-      } catch (e: any) { steps.push(`Could not create sink hub '${sinkHub}': ${e?.message || e}`); }
+        log.push(`Created sink Event Hub '${sinkHub}'.`);
+      } catch (e: any) { log.push(`Could not create sink hub '${sinkHub}': ${e?.message || e}`); }
     }
     await createOrUpdateOutput(jobName, {
       name: 'output-eh',
@@ -365,17 +458,17 @@ export async function standUpEventstreamAzure(
       sharedAccessPolicyKey: keys.primaryKey,
       serialization: 'Json',
     });
-    steps.push(`Wired ASA output 'output-eh' → Event Hub '${sinkHub}'.`);
-    await saveTransformation(jobName, buildSaql(transforms, 'input-eh', 'output-eh'));
+    log.push(`Wired ASA output 'output-eh' → Event Hub '${sinkHub}'.`);
+    await saveTransformation(jobName, buildSaql(transforms, 'input-eh', 'output-eh', saqlOpts));
   }
-  steps.push('Saved the SAQL transformation. Start the job from the Stream Analytics editor.');
+  log.push('Saved the SAQL transformation. Start the job from the Stream Analytics editor.');
 
   const asaCfg = readAsaConfig();
   const asaJobId = job.id ||
     `/subscriptions/${asaCfg.subscriptionId}/resourceGroups/${asaCfg.resourceGroup}/providers/Microsoft.StreamAnalytics/streamingjobs/${jobName}`;
 
   return {
-    ehId, transportHub, asaJobId, asaJobName: jobName, provisionedAt,
-    partial: false, ...(kustoHint ? { kustoHint } : {}), steps,
+    ...base, asaJobId, asaJobName: jobName,
+    partial: false, ...(kustoHint ? { kustoHint } : {}),
   };
 }

@@ -29,8 +29,17 @@ vi.mock('@/lib/azure/kusto-client', () => {
 });
 vi.mock('@/lib/azure/eventhubs-client', () => {
   class EventHubsArmError extends Error { status: number; body: unknown; constructor(s: number, b: unknown, m?: string) { super(m); this.status = s; this.body = b; } }
+  class EventHubConsumerGroupCapError extends Error { status = 409; code = 'eventhub_consumer_group_cap'; }
   return {
     EventHubsArmError,
+    EventHubConsumerGroupCapError,
+    EVENT_HUBS_STANDARD_MAX_CONSUMER_GROUPS_PER_HUB: 20,
+    SHARED_WORKSPACE_HUB_SPEC: { partitionCount: 4, messageRetentionInDays: 1 },
+    isConsumerGroupQuotaFailure: vi.fn(() => false),
+    listEventHubsIn: vi.fn(async () => []),
+    createEventHubIn: vi.fn(async () => ({ name: 'x' })),
+    listConsumerGroupsIn: vi.fn(async () => []),
+    createConsumerGroupIn: vi.fn(async () => ({ name: 'cg' })),
     eventhubsConfigGate: vi.fn(() => null),
     readEventHubsConfig: vi.fn(() => ({ subscriptionId: 'sub1', resourceGroup: 'rg1', namespace: 'ns1' })),
     listEventHubs: vi.fn(async () => []),
@@ -59,6 +68,7 @@ import { getSession } from '@/lib/auth/session';
 import { loadKustoItem } from '@/lib/azure/kusto-client';
 import {
   eventhubsConfigGate, createEventHub, createConsumerGroup, listNamespaceKeys, listEventHubs, listConsumerGroups, readEventHubsConfig,
+  listEventHubsIn, createEventHubIn, listConsumerGroupsIn, createConsumerGroupIn,
 } from '@/lib/azure/eventhubs-client';
 import { saveItemState, clusterUri, defaultDatabase } from '@/lib/azure/kusto-client';
 import {
@@ -82,6 +92,10 @@ beforeEach(() => {
   (listConsumerGroups as any).mockResolvedValue([]);
   (createEventHub as any).mockResolvedValue({ name: 'x' });
   (createConsumerGroup as any).mockResolvedValue({ name: 'cg' });
+  (listEventHubsIn as any).mockResolvedValue([]);
+  (createEventHubIn as any).mockResolvedValue({ name: 'x' });
+  (listConsumerGroupsIn as any).mockResolvedValue([]);
+  (createConsumerGroupIn as any).mockResolvedValue({ name: 'cg' });
   (saveItemState as any).mockResolvedValue({ state: {} });
   (clusterUri as any).mockReturnValue('https://adx-loom.eastus2.kusto.windows.net');
   (defaultDatabase as any).mockReturnValue('loomdb-default');
@@ -129,7 +143,7 @@ describe('POST /api/items/eventstream/[id]/provision', () => {
     expect(j.hint).toContain('LOOM_EVENTHUB_NAMESPACE');
   });
 
-  it('EH-only (no transforms): creates hub + consumer group, asaJobId null', async () => {
+  it('EH-only (no transforms): binds the SHARED workspace hub + this item\'s consumer groups, asaJobId null (#5614)', async () => {
     (getSession as any).mockReturnValue({ claims: { oid: 'o' } });
     (loadKustoItem as any).mockResolvedValue(item({
       source: { kind: 'eventhub', name: 'src' },
@@ -140,10 +154,38 @@ describe('POST /api/items/eventstream/[id]/provision', () => {
     const j = await res.json();
     expect(j.ok).toBe(true);
     expect(j.asaJobId).toBeNull();
-    expect(j.ehId).toContain('/providers/Microsoft.EventHub/namespaces/ns1/eventhubs/orders-stream');
-    expect(createEventHub).toHaveBeenCalledTimes(1);
-    expect(createConsumerGroup).toHaveBeenCalled();
+    // Breaks if the per-item display-name hub ('orders-stream') comes back.
+    expect(j.ehId).toContain('/providers/Microsoft.EventHub/namespaces/ns1/eventhubs/loom-ws-w');
+    expect((createEventHubIn as any).mock.calls.map((c: any[]) => c[1].name)).toEqual(['loom-ws-w']);
+    expect(createEventHub).not.toHaveBeenCalled();
+    const cgs = (createConsumerGroupIn as any).mock.calls.map((c: any[]) => c[2]);
+    expect(cgs).toHaveLength(2); // <slice>asa + <slice>to-dst
+    expect(cgs[1]).toMatch(/^es[a-z0-9]{20}-to-dst$/);
     expect(createOrUpdateJob).not.toHaveBeenCalled();
+    // The shared receipt (this item's slice) lands in the server-owned provisioning.
+    const patch = (saveItemState as any).mock.calls[0][1];
+    expect(patch.transportHub).toBe('loom-ws-w');
+    expect(patch.provisioning.secondaryIds.shared).toBe('true');
+    expect(JSON.parse(patch.provisioning.secondaryIds.consumerGroups)).toEqual(cgs);
+  });
+
+  it('legacy item already on its own hub keeps it: no shared hub, historical names (#5614)', async () => {
+    (getSession as any).mockReturnValue({ claims: { oid: 'o' } });
+    (listEventHubs as any).mockResolvedValue([{ name: 'orders-stream' }]);
+    (loadKustoItem as any).mockResolvedValue(item({
+      transportHub: 'orders-stream',
+      source: { kind: 'eventhub', name: 'src' },
+      sink: { kind: 'eventhub', name: 'dst' },
+      transforms: [],
+    }));
+    const res = await POST(req, ctx);
+    const j = await res.json();
+    expect(j.ok).toBe(true);
+    expect(j.ehId).toContain('/eventhubs/orders-stream');
+    expect(createEventHubIn).not.toHaveBeenCalled();
+    expect(createEventHub).not.toHaveBeenCalled();
+    expect((createConsumerGroup as any).mock.calls[0][1]).toBe('dst');
+    expect((saveItemState as any).mock.calls[0][1].provisioning).toBeUndefined();
   });
 
   it('filter → kusto sink: provisions EH + ASA job, input, kusto output, transformation', async () => {
@@ -164,7 +206,8 @@ describe('POST /api/items/eventstream/[id]/provision', () => {
     expect(out.datasourceType).toBe('Microsoft.Kusto/clusters/databases');
     expect(out.kustoDatabase).toBe('OrdersDb');
     const saql = (saveTransformation as any).mock.calls[0][1] as string;
-    expect(saql).toContain('WHERE (amount > 100)');
+    // Shared hub: the item filter comes first, the user filter is AND-ed after it.
+    expect(saql).toContain("WHERE GetMetadataPropertyValue([input-eh], '[User].[loomItemId]') = 'es-abcdef12-0000'\n  AND (amount > 100)");
     expect(saql).toContain('INTO [output-kusto]');
   });
 

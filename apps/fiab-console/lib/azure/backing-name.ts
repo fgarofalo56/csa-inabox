@@ -530,3 +530,234 @@ export function safePipelineName(displayName: string, fallback: string): string 
 export function safeAdxDatabaseName(displayName: string): string {
   return sanitizeBackingName(displayName, ADX_DATABASE_NAME_RULES).name;
 }
+
+// ---------------------------------------------------------------------------
+// #5614 - SHARED BY DEFAULT: one Event Hub per Loom workspace, a consumer-group
+// slice per eventstream item (`.claude/rules/shared-by-default.md`, ADR 0013).
+//
+// These are the ONLY derivations of the shared hub name and of an item's
+// consumer groups. `auto-bind-providers.eventstreamAutoBind` and
+// `eventstream-standup.standUpEventstreamAzure` both call them, so the
+// open-time binder and the stand-up path cannot compute different names
+// (`__tests__/backing-name-parity.test.ts` pins the parity).
+//
+// Name rules relied on (Event Hubs ARM naming for Microsoft.EventHub):
+//   - event hub entity: 1-256 chars; letters, digits, `.`, `-`, `_`; starts
+//     and ends with a letter or digit. Case-insensitive on the data plane.
+//   - consumer group: 1-50 chars; letters, digits, `.`, `-`, `_`; starts and
+//     ends with a letter or digit.
+// Both derivations below emit only `[a-z0-9-]`, start with a letter and end
+// with a letter or digit, so they sit inside the intersection of both rules.
+// ---------------------------------------------------------------------------
+
+/** Every shared workspace hub starts with this. */
+export const SHARED_EVENT_HUB_PREFIX = 'loom-ws-';
+/** Suffix of the shared workspace SINK hub (one per workspace, never per item). */
+export const SHARED_EVENT_HUB_SINK_SUFFIX = '-out';
+/** The longest workspace-id segment kept verbatim in a shared hub name. */
+const SHARED_HUB_WS_SEGMENT_MAX = 64;
+/** Event Hubs consumer-group name ceiling. */
+export const CONSUMER_GROUP_NAME_MAX = 50;
+/** The id characters kept in an item's consumer-group slice (fixed length, zero-padded). */
+const CG_SLICE_ID_CHARS = 12;
+
+/**
+ * FNV-1a 32-bit, as 8 lower-case hex chars. Dependency-free (this module has
+ * zero imports by design) and deterministic; used only to disambiguate a
+ * truncated or case-folded segment, never as a security primitive.
+ */
+export function shortNameHash(s: string): string {
+  let h = 0x811c9dc5;
+  const str = String(s ?? '');
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(16).padStart(8, '0');
+}
+
+/**
+ * The SHARED Event Hub every eventstream in `workspaceId` binds to by default:
+ * `loom-ws-<sanitised workspace id>`.
+ *
+ * Sanitising: lower-case, runs outside `[a-z0-9]` become `-`, edges trimmed. A
+ * workspace id the sanitiser CHANGED (upper case, other punctuation) or longer
+ * than 64 chars gets `-<fnv1a(raw id)>` appended, so two workspace ids that
+ * differ only in case or punctuation never share a hub. A canonical lower-case
+ * GUID passes through untouched.
+ *
+ * Throws on an empty workspace id: a fallback name would merge every
+ * workspace without an id onto one hub - the cross-workspace sharing this
+ * boundary exists to prevent.
+ */
+export function sharedWorkspaceEventHubName(workspaceId: string): string {
+  const raw = typeof workspaceId === 'string' ? workspaceId.trim() : '';
+  let seg = trimEdges(raw.toLowerCase().replace(/[^a-z0-9]+/g, '-'), '-');
+  if (!seg) {
+    throw new Error('sharedWorkspaceEventHubName: a workspace id is required to name the shared workspace Event Hub.');
+  }
+  const changed = seg !== raw || seg.length > SHARED_HUB_WS_SEGMENT_MAX;
+  if (seg.length > SHARED_HUB_WS_SEGMENT_MAX) seg = trimEdges(seg.slice(0, SHARED_HUB_WS_SEGMENT_MAX), '-');
+  return `${SHARED_EVENT_HUB_PREFIX}${seg}${changed ? `-${shortNameHash(raw)}` : ''}`;
+}
+
+/** The ONE shared workspace sink hub EH destinations write to: `<shared hub>-out`. */
+export function sharedWorkspaceSinkHubName(workspaceId: string): string {
+  return `${sharedWorkspaceEventHubName(workspaceId)}${SHARED_EVENT_HUB_SINK_SUFFIX}`;
+}
+
+/** True when `name` has the shape of a shared workspace hub (transport or sink). */
+export function isSharedWorkspaceHubName(name: unknown): boolean {
+  return typeof name === 'string' && name.trim().toLowerCase().startsWith(SHARED_EVENT_HUB_PREFIX);
+}
+
+/**
+ * An eventstream item's consumer-group SLICE on the shared hub, derived from
+ * the ITEM ID (never the display name, which is mutable and can collide):
+ *
+ *   `es` + the first 12 `[a-z0-9]` chars of the id (zero-padded) + fnv1a(id) + `-`
+ *
+ * Always 23 chars. PREFIX-FREE by construction: the body before the trailing
+ * `-` contains no `-`, so no slice - and no consumer group built from a slice -
+ * can start with ANOTHER item's slice unless the two bodies are identical (same
+ * 12 id chars AND same 32-bit hash of the full id). The hash separates ids that
+ * share their first 12 characters.
+ */
+export function eventstreamConsumerGroupSlice(itemId: string): string {
+  const raw = typeof itemId === 'string' ? itemId.trim() : '';
+  if (!raw) throw new Error('eventstreamConsumerGroupSlice: an item id is required.');
+  const body = raw.toLowerCase().replace(/[^a-z0-9]+/g, '').slice(0, CG_SLICE_ID_CHARS).padEnd(CG_SLICE_ID_CHARS, '0');
+  return `es${body}${shortNameHash(raw)}-`;
+}
+
+/** The consumer group the item's Stream Analytics input (and its own readers) use on the shared hub. */
+export function eventstreamAsaConsumerGroup(itemId: string): string {
+  return `${eventstreamConsumerGroupSlice(itemId)}asa`;
+}
+
+/**
+ * The consumer group for one DESTINATION of the item on the shared hub:
+ * `<slice>to-<dest>`. `to-` keeps a destination literally named `asa` from
+ * colliding with the item's ASA group. The destination part is lower-cased,
+ * runs outside `[a-z0-9]` become `-`, edges trimmed; when that changed the name
+ * or it is longer than the room left under the 50-char ceiling, it is cut and
+ * `<fnv1a(dest)>`-suffixed so two destinations still get two groups.
+ */
+export function eventstreamDestinationConsumerGroup(itemId: string, destName: string, index: number): string {
+  const prefix = `${eventstreamConsumerGroupSlice(itemId)}to-`;
+  const room = CONSUMER_GROUP_NAME_MAX - prefix.length;
+  const raw = typeof destName === 'string' && destName.trim() ? destName.trim() : `dest${index}`;
+  let part = trimEdges(raw.toLowerCase().replace(/[^a-z0-9]+/g, '-'), '-');
+  if (!part || part !== raw || part.length > room) {
+    const h = shortNameHash(raw);
+    part = trimEdges(part.slice(0, Math.max(0, room - h.length - 1)), '-');
+    part = part ? `${part}-${h}` : h;
+  }
+  return `${prefix}${part}`;
+}
+
+/**
+ * Every consumer group an eventstream item owns on the shared hub, in a stable
+ * order: its ASA/reader group first, then one per destination (deduplicated).
+ * This list IS the item's slice and is what its shared receipt records.
+ */
+export function eventstreamItemConsumerGroups(itemId: string, destNames: readonly string[]): string[] {
+  const out = [eventstreamAsaConsumerGroup(itemId)];
+  destNames.forEach((d, i) => {
+    const cg = eventstreamDestinationConsumerGroup(itemId, d, i);
+    if (!out.includes(cg)) out.push(cg);
+  });
+  return out;
+}
+
+/**
+ * The destination names of an eventstream item's topology, read from its
+ * state the SAME way the stand-up path reads them: a designer-saved
+ * `state.sinks[]` / `state.sink` (by `name`), else a bundle-installed
+ * `state.content.destinations[]` (by `id || name || type || 'destination'`,
+ * matching `bundleContentToTopology`). Pure.
+ */
+export function eventstreamDestinationNames(state: Record<string, unknown> | null | undefined): string[] {
+  const s = (state || {}) as Record<string, any>;
+  const sinks: any[] = Array.isArray(s.sinks) && s.sinks.length ? s.sinks : s.sink && typeof s.sink === 'object' ? [s.sink] : [];
+  if (sinks.length) return sinks.map((n) => (typeof n?.name === 'string' ? n.name : ''));
+  const dests: any[] = Array.isArray(s.content?.destinations) ? s.content.destinations : [];
+  return dests.map((n) => String(n?.id || n?.name || n?.type || 'destination'));
+}
+
+/**
+ * A DEDICATED (opt-in) hub's name: the display-name mapping used before #5614,
+ * so `auto-bind-by-default.md` §2 name-match still holds for an own hub. A
+ * display name that would land in the reserved `loom-ws-` namespace is
+ * prefixed `es-`, so a dedicated hub can never be mistaken for a shared one.
+ */
+export function dedicatedEventHubName(displayName: string): string {
+  const n = sanitizeBackingName(displayName, EVENT_HUB_NAME_RULES).name;
+  return isSharedWorkspaceHubName(n) ? `es-${n}`.slice(0, EVENT_HUB_NAME_RULES.maxLength) : n;
+}
+
+/** Where an eventstream item's transport lives. */
+export interface EventstreamHubPlacement {
+  /**
+   * `shared`    - the workspace hub (default);
+   * `dedicated` - the item's own hub, opted into via the server-owned receipt;
+   * `legacy`    - the item's own hub from before #5614 (kept, never migrated).
+   */
+  mode: 'shared' | 'dedicated' | 'legacy';
+  hub: string;
+  /** The item's consumer groups on the shared hub; empty for an own hub (it keeps its historical names). */
+  consumerGroups: string[];
+}
+
+/** The dedicated opt-in, read ONLY from the server-owned `state.provisioning` receipt. */
+export function eventstreamDedicatedOptIn(state: Record<string, unknown> | null | undefined): boolean {
+  const prov = (state as Record<string, any> | null | undefined)?.provisioning;
+  return !!prov && typeof prov === 'object' && (prov as Record<string, unknown>).dedicatedEventHub === true;
+}
+
+/** The hub an item is already on: `state.transportHub`, else the leaf of `state.ehId`. */
+export function eventstreamRecordedHub(state: Record<string, unknown> | null | undefined): string | null {
+  const s = (state || {}) as Record<string, unknown>;
+  if (typeof s.transportHub === 'string' && s.transportHub.trim()) return s.transportHub.trim();
+  if (typeof s.ehId === 'string') {
+    const m = /\/eventhubs\/([^/]+)\s*$/i.exec(s.ehId);
+    if (m) return decodeURIComponent(m[1]).trim() || null;
+  }
+  return null;
+}
+
+/**
+ * Decide an eventstream item's hub. Pure; the ONE decision both the auto-bind
+ * provider and the stand-up path make.
+ *
+ *   1. Already on an OWN hub (a recorded hub that is not a shared `loom-ws-`
+ *      hub) -> stay there: `dedicated` when the receipt opted in, else `legacy`.
+ *      Legacy items are never migrated (ADR 0013).
+ *   2. Dedicated opt-in recorded in `state.provisioning` -> the item's own hub,
+ *      named from the display name exactly as before #5614.
+ *   3. Otherwise -> the shared workspace hub plus this item's consumer groups.
+ *
+ * A top-level `state.dedicatedEventHub` (user-writable through PUT) is NOT
+ * read: only the server-owned receipt counts.
+ */
+export function resolveEventstreamHubPlacement(input: {
+  itemId: string;
+  displayName: string;
+  workspaceId: string;
+  state?: Record<string, unknown> | null;
+}): EventstreamHubPlacement {
+  const state = input.state || {};
+  const dedicated = eventstreamDedicatedOptIn(state);
+  const recorded = eventstreamRecordedHub(state);
+  if (recorded && !isSharedWorkspaceHubName(recorded)) {
+    return { mode: dedicated ? 'dedicated' : 'legacy', hub: recorded, consumerGroups: [] };
+  }
+  if (dedicated) {
+    return { mode: 'dedicated', hub: dedicatedEventHubName(input.displayName), consumerGroups: [] };
+  }
+  return {
+    mode: 'shared',
+    hub: sharedWorkspaceEventHubName(input.workspaceId),
+    consumerGroups: eventstreamItemConsumerGroups(input.itemId, eventstreamDestinationNames(state)),
+  };
+}

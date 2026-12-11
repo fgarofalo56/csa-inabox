@@ -278,7 +278,12 @@ export async function seedEventstreamFromContent(
     const { standUpEventstreamAzure, bundleContentToTopology } = await import('./eventstream-standup');
     const topology = bundleContentToTopology(content);
     const steps: string[] = [];
-    const result = await standUpEventstreamAzure(ctx.displayName, ctx.itemId, topology, steps);
+    // #5614 - the SAME placement the provider just bound: the shared workspace
+    // hub + this item's slice by default, its own hub on the dedicated opt-in.
+    const result = await standUpEventstreamAzure(ctx.displayName, ctx.itemId, topology, steps, {
+      workspaceId: ctx.workspaceId,
+      state: ctx.state,
+    });
     const detail =
       `${topology.sinks.length} consumer group(s), ${topology.transforms.length} transform(s)`;
     if (result.partial) {

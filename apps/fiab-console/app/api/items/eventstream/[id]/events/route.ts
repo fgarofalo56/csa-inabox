@@ -35,6 +35,8 @@ import {
   EventHubsDataError,
   type SendEvent,
 } from '@/lib/azure/eventhubs-data-client';
+import { isSharedWorkspaceHubName } from '@/lib/azure/backing-name';
+import { stampLoomItemId, eventsForItem } from '@/lib/azure/eventstream-item-events';
 // N6 — ODCS data contracts ENFORCED at ingestion (the eventstream hook).
 import { enforceBeforeLanding } from '@/lib/ingest/contract-enforcement';
 
@@ -161,7 +163,10 @@ export const GET = withSession(async (req, { session, params }) => {
         sinceMs,
         consumerGroup: r.node.consumerGroup || '$Default',
       });
-      return NextResponse.json({ ok: true, events: result.events, source: 'eventhub' });
+      // #5614 - a shared workspace hub carries every item's events; the preview
+      // shows only this item's (`loomItemId`). An own hub is shown unfiltered.
+      const events = isSharedWorkspaceHubName(hub) ? eventsForItem(result.events, id) : result.events;
+      return NextResponse.json({ ok: true, events, source: 'eventhub' });
     } catch (e: any) {
       if (e instanceof EventHubsReceiveUnavailableError) {
         // AMQP receive unavailable → ALWAYS-REAL fallback: read the newest rows
@@ -262,7 +267,11 @@ export const POST = withSession(async (req, { session, params }) => {
       });
     }
 
-    const out = await sendEvents(r.hub, conforming, { partitionKey });
+    // #5614 - every event carries `loomItemId=<this item>` so the item's own
+    // consumers (its ASA query) can keep only its events on a shared workspace
+    // hub. The caller's partitionKey is passed through UNCHANGED: the item id
+    // is a property, never the partition key.
+    const out = await sendEvents(r.hub, stampLoomItemId(conforming, id), { partitionKey });
     return NextResponse.json({
       ok: true, sent: out.sent, status: out.status, batched: out.batched,
       ...(guard.enforced

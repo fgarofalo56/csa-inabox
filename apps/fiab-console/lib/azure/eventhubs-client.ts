@@ -387,6 +387,59 @@ export async function ensureConsumerGroup(
   return createConsumerGroupIn(cfg, eventHub, cg);
 }
 
+// ============================================================
+// #5614 - shared workspace hub capacity (Standard tier)
+// ============================================================
+
+/**
+ * Standard-tier Event Hubs ceilings the shared-by-default placement works
+ * within (Microsoft Learn, "Azure Event Hubs quotas and limits": 10 event hubs
+ * per Standard namespace, 20 consumer groups per event hub - `$Default`
+ * included). Exported for the spill allocator (#5614 item 5,
+ * `lib/azure/eventhubs-allocator.ts`), which must not re-type them.
+ */
+export const EVENT_HUBS_STANDARD_MAX_HUBS_PER_NAMESPACE = 10;
+export const EVENT_HUBS_STANDARD_MAX_CONSUMER_GROUPS_PER_HUB = 20;
+
+/** The shape of the shared workspace transport hub (one per workspace). */
+export const SHARED_WORKSPACE_HUB_SPEC = { partitionCount: 4, messageRetentionInDays: 1 } as const;
+
+/**
+ * The shared workspace hub has no room for this item's consumer groups. A
+ * TRUE, classified error (deploy-integrity.md R6/R7): it names the cap it hit
+ * and the remedy, instead of surfacing ARM's raw 400. `status` is 409 and
+ * `code` is stable for routes. NOTE: the auto-bind engine's `classifyThrow`
+ * (auto-bind.ts) splits only 401/403 vs everything-else, so there this
+ * surfaces as `status:'retry'` CARRYING this message; a capacity-specific
+ * outcome there is item 5's (spill) concern.
+ */
+export class EventHubConsumerGroupCapError extends Error {
+  readonly status = 409;
+  readonly code = 'eventhub_consumer_group_cap';
+  constructor(
+    readonly eventHub: string,
+    readonly existing: number,
+    readonly needed: number,
+    readonly cap: number = EVENT_HUBS_STANDARD_MAX_CONSUMER_GROUPS_PER_HUB,
+  ) {
+    super(
+      `The shared workspace Event Hub '${eventHub}' holds ${existing} consumer group(s) and this eventstream needs ${needed} more, `
+      + `which exceeds the Standard-tier cap of ${cap} consumer groups per event hub ($Default included). `
+      + 'Remedy: delete an unused eventstream (or a destination) in this workspace to free its consumer groups, '
+      + 'or turn on "Dedicated Event Hub" for this eventstream so it gets a hub of its own. '
+      + 'Automatic spill to a second shared hub is tracked by #5614.',
+    );
+    this.name = 'EventHubConsumerGroupCapError';
+  }
+}
+
+/** True when an ARM consumer-group create failure is the per-hub quota, not a fault. */
+export function isConsumerGroupQuotaFailure(e: unknown): boolean {
+  const status = (e as { status?: number })?.status;
+  const msg = e instanceof Error ? `${e.message} ${(e as EventHubsArmError).body ?? ''}` : String(e);
+  return (status === 400 || status === 409) && /quota|maximum|exceed|limit/i.test(msg);
+}
+
 export async function deleteConsumerGroup(eventHub: string, name: string): Promise<void> {
   const cfg = readEventHubsConfig();
   // The default "$Default" consumer group cannot be deleted; ARM returns 400.
