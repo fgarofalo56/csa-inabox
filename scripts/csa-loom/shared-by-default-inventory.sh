@@ -145,9 +145,13 @@ ARM="${ARM%/}"
 arm_list() { # arm_list <path-with-api-version>
   local url="$ARM$1" acc='[]' page
   while [ -n "$url" ]; do
-    page="$(az rest --method get --url "$url" --only-show-errors -o json 2>"$ERRF")" || return 1
-    acc="$(jq -c --argjson a "$acc" '$a + (.value // [])' <<<"$page")"
-    url="$(jq -r '.nextLink // empty' <<<"$page" | tr -d '\r')"
+    # </dev/null: az must never consume the stdin of a calling `while read` loop.
+    page="$(az rest --method get --url "$url" --only-show-errors -o json 2>"$ERRF" </dev/null)" || return 1
+    # arm_list runs inside `if` conditions, where `set -e` is off: a non-JSON
+    # body must fail the read (UNREAD), never fold into an empty list (a false 0).
+    acc="$(jq -c --argjson a "$acc" '$a + (.value // [])' <<<"$page" 2>>"$ERRF")" || { echo "response was not JSON" >>"$ERRF"; return 1; }
+    url="$(jq -r '.nextLink // empty' <<<"$page" 2>>"$ERRF")" || { echo "response was not JSON" >>"$ERRF"; return 1; }
+    url="$(tr -d '\r' <<<"$url")"
   done
   printf '%s' "$acc"
 }
