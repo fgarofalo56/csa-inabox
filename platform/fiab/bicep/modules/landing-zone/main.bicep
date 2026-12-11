@@ -507,6 +507,11 @@ param loomEventHubEnabled bool = true
 @description('Reuse an existing Event Hubs namespace (name) instead of provisioning a new one in this DLZ. When set, the new namespace is skipped; the Console env binds to this name. Empty + loomEventHubEnabled=true provisions new (the default).')
 param existingEventHubNamespaceName string = adoptName(adopt, 'eventhubs')
 
+@description('Spill Event Hubs namespaces `<main>-spill<N>` to deploy beside the DLZ namespace (#5614 item 5; passed to eventhubs.bicep spillNamespaceCount). Ignored when the namespace is reused or Event Hubs is disabled.')
+@minValue(0)
+@maxValue(8)
+param eventHubSpillNamespaceCount int = 1
+
 // Provision a new namespace only when enabled AND not reusing an existing one.
 var provisionEventHub = loomEventHubEnabled && empty(existingEventHubNamespaceName)
 
@@ -527,6 +532,7 @@ module eventhubs 'eventhubs.bicep' = if (provisionEventHub) {
     // source pipelines can write change events to namespace Event Hubs.
     adfPrincipalId: adfOn ? adf!.outputs.factoryPrincipalId : ''
     adxClusterPrincipalId: adxClusterPrincipalId
+    spillNamespaceCount: eventHubSpillNamespaceCount
     skipRoleGrants: skipRoleGrants
     complianceTags: complianceTags
   }
@@ -1022,6 +1028,8 @@ output eventHubsNamespaceFqdn string = provisionEventHub ? eventhubs!.outputs.na
 // EH is disabled the output is empty (the console then honest-gates, the correct
 // behavior).
 output eventHubsNamespaceName string = provisionEventHub ? eventhubs!.outputs.namespaceName : existingEventHubNamespaceName
+// Spill namespace NAMES (#5614 item 5), in order; empty when the namespace is reused / EH disabled.
+output eventHubsSpillNamespaceNames array = provisionEventHub ? eventhubs!.outputs.spillNamespaceNames : []
 output cosmosEndpoint string = provisionCosmos ? cosmos!.outputs.endpoint : ''
 output storageEventGridTopicId string = storage.outputs.eventGridTopicId
 

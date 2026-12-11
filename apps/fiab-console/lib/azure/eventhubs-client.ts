@@ -415,7 +415,8 @@ export const SHARED_WORKSPACE_HUB_SPEC = { partitionCount: 4, messageRetentionIn
  */
 export class EventHubConsumerGroupCapError extends Error {
   readonly status = 409;
-  readonly code = 'eventhub_consumer_group_cap';
+  /** Stable for routes; the spill allocator's subclass overrides it (`eventhubs_capacity_exhausted`). */
+  code: string = 'eventhub_consumer_group_cap';
   constructor(
     readonly eventHub: string,
     readonly existing: number,
@@ -426,8 +427,7 @@ export class EventHubConsumerGroupCapError extends Error {
       `The shared workspace Event Hub '${eventHub}' holds ${existing} consumer group(s) and this eventstream needs ${needed} more, `
       + `which exceeds the Standard-tier cap of ${cap} consumer groups per event hub ($Default included). `
       + 'Remedy: delete an unused eventstream (or a destination) in this workspace to free its consumer groups, '
-      + 'or turn on "Dedicated Event Hub" for this eventstream so it gets a hub of its own. '
-      + 'Automatic spill to a second shared hub is tracked by #5614.',
+      + 'or turn on "Dedicated Event Hub" for this eventstream so it gets a hub of its own.',
     );
     this.name = 'EventHubConsumerGroupCapError';
   }
@@ -440,8 +440,8 @@ export function isConsumerGroupQuotaFailure(e: unknown): boolean {
   return (status === 400 || status === 409) && /quota|maximum|exceed|limit/i.test(msg);
 }
 
-export async function deleteConsumerGroup(eventHub: string, name: string): Promise<void> {
-  const cfg = readEventHubsConfig();
+export async function deleteConsumerGroup(eventHub: string, name: string, cfgIn?: EventHubsConfig): Promise<void> {
+  const cfg = cfgIn ?? readEventHubsConfig();
   // The default "$Default" consumer group cannot be deleted; ARM returns 400.
   const r = await callArm(
     `${nsUrl(cfg)}/eventhubs/${encodeURIComponent(eventHub)}/consumergroups/${encodeURIComponent(name)}?api-version=${EH_API}`,
@@ -561,8 +561,8 @@ export interface NamespaceProperties {
   publicNetworkAccess?: string;
 }
 
-export async function getNamespaceProperties(): Promise<NamespaceProperties> {
-  const cfg = readEventHubsConfig();
+export async function getNamespaceProperties(cfgIn?: EventHubsConfig): Promise<NamespaceProperties> {
+  const cfg = cfgIn ?? readEventHubsConfig();
   const r = await callArm(`${nsUrl(cfg)}?api-version=${EH_API}`);
   if (!r.ok) throw new EventHubsArmError(r.status, await r.text(), `getNamespace failed ${r.status}`);
   const body: any = await r.json();
@@ -585,8 +585,9 @@ export async function createEventHubAuthRule(
   eventHub: string,
   ruleName: string,
   rights: Array<'Send' | 'Listen' | 'Manage'> = ['Send'],
+  cfgIn?: EventHubsConfig,
 ): Promise<AuthorizationRule> {
-  const cfg = readEventHubsConfig();
+  const cfg = cfgIn ?? readEventHubsConfig();
   const r = await callArm(
     `${nsUrl(cfg)}/eventhubs/${encodeURIComponent(eventHub)}/authorizationRules/${encodeURIComponent(ruleName.trim())}?api-version=${EH_API}`,
     { method: 'PUT', body: JSON.stringify({ properties: { rights } }) },
@@ -617,8 +618,8 @@ export interface EventHubAccessKeys {
  * suppressed and `localAuthDisabled: true` is set so the BFF/wizard surface the
  * honest "use Entra / HTTPS REST" path rather than a non-working SAS string.
  */
-export async function listEventHubKeys(eventHub: string, ruleName: string): Promise<EventHubAccessKeys> {
-  const cfg = readEventHubsConfig();
+export async function listEventHubKeys(eventHub: string, ruleName: string, cfgIn?: EventHubsConfig): Promise<EventHubAccessKeys> {
+  const cfg = cfgIn ?? readEventHubsConfig();
   const r = await callArm(
     `${nsUrl(cfg)}/eventhubs/${encodeURIComponent(eventHub)}/authorizationRules/${encodeURIComponent(ruleName)}/listKeys?api-version=${EH_API}`,
     { method: 'POST' },
@@ -627,7 +628,7 @@ export async function listEventHubKeys(eventHub: string, ruleName: string): Prom
   const k: any = await r.json();
   // Detect the secure-default posture; on failure assume disabled (fail safe).
   let localAuthDisabled = true;
-  try { localAuthDisabled = (await getNamespaceProperties()).disableLocalAuth; }
+  try { localAuthDisabled = (await getNamespaceProperties(cfg)).disableLocalAuth; }
   catch { localAuthDisabled = true; }
   return {
     keyName: k?.keyName,
@@ -656,8 +657,9 @@ export interface NamespaceKeys {
 
 export async function listNamespaceKeys(
   ruleName = 'RootManageSharedAccessKey',
+  cfgIn?: EventHubsConfig,
 ): Promise<NamespaceKeys> {
-  const cfg = readEventHubsConfig();
+  const cfg = cfgIn ?? readEventHubsConfig();
   const r = await callArm(
     `${nsUrl(cfg)}/authorizationRules/${encodeURIComponent(ruleName)}/listKeys?api-version=${EH_API}`,
     { method: 'POST', body: '{}' },

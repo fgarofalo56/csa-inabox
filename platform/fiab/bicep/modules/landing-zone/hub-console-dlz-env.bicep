@@ -40,6 +40,9 @@ param dlzSynapseWorkspace string = ''
 @description('DLZ Event Hubs namespace NAME (short) → LOOM_EVENTHUB_NAMESPACE. Empty when Event Hubs is disabled (the var is then skipped, and the Eventstream / Data Explorer editors honest-gate, which is the correct behavior).')
 param dlzEventHubNamespace string = ''
 
+@description('DLZ spill Event Hubs namespaces, comma-separated in order (#5614 item 5) -> LOOM_EVENTHUB_SPILL_NAMESPACES. Where the main namespace is full the Console places a workspace\'s next shared eventstream hub in the first spill namespace with room. Empty skips the var.')
+param dlzEventHubSpillNamespaces string = ''
+
 @description('DLZ resource group name → LOOM_EVENTHUB_RG (and LOOM_DLZ_RG). In dlz-attach the console was deployed with these pointing at the admin/single-sub defaults, so they must be re-pointed at the attached DLZ RG.')
 param dlzResourceGroup string
 
@@ -169,6 +172,7 @@ resource wireDlzEnv 'Microsoft.Resources/deploymentScripts@2023-08-01' = {
       { name: 'ORG_VISUALS_URL', value: orgVisualsUrl }
       { name: 'SYNAPSE_WS', value: dlzSynapseWorkspace }
       { name: 'EVENTHUB_NS', value: dlzEventHubNamespace }
+      { name: 'EVENTHUB_SPILL_NS', value: dlzEventHubSpillNamespaces }
       { name: 'DLZ_RG', value: dlzResourceGroup }
       { name: 'DLZ_SUB', value: dlzSubscriptionId }
       { name: 'DATABRICKS_URL', value: dlzDatabricksWorkspaceUrl }
@@ -242,6 +246,9 @@ fi
 # skip the var rather than blank it).
 if [ -n "$EVENTHUB_NS" ]; then
   SET_ARGS+=( "LOOM_EVENTHUB_NAMESPACE=$EVENTHUB_NS" )
+  if [ -n "$EVENTHUB_SPILL_NS" ]; then
+    SET_ARGS+=( "LOOM_EVENTHUB_SPILL_NAMESPACES=$EVENTHUB_SPILL_NS" )
+  fi
   if [ -n "$DLZ_RG" ]; then
     SET_ARGS+=( "LOOM_EVENTHUB_RG=$DLZ_RG" )
   fi

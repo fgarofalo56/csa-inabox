@@ -510,6 +510,11 @@ param adxConfig object = {}
 @description('Provision a NEW Event Hubs namespace in each DLZ (Real-Time Intelligence: Eventstream sources, Data Explorer receive, Mirroring CDC transport, event-schema-set Avro enforcement). Default true (opt-out). Set false to skip the ~namespace cost — the Eventstream / Data Explorer navigators then honest-gate. To REUSE an existing namespace instead of provisioning, set existingEventHubNamespace (the new namespace is skipped and the Console binds to the existing one). Entra-only auth, private-endpoint + servicebus DNS by default.')
 param loomEventHubEnabled bool = true
 
+@description('Spill Event Hubs namespaces (`<main>-spill<N>`) deployed beside each DLZ Event Hubs namespace (#5614 item 5). An Event Hubs Standard namespace caps at 10 hubs and Loom eventstreams share one hub per workspace, so when the main namespace is full the Console places the next shared hub in a spill namespace (LOOM_EVENTHUB_SPILL_NAMESPACES). Raise this when the Console reports eventhubs_capacity_exhausted; 0 disables spill-over. Same private-endpoint / DNS / public-access posture and Console UAMI grants as the main namespace.')
+@minValue(0)
+@maxValue(8)
+param eventHubSpillNamespaceCount int = 1
+
 @description('Provision the per-DLZ Azure Stream Analytics starter job (backs the stream-analytics-job editor + the Eventstream transform node). Default true (opt-out). Set false to skip the streaming-units cost — the editor then surfaces an honest infra-gate naming LOOM_ASA_RG. Distinct from streamAnalyticsEnabled (the deploy-planner tile), which provisions a separate planner job.')
 param loomStreamAnalyticsEnabled bool = true
 
@@ -1728,6 +1733,7 @@ module adminPlane 'modules/admin-plane/main.bicep' = if (deployAdminPlane) {
     // target the non-existent rg-csa-loom-dlz-single-<loc> RG (ResourceGroupNotFound).
     // Empty in non-single-sub so the grants skip; the DLZ applies them on attach.
     loomEventHubNamespace: (useSingleDlz && loomEventHubEnabled) ? 'evhns-loom-default-${location}' : ''
+    loomEventHubSpillNamespaceCount: eventHubSpillNamespaceCount
     loomDlzRg: useSingleDlz ? singleDlzRg.name : adminPlaneRgName
     // Stream Analytics navigator binding. Single-sub: the starter job + its
     // Stream-Analytics-Contributor grant live in the DLZ RG, so LOOM_ASA_RG must
@@ -2187,6 +2193,7 @@ module singleDlz 'modules/landing-zone/main.bicep' = if (useSingleDlz) {
     // namespace, so reuse-an-existing skips provisioning here AND the admin-plane
     // env points at the reused namespace (existingEventHubNamespace below).
     loomEventHubEnabled: provisionEventHubs
+    eventHubSpillNamespaceCount: eventHubSpillNamespaceCount
     provisionCosmos: provisionConsoleCosmos
     existingEventHubNamespaceName: existingEventHubNamespace
     enableStreamAnalytics: provisionStreamAnalytics
@@ -2352,6 +2359,7 @@ module dlz 'modules/landing-zone/main.bicep' = [for (subId, i) in dlzSubscriptio
     // namespace + Stream Analytics job (existingEventHubNamespace is the hub-
     // navigator binding, not a per-DLZ skip), so only the enable flags forward.
     loomEventHubEnabled: provisionEventHubs
+    eventHubSpillNamespaceCount: eventHubSpillNamespaceCount
     provisionCosmos: provisionConsoleCosmos
     enableStreamAnalytics: provisionStreamAnalytics
   }
@@ -2618,6 +2626,7 @@ module dlzAttach 'modules/landing-zone/main.bicep' = if (topology == 'dlz-attach
     // Hubs namespace + Stream Analytics starter job (ADX DB is created at runtime
     // — see adxEnabled:false above), so only the enable flags forward.
     loomEventHubEnabled: provisionEventHubs
+    eventHubSpillNamespaceCount: eventHubSpillNamespaceCount
     provisionCosmos: provisionConsoleCosmos
     enableStreamAnalytics: provisionStreamAnalytics
     // Service Bus + Event Grid navigators on the attached DLZ (default-on). The
@@ -2715,6 +2724,7 @@ module dlzAttachHubConsoleEnv 'modules/landing-zone/hub-console-dlz-env.bicep' =
     // the env is re-pointed at the attached DLZ. Empty namespace name (EH disabled)
     // => the env var is skipped and the editor honest-gates (correct behavior).
     dlzEventHubNamespace: loomEventHubEnabled ? dlzAttach!.outputs.eventHubsNamespaceName : ''
+    dlzEventHubSpillNamespaces: loomEventHubEnabled ? join(dlzAttach!.outputs.eventHubsSpillNamespaceNames, ',') : ''
     dlzResourceGroup: 'rg-csa-loom-dlz-${attachDomainName}-${location}'
     // dlz-attach deploys main.bicep at the DLZ subscription scope, so the DLZ sub
     // is the deployment subscription. The console runs in the hub admin sub.

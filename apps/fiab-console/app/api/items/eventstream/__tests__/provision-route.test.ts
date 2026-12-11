@@ -191,7 +191,7 @@ describe('POST /api/items/eventstream/[id]/provision', () => {
 
   it('legacy item already on its own hub keeps it: no shared hub, historical names (#5614)', async () => {
     (getSession as any).mockReturnValue({ claims: { oid: 'o' } });
-    (listEventHubs as any).mockResolvedValue([{ name: 'orders-stream' }]);
+    (listEventHubsIn as any).mockResolvedValue([{ name: 'orders-stream' }]);
     (loadKustoItem as any).mockResolvedValue(item({
       transportHub: 'orders-stream',
       source: { kind: 'eventhub', name: 'src' },
@@ -204,7 +204,7 @@ describe('POST /api/items/eventstream/[id]/provision', () => {
     expect(j.ehId).toContain('/eventhubs/orders-stream');
     expect(createEventHubIn).not.toHaveBeenCalled();
     expect(createEventHub).not.toHaveBeenCalled();
-    expect((createConsumerGroup as any).mock.calls[0][1]).toBe('dst');
+    expect((createConsumerGroupIn as any).mock.calls[0][2]).toBe('dst');
     expect((saveItemState as any).mock.calls[0][1].provisioning).toBeUndefined();
   });
 

@@ -26,13 +26,13 @@
  */
 import {
   eventhubsConfigGate,
-  readEventHubsConfig,
-  createEventHub,
-  listEventHubs,
-  createConsumerGroup,
-  listConsumerGroups,
+  createEventHubIn,
+  listEventHubsIn,
+  createConsumerGroupIn,
+  listConsumerGroupsIn,
   listNamespaceKeys,
 } from './eventhubs-client';
+import { allocateEventstreamHub, eventHubsConfigForItem } from './eventhubs-allocator';
 import {
   readAsaConfig,
   AsaNotConfiguredError,
@@ -48,7 +48,7 @@ import {
   EVENT_HUB_NAME_RULES,
   sanitizeBackingName,
   resolveEventstreamHubPlacement,
-  sharedWorkspaceSinkHubName,
+  sinkHubForSharedHub,
   eventstreamAsaConsumerGroup,
   eventstreamItemConsumerGroups,
   type EventstreamHubPlacement,
@@ -301,10 +301,6 @@ export async function standUpEventstreamAzure(
   if (ehGate) throw new EventstreamConfigGateError(ehGate.missing);
 
   const { sinks, transforms } = topology;
-  const ehCfg = readEventHubsConfig();
-  const ehResId = (hub: string) =>
-    `/subscriptions/${ehCfg.subscriptionId}/resourceGroups/${ehCfg.resourceGroup}/providers/Microsoft.EventHub/namespaces/${ehCfg.namespace}/eventhubs/${hub}`;
-
   const place = resolveEventstreamHubPlacement({
     itemId: id,
     displayName,
@@ -312,7 +308,20 @@ export async function standUpEventstreamAzure(
     state: placement.state,
   });
   const shared = place.mode === 'shared';
-  const transportHub = place.hub;
+  // #5614 item 5 - the shared hub's concrete {namespace, hub} comes from the
+  // spill allocator (sticky when the item already records one); an own hub
+  // stays in the item's recorded namespace, else the configured main one.
+  // The item needs a `-out` sink hub only for a transform that does NOT sink to ADX.
+  const needsSinkHub = transforms.length > 0 && !['kusto', 'eventhouse', 'adx'].includes((sinks[0]?.kind || '').toLowerCase());
+  const alloc = shared
+    ? await allocateEventstreamHub({
+      workspaceId: placement.workspaceId, itemId: id, state: placement.state, placement: place, needsSinkHub,
+    })
+    : null;
+  const ehCfg = alloc ? alloc.cfg : eventHubsConfigForItem(placement.state);
+  const ehResId = (hub: string) =>
+    `/subscriptions/${ehCfg.subscriptionId}/resourceGroups/${ehCfg.resourceGroup}/providers/Microsoft.EventHub/namespaces/${ehCfg.namespace}/eventhubs/${hub}`;
+  const transportHub = alloc ? alloc.hub : place.hub;
   // The slice is computed from the TOPOLOGY being stood up (authoritative here).
   const consumerGroups = shared ? eventstreamItemConsumerGroups(id, sinks.map((s) => s?.name || '')) : [];
 
@@ -325,12 +334,12 @@ export async function standUpEventstreamAzure(
   } else {
     // ── Own hub (dedicated opt-in or legacy): the pre-#5614 path ────────
     try {
-      const hubs = await listEventHubs();
+      const hubs = await listEventHubsIn(ehCfg);
       existingHubs = new Set(hubs.map((h) => (h.name || '').toLowerCase()));
     } catch { /* RBAC/list miss — create will surface a real error */ }
 
     if (!existingHubs.has(transportHub.toLowerCase())) {
-      await createEventHub({ name: transportHub, partitionCount: 4, messageRetentionInDays: 1 });
+      await createEventHubIn(ehCfg, { name: transportHub, partitionCount: 4, messageRetentionInDays: 1 });
       log.push(`Created Event Hub '${transportHub}' (4 partitions, 1-day retention).`);
     } else {
       log.push(`Event Hub '${transportHub}' already exists; reusing.`);
@@ -338,14 +347,14 @@ export async function standUpEventstreamAzure(
 
     // One consumer group per destination (each downstream reads independently).
     try {
-      const cgs = await listConsumerGroups(transportHub);
+      const cgs = await listConsumerGroupsIn(ehCfg, transportHub);
       existingCgs = new Set(cgs.map((c) => (c.name || '').toLowerCase()));
     } catch { /* fine */ }
     for (let i = 0; i < sinks.length; i++) {
       const cg = safeCgName(sinks[i]?.name || '', i);
       if (cg === '$default' || existingCgs.has(cg.toLowerCase())) continue;
       try {
-        await createConsumerGroup(transportHub, cg, `Loom eventstream destination ${sinks[i]?.name || i}`);
+        await createConsumerGroupIn(ehCfg, transportHub, cg, `Loom eventstream destination ${sinks[i]?.name || i}`);
         existingCgs.add(cg.toLowerCase());
         log.push(`Created consumer group '${cg}'.`);
       } catch (e: any) {
@@ -399,13 +408,13 @@ export async function standUpEventstreamAzure(
   const asaInputCg = shared ? eventstreamAsaConsumerGroup(id) : 'asa-input';
   if (!existingCgs.has(asaInputCg.toLowerCase())) {
     try {
-      await createConsumerGroup(transportHub, asaInputCg, `Stream Analytics input for ${jobName}`);
+      await createConsumerGroupIn(ehCfg, transportHub, asaInputCg, `Stream Analytics input for ${jobName}`);
       log.push(`Created consumer group '${asaInputCg}' for the ASA input.`);
     } catch { /* may already exist */ }
   }
 
   // SAS key for the namespace (Console UAMI Contributor grant on the ns).
-  const keys = await listNamespaceKeys();
+  const keys = await listNamespaceKeys(undefined, ehCfg);
 
   // Input: the transport Event Hub.
   await createOrUpdateInput(jobName, {
@@ -444,16 +453,16 @@ export async function standUpEventstreamAzure(
   } else {
     // Sink Event Hub entity (idempotent), then ASA EH output. Shared: the ONE
     // workspace sink hub (never per item); own hub: its historical `-out` hub.
-    const sinkHub = shared ? sharedWorkspaceSinkHubName(placement.workspaceId) : safeHubName(`${transportHub}-out`);
+    const sinkHub = shared ? sinkHubForSharedHub(transportHub) : safeHubName(`${transportHub}-out`);
     if (shared) {
       try {
-        const hubs = await listEventHubs();
+        const hubs = await listEventHubsIn(ehCfg);
         existingHubs = new Set(hubs.map((h) => (h.name || '').toLowerCase()));
       } catch { /* create will surface a real error */ }
     }
     if (!existingHubs.has(sinkHub.toLowerCase())) {
       try {
-        await createEventHub({ name: sinkHub, partitionCount: 2, messageRetentionInDays: 1 });
+        await createEventHubIn(ehCfg, { name: sinkHub, partitionCount: 2, messageRetentionInDays: 1 });
         log.push(`Created sink Event Hub '${sinkHub}'.`);
       } catch (e: any) { log.push(`Could not create sink hub '${sinkHub}': ${e?.message || e}`); }
     }

@@ -34,14 +34,14 @@ import { NextRequest, NextResponse } from 'next/server';
 import { loadKustoItem, saveItemState, KustoError } from '@/lib/azure/kusto-client';
 import {
   eventhubsConfigGate,
-  readEventHubsConfig,
-  createEventHub,
+  createEventHubIn,
   ensureEventHub,
   createEventHubAuthRule,
   listEventHubKeys,
   EventHubsArmError,
 } from '@/lib/azure/eventhubs-client';
 import { readEventHubsDataConfig } from '@/lib/azure/eventhubs-data-client';
+import { allocateEventstreamHub, eventHubsConfigForItem } from '@/lib/azure/eventhubs-allocator';
 import { getIoTHubEhEndpoint, iotHubConfigGate, IoTHubArmError } from '@/lib/azure/iothub-client';
 import {
   adfConfigGate,
@@ -176,9 +176,12 @@ function safeName(raw: string, fallback: string): string {
   return s || fallback;
 }
 
-/** Bare namespace FQDN host (no scheme). */
-function nsFqdn(): string {
-  return readEventHubsDataConfig().fullyQualifiedNamespace;
+/**
+ * Bare namespace FQDN host (no scheme) of the item's RECORDED namespace
+ * (#5614 item 5: a spilled item lives on a spill namespace), else the main one.
+ */
+function nsFqdn(namespace?: string): string {
+  return readEventHubsDataConfig(namespace).fullyQualifiedNamespace;
 }
 
 /** Token endpoint host for the Kafka OAUTHBEARER SASL config, by cloud. */
@@ -272,7 +275,8 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
     if (kind === 'eventhub') {
       const g = eventhubsConfigGate();
       if (g) return gate(g.missing, `Set ${g.missing} so the Eventstream source can resolve the Event Hubs namespace.`);
-      const fqdn = nsFqdn();
+      const itemEh = eventHubsConfigForItem(item.state);
+      const fqdn = nsFqdn(itemEh.namespace);
       const entityPath = safeName(cfg.eventHubName || cfg.topic || '', '') || (cfg.eventHubName || cfg.topic || '');
       if (!entityPath) {
         return NextResponse.json({ ok: false, error: 'Event Hub name is required for an Event Hubs source.' }, { status: 422 });
@@ -281,7 +285,7 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
       // resolved-but-nonexistent hub made every send/preview 404 while the
       // inspector claimed a live ingest endpoint. ensureEventHub is get-or-
       // create: an existing hub keeps its partition/retention settings.
-      await ensureEventHub(readEventHubsConfig(), {
+      await ensureEventHub(itemEh, {
         name: entityPath, partitionCount: 4, messageRetentionInDays: 1,
       });
       endpoint = {
@@ -305,14 +309,15 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
     } else if (kind === 'kafka') {
       const g = eventhubsConfigGate();
       if (g) return gate(g.missing, `Set ${g.missing} so the Kafka source can resolve the Event Hubs Kafka endpoint.`);
-      const fqdn = nsFqdn();
+      const itemEh = eventHubsConfigForItem(item.state);
+      const fqdn = nsFqdn(itemEh.namespace);
       const topic = safeName(cfg.topic || cfg.eventHubName || '', '') || (cfg.topic || cfg.eventHubName || '');
       if (!topic) {
         return NextResponse.json({ ok: false, error: 'Topic (Event Hub name) is required for a Kafka source.' }, { status: 422 });
       }
       // Kafka topics on Event Hubs ARE Event Hub entities — same ensure-exists
       // contract as the eventhub branch.
-      await ensureEventHub(readEventHubsConfig(), {
+      await ensureEventHub(itemEh, {
         name: topic, partitionCount: 4, messageRetentionInDays: 1,
       });
       endpoint = {
@@ -330,12 +335,13 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
       if (!cfg.cdcServerHost || !cfg.cdcDatabase || !cfg.cdcTable) {
         return NextResponse.json({ ok: false, error: 'CDC source requires server host, database, and table.' }, { status: 422 });
       }
-      const fqdn = nsFqdn();
+      const itemEh = eventHubsConfigForItem(item.state);
+      const fqdn = nsFqdn(itemEh.namespace);
       const tableSafe = safeName(cfg.cdcTable, 'table');
       const sinkHub = safeName(`loom-cdc-${id}-${tableSafe}`, `loom-cdc-${tableSafe}`).slice(0, 50);
       // 1) Provision the EH sink hub (idempotent) — this IS the real ingest
       //    endpoint downstream operators read; it exists regardless of pipeline state.
-      await createEventHub({ name: sinkHub, partitionCount: 4, messageRetentionInDays: 1 });
+      await createEventHubIn(itemEh, { name: sinkHub, partitionCount: 4, messageRetentionInDays: 1 });
       endpoint = { fqdn, entityPath: sinkHub, kafkaBootstrap: `${fqdn}:9093`, auth: 'entra', connectionString: null };
       // 2-4) Build + start the ADF copy pipeline (source DB → EH sink). The
       //    linked services + pipeline are real ARM mutations; if the run can't
@@ -391,14 +397,24 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
         itemId: item.id, displayName: item.displayName, workspaceId: item.workspaceId, state: item.state,
       });
       const shared = placement.mode === 'shared';
-      const hubName = shared
-        ? placement.hub
+      // #5614 item 5 - the shared hub's concrete {namespace, hub} (spill-over;
+      // sticky when the item already records one). An own hub stays in the
+      // item's recorded namespace.
+      const alloc = shared
+        ? await allocateEventstreamHub({ workspaceId: item.workspaceId, itemId: item.id, state: item.state, placement })
+        : null;
+      const ehCfg = alloc ? alloc.cfg : eventHubsConfigForItem(item.state);
+      const hubName = alloc
+        ? alloc.hub
         : safeName(cfg.eventHubName || cfg.name || '', '') || safeName(cfg.name || `custom-${id}`, `custom-${id}`);
       // 1) The ingest Event Hub: the shared hub + this item's slice (created
       //    once per workspace), or the item's own per-source hub (idempotent PUT).
-      if (shared) await ensureSharedHubSlice(readEventHubsConfig(), hubName, placement.consumerGroups);
-      else await createEventHub({ name: hubName, partitionCount: 4, messageRetentionInDays: 1 });
-      const fqdn = nsFqdn();
+      if (shared) await ensureSharedHubSlice(ehCfg, hubName, placement.consumerGroups);
+      else await createEventHubIn(ehCfg, { name: hubName, partitionCount: 4, messageRetentionInDays: 1 });
+      // Record where the shared hub landed BEFORE anything reads it back, so a
+      // later stand-up / send / peek uses this namespace (never re-placed).
+      if (alloc && !alloc.sticky) await saveItemState(item, { transportHub: hubName, eventHubNamespace: ehCfg.namespace });
+      const fqdn = nsFqdn(ehCfg.namespace);
       // 2) Optional Send SAS rule — keys only usable when local auth is enabled.
       //    The connection string is a durable credential, so a CLI / VS Code
       //    device-code session is not handed it (#4805, operator decision
@@ -407,8 +423,8 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
       let connectionString: string | null = null;
       let localAuthDisabled = true;
       try {
-        await createEventHubAuthRule(hubName, 'loom-sender', ['Send']);
-        const keys = await listEventHubKeys(hubName, 'loom-sender');
+        await createEventHubAuthRule(hubName, 'loom-sender', ['Send'], ehCfg);
+        const keys = await listEventHubKeys(hubName, 'loom-sender', ehCfg);
         localAuthDisabled = keys.localAuthDisabled;
         connectionString = withholdSas ? null : keys.primaryConnectionString ?? null;
       } catch (e) {

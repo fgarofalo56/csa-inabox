@@ -86,7 +86,7 @@ import {
   lakehouseContainerOrder,
   isLakehouseItemRootOf,
   resolveEventstreamHubPlacement,
-  sharedWorkspaceEventHubName,
+  sharedWorkspaceHubOrdinal,
   eventstreamItemConsumerGroups,
   eventstreamDestinationNames,
   eventstreamRecordedHub,
@@ -412,14 +412,18 @@ function eventstreamPlacement(ctx: AutoBindContext) {
   });
 }
 
-/** True when `name` is THIS workspace's shared hub (not merely `loom-ws-`-shaped). */
+/** True when `name` is one of THIS workspace's shared hubs (`<base>` or a spill `<base>-N`; not merely `loom-ws-`-shaped). */
 function isThisWorkspacesSharedHub(name: string, ctx: AutoBindContext): boolean {
-  try {
-    return name.toLowerCase() === sharedWorkspaceEventHubName(ctx.workspaceId).toLowerCase();
-  } catch {
-    return false;
-  }
+  return sharedWorkspaceHubOrdinal(name, ctx.workspaceId) !== null;
 }
+
+/**
+ * #5614 item 5 - the spill allocator's concrete choice for THIS bind. Decided
+ * (async, may read ARM) in `preflight`, read back by the sync `backingNameFor`
+ * through the engine's own ctx object. Absent (e.g. a name-only caller that
+ * never ran preflight) -> the placement's sync hub.
+ */
+const eventstreamAllocations = new WeakMap<AutoBindContext, { hub: string }>();
 
 /** The item's slice on the shared hub, from its persisted topology. */
 function eventstreamSlice(ctx: AutoBindContext): string[] {
@@ -437,12 +441,12 @@ export const eventstreamAutoBind: AutoBindProvider = {
    */
   backingNameFor: (ctx) => {
     const place = eventstreamPlacement(ctx);
-    if (place.mode === 'shared') return { name: place.hub, sanitized: true };
+    if (place.mode === 'shared') return { name: eventstreamAllocations.get(ctx)?.hub ?? place.hub, sanitized: true };
     const r = sanitizeBackingName(ctx.displayName, EVENT_HUB_NAME_RULES);
     return { name: place.hub, sanitized: place.hub !== ctx.displayName || r.sanitized };
   },
 
-  preflight: async (): Promise<AutoBindPreflight> => {
+  preflight: async (ctx): Promise<AutoBindPreflight> => {
     const { eventhubsConfigGate, readEventHubsConfig } = await import('./eventhubs-client');
     const gate = eventhubsConfigGate();
     if (gate) {
@@ -456,7 +460,17 @@ export const eventstreamAutoBind: AutoBindProvider = {
         missing: gate.missing,
       };
     }
-    const cfg = readEventHubsConfig();
+    const place = eventstreamPlacement(ctx);
+    const { allocateEventstreamHub, eventHubsConfigForItem } = await import('./eventhubs-allocator');
+    // Shared: the allocator picks the hub AND the namespace (spill-over). Own
+    // hub: the item's recorded namespace, else the configured main one.
+    const cfg = place.mode === 'shared'
+      ? await (async () => {
+        const a = await allocateEventstreamHub({ workspaceId: ctx.workspaceId, itemId: ctx.itemId, state: ctx.state, placement: place, main: readEventHubsConfig() });
+        eventstreamAllocations.set(ctx, { hub: a.hub });
+        return a.cfg;
+      })()
+      : eventHubsConfigForItem(ctx.state);
     return {
       ok: true,
       coords: { namespace: cfg.namespace, subscriptionId: cfg.subscriptionId, resourceGroup: cfg.resourceGroup },

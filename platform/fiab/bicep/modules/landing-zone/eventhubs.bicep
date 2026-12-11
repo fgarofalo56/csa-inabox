@@ -53,6 +53,20 @@ param skipRoleGrants bool = false
 param complianceTags object
 
 // ---------------------------------------------------------------------
+// SPILL namespaces (#5614 item 5). Eventstreams share ONE hub per workspace; an
+// Event Hubs Standard namespace caps at 10 hubs and a hub at 20 consumer groups,
+// so when the main namespace has no room the Console (lib/azure/eventhubs-allocator.ts)
+// places the workspace's next shared hub in a SPILL namespace. Spill namespaces
+// are Standard, named deterministically `<main>-spill<N>` (the admin plane
+// derives the same names for LOOM_EVENTHUB_SPILL_NAMESPACES), and carry the SAME
+// network posture and Console UAMI grants as the main namespace.
+// ---------------------------------------------------------------------
+@description('Number of additional (spill) Event Hubs namespaces `<main>-spill<N>`. Each adds 10 hubs of capacity for shared eventstream hubs. 0 disables spill-over. Raise this when the Console reports eventhubs_capacity_exhausted.')
+@minValue(0)
+@maxValue(8)
+param spillNamespaceCount int = 1
+
+// ---------------------------------------------------------------------
 // Capture configuration support (Loom console "Configure capture" panel).
 // Capture archives an event hub's stream to Blob/ADLS Gen2 as Avro. Capture is
 // configured PER HUB at runtime via the console (PUT captureDescription on the
@@ -90,8 +104,10 @@ param geoDrAliasName string = ''
 // namespaces, etc.) reject as InvalidName. Collapse the segment when empty.
 var nameInfix = empty(domainName) ? '' : '${domainName}-'
 
+var nsName = 'evhns-loom-${nameInfix}${location}'
+
 resource ns 'Microsoft.EventHub/namespaces@2024-05-01-preview' = {
-  name: 'evhns-loom-${nameInfix}${location}'
+  name: nsName
   location: location
   tags: complianceTags
   sku: {
@@ -109,6 +125,28 @@ resource ns 'Microsoft.EventHub/namespaces@2024-05-01-preview' = {
     zoneRedundant: true
   }
 }
+
+// Spill namespaces: same SKU / posture as `ns` (public access Disabled, private
+// endpoint, DNS zone group, diagnostics, Console UAMI grants).
+resource spillNs 'Microsoft.EventHub/namespaces@2024-05-01-preview' = [for i in range(0, spillNamespaceCount): {
+  name: '${nsName}-spill${i + 1}'
+  location: location
+  tags: complianceTags
+  sku: {
+    name: 'Standard'
+    tier: 'Standard'
+    capacity: throughputUnits
+  }
+  properties: {
+    isAutoInflateEnabled: autoInflate
+    maximumThroughputUnits: maxThroughputUnits
+    kafkaEnabled: kafkaEnabled
+    publicNetworkAccess: 'Disabled'
+    disableLocalAuth: disableLocalAuth
+    minimumTlsVersion: '1.2'
+    zoneRedundant: true
+  }
+}]
 
 // Per-mirror Event Hubs (event hub + consumer group) are created at
 // mirror-registration time, not at namespace deploy time. The
@@ -224,6 +262,34 @@ resource peDnsGroup 'Microsoft.Network/privateEndpoints/privateDnsZoneGroups@202
   }
 }
 
+resource spillPe 'Microsoft.Network/privateEndpoints@2024-05-01' = [for i in range(0, spillNamespaceCount): {
+  name: 'pe-${nsName}-spill${i + 1}'
+  location: location
+  tags: complianceTags
+  properties: {
+    subnet: { id: privateEndpointSubnetId }
+    privateLinkServiceConnections: [
+      {
+        name: 'evhns-link'
+        properties: {
+          privateLinkServiceId: spillNs[i].id
+          groupIds: ['namespace']
+        }
+      }
+    ]
+  }
+}]
+
+resource spillPeDnsGroup 'Microsoft.Network/privateEndpoints/privateDnsZoneGroups@2024-05-01' = [for i in range(0, spillNamespaceCount): if (!empty(privateDnsZoneServicebusId)) {
+  parent: spillPe[i]
+  name: 'default'
+  properties: {
+    privateDnsZoneConfigs: [
+      { name: 'sb-zone', properties: { privateDnsZoneId: privateDnsZoneServicebusId } }
+    ]
+  }
+}]
+
 // Diagnostic settings → standardized Loom LAW
 resource diag 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' = if (!empty(workspaceId)) {
   scope: ns
@@ -246,6 +312,28 @@ resource diag 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' = if (!
     ]
   }
 }
+
+resource spillDiag 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' = [for i in range(0, spillNamespaceCount): if (!empty(workspaceId)) {
+  scope: spillNs[i]
+  name: 'diag-loom-stdz'
+  properties: {
+    workspaceId: workspaceId
+    logs: [
+      { category: 'ArchiveLogs', enabled: true }
+      { category: 'OperationalLogs', enabled: true }
+      { category: 'AutoScaleLogs', enabled: true }
+      { category: 'KafkaCoordinatorLogs', enabled: true }
+      { category: 'KafkaUserErrorLogs', enabled: true }
+      { category: 'EventHubVNetConnectionEvent', enabled: true }
+      { category: 'CustomerManagedKeyUserLogs', enabled: true }
+      { category: 'RuntimeAuditLogs', enabled: true }
+      { category: 'ApplicationMetricsLogs', enabled: true }
+    ]
+    metrics: [
+      { category: 'AllMetrics', enabled: true }
+    ]
+  }
+}]
 
 // Console UAMI grants so the Event Hubs navigator can manage entities.
 // Azure Event Hubs Data Owner — data plane (send/receive + entity ownership).
@@ -286,6 +374,42 @@ resource ehDataReceiverRole 'Microsoft.Authorization/roleAssignments@2022-04-01'
     principalType: 'ServicePrincipal'
   }
 }
+
+// The SAME three Console UAMI grants the main namespace carries, on every spill
+// namespace: Data Owner (data plane + entity ownership), Contributor (ARM CRUD of
+// hubs / consumer groups / auth rules / keys), Data Receiver (AMQP preview).
+resource spillDataOwnerRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = [for i in range(0, spillNamespaceCount): if (!empty(consolePrincipalId) && !skipRoleGrants) {
+  scope: spillNs[i]
+  name: guid(spillNs[i].id, consolePrincipalId, 'f526a384-b230-433a-b45c-95f59c4a2dec')
+  properties: {
+    // Azure Event Hubs Data Owner
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', 'f526a384-b230-433a-b45c-95f59c4a2dec')
+    principalId: consolePrincipalId
+    principalType: 'ServicePrincipal'
+  }
+}]
+
+resource spillContributorRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = [for i in range(0, spillNamespaceCount): if (!empty(consolePrincipalId) && !skipRoleGrants) {
+  scope: spillNs[i]
+  name: guid(spillNs[i].id, consolePrincipalId, 'b24988ac-6180-42a0-ab88-20f7382dd24c')
+  properties: {
+    // Contributor
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', 'b24988ac-6180-42a0-ab88-20f7382dd24c')
+    principalId: consolePrincipalId
+    principalType: 'ServicePrincipal'
+  }
+}]
+
+resource spillDataReceiverRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = [for i in range(0, spillNamespaceCount): if (!empty(consolePrincipalId) && !skipRoleGrants) {
+  scope: spillNs[i]
+  name: guid(spillNs[i].id, consolePrincipalId, 'a638d3c7-ab3a-418d-83e6-5f17a39d4fde')
+  properties: {
+    // Azure Event Hubs Data Receiver
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', 'a638d3c7-ab3a-418d-83e6-5f17a39d4fde')
+    principalId: consolePrincipalId
+    principalType: 'ServicePrincipal'
+  }
+}]
 
 // Azure Event Hubs Data Sender — granted to the ADF factory MI so Eventstream
 // "CDC" source pipelines (database change feed → Event Hub) can write decoded
@@ -338,6 +462,8 @@ resource ehSchemaRegistryContributorRole 'Microsoft.Authorization/roleAssignment
 
 output namespaceId string = ns.id
 output namespaceName string = ns.name
+// Spill namespace NAMES (`<main>-spill<N>`), in order -> LOOM_EVENTHUB_SPILL_NAMESPACES.
+output spillNamespaceNames array = [for i in range(0, spillNamespaceCount): spillNs[i].name]
 output loomSchemaGroupName string = empty(schemaGroupName) ? '' : loomSchemaGroup.name
 // Sovereign-cloud Service Bus suffix, derived from the storage suffix the same
 // way main.bicep derives the Cosmos suffix (Commercial/GCC servicebus.windows.net;

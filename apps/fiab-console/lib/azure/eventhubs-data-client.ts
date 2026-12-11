@@ -129,8 +129,10 @@ export interface EventHubsDataConfig {
  * and an optional sovereign-cloud suffix override via LOOM_EVENTHUB_DATA_SUFFIX
  * (defaults to the cloud-correct suffix from cloud-endpoints.serviceBusSuffix()).
  */
-export function readEventHubsDataConfig(): EventHubsDataConfig {
-  const raw = (process.env.LOOM_EVENTHUB_NAMESPACE || '').trim();
+export function readEventHubsDataConfig(namespace?: string): EventHubsDataConfig {
+  // #5614 - an item recorded on a SPILL namespace passes that namespace; no
+  // argument = the configured main namespace (today's behaviour).
+  const raw = ((namespace && namespace.trim()) || process.env.LOOM_EVENTHUB_NAMESPACE || '').trim();
   if (!raw) throw new EventHubsDataError(503, undefined, 'Event Hubs namespace not configured');
   const suffix = (process.env.LOOM_EVENTHUB_DATA_SUFFIX || serviceBusSuffix()).replace(/^\.+|\.+$/g, '');
   const fqdn = raw.includes('.') ? raw.replace(/\/+$/, '') : `${raw}.${suffix}`;
@@ -158,6 +160,8 @@ export interface SendEvent {
 export interface SendOptions {
   /** Partition key — events sharing a key land on the same partition, in order. */
   partitionKey?: string;
+  /** #5614 - the namespace the hub lives in (an item's recorded spill namespace); default = configured main. */
+  namespace?: string;
 }
 
 export interface SendResult {
@@ -194,7 +198,7 @@ export async function sendEvents(
   if (!Array.isArray(events) || events.length === 0) {
     throw new EventHubsDataError(400, undefined, 'at least one event is required');
   }
-  const cfg = readEventHubsDataConfig();
+  const cfg = readEventHubsDataConfig(opts.namespace);
   const token = await bearer();
   const url = `${dataEndpoint(cfg)}/${encodeURIComponent(hub)}/messages`;
   const partitionKey = opts.partitionKey?.trim() || undefined;
@@ -279,6 +283,8 @@ export interface PeekOptions {
   consumerGroup?: string;
   /** Max time (ms) to wait for the bounded batch before returning. */
   maxWaitMs?: number;
+  /** #5614 - the namespace the hub lives in (an item's recorded spill namespace); default = configured main. */
+  namespace?: string;
 }
 
 export interface PeekResult {
@@ -323,7 +329,7 @@ export async function peekEvents(
   if (!hub) throw new EventHubsDataError(400, undefined, 'eventHub is required');
   // Validate the namespace is configured so a misconfig reads as a config gate
   // (503) rather than the dependency gate.
-  const cfg = readEventHubsDataConfig();
+  const cfg = readEventHubsDataConfig(opts.namespace);
 
   // Honest dependency-gate: receive not opted in for this deployment.
   if (!eventHubReceiveEnabled()) throw new EventHubsReceiveUnavailableError();

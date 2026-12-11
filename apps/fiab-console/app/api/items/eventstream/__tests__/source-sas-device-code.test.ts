@@ -19,10 +19,15 @@ const FAKE_CS = 'placeholder-connection-string-for-tests';
 let ruleCreated = 0;
 vi.mock('@/lib/azure/eventhubs-client', () => {
   class EventHubsArmError extends Error { status = 500; }
+  class EventHubConsumerGroupCapError extends Error { status = 409; code = 'eventhub_consumer_group_cap'; }
   return {
     EventHubsArmError,
+    EventHubConsumerGroupCapError,
+    createEventHubIn: async () => ({}),
     eventhubsConfigGate: () => null,
-    readEventHubsConfig: () => ({}),
+    readEventHubsConfig: () => ({ subscriptionId: 's', resourceGroup: 'r', namespace: 'ns' }),
+    listEventHubsIn: async () => [],
+    listConsumerGroupsIn: async () => [],
     createEventHub: async () => ({}),
     ensureEventHub: async () => ({}),
     createEventHubAuthRule: async () => { ruleCreated += 1; return {}; },
