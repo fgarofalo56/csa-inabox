@@ -285,7 +285,13 @@ export async function createEventHubIn(cfg: EventHubsConfig, spec: CreateEventHu
     `${nsUrl(cfg)}/eventhubs/${encodeURIComponent(name)}?api-version=${EH_API}`,
     { method: 'PUT', body: JSON.stringify({ properties }) },
   );
-  if (!r.ok) throw new EventHubsArmError(r.status, await r.text(), `createEventHub failed ${r.status}`);
+  if (!r.ok) {
+    const body = await r.text();
+    if ((r.status === 400 || r.status === 409) && /quota|maximum|exceed|limit/i.test(body)) {
+      throw new EventHubsHubQuotaError(name, cfg.namespace, r.status, body);
+    }
+    throw new EventHubsArmError(r.status, body, `createEventHub failed ${r.status}`);
+  }
   return shapeEventHub(await r.json());
 }
 
@@ -430,6 +436,27 @@ export class EventHubConsumerGroupCapError extends Error {
       + 'or turn on "Dedicated Event Hub" for this eventstream so it gets a hub of its own.',
     );
     this.name = 'EventHubConsumerGroupCapError';
+  }
+}
+
+/**
+ * ARM refused to CREATE an event hub with a quota / limit error (a Standard
+ * namespace holds at most 10 hubs). Thrown by `createEventHubIn` so EVERY hub
+ * creation (sticky shared path, CDC sink, per-source hubs) fails with the same
+ * classified `eventhubs_capacity_exhausted` code as the allocator's cap check,
+ * not a raw ARM body. The message states only what was observed (an ARM quota
+ * error), not a hub count it did not read.
+ */
+export class EventHubsHubQuotaError extends EventHubConsumerGroupCapError {
+  constructor(readonly hubName: string, readonly namespace: string, readonly armStatus: number, armBody: string) {
+    super(hubName, 0, 1, 10);
+    this.name = 'EventHubsHubQuotaError';
+    this.code = 'eventhubs_capacity_exhausted';
+    this.message =
+      `Azure refused to create Event Hub '${hubName}' in namespace '${namespace}' with a quota/limit error (ARM ${armStatus}: ${armBody.replace(/\s+/g, ' ').slice(0, 200)}). `
+      + 'A Standard-tier namespace holds at most 10 event hubs. '
+      + 'Remedy: ' + 'raise the ROOT parameter `eventHubSpillNamespaceCount` (declared in platform/fiab/bicep/main.bicep, default 1, max 8; it is not set in any params/*.bicepparam file, so add `param eventHubSpillNamespaceCount = <n>` to the param file you deploy with, e.g. platform/fiab/bicep/params/commercial-full.bicepparam, or pass it on the command line) and redeploy so another namespace is added to LOOM_EVENTHUB_SPILL_NAMESPACES, '
+      + 'or delete unused Event Hubs in that namespace.';
   }
 }
 

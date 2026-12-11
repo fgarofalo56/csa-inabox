@@ -11,6 +11,9 @@ import {
   EH_STANDARD_MAX_CONSUMER_GROUPS,
   EH_CAPACITY_EXHAUSTED,
   EH_CAPACITY_UNREADABLE,
+  EH_NAMESPACE_NOT_CONFIGURED,
+  EventHubsNamespaceNotConfiguredError,
+  isClassifiedEventHubsPlacementError,
   EventHubsCapacityExhaustedError,
   EventHubsCapacityUnreadableError,
   allocateEventstreamHub,
@@ -127,8 +130,8 @@ describe('consumer-group threshold: an existing hub', () => {
 });
 
 describe('STICKY: a recorded hub + namespace are returned and never re-placed', () => {
-  it('recorded spill hub + spill namespace come back exactly, with ZERO ARM reads, even though the hub is "full"', async () => {
-    const arm = fakeArm({ [MAIN.namespace]: filler(10) }, { [`${SPILL1}/${BASE}-2`]: cgs(20) });
+  it('recorded spill hub + spill namespace come back exactly (one hub LIST to prove it exists, ZERO consumer-group reads), even though the hub is "full"', async () => {
+    const arm = fakeArm({ [MAIN.namespace]: filler(10), [SPILL1]: [`${BASE}-2`] }, { [`${SPILL1}/${BASE}-2`]: cgs(20) });
     const state = { transportHub: `${BASE}-2`, eventHubNamespace: SPILL1 };
     const a = await allocateEventstreamHub({
       workspaceId: WS, itemId: 'it1', state,
@@ -136,8 +139,9 @@ describe('STICKY: a recorded hub + namespace are returned and never re-placed', 
       main: MAIN, spillNamespaces: [SPILL1], deps: arm.deps,
     });
     expect(a).toMatchObject({ hub: `${BASE}-2`, namespace: SPILL1, sticky: true, hubIsNew: false });
-    // Breaks if the allocator re-places (it would list hubs / groups).
-    expect(arm.listHubs).not.toHaveBeenCalled();
+    // Breaks if the allocator re-places (it would list EVERY namespace and the groups).
+    expect(arm.listHubs).toHaveBeenCalledTimes(1);
+    expect(arm.listHubs).toHaveBeenCalledWith(expect.objectContaining({ namespace: SPILL1 }));
     expect(arm.listConsumerGroups).not.toHaveBeenCalled();
   });
   it('the server-owned receipt namespace wins over the top-level state key', async () => {
@@ -147,20 +151,72 @@ describe('STICKY: a recorded hub + namespace are returned and never re-placed', 
       provisioning: { secondaryIds: { eventHubNamespace: SPILL1 } },
     };
     const a = await allocateEventstreamHub({
-      workspaceId: WS, itemId: 'it1', state, placement: placement(), main: MAIN, spillNamespaces: [SPILL1], deps: fakeArm({}).deps,
+      workspaceId: WS, itemId: 'it1', state, placement: placement(), main: MAIN, spillNamespaces: [SPILL1], deps: fakeArm({ [SPILL1]: [BASE] }).deps,
     });
     expect(a.namespace).toBe(SPILL1);
   });
   it('a recorded hub with NO recorded namespace (pre-spill item) stays on the main namespace', async () => {
     const a = await allocateEventstreamHub({
-      workspaceId: WS, itemId: 'it1', state: { transportHub: BASE }, placement: placement(), main: MAIN, spillNamespaces: [SPILL1], deps: fakeArm({}).deps,
+      workspaceId: WS, itemId: 'it1', state: { transportHub: BASE }, placement: placement(), main: MAIN, spillNamespaces: [SPILL1], deps: fakeArm({ [MAIN.namespace]: [BASE] }).deps,
     });
     expect(a).toMatchObject({ namespace: MAIN.namespace, hub: BASE, sticky: true });
   });
-  it('a recorded namespace that is NOT main or a configured spill namespace is ignored (state is user-writable)', async () => {
-    const state = { transportHub: BASE, eventHubNamespace: 'attacker-ns' };
-    expect(eventHubsConfigForItem(state, { main: MAIN, spillNamespaces: [SPILL1] }).namespace).toBe(MAIN.namespace);
-    expect(eventHubsNamespaceForItem(state, { mainNamespace: MAIN.namespace, spillNamespaces: [SPILL1] })).toBeUndefined();
+  it('FAIL CLOSED (c): a recorded namespace that is not main or configured spill THROWS - never a silent fall back to main (breaking input: recorded ns-main-spill2, configured [spill1])', async () => {
+    const state = { transportHub: `${BASE}-2`, eventHubNamespace: SPILL2 };
+    let err: unknown;
+    try { eventHubsConfigForItem(state, { main: MAIN, spillNamespaces: [SPILL1] }); } catch (e) { err = e; }
+    expect(err).toBeInstanceOf(EventHubsNamespaceNotConfiguredError);
+    const e = err as EventHubsNamespaceNotConfiguredError;
+    expect(e.code).toBe(EH_NAMESPACE_NOT_CONFIGURED);
+    expect(e.status).toBe(409);
+    expect(e.message).toContain(`'${SPILL2}'`);
+    expect(e.message).toContain('no longer configured');
+    expect(e.message).toContain('did NOT fall back to the main namespace');
+    expect(isClassifiedEventHubsPlacementError(e)).toBe(true);
+    // Data-plane helper fails closed too.
+    expect(() => eventHubsNamespaceForItem(state, { mainNamespace: MAIN.namespace, spillNamespaces: [SPILL1] }))
+      .toThrow(EventHubsNamespaceNotConfiguredError);
+    // Positive control: a CONFIGURED spill namespace still resolves.
+    expect(eventHubsConfigForItem({ ...state, eventHubNamespace: SPILL1 }, { main: MAIN, spillNamespaces: [SPILL1] }).namespace).toBe(SPILL1);
+    expect(eventHubsNamespaceForItem({ ...state, eventHubNamespace: SPILL1 }, { mainNamespace: MAIN.namespace, spillNamespaces: [SPILL1] })).toBe(SPILL1);
+  });
+  it('FAIL CLOSED (c) through the allocator: sticky item on a de-configured spill namespace throws before any ARM call', async () => {
+    const arm = fakeArm({ [MAIN.namespace]: [BASE] });
+    const state = { transportHub: `${BASE}-2`, eventHubNamespace: SPILL2 };
+    await expect(allocateEventstreamHub({
+      workspaceId: WS, itemId: 'it1', state,
+      placement: resolveEventstreamHubPlacement({ itemId: 'it1', displayName: 'x', workspaceId: WS, state }),
+      main: MAIN, spillNamespaces: [SPILL1], deps: arm.deps,
+    })).rejects.toMatchObject({ code: EH_NAMESPACE_NOT_CONFIGURED });
+    expect(arm.listHubs).not.toHaveBeenCalled();
+  });
+  it('FAIL CLOSED (b): a user-written transportHub <base>-9 that does not exist is NOT reused or created - the item is re-placed (breaking input: transportHub=<base>-9 with only <base> existing)', async () => {
+    const arm = fakeArm({ [MAIN.namespace]: [BASE] });
+    const state = { transportHub: `${BASE}-9`, eventHubNamespace: MAIN.namespace, sinks: [{ name: 'd1' }] };
+    const a = await allocateEventstreamHub({
+      workspaceId: WS, itemId: 'it1', state,
+      placement: resolveEventstreamHubPlacement({ itemId: 'it1', displayName: 'x', workspaceId: WS, state }),
+      main: MAIN, spillNamespaces: [SPILL1], deps: arm.deps,
+    });
+    expect(a.hub).not.toBe(`${BASE}-9`);
+    expect(a).toMatchObject({ hub: BASE, sticky: false, hubIsNew: false });
+    // Positive control: when <base>-9 DOES exist it is reused.
+    const b = await allocateEventstreamHub({
+      workspaceId: WS, itemId: 'it1', state,
+      placement: resolveEventstreamHubPlacement({ itemId: 'it1', displayName: 'x', workspaceId: WS, state }),
+      main: MAIN, spillNamespaces: [SPILL1], deps: fakeArm({ [MAIN.namespace]: [BASE, `${BASE}-9`] }).deps,
+    });
+    expect(b).toMatchObject({ hub: `${BASE}-9`, sticky: true });
+  });
+  it('sticky path: an ARM read failure is "could not read", never a reuse of an unverified hub', async () => {
+    const deps: EventHubsAllocatorDeps = {
+      listHubs: vi.fn(async () => { throw new EventHubsArmError(503, 'down', 'x'); }),
+      listConsumerGroups: vi.fn(),
+    };
+    const state = { transportHub: BASE, eventHubNamespace: MAIN.namespace };
+    await expect(allocateEventstreamHub({
+      workspaceId: WS, itemId: 'it1', state, placement: placement(), main: MAIN, spillNamespaces: [], deps,
+    })).rejects.toBeInstanceOf(EventHubsCapacityUnreadableError);
   });
 });
 
@@ -180,7 +236,13 @@ describe('exhaustion is classified and TRUE', () => {
     expect(e.message).toContain('10 hubs per namespace');
     expect(e.message).toContain(`'${MAIN.namespace}' 10/10 hubs`);
     expect(e.message).toContain(`'${SPILL2}' 10/10 hubs`);
-    expect(e.message).toContain('spillNamespaceCount');
+    // R7: the remedy names the ROOT param main.bicep actually passes (editing the
+    // module default `spillNamespaceCount` does nothing). Breaking input: the old text.
+    expect(e.message).toContain('`eventHubSpillNamespaceCount`');
+    expect(e.message).toContain('platform/fiab/bicep/main.bicep');
+    expect(e.message).toContain('params/commercial-full.bicepparam');
+    expect(e.message).not.toContain('eventhubs.bicep');
+    expect(e.message).not.toMatch(/(?<!eventHub)spillNamespaceCount/);
     expect(e.message).toContain('Dedicated Event Hub');
   });
   it('when the workspace hub is ALSO full of consumer groups the message names that cap too (and the hub that tripped it)', async () => {
@@ -226,7 +288,7 @@ describe('an ARM READ failure is "could not read", never "full"', () => {
     expect(e.message).toContain("Could not read Event Hubs namespace 'ns-main' (ARM 403)");
     expect(e.message).toContain('not a capacity failure');
     // No capacity claim in the text.
-    expect(e.message).not.toMatch(/10 hubs|20 consumer groups|spillNamespaceCount/);
+    expect(e.message).not.toMatch(/10 hubs|20 consumer groups|SpillNamespaceCount/);
   });
   it('a SPILL namespace that cannot be read fails closed too (a partial read is never treated as room)', async () => {
     const arm = fakeArm({ [MAIN.namespace]: filler(3) });

@@ -76,9 +76,13 @@ describe('events route uses the item RECORDED namespace', () => {
     expect((sendEvents as any).mock.calls[0][2].namespace).toBeUndefined();
   });
 
-  it('a recorded namespace outside {main, configured spill} is NOT trusted (it would receive the Console token)', async () => {
+  it('FAIL CLOSED (c): a recorded namespace outside {main, configured spill} is NOT trusted (it would receive the Console token) and is NOT silently sent to main: 409 eventhubs_namespace_not_configured, nothing sent', async () => {
     itemWith({ transportHub: 'orders-stream', eventHubNamespace: 'attacker-ns' });
-    await POST(req({ events: [{ body: 1 }] }), { params: { id: 'item-A' } });
-    expect((sendEvents as any).mock.calls[0][2].namespace).toBeUndefined();
+    const res = await POST(req({ events: [{ body: 1 }] }), { params: { id: 'item-A' } });
+    expect(res.status).toBe(409);
+    const body = await res.json();
+    expect(body.code).toBe('eventhubs_namespace_not_configured');
+    expect(body.error).toContain("'attacker-ns'");
+    expect(sendEvents).not.toHaveBeenCalled();
   });
 });

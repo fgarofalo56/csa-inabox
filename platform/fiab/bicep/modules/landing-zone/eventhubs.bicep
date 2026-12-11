@@ -106,6 +106,16 @@ var nameInfix = empty(domainName) ? '' : '${domainName}-'
 
 var nsName = 'evhns-loom-${nameInfix}${location}'
 
+// Spill namespace base (#5614). Event Hubs namespace names are capped at 50
+// characters and `-spill<N>` adds 7 (count <= 8, one digit). A long domain +
+// long region (24-char domain in southcentralus => main name 50 chars) would
+// deploy main but fail on `<main>-spill1` (57 chars). When the plain name would
+// not fit, keep the first 35 chars of the main name and append a 6-char
+// uniqueString of it: 35 + 6 + 7 = 48. Deterministic from nsName alone, so the
+// admin plane (admin-plane/main.bicep effEventHubSpillNamespaces) derives the
+// IDENTICAL names. Keep the two expressions byte-identical.
+var spillBase = length(nsName) + 7 <= 50 ? nsName : '${take(nsName, 35)}${take(uniqueString(nsName), 6)}'
+
 resource ns 'Microsoft.EventHub/namespaces@2024-05-01-preview' = {
   name: nsName
   location: location
@@ -129,7 +139,7 @@ resource ns 'Microsoft.EventHub/namespaces@2024-05-01-preview' = {
 // Spill namespaces: same SKU / posture as `ns` (public access Disabled, private
 // endpoint, DNS zone group, diagnostics, Console UAMI grants).
 resource spillNs 'Microsoft.EventHub/namespaces@2024-05-01-preview' = [for i in range(0, spillNamespaceCount): {
-  name: '${nsName}-spill${i + 1}'
+  name: '${spillBase}-spill${i + 1}'
   location: location
   tags: complianceTags
   sku: {
@@ -263,7 +273,7 @@ resource peDnsGroup 'Microsoft.Network/privateEndpoints/privateDnsZoneGroups@202
 }
 
 resource spillPe 'Microsoft.Network/privateEndpoints@2024-05-01' = [for i in range(0, spillNamespaceCount): {
-  name: 'pe-${nsName}-spill${i + 1}'
+  name: 'pe-${spillBase}-spill${i + 1}'
   location: location
   tags: complianceTags
   properties: {
@@ -411,6 +421,21 @@ resource spillDataReceiverRole 'Microsoft.Authorization/roleAssignments@2022-04-
   }
 }]
 
+// Spill-namespace mirror of ehAdfDataSenderRole (same principal, role, guard; the
+// GUID includes the spill namespace id so each assignment is unique). The CDC
+// source route creates its hub in the item's recorded (spill) namespace and the
+// ADF factory MI writes to it.
+resource spillAdfDataSenderRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = [for i in range(0, spillNamespaceCount): if (!empty(adfPrincipalId) && !skipRoleGrants) {
+  scope: spillNs[i]
+  name: guid(spillNs[i].id, adfPrincipalId, '2b629674-e913-4c01-ae53-ef4638d8f975')
+  properties: {
+    // Azure Event Hubs Data Sender
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '2b629674-e913-4c01-ae53-ef4638d8f975')
+    principalId: adfPrincipalId
+    principalType: 'ServicePrincipal'
+  }
+}]
+
 // Azure Event Hubs Data Sender — granted to the ADF factory MI so Eventstream
 // "CDC" source pipelines (database change feed → Event Hub) can write decoded
 // change events to the namespace's hubs with the factory's managed identity.
@@ -443,6 +468,19 @@ resource adxEhDataReceiverRole 'Microsoft.Authorization/roleAssignments@2022-04-
   }
 }
 
+// Spill-namespace mirror of adxEhDataReceiverRole (KQL data connections read the
+// shared hub from whichever namespace it was placed in).
+resource spillAdxEhDataReceiverRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = [for i in range(0, spillNamespaceCount): if (!empty(adxClusterPrincipalId) && !skipRoleGrants) {
+  scope: spillNs[i]
+  name: guid(spillNs[i].id, adxClusterPrincipalId, 'a638d3c7-ab3a-418d-83e6-5f17a39d4fde')
+  properties: {
+    // Azure Event Hubs Data Receiver
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', 'a638d3c7-ab3a-418d-83e6-5f17a39d4fde')
+    principalId: adxClusterPrincipalId
+    principalType: 'ServicePrincipal'
+  }
+}]
+
 // Schema Registry Contributor — data-plane read/write/delete of schemas in the
 // namespace's schema groups. Required for the Loom console UAMI to PUT schema
 // versions on the EH SR data plane (the opt-in server-side compatibility path).
@@ -462,7 +500,7 @@ resource ehSchemaRegistryContributorRole 'Microsoft.Authorization/roleAssignment
 
 output namespaceId string = ns.id
 output namespaceName string = ns.name
-// Spill namespace NAMES (`<main>-spill<N>`), in order -> LOOM_EVENTHUB_SPILL_NAMESPACES.
+// Spill namespace NAMES (`<spillBase>-spill<N>`; spillBase = main name, or truncated+uniqueString when the main name is over 43 chars), in order -> LOOM_EVENTHUB_SPILL_NAMESPACES.
 output spillNamespaceNames array = [for i in range(0, spillNamespaceCount): spillNs[i].name]
 output loomSchemaGroupName string = empty(schemaGroupName) ? '' : loomSchemaGroup.name
 // Sovereign-cloud Service Bus suffix, derived from the storage suffix the same

@@ -36,7 +36,7 @@ import {
   type SendEvent,
 } from '@/lib/azure/eventhubs-data-client';
 import { isSharedWorkspaceHubName } from '@/lib/azure/backing-name';
-import { eventHubsNamespaceForItem } from '@/lib/azure/eventhubs-allocator';
+import { eventHubsNamespaceForItem, isClassifiedEventHubsPlacementError } from '@/lib/azure/eventhubs-allocator';
 import { stampLoomItemId, eventsForItem } from '@/lib/azure/eventstream-item-events';
 // N6 — ODCS data contracts ENFORCED at ingestion (the eventstream hook).
 import { enforceBeforeLanding } from '@/lib/ingest/contract-enforcement';
@@ -214,6 +214,12 @@ export const GET = withSession(async (req, { session, params }) => {
       throw e;
     }
   } catch (e: any) {
+    // #5614 item 5: classified Event Hubs placement errors (capacity exhausted /
+    // recorded namespace no longer configured / capacity unreadable) keep their
+    // stable code and TRUE message instead of a bare 500.
+    if (isClassifiedEventHubsPlacementError(e)) {
+      return NextResponse.json({ ok: false, code: e.code, error: e.message }, { status: e.status });
+    }
     if (e instanceof EventHubsDataError) {
       return NextResponse.json({ ok: false, error: e.message }, { status: e.status });
     }
@@ -286,6 +292,12 @@ export const POST = withSession(async (req, { session, params }) => {
         : {}),
     });
   } catch (e: any) {
+    // #5614 item 5: classified Event Hubs placement errors (capacity exhausted /
+    // recorded namespace no longer configured / capacity unreadable) keep their
+    // stable code and TRUE message instead of a bare 500.
+    if (isClassifiedEventHubsPlacementError(e)) {
+      return NextResponse.json({ ok: false, code: e.code, error: e.message }, { status: e.status });
+    }
     if (e instanceof EventHubsDataError) {
       return NextResponse.json({ ok: false, error: e.message }, { status: e.status });
     }

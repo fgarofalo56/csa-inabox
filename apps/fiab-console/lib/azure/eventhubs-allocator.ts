@@ -92,6 +92,28 @@ export class EventHubsCapacityExhaustedError extends EventHubConsumerGroupCapErr
   }
 }
 
+export const EH_NAMESPACE_NOT_CONFIGURED = 'eventhubs_namespace_not_configured';
+
+/**
+ * The item records an Event Hubs namespace that is neither the main namespace
+ * nor in LOOM_EVENTHUB_SPILL_NAMESPACES. Falling back to main would silently
+ * orphan the item's data (its hub + consumer groups live in the recorded
+ * namespace), so this is a classified error, never a fallback. 409, not
+ * retryable: a retry changes nothing until the namespace is configured again.
+ */
+export class EventHubsNamespaceNotConfiguredError extends EventHubConsumerGroupCapError {
+  constructor(readonly namespace: string, readonly configured: string[]) {
+    super(namespace, 0, 0);
+    this.name = 'EventHubsNamespaceNotConfiguredError';
+    this.code = EH_NAMESPACE_NOT_CONFIGURED;
+    this.message =
+      `This eventstream's data is in Event Hubs namespace '${namespace}', which is no longer configured on this Console `
+      + `(configured: ${configured.length ? configured.map((n) => `'${n}'`).join(', ') : 'none'}; main namespace plus LOOM_EVENTHUB_SPILL_NAMESPACES). `
+      + 'Nothing was read or created, and the Console did NOT fall back to the main namespace because that would orphan the stream\'s hub and consumer groups. '
+      + `Remedy: restore '${namespace}' in LOOM_EVENTHUB_SPILL_NAMESPACES (keep eventHubSpillNamespaceCount at or above its previous value) and redeploy.`;
+  }
+}
+
 /**
  * The namespaces could not be READ, so capacity is UNKNOWN. Deliberately not a
  * capacity error: nothing was established about being full.
@@ -108,6 +130,14 @@ export class EventHubsCapacityUnreadableError extends Error {
     );
     this.name = 'EventHubsCapacityUnreadableError';
   }
+}
+
+/** True for the allocator's classified, TRUE-message errors (routes map them to their own status + code). */
+export function isClassifiedEventHubsPlacementError(e: unknown): e is Error & { code: string; status: number } {
+  const code = (e as { code?: unknown } | null)?.code;
+  return e instanceof Error
+    && (code === EH_CAPACITY_EXHAUSTED || code === EH_CAPACITY_UNREADABLE || code === EH_NAMESPACE_NOT_CONFIGURED)
+    && typeof (e as { status?: unknown }).status === 'number';
 }
 
 export interface EventHubsAllocatorDeps {
@@ -127,7 +157,7 @@ export interface EventHubAllocation {
   hub: string;
   /** `<hub>-out`, in the same namespace. */
   sinkHub: string;
-  /** True when the item's recorded placement was reused, nothing was read from ARM. */
+  /** True when the item's recorded hub was verified to exist and reused (never re-placed). */
   sticky: boolean;
   /** True when `hub` does not exist yet and the caller will create it. */
   hubIsNew: boolean;
@@ -161,8 +191,10 @@ function namespaceConfigs(main: EventHubsConfig, spill: readonly string[]): Even
 /**
  * The ARM coordinates for the item's recorded namespace, or the configured main
  * namespace when none is recorded. A recorded namespace that is neither main nor
- * a configured spill namespace is IGNORED (item state is user-writable: it must
- * not redirect the Console's ARM / data-plane token to an arbitrary namespace).
+ * a configured spill namespace THROWS `EventHubsNamespaceNotConfiguredError`
+ * (item state is user-writable: it must not redirect the Console's ARM /
+ * data-plane token to an arbitrary namespace, and a silent fall back to main
+ * would orphan the item's data).
  * Legacy and dedicated items record the main namespace, so they keep today's.
  */
 export function eventHubsConfigForItem(
@@ -172,16 +204,17 @@ export function eventHubsConfigForItem(
   const main = opts.main ?? readEventHubsConfig();
   const recorded = eventstreamRecordedNamespace(state);
   if (!recorded) return main;
-  const hit = namespaceConfigs(main, opts.spillNamespaces ?? spillNamespacesFromEnv())
-    .find((c) => c.namespace.toLowerCase() === recorded.toLowerCase());
-  return hit ?? main;
+  const all = namespaceConfigs(main, opts.spillNamespaces ?? spillNamespacesFromEnv());
+  const hit = all.find((c) => c.namespace.toLowerCase() === recorded.toLowerCase());
+  if (!hit) throw new EventHubsNamespaceNotConfiguredError(recorded, all.map((c) => c.namespace));
+  return hit;
 }
 
 /**
  * The namespace override for the DATA-PLANE client (send / peek): the item's
  * recorded namespace when it is main or a configured spill namespace, else
- * `undefined` (the client then uses its own env default and gates 503 itself
- * when none is configured - this helper never throws on a missing config).
+ * `undefined` when none is recorded. A recorded namespace that is no longer
+ * configured throws `EventHubsNamespaceNotConfiguredError` (never a fallback).
  */
 export function eventHubsNamespaceForItem(
   state: Record<string, unknown> | null | undefined,
@@ -192,6 +225,7 @@ export function eventHubsNamespaceForItem(
   const main = (opts.mainNamespace ?? process.env.LOOM_EVENTHUB_NAMESPACE ?? '').trim();
   const allowed = [main, ...(opts.spillNamespaces ?? spillNamespacesFromEnv())].filter(Boolean);
   const hit = allowed.find((n) => n.toLowerCase() === recorded.toLowerCase());
+  if (!hit) throw new EventHubsNamespaceNotConfiguredError(recorded, allowed);
   return hit;
 }
 
@@ -217,13 +251,20 @@ export async function allocateEventstreamHub(input: AllocateInput): Promise<Even
   const nsList = namespaceConfigs(main, spill);
 
   // 1. STICKY: already on one of this workspace's shared hubs -> never re-place.
+  //    Only an EXISTING recorded hub is reused: `transportHub` is user-writable,
+  //    so `<base>-9999` must never make the server create an arbitrary ordinal.
+  //    A recorded hub that does not exist falls through to normal placement.
+  //    A recorded namespace that is no longer configured THROWS (never main).
+  const deps = input.deps ?? realDeps;
   const recordedHub = eventstreamRecordedHub(input.state);
   if (recordedHub && sharedWorkspaceHubOrdinal(recordedHub, workspaceId) !== null) {
     const cfg = eventHubsConfigForItem(input.state, { main, spillNamespaces: spill });
-    return { namespace: cfg.namespace, cfg, hub: recordedHub, sinkHub: sinkHubForSharedHub(recordedHub), sticky: true, hubIsNew: false };
+    const existing = await guarded(cfg.namespace, () => deps.listHubs(cfg));
+    if (existing.some((h) => String(h.name || '').toLowerCase() === recordedHub.toLowerCase())) {
+      return { namespace: cfg.namespace, cfg, hub: recordedHub, sinkHub: sinkHubForSharedHub(recordedHub), sticky: true, hubIsNew: false };
+    }
   }
 
-  const deps = input.deps ?? realDeps;
   const slice = input.placement.consumerGroups;
   const needsSink = input.needsSinkHub === true;
 
@@ -238,7 +279,7 @@ export async function allocateEventstreamHub(input: AllocateInput): Promise<Even
         `This eventstream needs ${slice.length} consumer group(s) (one for its Stream Analytics input plus one per destination) and every Event Hub also holds $Default, `
         + `which exceeds the Standard-tier cap of ${EH_STANDARD_MAX_CONSUMER_GROUPS} consumer groups per event hub, so no single hub - shared or dedicated - can hold it. `
         + 'Remedy: remove destinations from this eventstream, or split it into two eventstreams. '
-        + 'Raising spillNamespaceCount does not help: all of an item\'s groups must be on one hub.',
+        + 'Raising eventHubSpillNamespaceCount does not help: all of an item\'s groups must be on one hub.',
     });
   }
 
@@ -297,7 +338,7 @@ export async function allocateEventstreamHub(input: AllocateInput): Promise<Even
           ? `The workspace's existing shared hub(s) cannot take its ${slice.length} consumer group(s) (Standard-tier cap ${EH_STANDARD_MAX_CONSUMER_GROUPS} per hub, $Default included; '${tripped!.hub}' holds ${tripped!.used}), and `
           : '')
         + `no Event Hubs namespace has room for a new hub${sinkNote}: ${counts} (Standard-tier cap ${EH_STANDARD_MAX_HUBS} hubs per namespace). `
-        + `Remedy: raise \`spillNamespaceCount\` in the Event Hubs bicep module (platform/fiab/bicep/modules/landing-zone/eventhubs.bicep, currently ${spill.length}) and redeploy so another namespace is added to LOOM_EVENTHUB_SPILL_NAMESPACES, `
+        + `Remedy: ${spill.length} spill namespace(s) are configured now; ` + 'raise the ROOT parameter `eventHubSpillNamespaceCount` (declared in platform/fiab/bicep/main.bicep, default 1, max 8; it is not set in any params/*.bicepparam file, so add `param eventHubSpillNamespaceCount = <n>` to the param file you deploy with, e.g. platform/fiab/bicep/params/commercial-full.bicepparam, or pass it on the command line) and redeploy so another namespace is added to LOOM_EVENTHUB_SPILL_NAMESPACES, '
         + 'or delete unused Event Hubs (legacy per-item hubs count against the cap). '
         + '"Dedicated Event Hub" for this eventstream also needs a free hub slot, so it helps only after one is freed.',
     });

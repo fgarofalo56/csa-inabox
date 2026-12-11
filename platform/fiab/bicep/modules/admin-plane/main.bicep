@@ -2342,10 +2342,12 @@ var byoAdfSub  = !empty(byoExisting.?adfSub ?? '') ? byoExisting.adfSub : subscr
 // Event Hubs navigator — reuse > provisioned DLZ namespace.
 var existingEventHubNamespace = byoExisting.?eventHubNamespace ?? ''
 var effEventHubNamespace = !empty(existingEventHubNamespace) ? existingEventHubNamespace : loomEventHubNamespace
-// Spill namespaces (names derived exactly as eventhubs.bicep names them).
+// Spill namespaces (names derived exactly as landing-zone/eventhubs.bicep names
+// them: spillBase keeps the 50-char namespace limit; keep the expressions identical).
+var effEventHubSpillBase = length(effEventHubNamespace) + 7 <= 50 ? effEventHubNamespace : '${take(effEventHubNamespace, 35)}${take(uniqueString(effEventHubNamespace), 6)}'
 var effEventHubSpillNamespaces = (empty(effEventHubNamespace) || !empty(existingEventHubNamespace) || loomEventHubSpillNamespaceCount < 1)
   ? ''
-  : join(map(range(1, loomEventHubSpillNamespaceCount), i => '${effEventHubNamespace}-spill${i}'), ',')
+  : join(map(range(1, loomEventHubSpillNamespaceCount), i => '${effEventHubSpillBase}-spill${i}'), ',')
 var effEventHubRg        = !empty(byoExisting.?eventHubRg ?? '') ? byoExisting.eventHubRg : (!empty(loomEventHubRg) ? loomEventHubRg : loomDlzRg)
 var byoEventHubSub       = !empty(byoExisting.?eventHubSub ?? '') ? byoExisting.eventHubSub : (!empty(loomEventHubSub) ? loomEventHubSub : subscription().subscriptionId)
 // Business-events Event Grid topic location — created in the DLZ RG /

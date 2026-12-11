@@ -41,7 +41,7 @@ import {
   EventHubsArmError,
 } from '@/lib/azure/eventhubs-client';
 import { readEventHubsDataConfig } from '@/lib/azure/eventhubs-data-client';
-import { allocateEventstreamHub, eventHubsConfigForItem } from '@/lib/azure/eventhubs-allocator';
+import { allocateEventstreamHub, eventHubsConfigForItem, isClassifiedEventHubsPlacementError } from '@/lib/azure/eventhubs-allocator';
 import { getIoTHubEhEndpoint, iotHubConfigGate, IoTHubArmError } from '@/lib/azure/iothub-client';
 import {
   adfConfigGate,
@@ -491,6 +491,12 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
 
     return NextResponse.json({ ok: true, endpoint, ...(hint ? { hint } : {}), ...(adf ? { adf } : {}) });
   } catch (e: any) {
+    // #5614 item 5: classified Event Hubs placement errors (capacity exhausted /
+    // recorded namespace no longer configured / capacity unreadable) keep their
+    // stable code and TRUE message instead of a bare 500.
+    if (isClassifiedEventHubsPlacementError(e)) {
+      return NextResponse.json({ ok: false, code: e.code, error: e.message }, { status: e.status });
+    }
     if (e instanceof IoTHubArmError || e instanceof EventHubsArmError) {
       return NextResponse.json({ ok: false, error: e.message }, { status: e.status });
     }
