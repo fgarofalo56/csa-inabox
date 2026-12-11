@@ -8,15 +8,17 @@ import { clientFetch } from '@/lib/client-fetch';
  *
  * Tabs:
  *   Runtime          → Spark version + node family
- *   Compute          → node size, autoscale / fixed count, auto-pause,
- *                       session-level packages
+ *   Compute          → node size, autoscale / fixed count, auto-pause —
+ *                       editable for a DEDICATED pool target only (#5614)
  *   Public libraries → pip (requirements.txt) or conda (environment.yml) +
  *                       import-check modules
  *   Custom libraries → upload .whl / .jar (staged to ADLS), list + delete
  *   Spark properties → spark-defaults.conf key/value grid
  *
- * Persistent footer: target-pool picker + Publish (bakes the spec into the
- * Synapse Spark pool via ARM) with live status, Validate import (live Livy
+ * Persistent footer: publish-target choice — "Session (default)" records the
+ * environment and applies it to attached sessions without reconfiguring any
+ * shared pool; "Dedicated pool" (opt-in, cost-bearing) bakes it into a pool of
+ * its own via ARM — + Publish with live status, Validate import (live Livy
  * session that pip-installs + imports the packages — the importability
  * receipt), and Attach (wires the env onto notebooks + Spark job definitions).
  *
@@ -27,11 +29,11 @@ import { clientFetch } from '@/lib/client-fetch';
 
 import {
   Subtitle2, Caption1, Body1, Input, Dropdown, Option, Button, Badge, Textarea,
-  Switch, Checkbox,
-  MessageBar, MessageBarBody, MessageBarTitle, Spinner,
+  Switch, Checkbox, Field, Radio, RadioGroup,
+  MessageBar, MessageBarBody, MessageBarTitle, MessageBarActions, Spinner,
   Table, TableHeader, TableRow, TableHeaderCell, TableBody, TableCell,
   Tab, TabList,
-  makeStyles, mergeClasses, tokens,
+  makeStyles, tokens,
 } from '@fluentui/react-components';
 import {
   ArrowUpload20Regular, Delete20Regular, Rocket20Regular, Beaker20Regular, Link20Regular,
@@ -75,7 +77,12 @@ const useLocalStyles = makeStyles({
     display: 'flex', alignItems: 'center', gap: tokens.spacingHorizontalS,
     color: tokens.colorBrandForeground1,
   },
-  poolField: { maxWidth: '320px' },
+  sessionReqHint: { color: tokens.colorPaletteMarigoldForeground2 },
+  notAppliedList: { margin: 0, paddingLeft: tokens.spacingHorizontalXL, overflowWrap: 'anywhere' },
+  targetGroup: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalS, minWidth: 0 },
+  targetOption: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalXXS, minWidth: 0 },
+  hint: { color: tokens.colorNeutralForeground3, paddingLeft: tokens.spacingHorizontalXXL },
+  costHint: { color: tokens.colorPaletteMarigoldForeground2, paddingLeft: tokens.spacingHorizontalXXL },
   teachWrap: {
     paddingTop: tokens.spacingVerticalL,
     paddingLeft: tokens.spacingHorizontalL,
@@ -106,7 +113,7 @@ const SPARK_VERSIONS = [
 ];
 
 interface CustomLib { name: string; path: string; containerName?: string; type?: string; size?: number; uploadedAt?: string }
-interface PoolDTO { name: string; properties?: { sparkVersion?: string } }
+type PublishTarget = 'session' | 'dedicated';
 interface AttachCandidate { id: string; itemType: string; displayName: string; attached: boolean }
 
 function ErrBar({ error }: { error: string | null }) {
@@ -137,7 +144,6 @@ export function SparkEnvironmentEditor({ item, id }: { item: FabricItemType; id:
   const [maxNodeCount, setMaxNodeCount] = useState(10);
   const [autoPauseEnabled, setAutoPauseEnabled] = useState(true);
   const [autoPauseDelay, setAutoPauseDelay] = useState(15);
-  const [sessionLevelPackages, setSessionLevelPackages] = useState(true);
   const [requirementsType, setRequirementsType] = useState<'pip' | 'conda'>('pip');
   const [requirementsContent, setRequirementsContent] = useState('');
   const [importChecksText, setImportChecksText] = useState('');
@@ -148,10 +154,13 @@ export function SparkEnvironmentEditor({ item, id }: { item: FabricItemType; id:
   const [publishedToPool, setPublishedToPool] = useState<string | null>(null);
   const [publishedAt, setPublishedAt] = useState<string | null>(null);
   const [publishStatus, setPublishStatus] = useState<string | null>(null);
+  const [publishedTarget, setPublishedTarget] = useState<PublishTarget | null>(null);
+  // #5614 — what the last session-level publish could NOT apply (wheels,
+  // requirements.txt / environment.yml). Shown as a warning, never as success.
+  const [notAppliedAtSession, setNotAppliedAtSession] = useState<string[]>([]);
 
-  // --- pools / footer ---
-  const [pools, setPools] = useState<PoolDTO[]>([]);
-  const [targetPool, setTargetPool] = useState('');
+  // --- publish target (#5614): session-level by default, dedicated on opt-in ---
+  const [target, setTarget] = useState<PublishTarget>('session');
   const [applyCompute, setApplyCompute] = useState(true);
 
   // --- ui flags ---
@@ -184,7 +193,6 @@ export function SparkEnvironmentEditor({ item, id }: { item: FabricItemType; id:
     setMaxNodeCount(Number(s.maxNodeCount) || 10);
     setAutoPauseEnabled(s.autoPauseEnabled !== false);
     setAutoPauseDelay(Number(s.autoPauseDelay) || 15);
-    setSessionLevelPackages(s.sessionLevelPackagesEnabled !== false);
     setRequirementsType(s.requirementsType === 'conda' ? 'conda' : 'pip');
     setRequirementsContent(s.requirementsContent || '');
     setImportChecksText(Array.isArray(s.importChecks) ? s.importChecks.join('\n') : '');
@@ -193,8 +201,9 @@ export function SparkEnvironmentEditor({ item, id }: { item: FabricItemType; id:
     setPublishedToPool(s.publishedToPool || null);
     setPublishedAt(s.publishedAt || null);
     setPublishStatus(s.publishStatus || null);
-    if (s.publishedToPool && !targetPool) setTargetPool(s.publishedToPool);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    const pt: PublishTarget | null = s.publishTarget === 'dedicated' ? 'dedicated' : s.publishTarget === 'session' ? 'session' : null;
+    setPublishedTarget(pt);
+    if (pt) setTarget(pt);
   }, []);
 
   const reload = useCallback(async () => {
@@ -212,17 +221,6 @@ export function SparkEnvironmentEditor({ item, id }: { item: FabricItemType; id:
 
   useEffect(() => { reload(); }, [reload]);
 
-  // load pools
-  useEffect(() => {
-    (async () => {
-      try {
-        const r = await clientFetch('/api/items/synapse-spark-pool/list');
-        const j = await r.json();
-        if (j.ok) setPools(j.pools || []);
-      } catch { /* surfaced via publish action */ }
-    })();
-  }, []);
-
   const buildState = useCallback(() => {
     let sparkProperties: Record<string, string> = {};
     try { sparkProperties = JSON.parse(sparkPropsJson || '{}'); } catch { sparkProperties = {}; }
@@ -232,13 +230,12 @@ export function SparkEnvironmentEditor({ item, id }: { item: FabricItemType; id:
       sparkVersion, nodeSizeFamily, nodeSize,
       autoscaleEnabled, nodeCount, minNodeCount, maxNodeCount,
       autoPauseEnabled, autoPauseDelay,
-      sessionLevelPackagesEnabled: sessionLevelPackages,
       requirementsType, requirementsContent,
       importChecks,
       sparkProperties,
     };
   }, [sparkPropsJson, importChecksText, sparkVersion, nodeSizeFamily, nodeSize, autoscaleEnabled,
-      nodeCount, minNodeCount, maxNodeCount, autoPauseEnabled, autoPauseDelay, sessionLevelPackages,
+      nodeCount, minNodeCount, maxNodeCount, autoPauseEnabled, autoPauseDelay,
       requirementsType, requirementsContent]);
 
   const save = useCallback(async (): Promise<boolean> => {
@@ -301,35 +298,53 @@ export function SparkEnvironmentEditor({ item, id }: { item: FabricItemType; id:
   };
 
   // --- publish ---
+  // #5614 — session-level by default (no pool is reconfigured); a dedicated pool
+  // only when the user opts in. Compute applies only to the dedicated pool.
   const publish = useCallback(async () => {
-    if (!targetPool) { setErr('Select a target Spark pool first.'); return; }
-    setBusy(true); setErr(null); setMsg(null);
+    setBusy(true); setErr(null); setMsg(null); setNotAppliedAtSession([]);
     try {
       if (dirty) { const ok = await save(); if (!ok) return; }
       const r = await clientFetch(`/api/spark-environment/${encodeURIComponent(id)}/publish`, {
         method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ poolName: targetPool, applyCompute }),
+        body: JSON.stringify(target === 'dedicated' ? { target, applyCompute } : { target }),
       });
       const j = await r.json();
       if (!j.ok) { setErr(j.hint ? `${j.error} — ${j.hint}` : (j.error || 'publish failed')); return; }
-      setPublishedToPool(j.poolName);
+      setPublishedTarget(j.target === 'dedicated' ? 'dedicated' : 'session');
+      setPublishedToPool(j.target === 'dedicated' ? j.poolName : null);
       setPublishedAt(j.publishedAt);
       setPublishStatus(j.publishStatus);
-      setMsg(j.hint || `Published to "${j.poolName}" (${j.provisioningState}).`);
+      const notApplied: string[] = Array.isArray(j.notAppliedAtSessionLevel)
+        ? j.notAppliedAtSessionLevel.filter((x: unknown): x is string => typeof x === 'string')
+        : [];
+      setNotAppliedAtSession(j.target === 'dedicated' ? [] : notApplied);
+      const slp = j.sessionLevelPackagesEnabledWrite?.pool
+        ? ` Session-level packages were enabled on pool "${j.sessionLevelPackagesEnabledWrite.pool}".`
+        : '';
+      // A session publish that skipped packages is NOT a plain success — the
+      // warning bar in the footer carries it instead of the green message.
+      setMsg(j.target === 'dedicated'
+        ? (j.hint || `Published to dedicated pool "${j.poolName}" (${j.provisioningState}).`)
+        : (notApplied.length ? null : `${j.hint || 'Published at session level.'}${slp}`));
+      // The publish receipt lives in server-owned state.provisioning — re-read
+      // it so the next Save round-trips the CURRENT receipt, not a stale one.
+      await reload();
     } catch (e: any) { setErr(e?.message || String(e)); }
     finally { setBusy(false); }
-  }, [targetPool, applyCompute, dirty, id, save]);
+  }, [target, applyCompute, dirty, id, save, reload]);
 
   // --- validate import (live Livy session, polled) ---
+  // Runs on the environment's dedicated pool once it has one; otherwise on the
+  // platform's default pool (the server resolves it). Never reconfigures a pool.
+  const validatePool = target === 'dedicated' && publishedTarget === 'dedicated' ? publishedToPool : null;
   const validate = useCallback(async () => {
-    if (!targetPool) { setErr('Select a target Spark pool first.'); return; }
     setValidateBusy(true); setErr(null); setValidateOutput(null); setValidateImportable(undefined);
     setValidateStatus('starting session…');
     try {
       if (dirty) { const ok = await save(); if (!ok) { setValidateBusy(false); return; } }
       const r = await clientFetch(`/api/spark-environment/${encodeURIComponent(id)}/validate`, {
         method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ poolName: targetPool }),
+        body: JSON.stringify(validatePool ? { poolName: validatePool } : {}),
       });
       const j = await r.json();
       if (!j.ok) { setErr(j.error || 'validate failed'); setValidateBusy(false); setValidateStatus(null); return; }
@@ -357,7 +372,7 @@ export function SparkEnvironmentEditor({ item, id }: { item: FabricItemType; id:
       }
     } catch (e: any) { setErr(e?.message || String(e)); }
     finally { setValidateBusy(false); setValidateStatus(null); }
-  }, [targetPool, dirty, id, save]);
+  }, [validatePool, dirty, id, save]);
 
   // --- attach ---
   const loadCandidates = useCallback(async () => {
@@ -391,11 +406,11 @@ export function SparkEnvironmentEditor({ item, id }: { item: FabricItemType; id:
         { label: dirty ? 'Save' : 'Saved', onClick: (dirty && !busy) ? save : undefined, disabled: !dirty || busy },
       ]},
       { label: 'Publish', actions: [
-        { label: busy ? 'Publishing…' : 'Publish', onClick: (!busy && targetPool) ? publish : undefined, disabled: busy || !targetPool, title: !targetPool ? 'Select a target pool' : 'Bake config into the Spark pool' },
-        { label: 'Validate import', onClick: (!validateBusy && targetPool) ? validate : undefined, disabled: validateBusy || !targetPool },
+        { label: busy ? 'Publishing…' : 'Publish', onClick: !busy ? publish : undefined, disabled: busy, title: target === 'dedicated' ? 'Bake the environment into its own dedicated Spark pool' : 'Publish at session level (no shared pool is reconfigured)' },
+        { label: 'Validate import', onClick: !validateBusy ? validate : undefined, disabled: validateBusy },
       ]},
     ]},
-  ], [dirty, busy, targetPool, validateBusy, save, publish, validate]);
+  ], [dirty, busy, target, validateBusy, save, publish, validate]);
 
   // SC-9 — publish the ribbon actions (Save, Publish, Validate import) to the
   // shared command registry so the in-ribbon Ctrl+Q / Alt+Q CommandSearch can
@@ -421,7 +436,7 @@ export function SparkEnvironmentEditor({ item, id }: { item: FabricItemType; id:
           <TeachingBanner
             surfaceKey="spark-environment-teach"
             title="Bundle your Spark runtime, libraries & config"
-            message="A Spark environment captures the runtime version, compute sizing, public libraries (pip / conda), custom libraries (.whl / .jar), and Spark properties — then Publish bakes the spec onto a Synapse Spark pool and Attach wires it onto notebooks and job definitions. Azure-native; no Fabric capacity required."
+            message="A Spark environment captures the runtime version, compute sizing, public libraries (pip / conda), custom libraries (.whl / .jar), and Spark properties. Publish applies it at session level by default — attached notebooks and job definitions pick it up when their next Spark session starts, and no shared pool is changed — or, on opt-in, bakes it into a dedicated pool of its own. Azure-native; no Fabric capacity required."
             learnMoreHref="https://learn.microsoft.com/azure/synapse-analytics/spark/apache-spark-azure-create-spark-configuration"
           />
         </div>
@@ -473,6 +488,20 @@ export function SparkEnvironmentEditor({ item, id }: { item: FabricItemType; id:
           {tab === 'compute' && (
             <>
               <SectionHeader icon={<Server20Regular />}>Compute</SectionHeader>
+              {target !== 'dedicated' ? (
+                <MessageBar intent="info">
+                  <MessageBarBody>
+                    <MessageBarTitle>Compute applies to a dedicated pool only</MessageBarTitle>
+                    This environment publishes at session level, so it runs on the workspace&apos;s shared Spark pool
+                    with each notebook&apos;s own session sizing — the shared pool&apos;s nodes are never changed.
+                    Choose <strong>Dedicated pool</strong> under Publish to size a pool of its own.
+                  </MessageBarBody>
+                  <MessageBarActions>
+                    <Button size="small" onClick={() => setTarget('dedicated')}>Use a dedicated pool</Button>
+                  </MessageBarActions>
+                </MessageBar>
+              ) : (
+              <>
               <div className={styles.row}>
                 <div className={styles.field}>
                   <Caption1>Node size</Caption1>
@@ -517,8 +546,11 @@ export function SparkEnvironmentEditor({ item, id }: { item: FabricItemType; id:
                   </div>
                 </div>
               )}
-              <Switch checked={sessionLevelPackages} label="Session-level packages (allow %pip / %conda in sessions)"
-                onChange={(_, d) => { setSessionLevelPackages(!!d.checked); markDirty(); }} />
+              <Caption1 className={styles.hint}>
+                Session-level packages (%pip / %conda) are always enabled on the dedicated pool.
+              </Caption1>
+              </>
+              )}
             </>
           )}
 
@@ -536,6 +568,11 @@ export function SparkEnvironmentEditor({ item, id }: { item: FabricItemType; id:
                   </Dropdown>
                 </div>
               </div>
+              {target === 'session' && (
+                <Caption1 className={styles.sessionReqHint}>
+                  Requirements are not applied at session level. Choose Dedicated pool, or run %pip install in the session.
+                </Caption1>
+              )}
               <Caption1>{requirementsType === 'conda'
                 ? 'Conda environment.yml — packages resolved from conda-forge at session start.'
                 : 'requirements.txt — one PyPI spec per line (e.g. pandas==2.2.2).'}</Caption1>
@@ -563,7 +600,7 @@ export function SparkEnvironmentEditor({ item, id }: { item: FabricItemType; id:
             <>
               <SectionHeader icon={<Library20Regular />}>Custom libraries</SectionHeader>
               <Caption1>Upload <code>.whl</code> or <code>.jar</code> files. They are staged to the
-                ADLS <code>landing</code> container and referenced as pool custom libraries on publish.</Caption1>
+                ADLS <code>landing</code> container and published with the environment (a .jar applies per session; a .whl needs a dedicated pool or %pip).</Caption1>
               <input ref={fileRef} type="file" accept=".whl,.jar" style={{ display: 'none' }} onChange={onFileChange} />
               <div className={styles.toolbar}>
                 <Button appearance="primary" icon={<ArrowUpload20Regular />} onClick={onPickFile} disabled={uploading}>
@@ -575,7 +612,7 @@ export function SparkEnvironmentEditor({ item, id }: { item: FabricItemType; id:
                 <EmptyState
                   icon={<Library20Regular />}
                   title="No custom libraries yet"
-                  body="Upload a .whl or .jar to stage it to the ADLS landing container; it is referenced as a pool custom library on publish."
+                  body="Upload a .whl or .jar to stage it to the ADLS landing container; it is published with the environment."
                   primaryAction={{ label: 'Upload .whl / .jar', onClick: onPickFile }}
                 />
               ) : (
@@ -613,7 +650,7 @@ export function SparkEnvironmentEditor({ item, id }: { item: FabricItemType; id:
           {tab === 'spark-props' && (
             <>
               <SectionHeader icon={<Settings20Regular />}>Spark properties</SectionHeader>
-              <Caption1>Key/value pairs written to <code>spark-defaults.conf</code> and baked onto the pool.</Caption1>
+              <Caption1>Key/value pairs written to <code>spark-defaults.conf</code> applied to attached sessions on publish (or baked into the dedicated pool).</Caption1>
               <KeyValueGrid value={sparkPropsJson} onChange={(v) => { setSparkPropsJson(v); markDirty(); }}
                 keyLabel="Property" valueLabel="Value"
                 keyPlaceholder="spark.sql.shuffle.partitions" valuePlaceholder="200" addLabel="Add property" />
@@ -626,42 +663,79 @@ export function SparkEnvironmentEditor({ item, id }: { item: FabricItemType; id:
         {/* ---- Publish / Validate / Attach footer ---- */}
         <div className={styles.footer}>
           <SectionHeader icon={<CloudArrowUp20Regular />}>Publish</SectionHeader>
-          <div className={styles.toolbar}>
-            <div className={mergeClasses(styles.field, styles.poolField)}>
-              <Caption1>Target Spark pool</Caption1>
-              <Dropdown value={targetPool} selectedOptions={targetPool ? [targetPool] : []}
-                onOptionSelect={(_, d) => setTargetPool(d.optionValue || '')}>
-                {pools.length === 0 && <Option value="">(no pools — check LOOM_SYNAPSE_WORKSPACE)</Option>}
-                {pools.map((p) => (
-                  <Option key={p.name} value={p.name}>
-                    {p.properties?.sparkVersion ? `${p.name} (Spark ${p.properties.sparkVersion})` : p.name}
-                  </Option>
-                ))}
-              </Dropdown>
-            </div>
-            <Checkbox checked={applyCompute} label="Apply compute settings to pool"
+          <Field label="Publish target">
+            <RadioGroup value={target} onChange={(_, d) => setTarget(d.value === 'dedicated' ? 'dedicated' : 'session')}
+              className={styles.targetGroup} aria-label="Publish target">
+              <div className={styles.targetOption}>
+                <Radio value="session" label="Session (default)" />
+                <Caption1 className={styles.hint}>
+                  Attached notebooks and Spark job definitions apply this environment&apos;s Spark properties and
+                  JARs when their next session starts. No shared pool is reconfigured. Loom does not install
+                  Python packages at session level — run %pip install in your own session, or choose
+                  Dedicated pool.
+                </Caption1>
+              </div>
+              <div className={styles.targetOption}>
+                <Radio value="dedicated" label="Dedicated pool" />
+                <Caption1 className={styles.hint}>
+                  Creates a Synapse Spark pool of its own for this environment, with its libraries, Spark
+                  properties and compute baked in. Attached notebooks default to it.
+                </Caption1>
+                <Caption1 className={styles.costHint}>
+                  Cost: a dedicated pool bills its own vCore-hours whenever it runs, and each session after
+                  auto-pause pays a cold start.
+                </Caption1>
+              </div>
+            </RadioGroup>
+          </Field>
+          {target === 'dedicated' && (
+            <Checkbox checked={applyCompute} label="Apply compute settings to the dedicated pool"
               onChange={(_, d) => setApplyCompute(!!d.checked)} />
-          </div>
+          )}
           <div className={styles.toolbar}>
-            <Button appearance="primary" icon={<Rocket20Regular />} onClick={publish} disabled={busy || !targetPool}>
+            <Button appearance="primary" icon={<Rocket20Regular />} onClick={publish} disabled={busy}>
               {busy ? 'Publishing…' : 'Publish'}
             </Button>
-            <Button icon={<Beaker20Regular />} onClick={validate} disabled={validateBusy || !targetPool}>
+            <Button icon={<Beaker20Regular />} onClick={validate} disabled={validateBusy}>
               {validateBusy ? 'Validating…' : 'Validate import'}
             </Button>
             {dirty && <Badge appearance="outline" color="warning">unsaved</Badge>}
             {(busy || validateBusy) && <Spinner size="tiny" />}
           </div>
 
-          {publishedToPool && (
+          {publishedTarget === 'dedicated' && publishedToPool && (
             <MessageBar intent={publishStatus === 'succeeded' ? 'success' : 'warning'}>
               <MessageBarBody>
                 <MessageBarTitle>
                   {publishStatus === 'succeeded' ? 'Published' : 'Publishing (async)'}
                 </MessageBarTitle>
-                Pool <strong>{publishedToPool}</strong>
+                Dedicated pool <strong>{publishedToPool}</strong>
                 {publishedAt && ` · ${new Date(publishedAt).toLocaleString()}`}
                 {publishStatus !== 'succeeded' && ' · pool is installing libraries — this can take several minutes.'}
+              </MessageBarBody>
+            </MessageBar>
+          )}
+          {publishedTarget === 'session' && publishedAt && notAppliedAtSession.length > 0 && (
+            <MessageBar intent="warning">
+              <MessageBarBody>
+                <MessageBarTitle>Published at session level — some libraries were not applied</MessageBarTitle>
+                Spark properties and JARs apply when the next session starts, but Loom does not install these at
+                session level:
+                <ul className={styles.notAppliedList}>
+                  {notAppliedAtSession.map((entry) => <li key={entry}>{entry}</li>)}
+                </ul>
+                Choose a dedicated pool, or run %pip install in your session.
+              </MessageBarBody>
+              <MessageBarActions>
+                <Button size="small" onClick={() => setTarget('dedicated')}>Use a dedicated pool</Button>
+              </MessageBarActions>
+            </MessageBar>
+          )}
+          {publishedTarget === 'session' && publishedAt && notAppliedAtSession.length === 0 && (
+            <MessageBar intent="success">
+              <MessageBarBody>
+                <MessageBarTitle>Published at session level</MessageBarTitle>
+                {new Date(publishedAt).toLocaleString()} · applies to attached items when their next Spark session starts.
               </MessageBarBody>
             </MessageBar>
           )}
@@ -688,8 +762,8 @@ export function SparkEnvironmentEditor({ item, id }: { item: FabricItemType; id:
             <Button icon={<Link20Regular />} onClick={loadCandidates} disabled={busy}>
               {candidates === null ? 'Load items' : 'Refresh items'}
             </Button>
-            {!publishedToPool && candidates !== null && (
-              <Caption1>Publish first so attached items default to the published pool.</Caption1>
+            {!publishedTarget && candidates !== null && (
+              <Caption1>Publish first: attached items apply the PUBLISHED environment, not unsaved drafts.</Caption1>
             )}
           </div>
           {candidates && candidates.length === 0 && (

@@ -6,16 +6,21 @@
  *          the tenant, each flagged with whether it's attached to THIS env.
  *
  *   POST /api/spark-environment/[id]/attach   body { targetType, targetId, attach }
- *        → when attach=true: stamps state.environmentId + state.environmentPool
- *          (the env's published pool) onto the target so it defaults to the
- *          published runtime; when attach=false: clears them. Keeps the env's
+ *        → when attach=true: stamps state.environmentId onto the target, plus
+ *          state.environmentPool / preferredPool when the env was published to
+ *          a DEDICATED pool; when attach=false: clears them. Keeps the env's
  *          state.attachedItemIds in sync.
+ *
+ * `state.environmentId` is READ at run time (#5614): the notebook run route and
+ * the Spark job definition submit route resolve it through
+ * lib/spark/spark-environment-session.ts and fold the environment's published
+ * Spark conf + JARs into the session / batch conf (same workspace only).
  *
  * Real Cosmos writes on both sides — no Microsoft Fabric dependency.
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { withSession } from '@/lib/api/route-toolkit';
 import { loadOwnedItem, listOwnedItems, updateOwnedItem, jerr } from '@/app/api/items/_lib/item-crud';
 
 export const runtime = 'nodejs';
@@ -25,10 +30,8 @@ const ITEM_TYPE = 'spark-environment';
 const ATTACHABLE = ['notebook', 'spark-job-definition'] as const;
 type Attachable = (typeof ATTACHABLE)[number];
 
-export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return jerr('unauthenticated', 401);
-  const id = (await ctx.params).id;
+export const GET = withSession<{ id: string }>(async (_req: NextRequest, { session, params }) => {
+  const id = params.id;
   try {
     const env = await loadOwnedItem(id, ITEM_TYPE, session.claims.oid);
     if (!env) return jerr('not found', 404);
@@ -52,12 +55,10 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string
   } catch (e: any) {
     return jerr(e?.message || String(e), 502);
   }
-}
+});
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return jerr('unauthenticated', 401);
-  const id = (await ctx.params).id;
+export const POST = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
+  const id = params.id;
   const body = await req.json().catch(() => ({}));
   const targetType = (body?.targetType || '').toString() as Attachable;
   const targetId = (body?.targetId || '').toString();
@@ -103,4 +104,4 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   } catch (e: any) {
     return jerr(e?.message || String(e), 502);
   }
-}
+});

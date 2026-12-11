@@ -284,7 +284,15 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       // leasable and every first run cold-starts). A genuinely custom config gets
       // its own distinct key → its own correctly-sized session.
       const { computeEffectiveSizing } = await import('@/lib/spark/spark-sizing');
-      const { sizing, sizingKey } = computeEffectiveSizing(rawCfg, laConf);
+      // #5614 — the Spark environment ATTACHED to this notebook applies at
+      // session level. Its id comes from the notebook's STORED state (never the
+      // request body), and the environment must be in this notebook's
+      // workspace. Precedence: LA defaults < environment < the caller's
+      // sessionConfig / %%configure conf. Never throws; a refusal or a missing
+      // environment applies nothing and is disclosed in the response.
+      const { resolveSessionEnvironment } = await import('@/lib/spark/spark-environment-session');
+      const sparkEnv = await resolveSessionEnvironment({ id: nb.id, workspaceId: nb.workspaceId, state });
+      const { sizing, sizingKey } = computeEffectiveSizing(rawCfg, laConf, sparkEnv.applied ? sparkEnv.conf : undefined);
 
       // REUSE an existing live Livy session for this pool+kind instead of
       // creating a new one per cell. A Synapse Spark pool cold-starts in
@@ -336,6 +344,8 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
               // PERF-4.4 — attribute this session demand to the workspace so the
               // usage-learning schedule is per-workspace tunable.
               workspaceId,
+              // #5614 — environment-bearing sessions warm in their own group.
+              ...(sparkEnv.applied && sparkEnv.environmentId ? { environmentId: sparkEnv.environmentId } : {}),
             });
             if (lease && typeof lease.sessionId === 'number') {
               sessionId = lease.sessionId; sessState = 'idle';
@@ -459,6 +469,18 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
         // start). Surfaced so the editor can show "warm session ready ⚡".
         fromWarmPool: fromPool,
         compute: { kind: 'synapse-spark', pool },
+        // #5614 — what the attached Spark environment contributed (or why not).
+        ...(sparkEnv.environmentId
+          ? {
+              environment: {
+                id: sparkEnv.environmentId,
+                applied: sparkEnv.applied,
+                confKeys: Object.keys(sparkEnv.conf),
+                ...(sparkEnv.notApplied.length ? { notApplied: sparkEnv.notApplied } : {}),
+                ...(sparkEnv.reason ? { reason: sparkEnv.reason } : {}),
+              },
+            }
+          : {}),
         cellId: cellId || null,
         // Honest receipt: the real Livy session-create body that provisioned
         // (or is reusing) this session — `numExecutors` here is what the Spark

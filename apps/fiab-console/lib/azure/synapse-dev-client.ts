@@ -333,9 +333,12 @@ export interface SparkPool {
     sessionLevelPackagesEnabled?: boolean;
     isComputeIsolationEnabled?: boolean;
     dynamicExecutorAllocation?: { enabled: boolean; minExecutors?: number; maxExecutors?: number };
+    [extra: string]: unknown;
   };
+  tags?: Record<string, string>;
 }
 
+// #5614 spark-environment pool ops (tag + session-level flag) live in ./synapse-spark-pool-ops.ts.
 export async function listSparkPools(): Promise<SparkPool[]> {
   const r = await callArm(`${armBase()}/bigDataPools?api-version=${ARM_API}`);
   const body = await jsonOrThrow<{ value: SparkPool[] }>(r, 'listSparkPools');
@@ -348,10 +351,13 @@ export async function getSparkPool(name: string): Promise<SparkPool> {
 }
 
 export async function upsertSparkPool(name: string, spec: Partial<SparkPool>): Promise<SparkPool> {
-  const body = {
+  const body: Record<string, unknown> = {
     location: spec.location || 'eastus2',
     properties: spec.properties || {},
   };
+  // A PUT replaces the resource, tags included: send them whenever the caller
+  // has them, or an update would silently strip the pool's tags.
+  if (spec.tags && Object.keys(spec.tags).length) body.tags = spec.tags;
   const r = await callArm(`${armBase()}/bigDataPools/${name}?api-version=${ARM_API}`, {
     method: 'PUT',
     body: JSON.stringify(body),
