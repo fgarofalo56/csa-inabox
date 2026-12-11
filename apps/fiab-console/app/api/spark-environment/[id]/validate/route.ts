@@ -1,7 +1,7 @@
 /**
  * Live validation that the spark-environment's libraries are importable.
  *
- *   POST /api/spark-environment/[id]/validate   body { poolName }
+ *   POST /api/spark-environment/[id]/validate   body { poolName? }  (default pool when omitted)
  *        → creates a Livy interactive session on the pool, stores the
  *          bootstrap code keyed by runId, returns { runId } immediately
  *          (Spark cold-start exceeds the 30s Front Door budget, so we poll).
@@ -83,10 +83,15 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   if (!session) return jerr('unauthenticated', 401);
   const id = (await ctx.params).id;
   const body = await req.json().catch(() => ({}));
-  const poolName = (body?.poolName || '').toString().trim();
-  if (!poolName) return jerr('poolName is required', 400);
+  const requestedPool = (body?.poolName || '').toString().trim();
 
   try {
+    // #5614 — a session-level environment has no pool of its own, so with no
+    // poolName the validation session runs on the platform's default pool
+    // (verified against the workspace's ARM pool list). Validation only starts
+    // a Livy session; it never reconfigures a pool.
+    const { resolveSparkPoolOrThrow } = await import('@/lib/azure/spark-pool-resolver');
+    const poolName = (await resolveSparkPoolOrThrow(requestedPool || null)).pool;
     const item = await loadOwnedItem(id, ITEM_TYPE, session.claims.oid);
     if (!item) return jerr('not found', 404);
     const s: any = item.state || {};

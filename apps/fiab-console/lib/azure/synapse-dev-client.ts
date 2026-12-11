@@ -333,8 +333,17 @@ export interface SparkPool {
     sessionLevelPackagesEnabled?: boolean;
     isComputeIsolationEnabled?: boolean;
     dynamicExecutorAllocation?: { enabled: boolean; minExecutors?: number; maxExecutors?: number };
+    [extra: string]: unknown;
   };
+  tags?: Record<string, string>;
 }
+
+/**
+ * Tag a Loom spark-environment stamps on the DEDICATED pool it creates
+ * (#5614). Its value is the environment item id; publish refuses to write any
+ * pool whose tag does not name the publishing item.
+ */
+export const SPARK_ENVIRONMENT_POOL_TAG = 'loom-spark-environment';
 
 export async function listSparkPools(): Promise<SparkPool[]> {
   const r = await callArm(`${armBase()}/bigDataPools?api-version=${ARM_API}`);
@@ -348,15 +357,44 @@ export async function getSparkPool(name: string): Promise<SparkPool> {
 }
 
 export async function upsertSparkPool(name: string, spec: Partial<SparkPool>): Promise<SparkPool> {
-  const body = {
+  const body: Record<string, unknown> = {
     location: spec.location || 'eastus2',
     properties: spec.properties || {},
   };
+  // A PUT replaces the resource, tags included: send them whenever the caller
+  // has them, or an update would silently strip the pool's tags.
+  if (spec.tags && Object.keys(spec.tags).length) body.tags = spec.tags;
   const r = await callArm(`${armBase()}/bigDataPools/${name}?api-version=${ARM_API}`, {
     method: 'PUT',
     body: JSON.stringify(body),
   });
   return jsonOrThrow<SparkPool>(r, `upsertSparkPool(${name})`);
+}
+
+/**
+ * The ONE write a default (session-level) spark-environment publish may make to
+ * a SHARED Spark pool (#5614): flip `sessionLevelPackagesEnabled` from false to
+ * true. Purely additive — the caller passes the pool it just read, and the PUT
+ * sends that document back verbatim (location, tags, every property) with only
+ * this flag changed, so no library, conf or compute setting is removed or
+ * replaced. ARM's bigDataPools PATCH is documented for `tags` only, which is
+ * why this is a read-modify-PUT rather than a property PATCH.
+ *
+ * Property name: `properties.sessionLevelPackagesEnabled` on
+ * Microsoft.Synapse/workspaces/bigDataPools@2021-06-01, the same key this
+ * repo's pool bicep sets (platform/fiab/bicep/modules/landing-zone/synapse.bicep).
+ */
+export async function enableSessionLevelPackages(name: string, current: SparkPool): Promise<SparkPool> {
+  const body: Record<string, unknown> = {
+    location: current.location,
+    properties: { ...(current.properties || {}), sessionLevelPackagesEnabled: true },
+  };
+  if (current.tags && Object.keys(current.tags).length) body.tags = current.tags;
+  const r = await callArm(`${armBase()}/bigDataPools/${name}?api-version=${ARM_API}`, {
+    method: 'PUT',
+    body: JSON.stringify(body),
+  });
+  return jsonOrThrow<SparkPool>(r, `enableSessionLevelPackages(${name})`);
 }
 
 export async function deleteSparkPool(name: string): Promise<void> {

@@ -73,14 +73,22 @@ export function stableStringify(value: unknown): string {
  * @param laConf the env-gated Synapse→Log-Analytics diagnostic conf ({} when
  *   diagnostics are off). Merged into the session `conf`; user conf wins on
  *   key conflicts. Defaults to `synapseLogAnalyticsConf()` when omitted.
+ * @param envConf the session conf additions of the Spark environment ATTACHED
+ *   to the item (#5614, `resolveSessionEnvironment` in
+ *   lib/spark/spark-environment-session.ts). Precedence, lowest to highest:
+ *   LA diagnostics < environment < the caller's own `conf` — so an explicit
+ *   `sessionConfig` / `%%configure` value always wins over the environment.
+ *   Because the conf is part of the sizing it is part of `sizingKey`: a session
+ *   created without the environment is never reused for a run that has one.
  */
 export function computeEffectiveSizing(
   rawCfg: Partial<LivySessionSizing> | null | undefined,
   laConf?: Record<string, string>,
+  envConf?: Record<string, string>,
 ): EffectiveSizing {
   const la = laConf ?? synapseLogAnalyticsConf();
   const userConf = rawCfg?.conf && typeof rawCfg.conf === 'object' ? rawCfg.conf : {};
-  const mergedConf: Record<string, string> = { ...la, ...userConf };
+  const mergedConf: Record<string, string> = { ...la, ...(envConf || {}), ...userConf };
   const sizing: LivySessionSizing = {
     numExecutors: typeof rawCfg?.numExecutors === 'number' ? rawCfg.numExecutors : DEFAULT_LIVY_SIZING.numExecutors,
     executorMemory: typeof rawCfg?.executorMemory === 'string' ? rawCfg.executorMemory : DEFAULT_LIVY_SIZING.executorMemory,

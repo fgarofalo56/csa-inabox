@@ -6,10 +6,15 @@
  *          the tenant, each flagged with whether it's attached to THIS env.
  *
  *   POST /api/spark-environment/[id]/attach   body { targetType, targetId, attach }
- *        → when attach=true: stamps state.environmentId + state.environmentPool
- *          (the env's published pool) onto the target so it defaults to the
- *          published runtime; when attach=false: clears them. Keeps the env's
+ *        → when attach=true: stamps state.environmentId onto the target, plus
+ *          state.environmentPool / preferredPool when the env was published to
+ *          a DEDICATED pool; when attach=false: clears them. Keeps the env's
  *          state.attachedItemIds in sync.
+ *
+ * `state.environmentId` is READ at run time (#5614): the notebook run route and
+ * the Spark job definition submit route resolve it through
+ * lib/spark/spark-environment-session.ts and fold the environment's published
+ * Spark conf + JARs into the session / batch conf (same workspace only).
  *
  * Real Cosmos writes on both sides — no Microsoft Fabric dependency.
  */

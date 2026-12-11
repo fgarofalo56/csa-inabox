@@ -6,16 +6,22 @@
  * fields override the persisted spec for a one-off run:
  *   { pool?, file?, className?, args?, conf?, name? }
  *
- * When `spec.environmentId` points at a Loom `environment` item, that
- * environment's Spark conf + custom JARs are merged into the batch
- * request at submit time (the batch's own conf/jars win on conflict) so
- * the "Environment" selection in the editor actually changes the job.
+ * Environments are merged into the batch at submit time (the batch's own
+ * conf/jars win on conflict), and are read from the item's STORED state only —
+ * a body `environmentId` is ignored (#5614):
+ *   - `state.environmentId` (stamped by /api/spark-environment/[id]/attach):
+ *     the attached `spark-environment`'s PUBLISHED Spark conf + custom JARs,
+ *     same workspace only — lib/spark/spark-environment-session.ts.
+ *   - `state.spec.environmentId`: the legacy hidden `environment` item the SJD
+ *     editor's Environment dropdown selects (`state.conf` / `state.jars`), same
+ *     workspace only.
  */
 
 import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth/session';
 import { submitSparkBatchJob, type SparkBatchRequest } from '@/lib/azure/synapse-dev-client';
 import { jerr, loadOwnedItem } from '../../../_lib/item-crud';
+import { mergeSessionConf, resolveSessionEnvironment } from '@/lib/spark/spark-environment-session';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -53,21 +59,39 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   const session = getSession();
   if (!session) return jerr('unauthenticated', 401);
   const override = (await req.json().catch(() => ({}))) as Partial<SparkSpec> & { name?: string };
+  // #5614 — the environment a job runs with is read from the item's STORED
+  // state only. A request body cannot name one: `environmentId` is dropped from
+  // the one-off override before it is merged.
+  delete (override as Partial<SparkSpec>).environmentId;
   try {
     const item = await loadOwnedItem((await ctx.params).id, ITEM_TYPE, session.claims.oid);
     if (!item) return jerr('not found', 404);
-    const spec: SparkSpec = { ...((item.state as any)?.spec || {}), ...override };
+    const storedSpec: SparkSpec = (item.state as any)?.spec || {};
+    const spec: SparkSpec = { ...storedSpec, ...override, environmentId: storedSpec.environmentId };
     if (!spec.pool) return jerr('spec.pool is required', 400);
     if (!spec.file) return jerr('spec.file is required', 400);
 
     // --- Environment merge (optional) ----------------------------------------
-    // If the SJD references a Loom `environment` item, fold its Spark conf and
-    // custom JARs into this batch. The SJD's own conf/jars take precedence.
-    let mergedConf: Record<string, string> = { ...(spec.conf || {}) };
-    let mergedJars: string[] = [...(clean(spec.jars) || [])];
+    // The SJD's own conf/jars take precedence over every environment.
+    const mergedConf: Record<string, string> = { ...(spec.conf || {}) };
+    const mergedJars: string[] = [...(clean(spec.jars) || [])];
+
+    // (1) An attached Loom `spark-environment` (attach route stamps
+    // `state.environmentId`): its PUBLISHED Spark conf + custom JARs, same
+    // workspace only (lib/spark/spark-environment-session.ts).
+    const sparkEnv = await resolveSessionEnvironment({ id: item.id, workspaceId: item.workspaceId, state: item.state });
+    if (sparkEnv.applied) {
+      const envConf = { ...sparkEnv.conf };
+      delete envConf['spark.jars']; // a batch carries JARs in `jars`, below
+      Object.assign(mergedConf, mergeSessionConf(envConf, mergedConf));
+      for (const j of sparkEnv.jars) if (!mergedJars.includes(j)) mergedJars.push(j);
+    }
+
+    // (2) The legacy hidden `environment` item type the SJD editor's
+    // Environment dropdown selects (`spec.environmentId`, from STORED spec).
     if (spec.environmentId) {
       const env = await loadOwnedItem(spec.environmentId, 'environment', session.claims.oid);
-      if (env) {
+      if (env && env.workspaceId === item.workspaceId) {
         const envState: any = env.state || {};
         const envConf: Record<string, string> = envState.conf || {};
         for (const [k, v] of Object.entries(envConf)) {
@@ -96,7 +120,15 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       numExecutors: spec.numExecutors,
     };
     const submitted = await submitSparkBatchJob(spec.pool, job);
-    return NextResponse.json({ ok: true, pool: spec.pool, job: submitted });
+    return NextResponse.json({
+      ok: true,
+      pool: spec.pool,
+      job: submitted,
+      // #5614 — what the attached Spark environment contributed (or why not).
+      ...(sparkEnv.environmentId
+        ? { environment: { id: sparkEnv.environmentId, applied: sparkEnv.applied, ...(sparkEnv.notApplied.length ? { notApplied: sparkEnv.notApplied } : {}), ...(sparkEnv.reason ? { reason: sparkEnv.reason } : {}) } }
+        : {}),
+    });
   } catch (e: any) {
     return jerr(e?.message || String(e), 502);
   }

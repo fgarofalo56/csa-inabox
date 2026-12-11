@@ -387,8 +387,34 @@ export function defaultSynapseSizing(): { sizing?: LivySessionSizing; sizingKey:
   return computeDefaultSynapseSizing();
 }
 
-function groupKey(backend: SparkPoolBackend, poolName: string, kind: LivyKind, sizingKey: string): string {
-  return `${backend}|${poolName}|${kind}|${sizingKey}`;
+/**
+ * The warm-pool group a session belongs to.
+ *
+ * #5614 — a session that carries an attached Spark environment (its published
+ * Spark conf + `spark.jars`, applied at session create) is keyed by the
+ * environment id DELIBERATELY, on top of the sizing fingerprint: a blank warm
+ * session must never be handed to a run that expects the environment, and an
+ * environment session must never serve a run that does not. The environment's
+ * conf is already inside `sizingKey`; the explicit `|env:` segment keeps two
+ * environments with identical conf apart too, and lets refill recognise an
+ * environment group whose sizing it does not know (see refillPool).
+ *
+ * COST, disclosed: every distinct environment is its own group, so the FIRST
+ * run of an environment-bearing notebook cold-starts (2-4 min on Synapse) and
+ * only later runs are warm — and each such group the sweeper keeps at `min`
+ * holds its own idle session(s), i.e. extra vCores per environment in use.
+ */
+function groupKey(backend: SparkPoolBackend, poolName: string, kind: LivyKind, sizingKey: string, environmentId?: string): string {
+  const base = `${backend}|${poolName}|${kind}|${sizingKey}`;
+  return environmentId ? `${base}|env:${environmentId}` : base;
+}
+
+/** The environment id encoded in a group key by {@link groupKey}, if any. */
+function environmentIdFromGroupKey(key: string): string | undefined {
+  // Ids are `[A-Za-z0-9:_-]`; a sizingKey always ends in `}`, so a conf VALUE
+  // containing "|env:" cannot be mistaken for this segment.
+  const m = /\|env:([A-Za-z0-9:_-]+)$/.exec(key);
+  return m ? m[1] : undefined;
 }
 
 /**
@@ -599,7 +625,7 @@ function slotsForGroup(key: string): PooledSlot[] {
   const grp = store.groups.get(key);
   if (!grp) return [];
   return store.slots.filter(
-    (sl) => sl.backend === grp.backend && sl.poolName === grp.poolName && sl.kind === grp.kind && sl.sizingKey === grp.sizingKey,
+    (sl) => sl.backend === grp.backend && sl.poolName === grp.poolName && sl.kind === grp.kind && sl.sizingKey === grp.sizingKey && sl.groupKey === key,
   );
 }
 
@@ -910,6 +936,11 @@ export async function refillPool(): Promise<void> {
     // Synapse queue-jam rejection) sits out until its backoff expires instead
     // of feeding the jam with a fresh session every sweep tick.
     if (typeof grp.backoffUntil === 'number' && grp.backoffUntil > now) continue;
+    // #5614 — an environment group adopted from another replica has no known
+    // sizing (sizingForAdoptedGroup), so a refill would warm a session WITHOUT
+    // the environment's conf and label it as the environment's. Skip it; the
+    // next acquire for that environment re-registers the group with its sizing.
+    if (!grp.sizing && environmentIdFromGroupKey(grp.key)) continue;
     const slots = slotsForGroup(grp.key);
     const warmingOrWarm = slots.filter((s) => s.state === 'warming' || s.state === 'warm').length;
     const total = slots.filter((s) => s.state !== 'dead').length;
@@ -1284,6 +1315,13 @@ export interface AcquireRequest {
    * demand without a workspace still counts toward the global histogram.
    */
   workspaceId?: string;
+  /**
+   * #5614 — the Spark environment applied to this session (its conf is already
+   * in `sizing`). Becomes part of the group key, so the session is only ever
+   * handed to runs with the SAME environment. See {@link groupKey} for the
+   * cold-start cost this carries.
+   */
+  environmentId?: string;
 }
 
 export interface Lease {
@@ -1343,7 +1381,7 @@ async function synapseSlotLive(slot: PooledSlot): Promise<boolean> {
  */
 export async function acquireWarmSession(req: AcquireRequest): Promise<Lease | null> {
   const t0 = Date.now();
-  const key0 = groupKey(req.backend, req.poolName, req.kind, req.sizingKey);
+  const key0 = groupKey(req.backend, req.poolName, req.kind, req.sizingKey, req.environmentId);
   // PERF-4.4 — every acquire attempt is REAL session demand (hit or miss):
   // feed the usage-learning histogram (in-process buffer; flushed by sweep).
   try { recordUsageEvent(key0, req.workspaceId); } catch { /* telemetry only */ }
@@ -1355,7 +1393,7 @@ export async function acquireWarmSession(req: AcquireRequest): Promise<Lease | n
 
 async function acquireWarmSessionInner(req: AcquireRequest): Promise<Lease | null> {
   const cfg = sparkPoolConfig();
-  const key = groupKey(req.backend, req.poolName, req.kind, req.sizingKey);
+  const key = groupKey(req.backend, req.poolName, req.kind, req.sizingKey, req.environmentId);
   registerGroup({
     key,
     backend: req.backend,
@@ -1444,7 +1482,8 @@ async function acquireWarmSessionInner(req: AcquireRequest): Promise<Lease | nul
       s.backend === req.backend &&
       s.poolName === req.poolName &&
       s.kind === req.kind &&
-      s.sizingKey === req.sizingKey,
+      s.sizingKey === req.sizingKey &&
+      s.groupKey === key,
   );
   for (const slot of candidates) {
     if (!(await synapseSlotLive(slot))) continue;
