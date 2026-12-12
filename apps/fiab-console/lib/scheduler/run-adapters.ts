@@ -23,6 +23,8 @@
  *   scheduled tick can skip a not-configured backend without throwing.
  */
 
+import { isForeignWorkspaceDatabase, isMonitorDatabase } from '@/lib/azure/kql-workspace-db';
+import { otherDatabaseReference } from '@/lib/azure/kql-database-reference';
 import type { JobKind, ScheduleDoc } from '@/lib/azure/scheduler-store';
 
 export interface TriggerResult {
@@ -105,6 +107,13 @@ async function runAdx(s: ScheduleDoc): Promise<TriggerResult> {
   const cmd = s.jobConfig.command?.trim();
   if (!db) return { status: 'failed', error: 'database is required for an ADX command job' };
   if (!cmd) return { status: 'failed', error: 'command is required for an ADX command job' };
+  // #5614: the job's database is schedule config; another workspace's database,
+  // or a platform database, is never run against, and the text names no other.
+  if (isForeignWorkspaceDatabase(db, s.itemRef?.workspaceId) || isMonitorDatabase(db)) {
+    return { status: 'failed', error: `The database "${db}" belongs to another workspace or is a platform database, so the job was not run.` };
+  }
+  const otherRef = otherDatabaseReference(cmd, db);
+  if (otherRef) return { status: 'failed', error: `The command refers to ${otherRef}, which is not the job's database ("${db}").` };
   try {
     const isMgmt = cmd.startsWith('.');
     const result = isMgmt ? await executeMgmtCommand(db, cmd) : await executeQuery(db, cmd);

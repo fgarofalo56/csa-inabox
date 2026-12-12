@@ -11,14 +11,14 @@ because it was the easiest thing to bind is a DEFECT, not a design choice.**
 
 **Backing services are SHARED per admin plane / Data Landing Zone (DLZ)**, or
 per a narrower boundary where that boundary is the isolation unit (the Loom
-workspace, for the eventstream hub). An item gets a slice of the shared object: a consumer group, a folder and its
+workspace, for the eventstream hub and the KQL database). An item gets a slice of the shared object: a consumer group, a folder and its
 tables, a session's configuration. An item gets its OWN Azure resource only
 when a user explicitly opts in to dedicated capacity.
 
 Per-item resources do not scale and do not price. A Standard Event Hubs
 namespace holds at most 10 event hubs, so a hub per eventstream stops working
 at the eleventh item. A database per KQL item contradicts LD-10 (shared
-cluster per admin plane, database per DLZ — `docs/fiab/index.md`). A publish
+cluster per admin plane, database per workspace — `docs/fiab/index.md`). A publish
 that rewrites the shared Spark pool changes every other item's runtime.
 
 The decision record is `docs/fiab/adr/0013-shared-by-default.md`.
@@ -45,9 +45,20 @@ The decision record is `docs/fiab/adr/0013-shared-by-default.md`.
    - **Event Hubs:** a consumer group per item (per eventstream and
      destination) plus a filter on the item-id user property, so an item only
      reads its own events.
-   - **ADX:** a folder per item, deterministic item-prefixed table names, and a
-     server-side table-scope guard so an item's queries and commands reach only
-     its own tables.
+   - **ADX:** one shared database per Loom workspace (`loomws_<workspaceId>`),
+     with a folder per item and deterministic item-prefixed table names.
+     Isolation is database-granular at the WORKSPACE boundary: the server-side
+     database guards refuse any reference to another workspace's database.
+     Items in the same workspace can see each other's tables, because KQL
+     `restrict` is not a security boundary and no sound per-table guard exists
+     under one principal (operator decision 2026-12-10, ADR 0013). An item
+     that needs isolation from its workspace siblings opts into a dedicated
+     database. Every route that runs KQL resolves the database from the item
+     (`guardAdxItemRequest` + `scopeAdxDatabase`), never from a request value,
+     and refuses KQL text that names any other database (`database()`,
+     `cluster()`, `.alter|.show|.drop database X`, `.show databases`,
+     `.show cluster`); the seed path runs only create/alter commands on the
+     item's own prefixed tables.
    - **Spark:** session-level configuration (libraries, Spark properties)
      instead of mutating the shared pool.
 4. **Teardown removes only the item's slice.** Deleting an item drops its

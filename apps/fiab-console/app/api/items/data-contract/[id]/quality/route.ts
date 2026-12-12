@@ -17,12 +17,13 @@
  * loadOwnedItem (route-guards): a signed-in session alone is not enough.
  */
 import { NextRequest } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import { loadOwnedItem, updateOwnedItem } from '@/app/api/items/_lib/item-crud';
 import { adxConfigGate, runContractQuality } from '@/lib/azure/data-quality-client';
 import { defaultDatabase, listDatabases, listTables } from '@/lib/azure/kusto-client';
 import type { DataContract, QualityExpectation } from '@/lib/dataproducts/contract';
-import { apiOk, apiServerError, apiUnauthorized, apiNotFound } from '@/lib/api/respond';
+import { apiOk, apiError, apiServerError, apiNotFound } from '@/lib/api/respond';
+import { isForeignWorkspaceDatabase, isMonitorDatabase } from '@/lib/azure/kql-workspace-db';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -38,19 +39,27 @@ interface LastQualityRun {
   ruleCount: number;
 }
 
-function resolveTarget(state: Record<string, unknown>) {
+/**
+ * #5614: `state.databaseName` and the `?database=` picker are caller-named. A
+ * database that is another workspace's, or a platform database, is never used
+ * (the contract then reads from the cluster default, as it does when none is set).
+ */
+function usableDatabase(name: unknown, workspaceId: string): string | null {
+  const n = typeof name === 'string' ? name.trim() : '';
+  return n && !isForeignWorkspaceDatabase(n, workspaceId) && !isMonitorDatabase(n) ? n : null;
+}
+
+function resolveTarget(state: Record<string, unknown>, workspaceId: string) {
   const contract = (state.contract || {}) as DataContract;
   const expectations = (Array.isArray(contract.quality) ? contract.quality : []) as QualityExpectation[];
   const tableName = String((state.databaseTable as string) || '').trim();
-  const database = String((state.databaseName as string) || '') || defaultDatabase();
+  const database = usableDatabase(state.databaseName, workspaceId) || defaultDatabase();
   return { database, tableName, expectations };
 }
 
-export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return apiUnauthorized();
+export const GET = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
 
-  const { id } = await ctx.params;
+  const { id } = params;
   const item = await loadOwnedItem(id, ITEM_TYPE, session.claims.oid, { allowReadRoles: true });
   if (!item) return apiNotFound('data-contract item not found');
   const state = (item.state || {}) as Record<string, unknown>;
@@ -63,7 +72,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
     if (gate) return apiOk({ databases: [], gate: { adx: { missing: gate.missing } } });
     try {
       const dbs = await listDatabases();
-      return apiOk({ databases: dbs.map((d) => d.name) });
+      return apiOk({ databases: dbs.map((d) => d.name).filter((n) => usableDatabase(n, item.workspaceId)) });
     } catch (e: any) {
       return apiServerError(e, 'could not list ADX databases', 'adx_list_failed');
     }
@@ -71,7 +80,9 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
   if (browse === 'tables') {
     const gate = adxConfigGate();
     if (gate) return apiOk({ tables: [], gate: { adx: { missing: gate.missing } } });
-    const db = String(req.nextUrl.searchParams.get('database') || '') || defaultDatabase();
+    const asked = String(req.nextUrl.searchParams.get('database') || '').trim();
+    const db = asked ? usableDatabase(asked, item.workspaceId) : defaultDatabase();
+    if (!db) return apiError(`The database "${asked}" is not one this contract can browse: it belongs to another workspace or is a platform database.`, 403);
     try {
       const tables = await listTables(db);
       return apiOk({ tables: tables.map((t) => t.name) });
@@ -80,7 +91,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
     }
   }
 
-  const { database, tableName, expectations } = resolveTarget(state);
+  const { database, tableName, expectations } = resolveTarget(state, item.workspaceId);
   const lastRun = (state.lastQualityRun as LastQualityRun | undefined) || null;
   const gate = adxConfigGate();
   return apiOk({
@@ -90,18 +101,16 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
     lastRun: lastRun ? { ranAt: lastRun.ranAt, score: lastRun.score, passingRules: lastRun.passed, ruleCount: lastRun.ruleCount } : null,
     gate: gate ? { adx: { missing: gate.missing } } : !tableName ? { table: true } : undefined,
   });
-}
+});
 
-export async function POST(_req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return apiUnauthorized();
+export const POST = withSession<{ id: string }>(async (_req: NextRequest, { session, params }) => {
 
-  const { id } = await ctx.params;
+  const { id } = params;
   const item = await loadOwnedItem(id, ITEM_TYPE, session.claims.oid);
   if (!item) return apiNotFound('data-contract item not found');
   const state = (item.state || {}) as Record<string, unknown>;
 
-  const { database, tableName, expectations } = resolveTarget(state);
+  const { database, tableName, expectations } = resolveTarget(state, item.workspaceId);
 
   const gate = adxConfigGate();
   if (gate) return apiOk({ database, tableName: tableName || null, expectationCount: expectations.length, gate: { adx: { missing: gate.missing } } });
@@ -129,4 +138,4 @@ export async function POST(_req: NextRequest, ctx: { params: Promise<{ id: strin
   } catch (e: any) {
     return apiServerError(e, 'contract quality run failed', 'contract_quality_failed');
   }
-}
+});

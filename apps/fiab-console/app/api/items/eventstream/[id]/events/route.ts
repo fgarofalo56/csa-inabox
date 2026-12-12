@@ -22,6 +22,7 @@
  *   receive dependency is enabled.
  */
 
+import { isForeignWorkspaceDatabase, isMonitorDatabase } from '@/lib/azure/kql-workspace-db';
 import { NextResponse } from 'next/server';
 import { withSession } from '@/lib/api/route-toolkit';
 import {
@@ -129,7 +130,13 @@ function resolveAdxSink(state: Record<string, any> | undefined): { database: str
 async function peekFromAdxSink(
   sink: { database: string; table: string; clusterUri?: string },
   maxEvents: number,
+  workspaceId: string,
 ): Promise<Array<{ body: unknown; enqueuedTime?: string }>> {
+  // #5614: the sink's database is eventstream state (user-writable); another
+  // workspace's database or a platform database is never read.
+  if (isForeignWorkspaceDatabase(sink.database, workspaceId) || isMonitorDatabase(sink.database)) {
+    throw new Error(`The sink database "${sink.database}" belongs to another workspace or is a platform database, so it was not read.`);
+  }
   const kql = `${qName(sink.table)}\n| extend _ingestedAt = ingestion_time()\n| top ${maxEvents} by _ingestedAt desc`;
   const clusterUri = normalizeClusterUri(sink.clusterUri) || undefined;
   const res = await executeQuery(sink.database, kql, clusterUri ? { clusterUri } : undefined);
@@ -188,7 +195,7 @@ export const GET = withSession(async (req, { session, params }) => {
           );
         }
         try {
-          const events = await peekFromAdxSink(sink, maxEvents);
+          const events = await peekFromAdxSink(sink, maxEvents, r.item.workspaceId);
           return NextResponse.json({
             ok: true,
             events,

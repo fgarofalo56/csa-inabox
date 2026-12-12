@@ -23,6 +23,8 @@
  * an honest, structured gate — no mocks, no placeholders (no-vaporware).
  */
 
+import { contextlessDatabaseRefusal } from '@/lib/azure/kql-workspace-db';
+import { otherDatabaseReference } from '@/lib/azure/kql-database-reference';
 import {
   listOwnedItems,
   loadOwnedItem,
@@ -321,6 +323,11 @@ export async function queryIqSignals(
     return { error: 'Only read-only KQL queries are permitted on the IQ signals endpoint (no control/management commands).' };
   }
   const db = (database || defaultDatabase()).trim();
+  // #5614: this surface has no workspace context.
+  const refusedDb = contextlessDatabaseRefusal(db);
+  if (refusedDb) return { error: refusedDb };
+  const otherRef = otherDatabaseReference(q, db);
+  if (otherRef) return { error: `The query refers to ${otherRef}, which is not the database it runs against ("${db}").` };
   // Cap the result set with a `take` if the caller didn't bound it themselves.
   const bounded = /\btake\b|\blimit\b|\btop\b/i.test(q) ? q : `${q}\n| take ${Math.max(1, Math.min(maxRows, 5000))}`;
   const res: KustoQueryResult = await executeQuery(db, bounded);

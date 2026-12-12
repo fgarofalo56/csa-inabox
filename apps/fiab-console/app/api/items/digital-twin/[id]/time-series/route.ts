@@ -13,9 +13,10 @@
  * Returns: { ok, query, columns, rows } | honest gate.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
-import { loadOwnedItem } from '../../../_lib/item-crud';
-import { executeQuery, defaultDatabase, kustoConfigGate, KustoError } from '@/lib/azure/kusto-client';
+import { withSession } from '@/lib/api/route-toolkit';
+import { scopeRequestedDatabase, admitSourceDatabases, refuseOtherDatabaseKql } from '../../../_lib/adx-item-db';
+import { guardAdxItemRequest } from '../../../_lib/adx-item-scope';
+import { executeQuery, kustoConfigGate, KustoError } from '@/lib/azure/kusto-client';
 import {
   normalizeTwinModel, buildTwinTimeSeriesQuery,
   TWIN_TS_AGGS, TWIN_TS_BINS, TWIN_TS_LOOKBACKS,
@@ -25,13 +26,18 @@ import {
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const s = getSession();
-  if (!s) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const { id } = await ctx.params;
-
-  const item = await loadOwnedItem(id, 'digital-twin', s.claims.oid, { allowReadRoles: true });
-  if (!item) return NextResponse.json({ ok: false, error: 'not found' }, { status: 404 });
+export const POST = withSession<{ id: string }>(async (req: NextRequest, { params }) => {
+  const { id } = params;
+  const body = await req.json().catch(() => ({}));
+  // #5614: the database is the twin item's (or one bound to its workspace).
+  const scopedGuard = await guardAdxItemRequest({
+    itemId: id, itemType: 'digital-twin', notFound: 'not found', allowReadRoles: true
+  });
+  if (scopedGuard.res) return scopedGuard.res;
+  const scopedDb = await scopeRequestedDatabase(scopedGuard.ctx, body?.database);
+  if (scopedDb.res) return scopedDb.res;
+  const scoped = { ctx: scopedGuard.ctx, database: scopedDb.database };
+  const item = scoped.ctx.item;
 
   const gate = kustoConfigGate();
   if (gate) {
@@ -42,7 +48,6 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     }, { status: 503 });
   }
 
-  const body = await req.json().catch(() => ({}));
   const model = normalizeTwinModel(item.state as Record<string, unknown>);
   const entity = model.entities.find((e) => e.apiName === String(body?.entity || ''));
   if (!entity) return NextResponse.json({ ok: false, error: 'Unknown entity for this twin.' }, { status: 400 });
@@ -65,7 +70,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   const valueColumn = (m.columnMap && m.columnMap[prop.apiName]) || prop.apiName;
   const keyColumn = entity.keyProperty && m.keyColumns && m.keyColumns.length ? m.keyColumns[0] : undefined;
 
-  const db = String(body?.database || m.sourceDatabase || model.database || defaultDatabase());
+  const db: string = scoped.database;
   const query = buildTwinTimeSeriesQuery({
     sourceDatabase: m.sourceDatabase || undefined,
     sourceTable: m.sourceTable,
@@ -76,6 +81,10 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     ...(body?.keyValue != null && body.keyValue !== '' ? { keyValue: String(body.keyValue) } : {}),
   });
 
+  const admitted = await admitSourceDatabases(scoped.ctx, db, [m.sourceDatabase]);
+  if (admitted.res) return admitted.res;
+  const other = refuseOtherDatabaseKql(query, admitted.allowed);
+  if (other) return other;
   try {
     const result = await executeQuery(db, query);
     return NextResponse.json({ ok: true, query, database: db, ...result });
@@ -84,4 +93,4 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     const raw = (e?.message || String(e)).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
     return NextResponse.json({ ok: false, error: raw.slice(0, 600), query }, { status: status === 401 || status === 403 ? 200 : 502 });
   }
-}
+});

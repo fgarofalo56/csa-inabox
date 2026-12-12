@@ -6,6 +6,7 @@ import { placementSummary } from '../dedicated-hub-toggle';
 import {
   AZURE_SERVICES_DEDICATED_OPT_INS,
   DEDICATED_EVENT_HUB_COST_NOTE,
+  DEDICATED_KQL_DATABASE_COST_NOTE,
   DEDICATED_SPARK_POOL_COST_NOTE,
   dedicatedOptInCostNote,
 } from '@/lib/gates/registry/azure-services';
@@ -22,13 +23,18 @@ describe('DedicatedHubToggle copy', () => {
 
 describe('dedicated opt-in cost notes (gate registry)', () => {
   it('every dedicated opt-in carries a non-empty costNote and a provisioning receipt key', () => {
-    expect(AZURE_SERVICES_DEDICATED_OPT_INS.map((o) => o.id)).toEqual(['opt-in-dedicated-event-hub', 'opt-in-dedicated-spark-pool']);
+    expect(AZURE_SERVICES_DEDICATED_OPT_INS.map((o) => o.id)).toEqual([
+      'opt-in-dedicated-event-hub',
+      'opt-in-dedicated-kql-database',
+      'opt-in-dedicated-spark-pool',
+    ]);
     for (const o of AZURE_SERVICES_DEDICATED_OPT_INS) {
       expect(o.costNote.trim().length).toBeGreaterThan(40);
       expect(o.receiptMarker).toContain(`provisioning.${o.receiptKey}`);
     }
     expect(AZURE_SERVICES_DEDICATED_OPT_INS[0].costNote).toBe(DEDICATED_EVENT_HUB_COST_NOTE);
     expect(dedicatedOptInCostNote('opt-in-dedicated-spark-pool')).toBe(DEDICATED_SPARK_POOL_COST_NOTE);
+    expect(dedicatedOptInCostNote('opt-in-dedicated-kql-database')).toBe(DEDICATED_KQL_DATABASE_COST_NOTE);
     expect(() => dedicatedOptInCostNote('opt-in-nope')).toThrow(/No dedicated opt-in/);
   });
 
@@ -40,6 +46,7 @@ describe('dedicated opt-in cost notes (gate registry)', () => {
     const byId = Object.fromEntries(AZURE_SERVICES_DEDICATED_OPT_INS.map((o) => [o.id, o.receiptKey]));
     expect(byId['opt-in-dedicated-event-hub']).toBe('dedicatedEventHub');
     expect(byId['opt-in-dedicated-spark-pool']).toBe(PUBLISHED_ENVIRONMENT_RECEIPT_KEY);
+    expect(byId['opt-in-dedicated-kql-database']).toBe('dedicatedKqlDatabase');
   });
 
   it('the Spark pool note is the operator-specified text', () => {

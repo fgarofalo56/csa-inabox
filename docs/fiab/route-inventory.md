@@ -13,10 +13,10 @@ verdict is DERIVED, not name-matched — see "How the owner column is decided".
 
 | Metric | Count |
 | --- | ---: |
-| Total routes | 1721 |
+| Total routes | 1723 |
 | Public (no session) | 60 |
 | Session-only | 617 |
-| Owner-scoped | 703 |
+| Owner-scoped | 705 |
 | Admin | 341 |
 | Unknown (generator fails) | 0 |
 | Gated (backend config) | 504 |
@@ -1465,6 +1465,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `items/eventhouse/[id]/capacity/route.ts` | GET POST | session-only | ● | ADX, ARM, Managed Identity |
 | `items/eventhouse/[id]/continuous-export/route.ts` | GET POST | owner-scoped |  | ADLS, ADX, ARM, Azure Storage, Cosmos, Managed Identity, Microsoft Graph |
 | `items/eventhouse/[id]/database/route.ts` | POST DELETE | owner-scoped |  | ADX, ARM, Cosmos, Managed Identity, Microsoft Graph, Resource Graph |
+| `items/eventhouse/[id]/dedicated-db/route.ts` | GET POST | owner-scoped |  | ADX, ARM, Cosmos, Managed Identity, Microsoft Graph |
 | `items/eventhouse/[id]/ingest/preview/route.ts` | POST | session-only |  | Azure Storage |
 | `items/eventhouse/[id]/ingest/route.ts` | POST | owner-scoped |  | ADX, ARM, Cosmos, Managed Identity, Microsoft Graph |
 | `items/eventhouse/[id]/journal/route.ts` | GET | owner-scoped |  | ADX, ARM, Cosmos, Managed Identity, Microsoft Graph |
@@ -1527,14 +1528,15 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `items/kql-dashboard/[id]/run/route.ts` | POST | owner-scoped |  | ADX, ARM, Cosmos, Managed Identity |
 | `items/kql-database/[id]/assist/route.ts` | POST | owner-scoped | ● | ADX, AML, ARM, Azure AI Services, Azure Cache for Redis, Azure OpenAI, Cosmos, Managed Identity |
 | `items/kql-database/[id]/data-connections/route.ts` | GET POST DELETE | owner-scoped | ● | ADX, ARM, Cosmos, Event Hubs, IoT Hub, Managed Identity, Resource Graph |
+| `items/kql-database/[id]/dedicated-db/route.ts` | GET POST | owner-scoped |  | ADX, ARM, Cosmos, Managed Identity, Microsoft Graph |
 | `items/kql-database/[id]/follower/route.ts` | GET POST DELETE | owner-scoped |  | ADX, ARM, Cosmos, Resource Graph |
-| `items/kql-database/[id]/query/route.ts` | POST | owner-scoped |  | AAS, ADX, ARM, Azure Cache for Redis, Azure SQL, Azure Storage, Cosmos, Managed Identity, Power BI |
+| `items/kql-database/[id]/query/route.ts` | POST | owner-scoped |  | AAS, ADX, ARM, Azure Cache for Redis, Azure SQL, Azure Storage, Cosmos, Managed Identity, Microsoft Graph, Power BI |
 | `items/kql-database/[id]/route.ts` | GET | owner-scoped |  | ADX, ARM, Cosmos, Managed Identity |
 | `items/kql-database/[id]/schema-graph/route.ts` | GET | owner-scoped |  | ADX, ARM, Cosmos, Managed Identity |
 | `items/kql-database/[id]/tables/route.ts` | GET | owner-scoped |  | ADX, ARM, Cosmos, Managed Identity |
 | `items/kql-queryset/[id]/assist/route.ts` | POST | owner-scoped | ● | ADX, AML, ARM, Azure AI Services, Azure Cache for Redis, Azure OpenAI, Cosmos, Managed Identity |
 | `items/kql-queryset/[id]/route.ts` | GET POST PUT | owner-scoped | ● | Azure Monitor, Cosmos |
-| `items/kql-queryset/[id]/run/route.ts` | POST | owner-scoped | ● | ADX, ARM, Azure Cache for Redis, Cosmos, Managed Identity |
+| `items/kql-queryset/[id]/run/route.ts` | POST | owner-scoped | ● | ADX, ARM, Azure Cache for Redis, Cosmos, Managed Identity, Microsoft Graph |
 | `items/lakebase-postgres/[id]/branches/route.ts` | GET POST | owner-scoped |  | ARM, Cosmos, Microsoft Graph, PostgreSQL |
 | `items/lakebase-postgres/[id]/pgvector/route.ts` | GET POST | owner-scoped | ● | ARM, Cosmos, Microsoft Graph, PostgreSQL |
 | `items/lakebase-postgres/[id]/provision/route.ts` | GET POST | owner-scoped |  | ARM, Cosmos, Microsoft Graph, PostgreSQL |

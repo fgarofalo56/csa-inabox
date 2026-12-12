@@ -1,6 +1,8 @@
 'use client';
 
 import { clientFetch } from '@/lib/client-fetch';
+import { DedicatedKqlDatabaseToggle } from '@/lib/editors/kql/dedicated-db-toggle';
+import { scopeTableNames } from '@/lib/editors/kql/table-scope';
 /**
  * KqlDatabaseEditor — extracted from phase3-editors.tsx (byte-for-byte move).
  *
@@ -83,7 +85,9 @@ interface KqlDbInfo {
   cluster?: string;
   database?: string;
   details?: Record<string, unknown> | null;
-  tables?: Array<{ name: string; fromContent?: boolean }>;
+  tables?: Array<{ name: string; displayName?: string; fromContent?: boolean }>;
+  // #5614: shared workspace database placement (this item's tables = prefix/folder).
+  placement?: 'shared' | 'dedicated' | 'legacy' | 'unresolved'; tablePrefix?: string; folder?: string;
   tableCount?: number;
   functions?: Array<{ name: string; parameters?: string; fromContent?: boolean }>;
   functionCount?: number;
@@ -656,12 +660,12 @@ export function KqlDatabaseEditor({ item, id }: { item: FabricItemType; id: stri
         .then((r) => r.json())
         .then((j) => {
           if (j?.ok && Array.isArray(j.tables)) {
-            setWizTables(j.tables.map((t: { name: string }) => t.name).filter(Boolean));
+            setWizTables(scopeTableNames(j.tables.map((t: { name: string }) => t.name).filter(Boolean), { mode: info?.placement, tablePrefix: info?.tablePrefix, folder: info?.folder }));
           }
         })
         .catch(() => { /* picker falls back to free-text via info.tables */ });
     }
-  }, [id]);
+  }, [id, info?.placement, info?.tablePrefix, info?.folder]);
 
   // When the update-policy wizard opens, populate the table pickers and the
   // transform-function selector from the live database (real .show tables /
@@ -677,12 +681,12 @@ export function KqlDatabaseEditor({ item, id }: { item: FabricItemType; id: stri
       clientFetch(`/api/adx/functions?id=${id}`).then((r) => r.json()),
     ]).then(([tj, fj]) => {
       if (cancelled) return;
-      setUpTables(((tj.tables || []) as Array<{ name: string }>).map((t) => t.name));
+      setUpTables(scopeTableNames(((tj.tables || []) as Array<{ name: string }>).map((t) => t.name), { mode: info?.placement, tablePrefix: info?.tablePrefix, folder: info?.folder }));
       setUpFunctions(((fj.functions || []) as Array<{ name: string }>).map((f) => f.name));
     }).catch(() => { /* best-effort — leave dropdowns empty */ })
       .finally(() => { if (!cancelled) setUpLoading(false); });
     return () => { cancelled = true; };
-  }, [wizardKind, id]);
+  }, [wizardKind, id, info?.placement, info?.tablePrefix, info?.folder]);
 
   // Open the schema designer in ALTER mode for an existing table. Fetches the
   // current CSL schema so the grid pre-populates with the live columns; the
@@ -1303,6 +1307,7 @@ export function KqlDatabaseEditor({ item, id }: { item: FabricItemType; id: stri
             message="Query with KQL, explore the entity diagram, or send tables to a Real-Time Dashboard, Notebook, or Data Agent. This database runs Azure-native on Azure Data Explorer — no Fabric capacity required."
             learnMoreHref="https://learn.microsoft.com/azure/data-explorer/kusto/query/"
           />
+          <DedicatedKqlDatabaseToggle family="kql-database" itemId={id} />
           <div className={s.toolbar}>
             <Badge appearance="filled" color="brand">KQL Database</Badge>
             <Badge appearance="outline" color={info?.ok ? 'success' : 'severe'}>
@@ -1666,7 +1671,7 @@ export function KqlDatabaseEditor({ item, id }: { item: FabricItemType; id: stri
               };
               const related = [
                 ...(info.tables || []).map((t) => ({
-                  id: `t:${t.name}`, name: t.name, kind: 'Table',
+                  id: `t:${t.name}`, name: t.displayName ?? t.name, kind: 'Table',
                   icon: <Play20Regular />,
                   onClick: () => { setKql(`["${t.name}"]\n| take 100`); setEditorTab('query'); },
                 })),

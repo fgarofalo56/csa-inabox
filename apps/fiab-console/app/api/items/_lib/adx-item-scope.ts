@@ -84,6 +84,7 @@ import { apiServerError } from '@/lib/api/respond';
 import { itemsContainer } from '@/lib/azure/cosmos-client';
 import { cosmosIdFromLoomId } from '@/app/api/items/_lib/loom-content-id';
 import { defaultDatabase } from '@/lib/azure/kusto-client';
+import { isForeignWorkspaceDatabase, isPlatformDatabase } from '@/lib/azure/kql-workspace-db';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 
 /**
@@ -186,31 +187,70 @@ const ADX_BACKED_ITEM_TYPES = [
  * Falls back to the env-pinned default DB, which is what every ADX route in the
  * console already does when an item declares nothing.
  */
-export function resolveItemDatabase(item: Pick<WorkspaceItem, 'state'> | null | undefined): AdxScopedDatabase {
+export function resolveItemDatabase(
+  item: (Pick<WorkspaceItem, 'state'> & { workspaceId?: string }) | null | undefined,
+): AdxScopedDatabase {
   const state = (item?.state || {}) as Record<string, unknown>;
+  const ws = item?.workspaceId;
+  // #5614: a `loomws_*` database that is not THIS item's workspace's own is never
+  // resolved, whatever the receipt or a user-writable key says. The shared
+  // workspace database is the access boundary; another workspace's is out of it.
+  const own = (v: unknown): string | null =>
+    typeof v === 'string' && v.trim() && !isForeignWorkspaceDatabase(v.trim(), ws) && !isPlatformDatabase(v.trim())
+      ? v.trim() : null;
   const prov = state.provisioning as Record<string, any> | undefined;
   if (prov && (prov.status === 'created' || prov.status === 'exists')) {
-    const provDb = prov.secondaryIds?.database || prov.resourceId;
-    if (typeof provDb === 'string' && provDb.trim()) return scoped(provDb.trim());
+    const provDb = own(prov.secondaryIds?.database) || own(prov.resourceId);
+    if (provDb) return scoped(provDb);
   }
-  for (const key of ['database', 'databaseName'] as const) {
-    const v = state[key];
-    if (typeof v === 'string' && v.trim()) return scoped(v.trim());
+  // `kqlDatabase` is the key auto-bind stamps (Gotcha 9: this resolver used to
+  // ignore it, so an auto-bound item resolved to the default database).
+  for (const key of ['kqlDatabase', 'database', 'databaseName'] as const) {
+    const v = own(state[key]);
+    if (v) return scoped(v);
   }
   return scoped(defaultDatabase());
 }
 
+/**
+ * The first `loomws_*` database the item DECLARES that belongs to another
+ * workspace, or null. Declared = every place a database name can be written on
+ * the item (user-writable keys included). A non-null result is a refusal, not a
+ * resolution: the resolvers above skip such values silently, which would
+ * otherwise turn a cross-workspace attempt into a quiet fall-through.
+ */
+export function declaredForeignWorkspaceDatabase(
+  item: (Pick<WorkspaceItem, 'state'> & { workspaceId?: string }) | null | undefined,
+): string | null {
+  const state = (item?.state || {}) as Record<string, any>;
+  const candidates: unknown[] = [
+    state.kqlDatabase, state.database, state.databaseName,
+    state.provisioning?.secondaryIds?.database, state.provisioning?.resourceId,
+    ...(Array.isArray(state.databases)
+      ? state.databases.map((d: unknown) => (d && typeof d === 'object' ? (d as Record<string, unknown>).name : d))
+      : []),
+  ];
+  for (const c of candidates) {
+    if (typeof c === 'string' && isForeignWorkspaceDatabase(c.trim(), item?.workspaceId)) return c.trim();
+  }
+  return null;
+}
+
 /** Additional database names an item explicitly records (eventhouse `state.databases`). */
-function declaredDatabases(item: Pick<WorkspaceItem, 'state'>): string[] {
+function declaredDatabases(item: Pick<WorkspaceItem, 'state'> & { workspaceId?: string }): string[] {
   const raw = (item.state as Record<string, unknown> | undefined)?.databases;
   if (!Array.isArray(raw)) return [];
   const out: string[] = [];
   for (const entry of raw) {
-    if (typeof entry === 'string' && entry.trim()) out.push(entry.trim());
+    let n: string | null = null;
+    if (typeof entry === 'string' && entry.trim()) n = entry.trim();
     else if (entry && typeof entry === 'object') {
-      const n = (entry as Record<string, unknown>).name;
-      if (typeof n === 'string' && n.trim()) out.push(n.trim());
+      const v = (entry as Record<string, unknown>).name;
+      if (typeof v === 'string' && v.trim()) n = v.trim();
     }
+    // #5614: `state.databases` is user-writable; another workspace's database
+    // must never enter THIS workspace's scope through it.
+    if (n && !isForeignWorkspaceDatabase(n, item.workspaceId) && !isPlatformDatabase(n)) out.push(n);
   }
   return out;
 }
@@ -248,7 +288,10 @@ export async function workspaceAdxScope(item: WorkspaceItem): Promise<Set<string
       )
       .fetchAll();
     for (const sibling of resources) {
-      scope.add(resolveItemDatabase(sibling));
+      // A sibling that declares no database contributes nothing: its fallback
+      // is the platform default database, which is not the workspace's to name.
+      const sibDb = resolveItemDatabase(sibling);
+      if (!isPlatformDatabase(sibDb)) scope.add(sibDb);
       for (const d of declaredDatabases(sibling)) scope.add(d);
     }
   } catch {
@@ -350,6 +393,22 @@ export async function guardAdxItemRequest(opts: AdxItemGuardOpts): Promise<AdxIt
       // database to, so proceeding would run unbound on the shared cluster.
       return { res: NextResponse.json({ ok: false, error: opts.notFound }, { status: 404 }) };
     }
+    // #5614: an item that DECLARES another workspace's database is refused
+    // outright (a true statement of what was found), not silently re-pointed.
+    const foreign = declaredForeignWorkspaceDatabase(item);
+    if (foreign) {
+      return {
+        res: NextResponse.json(
+          {
+            ok: false,
+            error:
+              `This item names the database "${foreign}", which belongs to a different workspace. `
+              + 'KQL databases are isolated per workspace, so the request was refused.',
+          },
+          { status: 403 },
+        ),
+      };
+    }
     return { ctx: { session, item, database: resolveItemDatabase(item) } };
   } catch (e) {
     return { res: apiServerError(e) };
@@ -381,8 +440,10 @@ export async function scopeAdxDatabase(
   if (!DB_NAME_RE.test(asked)) {
     return { ok: false, status: 400, error: 'database is not a valid Azure Data Explorer database name.' };
   }
+  // A platform database (workspace monitor, cluster default) is never admitted
+  // by name; an item that resolves to it by default simply omits the field.
   const allowed = scopeSet ?? (await workspaceAdxScope(item));
-  if (!allowed.has(asked)) {
+  if ((isPlatformDatabase(asked) && asked !== resolveItemDatabase(item)) || !allowed.has(asked)) {
     return {
       ok: false,
       status: 403,
@@ -451,6 +512,31 @@ export function crossDatabaseReference(kql: string): string | null {
   for (const text of [kql, blankKqlLineComments(kql)]) {
     const m = re.exec(text);
     if (m) return m[0].replace(/\s*\($/, '').replace(/\s+/g, '');
+  }
+  return null;
+}
+
+/**
+ * #5614 - the narrower guard for a surface that LEGITIMATELY lets KQL name a
+ * database (the KQL database editor's own query box): refuse KQL that reaches a
+ * `loomws_*` database other than `workspaceId`'s own - `database('loomws_<B>')`,
+ * `cluster('...').database('loomws_<B>')` - and refuse a `database(...)` whose
+ * argument is not a plain string literal (it cannot be verified, so it is not
+ * allowed: fail closed). Scans the raw text AND the comment-blanked copy, like
+ * {@link crossDatabaseReference}. Returns the offending database text, or null.
+ */
+export function foreignWorkspaceDatabaseReference(kql: string, workspaceId: unknown): string | null {
+  const re = /\bdatabase\s*\(\s*(?:(['"])((?:(?!\1).)*)\1\s*\)|([^)]*)\)?)/gi;
+  for (const text of [kql, blankKqlLineComments(kql)]) {
+    for (const m of text.matchAll(re)) {
+      if (m[1] !== undefined) {
+        if (isForeignWorkspaceDatabase(m[2], workspaceId)) return m[2];
+      } else {
+        const arg = (m[3] ?? '').trim();
+        // Not a string literal: it could build `loomws_<B>` at parse time.
+        if (/loomws_/i.test(arg) || !/^\s*$/.test(arg)) return arg || '(empty)';
+      }
+    }
   }
   return null;
 }

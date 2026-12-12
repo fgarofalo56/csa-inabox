@@ -33,7 +33,7 @@
 import { kqlIdent } from '@/lib/azure/kql-escape';
 import { NextRequest, NextResponse } from 'next/server';
 import { itemsContainer } from '@/lib/azure/cosmos-client';
-import { executeQuery, defaultDatabase } from '@/lib/azure/kusto-client';
+import { executeQuery, resolveDatabase, type KustoItem } from '@/lib/azure/kusto-client';
 import { adxConfigGate } from '@/lib/azure/data-quality-client';
 import { resolveDataProductDataAccess } from '../../_lib/access-gate';
 import type { WorkspaceItem } from '@/lib/types/workspace';
@@ -88,7 +88,9 @@ export const POST = withSession<{ id: string }>(async (_req: NextRequest, { sess
   const datasets = (Array.isArray(state.datasets) ? state.datasets : []) as Dataset[];
 
   const tableName = (state.databaseTable as string) || datasets[0]?.name || '';
-  const database = (state.databaseName as string) || defaultDatabase();
+  // #5614: `state.databaseName` is user-writable; resolveDatabase never returns another
+  // workspace's database or a platform one.
+  const database = resolveDatabase(item as unknown as KustoItem);
 
   if (!tableName) {
     return NextResponse.json(

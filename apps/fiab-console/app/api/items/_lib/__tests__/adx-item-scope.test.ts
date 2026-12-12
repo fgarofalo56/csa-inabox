@@ -195,7 +195,9 @@ describe('workspaceAdxScope', () => {
       { id: 'e', itemType: 'eventhouse', workspaceId: 'ws-1', state: { databases: ['claimed'] } },
     ];
     const scope = await workspaceAdxScope(ITEM);
-    expect([...scope].sort()).toEqual(['claimed', 'graphdb', 'loomdb-default', 'sib'].sort());
+    // 'e' declares no database of its own; its default-database fallback must NOT enter the
+    // scope (breaks if workspaceAdxScope adds resolveItemDatabase(sibling) unconditionally).
+    expect([...scope].sort()).toEqual(['claimed', 'graphdb', 'sib'].sort());
   });
 
   it('a Cosmos failure NARROWS the scope, never widens it', async () => {

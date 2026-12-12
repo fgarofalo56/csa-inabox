@@ -19,7 +19,8 @@ object for every item, which does not scale and does not price:
 2. **KQL database** creates an ADX database per item
    (`apps/fiab-console/lib/install/provisioners/kql-db.ts`). That contradicts
    LD-10, which locks the ADX model as a shared cluster per Admin Plane and a
-   database per DLZ.
+   shared database (since amended: a database per WORKSPACE, see the KQL section
+   below).
 3. **Spark environment** publish rewrites the shared Synapse Spark pool's spec
    (`apps/fiab-console/app/api/spark-environment/[id]/publish/route.ts`), so
    one item's libraries and settings change every other item's runtime.
@@ -62,16 +63,40 @@ resource exists only when a user explicitly opts in.** The binding rule is
 
 **KQL database (ADX).**
 
-- The shared DLZ database `loomdb_<domain>`; where no domain database exists,
-  the deployment default `LOOM_KUSTO_DEFAULT_DB`.
-- Deterministic table names prefixed from the item id, in a folder named
-  with the item's display name. The display name → prefix mapping is recorded
-  in the item's `provisioning` receipt.
+- **One database per Loom WORKSPACE**, `loomws_<sanitised workspaceId>`
+  (sanitised only through `ADX_DATABASE_NAME_RULES`, with a hash suffix when the
+  id would be truncated). The first KQL item in a workspace creates it
+  idempotently; every later item creates no database. A database deleted out of
+  band is re-created on the next open.
+- Deterministic table names `<prefix><name>`, where the prefix is
+  `t<12 hex of sha256(item id)>_` (derived from the item ID, not the display
+  name, so a rename orphans nothing; fixed length, so no item's prefix is a
+  prefix of another's), in a folder named with the item's display name. The
+  mapping is recorded in the item's `provisioning` receipt
+  `{shared:true, database, tablePrefix, folder}`.
 - Retention and caching are set as table-level policies, so each item keeps its
-  own policy without changing the database's.
-- A server-side table-scope guard limits an item's queries and commands to its
-  own tables.
-- Dedicated opt-in: a database of the item's own.
+  own policy without changing the database's. A bundle's database-level policy is
+  never applied to the shared database.
+- **Isolation stays database-granular, at the workspace boundary.** (Amended
+  2026-12-10, operator decision.) An earlier draft of this ADR specified a
+  server-side table-scope guard (`restrict access to`) so items could share one
+  DLZ database. That guard was dropped: `restrict` is not a security boundary
+  (it is not documented as one, it cannot cover management commands, and it has
+  documented escape hatches), and a sound table-scope guard does not exist for
+  items that share one database under one principal. So the shared scope is the
+  workspace, the same boundary as the eventstream hub: items in one workspace
+  share one database and can see each other's tables, which is disclosed in the
+  editor; an item in workspace A can never reach workspace B's database
+  (`resolveItemDatabase`, `scopeAdxDatabase`, `crossDatabaseReference` and the
+  `loomws_*` reference guard, GHSA-v2g8).
+- The workspace database is deleted only when its WORKSPACE is deleted, never by
+  an item delete (item delete drops only the item's prefixed tables).
+- Dedicated opt-in ("Dedicated KQL database"): a database of the item's own, for
+  an item that needs isolation from its workspace siblings. Server-owned
+  (`provisioning.dedicatedKqlDatabase`, set only by
+  `POST /api/items/{kql-database,eventhouse}/[id]/dedicated-db`). Switching after
+  the item has tables returns 409 ("move data first"); the platform never moves
+  or deletes data automatically.
 
 **Spark environment (Synapse Spark).**
 
@@ -93,7 +118,7 @@ user-initiated action.
 ### Positive
 
 - Eventstream scales past the 10-hubs-per-namespace ceiling.
-- KQL matches LD-10 again.
+- KQL matches LD-10 (as amended: a database per workspace) again.
 - Publishing one Spark environment no longer changes other items' runtime.
 - Idle per-item resources stop accruing cost.
 
