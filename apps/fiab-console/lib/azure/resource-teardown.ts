@@ -36,7 +36,7 @@ import {
 import { deleteKustoDatabase } from '@/lib/azure/kusto-arm-client';
 import { deleteEventHub, deleteConsumerGroup } from '@/lib/azure/eventhubs-client';
 import { resolveTeardownNamespace } from '@/lib/azure/shared-hub-teardown';
-import { isSharedWorkspaceHubName } from '@/lib/azure/backing-name';
+import { isSharedWorkspaceHubName, sharedWorkspaceHubOrdinal, eventstreamConsumerGroupSlice } from '@/lib/azure/backing-name';
 
 export { teardownWorkspaceSharedHubs } from '@/lib/azure/shared-hub-teardown';
 import { deleteStreamingJob, getJobTags, readAsaConfig } from '@/lib/azure/stream-analytics-client';
@@ -421,8 +421,20 @@ async function teardownSharedHubSlice(item: TeardownItem, hub: string, attempt: 
   // Delete in the RECORDED namespace (main or a configured spill namespace); anything else is a classified skip.
   const target = resolveTeardownNamespace(recorded);
   if (!target.ok) return [skip('event-hub-consumer-group', `${recorded}/${hub}`, target.message)];
+  // The receipt/state fields are user-writable: BOTH checks must hold before any delete.
+  // (a) the hub is one of THIS item's workspace's shared hubs (one `-out` stripped).
+  if (sharedWorkspaceHubOrdinal(hub.replace(/-out$/i, ''), item.workspaceId) === null) {
+    return [skip('event-hub-consumer-group', `${hub}/(all)`, `Event Hub '${hub}' is not one of this item's own workspace's shared hubs; consumer groups left in place.`)];
+  }
+  // (b) each group starts with this item's own slice.
+  let slice = '';
+  try { slice = eventstreamConsumerGroupSlice(item.id); } catch { /* no id -> nothing can match */ }
   const out: TeardownResourceResult[] = [];
   for (const cg of cgs) {
+    if (!slice || !cg.toLowerCase().startsWith(slice)) {
+      out.push(skip('event-hub-consumer-group', `${hub}/${cg}`, `Consumer group '${cg}' does not belong to this item; left in place.`));
+      continue;
+    }
     if (cg.toLowerCase() === '$default') {
       out.push(skip('event-hub-consumer-group', `${hub}/${cg}`, 'The $Default consumer group belongs to the hub, not to an item; not deleted.'));
       continue;

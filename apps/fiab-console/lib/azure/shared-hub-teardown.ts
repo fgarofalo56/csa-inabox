@@ -128,7 +128,7 @@ export async function teardownWorkspaceSharedHubs(
   }
   const main = mainNamespace();
   if (!main) {
-    return [{ kind: 'event-hub', ref: `${base}*`, result: 'skipped', error: "LOOM_EVENTHUB_NAMESPACE is not set, so no namespace can be searched for this workspace's shared hubs; nothing deleted." }];
+    return [{ kind: 'event-hub', ref: `${base}*`, result: 'skipped', error: "No Event Hubs namespace is configured (neither LOOM_EVENTHUB_NAMESPACE nor the Event Hubs client config resolved one), so no namespace can be searched for this workspace's shared hubs; nothing deleted." }];
   }
   let mainCfg: EventHubsConfig;
   try {

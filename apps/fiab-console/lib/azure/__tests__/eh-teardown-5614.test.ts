@@ -51,8 +51,10 @@ vi.mock('@/lib/azure/synapse-sql-client', () => ({ executeQuery: vi.fn(), server
 import { teardownWorkspaceBackends, teardownWorkspaceSharedHubs } from '../resource-teardown';
 import { spillNamespacesFromEnv as allocatorSpill } from '../eventhubs-allocator';
 import { spillNamespacesFromEnv as localSpill } from '../shared-hub-teardown';
-import { sharedWorkspaceEventHubName } from '../backing-name';
+import { sharedWorkspaceEventHubName, eventstreamConsumerGroupSlice } from '../backing-name';
 
+const H = sharedWorkspaceEventHubName('ws-1');
+const CG = (itemId: string, suffix: string) => `${eventstreamConsumerGroupSlice(itemId)}${suffix}`;
 const prov = (secondaryIds: Record<string, unknown>) => ({ provisioning: { status: 'created', secondaryIds } });
 const mk = (state: Record<string, unknown>, displayName = 'My Stream') =>
   ({ id: 'i1', workspaceId: 'ws-1', itemType: 'eventstream', displayName, state });
@@ -69,20 +71,20 @@ beforeEach(() => {
 describe('(a) a spilled item deletes its consumer groups in the RECORDED namespace', () => {
   it('receipt namespace main-ns-spill1 -> both CGs deleted with the spill cfg, none in main', async () => {
     const o = await cascade(mk(prov({
-      shared: true, eventHub: 'loom-ws-abc-2', eventHubNamespace: 'main-ns-spill1', consumerGroups: ['i1-asa', 'i1-dest'],
+      shared: true, eventHub: `${H}-2`, eventHubNamespace: 'main-ns-spill1', consumerGroups: [CG('i1', 'asa'), CG('i1', 'dest')],
     })));
     expect(deleteEventHub, 'a shared spill hub is never deleted').not.toHaveBeenCalled();
     // Breaks if the namespace is ignored: the 3rd arg would be undefined (main).
     expect(deleteConsumerGroup.mock.calls).toEqual([
-      ['loom-ws-abc-2', 'i1-asa', { namespace: 'main-ns-spill1', subscriptionId: 'sub', resourceGroup: 'rg' }],
-      ['loom-ws-abc-2', 'i1-dest', { namespace: 'main-ns-spill1', subscriptionId: 'sub', resourceGroup: 'rg' }],
+      [`${H}-2`, CG('i1', 'asa'), { namespace: 'main-ns-spill1', subscriptionId: 'sub', resourceGroup: 'rg' }],
+      [`${H}-2`, CG('i1', 'dest'), { namespace: 'main-ns-spill1', subscriptionId: 'sub', resourceGroup: 'rg' }],
     ]);
     expect(rows(o, 'event-hub-consumer-group').map((r) => r.result)).toEqual(['deleted', 'deleted']);
   });
 
   it('a receipt naming the main namespace keeps the 2-arg call (main namespace, no cfg override)', async () => {
-    await cascade(mk(prov({ shared: true, eventHub: 'loom-ws-abc', eventHubNamespace: 'MAIN-NS', consumerGroups: ['i1-asa'] })));
-    expect(deleteConsumerGroup.mock.calls).toEqual([['loom-ws-abc', 'i1-asa']]);
+    await cascade(mk(prov({ shared: true, eventHub: H, eventHubNamespace: 'MAIN-NS', consumerGroups: [CG('i1', 'asa')] })));
+    expect(deleteConsumerGroup.mock.calls).toEqual([[H, CG('i1', 'asa')]]);
   });
 
   it('a 404 on a CG is already-gone (not_found); a 500 is reported as an error, not swallowed', async () => {
@@ -90,7 +92,7 @@ describe('(a) a spilled item deletes its consumer groups in the RECORDED namespa
       .mockRejectedValueOnce(new Error('deleteConsumerGroup failed 404'))
       .mockRejectedValueOnce(new Error('deleteConsumerGroup failed 500'));
     const o = await cascade(mk(prov({
-      shared: true, eventHub: 'loom-ws-abc', eventHubNamespace: 'main-ns-spill2', consumerGroups: ['i1-asa', 'i1-dest'],
+      shared: true, eventHub: H, eventHubNamespace: 'main-ns-spill2', consumerGroups: [CG('i1', 'asa'), CG('i1', 'dest')],
     })));
     const r = rows(o, 'event-hub-consumer-group');
     expect(r.map((x) => x.result)).toEqual(['not_found', 'error']);
@@ -201,5 +203,32 @@ describe('(d) workspace delete removes exactly that workspace\'s hubs, across na
     });
     expect(out.find((r) => r.result === 'error')?.error).toMatch(/main-ns.*503/);
     expect(deleted.sort()).toEqual(['main-ns-spill1/loom-ws-abc-2', 'main-ns-spill1/loom-ws-abc-2-out']);
+  });
+});
+
+describe("(e) item teardown deletes only the item's own consumer groups on its own workspace's hub", () => {
+  it("a receipt naming ANOTHER workspace's hub issues no delete and says so", async () => {
+    // Breaking input: ws-2's shared hub on an item of ws-1. Removing the
+    // sharedWorkspaceHubOrdinal(hub, item.workspaceId) check turns not.toHaveBeenCalled RED.
+    const other = sharedWorkspaceEventHubName('ws-2');
+    expect(other).not.toBe(H);
+    const o = await cascade(mk(prov({ shared: true, eventHub: other, eventHubNamespace: 'main-ns', consumerGroups: [CG('i1', 'asa')] })));
+    expect(deleteConsumerGroup).not.toHaveBeenCalled();
+    expect(deleteEventHub).not.toHaveBeenCalled();
+    const r = rows(o, 'event-hub-consumer-group');
+    expect(r.map((x) => x.result)).toEqual(['skipped']);
+    expect(r[0].error).toBe(`Event Hub '${other}' is not one of this item's own workspace's shared hubs; consumer groups left in place.`);
+  });
+
+  it("another item's consumer group on the item's own hub is left in place; its own is deleted", async () => {
+    // Breaking input: CG('i2','asa') in item i1's receipt. Removing the slice check deletes it -> RED.
+    const mine = CG('i1', 'asa');
+    const theirs = CG('i2', 'asa');
+    expect(theirs.startsWith(eventstreamConsumerGroupSlice('i1'))).toBe(false);
+    const o = await cascade(mk(prov({ shared: true, eventHub: H, eventHubNamespace: 'main-ns', consumerGroups: [theirs, mine] })));
+    expect(deleteConsumerGroup.mock.calls).toEqual([[H, mine]]);
+    const r = rows(o, 'event-hub-consumer-group');
+    expect(r.map((x) => [x.ref, x.result])).toEqual([[`${H}/${theirs}`, 'skipped'], [`${H}/${mine}`, 'deleted']]);
+    expect(r[0].error).toBe(`Consumer group '${theirs}' does not belong to this item; left in place.`);
   });
 });

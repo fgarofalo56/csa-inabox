@@ -90,6 +90,11 @@ describe('bulk-delete (#5614)', () => {
     expect(hubs.mock.calls.map((c) => c[0])).toEqual(['ws-1', 'ws-2']);
     expect(j.bindingsTeardown.map((r: any) => [r.workspaceId, r.ref])).toEqual([['ws-1', 'ns/ws-1'], ['ws-2', 'ns/ws-2']]);
   });
+  it('runs item teardown BEFORE the hub cascade for each workspace', async () => {
+    // Breaking input: swapping the two calls in the bulk route yields ['hubs','items','hubs','items'] -> RED.
+    await bulk(['ws-1', 'ws-2']);
+    expect(order).toEqual(['items', 'hubs', 'items', 'hubs']);
+  });
   it('a failed hub removal is reported as orphans + warning', async () => {
     // Breaks if the 'error' row is dropped from the receipt.
     hubs.mockResolvedValue([BAD]);
