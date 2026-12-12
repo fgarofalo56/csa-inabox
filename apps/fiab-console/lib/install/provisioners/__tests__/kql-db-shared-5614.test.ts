@@ -287,12 +287,13 @@ describe('AC9 - Dedicated KQL database (opt-in, server-owned)', () => {
     expect(p.mode).toBe('dedicated');
   });
 
-  it('a receipt-less item naming the database derived from its displayName is NOT re-created (no createDatabase)', async () => {
+  it('a receipt-less item naming the database derived from its displayName is NOT re-created: it resolves its own workspace database', async () => {
     // Breaks if the self-heal accepts `dedicatedKqlDatabaseName(displayName)` without a server-owned opt-in:
     // createDatabase would be called with 'Derived_Name' (adx.dbs is empty, so the probe says missing).
     const o = await bind(ctx('item-r', 'ws-1', { kqlDatabase: 'Derived_Name' }, 'Derived Name'));
-    expect(o.status).not.toBe('bound');
-    expect(createDatabase).not.toHaveBeenCalled();
+    expect(createDatabase.mock.calls.map((x) => x[0])).not.toContain('Derived_Name');
+    expect(o.status).toBe('bound');
+    if (o.status === 'bound') expect(o.statePatch.kqlDatabase).toBe('loomws_ws_1');
   });
 
   it('a dedicated first create whose displayName-derived target ALREADY EXISTS and is not in its records is refused: nothing recorded, no createDatabase/policy calls', async () => {
@@ -330,8 +331,11 @@ describe('AC9 - Dedicated KQL database (opt-in, server-owned)', () => {
     expect(createDatabase).not.toHaveBeenCalled();
   });
 
-  it('a LEGACY item (own recorded database) stays on it, unmigrated', async () => {
-    const c = ctx('item-l', 'ws-1', { kqlDatabase: 'Old_Per_Item' });
+  it('a LEGACY item (own database named by its receipt) stays on it, unmigrated', async () => {
+    const c = ctx('item-l', 'ws-1', {
+      kqlDatabase: 'Old_Per_Item',
+      provisioning: { status: 'created', secondaryIds: { database: 'Old_Per_Item' } },
+    });
     adx.dbs.add('Old_Per_Item');
     const o = await bind(c);
     expect(o.status).toBe('bound');
@@ -474,13 +478,13 @@ describe('B3 - the shared-database seed runs only commands on the item\'s own ta
 });
 
 describe('legacy self-heal re-creates only a name the server owns', () => {
-  it('a name that exists only in user-writable state.database is NOT created; the bind fails closed with a true message', async () => {
+  it('a name that exists only in user-writable state.database is NOT created or bound; the item resolves its own workspace database', async () => {
     const c = ctx('item-z', 'ws-1', { database: 'someone_elses_db' });
     const o = await bind(c);
     // Breaks if `create` is called with the user-writable name.
     expect(createDatabase.mock.calls.map((x) => x[0])).not.toContain('someone_elses_db');
-    expect(o.status).toBe('unavailable');
-    if (o.status === 'unavailable') expect(o.reason).toContain('someone_elses_db');
+    expect(o.status).toBe('bound');
+    if (o.status === 'bound') expect(o.statePatch.kqlDatabase).toBe('loomws_ws_1');
   });
 
   it('a receipt-named own database that was deleted out of band IS re-created (positive control)', async () => {
@@ -491,5 +495,74 @@ describe('legacy self-heal re-creates only a name the server owns', () => {
     const o = await bind(c);
     expect(o.status).toBe('bound');
     expect(createDatabase.mock.calls.map((x) => x[0])).toContain('Own_Legacy_Db');
+  });
+});
+
+describe('auto-bind binds and writes only to databases recorded for the item (#5614)', () => {
+  for (const key of ['kqlDatabase', 'database'] as const) {
+    it(`state.${key}='other_db' (exists on the cluster, not recorded): no bind, no write, no create; the item resolves its own database`, async () => {
+      // Breaks on the old `existingBinding`: the probe found other_db, the engine bound it
+      // (via:'existing') and wrote kqlDatabase:'other_db'.
+      adx.dbs.add('other_db');
+      const c = ctx('item-p', 'ws-1', { [key]: 'other_db', content: BUNDLE });
+      const o = await bind(c);
+      expect(o.status).toBe('bound');
+      if (o.status === 'bound') {
+        expect(o.statePatch.kqlDatabase).toBe('loomws_ws_1');
+        expect(o.record.backingName).toBe('loomws_ws_1');
+      }
+      expect(adx.cmds.filter((x) => x.db === 'other_db')).toEqual([]);
+      expect(createDatabase.mock.calls.map((x) => x[0])).not.toContain('other_db');
+    });
+  }
+
+  it('a user-patched autoBind record naming an unrecorded database is not adopted as the candidate', async () => {
+    // Breaks if the engine probes record.backingName without the provider's acceptsCandidate.
+    adx.dbs.add('other_db');
+    const c = ctx('item-q', 'ws-1', {
+      content: BUNDLE,
+      autoBind: { provider: 'adx-database', backingName: 'other_db', sourceName: 'x', sanitized: false, via: 'created', boundAt: '2026-12-01T00:00:00Z' },
+    });
+    const o = await bind(c);
+    expect(o.status).toBe('bound');
+    if (o.status === 'bound') expect(o.record.backingName).toBe('loomws_ws_1');
+    expect(adx.cmds.filter((x) => x.db === 'other_db')).toEqual([]);
+  });
+
+  it('dedicated first create whose target exists and is unrecorded: refused with ZERO createDatabase calls (the existence check precedes the PUT)', async () => {
+    // Breaks on the PUT-before-check order: createDatabase ran (an ARM Create-Or-Update that
+    // rewrites softDelete/hotCache on the existing database) before the 200 was refused.
+    // `create` is called directly so the probe's own guard is not what is measured.
+    adx.dbs.add('Taken_Db');
+    const c = ctx('item-t2', 'ws-1', { provisioning: { status: 'created', dedicatedKqlDatabase: true } }, 'Taken Db');
+    await expect(adxDatabaseAutoBind.create('Taken_Db', {}, c)).rejects.toMatchObject({ code: 'kql_database_name_taken' });
+    expect(createDatabase).toHaveBeenCalledTimes(0);
+  });
+
+  it('a dedicated create fails closed when the database list cannot be read: no createDatabase', async () => {
+    (kusto.listDatabases as unknown as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error('list down'));
+    const c = ctx('item-t3', 'ws-1', { provisioning: { status: 'created', dedicatedKqlDatabase: true } }, 'Fresh Db');
+    await expect(adxDatabaseAutoBind.create('Fresh_Db', {}, c)).rejects.toThrow('list down');
+    expect(createDatabase).toHaveBeenCalledTimes(0);
+  });
+
+  it('positive control: the receipt database, absent, is re-created (self-heal) after the list', async () => {
+    const c = ctx('item-t4', 'ws-1', { provisioning: { status: 'created', secondaryIds: { database: 'Own_Db' } } });
+    const o = await bind(c);
+    expect(o.status).toBe('bound');
+    expect(createDatabase.mock.calls.map((x) => x[0])).toEqual(['Own_Db']);
+  });
+
+  it("no seed or policy write reaches an unrecorded database; the item's own receipt database is still seeded", async () => {
+    // Breaks on the old gate: attaching other_db seeded the bundle (adx.cmds with db:'other_db').
+    adx.dbs.add('other_db');
+    const bad = await bind(ctx('item-s', 'ws-1', { kqlDatabase: 'other_db', content: BUNDLE }));
+    expect(bad.status).toBe('bound');
+    expect(adx.cmds.some((x) => x.db === 'other_db')).toBe(false);
+    adx.cmds.length = 0;
+    adx.dbs.clear();
+    const good = await bind(ctx('item-s2', 'ws-1', { provisioning: { status: 'created', secondaryIds: { database: 'Own_Db' } }, content: BUNDLE }));
+    expect(good.status).toBe('bound');
+    expect(adx.cmds.some((x) => x.db === 'Own_Db' && /\.create table/.test(x.cmd))).toBe(true);
   });
 });

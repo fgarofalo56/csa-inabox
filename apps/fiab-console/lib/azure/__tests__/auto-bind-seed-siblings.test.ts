@@ -131,8 +131,8 @@ const LAKEHOUSE_CONTENT = {
   ],
 };
 
-function ctxWith(itemType: string, content: unknown): AutoBindContext {
-  return { itemId: 'i-1', itemType, displayName: 'Bundle Item', workspaceId: 'ws-1', state: { content } };
+function ctxWith(itemType: string, content: unknown, recordedDb = 'Real_Time_Ops'): AutoBindContext {
+  return { itemId: 'i-1', itemType, displayName: 'Bundle Item', workspaceId: 'ws-1', state: { content, ...(itemType === 'kql-database' ? { provisioning: { status: 'created', secondaryIds: { database: recordedDb } } } : {}) } };
 }
 
 beforeEach(() => {
@@ -167,8 +167,20 @@ describe('eventhouse / kql-database — the empty-database sibling', () => {
     expect(adx.commands.some((c) => /policy caching/.test(c))).toBe(true);
   });
 
+  it('refuses to seed a database that is not one of the item\'s records: no command, no ingest', async () => {
+    // Breaks on the old seeding gate: seedFromContent wrote to whatever name it was handed ('Other_Db'
+    // is not the receipt database 'Real_Time_Ops'), so adx.commands would hold the .create table lines.
+    const r = await adxDatabaseAutoBind.seedFromContent!('Other_Db', {}, ctxWith('kql-database', KQL_CONTENT));
+    expect(r.seeded).toBe(false);
+    expect(adx.commands).toEqual([]);
+    expect(adx.ingests).toEqual([]);
+    // positive control: the recorded database of the same item still seeds.
+    const ok = await adxDatabaseAutoBind.seedFromContent!('Real_Time_Ops', {}, ctxWith('kql-database', KQL_CONTENT));
+    expect(ok.seeded).toBe(true);
+  });
+
   it('seeds nothing for a blank eventhouse, without erroring', async () => {
-    const r = await adxDatabaseAutoBind.seedFromContent!('Blank', {}, ctxWith('kql-database', undefined));
+    const r = await adxDatabaseAutoBind.seedFromContent!('Blank', {}, ctxWith('kql-database', undefined, 'Blank'));
     expect(r).toEqual({ seeded: false });
     expect(adx.commands).toEqual([]);
   });
@@ -250,7 +262,7 @@ describe('#3549 BLOCKER 2 — the bundle must be applied IDEMPOTENTLY, never twi
       const prefix = kqlTablePrefix('c1');
       // 1. createOwnedItem → autoBindOnCreate → seedFromContent.
       const seed = await adxDatabaseAutoBind.seedFromContent!(
-        workspaceDatabaseName('ws-1'), {}, { ...ctxWith('kql-database', KQL_CONTENT), itemId: 'c1' },
+        workspaceDatabaseName('ws-1'), {}, { ...ctxWith('kql-database', KQL_CONTENT), itemId: 'c1', state: { content: KQL_CONTENT } },
       );
       expect(seed.seeded).toBe(true);
 

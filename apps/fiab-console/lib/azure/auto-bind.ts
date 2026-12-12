@@ -326,6 +326,13 @@ export interface AutoBindProvider {
    */
   existingBinding?(ctx: AutoBindContext): string | null;
   /**
+   * Whether a previously recorded name (the `autoBind` record's `backingName`)
+   * may be probed and bound as the candidate. Absent = always. A provider whose
+   * recorded name lives in user-writable state refuses names its own server-owned
+   * records do not name, so the item falls through to its normal resolution.
+   */
+  acceptsCandidate?(name: string, ctx: AutoBindContext): boolean;
+  /**
    * #5624 - the teardown receipt for an object Loom CREATED (or, with
    * `ownsAttached`, exclusively owns). Returned as `state.provisioning.secondaryIds`
    * in the exact keys `resource-teardown.ts` reads. The engine stamps it ONLY on
@@ -593,8 +600,10 @@ export async function ensureAutoBinding(
   const target = provider.backingNameFor(ctx);
   const record = readAutoBindRecord(ctx.state);
   const legacy = provider.existingBinding?.(ctx) || null;
-  const candidate =
+  const rawCandidate =
     record && record.provider === provider.provider ? record.backingName : legacy || null;
+  const candidate =
+    rawCandidate && provider.acceptsCandidate && !provider.acceptsCandidate(rawCandidate, ctx) ? null : rawCandidate;
 
   const finish = (
     name: string,

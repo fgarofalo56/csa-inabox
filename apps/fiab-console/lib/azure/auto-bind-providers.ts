@@ -552,23 +552,6 @@ export const eventstreamAutoBind: AutoBindProvider = {
 // eventhouse / kql-database → Azure Data Explorer database
 // ===========================================================================
 
-/** The KQL placement the provider, the installer and the dedicated route share (one pure decision in `./kql-workspace-db`). */
-function kqlPlacementOf(ctx: AutoBindContext) {
-  return resolveKqlPlacement({
-    itemId: ctx.itemId,
-    displayName: ctx.displayName,
-    workspaceId: ctx.workspaceId,
-    state: ctx.state,
-  });
-}
-
-/** The first create of a server-owned dedicated opt-in: no recorded database, target derived from the display name. */
-function isFirstDedicatedTarget(name: string, ctx: AutoBindContext): boolean {
-  return kqlDedicatedOptIn(ctx.state)
-    && !kqlRecordedDatabase(ctx.state, ctx.workspaceId)
-    && name === dedicatedKqlDatabaseName(ctx.displayName);
-}
-
 /** Databases the item's SERVER-OWNED records name: receipt, adxCreatedDatabases, its workspace database. */
 function kqlOwnedDatabases(ctx: AutoBindContext): Set<string> {
   const owned = new Set<string>();
@@ -576,9 +559,51 @@ function kqlOwnedDatabases(ctx: AutoBindContext): Set<string> {
   if (receiptDb) owned.add(receiptDb);
   const created = (ctx.state as Record<string, unknown> | null | undefined)?.adxCreatedDatabases;
   if (Array.isArray(created)) for (const d of created) if (typeof d === 'string' && d.trim()) owned.add(d.trim());
-  if (ctx.workspaceId) owned.add(workspaceDatabaseName(ctx.workspaceId));
+  if (ctx.workspaceId) {
+    try {
+      owned.add(workspaceDatabaseName(ctx.workspaceId));
+    } catch {
+      /* no decidable workspace database: nothing to add */
+    }
+  }
   return owned;
 }
+
+/**
+ * The item's state as auto-bind may read it: the user-writable name keys
+ * (`kqlDatabase`, `database`) survive only when they name a database the item's
+ * server-owned records already name. Any other value is ignored, so no bind,
+ * create, seed or policy write is ever aimed at a database taken from them.
+ */
+function kqlServerState(ctx: AutoBindContext): Record<string, unknown> {
+  const state = { ...((ctx.state as Record<string, unknown> | null | undefined) || {}) };
+  const owned = kqlOwnedDatabases(ctx);
+  for (const k of ['kqlDatabase', 'database']) {
+    const v = state[k];
+    if (typeof v === 'string' && !owned.has(v.trim())) delete state[k];
+  }
+  return state;
+}
+
+/** The KQL placement the provider, the installer and the dedicated route share (one pure decision in `./kql-workspace-db`), over the item's server-owned records. */
+function kqlPlacementOf(ctx: AutoBindContext) {
+  return resolveKqlPlacement({
+    itemId: ctx.itemId,
+    displayName: ctx.displayName,
+    workspaceId: ctx.workspaceId,
+    state: kqlServerState(ctx),
+  });
+}
+
+/** The first create of a server-owned dedicated opt-in: no recorded database, target derived from the display name. */
+function isFirstDedicatedTarget(name: string, ctx: AutoBindContext): boolean {
+  return kqlDedicatedOptIn(ctx.state)
+    && !kqlRecordedDatabase(kqlServerState(ctx), ctx.workspaceId)
+    && name === dedicatedKqlDatabaseName(ctx.displayName);
+}
+
+/** Databases this very `create` call made (ARM 201), per context: the only non-recorded database it may then seed. */
+const kqlCreatedInThisCall = new WeakMap<object, Set<string>>();
 
 /** Classified, non-retryable (`unavailable`): a retry cannot change another owner's database name. */
 function nameTakenError(name: string): Error {
@@ -682,7 +707,17 @@ export const adxDatabaseAutoBind: AutoBindProvider = {
         403,
       );
     }
-    const { createDatabase } = await import('./kusto-client');
+    // Existence pre-flight BEFORE the ARM PUT: Create-Or-Update on an existing
+    // database rewrites its soft-delete / hot-cache settings before any check can
+    // run. A target that exists and is not one of this item's records is refused
+    // with no PUT; a list that cannot be read fails closed (the throw is classified
+    // by the engine and nothing is created). The 201 test below stays as the race backstop.
+    const { listDatabases, createDatabase } = await import('./kusto-client');
+    const present = await listDatabases();
+    const lower = name.toLowerCase();
+    if (present.some((d) => String(d.name).toLowerCase() === lower) && !kqlOwnedDatabases(ctx).has(name)) {
+      throw nameTakenError(name);
+    }
     const res = await createDatabase(name, { hotCacheDays: 7, softDeleteDays: 30 });
     if (firstDedicatedCreate) {
       // Bind ONLY a real create (ARM 201). A 200 means the PUT updated a database
@@ -690,6 +725,9 @@ export const adxDatabaseAutoBind: AutoBindProvider = {
       // still provisioning binds (the next open must not meet its own database as
       // a stranger); seeding is repaired on a later open.
       if (!res.created) throw nameTakenError(name);
+      const made = kqlCreatedInThisCall.get(ctx) ?? new Set<string>();
+      made.add(name);
+      kqlCreatedInThisCall.set(ctx, made);
       return;
     }
     // ARM answers 'Accepted' before the database is queryable. Surfacing that
@@ -709,6 +747,11 @@ export const adxDatabaseAutoBind: AutoBindProvider = {
    * #5614: on the shared database the bundle lands under the item's prefix + folder.
    */
   seedFromContent: async (name, _coords, ctx) => {
+    // Seeding (tables, rows, policies) is a write: only into a database that is
+    // one of the item's records, or that this very call just created.
+    if (!kqlOwnedDatabases(ctx).has(name) && !kqlCreatedInThisCall.get(ctx)?.has(name)) {
+      return { seeded: false, detail: `Not seeded: "${name}" is not a database recorded for this item.` };
+    }
     const place = kqlPlacementOf(ctx);
     if (place.mode === 'shared' && name === place.database) {
       const { seedKqlSharedFromContent } = await import('@/lib/install/provisioners/kql-db-shared');
@@ -730,9 +773,19 @@ export const adxDatabaseAutoBind: AutoBindProvider = {
    * engine binds the item's own database instead of re-adopting the shared one.
    */
   existingBinding: (ctx) => {
-    const rec = kqlRecordedDatabase(ctx.state, ctx.workspaceId);
+    const rec = kqlRecordedDatabase(kqlServerState(ctx), ctx.workspaceId);
     if (rec && isWorkspaceDatabaseName(rec) && kqlDedicatedOptIn(ctx.state)) return null;
     return rec;
+  },
+
+  /** A previously recorded name is a candidate only when the item's server-owned records (or its own resolution) name it. */
+  acceptsCandidate: (name, ctx) => {
+    if (kqlOwnedDatabases(ctx).has(name)) return true;
+    try {
+      return kqlPlacementOf(ctx).database === name;
+    } catch {
+      return false;
+    }
   },
 
   /**
