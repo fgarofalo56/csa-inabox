@@ -2571,7 +2571,7 @@ silently downgrading the route.
 
 ## Backend signals (derived)
 
-472 module(s) ORIGINATE a backend label — the derivation read an
+473 module(s) ORIGINATE a backend label — the derivation read an
 Azure identifier out of them. Every other route/module below inherits through the
 call graph. Nothing in this section is a Loom module name someone typed: the
 modules are derived, and only the Microsoft-owned identifier vocabulary is seeded.
@@ -3062,6 +3062,7 @@ caps the NUMBER of cuts at three; it does not bound what one cut can hide.
 | `apps/fiab-console/lib/azure/search-index-client.ts` | AI Search |
 | `apps/fiab-console/lib/azure/servicebus-client.ts` | Service Bus |
 | `apps/fiab-console/lib/azure/servicebus-data-client.ts` | Service Bus |
+| `apps/fiab-console/lib/azure/shared-hub-teardown.ts` | Event Hubs |
 | `apps/fiab-console/lib/azure/shortcut-credentials.ts` | Key Vault |
 | `apps/fiab-console/lib/azure/shortcut-engines.ts` | ADLS |
 | `apps/fiab-console/lib/azure/skill-usage.ts` | Cosmos |
