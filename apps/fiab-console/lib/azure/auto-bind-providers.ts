@@ -631,11 +631,15 @@ export const adxDatabaseAutoBind: AutoBindProvider = {
       return;
     }
     // #5614: an own database is (re-)created only under a name the SERVER owns:
-    // the one on the item's provisioning receipt, or the deterministic per-item
-    // name. A name that only appears in user-writable state (`state.database`,
-    // `kqlDatabase`) is never created from it.
+    // the one on the item's provisioning receipt, or - only for the server-owned
+    // dedicated opt-in with NO recorded database yet - the name the server picks
+    // for that first create. A name in user-writable state (`state.database`,
+    // `kqlDatabase`) is never created from it, nor is a display-name-derived one otherwise.
     const receiptDb = kqlReceiptDatabase(ctx.state, ctx.workspaceId);
-    if (name !== receiptDb && name !== dedicatedKqlDatabaseName(ctx.displayName)) {
+    const firstDedicatedCreate = kqlDedicatedOptIn(ctx.state)
+      && !kqlRecordedDatabase(ctx.state, ctx.workspaceId)
+      && name === dedicatedKqlDatabaseName(ctx.displayName);
+    if (name !== receiptDb && !firstDedicatedCreate) {
       throw statusError(
         `The database "${name}" recorded on this item does not exist, and it is not a database Loom created for this item `
         + `(its provisioning receipt names ${receiptDb ? `"${receiptDb}"` : 'none'}), so it was not re-created. `

@@ -85,7 +85,6 @@ import { itemsContainer } from '@/lib/azure/cosmos-client';
 import { cosmosIdFromLoomId } from '@/app/api/items/_lib/loom-content-id';
 import { defaultDatabase } from '@/lib/azure/kusto-client';
 import {
-  dedicatedKqlDatabaseName,
   isForeignWorkspaceDatabase,
   isPlatformDatabase,
   workspaceDatabaseName,
@@ -209,6 +208,12 @@ export function resolveItemDatabase(
   return scoped(defaultDatabase());
 }
 
+function workspaceDbOf(ws: string | undefined): string | null {
+  try {
+    return ws ? workspaceDatabaseName(ws) : null;
+  } catch { return null; /* unnameable workspace: no workspace database */ }
+}
+
 /**
  * #5614: a `loomws_*` database that is not THIS item's workspace's own is never
  * resolved, whatever the receipt or a user-writable key says. The shared
@@ -232,18 +237,19 @@ function receiptDatabase(
 
 /**
  * #5614: without a receipt, a declared database name is user-writable, so it is
- * honoured only when it is a name the server itself derives for this item: the
- * workspace's shared database, or the deterministic per-item name the legacy
- * provisioner produced (`dedicatedKqlDatabaseName(displayName)`).
+ * honoured only when it names a database the SERVER recorded for this item: its
+ * provisioning receipt's database, a name in `adxCreatedDatabases`, or the
+ * item's own workspace database. Nothing is derived from `displayName`, which
+ * the item PATCH can rewrite.
  */
 function entitledDeclared(
   name: string,
-  item: { workspaceId?: string; displayName?: string } | null | undefined,
+  item: (Pick<WorkspaceItem, 'state'> & { workspaceId?: string }) | null | undefined,
 ): boolean {
-  try {
-    if (item?.workspaceId && name === workspaceDatabaseName(item.workspaceId)) return true;
-  } catch { /* unnameable workspace: not entitled to a workspace database */ }
-  return !!item?.displayName && name === dedicatedKqlDatabaseName(item.displayName);
+  if (name === workspaceDbOf(item?.workspaceId)) return true;
+  if (name === receiptDatabase(item)) return true;
+  const state = (item?.state || {}) as Record<string, unknown>;
+  return namesOf(state[ADX_CREATED_DATABASES_KEY]).includes(name);
 }
 
 /**
@@ -499,10 +505,11 @@ export async function guardAdxItemRequest(opts: AdxItemGuardOpts): Promise<AdxIt
           {
             ok: false,
             error:
-              `This item names the database "${unentitled}", but it has no provisioning record for it, `
-              + 'so it was not used. Remove the recorded name to bind this item to its own database.',
+              'This KQL item has no provisioning record, so the database it names '
+              + `("${unentitled}") cannot be verified as its own. Its data is untouched. `
+              + 'Legacy items are adopted by the legacy-classification step.',
           },
-          { status: 403 },
+          { status: 409 },
         ),
       };
     }

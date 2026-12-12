@@ -154,9 +154,10 @@ describe('(a) a request never selects a same-workspace sibling\'s database', () 
     const { own } = seed();
     const ownOk = await scopeAdxDatabase(own, DB_A);
     expect(ownOk.ok && ownOk.database).toBe(DB_A);
-    const eh = item('eh1', 'eventhouse', { provisioning: RECEIPT(DB_A), databases: [{ name: dedicatedKqlDatabaseName('Item eh1') }] });
-    const declared = await scopeAdxDatabase(eh, dedicatedKqlDatabaseName('Item eh1'));
-    expect(declared.ok && declared.database).toBe(dedicatedKqlDatabaseName('Item eh1'));
+    // A name the SERVER recorded (adxCreatedDatabases) is admitted; one only derived from displayName is not.
+    const eh = item('eh1', 'eventhouse', { provisioning: RECEIPT(DB_A), adxCreatedDatabases: ['d1'], databases: [{ name: 'd1' }] });
+    const declared = await scopeAdxDatabase(eh, 'd1');
+    expect(declared.ok && declared.database).toBe('d1');
   });
 
   it("a sibling's kql_<name> database planted in the item's own state.databases is refused with 400", async () => {
@@ -169,10 +170,10 @@ describe('(a) a request never selects a same-workspace sibling\'s database', () 
     // Breaks if declaredDatabases drops the entitledDeclared check (old behaviour): ok would be true.
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.status).toBe(400);
-    // positive: the item's own derived database is still admitted
+    // positive: a database the server recorded for the item is still admitted
     const MINE = dedicatedKqlDatabaseName('loomws_mine');
-    const ownDerived = item('eh3', 'eventhouse', { provisioning: RECEIPT(DB_A), databases: [{ name: MINE }] }, 'loomws_mine');
-    const ok = await scopeAdxDatabase(ownDerived, MINE);
+    const ownRecorded = item('eh3', 'eventhouse', { provisioning: RECEIPT(DB_A), adxCreatedDatabases: [MINE], databases: [{ name: MINE }] }, 'loomws_mine');
+    const ok = await scopeAdxDatabase(ownRecorded, MINE);
     expect(ok.ok && ok.database).toBe(MINE);
   });
 
@@ -192,17 +193,40 @@ describe('(b) no receipt: a user-writable name is honoured only if the server de
     expect(resolveItemDatabase(it_)).toBe('loomdb_default');
     expect(declaredUnentitledDatabase(it_)).toBe('other_db');
     const g = await guardAdxItemRequest({ itemId: 'i1', itemType: 'kql-database', notFound: 'nf' });
-    expect(g.res?.status).toBe(403);
-    expect(String((await g.res!.json()).error)).toContain('other_db');
+    expect(g.res?.status).toBe(409);
+    expect(String((await g.res!.json()).error)).toContain('no provisioning record');
   });
 
-  it('the deterministic legacy name and the workspace name still resolve (positive control)', () => {
-    const legacyName = dedicatedKqlDatabaseName('My Legacy DB');
-    const legacy = item('i2', 'kql-database', { database: legacyName }, 'My Legacy DB');
-    expect(legacyName).not.toBe('other_db');
-    expect(resolveItemDatabase(legacy)).toBe(legacyName);
-    expect(declaredUnentitledDatabase(legacy)).toBeNull();
-    expect(resolveItemDatabase(item('i3', 'kql-database', { kqlDatabase: DB_A }))).toBe(DB_A);
+  it('a receipt-less item whose database equals the one derived from its displayName is refused with 409 and resolves nothing', async () => {
+    const derived = dedicatedKqlDatabaseName('My Legacy DB');
+    const legacy = item('i2', 'kql-database', { databaseName: derived }, 'My Legacy DB');
+    cosmos.byId = [legacy];
+    // Breaks if displayName-derived entitlement is restored: it resolved `derived` and was not refused.
+    expect(derived).not.toBe('loomdb_default');
+    expect(resolveItemDatabase(legacy)).toBe('loomdb_default');
+    expect(declaredUnentitledDatabase(legacy)).toBe(derived);
+    const g = await guardAdxItemRequest({ itemId: 'i2', itemType: 'kql-database', notFound: 'nf' });
+    expect(g.res?.status).toBe(409);
+    expect(g.ctx).toBeUndefined();
+    expect(String((await g.res!.json()).error)).toContain(`("${derived}")`);
+    expect(usedDatabases()).toEqual([]);
+  });
+
+  it('positive controls: a receipt naming the dedicated database, adxCreatedDatabases, and the workspace database resolve', async () => {
+    const derived = dedicatedKqlDatabaseName('My Legacy DB');
+    const withReceipt = item('i5', 'kql-database', { databaseName: derived, provisioning: RECEIPT(derived) }, 'My Legacy DB');
+    expect(resolveItemDatabase(withReceipt)).toBe(derived);
+    expect(declaredUnentitledDatabase(withReceipt)).toBeNull();
+    const created = item('i6', 'eventhouse', { database: 'd1', adxCreatedDatabases: ['d1'] });
+    expect(resolveItemDatabase(created)).toBe('d1');
+    const sc = await scopeAdxDatabase(item('i7', 'eventhouse', { provisioning: RECEIPT(DB_A), adxCreatedDatabases: ['d1'] }), 'd1');
+    expect(sc.ok && sc.database).toBe('d1');
+    // receipt-less item declaring only its workspace database
+    const ws = item('i3', 'kql-database', { kqlDatabase: DB_A });
+    expect(resolveItemDatabase(ws)).toBe(DB_A);
+    expect(declaredUnentitledDatabase(ws)).toBeNull();
+    // receipt-less item with no names: no refusal, resolves the env default (its workspace database is bound on open)
+    expect(declaredUnentitledDatabase(item('i8', 'kql-database', {}))).toBeNull();
   });
 
   it('a receipt outranks a differing declared name and is not refused', () => {

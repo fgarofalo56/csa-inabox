@@ -287,6 +287,14 @@ describe('AC9 - Dedicated KQL database (opt-in, server-owned)', () => {
     expect(p.mode).toBe('dedicated');
   });
 
+  it('a receipt-less item naming the database derived from its displayName is NOT re-created (no createDatabase)', async () => {
+    // Breaks if the self-heal accepts `dedicatedKqlDatabaseName(displayName)` without a server-owned opt-in:
+    // createDatabase would be called with 'Derived_Name' (adx.dbs is empty, so the probe says missing).
+    const o = await bind(ctx('item-r', 'ws-1', { kqlDatabase: 'Derived_Name' }, 'Derived Name'));
+    expect(o.status).not.toBe('bound');
+    expect(createDatabase).not.toHaveBeenCalled();
+  });
+
   it('a LEGACY item (own recorded database) stays on it, unmigrated', async () => {
     const c = ctx('item-l', 'ws-1', { kqlDatabase: 'Old_Per_Item' });
     adx.dbs.add('Old_Per_Item');

@@ -260,8 +260,8 @@ describe('fold-in 1 - user-writable state never moves the resolved database to a
   it('with no receipt, a platform database named in state is skipped (the item resolves to the default, never the monitor)', () => {
     expect(resolveItemDatabase({ workspaceId: WS_A, state: { database: MONITOR } })).toBe('loomdb_default');
     expect(resolveItemDatabase({ workspaceId: WS_A, state: { database: 'loomdb_default' } })).toBe('loomdb_default');
-    // Positive control: an own legacy database in state still resolves.
-    expect(resolveItemDatabase({ workspaceId: WS_A, displayName: 'Legacy_Own', state: { database: 'Legacy_Own' } })).toBe('Legacy_Own');
+    // Positive control: a database the server recorded (`adxCreatedDatabases`) still resolves.
+    expect(resolveItemDatabase({ workspaceId: WS_A, state: { database: 'Legacy_Own', adxCreatedDatabases: ['Legacy_Own'] } })).toBe('Legacy_Own');
   });
 
   it('a request that NAMES the monitor database is refused by the scope check, even when a sibling declared it', async () => {

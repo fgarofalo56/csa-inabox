@@ -133,10 +133,10 @@ describe('guardAdxItemRequest — the database comes from the ITEM', () => {
 
 describe('resolveItemDatabase', () => {
   it('prefers the item’s declared database over the env default', () => {
-    // #5614: with NO receipt a declared name is honoured only if the server derives it
-    // (the workspace database, or the deterministic per-item name from displayName).
+    // #5614: with NO receipt a declared name is honoured only if it is server-owned
+    // (the workspace database or an `adxCreatedDatabases` entry) - never derived from displayName.
     expect(resolveItemDatabase({ workspaceId: 'ws-1', state: { database: 'loomws_ws_1' } })).toBe('loomws_ws_1');
-    expect(resolveItemDatabase({ displayName: 'b', state: { databaseName: 'b' } })).toBe('b');
+    expect(resolveItemDatabase({ state: { databaseName: 'b', adxCreatedDatabases: ['b'] } })).toBe('b');
     // Breaks if the old own() is back: any user-writable name resolved.
     expect(resolveItemDatabase({ displayName: 'x', state: { database: 'a' } })).toBe('loomdb-default');
     expect(resolveItemDatabase({
@@ -170,11 +170,11 @@ describe('resolveItemDatabase', () => {
     // PAIRED POSITIVE, so the above cannot be satisfied by ignoring the
     // declared field entirely: with NO successful receipt the declaration is
     // still what the item is bound to.
-    expect(resolveItemDatabase({ displayName: 'declared', state: { database: 'declared' } })).toBe('declared');
+    expect(resolveItemDatabase({ state: { database: 'declared', adxCreatedDatabases: ['declared'] } })).toBe('declared');
     expect(resolveItemDatabase({
-      displayName: 'declared',
       state: {
         database: 'declared',
+        adxCreatedDatabases: ['declared'],
         provisioning: { status: 'failed', secondaryIds: { database: 'own-db' } },
       },
     })).toBe('declared');
