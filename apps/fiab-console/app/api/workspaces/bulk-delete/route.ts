@@ -82,13 +82,12 @@
  *   multi-select + bulk-delete affordances at all.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import { isTenantAdmin } from '@/lib/auth/feature-gate';
 import { itemsContainer, workspacesContainer } from '@/lib/azure/cosmos-client';
 import { deleteLoomDoc } from '@/lib/azure/loom-search';
 import { cleanupWorkspaceMetadata, type CleanupItem } from '@/lib/azure/lineage-gc';
 import { cascadeSharedCheck } from '@/lib/azure/item-teardown-registry';
-import { teardownWorkspaceBackends, type TeardownItem, type TeardownOutcome } from '@/lib/azure/resource-teardown';
+import { teardownWorkspaceBackends, teardownWorkspaceSharedHubs, type TeardownItem, type TeardownOutcome } from '@/lib/azure/resource-teardown';
 import { teardownWorkspaceBindings } from '@/lib/azure/workspace-bindings';
 import type { TeardownResourceResult } from '@/lib/azure/resource-teardown';
 import {
@@ -98,6 +97,7 @@ import {
 import type { Workspace } from '@/lib/types/workspace';
 import { safeRecord } from '@/lib/security/safe-object';
 import { apiError } from '@/lib/api/respond';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -193,25 +193,25 @@ async function deleteOne(
   // workspaces' worth of lineage debris. Best-effort, never blocks the delete.
   void cleanupWorkspaceMetadata(children, ws.tenantId);
   // #5612 - Purview entity + marketplace listing (+ Loom-created RG on cascade).
-  const bindings = await teardownWorkspaceBindings(ws, { cascade });
+  const bindings: TeardownResourceResult[] = await teardownWorkspaceBindings(ws, { cascade });
+  // #5614 - the workspace's OWN shared Event Hubs (main + spill namespaces), after the
+  // items' teardown. Rows join the binding receipts, so an 'error' row surfaces as an
+  // orphan + warning; the function never throws and never blocks the delete.
+  if (cascade) bindings.push(...(await teardownWorkspaceSharedHubs(ws.id)));
   const wsContainer = await workspacesContainer();
   await wsContainer.item(ws.id, ws.tenantId).delete();
   void deleteLoomDoc(`ws:${ws.id}`);
   return { teardown, bindings };
 }
 
-export async function GET() {
-  const session = getSession();
-  if (!session) return err('Unauthorized', 401, 'unauthorized');
+export const GET = withSession(async (_req, { session }) => {
   // Tenant admins can bulk-delete anything; every authenticated user can
   // bulk-delete the workspaces they OWN (their own Cosmos partition). The page
   // uses `canBulkDelete` to decide whether to show the multi-select affordances.
   return NextResponse.json({ ok: true, isAdmin: isTenantAdmin(session), canBulkDelete: true });
-}
+});
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) return err('Unauthorized', 401, 'unauthorized');
+export const POST = withSession(async (req, { session }) => {
 
   // Authorization is PER-WORKSPACE (below), not a blanket tenant-admin gate.
   // This flag is only ever an INPUT to the shared resolver — it is never a
@@ -337,4 +337,4 @@ export async function POST(req: NextRequest) {
       ? { orphans, warning: `${new Set(orphans.map((o) => o.workspaceId)).size} deleted workspace(s) left registrations/resources orphaned; see orphans.` }
       : {}),
   });
-}
+});

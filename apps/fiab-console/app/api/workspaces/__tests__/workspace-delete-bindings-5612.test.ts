@@ -16,7 +16,7 @@ vi.mock('@/lib/azure/cosmos-client', () => ({
 }));
 vi.mock('@/lib/azure/loom-search', () => ({ upsertLoomDoc: vi.fn(), deleteLoomDoc: vi.fn(), docForWorkspace: (w: any) => w }));
 vi.mock('@/lib/azure/lineage-gc', () => ({ cleanupWorkspaceMetadata: vi.fn() }));
-vi.mock('@/lib/azure/resource-teardown', () => ({ teardownWorkspaceBackends: vi.fn(async () => []) }));
+vi.mock('@/lib/azure/resource-teardown', () => ({ teardownWorkspaceBackends: vi.fn(async () => []), teardownWorkspaceSharedHubs: vi.fn(async () => []) }));
 vi.mock('@/lib/azure/workspace-identity-client', () => ({
   cascadeDeleteWorkspaceIdentity: vi.fn(),
   workspaceIdentityProvisioningEnabled: () => false,

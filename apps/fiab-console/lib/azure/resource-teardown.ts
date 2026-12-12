@@ -35,6 +35,10 @@ import {
 } from '@/lib/azure/synapse-dev-client';
 import { deleteKustoDatabase } from '@/lib/azure/kusto-arm-client';
 import { deleteEventHub, deleteConsumerGroup } from '@/lib/azure/eventhubs-client';
+import { resolveTeardownNamespace } from '@/lib/azure/shared-hub-teardown';
+import { isSharedWorkspaceHubName, sharedWorkspaceHubOrdinal, eventstreamConsumerGroupSlice } from '@/lib/azure/backing-name';
+
+export { teardownWorkspaceSharedHubs } from '@/lib/azure/shared-hub-teardown';
 import { deleteStreamingJob, getJobTags, readAsaConfig } from '@/lib/azure/stream-analytics-client';
 import { asaJobNameForItem } from '@/lib/azure/asa-job-name';
 import { deleteMonitorActivatorRule, LOOM_RULE_TAG_ITEM_ID } from '@/lib/azure/activator-monitor';
@@ -410,21 +414,32 @@ async function teardownAdxBacking(item: TeardownItem, db: string, attempt: Attem
 async function teardownSharedHubSlice(item: TeardownItem, hub: string, attempt: Attempt): Promise<TeardownResourceResult[]> {
   const receipt = rawReceipt(item);
   const cgs = decodeIdList(receipt.consumerGroups);
-  const ns = typeof receipt.eventHubNamespace === 'string' ? receipt.eventHubNamespace.trim() : '';
-  const configured = (process.env.LOOM_EVENTHUB_NAMESPACE || '').trim();
+  const recorded = typeof receipt.eventHubNamespace === 'string' ? receipt.eventHubNamespace.trim() : '';
   if (cgs.length === 0) {
     return [skip('event-hub-consumer-group', `${hub}/(none)`, 'The shared receipt records no consumer groups for this item; nothing was deleted.')];
   }
-  if (ns && configured && ns.toLowerCase() !== configured.toLowerCase()) {
-    return [skip('event-hub-consumer-group', `${ns}/${hub}`, `The shared receipt names namespace '${ns}', not the configured '${configured}'; no consumer group was deleted.`)];
+  // Delete in the RECORDED namespace (main or a configured spill namespace); anything else is a classified skip.
+  const target = resolveTeardownNamespace(recorded);
+  if (!target.ok) return [skip('event-hub-consumer-group', `${recorded}/${hub}`, target.message)];
+  // The receipt/state fields are user-writable: BOTH checks must hold before any delete.
+  // (a) the hub is one of THIS item's workspace's shared hubs (one `-out` stripped).
+  if (sharedWorkspaceHubOrdinal(hub.replace(/-out$/i, ''), item.workspaceId) === null) {
+    return [skip('event-hub-consumer-group', `${hub}/(all)`, `Event Hub '${hub}' is not one of this item's own workspace's shared hubs; consumer groups left in place.`)];
   }
+  // (b) each group starts with this item's own slice.
+  let slice = '';
+  try { slice = eventstreamConsumerGroupSlice(item.id); } catch { /* no id -> nothing can match */ }
   const out: TeardownResourceResult[] = [];
   for (const cg of cgs) {
+    if (!slice || !cg.toLowerCase().startsWith(slice)) {
+      out.push(skip('event-hub-consumer-group', `${hub}/${cg}`, `Consumer group '${cg}' does not belong to this item; left in place.`));
+      continue;
+    }
     if (cg.toLowerCase() === '$default') {
       out.push(skip('event-hub-consumer-group', `${hub}/${cg}`, 'The $Default consumer group belongs to the hub, not to an item; not deleted.'));
       continue;
     }
-    out.push(await attempt('event-hub-consumer-group', `${hub}/${cg}`, () => deleteConsumerGroup(hub, cg), [`${hub}/${cg}`]));
+    out.push(await attempt('event-hub-consumer-group', `${hub}/${cg}`, () => (target.cfg ? deleteConsumerGroup(hub, cg, target.cfg) : deleteConsumerGroup(hub, cg)), [`${hub}/${cg}`]));
   }
   return out;
 }
@@ -677,9 +692,11 @@ export async function teardownItemBackend(
       if (hub) {
         // transportHub / eventHub are the hub NAME; ehId is the ARM id — take the leaf.
         const hubName = (hub.includes('/') ? hub.split('/').pop()! : hub).trim();
-        if (hubName && isSharedBacking('event-hub', hubName, rawReceipt(item))) {
+        // Name fail-safe: a loom-ws-* hub (base, -N spill, -out sink) is NEVER deleted on item
+        // delete, whatever the receipt says (shared:false, or no receipt at all).
+        if (hubName && (isSharedWorkspaceHubName(hubName) || isSharedBacking('event-hub', hubName, rawReceipt(item)))) {
           // #5614 - one hub per workspace: retain it, delete only this item's consumer groups.
-          push(skip('event-hub', hubName, "The recorded Event Hub is SHARED (receipt shared: true) by other items in the workspace; hub retained, only this item's consumer groups are deleted."));
+          push(skip('event-hub', hubName, "The recorded Event Hub is SHARED (receipt shared: true, or a loom-ws-* shared workspace hub name) by other items in the workspace; hub retained, only this item's consumer groups are deleted."));
           for (const r of await teardownSharedHubSlice(item, hubName, attempt)) push(r);
         } else if (hubName) {
           push(await attempt('event-hub', hubName, () => deleteEventHub(hubName)));

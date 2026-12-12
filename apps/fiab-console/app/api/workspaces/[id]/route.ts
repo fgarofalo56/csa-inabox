@@ -6,7 +6,7 @@ import { itemsContainer, workspacesContainer } from '@/lib/azure/cosmos-client';
 import { upsertLoomDoc, deleteLoomDoc, docForWorkspace } from '@/lib/azure/loom-search';
 import { cleanupWorkspaceMetadata, type CleanupItem } from '@/lib/azure/lineage-gc';
 import { cascadeSharedCheck } from '@/lib/azure/item-teardown-registry';
-import { teardownWorkspaceBackends, type TeardownItem, type TeardownOutcome } from '@/lib/azure/resource-teardown';
+import { teardownWorkspaceBackends, teardownWorkspaceSharedHubs, type TeardownItem, type TeardownOutcome } from '@/lib/azure/resource-teardown';
 import { teardownWorkspaceBindings } from '@/lib/azure/workspace-bindings';
 import {
   cascadeDeleteWorkspaceIdentity,
@@ -37,6 +37,7 @@ import { workspaceDenialResponse } from '@/lib/auth/workspace-denial';
 // `export async function GET`, where it read as GET's own documentation.
 import type { Workspace } from '@/lib/types/workspace';
 import { apiError } from '@/lib/api/respond';
+import { withSession } from '@/lib/api/route-toolkit';
 import { logSafe } from '@/lib/util/log-safe';
 
 export const runtime = 'nodejs';
@@ -150,8 +151,7 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
   }
 }
 
-export async function DELETE(req: NextRequest, props: { params: Promise<{ id: string }> }) {
-  const params = await props.params;
+export const DELETE = withSession<{ id: string }>(async (req, { params }) => {
   const { access, session, diag } = await loadWorkspaceAccess(params.id);
   if (!session) return err('Unauthorized', 401, 'unauthorized');
   // Cascade = also DELETE the underlying Azure data/services each item
@@ -182,8 +182,14 @@ export async function DELETE(req: NextRequest, props: { params: Promise<{ id: st
     // docs are deleted (teardown reads state.provisioning for the backend refs).
     // Best-effort + serial — never throws, so it can't block the delete.
     let teardown: TeardownOutcome[] | undefined;
+    // #5614 - the workspace's OWN shared Event Hubs (main + spill namespaces), removed
+    // AFTER the items' teardown. Rows join the binding receipts below, so an 'error'
+    // row surfaces as an orphan + warning like a failed binding removal; the function
+    // never throws and a failure never blocks the workspace delete.
+    let sharedHubRows: Array<{ workspaceId: string; kind: string; ref: string; result: string; error?: string }> = [];
     if (cascade) {
       teardown = await teardownWorkspaceBackends(children as TeardownItem[], ws.tenantId, cascadeSharedCheck(children.map((c) => c.id)));
+      sharedHubRows = (await teardownWorkspaceSharedHubs(ws.id)).map((r) => ({ workspaceId: ws.id, ...r }));
     }
 
     for (const child of children) {
@@ -211,7 +217,10 @@ export async function DELETE(req: NextRequest, props: { params: Promise<{ id: st
     // #5612 - remove the Purview entity + marketplace listing create registered
     // and, on cascade, the Loom-created backing RG. Failures are reported as
     // orphans (never swallowed); they do not block the delete.
-    const bindingsTeardown = (await teardownWorkspaceBindings(ws, { cascade })).map((r) => ({ workspaceId: ws.id, ...r }));
+    const bindingsTeardown = [
+      ...(await teardownWorkspaceBindings(ws, { cascade })).map((r) => ({ workspaceId: ws.id, ...r })),
+      ...sharedHubRows,
+    ];
     const orphans = bindingsTeardown.filter((r) => r.result === 'error');
     if (orphans.length) {
       console.warn(`[workspace-delete] ${orphans.length} binding(s) left behind for ${logSafe(ws.id)}`);
@@ -231,4 +240,4 @@ export async function DELETE(req: NextRequest, props: { params: Promise<{ id: st
   } catch (e: any) {
     return err(e?.message || 'Failed to delete workspace', 500, 'cosmos_error');
   }
-}
+});

@@ -63,8 +63,11 @@ vi.mock('@/lib/azure/foundry-client', () => ({ deletePromptFlow: vi.fn() }));
 vi.mock('@/lib/azure/synapse-sql-client', () => ({ executeQuery: vi.fn(), serverlessTarget: vi.fn() }));
 
 import { teardownWorkspaceBackends, isSharedBacking } from '../resource-teardown';
+import { sharedWorkspaceEventHubName, eventstreamConsumerGroupSlice } from '../backing-name';
 import { ensureAutoBinding, autoBindContextFromItem, type AutoBindProvider } from '../auto-bind';
 
+const H = sharedWorkspaceEventHubName('ws-1');
+const CG = (itemId: string, suffix: string) => `${eventstreamConsumerGroupSlice(itemId)}${suffix}`;
 const prov = (secondaryIds: Record<string, unknown>) => ({ provisioning: { status: 'created', secondaryIds } });
 const mk = (itemType: string, state: Record<string, unknown>, id = 'i1') =>
   ({ id, workspaceId: 'ws-1', itemType, displayName: 'My Item', state });
@@ -83,22 +86,22 @@ beforeEach(() => {
 describe('(a) shared Event Hub: only the item\'s consumer groups are deleted', () => {
   it('shared receipt -> deleteConsumerGroup for exactly i1-asa + i1-dest, deleteEventHub never', async () => {
     const o = await cascade(mk('eventstream', prov({
-      shared: true, eventHub: 'loom-ws-abc', eventHubNamespace: 'ns', consumerGroups: ['i1-asa', 'i1-dest'],
+      shared: true, eventHub: H, eventHubNamespace: 'ns', consumerGroups: [CG('i1', 'asa'), CG('i1', 'dest')],
     })));
     // Breaks if the shared marker is ignored (hub deleted) ...
     expect(deleteEventHub, 'shared hub loom-ws-abc must be retained').not.toHaveBeenCalled();
     // ... and, paired positive, if the slice is not torn down or a CG is dropped/added.
-    expect(deleteConsumerGroup.mock.calls).toEqual([['loom-ws-abc', 'i1-asa'], ['loom-ws-abc', 'i1-dest']]);
+    expect(deleteConsumerGroup.mock.calls).toEqual([[H, CG('i1', 'asa')], [H, CG('i1', 'dest')]]);
     expect(rows(o, 'event-hub').map((r) => r.result)).toEqual(['skipped']);
     expect(rows(o, 'event-hub-consumer-group').map((r) => r.result)).toEqual(['deleted', 'deleted']);
   });
 
   it('the engine-encoded form (shared:\'true\', JSON-array consumerGroups) is read the same way', async () => {
     await cascade(mk('eventstream', prov({
-      shared: 'true', eventHub: 'loom-ws-abc', eventHubNamespace: 'ns', consumerGroups: '["i1-asa"]',
+      shared: 'true', eventHub: H, eventHubNamespace: 'ns', consumerGroups: JSON.stringify([CG('i1', 'asa')]),
     })));
     expect(deleteEventHub).not.toHaveBeenCalled();
-    expect(deleteConsumerGroup.mock.calls).toEqual([['loom-ws-abc', 'i1-asa']]);
+    expect(deleteConsumerGroup.mock.calls).toEqual([[H, CG('i1', 'asa')]]);
   });
 
   it('a receipt naming a different namespace than the configured one deletes nothing', async () => {
@@ -206,15 +209,15 @@ describe('(e) auto-bind engine stamps a shared receipt on attached', () => {
   const ctx = () => autoBindContextFromItem({ id: 'i2', workspaceId: 'ws-1', itemType: 'eventstream', displayName: 'Second', state: {} } as any);
 
   it('shared receipt on attached -> stamped (encoded), and teardown then deletes only i2\'s CGs', async () => {
-    const p = baseProvider(() => ({ shared: true, eventHub: 'loom-ws-abc', eventHubNamespace: 'ns', consumerGroups: ['i2-asa'] }));
+    const p = baseProvider(() => ({ shared: true, eventHub: H, eventHubNamespace: 'ns', consumerGroups: [CG('i2', 'asa')] }));
     const out: any = await ensureAutoBinding(ctx(), { providers: [p] });
     expect(out.record.via).toBe('attached');
     expect(out.statePatch.provisioning?.secondaryIds).toEqual({
-      shared: 'true', eventHub: 'loom-ws-abc', eventHubNamespace: 'ns', consumerGroups: '["i2-asa"]',
+      shared: 'true', eventHub: H, eventHubNamespace: 'ns', consumerGroups: JSON.stringify([CG('i2', 'asa')]),
     });
     await cascade(mk('eventstream', { ...out.statePatch }, 'i2'));
     expect(deleteEventHub).not.toHaveBeenCalled();
-    expect(deleteConsumerGroup.mock.calls).toEqual([['loom-ws-abc', 'i2-asa']]);
+    expect(deleteConsumerGroup.mock.calls).toEqual([[H, CG('i2', 'asa')]]);
   });
 
   it('a FLAT receipt on attached is still NOT stamped (backward compatible)', async () => {
@@ -233,11 +236,11 @@ describe('(f) item-3 review fold-ins', () => {
   it('$Default in the receipt is never deleted; the sibling CG still is', async () => {
     // Breaks if the $Default skip is removed: deleteConsumerGroup('loom-ws-abc', '$Default').
     const o = await cascade(mk('eventstream', prov({
-      shared: true, eventHub: 'loom-ws-abc', eventHubNamespace: 'ns', consumerGroups: ['$Default', 'i1-asa'],
+      shared: true, eventHub: H, eventHubNamespace: 'ns', consumerGroups: ['$Default', CG('i1', 'asa')],
     })));
-    expect(deleteConsumerGroup.mock.calls).toEqual([['loom-ws-abc', 'i1-asa']]);
+    expect(deleteConsumerGroup.mock.calls).toEqual([[H, CG('i1', 'asa')]]);
     expect(rows(o, 'event-hub-consumer-group').map((r) => [r.ref, r.result]))
-      .toEqual([['loom-ws-abc/$Default', 'skipped'], ['loom-ws-abc/i1-asa', 'deleted']]);
+      .toEqual([[`${H}/$Default`, 'skipped'], [`${H}/${CG('i1', 'asa')}`, 'deleted']]);
   });
 
   it.each(['LoomDB_Finance', 'LOOMDB_DEFAULT', 'loomdb', 'LoomDB'])('shared name %s is matched case-insensitively', async (db) => {
