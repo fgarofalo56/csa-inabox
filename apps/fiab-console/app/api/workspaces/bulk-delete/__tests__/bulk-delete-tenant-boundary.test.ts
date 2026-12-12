@@ -123,6 +123,7 @@ vi.mock('@/lib/azure/lineage-gc', () => ({ cleanupWorkspaceMetadata: vi.fn() }))
 const teardownMock = vi.fn(async () => [] as any[]);
 vi.mock('@/lib/azure/resource-teardown', () => ({
   teardownWorkspaceBackends: (...a: any[]) => teardownMock(...(a as [])),
+  teardownWorkspaceSharedHubs: async () => [] as any[],
 }));
 
 const resolveEffectiveRoleMock = vi.fn(async () => null);
