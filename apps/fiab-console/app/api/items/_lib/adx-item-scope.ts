@@ -289,7 +289,7 @@ export function declaredForeignWorkspaceDatabase(
 }
 
 /** Additional database names an item explicitly records (eventhouse `state.databases`). */
-function declaredDatabases(item: Pick<WorkspaceItem, 'state'> & { workspaceId?: string }): string[] {
+function declaredDatabases(item: Pick<WorkspaceItem, 'state'> & { workspaceId?: string; displayName?: string }): string[] {
   const raw = (item.state as Record<string, unknown> | undefined)?.databases;
   if (!Array.isArray(raw)) return [];
   const out: string[] = [];
@@ -302,7 +302,13 @@ function declaredDatabases(item: Pick<WorkspaceItem, 'state'> & { workspaceId?: 
     }
     // #5614: `state.databases` is user-writable; another workspace's database
     // must never enter THIS workspace's scope through it.
-    if (n && !isForeignWorkspaceDatabase(n, item.workspaceId) && !isPlatformDatabase(n)) out.push(n);
+    // A name in the server-derived namespace (`kql_*`, the dedicated name of a
+    // loomws-shaped display name) is admitted only when it is THIS item's own
+    // entitled name (entitledDeclared): a sibling's `kql_<name>` is dropped.
+    // Other names are databases an eventhouse created through itself
+    // (auto-bound via [id]/database) and stay admitted.
+    if (n && !isForeignWorkspaceDatabase(n, item.workspaceId) && !isPlatformDatabase(n)
+        && (!/^kql_/i.test(n) || entitledDeclared(n, item))) out.push(n);
   }
   return out;
 }

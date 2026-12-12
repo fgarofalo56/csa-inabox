@@ -51,9 +51,16 @@ vi.mock('@/lib/azure/kusto-client', async (orig) => {
   };
 });
 
-const cosmos = vi.hoisted(() => ({ byId: [] as any[], byWorkspace: [] as any[], slate: null as any }));
+const cosmos = vi.hoisted(() => ({ byId: [] as any[], byWorkspace: [] as any[], slate: null as any, replace: vi.fn(async () => ({})) }));
+const aas = vi.hoisted(() => ({ applyDqSource: null as any }));
+vi.mock('@/lib/azure/aas-client', async (orig) => {
+  const real = await orig<typeof import('@/lib/azure/aas-client')>();
+  aas.applyDqSource = vi.fn(async () => undefined);
+  return { ...real, dqSourceConfigGate: () => null, applyDqSource: aas.applyDqSource };
+});
 vi.mock('@/lib/azure/cosmos-client', () => ({
   itemsContainer: async () => ({
+    item: () => ({ replace: cosmos.replace }),
     items: {
       query: (spec: any) => ({
         fetchAll: async () => ({
@@ -118,6 +125,8 @@ beforeEach(() => {
   cosmos.byId = [];
   cosmos.byWorkspace = [];
   cosmos.slate = null;
+  cosmos.replace.mockClear();
+  aas.applyDqSource.mockClear();
 });
 
 describe('(a) a request never selects a same-workspace sibling\'s database', () => {
@@ -141,13 +150,30 @@ describe('(a) a request never selects a same-workspace sibling\'s database', () 
     expect(usedDatabases()).toEqual([]);
   });
 
-  it('positive controls: the item\'s own database, and a database it declares itself, still resolve', async () => {
+  it('positive controls: the item\'s own database, and the database name the server derives for it (declared), still resolve', async () => {
     const { own } = seed();
     const ownOk = await scopeAdxDatabase(own, DB_A);
     expect(ownOk.ok && ownOk.database).toBe(DB_A);
-    const eh = item('eh1', 'eventhouse', { provisioning: RECEIPT(DB_A), databases: [{ name: 'declared_db' }] });
-    const declared = await scopeAdxDatabase(eh, 'declared_db');
-    expect(declared.ok && declared.database).toBe('declared_db');
+    const eh = item('eh1', 'eventhouse', { provisioning: RECEIPT(DB_A), databases: [{ name: dedicatedKqlDatabaseName('Item eh1') }] });
+    const declared = await scopeAdxDatabase(eh, dedicatedKqlDatabaseName('Item eh1'));
+    expect(declared.ok && declared.database).toBe(dedicatedKqlDatabaseName('Item eh1'));
+  });
+
+  it("a sibling's kql_<name> database planted in the item's own state.databases is refused with 400", async () => {
+    const SIB = dedicatedKqlDatabaseName('loomws_sales');
+    const sib = item('sib2', 'kql-database', { provisioning: RECEIPT(SIB) }, 'loomws_sales');
+    const planted = item('eh2', 'eventhouse', { provisioning: RECEIPT(DB_A), databases: [{ name: SIB }] }, 'Other');
+    cosmos.byId = [sib, planted];
+    cosmos.byWorkspace = [sib, planted];
+    const r = await scopeAdxDatabase(planted, SIB);
+    // Breaks if declaredDatabases drops the entitledDeclared check (old behaviour): ok would be true.
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.status).toBe(400);
+    // positive: the item's own derived database is still admitted
+    const MINE = dedicatedKqlDatabaseName('loomws_mine');
+    const ownDerived = item('eh3', 'eventhouse', { provisioning: RECEIPT(DB_A), databases: [{ name: MINE }] }, 'loomws_mine');
+    const ok = await scopeAdxDatabase(ownDerived, MINE);
+    expect(ok.ok && ok.database).toBe(MINE);
   });
 
   it('the cross-workspace refusal is kept (403)', async () => {
@@ -301,6 +327,37 @@ describe('(e) semantic-model DirectQuery ADX probe resolves the database from th
     const res = await put({ kqlItemId: 'own1' });
     expect(res.status).toBe(200);
     expect(kusto.spies.executeMgmtCommand.mock.calls[0][0]).toBe(DB_A);
+  });
+
+  describe.each(['apply', 'save'])('%s resolves the database server-side', (action) => {
+    const send = (body: Record<string, unknown>) =>
+      put({ action, tables: ['T'], server: 'https://loom.eastus2.kusto.windows.net', ...body });
+
+    it.each([['another workspace', DB_B], ['a sibling', SIBLING_DB]])('a request database of %s is refused (400): no AAS push, nothing persisted', async (_n, db) => {
+      seedSm();
+      const res = await send({ database: db });
+      // Breaks if the raw body.database is pushed/persisted again.
+      expect(res.status).toBe(400);
+      expect(aas.applyDqSource).not.toHaveBeenCalled();
+      expect(cosmos.replace).not.toHaveBeenCalled();
+    });
+
+    it('the persisted database is the server-resolved one even when the body omits it', async () => {
+      seedSm();
+      const res = await send({ kqlItemId: 'own1' });
+      expect(res.status).toBe(200);
+      // Breaks if the raw (empty) body.database is persisted instead of the resolved one.
+      expect(cosmos.replace.mock.calls[0][0].state.dqSource.database).toBe(DB_A);
+    });
+
+    it("the item's own database is persisted (positive control)", async () => {
+      seedSm();
+      const res = await send({ database: DB_A, kqlItemId: 'own1' });
+      expect(res.status).toBe(200);
+      expect(cosmos.replace).toHaveBeenCalledTimes(1);
+      expect(cosmos.replace.mock.calls[0][0].state.dqSource.database).toBe(DB_A);
+      expect(aas.applyDqSource).toHaveBeenCalledTimes(action === 'apply' ? 1 : 0);
+    });
   });
 
   it('a caller who cannot open the semantic-model item is refused and nothing runs', async () => {
