@@ -14,6 +14,8 @@
  * The pure KQL/email helpers are duplicated from the provisioner (small, pure,
  * stable) so the runtime path has zero coupling to install code.
  */
+import { isForeignWorkspaceDatabase, isMonitorDatabase } from '@/lib/azure/kql-workspace-db';
+import { otherDatabaseReference } from '@/lib/azure/kql-database-reference';
 import {
   upsertActionGroup,
   readActionGroupReceivers,
@@ -36,6 +38,7 @@ import {
 import {
   executeQuery,
   normalizeClusterUri,
+  KustoError,
   defaultDatabase as kustoDefaultDatabase,
 } from './kusto-client';
 // Trigger-model depth (FGC-13): Event / Split-Event / Property rule kinds with
@@ -948,6 +951,8 @@ export async function triggerMonitorActivatorRule(
     adxDatabase?: string;
     adxClusterUri?: string;
   } | string,
+  /** The workspace the rule's item belongs to. Without it, workspace databases are refused. */
+  opts?: { workspaceId?: string },
 ): Promise<{ columns: string[]; rows: unknown[][]; count: number; fired: boolean; backend: 'adx' | 'log-analytics'; query: string }> {
   // Back-compat: a bare query string routes to the Log Analytics path.
   const r = typeof rule === 'string' ? { query: rule } : (rule || {});
@@ -957,6 +962,13 @@ export async function triggerMonitorActivatorRule(
     const built = buildAdxRuleQuery(r);
     const database = ((r as any).adxDatabase && String((r as any).adxDatabase).trim()) || kustoDefaultDatabase();
     const clusterUri = normalizeClusterUri((r as any).adxClusterUri) || undefined;
+    // #5614: a rule's database is item state (user-writable). Another workspace's
+    // database, or a platform database, is never run against.
+    if (isForeignWorkspaceDatabase(database, opts?.workspaceId) || isMonitorDatabase(database)) {
+      throw new KustoError(`The rule's database "${database}" belongs to another workspace or is a platform database, so it was not run.`, 403);
+    }
+    const otherRef = otherDatabaseReference(built.query, database);
+    if (otherRef) throw new KustoError(`The rule's query refers to ${otherRef}, which is not its database ("${database}").`, 403);
     const res = await executeQuery(database, built.query, clusterUri ? { clusterUri } : undefined);
     return {
       columns: res.columns,

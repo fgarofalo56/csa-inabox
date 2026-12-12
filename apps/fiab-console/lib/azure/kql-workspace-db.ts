@@ -86,6 +86,43 @@ export function isForeignWorkspaceDatabase(name: unknown, workspaceId: unknown):
 }
 
 /**
+ * Names of PLATFORM-owned databases: the workspace-monitor database and the
+ * cluster default database (`LOOM_KUSTO_DEFAULT_DB`, plus its two historical
+ * spellings). An item's own placement is never one of these, so a value naming
+ * one in user-writable item state is never resolved.
+ */
+const PLATFORM_DATABASES = ['loomdb_workspace_monitor', 'loomdb_default', 'loomdb-default'];
+/** The workspace-monitor database (platform-owned; never an item's database). */
+export function isMonitorDatabase(name: unknown): boolean {
+  return typeof name === 'string' && name.trim().toLowerCase() === 'loomdb_workspace_monitor';
+}
+
+export function isPlatformDatabase(name: unknown): boolean {
+  if (typeof name !== 'string' || !name.trim()) return false;
+  const n = name.trim().toLowerCase();
+  if (PLATFORM_DATABASES.includes(n)) return true;
+  const envDefault = (process.env.LOOM_KUSTO_DEFAULT_DB || '').trim().toLowerCase();
+  return !!envDefault && n === envDefault;
+}
+
+/**
+ * The database named by the item's SERVER-OWNED `state.provisioning` receipt
+ * (created/exists), or null. Never a platform database or another workspace's.
+ */
+export function kqlReceiptDatabase(
+  state: Record<string, unknown> | null | undefined,
+  workspaceId: unknown,
+): string | null {
+  const prov = (state as Record<string, any> | null | undefined)?.provisioning;
+  if (!prov || (prov.status !== 'created' && prov.status !== 'exists')) return null;
+  for (const v of [prov.secondaryIds?.database, prov.resourceId]) {
+    const n = typeof v === 'string' && v.trim() ? v.trim() : null;
+    if (n && !isForeignWorkspaceDatabase(n, workspaceId) && !isPlatformDatabase(n)) return n;
+  }
+  return null;
+}
+
+/**
  * The item's table prefix: `t<12 hex of sha256(itemId)>_`. Derived from the item
  * ID, NOT the display name (a rename must not orphan the tables; cf. #5624), and
  * fixed-length so it is prefix-free across items.
@@ -147,7 +184,7 @@ export function kqlRecordedDatabase(state: StateBag, workspaceId: unknown): stri
     ? str(prov.secondaryIds?.database) || str(prov.resourceId)
     : null;
   for (const v of [str(s.kqlDatabase), str(s.database), provDb]) {
-    if (v && !isForeignWorkspaceDatabase(v, workspaceId)) return v;
+    if (v && !isForeignWorkspaceDatabase(v, workspaceId) && !isPlatformDatabase(v)) return v;
   }
   return null;
 }
@@ -223,4 +260,18 @@ export function kqlTableScope(
  */
 export function sharedKqlReceipt(p: KqlPlacement): { shared: true; database: string; tablePrefix: string; folder: string } {
   return { shared: true, database: p.database, tablePrefix: p.tablePrefix, folder: p.folder };
+}
+
+/**
+ * Surfaces that run KQL for a caller but carry NO workspace context (the
+ * Copilot ADX tools, the real-time hub catalog) cannot tell which `loomws_*`
+ * database is the caller's own, so they refuse every workspace database and the
+ * workspace-monitor database. (The cluster default database stays reachable: it
+ * is where pre-shared-database items keep their data.) Returns the refusal
+ * text, or null when allowed.
+ */
+export function contextlessDatabaseRefusal(name: unknown): string | null {
+  if (!isWorkspaceDatabaseName(name) && !isMonitorDatabase(name)) return null;
+  return `The database "${String(name).trim()}" is a workspace or platform database, and this surface has no workspace `
+    + 'context to check it against, so it was not queried. Open the KQL database item in its workspace and query it there.';
 }

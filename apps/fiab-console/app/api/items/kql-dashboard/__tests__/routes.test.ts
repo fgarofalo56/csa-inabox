@@ -26,6 +26,15 @@ vi.mock('@/lib/azure/kusto-client', async () => {
   };
 });
 
+// #5614: tiles may only name databases bound to the dashboard's workspace; the
+// workspace's ADX-backed items are read through the Cosmos items container.
+const cosmos = vi.hoisted(() => ({ siblings: [] as any[] }));
+vi.mock('@/lib/azure/cosmos-client', () => ({
+  itemsContainer: async () => ({
+    items: { query: () => ({ fetchAll: async () => ({ resources: cosmos.siblings }) }) },
+  }),
+}));
+
 import { getSession } from '@/lib/auth/session';
 import { executeQuery, loadKustoItem, saveItemState } from '@/lib/azure/kusto-client';
 import { GET, PUT } from '../[id]/route';
@@ -47,6 +56,10 @@ const RESULT = { columns: ['c'], columnTypes: ['long'], rows: [[1]], rowCount: 1
 beforeEach(() => {
   vi.resetAllMocks();
   (executeQuery as any).mockResolvedValue(RESULT);
+  cosmos.siblings = [
+    { id: 'k1', itemType: 'kql-database', workspaceId: 'w', displayName: 'A', state: { databaseName: 'db_a' } },
+    { id: 'k2', itemType: 'kql-database', workspaceId: 'w', displayName: 'B', state: { databaseName: 'db_b' } },
+  ];
 });
 
 describe('GET /api/items/kql-dashboard/[id]', () => {
@@ -121,6 +134,36 @@ describe('GET /api/items/kql-dashboard/[id]', () => {
     await GET(getReq('?run=1'), ctx);
     const [db] = (executeQuery as any).mock.calls[0];
     expect(db).toBe('db_b');
+  });
+
+  it('REFUSES a tile whose data source names a database outside the dashboard workspace (nothing is executed)', async () => {
+    (getSession as any).mockReturnValue({ claims: { oid: 'o', upn: 'u' } });
+    (loadKustoItem as any).mockResolvedValue({
+      id: 'dash-1', workspaceId: 'w', itemType: 'kql-dashboard', displayName: 'D',
+      state: {
+        tiles: [{ title: 'T', kql: 'print 1', viz: 'table', dataSourceId: 'srcX' }],
+        dataSources: [{ id: 'srcX', name: 'X', database: 'loomws_ws_B' }],
+      },
+    });
+    const res = await GET(getReq('?run=1'), ctx);
+    const body = await res.json();
+    // Breaks if runTiles stops checking allowedDatabases: executeQuery would be called with loomws_ws_B.
+    expect(executeQuery).not.toHaveBeenCalled();
+    expect(body.tiles[0].error).toContain('loomws_ws_B');
+    expect(body.tiles[0].error).toContain('not bound');
+  });
+
+  it('REFUSES a tile whose KQL names another database, even one in the workspace (nothing is executed)', async () => {
+    (getSession as any).mockReturnValue({ claims: { oid: 'o', upn: 'u' } });
+    (loadKustoItem as any).mockResolvedValue({
+      id: 'dash-1', workspaceId: 'w', itemType: 'kql-dashboard', displayName: 'D',
+      state: { tiles: [{ title: 'T', kql: "database('db_a').T | take 1", viz: 'table', dataSourceId: 'srcB' }],
+        dataSources: [{ id: 'srcB', name: 'B', database: 'db_b' }] },
+    });
+    const res = await GET(getReq('?run=1'), ctx);
+    const body = await res.json();
+    expect(executeQuery).not.toHaveBeenCalled();
+    expect(body.tiles[0].error).toContain("database('db_a')");
   });
 });
 

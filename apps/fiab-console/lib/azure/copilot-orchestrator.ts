@@ -41,6 +41,7 @@
  * an AsyncIterable so the BFF can SSE-pipe them straight to the UI.
  */
 
+import { contextlessKqlError } from '@/lib/azure/kql-database-reference';
 import { fetchWithTimeout, LLM_FETCH_TIMEOUT_MS, FetchTimeoutError } from '@/lib/azure/fetch-with-timeout';
 import { PagingDeadlineError, type PagingTruncation } from '@/lib/azure/paging-budget';
 import { NoAoaiDeploymentError, aoaiDiscoveryTimeout, aoaiDiscoveryIncomplete } from '@/lib/azure/aoai-errors';
@@ -654,21 +655,21 @@ export function buildDefaultRegistry(): LoomToolRegistry {
     service: 'ADX',
     description: 'Run a KQL query against an ADX database.',
     parameters: obj({ database: S_STRING, kql: S_STRING }, ['database', 'kql']),
-    handler: async ({ database, kql }) => asTable(await kusto.executeQuery(database, kql), 'adx'),
+    handler: async ({ database, kql }) => contextlessKqlError(database, kql) ?? asTable(await kusto.executeQuery(database, kql), 'adx'),
   });
   r.register({
     name: 'adx_list_databases',
     service: 'ADX',
     description: 'List databases on the ADX cluster.',
     parameters: obj({}),
-    handler: async () => kusto.listDatabases(),
+    handler: async () => (await kusto.listDatabases()).filter((d) => !contextlessKqlError(d.name)),
   });
   r.register({
     name: 'adx_list_tables',
     service: 'ADX',
     description: 'List tables inside an ADX database.',
     parameters: obj({ database: S_STRING }, ['database']),
-    handler: async ({ database }) => kusto.listTables(database),
+    handler: async ({ database }) => contextlessKqlError(database) ?? kusto.listTables(database),
   });
 
   // -------- KQL Copilot tools (kql_get_schema + kql_execute grounding) --------
@@ -1508,7 +1509,6 @@ interface ChatMessage {
  * per-pane via getPersona(opts.contextSlug).systemPrompt(opts.contextPayload).
  */
 export const SYSTEM_PROMPT = getPanePersona('default').systemPrompt({});
-
 
 /**
  * `isUnsupportedSamplingParam` — the "only the default temperature" 400 test —

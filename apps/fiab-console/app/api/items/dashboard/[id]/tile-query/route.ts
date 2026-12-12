@@ -41,13 +41,11 @@
  * `loadOwnedItem` renders "no item" as 404. `allowReadRoles` because running a
  * tile's query is what VIEWING the dashboard does.
  *
- * NOT FIXED HERE, AND NOT CLAIMED TO BE: the ADX `database` and the Power BI
- * `workspaceId`/`datasetId` still come from the request body, so this route can
- * still run a caller-authored query against any database the Console UAMI
- * reaches. That is the free-form-shared-backend class (`guardAdxRequest` /
- * `resolveOwnedItemDatabase`), not the broken-object-level-authorization class
- * this change closes, and binding the tile query to the item's own database is a
- * behaviour change beyond this advisory. Reported, not silently folded in.
+ * DATABASE (#5614): an ADX tile runs against the database resolved from the
+ * dashboard item (or one bound to its workspace); the request's `database` is
+ * only admitted through `scopeAdxDatabase`, and the query text may not name
+ * another database. The Power BI `workspaceId`/`datasetId` still come from
+ * the body on the opt-in DAX path; that is a separate surface.
  */
 
 export const runtime = 'nodejs';
@@ -64,11 +62,13 @@ import {
   PowerBiError,
   powerbiConfigGate,
 } from '@/lib/azure/powerbi-client';
-import { executeQuery, KustoError, kustoConfigGate, defaultDatabase } from '@/lib/azure/kusto-client';
+import { executeQuery, KustoError, kustoConfigGate } from '@/lib/azure/kusto-client';
 import { executeDax, AasError, aasConfigGate, resolveAasTarget } from '@/lib/azure/aas-client';
 import { NoAoaiDeploymentError } from '@/lib/azure/copilot-orchestrator';
 import { aoaiChat } from '@/lib/azure/aoai-chat-client';
 import { isGovCloud } from '@/lib/azure/cloud-endpoints';
+import { scopeRequestedDatabase, refuseOtherDatabaseKql } from '../../../_lib/adx-item-db';
+import { guardAdxItemRequest } from '../../../_lib/adx-item-scope';
 
 type TileKind = 'dax' | 'kusto' | 'streaming-adx';
 const MAX_ROWS = 1_000;
@@ -221,7 +221,19 @@ export const POST = withSession(async (req: NextRequest, { session, params }) =>
       { status: 503 },
     );
   }
-  const database = String(body?.database || '').trim() || defaultDatabase();
+  // #5614: an ADX tile runs against the dashboard ITEM's database (or one bound
+  // to its workspace), never a free body value; its text may not name another.
+  const scopedGuard = await guardAdxItemRequest({
+    itemId: dashboardId, itemType: 'dashboard', notFound: 'dashboard not found',
+    allowReadRoles: true
+  });
+  if (scopedGuard.res) return scopedGuard.res;
+  const scopedDb = await scopeRequestedDatabase(scopedGuard.ctx, body?.database);
+  if (scopedDb.res) return scopedDb.res;
+  const scoped = { ctx: scopedGuard.ctx, database: scopedDb.database };
+  const database: string = scoped.database;
+  const other = refuseOtherDatabaseKql(query, database);
+  if (other) return other;
   try {
     const r = await executeQuery(database, query);
     // B-N19e — per-DASHBOARD cost attribution for the Azure-native (ADX) tile

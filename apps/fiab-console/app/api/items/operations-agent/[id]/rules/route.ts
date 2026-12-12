@@ -16,7 +16,6 @@
  * Rules persist on the ops-agent's own Cosmos state.rules. No Fabric required.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import { itemsContainer } from '@/lib/azure/cosmos-client';
 import {
   createMonitorActivatorRule,
@@ -30,6 +29,7 @@ import { KustoError } from '@/lib/azure/kusto-client';
 import { loadOwnedItem } from '../../../_lib/item-crud';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 import { apiServerError } from '@/lib/api/respond';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -73,22 +73,18 @@ async function saveRules(item: WorkspaceItem, rules: MonitorRuleRecord[]): Promi
   await items.item(item.id, item.workspaceId).replace(next);
 }
 
-export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const { id } = await ctx.params;
+export const GET = withSession<{ id: string }>(async (_req: NextRequest, { session, params }) => {
+  const { id } = params;
   try {
     const item = await loadOwnedItem(id, ITEM_TYPE, session.claims.oid);
     return NextResponse.json({ ok: true, rules: persistedRules(item), backend: 'azure-monitor' });
   } catch (e: any) {
     return apiServerError(e);
   }
-}
+});
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const { id } = await ctx.params;
+export const POST = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
+  const { id } = params;
   const triggerId = req.nextUrl.searchParams.get('trigger');
 
   const item = await loadOwnedItem(id, ITEM_TYPE, session.claims.oid);
@@ -103,7 +99,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       return NextResponse.json({ ok: false, error: `rule '${triggerId}' has no query to run` }, { status: 400 });
     }
     try {
-      const out = await triggerMonitorActivatorRule(rule);
+      const out = await triggerMonitorActivatorRule(rule, { workspaceId: item.workspaceId });
       return NextResponse.json({ ok: true, ...out });
     } catch (e: any) {
       return kustoGate(e) || monitorGate(e, monitorGateBodies) || NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
@@ -138,12 +134,10 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   } catch (e: any) {
     return kustoGate(e) || monitorGate(e, monitorGateBodies) || NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
-}
+});
 
-export async function DELETE(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const { id } = await ctx.params;
+export const DELETE = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
+  const { id } = params;
   const ruleId = req.nextUrl.searchParams.get('ruleId');
   if (!ruleId) return NextResponse.json({ ok: false, error: 'ruleId required' }, { status: 400 });
 
@@ -160,4 +154,4 @@ export async function DELETE(req: NextRequest, ctx: { params: Promise<{ id: stri
   } catch (e: any) {
     return monitorGate(e, monitorGateBodies) || NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
-}
+});

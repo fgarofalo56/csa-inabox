@@ -25,7 +25,7 @@ import { workspaceScopedCredential } from '@/lib/azure/workspace-credential-fact
 import { itemsContainer, workspacesContainer } from './cosmos-client';
 import { armBase, armScope, isGovCloud, kustoClusterUri } from './cloud-endpoints';
 import { buildCreateMaterializedViewCommand } from './kusto-mv-command';
-import { isForeignWorkspaceDatabase } from './kql-workspace-db';
+import { isForeignWorkspaceDatabase, isPlatformDatabase } from './kql-workspace-db';
 import { recordCacheHit, recordCacheMiss } from '@/lib/perf/cache-counters';
 import { buildScopedCacheKey, getOrComputeCached } from './query-result-cache';
 
@@ -2085,7 +2085,7 @@ export function resolveDatabase(item: KustoItem | null): string {
   // boundary is database-granular).
   const ws = item?.workspaceId;
   const usable = (v: unknown): string | null =>
-    typeof v === 'string' && v.trim() && !isForeignWorkspaceDatabase(v.trim(), ws) ? v.trim() : null;
+    typeof v === 'string' && v.trim() && !isForeignWorkspaceDatabase(v.trim(), ws) && !isPlatformDatabase(v.trim()) ? v.trim() : null;
   const name = usable(item?.state?.databaseName);
   if (name) return name;
   // App-install provisioning creates a DEDICATED ADX database for a

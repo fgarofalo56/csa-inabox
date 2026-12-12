@@ -12,14 +12,14 @@ import { enforceAdmissionControl } from '@/lib/azure/capacity-guardrails';
 import { recordQueryRun } from '@/lib/finops/query-run';
 import { tenantScopeId } from '@/lib/auth/session';
 import {
-  executeQuery, executeQueryCached, executeMgmtCommand, loadKustoItem, resolveDatabase, clusterUri, KustoError,
+  executeQuery, executeQueryCached, executeMgmtCommand, clusterUri, KustoError,
   parseKqlPage, KQL_MAX_ROWS, type KqlPage,
 } from '@/lib/azure/kusto-client';
 import { normalizeAccessMode } from '@/lib/azure/sql-access-mode';
 import { resolveUserRead } from '@/lib/azure/user-pool-registry';
 import { jsonWithQueryCache } from '@/lib/api/query-cache-headers';
-import { foreignWorkspaceDatabaseReference, scopeAdxDatabase } from '../../../_lib/adx-item-scope';
-import type { WorkspaceItem } from '@/lib/types/workspace';
+import { scopeRequestedDatabase, refuseOtherDatabaseKql } from '../../../_lib/adx-item-db';
+import { guardAdxItemRequest } from '../../../_lib/adx-item-scope';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -35,7 +35,20 @@ export const POST = withSession(async (req: NextRequest, { session, params }) =>
 
   try {
     const startedAt = Date.now();
-    const item = await loadKustoItem(params.id, 'kql-database', session.claims.oid);
+    // #5614: authorize the caller on THIS item and resolve the database from it.
+    // A caller-named database is admitted only if it is bound to an item in this
+    // item's workspace; a read role may run queries, not management commands.
+    const isMgmt = kql.startsWith('.');
+    const guardGuard = await guardAdxItemRequest({
+      itemId: params.id, itemType: 'kql-database', notFound: 'KQL database not found',
+      allowReadRoles: !isMgmt
+    });
+    if (guardGuard.res) return guardGuard.res;
+    const guardDb = await scopeRequestedDatabase(guardGuard.ctx, body?.db ? String(body.db).trim() : undefined);
+    if (guardDb.res) return guardDb.res;
+    const guard = { ctx: guardGuard.ctx, database: guardDb.database };
+    const item = guard.ctx.item;
+    const database: string = guard.database;
 
     // Follower (database-shortcut) databases are strictly read-only. Block any
     // write/control command before it reaches ADX so the user gets a clear
@@ -55,36 +68,17 @@ export const POST = withSession(async (req: NextRequest, { session, params }) =>
       }
     }
 
-    // #5614: the database is the ITEM's, never a request value. `body.db` used to
-    // be trusted as sent, which on a workspace-shared cluster is a way into
-    // another workspace's `loomws_*` database. A caller-named database is
-    // admitted only if it is bound to an item in THIS item's workspace.
-    let database = resolveDatabase(item);
-    const asked = body?.db ? String(body.db).trim() : '';
-    if (asked && asked !== database) {
-      if (!item) return NextResponse.json({ ok: false, error: 'KQL database not found' }, { status: 404 });
-      const scoped = await scopeAdxDatabase(item as unknown as WorkspaceItem, asked);
-      if (!scoped.ok) return NextResponse.json({ ok: false, error: scoped.error }, { status: scoped.status });
-      database = scoped.database;
-    }
-    // ...and the KQL itself may not reach another workspace's database.
-    const foreign = foreignWorkspaceDatabaseReference(kql, item?.workspaceId);
-    if (foreign) {
-      return NextResponse.json({
-        ok: false,
-        error:
-          `This query names the database "${foreign}", which is not this workspace's database ("${database}"). `
-          + 'KQL databases are isolated per workspace; remove the database() reference.',
-      }, { status: 403 });
-    }
-    const isMgmt = kql.startsWith('.');
+    // The KQL text may not name any database other than the resolved one
+    // (query-text `database()`/`cluster()` and management `database X` forms).
+    const other = refuseOtherDatabaseKql(kql, database);
+    if (other) return other;
 
     // FGC-25 — capacity surge protection. A KQL query is an ADX compute job; when
     // the cluster is over its rejection threshold, admit-control rejects it early
     // (429) before it adds to the load. Read-only `.show`/mgmt is exempt (cheap
     // control-plane), and a rejection carries the rule + admin override path.
     if (!isMgmt) {
-      const surge = await enforceAdmissionControl(session, { engine: 'adx', workspaceId: item?.workspaceId });
+      const surge = await enforceAdmissionControl(session, { engine: 'adx', workspaceId: item.workspaceId });
       if (surge) return surge;
     }
 
@@ -127,8 +121,8 @@ export const POST = withSession(async (req: NextRequest, { session, params }) =>
     if (!isMgmt) {
       void recordQueryRun({
         tenantId: tenantScopeId(session), userOid: session.claims.oid, userName: session.claims.upn,
-        engine: 'adx', workspaceId: item?.workspaceId, itemId: item?.id, itemType: 'kql-database',
-        resourceId: database, domainId: (item as any)?.domainId,
+        engine: 'adx', workspaceId: item.workspaceId, itemId: item.id, itemType: 'kql-database',
+        resourceId: database, domainId: (item as any).domainId,
         statement: kql, durationMs: Date.now() - startedAt,
         rowCount: Array.isArray(result?.rows) ? result.rows.length : undefined,
       });

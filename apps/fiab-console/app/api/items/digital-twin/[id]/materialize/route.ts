@@ -19,9 +19,10 @@
  *             graph:{ relationships } | null, gate?:{ remediation } }
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
-import { loadOwnedItem } from '../../../_lib/item-crud';
-import { executeMgmtCommand, executeQuery, defaultDatabase, kustoConfigGate, KustoError } from '@/lib/azure/kusto-client';
+import { withSession } from '@/lib/api/route-toolkit';
+import { scopeRequestedDatabase, admitSourceDatabases, refuseOtherDatabaseKql } from '../../../_lib/adx-item-db';
+import { guardAdxItemRequest } from '../../../_lib/adx-item-scope';
+import { executeMgmtCommand, executeQuery, kustoConfigGate, KustoError } from '@/lib/azure/kusto-client';
 import {
   normalizeTwinModel, buildTwinMaterialize, buildTwinRelationshipCount, twinKey,
 } from '@/lib/editors/digital-twin-model';
@@ -29,13 +30,19 @@ import {
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const s = getSession();
-  if (!s) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const { id } = await ctx.params;
-
-  const item = await loadOwnedItem(id, 'digital-twin', s.claims.oid);
-  if (!item) return NextResponse.json({ ok: false, error: 'not found or not writable' }, { status: 404 });
+export const POST = withSession<{ id: string }>(async (req: NextRequest, { params }) => {
+  const { id } = params;
+  const body = await req.json().catch(() => ({}));
+  // #5614: the build target is the twin item's database (or one bound to its
+  // workspace), never a free body value or the model's user-authored field.
+  const scopedGuard = await guardAdxItemRequest({
+    itemId: id, itemType: 'digital-twin', notFound: 'not found or not writable'
+  });
+  if (scopedGuard.res) return scopedGuard.res;
+  const scopedDb = await scopeRequestedDatabase(scopedGuard.ctx, body?.database);
+  if (scopedDb.res) return scopedDb.res;
+  const scoped = { ctx: scopedGuard.ctx, database: scopedDb.database };
+  const item = scoped.ctx.item;
 
   const gate = kustoConfigGate();
   if (gate) {
@@ -51,10 +58,19 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     return NextResponse.json({ ok: false, error: 'No entities defined. Add at least one entity in the model designer before building.' }, { status: 400 });
   }
 
-  const body = await req.json().catch(() => ({}));
-  const db = String(body?.database || model.database || defaultDatabase());
+  const db: string = scoped.database;
   const key = twinKey(id);
   const plan = buildTwinMaterialize(model, key);
+
+  // Bound source tables may live in another database OF THIS WORKSPACE; any
+  // other database named by the model, or by the generated commands, is refused.
+  const srcNames = [...model.entities, ...model.relationships].map((x) => x.mapping?.sourceDatabase);
+  const admitted = await admitSourceDatabases(scoped.ctx, db, srcNames);
+  if (admitted.res) return admitted.res;
+  for (const c of [...plan.creates, ...plan.loads]) {
+    const other = refuseOtherDatabaseKql(c.command, admitted.allowed);
+    if (other) return other;
+  }
 
   const created: Array<{ kind: string; name: string; command: string; ok: boolean; error?: string }> = [];
   const loaded: Array<{ kind: string; name: string; table: string; rows: number | null; command: string; ok: boolean; error?: string }> = [];
@@ -105,4 +121,4 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   }
 
   return NextResponse.json({ ok: true, database: db, twinKey: key, created, loaded, counts, graph });
-}
+});

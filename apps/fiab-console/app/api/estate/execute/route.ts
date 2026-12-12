@@ -18,7 +18,7 @@
  * (no-vaporware.md / G1). A failed step honestly skips its downstream subtree.
  */
 import { NextRequest } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { withSession } from '@/lib/api/route-toolkit';
 import { apiOk, apiError, apiServerError } from '@/lib/api/respond';
 import { createOwnedItem } from '@/app/api/items/_lib/item-crud';
 import { bridgeById } from '@/lib/estate/weave-catalog';
@@ -39,7 +39,7 @@ export const dynamic = 'force-dynamic';
  * bridges' Azure-client graphs into one bundle (and so the circular-dep guard
  * stays clean). Each module exports a Next `POST(req)` handler.
  */
-type RouteModule = { POST: (req: NextRequest) => Promise<Response> };
+type RouteModule = { POST: (req: NextRequest, ctx?: any) => Promise<Response> | Response };
 const BRIDGE_ROUTES: Record<string, () => Promise<RouteModule>> = {
   '/api/thread/analyze-in-notebook': () => import('@/app/api/thread/analyze-in-notebook/route'),
   '/api/thread/bind-to-ontology': () => import('@/app/api/thread/bind-to-ontology/route'),
@@ -63,9 +63,7 @@ function itemRefFromLink(link: unknown): { id: string; type: string } | null {
   return m ? { type: m[1], id: m[2] } : null;
 }
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) return apiError('unauthenticated', 401);
+export const POST = withSession(async (req: NextRequest, { session }) => {
 
   const body = await req.json().catch(() => ({} as Record<string, unknown>));
   const plan = body?.plan as EstatePlan | undefined;
@@ -145,4 +143,4 @@ export async function POST(req: NextRequest) {
   } catch (e: unknown) {
     return apiServerError(e, 'Failed to execute the estate plan', 'estate_execute_error');
   }
-}
+});

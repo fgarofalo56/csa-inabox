@@ -94,7 +94,9 @@ import {
 import {
   KqlWorkspaceDbError,
   isWorkspaceDatabaseName,
+  dedicatedKqlDatabaseName,
   kqlDedicatedOptIn,
+  kqlReceiptDatabase,
   kqlRecordedDatabase,
   resolveKqlPlacement,
   sharedKqlReceipt,
@@ -627,6 +629,19 @@ export const adxDatabaseAutoBind: AutoBindProvider = {
         throw statusError(`ADX database "${name}" is still provisioning (${res.provisioningState}).`, 202);
       }
       return;
+    }
+    // #5614: an own database is (re-)created only under a name the SERVER owns:
+    // the one on the item's provisioning receipt, or the deterministic per-item
+    // name. A name that only appears in user-writable state (`state.database`,
+    // `kqlDatabase`) is never created from it.
+    const receiptDb = kqlReceiptDatabase(ctx.state, ctx.workspaceId);
+    if (name !== receiptDb && name !== dedicatedKqlDatabaseName(ctx.displayName)) {
+      throw statusError(
+        `The database "${name}" recorded on this item does not exist, and it is not a database Loom created for this item `
+        + `(its provisioning receipt names ${receiptDb ? `"${receiptDb}"` : 'none'}), so it was not re-created. `
+        + 'Pick the database from the KQL database item that owns it, or remove the recorded name to bind this item to its own database.',
+        403,
+      );
     }
     const { createDatabase } = await import('./kusto-client');
     const res = await createDatabase(name, { hotCacheDays: 7, softDeleteDays: 30 });

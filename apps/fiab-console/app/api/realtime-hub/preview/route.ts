@@ -23,6 +23,7 @@
  * surface verbatim with a 502.
  */
 
+import { contextlessDatabaseRefusal } from '@/lib/azure/kql-workspace-db';
 import { kqlEscapeDouble } from '@/lib/azure/kql-escape';
 import { NextRequest, NextResponse } from 'next/server';
 import { executeQuery, defaultDatabase, normalizeClusterUri, KustoError } from '@/lib/azure/kusto-client';
@@ -56,6 +57,9 @@ export const POST = withSession(async (req: NextRequest) => {
     return NextResponse.json({ ok: false, error: 'table is required to preview a data stream.' }, { status: 400 });
   }
   const database = String(body.database || '').trim() || defaultDatabase();
+  // #5614: the hub has no workspace context, so a workspace/platform database is not queried here.
+  const dbRefused = contextlessDatabaseRefusal(database);
+  if (dbRefused) return NextResponse.json({ ok: false, error: dbRefused }, { status: 403 });
   let limit = Number.isFinite(body.limit) ? Math.floor(body.limit) : DEFAULT_LIMIT;
   if (!Number.isFinite(limit) || limit <= 0) limit = DEFAULT_LIMIT;
   if (limit > MAX_LIMIT) limit = MAX_LIMIT;

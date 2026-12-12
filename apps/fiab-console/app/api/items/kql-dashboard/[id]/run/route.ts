@@ -17,18 +17,17 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import { enforceRateLimit } from '@/lib/azure/rate-limiter';
 import { loadKustoItem, resolveDatabase, KustoError } from '@/lib/azure/kusto-client';
 import { sanitizeModel } from '@/lib/azure/kql-dashboard-model';
 import { runTiles, tileCacheMaxAgeSec } from '../route';
+import { dashboardDatabaseScope } from '../../../_lib/kql-dashboard-scope';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
   const limited = await enforceRateLimit(session, 'query');
   if (limited) return limited;
 
@@ -42,18 +41,22 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     // Resolve the dashboard's fallback database. For a saved item we read the
     // bound database; for an unsaved (/new) dashboard we fall back to the
     // cluster default so the builder can still run before the first save.
-    const { id } = await ctx.params;
+    const { id } = params;
     let fallbackDb: string;
+    let scopeItem: Awaited<ReturnType<typeof loadKustoItem>> = null;
     if (id && id !== 'new') {
-      const item = await loadKustoItem(id, 'kql-dashboard', session.claims.oid);
-      fallbackDb = resolveDatabase(item);
+      scopeItem = await loadKustoItem(id, 'kql-dashboard', session.claims.oid);
+      fallbackDb = resolveDatabase(scopeItem);
     } else {
       fallbackDb = resolveDatabase(null);
     }
+    // #5614: tiles may only name databases bound to this dashboard's workspace
+    // (an unsaved dashboard has none, so only its fallback).
+    const allowedDatabases = await dashboardDatabaseScope(scopeItem, fallbackDb);
 
     const timeKey = model.timeRange || 'last-24h';
     const cacheMaxAgeSec = tileCacheMaxAgeSec(model.autoRefreshMs);
-    const tiles = await runTiles(model.tiles, model.dataSources, model.parameters, timeKey, fallbackDb, model.baseQueries, { cacheMaxAgeSec });
+    const tiles = await runTiles(model.tiles, model.dataSources, model.parameters, timeKey, fallbackDb, model.baseQueries, { cacheMaxAgeSec, allowedDatabases });
 
     const res = NextResponse.json({
       ok: true,
@@ -68,4 +71,4 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     const status = e instanceof KustoError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e), body: e?.body }, { status });
   }
-}
+});

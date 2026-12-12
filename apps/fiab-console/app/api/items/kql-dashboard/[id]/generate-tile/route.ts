@@ -43,7 +43,6 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import {
   loadKustoItem, resolveDashboardDatabase,
   executeQuery, getDatabaseSchemaJson, kustoConfigGate, listTables, KustoError,
@@ -53,6 +52,9 @@ import {
 } from '@/lib/azure/copilot-orchestrator';
 import { loadTenantCopilotConfig } from '@/lib/azure/copilot-config-store';
 import { VALID_VIZ, type TileViz } from '@/lib/azure/kql-dashboard-model';
+import { dashboardDatabaseScope, refuseDashboardDatabase } from '../../../_lib/kql-dashboard-scope';
+import { refuseOtherDatabaseKql } from '../../../_lib/adx-item-db';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -146,9 +148,7 @@ You are given the exact KQL query the tile will run. DO NOT modify, rewrite, or 
 
 Respond with ONLY a JSON object: {"title": string, "kql": string, "viz": string}. No prose, no markdown fences.`;
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
 
   let body: { prompt?: string; kql?: string; dataSourceId?: string; database?: string; timeRange?: string } = {};
   try { body = await req.json(); } catch { /* validated below */ }
@@ -184,7 +184,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     // Normally a kql-dashboard item; in SUGGEST mode the caller may be the
     // SOURCE kql-database / eventhouse (the wizard runs before the target
     // dashboard exists) — fall back to those types so the database resolves.
-    const itemId = (await ctx.params).id;
+    const itemId = params.id;
     let item = await loadKustoItem(itemId, 'kql-dashboard', session.claims.oid);
     if (!item && suggestKql) {
       item = await loadKustoItem(itemId, 'kql-database', session.claims.oid)
@@ -197,6 +197,11 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     const resolvedDatabase = (body.database && body.database.trim())
       ? body.database.trim()
       : await resolveDashboardDatabase(item);
+    // #5614: the database must be one bound to this item's workspace.
+    const refusedDb = refuseDashboardDatabase(
+      resolvedDatabase, await dashboardDatabaseScope(item, await resolveDashboardDatabase(item)),
+    );
+    if (refusedDb) return refusedDb;
 
     // Tenant admin-selected Copilot config (account + chat deployment).
     const tenantConfig = await loadTenantCopilotConfig(session.claims.oid);
@@ -266,6 +271,8 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     let result: unknown | undefined;
     let validated = false;
     let validationError: string | undefined;
+    const otherRef = refuseOtherDatabaseKql(runnableKql, resolvedDatabase);
+    if (otherRef) return otherRef;
     try {
       // Wrap with ok:true — the editor's KqlResult contract (tiles gate their
       // render on result.ok, same wrap the KQL Database /query route applies).
@@ -299,7 +306,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     const status = e instanceof KustoError ? e.status : 500;
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status });
   }
-}
+});
 
 /** Map a global time-range key to its KQL start bound (mirror of TIME_MAP). */
 function timeFromKey(key: string | undefined): string {

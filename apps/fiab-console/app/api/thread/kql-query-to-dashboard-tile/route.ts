@@ -47,12 +47,12 @@
  */
 
 import { NextRequest } from 'next/server';
-import { getSession } from '@/lib/auth/session';
-import { apiError, apiOk, apiUnauthorized } from '@/lib/api/respond';
+import { apiError, apiOk } from '@/lib/api/respond';
 import {
   loadKustoItem, loadKustoItemUnscoped, saveItemState, resolveDatabase,
   executeQuery, kustoConfigGate, KustoError,
 } from '@/lib/azure/kusto-client';
+import { otherDatabaseReference } from '@/lib/azure/kql-database-reference';
 import { authorizeWorkspace } from '@/lib/auth/workspace-guard';
 import { resolveTimeFrom } from '@/lib/azure/kql-dashboard-model';
 import {
@@ -61,6 +61,7 @@ import {
 } from '@/lib/azure/kql-tile-conversion';
 import { createOwnedItem } from '../../items/_lib/item-crud';
 import { recordThreadEdge } from '@/lib/thread/thread-edges';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -68,9 +69,7 @@ export const dynamic = 'force-dynamic';
 /** Source item types whose query surface can pin a dashboard tile (ADX-backed). */
 const SOURCE_TYPES = new Set(['kql-database', 'eventhouse']);
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) return apiUnauthorized();
+export const POST = withSession(async (req: NextRequest, { session }) => {
   const oid = session.claims.oid;
 
   const body = await req.json().catch(() => ({} as any));
@@ -132,6 +131,11 @@ export async function POST(req: NextRequest) {
     const timeFrom = resolveTimeFrom(typeof values.timeRange === 'string' ? values.timeRange : undefined);
     const runnableKql = `let _startTime = ${timeFrom};\nlet _endTime = now();\n${kql}`;
     let rowCount = 0;
+    // #5614: the validated KQL may not name a database other than the source item's.
+    const otherRef = otherDatabaseReference(runnableKql, database);
+    if (otherRef) {
+      return apiError(`The query refers to ${otherRef}, which is not the database of the source item ("${database}").`, 403);
+    }
     try {
       const result = await executeQuery(database, runnableKql);
       rowCount = result.rowCount ?? (result.rows?.length || 0);
@@ -225,4 +229,4 @@ export async function POST(req: NextRequest) {
     const status = e instanceof KustoError ? e.status || 500 : 500;
     return apiError(e?.message || String(e), status);
   }
-}
+});

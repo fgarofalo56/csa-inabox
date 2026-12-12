@@ -332,3 +332,121 @@ describe('bundle rewriting helpers', () => {
     expect(withFunctionFolder(bad, 'F')).toBe(bad);
   });
 });
+
+describe('B3 - the shared-database seed runs only commands on the item\'s own tables', () => {
+  const P = 't2a2c17aaaf66_'; // sha256('item-a')[0..12], pinned by the AC5 test above
+  const seedWith = async (bundle: any) => {
+    const c = ctx('item-a', 'ws-1', { content: bundle }, 'Orders KQL');
+    const o = await bind(c);
+    return { o, cmds: adx.cmds.map((x) => x.cmd) };
+  };
+  const base = (over: Record<string, unknown>) => ({ ...BUNDLE, ...over });
+
+  it('a control script whose 2nd line reads another database is refused, line 1 still runs (positive control)', async () => {
+    const { cmds } = await seedWith(base({
+      ingestionPolicies: [{
+        table: 'Orders',
+        policy: '.alter-merge table Orders policy retention softdelete = 30d\n.alter database loomws_ws_B policy retention softdelete = 1d',
+      }],
+    }));
+    // Breaks if only the FIRST line is vetted: the 2nd line would reach ADX.
+    expect(cmds.some((x) => x.includes('loomws_ws_B'))).toBe(false);
+    // Breaks if the filter refuses everything.
+    expect(cmds).toContain(`.alter-merge table ${P}Orders policy retention softdelete = 30d`);
+  });
+
+  it('a line on a table that is not this item\'s, or a non-table command, is refused (3rd and 4th line, not only the 2nd)', async () => {
+    const { cmds } = await seedWith(base({
+      ingestionPolicies: [{
+        table: 'Orders',
+        policy: [
+          '.alter-merge table Orders policy retention softdelete = 30d',
+          '.alter-merge table SomeoneElsesTable policy retention softdelete = 1d',
+          '.drop table Orders',
+          '.show databases',
+        ].join('\n'),
+      }],
+    }));
+    expect(cmds.some((x) => /SomeoneElsesTable|\.drop table|\.show databases/.test(x))).toBe(false);
+    expect(cmds).toContain(`.alter-merge table ${P}Orders policy retention softdelete = 30d`);
+  });
+
+  it("a seeded function body containing database('loomws_ws_B') is refused, and a plain one is created", async () => {
+    const { cmds } = await seedWith(base({
+      functions: [
+        { name: 'Peek', body: ".create-or-alter function Peek() { database('loomws_ws_B').Orders | take 1 }" },
+        { name: 'CountOrders', body: '.create-or-alter function CountOrders() { Orders | count }' },
+      ],
+    }));
+    // Breaks if the B2 guard is not run over function bodies.
+    expect(cmds.some((x) => x.includes('loomws_ws_B'))).toBe(false);
+    // Breaks if the guard refuses every function.
+    expect(cmds.some((x) => x.includes(`${P}CountOrders`))).toBe(true);
+  });
+
+  it('an update policy whose query reads another database is refused', async () => {
+    const { cmds } = await seedWith(base({
+      ingestionPolicies: [{
+        table: 'Orders',
+        policy: ".alter table Orders policy update @'[{\"IsEnabled\":true,\"Source\":\"RawOrders\",\"Query\":\"database(\\'loomws_ws_B\\').T | project id\"}]'",
+      }],
+    }));
+    expect(cmds.some((x) => x.includes('loomws_ws_B'))).toBe(false);
+  });
+
+  it('ingestionPolicies[].table outside the prefix is refused (a table the bundle does not declare)', async () => {
+    const { cmds } = await seedWith(base({
+      ingestionPolicies: [
+        { table: 'NotMine', policy: '{"MaximumBatchingTimeSpan":"00:00:30"}' },
+        { table: 'Orders', policy: '{"MaximumBatchingTimeSpan":"00:00:30"}' },
+      ],
+    }));
+    // Breaks if the table is not resolved to the prefix: `.alter table NotMine policy ingestionbatching` would run.
+    expect(cmds.some((x) => x.includes('NotMine'))).toBe(false);
+    // Positive control: the declared table's policy runs, on the prefixed name.
+    expect(cmds.some((x) => x.startsWith(`.alter table ${P}Orders policy ingestionbatching`))).toBe(true);
+  });
+
+  it('a table or column name that is not a plain identifier is refused, not interpolated', async () => {
+    const { cmds } = await seedWith(base({
+      tables: [
+        { name: 'Bad (id:string); .drop table X; .create table Y', columns: [{ name: 'id', type: 'string' }] },
+        { name: 'Orders', columns: [{ name: 'id', type: 'string' }] },
+      ],
+    }));
+    expect(cmds.some((x) => x.includes('.drop table X'))).toBe(false);
+    expect(cmds.some((x) => x.startsWith(`.create table ${P}Orders `))).toBe(true);
+  });
+
+  it('sharedControlLineAllowed: only create/alter on a table carrying the prefix', async () => {
+    const { sharedControlLineAllowed } = await import('../_seed-kql-bundle');
+    expect(sharedControlLineAllowed(`.alter table ${P}T policy caching hot = 1d`, P)).toBe(true);
+    expect(sharedControlLineAllowed(`.create-merge table ${P}T (a:string)`, P)).toBe(true);
+    expect(sharedControlLineAllowed('.alter table T policy caching hot = 1d', P)).toBe(false);
+    expect(sharedControlLineAllowed(`.alter database ${P}x policy retention softdelete = 1d`, P)).toBe(false);
+    expect(sharedControlLineAllowed(`.drop table ${P}T`, P)).toBe(false);
+    // The bare prefix is not a table.
+    expect(sharedControlLineAllowed(`.alter table ${P} policy caching hot = 1d`, P)).toBe(false);
+  });
+});
+
+describe('legacy self-heal re-creates only a name the server owns', () => {
+  it('a name that exists only in user-writable state.database is NOT created; the bind fails closed with a true message', async () => {
+    const c = ctx('item-z', 'ws-1', { database: 'someone_elses_db' });
+    const o = await bind(c);
+    // Breaks if `create` is called with the user-writable name.
+    expect(createDatabase.mock.calls.map((x) => x[0])).not.toContain('someone_elses_db');
+    expect(o.status).toBe('unavailable');
+    if (o.status === 'unavailable') expect(o.reason).toContain('someone_elses_db');
+  });
+
+  it('a receipt-named own database that was deleted out of band IS re-created (positive control)', async () => {
+    const c = ctx('item-y', 'ws-1', {
+      database: 'Own_Legacy_Db',
+      provisioning: { status: 'created', secondaryIds: { database: 'Own_Legacy_Db' } },
+    });
+    const o = await bind(c);
+    expect(o.status).toBe('bound');
+    expect(createDatabase.mock.calls.map((x) => x[0])).toContain('Own_Legacy_Db');
+  });
+});

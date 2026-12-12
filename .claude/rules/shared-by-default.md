@@ -53,7 +53,12 @@ The decision record is `docs/fiab/adr/0013-shared-by-default.md`.
      `restrict` is not a security boundary and no sound per-table guard exists
      under one principal (operator decision 2026-12-10, ADR 0013). An item
      that needs isolation from its workspace siblings opts into a dedicated
-     database.
+     database. Every route that runs KQL resolves the database from the item
+     (`guardAdxItemRequest` + `scopeAdxDatabase`), never from a request value,
+     and refuses KQL text that names any other database (`database()`,
+     `cluster()`, `.alter|.show|.drop database X`, `.show databases`,
+     `.show cluster`); the seed path runs only create/alter commands on the
+     item's own prefixed tables.
    - **Spark:** session-level configuration (libraries, Spark properties)
      instead of mutating the shared pool.
 4. **Teardown removes only the item's slice.** Deleting an item drops its

@@ -1,6 +1,6 @@
 /**
  * GENERATED — do not edit by hand. TYPE-ONLY (no runtime import is emitted).
- * Source: apps/fiab-console/app/api/**\/route.ts   (1721 routes)
+ * Source: apps/fiab-console/app/api/**\/route.ts   (1723 routes)
  * Regenerate: node scripts/ci/generate-client-route-map.mjs
  * Drift gate:  node scripts/ci/generate-client-route-map.mjs --check
  *
@@ -1321,6 +1321,7 @@ export type DynamicApiRoute =
   | `/api/items/eventhouse/${string}/capacity`
   | `/api/items/eventhouse/${string}/continuous-export`
   | `/api/items/eventhouse/${string}/database`
+  | `/api/items/eventhouse/${string}/dedicated-db`
   | `/api/items/eventhouse/${string}/ingest`
   | `/api/items/eventhouse/${string}/ingest/preview`
   | `/api/items/eventhouse/${string}/journal`
@@ -1374,6 +1375,7 @@ export type DynamicApiRoute =
   | `/api/items/kql-database/${string}`
   | `/api/items/kql-database/${string}/assist`
   | `/api/items/kql-database/${string}/data-connections`
+  | `/api/items/kql-database/${string}/dedicated-db`
   | `/api/items/kql-database/${string}/follower`
   | `/api/items/kql-database/${string}/query`
   | `/api/items/kql-database/${string}/schema-graph`

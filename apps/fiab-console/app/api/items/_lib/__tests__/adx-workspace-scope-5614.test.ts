@@ -49,7 +49,9 @@ import {
   guardAdxItemRequest, resolveItemDatabase, scopeAdxDatabase, workspaceAdxScope,
   crossDatabaseReference, foreignWorkspaceDatabaseReference, declaredForeignWorkspaceDatabase,
 } from '../adx-item-scope';
-import { kqlDedicatedDbHandlers } from '../kql-dedicated-db-handlers';
+import { GET as KQL_DEDICATED_GET, POST as KQL_DEDICATED_POST } from '../../kql-database/[id]/dedicated-db/route';
+import { GET as EH_DEDICATED_GET, POST as EH_DEDICATED_POST } from '../../eventhouse/[id]/dedicated-db/route';
+import { NextResponse } from 'next/server';
 import { assertNoServerDerivedScopeChange } from '../server-derived-scope';
 import { kqlTablePrefix } from '@/lib/azure/kql-workspace-db';
 import { scopeTablesToItem, scopeTableNames, friendlyTableLabel } from '@/lib/editors/kql/table-scope';
@@ -82,6 +84,18 @@ describe('AC6 - another workspace\'s database is unreachable', () => {
     // Breaks if the guard simply refused everything.
     const own = await scopeAdxDatabase(a, DB_A);
     expect(own).toMatchObject({ ok: true, database: DB_A });
+  });
+
+  it("a workspace-A SIBLING whose `state.database` names workspace B's database never puts it in A's scope", async () => {
+    const a = item('a', { kqlDatabase: DB_A });
+    const sibling = item('sib', { database: DB_B }, WS_A, 'kql-dashboard');
+    cosmos.byWorkspace = [a, sibling];
+    const scope = await workspaceAdxScope(a);
+    // Breaks if the foreign filter in resolveItemDatabase is removed: the sibling resolves to DB_B and DB_B enters the scope.
+    expect(scope.has(DB_B)).toBe(false);
+    expect(scope.has(DB_A)).toBe(true);
+    const asked = await scopeAdxDatabase(a, DB_B);
+    expect(asked.ok).toBe(false);
   });
 
   it("a user-writable `state.databases` naming workspace B's database never enters workspace A's scope", async () => {
@@ -174,10 +188,36 @@ describe('AC9 - Dedicated KQL database is server-owned', () => {
   });
 
   const post = (id: string, body: unknown, family: 'kql-database' | 'eventhouse' = 'kql-database') =>
-    kqlDedicatedDbHandlers(family).POST(
+    (family === 'eventhouse' ? EH_DEDICATED_POST : KQL_DEDICATED_POST)(
       { json: async () => body, headers: new Headers(), nextUrl: new URL('http://x') } as unknown as NextRequest,
-      { session: SESSION, params: { id } },
+      { params: Promise.resolve({ id }) },
     );
+  const get = (id: string, family: 'kql-database' | 'eventhouse' = 'kql-database') =>
+    (family === 'eventhouse' ? EH_DEDICATED_GET : KQL_DEDICATED_GET)(
+      { headers: new Headers(), nextUrl: new URL('http://x') } as unknown as NextRequest,
+      { params: Promise.resolve({ id }) },
+    );
+
+  it.each(['kql-database', 'eventhouse'] as const)(
+    '%s dedicated-db: a caller who is NOT authorized on the item gets 403 on GET and POST and nothing is saved; the owner gets 200',
+    async (family) => {
+      cosmos.byId = [item('own1', { kqlDatabase: DB_A }, WS_A, family)];
+      // The non-owner: authorizeItemWorkspace answers with its refusal response.
+      guard.authorizeItemWorkspace.mockResolvedValue(NextResponse.json({ ok: false, error: 'forbidden' }, { status: 403 }) as any);
+      const g = await get('own1', family);
+      const p = await post('own1', { dedicated: true }, family);
+      // Breaks if the route stops calling the item guard (a session alone would reach 200).
+      expect(g.status).toBe(403);
+      expect(p.status).toBe(403);
+      expect(kusto.saved).toHaveLength(0);
+      // Positive control: the owner (guard returns null) is served, and the guard was asked about THIS item type.
+      guard.authorizeItemWorkspace.mockResolvedValue(null as any);
+      const ok = await get('own1', family);
+      expect(ok.status).toBe(200);
+      expect((await ok.json()).ok).toBe(true);
+      expect(guard.authorizeItemWorkspace).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ itemId: 'own1', itemType: family }));
+    },
+  );
 
   it('the dedicated route works on an EMPTY item (200) and records the flag in state.provisioning only', async () => {
     cosmos.byId = [item('e1', { kqlDatabase: DB_A, provisioning: { status: 'created', secondaryIds: { shared: 'true', database: DB_A, tablePrefix: kqlTablePrefix('e1'), folder: 'F' } } })];

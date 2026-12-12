@@ -28,8 +28,8 @@
  * content to a database that is already there.
  */
 import { executeMgmtCommand, executeQuery, ingestInline, KustoError } from '@/lib/azure/kusto-client';
-import { escapeSqlLiteral } from '@/lib/sql/quoting';
-import { kqlEscapeDouble } from '@/lib/azure/kql-escape';
+import { kqlEscapeDouble, kqlVerbatimSingle } from '@/lib/azure/kql-escape';
+import { otherDatabaseReference } from '@/lib/azure/kql-database-reference';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -331,6 +331,38 @@ export function withFunctionFolder(cmd: string, folder: string): string {
   return `${head[1]} with (${kept ? `${kept}, ` : ''}${folderOpt})${cmd.slice(j)}`;
 }
 
+/**
+ * The function name of a `.create[-or-alter] function [with (...)] Name(...)`
+ * command ('' when it is not one). The `with (...)` clause may hold quoted text
+ * with parentheses (`docstring = 'n (orders)'`), so it is skipped by scanning to
+ * the matching ')' - the same way `withFunctionFolder` does.
+ */
+export function functionNameOf(cmd: string): string {
+  const head = /^\.create(?:-or-alter)?\s+function\s+/i.exec(cmd.trimStart());
+  if (!head) return '';
+  let rest = cmd.trimStart().slice(head[0].length);
+  const w = /^with\s*\(/i.exec(rest);
+  if (w) {
+    let depth = 1;
+    let j = w[0].length;
+    let quote: string | null = null;
+    for (; j < rest.length && depth > 0; j++) {
+      const c = rest[j];
+      if (quote) {
+        if (c === '\\') j++;
+        else if (c === quote) quote = null;
+        continue;
+      }
+      if (c === '"' || c === "'") { quote = c; continue; }
+      if (c === '(') depth++;
+      else if (c === ')') depth--;
+    }
+    if (depth !== 0) return '';
+    rest = rest.slice(j).trimStart();
+  }
+  return /^[A-Za-z0-9_]+/.exec(rest)?.[0] ?? '';
+}
+
 /** What the bundle apply actually achieved. The caller decides what is fatal. */
 export interface KqlBundleApplyResult {
   /** Tables declared by the bundle. */
@@ -356,6 +388,22 @@ export interface KqlBundleApplyResult {
    * remediation shape; `phase` names which command class was refused.
    */
   authGate?: { status: number; message: string; phase: string };
+}
+
+/** A table / function / column name that may be interpolated into a management command. */
+const PLAIN_IDENT = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/**
+ * #5614 - the ONLY control-script lines a bundle may run on the SHARED
+ * workspace database: create/alter a table (and its table-level policies)
+ * whose name carries THIS item's prefix. Everything else (a database-level
+ * command, a command on another table, `.drop`, `.show databases`, ...) is
+ * refused, line by line.
+ */
+export function sharedControlLineAllowed(line: string, tablePrefix: string): boolean {
+  if (!tablePrefix) return false;
+  const m = /^\.(create|alter|alter-merge|create-merge)\s+table\s+(?:\[\s*['"]|['"])?([A-Za-z0-9_]+)/i.exec(line.trim());
+  return !!m && m[2].startsWith(tablePrefix) && m[2].length > tablePrefix.length;
 }
 
 /**
@@ -396,6 +444,11 @@ export async function applyKqlBundle(
   const entityNames = [...tables.map((t) => t.name), ...fns.map((f) => f.name)];
   const refs = (text: string) => (prefix ? prefixEntityRefs(text, entityNames, prefix) : text);
   for (const t of tables) {
+    if (scope && (!PLAIN_IDENT.test(String(t.name)) || t.columns.some((c) => !PLAIN_IDENT.test(String(c.name)) || !/^[a-z]+$/i.test(String(c.type))))) {
+      out.tableCreateFailures += 1;
+      steps.push(`Refused table "${String(t.name).slice(0, 60)}": on the shared workspace database a table, its columns and column types must be plain identifiers.`);
+      continue;
+    }
     const cols = t.columns.map((c) => `${c.name}:${c.type}`).join(', ');
     const realTable = realOf(t.name);
     const folderClause = scope?.folder ? ` with (folder="${kqlEscapeDouble(scope.folder)}")` : '';
@@ -473,6 +526,21 @@ export async function applyKqlBundle(
     const realFn = realOf(fn.name);
     const built = isFullCommand ? dotLedBody : `.create-or-alter function ${realFn} { ${body} }`;
     const cmd = scope?.folder ? withFunctionFolder(built, scope.folder) : built;
+    if (scope) {
+      // #5614: on the shared database a function is created under THIS item's
+      // prefix only, and its body may name no other database.
+      const fnName = functionNameOf(cmd);
+      const ref = otherDatabaseReference(cmd, dbName);
+      if (!fnName.startsWith(prefix) || ref) {
+        out.functionFailures += 1;
+        steps.push(
+          ref
+            ? `Refused function ${fn.name}: its body refers to ${ref}, which is not this workspace's database ("${dbName}").`
+            : `Refused function ${fn.name}: on the shared workspace database a function must be named with this item's prefix ("${prefix}").`,
+        );
+        continue;
+      }
+    }
     try {
       await executeMgmtCommand(dbName, cmd);
       steps.push(`.create-or-alter function ${realFn} OK.`);
@@ -500,7 +568,12 @@ export async function applyKqlBundle(
     const rawOrig = String(p.policy ?? '');
     const raw = refs(rawOrig);
     const realPolicyTable = prefix ? prefixEntityRefs(String(p.table ?? ''), entityNames, prefix) : String(p.table ?? '');
-    const isControlScript = /^\s*\.alter(-merge)?\b/i.test(raw);
+    if (scope && (!PLAIN_IDENT.test(realPolicyTable) || !realPolicyTable.startsWith(prefix) || realPolicyTable.length <= prefix.length)) {
+      out.policyFailures += 1;
+      steps.push(`Refused a policy for table "${String(p.table ?? '').slice(0, 60)}": on the shared workspace database a policy may only target this item's own tables (prefix "${prefix}").`);
+      continue;
+    }
+    const isControlScript = scope ? /^\s*\./.test(raw) : /^\s*\.alter(-merge)?\b/i.test(raw);
     if (isControlScript) {
       const commands = raw
         .split(/\r?\n/)
@@ -513,9 +586,15 @@ export async function applyKqlBundle(
       for (const cmd of commands) {
         // #5614 - the database is SHARED: a database-level policy would rewrite
         // every sibling item's lifecycle, so it is never applied from an item.
-        if (scope && /^\.alter(-merge)?\s+database\b/i.test(cmd)) {
+        if (scope && !sharedControlLineAllowed(cmd, prefix)) {
           out.policyFailures += 1;
-          steps.push(`Skipped a database-level policy on ${p.table} (the database is shared by the workspace; use a table-level policy): ${cmd.slice(0, 60)}`);
+          steps.push(`Refused a command that is not a create/alter of one of this item's own tables (prefix "${prefix}"; the database is shared by the workspace): ${cmd.slice(0, 60)}`);
+          continue;
+        }
+        const otherRef = scope ? otherDatabaseReference(cmd, dbName) : null;
+        if (otherRef) {
+          out.policyFailures += 1;
+          steps.push(`Refused a command that refers to ${otherRef}, which is not this workspace's database ("${dbName}"): ${cmd.slice(0, 60)}`);
           continue;
         }
         const isUpdatePolicy = /\bpolicy\s+update\b/i.test(cmd);
@@ -530,7 +609,7 @@ export async function applyKqlBundle(
       }
     } else {
       try {
-        await executeMgmtCommand(dbName, `.alter table ${realPolicyTable} policy ingestionbatching @'${escapeSqlLiteral(rawOrig)}'`);
+        await executeMgmtCommand(dbName, `.alter table ${realPolicyTable} policy ingestionbatching @'${kqlVerbatimSingle(rawOrig)}'`);
         steps.push(`.alter ingestionbatching policy on ${realPolicyTable} OK.`);
       } catch (e: any) {
         out.policyFailures += 1;

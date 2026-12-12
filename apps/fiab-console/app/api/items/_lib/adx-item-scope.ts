@@ -84,7 +84,7 @@ import { apiServerError } from '@/lib/api/respond';
 import { itemsContainer } from '@/lib/azure/cosmos-client';
 import { cosmosIdFromLoomId } from '@/app/api/items/_lib/loom-content-id';
 import { defaultDatabase } from '@/lib/azure/kusto-client';
-import { isForeignWorkspaceDatabase } from '@/lib/azure/kql-workspace-db';
+import { isForeignWorkspaceDatabase, isPlatformDatabase } from '@/lib/azure/kql-workspace-db';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 
 /**
@@ -196,7 +196,8 @@ export function resolveItemDatabase(
   // resolved, whatever the receipt or a user-writable key says. The shared
   // workspace database is the access boundary; another workspace's is out of it.
   const own = (v: unknown): string | null =>
-    typeof v === 'string' && v.trim() && !isForeignWorkspaceDatabase(v.trim(), ws) ? v.trim() : null;
+    typeof v === 'string' && v.trim() && !isForeignWorkspaceDatabase(v.trim(), ws) && !isPlatformDatabase(v.trim())
+      ? v.trim() : null;
   const prov = state.provisioning as Record<string, any> | undefined;
   if (prov && (prov.status === 'created' || prov.status === 'exists')) {
     const provDb = own(prov.secondaryIds?.database) || own(prov.resourceId);
@@ -249,7 +250,7 @@ function declaredDatabases(item: Pick<WorkspaceItem, 'state'> & { workspaceId?: 
     }
     // #5614: `state.databases` is user-writable; another workspace's database
     // must never enter THIS workspace's scope through it.
-    if (n && !isForeignWorkspaceDatabase(n, item.workspaceId)) out.push(n);
+    if (n && !isForeignWorkspaceDatabase(n, item.workspaceId) && !isPlatformDatabase(n)) out.push(n);
   }
   return out;
 }
@@ -287,7 +288,10 @@ export async function workspaceAdxScope(item: WorkspaceItem): Promise<Set<string
       )
       .fetchAll();
     for (const sibling of resources) {
-      scope.add(resolveItemDatabase(sibling));
+      // A sibling that declares no database contributes nothing: its fallback
+      // is the platform default database, which is not the workspace's to name.
+      const sibDb = resolveItemDatabase(sibling);
+      if (!isPlatformDatabase(sibDb)) scope.add(sibDb);
       for (const d of declaredDatabases(sibling)) scope.add(d);
     }
   } catch {
@@ -436,8 +440,10 @@ export async function scopeAdxDatabase(
   if (!DB_NAME_RE.test(asked)) {
     return { ok: false, status: 400, error: 'database is not a valid Azure Data Explorer database name.' };
   }
+  // A platform database (workspace monitor, cluster default) is never admitted
+  // by name; an item that resolves to it by default simply omits the field.
   const allowed = scopeSet ?? (await workspaceAdxScope(item));
-  if (!allowed.has(asked)) {
+  if ((isPlatformDatabase(asked) && asked !== resolveItemDatabase(item)) || !allowed.has(asked)) {
     return {
       ok: false,
       status: 403,
