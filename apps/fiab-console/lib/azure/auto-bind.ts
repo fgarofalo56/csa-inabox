@@ -455,7 +455,7 @@ function classifyThrow(e: unknown): { kind: 'unavailable' | 'retry'; reason: str
   // for a recorded namespace that is no longer configured. Matched on the stable
   // `code`, never on the message text.
   const code = (e as { code?: unknown })?.code;
-  if (code === 'eventhubs_capacity_exhausted' || code === 'eventhubs_namespace_not_configured') {
+  if (code === 'eventhubs_capacity_exhausted' || code === 'eventhubs_namespace_not_configured' || code === 'kql_database_name_taken') {
     return { kind: 'unavailable', reason: msg };
   }
   // Everything else — 429, 5xx, timeouts, transport, in-flight provisioning —

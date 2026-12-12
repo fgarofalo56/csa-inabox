@@ -295,6 +295,41 @@ describe('AC9 - Dedicated KQL database (opt-in, server-owned)', () => {
     expect(createDatabase).not.toHaveBeenCalled();
   });
 
+  it('a dedicated first create whose displayName-derived target ALREADY EXISTS and is not in its records is refused: nothing recorded, no createDatabase/policy calls', async () => {
+    // Breaks on the old attach: `probe` true -> via:'attached' + kqlDatabase:'Taken_Db' recorded.
+    adx.dbs.add('Taken_Db');
+    const o = await bind(ctx('item-t', 'ws-1', { provisioning: { status: 'created', dedicatedKqlDatabase: true }, content: BUNDLE }, 'Taken Db'));
+    expect(o.status).toBe('unavailable');
+    if (o.status === 'unavailable') expect(o.reason).toMatch(/"Taken_Db" already exists on this cluster and is not recorded for this item/);
+    expect(createDatabase).not.toHaveBeenCalled();
+    expect(adx.cmds).toEqual([]);
+  });
+
+  it('positive control: the same item whose target does NOT exist is created (201) and recorded', async () => {
+    const o = await bind(ctx('item-t', 'ws-1', { provisioning: { status: 'created', dedicatedKqlDatabase: true } }, 'Taken Db'));
+    expect(o.status).toBe('bound');
+    expect(createDatabase.mock.calls.map((x) => x[0])).toEqual(['Taken_Db']);
+    if (o.status === 'bound') {
+      expect(o.record.via).toBe('created');
+      expect(o.statePatch.kqlDatabase).toBe('Taken_Db');
+    }
+  });
+
+  it('a PUT that updates (200, not a real create) is refused, not recorded', async () => {
+    createDatabase.mockImplementationOnce(async (name: string) => ({ provisioningState: 'Succeeded', id: `/dbs/${name}`, created: false }));
+    const o = await bind(ctx('item-u', 'ws-1', { provisioning: { status: 'created', dedicatedKqlDatabase: true } }, 'Raced Db'));
+    expect(o.status).toBe('unavailable');
+  });
+
+  it('self-heal unaffected: the receipt database exists -> attaches normally, no create', async () => {
+    adx.dbs.add('Taken_Db');
+    const o = await bind(ctx('item-t', 'ws-1', {
+      provisioning: { status: 'created', dedicatedKqlDatabase: true, secondaryIds: { database: 'Taken_Db' } },
+    }, 'Taken Db'));
+    expect(o.status).toBe('bound');
+    expect(createDatabase).not.toHaveBeenCalled();
+  });
+
   it('a LEGACY item (own recorded database) stays on it, unmigrated', async () => {
     const c = ctx('item-l', 'ws-1', { kqlDatabase: 'Old_Per_Item' });
     adx.dbs.add('Old_Per_Item');

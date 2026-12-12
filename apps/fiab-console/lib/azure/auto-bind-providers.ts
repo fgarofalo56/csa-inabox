@@ -100,6 +100,7 @@ import {
   kqlRecordedDatabase,
   resolveKqlPlacement,
   sharedKqlReceipt,
+  workspaceDatabaseName,
 } from './kql-workspace-db';
 import { DEFAULT_PIPELINE_RUNTIME } from '@/lib/components/pipeline/types';
 import type { AutoBindContext, AutoBindPreflight, AutoBindProvider } from './auto-bind';
@@ -561,6 +562,35 @@ function kqlPlacementOf(ctx: AutoBindContext) {
   });
 }
 
+/** The first create of a server-owned dedicated opt-in: no recorded database, target derived from the display name. */
+function isFirstDedicatedTarget(name: string, ctx: AutoBindContext): boolean {
+  return kqlDedicatedOptIn(ctx.state)
+    && !kqlRecordedDatabase(ctx.state, ctx.workspaceId)
+    && name === dedicatedKqlDatabaseName(ctx.displayName);
+}
+
+/** Databases the item's SERVER-OWNED records name: receipt, adxCreatedDatabases, its workspace database. */
+function kqlOwnedDatabases(ctx: AutoBindContext): Set<string> {
+  const owned = new Set<string>();
+  const receiptDb = kqlReceiptDatabase(ctx.state, ctx.workspaceId);
+  if (receiptDb) owned.add(receiptDb);
+  const created = (ctx.state as Record<string, unknown> | null | undefined)?.adxCreatedDatabases;
+  if (Array.isArray(created)) for (const d of created) if (typeof d === 'string' && d.trim()) owned.add(d.trim());
+  if (ctx.workspaceId) owned.add(workspaceDatabaseName(ctx.workspaceId));
+  return owned;
+}
+
+/** Classified, non-retryable (`unavailable`): a retry cannot change another owner's database name. */
+function nameTakenError(name: string): Error {
+  return Object.assign(
+    new Error(
+      `A KQL database named "${name}" already exists on this cluster and is not recorded for this item; `
+      + 'choose a different item name.',
+    ),
+    { status: 409, code: 'kql_database_name_taken' },
+  );
+}
+
 /**
  * #5614 - ONE shared ADX database per Loom WORKSPACE (`loomws_<workspaceId>`),
  * created by the first item (idempotent get-or-create) and attached to by every
@@ -614,6 +644,13 @@ export const adxDatabaseAutoBind: AutoBindProvider = {
     const dbs = await listDatabases();
     if (!dbs.some((d) => d.name === name)) return false;
     const place = kqlPlacementOf(ctx);
+    // #5614 - the FIRST dedicated create targets a name derived from the
+    // user-writable display name. An existing database under that name is only
+    // attachable when the item's own server-owned records already name it;
+    // otherwise it belongs to someone else and is refused, untouched.
+    if (isFirstDedicatedTarget(name, ctx) && !kqlOwnedDatabases(ctx).has(name)) {
+      throw nameTakenError(name);
+    }
     if (place.mode !== 'shared' || name !== place.database) return true;
     const { sharedSlicePresent } = await import('@/lib/install/provisioners/kql-db-shared');
     return sharedSlicePresent(name, place.tablePrefix, ctx);
@@ -636,9 +673,7 @@ export const adxDatabaseAutoBind: AutoBindProvider = {
     // for that first create. A name in user-writable state (`state.database`,
     // `kqlDatabase`) is never created from it, nor is a display-name-derived one otherwise.
     const receiptDb = kqlReceiptDatabase(ctx.state, ctx.workspaceId);
-    const firstDedicatedCreate = kqlDedicatedOptIn(ctx.state)
-      && !kqlRecordedDatabase(ctx.state, ctx.workspaceId)
-      && name === dedicatedKqlDatabaseName(ctx.displayName);
+    const firstDedicatedCreate = isFirstDedicatedTarget(name, ctx);
     if (name !== receiptDb && !firstDedicatedCreate) {
       throw statusError(
         `The database "${name}" recorded on this item does not exist, and it is not a database Loom created for this item `
@@ -649,6 +684,14 @@ export const adxDatabaseAutoBind: AutoBindProvider = {
     }
     const { createDatabase } = await import('./kusto-client');
     const res = await createDatabase(name, { hotCacheDays: 7, softDeleteDays: 30 });
+    if (firstDedicatedCreate) {
+      // Bind ONLY a real create (ARM 201). A 200 means the PUT updated a database
+      // that appeared after the probe: refuse rather than record it. A 201 that is
+      // still provisioning binds (the next open must not meet its own database as
+      // a stranger); seeding is repaired on a later open.
+      if (!res.created) throw nameTakenError(name);
+      return;
+    }
     // ARM answers 'Accepted' before the database is queryable. Surfacing that
     // as a RETRY (rather than pretending it is bound) is what makes the editor
     // show a progress state that resolves itself, instead of a canvas whose

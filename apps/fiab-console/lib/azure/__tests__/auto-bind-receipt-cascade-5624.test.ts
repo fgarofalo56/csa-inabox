@@ -48,7 +48,7 @@ vi.mock('@/lib/azure/eventhubs-client', () => ({
 vi.mock('@/lib/azure/kusto-client', () => ({
   kustoConfigGate: () => null,
   listDatabases: async () => [...live.dbs].map((name) => ({ name })),
-  createDatabase: async (name: string) => { live.dbs.add(name); return { provisioningState: 'Succeeded' }; },
+  createDatabase: async (name: string) => { live.dbs.add(name); return { provisioningState: 'Succeeded', created: true }; },
 }));
 vi.mock('@/lib/azure/kusto-arm-client', () => ({ deleteKustoDatabase: (...a: any[]) => deleteKustoDatabase(...a) }));
 vi.mock('@/lib/azure/synapse-dev-client', () => ({
@@ -161,10 +161,13 @@ describe('auto-bound items: an ADOPTED object gets no receipt and is never delet
     expect(out.statePatch.provisioning).toBeUndefined();
     expect(deleteEventHub).not.toHaveBeenCalled();
   });
-  it('kql-database: db already existed -> not deleted', async () => {
+  it('kql-database: a dedicated first create onto a db that already existed is REFUSED (never adopted) -> nothing recorded, nothing deleted', async () => {
+    // Breaks on the old attach (via:\'attached\' + a recorded binding to someone else's database).
     live.dbs.add('Sales');
-    const out: any = await bindThenCascade(item('kql-database', { ...DEDICATED_KQL }), adxDatabaseAutoBind);
-    expect(out.statePatch.provisioning).toBeUndefined();
+    const it = item('kql-database', { ...DEDICATED_KQL });
+    const out: any = await ensureAutoBinding(autoBindContextFromItem(it), { providers: [adxDatabaseAutoBind] });
+    expect(out.status).toBe('unavailable');
+    expect(out.statePatch).toBeUndefined();
     expect(deleteKustoDatabase).not.toHaveBeenCalled();
   });
   it('pipelines (synapse + adf): pipeline already existed -> not deleted', async () => {
