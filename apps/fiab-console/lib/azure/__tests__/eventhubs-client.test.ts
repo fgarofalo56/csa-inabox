@@ -319,3 +319,29 @@ describe('private endpoint connections', () => {
     expect(conn.connectionStatus).toBe('Approved');
   });
 });
+
+describe('createEventHubIn - hub quota is classified (#5614 fail closed a)', () => {
+  it('ARM 400 "quota exceeded" on hub create -> eventhubs_capacity_exhausted with a TRUE message naming the root param (breaking input: raw EventHubsArmError)', async () => {
+    mockFetch(() => ({ _status: 400, _body: { error: { message: 'QuotaExceeded: The maximum number of event hubs (10) in the namespace has been reached.' } } }));
+    const { createEventHubIn, EventHubsHubQuotaError, EventHubConsumerGroupCapError, EventHubsArmError } = await import('../eventhubs-client');
+    let err: unknown;
+    try {
+      await createEventHubIn({ subscriptionId: 'sub-123', resourceGroup: 'rg-loom', namespace: 'ns-x' }, { name: 'loom-ws-w1' });
+    } catch (e) { err = e; }
+    expect(err).toBeInstanceOf(EventHubsHubQuotaError);
+    expect(err).toBeInstanceOf(EventHubConsumerGroupCapError);
+    expect(err).not.toBeInstanceOf(EventHubsArmError);
+    const e = err as InstanceType<typeof EventHubsHubQuotaError>;
+    expect(e.code).toBe('eventhubs_capacity_exhausted');
+    expect(e.status).toBe(409);
+    expect(e.message).toContain("'loom-ws-w1'");
+    expect(e.message).toContain("'ns-x'");
+    expect(e.message).toContain('`eventHubSpillNamespaceCount`');
+  });
+  it('a non-quota failure (403) stays a raw EventHubsArmError (positive control: classification is not a catch-all)', async () => {
+    mockFetch(() => ({ _status: 403, _body: { error: { message: 'Forbidden' } } }));
+    const { createEventHubIn, EventHubsArmError } = await import('../eventhubs-client');
+    await expect(createEventHubIn({ subscriptionId: 'sub-123', resourceGroup: 'rg-loom', namespace: 'ns-x' }, { name: 'h' }))
+      .rejects.toBeInstanceOf(EventHubsArmError);
+  });
+});

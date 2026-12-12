@@ -131,10 +131,49 @@ which both the auto-bind provider (`eventstreamAutoBind`) and the stand-up
   `loom-ws-<workspace id>-out`; each row carries `loomItemId` in its payload.
   (ASA `propertyColumns` would carry it as a user property instead; the
   output client does not expose that field yet.)
-- **Capacity.** A Standard hub holds 20 consumer groups (`$Default` included).
-  A full shared hub returns `EventHubConsumerGroupCapError` (409,
-  `eventhub_consumer_group_cap`) naming the cap and the remedy, never ARM's raw
-  400. Automatic spill to a second hub / namespace is the next #5614 item.
+- **Capacity and spill-over** (`lib/azure/eventhubs-allocator.ts`). A Standard
+  hub holds 20 consumer groups (`$Default` included) and a Standard namespace
+  10 hubs. A new item is placed by `allocateEventstreamHub`: it tries the
+  workspace hub `loom-ws-<ws>`, then `loom-ws-<ws>-2`, `-3`, ... and takes the
+  first that has room for ALL of the item's consumer groups (existing groups +
+  the item's missing groups <= 20). A hub that does not exist yet is created in
+  the first namespace with a free hub slot: the main namespace, then each name in
+  `LOOM_EVENTHUB_SPILL_NAMESPACES` in order. Sinks are per shared hub
+  (`<hub>-out`, same namespace as the hub); an item that needs its sink hub
+  reserves two slots (hub + sink), otherwise one.
+  - **Sticky.** The chosen hub and namespace are recorded (`state.transportHub`,
+    `state.eventHubNamespace`, and the shared receipt's `eventHubNamespace`) and
+    reused exactly on every later open, send, preview and stand-up. An item is
+    never re-placed, even if its hub later fills. Every reader resolves the
+    namespace through `eventHubsConfigForItem` / `eventHubsNamespaceForItem`; a
+    recorded namespace that is not the main or a configured spill namespace is
+    ignored (item state is user-writable and the Console token would follow it).
+    Legacy and dedicated items keep their own hub in the main namespace.
+  - **Spill namespaces** are deployed by `platform/fiab/bicep/modules/landing-zone/eventhubs.bicep`
+    (`spillNamespaceCount`, default 1; root param `eventHubSpillNamespaceCount`):
+    Standard, named `<main>-spill<N>`, public access Disabled, private endpoint +
+    DNS zone group, diagnostics, and the same Console UAMI grants (Data Owner,
+    Contributor, Data Receiver). Their names reach the Console as
+    `LOOM_EVENTHUB_SPILL_NAMESPACES` (single-sub: `admin-plane/main.bicep`; DLZ
+    attach: `hub-console-dlz-env.bicep`).
+  - **Exhaustion** returns a classified 409 `eventhubs_capacity_exhausted` (a
+    subclass of `EventHubConsumerGroupCapError`) naming the cap that was hit
+    (10 hubs per namespace, with each namespace's count; and 20 groups per hub
+    when the workspace hub was also full) and the remedy: raise
+    `spillNamespaceCount` and redeploy, or delete unused hubs (legacy per-item
+    hubs count against the cap). **Dedicated Event Hub** also needs a free hub
+    slot, so it helps only after one is freed. An item whose own groups cannot
+    fit one hub (> 19 destinations) is told that spill-over does not help.
+  - **Could not read is not "full".** If any namespace cannot be listed the
+    allocator fails closed with 503 `eventhubs_capacity_unreadable` ("capacity
+    was NOT determined ... not a capacity failure") and creates nothing.
+  - A direct per-hub overflow (a race past the allocator's read) still returns
+    `EventHubConsumerGroupCapError` (409, `eventhub_consumer_group_cap`).
+  - **Cloud status.** Supported-in-code in every boundary (the params are
+    cloud-neutral and no boundary param file overrides the default of 1);
+    verified by `az bicep build` + `build-params` for Commercial, GCC-High, IL5,
+    DoD and GCC. No boundary has deployed it yet (merged, not deployed). In the
+    `tenant` topology the spill namespaces ride the DLZ deploy.
 - **ADX data connections from a shared hub are refused, not filtered.** An ADX
   Event Hubs data connection reads the whole hub through one consumer group, and
   the connector maps event SYSTEM properties to columns, not custom application

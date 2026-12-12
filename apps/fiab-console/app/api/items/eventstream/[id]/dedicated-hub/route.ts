@@ -22,6 +22,7 @@ import { enforceRateLimit } from '@/lib/azure/rate-limiter';
 import { loadKustoItemUnscoped, saveItemState, KustoError } from '@/lib/azure/kusto-client';
 import { authorizeItemWorkspace } from '@/lib/auth/workspace-guard';
 import { EventHubsArmError, EventHubConsumerGroupCapError, deleteConsumerGroup } from '@/lib/azure/eventhubs-client';
+import { eventHubsConfigForItem } from '@/lib/azure/eventhubs-allocator';
 import {
   standUpEventstreamAzure,
   bundleContentToTopology,
@@ -92,7 +93,8 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
           workspaceId: item.workspaceId,
           state,
         }),
-      deleteConsumerGroup,
+      // #5614 item 5: the shared slice lives in the item's RECORDED namespace (a spill namespace for a spilled item).
+      deleteConsumerGroup: (hub, name) => deleteConsumerGroup(hub, name, eventHubsConfigForItem(r.item.state)),
     });
     if (!out.ok) return NextResponse.json({ ok: false, code: out.code, error: out.error }, { status: out.status });
     if (out.patch) await saveItemState(r.item.raw, out.patch);

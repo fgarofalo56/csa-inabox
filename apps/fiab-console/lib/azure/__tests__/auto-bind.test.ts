@@ -374,6 +374,27 @@ describe('ensureAutoBinding — a failure is a RETRYABLE progress state, not a d
     expect(autoBindWireStatus(outcome).retryable).toBe(false);
   });
 
+  it('classifies eventhubs_capacity_exhausted (409) as UNAVAILABLE, not retry - a full namespace is not transient (breaking input: the old code, which returned retry/retryable:true)', async () => {
+    plane.createThrows = Object.assign(new Error('No Event Hub is available: every namespace is at 10/10 hubs'), { status: 409, code: 'eventhubs_capacity_exhausted' });
+    const providers = [makeProvider()];
+    const { outcome } = await ensureAndApply('orders', {}, providers);
+
+    expect(outcome.status).toBe('unavailable');
+    if (outcome.status !== 'unavailable') return;
+    expect(outcome.reason).toContain('10/10 hubs'); // the TRUE message is carried through
+    expect(autoBindWireStatus(outcome).retryable).toBe(false);
+  });
+
+  it('classifies a recorded-but-unconfigured Event Hubs namespace (409) as UNAVAILABLE, and a plain 409 WITHOUT that code stays retry (positive control)', async () => {
+    plane.createThrows = Object.assign(new Error('ns gone'), { status: 409, code: 'eventhubs_namespace_not_configured' });
+    const a = await ensureAndApply('orders', {}, [makeProvider()]);
+    expect(a.outcome.status).toBe('unavailable');
+
+    plane.createThrows = Object.assign(new Error('conflict'), { status: 409 });
+    const b = await ensureAndApply('orders', {}, [makeProvider()]);
+    expect(b.outcome.status).toBe('retry');
+  });
+
   it('surfaces a preflight gate with the missing estate resource named', async () => {
     const providers = [makeProvider({
       preflight: async () => ({

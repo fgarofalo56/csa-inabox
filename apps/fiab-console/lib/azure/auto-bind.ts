@@ -449,6 +449,15 @@ function classifyThrow(e: unknown): { kind: 'unavailable' | 'retry'; reason: str
   if (status === 401 || status === 403) {
     return { kind: 'unavailable', reason: msg };
   }
+  // A full Event Hubs namespace (`eventhubs_capacity_exhausted`, HTTP 409) is a
+  // capacity fact a retry cannot change until an operator adds spill namespaces
+  // or frees hubs; labelling it `retry` would spin the editor on a wall. Same
+  // for a recorded namespace that is no longer configured. Matched on the stable
+  // `code`, never on the message text.
+  const code = (e as { code?: unknown })?.code;
+  if (code === 'eventhubs_capacity_exhausted' || code === 'eventhubs_namespace_not_configured') {
+    return { kind: 'unavailable', reason: msg };
+  }
   // Everything else — 429, 5xx, timeouts, transport, in-flight provisioning —
   // is worth another attempt, so the surface shows progress rather than a wall.
   return { kind: 'retry', reason: msg };

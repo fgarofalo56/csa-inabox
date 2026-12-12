@@ -1965,6 +1965,11 @@ param loomDevCenterProject string = ''
 @description('Loom Event Hubs namespace name (backs the Event Hubs namespace navigator in the Eventstream editor). Defaults to the single-sub DLZ convention evhns-loom-default-<region> emitted by modules/landing-zone/eventhubs.bicep; override for multi-domain deployments. Empty surfaces the navigator config gate.')
 param loomEventHubNamespace string = 'evhns-loom-default-${location}'
 
+@description('Number of spill Event Hubs namespaces `<namespace>-spill<N>` deployed by modules/landing-zone/eventhubs.bicep (#5614 item 5; the root main.bicep passes the SAME eventHubSpillNamespaceCount to both). Emitted as LOOM_EVENTHUB_SPILL_NAMESPACES so the Console can place a workspace\'s next shared eventstream hub when the main namespace has no room. Ignored (empty env) when the namespace is BYO/existing, since a spill namespace is only deployed beside a namespace Loom provisioned.')
+@minValue(0)
+@maxValue(8)
+param loomEventHubSpillNamespaceCount int = 0
+
 @description('RTI hub catalog — extra subscription IDs (comma-separated) to include in cross-subscription stream discovery via Azure Resource Graph, beyond the deployment subscription. The Console UAMI needs Reader at each subscription scope. REPORTING ONLY: per GHSA-v8r7-c2p5-mjf2 this deliberately does NOT authorize Azure SQL / PostgreSQL actions — that boundary is LOOM_SQL_AUTHORIZED_SUBSCRIPTIONS, which defaults to the admin + DLZ subscriptions this deploy already emits.')
 param loomExtraSubscriptions string = ''
 
@@ -2337,6 +2342,12 @@ var byoAdfSub  = !empty(byoExisting.?adfSub ?? '') ? byoExisting.adfSub : subscr
 // Event Hubs navigator — reuse > provisioned DLZ namespace.
 var existingEventHubNamespace = byoExisting.?eventHubNamespace ?? ''
 var effEventHubNamespace = !empty(existingEventHubNamespace) ? existingEventHubNamespace : loomEventHubNamespace
+// Spill namespaces (names derived exactly as landing-zone/eventhubs.bicep names
+// them: spillBase keeps the 50-char namespace limit; keep the expressions identical).
+var effEventHubSpillBase = length(effEventHubNamespace) + 7 <= 50 ? effEventHubNamespace : '${take(effEventHubNamespace, 35)}${take(uniqueString(effEventHubNamespace), 6)}'
+var effEventHubSpillNamespaces = (empty(effEventHubNamespace) || !empty(existingEventHubNamespace) || loomEventHubSpillNamespaceCount < 1)
+  ? ''
+  : join(map(range(1, loomEventHubSpillNamespaceCount), i => '${effEventHubSpillBase}-spill${i}'), ',')
 var effEventHubRg        = !empty(byoExisting.?eventHubRg ?? '') ? byoExisting.eventHubRg : (!empty(loomEventHubRg) ? loomEventHubRg : loomDlzRg)
 var byoEventHubSub       = !empty(byoExisting.?eventHubSub ?? '') ? byoExisting.eventHubSub : (!empty(loomEventHubSub) ? loomEventHubSub : subscription().subscriptionId)
 // Business-events Event Grid topic location — created in the DLZ RG /
@@ -5079,6 +5090,7 @@ module appDeployments 'app-deployments.bicep' = if (containerPlatform == 'contai
             // Event Hubs namespace navigator (Eventstream editor left pane) —
             // defaults RG/sub to LOOM_DLZ_RG / LOOM_SUBSCRIPTION_ID when unset.
             { name: 'LOOM_EVENTHUB_NAMESPACE', value: effEventHubNamespace }
+            { name: 'LOOM_EVENTHUB_SPILL_NAMESPACES', value: effEventHubSpillNamespaces }
             { name: 'LOOM_EH_SCHEMA_GROUP', value: loomEhSchemaGroup }
             { name: 'LOOM_EVENTHUB_RG', value: effEventHubRg }
             { name: 'LOOM_EVENTHUB_SUB', value: byoEventHubSub }

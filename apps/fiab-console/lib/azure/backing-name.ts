@@ -606,6 +606,43 @@ export function sharedWorkspaceSinkHubName(workspaceId: string): string {
   return `${sharedWorkspaceEventHubName(workspaceId)}${SHARED_EVENT_HUB_SINK_SUFFIX}`;
 }
 
+/**
+ * The sink hub that belongs to ONE shared hub: `<hub>-out`. DECISION (#5614
+ * item 5): sinks are PER SHARED HUB, not per workspace. A spill hub
+ * `<base>-2` therefore sinks to `<base>-2-out` in the SAME namespace as the
+ * hub, so an item's transport and its sink never straddle two namespaces and
+ * the ASA job needs ONE namespace's keys. The primary hub's sink is still
+ * `sharedWorkspaceSinkHubName(ws)` (`<base>-out`), unchanged.
+ */
+export function sinkHubForSharedHub(hub: string): string {
+  return `${hub}${SHARED_EVENT_HUB_SINK_SUFFIX}`;
+}
+
+/** The Nth (N >= 1) hub of a workspace: `<base>` for 1, `<base>-<N>` after. */
+export function sharedWorkspaceSpillHubName(workspaceId: string, n: number): string {
+  const base = sharedWorkspaceEventHubName(workspaceId);
+  if (!Number.isInteger(n) || n < 1) throw new Error('sharedWorkspaceSpillHubName: n must be an integer >= 1.');
+  return n === 1 ? base : `${base}-${n}`;
+}
+
+/**
+ * The 1-based ordinal of `name` among THIS workspace's shared hubs (1 for the
+ * base hub, N for `<base>-N`, N >= 2), or null when `name` is not one of them.
+ * Strict on purpose: `<base>-out` and `<base>-0`/`-1`/`-02` are not workspace
+ * hubs. (A workspace whose id sanitises to `<other>-2` could alias; real
+ * workspace ids are GUIDs, whose 12-hex tail cannot be extended that way.)
+ */
+export function sharedWorkspaceHubOrdinal(name: unknown, workspaceId: string): number | null {
+  if (typeof name !== 'string' || !name.trim()) return null;
+  let base: string;
+  try { base = sharedWorkspaceEventHubName(workspaceId).toLowerCase(); } catch { return null; }
+  const n = name.trim().toLowerCase();
+  if (n === base) return 1;
+  if (!n.startsWith(`${base}-`)) return null;
+  const m = /^([2-9]|[1-9][0-9]+)$/.exec(n.slice(base.length + 1));
+  return m ? Number(m[1]) : null;
+}
+
 /** True when `name` has the shape of a shared workspace hub (transport or sink). */
 export function isSharedWorkspaceHubName(name: unknown): boolean {
   return typeof name === 'string' && name.trim().toLowerCase().startsWith(SHARED_EVENT_HUB_PREFIX);
@@ -727,6 +764,22 @@ export function eventstreamRecordedHub(state: Record<string, unknown> | null | u
 }
 
 /**
+ * The Event Hubs namespace an item's hub is recorded in: the server-owned
+ * receipt (`state.provisioning.secondaryIds.eventHubNamespace`) first, else the
+ * `state.eventHubNamespace` key the bind/stand-up stamps. Null when none is
+ * recorded (an item from before spill-over: its namespace is the configured
+ * main one). The caller MUST validate it against the configured namespaces
+ * before use (`eventHubsConfigForItem`): the top-level key is item state.
+ */
+export function eventstreamRecordedNamespace(state: Record<string, unknown> | null | undefined): string | null {
+  const s = (state || {}) as Record<string, any>;
+  const fromReceipt = s.provisioning?.secondaryIds?.eventHubNamespace;
+  if (typeof fromReceipt === 'string' && fromReceipt.trim()) return fromReceipt.trim();
+  if (typeof s.eventHubNamespace === 'string' && s.eventHubNamespace.trim()) return s.eventHubNamespace.trim();
+  return null;
+}
+
+/**
  * Decide an eventstream item's hub. Pure; the ONE decision both the auto-bind
  * provider and the stand-up path make.
  *
@@ -755,9 +808,14 @@ export function resolveEventstreamHubPlacement(input: {
   if (dedicated) {
     return { mode: 'dedicated', hub: dedicatedEventHubName(input.displayName), consumerGroups: [] };
   }
+  // Sticky across spill-over: an item already on `<base>-N` of ITS workspace
+  // stays there (the allocator's concrete choice is recorded, never re-placed).
+  const sharedHub = recorded && sharedWorkspaceHubOrdinal(recorded, input.workspaceId) !== null
+    ? recorded
+    : sharedWorkspaceEventHubName(input.workspaceId);
   return {
     mode: 'shared',
-    hub: sharedWorkspaceEventHubName(input.workspaceId),
+    hub: sharedHub,
     consumerGroups: eventstreamItemConsumerGroups(input.itemId, eventstreamDestinationNames(state)),
   };
 }

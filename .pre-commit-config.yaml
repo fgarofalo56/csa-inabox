@@ -4,8 +4,14 @@ repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v4.5.0
     hooks:
+      # The compiled ARM template is a GENERATED artifact that CI requires to be
+      # byte-identical to `az bicep build` output, which ends without a newline
+      # (scripts/ci/check-deploy-template-sync.mjs). These two fixers must not
+      # rewrite it, or every regeneration fails that check.
       - id: trailing-whitespace
+        exclude: '^apps/fiab-console/deploy-templates/main\.json$'
       - id: end-of-file-fixer
+        exclude: '^apps/fiab-console/deploy-templates/main\.json$'
       - id: check-yaml
         exclude: '^(portal/kubernetes/helm/.*/templates/.*\.yaml|mkdocs\.yml)$'
       # mkdocs.yml uses custom tags (`!ENV`, `!!python/name:`) that the safe

@@ -36,6 +36,7 @@ import {
   type SendEvent,
 } from '@/lib/azure/eventhubs-data-client';
 import { isSharedWorkspaceHubName } from '@/lib/azure/backing-name';
+import { eventHubsNamespaceForItem, isClassifiedEventHubsPlacementError } from '@/lib/azure/eventhubs-allocator';
 import { stampLoomItemId, eventsForItem } from '@/lib/azure/eventstream-item-events';
 // N6 — ODCS data contracts ENFORCED at ingestion (the eventstream hook).
 import { enforceBeforeLanding } from '@/lib/ingest/contract-enforcement';
@@ -159,6 +160,8 @@ export const GET = withSession(async (req, { session, params }) => {
         Math.max(60_000, Number(req.nextUrl.searchParams.get('sinceMs') ?? '3600000') || 3_600_000),
       );
       const result = await peekEvents(hub, {
+        // #5614 item 5: the item's RECORDED namespace (a spilled item is not on the env default).
+        namespace: eventHubsNamespaceForItem(r.item.state),
         maxEvents,
         sinceMs,
         consumerGroup: r.node.consumerGroup || '$Default',
@@ -211,6 +214,12 @@ export const GET = withSession(async (req, { session, params }) => {
       throw e;
     }
   } catch (e: any) {
+    // #5614 item 5: classified Event Hubs placement errors (capacity exhausted /
+    // recorded namespace no longer configured / capacity unreadable) keep their
+    // stable code and TRUE message instead of a bare 500.
+    if (isClassifiedEventHubsPlacementError(e)) {
+      return NextResponse.json({ ok: false, code: e.code, error: e.message }, { status: e.status });
+    }
     if (e instanceof EventHubsDataError) {
       return NextResponse.json({ ok: false, error: e.message }, { status: e.status });
     }
@@ -271,7 +280,11 @@ export const POST = withSession(async (req, { session, params }) => {
     // consumers (its ASA query) can keep only its events on a shared workspace
     // hub. The caller's partitionKey is passed through UNCHANGED: the item id
     // is a property, never the partition key.
-    const out = await sendEvents(r.hub, stampLoomItemId(conforming, id), { partitionKey });
+    const out = await sendEvents(r.hub, stampLoomItemId(conforming, id), {
+      partitionKey,
+      // #5614 item 5: the item's RECORDED namespace (a spilled item is not on the env default).
+      namespace: eventHubsNamespaceForItem(r.item.state),
+    });
     return NextResponse.json({
       ok: true, sent: out.sent, status: out.status, batched: out.batched,
       ...(guard.enforced
@@ -279,6 +292,12 @@ export const POST = withSession(async (req, { session, params }) => {
         : {}),
     });
   } catch (e: any) {
+    // #5614 item 5: classified Event Hubs placement errors (capacity exhausted /
+    // recorded namespace no longer configured / capacity unreadable) keep their
+    // stable code and TRUE message instead of a bare 500.
+    if (isClassifiedEventHubsPlacementError(e)) {
+      return NextResponse.json({ ok: false, code: e.code, error: e.message }, { status: e.status });
+    }
     if (e instanceof EventHubsDataError) {
       return NextResponse.json({ ok: false, error: e.message }, { status: e.status });
     }

@@ -32,6 +32,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { enforceRateLimit } from '@/lib/azure/rate-limiter';
 import { loadKustoItem, saveItemState, KustoError } from '@/lib/azure/kusto-client';
 import { EventHubsArmError, EventHubConsumerGroupCapError } from '@/lib/azure/eventhubs-client';
+import { EventHubsCapacityUnreadableError } from '@/lib/azure/eventhubs-allocator';
 import { mergeProvisioningReceipt, flattenReceipt } from '@/lib/azure/auto-bind';
 import { decodeIdList } from '@/lib/install/secondary-id-list';
 import { SaqlScopeError } from '@/lib/azure/eventstream-saql-scope';
@@ -159,6 +160,10 @@ export const POST = withSession<{ id: string }>(async (_req: NextRequest, { sess
     }
     if (e instanceof EventHubConsumerGroupCapError) {
       return NextResponse.json({ ok: false, code: e.code, error: e.message }, { status: 409 });
+    }
+    // #5614 item 5: capacity could not be READ - not a "full" claim, distinct code.
+    if (e instanceof EventHubsCapacityUnreadableError) {
+      return NextResponse.json({ ok: false, code: e.code, error: e.message }, { status: e.status });
     }
     if (e instanceof EventHubsArmError && (e.status === 401 || e.status === 403)) {
       return NextResponse.json(

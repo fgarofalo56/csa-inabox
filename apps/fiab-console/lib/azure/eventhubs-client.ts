@@ -285,7 +285,13 @@ export async function createEventHubIn(cfg: EventHubsConfig, spec: CreateEventHu
     `${nsUrl(cfg)}/eventhubs/${encodeURIComponent(name)}?api-version=${EH_API}`,
     { method: 'PUT', body: JSON.stringify({ properties }) },
   );
-  if (!r.ok) throw new EventHubsArmError(r.status, await r.text(), `createEventHub failed ${r.status}`);
+  if (!r.ok) {
+    const body = await r.text();
+    if ((r.status === 400 || r.status === 409) && /quota|maximum|exceed|limit/i.test(body)) {
+      throw new EventHubsHubQuotaError(name, cfg.namespace, r.status, body);
+    }
+    throw new EventHubsArmError(r.status, body, `createEventHub failed ${r.status}`);
+  }
   return shapeEventHub(await r.json());
 }
 
@@ -408,14 +414,14 @@ export const SHARED_WORKSPACE_HUB_SPEC = { partitionCount: 4, messageRetentionIn
  * The shared workspace hub has no room for this item's consumer groups. A
  * TRUE, classified error (deploy-integrity.md R6/R7): it names the cap it hit
  * and the remedy, instead of surfacing ARM's raw 400. `status` is 409 and
- * `code` is stable for routes. NOTE: the auto-bind engine's `classifyThrow`
- * (auto-bind.ts) splits only 401/403 vs everything-else, so there this
- * surfaces as `status:'retry'` CARRYING this message; a capacity-specific
- * outcome there is item 5's (spill) concern.
+ * `code` is stable for routes. The auto-bind engine's `classifyThrow`
+ * (auto-bind.ts) maps the allocator's `eventhubs_capacity_exhausted` to
+ * `unavailable` (not retryable); this per-hub code still surfaces as `retry`.
  */
 export class EventHubConsumerGroupCapError extends Error {
   readonly status = 409;
-  readonly code = 'eventhub_consumer_group_cap';
+  /** Stable for routes; the spill allocator's subclass overrides it (`eventhubs_capacity_exhausted`). */
+  code: string = 'eventhub_consumer_group_cap';
   constructor(
     readonly eventHub: string,
     readonly existing: number,
@@ -426,10 +432,30 @@ export class EventHubConsumerGroupCapError extends Error {
       `The shared workspace Event Hub '${eventHub}' holds ${existing} consumer group(s) and this eventstream needs ${needed} more, `
       + `which exceeds the Standard-tier cap of ${cap} consumer groups per event hub ($Default included). `
       + 'Remedy: delete an unused eventstream (or a destination) in this workspace to free its consumer groups, '
-      + 'or turn on "Dedicated Event Hub" for this eventstream so it gets a hub of its own. '
-      + 'Automatic spill to a second shared hub is tracked by #5614.',
+      + 'or turn on "Dedicated Event Hub" for this eventstream so it gets a hub of its own.',
     );
     this.name = 'EventHubConsumerGroupCapError';
+  }
+}
+
+/**
+ * ARM refused to CREATE an event hub with a quota / limit error (a Standard
+ * namespace holds at most 10 hubs). Thrown by `createEventHubIn` so EVERY hub
+ * creation (sticky shared path, CDC sink, per-source hubs) fails with the same
+ * classified `eventhubs_capacity_exhausted` code as the allocator's cap check,
+ * not a raw ARM body. The message states only what was observed (an ARM quota
+ * error), not a hub count it did not read.
+ */
+export class EventHubsHubQuotaError extends EventHubConsumerGroupCapError {
+  constructor(readonly hubName: string, readonly namespace: string, readonly armStatus: number, armBody: string) {
+    super(hubName, 0, 1, 10);
+    this.name = 'EventHubsHubQuotaError';
+    this.code = 'eventhubs_capacity_exhausted';
+    this.message =
+      `Azure refused to create Event Hub '${hubName}' in namespace '${namespace}' with a quota/limit error (ARM ${armStatus}: ${armBody.replace(/\s+/g, ' ').slice(0, 200)}). `
+      + 'A Standard-tier namespace holds at most 10 event hubs. '
+      + 'Remedy: ' + 'raise the ROOT parameter `eventHubSpillNamespaceCount` (declared in platform/fiab/bicep/main.bicep, default 1, max 8; it is not set in any params/*.bicepparam file, so add `param eventHubSpillNamespaceCount = <n>` to the param file you deploy with, e.g. platform/fiab/bicep/params/commercial-full.bicepparam, or pass it on the command line) and redeploy so another namespace is added to LOOM_EVENTHUB_SPILL_NAMESPACES, '
+      + 'or delete unused Event Hubs in that namespace.';
   }
 }
 
@@ -440,8 +466,8 @@ export function isConsumerGroupQuotaFailure(e: unknown): boolean {
   return (status === 400 || status === 409) && /quota|maximum|exceed|limit/i.test(msg);
 }
 
-export async function deleteConsumerGroup(eventHub: string, name: string): Promise<void> {
-  const cfg = readEventHubsConfig();
+export async function deleteConsumerGroup(eventHub: string, name: string, cfgIn?: EventHubsConfig): Promise<void> {
+  const cfg = cfgIn ?? readEventHubsConfig();
   // The default "$Default" consumer group cannot be deleted; ARM returns 400.
   const r = await callArm(
     `${nsUrl(cfg)}/eventhubs/${encodeURIComponent(eventHub)}/consumergroups/${encodeURIComponent(name)}?api-version=${EH_API}`,
@@ -561,8 +587,8 @@ export interface NamespaceProperties {
   publicNetworkAccess?: string;
 }
 
-export async function getNamespaceProperties(): Promise<NamespaceProperties> {
-  const cfg = readEventHubsConfig();
+export async function getNamespaceProperties(cfgIn?: EventHubsConfig): Promise<NamespaceProperties> {
+  const cfg = cfgIn ?? readEventHubsConfig();
   const r = await callArm(`${nsUrl(cfg)}?api-version=${EH_API}`);
   if (!r.ok) throw new EventHubsArmError(r.status, await r.text(), `getNamespace failed ${r.status}`);
   const body: any = await r.json();
@@ -585,8 +611,9 @@ export async function createEventHubAuthRule(
   eventHub: string,
   ruleName: string,
   rights: Array<'Send' | 'Listen' | 'Manage'> = ['Send'],
+  cfgIn?: EventHubsConfig,
 ): Promise<AuthorizationRule> {
-  const cfg = readEventHubsConfig();
+  const cfg = cfgIn ?? readEventHubsConfig();
   const r = await callArm(
     `${nsUrl(cfg)}/eventhubs/${encodeURIComponent(eventHub)}/authorizationRules/${encodeURIComponent(ruleName.trim())}?api-version=${EH_API}`,
     { method: 'PUT', body: JSON.stringify({ properties: { rights } }) },
@@ -617,8 +644,8 @@ export interface EventHubAccessKeys {
  * suppressed and `localAuthDisabled: true` is set so the BFF/wizard surface the
  * honest "use Entra / HTTPS REST" path rather than a non-working SAS string.
  */
-export async function listEventHubKeys(eventHub: string, ruleName: string): Promise<EventHubAccessKeys> {
-  const cfg = readEventHubsConfig();
+export async function listEventHubKeys(eventHub: string, ruleName: string, cfgIn?: EventHubsConfig): Promise<EventHubAccessKeys> {
+  const cfg = cfgIn ?? readEventHubsConfig();
   const r = await callArm(
     `${nsUrl(cfg)}/eventhubs/${encodeURIComponent(eventHub)}/authorizationRules/${encodeURIComponent(ruleName)}/listKeys?api-version=${EH_API}`,
     { method: 'POST' },
@@ -627,7 +654,7 @@ export async function listEventHubKeys(eventHub: string, ruleName: string): Prom
   const k: any = await r.json();
   // Detect the secure-default posture; on failure assume disabled (fail safe).
   let localAuthDisabled = true;
-  try { localAuthDisabled = (await getNamespaceProperties()).disableLocalAuth; }
+  try { localAuthDisabled = (await getNamespaceProperties(cfg)).disableLocalAuth; }
   catch { localAuthDisabled = true; }
   return {
     keyName: k?.keyName,
@@ -656,8 +683,9 @@ export interface NamespaceKeys {
 
 export async function listNamespaceKeys(
   ruleName = 'RootManageSharedAccessKey',
+  cfgIn?: EventHubsConfig,
 ): Promise<NamespaceKeys> {
-  const cfg = readEventHubsConfig();
+  const cfg = cfgIn ?? readEventHubsConfig();
   const r = await callArm(
     `${nsUrl(cfg)}/authorizationRules/${encodeURIComponent(ruleName)}/listKeys?api-version=${EH_API}`,
     { method: 'POST', body: '{}' },
