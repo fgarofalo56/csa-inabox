@@ -25,11 +25,15 @@ import { workspaceScopedCredential } from '@/lib/azure/workspace-credential-fact
 import { itemsContainer, workspacesContainer } from './cosmos-client';
 import { armBase, armScope, isGovCloud, kustoClusterUri } from './cloud-endpoints';
 import { buildCreateMaterializedViewCommand } from './kusto-mv-command';
+import { isForeignWorkspaceDatabase } from './kql-workspace-db';
 import { recordCacheHit, recordCacheMiss } from '@/lib/perf/cache-counters';
 import { buildScopedCacheKey, getOrComputeCached } from './query-result-cache';
 
 const CLUSTER_URI = process.env.LOOM_KUSTO_CLUSTER_URI || kustoClusterUri('adx-csa-loom-shared', 'eastus2');
-const DEFAULT_DB = process.env.LOOM_KUSTO_DEFAULT_DB || 'loomdb-default';
+// #5614 (Gotcha 9): bicep emits LOOM_KUSTO_DEFAULT_DB = 'loomdb_default'
+// (underscore; ADX names are [A-Za-z0-9_]) - the old 'loomdb-default' hyphen
+// default named a database that never exists.
+const DEFAULT_DB = process.env.LOOM_KUSTO_DEFAULT_DB || 'loomdb_default';
 const MAX_ROWS = 5_000;
 
 /**
@@ -2076,8 +2080,14 @@ export async function saveItemState(item: KustoItem, patch: Record<string, any>)
 
 /** Resolve the database name for a Kusto-backed item; falls back to default. */
 export function resolveDatabase(item: KustoItem | null): string {
-  const name = item?.state?.databaseName;
-  if (typeof name === 'string' && name.trim()) return name.trim();
+  // #5614: a `loomws_*` database that is not THIS item's workspace's own is never
+  // returned, whatever a user-writable state key claims (the cross-workspace
+  // boundary is database-granular).
+  const ws = item?.workspaceId;
+  const usable = (v: unknown): string | null =>
+    typeof v === 'string' && v.trim() && !isForeignWorkspaceDatabase(v.trim(), ws) ? v.trim() : null;
+  const name = usable(item?.state?.databaseName);
+  if (name) return name;
   // App-install provisioning creates a DEDICATED ADX database for a
   // bundle-installed kql-database (e.g. 'Change_Feed_Monitoring') and seeds its
   // tables there, recording the real database name on
@@ -2087,9 +2097,13 @@ export function resolveDatabase(item: KustoItem | null): string {
   // (which has none of those tables, surfacing as "Failed to resolve table").
   const prov = (item?.state as any)?.provisioning;
   if (prov && (prov.status === 'created' || prov.status === 'exists')) {
-    const provDb = prov.secondaryIds?.database || prov.resourceId;
-    if (typeof provDb === 'string' && provDb.trim()) return provDb.trim();
+    const provDb = usable(prov.secondaryIds?.database) || usable(prov.resourceId);
+    if (provDb) return provDb;
   }
+  // #5614 (Gotcha 9): the auto-bind record's `kqlDatabase` was ignored here, so
+  // an item bound by auto-bind (not by the installer) resolved to the default DB.
+  const bound = usable(item?.state?.kqlDatabase);
+  if (bound) return bound;
   return DEFAULT_DB;
 }
 

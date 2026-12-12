@@ -29,6 +29,7 @@
  */
 import { executeMgmtCommand, executeQuery, ingestInline, KustoError } from '@/lib/azure/kusto-client';
 import { escapeSqlLiteral } from '@/lib/sql/quoting';
+import { kqlEscapeDouble } from '@/lib/azure/kql-escape';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -256,6 +257,80 @@ async function seedTableRows(
   return false;
 }
 
+/**
+ * #5614 - where a bundle lands when its database is the SHARED workspace
+ * database: every table and function is created as `<tablePrefix><name>` with
+ * `folder = <folder>`, and retention/caching are TABLE-level policies (the
+ * database is shared, so a database policy would change every sibling item).
+ */
+export interface KqlBundleScope {
+  tablePrefix: string;
+  folder: string;
+  /** Table-level default retention, days (the creation default the shared DB was given). */
+  softDeleteDays?: number;
+  /** Table-level default hot cache, days. */
+  hotCacheDays?: number;
+}
+
+/**
+ * Rewrite references to the bundle's own entities (`names`) to their prefixed
+ * form inside a control command / function body. A reference is a whole word
+ * that is not a member access (`x.Name`) and not a column/parameter definition
+ * or JSON key (`Name:`) - the shapes a table or function name cannot take.
+ * HEURISTIC, disclosed: a column that shares a name with a bundle table, used as
+ * a bare word, would be rewritten too; bundle authors avoid that.
+ */
+export function prefixEntityRefs(text: string, names: readonly string[], prefix: string): string {
+  let out = text;
+  const uniq = [...new Set(names.filter((n) => typeof n === 'string' && /^[A-Za-z_][A-Za-z0-9_]*$/.test(n)))]
+    .sort((a, b) => b.length - a.length);
+  for (const n of uniq) {
+    const re = new RegExp(`(?<![A-Za-z0-9_.])${n}(?![A-Za-z0-9_])(?!\\s*:(?!:))`, 'g');
+    out = out.replace(re, `${prefix}${n}`);
+  }
+  return out;
+}
+
+/**
+ * Put `folder = "<folder>"` on a `.create(-or-alter) function` command, keeping
+ * any `with (...)` options already there (the bundle's own folder is replaced:
+ * the item's folder is the grouping inside a shared database). Quote-aware: a
+ * docstring may contain `)`.
+ */
+export function withFunctionFolder(cmd: string, folder: string): string {
+  const head = /^(\.create(?:-or-alter)?\s+function)\s+/i.exec(cmd);
+  if (!head) return cmd;
+  const folderOpt = `folder = "${kqlEscapeDouble(folder)}"`;
+  const i = head[0].length;
+  const after = cmd.slice(i);
+  const w = /^with\s*\(/i.exec(after);
+  if (!w) return `${head[1]} with (${folderOpt}) ${after}`;
+  // Scan to the matching ')' honouring '...' and "..." literals.
+  let depth = 1;
+  let j = i + w[0].length;
+  const optStart = j;
+  let quote: string | null = null;
+  for (; j < cmd.length && depth > 0; j++) {
+    const c = cmd[j];
+    if (quote) {
+      if (c === '\\') j++;
+      else if (c === quote) quote = null;
+      continue;
+    }
+    if (c === '"' || c === "'") { quote = c; continue; }
+    if (c === '(') depth++;
+    else if (c === ')') depth--;
+  }
+  if (depth !== 0) return cmd; // unparseable: leave it exactly as authored
+  const opts = cmd.slice(optStart, j - 1);
+  // Remove an authored folder option (single or double quoted), then add ours.
+  const kept = opts
+    .replace(/,?\s*folder\s*=\s*(?:'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")\s*/i, '')
+    .replace(/^\s*,/, '')
+    .trim();
+  return `${head[1]} with (${kept ? `${kept}, ` : ''}${folderOpt})${cmd.slice(j)}`;
+}
+
 /** What the bundle apply actually achieved. The caller decides what is fatal. */
 export interface KqlBundleApplyResult {
   /** Tables declared by the bundle. */
@@ -294,6 +369,7 @@ export async function applyKqlBundle(
   dbName: string,
   content: any,
   steps: string[],
+  scope?: KqlBundleScope,
 ): Promise<KqlBundleApplyResult> {
   const out: KqlBundleApplyResult = {
     declaredTables: 0,
@@ -311,23 +387,52 @@ export async function applyKqlBundle(
   const tables: Array<{ name: string; columns: { name: string; type: string }[]; sample?: any[][] }> =
     Array.isArray(content?.tables) ? content.tables : [];
   out.declaredTables = tables.length;
+  const fns: Array<{ name: string; body: string }> = Array.isArray(content?.functions) ? content.functions : [];
+  // #5614 - shared workspace DB: the REAL names carry the item's prefix, and the
+  // bundle's own cross-references (function bodies, update policies) are
+  // rewritten to match. Unscoped (dedicated / legacy DB) keeps today's names.
+  const prefix = scope?.tablePrefix || '';
+  const realOf = (n: string) => `${prefix}${n}`;
+  const entityNames = [...tables.map((t) => t.name), ...fns.map((f) => f.name)];
+  const refs = (text: string) => (prefix ? prefixEntityRefs(text, entityNames, prefix) : text);
   for (const t of tables) {
     const cols = t.columns.map((c) => `${c.name}:${c.type}`).join(', ');
+    const realTable = realOf(t.name);
+    const folderClause = scope?.folder ? ` with (folder="${kqlEscapeDouble(scope.folder)}")` : '';
     try {
-      await executeMgmtCommand(dbName, `.create table ${t.name} (${cols})`);
-      steps.push(`.create table ${t.name} OK.`);
+      await executeMgmtCommand(dbName, `.create table ${realTable} (${cols})${folderClause}`);
+      steps.push(`.create table ${realTable} OK${scope?.folder ? ` (folder '${scope.folder}')` : ''}.`);
+      if (scope) {
+        // Retention + caching are TABLE-level here: the database is shared, so a
+        // database policy would rewrite every sibling item's data lifecycle.
+        for (const policyCmd of [
+          `.alter-merge table ${realTable} policy retention softdelete = ${scope.softDeleteDays ?? 30}d`,
+          `.alter table ${realTable} policy caching hot = ${scope.hotCacheDays ?? 7}d`,
+        ]) {
+          try {
+            await executeMgmtCommand(dbName, policyCmd);
+          } catch (pe: any) {
+            if (isAuth(pe)) {
+              out.authGate = { status: pe.status, message: pe?.message || String(pe), phase: 'table policy' };
+              return out;
+            }
+            out.policyFailures += 1;
+            steps.push(`Table policy on ${realTable} failed (${policyCmd.slice(0, 60)}): ${pe?.message || String(pe)}`);
+          }
+        }
+      }
     } catch (e: any) {
       if (isAuth(e)) {
         out.authGate = { status: e.status, message: e?.message || String(e), phase: '.create table' };
         return out;
       }
       out.tableCreateFailures += 1;
-      steps.push(`.create table ${t.name} failed: ${e?.message || String(e)}`);
+      steps.push(`.create table ${realTable} failed: ${e?.message || String(e)}`);
     }
     if (Array.isArray(t.sample) && t.sample.length > 0) {
       out.expectedSeedTables += 1;
       try {
-        const ok = await seedTableRows(dbName, t.name, t.columns, t.sample, steps);
+        const ok = await seedTableRows(dbName, realTable, t.columns, t.sample, steps);
         if (!ok) out.ingestFailures += 1;
       } catch (e: any) {
         if (isAuth(e)) {
@@ -335,7 +440,7 @@ export async function applyKqlBundle(
           return out;
         }
         out.ingestFailures += 1;
-        steps.push(`Seed into ${t.name} failed: ${e?.message || String(e)}`);
+        steps.push(`Seed into ${realTable} failed: ${e?.message || String(e)}`);
       }
     }
   }
@@ -355,9 +460,8 @@ export async function applyKqlBundle(
   // non-whitespace character being a dot. Bundles author shape (a) with leading
   // `//` comments for readability, so sending verbatim makes the first char `/`
   // and ADX rejects it. We trim the leading blank/comment run so the dot leads.
-  const fns: Array<{ name: string; body: string }> = Array.isArray(content?.functions) ? content.functions : [];
   for (const fn of fns) {
-    const body = resolveFunctionPlaceholders(String(fn.body ?? ''));
+    const body = refs(resolveFunctionPlaceholders(String(fn.body ?? '')));
     const lines = body.split(/\r?\n/);
     const firstCodeIdx = lines.findIndex((l) => {
       const t = l.trim();
@@ -366,10 +470,12 @@ export async function applyKqlBundle(
     const firstCodeLine = firstCodeIdx >= 0 ? lines[firstCodeIdx].trim() : undefined;
     const isFullCommand = /^\.create(-or-alter)?\s+function\b/i.test(firstCodeLine ?? '');
     const dotLedBody = firstCodeIdx >= 0 ? lines.slice(firstCodeIdx).join('\n') : body;
-    const cmd = isFullCommand ? dotLedBody : `.create-or-alter function ${fn.name} { ${body} }`;
+    const realFn = realOf(fn.name);
+    const built = isFullCommand ? dotLedBody : `.create-or-alter function ${realFn} { ${body} }`;
+    const cmd = scope?.folder ? withFunctionFolder(built, scope.folder) : built;
     try {
       await executeMgmtCommand(dbName, cmd);
-      steps.push(`.create-or-alter function ${fn.name} OK.`);
+      steps.push(`.create-or-alter function ${realFn} OK.`);
     } catch (e: any) {
       if (isAuth(e)) {
         out.authGate = { status: e.status, message: e?.message || String(e), phase: '.create-or-alter function' };
@@ -391,7 +497,9 @@ export async function applyKqlBundle(
   const policies: Array<{ table: string; policy: string }> =
     Array.isArray(content?.ingestionPolicies) ? content.ingestionPolicies : [];
   for (const p of policies) {
-    const raw = String(p.policy ?? '');
+    const rawOrig = String(p.policy ?? '');
+    const raw = refs(rawOrig);
+    const realPolicyTable = prefix ? prefixEntityRefs(String(p.table ?? ''), entityNames, prefix) : String(p.table ?? '');
     const isControlScript = /^\s*\.alter(-merge)?\b/i.test(raw);
     if (isControlScript) {
       const commands = raw
@@ -403,10 +511,17 @@ export async function applyKqlBundle(
         .filter((l) => l.length > 0)
         .map((l) => normalizePolicyCommand(l));
       for (const cmd of commands) {
+        // #5614 - the database is SHARED: a database-level policy would rewrite
+        // every sibling item's lifecycle, so it is never applied from an item.
+        if (scope && /^\.alter(-merge)?\s+database\b/i.test(cmd)) {
+          out.policyFailures += 1;
+          steps.push(`Skipped a database-level policy on ${p.table} (the database is shared by the workspace; use a table-level policy): ${cmd.slice(0, 60)}`);
+          continue;
+        }
         const isUpdatePolicy = /\bpolicy\s+update\b/i.test(cmd);
         try {
           await executeMgmtCommand(dbName, cmd);
-          steps.push(`Policy command on ${p.table} OK: ${cmd.slice(0, 60)}${cmd.length > 60 ? '…' : ''}`);
+          steps.push(`Policy command on ${realPolicyTable} OK: ${cmd.slice(0, 60)}${cmd.length > 60 ? '…' : ''}`);
         } catch (e: any) {
           out.policyFailures += 1;
           if (isUpdatePolicy) out.criticalPolicyFailures += 1;
@@ -415,8 +530,8 @@ export async function applyKqlBundle(
       }
     } else {
       try {
-        await executeMgmtCommand(dbName, `.alter table ${p.table} policy ingestionbatching @'${escapeSqlLiteral(raw)}'`);
-        steps.push(`.alter ingestionbatching policy on ${p.table} OK.`);
+        await executeMgmtCommand(dbName, `.alter table ${realPolicyTable} policy ingestionbatching @'${escapeSqlLiteral(rawOrig)}'`);
+        steps.push(`.alter ingestionbatching policy on ${realPolicyTable} OK.`);
       } catch (e: any) {
         out.policyFailures += 1;
         steps.push(`.alter ingestionbatching policy on ${p.table} failed: ${e?.message || String(e)}`);

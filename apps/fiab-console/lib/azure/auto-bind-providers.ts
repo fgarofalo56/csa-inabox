@@ -80,7 +80,6 @@ import {
   EVENT_HUB_NAME_RULES,
   sanitizeBackingName,
   safePipelineName,
-  safeAdxDatabaseName,
   safeAdlsRelPath,
   lakehouseItemRootPath,
   lakehouseContainerOrder,
@@ -92,6 +91,14 @@ import {
   eventstreamRecordedHub,
   eventstreamDedicatedOptIn,
 } from './backing-name';
+import {
+  KqlWorkspaceDbError,
+  isWorkspaceDatabaseName,
+  kqlDedicatedOptIn,
+  kqlRecordedDatabase,
+  resolveKqlPlacement,
+  sharedKqlReceipt,
+} from './kql-workspace-db';
 import { DEFAULT_PIPELINE_RUNTIME } from '@/lib/components/pipeline/types';
 import type { AutoBindContext, AutoBindPreflight, AutoBindProvider } from './auto-bind';
 
@@ -542,17 +549,34 @@ export const eventstreamAutoBind: AutoBindProvider = {
 // eventhouse / kql-database → Azure Data Explorer database
 // ===========================================================================
 
+/** The KQL placement the provider, the installer and the dedicated route share (one pure decision in `./kql-workspace-db`). */
+function kqlPlacementOf(ctx: AutoBindContext) {
+  return resolveKqlPlacement({
+    itemId: ctx.itemId,
+    displayName: ctx.displayName,
+    workspaceId: ctx.workspaceId,
+    state: ctx.state,
+  });
+}
+
+/**
+ * #5614 - ONE shared ADX database per Loom WORKSPACE (`loomws_<workspaceId>`),
+ * created by the first item (idempotent get-or-create) and attached to by every
+ * later one, which creates NO database. The item's tables live in it under its
+ * own id-derived prefix and a folder named after the item (`seedFromContent`).
+ * A per-item database only on the dedicated opt-in, or for a legacy item that
+ * already has one. Isolation is database-granular at the workspace boundary.
+ */
 export const adxDatabaseAutoBind: AutoBindProvider = {
   provider: 'adx-database',
   itemTypes: ['eventhouse', 'kql-database'],
 
-  // EXACTLY the call `lib/install/provisioners/kql-db.ts` makes.
   backingNameFor: (ctx) => {
-    const name = safeAdxDatabaseName(ctx.displayName);
-    return { name, sanitized: name !== ctx.displayName };
+    const place = kqlPlacementOf(ctx);
+    return { name: place.database, sanitized: place.database !== ctx.displayName };
   },
 
-  preflight: async (): Promise<AutoBindPreflight> => {
+  preflight: async (ctx): Promise<AutoBindPreflight> => {
     const { kustoConfigGate } = await import('./kusto-client');
     const gate = kustoConfigGate();
     if (gate) {
@@ -561,20 +585,49 @@ export const adxDatabaseAutoBind: AutoBindProvider = {
         kind: 'unavailable',
         reason:
           `No Azure Data Explorer cluster is wired into the Console (${gate.missing}). `
-          + 'Deploy one with platform/fiab/bicep/modules/data/adx.bicep.',
+          + 'It is deployed by platform/fiab/bicep/modules/admin-plane/adx-cluster.bicep (the shared admin-plane cluster) '
+          + 'or platform/fiab/bicep/modules/landing-zone/adx.bicep (a landing zone), and wired into the Console env by '
+          + 'platform/fiab/bicep/modules/admin-plane/main.bicep.',
         missing: gate.missing,
       };
+    }
+    try {
+      kqlPlacementOf(ctx);
+    } catch (e) {
+      // True message: the placement could not be decided (no workspace id), not "ADX is missing".
+      if (e instanceof KqlWorkspaceDbError) return { ok: false, kind: 'unavailable', reason: e.message };
+      throw e;
     }
     return { ok: true, coords: { clusterUri: process.env.LOOM_KUSTO_CLUSTER_URI || '' } };
   },
 
-  probe: async (name) => {
+  /**
+   * Own database: does it exist. Shared database: does it exist AND does THIS
+   * item's slice exist in it (its declared tables, prefixed) - so the 2nd item
+   * onto an existing workspace database still reaches `create` + seed, and a
+   * database deleted out of band is re-created on the next open (self-heal).
+   */
+  probe: async (name, _coords, ctx) => {
     const { listDatabases } = await import('./kusto-client');
     const dbs = await listDatabases();
-    return dbs.some((d) => d.name === name);
+    if (!dbs.some((d) => d.name === name)) return false;
+    const place = kqlPlacementOf(ctx);
+    if (place.mode !== 'shared' || name !== place.database) return true;
+    const { sharedSlicePresent } = await import('@/lib/install/provisioners/kql-db-shared');
+    return sharedSlicePresent(name, place.tablePrefix, ctx);
   },
 
-  create: async (name) => {
+  create: async (name, _coords, ctx) => {
+    const place = kqlPlacementOf(ctx);
+    if (place.mode === 'shared' && name === place.database) {
+      // Get-or-create: only the FIRST item in the workspace creates the database.
+      const { ensureWorkspaceDatabase } = await import('@/lib/install/provisioners/kql-db-shared');
+      const res = await ensureWorkspaceDatabase(name);
+      if (res.created && res.provisioningState && res.provisioningState !== 'Succeeded') {
+        throw statusError(`ADX database "${name}" is still provisioning (${res.provisioningState}).`, 202);
+      }
+      return;
+    }
     const { createDatabase } = await import('./kusto-client');
     const res = await createDatabase(name, { hotCacheDays: 7, softDeleteDays: 30 });
     // ARM answers 'Accepted' before the database is queryable. Surfacing that
@@ -588,11 +641,17 @@ export const adxDatabaseAutoBind: AutoBindProvider = {
 
   /**
    * #3549. `create` returns as soon as ARM reports Succeeded, so a bundle
-   * eventhouse declaring tables + sample rows landed as an EMPTY database —
+   * eventhouse declaring tables + sample rows landed as an EMPTY database -
    * and being a real database, every downstream query answered "no results"
    * rather than erroring, which is why it went unnoticed.
+   * #5614: on the shared database the bundle lands under the item's prefix + folder.
    */
   seedFromContent: async (name, _coords, ctx) => {
+    const place = kqlPlacementOf(ctx);
+    if (place.mode === 'shared' && name === place.database) {
+      const { seedKqlSharedFromContent } = await import('@/lib/install/provisioners/kql-db-shared');
+      return seedKqlSharedFromContent(name, place, ctx);
+    }
     const { seedKqlDatabaseFromContent } = await import('./auto-bind-seed');
     return seedKqlDatabaseFromContent(name, ctx);
   },
@@ -602,10 +661,30 @@ export const adxDatabaseAutoBind: AutoBindProvider = {
     ...(coords.clusterUri ? { kustoClusterUri: coords.clusterUri } : {}),
   }),
 
-  existingBinding: (ctx) => stateString(ctx, 'kqlDatabase') || stateString(ctx, 'database'),
+  /**
+   * The database the item is already on (`kqlDatabase` / `database` / the
+   * installer receipt) - never another workspace's `loomws_*`. A dedicated
+   * opt-in on an item still recorded on the workspace database drops it, so the
+   * engine binds the item's own database instead of re-adopting the shared one.
+   */
+  existingBinding: (ctx) => {
+    const rec = kqlRecordedDatabase(ctx.state, ctx.workspaceId);
+    if (rec && isWorkspaceDatabaseName(rec) && kqlDedicatedOptIn(ctx.state)) return null;
+    return rec;
+  },
 
-  /** #5624 - teardown receipt (only for a database Loom CREATED). */
-  receiptIds: (name) => ({ database: name }),
+  /**
+   * #5614 - workspace database: the SHARED receipt `{shared, database,
+   * tablePrefix, folder}` (database retained by teardown, only the item's
+   * prefixed tables dropped), stamped on every path including `attached`. Own
+   * database: the pre-#5614 flat receipt (stamped only when Loom created it),
+   * marked `shared:'false'` for a dedicated opt-in.
+   */
+  receiptIds: (name, _coords, ctx) => {
+    const place = kqlPlacementOf(ctx);
+    if (place.mode === 'shared' && name === place.database) return sharedKqlReceipt(place);
+    return { database: name, ...(place.mode === 'dedicated' ? { shared: 'false' } : {}) };
+  },
 };
 
 // ===========================================================================

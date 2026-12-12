@@ -1,6 +1,8 @@
 'use client';
 
 import { clientFetch } from '@/lib/client-fetch';
+import { DedicatedKqlDatabaseToggle } from '@/lib/editors/kql/dedicated-db-toggle';
+import { AdlsPathPicker } from '@/lib/components/storage/adls-path-picker';
 /**
  * EventhouseEditor — extracted from phase3-editors.tsx (byte-for-byte move).
  *
@@ -1548,6 +1550,7 @@ export function EventhouseEditor({ item, id }: { item: FabricItemType; id: strin
           message="Create a KQL database, then query it with KQL, build Real-Time dashboards, or run cross-service queries — powered by Azure Data Explorer, no Fabric required."
           learnMoreHref="https://learn.microsoft.com/azure/data-explorer/kusto/query/"
         />
+        <DedicatedKqlDatabaseToggle family="eventhouse" itemId={id} />
         <div className={s.toolbar}>
           <Badge appearance="filled" color="brand">Eventhouse · shared cluster</Badge>
           <Caption1>{state?.cluster || 'loading…'}</Caption1>
@@ -2072,8 +2075,12 @@ export function EventhouseEditor({ item, id }: { item: FabricItemType; id: strin
                       {getDataMode === 'onelake' && (
                         <>
                           <div>
-                            <Label>Storage path (ADLS Gen2 abfss:// or Blob https:// with SAS)</Label>
-                            <Input value={getDataOneLakePath} onChange={(_, d) => setGetDataOneLakePath(d.value)} placeholder="abfss://bronze@account.dfs.core.windows.net/folder/data.csv" />
+                            <AdlsPathPicker
+                              label="Storage path (ADLS Gen2)"
+                              mode="any"
+                              value={getDataOneLakePath}
+                              onChange={(loc) => setGetDataOneLakePath(loc?.uri || '')}
+                            />
                           </div>
                           {loomContainers.length > 0 && (
                             <div style={{ display: 'flex', gap: tokens.spacingVerticalS, flexWrap: 'wrap', alignItems: 'center' }}>
@@ -2258,12 +2265,11 @@ export function EventhouseEditor({ item, id }: { item: FabricItemType; id: strin
                         <Caption1>KQL identifier: starts with a letter, alphanumeric + underscore only.</Caption1>
                       </div>
                       <div>
-                        <Label required>ADLS Gen2 Delta path (abfss://)</Label>
-                        <Input
+                        <AdlsPathPicker
+                          label="ADLS Gen2 Delta path"
+                          mode="folder"
                           value={deltaAbfss}
-                          onChange={(_, d) => setDeltaAbfss(d.value)}
-                          placeholder="abfss://bronze@account.dfs.core.windows.net/orders/"
-                          style={{ fontFamily: 'Consolas, monospace', fontSize: tokens.fontSizeBase200}}
+                          onChange={(loc) => setDeltaAbfss(loc?.uri || '')}
                         />
                         <Caption1>Root folder of the Delta table (the folder containing _delta_log).</Caption1>
                       </div>
@@ -2384,15 +2390,13 @@ export function EventhouseEditor({ item, id }: { item: FabricItemType; id: strin
                         <Caption1>Unique continuous-export job name in this database (KQL identifier).</Caption1>
                       </div>
                       <div>
-                        <Label>ADLS account</Label>
-                        <Input
-                          value={exportAdlsAccount}
-                          onChange={(_, d) => setExportAdlsAccount(d.value)}
-                          placeholder={exportConfigAccount
-                            ? `${exportConfigAccount} (deployment default)`
-                            : '(uses LOOM_RTI_EXPORT_ADLS when blank)'}
+                        <AdlsPathPicker
+                          label="ADLS account"
+                          mode="folder"
+                          value={exportAdlsAccount ? `abfss://x@${exportAdlsAccount}.dfs.core.windows.net/` : ''}
+                          onChange={(loc) => setExportAdlsAccount(loc?.account || '')}
+                          hint={exportConfigAccount ? `Blank uses the deployment default (${exportConfigAccount}).` : 'Blank uses the deployment default.'}
                         />
-                        <Caption1>Storage account name. Leave blank to use the deployment default.</Caption1>
                       </div>
                       <div>
                         <Label>Container</Label>

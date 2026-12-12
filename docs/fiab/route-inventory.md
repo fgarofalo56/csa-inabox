@@ -13,9 +13,9 @@ verdict is DERIVED, not name-matched — see "How the owner column is decided".
 
 | Metric | Count |
 | --- | ---: |
-| Total routes | 1721 |
+| Total routes | 1723 |
 | Public (no session) | 60 |
-| Session-only | 617 |
+| Session-only | 619 |
 | Owner-scoped | 703 |
 | Admin | 341 |
 | Unknown (generator fails) | 0 |
@@ -1465,6 +1465,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `items/eventhouse/[id]/capacity/route.ts` | GET POST | session-only | ● | ADX, ARM, Managed Identity |
 | `items/eventhouse/[id]/continuous-export/route.ts` | GET POST | owner-scoped |  | ADLS, ADX, ARM, Azure Storage, Cosmos, Managed Identity, Microsoft Graph |
 | `items/eventhouse/[id]/database/route.ts` | POST DELETE | owner-scoped |  | ADX, ARM, Cosmos, Managed Identity, Microsoft Graph, Resource Graph |
+| `items/eventhouse/[id]/dedicated-db/route.ts` | GET POST | session-only |  | ADX, ARM, Cosmos, Managed Identity, Microsoft Graph |
 | `items/eventhouse/[id]/ingest/preview/route.ts` | POST | session-only |  | Azure Storage |
 | `items/eventhouse/[id]/ingest/route.ts` | POST | owner-scoped |  | ADX, ARM, Cosmos, Managed Identity, Microsoft Graph |
 | `items/eventhouse/[id]/journal/route.ts` | GET | owner-scoped |  | ADX, ARM, Cosmos, Managed Identity, Microsoft Graph |
@@ -1527,6 +1528,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `items/kql-dashboard/[id]/run/route.ts` | POST | owner-scoped |  | ADX, ARM, Cosmos, Managed Identity |
 | `items/kql-database/[id]/assist/route.ts` | POST | owner-scoped | ● | ADX, AML, ARM, Azure AI Services, Azure Cache for Redis, Azure OpenAI, Cosmos, Managed Identity |
 | `items/kql-database/[id]/data-connections/route.ts` | GET POST DELETE | owner-scoped | ● | ADX, ARM, Cosmos, Event Hubs, IoT Hub, Managed Identity, Resource Graph |
+| `items/kql-database/[id]/dedicated-db/route.ts` | GET POST | session-only |  | ADX, ARM, Cosmos, Managed Identity, Microsoft Graph |
 | `items/kql-database/[id]/follower/route.ts` | GET POST DELETE | owner-scoped |  | ADX, ARM, Cosmos, Resource Graph |
 | `items/kql-database/[id]/query/route.ts` | POST | owner-scoped |  | AAS, ADX, ARM, Azure Cache for Redis, Azure SQL, Azure Storage, Cosmos, Managed Identity, Power BI |
 | `items/kql-database/[id]/route.ts` | GET | owner-scoped |  | ADX, ARM, Cosmos, Managed Identity |
@@ -2450,7 +2452,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 
 ## Authorization resolvers (derived)
 
-207 function(s) across 96 module(s) reach an owner / workspace-ACL
+210 function(s) across 97 module(s) reach an owner / workspace-ACL
 decision. Derived by `scripts/ci/_route-auth-scope.mjs` from the seeds above —
 nothing here is hand-maintained. A change to this list in a diff means the
 authorization surface moved.
@@ -2468,6 +2470,7 @@ authorization surface moved.
 | `apps/fiab-console/app/api/items/_lib/copilot-builder-checkpoints.ts` | `captureBuilderCheckpoint`, `listBuilderCheckpoints`, `restoreBuilderCheckpoint` |
 | `apps/fiab-console/app/api/items/_lib/copilot-builder-route.ts` | `GET`, `POST`, `makeCopilotBuilderRoute` |
 | `apps/fiab-console/app/api/items/_lib/item-crud.ts` | `accessOptsFor`, `createOwnedItem`, `deleteOwnedItem`, `domainScopeFor`, `listAllOwnedItems`, `listOwnedItems`, `listOwnedItemsBounded`, `loadOwnedItem`, `loadRecycledItem`, `purgeRecycledItem`, `resolveDomainName`, `restoreOwnedItem`, `softDeleteOwnedItem`, `updateOwnedItem` |
+| `apps/fiab-console/app/api/items/_lib/kql-dedicated-db-handlers.ts` | `GET`, `POST`, `kqlDedicatedDbHandlers` |
 | `apps/fiab-console/app/api/items/_lib/model-store.ts` | `readModelState`, `writeModelState` |
 | `apps/fiab-console/app/api/items/_lib/ontology-binding.ts` | `GET`, `POST`, `makeOntologyBindRoute` |
 | `apps/fiab-console/app/api/items/_lib/palantir-crud.ts` | `GET`, `PATCH`, `POST`, `listOntologies`, `loadOntologySurface`, `makeCollectionRoute`, `makeItemRoute` |

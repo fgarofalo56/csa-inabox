@@ -18,6 +18,8 @@ import {
 import { normalizeAccessMode } from '@/lib/azure/sql-access-mode';
 import { resolveUserRead } from '@/lib/azure/user-pool-registry';
 import { jsonWithQueryCache } from '@/lib/api/query-cache-headers';
+import { foreignWorkspaceDatabaseReference, scopeAdxDatabase } from '../../../_lib/adx-item-scope';
+import type { WorkspaceItem } from '@/lib/types/workspace';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -53,7 +55,28 @@ export const POST = withSession(async (req: NextRequest, { session, params }) =>
       }
     }
 
-    const database = (body?.db && String(body.db)) || resolveDatabase(item);
+    // #5614: the database is the ITEM's, never a request value. `body.db` used to
+    // be trusted as sent, which on a workspace-shared cluster is a way into
+    // another workspace's `loomws_*` database. A caller-named database is
+    // admitted only if it is bound to an item in THIS item's workspace.
+    let database = resolveDatabase(item);
+    const asked = body?.db ? String(body.db).trim() : '';
+    if (asked && asked !== database) {
+      if (!item) return NextResponse.json({ ok: false, error: 'KQL database not found' }, { status: 404 });
+      const scoped = await scopeAdxDatabase(item as unknown as WorkspaceItem, asked);
+      if (!scoped.ok) return NextResponse.json({ ok: false, error: scoped.error }, { status: scoped.status });
+      database = scoped.database;
+    }
+    // ...and the KQL itself may not reach another workspace's database.
+    const foreign = foreignWorkspaceDatabaseReference(kql, item?.workspaceId);
+    if (foreign) {
+      return NextResponse.json({
+        ok: false,
+        error:
+          `This query names the database "${foreign}", which is not this workspace's database ("${database}"). `
+          + 'KQL databases are isolated per workspace; remove the database() reference.',
+      }, { status: 403 });
+    }
     const isMgmt = kql.startsWith('.');
 
     // FGC-25 — capacity surge protection. A KQL query is an ADX compute job; when
