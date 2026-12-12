@@ -192,7 +192,8 @@ describe('B1 - lists are scoped to the workspace, not the cluster', () => {
     const names = body.databases.map((d: { name: string }) => d.name);
     // Breaks if the route falls back to listDatabases() (which here returns loomws_ws_B).
     expect(names).not.toContain(DB_B);
-    expect(names).toEqual(expect.arrayContaining([DB_A, 'Legacy_Own']));
+    // A sibling's database ('Legacy_Own') is NOT offered: the database is the item's own.
+    expect(names).toEqual([DB_A]);
     expect(kusto.spies.listDatabases).not.toHaveBeenCalled();
 
     const twin = item('t1', 'digital-twin', { ...TWIN_STATE, kqlDatabase: DB_A });
@@ -260,7 +261,7 @@ describe('fold-in 1 - user-writable state never moves the resolved database to a
     expect(resolveItemDatabase({ workspaceId: WS_A, state: { database: MONITOR } })).toBe('loomdb_default');
     expect(resolveItemDatabase({ workspaceId: WS_A, state: { database: 'loomdb_default' } })).toBe('loomdb_default');
     // Positive control: an own legacy database in state still resolves.
-    expect(resolveItemDatabase({ workspaceId: WS_A, state: { database: 'Legacy_Own' } })).toBe('Legacy_Own');
+    expect(resolveItemDatabase({ workspaceId: WS_A, displayName: 'Legacy_Own', state: { database: 'Legacy_Own' } })).toBe('Legacy_Own');
   });
 
   it('a request that NAMES the monitor database is refused by the scope check, even when a sibling declared it', async () => {

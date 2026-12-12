@@ -10,7 +10,11 @@
  *
  * Body:
  *   {
- *     database: string,     // KQL database name (Eventhouse DB)
+ *     itemId: string,       // the KQL database / eventhouse item (Loom cluster);
+ *                           //   the database is resolved FROM it, a differing
+ *                           //   `database` is refused (400). Not needed with clusterUri.
+ *     itemType?: string,    // 'kql-database' | 'eventhouse' (tried in that order when absent)
+ *     database?: string,    // only for a discovered clusterUri
  *     table: string,        // KQL table to preview
  *     limit?: number,       // default 50, max 200
  *     clusterUri?: string   // optional: a *discovered* ADX cluster to preview
@@ -26,8 +30,10 @@
 import { contextlessDatabaseRefusal } from '@/lib/azure/kql-workspace-db';
 import { kqlEscapeDouble } from '@/lib/azure/kql-escape';
 import { NextRequest, NextResponse } from 'next/server';
-import { executeQuery, defaultDatabase, normalizeClusterUri, KustoError } from '@/lib/azure/kusto-client';
+import { executeQuery, defaultDatabase, normalizeClusterUri, clusterUri as configuredClusterUri, KustoError } from '@/lib/azure/kusto-client';
 import { withSession } from '@/lib/api/route-toolkit';
+import { guardAdxItemRequest } from '@/app/api/items/_lib/adx-item-scope';
+import { scopeRequestedDatabase } from '@/app/api/items/_lib/adx-item-db';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -56,10 +62,6 @@ export const POST = withSession(async (req: NextRequest) => {
   if (!table) {
     return NextResponse.json({ ok: false, error: 'table is required to preview a data stream.' }, { status: 400 });
   }
-  const database = String(body.database || '').trim() || defaultDatabase();
-  // #5614: the hub has no workspace context, so a workspace/platform database is not queried here.
-  const dbRefused = contextlessDatabaseRefusal(database);
-  if (dbRefused) return NextResponse.json({ ok: false, error: dbRefused }, { status: 403 });
   let limit = Number.isFinite(body.limit) ? Math.floor(body.limit) : DEFAULT_LIMIT;
   if (!Number.isFinite(limit) || limit <= 0) limit = DEFAULT_LIMIT;
   if (limit > MAX_LIMIT) limit = MAX_LIMIT;
@@ -75,6 +77,42 @@ export const POST = withSession(async (req: NextRequest) => {
       return NextResponse.json({ ok: false, error: 'clusterUri must be a valid https Azure Data Explorer cluster URI.' }, { status: 400 });
     }
     clusterUri = norm;
+  }
+  // A clusterUri naming Loom's own cluster is the Loom cluster, not a discovered one.
+  const discovered = !!clusterUri && clusterUri !== normalizeClusterUri(configuredClusterUri());
+
+  let database: string;
+  if (discovered) {
+    // A discovered (external) cluster holds none of this workspace's data: the
+    // named database is read from THAT cluster. Workspace/platform names are
+    // still not queried (no workspace context to check them against).
+    database = String(body.database || '').trim() || defaultDatabase();
+    const dbRefused = contextlessDatabaseRefusal(database);
+    if (dbRefused) return NextResponse.json({ ok: false, error: dbRefused }, { status: 403 });
+  } else {
+    // #5614: on the Loom cluster the database comes from the caller's
+    // authorized KQL item, never from the request. A request-supplied name
+    // that is not that item's own database is refused.
+    const itemId = String(body.itemId || '').trim();
+    if (!itemId) {
+      return NextResponse.json(
+        { ok: false, error: 'itemId is required to preview a table on the Loom cluster: the database is resolved from the KQL database or eventhouse item you can open.' },
+        { status: 400 },
+      );
+    }
+    const types = body.itemType === 'eventhouse' ? ['eventhouse'] : body.itemType === 'kql-database' ? ['kql-database'] : ['kql-database', 'eventhouse'];
+    let ctx: Awaited<ReturnType<typeof guardAdxItemRequest>>['ctx'];
+    let refusal: NextResponse | undefined;
+    for (const itemType of types) {
+      const g = await guardAdxItemRequest({ itemId, itemType, notFound: 'KQL item not found', allowReadRoles: true });
+      if (g.ctx) { ctx = g.ctx; break; }
+      refusal = g.res;
+      if (g.res && g.res.status !== 404) break;
+    }
+    if (!ctx) return refusal ?? NextResponse.json({ ok: false, error: 'KQL item not found' }, { status: 404 });
+    const scopedDb = await scopeRequestedDatabase(ctx, body.database);
+    if (scopedDb.res) return scopedDb.res;
+    database = scopedDb.database;
   }
 
   const kql = `${kqlIdent(table)} | take ${limit}`;

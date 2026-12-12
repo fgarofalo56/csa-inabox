@@ -203,7 +203,7 @@ export function RealTimeHubView() {
   const [connectInitial, setConnectInitial] = useState<SourceConnector | null>(null);
 
   // Shared drawers — preview (KQL table) + endpoints (eventstream definition).
-  const [previewTarget, setPreviewTarget] = useState<{ title: string; db?: string; table?: string } | null>(null);
+  const [previewTarget, setPreviewTarget] = useState<{ title: string; db?: string; table?: string; itemId?: string } | null>(null);
   const [endpointsTarget, setEndpointsTarget] = useState<{ name: string; workspaceId: string; id: string } | null>(null);
 
   function load() {
@@ -313,7 +313,7 @@ export function RealTimeHubView() {
       <MenuPopover>
         <MenuList>
           <MenuItem icon={<Eye20Regular />}
-            onClick={() => setPreviewTarget({ title: s.name, db: s.dataType === 'table' ? s.name : '', table: '' })}>
+            onClick={() => setPreviewTarget({ title: s.name, db: s.dataType === 'table' ? s.name : '', table: '', itemId: s.dataType === 'table' ? s.id : undefined })}>
             Preview data
           </MenuItem>
           {s.dataType === 'stream' && (
@@ -377,7 +377,7 @@ export function RealTimeHubView() {
   const listRowActions = (s: DataStreamRow): LoomRowAction<DataStreamRow>[] => [
     {
       key: 'preview', label: 'Preview data', icon: <Eye16Regular />,
-      onClick: (r) => setPreviewTarget({ title: r.name, db: r.dataType === 'table' ? r.name : '', table: '' }),
+      onClick: (r) => setPreviewTarget({ title: r.name, db: r.dataType === 'table' ? r.name : '', table: '', itemId: r.dataType === 'table' ? r.id : undefined }),
     },
     ...(s.dataType === 'stream' ? [{
       key: 'endpoints', label: 'Endpoints', icon: <PlugConnected16Regular />,
@@ -391,7 +391,7 @@ export function RealTimeHubView() {
   const listRowMenu = (s: DataStreamRow): LoomRowMenuItem<DataStreamRow>[] => [
     {
       key: 'preview', label: 'Preview data', icon: <Eye16Regular />,
-      onClick: (r) => setPreviewTarget({ title: r.name, db: r.dataType === 'table' ? r.name : '', table: '' }),
+      onClick: (r) => setPreviewTarget({ title: r.name, db: r.dataType === 'table' ? r.name : '', table: '', itemId: r.dataType === 'table' ? r.id : undefined }),
     },
     ...(s.dataType === 'stream' ? [{
       key: 'endpoints', label: 'Endpoints', icon: <PlugConnected16Regular />,
@@ -615,6 +615,7 @@ export function RealTimeHubView() {
         onClose={() => setPreviewTarget(null)}
         title={previewTarget?.title || ''}
         defaultDb={previewTarget?.db}
+        itemId={previewTarget?.itemId}
         defaultTable={previewTarget?.table}
       />
 

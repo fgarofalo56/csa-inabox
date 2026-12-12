@@ -156,7 +156,7 @@ export function RtiHubView() {
   const [connectName, setConnectName] = useState<string | null>(null);
 
   // Stream actions: preview (KQL), endpoints (eventstream), peek/send test events.
-  const [previewTarget, setPreviewTarget] = useState<{ title: string; db?: string; table?: string; clusterUri?: string } | null>(null);
+  const [previewTarget, setPreviewTarget] = useState<{ title: string; db?: string; table?: string; clusterUri?: string; itemId?: string; itemType?: string } | null>(null);
   const [endpointsTarget, setEndpointsTarget] = useState<{ name: string; workspaceId: string; id: string } | null>(null);
   const [eventTestTarget, setEventTestTarget] = useState<{ title: string; target: EventTestTarget } | null>(null);
 
@@ -357,7 +357,7 @@ export function RtiHubView() {
                 )}
                 {a.previewData && (
                   <MenuItem icon={<Eye20Regular />}
-                    onClick={() => setPreviewTarget({ title: r.name, db: r.name, table: '' })}>
+                    onClick={() => setPreviewTarget({ title: r.name, db: r.name, table: '', itemId: r.id, itemType: r.kind })}>
                     Preview data
                   </MenuItem>
                 )}
@@ -607,6 +607,8 @@ export function RtiHubView() {
         onClose={() => setPreviewTarget(null)}
         title={previewTarget?.title || ''}
         defaultDb={previewTarget?.db}
+        itemId={previewTarget?.itemId}
+        itemType={previewTarget?.itemType}
         defaultTable={previewTarget?.table}
         clusterUri={previewTarget?.clusterUri}
       />

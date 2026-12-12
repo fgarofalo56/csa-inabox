@@ -9,14 +9,19 @@
  */
 import { NextResponse } from 'next/server';
 import type { WorkspaceItem } from '@/lib/types/workspace';
-import { workspaceAdxScope } from './adx-item-scope';
+import { siblingAdxDatabases, workspaceAdxScope } from './adx-item-scope';
 
 export async function dashboardDatabaseScope(
   item: { id: string; workspaceId: string } | null | undefined,
   fallbackDb: string,
 ): Promise<Set<string>> {
   const set = new Set<string>([fallbackDb]);
-  if (item) for (const n of await workspaceAdxScope(item as unknown as WorkspaceItem)) set.add(n);
+  if (item) {
+    // A dashboard's tiles span the workspace's databases (data sources), unlike
+    // the other item routes, which are limited to the item's own database.
+    for (const n of await workspaceAdxScope(item as unknown as WorkspaceItem)) set.add(n);
+    for (const n of await siblingAdxDatabases(item as unknown as WorkspaceItem)) set.add(n);
+  }
   return set;
 }
 

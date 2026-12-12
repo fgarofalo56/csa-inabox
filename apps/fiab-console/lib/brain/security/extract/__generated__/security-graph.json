@@ -10403,13 +10403,13 @@
           }
         },
         {
-          "id": "sec:verdict-call:apps/fiab-console/app/api/adx/anomaly/route.ts#POST:requireTenantAdmin:93",
+          "id": "sec:verdict-call:apps/fiab-console/app/api/adx/anomaly/route.ts#POST:requireTenantAdmin:91",
           "kind": "verdict-call",
           "provenance": "declared",
           "label": "POST /api/adx/anomaly -> requireTenantAdmin",
           "facet": {
             "kind": "verdict-call",
-            "callSite": "POST /api/adx/anomaly:93",
+            "callSite": "POST /api/adx/anomaly:91",
             "symbol": "requireTenantAdmin",
             "returnsVerdictUnion": true,
             "pathsToPrivilegedSink": 0,
@@ -16668,13 +16668,13 @@
           }
         },
         {
-          "id": "sec:verdict-call:apps/fiab-console/app/api/thread/kql-query-to-dashboard-tile/route.ts#POST:authorizeWorkspace:51",
+          "id": "sec:verdict-call:apps/fiab-console/app/api/thread/kql-query-to-dashboard-tile/route.ts#POST:authorizeWorkspace:49",
           "kind": "verdict-call",
           "provenance": "declared",
           "label": "POST /api/thread/kql-query-to-dashboard-tile -> authorizeWorkspace",
           "facet": {
             "kind": "verdict-call",
-            "callSite": "POST /api/thread/kql-query-to-dashboard-tile:51",
+            "callSite": "POST /api/thread/kql-query-to-dashboard-tile:49",
             "symbol": "authorizeWorkspace",
             "returnsVerdictUnion": true,
             "pathsToPrivilegedSink": 0,
@@ -16687,13 +16687,13 @@
           }
         },
         {
-          "id": "sec:verdict-call:apps/fiab-console/app/api/thread/kql-query-to-dashboard-tile/route.ts#POST:authorizeWorkspace:123",
+          "id": "sec:verdict-call:apps/fiab-console/app/api/thread/kql-query-to-dashboard-tile/route.ts#POST:authorizeWorkspace:126",
           "kind": "verdict-call",
           "provenance": "declared",
           "label": "POST /api/thread/kql-query-to-dashboard-tile -> authorizeWorkspace",
           "facet": {
             "kind": "verdict-call",
-            "callSite": "POST /api/thread/kql-query-to-dashboard-tile:123",
+            "callSite": "POST /api/thread/kql-query-to-dashboard-tile:126",
             "symbol": "authorizeWorkspace",
             "returnsVerdictUnion": true,
             "pathsToPrivilegedSink": 0,
@@ -48893,9 +48893,9 @@
           "provenance": "declared"
         },
         {
-          "id": "sec-edge:calls:sec:authorizer:apps/fiab-console/app/api/adx/anomaly/route.ts#POST->sec:verdict-call:apps/fiab-console/app/api/adx/anomaly/route.ts#POST:requireTenantAdmin:93",
+          "id": "sec-edge:calls:sec:authorizer:apps/fiab-console/app/api/adx/anomaly/route.ts#POST->sec:verdict-call:apps/fiab-console/app/api/adx/anomaly/route.ts#POST:requireTenantAdmin:91",
           "from": "sec:authorizer:apps/fiab-console/app/api/adx/anomaly/route.ts#POST",
-          "to": "sec:verdict-call:apps/fiab-console/app/api/adx/anomaly/route.ts#POST:requireTenantAdmin:93",
+          "to": "sec:verdict-call:apps/fiab-console/app/api/adx/anomaly/route.ts#POST:requireTenantAdmin:91",
           "kind": "calls",
           "provenance": "declared"
         },
@@ -51281,7 +51281,7 @@
           "deployedAs": "loom-console"
         },
         {
-          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/adx/anomaly/route.ts#POST:requireTenantAdmin:93",
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/adx/anomaly/route.ts#POST:requireTenantAdmin:91",
           "codeModuleId": "code:apps/fiab-console/app/api/adx/anomaly/route.ts",
           "deployedAs": "loom-console"
         },
@@ -52696,12 +52696,12 @@
           "deployedAs": "loom-console"
         },
         {
-          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/thread/kql-query-to-dashboard-tile/route.ts#POST:authorizeWorkspace:51",
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/thread/kql-query-to-dashboard-tile/route.ts#POST:authorizeWorkspace:49",
           "codeModuleId": "code:apps/fiab-console/app/api/thread/kql-query-to-dashboard-tile/route.ts",
           "deployedAs": "loom-console"
         },
         {
-          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/thread/kql-query-to-dashboard-tile/route.ts#POST:authorizeWorkspace:123",
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/thread/kql-query-to-dashboard-tile/route.ts#POST:authorizeWorkspace:126",
           "codeModuleId": "code:apps/fiab-console/app/api/thread/kql-query-to-dashboard-tile/route.ts",
           "deployedAs": "loom-console"
         },

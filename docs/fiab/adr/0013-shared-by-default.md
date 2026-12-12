@@ -89,6 +89,17 @@ resource exists only when a user explicitly opts in.** The binding rule is
   editor; an item in workspace A can never reach workspace B's database
   (`resolveItemDatabase`, `scopeAdxDatabase`, `crossDatabaseReference` and the
   `loomws_*` reference guard, GHSA-v2g8).
+- On every KQL item route the database is the item's OWN resolved database. A
+  request-supplied database that differs is refused (400, "this item queries its
+  own database ...") - a same-workspace sibling's database is never selectable,
+  so a sibling's dedicated database stays isolated. Without a provisioning
+  receipt, a declared database name is honoured only when it is one the server
+  derives for the item (the workspace database, or the deterministic per-item
+  name); any other recorded name is refused with a true message. The realtime-hub
+  preview, slate-app KQL queries and the semantic-model DirectQuery ADX probe
+  resolve the database from the caller's authorized KQL item the same way. The
+  Real-Time Dashboard is the one surface whose tiles span the workspace's
+  databases (data sources); that reach is unchanged and tracked separately.
 - The workspace database is deleted only when its WORKSPACE is deleted, never by
   an item delete (item delete drops only the item's prefixed tables).
 - Dedicated opt-in ("Dedicated KQL database"): a database of the item's own, for

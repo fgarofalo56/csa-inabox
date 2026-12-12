@@ -114,7 +114,7 @@ const ITEM: any = {
   itemType: 'eventhouse',
   workspaceId: 'ws-1',
   displayName: 'Telemetry',
-  state: { databaseName: OWN_DB, databases: [CREATED_DB] },
+  state: { databaseName: OWN_DB, provisioning: { status: 'created', secondaryIds: { database: OWN_DB } }, databases: [CREATED_DB] },
 };
 
 const cosmos = vi.hoisted(() => ({ byId: [] as any[], byWorkspace: [] as any[] }));
@@ -241,8 +241,8 @@ describe('[id]/policies — retention + caching DDL is bound to the item', () =>
 
   it('refuses a policy change on a database outside the workspace scope', async () => {
     const res = await policiesPOST(req({ database: VICTIM_DB, hotCacheDays: 3 }), ctx);
-    expect(res.status).toBe(403);
-    expect((await res.json()).error).toMatch(/not bound to any item in this workspace/i);
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toMatch(/cannot be selected here/i);
     expect(kusto.executeMgmtCommand).not.toHaveBeenCalled();
   });
 
@@ -250,13 +250,13 @@ describe('[id]/policies — retention + caching DDL is bound to the item', () =>
     // `softDeleteDays: 1` is the whole exploit: ADX then ages out everything
     // older than a day in the victim's database, with no purge command issued.
     const res = await policiesPOST(req({ database: VICTIM_DB, softDeleteDays: 1 }), ctx);
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(400);
     expect(kusto.executeMgmtCommand).not.toHaveBeenCalled();
   });
 
   it('refuses the CLUSTER streaming-ingest flag when the database is foreign', async () => {
     const res = await policiesPOST(req({ database: VICTIM_DB, enableStreamingIngest: true }), ctx);
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(400);
     expect(arm.updateKustoStreamingIngest).not.toHaveBeenCalled();
   });
 
@@ -314,8 +314,8 @@ describe('[id]/continuous-export — EXPORT mode binds source AND destination', 
 
   it('refuses creating an export job that READS a foreign database', async () => {
     const res = await exportPOST(req({ ...EXPORT_BODY, database: VICTIM_DB, sourceTable: 'Secrets' }), ctx);
-    expect(res.status).toBe(403);
-    expect((await res.json()).error).toMatch(/not bound to any item in this workspace/i);
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toMatch(/cannot be selected here/i);
     expect(kusto.createOrAlterExternalTableDelta).not.toHaveBeenCalled();
     expect(kusto.createOrAlterContinuousExport).not.toHaveBeenCalled();
   });
@@ -368,13 +368,13 @@ describe('[id]/continuous-export — BIND mode binds its DDL target', () => {
 
   it('refuses BINDing an external table into a foreign database', async () => {
     const res = await exportPOST(req({ ...BIND, database: VICTIM_DB }), ctx);
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(400);
     expect(kusto.createExternalDeltaTable).not.toHaveBeenCalled();
   });
 
   it('refuses the create-or-ALTER FUNCTION overwrite on a foreign database', async () => {
     const res = await exportPOST(req({ ...BIND, database: VICTIM_DB, createKqlView: true }), ctx);
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(400);
     expect(kusto.createExternalTableView).not.toHaveBeenCalled();
   });
 
@@ -394,7 +394,7 @@ describe('[id]/continuous-export — BIND mode binds its DDL target', () => {
 describe('[id]/continuous-export — GET picker', () => {
   it('refuses disclosing export jobs for a foreign database', async () => {
     const res = await exportGET(req({}, { database: VICTIM_DB }), ctx);
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(400);
     expect(kusto.listContinuousExports).not.toHaveBeenCalled();
     expect(kusto.listExternalTables).not.toHaveBeenCalled();
   });
@@ -435,8 +435,8 @@ describe('[id]/journal — the schema-change log is scoped to the item', () => {
 
   it('refuses another tenant’s journal — no ChangeCommand or Principal leaks', async () => {
     const res = await journalGET(req({}, { database: VICTIM_DB }), ctx);
-    expect(res.status).toBe(403);
-    expect((await res.json()).error).toMatch(/not bound to any item in this workspace/i);
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toMatch(/cannot be selected here/i);
     expect(kusto.executeMgmtCommand).not.toHaveBeenCalled();
   });
 

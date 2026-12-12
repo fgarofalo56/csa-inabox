@@ -15,8 +15,8 @@ verdict is DERIVED, not name-matched — see "How the owner column is decided".
 | --- | ---: |
 | Total routes | 1723 |
 | Public (no session) | 60 |
-| Session-only | 617 |
-| Owner-scoped | 705 |
+| Session-only | 616 |
+| Owner-scoped | 706 |
 | Admin | 341 |
 | Unknown (generator fails) | 0 |
 | Gated (backend config) | 504 |
@@ -2173,7 +2173,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `realtime-hub/http-source/route.ts` | POST | session-only |  | Event Hubs, Event Hubs / Service Bus |
 | `realtime-hub/keyvault-certificates/route.ts` | GET | session-only | ● | Key Vault |
 | `realtime-hub/options/route.ts` | GET | session-only | ● | ARM, Cosmos, Event Hubs, IoT Hub, Resource Graph |
-| `realtime-hub/preview/route.ts` | POST | session-only |  | ADX, ARM, Cosmos, Managed Identity |
+| `realtime-hub/preview/route.ts` | POST | owner-scoped |  | ADX, ARM, Cosmos, Managed Identity, Microsoft Graph |
 | `realtime-hub/provision/route.ts` | POST | session-only |  | ARM, Cosmos, Event Hubs, IoT Hub |
 | `realtime-hub/streams/route.ts` | GET | owner-scoped |  | ARM, Cosmos, Fabric, Microsoft Graph |
 

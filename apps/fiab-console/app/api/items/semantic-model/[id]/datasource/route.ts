@@ -77,9 +77,9 @@ import {
   executeQuery as kustoQuery,
   executeMgmtCommand as kustoMgmt,
   kustoConfigGate,
-  defaultDatabase,
 } from '@/lib/azure/kusto-client';
 import { itemsContainer } from '@/lib/azure/cosmos-client';
+import { guardAdxItemRequest, resolveItemDatabase } from '../../../_lib/adx-item-scope';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 import { escapeSqlLiteral } from '@/lib/sql/quoting';
 import { withSession } from '@/lib/api/route-toolkit';
@@ -201,7 +201,30 @@ export const PUT = withSession<{ id: string }>(async (req: NextRequest, { sessio
       if (sourceType === 'adx') {
         const kGate = kustoConfigGate();
         if (kGate) return dqGate(kGate.missing, `Azure Data Explorer is not configured: set ${kGate.missing} to bind a DirectQuery source against ADX.`);
-        const db = database || defaultDatabase();
+        // #5614: the database is resolved from the item - the KQL database /
+        // eventhouse item the caller binds (`kqlItemId`), else the semantic
+        // model's own scope - never from the request body. A request-supplied
+        // `database` that is not that database is refused. Both items are
+        // authorized for the caller here; the KQL below is a fixed constant.
+        const smItem = itemId ? await dqFindItem(itemId, session) : null;
+        if (!smItem) return dqErr('This semantic model item was not found or you cannot open it, so no ADX database could be resolved.', 404);
+        let db: string = resolveItemDatabase(smItem);
+        const kqlItemId = String(body.kqlItemId || '').trim();
+        if (kqlItemId) {
+          let kqlCtx: Awaited<ReturnType<typeof guardAdxItemRequest>>['ctx'];
+          let refusal: NextResponse | undefined;
+          for (const itemType of ['kql-database', 'eventhouse']) {
+            const g = await guardAdxItemRequest({ itemId: kqlItemId, itemType, notFound: 'KQL item not found', allowReadRoles: true });
+            if (g.ctx) { kqlCtx = g.ctx; break; }
+            refusal = g.res;
+            if (g.res && g.res.status !== 404) break;
+          }
+          if (!kqlCtx) return refusal ?? dqErr('KQL item not found', 404);
+          db = kqlCtx.database;
+        }
+        if (database && database !== db) {
+          return dqErr(`This source queries its own database "${db}"; a different database ("${database}") cannot be selected here.`, 400);
+        }
         const result = wantTables ? await kustoMgmt(db, DQ_TABLE_KQL) : await kustoQuery(db, DQ_PROBE_KQL);
         const names = wantTables ? result.rows.map((r) => String(r[0])) : [];
         return NextResponse.json({

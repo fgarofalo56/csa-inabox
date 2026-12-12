@@ -715,7 +715,6 @@
     "apps/fiab-console/app/api/items/service-bus-namespace/route.ts": 1,
     "apps/fiab-console/app/api/items/slate-app/[id]/generate/route.ts": 1,
     "apps/fiab-console/app/api/items/slate-app/[id]/publish/route.ts": 1,
-    "apps/fiab-console/app/api/items/slate-app/[id]/query/run/route.ts": 1,
     "apps/fiab-console/app/api/items/spark-environment/[id]/route.ts": 1,
     "apps/fiab-console/app/api/items/spark-environment/route.ts": 1,
     "apps/fiab-console/app/api/items/spark-job-definition/[id]/files/route.ts": 1,

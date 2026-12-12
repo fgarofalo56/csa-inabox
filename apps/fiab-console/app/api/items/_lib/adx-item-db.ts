@@ -5,9 +5,10 @@
  * Every route that executes KQL runs two steps. In the route itself,
  * `guardAdxItemRequest` authorizes the caller on the route item and resolves
  * the database from it (never from the request). Then
- * {@link scopeRequestedDatabase} admits a database the request names - only one
- * bound to an item of THIS workspace - and refuses any other with a message
- * that says what was asked and what is addressable.
+ * {@link scopeRequestedDatabase} accepts a request-named database only when it
+ * IS the item's own database (or one the item itself declares); any other,
+ * including a same-workspace sibling's, is refused with 400 and a message that
+ * says what the item queries.
  *
  * The KQL text is then checked with {@link refuseOtherDatabaseKql}: a
  * reference to any database other than the resolved one is refused.
@@ -19,9 +20,9 @@ import { scopeAdxDatabase, type AdxItemContext, type AdxScopedDatabase } from '.
 /**
  * Step 2 of 2 (step 1 is `guardAdxItemRequest` in the route itself, so the
  * route-guard checker sees the authorization): admit the caller-named database
- * (a body / query / saved-query value) against the item's workspace scope.
- * Absent -> the item's own resolved database. A database outside this
- * workspace -> 403, a malformed name -> 400, with a message that says so.
+ * (a body / query / saved-query value) against the item's own database.
+ * Absent -> the item's own resolved database. Another workspace's database ->
+ * 403; any other database or a malformed name -> 400, with a message that says so.
  */
 export async function scopeRequestedDatabase(
   ctx: AdxItemContext,

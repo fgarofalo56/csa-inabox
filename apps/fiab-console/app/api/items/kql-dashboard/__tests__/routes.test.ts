@@ -57,8 +57,8 @@ beforeEach(() => {
   vi.resetAllMocks();
   (executeQuery as any).mockResolvedValue(RESULT);
   cosmos.siblings = [
-    { id: 'k1', itemType: 'kql-database', workspaceId: 'w', displayName: 'A', state: { databaseName: 'db_a' } },
-    { id: 'k2', itemType: 'kql-database', workspaceId: 'w', displayName: 'B', state: { databaseName: 'db_b' } },
+    { id: 'k1', itemType: 'kql-database', workspaceId: 'w', displayName: 'A', state: { databaseName: 'db_a', provisioning: { status: 'created', secondaryIds: { database: 'db_a' } } } },
+    { id: 'k2', itemType: 'kql-database', workspaceId: 'w', displayName: 'B', state: { databaseName: 'db_b', provisioning: { status: 'created', secondaryIds: { database: 'db_b' } } } },
   ];
 });
 

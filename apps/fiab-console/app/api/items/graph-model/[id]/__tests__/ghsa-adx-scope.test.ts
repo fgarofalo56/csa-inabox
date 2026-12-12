@@ -78,14 +78,14 @@ const ITEM = {
   itemType: 'graph-model',
   workspaceId: 'ws-1',
   displayName: 'Orders graph',
-  state: { database: OWN_DB },
+  state: { database: OWN_DB, provisioning: { status: 'created', secondaryIds: { database: OWN_DB } } },
 };
 const SIBLING = {
   id: 'kql-1',
   itemType: 'kql-database',
   workspaceId: 'ws-1',
   displayName: 'Sales',
-  state: { databaseName: SIBLING_DB },
+  state: { databaseName: SIBLING_DB, provisioning: { status: 'created', secondaryIds: { database: SIBLING_DB } } },
 };
 
 /**
@@ -269,7 +269,7 @@ describe('layer 2 — the cross-database .set-or-append primitive', () => {
     expect(res.status).toBe(200); // per-binding failures are reported, not fatal
     const j = await res.json();
     expect(j.loaded[0].ok).toBe(false);
-    expect(j.loaded[0].error).toMatch(/not bound to any item in this workspace/i);
+    expect(j.loaded[0].error).toMatch(/cannot be selected here/i);
 
     // THE PRIMITIVE: no command may reference the foreign database at all.
     for (const cmd of appendCommands()) {
@@ -295,7 +295,7 @@ describe('layer 2 — the cross-database .set-or-append primitive', () => {
     );
     const j = await res.json();
     expect(j.loaded[0].ok).toBe(false);
-    expect(j.loaded[0].error).toMatch(/not bound to any item in this workspace/i);
+    expect(j.loaded[0].error).toMatch(/cannot be selected here/i);
     expect(appendCommands().length).toBe(0);
   });
 
@@ -321,7 +321,7 @@ describe('layer 2 — the cross-database .set-or-append primitive', () => {
     );
     const j = await res.json();
     expect(j.loaded[0].ok).toBe(false);
-    expect(j.loaded[0].error).toMatch(/not bound to any item in this workspace/i);
+    expect(j.loaded[0].error).toMatch(/cannot be selected here/i);
     expect(appendCommands().length).toBe(0);
   });
 
@@ -349,20 +349,17 @@ describe('a legitimate owner still succeeds', () => {
     expect(cmd).not.toMatch(/database\(/);
   });
 
-  it('materializes from a SIBLING kql-database in the same workspace', async () => {
+  it('does NOT materialize from a SIBLING kql-database: its database stays isolated (#5614)', async () => {
     const res = await materializePOST(
       req({ nodes: [{ ...NODES[0], sourceDatabase: SIBLING_DB }] }),
       ctx,
     );
     expect(res.status).toBe(200);
     const j = await res.json();
-    expect(j.loaded[0].ok).toBe(true);
-    const [cmd] = appendCommands();
-    expect(cmd).toContain(`database('${SIBLING_DB}').['Customers']`);
-    // ...and the command itself still runs against the model's own database.
-    const appendCall = kusto.executeMgmtCommand.mock.calls.find((c: any[]) =>
-      String(c[1]).startsWith('.set-or-append'));
-    expect(appendCall?.[0]).toBe(OWN_DB);
+    // Breaks if sibling admission is restored: the binding would load (ok true) and name the sibling.
+    expect(j.loaded[0].ok).toBe(false);
+    expect(j.loaded[0].error).toMatch(/cannot be selected here/i);
+    expect(appendCommands()).toEqual([]);
   });
 
   it('runs a translated GQL query against the model’s database', async () => {

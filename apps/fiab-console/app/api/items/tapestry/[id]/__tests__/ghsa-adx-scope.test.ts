@@ -69,7 +69,7 @@ const SIBLING: any = {
   itemType: 'graph-model',
   workspaceId: 'ws-1',
   displayName: 'Fraud graph',
-  state: { database: SIBLING_DB },
+  state: { database: SIBLING_DB, provisioning: { status: 'created', secondaryIds: { database: SIBLING_DB } } },
 };
 
 const cosmos = vi.hoisted(() => ({ byId: [] as any[], byWorkspace: [] as any[] }));
@@ -180,8 +180,8 @@ describe.each(PANES)('tapestry [id]/%s', (name, handler) => {
 
   it(`${name} refuses a foreign database`, async () => {
     const res = await handler(req({ analysis: 'pattern', database: VICTIM_DB }), ctx);
-    expect(res.status).toBe(403);
-    expect((await res.json()).error).toMatch(/not bound to any item in this workspace/i);
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toMatch(/cannot be selected here/i);
     expect(kusto.executeQuery).not.toHaveBeenCalled();
   });
 
@@ -206,17 +206,17 @@ describe.each(PANES)('tapestry [id]/%s', (name, handler) => {
     expect(tapestry.discoverGraphTables).toHaveBeenCalledWith(DEFAULT_DB);
   });
 
-  it('a SIBLING graph-model’s database in the same workspace is admitted', async () => {
+  it('a SIBLING graph-model’s database in the same workspace is NOT selectable (#5614)', async () => {
     const res = await handler(req({ analysis: 'pattern', database: SIBLING_DB }), ctx);
-    expect(res.status).toBe(200);
-    expect((await res.json()).database).toBe(SIBLING_DB);
-    expect(kusto.executeQuery).toHaveBeenCalledWith(SIBLING_DB, expect.any(String));
+    // Breaks if sibling admission is restored: 200 and a query against the sibling.
+    expect(res.status).toBe(400);
+    expect(kusto.executeQuery).not.toHaveBeenCalled();
   });
 });
 
 describe('the panes still do their job for a legitimate owner', () => {
   it('link returns graph rows', async () => {
-    const res = await linkPOST(req({ analysis: 'pattern', database: SIBLING_DB }), ctx);
+    const res = await linkPOST(req({ analysis: 'pattern' }), ctx);
     expect(res.status).toBe(200);
     const j = await res.json();
     expect(j.ok).toBe(true);
@@ -226,7 +226,7 @@ describe('the panes still do their job for a legitimate owner', () => {
   });
 
   it('geo returns a GeoJSON FeatureCollection', async () => {
-    const res = await geoPOST(req({ database: SIBLING_DB }), ctx);
+    const res = await geoPOST(req({}), ctx);
     expect(res.status).toBe(200);
     const j = await res.json();
     expect(j.count).toBe(1);
@@ -234,7 +234,7 @@ describe('the panes still do their job for a legitimate owner', () => {
   });
 
   it('timeline returns binned rows', async () => {
-    const res = await timelinePOST(req({ window: 'week', database: SIBLING_DB }), ctx);
+    const res = await timelinePOST(req({ window: 'week' }), ctx);
     expect(res.status).toBe(200);
     const j = await res.json();
     expect(j.ok).toBe(true);
@@ -291,7 +291,8 @@ describe('[id]/databases — the picker and the panes agree by construction', ()
     expect(res.status).toBe(200);
     const j = await res.json();
     const names = j.databases.map((d: any) => d.name);
-    expect(names).toEqual([DEFAULT_DB, SIBLING_DB].sort());
+    // A sibling's database is not offered: the database is the item's own (#5614).
+    expect(names).toEqual([DEFAULT_DB]);
     expect(names).not.toContain(VICTIM_DB);
     expect(j.defaultDatabase).toBe(DEFAULT_DB);
   });
@@ -313,7 +314,7 @@ describe('[id]/databases — the picker and the panes agree by construction', ()
       .databases.map((d: any) => d.name);
     expect(offered).not.toContain(VICTIM_DB);
     const res = await linkPOST(req({ analysis: 'pattern', database: VICTIM_DB }), ctx);
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(400);
   });
 
   it('surfaces the ADX config gate rather than an empty picker', async () => {

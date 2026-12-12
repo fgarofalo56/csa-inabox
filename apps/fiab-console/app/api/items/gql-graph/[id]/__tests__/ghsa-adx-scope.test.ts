@@ -44,7 +44,7 @@ const ITEM = {
   itemType: 'gql-graph',
   workspaceId: 'ws-1',
   displayName: 'Fraud graph',
-  state: { database: OWN_DB },
+  state: { database: OWN_DB, provisioning: { status: 'created', secondaryIds: { database: OWN_DB } } },
 };
 
 const cosmos = vi.hoisted(() => ({ byId: [] as any[], byWorkspace: [] as any[] }));

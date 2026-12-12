@@ -68,7 +68,7 @@ import {
 
 const ITEM: any = {
   id: 'gm-1', itemType: 'graph-model', workspaceId: 'ws-1',
-  displayName: 'Orders', state: { database: 'graphdb' },
+  displayName: 'Orders', state: { database: 'graphdb', provisioning: { status: 'created', secondaryIds: { database: 'graphdb' } } },
 };
 
 beforeEach(() => {
@@ -133,8 +133,12 @@ describe('guardAdxItemRequest — the database comes from the ITEM', () => {
 
 describe('resolveItemDatabase', () => {
   it('prefers the item’s declared database over the env default', () => {
-    expect(resolveItemDatabase({ state: { database: 'a' } })).toBe('a');
-    expect(resolveItemDatabase({ state: { databaseName: 'b' } })).toBe('b');
+    // #5614: with NO receipt a declared name is honoured only if the server derives it
+    // (the workspace database, or the deterministic per-item name from displayName).
+    expect(resolveItemDatabase({ workspaceId: 'ws-1', state: { database: 'loomws_ws_1' } })).toBe('loomws_ws_1');
+    expect(resolveItemDatabase({ displayName: 'b', state: { databaseName: 'b' } })).toBe('b');
+    // Breaks if the old own() is back: any user-writable name resolved.
+    expect(resolveItemDatabase({ displayName: 'x', state: { database: 'a' } })).toBe('loomdb-default');
     expect(resolveItemDatabase({
       state: { provisioning: { status: 'created', secondaryIds: { database: 'c' } } },
     })).toBe('c');
@@ -166,8 +170,9 @@ describe('resolveItemDatabase', () => {
     // PAIRED POSITIVE, so the above cannot be satisfied by ignoring the
     // declared field entirely: with NO successful receipt the declaration is
     // still what the item is bound to.
-    expect(resolveItemDatabase({ state: { database: 'declared' } })).toBe('declared');
+    expect(resolveItemDatabase({ displayName: 'declared', state: { database: 'declared' } })).toBe('declared');
     expect(resolveItemDatabase({
+      displayName: 'declared',
       state: {
         database: 'declared',
         provisioning: { status: 'failed', secondaryIds: { database: 'own-db' } },
@@ -188,19 +193,18 @@ describe('resolveItemDatabase', () => {
 });
 
 describe('workspaceAdxScope', () => {
-  it('includes the item’s own database and its ADX-backed siblings', async () => {
+  it('is the item own database plus the databases it declares itself - never a sibling database', async () => {
+    const eh: any = { ...ITEM, state: { ...ITEM.state, databases: ['claimed'] } };
     cosmos.byWorkspace = [
-      ITEM,
-      { id: 'k', itemType: 'kql-database', workspaceId: 'ws-1', state: { databaseName: 'sib' } },
-      { id: 'e', itemType: 'eventhouse', workspaceId: 'ws-1', state: { databases: ['claimed'] } },
+      eh,
+      { id: 'k', itemType: 'kql-database', workspaceId: 'ws-1', state: { databaseName: 'sib', provisioning: { status: 'created', secondaryIds: { database: 'sib' } } } },
     ];
-    const scope = await workspaceAdxScope(ITEM);
-    // 'e' declares no database of its own; its default-database fallback must NOT enter the
-    // scope (breaks if workspaceAdxScope adds resolveItemDatabase(sibling) unconditionally).
-    expect([...scope].sort()).toEqual(['claimed', 'graphdb', 'sib'].sort());
+    const scope = await workspaceAdxScope(eh);
+    // Breaks if sibling databases are added to the scope again ('sib' would appear).
+    expect([...scope].sort()).toEqual(['claimed', 'graphdb']);
   });
 
-  it('a Cosmos failure NARROWS the scope, never widens it', async () => {
+  it('does not consult Cosmos at all (a Cosmos failure cannot widen or narrow it)', async () => {
     cosmos.throwOnWorkspace = true;
     const scope = await workspaceAdxScope(ITEM);
     expect([...scope]).toEqual(['graphdb']);
@@ -214,7 +218,8 @@ describe('scopeAdxDatabase', () => {
 
     const denied = await scopeAdxDatabase(ITEM, 'victim-db');
     expect(denied.ok).toBe(false);
-    expect((denied as any).status).toBe(403);
+    // Not the item's own database: refused 400 (a sibling's database is never selectable).
+    expect((denied as any).status).toBe(400);
   });
 
   it('an omitted database resolves to the item’s own, never a caller default', async () => {
