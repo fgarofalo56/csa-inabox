@@ -25,6 +25,56 @@ This file is maintained automatically by
 [Conventional Commits](https://www.conventionalcommits.org/). See
 [RELEASE.md](RELEASE.md) for the release process.
 
+## [0.126.0](https://github.com/fgarofalo56/csa-inabox/compare/csa-inabox-v0.125.1...csa-inabox-v0.126.0) (2026-12-12)
+
+
+### Features
+
+* **eventhubs:** spill-over across hubs and bicep-deployed spill namespaces ([#5614](https://github.com/fgarofalo56/csa-inabox/issues/5614)) ([#5729](https://github.com/fgarofalo56/csa-inabox/issues/5729)) ([ea97a15](https://github.com/fgarofalo56/csa-inabox/commit/ea97a152961b9f0df383650b9f0dfba89bec35f4))
+* **eventstream:** one shared hub per workspace, consumer group per item, dedicated on opt-in ([#5614](https://github.com/fgarofalo56/csa-inabox/issues/5614)) ([#5727](https://github.com/fgarofalo56/csa-inabox/issues/5727)) ([2a617be](https://github.com/fgarofalo56/csa-inabox/commit/2a617be15300b77abe8e99ece467d0e257bfe027))
+* **health-cp:** SMART code flow honours RFC 8707 resource (DICOM aud) ([#5628](https://github.com/fgarofalo56/csa-inabox/issues/5628)) ([#5668](https://github.com/fgarofalo56/csa-inabox/issues/5668)) ([13c0e6d](https://github.com/fgarofalo56/csa-inabox/commit/13c0e6d5b3c64ee94d6ab34e704a5cce43c7f7fa))
+* **scripts:** read-only shared-by-default inventory ([#5614](https://github.com/fgarofalo56/csa-inabox/issues/5614)) ([#5707](https://github.com/fgarofalo56/csa-inabox/issues/5707)) ([a68142c](https://github.com/fgarofalo56/csa-inabox/commit/a68142c509bcedf3020f470eab52f269bc750646))
+
+
+### Bug Fixes
+
+* **bicep:** emit LOOM_DATABRICKS_CLUSTER_ID from the adopt plan ([#5621](https://github.com/fgarofalo56/csa-inabox/issues/5621)) ([#5666](https://github.com/fgarofalo56/csa-inabox/issues/5666)) ([68c2706](https://github.com/fgarofalo56/csa-inabox/commit/68c270676e082b039028bdbb429a187e986e7ab1))
+* **bootstrap,health:** SCIM 409 lookup retries/classifies; renderer probe tolerates scale-to-zero cold start ([#5671](https://github.com/fgarofalo56/csa-inabox/issues/5671)) ([4540daf](https://github.com/fgarofalo56/csa-inabox/commit/4540dafec1f36388608a7b3482e94847899c06f1))
+* **console:** cascade teardown retains backing objects another surviving item records ([#5635](https://github.com/fgarofalo56/csa-inabox/issues/5635)) ([#5665](https://github.com/fgarofalo56/csa-inabox/issues/5665)) ([aeb370b](https://github.com/fgarofalo56/csa-inabox/commit/aeb370b97c23d66b92093faa451704f3af0b197d))
+* **cost:** Free AKS tier on LHDS dev01; Commercial ACR pool carries only loom-console ([#5691](https://github.com/fgarofalo56/csa-inabox/issues/5691)) ([#5695](https://github.com/fgarofalo56/csa-inabox/issues/5695)) ([91a25a4](https://github.com/fgarofalo56/csa-inabox/commit/91a25a4ba365703348c3dea1aff738bc28042f70))
+* **estate-power:** pause/auto-pause cover Synapse pool re-assert, LHDS stamp AKS, loom-airflow ([#5691](https://github.com/fgarofalo56/csa-inabox/issues/5691)) ([#5692](https://github.com/fgarofalo56/csa-inabox/issues/5692)) ([8192348](https://github.com/fgarofalo56/csa-inabox/commit/8192348c4ce704c950c550882b65c1b35d9470f5))
+* **health-cp:** bounded retry for ARM transport failures (no HTTP answer) in RestAksRunCommand and RestTenantArm ([#5664](https://github.com/fgarofalo56/csa-inabox/issues/5664)) ([73013a9](https://github.com/fgarofalo56/csa-inabox/commit/73013a93dfadf3b36682cc21c3a36508a34e4f5d))
+* **health:** a stalled DICOM rollout self-diagnoses (pod events, readiness failure, container log tails) ([#5651](https://github.com/fgarofalo56/csa-inabox/issues/5651)) ([460ba16](https://github.com/fgarofalo56/csa-inabox/commit/460ba16e62aca8b72abf071322dd80809273aa2c)), closes [#5555](https://github.com/fgarofalo56/csa-inabox/issues/5555)
+* **lhds:** AKS maintenance windows, honest node-maintenance classification and preflight in the DICOM kill probe, blob-grant argv ([#5555](https://github.com/fgarofalo56/csa-inabox/issues/5555)) ([#5669](https://github.com/fgarofalo56/csa-inabox/issues/5669)) ([c75a7e2](https://github.com/fgarofalo56/csa-inabox/commit/c75a7e266179f0955e11ed9142a826a430e34501))
+* **lhds:** boundary-scoped health-cp app id variables; GCC-High never reads the Commercial id ([#5123](https://github.com/fgarofalo56/csa-inabox/issues/5123)) ([#5686](https://github.com/fgarofalo56/csa-inabox/issues/5686)) ([b230fbf](https://github.com/fgarofalo56/csa-inabox/commit/b230fbf627d6d3a51200b23f90f1cfda6d40d547))
+* **lhds:** create and grant the dcm4chee archive schema on the stamp PG; rollout budget covers the startup window ([#5656](https://github.com/fgarofalo56/csa-inabox/issues/5656)) ([cb4e5bc](https://github.com/fgarofalo56/csa-inabox/commit/cb4e5bcb76ffbc049122b391a9a8dc732707ff4e))
+* **lhds:** dcm4chee archive gets its own Postgres schema so it coexists with HAPI FHIR in the tenant DB ([#5657](https://github.com/fgarofalo56/csa-inabox/issues/5657)) ([7b068fe](https://github.com/fgarofalo56/csa-inabox/commit/7b068fe5b06bf9c51b14a60414a5d86efdd4804f))
+* **lhds:** DICOM delivery never reloads a not-yet-started archive; realistic archive readiness during first boot ([#5654](https://github.com/fgarofalo56/csa-inabox/issues/5654)) ([09c877c](https://github.com/fgarofalo56/csa-inabox/commit/09c877c87af847d9f845c8936eac0b52f1f3658d)), closes [#5555](https://github.com/fgarofalo56/csa-inabox/issues/5555)
+* **lhds:** DICOM harden init writes dcmAcceptedCallingAETitle on a schema-valid entry ([#5653](https://github.com/fgarofalo56/csa-inabox/issues/5653)) ([bcc9445](https://github.com/fgarofalo56/csa-inabox/commit/bcc944577820a31824c9cd7e99019be35327d652)), closes [#5555](https://github.com/fgarofalo56/csa-inabox/issues/5555)
+* **lhds:** DICOM kill load names the curl exit code behind a 000 and re-derives the token cadence on every re-mint ([#5675](https://github.com/fgarofalo56/csa-inabox/issues/5675)) ([#5678](https://github.com/fgarofalo56/csa-inabox/issues/5678)) ([3e3bff5](https://github.com/fgarofalo56/csa-inabox/commit/3e3bff58bda826c7051e477cd5712a2c63c2c34d))
+* **lhds:** DICOM kill load STOWs with curl --data-binary on the command image; busybox wget truncated at the first NUL ([#5555](https://github.com/fgarofalo56/csa-inabox/issues/5555)) ([#5674](https://github.com/fgarofalo56/csa-inabox/issues/5674)) ([28ed37e](https://github.com/fgarofalo56/csa-inabox/commit/28ed37e1500543203477a22f5f569c786b522bad))
+* **lhds:** DICOM kill load: valid SOP UID, token refresh from the real 300 s life, fail-fast, status counts ([#5555](https://github.com/fgarofalo56/csa-inabox/issues/5555)) ([#5673](https://github.com/fgarofalo56/csa-inabox/issues/5673)) ([529df18](https://github.com/fgarofalo56/csa-inabox/commit/529df18cdb6ac78ee501768f40db46b387fd364c))
+* **lhds:** DICOM probe allows exactly one archive addition, Issuer of Patient ID (0010,0021), pinned to the dcm4chee-derived value ([#5555](https://github.com/fgarofalo56/csa-inabox/issues/5555)) ([#5663](https://github.com/fgarofalo56/csa-inabox/issues/5663)) ([9d9f73c](https://github.com/fgarofalo56/csa-inabox/commit/9d9f73cc7216f834444193353dce3c6ccf5868b5))
+* **lhds:** DICOM probe WADO judged by dataset equivalence (dcm4chee rewrites file meta); blob relay case bug fixed ([#5661](https://github.com/fgarofalo56/csa-inabox/issues/5661)) ([27a2a3d](https://github.com/fgarofalo56/csa-inabox/commit/27a2a3d6b90a32e4000a5a7d4e15baabefbfa9c2))
+* **lhds:** DICOM probe WADO uses the archive's retrieve URL and a valid SOP UID; blob layout listed in-cluster ([#5658](https://github.com/fgarofalo56/csa-inabox/issues/5658)) ([bfb7d1e](https://github.com/fgarofalo56/csa-inabox/commit/bfb7d1e80cacbf3b9a2a18e29ea6575c5f8b40e9)), closes [#5555](https://github.com/fgarofalo56/csa-inabox/issues/5555)
+* **lhds:** probe tenants on Commercial get RSA-HSM 2048 per-tenant keys; every other tenant keeps 3072 ([#5691](https://github.com/fgarofalo56/csa-inabox/issues/5691)) ([#5693](https://github.com/fgarofalo56/csa-inabox/issues/5693)) ([66d5a4b](https://github.com/fgarofalo56/csa-inabox/commit/66d5a4b54c1a039d6369644911094060661a1374))
+* **runner:** raise replicaTimeout to 22200s and guard the loom-aca timeout envelope ([#5667](https://github.com/fgarofalo56/csa-inabox/issues/5667)) ([178c917](https://github.com/fgarofalo56/csa-inabox/commit/178c91779355ff51f1ca0178c8cd00b649dd517f))
+* **spark-env:** publish never mutates the shared pool; session-level by default, dedicated on opt-in ([#5614](https://github.com/fgarofalo56/csa-inabox/issues/5614)) ([#5708](https://github.com/fgarofalo56/csa-inabox/issues/5708)) ([5ddf8d0](https://github.com/fgarofalo56/csa-inabox/commit/5ddf8d0ba2bc336ed0b22a8dc227b9f47a9b6173))
+* **teardown:** delete an environment's own dedicated Spark pool, never a shared one ([#5614](https://github.com/fgarofalo56/csa-inabox/issues/5614)) ([#5712](https://github.com/fgarofalo56/csa-inabox/issues/5712)) ([09063e7](https://github.com/fgarofalo56/csa-inabox/commit/09063e74bfd5ef17234067adcbaf22cdaaf55cce))
+* **teardown:** never delete a shared hub or DB; shared receipts delete only the item's slice ([#5614](https://github.com/fgarofalo56/csa-inabox/issues/5614)) ([#5706](https://github.com/fgarofalo56/csa-inabox/issues/5706)) ([27bc532](https://github.com/fgarofalo56/csa-inabox/commit/27bc532dd0f6512ffa78a52f05c1dc6417c1c5fd))
+* **teardown:** spilled consumer groups, shared-hub fail-safe, workspace hub cascade ([#5614](https://github.com/fgarofalo56/csa-inabox/issues/5614)) ([#5731](https://github.com/fgarofalo56/csa-inabox/issues/5731)) ([8da2359](https://github.com/fgarofalo56/csa-inabox/commit/8da2359ede1cd8715b0ed2109b0ef67b2fa4ea5e))
+
+
+### Documentation
+
+* **lhds:** W3-4 deployed and verified on Commercial dev01; ADR-002 kill criterion PASS ([#5555](https://github.com/fgarofalo56/csa-inabox/issues/5555)) ([#5676](https://github.com/fgarofalo56/csa-inabox/issues/5676)) ([d1a3f04](https://github.com/fgarofalo56/csa-inabox/commit/d1a3f04d8038a171a367754edcb2e6a908933a30))
+* **rules:** shared by default, dedicated on demand ([#5614](https://github.com/fgarofalo56/csa-inabox/issues/5614)) ([#5705](https://github.com/fgarofalo56/csa-inabox/issues/5705)) ([d71d074](https://github.com/fgarofalo56/csa-inabox/commit/d71d0740d0c913837176a6351fb20809ada39893))
+
+
+### Miscellaneous
+
+* **ci:** re-date the disabled GCC lane review to 2027-03-11 ([#5732](https://github.com/fgarofalo56/csa-inabox/issues/5732)) ([7f74c67](https://github.com/fgarofalo56/csa-inabox/commit/7f74c67119b2049cbb639c93bafa8436fb566b65))
+
 ## [0.125.1](https://github.com/fgarofalo56/csa-inabox/compare/csa-inabox-v0.125.0...csa-inabox-v0.125.1) (2026-12-04)
 
 
