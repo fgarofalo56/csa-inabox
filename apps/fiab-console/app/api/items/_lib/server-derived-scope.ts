@@ -215,7 +215,16 @@ export function stableStringify(v: unknown, depth = 0): string {
  *   - The TOP-LEVEL scope coordinates `state.database`, `state.databaseName`,
  *     `state.databases[]` and `state.notebookPath`, which three of the four
  *     readers above PREFER over the provisioning receipt when the receipt is
- *     absent. See the omission note above. OPEN.
+ *     absent. See the omission note above. OPEN, except for ADX scope:
+ *     `state.databases[]` no longer widens ADX scope. Eventhouse-created
+ *     databases are recorded in the server-owned `adxCreatedDatabases` key
+ *     (listed below), and the ADX scope readers admit from `state.databases`
+ *     only this item's own entitled database name. NOT closed: `state.databases`
+ *     stays writable (six unrelated editors use it for their own purposes),
+ *     and `state.database`, `state.databaseName` and `state.notebookPath` are
+ *     unchanged. Eventhouses that recorded created databases only in
+ *     `state.databases` before this change are not adopted: those names are
+ *     outside the item's ADX scope until re-created through the route.
  *   - (Formerly listed here: `state.ownedContainers`. It is now in the list
  *     below together with `lakehouseRoot` and `adlsContainer`, so no request
  *     body can introduce or change it on any of the wholesale writers, and the
@@ -258,6 +267,7 @@ export const SERVER_DERIVED_SCOPE_KEYS: readonly string[] = [
   'lakehouseRoot',
   'adlsContainer',
   'ownedContainers',
+  'adxCreatedDatabases',
 ];
 
 /** Own-property probe that refuses arrays and non-objects — never walks a proto chain. */
@@ -304,6 +314,9 @@ const SCOPE_REFUSAL_REASON: Record<string, string> = {
   ownedContainers:
     'It lists the ADLS containers a lakehouse may be resolved in, which lakehouse path requests '
     + 'are confined to, so it cannot be set from a request body.',
+  adxCreatedDatabases:
+    'It lists the KQL databases this eventhouse created through its own database route, which KQL '
+    + 'requests are confined to, so it is recorded by the server and cannot be set from a request body.',
 };
 
 /** The subset of {@link SCOPE_REFUSAL_REASON} wording that only makes sense on an
@@ -330,6 +343,9 @@ const SCOPE_REFUSAL_ON_CREATE: Record<string, string> = {
   ownedContainers:
     'It lists the ADLS containers a lakehouse may be resolved in, and it is not settable from a '
     + 'request body. Create the item without it.',
+  adxCreatedDatabases:
+    'It lists the KQL databases an eventhouse created through its own database route, and the '
+    + 'server records it when one is created. Create the item without it.',
 };
 
 /**

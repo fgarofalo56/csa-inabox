@@ -84,7 +84,7 @@ const ITEM: any = {
   itemType: 'eventhouse',
   workspaceId: 'ws-1',
   displayName: 'Telemetry',
-  state: { databaseName: OWN_DB, provisioning: { status: 'created', secondaryIds: { database: OWN_DB } }, databases: [CREATED_DB] },
+  state: { databaseName: OWN_DB, provisioning: { status: 'created', secondaryIds: { database: OWN_DB } }, adxCreatedDatabases: [CREATED_DB] },
 };
 
 const cosmos = vi.hoisted(() => ({ byId: [] as any[], byWorkspace: [] as any[] }));
@@ -373,14 +373,14 @@ describe('auto-bind on create/delete', () => {
     const res = await dbPOST(req({ name: 'freshdb' }), ctx);
     expect(res.status).toBe(200);
     expect(kusto.createDatabase).toHaveBeenCalled();
-    expect(kusto.savedState.at(-1)).toEqual({ databases: [CREATED_DB, 'freshdb'].sort() });
+    expect(kusto.savedState.at(-1)).toEqual({ adxCreatedDatabases: [CREATED_DB, 'freshdb'].sort(), databases: [CREATED_DB, 'freshdb'].sort() });
   });
 
   it('deleting a database unbinds it from the item', async () => {
     const res = await dbDELETE(req({}, { name: CREATED_DB }), ctx);
     expect(res.status).toBe(200);
     expect(arm.deleteKustoDatabase).toHaveBeenCalledWith(CREATED_DB);
-    expect(kusto.savedState.at(-1)).toEqual({ databases: [] });
+    expect(kusto.savedState.at(-1)).toEqual({ adxCreatedDatabases: [], databases: [] });
   });
 
   it('a failed create does NOT bind the name', async () => {

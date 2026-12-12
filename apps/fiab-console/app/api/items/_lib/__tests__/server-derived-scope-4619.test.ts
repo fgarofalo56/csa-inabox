@@ -295,7 +295,7 @@ describe('#4619 — updateOwnedItem refuses a rewritten server-derived scope', (
     // Positive control on the POPULATION: an emptied or truncated list would
     // make the loop below assert nothing while still passing.
     expect(SERVER_DERIVED_SCOPE_KEYS).toEqual([
-      'provisioning', 'storageAccount', 'lakehouseRoot', 'adlsContainer', 'ownedContainers',
+      'provisioning', 'storageAccount', 'lakehouseRoot', 'adlsContainer', 'ownedContainers', 'adxCreatedDatabases',
     ]);
 
     for (const key of SERVER_DERIVED_SCOPE_KEYS) {

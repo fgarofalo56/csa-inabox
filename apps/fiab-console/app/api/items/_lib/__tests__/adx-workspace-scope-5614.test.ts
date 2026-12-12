@@ -98,8 +98,8 @@ describe('AC6 - another workspace\'s database is unreachable', () => {
     expect(asked.ok).toBe(false);
   });
 
-  it("a user-writable `state.databases` naming workspace B's database never enters workspace A's scope", async () => {
-    const a = item('a', { kqlDatabase: DB_A, databases: [DB_B, { name: 'legacy_db' }] }, WS_A, 'eventhouse');
+  it("a recorded database list naming workspace B's database never enters workspace A's scope", async () => {
+    const a = item('a', { kqlDatabase: DB_A, adxCreatedDatabases: [DB_B, 'legacy_db'] }, WS_A, 'eventhouse');
     cosmos.byWorkspace = [a];
     const scope = await workspaceAdxScope(a);
     // Breaks if declaredDatabases() stops filtering foreign workspace databases.

@@ -194,7 +194,7 @@ describe('resolveItemDatabase', () => {
 
 describe('workspaceAdxScope', () => {
   it('is the item own database plus the databases it declares itself - never a sibling database', async () => {
-    const eh: any = { ...ITEM, state: { ...ITEM.state, databases: ['claimed'] } };
+    const eh: any = { ...ITEM, state: { ...ITEM.state, adxCreatedDatabases: ['claimed'] } };
     cosmos.byWorkspace = [
       eh,
       { id: 'k', itemType: 'kql-database', workspaceId: 'ws-1', state: { databaseName: 'sib', provisioning: { status: 'created', secondaryIds: { database: 'sib' } } } },

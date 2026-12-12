@@ -1025,7 +1025,7 @@ export function stripLakehouseCreateState(state: Record<string, unknown> | null 
  * (`app/api/apps/[id]/install`, `app/api/learn/notebook-import`), never by a
  * create body or a copy of another item's state.
  */
-export const CREATE_CLEARED_STATE_KEYS = ['provisioning', 'storageAccount'] as const;
+export const CREATE_CLEARED_STATE_KEYS = ['provisioning', 'storageAccount', 'adxCreatedDatabases'] as const;
 
 /**
  * `state` as a NEW item of `itemType` may start with: a lakehouse loses every

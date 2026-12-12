@@ -288,34 +288,50 @@ export function declaredForeignWorkspaceDatabase(
   return null;
 }
 
-/** Additional database names an item explicitly records (eventhouse `state.databases`). */
-function declaredDatabases(item: Pick<WorkspaceItem, 'state'> & { workspaceId?: string; displayName?: string }): string[] {
-  const raw = (item.state as Record<string, unknown> | undefined)?.databases;
+/**
+ * Server-owned state key listing the databases an eventhouse created through
+ * its own `[id]/database` route (recorded only on a real ARM 201). It is in
+ * `SERVER_DERIVED_SCOPE_KEYS`, so no PATCH or create body can introduce it.
+ */
+export const ADX_CREATED_DATABASES_KEY = 'adxCreatedDatabases';
+
+function namesOf(raw: unknown): string[] {
   if (!Array.isArray(raw)) return [];
   const out: string[] = [];
   for (const entry of raw) {
-    let n: string | null = null;
-    if (typeof entry === 'string' && entry.trim()) n = entry.trim();
+    if (typeof entry === 'string' && entry.trim()) out.push(entry.trim());
     else if (entry && typeof entry === 'object') {
       const v = (entry as Record<string, unknown>).name;
-      if (typeof v === 'string' && v.trim()) n = v.trim();
+      if (typeof v === 'string' && v.trim()) out.push(v.trim());
     }
-    // #5614: `state.databases` is user-writable; another workspace's database
-    // must never enter THIS workspace's scope through it.
-    // A name in the server-derived namespace (`kql_*`, the dedicated name of a
-    // loomws-shaped display name) is admitted only when it is THIS item's own
-    // entitled name (entitledDeclared): a sibling's `kql_<name>` is dropped.
-    // Other names are databases an eventhouse created through itself
-    // (auto-bound via [id]/database) and stay admitted.
-    if (n && !isForeignWorkspaceDatabase(n, item.workspaceId) && !isPlatformDatabase(n)
+  }
+  return out;
+}
+
+/**
+ * Additional database names an item may address beyond its own resolved one:
+ *  - names the server recorded in {@link ADX_CREATED_DATABASES_KEY}; and
+ *  - this item's own entitled name (workspace database or its derived dedicated name) if it appears in `state.databases`.
+ * `state.databases` is user-writable (item PATCH), so no other name read from it
+ * widens scope.
+ */
+function declaredDatabases(item: Pick<WorkspaceItem, 'state'> & { workspaceId?: string; displayName?: string }): string[] {
+  const state = (item.state as Record<string, unknown> | undefined) || {};
+  const out: string[] = [];
+  for (const n of namesOf(state[ADX_CREATED_DATABASES_KEY])) {
+    if (!isForeignWorkspaceDatabase(n, item.workspaceId) && !isPlatformDatabase(n)
         && (!/^kql_/i.test(n) || entitledDeclared(n, item))) out.push(n);
+  }
+  for (const n of namesOf(state.databases)) {
+    if (entitledDeclared(n, item)
+        && !isForeignWorkspaceDatabase(n, item.workspaceId) && !isPlatformDatabase(n)) out.push(n);
   }
   return out;
 }
 
 /**
  * The set of ADX databases `item` may address: its own resolved database plus
- * the databases the item ITSELF declares (an eventhouse's `state.databases`).
+ * the databases the item ITSELF declares (an eventhouse's server-recorded `adxCreatedDatabases`).
  *
  * #5614: this used to add every database bound to an ADX-backed SIBLING item in
  * the workspace. That defeated a sibling's dedicated-database isolation (a
@@ -530,7 +546,7 @@ export async function scopeAdxDatabase(
       error: `database "${asked}" belongs to a different workspace; KQL databases are isolated per workspace.`,
     };
   }
-  // The item's OWN declared databases (an eventhouse's `state.databases`) are
+  // The item's OWN declared databases (an eventhouse's server-recorded `adxCreatedDatabases`) are
   // the only other names admitted. A sibling item's database is not: that would
   // reach past the sibling's dedicated-database isolation.
   if (declaredDatabases(item).includes(asked)) return { ok: true, database: scoped(asked) };

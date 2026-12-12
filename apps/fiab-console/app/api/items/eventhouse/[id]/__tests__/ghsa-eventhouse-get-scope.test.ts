@@ -46,7 +46,7 @@ const ITEM: any = {
   itemType: 'eventhouse',
   workspaceId: 'ws-1',
   displayName: 'Telemetry',
-  state: { databaseName: OWN_DB, provisioning: { status: 'created', secondaryIds: { database: OWN_DB } }, databases: [CREATED_DB] },
+  state: { databaseName: OWN_DB, provisioning: { status: 'created', secondaryIds: { database: OWN_DB } }, adxCreatedDatabases: [CREATED_DB] },
 };
 
 const SIBLING: any = {
