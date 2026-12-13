@@ -16,7 +16,6 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import {
   attachFollowerDatabase,
   listAttachedDatabaseConfigurations,
@@ -24,7 +23,10 @@ import {
   KustoArmError,
   KustoNotConfiguredError,
 } from '@/lib/azure/kusto-arm-client';
-import { loadKustoItem, saveItemState, KustoError } from '@/lib/azure/kusto-client';
+import { loadKustoItem, saveItemState, listDatabases, KustoError } from '@/lib/azure/kusto-client';
+import { ADX_CREATED_DATABASES_KEY, namesOf, workspaceAdxScope } from '@/app/api/items/_lib/adx-item-scope';
+import type { WorkspaceItem } from '@/lib/types/workspace';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -42,6 +44,27 @@ function makeConfigName(databaseName: string): string {
   return `attcfg-${slug}-${Date.now().toString(36)}`.slice(0, 40);
 }
 
+const CONFIRM_ATTEMPTS = 3;
+const CONFIRM_DELAY_MS = 750;
+
+/**
+ * Has the attach COMPLETED? Reads the configuration back: it must be
+ * `Succeeded` AND list the database among its attached databases. ARM answers
+ * the PUT with 200/201/202, and 202 only means "accepted", so the PUT alone
+ * establishes nothing. A read that fails counts as "not confirmed".
+ */
+async function attachConfirmed(configName: string, databaseName: string): Promise<boolean> {
+  for (let i = 0; i < CONFIRM_ATTEMPTS; i++) {
+    try {
+      const cfg = (await listAttachedDatabaseConfigurations()).find((c) => c.name === configName);
+      if (cfg?.provisioningState === 'Succeeded'
+        && (cfg.attachedDatabaseNames ?? []).some((n) => n.toLowerCase() === databaseName.toLowerCase())) return true;
+    } catch { /* unconfirmed */ }
+    if (i < CONFIRM_ATTEMPTS - 1) await new Promise((r) => setTimeout(r, CONFIRM_DELAY_MS));
+  }
+  return false;
+}
+
 function notConfigured(e: KustoNotConfiguredError) {
   return NextResponse.json(
     {
@@ -53,9 +76,7 @@ function notConfigured(e: KustoNotConfiguredError) {
   );
 }
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
 
   const body = await req.json().catch(() => ({}));
   const leaderClusterResourceId = String(body?.leaderClusterResourceId || '').trim();
@@ -79,8 +100,32 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   }
 
   try {
-    const item = await loadKustoItem((await ctx.params).id, 'kql-database', session.claims.oid);
+    const item = await loadKustoItem(params.id, 'kql-database', session.claims.oid);
     if (!item) return NextResponse.json({ ok: false, error: 'item not found' }, { status: 404 });
+
+    // PRE-FLIGHT, before anything is attached: a database name that already
+    // exists on this cluster and is not one of THIS item's own is refused, so a
+    // name cannot be claimed onto an item it does not belong to. Fails closed:
+    // a list that cannot be read leaves the name unverifiable, so nothing happens.
+    if (databaseName !== '*') {
+      let present: Array<{ name: string }>;
+      try {
+        present = await listDatabases();
+      } catch (e: any) {
+        return NextResponse.json({
+          ok: false,
+          error: `The cluster's database list could not be read (${e?.message || 'unknown error'}), so the name "${databaseName}" cannot be verified as new. Nothing was attached or recorded.`,
+        }, { status: 409 });
+      }
+      const own = [...(await workspaceAdxScope(item as unknown as WorkspaceItem))].map((n) => n.toLowerCase());
+      const lower = databaseName.toLowerCase();
+      if (present.some((d) => String(d.name).toLowerCase() === lower) && !own.includes(lower)) {
+        return NextResponse.json({
+          ok: false,
+          error: `A database named "${databaseName}" already exists on this cluster and is not one of this item's databases, so it was not attached or recorded.`,
+        }, { status: 409 });
+      }
+    }
 
     const configName = makeConfigName(databaseName);
     const result = await attachFollowerDatabase({
@@ -100,9 +145,20 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       followerLeaderResourceId: leaderClusterResourceId,
       followerDatabaseName: databaseName,
     };
-    if (databaseName !== '*') patch.databaseName = databaseName;
+    // Recorded databases: only once the attach is CONFIRMED complete (read back
+    // `Succeeded` with the database attached) does the platform record the
+    // follower database in the item's server-owned list; the item then resolves
+    // its database from that record. Until then nothing is recorded.
+    const confirmed = databaseName !== '*' && await attachConfirmed(configName, databaseName);
+    if (confirmed) {
+      patch.databaseName = databaseName;
+      patch[ADX_CREATED_DATABASES_KEY] = [
+        ...new Set([...namesOf(item.state?.[ADX_CREATED_DATABASES_KEY]), databaseName]),
+      ].sort();
+    }
     await saveItemState(item, patch);
 
+    const pending = databaseName !== '*' && !confirmed;
     return NextResponse.json({
       ok: true,
       configName,
@@ -110,20 +166,22 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       id: result.id,
       databaseName,
       leaderClusterResourceId,
-    });
+      recorded: confirmed,
+      ...(pending
+        ? { message: `The attach was accepted but is not complete yet (${result.provisioningState}); "${databaseName}" is not recorded on this item yet.` }
+        : {}),
+    }, { status: pending ? 202 : 200 });
   } catch (e: any) {
     if (e instanceof KustoNotConfiguredError) return notConfigured(e);
     const status = e instanceof KustoArmError ? e.status : e instanceof KustoError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e), body: e?.body }, { status });
   }
-}
+});
 
-export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession<{ id: string }>(async (_req: Request, { session, params }) => {
 
   try {
-    const item = await loadKustoItem((await ctx.params).id, 'kql-database', session.claims.oid);
+    const item = await loadKustoItem(params.id, 'kql-database', session.claims.oid);
     if (!item) return NextResponse.json({ ok: false, error: 'item not found' }, { status: 404 });
     const configs = await listAttachedDatabaseConfigurations();
     return NextResponse.json({
@@ -137,23 +195,39 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
     const status = e instanceof KustoArmError ? e.status : e instanceof KustoError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e), body: e?.body }, { status });
   }
-}
+});
 
-export async function DELETE(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const DELETE = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
 
   const { searchParams } = new URL(req.url);
-  const configName = (searchParams.get('configName') || '').trim();
-  if (!configName) {
-    return NextResponse.json({ ok: false, error: 'configName query param is required' }, { status: 400 });
-  }
+  const requested = (searchParams.get('configName') || '').trim();
 
   try {
-    const item = await loadKustoItem((await ctx.params).id, 'kql-database', session.claims.oid);
+    const item = await loadKustoItem(params.id, 'kql-database', session.claims.oid);
     if (!item) return NextResponse.json({ ok: false, error: 'item not found' }, { status: 404 });
+    // Only the configuration recorded on THIS item is detached. The query value
+    // is a confirmation at most: the cluster is shared, so a name that is not
+    // this item's own is refused, never detached.
+    const configName = typeof item.state?.followerConfigName === 'string' ? item.state.followerConfigName.trim() : '';
+    if (!configName) {
+      return NextResponse.json({ ok: false, error: 'This item has no follower configuration recorded, so nothing was detached.' }, { status: 404 });
+    }
+    if (requested && requested !== configName) {
+      return NextResponse.json({ ok: false, error: `"${requested}" is not the follower configuration recorded on this item, so nothing was detached.` }, { status: 409 });
+    }
     await detachFollowerDatabase(configName);
+    // The follower database no longer exists on this cluster: drop it from the
+    // item's recorded databases, and the stored name that mirrored it.
+    const followerDb = typeof item.state?.followerDatabaseName === 'string' ? item.state.followerDatabaseName.trim() : '';
+    const recorded = namesOf(item.state?.[ADX_CREATED_DATABASES_KEY]);
+    const isFollowerDb = !!followerDb && followerDb !== '*';
     await saveItemState(item, {
+      ...(isFollowerDb && recorded.includes(followerDb)
+        ? { [ADX_CREATED_DATABASES_KEY]: recorded.filter((n) => n !== followerDb) }
+        : {}),
+      // Also clears the stored name of a follower attached before databases were
+      // recorded, so that item can re-attach from a clean state.
+      ...(isFollowerDb && item.state?.databaseName === followerDb ? { databaseName: null } : {}),
       isFollower: false,
       followerConfigName: null,
       followerLeaderCluster: null,
@@ -166,4 +240,4 @@ export async function DELETE(req: NextRequest, ctx: { params: Promise<{ id: stri
     const status = e instanceof KustoArmError ? e.status : e instanceof KustoError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e), body: e?.body }, { status });
   }
-}
+});

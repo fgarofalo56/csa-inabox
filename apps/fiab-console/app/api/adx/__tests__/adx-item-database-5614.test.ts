@@ -166,3 +166,52 @@ describe.each(['kql-database', 'kql-dashboard'] as const)('%s: a stored database
     });
   });
 });
+
+/**
+ * `POST /api/adx/anomaly` with `?id=` AND a DIFFERENT `body.itemId`.
+ *
+ * The describe blocks above carry the stored name on the `?id=` item, so the guard
+ * (`guardAdxRequest`) refuses before the route's own `body.itemId` branch is reached:
+ * that branch was never exercised. Here `?id=` names an item the caller is entitled
+ * to (receipt for `ownerdb`) and ONLY `body.itemId` names the item with a name no
+ * record backs.
+ *
+ * Value that breaks it: removing the `resolveAdxItemDatabase(session, itemId, ...)`
+ * call on the `body.itemId` branch (so the route runs on `?id=`'s database, or on
+ * the stored name) makes `executeQuery` get called, so `toHaveBeenCalledTimes(0)` fails.
+ */
+describe('POST /api/adx/anomaly: a body.itemId that differs from ?id=', () => {
+  const RECEIPT = { status: 'created', secondaryIds: { database: 'ownerdb' } };
+  const OTHER_RECEIPT = { status: 'created', secondaryIds: { database: 'otherdb' } };
+  const put = (id: string, state: Record<string, unknown>) =>
+    store.items.set(id, { id, itemType: 'kql-database', workspaceId: WS, displayName: id, state, createdAt: 'x', updatedAt: 'x' });
+  const call = (itemId: string) =>
+    anomalyPOST(req('/api/adx/anomaly?id=it-own', 'POST', { ...ANOMALY_BODY, itemId }), { params: {} } as any);
+
+  it.each([
+    ['an unrecorded dedicated database', UNENTITLED, 409],
+    ["another workspace's shared database", FOREIGN_WS_DB, 403],
+  ])('refuses body.itemId whose stored name is %s, with ZERO Kusto calls', async (_l, stored, status) => {
+    put('it-own', { provisioning: RECEIPT });
+    put('it-bad', {});
+    const patched = await PATCH(
+      req('/api/cosmos-items/kql-database/it-bad', 'PATCH', { state: { databaseName: stored } }),
+      { params: { type: 'kql-database', id: 'it-bad' } } as any,
+    );
+    expect(patched.status).toBe(200);
+    expect(store.items.get('it-bad').state.databaseName).toBe(stored);
+    const res = await call('it-bad');
+    expect(res.status).toBe(status);
+    if (status === 409) expect((await res.json()).needsRepick).toBe(true);
+    expect(kusto.executeQuery).toHaveBeenCalledTimes(0);
+  });
+
+  it("positive control: a body.itemId with a recorded database runs on THAT item's database, not ?id='s", async () => {
+    put('it-own', { provisioning: RECEIPT });
+    put('it-other', { provisioning: OTHER_RECEIPT });
+    const res = await call('it-other');
+    expect(res.status).toBe(200);
+    expect(kusto.executeQuery).toHaveBeenCalledTimes(1);
+    expect(kusto.executeQuery.mock.calls[0][0]).toBe('otherdb');
+  });
+});

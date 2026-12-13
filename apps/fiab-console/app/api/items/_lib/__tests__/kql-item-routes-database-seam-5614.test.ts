@@ -173,12 +173,16 @@ describe('kql-database/[id]/tables', () => {
 });
 
 describe('kql-queryset/[id]', () => {
-  it('GET refuses a stored name the item has no record of (it does not echo it as the database)', async () => {
-    seed('qs-1', 'kql-queryset');
-    expect((await patchState('kql-queryset', 'qs-1', { databaseName: UNENTITLED })).status).toBe(200);
+  it('GET opens the editor for a stored name the item has no record of, without echoing it as the database', async () => {
+    seed('qs-1', 'kql-queryset', { queries: [{ title: 'q', kql: 'T | take 1' }] });
+    expect((await patchState('kql-queryset', 'qs-1', { queries: [{ title: 'q', kql: 'T | take 1' }], databaseName: UNENTITLED })).status).toBe(200);
     const res = await querysetGET(req('/api/items/kql-queryset/qs-1'), params('qs-1'));
-    expect(res.status).toBe(409);
-    expect(JSON.stringify(await res.json())).not.toContain('"database":"' + UNENTITLED + '"');
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json.needsRepick).toBe(true);
+    expect(json.database).toBeUndefined();
+    expect(json.queries).toHaveLength(1);
+    expect(JSON.stringify(json)).not.toContain('"database":"' + UNENTITLED + '"');
   });
 
   it('assist refuses a stored name the item has no record of: ZERO schema reads', async () => {

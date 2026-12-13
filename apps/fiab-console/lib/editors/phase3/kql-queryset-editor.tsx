@@ -48,6 +48,9 @@ interface SavedQuery { title: string; kql: string; database?: string; sourceType
 interface QuerysetState {
   ok: boolean;
   database?: string;
+  /** The item names a database the platform has no record of for it (no database is returned). */
+  needsRepick?: boolean;
+  repickReason?: string;
   defaultDatabase?: string;
   queries?: SavedQuery[];
   error?: string;
@@ -570,6 +573,18 @@ export function KqlQuerysetEditor({ item, id }: { item: FabricItemType; id: stri
           {saveMsg && !saveErr && <Caption1 style={{ color: tokens.colorNeutralForeground3 }}>{saveMsg}</Caption1>}
           {saveErr && <MessageBar intent="error"><MessageBarBody><MessageBarTitle>Save failed</MessageBarTitle>{saveErr}</MessageBarBody></MessageBar>}
           {qs && !qs.ok && <MessageBar intent="error"><MessageBarBody>{qs.error}</MessageBarBody></MessageBar>}
+          {qs?.ok && qs.needsRepick && (
+            <MessageBar intent="warning" data-testid="queryset-repick">
+              <MessageBarBody>
+                <MessageBarTitle>Re-pick the database</MessageBarTitle>
+                {qs.repickReason || 'This queryset names a database the platform has no record of for it.'}{' '}
+                Your saved queries are intact. Saving clears the stored name; each query then runs against a database you choose for it.
+              </MessageBarBody>
+              <MessageBarActions>
+                <Button size="small" disabled={saving} onClick={async () => { await saveAll(); await load(); }}>Clear and save</Button>
+              </MessageBarActions>
+            </MessageBar>
+          )}
           {/* U6 — query↔results divider (shared EditorResultsSplit). The
               assist bars stay in the query pane; KqlResultsPanel owns the
               loading / error / grid states in the results pane. */}
