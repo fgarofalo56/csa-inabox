@@ -64,6 +64,7 @@ import {
   createExternalDeltaTable,
   setQueryAccelerationPolicy,
   kustoConfigGate,
+  defaultDatabase,
   KustoError,
 } from '@/lib/azure/kusto-client';
 
@@ -190,7 +191,7 @@ async function materialize(req: NextRequest, session: SessionPayload): Promise<N
       { status: target.status },
     );
   }
-  if (isPlatformDatabase(target.database)) {
+  if (isPlatformDatabase(target.database) || target.database === defaultDatabase()) {
     return NextResponse.json(
       { ok: false, error: `The KQL item "${kqlItem.displayName}" has no database bound yet; open it once so its database is provisioned.`, needsRepick: true },
       { status: 409 },

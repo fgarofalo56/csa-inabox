@@ -286,7 +286,7 @@ describe('materialize-to-kql target-database access', () => {
       // Source lakehouse: the caller is a reader of it in every case here.
       if (type === 'lakehouse') return opts?.allowReadRoles ? { id: 'lh-1', displayName: 'Sales LH', workspaceId: 'ws-1' } : null;
       if (type !== targetType) return null;
-      const item = { id: 'kql-1', itemType: targetType, displayName: 'Telemetry', workspaceId: 'ws-2', state: {} };
+      const item = { id: 'kql-1', itemType: targetType, displayName: 'Telemetry', workspaceId: 'ws-2', state: { provisioning: { status: 'created', secondaryIds: { database: 'Telemetry' } } } };
       if (target === 'writer') return item;
       if (target === 'reader') return opts?.allowReadRoles ? item : null;
       return null;

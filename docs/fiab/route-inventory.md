@@ -2453,7 +2453,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 
 ## Authorization resolvers (derived)
 
-214 function(s) across 98 module(s) reach an owner / workspace-ACL
+218 function(s) across 101 module(s) reach an owner / workspace-ACL
 decision. Derived by `scripts/ci/_route-auth-scope.mjs` from the seeds above —
 nothing here is hand-maintained. A change to this list in a diff means the
 authorization surface moved.
@@ -2466,6 +2466,7 @@ authorization surface moved.
 | `apps/fiab-console/app/api/deployment-pipelines/loom/_lib/pipeline-store.ts` | `loadPipeline`, `ownedWorkspace` |
 | `apps/fiab-console/app/api/git-integration/_lib/ctx.ts` | `loadGitCtx` |
 | `apps/fiab-console/app/api/health/tenants/_lib/smart-apps.ts` | `boundTenant` |
+| `apps/fiab-console/app/api/items/_lib/adx-contract-database.ts` | `resolveContractDatabase` |
 | `apps/fiab-console/app/api/items/_lib/adx-data-source.ts` | `listDataSourceItems`, `mapLegacyDatabaseToItem`, `resolveDataSourceItem`, `scopeDataSourceRequest` |
 | `apps/fiab-console/app/api/items/_lib/adx-item-scope.ts` | `guardAdxItemRequest` |
 | `apps/fiab-console/app/api/items/_lib/ai-content-fallback.ts` | `loadContentBackedItem` |
@@ -2548,6 +2549,8 @@ authorization surface moved.
 | `apps/fiab-console/lib/copilot/a2a-platform-execute.ts` | `executePlatformSkill` |
 | `apps/fiab-console/lib/copilot/activator-tools.ts` | `buildActivatorTools`, `resolveRuleOwner` |
 | `apps/fiab-console/lib/copilot/dax-tools.ts` | `getModelState`, `handleDescribeModel`, `handleSaveDescriptions` |
+| `apps/fiab-console/lib/dataproducts/certification-dq.ts` | `measureCertificationDq`, `resolveEntitledDqTarget` |
+| `apps/fiab-console/lib/dataproducts/contract-gate.ts` | `evaluateContractGate` |
 | `apps/fiab-console/lib/dataproducts/discoverability.ts` | `resolveDiscoveryAccess` |
 | `apps/fiab-console/lib/events/webhook-registry.ts` | `bumpHookStats`, `deleteHook`, `getHook`, `updateHook` |
 | `apps/fiab-console/lib/foundry/ontology-resolver.ts` | `resolveOntologyObjectForGrounding` |
