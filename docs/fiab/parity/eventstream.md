@@ -155,12 +155,18 @@ which both the auto-bind provider (`eventstreamAutoBind`) and the stand-up
     DNS zone group, diagnostics, and the same Console UAMI grants (Data Owner,
     Contributor, Data Receiver). Their names reach the Console as
     `LOOM_EVENTHUB_SPILL_NAMESPACES` (single-sub: `admin-plane/main.bicep`; DLZ
-    attach: `hub-console-dlz-env.bicep`).
+    attach: `hub-console-dlz-env.bicep`). For an ADOPTED namespace that Loom
+    owns (resource group `rg-csa-loom-*`, or adopt `eventhubs.extra.spill` =
+    `"true"`) the admin plane deploys them via
+    `modules/admin-plane/eventhubs-spill-adopted.bicep` (#5614 5c); a
+    customer-owned adopted namespace gets none. See ADR 0013.
   - **Exhaustion** returns a classified 409 `eventhubs_capacity_exhausted` (a
     subclass of `EventHubConsumerGroupCapError`) naming the cap that was hit
     (10 hubs per namespace, with each namespace's count; and 20 groups per hub
-    when the workspace hub was also full) and the remedy: raise
-    `spillNamespaceCount` and redeploy, or delete unused hubs (legacy per-item
+    when the workspace hub was also full) and the remedy: with spill namespaces
+    configured, raise `eventHubSpillNamespaceCount` and redeploy; with none
+    configured, the message says so and states the ownership rule above (raising
+    the count does nothing for a customer-owned adopted namespace); or delete unused hubs (legacy per-item
     hubs count against the cap). **Dedicated Event Hub** also needs a free hub
     slot, so it helps only after one is freed. An item whose own groups cannot
     fit one hub (> 19 destinations) is told that spill-over does not help.

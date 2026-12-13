@@ -510,7 +510,7 @@ param adxConfig object = {}
 @description('Provision a NEW Event Hubs namespace in each DLZ (Real-Time Intelligence: Eventstream sources, Data Explorer receive, Mirroring CDC transport, event-schema-set Avro enforcement). Default true (opt-out). Set false to skip the ~namespace cost — the Eventstream / Data Explorer navigators then honest-gate. To REUSE an existing namespace instead of provisioning, set existingEventHubNamespace (the new namespace is skipped and the Console binds to the existing one). Entra-only auth, private-endpoint + servicebus DNS by default.')
 param loomEventHubEnabled bool = true
 
-@description('Spill Event Hubs namespaces (`<main>-spill<N>`) deployed beside each DLZ Event Hubs namespace (#5614 item 5). An Event Hubs Standard namespace caps at 10 hubs and Loom eventstreams share one hub per workspace, so when the main namespace is full the Console places the next shared hub in a spill namespace (LOOM_EVENTHUB_SPILL_NAMESPACES). Raise this when the Console reports eventhubs_capacity_exhausted; 0 disables spill-over. Same private-endpoint / DNS / public-access posture and Console UAMI grants as the main namespace.')
+@description('Spill Event Hubs namespaces (`<main>-spill<N>`) deployed beside each DLZ Event Hubs namespace (#5614 item 5). An Event Hubs Standard namespace caps at 10 hubs and Loom eventstreams share one hub per workspace, so when the main namespace is full the Console places the next shared hub in a spill namespace (LOOM_EVENTHUB_SPILL_NAMESPACES). Raise this when the Console reports eventhubs_capacity_exhausted; 0 disables spill-over. Same private-endpoint / DNS / public-access posture and Console UAMI grants as the main namespace. Also deployed beside an ADOPTED Event Hubs namespace when it is Loom-owned (resource group rg-csa-loom-*, or adopt eventhubs.extra.spill=true), never beside a customer-owned one (#5614 5c).')
 @minValue(0)
 @maxValue(8)
 param eventHubSpillNamespaceCount int = 1
@@ -647,6 +647,16 @@ func adoptName(a object, k string) string => adoptMode(a, k) == 'adopt' ? (a[?k]
 func adoptRg(a object, k string) string => adoptMode(a, k) == 'adopt' ? (a[?k].?target.?rg ?? '') : ''
 func adoptSub(a object, k string) string => adoptMode(a, k) == 'adopt' ? (a[?k].?target.?sub ?? '') : ''
 func adoptExtra(a object, k string, f string) string => adoptMode(a, k) == 'adopt' ? (a[?k].?extra[?f] ?? '') : ''
+
+// #5614 item 5c - is an ADOPTED Event Hubs namespace one Loom may deploy spill
+// namespaces beside? deploy-integrity.md R5 forbids silently creating resources next
+// to a CUSTOMER's namespace, so the answer is yes ONLY when (a) a namespace is adopted
+// at all, (b) spill is enabled (count >= 1), and (c) the namespace is Loom-owned: its
+// resource group follows the Loom naming `rg-csa-loom-*` (every Loom-provisioned DLZ
+// lands in one), OR the adopt entry opts in explicitly with extra.spill = "true"
+// (case-insensitive). An adopted entry with NO resource group is never owned.
+func eventHubSpillBesideAdopted(ns string, rg string, spillOptIn string, count int) bool =>
+  !empty(ns) && count >= 1 && (startsWith(toLower(rg), 'rg-csa-loom-') || toLower(spillOptIn) == 'true')
 
 // The 36 former scalars, now DERIVED from the plan. Every downstream reference
 // (the byoExisting bag, the admin-plane invocation, the Console env wiring) is
@@ -1521,6 +1531,9 @@ module adminPlane 'modules/admin-plane/main.bicep' = if (deployAdminPlane) {
       eventHubNamespace: existingEventHubNamespace
       eventHubRg: existingEventHubRg
       eventHubSub: existingEventHubSub
+      // #5614 5c: Loom-owned adopted namespace => admin plane deploys spill beside it.
+      eventHubLocation: adoptExtra(adopt, 'eventhubs', 'location')
+      eventHubSpillBeside: eventHubSpillBesideAdopted(existingEventHubNamespace, existingEventHubRg, adoptExtra(adopt, 'eventhubs', 'spill'), eventHubSpillNamespaceCount)
       databricksWorkspace: existingDatabricksWorkspace
       databricksRg: existingDatabricksRg
       databricksSub: existingDatabricksSub

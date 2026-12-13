@@ -59,6 +59,20 @@ resource exists only when a user explicitly opts in.** The binding rule is
 - When the namespace runs out of hubs, spill namespaces are deployed by bicep,
   not requested from the user. Default: 1 extra Standard namespace, about
   1 throughput unit — the only added cost of this model.
+  - **Adopted namespaces (#5614 5c).** A tenant-topology deploy adopts its
+    namespace, so the landing-zone module never runs. The admin plane
+    (`modules/admin-plane/eventhubs-spill-adopted.bicep`) deploys the spill
+    namespaces beside the adopted one (same subscription, resource group and
+    region; Standard, Entra-only, public access Disabled, private endpoint in
+    the hub PE subnet with the servicebus DNS zone group, Console UAMI and ADX
+    grants; fixed 1 TU, auto-inflate off). Decision, "Loom-owned": the adopted
+    namespace's resource group matches `rg-csa-loom-*`, or the adopt entry sets
+    `eventhubs.extra.spill` to `"true"`. A customer-owned namespace gets no spill
+    namespace (`deploy-integrity.md` R5: no silent resources beside a
+    customer's namespace) and `LOOM_EVENTHUB_SPILL_NAMESPACES` stays empty; the
+    exhaustion error then says so. Not granted for adopted spill: the ADF
+    factory Data Sender role (no DLZ ADF module in the tenant topology).
+    `eventhubs.extra.location` sets the region when it differs from the hub's.
 - Dedicated opt-in: a hub of the item's own.
 
 **KQL database (ADX).**

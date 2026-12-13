@@ -52,6 +52,26 @@ export const EH_STANDARD_MAX_CONSUMER_GROUPS = 20;
 export const EH_CAPACITY_EXHAUSTED = 'eventhubs_capacity_exhausted';
 export const EH_CAPACITY_UNREADABLE = 'eventhubs_capacity_unreadable';
 
+/**
+ * The capacity-exhausted remedy, TRUE for whichever situation produced it
+ * (deploy-integrity.md R7). With spill namespaces configured, raising the root
+ * param adds another. With NONE configured the Console cannot tell WHY (count 0,
+ * a customer-owned adopted namespace the platform deliberately leaves alone, or a
+ * deploy that has not landed yet), so it states only what it observed and the
+ * rule the deploy applies, instead of telling the operator to raise a count that
+ * may be a no-op for their namespace (#5614 item 5c). Ends so that the caller's
+ * `or delete unused Event Hubs ...` clause continues the sentence.
+ */
+export function spillRemedy(configured: number): string {
+  if (configured > 0) {
+    return `Remedy: ${configured} spill namespace(s) are configured now; `
+      + 'raise the ROOT parameter `eventHubSpillNamespaceCount` (declared in platform/fiab/bicep/main.bicep, default 1, max 8; it is not set in any params/*.bicepparam file, so add `param eventHubSpillNamespaceCount = <n>` to the param file you deploy with, e.g. platform/fiab/bicep/params/commercial-full.bicepparam, or pass it on the command line) and redeploy so another namespace is added to LOOM_EVENTHUB_SPILL_NAMESPACES, ';
+  }
+  return 'Remedy: NO spill namespace is configured on this Console (LOOM_EVENTHUB_SPILL_NAMESPACES is empty). '
+    + 'The deploy adds spill namespaces (root parameter `eventHubSpillNamespaceCount`, default 1) only beside a namespace Loom provisioned, or beside an ADOPTED namespace Loom owns: its resource group is named `rg-csa-loom-*`, or the adopt entry sets `eventhubs.extra.spill` to "true". '
+    + 'A customer-owned adopted namespace gets no spill namespace, so raising the count does nothing for it: ';
+}
+
 /** The configured spill namespaces, in order (`LOOM_EVENTHUB_SPILL_NAMESPACES`, comma list). */
 export function spillNamespacesFromEnv(env: NodeJS.ProcessEnv = process.env): string[] {
   const seen = new Set<string>();
@@ -338,7 +358,7 @@ export async function allocateEventstreamHub(input: AllocateInput): Promise<Even
           ? `The workspace's existing shared hub(s) cannot take its ${slice.length} consumer group(s) (Standard-tier cap ${EH_STANDARD_MAX_CONSUMER_GROUPS} per hub, $Default included; '${tripped!.hub}' holds ${tripped!.used}), and `
           : '')
         + `no Event Hubs namespace has room for a new hub${sinkNote}: ${counts} (Standard-tier cap ${EH_STANDARD_MAX_HUBS} hubs per namespace). `
-        + `Remedy: ${spill.length} spill namespace(s) are configured now; ` + 'raise the ROOT parameter `eventHubSpillNamespaceCount` (declared in platform/fiab/bicep/main.bicep, default 1, max 8; it is not set in any params/*.bicepparam file, so add `param eventHubSpillNamespaceCount = <n>` to the param file you deploy with, e.g. platform/fiab/bicep/params/commercial-full.bicepparam, or pass it on the command line) and redeploy so another namespace is added to LOOM_EVENTHUB_SPILL_NAMESPACES, '
+        + spillRemedy(spill.length)
         + 'or delete unused Event Hubs (legacy per-item hubs count against the cap). '
         + '"Dedicated Event Hub" for this eventstream also needs a free hub slot, so it helps only after one is freed.',
     });
