@@ -55,6 +55,7 @@ import {
 } from '@/lib/editors/eventstream/geo-sql';
 import { GeoOperatorConfig } from '@/lib/components/eventstream/geo-operator-config';
 import { DedicatedHubToggle } from '@/lib/editors/eventstream/dedicated-hub-toggle';
+import { ItemBackingBadge } from '@/lib/components/azure/backing-badge';
 import { AzureBackedField } from '@/lib/components/azure/azure-backed-field';
 import type { FabricItemType } from '@/lib/catalog/fabric-item-types';
 import type { RibbonTab } from '@/lib/components/ribbon';
@@ -898,6 +899,7 @@ export function EventstreamEditor({ item, id }: { item: FabricItemType; id: stri
 
         <div className={s.toolbar}>
           <Badge appearance="filled" color="brand">Eventstream</Badge>
+          <ItemBackingBadge type="eventstream" id={id} kind="eventstream" />
           <WorkspacePicker value={workspaceId} onChange={setWorkspaceId} {...ws} />
           {state?.runtimeStatus && <Badge appearance="outline">{state.runtimeStatus}</Badge>}
           {publishedId && <Badge appearance="filled" color="success">published</Badge>}

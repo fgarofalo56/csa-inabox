@@ -44,6 +44,8 @@ import { QueryErrorBar } from '@/lib/components/ui/query-error-bar';
 import { useStyles } from './styles';
 import { DetailsPanel } from '@/lib/components/shared/details-panel';
 import { ItemTabStrip, ToolbarCrossLinks } from '@/lib/components/shared/item-tab-strip';
+import { BackingBadge } from '@/lib/components/azure/backing-badge';
+import { classifyBacking } from '@/lib/azure/backing-classification';
 
 interface EventhouseDb {
   name: string;
@@ -1553,6 +1555,7 @@ export function EventhouseEditor({ item, id }: { item: FabricItemType; id: strin
         <DedicatedKqlDatabaseToggle family="eventhouse" itemId={id} />
         <div className={s.toolbar}>
           <Badge appearance="filled" color="brand">Eventhouse · shared cluster</Badge>
+          <BackingBadge classification={classifyBacking({ type: 'eventhouse', workspaceId: itemRecord?.workspaceId, state: itemRecord?.state })} kind="kql" />
           <Caption1>{state?.cluster || 'loading…'}</Caption1>
           <Button appearance="outline" icon={<ArrowSync20Regular />} onClick={load}>Refresh</Button>
           <Dialog open={dialogOpen} onOpenChange={(_: unknown, d: any) => setDialogOpen(d.open)}>

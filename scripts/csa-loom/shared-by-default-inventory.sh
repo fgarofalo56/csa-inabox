@@ -41,6 +41,18 @@
 #      sparkConfigProperties and customLibraries are present, and
 #      sessionLevelPackagesEnabled.
 #   4. A SUMMARY with totals and a UTC timestamp.
+#   5. With --report-legacy, a LEGACY section: the per-item eventstream hubs
+#      (transport, and `-out` sink hubs) and the per-item ADX databases that
+#      match the pre-#5614 naming, listed as DELETION CANDIDATES with counts,
+#      the subscription and a timestamp. This is a LIST, not an action: the
+#      script never removes anything, and a removal needs an operator-approved
+#      list (docs/fiab/shared-by-default-migration.md, "Deletion mechanism").
+#      Candidates are matched on NAME SHAPE only (this script reads ARM, not the
+#      item receipts), so each one must be checked against its item before it is
+#      approved. A Stopped ADX cluster's databases are reported "unread", never
+#      as zero.
+#      ADX databases named loomws_* are the SHARED workspace databases (#5614)
+#      and are classed "workspace", never listed as candidates.
 #
 # READ-ONLY SELF-CHECK
 # --------------------
@@ -71,6 +83,7 @@
 # Usage:
 #   shared-by-default-inventory.sh --subscription "Limitlessdata - DMLZ"
 #   shared-by-default-inventory.sh --subscription <sub-id> --json > inventory.json
+#   shared-by-default-inventory.sh --subscription <sub-id> --report-legacy
 #
 # Exit: 0 every read succeeded · 2 usage · 1 the subscription itself could not be
 #       read · 4 the report is complete but at least one read failed (each one is
@@ -79,6 +92,7 @@ set -euo pipefail
 
 SUBSCRIPTION=""
 JSON=0
+REPORT_LEGACY=0
 
 usage() {
   sed -n '2,/^set -euo pipefail/p' "$0" | sed -e '$d' -e 's/^# \{0,1\}//'
@@ -88,6 +102,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --subscription) SUBSCRIPTION="${2:-}"; shift 2 ;;
     --json)         JSON=1; shift ;;
+    --report-legacy) REPORT_LEGACY=1; shift ;;
     -h|--help)      usage; exit 0 ;;
     *) echo "unknown arg: $1 (see --help)" >&2; exit 2 ;;
   esac
@@ -228,7 +243,9 @@ if CL_LIST="$(arm_list "/subscriptions/$SUB_ID/providers/Microsoft.Kusto/cluster
       --argjson dberr "$db_err" --argjson dbs "$DB_LIST" '
       def dbclass:
         if test("^(loomdb_default|loomdb-default|loomdb_workspace_monitor)$")
-           or test("^loomdb_[a-z0-9_]+$") then "shared" else "per-item" end;
+           or test("^loomdb_[a-z0-9_]+$") then "shared"
+        elif test("^loomws_") then "workspace"
+        else "per-item" end;
       {name: $n, resourceGroup: $rg, state: $st, databaseError: $dberr,
        databaseCount: (if $dberr == null then ($dbs | length) else null end),
        databases: [$dbs[] | (.name | split("/") | last) as $d | {name: $d, class: ($d | dbclass)}]}' >>"$ADX_OUT"
@@ -279,6 +296,7 @@ fi
 TS="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 REPORT="$(jq -n \
   --arg sub "$SUB_NAME" --arg ts "$TS" --argjson fails "$READ_FAILURES" \
+  --argjson legacyOn "$REPORT_LEGACY" \
   --arg eherr "$EH_ERR" --arg adxerr "$ADX_ERR" --arg synerr "$SYN_ERR" \
   --slurpfile eh "$EH_OUT" --slurpfile adx "$ADX_OUT" --slurpfile syn "$SYN_OUT" '
   def nz: if . == "" then null else . end;
@@ -299,13 +317,33 @@ REPORT="$(jq -n \
       adxDatabases: (.adx.clusters | total(.databaseCount)),
       adxClustersUnread: ([.adx.clusters[] | select(.databaseCount == null)] | length),
       sharedAdxDatabases: ([.adx.clusters[].databases[] | select(.class == "shared")] | length),
+      workspaceAdxDatabases: ([.adx.clusters[].databases[] | select(.class == "workspace")] | length),
       perItemAdxDatabases: ([.adx.clusters[].databases[] | select(.class == "per-item")] | length),
       synapseWorkspaces: (if .synapse.error then null else (.synapse.workspaces | length) end),
       sparkPools: (.synapse.workspaces | total(.poolCount)),
       synapseWorkspacesUnread: ([.synapse.workspaces[] | select(.poolCount == null)] | length),
       sparkPoolsWithPoolLevelLibsOrConfig: ([.synapse.workspaces[].pools[]
         | select(.libraryRequirements == "present" or .sparkConfigProperties == "present" or .customLibraries > 0)] | length)
-    }')"
+    }
+  | if $legacyOn == 1 then .legacy = {
+      note: "Deletion CANDIDATES by name shape only. Nothing here was changed, and none is approved: a removal needs an operator-approved list (docs/fiab/shared-by-default-migration.md).",
+      eventstreamHubs: [.eventHubs.namespaces[] as $ns | $ns.hubs[]
+        | select(.class == "per-item")
+        | {namespace: $ns.name, hub: .name, kind: (if (.name | endswith("-out")) then "sink (-out)" else "transport" end), consumerGroups: .consumerGroups}],
+      eventstreamNamespacesUnread: [.eventHubs.namespaces[] | select(.hubCount == null) | {namespace: .name, reason: .hubError}],
+      adxDatabases: [.adx.clusters[] as $c | $c.databases[]
+        | select(.class == "per-item")
+        | {cluster: $c.name, database: .name}],
+      adxClustersUnread: [.adx.clusters[] | select(.databaseCount == null)
+        | {cluster: .name, state: .state, reason: .databaseError}]
+    } | .legacy.counts = {
+      eventstreamHubs: (.legacy.eventstreamHubs | length),
+      eventstreamTransportHubs: ([.legacy.eventstreamHubs[] | select(.kind == "transport")] | length),
+      eventstreamSinkHubs: ([.legacy.eventstreamHubs[] | select(.kind != "transport")] | length),
+      adxDatabases: (.legacy.adxDatabases | length),
+      namespacesUnread: (.legacy.eventstreamNamespacesUnread | length),
+      adxClustersUnread: (.legacy.adxClustersUnread | length)
+    } else . end')"
 
 if [ "$JSON" -eq 1 ]; then
   printf '%s\n' "$REPORT"
@@ -345,10 +383,21 @@ else
     "== SUMMARY",
     (.summary as $s |
       "  Event Hubs: namespaces \($s.eventHubNamespaces | n), hubs \($s.eventHubs)\(partial($s.eventHubNamespacesUnread; "namespace(s)")) (\($s.perItemEventHubs) per-item), cap breaches: \(if ($s.capBreaches | length) == 0 then "none" else ($s.capBreaches | join(", ")) end)",
-      "  ADX: clusters \($s.adxClusters | n) (\($s.adxClustersRunning) Running, \($s.adxClustersStopped) Stopped), databases \($s.adxDatabases)\(partial($s.adxClustersUnread; "cluster(s)")) (\($s.sharedAdxDatabases) shared, \($s.perItemAdxDatabases) per-item)",
+      "  ADX: clusters \($s.adxClusters | n) (\($s.adxClustersRunning) Running, \($s.adxClustersStopped) Stopped), databases \($s.adxDatabases)\(partial($s.adxClustersUnread; "cluster(s)")) (\($s.sharedAdxDatabases) shared, \($s.workspaceAdxDatabases) workspace, \($s.perItemAdxDatabases) per-item)",
       "  Synapse: workspaces \($s.synapseWorkspaces | n), Spark pools \($s.sparkPools)\(partial($s.synapseWorkspacesUnread; "workspace(s)")) (\($s.sparkPoolsWithPoolLevelLibsOrConfig) with pool-level libraries/config)"),
     "  reads failed: \(.readFailures)\(if .readFailures > 0 then " — totals above count only what was read; each failure is named above" else "" end)",
-    "  timestamp (UTC): \(.timestampUtc)"
+    "  timestamp (UTC): \(.timestampUtc)",
+    (if .legacy then
+      "",
+      "== LEGACY per-item backing: DELETION CANDIDATES (#5614) — subscription: \(.subscription), \(.timestampUtc)",
+      "  This is a list. Nothing was changed and nothing is approved: a removal needs an operator-approved list.",
+      "  Candidates are matched on name shape only; check each against its item before approving it.",
+      (.legacy.eventstreamHubs[] | "  eventstream hub  \(.namespace)/\(.hub)  [\(.kind)]  consumer groups: \(.consumerGroups | n)"),
+      (.legacy.adxDatabases[] | "  ADX database     \(.cluster)/\(.database)"),
+      (.legacy.eventstreamNamespacesUnread[] | "  eventstream hubs in namespace \(.namespace): unread (\(.reason))"),
+      (.legacy.adxClustersUnread[] | "  ADX databases on cluster \(.cluster) (state \(.state)): unread (\(.reason)); a Stopped cluster cannot list databases, so this is not a zero"),
+      "  counts: \(.legacy.counts.eventstreamHubs) eventstream hubs (\(.legacy.counts.eventstreamTransportHubs) transport, \(.legacy.counts.eventstreamSinkHubs) -out), \(.legacy.counts.adxDatabases) ADX databases; unread: \(.legacy.counts.namespacesUnread) namespace(s), \(.legacy.counts.adxClustersUnread) ADX cluster(s)"
+    else empty end)
   ' <<<"$REPORT" | tr -d '\r'
 fi
 
