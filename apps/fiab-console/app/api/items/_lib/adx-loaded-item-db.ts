@@ -20,6 +20,7 @@ import { authorizeItemWorkspace } from '@/lib/auth/workspace-guard';
 import { cosmosIdFromLoomId } from '@/app/api/items/_lib/loom-content-id';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 import { autoBindOnOpen } from '@/lib/azure/auto-bind';
+import { kqlTableScope } from '@/lib/azure/kql-workspace-db';
 import {
   declaredForeignWorkspaceDatabase, declaredUnentitledDatabase, receiptDatabase, resolveItemDatabase,
 } from './adx-item-scope';
@@ -69,7 +70,8 @@ const OPEN_BIND_DEADLINE_MS = 6000;
 export async function bindKqlItemOnOpen<T extends KustoItem>(session: SessionPayload, item: T): Promise<T> {
   try {
     if ((item.itemType !== 'kql-database' && item.itemType !== 'eventhouse') || !item.workspaceId) return item;
-    if (receiptDatabase(item) || item.state?.isFollower || readFollowerAttach(item.state)) return item;
+    const recorded = !!receiptDatabase(item);
+    if (item.state?.isFollower || readFollowerAttach(item.state)) return item;
     // An item that names a database it is not entitled to keeps its refusal; it is not re-pointed by a bind.
     if (declaredForeignWorkspaceDatabase(item) || declaredUnentitledDatabase(item)) return item;
     const denied = await authorizeItemWorkspace(session, {
@@ -79,6 +81,10 @@ export async function bindKqlItemOnOpen<T extends KustoItem>(session: SessionPay
       notFound: 'KQL database not found',
     });
     if (denied) return item;
+    // An item that already has its record is touched again only to finish table
+    // seeding that a create-time bind had to defer (the database was still being
+    // created): its authored tables are missing from the shared database.
+    if (recorded && !(await seedStillPending(item))) return item;
     // A copy: a bind that outlives the deadline must not mutate what the route is using.
     const copy = { ...item, state: { ...(item.state || {}) } } as T;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -89,8 +95,27 @@ export async function bindKqlItemOnOpen<T extends KustoItem>(session: SessionPay
     } finally {
       if (timer) clearTimeout(timer);
     }
-  } catch {
+  } catch (e) {
+    // Never fails the open; the line names the item and error class only, so a stuck bind is diagnosable.
+    console.warn('[kql-open-bind] open-time bind did not complete', JSON.stringify({
+      itemId: item.id, error: e instanceof Error ? e.name : typeof e,
+    }));
     return item;
+  }
+}
+
+/** Does `item` author tables that its shared workspace database does not hold yet? Never throws. */
+async function seedStillPending(item: KustoItem): Promise<boolean> {
+  try {
+    const content = item.state?.content as { tables?: unknown[] } | undefined;
+    if (!content || !Array.isArray(content.tables) || content.tables.length === 0) return false;
+    const database = String(receiptDatabase(item) || '');
+    const scope = kqlTableScope(item, database);
+    if (scope.mode !== 'shared') return false;
+    const { sharedSlicePresent } = await import('@/lib/install/provisioners/kql-db-shared');
+    return !(await sharedSlicePresent(database, scope.tablePrefix, { state: item.state as Record<string, unknown> }));
+  } catch {
+    return false;
   }
 }
 

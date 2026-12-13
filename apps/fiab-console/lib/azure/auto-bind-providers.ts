@@ -761,7 +761,7 @@ export const adxDatabaseAutoBind: AutoBindProvider = {
     const place = kqlPlacementOf(ctx);
     if (place.mode === 'shared' && name === place.database) {
       if (kqlSeedDeferred.has(ctx)) {
-        return { seeded: false, detail: `Seeding deferred: "${name}" is still being created; it is completed on the next open.` };
+        return { seeded: false, detail: `Seeding deferred: "${name}" is still being created; the next open by a user with edit access completes it.` };
       }
       const { seedKqlSharedFromContent } = await import('@/lib/install/provisioners/kql-db-shared');
       return seedKqlSharedFromContent(name, place, ctx);

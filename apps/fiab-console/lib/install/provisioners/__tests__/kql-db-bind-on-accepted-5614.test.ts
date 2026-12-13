@@ -39,6 +39,7 @@ vi.mock('@/lib/azure/kusto-client', async (orig) => {
       if (adx.listedAfterCreate) adx.dbs.add(name);
       return { provisioningState: adx.createState, id: `/dbs/${name}`, created: true };
     }),
+    loadKustoItemUnscoped: vi.fn(async (id: string) => cosmos.docs.get(id) ?? null),
     listTables: vi.fn(async (db: string) => [...(adx.tables.get(db) ?? [])].map((name) => ({ name }))),
     executeQuery: vi.fn(async () => ({ columns: ['Count'], rows: [[0]], truncated: false })),
     ingestInline: vi.fn(async () => ({})),
@@ -59,6 +60,12 @@ vi.mock('@/lib/azure/cosmos-client', () => ({
       replace: async (next: any) => { cosmos.docs.set(id, next); return { resource: next }; },
     }),
   }),
+}));
+
+const guard = vi.hoisted(() => ({ denyWrite: false }));
+vi.mock('@/lib/auth/workspace-guard', () => ({
+  authorizeItemWorkspace: vi.fn(async (_s: unknown, o: { allowReadRoles?: boolean }) =>
+    (!o.allowReadRoles && guard.denyWrite ? ({ status: 403 } as any) : null)),
 }));
 
 process.env.LOOM_KUSTO_CLUSTER_URI = 'https://adx.test';
@@ -111,6 +118,38 @@ describe('table seeding waits for a database that cannot take commands yet', () 
     expect(cosmos.docs.get('item-b').state.kqlDatabase).toBe(SHARED);
     // Breaks if the provider seeds into a database ARM has only accepted.
     expect(adx.cmds.filter((c) => c.startsWith('.create table'))).toEqual([]);
+  });
+
+  describe('deferred seeding is completed when the item is opened', () => {
+    const SESSION = { claims: { oid: 'o', tid: 't' } } as any;
+    const tableCmds = () => adx.cmds.filter((c) => c.startsWith('.create table'));
+
+    async function createWhileAccepted(id: string) {
+      adx.createState = 'Accepted';
+      await autoBindOnCreate(newItem(id, { content: BUNDLE }), { timeoutMs: 5000 });
+      expect(tableCmds()).toEqual([]);
+      // ARM finishes: the database is now Succeeded and listed.
+      adx.dbs.add(SHARED);
+    }
+
+    it('a contributor opening the item creates the authored table (breaks if a receipt makes the open skip the bind)', async () => {
+      const { loadKqlDatabaseForRead } = await import('@/app/api/items/_lib/adx-loaded-item-db');
+      await createWhileAccepted('item-d');
+      const r = await loadKqlDatabaseForRead(SESSION, 'item-d');
+      expect(r.res).toBeUndefined();
+      expect(tableCmds().length).toBeGreaterThanOrEqual(1);
+      expect([...(adx.tables.get(SHARED) ?? [])].some((t) => t.endsWith('Orders'))).toBe(true);
+    });
+
+    it('a reader opening the same item runs NO table command', async () => {
+      const { loadKqlDatabaseForRead } = await import('@/app/api/items/_lib/adx-loaded-item-db');
+      await createWhileAccepted('item-e');
+      guard.denyWrite = true;
+      const r = await loadKqlDatabaseForRead(SESSION, 'item-e');
+      expect(r.res).toBeUndefined();
+      expect(tableCmds()).toEqual([]);
+      guard.denyWrite = false;
+    });
   });
 
   it('positive control: the same item created against a Succeeded database DOES create its table', async () => {
