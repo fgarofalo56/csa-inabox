@@ -10,9 +10,8 @@
  * shared, tenant-scoped item-crud helpers.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { withSession } from '@/lib/api/route-toolkit';
 import { loadOwnedItem, updateOwnedItem, deleteOwnedItem } from '../../_lib/item-crud';
-import { apiServerError } from '@/lib/api/respond';
 import { resolveItemDatabase } from '../../_lib/adx-item-scope';
 import { migrateLegacySourceDecls, markLegacyDeclsNeedRepick } from '../../_lib/adx-data-source';
 
@@ -21,12 +20,10 @@ export const dynamic = 'force-dynamic';
 
 const ITEM_TYPE = 'graph-model';
 
-export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const s = getSession();
-  if (!s) return NextResponse.json({ error: 'unauthenticated' }, { status: 401 });
-  const { id } = await ctx.params;
+export const GET = withSession<{ id: string }>(async (_req: NextRequest, { session: s, params }) => {
+  const { id } = params;
   if (!id || id === 'new') return NextResponse.json({ id, displayName: '', state: {}, updatedAt: null });
-  try {
+  {
     const item = await loadOwnedItem(id, ITEM_TYPE, s.claims.oid);
     if (!item) return NextResponse.json({ error: 'not found' }, { status: 404 });
     // #5614 item 6c: older saves stored a source DATABASE NAME per node/edge. Map
@@ -59,18 +56,14 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string
       state,
       updatedAt: item.updatedAt || null,
     });
-  } catch (e: any) {
-    return apiServerError(e);
   }
-}
+});
 
-export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const s = getSession();
-  if (!s) return NextResponse.json({ error: 'unauthenticated' }, { status: 401 });
-  const { id } = await ctx.params;
+export const PATCH = withSession<{ id: string }>(async (req: NextRequest, { session: s, params }) => {
+  const { id } = params;
   if (!id || id === 'new') return NextResponse.json({ error: 'save the item before patching (no id yet)' }, { status: 400 });
   const body = await req.json().catch(() => ({} as any));
-  try {
+  {
     const updated = await updateOwnedItem(id, ITEM_TYPE, s.claims.oid, {
       displayName: body?.displayName,
       ...('description' in (body || {}) ? { description: body.description } : {}),
@@ -78,19 +71,11 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
     });
     if (!updated) return NextResponse.json({ error: 'not found' }, { status: 404 });
     return NextResponse.json({ ok: true, id: updated.id, updatedAt: updated.updatedAt });
-  } catch (e: any) {
-    return apiServerError(e);
   }
-}
+});
 
-export async function DELETE(_req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const s = getSession();
-  if (!s) return NextResponse.json({ error: 'unauthenticated' }, { status: 401 });
-  const { id } = await ctx.params;
-  try {
-    await deleteOwnedItem(id, ITEM_TYPE, s.claims.oid);
-    return NextResponse.json({ ok: true });
-  } catch (e: any) {
-    return apiServerError(e);
-  }
-}
+export const DELETE = withSession<{ id: string }>(async (_req: NextRequest, { session: s, params }) => {
+  const { id } = params;
+  await deleteOwnedItem(id, ITEM_TYPE, s.claims.oid);
+  return NextResponse.json({ ok: true });
+});

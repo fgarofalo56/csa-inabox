@@ -50,7 +50,7 @@ export const dynamic = 'force-dynamic';
  * OAuth redirect_uri. Same defect and same fix as #3443 in flightsql/connect.
  */
 function proxyCatalogUri(req: Request): string {
-  return `${externalOrigin(req.headers)}/api/catalog/iceberg`;
+  return `${new URL(req.url).origin}/api/catalog/iceberg`;
 }
 
 export const GET = withSession(async (req) => {
