@@ -157,7 +157,8 @@ vi.mock('@/lib/azure/kusto-arm-client', () => {
   return {
     KustoArmError,
     KustoNotConfiguredError,
-    readKustoArmConfig: () => ({ subscriptionId: 'sub-1', resourceGroup: 'rg-1', clusterName: 'adx1' }),
+    // The deployment's own Kusto coordinates: the same subscription and resource group as LEADER.
+    readKustoArmConfig: () => ({ subscriptionId: '00000000-0000-0000-0000-000000000001', resourceGroup: 'rg', clusterName: 'adx1' }),
     attachFollowerDatabase: kusto.attachFollowerDatabase,
     detachFollowerDatabase: kusto.detachFollowerDatabase,
     listAttachedDatabaseConfigurations: kusto.listAttached,
@@ -301,18 +302,18 @@ describe('follower items record their database server-side', () => {
     const st = store.items.get('kdb-f').state;
     expect(st.adxCreatedDatabases).toBeUndefined();
     expect(st.databaseName).toBeUndefined();
-    expect(st.followerConfigName).toBe(kusto.attach.cfg.configName);
+    expect(st.followerAttach).toMatchObject({ configName: kusto.attach.cfg.configName, status: 'pending' });
+    expect(st.followerConfigName).toBeUndefined();
   });
 
   it('Succeeded but the name missing from attachedDatabaseNames records NOTHING', async () => {
     // Breaking input: a Succeeded config that attached a DIFFERENT database. A check on provisioningState alone records leaderdb.
     seed('kdb-f', 'kql-database');
-    kusto.listAttached.mockImplementationOnce(async () => [{ name: 'x', provisioningState: 'Succeeded', attachedDatabaseNames: ['other'] }] as any)
-      .mockImplementationOnce(async () => [{ name: 'x', provisioningState: 'Succeeded', attachedDatabaseNames: ['other'] }] as any)
-      .mockImplementationOnce(async () => [{ name: 'x', provisioningState: 'Succeeded', attachedDatabaseNames: ['other'] }] as any);
+    kusto.listAttached.mockImplementationOnce(async () => [{ name: kusto.attach.cfg.configName, provisioningState: 'Succeeded', attachedDatabaseNames: ['other'] }] as any);
     const res = await attach('kdb-f', 'leaderdb');
-    expect(res.status).toBe(202);
+    expect(res.status).toBe(409);
     expect(store.items.get('kdb-f').state.adxCreatedDatabases).toBeUndefined();
+    expect(store.items.get('kdb-f').state.followerAttach).toBeNull();
   });
 
   it('a failing read-back records NOTHING', async () => {
@@ -381,7 +382,7 @@ describe('follower items record their database server-side', () => {
   it('detach unrecords the follower database and clears its stored name, so the item can re-attach', async () => {
     seed('kdb-f', 'kql-database');
     expect((await attach('kdb-f', 'leaderdb')).status).toBe(200);
-    const cfg = store.items.get('kdb-f').state.followerConfigName;
+    const cfg = store.items.get('kdb-f').state.followerAttach.configName;
     const d = await followerDELETE(req(`/api/items/kql-database/kdb-f/follower?configName=${cfg}`, 'DELETE'), params('kdb-f'));
     expect(d.status).toBe(200);
     const st = store.items.get('kdb-f').state;
@@ -390,11 +391,18 @@ describe('follower items record their database server-side', () => {
     expect(st.isFollower).toBe(false);
   });
 
-  it('detach also clears the stored name of a follower attached before databases were recorded', async () => {
-    seed('kdb-old', 'kql-database', { isFollower: true, followerConfigName: 'attcfg-x', followerDatabaseName: 'leaderdb', databaseName: 'leaderdb' });
+  it('a follower recorded before the attach record existed detaches only when the cluster shows its config attaching recorded databases', async () => {
+    // Breaking input: the same plain keys with NO recorded database. Trusting the plain name detaches it (200).
+    seed('kdb-old', 'kql-database', { isFollower: true, followerConfigName: 'attcfg-x', databaseName: 'leaderdb', adxCreatedDatabases: ['leaderdb'] });
+    kusto.listAttached.mockImplementationOnce(async () => [{ name: 'attcfg-x', provisioningState: 'Succeeded', attachedDatabaseNames: ['leaderdb'] }] as any);
     const d = await followerDELETE(req('/api/items/kql-database/kdb-old/follower?configName=attcfg-x', 'DELETE'), params('kdb-old'));
     expect(d.status).toBe(200);
+    expect(kusto.detachFollowerDatabase.mock.calls.map((c) => c[0])).toEqual(['attcfg-x']);
     expect(store.items.get('kdb-old').state.databaseName).toBeNull();
+    seed('kdb-unrec', 'kql-database', { isFollower: true, followerConfigName: 'attcfg-x', databaseName: 'leaderdb' });
+    const u = await followerDELETE(req('/api/items/kql-database/kdb-unrec/follower', 'DELETE'), params('kdb-unrec'));
+    expect(u.status).toBe(404);
+    expect(kusto.detachFollowerDatabase).toHaveBeenCalledTimes(1);
   });
 });
 

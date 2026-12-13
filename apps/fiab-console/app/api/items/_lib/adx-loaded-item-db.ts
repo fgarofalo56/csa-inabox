@@ -22,6 +22,7 @@ import type { WorkspaceItem } from '@/lib/types/workspace';
 import {
   declaredForeignWorkspaceDatabase, declaredUnentitledDatabase, resolveItemDatabase,
 } from './adx-item-scope';
+import { reconcileFollowerAttach } from './follower-attach';
 
 type LoadedItem = (Pick<WorkspaceItem, 'state'> & { workspaceId?: string; displayName?: string }) | null | undefined;
 
@@ -69,7 +70,15 @@ export async function loadKqlDatabaseForRead(
     allowReadRoles: true,
     notFound: 'KQL database not found',
   });
-  return denied ? { res: denied } : { item };
+  if (denied) return { res: denied };
+  // A follower attach this item started and the cluster had not finished is settled
+  // here, when the item is opened: one ARM read, and none for an item with no pending
+  // attach. A failure leaves the item as loaded (the attach stays pending).
+  try {
+    return { item: (await reconcileFollowerAttach(item)).item };
+  } catch {
+    return { item };
+  }
 }
 
 /** The JSON refusal for a failed {@link adxDatabaseOfLoadedItem}. */

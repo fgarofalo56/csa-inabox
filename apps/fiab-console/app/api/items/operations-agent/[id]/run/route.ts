@@ -91,7 +91,7 @@ async function resolveEventhouseDb(
       return {
         ok: false,
         status: 409,
-        error: `Data source item "${b}" has no database yet. A run by someone with edit access to it will provision one.`,
+        error: `Data source item "${b}" has no database yet. A run by someone with edit access to it can provision one.`,
       };
     }
     const bound = await autoBindOnOpen(r.unbound);

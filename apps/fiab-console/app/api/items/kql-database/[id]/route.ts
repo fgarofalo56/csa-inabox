@@ -13,6 +13,7 @@ import {
 import { kqlTableScope } from '@/lib/azure/kql-workspace-db';
 import { belongsToItem, scopeTablesToItem } from '@/lib/editors/kql/table-scope';
 import { withSession } from '@/lib/api/route-toolkit';
+import { readFollowerAttach } from '@/app/api/items/_lib/follower-attach';
 import { adxDatabaseOfLoadedItem, loadKqlDatabaseForRead, refuseLoadedItemDatabase } from '@/app/api/items/_lib/adx-loaded-item-db';
 
 export const runtime = 'nodejs';
@@ -101,8 +102,12 @@ export const GET = withSession<{ id: string }>(async (_req: Request, { session, 
     // write-block messaging, and disabling of the mutation ribbon wizards.
     const isFollower = !!item?.state?.isFollower;
     const followerLeaderCluster = item?.state?.followerLeaderCluster || null;
-    const followerConfigName = item?.state?.followerConfigName || null;
-    const followerDatabaseName = item?.state?.followerDatabaseName || null;
+    // Shown from the server's own attach record; the plain keys are display-only
+    // fallbacks for a follower attached before that record existed.
+    const attach = readFollowerAttach(item?.state);
+    const followerConfigName = attach?.configName || item?.state?.followerConfigName || null;
+    const followerDatabaseName = attach?.databaseName || item?.state?.followerDatabaseName || null;
+    const followerAttachStatus = attach?.status || null;
 
     return NextResponse.json({
       ok: true,
@@ -126,6 +131,7 @@ export const GET = withSession<{ id: string }>(async (_req: Request, { session, 
       followerLeaderCluster,
       followerConfigName,
       followerDatabaseName,
+      followerAttachStatus,
       // Content-derived projections — surfaced when the live object is absent.
       schema,
       starterQueries,

@@ -268,6 +268,7 @@ export const SERVER_DERIVED_SCOPE_KEYS: readonly string[] = [
   'adlsContainer',
   'ownedContainers',
   'adxCreatedDatabases',
+  'followerAttach',
 ];
 
 /** Own-property probe that refuses arrays and non-objects — never walks a proto chain. */
@@ -317,6 +318,10 @@ const SCOPE_REFUSAL_REASON: Record<string, string> = {
   adxCreatedDatabases:
     'It lists the KQL databases this eventhouse created through its own database route, which KQL '
     + 'requests are confined to, so it is recorded by the server and cannot be set from a request body.',
+  followerAttach:
+    'It records the follower attach this item started (the configuration, the requested database and '
+    + 'the leader), which detaching and confirming the attach act on, so it is recorded by the server '
+    + 'and cannot be set from a request body.',
 };
 
 /** The subset of {@link SCOPE_REFUSAL_REASON} wording that only makes sense on an
@@ -346,6 +351,8 @@ const SCOPE_REFUSAL_ON_CREATE: Record<string, string> = {
   adxCreatedDatabases:
     'It lists the KQL databases an eventhouse created through its own database route, and the '
     + 'server records it when one is created. Create the item without it.',
+  followerAttach:
+    'It records a follower attach the server started, so a create cannot supply one. Create the item without it.',
 };
 
 /**
