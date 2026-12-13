@@ -79,7 +79,8 @@ import {
   kustoConfigGate,
 } from '@/lib/azure/kusto-client';
 import { itemsContainer } from '@/lib/azure/cosmos-client';
-import { guardAdxItemRequest, resolveItemDatabase } from '../../../_lib/adx-item-scope';
+import { resolveItemDatabase } from '../../../_lib/adx-item-scope';
+import { listDataSourceItems, mapLegacyDatabaseToItem, resolveDataSourceItem } from '../../../_lib/adx-data-source';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 import { escapeSqlLiteral } from '@/lib/sql/quoting';
 import { withSession } from '@/lib/api/route-toolkit';
@@ -133,7 +134,13 @@ async function dqFindItem(
   }
 }
 
-async function dqSaveConfig(itemId: string | null, session: SessionPayload, config: DqSourceConfig): Promise<boolean> {
+/** The KQL item id an ADX source was bound through (persisted so a re-open re-selects it). */
+function adxRef(sourceType: string, raw: unknown): { kqlItemId?: string } {
+  const id = sourceType === 'adx' ? String(raw || '').trim() : '';
+  return id ? { kqlItemId: id } : {};
+}
+
+async function dqSaveConfig(itemId: string | null, session: SessionPayload, config: DqSourceConfig, extra: { kqlItemId?: string } = {}): Promise<boolean> {
   if (!itemId) return false;
   // No `allowReadRoles` — persisting the datasource config is a MUTATION.
   const existing = await dqFindItem(itemId, session);
@@ -141,7 +148,7 @@ async function dqSaveConfig(itemId: string | null, session: SessionPayload, conf
   const items = await itemsContainer();
   const next: WorkspaceItem = {
     ...existing,
-    state: { ...(existing.state || {}), dqSource: config },
+    state: { ...(existing.state || {}), dqSource: { ...config, ...extra } },
     updatedAt: new Date().toISOString(),
   };
   await items.item(existing.id, existing.workspaceId).replace(next);
@@ -161,7 +168,27 @@ async function dqResolveDefaultServer(sourceType: DqSourceType, database: string
 export const GET = withSession<{ id: string }>(async (req: NextRequest, { session }) => {
   const itemId = req.nextUrl.searchParams.get('itemId');
   const existing = itemId ? await dqFindItem(itemId, session, { allowReadRoles: true }) : null;
-  const config = (existing?.state as any)?.dqSource ?? null;
+  // #5614 item 6c: the ADX source picker lists the KQL database / eventhouse
+  // ITEMS of this semantic model's workspace the caller may use (id + name only).
+  if (req.nextUrl.searchParams.get('sources') === '1') {
+    if (!existing) return dqErr('This semantic model item was not found or you cannot open it.', 404);
+    return NextResponse.json({ ok: true, items: await listDataSourceItems(session, existing.workspaceId) });
+  }
+  let config = (existing?.state as any)?.dqSource ?? null;
+  // A legacy ADX config stored only a database NAME. Map it at read time to the
+  // unique authorized same-workspace owner item; no unique owner -> `needsRepick`
+  // (the panel shows a guided "pick the source" state, not an error).
+  if (existing && config?.sourceType === 'adx' && !config.kqlItemId && typeof config.database === 'string' && config.database.trim()) {
+    const { database: legacyName, ...rest } = config;
+    if (legacyName.trim() === resolveItemDatabase(existing)) {
+      config = rest; // the model's own database: nothing to pick
+    } else {
+      const m = await mapLegacyDatabaseToItem(session, existing.workspaceId, legacyName);
+      config = m.kind === 'mapped'
+        ? { ...rest, kqlItemId: m.item.id }
+        : { ...rest, needsRepick: true, legacyDatabase: legacyName.trim() };
+    }
+  }
   return NextResponse.json({ ok: true, config });
 });
 
@@ -183,16 +210,12 @@ async function resolveAdxDatabase(
   let db: string = resolveItemDatabase(smItem);
   const kqlItemId = String(kqlItemIdRaw || '').trim();
   if (kqlItemId) {
-    let kqlCtx: Awaited<ReturnType<typeof guardAdxItemRequest>>['ctx'];
-    let refusal: NextResponse | undefined;
-    for (const itemType of ['kql-database', 'eventhouse']) {
-      const g = await guardAdxItemRequest({ itemId: kqlItemId, itemType, notFound: 'KQL item not found', allowReadRoles: true });
-      if (g.ctx) { kqlCtx = g.ctx; break; }
-      refusal = g.res;
-      if (g.res && g.res.status !== 404) break;
-    }
-    if (!kqlCtx) return { res: refusal ?? dqErr('KQL item not found', 404) };
-    db = kqlCtx.database;
+    // #5614 item 6c: the caller is authorized on THAT item, it must be in the
+    // semantic model's workspace, and its database resolves server-side. A
+    // refusal is classified (403 / 404 / 409) and names the item id.
+    const ds = await resolveDataSourceItem(session, kqlItemId, { workspaceId: smItem.workspaceId });
+    if (!ds.ok) return { res: dqErr(ds.error, ds.status) };
+    db = ds.database;
   }
   if (requested && requested !== db) {
     return { res: dqErr(`This source queries its own database "${db}"; a different database ("${requested}") cannot be selected here.`, 400) };
@@ -313,7 +336,7 @@ export const PUT = withSession<{ id: string }>(async (req: NextRequest, { sessio
         appliedAt: new Date().toISOString(),
       };
       await applyDqSource(config);
-      const persisted = await dqSaveConfig(itemId, session, config);
+      const persisted = await dqSaveConfig(itemId, session, config, adxRef(sourceType, body.kqlItemId));
       return NextResponse.json({ ok: true, action: 'applied', config, persisted });
     }
 
@@ -332,7 +355,7 @@ export const PUT = withSession<{ id: string }>(async (req: NextRequest, { sessio
         tables,
         appliedAt: new Date().toISOString(),
       };
-      const persisted = await dqSaveConfig(itemId, session, config);
+      const persisted = await dqSaveConfig(itemId, session, config, adxRef(sourceType, body.kqlItemId));
       return NextResponse.json({ ok: true, action: 'saved', config, persisted });
     }
 

@@ -2,7 +2,7 @@
  * POST /api/items/tapestry/[id]/link
  *   body: { analysis: 'pattern'|'shortest-path'|'components'|'neighbors',
  *           hops?: number, sourceId?: string, targetId?: string,
- *           nodeLabel?: string, limit?: number, database?: string }
+ *           nodeLabel?: string, limit?: number, dataSourceItemId?: string }
  *
  * Tapestry link-analysis — the investigative graph pane. Azure-native: runs KQL
  * make-graph + graph-match / graph-shortest-paths / graph-mark-components over
@@ -48,7 +48,8 @@ import {
   discoverGraphTables, buildGraphPrelude, buildLinkKql, isSafeId,
   type LinkAnalysis, type LinkParams,
 } from '@/lib/azure/tapestry-graph';
-import { guardAdxItemRequest, scopeAdxDatabase, type AdxScopedDatabase } from '../../../_lib/adx-item-scope';
+import { guardAdxItemRequest, type AdxScopedDatabase } from '../../../_lib/adx-item-scope';
+import { scopeDataSourceRequest } from '../../../_lib/adx-data-source';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -94,8 +95,8 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
 
   // LAYER 2 — the database is bound before ADX is touched at all, so a foreign
   // name cannot even be probed through `discoverGraphTables`.
-  const scoped = await scopeAdxDatabase(guard.ctx.item, body?.database);
-  if (!scoped.ok) return NextResponse.json({ ok: false, error: scoped.error }, { status: scoped.status });
+  const scoped = await scopeDataSourceRequest(guard.ctx, body);
+  if (scoped.res) return scoped.res;
   const db: AdxScopedDatabase = scoped.database;
   try {
     const { nodeTables, edgeTables } = await discoverGraphTables(db);

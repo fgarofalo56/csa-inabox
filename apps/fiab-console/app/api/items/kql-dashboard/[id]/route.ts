@@ -27,11 +27,11 @@ import {
   executeQuery, KustoError,
 } from '@/lib/azure/kusto-client';
 import {
-  sanitizeModel, buildTileKql, resolveTileDatabase, isQueryTile,
-  type DashboardParam, type DashboardTile, type DashboardDataSource, type BaseQuery,
+  sanitizeModel, buildTileKql, resolveTileSource, isQueryTile,
+  type DashboardParam, type DashboardTile, type DashboardDataSource, type BaseQuery, type ResolvedDataSource,
 } from '@/lib/azure/kql-dashboard-model';
 import { otherDatabaseReference } from '@/lib/azure/kql-database-reference';
-import { dashboardDatabaseScope, dashboardDatabaseRefusal } from '../../_lib/kql-dashboard-scope';
+import { migrateLegacyDataSources, resolveDashboardSources } from '../../_lib/kql-dashboard-scope';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -72,7 +72,7 @@ function readModel(state: Record<string, any> | undefined) {
       pages: state?.pages,
       timeRange: state?.timeRange,
       autoRefreshMs: state?.autoRefreshMs,
-    });
+    }, { legacyNames: true });
   }
   return sanitizeModel({
     tiles: state?.tiles,
@@ -82,7 +82,7 @@ function readModel(state: Record<string, any> | undefined) {
     pages: state?.pages,
     timeRange: state?.timeRange,
     autoRefreshMs: state?.autoRefreshMs,
-  });
+  }, { legacyNames: true });
 }
 
 export const GET = withSession(async (req: NextRequest, { session, params: routeParams }) => {
@@ -92,11 +92,14 @@ export const GET = withSession(async (req: NextRequest, { session, params: route
     // Feed "Recent": type-specific base routes bypass the generic GET's write.
     await recordItemOpen({ oid: session.claims.oid, upn: session.claims.upn }, { id: item.id, itemType: 'kql-dashboard', workspaceId: item.workspaceId });
 
-    const model = readModel(item.state);
     // Bundle dashboards have no DB of their own — their tiles query the
     // dedicated database the sibling kql-database item provisioned. Resolve
     // that so tiles run against the database where the seeded tables live.
     const fallbackDb = await resolveDashboardDatabase(item);
+    // #5614 item 6c: legacy saves stored a database NAME per tile / source. Map
+    // each to the unique authorized same-workspace item that owns it (persisted
+    // as an item id on the next save); no unique owner -> a `needsRepick` source.
+    const model = await migrateLegacyDataSources(session, item, fallbackDb, readModel(item.state));
 
     const run = req.nextUrl.searchParams.get('run') === '1';
     const timeKey = req.nextUrl.searchParams.get('time') || model.timeRange || 'last-24h';
@@ -117,8 +120,8 @@ export const GET = withSession(async (req: NextRequest, { session, params: route
 
     const cacheMaxAgeSec = tileCacheMaxAgeSec(model.autoRefreshMs);
     const rendered = run
-      ? await runTiles(model.tiles, model.dataSources, params, timeKey, fallbackDb, model.baseQueries, {
-        cacheMaxAgeSec, allowedDatabases: await dashboardDatabaseScope(item, fallbackDb),
+      ? await runTiles(model.tiles, params, timeKey, fallbackDb, model.baseQueries, {
+        cacheMaxAgeSec, resolvedSources: await resolveDashboardSources(session, item, model.dataSources),
       })
       : model.tiles;
 
@@ -193,22 +196,26 @@ export function tileCacheMaxAgeSec(autoRefreshMs?: number): number {
 /** Execute every tile against its resolved database with params substituted. */
 export async function runTiles(
   tiles: DashboardTile[],
-  dataSources: DashboardDataSource[],
   params: DashboardParam[],
   timeKey: string,
   fallbackDb: string,
   baseQueries: BaseQuery[] = [],
-  opts?: { cacheMaxAgeSec?: number; allowedDatabases?: Set<string> },
+  opts?: { cacheMaxAgeSec?: number; resolvedSources?: Record<string, ResolvedDataSource> },
 ) {
+  // #5614 item 6c: a tile's data source is an ITEM reference the server already
+  // authorized and resolved (`resolveDashboardSources`). Callers that pass none
+  // resolve nothing, so a tile bound to a source is refused rather than run.
+  const resolvedSources = opts?.resolvedSources ?? {};
   return Promise.all(tiles.map(async (t) => {
     // Text (markdown) tiles render their authored content — nothing to execute.
     if (!isQueryTile(t)) return { ...t };
     try {
-      const db = resolveTileDatabase(t, dataSources, fallbackDb);
-      // #5614: a tile may only run against a database bound to this workspace,
-      // and its text may not name any other.
-      const refused = opts?.allowedDatabases ? dashboardDatabaseRefusal(db, opts.allowedDatabases) : null;
-      if (refused) return { ...t, error: refused };
+      const src = resolveTileSource(t, resolvedSources, fallbackDb);
+      if (!src.ok) {
+        // 409 = no item picked yet: a guided state (`needsRepick`), not a failure.
+        return { ...t, error: src.error, ...(src.status === 409 ? { needsRepick: true } : {}) };
+      }
+      const db = src.database;
       const kql = buildTileKql(t.kql, params, timeKey, baseQueries);
       const otherRef = otherDatabaseReference(kql, db);
       if (otherRef) {

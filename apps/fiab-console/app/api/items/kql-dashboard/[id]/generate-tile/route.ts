@@ -23,7 +23,7 @@
  *                                //   query→dashboard-tile wizard's "Help me
  *                                //   choose" (operator review 5.2).
  *     dataSourceId?: string,     // bind the new tile to a saved data source
- *     database?: string,         // explicit DB override (else resolved)
+ *     dataSourceItemId?: string, // KQL database / eventhouse ITEM id the tile reads (authorized + resolved server-side; a database name is refused)
  *     timeRange?: string }       // global time key for validation run (default last-24h)
  *
  * `[id]` is normally a kql-dashboard item; in SUGGEST mode it may also be the
@@ -32,7 +32,7 @@
  *
  * Response (200):
  *   { ok: true,
- *     tile: { title, kql, viz, dataSourceId?, database?, w, h, result? },
+ *     tile: { title, kql, viz, dataSourceId?, w, h, result? },
  *     resolvedDatabase, validated: boolean, validationError?: string,
  *     schemaGrounded: boolean }
  *
@@ -52,7 +52,8 @@ import {
 } from '@/lib/azure/copilot-orchestrator';
 import { loadTenantCopilotConfig } from '@/lib/azure/copilot-config-store';
 import { VALID_VIZ, type TileViz } from '@/lib/azure/kql-dashboard-model';
-import { dashboardDatabaseScope, refuseDashboardDatabase } from '../../../_lib/kql-dashboard-scope';
+import { refuseRawDatabaseName } from '../../../_lib/kql-dashboard-scope';
+import { resolveDataSourceItem } from '../../../_lib/adx-data-source';
 import { refuseOtherDatabaseKql } from '../../../_lib/adx-item-db';
 import { withSession } from '@/lib/api/route-toolkit';
 
@@ -150,8 +151,11 @@ Respond with ONLY a JSON object: {"title": string, "kql": string, "viz": string}
 
 export const POST = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
 
-  let body: { prompt?: string; kql?: string; dataSourceId?: string; database?: string; timeRange?: string } = {};
+  let body: { prompt?: string; kql?: string; dataSourceId?: string; dataSourceItemId?: string; timeRange?: string } = {};
   try { body = await req.json(); } catch { /* validated below */ }
+  // #5614 item 6c: a database NAME is never a data source - refuse it up front.
+  const rawName = refuseRawDatabaseName(body);
+  if (rawName) return rawName;
   const prompt = (body.prompt || '').trim();
   if (!prompt) {
     return NextResponse.json({ ok: false, error: 'prompt is required' }, { status: 400 });
@@ -192,16 +196,17 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
     }
     if (!item) return NextResponse.json({ ok: false, error: 'not found' }, { status: 404 });
 
-    // Resolve the DB the tile will query (explicit override → bound source DB is
-    // handled client-side via dataSourceId; here we resolve the dashboard DB).
-    const resolvedDatabase = (body.database && body.database.trim())
-      ? body.database.trim()
-      : await resolveDashboardDatabase(item);
-    // #5614: the database must be one bound to this item's workspace.
-    const refusedDb = refuseDashboardDatabase(
-      resolvedDatabase, await dashboardDatabaseScope(item, await resolveDashboardDatabase(item)),
-    );
-    if (refusedDb) return refusedDb;
+    // Resolve the DB the tile will query. #5614 item 6c: a bound data source is
+    // an ITEM id (`dataSourceItemId`); the server authorizes the caller on that
+    // item and resolves its database. No item id -> the dashboard's own DB.
+    let resolvedDatabase: string;
+    if (typeof body.dataSourceItemId === 'string' && body.dataSourceItemId.trim()) {
+      const ds = await resolveDataSourceItem(session, body.dataSourceItemId, { workspaceId: item.workspaceId });
+      if (!ds.ok) return NextResponse.json({ ok: false, error: ds.error }, { status: ds.status });
+      resolvedDatabase = ds.database;
+    } else {
+      resolvedDatabase = await resolveDashboardDatabase(item);
+    }
 
     // Tenant admin-selected Copilot config (account + chat deployment).
     const tenantConfig = await loadTenantCopilotConfig(session.claims.oid);
@@ -289,7 +294,6 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
         kql,
         viz,
         dataSourceId: body.dataSourceId || undefined,
-        database: body.database && body.database.trim() ? body.database.trim() : undefined,
         w: geom.w,
         h: geom.h,
         ...(validated ? { result } : {}),

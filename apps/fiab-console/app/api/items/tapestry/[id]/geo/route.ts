@@ -1,6 +1,6 @@
 /**
  * POST /api/items/tapestry/[id]/geo
- *   body: { limit?: number, database?: string }
+ *   body: { limit?: number, dataSourceItemId?: string }
  *
  * Tapestry geo-analysis — projects every located investigative node (a node
  * carrying lat/lon properties) into a GeoJSON FeatureCollection the client
@@ -24,7 +24,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { executeQuery, kustoConfigGate, KustoError } from '@/lib/azure/kusto-client';
 import { discoverGraphTables, buildGeoKql } from '@/lib/azure/tapestry-graph';
-import { guardAdxItemRequest, scopeAdxDatabase, type AdxScopedDatabase } from '../../../_lib/adx-item-scope';
+import { guardAdxItemRequest, type AdxScopedDatabase } from '../../../_lib/adx-item-scope';
+import { scopeDataSourceRequest } from '../../../_lib/adx-data-source';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -58,8 +59,8 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   }
 
   // LAYER 2 — bound before any ADX call, including the table discovery probe.
-  const scoped = await scopeAdxDatabase(guard.ctx.item, body?.database);
-  if (!scoped.ok) return NextResponse.json({ ok: false, error: scoped.error }, { status: scoped.status });
+  const scoped = await scopeDataSourceRequest(guard.ctx, body);
+  if (scoped.res) return scoped.res;
   const db: AdxScopedDatabase = scoped.database;
   try {
     const { nodeTables, edgeTables } = await discoverGraphTables(db);

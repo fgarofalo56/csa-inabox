@@ -13,6 +13,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth/session';
 import { loadOwnedItem, updateOwnedItem, deleteOwnedItem } from '../../_lib/item-crud';
 import { apiServerError } from '@/lib/api/respond';
+import { resolveItemDatabase } from '../../_lib/adx-item-scope';
+import { migrateLegacySourceDecls } from '../../_lib/adx-data-source';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -27,11 +29,26 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string
   try {
     const item = await loadOwnedItem(id, ITEM_TYPE, s.claims.oid);
     if (!item) return NextResponse.json({ error: 'not found' }, { status: 404 });
+    // #5614 item 6c: older saves stored a source DATABASE NAME per node/edge. Map
+    // each at read time to the unique authorized same-workspace item that owns it
+    // (persisted as `sourceItemId` on the next save); no unique owner ->
+    // `needsRepick`, rendered as a guided state, not an error.
+    let state: Record<string, any> = (item.state || {}) as Record<string, any>;
+    if (Array.isArray(state.nodes) || Array.isArray(state.edges)) {
+      try {
+        const own = resolveItemDatabase(item);
+        state = {
+          ...state,
+          ...(Array.isArray(state.nodes) ? { nodes: await migrateLegacySourceDecls(s, item.workspaceId, own, state.nodes) } : {}),
+          ...(Array.isArray(state.edges) ? { edges: await migrateLegacySourceDecls(s, item.workspaceId, own, state.edges) } : {}),
+        };
+      } catch { /* leave stored state as-is: materialize refuses a raw name */ }
+    }
     return NextResponse.json({
       id: item.id,
       displayName: item.displayName,
       description: item.description,
-      state: item.state || {},
+      state,
       updatedAt: item.updatedAt || null,
     });
   } catch (e: any) {

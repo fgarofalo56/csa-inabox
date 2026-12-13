@@ -72,16 +72,35 @@ const SIBLING: any = {
   state: { database: SIBLING_DB, provisioning: { status: 'created', secondaryIds: { database: SIBLING_DB } } },
 };
 
-const cosmos = vi.hoisted(() => ({ byId: [] as any[], byWorkspace: [] as any[] }));
+/** A KQL database item of the SAME workspace with its own dedicated database. */
+const KQL_DB = 'kqldb_dedicated';
+const KQL: any = {
+  id: 'kql-1', itemType: 'kql-database', workspaceId: 'ws-1', displayName: 'Telemetry',
+  state: { databaseName: KQL_DB, provisioning: { status: 'created', secondaryIds: { database: KQL_DB } } },
+};
+/** The same shape in ANOTHER workspace: a cross-workspace reference must be refused. */
+const KQL_OTHER_WS: any = {
+  ...KQL, id: 'kql-x', workspaceId: 'ws-2', displayName: 'Other',
+  state: { databaseName: 'kqldb_other', provisioning: { status: 'created', secondaryIds: { database: 'kqldb_other' } } },
+};
+
+const cosmos = vi.hoisted(() => ({ byId: [] as any[], byWorkspace: [] as any[], sources: [] as any[] }));
 vi.mock('@/lib/azure/cosmos-client', () => ({
   itemsContainer: async () => ({
     items: {
       query: (spec: any) => ({
-        fetchAll: async () => ({
-          resources: String(spec?.query || '').includes('c.workspaceId')
-            ? cosmos.byWorkspace
-            : cosmos.byId,
-        }),
+        fetchAll: async () => {
+          const params: any[] = spec?.parameters || [];
+          const types: string[] | undefined = params.find((p) => p.name === '@types')?.value;
+          const idParam = params.find((p) => p.name === '@id');
+          // A data-source lookup (#5614 item 6c): by id AND item type, over the
+          // KQL database / eventhouse items.
+          if (types && idParam) return { resources: cosmos.sources.filter((x) => x.id === idParam.value && types.includes(x.itemType)) };
+          if (String(spec?.query || '').includes('c.workspaceId')) {
+            return { resources: types ? cosmos.byWorkspace.filter((x) => types.includes(x.itemType)) : cosmos.byWorkspace };
+          }
+          return { resources: cosmos.byId };
+        },
       }),
     },
   }),
@@ -158,7 +177,8 @@ beforeEach(() => {
   } as any);
   tapestry.isSafeId.mockImplementation((v: string) => /^[A-Za-z0-9_\-.]+$/.test(v));
   cosmos.byId = [ITEM];
-  cosmos.byWorkspace = [ITEM, SIBLING];
+  cosmos.byWorkspace = [ITEM, SIBLING, KQL];
+  cosmos.sources = [KQL, KQL_OTHER_WS];
 });
 
 describe.each(PANES)('tapestry [id]/%s', (name, handler) => {
@@ -178,11 +198,59 @@ describe.each(PANES)('tapestry [id]/%s', (name, handler) => {
     expect(guard.authorizeItemWorkspace).toHaveBeenCalledWith(SESSION, EXPECTED_READ_GUARD);
   });
 
-  it(`${name} refuses a foreign database`, async () => {
+  it(`${name} refuses a raw database NAME (a foreign one) with 0 ADX calls`, async () => {
     const res = await handler(req({ analysis: 'pattern', database: VICTIM_DB }), ctx);
+    // Breaks if a body-named database is honoured again: 200 and a query on victimdb.
     expect(res.status).toBe(400);
-    expect((await res.json()).error).toMatch(/cannot be selected here/i);
+    expect((await res.json()).error).toMatch(/database name is not accepted/i);
     expect(kusto.executeQuery).not.toHaveBeenCalled();
+    expect(tapestry.discoverGraphTables).not.toHaveBeenCalled();
+  });
+
+  it(`${name} refuses even the item's OWN database when named as a raw string`, async () => {
+    const res = await handler(req({ analysis: 'pattern', database: DEFAULT_DB }), ctx);
+    // A name is never a data source, whoever owns it: breaks if equality-with-own is re-admitted.
+    expect(res.status).toBe(400);
+    expect(tapestry.discoverGraphTables).not.toHaveBeenCalled();
+  });
+
+  it(`${name}: an authorized sibling KQL ITEM reference runs on THAT item's resolved database`, async () => {
+    const res = await handler(req({ analysis: 'pattern', dataSourceItemId: 'kql-1' }), ctx);
+    expect(res.status).toBe(200);
+    // Breaks if the item id were ignored (the tapestry's own DEFAULT_DB) or the name were not resolved.
+    expect(tapestry.discoverGraphTables).toHaveBeenCalledWith(KQL_DB);
+    expect((await res.json()).database).toBe(KQL_DB);
+  });
+
+  it(`${name}: a KQL item the caller is NOT authorized on is a 403 naming the item id, 0 ADX calls`, async () => {
+    const { NextResponse } = await import('next/server');
+    guard.authorizeItemWorkspace.mockImplementation((async (_s: any, o: any) =>
+      (o.itemType === 'kql-database'
+        ? NextResponse.json({ ok: false, error: 'workspace not found' }, { status: 404 })
+        : null)) as any);
+    const res = await handler(req({ analysis: 'pattern', dataSourceItemId: 'kql-1' }), ctx);
+    // Breaks if the per-item authorization is dropped: 200 and a query on kqldb_dedicated.
+    expect(res.status).toBe(403);
+    const err = (await res.json()).error as string;
+    expect(err).toContain('"kql-1"');
+    expect(err).not.toContain(KQL_DB);
+    expect(tapestry.discoverGraphTables).not.toHaveBeenCalled();
+    expect(kusto.executeQuery).not.toHaveBeenCalled();
+  });
+
+  it(`${name}: a KQL item of ANOTHER workspace is refused (403), 0 ADX calls`, async () => {
+    const res = await handler(req({ analysis: 'pattern', dataSourceItemId: 'kql-x' }), ctx);
+    // Breaks if the workspace comparison is dropped: 200 on kqldb_other.
+    expect(res.status).toBe(403);
+    expect((await res.json()).error).toMatch(/different workspace/i);
+    expect(tapestry.discoverGraphTables).not.toHaveBeenCalled();
+  });
+
+  it(`${name}: an unknown KQL item id is a 404 naming the id, never the default database`, async () => {
+    const res = await handler(req({ analysis: 'pattern', dataSourceItemId: 'nope-9' }), ctx);
+    expect(res.status).toBe(404);
+    expect((await res.json()).error).toContain('"nope-9"');
+    expect(tapestry.discoverGraphTables).not.toHaveBeenCalled();
   });
 
   it('the binding happens BEFORE the discovery probe', async () => {
@@ -286,35 +354,34 @@ describe('[id]/databases — the picker and the panes agree by construction', ()
     expect(guard.authorizeItemWorkspace).toHaveBeenCalledWith(SESSION, EXPECTED_READ_GUARD);
   });
 
-  it('lists the workspace scope, never the cluster', async () => {
+  it('lists the workspace KQL ITEMS by id and name, never a database name', async () => {
     const res = await databasesGET(req({}), ctx);
     expect(res.status).toBe(200);
     const j = await res.json();
-    const names = j.databases.map((d: any) => d.name);
-    // A sibling's database is not offered: the database is the item's own (#5614).
-    expect(names).toEqual([DEFAULT_DB]);
-    expect(names).not.toContain(VICTIM_DB);
-    expect(j.defaultDatabase).toBe(DEFAULT_DB);
+    // Exactly the one KQL database item of ws-1: not the tapestry, not the
+    // graph-model sibling, not the ws-2 item.
+    expect(j.items).toEqual([{ id: 'kql-1', displayName: 'Telemetry', itemType: 'kql-database' }]);
+    expect(JSON.stringify(j)).not.toContain(KQL_DB);
+    expect(JSON.stringify(j)).not.toContain(VICTIM_DB);
   });
 
-  it('offers ONLY databases the panes accept — every option round-trips', async () => {
-    const offered = (await (await databasesGET(req({}), ctx)).json())
-      .databases.map((d: any) => d.name);
-    expect(offered.length).toBeGreaterThan(0);
-    for (const db of offered) {
+  it('every option the picker offers round-trips through every pane', async () => {
+    const offered = (await (await databasesGET(req({}), ctx)).json()).items.map((d: any) => d.id);
+    expect(offered).toEqual(['kql-1']);
+    for (const itemId of offered) {
       for (const [, handler] of PANES) {
-        const res = await handler(req({ analysis: 'pattern', database: db }), ctx);
+        const res = await handler(req({ analysis: 'pattern', dataSourceItemId: itemId }), ctx);
         expect(res.status).toBe(200);
       }
     }
   });
 
-  it('and does NOT offer one they refuse', async () => {
-    const offered = (await (await databasesGET(req({}), ctx)).json())
-      .databases.map((d: any) => d.name);
-    expect(offered).not.toContain(VICTIM_DB);
-    const res = await linkPOST(req({ analysis: 'pattern', database: VICTIM_DB }), ctx);
-    expect(res.status).toBe(400);
+  it('a denied workspace gets an empty picker, not another workspace\'s items', async () => {
+    const { NextResponse } = await import('next/server');
+    guard.authorizeItemWorkspace.mockImplementation((async (_s: any, o: any) =>
+      (o.itemType === 'kql-database' ? NextResponse.json({ ok: false }, { status: 404 }) : null)) as any);
+    const j = await (await databasesGET(req({}), ctx)).json();
+    expect(j.items).toEqual([]);
   });
 
   it('surfaces the ADX config gate rather than an empty picker', async () => {

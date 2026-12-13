@@ -52,6 +52,11 @@ const ITEM: any = {
   displayName: 'Fraud graph',
   state: { database: OWN_DB, provisioning: { status: 'created', secondaryIds: { database: OWN_DB } } },
 };
+/** A KQL database item in ANOTHER workspace. */
+const OTHER_WS: any = {
+  id: 'kql-x', itemType: 'kql-database', workspaceId: 'ws-2', displayName: 'Elsewhere',
+  state: { databaseName: 'elsedb', provisioning: { status: 'created', secondaryIds: { database: 'elsedb' } } },
+};
 const SIBLING: any = {
   id: 'kql-9',
   itemType: 'kql-database',
@@ -60,16 +65,21 @@ const SIBLING: any = {
   state: { databaseName: SIBLING_DB, provisioning: { status: 'created', secondaryIds: { database: SIBLING_DB } } },
 };
 
-const cosmos = vi.hoisted(() => ({ byId: [] as any[], byWorkspace: [] as any[] }));
+const cosmos = vi.hoisted(() => ({ byId: [] as any[], byWorkspace: [] as any[], sources: [] as any[] }));
 vi.mock('@/lib/azure/cosmos-client', () => ({
   itemsContainer: async () => ({
     items: {
       query: (spec: any) => ({
-        fetchAll: async () => ({
-          resources: String(spec?.query || '').includes('c.workspaceId')
-            ? cosmos.byWorkspace
-            : cosmos.byId,
-        }),
+        fetchAll: async () => {
+          const params: any[] = spec?.parameters || [];
+          const types: string[] | undefined = params.find((x) => x.name === '@types')?.value;
+          const idParam = params.find((x) => x.name === '@id');
+          if (types && idParam) return { resources: cosmos.sources.filter((x) => x.id === idParam.value && types.includes(x.itemType)) };
+          if (String(spec?.query || '').includes('c.workspaceId')) {
+            return { resources: types ? cosmos.byWorkspace.filter((x) => types.includes(x.itemType)) : cosmos.byWorkspace };
+          }
+          return { resources: cosmos.byId };
+        },
       }),
     },
   }),
@@ -126,6 +136,7 @@ beforeEach(() => {
   );
   cosmos.byId = [ITEM];
   cosmos.byWorkspace = [ITEM, SIBLING];
+  cosmos.sources = [SIBLING, OTHER_WS];
 });
 
 describe('layer 1 — caller authorization', () => {
@@ -153,67 +164,72 @@ describe('layer 1 — caller authorization', () => {
   });
 });
 
-describe('layer 2 — the addressable set is the workspace, not the cluster', () => {
-  it('the database list is the WORKSPACE’s, never `.show databases`', async () => {
+describe('layer 2 — a source is a KQL ITEM of this workspace, never a database name', () => {
+  it('the picker lists KQL ITEMS (id + name) of the workspace — no database names, no cluster enumeration', async () => {
     const res = await GET(req(), ctx);
     expect(res.status).toBe(200);
     const j = await res.json();
-    const names = j.databases.map((d: any) => d.name);
-    // A sibling database is not offered: the database is the item's own (#5614).
-    expect(names).toEqual([OWN_DB]);
-    expect(names).not.toContain(SIBLING_DB);
-    expect(names).not.toContain(VICTIM_DB);
+    expect(j.items).toEqual([{ id: 'kql-9', displayName: 'Sales', itemType: 'kql-database' }]);
+    expect(JSON.stringify(j)).not.toContain(SIBLING_DB);
+    expect(JSON.stringify(j)).not.toContain(VICTIM_DB);
     // The cluster enumeration must not merely be filtered — it must not RUN.
     expect(kusto.listDatabases).not.toHaveBeenCalled();
   });
 
-  it('refuses listing tables in a foreign database', async () => {
+  it('refuses a raw ?database= NAME (a foreign one) — no ADX call', async () => {
     const res = await GET(req({ database: VICTIM_DB }), ctx);
+    // Breaks if ?database= is honoured again: 200 and `.show tables` on victimdb.
     expect(res.status).toBe(400);
-    expect((await res.json()).error).toMatch(/cannot be selected here/i);
+    expect((await res.json()).error).toMatch(/database name is not accepted/i);
     expect(kusto.listTables).not.toHaveBeenCalled();
   });
 
-  it('refuses the COLUMN schema of a foreign table', async () => {
+  it('refuses the COLUMN schema of a foreign table named through ?database=', async () => {
     const res = await GET(req({ database: VICTIM_DB, table: 'Secrets' }), ctx);
     expect(res.status).toBe(400);
     expect(kusto.getTableSchema).not.toHaveBeenCalled();
   });
 
-  it('the picker and [id]/materialize admit the SAME set', async () => {
-    // materialize binds `sourceDatabase` with scopeAdxDatabase over
-    // workspaceAdxScope(item); anything this picker offers must therefore be
-    // accepted there, and anything it refuses must be refused there too.
-    const offered = (await (await GET(req(), ctx)).json()).databases.map((d: any) => d.name);
-    for (const db of offered) {
-      const res = await GET(req({ database: db }), ctx);
-      expect(res.status).toBe(200);
-    }
-    expect(offered).not.toContain(VICTIM_DB);
+  it('lists tables of an AUTHORIZED sibling kql-database ITEM, resolved server-side (#5614 item 6c)', async () => {
+    const res = await GET(req({ item: 'kql-9' }), ctx);
+    expect(res.status).toBe(200);
+    // Breaks if ?item= were ignored (own tables) or not resolved to the sibling's database.
+    expect(kusto.listTables).toHaveBeenCalledWith(SIBLING_DB);
+    expect((await res.json()).tables.map((t: any) => t.name)).toEqual(['Orders']);
+  });
+
+  it('an item the caller is NOT authorized on is a 403 naming the item id; no ADX call', async () => {
+    const { NextResponse } = await import('next/server');
+    guard.authorizeItemWorkspace.mockImplementation((async (_s: any, o: any) =>
+      (o.itemType === 'kql-database' ? NextResponse.json({ ok: false }, { status: 404 }) : null)) as any);
+    const res = await GET(req({ item: 'kql-9', table: 'Orders' }), ctx);
+    expect(res.status).toBe(403);
+    expect((await res.json()).error).toContain('"kql-9"');
+    expect(kusto.listTables).not.toHaveBeenCalled();
+    expect(kusto.getTableSchema).not.toHaveBeenCalled();
+  });
+
+  it('an item of ANOTHER workspace is refused (403); no ADX call', async () => {
+    const res = await GET(req({ item: 'kql-x' }), ctx);
+    expect(res.status).toBe(403);
+    expect((await res.json()).error).toMatch(/different workspace/i);
+    expect(kusto.listTables).not.toHaveBeenCalled();
   });
 });
 
 describe('a legitimate owner still succeeds', () => {
-  it('lists the graph model’s own tables', async () => {
-    const res = await GET(req({ database: OWN_DB }), ctx);
+  it('lists the graph model’s own tables (?own=1)', async () => {
+    const res = await GET(req({ own: '1' }), ctx);
     expect(res.status).toBe(200);
     const j = await res.json();
     expect(j.database).toBe(OWN_DB);
     expect(j.tables.map((t: any) => t.name)).toEqual(['Node_Person', 'Edge_Knows']);
   });
 
-  it('does NOT read columns from a SIBLING kql-database: its database stays isolated (#5614)', async () => {
-    const res = await GET(req({ database: SIBLING_DB, table: 'Orders' }), ctx);
-    // Breaks if sibling admission is restored: 200 with the sibling's columns.
-    expect(res.status).toBe(400);
-    expect(kusto.getTableSchema).not.toHaveBeenCalled();
-  });
-
-  it('an empty ?database resolves to the item’s own database', async () => {
-    const res = await GET(req({ database: '' }), ctx);
+  it('reads the column schema of a sibling ITEM table', async () => {
+    const res = await GET(req({ item: 'kql-9', table: 'Orders' }), ctx);
     expect(res.status).toBe(200);
-    // Empty is the "list databases" branch, and it must still be scoped.
-    expect((await res.json()).databases.map((d: any) => d.name)).not.toContain(VICTIM_DB);
+    expect(kusto.getTableSchema).toHaveBeenCalledWith(SIBLING_DB, 'Orders');
   });
 
   it('the ADX config gate still short-circuits before any authorization leak', async () => {

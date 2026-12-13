@@ -5,7 +5,7 @@
  *     Cosmos activator item (the Azure-native default store).
  *
  * POST /api/items/kql-dashboard/[id]/activator  body:
- *   { ruleName?, tileTitle, tileKql, dataSourceId?, database?,
+ *   { ruleName?, tileTitle, tileKql, dataSourceId?,
  *     fireOn?: 'rows' | 'condition', property?, operator?, threshold?,
  *     evaluationFrequency?, windowSize?, severity?, action?: { target },
  *     parameters?, timeRange?, baseQueries?, dataSources? }
@@ -38,10 +38,10 @@ import {
 import { MonitorNotConfiguredError, MonitorError } from '@/lib/azure/monitor-client';
 import { monitorGate, type MonitorGateBodies } from '@/lib/azure/monitor-gate';
 import { KustoError, resolveDashboardDatabase, type KustoItem } from '@/lib/azure/kusto-client';
-import { buildTileKql, resolveTileDatabase, sanitizeModel } from '@/lib/azure/kql-dashboard-model';
+import { buildTileKql, resolveTileSource, sanitizeModel } from '@/lib/azure/kql-dashboard-model';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 import { apiError } from '@/lib/api/respond';
-import { dashboardDatabaseScope, refuseDashboardDatabase } from '../../../_lib/kql-dashboard-scope';
+import { refuseDashboardSource, refuseRawDatabaseName, resolveDashboardSources } from '../../../_lib/kql-dashboard-scope';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -146,9 +146,12 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   const state = { ...((dash.state || {}) as Record<string, unknown>) };
   const dashName = dash.displayName || 'Real-Time Dashboard';
 
-  // Resolve the tile's database exactly like /run does: explicit tile override
-  // → bound data source → the dashboard's resolved database (which follows a
-  // bundle-provisioned sibling kql-database when present).
+  // Resolve the tile's database exactly like /run does: the bound data source
+  // (an ITEM id, authorized + resolved server-side) → the dashboard's resolved
+  // database (which follows a bundle-provisioned sibling kql-database when
+  // present). A database name in the body is refused (#5614 item 6c).
+  const rawName = refuseRawDatabaseName(body);
+  if (rawName) return rawName;
   const model = sanitizeModel({
     tiles: [],
     dataSources: body?.dataSources,
@@ -157,24 +160,14 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     timeRange: body?.timeRange,
   });
   const fallbackDb = await resolveDashboardDatabase(dash as unknown as KustoItem);
-  const database = resolveTileDatabase(
-    {
-      title: tileTitle,
-      kql: tileKqlRaw,
-      viz: 'table',
-      database: typeof body?.database === 'string' ? body.database : undefined,
-      dataSourceId: typeof body?.dataSourceId === 'string' ? body.dataSourceId : undefined,
-    },
-    model.dataSources,
+  const resolvedSources = await resolveDashboardSources(session, dash, model.dataSources);
+  const src = resolveTileSource(
+    { dataSourceId: typeof body?.dataSourceId === 'string' ? body.dataSourceId : undefined },
+    resolvedSources,
     fallbackDb,
   );
-  // #5614: the rule's database must be bound to this dashboard's workspace.
-  const refusedDb = refuseDashboardDatabase(database, await dashboardDatabaseScope(dash, fallbackDb));
-  if (refusedDb) return refusedDb;
-  const boundSource = typeof body?.dataSourceId === 'string'
-    ? model.dataSources.find((d) => d.id === body.dataSourceId)
-    : undefined;
-  const adxClusterUri = boundSource?.clusterUri;
+  if (!src.ok) return refuseDashboardSource(src) as NextResponse;
+  const database = src.database;
 
   // Substitute base queries + parameters + the global time range so the rule's
   // KQL is self-contained (relative ago() bounds stay meaningful per tick).
@@ -235,7 +228,6 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       action,
       sourceKind: 'adx',
       adxDatabase: database,
-      ...(adxClusterUri ? { adxClusterUri } : {}),
     });
   } catch (e: any) {
     return monitorGate(e, monitorGateBodies) || NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });

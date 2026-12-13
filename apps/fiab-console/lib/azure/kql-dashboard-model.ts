@@ -42,10 +42,22 @@ export interface DashboardDataSource {
   id: string;
   /** Friendly name shown in the picker. */
   name: string;
-  /** Kusto database the source resolves to. */
-  database: string;
-  /** Optional cluster URI override; defaults to the Loom shared cluster. */
-  clusterUri?: string;
+  /**
+   * The KQL database / eventhouse ITEM this source reads (#5614 item 6c). The
+   * server authorizes the caller on this item and resolves its database; a
+   * database NAME is never accepted from a request.
+   */
+  itemId?: string;
+  /**
+   * LEGACY: a database name written by older saves. Honoured ONLY when read from
+   * stored state (`sanitizeModel(..., { legacyNames: true })`), where the server
+   * maps it to an item; stripped from every request body.
+   */
+  database?: string;
+  /** Display-only: the legacy name a source could not be mapped from. Never resolved. */
+  legacyDatabase?: string;
+  /** True when a legacy source has no unique authorized owner: re-pick the item. */
+  needsRepick?: boolean;
 }
 
 export type ParamType =
@@ -541,22 +553,28 @@ export function buildTileKql(
 
 const DEFAULT_DB = process.env.LOOM_KUSTO_DEFAULT_DB || 'loomdb-default';
 
+/** A data source after the server resolved (or refused) its item reference. */
+export type ResolvedDataSource =
+  | { ok: true; database: string }
+  | { ok: false; status: number; error: string };
+
 /**
- * Resolve the database a tile executes against: explicit `database` override,
- * else the bound data source, else the item's resolved database, else the
- * cluster default.
+ * Which database a tile executes against. The tile's bound data source must
+ * have been resolved server-side from its ITEM id (`resolved`, keyed by data
+ * source id); an unresolved or refused source is an error, never the fallback.
+ * A tile with no data source runs on the dashboard's own resolved database.
+ * `tile.database` (legacy) is NOT read here: a database name never decides it.
  */
-export function resolveTileDatabase(
-  tile: DashboardTile,
-  dataSources: DashboardDataSource[],
+export function resolveTileSource(
+  tile: Pick<DashboardTile, 'dataSourceId'>,
+  resolved: Record<string, ResolvedDataSource>,
   fallback: string,
-): string {
-  if (tile.database && tile.database.trim()) return tile.database.trim();
+): ResolvedDataSource {
   if (tile.dataSourceId) {
-    const ds = (dataSources || []).find((d) => d.id === tile.dataSourceId);
-    if (ds?.database) return ds.database;
+    const r = resolved[tile.dataSourceId];
+    return r ?? { ok: false, status: 404, error: `Data source "${tile.dataSourceId}" is not defined on this dashboard; re-pick the tile's data source.` };
   }
-  return fallback || DEFAULT_DB;
+  return { ok: true, database: fallback || DEFAULT_DB };
 }
 
 /**
@@ -570,14 +588,20 @@ export function resolveTilePageId(tile: { pageId?: string }, pages: DashboardPag
 }
 
 /** Coerce arbitrary input into a clean DashboardModel (PUT body / JSON edit). */
-export function sanitizeModel(input: any): DashboardModel {
+export function sanitizeModel(input: any, opts: { legacyNames?: boolean } = {}): DashboardModel {
+  // #5614 item 6c: a database NAME is accepted only from STORED state, where the
+  // server maps it to an item. From a request body it is dropped here, so no
+  // caller-supplied name can reach a data-source resolver.
+  const legacy = opts.legacyNames === true;
   const sources: DashboardDataSource[] = Array.isArray(input?.dataSources)
     ? input.dataSources
         .map((d: any): DashboardDataSource => ({
           id: String(d?.id || '').slice(0, 80) || crypto.randomUUID(),
           name: String(d?.name || 'Source').slice(0, 120),
-          database: String(d?.database || DEFAULT_DB).slice(0, 200),
-          clusterUri: d?.clusterUri ? String(d.clusterUri).slice(0, 300) : undefined,
+          itemId: d?.itemId ? String(d.itemId).slice(0, 200) : undefined,
+          database: legacy && d?.database ? String(d.database).slice(0, 200) : undefined,
+          legacyDatabase: d?.legacyDatabase ? String(d.legacyDatabase).slice(0, 200) : undefined,
+          needsRepick: d?.needsRepick === true && !d?.itemId ? true : undefined,
         }))
         .slice(0, 25)
     : [];
@@ -611,7 +635,7 @@ export function sanitizeModel(input: any): DashboardModel {
           markdown: t?.markdown != null && String(t.markdown).trim() ? String(t.markdown) : undefined,
           pageId: t?.pageId ? String(t.pageId).slice(0, 80) : undefined,
           dataSourceId: t?.dataSourceId ? String(t.dataSourceId).slice(0, 80) : undefined,
-          database: t?.database ? String(t.database).slice(0, 200) : undefined,
+          database: legacy && t?.database ? String(t.database).slice(0, 200) : undefined,
           w: clampInt(t?.w, 1, 12),
           h: clampInt(t?.h, 1, 8),
           conditionalRules: sanitizeConditionalRules(t?.conditionalRules),

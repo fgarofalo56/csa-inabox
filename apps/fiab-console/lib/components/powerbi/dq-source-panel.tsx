@@ -66,6 +66,11 @@ export function DqSourcePanel({
   const [sourceType, setSourceType] = useState<DqSourceType>('synapse-serverless');
   const [server, setServer] = useState('');
   const [database, setDatabase] = useState('');
+  // An ADX source is bound to a KQL database / eventhouse ITEM (#5614 item 6c):
+  // the id is sent; the server authorizes the caller on it and resolves the database.
+  const [kqlItemId, setKqlItemId] = useState('');
+  const [kqlItems, setKqlItems] = useState<Array<{ id: string; displayName: string }>>([]);
+  const [needsRepick, setNeedsRepick] = useState<string | null>(null);
   const [secretRef, setSecretRef] = useState('');
   const [tables, setTables] = useState<string[]>([]);
   const [selected, setSelected] = useState<string[]>([]);
@@ -90,6 +95,7 @@ export function DqSourcePanel({
         const c = body.config as DqConfig;
         setConfig(c);
         setSourceType(c.sourceType); setServer(c.server || ''); setDatabase(c.database || '');
+        setKqlItemId((c as any).kqlItemId || ''); setNeedsRepick((c as any).needsRepick ? String((c as any).legacyDatabase || '') || 'unknown' : null);
         setSecretRef(c.secretRef || ''); setSelected(Array.isArray(c.tables) ? c.tables : []);
       }
     } catch { /* silent — no prior config */ }
@@ -97,13 +103,26 @@ export function DqSourcePanel({
 
   useEffect(() => { if (datasetId && itemId) loadConfig(); }, [datasetId, itemId, loadConfig]);
 
+  // The ADX source picker: KQL database / eventhouse items of this workspace.
+  useEffect(() => {
+    if (sourceType !== 'adx' || !datasetId || !itemId) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const body = await clientFetch(`${base}&sources=1`).then(readJson);
+        if (!cancelled && body?.ok && Array.isArray(body.items)) setKqlItems(body.items);
+      } catch { /* the picker stays empty */ }
+    })();
+    return () => { cancelled = true; };
+  }, [sourceType, datasetId, itemId, base]);
+
   const call = useCallback(async (action: 'test' | 'tables' | 'apply', extra?: Record<string, unknown>) => {
     const body = await clientFetch(base, {
       method: 'PUT', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ action, sourceType, server: server.trim(), database: database.trim(), secretRef: secretRef.trim() || undefined, ...extra }),
+      body: JSON.stringify({ action, sourceType, server: server.trim(), ...(sourceType === 'adx' ? { kqlItemId: kqlItemId || undefined } : { database: database.trim() }), secretRef: secretRef.trim() || undefined, ...extra }),
     }).then(readJson);
     return body;
-  }, [base, sourceType, server, database, secretRef]);
+  }, [base, sourceType, server, database, kqlItemId, secretRef]);
 
   const testConnection = useCallback(async () => {
     setBusy('test'); setTestMsg(null); setGate(null);
@@ -176,9 +195,25 @@ export function DqSourcePanel({
         <Field label={needsServer ? 'Server FQDN (required)' : 'Server / cluster (optional — uses env-bound default)'} style={{ minWidth: 320 }}>
           <Input value={server} onChange={(_, d) => setServer(d.value)} placeholder={sourceType === 'adx' ? 'adx-cluster.eastus2.kusto.windows.net' : 'workspace-ondemand.sql.azuresynapse.net'} />
         </Field>
-        <Field label={sourceType === 'adx' ? 'Database (optional)' : 'Database / pool (optional)'} style={{ minWidth: 200 }}>
-          <Input value={database} onChange={(_, d) => setDatabase(d.value)} placeholder={sourceType === 'adx' ? 'loomdb-default' : 'master'} />
-        </Field>
+        {sourceType === 'adx' ? (
+          <Field
+            label="KQL database or eventhouse (optional)" style={{ minWidth: 240 }}
+            hint={needsRepick ? `Pick the source again${needsRepick !== 'unknown' ? ` (this config was saved against "${needsRepick}")` : ''}. Blank = this model's own database.` : 'Blank = this model\'s own database.'}
+          >
+            <Select
+              value={kqlItemId}
+              onChange={(_, d) => { setKqlItemId(d.value); setNeedsRepick(null); setTables([]); }}
+              aria-label="KQL database or eventhouse item"
+            >
+              <option value="">This model&apos;s own database</option>
+              {kqlItems.map((k) => <option key={k.id} value={k.id}>{k.displayName}</option>)}
+            </Select>
+          </Field>
+        ) : (
+          <Field label="Database / pool (optional)" style={{ minWidth: 200 }}>
+            <Input value={database} onChange={(_, d) => setDatabase(d.value)} placeholder="master" />
+          </Field>
+        )}
       </div>
 
       <div className={s.row}>

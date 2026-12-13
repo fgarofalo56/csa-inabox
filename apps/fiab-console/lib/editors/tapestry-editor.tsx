@@ -116,17 +116,14 @@ export function TapestryEditor({ item, id }: { item: FabricItemType; id: string 
   // Shared filter — cross-pane. A clicked graph node or a typed seed id flows
   // to the geo/timeline runs that follow.
   const [seedId, setSeedId] = useState<string>('');
+  // The picked data source: a KQL database / eventhouse ITEM id ("" = this item's own database).
   const [database, setDatabase] = useState<string>('');
 
-  // ADX database picker (GHSA-v2g8-gp3r-rg4r). This WAS a free-text `<Input>`
-  // hinted "Defaults to LOOM_KUSTO_DEFAULT_DB". Once the three panes bind the
-  // database to the item's workspace scope, any typed value outside that scope
-  // is refused — so a text box would 403 on its own documented use, which is the
-  // exact picker/consumer mismatch the graph-model source-schema fix removed.
-  // The options come from `[id]/databases`, which returns the SAME
-  // `workspaceAdxScope(item)` the panes admit. Blank = the item's own default.
-  const [dbOptions, setDbOptions] = useState<string[]>([]);
-  const [dbDefault, setDbDefault] = useState<string>('');
+  // Data-source picker (#5614 item 6c). The options are the KQL database /
+  // eventhouse ITEMS of this workspace from `[id]/databases`; the pick is stored
+  // as an item id and the panes authorize + resolve it server-side. A database
+  // name is never sent. Blank = this item's own database.
+  const [dbOptions, setDbOptions] = useState<Array<{ id: string; displayName: string }>>([]);
 
   useEffect(() => {
     if (!id || id === 'new') return;
@@ -136,8 +133,7 @@ export function TapestryEditor({ item, id }: { item: FabricItemType; id: string 
         const r = await clientFetch(`/api/items/tapestry/${id}/databases`);
         const j = await r.json();
         if (cancelled || !j?.ok) return;
-        setDbOptions((j.databases || []).map((d: { name: string }) => d.name));
-        setDbDefault(String(j.defaultDatabase || ''));
+        setDbOptions((j.items || []).filter((d: { id?: string }) => d?.id));
       } catch {
         /* the panes still run on the item's own default with `database` blank */
       }
@@ -167,7 +163,7 @@ export function TapestryEditor({ item, id }: { item: FabricItemType; id: string 
   // When unset the vector overlay still renders (GCC-High / IL5 fallback).
   const { mapsEnabled } = useMapsConfig();
 
-  const dbBody = useMemo(() => (database.trim() ? { database: database.trim() } : {}), [database]);
+  const dbBody = useMemo(() => (database.trim() ? { dataSourceItemId: database.trim() } : {}), [database]);
 
   const runLink = useCallback(async () => {
     setLinkLoading(true); setLinkResult(null);
@@ -300,19 +296,17 @@ export function TapestryEditor({ item, id }: { item: FabricItemType; id: string 
           </Caption1>
           <Divider />
           <Field
-            label={<InfoLabel info="Which ADX (Azure Data Explorer) database to query. The list is the databases bound to items in THIS workspace — the same set the Link/Geo/Timeline panes accept, so every option here works. Leave on the default to use this item's own database.">ADX database</InfoLabel>}
-            hint={dbDefault ? `Default: ${dbDefault}` : 'Workspace-bound databases only.'}
+            label={<InfoLabel info="Which KQL database or eventhouse to query. The list is the KQL items in THIS workspace you can use; the server authorizes you on the one you pick and resolves its database. Leave on the default to use this item's own database.">Data source</InfoLabel>}
+            hint="KQL database or eventhouse items in this workspace."
           >
             <Dropdown
-              value={database || `${dbDefault || 'default'} (default)`}
+              value={database ? (dbOptions.find((n) => n.id === database)?.displayName || database) : 'This item (default)'}
               selectedOptions={[database]}
               onOptionSelect={(_, d) => setDatabase(d.optionValue === '' ? '' : String(d.optionValue ?? ''))}
             >
-              <Option value="" text={`${dbDefault || 'default'} (default)`}>
-                {`${dbDefault || 'default'} (default)`}
-              </Option>
-              {dbOptions.filter((n) => n !== dbDefault).map((n) => (
-                <Option key={n} value={n} text={n}>{n}</Option>
+              <Option value="" text="This item (default)">This item (default)</Option>
+              {dbOptions.map((n) => (
+                <Option key={n.id} value={n.id} text={n.displayName}>{n.displayName}</Option>
               ))}
             </Dropdown>
           </Field>

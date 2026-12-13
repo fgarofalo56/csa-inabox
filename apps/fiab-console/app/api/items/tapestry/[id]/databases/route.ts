@@ -1,30 +1,21 @@
 /**
  * GET /api/items/tapestry/[id]/databases
- *   → { ok, databases: [{ name }], defaultDatabase }
+ *   → { ok, items: [{ id, displayName, itemType }] }
  *
- * The addressable-database picker for the Tapestry editor's Link / Geo /
- * Timeline panes.
+ * The data-source picker for the Tapestry editor's Link / Geo / Timeline panes.
  *
- * WHY THIS ROUTE EXISTS — GHSA-v2g8-gp3r-rg4r. Binding the three tapestry panes
- * to `workspaceAdxScope` left the editor with the exact defect
- * `graph-model/[id]/source-schema` had just lost: its "ADX database (optional)"
- * control was a FREE-TEXT `<Input>` hinted "Defaults to LOOM_KUSTO_DEFAULT_DB",
- * so any value the user typed that is not bound to an ADX-backed item in that
- * workspace now returns 403 — the field 403s on its own documented use. Blank
- * still worked, so it was not a break, but "the picker offers choices its own
- * consumer would refuse" is the precise mismatch this advisory's remediation
- * keeps having to fix, and shipping the fix for one family while creating it in
- * another is not a fix.
- *
- * It returns exactly `workspaceAdxScope(item)` — the same set `[id]/link`,
- * `[id]/geo` and `[id]/timeline` admit, resolved through the same call — so
- * picker and consumer agree by construction rather than by review. It also
- * settles `loom_no_freeform_config`: a typed pick, not a text box.
+ * #5614 item 6c: a pane's data source is a KQL database / eventhouse ITEM of
+ * this workspace, referenced by id (`dataSourceItemId`). The panes authorize the
+ * caller on that item and resolve its database server-side, so this list is the
+ * workspace's data-source items the caller may use - names and ids only. A
+ * database name is neither listed here nor accepted by the panes. The route name
+ * is kept for the editor's existing fetch.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { defaultDatabase, kustoConfigGate } from '@/lib/azure/kusto-client';
+import { kustoConfigGate } from '@/lib/azure/kusto-client';
 import { apiServerError } from '@/lib/api/respond';
-import { guardAdxItemRequest, workspaceAdxScope } from '../../../_lib/adx-item-scope';
+import { guardAdxItemRequest } from '../../../_lib/adx-item-scope';
+import { listDataSourceItems } from '../../../_lib/adx-data-source';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -33,7 +24,7 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string
   try {
     const { id } = await ctx.params;
     // A picker over data the caller is already authorized to query, so shared
-    // read roles are admitted — matching the three panes it feeds.
+    // read roles are admitted - matching the three panes it feeds.
     const guard = await guardAdxItemRequest({
       itemId: id,
       itemType: 'tapestry',
@@ -51,15 +42,8 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string
       }, { status: 503 });
     }
 
-    // The workspace's OWN bound databases. `.show databases` is deliberately not
-    // called: enumerating the shared cluster is the disclosure this advisory is
-    // about, and the panes would refuse anything outside this set anyway.
-    const scope = await workspaceAdxScope(guard.ctx.item);
-    return NextResponse.json({
-      ok: true,
-      defaultDatabase: defaultDatabase(),
-      databases: [...scope].sort().map((name) => ({ name })),
-    });
+    const items = await listDataSourceItems(guard.ctx.session, guard.ctx.item.workspaceId);
+    return NextResponse.json({ ok: true, items });
   } catch (e) {
     return apiServerError(e);
   }
