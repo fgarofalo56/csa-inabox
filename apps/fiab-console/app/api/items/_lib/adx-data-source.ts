@@ -35,6 +35,7 @@ import {
   declaredDatabases,
   declaredForeignWorkspaceDatabase,
   declaredUnentitledDatabase,
+  recordedItemDatabase,
   resolveItemDatabase,
   type AdxItemContext,
   type AdxScopedDatabase,
@@ -112,7 +113,7 @@ export async function resolveDataSourceItem(
     return refuse(409, id, `Data source item "${id}" has no provisioning record for the database it names, so it cannot be used yet.`);
   }
   const database = resolveItemDatabase(item);
-  if (isPlatformDatabase(database)) {
+  if (isPlatformDatabase(database) || !recordedItemDatabase(item)) {
     // `unbound` lets a caller that may provision (auto-bind) bind the item's
     // own database and resolve again. This message states only what was found:
     // opening the item does not provision a database, so it does not say to.
@@ -151,7 +152,7 @@ export async function workspaceDataSourceItems(workspaceId: string): Promise<Wor
 
 /** Does `item`'s SERVER-OWNED record own database `name`? */
 function ownsDatabase(item: WorkspaceItem, name: string): boolean {
-  if (resolveItemDatabase(item) === name) return true;
+  if (recordedItemDatabase(item) === name) return true;
   return declaredDatabases(item).includes(name);
 }
 

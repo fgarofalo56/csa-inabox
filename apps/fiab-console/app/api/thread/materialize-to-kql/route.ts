@@ -57,6 +57,7 @@ import type { SessionPayload } from '@/lib/auth/session';
 import { pathSegments } from '@/app/api/lakehouse/_lib/item-scope';
 import { loadOwnedItem } from '../../items/_lib/item-crud';
 import { adxDatabaseOfLoadedItem } from '@/app/api/items/_lib/adx-loaded-item-db';
+import { recordedItemDatabase } from '@/app/api/items/_lib/adx-item-scope';
 import { isPlatformDatabase } from '@/lib/azure/kql-workspace-db';
 import { recordThreadEdge } from '@/lib/thread/thread-edges';
 import { lakehouseStorageWithheldFields, resolveLakehouseStorage } from '@/lib/azure/lakehouse-abfss';
@@ -191,7 +192,7 @@ async function materialize(req: NextRequest, session: SessionPayload): Promise<N
       { status: target.status },
     );
   }
-  if (isPlatformDatabase(target.database) || target.database === defaultDatabase()) {
+  if (isPlatformDatabase(target.database) || target.database === defaultDatabase() || !recordedItemDatabase(kqlItem)) {
     return NextResponse.json(
       { ok: false, error: `The KQL item "${kqlItem.displayName}" has no database bound yet; open it once so its database is provisioned.`, needsRepick: true },
       { status: 409 },

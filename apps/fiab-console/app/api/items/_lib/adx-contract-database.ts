@@ -27,7 +27,7 @@ import {
   isPlatformDatabase,
   workspaceDatabaseName,
 } from '@/lib/azure/kql-workspace-db';
-import { declaredDatabases, resolveItemDatabase } from './adx-item-scope';
+import { declaredDatabases, recordedItemDatabase } from './adx-item-scope';
 import { resolveDataSourceItem, workspaceDataSourceItems } from './adx-data-source';
 
 export type ContractDatabaseResolution =
@@ -80,7 +80,7 @@ export async function resolveContractDatabase(
   let owners: Awaited<ReturnType<typeof workspaceDataSourceItems>> = [];
   try {
     owners = (await workspaceDataSourceItems(ws)).filter(
-      (it) => resolveItemDatabase(it) === name || declaredDatabases(it).includes(name),
+      (it) => recordedItemDatabase(it) === name || declaredDatabases(it).includes(name),
     );
   } catch {
     owners = [];

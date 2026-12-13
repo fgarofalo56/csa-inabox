@@ -19,12 +19,13 @@ import type { SessionPayload } from '@/lib/auth/session';
 import { authorizeItemWorkspace } from '@/lib/auth/workspace-guard';
 import { cosmosIdFromLoomId } from '@/app/api/items/_lib/loom-content-id';
 import type { WorkspaceItem } from '@/lib/types/workspace';
+import { autoBindOnOpen } from '@/lib/azure/auto-bind';
 import {
-  declaredForeignWorkspaceDatabase, declaredUnentitledDatabase, resolveItemDatabase,
+  declaredForeignWorkspaceDatabase, declaredUnentitledDatabase, receiptDatabase, resolveItemDatabase,
 } from './adx-item-scope';
-import { reconcileFollowerAttach } from './follower-attach';
+import { reconcileFollowerAttach, readFollowerAttach } from './follower-attach';
 
-type LoadedItem = (Pick<WorkspaceItem, 'state'> & { workspaceId?: string; displayName?: string }) | null | undefined;
+type LoadedItem = (Pick<WorkspaceItem, 'state'> & { workspaceId?: string; displayName?: string; itemType?: string }) | null | undefined;
 
 export type LoadedItemDatabase =
   | { ok: true; database: string }
@@ -51,6 +52,48 @@ export function adxDatabaseOfLoadedItem(item: LoadedItem): LoadedItemDatabase {
   return { ok: true, database: resolveItemDatabase(item) };
 }
 
+/** Upper bound on the open-time bind, so a slow ARM never holds the open. */
+const OPEN_BIND_DEADLINE_MS = 6000;
+
+/**
+ * Open-time bind of a `kql-database` / `eventhouse` item that has no record of
+ * its workspace database yet (one whose create-time bind did not finish).
+ *
+ * Binding provisions in Azure and writes Cosmos, so it is allowed only for a
+ * caller that passes the WRITE-scoped workspace authorization (no
+ * `allowReadRoles`); a read-role member gets the item unchanged and reads the
+ * workspace database through the resolver. Never throws, deadline-bounded,
+ * idempotent (the engine probes before it creates). Returns the item as bound
+ * on success, otherwise the item exactly as loaded.
+ */
+export async function bindKqlItemOnOpen<T extends KustoItem>(session: SessionPayload, item: T): Promise<T> {
+  try {
+    if ((item.itemType !== 'kql-database' && item.itemType !== 'eventhouse') || !item.workspaceId) return item;
+    if (receiptDatabase(item) || item.state?.isFollower || readFollowerAttach(item.state)) return item;
+    // An item that names a database it is not entitled to keeps its refusal; it is not re-pointed by a bind.
+    if (declaredForeignWorkspaceDatabase(item) || declaredUnentitledDatabase(item)) return item;
+    const denied = await authorizeItemWorkspace(session, {
+      workspaceId: null,
+      itemId: item.id,
+      itemType: item.itemType,
+      notFound: 'KQL database not found',
+    });
+    if (denied) return item;
+    // A copy: a bind that outlives the deadline must not mutate what the route is using.
+    const copy = { ...item, state: { ...(item.state || {}) } } as T;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), OPEN_BIND_DEADLINE_MS); });
+    try {
+      const r = await Promise.race([autoBindOnOpen(copy as unknown as WorkspaceItem), deadline]);
+      return r && r.bound ? copy : item;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  } catch {
+    return item;
+  }
+}
+
 /**
  * Load a `kql-database` item for a READ route: found unscoped, then the caller is
  * authorized on the item's workspace through the same ladder the `/api/adx`
@@ -74,11 +117,14 @@ export async function loadKqlDatabaseForRead(
   // A follower attach this item started and the cluster had not finished is settled
   // here, when the item is opened: one ARM read, and none for an item with no pending
   // attach. A failure leaves the item as loaded (the attach stays pending).
+  let current: KustoItem = item;
   try {
-    return { item: (await reconcileFollowerAttach(item)).item };
+    current = (await reconcileFollowerAttach(item)).item;
   } catch {
-    return { item };
+    current = item;
   }
+  // An item whose create-time bind did not finish is bound here (write-authorized callers only).
+  return { item: await bindKqlItemOnOpen(session, current) };
 }
 
 /** The JSON refusal for a failed {@link adxDatabaseOfLoadedItem}. */

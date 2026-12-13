@@ -190,7 +190,7 @@ describe('(b) no receipt: a user-writable name is honoured only if the server de
     const it_ = item('i1', 'kql-database', { database: 'other_db' });
     cosmos.byId = [it_];
     // Breaks if the old own() is back: it resolved to 'other_db'.
-    expect(resolveItemDatabase(it_)).toBe('loomdb_default');
+    expect(resolveItemDatabase(it_)).toBe(DB_A);
     expect(declaredUnentitledDatabase(it_)).toBe('other_db');
     const g = await guardAdxItemRequest({ itemId: 'i1', itemType: 'kql-database', notFound: 'nf' });
     expect(g.res?.status).toBe(409);
@@ -203,7 +203,7 @@ describe('(b) no receipt: a user-writable name is honoured only if the server de
     cosmos.byId = [legacy];
     // Breaks if displayName-derived entitlement is restored: it resolved `derived` and was not refused.
     expect(derived).not.toBe('loomdb_default');
-    expect(resolveItemDatabase(legacy)).toBe('loomdb_default');
+    expect(resolveItemDatabase(legacy)).toBe(DB_A);
     expect(declaredUnentitledDatabase(legacy)).toBe(derived);
     const g = await guardAdxItemRequest({ itemId: 'i2', itemType: 'kql-database', notFound: 'nf' });
     expect(g.res?.status).toBe(409);

@@ -178,20 +178,41 @@ function scoped(name: string): AdxScopedDatabase {
  * console already does when an item declares nothing.
  */
 export function resolveItemDatabase(
-  item: (Pick<WorkspaceItem, 'state'> & { workspaceId?: string; displayName?: string }) | null | undefined,
+  item: (Pick<WorkspaceItem, 'state'> & { workspaceId?: string; displayName?: string; itemType?: string }) | null | undefined,
 ): AdxScopedDatabase {
+  const recorded = recordedItemDatabase(item);
+  if (recorded) return scoped(recorded);
+  // A kql-database / eventhouse in a workspace with no record yet is the
+  // workspace's: its shared database, never the platform default (which every
+  // receipt-less item in every workspace would otherwise share).
+  if (item?.itemType === 'kql-database' || item?.itemType === 'eventhouse') {
+    const wsDb = workspaceDbOf(item.workspaceId);
+    if (wsDb) return scoped(wsDb);
+  }
+  return scoped(defaultDatabase());
+}
+
+/**
+ * The database the item's OWN records name (provisioning receipt first, then an
+ * entitled declared key), or null when it has none - i.e. it has not been bound.
+ * Callers deciding "does this item still need binding" read this, not the
+ * resolved name (which is never null).
+ */
+export function recordedItemDatabase(
+  item: (Pick<WorkspaceItem, 'state'> & { workspaceId?: string; displayName?: string }) | null | undefined,
+): string | null {
   const state = (item?.state || {}) as Record<string, unknown>;
   const receiptDb = receiptDatabase(item);
-  if (receiptDb) return scoped(receiptDb);
+  if (receiptDb) return receiptDb;
   // `kqlDatabase` is the key auto-bind stamps (Gotcha 9: this resolver used to
   // ignore it, so an auto-bound item resolved to the default database).
   // #5614: with no server-owned receipt, a user-writable key is honoured ONLY
   // when it names a database the server derives for this item (`entitledDeclared`).
   for (const key of ['kqlDatabase', 'database', 'databaseName'] as const) {
     const v = ownName(state[key], item?.workspaceId);
-    if (v && entitledDeclared(v, item)) return scoped(v);
+    if (v && entitledDeclared(v, item)) return v;
   }
-  return scoped(defaultDatabase());
+  return null;
 }
 
 function workspaceDbOf(ws: string | undefined): string | null {
@@ -211,7 +232,7 @@ function ownName(v: unknown, ws: string | undefined): string | null {
 }
 
 /** The database the server-owned provisioning receipt names, or null. */
-function receiptDatabase(
+export function receiptDatabase(
   item: (Pick<WorkspaceItem, 'state'> & { workspaceId?: string }) | null | undefined,
 ): string | null {
   const prov = (item?.state as Record<string, any> | undefined)?.provisioning as Record<string, any> | undefined;
