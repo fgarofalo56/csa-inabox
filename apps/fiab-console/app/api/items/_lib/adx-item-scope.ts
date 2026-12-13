@@ -301,7 +301,7 @@ export function declaredForeignWorkspaceDatabase(
  */
 export const ADX_CREATED_DATABASES_KEY = 'adxCreatedDatabases';
 
-function namesOf(raw: unknown): string[] {
+export function namesOf(raw: unknown): string[] {
   if (!Array.isArray(raw)) return [];
   const out: string[] = [];
   for (const entry of raw) {
@@ -321,7 +321,7 @@ function namesOf(raw: unknown): string[] {
  * `state.databases` is user-writable (item PATCH), so no other name read from it
  * widens scope.
  */
-function declaredDatabases(item: Pick<WorkspaceItem, 'state'> & { workspaceId?: string; displayName?: string }): string[] {
+export function declaredDatabases(item: Pick<WorkspaceItem, 'state'> & { workspaceId?: string; displayName?: string }): string[] {
   const state = (item.state as Record<string, unknown> | undefined) || {};
   const out: string[] = [];
   for (const n of namesOf(state[ADX_CREATED_DATABASES_KEY])) {
