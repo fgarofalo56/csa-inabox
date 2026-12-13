@@ -6,12 +6,12 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import {
-  listTables, getTableSchema, loadKustoItem, KustoError,
+  listTables, getTableSchema, KustoError,
 } from '@/lib/azure/kusto-client';
 import { kqlTableScope } from '@/lib/azure/kql-workspace-db';
 import { scopeTablesToItem } from '@/lib/editors/kql/table-scope';
 import { withSession } from '@/lib/api/route-toolkit';
-import { adxDatabaseOfLoadedItem, refuseLoadedItemDatabase } from '@/app/api/items/_lib/adx-loaded-item-db';
+import { adxDatabaseOfLoadedItem, loadKqlDatabaseForRead, refuseLoadedItemDatabase } from '@/app/api/items/_lib/adx-loaded-item-db';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -19,9 +19,11 @@ export const dynamic = 'force-dynamic';
 export const GET = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
 
   try {
-    const item = await loadKustoItem(params.id, 'kql-database', session.claims.oid);
-    // No such item for this caller: 404, never the platform default database.
-    if (!item) return NextResponse.json({ ok: false, error: 'KQL database not found' }, { status: 404 });
+    // Authorized through the workspace ladder (read roles); no such item is a 404,
+    // never the platform default database.
+    const loaded = await loadKqlDatabaseForRead(session, params.id);
+    if (loaded.res) return loaded.res;
+    const item = loaded.item;
     const resolvedDb = adxDatabaseOfLoadedItem(item);
     if (!resolvedDb.ok) return refuseLoadedItemDatabase(resolvedDb);
     const database = resolvedDb.database;

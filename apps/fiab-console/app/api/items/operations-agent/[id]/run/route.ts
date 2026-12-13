@@ -46,6 +46,7 @@ import {
 import { defaultDatabase } from '@/lib/azure/kusto-client';
 import { resolveDataSourceItem } from '../../../_lib/adx-data-source';
 import { autoBindOnOpen } from '@/lib/azure/auto-bind';
+import { authorizeItemWorkspace } from '@/lib/auth/workspace-guard';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 import { apiServerError } from '@/lib/api/respond';
 import { withSession } from '@/lib/api/route-toolkit';
@@ -78,6 +79,21 @@ async function resolveEventhouseDb(
     // or its create-time bind did not finish). Binding is the platform's job
     // (auto-bind-by-default): bind it now - the same bind a create runs, which
     // records the receipt server-side - and resolve again from that record.
+    // Provisioning is a write: only a caller with a write role on the eventhouse
+    // may trigger it. A reader gets an honest answer instead.
+    const noWrite = await authorizeItemWorkspace(session, {
+      workspaceId: r.unbound.workspaceId,
+      itemId: r.unbound.id,
+      itemType: r.unbound.itemType,
+      notFound: 'data source item not found',
+    });
+    if (noWrite) {
+      return {
+        ok: false,
+        status: 409,
+        error: `Data source item "${b}" has no database yet. A run by someone with edit access to it will provision one.`,
+      };
+    }
     const bound = await autoBindOnOpen(r.unbound);
     if (bound.outcome.status === 'bound') {
       r = await resolveDataSourceItem(session, b, { workspaceId });

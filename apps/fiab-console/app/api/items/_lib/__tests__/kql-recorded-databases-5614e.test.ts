@@ -65,7 +65,14 @@ vi.mock('@/lib/auth/item-access', () => ({
   },
 }));
 vi.mock('@/lib/versions/item-version-store', () => ({ recordItemVersion: async () => {} }));
-vi.mock('@/lib/auth/workspace-guard', () => ({ authorizeItemWorkspace: vi.fn(async () => null) }));
+const authz = vi.hoisted(() => ({ denyRead: false, denyWrite: false, calls: [] as any[] }));
+vi.mock('@/lib/auth/workspace-guard', () => ({
+  authorizeItemWorkspace: vi.fn(async (_s: any, opts: any) => {
+    authz.calls.push(opts);
+    const deny = opts.allowReadRoles ? authz.denyRead : authz.denyWrite;
+    return deny ? new Response(JSON.stringify({ ok: false, error: 'denied' }), { status: 403 }) : null;
+  }),
+}));
 vi.mock('@/lib/azure/rate-limiter', () => ({ enforceRateLimit: async () => null }));
 vi.mock('@/lib/items/record-open', () => ({ recordItemOpen: async () => {} }));
 vi.mock('@/app/api/items/_lib/item-crud', async (importOriginal) => ({
@@ -97,7 +104,15 @@ const kusto = vi.hoisted(() => ({
   getDatabaseSchemaJson: vi.fn(async (_db: string) => ({ Databases: {} })),
   executeQueryCached: vi.fn(async (_db: string, _kql: string) => ({ columns: [], rows: [], rowCount: 0 })),
   chatGrounded: vi.fn(async (_cfg: any, _h: any, _q: string) => ({ answer: 'ok', citations: [] })),
-  attachFollowerDatabase: vi.fn(async (_a: any) => ({ provisioningState: 'Succeeded', id: 'arm-id' })),
+  /** What the fake cluster says about the attach it was just asked to make. */
+  attach: { cfg: null as any, state: 'Succeeded', readBackFails: false },
+  listDatabases: vi.fn(async (): Promise<Array<{ name: string }>> => []),
+  attachFollowerDatabase: vi.fn(async (a: any) => { kusto.attach.cfg = a; return { provisioningState: kusto.attach.state, id: 'arm-id' }; }),
+  listAttached: vi.fn(async () => {
+    if (kusto.attach.readBackFails) throw new Error('arm read failed');
+    const c = kusto.attach.cfg;
+    return c ? [{ name: c.configName, provisioningState: kusto.attach.state, attachedDatabaseNames: [c.databaseName] }] : [];
+  }),
   detachFollowerDatabase: vi.fn(async (_n: string) => undefined),
   listDataConnections: vi.fn(async (_db: string) => []),
   createOrUpdateDataConnection: vi.fn(async (_db: string, name: string) => ({ name, properties: {} })),
@@ -126,6 +141,7 @@ vi.mock('@/lib/azure/kusto-client', () => ({
     store.items.set(item.id, next);
     return next;
   },
+  listDatabases: kusto.listDatabases,
   getDatabaseDetails: kusto.getDatabaseDetails,
   listTables: kusto.listTables,
   listFunctions: kusto.listFunctions,
@@ -144,7 +160,7 @@ vi.mock('@/lib/azure/kusto-arm-client', () => {
     readKustoArmConfig: () => ({ subscriptionId: 'sub-1', resourceGroup: 'rg-1', clusterName: 'adx1' }),
     attachFollowerDatabase: kusto.attachFollowerDatabase,
     detachFollowerDatabase: kusto.detachFollowerDatabase,
-    listAttachedDatabaseConfigurations: async () => [],
+    listAttachedDatabaseConfigurations: kusto.listAttached,
     listDataConnections: kusto.listDataConnections,
     createOrUpdateDataConnection: kusto.createOrUpdateDataConnection,
     createIotHubDataConnection: async () => ({}),
@@ -226,6 +242,12 @@ beforeEach(() => {
   session.current = SESSION;
   autobind.calls.length = 0;
   autobind.impl = bindOwnerDb;
+  kusto.attach.cfg = null;
+  kusto.attach.state = 'Succeeded';
+  kusto.attach.readBackFails = false;
+  authz.denyRead = false;
+  authz.denyWrite = false;
+  authz.calls.length = 0;
 });
 
 // ---------------------------------------------------------------------------
@@ -243,6 +265,92 @@ describe('follower items record their database server-side', () => {
     const res = await tablesGET(req('/api/items/kql-database/kdb-f/tables'), params('kdb-f'));
     expect(res.status).toBe(200);
     expect(kusto.listTables.mock.calls.map((c) => c[0])).toEqual(['leaderdb']);
+  });
+
+  // The attach confirmation: names the input that breaks each test.
+  it('REFUSES (409) a name that already exists on the cluster and is not this item\'s: nothing attached, nothing recorded', async () => {
+    // Breaking input: `salesdb` is another item's database. Without the pre-flight it is attached and recorded.
+    kusto.listDatabases.mockResolvedValueOnce([{ name: 'salesdb' }]);
+    seed('kdb-f', 'kql-database');
+    const res = await attach('kdb-f', 'salesdb');
+    expect(res.status).toBe(409);
+    expect(kusto.attachFollowerDatabase).toHaveBeenCalledTimes(0);
+    expect(store.items.get('kdb-f').state.adxCreatedDatabases).toBeUndefined();
+    expect(store.items.get('kdb-f').state.databaseName).toBeUndefined();
+  });
+
+  it('REFUSES when the cluster database list cannot be read: nothing attached, nothing recorded', async () => {
+    // Breaking input: a listing that throws. A fail-open pre-flight would attach and record.
+    kusto.listDatabases.mockRejectedValueOnce(new Error('kusto 503'));
+    seed('kdb-f', 'kql-database');
+    const res = await attach('kdb-f', 'leaderdb');
+    expect(res.status).toBe(409);
+    expect(kusto.attachFollowerDatabase).toHaveBeenCalledTimes(0);
+    expect(store.items.get('kdb-f').state.adxCreatedDatabases).toBeUndefined();
+  });
+
+  it('an ARM 202 with no Succeeded read-back records NOTHING (202, honest message, follower config kept for detach)', async () => {
+    // Breaking input: provisioningState 'Accepted'. Recording on "the PUT did not throw" would record leaderdb.
+    kusto.attach.state = 'Accepted';
+    seed('kdb-f', 'kql-database');
+    const res = await attach('kdb-f', 'leaderdb');
+    expect(res.status).toBe(202);
+    const json = await res.json();
+    expect(json.recorded).toBe(false);
+    expect(json.message).toContain('not recorded');
+    const st = store.items.get('kdb-f').state;
+    expect(st.adxCreatedDatabases).toBeUndefined();
+    expect(st.databaseName).toBeUndefined();
+    expect(st.followerConfigName).toBe(kusto.attach.cfg.configName);
+  });
+
+  it('Succeeded but the name missing from attachedDatabaseNames records NOTHING', async () => {
+    // Breaking input: a Succeeded config that attached a DIFFERENT database. A check on provisioningState alone records leaderdb.
+    seed('kdb-f', 'kql-database');
+    kusto.listAttached.mockImplementationOnce(async () => [{ name: 'x', provisioningState: 'Succeeded', attachedDatabaseNames: ['other'] }] as any)
+      .mockImplementationOnce(async () => [{ name: 'x', provisioningState: 'Succeeded', attachedDatabaseNames: ['other'] }] as any)
+      .mockImplementationOnce(async () => [{ name: 'x', provisioningState: 'Succeeded', attachedDatabaseNames: ['other'] }] as any);
+    const res = await attach('kdb-f', 'leaderdb');
+    expect(res.status).toBe(202);
+    expect(store.items.get('kdb-f').state.adxCreatedDatabases).toBeUndefined();
+  });
+
+  it('a failing read-back records NOTHING', async () => {
+    kusto.attach.readBackFails = true;
+    seed('kdb-f', 'kql-database');
+    expect((await attach('kdb-f', 'leaderdb')).status).toBe(202);
+    expect(store.items.get('kdb-f').state.adxCreatedDatabases).toBeUndefined();
+  });
+
+  it('positive control: a name new on the cluster, Succeeded and attached, is recorded (200)', async () => {
+    kusto.listDatabases.mockResolvedValueOnce([{ name: 'someone-elses-db' }]);
+    seed('kdb-f', 'kql-database');
+    const res = await attach('kdb-f', 'leaderdb');
+    expect(res.status).toBe(200);
+    expect((await res.json()).recorded).toBe(true);
+    expect(store.items.get('kdb-f').state.adxCreatedDatabases).toEqual(['leaderdb']);
+  });
+
+  it('DELETE refuses a configName that is not the one recorded on this item: ZERO detach calls', async () => {
+    // Breaking input: another workspace's config on the shared cluster. Detaching the query value would remove it.
+    seed('kdb-f', 'kql-database');
+    expect((await attach('kdb-f', 'leaderdb')).status).toBe(200);
+    const res = await followerDELETE(req('/api/items/kql-database/kdb-f/follower?configName=attcfg-someone-elses-1', 'DELETE'), params('kdb-f'));
+    expect(res.status).toBe(409);
+    expect(kusto.detachFollowerDatabase).toHaveBeenCalledTimes(0);
+    expect(store.items.get('kdb-f').state.isFollower).toBe(true);
+  });
+
+  it('DELETE with no configName detaches the recorded one; an item with none recorded is 404 and detaches nothing', async () => {
+    seed('kdb-f', 'kql-database');
+    expect((await attach('kdb-f', 'leaderdb')).status).toBe(200);
+    const cfg = kusto.attach.cfg.configName;
+    expect((await followerDELETE(req('/api/items/kql-database/kdb-f/follower', 'DELETE'), params('kdb-f'))).status).toBe(200);
+    expect(kusto.detachFollowerDatabase.mock.calls.map((c) => c[0])).toEqual([cfg]);
+    seed('kdb-n', 'kql-database');
+    const res = await followerDELETE(req('/api/items/kql-database/kdb-n/follower?configName=attcfg-x', 'DELETE'), params('kdb-n'));
+    expect(res.status).toBe(404);
+    expect(kusto.detachFollowerDatabase).toHaveBeenCalledTimes(1);
   });
 
   it('the recorded follower database does not make another stored name acceptable', async () => {
@@ -374,6 +482,18 @@ describe('operations-agent bound to an eventhouse', () => {
     expect(kusto.chatGrounded.mock.calls[0][0].sources[0].name).toBe('ownerdb');
   });
 
+  it('a READ-only caller does NOT trigger provisioning: 409 with an honest message, no bind call, nothing runs', async () => {
+    // Breaking input: write authorization denied (reader). Binding without the write check calls autoBindOnOpen.
+    authz.denyWrite = true;
+    seed('eh-1', 'eventhouse');
+    seed('oa-1', 'operations-agent', { eventhouse: 'eh-1' });
+    const res = await run();
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toMatch(/edit access/i);
+    expect(autobind.calls).toEqual([]);
+    expect(kusto.chatGrounded).toHaveBeenCalledTimes(0);
+  });
+
   it('positive control: an eventhouse that already has a receipt grounds on it with NO bind', async () => {
     seed('eh-1', 'eventhouse', { provisioning: RECEIPT });
     seed('oa-1', 'operations-agent', { eventhouse: 'eh-1' });
@@ -456,6 +576,22 @@ describe('a kql-database id that names no item for the caller', () => {
     expect(res.status).toBe(404);
     expect((await res.json()).ok).toBe(false);
     for (const spy of [kusto.listTables, kusto.getDatabaseDetails, kusto.getDatabaseSchemaJson, kusto.listFunctions, kusto.listMaterializedViews]) {
+      expect(spy).toHaveBeenCalledTimes(0);
+    }
+  });
+
+  it.each([
+    ['GET [id]', () => dbGET(req('/api/items/kql-database/kdb-1'), params('kdb-1'))],
+    ['GET tables', () => tablesGET(req('/api/items/kql-database/kdb-1/tables'), params('kdb-1'))],
+    ['GET schema-graph', () => graphGET(req('/api/items/kql-database/kdb-1/schema-graph'), params('kdb-1'))],
+  ])('%s: an EXISTING item the caller is not authorized on is 403 with ZERO Kusto calls, and the ladder is asked with read roles', async (_n, call) => {
+    // Breaking input: the workspace ladder denies the caller. Reading the item without the ladder answers 200.
+    seed('kdb-1', 'kql-database', { provisioning: RECEIPT });
+    authz.denyRead = true;
+    const res = await call();
+    expect(res.status).toBe(403);
+    expect(authz.calls.at(-1)).toMatchObject({ itemType: 'kql-database', allowReadRoles: true });
+    for (const spy of [kusto.listTables, kusto.getDatabaseDetails, kusto.getDatabaseSchemaJson]) {
       expect(spy).toHaveBeenCalledTimes(0);
     }
   });

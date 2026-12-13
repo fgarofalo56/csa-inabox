@@ -116,7 +116,13 @@ export async function resolveDataSourceItem(
     // `unbound` lets a caller that may provision (auto-bind) bind the item's
     // own database and resolve again. This message states only what was found:
     // opening the item does not provision a database, so it does not say to.
-    return { ...refuse(409, id, `Data source item "${id}" has no database recorded for it (no provisioning record), so none was used.`), unbound: item };
+    return {
+      ok: false,
+      status: 409,
+      itemId: id,
+      error: `Data source item "${id}" has no database recorded for it (no provisioning record), so none was used.`,
+      unbound: item,
+    };
   }
   return { ok: true, database, item };
 }
