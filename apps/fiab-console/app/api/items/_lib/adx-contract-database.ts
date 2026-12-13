@@ -85,18 +85,26 @@ export async function resolveContractDatabase(
   } catch {
     owners = [];
   }
-  let unauthorized = false;
+  // Every refusal states its OWN cause: `resolveDataSourceItem` refuses with 403
+  // (caller not authorized, or the item names another workspace's database) or
+  // 409 (the item names a database it has no provisioning record for).
+  let refusal: Extract<Awaited<ReturnType<typeof resolveDataSourceItem>>, { ok: false }> | null = null;
   for (const owner of owners) {
     const r = await resolveDataSourceItem(session, owner.id, { workspaceId: ws });
     if (r.ok) return { ok: true, database: name };
-    unauthorized = true;
+    if (!refusal) refusal = r;
+  }
+  if (refusal) {
+    return {
+      ok: false,
+      status: refusal.status === 403 ? 403 : 409,
+      error: `The KQL item that records the database "${name}" cannot be used for it: ${refusal.error}`,
+    };
   }
   return {
     ok: false,
-    status: unauthorized ? 403 : 409,
-    error: unauthorized
-      ? `You are not authorized to use the KQL item that records the database "${name}".`
-      : `The database "${name}" is not recorded by any KQL database or eventhouse in this workspace, so it cannot be verified as one this item may use. Pick a database from the list.`,
+    status: 409,
+    error: `The database "${name}" is not recorded by any KQL database or eventhouse in this workspace, so it cannot be verified as one this item may use. Pick a database from the list.`,
   };
 }
 
@@ -114,7 +122,9 @@ export function refuseContractDatabase(r: Extract<ContractDatabaseResolution, { 
  * KQL item of the workspace. Names only; never another workspace's.
  */
 export async function listContractDatabases(session: SessionPayload, workspaceId: string): Promise<string[]> {
-  const out = new Set<string>();
+  // The platform default is accepted by `resolveContractDatabase` for every
+  // workspace, so the picker offers it (the caller labels it via `defaultDatabase()`).
+  const out = new Set<string>([defaultDatabase()]);
   const own = ownWorkspaceDb(workspaceId);
   if (own) out.add(own);
   for (const it of await workspaceDataSourceItems(workspaceId)) {

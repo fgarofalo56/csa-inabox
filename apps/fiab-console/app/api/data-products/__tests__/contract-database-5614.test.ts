@@ -32,10 +32,18 @@ import { workspaceDatabaseName } from '@/lib/azure/kql-workspace-db';
 const WS = 'ws-1';
 const SESSION = { claims: { oid: 'oid-caller', tid: 'tid-1', upn: 'u@loom.test', groups: [] } } as any;
 const session = vi.hoisted(() => ({ current: null as any }));
-vi.mock('@/lib/auth/session', () => ({ getSession: () => session.current }));
+vi.mock('@/lib/auth/session', () => ({ getSession: () => session.current, tenantScopeId: () => 'tid-1' }));
 
 const store = vi.hoisted(() => ({ items: new Map<string, any>() }));
 vi.mock('@/lib/azure/cosmos-client', () => ({
+  // Edges the certify / status routes touch around the code under test.
+  workspacesContainer: async () => ({
+    items: { query: () => ({ fetchAll: async () => ({ resources: [{ tenantId: 'tid-owner' }] }) }) },
+  }),
+  tenantSettingsContainer: async () => ({
+    item: () => ({ read: async () => { throw Object.assign(new Error('nf'), { code: 404 }); } }),
+  }),
+  auditLogContainer: async () => ({ items: { create: async () => ({}) } }),
   itemsContainer: async () => ({
     item: (id: string) => ({
       replace: async (next: any) => { store.items.set(id, next); return { resource: next }; },
@@ -63,8 +71,11 @@ vi.mock('@/lib/auth/item-access', () => ({
   },
 }));
 vi.mock('@/lib/versions/item-version-store', () => ({ recordItemVersion: async () => {} }));
+/** Item ids whose `authorizeItemWorkspace` is DENIED (every other id is allowed). */
+const denied = vi.hoisted(() => ({ ids: new Set<string>() }));
 vi.mock('@/lib/auth/workspace-guard', () => ({
-  authorizeItemWorkspace: vi.fn(async () => null),
+  authorizeItemWorkspace: vi.fn(async (_s: any, o: { itemId?: string }) =>
+    (o?.itemId && denied.ids.has(o.itemId) ? new Response('denied', { status: 403 }) : null)),
   authorizeWorkspace: vi.fn(async () => null),
 }));
 vi.mock('@/app/api/items/_lib/item-crud', async (orig) => ({
@@ -73,17 +84,32 @@ vi.mock('@/app/api/items/_lib/item-crud', async (orig) => ({
     const i = store.items.get(id);
     return i && i.itemType === type ? i : null;
   },
-  updateOwnedItem: async () => null,
+  // Persists like the real one so a test can read back what the route recorded.
+  updateOwnedItem: async (id: string, type: string, _oid: string, patch: { state?: Record<string, unknown> }) => {
+    const i = store.items.get(id);
+    if (!i || i.itemType !== type) return null;
+    const next = { ...i, ...(patch.state ? { state: patch.state } : {}) };
+    store.items.set(id, next);
+    return next;
+  },
+}));
+vi.mock('@/lib/azure/loom-data-products-search', () => ({
+  upsertDataProductDoc: vi.fn(async () => {}),
+  docForDataProduct: () => ({}),
 }));
 vi.mock('@/lib/azure/dq-run-store', () => ({ appendDqRun: vi.fn(async () => {}), listDqRuns: vi.fn(async () => []) }));
 
 const quality = vi.hoisted(() => ({
+  computeDqScore: vi.fn(async (_tenant: string, _db: string, _tables: string[], _o?: unknown) => ({
+    score: 100, ruleCount: 1, passingRules: 1, breakdown: [] as unknown[], computedAt: 'now',
+  })),
   runContractQuality: vi.fn(async (_db: string, _t: string, _e: unknown[]) => ({
     results: [], passed: 0, failed: 0, warnings: 0, errored: 0, evaluated: 0, score: null, computedAt: 'now',
   })),
 }));
 vi.mock('@/lib/azure/data-quality-client', () => ({
   adxConfigGate: () => null,
+  computeDqScore: quality.computeDqScore,
   runContractQuality: quality.runContractQuality,
 }));
 const kusto = vi.hoisted(() => ({
@@ -106,6 +132,8 @@ import { PATCH } from '../../cosmos-items/[type]/[id]/route';
 import { POST as introspectPOST } from '../../items/data-contract/[id]/introspect/route';
 import { GET as qualityGET, POST as qualityPOST } from '../../items/data-contract/[id]/quality/route';
 import { POST as contractQualityPOST } from '../[id]/contract-quality/route';
+import { POST as certifyPOST } from '../[id]/certify/route';
+import { POST as statusPOST } from '../[id]/status/route';
 import { GET as pbidsGET } from '../../items/[type]/[id]/pbids/route';
 
 const req = (url: string, method = 'GET', body?: unknown) =>
@@ -155,6 +183,7 @@ const callPbids = () =>
 beforeEach(() => {
   vi.clearAllMocks();
   store.items.clear();
+  denied.ids.clear();
   session.current = SESSION;
   seedKql('kql-owner', WS, 'ownerdb');
   // Recorded, but by ANOTHER workspace's item: must never entitle ws-1.
@@ -222,12 +251,16 @@ describe('a database named in the request body', () => {
     expect(kusto.listTables).toHaveBeenCalledTimes(0);
   });
 
-  it('quality ?browse=databases offers ONLY the workspace database + recorded ones', async () => {
+  it('quality ?browse=databases offers ONLY the platform default, the workspace database + recorded ones', async () => {
     const res = await callQualityGet('?browse=databases');
     expect(res.status).toBe(200);
-    const { databases } = await res.json();
-    // Exact set: the workspace's own database + the one ws-1's KQL item records.
-    expect([...databases].sort()).toEqual([workspaceDatabaseName(WS), 'ownerdb'].sort());
+    const { databases, platformDefault } = await res.json();
+    // Exact set: the platform default (resolve accepts it for every workspace, so
+    // dropping it from the picker is the regression), the workspace's own database
+    // and the one ws-1's KQL item records.
+    expect([...databases].sort()).toEqual(['loomdb-default', workspaceDatabaseName(WS), 'ownerdb'].sort());
+    // The route names which entry is the platform default so the editor can label it.
+    expect(platformDefault).toBe('loomdb-default');
     expect(databases).not.toContain(UNENTITLED);
     expect(databases).not.toContain('otherdb');
   });
@@ -264,5 +297,125 @@ describe('positive controls: an entitled database still works', () => {
     const res = await callPbids();
     expect(res.status).toBe(200);
     expect(await res.text()).toContain('ownerdb');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Certification (measure-dq) and publish (contract gate) drive the REAL routes
+// with the REAL `resolveContractDatabase`.
+// ---------------------------------------------------------------------------
+const PRODUCT_STATE = {
+  ...CONTRACT_STATE,
+  datasets: [{ name: 'T' }],
+  accessModel: 'self-serve',
+  domain: 'sales',
+};
+const callMeasureDq = () =>
+  certifyPOST(req('/api/data-products/dp-1/certify', 'POST', { action: 'measure-dq' }), { params: { id: 'dp-1' } } as any);
+const callPublish = () =>
+  statusPOST(req('/api/data-products/dp-1/status', 'POST', { status: 'PUBLISHED' }), { params: { id: 'dp-1' } } as any);
+
+async function seedProduct(databaseName: string) {
+  seed('dp-1', 'data-product', { ...PRODUCT_STATE });
+  await patchState('data-product', 'dp-1', { ...PRODUCT_STATE, databaseName });
+}
+
+describe('certification measure-dq targets only an entitled database', () => {
+  it.each([[UNENTITLED, 'an unrecorded name'], [FOREIGN, "another workspace's database"]])(
+    'stored databaseName=%s (%s): the DQ engine is called 0 times and nothing is certified',
+    async (stored) => {
+      await seedProduct(stored);
+      const res = await callMeasureDq();
+      const body = await res.json();
+      // BREAKS IF: certification-dq.ts measureCertificationDq uses resolveDqTarget
+      // (the unchecked shape) -> computeDqScore runs against `stored`.
+      expect(quality.computeDqScore).toHaveBeenCalledTimes(0);
+      expect(quality.runContractQuality).toHaveBeenCalledTimes(0);
+      expect(body.dq.score).toBeNull();
+      expect(body.dq.gate).toMatch(/Data quality was not measured/);
+      expect(store.items.get('dp-1').state.certificationState).not.toBe('certified');
+    },
+  );
+
+  it('positive control: an entitled database is measured against that database', async () => {
+    await seedProduct('ownerdb');
+    const body = await (await callMeasureDq()).json();
+    // BREAKS IF: the entitlement gate refuses an entitled name (the arm above would pass by doing nothing).
+    expect(quality.computeDqScore).toHaveBeenCalledTimes(1);
+    expect(quality.computeDqScore.mock.calls[0][1]).toBe('ownerdb');
+    expect(body.dq.score).toBe(100);
+  });
+});
+
+describe('publish (contract gate) runs the validator only against an entitled database', () => {
+  it.each([[UNENTITLED, 'an unrecorded name'], [FOREIGN, "another workspace's database"]])(
+    'stored databaseName=%s (%s): 0 Kusto/quality calls; gate skips (database_not_entitled)',
+    async (stored) => {
+      await seedProduct(stored);
+      const res = await callPublish();
+      // BREAKS IF: contract-gate.ts runs runContractQuality without resolveContractDatabase.
+      expect(quality.runContractQuality).toHaveBeenCalledTimes(0);
+      expect(kusto.getTableSchema).toHaveBeenCalledTimes(0);
+      expect(kusto.listTables).toHaveBeenCalledTimes(0);
+      // Current skip semantics (unchanged by this PR, a separate decision): an
+      // unevaluated gate does not block, so publish proceeds. Pinned for disclosure.
+      expect(res.status).toBe(200);
+      expect((await res.json()).lifecycleStatus).toBe('PUBLISHED');
+    },
+  );
+
+  it('positive control: an entitled database is validated against that database', async () => {
+    await seedProduct('ownerdb');
+    const res = await callPublish();
+    // BREAKS IF: the gate refuses an entitled name, or never runs the validator.
+    expect(quality.runContractQuality).toHaveBeenCalledTimes(1);
+    expect(quality.runContractQuality.mock.calls[0][0]).toBe('ownerdb');
+    expect(res.status).toBe(200);
+  });
+});
+
+describe('an owner refusal states its real cause', () => {
+  beforeEach(async () => { await seedProduct('db-x'); });
+
+  it('caller denied on the KQL owner item -> 403 "not authorized", 0 engine calls', async () => {
+    // The name is recorded by kql-owner's receipt; deny the caller on that item.
+    await seedProduct('ownerdb');
+    denied.ids.add('kql-owner');
+    const res = await callContractQuality();
+    const body = await res.json();
+    // BREAKS IF: the 403 branch is dropped (the name would then run) or mislabelled.
+    expect(res.status).toBe(403);
+    expect(body.error).toMatch(/not authorized/);
+    expect(body.needsRepick).toBeUndefined();
+    expect(quality.runContractQuality).toHaveBeenCalledTimes(0);
+  });
+
+  it('owner item names a database it has no record for -> 409 needsRepick, NOT "not authorized"', async () => {
+    store.items.set('kql-decl', {
+      id: 'kql-decl', itemType: 'kql-database', workspaceId: WS, displayName: 'd', createdAt: 'x', updatedAt: 'x',
+      state: { adxCreatedDatabases: ['db-x'], databaseName: 'kql_never_provisioned' },
+    });
+    const res = await callContractQuality();
+    const body = await res.json();
+    // BREAKS IF: every owner refusal is reported as "not authorized" (the old message).
+    expect(res.status).toBe(409);
+    expect(body.needsRepick).toBe(true);
+    expect(body.error).toMatch(/no provisioning record/);
+    expect(body.error).not.toMatch(/not authorized/);
+    expect(quality.runContractQuality).toHaveBeenCalledTimes(0);
+  });
+
+  it("owner item names another workspace's database -> 403 'different workspace', NOT 'not authorized'", async () => {
+    store.items.set('kql-foreign', {
+      id: 'kql-foreign', itemType: 'kql-database', workspaceId: WS, displayName: 'f', createdAt: 'x', updatedAt: 'x',
+      state: { adxCreatedDatabases: ['db-x'], databaseName: FOREIGN },
+    });
+    const res = await callContractQuality();
+    const body = await res.json();
+    // BREAKS IF: a foreign-workspace refusal is reported as an authorization failure.
+    expect(res.status).toBe(403);
+    expect(body.error).toMatch(/different workspace/);
+    expect(body.error).not.toMatch(/not authorized/);
+    expect(quality.runContractQuality).toHaveBeenCalledTimes(0);
   });
 });

@@ -19,7 +19,7 @@
 import { NextRequest } from 'next/server';
 import { loadOwnedItem, updateOwnedItem } from '@/app/api/items/_lib/item-crud';
 import { adxConfigGate, runContractQuality } from '@/lib/azure/data-quality-client';
-import { listTables } from '@/lib/azure/kusto-client';
+import { defaultDatabase, listTables } from '@/lib/azure/kusto-client';
 import type { DataContract, QualityExpectation } from '@/lib/dataproducts/contract';
 import { apiOk, apiServerError, apiNotFound } from '@/lib/api/respond';
 import {
@@ -70,7 +70,7 @@ export const GET = withSession<{ id: string }>(async (req: NextRequest, { sessio
     const gate = adxConfigGate();
     if (gate) return apiOk({ databases: [], gate: { adx: { missing: gate.missing } } });
     try {
-      return apiOk({ databases: await listContractDatabases(session, item.workspaceId) });
+      return apiOk({ databases: await listContractDatabases(session, item.workspaceId), platformDefault: defaultDatabase() });
     } catch (e: any) {
       return apiServerError(e, 'could not list ADX databases', 'adx_list_failed');
     }
