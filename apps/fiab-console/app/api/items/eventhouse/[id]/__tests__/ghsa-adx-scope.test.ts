@@ -84,7 +84,7 @@ const ITEM: any = {
   itemType: 'eventhouse',
   workspaceId: 'ws-1',
   displayName: 'Telemetry',
-  state: { databaseName: OWN_DB, databases: [CREATED_DB] },
+  state: { databaseName: OWN_DB, provisioning: { status: 'created', secondaryIds: { database: OWN_DB } }, adxCreatedDatabases: [CREATED_DB] },
 };
 
 const cosmos = vi.hoisted(() => ({ byId: [] as any[], byWorkspace: [] as any[] }));
@@ -260,8 +260,8 @@ describe('layer 2 — database binding', () => {
       req({ database: VICTIM_DB, table: 'Customers', step: 'verify', predicates: PREDICATES }),
       ctx,
     );
-    expect(res.status).toBe(403);
-    expect((await res.json()).error).toMatch(/not bound to any item in this workspace/i);
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toMatch(/cannot be selected here/i);
     expect(kusto.executePurgeVerify).not.toHaveBeenCalled();
     expect(kusto.executePurgeCommit).not.toHaveBeenCalled();
   });
@@ -274,13 +274,13 @@ describe('layer 2 — database binding', () => {
       }),
       ctx,
     );
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(400);
     expect(kusto.executePurgeCommit).not.toHaveBeenCalled();
   });
 
   it('refuses a foreign database on the GET picker (no table/column disclosure)', async () => {
     const res = await purgeGET(req({}, { database: VICTIM_DB }), ctx);
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(400);
     expect(kusto.listTables).not.toHaveBeenCalled();
     expect(kusto.getTableSchema).not.toHaveBeenCalled();
   });
@@ -344,18 +344,18 @@ describe('a legitimate owner still succeeds', () => {
     expect(kusto.executePurgeVerify).toHaveBeenCalledWith(CREATED_DB, 'Events', "where id == 'x'");
   });
 
-  it('a kql-database SIBLING in the same workspace is inside the scope', async () => {
+  it('a kql-database SIBLING in the same workspace is NOT selectable (its database stays isolated)', async () => {
     cosmos.byWorkspace = [ITEM, {
       id: 'kql-9', itemType: 'kql-database', workspaceId: 'ws-1',
-      displayName: 'Sales', state: { databaseName: 'siblingdb' },
+      displayName: 'Sales', state: { databaseName: 'siblingdb', provisioning: { status: 'created', secondaryIds: { database: 'siblingdb' } } },
     }];
     kusto.tablesByDb.siblingdb = ['Events'];
     const res = await purgePOST(
       req({ database: 'siblingdb', table: 'Events', step: 'verify', predicates: PREDICATES }),
       ctx,
     );
-    expect(res.status).toBe(200);
-    expect(kusto.executePurgeVerify).toHaveBeenCalledWith('siblingdb', 'Events', "where id == 'x'");
+    expect(res.status).toBe(400);
+    expect(kusto.executePurgeVerify).not.toHaveBeenCalled();
   });
 
   it('lists tables for an in-scope database through the picker', async () => {
@@ -373,14 +373,14 @@ describe('auto-bind on create/delete', () => {
     const res = await dbPOST(req({ name: 'freshdb' }), ctx);
     expect(res.status).toBe(200);
     expect(kusto.createDatabase).toHaveBeenCalled();
-    expect(kusto.savedState.at(-1)).toEqual({ databases: [CREATED_DB, 'freshdb'].sort() });
+    expect(kusto.savedState.at(-1)).toEqual({ adxCreatedDatabases: [CREATED_DB, 'freshdb'].sort(), databases: [CREATED_DB, 'freshdb'].sort() });
   });
 
   it('deleting a database unbinds it from the item', async () => {
     const res = await dbDELETE(req({}, { name: CREATED_DB }), ctx);
     expect(res.status).toBe(200);
     expect(arm.deleteKustoDatabase).toHaveBeenCalledWith(CREATED_DB);
-    expect(kusto.savedState.at(-1)).toEqual({ databases: [] });
+    expect(kusto.savedState.at(-1)).toEqual({ adxCreatedDatabases: [], databases: [] });
   });
 
   it('a failed create does NOT bind the name', async () => {
@@ -431,7 +431,7 @@ describe('create cannot claim a database this workspace does not own', () => {
       req({ database: VICTIM_DB, table: 'Customers', step: 'verify', predicates: PREDICATES }),
       ctx,
     );
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(400);
     expect(kusto.executePurgeVerify).not.toHaveBeenCalled();
   });
 
@@ -457,8 +457,8 @@ describe('create cannot claim a database this workspace does not own', () => {
 describe('DELETE binds the database, not just the caller', () => {
   it('refuses DROPPING a database outside the workspace scope', async () => {
     const res = await dbDELETE(req({}, { name: VICTIM_DB }), ctx);
-    expect(res.status).toBe(403);
-    expect((await res.json()).error).toMatch(/not bound to any item in this workspace/i);
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toMatch(/cannot be selected here/i);
     expect(arm.deleteKustoDatabase).not.toHaveBeenCalled();
   });
 
@@ -490,7 +490,7 @@ describe('ingest binds its write target', () => {
 
   it('refuses a FILE ingest into a foreign database', async () => {
     const res = await ingestPOST(formReq({ database: VICTIM_DB, table: 'Customers' }, CSV), ctx);
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(400);
     expect(kusto.ingestInline).not.toHaveBeenCalled();
   });
 
@@ -499,7 +499,7 @@ describe('ingest binds its write target', () => {
       req({ kind: 'onelake', database: VICTIM_DB, table: 'Customers', oneLakePath: 'https://evil.example/x.csv' }),
       ctx,
     );
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(400);
     expect(kusto.executeMgmtCommand).not.toHaveBeenCalled();
   });
 
@@ -509,7 +509,7 @@ describe('ingest binds its write target', () => {
       req({ kind: 'eventhub', database: VICTIM_DB, table: 'Customers', eventHubName: 'eh' }),
       ctx,
     );
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(400);
     expect(fetchSpy).not.toHaveBeenCalled();
     fetchSpy.mockRestore();
   });

@@ -672,6 +672,13 @@ export const DEDICATED_SPARK_POOL_COST_NOTE =
   + 'It bills its own vCore-hours whenever it runs, and each session after auto-pause pays a 2–4 min cold start. '
   + 'The session-level default adds no pool.';
 
+export const DEDICATED_KQL_DATABASE_COST_NOTE =
+  'Dedicated KQL database: opting in creates an Azure Data Explorer database of this item\'s own on the shared cluster, '
+  + 'instead of a prefixed set of tables in the workspace\'s shared database. The cluster\'s compute bills the same either '
+  + 'way; the dedicated database adds its own hot-cache and retention footprint (storage bills per GB stored) and counts '
+  + 'toward the cluster\'s database limit. It is isolated from the items that share the workspace database, and they '
+  + 'from it. Off by default.';
+
 export const AZURE_SERVICES_DEDICATED_OPT_INS: readonly DedicatedOptInCost[] = [
   {
     id: 'opt-in-dedicated-event-hub',
@@ -683,6 +690,19 @@ export const AZURE_SERVICES_DEDICATED_OPT_INS: readonly DedicatedOptInCost[] = [
     receiptKey: 'dedicatedEventHub',
     receiptMarker: 'provisioning.dedicatedEventHub === true (POST /api/items/eventstream/[id]/dedicated-hub)',
     costNote: DEDICATED_EVENT_HUB_COST_NOTE,
+  },
+  {
+    id: 'opt-in-dedicated-kql-database',
+    title: 'Dedicated KQL database (kql-database / eventhouse)',
+    surfaces: [
+      { path: '/items/kql-database', label: 'KQL database editor — Dedicated KQL database' },
+      { path: '/items/eventhouse', label: 'Eventhouse editor — Dedicated KQL database' },
+      { path: '/api/items/kql-database/[id]/dedicated-db', label: 'KQL database dedicated-db opt-in' },
+      { path: '/api/items/eventhouse/[id]/dedicated-db', label: 'Eventhouse dedicated-db opt-in' },
+    ],
+    receiptKey: 'dedicatedKqlDatabase',
+    receiptMarker: 'provisioning.dedicatedKqlDatabase === true (POST /api/items/{kql-database,eventhouse}/[id]/dedicated-db)',
+    costNote: DEDICATED_KQL_DATABASE_COST_NOTE,
   },
   {
     id: 'opt-in-dedicated-spark-pool',

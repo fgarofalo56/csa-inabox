@@ -9,17 +9,16 @@
  * (Azure Data Explorer) — no Fabric.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import { loadOwnedItem } from '../../../_lib/item-crud';
 import { kustoConfigGate, defaultDatabase, executeQuery } from '@/lib/azure/kusto-client';
+import { refuseOtherDatabaseKql } from '../../../_lib/adx-item-db';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const s = getSession();
-  if (!s) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const { id } = await ctx.params;
+export const POST = withSession<{ id: string }>(async (req: NextRequest, { session: s, params }) => {
+  const { id } = params;
   if (!id || id === 'new') return NextResponse.json({ ok: false, error: 'save the notepad first' }, { status: 400 });
   const item = await loadOwnedItem(id, 'notepad', s.claims.oid);
   if (!item) return NextResponse.json({ ok: false, error: 'notepad not found' }, { status: 404 });
@@ -33,10 +32,13 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   if (gate) {
     return NextResponse.json({ ok: false, code: 'adx_not_configured', error: `Azure Data Explorer not configured: set ${gate.missing}.`, gate: { remediation: `Set ${gate.missing}. No Microsoft Fabric required.` } }, { status: 503 });
   }
+  // #5614: a notepad block runs on the platform default database; its text may name no other.
+  const other = refuseOtherDatabaseKql(kql, defaultDatabase());
+  if (other) return other;
   try {
     const res = await executeQuery(defaultDatabase(), kql);
     return NextResponse.json({ ok: true, columns: res.columns, rows: res.rows, rowCount: res.rowCount, executionMs: res.executionMs });
   } catch (e) {
     return NextResponse.json({ ok: false, error: e instanceof Error ? e.message : String(e), code: 'run_failed' }, { status: 502 });
   }
-}
+});

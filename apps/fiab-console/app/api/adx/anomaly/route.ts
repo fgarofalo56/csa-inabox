@@ -41,8 +41,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import {
   executeQuery, loadKustoItem, resolveDatabase, resolveDashboardDatabase,
 } from '@/lib/azure/kusto-client';
-import { getSession } from '@/lib/auth/session';
+import { withSession } from '@/lib/api/route-toolkit';
 import { requireTenantAdmin } from '@/lib/auth/feature-gate';
+import { otherDatabaseReference } from '@/lib/azure/kql-database-reference';
 import { guardAdxRequest, adxError, validName } from '../_shared';
 
 export const runtime = 'nodejs';
@@ -134,7 +135,7 @@ function buildForecastKql(r: AnomalyRequest): string {
   ].join('\n');
 }
 
-export async function POST(req: NextRequest) {
+export const POST = withSession(async (req: NextRequest, { session }) => {
   const g = await guardAdxRequest(req);
   if (g.res) return g.res;
 
@@ -206,8 +207,6 @@ export async function POST(req: NextRequest) {
   //       explicit body.database is honored only when it equals that database.
   //   (b) NO ITEM CONTEXT — an arbitrary-database analyst/admin query, which is
   //       restricted to tenant admins (requireTenantAdmin). Any other caller 403s.
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
   const bodyItemId = typeof body?.itemId === 'string' && body.itemId.trim() ? body.itemId.trim() : '';
   const itemId = bodyItemId || g.ctx.itemId || '';
   const requestedDb = typeof body?.database === 'string' && body.database.trim() ? body.database.trim() : '';
@@ -234,6 +233,11 @@ export async function POST(req: NextRequest) {
   const composed: AnomalyRequest = { source, timeColumn, valueColumn, aggregation, step, mode, threshold, horizon };
   const kql = mode === 'anomaly' ? buildAnomalyKql(composed) : buildForecastKql(composed);
 
+  // #5614: the composed KQL may not name a database other than the one it runs against.
+  const otherRef = otherDatabaseReference(kql, database);
+  if (otherRef) {
+    return NextResponse.json({ ok: false, error: `The composed KQL refers to ${otherRef}, which is not the database it runs against ("${database}").` }, { status: 403 });
+  }
   try {
     const qr = await executeQuery(database, kql);
     // Count flagged anomalies (is_anomaly = ±1) for the summary badge.
@@ -260,4 +264,4 @@ export async function POST(req: NextRequest) {
   } catch (e: any) {
     return adxError(e);
   }
-}
+});

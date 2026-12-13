@@ -18,6 +18,8 @@
 // ============================================================
 
 import { LoomToolRegistry, type ToolDef } from '@/lib/azure/copilot-orchestrator';
+import { contextlessDatabaseRefusal } from '@/lib/azure/kql-workspace-db';
+import { otherDatabaseReference } from '@/lib/azure/kql-database-reference';
 import {
   executeQuery,
   executeMgmtCommand,
@@ -67,7 +69,7 @@ export function buildKqlToolRegistry(): LoomToolRegistry {
       handler: async () => {
         const g = gate();
         if (g) return { gated: true, missing: g.missing };
-        return listDatabases();
+        return (await listDatabases()).filter((d) => !contextlessDatabaseRefusal(d.name));
       },
     },
     {
@@ -80,6 +82,8 @@ export function buildKqlToolRegistry(): LoomToolRegistry {
       handler: async ({ database }: { database: string }) => {
         const g = gate();
         if (g) return { gated: true, missing: g.missing };
+        const refused = contextlessDatabaseRefusal(database);
+        if (refused) return { ok: false, error: refused };
         return listTables(String(database));
       },
     },
@@ -94,6 +98,8 @@ export function buildKqlToolRegistry(): LoomToolRegistry {
       handler: async ({ database }: { database: string }) => {
         const g = gate();
         if (g) return { gated: true, missing: g.missing };
+        const refused = contextlessDatabaseRefusal(database);
+        if (refused) return { ok: false, error: refused };
         return getDatabaseSchemaJson(String(database));
       },
     },
@@ -116,6 +122,10 @@ export function buildKqlToolRegistry(): LoomToolRegistry {
         const g = gate();
         if (g) return { gated: true, missing: g.missing };
         const text = String(kql);
+        const refused = contextlessDatabaseRefusal(database);
+        if (refused) return { ok: false, error: refused };
+        const other = otherDatabaseReference(text, String(database));
+        if (other) return { ok: false, error: `The KQL refers to ${other}, which is not the database it runs against ("${database}").` };
         const isMgmt = text.trimStart().startsWith('.');
         return isMgmt
           ? executeMgmtCommand(String(database), text)

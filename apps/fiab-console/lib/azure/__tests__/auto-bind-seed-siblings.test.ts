@@ -70,6 +70,8 @@ vi.mock('@/lib/azure/kusto-client', () => {
       adx.rowCounts.set(table, (adx.rowCounts.get(table) ?? 0) + rows.length);
     }),
     createDatabase: vi.fn(async () => ({ provisioningState: 'Succeeded' })),
+    // #5614: the installer get-or-creates the shared workspace database (it exists here).
+    listDatabases: vi.fn(async () => [{ name: 'loomws_ws_1' }]),
   };
 });
 
@@ -100,6 +102,7 @@ import { kqlDatabaseProvisioner } from '@/lib/install/provisioners/kql-db';
 import { seedLakehouseAdls, columnsFromDdl, buildCsv } from '@/lib/install/provisioners/_seed-lakehouse-adls';
 import { adxDatabaseAutoBind, lakehouseAutoBind } from '@/lib/azure/auto-bind-providers';
 import type { AutoBindContext } from '@/lib/azure/auto-bind';
+import { kqlTablePrefix, workspaceDatabaseName } from '@/lib/azure/kql-workspace-db';
 
 const KQL_CONTENT = {
   kind: 'kql-database',
@@ -128,8 +131,8 @@ const LAKEHOUSE_CONTENT = {
   ],
 };
 
-function ctxWith(itemType: string, content: unknown): AutoBindContext {
-  return { itemId: 'i-1', itemType, displayName: 'Bundle Item', workspaceId: 'ws-1', state: { content } };
+function ctxWith(itemType: string, content: unknown, recordedDb = 'Real_Time_Ops'): AutoBindContext {
+  return { itemId: 'i-1', itemType, displayName: 'Bundle Item', workspaceId: 'ws-1', state: { content, ...(itemType === 'kql-database' ? { provisioning: { status: 'created', secondaryIds: { database: recordedDb } } } : {}) } };
 }
 
 beforeEach(() => {
@@ -164,8 +167,20 @@ describe('eventhouse / kql-database — the empty-database sibling', () => {
     expect(adx.commands.some((c) => /policy caching/.test(c))).toBe(true);
   });
 
+  it('refuses to seed a database that is not one of the item\'s records: no command, no ingest', async () => {
+    // Breaks on the old seeding gate: seedFromContent wrote to whatever name it was handed ('Other_Db'
+    // is not the receipt database 'Real_Time_Ops'), so adx.commands would hold the .create table lines.
+    const r = await adxDatabaseAutoBind.seedFromContent!('Other_Db', {}, ctxWith('kql-database', KQL_CONTENT));
+    expect(r.seeded).toBe(false);
+    expect(adx.commands).toEqual([]);
+    expect(adx.ingests).toEqual([]);
+    // positive control: the recorded database of the same item still seeds.
+    const ok = await adxDatabaseAutoBind.seedFromContent!('Real_Time_Ops', {}, ctxWith('kql-database', KQL_CONTENT));
+    expect(ok.seeded).toBe(true);
+  });
+
   it('seeds nothing for a blank eventhouse, without erroring', async () => {
-    const r = await adxDatabaseAutoBind.seedFromContent!('Blank', {}, ctxWith('kql-database', undefined));
+    const r = await adxDatabaseAutoBind.seedFromContent!('Blank', {}, ctxWith('kql-database', undefined, 'Blank'));
     expect(r).toEqual({ seeded: false });
     expect(adx.commands).toEqual([]);
   });
@@ -242,9 +257,12 @@ describe('#3549 BLOCKER 2 — the bundle must be applied IDEMPOTENTLY, never twi
   it('the REAL two-call-site path (auto-bind then install) leaves N rows, not 2N', async () => {
     vi.stubEnv('LOOM_KUSTO_CLUSTER_URI', 'https://adx-test.eastus2.kusto.windows.net');
     try {
+      // #5614: both call sites now land in the SHARED workspace database under the
+      // SAME item prefix (the installer's cosmosItemId is the auto-bind item id).
+      const prefix = kqlTablePrefix('c1');
       // 1. createOwnedItem → autoBindOnCreate → seedFromContent.
       const seed = await adxDatabaseAutoBind.seedFromContent!(
-        'Real_Time_Ops', {}, ctxWith('kql-database', KQL_CONTENT),
+        workspaceDatabaseName('ws-1'), {}, { ...ctxWith('kql-database', KQL_CONTENT), itemId: 'c1', state: { content: KQL_CONTENT } },
       );
       expect(seed.seeded).toBe(true);
 
@@ -261,7 +279,7 @@ describe('#3549 BLOCKER 2 — the bundle must be applied IDEMPOTENTLY, never twi
 
       expect(provision.status).toBe('created');
       // The user's dashboard must not read double every metric.
-      expect(adx.rowCounts.get('RawTelemetry')).toBe(2);
+      expect(adx.rowCounts.get(`${prefix}RawTelemetry`)).toBe(2);
       expect(adx.ingests).toHaveLength(1);
     } finally {
       vi.unstubAllEnvs();

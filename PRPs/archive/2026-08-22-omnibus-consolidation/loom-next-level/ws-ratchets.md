@@ -49,6 +49,8 @@ Run against `apps/fiab-console` at `main`:
 | Routes using a toolkit wrapper (migrated) | **46 files** | `git grep -l 'withSession\|withWorkspaceOwner\|withBackendGate'` |
 | Hand-rolled `getSession` routes NOT on the toolkit | **1356** | `comm -23` of the two lists |
 
+> Re-baselined 2026-12-12: the live hand-rolled count is **966** (the ratchet shrank as routes moved to the toolkit, #5614); 1356 above is the original 2026-08-22 measurement.
+
 > **Correction to the brief.** The brief said "~60 of ~370 gated routes (54
 > migrated in PR #2380)". The real migration universe is **1356 hand-rolled
 > session routes out of 1541**, and only **46 files** currently import a toolkit

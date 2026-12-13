@@ -116,3 +116,25 @@ the sovereign default.
   same `executeMgmtCommand` / ARM path the deployed Loom uses.
 
 _Last updated: 2026-06-10 (row 14 New dashboard wired)._
+
+## Shared workspace database (eventhouse view) (#5614, ADR fiab-0013)
+
+By default every KQL item (kql-database and eventhouse) in a Loom workspace keeps
+its tables in ONE ADX database, `loomws_<workspaceId>`, created by the first item
+and attached to by the rest (no database per item).
+
+| Aspect | Behaviour |
+| --- | --- |
+| Table names | `<prefix><name>`, prefix `t<12 hex of sha256(item id)>_`; shown in the editor with the prefix stripped, but queries and inserts use the REAL name |
+| Folder | The item's display name (`.create table ... with (folder="...")`) |
+| Receipt | `state.provisioning.secondaryIds {shared:'true', database, tablePrefix, folder}` |
+| Policies | Retention and caching are TABLE-level (`.alter-merge table ... policy retention`, `.alter table ... policy caching`); a database-level policy is never applied from an item |
+| Isolation | Database-granular at the WORKSPACE boundary. Items in the same workspace share one database and can see each other's tables (disclosed in the editor); another workspace's `loomws_*` database is refused by `resolveItemDatabase`, `scopeAdxDatabase`, `crossDatabaseReference` and the KQL reference guard |
+| Dedicated | "Dedicated KQL database" toggle (cost note from `AZURE_SERVICES_DEDICATED_OPT_INS`); server-owned; 409 once the item has tables |
+| Teardown | Item delete drops only the item's prefixed tables; the workspace database is retained |
+| Cloud parity | Same code path in every boundary. ADX is off in GCC-High (`gcc-high.bicepparam`, a pre-existing cloud-parity defect), so this is NOT exercisable there. IL5 and DoD: supported-in-code, never exercised. Commercial: pending the live receipt (merged, not deployed) |
+
+Known limits, stated rather than implied: the schema-designer / `/api/adx/tables`
+create-table path is not yet prefix-aware (a table made there is unprefixed and
+listed for the item that made it), and a table-picker fed by `/api/adx/*` is
+narrowed client-side.

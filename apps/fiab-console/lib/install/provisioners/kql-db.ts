@@ -18,8 +18,12 @@
 import { createDatabase, executeMgmtCommand, KustoError } from '@/lib/azure/kusto-client';
 import type { Provisioner, ProvisionResult } from './types';
 import { resolveInfraResidual } from './types';
-import { safeAdxDatabaseName } from '@/lib/azure/backing-name';
+import {
+  KqlWorkspaceDbError,
+  resolveKqlPlacement,
+} from '@/lib/azure/kql-workspace-db';
 import { applyKqlBundle } from './_seed-kql-bundle';
+import { bundleScopeOf, ensureWorkspaceDatabase, SHARED_KQL_DB_DEFAULTS } from './kql-db-shared';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -90,16 +94,48 @@ export const kqlDatabaseProvisioner: Provisioner = async (input): Promise<Provis
     };
   }
 
-  // 1. Provision the database via ARM. Database name = the SHARED Loom→ADX
-  // name mapping (lib/azure/backing-name), which the open-time auto-bind
-  // provider also calls — so auto-bind attaches to THIS database instead of
-  // creating a second one beside it.
-  const dbName = safeAdxDatabaseName(input.displayName);
+  // 1. Resolve + provision the database. #5614: by default every KQL item in a
+  // workspace shares ONE database, `loomws_<workspaceId>` (the first item
+  // creates it, later items create NO database); the item's tables live in it
+  // under its own prefix + folder. The SAME decision the open-time auto-bind
+  // provider makes (`resolveKqlPlacement`), so auto-bind attaches to THIS
+  // placement instead of creating a second one beside it.
+  let placement;
+  try {
+    placement = resolveKqlPlacement({
+      itemId: input.cosmosItemId,
+      displayName: input.displayName,
+      workspaceId: input.workspaceId,
+      state: {},
+    });
+  } catch (e: any) {
+    if (e instanceof KqlWorkspaceDbError) return { status: 'failed', error: e.message, steps };
+    throw e;
+  }
+  const dbName = placement.database;
+  const shared = placement.mode === 'shared';
+  const scope = shared ? bundleScopeOf(placement) : undefined;
+  // The server-owned receipt the installer stamps (teardown + the editor read it).
+  const receiptIds = (): Record<string, string> => ({
+    cluster: process.env.LOOM_KUSTO_CLUSTER_URI || '',
+    database: dbName,
+    ...(shared
+      ? { shared: 'true', tablePrefix: placement.tablePrefix, folder: placement.folder }
+      : {}),
+  });
   let provisioningState = '';
   try {
-    const r = await createDatabase(dbName, { hotCacheDays: 7, softDeleteDays: 30 });
-    provisioningState = String(r.provisioningState || '');
-    steps.push(`ARM createDatabase '${dbName}' → ${r.provisioningState}.`);
+    if (shared) {
+      const r = await ensureWorkspaceDatabase(dbName);
+      provisioningState = r.provisioningState;
+      steps.push(r.created
+        ? `ARM createDatabase '${dbName}' (the shared workspace database) → ${r.provisioningState}.`
+        : `Shared workspace database '${dbName}' already exists; no database created.`);
+    } else {
+      const r = await createDatabase(dbName, { ...SHARED_KQL_DB_DEFAULTS });
+      provisioningState = String(r.provisioningState || '');
+      steps.push(`ARM createDatabase '${dbName}' → ${r.provisioningState}.`);
+    }
   } catch (e: any) {
     if (e instanceof KustoError && (e.status === 401 || e.status === 403)) {
       return {
@@ -168,7 +204,7 @@ export const kqlDatabaseProvisioner: Provisioner = async (input): Promise<Provis
   //    database and stopped, so a config-gated install left a REAL but
   //    permanently EMPTY database that answered every query with "no results"
   //    (#3549). Both paths now apply a bundle identically.
-  const apply = await applyKqlBundle(dbName, content, steps);
+  const apply = await applyKqlBundle(dbName, content, steps, scope);
   if (apply.authGate) {
     return {
       status: 'remediation',
@@ -201,7 +237,7 @@ export const kqlDatabaseProvisioner: Provisioner = async (input): Promise<Provis
       status: 'failed',
       error: `All ${declaredTables} table-create command(s) failed on '${dbName}'; the database has no tables.`,
       resourceId: dbName,
-      secondaryIds: { cluster: process.env.LOOM_KUSTO_CLUSTER_URI || '', database: dbName },
+      secondaryIds: receiptIds(),
       steps,
     };
   }
@@ -210,7 +246,7 @@ export const kqlDatabaseProvisioner: Provisioner = async (input): Promise<Provis
       status: 'failed',
       error: `Schema created on '${dbName}' but all ${expectedSeedTables} sample-row ingests failed; no rows landed.`,
       resourceId: dbName,
-      secondaryIds: { cluster: process.env.LOOM_KUSTO_CLUSTER_URI || '', database: dbName },
+      secondaryIds: receiptIds(),
       steps,
     };
   }
@@ -227,7 +263,7 @@ export const kqlDatabaseProvisioner: Provisioner = async (input): Promise<Provis
         `command(s) failed — see steps. The streaming update policy that feeds the curated table is ` +
         `not wired, so the database is not functionally complete.`,
       resourceId: dbName,
-      secondaryIds: { cluster: process.env.LOOM_KUSTO_CLUSTER_URI || '', database: dbName },
+      secondaryIds: receiptIds(),
       steps,
     };
   }
@@ -252,10 +288,7 @@ export const kqlDatabaseProvisioner: Provisioner = async (input): Promise<Provis
   return {
     status: 'created',
     resourceId: dbName,
-    secondaryIds: {
-      cluster: process.env.LOOM_KUSTO_CLUSTER_URI || '',
-      database: dbName,
-    },
+    secondaryIds: receiptIds(),
     steps,
   };
 };

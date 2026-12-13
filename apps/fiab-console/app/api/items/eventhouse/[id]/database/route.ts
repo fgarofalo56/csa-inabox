@@ -23,7 +23,7 @@
  * (.claude/rules/auto-bind-by-default.md). Creating a database here used to
  * record NOTHING in Loom, which is precisely why `[id]/purge` had no
  * item-derived scope to check a caller-supplied database against. The created
- * name is now written to the eventhouse item's `state.databases`, so
+ * name is now written to the eventhouse item's server-owned `adxCreatedDatabases`, so
  * `workspaceAdxScope` admits it with no user binding step.
  *
  * That binding is the dangerous half if it is naive, and the first version of it
@@ -31,7 +31,7 @@
  * existing database succeeds (silently rewriting its retention and hot-cache
  * windows) instead of conflicting. Binding unconditionally therefore let a
  * caller POST `{name: "<victim-db>"}`, land it in their own item's
- * `state.databases`, and thereby widen `workspaceAdxScope` for that item AND
+ * recorded databases, and thereby widen `workspaceAdxScope` for that item AND
  * every ADX-backed sibling in the workspace — which re-admits the exact
  * `.purge` and cross-database `.set-or-append` this advisory closes.
  *
@@ -52,7 +52,7 @@ import {
   KustoArmError,
   KustoNotConfiguredError,
 } from '@/lib/azure/kusto-arm-client';
-import { guardAdxItemRequest, scopeAdxDatabase, workspaceAdxScope } from '../../../_lib/adx-item-scope';
+import { ADX_CREATED_DATABASES_KEY, guardAdxItemRequest, scopeAdxDatabase, workspaceAdxScope } from '../../../_lib/adx-item-scope';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 
 export const runtime = 'nodejs';
@@ -61,20 +61,26 @@ export const dynamic = 'force-dynamic';
 const DB_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_\-]{0,62}$/;
 const EVENTHOUSE_NOT_FOUND = 'eventhouse not found';
 
-/** The database names this eventhouse item already claims. */
+/** The database names this eventhouse item created (server-owned key). */
 function boundDatabases(item: WorkspaceItem): string[] {
-  const raw = (item.state as Record<string, unknown> | undefined)?.databases;
+  const raw = (item.state as Record<string, unknown> | undefined)?.[ADX_CREATED_DATABASES_KEY];
   if (!Array.isArray(raw)) return [];
   return raw
-    .map((e) => (typeof e === 'string' ? e : (e && typeof e === 'object' ? (e as any).name : '')))
     .filter((n: unknown): n is string => typeof n === 'string' && !!n.trim())
     .map((n) => n.trim());
 }
 
-/** Best-effort bind/unbind of a database name on the eventhouse item. */
+/**
+ * Best-effort record/unrecord of a database name on the eventhouse item.
+ * `saveItemState` is a direct Cosmos replace, so it does not pass through
+ * `assertNoServerDerivedScopeChange` (that guard only binds request-body
+ * writers). `state.databases` mirrors the list for UI display; scope reads only
+ * the server-owned key.
+ */
 async function rebind(item: WorkspaceItem, next: string[]): Promise<void> {
   try {
-    await saveItemState(item as any, { databases: [...new Set(next)].sort() });
+    const names = [...new Set(next)].sort();
+    await saveItemState(item as any, { [ADX_CREATED_DATABASES_KEY]: names, databases: names });
   } catch {
     /* the ARM operation already succeeded — a state-write blip is not a failure
        of the create/delete the caller asked for. The next open re-reads state. */

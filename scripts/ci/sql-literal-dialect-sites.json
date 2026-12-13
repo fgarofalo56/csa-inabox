@@ -53,7 +53,6 @@
     { "path": "apps/fiab-console/app/api/items/cosmos-db/[id]/metrics/route.ts", "tsqlEscapes": 1, "reason": "OData $filter literal for Azure Monitor metrics (quote doubling)" },
     { "path": "apps/fiab-console/app/api/items/semantic-model/[id]/datasource/route.ts", "tsqlEscapes": 1, "reason": "DAX table-name literal (quote doubling)" },
     { "path": "apps/fiab-console/lib/azure/resource-teardown.ts", "tsqlEscapes": 1, "reason": "Synapse serverless T-SQL OBJECT_ID literal" },
-    { "path": "apps/fiab-console/lib/install/provisioners/_seed-kql-bundle.ts", "tsqlEscapes": 1, "reason": "KQL verbatim @'...' literal (quote doubling is the verbatim rule)" },
     { "path": "apps/fiab-console/lib/report/navigator/introspect.ts", "tsqlEscapes": 1, "reason": "Postgres literal (pgLiteral, quote doubling)" },
     { "path": "apps/fiab-console/lib/azure/access-policy-client.ts", "tsqlEscapes": 1, "reason": "sqlString: Synapse dedicated T-SQL principal and role-name literals; the ADX grants use principal tokens, not string literals" },
     { "path": "apps/fiab-console/lib/azure/workspace-grants.ts", "tsqlEscapes": 2, "reason": "Synapse dedicated T-SQL principal-name literals (grant and evaluate); the ADX path builds no string literal from input" },

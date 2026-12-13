@@ -5,22 +5,24 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import {
   listTables, getTableSchema, loadKustoItem, resolveDatabase, KustoError,
 } from '@/lib/azure/kusto-client';
+import { kqlTableScope } from '@/lib/azure/kql-workspace-db';
+import { scopeTablesToItem } from '@/lib/editors/kql/table-scope';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
 
   try {
-    const item = await loadKustoItem((await ctx.params).id, 'kql-database', session.claims.oid);
+    const item = await loadKustoItem(params.id, 'kql-database', session.claims.oid);
     const database = resolveDatabase(item);
-    const tables = await listTables(database);
+    // #5614: on the shared workspace database, THIS item's tables (friendly `displayName`, real `name`).
+    const all = await listTables(database);
+    const tables = item ? scopeTablesToItem(all, kqlTableScope(item, database)) : all;
     const which = req.nextUrl.searchParams.get('table');
     let schema: unknown = null;
     if (which) {
@@ -31,4 +33,4 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
     const status = e instanceof KustoError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e), body: e?.body }, { status });
   }
-}
+});

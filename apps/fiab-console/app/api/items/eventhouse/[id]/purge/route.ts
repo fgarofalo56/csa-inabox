@@ -57,6 +57,8 @@ import {
   type PurgePredicatePart,
 } from '@/lib/azure/kusto-client';
 import { guardAdxItemRequest, scopeAdxDatabase } from '../../../_lib/adx-item-scope';
+import { kqlTableScope } from '@/lib/azure/kql-workspace-db';
+import { scopeTablesToItem } from '@/lib/editors/kql/table-scope';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -114,7 +116,8 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
 
   try {
     if (!table) {
-      const tables = await listTables(database);
+      // #5614: on the shared workspace database the picker lists THIS item's tables.
+      const tables = scopeTablesToItem(await listTables(database), kqlTableScope(guard.ctx.item, database));
       return NextResponse.json({ ok: true, database, tables });
     }
     if (!validIdent(table)) {

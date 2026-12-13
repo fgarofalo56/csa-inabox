@@ -16,6 +16,9 @@ const deleteEventHub = vi.fn(async (..._a: any[]) => undefined);
 const deleteConsumerGroup = vi.fn(async (..._a: any[]) => undefined);
 /** #5614 - eventstreams are SHARED by default; the per-item hub is the dedicated opt-in. */
 const DEDICATED = { provisioning: { dedicatedEventHub: true } };
+// #5614: a KQL item binds the shared WORKSPACE database by default (which teardown retains);
+// these cascade cases exercise the per-item path, which only the dedicated opt-in takes.
+const DEDICATED_KQL = { provisioning: { dedicatedKqlDatabase: true } };
 const deleteKustoDatabase = vi.fn(async (..._a: any[]) => undefined);
 const synapseDeletePipeline = vi.fn(async (..._a: any[]) => undefined);
 const adfDeletePipeline = vi.fn(async (..._a: any[]) => undefined);
@@ -45,7 +48,7 @@ vi.mock('@/lib/azure/eventhubs-client', () => ({
 vi.mock('@/lib/azure/kusto-client', () => ({
   kustoConfigGate: () => null,
   listDatabases: async () => [...live.dbs].map((name) => ({ name })),
-  createDatabase: async (name: string) => { live.dbs.add(name); return { provisioningState: 'Succeeded' }; },
+  createDatabase: async (name: string) => { live.dbs.add(name); return { provisioningState: 'Succeeded', created: true }; },
 }));
 vi.mock('@/lib/azure/kusto-arm-client', () => ({ deleteKustoDatabase: (...a: any[]) => deleteKustoDatabase(...a) }));
 vi.mock('@/lib/azure/synapse-dev-client', () => ({
@@ -127,7 +130,7 @@ describe('auto-bound items: created object is recorded and cascade-deleted', () 
     expect(deleteConsumerGroup.mock.calls[0][0]).toBe('loom-ws-ws-1');
   });
   it('kql-database: db created -> receipt.database -> deleteKustoDatabase(db)', async () => {
-    const out: any = await bindThenCascade(item('kql-database'), adxDatabaseAutoBind);
+    const out: any = await bindThenCascade(item('kql-database', { ...DEDICATED_KQL }), adxDatabaseAutoBind);
     expect(out.statePatch.provisioning.secondaryIds.database).toBe('Sales');
     expect(deleteKustoDatabase).toHaveBeenCalledWith('Sales');
   });
@@ -158,10 +161,13 @@ describe('auto-bound items: an ADOPTED object gets no receipt and is never delet
     expect(out.statePatch.provisioning).toBeUndefined();
     expect(deleteEventHub).not.toHaveBeenCalled();
   });
-  it('kql-database: db already existed -> not deleted', async () => {
+  it('kql-database: a dedicated first create onto a db that already existed is REFUSED (never adopted) -> nothing recorded, nothing deleted', async () => {
+    // Breaks on the old attach (via:\'attached\' + a recorded binding to someone else's database).
     live.dbs.add('Sales');
-    const out: any = await bindThenCascade(item('kql-database'), adxDatabaseAutoBind);
-    expect(out.statePatch.provisioning).toBeUndefined();
+    const it = item('kql-database', { ...DEDICATED_KQL });
+    const out: any = await ensureAutoBinding(autoBindContextFromItem(it), { providers: [adxDatabaseAutoBind] });
+    expect(out.status).toBe('unavailable');
+    expect(out.statePatch).toBeUndefined();
     expect(deleteKustoDatabase).not.toHaveBeenCalled();
   });
   it('pipelines (synapse + adf): pipeline already existed -> not deleted', async () => {

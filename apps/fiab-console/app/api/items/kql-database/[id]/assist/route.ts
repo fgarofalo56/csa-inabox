@@ -28,15 +28,17 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import {
   resolveAoaiTarget,
   NoAoaiDeploymentError,
 } from '@/lib/azure/copilot-orchestrator';
 import { aoaiChat } from '@/lib/azure/aoai-chat-client';
 import { loadKustoItem, resolveDatabase } from '@/lib/azure/kusto-client';
+import { scopeAdxDatabase } from '../../../_lib/adx-item-scope';
+import type { WorkspaceItem } from '@/lib/types/workspace';
 import { KQL_COPILOT_PERSONA, injectSchema } from '@/lib/azure/copilot-personas-kql';
 import { buildSchemaContext } from '@/lib/copilot/kql-tools';
+import { withSession } from '@/lib/api/route-toolkit';
 
 type AssistMode = 'generate' | 'explain' | 'fix';
 
@@ -73,11 +75,7 @@ function buildMessages(
   ];
 }
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) {
-    return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  }
+export const POST = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
 
   const body = await req.json().catch(() => ({}));
   const mode = body?.mode as AssistMode | undefined;
@@ -111,9 +109,18 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   }
 
   // Item guard — same Cosmos ownership check as the query / GET routes.
-  const item = await loadKustoItem((await ctx.params).id, 'kql-database', session.claims.oid);
+  const item = await loadKustoItem(params.id, 'kql-database', session.claims.oid);
   if (!item) return NextResponse.json({ ok: false, error: 'not found' }, { status: 404 });
-  const database = (body?.database && String(body.database).trim()) || resolveDatabase(item);
+  // #5614: a caller-named database is admitted only if it is bound to this item's
+  // OWN workspace (it used to be trusted as sent, which on a workspace-shared
+  // cluster reads another workspace's schema).
+  let database = resolveDatabase(item);
+  const askedDb = body?.database ? String(body.database).trim() : '';
+  if (askedDb && askedDb !== database) {
+    const scoped = await scopeAdxDatabase(item as unknown as WorkspaceItem, askedDb);
+    if (!scoped.ok) return NextResponse.json({ ok: false, error: scoped.error }, { status: scoped.status });
+    database = scoped.database;
+  }
 
   // Resolve AOAI target — same resolution order as the cross-item Copilot.
   // The unified aoaiChat client re-resolves internally; this pre-resolve only
@@ -158,4 +165,4 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
-}
+});

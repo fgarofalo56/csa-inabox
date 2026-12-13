@@ -13,10 +13,11 @@
  *   naming the exact env var — never a Fabric prompt.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
-import { loadOwnedItem } from '../../../_lib/item-crud';
+import { withSession } from '@/lib/api/route-toolkit';
+import { scopeRequestedDatabase } from '../../../_lib/adx-item-db';
+import { guardAdxItemRequest, workspaceAdxScope } from '../../../_lib/adx-item-scope';
 import {
-  listDatabases, listTables, getTableSchema, defaultDatabase, kustoConfigGate, KustoError,
+  listTables, getTableSchema, kustoConfigGate, KustoError,
 } from '@/lib/azure/kusto-client';
 
 export const runtime = 'nodejs';
@@ -33,13 +34,18 @@ function columnsFromSchema(schema: unknown): Array<{ name: string; type: string 
   })).filter((c: { name: string }) => c.name);
 }
 
-export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const { id } = await ctx.params;
-
-  const item = await loadOwnedItem(id, 'digital-twin', session.claims.oid, { allowReadRoles: true });
-  if (!item) return NextResponse.json({ ok: false, error: 'not found' }, { status: 404 });
+export const GET = withSession<{ id: string }>(async (req: NextRequest, { params }) => {
+  const { id } = params;
+  const database = req.nextUrl.searchParams.get('database') || '';
+  // #5614: only databases bound to THIS workspace can be browsed (or listed).
+  const scopedGuard = await guardAdxItemRequest({
+    itemId: id, itemType: 'digital-twin', notFound: 'not found', allowReadRoles: true
+  });
+  if (scopedGuard.res) return scopedGuard.res;
+  const scopedDb = await scopeRequestedDatabase(scopedGuard.ctx, database);
+  if (scopedDb.res) return scopedDb.res;
+  const scoped = { ctx: scopedGuard.ctx, database: scopedDb.database };
+  const item = scoped.ctx.item;
 
   const gate = kustoConfigGate();
   if (gate) {
@@ -50,22 +56,21 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
     });
   }
 
-  const database = req.nextUrl.searchParams.get('database') || '';
   const table = req.nextUrl.searchParams.get('table') || '';
 
   try {
     if (database && table) {
-      const schema = await getTableSchema(database, table).catch(() => null);
+      const schema = await getTableSchema(scoped.database, table).catch(() => null);
       return NextResponse.json({ ok: true, database, table, columns: columnsFromSchema(schema) });
     }
     if (database) {
-      const tables = await listTables(database);
+      const tables = await listTables(scoped.database);
       return NextResponse.json({ ok: true, database, tables });
     }
-    const databases = await listDatabases();
-    return NextResponse.json({ ok: true, defaultDatabase: defaultDatabase(), databases });
+    const names = [...(await workspaceAdxScope(item))].sort();
+    return NextResponse.json({ ok: true, defaultDatabase: scoped.ctx.database, databases: names.map((name) => ({ name, prettyName: name })) });
   } catch (e: any) {
     const status = e instanceof KustoError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e), body: e?.body }, { status });
   }
-}
+});

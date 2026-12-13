@@ -4,34 +4,44 @@
  */
 
 import { NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import { recordItemOpen } from '@/lib/items/record-open';
 import {
   clusterUri, defaultDatabase, getDatabaseDetails, listTables,
   listFunctions, listMaterializedViews,
   loadKustoItem, resolveDatabase, KustoError,
 } from '@/lib/azure/kusto-client';
+import { kqlTableScope } from '@/lib/azure/kql-workspace-db';
+import { belongsToItem, scopeTablesToItem } from '@/lib/editors/kql/table-scope';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession<{ id: string }>(async (_req: Request, { session, params }) => {
 
   try {
-    const item = await loadKustoItem((await ctx.params).id, 'kql-database', session.claims.oid);
+    const item = await loadKustoItem(params.id, 'kql-database', session.claims.oid);
     const database = resolveDatabase(item);
     if (item) {
       // Feed "Recent": type-specific base routes bypass the generic GET's write.
       await recordItemOpen({ oid: session.claims.oid, upn: session.claims.upn }, { id: item.id, itemType: 'kql-database', workspaceId: item.workspaceId });
     }
-    const [details, tables, functions, materializedViews] = await Promise.all([
+    // #5614: on the SHARED workspace database this item sees only ITS tables
+    // (prefix / folder), labelled with friendly names; `name` stays the real,
+    // queryable name. Not an access control - the workspace is the boundary.
+    const scope = item
+      ? kqlTableScope(item, database)
+      : { mode: 'unresolved' as const, tablePrefix: '', folder: '', database };
+    const [details, allTables, allFunctions, allViews] = await Promise.all([
       getDatabaseDetails(database).catch(() => null),
       listTables(database).catch(() => []),
       listFunctions(database).catch(() => []),
       listMaterializedViews(database).catch(() => []),
     ]);
+    const tables = scopeTablesToItem(allTables, scope);
+    const shared = scope.mode === 'shared';
+    const functions = shared ? allFunctions.filter((f) => belongsToItem(f, scope)) : allFunctions;
+    const materializedViews = shared ? allViews.filter((v) => belongsToItem(v as { name: string }, scope)) : allViews;
 
     // App-install starter content (a `KqlDatabaseContent`) is stamped onto
     // `state.content` so a bundle-installed KQL database opens FULLY
@@ -42,8 +52,9 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
     // the schema the live cluster doesn't yet have.
     const content: any = item?.state?.content;
     const isKqlContent = content?.kind === 'kql-database';
-    const liveTableNames = new Set(tables.map((t: any) => String(t?.name)));
-    const liveFnNames = new Set(functions.map((f: any) => String(f?.name)));
+    // Content tables are authored by their FRIENDLY name; live ones carry the prefix.
+    const liveTableNames = new Set(tables.flatMap((t: any) => [String(t?.name), String(t?.displayName)]));
+    const liveFnNames = new Set(functions.flatMap((f: any) => [String(f?.name), scope.tablePrefix && String(f?.name).startsWith(scope.tablePrefix) ? String(f?.name).slice(scope.tablePrefix.length) : String(f?.name)]));
 
     // Rich schema view (columns + sample) sourced from content; live tables
     // that already exist are marked live=true (no duplicate from content).
@@ -99,6 +110,10 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
       materializedViews,
       materializedViewCount: materializedViews.length,
       displayName: item?.displayName,
+      // #5614: where this item's tables live (the editors label + disclose from this).
+      placement: scope.mode,
+      tablePrefix: scope.tablePrefix,
+      folder: scope.folder,
       // Follower / database-shortcut projection.
       isFollower,
       followerLeaderCluster,
@@ -113,4 +128,4 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
     const status = e instanceof KustoError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e), body: e?.body }, { status });
   }
-}
+});

@@ -41,6 +41,7 @@ import { KustoError, resolveDashboardDatabase, type KustoItem } from '@/lib/azur
 import { buildTileKql, resolveTileDatabase, sanitizeModel } from '@/lib/azure/kql-dashboard-model';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 import { apiError } from '@/lib/api/respond';
+import { dashboardDatabaseScope, refuseDashboardDatabase } from '../../../_lib/kql-dashboard-scope';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -167,6 +168,9 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     model.dataSources,
     fallbackDb,
   );
+  // #5614: the rule's database must be bound to this dashboard's workspace.
+  const refusedDb = refuseDashboardDatabase(database, await dashboardDatabaseScope(dash, fallbackDb));
+  if (refusedDb) return refusedDb;
   const boundSource = typeof body?.dataSourceId === 'string'
     ? model.dataSources.find((d) => d.id === body.dataSourceId)
     : undefined;
@@ -258,7 +262,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   let preview: { count: number; fired: boolean } | undefined;
   let previewError: string | undefined;
   try {
-    const out = await triggerMonitorActivatorRule(stampedRule);
+    const out = await triggerMonitorActivatorRule(stampedRule, { workspaceId: dash.workspaceId });
     preview = { count: out.count, fired: out.fired };
   } catch (e: any) {
     previewError = e instanceof KustoError

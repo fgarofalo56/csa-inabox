@@ -17,6 +17,7 @@
  * against the live source on the next test-chat turn.
  */
 
+import { contextlessDatabaseRefusal } from '@/lib/azure/kql-workspace-db';
 import { aoaiChat } from '../azure/aoai-chat-client';
 import { NoAoaiDeploymentError } from '../azure/copilot-orchestrator';
 import { executeQuery as synapseExecute, dedicatedTarget, serverlessTarget } from '../azure/synapse-sql-client';
@@ -263,6 +264,8 @@ async function kqlObjects(src: DataAgentSource): Promise<SourceObjectsResult> {
   const gate = kustoConfigGate();
   if (gate) return { objects: [], gate: `ADX not configured: set ${gate.missing}. Cluster: ${clusterUri()}.` };
   const db = src.name && /^[A-Za-z0-9_-]+$/.test(src.name) ? src.name : defaultDatabase();
+  const refusedDb = contextlessDatabaseRefusal(db);
+  if (refusedDb) return { objects: [], gate: refusedDb };
   const tables = await listTables(db); // real `.show tables`
   const objects: SourceObject[] = tables.map((t) => ({ name: t.name, kind: 'table' as const })).filter((o) => o.name);
   try {

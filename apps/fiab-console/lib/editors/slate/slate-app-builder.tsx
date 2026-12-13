@@ -59,6 +59,8 @@ export interface SlateQueryDef {
   // kql
   kql?: string;
   database?: string;
+  /** KQL database / eventhouse item id; the server resolves the database from it. */
+  kqlItemId?: string;
   // sql
   sql?: string;
 }
@@ -954,8 +956,8 @@ function QueryDialog({
 
               {draft.type === 'kql' && (
                 <>
-                  <Field label="Database (optional)" hint="ADX database; defaults to the Loom shared database when blank.">
-                    <Input value={draft.database || ''} onChange={(_, d) => set({ database: d.value })} placeholder="loomdb-default" />
+                  <Field label="KQL database item (optional)" hint="Id of a KQL database or eventhouse item you can open; the database is resolved from it. Blank uses this app's default database.">
+                    <Input value={draft.kqlItemId || ''} onChange={(_, d) => set({ kqlItemId: d.value })} placeholder="item id" />
                   </Field>
                   <Field label="KQL">
                     <MonacoTextarea language="kql" value={draft.kql || ''} onChange={(v) => set({ kql: v })} height={180} ariaLabel="KQL query" />

@@ -54,9 +54,11 @@
  */
 
 import { NextResponse } from 'next/server';
-import { clusterUri, defaultDatabase, listDatabasesWithDetails, KustoError } from '@/lib/azure/kusto-client';
+import { clusterUri, defaultDatabase, listDatabasesWithDetails, listTables, KustoError } from '@/lib/azure/kusto-client';
 import { getKustoClusterArm } from '@/lib/azure/kusto-arm-client';
 import { guardAdxItemRequest, workspaceAdxScope } from '../../_lib/adx-item-scope';
+import { kqlTableScope, resolveKqlPlacement } from '@/lib/azure/kql-workspace-db';
+import { scopeTablesToItem } from '@/lib/editors/kql/table-scope';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -100,14 +102,35 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
       return NextResponse.json({ ok: false, error: e?.message || String(e), body: e?.body }, { status });
     }
 
+    // #5614: the workspace database is shared by every KQL item in the workspace, so
+    // its `tableCount` is the whole workspace's. Report THIS item's count there.
+    let placement: { mode: string; database: string | null; tablePrefix: string; folder: string } =
+      { mode: 'unresolved', database: null, tablePrefix: '', folder: '' };
+    try {
+      const p = resolveKqlPlacement({ itemId: item.id, displayName: item.displayName, workspaceId: item.workspaceId, state: item.state });
+      placement = { mode: p.mode, database: p.database, tablePrefix: p.tablePrefix, folder: p.folder };
+    } catch { /* unresolved: no scoping is applied (and none is claimed) */ }
+    const ownDb = placement.mode === 'shared' && placement.database ? placement.database : null;
+    // Best-effort like the ARM read: a failed count leaves the database-wide figure, it never fails the open.
+    let ownCount: number | null = null;
+    if (ownDb) {
+      try {
+        ownCount = scopeTablesToItem(await listTables(ownDb), kqlTableScope(item, ownDb)).length;
+      } catch { /* keep the database-wide tableCount */ }
+    }
     return NextResponse.json({
       ok: true,
       cluster: clusterUri(),
+      placement: placement.mode,
+      tablePrefix: placement.tablePrefix,
+      folder: placement.folder,
       defaultDatabase: defaultDatabase(),
       // LAYER 2 — the shared cluster's answer, narrowed to what this item's own
       // workspace is bound to. Applied to the RESULT so a caller learns nothing
       // about a database outside their scope, not even that it exists.
-      databases: dbResult.v.filter((d) => scope.has(d.name)),
+      databases: dbResult.v
+        .filter((d) => scope.has(d.name))
+        .map((d) => (ownDb && d.name === ownDb && ownCount !== null ? { ...d, tableCount: ownCount } : d)),
       sku: armResult?.sku,
       optimizedAutoscale: armResult?.optimizedAutoscale ?? null,
     });

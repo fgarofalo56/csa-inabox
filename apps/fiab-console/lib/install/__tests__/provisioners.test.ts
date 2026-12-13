@@ -256,10 +256,12 @@ describe('kqlDatabaseProvisioner', () => {
     await import('../provisioners/kql-db');
   }, COLD_TRANSFORM_TIMEOUT_MS);
 
-  it('hits ARM PUT then runs .create table mgmt commands', async () => {
+  it('looks up the shared workspace database, hits ARM PUT once, then runs prefixed .create table mgmt commands (#5614)', async () => {
     const { calls } = captureFetch([
-      { status: 200, body: { properties: { provisioningState: 'Succeeded' }, id: '/subscriptions/sub/.../databases/MyDB' } },
-      { status: 200, body: { Tables: [{ TableName: 'Table_0', Columns: [], Rows: [] }] } }, // .create table
+      // `.show databases` - the workspace database does not exist yet, so the first item creates it.
+      { status: 200, body: { Tables: [{ TableName: 'Table_0', Columns: [{ ColumnName: 'DatabaseName' }], Rows: [] }] } },
+      { status: 200, body: { properties: { provisioningState: 'Succeeded' }, id: '/subscriptions/sub/.../databases/loomws_lw1' } },
+      { status: 200, body: { Tables: [{ TableName: 'Table_0', Columns: [], Rows: [] }] } }, // .create table + table policies
     ]);
     const { kqlDatabaseProvisioner } = await import('../provisioners/kql-db');
     const r = await kqlDatabaseProvisioner({
@@ -272,11 +274,13 @@ describe('kqlDatabaseProvisioner', () => {
       appId: 'app-test',
     });
     expect(r.status).toBe('created');
-    expect(calls[0].url).toContain('Microsoft.Kusto/clusters/adx-fix/databases/My_DB');
-    expect(calls[0].init?.method).toBe('PUT');
-    expect(calls[1].url).toContain('/v1/rest/mgmt');
-    const mgmtBody = JSON.parse(calls[1].init!.body as string);
-    expect(mgmtBody.csl).toMatch(/\.create table Telemetry/);
+    expect(calls[0].url).toContain('/v1/rest/mgmt');
+    // Breaks on the per-item database ('My_DB'): the database is the WORKSPACE's.
+    expect(calls[1].url).toContain('Microsoft.Kusto/clusters/adx-fix/databases/loomws_lw1');
+    expect(calls[1].init?.method).toBe('PUT');
+    expect(calls[2].url).toContain('/v1/rest/mgmt');
+    const mgmtBody = JSON.parse(calls[2].init!.body as string);
+    expect(mgmtBody.csl).toMatch(/\.create table t[0-9a-f]{12}_Telemetry \(.*\) with \(folder="My DB"\)/);
   }, COLD_TRANSFORM_TIMEOUT_MS);
 
   it('emits remediation when ARM 403', async () => {

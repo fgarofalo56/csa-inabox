@@ -50,14 +50,14 @@ const ITEM: any = {
   itemType: 'graph-model',
   workspaceId: 'ws-1',
   displayName: 'Fraud graph',
-  state: { database: OWN_DB },
+  state: { database: OWN_DB, provisioning: { status: 'created', secondaryIds: { database: OWN_DB } } },
 };
 const SIBLING: any = {
   id: 'kql-9',
   itemType: 'kql-database',
   workspaceId: 'ws-1',
   displayName: 'Sales',
-  state: { databaseName: SIBLING_DB },
+  state: { databaseName: SIBLING_DB, provisioning: { status: 'created', secondaryIds: { database: SIBLING_DB } } },
 };
 
 const cosmos = vi.hoisted(() => ({ byId: [] as any[], byWorkspace: [] as any[] }));
@@ -159,7 +159,9 @@ describe('layer 2 — the addressable set is the workspace, not the cluster', ()
     expect(res.status).toBe(200);
     const j = await res.json();
     const names = j.databases.map((d: any) => d.name);
-    expect(names).toEqual([OWN_DB, SIBLING_DB].sort());
+    // A sibling database is not offered: the database is the item's own (#5614).
+    expect(names).toEqual([OWN_DB]);
+    expect(names).not.toContain(SIBLING_DB);
     expect(names).not.toContain(VICTIM_DB);
     // The cluster enumeration must not merely be filtered — it must not RUN.
     expect(kusto.listDatabases).not.toHaveBeenCalled();
@@ -167,14 +169,14 @@ describe('layer 2 — the addressable set is the workspace, not the cluster', ()
 
   it('refuses listing tables in a foreign database', async () => {
     const res = await GET(req({ database: VICTIM_DB }), ctx);
-    expect(res.status).toBe(403);
-    expect((await res.json()).error).toMatch(/not bound to any item in this workspace/i);
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toMatch(/cannot be selected here/i);
     expect(kusto.listTables).not.toHaveBeenCalled();
   });
 
   it('refuses the COLUMN schema of a foreign table', async () => {
     const res = await GET(req({ database: VICTIM_DB, table: 'Secrets' }), ctx);
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(400);
     expect(kusto.getTableSchema).not.toHaveBeenCalled();
   });
 
@@ -200,13 +202,11 @@ describe('a legitimate owner still succeeds', () => {
     expect(j.tables.map((t: any) => t.name)).toEqual(['Node_Person', 'Edge_Knows']);
   });
 
-  it('reads columns from a SIBLING kql-database in the same workspace', async () => {
+  it('does NOT read columns from a SIBLING kql-database: its database stays isolated (#5614)', async () => {
     const res = await GET(req({ database: SIBLING_DB, table: 'Orders' }), ctx);
-    expect(res.status).toBe(200);
-    const j = await res.json();
-    expect(j.database).toBe(SIBLING_DB);
-    expect(j.columns).toEqual([{ name: 'id', type: 'string' }]);
-    expect(kusto.getTableSchema).toHaveBeenCalledWith(SIBLING_DB, 'Orders');
+    // Breaks if sibling admission is restored: 200 with the sibling's columns.
+    expect(res.status).toBe(400);
+    expect(kusto.getTableSchema).not.toHaveBeenCalled();
   });
 
   it('an empty ?database resolves to the item’s own database', async () => {

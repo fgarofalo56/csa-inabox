@@ -10,20 +10,19 @@
  * configured. Owner-scoped via loadOwnedItem. Azure-native — no Fabric.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { refuseOtherDatabaseKql } from '../../../_lib/adx-item-db';
 import { loadOwnedItem } from '../../../_lib/item-crud';
 import { compileBoardToKql, normalizeBoard } from '@/lib/editors/analysis-board-model';
 import { kustoConfigGate, defaultDatabase, executeQuery } from '@/lib/azure/kusto-client';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const ITEM_TYPE = 'analysis-board';
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const s = getSession();
-  if (!s) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const { id } = await ctx.params;
+export const POST = withSession<{ id: string }>(async (req: NextRequest, { session: s, params }) => {
+  const { id } = params;
   if (!id || id === 'new') return NextResponse.json({ ok: false, error: 'save the board first' }, { status: 400 });
   const item = await loadOwnedItem(id, ITEM_TYPE, s.claims.oid);
   if (!item) return NextResponse.json({ ok: false, error: 'analysis board not found' }, { status: 404 });
@@ -44,8 +43,11 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     }, { status: 503 });
   }
 
+  const db = defaultDatabase();
+  // #5614: a board's compiled KQL runs on the platform default database and may name no other.
+  const other = refuseOtherDatabaseKql(compiled.kql, db);
+  if (other) return other;
   try {
-    const db = defaultDatabase();
     const res = await executeQuery(db, compiled.kql);
     return NextResponse.json({
       ok: true, kql: compiled.kql,
@@ -55,4 +57,4 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   } catch (e) {
     return NextResponse.json({ ok: false, error: e instanceof Error ? e.message : String(e), code: 'run_failed', kql: compiled.kql }, { status: 502 });
   }
-}
+});

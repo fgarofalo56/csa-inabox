@@ -605,7 +605,12 @@ describe('registry coverage — every provider that can hold content seeds it', 
       const fixture = CONTENT_BY_PROVIDER[p.provider];
       const ctx: AutoBindContext = {
         itemId: 'i-1', itemType: fixture.itemType, displayName: 'Seed Probe',
-        workspaceId: 'ws-1', state: { content: fixture.content },
+        workspaceId: 'ws-1',
+        // The ADX hook writes only into a database recorded for the item.
+        state: {
+          content: fixture.content,
+          ...(p.provider === 'adx-database' ? { provisioning: { status: 'created', secondaryIds: { database: 'probe-name' } } } : {}),
+        },
       };
       // Every real backing client is absent here, so the call must FAIL — but
       // it must fail having TRIED, i.e. report an error rather than the

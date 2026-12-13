@@ -84,6 +84,11 @@ import { apiServerError } from '@/lib/api/respond';
 import { itemsContainer } from '@/lib/azure/cosmos-client';
 import { cosmosIdFromLoomId } from '@/app/api/items/_lib/loom-content-id';
 import { defaultDatabase } from '@/lib/azure/kusto-client';
+import {
+  isForeignWorkspaceDatabase,
+  isPlatformDatabase,
+  workspaceDatabaseName,
+} from '@/lib/azure/kql-workspace-db';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 
 /**
@@ -186,52 +191,176 @@ const ADX_BACKED_ITEM_TYPES = [
  * Falls back to the env-pinned default DB, which is what every ADX route in the
  * console already does when an item declares nothing.
  */
-export function resolveItemDatabase(item: Pick<WorkspaceItem, 'state'> | null | undefined): AdxScopedDatabase {
+export function resolveItemDatabase(
+  item: (Pick<WorkspaceItem, 'state'> & { workspaceId?: string; displayName?: string }) | null | undefined,
+): AdxScopedDatabase {
   const state = (item?.state || {}) as Record<string, unknown>;
-  const prov = state.provisioning as Record<string, any> | undefined;
-  if (prov && (prov.status === 'created' || prov.status === 'exists')) {
-    const provDb = prov.secondaryIds?.database || prov.resourceId;
-    if (typeof provDb === 'string' && provDb.trim()) return scoped(provDb.trim());
-  }
-  for (const key of ['database', 'databaseName'] as const) {
-    const v = state[key];
-    if (typeof v === 'string' && v.trim()) return scoped(v.trim());
+  const receiptDb = receiptDatabase(item);
+  if (receiptDb) return scoped(receiptDb);
+  // `kqlDatabase` is the key auto-bind stamps (Gotcha 9: this resolver used to
+  // ignore it, so an auto-bound item resolved to the default database).
+  // #5614: with no server-owned receipt, a user-writable key is honoured ONLY
+  // when it names a database the server derives for this item (`entitledDeclared`).
+  for (const key of ['kqlDatabase', 'database', 'databaseName'] as const) {
+    const v = ownName(state[key], item?.workspaceId);
+    if (v && entitledDeclared(v, item)) return scoped(v);
   }
   return scoped(defaultDatabase());
 }
 
-/** Additional database names an item explicitly records (eventhouse `state.databases`). */
-function declaredDatabases(item: Pick<WorkspaceItem, 'state'>): string[] {
-  const raw = (item.state as Record<string, unknown> | undefined)?.databases;
+function workspaceDbOf(ws: string | undefined): string | null {
+  try {
+    return ws ? workspaceDatabaseName(ws) : null;
+  } catch { return null; /* unnameable workspace: no workspace database */ }
+}
+
+/**
+ * #5614: a `loomws_*` database that is not THIS item's workspace's own is never
+ * resolved, whatever the receipt or a user-writable key says. The shared
+ * workspace database is the access boundary; another workspace's is out of it.
+ */
+function ownName(v: unknown, ws: string | undefined): string | null {
+  return typeof v === 'string' && v.trim() && !isForeignWorkspaceDatabase(v.trim(), ws) && !isPlatformDatabase(v.trim())
+    ? v.trim() : null;
+}
+
+/** The database the server-owned provisioning receipt names, or null. */
+function receiptDatabase(
+  item: (Pick<WorkspaceItem, 'state'> & { workspaceId?: string }) | null | undefined,
+): string | null {
+  const prov = (item?.state as Record<string, any> | undefined)?.provisioning as Record<string, any> | undefined;
+  if (prov && (prov.status === 'created' || prov.status === 'exists')) {
+    return ownName(prov.secondaryIds?.database, item?.workspaceId) || ownName(prov.resourceId, item?.workspaceId);
+  }
+  return null;
+}
+
+/**
+ * #5614: without a receipt, a declared database name is user-writable, so it is
+ * honoured only when it names a database the SERVER recorded for this item: its
+ * provisioning receipt's database, a name in `adxCreatedDatabases`, or the
+ * item's own workspace database. Nothing is derived from `displayName`, which
+ * the item PATCH can rewrite.
+ */
+function entitledDeclared(
+  name: string,
+  item: (Pick<WorkspaceItem, 'state'> & { workspaceId?: string }) | null | undefined,
+): boolean {
+  if (name === workspaceDbOf(item?.workspaceId)) return true;
+  if (name === receiptDatabase(item)) return true;
+  const state = (item?.state || {}) as Record<string, unknown>;
+  return namesOf(state[ADX_CREATED_DATABASES_KEY]).includes(name);
+}
+
+/**
+ * The first database name the item declares, with NO server receipt behind it,
+ * that is not one the server derives for this item - or null. A non-null result
+ * is a refusal: the resolver skips such a value, which would otherwise quietly
+ * run against the default database.
+ */
+export function declaredUnentitledDatabase(
+  item: (Pick<WorkspaceItem, 'state'> & { workspaceId?: string; displayName?: string }) | null | undefined,
+): string | null {
+  if (receiptDatabase(item)) return null;
+  const state = (item?.state || {}) as Record<string, unknown>;
+  for (const key of ['kqlDatabase', 'database', 'databaseName'] as const) {
+    const v = ownName(state[key], item?.workspaceId);
+    if (v && !entitledDeclared(v, item)) return v;
+  }
+  return null;
+}
+
+/**
+ * The first `loomws_*` database the item DECLARES that belongs to another
+ * workspace, or null. Declared = every place a database name can be written on
+ * the item (user-writable keys included). A non-null result is a refusal, not a
+ * resolution: the resolvers above skip such values silently, which would
+ * otherwise turn a cross-workspace attempt into a quiet fall-through.
+ */
+export function declaredForeignWorkspaceDatabase(
+  item: (Pick<WorkspaceItem, 'state'> & { workspaceId?: string }) | null | undefined,
+): string | null {
+  const state = (item?.state || {}) as Record<string, any>;
+  const candidates: unknown[] = [
+    state.kqlDatabase, state.database, state.databaseName,
+    state.provisioning?.secondaryIds?.database, state.provisioning?.resourceId,
+    ...(Array.isArray(state.databases)
+      ? state.databases.map((d: unknown) => (d && typeof d === 'object' ? (d as Record<string, unknown>).name : d))
+      : []),
+  ];
+  for (const c of candidates) {
+    if (typeof c === 'string' && isForeignWorkspaceDatabase(c.trim(), item?.workspaceId)) return c.trim();
+  }
+  return null;
+}
+
+/**
+ * Server-owned state key listing the databases an eventhouse created through
+ * its own `[id]/database` route (recorded only on a real ARM 201). It is in
+ * `SERVER_DERIVED_SCOPE_KEYS`, so no PATCH or create body can introduce it.
+ */
+export const ADX_CREATED_DATABASES_KEY = 'adxCreatedDatabases';
+
+function namesOf(raw: unknown): string[] {
   if (!Array.isArray(raw)) return [];
   const out: string[] = [];
   for (const entry of raw) {
     if (typeof entry === 'string' && entry.trim()) out.push(entry.trim());
     else if (entry && typeof entry === 'object') {
-      const n = (entry as Record<string, unknown>).name;
-      if (typeof n === 'string' && n.trim()) out.push(n.trim());
+      const v = (entry as Record<string, unknown>).name;
+      if (typeof v === 'string' && v.trim()) out.push(v.trim());
     }
   }
   return out;
 }
 
 /**
- * The set of ADX databases reachable from `item`'s OWN WORKSPACE — its own
- * bound database plus every database bound to an ADX-backed sibling item there.
+ * Additional database names an item may address beyond its own resolved one:
+ *  - names the server recorded in {@link ADX_CREATED_DATABASES_KEY}; and
+ *  - this item's own entitled name (workspace database or its derived dedicated name) if it appears in `state.databases`.
+ * `state.databases` is user-writable (item PATCH), so no other name read from it
+ * widens scope.
+ */
+function declaredDatabases(item: Pick<WorkspaceItem, 'state'> & { workspaceId?: string; displayName?: string }): string[] {
+  const state = (item.state as Record<string, unknown> | undefined) || {};
+  const out: string[] = [];
+  for (const n of namesOf(state[ADX_CREATED_DATABASES_KEY])) {
+    if (!isForeignWorkspaceDatabase(n, item.workspaceId) && !isPlatformDatabase(n)
+        && (!/^kql_/i.test(n) || entitledDeclared(n, item))) out.push(n);
+  }
+  for (const n of namesOf(state.databases)) {
+    if (entitledDeclared(n, item)
+        && !isForeignWorkspaceDatabase(n, item.workspaceId) && !isPlatformDatabase(n)) out.push(n);
+  }
+  return out;
+}
+
+/**
+ * The set of ADX databases `item` may address: its own resolved database plus
+ * the databases the item ITSELF declares (an eventhouse's server-recorded `adxCreatedDatabases`).
  *
- * This is the scope a caller who is authorized for `item` may name. It is
- * resolved from Cosmos, so it is not caller-influenced beyond the items that
- * workspace already owns, and it is a single partition-scoped query — the same
- * shape `kusto-client.resolveDashboardDatabase` already uses to find a
- * dashboard's sibling kql-database.
- *
- * FAILS CLOSED: if the sibling query throws, the scope degrades to the item's
- * own database rather than widening. An unverifiable database is not an
- * authorized one.
+ * #5614: this used to add every database bound to an ADX-backed SIBLING item in
+ * the workspace. That defeated a sibling's dedicated-database isolation (a
+ * request could name it), so siblings contribute nothing: the database is the
+ * item's own. {@link scopeAdxDatabase} admits exactly this set, so pickers built
+ * from it offer only what the routes accept.
  */
 export async function workspaceAdxScope(item: WorkspaceItem): Promise<Set<string>> {
   const scope = new Set<string>([resolveItemDatabase(item)]);
   for (const d of declaredDatabases(item)) scope.add(d);
+  return scope;
+}
+
+/**
+ * The databases bound to ADX-backed SIBLING items in `item`'s workspace.
+ *
+ * NOT part of {@link workspaceAdxScope} or {@link scopeAdxDatabase}: a sibling's
+ * database is never selectable on an item route. It exists for ONE caller, the
+ * Real-Time Dashboard, whose tiles legitimately span the workspace's databases
+ * (`kql-dashboard-scope.ts`). FAILS CLOSED: a Cosmos failure yields an empty set.
+ */
+export async function siblingAdxDatabases(item: WorkspaceItem): Promise<Set<string>> {
+  const out = new Set<string>();
   try {
     const items = await itemsContainer();
     const { resources } = await items.items
@@ -248,13 +377,16 @@ export async function workspaceAdxScope(item: WorkspaceItem): Promise<Set<string
       )
       .fetchAll();
     for (const sibling of resources) {
-      scope.add(resolveItemDatabase(sibling));
-      for (const d of declaredDatabases(sibling)) scope.add(d);
+      // A sibling that declares no database contributes nothing: its fallback
+      // is the platform default database, which is not the workspace's to name.
+      const sibDb = resolveItemDatabase(sibling);
+      if (!isPlatformDatabase(sibDb)) out.add(sibDb);
+      for (const d of declaredDatabases(sibling)) out.add(d);
     }
   } catch {
-    /* fail closed — the item's own database only */
+    /* fail closed - no sibling databases */
   }
-  return scope;
+  return out;
 }
 
 /** Result of {@link guardAdxItemRequest}: a ready context or the response to return. */
@@ -350,6 +482,37 @@ export async function guardAdxItemRequest(opts: AdxItemGuardOpts): Promise<AdxIt
       // database to, so proceeding would run unbound on the shared cluster.
       return { res: NextResponse.json({ ok: false, error: opts.notFound }, { status: 404 }) };
     }
+    // #5614: an item that DECLARES another workspace's database is refused
+    // outright (a true statement of what was found), not silently re-pointed.
+    const foreign = declaredForeignWorkspaceDatabase(item);
+    if (foreign) {
+      return {
+        res: NextResponse.json(
+          {
+            ok: false,
+            error:
+              `This item names the database "${foreign}", which belongs to a different workspace. `
+              + 'KQL databases are isolated per workspace, so the request was refused.',
+          },
+          { status: 403 },
+        ),
+      };
+    }
+    const unentitled = declaredUnentitledDatabase(item);
+    if (unentitled) {
+      return {
+        res: NextResponse.json(
+          {
+            ok: false,
+            error:
+              'This KQL item has no provisioning record, so the database it names '
+              + `("${unentitled}") cannot be verified as its own. Its data is untouched. `
+              + 'Legacy items are adopted by the legacy-classification step.',
+          },
+          { status: 409 },
+        ),
+      };
+    }
     return { ctx: { session, item, database: resolveItemDatabase(item) } };
   } catch (e) {
     return { res: apiServerError(e) };
@@ -374,27 +537,31 @@ const DB_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_\-. ]{0,126}$/;
 export async function scopeAdxDatabase(
   item: WorkspaceItem,
   requested: unknown,
-  scopeSet?: Set<string>,
+  /** Ignored: kept so existing callers compile. The scope is the item itself (#5614). */
+  _scopeSet?: Set<string>,
 ): Promise<ScopedDatabase> {
+  const own = resolveItemDatabase(item);
   const asked = typeof requested === 'string' ? requested.trim() : '';
-  if (!asked) return { ok: true, database: resolveItemDatabase(item) };
+  if (!asked || asked === own) return { ok: true, database: own };
   if (!DB_NAME_RE.test(asked)) {
     return { ok: false, status: 400, error: 'database is not a valid Azure Data Explorer database name.' };
   }
-  const allowed = scopeSet ?? (await workspaceAdxScope(item));
-  if (!allowed.has(asked)) {
+  if (isForeignWorkspaceDatabase(asked, item.workspaceId)) {
     return {
       ok: false,
       status: 403,
-      error:
-        `database "${asked}" is not bound to any item in this workspace. ` +
-        `This workspace can address: ${[...allowed].sort().join(', ')}. ` +
-        'Create the KQL database through this item (or bind it as a kql-database item) first.',
+      error: `database "${asked}" belongs to a different workspace; KQL databases are isolated per workspace.`,
     };
   }
-  // Admitted against the workspace's own bound set — this is the ONLY place a
-  // caller-supplied string becomes an AdxScopedDatabase.
-  return { ok: true, database: scoped(asked) };
+  // The item's OWN declared databases (an eventhouse's server-recorded `adxCreatedDatabases`) are
+  // the only other names admitted. A sibling item's database is not: that would
+  // reach past the sibling's dedicated-database isolation.
+  if (declaredDatabases(item).includes(asked)) return { ok: true, database: scoped(asked) };
+  return {
+    ok: false,
+    status: 400,
+    error: `This item queries its own database "${own}"; a different database ("${asked}") cannot be selected here.`,
+  };
 }
 
 /**
@@ -451,6 +618,31 @@ export function crossDatabaseReference(kql: string): string | null {
   for (const text of [kql, blankKqlLineComments(kql)]) {
     const m = re.exec(text);
     if (m) return m[0].replace(/\s*\($/, '').replace(/\s+/g, '');
+  }
+  return null;
+}
+
+/**
+ * #5614 - the narrower guard for a surface that LEGITIMATELY lets KQL name a
+ * database (the KQL database editor's own query box): refuse KQL that reaches a
+ * `loomws_*` database other than `workspaceId`'s own - `database('loomws_<B>')`,
+ * `cluster('...').database('loomws_<B>')` - and refuse a `database(...)` whose
+ * argument is not a plain string literal (it cannot be verified, so it is not
+ * allowed: fail closed). Scans the raw text AND the comment-blanked copy, like
+ * {@link crossDatabaseReference}. Returns the offending database text, or null.
+ */
+export function foreignWorkspaceDatabaseReference(kql: string, workspaceId: unknown): string | null {
+  const re = /\bdatabase\s*\(\s*(?:(['"])((?:(?!\1).)*)\1\s*\)|([^)]*)\)?)/gi;
+  for (const text of [kql, blankKqlLineComments(kql)]) {
+    for (const m of text.matchAll(re)) {
+      if (m[1] !== undefined) {
+        if (isForeignWorkspaceDatabase(m[2], workspaceId)) return m[2];
+      } else {
+        const arg = (m[3] ?? '').trim();
+        // Not a string literal: it could build `loomws_<B>` at parse time.
+        if (/loomws_/i.test(arg) || !/^\s*$/.test(arg)) return arg || '(empty)';
+      }
+    }
   }
   return null;
 }

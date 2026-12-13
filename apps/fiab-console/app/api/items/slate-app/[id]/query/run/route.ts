@@ -24,11 +24,14 @@
  *           infra gate when ADX / Synapse env is unset — never a mock array).
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { withSession } from '@/lib/api/route-toolkit';
+import { externalOrigin } from '@/lib/auth/auth-breaker';
 import { loadOwnedItem } from '../../../../_lib/item-crud';
+import { guardAdxItemRequest, resolveItemDatabase } from '../../../../_lib/adx-item-scope';
+import { refuseOtherDatabaseKql } from '../../../../_lib/adx-item-db';
 import {
   executeQuery as kustoQuery, executeMgmtCommand as kustoMgmt,
-  kustoConfigGate, defaultDatabase, KustoError,
+  kustoConfigGate, KustoError,
 } from '@/lib/azure/kusto-client';
 import {
   serverlessTarget, serverlessEndpoint, executeQuery as synapseQuery,
@@ -51,6 +54,8 @@ interface SlateQuerySpec {
   // kql
   kql?: string;
   database?: string;
+  /** The KQL database / eventhouse item this query binds; the database is resolved from it. */
+  kqlItemId?: string;
   // sql
   sql?: string;
 }
@@ -127,10 +132,8 @@ function shapeJsonRows(payload: unknown, resultPath?: string): { columns: string
   return { columns, rows };
 }
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return err('unauthenticated', 401, 'unauthenticated');
-  const { id } = await ctx.params;
+export const POST = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
+  const { id } = params;
   if (!id || id === 'new') return err('save the app first (no id yet)', 400, 'no_id');
 
   const app = await loadOwnedItem(id, ITEM_TYPE, session.claims.oid);
@@ -168,7 +171,32 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
         { reason: 'KQL widgets run against an Azure Data Explorer cluster (the Azure-native Eventhouse equivalent).', remediation: `Set ${gate.missing} on the Console. No Microsoft Fabric required.` },
       );
     }
-    const database = String(q.database || '').trim() || defaultDatabase();
+    // #5614: the database is resolved from the item - the KQL database /
+    // eventhouse item this query binds (`kqlItemId`, authorized for the caller),
+    // else the slate app's own scope. A request-supplied `database` that is not
+    // that database is refused; the KQL text may not name another database.
+    let database: string = resolveItemDatabase(app as any);
+    if (q.kqlItemId) {
+      let kqlCtx: Awaited<ReturnType<typeof guardAdxItemRequest>>['ctx'];
+      let refusal: NextResponse | undefined;
+      for (const itemType of ['kql-database', 'eventhouse']) {
+        const g = await guardAdxItemRequest({ itemId: String(q.kqlItemId), itemType, notFound: 'KQL item not found', allowReadRoles: true });
+        if (g.ctx) { kqlCtx = g.ctx; break; }
+        refusal = g.res;
+        if (g.res && g.res.status !== 404) break;
+      }
+      if (!kqlCtx) return refusal ?? err('KQL item not found', 404, 'kql_item_not_found');
+      database = kqlCtx.database;
+    }
+    const askedDb = String(q.database || '').trim();
+    if (askedDb && askedDb !== database) {
+      return err(
+        `This query runs against its own database "${database}"; a different database ("${askedDb}") cannot be selected here.`,
+        400, 'database_not_selectable',
+      );
+    }
+    const refusedText = refuseOtherDatabaseKql(kql, database);
+    if (refusedText) return refusedText;
     try {
       const started = Date.now();
       const result = kql.startsWith('.') ? await kustoMgmt(database, kql) : await kustoQuery(database, kql);
@@ -218,6 +246,8 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   const apiBaseUrl = String(state.apiBaseUrl || '/api');
   const path = String(q.path || '').trim();
   if (!path) return err('a query path is required for a REST query', 400, 'no_path');
+  // The console's PUBLIC origin (forwarded host), not the container's own authority.
+  const selfOrigin = externalOrigin(req.headers);
   let url: URL;
   try {
     if (/^https?:\/\//i.test(path)) {
@@ -226,7 +256,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       url = new URL(`${apiBaseUrl.replace(/\/$/, '')}/${path.replace(/^\//, '')}`);
     } else {
       const base = `${apiBaseUrl.replace(/\/$/, '')}/${path.replace(/^\//, '')}`;
-      url = new URL(base.startsWith('/') ? base : `/${base}`, req.nextUrl.origin);
+      url = new URL(base.startsWith('/') ? base : `/${base}`, selfOrigin);
     }
   } catch {
     return err('could not resolve the REST query URL from the API base + path', 400, 'bad_url');
@@ -240,8 +270,8 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   // credentials — a rest-dab query configured with an external URL must never
   // exfiltrate the runner's Loom session cookie. Literal private / link-local
   // hosts are refused outright unless same-origin (no VNet SSRF probing).
-  const sameOrigin = url.origin === req.nextUrl.origin;
-  const trustedOrigins = new Set<string>([req.nextUrl.origin]);
+  const sameOrigin = url.origin === selfOrigin;
+  const trustedOrigins = new Set<string>([selfOrigin]);
   for (const base of [process.env.LOOM_DAB_PREVIEW_URL, String(state.serviceUrl || '')]) {
     const v = (base || '').trim();
     if (!v) continue;
@@ -285,4 +315,4 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   } catch (e: unknown) {
     return err(`REST query failed: ${e instanceof Error ? e.message : String(e)}`, 502, 'rest_failed');
   }
-}
+});

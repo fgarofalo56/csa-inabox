@@ -80,7 +80,6 @@ import {
   EVENT_HUB_NAME_RULES,
   sanitizeBackingName,
   safePipelineName,
-  safeAdxDatabaseName,
   safeAdlsRelPath,
   lakehouseItemRootPath,
   lakehouseContainerOrder,
@@ -92,6 +91,17 @@ import {
   eventstreamRecordedHub,
   eventstreamDedicatedOptIn,
 } from './backing-name';
+import {
+  KqlWorkspaceDbError,
+  isWorkspaceDatabaseName,
+  dedicatedKqlDatabaseName,
+  kqlDedicatedOptIn,
+  kqlReceiptDatabase,
+  kqlRecordedDatabase,
+  resolveKqlPlacement,
+  sharedKqlReceipt,
+  workspaceDatabaseName,
+} from './kql-workspace-db';
 import { DEFAULT_PIPELINE_RUNTIME } from '@/lib/components/pipeline/types';
 import type { AutoBindContext, AutoBindPreflight, AutoBindProvider } from './auto-bind';
 
@@ -542,17 +552,88 @@ export const eventstreamAutoBind: AutoBindProvider = {
 // eventhouse / kql-database → Azure Data Explorer database
 // ===========================================================================
 
+/** Databases the item's SERVER-OWNED records name: receipt, adxCreatedDatabases, its workspace database. */
+function kqlOwnedDatabases(ctx: AutoBindContext): Set<string> {
+  const owned = new Set<string>();
+  const receiptDb = kqlReceiptDatabase(ctx.state, ctx.workspaceId);
+  if (receiptDb) owned.add(receiptDb);
+  const created = (ctx.state as Record<string, unknown> | null | undefined)?.adxCreatedDatabases;
+  if (Array.isArray(created)) for (const d of created) if (typeof d === 'string' && d.trim()) owned.add(d.trim());
+  if (ctx.workspaceId) {
+    try {
+      owned.add(workspaceDatabaseName(ctx.workspaceId));
+    } catch {
+      /* no decidable workspace database: nothing to add */
+    }
+  }
+  return owned;
+}
+
+/**
+ * The item's state as auto-bind may read it: the user-writable name keys
+ * (`kqlDatabase`, `database`) survive only when they name a database the item's
+ * server-owned records already name. Any other value is ignored, so no bind,
+ * create, seed or policy write is ever aimed at a database taken from them.
+ */
+function kqlServerState(ctx: AutoBindContext): Record<string, unknown> {
+  const state = { ...((ctx.state as Record<string, unknown> | null | undefined) || {}) };
+  const owned = kqlOwnedDatabases(ctx);
+  for (const k of ['kqlDatabase', 'database']) {
+    const v = state[k];
+    if (typeof v === 'string' && !owned.has(v.trim())) delete state[k];
+  }
+  return state;
+}
+
+/** The KQL placement the provider, the installer and the dedicated route share (one pure decision in `./kql-workspace-db`), over the item's server-owned records. */
+function kqlPlacementOf(ctx: AutoBindContext) {
+  return resolveKqlPlacement({
+    itemId: ctx.itemId,
+    displayName: ctx.displayName,
+    workspaceId: ctx.workspaceId,
+    state: kqlServerState(ctx),
+  });
+}
+
+/** The first create of a server-owned dedicated opt-in: no recorded database, target derived from the display name. */
+function isFirstDedicatedTarget(name: string, ctx: AutoBindContext): boolean {
+  return kqlDedicatedOptIn(ctx.state)
+    && !kqlRecordedDatabase(kqlServerState(ctx), ctx.workspaceId)
+    && name === dedicatedKqlDatabaseName(ctx.displayName);
+}
+
+/** Databases this very `create` call made (ARM 201), per context: the only non-recorded database it may then seed. */
+const kqlCreatedInThisCall = new WeakMap<object, Set<string>>();
+
+/** Classified, non-retryable (`unavailable`): a retry cannot change another owner's database name. */
+function nameTakenError(name: string): Error {
+  return Object.assign(
+    new Error(
+      `A KQL database named "${name}" already exists on this cluster and is not recorded for this item; `
+      + 'choose a different item name.',
+    ),
+    { status: 409, code: 'kql_database_name_taken' },
+  );
+}
+
+/**
+ * #5614 - ONE shared ADX database per Loom WORKSPACE (`loomws_<workspaceId>`),
+ * created by the first item (idempotent get-or-create) and attached to by every
+ * later one, which creates NO database. The item's tables live in it under its
+ * own id-derived prefix and a folder named after the item (`seedFromContent`).
+ * A per-item database only on the dedicated opt-in, or for a legacy item that
+ * already has one. Isolation is database-granular at the workspace boundary.
+ */
 export const adxDatabaseAutoBind: AutoBindProvider = {
   provider: 'adx-database',
   itemTypes: ['eventhouse', 'kql-database'],
 
-  // EXACTLY the call `lib/install/provisioners/kql-db.ts` makes.
   backingNameFor: (ctx) => {
-    const name = safeAdxDatabaseName(ctx.displayName);
-    return { name, sanitized: name !== ctx.displayName };
+    const place = kqlPlacementOf(ctx);
+    return { name: place.database, sanitized: place.database !== ctx.displayName };
   },
 
-  preflight: async (): Promise<AutoBindPreflight> => {
+  preflight: async (ctx): Promise<AutoBindPreflight> => {
     const { kustoConfigGate } = await import('./kusto-client');
     const gate = kustoConfigGate();
     if (gate) {
@@ -561,22 +642,94 @@ export const adxDatabaseAutoBind: AutoBindProvider = {
         kind: 'unavailable',
         reason:
           `No Azure Data Explorer cluster is wired into the Console (${gate.missing}). `
-          + 'Deploy one with platform/fiab/bicep/modules/data/adx.bicep.',
+          + 'It is deployed by platform/fiab/bicep/modules/admin-plane/adx-cluster.bicep (the shared admin-plane cluster) '
+          + 'or platform/fiab/bicep/modules/landing-zone/adx.bicep (a landing zone), and wired into the Console env by '
+          + 'platform/fiab/bicep/modules/admin-plane/main.bicep.',
         missing: gate.missing,
       };
+    }
+    try {
+      kqlPlacementOf(ctx);
+    } catch (e) {
+      // True message: the placement could not be decided (no workspace id), not "ADX is missing".
+      if (e instanceof KqlWorkspaceDbError) return { ok: false, kind: 'unavailable', reason: e.message };
+      throw e;
     }
     return { ok: true, coords: { clusterUri: process.env.LOOM_KUSTO_CLUSTER_URI || '' } };
   },
 
-  probe: async (name) => {
+  /**
+   * Own database: does it exist. Shared database: does it exist AND does THIS
+   * item's slice exist in it (its declared tables, prefixed) - so the 2nd item
+   * onto an existing workspace database still reaches `create` + seed, and a
+   * database deleted out of band is re-created on the next open (self-heal).
+   */
+  probe: async (name, _coords, ctx) => {
     const { listDatabases } = await import('./kusto-client');
     const dbs = await listDatabases();
-    return dbs.some((d) => d.name === name);
+    if (!dbs.some((d) => d.name === name)) return false;
+    const place = kqlPlacementOf(ctx);
+    // #5614 - the FIRST dedicated create targets a name derived from the
+    // user-writable display name. An existing database under that name is only
+    // attachable when the item's own server-owned records already name it;
+    // otherwise it belongs to someone else and is refused, untouched.
+    if (isFirstDedicatedTarget(name, ctx) && !kqlOwnedDatabases(ctx).has(name)) {
+      throw nameTakenError(name);
+    }
+    if (place.mode !== 'shared' || name !== place.database) return true;
+    const { sharedSlicePresent } = await import('@/lib/install/provisioners/kql-db-shared');
+    return sharedSlicePresent(name, place.tablePrefix, ctx);
   },
 
-  create: async (name) => {
-    const { createDatabase } = await import('./kusto-client');
+  create: async (name, _coords, ctx) => {
+    const place = kqlPlacementOf(ctx);
+    if (place.mode === 'shared' && name === place.database) {
+      // Get-or-create: only the FIRST item in the workspace creates the database.
+      const { ensureWorkspaceDatabase } = await import('@/lib/install/provisioners/kql-db-shared');
+      const res = await ensureWorkspaceDatabase(name);
+      if (res.created && res.provisioningState && res.provisioningState !== 'Succeeded') {
+        throw statusError(`ADX database "${name}" is still provisioning (${res.provisioningState}).`, 202);
+      }
+      return;
+    }
+    // #5614: an own database is (re-)created only under a name the SERVER owns:
+    // the one on the item's provisioning receipt, or - only for the server-owned
+    // dedicated opt-in with NO recorded database yet - the name the server picks
+    // for that first create. A name in user-writable state (`state.database`,
+    // `kqlDatabase`) is never created from it, nor is a display-name-derived one otherwise.
+    const receiptDb = kqlReceiptDatabase(ctx.state, ctx.workspaceId);
+    const firstDedicatedCreate = isFirstDedicatedTarget(name, ctx);
+    if (name !== receiptDb && !firstDedicatedCreate) {
+      throw statusError(
+        `The database "${name}" recorded on this item does not exist, and it is not a database Loom created for this item `
+        + `(its provisioning receipt names ${receiptDb ? `"${receiptDb}"` : 'none'}), so it was not re-created. `
+        + 'Pick the database from the KQL database item that owns it, or remove the recorded name to bind this item to its own database.',
+        403,
+      );
+    }
+    // Existence pre-flight BEFORE the ARM PUT: Create-Or-Update on an existing
+    // database rewrites its soft-delete / hot-cache settings before any check can
+    // run. A target that exists and is not one of this item's records is refused
+    // with no PUT; a list that cannot be read fails closed (the throw is classified
+    // by the engine and nothing is created). The 201 test below stays as the race backstop.
+    const { listDatabases, createDatabase } = await import('./kusto-client');
+    const present = await listDatabases();
+    const lower = name.toLowerCase();
+    if (present.some((d) => String(d.name).toLowerCase() === lower) && !kqlOwnedDatabases(ctx).has(name)) {
+      throw nameTakenError(name);
+    }
     const res = await createDatabase(name, { hotCacheDays: 7, softDeleteDays: 30 });
+    if (firstDedicatedCreate) {
+      // Bind ONLY a real create (ARM 201). A 200 means the PUT updated a database
+      // that appeared after the probe: refuse rather than record it. A 201 that is
+      // still provisioning binds (the next open must not meet its own database as
+      // a stranger); seeding is repaired on a later open.
+      if (!res.created) throw nameTakenError(name);
+      const made = kqlCreatedInThisCall.get(ctx) ?? new Set<string>();
+      made.add(name);
+      kqlCreatedInThisCall.set(ctx, made);
+      return;
+    }
     // ARM answers 'Accepted' before the database is queryable. Surfacing that
     // as a RETRY (rather than pretending it is bound) is what makes the editor
     // show a progress state that resolves itself, instead of a canvas whose
@@ -588,11 +741,22 @@ export const adxDatabaseAutoBind: AutoBindProvider = {
 
   /**
    * #3549. `create` returns as soon as ARM reports Succeeded, so a bundle
-   * eventhouse declaring tables + sample rows landed as an EMPTY database —
+   * eventhouse declaring tables + sample rows landed as an EMPTY database -
    * and being a real database, every downstream query answered "no results"
    * rather than erroring, which is why it went unnoticed.
+   * #5614: on the shared database the bundle lands under the item's prefix + folder.
    */
   seedFromContent: async (name, _coords, ctx) => {
+    // Seeding (tables, rows, policies) is a write: only into a database that is
+    // one of the item's records, or that this very call just created.
+    if (!kqlOwnedDatabases(ctx).has(name) && !kqlCreatedInThisCall.get(ctx)?.has(name)) {
+      return { seeded: false, detail: `Not seeded: "${name}" is not a database recorded for this item.` };
+    }
+    const place = kqlPlacementOf(ctx);
+    if (place.mode === 'shared' && name === place.database) {
+      const { seedKqlSharedFromContent } = await import('@/lib/install/provisioners/kql-db-shared');
+      return seedKqlSharedFromContent(name, place, ctx);
+    }
     const { seedKqlDatabaseFromContent } = await import('./auto-bind-seed');
     return seedKqlDatabaseFromContent(name, ctx);
   },
@@ -602,10 +766,40 @@ export const adxDatabaseAutoBind: AutoBindProvider = {
     ...(coords.clusterUri ? { kustoClusterUri: coords.clusterUri } : {}),
   }),
 
-  existingBinding: (ctx) => stateString(ctx, 'kqlDatabase') || stateString(ctx, 'database'),
+  /**
+   * The database the item is already on (`kqlDatabase` / `database` / the
+   * installer receipt) - never another workspace's `loomws_*`. A dedicated
+   * opt-in on an item still recorded on the workspace database drops it, so the
+   * engine binds the item's own database instead of re-adopting the shared one.
+   */
+  existingBinding: (ctx) => {
+    const rec = kqlRecordedDatabase(kqlServerState(ctx), ctx.workspaceId);
+    if (rec && isWorkspaceDatabaseName(rec) && kqlDedicatedOptIn(ctx.state)) return null;
+    return rec;
+  },
 
-  /** #5624 - teardown receipt (only for a database Loom CREATED). */
-  receiptIds: (name) => ({ database: name }),
+  /** A previously recorded name is a candidate only when the item's server-owned records (or its own resolution) name it. */
+  acceptsCandidate: (name, ctx) => {
+    if (kqlOwnedDatabases(ctx).has(name)) return true;
+    try {
+      return kqlPlacementOf(ctx).database === name;
+    } catch {
+      return false;
+    }
+  },
+
+  /**
+   * #5614 - workspace database: the SHARED receipt `{shared, database,
+   * tablePrefix, folder}` (database retained by teardown, only the item's
+   * prefixed tables dropped), stamped on every path including `attached`. Own
+   * database: the pre-#5614 flat receipt (stamped only when Loom created it),
+   * marked `shared:'false'` for a dedicated opt-in.
+   */
+  receiptIds: (name, _coords, ctx) => {
+    const place = kqlPlacementOf(ctx);
+    if (place.mode === 'shared' && name === place.database) return sharedKqlReceipt(place);
+    return { database: name, ...(place.mode === 'dedicated' ? { shared: 'false' } : {}) };
+  },
 };
 
 // ===========================================================================

@@ -597,7 +597,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       return NextResponse.json({ ok: false, error: `rule '${triggerId}' has no query to run` }, { status: 400 });
     }
     try {
-      const out = await triggerMonitorActivatorRule(rule);
+      const out = await triggerMonitorActivatorRule(rule, { workspaceId: item.workspaceId });
       // Persist the evaluation to the item's CAPPED on-demand run history so the
       // Run history tab shows Trigger/Preview runs — on-demand ADX rules (the
       // RTI default when LOOM_ADX_ALERT_SCOPE is unset) have NO Azure Monitor

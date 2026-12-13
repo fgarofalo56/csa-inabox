@@ -19,7 +19,6 @@
     "apps/fiab-console/app/api/items/materialized-lake-view/[id]/adf-pipeline/route.ts": 1,
     "apps/fiab-console/app/api/items/plan/[id]/approval/route.ts": 1,
     "apps/fiab-console/app/api/items/slate-app/[id]/publish/route.ts": 1,
-    "apps/fiab-console/app/api/items/slate-app/[id]/query/run/route.ts": 4,
     "apps/fiab-console/app/api/items/synapse-serverless-sql-pool/[id]/iqy/route.ts": 1,
     "apps/fiab-console/app/api/items/warehouse/[id]/iqy/route.ts": 1,
     "apps/fiab-console/app/api/items/workshop-app/[id]/eject/route.ts": 1,

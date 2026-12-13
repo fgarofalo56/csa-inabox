@@ -30,6 +30,8 @@ import {
   sanitizeModel, buildTileKql, resolveTileDatabase, isQueryTile,
   type DashboardParam, type DashboardTile, type DashboardDataSource, type BaseQuery,
 } from '@/lib/azure/kql-dashboard-model';
+import { otherDatabaseReference } from '@/lib/azure/kql-database-reference';
+import { dashboardDatabaseScope, dashboardDatabaseRefusal } from '../../_lib/kql-dashboard-scope';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -115,7 +117,9 @@ export const GET = withSession(async (req: NextRequest, { session, params: route
 
     const cacheMaxAgeSec = tileCacheMaxAgeSec(model.autoRefreshMs);
     const rendered = run
-      ? await runTiles(model.tiles, model.dataSources, params, timeKey, fallbackDb, model.baseQueries, { cacheMaxAgeSec })
+      ? await runTiles(model.tiles, model.dataSources, params, timeKey, fallbackDb, model.baseQueries, {
+        cacheMaxAgeSec, allowedDatabases: await dashboardDatabaseScope(item, fallbackDb),
+      })
       : model.tiles;
 
     const res = NextResponse.json({
@@ -194,14 +198,22 @@ export async function runTiles(
   timeKey: string,
   fallbackDb: string,
   baseQueries: BaseQuery[] = [],
-  opts?: { cacheMaxAgeSec?: number },
+  opts?: { cacheMaxAgeSec?: number; allowedDatabases?: Set<string> },
 ) {
   return Promise.all(tiles.map(async (t) => {
     // Text (markdown) tiles render their authored content — nothing to execute.
     if (!isQueryTile(t)) return { ...t };
     try {
       const db = resolveTileDatabase(t, dataSources, fallbackDb);
+      // #5614: a tile may only run against a database bound to this workspace,
+      // and its text may not name any other.
+      const refused = opts?.allowedDatabases ? dashboardDatabaseRefusal(db, opts.allowedDatabases) : null;
+      if (refused) return { ...t, error: refused };
       const kql = buildTileKql(t.kql, params, timeKey, baseQueries);
+      const otherRef = otherDatabaseReference(kql, db);
+      if (otherRef) {
+        return { ...t, error: `This tile's KQL refers to ${otherRef}, which is not the database it runs against ("${db}").` };
+      }
       const result = await executeQuery(db, kql, { resultsCacheMaxAgeSec: opts?.cacheMaxAgeSec });
       // The editors' KqlResult contract carries ok:true (same wrap the KQL
       // Database /query route applies) — without it the tile never renders.

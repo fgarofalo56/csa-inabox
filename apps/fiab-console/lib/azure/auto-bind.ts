@@ -326,6 +326,13 @@ export interface AutoBindProvider {
    */
   existingBinding?(ctx: AutoBindContext): string | null;
   /**
+   * Whether a previously recorded name (the `autoBind` record's `backingName`)
+   * may be probed and bound as the candidate. Absent = always. A provider whose
+   * recorded name lives in user-writable state refuses names its own server-owned
+   * records do not name, so the item falls through to its normal resolution.
+   */
+  acceptsCandidate?(name: string, ctx: AutoBindContext): boolean;
+  /**
    * #5624 - the teardown receipt for an object Loom CREATED (or, with
    * `ownsAttached`, exclusively owns). Returned as `state.provisioning.secondaryIds`
    * in the exact keys `resource-teardown.ts` reads. The engine stamps it ONLY on
@@ -455,7 +462,7 @@ function classifyThrow(e: unknown): { kind: 'unavailable' | 'retry'; reason: str
   // for a recorded namespace that is no longer configured. Matched on the stable
   // `code`, never on the message text.
   const code = (e as { code?: unknown })?.code;
-  if (code === 'eventhubs_capacity_exhausted' || code === 'eventhubs_namespace_not_configured') {
+  if (code === 'eventhubs_capacity_exhausted' || code === 'eventhubs_namespace_not_configured' || code === 'kql_database_name_taken') {
     return { kind: 'unavailable', reason: msg };
   }
   // Everything else — 429, 5xx, timeouts, transport, in-flight provisioning —
@@ -593,8 +600,10 @@ export async function ensureAutoBinding(
   const target = provider.backingNameFor(ctx);
   const record = readAutoBindRecord(ctx.state);
   const legacy = provider.existingBinding?.(ctx) || null;
-  const candidate =
+  const rawCandidate =
     record && record.provider === provider.provider ? record.backingName : legacy || null;
+  const candidate =
+    rawCandidate && provider.acceptsCandidate && !provider.acceptsCandidate(rawCandidate, ctx) ? null : rawCandidate;
 
   const finish = (
     name: string,
@@ -1025,7 +1034,7 @@ export function stripLakehouseCreateState(state: Record<string, unknown> | null 
  * (`app/api/apps/[id]/install`, `app/api/learn/notebook-import`), never by a
  * create body or a copy of another item's state.
  */
-export const CREATE_CLEARED_STATE_KEYS = ['provisioning', 'storageAccount'] as const;
+export const CREATE_CLEARED_STATE_KEYS = ['provisioning', 'storageAccount', 'adxCreatedDatabases'] as const;
 
 /**
  * `state` as a NEW item of `itemType` may start with: a lakehouse loses every

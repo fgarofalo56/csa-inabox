@@ -13,18 +13,18 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import { executeQuery, loadKustoItem, resolveDatabase, KustoError } from '@/lib/azure/kusto-client';
 import { sanitizeModel, resolveTileDatabase } from '@/lib/azure/kql-dashboard-model';
+import { dashboardDatabaseScope, refuseDashboardDatabase } from '../../../_lib/kql-dashboard-scope';
+import { refuseOtherDatabaseKql } from '../../../_lib/adx-item-db';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const MAX_VALUES = 1000;
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
 
   const body = await req.json().catch(() => ({}));
   const query = (body?.query || '').toString().trim();
@@ -32,11 +32,12 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   if (query.length > 65_536) return NextResponse.json({ ok: false, error: 'query too large (>64KB)' }, { status: 413 });
 
   try {
-    const { id } = await ctx.params;
+    const { id } = params;
     let fallbackDb: string;
+    let scopeItem: Awaited<ReturnType<typeof loadKustoItem>> = null;
     if (id && id !== 'new') {
-      const item = await loadKustoItem(id, 'kql-dashboard', session.claims.oid);
-      fallbackDb = resolveDatabase(item);
+      scopeItem = await loadKustoItem(id, 'kql-dashboard', session.claims.oid);
+      fallbackDb = resolveDatabase(scopeItem);
     } else {
       fallbackDb = resolveDatabase(null);
     }
@@ -49,6 +50,11 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       fallbackDb,
     );
 
+    // #5614: only a database bound to this dashboard's workspace, and no other in the text.
+    const refusedDb = refuseDashboardDatabase(db, await dashboardDatabaseScope(scopeItem, fallbackDb));
+    if (refusedDb) return refusedDb;
+    const otherDb = refuseOtherDatabaseKql(query, db);
+    if (otherDb) return otherDb;
     const result = await executeQuery(db, query);
     // First column → distinct string values.
     const seen = new Set<string>();
@@ -65,4 +71,4 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     const status = e instanceof KustoError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status });
   }
-}
+});

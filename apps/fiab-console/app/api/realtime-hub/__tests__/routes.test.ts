@@ -14,6 +14,18 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 vi.mock('@/lib/auth/session', () => ({ getSession: vi.fn() }));
 
+// #5614: the preview resolves its database from the caller's authorized KQL item.
+// The REAL guard + scoping are covered in items/_lib/__tests__/adx-db-from-item-5614c.test.ts.
+vi.mock('@/app/api/items/_lib/adx-item-scope', async (orig) => {
+  const actual: any = await orig();
+  return {
+    ...actual,
+    guardAdxItemRequest: vi.fn(async () => ({
+      ctx: { session: {}, item: { id: 'k1', workspaceId: 'w', itemType: 'kql-database', state: { provisioning: { status: 'created', secondaryIds: { database: 'db1' } } } }, database: 'db1' },
+    })),
+  };
+});
+
 vi.mock('@/lib/azure/fabric-client', async () => {
   const actual: any = await vi.importActual('@/lib/azure/fabric-client');
   return {
@@ -413,10 +425,10 @@ describe('POST /api/realtime-hub/preview', () => {
     expect(res.status).toBe(400);
   });
 
-  it('runs a quoted take query against the chosen database, capped at the limit', async () => {
+  it('runs a quoted take query against the ITEM database, capped at the limit', async () => {
     (getSession as any).mockReturnValue(AUTH);
     (executeQuery as any).mockResolvedValue(RESULT);
-    const res = await PREVIEW(jsonReq({ database: 'db1', table: 'Events', limit: 9999 }));
+    const res = await PREVIEW(jsonReq({ itemId: 'k1', table: 'Events', limit: 9999 }));
     const j = await res.json();
     expect(j.ok).toBe(true);
     expect(j.rowCount).toBe(1);
@@ -428,7 +440,7 @@ describe('POST /api/realtime-hub/preview', () => {
   it('502 with structured error when the Kusto query throws', async () => {
     (getSession as any).mockReturnValue(AUTH);
     (executeQuery as any).mockRejectedValue(new Error('table not found'));
-    const res = await PREVIEW(jsonReq({ table: 'Missing' }));
+    const res = await PREVIEW(jsonReq({ itemId: 'k1', table: 'Missing' }));
     expect(res.status).toBe(502);
     const j = await res.json();
     expect(j.error).toContain('table not found');

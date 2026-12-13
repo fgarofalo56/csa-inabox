@@ -5,27 +5,30 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { withSession } from '@/lib/api/route-toolkit';
 import { enforceRateLimit } from '@/lib/azure/rate-limiter';
 import {
-  executeQueryCached, executeMgmtCommand, loadKustoItem, resolveDatabase, KustoError,
+  executeQueryCached, executeMgmtCommand, KustoError,
   laConfigGate, parseKqlPage, KQL_MAX_ROWS, type KqlPage,
 } from '@/lib/azure/kusto-client';
 import { jsonWithQueryCache } from '@/lib/api/query-cache-headers';
+import { guardAdxItemRequest } from '../../../_lib/adx-item-scope';
+import { scopeRequestedDatabase, refuseOtherDatabaseKql } from '../../../_lib/adx-item-db';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
   const limited = await enforceRateLimit(session, 'query');
   if (limited) return limited;
 
   const body = await req.json().catch(() => ({}));
   try {
-    const item = await loadKustoItem((await ctx.params).id, 'kql-queryset', session.claims.oid);
-    if (!item) return NextResponse.json({ ok: false, error: 'not found' }, { status: 404 });
+    // #5614: authorize on the queryset item; the database comes from the item
+    // (or a database bound to this workspace), never a free body value.
+    const guard = await guardAdxItemRequest({ itemId: params.id, itemType: 'kql-queryset', notFound: 'not found' });
+    if (guard.res) return guard.res;
+    const item = guard.ctx.item;
 
     // Cross-service source binder — a query bound to Log Analytics / App
     // Insights executes via the ADX cluster() proxy, which requires the LA
@@ -44,21 +47,27 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     }
 
     let kql: string;
-    let database: string;
+    let requested: unknown;
     const saved: Array<{ kql: string; database?: string }> = Array.isArray(item.state?.queries) ? item.state!.queries : [];
     if (typeof body?.queryIdx === 'number') {
       const q = saved[body.queryIdx];
       if (!q) return NextResponse.json({ ok: false, error: 'queryIdx out of range' }, { status: 400 });
       kql = q.kql;
-      database = q.database || resolveDatabase(item);
+      requested = q.database;
     } else if (typeof body?.kql === 'string' && body.kql.trim()) {
       kql = body.kql.trim();
-      database = (body?.database && String(body.database)) || resolveDatabase(item);
+      requested = body?.database;
     } else {
       return NextResponse.json({ ok: false, error: 'queryIdx or kql is required' }, { status: 400 });
     }
 
     if (kql.length > 65_536) return NextResponse.json({ ok: false, error: 'kql too large (>64KB)' }, { status: 413 });
+
+    const scoped = await scopeRequestedDatabase(guard.ctx, requested);
+    if (scoped.res) return scoped.res;
+    const database: string = scoped.database;
+    const other = refuseOtherDatabaseKql(kql, database);
+    if (other) return other;
 
     const isMgmt = kql.startsWith('.');
     // PSR-6 — real row-cap paging (over-fetch take+1 → hasMore/nextPage).
@@ -90,4 +99,4 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     const status = e instanceof KustoError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e), body: e?.body }, { status });
   }
-}
+});

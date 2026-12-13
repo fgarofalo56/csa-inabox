@@ -77,9 +77,9 @@ import {
   executeQuery as kustoQuery,
   executeMgmtCommand as kustoMgmt,
   kustoConfigGate,
-  defaultDatabase,
 } from '@/lib/azure/kusto-client';
 import { itemsContainer } from '@/lib/azure/cosmos-client';
+import { guardAdxItemRequest, resolveItemDatabase } from '../../../_lib/adx-item-scope';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 import { escapeSqlLiteral } from '@/lib/sql/quoting';
 import { withSession } from '@/lib/api/route-toolkit';
@@ -165,6 +165,41 @@ export const GET = withSession<{ id: string }>(async (req: NextRequest, { sessio
   return NextResponse.json({ ok: true, config });
 });
 
+/**
+ * #5614: the ADX database for a DirectQuery source is resolved ONCE, server
+ * side, from the item - the KQL database / eventhouse item the caller binds
+ * (`kqlItemId`), else the semantic model's own scope - never from the request
+ * body. A request-supplied `database` that differs is refused with 400. Used by
+ * test, tables, apply and save so every path queries/persists the same value.
+ */
+async function resolveAdxDatabase(
+  itemId: string | null,
+  session: Parameters<typeof dqFindItem>[1],
+  kqlItemIdRaw: unknown,
+  requested: string,
+): Promise<{ db: string; res?: undefined } | { res: NextResponse; db?: undefined }> {
+  const smItem = itemId ? await dqFindItem(itemId, session) : null;
+  if (!smItem) return { res: dqErr('This semantic model item was not found or you cannot open it, so no ADX database could be resolved.', 404) };
+  let db: string = resolveItemDatabase(smItem);
+  const kqlItemId = String(kqlItemIdRaw || '').trim();
+  if (kqlItemId) {
+    let kqlCtx: Awaited<ReturnType<typeof guardAdxItemRequest>>['ctx'];
+    let refusal: NextResponse | undefined;
+    for (const itemType of ['kql-database', 'eventhouse']) {
+      const g = await guardAdxItemRequest({ itemId: kqlItemId, itemType, notFound: 'KQL item not found', allowReadRoles: true });
+      if (g.ctx) { kqlCtx = g.ctx; break; }
+      refusal = g.res;
+      if (g.res && g.res.status !== 404) break;
+    }
+    if (!kqlCtx) return { res: refusal ?? dqErr('KQL item not found', 404) };
+    db = kqlCtx.database;
+  }
+  if (requested && requested !== db) {
+    return { res: dqErr(`This source queries its own database "${db}"; a different database ("${requested}") cannot be selected here.`, 400) };
+  }
+  return { db };
+}
+
 export const PUT = withSession<{ id: string }>(async (req: NextRequest, { session }) => {
   const itemId = req.nextUrl.searchParams.get('itemId');
 
@@ -201,7 +236,14 @@ export const PUT = withSession<{ id: string }>(async (req: NextRequest, { sessio
       if (sourceType === 'adx') {
         const kGate = kustoConfigGate();
         if (kGate) return dqGate(kGate.missing, `Azure Data Explorer is not configured: set ${kGate.missing} to bind a DirectQuery source against ADX.`);
-        const db = database || defaultDatabase();
+        // #5614: the database is resolved from the item - the KQL database /
+        // eventhouse item the caller binds (`kqlItemId`), else the semantic
+        // model's own scope - never from the request body. A request-supplied
+        // `database` that is not that database is refused. Both items are
+        // authorized for the caller here; the KQL below is a fixed constant.
+        const r = await resolveAdxDatabase(itemId, session, body.kqlItemId, database);
+        if (r.res) return r.res;
+        const db = r.db;
         const result = wantTables ? await kustoMgmt(db, DQ_TABLE_KQL) : await kustoQuery(db, DQ_PROBE_KQL);
         const names = wantTables ? result.rows.map((r) => String(r[0])) : [];
         return NextResponse.json({
@@ -255,11 +297,17 @@ export const PUT = withSession<{ id: string }>(async (req: NextRequest, { sessio
       const aGate = dqSourceConfigGate();
       if (aGate) return dqGate(aGate.missing, aGate.detail);
       if (!tables.length) return dqErr('tables[] required for apply', 400);
-      const effServer = server || (await dqResolveDefaultServer(sourceType, database));
+      let effDatabase = database;
+      if (sourceType === 'adx') {
+        const r = await resolveAdxDatabase(itemId, session, body.kqlItemId, database);
+        if (r.res) return r.res;
+        effDatabase = r.db;
+      }
+      const effServer = server || (await dqResolveDefaultServer(sourceType, effDatabase));
       const config: DqSourceConfig = {
         sourceType,
         server: effServer,
-        database,
+        database: effDatabase,
         secretRef,
         tables,
         appliedAt: new Date().toISOString(),
@@ -270,10 +318,16 @@ export const PUT = withSession<{ id: string }>(async (req: NextRequest, { sessio
     }
 
     if (action === 'save') {
+      let effDatabase = database;
+      if (sourceType === 'adx') {
+        const r = await resolveAdxDatabase(itemId, session, body.kqlItemId, database);
+        if (r.res) return r.res;
+        effDatabase = r.db;
+      }
       const config: DqSourceConfig = {
         sourceType,
         server,
-        database,
+        database: effDatabase,
         secretRef,
         tables,
         appliedAt: new Date().toISOString(),
