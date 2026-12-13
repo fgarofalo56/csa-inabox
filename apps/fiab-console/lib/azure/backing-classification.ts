@@ -19,7 +19,7 @@ import {
   eventstreamDedicatedOptIn,
   isSharedWorkspaceHubName,
 } from './backing-name';
-import { kqlReceiptDatabase, kqlDedicatedOptIn, isWorkspaceDatabaseName } from './kql-workspace-db';
+import { kqlReceiptDatabase, kqlDedicatedOptIn, isWorkspaceDatabaseName } from './kql-workspace-db-core';
 
 export type BackingClassification = 'shared' | 'dedicated' | 'dedicated-legacy' | 'unbound';
 
