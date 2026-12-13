@@ -22,7 +22,8 @@
 import { withWorkspaceOwner } from '@/lib/api/route-toolkit';
 import { apiOk, apiError, apiServerError } from '@/lib/api/respond';
 import { adxConfigGate } from '@/lib/azure/data-quality-client';
-import { defaultDatabase, getTableSchema } from '@/lib/azure/kusto-client';
+import { getTableSchema } from '@/lib/azure/kusto-client';
+import { refuseContractDatabase, resolveContractDatabase } from '@/app/api/items/_lib/adx-contract-database';
 import { CONTRACT_COLUMN_TYPES, type ContractColumn, type ContractColumnType } from '@/lib/dataproducts/contract';
 
 export const runtime = 'nodejs';
@@ -74,10 +75,10 @@ export function contractTypeFromKusto(cslType: string, clrType?: string): Contra
 
 interface KustoSchemaColumn { Name?: string; Type?: string; CslType?: string; DocString?: string }
 
-export const POST = withWorkspaceOwner(ITEM_TYPE, async (req, { item }) => {
+export const POST = withWorkspaceOwner(ITEM_TYPE, async (req, { item, session }) => {
   const body = await req.json().catch(() => ({} as Record<string, unknown>)) as Record<string, unknown>;
   const state = (item.state || {}) as Record<string, unknown>;
-  const database = String(body.database || state.databaseName || '').trim() || defaultDatabase();
+  const askedDatabase = String(body.database || state.databaseName || '').trim();
   const table = String(body.table || state.databaseTable || '').trim();
 
   const gate = adxConfigGate();
@@ -92,6 +93,12 @@ export const POST = withWorkspaceOwner(ITEM_TYPE, async (req, { item }) => {
   if (!table) {
     return apiError('Bind a table on the contract (or pass { database, table }) before deriving its schema.', 400, { gate: { table: true } });
   }
+
+  // #5614: the database (a request value or the contract's own config) must be
+  // one this workspace's recorded KQL items own; refused before any ADX call.
+  const resolved = await resolveContractDatabase(session, item.workspaceId, askedDatabase);
+  if (!resolved.ok) return refuseContractDatabase(resolved);
+  const database = resolved.database;
 
   try {
     const raw = (await getTableSchema(database, table)) as { OrderedColumns?: KustoSchemaColumn[]; Columns?: KustoSchemaColumn[] } | null;

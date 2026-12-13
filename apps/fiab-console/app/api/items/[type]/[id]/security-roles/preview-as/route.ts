@@ -39,6 +39,8 @@ import { getSession } from '@/lib/auth/session';
 import { pdpCheck } from '@/lib/auth/pdp/enforce';
 import { isTenantAdmin } from '@/lib/auth/feature-gate';
 import { loadOwnedItem } from '../../../../_lib/item-crud';
+import { loadAdxItemRaw } from '@/app/api/items/_lib/adx-item-scope';
+import { adxDatabaseOfLoadedItem } from '@/app/api/items/_lib/adx-loaded-item-db';
 import {
   getRole,
   roleDocId,
@@ -197,7 +199,7 @@ async function previewSynapse(
  * types are Synapse-backed, so this path is rarely reached.
  */
 async function previewAdx(
-  item: { id: string; itemType: string; state?: Record<string, any> | null },
+  item: { id: string; itemType: string; workspaceId?: string; displayName?: string; state?: Record<string, any> | null } | null,
   table: string,
   principal: string,
   rls: RowLevelRule | undefined,
@@ -205,8 +207,17 @@ async function previewAdx(
   top: number,
 ): Promise<NextResponse> {
   if (!process.env.LOOM_KUSTO_CLUSTER_URI) return adxGate();
-  const { executeQuery, validateKustoRlsQuery, defaultDatabase } = await import('@/lib/azure/kusto-client');
-  const db = (item?.state?.databaseName as string)?.trim() || defaultDatabase();
+  const { executeQuery, validateKustoRlsQuery } = await import('@/lib/azure/kusto-client');
+  // #5614: the database comes from the item's own records, never a writable name;
+  // a refusal is returned before any Kusto call.
+  const target = adxDatabaseOfLoadedItem(item as any);
+  if (!target.ok) {
+    return NextResponse.json(
+      { ok: false, error: target.error, ...(target.status === 409 ? { needsRepick: true } : {}) },
+      { status: target.status },
+    );
+  }
+  const db = target.database;
 
   const restrict = buildAdxRestrictQuery(table, rls?.predicate, cls?.allowedColumns);
   const v = validateKustoRlsQuery(restrict);
@@ -291,7 +302,8 @@ export async function POST(req: NextRequest, props: { params: Promise<{ type: st
 
     const engine = resolveReconcileEngine({ id: role.itemId, itemType: params.type }, role);
     if (engine === 'adx') {
-      return previewAdx({ id: role.itemId, itemType: params.type }, table, principal, rls, cls, top);
+      const adxItem = await loadAdxItemRaw(params.id, params.type);
+      return previewAdx(adxItem, table, principal, rls, cls, top);
     }
     return previewSynapse(table, principal, rls, cls, top);
   } catch (e: any) {

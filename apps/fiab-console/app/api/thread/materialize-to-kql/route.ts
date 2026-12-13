@@ -56,13 +56,14 @@ import { withSession } from '@/lib/api/route-toolkit';
 import type { SessionPayload } from '@/lib/auth/session';
 import { pathSegments } from '@/app/api/lakehouse/_lib/item-scope';
 import { loadOwnedItem } from '../../items/_lib/item-crud';
+import { adxDatabaseOfLoadedItem } from '@/app/api/items/_lib/adx-loaded-item-db';
+import { isPlatformDatabase } from '@/lib/azure/kql-workspace-db';
 import { recordThreadEdge } from '@/lib/thread/thread-edges';
 import { lakehouseStorageWithheldFields, resolveLakehouseStorage } from '@/lib/azure/lakehouse-abfss';
 import {
   createExternalDeltaTable,
   setQueryAccelerationPolicy,
   kustoConfigGate,
-  defaultDatabase,
   KustoError,
 } from '@/lib/azure/kusto-client';
 
@@ -80,22 +81,6 @@ function bad(error: string, status = 400) {
 function adxIdent(s: string): string {
   const cleaned = trimEdges(String(s).replace(/[^A-Za-z0-9_]/g, '_'), '_');
   return cleaned || 'loom';
-}
-
-/**
- * The ADX database name backing a Loom kql-database / eventhouse item. Prefers a
- * name the provisioner stamped in state; else derives it exactly as the kql-db
- * provisioner does (sanitized displayName, ≤50 chars); else the env default.
- */
-function kqlDatabaseName(item: { displayName: string; state?: unknown }): string {
-  const state = (item.state as Record<string, any>) || {};
-  const stamped =
-    (typeof state.databaseName === 'string' && state.databaseName.trim()) ||
-    (typeof state.provisioning?.secondaryIds?.database === 'string' && state.provisioning.secondaryIds.database.trim()) ||
-    '';
-  if (stamped) return stamped;
-  const derived = String(item.displayName || '').replace(/[^A-Za-z0-9_]/g, '_').slice(0, 50);
-  return derived || defaultDatabase() || 'loomdb';
 }
 
 /** Control characters U+0000–U+001F and U+007F. */
@@ -194,7 +179,24 @@ async function materialize(req: NextRequest, session: SessionPayload): Promise<N
   const root = resolved.bound;
   const abfssUri = `${root.abfss.replace(/\/+$/, '')}/Tables/${tableName}`;
 
-  const db = kqlDatabaseName(kqlItem);
+  // #5614: the database comes from the target item's own records (provisioning
+  // receipt / recorded databases), never a caller-writable name or the display
+  // name; an item with no database of its own is refused rather than pointed at
+  // the platform database. Refused BEFORE any ADX call.
+  const target = adxDatabaseOfLoadedItem(kqlItem);
+  if (!target.ok) {
+    return NextResponse.json(
+      { ok: false, error: target.error, ...(target.status === 409 ? { needsRepick: true } : {}) },
+      { status: target.status },
+    );
+  }
+  if (isPlatformDatabase(target.database)) {
+    return NextResponse.json(
+      { ok: false, error: `The KQL item "${kqlItem.displayName}" has no database bound yet; open it once so its database is provisioned.`, needsRepick: true },
+      { status: 409 },
+    );
+  }
+  const db = target.database;
   const extName = adxIdent(`${lake.displayName}_${tableName}`).slice(0, 100);
 
   // Bind the Delta table as an ADX external table (real mgmt command).

@@ -26,10 +26,10 @@
  */
 
 import { NextRequest } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { getSession, type SessionPayload } from '@/lib/auth/session';
 import { loadOwnedItem } from '@/app/api/items/_lib/item-crud';
 import { adxConfigGate, runContractQuality } from '@/lib/azure/data-quality-client';
-import { defaultDatabase } from '@/lib/azure/kusto-client';
+import { refuseContractDatabase, resolveContractDatabase } from '@/app/api/items/_lib/adx-contract-database';
 import { appendDqRun, listDqRuns, type DqRunRecord } from '@/lib/azure/dq-run-store';
 import type { DataContract, QualityExpectation } from '@/lib/dataproducts/contract';
 import type { DqRuleResult } from '@/lib/azure/data-quality-client';
@@ -42,14 +42,19 @@ const ITEM_TYPE = 'data-product';
 
 interface Dataset { name?: string; guid?: string; qualifiedName?: string }
 
-/** Resolve the product's bound ADX database + table (same resolution as observability). */
-function resolveTarget(state: Record<string, unknown>) {
+/**
+ * Resolve the product's bound ADX database + table (same resolution as
+ * observability). #5614: the database name is used only when it is one the
+ * product's workspace records (see `resolveContractDatabase`); otherwise the
+ * caller gets a classified refusal and no query runs.
+ */
+async function resolveTarget(session: SessionPayload, workspaceId: string | undefined, state: Record<string, unknown>) {
   const datasets = (Array.isArray(state.datasets) ? state.datasets : []) as Dataset[];
   const tableName = (state.databaseTable as string) || datasets[0]?.name || '';
-  const database = (state.databaseName as string) || defaultDatabase();
+  const resolved = await resolveContractDatabase(session, workspaceId, state.databaseName);
   const contract = (state.contract || {}) as DataContract;
   const expectations = (Array.isArray(contract.quality) ? contract.quality : []) as QualityExpectation[];
-  return { database, tableName, expectations };
+  return { resolved, tableName, expectations };
 }
 
 export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
@@ -60,7 +65,10 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string
   const item = await loadOwnedItem(id, ITEM_TYPE, session.claims.oid);
   if (!item) return apiNotFound('data-product item not found');
 
-  const { database, tableName, expectations } = resolveTarget((item.state || {}) as Record<string, unknown>);
+  const target = await resolveTarget(session, item.workspaceId, (item.state || {}) as Record<string, unknown>);
+  if (!target.resolved.ok) return refuseContractDatabase(target.resolved);
+  const { tableName, expectations } = target;
+  const database = target.resolved.database;
 
   // Most-recent persisted contract run for this product (best-effort read).
   let lastRun: { ranAt: string; score: number | null; passingRules: number; ruleCount: number } | null = null;
@@ -88,7 +96,10 @@ export async function POST(_req: NextRequest, ctx: { params: Promise<{ id: strin
   const item = await loadOwnedItem(id, ITEM_TYPE, session.claims.oid);
   if (!item) return apiNotFound('data-product item not found');
 
-  const { database, tableName, expectations } = resolveTarget((item.state || {}) as Record<string, unknown>);
+  const target = await resolveTarget(session, item.workspaceId, (item.state || {}) as Record<string, unknown>);
+  if (!target.resolved.ok) return refuseContractDatabase(target.resolved);
+  const { tableName, expectations } = target;
+  const database = target.resolved.database;
 
   // Honest gates — surface the precise remediation, never a fabricated result.
   const gate = adxConfigGate();

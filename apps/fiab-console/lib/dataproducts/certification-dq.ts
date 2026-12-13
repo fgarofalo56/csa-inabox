@@ -53,6 +53,8 @@
 import { adxConfigGate, computeDqScore, type DqRuleResult, type DqScoreResult } from '@/lib/azure/data-quality-client';
 import { defaultDatabase } from '@/lib/azure/kusto-client';
 import { resolveOwnerTenantId } from '@/lib/dataproducts/owner-tenant';
+import type { SessionPayload } from '@/lib/auth/session';
+import { resolveContractDatabase, type ContractDatabaseResolution } from '@/app/api/items/_lib/adx-contract-database';
 import {
   evaluateCertification, deriveCertificationState, gatherCertInputs,
   type CertifiableItem, type CertificationRecord, type CertificationState,
@@ -143,7 +145,7 @@ export interface DqTarget {
 
 /**
  * Resolve the ADX target a data product's DQ rules run against, from item state.
- * ONE derivation shared by certification, `/observability` and `/health-actions`
+ * ONE derivation of the SHAPE shared by certification, `/observability` and `/health-actions`
  * — those two each had their own `(state.databaseName as string) || default`,
  * which passes a whitespace-only name straight into KQL instead of falling back.
  */
@@ -156,6 +158,22 @@ export function resolveDqTarget(item: DqItem | null | undefined): DqTarget {
   const database =
     (typeof state.databaseName === 'string' && state.databaseName.trim()) || defaultDatabase();
   return { database, tableNames };
+}
+
+/**
+ * #5614: {@link resolveDqTarget} plus the entitlement check. The database a
+ * product declares is the product's own configuration, so it is used only when
+ * the product's workspace records it (`resolveContractDatabase`). Every ADX call
+ * site goes through this, never through the unchecked shape above.
+ */
+export async function resolveEntitledDqTarget(
+  item: DqItem | null | undefined,
+  session: SessionPayload,
+): Promise<{ ok: true; target: DqTarget } | Extract<ContractDatabaseResolution, { ok: false }>> {
+  const shape = resolveDqTarget(item);
+  const resolved = await resolveContractDatabase(session, item?.workspaceId, item?.state?.databaseName);
+  if (!resolved.ok) return resolved;
+  return { ok: true, target: { database: resolved.database, tableNames: shape.tableNames } };
 }
 
 /** Not-measured answer carrying an exact reason. */
@@ -195,8 +213,10 @@ export interface DqItem {
  * 70 bar with zero rules passing), which is the same "green over failing rules"
  * defect this replaces.
  */
-export async function measureCertificationDq(item: DqItem | null | undefined): Promise<CertificationDq> {
-  const { database, tableNames } = resolveDqTarget(item);
+export async function measureCertificationDq(item: DqItem | null | undefined, session: SessionPayload): Promise<CertificationDq> {
+  const entitled = await resolveEntitledDqTarget(item, session);
+  if (!entitled.ok) return gated(`Data quality was not measured: ${entitled.error}`);
+  const { database, tableNames } = entitled.target;
 
   // WHOSE rules? Never the caller's. Unknown owner = nothing measured, and
   // nothing recorded — a wrong-tenant reading is now durable state (#3499).
