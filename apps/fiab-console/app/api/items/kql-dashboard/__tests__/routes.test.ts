@@ -201,7 +201,7 @@ describe('PUT /api/items/kql-dashboard/[id]', () => {
     (saveItemState as any).mockImplementation(async (_item: any, patch: any) => ({ state: patch }));
     const body = {
       tiles: [{ title: 'T', kql: 'print 1', viz: 'pie', w: 6, h: 3 }],
-      dataSources: [{ id: 's', name: 'S', itemId: 'k1', database: 'db1' }],
+      dataSources: [{ id: 's', name: 'S', itemId: 'k1' }],
       parameters: [{ variableName: '_x', type: 'fixed', dataType: 'string', values: ['a', 'b'] }],
       baseQueries: [{ id: 'bq1', name: 'Filtered', kql: 'T | where x == 1' }],
       timeRange: 'last-1h',
@@ -212,9 +212,8 @@ describe('PUT /api/items/kql-dashboard/[id]', () => {
     expect(saveItemState).toHaveBeenCalledTimes(1);
     const patch = (saveItemState as any).mock.calls[0][1];
     expect(patch.tiles[0].viz).toBe('pie');
-    // The item id is persisted; a database NAME in the body is never stored.
+    // The item id is persisted.
     expect(patch.dataSources[0].itemId).toBe('k1');
-    expect(patch.dataSources[0].database).toBeUndefined();
     expect(patch.parameters[0].variableName).toBe('_x');
     expect(patch.baseQueries[0]).toMatchObject({ id: 'bq1', name: 'Filtered', kql: 'T | where x == 1' });
     expect(patch.timeRange).toBe('last-1h');

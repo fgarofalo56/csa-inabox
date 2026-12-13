@@ -51,7 +51,7 @@ vi.mock('@/lib/azure/kusto-client', async (orig) => {
   };
 });
 
-const cosmos = vi.hoisted(() => ({ byId: [] as any[], byWorkspace: [] as any[], slate: null as any, replace: vi.fn(async () => ({})) }));
+const cosmos = vi.hoisted(() => ({ byId: [] as any[], byWorkspace: [] as any[], slate: null as any, replace: vi.fn(async (_doc?: any) => ({})) }));
 const aas = vi.hoisted(() => ({ applyDqSource: null as any }));
 vi.mock('@/lib/azure/aas-client', async (orig) => {
   const real = await orig<typeof import('@/lib/azure/aas-client')>();

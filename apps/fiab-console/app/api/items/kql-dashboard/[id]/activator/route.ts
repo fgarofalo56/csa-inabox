@@ -37,11 +37,13 @@ import {
 } from '@/lib/azure/activator-monitor';
 import { MonitorNotConfiguredError, MonitorError } from '@/lib/azure/monitor-client';
 import { monitorGate, type MonitorGateBodies } from '@/lib/azure/monitor-gate';
-import { KustoError, resolveDashboardDatabase, type KustoItem } from '@/lib/azure/kusto-client';
+import { KustoError } from '@/lib/azure/kusto-client';
 import { buildTileKql, resolveTileSource, sanitizeModel } from '@/lib/azure/kql-dashboard-model';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 import { apiError } from '@/lib/api/respond';
-import { refuseDashboardSource, refuseRawDatabaseName, resolveDashboardSources } from '../../../_lib/kql-dashboard-scope';
+import {
+  refuseDashboardSource, refuseRawDatabaseName, resolveDashboardFallback, resolveDashboardSources,
+} from '../../../_lib/kql-dashboard-scope';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -159,7 +161,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     baseQueries: body?.baseQueries,
     timeRange: body?.timeRange,
   });
-  const fallbackDb = await resolveDashboardDatabase(dash as unknown as KustoItem);
+  const fallbackDb = await resolveDashboardFallback(session, dash);
   const resolvedSources = await resolveDashboardSources(session, dash, model.dataSources);
   const src = resolveTileSource(
     { dataSourceId: typeof body?.dataSourceId === 'string' ? body.dataSourceId : undefined },

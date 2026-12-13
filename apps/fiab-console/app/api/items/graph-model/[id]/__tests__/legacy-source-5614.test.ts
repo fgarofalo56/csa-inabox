@@ -94,6 +94,17 @@ describe('graph-model GET - legacy sourceDatabase mapping', () => {
     expect(j.state.nodes[0].sourceItemId).toBeUndefined();
   });
 
+  it('a migration that THROWS still never returns the stored name: needsRepick (200), not a raw name', async () => {
+    guard.authorizeItemWorkspace.mockRejectedValue(new Error('authorizer down'));
+    cosmos.model = model([{ name: 'N', properties: [], sourceDatabase: 'db_one', sourceTable: 'T' }]);
+    const { res, j } = await get();
+    expect(res.status).toBe(200);
+    // Breaks if the catch leaves the stored decl as-is: sourceDatabase would be returned
+    // and materialize would then answer 400.
+    expect(j.state.nodes[0].sourceDatabase).toBeUndefined();
+    expect(j.state.nodes[0]).toMatchObject({ needsRepick: true, legacySourceDatabase: 'db_one' });
+  });
+
   it('an already-migrated declaration is untouched', async () => {
     cosmos.model = model([{ name: 'N', properties: [], sourceItemId: 'k9', sourceTable: 'T' }]);
     const { j } = await get();

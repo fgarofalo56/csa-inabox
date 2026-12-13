@@ -18,10 +18,12 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { enforceRateLimit } from '@/lib/azure/rate-limiter';
-import { loadKustoItem, resolveDatabase, KustoError } from '@/lib/azure/kusto-client';
+import { loadKustoItem, KustoError } from '@/lib/azure/kusto-client';
 import { sanitizeModel } from '@/lib/azure/kql-dashboard-model';
 import { runTiles, tileCacheMaxAgeSec } from '../route';
-import { firstRefusedSource, refuseRawDatabaseName, resolveDashboardSources } from '../../../_lib/kql-dashboard-scope';
+import {
+  firstRefusedSource, refuseRawDatabaseName, resolveDashboardFallback, resolveDashboardSources,
+} from '../../../_lib/kql-dashboard-scope';
 import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
@@ -44,14 +46,14 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
     // bound database; for an unsaved (/new) dashboard we fall back to the
     // cluster default so the builder can still run before the first save.
     const { id } = params;
-    let fallbackDb: string;
     let scopeItem: Awaited<ReturnType<typeof loadKustoItem>> = null;
     if (id && id !== 'new') {
       scopeItem = await loadKustoItem(id, 'kql-dashboard', session.claims.oid);
-      fallbackDb = resolveDatabase(scopeItem);
-    } else {
-      fallbackDb = resolveDatabase(null);
     }
+    // Resolved server-side from the item's records; an unrecorded stored name
+    // is a guided re-pick for tiles without a data source, never a database.
+    const fallback = await resolveDashboardFallback(session, scopeItem);
+    const fallbackDb = fallback.ok ? fallback.database : '';
     // #5614 item 6c: tiles reference data sources by ITEM id. The server
     // authorizes the caller on each referenced item and resolves its database;
     // a database name in the body is dropped by `sanitizeModel`.
@@ -64,7 +66,7 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
 
     const timeKey = model.timeRange || 'last-24h';
     const cacheMaxAgeSec = tileCacheMaxAgeSec(model.autoRefreshMs);
-    const tiles = await runTiles(model.tiles, model.parameters, timeKey, fallbackDb, model.baseQueries, { cacheMaxAgeSec, resolvedSources });
+    const tiles = await runTiles(model.tiles, model.parameters, timeKey, fallback, model.baseQueries, { cacheMaxAgeSec, resolvedSources });
 
     const res = NextResponse.json({
       ok: true,

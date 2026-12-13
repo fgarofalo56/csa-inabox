@@ -568,12 +568,15 @@ export type ResolvedDataSource =
 export function resolveTileSource(
   tile: Pick<DashboardTile, 'dataSourceId'>,
   resolved: Record<string, ResolvedDataSource>,
-  fallback: string,
+  fallback: string | ResolvedDataSource,
 ): ResolvedDataSource {
   if (tile.dataSourceId) {
     const r = resolved[tile.dataSourceId];
     return r ?? { ok: false, status: 404, error: `Data source "${tile.dataSourceId}" is not defined on this dashboard; re-pick the tile's data source.` };
   }
+  // A fallback the server could not resolve from the item's own records
+  // (`resolveDashboardFallback`) is a guided refusal, never the default database.
+  if (typeof fallback === 'object') return fallback;
   return { ok: true, database: fallback || DEFAULT_DB };
 }
 

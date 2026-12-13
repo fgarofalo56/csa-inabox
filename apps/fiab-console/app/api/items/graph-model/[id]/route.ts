@@ -14,7 +14,7 @@ import { getSession } from '@/lib/auth/session';
 import { loadOwnedItem, updateOwnedItem, deleteOwnedItem } from '../../_lib/item-crud';
 import { apiServerError } from '@/lib/api/respond';
 import { resolveItemDatabase } from '../../_lib/adx-item-scope';
-import { migrateLegacySourceDecls } from '../../_lib/adx-data-source';
+import { migrateLegacySourceDecls, markLegacyDeclsNeedRepick } from '../../_lib/adx-data-source';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -42,7 +42,15 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string
           ...(Array.isArray(state.nodes) ? { nodes: await migrateLegacySourceDecls(s, item.workspaceId, own, state.nodes) } : {}),
           ...(Array.isArray(state.edges) ? { edges: await migrateLegacySourceDecls(s, item.workspaceId, own, state.edges) } : {}),
         };
-      } catch { /* leave stored state as-is: materialize refuses a raw name */ }
+      } catch {
+        // The mapping could not be completed: never hand the stored names back
+        // (materialize refuses a name with 400). Guide a re-pick instead.
+        state = {
+          ...state,
+          ...(Array.isArray(state.nodes) ? { nodes: markLegacyDeclsNeedRepick(state.nodes) } : {}),
+          ...(Array.isArray(state.edges) ? { edges: markLegacyDeclsNeedRepick(state.edges) } : {}),
+        };
+      }
     }
     return NextResponse.json({
       id: item.id,

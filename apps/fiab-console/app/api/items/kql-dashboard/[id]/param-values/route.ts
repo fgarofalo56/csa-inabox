@@ -15,9 +15,11 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { executeQuery, loadKustoItem, resolveDatabase, KustoError } from '@/lib/azure/kusto-client';
+import { executeQuery, loadKustoItem, KustoError } from '@/lib/azure/kusto-client';
 import { sanitizeModel, resolveTileSource } from '@/lib/azure/kql-dashboard-model';
-import { refuseDashboardSource, refuseRawDatabaseName, resolveDashboardSources } from '../../../_lib/kql-dashboard-scope';
+import {
+  refuseDashboardSource, refuseRawDatabaseName, resolveDashboardFallback, resolveDashboardSources,
+} from '../../../_lib/kql-dashboard-scope';
 import { refuseOtherDatabaseKql } from '../../../_lib/adx-item-db';
 import { withSession } from '@/lib/api/route-toolkit';
 
@@ -37,20 +39,17 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
 
   try {
     const { id } = params;
-    let fallbackDb: string;
     let scopeItem: Awaited<ReturnType<typeof loadKustoItem>> = null;
     if (id && id !== 'new') {
       scopeItem = await loadKustoItem(id, 'kql-dashboard', session.claims.oid);
-      fallbackDb = resolveDatabase(scopeItem);
-    } else {
-      fallbackDb = resolveDatabase(null);
     }
+    const fallback = await resolveDashboardFallback(session, scopeItem);
 
     // #5614 item 6c: the optional bound data source is an ITEM reference; the
     // server authorizes the caller on it and resolves its database.
     const { dataSources } = sanitizeModel({ dataSources: body?.dataSources });
     const resolved = await resolveDashboardSources(session, scopeItem, dataSources);
-    const src = resolveTileSource({ dataSourceId: body?.dataSourceId }, resolved, fallbackDb);
+    const src = resolveTileSource({ dataSourceId: body?.dataSourceId }, resolved, fallback);
     if (!src.ok) return refuseDashboardSource(src) as NextResponse;
     const db = src.database;
     const otherDb = refuseOtherDatabaseKql(query, db);

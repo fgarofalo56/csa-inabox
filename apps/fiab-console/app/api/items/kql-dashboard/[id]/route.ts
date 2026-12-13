@@ -23,7 +23,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { withSession } from '@/lib/api/route-toolkit';
 import { recordItemOpen } from '@/lib/items/record-open';
 import {
-  loadKustoItem, saveItemState, resolveDatabase, resolveDashboardDatabase, defaultDatabase,
+  loadKustoItem, saveItemState, defaultDatabase,
   executeQuery, KustoError,
 } from '@/lib/azure/kusto-client';
 import {
@@ -31,7 +31,9 @@ import {
   type DashboardParam, type DashboardTile, type DashboardDataSource, type BaseQuery, type ResolvedDataSource,
 } from '@/lib/azure/kql-dashboard-model';
 import { otherDatabaseReference } from '@/lib/azure/kql-database-reference';
-import { migrateLegacyDataSources, resolveDashboardSources } from '../../_lib/kql-dashboard-scope';
+import {
+  migrateLegacyDataSources, refuseRawDatabaseName, resolveDashboardFallback, resolveDashboardSources,
+} from '../../_lib/kql-dashboard-scope';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -95,7 +97,10 @@ export const GET = withSession(async (req: NextRequest, { session, params: route
     // Bundle dashboards have no DB of their own — their tiles query the
     // dedicated database the sibling kql-database item provisioned. Resolve
     // that so tiles run against the database where the seeded tables live.
-    const fallbackDb = await resolveDashboardDatabase(item);
+    // The fallback is resolved server-side from the item's own records; a stored
+    // name the server did not record is a guided re-pick, never a database.
+    const fallback = await resolveDashboardFallback(session, item);
+    const fallbackDb = fallback.ok ? fallback.database : '';
     // #5614 item 6c: legacy saves stored a database NAME per tile / source. Map
     // each to the unique authorized same-workspace item that owns it (persisted
     // as an item id on the next save); no unique owner -> a `needsRepick` source.
@@ -120,7 +125,7 @@ export const GET = withSession(async (req: NextRequest, { session, params: route
 
     const cacheMaxAgeSec = tileCacheMaxAgeSec(model.autoRefreshMs);
     const rendered = run
-      ? await runTiles(model.tiles, params, timeKey, fallbackDb, model.baseQueries, {
+      ? await runTiles(model.tiles, params, timeKey, fallback, model.baseQueries, {
         cacheMaxAgeSec, resolvedSources: await resolveDashboardSources(session, item, model.dataSources),
       })
       : model.tiles;
@@ -150,6 +155,10 @@ export const GET = withSession(async (req: NextRequest, { session, params: route
 
 export const PUT = withSession(async (req: NextRequest, { session, params }) => {
   const body = await req.json().catch(() => ({}));
+  // A request can no longer set the dashboard's own fallback database (it is
+  // resolved server-side from the item's records) or any tile/source database.
+  const rawName = refuseRawDatabaseName(body);
+  if (rawName) return rawName;
   const model = sanitizeModel(body);
   try {
     const item = await loadKustoItem(params.id, 'kql-dashboard', session.claims.oid);
@@ -163,9 +172,6 @@ export const PUT = withSession(async (req: NextRequest, { session, params }) => 
     };
     if (model.timeRange) patch.timeRange = model.timeRange;
     if (model.autoRefreshMs !== undefined) patch.autoRefreshMs = model.autoRefreshMs;
-    if (typeof body?.databaseName === 'string' && body.databaseName.trim()) {
-      patch.databaseName = body.databaseName.trim();
-    }
     const saved = await saveItemState(item, patch);
     return NextResponse.json({
       ok: true,
@@ -198,7 +204,7 @@ export async function runTiles(
   tiles: DashboardTile[],
   params: DashboardParam[],
   timeKey: string,
-  fallbackDb: string,
+  fallbackDb: string | ResolvedDataSource,
   baseQueries: BaseQuery[] = [],
   opts?: { cacheMaxAgeSec?: number; resolvedSources?: Record<string, ResolvedDataSource> },
 ) {

@@ -26,7 +26,7 @@
  */
 import { NextResponse } from 'next/server';
 import type { SessionPayload } from '@/lib/auth/session';
-import { authorizeItemWorkspace } from '@/lib/auth/workspace-guard';
+import { authorizeItemWorkspace, authorizeWorkspace } from '@/lib/auth/workspace-guard';
 import { itemsContainer } from '@/lib/azure/cosmos-client';
 import { isPlatformDatabase } from '@/lib/azure/kql-workspace-db';
 import { cosmosIdFromLoomId } from '@/app/api/items/_lib/loom-content-id';
@@ -81,6 +81,12 @@ export async function resolveDataSourceItem(
   if (!item) {
     return refuse(404, id, `Data source item "${id}" was not found as a KQL database or eventhouse item.`);
   }
+  // `authorizeItemWorkspace` allows when the item records no workspace and the
+  // lookup finds nothing, so an item with no `workspaceId` is refused here
+  // instead of being authorized by default.
+  if (typeof item.workspaceId !== 'string' || !item.workspaceId.trim()) {
+    return refuse(403, id, `Data source item "${id}" has no workspace recorded, so the caller cannot be authorized on it and it was refused.`);
+  }
   // Authorize the CALLER on the referenced item's own workspace, read-roles
   // admitted (a data source is read through). Done BEFORE the workspace
   // comparison so an unauthorized caller learns nothing about where it lives.
@@ -117,7 +123,7 @@ export type LegacyMapping =
   | { kind: 'repick'; reason: 'none' | 'ambiguous' | 'unauthorized' };
 
 /** The same-workspace data-source items, newest list the caller's workspace holds. */
-async function workspaceDataSourceItems(workspaceId: string): Promise<WorkspaceItem[]> {
+export async function workspaceDataSourceItems(workspaceId: string): Promise<WorkspaceItem[]> {
   const container = await itemsContainer();
   const { resources } = await container.items
     .query<WorkspaceItem>(
@@ -232,6 +238,22 @@ export async function migrateLegacySourceDecls<T extends LegacySourceDecl>(
   return out;
 }
 
+/**
+ * Used when the read-time migration itself fails: every declaration still
+ * holding a stored database name becomes a guided `needsRepick` entry (name kept
+ * for display only) instead of the raw name being returned to the client, which
+ * materialize would then refuse with a 400.
+ */
+export function markLegacyDeclsNeedRepick<T extends LegacySourceDecl>(decls: T[]): T[] {
+  return decls.map((d) => {
+    const name = typeof d?.sourceDatabase === 'string' ? d.sourceDatabase.trim() : '';
+    if (!d || !('sourceDatabase' in d)) return d;
+    const { sourceDatabase: _drop, ...rest } = d;
+    if (!name || d.sourceItemId) return rest as T;
+    return { ...rest, needsRepick: true, legacySourceDatabase: name } as T;
+  });
+}
+
 export interface DataSourceChoice { id: string; displayName: string; itemType: string }
 
 /**
@@ -242,16 +264,12 @@ export async function listDataSourceItems(
   session: SessionPayload,
   workspaceId: string,
 ): Promise<DataSourceChoice[]> {
-  const items = await workspaceDataSourceItems(workspaceId);
-  if (items.length === 0) return [];
-  const denied = await authorizeItemWorkspace(session, {
-    workspaceId,
-    itemId: items[0].id,
-    itemType: items[0].itemType,
-    allowReadRoles: true,
-    notFound: 'workspace not found',
-  });
+  if (!workspaceId || !workspaceId.trim()) return [];
+  // Authorize on the WORKSPACE itself (not on whichever item happens to be
+  // first), so the check stays correct if item-level ACLs are added.
+  const denied = await authorizeWorkspace(session, workspaceId, { allowReadRoles: true });
   if (denied) return [];
+  const items = await workspaceDataSourceItems(workspaceId);
   return items
     .map((it) => ({ id: it.id, displayName: it.displayName, itemType: it.itemType }))
     .sort((a, b) => a.displayName.localeCompare(b.displayName));

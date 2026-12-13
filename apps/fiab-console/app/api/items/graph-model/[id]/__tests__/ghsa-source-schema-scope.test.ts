@@ -38,7 +38,10 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 const SESSION = { claims: { oid: 'oid-caller', tid: 'tid-1', upn: 'u@loom.test', groups: [] } } as any;
 vi.mock('@/lib/auth/session', () => ({ getSession: () => SESSION }));
 
-const guard = vi.hoisted(() => ({ authorizeItemWorkspace: vi.fn(async () => null as any) }));
+const guard = vi.hoisted(() => ({
+  authorizeItemWorkspace: vi.fn(async () => null as any),
+  authorizeWorkspace: vi.fn(async () => null as any),
+}));
 vi.mock('@/lib/auth/workspace-guard', () => guard);
 
 const OWN_DB = 'graphdb';

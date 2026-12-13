@@ -18,7 +18,13 @@ import type { SessionPayload } from '@/lib/auth/session';
 import type {
   DashboardDataSource, DashboardModel, DashboardTile, ResolvedDataSource,
 } from '@/lib/azure/kql-dashboard-model';
-import { mapLegacyDatabaseToItem, resolveDataSourceItem, type LegacyMapping } from './adx-data-source';
+import type { WorkspaceItem } from '@/lib/types/workspace';
+import { isPlatformDatabase } from '@/lib/azure/kql-workspace-db';
+import { defaultDatabase } from '@/lib/azure/kusto-client';
+import {
+  mapLegacyDatabaseToItem, resolveDataSourceItem, workspaceDataSourceItems, type LegacyMapping,
+} from './adx-data-source';
+import { declaredForeignWorkspaceDatabase, declaredUnentitledDatabase, resolveItemDatabase } from './adx-item-scope';
 
 /** Result for a source that has no item chosen yet (guided, not an error). */
 export const REPICK_STATUS = 409;
@@ -54,6 +60,44 @@ export async function resolveDashboardSources(
     out[ds.id] = r;
   }
   return out;
+}
+
+/**
+ * The database a dashboard's tiles WITHOUT a data source run on, resolved
+ * server-side from the dashboard's own records: `resolveItemDatabase` (provisioning
+ * receipt, or a stored name only when the server derived it), and never the
+ * permissive `resolveDatabase`. A stored database name the server did not record
+ * (or another workspace's) is not honoured: the result is the guided `needsRepick`
+ * state (409). A dashboard that declares nothing borrows the database of an
+ * authorized same-workspace KQL item (the bundle-install sibling, preferring the
+ * same `sourceApp`); with none, the platform default, as before. `dash` null = an
+ * unsaved dashboard.
+ */
+export async function resolveDashboardFallback(
+  session: SessionPayload,
+  dash: (Pick<WorkspaceItem, 'state'> & { id?: string; workspaceId: string; displayName?: string }) | null | undefined,
+): Promise<ResolvedDataSource> {
+  if (!dash) return { ok: true, database: defaultDatabase() };
+  const bad = declaredForeignWorkspaceDatabase(dash) ?? declaredUnentitledDatabase(dash);
+  if (bad) {
+    return {
+      ok: false,
+      status: REPICK_STATUS,
+      error: `This dashboard (${dash.id ?? 'unsaved'}) has a stored database that is not recorded for it, so it was not used. Open the dashboard's data sources and pick a KQL database or eventhouse item.`,
+    };
+  }
+  const own = resolveItemDatabase(dash);
+  if (!isPlatformDatabase(own)) return { ok: true, database: own };
+  try {
+    const sourceApp = (dash.state as Record<string, any> | undefined)?.sourceApp;
+    const all = (await workspaceDataSourceItems(dash.workspaceId)).filter((i) => i.itemType === 'kql-database');
+    const preferred = sourceApp ? all.filter((i) => (i.state as Record<string, any> | undefined)?.sourceApp === sourceApp) : all;
+    for (const cand of preferred.length ? preferred : all) {
+      const r = await resolveDataSourceItem(session, cand.id, { workspaceId: dash.workspaceId });
+      if (r.ok) return { ok: true, database: r.database };
+    }
+  } catch { /* best-effort: fall through to the platform default */ }
+  return { ok: true, database: own };
 }
 
 /**

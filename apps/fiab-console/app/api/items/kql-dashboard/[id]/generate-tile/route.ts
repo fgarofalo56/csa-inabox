@@ -44,7 +44,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import {
-  loadKustoItem, resolveDashboardDatabase,
+  loadKustoItem,
   executeQuery, getDatabaseSchemaJson, kustoConfigGate, listTables, KustoError,
 } from '@/lib/azure/kusto-client';
 import {
@@ -52,7 +52,7 @@ import {
 } from '@/lib/azure/copilot-orchestrator';
 import { loadTenantCopilotConfig } from '@/lib/azure/copilot-config-store';
 import { VALID_VIZ, type TileViz } from '@/lib/azure/kql-dashboard-model';
-import { refuseRawDatabaseName } from '../../../_lib/kql-dashboard-scope';
+import { refuseRawDatabaseName, resolveDashboardFallback } from '../../../_lib/kql-dashboard-scope';
 import { resolveDataSourceItem } from '../../../_lib/adx-data-source';
 import { refuseOtherDatabaseKql } from '../../../_lib/adx-item-db';
 import { withSession } from '@/lib/api/route-toolkit';
@@ -205,7 +205,9 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
       if (!ds.ok) return NextResponse.json({ ok: false, error: ds.error }, { status: ds.status });
       resolvedDatabase = ds.database;
     } else {
-      resolvedDatabase = await resolveDashboardDatabase(item);
+      const fb = await resolveDashboardFallback(session, item);
+      if (!fb.ok) return NextResponse.json({ ok: false, error: fb.error, needsRepick: true }, { status: fb.status });
+      resolvedDatabase = fb.database;
     }
 
     // Tenant admin-selected Copilot config (account + chat deployment).

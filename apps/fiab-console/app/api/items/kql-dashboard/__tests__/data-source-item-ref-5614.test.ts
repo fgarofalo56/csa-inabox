@@ -49,13 +49,16 @@ vi.mock('@/lib/azure/cosmos-client', () => ({
   }),
 }));
 
-const guard = vi.hoisted(() => ({ authorizeItemWorkspace: vi.fn(async () => null as any) }));
+const guard = vi.hoisted(() => ({
+  authorizeItemWorkspace: vi.fn(async () => null as any),
+  authorizeWorkspace: vi.fn(async () => null as any),
+}));
 vi.mock('@/lib/auth/workspace-guard', () => guard);
 
 import { NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth/session';
-import { executeQuery, loadKustoItem } from '@/lib/azure/kusto-client';
-import { GET } from '../[id]/route';
+import { executeQuery, loadKustoItem, saveItemState } from '@/lib/azure/kusto-client';
+import { GET, PUT } from '../[id]/route';
 import { POST as RUN } from '../[id]/run/route';
 import { POST as PARAM_VALUES } from '../[id]/param-values/route';
 
@@ -83,6 +86,7 @@ beforeEach(() => {
   (executeQuery as any).mockResolvedValue(RESULT);
   (loadKustoItem as any).mockResolvedValue({ ...DASH, state: {} });
   guard.authorizeItemWorkspace.mockResolvedValue(null as any);
+  guard.authorizeWorkspace.mockResolvedValue(null as any);
   cosmos.items = [
     kql('k1', 'w', 'db_a', 'Alpha'),
     kql('k2', 'w', 'loomdb_dedicated_b', 'Beta'),
@@ -290,10 +294,18 @@ describe('GET /api/items/kql-dashboard/[id]/data-sources (the picker)', () => {
   });
 
   it('a caller denied on the workspace gets an empty picker', async () => {
-    denyKqlItems();
+    guard.authorizeWorkspace.mockResolvedValue(NextResponse.json({ ok: false }, { status: 404 }) as any);
     const { GET: SOURCES } = await import('../[id]/data-sources/route');
     const j = await (await SOURCES(getReq(), ctx)).json();
+    // Breaks if the list is returned without the workspace check.
     expect(j.items).toEqual([]);
+  });
+
+  it('the picker authorizes on the WORKSPACE (read roles), not on whichever item is first', async () => {
+    const { GET: SOURCES } = await import('../[id]/data-sources/route');
+    await SOURCES(getReq(), ctx);
+    expect(guard.authorizeWorkspace).toHaveBeenCalledWith(expect.anything(), 'w', { allowReadRoles: true });
+    expect(guard.authorizeItemWorkspace).not.toHaveBeenCalled();
   });
 
   it('an unsaved dashboard has no workspace: guided "save first", not an error', async () => {
@@ -301,5 +313,66 @@ describe('GET /api/items/kql-dashboard/[id]/data-sources (the picker)', () => {
     const res = await SOURCES(getReq(), ctxNew);
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ ok: true, items: [], needsSave: true });
+  });
+});
+
+describe("the dashboard's own fallback database is resolved server-side from the item's records", () => {
+  const TILE = { title: 'T', kql: 'print 1', viz: 'table' };
+  const dashWith = (state: Record<string, unknown>) =>
+    (loadKustoItem as any).mockResolvedValue({ ...DASH, state: { tiles: [TILE], ...state } });
+
+  it('PUT with a databaseName naming a sibling\'s dedicated database is 400 and nothing is written', async () => {
+    dashWith({});
+    const res = await PUT(jsonReq({ tiles: [TILE], databaseName: 'loomdb_dedicated_b' }), ctx);
+    // Breaks if PUT stores body.databaseName again (200 + saveItemState called).
+    expect(res.status).toBe(400);
+    expect(saveItemState).not.toHaveBeenCalled();
+    expect(JSON.stringify(await res.json())).not.toContain('loomdb_dedicated_b');
+  });
+
+  it('a stored, unrecorded state.databaseName + a tile with no data source: GET ?run=1 runs nothing, guided re-pick', async () => {
+    dashWith({ databaseName: 'loomdb_dedicated_b' });
+    const res = await GET(getReq('?run=1'), ctx);
+    // Breaks if the stored name is honoured as the fallback: executeQuery('loomdb_dedicated_b', ...).
+    expect(executeQuery).not.toHaveBeenCalled();
+    expect(res.status).toBe(200);
+    const j = await res.json();
+    expect(j.tiles[0].needsRepick).toBe(true);
+    expect(j.tiles[0].result).toBeUndefined();
+    expect(JSON.stringify(j)).not.toContain('loomdb_dedicated_b');
+  });
+
+  it('run: the same stored name gives the same guided state with 0 Kusto calls', async () => {
+    dashWith({ databaseName: 'loomdb_dedicated_b' });
+    const res = await RUN(jsonReq({ tiles: [TILE] }), ctx);
+    expect(executeQuery).not.toHaveBeenCalled();
+    expect((await res.json()).tiles[0].needsRepick).toBe(true);
+  });
+
+  it('param-values: the same stored name is refused (409), 0 Kusto calls', async () => {
+    dashWith({ databaseName: 'loomdb_dedicated_b' });
+    const res = await PARAM_VALUES(jsonReq({ query: 'T | distinct x' }), ctx);
+    expect(res.status).toBe(409);
+    expect(executeQuery).not.toHaveBeenCalled();
+  });
+
+  it('positive control: a dashboard with its own provisioning receipt still runs on that database', async () => {
+    dashWith({ provisioning: { status: 'created', secondaryIds: { database: 'db_own_receipt' } } });
+    const res = await GET(getReq('?run=1'), ctx);
+    expect(res.status).toBe(200);
+    expect((executeQuery as any).mock.calls[0][0]).toBe('db_own_receipt');
+  });
+});
+
+describe('a referenced item that records no workspace is refused (the authorizer allows by default)', () => {
+  it('unsaved dashboard + item with workspaceId "" : 403 naming the item id, 0 Kusto calls', async () => {
+    cosmos.items = [...cosmos.items, { ...kql('kn', '', 'loomdb_nows'), displayName: 'NoWs' }];
+    const res = await RUN(jsonReq(RUN_BODY('kn')), ctxNew);
+    // Breaks if the empty workspace is passed to the authorizer (mocked here as allow, like prod's empty-workspace path).
+    expect(res.status).toBe(403);
+    const err = (await res.json()).error as string;
+    expect(err).toContain('"kn"');
+    expect(err).toMatch(/no workspace/i);
+    expect(executeQuery).not.toHaveBeenCalled();
   });
 });

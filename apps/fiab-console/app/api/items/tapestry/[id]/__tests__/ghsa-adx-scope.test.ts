@@ -43,7 +43,10 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 const SESSION = { claims: { oid: 'oid-caller', tid: 'tid-1', upn: 'u@loom.test', groups: [] } } as any;
 vi.mock('@/lib/auth/session', () => ({ getSession: () => SESSION }));
 
-const guard = vi.hoisted(() => ({ authorizeItemWorkspace: vi.fn(async () => null as any) }));
+const guard = vi.hoisted(() => ({
+  authorizeItemWorkspace: vi.fn(async () => null as any),
+  authorizeWorkspace: vi.fn(async () => null as any),
+}));
 vi.mock('@/lib/auth/workspace-guard', () => guard);
 
 /**
@@ -171,6 +174,7 @@ const PANES: Array<[string, (r: any, c: any) => Promise<Response>]> = [
 beforeEach(() => {
   vi.clearAllMocks();
   guard.authorizeItemWorkspace.mockResolvedValue(null as any);
+  guard.authorizeWorkspace.mockResolvedValue(null as any);
   kusto.kustoConfigGate.mockReturnValue(null as any);
   tapestry.discoverGraphTables.mockResolvedValue({
     nodeTables: ['Node_Person'], edgeTables: ['Edge_Knows'],
@@ -378,8 +382,7 @@ describe('[id]/databases — the picker and the panes agree by construction', ()
 
   it('a denied workspace gets an empty picker, not another workspace\'s items', async () => {
     const { NextResponse } = await import('next/server');
-    guard.authorizeItemWorkspace.mockImplementation((async (_s: any, o: any) =>
-      (o.itemType === 'kql-database' ? NextResponse.json({ ok: false }, { status: 404 }) : null)) as any);
+    guard.authorizeWorkspace.mockResolvedValue(NextResponse.json({ ok: false }, { status: 404 }) as any);
     const j = await (await databasesGET(req({}), ctx)).json();
     expect(j.items).toEqual([]);
   });
