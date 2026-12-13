@@ -217,7 +217,7 @@ describe('kql-query-to-dashboard-tile route', () => {
       error: 'You are not authorized to use item "kdb-1" as a data source.',
     });
     const res = await POST(post({ from: FROM, values: { ...VALUES, dashboardId: 'dash-1' } }));
-    // Breaks if the route falls back to resolveDatabase(src): 200 and a query on TelemetryDB.
+    // Breaks if the route falls back to the source item's own stored database: 200 and a query on TelemetryDB.
     expect(res.status).toBe(403);
     expect((await res.json()).error).toContain('"kdb-1"');
     expect(executeQueryMock).not.toHaveBeenCalled();

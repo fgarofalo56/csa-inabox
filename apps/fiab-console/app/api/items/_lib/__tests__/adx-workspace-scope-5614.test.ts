@@ -166,15 +166,12 @@ describe('resolveItemDatabase reads the recorded database (Gotcha 9)', () => {
 });
 
 describe('kusto-client: the default database is loomdb_default (bicep), not loomdb-default', () => {
-  it('defaultDatabase() with LOOM_KUSTO_DEFAULT_DB unset, and resolveDatabase honours kqlDatabase + the workspace boundary', async () => {
+  it('defaultDatabase() with LOOM_KUSTO_DEFAULT_DB unset', async () => {
     delete process.env.LOOM_KUSTO_DEFAULT_DB;
     vi.resetModules();
     const real = await vi.importActual<typeof import('@/lib/azure/kusto-client')>('@/lib/azure/kusto-client');
     // Breaks on the hyphen default ('loomdb-default'): a database that bicep never creates.
     expect(real.defaultDatabase()).toBe('loomdb_default');
-    expect(real.resolveDatabase(null)).toBe('loomdb_default');
-    expect(real.resolveDatabase({ id: 'a', workspaceId: WS_A, itemType: 'kql-database', displayName: 'A', state: { kqlDatabase: DB_A } })).toBe(DB_A);
-    expect(real.resolveDatabase({ id: 'a', workspaceId: WS_A, itemType: 'kql-database', displayName: 'A', state: { databaseName: DB_B } })).toBe('loomdb_default');
   });
 });
 

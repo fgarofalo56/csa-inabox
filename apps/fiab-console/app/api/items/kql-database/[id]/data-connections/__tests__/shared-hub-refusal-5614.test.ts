@@ -57,7 +57,7 @@ vi.mock('@/lib/azure/kusto-client', () => {
   return {
     KustoError,
     loadKustoItem: async () => ({ id: 'kdb1', workspaceId: WS, itemType: 'kql-database', displayName: 'Telemetry', state: {} }),
-    resolveDatabase: () => 'telemetrydb',
+    defaultDatabase: () => 'telemetrydb',
     listTables: async () => [],
   };
 });

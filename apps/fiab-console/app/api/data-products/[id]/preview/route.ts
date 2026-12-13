@@ -33,7 +33,8 @@
 import { kqlIdent } from '@/lib/azure/kql-escape';
 import { NextRequest, NextResponse } from 'next/server';
 import { itemsContainer } from '@/lib/azure/cosmos-client';
-import { executeQuery, resolveDatabase, type KustoItem } from '@/lib/azure/kusto-client';
+import { executeQuery } from '@/lib/azure/kusto-client';
+import { adxDatabaseOfLoadedItem, refuseLoadedItemDatabase } from '@/app/api/items/_lib/adx-loaded-item-db';
 import { adxConfigGate } from '@/lib/azure/data-quality-client';
 import { resolveDataProductDataAccess } from '../../_lib/access-gate';
 import type { WorkspaceItem } from '@/lib/types/workspace';
@@ -88,9 +89,12 @@ export const POST = withSession<{ id: string }>(async (_req: NextRequest, { sess
   const datasets = (Array.isArray(state.datasets) ? state.datasets : []) as Dataset[];
 
   const tableName = (state.databaseTable as string) || datasets[0]?.name || '';
-  // #5614: `state.databaseName` is user-writable; resolveDatabase never returns another
-  // workspace's database or a platform one.
-  const database = resolveDatabase(item as unknown as KustoItem);
+  // #5614: `state.databaseName` is user-writable, so the database is resolved from the
+  // item's own records: its provisioning receipt, or a name the server derived for it.
+  // A name it has no record of is refused, not run against the default database.
+  const resolvedDb = adxDatabaseOfLoadedItem(item);
+  if (!resolvedDb.ok) return refuseLoadedItemDatabase(resolvedDb);
+  const database = resolvedDb.database;
 
   if (!tableName) {
     return NextResponse.json(

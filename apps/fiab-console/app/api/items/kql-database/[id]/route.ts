@@ -8,11 +8,12 @@ import { recordItemOpen } from '@/lib/items/record-open';
 import {
   clusterUri, defaultDatabase, getDatabaseDetails, listTables,
   listFunctions, listMaterializedViews,
-  loadKustoItem, resolveDatabase, KustoError,
+  loadKustoItem, KustoError,
 } from '@/lib/azure/kusto-client';
 import { kqlTableScope } from '@/lib/azure/kql-workspace-db';
 import { belongsToItem, scopeTablesToItem } from '@/lib/editors/kql/table-scope';
 import { withSession } from '@/lib/api/route-toolkit';
+import { adxDatabaseOfLoadedItem, refuseLoadedItemDatabase } from '@/app/api/items/_lib/adx-loaded-item-db';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -21,7 +22,9 @@ export const GET = withSession<{ id: string }>(async (_req: Request, { session, 
 
   try {
     const item = await loadKustoItem(params.id, 'kql-database', session.claims.oid);
-    const database = resolveDatabase(item);
+    const resolvedDb = adxDatabaseOfLoadedItem(item);
+    if (!resolvedDb.ok) return refuseLoadedItemDatabase(resolvedDb);
+    const database = resolvedDb.database;
     if (item) {
       // Feed "Recent": type-specific base routes bypass the generic GET's write.
       await recordItemOpen({ oid: session.claims.oid, upn: session.claims.upn }, { id: item.id, itemType: 'kql-database', workspaceId: item.workspaceId });

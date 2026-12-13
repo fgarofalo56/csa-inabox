@@ -29,7 +29,6 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import {
   resolveAoaiTarget,
   NoAoaiDeploymentError,
@@ -37,9 +36,12 @@ import {
 import { aoaiChat } from '@/lib/azure/aoai-chat-client';
 import {
   loadKustoItem,
-  resolveDatabase,
   getDatabaseSchemaJson,
 } from '@/lib/azure/kusto-client';
+import { scopeAdxDatabase } from '../../../_lib/adx-item-scope';
+import { adxDatabaseOfLoadedItem, refuseLoadedItemDatabase } from '../../../_lib/adx-loaded-item-db';
+import type { WorkspaceItem } from '@/lib/types/workspace';
+import { withSession } from '@/lib/api/route-toolkit';
 
 type AssistMode = 'generate' | 'explain' | 'fix';
 
@@ -115,11 +117,7 @@ function buildMessages(
   ];
 }
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) {
-    return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  }
+export const POST = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
 
   const body = await req.json().catch(() => ({}));
   const mode = body?.mode as AssistMode | undefined;
@@ -153,9 +151,19 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   }
 
   // Item guard — same Cosmos ownership check as the run / GET / PUT routes.
-  const item = await loadKustoItem((await ctx.params).id, 'kql-queryset', session.claims.oid);
+  const item = await loadKustoItem(params.id, 'kql-queryset', session.claims.oid);
   if (!item) return NextResponse.json({ ok: false, error: 'not found' }, { status: 404 });
-  const database = (body?.database && String(body.database).trim()) || resolveDatabase(item);
+  // The database is the item's own, resolved from its records. A caller-named one is
+  // admitted only if it is bound to this item's workspace (same as the run route).
+  const ownDb = adxDatabaseOfLoadedItem(item);
+  if (!ownDb.ok) return refuseLoadedItemDatabase(ownDb);
+  let database: string = ownDb.database;
+  const askedDb = body?.database ? String(body.database).trim() : '';
+  if (askedDb && askedDb !== database) {
+    const scoped = await scopeAdxDatabase(item as unknown as WorkspaceItem, askedDb);
+    if (!scoped.ok) return NextResponse.json({ ok: false, error: scoped.error }, { status: scoped.status });
+    database = scoped.database;
+  }
 
   // Resolve AOAI target — same resolution order as the cross-item Copilot.
   // Pre-resolve here for the honest 503 gate and pass the resolved target to
@@ -196,4 +204,4 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
-}
+});
