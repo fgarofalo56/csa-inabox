@@ -212,6 +212,7 @@ const patchState = (id: string, state: Record<string, unknown>) =>
 
 const LEADER = '/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg/providers/Microsoft.Kusto/clusters/leader1';
 const OTHER_SUB_LEADER = '/subscriptions/00000000-0000-0000-0000-0000000000ff/resourceGroups/rg/providers/Microsoft.Kusto/clusters/leader9';
+const OTHER_RG_LEADER = '/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-x/providers/Microsoft.Kusto/clusters/leader8';
 
 /** The fake cluster: attach configurations by name, advanced by the test. */
 const arm = { configs: new Map<string, { state: string; names: string[] }>() };
@@ -366,6 +367,17 @@ describe('the leader cluster must be one the deployment allows', () => {
     const res = await attach('kdb-1', 'leaderdb', OTHER_SUB_LEADER);
     expect(res.status).toBe(403);
     expect((await res.json()).error).toContain('not one this deployment allows');
+    expect(kusto.attachFollowerDatabase).toHaveBeenCalledTimes(0);
+    expect(store.items.get('kdb-1').state.followerAttach).toBeUndefined();
+  });
+
+  it('a leader in the SAME subscription but another resource group is refused (403) with ZERO attach calls', async () => {
+    // Breaking input: OTHER_RG_LEADER differs from LEADER only in the resource group
+    // (`rg-x` vs `rg`). A fence that compares only the subscription, or matches the RG
+    // as a prefix, attaches it.
+    seed('kdb-1');
+    const res = await attach('kdb-1', 'leaderdb', OTHER_RG_LEADER);
+    expect(res.status).toBe(403);
     expect(kusto.attachFollowerDatabase).toHaveBeenCalledTimes(0);
     expect(store.items.get('kdb-1').state.followerAttach).toBeUndefined();
   });

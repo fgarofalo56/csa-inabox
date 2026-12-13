@@ -208,7 +208,9 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
       ...(pending
         ? {
             pending: true,
-            message: `The attach was accepted but is not complete yet (${result.provisioningState}); "${databaseName}" is not recorded on this item yet. It is recorded when the cluster reports it attached.`,
+            message: r.outcome === 'unknown'
+              ? `The attach request was accepted (${result.provisioningState}), but its status could not be read back: ${r.message}. "${databaseName}" is not recorded on this item; its status is checked again when the item is next opened.`
+              : `The attach was accepted but is not complete yet (${result.provisioningState}); "${databaseName}" is not recorded on this item yet. It is recorded when the cluster reports it attached.`,
           }
         : {}),
     }, { status: pending ? 202 : 200 });

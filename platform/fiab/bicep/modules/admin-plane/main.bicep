@@ -2131,6 +2131,8 @@ param existingApimRg string = ''
 param aoaiApimExtraEndpoints aoaiApimPoolMemberT[] = []
 @description('Reuse an existing ADX/Kusto cluster (name) instead of provisioning one. Empty → provision new when adxEnabled.')
 param existingAdxClusterName string = ''
+@description('Extra ADX leader clusters a Loom KQL database may follow: comma-separated full resource ids. Empty → only clusters in the Loom Kusto subscription + resource group.')
+param kustoFollowerLeaders string = ''
 @description('Resource group of the existing ADX cluster. Empty defaults to this admin RG.')
 param existingAdxClusterRg string = ''
 @description('Reuse an existing AI Foundry / AOAI (AIServices) account (name) instead of provisioning the Foundry hub. Empty → provision new when aiFoundryEnabled.')
@@ -5574,6 +5576,9 @@ module appDeployments 'app-deployments.bicep' = if (containerPlatform == 'contai
             { name: 'LOOM_KUSTO_CLUSTER_NAME', value: !empty(existingAdxClusterName) ? existingAdxClusterName : (adxEnabled ? adxCluster!.outputs.clusterName : '') }
             { name: 'LOOM_KUSTO_RG',           value: !empty(existingAdxClusterName) ? byoAdxRg : (adxEnabled ? resourceGroup().name : '') }
             { name: 'LOOM_KUSTO_SUB',          value: !empty(existingAdxClusterName) ? byoAdxSub : ((adxEnabled) ? subscription().subscriptionId : '') }
+            // Extra leader clusters a KQL database may follow, as full resource ids (comma-separated).
+            // Empty = only clusters in LOOM_KUSTO_SUB / LOOM_KUSTO_RG (app/api/items/_lib/follower-attach.ts).
+            { name: 'LOOM_KUSTO_FOLLOWER_LEADERS', value: kustoFollowerLeaders }
             // Console-created ADX children (KQL databases, Eventhouse data connections) must carry the CLUSTER's region.
             // A cluster this template creates is in adxLocationEff; an adopted one is assumed to be in the hub location.
             { name: 'LOOM_KUSTO_LOCATION',     value: !empty(existingAdxClusterName) ? location : (adxEnabled ? adxLocationEff : '') }
