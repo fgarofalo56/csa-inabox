@@ -17,8 +17,7 @@ import { clientFetch } from '@/lib/client-fetch';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   Subtitle2, Caption1, Badge, Button, Input, Spinner, Field, Link,
-  Tab, TabList, Dropdown, Option, Tooltip,
-  MessageBar, MessageBarBody, MessageBarTitle, MessageBarActions,
+  Tab, TabList, Dropdown, Option, Tooltip, MessageBar, MessageBarBody, MessageBarTitle, MessageBarActions,
   Dialog, DialogSurface, DialogTitle, DialogBody, DialogContent, DialogActions,
   Select, Divider, Checkbox, tokens,
   Menu, MenuTrigger, MenuButton, MenuPopover, MenuList, MenuItem, MenuGroup, MenuGroupHeader, MenuDivider,
@@ -29,8 +28,7 @@ import {
   MathFormula20Regular, Flowchart20Regular, Open20Regular, Form20Regular, Flash20Regular,
   Filter20Regular, Table20Regular, DataArea20Regular, Merge20Regular, Branch20Regular,
   Notebook20Regular, DocumentBulletList20Regular, CloudArrowUp20Regular, Code20Regular,
-  Location20Regular, LocationTargetSquare20Regular, LocationLive20Regular, GlobeLocation20Regular,
-  Send20Regular,
+  Location20Regular, LocationTargetSquare20Regular, LocationLive20Regular, GlobeLocation20Regular, Send20Regular,
 } from '@fluentui/react-icons';
 import { EventstreamBusinessEventsTab } from './eventstream-business-events';
 import { useCanvasHistory } from '@/lib/components/canvas/use-canvas-history';
