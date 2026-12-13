@@ -278,6 +278,9 @@ type adxConfigT = {
   @minValue(2)
   @maxValue(1000)
   adxAutoscaleMaximum: int?
+
+  @description('Extra ADX leader clusters a Loom KQL database may follow, as full resource ids. Unset = only clusters in the Loom Kusto subscription + resource group (app/api/items/_lib/follower-attach.ts). Delivered to the console as LOOM_KUSTO_FOLLOWER_LEADERS (comma-separated).')
+  adxFollowerLeaders: string[]?
 }
 
 @description('ADX cluster tuning bag (R0) — SKU + optimized-autoscale settings for the shared admin-plane ADX cluster (adxEnabled).')
@@ -2131,8 +2134,6 @@ param existingApimRg string = ''
 param aoaiApimExtraEndpoints aoaiApimPoolMemberT[] = []
 @description('Reuse an existing ADX/Kusto cluster (name) instead of provisioning one. Empty → provision new when adxEnabled.')
 param existingAdxClusterName string = ''
-@description('Extra ADX leader clusters a Loom KQL database may follow: comma-separated full resource ids. Empty → only clusters in the Loom Kusto subscription + resource group.')
-param kustoFollowerLeaders string = ''
 @description('Resource group of the existing ADX cluster. Empty defaults to this admin RG.')
 param existingAdxClusterRg string = ''
 @description('Reuse an existing AI Foundry / AOAI (AIServices) account (name) instead of provisioning the Foundry hub. Empty → provision new when aiFoundryEnabled.')
@@ -5576,9 +5577,9 @@ module appDeployments 'app-deployments.bicep' = if (containerPlatform == 'contai
             { name: 'LOOM_KUSTO_CLUSTER_NAME', value: !empty(existingAdxClusterName) ? existingAdxClusterName : (adxEnabled ? adxCluster!.outputs.clusterName : '') }
             { name: 'LOOM_KUSTO_RG',           value: !empty(existingAdxClusterName) ? byoAdxRg : (adxEnabled ? resourceGroup().name : '') }
             { name: 'LOOM_KUSTO_SUB',          value: !empty(existingAdxClusterName) ? byoAdxSub : ((adxEnabled) ? subscription().subscriptionId : '') }
-            // Extra leader clusters a KQL database may follow, as full resource ids (comma-separated).
+            // Extra leader clusters a KQL database may follow (adxConfig.adxFollowerLeaders), comma-separated.
             // Empty = only clusters in LOOM_KUSTO_SUB / LOOM_KUSTO_RG (app/api/items/_lib/follower-attach.ts).
-            { name: 'LOOM_KUSTO_FOLLOWER_LEADERS', value: kustoFollowerLeaders }
+            { name: 'LOOM_KUSTO_FOLLOWER_LEADERS', value: join(adxConfig.?adxFollowerLeaders ?? [], ',') }
             // Console-created ADX children (KQL databases, Eventhouse data connections) must carry the CLUSTER's region.
             // A cluster this template creates is in adxLocationEff; an adopted one is assumed to be in the hub location.
             { name: 'LOOM_KUSTO_LOCATION',     value: !empty(existingAdxClusterName) ? location : (adxEnabled ? adxLocationEff : '') }
