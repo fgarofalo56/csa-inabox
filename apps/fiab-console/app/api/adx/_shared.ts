@@ -7,11 +7,13 @@
  *      (falling back to the env-pinned default DB only when NO item is named),
  *   4. calls a real Kusto control command and returns `{ ok, ... }` JSON.
  *
- * The database is item-scoped: each kql-database Cosmos item carries its own
- * `state.databaseName` (a kql-dashboard resolves through its sibling — see
- * `resolveDashboardDatabase`), and the caller is authorized against that item's
- * workspace through the canonical `authorizeItemWorkspace` ladder before it is
- * read. An id the caller may not reach — or that names no ADX-backed item — is
+ * The database is item-scoped and resolved SERVER-SIDE from the item's own
+ * records, the same way the `items/<type>/[id]/**` routes do: a kql-database
+ * through `resolveItemDatabase` (provisioning receipt, or a stored name only when
+ * the server derived it), a kql-dashboard through `resolveDashboardFallback`. A
+ * stored name the item has no record of is refused (`needsRepick`) with no query
+ * issued. The caller is authorized against that item's workspace through the
+ * canonical `authorizeItemWorkspace` ladder before it is read. An id the caller may not reach — or that names no ADX-backed item — is
  * REFUSED (404); it does not fall through to the shared default database.
  * See {@link guardAdxRequest} for the defect that behaviour replaces.
  */
@@ -22,10 +24,15 @@ import { apiHonestGateError } from '@/lib/api/gate-envelope';
 import { authorizeItemWorkspace } from '@/lib/auth/workspace-guard';
 import { cosmosIdFromLoomId } from '@/app/api/items/_lib/loom-content-id';
 import { UNSAVED_ITEM_ID } from '@/app/api/items/_lib/synapse-item-scope';
+import type { SessionPayload } from '@/lib/auth/session';
 import {
-  kustoConfigGate, loadKustoItemUnscoped, resolveDatabase, resolveDashboardDatabase,
+  kustoConfigGate, loadKustoItemUnscoped,
   defaultDatabase, resolvedClusterUri, KustoError, type KustoItem,
 } from '@/lib/azure/kusto-client';
+import {
+  declaredForeignWorkspaceDatabase, declaredUnentitledDatabase, resolveItemDatabase,
+} from '@/app/api/items/_lib/adx-item-scope';
+import { REPICK_STATUS, resolveDashboardFallback } from '@/app/api/items/_lib/kql-dashboard-scope';
 
 export interface AdxRouteContext {
   /** Resolved database name (item state or env default). */
@@ -49,30 +56,24 @@ export type AdxGuardResult =
   | { ctx?: undefined; res: NextResponse };
 
 /**
- * The Cosmos item families a `?id=` on these routes may legitimately name, each
- * with the resolver that turns it into a database name.
+ * The Cosmos item families a `?id=` on these routes may legitimately name.
  *
- * BOTH ARE REQUIRED, and shipping only `kql-database` is a REGRESSION — this is
- * the defect independent review caught on the first cut of this fix. The
- * navigator routes are opened from the kql-database editor, but
- * `adx/anomaly/route.ts` calls {@link guardAdxRequest} FIRST and its `?id=` is
- * legitimately a **kql-dashboard** id: `kql-dashboard-editor.tsx:2120` mounts
- * `AnomalyForecastDialog itemId={id}` with the dashboard's own id and
- * `anomaly-forecast.tsx:162` POSTs it to `/api/adx/anomaly?id=<that id>`. The
- * route is BUILT for both — its `resolveOwnedItemDatabase` tries `kql-database`
- * then falls back to `kql-dashboard` → `resolveDashboardDatabase`. A guard that
- * only knew `kql-database` therefore 404'd the dashboard's OWN CREATOR before
- * the handler's dashboard-aware resolution could run: a red banner in a working
- * editor, and precisely the dead end this guard's own docstring argues against.
- *
- * Order matters only for an id that somehow names both; `kql-database` is tried
- * first because it is the overwhelmingly common case and matches the order
- * `resolveOwnedItemDatabase` already documents.
+ * BOTH ARE REQUIRED. `adx/anomaly/route.ts` calls {@link guardAdxRequest} FIRST
+ * and its `?id=` is legitimately a **kql-dashboard** id
+ * (`kql-dashboard-editor.tsx` mounts `AnomalyForecastDialog itemId={id}` with the
+ * dashboard's own id), so a guard that only knew `kql-database` would 404 a
+ * working editor. `kql-database` is tried first (the common case).
  */
-const ITEM_FAMILIES = [
-  { itemType: 'kql-database', resolve: async (i: KustoItem) => resolveDatabase(i) },
-  { itemType: 'kql-dashboard', resolve: (i: KustoItem) => resolveDashboardDatabase(i) },
-] as const;
+const ITEM_TYPES = ['kql-database', 'kql-dashboard'] as const;
+
+/** Outcome of resolving an item's database: the name, or a refusal to return. */
+export type AdxItemDatabase =
+  | { ok: true; database: string; item: KustoItem }
+  | { ok: false; res: NextResponse };
+
+function refusal(status: number, error: string, needsRepick?: boolean): NextResponse {
+  return NextResponse.json({ ok: false, error, ...(needsRepick ? { needsRepick: true } : {}) }, { status });
+}
 
 /**
  * The refusal for an id that names no ADX-backed item the caller may reach.
@@ -82,6 +83,62 @@ const ITEM_FAMILIES = [
  * never discloses that an item the caller cannot see exists.
  */
 const NOT_FOUND = 'KQL database not found';
+
+/**
+ * Authorize the caller on the item named by `itemId` (either family) and resolve
+ * its database from the item's own records. A request value is never read.
+ *
+ * Refusals, all BEFORE any Kusto call: 404 (no such item / not reachable), 403
+ * (the item records a database that belongs to another workspace), 409
+ * `needsRepick` (the item records a database name the server did not derive for
+ * it, or a dashboard's data source cannot be resolved).
+ */
+export async function resolveAdxItemDatabase(
+  session: SessionPayload,
+  itemId: string,
+  opts: { readOnly: boolean },
+): Promise<AdxItemDatabase> {
+  // `cosmosIdFromLoomId` is the IDENTITY function for every id that is not
+  // `loom:`-prefixed, so a synthetic list id still finds the item behind it.
+  const cosmosId = cosmosIdFromLoomId(itemId);
+  // WHICH FAMILY is this? An UNSCOPED load answers only that and makes no
+  // authorization decision; a foreign item is still FOUND here and refused by
+  // the ladder below.
+  let item: KustoItem | null = null;
+  for (const itemType of ITEM_TYPES) {
+    item = await loadKustoItemUnscoped(cosmosId, itemType);
+    if (item) break;
+  }
+  // FAIL CLOSED: no ADX-backed item means no scope to bind a database to.
+  if (!item) return { ok: false, res: refusal(404, NOT_FOUND) };
+
+  const denied = await authorizeItemWorkspace(session, {
+    workspaceId: null,
+    itemId,
+    itemType: item.itemType,
+    // Read-only `.show` handlers admit any workspace role; every mutating
+    // handler stays write-scoped (Owner/Admin/Member).
+    ...(opts.readOnly ? { allowReadRoles: true } : {}),
+    notFound: NOT_FOUND,
+  });
+  if (denied) return { ok: false, res: denied };
+
+  if (item.itemType === 'kql-dashboard') {
+    const r = await resolveDashboardFallback(session, item);
+    if (!r.ok) return { ok: false, res: refusal(r.status, r.error, r.status === REPICK_STATUS) };
+    return { ok: true, database: r.database, item };
+  }
+  if (declaredForeignWorkspaceDatabase(item)) {
+    return { ok: false, res: refusal(403, `KQL database item "${itemId}" names a database that belongs to a different workspace, so it was not used.`) };
+  }
+  if (declaredUnentitledDatabase(item)) {
+    return {
+      ok: false,
+      res: refusal(REPICK_STATUS, `KQL database item "${itemId}" has no provisioning record for the database it names, so it was not used.`, true),
+    };
+  }
+  return { ok: true, database: resolveItemDatabase(item), item };
+}
 
 /**
  * Validate session + config gate + resolve the database.
@@ -117,7 +174,7 @@ const NOT_FOUND = 'KQL database not found';
  *     cannot be skipped by omitting a parameter.
  *
  *   LAYER 2 — BIND THE DATABASE to that item via its family's own resolver
- *     ({@link ITEM_FAMILIES}), and FAIL CLOSED when the id names no item of
+ *     ({@link resolveAdxItemDatabase}), and FAIL CLOSED when the id names no item of
  *     EITHER family: `authorizeItemWorkspace` deliberately returns null
  *     (= allow) for an id naming nothing, and with no item there is no scope to
  *     bind, so proceeding would run unbound on the shared cluster. That is the
@@ -179,47 +236,11 @@ export async function guardAdxRequest(req: NextRequest): Promise<AdxGuardResult>
   let database = defaultDatabase();
   if (itemId && itemId !== UNSAVED_ITEM_ID) {
     try {
-      // `cosmosIdFromLoomId` is the IDENTITY function for every id that is not
-      // `loom:`-prefixed (see `_lib/loom-content-id`), so applying it at this
-      // Cosmos chokepoint costs nothing and keeps a synthetic list id from
-      // 404-ing on an item that is sitting right there.
-      const cosmosId = cosmosIdFromLoomId(itemId);
-
-      // WHICH FAMILY is this? Resolved by an UNSCOPED load per family, which
-      // returns NOTHING to the caller and makes no authorization decision — it
-      // only answers "what kind of item is this id", so that Layer 1 can be run
-      // against the right `itemType`. A foreign item is deliberately still
-      // FOUND here; it is refused by the ladder below, not by failing to look.
-      let found: { item: KustoItem; resolve: (i: KustoItem) => Promise<string> } | null = null;
-      for (const family of ITEM_FAMILIES) {
-        const item = await loadKustoItemUnscoped(cosmosId, family.itemType);
-        if (item) { found = { item, resolve: family.resolve }; break; }
-      }
-
-      // FAIL CLOSED — the id names no ADX-backed item of either family, so
-      // there is no scope to bind a database to and proceeding would run
-      // unbound on the shared cluster. That is the exact fall-through the
-      // shipped code had, and it is what this refusal removes.
-      if (!found) {
-        return { res: NextResponse.json({ ok: false, error: NOT_FOUND }, { status: 404 }) };
-      }
-
-      // LAYER 1 — authorize the caller against THAT item's own workspace.
-      const denied = await authorizeItemWorkspace(session, {
-        workspaceId: null,
-        itemId,
-        itemType: found.item.itemType,
-        // Read-only `.show` handlers admit any workspace role; every mutating
-        // handler stays write-scoped (Owner/Admin/Member).
-        ...(req.method === 'GET' ? { allowReadRoles: true } : {}),
-        notFound: NOT_FOUND,
-      });
-      if (denied) return { res: denied };
-
-      // LAYER 2 — bind the database to that item, via the resolver its family
-      // documents. A kql-dashboard resolves through `resolveDashboardDatabase`,
-      // which finds the sibling kql-database its tiles actually query.
-      database = await found.resolve(found.item);
+      // LAYER 1 (authorize the caller on the item's workspace) and LAYER 2 (bind
+      // the database from the item's own records), shared with `adx/anomaly`.
+      const r = await resolveAdxItemDatabase(session, itemId, { readOnly: req.method === 'GET' });
+      if (!r.ok) return { res: r.res };
+      database = r.database;
     } catch (e: any) {
       const status = e instanceof KustoError ? e.status : 502;
       return { res: NextResponse.json({ ok: false, error: e?.message || String(e) }, { status }) };

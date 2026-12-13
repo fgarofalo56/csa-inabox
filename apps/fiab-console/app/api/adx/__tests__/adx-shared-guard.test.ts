@@ -96,7 +96,10 @@ const DASH_DB = 'dashboarddb';
 
 const ITEM: any = {
   id: 'kdb-1', itemType: 'kql-database', workspaceId: 'ws-1',
-  displayName: 'Telemetry', state: { databaseName: OWN_DB },
+  // The server's own provisioning receipt names the database. (A bare
+  // `state.databaseName` with no receipt is NOT honoured any more: see the
+  // item-scoped-database suite.)
+  displayName: 'Telemetry', state: { provisioning: { status: 'created', secondaryIds: { database: OWN_DB } } },
 };
 /**
  * A Real-Time Dashboard the caller owns. `adx/anomaly` is reached with THIS
@@ -104,7 +107,7 @@ const ITEM: any = {
  */
 const DASHBOARD: any = {
   id: 'dash-1', itemType: 'kql-dashboard', workspaceId: 'ws-1',
-  displayName: 'Change Feed Health', state: { databaseName: DASH_DB },
+  displayName: 'Change Feed Health', state: { provisioning: { status: 'created', secondaryIds: { database: DASH_DB } } },
 };
 
 const kusto = vi.hoisted(() => ({
@@ -117,16 +120,6 @@ vi.mock('@/lib/azure/kusto-client', () => ({
   kustoConfigGate: () => kusto.gate,
   defaultDatabase: () => DEFAULT_DB,
   resolvedClusterUri: async () => 'https://adx.example.net',
-  // The REAL resolvers — the fall-through under test lives in them, so stubbing
-  // them would hide the very behaviour this file asserts.
-  resolveDatabase: (i: any) => {
-    const n = i?.state?.databaseName;
-    return typeof n === 'string' && n.trim() ? n.trim() : DEFAULT_DB;
-  },
-  resolveDashboardDatabase: async (i: any) => {
-    const n = i?.state?.databaseName;
-    return typeof n === 'string' && n.trim() ? n.trim() : DEFAULT_DB;
-  },
   loadKustoItemUnscoped: vi.fn(async (id: string, itemType: string) => findItem(id, itemType)),
   listTableDetails: kusto.listTableDetails,
   createTable: kusto.createTable,

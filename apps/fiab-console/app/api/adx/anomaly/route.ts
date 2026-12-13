@@ -38,33 +38,14 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import {
-  executeQuery, loadKustoItem, resolveDatabase, resolveDashboardDatabase,
-} from '@/lib/azure/kusto-client';
+import { executeQuery } from '@/lib/azure/kusto-client';
 import { withSession } from '@/lib/api/route-toolkit';
 import { requireTenantAdmin } from '@/lib/auth/feature-gate';
 import { otherDatabaseReference } from '@/lib/azure/kql-database-reference';
-import { guardAdxRequest, adxError, validName } from '../_shared';
+import { guardAdxRequest, resolveAdxItemDatabase, adxError, validName } from '../_shared';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
-
-/**
- * Resolve the database an OWNED Eventhouse item authorizes the caller to query.
- * The anomaly composer runs arbitrary make-series KQL against a database on the
- * SHARED ADX cluster, so the target database MUST be tied to an item the caller
- * owns (owner-checked via loadKustoItem) — not a free-form `body.database`.
- * Supports both a kql-database (Eventhouse database) and a kql-dashboard
- * (Real-Time Dashboard, whose tiles query its bound/sibling database).
- * Returns the allowed database name, or null when the item isn't owned/found.
- */
-async function resolveOwnedItemDatabase(itemId: string, tenantId: string): Promise<string | null> {
-  const kdb = await loadKustoItem(itemId, 'kql-database', tenantId);
-  if (kdb) return resolveDatabase(kdb);
-  const dash = await loadKustoItem(itemId, 'kql-dashboard', tenantId);
-  if (dash) return resolveDashboardDatabase(dash);
-  return null;
-}
 
 /** make-series aggregations the composer allows (structured — never free-typed). */
 const AGGREGATIONS = ['avg', 'sum', 'min', 'max', 'count'] as const;
@@ -203,7 +184,7 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
   // shared cluster via `body.database`. Two authorized paths:
   //   (a) ITEM CONTEXT — the caller supplied an Eventhouse / KQL-database (or
   //       Real-Time Dashboard) item id (as ?id=, threaded into g.ctx.itemId, or
-  //       body.itemId). We owner-check it and DERIVE the allowed database; an
+  //       body.itemId). We authorize the caller on it and DERIVE the allowed database; an
   //       explicit body.database is honored only when it equals that database.
   //   (b) NO ITEM CONTEXT — an arbitrary-database analyst/admin query, which is
   //       restricted to tenant admins (requireTenantAdmin). Any other caller 403s.
@@ -213,11 +194,14 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
 
   let database: string;
   if (itemId && itemId !== 'new') {
-    const allowedDb = await resolveOwnedItemDatabase(itemId, session.claims.oid);
-    if (!allowedDb) {
-      return NextResponse.json({ ok: false, error: 'item not found or not owned by you' }, { status: 404 });
+    // The guard already resolved `?id=`; only a different `body.itemId` needs its own resolution.
+    if (itemId === g.ctx.itemId) {
+      database = g.ctx.database;
+    } else {
+      const r = await resolveAdxItemDatabase(session, itemId, { readOnly: false });
+      if (!r.ok) return r.res;
+      database = r.database;
     }
-    database = allowedDb;
     if (requestedDb && requestedDb !== database) {
       return NextResponse.json(
         { ok: false, error: `database "${requestedDb}" is not the database bound to this item (${database}).`, code: 'database_forbidden' },

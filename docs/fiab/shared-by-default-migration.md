@@ -101,7 +101,7 @@ caps the Cosmos error body at 200 characters after redaction.
 | database (hash) | sha256 prefix of one legacy name. A row has one line per distinct name. |
 | flags | Why the name is reported: any of L1, L2, route, re-point. |
 | claimed by N other items | How many **other** items (any type, recycled ones included, since a restore revives them) name the same database in any state key: receipt, `adxCreatedDatabases`, `kqlDatabase`, `database`, `databaseName`, or `databases` (string or `{name}` entries). 0 means only this item refers to it. |
-| kql-dashboards in workspace | Count of non-recycled `kql-dashboard` items in the item's workspace. A dashboard has no database of its own; its tiles reach the databases of its workspace's ADX-backed siblings (`siblingAdxDatabases`), so a legacy database named by this item is also reachable through those dashboards. |
+| kql-dashboards in workspace | Count of non-recycled `kql-dashboard` items in the item's workspace. A dashboard has no database of its own; its tiles run on the database of an authorized same-workspace KQL database item (data sources, or `resolveDashboardFallback` when none is picked), so a legacy database named by this item is also reachable through those dashboards. |
 
 A database claimed by 0 other items is a candidate for adoption by its one
 item; one claimed by several is shared today by accident, and adopting it for
