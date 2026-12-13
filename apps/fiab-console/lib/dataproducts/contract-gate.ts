@@ -21,6 +21,8 @@
  * or a bound `data-contract` item) and pass it in.
  */
 import { adxConfigGate, runContractQuality } from '@/lib/azure/data-quality-client';
+import type { SessionPayload } from '@/lib/auth/session';
+import { resolveContractDatabase } from '@/app/api/items/_lib/adx-contract-database';
 import { defaultDatabase } from '@/lib/azure/kusto-client';
 import type { DataContract, QualityExpectation } from './contract';
 
@@ -49,7 +51,8 @@ export interface ContractGateOutcome {
     | 'no_error_expectations'
     | 'no_bound_table'
     | 'adx_not_configured'
-    | 'validator_error';
+    | 'validator_error'
+    | 'database_not_entitled';
   block?: ContractGateBlock;
 }
 
@@ -81,6 +84,13 @@ export async function evaluateContractGate(opts: {
   contract: DataContract | undefined | null;
   database?: string;
   tableName?: string;
+  /**
+   * #5614: the caller + the product's workspace. `database` is the contract's own
+   * configuration, so it is run only when that workspace records it; otherwise
+   * the gate does not evaluate (`database_not_entitled`) and no query is issued.
+   */
+  session: SessionPayload;
+  workspaceId: string | undefined;
 }): Promise<ContractGateOutcome> {
   const blocking = blockingExpectations(opts.contract);
   if (blocking.length === 0) return { blocked: false, evaluated: false, skippedReason: 'no_error_expectations' };
@@ -90,7 +100,9 @@ export async function evaluateContractGate(opts: {
 
   if (adxConfigGate()) return { blocked: false, evaluated: false, skippedReason: 'adx_not_configured' };
 
-  const database = opts.database || defaultDatabase();
+  const entitled = await resolveContractDatabase(opts.session, opts.workspaceId, opts.database);
+  if (!entitled.ok) return { blocked: false, evaluated: false, skippedReason: 'database_not_entitled' };
+  const database = entitled.database;
   let run;
   try {
     // Run the FULL declared quality set (warnings included) so the score is

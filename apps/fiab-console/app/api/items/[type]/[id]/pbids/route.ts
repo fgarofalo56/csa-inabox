@@ -38,7 +38,8 @@ import {
   type PbidsSource,
 } from '@/lib/azure/pbids';
 import { serverlessEndpoint, dedicatedTarget } from '@/lib/azure/synapse-sql-client';
-import { clusterUri, defaultDatabase, normalizeClusterUri } from '@/lib/azure/kusto-client';
+import { clusterUri, normalizeClusterUri } from '@/lib/azure/kusto-client';
+import { adxDatabaseOfLoadedItem, refuseLoadedItemDatabase } from '@/app/api/items/_lib/adx-loaded-item-db';
 import { apiServerError } from '@/lib/api/respond';
 import { withSession } from '@/lib/api/route-toolkit';
 
@@ -256,8 +257,11 @@ function resolveSource(kind: PbidsItemKind, item: WorkspaceItem, mode: PbidsSour
         'No Azure Data Explorer cluster is configured. Set LOOM_KUSTO_CLUSTER_URI to the ADX cluster URI, then retry.',
       );
     }
-    const database = pick(state, ['databaseName', 'database']) || defaultDatabase();
-    return { kind, cluster, database, mode };
+    // #5614: the database is the item's own recorded one, not a writable name; a
+    // name the item has no record of (or another workspace's) is refused.
+    const target = adxDatabaseOfLoadedItem(item);
+    if (!target.ok) return refuseLoadedItemDatabase(target);
+    return { kind, cluster, database: target.database, mode };
   }
 
   return gate('kind', `Unsupported item kind for .pbids: ${kind}`);

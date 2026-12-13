@@ -1012,7 +1012,7 @@ export const PATCH = withSession<{ id: string }>(async (req: NextRequest, { sess
         } catch { /* fall back to inline contract */ }
       }
       const { database, tableName } = resolveContractTable(mergedState);
-      const gate = await evaluateContractGate({ contract, database, tableName });
+      const gate = await evaluateContractGate({ contract, database, tableName, session, workspaceId: item.workspaceId });
       if (gate.blocked && gate.block) {
         return NextResponse.json(
           { ok: false, error: gate.block.message, preconditionFailed: { reason: gate.block.reason, message: gate.block.message, field: gate.block.field } },

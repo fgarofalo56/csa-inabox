@@ -118,7 +118,7 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
     // holds `certifiedBy`, which is what lets `deriveCertificationState` restore
     // `certified` once the rules pass again, with no second signature.
     if (action === 'measure-dq') {
-      const dq = await measureCertificationDq(item);
+      const dq = await measureCertificationDq(item, session);
       const patch = dqMeasurementPatch(item, dq, session.claims.oid);
       const evaluation = evaluateCertification(gatherCertInputs(item, dq.dqScore));
       const updated = await updateOwnedItem(id, ITEM_TYPE, session.claims.oid, {
@@ -154,7 +154,7 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
 
     // ── Revoke — drop a prior sign-off back to the automated rung ───────────
     if (action === 'revoke') {
-      const dq = await measureCertificationDq(item);
+      const dq = await measureCertificationDq(item, session);
       const evaluation = evaluateCertification(gatherCertInputs(item, dq.dqScore));
       const record: CertificationRecord = {
         state: evaluation.validated ? 'validated' : 'draft',
@@ -194,7 +194,7 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
     // gates rather than passes (#3493). A failing check returns 422 with the
     // precise blockers — and NO write: a refused sign-off records nothing, so the
     // fresh reading is returned inline for the panel instead of being persisted.
-    const dq = await measureCertificationDq(item);
+    const dq = await measureCertificationDq(item, session);
     const { dqScore, dqGate, dqGateId, dqMissing } = dq;
     const evaluation = evaluateCertification(gatherCertInputs(item, dqScore));
     if (!evaluation.certifiable) {

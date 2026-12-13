@@ -91,7 +91,7 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
       // on the ones that PASSED), and the same record it writes — so a rerun here
       // moves the badge the marketplace card and the certification panel show,
       // instead of producing a number that dies with this response.
-      const dq = await measureCertificationDq(item);
+      const dq = await measureCertificationDq(item, session);
       // The SAME patch POST /certify `measure-dq` applies — the reading plus the
       // reconciled discovery badge — so the two measuring writes cannot leave a
       // product in different states depending on which button the user pressed.
