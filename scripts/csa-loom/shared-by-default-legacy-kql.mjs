@@ -25,7 +25,7 @@
  * receipt: l1 (auto-bind drops kqlDatabase/database), l2 (unentitled
  * state.databases entries), route, repoint (a receipt exists but state.kqlDatabase
  * names another database). Recycled items are counted apart, not classified.
- * Output carries counts, ids and a 12-hex sha256 prefix per database: NO database
+ * Output carries counts, ids and an unsalted 12-hex sha256 prefix per database (guessable names are recoverable): NO database
  * name and NO subscription id (public repository).
  *
  * The classifier MIRRORS apps/fiab-console/lib/azure/{kql-workspace-db,
@@ -264,7 +264,9 @@ export function routeNames(item, env = process.env) {
  */
 export function repointNames(item, env = process.env) {
   if (!receiptDatabase(item.state, item.workspaceId, env)) return [];
-  return droppedNonWorkspace(item, ['kqlDatabase'], env);
+  // existingBinding used `kqlDatabase || database`: only the first non-empty of the two was ever bound.
+  const key = ['kqlDatabase', 'database'].find((k) => str(item.state?.[k])) ?? 'kqlDatabase';
+  return droppedNonWorkspace(item, [key], env);
 }
 
 /**
@@ -357,6 +359,13 @@ export function publicRows(rows) {
   }));
 }
 
+/** A Cosmos error body for an error message: account name and every GUID redacted FIRST, then capped at 200 chars. */
+export function safeBody(text, accountName) {
+  let t = redactGuids(text);
+  if (accountName) t = t.split(accountName).join('<account>');
+  return t.slice(0, 200);
+}
+
 /** Redact every GUID (subscription, tenant, resource ids) from an error text. */
 export function redactGuids(text) {
   return String(text).replaceAll(/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/g, '<guid>');
@@ -412,9 +421,9 @@ export async function readItems({ az, subs, pick, db, fetchImpl = fetch }) {
     });
     const text = await res.text();
     if (res.status === 401 || res.status === 403) {
-      throw new Abort(`Cosmos read of ${acct.name}/${db}/items returned HTTP ${res.status} on page ${pages + 1}. The run identity lacks data-plane read: needs "Cosmos DB Built-in Data Reader" (role definition ${COSMOS_DATA_READER_ROLE_ID}) on the resolved Cosmos account. Nothing was counted. Detail: ${text.slice(0, 200)}`);
+      throw new Abort(`Cosmos read of the resolved account/${db}/items returned HTTP ${res.status} on page ${pages + 1}. The run identity lacks data-plane read: needs "Cosmos DB Built-in Data Reader" (role definition ${COSMOS_DATA_READER_ROLE_ID}) on the resolved Cosmos account. Nothing was counted. Detail: ${safeBody(text, acct.name)}`);
     }
-    if (res.status !== 200) throw new Abort(`Cosmos read FAILED on page ${pages + 1}: HTTP ${res.status}: ${text.slice(0, 300)}. Nothing was counted.`);
+    if (res.status !== 200) throw new Abort(`Cosmos read FAILED on page ${pages + 1}: HTTP ${res.status}: ${safeBody(text, acct.name)}. Nothing was counted.`);
     let body;
     try { body = JSON.parse(text); } catch { throw new Abort(`Cosmos read FAILED on page ${pages + 1}: non-JSON body. Nothing was counted.`); }
     if (!Array.isArray(body.Documents)) throw new Abort(`Cosmos read FAILED on page ${pages + 1}: no Documents array. Nothing was counted.`);
@@ -422,7 +431,7 @@ export async function readItems({ az, subs, pick, db, fetchImpl = fetch }) {
     pages += 1;
     cont = res.headers.get('x-ms-continuation') || undefined;
   } while (cont);
-  if (docs.length === 0) throw new Abort(`Cosmos account "${acct.name}" database "${db}" returned 0 items: a wrong or empty database, not a clean estate. Nothing was counted.`);
+  if (docs.length === 0) throw new Abort(`The resolved Cosmos account database "${db}" returned 0 items: a wrong or empty database, not a clean estate. Nothing was counted.`);
   return { items: docs.map(toItem), cosmosAccount: acct.name, pages };
 }
 

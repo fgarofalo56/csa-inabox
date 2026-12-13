@@ -73,3 +73,4 @@ jobs:
           name: shared-by-default-legacy-kql
           path: temp/shared-by-default-legacy-kql/
           if-no-files-found: ignore
+          retention-days: 7

@@ -73,7 +73,9 @@ const FIXTURES: Fixture[] = [
   { name: 'B3: object entry recorded in adxCreatedDatabases is entitled', workspaceId: WS, expected: 'dedicated', state: { databases: [{ name: 'eh_o2' }], adxCreatedDatabases: [{ name: 'eh_o2' }] } },
   // P4: a receipt exists but kqlDatabase names another database.
   { name: 'P4: receipt + differing kqlDatabase is a re-point', workspaceId: WS, expected: 'dedicated', flags: { repoint: ['old_db'] }, state: { ...rec('created', { database: 'my_own_db' }), kqlDatabase: 'old_db' } },
-  { name: 'P4: receipt + kqlDatabase equal to the receipt is not', workspaceId: WS, expected: 'dedicated', state: { ...rec('created', { database: 'my_own_db' }), kqlDatabase: 'my_own_db' } },
+  // existingBinding used `kqlDatabase || database`: the legacy `database` key alone was bound too.
+  { name: 'P4: receipt + differing state.database (no kqlDatabase) is a re-point', workspaceId: WS, expected: 'dedicated', flags: { repoint: ['old_db'] }, state: { ...rec('created', { database: 'my_own_db' }), database: 'old_db' } },
+  { name: 'P4: receipt + kqlDatabase equal to the receipt is not',workspaceId: WS, expected: 'dedicated', state: { ...rec('created', { database: 'my_own_db' }), kqlDatabase: 'my_own_db' } },
 ];
 
 const ENV_KEY = 'LOOM_KUSTO_DEFAULT_DB';
@@ -133,7 +135,8 @@ describe('legacy KQL classifier mirrors the TS (#5614)', () => {
 
       it('re-point names equal what kqlServerState drops from kqlDatabase when a receipt exists', () => {
         // Breaks when the .mjs reports a re-point without a receipt, or misses one with a receipt.
-        const expected = kqlReceiptDatabase(f.state, f.workspaceId) ? tsDropped(f, ['kqlDatabase']) : [];
+        const first = ['kqlDatabase', 'database'].find((k) => typeof f.state[k] === 'string' && (f.state[k] as string).trim());
+        const expected = kqlReceiptDatabase(f.state, f.workspaceId) && first ? tsDropped(f, [first]) : [];
         expect(legacy.repointNames(item)).toEqual(expected);
       });
 
@@ -320,6 +323,40 @@ describe('read failures abort, never a partial count (#5614)', () => {
     const fetchImpl = async () => ({ status: 200, text: async () => JSON.stringify({ Documents: [] }), headers: { get: () => null } });
     await expect(legacy.readItems({ az: fakeAz, subs: ['s'], pick: 'cosmos-loom-x', db: 'loom', fetchImpl }))
       .rejects.toThrow(/0 items/);
+  });
+
+  it('the SQL sent to Cosmos projects databaseName and _recycled', async () => {
+    let sent = '';
+    const fetchImpl = async (_url: string, init: { body: string }) => {
+      sent = JSON.parse(init.body).query;
+      return { status: 200, text: async () => JSON.stringify({ Documents: [{ id: 'x', itemType: 'eventhouse' }] }), headers: { get: () => null } };
+    };
+    await legacy.readItems({ az: fakeAz, subs: ['s'], pick: 'cosmos-loom-x', db: 'loom', fetchImpl });
+    // Breaks if either projection is removed from ITEMS_SQL: the classifier would never see databaseName or the recycle marker.
+    expect(sent).toContain('c.state.databaseName AS databaseName');
+    expect(sent).toContain('c.state._recycled AS recycled');
+  });
+
+  it('error bodies carry neither the account name nor a GUID, but keep status and class', async () => {
+    const body = 'RequestRejected on cosmos-loom-x by 12345678-1234-4234-8234-1234567890ab ' + 'x'.repeat(400);
+    for (const status of [403, 503]) {
+      const fetchImpl = async () => ({ status, text: async () => body, headers: { get: () => null } });
+      let msg = '';
+      try { await legacy.readItems({ az: fakeAz, subs: ['s'], pick: 'cosmos-loom-x', db: 'loom', fetchImpl }); } catch (e) { msg = (e as Error).message; }
+      // Breaks if the account name or GUID from the body survives, or the body is not capped.
+      expect(msg, `status ${status}`).not.toContain('cosmos-loom-x');
+      expect(msg).not.toContain('12345678-1234-4234-8234-1234567890ab');
+      expect(msg.length).toBeLessThan(700);
+      // Positive pair: the class/status and the redaction marker are still shown.
+      expect(msg).toContain(String(status));
+      expect(msg).toContain('<account>');
+    }
+    // The 0-items abort names no account either.
+    const empty = async () => ({ status: 200, text: async () => JSON.stringify({ Documents: [] }), headers: { get: () => null } });
+    let emptyMsg = '';
+    try { await legacy.readItems({ az: fakeAz, subs: ['s'], pick: 'cosmos-loom-x', db: 'loom', fetchImpl: empty }); } catch (e) { emptyMsg = (e as Error).message; }
+    expect(emptyMsg).toMatch(/0 items/); // positive: it still aborts
+    expect(emptyMsg).not.toContain('cosmos-loom-x');
   });
 
   it('the projection carries databaseName and the recycle marker into the classifier input', () => {

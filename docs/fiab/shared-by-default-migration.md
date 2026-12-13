@@ -76,11 +76,18 @@ in-VNet runner (#5360), so a Gov count is a follow-up.
 ## What the output contains, and what it deliberately omits
 
 This repository is public, and step summaries and artifacts are readable by any
-signed-in GitHub user. The output therefore carries **no database name and no
-subscription id**: counts per class and flag, and per row the item id, workspace
-id, type, class, flags, and each database as a 12-hex sha256 prefix of its name
-(no salt). The in-VNet adoption step, which can read Cosmos, resolves the hash
-back to the name by hashing the names it reads.
+signed-in GitHub user (the artifact is kept for 7 days). The output carries no
+subscription id, no account name and no database name in clear: counts per
+class and flag, and per row the item id, workspace id, type, class, flags, and
+each database as a 12-hex sha256 prefix of its name.
+
+**The hash is not a secret.** It is unsalted, so anyone can compute the hash of
+a guessable name (for example `loomdb_default` or a display-name-derived name)
+and compare; a guessable name can be recovered. It is a correlation handle that
+keeps names out of plain text, not protection against a guessing attacker. The
+in-VNet adoption step, which can read Cosmos, resolves a hash by hashing the
+names it reads. Error text redacts every GUID and the Cosmos account name, and
+caps the Cosmos error body at 200 characters after redaction.
 
 | Column | Meaning |
 |---|---|
