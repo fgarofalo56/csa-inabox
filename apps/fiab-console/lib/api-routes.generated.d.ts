@@ -1,6 +1,6 @@
 /**
  * GENERATED — do not edit by hand. TYPE-ONLY (no runtime import is emitted).
- * Source: apps/fiab-console/app/api/**\/route.ts   (1723 routes)
+ * Source: apps/fiab-console/app/api/**\/route.ts   (1724 routes)
  * Regenerate: node scripts/ci/generate-client-route-map.mjs
  * Drift gate:  node scripts/ci/generate-client-route-map.mjs --check
  *
@@ -1369,6 +1369,7 @@ export type DynamicApiRoute =
   | `/api/items/health-check/${string}/rule/preview`
   | `/api/items/kql-dashboard/${string}`
   | `/api/items/kql-dashboard/${string}/activator`
+  | `/api/items/kql-dashboard/${string}/data-sources`
   | `/api/items/kql-dashboard/${string}/generate-tile`
   | `/api/items/kql-dashboard/${string}/param-values`
   | `/api/items/kql-dashboard/${string}/run`

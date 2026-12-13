@@ -36,8 +36,13 @@ vi.mock('@/lib/azure/cosmos-client', () => ({
     items: {
       query: (spec: any) => ({
         fetchAll: async () => {
-          const idParam = (spec?.parameters || []).find((p: any) => p.name === '@id');
-          return { resources: idParam ? cosmos.items.filter((x) => x.id === idParam.value) : cosmos.items };
+          const param = (n: string) => (spec?.parameters || []).find((p: any) => p.name === n)?.value;
+          // by id, or the workspace listing (`@w`) - like Cosmos, only that workspace's items.
+          return {
+            resources: cosmos.items.filter((x) =>
+              (param('@id') === undefined || x.id === param('@id'))
+              && (param('@w') === undefined || x.workspaceId === param('@w'))),
+          };
         },
       }),
     },
@@ -271,5 +276,30 @@ describe('(d) legacy saved content that stored a database NAME', () => {
     expect(j.tiles[0].database).toBeUndefined();
     // The fallback is the dashboard's resolved database (first provisioned sibling: db_a).
     expect((executeQuery as any).mock.calls[0][0]).toBe('db_a');
+  });
+});
+
+describe('GET /api/items/kql-dashboard/[id]/data-sources (the picker)', () => {
+  it('lists the workspace\'s KQL items by id + name, never a database name or another workspace\'s item', async () => {
+    const { GET: SOURCES } = await import('../[id]/data-sources/route');
+    const res = await SOURCES(getReq(), ctx);
+    const j = await res.json();
+    // Breaks if the list leaks the ws 'other-ws' item (kx) or any database name.
+    expect(j.items.map((i: any) => i.id).sort()).toEqual(['k1', 'k2']);
+    expect(JSON.stringify(j)).not.toMatch(/db_a|loomdb_dedicated_b|loomdb_other/);
+  });
+
+  it('a caller denied on the workspace gets an empty picker', async () => {
+    denyKqlItems();
+    const { GET: SOURCES } = await import('../[id]/data-sources/route');
+    const j = await (await SOURCES(getReq(), ctx)).json();
+    expect(j.items).toEqual([]);
+  });
+
+  it('an unsaved dashboard has no workspace: guided "save first", not an error', async () => {
+    const { GET: SOURCES } = await import('../[id]/data-sources/route');
+    const res = await SOURCES(getReq(), ctxNew);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ok: true, items: [], needsSave: true });
   });
 });
