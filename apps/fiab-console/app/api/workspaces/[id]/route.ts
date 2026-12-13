@@ -7,6 +7,7 @@ import { upsertLoomDoc, deleteLoomDoc, docForWorkspace } from '@/lib/azure/loom-
 import { cleanupWorkspaceMetadata, type CleanupItem } from '@/lib/azure/lineage-gc';
 import { cascadeSharedCheck } from '@/lib/azure/item-teardown-registry';
 import { teardownWorkspaceBackends, teardownWorkspaceSharedHubs, type TeardownItem, type TeardownOutcome } from '@/lib/azure/resource-teardown';
+import { teardownWorkspaceSharedKqlDb } from '@/lib/azure/shared-kql-db-teardown';
 import { teardownWorkspaceBindings } from '@/lib/azure/workspace-bindings';
 import {
   cascadeDeleteWorkspaceIdentity,
@@ -190,6 +191,8 @@ export const DELETE = withSession<{ id: string }>(async (req, { params }) => {
     if (cascade) {
       teardown = await teardownWorkspaceBackends(children as TeardownItem[], ws.tenantId, cascadeSharedCheck(children.map((c) => c.id)));
       sharedHubRows = (await teardownWorkspaceSharedHubs(ws.id)).map((r) => ({ workspaceId: ws.id, ...r }));
+      // #5614 6b-DB - then the workspace's OWN shared ADX database (retained when any KQL item did not tear down cleanly).
+      sharedHubRows.push(...(await teardownWorkspaceSharedKqlDb(ws.id, children, teardown)).map((r) => ({ workspaceId: ws.id, ...r })));
     }
 
     for (const child of children) {

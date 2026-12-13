@@ -100,6 +100,7 @@ vi.mock('@/lib/azure/loom-search', () => ({
 vi.mock('@/lib/azure/lineage-gc', () => ({ cleanupWorkspaceMetadata: vi.fn() }));
 
 const teardownMock = vi.fn(async () => [] as any[]);
+vi.mock('@/lib/azure/shared-kql-db-teardown', () => ({ teardownWorkspaceSharedKqlDb: vi.fn(async () => []) }));
 vi.mock('@/lib/azure/resource-teardown', () => ({
   teardownWorkspaceBackends: (...a: any[]) => teardownMock(...(a as [])),
 }));

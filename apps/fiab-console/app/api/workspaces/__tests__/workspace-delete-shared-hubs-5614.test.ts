@@ -18,6 +18,7 @@ vi.mock('@/lib/azure/lineage-gc', () => ({ cleanupWorkspaceMetadata: vi.fn() }))
 const order: string[] = [];
 const hubs = vi.hoisted(() => vi.fn());
 const backends = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/azure/shared-kql-db-teardown', () => ({ teardownWorkspaceSharedKqlDb: vi.fn(async () => []) }));
 vi.mock('@/lib/azure/resource-teardown', () => ({ teardownWorkspaceBackends: backends, teardownWorkspaceSharedHubs: hubs }));
 vi.mock('@/lib/azure/workspace-identity-client', () => ({
   cascadeDeleteWorkspaceIdentity: vi.fn(),
