@@ -304,7 +304,7 @@ For carriers managing multiple spectrum bands (low-band for coverage, mid-band f
 Build spectrum analytics as a dedicated domain in gold, refreshed daily from RAN performance counters. Surface in Power BI with cell-level drill-down and geographic visualization via Azure Maps.
 
 !!! tip
-For Fabric-native implementations of real-time network telemetry, see [Real-Time Intelligence patterns](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/) for optimizing Eventhouse ingestion and KQL queries at telco scale.
+For Fabric-native implementations of real-time network telemetry, see [Real-Time Intelligence patterns](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/) for optimizing Eventhouse ingestion and KQL queries at telco scale.
 
 ## Customer experience analytics
 

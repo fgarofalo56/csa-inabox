@@ -129,7 +129,7 @@ Four pages cover the full path from "what is this?" to "deployed in production."
 
     ***
 
-    Every capability maps to a Fabric equivalent. Teams that start here migrate one workload at a time into Fabric as Gov availability lands or Commercial procurement fits. See the [Supercharge Microsoft Fabric](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/) companion site for hands-on Fabric tutorials and best practices.
+    Every capability maps to a Fabric equivalent. Teams that start here migrate one workload at a time into Fabric as Gov availability lands or Commercial procurement fits. See the [Supercharge Microsoft Fabric](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/) companion site for hands-on Fabric tutorials and best practices.
 
 </div>
 
@@ -278,7 +278,7 @@ The Data Lakehouse unifies data lakes (scalable, open storage) with data warehou
 
 ## Use Fabric, or use this?
 
-CSA-in-a-Box is **not** a blanket substitute for Microsoft Fabric. If Fabric is GA in your cloud and you're comfortable with SaaS, Fabric is usually the right answer — and the **[Supercharge Microsoft Fabric](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/)** companion site has the hands-on tutorials, POC agendas, and notebooks for it.
+CSA-in-a-Box is **not** a blanket substitute for Microsoft Fabric. If Fabric is GA in your cloud and you're comfortable with SaaS, Fabric is usually the right answer — and the **[Supercharge Microsoft Fabric](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/)** companion site has the hands-on tutorials, POC agendas, and notebooks for it.
 
 Choose CSA-in-a-Box when **either** is true:
 
@@ -289,7 +289,7 @@ Choose CSA-in-a-Box when **either** is true:
 
 | Your situation | Use |
 | --- | --- |
-| Fabric is GA in your cloud and you want it (SaaS, Microsoft-managed) | **Microsoft Fabric** + **[Supercharge Microsoft Fabric](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/)** |
+| Fabric is GA in your cloud and you want it (SaaS, Microsoft-managed) | **Microsoft Fabric** + **[Supercharge Microsoft Fabric](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/)** |
 | Fabric isn't available in your cloud yet (Gov / DoD / IC) | **CSA-in-a-Box** (this repo) |
 | You could get Fabric but won't take SaaS — control / sovereignty / custom networking | **CSA-in-a-Box** (permanent, by design) |
 | You want the CSA stack with a Fabric-like console + guided deploy | **[CSA Loom](fiab/index.md)** |

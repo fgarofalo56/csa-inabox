@@ -276,7 +276,7 @@ up with hybrid topologies.
 - ADR: [0010 — Microsoft Fabric as strategic target](../adr/0010-fabric-strategic-target.md)
 - Decision tree: [Fabric vs Databricks vs Synapse](../decisions/fabric-vs-databricks-vs-synapse.md)
 - Issue tracking Gov GA: [#177 Microsoft Fabric availability + setup guidance for Azure Government](https://github.com/fgarofalo56/csa-inabox/issues/177)
-- Companion site: [Supercharge Microsoft Fabric](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/)
+- Companion site: [Supercharge Microsoft Fabric](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/)
 - Service availability tracker: [`GOV_SERVICE_MATRIX.md`](../GOV_SERVICE_MATRIX.md)
 
 ## See also

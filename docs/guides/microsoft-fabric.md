@@ -26,7 +26,7 @@
 > stack (Delta, Purview, dbt, Spark, Power BI) maps forward into Fabric
 > with low rewrite cost. This guide covers what Fabric is, how its
 > components work, and where the
-> [Supercharge Microsoft Fabric](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/)
+> [Supercharge Microsoft Fabric](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/)
 > companion site provides deeper hands-on material.
 
 ---
@@ -172,11 +172,11 @@ OneLake security layers from coarse to fine:
    and downstream reports.
 
 **Deep dive:**
-[OneLake Security](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/features/onelake-security/)
+[OneLake Security](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/features/onelake-security/)
 |
-[Iceberg Interop](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/features/onelake-iceberg-interop/)
+[Iceberg Interop](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/features/onelake-iceberg-interop/)
 |
-[OneLake Catalog](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/features/onelake-catalog/)
+[OneLake Catalog](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/features/onelake-catalog/)
 
 ---
 
@@ -232,15 +232,15 @@ Many production architectures use a Lakehouse for Bronze/Silver
 queries let you join across them seamlessly.
 
 **Deep dive:**
-[Lakehouse Setup](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/best-practices/07_LAKEHOUSE_SETUP/)
+[Lakehouse Setup](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/best-practices/07_LAKEHOUSE_SETUP/)
 |
-[Bronze Layer Tutorial](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/tutorials/01-bronze-layer/)
+[Bronze Layer Tutorial](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/tutorials/01-bronze-layer/)
 |
-[Silver Layer Tutorial](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/tutorials/02-silver-layer/)
+[Silver Layer Tutorial](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/tutorials/02-silver-layer/)
 |
-[Gold Layer Tutorial](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/tutorials/03-gold-layer/)
+[Gold Layer Tutorial](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/tutorials/03-gold-layer/)
 |
-[Medallion Deep Dive](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/best-practices/medallion-architecture-deep-dive/)
+[Medallion Deep Dive](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/best-practices/medallion-architecture-deep-dive/)
 
 ---
 
@@ -273,11 +273,11 @@ Avoid the Warehouse when the workload is Spark/Python-centric or requires
 heavy ML processing — that belongs in the Lakehouse with notebooks.
 
 **Deep dive:**
-[Warehouse Setup](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/best-practices/08_WAREHOUSE_SETUP/)
+[Warehouse Setup](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/best-practices/08_WAREHOUSE_SETUP/)
 |
-[Cross-Database Queries](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/features/cross-database-queries/)
+[Cross-Database Queries](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/features/cross-database-queries/)
 |
-[Lakehouse vs Warehouse Decision Guide](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/best-practices/lakehouse-warehouse-sqldb-decision-guide/)
+[Lakehouse vs Warehouse Decision Guide](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/best-practices/lakehouse-warehouse-sqldb-decision-guide/)
 
 ---
 
@@ -324,11 +324,11 @@ control_table
 | **Spark notebooks** | Linked Databricks      | Native Fabric notebooks     |
 
 **Deep dive:**
-[Data Pipelines Tutorial](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/tutorials/06-data-pipelines/)
+[Data Pipelines Tutorial](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/tutorials/06-data-pipelines/)
 |
-[Metadata-Driven Pipelines](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/best-practices/04_METADATA_DRIVEN_PIPELINES/)
+[Metadata-Driven Pipelines](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/best-practices/04_METADATA_DRIVEN_PIPELINES/)
 |
-[Pipelines & Data Movement](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/best-practices/03_PIPELINES_DATA_MOVEMENT/)
+[Pipelines & Data Movement](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/best-practices/03_PIPELINES_DATA_MOVEMENT/)
 
 ---
 
@@ -383,13 +383,13 @@ RTI is the Fabric-native evolution of the Event Hubs + Azure Data Explorer
 same KQL engine inside Fabric with unified billing and governance.
 
 **Deep dive:**
-[Real-Time Intelligence Feature](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/features/real-time-intelligence/)
+[Real-Time Intelligence Feature](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/features/real-time-intelligence/)
 |
-[Real-Time Analytics Tutorial](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/tutorials/04-real-time-analytics/)
+[Real-Time Analytics Tutorial](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/tutorials/04-real-time-analytics/)
 |
-[Eventhouse Vector Database](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/features/eventhouse-vector-database/)
+[Eventhouse Vector Database](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/features/eventhouse-vector-database/)
 |
-[Alerting & Data Activator](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/best-practices/alerting-data-activator/)
+[Alerting & Data Activator](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/best-practices/alerting-data-activator/)
 
 ---
 
@@ -433,15 +433,15 @@ definitions are identical — only the data source connection changes from
 Import/DirectQuery to Direct Lake.
 
 **Deep dive:**
-[Direct Lake Feature](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/features/direct-lake/)
+[Direct Lake Feature](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/features/direct-lake/)
 |
-[Direct Lake & Power BI Tutorial](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/tutorials/05-direct-lake-powerbi/)
+[Direct Lake & Power BI Tutorial](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/tutorials/05-direct-lake-powerbi/)
 |
-[Power BI Best Practices](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/best-practices/power-bi-best-practices/)
+[Power BI Best Practices](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/best-practices/power-bi-best-practices/)
 |
-[Semantic Link](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/features/semantic-link/)
+[Semantic Link](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/features/semantic-link/)
 |
-[Composite Models](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/features/composite-models/)
+[Composite Models](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/features/composite-models/)
 
 ---
 
@@ -476,17 +476,17 @@ and return a synthesized answer — effectively a RAG pipeline over your
 lakehouse.
 
 **Deep dive:**
-[AI Copilot Configuration](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/features/ai-copilot-configuration/)
+[AI Copilot Configuration](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/features/ai-copilot-configuration/)
 |
-[Data Agents](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/features/data-agents/)
+[Data Agents](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/features/data-agents/)
 |
-[Fabric IQ](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/features/fabric-iq/)
+[Fabric IQ](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/features/fabric-iq/)
 |
-[Copilot & AI Tutorial](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/tutorials/19-copilot-ai/)
+[Copilot & AI Tutorial](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/tutorials/19-copilot-ai/)
 |
-[Advanced AI/ML Tutorial](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/tutorials/09-advanced-ai-ml/)
+[Advanced AI/ML Tutorial](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/tutorials/09-advanced-ai-ml/)
 |
-[AutoML & Model Endpoints](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/features/automl-model-endpoints/)
+[AutoML & Model Endpoints](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/features/automl-model-endpoints/)
 
 ---
 
@@ -522,11 +522,11 @@ data engineering, ML, and exploration.
    skewed partitions, and spill.
 
 **Deep dive:**
-[Spark & Notebooks Best Practices](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/best-practices/05_SPARK_NOTEBOOKS/)
+[Spark & Notebooks Best Practices](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/best-practices/05_SPARK_NOTEBOOKS/)
 |
-[Notebooks](https://github.com/fgarofalo56/Suppercharge_Microsoft_Fabric/tree/main/notebooks)
+[Notebooks](https://github.com/fgarofalo56/Supercharge_Microsoft_Fabric/tree/main/notebooks)
 |
-[dbt Integration](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/features/dbt-fabric-integration/)
+[dbt Integration](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/features/dbt-fabric-integration/)
 
 ---
 
@@ -559,11 +559,11 @@ carries forward:
   models).
 
 **Deep dive:**
-[Governance & Purview Tutorial](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/tutorials/07-governance-purview/)
+[Governance & Purview Tutorial](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/tutorials/07-governance-purview/)
 |
-[Data Governance Deep Dive](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/best-practices/data-governance-deep-dive/)
+[Data Governance Deep Dive](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/best-practices/data-governance-deep-dive/)
 |
-[Identity & RBAC Patterns](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/best-practices/identity-rbac-patterns/)
+[Identity & RBAC Patterns](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/best-practices/identity-rbac-patterns/)
 
 ---
 
@@ -605,13 +605,13 @@ in the Fabric Capacity Metrics app and scale up only when utilization
 consistently exceeds 80%.
 
 **Deep dive:**
-[Capacity Planning & Cost Optimization](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/best-practices/capacity-planning-cost-optimization/)
+[Capacity Planning & Cost Optimization](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/best-practices/capacity-planning-cost-optimization/)
 |
-[Cost Estimation](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/COST_ESTIMATION/)
+[Cost Estimation](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/COST_ESTIMATION/)
 |
-[FinOps & Cost Governance](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/best-practices/finops-cost-governance/)
+[FinOps & Cost Governance](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/best-practices/finops-cost-governance/)
 |
-[Cost Optimization Tutorial](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/tutorials/15-cost-optimization/)
+[Cost Optimization Tutorial](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/tutorials/15-cost-optimization/)
 
 ---
 
@@ -688,11 +688,11 @@ the data source binding changes. See the
 [Power BI guide](power-bi.md) for the detailed migration table.
 
 **Deep dive:**
-[dbt Integration](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/features/dbt-fabric-integration/)
+[dbt Integration](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/features/dbt-fabric-integration/)
 |
-[CI/CD with fabric-cicd](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/best-practices/fabric-cicd-deployment/)
+[CI/CD with fabric-cicd](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/best-practices/fabric-cicd-deployment/)
 |
-[CI/CD & DevOps Tutorial](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/tutorials/12-cicd-devops/)
+[CI/CD & DevOps Tutorial](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/tutorials/12-cicd-devops/)
 
 ---
 
@@ -720,53 +720,53 @@ documented Fabric forward path.
 | **Oracle**             | [Oracle to Azure](../migrations/oracle-to-azure/index.md)           | Fabric mirroring for near-real-time sync      |
 
 **Deep dive:**
-[Migration Planning Tutorial](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/tutorials/13-migration-planning/)
+[Migration Planning Tutorial](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/tutorials/13-migration-planning/)
 |
-[Migration Patterns](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/best-practices/migration-patterns/)
+[Migration Patterns](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/best-practices/migration-patterns/)
 |
-[Teradata Migration Tutorial](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/tutorials/10-teradata-migration/)
+[Teradata Migration Tutorial](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/tutorials/10-teradata-migration/)
 |
-[Snowflake to Fabric Tutorial](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/tutorials/24-snowflake-to-fabric/)
+[Snowflake to Fabric Tutorial](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/tutorials/24-snowflake-to-fabric/)
 |
-[SAS Connectivity Tutorial](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/tutorials/11-sas-connectivity/)
+[SAS Connectivity Tutorial](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/tutorials/11-sas-connectivity/)
 
 ---
 
 ## Deep Dive Resources
 
-The [Supercharge Microsoft Fabric](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/)
+The [Supercharge Microsoft Fabric](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/)
 companion site provides hands-on tutorials, feature guides, best practices,
 and POC materials for Fabric. Use the table below to navigate to the right
 section.
 
 | Section             | URL                                                                                                   | What you will find                                           |
 | ------------------- | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
-| **Tutorials**       | [tutorials/](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/tutorials/)                  | 37 step-by-step tutorials (medallion, RTI, AI, migrations)   |
-| **Features**        | [features/](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/features/fabric-iq/)          | 30+ feature deep dives (Direct Lake, RTI, dbt, Copilot)      |
-| **Best Practices**  | [best-practices/](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/best-practices/)        | Production patterns (workspaces, pipelines, Spark, security) |
-| **Use Cases**       | [use-cases/](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/use-cases/)                  | Federal and industry analytics scenarios                     |
-| **POC Agenda**      | [poc-agenda/](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/poc-agenda/)                | 3-day POC runbook with demo scripts                          |
-| **Architecture**    | [ARCHITECTURE/](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/ARCHITECTURE/)            | Platform architecture and security model                     |
-| **Notebooks**       | [GitHub notebooks/](https://github.com/fgarofalo56/Suppercharge_Microsoft_Fabric/tree/main/notebooks) | Ready-to-run PySpark and SQL notebooks                       |
-| **Power BI Assets** | [GitHub powerbi/](https://github.com/fgarofalo56/Suppercharge_Microsoft_Fabric/tree/main/powerbi)     | PBIP report templates and semantic model examples            |
-| **Infrastructure**  | [infra/](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/infra/)                          | Bicep IaC modules for Fabric capacity provisioning           |
-| **Cheat Sheet**     | [CHEAT_SHEET/](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/tutorials/CHEAT_SHEET/)    | Quick reference for common Fabric operations                 |
+| **Tutorials**       | [tutorials/](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/tutorials/)                  | 37 step-by-step tutorials (medallion, RTI, AI, migrations)   |
+| **Features**        | [features/](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/features/fabric-iq/)          | 30+ feature deep dives (Direct Lake, RTI, dbt, Copilot)      |
+| **Best Practices**  | [best-practices/](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/best-practices/)        | Production patterns (workspaces, pipelines, Spark, security) |
+| **Use Cases**       | [use-cases/](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/use-cases/)                  | Federal and industry analytics scenarios                     |
+| **POC Agenda**      | [poc-agenda/](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/poc-agenda/)                | 3-day POC runbook with demo scripts                          |
+| **Architecture**    | [ARCHITECTURE/](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/ARCHITECTURE/)            | Platform architecture and security model                     |
+| **Notebooks**       | [GitHub notebooks/](https://github.com/fgarofalo56/Supercharge_Microsoft_Fabric/tree/main/notebooks) | Ready-to-run PySpark and SQL notebooks                       |
+| **Power BI Assets** | [GitHub powerbi/](https://github.com/fgarofalo56/Supercharge_Microsoft_Fabric/tree/main/powerbi)     | PBIP report templates and semantic model examples            |
+| **Infrastructure**  | [infra/](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/infra/)                          | Bicep IaC modules for Fabric capacity provisioning           |
+| **Cheat Sheet**     | [CHEAT_SHEET/](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/tutorials/CHEAT_SHEET/)    | Quick reference for common Fabric operations                 |
 
 ### Selected Feature Guides
 
 | Feature                  | Link                                                                                                                                           |
 | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| Database Mirroring       | [features/mirroring/](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/features/mirroring/)                                         |
-| Fabric SQL Database      | [features/fabric-sql-database/](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/features/fabric-sql-database/)                     |
-| API for GraphQL          | [features/api-for-graphql/](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/features/api-for-graphql/)                             |
-| Fabric REST APIs         | [features/fabric-rest-apis/](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/features/fabric-rest-apis/)                           |
-| VNet Data Gateway        | [features/vnet-data-gateway/](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/features/vnet-data-gateway/)                         |
-| Workspace IP Firewall    | [features/workspace-ip-firewall/](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/features/workspace-ip-firewall/)                 |
-| Data Mesh Patterns       | [features/data-mesh-enterprise-patterns/](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/features/data-mesh-enterprise-patterns/) |
-| Digital Twin Builder     | [features/digital-twin-builder/](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/features/digital-twin-builder/)                   |
-| Fabric MCP               | [features/fabric-mcp/](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/features/fabric-mcp/)                                       |
-| Workspace Monitoring     | [features/workspace-monitoring/](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/features/workspace-monitoring/)                   |
-| Federated Fabric for GCC | [features/federated-fabric-gcc/](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/features/federated-fabric-gcc/)                   |
+| Database Mirroring       | [features/mirroring/](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/features/mirroring/)                                         |
+| Fabric SQL Database      | [features/fabric-sql-database/](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/features/fabric-sql-database/)                     |
+| API for GraphQL          | [features/api-for-graphql/](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/features/api-for-graphql/)                             |
+| Fabric REST APIs         | [features/fabric-rest-apis/](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/features/fabric-rest-apis/)                           |
+| VNet Data Gateway        | [features/vnet-data-gateway/](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/features/vnet-data-gateway/)                         |
+| Workspace IP Firewall    | [features/workspace-ip-firewall/](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/features/workspace-ip-firewall/)                 |
+| Data Mesh Patterns       | [features/data-mesh-enterprise-patterns/](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/features/data-mesh-enterprise-patterns/) |
+| Digital Twin Builder     | [features/digital-twin-builder/](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/features/digital-twin-builder/)                   |
+| Fabric MCP               | [features/fabric-mcp/](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/features/fabric-mcp/)                                       |
+| Workspace Monitoring     | [features/workspace-monitoring/](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/features/workspace-monitoring/)                   |
+| Federated Fabric for GCC | [features/federated-fabric-gcc/](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/features/federated-fabric-gcc/)                   |
 
 ---
 
@@ -784,4 +784,4 @@ section.
 - **Guide:** [Databricks Best Practices](databricks-best-practices.md) (current Spark engine)
 - **Migration:** [Databricks to Fabric](../migrations/databricks-to-fabric/index.md)
 - **Use case:** [Fabric Unified Analytics](../use-cases/fabric-unified-analytics.md)
-- **Companion site:** [Supercharge Microsoft Fabric](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/)
+- **Companion site:** [Supercharge Microsoft Fabric](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/)

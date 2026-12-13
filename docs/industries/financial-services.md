@@ -335,7 +335,7 @@ Any ML model that drives a customer-facing decision or regulatory output must go
 | **Retirement**  | Formal decommission with documentation of replacement                 | MLflow model stage transition + archived artifacts             |
 
 !!! tip
-For Fabric-native ML implementations, see [Fabric Lakehouse patterns](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/) for integrating MLflow with the Fabric workspace.
+For Fabric-native ML implementations, see [Fabric Lakehouse patterns](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/) for integrating MLflow with the Fabric workspace.
 
 ## Trade-offs
 

@@ -1,6 +1,6 @@
 # supercharge-notebooks — parity with the Supercharge Microsoft Fabric notebooks
 
-**Source UI / corpus:** [github.com/fgarofalo56/Suppercharge_Microsoft_Fabric](https://github.com/fgarofalo56/Suppercharge_Microsoft_Fabric)
+**Source UI / corpus:** [github.com/fgarofalo56/Supercharge_Microsoft_Fabric](https://github.com/fgarofalo56/Supercharge_Microsoft_Fabric)
 (`notebooks/{bronze,silver,gold,ml,real-time,streaming,hitchhikers-guide,utils}`)
 
 This doc records the 1:1 conversion of all 117 upstream Fabric notebooks into
