@@ -23,6 +23,8 @@ import {
   MessageBar, MessageBarBody, MessageBarTitle,
   makeStyles, tokens,
 } from '@fluentui/react-components';
+import { AzureBackedField } from '@/lib/components/azure/azure-backed-field';
+import { KeyVaultSecretPicker } from '@/lib/components/azure/keyvault-secret-picker';
 import {
   PlugConnected20Regular, Table20Regular, CloudArrowUp20Regular, ArrowSync20Regular,
 } from '@fluentui/react-icons';
@@ -192,9 +194,20 @@ export function DqSourcePanel({
             {SOURCE_TYPES.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
           </Select>
         </Field>
-        <Field label={needsServer ? 'Server FQDN (required)' : 'Server / cluster (optional — uses env-bound default)'} style={{ minWidth: 320 }}>
-          <Input value={server} onChange={(_, d) => setServer(d.value)} placeholder={sourceType === 'adx' ? 'adx-cluster.eastus2.kusto.windows.net' : 'workspace-ondemand.sql.azuresynapse.net'} />
-        </Field>
+        {sourceType === 'adx' || sourceType === 'azure-sql' ? (
+          // Picked from a real ARM discovery listing, never typed.
+          <AzureBackedField
+            kind={sourceType === 'adx' ? 'adxUri' : 'sqlServer'}
+            label={needsServer ? 'Server (required)' : 'Cluster (optional — blank uses the platform-bound cluster)'}
+            value={server}
+            surface="DirectQuery source"
+            onChange={(v) => { setServer(v || ''); setTables([]); }}
+          />
+        ) : (
+          <Field label="Server" style={{ minWidth: 320 }} hint="Bound automatically to this deployment's Synapse workspace.">
+            <Badge appearance="tint" color="brand">Platform-bound Synapse SQL endpoint</Badge>
+          </Field>
+        )}
         {sourceType === 'adx' ? (
           <Field
             label="KQL database or eventhouse (optional)" style={{ minWidth: 240 }}
@@ -217,10 +230,13 @@ export function DqSourcePanel({
       </div>
 
       <div className={s.row}>
-        <Field label="Key Vault secret ref (optional — blank = Console managed identity)" style={{ minWidth: 360 }}
-          hint="Name of a Key Vault secret holding the source credential. Leave blank to authenticate with the Console UAMI.">
-          <Input value={secretRef} onChange={(_, d) => setSecretRef(d.value)} placeholder="dq-source-conn" />
-        </Field>
+        {/* Picked from the vault's real secret listing (names only); blank = Console managed identity. */}
+        <KeyVaultSecretPicker
+          label="Key Vault secret (optional — blank = Console managed identity)"
+          value={secretRef}
+          showVaultPicker={false}
+          onChange={(name) => setSecretRef(name || '')}
+        />
       </div>
 
       <div className={s.inline}>

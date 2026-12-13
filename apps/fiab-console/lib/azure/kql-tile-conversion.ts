@@ -116,7 +116,7 @@ export function effectiveDashboardModel(state: Record<string, any> | undefined):
       baseQueries: state?.baseQueries ?? content?.baseQueries,
       timeRange: state?.timeRange,
       autoRefreshMs: state?.autoRefreshMs,
-    });
+    }, { legacyNames: true });
   }
   return sanitizeModel({
     tiles: state?.tiles,
@@ -125,7 +125,7 @@ export function effectiveDashboardModel(state: Record<string, any> | undefined):
     baseQueries: state?.baseQueries,
     timeRange: state?.timeRange,
     autoRefreshMs: state?.autoRefreshMs,
-  });
+  }, { legacyNames: true });
 }
 
 export interface NewTileInput {
@@ -136,21 +136,28 @@ export interface NewTileInput {
   h: number;
 }
 
+/** The KQL database / eventhouse ITEM a tile's data source references. */
+export interface TileSourceItem {
+  itemId: string;
+  name: string;
+}
+
 /**
  * Append a tile to a dashboard model, binding it to a data source that
- * resolves `database`: an existing source with the same database (and no
- * cluster override) is reused, else a new one is added. Returns the NEXT model
- * (sanitized) — the caller persists its fields onto the item state.
+ * references the source ITEM by id (#5614 item 6c): an existing source with the
+ * same item id is reused, else a new one is added. A database name is never
+ * stored. Returns the NEXT model (sanitized) — the caller persists its fields
+ * onto the item state.
  */
 export function withAppendedTile(
   model: DashboardModel,
   tile: NewTileInput,
-  database: string,
+  source: TileSourceItem,
 ): DashboardModel {
   const dataSources = [...model.dataSources];
-  let ds = dataSources.find((d) => d.database === database && !d.clusterUri);
+  let ds = dataSources.find((d) => d.itemId === source.itemId);
   if (!ds) {
-    ds = { id: genId(), name: database, database };
+    ds = { id: genId(), name: source.name, itemId: source.itemId };
     dataSources.push(ds);
   }
   const nextTile: DashboardTile = {
@@ -161,7 +168,7 @@ export function withAppendedTile(
     w: tile.w,
     h: tile.h,
   };
-  return sanitizeModel({ ...model, dataSources, tiles: [...model.tiles, nextTile] });
+  return sanitizeModel({ ...model, dataSources, tiles: [...model.tiles, nextTile] }, { legacyNames: true });
 }
 
 function genId(): string {

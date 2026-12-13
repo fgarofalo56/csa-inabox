@@ -49,7 +49,7 @@
 import { NextRequest } from 'next/server';
 import { apiError, apiOk } from '@/lib/api/respond';
 import {
-  loadKustoItem, loadKustoItemUnscoped, saveItemState, resolveDatabase,
+  loadKustoItem, loadKustoItemUnscoped, saveItemState,
   executeQuery, kustoConfigGate, KustoError,
 } from '@/lib/azure/kusto-client';
 import { otherDatabaseReference } from '@/lib/azure/kql-database-reference';
@@ -60,6 +60,8 @@ import {
   effectiveDashboardModel, withAppendedTile,
 } from '@/lib/azure/kql-tile-conversion';
 import { createOwnedItem } from '../../items/_lib/item-crud';
+import { resolveDataSourceItem } from '../../items/_lib/adx-data-source';
+import { refuseRawDatabaseName } from '../../items/_lib/kql-dashboard-scope';
 import { recordThreadEdge } from '@/lib/thread/thread-edges';
 import { withSession } from '@/lib/api/route-toolkit';
 
@@ -75,6 +77,11 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
   const body = await req.json().catch(() => ({} as any));
   const from = body?.from || {};
   const values = (body?.values || {}) as Record<string, unknown>;
+
+  // A database NAME is never accepted anywhere in the request: the source is the
+  // item `from.id`, and its database is resolved server-side.
+  const rawName = refuseRawDatabaseName(body) ?? refuseRawDatabaseName(from) ?? refuseRawDatabaseName(values);
+  if (rawName) return rawName;
 
   if (!from.id || !from.type) return apiError('missing source item', 400);
   if (!SOURCE_TYPES.has(String(from.type))) {
@@ -123,7 +130,13 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
     }
     if (!src) return apiError('The source item was not found in your tenant.', 404);
     const fromName = String(from.name || src.displayName || from.type);
-    const database = resolveDatabase(src);
+    // #5614 item 6c: the tile's data source IS the source item (referenced by id).
+    // The caller is authorized on it and its database is resolved server-side from
+    // the item's records; a classified refusal stops here, before ADX is touched.
+    const resolvedSource = await resolveDataSourceItem(session, src.id, { workspaceId: src.workspaceId });
+    if (!resolvedSource.ok) return apiError(resolvedSource.error, resolvedSource.status);
+    const database: string = resolvedSource.database;
+    const source = { itemId: src.id, name: fromName };
 
     // ── VALIDATE by executing against the real cluster. The dashboard renderer
     //    substitutes _startTime/_endTime at run time; bind them here so the
@@ -154,7 +167,7 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
     // ── target: NEW dashboard ────────────────────────────────────────────────
     if (dashboardId === '__new__') {
       const displayName = String(values.newDashboardName || '').trim() || `${fromName} dashboard`;
-      const model = withAppendedTile(effectiveDashboardModel(undefined), tile, database);
+      const model = withAppendedTile(effectiveDashboardModel(undefined), tile, source);
       const created = await createOwnedItem(session, 'kql-dashboard', {
         workspaceId: src.workspaceId,
         displayName,
@@ -200,7 +213,15 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
     }
     if (!dash) return apiError('The target dashboard was not found in your tenant.', 404);
 
-    const model = withAppendedTile(effectiveDashboardModel(dash.state), tile, database);
+    // A data source must be an item of the dashboard's own workspace (there is no
+    // cross-workspace sharing model for ADX data sources).
+    if (dash.workspaceId !== src.workspaceId) {
+      return apiError(
+        `The source item "${src.id}" belongs to a different workspace than the dashboard "${dash.id}"; a data source must be an item in the same workspace.`,
+        403,
+      );
+    }
+    const model = withAppendedTile(effectiveDashboardModel(dash.state), tile, source);
     await saveItemState(dash, {
       tiles: model.tiles,
       dataSources: model.dataSources,

@@ -128,7 +128,7 @@ export async function workspaceDataSourceItems(workspaceId: string): Promise<Wor
   const { resources } = await container.items
     .query<WorkspaceItem>(
       {
-        query: 'SELECT * FROM c WHERE c.workspaceId = @w AND ARRAY_CONTAINS(@types, c.itemType)',
+        query: 'SELECT * FROM c WHERE c.workspaceId = @w AND ARRAY_CONTAINS(@types, c.itemType) ORDER BY c.createdAt, c.id',
         parameters: [
           { name: '@w', value: workspaceId },
           { name: '@types', value: [...DATA_SOURCE_ITEM_TYPES] },

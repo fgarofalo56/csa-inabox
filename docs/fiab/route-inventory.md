@@ -2576,7 +2576,7 @@ silently downgrading the route.
 
 ## Backend signals (derived)
 
-473 module(s) ORIGINATE a backend label — the derivation read an
+472 module(s) ORIGINATE a backend label — the derivation read an
 Azure identifier out of them. Every other route/module below inherits through the
 call graph. Nothing in this section is a Loom module name someone typed: the
 modules are derived, and only the Microsoft-owned identifier vocabulary is seeded.
@@ -3164,7 +3164,6 @@ caps the NUMBER of cuts at three; it does not bound what one cut can hide.
 | `apps/fiab-console/lib/components/pipeline/manage-panel.tsx` | Azure SQL, Databricks, Synapse SQL |
 | `apps/fiab-console/lib/components/pipeline/synapse-workspace-tree.tsx` | Synapse |
 | `apps/fiab-console/lib/components/pipeline/trigger-wizard.tsx` | Azure Storage |
-| `apps/fiab-console/lib/components/powerbi/dq-source-panel.tsx` | ADX, Synapse SQL |
 | `apps/fiab-console/lib/components/purview-gate.tsx` | Purview |
 | `apps/fiab-console/lib/components/realtime-hub/connect-source-dialog.tsx` | Key Vault |
 | `apps/fiab-console/lib/components/workspace-settings-drawer.tsx` | Azure DevOps, Azure Storage |

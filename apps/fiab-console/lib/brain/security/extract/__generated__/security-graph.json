@@ -16668,13 +16668,13 @@
           }
         },
         {
-          "id": "sec:verdict-call:apps/fiab-console/app/api/thread/kql-query-to-dashboard-tile/route.ts#POST:authorizeWorkspace:49",
+          "id": "sec:verdict-call:apps/fiab-console/app/api/thread/kql-query-to-dashboard-tile/route.ts#POST:authorizeWorkspace:54",
           "kind": "verdict-call",
           "provenance": "declared",
           "label": "POST /api/thread/kql-query-to-dashboard-tile -> authorizeWorkspace",
           "facet": {
             "kind": "verdict-call",
-            "callSite": "POST /api/thread/kql-query-to-dashboard-tile:49",
+            "callSite": "POST /api/thread/kql-query-to-dashboard-tile:54",
             "symbol": "authorizeWorkspace",
             "returnsVerdictUnion": true,
             "pathsToPrivilegedSink": 0,
@@ -16687,13 +16687,13 @@
           }
         },
         {
-          "id": "sec:verdict-call:apps/fiab-console/app/api/thread/kql-query-to-dashboard-tile/route.ts#POST:authorizeWorkspace:126",
+          "id": "sec:verdict-call:apps/fiab-console/app/api/thread/kql-query-to-dashboard-tile/route.ts#POST:authorizeWorkspace:137",
           "kind": "verdict-call",
           "provenance": "declared",
           "label": "POST /api/thread/kql-query-to-dashboard-tile -> authorizeWorkspace",
           "facet": {
             "kind": "verdict-call",
-            "callSite": "POST /api/thread/kql-query-to-dashboard-tile:126",
+            "callSite": "POST /api/thread/kql-query-to-dashboard-tile:137",
             "symbol": "authorizeWorkspace",
             "returnsVerdictUnion": true,
             "pathsToPrivilegedSink": 0,
@@ -52739,12 +52739,12 @@
           "deployedAs": "loom-console"
         },
         {
-          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/thread/kql-query-to-dashboard-tile/route.ts#POST:authorizeWorkspace:49",
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/thread/kql-query-to-dashboard-tile/route.ts#POST:authorizeWorkspace:54",
           "codeModuleId": "code:apps/fiab-console/app/api/thread/kql-query-to-dashboard-tile/route.ts",
           "deployedAs": "loom-console"
         },
         {
-          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/thread/kql-query-to-dashboard-tile/route.ts#POST:authorizeWorkspace:126",
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/thread/kql-query-to-dashboard-tile/route.ts#POST:authorizeWorkspace:137",
           "codeModuleId": "code:apps/fiab-console/app/api/thread/kql-query-to-dashboard-tile/route.ts",
           "deployedAs": "loom-console"
         },

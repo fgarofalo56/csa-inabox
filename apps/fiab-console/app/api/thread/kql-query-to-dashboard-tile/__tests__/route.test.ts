@@ -37,6 +37,12 @@ vi.mock('@/lib/auth/workspace-guard', () => ({
   authorizeWorkspace: (...a: any[]) => authorizeWorkspaceMock(...a),
 }));
 
+// #5614 item 6c: the source item is authorized + its database resolved server-side.
+const resolveSourceMock = vi.fn();
+vi.mock('@/app/api/items/_lib/adx-data-source', () => ({
+  resolveDataSourceItem: (...a: any[]) => resolveSourceMock(...a),
+}));
+
 const createOwnedItemMock = vi.fn();
 vi.mock('@/app/api/items/_lib/item-crud', () => ({
   createOwnedItem: (...a: any[]) => createOwnedItemMock(...a),
@@ -68,7 +74,7 @@ const DASH_ITEM = {
   id: 'dash-1', itemType: 'kql-dashboard', displayName: 'Existing dash', workspaceId: 'ws-1',
   state: {
     tiles: [{ title: 'Old tile', kql: 'Old | take 1', viz: 'table', dataSourceId: 'ds-1' }],
-    dataSources: [{ id: 'ds-1', name: 'Telemetry', database: 'TelemetryDB' }],
+    dataSources: [{ id: 'ds-1', name: 'Telemetry', itemId: 'kdb-1' }],
     parameters: [],
   },
 };
@@ -79,6 +85,7 @@ beforeEach(() => {
   getSessionMock.mockReturnValue({ claims: { oid: 'oid-1' } } as any);
   kustoConfigGateMock.mockReturnValue(null);
   resolveDatabaseMock.mockReturnValue('TelemetryDB');
+  resolveSourceMock.mockResolvedValue({ ok: true, database: 'TelemetryDB', item: SRC_ITEM });
   executeQueryMock.mockResolvedValue(RESULT);
   createOwnedItemMock.mockResolvedValue({ ok: true, item: { id: 'dash-new', displayName: 'Ops overview' } });
   loadKustoItemMock.mockImplementation(async (id: string, type: string) => {
@@ -163,8 +170,11 @@ describe('kql-query-to-dashboard-tile route', () => {
     expect(tile.viz).toBe('timechart');
     expect(tile.w).toBe(12); // wide preset
     expect(tile.h).toBe(3);
+    expect(payload.state.dataSources).toHaveLength(1);
     const ds = payload.state.dataSources.find((d: any) => d.id === tile.dataSourceId);
-    expect(ds?.database).toBe('TelemetryDB');
+    // The source is the KQL item (by id) the query ran against; no database name stored.
+    expect(ds).toMatchObject({ name: 'Telemetry', itemId: 'kdb-1' });
+    expect(ds?.database).toBeUndefined();
 
     expect(recordThreadEdgeMock).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
       action: 'create-dashboard-tile-from-query',
@@ -190,10 +200,53 @@ describe('kql-query-to-dashboard-tile route', () => {
     expect(added.title).toBe('Events per hour');
     expect(added.kql).toBe(VALUES.kql);
     expect(added.viz).toBe('timechart');
-    // The database matches an existing data source → reused, no duplicate.
+    // The source ITEM id matches an existing data source → reused, no duplicate.
     expect(patch.dataSources).toHaveLength(1);
     expect(added.dataSourceId).toBe('ds-1');
     expect(createOwnedItemMock).not.toHaveBeenCalled();
+  });
+
+  it('authorizes the SOURCE ITEM by id in its own workspace before anything runs', async () => {
+    await POST(post({ from: FROM, values: VALUES }));
+    expect(resolveSourceMock).toHaveBeenCalledWith(expect.anything(), 'kdb-1', { workspaceId: 'ws-1' });
+  });
+
+  it('a source item the caller is not authorized on is 403 naming the id: no ADX, nothing created', async () => {
+    resolveSourceMock.mockResolvedValue({
+      ok: false, status: 403, itemId: 'kdb-1',
+      error: 'You are not authorized to use item "kdb-1" as a data source.',
+    });
+    const res = await POST(post({ from: FROM, values: { ...VALUES, dashboardId: 'dash-1' } }));
+    // Breaks if the route falls back to resolveDatabase(src): 200 and a query on TelemetryDB.
+    expect(res.status).toBe(403);
+    expect((await res.json()).error).toContain('"kdb-1"');
+    expect(executeQueryMock).not.toHaveBeenCalled();
+    expect(createOwnedItemMock).not.toHaveBeenCalled();
+    expect(saveItemStateMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['body', (b: any) => ({ ...b, database: 'loomdb_other' })],
+    ['from', (b: any) => ({ ...b, from: { ...b.from, databaseName: 'loomdb_other' } })],
+    ['values', (b: any) => ({ ...b, values: { ...b.values, database: 'loomdb_other' } })],
+  ])('a raw database name in %s is refused (400): no ADX, nothing created, name not echoed', async (_w, wrap) => {
+    const res = await POST(post(wrap({ from: FROM, values: VALUES })));
+    expect(res.status).toBe(400);
+    expect(JSON.stringify(await res.json())).not.toContain('loomdb_other');
+    expect(executeQueryMock).not.toHaveBeenCalled();
+    expect(createOwnedItemMock).not.toHaveBeenCalled();
+  });
+
+  it('a target dashboard in ANOTHER workspace than the source item is 403: nothing saved', async () => {
+    loadKustoItemMock.mockImplementation(async (id: string, type: string) => {
+      if (id === 'kdb-1' && type === 'kql-database') return SRC_ITEM;
+      if (id === 'dash-1' && type === 'kql-dashboard') return { ...structuredClone(DASH_ITEM), workspaceId: 'ws-2' };
+      return null;
+    });
+    const res = await POST(post({ from: FROM, values: { ...VALUES, dashboardId: 'dash-1' } }));
+    expect(res.status).toBe(403);
+    expect((await res.json()).error).toMatch(/different workspace/i);
+    expect(saveItemStateMock).not.toHaveBeenCalled();
   });
 
   it('404 when the existing target dashboard is not in the tenant', async () => {
@@ -210,7 +263,7 @@ describe('kql-query-to-dashboard-tile route', () => {
       if (id === 'kdb-1' && type === 'kql-database') return SRC_ITEM;
       if (id === 'dash-shared' && type === 'kql-dashboard') {
         return {
-          id: 'dash-shared', itemType: 'kql-dashboard', displayName: 'Shared dash', workspaceId: 'ws-shared',
+          id: 'dash-shared', itemType: 'kql-dashboard', displayName: 'Shared dash', workspaceId: 'ws-1',
           state: { tiles: [] },
         };
       }
@@ -221,7 +274,7 @@ describe('kql-query-to-dashboard-tile route', () => {
     expect(j.ok).toBe(true);
     // Source read admits read roles; dashboard mutation requires write auth.
     expect(authorizeWorkspaceMock).toHaveBeenCalledWith(expect.anything(), 'ws-1', { allowReadRoles: true });
-    expect(authorizeWorkspaceMock).toHaveBeenCalledWith(expect.anything(), 'ws-shared');
+    expect(authorizeWorkspaceMock).toHaveBeenCalledWith(expect.anything(), 'ws-1');
     expect(saveItemStateMock).toHaveBeenCalled();
   });
 
