@@ -121,7 +121,7 @@ export function DqSourcePanel({
   const call = useCallback(async (action: 'test' | 'tables' | 'apply', extra?: Record<string, unknown>) => {
     const body = await clientFetch(base, {
       method: 'PUT', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ action, sourceType, server: server.trim(), ...(sourceType === 'adx' ? { kqlItemId: kqlItemId || undefined } : { database: database.trim() }), secretRef: secretRef.trim() || undefined, ...extra }),
+      body: JSON.stringify({ action, sourceType, server: server.trim() || undefined, ...(sourceType === 'adx' ? { kqlItemId: kqlItemId || undefined } : { database: database.trim() }), secretRef: secretRef.trim() || undefined, ...extra }),
     }).then(readJson);
     return body;
   }, [base, sourceType, server, database, kqlItemId, secretRef]);
@@ -190,24 +190,21 @@ export function DqSourcePanel({
 
       <div className={s.row}>
         <Field label="Source type" style={{ minWidth: 240 }}>
-          <Select value={sourceType} onChange={(_, d) => { setSourceType(d.value as DqSourceType); setTables([]); }}>
+          <Select value={sourceType} onChange={(_, d) => { setSourceType(d.value as DqSourceType); setServer(''); setTables([]); }}>
             {SOURCE_TYPES.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
           </Select>
         </Field>
-        {sourceType === 'adx' || sourceType === 'azure-sql' ? (
-          // Picked from a real ARM discovery listing, never typed.
-          <AzureBackedField
-            kind={sourceType === 'adx' ? 'adxUri' : 'sqlServer'}
-            label={needsServer ? 'Server (required)' : 'Cluster (optional — blank uses the platform-bound cluster)'}
-            value={server}
-            surface="DirectQuery source"
-            onChange={(v) => { setServer(v || ''); setTables([]); }}
-          />
-        ) : (
-          <Field label="Server" style={{ minWidth: 320 }} hint="Bound automatically to this deployment's Synapse workspace.">
-            <Badge appearance="tint" color="brand">Platform-bound Synapse SQL endpoint</Badge>
-          </Field>
-        )}
+        {/* Picked from a real ARM discovery listing (a failed listing shows its error and a
+            manual-entry field, azure-resource-picker.tsx). Blank = the platform-bound server. */}
+        <AzureBackedField
+          key={sourceType}
+          kind={sourceType === 'adx' ? 'adxUri' : sourceType === 'azure-sql' ? 'sqlServer' : 'sql-host'}
+          label={needsServer ? 'Server (required)' : sourceType === 'adx' ? 'Cluster (optional)' : 'Server (optional)'}
+          hint={needsServer ? undefined : `Leave blank to use this deployment's platform-bound ${sourceType === 'adx' ? 'cluster' : 'Synapse SQL endpoint'}; pick one to use a different server.`}
+          value={server}
+          surface="DirectQuery source"
+          onChange={(v) => { setServer(v || ''); setTables([]); }}
+        />
         {sourceType === 'adx' ? (
           <Field
             label="KQL database or eventhouse (optional)" style={{ minWidth: 240 }}
