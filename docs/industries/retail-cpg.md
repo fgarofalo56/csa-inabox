@@ -167,7 +167,7 @@ Inventory turns (COGS / average inventory) is the fundamental retail efficiency 
 4. **`rpt_slow_movers`** — SKUs below target turn rate, with aging buckets (30/60/90/180+ days)
 
 !!! tip
-For Fabric-native implementations, see [Fabric Lakehouse patterns](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/) for optimizing Delta table layouts for inventory snapshot workloads.
+For Fabric-native implementations, see [Fabric Lakehouse patterns](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/) for optimizing Delta table layouts for inventory snapshot workloads.
 
 ## Customer 360
 

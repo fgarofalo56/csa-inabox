@@ -353,7 +353,7 @@ Sensor data quality issues are the rule, not the exception. Build data quality c
 Use dbt generic tests and custom tests for manufacturing-specific quality rules. Surface data quality scores in a dedicated Power BI page so operations teams know which sensors need attention.
 
 !!! note
-For streaming data quality on Fabric Real-Time Intelligence, see [Real-Time Intelligence patterns](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/) for implementing quality checks within KQL update policies.
+For streaming data quality on Fabric Real-Time Intelligence, see [Real-Time Intelligence patterns](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/) for implementing quality checks within KQL update policies.
 
 ## Manufacturing IoT example
 

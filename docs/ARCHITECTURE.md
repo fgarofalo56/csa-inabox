@@ -512,7 +512,7 @@ All deployments enforce:
   components compose into a Fabric migration.
 - **Supercharge Microsoft Fabric** — For hands-on Fabric tutorials, feature guides,
   best practices, and POC materials, see the
-  [Supercharge Microsoft Fabric](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/)
+  [Supercharge Microsoft Fabric](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/)
   companion site.
 
 ---

@@ -130,5 +130,5 @@ flowchart TD
 - Architecture: [Architecture Layers](../ARCHITECTURE.md#architecture-layers)
 - Architecture: [Primary Tech Choices](../ARCHITECTURE.md#primary-tech-choices)
 - Guide: [Microsoft Fabric Platform Guide](../guides/microsoft-fabric.md)
-- Companion: [Supercharge Microsoft Fabric](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/) — tutorials, feature guides, best practices, and POC agendas
+- Companion: [Supercharge Microsoft Fabric](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/) — tutorials, feature guides, best practices, and POC agendas
 - Finding: CSA-0010 (ARCHITECTURE decision matrix lacks branching and scenario axes)

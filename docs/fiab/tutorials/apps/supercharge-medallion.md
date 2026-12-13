@@ -1,7 +1,7 @@
 # Supercharge medallion journey — 117 Azure-native Spark notebooks
 
 The seven `app-supercharge-*` apps are a **1:1 conversion of the 117 notebooks from
-[Supercharge Microsoft Fabric](https://github.com/fgarofalo56/Suppercharge_Microsoft_Fabric)**
+[Supercharge Microsoft Fabric](https://github.com/fgarofalo56/Supercharge_Microsoft_Fabric)**
 into Loom-native content bundles that run on **Synapse Spark / Databricks + ADLS Gen2 +
 ADX**, with zero hard Microsoft Fabric dependency.
 

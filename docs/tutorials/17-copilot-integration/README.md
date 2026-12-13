@@ -524,7 +524,7 @@ Once enabled, Copilot appears in Fabric notebooks, Data Factory pipelines, and S
 2. Click **Copilot** in the query editor
 3. Describe the query you want: "Show total revenue by product category for the last quarter"
 
-For detailed guidance, see the [Fabric Copilot Guide](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/features/copilot/).
+For detailed guidance, see the [Fabric Copilot Guide](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/features/ai-copilot-configuration/).
 
 ---
 
@@ -1054,5 +1054,5 @@ az group delete --name "$CSA_RG_AI" --yes --no-wait
 - [Azure AI Search Docs](https://learn.microsoft.com/en-us/azure/search/)
 - [Azure AI Content Safety](https://learn.microsoft.com/en-us/azure/ai-services/content-safety/)
 - [Semantic Kernel Documentation](https://learn.microsoft.com/en-us/semantic-kernel/)
-- [Fabric Copilot Guide](https://fgarofalo56.github.io/Suppercharge_Microsoft_Fabric/features/copilot/)
+- [Fabric Copilot Guide](https://fgarofalo56.github.io/Supercharge_Microsoft_Fabric/features/ai-copilot-configuration/)
 - [Power BI Copilot](https://learn.microsoft.com/en-us/power-bi/create-reports/copilot-introduction)
