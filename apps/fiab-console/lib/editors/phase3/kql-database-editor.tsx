@@ -106,6 +106,7 @@ interface KqlDbInfo {
   followerLeaderCluster?: string | null;
   followerConfigName?: string | null;
   followerDatabaseName?: string | null;
+  followerAttachStatus?: 'pending' | 'attached' | null;
   error?: string;
 }
 
@@ -1334,6 +1335,15 @@ export function KqlDatabaseEditor({ item, id }: { item: FabricItemType; id: stri
               {loading ? 'Running…' : 'Run (Shift+Enter)'}
             </Button>
           </div>
+          {info?.followerAttachStatus === 'pending' && (
+            <MessageBar intent="info">
+              <MessageBarBody>
+                <MessageBarTitle>Follower attach in progress</MessageBarTitle>
+                The cluster has not finished attaching{info.followerDatabaseName ? ` "${info.followerDatabaseName}"` : ' the database'}.
+                It becomes available on this item once the cluster reports it attached; use Refresh to check.
+              </MessageBarBody>
+            </MessageBar>
+          )}
           {info?.isFollower && (
             <MessageBar intent="warning">
               <MessageBarBody>
