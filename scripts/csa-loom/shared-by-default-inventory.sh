@@ -41,6 +41,26 @@
 #      sparkConfigProperties and customLibraries are present, and
 #      sessionLevelPackagesEnabled.
 #   4. A SUMMARY with totals and a UTC timestamp.
+#   5. With --report-legacy, a LEGACY section: the per-item eventstream hubs
+#      (transport, and `-out` sink hubs) and the per-item ADX databases that
+#      match the pre-#5614 naming, listed as DELETION CANDIDATES with counts,
+#      the subscription and a timestamp. This is a LIST, not an action: the
+#      script never removes anything, and a removal needs an operator-approved
+#      list (docs/fiab/shared-by-default-migration.md, "Deletion mechanism").
+#      Candidates are matched on NAME SHAPE only (this script reads ARM, not the
+#      item receipts), so each one must be checked against its item before it is
+#      approved. A Stopped ADX cluster's databases are reported "unread", never
+#      as zero.
+#      ADX candidates are listed only for Loom clusters (name adx-csa-loom-*, the
+#      admin-plane/adx-cluster.bicep default; add an explicitly named one with
+#      --loom-adx-cluster <name>). Other clusters are counted as "not Loom,
+#      skipped" and their databases are never listed (brownfield safety).
+#      A per-item name can be a legacy item OR a post-#5614 Dedicated opt-in;
+#      both have the same shape, so the section is titled accordingly.
+#      If the subscription-level namespace or cluster list fails, the matching
+#      counts are UNREAD (null), never 0.
+#      ADX databases named loomws_* are the SHARED workspace databases (#5614)
+#      and are classed "workspace", never listed as candidates.
 #
 # READ-ONLY SELF-CHECK
 # --------------------
@@ -71,6 +91,8 @@
 # Usage:
 #   shared-by-default-inventory.sh --subscription "Limitlessdata - DMLZ"
 #   shared-by-default-inventory.sh --subscription <sub-id> --json > inventory.json
+#   shared-by-default-inventory.sh --subscription <sub-id> --report-legacy
+#   shared-by-default-inventory.sh --subscription <sub-id> --report-legacy --loom-adx-cluster <explicit-name>
 #
 # Exit: 0 every read succeeded · 2 usage · 1 the subscription itself could not be
 #       read · 4 the report is complete but at least one read failed (each one is
@@ -79,6 +101,8 @@ set -euo pipefail
 
 SUBSCRIPTION=""
 JSON=0
+REPORT_LEGACY=0
+LOOM_ADX_EXTRA=""
 
 usage() {
   sed -n '2,/^set -euo pipefail/p' "$0" | sed -e '$d' -e 's/^# \{0,1\}//'
@@ -88,6 +112,8 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --subscription) SUBSCRIPTION="${2:-}"; shift 2 ;;
     --json)         JSON=1; shift ;;
+    --report-legacy) REPORT_LEGACY=1; shift ;;
+    --loom-adx-cluster) LOOM_ADX_EXTRA="${LOOM_ADX_EXTRA:+$LOOM_ADX_EXTRA,}${2:-}"; shift 2 ;;
     -h|--help)      usage; exit 0 ;;
     *) echo "unknown arg: $1 (see --help)" >&2; exit 2 ;;
   esac
@@ -225,11 +251,14 @@ if CL_LIST="$(arm_list "/subscriptions/$SUB_ID/providers/Microsoft.Kusto/cluster
       DB_LIST='[]'
     fi
     jq -cn --arg n "$cl_name" --arg rg "$(rg_of "$cl_id")" --arg st "$cl_state" \
-      --argjson dberr "$db_err" --argjson dbs "$DB_LIST" '
+      --arg extra "$LOOM_ADX_EXTRA" --argjson dberr "$db_err" --argjson dbs "$DB_LIST" '
       def dbclass:
         if test("^(loomdb_default|loomdb-default|loomdb_workspace_monitor)$")
-           or test("^loomdb_[a-z0-9_]+$") then "shared" else "per-item" end;
+           or test("^loomdb_[a-z0-9_]+$") then "shared"
+        elif test("^loomws_") then "workspace"
+        else "per-item" end;
       {name: $n, resourceGroup: $rg, state: $st, databaseError: $dberr,
+       loom: (($n | startswith("adx-csa-loom-")) or (($extra | split(",")) | index($n) != null)),
        databaseCount: (if $dberr == null then ($dbs | length) else null end),
        databases: [$dbs[] | (.name | split("/") | last) as $d | {name: $d, class: ($d | dbclass)}]}' >>"$ADX_OUT"
   done < <(jq -r '.[] | [.id, .name, (.properties.state // "unknown")] | @tsv' <<<"$CL_LIST" | tr -d '\r')
@@ -279,6 +308,7 @@ fi
 TS="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 REPORT="$(jq -n \
   --arg sub "$SUB_NAME" --arg ts "$TS" --argjson fails "$READ_FAILURES" \
+  --argjson legacyOn "$REPORT_LEGACY" \
   --arg eherr "$EH_ERR" --arg adxerr "$ADX_ERR" --arg synerr "$SYN_ERR" \
   --slurpfile eh "$EH_OUT" --slurpfile adx "$ADX_OUT" --slurpfile syn "$SYN_OUT" '
   def nz: if . == "" then null else . end;
@@ -299,13 +329,37 @@ REPORT="$(jq -n \
       adxDatabases: (.adx.clusters | total(.databaseCount)),
       adxClustersUnread: ([.adx.clusters[] | select(.databaseCount == null)] | length),
       sharedAdxDatabases: ([.adx.clusters[].databases[] | select(.class == "shared")] | length),
+      workspaceAdxDatabases: ([.adx.clusters[].databases[] | select(.class == "workspace")] | length),
       perItemAdxDatabases: ([.adx.clusters[].databases[] | select(.class == "per-item")] | length),
       synapseWorkspaces: (if .synapse.error then null else (.synapse.workspaces | length) end),
       sparkPools: (.synapse.workspaces | total(.poolCount)),
       synapseWorkspacesUnread: ([.synapse.workspaces[] | select(.poolCount == null)] | length),
       sparkPoolsWithPoolLevelLibsOrConfig: ([.synapse.workspaces[].pools[]
         | select(.libraryRequirements == "present" or .sparkConfigProperties == "present" or .customLibraries > 0)] | length)
-    }')"
+    }
+  | if $legacyOn == 1 then .legacy = {
+      note: "Deletion CANDIDATES by name shape only. Nothing here was changed, and none is approved: a removal needs an operator-approved list (docs/fiab/shared-by-default-migration.md).",
+      eventstreamHubs: [.eventHubs.namespaces[] as $ns | $ns.hubs[]
+        | select(.class == "per-item")
+        | {namespace: $ns.name, hub: .name, kind: (if (.name | endswith("-out")) then "sink (-out)" else "transport" end), consumerGroups: .consumerGroups}],
+      eventstreamNamespacesUnread: [.eventHubs.namespaces[] | select(.hubCount == null) | {namespace: .name, reason: .hubError}],
+      eventHubsError: .eventHubs.error,
+      adxError: .adx.error,
+      adxDatabases: [.adx.clusters[] | select(.loom) as $c | $c.databases[]
+        | select(.class == "per-item")
+        | {cluster: $c.name, database: .name}],
+      adxClustersUnread: [.adx.clusters[] | select(.loom and .databaseCount == null)
+        | {cluster: .name, state: .state, reason: .databaseError}],
+      adxClustersNotLoomSkipped: ([.adx.clusters[] | select(.loom | not)] | length)
+    } | .legacy.counts = {
+      eventstreamHubs: (if .legacy.eventHubsError then null else (.legacy.eventstreamHubs | length) end),
+      eventstreamTransportHubs: (if .legacy.eventHubsError then null else ([.legacy.eventstreamHubs[] | select(.kind == "transport")] | length) end),
+      eventstreamSinkHubs: (if .legacy.eventHubsError then null else ([.legacy.eventstreamHubs[] | select(.kind != "transport")] | length) end),
+      adxDatabases: (if .legacy.adxError then null else (.legacy.adxDatabases | length) end),
+      namespacesUnread: (if .legacy.eventHubsError then null else (.legacy.eventstreamNamespacesUnread | length) end),
+      adxClustersUnread: (if .legacy.adxError then null else (.legacy.adxClustersUnread | length) end),
+      adxClustersNotLoomSkipped: (if .legacy.adxError then null else .legacy.adxClustersNotLoomSkipped end)
+    } else . end')"
 
 if [ "$JSON" -eq 1 ]; then
   printf '%s\n' "$REPORT"
@@ -345,10 +399,23 @@ else
     "== SUMMARY",
     (.summary as $s |
       "  Event Hubs: namespaces \($s.eventHubNamespaces | n), hubs \($s.eventHubs)\(partial($s.eventHubNamespacesUnread; "namespace(s)")) (\($s.perItemEventHubs) per-item), cap breaches: \(if ($s.capBreaches | length) == 0 then "none" else ($s.capBreaches | join(", ")) end)",
-      "  ADX: clusters \($s.adxClusters | n) (\($s.adxClustersRunning) Running, \($s.adxClustersStopped) Stopped), databases \($s.adxDatabases)\(partial($s.adxClustersUnread; "cluster(s)")) (\($s.sharedAdxDatabases) shared, \($s.perItemAdxDatabases) per-item)",
+      "  ADX: clusters \($s.adxClusters | n) (\($s.adxClustersRunning) Running, \($s.adxClustersStopped) Stopped), databases \($s.adxDatabases)\(partial($s.adxClustersUnread; "cluster(s)")) (\($s.sharedAdxDatabases) shared, \($s.workspaceAdxDatabases) workspace, \($s.perItemAdxDatabases) per-item)",
       "  Synapse: workspaces \($s.synapseWorkspaces | n), Spark pools \($s.sparkPools)\(partial($s.synapseWorkspacesUnread; "workspace(s)")) (\($s.sparkPoolsWithPoolLevelLibsOrConfig) with pool-level libraries/config)"),
     "  reads failed: \(.readFailures)\(if .readFailures > 0 then " — totals above count only what was read; each failure is named above" else "" end)",
-    "  timestamp (UTC): \(.timestampUtc)"
+    "  timestamp (UTC): \(.timestampUtc)",
+    (if .legacy then
+      "",
+      "== PER-ITEM backing (legacy or dedicated opt-in) — DELETION CANDIDATES require an operator-approved list (#5614) — subscription: \(.subscription), \(.timestampUtc)",
+      "  This is a list. Nothing was changed and nothing is approved: a removal needs an operator-approved list.",
+      "  Candidates are matched on name shape only. A post-#5614 Dedicated opt-in has the same name shape as a legacy item, so check each against its item receipt before approving it.",
+      (if .legacy.eventHubsError then "  eventstream hubs: UNREAD (\(.legacy.eventHubsError)); the subscription-level namespace list could not be read, so there is no count" else empty end),
+      (if .legacy.adxError then "  ADX databases: UNREAD (\(.legacy.adxError)); the subscription-level cluster list could not be read, so there is no count" else empty end),
+      (.legacy.eventstreamHubs[] | "  eventstream hub  \(.namespace)/\(.hub)  [\(.kind)]  consumer groups: \(.consumerGroups | n)"),
+      (.legacy.adxDatabases[] | "  ADX database     \(.cluster)/\(.database)"),
+      (.legacy.eventstreamNamespacesUnread[] | "  eventstream hubs in namespace \(.namespace): unread (\(.reason))"),
+      (.legacy.adxClustersUnread[] | "  ADX databases on cluster \(.cluster) (state \(.state)): unread (\(.reason)); a Stopped cluster cannot list databases, so this is not a zero"),
+      (.legacy.counts as $c | "  counts: \(if $c.eventstreamHubs == null then "eventstream hubs UNREAD" else "\($c.eventstreamHubs) eventstream hubs (\($c.eventstreamTransportHubs) transport, \($c.eventstreamSinkHubs) -out)" end), \(if $c.adxDatabases == null then "ADX databases UNREAD" else "\($c.adxDatabases) ADX databases" end); unread: \($c.namespacesUnread | n) namespace(s), \($c.adxClustersUnread | n) ADX cluster(s); \($c.adxClustersNotLoomSkipped | n) ADX cluster(s) not Loom, skipped")
+    else empty end)
   ' <<<"$REPORT" | tr -d '\r'
 fi
 

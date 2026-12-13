@@ -68,6 +68,8 @@ import { DetailsPanel } from '@/lib/components/shared/details-panel';
 import { ItemTabStrip, ToolbarCrossLinks } from '@/lib/components/shared/item-tab-strip';
 import { TeachingBanner } from '@/lib/components/shared/teaching-toast';
 import { QueryErrorBar } from '@/lib/components/ui/query-error-bar';
+import { BackingBadge } from '@/lib/components/azure/backing-badge';
+import { classifyBacking } from '@/lib/azure/backing-classification';
 
 // ----- KQL Database -----
 // Ribbon is built inside the editor via useMemo. Every action is wired to a
@@ -1310,6 +1312,7 @@ export function KqlDatabaseEditor({ item, id }: { item: FabricItemType; id: stri
           <DedicatedKqlDatabaseToggle family="kql-database" itemId={id} />
           <div className={s.toolbar}>
             <Badge appearance="filled" color="brand">KQL Database</Badge>
+            <BackingBadge classification={classifyBacking({ type: 'kql-database', workspaceId: itemRecord?.workspaceId, state: itemRecord?.state })} kind="kql" />
             <Badge appearance="outline" color={info?.ok ? 'success' : 'severe'}>
               {info?.cluster || 'cluster not configured'}
             </Badge>
