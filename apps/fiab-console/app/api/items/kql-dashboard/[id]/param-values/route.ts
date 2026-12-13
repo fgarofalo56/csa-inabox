@@ -6,16 +6,20 @@
  * retrieved at dashboard load by running a KQL query that returns a single
  * column). Used to populate the parameter dropdown in the builder.
  *
- * Body: { query: string, dataSourceId?: string, database?: string }
+ * Body: { query: string, dataSourceId?: string, dataSources?: [{ id, name, itemId }] }
+ * A data source is a KQL database / eventhouse ITEM id, authorized and resolved
+ * server-side; a database name in the body is refused (400).
  * Returns: { ok, values: string[] } — distinct first-column values (capped).
  *
  * Real backend: executes the param query via executeQuery (Kusto v2 REST).
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { executeQuery, loadKustoItem, resolveDatabase, KustoError } from '@/lib/azure/kusto-client';
-import { sanitizeModel, resolveTileDatabase } from '@/lib/azure/kql-dashboard-model';
-import { dashboardDatabaseScope, refuseDashboardDatabase } from '../../../_lib/kql-dashboard-scope';
+import { executeQuery, loadKustoItem, KustoError } from '@/lib/azure/kusto-client';
+import { sanitizeModel, resolveTileSource } from '@/lib/azure/kql-dashboard-model';
+import {
+  refuseDashboardSource, refuseRawDatabaseName, resolveDashboardFallback, resolveDashboardSources,
+} from '../../../_lib/kql-dashboard-scope';
 import { refuseOtherDatabaseKql } from '../../../_lib/adx-item-db';
 import { withSession } from '@/lib/api/route-toolkit';
 
@@ -28,31 +32,26 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
 
   const body = await req.json().catch(() => ({}));
   const query = (body?.query || '').toString().trim();
+  const rawName = refuseRawDatabaseName(body);
+  if (rawName) return rawName;
   if (!query) return NextResponse.json({ ok: false, error: 'query is required' }, { status: 400 });
   if (query.length > 65_536) return NextResponse.json({ ok: false, error: 'query too large (>64KB)' }, { status: 413 });
 
   try {
     const { id } = params;
-    let fallbackDb: string;
     let scopeItem: Awaited<ReturnType<typeof loadKustoItem>> = null;
     if (id && id !== 'new') {
       scopeItem = await loadKustoItem(id, 'kql-dashboard', session.claims.oid);
-      fallbackDb = resolveDatabase(scopeItem);
-    } else {
-      fallbackDb = resolveDatabase(null);
     }
+    const fallback = await resolveDashboardFallback(session, scopeItem);
 
-    // Resolve the database from the optional bound data source.
+    // #5614 item 6c: the optional bound data source is an ITEM reference; the
+    // server authorizes the caller on it and resolves its database.
     const { dataSources } = sanitizeModel({ dataSources: body?.dataSources });
-    const db = resolveTileDatabase(
-      { title: '', kql: query, viz: 'table', dataSourceId: body?.dataSourceId, database: body?.database },
-      dataSources,
-      fallbackDb,
-    );
-
-    // #5614: only a database bound to this dashboard's workspace, and no other in the text.
-    const refusedDb = refuseDashboardDatabase(db, await dashboardDatabaseScope(scopeItem, fallbackDb));
-    if (refusedDb) return refusedDb;
+    const resolved = await resolveDashboardSources(session, scopeItem, dataSources);
+    const src = resolveTileSource({ dataSourceId: body?.dataSourceId }, resolved, fallback);
+    if (!src.ok) return refuseDashboardSource(src) as NextResponse;
+    const db = src.database;
     const otherDb = refuseOtherDatabaseKql(query, db);
     if (otherDb) return otherDb;
     const result = await executeQuery(db, query);

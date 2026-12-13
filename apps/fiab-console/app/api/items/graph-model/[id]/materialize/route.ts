@@ -14,8 +14,8 @@
  *   per-table row counts + a `make-graph` relationship count receipt.
  *
  *   Body: { nodes:[{ name, properties:[{name,type,sourceColumn?}],
- *           sourceDatabase?, sourceTable?, keyColumns?:string[] }],
- *           edges:[{ name, properties:[…], sourceDatabase?, sourceTable?,
+ *           sourceItemId?, sourceTable?, keyColumns?:string[] }],
+ *           edges:[{ name, properties:[…], sourceItemId?, sourceTable?,
  *           originKeyColumns?:string[], targetKeyColumns?:string[] }] }
  *
  *   Returns: { ok, database, created:[{kind,name,command,ok,error?}],
@@ -51,8 +51,8 @@
 import { kqlEscapeSingle } from '@/lib/azure/kql-escape';
 import { NextRequest, NextResponse } from 'next/server';
 import { executeMgmtCommand, executeQuery, listTables, kustoConfigGate, KustoError } from '@/lib/azure/kusto-client';
-import { guardAdxItemRequest, scopeAdxDatabase, workspaceAdxScope } from '../../../_lib/adx-item-scope';
-import type { WorkspaceItem } from '@/lib/types/workspace';
+import { guardAdxItemRequest } from '../../../_lib/adx-item-scope';
+import { resolveDataSourceItem } from '../../../_lib/adx-data-source';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -60,7 +60,7 @@ export const dynamic = 'force-dynamic';
 type Prop = { name: string; type?: string; sourceColumn?: string };
 type Decl = {
   name: string; properties?: Prop[];
-  sourceDatabase?: string; sourceTable?: string;
+  sourceItemId?: string; sourceDatabase?: string; sourceTable?: string; needsRepick?: boolean;
   keyColumns?: string[]; originKeyColumns?: string[]; targetKeyColumns?: string[];
 };
 
@@ -115,27 +115,32 @@ function sourceRef(db: string | undefined, table: string): string {
 }
 
 /**
- * Resolve one type's SOURCE coordinates against the item's workspace scope.
+ * Resolve one type's SOURCE coordinates.
  *
- * Both halves are required. The DATABASE is validated against
- * `workspaceAdxScope` — the databases bound to items in this graph model's own
- * workspace — so `.set-or-append <| database('X')` can no longer name a
- * database the caller does not own. The TABLE is then validated against that
- * resolved database's OWN object list (`.show tables`) rather than passed
- * through, so a table name cannot address something the database does not
- * expose. Fails closed: if the table list cannot be read, the binding is
- * refused rather than attempted.
+ * #5614 item 6c: the source DATABASE is named by a KQL database / eventhouse
+ * ITEM id (`sourceItemId`), which the caller sent through `resolveSourceItems`
+ * (authorized on that item, same workspace, database resolved server-side), so
+ * `.set-or-append <| database('X')` can never name a database the caller does
+ * not own. No `sourceItemId` -> the graph model's own database. The TABLE is
+ * then validated against that resolved database's OWN object list
+ * (`.show tables`) rather than passed through, so a table name cannot address
+ * something the database does not expose. Fails closed: if the table list
+ * cannot be read, the binding is refused rather than attempted.
  */
 async function resolveSource(
-  item: WorkspaceItem,
   decl: Decl,
   targetDb: string,
-  scope: Set<string>,
+  sourceDbs: Map<string, string>,
   tableCache: Map<string, Set<string>>,
 ): Promise<{ ok: true; db: string | undefined; table: string } | { ok: false; error: string }> {
-  const scoped = await scopeAdxDatabase(item, decl.sourceDatabase, scope);
-  if (!scoped.ok) return { ok: false, error: scoped.error };
-  const db = scoped.database;
+  const itemId = typeof decl.sourceItemId === 'string' ? decl.sourceItemId.trim() : '';
+  // A legacy source whose database name had no unique authorized owner: guided
+  // re-pick, never a silent run against the model's own database.
+  if (!itemId && decl.needsRepick === true) {
+    return { ok: false, error: 'This source has no KQL database or eventhouse item selected yet. Open the node or edge source binding and pick one.' };
+  }
+  const db =itemId ? sourceDbs.get(itemId) : targetDb;
+  if (!db) return { ok: false, error: `Source item "${itemId}" was not resolved.` };
   let known = tableCache.get(db);
   if (!known) {
     try {
@@ -182,8 +187,28 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     return NextResponse.json({ ok: false, error: 'No node or edge definitions provided' }, { status: 400 });
   }
 
-  // The databases this workspace may address, resolved once from Cosmos.
-  const scope = await workspaceAdxScope(item);
+  // #5614 item 6c: resolve EVERY referenced source item BEFORE any DDL runs, so
+  // a refused reference (403 not authorized / 404 missing / cross-workspace)
+  // writes nothing. A database NAME is never accepted as a source.
+  const sourceDbs = new Map<string, string>();
+  for (const [kind, list] of [['node', nodes], ['edge', edges]] as const) {
+    for (const d of list) {
+      if (typeof d?.sourceDatabase === 'string' && d.sourceDatabase.trim()) {
+        return NextResponse.json(
+          {
+            ok: false,
+            error: `A ${kind} source is referenced by its KQL database or eventhouse item id (sourceItemId); a database name is not accepted.`,
+          },
+          { status: 400 },
+        );
+      }
+      const ref = typeof d?.sourceItemId === 'string' ? d.sourceItemId.trim() : '';
+      if (!ref || sourceDbs.has(ref)) continue;
+      const r = await resolveDataSourceItem(guard.ctx.session, ref, { workspaceId: item.workspaceId });
+      if (!r.ok) return NextResponse.json({ ok: false, error: r.error }, { status: r.status });
+      sourceDbs.set(ref, r.database);
+    }
+  }
   const tableCache = new Map<string, Set<string>>();
 
   const created: Array<{ kind: 'node' | 'edge'; name: string; command: string; ok: boolean; error?: string }> = [];
@@ -217,7 +242,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   for (const n of nodes) {
     if (!n?.name || !n.sourceTable || !(n.keyColumns && n.keyColumns.length)) continue;
     const table = `Node_${safeIdent(n.name)}`;
-    const src = await resolveSource(item, n, db, scope, tableCache);
+    const src = await resolveSource(n, db, sourceDbs, tableCache);
     if (!src.ok) {
       loaded.push({ kind: 'node', name: n.name, table, rows: null, command: '', ok: false, error: src.error });
       continue;
@@ -242,7 +267,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   for (const e of edges) {
     if (!e?.name || !e.sourceTable || !(e.originKeyColumns && e.originKeyColumns.length) || !(e.targetKeyColumns && e.targetKeyColumns.length)) continue;
     const table = `Edge_${safeIdent(e.name)}`;
-    const src = await resolveSource(item, e, db, scope, tableCache);
+    const src = await resolveSource(e, db, sourceDbs, tableCache);
     if (!src.ok) {
       loaded.push({ kind: 'edge', name: e.name, table, rows: null, command: '', ok: false, error: src.error });
       continue;

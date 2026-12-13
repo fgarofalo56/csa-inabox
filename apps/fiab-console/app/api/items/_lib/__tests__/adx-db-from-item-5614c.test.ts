@@ -51,7 +51,7 @@ vi.mock('@/lib/azure/kusto-client', async (orig) => {
   };
 });
 
-const cosmos = vi.hoisted(() => ({ byId: [] as any[], byWorkspace: [] as any[], slate: null as any, replace: vi.fn(async () => ({})) }));
+const cosmos = vi.hoisted(() => ({ byId: [] as any[], byWorkspace: [] as any[], slate: null as any, replace: vi.fn(async (_doc?: any) => ({})) }));
 const aas = vi.hoisted(() => ({ applyDqSource: null as any }));
 vi.mock('@/lib/azure/aas-client', async (orig) => {
   const real = await orig<typeof import('@/lib/azure/aas-client')>();
@@ -390,5 +390,75 @@ describe('(e) semantic-model DirectQuery ADX probe resolves the database from th
     const res = await put({});
     expect(res.status).toBe(404);
     expect(usedDatabases()).toEqual([]);
+  });
+});
+
+describe('(e2) semantic-model ADX source is an ITEM reference, authorized per item (#5614 item 6c)', () => {
+  const put = (body: Record<string, unknown>) =>
+    SM_DATASOURCE(req({ action: 'tables', sourceType: 'adx', ...body }, `?workspaceId=${WS_A}&itemId=sm1`), ctx('ds1'));
+  const seedSm = () => {
+    const sm = item('sm1', 'semantic-model', {});
+    const { own, sibling } = seed();
+    const elsewhere: any = { id: 'kx1', itemType: 'kql-database', workspaceId: 'ws-OTHER', displayName: 'Elsewhere', state: { kqlDatabase: 'loomws_ws_OTHER', provisioning: RECEIPT('loomws_ws_OTHER') } };
+    cosmos.byId = [sm, own, sibling, elsewhere];
+  };
+
+  it('an AUTHORIZED sibling item reference runs on the sibling\'s resolved database', async () => {
+    seedSm();
+    const res = await put({ kqlItemId: 'sib1' });
+    expect(res.status).toBe(200);
+    // Breaks if the item id is ignored (own database) or resolved from the name.
+    expect(kusto.spies.executeMgmtCommand.mock.calls[0][0]).toBe(SIBLING_DB);
+  });
+
+  it('a KQL item the caller is NOT authorized on is 403 naming the item id; ADX is not called', async () => {
+    seedSm();
+    guard.authorizeItemWorkspace.mockImplementation((async (_s: any, o: any) =>
+      (o.itemType === 'kql-database' ? NextResponse.json({ ok: false }, { status: 404 }) : null)) as any);
+    const res = await put({ kqlItemId: 'sib1' });
+    // Breaks if the per-item authorization is dropped: 200 and a probe on Sibling_Dedicated.
+    expect(res.status).toBe(403);
+    const err = (await res.json()).error as string;
+    expect(err).toContain('"sib1"');
+    expect(err).not.toContain(SIBLING_DB);
+    expect(usedDatabases()).toEqual([]);
+  });
+
+  it('a KQL item of ANOTHER workspace is refused (403); ADX is not called', async () => {
+    seedSm();
+    const res = await put({ kqlItemId: 'kx1' });
+    expect(res.status).toBe(403);
+    expect((await res.json()).error).toMatch(/different workspace/i);
+    expect(usedDatabases()).toEqual([]);
+  });
+
+  it('GET maps a legacy saved ADX database NAME to its unique authorized owner item', async () => {
+    seedSm();
+    cosmos.byId[0].state = { dqSource: { sourceType: 'adx', server: 's', database: SIBLING_DB, tables: ['T'] } };
+    const { GET: SM_GET } = await import('../../semantic-model/[id]/datasource/route');
+    const res = await SM_GET(req({}, `?workspaceId=${WS_A}&itemId=sm1`), ctx('ds1'));
+    const j = await res.json();
+    expect(j.config.kqlItemId).toBe('sib1');
+    expect(j.config.database).toBeUndefined();
+  });
+
+  it('GET: a legacy name nobody owns is a guided re-pick (200 + needsRepick), not an error', async () => {
+    seedSm();
+    cosmos.byId[0].state = { dqSource: { sourceType: 'adx', server: 's', database: 'db_nobody_owns', tables: ['T'] } };
+    const { GET: SM_GET } = await import('../../semantic-model/[id]/datasource/route');
+    const res = await SM_GET(req({}, `?workspaceId=${WS_A}&itemId=sm1`), ctx('ds1'));
+    expect(res.status).toBe(200);
+    const j = await res.json();
+    expect(j.config).toMatchObject({ needsRepick: true, legacyDatabase: 'db_nobody_owns' });
+    expect(j.config.kqlItemId).toBeUndefined();
+  });
+
+  it('GET ?sources=1 lists the workspace\'s KQL items by id + name only', async () => {
+    seedSm();
+    const { GET: SM_GET } = await import('../../semantic-model/[id]/datasource/route');
+    const res = await SM_GET(req({}, `?workspaceId=${WS_A}&itemId=sm1&sources=1`), ctx('ds1'));
+    const j = await res.json();
+    expect(j.items.map((i: any) => i.id).sort()).toEqual(['own1', 'sib1']);
+    expect(JSON.stringify(j)).not.toContain(SIBLING_DB);
   });
 });

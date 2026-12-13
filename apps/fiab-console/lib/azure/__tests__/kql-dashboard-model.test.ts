@@ -6,7 +6,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   substituteTileKql, buildTileKql, paramTypeToKustoType,
-  renderParamLiteral, resolveTimeFrom, resolveTileDatabase,
+  renderParamLiteral, resolveTimeFrom, resolveTileSource,
   sanitizeModel, substituteBaseQueries, resolveTilePageId, isQueryTile,
   evalConditionalRules, evalCondition, gradientColor,
   type DashboardParam, type BaseQuery, type ConditionalRule,
@@ -202,16 +202,24 @@ describe('buildTileKql', () => {
   });
 });
 
-describe('resolveTileDatabase', () => {
-  const sources = [{ id: 'a', name: 'A', database: 'db_a' }, { id: 'b', name: 'B', database: 'db_b' }];
-  it('prefers explicit database override', () => {
-    expect(resolveTileDatabase({ title: '', kql: 'x', viz: 'table', database: 'db_x' }, sources, 'fb')).toBe('db_x');
+describe('resolveTileSource', () => {
+  // The map is what the SERVER resolved from each source's item id.
+  const resolved = {
+    a: { ok: true as const, database: 'db_a' },
+    b: { ok: true as const, database: 'db_b' },
+    c: { ok: false as const, status: 403, error: 'You are not authorized to use item "k9" as a data source.' },
+  };
+  it('resolves the bound data source (breaks if it returns the fallback or the other source)', () => {
+    expect(resolveTileSource({ dataSourceId: 'b' }, resolved, 'fb')).toEqual({ ok: true, database: 'db_b' });
   });
-  it('resolves the bound data source', () => {
-    expect(resolveTileDatabase({ title: '', kql: 'x', viz: 'table', dataSourceId: 'b' }, sources, 'fb')).toBe('db_b');
+  it('surfaces a refused source instead of falling back (breaks if a refusal runs on the fallback)', () => {
+    expect(resolveTileSource({ dataSourceId: 'c' }, resolved, 'fb')).toMatchObject({ ok: false, status: 403 });
   });
-  it('falls back when nothing bound', () => {
-    expect(resolveTileDatabase({ title: '', kql: 'x', viz: 'table' }, sources, 'fb')).toBe('fb');
+  it('an unknown source id is an error, never the fallback', () => {
+    expect(resolveTileSource({ dataSourceId: 'zzz' }, resolved, 'fb')).toMatchObject({ ok: false, status: 404 });
+  });
+  it('uses the dashboard database only when NO source is bound', () => {
+    expect(resolveTileSource({}, resolved, 'fb')).toEqual({ ok: true, database: 'fb' });
   });
 });
 
@@ -239,9 +247,20 @@ describe('sanitizeModel', () => {
     expect(m.parameters.map((p) => p.variableName)).toEqual(['_good']);
   });
 
-  it('preserves data sources', () => {
-    const m = sanitizeModel({ dataSources: [{ id: 's1', name: 'Src', database: 'd1' }] });
-    expect(m.dataSources[0]).toMatchObject({ id: 's1', name: 'Src', database: 'd1' });
+  it('preserves data-source ITEM references and drops a database NAME from a request body', () => {
+    const m = sanitizeModel({
+      dataSources: [{ id: 's1', name: 'Src', itemId: 'k1', database: 'd1' }],
+      tiles: [{ title: 't', kql: 'print 1', viz: 'table', database: 'loomws_other' }],
+    });
+    expect(m.dataSources[0]).toMatchObject({ id: 's1', name: 'Src', itemId: 'k1' });
+    // Breaks if sanitizeModel keeps a caller-supplied database name.
+    expect(m.dataSources[0].database).toBeUndefined();
+    expect(m.tiles[0].database).toBeUndefined();
+  });
+
+  it('keeps a database name ONLY from stored state (legacyNames), for the read-time mapper', () => {
+    const m = sanitizeModel({ dataSources: [{ id: 's1', name: 'Src', database: 'd1' }] }, { legacyNames: true });
+    expect(m.dataSources[0].database).toBe('d1');
   });
 
   it('round-trips conditionalRules on a tile and validates them', () => {

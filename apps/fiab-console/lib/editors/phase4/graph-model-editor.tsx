@@ -126,7 +126,9 @@ interface GraphDecl {
   name: string;
   properties: GraphProp[];
   // P0 source-table binding — what /materialize uses to `.set-or-append` rows.
-  sourceDatabase?: string;
+  sourceItemId?: string;       // KQL database / eventhouse item the rows are read from
+  needsRepick?: boolean;       // legacy source with no unique authorized owner (guided re-pick)
+  legacySourceDatabase?: string;
   sourceTable?: string;
   keyColumns?: string[];        // node identity (compound keys allowed)
   originKeyColumns?: string[];  // edge src → origin node key
@@ -953,4 +955,3 @@ export function GraphModelEditor({ item, id }: { item: FabricItemType; id: strin
     } />
   );
 }
-

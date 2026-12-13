@@ -18,10 +18,12 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { enforceRateLimit } from '@/lib/azure/rate-limiter';
-import { loadKustoItem, resolveDatabase, KustoError } from '@/lib/azure/kusto-client';
+import { loadKustoItem, KustoError } from '@/lib/azure/kusto-client';
 import { sanitizeModel } from '@/lib/azure/kql-dashboard-model';
 import { runTiles, tileCacheMaxAgeSec } from '../route';
-import { dashboardDatabaseScope } from '../../../_lib/kql-dashboard-scope';
+import {
+  firstRefusedSource, refuseRawDatabaseName, resolveDashboardFallback, resolveDashboardSources,
+} from '../../../_lib/kql-dashboard-scope';
 import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
@@ -32,6 +34,8 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
   if (limited) return limited;
 
   const body = await req.json().catch(() => ({}));
+  const rawName = refuseRawDatabaseName(body);
+  if (rawName) return rawName;
   const model = sanitizeModel(body);
   if (model.tiles.length === 0) {
     return NextResponse.json({ ok: false, error: 'no tiles to run' }, { status: 400 });
@@ -42,21 +46,27 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
     // bound database; for an unsaved (/new) dashboard we fall back to the
     // cluster default so the builder can still run before the first save.
     const { id } = params;
-    let fallbackDb: string;
     let scopeItem: Awaited<ReturnType<typeof loadKustoItem>> = null;
     if (id && id !== 'new') {
       scopeItem = await loadKustoItem(id, 'kql-dashboard', session.claims.oid);
-      fallbackDb = resolveDatabase(scopeItem);
-    } else {
-      fallbackDb = resolveDatabase(null);
     }
-    // #5614: tiles may only name databases bound to this dashboard's workspace
-    // (an unsaved dashboard has none, so only its fallback).
-    const allowedDatabases = await dashboardDatabaseScope(scopeItem, fallbackDb);
+    // Resolved server-side from the item's records; an unrecorded stored name
+    // is a guided re-pick for tiles without a data source, never a database.
+    const fallback = await resolveDashboardFallback(session, scopeItem);
+    const fallbackDb = fallback.ok ? fallback.database : '';
+    // #5614 item 6c: tiles reference data sources by ITEM id. The server
+    // authorizes the caller on each referenced item and resolves its database;
+    // a database name in the body is dropped by `sanitizeModel`.
+    const resolvedSources = await resolveDashboardSources(session, scopeItem, model.dataSources);
+    // A tile bound to an item the caller may not use (403), that does not exist
+    // (404) or that lives in another workspace (403) fails the run with that
+    // classified status, naming the item id; nothing is executed.
+    const refusedSource = firstRefusedSource(model.tiles, resolvedSources);
+    if (refusedSource) return refusedSource;
 
     const timeKey = model.timeRange || 'last-24h';
     const cacheMaxAgeSec = tileCacheMaxAgeSec(model.autoRefreshMs);
-    const tiles = await runTiles(model.tiles, model.dataSources, model.parameters, timeKey, fallbackDb, model.baseQueries, { cacheMaxAgeSec, allowedDatabases });
+    const tiles = await runTiles(model.tiles, model.parameters, timeKey, fallback, model.baseQueries, { cacheMaxAgeSec, resolvedSources });
 
     const res = NextResponse.json({
       ok: true,

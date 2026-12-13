@@ -2,9 +2,11 @@
  * GET /api/items/graph-model/[id]/source-schema
  *   Live ADX source-schema browser for the graph-model type designer's
  *   Source-binding pickers (P0 table-mapping parity).
- *     (no params)                 → { ok, databases: [{name,prettyName}] }
- *     ?database=DB                 → { ok, database, tables: [{name,folder}] }
- *     ?database=DB&table=T         → { ok, database, table, columns: [{name,type}] }
+ *     (no params)                 → { ok, items: [{id,displayName,itemType}] }
+ *     ?item=<id> | ?own=1          → { ok, database, tables: [{name,folder}] }
+ *     ?item=<id> | ?own=1 &table=T → { ok, database, table, columns: [{name,type}] }
+ *   (#5614 item 6c: a source is a KQL database / eventhouse ITEM id, authorized
+ *   and resolved server-side; `?database=` is refused with 400.)
  *
  *   Azure-native, NO Fabric: every list comes from the env-configured ADX
  *   cluster via `.show databases` / `.show tables` / `.show table … schema`.
@@ -66,11 +68,12 @@
  */
 import { NextRequest, NextResponse } from 'next/server';
 import {
-  listTables, getTableSchema, defaultDatabase, kustoConfigGate, KustoError,
+  listTables, getTableSchema, kustoConfigGate, KustoError,
 } from '@/lib/azure/kusto-client';
 import {
-  guardAdxItemRequest, scopeAdxDatabase, workspaceAdxScope, type AdxScopedDatabase,
+  guardAdxItemRequest, type AdxScopedDatabase,
 } from '../../../_lib/adx-item-scope';
+import { listDataSourceItems, resolveDataSourceItem } from '../../../_lib/adx-data-source';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -108,25 +111,37 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
     });
   }
 
-  const requested = req.nextUrl.searchParams.get('database') || '';
+  // #5614 item 6c: a source is a KQL database / eventhouse ITEM id (`?item=`),
+  // authorized and resolved server-side - the same resolution `[id]/materialize`
+  // applies to `sourceItemId`. A database NAME (`?database=`) is refused, and
+  // `?own=1` addresses this graph model's own database.
+  if ((req.nextUrl.searchParams.get('database') || '').trim()) {
+    return NextResponse.json(
+      { ok: false, error: 'A source is referenced by its KQL database or eventhouse item id (?item=); a database name is not accepted.' },
+      { status: 400 },
+    );
+  }
+  const itemRef = (req.nextUrl.searchParams.get('item') || '').trim();
+  const own = req.nextUrl.searchParams.get('own') === '1';
   const table = req.nextUrl.searchParams.get('table') || '';
 
   try {
-    // LAYER 2 — the addressable set, resolved from Cosmos, is the SAME set
-    // `[id]/materialize` admits as a `sourceDatabase`. Computed once and reused
-    // as the scope argument so the two answers cannot drift.
-    const scope = await workspaceAdxScope(item);
-
-    if (!requested) {
+    if (!itemRef && !own) {
       // `.show databases` is deliberately NOT called: enumerating the cluster is
-      // the disclosure. The list is the workspace's own bound databases.
-      const databases = [...scope].sort().map((name) => ({ name, prettyName: name }));
-      return NextResponse.json({ ok: true, defaultDatabase: defaultDatabase(), databases });
+      // the disclosure. The list is the workspace's KQL database / eventhouse
+      // items the caller may use - names and ids, never database names.
+      const items = await listDataSourceItems(guard.ctx.session, item.workspaceId);
+      return NextResponse.json({ ok: true, items });
     }
 
-    const scoped = await scopeAdxDatabase(item, requested, scope);
-    if (!scoped.ok) return NextResponse.json({ ok: false, error: scoped.error }, { status: scoped.status });
-    const database: AdxScopedDatabase = scoped.database;
+    let database: AdxScopedDatabase;
+    if (own) {
+      database = guard.ctx.database;
+    } else {
+      const r = await resolveDataSourceItem(guard.ctx.session, itemRef, { workspaceId: item.workspaceId });
+      if (!r.ok) return NextResponse.json({ ok: false, error: r.error }, { status: r.status });
+      database = r.database;
+    }
 
     if (table) {
       const schema = await getTableSchema(database, table).catch(() => null);

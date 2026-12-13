@@ -34,7 +34,8 @@ export interface DashParam {
   value?: string | string[];
 }
 
-export interface DashDataSource { id: string; name: string; database: string; clusterUri?: string; }
+/** A data source is a KQL database / eventhouse ITEM (id stored; the server resolves the database). */
+export interface DashDataSource { id: string; name: string; itemId?: string; legacyDatabase?: string; needsRepick?: boolean; }
 
 export type TimeRangeKey = 'last-15m' | 'last-1h' | 'last-4h' | 'last-24h' | 'last-7d' | 'last-30d' | 'all';
 export const TIME_ORDER: TimeRangeKey[] = ['last-15m', 'last-1h', 'last-4h', 'last-24h', 'last-7d', 'last-30d', 'all'];

@@ -98,9 +98,11 @@ describe('kql structural check + geometry', () => {
 describe('dashboard-model append', () => {
   const TILE = { title: 'T', kql: 'Events | take 5', viz: 'table' as const, w: 6, h: 3 };
 
-  it('appends the tile and creates a data source resolving the database', () => {
+  const SRC = { itemId: 'kdb-1', name: 'Telemetry' };
+
+  it('appends the tile and creates a data source that references the source ITEM by id', () => {
     const model = effectiveDashboardModel({ tiles: [{ title: 'Old', kql: 'Old | take 1', viz: 'stat' }] });
-    const next = withAppendedTile(model, TILE, 'TelemetryDB');
+    const next = withAppendedTile(model, TILE, SRC);
     expect(next.tiles).toHaveLength(2);
     const added = next.tiles[1];
     expect(added.title).toBe('T');
@@ -110,17 +112,39 @@ describe('dashboard-model append', () => {
     expect(added.h).toBe(3);
     expect(added.dataSourceId).toBeTruthy();
     const ds = next.dataSources.find((d) => d.id === added.dataSourceId);
-    expect(ds?.database).toBe('TelemetryDB');
+    expect(ds).toMatchObject({ name: 'Telemetry', itemId: 'kdb-1' });
+    // A database name is never stored on the source.
+    expect(ds?.database).toBeUndefined();
+    expect(next.dataSources).toHaveLength(1);
   });
 
-  it('reuses an existing data source with the same database (no duplicates)', () => {
+  it('reuses an existing data source with the same item id (no duplicates)', () => {
     const model = effectiveDashboardModel({
       tiles: [{ title: 'Old', kql: 'Old | take 1', viz: 'table', dataSourceId: 'ds-1' }],
-      dataSources: [{ id: 'ds-1', name: 'Telemetry', database: 'TelemetryDB' }],
+      dataSources: [{ id: 'ds-1', name: 'Telemetry', itemId: 'kdb-1' }],
     });
-    const next = withAppendedTile(model, TILE, 'TelemetryDB');
+    const next = withAppendedTile(model, TILE, SRC);
     expect(next.dataSources).toHaveLength(1);
     expect(next.tiles[1].dataSourceId).toBe('ds-1');
+  });
+
+  it('a DIFFERENT source item gets its own data source (one source per source item)', () => {
+    const model = effectiveDashboardModel({
+      dataSources: [{ id: 'ds-1', name: 'Telemetry', itemId: 'kdb-1' }],
+    });
+    const next = withAppendedTile(model, TILE, { itemId: 'kdb-2', name: 'Other' });
+    expect(next.dataSources.map((d) => d.itemId)).toEqual(['kdb-1', 'kdb-2']);
+    expect(next.tiles[0].dataSourceId).toBe(next.dataSources[1].id);
+  });
+
+  it('an existing source holding only a legacy database NAME is kept for the read-time mapping, never reused for an item', () => {
+    const model = effectiveDashboardModel({
+      dataSources: [{ id: 'ds-old', name: 'Old', database: 'TelemetryDB' }],
+    });
+    const next = withAppendedTile(model, TILE, SRC);
+    expect(next.dataSources).toHaveLength(2);
+    expect(next.dataSources[0]).toMatchObject({ id: 'ds-old', database: 'TelemetryDB' });
+    expect(next.dataSources[1].itemId).toBe('kdb-1');
   });
 
   it('materializes a bundle dashboard\'s starter content tiles before appending (never shadows them)', () => {
@@ -136,7 +160,7 @@ describe('dashboard-model append', () => {
     const model = effectiveDashboardModel(state);
     expect(model.tiles).toHaveLength(2);
     expect(model.tiles[0].viz).toBe('stat'); // bundle 'card' → stat
-    const next = withAppendedTile(model, TILE, 'TelemetryDB');
+    const next = withAppendedTile(model, TILE, SRC);
     expect(next.tiles.map((t) => t.title)).toEqual(['Starter A', 'Starter B', 'T']);
   });
 

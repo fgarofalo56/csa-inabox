@@ -1,6 +1,6 @@
 {
   "__generated": "node scripts/ci/generate-client-route-map.mjs — do not edit by hand",
-  "count": 1723,
+  "count": 1724,
   "patterns": [
     "/api/a2a",
     "/api/a2a/agent-cards",
@@ -1075,6 +1075,7 @@
     "/api/items/integration-runtime",
     "/api/items/kql-dashboard/[id]",
     "/api/items/kql-dashboard/[id]/activator",
+    "/api/items/kql-dashboard/[id]/data-sources",
     "/api/items/kql-dashboard/[id]/generate-tile",
     "/api/items/kql-dashboard/[id]/param-values",
     "/api/items/kql-dashboard/[id]/run",
@@ -2800,6 +2801,7 @@
     "^/api/items/integration-runtime/?$",
     "^/api/items/kql-dashboard/[^/]+/?$",
     "^/api/items/kql-dashboard/[^/]+/activator/?$",
+    "^/api/items/kql-dashboard/[^/]+/data-sources/?$",
     "^/api/items/kql-dashboard/[^/]+/generate-tile/?$",
     "^/api/items/kql-dashboard/[^/]+/param-values/?$",
     "^/api/items/kql-dashboard/[^/]+/run/?$",

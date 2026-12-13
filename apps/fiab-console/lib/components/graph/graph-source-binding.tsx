@@ -12,8 +12,8 @@
  * honest Fluent MessageBar naming the env var to set (per no-vaporware).
  *
  * Binding shape (persisted on the type object in Cosmos):
- *   node: { sourceDatabase?, sourceTable?, keyColumns?: string[] }
- *   edge: { sourceDatabase?, sourceTable?, originKeyColumns?, targetKeyColumns? }
+ *   node: { sourceItemId?, sourceTable?, keyColumns?: string[] }
+ *   edge: { sourceItemId?, sourceTable?, originKeyColumns?, targetKeyColumns? }
  *   properties[i].sourceColumn — column each property maps from (rename support)
  */
 
@@ -30,7 +30,11 @@ export interface SourceProp { name: string; type: string; sourceColumn?: string 
 export interface SourceBindable {
   name: string;
   properties?: SourceProp[];
-  sourceDatabase?: string;
+  /** The KQL database / eventhouse ITEM the rows are read from (absent = this graph model's own database). */
+  sourceItemId?: string;
+  /** A legacy source with no unique authorized owner: pick the item again. */
+  needsRepick?: boolean;
+  legacySourceDatabase?: string;
   sourceTable?: string;
   keyColumns?: string[];
   originKeyColumns?: string[];
@@ -53,6 +57,8 @@ const useStyles = makeStyles({
 });
 
 type Col = { name: string; type: string };
+const OWN = '__own__';
+const srcQuery = (ref: string) => (ref === OWN ? 'own=1' : `item=${encodeURIComponent(ref)}`);
 
 export function GraphSourceBinding({
   itemId, kind, type, onChange,
@@ -67,7 +73,9 @@ export function GraphSourceBinding({
   const [loading, setLoading] = useState(false);
   const [gate, setGate] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const [databases, setDatabases] = useState<string[]>([]);
+  const [sources, setSources] = useState<Array<{ id: string; displayName: string }>>([]);
+  // The picked source: "" = none yet, OWN = this graph model's own database, else an item id.
+  const [srcRef, setSrcRef] = useState<string>(type.sourceItemId || (type.sourceTable && !type.needsRepick ? OWN : ""));
   const [tables, setTables] = useState<string[]>([]);
   const [columns, setColumns] = useState<Col[]>([]);
 
@@ -83,7 +91,7 @@ export function GraphSourceBinding({
       const j = await r.json().catch(() => ({}));
       if (j?.gate) { setGate(j.gate.remediation); return; }
       if (!j?.ok) { setErr(j?.error || `HTTP ${r.status}`); return; }
-      setDatabases((j.databases || []).map((d: any) => d.name).filter(Boolean));
+      setSources((j.items || []).filter((d: any) => d?.id));
     } catch (e: any) { setErr(e?.message || String(e)); }
     finally { setLoading(false); }
   }, [base, canBind]);
@@ -92,7 +100,7 @@ export function GraphSourceBinding({
     if (!canBind || !db) return;
     setLoading(true); setErr(null);
     try {
-      const r = await fetch(`${base}?database=${encodeURIComponent(db)}`);
+      const r = await fetch(`${base}?${srcQuery(db)}`);
       const j = await r.json().catch(() => ({}));
       if (j?.gate) { setGate(j.gate.remediation); return; }
       if (!j?.ok) { setErr(j?.error || `HTTP ${r.status}`); return; }
@@ -105,7 +113,7 @@ export function GraphSourceBinding({
     if (!canBind || !db || !table) { setColumns([]); return; }
     setLoading(true); setErr(null);
     try {
-      const r = await fetch(`${base}?database=${encodeURIComponent(db)}&table=${encodeURIComponent(table)}`);
+      const r = await fetch(`${base}?${srcQuery(db)}&table=${encodeURIComponent(table)}`);
       const j = await r.json().catch(() => ({}));
       if (j?.gate) { setGate(j.gate.remediation); return; }
       if (!j?.ok) { setErr(j?.error || `HTTP ${r.status}`); return; }
@@ -115,13 +123,13 @@ export function GraphSourceBinding({
   }, [base, canBind]);
 
   useEffect(() => {
-    if (open && databases.length === 0 && !gate) void loadDatabases();
-  }, [open, databases.length, gate, loadDatabases]);
+    if (open && sources.length === 0 && !gate) void loadDatabases();
+  }, [open, sources.length, gate, loadDatabases]);
 
   // Reload tables/columns to reflect a pre-existing binding when expanded.
   useEffect(() => {
-    if (open && type.sourceDatabase) void loadTables(type.sourceDatabase);
-    if (open && type.sourceDatabase && type.sourceTable) void loadColumns(type.sourceDatabase, type.sourceTable);
+    if (open && srcRef) void loadTables(srcRef);
+    if (open && srcRef && type.sourceTable) void loadColumns(srcRef, type.sourceTable);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
@@ -171,20 +179,34 @@ export function GraphSourceBinding({
           {canBind && !gate && (
             <>
               <div className={s.row2}>
-                <Field label="Source database">
+                <Field
+                  label="Source (KQL database or eventhouse)"
+                  validationState={type.needsRepick && !srcRef ? 'none' : undefined}
+                  hint={type.needsRepick && !srcRef ? `Pick the source again${type.legacySourceDatabase ? ` (this binding was saved against "${type.legacySourceDatabase}")` : ''}.` : undefined}
+                >
                   <Dropdown
-                    value={type.sourceDatabase || ''} selectedOptions={type.sourceDatabase ? [type.sourceDatabase] : []}
-                    placeholder="Select database"
-                    onOptionSelect={(_, d) => { const db = d.optionValue || ''; onChange({ sourceDatabase: db, sourceTable: undefined, keyColumns: [], originKeyColumns: [], targetKeyColumns: [] }); setColumns([]); void loadTables(db); }}
+                    value={srcRef === OWN ? 'This graph model (own database)' : (sources.find((x) => x.id === srcRef)?.displayName || '')}
+                    selectedOptions={srcRef ? [srcRef] : []}
+                    placeholder="Select source"
+                    onOptionSelect={(_, d) => {
+                      const ref = String(d.optionValue || '');
+                      setSrcRef(ref);
+                      onChange({
+                        sourceItemId: ref && ref !== OWN ? ref : undefined, needsRepick: undefined, legacySourceDatabase: undefined,
+                        sourceTable: undefined, keyColumns: [], originKeyColumns: [], targetKeyColumns: [],
+                      });
+                      setColumns([]); void loadTables(ref);
+                    }}
                   >
-                    {databases.map((db) => <Option key={db} value={db}>{db}</Option>)}
+                    <Option value={OWN} text="This graph model (own database)">This graph model (own database)</Option>
+                    {sources.map((x) => <Option key={x.id} value={x.id} text={x.displayName}>{x.displayName}</Option>)}
                   </Dropdown>
                 </Field>
                 <Field label="Source table">
                   <Dropdown
                     value={type.sourceTable || ''} selectedOptions={type.sourceTable ? [type.sourceTable] : []}
-                    placeholder="Select table" disabled={!type.sourceDatabase}
-                    onOptionSelect={(_, d) => { const t = d.optionValue || ''; onChange({ sourceTable: t }); void loadColumns(type.sourceDatabase || '', t); }}
+                    placeholder="Select table" disabled={!srcRef}
+                    onOptionSelect={(_, d) => { const t = d.optionValue || ''; onChange({ sourceTable: t }); void loadColumns(srcRef, t); }}
                   >
                     {tables.map((t) => <Option key={t} value={t} text={t}><Table16Regular />&nbsp;{t}</Option>)}
                   </Dropdown>

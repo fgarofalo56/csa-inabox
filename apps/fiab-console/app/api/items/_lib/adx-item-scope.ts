@@ -140,20 +140,6 @@ function scoped(name: string): AdxScopedDatabase {
 }
 
 /**
- * Item types whose Cosmos `state` names an ADX database this workspace owns.
- * Used to build {@link workspaceAdxScope}. Kept explicit (rather than "every
- * item") so an unrelated item type cannot widen a workspace's ADX scope by
- * happening to carry a `database` field.
- */
-const ADX_BACKED_ITEM_TYPES = [
-  'kql-database',
-  'eventhouse',
-  'kql-dashboard',
-  'graph-model',
-  'digital-twin',
-] as const;
-
-/**
  * Resolve the ADX database an item is bound to — the item's OWN declaration,
  * never a request body.
  *
@@ -349,44 +335,6 @@ export async function workspaceAdxScope(item: WorkspaceItem): Promise<Set<string
   const scope = new Set<string>([resolveItemDatabase(item)]);
   for (const d of declaredDatabases(item)) scope.add(d);
   return scope;
-}
-
-/**
- * The databases bound to ADX-backed SIBLING items in `item`'s workspace.
- *
- * NOT part of {@link workspaceAdxScope} or {@link scopeAdxDatabase}: a sibling's
- * database is never selectable on an item route. It exists for ONE caller, the
- * Real-Time Dashboard, whose tiles legitimately span the workspace's databases
- * (`kql-dashboard-scope.ts`). FAILS CLOSED: a Cosmos failure yields an empty set.
- */
-export async function siblingAdxDatabases(item: WorkspaceItem): Promise<Set<string>> {
-  const out = new Set<string>();
-  try {
-    const items = await itemsContainer();
-    const { resources } = await items.items
-      .query<WorkspaceItem>(
-        {
-          query:
-            'SELECT * FROM c WHERE c.workspaceId = @w AND ARRAY_CONTAINS(@types, c.itemType)',
-          parameters: [
-            { name: '@w', value: item.workspaceId },
-            { name: '@types', value: [...ADX_BACKED_ITEM_TYPES] },
-          ],
-        },
-        { partitionKey: item.workspaceId },
-      )
-      .fetchAll();
-    for (const sibling of resources) {
-      // A sibling that declares no database contributes nothing: its fallback
-      // is the platform default database, which is not the workspace's to name.
-      const sibDb = resolveItemDatabase(sibling);
-      if (!isPlatformDatabase(sibDb)) out.add(sibDb);
-      for (const d of declaredDatabases(sibling)) out.add(d);
-    }
-  } catch {
-    /* fail closed - no sibling databases */
-  }
-  return out;
 }
 
 /** Result of {@link guardAdxItemRequest}: a ready context or the response to return. */

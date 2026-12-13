@@ -88,6 +88,12 @@ const SIBLING = {
   state: { databaseName: SIBLING_DB, provisioning: { status: 'created', secondaryIds: { database: SIBLING_DB } } },
 };
 
+/** A KQL database item in ANOTHER workspace: a cross-workspace source must be refused. */
+const SIBLING_OTHER_WS = {
+  ...SIBLING, id: 'kql-x', workspaceId: 'ws-2', displayName: 'Elsewhere',
+  state: { databaseName: 'otherdb', provisioning: { status: 'created', secondaryIds: { database: 'otherdb' } } },
+};
+
 /**
  * Two DIFFERENT Cosmos queries run through this mock: the item point-lookup
  * (`WHERE c.id = @id`) and the workspace sibling scan (`WHERE c.workspaceId`).
@@ -97,16 +103,23 @@ const SIBLING = {
 const cosmos = vi.hoisted(() => ({
   byId: [] as any[],
   byWorkspace: [] as any[],
+  /** KQL database / eventhouse items, looked up by id AND type (#5614 item 6c). */
+  sources: [] as any[],
 }));
 vi.mock('@/lib/azure/cosmos-client', () => ({
   itemsContainer: async () => ({
     items: {
       query: (spec: any) => ({
-        fetchAll: async () => ({
-          resources: String(spec?.query || '').includes('c.workspaceId')
-            ? cosmos.byWorkspace
-            : cosmos.byId,
-        }),
+        fetchAll: async () => {
+          const params: any[] = spec?.parameters || [];
+          const types: string[] | undefined = params.find((x) => x.name === '@types')?.value;
+          const idParam = params.find((x) => x.name === '@id');
+          if (types && idParam) return { resources: cosmos.sources.filter((x) => x.id === idParam.value && types.includes(x.itemType)) };
+          if (String(spec?.query || '').includes('c.workspaceId')) {
+            return { resources: types ? cosmos.byWorkspace.filter((x) => types.includes(x.itemType)) : cosmos.byWorkspace };
+          }
+          return { resources: cosmos.byId };
+        },
       }),
     },
   }),
@@ -183,6 +196,7 @@ beforeEach(() => {
   kusto.executeMgmtCommand.mockResolvedValue({ columns: ['RecordCount'], rows: [[3]] } as any);
   cosmos.byId = [ITEM];
   cosmos.byWorkspace = [ITEM, SIBLING];
+  cosmos.sources = [SIBLING, SIBLING_OTHER_WS];
 });
 
 const NODES = [{
@@ -261,15 +275,17 @@ describe('layer 2 — target database binding', () => {
 });
 
 describe('layer 2 — the cross-database .set-or-append primitive', () => {
-  it('refuses a foreign source database — no .set-or-append names it', async () => {
+  it('refuses a raw source database NAME — nothing is created, no .set-or-append names it', async () => {
     const res = await materializePOST(
       req({ nodes: [{ ...NODES[0], sourceDatabase: VICTIM_DB, sourceTable: 'Secrets' }] }),
       ctx,
     );
-    expect(res.status).toBe(200); // per-binding failures are reported, not fatal
+    // Breaks if a body-named database is honoured again (200 + a database('victim-db') append).
+    expect(res.status).toBe(400);
     const j = await res.json();
-    expect(j.loaded[0].ok).toBe(false);
-    expect(j.loaded[0].error).toMatch(/cannot be selected here/i);
+    expect(j.error).toMatch(/database name is not accepted/i);
+    // Resolved BEFORE any DDL: the refusal writes nothing at all.
+    expect(kusto.executeMgmtCommand).not.toHaveBeenCalled();
 
     // THE PRIMITIVE: no command may reference the foreign database at all.
     for (const cmd of appendCommands()) {
@@ -279,7 +295,7 @@ describe('layer 2 — the cross-database .set-or-append primitive', () => {
     expect(appendCommands().length).toBe(0);
   });
 
-  it('refuses a foreign source database on EDGE bindings too', async () => {
+  it('refuses a raw source database NAME on EDGE bindings too', async () => {
     const res = await materializePOST(
       req({
         edges: [{
@@ -293,9 +309,9 @@ describe('layer 2 — the cross-database .set-or-append primitive', () => {
       }),
       ctx,
     );
-    const j = await res.json();
-    expect(j.loaded[0].ok).toBe(false);
-    expect(j.loaded[0].error).toMatch(/cannot be selected here/i);
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toMatch(/database name is not accepted/i);
+    expect(kusto.executeMgmtCommand).not.toHaveBeenCalled();
     expect(appendCommands().length).toBe(0);
   });
 
@@ -312,17 +328,54 @@ describe('layer 2 — the cross-database .set-or-append primitive', () => {
 
   it('refuses a foreign table EVEN WHEN that database really exposes it', async () => {
     // `victim-db` genuinely has a `Secrets` table (see tablesByDb), so the
-    // table-existence check cannot be what refuses this — only the database
-    // scope check can. This is the assertion that stays red if the scope check
-    // is removed and the table check is left in place.
+    // table-existence check cannot be what refuses this — only the refusal of a
+    // raw database name can. Stays red if the name refusal is removed and the
+    // table check is left in place.
     const res = await materializePOST(
       req({ nodes: [{ ...NODES[0], sourceDatabase: VICTIM_DB, sourceTable: 'Secrets' }] }),
       ctx,
     );
-    const j = await res.json();
-    expect(j.loaded[0].ok).toBe(false);
-    expect(j.loaded[0].error).toMatch(/cannot be selected here/i);
+    expect(res.status).toBe(400);
     expect(appendCommands().length).toBe(0);
+  });
+
+  it('a KQL ITEM reference the caller is NOT authorized on is a 403 naming the item id; nothing is written', async () => {
+    const { NextResponse } = await import('next/server');
+    guard.authorizeItemWorkspace.mockImplementation((async (_s: any, o: any) =>
+      (o.itemType === 'kql-database' ? NextResponse.json({ ok: false }, { status: 404 }) : null)) as any);
+    const res = await materializePOST(
+      req({ nodes: [{ ...NODES[0], sourceItemId: 'kql-1' }] }),
+      ctx,
+    );
+    // Breaks if the per-item authorization is dropped: 200 and database('siblingdb') appended.
+    expect(res.status).toBe(403);
+    const err = (await res.json()).error as string;
+    expect(err).toContain('"kql-1"');
+    expect(err).not.toContain(SIBLING_DB);
+    expect(kusto.executeMgmtCommand).not.toHaveBeenCalled();
+    expect(appendCommands()).toEqual([]);
+  });
+
+  it('a KQL ITEM reference in ANOTHER workspace is refused (403); nothing is written', async () => {
+    const res = await materializePOST(
+      req({ nodes: [{ ...NODES[0], sourceItemId: 'kql-x' }] }),
+      ctx,
+    );
+    expect(res.status).toBe(403);
+    expect((await res.json()).error).toMatch(/different workspace/i);
+    expect(kusto.executeMgmtCommand).not.toHaveBeenCalled();
+  });
+
+  it('a source whose legacy database name had no unique owner is a guided re-pick, never the own database', async () => {
+    const res = await materializePOST(
+      req({ nodes: [{ ...NODES[0], needsRepick: true, legacySourceDatabase: 'gone-db' }] }),
+      ctx,
+    );
+    const j = await res.json();
+    // Breaks if needsRepick falls through to the model's own database.
+    expect(j.loaded[0].ok).toBe(false);
+    expect(j.loaded[0].error).toMatch(/pick one/i);
+    expect(appendCommands()).toEqual([]);
   });
 
   it('fails CLOSED when the source database’s table list cannot be read', async () => {
@@ -349,17 +402,16 @@ describe('a legitimate owner still succeeds', () => {
     expect(cmd).not.toMatch(/database\(/);
   });
 
-  it('does NOT materialize from a SIBLING kql-database: its database stays isolated (#5614)', async () => {
+  it('materializes from an AUTHORIZED sibling kql-database ITEM, resolved server-side (#5614 item 6c)', async () => {
     const res = await materializePOST(
-      req({ nodes: [{ ...NODES[0], sourceDatabase: SIBLING_DB }] }),
+      req({ nodes: [{ ...NODES[0], sourceItemId: 'kql-1' }] }),
       ctx,
     );
     expect(res.status).toBe(200);
     const j = await res.json();
-    // Breaks if sibling admission is restored: the binding would load (ok true) and name the sibling.
-    expect(j.loaded[0].ok).toBe(false);
-    expect(j.loaded[0].error).toMatch(/cannot be selected here/i);
-    expect(appendCommands()).toEqual([]);
+    expect(j.loaded[0].ok).toBe(true);
+    // Breaks if the item id were ignored (the own-db table) or not resolved to the sibling's database.
+    expect(appendCommands()[0]).toContain("database('siblingdb')");
   });
 
   it('runs a translated GQL query against the model’s database', async () => {

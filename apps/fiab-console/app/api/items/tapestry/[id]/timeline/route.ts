@@ -1,6 +1,6 @@
 /**
  * POST /api/items/tapestry/[id]/timeline
- *   body: { window?: 'hour'|'day'|'week', database?: string }
+ *   body: { window?: 'hour'|'day'|'week', dataSourceItemId?: string }
  *
  * Tapestry timeline-analysis — bins every Edge_* event over time so the
  * investigator can see how the relationships evolve. Runs a KQL
@@ -21,7 +21,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { executeQuery, kustoConfigGate, KustoError } from '@/lib/azure/kusto-client';
 import { discoverGraphTables, buildTimelineKql, TIMELINE_WINDOWS, type TimelineWindow } from '@/lib/azure/tapestry-graph';
-import { guardAdxItemRequest, scopeAdxDatabase, type AdxScopedDatabase } from '../../../_lib/adx-item-scope';
+import { guardAdxItemRequest, type AdxScopedDatabase } from '../../../_lib/adx-item-scope';
+import { scopeDataSourceRequest } from '../../../_lib/adx-data-source';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -51,8 +52,8 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   }
 
   // LAYER 2 — bound before any ADX call, including the table discovery probe.
-  const scoped = await scopeAdxDatabase(guard.ctx.item, body?.database);
-  if (!scoped.ok) return NextResponse.json({ ok: false, error: scoped.error }, { status: scoped.status });
+  const scoped = await scopeDataSourceRequest(guard.ctx, body);
+  if (scoped.res) return scoped.res;
   const db: AdxScopedDatabase = scoped.database;
   try {
     const { nodeTables, edgeTables } = await discoverGraphTables(db);

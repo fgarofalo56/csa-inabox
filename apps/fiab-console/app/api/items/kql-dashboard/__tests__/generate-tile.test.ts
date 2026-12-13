@@ -38,6 +38,23 @@ vi.mock('@/lib/azure/copilot-orchestrator', async () => {
   };
 });
 
+// #5614 item 6c: a referenced data-source ITEM is read from Cosmos and authorized.
+const cosmosItems = vi.hoisted(() => [] as any[]);
+vi.mock('@/lib/azure/cosmos-client', () => ({
+  itemsContainer: async () => ({
+    items: {
+      query: (spec: any) => ({
+        fetchAll: async () => {
+          const idParam = (spec?.parameters || []).find((p: any) => p.name === '@id');
+          return { resources: idParam ? cosmosItems.filter((x) => x.id === idParam.value) : cosmosItems };
+        },
+      }),
+    },
+  }),
+}));
+const guardMock = vi.hoisted(() => ({ authorizeItemWorkspace: vi.fn(async () => null as any) }));
+vi.mock('@/lib/auth/workspace-guard', () => guardMock);
+
 import { getSession } from '@/lib/auth/session';
 import {
   executeQuery, loadKustoItem, getDatabaseSchemaJson, kustoConfigGate,
@@ -55,6 +72,7 @@ const SCHEMA = { Databases: { 'loomdb-default': { Tables: { Events: { OrderedCol
 
 beforeEach(() => {
   vi.resetAllMocks();
+  guardMock.authorizeItemWorkspace.mockResolvedValue(null as any);
   (kustoConfigGate as any).mockReturnValue(null);
   (resolveAoaiTarget as any).mockResolvedValue({ endpoint: 'https://x', deployment: 'gpt-4o', apiVersion: 'v' });
   (loadKustoItem as any).mockResolvedValue({ id: 'dash-1', workspaceId: 'w', itemType: 'kql-dashboard', displayName: 'D', state: {} });
@@ -192,5 +210,58 @@ describe('POST /api/items/kql-dashboard/[id]/generate-tile', () => {
     expect(j.schemaGrounded).toBe(true);
     const sysAndUser = (aoaiCompleteJson as any).mock.calls[0][0];
     expect(JSON.stringify(sysAndUser)).toContain('Events');
+  });
+});
+
+// #5614 item 6c - the tile generator's data source is an ITEM id, authorized and
+// resolved server-side; a database name is refused up front.
+describe('generate-tile data source reference (#5614 item 6c)', () => {
+  const KQL_ITEM = {
+    id: 'k2', itemType: 'kql-database', workspaceId: 'w', displayName: 'Beta',
+    state: { databaseName: 'loomdb_dedicated_b', provisioning: { status: 'created', secondaryIds: { database: 'loomdb_dedicated_b' } } },
+  };
+  const ok = () => (getSession as any).mockReturnValue({ claims: { oid: 'o' } });
+
+  it('a raw database NAME is refused (400): nothing is read from or run on ADX', async () => {
+    ok();
+    const res = await POST(jsonReq({ prompt: 'x', database: 'loomws_someoneelse' }), ctx);
+    // Breaks if a body-named database is honoured again (schema read + query on the named db).
+    expect(res.status).toBe(400);
+    expect(getDatabaseSchemaJson).not.toHaveBeenCalled();
+    expect(executeQuery).not.toHaveBeenCalled();
+  });
+
+  it('an authorized item reference grounds and validates on THAT item\'s database', async () => {
+    ok();
+    cosmosItems.length = 0; cosmosItems.push(KQL_ITEM);
+    (aoaiCompleteJson as any).mockResolvedValue({ title: 'T', kql: 'Events | count', viz: 'stat' });
+    const res = await POST(jsonReq({ prompt: 'count', dataSourceId: 's', dataSourceItemId: 'k2' }), ctx);
+    expect(res.status).toBe(200);
+    expect((await res.json()).resolvedDatabase).toBe('loomdb_dedicated_b');
+    // Breaks if the item id is ignored (the dashboard's own database would be used).
+    expect((getDatabaseSchemaJson as any).mock.calls[0][0]).toBe('loomdb_dedicated_b');
+    expect((executeQuery as any).mock.calls[0][0]).toBe('loomdb_dedicated_b');
+  });
+
+  it('an item the caller is NOT authorized on is 403 naming the item id; no AOAI, no ADX', async () => {
+    ok();
+    cosmosItems.length = 0; cosmosItems.push(KQL_ITEM);
+    const { NextResponse } = await import('next/server');
+    guardMock.authorizeItemWorkspace.mockResolvedValue(NextResponse.json({ ok: false }, { status: 404 }) as any);
+    const res = await POST(jsonReq({ prompt: 'count', dataSourceItemId: 'k2' }), ctx);
+    expect(res.status).toBe(403);
+    expect((await res.json()).error).toContain('"k2"');
+    expect(aoaiCompleteJson).not.toHaveBeenCalled();
+    expect(getDatabaseSchemaJson).not.toHaveBeenCalled();
+    expect(executeQuery).not.toHaveBeenCalled();
+  });
+
+  it('an item in ANOTHER workspace is 403; no ADX call', async () => {
+    ok();
+    cosmosItems.length = 0; cosmosItems.push({ ...KQL_ITEM, workspaceId: 'other-ws' });
+    const res = await POST(jsonReq({ prompt: 'count', dataSourceItemId: 'k2' }), ctx);
+    expect(res.status).toBe(403);
+    expect((await res.json()).error).toMatch(/different workspace/i);
+    expect(getDatabaseSchemaJson).not.toHaveBeenCalled();
   });
 });

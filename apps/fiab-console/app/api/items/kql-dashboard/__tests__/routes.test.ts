@@ -31,9 +31,24 @@ vi.mock('@/lib/azure/kusto-client', async () => {
 const cosmos = vi.hoisted(() => ({ siblings: [] as any[] }));
 vi.mock('@/lib/azure/cosmos-client', () => ({
   itemsContainer: async () => ({
-    items: { query: () => ({ fetchAll: async () => ({ resources: cosmos.siblings }) }) },
+    items: {
+      // A by-id lookup (`@id`) returns only the item with that id; any other
+      // query (the workspace listing) returns every sibling.
+      query: (spec: any) => ({
+        fetchAll: async () => {
+          const idParam = (spec?.parameters || []).find((p: any) => p.name === '@id');
+          return {
+            resources: idParam
+              ? cosmos.siblings.filter((x: any) => x.id === idParam.value)
+              : cosmos.siblings,
+          };
+        },
+      }),
+    },
   }),
 }));
+// The caller is authorized on every referenced item unless a test says otherwise.
+vi.mock('@/lib/auth/workspace-guard', () => ({ authorizeItemWorkspace: vi.fn(async () => null) }));
 
 import { getSession } from '@/lib/auth/session';
 import { executeQuery, loadKustoItem, saveItemState } from '@/lib/azure/kusto-client';
@@ -86,7 +101,10 @@ describe('GET /api/items/kql-dashboard/[id]', () => {
     const j = await res.json();
     expect(j.ok).toBe(true);
     expect(j.tiles[0].title).toBe('T');
-    expect(j.dataSources[0].database).toBe('db1');
+    // 'db1' is owned by no item of workspace 'w': a guided re-pick state (200,
+    // not an error), and the raw name is not echoed back as a database.
+    expect(j.dataSources[0]).toMatchObject({ id: 's', needsRepick: true, legacyDatabase: 'db1' });
+    expect(j.dataSources[0].database).toBeUndefined();
     expect(executeQuery).not.toHaveBeenCalled();
   });
 
@@ -122,35 +140,38 @@ describe('GET /api/items/kql-dashboard/[id]', () => {
     expect(executedKql).toContain('State == _state');
   });
 
-  it('binds a tile to its data source database', async () => {
+  it('binds a tile to the database of its data source ITEM (resolved server-side)', async () => {
     (getSession as any).mockReturnValue({ claims: { oid: 'o', upn: 'u' } });
     (loadKustoItem as any).mockResolvedValue({
       id: 'dash-1', workspaceId: 'w', itemType: 'kql-dashboard', displayName: 'D',
       state: {
         tiles: [{ title: 'T', kql: 'print 1', viz: 'table', dataSourceId: 'srcB' }],
-        dataSources: [{ id: 'srcA', name: 'A', database: 'db_a' }, { id: 'srcB', name: 'B', database: 'db_b' }],
+        dataSources: [{ id: 'srcA', name: 'A', itemId: 'k1' }, { id: 'srcB', name: 'B', itemId: 'k2' }],
       },
     });
     await GET(getReq('?run=1'), ctx);
     const [db] = (executeQuery as any).mock.calls[0];
+    // Breaks if the tile ran on k1's database (db_a) or the fallback.
     expect(db).toBe('db_b');
   });
 
-  it('REFUSES a tile whose data source names a database outside the dashboard workspace (nothing is executed)', async () => {
+  it('REFUSES a tile whose data source item is in ANOTHER workspace (nothing is executed)', async () => {
+    cosmos.siblings.push({ id: 'kx', itemType: 'kql-database', workspaceId: 'other-ws', displayName: 'X', state: { databaseName: 'db_x', provisioning: { status: 'created', secondaryIds: { database: 'db_x' } } } });
     (getSession as any).mockReturnValue({ claims: { oid: 'o', upn: 'u' } });
     (loadKustoItem as any).mockResolvedValue({
       id: 'dash-1', workspaceId: 'w', itemType: 'kql-dashboard', displayName: 'D',
       state: {
         tiles: [{ title: 'T', kql: 'print 1', viz: 'table', dataSourceId: 'srcX' }],
-        dataSources: [{ id: 'srcX', name: 'X', database: 'loomws_ws_B' }],
+        dataSources: [{ id: 'srcX', name: 'X', itemId: 'kx' }],
       },
     });
     const res = await GET(getReq('?run=1'), ctx);
     const body = await res.json();
-    // Breaks if runTiles stops checking allowedDatabases: executeQuery would be called with loomws_ws_B.
+    // Breaks if the workspace comparison is dropped: executeQuery would run on db_x.
     expect(executeQuery).not.toHaveBeenCalled();
-    expect(body.tiles[0].error).toContain('loomws_ws_B');
-    expect(body.tiles[0].error).toContain('not bound');
+    expect(body.tiles[0].error).toContain('"kx"');
+    expect(body.tiles[0].error).toContain('different workspace');
+    expect(body.tiles[0].error).not.toContain('db_x');
   });
 
   it('REFUSES a tile whose KQL names another database, even one in the workspace (nothing is executed)', async () => {
@@ -158,7 +179,7 @@ describe('GET /api/items/kql-dashboard/[id]', () => {
     (loadKustoItem as any).mockResolvedValue({
       id: 'dash-1', workspaceId: 'w', itemType: 'kql-dashboard', displayName: 'D',
       state: { tiles: [{ title: 'T', kql: "database('db_a').T | take 1", viz: 'table', dataSourceId: 'srcB' }],
-        dataSources: [{ id: 'srcB', name: 'B', database: 'db_b' }] },
+        dataSources: [{ id: 'srcB', name: 'B', itemId: 'k2' }] },
     });
     const res = await GET(getReq('?run=1'), ctx);
     const body = await res.json();
@@ -180,7 +201,7 @@ describe('PUT /api/items/kql-dashboard/[id]', () => {
     (saveItemState as any).mockImplementation(async (_item: any, patch: any) => ({ state: patch }));
     const body = {
       tiles: [{ title: 'T', kql: 'print 1', viz: 'pie', w: 6, h: 3 }],
-      dataSources: [{ id: 's', name: 'S', database: 'db1' }],
+      dataSources: [{ id: 's', name: 'S', itemId: 'k1' }],
       parameters: [{ variableName: '_x', type: 'fixed', dataType: 'string', values: ['a', 'b'] }],
       baseQueries: [{ id: 'bq1', name: 'Filtered', kql: 'T | where x == 1' }],
       timeRange: 'last-1h',
@@ -191,7 +212,8 @@ describe('PUT /api/items/kql-dashboard/[id]', () => {
     expect(saveItemState).toHaveBeenCalledTimes(1);
     const patch = (saveItemState as any).mock.calls[0][1];
     expect(patch.tiles[0].viz).toBe('pie');
-    expect(patch.dataSources[0].database).toBe('db1');
+    // The item id is persisted.
+    expect(patch.dataSources[0].itemId).toBe('k1');
     expect(patch.parameters[0].variableName).toBe('_x');
     expect(patch.baseQueries[0]).toMatchObject({ id: 'bq1', name: 'Filtered', kql: 'T | where x == 1' });
     expect(patch.timeRange).toBe('last-1h');
@@ -268,7 +290,7 @@ describe('PUT /api/items/kql-dashboard/[id]', () => {
         viz: 'table',
         dataSourceId: dsId,
       }],
-      dataSources: [{ id: dsId, name: dbName, database: dbName }],
+      dataSources: [{ id: dsId, name: dbName, itemId: 'eh-1' }],
       parameters: [],
       baseQueries: [],
       timeRange: 'last-24h',
@@ -279,7 +301,7 @@ describe('PUT /api/items/kql-dashboard/[id]', () => {
     const patch = (saveItemState as any).mock.calls[0][1];
     // Data source resolves to the eventhouse database.
     expect(patch.dataSources).toHaveLength(1);
-    expect(patch.dataSources[0]).toMatchObject({ id: dsId, name: dbName, database: dbName });
+    expect(patch.dataSources[0]).toMatchObject({ id: dsId, name: dbName, itemId: 'eh-1' });
     // Starter tile is bound to that data source and survives sanitization.
     expect(patch.tiles).toHaveLength(1);
     expect(patch.tiles[0].dataSourceId).toBe(dsId);
@@ -287,7 +309,7 @@ describe('PUT /api/items/kql-dashboard/[id]', () => {
     expect(patch.tiles[0].kql).toContain(dbName);
     expect(patch.timeRange).toBe('last-24h');
     // Echoed back so the editor can confirm the persisted seed.
-    expect(j.dataSources[0].database).toBe(dbName);
+    expect(j.dataSources[0].itemId).toBe('eh-1');
   });
 });
 

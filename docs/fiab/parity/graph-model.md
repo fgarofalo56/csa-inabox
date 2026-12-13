@@ -176,3 +176,7 @@ editor. A-grade requires every inventory row ✅ built or ⚠️ honest-gate, th
 default path materializing + loading + querying real ADX with
 `LOOM_DEFAULT_FABRIC_WORKSPACE` **unset**, and physical click-through of every
 control (DOM strings ≠ parity).
+
+## Data sources are KQL database / eventhouse items (#5614)
+
+The data-source picker lists the KQL database / eventhouse **items** of the workspace by name and stores the item **id**. The server loads that item, authorizes the caller on it, refuses an item from another workspace (403, no cross-workspace sharing model exists for ADX data sources), and resolves its database itself (`resolveItemDatabase`). A database name in a request is refused with 400, and a refused or missing item is a classified 403/404 naming the item id. Saved content that stored a database name is mapped at read time to the unique authorized same-workspace item that owns it; with no unique owner the surface shows a guided "pick the data source" state (not an error) and the next save persists the item id. Backend: `app/api/items/_lib/adx-data-source.ts`.

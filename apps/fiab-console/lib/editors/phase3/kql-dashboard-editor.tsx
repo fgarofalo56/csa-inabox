@@ -250,7 +250,6 @@ interface DashTile {
   /** Owning page id (U8 pages). Absent/unknown → the first page. */
   pageId?: string;
   dataSourceId?: string;
-  database?: string;
   w?: number; // grid column span 1..12
   h?: number; // grid row units 1..8
   conditionalRules?: ConditionalRule[];
@@ -259,6 +258,8 @@ interface DashTile {
   drillthrough?: { column: string; paramName: string; targetPageId?: string };
   result?: KqlResult;
   error?: string;
+  /** The tile's data source has no item picked yet: a guided state, not a failure. */
+  needsRepick?: boolean;
   /** PSR-7 — this tile's query is in flight (drives the per-tile skeleton/SWR). */
   loading?: boolean;
   /** ux-fabric-a W1 — transient timing for the tile's status footer (never persisted). */
@@ -446,7 +447,7 @@ export function KqlDashboardEditor({ item, id }: { item: FabricItemType; id: str
   // Real KQL databases on the shared Loom ADX cluster — populates the data
   // source database dropdown so binding a source defaults to a deployed DB
   // instead of a blank free-text box (operator no-freeform mandate).
-  const [clusterDbs, setClusterDbs] = useState<string[]>([]);
+  const [sourceItems, setSourceItems] = useState<Array<{ id: string; displayName: string; itemType: string }>>([]);
 
   const defaultDb = state?.database || state?.defaultDatabase || 'loomdb-default';
 
@@ -552,23 +553,22 @@ export function KqlDashboardEditor({ item, id }: { item: FabricItemType; id: str
   useEffect(() => { load(false); /* eslint-disable-next-line */ }, [id]);
   useEffect(() => { if (state?.ok && tiles.length > 0) runAll(); /* eslint-disable-next-line */ }, [state?.ok]);
 
-  // Fetch the real KQL databases on the shared cluster once, so data-source
-  // binding is a dropdown of deployed databases (not a blank text box). Best
-  // effort: if the cluster is unreachable the dialog falls back to free text.
+  // #5614 item 6c: data sources are KQL database / eventhouse ITEMS of this
+  // workspace. The picker lists them by name and stores the item id; the server
+  // authorizes the caller on the item and resolves its database.
   useEffect(() => {
+    if (!id || id === 'new') return;
     let cancelled = false;
     (async () => {
       try {
-        const r = await clientFetch('/api/items/eventhouse/cluster');
+        const r = await clientFetch(`/api/items/kql-dashboard/${id}/data-sources`);
         const ct = r.headers.get('content-type') || '';
         const j = ct.includes('application/json') ? await r.json() : { ok: false };
-        if (!cancelled && j.ok && Array.isArray(j.databases)) {
-          setClusterDbs(j.databases.map((d: { name: string }) => d.name).filter(Boolean));
-        }
-      } catch { /* dropdown falls back to free text */ }
+        if (!cancelled && j.ok && Array.isArray(j.items)) setSourceItems(j.items);
+      } catch { /* the picker stays empty; the dialog says so */ }
     })();
     return () => { cancelled = true; };
-  }, []);
+  }, [id]);
 
   const addTile = useCallback(() => {
     setTiles((prev) => {
@@ -719,7 +719,7 @@ export function KqlDashboardEditor({ item, id }: { item: FabricItemType; id: str
       const r = await clientFetch(`/api/items/kql-dashboard/${id}/generate-tile`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ prompt, dataSourceId: aiDataSourceId || undefined, timeRange }),
+        body: JSON.stringify({ prompt, dataSourceId: aiDataSourceId || undefined, dataSourceItemId: dataSources.find((d) => d.id === aiDataSourceId)?.itemId || undefined, timeRange }),
       });
       const ct = r.headers.get('content-type') || '';
       const j = ct.includes('application/json') ? await r.json() : { ok: false, error: `HTTP ${r.status}` };
@@ -730,7 +730,6 @@ export function KqlDashboardEditor({ item, id }: { item: FabricItemType; id: str
         kql: g.kql || '',
         viz: (g.viz || 'table') as TileViz,
         dataSourceId: g.dataSourceId || undefined,
-        database: g.database || undefined,
         w: g.w || 4,
         h: g.h || 2,
         pageId: pages.length > 0 ? activePageId : undefined,
@@ -753,7 +752,7 @@ export function KqlDashboardEditor({ item, id }: { item: FabricItemType; id: str
     } finally {
       setAiBusy(false);
     }
-  }, [aiPrompt, aiDataSourceId, id, timeRange, pages.length, activePageId]);
+  }, [aiPrompt, aiDataSourceId, dataSources, id, timeRange, pages.length, activePageId]);
 
   const deleteTile = useCallback((idx: number) => {
     if (typeof window !== 'undefined' && !window.confirm('Delete this tile? This cannot be undone until you reload without saving.')) return;
@@ -815,13 +814,13 @@ export function KqlDashboardEditor({ item, id }: { item: FabricItemType; id: str
       const r = await clientFetch(`/api/items/kql-dashboard/${id}/run`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ ...buildModel(), tiles: [{ title: t.title, kql: t.kql, viz: t.viz, dataSourceId: t.dataSourceId, database: t.database }] }),
+        body: JSON.stringify({ ...buildModel(), tiles: [{ title: t.title, kql: t.kql, viz: t.viz, dataSourceId: t.dataSourceId }] }),
       });
       const ct = r.headers.get('content-type') || '';
       const j = ct.includes('application/json') ? await r.json() : { ok: false, error: `HTTP ${r.status}` };
       if (!j.ok) { updateTile(idx, { error: j.error || `run failed (HTTP ${r.status})`, result: undefined, loading: false }); return; }
       updateTile(idx, {
-        result: j.tiles?.[0]?.result, error: j.tiles?.[0]?.error, loading: false,
+        result: j.tiles?.[0]?.result, error: j.tiles?.[0]?.error, needsRepick: j.tiles?.[0]?.needsRepick, loading: false,
         lastRunAt: Date.now(), durationMs: Math.round(performance.now() - t0),
       });
     } catch (e: any) {
@@ -837,7 +836,7 @@ export function KqlDashboardEditor({ item, id }: { item: FabricItemType; id: str
     let insertedIdx = 0;
     setTiles((prev) => {
       insertedIdx = prev.length;
-      return [...prev, { title, kql, viz: 'timechart' as TileViz, database: defaultDb, w: 6, h: 3, pageId: pages.length > 0 ? activePageId : undefined }];
+      return [...prev, { title, kql, viz: 'timechart' as TileViz, w: 6, h: 3, pageId: pages.length > 0 ? activePageId : undefined }];
     });
     setDirty(true);
     setAnomalyOpen(false);
@@ -845,13 +844,13 @@ export function KqlDashboardEditor({ item, id }: { item: FabricItemType; id: str
     setTimeout(() => runTile(insertedIdx), 0);
   }, [defaultDb, runTile, pages.length, activePageId]);
 
-  // Resolve the database a tile targets (explicit override → bound data source
-  // → dashboard default) — mirrors the server-side resolveTileDatabase.
+  // The label of what a tile targets (its bound data-source item, else the
+  // dashboard default). Display only: the server resolves the real database from
+  // the item id (#5614 item 6c).
   const tileDatabase = useCallback((t: DashTile): string => {
-    if (t.database && t.database.trim()) return t.database.trim();
     if (t.dataSourceId) {
       const ds = dataSources.find((d) => d.id === t.dataSourceId);
-      if (ds?.database) return ds.database;
+      if (ds) return ds.name;
     }
     return defaultDb;
   }, [dataSources, defaultDb]);
@@ -893,7 +892,6 @@ export function KqlDashboardEditor({ item, id }: { item: FabricItemType; id: str
           tileTitle: t.title,
           tileKql: t.kql,
           dataSourceId: t.dataSourceId || undefined,
-          database: t.database || undefined,
           fireOn: alertFireOn,
           ...(alertFireOn === 'condition' ? {
             property: alertColumn.trim() || 'value',
@@ -994,12 +992,14 @@ export function KqlDashboardEditor({ item, id }: { item: FabricItemType; id: str
 
   // --- Data sources ---
   const addDataSource = useCallback(() => {
-    // Default to a real deployed database (prefer the cluster default) rather
-    // than a blank box — operator no-freeform mandate.
-    const seedDb = clusterDbs.includes(defaultDb) ? defaultDb : (clusterDbs[0] || defaultDb);
-    setDataSources((prev) => [...prev, { id: genId(), name: `Source ${prev.length + 1}`, database: seedDb }]);
+    // Seeded with the first listed KQL database / eventhouse item (no free text).
+    const first = sourceItems[0];
+    setDataSources((prev) => [...prev, {
+      id: genId(), name: first?.displayName || `Source ${prev.length + 1}`, itemId: first?.id,
+      needsRepick: first ? undefined : true,
+    }]);
     setDirty(true);
-  }, [defaultDb, clusterDbs]);
+  }, [sourceItems]);
   const updateDataSource = useCallback((idx: number, patch: Partial<DashDataSource>) => {
     setDataSources((prev) => prev.map((d, i) => i === idx ? { ...d, ...patch } : d));
     setDirty(true);
@@ -1250,7 +1250,7 @@ export function KqlDashboardEditor({ item, id }: { item: FabricItemType; id: str
           const isText = t.viz === 'markdown';
           const span = Math.max(1, Math.min(12, t.w || 4));
           const rowSpan = Math.max(1, Math.min(8, t.h || 2));
-          const dsName = t.dataSourceId ? (dataSources.find((d) => d.id === t.dataSourceId)?.name || t.dataSourceId) : (t.database || defaultDb);
+          const dsName = t.dataSourceId ? (dataSources.find((d) => d.id === t.dataSourceId)?.name || t.dataSourceId) : defaultDb;
           return (
             <div key={i}
               className={mergeClasses(
@@ -1332,7 +1332,13 @@ export function KqlDashboardEditor({ item, id }: { item: FabricItemType; id: str
                   <Spinner size="extra-tiny" /> Refreshing…
                 </Caption1>
               )}
-              {t.error && <MessageBar intent="error" style={{ marginTop: tokens.spacingVerticalS}}><MessageBarBody>{t.error}</MessageBarBody></MessageBar>}
+              {t.error && (
+                <MessageBar intent={t.needsRepick ? 'info' : 'error'} style={{ marginTop: tokens.spacingVerticalS}}>
+                  <MessageBarBody>
+                    {t.needsRepick ? 'Pick this tile’s data source: open Data sources and choose a KQL database or eventhouse.' : t.error}
+                  </MessageBarBody>
+                </MessageBar>
+              )}
               {/* PSR-7 — first-load skeleton: only when loading AND there is no
                   prior result to keep on screen (SWR keeps the old one instead). */}
               {t.loading && !t.result && !t.error && (
@@ -1485,7 +1491,7 @@ export function KqlDashboardEditor({ item, id }: { item: FabricItemType; id: str
                         <Caption1>Data source</Caption1>
                         <Select value={t.dataSourceId || ''} onChange={(_: unknown, d: any) => updateTile(i, { dataSourceId: d.value || undefined })} aria-label="Tile data source">
                           <option value="">{`(dashboard default: ${defaultDb})`}</option>
-                          {dataSources.map((ds) => <option key={ds.id} value={ds.id}>{ds.name} → {ds.database}</option>)}
+                          {dataSources.map((ds) => <option key={ds.id} value={ds.id}>{ds.name}{ds.needsRepick ? " (pick an item)" : ""}</option>)}
                         </Select>
                       </div>
                     </div>
@@ -1901,7 +1907,7 @@ export function KqlDashboardEditor({ item, id }: { item: FabricItemType; id: str
                 <Field label="Data source (optional)" style={{ marginTop: tokens.spacingVerticalM}}>
                   <Select value={aiDataSourceId} onChange={(_: unknown, d: any) => setAiDataSourceId(d.value)} disabled={aiBusy}>
                     <option value="">Dashboard default ({defaultDb})</option>
-                    {dataSources.map((ds) => <option key={ds.id} value={ds.id}>{ds.name} · {ds.database}</option>)}
+                    {dataSources.map((ds) => <option key={ds.id} value={ds.id}>{ds.name}</option>)}
                   </Select>
                 </Field>
               )}
@@ -1946,7 +1952,7 @@ export function KqlDashboardEditor({ item, id }: { item: FabricItemType; id: str
           <DialogBody>
             <DialogTitle>Data sources</DialogTitle>
             <DialogContent>
-              <Caption1>Bind the dashboard to one or more KQL databases on the Loom shared ADX cluster. Tiles select a source; query-based parameters can run against a source.</Caption1>
+              <Caption1>Bind the dashboard to one or more KQL database or eventhouse items in this workspace. Tiles select a source; query-based parameters can run against a source.</Caption1>
               <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalS, marginTop: tokens.spacingVerticalS}}>
                 {dataSources.map((ds, idx) => (
                   <div key={ds.id} style={{ display: 'flex', gap: tokens.spacingVerticalS, alignItems: 'flex-end' }}>
@@ -1955,20 +1961,16 @@ export function KqlDashboardEditor({ item, id }: { item: FabricItemType; id: str
                       <Input value={ds.name} onChange={(_: unknown, d: any) => updateDataSource(idx, { name: d.value })} />
                     </div>
                     <div style={{ flex: 1 }}>
-                      <Caption1>KQL database</Caption1>
-                      {clusterDbs.length > 0 ? (
-                        <Select
-                          value={clusterDbs.includes(ds.database) ? ds.database : '__custom__'}
-                          onChange={(_: unknown, d: any) => { if (d.value !== '__custom__') updateDataSource(idx, { database: d.value }); }}
-                          aria-label="KQL database"
-                        >
-                          {clusterDbs.map((db) => <option key={db} value={db}>{db}</option>)}
-                          <option value="__custom__">Other (type below)…</option>
-                        </Select>
-                      ) : null}
-                      {(clusterDbs.length === 0 || !clusterDbs.includes(ds.database)) && (
-                        <Input value={ds.database} onChange={(_: unknown, d: any) => updateDataSource(idx, { database: d.value })} placeholder="loomdb-default" aria-label="KQL database (custom)" style={{ marginTop: clusterDbs.length > 0 ? 4 : 0 }} />
-                      )}
+                      <Caption1>KQL database or eventhouse</Caption1>
+                      <Select
+                        value={ds.itemId || ''}
+                        onChange={(_: unknown, d: any) => updateDataSource(idx, { itemId: d.value || undefined, needsRepick: d.value ? undefined : true })}
+                        aria-label="KQL database or eventhouse item"
+                      >
+                        <option value="">{ds.needsRepick && ds.legacyDatabase ? `Pick an item (was ${ds.legacyDatabase})…` : 'Pick an item…'}</option>
+                        {ds.itemId && !sourceItems.some((s) => s.id === ds.itemId) && <option value={ds.itemId}>{ds.name}</option>}
+                        {sourceItems.map((s) => <option key={s.id} value={s.id}>{s.displayName}</option>)}
+                      </Select>
                     </div>
                     <Button appearance="subtle" icon={<Delete20Regular />} onClick={() => removeDataSource(idx)} aria-label="Remove data source" />
                   </div>
