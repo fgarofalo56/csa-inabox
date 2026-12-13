@@ -56,6 +56,7 @@ export function DataContractEditor({ item, id }: { item: FabricItemType; id: str
 
   const [savedVersion, setSavedVersion] = useState(0);
   const [databases, setDatabases] = useState<string[]>([]);
+  const [platformDefaultDb, setPlatformDefaultDb] = useState('');
   const [tables, setTables] = useState<string[]>([]);
   const [adxGate, setAdxGate] = useState<string | null>(null);
   const [deriving, setDeriving] = useState(false);
@@ -71,7 +72,7 @@ export function DataContractEditor({ item, id }: { item: FabricItemType; id: str
       try {
         const r = await clientFetch(`/api/items/data-contract/${encodeURIComponent(id)}/quality?browse=databases`);
         const j = await r.json();
-        if (j.ok) { setDatabases(j.databases || []); if (j.gate?.adx) setAdxGate(j.gate.adx.missing); }
+        if (j.ok) { setDatabases(j.databases || []); setPlatformDefaultDb(j.platformDefault || ''); if (j.gate?.adx) setAdxGate(j.gate.adx.missing); }
       } catch { /* honest: dropdown stays empty */ }
     })();
   }, [id]);
@@ -208,7 +209,7 @@ export function DataContractEditor({ item, id }: { item: FabricItemType; id: str
                   <Dropdown value={state.databaseName || ''} selectedOptions={state.databaseName ? [state.databaseName] : []} placeholder={databases.length ? 'Select a database' : 'No databases listed'}
                     disabled={!databases.length}
                     onOptionSelect={(_, d) => { const db = d.optionValue || ''; setState((p) => ({ ...p, databaseName: db, databaseTable: '' })); void loadTables(db); }}>
-                    {databases.map((db) => <Option key={db} value={db}>{db}</Option>)}
+                    {databases.map((db) => <Option key={db} value={db} text={db}>{db === platformDefaultDb ? `${db} (platform default)` : db}</Option>)}
                   </Dropdown>
                 </Field>
                 <Field label="Table">

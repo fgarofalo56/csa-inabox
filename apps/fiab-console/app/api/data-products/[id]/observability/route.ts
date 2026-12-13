@@ -25,7 +25,8 @@ import {
   PurviewError,
 } from '@/lib/azure/purview-client';
 import { adxConfigGate, computeDqScore, runHealthCharts } from '@/lib/azure/data-quality-client';
-import { resolveDqTarget, DQ_GATE, DQ_MEASURE_CONCURRENCY } from '@/lib/dataproducts/certification-dq';
+import { resolveEntitledDqTarget, DQ_GATE, DQ_MEASURE_CONCURRENCY } from '@/lib/dataproducts/certification-dq';
+import { refuseContractDatabase } from '@/app/api/items/_lib/adx-contract-database';
 import { resolveOwnerTenantId } from '@/lib/dataproducts/owner-tenant';
 import { apiServerError } from '@/lib/api/respond';
 import { withSession } from '@/lib/api/route-toolkit';
@@ -51,7 +52,10 @@ export const GET = withSession<{ id: string }>(async (_req: NextRequest, { sessi
   // this route's own copy passed a whitespace-only databaseName straight into KQL
   // instead of falling back to the default database. `databaseTable` had the same
   // bug one field over, so it is trimmed here too.
-  const { database, tableNames } = resolveDqTarget(item);
+  // #5614: the declared database is used only when the workspace records it.
+  const entitled = await resolveEntitledDqTarget(item, session);
+  if (!entitled.ok) return refuseContractDatabase(entitled);
+  const { database, tableNames } = entitled.target;
   const boundTable = typeof state.databaseTable === 'string' ? state.databaseTable.trim() : '';
   const tableName = boundTable || tableNames[0] || undefined;
 

@@ -11,6 +11,16 @@ vi.mock('@/lib/azure/data-quality-client', () => ({
 vi.mock('@/lib/azure/kusto-client', () => ({
   defaultDatabase: () => 'loomdb',
 }));
+// UNIT-LEVEL STUB, disclosed: this file pins the GATE's block/skip logic. The
+// database entitlement is passed through here (declared name, else the default)
+// and is pinned against the REAL resolver, through the real routes, in
+// `app/api/data-products/__tests__/contract-database-5614.test.ts`.
+vi.mock('@/app/api/items/_lib/adx-contract-database', () => ({
+  resolveContractDatabase: async (_s: unknown, _w: unknown, declared: unknown) => ({
+    ok: true, database: (typeof declared === 'string' && declared.trim()) || 'loomdb',
+  }),
+}));
+const SESSION = { claims: { oid: 'oid-1' } } as any;
 
 import {
   evaluateContractGate, contractHasBlockingExpectations, resolveContractTable, blockingExpectations,
@@ -46,26 +56,26 @@ describe('contract-gate — BR-CONTRACT-GATE', () => {
   });
 
   it('does not evaluate when there are no error-severity expectations', async () => {
-    const out = await evaluateContractGate({ contract: { quality: [{ id: 'w', rule: 'not_null', severity: 'warning' }] }, tableName: 'T' });
+    const out = await evaluateContractGate({ session: SESSION, workspaceId: 'ws-1', contract: { quality: [{ id: 'w', rule: 'not_null', severity: 'warning' }] }, tableName: 'T' });
     expect(out).toMatchObject({ blocked: false, evaluated: false, skippedReason: 'no_error_expectations' });
     expect(runContractQuality).not.toHaveBeenCalled();
   });
 
   it('does not block (or run) when no table is bound', async () => {
-    const out = await evaluateContractGate({ contract: errorContract, tableName: '' });
+    const out = await evaluateContractGate({ session: SESSION, workspaceId: 'ws-1', contract: errorContract, tableName: '' });
     expect(out).toMatchObject({ blocked: false, evaluated: false, skippedReason: 'no_bound_table' });
     expect(runContractQuality).not.toHaveBeenCalled();
   });
 
   it('does not block when ADX is not configured (honest infra gap, not a violation)', async () => {
     adxConfigGate.mockReturnValue({ missing: 'LOOM_KUSTO_CLUSTER_URI' });
-    const out = await evaluateContractGate({ contract: errorContract, tableName: 'T' });
+    const out = await evaluateContractGate({ session: SESSION, workspaceId: 'ws-1', contract: errorContract, tableName: 'T' });
     expect(out).toMatchObject({ blocked: false, evaluated: false, skippedReason: 'adx_not_configured' });
   });
 
   it('passes when the validator reports zero failures', async () => {
     runContractQuality.mockResolvedValue(runResult({ failed: 0, passed: 1 }));
-    const out = await evaluateContractGate({ contract: errorContract, database: 'D', tableName: 'T' });
+    const out = await evaluateContractGate({ session: SESSION, workspaceId: 'ws-1', contract: errorContract, database: 'D', tableName: 'T' });
     expect(out).toMatchObject({ blocked: false, evaluated: true });
     expect(runContractQuality).toHaveBeenCalledWith('D', 'T', errorContract.quality);
   });
@@ -79,7 +89,7 @@ describe('contract-gate — BR-CONTRACT-GATE', () => {
       ],
       score: 60,
     }));
-    const out = await evaluateContractGate({ contract: errorContract, tableName: 'orders' });
+    const out = await evaluateContractGate({ session: SESSION, workspaceId: 'ws-1', contract: errorContract, tableName: 'orders' });
     expect(out.blocked).toBe(true);
     expect(out.evaluated).toBe(true);
     expect(out.block?.reason).toBe('contract_validation_failed');
@@ -92,7 +102,7 @@ describe('contract-gate — BR-CONTRACT-GATE', () => {
 
   it('does not block when the validator throws (infra error, not a violation)', async () => {
     runContractQuality.mockRejectedValue(new Error('kusto 503'));
-    const out = await evaluateContractGate({ contract: errorContract, tableName: 'T' });
+    const out = await evaluateContractGate({ session: SESSION, workspaceId: 'ws-1', contract: errorContract, tableName: 'T' });
     expect(out).toMatchObject({ blocked: false, evaluated: false, skippedReason: 'validator_error' });
   });
 });

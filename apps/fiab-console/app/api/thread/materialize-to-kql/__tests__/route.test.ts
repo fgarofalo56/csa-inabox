@@ -67,7 +67,7 @@ beforeEach(() => {
   setQueryAccelerationPolicyMock.mockResolvedValue({ columns: [], rows: [] } as any);
   loadOwnedItemMock.mockImplementation(async (id: string, type: string) => {
     if (type === 'lakehouse') return { id: 'lh-1', displayName: 'Sales LH', workspaceId: 'ws-1' };
-    if (type === 'kql-database') return { id: 'kql-1', itemType: 'kql-database', displayName: 'Telemetry', workspaceId: 'ws-1', state: {} };
+    if (type === 'kql-database') return { id: 'kql-1', itemType: 'kql-database', displayName: 'Telemetry', workspaceId: 'ws-1', state: { provisioning: { status: 'created', secondaryIds: { database: 'Telemetry' } } } };
     return null;
   });
   [createExternalDeltaTableMock, setQueryAccelerationPolicyMock, recordThreadEdgeMock].forEach((m) => m.mockClear());
@@ -100,6 +100,33 @@ describe('materialize-to-kql route', () => {
     );
     expect(setQueryAccelerationPolicyMock).toHaveBeenCalled();
     expect(recordThreadEdgeMock).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ action: 'materialize-to-kql', toType: 'kql-database' }));
+  });
+
+  // #5614 (6e-b): the target database comes from the KQL item's own records. A
+  // fixture item whose caller-writable `state.databaseName` (or display name)
+  // is all that names a database must produce 0 ADX calls + a classified refusal.
+  // The item is handed back by the mocked loader, as stored.
+  // Breaks if the route reads `state.databaseName` / displayName again: the
+  // external-table spy would then be called with that name.
+  describe.each([
+    ['an unrecorded databaseName', { databaseName: 'kql_unrecorded_db' }, 409],
+    ["another workspace's shared database", { databaseName: 'loomws_ws_someone_else' }, 403],
+    ['nothing recorded (display name only)', {}, 409],
+  ] as const)('target item with %s', (_l, state, status) => {
+    beforeEach(() => {
+      loadOwnedItemMock.mockImplementation(async (_id: string, type: string) => {
+        if (type === 'lakehouse') return { id: 'lh-1', displayName: 'Sales LH', workspaceId: 'ws-1' };
+        if (type === 'kql-database') return { id: 'kql-1', itemType: 'kql-database', displayName: 'Telemetry', workspaceId: 'ws-1', state };
+        return null;
+      });
+    });
+    it('is refused and creates NO external table', async () => {
+      const res = await POST(post({ from: FROM, values: VALUES }));
+      expect(res.status).toBe(status);
+      expect((await res.json()).ok).toBe(false);
+      expect(createExternalDeltaTableMock).toHaveBeenCalledTimes(0);
+      expect(setQueryAccelerationPolicyMock).toHaveBeenCalledTimes(0);
+    });
   });
 
   it('skips acceleration when accelerate:false', async () => {
@@ -259,7 +286,7 @@ describe('materialize-to-kql target-database access', () => {
       // Source lakehouse: the caller is a reader of it in every case here.
       if (type === 'lakehouse') return opts?.allowReadRoles ? { id: 'lh-1', displayName: 'Sales LH', workspaceId: 'ws-1' } : null;
       if (type !== targetType) return null;
-      const item = { id: 'kql-1', itemType: targetType, displayName: 'Telemetry', workspaceId: 'ws-2', state: {} };
+      const item = { id: 'kql-1', itemType: targetType, displayName: 'Telemetry', workspaceId: 'ws-2', state: { provisioning: { status: 'created', secondaryIds: { database: 'Telemetry' } } } };
       if (target === 'writer') return item;
       if (target === 'reader') return opts?.allowReadRoles ? item : null;
       return null;

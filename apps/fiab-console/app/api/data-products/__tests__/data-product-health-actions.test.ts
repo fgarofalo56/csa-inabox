@@ -27,7 +27,22 @@ vi.mock('@/lib/azure/kusto-client', () => ({
   qName: (n: string) => `["${n}"]`,
   KustoError: class KustoError extends Error {},
 }));
+// #5614: the product's `salesdb` is used only because ws-1 records it: a KQL
+// database item in ws-1 whose provisioning receipt names it (migrated fixture).
+vi.mock('@/lib/auth/workspace-guard', () => ({ authorizeItemWorkspace: vi.fn(async () => null) }));
 vi.mock('@/lib/azure/cosmos-client', () => ({
+  itemsContainer: vi.fn(async () => ({
+    items: {
+      query: () => ({
+        fetchAll: async () => ({
+          resources: [{
+            id: 'kql-1', itemType: 'kql-database', workspaceId: 'ws-1', displayName: 'Sales',
+            state: { provisioning: { status: 'created', secondaryIds: { database: 'salesdb' } } },
+          }],
+        }),
+      }),
+    },
+  })),
   tenantSettingsContainer: vi.fn(async () => ({
     item: (docId: string) => { tenantDocIds.push(docId); return { read: tenantRead }; },
   })),

@@ -43,6 +43,20 @@ vi.mock('@/lib/azure/cosmos-client', () => ({
   }),
 }));
 
+/**
+ * UNIT-LEVEL STUB, disclosed: this file pins the SCORER, not the database
+ * entitlement. The entitlement (`resolveContractDatabase`) is passed through here
+ * (declared name trimmed, else the default). It is pinned against the REAL
+ * resolver, through the real routes, in
+ * `app/api/data-products/__tests__/contract-database-5614.test.ts`.
+ */
+vi.mock('@/app/api/items/_lib/adx-contract-database', () => ({
+  resolveContractDatabase: async (_s: unknown, _w: unknown, declared: unknown) => ({
+    ok: true, database: (typeof declared === 'string' && declared.trim()) || 'loomdb-default',
+  }),
+}));
+const SESSION = { claims: { oid: 'oid-1' } } as any;
+
 import {
   measureCertificationDq, readCertificationDq, toDqMeasurement, resolveDqTarget,
   isDqMeasurementStale, dqMeasurementPatch,
@@ -108,7 +122,7 @@ describe('measureCertificationDq — the score reflects PASSING rules', () => {
     // r1 measured 10% against a 95% threshold; r2 20% against 99% — both fail.
     executeQuery.mockResolvedValueOnce(oneRow({ pct: 10 })).mockResolvedValueOnce(oneRow({ pct: 20 }));
 
-    const dq = await measureCertificationDq(PRODUCT);
+    const dq = await measureCertificationDq(PRODUCT, SESSION);
 
     expect(dq.dqScore).toBe(0);
     expect(dq.dqGate).toBeNull();
@@ -122,7 +136,7 @@ describe('measureCertificationDq — the score reflects PASSING rules', () => {
     stubRules(TWO_RULES);
     executeQuery.mockResolvedValueOnce(oneRow({ pct: 99 })).mockResolvedValueOnce(oneRow({ pct: 100 }));
 
-    const dq = await measureCertificationDq(PRODUCT);
+    const dq = await measureCertificationDq(PRODUCT, SESSION);
 
     expect(dq.dqScore).toBe(100);
     expect(dq.dqResult!.passingRules).toBe(2);
@@ -135,7 +149,7 @@ describe('measureCertificationDq — the score reflects PASSING rules', () => {
     // passing rules — the same defect in a different coat.
     executeQuery.mockResolvedValueOnce(oneRow({ pct: 80 })).mockResolvedValueOnce(oneRow({ pct: 80 }));
 
-    const dq = await measureCertificationDq(PRODUCT);
+    const dq = await measureCertificationDq(PRODUCT, SESSION);
 
     expect(dq.dqResult!.score).toBe(80); // the measured mean
     expect(dq.dqScore).toBe(0); // what certification consumes
@@ -145,7 +159,7 @@ describe('measureCertificationDq — the score reflects PASSING rules', () => {
     stubRules(TWO_RULES);
     executeQuery.mockResolvedValueOnce(oneRow({ pct: 100 })).mockRejectedValueOnce(new Error('table not found'));
 
-    const dq = await measureCertificationDq(PRODUCT);
+    const dq = await measureCertificationDq(PRODUCT, SESSION);
 
     expect(dq.dqScore).toBe(50); // 1 of 2 rules passing
     expect(dq.dqResult!.breakdown[1].detail).toMatch(/error: table not found/);
@@ -155,7 +169,7 @@ describe('measureCertificationDq — the score reflects PASSING rules', () => {
     stubRules([...TWO_RULES, { id: 'r3', name: 'off', scope: 'column:sales.x', check: 'not-null', threshold: 50, enabled: false }]);
     executeQuery.mockResolvedValueOnce(oneRow({ pct: 99 })).mockResolvedValueOnce(oneRow({ pct: 100 }));
 
-    const dq = await measureCertificationDq(PRODUCT);
+    const dq = await measureCertificationDq(PRODUCT, SESSION);
 
     expect(dq.dqResult!.ruleCount).toBe(2);
     expect(dq.dqScore).toBe(100);
@@ -166,7 +180,7 @@ describe('measureCertificationDq — population floor (no measurement is NEVER a
   it('zero rules → null + the no-rules gate, never 100', async () => {
     stubRules([]);
 
-    const dq = await measureCertificationDq(PRODUCT);
+    const dq = await measureCertificationDq(PRODUCT, SESSION);
 
     expect(dq.dqScore).toBeNull();
     expect(dq.dqGate).toBe(DQ_GATE.noRules);
@@ -176,7 +190,7 @@ describe('measureCertificationDq — population floor (no measurement is NEVER a
   it('no rule doc at all (404) → null + the no-rules gate', async () => {
     tenantRead.mockRejectedValue(Object.assign(new Error('not found'), { code: 404 }));
 
-    const dq = await measureCertificationDq(PRODUCT);
+    const dq = await measureCertificationDq(PRODUCT, SESSION);
 
     expect(dq.dqScore).toBeNull();
     expect(dq.dqGate).toBe(DQ_GATE.noRules);
@@ -185,7 +199,7 @@ describe('measureCertificationDq — population floor (no measurement is NEVER a
   it('rules exist but none apply to this product → null + the no-rules gate', async () => {
     stubRules([{ id: 'r9', name: 'other', scope: 'column:other_table.col', check: 'not-null', threshold: 90, enabled: true }]);
 
-    const dq = await measureCertificationDq(PRODUCT);
+    const dq = await measureCertificationDq(PRODUCT, SESSION);
 
     expect(dq.dqScore).toBeNull();
     expect(dq.dqGate).toBe(DQ_GATE.noRules);
@@ -195,7 +209,7 @@ describe('measureCertificationDq — population floor (no measurement is NEVER a
     // A column-scoped check with a table-only scope can never be measured.
     stubRules([{ id: 'r1', name: 'bad scope', scope: 'table:sales', check: 'not-null', threshold: 90, enabled: true }]);
 
-    const dq = await measureCertificationDq(PRODUCT);
+    const dq = await measureCertificationDq(PRODUCT, SESSION);
 
     expect(dq.dqScore).toBeNull();
     expect(dq.dqGate).toBe(DQ_GATE.unscoreable);
@@ -206,7 +220,7 @@ describe('measureCertificationDq — population floor (no measurement is NEVER a
     delete process.env.LOOM_KUSTO_CLUSTER_URI;
     stubRules(TWO_RULES);
 
-    const dq = await measureCertificationDq(PRODUCT);
+    const dq = await measureCertificationDq(PRODUCT, SESSION);
 
     expect(dq.dqScore).toBeNull();
     expect(dq.dqGate).toMatch(/LOOM_KUSTO_CLUSTER_URI/);
@@ -219,7 +233,7 @@ describe('measureCertificationDq — population floor (no measurement is NEVER a
   it('a rule-store failure reports the real cause, never "no rules" (R7)', async () => {
     tenantRead.mockRejectedValue(Object.assign(new Error('Cosmos 503'), { code: 503 }));
 
-    const dq = await measureCertificationDq(PRODUCT);
+    const dq = await measureCertificationDq(PRODUCT, SESSION);
 
     expect(dq.dqScore).toBeNull();
     expect(dq.dqGate).toMatch(/Cosmos 503/);
@@ -232,7 +246,7 @@ describe('measureCertificationDq — target resolution', () => {
     stubRules(TWO_RULES);
     executeQuery.mockResolvedValue(oneRow({ pct: 100 }));
 
-    await measureCertificationDq(PRODUCT);
+    await measureCertificationDq(PRODUCT, SESSION);
 
     expect(executeQuery.mock.calls[0][0]).toBe('salesdb');
   });
@@ -241,7 +255,7 @@ describe('measureCertificationDq — target resolution', () => {
     stubRules(TWO_RULES);
     executeQuery.mockResolvedValue(oneRow({ pct: 100 }));
 
-    await measureCertificationDq({ workspaceId: 'ws-1', state: { datasets: [{ name: 'sales' }] } });
+    await measureCertificationDq({ workspaceId: 'ws-1', state: { datasets: [{ name: 'sales' }] } }, SESSION);
 
     expect(executeQuery.mock.calls[0][0]).toBe('loomdb-default');
   });
@@ -259,7 +273,7 @@ describe('measureCertificationDq — the OWNER tenant supplies the rules, never 
     stubRules(TWO_RULES);
     executeQuery.mockResolvedValue(oneRow({ pct: 100 }));
 
-    await measureCertificationDq(PRODUCT);
+    await measureCertificationDq(PRODUCT, SESSION);
 
     expect(tenantDocIds).toEqual([`dq-rules:${OWNER_TENANT}`]);
   });
@@ -271,7 +285,7 @@ describe('measureCertificationDq — the OWNER tenant supplies the rules, never 
     workspaceQuery.mockResolvedValue({ resources: [] });
     stubRules(TWO_RULES);
 
-    const dq = await measureCertificationDq(PRODUCT);
+    const dq = await measureCertificationDq(PRODUCT, SESSION);
 
     expect(dq.dqScore).toBeNull();
     expect(dq.dqGate).toBe(DQ_GATE.ownerTenant);
@@ -282,7 +296,7 @@ describe('measureCertificationDq — the OWNER tenant supplies the rules, never 
   it('an item with no workspace does not fall through to a default tenant', async () => {
     stubRules(TWO_RULES);
 
-    const dq = await measureCertificationDq({ state: PRODUCT.state });
+    const dq = await measureCertificationDq({ state: PRODUCT.state }, SESSION);
 
     expect(dq.dqGate).toBe(DQ_GATE.ownerTenant);
     expect(executeQuery).not.toHaveBeenCalled();
@@ -383,7 +397,7 @@ describe('toDqMeasurement — what the write persists', () => {
     stubRules(TWO_RULES);
     executeQuery.mockResolvedValueOnce(oneRow({ pct: 99 })).mockResolvedValueOnce(oneRow({ pct: 100 }));
 
-    const measured = await measureCertificationDq(PRODUCT);
+    const measured = await measureCertificationDq(PRODUCT, SESSION);
     const back = readCertificationDq({ state: { [DQ_MEASUREMENT_KEY]: toDqMeasurement(measured, 'oid-1') } });
 
     expect(back.dqScore).toBe(measured.dqScore);
@@ -398,7 +412,7 @@ describe('toDqMeasurement — what the write persists', () => {
     stubRules(many);
     executeQuery.mockResolvedValue(oneRow({ pct: 100 }));
 
-    const rec = toDqMeasurement(await measureCertificationDq(PRODUCT));
+    const rec = toDqMeasurement(await measureCertificationDq(PRODUCT, SESSION));
 
     expect(rec.ruleCount).toBe(many.length);
     expect(rec.passingRules).toBe(many.length);
@@ -410,7 +424,7 @@ describe('toDqMeasurement — what the write persists', () => {
     delete process.env.LOOM_KUSTO_CLUSTER_URI;
     stubRules(TWO_RULES);
 
-    const rec = toDqMeasurement(await measureCertificationDq(PRODUCT), 'oid-1');
+    const rec = toDqMeasurement(await measureCertificationDq(PRODUCT, SESSION), 'oid-1');
 
     expect(rec.score).toBeNull();
     expect(rec.gateId).toBe(DQ_ADX_GATE_ID);
@@ -449,7 +463,7 @@ describe('dqMeasurementPatch — the badge is reconciled with the reading', () =
     stubRules(TWO_RULES);
     executeQuery.mockResolvedValueOnce(oneRow({ pct: 10 })).mockResolvedValueOnce(oneRow({ pct: 20 }));
 
-    const patch = dqMeasurementPatch(CERTIFIED, await measureCertificationDq(CERTIFIED), 'oid-1');
+    const patch = dqMeasurementPatch(CERTIFIED, await measureCertificationDq(CERTIFIED, SESSION), 'oid-1');
 
     expect(patch.dqMeasurement.score).toBe(0);
     expect(patch.certificationState).toBe('validated');
@@ -459,7 +473,7 @@ describe('dqMeasurementPatch — the badge is reconciled with the reading', () =
     stubRules(TWO_RULES);
     executeQuery.mockResolvedValueOnce(oneRow({ pct: 99 })).mockResolvedValueOnce(oneRow({ pct: 100 }));
 
-    const patch = dqMeasurementPatch(CERTIFIED, await measureCertificationDq(CERTIFIED), 'oid-1');
+    const patch = dqMeasurementPatch(CERTIFIED, await measureCertificationDq(CERTIFIED, SESSION), 'oid-1');
 
     expect(patch.dqMeasurement.score).toBe(100);
     expect(patch.certificationState).toBe('certified');
@@ -468,7 +482,7 @@ describe('dqMeasurementPatch — the badge is reconciled with the reading', () =
   it('never touches the sign-off record — that is what makes restoring possible', async () => {
     stubRules([]);
 
-    const patch = dqMeasurementPatch(CERTIFIED, await measureCertificationDq(CERTIFIED), 'oid-1');
+    const patch = dqMeasurementPatch(CERTIFIED, await measureCertificationDq(CERTIFIED, SESSION), 'oid-1');
 
     expect(Object.keys(patch).sort()).toEqual(['certificationState', 'dqMeasurement']);
     expect(patch.certificationState).toBe('validated');
@@ -491,7 +505,7 @@ describe('the measurement is bounded — the write path cannot serialise N × 30
       return oneRow({ pct: idx * 5 });
     });
 
-    const dq = await measureCertificationDq(PRODUCT);
+    const dq = await measureCertificationDq(PRODUCT, SESSION);
 
     expect(dq.dqResult!.breakdown.map((b) => b.ruleId)).toEqual(rules.map((r) => r.id));
     expect(dq.dqResult!.breakdown.map((b) => b.percentage)).toEqual(rules.map((_, i) => i * 5));
@@ -513,7 +527,7 @@ describe('the measurement is bounded — the write path cannot serialise N × 30
       return oneRow({ pct: 100 });
     });
 
-    await measureCertificationDq(PRODUCT);
+    await measureCertificationDq(PRODUCT, SESSION);
 
     expect(peak).toBeGreaterThan(1);
   });

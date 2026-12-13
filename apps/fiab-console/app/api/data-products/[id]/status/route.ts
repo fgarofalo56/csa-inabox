@@ -49,7 +49,7 @@ import { evaluateContractGate, resolveContractTable } from '@/lib/dataproducts/c
 import type { DataContract } from '@/lib/dataproducts/contract';
 import { apiServerError } from '@/lib/api/respond';
 import { withSession } from '@/lib/api/route-toolkit';
-import { tenantScopeId } from '@/lib/auth/session';
+import { tenantScopeId, type SessionPayload } from '@/lib/auth/session';
 import { accessPoliciesDocId } from '@/lib/governance/access-policy-doc';
 
 export const runtime = 'nodejs';
@@ -127,6 +127,8 @@ async function checkPublishPreconditions(
   state: Record<string, unknown>,
   tenantId: string,
   tenantScope: string,
+  session: SessionPayload,
+  workspaceId: string | undefined,
 ): Promise<PreconditionFailure | null> {
   // 1. >= 1 data asset attached — count EITHER the Datasets-tab `datasets` OR the
   //    Data-Map `dataAssets` (DP-3: the guided wizard attaches via dataAssets),
@@ -182,7 +184,7 @@ async function checkPublishPreconditions(
   //    ADX table. Only a REAL measured failure blocks (missing infra never does).
   const contract = await resolveEffectiveContract(state, tenantId);
   const { database, tableName } = resolveContractTable(state);
-  const gate = await evaluateContractGate({ contract, database, tableName });
+  const gate = await evaluateContractGate({ contract, database, tableName, session, workspaceId });
   if (gate.blocked && gate.block) {
     return { reason: 'contract_validation_failed', message: gate.block.message, field: 'contract' };
   }
@@ -212,7 +214,7 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
 
     // Publish is guarded by the three real preconditions.
     if (status === 'PUBLISHED') {
-      const failure = await checkPublishPreconditions(id, state, session.claims.oid, tenantScopeId(session));
+      const failure = await checkPublishPreconditions(id, state, session.claims.oid, tenantScopeId(session), session, item.workspaceId);
       if (failure) {
         return NextResponse.json(
           { ok: false, error: failure.message, preconditionFailed: failure },
