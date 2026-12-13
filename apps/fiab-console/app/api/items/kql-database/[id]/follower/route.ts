@@ -16,7 +16,6 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import {
   attachFollowerDatabase,
   listAttachedDatabaseConfigurations,
@@ -25,6 +24,8 @@ import {
   KustoNotConfiguredError,
 } from '@/lib/azure/kusto-arm-client';
 import { loadKustoItem, saveItemState, KustoError } from '@/lib/azure/kusto-client';
+import { ADX_CREATED_DATABASES_KEY, namesOf } from '@/app/api/items/_lib/adx-item-scope';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -53,9 +54,7 @@ function notConfigured(e: KustoNotConfiguredError) {
   );
 }
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
 
   const body = await req.json().catch(() => ({}));
   const leaderClusterResourceId = String(body?.leaderClusterResourceId || '').trim();
@@ -79,7 +78,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   }
 
   try {
-    const item = await loadKustoItem((await ctx.params).id, 'kql-database', session.claims.oid);
+    const item = await loadKustoItem(params.id, 'kql-database', session.claims.oid);
     if (!item) return NextResponse.json({ ok: false, error: 'item not found' }, { status: 404 });
 
     const configName = makeConfigName(databaseName);
@@ -100,7 +99,15 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       followerLeaderResourceId: leaderClusterResourceId,
       followerDatabaseName: databaseName,
     };
-    if (databaseName !== '*') patch.databaseName = databaseName;
+    if (databaseName !== '*') {
+      patch.databaseName = databaseName;
+      // Recorded databases: the attach just succeeded on ARM, so the platform
+      // records the follower database in the item's server-owned list. The item
+      // then resolves its database from that record, not from the stored name.
+      patch[ADX_CREATED_DATABASES_KEY] = [
+        ...new Set([...namesOf(item.state?.[ADX_CREATED_DATABASES_KEY]), databaseName]),
+      ].sort();
+    }
     await saveItemState(item, patch);
 
     return NextResponse.json({
@@ -116,14 +123,12 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     const status = e instanceof KustoArmError ? e.status : e instanceof KustoError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e), body: e?.body }, { status });
   }
-}
+});
 
-export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession<{ id: string }>(async (_req: Request, { session, params }) => {
 
   try {
-    const item = await loadKustoItem((await ctx.params).id, 'kql-database', session.claims.oid);
+    const item = await loadKustoItem(params.id, 'kql-database', session.claims.oid);
     if (!item) return NextResponse.json({ ok: false, error: 'item not found' }, { status: 404 });
     const configs = await listAttachedDatabaseConfigurations();
     return NextResponse.json({
@@ -137,11 +142,9 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
     const status = e instanceof KustoArmError ? e.status : e instanceof KustoError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e), body: e?.body }, { status });
   }
-}
+});
 
-export async function DELETE(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const DELETE = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
 
   const { searchParams } = new URL(req.url);
   const configName = (searchParams.get('configName') || '').trim();
@@ -150,10 +153,21 @@ export async function DELETE(req: NextRequest, ctx: { params: Promise<{ id: stri
   }
 
   try {
-    const item = await loadKustoItem((await ctx.params).id, 'kql-database', session.claims.oid);
+    const item = await loadKustoItem(params.id, 'kql-database', session.claims.oid);
     if (!item) return NextResponse.json({ ok: false, error: 'item not found' }, { status: 404 });
     await detachFollowerDatabase(configName);
+    // The follower database no longer exists on this cluster: drop it from the
+    // item's recorded databases, and the stored name that mirrored it.
+    const followerDb = typeof item.state?.followerDatabaseName === 'string' ? item.state.followerDatabaseName.trim() : '';
+    const recorded = namesOf(item.state?.[ADX_CREATED_DATABASES_KEY]);
+    const isFollowerDb = !!followerDb && followerDb !== '*';
     await saveItemState(item, {
+      ...(isFollowerDb && recorded.includes(followerDb)
+        ? { [ADX_CREATED_DATABASES_KEY]: recorded.filter((n) => n !== followerDb) }
+        : {}),
+      // Also clears the stored name of a follower attached before databases were
+      // recorded, so that item can re-attach from a clean state.
+      ...(isFollowerDb && item.state?.databaseName === followerDb ? { databaseName: null } : {}),
       isFollower: false,
       followerConfigName: null,
       followerLeaderCluster: null,
@@ -166,4 +180,4 @@ export async function DELETE(req: NextRequest, ctx: { params: Promise<{ id: stri
     const status = e instanceof KustoArmError ? e.status : e instanceof KustoError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e), body: e?.body }, { status });
   }
-}
+});

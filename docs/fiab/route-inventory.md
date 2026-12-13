@@ -1661,7 +1661,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `items/operations-agent/[id]/deploy/route.ts` | POST | owner-scoped | ● | AI Foundry, ARM, Azure Monitor, Cosmos, Microsoft Graph |
 | `items/operations-agent/[id]/route.ts` | GET PATCH DELETE | owner-scoped |  | AI Search, ARM, Cosmos, Microsoft Graph, Purview |
 | `items/operations-agent/[id]/rules/route.ts` | GET POST DELETE | owner-scoped | ● | ADX, ARM, Azure Monitor, Cosmos, Log Analytics, Managed Identity, Microsoft Graph |
-| `items/operations-agent/[id]/run/route.ts` | POST | owner-scoped |  | AAS, ADX, AI Foundry, AI Search, AML, ARM, Azure AI Services, Azure Cache for Redis, Azure OpenAI, Azure SQL, Container Apps, Cosmos, Managed Identity, Microsoft Graph, Synapse SQL |
+| `items/operations-agent/[id]/run/route.ts` | POST | owner-scoped |  | AAS, ADF, ADX, AI Foundry, AI Search, AML, ARM, Azure AI Services, Azure Cache for Redis, Azure OpenAI, Azure SQL, Container Apps, Cosmos, Managed Identity, Microsoft Graph, Synapse SQL |
 | `items/paginated-report/[id]/definition/route.ts` | GET PUT | owner-scoped |  | Cosmos |
 | `items/paginated-report/[id]/export/route.ts` | POST | owner-scoped |  | ARM, Cosmos, Microsoft Graph |
 | `items/paginated-report/[id]/preview/route.ts` | POST | session-only |  | ARM, Azure SQL, Cosmos, Managed Identity |

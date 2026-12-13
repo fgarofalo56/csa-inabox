@@ -13,6 +13,7 @@ import {
   laConfigGate, laProxyClusterUri, laWorkspaceName,
 } from '@/lib/azure/kusto-client';
 import { adxDatabaseOfLoadedItem, refuseLoadedItemDatabase } from '@/app/api/items/_lib/adx-loaded-item-db';
+import { declaredForeignWorkspaceDatabase, declaredUnentitledDatabase } from '@/app/api/items/_lib/adx-item-scope';
 import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
@@ -49,7 +50,12 @@ export const GET = withSession<{ id: string }>(async (_req: NextRequest, { sessi
     const item = await loadKustoItem(params.id, 'kql-queryset', session.claims.oid);
     if (!item) return NextResponse.json({ ok: false, error: 'not found' }, { status: 404 });
     const resolvedDb = adxDatabaseOfLoadedItem(item);
-    if (!resolvedDb.ok) return refuseLoadedItemDatabase(resolvedDb);
+    // A stored name the server has no record of (409) does not stop the editor
+    // opening: the saved queries are the item's own content and no query runs
+    // here. The response carries no database and `needsRepick`, so the editor
+    // prompts. Any other refusal (another workspace's database, 403) stays.
+    const needsRepick = !resolvedDb.ok && resolvedDb.status === 409;
+    if (!resolvedDb.ok && !needsRepick) return refuseLoadedItemDatabase(resolvedDb);
     let queries: SavedQuery[] = Array.isArray(item.state?.queries) ? item.state!.queries : [];
     // Fall back to app-install starter content so a bundle-installed queryset
     // opens with its starter queries instead of empty. A KQL-DB/queryset bundle
@@ -76,7 +82,7 @@ export const GET = withSession<{ id: string }>(async (_req: NextRequest, { sessi
       ok: true,
       displayName: item.displayName,
       workspaceId: item.workspaceId,
-      database: resolvedDb.database,
+      ...(resolvedDb.ok ? { database: resolvedDb.database } : { needsRepick: true, repickReason: resolvedDb.error }),
       defaultDatabase: defaultDatabase(),
       queries,
       // Cross-service source binder — the editor uses these to render the
@@ -101,8 +107,14 @@ async function save(req: NextRequest, ctx: { params: { id: string } }) {
     const item = await loadKustoItem(ctx.params.id, 'kql-queryset', session.claims.oid);
     if (!item) return NextResponse.json({ ok: false, error: 'not found' }, { status: 404 });
     const patch: Record<string, any> = { queries };
-    if (typeof body?.databaseName === 'string' && body.databaseName.trim()) {
-      patch.databaseName = body.databaseName.trim();
+    // A queryset has no database of its own: it runs against a database chosen
+    // per query and checked server-side, so the request's `databaseName` is not
+    // stored. A stored name the server has no record of (or another workspace's)
+    // is cleared by this save, which is how the editor's re-pick completes.
+    if (declaredUnentitledDatabase(item) || declaredForeignWorkspaceDatabase(item)) {
+      for (const k of ['kqlDatabase', 'database', 'databaseName']) {
+        if (typeof item.state?.[k] === 'string') patch[k] = null;
+      }
     }
     const saved = await saveItemState(item, patch);
     return NextResponse.json({ ok: true, queries: saved.state?.queries || [] });

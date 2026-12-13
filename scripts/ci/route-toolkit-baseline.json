@@ -557,7 +557,6 @@
     "apps/fiab-console/app/api/items/health-check/[id]/rule/preview/route.ts": 1,
     "apps/fiab-console/app/api/items/health-check/[id]/rule/route.ts": 1,
     "apps/fiab-console/app/api/items/kql-dashboard/[id]/activator/route.ts": 1,
-    "apps/fiab-console/app/api/items/kql-database/[id]/follower/route.ts": 1,
     "apps/fiab-console/app/api/items/lakehouse-shortcut/route.ts": 1,
     "apps/fiab-console/app/api/items/lakehouse/route.ts": 1,
     "apps/fiab-console/app/api/items/loom-app-runtime/[id]/context/route.ts": 1,

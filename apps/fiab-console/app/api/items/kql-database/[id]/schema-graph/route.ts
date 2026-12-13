@@ -75,6 +75,8 @@ export const GET = withSession<{ id: string }>(async (_req: Request, { session, 
 
   try {
     const item = await loadKustoItem(params.id, 'kql-database', session.claims.oid);
+    // No such item for this caller: 404, never the platform default database.
+    if (!item) return NextResponse.json({ ok: false, error: 'KQL database not found' }, { status: 404 });
     const resolvedDb = adxDatabaseOfLoadedItem(item);
     if (!resolvedDb.ok) return refuseLoadedItemDatabase(resolvedDb);
     const database = resolvedDb.database;
