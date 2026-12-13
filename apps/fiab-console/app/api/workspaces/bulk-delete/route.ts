@@ -88,6 +88,7 @@ import { deleteLoomDoc } from '@/lib/azure/loom-search';
 import { cleanupWorkspaceMetadata, type CleanupItem } from '@/lib/azure/lineage-gc';
 import { cascadeSharedCheck } from '@/lib/azure/item-teardown-registry';
 import { teardownWorkspaceBackends, teardownWorkspaceSharedHubs, type TeardownItem, type TeardownOutcome } from '@/lib/azure/resource-teardown';
+import { teardownWorkspaceSharedKqlDb } from '@/lib/azure/shared-kql-db-teardown';
 import { teardownWorkspaceBindings } from '@/lib/azure/workspace-bindings';
 import type { TeardownResourceResult } from '@/lib/azure/resource-teardown';
 import {
@@ -197,7 +198,11 @@ async function deleteOne(
   // #5614 - the workspace's OWN shared Event Hubs (main + spill namespaces), after the
   // items' teardown. Rows join the binding receipts, so an 'error' row surfaces as an
   // orphan + warning; the function never throws and never blocks the delete.
-  if (cascade) bindings.push(...(await teardownWorkspaceSharedHubs(ws.id)));
+  if (cascade) {
+    bindings.push(...(await teardownWorkspaceSharedHubs(ws.id)));
+    // #5614 6b-DB - then the workspace's OWN shared ADX database (retained when any KQL item did not tear down cleanly).
+    bindings.push(...(await teardownWorkspaceSharedKqlDb(ws.id, children, teardown ?? [])));
+  }
   const wsContainer = await workspacesContainer();
   await wsContainer.item(ws.id, ws.tenantId).delete();
   void deleteLoomDoc(`ws:${ws.id}`);

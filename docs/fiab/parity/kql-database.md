@@ -179,7 +179,7 @@ and attached to by the rest (no database per item).
 | Policies | Retention and caching are TABLE-level (`.alter-merge table ... policy retention`, `.alter table ... policy caching`); a database-level policy is never applied from an item |
 | Isolation | Database-granular at the WORKSPACE boundary. Items in the same workspace share one database and can see each other's tables (disclosed in the editor); another workspace's `loomws_*` database is refused by `resolveItemDatabase`, `scopeAdxDatabase`, `crossDatabaseReference` and the KQL reference guard |
 | Dedicated | "Dedicated KQL database" toggle (cost note from `AZURE_SERVICES_DEDICATED_OPT_INS`); server-owned; 409 once the item has tables |
-| Teardown | Item delete drops only the item's prefixed tables; the workspace database is retained |
+| Teardown | Item delete drops only the item's prefixed tables; the workspace database is retained; deleting the WORKSPACE (single or bulk, cascade) drops its own `loomws_<workspaceId>` database, and keeps it (reported) if a KQL item failed to tear down or the existence read failed |
 | Cloud parity | Same code path in every boundary. ADX is off in GCC-High (`gcc-high.bicepparam`, a pre-existing cloud-parity defect), so this is NOT exercisable there. IL5 and DoD: supported-in-code, never exercised. Commercial: pending the live receipt (merged, not deployed) |
 
 Known limits, stated rather than implied: the schema-designer / `/api/adx/tables`

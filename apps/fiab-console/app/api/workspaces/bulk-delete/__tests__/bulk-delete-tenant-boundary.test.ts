@@ -121,6 +121,7 @@ vi.mock('@/lib/azure/lineage-gc', () => ({ cleanupWorkspaceMetadata: vi.fn() }))
 // The DESTRUCTIVE half of a cascade delete. Spied, never stubbed away silently:
 // several specs below assert it was NOT reached for a refused id.
 const teardownMock = vi.fn(async () => [] as any[]);
+vi.mock('@/lib/azure/shared-kql-db-teardown', () => ({ teardownWorkspaceSharedKqlDb: vi.fn(async () => []) }));
 vi.mock('@/lib/azure/resource-teardown', () => ({
   teardownWorkspaceBackends: (...a: any[]) => teardownMock(...(a as [])),
   teardownWorkspaceSharedHubs: async () => [] as any[],
