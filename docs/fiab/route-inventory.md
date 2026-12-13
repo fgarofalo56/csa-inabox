@@ -1532,9 +1532,9 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `items/kql-database/[id]/dedicated-db/route.ts` | GET POST | owner-scoped |  | ADX, ARM, Cosmos, Managed Identity, Microsoft Graph |
 | `items/kql-database/[id]/follower/route.ts` | GET POST DELETE | owner-scoped |  | ADX, ARM, Cosmos, Managed Identity, Resource Graph |
 | `items/kql-database/[id]/query/route.ts` | POST | owner-scoped |  | AAS, ADX, ARM, Azure Cache for Redis, Azure SQL, Azure Storage, Cosmos, Managed Identity, Microsoft Graph, Power BI |
-| `items/kql-database/[id]/route.ts` | GET | owner-scoped |  | ADX, ARM, Cosmos, Managed Identity, Microsoft Graph |
-| `items/kql-database/[id]/schema-graph/route.ts` | GET | owner-scoped |  | ADX, ARM, Cosmos, Managed Identity, Microsoft Graph |
-| `items/kql-database/[id]/tables/route.ts` | GET | owner-scoped |  | ADX, ARM, Cosmos, Managed Identity, Microsoft Graph |
+| `items/kql-database/[id]/route.ts` | GET | owner-scoped |  | ADX, ARM, Cosmos, Managed Identity, Microsoft Graph, Resource Graph |
+| `items/kql-database/[id]/schema-graph/route.ts` | GET | owner-scoped |  | ADX, ARM, Cosmos, Managed Identity, Microsoft Graph, Resource Graph |
+| `items/kql-database/[id]/tables/route.ts` | GET | owner-scoped |  | ADX, ARM, Cosmos, Managed Identity, Microsoft Graph, Resource Graph |
 | `items/kql-queryset/[id]/assist/route.ts` | POST | owner-scoped | ● | ADX, AML, ARM, Azure AI Services, Azure Cache for Redis, Azure OpenAI, Cosmos, Managed Identity |
 | `items/kql-queryset/[id]/route.ts` | GET POST PUT | owner-scoped | ● | Azure Monitor, Cosmos |
 | `items/kql-queryset/[id]/run/route.ts` | POST | owner-scoped | ● | ADX, ARM, Azure Cache for Redis, Cosmos, Managed Identity, Microsoft Graph |
