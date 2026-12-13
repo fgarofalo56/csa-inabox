@@ -604,6 +604,8 @@ function isFirstDedicatedTarget(name: string, ctx: AutoBindContext): boolean {
 
 /** Databases this very `create` call made (ARM 201), per context: the only non-recorded database it may then seed. */
 const kqlCreatedInThisCall = new WeakMap<object, Set<string>>();
+/** Contexts whose shared database was created in this call and is not yet Succeeded: seeding waits for the next open. */
+const kqlSeedDeferred = new WeakSet<object>();
 
 /** Classified, non-retryable (`unavailable`): a retry cannot change another owner's database name. */
 function nameTakenError(name: string): Error {
@@ -687,8 +689,12 @@ export const adxDatabaseAutoBind: AutoBindProvider = {
       // Get-or-create: only the FIRST item in the workspace creates the database.
       const { ensureWorkspaceDatabase } = await import('@/lib/install/provisioners/kql-db-shared');
       const res = await ensureWorkspaceDatabase(name);
+      // ARM answers 'Accepted' before the database is queryable. The item is
+      // still recorded against it NOW (the database is the workspace's and ARM
+      // has accepted it); only the table seeding waits - it is deferred to the
+      // next open, which re-checks the item's slice.
       if (res.created && res.provisioningState && res.provisioningState !== 'Succeeded') {
-        throw statusError(`ADX database "${name}" is still provisioning (${res.provisioningState}).`, 202);
+        kqlSeedDeferred.add(ctx);
       }
       return;
     }
@@ -754,6 +760,9 @@ export const adxDatabaseAutoBind: AutoBindProvider = {
     }
     const place = kqlPlacementOf(ctx);
     if (place.mode === 'shared' && name === place.database) {
+      if (kqlSeedDeferred.has(ctx)) {
+        return { seeded: false, detail: `Seeding deferred: "${name}" is still being created; the next open by a user with edit access completes it.` };
+      }
       const { seedKqlSharedFromContent } = await import('@/lib/install/provisioners/kql-db-shared');
       return seedKqlSharedFromContent(name, place, ctx);
     }

@@ -159,9 +159,9 @@ describe('resolveItemDatabase reads the recorded database (Gotcha 9)', () => {
       provisioning: { status: 'created', secondaryIds: { database: DB_A } },
     });
     expect(resolveItemDatabase(withReceipt)).toBe(DB_A);
-    // Breaks if a foreign loomws_ name in a declared key resolves.
-    expect(resolveItemDatabase(item('a', { database: DB_B }))).toBe('loomdb_default');
-    expect(resolveItemDatabase(item('a', { provisioning: { status: 'created', secondaryIds: { database: DB_B } } }))).toBe('loomdb_default');
+    // Breaks if a foreign loomws_ name in a declared key resolves: the item gets ITS OWN workspace database, never B's and never the platform default.
+    expect(resolveItemDatabase(item('a', { database: DB_B }))).toBe(DB_A);
+    expect(resolveItemDatabase(item('a', { provisioning: { status: 'created', secondaryIds: { database: DB_B } } }))).toBe(DB_A);
   });
 });
 
