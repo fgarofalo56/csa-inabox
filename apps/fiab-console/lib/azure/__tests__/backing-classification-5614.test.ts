@@ -50,23 +50,31 @@ describe('eventstream classification', () => {
   });
 
   it('a shared receipt is shared', () => {
-    // Breaks if shared:'true' were classified by hub shape alone but the marker dropped for a spill hub name.
+    // Spill hubs (`<base>-2`) start with `loom-ws-`, so the hub SHAPE alone also says shared: dropping the
+    // shared:'true' marker does NOT break these two lines. They break a classifier that answers
+    // dedicated-legacy / unbound for a receipt that names the workspace hub.
     expect(classifyEventstreamBacking(receipt({ shared: 'true', eventHub: SHARED_HUB, consumerGroups: 'a' }))).toBe('shared');
     expect(classifyEventstreamBacking(receipt({ shared: 'true', eventHub: `${SHARED_HUB}-2` }))).toBe('shared');
   });
 
   it('PATCHable state alone (transportHub / ehId) with no receipt is unbound, never legacy', () => {
-    // Breaks if the classifier reads user-writable state: it would answer dedicated-legacy.
+    // Breaks only a classifier that reads state when there is NO receipt at all (it would answer
+    // dedicated-legacy). A state-first read WITH a receipt is caught by the next test.
     expect(classifyEventstreamBacking({ transportHub: 'es-forged' })).toBe('unbound');
     expect(classifyEventstreamBacking({ ehId: '/subscriptions/s/resourceGroups/r/providers/Microsoft.EventHub/namespaces/n/eventhubs/es-forged' })).toBe('unbound');
     expect(classifyEventstreamBacking({})).toBe('unbound');
     expect(classifyEventstreamBacking(null)).toBe('unbound');
   });
 
-  it('a forged state.transportHub does not override what the receipt says', () => {
-    // Receipt says shared; a user PATCHes transportHub to an own-hub name. Breaks if state wins -> 'dedicated-legacy'.
-    const state = { ...receipt({ shared: 'true', eventHub: SHARED_HUB }), transportHub: 'es-forged' };
-    expect(classifyEventstreamBacking(state)).toBe('shared');
+  it('a forged state.transportHub never overrides the receipt (literal expectations)', () => {
+    // Receipt names es-foo, state forges the SHARED hub. A state-first read (state.transportHub ?? receipt
+    // hub) sees the shared hub and answers 'shared'; the receipt-first answer is 'dedicated-legacy'.
+    expect(classifyEventstreamBacking({ ...receipt({ eventHub: 'es-foo' }), transportHub: SHARED_HUB })).toBe('dedicated-legacy');
+    // A receipt that names NO hub plus a forged transportHub: a state-first read finds es-forged and answers
+    // 'dedicated-legacy'; the receipt records no hub, so the answer is 'unbound'.
+    expect(classifyEventstreamBacking({ ...receipt({ backend: 'eventhubs' }), transportHub: 'es-forged' })).toBe('unbound');
+    // Receipt says shared; state forges an own hub. State-first would answer 'dedicated-legacy'.
+    expect(classifyEventstreamBacking({ ...receipt({ shared: 'true', eventHub: SHARED_HUB }), transportHub: 'es-forged' })).toBe('shared');
   });
 });
 
@@ -94,10 +102,19 @@ describe('KQL classification', () => {
   });
 
   it('PATCHable state alone (kqlDatabase / database / databaseName) is unbound, never legacy', () => {
-    // Breaks if the classifier reads user-writable state: it would answer dedicated-legacy.
+    // Breaks only a classifier that reads state when there is NO receipt at all (it would answer dedicated-legacy).
     expect(classifyKqlBacking({ kqlDatabase: 'kql_forged' }, WS)).toBe('unbound');
     expect(classifyKqlBacking({ database: 'kql_forged', databaseName: 'x' }, WS)).toBe('unbound');
     expect(classifyKqlBacking({}, WS)).toBe('unbound');
+  });
+
+  it('a forged state.kqlDatabase never overrides the receipt (literal expectations)', () => {
+    // Receipt names kql_foo, state forges the SHARED database. A state-first read (kqlRecordedDatabase) sees
+    // the workspace database and answers 'shared'; the receipt-first answer is 'dedicated-legacy'.
+    expect(classifyKqlBacking({ ...receipt({ database: 'kql_foo' }), kqlDatabase: SHARED_DB }, WS)).toBe('dedicated-legacy');
+    // A receipt with NO database plus a forged kqlDatabase: state-first finds kql_forged ('dedicated-legacy');
+    // the receipt records none, so 'unbound'.
+    expect(classifyKqlBacking({ ...receipt({ backend: 'adx' }), kqlDatabase: 'kql_forged' }, WS)).toBe('unbound');
   });
 
   it('a receipt naming a platform database is unbound (never labelled legacy)', () => {

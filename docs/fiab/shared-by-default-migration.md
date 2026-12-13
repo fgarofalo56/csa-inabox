@@ -148,19 +148,28 @@ scripts/csa-loom/shared-by-default-inventory.sh --subscription <name-or-id> --re
 ```
 
 Read-only ARM, like the rest of that script (GET only; the script's own self-check
-greps prove no write verb). It adds a section listing, as **deletion candidates**:
+greps prove no write verb). It adds a section titled "PER-ITEM backing (legacy or
+dedicated opt-in)", listing:
 
 - per-item eventstream hubs in Loom's Event Hubs namespaces, split into transport
   hubs and `-out` sink hubs (platform hubs, LHDS hubs and `loom-ws-*` shared hubs
   are excluded);
 - ADX databases that are neither platform databases (`loomdb_*`) nor shared
-  workspace databases (`loomws_*`).
+  workspace databases (`loomws_*`), on **Loom clusters only**: a cluster named
+  `adx-csa-loom-*` (the `admin-plane/adx-cluster.bicep` default), or one named
+  with `--loom-adx-cluster <name>` (repeatable). Any other cluster is counted as
+  "not Loom, skipped" and its databases are never listed, so a customer's own ADX
+  databases in a brownfield subscription cannot appear.
 
 It prints the counts, the subscription and a UTC timestamp. Matching is on name
-shape only, because the script reads ARM and not the item receipts: a candidate is
-a name that fits the pre-#5614 pattern, not proof that a Loom item owns it. If an
-ADX cluster is Stopped, ARM refuses the database list; that cluster is reported
-**unread** with the reason, never as zero. The script never starts a cluster.
+shape only, because the script reads ARM and not the item receipts: a name is
+not proof that a Loom item owns it, and a post-#5614 **Dedicated** opt-in has the
+same shape as a legacy item. Both are listed; telling them apart takes the item
+receipt, which is part of the operator's review. If an ADX cluster is Stopped, ARM
+refuses the database list; that cluster is reported **unread** with the reason,
+never as zero. If the subscription-level namespace or cluster list itself fails,
+the matching counts print **UNREAD** (null in `--json`), never 0. The script never
+starts a cluster.
 
 The same run's summary now counts `loomws_*` databases separately
 (`workspace`) instead of as per-item.

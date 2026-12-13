@@ -69,6 +69,13 @@ describe('eventstream editor placement badge', () => {
     expect(screen.queryAllByText(LEGACY)).toHaveLength(0);
   });
 
+  it('legacy receipt + a forged state.transportHub naming the shared hub still shows the legacy badge', async () => {
+    // Breaks a state-first classifier: it would read the forged shared hub and show NO badge.
+    mockEventstream({ ...legacyEs, transportHub: 'loom-ws-111111112222' });
+    renderWithProviders(<EventstreamEditor item={makeItem('eventstream', 'Eventstream')} id="es-fixture" />);
+    expect((await screen.findAllByText(LEGACY)).length).toBeGreaterThan(0);
+  });
+
   it('PATCHable state alone (transportHub, no receipt) -> no badge', async () => {
     mockEventstream({ transportHub: 'es-forged' });
     renderWithProviders(<EventstreamEditor item={makeItem('eventstream', 'Eventstream')} id="es-fixture" />);
