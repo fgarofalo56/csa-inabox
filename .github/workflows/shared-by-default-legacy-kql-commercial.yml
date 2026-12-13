@@ -1,0 +1,75 @@
+name: Shared-by-default legacy KQL count (Commercial, read-only)
+
+# #5614 item 8 step 1. READ-ONLY: counts the kql-database / eventhouse items that
+# the shared-workspace-database change leaves in two legacy classes (L1: state names
+# a non-workspace database with no server-owned receipt; L2: eventhouse databases
+# recorded only in state.databases) and, per legacy row, whether any OTHER item also
+# names that database. It adopts, migrates and writes NOTHING: the script issues one
+# Cosmos SELECT and az list/show reads. Adoption is a later, separate decision.
+#
+# Runs on the in-VNet scale-to-zero runner (loom-aca) because the Loom Cosmos account
+# is private (PNA Disabled, local auth off). Commercial only; Gov has no in-VNet
+# runner (#5360), so its count is a follow-up.
+#
+# The run identity (AZURE_CLIENT_ID) needs, and this workflow grants NOTHING:
+#   - Reader on every subscription listed in `subscriptions`
+#   - Cosmos DB Built-in Data Reader (00000000-0000-0000-0000-000000000001) on the
+#     cosmos-loom-* account. The script names the exact scope when it is missing.
+# Any failed read aborts the job red; a count is never printed from a partial read.
+
+on:
+  workflow_dispatch:
+    inputs:
+      subscriptions:
+        description: 'Comma-separated subscription ids to search (blank = the AZURE_SUBSCRIPTION_ID secret only)'
+        type: string
+        default: ''
+      cosmos_account:
+        description: 'Cosmos account name override. Blank = read LOOM_COSMOS_ACCOUNT from the loom-console Container App via ARM'
+        type: string
+        default: ''
+
+permissions:
+  id-token: write   # OIDC token for azure/login
+  contents: read
+
+jobs:
+  count:
+    name: 'Count legacy KQL items (read-only)'
+    runs-on: [self-hosted, loom-aca]
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7.0.1
+
+      - name: Azure login (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id:       ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id:       ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '20'
+
+      - name: Count (read-only)
+        env:
+          INPUT_SUBS: ${{ inputs.subscriptions }}
+          DEFAULT_SUB: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          LOOM_COSMOS_ACCOUNT: ${{ inputs.cosmos_account }}
+          OUT_DIR: temp/shared-by-default-legacy-kql
+        run: |
+          set -euo pipefail
+          LOOM_SUBSCRIPTIONS="${INPUT_SUBS:-$DEFAULT_SUB}"
+          export LOOM_SUBSCRIPTIONS
+          node scripts/csa-loom/shared-by-default-legacy-kql.mjs
+
+      - name: Upload count artifact
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: shared-by-default-legacy-kql
+          path: temp/shared-by-default-legacy-kql/
+          if-no-files-found: ignore

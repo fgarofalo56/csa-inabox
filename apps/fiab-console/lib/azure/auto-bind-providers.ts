@@ -553,7 +553,7 @@ export const eventstreamAutoBind: AutoBindProvider = {
 // ===========================================================================
 
 /** Databases the item's SERVER-OWNED records name: receipt, adxCreatedDatabases, its workspace database. */
-function kqlOwnedDatabases(ctx: AutoBindContext): Set<string> {
+export function kqlOwnedDatabases(ctx: AutoBindContext): Set<string> {
   const owned = new Set<string>();
   const receiptDb = kqlReceiptDatabase(ctx.state, ctx.workspaceId);
   if (receiptDb) owned.add(receiptDb);
@@ -575,7 +575,7 @@ function kqlOwnedDatabases(ctx: AutoBindContext): Set<string> {
  * server-owned records already name. Any other value is ignored, so no bind,
  * create, seed or policy write is ever aimed at a database taken from them.
  */
-function kqlServerState(ctx: AutoBindContext): Record<string, unknown> {
+export function kqlServerState(ctx: AutoBindContext): Record<string, unknown> {
   const state = { ...((ctx.state as Record<string, unknown> | null | undefined) || {}) };
   const owned = kqlOwnedDatabases(ctx);
   for (const k of ['kqlDatabase', 'database']) {
