@@ -121,6 +121,9 @@ q() { az "$@" 2>/dev/null | tr -d '\r' || true; }
 
 SA="$(q storage account list --subscription "$DLZ_SUB" -g "$DLZ_RG" --query "[?isHnsEnabled]|[0].name" -o tsv)"
 EH="$(q eventhubs namespace list --subscription "$DLZ_SUB" -g "$DLZ_RG" --query "[0].name" -o tsv)"
+# Region of the adopted namespace (#5614 5c): spill namespaces deploy "beside" it, i.e. in
+# its region. Empty when unreadable; the deploy then uses the hub region (and says so).
+EH_LOC="$(q eventhubs namespace list --subscription "$DLZ_SUB" -g "$DLZ_RG" --query "[0].location" -o tsv)"
 SYN="$(q synapse workspace list --subscription "$DLZ_SUB" -g "$DLZ_RG" --query "[0].name" -o tsv)"
 DBX_N="$(q databricks workspace list --subscription "$DLZ_SUB" -g "$DLZ_RG" --query "[0].name" -o tsv)"
 DBX_H="$(q databricks workspace list --subscription "$DLZ_SUB" -g "$DLZ_RG" --query "[0].workspaceUrl" -o tsv)"
@@ -589,7 +592,7 @@ sys.stdout.write(json.dumps(d, separators=(",", ":")) if d else "")
   [ -n "$out" ] && printf '{%s}' "$out"
   return 0
 }
-EH_EXTRA="$(json_obj schemaGroup "$EH_SCHEMA_GROUP")"
+EH_EXTRA="$(json_obj schemaGroup "$EH_SCHEMA_GROUP" location "$EH_LOC")"
 DBX_EXTRA="$(json_obj hostname "$DBX_H" sqlWarehouseId "$DBX_WH" clusterId "$DBX_CL")"
 
 entries=""

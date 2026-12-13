@@ -1968,7 +1968,7 @@ param loomDevCenterProject string = ''
 @description('Loom Event Hubs namespace name (backs the Event Hubs namespace navigator in the Eventstream editor). Defaults to the single-sub DLZ convention evhns-loom-default-<region> emitted by modules/landing-zone/eventhubs.bicep; override for multi-domain deployments. Empty surfaces the navigator config gate.')
 param loomEventHubNamespace string = 'evhns-loom-default-${location}'
 
-@description('Number of spill Event Hubs namespaces `<namespace>-spill<N>` deployed by modules/landing-zone/eventhubs.bicep (#5614 item 5; the root main.bicep passes the SAME eventHubSpillNamespaceCount to both). Emitted as LOOM_EVENTHUB_SPILL_NAMESPACES so the Console can place a workspace\'s next shared eventstream hub when the main namespace has no room. Ignored (empty env) when the namespace is BYO/existing, since a spill namespace is only deployed beside a namespace Loom provisioned.')
+@description('Number of spill Event Hubs namespaces `<namespace>-spill<N>` deployed by modules/landing-zone/eventhubs.bicep (#5614 item 5; the root main.bicep passes the SAME eventHubSpillNamespaceCount to both). Emitted as LOOM_EVENTHUB_SPILL_NAMESPACES so the Console can place a workspace\'s next shared eventstream hub when the main namespace has no room. For a BYO/adopted namespace the env is non-empty ONLY when the root decided it is Loom-owned (byoExisting.eventHubSpillBeside: resource group rg-csa-loom-*, or adopt eventhubs.extra.spill=true; #5614 5c); then modules/admin-plane/eventhubs-spill-adopted.bicep deploys them beside it. A customer-owned adopted namespace gets none.')
 @minValue(0)
 @maxValue(8)
 param loomEventHubSpillNamespaceCount int = 0
@@ -2348,11 +2348,72 @@ var effEventHubNamespace = !empty(existingEventHubNamespace) ? existingEventHubN
 // Spill namespaces (names derived exactly as landing-zone/eventhubs.bicep names
 // them: spillBase keeps the 50-char namespace limit; keep the expressions identical).
 var effEventHubSpillBase = length(effEventHubNamespace) + 7 <= 50 ? effEventHubNamespace : '${take(effEventHubNamespace, 35)}${take(uniqueString(effEventHubNamespace), 6)}'
-var effEventHubSpillNamespaces = (empty(effEventHubNamespace) || !empty(existingEventHubNamespace) || loomEventHubSpillNamespaceCount < 1)
+// #5614 item 5c: an ADOPTED namespace also gets spill namespaces when the root decided it
+// is Loom-owned (byoExisting.eventHubSpillBeside = main.bicep `eventHubSpillBesideAdopted`:
+// resource group `rg-csa-loom-*`, or adopt eventhubs.extra.spill = 'true'). A customer-
+// owned adopted namespace keeps the empty env (deploy-integrity.md R5: never create
+// resources beside a customer's namespace unasked).
+var eventHubSpillBesideAdopted = !empty(existingEventHubNamespace) && (byoExisting.?eventHubSpillBeside ?? false) && loomEventHubSpillNamespaceCount >= 1
+var effEventHubSpillNamespaces = (empty(effEventHubNamespace) || (!empty(existingEventHubNamespace) && !eventHubSpillBesideAdopted) || loomEventHubSpillNamespaceCount < 1)
   ? ''
   : join(map(range(1, loomEventHubSpillNamespaceCount), i => '${effEventHubSpillBase}-spill${i}'), ',')
 var effEventHubRg        = !empty(byoExisting.?eventHubRg ?? '') ? byoExisting.eventHubRg : (!empty(loomEventHubRg) ? loomEventHubRg : loomDlzRg)
 var byoEventHubSub       = !empty(byoExisting.?eventHubSub ?? '') ? byoExisting.eventHubSub : (!empty(loomEventHubSub) ? loomEventHubSub : subscription().subscriptionId)
+// Spill namespaces beside the ADOPTED Loom-owned namespace (#5614 item 5c). Deployed at the
+// adopted namespace's own resource group (possibly another subscription - the same
+// `scope: resourceGroup(sub, rg)` mechanism as the cross-sub lake grants in main.bicep).
+module eventHubsSpillAdopted 'eventhubs-spill-adopted.bicep' = if (eventHubSpillBesideAdopted) {
+  name: 'eventhubs-spill-adopted'
+  scope: resourceGroup(byoEventHubSub, effEventHubRg)
+  params: {
+    mainNamespaceName: existingEventHubNamespace
+    // Beside the adopted namespace: its region (adopt eventhubs.extra.location), else the hub's.
+    location: empty(byoExisting.?eventHubLocation ?? '') ? location : byoExisting.eventHubLocation
+    spillNamespaceCount: loomEventHubSpillNamespaceCount
+    consolePrincipalId: identity.outputs.uamiConsolePrincipalId
+    adxClusterPrincipalId: (adxEnabled && empty(existingAdxClusterName)) ? adxCluster!.outputs.clusterPrincipalId : ''
+    // The ADOPTED factory (adopt.adf) gets Data Sender, resolved cross-sub in the module.
+    adfFactoryName: existingAdfFactory
+    adfFactoryRg: effAdfRg
+    adfFactorySub: byoAdfSub
+    workspaceId: monitoring.outputs.lawId
+    skipRoleGrants: skipRoleGrants
+    complianceTags: complianceTags
+  }
+}
+
+// Private endpoint + servicebus private-DNS zone group for each adopted-side spill
+// namespace, in the admin-plane RG next to the PE subnet the Console reaches the hub
+// through (the hub private DNS zones are linked to this VNet). Without the zone
+// group the spill FQDN would resolve to nothing the Console can reach.
+resource eventHubsSpillAdoptedPe 'Microsoft.Network/privateEndpoints@2024-05-01' = [for i in range(0, eventHubSpillBesideAdopted ? loomEventHubSpillNamespaceCount : 0): {
+  name: 'pe-${effEventHubSpillBase}-spill${i + 1}'
+  location: location
+  tags: complianceTags
+  properties: {
+    subnet: { id: network.outputs.privateEndpointsSubnetId }
+    privateLinkServiceConnections: [
+      {
+        name: 'evhns-link'
+        properties: {
+          privateLinkServiceId: eventHubsSpillAdopted!.outputs.spillNamespaceIds[i]
+          groupIds: ['namespace']
+        }
+      }
+    ]
+  }
+}]
+
+resource eventHubsSpillAdoptedPeDns 'Microsoft.Network/privateEndpoints/privateDnsZoneGroups@2024-05-01' = [for i in range(0, eventHubSpillBesideAdopted ? loomEventHubSpillNamespaceCount : 0): {
+  parent: eventHubsSpillAdoptedPe[i]
+  name: 'default'
+  properties: {
+    privateDnsZoneConfigs: [
+      { name: 'sb-zone', properties: { privateDnsZoneId: network.outputs.privateDnsZoneIds.servicebus } }
+    ]
+  }
+}]
+
 // Business-events Event Grid topic location — created in the DLZ RG /
 // deployment sub by modules/landing-zone/eventgrid-business.bicep. The
 // console's business-events client must target THAT RG/sub to find the topic,

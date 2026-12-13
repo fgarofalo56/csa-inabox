@@ -245,6 +245,33 @@ describe('exhaustion is classified and TRUE', () => {
     expect(e.message).not.toMatch(/(?<!eventHub)spillNamespaceCount/);
     expect(e.message).toContain('Dedicated Event Hub');
   });
+  it('5c: with NO spill namespace configured (the live adopted estate) the remedy does NOT tell the operator to raise a count that changes nothing', async () => {
+    // Breaking input: the pre-5c text said "0 spill namespace(s) are configured now; raise the ROOT
+    // parameter `eventHubSpillNamespaceCount` ... (default 1 ...)" - false on an adopted namespace.
+    let err: unknown;
+    try {
+      await run(fakeArm({ [MAIN.namespace]: filler(10) }), { spillNamespaces: [] });
+    } catch (e) { err = e; }
+    const e = err as EventHubsCapacityExhaustedError;
+    expect(e.code).toBe(EH_CAPACITY_EXHAUSTED);
+    expect(e.message).toContain(`'${MAIN.namespace}' 10/10 hubs`);
+    expect(e.message).toContain('NO spill namespace is configured');
+    expect(e.message).toContain('rg-csa-loom-*');
+    expect(e.message).toContain('customer-owned adopted namespace gets no spill namespace');
+    expect(e.message).toContain('delete unused Event Hubs');
+    expect(e.message).not.toContain('0 spill namespace(s) are configured now');
+    expect(e.message).not.toContain('raise the ROOT parameter');
+  });
+  it('5c: with spill namespaces configured the raise-the-count remedy is still given (it is true there)', async () => {
+    let err: unknown;
+    try {
+      await run(fakeArm({ [MAIN.namespace]: filler(10), [SPILL1]: filler(10, 'a'), [SPILL2]: filler(10, 'b') }));
+    } catch (e) { err = e; }
+    const m = (err as EventHubsCapacityExhaustedError).message;
+    expect(m).toContain('2 spill namespace(s) are configured now');
+    expect(m).toContain('raise the ROOT parameter');
+    expect(m).not.toContain('NO spill namespace is configured');
+  });
   it('when the workspace hub is ALSO full of consumer groups the message names that cap too (and the hub that tripped it)', async () => {
     let err: unknown;
     try {

@@ -83,6 +83,7 @@ const PY_SITE_MARKERS = {
  */
 function discover({
   eh = EH_NS,
+  ehLoc = "",
   groups = '',
   groupsFail = false,
   groupsErr = '',
@@ -118,7 +119,11 @@ if [ "$1" = "eventhubs" ] && [ "$2" = "namespace" ] && [ "$3" = "schema-registry
   exit 0
 fi
 if [ "$1" = "eventhubs" ] && [ "$2" = "namespace" ] && [ "$3" = "list" ]; then
-  printf '%s' "\${STUB_EH:-}"; exit 0
+  case "$Q" in
+    *location*) printf '%s' "\${STUB_EH_LOC:-}" ;;
+    *) printf '%s' "\${STUB_EH:-}" ;;
+  esac
+  exit 0
 fi
 if [ "$1" = "databricks" ] && [ "$2" = "workspace" ] && [ "$3" = "list" ]; then
   [ -z "\${STUB_DBX:-}" ] && exit 0
@@ -173,6 +178,7 @@ exec ${JSON.stringify(REAL_PY)} "$@"
       ...process.env,
       PATH: `${dir}:${process.env.PATH}`,
       STUB_EH: eh,
+      STUB_EH_LOC: ehLoc,
       STUB_SG: groups,
       STUB_SG_FAIL: groupsFail ? '1' : '',
       STUB_SG_ERR: groupsErr,
@@ -934,4 +940,16 @@ test('compiled template: the cluster id flows adopt plan -> main.bicep -> admin-
   assert.ok(declared, 'admin-plane must declare loomDatabricksClusterId');
   assert.equal(declared.defaultValue, '', 'default is "" (Console discovers by name), never a placeholder id');
   assertEnvEntry(consoleEnv(m.properties.template), 'LOOM_DATABRICKS_CLUSTER_ID', "parameters('loomDatabricksClusterId')");
+});
+
+// #5614 5c. BREAKS ON: dropping `location` from EH_EXTRA (the spill deploy then silently
+// lands in the hub region, not beside the adopted namespace) - `extra.location` is undefined.
+// Positive pair: with no location measured, NO location key is invented (the stub's name
+// answer must not leak into the location lookup - that is what the --query split pins).
+test('the adopted namespace region reaches the plan as eventhubs.extra.location', () => {
+  const { plan } = discover({ groups: 'loom-schemas', ehLoc: 'centralus' });
+  assert.equal(plan.eventhubs?.extra?.location, 'centralus');
+  assert.equal(plan.eventhubs?.extra?.schemaGroup, 'loom-schemas', 'the schemaGroup extra must survive beside it');
+  const none = discover({ groups: 'loom-schemas' });
+  assert.equal(none.plan.eventhubs?.extra?.location, undefined, 'unmeasured region => no key');
 });

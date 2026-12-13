@@ -6,7 +6,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.47.16.16243",
-      "templateHash": "17813670115811792464"
+      "templateHash": "15968331389777040149"
     }
   },
   "definitions": {
@@ -208,6 +208,30 @@
           "output": {
             "type": "string",
             "value": "[if(equals(__bicep.adoptMode(parameters('a'), parameters('k')), 'adopt'), coalesce(tryGet(tryGet(tryGet(parameters('a'), parameters('k')), 'extra'), parameters('f')), ''), '')]"
+          }
+        },
+        "eventHubSpillBesideAdopted": {
+          "parameters": [
+            {
+              "type": "string",
+              "name": "ns"
+            },
+            {
+              "type": "string",
+              "name": "rg"
+            },
+            {
+              "type": "string",
+              "name": "spillOptIn"
+            },
+            {
+              "type": "int",
+              "name": "count"
+            }
+          ],
+          "output": {
+            "type": "bool",
+            "value": "[and(and(and(not(empty(parameters('ns'))), greaterOrEquals(parameters('count'), 1)), not(equals(toLower(parameters('spillOptIn')), 'false'))), or(startsWith(toLower(parameters('rg')), 'rg-csa-loom-'), equals(toLower(parameters('spillOptIn')), 'true')))]"
           }
         }
       }
@@ -1021,7 +1045,7 @@
       "minValue": 0,
       "maxValue": 8,
       "metadata": {
-        "description": "Spill Event Hubs namespaces (`<main>-spill<N>`) deployed beside each DLZ Event Hubs namespace (#5614 item 5). An Event Hubs Standard namespace caps at 10 hubs and Loom eventstreams share one hub per workspace, so when the main namespace is full the Console places the next shared hub in a spill namespace (LOOM_EVENTHUB_SPILL_NAMESPACES). Raise this when the Console reports eventhubs_capacity_exhausted; 0 disables spill-over. Same private-endpoint / DNS / public-access posture and Console UAMI grants as the main namespace."
+        "description": "Spill Event Hubs namespaces (`<main>-spill<N>`) deployed beside each DLZ Event Hubs namespace (#5614 item 5). An Event Hubs Standard namespace caps at 10 hubs and Loom eventstreams share one hub per workspace, so when the main namespace is full the Console places the next shared hub in a spill namespace (LOOM_EVENTHUB_SPILL_NAMESPACES). Raise this when the Console reports eventhubs_capacity_exhausted; 0 disables spill-over. Same private-endpoint / DNS / public-access posture and Console UAMI grants as the main namespace. Also deployed beside an ADOPTED Event Hubs namespace when it is Loom-owned (resource group rg-csa-loom-*, or adopt eventhubs.extra.spill=true), never beside a customer-owned one (#5614 5c)."
       }
     },
     "loomStreamAnalyticsEnabled": {
@@ -2446,6 +2470,8 @@
               "eventHubNamespace": "[variables('existingEventHubNamespace')]",
               "eventHubRg": "[variables('existingEventHubRg')]",
               "eventHubSub": "[variables('existingEventHubSub')]",
+              "eventHubLocation": "[__bicep.adoptExtra(parameters('adopt'), 'eventhubs', 'location')]",
+              "eventHubSpillBeside": "[__bicep.eventHubSpillBesideAdopted(variables('existingEventHubNamespace'), variables('existingEventHubRg'), __bicep.adoptExtra(parameters('adopt'), 'eventhubs', 'spill'), parameters('eventHubSpillNamespaceCount'))]",
               "databricksWorkspace": "[variables('existingDatabricksWorkspace')]",
               "databricksRg": "[variables('existingDatabricksRg')]",
               "databricksSub": "[variables('existingDatabricksSub')]",
@@ -2698,7 +2724,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.47.16.16243",
-              "templateHash": "807658545388099223"
+              "templateHash": "7304022712461049125"
             }
           },
           "definitions": {
@@ -4455,7 +4481,7 @@
               "minValue": 0,
               "maxValue": 8,
               "metadata": {
-                "description": "Number of spill Event Hubs namespaces `<namespace>-spill<N>` deployed by modules/landing-zone/eventhubs.bicep (#5614 item 5; the root main.bicep passes the SAME eventHubSpillNamespaceCount to both). Emitted as LOOM_EVENTHUB_SPILL_NAMESPACES so the Console can place a workspace's next shared eventstream hub when the main namespace has no room. Ignored (empty env) when the namespace is BYO/existing, since a spill namespace is only deployed beside a namespace Loom provisioned."
+                "description": "Number of spill Event Hubs namespaces `<namespace>-spill<N>` deployed by modules/landing-zone/eventhubs.bicep (#5614 item 5; the root main.bicep passes the SAME eventHubSpillNamespaceCount to both). Emitted as LOOM_EVENTHUB_SPILL_NAMESPACES so the Console can place a workspace's next shared eventstream hub when the main namespace has no room. For a BYO/adopted namespace the env is non-empty ONLY when the root decided it is Loom-owned (byoExisting.eventHubSpillBeside: resource group rg-csa-loom-*, or adopt eventhubs.extra.spill=true; #5614 5c); then modules/admin-plane/eventhubs-spill-adopted.bicep deploys them beside it. A customer-owned adopted namespace gets none."
               }
             },
             "loomExtraSubscriptions": {
@@ -5515,7 +5541,8 @@
             "existingEventHubNamespace": "[coalesce(tryGet(parameters('byoExisting'), 'eventHubNamespace'), '')]",
             "effEventHubNamespace": "[if(not(empty(variables('existingEventHubNamespace'))), variables('existingEventHubNamespace'), parameters('loomEventHubNamespace'))]",
             "effEventHubSpillBase": "[if(lessOrEquals(add(length(variables('effEventHubNamespace')), 7), 50), variables('effEventHubNamespace'), format('{0}{1}', take(variables('effEventHubNamespace'), 35), take(uniqueString(variables('effEventHubNamespace')), 6)))]",
-            "effEventHubSpillNamespaces": "[if(or(or(empty(variables('effEventHubNamespace')), not(empty(variables('existingEventHubNamespace')))), less(parameters('loomEventHubSpillNamespaceCount'), 1)), '', join(map(range(1, parameters('loomEventHubSpillNamespaceCount')), lambda('i', format('{0}-spill{1}', variables('effEventHubSpillBase'), lambdaVariables('i')))), ','))]",
+            "eventHubSpillBesideAdopted": "[and(and(not(empty(variables('existingEventHubNamespace'))), coalesce(tryGet(parameters('byoExisting'), 'eventHubSpillBeside'), false())), greaterOrEquals(parameters('loomEventHubSpillNamespaceCount'), 1))]",
+            "effEventHubSpillNamespaces": "[if(or(or(empty(variables('effEventHubNamespace')), and(not(empty(variables('existingEventHubNamespace'))), not(variables('eventHubSpillBesideAdopted')))), less(parameters('loomEventHubSpillNamespaceCount'), 1)), '', join(map(range(1, parameters('loomEventHubSpillNamespaceCount')), lambda('i', format('{0}-spill{1}', variables('effEventHubSpillBase'), lambdaVariables('i')))), ','))]",
             "effEventHubRg": "[if(not(empty(coalesce(tryGet(parameters('byoExisting'), 'eventHubRg'), ''))), parameters('byoExisting').eventHubRg, if(not(empty(variables('loomEventHubRg'))), variables('loomEventHubRg'), parameters('loomDlzRg')))]",
             "byoEventHubSub": "[if(not(empty(coalesce(tryGet(parameters('byoExisting'), 'eventHubSub'), ''))), parameters('byoExisting').eventHubSub, if(not(empty(variables('loomEventHubSub'))), variables('loomEventHubSub'), subscription().subscriptionId))]",
             "effEventGridRg": "[if(not(empty(variables('loomEventGridRg'))), variables('loomEventGridRg'), parameters('loomDlzRg'))]",
@@ -5630,6 +5657,60 @@
               "name": "[format('{0}/{1}', variables('mcpStorageAccountName'), 'default')]",
               "dependsOn": [
                 "mcpStorage"
+              ]
+            },
+            "eventHubsSpillAdoptedPe": {
+              "copy": {
+                "name": "eventHubsSpillAdoptedPe",
+                "count": "[length(range(0, if(variables('eventHubSpillBesideAdopted'), parameters('loomEventHubSpillNamespaceCount'), 0)))]"
+              },
+              "type": "Microsoft.Network/privateEndpoints",
+              "apiVersion": "2024-05-01",
+              "name": "[format('pe-{0}-spill{1}', variables('effEventHubSpillBase'), add(range(0, if(variables('eventHubSpillBesideAdopted'), parameters('loomEventHubSpillNamespaceCount'), 0))[copyIndex()], 1))]",
+              "location": "[parameters('location')]",
+              "tags": "[parameters('complianceTags')]",
+              "properties": {
+                "subnet": {
+                  "id": "[reference('network').outputs.privateEndpointsSubnetId.value]"
+                },
+                "privateLinkServiceConnections": [
+                  {
+                    "name": "evhns-link",
+                    "properties": {
+                      "privateLinkServiceId": "[reference('eventHubsSpillAdopted').outputs.spillNamespaceIds.value[range(0, if(variables('eventHubSpillBesideAdopted'), parameters('loomEventHubSpillNamespaceCount'), 0))[copyIndex()]]]",
+                      "groupIds": [
+                        "namespace"
+                      ]
+                    }
+                  }
+                ]
+              },
+              "dependsOn": [
+                "eventHubsSpillAdopted",
+                "network"
+              ]
+            },
+            "eventHubsSpillAdoptedPeDns": {
+              "copy": {
+                "name": "eventHubsSpillAdoptedPeDns",
+                "count": "[length(range(0, if(variables('eventHubSpillBesideAdopted'), parameters('loomEventHubSpillNamespaceCount'), 0)))]"
+              },
+              "type": "Microsoft.Network/privateEndpoints/privateDnsZoneGroups",
+              "apiVersion": "2024-05-01",
+              "name": "[format('{0}/{1}', format('pe-{0}-spill{1}', variables('effEventHubSpillBase'), add(range(0, if(variables('eventHubSpillBesideAdopted'), parameters('loomEventHubSpillNamespaceCount'), 0))[range(0, if(variables('eventHubSpillBesideAdopted'), parameters('loomEventHubSpillNamespaceCount'), 0))[copyIndex()]], 1)), 'default')]",
+              "properties": {
+                "privateDnsZoneConfigs": [
+                  {
+                    "name": "sb-zone",
+                    "properties": {
+                      "privateDnsZoneId": "[reference('network').outputs.privateDnsZoneIds.value.servicebus]"
+                    }
+                  }
+                ]
+              },
+              "dependsOn": [
+                "[format('eventHubsSpillAdoptedPe[{0}]', range(0, if(variables('eventHubSpillBesideAdopted'), parameters('loomEventHubSpillNamespaceCount'), 0))[copyIndex()])]",
+                "network"
               ]
             },
             "mcpStorage": {
@@ -6031,6 +6112,364 @@
                 "publicNetworkAccess": "Enabled",
                 "zoneRedundancy": "Disabled"
               }
+            },
+            "eventHubsSpillAdopted": {
+              "condition": "[variables('eventHubSpillBesideAdopted')]",
+              "type": "Microsoft.Resources/deployments",
+              "apiVersion": "2025-04-01",
+              "name": "eventhubs-spill-adopted",
+              "subscriptionId": "[variables('byoEventHubSub')]",
+              "resourceGroup": "[variables('effEventHubRg')]",
+              "properties": {
+                "expressionEvaluationOptions": {
+                  "scope": "inner"
+                },
+                "mode": "Incremental",
+                "parameters": {
+                  "mainNamespaceName": {
+                    "value": "[variables('existingEventHubNamespace')]"
+                  },
+                  "location": "[if(empty(coalesce(tryGet(parameters('byoExisting'), 'eventHubLocation'), '')), createObject('value', parameters('location')), createObject('value', parameters('byoExisting').eventHubLocation))]",
+                  "spillNamespaceCount": {
+                    "value": "[parameters('loomEventHubSpillNamespaceCount')]"
+                  },
+                  "consolePrincipalId": {
+                    "value": "[reference('identity').outputs.uamiConsolePrincipalId.value]"
+                  },
+                  "adxClusterPrincipalId": "[if(and(parameters('adxEnabled'), empty(parameters('existingAdxClusterName'))), createObject('value', reference('adxCluster').outputs.clusterPrincipalId.value), createObject('value', ''))]",
+                  "adfFactoryName": {
+                    "value": "[variables('existingAdfFactory')]"
+                  },
+                  "adfFactoryRg": {
+                    "value": "[variables('effAdfRg')]"
+                  },
+                  "adfFactorySub": {
+                    "value": "[variables('byoAdfSub')]"
+                  },
+                  "workspaceId": {
+                    "value": "[reference('monitoring').outputs.lawId.value]"
+                  },
+                  "skipRoleGrants": {
+                    "value": "[parameters('skipRoleGrants')]"
+                  },
+                  "complianceTags": {
+                    "value": "[parameters('complianceTags')]"
+                  }
+                },
+                "template": {
+                  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+                  "contentVersion": "1.0.0.0",
+                  "metadata": {
+                    "_generator": {
+                      "name": "bicep",
+                      "version": "0.47.16.16243",
+                      "templateHash": "7588370208043738955"
+                    }
+                  },
+                  "parameters": {
+                    "mainNamespaceName": {
+                      "type": "string",
+                      "metadata": {
+                        "description": "Name of the ADOPTED main Event Hubs namespace (in this resource group). The spill namespaces are named from it."
+                      }
+                    },
+                    "location": {
+                      "type": "string",
+                      "metadata": {
+                        "description": "Region for the spill namespaces. Must be the adopted namespace's region (\"beside it\"); a location cannot be read from the existing resource at deploy start. The caller defaults it to the admin-plane region and lets adopt eventhubs.extra.location override it."
+                      }
+                    },
+                    "spillNamespaceCount": {
+                      "type": "int",
+                      "defaultValue": 1,
+                      "minValue": 1,
+                      "maxValue": 8,
+                      "metadata": {
+                        "description": "Number of spill namespaces `<main>-spill<N>`."
+                      }
+                    },
+                    "throughputUnits": {
+                      "type": "int",
+                      "defaultValue": 1,
+                      "minValue": 1,
+                      "maxValue": 40,
+                      "metadata": {
+                        "description": "Throughput units for each spill namespace. 1 = the approved spill cost (#5614, 2026-12-12). Auto-inflate is OFF so the cost cannot grow past this without an operator change."
+                      }
+                    },
+                    "consolePrincipalId": {
+                      "type": "string",
+                      "defaultValue": "",
+                      "metadata": {
+                        "description": "Loom Console UAMI principal ID — Event Hubs Data Owner + Contributor + Data Receiver on each spill namespace (the same three grants as the main namespace). Empty skips them."
+                      }
+                    },
+                    "adxClusterPrincipalId": {
+                      "type": "string",
+                      "defaultValue": "",
+                      "metadata": {
+                        "description": "ADX cluster system-assigned MI principal ID — Event Hubs Data Receiver so KQL data connections can read a hub placed in a spill namespace. Empty skips it."
+                      }
+                    },
+                    "adfFactoryName": {
+                      "type": "string",
+                      "defaultValue": "",
+                      "metadata": {
+                        "description": "Name of the ADOPTED Data Factory whose system-assigned MI gets Event Hubs Data Sender on each spill namespace (CDC sources). Empty skips the grant."
+                      }
+                    },
+                    "adfFactoryRg": {
+                      "type": "string",
+                      "defaultValue": "",
+                      "metadata": {
+                        "description": "Resource group of the adopted Data Factory. Empty = this module's resource group."
+                      }
+                    },
+                    "adfFactorySub": {
+                      "type": "string",
+                      "defaultValue": "",
+                      "metadata": {
+                        "description": "Subscription of the adopted Data Factory. Empty = the deployment subscription."
+                      }
+                    },
+                    "workspaceId": {
+                      "type": "string",
+                      "defaultValue": "",
+                      "metadata": {
+                        "description": "Log Analytics workspace ID for diagnostic settings. Empty skips them."
+                      }
+                    },
+                    "skipRoleGrants": {
+                      "type": "bool",
+                      "defaultValue": false,
+                      "metadata": {
+                        "description": "Skip role-assignment grants (re-provisioning an environment that already has them)."
+                      }
+                    },
+                    "complianceTags": {
+                      "type": "object",
+                      "defaultValue": {},
+                      "metadata": {
+                        "description": "Compliance tags"
+                      }
+                    }
+                  },
+                  "variables": {
+                    "spillBase": "[if(lessOrEquals(add(length(parameters('mainNamespaceName')), 7), 50), parameters('mainNamespaceName'), format('{0}{1}', take(parameters('mainNamespaceName'), 35), take(uniqueString(parameters('mainNamespaceName')), 6)))]",
+                    "adfGrantActive": "[and(not(empty(parameters('adfFactoryName'))), not(parameters('skipRoleGrants')))]",
+                    "effAdfRg": "[if(not(empty(parameters('adfFactoryRg'))), parameters('adfFactoryRg'), resourceGroup().name)]",
+                    "effAdfSub": "[if(not(empty(parameters('adfFactorySub'))), parameters('adfFactorySub'), subscription().subscriptionId)]"
+                  },
+                  "resources": [
+                    {
+                      "copy": {
+                        "name": "spillNs",
+                        "count": "[length(range(0, parameters('spillNamespaceCount')))]"
+                      },
+                      "type": "Microsoft.EventHub/namespaces",
+                      "apiVersion": "2024-05-01-preview",
+                      "name": "[format('{0}-spill{1}', variables('spillBase'), add(range(0, parameters('spillNamespaceCount'))[copyIndex()], 1))]",
+                      "location": "[parameters('location')]",
+                      "tags": "[parameters('complianceTags')]",
+                      "sku": {
+                        "name": "Standard",
+                        "tier": "Standard",
+                        "capacity": "[parameters('throughputUnits')]"
+                      },
+                      "properties": {
+                        "isAutoInflateEnabled": false,
+                        "kafkaEnabled": true,
+                        "publicNetworkAccess": "Disabled",
+                        "disableLocalAuth": true,
+                        "minimumTlsVersion": "1.2",
+                        "zoneRedundant": true
+                      }
+                    },
+                    {
+                      "copy": {
+                        "name": "spillDiag",
+                        "count": "[length(range(0, parameters('spillNamespaceCount')))]"
+                      },
+                      "condition": "[not(empty(parameters('workspaceId')))]",
+                      "type": "Microsoft.Insights/diagnosticSettings",
+                      "apiVersion": "2021-05-01-preview",
+                      "scope": "[resourceId('Microsoft.EventHub/namespaces', format('{0}-spill{1}', variables('spillBase'), add(range(0, parameters('spillNamespaceCount'))[range(0, parameters('spillNamespaceCount'))[copyIndex()]], 1)))]",
+                      "name": "diag-loom-stdz",
+                      "properties": {
+                        "workspaceId": "[parameters('workspaceId')]",
+                        "logs": [
+                          {
+                            "category": "ArchiveLogs",
+                            "enabled": true
+                          },
+                          {
+                            "category": "OperationalLogs",
+                            "enabled": true
+                          },
+                          {
+                            "category": "AutoScaleLogs",
+                            "enabled": true
+                          },
+                          {
+                            "category": "KafkaCoordinatorLogs",
+                            "enabled": true
+                          },
+                          {
+                            "category": "KafkaUserErrorLogs",
+                            "enabled": true
+                          },
+                          {
+                            "category": "EventHubVNetConnectionEvent",
+                            "enabled": true
+                          },
+                          {
+                            "category": "CustomerManagedKeyUserLogs",
+                            "enabled": true
+                          },
+                          {
+                            "category": "RuntimeAuditLogs",
+                            "enabled": true
+                          },
+                          {
+                            "category": "ApplicationMetricsLogs",
+                            "enabled": true
+                          }
+                        ],
+                        "metrics": [
+                          {
+                            "category": "AllMetrics",
+                            "enabled": true
+                          }
+                        ]
+                      },
+                      "dependsOn": [
+                        "[resourceId('Microsoft.EventHub/namespaces', format('{0}-spill{1}', variables('spillBase'), add(range(0, parameters('spillNamespaceCount'))[range(0, parameters('spillNamespaceCount'))[copyIndex()]], 1)))]"
+                      ]
+                    },
+                    {
+                      "copy": {
+                        "name": "spillDataOwnerRole",
+                        "count": "[length(range(0, parameters('spillNamespaceCount')))]"
+                      },
+                      "condition": "[and(not(empty(parameters('consolePrincipalId'))), not(parameters('skipRoleGrants')))]",
+                      "type": "Microsoft.Authorization/roleAssignments",
+                      "apiVersion": "2022-04-01",
+                      "scope": "[resourceId('Microsoft.EventHub/namespaces', format('{0}-spill{1}', variables('spillBase'), add(range(0, parameters('spillNamespaceCount'))[range(0, parameters('spillNamespaceCount'))[copyIndex()]], 1)))]",
+                      "name": "[guid(resourceId('Microsoft.EventHub/namespaces', format('{0}-spill{1}', variables('spillBase'), add(range(0, parameters('spillNamespaceCount'))[range(0, parameters('spillNamespaceCount'))[copyIndex()]], 1))), parameters('consolePrincipalId'), 'f526a384-b230-433a-b45c-95f59c4a2dec')]",
+                      "properties": {
+                        "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', 'f526a384-b230-433a-b45c-95f59c4a2dec')]",
+                        "principalId": "[parameters('consolePrincipalId')]",
+                        "principalType": "ServicePrincipal"
+                      },
+                      "dependsOn": [
+                        "[resourceId('Microsoft.EventHub/namespaces', format('{0}-spill{1}', variables('spillBase'), add(range(0, parameters('spillNamespaceCount'))[range(0, parameters('spillNamespaceCount'))[copyIndex()]], 1)))]",
+                        "[resourceId('Microsoft.EventHub/namespaces', format('{0}-spill{1}', variables('spillBase'), add(range(0, parameters('spillNamespaceCount'))[range(0, parameters('spillNamespaceCount'))[copyIndex()]], 1)))]"
+                      ]
+                    },
+                    {
+                      "copy": {
+                        "name": "spillContributorRole",
+                        "count": "[length(range(0, parameters('spillNamespaceCount')))]"
+                      },
+                      "condition": "[and(not(empty(parameters('consolePrincipalId'))), not(parameters('skipRoleGrants')))]",
+                      "type": "Microsoft.Authorization/roleAssignments",
+                      "apiVersion": "2022-04-01",
+                      "scope": "[resourceId('Microsoft.EventHub/namespaces', format('{0}-spill{1}', variables('spillBase'), add(range(0, parameters('spillNamespaceCount'))[range(0, parameters('spillNamespaceCount'))[copyIndex()]], 1)))]",
+                      "name": "[guid(resourceId('Microsoft.EventHub/namespaces', format('{0}-spill{1}', variables('spillBase'), add(range(0, parameters('spillNamespaceCount'))[range(0, parameters('spillNamespaceCount'))[copyIndex()]], 1))), parameters('consolePrincipalId'), 'b24988ac-6180-42a0-ab88-20f7382dd24c')]",
+                      "properties": {
+                        "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', 'b24988ac-6180-42a0-ab88-20f7382dd24c')]",
+                        "principalId": "[parameters('consolePrincipalId')]",
+                        "principalType": "ServicePrincipal"
+                      },
+                      "dependsOn": [
+                        "[resourceId('Microsoft.EventHub/namespaces', format('{0}-spill{1}', variables('spillBase'), add(range(0, parameters('spillNamespaceCount'))[range(0, parameters('spillNamespaceCount'))[copyIndex()]], 1)))]",
+                        "[resourceId('Microsoft.EventHub/namespaces', format('{0}-spill{1}', variables('spillBase'), add(range(0, parameters('spillNamespaceCount'))[range(0, parameters('spillNamespaceCount'))[copyIndex()]], 1)))]"
+                      ]
+                    },
+                    {
+                      "copy": {
+                        "name": "spillDataReceiverRole",
+                        "count": "[length(range(0, parameters('spillNamespaceCount')))]"
+                      },
+                      "condition": "[and(not(empty(parameters('consolePrincipalId'))), not(parameters('skipRoleGrants')))]",
+                      "type": "Microsoft.Authorization/roleAssignments",
+                      "apiVersion": "2022-04-01",
+                      "scope": "[resourceId('Microsoft.EventHub/namespaces', format('{0}-spill{1}', variables('spillBase'), add(range(0, parameters('spillNamespaceCount'))[range(0, parameters('spillNamespaceCount'))[copyIndex()]], 1)))]",
+                      "name": "[guid(resourceId('Microsoft.EventHub/namespaces', format('{0}-spill{1}', variables('spillBase'), add(range(0, parameters('spillNamespaceCount'))[range(0, parameters('spillNamespaceCount'))[copyIndex()]], 1))), parameters('consolePrincipalId'), 'a638d3c7-ab3a-418d-83e6-5f17a39d4fde')]",
+                      "properties": {
+                        "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', 'a638d3c7-ab3a-418d-83e6-5f17a39d4fde')]",
+                        "principalId": "[parameters('consolePrincipalId')]",
+                        "principalType": "ServicePrincipal"
+                      },
+                      "dependsOn": [
+                        "[resourceId('Microsoft.EventHub/namespaces', format('{0}-spill{1}', variables('spillBase'), add(range(0, parameters('spillNamespaceCount'))[range(0, parameters('spillNamespaceCount'))[copyIndex()]], 1)))]",
+                        "[resourceId('Microsoft.EventHub/namespaces', format('{0}-spill{1}', variables('spillBase'), add(range(0, parameters('spillNamespaceCount'))[range(0, parameters('spillNamespaceCount'))[copyIndex()]], 1)))]"
+                      ]
+                    },
+                    {
+                      "copy": {
+                        "name": "spillAdxEhDataReceiverRole",
+                        "count": "[length(range(0, parameters('spillNamespaceCount')))]"
+                      },
+                      "condition": "[and(not(empty(parameters('adxClusterPrincipalId'))), not(parameters('skipRoleGrants')))]",
+                      "type": "Microsoft.Authorization/roleAssignments",
+                      "apiVersion": "2022-04-01",
+                      "scope": "[resourceId('Microsoft.EventHub/namespaces', format('{0}-spill{1}', variables('spillBase'), add(range(0, parameters('spillNamespaceCount'))[range(0, parameters('spillNamespaceCount'))[copyIndex()]], 1)))]",
+                      "name": "[guid(resourceId('Microsoft.EventHub/namespaces', format('{0}-spill{1}', variables('spillBase'), add(range(0, parameters('spillNamespaceCount'))[range(0, parameters('spillNamespaceCount'))[copyIndex()]], 1))), parameters('adxClusterPrincipalId'), 'a638d3c7-ab3a-418d-83e6-5f17a39d4fde')]",
+                      "properties": {
+                        "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', 'a638d3c7-ab3a-418d-83e6-5f17a39d4fde')]",
+                        "principalId": "[parameters('adxClusterPrincipalId')]",
+                        "principalType": "ServicePrincipal"
+                      },
+                      "dependsOn": [
+                        "[resourceId('Microsoft.EventHub/namespaces', format('{0}-spill{1}', variables('spillBase'), add(range(0, parameters('spillNamespaceCount'))[range(0, parameters('spillNamespaceCount'))[copyIndex()]], 1)))]",
+                        "[resourceId('Microsoft.EventHub/namespaces', format('{0}-spill{1}', variables('spillBase'), add(range(0, parameters('spillNamespaceCount'))[range(0, parameters('spillNamespaceCount'))[copyIndex()]], 1)))]"
+                      ]
+                    },
+                    {
+                      "copy": {
+                        "name": "spillAdfDataSenderRole",
+                        "count": "[length(range(0, parameters('spillNamespaceCount')))]"
+                      },
+                      "condition": "[variables('adfGrantActive')]",
+                      "type": "Microsoft.Authorization/roleAssignments",
+                      "apiVersion": "2022-04-01",
+                      "scope": "[resourceId('Microsoft.EventHub/namespaces', format('{0}-spill{1}', variables('spillBase'), add(range(0, parameters('spillNamespaceCount'))[range(0, parameters('spillNamespaceCount'))[copyIndex()]], 1)))]",
+                      "name": "[guid(resourceId('Microsoft.EventHub/namespaces', format('{0}-spill{1}', variables('spillBase'), add(range(0, parameters('spillNamespaceCount'))[range(0, parameters('spillNamespaceCount'))[copyIndex()]], 1))), format('{0}/{1}/{2}', variables('effAdfSub'), variables('effAdfRg'), parameters('adfFactoryName')), '2b629674-e913-4c01-ae53-ef4638d8f975')]",
+                      "properties": {
+                        "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '2b629674-e913-4c01-ae53-ef4638d8f975')]",
+                        "principalId": "[if(variables('adfGrantActive'), reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', variables('effAdfSub'), variables('effAdfRg')), 'Microsoft.DataFactory/factories', parameters('adfFactoryName')), '2018-06-01', 'full').identity.principalId, '')]",
+                        "principalType": "ServicePrincipal"
+                      },
+                      "dependsOn": [
+                        "[resourceId('Microsoft.EventHub/namespaces', format('{0}-spill{1}', variables('spillBase'), add(range(0, parameters('spillNamespaceCount'))[range(0, parameters('spillNamespaceCount'))[copyIndex()]], 1)))]",
+                        "[resourceId('Microsoft.EventHub/namespaces', format('{0}-spill{1}', variables('spillBase'), add(range(0, parameters('spillNamespaceCount'))[range(0, parameters('spillNamespaceCount'))[copyIndex()]], 1)))]"
+                      ]
+                    }
+                  ],
+                  "outputs": {
+                    "spillNamespaceNames": {
+                      "type": "array",
+                      "copy": {
+                        "count": "[length(range(0, parameters('spillNamespaceCount')))]",
+                        "input": "[format('{0}-spill{1}', variables('spillBase'), add(range(0, parameters('spillNamespaceCount'))[range(0, parameters('spillNamespaceCount'))[copyIndex()]], 1))]"
+                      }
+                    },
+                    "spillNamespaceIds": {
+                      "type": "array",
+                      "copy": {
+                        "count": "[length(range(0, parameters('spillNamespaceCount')))]",
+                        "input": "[resourceId('Microsoft.EventHub/namespaces', format('{0}-spill{1}', variables('spillBase'), add(range(0, parameters('spillNamespaceCount'))[range(0, parameters('spillNamespaceCount'))[copyIndex()]], 1)))]"
+                      }
+                    }
+                  }
+                }
+              },
+              "dependsOn": [
+                "adxCluster",
+                "identity",
+                "monitoring"
+              ]
             },
             "monitoring": {
               "type": "Microsoft.Resources/deployments",
