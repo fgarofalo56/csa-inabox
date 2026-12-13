@@ -26,14 +26,15 @@
  */
 
 import { NextRequest } from 'next/server';
-import { getSession, type SessionPayload } from '@/lib/auth/session';
+import { type SessionPayload } from '@/lib/auth/session';
 import { loadOwnedItem } from '@/app/api/items/_lib/item-crud';
 import { adxConfigGate, runContractQuality } from '@/lib/azure/data-quality-client';
 import { refuseContractDatabase, resolveContractDatabase } from '@/app/api/items/_lib/adx-contract-database';
 import { appendDqRun, listDqRuns, type DqRunRecord } from '@/lib/azure/dq-run-store';
 import type { DataContract, QualityExpectation } from '@/lib/dataproducts/contract';
 import type { DqRuleResult } from '@/lib/azure/data-quality-client';
-import { apiOk, apiServerError, apiUnauthorized, apiNotFound } from '@/lib/api/respond';
+import { apiOk, apiServerError, apiNotFound } from '@/lib/api/respond';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -57,11 +58,9 @@ async function resolveTarget(session: SessionPayload, workspaceId: string | unde
   return { resolved, tableName, expectations };
 }
 
-export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return apiUnauthorized();
+export const GET = withSession<{ id: string }>(async (_req: NextRequest, { session, params }) => {
 
-  const { id } = await ctx.params;
+  const { id } = params;
   const item = await loadOwnedItem(id, ITEM_TYPE, session.claims.oid);
   if (!item) return apiNotFound('data-product item not found');
 
@@ -86,13 +85,11 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string
     lastRun,
     gate: gate ? { adx: { missing: gate.missing } } : !tableName ? { table: true } : undefined,
   });
-}
+});
 
-export async function POST(_req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return apiUnauthorized();
+export const POST = withSession<{ id: string }>(async (_req: NextRequest, { session, params }) => {
 
-  const { id } = await ctx.params;
+  const { id } = params;
   const item = await loadOwnedItem(id, ITEM_TYPE, session.claims.oid);
   if (!item) return apiNotFound('data-product item not found');
 
@@ -160,4 +157,4 @@ export async function POST(_req: NextRequest, ctx: { params: Promise<{ id: strin
   } catch (e: any) {
     return apiServerError(e, 'contract quality run failed', 'contract_quality_failed');
   }
-}
+});
