@@ -43,9 +43,11 @@ import {
   FoundryAgentNotConfiguredError,
   FoundryAgentError,
 } from '@/lib/azure/foundry-agent-client';
-import { loadKustoItem, resolveDatabase, defaultDatabase } from '@/lib/azure/kusto-client';
+import { defaultDatabase } from '@/lib/azure/kusto-client';
+import { resolveDataSourceItem } from '../../../_lib/adx-data-source';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 import { apiServerError } from '@/lib/api/respond';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -55,22 +57,23 @@ const ITEM_TYPE = 'operations-agent';
 
 /**
  * Resolve the ADX (Eventhouse) database backing the agent's `eventhouse`
- * binding. The binding is normally an Eventhouse item id — load it and read its
- * resolved database. A raw database name bound directly is honored. Falls back
- * to the shared default ADX database. Always Azure-native — no Microsoft Fabric.
+ * binding, server-side. The binding is an Eventhouse / KQL database item id: the
+ * item must be authorized for the caller and in the agent's own workspace, and its
+ * database comes from its own records (`resolveDataSourceItem`). A bare database
+ * name is honoured only when it is the platform default database; any other name is refused,
+ * since `state.eventhouse` is user-writable. Always Azure-native - no Microsoft Fabric.
  */
-async function resolveEventhouseDb(binding: string, tenantId: string): Promise<string> {
+async function resolveEventhouseDb(
+  session: NonNullable<ReturnType<typeof getSession>>,
+  binding: string,
+  workspaceId: string,
+): Promise<{ ok: true; database: string } | { ok: false; status: number; error: string }> {
   const b = (binding || '').trim();
-  if (!b) return defaultDatabase();
-  for (const type of ['eventhouse', 'kql-database']) {
-    try {
-      const item = await loadKustoItem(b, type, tenantId);
-      if (item) return resolveDatabase(item);
-    } catch { /* try the next candidate type */ }
-  }
-  // A raw ADX database name was bound directly (e.g. "loomdb-default").
-  if (/^[A-Za-z0-9_-]+$/.test(b)) return b;
-  return defaultDatabase();
+  if (!b) return { ok: true, database: defaultDatabase() };
+  if (b.toLowerCase() === defaultDatabase().toLowerCase()) return { ok: true, database: defaultDatabase() };
+  const r = await resolveDataSourceItem(session, b, { workspaceId });
+  if (r.ok) return { ok: true, database: r.database };
+  return { ok: false, status: r.status, error: r.error };
 }
 
 /**
@@ -96,11 +99,9 @@ function buildConfig(state: Record<string, unknown>, eventhouseDb: string, event
   return { instructions, description: 'CSA Loom operations agent', sources };
 }
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
 
-  const { id } = await ctx.params;
+  const { id } = params;
   let body: any;
   try { body = await req.json(); } catch { return NextResponse.json({ ok: false, error: 'invalid JSON body' }, { status: 400 }); }
   const question = String(body?.question || '').trim();
@@ -151,7 +152,9 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
 
   // ── 2) Azure-native grounded turn (DEFAULT) ──
   const eventhouse = typeof state.eventhouse === 'string' ? state.eventhouse.trim() : '';
-  const db = eventhouse ? await resolveEventhouseDb(eventhouse, session.claims.oid) : defaultDatabase();
+  const bound = eventhouse ? await resolveEventhouseDb(session, eventhouse, item.workspaceId) : { ok: true as const, database: defaultDatabase() };
+  if (!bound.ok) return NextResponse.json({ ok: false, error: bound.error, needsRepick: bound.status === 409 ? true : undefined }, { status: bound.status });
+  const db = bound.database;
   const cfg = buildConfig(state, db, eventhouse);
   try {
     const ans = await chatGrounded(cfg, history, question);
@@ -167,4 +170,4 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     }
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
-}
+});

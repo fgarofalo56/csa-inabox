@@ -6,11 +6,12 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import {
-  listTables, getTableSchema, loadKustoItem, resolveDatabase, KustoError,
+  listTables, getTableSchema, loadKustoItem, KustoError,
 } from '@/lib/azure/kusto-client';
 import { kqlTableScope } from '@/lib/azure/kql-workspace-db';
 import { scopeTablesToItem } from '@/lib/editors/kql/table-scope';
 import { withSession } from '@/lib/api/route-toolkit';
+import { adxDatabaseOfLoadedItem, refuseLoadedItemDatabase } from '@/app/api/items/_lib/adx-loaded-item-db';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -19,7 +20,9 @@ export const GET = withSession<{ id: string }>(async (req: NextRequest, { sessio
 
   try {
     const item = await loadKustoItem(params.id, 'kql-database', session.claims.oid);
-    const database = resolveDatabase(item);
+    const resolvedDb = adxDatabaseOfLoadedItem(item);
+    if (!resolvedDb.ok) return refuseLoadedItemDatabase(resolvedDb);
+    const database = resolvedDb.database;
     // #5614: on the shared workspace database, THIS item's tables (friendly `displayName`, real `name`).
     const all = await listTables(database);
     const tables = item ? scopeTablesToItem(all, kqlTableScope(item, database)) : all;

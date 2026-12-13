@@ -25,7 +25,6 @@ vi.mock('@/lib/azure/kusto-client', async () => {
     executeQuery: vi.fn(),
     loadKustoItem: vi.fn(),
     saveItemState: vi.fn(),
-    resolveDatabase: vi.fn(() => 'loomdb-default'),
     defaultDatabase: vi.fn(() => 'loomdb-default'),
   };
 });

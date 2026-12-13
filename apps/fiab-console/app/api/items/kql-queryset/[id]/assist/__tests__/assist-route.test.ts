@@ -26,7 +26,7 @@ const loadKustoItemMock = vi.fn(async () => ({ id: 'qs-1', workspaceId: 'ws-1', 
 const getDatabaseSchemaJsonMock = vi.fn(async () => ({ Databases: { db1: { Tables: { Events: { OrderedColumns: [{ Name: 'ts', Type: 'datetime' }] } } } } }) as any);
 vi.mock('@/lib/azure/kusto-client', () => ({
   loadKustoItem: () => loadKustoItemMock(),
-  resolveDatabase: () => 'loomdb-default',
+  defaultDatabase: () => 'loomdb-default',
   getDatabaseSchemaJson: () => getDatabaseSchemaJsonMock(),
 }));
 

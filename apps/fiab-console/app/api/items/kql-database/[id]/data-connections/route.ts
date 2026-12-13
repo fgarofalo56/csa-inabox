@@ -41,8 +41,9 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import {
-  loadKustoItem, resolveDatabase, listTables, KustoError, type KustoItem,
+  loadKustoItem, listTables, KustoError, type KustoItem,
 } from '@/lib/azure/kusto-client';
+import { adxDatabaseOfLoadedItem, refuseLoadedItemDatabase } from '@/app/api/items/_lib/adx-loaded-item-db';
 import { itemsContainer } from '@/lib/azure/cosmos-client';
 import { eventstreamsOnSharedHub, sharedHubDataConnectionRefusal } from '@/lib/azure/eventstream-shared-hub';
 import {
@@ -151,7 +152,9 @@ async function resolveDb(id: string, oid: string): Promise<string> {
 async function resolveDbItem(id: string, oid: string): Promise<{ database: string; item: KustoItem }> {
   const item = await loadKustoItem(id, 'kql-database', oid);
   if (!item) throw new KustoError('KQL database item not found', 404);
-  return { database: resolveDatabase(item), item };
+  const resolved = adxDatabaseOfLoadedItem(item);
+  if (!resolved.ok) throw new KustoError(resolved.error, resolved.status);
+  return { database: resolved.database, item };
 }
 
 /** The eventstream items of a workspace, with their stored state (placement is derived from it). */
@@ -209,7 +212,9 @@ export const GET = withSession<{ id: string }>(async (req: NextRequest, { sessio
   try {
     const item = await loadKustoItem(params.id, 'kql-database', session.claims.oid);
     if (!item) return NextResponse.json({ ok: false, error: 'not found' }, { status: 404 });
-    const database = resolveDatabase(item);
+    const resolved = adxDatabaseOfLoadedItem(item);
+    if (!resolved.ok) return refuseLoadedItemDatabase(resolved);
+    const database = resolved.database;
 
     // Existing data connections on this database (real ARM list).
     const connections = (await listDataConnections(database)).map(flattenConnection);

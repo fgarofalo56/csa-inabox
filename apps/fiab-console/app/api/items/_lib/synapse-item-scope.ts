@@ -159,7 +159,7 @@ function scoped(name: string): SynapseScopedDatabase {
  * Item types whose Cosmos `state` names a Synapse SQL database this workspace
  * owns. Kept explicit (rather than "every item") so an unrelated item type
  * cannot widen a workspace's Synapse scope by happening to carry a `database`
- * field — the same rule `ADX_BACKED_ITEM_TYPES` states for ADX.
+ * field. (ADX scope no longer uses a type list: it is the item's own resolved database, see `workspaceAdxScope`.)
  */
 const SYNAPSE_BACKED_ITEM_TYPES = [
   'warehouse',

@@ -2453,7 +2453,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 
 ## Authorization resolvers (derived)
 
-213 function(s) across 98 module(s) reach an owner / workspace-ACL
+214 function(s) across 98 module(s) reach an owner / workspace-ACL
 decision. Derived by `scripts/ci/_route-auth-scope.mjs` from the seeds above —
 nothing here is hand-maintained. A change to this list in a diff means the
 authorization surface moved.
@@ -2461,7 +2461,7 @@ authorization surface moved.
 | Module | Resolvers |
 | --- | --- |
 | `apps/fiab-console/app/api/admin/workspaces/[id]/networking/_gate.ts` | `authorizeNetworking` |
-| `apps/fiab-console/app/api/adx/_shared.ts` | `guardAdxRequest` |
+| `apps/fiab-console/app/api/adx/_shared.ts` | `guardAdxRequest`, `resolveAdxItemDatabase` |
 | `apps/fiab-console/app/api/data-products/_lib/access-gate.ts` | `resolveDataProductDataAccess` |
 | `apps/fiab-console/app/api/deployment-pipelines/loom/_lib/pipeline-store.ts` | `loadPipeline`, `ownedWorkspace` |
 | `apps/fiab-console/app/api/git-integration/_lib/ctx.ts` | `loadGitCtx` |

@@ -171,7 +171,7 @@ function scoped(name: string): AdxScopedDatabase {
  *
  * The key differs per family because the editors persist it differently:
  *   `state.database`      — graph-model (the "Target ADX database" field)
- *   `state.databaseName`  — the kql-database family (what `resolveDatabase` reads)
+ *   `state.databaseName`  — the kql-database family (read by `resolveItemDatabase`)
  *   `state.provisioning.secondaryIds.database` / `.resourceId`
  *                         — an app-install provisioned dedicated database
  * Falls back to the env-pinned default DB, which is what every ADX route in the

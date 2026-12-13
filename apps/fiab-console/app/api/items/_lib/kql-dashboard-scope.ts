@@ -66,7 +66,7 @@ export async function resolveDashboardSources(
  * The database a dashboard's tiles WITHOUT a data source run on, resolved
  * server-side from the dashboard's own records: `resolveItemDatabase` (provisioning
  * receipt, or a stored name only when the server derived it), and never the
- * permissive `resolveDatabase`. A stored database name the server did not record
+ * permissive resolver this replaced. A stored database name the server did not record
  * (or another workspace's) is not honoured: the result is the guided `needsRepick`
  * state (409). A dashboard that declares nothing borrows the database of an
  * authorized same-workspace KQL item (the bundle-install sibling, preferring the

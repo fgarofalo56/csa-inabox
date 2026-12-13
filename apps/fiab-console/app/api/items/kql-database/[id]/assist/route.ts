@@ -33,7 +33,8 @@ import {
   NoAoaiDeploymentError,
 } from '@/lib/azure/copilot-orchestrator';
 import { aoaiChat } from '@/lib/azure/aoai-chat-client';
-import { loadKustoItem, resolveDatabase } from '@/lib/azure/kusto-client';
+import { loadKustoItem } from '@/lib/azure/kusto-client';
+import { adxDatabaseOfLoadedItem, refuseLoadedItemDatabase } from '@/app/api/items/_lib/adx-loaded-item-db';
 import { scopeAdxDatabase } from '../../../_lib/adx-item-scope';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 import { KQL_COPILOT_PERSONA, injectSchema } from '@/lib/azure/copilot-personas-kql';
@@ -114,7 +115,9 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
   // #5614: a caller-named database is admitted only if it is bound to this item's
   // OWN workspace (it used to be trusted as sent, which on a workspace-shared
   // cluster reads another workspace's schema).
-  let database = resolveDatabase(item);
+  const ownDb = adxDatabaseOfLoadedItem(item);
+  if (!ownDb.ok) return refuseLoadedItemDatabase(ownDb);
+  let database: string = ownDb.database;
   const askedDb = body?.database ? String(body.database).trim() : '';
   if (askedDb && askedDb !== database) {
     const scoped = await scopeAdxDatabase(item as unknown as WorkspaceItem, askedDb);

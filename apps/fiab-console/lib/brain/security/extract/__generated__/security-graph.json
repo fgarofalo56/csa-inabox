@@ -10403,13 +10403,13 @@
           }
         },
         {
-          "id": "sec:verdict-call:apps/fiab-console/app/api/adx/anomaly/route.ts#POST:requireTenantAdmin:91",
+          "id": "sec:verdict-call:apps/fiab-console/app/api/adx/anomaly/route.ts#POST:requireTenantAdmin:94",
           "kind": "verdict-call",
           "provenance": "declared",
           "label": "POST /api/adx/anomaly -> requireTenantAdmin",
           "facet": {
             "kind": "verdict-call",
-            "callSite": "POST /api/adx/anomaly:91",
+            "callSite": "POST /api/adx/anomaly:94",
             "symbol": "requireTenantAdmin",
             "returnsVerdictUnion": true,
             "pathsToPrivilegedSink": 0,
@@ -48936,9 +48936,9 @@
           "provenance": "declared"
         },
         {
-          "id": "sec-edge:calls:sec:authorizer:apps/fiab-console/app/api/adx/anomaly/route.ts#POST->sec:verdict-call:apps/fiab-console/app/api/adx/anomaly/route.ts#POST:requireTenantAdmin:91",
+          "id": "sec-edge:calls:sec:authorizer:apps/fiab-console/app/api/adx/anomaly/route.ts#POST->sec:verdict-call:apps/fiab-console/app/api/adx/anomaly/route.ts#POST:requireTenantAdmin:94",
           "from": "sec:authorizer:apps/fiab-console/app/api/adx/anomaly/route.ts#POST",
-          "to": "sec:verdict-call:apps/fiab-console/app/api/adx/anomaly/route.ts#POST:requireTenantAdmin:91",
+          "to": "sec:verdict-call:apps/fiab-console/app/api/adx/anomaly/route.ts#POST:requireTenantAdmin:94",
           "kind": "calls",
           "provenance": "declared"
         },
@@ -51324,7 +51324,7 @@
           "deployedAs": "loom-console"
         },
         {
-          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/adx/anomaly/route.ts#POST:requireTenantAdmin:91",
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/adx/anomaly/route.ts#POST:requireTenantAdmin:94",
           "codeModuleId": "code:apps/fiab-console/app/api/adx/anomaly/route.ts",
           "deployedAs": "loom-console"
         },

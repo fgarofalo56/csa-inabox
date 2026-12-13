@@ -31,11 +31,12 @@
  */
 
 import { NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import {
   getDatabaseSchemaJson, listMaterializedViews, listFunctions,
-  loadKustoItem, resolveDatabase, KustoError,
+  loadKustoItem, KustoError,
 } from '@/lib/azure/kusto-client';
+import { adxDatabaseOfLoadedItem, refuseLoadedItemDatabase } from '@/app/api/items/_lib/adx-loaded-item-db';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -70,13 +71,13 @@ function normType(t: unknown): string {
     .toLowerCase();
 }
 
-export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession<{ id: string }>(async (_req: Request, { session, params }) => {
 
   try {
-    const item = await loadKustoItem((await ctx.params).id, 'kql-database', session.claims.oid);
-    const database = resolveDatabase(item);
+    const item = await loadKustoItem(params.id, 'kql-database', session.claims.oid);
+    const resolvedDb = adxDatabaseOfLoadedItem(item);
+    if (!resolvedDb.ok) return refuseLoadedItemDatabase(resolvedDb);
+    const database = resolvedDb.database;
 
     const [schemaJson, materializedViews, functionsList] = await Promise.all([
       getDatabaseSchemaJson(database).catch(() => null),
@@ -133,7 +134,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
     const fnBodies = new Map<string, string>();
     const functions: GraphNode[] = Object.values(dbEntry?.Functions || {}).map((f: any) => {
       const name = String(f.Name);
-      const params = paramByName.get(name)
+      const queryParams = paramByName.get(name)
         ?? (typeof f.Parameters === 'string' ? f.Parameters : '')
         ?? '';
       fnBodies.set(name, String(f.Body || ''));
@@ -141,7 +142,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
         id: `function:${name}`,
         kind: 'function' as const,
         name,
-        parameters: params || undefined,
+        parameters: queryParams || undefined,
         folder: typeof f.Folder === 'string' ? f.Folder : undefined,
       };
     });
@@ -214,4 +215,4 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
     const status = e instanceof KustoError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e), body: e?.body }, { status });
   }
-}
+});

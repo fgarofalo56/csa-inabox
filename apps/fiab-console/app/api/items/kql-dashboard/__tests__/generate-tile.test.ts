@@ -25,7 +25,6 @@ vi.mock('@/lib/azure/kusto-client', async () => {
     loadKustoItem: vi.fn(),
     getDatabaseSchemaJson: vi.fn(),
     listTables: vi.fn(async () => []),
-    resolveDashboardDatabase: vi.fn(async () => 'loomdb-default'),
     kustoConfigGate: vi.fn(() => null),
   };
 });

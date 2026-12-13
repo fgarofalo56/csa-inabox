@@ -9,9 +9,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth/session';
 import {
-  loadKustoItem, saveItemState, resolveDatabase, defaultDatabase, KustoError,
+  loadKustoItem, saveItemState, defaultDatabase, KustoError,
   laConfigGate, laProxyClusterUri, laWorkspaceName,
 } from '@/lib/azure/kusto-client';
+import { adxDatabaseOfLoadedItem, refuseLoadedItemDatabase } from '@/app/api/items/_lib/adx-loaded-item-db';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -42,12 +44,12 @@ function sanitizeQueries(input: any): SavedQuery[] {
     .slice(0, 200);
 }
 
-export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession<{ id: string }>(async (_req: NextRequest, { session, params }) => {
   try {
-    const item = await loadKustoItem((await ctx.params).id, 'kql-queryset', session.claims.oid);
+    const item = await loadKustoItem(params.id, 'kql-queryset', session.claims.oid);
     if (!item) return NextResponse.json({ ok: false, error: 'not found' }, { status: 404 });
+    const resolvedDb = adxDatabaseOfLoadedItem(item);
+    if (!resolvedDb.ok) return refuseLoadedItemDatabase(resolvedDb);
     let queries: SavedQuery[] = Array.isArray(item.state?.queries) ? item.state!.queries : [];
     // Fall back to app-install starter content so a bundle-installed queryset
     // opens with its starter queries instead of empty. A KQL-DB/queryset bundle
@@ -74,7 +76,7 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string
       ok: true,
       displayName: item.displayName,
       workspaceId: item.workspaceId,
-      database: resolveDatabase(item),
+      database: resolvedDb.database,
       defaultDatabase: defaultDatabase(),
       queries,
       // Cross-service source binder — the editor uses these to render the
@@ -88,7 +90,7 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string
     const status = e instanceof KustoError ? e.status : 500;
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status });
   }
-}
+});
 
 async function save(req: NextRequest, ctx: { params: { id: string } }) {
   const session = getSession();
