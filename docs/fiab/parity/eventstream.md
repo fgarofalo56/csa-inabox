@@ -157,7 +157,7 @@ which both the auto-bind provider (`eventstreamAutoBind`) and the stand-up
     `LOOM_EVENTHUB_SPILL_NAMESPACES` (single-sub: `admin-plane/main.bicep`; DLZ
     attach: `hub-console-dlz-env.bicep`). For an ADOPTED namespace that Loom
     owns (resource group `rg-csa-loom-*`, or adopt `eventhubs.extra.spill` =
-    `"true"`) the admin plane deploys them via
+    `"true"`; `"false"` opts out) the admin plane deploys them via
     `modules/admin-plane/eventhubs-spill-adopted.bicep` (#5614 5c); a
     customer-owned adopted namespace gets none. See ADR 0013.
   - **Exhaustion** returns a classified 409 `eventhubs_capacity_exhausted` (a

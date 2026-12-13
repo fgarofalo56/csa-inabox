@@ -6,7 +6,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.47.16.16243",
-      "templateHash": "15241375483913393034"
+      "templateHash": "15968331389777040149"
     }
   },
   "definitions": {
@@ -231,7 +231,7 @@
           ],
           "output": {
             "type": "bool",
-            "value": "[and(and(not(empty(parameters('ns'))), greaterOrEquals(parameters('count'), 1)), or(startsWith(toLower(parameters('rg')), 'rg-csa-loom-'), equals(toLower(parameters('spillOptIn')), 'true')))]"
+            "value": "[and(and(and(not(empty(parameters('ns'))), greaterOrEquals(parameters('count'), 1)), not(equals(toLower(parameters('spillOptIn')), 'false'))), or(startsWith(toLower(parameters('rg')), 'rg-csa-loom-'), equals(toLower(parameters('spillOptIn')), 'true')))]"
           }
         }
       }
@@ -2724,7 +2724,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.47.16.16243",
-              "templateHash": "8842889450661343568"
+              "templateHash": "7304022712461049125"
             }
           },
           "definitions": {
@@ -6137,6 +6137,15 @@
                     "value": "[reference('identity').outputs.uamiConsolePrincipalId.value]"
                   },
                   "adxClusterPrincipalId": "[if(and(parameters('adxEnabled'), empty(parameters('existingAdxClusterName'))), createObject('value', reference('adxCluster').outputs.clusterPrincipalId.value), createObject('value', ''))]",
+                  "adfFactoryName": {
+                    "value": "[variables('existingAdfFactory')]"
+                  },
+                  "adfFactoryRg": {
+                    "value": "[variables('effAdfRg')]"
+                  },
+                  "adfFactorySub": {
+                    "value": "[variables('byoAdfSub')]"
+                  },
                   "workspaceId": {
                     "value": "[reference('monitoring').outputs.lawId.value]"
                   },
@@ -6154,7 +6163,7 @@
                     "_generator": {
                       "name": "bicep",
                       "version": "0.47.16.16243",
-                      "templateHash": "3413582518800777183"
+                      "templateHash": "7588370208043738955"
                     }
                   },
                   "parameters": {
@@ -6202,6 +6211,27 @@
                         "description": "ADX cluster system-assigned MI principal ID — Event Hubs Data Receiver so KQL data connections can read a hub placed in a spill namespace. Empty skips it."
                       }
                     },
+                    "adfFactoryName": {
+                      "type": "string",
+                      "defaultValue": "",
+                      "metadata": {
+                        "description": "Name of the ADOPTED Data Factory whose system-assigned MI gets Event Hubs Data Sender on each spill namespace (CDC sources). Empty skips the grant."
+                      }
+                    },
+                    "adfFactoryRg": {
+                      "type": "string",
+                      "defaultValue": "",
+                      "metadata": {
+                        "description": "Resource group of the adopted Data Factory. Empty = this module's resource group."
+                      }
+                    },
+                    "adfFactorySub": {
+                      "type": "string",
+                      "defaultValue": "",
+                      "metadata": {
+                        "description": "Subscription of the adopted Data Factory. Empty = the deployment subscription."
+                      }
+                    },
                     "workspaceId": {
                       "type": "string",
                       "defaultValue": "",
@@ -6225,7 +6255,10 @@
                     }
                   },
                   "variables": {
-                    "spillBase": "[if(lessOrEquals(add(length(parameters('mainNamespaceName')), 7), 50), parameters('mainNamespaceName'), format('{0}{1}', take(parameters('mainNamespaceName'), 35), take(uniqueString(parameters('mainNamespaceName')), 6)))]"
+                    "spillBase": "[if(lessOrEquals(add(length(parameters('mainNamespaceName')), 7), 50), parameters('mainNamespaceName'), format('{0}{1}', take(parameters('mainNamespaceName'), 35), take(uniqueString(parameters('mainNamespaceName')), 6)))]",
+                    "adfGrantActive": "[and(not(empty(parameters('adfFactoryName'))), not(parameters('skipRoleGrants')))]",
+                    "effAdfRg": "[if(not(empty(parameters('adfFactoryRg'))), parameters('adfFactoryRg'), resourceGroup().name)]",
+                    "effAdfSub": "[if(not(empty(parameters('adfFactorySub'))), parameters('adfFactorySub'), subscription().subscriptionId)]"
                   },
                   "resources": [
                     {
@@ -6386,6 +6419,26 @@
                       "properties": {
                         "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', 'a638d3c7-ab3a-418d-83e6-5f17a39d4fde')]",
                         "principalId": "[parameters('adxClusterPrincipalId')]",
+                        "principalType": "ServicePrincipal"
+                      },
+                      "dependsOn": [
+                        "[resourceId('Microsoft.EventHub/namespaces', format('{0}-spill{1}', variables('spillBase'), add(range(0, parameters('spillNamespaceCount'))[range(0, parameters('spillNamespaceCount'))[copyIndex()]], 1)))]",
+                        "[resourceId('Microsoft.EventHub/namespaces', format('{0}-spill{1}', variables('spillBase'), add(range(0, parameters('spillNamespaceCount'))[range(0, parameters('spillNamespaceCount'))[copyIndex()]], 1)))]"
+                      ]
+                    },
+                    {
+                      "copy": {
+                        "name": "spillAdfDataSenderRole",
+                        "count": "[length(range(0, parameters('spillNamespaceCount')))]"
+                      },
+                      "condition": "[variables('adfGrantActive')]",
+                      "type": "Microsoft.Authorization/roleAssignments",
+                      "apiVersion": "2022-04-01",
+                      "scope": "[resourceId('Microsoft.EventHub/namespaces', format('{0}-spill{1}', variables('spillBase'), add(range(0, parameters('spillNamespaceCount'))[range(0, parameters('spillNamespaceCount'))[copyIndex()]], 1)))]",
+                      "name": "[guid(resourceId('Microsoft.EventHub/namespaces', format('{0}-spill{1}', variables('spillBase'), add(range(0, parameters('spillNamespaceCount'))[range(0, parameters('spillNamespaceCount'))[copyIndex()]], 1))), format('{0}/{1}/{2}', variables('effAdfSub'), variables('effAdfRg'), parameters('adfFactoryName')), '2b629674-e913-4c01-ae53-ef4638d8f975')]",
+                      "properties": {
+                        "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '2b629674-e913-4c01-ae53-ef4638d8f975')]",
+                        "principalId": "[if(variables('adfGrantActive'), reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', variables('effAdfSub'), variables('effAdfRg')), 'Microsoft.DataFactory/factories', parameters('adfFactoryName')), '2018-06-01', 'full').identity.principalId, '')]",
                         "principalType": "ServicePrincipal"
                       },
                       "dependsOn": [

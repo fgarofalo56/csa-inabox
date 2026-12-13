@@ -2372,6 +2372,10 @@ module eventHubsSpillAdopted 'eventhubs-spill-adopted.bicep' = if (eventHubSpill
     spillNamespaceCount: loomEventHubSpillNamespaceCount
     consolePrincipalId: identity.outputs.uamiConsolePrincipalId
     adxClusterPrincipalId: (adxEnabled && empty(existingAdxClusterName)) ? adxCluster!.outputs.clusterPrincipalId : ''
+    // The ADOPTED factory (adopt.adf) gets Data Sender, resolved cross-sub in the module.
+    adfFactoryName: existingAdfFactory
+    adfFactoryRg: effAdfRg
+    adfFactorySub: byoAdfSub
     workspaceId: monitoring.outputs.lawId
     skipRoleGrants: skipRoleGrants
     complianceTags: complianceTags

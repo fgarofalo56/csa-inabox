@@ -62,17 +62,19 @@ resource exists only when a user explicitly opts in.** The binding rule is
   - **Adopted namespaces (#5614 5c).** A tenant-topology deploy adopts its
     namespace, so the landing-zone module never runs. The admin plane
     (`modules/admin-plane/eventhubs-spill-adopted.bicep`) deploys the spill
-    namespaces beside the adopted one (same subscription, resource group and
-    region; Standard, Entra-only, public access Disabled, private endpoint in
-    the hub PE subnet with the servicebus DNS zone group, Console UAMI and ADX
-    grants; fixed 1 TU, auto-inflate off). Decision, "Loom-owned": the adopted
+    namespaces beside the adopted one (same subscription and resource group;
+    region = the adopted namespace's, which discovery records as
+    `eventhubs.extra.location`, falling back to the hub region when it was not
+    measured). Standard, Entra-only, public access Disabled, private endpoint in
+    the hub PE subnet with the servicebus DNS zone group, Console UAMI, ADX and
+    adopted-ADF (Data Sender, resolved cross-subscription from `adopt.adf`)
+    grants; fixed 1 TU, auto-inflate off. Decision, "Loom-owned": the adopted
     namespace's resource group matches `rg-csa-loom-*`, or the adopt entry sets
-    `eventhubs.extra.spill` to `"true"`. A customer-owned namespace gets no spill
-    namespace (`deploy-integrity.md` R5: no silent resources beside a
-    customer's namespace) and `LOOM_EVENTHUB_SPILL_NAMESPACES` stays empty; the
-    exhaustion error then says so. Not granted for adopted spill: the ADF
-    factory Data Sender role (no DLZ ADF module in the tenant topology).
-    `eventhubs.extra.location` sets the region when it differs from the hub's.
+    `eventhubs.extra.spill` to `"true"`; `"false"` opts out even in an
+    `rg-csa-loom-*` group. A customer-owned namespace gets no spill namespace
+    (`deploy-integrity.md` R5: no silent resources beside a customer's
+    namespace) and `LOOM_EVENTHUB_SPILL_NAMESPACES` stays empty; the exhaustion
+    error then says so. With no adopted factory the ADF grant is skipped.
 - Dedicated opt-in: a hub of the item's own.
 
 **KQL database (ADX).**

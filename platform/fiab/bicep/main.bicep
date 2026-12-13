@@ -654,9 +654,11 @@ func adoptExtra(a object, k string, f string) string => adoptMode(a, k) == 'adop
 // at all, (b) spill is enabled (count >= 1), and (c) the namespace is Loom-owned: its
 // resource group follows the Loom naming `rg-csa-loom-*` (every Loom-provisioned DLZ
 // lands in one), OR the adopt entry opts in explicitly with extra.spill = "true"
-// (case-insensitive). An adopted entry with NO resource group is never owned.
+// (case-insensitive). extra.spill = "false" OPTS OUT even in an rg-csa-loom-* group
+// (brownfield R5: a customer who named their RG that way can still decline). An adopted
+// entry with NO resource group is never owned.
 func eventHubSpillBesideAdopted(ns string, rg string, spillOptIn string, count int) bool =>
-  !empty(ns) && count >= 1 && (startsWith(toLower(rg), 'rg-csa-loom-') || toLower(spillOptIn) == 'true')
+  !empty(ns) && count >= 1 && toLower(spillOptIn) != 'false' && (startsWith(toLower(rg), 'rg-csa-loom-') || toLower(spillOptIn) == 'true')
 
 // The 36 former scalars, now DERIVED from the plan. Every downstream reference
 // (the byoExisting bag, the admin-plane invocation, the Console env wiring) is

@@ -166,6 +166,13 @@ test('CUSTOMER-OWNED adopted namespace => NO spill (deploy-integrity R5), unless
   // Positive pair: the explicit opt-in is what turns it on, so this is not an always-false function.
   assert.equal(decide(ADOPTED, 'rg-corp-eventing', 'true', 1), true);
   assert.equal(decide(ADOPTED, 'rg-corp-eventing', 'TRUE', 1), true);
+  // OPT-OUT: a customer whose RG happens to be named rg-csa-loom-* can decline with spill=false.
+  // Breaking input: the pre-rework function (no opt-out) returns true here.
+  assert.equal(decide(ADOPTED, 'rg-csa-loom-dlz-default-centralus', 'false', 1), false);
+  assert.equal(decide(ADOPTED, 'rg-csa-loom-dlz-default-centralus', 'FALSE', 1), false);
+  // Positive pair: the same rg with the opt-in unset / "true" still spills.
+  assert.equal(decide(ADOPTED, 'rg-csa-loom-dlz-default-centralus', '', 1), true);
+  assert.equal(decide(ADOPTED, 'rg-csa-loom-dlz-default-centralus', 'true', 1), true);
   // A prefix that merely CONTAINS the Loom name is not Loom-owned.
   assert.equal(decide(ADOPTED, 'corp-rg-csa-loom-x', '', 1), false);
 });
@@ -213,7 +220,24 @@ test('the spill module is deployed ONLY under that variable, at the adopted name
   for (const g of ['f526a384-b230-433a-b45c-95f59c4a2dec', 'b24988ac-6180-42a0-ab88-20f7382dd24c', 'a638d3c7-ab3a-418d-83e6-5f17a39d4fde']) {
     assert.ok(roleGuids.some((r) => r.includes(g)), `spill namespaces must carry role ${g}`);
   }
-  assert.equal(roleGuids.length, 4, 'three Console grants + one ADX receiver, nothing extra');
+  assert.equal(roleGuids.length, 5, 'three Console grants + ADX receiver + ADF Data Sender, nothing extra');
+});
+
+test('the ADOPTED ADF factory MI gets Event Hubs Data Sender on every spill namespace (CDC sources)', () => {
+  // Breaking input: the module without spillAdfDataSenderRole (the review round 1 blocker):
+  // no assignment carries 2b629674-..., and CDC pipelines 403 writing to a spill hub.
+  const m = admin.resources.eventHubsSpillAdopted;
+  const res = m.properties.template.resources;
+  const sender = res.filter((r) => r.type === 'Microsoft.Authorization/roleAssignments'
+    && String(r.properties.roleDefinitionId).includes('2b629674-e913-4c01-ae53-ef4638d8f975'));
+  assert.equal(sender.length, 1, 'exactly one (looped) Data Sender assignment');
+  assert.ok(sender[0].copy, 'looped over every spill namespace');
+  // Conditional on a factory being named: with none there is nothing to grant to (no grant, no lookup).
+  assert.match(sender[0].condition, /adfGrantActive|adfFactoryName/);
+  // The principal is the FACTORY's system-assigned identity, resolved from the adopted coordinates.
+  assert.match(JSON.stringify(sender[0].properties.principalId), /Microsoft\.DataFactory\/factories/);
+  // The admin plane feeds it the adopted factory (adopt.adf), not an empty string.
+  assert.match(JSON.stringify(m.properties.parameters.adfFactoryName), /existingAdfFactory/);
 });
 
 test('each spill namespace gets a private endpoint AND the servicebus DNS zone group (no dangling PE)', () => {

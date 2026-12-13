@@ -24,10 +24,16 @@
 // byte-identical; admin-plane/main.bicep derives the same names for
 // LOOM_EVENTHUB_SPILL_NAMESPACES.
 //
-// NOT GRANTED HERE: the ADF factory MI Data Sender grant that landing-zone spill
-// namespaces carry. A tenant-topology adopt has no DLZ ADF module to read the
-// factory principal from; CDC-source eventstreams whose hub lands in a spill
-// namespace need that grant added by the operator (documented in the migration doc).
+// ADF GRANT. landing-zone spill namespaces carry an Event Hubs Data Sender grant for the
+// ADF factory MI (CDC source pipelines write to the item's recorded namespace). Here the
+// factory is the ADOPTED one (adopt.adf -> adfFactoryName/Rg/Sub), whose system-assigned
+// principal is resolved cross-subscription with an `existing` lookup, exactly as
+// adf-keyvault-rbac.bicep does. No adopted factory => the grant is skipped (nothing to
+// grant to) and CDC sources then have no factory identity on the spill namespaces.
+//
+// REGION. Spill is created in `location` (the adopted namespace's region when discovery
+// measured it, adopt eventhubs.extra.location; else the hub region) in the adopted
+// namespace's subscription and resource group.
 
 targetScope = 'resourceGroup'
 
@@ -52,6 +58,15 @@ param consolePrincipalId string = ''
 
 @description('ADX cluster system-assigned MI principal ID — Event Hubs Data Receiver so KQL data connections can read a hub placed in a spill namespace. Empty skips it.')
 param adxClusterPrincipalId string = ''
+
+@description('Name of the ADOPTED Data Factory whose system-assigned MI gets Event Hubs Data Sender on each spill namespace (CDC sources). Empty skips the grant.')
+param adfFactoryName string = ''
+
+@description('Resource group of the adopted Data Factory. Empty = this module\'s resource group.')
+param adfFactoryRg string = ''
+
+@description('Subscription of the adopted Data Factory. Empty = the deployment subscription.')
+param adfFactorySub string = ''
 
 @description('Log Analytics workspace ID for diagnostic settings. Empty skips them.')
 param workspaceId string = ''
@@ -149,6 +164,30 @@ resource spillAdxEhDataReceiverRole 'Microsoft.Authorization/roleAssignments@202
     // Azure Event Hubs Data Receiver
     roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', 'a638d3c7-ab3a-418d-83e6-5f17a39d4fde')
     principalId: adxClusterPrincipalId
+    principalType: 'ServicePrincipal'
+  }
+}]
+
+// ADF factory MI -> Azure Event Hubs Data Sender on every spill namespace (mirror of
+// landing-zone/eventhubs.bicep spillAdfDataSenderRole; same role GUID). The assignment
+// NAME is seeded from the factory's ADDRESS because the principalId is only known at
+// deploy time (BCP120) - the same device as adf-keyvault-rbac.bicep.
+var adfGrantActive = !empty(adfFactoryName) && !skipRoleGrants
+var effAdfRg = !empty(adfFactoryRg) ? adfFactoryRg : resourceGroup().name
+var effAdfSub = !empty(adfFactorySub) ? adfFactorySub : subscription().subscriptionId
+
+resource adfFactory 'Microsoft.DataFactory/factories@2018-06-01' existing = if (adfGrantActive) {
+  name: adfFactoryName
+  scope: resourceGroup(effAdfSub, effAdfRg)
+}
+
+resource spillAdfDataSenderRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = [for i in range(0, spillNamespaceCount): if (adfGrantActive) {
+  scope: spillNs[i]
+  name: guid(spillNs[i].id, '${effAdfSub}/${effAdfRg}/${adfFactoryName}', '2b629674-e913-4c01-ae53-ef4638d8f975')
+  properties: {
+    // Azure Event Hubs Data Sender
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '2b629674-e913-4c01-ae53-ef4638d8f975')
+    principalId: adfGrantActive ? adfFactory!.identity.principalId : ''
     principalType: 'ServicePrincipal'
   }
 }]
