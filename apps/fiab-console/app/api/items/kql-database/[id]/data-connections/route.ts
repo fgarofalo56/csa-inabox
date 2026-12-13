@@ -139,7 +139,11 @@ function armError(e: unknown): NextResponse {
     return NextResponse.json({ ok: false, error: e.message }, { status: e.status >= 400 && e.status < 600 ? e.status : 502 });
   }
   if (e instanceof KustoError) {
-    return NextResponse.json({ ok: false, error: e.message }, { status: e.status });
+    // A refusal from the item's database resolution keeps its `needsRepick` flag.
+    return NextResponse.json(
+      { ok: false, error: e.message, ...(e instanceof RepickError ? { needsRepick: true } : {}) },
+      { status: e.status },
+    );
   }
   const msg = (e as any)?.message || String(e);
   return NextResponse.json({ ok: false, error: msg }, { status: 502 });
@@ -153,8 +157,15 @@ async function resolveDbItem(id: string, oid: string): Promise<{ database: strin
   const item = await loadKustoItem(id, 'kql-database', oid);
   if (!item) throw new KustoError('KQL database item not found', 404);
   const resolved = adxDatabaseOfLoadedItem(item);
-  if (!resolved.ok) throw new KustoError(resolved.error, resolved.status);
+  if (!resolved.ok) {
+    throw resolved.status === 409 ? new RepickError(resolved.error) : new KustoError(resolved.error, resolved.status);
+  }
   return { database: resolved.database, item };
+}
+
+/** The item's database could not be resolved from its records (409, `needsRepick`). */
+class RepickError extends KustoError {
+  constructor(message: string) { super(message, 409); }
 }
 
 /** The eventstream items of a workspace, with their stored state (placement is derived from it). */

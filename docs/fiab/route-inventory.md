@@ -1530,11 +1530,11 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `items/kql-database/[id]/assist/route.ts` | POST | owner-scoped | ● | ADX, AML, ARM, Azure AI Services, Azure Cache for Redis, Azure OpenAI, Cosmos, Managed Identity |
 | `items/kql-database/[id]/data-connections/route.ts` | GET POST DELETE | owner-scoped | ● | ADX, ARM, Cosmos, Event Hubs, IoT Hub, Managed Identity, Resource Graph |
 | `items/kql-database/[id]/dedicated-db/route.ts` | GET POST | owner-scoped |  | ADX, ARM, Cosmos, Managed Identity, Microsoft Graph |
-| `items/kql-database/[id]/follower/route.ts` | GET POST DELETE | owner-scoped |  | ADX, ARM, Cosmos, Resource Graph |
+| `items/kql-database/[id]/follower/route.ts` | GET POST DELETE | owner-scoped |  | ADX, ARM, Cosmos, Managed Identity, Resource Graph |
 | `items/kql-database/[id]/query/route.ts` | POST | owner-scoped |  | AAS, ADX, ARM, Azure Cache for Redis, Azure SQL, Azure Storage, Cosmos, Managed Identity, Microsoft Graph, Power BI |
-| `items/kql-database/[id]/route.ts` | GET | owner-scoped |  | ADX, ARM, Cosmos, Managed Identity |
-| `items/kql-database/[id]/schema-graph/route.ts` | GET | owner-scoped |  | ADX, ARM, Cosmos, Managed Identity |
-| `items/kql-database/[id]/tables/route.ts` | GET | owner-scoped |  | ADX, ARM, Cosmos, Managed Identity |
+| `items/kql-database/[id]/route.ts` | GET | owner-scoped |  | ADX, ARM, Cosmos, Managed Identity, Microsoft Graph |
+| `items/kql-database/[id]/schema-graph/route.ts` | GET | owner-scoped |  | ADX, ARM, Cosmos, Managed Identity, Microsoft Graph |
+| `items/kql-database/[id]/tables/route.ts` | GET | owner-scoped |  | ADX, ARM, Cosmos, Managed Identity, Microsoft Graph |
 | `items/kql-queryset/[id]/assist/route.ts` | POST | owner-scoped | ● | ADX, AML, ARM, Azure AI Services, Azure Cache for Redis, Azure OpenAI, Cosmos, Managed Identity |
 | `items/kql-queryset/[id]/route.ts` | GET POST PUT | owner-scoped | ● | Azure Monitor, Cosmos |
 | `items/kql-queryset/[id]/run/route.ts` | POST | owner-scoped | ● | ADX, ARM, Azure Cache for Redis, Cosmos, Managed Identity, Microsoft Graph |
@@ -1661,7 +1661,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `items/operations-agent/[id]/deploy/route.ts` | POST | owner-scoped | ● | AI Foundry, ARM, Azure Monitor, Cosmos, Microsoft Graph |
 | `items/operations-agent/[id]/route.ts` | GET PATCH DELETE | owner-scoped |  | AI Search, ARM, Cosmos, Microsoft Graph, Purview |
 | `items/operations-agent/[id]/rules/route.ts` | GET POST DELETE | owner-scoped | ● | ADX, ARM, Azure Monitor, Cosmos, Log Analytics, Managed Identity, Microsoft Graph |
-| `items/operations-agent/[id]/run/route.ts` | POST | owner-scoped |  | AAS, ADX, AI Foundry, AI Search, AML, ARM, Azure AI Services, Azure Cache for Redis, Azure OpenAI, Azure SQL, Container Apps, Cosmos, Managed Identity, Microsoft Graph, Synapse SQL |
+| `items/operations-agent/[id]/run/route.ts` | POST | owner-scoped |  | AAS, ADF, ADX, AI Foundry, AI Search, AML, ARM, Azure AI Services, Azure Cache for Redis, Azure OpenAI, Azure SQL, Container Apps, Cosmos, Managed Identity, Microsoft Graph, Synapse SQL |
 | `items/paginated-report/[id]/definition/route.ts` | GET PUT | owner-scoped |  | Cosmos |
 | `items/paginated-report/[id]/export/route.ts` | POST | owner-scoped |  | ARM, Cosmos, Microsoft Graph |
 | `items/paginated-report/[id]/preview/route.ts` | POST | session-only |  | ARM, Azure SQL, Cosmos, Managed Identity |
@@ -2453,7 +2453,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 
 ## Authorization resolvers (derived)
 
-218 function(s) across 101 module(s) reach an owner / workspace-ACL
+219 function(s) across 102 module(s) reach an owner / workspace-ACL
 decision. Derived by `scripts/ci/_route-auth-scope.mjs` from the seeds above —
 nothing here is hand-maintained. A change to this list in a diff means the
 authorization surface moved.
@@ -2469,6 +2469,7 @@ authorization surface moved.
 | `apps/fiab-console/app/api/items/_lib/adx-contract-database.ts` | `resolveContractDatabase` |
 | `apps/fiab-console/app/api/items/_lib/adx-data-source.ts` | `listDataSourceItems`, `mapLegacyDatabaseToItem`, `resolveDataSourceItem`, `scopeDataSourceRequest` |
 | `apps/fiab-console/app/api/items/_lib/adx-item-scope.ts` | `guardAdxItemRequest` |
+| `apps/fiab-console/app/api/items/_lib/adx-loaded-item-db.ts` | `loadKqlDatabaseForRead` |
 | `apps/fiab-console/app/api/items/_lib/ai-content-fallback.ts` | `loadContentBackedItem` |
 | `apps/fiab-console/app/api/items/_lib/copilot-builder-checkpoints.ts` | `captureBuilderCheckpoint`, `listBuilderCheckpoints`, `restoreBuilderCheckpoint` |
 | `apps/fiab-console/app/api/items/_lib/copilot-builder-route.ts` | `GET`, `POST`, `makeCopilotBuilderRoute` |

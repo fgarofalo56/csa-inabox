@@ -14,7 +14,10 @@
  * default, exactly as the routes did before.
  */
 import { NextResponse } from 'next/server';
-import { defaultDatabase } from '@/lib/azure/kusto-client';
+import { defaultDatabase, loadKustoItemUnscoped, type KustoItem } from '@/lib/azure/kusto-client';
+import type { SessionPayload } from '@/lib/auth/session';
+import { authorizeItemWorkspace } from '@/lib/auth/workspace-guard';
+import { cosmosIdFromLoomId } from '@/app/api/items/_lib/loom-content-id';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 import {
   declaredForeignWorkspaceDatabase, declaredUnentitledDatabase, resolveItemDatabase,
@@ -45,6 +48,28 @@ export function adxDatabaseOfLoadedItem(item: LoadedItem): LoadedItemDatabase {
     };
   }
   return { ok: true, database: resolveItemDatabase(item) };
+}
+
+/**
+ * Load a `kql-database` item for a READ route: found unscoped, then the caller is
+ * authorized on the item's workspace through the same ladder the `/api/adx`
+ * routes use (read roles admitted), so a workspace-shared member reads real data.
+ * 404 when no such item exists, the ladder's own refusal (403/404) otherwise.
+ */
+export async function loadKqlDatabaseForRead(
+  session: SessionPayload,
+  itemId: string,
+): Promise<{ item: KustoItem; res?: undefined } | { item?: undefined; res: NextResponse }> {
+  const item = await loadKustoItemUnscoped(cosmosIdFromLoomId(itemId), 'kql-database');
+  if (!item) return { res: NextResponse.json({ ok: false, error: 'KQL database not found' }, { status: 404 }) };
+  const denied = await authorizeItemWorkspace(session, {
+    workspaceId: null,
+    itemId,
+    itemType: 'kql-database',
+    allowReadRoles: true,
+    notFound: 'KQL database not found',
+  });
+  return denied ? { res: denied } : { item };
 }
 
 /** The JSON refusal for a failed {@link adxDatabaseOfLoadedItem}. */

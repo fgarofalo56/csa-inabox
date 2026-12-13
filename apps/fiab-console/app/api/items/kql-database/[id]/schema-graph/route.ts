@@ -33,9 +33,9 @@
 import { NextResponse } from 'next/server';
 import {
   getDatabaseSchemaJson, listMaterializedViews, listFunctions,
-  loadKustoItem, KustoError,
+  KustoError,
 } from '@/lib/azure/kusto-client';
-import { adxDatabaseOfLoadedItem, refuseLoadedItemDatabase } from '@/app/api/items/_lib/adx-loaded-item-db';
+import { adxDatabaseOfLoadedItem, loadKqlDatabaseForRead, refuseLoadedItemDatabase } from '@/app/api/items/_lib/adx-loaded-item-db';
 import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
@@ -74,7 +74,11 @@ function normType(t: unknown): string {
 export const GET = withSession<{ id: string }>(async (_req: Request, { session, params }) => {
 
   try {
-    const item = await loadKustoItem(params.id, 'kql-database', session.claims.oid);
+    // Authorized through the workspace ladder (read roles); no such item is a 404,
+    // never the platform default database.
+    const loaded = await loadKqlDatabaseForRead(session, params.id);
+    if (loaded.res) return loaded.res;
+    const item = loaded.item;
     const resolvedDb = adxDatabaseOfLoadedItem(item);
     if (!resolvedDb.ok) return refuseLoadedItemDatabase(resolvedDb);
     const database = resolvedDb.database;

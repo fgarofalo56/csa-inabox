@@ -45,6 +45,8 @@ import {
 } from '@/lib/azure/foundry-agent-client';
 import { defaultDatabase } from '@/lib/azure/kusto-client';
 import { resolveDataSourceItem } from '../../../_lib/adx-data-source';
+import { autoBindOnOpen } from '@/lib/azure/auto-bind';
+import { authorizeItemWorkspace } from '@/lib/auth/workspace-guard';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 import { apiServerError } from '@/lib/api/respond';
 import { withSession } from '@/lib/api/route-toolkit';
@@ -71,7 +73,39 @@ async function resolveEventhouseDb(
   const b = (binding || '').trim();
   if (!b) return { ok: true, database: defaultDatabase() };
   if (b.toLowerCase() === defaultDatabase().toLowerCase()) return { ok: true, database: defaultDatabase() };
-  const r = await resolveDataSourceItem(session, b, { workspaceId });
+  let r = await resolveDataSourceItem(session, b, { workspaceId });
+  if (!r.ok && r.unbound) {
+    // The eventhouse has no database recorded (created before binding existed,
+    // or its create-time bind did not finish). Binding is the platform's job
+    // (auto-bind-by-default): bind it now - the same bind a create runs, which
+    // records the receipt server-side - and resolve again from that record.
+    // Provisioning is a write: only a caller with a write role on the eventhouse
+    // may trigger it. A reader gets an honest answer instead.
+    const noWrite = await authorizeItemWorkspace(session, {
+      workspaceId: r.unbound.workspaceId,
+      itemId: r.unbound.id,
+      itemType: r.unbound.itemType,
+      notFound: 'data source item not found',
+    });
+    if (noWrite) {
+      return {
+        ok: false,
+        status: 409,
+        error: `Data source item "${b}" has no database yet. A run by someone with edit access to it will provision one.`,
+      };
+    }
+    const bound = await autoBindOnOpen(r.unbound);
+    if (bound.outcome.status === 'bound') {
+      r = await resolveDataSourceItem(session, b, { workspaceId });
+    } else {
+      const why = 'reason' in bound.outcome ? bound.outcome.reason : 'no backing service claims this item type';
+      return {
+        ok: false,
+        status: 409,
+        error: `Data source item "${b}" has no database recorded for it, and binding one now did not complete (${bound.outcome.status}: ${why}).`,
+      };
+    }
+  }
   if (r.ok) return { ok: true, database: r.database };
   return { ok: false, status: r.status, error: r.error };
 }

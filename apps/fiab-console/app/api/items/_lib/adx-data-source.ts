@@ -45,7 +45,7 @@ export const DATA_SOURCE_ITEM_TYPES = ['kql-database', 'eventhouse'] as const;
 
 export type DataSourceResolution =
   | { ok: true; database: AdxScopedDatabase; item: WorkspaceItem }
-  | { ok: false; status: 400 | 403 | 404 | 409; error: string; itemId: string };
+  | { ok: false; status: 400 | 403 | 404 | 409; error: string; itemId: string; unbound?: WorkspaceItem };
 
 function refuse(status: 400 | 403 | 404 | 409, itemId: string, error: string): DataSourceResolution {
   return { ok: false, status, error, itemId };
@@ -113,7 +113,16 @@ export async function resolveDataSourceItem(
   }
   const database = resolveItemDatabase(item);
   if (isPlatformDatabase(database)) {
-    return refuse(409, id, `Data source item "${id}" has no database bound yet; open it once so its database is provisioned.`);
+    // `unbound` lets a caller that may provision (auto-bind) bind the item's
+    // own database and resolve again. This message states only what was found:
+    // opening the item does not provision a database, so it does not say to.
+    return {
+      ok: false,
+      status: 409,
+      itemId: id,
+      error: `Data source item "${id}" has no database recorded for it (no provisioning record), so none was used.`,
+      unbound: item,
+    };
   }
   return { ok: true, database, item };
 }
