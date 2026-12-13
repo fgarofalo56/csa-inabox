@@ -347,6 +347,14 @@ const STRONG_OWNERSHIP_SIGNALS = [
     // hollowing it out fails this checker instead of silently disarming every
     // consumer.
     'guardAdxItemRequest(?:<[^()]*>)?\\s*\\(',
+    // #5614 — `loadKqlDatabaseForRead(` is the READ-route loader for a
+    // `kql-database` item (`items/_lib/adx-loaded-item-db.ts`): an unscoped item
+    // load followed by the canonical `authorizeItemWorkspace` ladder (read roles),
+    // whose refusal the route returns. It takes the session as a PARAMETER (the
+    // route's own `withSession` already established it), so unlike the wrappers
+    // above it does not call `getSession`. Matched AS A CALL, and verified
+    // structurally by `assertGuardWrappersAreReal()` below.
+    'loadKqlDatabaseForRead(?:<[^()]*>)?\\s*\\(',
     // GHSA-v2g8-gp3r-rg4r (round 3) — `guardSynapseItemRequest(` is the same
     // contract for the SHARED Synapse SQL estate (`warehouse`,
     // `synapse-*-sql-pool`) and for the `[type]/[id]/**` dispatchers that also
@@ -2784,6 +2792,18 @@ const GUARD_WRAPPERS = [
       'getSession\\s*\\(',
       'authorizeItemWorkspace\\s*\\(',
       'database:\\s*resolveItemDatabase\\s*\\(\\s*item\\s*\\)',
+    ],
+  },
+  {
+    // #5614 — the KQL read loader. Pinned to: the unscoped item load, the
+    // canonical ladder, and RETURNING the ladder's refusal (`res: denied`), so a
+    // body that calls `authorizeItemWorkspace` and then drops the answer fails.
+    name: 'loadKqlDatabaseForRead',
+    file: path.join(CONSOLE_ROOT, 'app', 'api', 'items', '_lib', 'adx-loaded-item-db.ts'),
+    mustCall: [
+      'loadKustoItemUnscoped\\s*\\(',
+      'authorizeItemWorkspace\\s*\\(',
+      'res:\\s*denied\\b',
     ],
   },
   {
