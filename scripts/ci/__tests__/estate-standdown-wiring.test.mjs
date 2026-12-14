@@ -73,7 +73,7 @@ function topLevelOrs(cond) {
 }
 
 // lane file, boundary the gate is called with, the job that must stand down
-const DEDICATED_LANES = ['deploy-health.yml'];
+const DEDICATED_LANES = ['deploy-health.yml', 'gov-shared-by-default-probe.yml'];
 const LANES = [
   ['deploy-fiab-commercial.yml', 'Commercial', 'deploy-validate'],
   ['deploy-fiab-gcch.yml', 'GCC-High', 'deploy-validate'],
@@ -358,4 +358,39 @@ test('deploy-health stamp-scope: an unnameable group FAILS the job (no scope is 
   assert.notEqual(r.status, 0);
   assert.equal(r.rg, null);
   assert.equal(stampScope('IL5', {}).status === 0, false, 'a boundary the lane does not offer fails');
+});
+
+// ── #5614: gov-shared-by-default-probe.yml is dispatch-only and FAIL-CLOSED on the gate ──
+// Unlike LANES (fail-open on dispatch), this probe spends Spark/Event Hubs capacity on a live
+// estate to produce a receipt, so it must run ONLY when the gate itself succeeded and said "not
+// paused"; a paused estate must FAIL the run (a stood-down probe verified nothing).
+const SBD_PROBE = 'gov-shared-by-default-probe.yml';
+test(`${SBD_PROBE}: calls the reusable gate for GCC-High with the override off by default`, () => {
+  const text = wf(SBD_PROBE);
+  const gate = jobBlock(text, 'estate-gate');
+  assert.match(gate, /uses: \.\/\.github\/workflows\/estate-pause-gate\.yml/);
+  assert.match(gate, /boundary: GCC-High\b/);
+  assert.match(gate, /override_estate_pause: \$\{\{ inputs\.override_estate_pause == true \}\}/);
+  const m = text.match(/^ {6}override_estate_pause:\n([\s\S]*?)(?=^ {6}\S|^\S|^ {2}\S)/m);
+  assert.ok(m, 'input override_estate_pause missing');
+  assert.match(m[1], /default: false/, 'the override must be OFF by default');
+  assert.doesNotMatch(text, /^\s+schedule:/m, 'the probe is dispatch-only; a schedule would need the LANES schedule rule');
+  assert.match(text, /^\s+workflow_dispatch:/m, 'positive pair: the probe is dispatchable');
+});
+
+// Breaking inputs: deleting `needs.estate-gate.result == 'success'` lets a FAILED gate (empty
+// standdown) run the probe; flipping `!= 'true'` lets a paused estate run it; a top-level ||
+// would bypass both.
+test(`${SBD_PROBE}: the probe runs only on a SUCCESSFUL gate that is not standing down`, () => {
+  const cond = jobIf(jobBlock(wf(SBD_PROBE), 'probe'));
+  assert.ok(cond.includes("needs.estate-gate.result == 'success'"), `probe if: must require gate success (got: ${cond})`);
+  assert.ok(cond.includes("needs.estate-gate.outputs.standdown != 'true'"), `probe if: must test standdown != 'true' (got: ${cond})`);
+  assert.equal(topLevelOrs(cond), 0, `top-level || in probe if: ${cond}`);
+});
+
+// Breaking input: an `exit 0` (or no exit) in the stood-down job would make a paused run green.
+test(`${SBD_PROBE}: a stand-down FAILS the run, it never reads as a pass`, () => {
+  const block = jobBlock(wf(SBD_PROBE), 'stood-down-not-a-pass');
+  assert.ok(jobIf(block).includes("needs.estate-gate.outputs.standdown == 'true'"));
+  assert.match(block, /^\s+exit 1$/m, 'the stood-down job must exit 1');
 });
