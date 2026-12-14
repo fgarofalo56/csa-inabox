@@ -170,6 +170,45 @@ describe('POST /api/admin/scaling/databricks-cluster', () => {
   });
 });
 
+// #5691: clusters/list returns every recently-run JOB cluster too. The scaling page must list only
+// all-purpose clusters (the only ones editCluster can resize) and say how many it left out.
+describe('GET /api/admin/scaling/databricks-cluster (job clusters)', () => {
+  const listBody = {
+    clusters: [
+      { cluster_id: 'ap-1', cluster_name: 'interactive', cluster_source: 'UI', state: 'RUNNING' },
+      { cluster_id: 'ap-2', cluster_name: 'api-made', cluster_source: 'API', state: 'TERMINATED' },
+      { cluster_id: 'ap-3', cluster_name: 'older shape', state: 'TERMINATED' },
+      { cluster_id: 'job-1', cluster_name: 'job-run-1', cluster_source: 'JOB', state: 'TERMINATED' },
+      { cluster_id: 'job-2', cluster_name: 'job-run-2', cluster_source: 'JOB', state: 'TERMINATED' },
+      { cluster_id: 'pipe-1', cluster_name: 'dlt', cluster_source: 'PIPELINE', state: 'TERMINATED' },
+    ],
+  };
+  it('lists the 3 all-purpose clusters, hides the 3 non-all-purpose ones and reports that count', async () => {
+    stubFetch((url) => (url.includes('/clusters/list') ? { body: listBody } : { body: { node_types: [] } }));
+    const { GET } = await import('@/app/api/admin/scaling/databricks-cluster/route');
+    const r = await GET(makeReq('GET'));
+    const body = await r.json();
+    expect(r.status).toBe(200);
+    expect(body.clusters.map((c: any) => c.cluster_id)).toEqual(['ap-1', 'ap-2', 'ap-3']);
+    // 3, not 2: a PIPELINE cluster is not all-purpose either. Unfiltered output would be 6 rows / 0 hidden.
+    expect(body.jobClustersHidden).toBe(3);
+  });
+});
+
+describe('POST /api/admin/scaling/databricks-cluster (job cluster id)', () => {
+  it('refuses a JOB cluster id with a clear 400 and never calls clusters/edit', async () => {
+    const fetchMock = stubFetch((url) => (url.includes('/clusters/get')
+      ? { body: { cluster_id: 'job-1', cluster_name: 'job-run-1', cluster_source: 'JOB' } }
+      : { body: {} }));
+    const { POST } = await import('@/app/api/admin/scaling/databricks-cluster/route');
+    const r = await POST(makeReq('POST', { cluster_id: 'job-1', num_workers: 4 }));
+    const body = await r.json();
+    expect(r.status).toBe(400);
+    expect(body.error).toMatch(/job-1 is a JOB \(job\) cluster, not an all-purpose cluster/);
+    expect(fetchMock.mock.calls.some(([u]) => String(u).includes('/clusters/edit'))).toBe(false);
+  });
+});
+
 describe('POST /api/admin/scaling/ai-search', () => {
   it('rejects empty body', async () => {
     const { POST } = await import('@/app/api/admin/scaling/ai-search/route');

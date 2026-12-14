@@ -21,7 +21,7 @@
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { listSparkPools } from '@/lib/azure/synapse-dev-client';
-import { listClusters, createCluster, type ClusterSpec } from '@/lib/azure/databricks-client';
+import { listClusters, createCluster, isAllPurposeCluster, type ClusterSpec } from '@/lib/azure/databricks-client';
 import { clampAutotermination } from '@/lib/databricks/autotermination';
 import { findPreset, databricksConfFor, databricksClusterLogConf } from '@/lib/spark/config-presets';
 import { withSession } from '@/lib/api/route-toolkit';
@@ -98,7 +98,7 @@ export const GET = withSession(async (_req, { session: s }) => {
   // Databricks clusters
   try {
     const clusters = await withTimeout(listClusters(), 8000, 'databricks-cluster');
-    for (const c of clusters) {
+    for (const c of clusters.filter(isAllPurposeCluster)) {
       computes.push({
         id: `databricks:${c.cluster_id}`,
         name: `${c.cluster_name} (Databricks)`,

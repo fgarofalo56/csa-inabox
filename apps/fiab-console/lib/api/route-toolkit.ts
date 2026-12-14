@@ -38,6 +38,7 @@ import { requireTenantAdmin, enforceCapability, type FeatureRole, type TenantAdm
 import { denyIfNoDlzAccess, type DlzPane } from '@/lib/auth/dlz-gate';
 import { resolveApprovalAuthority, approvalAuthorityDenied } from '@/lib/access/approval-authority';
 import { apiUnauthorized, apiNotFound, apiServerError } from './respond';
+import { runWithUatRunTag, parseUatRunTag, UAT_RUN_HEADER } from '@/lib/azure/spark-run-marker';
 import { recordHumanActivity } from '@/lib/estate/estate-activity';
 import { backendGateResponse, type GateEnvelopeOpts } from './gate-envelope';
 
@@ -97,7 +98,8 @@ export function withSession<P = Record<string, string>>(handler: SessionHandler<
     try { recordHumanActivity(session, req.nextUrl?.pathname ?? ''); } catch { /* never throws into the request */ }
     try {
       const params = await resolveParams(ctx);
-      return await handler(req, { session, params });
+      // #5691: a tagged automated run stamps the Spark work this request starts.
+      return await runWithUatRunTag(parseUatRunTag(req.headers?.get?.(UAT_RUN_HEADER)), () => handler(req, { session, params }));
     } catch (e) {
       return apiServerError(e);
     }

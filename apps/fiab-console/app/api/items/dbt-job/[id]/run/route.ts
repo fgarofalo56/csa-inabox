@@ -18,6 +18,7 @@
  * subsequent Databricks runs reuse the same job container.
  */
 
+import { isEstatePausedError } from '@/lib/estate/estate-wake-guard';
 import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth/session';
 import {
@@ -200,6 +201,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     const run = await runJob(jobId!);
     return NextResponse.json({ ok: true, backend: 'databricks', databricksJobId: jobId, ...run });
   } catch (e: any) {
+    if (isEstatePausedError(e)) return jerr(e.message, 409);
     return jerr(e?.message || String(e), 502);
   }
 }

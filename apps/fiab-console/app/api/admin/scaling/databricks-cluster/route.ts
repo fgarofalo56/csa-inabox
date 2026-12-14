@@ -8,28 +8,27 @@
  * Databricks' precise INVALID_STATE messages verbatim if hit.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
-import { denyIfNoDlzAccess } from '@/lib/auth/dlz-gate';
 import {
-  listClusters, listNodeTypes, editCluster, getCluster,
+  listClusters, listNodeTypes, editCluster, getCluster, isAllPurposeCluster,
 } from '@/lib/azure/databricks-client';
+import { withDlzAccess } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function GET(_req: NextRequest) {
-  const s = getSession();
-  if (!s) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const denied = await denyIfNoDlzAccess(s, 'scaling');
-  if (denied) return denied;
+export const GET = withDlzAccess('scaling', async (_req: NextRequest, { session: s }) => {
   if (!process.env.LOOM_DATABRICKS_HOSTNAME) {
     return NextResponse.json({ ok: false, error: 'Databricks not configured' }, { status: 503 });
   }
   try {
-    const [clusters, nodeTypes] = await Promise.all([listClusters(), listNodeTypes()]);
+    const [all, nodeTypes] = await Promise.all([listClusters(), listNodeTypes()]);
+    // #5691: clusters/list also returns every recently-run JOB cluster (terminated, not
+    // editable). Only all-purpose clusters can be resized here; say how many were left out.
+    const clusters = all.filter(isAllPurposeCluster);
     return NextResponse.json({
       ok: true,
       clusters,
+      jobClustersHidden: all.length - clusters.length,
       nodeTypes: nodeTypes.map(n => ({
         id: n.node_type_id,
         memoryMb: n.memory_mb,
@@ -40,13 +39,9 @@ export async function GET(_req: NextRequest) {
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
-}
+});
 
-export async function POST(req: NextRequest) {
-  const s = getSession();
-  if (!s) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const denied = await denyIfNoDlzAccess(s, 'scaling');
-  if (denied) return denied;
+export const POST = withDlzAccess('scaling', async (req: NextRequest) => {
   const body = await req.json().catch(() => ({})) as {
     cluster_id?: string;
     node_type_id?: string;
@@ -57,6 +52,12 @@ export async function POST(req: NextRequest) {
   if (!body?.cluster_id) return NextResponse.json({ ok: false, error: 'cluster_id required' }, { status: 400 });
   try {
     const existing = await getCluster(body.cluster_id);
+    if (!isAllPurposeCluster(existing)) {
+      return NextResponse.json({
+        ok: false,
+        error: `Cluster ${body.cluster_id} is a ${existing.cluster_source} (job) cluster, not an all-purpose cluster. Job clusters are created per run and cannot be resized here; edit the job's cluster spec instead.`,
+      }, { status: 400 });
+    }
     await editCluster(body.cluster_id, {
       cluster_name: existing.cluster_name || 'loom-cluster',
       spark_version: existing.spark_version || '14.3.x-scala2.12',
@@ -76,4 +77,4 @@ export async function POST(req: NextRequest) {
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
-}
+});

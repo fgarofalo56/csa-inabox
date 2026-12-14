@@ -184,6 +184,8 @@ export interface RunProvisioningOpts {
   /** When true (default), call provisioners; when false, return all-skipped. */
   deploy: boolean;
   mode: DeploymentMode;
+  /** #5691: provision definitions but start NO paid runs (Databricks run-now / notebook submits). Test-only; default false. */
+  skipRuns?: boolean;
   /** Per-tenant target overrides — typically empty in shared mode. */
   targetOverrides?: Partial<ProvisionTarget>;
   /**
@@ -216,6 +218,7 @@ async function provisionOne(
   workspaceId: string,
   target: ProvisionTarget,
   siblingKqlDatabases: string[] = [],
+  skipRuns = false,
 ): Promise<ProvisionStep> {
   const p = PROVISIONERS[it.itemType];
   if (!p) {
@@ -260,6 +263,7 @@ async function provisionOne(
       ? { ...(it.content as any || {}), siblingKqlDatabases }
       : it.content || {},
     appId,
+    ...(skipRuns ? { skipRuns: true } : {}),
   };
   const result = await runWithRetry(p, input);
   return { itemType: it.itemType, displayName: it.displayName, cosmosItemId: it.id, result };
@@ -456,7 +460,7 @@ export async function runProvisioning(
   for (let start = 0; start < installed.length; start += PROVISION_CONCURRENCY) {
     const batch = installed.slice(start, start + PROVISION_CONCURRENCY);
     const settled = await Promise.all(
-      batch.map((it) => provisionOne(it, session, appId, workspaceId, target, siblingKqlDatabases)),
+      batch.map((it) => provisionOne(it, session, appId, workspaceId, target, siblingKqlDatabases, opts.skipRuns === true)),
     );
     settled.forEach((step, j) => {
       out[start + j] = step;

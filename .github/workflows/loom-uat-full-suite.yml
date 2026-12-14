@@ -2,7 +2,7 @@ name: loom-uat-full-suite
 
 run-name: >-
   full-suite UAT
-  (${{ github.event_name == 'schedule' && 'nightly' || 'manual dispatch' }})
+  (${{ github.event_name == 'schedule' && 'weekly' || 'manual dispatch' }})
 
 # NIGHTLY FULL-SUITE UAT — the counterpart to the roll gate, not a duplicate.
 #
@@ -63,9 +63,11 @@ run-name: >-
 
 on:
   schedule:
-    # 07:23 UTC daily — off-peak for a centralus estate, and deliberately off
-    # the :00/:30 marks the whole world schedules on.
-    - cron: '23 7 * * *'
+    # 07:23 UTC every SUNDAY (#5691). It was nightly, started up to 75 Spark
+    # applications and left them draining for ~4 hours each night. Weekly is
+    # enough for a detector; workflow_dispatch still runs it at any time.
+    # Off-peak for a centralus estate, and deliberately off the :00/:30 marks.
+    - cron: '23 7 * * 0'
   workflow_dispatch:
     inputs:
       timeout_minutes:
@@ -80,6 +82,11 @@ on:
         description: 'UAT_GREP_INVERT value. Blank = tutorial (the tutorial-capture specs are a separate workflow).'
         required: false
         type: string
+      override_estate_pause:
+        description: 'Run even though the estate is paused (a human chose to). Ignored on schedule.'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -98,8 +105,22 @@ env:
   JOB_NAME: loom-uat
 
 jobs:
+  # #5691: stand down when the estate is PAUSED (the same gate the deploy lanes use). The
+  # declaration step inside the job only knows a checked-in declaration; the console is the
+  # reader of the live Estate Power state. A stood-down run shows the reusable workflow's
+  # "Stood down - estate paused" job, so it never reads as a pass of the suite.
+  estate-gate:
+    name: Estate pause gate
+    uses: ./.github/workflows/estate-pause-gate.yml
+    secrets: inherit
+    with:
+      boundary: Commercial
+      override_estate_pause: ${{ inputs.override_estate_pause == true }}
+
   full-suite:
     name: Full-suite UAT (in-VNet loom-uat job)
+    needs: estate-gate
+    if: ${{ !cancelled() && (github.event_name == 'schedule' && needs.estate-gate.result == 'success' && needs.estate-gate.outputs.standdown == 'false' || github.event_name != 'schedule' && needs.estate-gate.outputs.standdown != 'true') }}
     runs-on: ${{ fromJSON(startsWith(vars.CI_RUNNER, '[') && vars.CI_RUNNER || '["ubuntu-latest"]') }}
     # Above the 125m poll deadline so the poll owns the timeout decision, not
     # the runner. A runner-level kill would leave no verdict and no issue.
@@ -227,7 +248,7 @@ jobs:
           # slice left behind by a targeted run — the 2026-08-08 incident.
           echo "Merging full-suite env into the '$JOB' template ..."
           if ! az containerapp job update -n "$JOB" -g "$RG" \
-              --set-env-vars "UAT_GREP=" "UAT_GREP_INVERT=$GREP_INVERT" "UAT_MIN_TESTS=$MIN_TESTS" \
+              --set-env-vars "UAT_GREP=" "UAT_GREP_INVERT=$GREP_INVERT" "UAT_MIN_TESTS=$MIN_TESTS" "UAT_APPS_SKIP_RUNS=" \
               -o none 2>"$ERR"; then
             echo "::error::Failed to set the full-suite env on '$JOB'. az stderr:"
             cat "$ERR" >&2

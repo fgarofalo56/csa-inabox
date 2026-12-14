@@ -30,6 +30,7 @@
  *   https://learn.microsoft.com/azure/synapse-analytics/spark/apache-spark-development-using-notebooks (magic commands)
  */
 
+import { stampSparkName } from '@/lib/azure/spark-run-marker';
 import { fetchWithTimeout } from '@/lib/azure/fetch-with-timeout';
 import { PagingBudget, PAGE_DEADLINE, type PagingTruncation } from '@/lib/azure/paging-budget';
 import {
@@ -188,7 +189,7 @@ export async function createLivySession(
 ): Promise<LivySession> {
   const body: Record<string, unknown> = {
     kind: opts.kind,
-    name: opts.name || `loom-session-${Date.now()}`,
+    name: stampSparkName(opts.name || `loom-session-${Date.now()}`),
     driverMemory: opts.driverMemory || '4g',
     driverCores: opts.driverCores ?? 4,
     executorMemory: opts.executorMemory || '4g',

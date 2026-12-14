@@ -10,6 +10,7 @@
  * `databricksConfigGate()` below is a CONFIG gate, not an authorization one.
  */
 
+import { isEstatePausedError } from '@/lib/estate/estate-wake-guard';
 import { NextRequest } from 'next/server';
 import { apiOk, apiError } from '@/lib/api/respond';
 import { databricksConfigGate, startDltUpdate } from '@/lib/azure/databricks-client';
@@ -45,6 +46,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     const { update_id } = await startDltUpdate(bound.pipelineId, fullRefresh);
     return apiOk({ update_id, fullRefresh }, { status: 202 });
   } catch (e: any) {
+    if (isEstatePausedError(e)) return apiError(e.message, 409);
     return apiError(e?.message || String(e), 502);
   }
 }

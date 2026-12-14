@@ -15,6 +15,7 @@
  * No mocks. Every call hits the real API and surfaces errors verbatim.
  */
 
+import { stampSparkName } from '@/lib/azure/spark-run-marker';
 import { armCountedFetch } from '@/lib/azure/arm-counted-fetch';
 import { assertEstateAllowsWake } from '@/lib/estate/estate-wake-guard';
 import {
@@ -521,10 +522,9 @@ export async function submitSparkBatchJob(
   poolName: string,
   job: SparkBatchRequest,
 ): Promise<SparkBatchJob> {
-  const r = await callDev(
-    `${livyPoolBase(poolName)}/batches?detailed=true`,
-    { method: 'POST', body: JSON.stringify(job) },
-  );
+  // #5691: a tagged run's batches carry its name suffix (spark-run-marker).
+  const body = JSON.stringify(typeof job?.name === 'string' ? { ...job, name: stampSparkName(job.name) } : job);
+  const r = await callDev(`${livyPoolBase(poolName)}/batches?detailed=true`, { method: 'POST', body });
   return jsonOrThrow<SparkBatchJob>(r, `submitSparkBatchJob(${poolName})`);
 }
 
@@ -1003,7 +1003,7 @@ export async function submitLivyBatch(args: {
       method: 'POST',
       body: JSON.stringify({
         kind,
-        name: jobName || `loom-session-${Date.now()}`,
+        name: stampSparkName(jobName || `loom-session-${Date.now()}`),
         driverMemory: '4g',
         driverCores: 4,
         executorMemory: '4g',
@@ -1092,7 +1092,7 @@ export async function createLivySessionAsync(
   // "Spark session JSON" receipt of exactly what provisioned the session.
   const request: Record<string, unknown> = {
     kind,
-    name: jobName || `loom-session-${Date.now()}`,
+    name: stampSparkName(jobName || `loom-session-${Date.now()}`),
     driverMemory: sizing?.driverMemory || '4g',
     driverCores: sizing?.driverCores ?? 4,
     executorMemory: sizing?.executorMemory || '4g',

@@ -93,6 +93,9 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
   // Phase-2 flags
   const deploy = body?.deploy !== false; // default true
   const mode = body?.mode === 'dedicated' ? 'dedicated' : 'shared';
+  // #5691: automated tests pass skipRuns:true to check the install without starting paid
+  // Databricks runs. Absent/false (every user path) keeps the real run-now proof.
+  const skipRuns = body?.skipRuns === true;
   // Optional install target folder inside the workspace (null/'' = root).
   const folderId = (body?.folderId || '').toString().trim() || null;
   const targetOverrides = body?.targetOverrides && typeof body.targetOverrides === 'object'
@@ -176,7 +179,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
   // Labeled so the detached job's ARM reads count as `install.job`, not
   // `unlabeled` (the AsyncLocalStorage context follows the floating promise).
   void runWithArmCaller('install.job', () =>
-    runInstallJob(s, jobId, app, refs, workspaceId, { deploy, mode, folderId, targetOverrides }));
+    runInstallJob(s, jobId, app, refs, workspaceId, { deploy, mode, skipRuns, folderId, targetOverrides }));
 
   return NextResponse.json(
     { ok: true, jobId, totalItems: refs.length },
@@ -205,10 +208,10 @@ async function runInstallJob(
   app: AppDoc,
   refs: AppItemRef[],
   workspaceId: string,
-  opts: { deploy: boolean; mode: 'shared' | 'dedicated'; folderId: string | null; targetOverrides?: Record<string, unknown> },
+  opts: { deploy: boolean; mode: 'shared' | 'dedicated'; skipRuns?: boolean; folderId: string | null; targetOverrides?: Record<string, unknown> },
 ): Promise<void> {
   const tenantId = s.claims.oid;
-  const { deploy, mode, folderId, targetOverrides } = opts;
+  const { deploy, mode, skipRuns = false, folderId, targetOverrides } = opts;
   const total = refs.length;
 
   // Phase weights: item creation 0→35%, provisioning 35→95%, finalize 95→100%.
@@ -361,6 +364,7 @@ async function runInstallJob(
         {
           deploy,
           mode,
+          skipRuns,
           targetOverrides,
           onProgress: async (done, totalItems) => {
             const span = PROVISION_CEIL - PROVISION_FLOOR;
@@ -441,7 +445,7 @@ async function runInstallJob(
     // lh_bronze/lh_silver/lh_gold Spark databases so the installed notebooks
     // have real data to ingest and the medallion flows end-to-end. Best-effort:
     // a seed failure/gate is recorded but never fails the install.
-    if (deploy && appWantsSuperchargeSeed(app.id)) {
+    if (deploy && !skipRuns && appWantsSuperchargeSeed(app.id)) {
       await persist({ phase: 'seeding' });
       // #5534 - resolved against the workspace's ARM pool list inside the try below (a failure is recorded, never fatal).
       const seedPoolHint = '';

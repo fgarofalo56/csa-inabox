@@ -224,6 +224,13 @@ export interface ProvisionerInput {
   content: unknown;
   /** Bundle's source app id e.g. 'app-iot-realtime'. */
   appId: string;
+  /**
+   * #5691: the caller asked for NO paid runs (Databricks run-now / notebook
+   * submits that start a cluster). The item is still created and the
+   * definition provisioned, but nothing is executed. Set only by automated
+   * tests; the default (undefined/false) is the unchanged user behaviour.
+   */
+  skipRuns?: boolean;
 }
 
 export type Provisioner = (input: ProvisionerInput) => Promise<ProvisionResult>;

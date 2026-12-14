@@ -47,6 +47,8 @@ test('apps catalog — list 10 apps', async ({ browser }) => {
 
 // We don't know the app IDs at module-load, so use a single test that
 // iterates through them dynamically.
+const SKIP_RUNS = process.env.UAT_APPS_SKIP_RUNS === '1';
+
 test('apps — install every curated app + verify items', async ({ browser }) => {
   test.setTimeout(180_000);
   const ctx = await browser.newContext();
@@ -60,7 +62,9 @@ test('apps — install every curated app + verify items', async ({ browser }) =>
     const start = Date.now();
     const { result, consoleErrors, networkErrors } = await captureFailures(page, async () => {
       const r = await page.request.post(`${BASE}/api/apps/${app.id}/install`, {
-        data: { workspaceId: wsId },
+        // #5691: the per-roll slice sets UAT_APPS_SKIP_RUNS=1 so installing every app does not
+        // start paid Databricks runs. The weekly full suite leaves it empty and keeps the real run.
+        data: { workspaceId: wsId, ...(SKIP_RUNS ? { skipRuns: true } : {}) },
       });
       return { ok: r.ok(), status: r.status(), body: await r.json().catch(() => null) };
     });
@@ -87,7 +91,7 @@ test('apps — install every curated app + verify items', async ({ browser }) =>
 
     recordVerdict({ surface, feature: 'install',
       verdict, status,
-      notes: `created=${created} existed=${existed} failed=${failed}, detail page renderOk=${renderOk}`,
+      notes: `created=${created} existed=${existed} failed=${failed}, detail page renderOk=${renderOk}${SKIP_RUNS ? ', RUNS SKIPPED on request (install checked, job/notebook runs NOT proven)' : ''}`,
       consoleErrors: consoleErrors.slice(0, 5),
       networkErrors: networkErrors.slice(0, 5),
       durationMs: Date.now() - start });

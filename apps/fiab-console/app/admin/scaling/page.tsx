@@ -998,6 +998,12 @@ export default function ScalingPage() {
           utilization={utilData?.['microsoft.databricks/cluster']}
           utilizationLoading={utilLoading}
           controls={
+            <>
+            {clusterData?.jobClustersHidden > 0 && (
+              <Caption1 className={styles.subtle}>
+                {clusterData.jobClustersHidden} job cluster{clusterData.jobClustersHidden === 1 ? '' : 's'} not shown: they are created per run and cannot be resized here.
+              </Caption1>
+            )}
             <LoomDataTable
               columns={clusterColumns}
               rows={clusterData?.clusters || []}
@@ -1006,6 +1012,7 @@ export default function ScalingPage() {
               ariaLabel="Databricks clusters"
               empty="No Databricks clusters."
             />
+            </>
           }
         />
 

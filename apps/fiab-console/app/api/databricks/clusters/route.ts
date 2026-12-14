@@ -12,11 +12,11 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import {
-  databricksConfigGate, listClusters, createCluster, startCluster,
+  databricksConfigGate, listClusters, createCluster, startCluster, isAllPurposeCluster,
   restartCluster, terminateCluster, listNodeTypes, listSparkVersions,
 } from '@/lib/azure/databricks-client';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -32,12 +32,10 @@ function gate() {
   return null;
 }
 
-export async function GET() {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(async (_req, { session }) => {
   const g = gate(); if (g) return g;
   try {
-    const clusters = (await listClusters()).map((c) => ({
+    const clusters = (await listClusters()).filter(isAllPurposeCluster).map((c) => ({
       cluster_id: c.cluster_id,
       name: c.cluster_name || c.cluster_id,
       state: c.state,
@@ -50,11 +48,9 @@ export async function GET() {
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
-}
+});
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withSession(async (req: NextRequest, { session }) => {
   const g = gate(); if (g) return g;
   const body = await req.json().catch(() => ({}));
 
@@ -98,11 +94,9 @@ export async function POST(req: NextRequest) {
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
-}
+});
 
-export async function DELETE(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const DELETE = withSession(async (req: NextRequest) => {
   const g = gate(); if (g) return g;
   const clusterId = req.nextUrl.searchParams.get('clusterId')?.trim();
   if (!clusterId) return NextResponse.json({ ok: false, error: 'clusterId query param is required' }, { status: 400 });
@@ -112,4 +106,4 @@ export async function DELETE(req: NextRequest) {
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
-}
+});

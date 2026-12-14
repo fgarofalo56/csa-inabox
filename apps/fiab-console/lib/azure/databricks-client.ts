@@ -821,6 +821,8 @@ export async function runNotebook(
   baseParameters?: Record<string, string>,
   runName?: string,
 ): Promise<SubmittedRun> {
+  // #5691: a run starts (or wakes) compute; the estate pause must hold for it, as for startCluster.
+  await assertEstateAllowsWake('a Databricks notebook run');
   const payload: Record<string, unknown> = {
     run_name: runName || `loom-notebook-${Date.now()}`,
     tasks: [
@@ -1001,6 +1003,8 @@ export async function runJob(
   jobId: number,
   params?: RunNowParams | Record<string, string>,
 ): Promise<SubmittedRun> {
+  // #5691: a run starts (or wakes) compute; the estate pause must hold for it, as for startCluster.
+  await assertEstateAllowsWake('a Databricks job run');
   const payload: Record<string, unknown> = { job_id: jobId };
   if (params && typeof params === 'object') {
     const keys = Object.keys(params);
@@ -1292,6 +1296,8 @@ export async function runOneTimeNotebook(args: {
   jobName?: string;
 }): Promise<{ run_id: number; run_page_url?: string }> {
   const { clusterId, code, lang = 'PYTHON', jobName } = args;
+  // #5691: a run starts (or wakes) compute; the estate pause must hold for it, as for startCluster.
+  await assertEstateAllowsWake('a Databricks one-time notebook run');
   const ts = Date.now();
   const nbPath = `/Shared/loom-runs/${ts}-${jobName || 'notebook'}`;
 
@@ -2518,6 +2524,8 @@ export async function createDltPipelineFromSql(
 
 /** POST /api/2.0/pipelines/{id}/updates — trigger a pipeline update (optionally full refresh). */
 export async function startDltUpdate(pipelineId: string, fullRefresh = false): Promise<{ update_id: string }> {
+  // #5691: a run starts (or wakes) compute; the estate pause must hold for it, as for startCluster.
+  await assertEstateAllowsWake('a Databricks pipeline update');
   const res = await dbxFetch(`/api/2.0/pipelines/${encodeURIComponent(pipelineId)}/updates`, {
     method: 'POST',
     body: JSON.stringify({ full_refresh: fullRefresh }),

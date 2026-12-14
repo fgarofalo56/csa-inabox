@@ -58,6 +58,7 @@ import { fileURLToPath } from 'node:url';
 // share code without pulling the TypeScript tree. Importing the identity guard
 // from it satisfies that constraint rather than bending it (#3804).
 import { requireAutomationOid } from './auth/mint-cookie.mjs';
+import { cleanupSparkWork } from './auth/spark-cleanup.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -460,6 +461,20 @@ async function main() {
   process.env.LOOM_URL = loomUrl;
   // Pass the run tag into test env so specs can annotate artifacts.
   process.env.UAT_RUN_TAG = runTag;
+  // #5691: a separate random tag for the Spark work this run starts (see cleanupSparkWork).
+  const sparkTag = crypto.randomBytes(8).toString('hex');
+  process.env.UAT_SPARK_TAG = sparkTag;
+  let sparkCleaned = false;
+  let sparkCleanupFailed = false;
+  const sparkCleanup = async (why) => {
+    if (sparkCleaned) return { ok: true, detail: 'already ran' };
+    sparkCleaned = true;
+    const r = await cleanupSparkWork(loomUrl, storageState, sparkTag);
+    console.log(`UAT_SPARK_CLEANUP status=${r.ok ? 'OK' : 'FAILED'} tag=${sparkTag} reason=${why} ${r.detail}`);
+    return r;
+  };
+  // The job replicaTimeout sends SIGTERM; clean up before dying instead of leaving the pool draining.
+  process.once('SIGTERM', () => { sparkCleanup('SIGTERM').finally(() => process.exit(143)); });
 
   // --- 4. Run Playwright ----------------------------------------------------
   let playwrightExitCode = 0;
@@ -484,6 +499,12 @@ async function main() {
   } catch (err) {
     // execSync throws when the child exits non-zero.
     playwrightExitCode = err.status ?? 1;
+  }
+  const sparkResult = await sparkCleanup('run-ended');
+  if (!sparkResult.ok) {
+    console.error('[run-uat-unattended] Spark clean-up FAILED: work this run started may still be running on the pool. See the UAT_SPARK_CLEANUP line.');
+    sparkCleanupFailed = true;
+    if (playwrightExitCode === 0) playwrightExitCode = 1;
   }
 
   // --- 5. Emit gate-aware summary -------------------------------------------
@@ -599,7 +620,7 @@ async function main() {
   //   floorViolation        → non-zero regardless of mode (the run is unmeasured)
   //   strictProvision=true  → use Playwright's raw exit code (any fail = non-zero)
   //   strictProvision=false → non-zero only if there are real code bugs
-  if (floorViolation) {
+  if (floorViolation || sparkCleanupFailed) {
     process.exit(1);
   } else if (strictProvision) {
     process.exit(playwrightExitCode);
