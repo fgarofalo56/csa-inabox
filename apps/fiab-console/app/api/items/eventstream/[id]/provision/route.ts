@@ -39,6 +39,7 @@ import { SaqlScopeError } from '@/lib/azure/eventstream-saql-scope';
 import {
   standUpEventstreamAzure,
   EventstreamConfigGateError,
+  EventstreamSinkDatabaseError,
   type EsSourceNode,
   type EsSinkNode,
   type EsTransformNode,
@@ -154,6 +155,9 @@ export const POST = withSession<{ id: string }>(async (_req: NextRequest, { sess
         },
         { status: 503 },
       );
+    }
+    if (e instanceof EventstreamSinkDatabaseError) {
+      return NextResponse.json({ ok: false, code: e.code, error: e.message, needsRepick: true }, { status: 409 });
     }
     if (e instanceof SaqlScopeError) {
       return NextResponse.json({ ok: false, code: e.code, error: e.message }, { status: 400 });

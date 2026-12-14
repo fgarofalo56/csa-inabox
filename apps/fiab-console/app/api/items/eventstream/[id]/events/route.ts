@@ -22,12 +22,17 @@
  *   receive dependency is enabled.
  */
 
-import { isForeignWorkspaceDatabase, isMonitorDatabase } from '@/lib/azure/kql-workspace-db';
+import { isForeignWorkspaceDatabase, isPlatformDatabase, workspaceDatabaseName } from '@/lib/azure/kql-workspace-db';
+
+/** The stream's own workspace database, the default for a sink that names none (never the platform default). */
+function ownWorkspaceDb(workspaceId: string): string {
+  try { return workspaceDatabaseName(workspaceId); } catch { return ''; }
+}
 import { NextResponse } from 'next/server';
 import { withSession } from '@/lib/api/route-toolkit';
 import {
   loadKustoItem, executeQuery, normalizeClusterUri, qName,
-  defaultDatabase, KustoError, type KustoItem,
+  KustoError, type KustoItem,
 } from '@/lib/azure/kusto-client';
 import {
   sendEvents,
@@ -92,14 +97,14 @@ async function resolveSource(id: string, oid: string, nodeIdx: number): Promise<
  * ({ type:'kql-database', config:{ database, table } }). Returns null when the
  * stream has no ADX destination.
  */
-function resolveAdxSink(state: Record<string, any> | undefined): { database: string; table: string; clusterUri?: string } | null {
+function resolveAdxSink(state: Record<string, any> | undefined, workspaceId: string): { database: string; table: string; clusterUri?: string } | null {
   const sinks: any[] = Array.isArray(state?.sinks)
     ? state!.sinks
     : (state?.sink && typeof state.sink === 'object' ? [state.sink] : []);
   for (const s of sinks) {
     if (String(s?.kind || '').toLowerCase() === 'kusto' && typeof s?.table === 'string' && s.table.trim()) {
       return {
-        database: (typeof s.database === 'string' && s.database.trim()) || defaultDatabase(),
+        database: (typeof s.database === 'string' && s.database.trim()) || ownWorkspaceDb(workspaceId),
         table: s.table.trim(),
         clusterUri: typeof s.kustoClusterUrl === 'string' ? s.kustoClusterUrl : undefined,
       };
@@ -111,7 +116,7 @@ function resolveAdxSink(state: Record<string, any> | undefined): { database: str
     const cfg = d?.config || {};
     if (['kql-database', 'kusto', 'eventhouse', 'kql'].includes(kind) && typeof cfg.table === 'string' && cfg.table.trim()) {
       return {
-        database: (typeof cfg.database === 'string' && cfg.database.trim()) || defaultDatabase(),
+        database: (typeof cfg.database === 'string' && cfg.database.trim()) || ownWorkspaceDb(workspaceId),
         table: cfg.table.trim(),
       };
     }
@@ -134,7 +139,8 @@ async function peekFromAdxSink(
 ): Promise<Array<{ body: unknown; enqueuedTime?: string }>> {
   // #5614: the sink's database is eventstream state (user-writable); another
   // workspace's database or a platform database is never read.
-  if (isForeignWorkspaceDatabase(sink.database, workspaceId) || isMonitorDatabase(sink.database)) {
+  if (!sink.database) throw new Error('The sink database could not be resolved, so it was not read.');
+  if (isForeignWorkspaceDatabase(sink.database, workspaceId) || isPlatformDatabase(sink.database)) {
     throw new Error(`The sink database "${sink.database}" belongs to another workspace or is a platform database, so it was not read.`);
   }
   const kql = `${qName(sink.table)}\n| extend _ingestedAt = ingestion_time()\n| top ${maxEvents} by _ingestedAt desc`;
@@ -183,7 +189,7 @@ export const GET = withSession(async (req, { session, params }) => {
         // the stream ingested into its ADX sink table (works under private
         // networking too). Only when no ADX sink exists does the honest 501
         // dependency-gate remain.
-        const sink = resolveAdxSink(r.item.state);
+        const sink = resolveAdxSink(r.item.state, r.item.workspaceId);
         if (!sink) {
           return NextResponse.json(
             {

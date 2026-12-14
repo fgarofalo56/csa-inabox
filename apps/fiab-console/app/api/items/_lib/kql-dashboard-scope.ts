@@ -20,11 +20,12 @@ import type {
 } from '@/lib/azure/kql-dashboard-model';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 import { isPlatformDatabase } from '@/lib/azure/kql-workspace-db';
-import { defaultDatabase } from '@/lib/azure/kusto-client';
 import {
   mapLegacyDatabaseToItem, resolveDataSourceItem, workspaceDataSourceItems, type LegacyMapping,
 } from './adx-data-source';
-import { declaredForeignWorkspaceDatabase, declaredUnentitledDatabase, resolveItemDatabase } from './adx-item-scope';
+import {
+  declaredForeignWorkspaceDatabase, declaredUnentitledDatabase, recordedItemDatabase, resolveItemDatabase,
+} from './adx-item-scope';
 
 /** Result for a source that has no item chosen yet (guided, not an error). */
 export const REPICK_STATUS = 409;
@@ -77,7 +78,11 @@ export async function resolveDashboardFallback(
   session: SessionPayload,
   dash: (Pick<WorkspaceItem, 'state'> & { id?: string; workspaceId: string; displayName?: string }) | null | undefined,
 ): Promise<ResolvedDataSource> {
-  if (!dash) return { ok: true, database: defaultDatabase() };
+  if (!dash) {
+    // An unsaved dashboard has no workspace to resolve a database from: a tile with no data
+    // source is a guided re-pick, never the platform default.
+    return { ok: false, status: REPICK_STATUS, error: 'Save the dashboard to its workspace, or pick a KQL database or eventhouse item as the data source, before running a tile.' };
+  }
   const bad = declaredForeignWorkspaceDatabase(dash) ?? declaredUnentitledDatabase(dash);
   if (bad) {
     return {
@@ -87,7 +92,10 @@ export async function resolveDashboardFallback(
     };
   }
   const own = resolveItemDatabase(dash);
-  if (!isPlatformDatabase(own)) return { ok: true, database: own };
+  // A dashboard that records its own database uses it; otherwise prefer a bound
+  // KQL item in its workspace, and finally the workspace's own database - never
+  // the platform default.
+  if (recordedItemDatabase(dash) && !isPlatformDatabase(own)) return { ok: true, database: own };
   try {
     const sourceApp = (dash.state as Record<string, any> | undefined)?.sourceApp;
     const all = (await workspaceDataSourceItems(dash.workspaceId)).filter((i) => i.itemType === 'kql-database');
@@ -96,7 +104,7 @@ export async function resolveDashboardFallback(
       const r = await resolveDataSourceItem(session, cand.id, { workspaceId: dash.workspaceId });
       if (r.ok) return { ok: true, database: r.database };
     }
-  } catch { /* best-effort: fall through to the platform default */ }
+  } catch { /* best-effort: fall through to the workspace's own database */ }
   return { ok: true, database: own };
 }
 

@@ -11,7 +11,7 @@
  * the backend isn't wired. No Fabric dependency.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { runDqRules, dqRunConfigGate, type DqRunBackend } from '@/lib/azure/data-quality-client';
+import { runDqRules, DqTargetRefusedError, dqRunConfigGate, type DqRunBackend } from '@/lib/azure/data-quality-client';
 import { appendDqRun, type DqRunRecord } from '@/lib/azure/dq-run-store';
 import { apiServerError } from '@/lib/api/respond';
 import { WarehouseResolutionError, warehouseErrorBody, warehouseErrorStatus } from '@/lib/azure/databricks-sql-warehouse';
@@ -70,6 +70,9 @@ export const POST = withSession(async (req: NextRequest, { session: s }) => {
   } catch (e: any) {
     // A classified warehouse-resolution failure (databricks backend) keeps its
     // kind, remediation and entitlement — never a generic 500.
+    if (e instanceof DqTargetRefusedError) {
+      return NextResponse.json({ ok: false, error: e.message, needsRepick: true }, { status: 409 });
+    }
     if (e instanceof WarehouseResolutionError) {
       return NextResponse.json(warehouseErrorBody(e), { status: warehouseErrorStatus(e) });
     }

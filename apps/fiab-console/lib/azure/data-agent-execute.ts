@@ -13,6 +13,7 @@
  * an honest `gate` string (surfaced to the model + the editor), never a mock.
  */
 
+import { contextlessDatabaseRefusal } from '@/lib/azure/kql-workspace-db';
 import { executeQuery as synapseExecute, dedicatedTarget, serverlessTarget } from './synapse-sql-client';
 import { executeQuery as kustoExecute, clusterUri, defaultDatabase, kustoConfigGate } from './kusto-client';
 import { searchDocuments, searchConfigGate, getIndex, semanticConfigNames } from './search-index-client';
@@ -135,6 +136,10 @@ export async function executeSourceQuery(source: DataAgentSource, query: string,
         }
         assertReadonlyKql(query);
         const db = source.name && /^[A-Za-z0-9_-]+$/.test(source.name) ? source.name : defaultDatabase();
+        // #5614g: no workspace context here, so neither a workspace database nor the shared
+        // platform default (the fallback above) is queried.
+        const refusedDb = contextlessDatabaseRefusal(db);
+        if (refusedDb) return { executed: false, gate: refusedDb };
         const res = await kustoExecute(db, capKql(query));
         return { executed: true, columns: res.columns, rows: res.rows.slice(0, MAX_ROWS), rowCount: res.rowCount, truncated: res.truncated };
       }

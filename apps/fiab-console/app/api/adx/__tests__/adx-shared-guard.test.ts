@@ -60,7 +60,7 @@
  * seen by it at all. The real predicate is `c.id = @id AND c.itemType = @t`;
  * a mock that drops the axis the defect turns on cannot control for it.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { NextRequest } from 'next/server';
 
 const SESSION = { claims: { oid: 'oid-caller', tid: 'tid-1', upn: 'u@loom.test', groups: [] } } as any;
@@ -268,24 +268,31 @@ describe('guardAdxRequest — the authorized path is unchanged', () => {
   });
 });
 
-describe('guardAdxRequest — the documented unbound path is PRESERVED (no dead ends)', () => {
-  it('no ?id= at all still opens on the default database', async () => {
-    // `tests/service-health.mjs` probes /overview and /tables with no id, and
-    // entity-diagram-sources omits it when its source carries no itemId.
+describe('guardAdxRequest — the unbound path is tenant-admin only (#5614g)', () => {
+  const asAdmin = () => { process.env.LOOM_TENANT_ADMIN_OID = SESSION.claims.oid; };
+  afterEach(() => { delete process.env.LOOM_TENANT_ADMIN_OID; });
+
+  it.each([['/api/adx/overview'], ['/api/adx/tables?id=new']])('a non-admin on %s is guided (409), never given the platform database', async (url) => {
+    // BREAKS IF: an unbound request by an ordinary user resolves ctx.database = the platform default.
+    const g = await guardAdxRequest(req(url));
+    expect(g.ctx).toBeUndefined();
+    expect(g.res!.status).toBe(409);
+    expect(guard.authorizeItemWorkspace).not.toHaveBeenCalled();
+  });
+
+  it('POSITIVE: a tenant admin keeps the unbound navigator on the default database (no id)', async () => {
+    asAdmin();
     const g = await guardAdxRequest(req('/api/adx/overview'));
     expect(g.res).toBeUndefined();
     expect(g.ctx!.database).toBe(DEFAULT_DB);
     expect(g.ctx!.itemId).toBeNull();
-    expect(guard.authorizeItemWorkspace).not.toHaveBeenCalled();
   });
 
-  it('an UNSAVED item (id=new) still opens on the default database', async () => {
-    // A 404 here would paint a red banner on a freshly created item — the dead
-    // end #3648 caught (`auto-bind-by-default.md`, `ux-baseline.md` first-open).
+  it('POSITIVE: a tenant admin on id=new also keeps it', async () => {
+    asAdmin();
     const g = await guardAdxRequest(req('/api/adx/tables?id=new'));
     expect(g.res).toBeUndefined();
     expect(g.ctx!.database).toBe(DEFAULT_DB);
-    expect(guard.authorizeItemWorkspace).not.toHaveBeenCalled();
   });
 
   it('the unauthenticated 401 and the honest config gate are unchanged', async () => {

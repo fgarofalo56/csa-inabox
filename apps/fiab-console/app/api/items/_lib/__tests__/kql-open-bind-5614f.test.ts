@@ -112,9 +112,9 @@ describe('resolveItemDatabase never hands a workspace KQL item the platform defa
     expect(resolveItemDatabase(receiptless(t))).toBe(WSDB);
   });
 
-  it('positive controls: a recorded database wins; a non-KQL item type and an item with no workspace keep the default', () => {
+  it('positive controls: a recorded database wins; a non-KQL item type now ALSO gets its workspace database (#5614g); only an item with no workspace keeps the default', () => {
     expect(resolveItemDatabase({ ...receiptless(), state: { provisioning: { status: 'created', secondaryIds: { database: 'ownerdb' } } } })).toBe('ownerdb');
-    expect(resolveItemDatabase({ ...receiptless('graph-model') })).toBe('loomdb_default');
+    expect(resolveItemDatabase({ ...receiptless('graph-model') })).toBe(WSDB);
     expect(resolveItemDatabase({ ...receiptless(), workspaceId: undefined })).toBe('loomdb_default');
     expect(adxDatabaseOfLoadedItem(null)).toEqual({ ok: true, database: 'loomdb_default' });
   });

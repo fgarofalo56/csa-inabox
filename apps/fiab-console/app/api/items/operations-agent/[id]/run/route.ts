@@ -43,7 +43,8 @@ import {
   FoundryAgentNotConfiguredError,
   FoundryAgentError,
 } from '@/lib/azure/foundry-agent-client';
-import { defaultDatabase } from '@/lib/azure/kusto-client';
+import { resolveItemDatabase } from '../../../_lib/adx-item-scope';
+import { isPlatformDatabase } from '@/lib/azure/kql-workspace-db';
 import { resolveDataSourceItem } from '../../../_lib/adx-data-source';
 import { autoBindOnOpen } from '@/lib/azure/auto-bind';
 import { authorizeItemWorkspace } from '@/lib/auth/workspace-guard';
@@ -62,7 +63,7 @@ const ITEM_TYPE = 'operations-agent';
  * binding, server-side. The binding is an Eventhouse / KQL database item id: the
  * item must be authorized for the caller and in the agent's own workspace, and its
  * database comes from its own records (`resolveDataSourceItem`). A bare database
- * name is honoured only when it is the platform default database; any other name is refused,
+ * name is refused (a platform database never binds a workspace agent); an empty binding resolves the workspace database,
  * since `state.eventhouse` is user-writable. Always Azure-native - no Microsoft Fabric.
  */
 async function resolveEventhouseDb(
@@ -71,8 +72,10 @@ async function resolveEventhouseDb(
   workspaceId: string,
 ): Promise<{ ok: true; database: string } | { ok: false; status: number; error: string }> {
   const b = (binding || '').trim();
-  if (!b) return { ok: true, database: defaultDatabase() };
-  if (b.toLowerCase() === defaultDatabase().toLowerCase()) return { ok: true, database: defaultDatabase() };
+  if (!b) return { ok: true, database: resolveItemDatabase({ state: {}, workspaceId }) };
+  if (isPlatformDatabase(b)) {
+    return { ok: false, status: 409, error: `The eventhouse binding "${b}" is a platform database, not one of this workspace's KQL items. Pick a KQL database or eventhouse item.` };
+  }
   let r = await resolveDataSourceItem(session, b, { workspaceId });
   if (!r.ok && r.unbound) {
     // The eventhouse has no database recorded (created before binding existed,
@@ -186,7 +189,7 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
 
   // ── 2) Azure-native grounded turn (DEFAULT) ──
   const eventhouse = typeof state.eventhouse === 'string' ? state.eventhouse.trim() : '';
-  const bound = eventhouse ? await resolveEventhouseDb(session, eventhouse, item.workspaceId) : { ok: true as const, database: defaultDatabase() };
+  const bound = eventhouse ? await resolveEventhouseDb(session, eventhouse, item.workspaceId) : { ok: true as const, database: resolveItemDatabase(item) as string };
   if (!bound.ok) return NextResponse.json({ ok: false, error: bound.error, needsRepick: bound.status === 409 ? true : undefined }, { status: bound.status });
   const db = bound.database;
   const cfg = buildConfig(state, db, eventhouse);

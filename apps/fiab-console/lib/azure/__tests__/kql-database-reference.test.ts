@@ -107,7 +107,8 @@ describe('platform and contextless databases', () => {
     expect(contextlessDatabaseRefusal('loomws_ws_A')).toContain('loomws_ws_A');
     expect(contextlessDatabaseRefusal('loomdb_workspace_monitor')).toContain('loomdb_workspace_monitor');
     expect(contextlessDatabaseRefusal('Change_Feed_Monitoring')).toBeNull();
-    // The cluster default database stays reachable (pre-shared-database items keep their data there).
-    expect(contextlessDatabaseRefusal('loomdb_default')).toBeNull();
+    // #5614g: the cluster default database is shared by every workspace, so a contextless surface refuses it too.
+    expect(contextlessDatabaseRefusal('loomdb_default')).toContain('loomdb_default');
+    expect(contextlessDatabaseRefusal('loomdb-default')).not.toBeNull();
   });
 });

@@ -51,7 +51,8 @@
 import { kqlEscapeSingle } from '@/lib/azure/kql-escape';
 import { NextRequest, NextResponse } from 'next/server';
 import { executeMgmtCommand, executeQuery, listTables, kustoConfigGate, KustoError } from '@/lib/azure/kusto-client';
-import { guardAdxItemRequest } from '../../../_lib/adx-item-scope';
+import { guardAdxItemRequest, recordedItemDatabase } from '../../../_lib/adx-item-scope';
+import { isWorkspaceDatabaseName } from '@/lib/azure/kql-workspace-db';
 import { resolveDataSourceItem } from '../../../_lib/adx-data-source';
 
 export const runtime = 'nodejs';
@@ -207,6 +208,20 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       const r = await resolveDataSourceItem(guard.ctx.session, ref, { workspaceId: item.workspaceId });
       if (!r.ok) return NextResponse.json({ ok: false, error: r.error }, { status: r.status });
       sourceDbs.set(ref, r.database);
+    }
+  }
+  // A graph-model with no database of its own writes into its WORKSPACE's shared
+  // database. This route is write-scoped (no `allowReadRoles` above), so it is
+  // the one place that may get-or-create it; readers (`[id]/query`) never do.
+  if (!recordedItemDatabase(item) && isWorkspaceDatabaseName(db)) {
+    try {
+      const { ensureWorkspaceDatabase } = await import('@/lib/install/provisioners/kql-db-shared');
+      await ensureWorkspaceDatabase(db);
+    } catch (e: any) {
+      return NextResponse.json(
+        { ok: false, error: `The workspace database "${db}" could not be prepared, so nothing was written: ${e?.message || String(e)}` },
+        { status: 502 },
+      );
     }
   }
   const tableCache = new Map<string, Set<string>>();

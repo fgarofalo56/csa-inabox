@@ -49,10 +49,10 @@ describe('contract-gate — BR-CONTRACT-GATE', () => {
     expect(contractHasBlockingExpectations({ quality: [{ id: 'w', rule: 'not_null', severity: 'warning' }] })).toBe(false);
   });
 
-  it('resolveContractTable prefers databaseTable then datasets[0], defaults the database', () => {
+  it('resolveContractTable prefers databaseTable then datasets[0], leaves an unset database empty (resolved to the workspace database later)', () => {
     expect(resolveContractTable({ databaseTable: 'T', databaseName: 'D' })).toEqual({ database: 'D', tableName: 'T' });
-    expect(resolveContractTable({ datasets: [{ name: 'ds1' }] })).toEqual({ database: 'loomdb', tableName: 'ds1' });
-    expect(resolveContractTable({})).toEqual({ database: 'loomdb', tableName: '' });
+    expect(resolveContractTable({ datasets: [{ name: 'ds1' }] })).toEqual({ database: '', tableName: 'ds1' });
+    expect(resolveContractTable({})).toEqual({ database: '', tableName: '' });
   });
 
   it('does not evaluate when there are no error-severity expectations', async () => {

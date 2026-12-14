@@ -13,7 +13,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { refuseOtherDatabaseKql } from '../../../_lib/adx-item-db';
 import { loadOwnedItem } from '../../../_lib/item-crud';
 import { compileBoardToKql, normalizeBoard } from '@/lib/editors/analysis-board-model';
-import { kustoConfigGate, defaultDatabase, executeQuery } from '@/lib/azure/kusto-client';
+import { kustoConfigGate, executeQuery } from '@/lib/azure/kusto-client';
+import { resolveItemDatabase } from '../../../_lib/adx-item-scope';
 import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
@@ -43,8 +44,8 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
     }, { status: 503 });
   }
 
-  const db = defaultDatabase();
-  // #5614: a board's compiled KQL runs on the platform default database and may name no other.
+  const db = resolveItemDatabase(item);
+  // #5614: a board's compiled KQL runs on its own workspace database and may name no other.
   const other = refuseOtherDatabaseKql(compiled.kql, db);
   if (other) return other;
   try {

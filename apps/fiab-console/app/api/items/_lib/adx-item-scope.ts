@@ -62,20 +62,11 @@
  * `_lib/notebook-path-scope.ts` and `_lib/notebook-exec-scope.ts` state for the
  * Databricks family.
  *
- * KNOWN RESIDUAL, recorded rather than implied fixed. `resolveItemDatabase`
- * falls back to `defaultDatabase()` (LOOM_KUSTO_DEFAULT_DB) for an item that
- * declares no database of its own. On the RESOLUTION path that fallback is the
- * unchanged default-path behaviour of every ADX route in the console, including
- * `guardAdxRequest` itself — it is unreachable whenever the item declares
- * anything.
- *
- * On the ADMISSION path ({@link scopeAdxDatabase}) it is stronger than that and
- * should be read as such: a workspace whose eventhouse declares no database has
- * the shared default database inside its scope, so it can name
- * LOOM_KUSTO_DEFAULT_DB and purge rows from it. That is a NARROWING of the
- * shipped behaviour (which admitted every database on the cluster), not a
- * regression — but it is not zero, and separating per-tenant data out of the
- * shared default database is a different piece of work.
+ * #5614 (6g): `resolveItemDatabase` no longer falls back to `defaultDatabase()`
+ * (LOOM_KUSTO_DEFAULT_DB) for an item that has a workspace: an item declaring no
+ * database resolves its workspace's own `loomws_<ws>` database, for every item
+ * type. Only an item with no workspace at all resolves the platform default, so
+ * {@link scopeAdxDatabase}'s own-database admission is the workspace database too.
  */
 import { NextResponse } from 'next/server';
 import { getSession, type SessionPayload } from '@/lib/auth/session';
@@ -182,13 +173,13 @@ export function resolveItemDatabase(
 ): AdxScopedDatabase {
   const recorded = recordedItemDatabase(item);
   if (recorded) return scoped(recorded);
-  // A kql-database / eventhouse in a workspace with no record yet is the
-  // workspace's: its shared database, never the platform default (which every
-  // receipt-less item in every workspace would otherwise share).
-  if (item?.itemType === 'kql-database' || item?.itemType === 'eventhouse') {
-    const wsDb = workspaceDbOf(item.workspaceId);
-    if (wsDb) return scoped(wsDb);
-  }
+  // An item in a workspace with no record yet resolves its workspace's own
+  // shared database (any item type: kql-database, eventhouse, graph-model,
+  // slate-app, semantic-model, kql-dashboard ...), never the platform default
+  // that every receipt-less item in every workspace would otherwise share.
+  // Only an item with no workspace at all falls to the platform default.
+  const wsDb = workspaceDbOf(item?.workspaceId);
+  if (wsDb) return scoped(wsDb);
   return scoped(defaultDatabase());
 }
 

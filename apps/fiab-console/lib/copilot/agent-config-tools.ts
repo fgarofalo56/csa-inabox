@@ -142,6 +142,8 @@ async function kqlSchema(src: DataAgentSource, sel: string[] | null): Promise<Sc
   const gate = kustoConfigGate();
   if (gate) return { schemaText: '', gate: `ADX not configured: set ${gate.missing}. Cluster: ${clusterUri()}.` };
   const db = src.name && /^[A-Za-z0-9_-]+$/.test(src.name) ? src.name : defaultDatabase();
+  const refusedDb = contextlessDatabaseRefusal(db);
+  if (refusedDb) return { schemaText: '', gate: refusedDb };
   const details = await listTableDetails(db);
   const wanted = sel ? details.filter((t) => sel.includes(t.name)) : details;
   if (!wanted.length) return { schemaText: '', gate: `No tables found in ADX database "${db}"${sel ? ' matching the selection' : ''}.` };

@@ -551,8 +551,6 @@ export function buildTileKql(
   return prefix.length ? prefix.join('\n') + '\n' + body : body;
 }
 
-const DEFAULT_DB = process.env.LOOM_KUSTO_DEFAULT_DB || 'loomdb-default';
-
 /** A data source after the server resolved (or refused) its item reference. */
 export type ResolvedDataSource =
   | { ok: true; database: string }
@@ -577,7 +575,8 @@ export function resolveTileSource(
   // A fallback the server could not resolve from the item's own records
   // (`resolveDashboardFallback`) is a guided refusal, never the default database.
   if (typeof fallback === 'object') return fallback;
-  return { ok: true, database: fallback || DEFAULT_DB };
+  if (!fallback) return { ok: false, status: 409, error: 'No database is resolved for this tile; pick a KQL database or eventhouse item as its data source.' };
+  return { ok: true, database: fallback };
 }
 
 /**

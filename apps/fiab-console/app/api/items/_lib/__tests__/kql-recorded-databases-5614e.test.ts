@@ -436,7 +436,7 @@ describe('kql-queryset editor', () => {
     seed('qs-1', 'kql-queryset', { queries: Q });
     const json = await (await querysetGET(req('/api/items/kql-queryset/qs-1'), params('qs-1'))).json();
     expect(json.needsRepick).toBeUndefined();
-    expect(json.database).toBe('loomdb-default');
+    expect(json.database).toBe(workspaceDatabaseName(WS)); // #5614g: the queryset's own workspace database, never the platform default
   });
 
   it('PUT does not store a database name taken from the request body (it used to)', async () => {
@@ -454,7 +454,7 @@ describe('kql-queryset editor', () => {
     expect(store.items.get('qs-1').state.databaseName).toBeNull();
     const json = await (await querysetGET(req('/api/items/kql-queryset/qs-1'), params('qs-1'))).json();
     expect(json.needsRepick).toBeUndefined();
-    expect(json.database).toBe('loomdb-default');
+    expect(json.database).toBe(workspaceDatabaseName(WS)); // #5614g: the queryset's own workspace database, never the platform default
   });
 
   it('PUT leaves a recorded database name alone', async () => {
@@ -470,7 +470,7 @@ describe('kql-queryset editor', () => {
     const res = await querysetRunPOST(req('/api/items/kql-queryset/qs-1/run', 'POST', { queryIdx: 0 }), params('qs-1'));
     expect(res.status).toBe(200);
     expect(kusto.executeQueryCached).toHaveBeenCalledTimes(1);
-    expect(kusto.executeQueryCached.mock.calls[0][0]).toBe('loomdb-default');
+    expect(kusto.executeQueryCached.mock.calls[0][0]).toBe(workspaceDatabaseName(WS));
   });
 });
 
@@ -520,6 +520,14 @@ describe('operations-agent bound to an eventhouse', () => {
     expect(json.needsRepick).toBe(true);
     expect(json.error).toContain('LOOM_KUSTO_CLUSTER_URI');
     expect(json.error).not.toMatch(/open it once/i);
+    expect(kusto.chatGrounded).toHaveBeenCalledTimes(0);
+  });
+
+  it('#5614g: an eventhouse binding that names the platform default database is refused 409, nothing runs', async () => {
+    seed('oa-1', 'operations-agent', { eventhouse: 'loomdb-default' });
+    const res = await run();
+    // Breaks if a bare platform-default name is honoured again (it was: 200 on the platform database).
+    expect(res.status).toBe(409);
     expect(kusto.chatGrounded).toHaveBeenCalledTimes(0);
   });
 

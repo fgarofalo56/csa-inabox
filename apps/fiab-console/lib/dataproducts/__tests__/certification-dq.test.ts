@@ -309,18 +309,18 @@ describe('resolveDqTarget — ONE derivation, shared with /observability + /heal
       .toEqual({ database: 'salesdb', tableNames: ['sales'] });
   });
 
-  it('a whitespace-only database falls back instead of reaching KQL', () => {
+  it('a whitespace-only database is left unset (the entitled resolver picks the own workspace database) instead of reaching KQL', () => {
     // The sibling routes each carried `(state.databaseName as string) || default`,
     // which passes '   ' straight through as a database name.
-    expect(resolveDqTarget({ state: { databaseName: '   ' } }).database).toBe('loomdb-default');
+    expect(resolveDqTarget({ state: { databaseName: '   ' } }).database).toBe('');
   });
 
   it('drops unnamed datasets rather than emitting empty table names', () => {
     expect(resolveDqTarget({ state: { datasets: [{ name: 'a' }, {}, { name: '' }] } }).tableNames).toEqual(['a']);
   });
 
-  it('no state at all resolves to the default database and no tables', () => {
-    expect(resolveDqTarget(null)).toEqual({ database: 'loomdb-default', tableNames: [] });
+  it('no state at all leaves the database unset and has no tables', () => {
+    expect(resolveDqTarget(null)).toEqual({ database: '', tableNames: [] });
   });
 });
 

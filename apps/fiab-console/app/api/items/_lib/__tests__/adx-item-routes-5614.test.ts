@@ -67,6 +67,7 @@ import { GET as ACTIVATOR_ADX_SOURCE } from '../../activator/[id]/adx-source/rou
 import { POST as KQL_DB_QUERY } from '../../kql-database/[id]/query/route';
 import { resolveItemDatabase, scopeAdxDatabase } from '../adx-item-scope';
 
+import { workspaceDatabaseName } from '@/lib/azure/kql-workspace-db';
 const WS_A = 'ws-A';
 const DB_A = 'loomws_ws_A';
 const DB_B = 'loomws_ws_B';
@@ -257,9 +258,9 @@ describe('fold-in 1 - user-writable state never moves the resolved database to a
     expect(after).toBe(DB_A);
   });
 
-  it('with no receipt, a platform database named in state is skipped (the item resolves to the default, never the monitor)', () => {
-    expect(resolveItemDatabase({ workspaceId: WS_A, state: { database: MONITOR } })).toBe('loomdb_default');
-    expect(resolveItemDatabase({ workspaceId: WS_A, state: { database: 'loomdb_default' } })).toBe('loomdb_default');
+  it('with no receipt, a platform database named in state is skipped (the item resolves its own workspace database, never the monitor or the platform default)', () => {
+    expect(resolveItemDatabase({ workspaceId: WS_A, state: { database: MONITOR } })).toBe(workspaceDatabaseName(WS_A));
+    expect(resolveItemDatabase({ workspaceId: WS_A, state: { database: 'loomdb_default' } })).toBe(workspaceDatabaseName(WS_A));
     // Positive control: a database the server recorded (`adxCreatedDatabases`) still resolves.
     expect(resolveItemDatabase({ workspaceId: WS_A, state: { database: 'Legacy_Own', adxCreatedDatabases: ['Legacy_Own'] } })).toBe('Legacy_Own');
   });
