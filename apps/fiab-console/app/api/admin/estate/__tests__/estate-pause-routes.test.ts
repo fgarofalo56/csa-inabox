@@ -1511,7 +1511,7 @@ describe('RESUME_FAILED can be paused (#5348)', () => {
 
   it('a previous entry ARM reports 404 is dropped and audited; the pause proceeds without it', async () => {
     loadPauseSnapshot.mockResolvedValue(failedResumeSnapshot([GONE_ID]));
-    const fake = scripted({ [GONE_ID]: { error: `ARM GET ${GONE_ID} failed 404: ResourceNotFound` } });
+    const fake = scripted({ [GONE_ID]: { error: `ARM GET ${GONE_ID}?api-version=2021-06-01 failed 404: {"error":{"code":"ResourceNotFound"}}` } });
     createArmActuator.mockResolvedValue(fake.actuator);
     const res = await doPause();
     expect(res.status).toBe(202);
@@ -1594,10 +1594,10 @@ describe('resume drops a resource ARM positively reports absent (#5348)', () => 
     return (await GET(get(), { params: Promise.resolve({}) } as never)).json();
   };
   const resuming = () => pausedSnapshotFixture({ state: 'RESUMING', resumeStartedAt: '2020-01-01T00:00:00.000Z' });
-  const NOT_FOUND = 'ARM GET failed 404: ResourceNotFound';
+  const nf = (id: string) => `ARM GET ${id}?api-version=2021-06-01 failed 404: {"error":{"code":"ResourceNotFound"}}`;
 
   it('one absent + one running -> RUNNING, the absent outcome is confirmed-absent and says dropped', async () => {
-    const j = await stateOf(resuming(), { [ADX_ID]: { error: NOT_FOUND } });
+    const j = await stateOf(resuming(), { [ADX_ID]: { error: nf(ADX_ID) } });
     expect(j.state).toBe('RUNNING');
     const o = j.outcomes.find((x: { resourceId: string }) => x.resourceId === ADX_ID);
     expect(o.confirmation).toBe('confirmed-absent');
@@ -1611,7 +1611,7 @@ describe('resume drops a resource ARM positively reports absent (#5348)', () => 
   });
 
   it('EVERY resource absent -> RESUME_FAILED, headline says nothing was confirmed running', async () => {
-    const j = await stateOf(resuming(), { [POOL_ID]: { error: NOT_FOUND }, [ADX_ID]: { error: NOT_FOUND } });
+    const j = await stateOf(resuming(), { [POOL_ID]: { error: nf(POOL_ID) }, [ADX_ID]: { error: nf(ADX_ID) } });
     expect(j.state).toBe('RESUME_FAILED');
     expect(j.summary.headline).toContain('nothing was confirmed running');
     expect(j.summary.headline).not.toContain('0 of');

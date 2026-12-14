@@ -88,7 +88,7 @@ import {
   type PauseInventory,
   type PauseScope,
 } from './pause-inventory';
-import { isStillStopped } from './pause-carry-forward';
+import { isStillStopped, mergeCarriedChildren } from './pause-carry-forward';
 import { assertNoFalseGreen } from './capacity-preflight';
 import { holdStateForThrottle, throttledDetail, throttleHoldReason } from './pause-throttle';
 import { CONSUMPTION_PLAN_REASON, dbActGuard, guardedTierType, isConsumerType, isDbTierType, tierPauseGuard } from './pause-guards';
@@ -628,7 +628,7 @@ export async function startPause(
     //     non-`loom-owned` verdict, so this is a second, independent gate on the
     //     same fact — belt and braces on the one decision that can cause an
     //     outage in somebody else's estate.
-    const entry = capturePrePauseState({
+    const entry = mergeCarriedChildren(capturePrePauseState({
       resourceId: resource.resourceId,
       resourceType: resource.resourceType,
       name: resource.name,
@@ -643,7 +643,7 @@ export async function startPause(
       consumers,
       fallbackSku: candidate.fallbackSku,
       ownership: recheck.ownership,
-    });
+    }), carry);
     snapshot.resources.push(entry);
 
     // (4) Already stopped? Record it and send nothing. Resume will restore it TO

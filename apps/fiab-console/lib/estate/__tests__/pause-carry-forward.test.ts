@@ -144,7 +144,7 @@ describe('reconcilePreviousSnapshot', () => {
 
   it('404 is dropped as absent, running is dropped, stopped is carried', async () => {
     const p = await reconcilePreviousSnapshot(prev(['a', 'b', 'c']), reads({
-      a: { reading: null, error: 'ARM GET failed 404: ResourceNotFound' },
+      a: { reading: null, error: `ARM GET ${res('a').resourceId}?api-version=x failed 404: {"error":{"code":"ResourceNotFound"}}` },
       b: ok('b', 'Online', 2),
       c: ok('c', 'Paused', 0),
     }));

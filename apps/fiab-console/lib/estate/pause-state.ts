@@ -45,7 +45,7 @@
  * there declares `powerState?: never`.
  */
 
-import { classifyTagReadFailure } from './pause-discovery-classify';
+import { isOwnResourceAbsent } from './pause-absent';
 
 // ---------------------------------------------------------------------------
 // The estate state machine
@@ -600,16 +600,16 @@ export function confirmResume(
   reading: ArmPowerReading | null,
   readError?: string,
 ): ResumeOutcome {
-  if (!reading && readError && classifyTagReadFailure(readError) === 'absent') {
-    // The SAME classifier the discovery partition uses: a 404 / ResourceNotFound /
-    // ResourceGroupNotFound answer is a positive observation, not a failed read.
+  if (!reading && isOwnResourceAbsent(readError, expected.resourceId)) {
+    // A STRICT predicate (./pause-absent), NOT the discovery classifier: here absent drops the
+    // restore record, so only the resource's own ARM GET answering ResourceNotFound counts.
     return {
       resourceId: expected.resourceId,
       confirmation: 'confirmed-absent',
       reason:
         `ARM reports ${expected.name} does not exist (it was deleted or rebuilt since the pause), `
         + 'so it was dropped from this resume. It is NOT running and nothing was started for it. '
-        + `Raw: ${readError.slice(0, 200)}`,
+        + `Raw: ${(readError ?? "").slice(0, 200)}`,
     };
   }
   if (!reading) {

@@ -465,11 +465,11 @@ estate billed until someone fixed the failed resource. Measured on GCC-High, 202
 - **Nothing is lost.** The new pause replaces the RESUME_FAILED snapshot, so before any change Loom
   re-reads every entry of the old one. A resource still stopped keeps its ORIGINAL restore entry
   (power state, SKU, replica range, children, consumers); a Container App still at minReplicas 0 keeps
-  its original range. An entry ARM reports does not exist (404) is dropped and audited; one that is
+  its original range. A Databricks workspace keeps each recorded child that is still stopped, merged with what is running now. An entry ARM reports does not exist (the strict 404 above) is dropped and audited; one that is
   running now is dropped. An entry whose state cannot be read refuses the whole pause, naming it, and
   nothing is changed.
 - **A resume drops resources ARM reports gone.** A positive 404 / ResourceNotFound read is
-  `confirmed-absent`: it does not block RUNNING and its reason says it was dropped. Throttling, 403,
+  `confirmed-absent` (only when the resource's own ARM GET answers 404 with ResourceNotFound or ResourceGroupNotFound; SubscriptionNotFound, ParentResourceNotFound, a bare 404 and data-plane errors are not): it does not block RUNNING and its reason says it was dropped. Throttling, 403,
   5xx and timeouts stay `unknown` and still block. If every resource is absent the verdict stays
   RESUME_FAILED.
 
