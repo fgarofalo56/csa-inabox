@@ -75,7 +75,7 @@ jobs:
   probe:
     name: GCC-High shared-by-default probe
     needs: estate-gate
-    if: ${{ !cancelled() && needs.estate-gate.outputs.standdown != 'true' }}
+    if: ${{ !cancelled() && needs.estate-gate.result == 'success' && needs.estate-gate.outputs.standdown != 'true' }}
     runs-on: ${{ fromJSON(startsWith(vars.CI_RUNNER, '[') && vars.CI_RUNNER || '["ubuntu-latest"]') }}
     timeout-minutes: 60
     env:
