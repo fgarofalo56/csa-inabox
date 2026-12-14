@@ -20,8 +20,10 @@
  * ── RESUME_FAILED IS NOT OPTIONAL (R-CAP-4) ────────────────────────────────
  * If a resume cannot be CONFIRMED, the state is RESUME_FAILED. It does not
  * collapse into RUNNING, and there is no transition from RESUME_FAILED directly
- * to RUNNING — the only way out is another RESUMING attempt that confirms every
- * resource. An unknown reported as a success is precisely the failure class this
+ * to RUNNING — the only way back to RUNNING is another RESUMING attempt that
+ * confirms every resource. (A failed resume can also be PAUSED again, #5348: the
+ * estate it leaves is part running and billing, and "cannot be stopped" is not a
+ * safe place to be stuck. That is a different move from declaring it healthy.) An unknown reported as a success is precisely the failure class this
  * repo keeps re-learning (#3676, #3798, and the recency-vs-serving family): the
  * reconciler believes the estate is up, the operator believes the estate is up,
  * and the thing that is actually down stays down silently.
@@ -42,6 +44,8 @@
  * response. Nothing in `./pause-inventory` can produce one: the discovery type
  * there declares `powerState?: never`.
  */
+
+import { classifyTagReadFailure } from './pause-discovery-classify';
 
 // ---------------------------------------------------------------------------
 // The estate state machine
@@ -82,9 +86,14 @@ export const ESTATE_PAUSE_STATES: readonly EstatePauseState[] = [
  *       running. `deriveResumeState` is the only sanctioned way to pick between
  *       these two, and it treats `unknown` as failure.
  *
- *   RESUME_FAILED -> RESUMING
+ *   RESUME_FAILED -> RESUMING | PAUSING
  *       and NOTHING else. You cannot "clear" a failed resume by declaring the
- *       estate healthy; you re-attempt it and confirm.
+ *       estate healthy; you re-attempt it and confirm. PAUSING is legal because
+ *       a failed resume leaves most of the estate RUNNING (measured on GCC-High,
+ *       2026-12-14: 4 of 6 up, the other 2 blocked on a deleted VM and a login
+ *       probe), and with PAUSING illegal nothing could stop it, so it billed
+ *       indefinitely (#5348). The pause must carry forward the restore state of
+ *       anything the failed resume left stopped (`pause-carry-forward.ts`).
  *
  * PAUSING keeps a self-transition because a partial pause is still PAUSING —
  * claiming PAUSED with resources still burning is a false claim about the
@@ -96,7 +105,7 @@ const LEGAL_TRANSITIONS: Readonly<Record<EstatePauseState, readonly EstatePauseS
   PAUSING: ['PAUSING', 'PAUSED', 'RESUMING', 'RUNNING'],
   PAUSED: ['RESUMING'],
   RESUMING: ['RUNNING', 'RESUME_FAILED'],
-  RESUME_FAILED: ['RESUMING'],
+  RESUME_FAILED: ['RESUMING', 'PAUSING'],
 };
 
 /** True iff `from -> to` is a legal estate transition. */
@@ -532,6 +541,15 @@ export interface ResumeHold {
  *                               pre-pause condition (running before, stopped now;
  *                               paused before, mid-transition now). A real
  *                               failure. Paused before + RUNNING now is NOT this.
+ *   `confirmed-absent`          ARM POSITIVELY answered 404 ResourceNotFound /
+ *                               ResourceGroupNotFound: the resource does not
+ *                               exist (deleted or rebuilt since the pause, #5348).
+ *                               There is nothing to resume, so it does not block
+ *                               RUNNING. It is NOT running and is never rendered as
+ *                               such; and if EVERY resource is absent nothing was
+ *                               confirmed, so the verdict stays RESUME_FAILED. Any
+ *                               other read failure (429, 403, 5xx, timeout) is
+ *                               `unknown`, never this.
  *   `unknown`                   Nothing was established. Not an error state and
  *                               not a success state; grouped with failure for
  *                               the estate verdict and reported by its own name.
@@ -542,6 +560,7 @@ export type ResumeConfirmation =
   | 'confirmed-running'
   | 'confirmed-restored-paused'
   | 'confirmed-mismatch'
+  | 'confirmed-absent'
   | 'unknown';
 
 /**
@@ -551,6 +570,7 @@ export type ResumeConfirmation =
 export const RESUME_SUCCESS_CONFIRMATIONS: readonly ResumeConfirmation[] = [
   'confirmed-running',
   'confirmed-restored-paused',
+  'confirmed-absent',
 ] as const;
 
 /** True iff this confirmation means the resource reached its expected state. */
@@ -580,6 +600,18 @@ export function confirmResume(
   reading: ArmPowerReading | null,
   readError?: string,
 ): ResumeOutcome {
+  if (!reading && readError && classifyTagReadFailure(readError) === 'absent') {
+    // The SAME classifier the discovery partition uses: a 404 / ResourceNotFound /
+    // ResourceGroupNotFound answer is a positive observation, not a failed read.
+    return {
+      resourceId: expected.resourceId,
+      confirmation: 'confirmed-absent',
+      reason:
+        `ARM reports ${expected.name} does not exist (it was deleted or rebuilt since the pause), `
+        + 'so it was dropped from this resume. It is NOT running and nothing was started for it. '
+        + `Raw: ${readError.slice(0, 200)}`,
+    };
+  }
   if (!reading) {
     return {
       resourceId: expected.resourceId,
@@ -737,6 +769,21 @@ export function deriveResumeState(
     if (!isResumeSuccess(o.confirmation)) unconfirmed.push(o);
   }
 
+  // Every resource absent: nothing in the estate was CONFIRMED running, and an
+  // all-`confirmed-absent` list would otherwise pass `isResumeSuccess` for each
+  // member - the vacuous-truth shape this function already guards the empty list
+  // against. The absent outcomes are returned as the unconfirmed set.
+  if (expectedIds.length > 0 && expectedIds.every((id) => byId.get(id)?.confirmation === 'confirmed-absent')) {
+    return {
+      state: 'RESUME_FAILED',
+      unconfirmed: expectedIds.map((id) => byId.get(id)!),
+      reason:
+        `ARM reports every one of the ${expectedIds.length} resource(s) in the snapshot does not exist, `
+        + 'so nothing was confirmed running. The estate is RESUME_FAILED - a resume that confirmed '
+        + 'nothing is not a successful one. Re-pause or re-deploy to refresh the record.',
+    };
+  }
+
   if (expectedIds.length === 0) {
     // Nothing was ever paused, so nothing needs confirming. This is the ONLY
     // path to RUNNING that does not require a positive confirmation, and it is
@@ -759,12 +806,16 @@ export function deriveResumeState(
     };
   }
 
+  const absentCount = expectedIds.filter((id) => byId.get(id)?.confirmation === 'confirmed-absent').length;
   return {
     state: 'RUNNING',
     unconfirmed: [],
-    reason:
-      `All ${expectedIds.length} resource(s) reached their expected pre-pause state, confirmed from `
-      + 'authoritative ARM reads.',
+    reason: absentCount > 0
+      ? `${expectedIds.length - absentCount} of ${expectedIds.length} resource(s) reached their expected pre-pause `
+        + `state, confirmed from authoritative ARM reads; ${absentCount} more were dropped because ARM `
+        + 'reports they no longer exist.'
+      : `All ${expectedIds.length} resource(s) reached their expected pre-pause state, confirmed from `
+        + 'authoritative ARM reads.',
   };
 }
 

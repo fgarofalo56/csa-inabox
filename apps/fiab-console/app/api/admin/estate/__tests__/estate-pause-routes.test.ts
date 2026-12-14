@@ -1400,3 +1400,232 @@ describe('GET /api/admin/estate/state - ARM read throttling (2026-10-20)', () =>
     expect(savePauseSnapshot).not.toHaveBeenCalled();
   });
 });
+
+// ===========================================================================
+// #5348 - a failed resume must be STOPPABLE without losing restore state
+// ===========================================================================
+
+describe('RESUME_FAILED can be paused (#5348)', () => {
+  const GONE_ID = `/subscriptions/${SUB}/resourceGroups/rg-shared-mixed-dev/providers/Microsoft.Compute/virtualMachines/vm-gw`;
+  type Read = { state?: EstatePowerState; error?: string; throttled?: boolean };
+
+  /** Per-id scripted reads; an id with no script reads Online. */
+  function scripted(reads: Record<string, Read>) {
+    const touched: string[] = [];
+    const resumed: string[] = [];
+    const actuator = {
+      readTags: vi.fn(async () => ({ 'loom-estate-id': ESTATE })),
+      readPower: vi.fn(async (r: { resourceId: string }) => {
+        const s = reads[r.resourceId] ?? {};
+        if (s.error) return { reading: null, error: s.error, ...(s.throttled ? { throttled: true } : {}) };
+        return {
+          reading: armPowerReading({ resourceId: r.resourceId, powerState: s.state ?? 'Online', armApiVersion: '2021-06-01' }),
+          sku: { name: 'DW100c', capacity: 100 },
+        };
+      }),
+      pause: vi.fn(async (c: { resource: { resourceId: string; name: string } }) => {
+        touched.push(c.resource.resourceId);
+        return { ok: true, detail: `paused ${c.resource.name}` };
+      }),
+      resume: vi.fn(async (e: { resourceId: string; name: string }) => {
+        resumed.push(e.resourceId);
+        return { ok: true, detail: `resumed ${e.name}` };
+      }),
+      probeServable: vi.fn(async () => ({ servable: true, probed: true, detail: 'answered' })),
+    };
+    return { actuator, touched, resumed };
+  }
+
+  /** The earlier pause's record: pool was Online at DW200c, ADX Online, plus the gateway VM. */
+  function failedResumeSnapshot(extraIds: string[] = []) {
+    const base = pausedSnapshotFixture({ state: 'RESUME_FAILED', resumeStartedAt: '2026-08-23T00:10:00.000Z' });
+    base.resources[0] = { ...base.resources[0], sku: { name: 'DW200c', capacity: 200 } };
+    for (const id of extraIds) {
+      base.resources.push({ ...base.resources[0], resourceId: id, resourceType: 'microsoft.compute/virtualmachines', name: id.split('/').pop()! });
+    }
+    return base;
+  }
+
+  const pauseBody = () => ({ confirm: ESTATE, confirmToken: tok() });
+  const doPause = async () => {
+    const { POST } = await import('../pause/route');
+    return POST(post(pauseBody()), { params: Promise.resolve({}) } as never);
+  };
+
+  it('a still-Paused pool keeps its ORIGINAL Online/DW200c entry; a resume then restarts it', async () => {
+    loadPauseSnapshot.mockResolvedValue(failedResumeSnapshot());
+    const fake = scripted({ [POOL_ID]: { state: 'Paused' } });
+    createArmActuator.mockResolvedValue(fake.actuator);
+
+    const res = await doPause();
+    expect(res.status).toBe(202);
+    // The pool was already stopped, so ONLY the ADX cluster is sent a pause.
+    expect(fake.touched).toEqual([ADX_ID]);
+    const saved = savePauseSnapshot.mock.calls.at(-1)![0] as EstatePauseSnapshot;
+    const pool = saved.resources.find((r) => r.resourceId === POOL_ID)!;
+    // Breaks if the pool is captured fresh: it would read 'Paused' / DW100c here.
+    expect(pool.prePausePowerState).toBe('Online');
+    expect(pool.sku?.name).toBe('DW200c');
+    expect(saved.resources.find((r) => r.resourceId === ADX_ID)!.prePausePowerState).toBe('Online');
+    expect(saved.state).toBe('PAUSING');
+
+    // The consequence that matters: a resume of the NEW snapshot starts the pool again.
+    const { startResume } = await import('@/lib/estate/pause-orchestrator');
+    const run = await startResume(saved, fake.actuator as never);
+    expect(fake.resumed.sort()).toEqual([ADX_ID, POOL_ID].sort());
+    expect(run.dispatches.every((d) => d.status === 'dispatched')).toBe(true);
+  });
+
+  it('CONTROL: without a previous RESUME_FAILED snapshot the same Paused pool IS recorded as Paused (and a resume skips it)', async () => {
+    loadPauseSnapshot.mockResolvedValue(null);
+    const fake = scripted({ [POOL_ID]: { state: 'Paused' } });
+    createArmActuator.mockResolvedValue(fake.actuator);
+    expect((await doPause()).status).toBe(202);
+    const saved = savePauseSnapshot.mock.calls.at(-1)![0] as EstatePauseSnapshot;
+    expect(saved.resources.find((r) => r.resourceId === POOL_ID)!.prePausePowerState).toBe('Paused');
+  });
+
+  it('an UNREADABLE previous entry refuses the whole pause with ZERO mutations, naming it', async () => {
+    loadPauseSnapshot.mockResolvedValue(failedResumeSnapshot([GONE_ID]));
+    const fake = scripted({ [GONE_ID]: { error: 'ARM GET failed 403: AuthorizationFailed' } });
+    createArmActuator.mockResolvedValue(fake.actuator);
+
+    const res = await doPause();
+    expect(res.status).toBe(409);
+    const j = await res.json();
+    expect(j.error).toContain('vm-gw');
+    expect(j.error).toContain('was not established');
+    expect(fake.touched).toEqual([]);
+    expect(fake.actuator.pause).not.toHaveBeenCalled();
+    expect(savePauseSnapshot).not.toHaveBeenCalled();
+  });
+
+  it('a THROTTLED previous read is unreadable too (429 is never "absent")', async () => {
+    loadPauseSnapshot.mockResolvedValue(failedResumeSnapshot([GONE_ID]));
+    const fake = scripted({ [GONE_ID]: { error: 'ARM GET was throttled (429) after 3 attempts', throttled: true } });
+    createArmActuator.mockResolvedValue(fake.actuator);
+    const res = await doPause();
+    expect(res.status).toBe(409);
+    expect(fake.touched).toEqual([]);
+  });
+
+  it('a previous entry ARM reports 404 is dropped and audited; the pause proceeds without it', async () => {
+    loadPauseSnapshot.mockResolvedValue(failedResumeSnapshot([GONE_ID]));
+    const fake = scripted({ [GONE_ID]: { error: `ARM GET ${GONE_ID} failed 404: ResourceNotFound` } });
+    createArmActuator.mockResolvedValue(fake.actuator);
+    const res = await doPause();
+    expect(res.status).toBe(202);
+    const saved = savePauseSnapshot.mock.calls.at(-1)![0] as EstatePauseSnapshot;
+    expect(saved.resources.map((r) => r.resourceId)).not.toContain(GONE_ID);
+    expect(saved.resources.map((r) => r.resourceId).sort()).toEqual([ADX_ID, POOL_ID].sort());
+    const audited = auditCreate.mock.calls.map((c) => JSON.stringify(c[0])).join('|');
+    expect(audited).toContain('estate-pause.carried-from-resume-failed');
+    expect(audited).toContain('absent');
+  });
+
+  it('a previous entry outside the population that is still STOPPED is carried; one that is RUNNING is dropped', async () => {
+    const OTHER_ID = GONE_ID.replace('vm-gw', 'vm-other');
+    loadPauseSnapshot.mockResolvedValue(failedResumeSnapshot([GONE_ID, OTHER_ID]));
+    const fake = scripted({ [GONE_ID]: { state: 'Deallocated' }, [OTHER_ID]: { state: 'Online' } });
+    createArmActuator.mockResolvedValue(fake.actuator);
+    const res = await doPause();
+    expect(res.status).toBe(202);
+    const saved = savePauseSnapshot.mock.calls.at(-1)![0] as EstatePauseSnapshot;
+    const ids = saved.resources.map((r) => r.resourceId);
+    expect(ids).toContain(GONE_ID);
+    expect(ids).not.toContain(OTHER_ID);
+    expect(saved.resources.find((r) => r.resourceId === GONE_ID)!.prePausePowerState).toBe('Online');
+    // Nothing was sent to either out-of-population VM.
+    expect(fake.touched).not.toContain(GONE_ID);
+    expect(fake.touched).not.toContain(OTHER_ID);
+  });
+
+  it.each(['PAUSING', 'RESUMING'] as const)('an existing %s snapshot is still refused (409)', async (state) => {
+    loadPauseSnapshot.mockResolvedValue(pausedSnapshotFixture({ state }));
+    const fake = scripted({});
+    createArmActuator.mockResolvedValue(fake.actuator);
+    const res = await doPause();
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toContain(`already ${state}`);
+    expect(fake.touched).toEqual([]);
+  });
+
+  it('the RESUME_FAILED state read also carries the pause preview + confirmToken, state unchanged', async () => {
+    loadPauseSnapshot.mockResolvedValue(failedResumeSnapshot());
+    createArmActuator.mockResolvedValue(scripted({ [POOL_ID]: { state: 'Paused' } }).actuator);
+    const { GET } = await import('../state/route');
+    const j = await (await GET(get(), { params: Promise.resolve({}) } as never)).json();
+    expect(j.state).toBe('RESUME_FAILED');
+    expect(j.confirmToken).toBe(tok());
+    expect(j.preview.wouldPause.length).toBeGreaterThan(0);
+    expect(j.population).toBeDefined();
+    // Existing RESUME_FAILED fields survive and are not overwritten by the preview payload.
+    expect(j.resumeStartedAt).toBe('2026-08-23T00:10:00.000Z');
+    expect(Array.isArray(j.outcomes)).toBe(true);
+  });
+
+  it('if the pause preview cannot be built the RESUME_FAILED state read still succeeds, without it', async () => {
+    loadPauseSnapshot.mockResolvedValue(failedResumeSnapshot());
+    createArmActuator.mockResolvedValue(scripted({}).actuator);
+    resolveDeployManifest.mockImplementation(() => { throw new Error('manifest unreadable'); });
+    const { GET } = await import('../state/route');
+    const res = await GET(get(), { params: Promise.resolve({}) } as never);
+    expect(res.status).toBe(200);
+    const j = await res.json();
+    expect(j.state).toBe('RESUME_FAILED');
+    expect(j.confirmToken).toBeUndefined();
+  });
+});
+
+describe('resume drops a resource ARM positively reports absent (#5348)', () => {
+  const stateOf = async (snap: EstatePauseSnapshot, reads: Record<string, { state?: EstatePowerState; error?: string; throttled?: boolean }>) => {
+    loadPauseSnapshot.mockResolvedValue(snap);
+    createArmActuator.mockResolvedValue({
+      readTags: vi.fn(async () => ({ 'loom-estate-id': ESTATE })),
+      readPower: vi.fn(async (r: { resourceId: string }) => {
+        const s = reads[r.resourceId] ?? {};
+        if (s.error) return { reading: null, error: s.error, ...(s.throttled ? { throttled: true } : {}) };
+        return { reading: armPowerReading({ resourceId: r.resourceId, powerState: s.state ?? 'Online', armApiVersion: 'x' }) };
+      }),
+      pause: vi.fn(), resume: vi.fn(),
+      probeServable: vi.fn(async () => ({ servable: true, probed: true, detail: 'answered' })),
+    });
+    const { GET } = await import('../state/route');
+    return (await GET(get(), { params: Promise.resolve({}) } as never)).json();
+  };
+  const resuming = () => pausedSnapshotFixture({ state: 'RESUMING', resumeStartedAt: '2020-01-01T00:00:00.000Z' });
+  const NOT_FOUND = 'ARM GET failed 404: ResourceNotFound';
+
+  it('one absent + one running -> RUNNING, the absent outcome is confirmed-absent and says dropped', async () => {
+    const j = await stateOf(resuming(), { [ADX_ID]: { error: NOT_FOUND } });
+    expect(j.state).toBe('RUNNING');
+    const o = j.outcomes.find((x: { resourceId: string }) => x.resourceId === ADX_ID);
+    expect(o.confirmation).toBe('confirmed-absent');
+    expect(o.reason).toContain('dropped');
+    expect(j.summary.headline).toContain('1 were dropped');
+    // The progress row is settled but is NOT shown as running or as at-expected-state.
+    const row = j.progress.find((x: { resourceId: string }) => x.resourceId === ADX_ID);
+    expect(row.absent).toBe(true);
+    expect(row.atExpectedState).toBe(false);
+    expect(row.phase).toBe('done');
+  });
+
+  it('EVERY resource absent -> RESUME_FAILED, headline says nothing was confirmed running', async () => {
+    const j = await stateOf(resuming(), { [POOL_ID]: { error: NOT_FOUND }, [ADX_ID]: { error: NOT_FOUND } });
+    expect(j.state).toBe('RESUME_FAILED');
+    expect(j.summary.headline).toContain('nothing was confirmed running');
+    expect(j.summary.headline).not.toContain('0 of');
+  });
+
+  it('a 403 on one resource stays unknown and blocks RUNNING', async () => {
+    const j = await stateOf(resuming(), { [ADX_ID]: { error: 'ARM GET failed 403: AuthorizationFailed' } });
+    expect(j.state).toBe('RESUME_FAILED');
+    expect(j.outcomes.find((x: { resourceId: string }) => x.resourceId === ADX_ID).confirmation).toBe('unknown');
+  });
+
+  it('a 429 on one resource is not absent and does not reach RUNNING', async () => {
+    const j = await stateOf(resuming(), { [ADX_ID]: { error: 'ARM GET was throttled (429) after 3 attempts', throttled: true } });
+    expect(j.state).not.toBe('RUNNING');
+    expect(j.outcomes.find((x: { resourceId: string }) => x.resourceId === ADX_ID).confirmation).toBe('unknown');
+  });
+});

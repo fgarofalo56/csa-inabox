@@ -41,7 +41,6 @@ const SKIPS = [
   ['autoPause object missing', { state: state({ autoPause: null }) }, 'autopause-disabled'],
   ['autoPause.source unreadable (values are defaults, must not be acted on)', { state: state({ source: 'unreadable' }) }, 'autopause-unreadable'],
   ['estate PAUSED', { state: state({ st: 'PAUSED' }) }, 'not-running'],
-  ['estate RESUME_FAILED', { state: state({ st: 'RESUME_FAILED' }) }, 'not-running'],
   ['estate state missing', { state: state({ st: null }) }, 'not-running'],
   ['PAUSING (in flight)', { state: state({ st: 'PAUSING' }) }, 'in-flight'],
   ['RESUMING (in flight)', { state: state({ st: 'RESUMING' }) }, 'in-flight'],
@@ -136,4 +135,42 @@ test('POSITIVE CONTROL: old activity AND old resume (both 10h) still pauses; nul
 test('an OLDER lastResumedAt than lastActivityAt does not shorten the idle clock (max, not replace)', () => {
   const d = go({ state: withResume(iso(36000), { last: iso(60), idle: 60, hours: 2 }) });
   assert.equal(d.decision, 'skip');
+});
+
+// ---- #5348: RESUME_FAILED is eligible, with the failed resume as an extra clock ----
+const failed = (resumeStartedAt, over = {}) => ({ ...state({ st: 'RESUME_FAILED', ...over }), resumeStartedAt });
+
+test('#5348 RESUME_FAILED, idle long enough AND the failed resume began long ago -> pause (positive control)', () => {
+  const d = go({ state: failed(iso(14400)) });
+  assert.equal(d.decision, 'pause');
+  assert.equal(d.code, 'idle');
+});
+
+test('#5348 RESUME_FAILED but the failed resume began 60s ago -> skip not-idle-long-enough (breaks if resumeStartedAt is ignored)', () => {
+  const d = go({ state: failed(iso(60)) });
+  assert.equal(d.decision, 'skip');
+  assert.equal(d.code, 'not-idle-long-enough');
+});
+
+test('#5348 RESUME_FAILED boundary: resume began exactly idleHours ago pauses, one second later skips', () => {
+  assert.equal(go({ state: failed(iso(14400)) }).decision, 'pause');
+  assert.equal(go({ state: failed(iso(14399)) }).code, 'not-idle-long-enough');
+});
+
+for (const [label, v] of [['missing', undefined], ['null', null], ['empty', ''], ['unparseable', 'last-tuesday'], ['in the future', new Date(NOW + 60000).toISOString()]]) {
+  test(`#5348 RESUME_FAILED with resumeStartedAt ${label} -> skip resume-unknown (unknown is never idle)`, () => {
+    const d = go({ state: failed(v) });
+    assert.equal(d.decision, 'skip');
+    assert.equal(d.code, 'resume-unknown');
+  });
+}
+
+test('#5348 RESUME_FAILED still honours every other rule (autopause off, recent pipeline run)', () => {
+  assert.equal(go({ state: failed(iso(14400), { enabled: false }) }).code, 'autopause-disabled');
+  const recent = { ok: true, runs: [{ startedAt: iso(60), status: 'Succeeded' }] };
+  assert.equal(go({ state: failed(iso(14400)), activity: recent }).code, 'recent-pipeline-run');
+});
+
+test('#5348 a RUNNING estate does not need resumeStartedAt (the new clock is RESUME_FAILED-only)', () => {
+  assert.equal(go({ state: state() }).decision, 'pause');
 });

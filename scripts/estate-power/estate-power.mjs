@@ -291,8 +291,8 @@ export async function runPower(args, deps = {}) {
     if (v.ok) { out('already PAUSED and every resource reads back at its expected state; no pause sent.'); return hourly('pause', [cur.data], ESTATE_STATE.paused); }
     return fail(EXIT.FAILED, `estate state is PAUSED but not verified: ${v.note}. Nothing was sent.`);
   }
-  if (isPause && curState !== ESTATE_STATE.running) {
-    return fail(EXIT.FAILED, `estate state is ${JSON.stringify(curState ?? null)}; pause needs RUNNING. Nothing was sent.`);
+  if (isPause && curState !== ESTATE_STATE.running && curState !== ESTATE_STATE.resumeFailed) {
+    return fail(EXIT.FAILED, `estate state is ${JSON.stringify(curState ?? null)}; pause needs RUNNING or RESUME_FAILED. Nothing was sent.`);
   }
   if (!isPause && curState === ESTATE_STATE.running) {
     out('estate is already RUNNING per the console; no resume sent.');
@@ -319,7 +319,7 @@ export async function runPower(args, deps = {}) {
 
   if (args.dryRun) {
     out('dry-run: no mutation was sent.');
-    return hourly(args.action, [cur.data, pre.data], isPause ? ESTATE_STATE.running : curState);
+    return hourly(args.action, [cur.data, pre.data], curState);
   }
 
   const body = { action: args.action };

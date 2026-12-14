@@ -88,6 +88,7 @@ import {
   type PauseInventory,
   type PauseScope,
 } from './pause-inventory';
+import { isStillStopped } from './pause-carry-forward';
 import { assertNoFalseGreen } from './capacity-preflight';
 import { holdStateForThrottle, throttledDetail, throttleHoldReason } from './pause-throttle';
 import { CONSUMPTION_PLAN_REASON, dbActGuard, guardedTierType, isConsumerType, isDbTierType, tierPauseGuard } from './pause-guards';
@@ -504,6 +505,12 @@ export async function startPause(
      * was accepted (#5099 phase C). Default 6 reads, 5s apart.
      */
     consumerDrain?: { attempts?: number; delayMs?: number; budgetMs?: number };
+    /**
+     * Entries of a previous RESUME_FAILED snapshot that are STILL stopped (see
+     * `reconcilePreviousSnapshot`, #5348). They are used in place of a fresh capture, which
+     * would record `Paused` and make the next resume leave the resource off for good.
+     */
+    carried?: readonly PausedResourceSnapshot[];
   },
 ): Promise<PauseRunResult> {
   const snapshot = newPauseSnapshot({
@@ -515,6 +522,7 @@ export async function startPause(
   });
   const actions: PauseActionResult[] = [];
   let dispatchedAny = false;
+  const carriedById = new Map((ctx.carried ?? []).map((e) => [e.resourceId.toLowerCase(), e]));
 
   // One shared read-back deadline for the whole request (see CONSUMER_DRAIN_BUDGET_MS), started at first use.
   let drainDeadline: number | undefined;
@@ -601,6 +609,21 @@ export async function startPause(
       continue;
     }
 
+    // (2b) #5348: a resource the failed resume never brought back keeps its ORIGINAL
+    //      restore entry. Capturing it fresh would record it as already stopped.
+    const carry = carriedById.get(resource.resourceId.toLowerCase());
+    if (carry && isStillStopped(resource.resourceType, power)) {
+      snapshot.resources.push(carry);
+      actions.push({
+        ...base,
+        status: 'already-paused',
+        detail:
+          `${resource.name} is still stopped from the earlier pause (the failed resume did not bring it back). `
+          + `Its ORIGINAL pre-pause state (${carry.prePausePowerState}) is kept, so a resume restores it.`,
+      });
+      continue;
+    }
+
     // (3) Snapshot BEFORE the mutation. `capturePrePauseState` itself refuses a
     //     non-`loom-owned` verdict, so this is a second, independent gate on the
     //     same fact — belt and braces on the one decision that can cause an
@@ -657,12 +680,23 @@ export async function startPause(
     });
   }
 
+  // #5348: previous entries that were not met in the loop (not in this population, or held
+  // out of it) are still stopped and still need their restore state. Appended only when the
+  // run did capture something; a run that captured nothing is discarded by the handler, which
+  // puts the previous snapshot back.
+  const capturedNone = snapshot.resources.length === 0;
+  if (!capturedNone) {
+    const have = new Set(snapshot.resources.map((r) => r.resourceId.toLowerCase()));
+    for (const [id, entry] of carriedById) {
+      if (!have.has(id)) snapshot.resources.push(entry);
+    }
+  }
+
   snapshot.updatedAt = ctx.now ?? new Date().toISOString();
 
   // A pause that captured NOTHING is not a paused estate. Record it as RUNNING
   // rather than as PAUSING-with-zero-resources, so a later resume cannot report
   // a vacuous success over a snapshot that never held anything.
-  const capturedNone = snapshot.resources.length === 0;
   if (capturedNone) {
     assertTransition(snapshot.state, 'RUNNING');
     snapshot.state = 'RUNNING';
@@ -697,6 +731,13 @@ export interface ResourceProgress {
   detail: string;
   /** Pause only (#5111): settled as a no-op - nothing was stopped, so it must not read "Stopped". */
   noop?: boolean;
+  /**
+   * Resume only (#5348): ARM POSITIVELY reports the resource does not exist
+   * (`confirmed-absent`). It is dropped from the verdict, so `phase` is 'done' (nothing
+   * more to wait for) while `atExpectedState` stays false (it is neither running nor
+   * stopped). Render it as "does not exist", never as running and never as success.
+   */
+  absent?: boolean;
   /** Resume only: whether a real data-plane round-trip succeeded. */
   servable?: boolean;
   /** Resume only: false when no probe is wired for this type. */
