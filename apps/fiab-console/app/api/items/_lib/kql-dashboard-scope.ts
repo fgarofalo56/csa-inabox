@@ -20,7 +20,6 @@ import type {
 } from '@/lib/azure/kql-dashboard-model';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 import { isPlatformDatabase } from '@/lib/azure/kql-workspace-db';
-import { defaultDatabase } from '@/lib/azure/kusto-client';
 import {
   mapLegacyDatabaseToItem, resolveDataSourceItem, workspaceDataSourceItems, type LegacyMapping,
 } from './adx-data-source';
@@ -79,7 +78,11 @@ export async function resolveDashboardFallback(
   session: SessionPayload,
   dash: (Pick<WorkspaceItem, 'state'> & { id?: string; workspaceId: string; displayName?: string }) | null | undefined,
 ): Promise<ResolvedDataSource> {
-  if (!dash) return { ok: true, database: defaultDatabase() };
+  if (!dash) {
+    // An unsaved dashboard has no workspace to resolve a database from: a tile with no data
+    // source is a guided re-pick, never the platform default.
+    return { ok: false, status: REPICK_STATUS, error: 'Save the dashboard to its workspace, or pick a KQL database or eventhouse item as the data source, before running a tile.' };
+  }
   const bad = declaredForeignWorkspaceDatabase(dash) ?? declaredUnentitledDatabase(dash);
   if (bad) {
     return {

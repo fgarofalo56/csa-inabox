@@ -50,6 +50,7 @@ import { getSession } from '@/lib/auth/session';
 import { executeQuery, loadKustoItem } from '@/lib/azure/kusto-client';
 import { workspaceDatabaseName } from '@/lib/azure/kql-workspace-db';
 import { POST as RUN } from '../[id]/run/route';
+import { POST as PARAM_VALUES } from '../[id]/param-values/route';
 
 const ctx = { params: Promise.resolve({ id: 'dash-1' }) };
 const jsonReq = (body: any) => ({ json: async () => body }) as any;
@@ -88,6 +89,38 @@ describe('a tile with no data source', () => {
     const j = await res.json();
     expect(res.status).toBe(200);
     expect(j.tiles[0].resolvedDatabase).toBe('db_a');
+    expect((executeQuery as any).mock.calls[0][0]).toBe('db_a');
+  });
+});
+
+describe('an UNSAVED (/new) dashboard has no workspace to resolve', () => {
+  const ctxNew = { params: Promise.resolve({ id: 'new' }) };
+
+  it('run: a no-source tile is a guided re-pick and executeQuery is NEVER called', async () => {
+    const res = await RUN(jsonReq({ tiles: [{ title: 'T', kql: 'Node_Person | take 100', viz: 'table' }], dataSources: [] }), ctxNew);
+    const j = await res.json();
+    // Breaks if `/new` falls back to the platform default again (executeQuery('loomdb_default', ...)).
+    expect((executeQuery as any).mock.calls.map((c: any[]) => c[0])).toEqual([]);
+    expect(JSON.stringify(j)).not.toContain('"loomdb_default"');
+    expect(j.tiles?.[0]?.error ?? j.error).toBeTruthy();
+  });
+
+  it('param-values: a no-source query on /new is refused, executeQuery never called', async () => {
+    const res = await PARAM_VALUES(jsonReq({ query: 'Node_Person | distinct id' }), ctxNew);
+    expect(res.status).toBe(409);
+    expect(executeQuery).not.toHaveBeenCalled();
+  });
+
+  it('POSITIVE: an item-id data source on /new still resolves per item and runs', async () => {
+    cosmos.items = [{
+      id: 'k1', itemType: 'kql-database', workspaceId: 'w', displayName: 'Alpha',
+      state: { databaseName: 'db_a', provisioning: { status: 'created', secondaryIds: { database: 'db_a' } } },
+    }];
+    const res = await RUN(jsonReq({
+      tiles: [{ title: 'T', kql: 'print 1', viz: 'table', dataSourceId: 's' }],
+      dataSources: [{ id: 's', name: 'S', itemId: 'k1' }],
+    }), ctxNew);
+    expect(res.status).toBe(200);
     expect((executeQuery as any).mock.calls[0][0]).toBe('db_a');
   });
 });

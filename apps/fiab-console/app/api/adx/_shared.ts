@@ -22,6 +22,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth/session';
 import { apiHonestGateError } from '@/lib/api/gate-envelope';
 import { authorizeItemWorkspace } from '@/lib/auth/workspace-guard';
+import { isTenantAdmin } from '@/lib/auth/feature-gate';
 import { cosmosIdFromLoomId } from '@/app/api/items/_lib/loom-content-id';
 import { UNSAVED_ITEM_ID } from '@/app/api/items/_lib/synapse-item-scope';
 import type { SessionPayload } from '@/lib/auth/session';
@@ -234,6 +235,20 @@ export async function guardAdxRequest(req: NextRequest): Promise<AdxGuardResult>
 
   const itemId = req.nextUrl.searchParams.get('id')?.trim() || null;
   let database = defaultDatabase();
+  if (!itemId || itemId === UNSAVED_ITEM_ID) {
+    // #5614g: with no bound item there is no workspace to resolve a database from, and the
+    // platform database is shared by every workspace. Only a tenant admin (the real
+    // `isTenantAdmin` check) may use the unbound navigator; everyone else is guided to open
+    // or save a KQL item.
+    if (!isTenantAdmin(session)) {
+      return {
+        res: NextResponse.json(
+          { ok: false, needsRepick: true, error: 'Open or save a KQL database item first: the navigator runs against the database of the item it is opened from.' },
+          { status: 409 },
+        ),
+      };
+    }
+  }
   if (itemId && itemId !== UNSAVED_ITEM_ID) {
     try {
       // LAYER 1 (authorize the caller on the item's workspace) and LAYER 2 (bind

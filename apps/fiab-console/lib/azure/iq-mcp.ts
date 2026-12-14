@@ -291,6 +291,9 @@ export async function listIqSignalTables(): Promise<
     };
   }
   const db = defaultDatabase();
+  // #5614g: the signals layer has no workspace context; the shared platform default is not listed.
+  const refusedDb = contextlessDatabaseRefusal(db);
+  if (refusedDb) return { gate: { missing: 'workspace-context', detail: refusedDb } };
   const tables = await listKustoTables(db);
   return {
     database: db,

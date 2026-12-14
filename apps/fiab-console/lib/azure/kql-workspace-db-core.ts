@@ -160,7 +160,9 @@ export function dedicatedKqlDatabaseName(displayName: string): string {
  * text, or null when allowed.
  */
 export function contextlessDatabaseRefusal(name: unknown): string | null {
-  if (!isWorkspaceDatabaseName(name) && !isMonitorDatabase(name)) return null;
+  // #5614g: the cluster default database is shared by every workspace, so a surface with no
+  // workspace context cannot scope it either.
+  if (!isWorkspaceDatabaseName(name) && !isMonitorDatabase(name) && !isPlatformDatabase(name)) return null;
   return `The database "${String(name).trim()}" is a workspace or platform database, and this surface has no workspace `
     + 'context to check it against, so it was not queried. Open the KQL database item in its workspace and query it there.';
 }

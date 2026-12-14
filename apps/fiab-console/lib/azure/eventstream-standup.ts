@@ -41,7 +41,8 @@ import {
   createOrUpdateOutput,
   saveTransformation,
 } from './stream-analytics-client';
-import { clusterUri, defaultDatabase } from './kusto-client';
+import { clusterUri } from './kusto-client';
+import { isForeignWorkspaceDatabase, isPlatformDatabase } from './kql-workspace-db';
 import { asaJobNameForItem } from './asa-job-name';
 import { trimEdges } from '@/lib/util/trim';
 import {
@@ -81,6 +82,28 @@ export class EventstreamConfigGateError extends Error {
     this.name = 'EventstreamConfigGateError';
     this.missing = missing;
   }
+}
+
+/**
+ * #5614g: a KQL sink the eventstream may not write to (no database chosen, the shared platform
+ * database, or another workspace's database). The ASA output writes as the platform identity, so
+ * the destination is checked BEFORE any Azure resource is created. Callers map to 409.
+ */
+export class EventstreamSinkDatabaseError extends Error {
+  readonly status = 409;
+  readonly code = 'sink_database_refused';
+  constructor(message: string) { super(message); this.name = 'EventstreamSinkDatabaseError'; }
+}
+
+/** The refusal text for a KQL sink database, or null when this workspace's stream may write to it. */
+export function kqlSinkDatabaseRefusal(database: unknown, workspaceId: string): string | null {
+  const db = typeof database === 'string' ? database.trim() : '';
+  if (!db) {
+    return 'Choose the KQL database destination for this eventstream: a stream with no database chosen is not written to the shared platform database.';
+  }
+  if (isPlatformDatabase(db)) return `The destination database "${db}" is a platform database shared by every workspace, so the stream was not wired to it. Pick a KQL database item of this workspace.`;
+  if (isForeignWorkspaceDatabase(db, workspaceId)) return `The destination database "${db}" belongs to a different workspace, so the stream was not wired to it.`;
+  return null;
 }
 
 export interface EsStandUpResult {
@@ -301,6 +324,13 @@ export async function standUpEventstreamAzure(
   if (ehGate) throw new EventstreamConfigGateError(ehGate.missing);
 
   const { sinks, transforms } = topology;
+  for (const s of sinks) {
+    const k = (s?.kind || '').toLowerCase();
+    if (k === 'kusto' || k === 'eventhouse' || k === 'adx') {
+      const refusal = kqlSinkDatabaseRefusal(s.database, placement.workspaceId);
+      if (refusal) throw new EventstreamSinkDatabaseError(refusal);
+    }
+  }
   const place = resolveEventstreamHubPlacement({
     itemId: id,
     displayName,
@@ -438,7 +468,7 @@ export async function standUpEventstreamAzure(
   const sinkKind = (sink?.kind || '').toLowerCase();
   let kustoHint: string | undefined;
   if (sinkKind === 'kusto' || sinkKind === 'eventhouse' || sinkKind === 'adx') {
-    const db = (sink?.database && sink.database.trim()) || defaultDatabase();
+    const db = String(sink?.database ?? '').trim(); // validated non-empty above
     const table = (sink?.table && sink.table.trim()) || 'EventstreamOutput';
     await createOrUpdateOutput(jobName, {
       name: 'output-kusto',

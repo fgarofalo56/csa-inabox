@@ -59,7 +59,10 @@ describe('buildKqlToolRegistry', () => {
   it('kql_list_databases calls listDatabases()', async () => {
     const out = await tool('kql_list_databases').handler({}, {} as any);
     expect(kusto.listDatabases).toHaveBeenCalled();
-    expect(out).toEqual([{ name: 'loomdb-default' }]);
+    // #5614g: the shared platform default is not offered to a surface with no workspace context.
+    expect(out).toEqual([]);
+    kusto.listDatabases.mockResolvedValueOnce([{ name: 'loomdb-default' }, { name: 'customer_db' }] as any);
+    expect(await tool('kql_list_databases').handler({}, {} as any)).toEqual([{ name: 'customer_db' }]);
   });
 
   it('kql_list_tables passes the database through to listTables()', async () => {

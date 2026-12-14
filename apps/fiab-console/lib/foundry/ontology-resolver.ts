@@ -26,6 +26,7 @@
  *
  * Azure-native + sovereign (Synapse/ADX/AAS/AGE/UC) — no Fabric, no Power BI.
  */
+import { contextlessDatabaseRefusal } from '@/lib/azure/kql-workspace-db';
 import type { OntoObjectType } from '@/lib/editors/ontology-model';
 import { objectTypeByName, objectTypeNames } from '@/lib/editors/ontology-model';
 import { itemsContainer } from '@/lib/azure/cosmos-client';
@@ -223,6 +224,9 @@ export async function resolveBindingInstances(
             'AllDatabasesViewer on the ADX cluster.');
         }
         const db = binding.source.database || defaultDatabase();
+        // #5614g: no workspace context, so no workspace or platform database is queried.
+        const refusedDb = contextlessDatabaseRefusal(db);
+        if (refusedDb) return gate(kind, 'database_not_resolvable', refusedDb);
         const kql = buildKql(binding.source.ref, top, tt);
         const res = await kustoExecute(db, kql);
         return ok(binding, ot, { columns: res.columns, rows: res.rows }, kql, kind);

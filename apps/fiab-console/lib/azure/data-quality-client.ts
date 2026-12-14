@@ -22,6 +22,13 @@
 
 import { kqlEscapeDouble, kqlVerbatimDouble } from '@/lib/azure/kql-escape';
 import { mapWithConcurrency } from '@/lib/util/concurrency';
+import { contextlessDatabaseRefusal } from '@/lib/azure/kql-workspace-db';
+
+/** The chosen ADX scoring target is refused (workspace/platform database, or none chosen). */
+export class DqTargetRefusedError extends Error {
+  readonly status = 409;
+  constructor(message: string) { super(message); this.name = 'DqTargetRefusedError'; }
+}
 import { executeQuery, kustoConfigGate, getTableCslSchema, qName, KustoError } from './kusto-client';
 import { tenantSettingsContainer } from './cosmos-client';
 import {
@@ -802,7 +809,13 @@ export async function runDqRules(tenantId: string, opts: DqRunOptions): Promise<
     target = `synapse:${opts.synapsePool || 'serverless'}:${tgt.database}`;
     scorer = (rule) => scoreRuleSynapse(rule, tgt, opts.catalog, opts.schema);
   } else {
-    const db = opts.database || process.env.LOOM_KUSTO_DEFAULT_DB || 'loomdb-default';
+    // #5614g: tenant-level rules carry no workspace, so the ADX target must be a database the
+    // caller named that is not a workspace or the shared platform database.
+    const db = (opts.database || '').trim();
+    const refusal = db
+      ? contextlessDatabaseRefusal(db)
+      : 'Choose the ADX database to score against: no workspace or platform default database is used implicitly.';
+    if (refusal) throw new DqTargetRefusedError(refusal);
     target = `kusto:${db}`;
     scorer = (rule) => scoreRule(db, rule);
   }

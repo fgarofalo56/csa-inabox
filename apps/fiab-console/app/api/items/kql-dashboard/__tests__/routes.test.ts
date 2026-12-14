@@ -313,6 +313,7 @@ describe('PUT /api/items/kql-dashboard/[id]', () => {
 });
 
 describe('POST /api/items/kql-dashboard/[id]/run', () => {
+  beforeEach(() => { (loadKustoItem as any).mockResolvedValue({ id: 'dash-1', workspaceId: 'w', itemType: 'kql-dashboard', displayName: 'D', state: {} }); });
   it('401 when unauthenticated', async () => {
     (getSession as any).mockReturnValue(null);
     const res = await RUN(jsonReq({ tiles: [{ title: 'T', kql: 'print 1', viz: 'table' }] }), ctx);
@@ -332,11 +333,11 @@ describe('POST /api/items/kql-dashboard/[id]/run', () => {
       parameters: [{ variableName: '_s', type: 'freetext', dataType: 'string', value: 'CA' }],
       timeRange: 'last-1h',
     };
-    const res = await RUN(jsonReq(body), ctxNew);
+    const res = await RUN(jsonReq(body), ctx);
     const j = await res.json();
     expect(j.ok).toBe(true);
     expect(j.tiles[0].result).toEqual({ ok: true, ...RESULT });
-    expect(loadKustoItem).not.toHaveBeenCalled(); // /new short-circuits the Cosmos read
+    // #5614g: an unsaved /new dashboard has no workspace and is refused (see workspace-db-5614g); this runs a saved one.
     const [, executedKql] = (executeQuery as any).mock.calls[0];
     // Synthetic time tokens (_startTime) are text-substituted; named params
     // (_s) are bound via a `declare query_parameters(...)` prefix and the body
@@ -349,7 +350,7 @@ describe('POST /api/items/kql-dashboard/[id]/run', () => {
   it('returns a per-tile error instead of failing the whole run', async () => {
     (getSession as any).mockReturnValue({ claims: { oid: 'o', upn: 'u' } });
     (executeQuery as any).mockRejectedValueOnce(new Error('Semantic error: bad column'));
-    const res = await RUN(jsonReq({ tiles: [{ title: 'Bad', kql: 'print x', viz: 'table' }] }), ctxNew);
+    const res = await RUN(jsonReq({ tiles: [{ title: 'Bad', kql: 'print x', viz: 'table' }] }), ctx);
     const j = await res.json();
     expect(j.ok).toBe(true);
     expect(j.tiles[0].error).toContain('Semantic error');
@@ -366,7 +367,7 @@ describe('POST /api/items/kql-dashboard/[id]/run', () => {
         { title: 'Q', kql: 'print 1', viz: 'table' },
       ],
     };
-    const res = await RUN(jsonReq(body), ctxNew);
+    const res = await RUN(jsonReq(body), ctx);
     const j = await res.json();
     expect(j.ok).toBe(true);
     // Only the query tile hit the cluster.
@@ -384,7 +385,7 @@ describe('POST /api/items/kql-dashboard/[id]/run', () => {
       baseQueries: [{ id: 'bq1', name: 'Filtered', kql: 'StormEvents | where State == "Texas"' }],
       timeRange: 'last-1h',
     };
-    const res = await RUN(jsonReq(body), ctxNew);
+    const res = await RUN(jsonReq(body), ctx);
     const j = await res.json();
     expect(j.ok).toBe(true);
     const [, executedKql] = (executeQuery as any).mock.calls[0];
@@ -395,6 +396,7 @@ describe('POST /api/items/kql-dashboard/[id]/run', () => {
 });
 
 describe('POST /api/items/kql-dashboard/[id]/param-values', () => {
+  beforeEach(() => { (loadKustoItem as any).mockResolvedValue({ id: 'dash-1', workspaceId: 'w', itemType: 'kql-dashboard', displayName: 'D', state: {} }); });
   it('401 when unauthenticated', async () => {
     (getSession as any).mockReturnValue(null);
     const res = await PARAM_VALUES(jsonReq({ query: 'T | distinct x' }), ctx);
@@ -410,7 +412,7 @@ describe('POST /api/items/kql-dashboard/[id]/param-values', () => {
   it('returns distinct first-column values from the real query', async () => {
     (getSession as any).mockReturnValue({ claims: { oid: 'o', upn: 'u' } });
     (executeQuery as any).mockResolvedValue({ columns: ['State'], rows: [['CA'], ['TX'], ['CA']], rowCount: 3, executionMs: 2, truncated: false, columnTypes: ['string'] });
-    const res = await PARAM_VALUES(jsonReq({ query: 'StormEvents | distinct State' }), ctxNew);
+    const res = await PARAM_VALUES(jsonReq({ query: 'StormEvents | distinct State' }), ctx);
     const j = await res.json();
     expect(j.ok).toBe(true);
     expect(j.values).toEqual(['CA', 'TX']);
@@ -419,7 +421,7 @@ describe('POST /api/items/kql-dashboard/[id]/param-values', () => {
   it('502 with structured error when the param query throws', async () => {
     (getSession as any).mockReturnValue({ claims: { oid: 'o', upn: 'u' } });
     (executeQuery as any).mockRejectedValue(new Error('boom'));
-    const res = await PARAM_VALUES(jsonReq({ query: 'bad' }), ctxNew);
+    const res = await PARAM_VALUES(jsonReq({ query: 'bad' }), ctx);
     expect(res.status).toBe(502);
     const j = await res.json();
     expect(j.ok).toBe(false);

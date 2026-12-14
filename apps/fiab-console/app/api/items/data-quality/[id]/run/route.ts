@@ -14,8 +14,8 @@
  * isn't configured (no-vaporware).
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
-import { runDqRules, dqRunConfigGate, type DqRunBackend, type DqRunOptions } from '@/lib/azure/data-quality-client';
+import { withSession } from '@/lib/api/route-toolkit';
+import { runDqRules, DqTargetRefusedError, dqRunConfigGate, type DqRunBackend, type DqRunOptions } from '@/lib/azure/data-quality-client';
 import { dqItemRunFromResult, appendDqItemRun, type DqItemRun } from '@/lib/azure/dq-item-run';
 import { loadOwnedItem, updateOwnedItem, jerr } from '../../../_lib/item-crud';
 
@@ -41,22 +41,18 @@ function optsFrom(body: any, state: Record<string, any>): DqRunOptions {
   };
 }
 
-export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return jerr('unauthenticated', 401);
-  const item = await loadOwnedItem((await ctx.params).id, ITEM_TYPE, session.claims.oid, { allowReadRoles: true });
+export const GET = withSession<{ id: string }>(async (_req: NextRequest, { session, params }) => {
+  const item = await loadOwnedItem(params.id, ITEM_TYPE, session.claims.oid, { allowReadRoles: true });
   if (!item) return jerr('data-quality item not found', 404);
   const state = (item.state || {}) as Record<string, any>;
   const backend = (BACKENDS.includes(state.backend) ? state.backend : 'kusto') as DqRunBackend;
   const gate = dqRunConfigGate(backend);
   const runs = Array.isArray(state.runs) ? (state.runs as DqItemRun[]) : [];
   return NextResponse.json({ ok: true, backend, gate: gate ? { missing: gate.missing } : undefined, lastRun: runs[0] || null, runCount: runs.length });
-}
+});
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return jerr('unauthenticated', 401);
-  const itemId = (await ctx.params).id;
+export const POST = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
+  const itemId = params.id;
   const item = await loadOwnedItem(itemId, ITEM_TYPE, session.claims.oid);
   if (!item) return jerr('data-quality item not found', 404);
   const state = (item.state || {}) as Record<string, any>;
@@ -88,6 +84,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     await updateOwnedItem(itemId, ITEM_TYPE, session.claims.oid, { state: nextState }).catch(() => {});
     return NextResponse.json({ ok: true, run });
   } catch (e: any) {
+    if (e instanceof DqTargetRefusedError) return NextResponse.json({ ok: false, error: e.message, needsRepick: true }, { status: 409 });
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
-}
+});
