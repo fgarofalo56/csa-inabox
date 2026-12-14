@@ -128,12 +128,21 @@ describe('the estate state machine', () => {
     );
   });
 
-  it('R-CAP-4: the ONLY way out of RESUME_FAILED is another RESUMING attempt', () => {
-    expect([...allowedTransitions('RESUME_FAILED')]).toEqual(['RESUMING']);
+  it('R-CAP-4 + #5348: RESUME_FAILED may go to RESUMING (retry) or PAUSING (stop what is billing), nothing else', () => {
+    // Breaks if RESUME_FAILED -> RUNNING / PAUSED were ever added, or PAUSING removed
+    // (which re-creates the unstoppable-estate defect measured on GCC-High 2026-12-14).
+    expect([...allowedTransitions('RESUME_FAILED')].sort()).toEqual(['PAUSING', 'RESUMING']);
+    expect(canTransition('RESUME_FAILED', 'PAUSING')).toBe(true);
     for (const to of ESTATE_PAUSE_STATES) {
-      if (to === 'RESUMING') continue;
+      if (to === 'RESUMING' || to === 'PAUSING') continue;
       expect(canTransition('RESUME_FAILED', to)).toBe(false);
     }
+  });
+
+  it('#5348: PAUSED and PAUSING-already-paused states are untouched by the new edge', () => {
+    // The new edge is RESUME_FAILED only: PAUSED still cannot re-enter PAUSING.
+    expect(canTransition('PAUSED', 'PAUSING')).toBe(false);
+    expect(canTransition('RESUMING', 'PAUSING')).toBe(false);
   });
 
   it('RESUMING can only land in RUNNING or RESUME_FAILED', () => {
@@ -422,7 +431,7 @@ describe('deriveResumeState (R-CAP-4)', () => {
 
   it('the success set is exactly the two confirmed-at-expected-state members', () => {
     expect([...RESUME_SUCCESS_CONFIRMATIONS].sort()).toEqual(
-      ['confirmed-restored-paused', 'confirmed-running'].sort(),
+      ['confirmed-absent', 'confirmed-restored-paused', 'confirmed-running'].sort(),
     );
     expect(isResumeSuccess('confirmed-mismatch')).toBe(false);
     expect(isResumeSuccess('unknown')).toBe(false);

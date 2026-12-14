@@ -80,6 +80,11 @@ export interface PowerRead {
   /** Databricks workspaces: the compute RUNNING right now (see PausedResourceSnapshot.children). */
   children?: EstateComputeChild[];
   /**
+   * Databricks workspaces: EVERY listed warehouse/cluster with its raw state (running or not),
+   * so a caller can tell a stopped child from a deleted one. `children` is only the running ones.
+   */
+  childStates?: Array<{ id: string; state: string }>;
+  /**
    * Web sites only (#5111): true when the site's hosting plan was READ and is a
    * Consumption plan. Absent means "not established", never "not Consumption", so an
    * unreadable plan leaves a site unconfirmed (fail safe) rather than settled.
@@ -463,6 +468,7 @@ export async function createArmActuator(): Promise<EstateActuator> {
         armApiVersion: version,
       }),
       children,
+      childStates: all.map((c) => ({ id: c.id, state: c.state })),
     };
   };
 

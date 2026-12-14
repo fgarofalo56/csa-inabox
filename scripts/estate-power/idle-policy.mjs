@@ -42,7 +42,10 @@ export function decideIdlePause({ state, activity, now, declared }) {
 
   const st = state[FIELD.state];
   if (IN_FLIGHT_STATES.includes(st)) return skip('in-flight', `estate state is ${st}: a pause/resume is in flight`);
-  if (st !== ESTATE_STATE.running) return skip('not-running', `estate state is ${JSON.stringify(st ?? null)}, not ${ESTATE_STATE.running}`);
+  // RESUME_FAILED (#5348) is mostly RUNNING and billing, and used to be unstoppable. It is
+  // eligible under the same rules, with one more clock below (the failed resume's start).
+  const failedResume = st === ESTATE_STATE.resumeFailed;
+  if (st !== ESTATE_STATE.running && !failedResume) return skip('not-running', `estate state is ${JSON.stringify(st ?? null)}, not ${ESTATE_STATE.running}`);
 
   const idleHours = Number(ap[FIELD.autoPauseIdleHours]);
   if (!Number.isFinite(idleHours) || idleHours <= 0) return skip('idle-hours-invalid', `autoPause.idleHours is ${JSON.stringify(ap[FIELD.autoPauseIdleHours] ?? null)}, not a positive number`);
@@ -79,6 +82,16 @@ export function decideIdlePause({ state, activity, now, declared }) {
     const resumedMs = ms(rawResumed);
     if (resumedMs === null || resumedMs > nowMs) return skip('resume-unknown', `power.lastResumedAt is ${JSON.stringify(rawResumed)} (unparseable or in the future); unknown is never idle`);
     effLastMs = Math.max(lastMs, resumedMs);
+  }
+
+  // In RESUME_FAILED `power.lastResumedAt` is null (it reads resumeConfirmedAt, which a failed
+  // resume never sets), so the idle clock must also start no earlier than the failed resume
+  // itself: use the top-level `resumeStartedAt`. Missing, unparseable or future = unknown = skip.
+  if (failedResume) {
+    const rawStarted = state[FIELD.resumeStartedAt];
+    const startedMs = ms(rawStarted);
+    if (startedMs === null || startedMs > nowMs) return skip('resume-unknown', `estate is RESUME_FAILED and resumeStartedAt is ${JSON.stringify(rawStarted ?? null)} (missing, unparseable or in the future), so when the failed resume began is not established; unknown is never idle`);
+    effLastMs = Math.max(effLastMs, startedMs);
   }
 
   const idleMs = Math.min(nowMs - effLastMs, serverIdle * 1000);

@@ -339,6 +339,14 @@ export function assertNoFalseGreen(
   }
   const unconfirmed = outcomes.filter((o) => !isResumeSuccess(o.confirmation));
   if (unconfirmed.length > 0) throw new FalseGreenError([...unconfirmed]);
+  // `confirmed-absent` is a success per resource, but a list of nothing else
+  // confirmed nothing running: the all-absent vacuous truth (#5348).
+  if (outcomes.every((o) => o.confirmation === 'confirmed-absent')) {
+    throw new FalseGreenError(
+      [...outcomes],
+      `ARM reports all ${outcomes.length} resource(s) absent, so nothing was confirmed running.`,
+    );
+  }
 }
 
 /**
@@ -354,12 +362,30 @@ export function summarizeResume(
   outcomes: readonly ResumeOutcome[],
   snapshotResources: readonly PausedResourceSnapshot[],
 ): { headline: string; details: Array<{ resourceId: string; kind: ResumeFailureKind; remediation: string }> } {
+  const absent = outcomes.filter((o) => o.confirmation === 'confirmed-absent');
   if (state === 'RUNNING') {
     return {
-      headline:
-        `All ${snapshotResources.length} resource(s) are confirmed back up — each one verified by an `
-        + 'authoritative ARM read AND a real request to the service.',
+      headline: absent.length > 0
+        ? `${snapshotResources.length - absent.length} of ${snapshotResources.length} resource(s) are confirmed back up `
+          + `(an authoritative ARM read AND a real request). ${absent.length} were dropped: ARM reports `
+          + `they do not exist (${absent.map((o) => o.resourceId.split('/').pop()).join(', ')}).`
+        : `All ${snapshotResources.length} resource(s) are confirmed back up — each one verified by an `
+          + 'authoritative ARM read AND a real request to the service.',
       details: [],
+    };
+  }
+  // Every resource absent: nothing was confirmed running, so the headline must not
+  // claim "0 NOT confirmed" (the filter below drops absent outcomes as successes).
+  if (state === 'RESUME_FAILED' && outcomes.length > 0 && absent.length === outcomes.length) {
+    return {
+      headline:
+        `ARM reports all ${absent.length} resource(s) in the snapshot do not exist, so nothing was confirmed `
+        + 'running. The estate is RESUME_FAILED. Re-pause or redeploy to refresh the record.',
+      details: absent.map((o) => ({
+        resourceId: o.resourceId,
+        kind: 'not-found' as ResumeFailureKind,
+        remediation: o.reason,
+      })),
     };
   }
   const byId = new Map(snapshotResources.map((r) => [r.resourceId, r]));

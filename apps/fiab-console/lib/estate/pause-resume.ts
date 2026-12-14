@@ -367,8 +367,10 @@ export async function pollResume(
     // `atExpectedState` is computed from the OBSERVED power state, never from a
     // confirmation string, and a resource that is supposed to be up is only "at
     // its expected state" once a real request to it has succeeded.
-    const atExpectedState =
-      expectation === 'running'
+    const absent = outcome.confirmation === 'confirmed-absent';
+    const atExpectedState = absent
+      ? false
+      : expectation === 'running'
         ? isRunningState(observed) && servable === true
         : isPausedState(observed);
 
@@ -380,8 +382,9 @@ export async function pollResume(
       powerState: observed,
       expectation,
       atExpectedState,
-      phase: atExpectedState ? 'done' : observed === 'Unknown' ? 'unknown' : 'in-flight',
+      phase: atExpectedState || absent ? 'done' : observed === 'Unknown' ? 'unknown' : 'in-flight',
       detail: outcome.reason,
+      ...(absent ? { absent: true } : {}),
       ...(servable === undefined ? {} : { servable }),
       ...(probed === undefined ? {} : { probed }),
       typicalResumeSeconds: TYPICAL_RESUME_SECONDS[entry.resourceType.toLowerCase()],

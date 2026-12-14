@@ -64,6 +64,7 @@ import {
 import { applyReassert, reassertAutoRestarted } from '@/lib/estate/pause-reassert';
 import { resumeHoldsChanged } from '@/lib/estate/pause-resume';
 import { discardPauseProgress, withIncrementalSnapshot } from '@/lib/estate/pause-incremental';
+import { reconcilePreviousSnapshot } from '@/lib/estate/pause-carry-forward';
 import { loadPipelineActivity } from '@/lib/estate/estate-pipeline-activity';
 import type { EstatePowerStatus } from '@/lib/estate/estate-power-contract';
 import { resolveReadVerdict, type EstatePauseSnapshot } from '@/lib/estate/pause-state';
@@ -301,6 +302,14 @@ async function computeStateFields(
     // or every later poll re-sends the consumer's start. Only the hold list is written.
     await savePauseSnapshot({ ...snapshot, resumeHeld: poll.resumeHeld, updatedAt: new Date().toISOString() }).catch(() => {});
   }
+  // #5348: a RESUME_FAILED estate can be paused, so the state read also carries what a pause
+  // needs (preview, population, confirmToken, risks). Additive: `state` and every field below are
+  // unchanged, and a failure to build it never fails the read.
+  const pauseFields = verdict.state === 'RESUME_FAILED'
+    ? await runningPayload(actuator, tenantId)
+      .then(({ state: _state, ...rest }) => rest)
+      .catch(() => ({}))
+    : {};
   const illegal = verdict.state !== poll.state;
   // When the stored state is kept over a better poll, summarizeResume's
   // RESUME_FAILED headline ("N NOT confirmed running") would be false — say why instead.
@@ -308,6 +317,8 @@ async function computeStateFields(
     ? { headline: verdict.reason, details: [] }
     : summarizeResume(poll.state, poll.outcomes, snapshot.resources);
   return {
+    // Spread FIRST: every field below wins over a same-named pause-payload field.
+    ...pauseFields,
     state: verdict.state,
     estateId: snapshot.estateId,
     cloud: detectLoomCloud(),
@@ -596,11 +607,37 @@ async function pausePostImpl(caller: EstateCaller, body: PauseBody) {
 
   // --- Refuse to re-pause an estate that is already paused or mid-transition.
   const existing = await loadPauseSnapshot(tenantId).catch(() => null);
-  if (existing && existing.state !== 'RUNNING') {
+  // RESUME_FAILED may be paused (#5348): it leaves most of the estate running, and with no way
+  // to stop it the estate billed indefinitely. PAUSING / PAUSED / RESUMING still refuse.
+  if (existing && existing.state !== 'RUNNING' && existing.state !== 'RESUME_FAILED') {
     return apiConflict(
       `The estate is already ${existing.state}. Wait for it to settle, or resume it first — `
         + 'a second pause over an in-flight one would overwrite the snapshot that resume restores from.',
     );
+  }
+
+  // The new snapshot REPLACES the RESUME_FAILED one, which holds the only record of how to
+  // restore what the failed resume left stopped. Re-read every previous entry BEFORE any
+  // mutation and carry forward what is still stopped; refuse if any cannot be established.
+  const carry = existing?.state === 'RESUME_FAILED'
+    ? await reconcilePreviousSnapshot(existing, actuator)
+    : null;
+  if (carry?.refusal) {
+    await audit(caller, 'estate-pause.refused-previous-unreadable', {
+      estateId: manifest.estateId,
+      previousSnapshotId: existing?.id,
+      unreadable: carry.unreadable,
+    });
+    return apiError(carry.refusal, 409, { unreadable: carry.unreadable });
+  }
+
+  if (carry && (carry.dropped.length > 0 || carry.carried.length > 0)) {
+    await audit(caller, 'estate-pause.carried-from-resume-failed', {
+      estateId: manifest.estateId,
+      previousSnapshotId: existing?.id,
+      carried: carry.carried.map((e) => ({ id: e.resourceId, prePausePowerState: e.prePausePowerState })),
+      dropped: carry.dropped.map((d) => ({ id: d.resourceId, reason: d.reason, detail: d.detail })),
+    });
   }
 
   await audit(caller, 'estate-pause.start', {
@@ -620,7 +657,7 @@ async function pausePostImpl(caller: EstateCaller, body: PauseBody) {
   // BEFORE its mutation, so a crash mid-loop leaves a recoverable PAUSING snapshot.
   const snapshotId = randomUUID();
   const progressBase = { id: snapshotId, tenantId, estateId: manifest.estateId, createdBy: who };
-  const incremental = withIncrementalSnapshot(actuator, progressBase);
+  const incremental = withIncrementalSnapshot(actuator, progressBase, undefined, carry?.carried ?? []);
   const run = await startPause(plan, incremental.actuator, {
     snapshotId,
     tenantId,
@@ -631,6 +668,7 @@ async function pausePostImpl(caller: EstateCaller, body: PauseBody) {
     // environment at the moment each resource is about to be touched.
     readManifest: async () => resolveDeployManifest().manifest,
     createdBy: who,
+    ...(carry && carry.carried.length > 0 ? { carried: carry.carried } : {}),
   });
 
   // A run where every candidate was skipped captured nothing. `startPause`

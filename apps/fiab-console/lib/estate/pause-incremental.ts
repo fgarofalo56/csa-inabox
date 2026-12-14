@@ -24,7 +24,7 @@
  */
 import type { EstateActuator } from './pause-actuator';
 import { ESTATE_PAUSE_DOC_ID, ESTATE_PAUSE_DOC_KIND } from './pause-orchestrator';
-import { newPauseSnapshot, type EstatePauseSnapshot } from './pause-state';
+import { newPauseSnapshot, type EstatePauseSnapshot, type PausedResourceSnapshot } from './pause-state';
 
 /** Upsert the pause snapshot document (progress or reset). Throws on Cosmos failure. */
 export async function persistPauseProgress(snapshot: EstatePauseSnapshot): Promise<void> {
@@ -56,15 +56,27 @@ export function withIncrementalSnapshot(
   actuator: EstateActuator,
   base: IncrementalBase,
   save: (s: EstatePauseSnapshot) => Promise<void> = persistPauseProgress,
+  /**
+   * #5348: restore entries carried over from a RESUME_FAILED snapshot. They are in the
+   * document from the FIRST progress write. These writes overwrite the very document that
+   * holds the previous snapshot, so a progress write without them would erase the only
+   * record that restores a resource the failed resume never brought back.
+   */
+  carried: readonly PausedResourceSnapshot[] = [],
 ): IncrementalPause {
   const snap = newPauseSnapshot(base);
+  snap.resources.push(...carried);
   let persisted = false;
   return {
     wasPersisted: () => persisted,
     actuator: {
       ...actuator,
       pause: async (candidate, entry) => {
+        let was: PausedResourceSnapshot | undefined;
         if (entry) {
+          // A fresh entry REPLACES a carried one for the same resource (it was running after all).
+          const replaced = snap.resources.findIndex((r) => r.resourceId.toLowerCase() === entry.resourceId.toLowerCase());
+          was = replaced >= 0 ? snap.resources.splice(replaced, 1)[0] : undefined;
           snap.resources.push(entry);
           snap.updatedAt = new Date().toISOString();
           try {
@@ -72,6 +84,7 @@ export function withIncrementalSnapshot(
             persisted = true;
           } catch (e) {
             snap.resources.pop();
+            if (was) snap.resources.push(was);
             return {
               ok: false,
               detail:
@@ -88,6 +101,7 @@ export function withIncrementalSnapshot(
         if (entry && (result.held || (result.ok && result.noop))) {
           const at = snap.resources.indexOf(entry);
           if (at >= 0) snap.resources.splice(at, 1);
+          if (was) snap.resources.push(was);
         }
         return result;
       },

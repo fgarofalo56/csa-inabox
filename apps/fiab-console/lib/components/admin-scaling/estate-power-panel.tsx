@@ -71,6 +71,8 @@ interface EstateProgressRow {
   atExpectedState: boolean;
   phase: 'done' | 'in-flight' | 'unknown' | 'failed';
   detail: string;
+  /** ARM positively reports the resource does not exist; dropped from the resume verdict. */
+  absent?: boolean;
   servable?: boolean;
   probed?: boolean;
   typicalResumeSeconds?: number;
@@ -382,7 +384,9 @@ export function EstatePowerPanel({ styles }: { styles: Record<string, string> })
   // and conflating them is what made the first version of this PR misreport its
   // own merge risk.
   const notArmed = population?.armed === false;
-  const canPause = state === 'RUNNING' && !notArmed && !population?.empty && preview.length > 0;
+  // A failed resume leaves most of the estate running, so Pause is also offered there (#5348).
+  const pauseOffered = state === 'RUNNING' || state === 'RESUME_FAILED';
+  const canPause = pauseOffered && !notArmed && !population?.empty && preview.length > 0;
   const canResume = state === 'PAUSED' || state === 'RESUME_FAILED';
 
   async function doPause() {
@@ -542,10 +546,10 @@ export function EstatePowerPanel({ styles }: { styles: Record<string, string> })
             </Button>
           )}
 
-          {state === 'RUNNING' && (
+          {pauseOffered && (
             <Dialog open={confirmOpen} onOpenChange={(_, d) => setConfirmOpen(d.open)}>
               <DialogTrigger disableButtonEnhancement>
-                <Button appearance="primary" icon={<PauseCircle24Regular />}
+                <Button appearance={state === 'RESUME_FAILED' ? 'secondary' : 'primary'} icon={<PauseCircle24Regular />}
                   disabled={!canPause || !!busy}
                   onClick={() => setConfirmOpen(true)}>
                   Pause estate
@@ -660,7 +664,7 @@ export function EstatePowerPanel({ styles }: { styles: Record<string, string> })
 
       {/* TAG DISCOVERY (#5099). A Resource Graph failure, or a subscription the console cannot
           read, makes the list PARTIAL. Say so in words: it is never "nothing to pause". */}
-      {!loading && state === 'RUNNING' && data?.discovery?.incomplete && (
+      {!loading && pauseOffered && data?.discovery?.incomplete && (
         <MessageBar intent="warning" data-testid="estate-discovery-incomplete">
           <MessageBarBody>
             <MessageBarTitle>Discovery incomplete — this preview may be missing resources</MessageBarTitle>
@@ -668,7 +672,7 @@ export function EstatePowerPanel({ styles }: { styles: Record<string, string> })
           </MessageBarBody>
         </MessageBar>
       )}
-      {!loading && state === 'RUNNING' && (data?.discovery?.heldOut?.length ?? 0) > 0 && (
+      {!loading && pauseOffered && (data?.discovery?.heldOut?.length ?? 0) > 0 && (
         <Caption1 className={styles.powerSub} data-testid="estate-discovery-heldout">
           Tagged for this estate but deliberately left running:{' '}
           {data.discovery.heldOut.map((h: any) => `${h.name} (${h.reason})`).join(' · ')}
@@ -676,7 +680,7 @@ export function EstatePowerPanel({ styles }: { styles: Record<string, string> })
       )}
 
       {/* THE POPULATION. Always stated; when it is zero, that is the headline. */}
-      {!loading && state === 'RUNNING' && population && (
+      {!loading && pauseOffered && population && (
         notArmed ? (
           /*
             NOT ARMED — distinct from "nothing in scope". The deploy names real
@@ -760,7 +764,7 @@ export function EstatePowerPanel({ styles }: { styles: Record<string, string> })
       )}
 
       {/* The dry run — what a pause WOULD touch, with the owning tag per row. */}
-      {!loading && state === 'RUNNING' && preview.length > 0 && (
+      {!loading && pauseOffered && preview.length > 0 && (
         <div className={styles.powerSection}>
           <Caption1 className={styles.fieldLabel}>Preview — exactly what would be paused</Caption1>
           <LoomDataTable
@@ -775,7 +779,7 @@ export function EstatePowerPanel({ styles }: { styles: Record<string, string> })
       )}
 
       {/* Coverage gap: tier types the deploy named no env var for. */}
-      {!loading && state === 'RUNNING' && (data?.unresolved?.length ?? 0) > 0 && (
+      {!loading && pauseOffered && (data?.unresolved?.length ?? 0) > 0 && (
         <Caption1 className={styles.powerSub}>
           Not covered by this pause because the deployment names no resource for them:{' '}
           {data.unresolved.map((u: any) => u.label).join(', ')}.
@@ -789,7 +793,7 @@ export function EstatePowerPanel({ styles }: { styles: Record<string, string> })
         remove the surface that resumes the estate) was invisible to the very
         operator who needs to know why their ACA spend is untouched.
       */}
-      {!loading && state === 'RUNNING' && outOfTier.length > 0 && (
+      {!loading && pauseOffered && outOfTier.length > 0 && (
         <div className={styles.powerSection} id="estate-held-out">
           <Caption1 className={styles.fieldLabel}>
             Loom-owned, but deliberately NOT paused ({outOfTier.length})
@@ -856,10 +860,10 @@ export function EstatePowerPanel({ styles }: { styles: Record<string, string> })
                   */}
                   <Badge
                     appearance="tint"
-                    color={p.phase === 'done' ? 'success' : p.phase === 'unknown' ? 'danger' : 'warning'}
+                    color={p.absent ? 'informative' : p.phase === 'done' ? 'success' : p.phase === 'unknown' ? 'danger' : 'warning'}
                   >
-                    {p.powerState}
-                    {p.expectation === 'stopped' ? ' (was stopped before the pause)' : ''}
+                    {p.absent ? 'Does not exist (dropped)' : p.powerState}
+                    {!p.absent && p.expectation === 'stopped' ? ' (was stopped before the pause)' : ''}
                   </Badge>
                   {p.servable === true && <Badge appearance="tint" color="success">answered a real request</Badge>}
                   {p.probed === false && <Badge appearance="tint" color="warning">no probe wired</Badge>}
@@ -870,7 +874,9 @@ export function EstatePowerPanel({ styles }: { styles: Record<string, string> })
                 )}
               </div>
               <div className={styles.progressLabel}>
-                {p.phase === 'done'
+                {p.absent
+                  ? <Caption1 className={styles.subtle}>{p.detail}</Caption1>
+                  : p.phase === 'done'
                   ? <Caption1 className={styles.okText}><CheckmarkCircle24Filled /> {p.detail}</Caption1>
                   : p.phase === 'unknown'
                     ? <Caption1 className={styles.errorText}><ErrorCircle24Filled /> {p.detail}</Caption1>

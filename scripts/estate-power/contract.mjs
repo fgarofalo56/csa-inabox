@@ -73,6 +73,7 @@ export const FIELD = Object.freeze({
   autoPauseSource: 'source', // EstateAutoPauseSetting.source 'stored'|'default'|'unreadable'
   lastPausedAt: 'lastPausedAt', // EstatePowerStatus.lastPausedAt
   lastResumedAt: 'lastResumedAt', // EstatePowerStatus.lastResumedAt
+  resumeStartedAt: 'resumeStartedAt', // handleStateRead RESUMING/RESUME_FAILED body: snapshot.resumeStartedAt (ISO|null); power.lastResumedAt is null until a resume is CONFIRMED
   pipelineActivity: 'pipelineActivity', // EstatePowerStatus.pipelineActivity (SP state route only)
 });
 
@@ -80,9 +81,10 @@ export const AUTOPAUSE_SOURCE_UNREADABLE = 'unreadable'; // EstateAutoPauseSetti
 
 /**
  * pause-orchestrator.ts: ResumeConfirmation success members, via pause-state.ts
- * isResumeSuccess(): 'confirmed-running' and 'confirmed-restored-paused'.
+ * isResumeSuccess(): 'confirmed-running', 'confirmed-restored-paused' and 'confirmed-absent'
+ * (ARM positively reports the resource gone; dropped from the verdict, #5348).
  */
-export const RESUME_SUCCESS = Object.freeze(['confirmed-running', 'confirmed-restored-paused']);
+export const RESUME_SUCCESS = Object.freeze(['confirmed-running', 'confirmed-restored-paused', 'confirmed-absent']);
 
 /**
  * Boundary table. Sovereign authority + ARM + Synapse dev suffixes are the only

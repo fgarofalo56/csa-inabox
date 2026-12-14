@@ -449,3 +449,30 @@ load-bearing arms. **Not verified:** no live pause or resume of any Container Ap
 any cloud, no in-browser walk (ux-baseline G1). GCC-High and IL5 are exercised only
 through GitHub Actions, and have not been exercised for this change. GCC is
 supported-in-code and has never been exercised.
+
+## A failed resume can be paused again (#5348)
+
+A resume that ends RESUME_FAILED leaves most of the estate running. It used to be a dead end:
+the console, the `estate-power` CLI and the idle lane all refused to pause from it, so the
+estate billed until someone fixed the failed resource. Measured on GCC-High, 2026-12-14: 4 of
+6 resources up, a deleted gateway VM and a Synapse pool login failure holding the verdict.
+
+- **Pause is offered from RESUME_FAILED** (the panel keeps Resume as the primary button; Pause is
+  secondary and uses the same confirm dialog), the `estate-power` CLI accepts `pause` from
+  RESUME_FAILED, and the idle lane treats RESUME_FAILED like RUNNING, with one extra rule: the idle
+  clock also starts no earlier than the failed resume (`resumeStartedAt`). A missing, unparseable or
+  future value skips, because unknown is never idle.
+- **Nothing is lost.** The new pause replaces the RESUME_FAILED snapshot, so before any change Loom
+  re-reads every entry of the old one. A resource still stopped keeps its ORIGINAL restore entry
+  (power state, SKU, replica range, children, consumers); a Container App still at minReplicas 0 keeps
+  its original range. A Databricks workspace keeps each recorded child that is still stopped, merged with what is running now. An entry ARM reports does not exist (the strict 404 above) is dropped and audited; one that is
+  running now is dropped. An entry whose state cannot be read refuses the whole pause, naming it, and
+  nothing is changed.
+- **A resume drops resources ARM reports gone.** A positive 404 / ResourceNotFound read is
+  `confirmed-absent` (only when the resource's own ARM GET answers 404 with ResourceNotFound or ResourceGroupNotFound; SubscriptionNotFound, ParentResourceNotFound, a bare 404 and data-plane errors are not): it does not block RUNNING and its reason says it was dropped. Throttling, 403,
+  5xx and timeouts stay `unknown` and still block. If every resource is absent the verdict stays
+  RESUME_FAILED.
+
+**Verified:** unit, route and CLI tests, with mutation runs. **Not verified:** no live run in any
+cloud. Commercial and GCC-High run the same code; IL5 and GCC are supported-in-code and have never
+been exercised.
