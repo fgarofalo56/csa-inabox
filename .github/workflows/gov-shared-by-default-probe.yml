@@ -1,0 +1,138 @@
+name: gov-shared-by-default-probe
+
+# GCC-High receipt for the eventstream and Spark halves of shared-by-default
+# (PRP shared-by-default, #5614, AC11). Workstation `az` is the Commercial tenant
+# and is never a Gov receipt (cloud-parity.md), so this runs on Actions.
+#
+#   eventstream: 2 items in one workspace share ONE `loom-ws-<ws>` hub + namespace, each
+#                with its own consumer group, and each preview sees only its own events.
+#   spark:       publish(target=session) leaves every Synapse Spark pool's ARM spec
+#                unchanged (sha256 before vs after) AND a notebook bound to the
+#                environment sees the session-level conf at run time.
+#
+# KQL is NOT probed: ADX is not deployed in GCC-High. IL5 / GCC: supported-in-code,
+# never exercised (cloud-parity.md).
+#
+# The session is minted exactly as gov-exercise.yml does (session-secret from the
+# console Container App, admin oid from its env, AES-GCM loom_session cookie); the
+# console URL is the repo variable CSA_LOOM_GCCH_CONSOLE_URL. Dispatch-only: the
+# Spark phase opens a Livy session on a cold pool (real spend, same reason as
+# gov-exercise.yml's header).
+#
+# ESTATE PAUSE. The reusable estate-pause-gate runs first. A paused estate STANDS DOWN
+# and the `stood-down-not-a-pass` job then FAILS the run: a probe that measured nothing
+# must not look like a pass. Re-run after resuming, or dispatch with override_estate_pause.
+#
+# permissions: contents:read only. No OIDC token is requested because login uses the
+# deploy service principal creds, as every sibling Gov lane does.
+on:
+  workflow_dispatch:
+    inputs:
+      override_estate_pause:
+        description: 'Run even though the estate is paused (the probe will start Spark and Event Hubs work).'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gov-shared-by-default-probe
+  cancel-in-progress: false
+
+env:
+  RG: rg-csa-loom-admin-usgovvirginia
+  APP: loom-console
+
+jobs:
+  estate-gate:
+    name: Estate pause gate
+    uses: ./.github/workflows/estate-pause-gate.yml
+    secrets: inherit
+    with:
+      boundary: GCC-High
+      override_estate_pause: ${{ inputs.override_estate_pause == true }}
+
+  stood-down-not-a-pass:
+    name: Stood down - estate paused (probe NOT run, this is NOT a pass)
+    needs: estate-gate
+    if: ${{ needs.estate-gate.outputs.standdown == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fail truthfully
+        run: |
+          {
+            echo "### Stood down: estate paused (GCC-High)"
+            echo
+            echo "The shared-by-default probe did NOT run. No eventstream or Spark behaviour was verified."
+            echo "KQL: not exercisable in GCC-High (ADX not deployed there); IL5/GCC: supported-in-code, never exercised."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::error::Estate is paused, so the probe stood down and verified NOTHING. Resume the estate (Admin > Scale by SKU > Estate power) or re-dispatch with override_estate_pause=true."
+          exit 1
+
+  probe:
+    name: GCC-High shared-by-default probe
+    needs: estate-gate
+    if: ${{ !cancelled() && needs.estate-gate.outputs.standdown != 'true' }}
+    runs-on: ${{ fromJSON(startsWith(vars.CI_RUNNER, '[') && vars.CI_RUNNER || '["ubuntu-latest"]') }}
+    timeout-minutes: 60
+    env:
+      BASE: ${{ vars.CSA_LOOM_GCCH_CONSOLE_URL }}
+      RUN_ID: ${{ github.run_id }}
+      STATE_FILE: temp/sbd5614-state.json
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+
+      - name: Azure login (Gov sub) - deploy SP
+        uses: Azure/login@v2
+        with:
+          creds: |
+            {
+              "clientId": "${{ secrets.AZURE_GOV_CLIENT_ID }}",
+              "clientSecret": "${{ secrets.AZURE_GOV_CLIENT_SECRET }}",
+              "tenantId": "${{ secrets.AZURE_GOV_TENANT_ID }}",
+              "subscriptionId": "${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}",
+              "activeDirectoryEndpointUrl": "https://login.microsoftonline.us",
+              "resourceManagerEndpointUrl": "https://management.usgovcloudapi.net/",
+              "sqlManagementEndpointUrl": "https://management.core.usgovcloudapi.net:8443/",
+              "galleryEndpointUrl": "https://gallery.usgovcloudapi.net/",
+              "managementEndpointUrl": "https://management.core.usgovcloudapi.net/"
+            }
+          environment: AzureUSGovernment
+
+      - name: Set Azure cloud to Gov
+        run: az cloud set --name AzureUSGovernment
+
+      - name: Resolve SESSION_SECRET + admin identity
+        run: |
+          set -euo pipefail
+          [ -n "$BASE" ] || { echo "::error::repo variable CSA_LOOM_GCCH_CONSOLE_URL is empty, so there is no GCC-High console to probe."; exit 1; }
+          J=$(az containerapp secret show -n "$APP" -g "$RG" --secret-name session-secret -o json)
+          SS=$(echo "$J" | python3 -c "import json,sys;d=json.load(sys.stdin);print(d.get('value') or '')")
+          KVURL=$(echo "$J" | python3 -c "import json,sys;d=json.load(sys.stdin);print(d.get('keyVaultUrl') or '')")
+          if [ -z "$SS" ] && [ -n "$KVURL" ]; then SS=$(az keyvault secret show --id "$KVURL" --query value -o tsv | tr -d '\r'); fi
+          case "$SS" in https://*) SS=$(az keyvault secret show --id "$SS" --query value -o tsv | tr -d '\r');; esac
+          [ -n "$SS" ] || { echo "::error::session-secret unreadable"; exit 1; }
+          echo "::add-mask::$SS"; echo "SS=$SS" >> "$GITHUB_ENV"
+          E=$(az containerapp show -n "$APP" -g "$RG" --query "properties.template.containers[0].env" -o json)
+          AOID=$(echo "$E" | python3 -c "import json,sys;d={x['name']:x.get('value','') for x in json.load(sys.stdin)};print(d.get('LOOM_TENANT_ADMIN_OID',''))")
+          AGRP=$(echo "$E" | python3 -c "import json,sys;d={x['name']:x.get('value','') for x in json.load(sys.stdin)};print(d.get('LOOM_TENANT_ADMIN_GROUP_ID',''))")
+          # Fail closed (#3804): this lane WRITES, and a placeholder oid deposits its items in a
+          # Cosmos partition no principal can enumerate. The script re-checks the normalized oid.
+          [ -n "$AOID" ] || { echo "::error::LOOM_TENANT_ADMIN_OID is empty on $APP, so no admin session can be minted. Re-run the gov deploy lane to render the admin binding (auto-bind-by-default.md section 5)."; exit 1; }
+          echo "AOID=$AOID" >> "$GITHUB_ENV"; echo "AGRP=$AGRP" >> "$GITHUB_ENV"
+
+      - name: Probe (eventstream placement + Spark session environment)
+        run: node scripts/csa-loom/gov-shared-by-default-probe.mjs probe
+
+      # Always runs, and is its own step, so a teardown problem is a SECOND red step and
+      # never replaces or hides the probe's own verdict above.
+      - name: Teardown (always)
+        if: ${{ always() }}
+        run: node scripts/csa-loom/gov-shared-by-default-probe.mjs teardown
