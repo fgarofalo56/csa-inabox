@@ -24,7 +24,9 @@ import { defaultDatabase } from '@/lib/azure/kusto-client';
 import {
   mapLegacyDatabaseToItem, resolveDataSourceItem, workspaceDataSourceItems, type LegacyMapping,
 } from './adx-data-source';
-import { declaredForeignWorkspaceDatabase, declaredUnentitledDatabase, resolveItemDatabase } from './adx-item-scope';
+import {
+  declaredForeignWorkspaceDatabase, declaredUnentitledDatabase, recordedItemDatabase, resolveItemDatabase,
+} from './adx-item-scope';
 
 /** Result for a source that has no item chosen yet (guided, not an error). */
 export const REPICK_STATUS = 409;
@@ -87,7 +89,10 @@ export async function resolveDashboardFallback(
     };
   }
   const own = resolveItemDatabase(dash);
-  if (!isPlatformDatabase(own)) return { ok: true, database: own };
+  // A dashboard that records its own database uses it; otherwise prefer a bound
+  // KQL item in its workspace, and finally the workspace's own database - never
+  // the platform default.
+  if (recordedItemDatabase(dash) && !isPlatformDatabase(own)) return { ok: true, database: own };
   try {
     const sourceApp = (dash.state as Record<string, any> | undefined)?.sourceApp;
     const all = (await workspaceDataSourceItems(dash.workspaceId)).filter((i) => i.itemType === 'kql-database');
@@ -96,7 +101,7 @@ export async function resolveDashboardFallback(
       const r = await resolveDataSourceItem(session, cand.id, { workspaceId: dash.workspaceId });
       if (r.ok) return { ok: true, database: r.database };
     }
-  } catch { /* best-effort: fall through to the platform default */ }
+  } catch { /* best-effort: fall through to the workspace's own database */ }
   return { ok: true, database: own };
 }
 

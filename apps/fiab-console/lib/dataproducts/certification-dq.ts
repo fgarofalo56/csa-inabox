@@ -51,7 +51,6 @@
  */
 
 import { adxConfigGate, computeDqScore, type DqRuleResult, type DqScoreResult } from '@/lib/azure/data-quality-client';
-import { defaultDatabase } from '@/lib/azure/kusto-client';
 import { resolveOwnerTenantId } from '@/lib/dataproducts/owner-tenant';
 import type { SessionPayload } from '@/lib/auth/session';
 import { resolveContractDatabase, type ContractDatabaseResolution } from '@/app/api/items/_lib/adx-contract-database';
@@ -156,7 +155,7 @@ export function resolveDqTarget(item: DqItem | null | undefined): DqTarget {
     .map((d) => (typeof d?.name === 'string' ? d.name.trim() : ''))
     .filter((n): n is string => !!n);
   const database =
-    (typeof state.databaseName === 'string' && state.databaseName.trim()) || defaultDatabase();
+    (typeof state.databaseName === 'string' && state.databaseName.trim()) || '';
   return { database, tableNames };
 }
 

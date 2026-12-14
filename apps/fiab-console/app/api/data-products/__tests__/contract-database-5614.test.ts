@@ -236,6 +236,24 @@ describe.each([
   });
 });
 
+describe('#5614g: a contract / data product storing the platform default database', () => {
+  beforeEach(async () => {
+    seed('dc-1', 'data-contract', { ...CONTRACT_STATE });
+    await patchState('data-contract', 'dc-1', { ...CONTRACT_STATE, databaseName: 'loomdb-default' });
+    seed('dp-1', 'data-product', { ...CONTRACT_STATE });
+    await patchState('data-product', 'dp-1', { ...CONTRACT_STATE, databaseName: 'loomdb-default' });
+  });
+
+  // Breaks if the platform default is admitted for a workspace item again (each was 200).
+  it('introspect, quality and data-product quality are all refused 403 with zero Kusto calls', async () => {
+    expect((await callIntrospect({})).status).toBe(403);
+    expect((await callQualityPost()).status).toBe(403);
+    expect((await callContractQuality()).status).toBe(403);
+    expect(kusto.getTableSchema).toHaveBeenCalledTimes(0);
+    expect(quality.runContractQuality).toHaveBeenCalledTimes(0);
+  });
+});
+
 describe('a database named in the request body', () => {
   beforeEach(() => { seed('dc-1', 'data-contract', { ...CONTRACT_STATE }); });
 
@@ -251,18 +269,32 @@ describe('a database named in the request body', () => {
     expect(kusto.listTables).toHaveBeenCalledTimes(0);
   });
 
-  it('quality ?browse=databases offers ONLY the platform default, the workspace database + recorded ones', async () => {
+  it('quality ?browse=databases offers the workspace database + recorded ones, and NOT the platform default', async () => {
     const res = await callQualityGet('?browse=databases');
     expect(res.status).toBe(200);
     const { databases, platformDefault } = await res.json();
-    // Exact set: the platform default (resolve accepts it for every workspace, so
-    // dropping it from the picker is the regression), the workspace's own database
-    // and the one ws-1's KQL item records.
-    expect([...databases].sort()).toEqual(['loomdb-default', workspaceDatabaseName(WS), 'ownerdb'].sort());
-    // The route names which entry is the platform default so the editor can label it.
-    expect(platformDefault).toBe('loomdb-default');
+    // #5614g exact set: the workspace's own database and the one ws-1's KQL item
+    // records. Breaks if the platform default is offered again (it was always listed).
+    expect([...databases].sort()).toEqual([workspaceDatabaseName(WS), 'ownerdb'].sort());
+    expect(databases).not.toContain('loomdb-default');
+    expect(platformDefault).toBeUndefined();
     expect(databases).not.toContain(UNENTITLED);
     expect(databases).not.toContain('otherdb');
+  });
+
+  it('introspect with a body naming the platform default is refused 403 with zero Kusto calls', async () => {
+    seed('dc-1', 'data-contract', { ...CONTRACT_STATE });
+    const res = await callIntrospect({ database: 'loomdb-default', table: 'T' });
+    // Breaks if the platform default is admitted for a workspace item again (was 200).
+    expect(res.status).toBe(403);
+    expect(kusto.getTableSchema).toHaveBeenCalledTimes(0);
+  });
+
+  it('quality ?browse=tables&database=<platform default> is refused 403 with zero Kusto calls', async () => {
+    seed('dc-1', 'data-contract', { ...CONTRACT_STATE });
+    const res = await callQualityGet('?browse=tables&database=loomdb-default');
+    expect(res.status).toBe(403);
+    expect(kusto.listTables).toHaveBeenCalledTimes(0);
   });
 });
 
@@ -286,10 +318,10 @@ describe('positive controls: an entitled database still works', () => {
     },
   );
 
-  it('a contract naming no database still runs against the platform default', async () => {
+  it("a contract naming no database runs against the workspace's own database, not the platform default", async () => {
     seed('dc-1', 'data-contract', { ...CONTRACT_STATE });
     expect((await callQualityPost()).status).toBe(200);
-    expect(quality.runContractQuality.mock.calls[0][0]).toBe('loomdb-default');
+    expect(quality.runContractQuality.mock.calls[0][0]).toBe(workspaceDatabaseName(WS));
   });
 
   it('.pbids export for a KQL item with a recorded database names that database', async () => {

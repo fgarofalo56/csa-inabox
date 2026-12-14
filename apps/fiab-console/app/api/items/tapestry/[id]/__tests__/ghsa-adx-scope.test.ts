@@ -39,6 +39,7 @@
  *          graph?) even when the response is a refusal.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { workspaceDatabaseName } from '@/lib/azure/kql-workspace-db';
 
 const SESSION = { claims: { oid: 'oid-caller', tid: 'tid-1', upn: 'u@loom.test', groups: [] } } as any;
 vi.mock('@/lib/auth/session', () => ({ getSession: () => SESSION }));
@@ -274,8 +275,9 @@ describe.each(PANES)('tapestry [id]/%s', (name, handler) => {
   it('an EMPTY database (the editor default) resolves to the item’s own', async () => {
     const res = await handler(req({ analysis: 'pattern' }), ctx);
     expect(res.status).toBe(200);
-    expect((await res.json()).database).toBe(DEFAULT_DB);
-    expect(tapestry.discoverGraphTables).toHaveBeenCalledWith(DEFAULT_DB);
+    // #5614g: an unbound tapestry resolves its OWN workspace database, never the platform default.
+    expect((await res.json()).database).toBe(workspaceDatabaseName('ws-1'));
+    expect(tapestry.discoverGraphTables).toHaveBeenCalledWith(workspaceDatabaseName('ws-1'));
   });
 
   it('a SIBLING graph-model’s database in the same workspace is NOT selectable (#5614)', async () => {

@@ -10,7 +10,8 @@
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { loadOwnedItem } from '../../../_lib/item-crud';
-import { kustoConfigGate, defaultDatabase, executeQuery } from '@/lib/azure/kusto-client';
+import { kustoConfigGate, executeQuery } from '@/lib/azure/kusto-client';
+import { resolveItemDatabase } from '../../../_lib/adx-item-scope';
 import { refuseOtherDatabaseKql } from '../../../_lib/adx-item-db';
 import { withSession } from '@/lib/api/route-toolkit';
 
@@ -32,11 +33,12 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
   if (gate) {
     return NextResponse.json({ ok: false, code: 'adx_not_configured', error: `Azure Data Explorer not configured: set ${gate.missing}.`, gate: { remediation: `Set ${gate.missing}. No Microsoft Fabric required.` } }, { status: 503 });
   }
-  // #5614: a notepad block runs on the platform default database; its text may name no other.
-  const other = refuseOtherDatabaseKql(kql, defaultDatabase());
+  // #5614: a notepad block runs on its own workspace database; its text may name no other.
+  const db = resolveItemDatabase(item);
+  const other = refuseOtherDatabaseKql(kql, db);
   if (other) return other;
   try {
-    const res = await executeQuery(defaultDatabase(), kql);
+    const res = await executeQuery(db, kql);
     return NextResponse.json({ ok: true, columns: res.columns, rows: res.rows, rowCount: res.rowCount, executionMs: res.executionMs });
   } catch (e) {
     return NextResponse.json({ ok: false, error: e instanceof Error ? e.message : String(e), code: 'run_failed' }, { status: 502 });

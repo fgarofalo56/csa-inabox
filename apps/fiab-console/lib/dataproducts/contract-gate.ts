@@ -23,7 +23,6 @@
 import { adxConfigGate, runContractQuality } from '@/lib/azure/data-quality-client';
 import type { SessionPayload } from '@/lib/auth/session';
 import { resolveContractDatabase } from '@/app/api/items/_lib/adx-contract-database';
-import { defaultDatabase } from '@/lib/azure/kusto-client';
 import type { DataContract, QualityExpectation } from './contract';
 
 export interface ContractGateFailedExpectation {
@@ -71,7 +70,7 @@ export function contractHasBlockingExpectations(contract: DataContract | undefin
 export function resolveContractTable(state: Record<string, unknown> | undefined | null): { database: string; tableName: string } {
   const datasets = Array.isArray(state?.datasets) ? (state!.datasets as Array<{ name?: string }>) : [];
   const tableName = String((state?.databaseTable as string) || datasets[0]?.name || '').trim();
-  const database = String((state?.databaseName as string) || '') || defaultDatabase();
+  const database = String((state?.databaseName as string) || '').trim();
   return { database, tableName };
 }
 

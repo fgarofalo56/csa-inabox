@@ -7,8 +7,8 @@
  * receipt, so a name read from it (or from an introspect request body) is only
  * used when it is one the caller may use in THE CONTRACT'S WORKSPACE:
  *
- *   - empty                                -> the platform default (unchanged);
- *   - the platform default database        -> itself (every workspace reaches it);
+ *   - empty                                -> the workspace's own `loomws_<ws>`;
+ *   - the platform default database        -> 403 (it is not any workspace's);
  *   - the workspace's own `loomws_<ws>`    -> itself;
  *   - a database an AUTHORIZED KQL database / eventhouse item of the same
  *     workspace records (receipt, `adxCreatedDatabases`, entitled declared name)
@@ -21,7 +21,6 @@
  */
 import { NextResponse } from 'next/server';
 import type { SessionPayload } from '@/lib/auth/session';
-import { defaultDatabase } from '@/lib/azure/kusto-client';
 import {
   isForeignWorkspaceDatabase,
   isPlatformDatabase,
@@ -49,10 +48,16 @@ export async function resolveContractDatabase(
   declared: unknown,
 ): Promise<ContractDatabaseResolution> {
   const name = typeof declared === 'string' ? declared.trim() : '';
-  const fallback = defaultDatabase();
-  if (!name) return { ok: true, database: fallback };
-
   const ws = (workspaceId || '').trim();
+  if (!name) {
+    const own = ws ? ownWorkspaceDb(ws) : null;
+    if (own) return { ok: true, database: own };
+    return {
+      ok: false,
+      status: 409,
+      error: 'This item has no workspace recorded, so its own database cannot be resolved. Pick a KQL database from the list.',
+    };
+  }
   if (isForeignWorkspaceDatabase(name, ws)) {
     return {
       ok: false,
@@ -60,7 +65,6 @@ export async function resolveContractDatabase(
       error: `The database "${name}" belongs to a different workspace; KQL databases are isolated per workspace, so the request was refused.`,
     };
   }
-  if (name.toLowerCase() === fallback.toLowerCase()) return { ok: true, database: fallback };
   if (isPlatformDatabase(name)) {
     return {
       ok: false,
@@ -124,7 +128,7 @@ export function refuseContractDatabase(r: Extract<ContractDatabaseResolution, { 
 export async function listContractDatabases(session: SessionPayload, workspaceId: string): Promise<string[]> {
   // The platform default is accepted by `resolveContractDatabase` for every
   // workspace, so the picker offers it (the caller labels it via `defaultDatabase()`).
-  const out = new Set<string>([defaultDatabase()]);
+  const out = new Set<string>();
   const own = ownWorkspaceDb(workspaceId);
   if (own) out.add(own);
   for (const it of await workspaceDataSourceItems(workspaceId)) {
