@@ -26,8 +26,9 @@ const SCOPE: PauseScope = { kind: 'explicit-inventory', estateId: ESTATE };
 const SELF = 'loom-console';
 const ours = { 'loom-estate-id': ESTATE };
 
-// The apps added by review round 1 (B1): background workers + synchronous user-path callers with unproven wake time.
-const NEW_NEVER = ['loom-activator', 'loom-mirroring', 'loom-airflow', 'loom-mcp', 'loom-mcp-bridge'];
+// Still never paused of the apps added by review round 1 (B1). The other four (activator, mirroring, mcp, mcp-bridge) left the list on 2026-12-14.
+const NEW_NEVER = ['loom-airflow'];
+const PAUSED_SINCE_2026_12_14 = ['loom-activator', 'loom-mirroring', 'loom-mcp', 'loom-mcp-bridge'];
 const aca = (name: string): DiscoveredResource => ({
   resourceId: `/subscriptions/s/resourceGroups/rg/providers/Microsoft.App/containerApps/${name}`,
   resourceType: 'Microsoft.App/containerApps',
@@ -56,8 +57,8 @@ describe('guard (pure)', () => {
   // The list is the operator-visible contract; a silent shrink is a regression.
   it('the list is exactly this set (asserted literally)', () => {
     expect(Object.keys(NEVER_PAUSE_CONTAINER_APPS).sort()).toEqual([
-      'iceberg-catalog', 'loom-activator', 'loom-airflow', 'loom-capacity-broker', 'loom-duckdb', 'loom-mcp', 'loom-mcp-bridge',
-      'loom-mirroring', 'loom-onelake', 'loom-redis-oss', 'loom-risingwave', 'loom-unity',
+      'iceberg-catalog', 'loom-airflow', 'loom-capacity-broker', 'loom-duckdb',
+      'loom-onelake', 'loom-redis-oss', 'loom-risingwave', 'loom-unity',
     ]);
   });
 
@@ -75,8 +76,25 @@ describe('plan time', () => {
     const plan = planPause(apps, { scope: SCOPE, selfAppName: SELF });
     expect(plan.dryRun.wouldPause.map((r) => r.name)).toEqual(['loom-udf-runtime']);
     const held = plan.outOfTier.map((o) => o.name).sort();
-    expect(held).toEqual(['iceberg-catalog', 'loom-activator', 'loom-airflow', 'loom-console', 'loom-mcp', 'loom-mcp-bridge', 'loom-mirroring', 'loom-risingwave']);
+    expect(held).toEqual(['iceberg-catalog', 'loom-airflow', 'loom-console', 'loom-risingwave']);
     expect(plan.outOfTier.find((o) => o.name === 'loom-risingwave')?.reason).toMatch(/never-pause list because/);
+  });
+});
+
+describe('apps that left the never-pause list (2026-12-14)', () => {
+  // Breaks if: any of the four is put back on NEVER_PAUSE_CONTAINER_APPS (it would be held out and missing from wouldPause),
+  // or planPause stops discovering them (wouldPause would be empty). Literal list, not derived from the source.
+  it('activator, mirroring, mcp and mcp-bridge are in the pause set when owned and at min 1', () => {
+    const plan = planPause([...PAUSED_SINCE_2026_12_14.map((n) => aca(n)), aca('loom-airflow')], { scope: SCOPE, selfAppName: SELF });
+    expect(plan.dryRun.wouldPause.map((r) => r.name).sort()).toEqual(['loom-activator', 'loom-mcp', 'loom-mcp-bridge', 'loom-mirroring']);
+    expect(plan.outOfTier.map((o) => o.name)).toEqual(['loom-airflow']);
+    for (const n of PAUSED_SINCE_2026_12_14) expect(neverPauseReason(n)).toBeNull();
+  });
+
+  // Breaks if: the exemption tag stops working for them (an operator who needs one up could not keep it).
+  it('an operator can still keep one up with loom-estate-pause=exempt', () => {
+    expect(containerAppPauseGuard({ name: 'loom-mcp', tags: { ...ours, 'loom-estate-pause': 'exempt' } }, SELF).eligible).toBe(false);
+    expect(containerAppPauseGuard({ name: 'loom-mcp', tags: ours }, SELF).eligible).toBe(true);
   });
 });
 

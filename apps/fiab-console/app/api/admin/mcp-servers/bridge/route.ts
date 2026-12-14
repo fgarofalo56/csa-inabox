@@ -15,6 +15,7 @@
 import { NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth/session';
 import { requireTenantAdmin } from '@/lib/auth/feature-gate';
+import { assertEstateAllowsMcpCall, isEstatePausedError } from '@/lib/estate/estate-wake-guard';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -51,6 +52,16 @@ export async function GET() {
         deploymentDoc: 'apps/fiab-mcp-bridge/README.md',
       },
     });
+  }
+
+  // The bridge scales to zero while the estate is paused: say so instead of waking it and timing out.
+  try {
+    await assertEstateAllowsMcpCall(base);
+  } catch (e) {
+    if (isEstatePausedError(e)) {
+      return NextResponse.json({ ok: true, configured: true, reachable: false, estatePaused: true, base, error: e.message });
+    }
+    throw e;
   }
 
   // Fetch the bridge catalog. Internal vnet call; short timeout so the panel

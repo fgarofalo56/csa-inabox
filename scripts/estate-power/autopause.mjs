@@ -110,7 +110,7 @@ export async function runAutopause({ boundary, dryRun = false }, deps = {}) {
     // band on 2026-12-01 under a PAUSED estate and billed six days, because this lane
     // skipped and nothing else re-paused it. The same pass keeps the stamp AKS and
     // loom-airflow down. The guard re-reads the console before each mutation.
-    out(`AUTOPAUSE ${boundary}: estate is PAUSED; re-asserting the hourly-billed compute (Synapse pool, LHDS stamp AKS, loom-airflow).`);
+    out(`AUTOPAUSE ${boundary}: estate is PAUSED; re-asserting the hourly-billed compute (Synapse pool, LHDS stamp AKS, gateway and PostgreSQL, loom-airflow).`);
     const guard = consoleStateGuard(() => callConsole({ url, token: tok.token, body: { action: 'state' }, mutating: false, fetchFn, sleep, boundary }), ESTATE_STATE.paused);
     const r = await (deps.hourlyCompute ?? runHourlyCompute)(
       { action: 'pause', states: [state], estateId: state[FIELD.estateId], dryRun },

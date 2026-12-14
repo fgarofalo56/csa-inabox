@@ -34,6 +34,7 @@
  */
 
 import { fetchWithTimeout } from '@/lib/azure/fetch-with-timeout';
+import { assertEstateAllowsMcpCall } from '@/lib/estate/estate-wake-guard';
 import {
   ChainedTokenCredential,
   DefaultAzureCredential,
@@ -274,6 +275,8 @@ export async function listMcpTools(
   timeoutMs: number = 5000,
   userToken?: string,
 ): Promise<Array<{ name: string; description?: string; inputSchema?: Record<string, unknown> }>> {
+  // Loom's own MCP apps scale to zero while the estate is paused: answer "estate is paused", not a timeout.
+  await assertEstateAllowsMcpCall(endpoint);
   const authHeader = await resolveAuthHeader(authMethod, authValue, userToken);
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
@@ -304,6 +307,7 @@ export async function callMcpTool(
   timeoutMs: number = 30000,
   userToken?: string,
 ): Promise<unknown> {
+  await assertEstateAllowsMcpCall(endpoint);
   const authHeader = await resolveAuthHeader(authMethod, authValue, userToken);
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);

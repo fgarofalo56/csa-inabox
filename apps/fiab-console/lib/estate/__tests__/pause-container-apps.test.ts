@@ -101,16 +101,16 @@ describe('the never-pause list is skipped', () => {
     expect(stateOf(r, 'loom-risingwave-sandbox')).toBe('will-pause');
   });
 
-  // The operator's 12 named always-on apps: those with measured data loss, a silent stop with nothing to wake them,
-  // or an unproven wake against a 5s/30s user-path timeout are held out (see NEVER_PAUSE_CONTAINER_APPS).
-  it('of the 12 apps the operator named apps exactly 8 are held out and the 4 remaining are pausable', () => {
+  // The operator's 12 named always-on apps: after 2026-12-14 only those with measured data loss or a cold start past a hard
+  // ceiling are held out (see NEVER_PAUSE_CONTAINER_APPS); activator, mirroring, mcp and mcp-bridge pause.
+  it('of the 12 apps the operator named exactly 4 are held out and the 8 remaining are pausable', () => {
     const named = ['loom-activator', 'loom-airflow', 'iceberg-catalog', 'loom-dab-preview', 'loom-directlake', 'loom-mcp',
       'loom-mcp-bridge', 'loom-mirroring', 'loom-risingwave', 'loom-transform-runner', 'loom-udf-runtime', 'loom-unity'];
     const r = classify(named.map((n) => app(n)));
     expect(r.rows.filter((x) => x.state === 'held-out').map((x) => x.name).sort()).toEqual([
-      'iceberg-catalog', 'loom-activator', 'loom-airflow', 'loom-mcp', 'loom-mcp-bridge', 'loom-mirroring', 'loom-risingwave', 'loom-unity',
+      'iceberg-catalog', 'loom-airflow', 'loom-risingwave', 'loom-unity',
     ]);
-    expect(pausedNames(r).sort()).toEqual(['loom-dab-preview', 'loom-directlake', 'loom-transform-runner', 'loom-udf-runtime']);
+    expect(pausedNames(r).sort()).toEqual(['loom-activator', 'loom-dab-preview', 'loom-directlake', 'loom-mcp', 'loom-mcp-bridge', 'loom-mirroring', 'loom-transform-runner', 'loom-udf-runtime']);
   });
 });
 

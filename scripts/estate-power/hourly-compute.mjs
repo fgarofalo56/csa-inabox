@@ -17,10 +17,10 @@
  *      (pause-guards.ts) because nothing woke it; this module is what wakes it.
  *
  * WHAT IT DOES, per action:
- *   pause   SQL pool(s) the console names -> Paused; every stamp AKS -> Stopped;
+ *   pause   SQL pool(s) the console names -> Paused; every stamp AKS -> Stopped, THEN its Application Gateway and PostgreSQL;
  *           loom-airflow minReplicas -> 0. Also the idle lane's RE-ASSERT under an
  *           already-PAUSED estate (a pool resumed out of band is re-paused).
- *   resume  SQL pool(s) -> Online; every stamp AKS -> Running, then its FHIR Private
+ *   resume  SQL pool(s) -> Online; the stamp gateway + PostgreSQL -> up (verified) BEFORE every stamp AKS -> Running, then its FHIR Private
  *           Link Service's Front Door connection is VERIFIED Approved (approved if
  *           Pending) through scripts/csa-loom/approve-pls-private-endpoints.sh, the
  *           same script deploy-health runs; loom-airflow minReplicas -> its bicep value.
@@ -44,6 +44,8 @@ import { defaultSpawn, sanitizeLine } from './token.mjs';
 export const SQL_POOL_TYPE = 'microsoft.synapse/workspaces/sqlpools';
 export const STAMP_RG_PREFIX = 'rg-csa-loom-health-';
 export const STAMP_TAG = 'lhds-stamp';
+export const APPGW_TYPE = 'microsoft.network/applicationgateways';
+export const PG_TYPE = 'microsoft.dbforpostgresql/flexibleservers';
 export const AIRFLOW_APP = 'loom-airflow';
 /** platform/fiab/bicep/modules/admin-plane/airflow.bicep `scale.minReplicas` (pinned by test against the source). */
 export const AIRFLOW_BICEP_MIN_REPLICAS = 1;
@@ -56,6 +58,8 @@ export const API = Object.freeze({
   aks: '2024-02-01',
   containerApp: '2024-03-01',
   network: '2023-09-01',
+  appGateway: '2024-05-01',
+  postgres: '2024-08-01',
   cdn: '2024-02-01',
   graph: '2022-10-01',
 });
@@ -68,6 +72,9 @@ export const BUDGET = Object.freeze({
   sqlPoolMs: 15 * 60000,
   aksStopMs: 20 * 60000,
   aksStartMs: 25 * 60000,
+  appGatewayMs: 15 * 60000,
+  pgStopMs: 15 * 60000,
+  pgStartMs: 20 * 60000,
   airflowMs: 10 * 60000,
   plsMs: 8 * 60000,
   approveSeconds: 600,
@@ -204,6 +211,40 @@ export function classifyStampClusters(rows) {
     }
   }
   return { act, held };
+}
+
+/**
+ * PURE. Classify the stamp's Application Gateways and PostgreSQL flexible servers (the
+ * resources that stop and start WITH the stamp AKS). Same stamp re-check as the clusters;
+ * `loom-estate-pause=exempt` and a production stamp leave a resource alone. The stamp-level
+ * HOLD is not decided here: it lives on the AKS and is read by `runStamp`.
+ */
+export function classifyStampDependents(rows) {
+  const act = [];
+  const held = [];
+  for (const r of rows) {
+    const rg = String(r?.resourceGroup ?? '').toLowerCase();
+    const type = String(r?.type ?? '').toLowerCase();
+    const kind = type === APPGW_TYPE ? 'appgw' : type === PG_TYPE ? 'postgres' : '';
+    if (!kind || !rg.startsWith(STAMP_RG_PREFIX) || tagValue(r?.tags, STAMP_TAG) === '' || !parseArmId(r?.id)) continue;
+    const role = String(r?.replicationRole ?? '').toLowerCase();
+    const row = { id: r.id, name: r.name, kind, rg, replica: kind === 'postgres' && /replica/.test(role) };
+    if (tagValue(r.tags, 'loom-estate-pause').toLowerCase() === 'exempt') {
+      held.push({ ...row, reason: `${r.name} is tagged loom-estate-pause=exempt. Left as is.` });
+    } else if (tagValue(r.tags, 'loom-health-tier').toLowerCase() === 'production') {
+      held.push({ ...row, reason: `${r.name} belongs to a production health stamp (loom-health-tier=production), excluded from estate power (LHDS D18). Left as is.` });
+    } else {
+      act.push(row);
+    }
+  }
+  return { act, held };
+}
+
+export function stampDependentsQuery(rg) {
+  return `resources | where type in~ ('${APPGW_TYPE}', '${PG_TYPE}') `
+    + `| where resourceGroup startswith '${STAMP_RG_PREFIX}' | where isnotempty(tostring(tags['${STAMP_TAG}'])) `
+    + `${rg ? `| where resourceGroup =~ '${rg}' ` : ''}`
+    + '| project id, name, type, resourceGroup, subscriptionId, tags, replicationRole = tostring(properties.replicationRole)';
 }
 
 export function stampQuery() {
@@ -351,6 +392,140 @@ function aks(ctx, id, action) {
 }
 
 /**
+ * A stamp Application Gateway or PostgreSQL flexible server, stopped/started WITH the
+ * stamp AKS. Target state is read back from ARM, never inferred from the 2xx on the verb.
+ *   gateway   properties.operationalState Running|Stopped (provisioningState must be Succeeded)
+ *   postgres  properties.state            Ready|Stopped   (Starting/Stopping/Updating are waited through)
+ * Neither is ever written to except by stop/start: Learn documents that ANY PUT on a stopped
+ * gateway (a tag, a probe) starts it, so no tag is written here.
+ */
+function stampDependent(ctx, dep, action) {
+  const stop = action === 'pause';
+  const gw = dep.kind === 'appgw';
+  const label = `${gw ? 'Application Gateway' : 'PostgreSQL flexible server'} ${dep.name}`;
+  const api = gw ? API.appGateway : API.postgres;
+  const up = gw ? 'Running' : 'Ready';
+  return converge(ctx, {
+    label,
+    target: stop ? 'Stopped' : up,
+    trigger: stop ? up : 'Stopped',
+    transitional: ['Starting', 'Stopping', 'Updating'],
+    verb: stop ? 'stop' : 'start',
+    verbPast: stop ? 'stopped' : 'started',
+    budgetMs: gw ? BUDGET.appGatewayMs : (stop ? BUDGET.pgStopMs : BUDGET.pgStartMs),
+    holdBlocks: stop,
+    read: async () => {
+      const r = await restGet(ctx, `${dep.id}?api-version=${api}`, label);
+      if (!r.ok) return r;
+      const holdTag = tagValue(r.json?.tags, HOLD_TAG);
+      if (gw) {
+        const prov = String(r.json?.properties?.provisioningState ?? '');
+        return { ok: true, state: prov === 'Succeeded' ? String(r.json?.properties?.operationalState ?? 'Unknown') : (prov || 'Unknown'), holdTag };
+      }
+      return { ok: true, state: String(r.json?.properties?.state ?? 'Unknown'), holdTag };
+    },
+    act: () => restSend(ctx, 'post', `${dep.id}/${stop ? 'stop' : 'start'}?api-version=${api}`, label),
+  });
+}
+
+/** Pause order: gateway, then primaries, then replicas. Resume order: gateway, then replicas, then primaries (Learn: replicas start before the primary). */
+export function dependentOrder(act, action) {
+  const rank = (d) => (d.kind === 'appgw' ? 0 : (d.replica === (action === 'resume') ? 1 : 2));
+  return [...act].sort((a, b) => rank(a) - rank(b));
+}
+
+const okOutcome = (o) => o === 'done' || o === 'already' || o === 'would';
+
+/**
+ * One stamp (one rg-csa-loom-health-* group): its AKS clusters, gateways and PostgreSQL servers.
+ *   pause   AKS first; then gateway and PostgreSQL ONLY when every AKS reads Stopped (or is
+ *           already so) and no hold sits on the stamp AKS. A hold on the AKS holds the whole stamp.
+ *   resume  PostgreSQL and gateway first, each read back up; then the AKS (and its FHIR Private
+ *           Link check). A dependency that is not verified up keeps the AKS from being started.
+ * Returns the items in the order they ran.
+ */
+async function runStamp(ctx, action, stamp) {
+  const items = [];
+  const push = (kind, name, r) => { items.push({ kind, name, ...r }); return r; };
+  const heldAks = stamp.heldAks;
+  const deps = dependentOrder(stamp.deps.act, action);
+  const skipAll = (reason, outcome) => { for (const d of deps) push(d.kind, d.name, { outcome, detail: `${d.name}: ${reason}` }); };
+  for (const d of stamp.deps.held) push(d.kind, d.name, { outcome: 'held', detail: d.reason });
+
+  if (heldAks.length > 0) {
+    for (const h of heldAks) push('aks', h.name, { outcome: 'held', detail: h.reason });
+    skipAll(`the stamp AKS ${heldAks.map((h) => h.name).join(', ')} is exempt/production and left as is, so the stamp's gateway and PostgreSQL are too.`, 'held');
+    return items;
+  }
+
+  const runDeps = async () => {
+    const results = [];
+    for (const d of deps) results.push(push(d.kind, d.name, await stampDependent(ctx, d, action)));
+    return results;
+  };
+
+  if (action === 'pause') {
+    let blocked = '';
+    let blockedOutcome = 'failed';
+    for (const c of stamp.aks) {
+      const r = push('aks', c.name, await aks(ctx, c.id, action));
+      if (r.outcome === 'held') { blocked = `the stamp AKS ${c.name} is held (${HOLD_TAG}); the hold holds the whole stamp.`; blockedOutcome = 'held'; }
+      else if (!okOutcome(r.outcome)) { blocked = `the stamp AKS ${c.name} is NOT verified stopped (${r.outcome}), so nothing under it was stopped.`; }
+      else if (r.outcome === 'already') {
+        const a = await readAks(ctx, c.id, `AKS cluster ${c.name}`);
+        if (!a.ok) { blocked = `the hold on ${c.name} could not be read (${a.message}), so the stamp's gateway and PostgreSQL were not stopped.`; }
+        else {
+          const h = parseHold(a.holdTag, ctx.now());
+          if (h.warning) ctx.warn(`${c.name}: ${h.warning}`);
+          if (h.held) { blocked = `the stamp AKS ${c.name} carries a hold until ${h.until} (${HOLD_TAG}); the hold holds the whole stamp.`; blockedOutcome = 'held'; }
+        }
+      }
+    }
+    if (blocked) skipAll(blocked, blockedOutcome);
+    else await runDeps();
+    return items;
+  }
+
+  const results = await runDeps();
+  const failedDep = results.find((r) => !okOutcome(r.outcome));
+  for (const c of stamp.aks) {
+    if (failedDep) {
+      push('aks', c.name, { outcome: 'failed', detail: `${c.name} was NOT started: a stamp dependency is not verified up (${failedDep.detail}). Starting the cluster against a down database or gateway would only fail its probes later.` });
+      continue;
+    }
+    const r = push('aks', c.name, await aks(ctx, c.id, action));
+    if (r.outcome === 'done' || r.outcome === 'already' || (ctx.dryRun && r.outcome === 'would')) {
+      push('pls', c.name, await fhirPrivateLink(ctx, c.id));
+    }
+  }
+  return items;
+}
+
+/**
+ * Bring a whole stamp up (power-hold.mjs --ensure-running): PostgreSQL and gateway first,
+ * each read back up, then the AKS. Returns {ok, lines}. A dependency query that fails or a
+ * dependency not verified up fails the call: a probe on a half-started stamp would fail late.
+ */
+export async function bringStampUp(ctx, aksId) {
+  const lines = [];
+  const rg = parseArmId(aksId)?.rg ?? '';
+  let deps = { act: [], held: [] };
+  if (rg.toLowerCase().startsWith(STAMP_RG_PREFIX) && /^[A-Za-z0-9._()-]{1,90}$/.test(rg)) {
+    const q = await graphQuery(ctx, stampDependentsQuery(rg.toLowerCase()), `the gateway and PostgreSQL of ${rg}`);
+    if (!q.ok) { lines.push(`ERROR: ${q.message}. The stamp's gateway and PostgreSQL are NOT verified up; the cluster was not started.`); return { ok: false, lines }; }
+    deps = classifyStampDependents(q.rows);
+  }
+  for (const d of dependentOrder(deps.act, 'resume')) {
+    const r = await stampDependent(ctx, d, 'resume');
+    lines.push(`${r.outcome.toUpperCase()} - ${r.detail}`);
+    if (!okOutcome(r.outcome)) return { ok: false, lines };
+  }
+  const s = await aks(ctx, aksId, 'resume');
+  lines.push(`${s.outcome.toUpperCase()} - ${s.detail}`);
+  return { ok: s.outcome === 'done' || s.outcome === 'already', lines };
+}
+
+/**
  * After a stamp AKS is Running: its FHIR Private Link Service must carry an
  * Approved Front Door connection. The request message (the only identity the
  * approval binds to) is read from the Front Door origin that targets the service.
@@ -492,14 +667,27 @@ export async function runHourlyCompute(args, deps = {}) {
     items.push({ kind: 'aks', name: '-', outcome: 'failed', detail: `${found.message}. No stamp cluster was acted on.` });
   } else {
     const { act, held } = classifyStampClusters(found.rows);
-    for (const h of held) items.push({ kind: 'aks', name: h.name, outcome: 'held', detail: h.reason });
     if (act.length === 0 && held.length === 0) items.push({ kind: 'aks', name: '-', outcome: 'not-applicable', detail: `no AKS cluster in a ${STAMP_RG_PREFIX}* resource group carries the ${STAMP_TAG} tag (Resource Graph read, not assumed).` });
-    for (const c of act) {
-      const r = await aks(ctx, c.id, action);
-      items.push({ kind: 'aks', name: c.name, ...r });
-      if (action === 'resume' && (r.outcome === 'done' || r.outcome === 'already' || (ctx.dryRun && r.outcome === 'would'))) {
-        items.push({ kind: 'pls', name: c.name, ...(await fhirPrivateLink(ctx, c.id)) });
-      }
+
+    // The stamp's Application Gateway and PostgreSQL stop and start WITH its AKS. A failed
+    // discovery of them fails the run (never "nothing to do") and leaves them untouched.
+    const depFound = await graphQuery(ctx, stampDependentsQuery(), 'the LHDS stamp Application Gateways and PostgreSQL servers');
+    const depRows = depFound.ok ? classifyStampDependents(depFound.rows) : { act: [], held: [] };
+    if (!depFound.ok) items.push({ kind: 'stamp-deps', name: '-', outcome: 'failed', detail: `${depFound.message}. No stamp gateway or PostgreSQL server was acted on.` });
+
+    const stamps = new Map();
+    const stampOf = (rg) => {
+      const k = String(rg).toLowerCase();
+      if (!stamps.has(k)) stamps.set(k, { aks: [], heldAks: [], deps: { act: [], held: [] } });
+      return stamps.get(k);
+    };
+    for (const c of act) stampOf(parseArmId(c.id).rg).aks.push(c);
+    for (const h of held) stampOf(parseArmId(h.id).rg).heldAks.push(h);
+    for (const d of depRows.act) stampOf(d.rg).deps.act.push(d);
+    for (const d of depRows.held) stampOf(d.rg).deps.held.push(d);
+    for (const stamp of stamps.values()) items.push(...(await runStamp(ctx, action, stamp)));
+    if (depFound.ok && depRows.act.length + depRows.held.length === 0 && stamps.size > 0) {
+      items.push({ kind: 'stamp-deps', name: '-', outcome: 'not-applicable', detail: `no Application Gateway or PostgreSQL flexible server in a ${STAMP_RG_PREFIX}* resource group carries the ${STAMP_TAG} tag (Resource Graph read, not assumed).` });
     }
   }
 
@@ -586,9 +774,9 @@ export async function setHold({ id, minutes, ensureRunning = false }, deps = {})
   if (!w.ok && isAks && ensureRunning) {
     // A stopped managed cluster can refuse a tag update; start it, then write the hold.
     lines.push(`writing the hold on ${name} failed (${w.message}); starting the cluster first, then writing it again.`);
-    const s = await aks(ctx, id, 'resume');
-    lines.push(`${s.outcome.toUpperCase()} - ${s.detail}`);
-    if (s.outcome !== 'done' && s.outcome !== 'already') return { ok: false, lines };
+    const s = await bringStampUp(ctx, id);
+    lines.push(...s.lines);
+    if (!s.ok) return { ok: false, lines };
     started = true;
     w = await writeTag();
   }
@@ -600,9 +788,9 @@ export async function setHold({ id, minutes, ensureRunning = false }, deps = {})
   }
   lines.push(`HOLD set on ${name} until ${until} (read back).`);
   if (isAks && ensureRunning && !started) {
-    const s = await aks(ctx, id, 'resume');
-    lines.push(`${s.outcome.toUpperCase()} - ${s.detail}`);
-    if (s.outcome !== 'done' && s.outcome !== 'already') return { ok: false, lines };
+    const s = await bringStampUp(ctx, id);
+    lines.push(...s.lines);
+    if (!s.ok) return { ok: false, lines };
   }
   return { ok: true, lines };
 }
