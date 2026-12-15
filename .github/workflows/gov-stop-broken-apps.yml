@@ -100,7 +100,7 @@ jobs:
             fi
             REVS=$(echo "$REVS" | tr -d '\r')
             echo "== $app runningStatus=$STATUS minReplicas=$MIN"
-            echo "$REVS" | sed 's/^/     active revision: /'
+            while IFS= read -r line; do echo "     active revision: $line"; done <<<"$REVS"
             if [ "$STATUS" = "$WANT" ] && [ "$IN_ACTION" = stop ]; then echo "  already Stopped; nothing sent"; continue; fi
             WHY=""
             if [ "$IN_ACTION" = stop ]; then
