@@ -15,6 +15,7 @@
  * watermarks (`lastTriggerAt`, `consecutiveFailures`) stay consistent across the
  * manual and automatic paths. Every dispatch writes an `_auditLog` row (ATO).
  */
+import { isEstatePausedError } from '@/lib/estate/estate-wake-guard';
 import { apiError, apiOk, apiServerError } from '@/lib/api/respond';
 import { withSession } from '@/lib/api/route-toolkit';
 import { findAsset, getAssetRegistry, invalidateAssetRegistry } from '@/lib/assets/asset-registry';
@@ -65,7 +66,14 @@ export const POST = withSession(async (req, { session }) => {
     }
     const dryRun = body.dryRun === true;
 
-    const result = await materializeAsset(session, binding, { assetKey: asset.key, dryRun });
+    let result;
+    try {
+      result = await materializeAsset(session, binding, { assetKey: asset.key, dryRun });
+    } catch (e) {
+      // #5691: refused on purpose while the estate is paused; not a failed run, so nothing is recorded.
+      if (isEstatePausedError(e)) return apiError(e.message, 409, { code: 'estate_paused', estatePaused: true });
+      throw e;
+    }
 
     // A dry run is a preview — it must NOT move the freshness watermarks.
     if (!dryRun) {

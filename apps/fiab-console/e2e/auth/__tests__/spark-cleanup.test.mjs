@@ -7,7 +7,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { cleanupSparkWork } from '../spark-cleanup.mjs';
-import { estatePausedFromState, estatePausedFromFailure } from '../../_lib/estate-paused.ts';
 
 const STATE = { cookies: [{ name: 'loom_session', value: 'v1' }] };
 
@@ -31,20 +30,4 @@ test('a 502 (partial clean-up) and a thrown fetch both come back ok:false, never
   const thrown = await cleanupSparkWork('https://c', STATE, 'abcd1234ef', async () => { throw new Error('ECONNRESET'); });
   assert.equal(thrown.ok, false);
   assert.match(thrown.detail, /ECONNRESET/);
-});
-
-test('estatePausedFromState is true only for PAUSING/PAUSED (RUNNING, RESUMING, missing and junk are false)', () => {
-  assert.equal(estatePausedFromState({ state: 'PAUSED' }), true);
-  assert.equal(estatePausedFromState({ state: 'PAUSING' }), true);
-  for (const s of ['RUNNING', 'RESUMING', 'RESUME_FAILED', 'UNKNOWN']) assert.equal(estatePausedFromState({ state: s }), false, s);
-  assert.equal(estatePausedFromState(null), false);
-  assert.equal(estatePausedFromState({}), false);
-});
-
-test('estatePausedFromFailure needs the code or the flag: a message that merely says "paused" does not excuse a failure', () => {
-  assert.equal(estatePausedFromFailure({ code: 'ESTATE_PAUSED' }), true);
-  assert.equal(estatePausedFromFailure({ estatePaused: true }), true);
-  assert.equal(estatePausedFromFailure({ error: 'the pool is paused' }), false);
-  assert.equal(estatePausedFromFailure({ code: 'not_configured' }), false);
-  assert.equal(estatePausedFromFailure(null), false);
 });

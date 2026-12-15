@@ -39,7 +39,7 @@ import {
 } from '@playwright/test';
 import { BASE, mintSession, recordVerdict, cleanupWorkspaces, signIn, captureFailures, REAUTH_BEACONS, realConsoleErrors, reauthGatedErrors, isReauthGate } from './_lib/uat';
 import { loginViaMsal } from './_lib/msal-login';
-import { estatePausedFromState, estatePausedFromFailure, ESTATE_PAUSED_NOTE } from './_lib/estate-paused';
+import { estatePausedFromState, estatePausedFromFailure, ESTATE_PAUSED_NOTE } from '../lib/estate/estate-paused-recognition';
 
 // Serial — the journeys share one seeded workspace and ordered teardown.
 test.describe.configure({ mode: 'serial' });

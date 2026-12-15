@@ -6,7 +6,7 @@
  * files noise on the tracking issue. They are reported as SKIPPED with the reason
  * "estate paused, not evaluated" - never as a pass, and never as a fail.
  *
- * Erasable TypeScript only (no enums/namespaces) so `node --test` can import it directly.
+ * Pure functions, unit-tested in lib/estate/__tests__/estate-paused-recognition.test.ts.
  */
 
 /** Estate states in which paused compute is expected to be unavailable. */

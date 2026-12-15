@@ -99,7 +99,7 @@ export function withSession<P = Record<string, string>>(handler: SessionHandler<
     try {
       const params = await resolveParams(ctx);
       // #5691: a tagged automated run stamps the Spark work this request starts.
-      return await runWithUatRunTag(parseUatRunTag(req.headers?.get?.(UAT_RUN_HEADER)), () => handler(req, { session, params }));
+      return await runWithUatRunTag(parseUatRunTag(req?.headers?.get?.(UAT_RUN_HEADER)), () => handler(req, { session, params }));
     } catch (e) {
       return apiServerError(e);
     }

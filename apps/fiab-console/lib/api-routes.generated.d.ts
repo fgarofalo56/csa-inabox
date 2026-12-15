@@ -1,6 +1,6 @@
 /**
  * GENERATED — do not edit by hand. TYPE-ONLY (no runtime import is emitted).
- * Source: apps/fiab-console/app/api/**\/route.ts   (1724 routes)
+ * Source: apps/fiab-console/app/api/**\/route.ts   (1725 routes)
  * Regenerate: node scripts/ci/generate-client-route-map.mjs
  * Drift gate:  node scripts/ci/generate-client-route-map.mjs --check
  *
@@ -204,6 +204,7 @@ export type StaticApiRoute =
   | '/api/admin/spark/chaos'
   | '/api/admin/spark/health'
   | '/api/admin/spark/recover'
+  | '/api/admin/spark/uat-cleanup'
   | '/api/admin/synthetic-runs'
   | '/api/admin/tenant-settings'
   | '/api/admin/tenant-settings/groups'

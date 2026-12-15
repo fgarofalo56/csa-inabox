@@ -72,7 +72,7 @@ async function buildAutoMountPreamble(
 
 export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
   // #5691: a tagged automated run stamps the Livy session this request creates.
-  return runWithUatRunTag(parseUatRunTag(req.headers?.get?.(UAT_RUN_HEADER)), () => postNotebookRun(req, ctx));
+  return runWithUatRunTag(parseUatRunTag(req?.headers?.get?.(UAT_RUN_HEADER)), () => postNotebookRun(req, ctx));
 }
 
 async function postNotebookRun(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {

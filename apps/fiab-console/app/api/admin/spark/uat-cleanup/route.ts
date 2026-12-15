@@ -7,6 +7,9 @@
  * stamped (lib/azure/spark-run-marker.ts); a tag that is not a well-formed run tag is
  * refused, so this can never mean "everything on the pool".
  *
+ * Disclosed residual: the run tag is printed in the UAT log (UAT_SPARK_CLEANUP line). Anyone who can read
+ * that log and holds a session could cancel that run's Spark work during the window; it selects nothing else.
+ *
  * Returns ok:false (502) when any cancel or census failed, so a partial clean-up is
  * never reported as a clean one.
  */
