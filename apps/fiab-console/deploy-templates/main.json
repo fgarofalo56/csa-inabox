@@ -6,7 +6,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.47.16.16243",
-      "templateHash": "5138258665641770035"
+      "templateHash": "13128072813049577496"
     }
   },
   "definitions": {
@@ -2724,7 +2724,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.47.16.16243",
-              "templateHash": "13117752637635883389"
+              "templateHash": "6451030818129366789"
             }
           },
           "definitions": {
@@ -16181,6 +16181,9 @@
                   "privateDnsZonePurviewStudioId": {
                     "value": "[reference('network').outputs.privateDnsZoneIds.value.purviewStudio]"
                   },
+                  "hubVnetId": {
+                    "value": "[reference('network').outputs.hubVnetId.value]"
+                  },
                   "aksClusterId": "[if(equals(parameters('containerPlatform'), 'aks'), createObject('value', reference('containerPlatformModule').outputs.aksId.value), createObject('value', ''))]",
                   "complianceTags": {
                     "value": "[parameters('complianceTags')]"
@@ -16193,7 +16196,7 @@
                     "_generator": {
                       "name": "bicep",
                       "version": "0.47.16.16243",
-                      "templateHash": "676666033631371232"
+                      "templateHash": "7537747232522570172"
                     }
                   },
                   "parameters": {
@@ -16285,6 +16288,13 @@
                         "description": "Private DNS zone resource id for privatelink.purviewstudio.azure.<tld> (portal/Studio host). From network.outputs.privateDnsZoneIds.purviewStudio. Empty = skip the portal private endpoint."
                       }
                     },
+                    "hubVnetId": {
+                      "type": "string",
+                      "defaultValue": "",
+                      "metadata": {
+                        "description": "Hub VNet resource id. Links the Purview platform zone (privatelink.purview-service.microsoft.com) created in this module. Empty = skip the platform private endpoint and its zone."
+                      }
+                    },
                     "aksClusterId": {
                       "type": "string",
                       "defaultValue": "",
@@ -16372,7 +16382,8 @@
                       "southafricanorth"
                     ],
                     "effPurviewLocation": "[if(not(empty(parameters('purviewLocation'))), parameters('purviewLocation'), if(contains(variables('purviewSupportedRegions'), toLower(parameters('location'))), parameters('location'), parameters('purviewFallbackLocation')))]",
-                    "purviewAccountName": "[format('purview-csa-loom-{0}', variables('effPurviewLocation'))]"
+                    "purviewAccountName": "[format('purview-csa-loom-{0}', variables('effPurviewLocation'))]",
+                    "purviewPlatformPeEnabled": "[and(and(and(parameters('purviewEnabled'), equals(parameters('boundary'), 'Commercial')), not(empty(parameters('privateEndpointSubnetId')))), not(empty(parameters('hubVnetId'))))]"
                   },
                   "resources": [
                     {
@@ -16487,6 +16498,80 @@
                       },
                       "dependsOn": [
                         "[resourceId('Microsoft.Network/privateEndpoints', format('pe-{0}-portal', variables('purviewAccountName')))]"
+                      ]
+                    },
+                    {
+                      "condition": "[variables('purviewPlatformPeEnabled')]",
+                      "type": "Microsoft.Network/privateDnsZones",
+                      "apiVersion": "2024-06-01",
+                      "name": "privatelink.purview-service.microsoft.com",
+                      "location": "global",
+                      "tags": "[parameters('complianceTags')]"
+                    },
+                    {
+                      "condition": "[variables('purviewPlatformPeEnabled')]",
+                      "type": "Microsoft.Network/privateEndpoints",
+                      "apiVersion": "2024-05-01",
+                      "name": "[format('pe-{0}-platform', variables('purviewAccountName'))]",
+                      "location": "[parameters('location')]",
+                      "tags": "[parameters('complianceTags')]",
+                      "properties": {
+                        "subnet": {
+                          "id": "[parameters('privateEndpointSubnetId')]"
+                        },
+                        "privateLinkServiceConnections": [
+                          {
+                            "name": "plsc-purview-platform",
+                            "properties": {
+                              "privateLinkServiceId": "[resourceId('Microsoft.Purview/accounts', variables('purviewAccountName'))]",
+                              "groupIds": [
+                                "platform"
+                              ]
+                            }
+                          }
+                        ]
+                      },
+                      "dependsOn": [
+                        "[resourceId('Microsoft.Purview/accounts', variables('purviewAccountName'))]",
+                        "[resourceId('Microsoft.Network/privateEndpoints', format('pe-{0}-account', variables('purviewAccountName')))]",
+                        "[resourceId('Microsoft.Network/privateEndpoints', format('pe-{0}-portal', variables('purviewAccountName')))]"
+                      ]
+                    },
+                    {
+                      "condition": "[variables('purviewPlatformPeEnabled')]",
+                      "type": "Microsoft.Network/privateEndpoints/privateDnsZoneGroups",
+                      "apiVersion": "2024-05-01",
+                      "name": "[format('{0}/{1}', format('pe-{0}-platform', variables('purviewAccountName')), 'default')]",
+                      "properties": {
+                        "privateDnsZoneConfigs": [
+                          {
+                            "name": "purview-platform",
+                            "properties": {
+                              "privateDnsZoneId": "[resourceId('Microsoft.Network/privateDnsZones', 'privatelink.purview-service.microsoft.com')]"
+                            }
+                          }
+                        ]
+                      },
+                      "dependsOn": [
+                        "[resourceId('Microsoft.Network/privateEndpoints', format('pe-{0}-platform', variables('purviewAccountName')))]",
+                        "[resourceId('Microsoft.Network/privateDnsZones', 'privatelink.purview-service.microsoft.com')]"
+                      ]
+                    },
+                    {
+                      "condition": "[variables('purviewPlatformPeEnabled')]",
+                      "type": "Microsoft.Network/privateDnsZones/virtualNetworkLinks",
+                      "apiVersion": "2024-06-01",
+                      "name": "[format('{0}/{1}', 'privatelink.purview-service.microsoft.com', 'link-hub')]",
+                      "location": "global",
+                      "properties": {
+                        "registrationEnabled": false,
+                        "virtualNetwork": {
+                          "id": "[parameters('hubVnetId')]"
+                        }
+                      },
+                      "dependsOn": [
+                        "[resourceId('Microsoft.Network/privateEndpoints/privateDnsZoneGroups', format('pe-{0}-platform', variables('purviewAccountName')), 'default')]",
+                        "[resourceId('Microsoft.Network/privateDnsZones', 'privatelink.purview-service.microsoft.com')]"
                       ]
                     },
                     {

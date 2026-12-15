@@ -45,6 +45,9 @@ param privateDnsZonePurviewId string = ''
 @description('Private DNS zone resource id for privatelink.purviewstudio.azure.<tld> (portal/Studio host). From network.outputs.privateDnsZoneIds.purviewStudio. Empty = skip the portal private endpoint.')
 param privateDnsZonePurviewStudioId string = ''
 
+@description('Hub VNet resource id. Links the Purview platform zone (privatelink.purview-service.microsoft.com) created in this module. Empty = skip the platform private endpoint and its zone.')
+param hubVnetId string = ''
+
 @description('AKS cluster ID (required if atlasOnAksEnabled)')
 param aksClusterId string = ''
 
@@ -246,6 +249,78 @@ resource purviewPortalPeDns 'Microsoft.Network/privateEndpoints/privateDnsZoneGr
         properties: { privateDnsZoneId: privateDnsZonePurviewStudioId }
       }
     ]
+  }
+}
+
+// =====================================================================
+// Purview PLATFORM private endpoint (#5766).
+//
+// `account` and `portal` above serve the CLASSIC governance portal. The new
+// portal (purview.microsoft.com) calls the tenant API host
+// ({tenantId}-api.purview-service.microsoft.com), which needs a third groupId,
+// `platform`, on its own zone. Without it every page of the new portal shows
+// "Apps protected by private endpoint", even from inside the hub VNet.
+//   https://learn.microsoft.com/purview/data-governance-private-endpoints
+//
+// The zone lives HERE and not in network.bicep's dnsZones array on purpose.
+// That array is created in every deployment, including ones that reuse a tenant
+// Purview (purviewEnabled=false). An empty linked zone would then shadow that
+// tenant's real API host, the same failure as the Gov Purview empty-zone
+// incident. For the same reason the VNet link is created LAST, after the zone
+// group has written the A records.
+//
+// Commercial only: the API host is a Commercial host and no sovereign zone name
+// has been verified.
+// =====================================================================
+var purviewPlatformPeEnabled = purviewEnabled && boundary == 'Commercial' && !empty(privateEndpointSubnetId) && !empty(hubVnetId)
+
+resource purviewPlatformZone 'Microsoft.Network/privateDnsZones@2024-06-01' = if (purviewPlatformPeEnabled) {
+  name: 'privatelink.purview-service.microsoft.com'
+  location: 'global'
+  tags: complianceTags
+}
+
+resource purviewPlatformPe 'Microsoft.Network/privateEndpoints@2024-05-01' = if (purviewPlatformPeEnabled) {
+  name: 'pe-${purviewAccountName}-platform'
+  location: location
+  tags: complianceTags
+  // Same shared-subnet serialization as the portal PE above.
+  dependsOn: [ purviewAccountPe, purviewPortalPe ]
+  properties: {
+    subnet: { id: privateEndpointSubnetId }
+    privateLinkServiceConnections: [
+      {
+        name: 'plsc-purview-platform'
+        properties: {
+          privateLinkServiceId: purview.id
+          groupIds: [ 'platform' ]
+        }
+      }
+    ]
+  }
+}
+
+resource purviewPlatformPeDns 'Microsoft.Network/privateEndpoints/privateDnsZoneGroups@2024-05-01' = if (purviewPlatformPeEnabled) {
+  parent: purviewPlatformPe
+  name: 'default'
+  properties: {
+    privateDnsZoneConfigs: [
+      {
+        name: 'purview-platform'
+        properties: { privateDnsZoneId: purviewPlatformZone.id }
+      }
+    ]
+  }
+}
+
+resource purviewPlatformZoneLink 'Microsoft.Network/privateDnsZones/virtualNetworkLinks@2024-06-01' = if (purviewPlatformPeEnabled) {
+  parent: purviewPlatformZone
+  name: 'link-hub'
+  location: 'global'
+  dependsOn: [ purviewPlatformPeDns ]
+  properties: {
+    registrationEnabled: false
+    virtualNetwork: { id: hubVnetId }
   }
 }
 

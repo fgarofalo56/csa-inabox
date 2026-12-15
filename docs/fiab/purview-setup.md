@@ -255,6 +255,18 @@ private-endpoint subnet with `dns-zone-group`s (populates the A records), then
 approve the pending private-endpoint connections on the account — the data
 plane rejects `Pending` connections with 403 `AccountProtectedByPrivateEndpoint`.
 
+**Portal says "Apps protected by private endpoint".** The new portal
+(`purview.microsoft.com`) needs a third private endpoint, group ID `platform`, with the
+zone `privatelink.purview-service.microsoft.com`. The `account` and `portal` endpoints
+only serve the classic portal. `catalog.bicep` creates all three when Loom deploys the
+account on the Commercial boundary. The zone is created with the endpoint, not in
+`network.bicep`, so a reused account never gets an empty zone (see the previous entry).
+Your browser must also be on the hub VNet or the VPN: see
+[Admin VPN access](vpn-access.md#the-microsoft-purview-portal). Microsoft notes that
+Data Factory, Azure Machine Learning and Synapse connections
+[aren't supported with the platform endpoint](https://learn.microsoft.com/en-us/purview/data-governance-private-endpoints#prerequisites)
+and might not work after switching.
+
 **Grant bootstrap.** The metadata-policy PUT requires the CALLER to already be
 a Collection Admin. ARM `accounts/{name}/addRootCollectionAdmin` bootstraps
 that with any objectId — but it needs `Microsoft.Authorization/roleAssignments/write`
