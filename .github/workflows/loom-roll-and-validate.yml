@@ -2050,7 +2050,12 @@ jobs:
           # "the full-visual Playwright suite". The same trap applies to
           # UAT_MIN_TESTS: pushing it empty is what CLEARS a stale floor.
           echo "Merging UAT gate env into loom-uat template ..."
-          SET_ENV=(UAT_GREP_INVERT=tutorial "UAT_GREP=$UAT_GREP" "UAT_MIN_TESTS=$UAT_MIN_TESTS")
+          # #5691: the per-roll slice checks that every app INSTALLS; it must not start paid
+          # Databricks/Spark runs (the weekly full suite keeps the real run). Pushed always,
+          # empty on the whole-suite path, so a stale value cannot linger on the template.
+          APPS_SKIP_RUNS=""
+          if [[ -n "$UAT_GREP" ]]; then APPS_SKIP_RUNS=1; fi
+          SET_ENV=(UAT_GREP_INVERT=tutorial "UAT_GREP=$UAT_GREP" "UAT_MIN_TESTS=$UAT_MIN_TESTS" "UAT_APPS_SKIP_RUNS=$APPS_SKIP_RUNS")
           UPD_ERR=$(mktemp)
           if ! az containerapp job update -n loom-uat -g "$RG" \
               --set-env-vars "${SET_ENV[@]}" -o none 2>"$UPD_ERR"; then

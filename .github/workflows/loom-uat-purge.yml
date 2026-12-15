@@ -4,7 +4,7 @@ name: loom-uat-purge
 # (#5611). Counterpart to loom-uat-full-suite: that run's own afterAll teardown
 # is best-effort, so anything it could not delete is swept here.
 #
-# SCHEDULE: loom-uat-full-suite starts 07:23 UTC and takes ~84 min. This runs at
+# SCHEDULE: loom-uat-full-suite starts 07:23 UTC on Sundays (weekly since #5691) and takes ~84 min. This runs at
 # 15:23 UTC, so every workspace that run created is already older than the
 # 6-hour age bound. The bound (not the clock) is what protects a live run: the
 # purge never selects a workspace younger than MIN_AGE_HOURS, and it also refuses

@@ -17,6 +17,7 @@
  * `_lib/notebook-path-scope.ts`, and the cluster is derived or
  * entitlement-checked via `_lib/notebook-exec-scope.ts`.
  */
+import { isEstatePausedError } from '@/lib/estate/estate-wake-guard';
 import { NextRequest, NextResponse } from 'next/server';
 import { runNotebook } from '@/lib/azure/databricks-client';
 import { scopeDbxNotebookPath } from '../../_lib/notebook-path-scope';
@@ -52,6 +53,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     const r = await runNotebook(scoped.path, cluster.clusterId, body?.params, body?.runName);
     return NextResponse.json({ ok: true, ...r, path: scoped.path, clusterId: cluster.clusterId });
   } catch (e: any) {
+    if (isEstatePausedError(e)) return NextResponse.json({ ok: false, error: e.message, estatePaused: true }, { status: 409 });
     const status = e?.status === 403 ? 403 : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status });
   }

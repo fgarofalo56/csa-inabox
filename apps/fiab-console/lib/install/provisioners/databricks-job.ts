@@ -328,6 +328,13 @@ export const databricksJobProvisioner: Provisioner = async (input): Promise<Prov
 
   const secondaryIds: Record<string, string> = { backend: 'databricks', jobId: String(jobId) };
 
+  // #5691: an automated check asked for no paid runs. Say so; never imply the job was proven.
+  if (input.skipRuns) {
+    secondaryIds.runSkipped = 'on-request';
+    steps.push(`Run-now SKIPPED on request (skipRuns): no cluster was started, so job ${jobId} is created but NOT proven by a run.`);
+    return { status: 'created', resourceId: String(jobId), secondaryIds, steps };
+  }
+
   // Prove it's real: run-now.
   let runId: number | undefined;
   try {

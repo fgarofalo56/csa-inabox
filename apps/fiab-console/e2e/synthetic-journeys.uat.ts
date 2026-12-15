@@ -39,12 +39,16 @@ import {
 } from '@playwright/test';
 import { BASE, mintSession, recordVerdict, cleanupWorkspaces, signIn, captureFailures, REAUTH_BEACONS, realConsoleErrors, reauthGatedErrors, isReauthGate } from './_lib/uat';
 import { loginViaMsal } from './_lib/msal-login';
+import { estatePausedFromState, estatePausedFromFailure, ESTATE_PAUSED_NOTE } from '../lib/estate/estate-paused-recognition';
 
 // Serial — the journeys share one seeded workspace and ordered teardown.
 test.describe.configure({ mode: 'serial' });
 
 let api: APIRequestContext;
 let workspaceId = '';
+/** #5691: true when the console reports the estate PAUSING/PAUSED (state read at suite start). */
+let estatePaused = false;
+let estateStateNote = '';
 const createdWorkspaces: string[] = [];
 
 // ── helpers (ten-journey semantics) ──────────────────────────────────────────
@@ -129,6 +133,16 @@ test.beforeAll(async () => {
   }
   workspaceId = body.id;
   createdWorkspaces.push(workspaceId);
+  // #5691: read the estate state ONCE. A read failure (403/5xx) leaves estatePaused=false, so a
+  // genuinely broken estate still fails; only an explicit PAUSING/PAUSED excuses a journey.
+  try {
+    const st = await api.get('/api/admin/estate/state');
+    const stBody = await safeJson(st);
+    estatePaused = st.ok() && estatePausedFromState(stBody);
+    estateStateNote = st.ok() ? `state=${stBody?.state ?? '?'}` : `state read ${st.status()} (not treated as paused)`;
+  } catch (e: any) {
+    estateStateNote = `state read failed: ${e?.message || e} (not treated as paused)`;
+  }
 });
 
 test.afterAll(async () => {
@@ -329,11 +343,14 @@ test('synthetic J3 — open editor + primary action (lakehouse tables → ADLS)'
 
 test('synthetic J4 — query data (warehouse SELECT over Synapse TDS)', async () => {
   await journey('query-data', async () => {
+    // #5691: the SQL pool is stopped by the estate pause. Not evaluated, which is neither a pass nor a fail.
+    if (estatePaused) return { outcome: 'skip', note: `${ESTATE_PAUSED_NOTE} (${estateStateNote}); warehouse SELECT needs the paused SQL pool` };
     const res = await api.post('/api/warehouse/query', {
       data: { sql: 'SELECT 1 AS one', workspaceId },
     });
     const body = await safeJson(res);
     if (res.ok()) return { outcome: 'pass', note: `query 200: ${trunc(body)}` };
+    if (estatePausedFromFailure(body)) return { outcome: 'skip', note: `${ESTATE_PAUSED_NOTE} (console wake guard refused: ${trunc(body)})` };
     const g = gateFor(res.status(), body);
     return g ? { outcome: 'gate', note: g } : { outcome: 'fail', note: `query ${res.status()}: ${trunc(body)}` };
   });

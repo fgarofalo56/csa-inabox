@@ -58,7 +58,9 @@ import { clearStateCache, __setStateCacheClock } from '../estate-state-cache';
 import { resumePool } from '@/lib/azure/synapse-pool-arm';
 import { resumeDedicatedPool } from '@/lib/azure/synapse-dev-client';
 import { startKustoCluster } from '@/lib/azure/kusto-arm-client';
-import { startCluster, startWarehouse } from '@/lib/azure/databricks-client';
+import {
+  startCluster, startWarehouse, runJob, runNotebook, runOneTimeNotebook, startDltUpdate,
+} from '@/lib/azure/databricks-client';
 import { createArmActuator } from '../pause-actuator';
 import type { PausedResourceSnapshot } from '../pause-state';
 
@@ -227,6 +229,26 @@ describe('the wake verbs call the guard FIRST (no ARM request is sent while paus
     rows = [row('PAUSED')];
     expect(await refusal(() => startCluster('c-1'))).toBeInstanceOf(EstatePausedError);
     expect(await refusal(() => startWarehouse('w-1'))).toBeInstanceOf(EstatePausedError);
+  });
+
+  // #5691: Databricks jobs ran on 2026-12-14 while the estate was paused because runJob had no
+  // guard. Each verb below creates or wakes compute. The value that breaks each test: PAUSED state
+  // with the verb's guard line deleted, so the call reaches the transport instead of throwing.
+  it.each([
+    ['runJob', () => runJob(1)],
+    ['runNotebook', () => runNotebook('/Shared/x', 'c-1')],
+    ['runOneTimeNotebook', () => runOneTimeNotebook({ clusterId: 'c-1', code: 'print(1)' })],
+    ['startDltUpdate', () => startDltUpdate('p-1')],
+  ])('%s refuses while PAUSED, before any Databricks request is made', async (_name, call) => {
+    rows = [row('PAUSED')];
+    const fetchSpy = vi.fn(async () => new Response('{}', { status: 200 }));
+    vi.stubGlobal('fetch', fetchSpy);
+    try {
+      expect(await refusal(call)).toBeInstanceOf(EstatePausedError);
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 

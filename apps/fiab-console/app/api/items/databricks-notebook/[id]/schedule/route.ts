@@ -40,6 +40,7 @@
  * mutating handlers; the read-only GET is held to the same bar because listing a
  * notebook's schedules is not a surface a read-only Viewer needs.
  */
+import { isEstatePausedError } from '@/lib/estate/estate-wake-guard';
 import { NextRequest, NextResponse } from 'next/server';
 import {
   databricksConfigGate,
@@ -249,6 +250,7 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
     }
     return NextResponse.json({ ok: false, error: `unknown action: ${action}` }, { status: 400 });
   } catch (e: any) {
+    if (isEstatePausedError(e)) return NextResponse.json({ ok: false, error: e.message, estatePaused: true }, { status: 409 });
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: e?.status === 403 ? 403 : 502 });
   }
 }

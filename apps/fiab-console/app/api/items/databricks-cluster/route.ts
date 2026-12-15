@@ -4,7 +4,7 @@
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { withSession } from '@/lib/api/route-toolkit';
-import { listClusters, createCluster } from '@/lib/azure/databricks-client';
+import { listClusters, createCluster, isAllPurposeCluster } from '@/lib/azure/databricks-client';
 import { clampAutotermination } from '@/lib/databricks/autotermination';
 import { databricksClusterLogConf } from '@/lib/spark/config-presets';
 
@@ -13,7 +13,7 @@ export const dynamic = 'force-dynamic';
 
 export const GET = withSession(async () => {
   try {
-    const clusters = await listClusters();
+    const clusters = (await listClusters()).filter(isAllPurposeCluster);
     return NextResponse.json({ ok: true, clusters });
   } catch (e: any) {
     return NextResponse.json(

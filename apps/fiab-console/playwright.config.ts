@@ -39,7 +39,8 @@ export default defineConfig({
     // band on run loom-uat-a0cz4b8 (2026-07-09) with realFails=0.
     actionTimeout: 30_000,
     navigationTimeout: 30_000,
-    extraHTTPHeaders: {},
+    // #5691: the unattended runner tags the run so it can cancel the Spark work it started.
+    extraHTTPHeaders: process.env.UAT_SPARK_TAG ? { 'x-loom-uat-run': process.env.UAT_SPARK_TAG } : {},
     // Auth: prefer storageState from `pnpm uat` launcher; falls back to
     // SESSION_SECRET cookie-mint trick if running headless in CI.
     storageState: process.env.LOOM_STORAGE_STATE || undefined,

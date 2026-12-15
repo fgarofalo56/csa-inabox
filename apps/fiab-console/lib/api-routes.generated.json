@@ -1,6 +1,6 @@
 {
   "__generated": "node scripts/ci/generate-client-route-map.mjs — do not edit by hand",
-  "count": 1724,
+  "count": 1725,
   "patterns": [
     "/api/a2a",
     "/api/a2a/agent-cards",
@@ -223,6 +223,7 @@
     "/api/admin/spark/chaos",
     "/api/admin/spark/health",
     "/api/admin/spark/recover",
+    "/api/admin/spark/uat-cleanup",
     "/api/admin/synthetic-runs",
     "/api/admin/tenant-settings",
     "/api/admin/tenant-settings/groups",
@@ -1949,6 +1950,7 @@
     "^/api/admin/spark/chaos/?$",
     "^/api/admin/spark/health/?$",
     "^/api/admin/spark/recover/?$",
+    "^/api/admin/spark/uat-cleanup/?$",
     "^/api/admin/synthetic-runs/?$",
     "^/api/admin/tenant-settings/?$",
     "^/api/admin/tenant-settings/groups/?$",

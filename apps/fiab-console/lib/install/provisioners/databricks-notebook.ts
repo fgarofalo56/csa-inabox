@@ -55,6 +55,13 @@ export const databricksNotebookProvisioner: Provisioner = async (input): Promise
   // `# MAGIC` block — byte-identical to how notebook.ts's Databricks arm has
   // shipped this cell since #3530.
   const content = withRequiredLibraryBootstrap(input.content);
+  if (input.skipRuns) {
+    // #5691: no cluster resolve/start, no import, no run.
+    return {
+      status: 'skipped',
+      steps: ['Notebook import and run SKIPPED on request (skipRuns): no cluster was started, so this notebook is NOT proven by a run.'],
+    };
+  }
   const run = await importAndRunNotebook(input.appId, input.displayName, content);
   const steps = run.steps;
   const pkgs = pipPackagesFor(input.content);

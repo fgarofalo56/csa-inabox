@@ -21,6 +21,7 @@ import {
   listNodeTypes,
   listSparkVersions,
   listClusters,
+  isAllPurposeCluster,
   listClusterLibraries,
   type NodeType,
   type SparkVersion,
@@ -197,7 +198,7 @@ export async function listAvailableNodeTypes(): Promise<NodeType[]> {
 // ------------------------------------------------------------
 
 export async function listWorkspaceClusters(): Promise<Cluster[]> {
-  return listClusters();
+  return (await listClusters()).filter(isAllPurposeCluster);
 }
 
 export async function listEnvironmentLibraries(clusterId: string): Promise<LibraryStatus[]> {

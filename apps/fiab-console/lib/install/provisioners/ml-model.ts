@@ -200,6 +200,12 @@ export const mlModelProvisioner: Provisioner = async (input): Promise<ProvisionR
     };
   }
 
+  if (input.skipRuns) {
+    // #5691: no cluster resolve/start, no training run.
+    steps.push('Training run SKIPPED on request (skipRuns): no cluster was started, so this model is NOT trained or registered.');
+    return { status: 'skipped', steps };
+  }
+
   // Resolve a runnable cluster (shared helper — same path the medallion
   // notebooks use). Honest gate when none is available.
   const cluster = await resolveRunCluster();

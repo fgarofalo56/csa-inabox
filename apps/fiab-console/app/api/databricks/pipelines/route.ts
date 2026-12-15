@@ -16,13 +16,14 @@
  * SCIM bootstrap) to author DLT pipelines.
  */
 
+import { isEstatePausedError } from '@/lib/estate/estate-wake-guard';
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import {
   databricksConfigGate,
   listDltPipelines, createDltPipeline, startDltUpdate, stopDltUpdate, deleteDltPipeline,
   type DltPipelineLibrary,
 } from '@/lib/azure/databricks-client';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -38,9 +39,7 @@ function gate() {
   return null;
 }
 
-export async function GET() {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(async (_req, { session }) => {
   const g = gate(); if (g) return g;
   try {
     const pipelines = await listDltPipelines();
@@ -48,11 +47,9 @@ export async function GET() {
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: e?.status || 502 });
   }
-}
+});
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withSession(async (req: NextRequest, { session }) => {
   const g = gate(); if (g) return g;
   let body: any;
   try { body = await req.json(); } catch { return NextResponse.json({ ok: false, error: 'invalid JSON body' }, { status: 400 }); }
@@ -73,6 +70,7 @@ export async function POST(req: NextRequest) {
       }
       return NextResponse.json({ ok: false, error: `unknown action '${action}' (expected start|stop)` }, { status: 400 });
     } catch (e: any) {
+      if (isEstatePausedError(e)) return NextResponse.json({ ok: false, error: e.message, estatePaused: true }, { status: 409 });
       return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: e?.status || 502 });
     }
   }
@@ -105,11 +103,9 @@ export async function POST(req: NextRequest) {
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: e?.status || 502 });
   }
-}
+});
 
-export async function DELETE(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const DELETE = withSession(async (req: NextRequest) => {
   const g = gate(); if (g) return g;
   const pipelineId = req.nextUrl.searchParams.get('pipelineId')?.trim();
   if (!pipelineId) return NextResponse.json({ ok: false, error: 'pipelineId is required' }, { status: 400 });
@@ -119,4 +115,4 @@ export async function DELETE(req: NextRequest) {
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: e?.status || 502 });
   }
-}
+});

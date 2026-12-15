@@ -86,6 +86,8 @@ export const TOOLKIT_RE = /\bwith(?:Session|WorkspaceOwner|BackendGate|TenantAdm
 // reason (e.g. a prologue the codemod legitimately can't transform yet). Keep
 // this SHORT — prefer running the codemod.
 const TOUCH_EXEMPT = new Map([
+  ['apps/fiab-console/app/api/items/dbt-job/[id]/run/route.ts',
+   '#5691: runJob now refuses while the estate is paused and this route maps that to a 409; auth prologue untouched; codemod SKIPS (getSession() without the exact 401 guard)'],
   // #4092 touched these five item-CRUD routes for ONE reason: their GET
   // projection omitted `workspaceId`. `useItemState` reads its workspace id
   // from exactly that field, and the data-agent editor's source picker is

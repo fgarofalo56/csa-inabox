@@ -81,6 +81,7 @@ const LANES = [
   ['deploy-fiab-il5.yml', 'IL5', 'deploy-validate'],
   ['full-app-deploy-commercial.yml', 'Commercial', 'redeploy-with-apps'],
   ['loom-dataplane-roll.yml', null, 'roll'],
+  ['loom-uat-full-suite.yml', 'Commercial', 'full-suite'],
 ];
 
 for (const [file, boundary, target] of LANES) {

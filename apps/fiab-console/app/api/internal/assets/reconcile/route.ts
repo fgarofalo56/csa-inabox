@@ -40,6 +40,7 @@
  * IL5: every hop is in-boundary — Cosmos, ADLS, Synapse/Databricks/transform
  * runner, and the Azure Monitor action group.
  */
+import { isEstatePausedError } from '@/lib/estate/estate-wake-guard';
 import { NextRequest } from 'next/server';
 import { apiError, apiOk, apiServerError } from '@/lib/api/respond';
 import { isValidInternalToken, INTERNAL_TOKEN_HEADER } from '@/lib/auth/internal-token';
@@ -224,6 +225,13 @@ export async function POST(req: NextRequest) {
             receipt.notes.push(`${asset.key}: ${result.gated ? 'gate' : 'failed'} — ${result.detail.slice(0, 200)}`);
           }
         } catch (e) {
+          // #5691: a paused estate refuses the run on purpose. That is a deferral, not a failed
+          // attempt: it must not bump consecutiveFailures (which would back the asset off).
+          if (isEstatePausedError(e)) {
+            receipt.deferred += 1;
+            receipt.notes.push(`${asset.key}: deferred, estate paused: ${e.message.slice(0, 200)}`);
+            continue;
+          }
           receipt.failures += 1;
           await recordMaterialization(session, {
             assetKey: asset.key,

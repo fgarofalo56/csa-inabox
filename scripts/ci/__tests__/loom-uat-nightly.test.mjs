@@ -136,3 +136,31 @@ test('the issue-filing step names its repo, so it cannot die without a working t
   assert.match(s.text, /^ {10}GH_REPO: \$\{\{ github\.repository \}\}$/m);
   assert.equal(s.if, 'failure()', 'the issue step must still run on failure');
 });
+
+// ---- #5691: weekly cadence, live pause gate, real-run env cleared --------------------------------
+
+test('the schedule is weekly on Sunday, not daily (input: restore `23 7 * * *`)', () => {
+  const crons = [...workflowText().matchAll(/^\s+- cron: '([^']+)'/gm)].map((m) => m[1]);
+  assert.deepEqual(crons, ['23 7 * * 0'], `expected exactly one Sunday cron, got ${JSON.stringify(crons)}`);
+});
+
+test('the suite job waits on the reusable estate-pause-gate and runs only when it did not stand down (input: delete `needs` or the standdown clause)', () => {
+  const t = workflowText();
+  assert.match(t, /^  estate-gate:\n(?:.*\n)*?    uses: \.\/\.github\/workflows\/estate-pause-gate\.yml$/m, 'estate-gate job must call the reusable gate');
+  assert.match(t, /boundary: Commercial/);
+  const job = /^  full-suite:\n((?:.*\n)*?)    runs-on:/m.exec(t);
+  assert.ok(job, 'full-suite job header not found');
+  assert.match(job[1], /needs: estate-gate/);
+  // schedule fails CLOSED: it needs the gate to have SUCCEEDED and said standdown == 'false'.
+  assert.match(job[1], /github\.event_name == 'schedule' && needs\.estate-gate\.result == 'success' && needs\.estate-gate\.outputs\.standdown == 'false'/);
+});
+
+test('the suite pushes UAT_APPS_SKIP_RUNS empty so the weekly run keeps the REAL install runs (input: omit it, a roll-set value would persist)', () => {
+  assert.match(workflowText(), /--set-env-vars "UAT_GREP=" "UAT_GREP_INVERT=\$GREP_INVERT" "UAT_MIN_TESTS=\$MIN_TESTS" "UAT_APPS_SKIP_RUNS="/);
+});
+
+test('the roll slice passes UAT_APPS_SKIP_RUNS=1 and the whole-suite path clears it (input: remove the var from SET_ENV)', () => {
+  const roll = fs.readFileSync(path.resolve(HERE, '..', '..', '..', '.github', 'workflows', 'loom-roll-and-validate.yml'), 'utf8').replace(/\r\n/g, '\n');
+  assert.match(roll, /if \[\[ -n "\$UAT_GREP" \]\]; then APPS_SKIP_RUNS=1; fi/);
+  assert.match(roll, /"UAT_APPS_SKIP_RUNS=\$APPS_SKIP_RUNS"/);
+});

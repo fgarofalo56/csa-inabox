@@ -15,6 +15,7 @@
  * Console. It is now WRITE-scoped (the body executes) and the jobId is bound to
  * the item — see `_lib/job-scope.ts`.
  */
+import { isEstatePausedError } from '@/lib/estate/estate-wake-guard';
 import { NextRequest, NextResponse } from 'next/server';
 import { runJob } from '@/lib/azure/databricks-client';
 import type { RunNowParams } from '@/lib/azure/databricks-client';
@@ -39,6 +40,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     const r = await runJob(bound.jobId, params);
     return NextResponse.json({ ok: true, ...r });
   } catch (e: any) {
+    if (isEstatePausedError(e)) return NextResponse.json({ ok: false, error: e.message, estatePaused: true }, { status: 409 });
     const status = e?.status === 403 ? 403 : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status });
   }

@@ -9,6 +9,7 @@
  * For Synapse Spark: creates the Livy session, returns its ID.
  * For Databricks: submits the run, returns its ID.
  */
+import { runWithUatRunTag, parseUatRunTag, UAT_RUN_HEADER } from '@/lib/azure/spark-run-marker';
 import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth/session';
 import { authorizeItemWorkspace } from '@/lib/auth/workspace-guard';
@@ -70,6 +71,11 @@ async function buildAutoMountPreamble(
 }
 
 export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
+  // #5691: a tagged automated run stamps the Livy session this request creates.
+  return runWithUatRunTag(parseUatRunTag(req?.headers?.get?.(UAT_RUN_HEADER)), () => postNotebookRun(req, ctx));
+}
+
+async function postNotebookRun(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
   const s = getSession();
   if (!s) return err('unauthenticated', 401);
   const workspaceId = req.nextUrl.searchParams.get('workspaceId');
