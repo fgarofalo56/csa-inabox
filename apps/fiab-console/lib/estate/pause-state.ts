@@ -458,6 +458,12 @@ export interface PausedResourceSnapshot {
    * Optional and additive, like `scale`.
    */
   nativeStoppedAt?: string;
+  /**
+   * Container Apps (#5348): Loom scaled this app to 0, then SOMEONE ELSE stopped it (it reads Stopped with no
+   * `nativeStoppedAt`). It is re-recorded pre-pause `Stopped` so resume never starts it, and this flag makes
+   * resume still restore the recorded min/max range WITHOUT starting it.
+   */
+  restoreRangeOnly?: boolean;
 }
 
 /**

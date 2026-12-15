@@ -23,6 +23,7 @@
  *   - it still has live replicas and does NOT read Stopped;
  *   - it has at least one active revision and EVERY active revision is `Failed`/`ActivationFailed`.
  *     A healthy, running or still-provisioning revision means a slow drain: never stopped;
+ *   - the failure has lasted STUCK_MIN_AGE_MS (its oldest failed active revision is at least that old);
  *   - Loom has not already sent a stop in the last NATIVE_STOP_RETRY_MS.
  * The console and the never-pause apps are never in the snapshot (the guards held them out) and
  * the actuator re-checks the same guard against fresh tags at act time.
@@ -31,11 +32,15 @@
  */
 import { isRunningState, type EstatePauseSnapshot, type PausedResourceSnapshot } from './pause-state';
 import type { EstateActuator } from './pause-actuator';
+import { confirmPausingEntry, updatePausingEntry, type CasResult, type SnapshotIO } from './pause-snapshot-cas';
 
 export const ACA_TYPE = 'microsoft.app/containerapps';
 
 /** A stop that was accepted but did not take effect is re-sent after this long, not before. */
 export const NATIVE_STOP_RETRY_MS = 10 * 60_000;
+
+/** The failure must have lasted this long (since its oldest failed active revision) before a stop is warranted. */
+export const STUCK_MIN_AGE_MS = 10 * 60_000;
 
 const FAILED_RUNNING_STATES: ReadonlySet<string> = new Set(['failed', 'activationfailed']);
 
@@ -96,9 +101,11 @@ export function summariseAcaRevisions(
       ...(typeof p.createdTime === 'string' ? { createdTime: p.createdTime } : {}),
     };
   });
+  // A revision that reports runningState Running is NOT failed, whatever its provisioningState says.
   const isFailed = (r: AcaRevisionFact) =>
-    FAILED_RUNNING_STATES.has(String(r.runningState ?? '').toLowerCase())
-    || String(r.provisioningState ?? '').toLowerCase() === 'failed';
+    String(r.runningState ?? '').toLowerCase() !== 'running'
+    && (FAILED_RUNNING_STATES.has(String(r.runningState ?? '').toLowerCase())
+      || String(r.provisioningState ?? '').toLowerCase() === 'failed');
   const active = revisions.filter((r) => r.active);
   const failed = active.filter(isFailed);
   const times = failed.map((r) => r.createdTime).filter((t): t is string => !!t && Number.isFinite(Date.parse(t)));
@@ -138,6 +145,10 @@ export function nativeStopDecision(
   if (facts.minReplicas !== 0) return no(`${entry.name} is not at minReplicas 0 (reads ${String(facts.minReplicas)}); the scale-to-zero comes first`);
   if (facts.live <= 0) return no(`${entry.name} has no live replicas`);
   if (!facts.stuck) return no(`${entry.name} has an active revision that is not Failed/ActivationFailed, so its replicas are still draining or starting: not stopped`);
+  const since = Date.parse(String(facts.failingSince ?? ''));
+  if (!Number.isFinite(since) || nowMs - since < STUCK_MIN_AGE_MS) {
+    return no(`${entry.name} has not been failing for ${STUCK_MIN_AGE_MS / 60_000} minutes yet (failing since ${facts.failingSince ?? 'unknown'}), so it may still be starting`);
+  }
   const sent = Date.parse(String(entry.nativeStoppedAt ?? ''));
   if (Number.isFinite(sent) && nowMs - sent < NATIVE_STOP_RETRY_MS) {
     return no(`Loom sent a stop to ${entry.name} at ${entry.nativeStoppedAt}; waiting for it to take effect`);
@@ -148,42 +159,64 @@ export function nativeStopDecision(
 export interface NativeStopResult {
   resourceId: string;
   name: string;
-  outcome: 'stop-sent' | 'held' | 'failed' | 'operator-stopped';
+  outcome: 'stop-sent' | 'held' | 'failed' | 'ambiguous' | 'operator-stopped';
   detail: string;
 }
 
 export interface SettleResult {
+  /** The freshest stored snapshot this step saw or wrote; the input when nothing was written. */
   snapshot: EstatePauseSnapshot;
   results: NativeStopResult[];
-  /** True when the snapshot was changed (a stop recorded, or an operator-stopped app re-recorded). */
+  /** True when a stored entry was changed (a stop recorded, or an operator-stopped app re-recorded). */
   changed: boolean;
 }
+
+/** The conditional-write seam (./pause-snapshot-cas). Every write re-reads the FRESH document. */
+export interface EntryStore {
+  update(resourceId: string, fn: (fresh: PausedResourceSnapshot) => PausedResourceSnapshot | null): Promise<CasResult>;
+  confirm(resourceId: string, holds: (fresh: PausedResourceSnapshot) => boolean): Promise<CasResult>;
+}
+
+export function entryStoreFor(io: SnapshotIO, snapshotId: string): EntryStore {
+  return {
+    update: (rid, fn) => updatePausingEntry(io, snapshotId, rid, fn),
+    confirm: (rid, holds) => confirmPausingEntry(io, snapshotId, rid, holds),
+  };
+}
+
+/** Drop the Loom-stopped record from an entry. */
+const unstamped = (e: PausedResourceSnapshot): PausedResourceSnapshot => {
+  const { nativeStoppedAt: _stamp, ...rest } = e;
+  return rest;
+};
 
 /**
  * The PAUSING-poll step. `facts` come from the SAME power reads the poll just took (no extra
  * ARM traffic); the actuator re-reads and re-decides at act time. Never throws.
  *
- *  - An app that reads Stopped with 0 replicas, which Loom did not stop (no `nativeStoppedAt`),
- *    was stopped by someone else after the snapshot recorded it Online. Re-record it as
- *    pre-pause Stopped, so resume leaves it stopped instead of failing to "restore" it.
- *  - A stuck app is stopped: the snapshot (with `nativeStoppedAt`) is persisted FIRST; if that
- *    write fails the verb is not sent; if the verb fails the stamp is taken back off.
+ * EVERY write goes through `store`, which re-reads the stored document and changes only the one
+ * entry, only while the stored snapshot is still this PAUSING one (a concurrent resume or another
+ * poll wins; a lost race means "do nothing, the next poll retries" and NO verb is sent after it).
+ *
+ *  - Stop: the stamp is stored first, confirmed on a fresh read, then the verb is sent. The stamp is
+ *    taken back off ONLY when the verb was definitely not sent (`held` / `notSent`). Any ambiguous
+ *    outcome (lost response, 5xx, timeout) KEEPS it: the stop may have been accepted, and a missing
+ *    stamp on a Stopped app would make resume treat it as operator-stopped and never start it.
+ *  - Operator-stopped: an app recorded Online that reads Stopped is re-recorded as pre-pause Stopped
+ *    (`restoreRangeOnly`) only when the FRESH stored entry carries no stamp: positive evidence that
+ *    Loom never sent a stop.
  */
 export async function settleAcaApps(
   snapshot: EstatePauseSnapshot,
   factsById: ReadonlyMap<string, AcaFacts>,
   actuator: Pick<EstateActuator, 'stop'>,
-  save: (s: EstatePauseSnapshot) => Promise<void>,
+  store: EntryStore,
   opts: { armed: boolean; nowMs?: number } = { armed: false },
 ): Promise<SettleResult> {
   const nowMs = opts.nowMs ?? Date.now();
-  let current = snapshot;
+  let latest = snapshot;
   let changed = false;
   const results: NativeStopResult[] = [];
-  const replace = (e: PausedResourceSnapshot) => ({
-    ...current,
-    resources: current.resources.map((r) => (r.resourceId === e.resourceId ? e : r)),
-  });
 
   for (const entry of snapshot.resources) {
     if (entry.resourceType.toLowerCase() !== ACA_TYPE) continue;
@@ -191,15 +224,20 @@ export async function settleAcaApps(
     if (!facts) continue;
 
     if (isRunningState(entry.prePausePowerState) && !entry.nativeStoppedAt && isAcaStopped(facts.runningStatus) && facts.live === 0) {
-      const next = { ...entry, prePausePowerState: 'Stopped' as const };
-      current = replace(next);
-      changed = true;
-      results.push({
-        resourceId: entry.resourceId,
-        name: entry.name,
-        outcome: 'operator-stopped',
-        detail: `${entry.name} reads Stopped and Loom did not stop it, so it was stopped outside Loom. It is re-recorded as stopped before the pause: resume will leave it stopped.`,
-      });
+      const w = await store.update(entry.resourceId, (fresh) =>
+        isRunningState(fresh.prePausePowerState) && !fresh.nativeStoppedAt
+          ? { ...fresh, prePausePowerState: 'Stopped', restoreRangeOnly: true }
+          : null);
+      if (w.ok) {
+        latest = w.snapshot;
+        changed = true;
+        results.push({
+          resourceId: entry.resourceId,
+          name: entry.name,
+          outcome: 'operator-stopped',
+          detail: `${entry.name} reads Stopped and the stored record shows Loom never sent a stop, so it was stopped outside Loom. It is re-recorded as stopped: resume restores its recorded range and leaves it stopped.`,
+        });
+      }
       continue;
     }
 
@@ -210,38 +248,42 @@ export async function settleAcaApps(
       continue;
     }
 
-    const stamped: PausedResourceSnapshot = { ...entry, nativeStoppedAt: new Date(nowMs).toISOString() };
-    const before = current;
-    current = replace(stamped);
-    try {
-      await save(current);
-    } catch (e) {
-      current = before;
-      results.push({
-        resourceId: entry.resourceId,
-        name: entry.name,
-        outcome: 'held',
-        detail: `${entry.name} was NOT stopped: the record that Loom stopped it could not be persisted (${e instanceof Error ? e.message.slice(0, 160) : String(e)}), and resume must know.`,
-      });
+    const stamp = new Date(nowMs).toISOString();
+    const stored = await store.update(entry.resourceId, (fresh) =>
+      nativeStopDecision(fresh, facts, nowMs).stop ? { ...fresh, nativeStoppedAt: stamp } : null);
+    if (!stored.ok) {
+      results.push({ resourceId: entry.resourceId, name: entry.name, outcome: 'held', detail: `${entry.name} was NOT stopped: the record that Loom is stopping it could not be stored (${stored.reason}: ${stored.detail}). Nothing was sent; the next poll retries.` });
       continue;
     }
+    latest = stored.snapshot;
     changed = true;
+    // The resume may have started between the write and now: confirm on a fresh read, immediately before the verb.
+    const still = await store.confirm(entry.resourceId, (fresh) => fresh.nativeStoppedAt === stamp);
+    if (!still.ok) {
+      results.push({ resourceId: entry.resourceId, name: entry.name, outcome: 'held', detail: `${entry.name} was NOT stopped: the stored snapshot changed after the record was written (${still.reason}). Nothing was sent.` });
+      continue;
+    }
+
     let r: Awaited<ReturnType<NonNullable<EstateActuator['stop']>>>;
     try {
-      r = await actuator.stop!(stamped);
+      r = await actuator.stop!({ ...entry, nativeStoppedAt: stamp });
     } catch (e) {
-      r = { ok: false, detail: `The stop of ${entry.name} threw: ${e instanceof Error ? e.message.slice(0, 200) : String(e)}`, error: 'aca-stop-threw' };
+      r = { ok: false, detail: `The stop of ${entry.name} threw: ${e instanceof Error ? e.message.slice(0, 200) : String(e)}; ARM may have accepted it.`, error: 'aca-stop-threw' };
     }
     if (r.ok && !r.held) {
       results.push({ resourceId: entry.resourceId, name: entry.name, outcome: 'stop-sent', detail: r.detail });
       continue;
     }
-    // Not stopped: take the stamp back off so resume does not try to `start` an app Loom did not stop.
-    current = replace(entry);
-    await save(current).catch(() => { /* resume only starts an app that reads Stopped, so a stale stamp is inert */ });
-    results.push({ resourceId: entry.resourceId, name: entry.name, outcome: r.held ? 'held' : 'failed', detail: r.detail });
+    if (r.held || r.notSent) {
+      // Definitely not sent: take the record back off, but only our own stamp.
+      const undone = await store.update(entry.resourceId, (fresh) => (fresh.nativeStoppedAt === stamp ? unstamped(fresh) : null));
+      if (undone.ok) latest = undone.snapshot;
+      results.push({ resourceId: entry.resourceId, name: entry.name, outcome: r.held ? 'held' : 'failed', detail: r.detail });
+      continue;
+    }
+    results.push({ resourceId: entry.resourceId, name: entry.name, outcome: 'ambiguous', detail: r.detail });
   }
-  return { snapshot: current, results, changed };
+  return { snapshot: latest, results, changed };
 }
 
 /**

@@ -521,3 +521,39 @@ test('classifyAirflow: the stuck / draining split is decided by the ACTIVE revis
   assert.equal(classifyAirflow({ properties: { ...app.properties, template: { scale: { minReplicas: 1 } } } }, [], 0).state, 'other');
   assert.equal(classifyAirflow({ properties: { ...app.properties, provisioningState: 'InProgress' } }, [], 0).state, 'InProgress');
 });
+
+test('airflow resume: a Stopped app with NO tag (an operator, or a deploy that rewrote the tags) is left stopped but the run WARNS with the start command', async () => {
+  // Breaks if the resume reports a clean success: no ::warning:: line, and the detail lacks the az containerapp start command.
+  const wd = world();
+  wd.w.airflowStatus = 'Stopped';
+  wd.w.airflowMin = 1;
+  const r = await run('resume', wd);
+  assert.deepEqual(airflowSeq(wd.calls), []);
+  assert.match(r.item('airflow').detail, /^.*WARNING/);
+  assert.match(r.item('airflow').detail, /az containerapp start -n loom-airflow/);
+  assert.ok(r.lines.some((l) => l.startsWith('::warning::') && /loom-airflow/.test(l) && /az containerapp start/.test(l)), 'a ::warning:: line names the app and the start command');
+  assert.equal(wd.w.airflowStatus, 'Stopped');
+});
+
+test('airflow resume: an app an operator stopped AFTER this lane set min 0 gets its range restored and is NOT started', async () => {
+  // Breaks if the range is left at 0 (airflowMin stays 0) or if the app is started (post /start appears).
+  const wd = world();
+  wd.w.airflowStatus = 'Stopped';
+  wd.w.airflowMin = 0;
+  const r = await run('resume', wd);
+  assert.deepEqual(airflowSeq(wd.calls), ['patch /']);
+  assert.equal(wd.w.airflowMin, AIRFLOW_BICEP_MIN_REPLICAS);
+  assert.equal(wd.w.airflowStatus, 'Stopped');
+  assert.equal(r.item('airflow').outcome, 'done');
+});
+
+test('classifyAirflow: a Running revision is never failed, and a failure younger than 10 minutes is not yet stuck', () => {
+  // Breaks if provisioningState Failed outweighs runningState Running, or if a fresh failure triggers the stop.
+  const app = { properties: { provisioningState: 'Succeeded', runningStatus: 'Running', template: { scale: { minReplicas: 0 } } } };
+  const now = Date.parse('2026-12-15T12:00:00Z');
+  const rev = (over) => [{ name: 'r', properties: { active: true, replicas: 2, createdTime: '2026-07-12T10:00:00Z', ...over } }];
+  assert.equal(classifyAirflow(app, rev({ runningState: 'Running', provisioningState: 'Failed' }), 0, now).state, 'draining');
+  assert.equal(classifyAirflow(app, rev({ runningState: 'ActivationFailed', createdTime: '2026-12-15T11:55:00Z' }), 0, now).state, 'draining');
+  assert.equal(classifyAirflow(app, rev({ runningState: 'ActivationFailed', createdTime: '2026-12-15T11:49:00Z' }), 0, now).state, 'stuck');
+  assert.equal(classifyAirflow(app, rev({ runningState: 'ActivationFailed', createdTime: undefined }), 0, now).state, 'draining'); // no evidence of how long
+});

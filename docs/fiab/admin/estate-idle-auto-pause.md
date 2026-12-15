@@ -563,22 +563,34 @@ replicas in about 20 s; `POST .../start` restored the previous state.
   draining" and "will never drain" look the same; an estate already stuck cannot be re-paused, so
   only a poll-side step can unstick it), and only when ALL of these hold on fresh reads: the app was
   running before the pause; it is at minReplicas 0; it has live replicas and does not read `Stopped`;
-  it has at least one active revision and **every** active revision is `Failed` or `ActivationFailed`;
-  and Loom has not already sent a stop in the last 10 minutes. A healthy, running, provisioning or
+  it has at least one active revision, **every** active revision is `Failed` or `ActivationFailed`
+  (a revision whose `runningState` is `Running` is never failed, whatever its `provisioningState`),
+  the oldest of them has been failing for at least 10 minutes, and Loom has not already sent a stop
+  in the last 10 minutes. A healthy, running, provisioning or
   mixed set of revisions is a slow drain and is never stopped. The send also requires
   `LOOM_ESTATE_PAUSE_ENABLED`; the actuator re-reads the revisions and re-runs the console/never-pause
   guard against fresh tags immediately before the POST. The console and the never-pause apps are
   never in the pause snapshot, so the step never walks them, and the actuator refuses them again.
-- **Recorded before the verb.** `nativeStoppedAt` is written to the pause snapshot first; if that write
-  fails nothing is sent, and if the verb fails the stamp is taken back off. It is carried through a
-  failed resume and a second pause like the rest of the entry.
+- **Recorded before the verb, by conditional writes.** This read can therefore send one verb (and
+  writes an `estate-pause.native-stop.*` audit event). `nativeStoppedAt` is written to the pause snapshot
+  with an etag condition (`pause-snapshot-cas.ts`) against the FRESH stored document, only while it is still
+  the same PAUSING snapshot, and changes only that entry; a lost race (a resume, another reader) means
+  nothing is sent and the next poll retries. A confirm read runs immediately before the verb. The record is
+  taken back off only when the verb was definitely not sent (a guard hold, or a 4xx other than 408 from ARM).
+  A lost response, a timeout or a 5xx is ambiguous: ARM may have accepted the stop, so the record is KEPT
+  and a resume starts the app if it did stop (it only starts an app that reads Stopped). The resume's own
+  write merges any stamp recorded since it loaded the snapshot, also under an etag, and the PAUSING to PAUSED
+  promotion writes the fresh document, never the poll's older copy. The record is carried through a failed
+  resume and a second pause like the rest of the entry.
 - **Stopped is a power state.** An app reads paused when `runningStatus` is `Stopped` with 0 replicas,
   whatever its minReplicas says (an operator-stopped app keeps min 1). `Stopped` with replicas still
   live is not paused; an unreadable status changes nothing. The preview lists an already-stopped app as
   "already stopped (left stopped)": it is recorded as stopped before the pause and left alone by pause,
   resume, a failed-resume-then-pause cycle and the state read. An app recorded Online that reads
   `Stopped` with no Loom stamp (someone stopped it after the snapshot) is re-recorded as stopped, so the
-  resume leaves it stopped instead of failing to "restore" it.
+  resume leaves it stopped instead of failing to "restore" it. That re-record happens only when the FRESH stored
+  entry has no stamp (positive evidence that Loom never sent a stop), and it keeps the app's recorded min/max:
+  if Loom had already scaled it to 0, resume restores that range **without starting it**.
 - **Resume.** An app Loom stopped is **started first**, then its recorded min/max range restored, then
   read back. If the start is accepted but the app still reads `Stopped` after 8 reads, the resume fails
   for that app and says so. An app that reads `Stopped` with no Loom stamp is never started; the resume
@@ -593,8 +605,11 @@ replicas in about 20 s; `POST .../start` restored the previous state.
   minReplicas, using the same stuck test, and falls back to the native stop. It writes a
   `loom-estate-stopped-at` tag on the app first (Azure tags API, no revision is created), then stops;
   on resume it starts only an app that carries the tag, restores the range and removes the tag. An
-  app that reads `Stopped` with no tag was stopped by an operator and stays stopped; `Stopped` is a
-  valid paused state there.
+  app that reads `Stopped` with no tag stays stopped (its recorded range is restored, it is not started)
+  and the run prints a `::warning::` naming the app and the `az containerapp start` command: no tag means
+  an operator stopped it OR an infra deploy rewrote the tags after this lane stopped it, and the lane
+  cannot tell which. `Stopped` is a valid paused state there. The same Running-revision and 10-minute
+  rules apply.
 - **Permissions.** The console identity holds Contributor on the admin-plane resource group
   (`modules/admin-plane/scaling-rbac.bicep`, deployed by `admin-plane/main.bicep` for every boundary
   unless `skipRoleGrants` is set), which includes `Microsoft.App/containerApps/stop/action` and

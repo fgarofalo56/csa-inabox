@@ -320,6 +320,7 @@ async function converge(ctx, p) {
     if (!r.ok) return { outcome: 'failed', detail: `${r.message}. REMEDIATION: ${remediation(r.kind, p.label)}` };
     last = r.state;
     if (r.state === p.target) {
+      if (r.warn && r.note) ctx.warn(`${p.label}: ${r.note}`);
       return { outcome: sent || altSent ? 'done' : 'already', detail: sent || altSent ? `${p.label} read back ${p.target} after ${[sent && p.verb, altSent && p.alt.verb].filter(Boolean).join(" then ")}.` : (r.note ?? `${p.label} already reads ${p.target}; nothing sent.`) };
     }
     // A power hold only blocks the DOWN direction (pause/stop/scale-in). It is read on
@@ -618,6 +619,8 @@ async function fhirPrivateLink(ctx, clusterId) {
 /** Tag recording that THIS lane stopped an app (written before the verb; read by resume). Lower-case for tagValue. */
 export const STOPPED_TAG = 'loom-estate-stopped-at';
 const REVISION_FAILED = new Set(['failed', 'activationfailed']);
+/** A failed revision must be at least this old before the native stop is warranted. */
+export const STUCK_MIN_AGE_MS = 10 * 60000;
 
 /**
  * PURE. What one read of an app + its revisions says, in the words `converge` waits on.
@@ -631,7 +634,7 @@ const REVISION_FAILED = new Set(['failed', 'activationfailed']);
  *   min=n         reads Stopped WITHOUT the tag (an operator stopped it): left stopped, no failure; or range restored
  *   other         range not restored yet
  */
-export function classifyAirflow(app, revisions, desired) {
+export function classifyAirflow(app, revisions, desired, nowMs = Date.now()) {
   const p = app?.properties ?? {};
   const prov = String(p.provisioningState ?? '');
   if (prov === 'InProgress') return { state: 'InProgress' };
@@ -640,8 +643,12 @@ export function classifyAirflow(app, revisions, desired) {
   const revs = Array.isArray(revisions) ? revisions : [];
   const active = revs.filter((r) => r?.properties?.active === true);
   const live = revs.reduce((n, r) => n + (Number.isFinite(r?.properties?.replicas) ? r.properties.replicas : 0), 0);
-  const failed = active.filter((r) => REVISION_FAILED.has(String(r?.properties?.runningState ?? '').toLowerCase()) || String(r?.properties?.provisioningState ?? '').toLowerCase() === 'failed');
-  const stuck = active.length > 0 && failed.length === active.length;
+  // A revision that reports runningState Running is NOT failed, whatever its provisioningState says.
+  const failed = active.filter((r) => String(r?.properties?.runningState ?? '').toLowerCase() !== 'running'
+    && (REVISION_FAILED.has(String(r?.properties?.runningState ?? '').toLowerCase()) || String(r?.properties?.provisioningState ?? '').toLowerCase() === 'failed'));
+  // ...and the failure must have LASTED: the oldest failed revision is at least STUCK_MIN_AGE_MS old, else it may still be starting.
+  const oldest = Math.min(...failed.map((r) => Date.parse(String(r?.properties?.createdTime ?? ''))).filter((t) => Number.isFinite(t)));
+  const stuck = active.length > 0 && failed.length === active.length && Number.isFinite(oldest) && nowMs - oldest >= STUCK_MIN_AGE_MS;
   const tagged = tagValue(app?.tags, STOPPED_TAG) !== '';
   if (desired === 0) {
     if (isStopped) return live === 0 ? { state: 'min=0', note: `reads Stopped with 0 replicas${tagged ? ' (stopped by this lane)' : ' (not stopped by this lane)'}; nothing sent.` } : { state: 'draining' };
@@ -649,7 +656,11 @@ export function classifyAirflow(app, revisions, desired) {
     return { state: 'other' };
   }
   if (isStopped) {
-    return tagged ? { state: 'loom-stopped' } : { state: `min=${desired}`, note: 'reads Stopped and this lane did not stop it (no loom-estate-stopped-at tag): an operator stopped it, so it is left Stopped; nothing sent.' };
+    if (tagged) return { state: 'loom-stopped' };
+    // No tag: an operator stopped it, OR an infra deploy rewrote the tags after this lane stopped it. Either way it is NOT started
+    // here, but the range Loom scaled away is restored, and the run says so loudly instead of reporting a clean success.
+    if (min !== desired) return { state: 'other' };
+    return { state: `min=${desired}`, warn: true, note: `WARNING: ${AIRFLOW_APP} reads Stopped and has no loom-estate-stopped-at tag, so it is left Stopped (an operator stopped it, or a deploy removed the tag after this lane stopped it). If Airflow should be running: az containerapp start -n ${AIRFLOW_APP} -g <its resource group>. Nothing was started.` };
   }
   return { state: min === desired && prov === 'Succeeded' ? `min=${desired}` : 'other' };
 }
@@ -687,7 +698,7 @@ async function airflow(ctx, estateId, action) {
         const rv = await restGet(ctx, revUrl, `the revisions of ${label}`);
         if (!rv.ok) return rv;
         const holdTag = tagValue(g.json?.tags, HOLD_TAG);
-        const c = classifyAirflow(g.json, rv.json?.value, desired);
+        const c = classifyAirflow(g.json, rv.json?.value, desired, ctx.now());
         hadStoppedTag = hadStoppedTag || tagValue(g.json?.tags, STOPPED_TAG) !== '';
         return { ok: true, ...c, holdTag };
       },

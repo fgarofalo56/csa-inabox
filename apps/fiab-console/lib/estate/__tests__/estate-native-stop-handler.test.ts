@@ -13,11 +13,22 @@ const stop = vi.fn(async (e: any) => { order.push(`stop(stamp=${e.nativeStoppedA
 const ID = '/subscriptions/s/resourceGroups/rg-admin/providers/Microsoft.App/containerApps/loom-mcp';
 let actuatorImpl: any;
 
+let etag = 1;
+const audits: any[] = [];
 vi.mock('@/lib/azure/cosmos-client', () => ({
-  auditLogContainer: vi.fn(async () => ({ items: { create: vi.fn(async (d: unknown) => ({ resource: d })) } })),
+  auditLogContainer: vi.fn(async () => ({ items: { create: vi.fn(async (d: any) => { audits.push(d); return { resource: d }; }) } })),
   maintenanceJobsContainer: vi.fn(async () => ({
     items: { upsert: vi.fn(async (d: any) => ({ resource: d })) },
-    item: () => ({ read: async () => ({ resource: undefined }) }),
+    item: () => ({
+      read: async () => ({ resource: { kind: 'estate-pause-snapshot', snapshot: structuredClone(stored), _etag: String(etag) } }),
+      replace: async (d: any, o: any) => {
+        if (o?.accessCondition?.condition !== String(etag)) throw Object.assign(new Error('precondition'), { code: 412 });
+        order.push(`save(stamp=${d.snapshot.resources?.[0]?.nativeStoppedAt ? 'yes' : 'NO'},state=${d.snapshot.state})`);
+        stored = structuredClone(d.snapshot);
+        etag += 1;
+        return { resource: d };
+      },
+    }),
   })),
 }));
 vi.mock('@/lib/admin/audit-stream', () => ({ emitAuditEvent: vi.fn() }));
@@ -27,7 +38,7 @@ vi.mock('@/lib/estate/pause-orchestrator', async (importOriginal) => {
     ...real,
     createArmActuator: async () => actuatorImpl,
     loadPauseSnapshot: async () => structuredClone(stored),
-    savePauseSnapshot: async (s: any) => { order.push(`save(stamp=${s.resources?.[0]?.nativeStoppedAt ? 'yes' : 'NO'},state=${s.state})`); stored = structuredClone(s); },
+    savePauseSnapshot: async () => { throw new Error('the poll path must use the conditional writers, not the unconditional upsert'); },
   };
 });
 
@@ -51,6 +62,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   order.length = 0;
   reads = 0;
+  etag = 1;
+  audits.length = 0;
   clearStateCache();
   stored = snapshot();
   process.env.CONTAINER_APP_NAME = 'loom-console';
@@ -80,6 +93,7 @@ describe('GET state of a PAUSING estate with a stuck Container App', () => {
     const out = await body(await handleStateRead(caller));
     expect(order).toEqual(['save(stamp=yes,state=PAUSING)', 'stop(stamp=yes)']);
     expect(out.nativeStops).toEqual([expect.objectContaining({ name: 'loom-mcp', outcome: 'stop-sent' })]);
+    expect(audits.map((a) => a.kind)).toEqual(['estate-pause.native-stop.stop-sent']); // an audit event is written when a stop is sent
     expect(out.progress[0].detail).toContain('FAILING');
     expect(out.progress[0].detail).toContain('rev-1');
     expect(out.progress[0].detail).toContain('2026-07-12T10:00:00Z');

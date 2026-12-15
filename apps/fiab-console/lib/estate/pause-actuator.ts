@@ -61,6 +61,12 @@ export interface ActuatorResult {
    * as 'skipped' and does not record it in the snapshot. `detail` carries the reason.
    */
   held?: boolean;
+  /**
+   * True ONLY when the verb was definitely not processed (a guard held it, or ARM answered a 4xx that proves
+   * rejection). Absent on a thrown/lost response: the verb may have been accepted. Callers that recorded
+   * "Loom sent it" before the verb undo that record only when this is true.
+   */
+  notSent?: boolean;
 }
 
 /** An AUTHORITATIVE ARM read: power state + the SKU/replica facts resume needs. */
@@ -630,12 +636,12 @@ export async function createArmActuator(): Promise<EstateActuator> {
         { name: entry.name, tags: await readTags(entry.resourceId) },
         process.env.CONTAINER_APP_NAME,
       );
-      if (!guard.eligible) return { ok: false, held: true, detail: guard.reason, error: 'aca-console-guard' };
+      if (!guard.eligible) return { ok: false, held: true, notSent: true, detail: guard.reason, error: 'aca-console-guard' };
       const fresh = await readContainerAppPower(entry.resourceId, version);
       // The stamp this call was made under is not a reason to refuse itself: judge as if unstamped.
       const { nativeStoppedAt: _stamp, ...unstamped } = entry;
       const d = nativeStopDecision(unstamped, fresh.aca, Date.now());
-      if (!d.stop) return { ok: false, held: true, detail: `Not stopped: ${d.reason}.`, error: 'aca-stop-not-warranted' };
+      if (!d.stop) return { ok: false, held: true, notSent: true, detail: `Not stopped: ${d.reason}.`, error: 'aca-stop-not-warranted' };
       await armPost(`${entry.resourceId}/stop?api-version=${version}`);
       return {
         ok: true,
@@ -644,7 +650,18 @@ export async function createArmActuator(): Promise<EstateActuator> {
           + 'reports runningStatus Stopped with 0 replicas (about 20 s).',
       };
     } catch (err) {
-      return { ok: false, detail: `The native stop of ${entry.name} was REJECTED by ARM.`, error: err instanceof Error ? err.message : String(err) };
+      const message = err instanceof Error ? err.message : String(err);
+      // Only a 4xx (not 408, a timeout) proves ARM did not process the stop. A lost response, a 5xx or a throw may have been accepted.
+      const status = Number(/ failed (\d{3})\b/.exec(message)?.[1] ?? 0);
+      const rejected = status >= 400 && status < 500 && status !== 408;
+      return {
+        ok: false,
+        ...(rejected ? { notSent: true } : {}),
+        detail: rejected
+          ? `The native stop of ${entry.name} was REJECTED by ARM (${status}).`
+          : `The native stop of ${entry.name} FAILED without a confirmed answer (${message.slice(0, 120)}); ARM may have accepted it. Loom's record that it sent a stop is kept so a resume starts the app if it did stop.`,
+        error: message,
+      };
     }
   };
 
@@ -712,6 +729,14 @@ export async function createArmActuator(): Promise<EstateActuator> {
     // start it, and says so rather than patching a range onto a stopped app.
     const status = (await armGet<AcaBody>(`${entry.resourceId}?api-version=${version}`))?.properties?.runningStatus;
     if (isAcaStopped(status)) {
+      if (!entry.nativeStoppedAt && entry.restoreRangeOnly) {
+        // Loom scaled it to 0, then someone stopped it: restore the recorded range, do NOT start it.
+        await patchAcaScale(entry.resourceId, version, min, max);
+        const back = await readAcaScale(entry.resourceId, version);
+        return back.minReplicas === min && back.maxReplicas === max
+          ? { ok: true, detail: `Container App ${entry.name} was stopped outside Loom after the pause; its range was restored to ${min}/${max} and it was left Stopped (not started).` }
+          : { ok: false, detail: `A read-back of ${entry.name} reports ${String(back.minReplicas)}/${String(back.maxReplicas)}, not the recorded ${min}/${max}. It was left Stopped.`, error: `aca-readback-mismatch:${String(back.minReplicas)}/${String(back.maxReplicas)}` };
+      }
       if (!entry.nativeStoppedAt) {
         return {
           ok: false,

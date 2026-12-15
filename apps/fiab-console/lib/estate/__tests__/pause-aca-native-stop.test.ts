@@ -73,7 +73,8 @@ vi.mock('@/lib/azure/arm-client', () => ({
 }));
 
 import { createArmActuator, pollPause, startPause, startResume, pollResume } from '../pause-orchestrator';
-import { settleAcaApps } from '../pause-aca-stop';
+import { entryStoreFor, settleAcaApps } from '../pause-aca-stop';
+import { promotePausing, saveResumeMerged, type SnapshotIO } from '../pause-snapshot-cas';
 import { reconcilePreviousSnapshot } from '../pause-carry-forward';
 import { newPauseSnapshot, type EstatePauseSnapshot, type PausedResourceSnapshot } from '../pause-state';
 import type { PauseCandidate } from '../pause-inventory';
@@ -120,6 +121,39 @@ function candidate(name: string): PauseCandidate {
 
 function snapshotOf(state: EstatePauseSnapshot['state'], ...entries: PausedResourceSnapshot[]): EstatePauseSnapshot {
   return { ...newPauseSnapshot({ id: 's1', tenantId: 't1', estateId: ESTATE }), state, resources: entries };
+}
+
+
+function memIO(initial: EstatePauseSnapshot) {
+  let snap = structuredClone(initial);
+  let etag = 1;
+  const h = {
+    writes: 0,
+    onReplace: undefined as ((s: EstatePauseSnapshot) => void) | undefined,
+    afterRead: undefined as (() => Promise<void>) | undefined,
+    beforeRead: undefined as (() => void) | undefined,
+    failReplace: undefined as Error | undefined,
+    doc: () => structuredClone(snap),
+    set: (s: EstatePauseSnapshot) => { snap = structuredClone(s); etag += 1; },
+    io: {
+      async read() {
+        h.beforeRead?.();
+        const out = { snapshot: structuredClone(snap), etag: String(etag) };
+        await h.afterRead?.();
+        return out;
+      },
+      async replace(s: EstatePauseSnapshot, e: string) {
+        if (h.failReplace) throw h.failReplace;
+        if (e !== String(etag)) return 'conflict' as const;
+        h.onReplace?.(s);
+        snap = structuredClone(s);
+        etag += 1;
+        h.writes += 1;
+        return 'ok' as const;
+      },
+    } as SnapshotIO,
+  };
+  return h;
 }
 
 const factsOf = (poll: Awaited<ReturnType<typeof pollPause>>) =>
@@ -177,17 +211,19 @@ describe('the native stop in the PAUSING poll', () => {
     expect(first.progress[0].detail).toContain('r1');
     expect(first.progress[0].detail).toContain('2026-07-12T10:00:00Z');
 
+    const m = memIO(snap);
     const order: string[] = [];
+    m.onReplace = (s) => order.push(`save(stamp=${s.resources[0].nativeStoppedAt ? 'yes' : 'NO'})`);
     const settled = await settleAcaApps(snap, factsOf(first), {
       stop: async (e) => { order.push(`stop(stamp=${e.nativeStoppedAt ? 'yes' : 'NO'})`); return act.stop!(e); },
-    }, async (s) => { order.push(`save(stamp=${s.resources[0].nativeStoppedAt ? 'yes' : 'NO'})`); }, { armed: true });
+    }, entryStoreFor(m.io, snap.id), { armed: true });
     expect(order).toEqual(['save(stamp=yes)', 'stop(stamp=yes)']); // persisted first
     expect(settled.results[0].outcome).toBe('stop-sent');
-    expect(settled.snapshot.resources[0].nativeStoppedAt).toBeTruthy();
+    expect(m.doc().resources[0].nativeStoppedAt).toBeTruthy();
     expect(calls).toEqual(['POST loom-mcp/stop']);
     expect(app.runningStatus).toBe('Stopped');
 
-    const second = await pollPause(settled.snapshot, act);
+    const second = await pollPause(m.doc(), act);
     expect(second.state).toBe('PAUSED');
     expect(second.confirmed).toBe(1);
   });
@@ -198,59 +234,225 @@ describe('the native stop in the PAUSING poll', () => {
     const snap = snapshotOf('PAUSING', entry('loom-slow'));
     const poll = await pollPause(snap, act);
     expect(poll.progress[0].powerState).toBe('Scaling');
-    const save = vi.fn(async () => {});
-    const out = await settleAcaApps(snap, factsOf(poll), act, save, { armed: true });
+    const m = memIO(snap);
+    const out = await settleAcaApps(snap, factsOf(poll), act, entryStoreFor(m.io, snap.id), { armed: true });
     expect(calls).toEqual([]); // no POST
-    expect(save).not.toHaveBeenCalled();
+    expect(m.writes).toBe(0);
     expect(out.results).toEqual([]);
     // Mixed: one failed + one still provisioning is NOT "only failed" either.
     addApp('loom-mixed', { min: 0, revisions: [failedRev('f', 1), { name: 'p', properties: { active: true, replicas: 1, runningState: 'Processing' } }] });
     const snap2 = snapshotOf('PAUSING', entry('loom-mixed'));
-    const out2 = await settleAcaApps(snap2, factsOf(await pollPause(snap2, act)), act, save, { armed: true });
+    const m2 = memIO(snap2);
+    const out2 = await settleAcaApps(snap2, factsOf(await pollPause(snap2, act)), act, entryStoreFor(m2.io, snap2.id), { armed: true });
     expect(out2.results).toEqual([]);
     expect(calls).toEqual([]);
+  });
+
+  it('a revision whose runningState is Running is NEVER failed, even with provisioningState Failed; and a failure younger than 10 minutes is not yet stuck', async () => {
+    const act = await createArmActuator();
+    // Running + provisioningState Failed: the replacement failed to provision, the serving revision is fine.
+    addApp('loom-a', { min: 0, revisions: [{ name: 'r', properties: { active: true, replicas: 2, runningState: 'Running', provisioningState: 'Failed', createdTime: '2026-07-12T10:00:00Z' } }] });
+    // Failed 2 minutes ago: may still be starting.
+    const recent = new Date(Date.now() - 2 * 60_000).toISOString();
+    addApp('loom-b', { min: 0, revisions: [failedRev('r', 2, recent)] });
+    for (const name of ['loom-a', 'loom-b']) {
+      const snap = snapshotOf('PAUSING', entry(name));
+      const m = memIO(snap);
+      const out = await settleAcaApps(snap, factsOf(await pollPause(snap, act)), act, entryStoreFor(m.io, snap.id), { armed: true });
+      expect(out.results).toEqual([]);
+    }
+    expect(calls).toEqual([]);
+    // Control: the same app, failing for 11 minutes, IS stopped (so the two refusals above are the age/Running rules, not a dead arm).
+    addApp('loom-c', { min: 0, revisions: [failedRev('r', 2, new Date(Date.now() - 11 * 60_000).toISOString())] });
+    const snap = snapshotOf('PAUSING', entry('loom-c'));
+    const out = await settleAcaApps(snap, factsOf(await pollPause(snap, act)), act, entryStoreFor(memIO(snap).io, snap.id), { armed: true });
+    expect(out.results[0].outcome).toBe('stop-sent');
   });
 
   it('stop ACCEPTED but replicas stay up is not reported paused, and is not re-sent inside the retry window', async () => {
     const act = await createArmActuator();
     addApp('loom-mcp', { min: 0, revisions: [failedRev('r1', 2)], stopTakesEffect: false });
     const snap = snapshotOf('PAUSING', entry('loom-mcp'));
-    const out = await settleAcaApps(snap, factsOf(await pollPause(snap, act)), act, async () => {}, { armed: true });
+    const m = memIO(snap);
+    const store = entryStoreFor(m.io, snap.id);
+    const out = await settleAcaApps(snap, factsOf(await pollPause(snap, act)), act, store, { armed: true });
     expect(out.results[0].outcome).toBe('stop-sent');
-    const after = await pollPause(out.snapshot, act);
+    const after = await pollPause(m.doc(), act);
     expect(after.state).toBe('PAUSING'); // still 2 replicas: NOT paused
     expect(after.confirmed).toBe(0);
-    const again = await settleAcaApps(out.snapshot, factsOf(after), act, async () => {}, { armed: true });
+    const again = await settleAcaApps(m.doc(), factsOf(after), act, store, { armed: true });
     expect(again.results).toEqual([]); // inside NATIVE_STOP_RETRY_MS
     expect(calls).toEqual(['POST loom-mcp/stop']); // exactly one
-    const later = await settleAcaApps(out.snapshot, factsOf(after), act, async () => {}, { armed: true, nowMs: Date.now() + 11 * 60_000 });
+    const later = await settleAcaApps(m.doc(), factsOf(after), act, store, { armed: true, nowMs: Date.now() + 11 * 60_000 });
     expect(later.results[0].outcome).toBe('stop-sent'); // retried after the window
     expect(calls).toHaveLength(2);
   });
 
-  it('a stamp that cannot be persisted means NO verb; a verb that fails takes the stamp back off', async () => {
+  it('a record that cannot be stored means NO verb', async () => {
     const act = await createArmActuator();
     addApp('loom-mcp', { min: 0, revisions: [failedRev('r1', 2)] });
     const snap = snapshotOf('PAUSING', entry('loom-mcp'));
     const facts = factsOf(await pollPause(snap, act));
-    const noSave = await settleAcaApps(snap, facts, act, async () => { throw new Error('cosmos 503'); }, { armed: true });
-    expect(noSave.results[0].outcome).toBe('held');
+    const m = memIO(snap);
+    m.failReplace = new Error('cosmos 503');
+    const out = await settleAcaApps(snap, facts, act, entryStoreFor(m.io, snap.id), { armed: true });
+    expect(out.results[0].outcome).toBe('held');
     expect(calls).toEqual([]);
-    expect(noSave.snapshot.resources[0].nativeStoppedAt).toBeUndefined();
+    expect(m.doc().resources[0].nativeStoppedAt).toBeUndefined();
+  });
 
-    armPost.mockRejectedValueOnce(new Error('ARM 403 AuthorizationFailed'));
-    const saves: Array<string | undefined> = [];
-    const failed = await settleAcaApps(snap, facts, act, async (s) => { saves.push(s.resources[0].nativeStoppedAt); }, { armed: true });
-    expect(failed.results[0].outcome).toBe('failed');
-    expect(failed.snapshot.resources[0].nativeStoppedAt).toBeUndefined();
-    expect(saves.map((s) => !!s)).toEqual([true, false]); // stamped, then un-stamped
+  it('a stop ARM REJECTED with a 4xx (definitely not sent) takes the record back off', async () => {
+    const act = await createArmActuator();
+    addApp('loom-mcp', { min: 0, revisions: [failedRev('r1', 2)] });
+    const snap = snapshotOf('PAUSING', entry('loom-mcp'));
+    const facts = factsOf(await pollPause(snap, act));
+    armPost.mockRejectedValueOnce(new Error('ARM POST failed 403: AuthorizationFailed'));
+    const m = memIO(snap);
+    const stamps: boolean[] = [];
+    m.onReplace = (s) => stamps.push(!!s.resources[0].nativeStoppedAt);
+    const out = await settleAcaApps(snap, facts, act, entryStoreFor(m.io, snap.id), { armed: true });
+    expect(out.results[0].outcome).toBe('failed');
+    expect(m.doc().resources[0].nativeStoppedAt).toBeUndefined();
+    expect(stamps).toEqual([true, false]); // stamped, then un-stamped
+  });
+
+  it('BLOCKER 1: a LOST RESPONSE after ARM accepted the stop keeps the record, and the app is NOT re-recorded as operator-stopped next poll; resume starts it', async () => {
+    const act = await createArmActuator();
+    const app = addApp('loom-mcp', { min: 0, revisions: [failedRev('r1', 2)] });
+    const snap = snapshotOf('PAUSING', entry('loom-mcp'));
+    const m = memIO(snap);
+    const store = entryStoreFor(m.io, snap.id);
+    // ARM processes the stop, then the response is lost.
+    armPost.mockImplementationOnce(async () => { app.runningStatus = 'Stopped'; app.revisions.forEach((r) => { r.properties.replicas = 0; }); throw new Error('fetch failed: ECONNRESET'); });
+    const first = await settleAcaApps(snap, factsOf(await pollPause(snap, act)), act, store, { armed: true });
+    expect(first.results[0].outcome).toBe('ambiguous');
+    expect(m.doc().resources[0].nativeStoppedAt).toBeTruthy(); // KEPT
+    // next poll: the app reads Stopped with 0 replicas
+    const poll2 = await pollPause(m.doc(), act);
+    expect(poll2.state).toBe('PAUSED');
+    const second = await settleAcaApps(m.doc(), factsOf(poll2), act, store, { armed: true });
+    expect(second.results).toEqual([]); // not re-recorded as operator-stopped
+    expect(m.doc().resources[0].prePausePowerState).toBe('Online');
+    expect(m.doc().resources[0].restoreRangeOnly).toBeUndefined();
+    // and resume STARTS it (stamp present)
+    calls.length = 0;
+    const r = await act.resume(m.doc().resources[0]);
+    expect(r.ok).toBe(true);
+    expect(calls[0]).toBe('POST loom-mcp/start');
+  });
+
+  it('a 5xx is ambiguous too (keeps the record); only a 4xx other than 408 proves rejection', async () => {
+    const act = await createArmActuator();
+    for (const [msg, kept] of [['ARM POST failed 503: busy', true], ['ARM POST failed 408: timeout', true], ['ARM POST failed 409: conflict', false]] as const) {
+      apps.clear();
+      calls.length = 0;
+      addApp('loom-mcp', { min: 0, revisions: [failedRev('r1', 2)] });
+      const snap = snapshotOf('PAUSING', entry('loom-mcp'));
+      armPost.mockRejectedValueOnce(new Error(msg));
+      const m = memIO(snap);
+      await settleAcaApps(snap, factsOf(await pollPause(snap, act)), act, entryStoreFor(m.io, snap.id), { armed: true });
+      expect(!!m.doc().resources[0].nativeStoppedAt, msg).toBe(kept);
+    }
+  });
+
+  it('BLOCKER 2: two interleaved readers both decide to stop; the loser of the etag race sends NO verb', async () => {
+    const act = await createArmActuator();
+    addApp('loom-mcp', { min: 0, revisions: [failedRev('r1', 2)] });
+    const snap = snapshotOf('PAUSING', entry('loom-mcp'));
+    const facts = factsOf(await pollPause(snap, act));
+    const m = memIO(snap);
+    // Reader B's write lands between reader A's read and A's replace.
+    let first = true;
+    m.afterRead = async () => {
+      if (!first) return;
+      first = false;
+      const b = await settleAcaApps(snap, facts, act, entryStoreFor(m.io, snap.id), { armed: true });
+      expect(b.results[0].outcome).toBe('stop-sent');
+    };
+    const a = await settleAcaApps(snap, facts, act, entryStoreFor(m.io, snap.id), { armed: true });
+    expect(a.results[0].outcome).toBe('held');
+    expect(a.results[0].detail).toContain('conflict');
+    expect(calls).toEqual(['POST loom-mcp/stop']); // exactly ONE verb across both readers
+  });
+
+  it('BLOCKER 2: a resume that landed while the poll was in flight is NOT reverted to PAUSING, and no verb is sent', async () => {
+    const act = await createArmActuator();
+    addApp('loom-mcp', { min: 0, revisions: [failedRev('r1', 2)] });
+    const snap = snapshotOf('PAUSING', entry('loom-mcp'));
+    const facts = factsOf(await pollPause(snap, act));
+    const m = memIO(snap);
+    m.set({ ...snap, state: 'RESUMING' }); // the resume saved after this poll loaded `snap`
+    const out = await settleAcaApps(snap, facts, act, entryStoreFor(m.io, snap.id), { armed: true });
+    expect(out.results[0].outcome).toBe('held');
+    expect(m.doc().state).toBe('RESUMING');
+    expect(m.doc().resources[0].nativeStoppedAt).toBeUndefined();
+    expect(calls).toEqual([]);
+    // and the promotion is conditional the same way
+    const p = await promotePausing(m.io, snap.id);
+    expect(p.ok).toBe(false);
+    expect(m.doc().state).toBe('RESUMING');
+  });
+
+  it('BLOCKER 2: a resume lands BETWEEN the stamp write and the verb: the confirm read sees RESUMING and NO verb is sent', async () => {
+    const act = await createArmActuator();
+    addApp('loom-mcp', { min: 0, revisions: [failedRev('r1', 2)] });
+    const snap = snapshotOf('PAUSING', entry('loom-mcp'));
+    const facts = factsOf(await pollPause(snap, act));
+    const m = memIO(snap);
+    let reads = 0;
+    m.beforeRead = () => {
+      reads += 1;
+      if (reads === 2) m.set({ ...m.doc(), state: 'RESUMING' }); // after the stamp write, before the confirm read
+    };
+    const out = await settleAcaApps(snap, facts, act, entryStoreFor(m.io, snap.id), { armed: true });
+    expect(out.results[0].outcome).toBe('held');
+    expect(out.results[0].detail).toContain('changed after the record was written');
+    expect(calls).toEqual([]);
+  });
+
+  it('BLOCKER 2: the stamp lands first, then a resume that loaded BEFORE it writes: the resume write keeps the stamp, and a stale resume write cannot erase it', async () => {
+    const act = await createArmActuator();
+    addApp('loom-mcp', { min: 0, revisions: [failedRev('r1', 2)] });
+    const snap = snapshotOf('PAUSING', entry('loom-mcp'));
+    const facts = factsOf(await pollPause(snap, act));
+    const m = memIO(snap);
+    await settleAcaApps(snap, facts, act, entryStoreFor(m.io, snap.id), { armed: true });
+    const stamp = m.doc().resources[0].nativeStoppedAt;
+    expect(stamp).toBeTruthy();
+    // The resume loaded `snap` (no stamp) before the poll and now saves RESUMING from that older copy:
+    const staleResume = { ...snap, state: 'RESUMING' as const };
+    const saved = await saveResumeMerged(m.io, staleResume);
+    expect(saved.ok).toBe(true);
+    expect(m.doc().state).toBe('RESUMING');
+    expect(m.doc().resources[0].nativeStoppedAt).toBe(stamp);
+    // Other order: the resume wrote first, then the poll's stamp attempt refuses.
+    const m2 = memIO(snap);
+    m2.set({ ...snap, state: 'RESUMING' });
+    calls.length = 0;
+    const late = await settleAcaApps(snap, facts, act, entryStoreFor(m2.io, snap.id), { armed: true });
+    expect(late.results[0].outcome).toBe('held');
+    expect(calls).toEqual([]);
+  });
+
+  it('BLOCKER 2: the resume write retries when the poll changes the document under it', async () => {
+    const snap = snapshotOf('PAUSING', entry('loom-mcp'));
+    const m = memIO(snap);
+    let bumped = false;
+    m.afterRead = async () => {
+      if (bumped) return;
+      bumped = true;
+      m.set({ ...m.doc(), resources: m.doc().resources.map((r) => ({ ...r, nativeStoppedAt: '2026-12-15T02:00:00.000Z' })) });
+    };
+    const saved = await saveResumeMerged(m.io, { ...snap, state: 'RESUMING' });
+    expect(saved.ok).toBe(true);
+    expect(m.doc().resources[0].nativeStoppedAt).toBe('2026-12-15T02:00:00.000Z');
   });
 
   it('an app Loom did NOT find running (pre-pause Stopped/Paused) is never stopped, whatever its revisions say', async () => {
     const act = await createArmActuator();
     addApp('loom-mcp', { min: 0, revisions: [failedRev('r1', 2)] });
     const snap = snapshotOf('PAUSING', entry('loom-mcp', { prePausePowerState: 'Paused' }));
-    const out = await settleAcaApps(snap, factsOf(await pollPause(snap, act)), act, async () => {}, { armed: true });
+    const out = await settleAcaApps(snap, factsOf(await pollPause(snap, act)), act, entryStoreFor(memIO(snap).io, snap.id), { armed: true });
     expect(out.results).toEqual([]);
     expect(calls).toEqual([]);
   });
@@ -259,7 +461,7 @@ describe('the native stop in the PAUSING poll', () => {
     const act = await createArmActuator();
     addApp('loom-mcp', { min: 0, revisions: [failedRev('r1', 2)] });
     const snap = snapshotOf('PAUSING', entry('loom-mcp'));
-    const out = await settleAcaApps(snap, factsOf(await pollPause(snap, act)), act, async () => {}, { armed: false });
+    const out = await settleAcaApps(snap, factsOf(await pollPause(snap, act)), act, entryStoreFor(memIO(snap).io, snap.id), { armed: false });
     expect(out.results[0].outcome).toBe('held');
     expect(calls).toEqual([]);
   });
@@ -299,7 +501,7 @@ describe('no path can stop the console or a never-pause app', () => {
     addApp('loom-stuck-but-unrecorded', { min: 0, revisions: [failedRev('r1', 2)] });
     addApp('loom-mcp', { min: 0, revisions: [failedRev('r1', 2)] });
     const snap = snapshotOf('PAUSING', entry('loom-mcp'));
-    await settleAcaApps(snap, new Map([...factsOf(await pollPause(snap, act))]), act, async () => {}, { armed: true });
+    await settleAcaApps(snap, new Map([...factsOf(await pollPause(snap, act))]), act, entryStoreFor(memIO(snap).io, snap.id), { armed: true });
     expect(calls).toEqual(['POST loom-mcp/stop']);
   });
 
@@ -411,13 +613,45 @@ describe('an app stopped by the operator BEFORE the pause (minReplicas 1, Stoppe
     expect(run.snapshot.resources[0].prePausePowerState).toBe('Online'); // resume will start it
   });
 
+  it('BLOCKER 1: the operator-stopped re-record needs a FRESH stored entry with no stamp; a poll holding a stale unstamped copy cannot re-record a stamped app', async () => {
+    const act = await createArmActuator();
+    addApp('loom-mcp', { min: 0, runningStatus: 'Stopped', revisions: [failedRev('r1', 0)] });
+    const stale = snapshotOf('PAUSING', entry('loom-mcp')); // what this poll loaded: no stamp
+    const facts = factsOf(await pollPause(stale, act));
+    const m = memIO({ ...stale, resources: [entry('loom-mcp', { nativeStoppedAt: '2026-12-15T01:00:00Z' })] }); // another reader stamped it since
+    const out = await settleAcaApps(stale, facts, act, entryStoreFor(m.io, stale.id), { armed: true });
+    expect(out.results).toEqual([]);
+    expect(m.doc().resources[0].prePausePowerState).toBe('Online');
+    expect(m.doc().resources[0].restoreRangeOnly).toBeUndefined();
+  });
+
+  it('POINT 6: an operator stops an app AFTER Loom set min 0: resume restores its recorded 1/3 range WITHOUT starting it, and the text says so', async () => {
+    const act = await createArmActuator();
+    const app = addApp('loom-mcp', { min: 0, max: 3, runningStatus: 'Stopped', revisions: [failedRev('r1', 0)] }); // Loom PATCHed min 0, then someone stopped it
+    const snap = snapshotOf('PAUSING', entry('loom-mcp'));
+    const m = memIO(snap);
+    const settled = await settleAcaApps(snap, factsOf(await pollPause(snap, act)), act, entryStoreFor(m.io, snap.id), { armed: true });
+    expect(settled.results[0].outcome).toBe('operator-stopped');
+    expect(m.doc().resources[0]).toMatchObject({ prePausePowerState: 'Stopped', restoreRangeOnly: true, scale: { minReplicas: 1, maxReplicas: 3 } });
+    expect(calls).toEqual([]);
+    const resumed = await startResume({ ...m.doc(), state: 'PAUSED' }, act);
+    expect(calls).toEqual(['PATCH loom-mcp {"minReplicas":1,"maxReplicas":3}']); // range restored, NO start
+    expect(resumed.dispatches[0].status).toBe('dispatched');
+    expect(resumed.dispatches[0].detail).toContain('left Stopped (not started)');
+    expect(app.runningStatus).toBe('Stopped');
+    expect(app.min).toBe(1);
+    const poll = await pollResume(resumed.snapshot, act);
+    expect(poll.outcomes[0].confirmation).toBe('confirmed-restored-paused');
+    expect(poll.state).toBe('RUNNING');
+  });
+
   it('PAUSING poll: an app recorded Online that reads Stopped with NO Loom stamp is re-recorded as pre-pause Stopped; a stamped one is not', async () => {
     const act = await createArmActuator();
     addApp('operator', { min: 1, runningStatus: 'Stopped', revisions: [failedRev('r', 0)] });
     addApp('ours', { min: 0, runningStatus: 'Stopped', revisions: [failedRev('r', 0)] });
     const snap = snapshotOf('PAUSING', entry('operator'), entry('ours', { nativeStoppedAt: '2026-12-15T01:00:00Z' }));
     const poll = await pollPause(snap, act);
-    const out = await settleAcaApps(snap, factsOf(poll), act, async () => {}, { armed: true });
+    const out = await settleAcaApps(snap, factsOf(poll), act, entryStoreFor(memIO(snap).io, snap.id), { armed: true });
     expect(out.snapshot.resources.map((r) => [r.name, r.prePausePowerState])).toEqual([['operator', 'Stopped'], ['ours', 'Online']]);
     expect(out.results.map((r) => r.outcome)).toEqual(['operator-stopped']);
     expect(calls).toEqual([]);
