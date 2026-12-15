@@ -1126,7 +1126,7 @@ jobs:
           CAE_NAME=$(az containerapp env list -g "$ADMIN_RG" --subscription "$ADMIN_SUB" \
             --query "[?contains(name,'cae') || contains(name,'loom')].name | [0]" -o tsv 2>/dev/null || true)
           if [ -z "${CAE_NAME:-}" ] || [ "$CAE_NAME" = "None" ]; then
-            echo "::error::No Container App Environment in $ADMIN_RG, so the in-VNET Synapse RBAC grant did not run and the Console identity has no Synapse roles from this run. Deploy the admin plane, then re-run the bootstrap (or dispatch csa-loom-grant-synapse-rbac / gov-synapse-rbac-grant)."
+            echo "Synapse RBAC grant NOT RUN: no Container App Environment in $ADMIN_RG, so the in-VNET Synapse RBAC grant did not run and the Console identity has no Synapse roles from this run. Deploy the admin plane, then re-run the bootstrap (or dispatch csa-loom-grant-synapse-rbac / gov-synapse-rbac-grant)."
             exit 1
           fi
           echo "Console CAE for in-VNET grant: $CAE_NAME"
