@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  AIRFLOW_BICEP_MIN_REPLICAS, BUDGET, HOLD_MAX_MS, HOLD_TAG, classifyAzFailure, classifyStampClusters, clearHold, holdUntil, parseHold,
+  AIRFLOW_BICEP_MIN_REPLICAS, BUDGET, HOLD_MAX_MS, HOLD_TAG, STOPPED_TAG, classifyAirflow, classifyAzFailure, classifyStampClusters, clearHold, holdUntil, parseHold,
   runHourlyCompute, setHold, sqlPoolIdsFromState,
 } from '../hourly-compute.mjs';
 import { runAutopause } from '../autopause.mjs';
@@ -39,6 +39,11 @@ function world(over = {}) {
       { id: AKS2, name: 'aks-lhds-s2', type: 'microsoft.containerservice/managedclusters', resourceGroup: 'rg-csa-loom-health-s2-eastus2', tags: { 'lhds-stamp': 's2' } },
     ],
     airflowMin: 1,
+    airflowStatus: 'Running', // properties.runningStatus
+    airflowRevs: [], // revisions list `value`: default no live replicas
+    airflowStopTakesEffect: true, // false = stop is accepted (202) and nothing changes
+    airflowDrainAfterReads: 0, // >0: replicas drop to 0 after that many revision reads (a slow healthy drain)
+    airflowRevReads: 0,
     airflowRows: [{ id: AIRFLOW_ID, name: 'loom-airflow', tags: { 'loom-estate-id': ESTATE_ID } }],
     plsList: [{ id: PLS_ID, name: 'pls-lhds-fhir-dev01', properties: { provisioningState: 'Succeeded' } }],
     origin: { properties: { sharedPrivateLinkResource: { privateLink: { id: PLS_ID }, requestMessage: MSG } } },
@@ -88,7 +93,17 @@ function world(over = {}) {
       if (base === `${id}/stop`) { w.aks[id] = 'Stopped'; return OKR(null); }
       if (base === `${id}/start`) { w.aks[id] = 'Running'; return OKR(null); }
     }
-    if (base === AIRFLOW_ID && method === 'get') return OKR({ tags: tagsOf(AIRFLOW_ID), properties: { provisioningState: 'Succeeded', template: { scale: { minReplicas: w.airflowMin } } } });
+    if (base === AIRFLOW_ID && method === 'get') return OKR({ tags: tagsOf(AIRFLOW_ID), properties: { provisioningState: 'Succeeded', runningStatus: w.airflowStatus, template: { scale: { minReplicas: w.airflowMin } } } });
+    if (base === `${AIRFLOW_ID}/revisions`) {
+      w.airflowRevReads += 1;
+      if (w.airflowDrainAfterReads > 0 && w.airflowRevReads >= w.airflowDrainAfterReads) w.airflowRevs = w.airflowRevs.map((r) => ({ ...r, properties: { ...r.properties, replicas: 0 } }));
+      return OKR({ value: w.airflowRevs });
+    }
+    if (base === `${AIRFLOW_ID}/stop`) {
+      if (w.airflowStopTakesEffect) { w.airflowStatus = 'Stopped'; w.airflowRevs = w.airflowRevs.map((r) => ({ ...r, properties: { ...r.properties, replicas: 0 } })); }
+      return OKR(null);
+    }
+    if (base === `${AIRFLOW_ID}/start`) { w.airflowStatus = 'Running'; return OKR(null); }
     if (base === AIRFLOW_ID && method === 'patch') { w.airflowMin = body.properties.template.scale.minReplicas; return OKR({}); }
     if (base.endsWith('/providers/Microsoft.Network/privateLinkServices')) return OKR({ value: base.includes(NODE_RG) ? w.plsList : [] });
     if (base.startsWith(FD_ID) && base.includes('/origins/')) return w.origin ? OKR(w.origin) : ERR('Not Found({"error":{"code":"NotFound"}})');
@@ -403,3 +418,106 @@ for (const lane of LANES) {
     }
   });
 }
+
+// ── loom-airflow: the native stop when min 0 cannot drain a failed revision (#5348, #5691) ──────────
+
+const failedRevs = (replicas = 2) => [{ name: 'loom-airflow--bad', properties: { active: true, replicas, runningState: 'ActivationFailed', createdTime: '2026-07-12T10:00:00Z' } }];
+const healthyRevs = (replicas = 2) => [{ name: 'loom-airflow--ok', properties: { active: true, replicas, runningState: 'Running', healthState: 'Healthy' } }];
+/** The airflow calls in order, as `method suffix`, ignoring reads. */
+const airflowSeq = (calls) => calls
+  .filter((c) => c[0] === 'az' && c.includes('--url') && ['post', 'patch'].includes(c[c.indexOf('--method') + 1]))
+  .map((c) => ({ m: c[c.indexOf('--method') + 1], u: c[c.indexOf('--url') + 1].split('?')[0], body: c.includes('--body') ? JSON.parse(c[c.indexOf('--body') + 1]) : null }))
+  .filter((c) => c.u.startsWith(AIRFLOW_ID))
+  .map((c) => `${c.m} ${c.u.slice(AIRFLOW_ID.length) || '/'}${c.body?.operation ? ` ${c.body.operation}` : ''}`);
+
+test('airflow pause: min 0 cannot drain a FAILED revision, so the tag is written, THEN the native stop, and Stopped with 0 replicas is the verified target', async () => {
+  // Breaks if the stop is not sent (replicas stay 2, outcome failed after the budget), if the stamp tag is written after
+  // the stop (order differs), or if the target is still min-only (outcome 'already' before any stop).
+  const wd = world();
+  wd.w.airflowRevs = failedRevs(2);
+  const r = await run('pause', wd);
+  assert.deepEqual(airflowSeq(wd.calls), ['patch /', 'patch /providers/Microsoft.Resources/tags/default Merge', 'post /stop']);
+  assert.equal(wd.w.airflowStatus, 'Stopped');
+  assert.ok(wd.w.tags[AIRFLOW_ID][STOPPED_TAG], 'the stop is recorded on the app');
+  assert.equal(r.item('airflow').outcome, 'done');
+  assert.match(r.item('airflow').detail, /stop \(native\)/);
+});
+
+test('airflow pause: a HEALTHY app draining slowly is waited for and never stopped', async () => {
+  // Breaks if a Running revision with live replicas is treated as stuck: a POST .../stop or a tag write would appear.
+  const wd = world();
+  wd.w.airflowRevs = healthyRevs(2);
+  wd.w.airflowDrainAfterReads = 5; // drains on the 5th revision read, ~2 minutes of 30 s polls
+  const r = await run('pause', wd);
+  assert.deepEqual(airflowSeq(wd.calls), ['patch /']);
+  assert.equal(wd.w.airflowStatus, 'Running');
+  assert.equal(r.item('airflow').outcome, 'done');
+  // And one that NEVER drains fails as not verified; it is still not stopped.
+  const wd2 = world();
+  wd2.w.airflowRevs = healthyRevs(2);
+  const r2 = await run('pause', wd2);
+  assert.equal(r2.item('airflow').outcome, 'failed');
+  assert.match(r2.item('airflow').detail, /NOT verified/);
+  assert.deepEqual(airflowSeq(wd2.calls), ['patch /']);
+});
+
+test('airflow pause: stop ACCEPTED but replicas stay up is a failure ("NOT verified"), never paused, and the stop is sent once', async () => {
+  // Breaks if success is read off the 202: outcome would be done. Or if the stop is re-sent every poll: two POSTs.
+  const wd = world();
+  wd.w.airflowRevs = failedRevs(2);
+  wd.w.airflowStopTakesEffect = false;
+  const r = await run('pause', wd);
+  assert.equal(r.item('airflow').outcome, 'failed');
+  assert.match(r.item('airflow').detail, /NOT verified/);
+  assert.match(r.item('airflow').detail, /stop \(native\) was accepted/);
+  assert.equal(airflowSeq(wd.calls).filter((s) => s === 'post /stop').length, 1);
+});
+
+test('airflow pause: an operator-stopped app (Stopped, min 1, no tag) is already paused: nothing sent', async () => {
+  // Breaks if min alone is read (min 1 -> a scale-in PATCH is sent onto a stopped app).
+  const wd = world();
+  wd.w.airflowStatus = 'Stopped';
+  const r = await run('pause', wd);
+  assert.deepEqual(airflowSeq(wd.calls), []);
+  assert.equal(r.item('airflow').outcome, 'already');
+  assert.match(r.item('airflow').detail, /not stopped by this lane/);
+});
+
+test('airflow resume: an app THIS lane stopped (tagged) is started, then its range restored, then the tag removed', async () => {
+  // Breaks if the start is skipped (the PATCH lands on a Stopped app and the read-back stays Stopped), or the order flips.
+  const wd = world();
+  wd.w.airflowMin = 0;
+  wd.w.airflowStatus = 'Stopped';
+  wd.w.tags[AIRFLOW_ID] = { [STOPPED_TAG]: '2026-12-15T01:00:00.000Z' };
+  const r = await run('resume', wd);
+  assert.deepEqual(airflowSeq(wd.calls), ['post /start', 'patch /', 'patch /providers/Microsoft.Resources/tags/default Delete']);
+  assert.equal(wd.w.airflowMin, AIRFLOW_BICEP_MIN_REPLICAS);
+  assert.equal(wd.w.airflowStatus, 'Running');
+  assert.equal(wd.w.tags[AIRFLOW_ID][STOPPED_TAG], undefined);
+  assert.equal(r.item('airflow').outcome, 'done');
+});
+
+test('airflow resume: an operator-stopped app (Stopped, no tag) stays stopped and the resume does not fail', async () => {
+  // Breaks if Loom starts it (post /start appears) or reports it failed (outcome failed, r.ok false).
+  const wd = world();
+  wd.w.airflowStatus = 'Stopped';
+  wd.w.airflowMin = 1;
+  const r = await run('resume', wd);
+  assert.deepEqual(airflowSeq(wd.calls), []);
+  assert.equal(wd.w.airflowStatus, 'Stopped');
+  assert.equal(r.item('airflow').outcome, 'already');
+  assert.match(r.item('airflow').detail, /operator stopped it/);
+});
+
+test('classifyAirflow: the stuck / draining split is decided by the ACTIVE revisions only', () => {
+  // Breaks if an inactive failed revision, or a mix of failed and running, reads as stuck.
+  const app = { properties: { provisioningState: 'Succeeded', runningStatus: 'Running', template: { scale: { minReplicas: 0 } } } };
+  assert.equal(classifyAirflow(app, failedRevs(2), 0).state, 'stuck');
+  assert.equal(classifyAirflow(app, healthyRevs(2), 0).state, 'draining');
+  assert.equal(classifyAirflow(app, [...failedRevs(1), ...healthyRevs(1)], 0).state, 'draining');
+  const inactiveFailed = [{ name: 'old', properties: { active: false, replicas: 0, runningState: 'ActivationFailed' } }, ...healthyRevs(2)];
+  assert.equal(classifyAirflow(app, inactiveFailed, 0).state, 'draining');
+  assert.equal(classifyAirflow(app, [], 0).state, 'min=0');
+  assert.equal(classifyAirflow({ properties: { ...app.properties, template: { scale: { minReplicas: 1 } } } }, [], 0).state, 'other');
+  assert.equal(classifyAirflow({ properties: { ...app.properties, provisioningState: 'InProgress' } }, [], 0).state, 'InProgress');
+});

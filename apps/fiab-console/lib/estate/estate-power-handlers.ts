@@ -65,6 +65,7 @@ import { applyReassert, reassertAutoRestarted } from '@/lib/estate/pause-reasser
 import { resumeHoldsChanged } from '@/lib/estate/pause-resume';
 import { discardPauseProgress, withIncrementalSnapshot } from '@/lib/estate/pause-incremental';
 import { reconcilePreviousSnapshot } from '@/lib/estate/pause-carry-forward';
+import { settleAcaApps, type SettleResult } from '@/lib/estate/pause-aca-stop';
 import { loadPipelineActivity } from '@/lib/estate/estate-pipeline-activity';
 import type { EstatePowerStatus } from '@/lib/estate/estate-power-contract';
 import { resolveReadVerdict, type EstatePauseSnapshot } from '@/lib/estate/pause-state';
@@ -247,7 +248,7 @@ async function computeStateFields(
   actuator: EstateActuator,
   opts?: { pipelineActivity?: boolean },
 ): Promise<Record<string, unknown>> {
-  const snapshot = await loadPauseSnapshot(tenantId).catch(() => null);
+  let snapshot = await loadPauseSnapshot(tenantId).catch(() => null);
   const power = await buildPowerStatus(tenantId, snapshot, { pipelineActivity: opts?.pipelineActivity === true });
 
   // No snapshot, or a snapshot that says the estate is up -> show the preview.
@@ -257,7 +258,21 @@ async function computeStateFields(
   }
 
   if (snapshot.state === 'PAUSING' || snapshot.state === 'PAUSED') {
-    const polled = await pollPause(snapshot, actuator);
+    let polled = await pollPause(snapshot, actuator);
+    // #5348: a PAUSING estate whose Container App cannot drain (every active revision failed) is
+    // unstuck by the native stop, and an app stopped outside Loom is re-recorded as such. Both
+    // persist the snapshot first; a PAUSED estate is never touched here.
+    let nativeStops: SettleResult['results'] = [];
+    if (snapshot.state === 'PAUSING') {
+      const facts = new Map(polled.progress.flatMap((p) => (p.aca ? [[p.resourceId.toLowerCase(), p.aca] as const] : [])));
+      const settled = await settleAcaApps(snapshot, facts, actuator, savePauseSnapshot, { armed: estatePauseEnabled() });
+      nativeStops = settled.results;
+      if (settled.changed) {
+        snapshot = settled.snapshot;
+        // The re-recorded entries change what "settled" means: re-judge them.
+        if (settled.results.some((r) => r.outcome === 'operator-stopped')) polled = await pollPause(snapshot, actuator);
+      }
+    }
     // #5099 phase B - Azure restarts a stopped PostgreSQL (7 d) / MySQL (30 d) flexible server on
     // its own. The estate stays PAUSED (drift is a report, never a state change); the idle
     // auto-pause lane, which reads this state every 30 min, re-stops it. Only that lane, only
@@ -282,6 +297,7 @@ async function computeStateFields(
       drifted: poll.drifted,
       driftedResources: poll.driftedResources,
       reassert,
+      nativeStops,
       reason: poll.reason,
       resources: snapshot.resources,
       typicalResumeSeconds: TYPICAL_RESUME_SECONDS,

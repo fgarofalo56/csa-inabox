@@ -451,6 +451,13 @@ export interface PausedResourceSnapshot {
    * Optional and additive; absent = the verb was accepted.
    */
   pauseFailed?: string;
+  /**
+   * Container Apps (#5348): ISO instant Loom sent the native `stop` verb to this app, recorded
+   * (and persisted) BEFORE the verb. Present means Loom stopped it, so resume `start`s it. Absent
+   * on a `Stopped` app means somebody else did, and Loom never starts what it did not stop.
+   * Optional and additive, like `scale`.
+   */
+  nativeStoppedAt?: string;
 }
 
 /**

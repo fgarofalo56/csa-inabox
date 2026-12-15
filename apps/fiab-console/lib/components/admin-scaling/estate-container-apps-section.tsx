@@ -33,6 +33,7 @@ const STATE_BADGE: Record<string, { label: string; color: 'success' | 'informati
   exempt: { label: 'exempt', color: 'informative' },
   'held-out': { label: 'never paused', color: 'warning' },
   'already-zero': { label: 'already scales to zero', color: 'subtle' },
+  'already-stopped': { label: 'already stopped (left stopped)', color: 'subtle' },
   'not-owned': { label: 'not tagged for this estate', color: 'subtle' },
   'scale-unknown': { label: 'scale range unknown', color: 'warning' },
   'opted-out': { label: 'opted out (global)', color: 'informative' },
