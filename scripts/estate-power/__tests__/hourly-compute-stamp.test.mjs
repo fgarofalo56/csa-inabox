@@ -286,3 +286,37 @@ test('an exempt (or production) stamp AKS leaves the gateway and PostgreSQL alon
     assert.equal(r.ok, true);
   }
 });
+
+test('resume: a failed dependents read must NOT start the AKS (only the pause direction was covered before)', async () => {
+  // Breaks if an unreadable gateway/PostgreSQL set is treated as "none": order would contain start:aks and ok would be true.
+  const s = stamp({ aks: 'Stopped', gw: 'Stopped', pg: 'Stopped', pgr: 'Stopped', depGraphFails: true });
+  const r = await run('resume', s);
+  assert.deepEqual(s.w.order, [], 'nothing is started when the stamp dependents are not established');
+  assert.equal(r.item('stamp-deps').outcome, 'failed');
+  assert.equal(r.item('aks').outcome, 'failed');
+  assert.match(r.item('aks').detail, /could not be discovered/);
+  assert.equal(r.ok, false);
+});
+
+test('pause: a gateway and PostgreSQL with NO AKS row are left running and the output says why (mid-greenfield deploy)', async () => {
+  // Breaks if dependents-only stamps are stopped on their own tags: order would be [stop:gw, stop:pg, stop:pgr].
+  const s = stamp({ aksRows: [] });
+  const r = await run('pause', s);
+  assert.deepEqual(s.w.order, []);
+  for (const n of ['agw-lhds-dev01', 'pg-lhds-dev01', 'pg-lhds-dev01-r1']) {
+    const i = r.items.find((x) => x.name === n);
+    assert.equal(i.outcome, 'held', n);
+    assert.match(i.detail, /no stamp AKS was found/);
+  }
+  assert.equal(r.ok, true);
+});
+
+test('setHold --ensure-running prints "0 dependents found" when the read succeeds and returns nothing', async () => {
+  // Breaks if the empty result is silent: the line would be absent from the output.
+  const s = stamp({ aks: 'Stopped', depRows: [] });
+  const clock = fakeClock();
+  const r = await setHold({ id: AKS, minutes: 60, ensureRunning: true }, { spawn: s.spawn, sleep: clock.sleep, now: clock.now });
+  assert.equal(r.ok, true, r.lines.join('\n'));
+  assert.ok(r.lines.some((l) => /^0 stamp dependents found in rg-csa-loom-health-dev01-centralus/.test(l)), r.lines.join('\n'));
+  assert.deepEqual(s.w.order, ['start:aks']);
+});

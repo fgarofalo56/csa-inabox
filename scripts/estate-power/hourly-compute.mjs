@@ -465,6 +465,11 @@ async function runStamp(ctx, action, stamp) {
   };
 
   if (action === 'pause') {
+    if (stamp.aks.length === 0) {
+      // No AKS row: there is no hold to read and no proof the stamp is not mid-deploy. Leave them running.
+      skipAll('no stamp AKS was found in this resource group, so there is no hold to read (a greenfield deploy may be in progress); the gateway and PostgreSQL were left running.', 'held');
+      return items;
+    }
     let blocked = '';
     let blockedOutcome = 'failed';
     for (const c of stamp.aks) {
@@ -487,7 +492,9 @@ async function runStamp(ctx, action, stamp) {
   }
 
   const results = await runDeps();
-  const failedDep = results.find((r) => !okOutcome(r.outcome));
+  const failedDep = stamp.depsUnreadable
+    ? { detail: 'the stamp gateway and PostgreSQL could not be discovered, so they are not verified up' }
+    : results.find((r) => !okOutcome(r.outcome));
   for (const c of stamp.aks) {
     if (failedDep) {
       push('aks', c.name, { outcome: 'failed', detail: `${c.name} was NOT started: a stamp dependency is not verified up (${failedDep.detail}). Starting the cluster against a down database or gateway would only fail its probes later.` });
@@ -514,6 +521,7 @@ export async function bringStampUp(ctx, aksId) {
     const q = await graphQuery(ctx, stampDependentsQuery(rg.toLowerCase()), `the gateway and PostgreSQL of ${rg}`);
     if (!q.ok) { lines.push(`ERROR: ${q.message}. The stamp's gateway and PostgreSQL are NOT verified up; the cluster was not started.`); return { ok: false, lines }; }
     deps = classifyStampDependents(q.rows);
+    if (deps.act.length + deps.held.length === 0) lines.push(`0 stamp dependents found in ${rg} (Resource Graph read, not assumed): no gateway or PostgreSQL server to bring up before the cluster.`);
   }
   for (const d of dependentOrder(deps.act, 'resume')) {
     const r = await stampDependent(ctx, d, 'resume');
@@ -685,6 +693,7 @@ export async function runHourlyCompute(args, deps = {}) {
     for (const h of held) stampOf(parseArmId(h.id).rg).heldAks.push(h);
     for (const d of depRows.act) stampOf(d.rg).deps.act.push(d);
     for (const d of depRows.held) stampOf(d.rg).deps.held.push(d);
+    for (const stamp of stamps.values()) stamp.depsUnreadable = !depFound.ok;
     for (const stamp of stamps.values()) items.push(...(await runStamp(ctx, action, stamp)));
     if (depFound.ok && depRows.act.length + depRows.held.length === 0 && stamps.size > 0) {
       items.push({ kind: 'stamp-deps', name: '-', outcome: 'not-applicable', detail: `no Application Gateway or PostgreSQL flexible server in a ${STAMP_RG_PREFIX}* resource group carries the ${STAMP_TAG} tag (Resource Graph read, not assumed).` });
