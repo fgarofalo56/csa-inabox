@@ -451,6 +451,19 @@ export interface PausedResourceSnapshot {
    * Optional and additive; absent = the verb was accepted.
    */
   pauseFailed?: string;
+  /**
+   * Container Apps (#5348): ISO instant Loom sent the native `stop` verb to this app, recorded
+   * (and persisted) BEFORE the verb. Present means Loom stopped it, so resume `start`s it. Absent
+   * on a `Stopped` app means somebody else did, and Loom never starts what it did not stop.
+   * Optional and additive, like `scale`.
+   */
+  nativeStoppedAt?: string;
+  /**
+   * Container Apps (#5348): Loom scaled this app to 0, then SOMEONE ELSE stopped it (it reads Stopped with no
+   * `nativeStoppedAt`). It is re-recorded pre-pause `Stopped` so resume never starts it, and this flag makes
+   * resume still restore the recorded min/max range WITHOUT starting it.
+   */
+  restoreRangeOnly?: boolean;
 }
 
 /**

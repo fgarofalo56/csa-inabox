@@ -145,6 +145,12 @@ export async function startResume(
     // Restore TO the pre-pause state. Something that was already stopped when
     // Loom found it stays stopped — resuming it would be Loom starting a
     // resource nobody asked it to start.
+    if (!isRunningState(entry.prePausePowerState) && entry.restoreRangeOnly) {
+      // #5348: Loom scaled it to 0, then someone stopped it. Restore the range; never start it.
+      const result = await actuator.resume(entry);
+      dispatches.push({ resourceId: entry.resourceId, name: entry.name, status: result.ok ? 'dispatched' : 'failed', detail: result.detail, ...(result.error ? { error: result.error } : {}) });
+      continue;
+    }
     if (!isRunningState(entry.prePausePowerState)) {
       dispatches.push({
         resourceId: entry.resourceId,

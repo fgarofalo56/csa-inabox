@@ -33,6 +33,25 @@ const loadPauseSnapshot = vi.fn(async () => null as unknown);
 const savePauseSnapshot = vi.fn(async (_s?: unknown) => {});
 const resolveDeployManifest = vi.fn();
 const createManifestTagReader = vi.fn();
+// The poll/resume writes are conditional (pause-snapshot-cas). Back that io with the same load/save mocks, so each
+// stored write still lands on `savePauseSnapshot`, and nothing falls back to an unconditional upsert.
+vi.mock('@/lib/estate/pause-snapshot-cas', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@/lib/estate/pause-snapshot-cas')>();
+  return {
+    ...real,
+    cosmosSnapshotIO: () => ({
+      read: async () => {
+        const s = await loadPauseSnapshot();
+        return s ? { snapshot: s as any, etag: '1' } : null;
+      },
+      replace: async (s: unknown) => {
+        await savePauseSnapshot(s);
+        return 'ok' as const;
+      },
+    }),
+  };
+});
+
 vi.mock('@/lib/estate/pause-orchestrator', async (importOriginal) => {
   const real = await importOriginal<typeof import('@/lib/estate/pause-orchestrator')>();
   return {

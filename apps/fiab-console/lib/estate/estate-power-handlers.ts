@@ -65,6 +65,8 @@ import { applyReassert, reassertAutoRestarted } from '@/lib/estate/pause-reasser
 import { resumeHoldsChanged } from '@/lib/estate/pause-resume';
 import { discardPauseProgress, withIncrementalSnapshot } from '@/lib/estate/pause-incremental';
 import { reconcilePreviousSnapshot } from '@/lib/estate/pause-carry-forward';
+import { entryStoreFor, settleAcaApps, type SettleResult } from '@/lib/estate/pause-aca-stop';
+import { cosmosSnapshotIO, promotePausing, saveResumeMerged } from '@/lib/estate/pause-snapshot-cas';
 import { loadPipelineActivity } from '@/lib/estate/estate-pipeline-activity';
 import type { EstatePowerStatus } from '@/lib/estate/estate-power-contract';
 import { resolveReadVerdict, type EstatePauseSnapshot } from '@/lib/estate/pause-state';
@@ -237,7 +239,7 @@ export async function handleStateRead(caller: EstateCaller, opts?: { pipelineAct
   // is cached; pause/resume clear it.
   const fields = await cachedStateRead(
     `${tenantId}|${opts?.pipelineActivity === true ? 'pipeline' : 'std'}`,
-    async () => ({ cacheable: true, value: await computeStateFields(tenantId, actuator, opts) }),
+    async () => ({ cacheable: true, value: await computeStateFields(tenantId, actuator, opts, caller) }),
   );
   return apiOk(fields);
 }
@@ -245,9 +247,10 @@ export async function handleStateRead(caller: EstateCaller, opts?: { pipelineAct
 async function computeStateFields(
   tenantId: string,
   actuator: EstateActuator,
-  opts?: { pipelineActivity?: boolean },
+  opts: { pipelineActivity?: boolean } | undefined,
+  caller: EstateCaller,
 ): Promise<Record<string, unknown>> {
-  const snapshot = await loadPauseSnapshot(tenantId).catch(() => null);
+  let snapshot = await loadPauseSnapshot(tenantId).catch(() => null);
   const power = await buildPowerStatus(tenantId, snapshot, { pipelineActivity: opts?.pipelineActivity === true });
 
   // No snapshot, or a snapshot that says the estate is up -> show the preview.
@@ -257,7 +260,27 @@ async function computeStateFields(
   }
 
   if (snapshot.state === 'PAUSING' || snapshot.state === 'PAUSED') {
-    const polled = await pollPause(snapshot, actuator);
+    let polled = await pollPause(snapshot, actuator);
+    // #5348: THIS READ CAN SEND ONE VERB. A PAUSING estate whose Container App cannot drain (every active
+    // revision failed for 10+ minutes) is unstuck by the native stop (only when the pause is armed), and an app
+    // stopped outside Loom is re-recorded as such. Every write is a conditional (etag) write of the one entry
+    // against the FRESH stored snapshot (./pause-snapshot-cas); a PAUSED estate is never touched here.
+    let nativeStops: SettleResult['results'] = [];
+    const io = cosmosSnapshotIO(tenantId);
+    if (snapshot.state === 'PAUSING') {
+      const facts = new Map(polled.progress.flatMap((p) => (p.aca ? [[p.resourceId.toLowerCase(), p.aca] as const] : [])));
+      const settled = await settleAcaApps(snapshot, facts, actuator, entryStoreFor(io, snapshot.id), { armed: estatePauseEnabled() });
+      nativeStops = settled.results;
+      for (const r of settled.results) {
+        if (r.outcome === 'held' && !estatePauseEnabled()) continue;
+        await audit(caller, `estate-pause.native-stop.${r.outcome}`, { estateId: snapshot.estateId, snapshotId: snapshot.id, resourceId: r.resourceId, name: r.name, detail: r.detail.slice(0, 400) });
+      }
+      if (settled.changed) {
+        snapshot = settled.snapshot;
+        // The re-recorded entries change what "settled" means: re-judge them.
+        if (settled.results.some((r) => r.outcome === 'operator-stopped')) polled = await pollPause(snapshot, actuator);
+      }
+    }
     // #5099 phase B - Azure restarts a stopped PostgreSQL (7 d) / MySQL (30 d) flexible server on
     // its own. The estate stays PAUSED (drift is a report, never a state change); the idle
     // auto-pause lane, which reads this state every 30 min, re-stops it. Only that lane, only
@@ -266,9 +289,24 @@ async function computeStateFields(
       snapshot.state === 'PAUSED' && polled.drifted && opts?.pipelineActivity === true && estatePauseEnabled()
         ? await reassertAutoRestarted(snapshot, polled, actuator)
         : [];
-    const poll = applyReassert(polled, reassert);
+    let poll = applyReassert(polled, reassert);
     if (poll.state !== snapshot.state) {
-      await savePauseSnapshot(applyPausePoll(snapshot, poll)).catch(() => {});
+      if (snapshot.state === 'PAUSING' && poll.state === 'PAUSED') {
+        // Promote the FRESH stored document, only while it is still this PAUSING snapshot: a resume (or another
+        // reader's stamp) that landed during the poll must not be overwritten by this poll's older copy.
+        // On ANY non-ok result nothing is written (an upsert of this poll's older copy could overwrite a RESUMING
+        // snapshot or another reader's stamp) and the response does not claim a PAUSED it did not store.
+        const p = await promotePausing(io, snapshot.id);
+        if (!p.ok) {
+          poll = {
+            ...poll,
+            state: snapshot.state,
+            reason: `${poll.reason} The PAUSED verdict was NOT stored (${p.reason}: ${p.detail}), so the estate stays ${snapshot.state}; the next read retries.`,
+          };
+        }
+      } else {
+        await savePauseSnapshot(applyPausePoll(snapshot, poll)).catch(() => {});
+      }
     }
     return {
       state: poll.state,
@@ -282,6 +320,7 @@ async function computeStateFields(
       drifted: poll.drifted,
       driftedResources: poll.driftedResources,
       reassert,
+      nativeStops,
       reason: poll.reason,
       resources: snapshot.resources,
       typicalResumeSeconds: TYPICAL_RESUME_SECONDS,
@@ -850,7 +889,25 @@ async function resumePostImpl(caller: EstateCaller) {
   });
 
   const run = await startResume(snapshot, actuator);
-  await savePauseSnapshot(run.snapshot);
+  // The dispatch took minutes; a poll may have stamped an entry meanwhile. Merge those in under an etag.
+  // Never upsert an unmerged snapshot: it could erase a stamp recorded since the load. If the merged write cannot
+  // be stored the stored state stays PAUSING/PAUSED (a retried resume is legal from both and idempotent: it starts
+  // only an app that reads Stopped and restores only a range that differs), so say exactly that.
+  const saved = await saveResumeMerged(cosmosSnapshotIO(tenantId), run.snapshot).catch((e: unknown) => ({
+    ok: false as const,
+    merged: run.snapshot,
+    detail: e instanceof Error ? e.message.slice(0, 200) : String(e),
+  }));
+  if (!saved.ok) {
+    await audit(caller, 'estate-resume.unrecorded', { estateId: snapshot.estateId, snapshotId: snapshot.id, detail: saved.detail ?? null });
+    return apiError(
+      'The resume requests WERE sent (apps may be starting), but the RESUMING state could not be recorded '
+        + `(${saved.detail ?? 'unknown reason'}). The estate still reads ${snapshot.state}. Retry the resume: it is safe to repeat, `
+        + 'it only starts what is still stopped.',
+      503,
+      { dispatches: run.dispatches.map((d) => ({ resourceId: d.resourceId, name: d.name, status: d.status })), storedState: snapshot.state },
+    );
+  }
 
   const failed = run.dispatches.filter((d) => d.status === 'failed');
   const byId = new Map(snapshot.resources.map((r) => [r.resourceId, r]));

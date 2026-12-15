@@ -36,6 +36,7 @@ import { pausableTypeSpec, type PauseCandidate } from './pause-inventory';
 import { containerAppPauseGuard, isConsumptionPlanSku } from './pause-guards';
 import { createPhaseBVerbs, isPhaseBType, normalizePhaseBPowerState, phaseBPowerRaw } from './pause-actuator-phase-b';
 import { ESTATE_READ_RETRY, isThrottleError, shortCircuitedError } from './pause-throttle';
+import { acaPowerWord, isAcaStopped, nativeStopDecision, summariseAcaRevisions, type AcaFacts } from './pause-aca-stop';
 
 // ---------------------------------------------------------------------------
 // The injected actuator
@@ -60,6 +61,12 @@ export interface ActuatorResult {
    * as 'skipped' and does not record it in the snapshot. `detail` carries the reason.
    */
   held?: boolean;
+  /**
+   * True ONLY when the verb was definitely not processed (a guard held it, or ARM answered a 4xx that proves
+   * rejection). Absent on a thrown/lost response: the verb may have been accepted. Callers that recorded
+   * "Loom sent it" before the verb undo that record only when this is true.
+   */
+  notSent?: boolean;
 }
 
 /** An AUTHORITATIVE ARM read: power state + the SKU/replica facts resume needs. */
@@ -90,6 +97,8 @@ export interface PowerRead {
    * unreadable plan leaves a site unconfirmed (fail safe) rather than settled.
    */
   consumptionPlan?: boolean;
+  /** Container Apps only (#5348): runningStatus + revision facts behind the power word. */
+  aca?: AcaFacts;
 }
 
 /** Whether the resource can actually SERVE, as opposed to reporting a state. */
@@ -123,6 +132,11 @@ export interface EstateActuator {
   pause(candidate: PauseCandidate, entry?: PausedResourceSnapshot): Promise<ActuatorResult>;
   /** The native resume/start verb. */
   resume(entry: PausedResourceSnapshot): Promise<ActuatorResult>;
+  /**
+   * Container Apps only (#5348): the native `stop` for an app whose scale-to-zero cannot take
+   * effect because its only active revisions are failed. Re-guards and re-decides at act time.
+   */
+  stop?(entry: PausedResourceSnapshot): Promise<ActuatorResult>;
   /** A REAL data-plane round-trip. `probed:false` when none is wired. */
   probeServable(entry: PausedResourceSnapshot): Promise<ServabilityProbe>;
 }
@@ -182,6 +196,7 @@ export function normalizePowerState(resourceType: string, raw: unknown): EstateP
       // scaling = min 0 but replicas still running).
       if (s === 'online') return 'Online';
       if (s === 'paused') return 'Paused';
+      if (s === 'stopped') return 'Stopped'; // runningStatus Stopped with 0 replicas (./pause-aca-stop)
       if (s === 'scaling') return 'Scaling';
       return 'Unknown';
     case 'microsoft.streamanalytics/streamingjobs':
@@ -248,15 +263,9 @@ export function dbxWorkspacePowerWord(states: readonly string[]): string {
 interface AcaBody {
   properties?: {
     provisioningState?: string;
+    runningStatus?: string;
     template?: { scale?: { minReplicas?: number; maxReplicas?: number } };
   };
-}
-
-/** Compute the Container App power vocabulary from min replicas + live replicas. */
-function acaPowerWord(minReplicas: number | undefined, liveReplicas: number): string {
-  if (typeof minReplicas !== 'number') return '';
-  if (minReplicas > 0) return 'online';
-  return liveReplicas === 0 ? 'paused' : 'scaling';
 }
 
 /**
@@ -567,21 +576,28 @@ export async function createArmActuator(): Promise<EstateActuator> {
    */
   const readContainerAppPower = async (resourceId: string, version: string): Promise<PowerRead> => {
     const app = await stateGet<AcaBody>(`${resourceId}?api-version=${version}`);
-    const revs = await stateGet<{ value?: Array<{ properties?: { active?: boolean; replicas?: number } }> }>(
+    const revs = await stateGet<{ value?: Array<{ name?: string; properties?: Record<string, unknown> }> }>(
       `${resourceId}/revisions?api-version=${version}`,
     );
-    const live = (revs?.value ?? []).reduce(
-      (n, r) => n + (typeof r?.properties?.replicas === 'number' ? r.properties.replicas : 0),
-      0,
-    );
+    const sum = summariseAcaRevisions(revs?.value ?? []);
+    const live = sum.live;
     const min = app?.properties?.template?.scale?.minReplicas;
     const max = app?.properties?.template?.scale?.maxReplicas;
+    const runningStatus = typeof app?.properties?.runningStatus === 'string' ? app.properties.runningStatus : undefined;
     return {
       reading: armPowerReading({
         resourceId,
-        powerState: normalizePowerState('microsoft.app/containerapps', acaPowerWord(min, live)),
+        powerState: normalizePowerState('microsoft.app/containerapps', acaPowerWord(min, live, runningStatus)),
         armApiVersion: version,
       }),
+      aca: {
+        ...(runningStatus !== undefined ? { runningStatus } : {}),
+        ...(typeof min === 'number' ? { minReplicas: min } : {}),
+        live,
+        stuck: sum.stuck,
+        failedRevisions: sum.failedRevisions,
+        ...(sum.failingSince ? { failingSince: sum.failingSince } : {}),
+      },
       scale: {
         ...(typeof min === 'number' ? { minReplicas: min } : {}),
         ...(typeof max === 'number' ? { maxReplicas: max } : {}),
@@ -600,6 +616,57 @@ export async function createArmActuator(): Promise<EstateActuator> {
     const app = await armGet<AcaBody>(`${resourceId}?api-version=${version}`);
     return app?.properties?.template?.scale ?? {};
   };
+
+  /**
+   * #5348: the native `stop` for an app whose scale-to-zero cannot take effect (every active
+   * revision failed, so the single-mode replacement never becomes ready). Called only by the
+   * state poll's `settleAcaApps`, which has already persisted `entry.nativeStoppedAt`.
+   * Re-checks, at act time and on fresh reads: the console/never-pause guard (fresh tags) and
+   * the full `nativeStopDecision` (a healthy revision since appeared => nothing is sent).
+   */
+  const stopContainerApp = async (entry: PausedResourceSnapshot): Promise<ActuatorResult> => {
+    const type = entry.resourceType.toLowerCase();
+    if (type !== 'microsoft.app/containerapps') {
+      return { ok: false, detail: `${entry.name} is type ${type}; the native stop is for Container Apps only.`, error: `unsupported-type:${type}` };
+    }
+    try {
+      assertActuationTarget(entry);
+      const version = apiVersion(type);
+      const guard = containerAppPauseGuard(
+        { name: entry.name, tags: await readTags(entry.resourceId) },
+        process.env.CONTAINER_APP_NAME,
+      );
+      if (!guard.eligible) return { ok: false, held: true, notSent: true, detail: guard.reason, error: 'aca-console-guard' };
+      const fresh = await readContainerAppPower(entry.resourceId, version);
+      // The stamp this call was made under is not a reason to refuse itself: judge as if unstamped.
+      const { nativeStoppedAt: _stamp, ...unstamped } = entry;
+      const d = nativeStopDecision(unstamped, fresh.aca, Date.now());
+      if (!d.stop) return { ok: false, held: true, notSent: true, detail: `Not stopped: ${d.reason}.`, error: 'aca-stop-not-warranted' };
+      await armPost(`${entry.resourceId}/stop?api-version=${version}`);
+      return {
+        ok: true,
+        detail:
+          `ARM accepted the native stop of Container App ${entry.name}: ${d.reason}. It is NOT counted paused until a read `
+          + 'reports runningStatus Stopped with 0 replicas (about 20 s).',
+      };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      // Only a 4xx (not 408, a timeout) proves ARM did not process the stop. A lost response, a 5xx or a throw may have been accepted.
+      const status = Number(/ failed (\d{3})\b/.exec(message)?.[1] ?? 0);
+      const rejected = status >= 400 && status < 500 && status !== 408;
+      return {
+        ok: false,
+        ...(rejected ? { notSent: true } : {}),
+        detail: rejected
+          ? `The native stop of ${entry.name} was REJECTED by ARM (${status}).`
+          : `The native stop of ${entry.name} FAILED without a confirmed answer (${message.slice(0, 120)}); ARM may have accepted it. Loom's record that it sent a stop is kept so a resume starts the app if it did stop.`,
+        error: message,
+      };
+    }
+  };
+
+  /** Bounded wait for `start` to take the app out of Stopped. Reads are single-shot (act-time). */
+  const ACA_START_WAIT = { attempts: 8, delayMs: 3000 };
 
   /** Container App pause: record-free here (the snapshot already holds the range). */
   const pauseContainerApp = async (resource: { resourceId: string; name: string }): Promise<ActuatorResult> => {
@@ -656,6 +723,42 @@ export async function createArmActuator(): Promise<EstateActuator> {
           + 'Set minReplicas/maxReplicas on the app by hand (Container Apps > Scale and replicas).',
         error: 'aca-no-recorded-scale',
       };
+    }
+    // #5348: an app Loom stopped (entry.nativeStoppedAt) is started FIRST, then its range restored.
+    // An app that reads Stopped with no such record was stopped by someone else: Loom does not
+    // start it, and says so rather than patching a range onto a stopped app.
+    const status = (await armGet<AcaBody>(`${entry.resourceId}?api-version=${version}`))?.properties?.runningStatus;
+    if (isAcaStopped(status)) {
+      if (!entry.nativeStoppedAt && entry.restoreRangeOnly) {
+        // Loom scaled it to 0, then someone stopped it: restore the recorded range, do NOT start it.
+        await patchAcaScale(entry.resourceId, version, min, max);
+        const back = await readAcaScale(entry.resourceId, version);
+        return back.minReplicas === min && back.maxReplicas === max
+          ? { ok: true, detail: `Container App ${entry.name} was stopped outside Loom after the pause; its range was restored to ${min}/${max} and it was left Stopped (not started).` }
+          : { ok: false, detail: `A read-back of ${entry.name} reports ${String(back.minReplicas)}/${String(back.maxReplicas)}, not the recorded ${min}/${max}. It was left Stopped.`, error: `aca-readback-mismatch:${String(back.minReplicas)}/${String(back.maxReplicas)}` };
+      }
+      if (!entry.nativeStoppedAt) {
+        return {
+          ok: false,
+          detail:
+            `Container App ${entry.name} reads Stopped, and the snapshot has no record that Loom stopped it, so it was stopped outside `
+            + 'Loom and Loom will not start it. Start it yourself (Container Apps > Start) or leave it stopped.',
+          error: 'aca-stopped-not-by-loom',
+        };
+      }
+      await armPost(`${entry.resourceId}/start?api-version=${version}`);
+      let now: string | undefined = status;
+      for (let i = 0; i < ACA_START_WAIT.attempts && isAcaStopped(now); i += 1) {
+        if (i > 0) await new Promise((r) => setTimeout(r, ACA_START_WAIT.delayMs));
+        now = (await armGet<AcaBody>(`${entry.resourceId}?api-version=${version}`))?.properties?.runningStatus;
+      }
+      if (isAcaStopped(now)) {
+        return {
+          ok: false,
+          detail: `ARM accepted the start of ${entry.name} but a read-back still reports runningStatus Stopped after ${ACA_START_WAIT.attempts} reads. Its range was NOT restored.`,
+          error: 'aca-start-not-confirmed',
+        };
+      }
     }
     const current = await readAcaScale(entry.resourceId, version);
     if (current.minReplicas !== min || current.maxReplicas !== max) {
@@ -1076,7 +1179,7 @@ export async function createArmActuator(): Promise<EstateActuator> {
     }
   };
 
-  return { readTags, readPower, pause, resume, probeServable };
+  return { readTags, readPower, pause, resume, stop: stopContainerApp, probeServable };
 }
 
 /**

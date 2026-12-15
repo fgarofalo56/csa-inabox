@@ -89,6 +89,7 @@ import {
   type PauseScope,
 } from './pause-inventory';
 import { isStillStopped, mergeCarriedChildren } from './pause-carry-forward';
+import { acaStateSuffix, type AcaFacts } from './pause-aca-stop';
 import { assertNoFalseGreen } from './capacity-preflight';
 import { holdStateForThrottle, throttledDetail, throttleHoldReason } from './pause-throttle';
 import { CONSUMPTION_PLAN_REASON, dbActGuard, guardedTierType, isConsumerType, isDbTierType, tierPauseGuard } from './pause-guards';
@@ -731,6 +732,8 @@ export interface ResourceProgress {
   detail: string;
   /** Pause only (#5111): settled as a no-op - nothing was stopped, so it must not read "Stopped". */
   noop?: boolean;
+  /** Container Apps (#5348): the runningStatus / failed-revision facts behind `powerState`. */
+  aca?: AcaFacts;
   /**
    * Resume only (#5348): ARM POSITIVELY reports the resource does not exist
    * (`confirmed-absent`). It is dropped from the verdict, so `phase` is 'done' (nothing
@@ -814,6 +817,7 @@ export async function pollPause(
       atExpectedState: settled,
       phase: settled ? 'done' : state === 'Unknown' ? 'unknown' : 'in-flight',
       ...(consumptionNoop ? { noop: true } : {}),
+      ...(power.aca ? { aca: power.aca } : {}),
       detail: power.reading
         ? consumptionNoop
           // R7: say what is true. It is NOT stopped - it reads `state` and was never stopped.
@@ -822,7 +826,7 @@ export async function pollPause(
           ? `ARM reports ${entry.name} is ${state}, but this estate is PAUSED. Something restarted it `
             + 'out of band. Loom has NOT re-paused it — the invariant reconciler that would (PRP W6) '
             + 'is not built yet.'
-          : `ARM reports ${entry.name} is ${state}.`
+          : `ARM reports ${entry.name} is ${state}.${acaStateSuffix(entry.name, power.aca, Date.now(), entry.nativeStoppedAt)}`
         : power.throttled
           ? throttledDetail(entry.name, power.error, 'it stopped')
           : `Could not read the ARM power state of ${entry.name}`

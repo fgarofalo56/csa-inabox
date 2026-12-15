@@ -16,7 +16,10 @@
  *      resource, what a resume might not get back.
  *
  * SAFE TO CALL ON PAGE LOAD. It performs ARM GETs and (on a resume poll) a
- * cheap data-plane query. It issues no pause or resume verb, ever.
+ * cheap data-plane query. It issues no pause or resume verb, with ONE exception (#5348): while the estate is PAUSING
+ * and the pause is armed (LOOM_ESTATE_PAUSE_ENABLED) it may send the native Container App `stop` to an app whose only
+ * active revisions have been Failed/ActivationFailed for 10+ minutes, recording it first (see pause-aca-stop.ts) and
+ * writing an `estate-pause.native-stop.*` audit event.
  *
  * Authorization is `withTenantAdmin` from the route toolkit, NOT an inline
  * check. The wrapper takes the handler as an argument, so there is no

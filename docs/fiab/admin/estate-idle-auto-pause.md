@@ -360,7 +360,7 @@ pause or resume, and the run is red if any item is not verified:
 
 | When | SQL pool(s) the console names | Every stamp AKS (`rg-csa-loom-health-*` with an `lhds-stamp` tag; its gateway and PostgreSQL follow, see below) | `loom-airflow` (tagged with this estate id) |
 |---|---|---|---|
-| `estate-power` pause, and every idle-lane run that finds the estate PAUSED | paused, read back `Paused` | stopped, read back `Stopped` | minReplicas 0, read back |
+| `estate-power` pause, and every idle-lane run that finds the estate PAUSED | paused, read back `Paused` | stopped, read back `Stopped` | minReplicas 0, read back; if replicas stay up on a failed revision, stopped natively, read back `Stopped` |
 | `estate-power` resume (also when the estate is already RUNNING) | resumed, read back `Online` | started, read back `Running`, then the FHIR Private Link check below | minReplicas set to the `airflow.bicep` value (1), read back |
 
 **FHIR Private Link check after an AKS start.** The Front Door FHIR origin is a
@@ -544,3 +544,91 @@ estate billed until someone fixed the failed resource. Measured on GCC-High, 202
 **Verified:** unit, route and CLI tests, with mutation runs. **Not verified:** no live run in any
 cloud. Commercial and GCC-High run the same code; IL5 and GCC are supported-in-code and have never
 been exercised.
+
+## An app that cannot start no longer holds the estate in PAUSING (#5348, #5691)
+
+Container Apps in **single revision mode** keep the old revision active until its replacement is
+ready. The pause scales an app to zero with a new revision from the same image; if that image cannot
+start (revision `ActivationFailed` / `Failed`), the replacement never becomes ready, the old revision
+keeps its replicas, and the app read "minReplicas 0 but replicas live" for ever. Measured 2026-12-15:
+four apps held GCC-High in PAUSING (estate-power run 49450464683), and five apps in Commercial billed
+about $505/month while `hourly-compute.mjs` called `loom-airflow` paused because it read only
+`minReplicas` (it had 2 replicas, 4 vCPU). Deactivating the revision does not hold: Azure reactivates
+it on the return to Single mode. The native verb does (measured on a throwaway app, api-version
+2024-03-01): `POST .../containerApps/<name>/stop` returned 202, then `runningStatus` `Stopped` and 0
+replicas in about 20 s; `POST .../start` restored the previous state.
+
+- **Scale-to-zero stays the first verb for every app.** The native `stop` is sent only by the state
+  poll of a PAUSING estate (not by the pause button, which sees an app before its PATCH, when "still
+  draining" and "will never drain" look the same; an estate already stuck cannot be re-paused, so
+  only a poll-side step can unstick it), and only when ALL of these hold on fresh reads: the app was
+  running before the pause; it is at minReplicas 0; it has live replicas and does not read `Stopped`;
+  it has at least one active revision, **every** active revision is `Failed` or `ActivationFailed`
+  (a revision whose `runningState` is `Running` is never failed, whatever its `provisioningState`),
+  the oldest of them has been failing for at least 10 minutes, and Loom has not already sent a stop
+  in the last 10 minutes. A healthy, running, provisioning or
+  mixed set of revisions is a slow drain and is never stopped. The send also requires
+  `LOOM_ESTATE_PAUSE_ENABLED`; the actuator re-reads the revisions and re-runs the console/never-pause
+  guard against fresh tags immediately before the POST. The console and the never-pause apps are
+  never in the pause snapshot, so the step never walks them, and the actuator refuses them again.
+- **Recorded before the verb, by conditional writes.** This read can therefore send one verb (and
+  writes an `estate-pause.native-stop.*` audit event). `nativeStoppedAt` is written to the pause snapshot
+  with an etag condition (`pause-snapshot-cas.ts`) against the FRESH stored document, only while it is still
+  the same PAUSING snapshot, and changes only that entry; a lost race (a resume, another reader) means
+  nothing is sent and the next poll retries. A confirm read runs immediately before the verb. The record is
+  taken back off only when the verb was definitely not sent (a guard hold, or a 4xx other than 408 from ARM).
+  A lost response, a timeout or a 5xx is ambiguous: ARM may have accepted the stop, so the record is KEPT
+  and a resume starts the app if it did stop (it only starts an app that reads Stopped). The resume's own
+  write merges any stamp recorded since it loaded the snapshot, also under an etag, and the PAUSING to PAUSED
+  promotion writes the fresh document, never the poll's older copy. If the promotion cannot be stored, or the
+  resume's merged write cannot be stored after its retries, nothing is written (there is no unconditional
+  fallback): the read keeps reporting PAUSING and the next read retries, and the resume answers 503 saying the
+  requests WERE sent and to retry (the stored state is still PAUSING or PAUSED, from which a resume is legal and
+  idempotent: it starts only an app that reads Stopped). A retry that stamps over an earlier stamp restores that
+  earlier value if the new stop was not sent. The record is carried through a failed
+  resume and a second pause like the rest of the entry.
+- **Stopped is a power state.** An app reads paused when `runningStatus` is `Stopped` with 0 replicas,
+  whatever its minReplicas says (an operator-stopped app keeps min 1). `Stopped` with replicas still
+  live is not paused; an unreadable status changes nothing. The preview lists an already-stopped app as
+  "already stopped (left stopped)": it is recorded as stopped before the pause and left alone by pause,
+  resume, a failed-resume-then-pause cycle and the state read. An app recorded Online that reads
+  `Stopped` with no Loom stamp (someone stopped it after the snapshot) is re-recorded as stopped, so the
+  resume leaves it stopped instead of failing to "restore" it. That re-record happens only when the FRESH stored
+  entry has no stamp (positive evidence that Loom never sent a stop), and it keeps the app's recorded min/max:
+  if Loom had already scaled it to 0, resume restores that range **without starting it**.
+- **Resume.** An app Loom stopped is **started first**, then its recorded min/max range restored, then
+  read back. If the start is accepted but the app still reads `Stopped` after 8 reads, the resume fails
+  for that app and says so. An app that reads `Stopped` with no Loom stamp is never started; the resume
+  fails for it with `aca-stopped-not-by-loom` (it can only happen if it was stopped after the pause had
+  already settled).
+- **Visible.** The state read names a failing app, its failed revisions and how long they have been
+  failing in the progress detail of the Estate power panel ("FAILING: every active revision of
+  loom-mcp (...) is Failed/ActivationFailed for 156d 3h"), and lists each stop under `nativeStops`. An
+  app that is stopped reads "runningStatus Stopped", never "failing". Apps outside the pause snapshot
+  (the never-pause list, apps without the estate tag) are not covered by this surface.
+- **`loom-airflow` (the workflows).** `hourly-compute.mjs` now verifies live replicas as well as
+  minReplicas, using the same stuck test, and falls back to the native stop. It writes a
+  `loom-estate-stopped-at` tag on the app first (Azure tags API, no revision is created), then stops;
+  on resume it starts only an app that carries the tag, restores the range and removes the tag. An
+  app that reads `Stopped` with no tag stays stopped (its recorded range is restored, it is not started)
+  and the run prints a `::warning::` naming the app and the `az containerapp start` command: no tag means
+  an operator stopped it OR an infra deploy rewrote the tags after this lane stopped it, and the lane
+  cannot tell which. `Stopped` is a valid paused state there. The same Running-revision and 10-minute
+  rules apply.
+- **Permissions.** The console identity holds Contributor on the admin-plane resource group
+  (`modules/admin-plane/scaling-rbac.bicep`, deployed by `admin-plane/main.bicep` for every boundary
+  unless `skipRoleGrants` is set), which includes `Microsoft.App/containerApps/stop/action` and
+  `start/action`; no role change is needed. The deploy service principal that runs the workflows
+  already writes to these apps and tags.
+
+**Not covered:** an app already at minReplicas 0 before the pause is not in the pause set, so the
+estate does not look at it; an operator-stopped app that is stopped *after* the estate settled PAUSED
+fails its resume with a clear message instead of being auto-reclassified; the MCP wake guard
+(`estate-wake-guard.ts`) answers from the estate state, not from the app's `runningStatus`, so a call to
+an app that is `Stopped` while the estate is RUNNING still times out rather than answering "stopped"
+(follow-up).
+
+**Verified:** unit and handler tests against a fake ARM that models the measured behaviour, with
+mutation runs (recorded in the PR). **Not verified:** no live pause, stop or resume in any cloud for
+this change; Commercial and GCC-High run the same code, IL5 and GCC are supported-in-code and have
+never been exercised.

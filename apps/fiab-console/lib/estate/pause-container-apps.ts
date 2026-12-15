@@ -24,6 +24,7 @@
  */
 import type { EstateContainerAppsPolicy } from './estate-power-contract';
 import { containerAppPauseGuard } from './pause-guards';
+import { isAcaStopped } from './pause-aca-stop';
 import { LOOM_ESTATE_TAG_KEY, type DiscoveredResource } from './pause-inventory';
 import { classifyTagReadFailure, type DiscoveryReadFailure } from './pause-discovery-classify';
 
@@ -33,7 +34,7 @@ export interface ArmContainerApp {
   name?: string;
   location?: string;
   tags?: Record<string, string> | null;
-  properties?: { template?: { scale?: { minReplicas?: number; maxReplicas?: number } } };
+  properties?: { runningStatus?: string; template?: { scale?: { minReplicas?: number; maxReplicas?: number } } };
 }
 
 export type ContainerAppRowState =
@@ -45,6 +46,8 @@ export type ContainerAppRowState =
   | 'exempt'
   /** Already scales to zero: nothing to save, nothing to restore. */
   | 'already-zero'
+  /** Reads runningStatus Stopped (an operator stopped it): recorded as stopped before the pause, never started by resume. */
+  | 'already-stopped'
   /** No `loom-estate-id` tag naming this estate: ownership not established. */
   | 'not-owned'
   /** The list did not report a usable minReplicas: cannot be restored exactly. */
@@ -157,7 +160,15 @@ export function classifyContainerApps(args: {
       row('already-zero', `${name} already scales to zero (minReplicas 0); pausing it would save nothing.`);
       continue;
     }
-    row('will-pause', `${name} runs minReplicas ${min}/${max}; it is scaled to 0 on pause and restored to exactly ${min}/${max} on resume.`);
+    const stopped = isAcaStopped(app.properties?.runningStatus);
+    // An operator-stopped app keeps its range (min 1 reads "always on" to a min-only check). It stays in the
+    // set so the snapshot records it as stopped before the pause; resume then leaves it stopped.
+    row(
+      stopped ? 'already-stopped' : 'will-pause',
+      stopped
+        ? `${name} is already Stopped (its range ${min}/${max} is unchanged). Loom leaves it stopped: it is recorded as stopped before the pause and is not started on resume.`
+        : `${name} runs minReplicas ${min}/${max}; it is scaled to 0 on pause and restored to exactly ${min}/${max} on resume.`,
+    );
     discovered.push({
       resourceId,
       resourceType: 'microsoft.app/containerapps',
@@ -269,7 +280,7 @@ export async function discoverContainerApps(args: {
       configured: true,
       resourceGroup,
       listed: rows.length,
-      willPause: discovered.length,
+      willPause: rows.filter((r) => r.state === 'will-pause').length,
       apps: rows,
     },
     readFailures: [],

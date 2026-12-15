@@ -18,7 +18,8 @@
  *
  * WHAT IT DOES, per action:
  *   pause   SQL pool(s) the console names -> Paused; every stamp AKS -> Stopped, THEN its Application Gateway and PostgreSQL;
- *           loom-airflow minReplicas -> 0. Also the idle lane's RE-ASSERT under an
+ *           loom-airflow minReplicas -> 0, VERIFIED by live replicas (a failed revision keeps them up in single mode:
+ *           then a native stop, tagged first, #5348; Stopped is a paused state). Also the idle lane's RE-ASSERT under an
  *           already-PAUSED estate (a pool resumed out of band is re-paused).
  *   resume  SQL pool(s) -> Online; the stamp gateway + PostgreSQL -> up (verified) BEFORE every stamp AKS -> Running, then its FHIR Private
  *           Link Service's Front Door connection is VERIFIED Approved (approved if
@@ -304,26 +305,41 @@ async function graphQuery(ctx, query, what) {
  *   read(): Promise<{ok, state?, message?, kind?}>  state is a string
  *   target / trigger: states. `transitional`: states worth waiting through.
  *   act(): the mutation, sent at most once when the read shows `trigger`.
+ *   alt: an optional SECOND mutation {trigger, verb, verbPast, act} for a state the first cannot fix
+ *        (a Container App whose scale-to-zero cannot drain: the native stop). Sent at most once; if the
+ *        state persists the budget runs out as "NOT verified", never success.
+ *   r.note: replaces the default sentence when a read is already at target (e.g. operator-stopped).
  */
 async function converge(ctx, p) {
   const deadline = ctx.now() + p.budgetMs;
   let sent = false;
+  let altSent = false;
   let last = '';
   for (;;) {
     const r = await p.read();
     if (!r.ok) return { outcome: 'failed', detail: `${r.message}. REMEDIATION: ${remediation(r.kind, p.label)}` };
     last = r.state;
     if (r.state === p.target) {
-      return { outcome: sent ? 'done' : 'already', detail: sent ? `${p.label} read back ${p.target} after ${p.verb}.` : `${p.label} already reads ${p.target}; nothing sent.` };
+      if (r.warn && r.note) ctx.warn(`${p.label}: ${r.note}`);
+      return { outcome: sent || altSent ? 'done' : 'already', detail: sent || altSent ? `${p.label} read back ${p.target} after ${[sent && p.verb, altSent && p.alt.verb].filter(Boolean).join(" then ")}.` : (r.note ?? `${p.label} already reads ${p.target}; nothing sent.`) };
     }
     // A power hold only blocks the DOWN direction (pause/stop/scale-in). It is read on
     // EVERY pass, so a hold set while this run waits through Starting is honoured.
-    if (p.holdBlocks && !sent) {
+    if (p.holdBlocks && !sent && !altSent) {
       const h = parseHold(r.holdTag, ctx.now());
       if (h.warning) ctx.warn(`${p.label}: ${h.warning}`);
       if (h.held) return { outcome: 'held', detail: `${p.label} reads ${r.state}: HOLD until ${h.until} (${HOLD_TAG} tag); not ${p.verbPast}.` };
     }
-    if (r.state === p.trigger && !sent) {
+    if (p.alt && r.state === p.alt.trigger) {
+      if (!altSent) {
+        if (ctx.dryRun) return { outcome: 'would', detail: `${p.label} reads ${r.state}; would ${p.alt.verb} it (dry run, nothing sent).` };
+        const g = await ctx.guard();
+        if (!g.ok) return { outcome: g.failed ? 'failed' : 'held', detail: `${p.label} reads ${r.state} and was NOT ${p.alt.verbPast}: ${g.reason}` };
+        const a = await p.alt.act();
+        if (!a.ok) return { outcome: 'failed', detail: `${a.message}. REMEDIATION: ${remediation(a.kind, p.label)}` };
+        altSent = true;
+      }
+    } else if (r.state === p.trigger && !sent) {
       if (ctx.dryRun) return { outcome: 'would', detail: `${p.label} reads ${r.state}; would ${p.verb} it (dry run, nothing sent).` };
       const g = await ctx.guard();
       if (!g.ok) return { outcome: g.failed ? 'failed' : 'held', detail: `${p.label} reads ${r.state} and was NOT ${p.verbPast}: ${g.reason}` };
@@ -336,7 +352,7 @@ async function converge(ctx, p) {
       return { outcome: 'would', detail: `${p.label} reads ${r.state}; would wait for it to settle (dry run).` };
     }
     if (ctx.now() >= deadline) {
-      return { outcome: 'failed', detail: `${p.label} is NOT verified ${p.target} within ${Math.round(p.budgetMs / 60000)} min (last read '${last}'${sent ? `, ${p.verb} was accepted` : ''}). REMEDIATION: re-run once it settles; read its activity log if it stays.` };
+      return { outcome: 'failed', detail: `${p.label} is NOT verified ${p.target} within ${Math.round(p.budgetMs / 60000)} min (last read '${last}'${sent || altSent ? `, ${[sent && p.verb, altSent && p.alt.verb].filter(Boolean).join(" then ")} was accepted` : ''}). REMEDIATION: re-run once it settles; read its activity log if it stays.` };
     }
     await ctx.sleep(BUDGET.intervalMs);
   }
@@ -600,6 +616,55 @@ async function fhirPrivateLink(ctx, clusterId) {
   return { outcome: 'done', detail: text };
 }
 
+/** Tag recording that THIS lane stopped an app (written before the verb; read by resume). Lower-case for tagValue. */
+export const STOPPED_TAG = 'loom-estate-stopped-at';
+const REVISION_FAILED = new Set(['failed', 'activationfailed']);
+/** A failed revision must be at least this old before the native stop is warranted. */
+export const STUCK_MIN_AGE_MS = 10 * 60000;
+
+/**
+ * PURE. What one read of an app + its revisions says, in the words `converge` waits on.
+ * pause (desired 0):
+ *   min=0     Stopped with 0 replicas (whatever min says), or min 0 / Succeeded with 0 replicas
+ *   stuck     min 0, replicas live, >=1 active revision and EVERY active revision Failed/ActivationFailed
+ *   draining  min 0 (or Stopped) with replicas still live and a revision that is NOT failed: waited for, never stopped
+ *   other     min above 0 (or not Succeeded): the scale-in PATCH is due
+ * resume (desired n):
+ *   loom-stopped  reads Stopped and carries the tag Loom wrote when it stopped it: start it
+ *   min=n         reads Stopped WITHOUT the tag (an operator stopped it): left stopped, no failure; or range restored
+ *   other         range not restored yet
+ */
+export function classifyAirflow(app, revisions, desired, nowMs = Date.now()) {
+  const p = app?.properties ?? {};
+  const prov = String(p.provisioningState ?? '');
+  if (prov === 'InProgress') return { state: 'InProgress' };
+  const min = Number(p.template?.scale?.minReplicas ?? 0);
+  const isStopped = String(p.runningStatus ?? '').toLowerCase() === 'stopped';
+  const revs = Array.isArray(revisions) ? revisions : [];
+  const active = revs.filter((r) => r?.properties?.active === true);
+  const live = revs.reduce((n, r) => n + (Number.isFinite(r?.properties?.replicas) ? r.properties.replicas : 0), 0);
+  // A revision that reports runningState Running is NOT failed, whatever its provisioningState says.
+  const failed = active.filter((r) => String(r?.properties?.runningState ?? '').toLowerCase() !== 'running'
+    && (REVISION_FAILED.has(String(r?.properties?.runningState ?? '').toLowerCase()) || String(r?.properties?.provisioningState ?? '').toLowerCase() === 'failed'));
+  // ...and the failure must have LASTED: the oldest failed revision is at least STUCK_MIN_AGE_MS old, else it may still be starting.
+  const oldest = Math.min(...failed.map((r) => Date.parse(String(r?.properties?.createdTime ?? ''))).filter((t) => Number.isFinite(t)));
+  const stuck = active.length > 0 && failed.length === active.length && Number.isFinite(oldest) && nowMs - oldest >= STUCK_MIN_AGE_MS;
+  const tagged = tagValue(app?.tags, STOPPED_TAG) !== '';
+  if (desired === 0) {
+    if (isStopped) return live === 0 ? { state: 'min=0', note: `reads Stopped with 0 replicas${tagged ? ' (stopped by this lane)' : ' (not stopped by this lane)'}; nothing sent.` } : { state: 'draining' };
+    if (min === 0 && prov === 'Succeeded') return live === 0 ? { state: 'min=0' } : { state: stuck ? 'stuck' : 'draining' };
+    return { state: 'other' };
+  }
+  if (isStopped) {
+    if (tagged) return { state: 'loom-stopped' };
+    // No tag: an operator stopped it, OR an infra deploy rewrote the tags after this lane stopped it. Either way it is NOT started
+    // here, but the range Loom scaled away is restored, and the run says so loudly instead of reporting a clean success.
+    if (min !== desired) return { state: 'other' };
+    return { state: `min=${desired}`, warn: true, note: `WARNING: ${AIRFLOW_APP} reads Stopped and has no loom-estate-stopped-at tag, so it is left Stopped (an operator stopped it, or a deploy removed the tag after this lane stopped it). If Airflow should be running: az containerapp start -n ${AIRFLOW_APP} -g <its resource group>. Nothing was started.` };
+  }
+  return { state: min === desired && prov === 'Succeeded' ? `min=${desired}` : 'other' };
+}
+
 async function airflow(ctx, estateId, action) {
   const desired = action === 'pause' ? 0 : AIRFLOW_BICEP_MIN_REPLICAS;
   if (typeof estateId !== 'string' || !ESTATE_ID_RE.test(estateId)) {
@@ -615,11 +680,14 @@ async function airflow(ctx, estateId, action) {
   for (const row of rows) {
     const label = `Container App ${row.name} (${parseArmId(row.id).rg})`;
     const url = `${row.id}?api-version=${API.containerApp}`;
+    const revUrl = `${row.id}/revisions?api-version=${API.containerApp}`;
+    let hadStoppedTag = false;
     const r = await converge(ctx, {
       label,
       target: `min=${desired}`,
       trigger: 'other',
-      transitional: ['InProgress'],
+      // 'draining': min 0 with replicas still live and a revision that is not failed (a slow drain: waited for, never stopped).
+      transitional: ['InProgress', 'draining'],
       verb: `set minReplicas ${desired}`,
       verbPast: 'scaled',
       budgetMs: BUDGET.airflowMs,
@@ -627,14 +695,44 @@ async function airflow(ctx, estateId, action) {
       read: async () => {
         const g = await restGet(ctx, url, label);
         if (!g.ok) return g;
+        const rv = await restGet(ctx, revUrl, `the revisions of ${label}`);
+        if (!rv.ok) return rv;
         const holdTag = tagValue(g.json?.tags, HOLD_TAG);
-        const prov = String(g.json?.properties?.provisioningState ?? '');
-        if (prov === 'InProgress') return { ok: true, state: 'InProgress', holdTag };
-        const min = Number(g.json?.properties?.template?.scale?.minReplicas ?? 0);
-        return { ok: true, state: min === desired && prov === 'Succeeded' ? `min=${desired}` : 'other', holdTag };
+        const c = classifyAirflow(g.json, rv.json?.value, desired, ctx.now());
+        hadStoppedTag = hadStoppedTag || tagValue(g.json?.tags, STOPPED_TAG) !== '';
+        return { ok: true, ...c, holdTag };
       },
       act: () => restSend(ctx, 'patch', url, label, { properties: { template: { scale: { minReplicas: desired } } } }),
+      alt: action === 'pause'
+        ? {
+          // #5348/#5691: min 0 cannot drain a failed revision in single mode. Record that Loom stops it (a tag, written
+          // FIRST), then the native stop. A stop that fails takes the tag back off.
+          trigger: 'stuck',
+          verb: 'stop (native)',
+          verbPast: 'stopped',
+          act: async () => {
+            const stamp = new Date(ctx.now()).toISOString();
+            const t = await restSend(ctx, 'patch', tagsUrl(row.id), label, { operation: 'Merge', properties: { tags: { [STOPPED_TAG]: stamp } } });
+            if (!t.ok) return t;
+            const s = await restSend(ctx, 'post', `${row.id}/stop?api-version=${API.containerApp}`, label);
+            if (!s.ok) await restSend(ctx, 'patch', tagsUrl(row.id), label, { operation: 'Delete', properties: { tags: { [STOPPED_TAG]: stamp } } });
+            return s;
+          },
+        }
+        : {
+          // Resume: an app Loom stopped (it carries the tag) is started; the range is restored by `act` once it reads Running.
+          trigger: 'loom-stopped',
+          verb: 'start (native)',
+          verbPast: 'started',
+          act: () => restSend(ctx, 'post', `${row.id}/start?api-version=${API.containerApp}`, label),
+        },
     });
+    // The tag has done its job once the app is back at its range; an operator-stopped app never carried one.
+    if (action === 'resume' && hadStoppedTag && (r.outcome === 'done' || r.outcome === 'already')) {
+      const cur = await restGet(ctx, tagsUrl(row.id), label);
+      const v = cur.ok ? tagValue(cur.json?.properties?.tags, STOPPED_TAG) : '';
+      if (v) await restSend(ctx, 'patch', tagsUrl(row.id), label, { operation: 'Delete', properties: { tags: { [STOPPED_TAG]: v } } });
+    }
     out.push({ kind: 'airflow', name: row.name, ...r });
   }
   return out;
