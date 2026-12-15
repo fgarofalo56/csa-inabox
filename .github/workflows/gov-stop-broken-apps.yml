@@ -1,0 +1,134 @@
+name: gov-stop-broken-apps
+
+# Stop (or start again) named GCC-High Container Apps that CANNOT START. Refs #5348.
+#
+# Why this exists. loom-mcp, loom-mcp-bridge, loom-activator and loom-mirroring have never
+# started in GCC-High (#5123). In single-revision mode the old revision stays active until
+# its replacement is ready, and an app that cannot start never has a ready replacement. So
+# the estate pause's scale-to-zero leaves the old revision running, the console can never
+# confirm the app stopped, and the estate sticks in PAUSING (estate-power run 49450464683).
+#
+# Deactivating that revision does not hold: run 49613582260 switched each app to multiple
+# mode, deactivated it and switched back, and Azure reactivated it. The native ARM `stop`
+# does hold. Measured 2026-12-15 on a throwaway Commercial app failing the same way:
+# scale-to-zero left 2 revisions at 1 replica each; `stop` gave runningStatus=Stopped and
+# 0 replicas in about 20 s; `start` restored the previous state.
+#
+# Changes only the apps named in `apps`:
+#   stop   refused unless the app's template already has minReplicas 0 (the pause asked for
+#          zero) AND it has no healthy active revision, so a working app is never stopped.
+#   start  refused unless the app reads Stopped.
+# Every app is read back; one that does not reach the target state fails the run.
+# `dry_run` (the default) reports what WOULD happen and sends nothing.
+
+on:
+  workflow_dispatch:
+    inputs:
+      apps:
+        description: 'Space-separated Container App names. Required; nothing is implied.'
+        required: true
+        type: string
+      action:
+        description: 'stop = stop named apps that cannot start. start = start named apps that are Stopped.'
+        type: choice
+        default: stop
+        options:
+          - stop
+          - start
+      dry_run:
+        description: 'Report what would happen and change nothing.'
+        type: boolean
+        default: true
+      resource_group:
+        description: Admin-plane resource group
+        default: rg-csa-loom-admin-usgovvirginia
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gov-stop-broken-apps
+  cancel-in-progress: false
+
+jobs:
+  power:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      RG: ${{ inputs.resource_group }}
+      IN_APPS: ${{ inputs.apps }}
+      IN_ACTION: ${{ inputs.action }}
+      IN_DRY_RUN: ${{ inputs.dry_run }}
+    steps:
+      - name: Azure login (Gov)
+        uses: Azure/login@v2
+        with:
+          creds: |
+            {
+              "clientId": "${{ secrets.AZURE_GOV_CLIENT_ID }}",
+              "clientSecret": "${{ secrets.AZURE_GOV_CLIENT_SECRET }}",
+              "tenantId": "${{ secrets.AZURE_GOV_TENANT_ID }}",
+              "subscriptionId": "${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}",
+              "activeDirectoryEndpointUrl": "https://login.microsoftonline.us",
+              "resourceManagerEndpointUrl": "https://management.usgovcloudapi.net/",
+              "sqlManagementEndpointUrl": "https://management.core.usgovcloudapi.net:8443/",
+              "galleryEndpointUrl": "https://gallery.usgovcloudapi.net/",
+              "managementEndpointUrl": "https://management.core.usgovcloudapi.net/"
+            }
+          environment: AzureUSGovernment
+
+      - name: Set Azure cloud to Gov
+        run: az cloud set --name AzureUSGovernment
+
+      - name: Stop or start the named apps
+        run: |
+          set -uo pipefail
+          API='api-version=2024-03-01'
+          [ -n "${IN_APPS// /}" ] || { echo "::error::apps is empty; nothing is implied."; exit 2; }
+          case "$IN_ACTION" in stop) WANT=Stopped;; start) WANT=Running;; *) echo "::error::unknown action '$IN_ACTION'"; exit 2;; esac
+          SUB=$(az account show --query id -o tsv | tr -d '\r') && [ -n "$SUB" ] || { echo "::error::could not read the active subscription; nothing was changed."; exit 1; }
+          FAIL=0; FOUND=0; DONE=0; ERR=$(mktemp)
+          for app in $IN_APPS; do
+            case "$app" in *[!a-z0-9-]*) echo "::error::'$app' is not a Container App name"; FAIL=1; continue;; esac
+            ID="/subscriptions/$SUB/resourceGroups/$RG/providers/Microsoft.App/containerApps/$app"
+            if ! META=$(az rest --method get --url "$ID?$API" --query "join(' ', [to_string(properties.runningStatus), to_string(properties.template.scale.minReplicas)])" -o tsv 2>"$ERR"); then
+              echo "::error::UNREADABLE: $app ($(head -c 300 "$ERR")). Nothing was changed for it."; FAIL=1; continue
+            fi
+            read -r STATUS MIN <<<"$(echo "$META" | tr -d '\r')"
+            if ! REVS=$(az rest --method get --url "$ID/revisions?$API" --query "value[?properties.active].join(' ', [name, to_string(properties.healthState), to_string(properties.runningState), to_string(properties.replicas)])" -o tsv 2>"$ERR"); then
+              echo "::error::UNREADABLE: revisions of $app ($(head -c 300 "$ERR")). Nothing was changed for it."; FAIL=1; continue
+            fi
+            REVS=$(echo "$REVS" | tr -d '\r')
+            echo "== $app runningStatus=$STATUS minReplicas=$MIN"
+            while IFS= read -r line; do echo "     active revision: $line"; done <<<"$REVS"
+            if [ "$STATUS" = "$WANT" ] && [ "$IN_ACTION" = stop ]; then echo "  already Stopped; nothing sent"; continue; fi
+            WHY=""
+            if [ "$IN_ACTION" = stop ]; then
+              [ "$MIN" = "0" ] || WHY="its minReplicas is $MIN, not 0: the app is meant to run"
+              [ -n "$REVS" ] || WHY="no active revision was listed, so its health was not established"
+              if echo "$REVS" | awk '{print $2, $3}' | grep -qE '^Healthy |Running'; then WHY="it has a healthy or running revision"; fi
+            else
+              [ "$STATUS" = "Stopped" ] || WHY="its runningStatus is $STATUS, not Stopped"
+            fi
+            if [ -n "$WHY" ]; then echo "::error::refused $IN_ACTION $app: $WHY. Nothing was changed for it."; FAIL=1; continue; fi
+            FOUND=$((FOUND + 1))
+            if [ "$IN_DRY_RUN" = "true" ]; then echo "  WOULD $IN_ACTION $app (dry run: nothing sent)"; continue; fi
+            if ! az rest --method post --url "$ID/$IN_ACTION?$API" -o none 2>"$ERR"; then
+              echo "::error::$IN_ACTION $app failed: $(head -c 300 "$ERR")"; FAIL=1; continue
+            fi
+            NOW=unreadable; LIVE=unreadable
+            for _ in $(seq 1 "${POLLS:-18}"); do
+              sleep "${POLL_SECONDS:-10}"
+              NOW=$(az rest --method get --url "$ID?$API" --query properties.runningStatus -o tsv 2>"$ERR" | tr -d '\r')
+              LIVE=$(az rest --method get --url "$ID/revisions?$API" --query "sum(value[?properties.active].properties.replicas)" -o tsv 2>"$ERR" | tr -d '\r')
+              if [ "$IN_ACTION" = stop ]; then case "$NOW/$LIVE" in Stopped/0|Stopped/0.0) break;; esac
+              elif [ "$NOW" = "$WANT" ]; then break; fi
+            done
+            OK=0
+            if [ "$IN_ACTION" = stop ]; then case "$NOW/$LIVE" in Stopped/0|Stopped/0.0) OK=1;; esac
+            elif [ "$NOW" = "$WANT" ]; then OK=1; fi
+            if [ "$OK" = 1 ]; then echo "  VERIFIED $app runningStatus=$NOW replicas=$LIVE"; DONE=$((DONE + 1))
+            else echo "::error::$app was asked to $IN_ACTION but reads runningStatus=${NOW:-unreadable} replicas=${LIVE:-unreadable}"; FAIL=1; fi
+          done
+          echo "action=$IN_ACTION candidates=$FOUND verified=$DONE dry_run=$IN_DRY_RUN"
+          [ "$FAIL" = 0 ] || exit 1
