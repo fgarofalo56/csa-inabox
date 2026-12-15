@@ -1,0 +1,143 @@
+name: gov-synapse-rbac-grant
+
+# Grant the GCC-High Console identity the three Synapse roles it is missing. Refs #5614.
+#
+# Measured 2026-12-15: in GCC-High the console's managed identity has no Synapse RBAC.
+# A notebook run returns 403 "does not have the required Synapse RBAC permission"
+# (gov-shared-by-default-probe run 49627976321) and every estate resume reports loompool
+# "Login failed for user '<token-identified principal>'". The grant normally comes from
+# csa-loom-post-deploy-bootstrap.yml, which has never run for GCC-High.
+#
+# Grants exactly Synapse Administrator, Synapse SQL Administrator and Synapse Artifact
+# Publisher, by object id AND app id, on the one Synapse workspace found in the estate.
+# Nothing else. It runs scripts/csa-loom/grant-synapse-rbac-invnet-job.sh, which runs the
+# grant from a Container App Job inside the console's VNet, so Synapse public network
+# access is never opened. It does not resume the estate and does not need it running:
+# the job needs only the Container App Environment, and it is deleted afterwards.
+#
+# Everything is resolved from the estate and fails closed unless it resolves to exactly
+# one. The LOOM_CONSOLE_UAMI_* repo variables are NOT read: they hold Commercial values.
+# `dry_run` (the default) resolves and prints the plan and sends nothing.
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Resolve and print the plan; create, start and delete nothing.'
+        type: boolean
+        default: true
+      region:
+        description: GCC-High region of the Loom estate
+        default: usgovvirginia
+      resource_group:
+        description: Admin-plane resource group (holds the console identity and the Container App Environment)
+        default: rg-csa-loom-admin-usgovvirginia
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gov-synapse-rbac-grant
+  cancel-in-progress: false
+
+jobs:
+  grant:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      REGION: ${{ inputs.region }}
+      ADMIN_RG: ${{ inputs.resource_group }}
+      IN_DRY_RUN: ${{ inputs.dry_run }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Azure login (Gov)
+        uses: Azure/login@v2
+        with:
+          creds: |
+            {
+              "clientId": "${{ secrets.AZURE_GOV_CLIENT_ID }}",
+              "clientSecret": "${{ secrets.AZURE_GOV_CLIENT_SECRET }}",
+              "tenantId": "${{ secrets.AZURE_GOV_TENANT_ID }}",
+              "subscriptionId": "${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}",
+              "activeDirectoryEndpointUrl": "https://login.microsoftonline.us",
+              "resourceManagerEndpointUrl": "https://management.usgovcloudapi.net/",
+              "sqlManagementEndpointUrl": "https://management.core.usgovcloudapi.net:8443/",
+              "galleryEndpointUrl": "https://gallery.usgovcloudapi.net/",
+              "managementEndpointUrl": "https://management.core.usgovcloudapi.net/"
+            }
+          environment: AzureUSGovernment
+
+      - name: Set Azure cloud to Gov
+        run: az cloud set --name AzureUSGovernment
+
+      - name: Install the Resource Graph extension
+        run: az extension add --name resource-graph --upgrade --only-show-errors -o none
+
+      - name: Discover the Synapse workspace (exactly one, from the estate)
+        run: |
+          set -euo pipefail
+          ADMIN_SUB="$(az account show --query id -o tsv | tr -d '\r')"
+          [ -n "$ADMIN_SUB" ] || { echo "::error::could not read the active subscription; nothing was changed."; exit 1; }
+          echo "::add-mask::$ADMIN_SUB"
+          echo "ADMIN_SUB=$ADMIN_SUB" >> "$GITHUB_ENV"
+          node scripts/csa-loom/resolve-dlz-coordinates.mjs \
+            --region "$REGION" \
+            --admin-subscription "$ADMIN_SUB" \
+            --github-env "$GITHUB_ENV"
+          DISCOVERED_SUB="$(grep '^DLZ_SUB=' "$GITHUB_ENV" | tail -1 | cut -d= -f2-)"
+          if [ -n "$DISCOVERED_SUB" ]; then echo "::add-mask::$DISCOVERED_SUB"; fi
+
+      - name: Resolve the console identity and environment (exactly one of each)
+        run: |
+          set -uo pipefail
+          ERR="$(mktemp)"
+          # The console identity: the admin RG's one identity named *console*. Not a repo variable.
+          if ! IDS="$(az identity list -g "$ADMIN_RG" --subscription "$ADMIN_SUB" \
+                --query "[?contains(name,'console')].[name,principalId,clientId]" -o tsv 2>"$ERR")"; then
+            echo "::error::could not list identities in $ADMIN_RG: $(head -c 300 "$ERR"). Nothing was changed."; exit 1
+          fi
+          IDS="$(echo "$IDS" | tr -d '\r' | sed '/^$/d')"
+          N="$(printf '%s\n' "$IDS" | sed '/^$/d' | wc -l | tr -d ' ')"
+          if [ "$N" != 1 ]; then
+            echo "::error::expected exactly 1 console identity in $ADMIN_RG, found $N (names: $(printf '%s\n' "$IDS" | cut -f1 | tr '\n' ' ')). Nothing was changed."; exit 1
+          fi
+          UAMI_NAME="$(printf '%s' "$IDS" | cut -f1)"
+          UAMI_PRINCIPAL="$(printf '%s' "$IDS" | cut -f2)"
+          UAMI_CLIENT="$(printf '%s' "$IDS" | cut -f3)"
+          if [ -z "$UAMI_PRINCIPAL" ] || [ -z "$UAMI_CLIENT" ]; then
+            echo "::error::console identity $UAMI_NAME has no principal id or client id in the response. Nothing was changed."; exit 1
+          fi
+          echo "::add-mask::$UAMI_PRINCIPAL"
+          echo "::add-mask::$UAMI_CLIENT"
+          # The Container App Environment the job runs in: exactly one in the admin RG.
+          if ! CAES="$(az containerapp env list -g "$ADMIN_RG" --subscription "$ADMIN_SUB" --query "[].name" -o tsv 2>"$ERR")"; then
+            echo "::error::could not list Container App Environments in $ADMIN_RG: $(head -c 300 "$ERR"). Nothing was changed."; exit 1
+          fi
+          CAES="$(echo "$CAES" | tr -d '\r' | sed '/^$/d')"
+          NC="$(printf '%s\n' "$CAES" | sed '/^$/d' | wc -l | tr -d ' ')"
+          if [ "$NC" != 1 ]; then
+            echo "::error::expected exactly 1 Container App Environment in $ADMIN_RG, found $NC. Nothing was changed."; exit 1
+          fi
+          {
+            echo "CONSOLE_UAMI_PRINCIPAL=$UAMI_PRINCIPAL"
+            echo "CONSOLE_UAMI_APPID=$UAMI_CLIENT"
+            echo "CONSOLE_SQL_UAMI=$UAMI_NAME"
+            echo "CAE=$CAES"
+          } >> "$GITHUB_ENV"
+          echo "Console identity: $UAMI_NAME"
+          echo "Container App Environment: $CAES"
+          echo "Synapse workspace: ${SYNAPSE_WS:?the DLZ discovery step did not set SYNAPSE_WS}"
+          echo "Roles to grant: Synapse Administrator, Synapse SQL Administrator, Synapse Artifact Publisher (by object id and app id)"
+
+      - name: Grant the three roles in-VNET (or dry run)
+        env:
+          DEPLOY_SP_CLIENT_ID: ${{ secrets.AZURE_GOV_CLIENT_ID }}
+          DEPLOY_SP_SECRET: ${{ secrets.AZURE_GOV_CLIENT_SECRET }}
+          DEPLOY_SP_TENANT: ${{ secrets.AZURE_GOV_TENANT_ID }}
+          AZ_CLOUD: AzureUSGovernment
+        run: |
+          set -uo pipefail
+          if [ "$IN_DRY_RUN" = "true" ]; then export DRY_RUN=1; else export DRY_RUN=0; fi
+          chmod +x scripts/csa-loom/grant-synapse-rbac-invnet-job.sh
+          bash scripts/csa-loom/grant-synapse-rbac-invnet-job.sh

@@ -1093,7 +1093,21 @@ jobs:
             bash scripts/csa-loom/ensure-vpn-dns-resolver.sh \
             || echo "::warning::DNS Private Resolver resource setup incomplete (non-blocking)."
 
-      - name: Grant Console UAMI Synapse RBAC (in-VNET, NO public access) — Refs #1549
+      - name: Grant Console UAMI Synapse RBAC (in-VNET, NO public access) — Refs #1549, #5614
+        # Referenced by the final "Fail the job if a gated bootstrap step failed"
+        # step — do not rename without updating it.
+        id: synapse_rbac_grant
+        continue-on-error: true
+        env:
+          # The deploy SP is chosen by BOUNDARY, like the azure/login steps above:
+          # GCC-High and IL5 are a different tenant and cloud (AZURE_GOV_*), so the
+          # Commercial AZURE_* SP cannot be a Synapse admin there. Commercial and GCC
+          # keep AZURE_*. The script verifies by reading the assignments back, and
+          # the gate step fails the job when the grant is not confirmed.
+          DEPLOY_SP_CLIENT_ID: ${{ ((inputs.boundary == 'GCC-High' || inputs.boundary == 'IL5') && secrets.AZURE_GOV_CLIENT_ID) || secrets.AZURE_CLIENT_ID }}
+          DEPLOY_SP_SECRET: ${{ ((inputs.boundary == 'GCC-High' || inputs.boundary == 'IL5') && secrets.AZURE_GOV_CLIENT_SECRET) || secrets.AZURE_CLIENT_SECRET }}
+          DEPLOY_SP_TENANT: ${{ ((inputs.boundary == 'GCC-High' || inputs.boundary == 'IL5') && secrets.AZURE_GOV_TENANT_ID) || secrets.AZURE_TENANT_ID }}
+          AZ_CLOUD: ${{ ((inputs.boundary == 'GCC-High' || inputs.boundary == 'IL5') && 'AzureUSGovernment') || 'AzureCloud' }}
         # NO-PUBLIC day-one fix. The Synapse workspace is publicNetworkAccess=Disabled
         # behind a managed VNet, so `az synapse role assignment create` (which targets
         # the dev/management endpoint dev.azuresynapse.net) is NOT reachable from this
@@ -1111,9 +1125,9 @@ jobs:
           set -uo pipefail
           CAE_NAME=$(az containerapp env list -g "$ADMIN_RG" --subscription "$ADMIN_SUB" \
             --query "[?contains(name,'cae') || contains(name,'loom')].name | [0]" -o tsv 2>/dev/null || true)
-          if [ -z "${CAE_NAME:-}" ]; then
-            echo "::warning::No Container App Environment in $ADMIN_RG — cannot run the in-VNET Synapse RBAC grant. Re-run after the admin plane is deployed, or grant 'Synapse SQL Administrator' to the Console UAMI manually."
-            exit 0
+          if [ -z "${CAE_NAME:-}" ] || [ "$CAE_NAME" = "None" ]; then
+            echo "Synapse RBAC grant NOT RUN: no Container App Environment in $ADMIN_RG, so the in-VNET Synapse RBAC grant did not run and the Console identity has no Synapse roles from this run. Deploy the admin plane, then re-run the bootstrap (or dispatch csa-loom-grant-synapse-rbac / gov-synapse-rbac-grant)."
+            exit 1
           fi
           echo "Console CAE for in-VNET grant: $CAE_NAME"
           chmod +x scripts/csa-loom/grant-synapse-rbac-invnet-job.sh
@@ -1122,11 +1136,7 @@ jobs:
           CONSOLE_UAMI_PRINCIPAL="$CONSOLE_UAMI_PRINCIPAL" \
           CONSOLE_UAMI_APPID="$CONSOLE_UAMI_CLIENT" \
           CONSOLE_SQL_UAMI="$CONSOLE_SQL_UAMI" \
-          DEPLOY_SP_CLIENT_ID="${{ secrets.AZURE_CLIENT_ID }}" \
-          DEPLOY_SP_SECRET="${{ secrets.AZURE_CLIENT_SECRET }}" \
-          DEPLOY_SP_TENANT="${{ secrets.AZURE_TENANT_ID }}" \
-            bash scripts/csa-loom/grant-synapse-rbac-invnet-job.sh \
-            || echo "::warning::In-VNET Synapse RBAC grant job did not complete — warehouse/serverless provisioning may still ELOGIN. Check the CAE Log Analytics ContainerAppConsoleLogs_CL."
+            bash scripts/csa-loom/grant-synapse-rbac-invnet-job.sh
 
       - name: Create Synapse managed PE to the default lake (in-VNET — Spark storage)
         # On a PE-only managed-VNet workspace (preventDataExfiltration), Spark
@@ -3175,7 +3185,7 @@ jobs:
         # https://github.com/fgarofalo56/csa-inabox/issues/4765#issuecomment-5895322196):
         # a network_blocked warehouse failure is a
         # ::warning:: naming its cause and #3744, not a job failure.
-        # Gated today: dbx_sql_warehouse only. The Foundry storage grant has
+        # Gated today: dbx_sql_warehouse and synapse_rbac_grant. The Foundry storage grant has
         # continue-on-error but no step id; the Content Safety and AOAI steps have
         # no continue-on-error (their failures are swallowed inside the script).
         # check-bootstrap-rg-subscription-scope fails CI if this step is removed,
@@ -3183,6 +3193,7 @@ jobs:
         # scripts/ci/__tests__/bootstrap-warehouse-classifier.test.mjs runs this
         # block and pins which failure classes warn and which fail the job.
         env:
+          SYN_OUTCOME: ${{ steps.synapse_rbac_grant.outcome }}
           WH_OUTCOME: ${{ steps.dbx_sql_warehouse.outcome }}
           WH_REASON: ${{ steps.dbx_sql_warehouse.outputs.reason }}
           WH_PHASE: ${{ steps.dbx_sql_warehouse.outputs.phase }}
@@ -3190,6 +3201,15 @@ jobs:
           WH_DETAIL: ${{ steps.dbx_sql_warehouse.outputs.detail }}
         run: |
           set -uo pipefail
+          # Synapse RBAC grant (#5614): its step fails unless the in-VNET job confirmed all
+          # three roles by reading them back, so a failure here means the Console identity
+          # is NOT confirmed to hold them. Reported first, enforced after the warehouse block.
+          SYN_FAILED=0
+          echo "Synapse RBAC grant step (synapse_rbac_grant) outcome: ${SYN_OUTCOME:-not reached}"
+          if [ "${SYN_OUTCOME:-}" = "failure" ]; then
+            echo "::error::Step 'Grant Console UAMI Synapse RBAC (in-VNET, NO public access)' failed: the Console identity is not confirmed to hold the three Synapse roles, so warehouse and notebook calls may still return 403 or 'Login failed for user'. The step's own log names the cause (environment not found, job not started, execution Failed, poll timeout, or job not removed). Fix that, then re-run the bootstrap or dispatch gov-synapse-rbac-grant (GCC-High) / csa-loom-grant-synapse-rbac."
+            SYN_FAILED=1
+          fi
           echo "SQL warehouse step (dbx_sql_warehouse) outcome: ${WH_OUTCOME:-not reached}"
           if [ "${WH_OUTCOME:-}" = "failure" ]; then
             # CLASS + FIX per deploy-integrity R6. The cause sentence itself is the
@@ -3224,8 +3244,10 @@ jobs:
               exit 1
             fi
           else
-            echo "No gated step failed."
+            echo "SQL warehouse step: not failed."
           fi
+          if [ "$SYN_FAILED" = 1 ]; then exit 1; fi
+          echo "No gated step failed."
 
   # ---------------------------------------------------------------------------
   # AUTOMATION-IDENTITY GRANT SEED - runs INSIDE the hub VNet (#5360).

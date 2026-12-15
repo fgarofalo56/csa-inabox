@@ -1,0 +1,196 @@
+/**
+ * grant-synapse-rbac-invnet-job.sh + synapse-rbac-grant-container.sh (#5614), run for
+ * real against a stub `az` (fixtures/az-synapse-rbac-stub.sh). The scripts' own logic
+ * is unmodified; only Azure is stubbed.
+ *
+ * LOOM_RBAC_REPO_ROOT points the suite at a SANDBOX COPY of the repo layout so a
+ * mutation can be applied without touching the tracked tree (assertion-design.md).
+ *
+ * Each test names the input that breaks it in its message.
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const REPO = process.env.LOOM_RBAC_REPO_ROOT || path.resolve(HERE, '../../..');
+const CALLER = path.join(REPO, 'scripts/csa-loom/grant-synapse-rbac-invnet-job.sh');
+const CONTAINER = path.join(REPO, 'scripts/csa-loom/synapse-rbac-grant-container.sh');
+const STUB_BIN = path.join(HERE, 'fixtures');
+
+const OBJ = 'oooooooo-0000-4000-8000-00000000000a';
+const APP = 'aaaaaaaa-0000-4000-8000-00000000000b';
+const ROLES = ['Synapse Administrator', 'Synapse SQL Administrator', 'Synapse Artifact Publisher'];
+const SECRET = 'S3cr3t-value-not-real';
+
+function sh(script, env) {
+  const stubDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rbac-stub-'));
+  // az -> the stub, placed first on PATH INSIDE bash (Windows PATH is `;`-separated in Node).
+  const azDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rbac-bin-'));
+  fs.copyFileSync(path.join(STUB_BIN, 'az-synapse-rbac-stub.sh'), path.join(azDir, 'az'));
+  fs.chmodSync(path.join(azDir, 'az'), 0o755);
+  const wrapper = [
+    'PATH="$(cygpath -u "$AZ_DIR" 2>/dev/null || printf %s "$AZ_DIR"):$PATH"; export PATH',
+    'STUB_DIR="$(cygpath -u "$STUB_DIR_W" 2>/dev/null || printf %s "$STUB_DIR_W")"; export STUB_DIR',
+    'S="$(cygpath -u "$SCRIPT_W" 2>/dev/null || printf %s "$SCRIPT_W")"',
+    'bash "$S"',
+  ].join('\n');
+  const r = spawnSync('bash', ['-c', wrapper], {
+    encoding: 'utf8',
+    env: { ...process.env, AZ_DIR: azDir, STUB_DIR_W: stubDir, SCRIPT_W: script, ...env },
+  });
+  const read = (f) => (fs.existsSync(path.join(stubDir, f)) ? fs.readFileSync(path.join(stubDir, f), 'utf8') : '');
+  return {
+    status: r.status,
+    out: `${r.stdout}${r.stderr}`,
+    calls: read('calls.log').split('\n').filter(Boolean),
+    assign: read('assign.txt').split('\n').filter(Boolean),
+    secretLeft: fs.existsSync(path.join(stubDir, 'secret')),
+    jobLeft: fs.existsSync(path.join(stubDir, 'job')),
+    stubDir,
+  };
+}
+
+const containerEnv = (extra = {}) => ({
+  SP_CLIENT_ID: 'sp', SP_SECRET: SECRET, SP_TENANT: 't', DLZ_SUB: 'dlz', SYNAPSE_WS: 'syn-test',
+  UAMI: OBJ, UAMI_APPID: APP, AZ_CLOUD: 'AzureUSGovernment', ...extra,
+});
+const callerEnv = (extra = {}) => ({
+  ADMIN_RG: 'rg-admin', ADMIN_SUB: 'adm', CAE: 'cae', DLZ_SUB: 'dlz', SYNAPSE_WS: 'syn-test',
+  CONSOLE_UAMI_PRINCIPAL: OBJ, CONSOLE_UAMI_APPID: APP,
+  DEPLOY_SP_CLIENT_ID: 'sp', DEPLOY_SP_SECRET: SECRET, DEPLOY_SP_TENANT: 't',
+  AZ_CLOUD: 'AzureUSGovernment', POLLS: '3', POLL_SECONDS: '0', ...extra,
+});
+const writes = (calls) => calls.filter((c) => /job (create|update|delete|start|secret)|role assignment create/.test(c));
+
+// ---------------------------------------------------------------- container script
+
+test('container: nothing assigned -> grants exactly the three roles for BOTH ids, reads back, exits 0', () => {
+  const r = sh(CONTAINER, containerEnv());
+  assert.equal(r.status, 0, r.out);
+  const created = r.calls.filter((c) => c.includes('role assignment create'));
+  assert.equal(created.length, 6, 'would be 3 if the app-id arm were dropped; would be 6+ if a fourth role crept in');
+  const rolesGranted = [...new Set(created.map((c) => /--role (.+?) --assignee/.exec(c)?.[1]))].sort();
+  assert.deepEqual(rolesGranted, [...ROLES].sort(), 'a fourth role (e.g. Owner-like) would add an entry here');
+  assert.match(r.out, /GRANTED \(object\): Synapse Administrator/);
+  assert.match(r.out, /GRANTED \(appid\): Synapse Administrator/);
+  assert.match(r.out, /LOOM_SYNAPSE_RBAC_RESULT ok present=0 granted=6/);
+  assert.equal(r.assign.length, 6);
+  assert.ok(r.calls.some((c) => c === 'cloud set --name AzureUSGovernment -o none'), 'AZ_CLOUD must reach `az cloud set`');
+});
+
+test('container: already present -> no create call, reports PRESENT (not FAILED), exits 0', () => {
+  const lines = ROLES.flatMap((ro) => [`${ro}|${OBJ}`, `${ro}|${APP}`]).join('\n');
+  const r = sh(CONTAINER, containerEnv({ STUB_SEED: lines }));
+  assert.equal(r.status, 0, r.out);
+  assert.equal(r.calls.filter((c) => c.includes('role assignment create')).length, 0, 'a create call here means PRESENT is not detected');
+  assert.match(r.out, /LOOM_SYNAPSE_RBAC_RESULT ok present=6 granted=0/);
+  assert.doesNotMatch(r.out, /FAILED/);
+});
+
+test('container: create fails for the app id -> FAILED with the error text, exits non-zero', () => {
+  const r = sh(CONTAINER, containerEnv({ STUB_ASSIGN_CREATE_FAIL_ID: APP }));
+  assert.notEqual(r.status, 0, 'the old script ended 0 here ("already assigned, or insufficient rights")');
+  assert.match(r.out, /FAILED \(appid\): Synapse Administrator: ERROR: \(Forbidden\)/);
+  assert.match(r.out, /LOOM_SYNAPSE_RBAC_RESULT failed missing=3/);
+  assert.doesNotMatch(r.out, /already assigned, or insufficient rights/);
+});
+
+test('container: a role present for the OBJECT id only (app-id never lands) -> non-zero', () => {
+  const lines = ROLES.map((ro) => `${ro}|${OBJ}`).join('\n');
+  const r = sh(CONTAINER, containerEnv({ STUB_SEED: lines, STUB_ASSIGN_CREATE_FAIL_ID: APP }));
+  assert.notEqual(r.status, 0, 'object-id-only is the broken-login state this fix exists for');
+  assert.match(r.out, /NOT PRESENT \(appid\): Synapse SQL Administrator/);
+  assert.doesNotMatch(r.out, /NOT PRESENT \(object\)/, 'the object-id roles ARE present; only the app id is missing');
+});
+
+test('container: create returns 0 but stores nothing -> the read-back catches it, non-zero', () => {
+  const r = sh(CONTAINER, containerEnv({ STUB_NOPERSIST: '1' }));
+  assert.notEqual(r.status, 0, 'without the read-back this reports GRANTED and exits 0');
+  assert.match(r.out, /GRANTED \(object\)/);
+  assert.match(r.out, /NOT PRESENT/);
+});
+
+test('container: an unreadable listing is a failure, not a pass', () => {
+  const r = sh(CONTAINER, containerEnv({ STUB_LIST_FAIL: '1' }));
+  assert.notEqual(r.status, 0);
+  assert.match(r.out, /NOT VERIFIED/);
+});
+
+test('container: Commercial cloud selects AzureCloud', () => {
+  const r = sh(CONTAINER, containerEnv({ AZ_CLOUD: 'AzureCloud' }));
+  assert.equal(r.status, 0, r.out);
+  assert.ok(r.calls.includes('cloud set --name AzureCloud -o none'));
+  assert.ok(!r.calls.some((c) => c.includes('AzureUSGovernment')), 'Gov cloud must not leak into a Commercial run');
+});
+
+// ---------------------------------------------------------------- caller
+
+test('caller: Succeeded -> exit 0, deploy credential removed from the job (job deleted)', () => {
+  const r = sh(CALLER, callerEnv({ STUB_STATUS: 'Succeeded' }));
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.out, /CONFIRMED/);
+  assert.equal(r.secretLeft, false, 'the secret survives if the delete-on-exit trap is removed');
+  assert.equal(r.jobLeft, false);
+  assert.ok(r.calls.some((c) => c.includes('job secret set')), 'positive control: the secret WAS set during the run');
+  assert.ok(r.calls.some((c) => c.includes('job delete')));
+  assert.doesNotMatch(r.out, new RegExp(SECRET), 'the secret value must never be printed');
+});
+
+test('caller: Failed execution -> non-zero AND credential still removed', () => {
+  const r = sh(CALLER, callerEnv({ STUB_STATUS: 'Failed' }));
+  assert.notEqual(r.status, 0, 'the old script ended 0 on a Failed execution');
+  assert.match(r.out, /ended Failed/);
+  assert.equal(r.secretLeft, false, 'the secret survives a failed run if cleanup only runs on success');
+  assert.equal(r.jobLeft, false);
+});
+
+test('caller: poll timeout (status never terminal) -> non-zero, credential removed', () => {
+  const r = sh(CALLER, callerEnv({ STUB_STATUS: 'Running', POLLS: '2' }));
+  assert.notEqual(r.status, 0, 'the old loop fell through to "complete" after the cap');
+  assert.match(r.out, /did not finish within 2 polls/);
+  assert.equal(r.secretLeft, false);
+});
+
+test('caller: environment cannot be resolved -> non-zero, nothing created', () => {
+  const r = sh(CALLER, callerEnv({ STUB_ENV_FAIL: '1' }));
+  assert.notEqual(r.status, 0, 'the old script exited 0 with a warning here');
+  assert.match(r.out, /Could not resolve Container App Environment 'cae'.*AuthorizationFailed/s);
+  assert.deepEqual(writes(r.calls), [], 'no job may be created when the environment is unknown');
+});
+
+test('caller: job does not start -> non-zero, credential removed', () => {
+  const r = sh(CALLER, callerEnv({ STUB_START_FAIL: '1' }));
+  assert.notEqual(r.status, 0);
+  assert.match(r.out, /did not start: ERROR: start refused/);
+  assert.equal(r.secretLeft, false);
+});
+
+test('caller: the job cannot be deleted -> non-zero even though the grant Succeeded, and says so', () => {
+  const r = sh(CALLER, callerEnv({ STUB_DELETE_FAIL: '1' }));
+  assert.notEqual(r.status, 0, 'a leftover deploy secret must not be a green run');
+  assert.match(r.out, /Could not remove job .*still holds the deploy service principal secret/);
+  assert.equal(r.secretLeft, true, 'positive control: the stub really left the secret behind');
+});
+
+test('caller: dry run sends nothing and prints the workspace and the three roles', () => {
+  const r = sh(CALLER, callerEnv({ DRY_RUN: '1' }));
+  assert.equal(r.status, 0, r.out);
+  assert.deepEqual(writes(r.calls), [], 'any create/update/secret/start/delete call is a dry-run leak');
+  assert.ok(r.calls.some((c) => c.includes('containerapp env show')), 'positive control: it did read the environment');
+  assert.match(r.out, /workspace:\s+syn-test/);
+  for (const ro of ROLES) assert.ok(r.out.includes(ro), `dry run must list ${ro}`);
+  assert.equal(r.secretLeft, false);
+});
+
+test('caller: the cloud reaches the job (Gov) and an unknown cloud is refused', () => {
+  const ok = sh(CALLER, callerEnv({ DRY_RUN: '1', AZ_CLOUD: 'AzureUSGovernment' }));
+  assert.equal(ok.status, 0, ok.out);
+  const bad = sh(CALLER, callerEnv({ AZ_CLOUD: 'AzureChinaCloud' }));
+  assert.equal(bad.status, 2);
+  assert.deepEqual(bad.calls, []);
+});

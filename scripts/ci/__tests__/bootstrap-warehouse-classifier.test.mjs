@@ -84,6 +84,13 @@ function lift() {
     const expr = String(scalarValue(node) ?? '');
     const m = expr.match(/^\$\{\{\s*steps\.([A-Za-z0-9_-]+)\.(outcome|outputs\.([A-Za-z0-9_]+))\s*\}\}$/);
     assert.ok(m, `gate env ${k}=${expr} is not a steps.<id>.outcome/outputs.<key> read this suite can evaluate`);
+    if (k === 'SYN_OUTCOME') {
+      // The Synapse RBAC grant (#5614) is the gate's second gated step; it is pinned in
+      // gov-synapse-rbac-wiring.test.mjs. Here it must read ONLY its own step, and is not
+      // part of the warehouse model.
+      assert.equal(m[1], 'synapse_rbac_grant', `gate env ${k} reads step '${m[1]}'`);
+      continue;
+    }
     assert.equal(m[1], STEP_ID, `gate env ${k} reads step '${m[1]}', not '${STEP_ID}'`);
     envMap[k] = m[3] ? { output: m[3] } : { outcome: true };
   }
