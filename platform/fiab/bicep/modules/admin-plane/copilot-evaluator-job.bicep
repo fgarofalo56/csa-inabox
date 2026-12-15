@@ -1,8 +1,11 @@
-// CSA Loom — E2 copilot-evaluator (scheduled + on-demand Container App Job).
+// CSA Loom — E2 copilot-evaluator (MANUAL-trigger Container App Job).
 //
-// A `Microsoft.App/jobs` with a Schedule trigger (default nightly 07:00 UTC —
-// off-peak so LLM-judge spend never competes with business-hours Copilot AOAI
-// TPM) in the console's VNet-integrated Container Apps Environment. Each
+// A `Microsoft.App/jobs` with a MANUAL trigger in the console's VNet-integrated
+// Container Apps Environment. It has NO schedule of its own: the ONE scheduler
+// is .github/workflows/copilot-quality-evals.yml (cron + push/PR), which starts
+// an execution, gates it with check-eval-regression.mjs and keeps the delta
+// baseline (#5691, repo rule #3340 "a job has exactly one scheduler"). Every
+// other start is operator-initiated (Console "Run now", deploy-copilot-evaluator). Each
 // execution runs `node dist/azure-functions/copilot-evaluator/src/main.js` from
 // the loom-copilot-evaluator image (built by
 // scripts/csa-loom/deploy-copilot-evaluator-job.sh /
@@ -57,8 +60,8 @@
 // scripts/csa-loom/deploy-copilot-evaluator-job.sh. No state migration.
 //
 // Grounded in Microsoft Learn:
-//   Container Apps jobs (Schedule trigger, cron is 5-field UTC; start-with-
-//   override replaces the whole execution template)
+//   Container Apps jobs (Manual trigger; start-with-override replaces the
+//   whole execution template)
 //   https://learn.microsoft.com/azure/container-apps/jobs
 
 targetScope = 'resourceGroup'
@@ -75,18 +78,14 @@ param consoleUamiId string
 @description('uami-loom-console clientId (AZURE_CLIENT_ID / LOOM_UAMI_CLIENT_ID).')
 param consoleUamiClientId string
 
-@description('uami-loom-console principalId — granted Contributor on THIS job so the Console "Run now" button can start an execution. Empty skips the grant (scheduled runs still work; "Run now" then 403s with an honest error).')
+@description('uami-loom-console principalId — granted Contributor on THIS job so the Console "Run now" button can start an execution. Empty skips the grant (the workflow-started runs still work; "Run now" then 403s with an honest error).')
 param consoleUamiPrincipalId string = ''
 
 @description('ACR login server, e.g. acrloomk6mvh5sm6z7do.azurecr.io.')
 param acrLoginServer string
 
-@description('Evaluator image. Default = loom-copilot-evaluator:latest (built by scripts/csa-loom/deploy-copilot-evaluator-job.sh). The first scheduled execution fails honestly until that image is pushed — build it in the post-deploy app phase.')
+@description('Evaluator image. Default = loom-copilot-evaluator:latest (built by scripts/csa-loom/deploy-copilot-evaluator-job.sh). The first execution fails honestly until that image is pushed — build it in the post-deploy app phase.')
 param image string = '${acrLoginServer}/loom-copilot-evaluator:latest'
-
-@description('Schedule cron — STANDARD 5-FIELD, UTC (Container Apps jobs, not the 6-field NCRONTAB the retired Y1 Function used). Default nightly 07:00 UTC. Not secret material — a cron string, hence the lint suppression.')
-#disable-next-line secure-secrets-in-params
-param cronExpression string = '0 7 * * *'
 
 @description('Loom Cosmos account endpoint (https://<acct>.documents.<suffix>:443/). Empty → every eval mode honest-gates (nothing to persist) and the execution exits 0.')
 param loomCosmosEndpoint string = ''
@@ -174,11 +173,10 @@ resource copilotEvaluatorJob 'Microsoft.App/jobs@2025-02-02-preview' = {
   properties: {
     environmentId: environmentId
     configuration: {
-      triggerType: 'Schedule'
+      triggerType: 'Manual'
       replicaTimeout: replicaTimeout
       replicaRetryLimit: 1
-      scheduleTriggerConfig: {
-        cronExpression: cronExpression
+      manualTriggerConfig: {
         parallelism: 1
         replicaCompletionCount: 1
       }
@@ -213,11 +211,10 @@ resource copilotEvaluatorJob 'Microsoft.App/jobs@2025-02-02-preview' = {
               { name: 'LOOM_AOAI_DEPLOYMENT', value: defaultDeployment }
               { name: 'LOOM_COPILOT_EVAL_JUDGE_DAILY_CAP', value: string(judgeDailyCap) }
               { name: 'LOOM_COPILOT_EVAL_ENABLED', value: 'true' }
-              { name: 'COPILOT_EVALUATOR_CRON', value: cronExpression }
-              // Scheduled executions run every mode; an on-demand start
-              // overrides these in the execution template.
+              // A bare start runs every mode; the workflow / Console "Run now"
+              // override these in the execution template.
               { name: 'COPILOT_EVAL_MODE', value: 'all' }
-              { name: 'COPILOT_EVAL_TRIGGER', value: 'nightly' }
+              { name: 'COPILOT_EVAL_TRIGGER', value: 'manual' }
               { name: 'LOOM_ARM_ENDPOINT', value: environment().resourceManager }
             ],
             empty(internalToken) ? [] : [

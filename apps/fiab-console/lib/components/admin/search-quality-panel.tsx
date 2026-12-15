@@ -154,7 +154,7 @@ export function SearchQualityPanel() {
           icon={<DocumentSearch24Regular />}
           title="No search relevance runs yet"
           body={data.evaluatorConfigured
-            ? 'The evaluator is wired but has no search-run docs yet. Click "Run search evals" (or wait for the nightly run) to score the golden /catalog queries against real search results. Requires LOOM_EVAL_SEARCH_PRINCIPAL_OID (the demo/admin principal whose workspaces hold the golden items).'
+            ? 'The evaluator is wired but has no search-run docs yet. Click "Run search evals" (or wait for the next copilot-quality-evals workflow run) to score the golden /catalog queries against real search results. Requires LOOM_EVAL_SEARCH_PRINCIPAL_OID (the demo/admin principal whose workspaces hold the golden items).'
             : 'Deploy the copilot-evaluator Container App Job (LOOM_COPILOT_EVALUATOR_JOB_ID) and set LOOM_EVAL_SEARCH_PRINCIPAL_OID, then run the golden search sets. Hit-rate@k / NDCG per domain will trend here.'}
           primaryAction={data.evaluatorConfigured ? { label: 'Run search evals', onClick: () => runNow.mutate(allDomains) } : { label: 'Gate registry', href: '/admin/gates' }}
         />

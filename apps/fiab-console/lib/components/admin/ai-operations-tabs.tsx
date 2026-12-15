@@ -151,7 +151,7 @@ export function AiOperationsTabs() {
                 'Per-surface answer quality for the Loom Copilot: retrieval hit-rate / MRR against the golden eval sets, LLM-judge grounding/relevance/completeness, and the pass-rate that gates a corpus change. Every score is a REAL run of the copilot-evaluator job against the same searchDocs + Azure OpenAI path production uses — scored, capped, and written to Cosmos. Compares each surface against its E3 floor and trends it across nightly + per-roll runs.',
               tips: [
                 'Retrieval hit-rate is deterministic and authoritative even when the LLM judge is deferred (daily cap).',
-                '"Run now" starts the same E2 evaluator job execution the nightly schedule + every roll use.',
+                '"Run now" starts the same E2 evaluator job execution the copilot-quality-evals workflow uses.',
                 'A surface below its floor is the signal a corpus or prompt change regressed retrieval or grounding.',
                 'Drill in to see the exact expected-vs-retrieved chunks and the judge’s own rationale per failing question.',
               ],

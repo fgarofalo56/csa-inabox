@@ -218,7 +218,7 @@ export function TierRoutingPanel() {
           icon={<DocumentSearch24Regular />}
           title="No tier-routing runs yet"
           body={data.evaluatorConfigured
-            ? 'The evaluator is wired but has no tier-run docs yet. Click "Run tier evals" (or wait for the nightly run) to route the golden _tier-labels.jsonl prompts through the real model-tier-router and score each decision.'
+            ? 'The evaluator is wired but has no tier-run docs yet. Click "Run tier evals" (or wait for the next copilot-quality-evals workflow run) to route the golden _tier-labels.jsonl prompts through the real model-tier-router and score each decision.'
             : 'Deploy the copilot-evaluator Container App Job (LOOM_COPILOT_EVALUATOR_JOB_ID), then run the tier-label set. Tier accuracy, the confusion heatmap, and cost-per-quality will trend here.'}
           primaryAction={data.evaluatorConfigured ? { label: 'Run tier evals', onClick: () => runNow.mutate() } : { label: 'Gate registry', href: '/admin/gates' }}
           secondaryAction={{ label: 'Runtime flags', href: '/admin/runtime-flags' }}

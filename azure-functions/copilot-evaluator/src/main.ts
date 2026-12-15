@@ -2,9 +2,9 @@
 /**
  * copilot-evaluator — Container App Job entrypoint (E2 / SRCH1 / E6).
  *
- * One-shot process: `modules/admin-plane/copilot-evaluator-job.bicep` schedules
- * `loom-copilot-evaluator` (Schedule trigger, default nightly 07:00 UTC —
- * off-peak so LLM-judge spend never competes with production Copilot AOAI TPM)
+ * One-shot process: `modules/admin-plane/copilot-evaluator-job.bicep` defines
+ * `loom-copilot-evaluator` (MANUAL trigger, no schedule of its own — started by
+ * .github/workflows/copilot-quality-evals.yml, the Console "Run now" button or an operator)
  * in the console's VNet-integrated Container Apps Environment, running as the
  * console UAMI. Each execution runs the requested eval modes once and exits.
  *

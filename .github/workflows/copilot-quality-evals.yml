@@ -298,7 +298,8 @@ jobs:
           RG='${{ steps.func.outputs.rg }}'
           JOB='${{ steps.func.outputs.job }}'
           # 'corpus' when a corpus change triggered us; anything else is
-          # 'manual' (the nightly schedule is the job's own cron).
+          # 'manual' (the job has no cron since #5691; this workflow's
+          # schedule is the one scheduler, and records itself as 'manual').
           case '${{ github.event_name }}' in
             push|pull_request) TRIGGER=corpus ;;
             *) TRIGGER=manual ;;

@@ -10,7 +10,7 @@
 #     func-secexp  secretExpiryMonitor    NCRONTAB `0 0 6 * * *`  == 06:00 UTC
 #     job          loom-secret-expiry-monitor   cron `0 6 * * *`  == 06:00 UTC
 #     func-cpeval  copilotEvaluatorTimer  NCRONTAB `0 0 7 * * *`  == 07:00 UTC
-#     job          loom-copilot-evaluator       cron `0 7 * * *`  == 07:00 UTC
+#     job          loom-copilot-evaluator       (was cron `0 7 * * *`; Manual trigger since #5691)
 #
 # (NCRONTAB is 6-field with a leading SECONDS field; the ACA cron is standard
 # 5-field. Drop the seconds field and the two are the same instant.)

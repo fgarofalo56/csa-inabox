@@ -25,8 +25,8 @@
 #      taken from the live working tree (#2564) — see the comment at the build
 #      step for the Windows MAX_PATH failure that forces this.
 #   3. Restores ACR public access=Disabled (always, even on build failure).
-#   4. Creates/updates the `loom-copilot-evaluator` CA Job (Schedule trigger,
-#      default 5-field cron `0 7 * * *`) using the console UAMI for registry
+#   4. Creates/updates the `loom-copilot-evaluator` CA Job (Manual trigger,
+#      no schedule: copilot-quality-evals.yml is the one scheduler) using the console UAMI for registry
 #      pull + managed identity.
 #
 # CONTAINER NAME IS LOAD-BEARING: it must be `evaluator`, matching
@@ -104,7 +104,6 @@ LOOM_AOAI_DEPLOYMENT="${LOOM_AOAI_DEPLOYMENT:-}"
 # 500 was exhausted daily by the merge-train's eval volume, zero-judging the gate).
 LOOM_COPILOT_EVAL_JUDGE_DAILY_CAP="${LOOM_COPILOT_EVAL_JUDGE_DAILY_CAP:-5000}"
 LOOM_ARM_ENDPOINT="${LOOM_ARM_ENDPOINT:-https://management.azure.com}"
-COPILOT_EVALUATOR_CRON="${COPILOT_EVALUATOR_CRON:-0 7 * * *}"
 
 IMAGE="${ACR}/loom-copilot-evaluator:latest"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -192,9 +191,8 @@ ENV_ARGS=(
   "LOOM_COPILOT_EVAL_JUDGE_DAILY_CAP=$LOOM_COPILOT_EVAL_JUDGE_DAILY_CAP"
   "LOOM_COPILOT_EVAL_ENABLED=true"
   "LOOM_ARM_ENDPOINT=$LOOM_ARM_ENDPOINT"
-  "COPILOT_EVALUATOR_CRON=$COPILOT_EVALUATOR_CRON"
   "COPILOT_EVAL_MODE=all"
-  "COPILOT_EVAL_TRIGGER=nightly"
+  "COPILOT_EVAL_TRIGGER=manual"
 )
 
 if az containerapp job show -n loom-copilot-evaluator -g "$ADMIN_RG" --subscription "$SUB" >/dev/null 2>&1; then
@@ -205,8 +203,7 @@ else
   echo "[deploy-copilot-evaluator] Creating job..."
   env $AZ_ARM az containerapp job create -n loom-copilot-evaluator -g "$ADMIN_RG" --subscription "$SUB" \
     --environment "$CAEID" \
-    --trigger-type Schedule \
-    --cron-expression "$COPILOT_EVALUATOR_CRON" \
+    --trigger-type Manual \
     --replica-timeout 2700 \
     --replica-retry-limit 1 \
     --parallelism 1 \

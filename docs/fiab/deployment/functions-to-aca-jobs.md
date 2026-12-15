@@ -78,7 +78,7 @@ scheduled work) or a **Container App** (for HTTP services), running as the
 * **Double-execution risk on recovery — RETIRED 2026-09-17, see §8.2.**
   `func-secexp`'s timer `0 0 6 * * *` is *identical* to job
   `loom-secret-expiry-monitor`'s `0 6 * * *`, and `func-cpeval`'s `0 0 7 * * *`
-  matches `loom-copilot-evaluator`'s `0 7 * * *`. Both function definitions were
+  matched `loom-copilot-evaluator`'s then-`0 7 * * *` schedule (the job has had no schedule since #5691). Both function definitions were
   **enabled** when this section was written, so a host that resumed would have
   run the work **twice**, concurrently, on the same schedule. Both are now
   `isDisabled: true` with `AzureWebJobs.<fn>.Disabled=true` — measured, §8.2.
@@ -153,7 +153,7 @@ function definitions; see the per-app table in §1.
 
 | # | Source dir | Runtime | Trigger(s) | Function App (0 executions) | ACA equivalent | Migrated |
 |---|---|---|---|---|---|---|
-| 1 | `copilot-evaluator` | Node | timer → schedule | `func-cpeval-*` | **job** `loom-copilot-evaluator` `0 7 * * *` | ✅ done (pre-C3) |
+| 1 | `copilot-evaluator` | Node | timer → schedule | `func-cpeval-*` | **job** `loom-copilot-evaluator` (Manual trigger since #5691; scheduled by `copilot-quality-evals.yml`) | ✅ done (pre-C3) |
 | 2 | `lineage-extractor` | Node | timer → schedule | — | **job** `loom-lineage-extractor` `*/15 * * * *` | ✅ done (pre-C3) |
 | 3 | `secret-expiry-monitor` | Node | timer → schedule | `func-secexp-*` | **job** `loom-secret-expiry-monitor` `0 6 * * *` | ✅ done (pre-C3) |
 | 4 | `paginated-report-renderer` | Python | 2× HTTP | `func-loom-prpt-renderer-*` | **app** `loom-prpt-renderer` (`loom-prpt-renderer:<tag>`, source `apps/fiab-prpt-renderer`, `integration/prpt-renderer.bicep` invoked by `admin-plane/main.bicep`; **#5524**: bicep-owned, default-on, every boundary). Replaces the hand-made `loom-prpt-r3` | ✅ done in bicep (#5524) — merged is not deployed; live receipt pending |

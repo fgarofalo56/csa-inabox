@@ -257,7 +257,7 @@ export function CopilotQualityPanel() {
           icon={<DocumentSearch24Regular />}
           title="No Copilot evaluations yet"
           body={data.evaluatorConfigured
-            ? 'The copilot-evaluator job is wired but has not written any eval-run docs yet. Click "Run now" to start an on-demand execution, or wait for the nightly run. Scores appear here once the run finishes writing to Cosmos.'
+            ? 'The copilot-evaluator job is wired but has not written any eval-run docs yet. Click "Run now" to start an on-demand execution, or wait for the next copilot-quality-evals workflow run. Scores appear here once the run finishes writing to Cosmos.'
             : 'Deploy the copilot-evaluator Container App Job (modules/admin-plane/copilot-evaluator-job.bicep, default-ON) so LOOM_COPILOT_EVALUATOR_JOB_ID is wired, then run the golden eval sets. Retrieval hit-rate / MRR and LLM-judge grounding will trend here per surface.'}
           primaryAction={data.evaluatorConfigured
             ? { label: 'Run now', onClick: () => runNow.mutate(allSurfaces) }

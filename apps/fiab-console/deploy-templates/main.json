@@ -6,7 +6,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.47.16.16243",
-      "templateHash": "15968331389777040149"
+      "templateHash": "5138258665641770035"
     }
   },
   "definitions": {
@@ -2724,7 +2724,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.47.16.16243",
-              "templateHash": "7304022712461049125"
+              "templateHash": "13117752637635883389"
             }
           },
           "definitions": {
@@ -2777,14 +2777,7 @@
                   "type": "bool",
                   "nullable": true,
                   "metadata": {
-                    "description": "Deploy the copilot-evaluator (loom-next-level E2) as an in-VNet scheduled Container App Job — nightly + on-demand Copilot quality evals (retrieval hit-rate/MRR + capped LLM-judge grounding) over the E1 golden sets, written to Cosmos loom-copilot-evals. Default ON (~$0 idle scale-to-zero job; judge token spend is capped/day); a no-op without a Cosmos account. B-FN (2026-07-27): this was a Y1 Function; Y1 is structurally broken on this estate, so it now rides the ACA-job pattern."
-                  }
-                },
-                "copilotEvaluatorCron": {
-                  "type": "string",
-                  "nullable": true,
-                  "metadata": {
-                    "description": "Schedule cron for the copilot-evaluator nightly run — STANDARD 5-FIELD, UTC (Container Apps jobs; B-FN replaced the 6-field NCRONTAB the retired Y1 Function used). Default 07:00 UTC — off-peak so judge spend never competes with business-hours Copilot AOAI TPM."
+                    "description": "Deploy the copilot-evaluator (loom-next-level E2) as an in-VNet MANUAL-trigger Container App Job (no schedule of its own; copilot-quality-evals.yml is the one scheduler, #5691) — Copilot quality evals (retrieval hit-rate/MRR + capped LLM-judge grounding) over the E1 golden sets, written to Cosmos loom-copilot-evals. Default ON (~$0 idle scale-to-zero job; judge token spend is capped/day); a no-op without a Cosmos account. B-FN (2026-07-27): this was a Y1 Function; Y1 is structurally broken on this estate, so it now rides the ACA-job pattern."
                   }
                 },
                 "copilotEvalJudgeDeployment": {
@@ -5347,7 +5340,6 @@
             "secretExpiryCron": "[coalesce(tryGet(parameters('functionAppsConfig'), 'secretExpiryCron'), '0 6 * * *')]",
             "secretExpiryWarnDays": "[coalesce(tryGet(parameters('functionAppsConfig'), 'secretExpiryWarnDays'), 60)]",
             "copilotEvaluatorEnabled": "[coalesce(tryGet(parameters('functionAppsConfig'), 'copilotEvaluatorEnabled'), true())]",
-            "copilotEvaluatorCron": "[coalesce(tryGet(parameters('functionAppsConfig'), 'copilotEvaluatorCron'), '0 7 * * *')]",
             "copilotEvalJudgeDeployment": "[coalesce(tryGet(parameters('functionAppsConfig'), 'copilotEvalJudgeDeployment'), '')]",
             "accessSweeperEnabled": "[coalesce(tryGet(parameters('functionAppsConfig'), 'accessSweeperEnabled'), true())]",
             "accessSweepCron": "[coalesce(tryGet(parameters('functionAppsConfig'), 'accessSweepCron'), '*/15 * * * *')]",
@@ -29353,9 +29345,6 @@
                   "loomCosmosDatabase": {
                     "value": "loom"
                   },
-                  "cronExpression": {
-                    "value": "[variables('copilotEvaluatorCron')]"
-                  },
                   "consoleBaseUrl": {
                     "value": "http://loom-console"
                   },
@@ -29386,7 +29375,7 @@
                     "_generator": {
                       "name": "bicep",
                       "version": "0.47.16.16243",
-                      "templateHash": "11348769963835513403"
+                      "templateHash": "6351423934483870633"
                     }
                   },
                   "parameters": {
@@ -29418,7 +29407,7 @@
                       "type": "string",
                       "defaultValue": "",
                       "metadata": {
-                        "description": "uami-loom-console principalId — granted Contributor on THIS job so the Console \"Run now\" button can start an execution. Empty skips the grant (scheduled runs still work; \"Run now\" then 403s with an honest error)."
+                        "description": "uami-loom-console principalId — granted Contributor on THIS job so the Console \"Run now\" button can start an execution. Empty skips the grant (the workflow-started runs still work; \"Run now\" then 403s with an honest error)."
                       }
                     },
                     "acrLoginServer": {
@@ -29431,14 +29420,7 @@
                       "type": "string",
                       "defaultValue": "[format('{0}/loom-copilot-evaluator:latest', parameters('acrLoginServer'))]",
                       "metadata": {
-                        "description": "Evaluator image. Default = loom-copilot-evaluator:latest (built by scripts/csa-loom/deploy-copilot-evaluator-job.sh). The first scheduled execution fails honestly until that image is pushed — build it in the post-deploy app phase."
-                      }
-                    },
-                    "cronExpression": {
-                      "type": "string",
-                      "defaultValue": "0 7 * * *",
-                      "metadata": {
-                        "description": "Schedule cron — STANDARD 5-FIELD, UTC (Container Apps jobs, not the 6-field NCRONTAB the retired Y1 Function used). Default nightly 07:00 UTC. Not secret material — a cron string, hence the lint suppression."
+                        "description": "Evaluator image. Default = loom-copilot-evaluator:latest (built by scripts/csa-loom/deploy-copilot-evaluator-job.sh). The first execution fails honestly until that image is pushed — build it in the post-deploy app phase."
                       }
                     },
                     "loomCosmosEndpoint": {
@@ -29554,11 +29536,10 @@
                       "properties": {
                         "environmentId": "[parameters('environmentId')]",
                         "configuration": {
-                          "triggerType": "Schedule",
+                          "triggerType": "Manual",
                           "replicaTimeout": "[parameters('replicaTimeout')]",
                           "replicaRetryLimit": 1,
-                          "scheduleTriggerConfig": {
-                            "cronExpression": "[parameters('cronExpression')]",
+                          "manualTriggerConfig": {
                             "parallelism": 1,
                             "replicaCompletionCount": 1
                           },
@@ -29579,7 +29560,7 @@
                                 "cpu": "[json('1.0')]",
                                 "memory": "2.0Gi"
                               },
-                              "env": "[concat(createArray(createObject('name', 'AZURE_CLIENT_ID', 'value', parameters('consoleUamiClientId')), createObject('name', 'LOOM_UAMI_CLIENT_ID', 'value', parameters('consoleUamiClientId')), createObject('name', 'LOOM_COSMOS_ENDPOINT', 'value', parameters('loomCosmosEndpoint')), createObject('name', 'LOOM_COSMOS_DATABASE', 'value', parameters('loomCosmosDatabase')), createObject('name', 'LOOM_EVAL_PROBE_URL', 'value', parameters('consoleBaseUrl')), createObject('name', 'LOOM_AOAI_ENDPOINT', 'value', parameters('aoaiEndpoint')), createObject('name', 'LOOM_COPILOT_EVAL_JUDGE_DEPLOYMENT', 'value', parameters('judgeDeployment')), createObject('name', 'LOOM_AOAI_STRONG_DEPLOYMENT', 'value', parameters('strongDeployment')), createObject('name', 'LOOM_AOAI_MINI_DEPLOYMENT', 'value', parameters('miniDeployment')), createObject('name', 'LOOM_AOAI_DEPLOYMENT', 'value', parameters('defaultDeployment')), createObject('name', 'LOOM_COPILOT_EVAL_JUDGE_DAILY_CAP', 'value', string(parameters('judgeDailyCap'))), createObject('name', 'LOOM_COPILOT_EVAL_ENABLED', 'value', 'true'), createObject('name', 'COPILOT_EVALUATOR_CRON', 'value', parameters('cronExpression')), createObject('name', 'COPILOT_EVAL_MODE', 'value', 'all'), createObject('name', 'COPILOT_EVAL_TRIGGER', 'value', 'nightly'), createObject('name', 'LOOM_ARM_ENDPOINT', 'value', environment().resourceManager)), if(empty(parameters('internalToken')), createArray(), createArray(createObject('name', 'LOOM_INTERNAL_TOKEN', 'secretRef', 'loom-internal-token'))))]"
+                              "env": "[concat(createArray(createObject('name', 'AZURE_CLIENT_ID', 'value', parameters('consoleUamiClientId')), createObject('name', 'LOOM_UAMI_CLIENT_ID', 'value', parameters('consoleUamiClientId')), createObject('name', 'LOOM_COSMOS_ENDPOINT', 'value', parameters('loomCosmosEndpoint')), createObject('name', 'LOOM_COSMOS_DATABASE', 'value', parameters('loomCosmosDatabase')), createObject('name', 'LOOM_EVAL_PROBE_URL', 'value', parameters('consoleBaseUrl')), createObject('name', 'LOOM_AOAI_ENDPOINT', 'value', parameters('aoaiEndpoint')), createObject('name', 'LOOM_COPILOT_EVAL_JUDGE_DEPLOYMENT', 'value', parameters('judgeDeployment')), createObject('name', 'LOOM_AOAI_STRONG_DEPLOYMENT', 'value', parameters('strongDeployment')), createObject('name', 'LOOM_AOAI_MINI_DEPLOYMENT', 'value', parameters('miniDeployment')), createObject('name', 'LOOM_AOAI_DEPLOYMENT', 'value', parameters('defaultDeployment')), createObject('name', 'LOOM_COPILOT_EVAL_JUDGE_DAILY_CAP', 'value', string(parameters('judgeDailyCap'))), createObject('name', 'LOOM_COPILOT_EVAL_ENABLED', 'value', 'true'), createObject('name', 'COPILOT_EVAL_MODE', 'value', 'all'), createObject('name', 'COPILOT_EVAL_TRIGGER', 'value', 'manual'), createObject('name', 'LOOM_ARM_ENDPOINT', 'value', environment().resourceManager)), if(empty(parameters('internalToken')), createArray(), createArray(createObject('name', 'LOOM_INTERNAL_TOKEN', 'secretRef', 'loom-internal-token'))))]"
                             }
                           ]
                         }

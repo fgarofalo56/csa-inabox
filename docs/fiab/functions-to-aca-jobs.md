@@ -322,7 +322,8 @@ this item's scope.
   `docs/fiab/deployment/functions-to-aca-jobs.md` §8 (OP-19, #4495).
 * **Anyone who pinned `functionAppsConfig.secretExpiryCron` /
   `copilotEvaluatorCron`** must convert the value from 6-field NCRONTAB to
-  5-field cron. No `params/*.bicepparam` in this repo sets either, so the
+  5-field cron (`copilotEvaluatorCron` itself was removed in #5691: the
+  evaluator job is Manual-trigger). No `params/*.bicepparam` in this repo sets either, so the
   default path is unaffected.
 
 ## 7. Verification
