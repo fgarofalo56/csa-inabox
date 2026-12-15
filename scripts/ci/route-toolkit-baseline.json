@@ -44,7 +44,6 @@
     "apps/fiab-console/app/api/admin/governance-catalog/reindex/route.ts": 1,
     "apps/fiab-console/app/api/admin/health/exercise/route.ts": 1,
     "apps/fiab-console/app/api/admin/lineage/reconcile/route.ts": 1,
-    "apps/fiab-console/app/api/admin/mcp-servers/bridge/route.ts": 1,
     "apps/fiab-console/app/api/admin/mcp-servers/builtin/route.ts": 1,
     "apps/fiab-console/app/api/admin/mcp-servers/deploy/route.ts": 1,
     "apps/fiab-console/app/api/admin/mcp-servers/deployed/status/route.ts": 1,

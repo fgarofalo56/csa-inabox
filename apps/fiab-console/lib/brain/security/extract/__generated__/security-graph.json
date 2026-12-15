@@ -4822,25 +4822,6 @@
           }
         },
         {
-          "id": "sec:verdict-call:apps/fiab-console/app/api/admin/mcp-servers/bridge/route.ts#GET:requireTenantAdmin:4",
-          "kind": "verdict-call",
-          "provenance": "declared",
-          "label": "GET /api/admin/mcp-servers/bridge -> requireTenantAdmin",
-          "facet": {
-            "kind": "verdict-call",
-            "callSite": "GET /api/admin/mcp-servers/bridge:4",
-            "symbol": "requireTenantAdmin",
-            "returnsVerdictUnion": true,
-            "pathsToPrivilegedSink": 1,
-            "pathsConsumingAsRefusal": 1,
-            "consumption": "returned",
-            "allowlisted": false,
-            "allowlistPremiseTested": false,
-            "sinkPrivileged": true,
-            "sinkKind": "cosmos-write"
-          }
-        },
-        {
           "id": "sec:authorizer:apps/fiab-console/app/api/admin/mcp-servers/builtin/route.ts#GET",
           "kind": "authorizer",
           "provenance": "declared",
@@ -48392,13 +48373,6 @@
           "provenance": "declared"
         },
         {
-          "id": "sec-edge:calls:sec:authorizer:apps/fiab-console/app/api/admin/mcp-servers/bridge/route.ts#GET->sec:verdict-call:apps/fiab-console/app/api/admin/mcp-servers/bridge/route.ts#GET:requireTenantAdmin:4",
-          "from": "sec:authorizer:apps/fiab-console/app/api/admin/mcp-servers/bridge/route.ts#GET",
-          "to": "sec:verdict-call:apps/fiab-console/app/api/admin/mcp-servers/bridge/route.ts#GET:requireTenantAdmin:4",
-          "kind": "calls",
-          "provenance": "declared"
-        },
-        {
           "id": "sec-edge:calls:sec:authorizer:apps/fiab-console/app/api/admin/mcp-servers/builtin/route.ts#GET->sec:verdict-call:apps/fiab-console/app/api/admin/mcp-servers/builtin/route.ts#GET:requireTenantAdmin:4",
           "from": "sec:authorizer:apps/fiab-console/app/api/admin/mcp-servers/builtin/route.ts#GET",
           "to": "sec:verdict-call:apps/fiab-console/app/api/admin/mcp-servers/builtin/route.ts#GET:requireTenantAdmin:4",
@@ -50193,11 +50167,6 @@
         },
         {
           "nodeId": "sec:authorizer:apps/fiab-console/app/api/admin/mcp-servers/bridge/route.ts#GET",
-          "codeModuleId": "code:apps/fiab-console/app/api/admin/mcp-servers/bridge/route.ts",
-          "deployedAs": "loom-console"
-        },
-        {
-          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/admin/mcp-servers/bridge/route.ts#GET:requireTenantAdmin:4",
           "codeModuleId": "code:apps/fiab-console/app/api/admin/mcp-servers/bridge/route.ts",
           "deployedAs": "loom-console"
         },
