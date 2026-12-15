@@ -285,7 +285,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `admin/lakehouse-roots/keep/route.ts` | POST | admin |  | ADLS, ARM, Azure Monitor, Azure Storage, Cosmos, Managed Identity |
 | `admin/lineage/reconcile/route.ts` | GET POST | admin |  | Cosmos, Purview |
 | `admin/load-sample-data/route.ts` | POST | admin |  | ADX, ARM, Cosmos, Managed Identity |
-| `admin/mcp-servers/bridge/route.ts` | GET | admin |  | — |
+| `admin/mcp-servers/bridge/route.ts` | GET | admin |  | Cosmos |
 | `admin/mcp-servers/builtin/route.ts` | GET | admin |  | — |
 | `admin/mcp-servers/deploy/route.ts` | GET POST | admin | ● | ADLS, ARM, Azure Monitor, Azure Storage, Container Apps, Cosmos, Fabric, Key Vault, Microsoft Graph, Power BI |
 | `admin/mcp-servers/deployed/status/route.ts` | GET | admin |  | ARM, Container Apps, Cosmos |
