@@ -52,6 +52,34 @@ Now you can reach the backends over the tunnel — e.g. Synapse Studio
 (`web.azuresynapse.net`), the Databricks workspace, AI Search, Cosmos, Key Vault,
 Storage, and the Internal APIM gateway (`apim-…azure-api.net`).
 
+## The Microsoft Purview portal
+
+The new Purview portal (`purview.microsoft.com`) shows *"Apps protected by private
+endpoint"* until your machine resolves the tenant API host to the `platform` private
+endpoint. The hosts-file block works, but you can also let the VPN profile do it. Add
+this to `AzureVPN/azurevpnconfig.xml` in place of `<clientconfig i:nil="true" />`
+before you import it:
+
+```xml
+<clientconfig>
+  <dnsservers><dnsserver>RESOLVER_INBOUND_IP</dnsserver></dnsservers>
+  <dnssuffixes>
+    <dnssuffix>.purview-service.microsoft.com</dnssuffix>
+    <dnssuffix>.purview.azure.com</dnssuffix>
+    <dnssuffix>.purviewstudio.azure.com</dnssuffix>
+  </dnssuffixes>
+</clientconfig>
+```
+
+`RESOLVER_INBOUND_IP` is the inbound endpoint address of the hub DNS Private Resolver.
+Only the listed suffixes use it, and only while the VPN is connected, so this does not
+change the VNet DNS described in the note above. Keep one `clientconfig` element in
+the file, and give the profile its own `<name>` so it does not clash with an existing one.
+Import it in the client window: the command-line import (`azurevpn -i`) did not register the
+profile when this was tested.
+
+This was checked on Windows against a Commercial deployment on 2026-12-15.
+
 ## How each class of service is reached
 
 | Class | Services | How it works over VPN |

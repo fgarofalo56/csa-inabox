@@ -4270,7 +4270,7 @@ module workspaceMonitor 'workspace-monitor.bicep' = if (workspaceMonitorEnabled 
 module catalog 'catalog.bicep' = {
   name: 'catalog'
   // HUB PE-writer serialization chain (see consoleCosmos header). catalog PUTs
-  // the two Purview PEs (account + portal) into the hub PE subnet and is the
+  // the Purview PEs (account, portal, platform) into the hub PE subnet and is the
   // tail of the chain, so it only starts once every other hub PE writer settles.
   dependsOn: [ keyvault, consoleCosmos, registry, aiSearch, aiFoundry, agentFoundry ]
   params: {
@@ -4288,6 +4288,8 @@ module catalog 'catalog.bicep' = {
     // reachable from the hub VNet by default (account + portal hosts).
     privateDnsZonePurviewId: network.outputs.privateDnsZoneIds.purview
     privateDnsZonePurviewStudioId: network.outputs.privateDnsZoneIds.purviewStudio
+    // #5766: the platform PE (new Purview portal) creates and links its own zone.
+    hubVnetId: network.outputs.hubVnetId
     aksClusterId: containerPlatform == 'aks' ? containerPlatformModule.outputs.aksId : ''
     complianceTags: complianceTags
   }
