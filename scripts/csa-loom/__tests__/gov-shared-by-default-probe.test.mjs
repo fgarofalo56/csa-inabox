@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  poolHash, assertPoolsUnchanged, assertSharedPlacement, assertEventIsolation, classifyRunOutput, eventTag,
+  poolHash, assertPoolsUnchanged, assertSharedPlacement, assertEventIsolation, classifyRunOutput, eventTag, sourceSaveRequests, assertSourceNode,
 } from '../gov-shared-by-default-probe.mjs';
 
 const WS = 'ws-1';
@@ -75,4 +75,48 @@ test('classifyRunOutput: pass only on the exact unique marker; MISSING, error, o
   assert.equal(classifyRunOutput({ ok: true, output: { status: 'error', ename: 'X', evalue: 'y' } }, U).verdict, 'fail');
   assert.equal(classifyRunOutput({ ok: false, error: 'dead' }, U).verdict, 'fail');
   assert.equal(classifyRunOutput({ ok: true, status: 'running' }, U).verdict, 'pending');
+});
+
+// ---- topology save before send (#5614, run 49450076666: 404 source_not_found) ----
+const savedItem = (id, over = {}) => ({
+  id,
+  state: { sources: [{ kind: 'custom-app', name: 'probe-source', consumerGroup: `cg-${id}`, provisionedEndpoint: { entityPath: `loom-ws-${WS}`, userProperties: { loomItemId: id } }, ...over }] },
+});
+
+test("sourceSaveRequests: PUT the custom-app topology (sources + source) then POST /source for node 0, with the item's own group", () => {
+  const [put, post] = sourceSaveRequests('a', 'cg-a');
+  assert.equal(put.method, 'PUT');
+  assert.equal(put.path, '/api/items/eventstream/a');
+  const node = { kind: 'custom-app', name: 'probe-source', consumerGroup: 'cg-a' };
+  assert.deepEqual(put.body, { config: { sources: [node], source: node } });
+  assert.equal(post.method, 'POST');
+  assert.equal(post.path, '/api/items/eventstream/a/source');
+  assert.equal(post.body.nodeIdx, 0);
+  assert.equal(post.body.kind, 'custom-app');
+  assert.equal(post.body.config.consumerGroup, 'cg-a', 'a stream saved with $Default would read the wrong group');
+});
+
+test('assertSourceNode: passes the provisioned shared-hub node; a fresh item (no sources) fails', () => {
+  assert.deepEqual(assertSourceNode(savedItem('a'), WS, 'cg-a').problems, []);
+  const fresh = assertSourceNode({ id: 'a', state: {} }, WS, 'cg-a');
+  assert.ok(fresh.problems.some((p) => /no source node saved/.test(p)), `got ${JSON.stringify(fresh.problems)}`);
+});
+
+test('assertSourceNode fails on a different hub, $Default group, unprovisioned endpoint, wrong kind and a foreign stamp', () => {
+  const bad = (over) => assertSourceNode(savedItem('a', over), WS, 'cg-a').problems.join('|');
+  assert.match(bad({ provisionedEndpoint: { entityPath: 'loom-ws-other', userProperties: { loomItemId: 'a' } } }), /expected the shared 'loom-ws-ws-1'/);
+  assert.match(bad({ consumerGroup: '$Default' }), /own 'cg-a'/);
+  assert.match(bad({ provisionedEndpoint: undefined }), /resolves to hub 'undefined'/);
+  assert.match(bad({ kind: 'eventhub' }), /expected 'custom-app'/);
+  assert.match(bad({ provisionedEndpoint: { entityPath: `loom-ws-${WS}`, userProperties: { loomItemId: 'b' } } }), /loomItemId stamp is 'b'/);
+});
+
+test('probe() saves + reads back the source node BEFORE the first POST /events (wiring, source-order)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync(new URL('../gov-shared-by-default-probe.mjs', import.meta.url), 'utf-8');
+  const body = src.slice(src.indexOf('async function probe()'));
+  const save = body.indexOf('sourceSaveRequests(ids[i]');
+  const check = body.indexOf('assertSourceNode(back');
+  const send = body.indexOf("call('POST', `/api/items/eventstream/${ids[i]}/events`");
+  assert.ok(save > 0 && check > save && send > check, `order must be save(${save}) < read-back(${check}) < send(${send}), all present`);
 });

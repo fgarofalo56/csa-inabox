@@ -101,6 +101,42 @@ export function assertSharedPlacement(items, workspaceId) {
   return { problems, rows };
 }
 
+/**
+ * The two calls the eventstream canvas makes to give a stream a "send events to this stream"
+ * source: PUT the topology (visual-designer addSource + Save -> route.ts PUT, sources[] and
+ * source = sources[0]), then POST /source for that node (the "Provision endpoint" button), which
+ * on a shared-placement item binds the workspace's shared hub + the item's consumer groups and
+ * persists provisionedEndpoint onto state.sources[0]. A fresh item has NO source node, so
+ * POST /events answers 404 source_not_found without these (run 49450076666).
+ * consumerGroup is the item's own (first recorded) group, not the editor's '$Default' default.
+ */
+export function sourceSaveRequests(itemId, consumerGroup, name = 'probe-source') {
+  const node = { kind: 'custom-app', name, consumerGroup };
+  return [
+    { method: 'PUT', path: `/api/items/eventstream/${itemId}`, body: { config: { sources: [node], source: node } } },
+    { method: 'POST', path: `/api/items/eventstream/${itemId}/source`, body: { nodeIdx: 0, kind: 'custom-app', config: node } },
+  ];
+}
+
+/**
+ * Read-back of the saved item: its source node must exist, be the custom-app node, resolve to the
+ * workspace's shared hub `loom-ws-<ws>` (provisionedEndpoint.entityPath, exactly what the events
+ * route's resolveSource reads), carry the item's own consumer group, and stamp loomItemId.
+ */
+export function assertSourceNode(item, workspaceId, consumerGroup) {
+  const problems = [];
+  const node = Array.isArray(item?.state?.sources) ? item.state.sources[0] : undefined;
+  if (!node) return { problems: [`item ${item?.id}: no source node saved on state.sources`], node: undefined };
+  if (node.kind !== 'custom-app') problems.push(`item ${item.id}: source kind is '${node.kind}', expected 'custom-app'`);
+  const hub = node.provisionedEndpoint?.entityPath;
+  const expectedHub = `loom-ws-${workspaceId}`;
+  if (hub !== expectedHub) problems.push(`item ${item.id}: source resolves to hub '${hub}', expected the shared '${expectedHub}'`);
+  if (node.consumerGroup !== consumerGroup) problems.push(`item ${item.id}: source consumerGroup is '${node.consumerGroup}', expected the item's own '${consumerGroup}'`);
+  const stamp = node.provisionedEndpoint?.userProperties?.loomItemId;
+  if (stamp !== item.id) problems.push(`item ${item.id}: source endpoint loomItemId stamp is '${stamp}', expected the item's own id`);
+  return { problems, node };
+}
+
 /** The tag of one peeked event (body is an object or a JSON string). */
 export function eventTag(ev) {
   let b = ev?.body;
@@ -252,6 +288,20 @@ async function probe() {
     rec.eventstream.namespace = placement.rows[0]?.ns;
     rec.eventstream.consumerGroups = Object.fromEntries(placement.rows.map((r) => [r.id, r.cgs]));
     if (placement.problems.length) fail(`eventstream placement: ${placement.problems.join('; ')}`);
+    // The canvas's own save + provision for a source (see sourceSaveRequests), then read back what
+    // POST /events will resolve - before any event is sent.
+    rec.eventstream.source = {};
+    for (let i = 0; i < ids.length; i++) {
+      const cg = placement.rows[i].cgs[0];
+      for (const rq of sourceSaveRequests(ids[i], cg)) {
+        const r = await call(rq.method, rq.path, rq.body);
+        if (r.status !== 200 || r.json?.ok !== true) fail(`save source ${rq.method} ${rq.path} -> HTTP ${r.status}: ${r.text.slice(0, 300)}`);
+      }
+      const back = await getItem('eventstream', ids[i]);
+      const sn = assertSourceNode(back, W, cg);
+      rec.eventstream.source[ids[i]] = { hub: sn.node?.provisionedEndpoint?.entityPath, consumerGroup: sn.node?.consumerGroup };
+      if (sn.problems.length) fail(`eventstream source node: ${sn.problems.join('; ')}`);
+    }
     const tags = ids.map((_, i) => `sbd5614-${runId}-${i}`);
     for (let i = 0; i < ids.length; i++) {
       const r = await call('POST', `/api/items/eventstream/${ids[i]}/events`, { events: [1, 2].map((n) => ({ body: { who: ids[i], tag: tags[i], n } })) });
