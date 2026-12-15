@@ -1,0 +1,107 @@
+name: gov-deactivate-failed-revisions
+
+# Deactivate Container App revisions that NEVER STARTED, on the GCC-High estate. Refs #5348.
+#
+# Why this exists (measured 2026-12-15, gov-apps-diagnose run 49453613653): in GCC-High,
+# loom-mcp, loom-mcp-bridge, loom-activator and loom-mirroring each kept a revision
+# created 2026-07-12 that is `ActivationFailed` ("Deployment Progress Deadline Exceeded.
+# 0/1 replicas ready"), restarting 2 replicas in a loop for about five months. The app is
+# in multiple-revision mode, so when the estate pause scaled the app to zero (a NEW
+# revision with 0 replicas) the failed revision stayed active with its own minReplicas,
+# the console could never confirm the app stopped, and the estate stuck in PAUSING
+# (estate-power run 49450464683).
+#
+# What it changes, and nothing else: `az containerapp revision deactivate` on a revision
+# that is ALL of: in an app named by the `apps` input; runningState `ActivationFailed`;
+# NOT the app's latestRevisionName; NOT the latest READY revision. Every candidate is
+# read before and after; a revision that does not read back inactive fails the run.
+# Reversible: `az containerapp revision activate -g <rg> -n <app> --revision <rev>`.
+# `dry_run` (the default) lists what WOULD be deactivated and sends nothing.
+
+on:
+  workflow_dispatch:
+    inputs:
+      apps:
+        description: 'Space-separated Container App names to inspect (required; no default, nothing is implied)'
+        required: true
+        type: string
+      dry_run:
+        description: 'List the candidates and change nothing.'
+        type: boolean
+        default: true
+      resource_group:
+        description: Admin-plane resource group
+        default: rg-csa-loom-admin-usgovvirginia
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gov-deactivate-failed-revisions
+  cancel-in-progress: false
+
+jobs:
+  deactivate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      RG: ${{ inputs.resource_group }}
+      IN_APPS: ${{ inputs.apps }}
+      IN_DRY_RUN: ${{ inputs.dry_run }}
+    steps:
+      - name: Azure login (Gov)
+        uses: Azure/login@v2
+        with:
+          creds: |
+            {
+              "clientId": "${{ secrets.AZURE_GOV_CLIENT_ID }}",
+              "clientSecret": "${{ secrets.AZURE_GOV_CLIENT_SECRET }}",
+              "tenantId": "${{ secrets.AZURE_GOV_TENANT_ID }}",
+              "subscriptionId": "${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}",
+              "activeDirectoryEndpointUrl": "https://login.microsoftonline.us",
+              "resourceManagerEndpointUrl": "https://management.usgovcloudapi.net/",
+              "sqlManagementEndpointUrl": "https://management.core.usgovcloudapi.net:8443/",
+              "galleryEndpointUrl": "https://gallery.usgovcloudapi.net/",
+              "managementEndpointUrl": "https://management.core.usgovcloudapi.net/"
+            }
+          environment: AzureUSGovernment
+
+      - name: Set Azure cloud to Gov
+        run: az cloud set --name AzureUSGovernment
+
+      - name: Install the containerapp CLI extension
+        run: az extension add --name containerapp --only-show-errors
+
+      - name: Deactivate revisions that never started
+        run: |
+          set -uo pipefail
+          [ -n "${IN_APPS// /}" ] || { echo "::error::apps is empty; nothing is implied."; exit 2; }
+          FAIL=0; TOUCHED=0; FOUND=0
+          for app in $IN_APPS; do
+            case "$app" in *[!a-z0-9-]*|'') echo "::error::'$app' is not a Container App name"; FAIL=1; continue;; esac
+            ERR=$(mktemp)
+            if ! META=$(az containerapp show -g "$RG" -n "$app" --query "[properties.latestRevisionName, properties.latestReadyRevisionName, properties.configuration.activeRevisionsMode]" -o tsv 2>"$ERR"); then
+              echo "::error::UNREADABLE: $app ($(head -c 300 "$ERR")). Nothing was changed for it."; FAIL=1; continue
+            fi
+            read -r LATEST READY MODE <<<"$(echo "$META" | tr '\r\n' '  ')"
+            echo "== $app mode=$MODE latest=$LATEST latestReady=$READY"
+            if ! REVS=$(az containerapp revision list -g "$RG" -n "$app" --all --query "[?properties.active && properties.runningState=='ActivationFailed'].name" -o tsv 2>"$ERR"); then
+              echo "::error::UNREADABLE: revisions of $app ($(head -c 300 "$ERR")). Nothing was changed for it."; FAIL=1; continue
+            fi
+            for rev in $(echo "$REVS" | tr -d '\r'); do
+              if [ "$rev" = "$LATEST" ] || [ "$rev" = "$READY" ]; then
+                echo "  skip $rev: it is the app's latest or latest-ready revision"; continue
+              fi
+              FOUND=$((FOUND + 1))
+              az containerapp revision show -g "$RG" -n "$app" --revision "$rev" --query "{created:properties.createdTime, run:properties.runningState, details:properties.runningStateDetails, replicas:properties.replicas}" -o json 2>"$ERR" || { echo "::error::UNREADABLE: $rev"; FAIL=1; continue; }
+              if [ "$IN_DRY_RUN" = "true" ]; then echo "  WOULD deactivate $rev (dry run: nothing sent)"; continue; fi
+              if ! az containerapp revision deactivate -g "$RG" -n "$app" --revision "$rev" -o none 2>"$ERR"; then
+                echo "::error::deactivate $rev failed: $(head -c 300 "$ERR")"; FAIL=1; continue
+              fi
+              ACTIVE=$(az containerapp revision show -g "$RG" -n "$app" --revision "$rev" --query properties.active -o tsv 2>"$ERR" | tr -d '\r')
+              if [ "$ACTIVE" = "false" ]; then echo "  DEACTIVATED $rev (read back active=false)"; TOUCHED=$((TOUCHED + 1))
+              else echo "::error::$rev did not read back inactive (active=${ACTIVE:-unreadable})"; FAIL=1; fi
+            done
+          done
+          echo "candidates=$FOUND deactivated=$TOUCHED dry_run=$IN_DRY_RUN"
+          [ "$FAIL" = 0 ] || exit 1
