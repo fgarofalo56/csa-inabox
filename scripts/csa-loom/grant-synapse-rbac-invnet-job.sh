@@ -1,57 +1,52 @@
 #!/usr/bin/env bash
 # CSA Loom — grant the Console UAMI the Synapse data-plane roles (Synapse SQL
-# Administrator + Synapse Administrator + Synapse Artifact Publisher) via an
-# in-VNET Container App Job, so warehouse + serverless-SQL-pool provisioning
-# works on a fully PRIVATE (publicNetworkAccess=Disabled) Synapse workspace
-# WITHOUT ever enabling public network access.
+# Administrator + Synapse Administrator + Synapse Artifact Publisher, and nothing
+# else) via an in-VNET Container App Job, so warehouse + serverless-SQL-pool
+# provisioning works on a fully PRIVATE (publicNetworkAccess=Disabled) Synapse
+# workspace WITHOUT ever enabling public network access.
 #
-# WHY (Refs #1549 — replicates a LIVE centralus hand-fix, done the no-public way):
+# WHY (Refs #1549, #5614):
 #   warehouse + serverless-sql-pool provisioning fails with
 #     "Login failed for user '<token-identified principal>'"
 #   because the Console UAMI is not a Synapse SQL login. The grant that fixes it
-#   (`az synapse role assignment create --role "Synapse SQL Administrator" ...`)
-#   targets the Synapse dev/management endpoint (dev.azuresynapse.net). On a
-#   PE-only workspace that endpoint is private — so a PUBLIC GitHub-hosted runner
-#   CANNOT reach it. The existing bootstrap worked around this by toggling the
-#   workspace to publicNetworkAccess=Enabled for the grant window, which VIOLATES
-#   the no-public-network rule.
+#   (`az synapse role assignment create ...`) targets the Synapse dev endpoint
+#   (dev.azuresynapse.net, dev.azuresynapse.usgovcloudapi.net in Gov). On a PE-only
+#   workspace that endpoint is private, so a PUBLIC GitHub-hosted runner cannot
+#   reach it. This script runs the grant from a Container App Job in the CONSOLE's
+#   VNet-integrated environment, which reaches it over hub<->DLZ private DNS +
+#   peering. No public toggle, no firewall rule.
 #
-#   This script runs the grant from a Container App Job in the CONSOLE's
-#   VNet-integrated environment (the hub VNet), which CAN reach the PE-only dev
-#   endpoint over the hub<->DLZ private DNS + peering — exactly like the
-#   loom-verify job (scripts/csa-loom/deploy-loom-verify-job.sh). No public
-#   toggle, no firewall rule, no MFA.
+# WHAT RUNS IN THE JOB: scripts/csa-loom/synapse-rbac-grant-container.sh (read it
+#   for the object-id + app-id reasoning and the PRESENT/GRANTED/FAILED contract).
+#   It exits non-zero unless all three roles are present, for BOTH ids, when it
+#   lists the assignments afterwards.
 #
-# AUTH model: the job authenticates to ARM/Synapse as the DEPLOY SP
-#   (limitlessdata_deploy, appId 95ca491e-...), which IS the workspace Synapse
-#   AAD admin and can therefore grant Synapse-RBAC roles to the Console UAMI.
-#   The SP credentials are passed to the job as container-app SECRETS (client id
-#   / secret / tenant) — never printed. (The console UAMI itself is NOT a Synapse
-#   admin and cannot self-grant, so we cannot use the job's managed identity for
-#   the grant; we use it only to pull the azure-cli image is unnecessary — we use
-#   the public mcr azure-cli image, so no registry identity is needed.)
+# AUTH model: the job authenticates as the DEPLOY SP, which is the workspace
+#   Synapse AAD admin. Its credentials reach the job as a container-app SECRET.
+#   That secret outlives the run unless removed, so this script DELETES the job on
+#   every exit (success, failure, timeout) and exits non-zero if it could not.
+#   Remaining exposure, stated rather than hidden: `az containerapp job secret set`
+#   takes the value as a command-line argument (no az option reads it from a file
+#   or stdin), so it is visible in this process's argv on the runner while the
+#   command runs. The script never echoes it and never runs with `set -x`.
+#
+# EXIT: 0 only when the job execution is confirmed Succeeded (or DRY_RUN=1 and
+#   everything it read resolved). Non-zero when the environment cannot be resolved,
+#   the job cannot be created or started, the execution ends Failed/Degraded, the
+#   poll times out, or the job (and its secret) could not be removed.
 #
 # REQUIRES (caller env):
 #   ADMIN_RG / ADMIN_SUB         hub admin RG + sub (holds the CAE + console UAMI)
 #   CAE                          console Container App Environment name (VNet-integrated)
 #   DLZ_SUB                      subscription holding the Synapse workspace
 #   SYNAPSE_WS                   Synapse workspace name (PE-only)
-#   CONSOLE_UAMI_PRINCIPAL       Console UAMI object (principal) id — the grantee
-#                                (used for the Studio-UI-visible assignment)
-#   CONSOLE_UAMI_APPID           Console UAMI application (client) id — the FUNCTIONAL
-#                                serverless/warehouse SQL login. REQUIRED: per the MS
-#                                Learn serverless-SQL troubleshooting guidance
-#                                (resources-self-help-sql-on-demand#security), Synapse
-#                                CANNOT fetch the app id from Microsoft Graph when one
-#                                service principal grants a role to ANOTHER service
-#                                principal, so a role assignment by OBJECT id alone
-#                                yields a BROKEN login ("Login failed for user
-#                                '<token-identified principal>'"). The fix is to add the
-#                                assignment to BOTH object id AND app id; the app-id one
-#                                is what makes the serverless/warehouse login actually work.
+#   CONSOLE_UAMI_PRINCIPAL       Console UAMI object (principal) id (Studio-visible assignment)
+#   CONSOLE_UAMI_APPID           Console UAMI application (client) id (the functional login)
 #   DEPLOY_SP_CLIENT_ID / DEPLOY_SP_SECRET / DEPLOY_SP_TENANT
-#                                the limitlessdata_deploy SP creds (workspace admin)
-#   LOCATION (optional)          job location; defaults to the CAE location
+#                                the deploy SP creds for THIS cloud (workspace admin)
+#   AZ_CLOUD (optional)          AzureCloud (default) | AzureUSGovernment
+#   DRY_RUN (optional)           1 = resolve and report; create, start and delete nothing
+#   LOCATION, JOB_NAME, CLI_IMAGE, POLLS, POLL_SECONDS (optional)
 set -uo pipefail
 
 ADMIN_RG="${ADMIN_RG:?set ADMIN_RG to the hub admin resource group}"
@@ -60,100 +55,78 @@ CAE="${CAE:?set CAE to the console Container App Environment name (VNet-integrat
 DLZ_SUB="${DLZ_SUB:?set DLZ_SUB to the Synapse workspace subscription id}"
 SYNAPSE_WS="${SYNAPSE_WS:?set SYNAPSE_WS to the Synapse workspace name}"
 CONSOLE_UAMI_PRINCIPAL="${CONSOLE_UAMI_PRINCIPAL:?set CONSOLE_UAMI_PRINCIPAL to the Console UAMI object id (grantee)}"
-CONSOLE_UAMI_APPID="${CONSOLE_UAMI_APPID:?set CONSOLE_UAMI_APPID to the Console UAMI application (client) id — the FUNCTIONAL serverless/warehouse SQL login (SP-to-SP Graph limitation)}"
-DEPLOY_SP_CLIENT_ID="${DEPLOY_SP_CLIENT_ID:?set DEPLOY_SP_CLIENT_ID (limitlessdata_deploy app id — workspace Synapse admin)}"
-DEPLOY_SP_SECRET="${DEPLOY_SP_SECRET:?set DEPLOY_SP_SECRET (limitlessdata_deploy client secret)}"
+CONSOLE_UAMI_APPID="${CONSOLE_UAMI_APPID:?set CONSOLE_UAMI_APPID to the Console UAMI application (client) id}"
+DEPLOY_SP_CLIENT_ID="${DEPLOY_SP_CLIENT_ID:?set DEPLOY_SP_CLIENT_ID (deploy SP app id, workspace Synapse admin)}"
+DEPLOY_SP_SECRET="${DEPLOY_SP_SECRET:?set DEPLOY_SP_SECRET (deploy SP client secret)}"
 DEPLOY_SP_TENANT="${DEPLOY_SP_TENANT:?set DEPLOY_SP_TENANT (AAD tenant id)}"
 
+AZ_CLOUD="${AZ_CLOUD:-AzureCloud}"
+case "$AZ_CLOUD" in
+  AzureCloud|AzureUSGovernment) ;;
+  *) echo "::error::AZ_CLOUD '$AZ_CLOUD' is not AzureCloud or AzureUSGovernment. Nothing was changed."; exit 2 ;;
+esac
+DRY_RUN="${DRY_RUN:-0}"
 JOB_NAME="${JOB_NAME:-loom-synapse-rbac}"
 CLI_IMAGE="${CLI_IMAGE:-mcr.microsoft.com/azure-cli:2.64.0}"
-
-CAEID="$(az containerapp env show -n "$CAE" -g "$ADMIN_RG" --subscription "$ADMIN_SUB" --query id -o tsv | tr -d '\r')"
-if [ -z "${CAEID:-}" ]; then
-  echo "::warning::Could not resolve Container App Environment '$CAE' in $ADMIN_RG — cannot run the in-VNET Synapse RBAC grant. The serverless/warehouse SQL login will not be created."
-  exit 0
-fi
-LOCATION="${LOCATION:-$(az containerapp env show -n "$CAE" -g "$ADMIN_RG" --subscription "$ADMIN_SUB" --query location -o tsv | tr -d '\r')}"
-
-# The grant script the job container runs IN-VNET. It logs in as the deploy SP
-# (the workspace Synapse admin) and grants the three Synapse-RBAC roles to the
-# Console UAMI by BOTH object id AND app (client) id.
-#
-# WHY BOTH (the core fix, Refs #1549): per the MS Learn serverless-SQL
-# troubleshooting guide (resources-self-help-sql-on-demand#security), "There's a
-# known limitation for service principals, which prevents Azure Synapse from
-# fetching the application ID from Microsoft Graph when it creates a role
-# assignment for another SPI." So a Synapse SQL Administrator assignment by
-# OBJECT id alone yields a BROKEN serverless/warehouse login — CREATE DATABASE
-# still fails with "Login failed for user '<token-identified principal>'". MS
-# Learn's recommendation is to add the role assignment to BOTH the object id and
-# the application id; the APP-ID assignment is the one that produces a working
-# login. We therefore grant each role twice: by $UAMI (object id, so the grantee
-# shows up correctly in the Synapse Studio UI) and by $UAMI_APPID (app id, the
-# FUNCTIONAL login). Reaching the dev endpoint privately is the whole point — it
-# runs inside the VNet.
-# The grant script is base64-encoded and passed as a single-line env value (GRANT_B64)
-# so it embeds cleanly in the YAML (a multi-line inline value would break YAML). The
-# container decodes + runs it. (Mirrors the base64 approach in deploy-loom-verify-job.sh.)
-read -r -d '' GRANT_SCRIPT <<'GRANT_EOF' || true
-set -e
-az cloud set --name "${AZ_CLOUD:-AzureCloud}" >/dev/null 2>&1 || true
-az login --service-principal -u "$SP_CLIENT_ID" -p "$SP_SECRET" --tenant "$SP_TENANT" >/dev/null
-az account set --subscription "$DLZ_SUB" >/dev/null
-for ROLE in "Synapse Administrator" "Synapse SQL Administrator" "Synapse Artifact Publisher"; do
-  # Grant each role TWICE: by object id (Studio-UI display) AND by app id
-  # (the FUNCTIONAL serverless/warehouse login — SP-to-SP Graph limitation).
-  # SID label is just for the log line; the assignee id is what matters.
-  for SID in "object:$UAMI" "appid:$UAMI_APPID"; do
-    KIND="${SID%%:*}"; ID="${SID#*:}"
-    [ -z "$ID" ] && { echo "  (skip $KIND — empty id): $ROLE"; continue; }
-    echo "Granting [$ROLE] to Console UAMI ($KIND=$ID) on $SYNAPSE_WS (in-VNET, PE-only dev endpoint)..."
-    az synapse role assignment create \
-      --workspace-name "$SYNAPSE_WS" \
-      --role "$ROLE" \
-      --assignee-object-id "$ID" \
-      --assignee-principal-type ServicePrincipal \
-      && echo "  OK ($KIND): $ROLE" \
-      || echo "  (already assigned, or insufficient rights — review output) ($KIND): $ROLE"
-  done
-done
-
-# BELT-AND-SUSPENDERS (Solution 2 from the MS Learn serverless-SQL guide):
-# in addition to the dual role assignment above, also create the EXPLICIT
-# serverless login on the on-demand endpoint:
-#   CREATE LOGIN [<uami-display-name>] FROM EXTERNAL PROVIDER;
-# This is OPTIONAL — the dual (object+app id) role assignment above is the
-# PRIMARY fix. We only attempt this if a SQL client (sqlcmd) is already present
-# in the azure-cli image; we do NOT install heavy deps and we NEVER fail the job
-# if it's missing or errors. Connect as the deploy SP using its AAD access token
-# (-G access-token auth via -P). Requires CONSOLE_SQL_UAMI (the UAMI display
-# name) to be set; if it isn't, skip.
-if command -v sqlcmd >/dev/null 2>&1; then
-  if [ -n "${CONSOLE_SQL_UAMI:-}" ]; then
-    ONDEMAND="$SYNAPSE_WS-ondemand.sql.azuresynapse.net"
-    echo "Creating explicit serverless login [$CONSOLE_SQL_UAMI] on $ONDEMAND (belt-and-suspenders)..."
-    TOKEN=$(az account get-access-token --resource https://database.windows.net/ --query accessToken -o tsv 2>/dev/null || true)
-    if [ -n "${TOKEN:-}" ]; then
-      sqlcmd -S "$ONDEMAND" -d master -G -P "$TOKEN" -b -Q \
-        "IF NOT EXISTS (SELECT 1 FROM sys.server_principals WHERE name = N'$CONSOLE_SQL_UAMI') CREATE LOGIN [$CONSOLE_SQL_UAMI] FROM EXTERNAL PROVIDER;" \
-        && echo "  OK: explicit serverless login [$CONSOLE_SQL_UAMI]" \
-        || echo "  (serverless login create skipped/failed — non-fatal; dual role-assignment above is the primary fix)"
-    else
-      echo "  (could not get a SQL access token — skipping explicit serverless login; non-fatal)"
-    fi
-  else
-    echo "  (CONSOLE_SQL_UAMI not set — skipping explicit serverless login; non-fatal)"
-  fi
-else
-  echo "  (no sqlcmd in image — skipping explicit serverless login; the dual role-assignment above is the primary fix)"
-fi
-echo "LOOM_SYNAPSE_RBAC_RESULT done"
-GRANT_EOF
-GRANT_B64="$(printf '%s' "$GRANT_SCRIPT" | base64 -w0 2>/dev/null || printf '%s' "$GRANT_SCRIPT" | base64 | tr -d '\n')"
+POLLS="${POLLS:-30}"
+POLL_SECONDS="${POLL_SECONDS:-10}"
+ROLE_LIST="Synapse Administrator, Synapse SQL Administrator, Synapse Artifact Publisher"
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$HERE/../.." && pwd)"
 mkdir -p "$REPO_ROOT/temp"
+ERRF="$(mktemp "$REPO_ROOT/temp/synapse-rbac-err.XXXXXX")"
+TMP=""
+JOB_TOUCHED=0
+
+# shellcheck disable=SC2329  # invoked by the EXIT trap below
+cleanup() {
+  local rc=$?
+  [ -n "$TMP" ] && rm -f "$TMP"
+  if [ "$JOB_TOUCHED" = 1 ]; then
+    if az containerapp job delete -n "$JOB_NAME" -g "$ADMIN_RG" --subscription "$ADMIN_SUB" --yes -o none 2>"$ERRF"; then
+      echo "Removed job '$JOB_NAME' (and the deploy SP secret it held)."
+    elif az containerapp job show -n "$JOB_NAME" -g "$ADMIN_RG" --subscription "$ADMIN_SUB" -o none 2>"$ERRF.show" \
+         || ! grep -qiE 'ResourceNotFound|could not be found|not found' "$ERRF.show"; then
+      echo "::error::Could not remove job '$JOB_NAME' in $ADMIN_RG: $(head -c 300 "$ERRF"). It still holds the deploy service principal secret. Remove it: az containerapp job delete -n $JOB_NAME -g $ADMIN_RG --subscription <admin subscription> --yes"
+      [ "$rc" = 0 ] && rc=1
+    else
+      echo "Job '$JOB_NAME' is already absent; no secret remains."
+    fi
+  fi
+  rm -f "$ERRF" "$ERRF.show"
+  exit "$rc"
+}
+trap cleanup EXIT
+
+if ! CAEID="$(az containerapp env show -n "$CAE" -g "$ADMIN_RG" --subscription "$ADMIN_SUB" --query id -o tsv 2>"$ERRF")" \
+   || [ -z "${CAEID//$'\r'/}" ]; then
+  echo "::error::Could not resolve Container App Environment '$CAE' in $ADMIN_RG: $(head -c 300 "$ERRF"). The in-VNET Synapse RBAC grant did not run, so the Console identity has no Synapse roles from this run."
+  exit 1
+fi
+CAEID="${CAEID//$'\r'/}"
+if [ -z "${LOCATION:-}" ]; then
+  if ! LOCATION="$(az containerapp env show -n "$CAE" -g "$ADMIN_RG" --subscription "$ADMIN_SUB" --query location -o tsv 2>"$ERRF")" \
+     || [ -z "${LOCATION//$'\r'/}" ]; then
+    echo "::error::Could not read the location of Container App Environment '$CAE': $(head -c 300 "$ERRF"). Nothing was changed."
+    exit 1
+  fi
+  LOCATION="${LOCATION//$'\r'/}"
+fi
+
+if [ "$DRY_RUN" = 1 ]; then
+  echo "DRY RUN (nothing created, started or deleted)."
+  echo "  cloud:      $AZ_CLOUD"
+  echo "  workspace:  $SYNAPSE_WS"
+  echo "  roles:      $ROLE_LIST"
+  echo "  grantee:    the Console identity, by object id and by app id"
+  echo "  runs in:    Container App Environment '$CAE' ($LOCATION), job '$JOB_NAME', deleted afterwards"
+  exit 0
+fi
+
+GRANT_B64="$(base64 -w0 <"$HERE/synapse-rbac-grant-container.sh" 2>/dev/null || base64 <"$HERE/synapse-rbac-grant-container.sh" | tr -d '\n')"
+[ -n "$GRANT_B64" ] || { echo "::error::Could not encode synapse-rbac-grant-container.sh. Nothing was changed."; exit 1; }
+
 TMP="$REPO_ROOT/temp/loom-synapse-rbac-job-$$.yaml"
 TMP_AZ="$(cygpath -w "$TMP" 2>/dev/null || echo "$TMP")"
 
@@ -186,36 +159,54 @@ properties:
           - { name: UAMI, value: "${CONSOLE_UAMI_PRINCIPAL}" }
           - { name: UAMI_APPID, value: "${CONSOLE_UAMI_APPID}" }
           - { name: CONSOLE_SQL_UAMI, value: "${CONSOLE_SQL_UAMI:-}" }
-          - { name: AZ_CLOUD, value: "${AZ_CLOUD:-AzureCloud}" }
+          - { name: AZ_CLOUD, value: "${AZ_CLOUD}" }
           - { name: GRANT_B64, value: "${GRANT_B64}" }
 YAML
 
-az containerapp job create -n "$JOB_NAME" -g "$ADMIN_RG" --subscription "$ADMIN_SUB" --yaml "$TMP_AZ" -o none 2>/dev/null \
-  || az containerapp job update -n "$JOB_NAME" -g "$ADMIN_RG" --subscription "$ADMIN_SUB" --yaml "$TMP_AZ" -o none
-rm -f "$TMP"
+# From here a job may exist, so the EXIT trap deletes it.
+JOB_TOUCHED=1
+if ! az containerapp job create -n "$JOB_NAME" -g "$ADMIN_RG" --subscription "$ADMIN_SUB" --yaml "$TMP_AZ" -o none 2>"$ERRF"; then
+  CREATE_ERR="$(head -c 300 "$ERRF")"
+  if ! az containerapp job update -n "$JOB_NAME" -g "$ADMIN_RG" --subscription "$ADMIN_SUB" --yaml "$TMP_AZ" -o none 2>"$ERRF"; then
+    echo "::error::Could not create or update job '$JOB_NAME' (create: $CREATE_ERR; update: $(head -c 300 "$ERRF")). The grant did not run."
+    exit 1
+  fi
+fi
+rm -f "$TMP"; TMP=""
 
-# Set the real SP secret (never written to the YAML on disk / never printed).
-az containerapp job secret set -n "$JOB_NAME" -g "$ADMIN_RG" --subscription "$ADMIN_SUB" \
-  --secrets "sp-secret=$DEPLOY_SP_SECRET" -o none
-
-echo "Starting in-VNET Synapse RBAC grant job '$JOB_NAME'..."
-EXEC=$(az containerapp job start -n "$JOB_NAME" -g "$ADMIN_RG" --subscription "$ADMIN_SUB" \
-         --query "name" -o tsv 2>/dev/null || true)
-echo "  started execution: ${EXEC:-<unknown>}"
-
-# Poll the execution to completion (best-effort, ~5 min cap) so the bootstrap log
-# shows the result instead of returning before the grant lands.
-if [ -n "${EXEC:-}" ]; then
-  for i in $(seq 1 30); do
-    STATUS=$(az containerapp job execution show -n "$JOB_NAME" -g "$ADMIN_RG" --subscription "$ADMIN_SUB" \
-               --job-execution-name "$EXEC" --query "properties.status" -o tsv 2>/dev/null || true)
-    echo "  [$i/30] status=$STATUS"
-    case "$STATUS" in
-      Succeeded) echo "  Synapse RBAC grant job succeeded."; break ;;
-      Failed|Degraded) echo "::warning::Synapse RBAC grant job status=$STATUS — check the CAE Log Analytics ContainerAppConsoleLogs_CL (ContainerName_s=='grant')."; break ;;
-    esac
-    sleep 10
-  done
+# Set the real SP secret (never written to the YAML on disk, never printed).
+if ! az containerapp job secret set -n "$JOB_NAME" -g "$ADMIN_RG" --subscription "$ADMIN_SUB" \
+       --secrets "sp-secret=$DEPLOY_SP_SECRET" -o none 2>"$ERRF"; then
+  echo "::error::Could not set the deploy credential on job '$JOB_NAME': $(head -c 300 "$ERRF"). The grant did not run."
+  exit 1
 fi
 
-echo "In-VNET Synapse RBAC grant job complete (no public network access was enabled)."
+echo "Starting in-VNET Synapse RBAC grant job '$JOB_NAME' on workspace $SYNAPSE_WS ($AZ_CLOUD)..."
+EXEC="$(az containerapp job start -n "$JOB_NAME" -g "$ADMIN_RG" --subscription "$ADMIN_SUB" --query name -o tsv 2>"$ERRF")" || EXEC=""
+EXEC="${EXEC//$'\r'/}"
+if [ -z "$EXEC" ]; then
+  echo "::error::Job '$JOB_NAME' did not start: $(head -c 300 "$ERRF"). The grant did not run."
+  exit 1
+fi
+echo "  started execution: $EXEC"
+
+# Poll to a terminal state. Only Succeeded is success; the container exits
+# non-zero unless all three roles read back present for both ids.
+STATUS=""
+for i in $(seq 1 "$POLLS"); do
+  STATUS="$(az containerapp job execution show -n "$JOB_NAME" -g "$ADMIN_RG" --subscription "$ADMIN_SUB" \
+              --job-execution-name "$EXEC" --query properties.status -o tsv 2>"$ERRF")" || STATUS="unreadable: $(head -c 200 "$ERRF")"
+  STATUS="${STATUS//$'\r'/}"
+  echo "  [$i/$POLLS] status=$STATUS"
+  case "$STATUS" in
+    Succeeded)
+      echo "Synapse RBAC grant CONFIRMED: all three roles are assigned to the Console identity by object id and app id (read back inside the job)."
+      exit 0 ;;
+    Failed|Degraded|Stopped|Cancelled)
+      echo "::error::Synapse RBAC grant job ended $STATUS. The Console identity is NOT confirmed to hold all three Synapse roles. The container logged PRESENT/GRANTED/FAILED per role in ContainerAppConsoleLogs_CL (ContainerName_s=='grant') of the environment's Log Analytics workspace."
+      exit 1 ;;
+  esac
+  sleep "$POLL_SECONDS"
+done
+echo "::error::Synapse RBAC grant job did not finish within $POLLS polls (last status: ${STATUS:-none}). The grant is NOT confirmed."
+exit 1
