@@ -42,8 +42,9 @@ const groupOf = (r) => r.properties?.privateLinkServiceConnections?.[0]?.propert
 const endpoints = all.filter((r) => r.type === 'Microsoft.Network/privateEndpoints');
 const platform = endpoints.find((r) => groupOf(r) === 'platform');
 const zone = all.find((r) => r.type === 'Microsoft.Network/privateDnsZones' && r.name === ZONE);
-const link = all.find((r) => r.type === 'Microsoft.Network/privateDnsZones/virtualNetworkLinks' && r.name.includes(ZONE));
-const zoneGroup = all.find((r) => r.type.endsWith('/privateDnsZoneGroups') && JSON.stringify(r.properties).includes(ZONE));
+const link = all.find((r) => r.type === 'Microsoft.Network/privateDnsZones/virtualNetworkLinks' && r.name === `[format('{0}/{1}', '${ZONE}', 'link-hub')]`);
+const ZONE_ID = `[resourceId('Microsoft.Network/privateDnsZones', '${ZONE}')]`;
+const zoneGroup = all.find((r) => r.type.endsWith('/privateDnsZoneGroups') && r.properties.privateDnsZoneConfigs.some((c) => c.properties.privateDnsZoneId === ZONE_ID));
 
 test('all three Purview group ids have an endpoint', () => {
   assert.deepEqual(endpoints.map(groupOf).sort(), ['account', 'platform', 'portal']);
@@ -73,7 +74,10 @@ test('the platform endpoint waits for the other two endpoints in the shared subn
 });
 
 test('network.bicep does not create the zone unconditionally', () => {
-  assert.ok(!JSON.stringify(network).includes(ZONE), `${ZONE} must not be in network.bicep: an empty linked zone shadows a reused tenant Purview`);
+  const zones = network.variables.dnsZones;
+  assert.ok(zones.length > 20, 'dnsZones moved or was renamed: this check would pass without looking at anything');
+  const named = resourcesOf(network).filter((r) => r.type === 'Microsoft.Network/privateDnsZones').map((r) => r.name);
+  assert.equal([...zones, ...named].filter((z) => z === ZONE).length, 0, `${ZONE} must not be in network.bicep: an empty linked zone shadows a reused tenant Purview`);
 });
 
 test('main.bicep passes the hub VNet, or the endpoint would silently never deploy', () => {
