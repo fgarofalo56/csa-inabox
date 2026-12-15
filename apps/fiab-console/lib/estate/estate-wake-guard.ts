@@ -142,3 +142,37 @@ export async function assertEstateAllowsWake(what: string): Promise<void> {
     throw new EstatePausedError(estatePausedMessage(what, view.state, view.by ?? null, view.at ?? null), view.state, view.by ?? null, view.at ?? null);
   }
 }
+
+/**
+ * Loom's own MCP apps, which the estate pause scales to zero (operator decision
+ * 2026-12-14). Keys are the lower-case Container App names; the value completes
+ * "waking ..." in the refusal.
+ */
+const PAUSED_MCP_APPS: Readonly<Record<string, string>> = {
+  'loom-mcp': 'the Loom MCP server app (loom-mcp)',
+  'loom-mcp-bridge': 'the Loom MCP bridge app (loom-mcp-bridge)',
+};
+
+/** Which paused-with-the-estate MCP app `endpoint` addresses, or null. Matches the FIRST DNS label exactly. */
+export function pausableMcpAppOf(endpoint: string): string | null {
+  let host = '';
+  try {
+    host = new URL(endpoint).hostname.toLowerCase();
+  } catch {
+    return null;
+  }
+  const label = host.split('.')[0] ?? '';
+  return Object.prototype.hasOwnProperty.call(PAUSED_MCP_APPS, label) ? label : null;
+}
+
+/**
+ * Refuse a call to Loom's own MCP apps while the estate is PAUSING or PAUSED, with
+ * the same typed answer the data-plane wakes give, instead of letting the call wake
+ * a scaled-to-zero app and time out at the client's 5 s budget. Any other endpoint
+ * (an external MCP server, the built-in Function host) passes untouched.
+ */
+export async function assertEstateAllowsMcpCall(endpoint: string): Promise<void> {
+  const app = pausableMcpAppOf(endpoint);
+  if (!app) return;
+  await assertEstateAllowsWake(PAUSED_MCP_APPS[app]);
+}

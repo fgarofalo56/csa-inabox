@@ -10,7 +10,10 @@ const RESUME_SURFACE_TAG_VALUES: readonly string[] = ['console', 'resume-surface
 /**
  * Container Apps that must NEVER be scaled to zero, with the evidence for each
  * (operator decision 2026-10-22: Container Apps are paused by default; these are
- * the measured exceptions). Keys are lower-case Container App names. Each reason
+ * the measured exceptions; 2026-12-14: loom-activator, loom-mirroring, loom-mcp and
+ * loom-mcp-bridge left the list because resume restores each app's recorded replica range,
+ * and a console call to an MCP app while paused answers "estate is paused", see
+ * lib/azure/mcp-client.ts). Keys are lower-case Container App names. Each reason
  * quotes the Bicep module that documents it. Lifting an entry is a code change
  * that accepts the stated loss - it is deliberately not a runtime setting.
  *
@@ -35,22 +38,9 @@ export const NEVER_PAUSE_CONTAINER_APPS: Readonly<Record<string, string>> = {
     + '(modules/compute/loom-capacity-broker-app.bicep).',
   'loom-onelake':
     'namespace resolution is on the hot path, so it deliberately keeps one warm replica (modules/compute/loom-onelake-app.bicep).',
-  'loom-activator':
-    'it is a background worker with no inbound traffic and is pinned to minReplicas 1 on purpose, so pausing it silently stops '
-    + 'Activator rule evaluation and nothing wakes it (admin-plane/main.bicep, loom-activator app entry).',
-  'loom-mirroring':
-    'it is a background replication worker with no inbound traffic and is pinned to minReplicas 1 on purpose, so pausing it '
-    + 'silently stops Mirroring replication and nothing wakes it (admin-plane/main.bicep, loom-mirroring app entry).',
   'loom-airflow':
     'LocalExecutor runs the webserver and the singleton scheduler in one replica pinned to minReplicas 1, so pausing it silently '
     + 'stops every cron DAG and nothing wakes it (modules/admin-plane/airflow.bicep, "scheduler must be a singleton").',
-  'loom-mcp':
-    'the console calls it synchronously on user request paths (agent flows, MCP server list and test-connection) with a 5s client '
-    + 'timeout (lib/azure/mcp-client.ts), and its wake time from zero, with an Azure Files volume to mount, is unmeasured, '
-    + 'so a first call could time out as a false "unreachable".',
-  'loom-mcp-bridge':
-    'the console fetches its catalog synchronously when the External-MCP panel opens, aborting after 5s '
-    + '(app/api/admin/mcp-servers/bridge/route.ts); its wake time from zero is unmeasured, so the first open could report a false timeout.',
   'loom-duckdb':
     'the interactive serving tier is documented "never scale-to-zero" (modules/data-plane/duckdb-aca.bicep).',
 };

@@ -335,7 +335,7 @@ jobs:
       # may apply then (override_estate_pause). Before the first cluster call: tag the stamp AKS loom-power-hold for
       # the job timeout + 30 min (capped at 12 h) and start it if Stopped. A greenfield stamp has no cluster yet
       # (--missing-ok). Released in the always() step at the end of this job.
-      - name: Hold the stamp AKS up for this run (loom-power-hold) and start it if Stopped
+      - name: Hold the stamp up for this run (loom-power-hold on the AKS) and start its PostgreSQL, gateway and AKS if Stopped
         id: powerhold
         if: ${{ steps.verdict.outputs.standdown != 'true' && inputs.run_mode == 'full' }}
         run: node scripts/estate-power/power-hold.mjs set --stamp-rg "$STAMP_RG" --minutes 150 --ensure-running --missing-ok

@@ -13,8 +13,8 @@
  * "connected" state).
  */
 import { NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
-import { requireTenantAdmin } from '@/lib/auth/feature-gate';
+import { assertEstateAllowsMcpCall, isEstatePausedError } from '@/lib/estate/estate-wake-guard';
+import { withTenantAdmin } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -29,11 +29,7 @@ interface BridgeCatalogEntry {
   endpointPath?: string;
 }
 
-export async function GET() {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const denied = requireTenantAdmin(session);
-  if (denied) return denied;
+export const GET = withTenantAdmin(async () => {
 
   const base = (process.env.LOOM_MCP_BRIDGE_URL || '').trim().replace(/\/$/, '');
   if (!base) {
@@ -51,6 +47,16 @@ export async function GET() {
         deploymentDoc: 'apps/fiab-mcp-bridge/README.md',
       },
     });
+  }
+
+  // The bridge scales to zero while the estate is paused: say so instead of waking it and timing out.
+  try {
+    await assertEstateAllowsMcpCall(base);
+  } catch (e) {
+    if (isEstatePausedError(e)) {
+      return NextResponse.json({ ok: true, configured: true, reachable: false, estatePaused: true, base, error: e.message });
+    }
+    throw e;
   }
 
   // Fetch the bridge catalog. Internal vnet call; short timeout so the panel
@@ -90,4 +96,4 @@ export async function GET() {
   } finally {
     clearTimeout(timer);
   }
-}
+});

@@ -124,7 +124,7 @@ jobs:
       # POWER HOLD (#5691): this probe runs while the admin plane is PAUSED (kill_criterion is ~3.5 h of load), and the idle
       # auto-pause stops the stamp AKS then. Before the first cluster call: hold it for the sum of the job timeouts + 30 min
       # (capped at 12 h) and start it if Stopped. Released by the release-power-hold job (always()).
-      - name: Hold the stamp AKS up for this run (loom-power-hold) and start it if Stopped
+      - name: Hold the stamp up for this run (loom-power-hold on the AKS) and start its PostgreSQL, gateway and AKS if Stopped
         env:
           HOLD_MIN: ${{ inputs.mode == 'kill_criterion' && '680' || '390' }}
         run: node scripts/estate-power/power-hold.mjs set --stamp-rg "rg-csa-loom-health-${STAMP_ID}-${REGION}" --minutes "$HOLD_MIN" --ensure-running

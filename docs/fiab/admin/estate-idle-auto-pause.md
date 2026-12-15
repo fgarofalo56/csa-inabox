@@ -184,9 +184,7 @@ inventory with zero rows.
 | `loom-console` and anything this process is, or that is tagged `loom-role=console` / `resume-surface` | It is the surface that resumes the estate and signs people in. If the console cannot be identified, **no** app is paused. |
 | `loom-risingwave` | Holds materialized-view and meta state in process; scale-to-zero loses every MV. |
 | `iceberg-catalog`, `loom-unity` | Cold start is 23-30 s against a hard 30 s Front Door ceiling, so the first call after a pause returns a 504; where the durable Postgres store is not wired, scale-to-zero also destroys the catalog. |
-| `loom-activator`, `loom-mirroring` | Background workers with no inbound traffic, pinned to minReplicas 1 on purpose (`admin-plane/main.bicep`). Pausing them silently stops Activator rules and Mirroring replication, and nothing wakes them. |
 | `loom-airflow` | LocalExecutor runs the webserver and the singleton scheduler in one replica pinned to minReplicas 1 (`airflow.bicep`). The console never scales it; the `estate-power` and `estate-idle-autopause` workflows do (minReplicas 0 on pause, the bicep value on resume), see [Hourly-billed compute the workflows keep down](#hourly-billed-compute-the-workflows-keep-down-5691). Cron DAGs do not run while the estate is paused. |
-| `loom-mcp`, `loom-mcp-bridge` | The console calls them synchronously on user request paths (agent flows, MCP server list and test-connection, the External-MCP panel) with a 5 s client timeout. Their wake time from zero is unmeasured, so the first call could report a false timeout; unverified wake time is treated as a reason to hold them out. |
 | `loom-redis-oss` | A shared cache that scales to zero loses every key. |
 | `loom-capacity-broker` | HA-critical admission control (minReplicas 2). |
 | `loom-onelake` | Namespace resolution is on the hot path. |
@@ -199,6 +197,26 @@ setting on purpose: lifting an entry means accepting the loss written next to it
 
 Apps that already scale to zero (`minReplicas 0`) are listed as "already scales to
 zero" and are not touched: pausing them would save nothing.
+
+### Paused with the estate since 2026-12-14: Activator, Mirroring, MCP
+
+`loom-activator`, `loom-mirroring`, `loom-mcp` and `loom-mcp-bridge` used to be on the
+never-pause list and now pause like any other app (scaled to 0 on pause, restored to
+exactly the recorded `minReplicas/maxReplicas` on resume, read back; the resume path is
+the generic Container App one and is unchanged). `loom-mcp` and `loom-mcp-bridge` stayed
+at minReplicas 1 through the 2026-12-14 pause only because they were on that list.
+
+What you lose while the estate is PAUSED, and what you get back:
+
+| App | While paused | After resume |
+|---|---|---|
+| `loom-activator` | No rule is evaluated and no action fires. Each poll looks at the **last 60 seconds** of ADX data (`AdxRulePoller`), so a condition that began and ended during the pause **never fires**; it is not replayed. | Polling restarts from "now". A condition still true fires on the next poll. A "no data for X" (silence) rule compares each object's last-seen time with the clock, so after a long pause it can fire at once for objects that were silent through the pause. |
+| `loom-mirroring` | No change capture (this app is the Debezium Connect cluster; the Spark replicator is a Databricks job and is not stopped by this). Mirrored tables go stale. | Connect resumes from its committed offsets, so changes made at the source during the pause are replayed **if the source still holds the log** (a PostgreSQL replication slot grows WAL on the source while paused; a source whose log retention is shorter than the pause needs a new snapshot). Unverified in this estate: it depends on each source. |
+| `loom-mcp`, `loom-mcp-bridge` | A console call to either (agent flows, MCP server list and test-connection, the External-MCP panel) is refused with the same "The estate is PAUSED ... Resume the estate first" answer the Synapse wake guard gives, instead of waking the app and timing out at the 5 s client budget. The check matches the endpoint's first host label exactly, so external MCP servers are unaffected. | Replicas are back as soon as resume restores the range. The first call can still meet a cold replica (its start time with an Azure Files volume is unmeasured). |
+
+The wake guard fails open (as for the pool): if the estate state cannot be read, the
+call proceeds and may time out. No PostgreSQL server lists any of these four as a
+consumer (`loom-estate-pause-consumers`), so database ordering is not affected.
 
 ## Opting out
 
@@ -340,7 +358,7 @@ Measured 2026-12-10, three hourly-billed items escaped the pause:
 runner as the deploy service principal, only after the console has verified its own
 pause or resume, and the run is red if any item is not verified:
 
-| When | SQL pool(s) the console names | Every stamp AKS (`rg-csa-loom-health-*` with an `lhds-stamp` tag) | `loom-airflow` (tagged with this estate id) |
+| When | SQL pool(s) the console names | Every stamp AKS (`rg-csa-loom-health-*` with an `lhds-stamp` tag; its gateway and PostgreSQL follow, see below) | `loom-airflow` (tagged with this estate id) |
 |---|---|---|---|
 | `estate-power` pause, and every idle-lane run that finds the estate PAUSED | paused, read back `Paused` | stopped, read back `Stopped` | minReplicas 0, read back |
 | `estate-power` resume (also when the estate is already RUNNING) | resumed, read back `Online` | started, read back `Running`, then the FHIR Private Link check below | minReplicas set to the `airflow.bicep` value (1), read back |
@@ -360,6 +378,56 @@ Held, with the reason printed: stamps tagged `loom-health-tier=production` or
 `loom-estate-pause=exempt`. Before every mutation the console state is re-read; if
 the estate has moved (for example a resume started while the idle lane re-asserts),
 nothing is sent and the item is reported held. A failed re-read fails the item.
+
+**The stamp's Application Gateway and PostgreSQL stop and start with its AKS (2026-12-14).**
+Resources in the same `rg-csa-loom-health-*` group that carry the `lhds-stamp` tag and
+are `Microsoft.Network/applicationGateways` or `Microsoft.DBforPostgreSQL/flexibleServers`
+(including read replicas) follow the cluster, in this order:
+
+- **Pause:** the AKS first. Only when every AKS in the stamp reads `Stopped` (and carries
+  no hold) are the gateway and then the PostgreSQL servers stopped, primary before its
+  replicas. An AKS stop that is not verified leaves them running and fails the run.
+- **Resume:** the gateway, then PostgreSQL replicas, then the primary, each read back up
+  (`Running` / `Ready`); only then the AKS and the FHIR Private Link check. A dependency
+  that is not verified up keeps the AKS stopped and fails the run, instead of starting a
+  cluster against a down database.
+- **Hold:** a `loom-power-hold` on the stamp AKS holds the whole stamp, including when the
+  AKS is already stopped. `loom-estate-pause=exempt` and `loom-health-tier=production` on
+  the AKS hold the stamp the same way. The tag is never written to the gateway or the
+  server (see below).
+- **7-day restart:** Azure starts a stopped PostgreSQL flexible server again after seven
+  days. The idle lane re-asserts every 30 minutes while the estate is PAUSED and stops any
+  server that reads `Ready`, so the restart costs at most one lane interval.
+- **Probe lanes** (`deploy-health`, `lhds-fhir-crud-probe`, `lhds-dicom-probe`,
+  `lhds-tenant-destroy`) call `power-hold.mjs set ... --ensure-running`, which now starts
+  PostgreSQL and the gateway (each verified) before the AKS and fails the step otherwise.
+
+What Microsoft Learn documents, and what it does not:
+
+- Application Gateway: stop and start stop and start **billing**; **any PUT on a stopped
+  gateway, such as adding a tag, starts it**, so Loom never writes a tag to one (a deploy
+  that re-applies the template does start it, and the next idle-lane re-assert stops it
+  again). A v2 gateway has a static frontend IP, so stop/start does not move it. Learn
+  does not say what a stopped gateway does to a Private Link configuration. Here it does
+  not matter: the LHDS gateway takes no Private Link configuration (network isolated,
+  #5495), and the Front Door FHIR origin is a Private Link Service on the AKS internal load
+  balancer, so FHIR traffic does not pass through the gateway.
+- PostgreSQL flexible server: a stopped server restarts by itself after 7 days; no other
+  management operation is available while it is stopped (so no tag write); it can be
+  briefly started for monthly maintenance and returned to stopped; stopping needs state
+  `Ready` and no operation in flight (`ServerIsNotReady`, `ServerBusyWithOtherOperation`);
+  a server with read replicas: stop the primary first, start the replicas first. Learn's
+  stop page lists no high-availability restriction; an HA server that refuses would show
+  as a failed item with the ARM message.
+- Permissions: Contributor on the stamp resource group covers
+  `Microsoft.Network/applicationGateways/{stop,start}/action` and
+  `Microsoft.DBforPostgreSQL/flexibleServers/{stop,start}/action`. The deploy principal
+  already holds Contributor or Owner for the stamp deploy, so no new role and no bicep
+  change is needed; the AKS stop and start use the same grant.
+- Worst-case time is now longer (each resource has its own 15-20 min read-back budget,
+  run one after another per stamp). The job timeouts (90 and 75 min) are unchanged and
+  fit a normal stamp; a stamp with replicas that all stall could hit them, and that run
+  fails rather than reporting success.
 
 Every az call's exit status is classified (transient, permission, not found, quota,
 config, defect). Reads retry transient failures up to 3 times with backoff; a
