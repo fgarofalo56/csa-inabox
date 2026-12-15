@@ -88,7 +88,8 @@ describe('HealthTenantEditor', () => {
     renderWithProviders(<HealthTenantEditor item={ITEM} id="item-1" />);
     // Breaks if the display name is replaced by the slug (the slug has no space).
     expect((await screen.findAllByText('Mercy General')).length).toBeGreaterThan(0);
-    expect(screen.getByText('mercy-general')).toBeTruthy();
+    // The id comes from the BFF; 'Mercy General' is already on screen from the item, so wait for this one.
+    expect(await screen.findByText('mercy-general')).toBeTruthy();
   });
 
   it('first open of a fresh item shows no error banner and no failure text', async () => {
