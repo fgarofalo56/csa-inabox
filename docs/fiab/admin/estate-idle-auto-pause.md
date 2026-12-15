@@ -580,7 +580,12 @@ replicas in about 20 s; `POST .../start` restored the previous state.
   A lost response, a timeout or a 5xx is ambiguous: ARM may have accepted the stop, so the record is KEPT
   and a resume starts the app if it did stop (it only starts an app that reads Stopped). The resume's own
   write merges any stamp recorded since it loaded the snapshot, also under an etag, and the PAUSING to PAUSED
-  promotion writes the fresh document, never the poll's older copy. The record is carried through a failed
+  promotion writes the fresh document, never the poll's older copy. If the promotion cannot be stored, or the
+  resume's merged write cannot be stored after its retries, nothing is written (there is no unconditional
+  fallback): the read keeps reporting PAUSING and the next read retries, and the resume answers 503 saying the
+  requests WERE sent and to retry (the stored state is still PAUSING or PAUSED, from which a resume is legal and
+  idempotent: it starts only an app that reads Stopped). A retry that stamps over an earlier stamp restores that
+  earlier value if the new stop was not sent. The record is carried through a failed
   resume and a second pause like the rest of the entry.
 - **Stopped is a power state.** An app reads paused when `runningStatus` is `Stopped` with 0 replicas,
   whatever its minReplicas says (an operator-stopped app keeps min 1). `Stopped` with replicas still

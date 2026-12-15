@@ -58,6 +58,25 @@ const resolveDeployManifest = vi.fn();
 // readTags, so every existing per-id tag fixture keeps steering discovery AND
 // the act-time re-verify through one mock, in the same call order as live.
 const createManifestTagReader = vi.fn();
+// The poll/resume writes are conditional (pause-snapshot-cas). Back that io with the same load/save mocks, so each
+// stored write still lands on `savePauseSnapshot`, and nothing falls back to an unconditional upsert.
+vi.mock('@/lib/estate/pause-snapshot-cas', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@/lib/estate/pause-snapshot-cas')>();
+  return {
+    ...real,
+    cosmosSnapshotIO: () => ({
+      read: async () => {
+        const s = await loadPauseSnapshot();
+        return s ? { snapshot: s as any, etag: '1' } : null;
+      },
+      replace: async (s: unknown) => {
+        await savePauseSnapshot(s);
+        return 'ok' as const;
+      },
+    }),
+  };
+});
+
 vi.mock('@/lib/estate/pause-orchestrator', async (importOriginal) => {
   const real = await importOriginal<typeof import('@/lib/estate/pause-orchestrator')>();
   return {

@@ -249,8 +249,13 @@ export async function settleAcaApps(
     }
 
     const stamp = new Date(nowMs).toISOString();
-    const stored = await store.update(entry.resourceId, (fresh) =>
-      nativeStopDecision(fresh, facts, nowMs).stop ? { ...fresh, nativeStoppedAt: stamp } : null);
+    // A retry stamps over an EARLIER stamp whose stop WAS sent: keep that value so an undo can put it back.
+    let previous: string | undefined;
+    const stored = await store.update(entry.resourceId, (fresh) => {
+      if (!nativeStopDecision(fresh, facts, nowMs).stop) return null;
+      previous = fresh.nativeStoppedAt;
+      return { ...fresh, nativeStoppedAt: stamp };
+    });
     if (!stored.ok) {
       results.push({ resourceId: entry.resourceId, name: entry.name, outcome: 'held', detail: `${entry.name} was NOT stopped: the record that Loom is stopping it could not be stored (${stored.reason}: ${stored.detail}). Nothing was sent; the next poll retries.` });
       continue;
@@ -276,7 +281,9 @@ export async function settleAcaApps(
     }
     if (r.held || r.notSent) {
       // Definitely not sent: take the record back off, but only our own stamp.
-      const undone = await store.update(entry.resourceId, (fresh) => (fresh.nativeStoppedAt === stamp ? unstamped(fresh) : null));
+      // Restore the PREVIOUS stamp (that stop was sent); remove the field only when there was none.
+      const undone = await store.update(entry.resourceId, (fresh) =>
+        fresh.nativeStoppedAt !== stamp ? null : previous ? { ...fresh, nativeStoppedAt: previous } : unstamped(fresh));
       if (undone.ok) latest = undone.snapshot;
       results.push({ resourceId: entry.resourceId, name: entry.name, outcome: r.held ? 'held' : 'failed', detail: r.detail });
       continue;

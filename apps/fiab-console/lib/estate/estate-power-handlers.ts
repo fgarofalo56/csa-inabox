@@ -289,13 +289,21 @@ async function computeStateFields(
       snapshot.state === 'PAUSED' && polled.drifted && opts?.pipelineActivity === true && estatePauseEnabled()
         ? await reassertAutoRestarted(snapshot, polled, actuator)
         : [];
-    const poll = applyReassert(polled, reassert);
+    let poll = applyReassert(polled, reassert);
     if (poll.state !== snapshot.state) {
       if (snapshot.state === 'PAUSING' && poll.state === 'PAUSED') {
         // Promote the FRESH stored document, only while it is still this PAUSING snapshot: a resume (or another
         // reader's stamp) that landed during the poll must not be overwritten by this poll's older copy.
+        // On ANY non-ok result nothing is written (an upsert of this poll's older copy could overwrite a RESUMING
+        // snapshot or another reader's stamp) and the response does not claim a PAUSED it did not store.
         const p = await promotePausing(io, snapshot.id);
-        if (!p.ok && (p.reason === 'gone' || p.reason === 'error')) await savePauseSnapshot(applyPausePoll(snapshot, poll)).catch(() => {});
+        if (!p.ok) {
+          poll = {
+            ...poll,
+            state: snapshot.state,
+            reason: `${poll.reason} The PAUSED verdict was NOT stored (${p.reason}: ${p.detail}), so the estate stays ${snapshot.state}; the next read retries.`,
+          };
+        }
       } else {
         await savePauseSnapshot(applyPausePoll(snapshot, poll)).catch(() => {});
       }
@@ -882,8 +890,24 @@ async function resumePostImpl(caller: EstateCaller) {
 
   const run = await startResume(snapshot, actuator);
   // The dispatch took minutes; a poll may have stamped an entry meanwhile. Merge those in under an etag.
-  const saved = await saveResumeMerged(cosmosSnapshotIO(tenantId), run.snapshot).catch(() => null);
-  if (!saved?.ok) await savePauseSnapshot(saved?.merged ?? run.snapshot);
+  // Never upsert an unmerged snapshot: it could erase a stamp recorded since the load. If the merged write cannot
+  // be stored the stored state stays PAUSING/PAUSED (a retried resume is legal from both and idempotent: it starts
+  // only an app that reads Stopped and restores only a range that differs), so say exactly that.
+  const saved = await saveResumeMerged(cosmosSnapshotIO(tenantId), run.snapshot).catch((e: unknown) => ({
+    ok: false as const,
+    merged: run.snapshot,
+    detail: e instanceof Error ? e.message.slice(0, 200) : String(e),
+  }));
+  if (!saved.ok) {
+    await audit(caller, 'estate-resume.unrecorded', { estateId: snapshot.estateId, snapshotId: snapshot.id, detail: saved.detail ?? null });
+    return apiError(
+      'The resume requests WERE sent (apps may be starting), but the RESUMING state could not be recorded '
+        + `(${saved.detail ?? 'unknown reason'}). The estate still reads ${snapshot.state}. Retry the resume: it is safe to repeat, `
+        + 'it only starts what is still stopped.',
+      503,
+      { dispatches: run.dispatches.map((d) => ({ resourceId: d.resourceId, name: d.name, status: d.status })), storedState: snapshot.state },
+    );
+  }
 
   const failed = run.dispatches.filter((d) => d.status === 'failed');
   const byId = new Map(snapshot.resources.map((r) => [r.resourceId, r]));

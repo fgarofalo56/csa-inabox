@@ -316,6 +316,23 @@ describe('the native stop in the PAUSING poll', () => {
     expect(stamps).toEqual([true, false]); // stamped, then un-stamped
   });
 
+  it.each([
+    ['409 from ARM', (app: FakeApp) => { void app; armPost.mockRejectedValueOnce(new Error('ARM POST failed 409: conflict')); }],
+    ['429 from ARM', (app: FakeApp) => { void app; armPost.mockRejectedValueOnce(new Error('ARM POST failed 429: throttled')); }],
+    ['the act-time re-read finds the app already Stopped', (app: FakeApp) => { app.runningStatus = 'Stopped'; }],
+  ])('ROUND 3 (b): a RETRY over an earlier stamp whose stop WAS sent: after %s the PREVIOUS stamp survives (not deleted)', async (_label, arrange) => {
+    const act = await createArmActuator();
+    const app = addApp('loom-mcp', { min: 0, revisions: [failedRev('r1', 2)] });
+    const previous = new Date(Date.now() - 20 * 60_000).toISOString(); // the earlier stop, outside the 10 minute retry window
+    const snap = snapshotOf('PAUSING', entry('loom-mcp', { nativeStoppedAt: previous }));
+    const facts = factsOf(await pollPause(snap, act));
+    arrange(app);
+    const m = memIO(snap);
+    const out = await settleAcaApps(snap, facts, act, entryStoreFor(m.io, snap.id), { armed: true });
+    expect(['held', 'failed']).toContain(out.results[0].outcome);
+    expect(m.doc().resources[0].nativeStoppedAt, 'the earlier stamp (that stop WAS sent) was deleted by the undo').toBe(previous);
+  });
+
   it('BLOCKER 1: a LOST RESPONSE after ARM accepted the stop keeps the record, and the app is NOT re-recorded as operator-stopped next poll; resume starts it', async () => {
     const act = await createArmActuator();
     const app = addApp('loom-mcp', { min: 0, revisions: [failedRev('r1', 2)] });
