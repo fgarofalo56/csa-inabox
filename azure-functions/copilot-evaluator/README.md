@@ -47,9 +47,10 @@ A scheduled + on-demand job that executes the **E1 golden Q/A eval sets** (`cont
 
 ## Triggers
 
-- **Schedule** — `COPILOT_EVALUATOR_CRON`, default `0 7 * * *` (standard
-  5-field cron; nightly 07:00 UTC, off-peak — see the capacity note). Runs
-  every mode (`COPILOT_EVAL_MODE=all`).
+- **No schedule** — the job is `triggerType: Manual` (#5691). The one
+  scheduler is `.github/workflows/copilot-quality-evals.yml` (cron + corpus
+  push/PR), which starts an execution through the on-demand path below. A
+  bare start runs every mode (`COPILOT_EVAL_MODE=all`).
 - **On demand** — an ARM job start with an execution-template override. The
   corpus-staging workflow (E4) and the admin "Run now" button (E5) both take
   this path; the four run knobs the entrypoint reads are
@@ -77,7 +78,6 @@ trigger returned — which the CI gate lifts out of the execution logs.
 | `LOOM_AOAI_STRONG/MINI/_DEPLOYMENT` | Judge fallback chain (bicep-wired per cloud). |
 | `LOOM_COPILOT_EVAL_JUDGE_DAILY_CAP` | Default 5000 judged Q/day (raised from 500 on 2026-08-06 — the CI merge volume runs up to ~31 full passes/day; 500 zero-judged every gated run after ~05:50 UTC). The in-code fallback when the env var is unset stays 500 (conservative fail-safe; bicep always wires the value). |
 | `LOOM_COPILOT_EVAL_ENABLED` | Default **true** (opt-out per `loom_default_on_opt_out`). |
-| `COPILOT_EVALUATOR_CRON` | Nightly schedule (standard 5-field cron, UTC). |
 | `COPILOT_EVAL_MODE` / `COPILOT_EVAL_TRIGGER` / `COPILOT_EVAL_SURFACES` / `COPILOT_EVAL_DOMAINS` | Per-execution run knobs (see Triggers). |
 
 Missing config → an honest early-exit log naming the exact vars (no-vaporware).
@@ -131,8 +131,8 @@ zero judge cost, and the E4 workflow stops the job execution of any cancelled
 (superseded) run so orphans no longer burn the cap.
 
 **Isolation from production Copilot.** Two mechanisms, use either or both:
-(1) the **default off-peak schedule** (07:00 UTC — outside US business hours in
-every deployed region) keeps the burst away from interactive traffic; (2) set
+(1) the **single off-peak workflow schedule** (`copilot-quality-evals.yml`,
+08:30 UTC) keeps the burst away from interactive traffic; (2) set
 `functionAppsConfig.copilotEvalJudgeDeployment` to a **dedicated judge
 deployment** (its own TPM allocation on the same account, or a separate
 account) so judge spend can never throttle production turns — REQUIRED

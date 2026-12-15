@@ -3,7 +3,7 @@
 **Scope:** the `loom-copilot-evaluator` Container App Job
 (`azure-functions/copilot-evaluator`, deployed by
 `platform/fiab/bicep/modules/admin-plane/copilot-evaluator-job.bicep`) —
-nightly + on-demand Copilot quality evals over the E1 golden sets
+manual-trigger (scheduled by copilot-quality-evals.yml) + Copilot quality evals over the E1 golden sets
 (`content/evals/*.jsonl`), scored against the REAL retrieval + AOAI path via
 the console's internal `POST /api/internal/copilot/eval-probe` route and
 written to Cosmos `loom-copilot-evals` (PK `/surface`).
@@ -21,7 +21,7 @@ written to Cosmos `loom-copilot-evals` (PK `/surface`).
 > with a host key that no longer exists. Both the host and its standing check
 > are covered by `scripts/csa-loom/check-retired-function-timers.sh`.
 
-The same job also runs two sibling deterministic modes on the nightly tick:
+The same job also runs two sibling deterministic modes on each workflow-started execution:
 **SRCH1** federated-search relevance (`mode:"search"`) and **E6** tier-router
 decision evals (`mode:"tier"`). The tier mode runs the REAL `routeTurnTier`
 (the exact function the aoai-chat-client hot path consults) over the golden
@@ -33,12 +33,14 @@ reads it (accuracy, confusion heatmap, per-class accuracy, cost-per-quality).
 
 ## Normal operation
 
-- **Nightly:** the job's own `scheduleTriggerConfig.cronExpression` — default
-  `0 7 * * *` (`copilot-evaluator-job.bicep`, `param cronExpression`), surfaced
-  to the container as `COPILOT_EVALUATOR_CRON`. Runs answer, search, AND tier
-  modes. (The retired Function's NCRONTAB `0 0 7 * * *` was the same instant —
-  6-field with a leading seconds field — which is why running both would have
-  been a double execution.)
+- **Scheduled:** the job has NO schedule of its own (`triggerType: 'Manual'`,
+  #5691, repo rule #3340 — a job has exactly one scheduler). The one scheduler
+  is `.github/workflows/copilot-quality-evals.yml` (cron `30 8 * * *` plus
+  corpus push/PR triggers): it starts ONE execution, gates the result with
+  `check-eval-regression.mjs` and keeps the delta baseline. Runs answer, search,
+  AND tier modes. Freshness of the scorecards therefore follows that
+  workflow's runs, not an in-estate cron. Changing an existing job from the
+  old Schedule trigger takes effect at the next infra deploy per boundary.
 - **On demand:** `az containerapp job start -n loom-copilot-evaluator -g $ADMIN_RG`,
   or the E5 admin "Run now" / "Run tier evals" buttons, which POST
   `/api/admin/copilot-quality/run` and start the same job through ARM with an
@@ -100,7 +102,7 @@ log or a fresh `eval-run` doc in Cosmos `loom-copilot-evals`.
 | `eval-probe 503 no_aoai` | The console has no AOAI deployment — resolve the `svc-aoai` gate first. |
 | `AOAI judge 401/403` | The identity the job runs as (`uami-loom-console`, user-assigned — see `identity` in the job module) lacks *Cognitive Services OpenAI User* on the AOAI account (module grants it when `aoaiAccountName` was passed; BYO/cross-RG accounts need a manual grant). |
 | Cosmos writes fail 403 | Same-RG hub account: module grants the data-plane role. DLZ-hosted (cross-RG) account: grant *Cosmos DB Built-in Data Contributor* to the `uami-loom-console` principalId via `grant-navigator-rbac.sh`. |
-| "Run now" 403s while the nightly tick works | The Console UAMI has no *Contributor* on the job resource — `consoleUamiPrincipalId` was empty at deploy, which the module documents as skipping that grant. Redeploy admin-plane with it set. |
+| "Run now" 403s while workflow-started runs work | The Console UAMI has no *Contributor* on the job resource — `consoleUamiPrincipalId` was empty at deploy, which the module documents as skipping that grant. Redeploy admin-plane with it set. |
 | Every judge score `deferred` | Cap reached (raise `LOOM_COPILOT_EVAL_JUDGE_DAILY_CAP`) or no judge deployment resolves (`LOOM_COPILOT_EVAL_JUDGE_DEPLOYMENT` → strong → mini → default all unset). |
 | Kill switch | `LOOM_COPILOT_EVAL_ENABLED=false` on the `loom-copilot-evaluator` job (seconds; honest no-op ticks). |
 

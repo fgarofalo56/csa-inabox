@@ -220,11 +220,8 @@ type functionAppsConfigT = {
   @description('Days-to-expiry OUTER warning threshold (LOOM_SECRET_EXPIRY_WARN_DAYS). Inner 30/7-day bands are fixed. Default 60.')
   secretExpiryWarnDays: int?
 
-  @description('Deploy the copilot-evaluator (loom-next-level E2) as an in-VNet scheduled Container App Job — nightly + on-demand Copilot quality evals (retrieval hit-rate/MRR + capped LLM-judge grounding) over the E1 golden sets, written to Cosmos loom-copilot-evals. Default ON (~$0 idle scale-to-zero job; judge token spend is capped/day); a no-op without a Cosmos account. B-FN (2026-07-27): this was a Y1 Function; Y1 is structurally broken on this estate, so it now rides the ACA-job pattern.')
+  @description('Deploy the copilot-evaluator (loom-next-level E2) as an in-VNet MANUAL-trigger Container App Job (no schedule of its own; copilot-quality-evals.yml is the one scheduler, #5691) — Copilot quality evals (retrieval hit-rate/MRR + capped LLM-judge grounding) over the E1 golden sets, written to Cosmos loom-copilot-evals. Default ON (~$0 idle scale-to-zero job; judge token spend is capped/day); a no-op without a Cosmos account. B-FN (2026-07-27): this was a Y1 Function; Y1 is structurally broken on this estate, so it now rides the ACA-job pattern.')
   copilotEvaluatorEnabled: bool?
-
-  @description('Schedule cron for the copilot-evaluator nightly run — STANDARD 5-FIELD, UTC (Container Apps jobs; B-FN replaced the 6-field NCRONTAB the retired Y1 Function used). Default 07:00 UTC — off-peak so judge spend never competes with business-hours Copilot AOAI TPM.')
-  copilotEvaluatorCron: string?
 
   @description('DEDICATED judge deployment name (LOOM_COPILOT_EVAL_JUDGE_DEPLOYMENT) to isolate judge TPM from production Copilot quota. Empty → the job falls back strong → mini → default at runtime.')
   copilotEvalJudgeDeployment: string?
@@ -541,7 +538,6 @@ var secretExpiryCron = functionAppsConfig.?secretExpiryCron ?? '0 6 * * *'
 var secretExpiryWarnDays = functionAppsConfig.?secretExpiryWarnDays ?? 60
 // E2 copilot-evaluator (R0 bag) — default-ON per loom_default_on_opt_out.
 var copilotEvaluatorEnabled = functionAppsConfig.?copilotEvaluatorEnabled ?? true
-var copilotEvaluatorCron = functionAppsConfig.?copilotEvaluatorCron ?? '0 7 * * *'
 var copilotEvalJudgeDeployment = functionAppsConfig.?copilotEvalJudgeDeployment ?? ''
 // C17 access-governance sweeper (R0 bag) — default-ON per
 // loom_default_on_opt_out. The three crons reproduce the retired Y1 Function's
@@ -9111,7 +9107,8 @@ module reportSubscriptions 'report-subscriptions-job.bicep' = if (reportSubscrip
   }
 }
 
-// copilot-evaluator (loom-next-level E2) — nightly + on-demand Copilot quality
+// copilot-evaluator (loom-next-level E2) — manual-trigger job (the workflow
+// copilot-quality-evals.yml is the one scheduler, #5691); Copilot quality
 // evals over the E1 golden sets: REAL retrieval + one REAL Copilot turn via the
 // console's internal eval-probe route (shared internal trust token),
 // deterministic guards gated BEFORE the capped LLM judge, results to Cosmos
@@ -9139,7 +9136,6 @@ module copilotEvaluator 'copilot-evaluator-job.bicep' = if (copilotEvaluatorActi
     acrLoginServer: registry.outputs.acrLoginServer
     loomCosmosEndpoint: !empty(loomCosmosAccount) ? 'https://${loomCosmosAccount}.documents.${environment().suffixes.storage == 'core.usgovcloudapi.net' ? 'azure.us' : 'azure.com'}:443/' : ''
     loomCosmosDatabase: 'loom'
-    cronExpression: copilotEvaluatorCron
     // In-VNet probe: the job runs inside the CAE, so it reaches the console
     // over the internal name — no Front Door hop, no public egress.
     consoleBaseUrl: 'http://loom-console'

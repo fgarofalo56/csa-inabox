@@ -87,7 +87,7 @@ export const AI_COPILOT_ENV_CHECKS: EnvSpec[] = [
     role: 'Cognitive Services OpenAI User (UAMI) on the AOAI/Foundry account',
   },
   {
-    // E2 (loom-next-level) — the copilot-evaluator: nightly + on-demand Copilot
+    // E2 (loom-next-level) — the copilot-evaluator: manual-trigger (one scheduler: copilot-quality-evals.yml) Copilot
     // quality evals (retrieval hit-rate/MRR + LLM-judge grounding) over the E1
     // golden sets, scored against the REAL searchDocs + aoai-chat-client path
     // via the internal eval-probe route and written to Cosmos

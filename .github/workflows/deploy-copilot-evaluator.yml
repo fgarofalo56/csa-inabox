@@ -80,10 +80,6 @@ on:
         description: 'Target subscription id (defaults to the AZURE_SUBSCRIPTION_ID secret).'
         type: string
         required: false
-      cron:
-        description: 'Schedule cron override — STANDARD 5-FIELD UTC. Empty keeps the job''s current schedule (or the script default 0 7 * * * on first create).'
-        type: string
-        required: false
       dry_run:
         description: 'Resolve + print every coordinate and STOP. Nothing is built, no ACR firewall change, no job write. Use this for the first dispatch.'
         type: boolean
@@ -220,8 +216,6 @@ jobs:
       # keeps this workflow from ever reading a secret value into a shell.
       - name: Resolve evaluator config (carry forward — never blank a live job)
         id: config
-        env:
-          INPUT_CRON: ${{ inputs.cron }}
         run: |
           set -euo pipefail
           CFG_VARS="LOOM_COSMOS_ENDPOINT LOOM_COSMOS_DATABASE LOOM_AOAI_ENDPOINT LOOM_COPILOT_EVAL_JUDGE_DEPLOYMENT LOOM_AOAI_STRONG_DEPLOYMENT LOOM_AOAI_MINI_DEPLOYMENT LOOM_AOAI_DEPLOYMENT LOOM_COPILOT_EVAL_JUDGE_DAILY_CAP LOOM_EVAL_PROBE_URL LOOM_ARM_ENDPOINT"
@@ -269,18 +263,6 @@ jobs:
             exit 1
           fi
 
-          # Schedule: explicit input wins; otherwise keep whatever the job is
-          # already on, so the env var the script stamps never disagrees with
-          # the trigger config. (Update does not change the schedule; create
-          # uses this for --cron-expression.)
-          CRON="${INPUT_CRON:-}"
-          if [ -z "$CRON" ] && [ "$JOB_EXISTS" = true ]; then
-            CRON=$(az containerapp job show -g "$ADMIN_RG" -n "$JOB_NAME" \
-              --query "properties.configuration.scheduleTriggerConfig.cronExpression" -o tsv 2>/dev/null | tr -d '\r' || true)
-          fi
-          [ -n "$CRON" ] && [ "$CRON" != "None" ] && echo "COPILOT_EVALUATOR_CRON=$CRON" >> "$GITHUB_ENV"
-          echo "  COPILOT_EVALUATOR_CRON <- ${CRON:-script default}"
-
           if [ "$JOB_EXISTS" != true ]; then
             echo "::warning::First create — LOOM_INTERNAL_TOKEN is not wired by this workflow (it is a Container Apps SECRET and is never read into CI). The eval probe will honest-gate until a bicep deploy of platform/fiab/bicep/modules/admin-plane/copilot-evaluator-job.bicep wires it. On an EXISTING job the secret is preserved untouched."
           fi
@@ -296,7 +278,7 @@ jobs:
           echo "  ACR         : $ACR"
           echo "  image       : $ACR/loom-copilot-evaluator:latest"
           echo "  job         : $JOB_NAME"
-          echo "  cron        : ${COPILOT_EVALUATOR_CRON:-<script default 0 7 * * *>}"
+          echo "  trigger     : Manual (no schedule; copilot-quality-evals.yml is the one scheduler)"
           echo "  build commit: ${GITHUB_SHA}"
           echo
           echo "Config that WOULD be written (empty = script default applies):"
