@@ -118,7 +118,8 @@ fi
 # ---------------------------------------------------------------------
 echo "Test 4: MCP server health endpoint"
 MCP_URL="${MCP_URL:-${CONSOLE_URL/loom-console/loom-mcp}}"
-RESPONSE=$(http_code -o /dev/null --max-time 30 "${MCP_URL}/.well-known/health")
+# #5764: the Azure MCP Server maps /health (anonymous); /.well-known/health 404s.
+RESPONSE=$(http_code -o /dev/null --max-time 30 "${MCP_URL}/health")
 if [[ "$RESPONSE" != "200" ]]; then
   fail "MCP server health expected 200, got $RESPONSE at ${MCP_URL}"
 else

@@ -105,17 +105,17 @@ def test_only_documented_exceptions_override_deny_wildcards(cfg):
     revoke the JIT Contributor role binding after a deploy succeeds. Every
     other allowlist tool MUST NOT collide with a deny entry.
     """
-    DOCUMENTED_OVERRIDES = {"azure.role.assignment.delete"}
+    documented_overrides = {"azure.role.assignment.delete"}
     deny = set(cfg["tools"]["deny"])
     for tool in cfg["tools"]["allow"]:
-        if tool in DOCUMENTED_OVERRIDES:
+        if tool in documented_overrides:
             continue
         for blocked in deny:
             if blocked.startswith("*"):
                 suffix = blocked[1:]  # ".delete", ".purge"
                 assert not tool.endswith(suffix), (
                     f"tool {tool} matches deny wildcard {blocked} "
-                    f"(if intentional, add to DOCUMENTED_OVERRIDES in this test)"
+                    f"(if intentional, add to documented_overrides in this test)"
                 )
             else:
                 assert tool != blocked, f"tool {tool} explicitly denied"
@@ -136,7 +136,8 @@ def test_elevation_uses_pim_for_groups(cfg):
 def test_elevation_has_justification(cfg):
     # PIM tickets require auditable justification
     j = cfg["elevation"]["ticketJustification"]
-    assert isinstance(j, str) and len(j) > 10
+    assert isinstance(j, str)
+    assert len(j) > 10
 
 
 # ----- Audit (App Insights) --------------------------------------------
@@ -193,9 +194,16 @@ def test_dockerfile_runs_as_non_root(dockerfile_text):
     assert "USER loom" in dockerfile_text
 
 
-def test_dockerfile_has_healthcheck(dockerfile_text):
-    assert "HEALTHCHECK" in dockerfile_text
-    assert ".well-known/health" in dockerfile_text
+def test_dockerfile_starts_the_http_server_not_the_cli(dockerfile_text):
+    # #5764: `dotnet azmcp.dll` with no arguments prints help and exits, so the
+    # revision never stayed up. Breaks if `server start --transport http` is
+    # dropped from the ENTRYPOINT. The HEALTHCHECK this replaced pinned
+    # /.well-known/health, a route the upstream host never maps (it maps
+    # /health); the platform probes in admin-plane/main.bicep are the signal.
+    entrypoint = next(line for line in dockerfile_text.splitlines() if line.startswith("ENTRYPOINT"))
+    assert "server start --transport http" in entrypoint
+    # Paired absence check: the server must keep Entra incoming auth on.
+    assert "--dangerously-disable-http-incoming-auth" not in entrypoint
 
 
 def test_dockerfile_mounts_config_via_env_var(dockerfile_text):

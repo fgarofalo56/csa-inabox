@@ -7081,7 +7081,11 @@ module appDeployments 'app-deployments.bicep' = if (containerPlatform == 'contai
         uamiClientId: identity.outputs.uamiMcpClientId
         ingressPort: 8080
         external: false
-        healthPath: '/.well-known/health'
+        // #5764: the Azure MCP Server's HTTP host maps exactly one anonymous
+        // health route, `/health` (microsoft/mcp @ the SHA the Dockerfile pins,
+        // ServerStartCommand.cs `app.MapHealthChecks("/health").AllowAnonymous()`).
+        // `/.well-known/health` was never served, so every probe here 404'd.
+        healthPath: '/health'
         tier: 'mcp'
         minReplicas: 1
         maxReplicas: 3
@@ -7097,9 +7101,24 @@ module appDeployments 'app-deployments.bicep' = if (containerPlatform == 'contai
         volumeMounts: mcpFilesActive ? [
           { volumeName: 'mcp-data-vol', mountPath: mcpMountPath }
         ] : []
-        env: mcpFilesActive ? [
+        // #5764: the image starts `server start --transport http
+        // --outgoing-auth-strategy UseHostingEnvironmentIdentity` (Dockerfile).
+        // That host ALWAYS authenticates incoming calls with Entra (upstream
+        // never runs `--dangerously-disable-http-incoming-auth` on ACA), so it
+        // needs the AzureAd section, set here the way upstream's ACA sample
+        // (Azure-Samples/azmcp-foundry-aca-mi) sets it. The audience is the Loom
+        // MSAL app, the same audience unity and trino use. Outgoing Azure calls
+        // use the MCP UAMI: managedidentitycredential + the AZURE_CLIENT_ID that
+        // app-deployments.bicep already injects.
+        env: concat([
+          { name: 'AzureAd__Instance', value: environment().authentication.loginEndpoint }
+          { name: 'AzureAd__TenantId', value: tenant().tenantId }
+          { name: 'AzureAd__ClientId', value: effectiveMsalClientId }
+          { name: 'AZURE_TOKEN_CREDENTIALS', value: 'managedidentitycredential' }
+          { name: 'AZURE_CLOUD', value: (boundary == 'GCC-High' || boundary == 'IL5') ? 'AzureUSGovernment' : 'AzureCloud' }
+        ], mcpFilesActive ? [
           { name: 'LOOM_MCP_DATA_DIR', value: mcpMountPath }
-        ] : []
+        ] : [])
       }
       {
         // stdio→HTTP/SSE bridge (apps/fiab-mcp-bridge). Runs npx/uvx stdio MCP

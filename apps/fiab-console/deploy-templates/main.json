@@ -6,7 +6,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.47.16.16243",
-      "templateHash": "13344099495217661781"
+      "templateHash": "5646674655317212903"
     }
   },
   "definitions": {
@@ -2724,7 +2724,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.47.16.16243",
-              "templateHash": "2265073709245998231"
+              "templateHash": "6372102703425259208"
             }
           },
           "definitions": {
@@ -18096,13 +18096,13 @@
                         "uamiClientId": "[reference('identity').outputs.uamiMcpClientId.value]",
                         "ingressPort": 8080,
                         "external": false,
-                        "healthPath": "/.well-known/health",
+                        "healthPath": "/health",
                         "tier": "mcp",
                         "minReplicas": 1,
                         "maxReplicas": 3,
                         "volumes": "[if(variables('mcpFilesActive'), createArray(createObject('name', 'mcp-data-vol', 'storageType', 'AzureFile', 'storageName', variables('mcpStorageRegistrationName'))), createArray())]",
                         "volumeMounts": "[if(variables('mcpFilesActive'), createArray(createObject('volumeName', 'mcp-data-vol', 'mountPath', variables('mcpMountPath'))), createArray())]",
-                        "env": "[if(variables('mcpFilesActive'), createArray(createObject('name', 'LOOM_MCP_DATA_DIR', 'value', variables('mcpMountPath'))), createArray())]"
+                        "env": "[concat(createArray(createObject('name', 'AzureAd__Instance', 'value', environment().authentication.loginEndpoint), createObject('name', 'AzureAd__TenantId', 'value', tenant().tenantId), createObject('name', 'AzureAd__ClientId', 'value', if(not(empty(parameters('loomMsalClientId'))), parameters('loomMsalClientId'), if(variables('msalAppRegProvisioned'), reference('entraAppReg').outputs.appId.value, ''))), createObject('name', 'AZURE_TOKEN_CREDENTIALS', 'value', 'managedidentitycredential'), createObject('name', 'AZURE_CLOUD', 'value', if(or(equals(parameters('boundary'), 'GCC-High'), equals(parameters('boundary'), 'IL5')), 'AzureUSGovernment', 'AzureCloud'))), if(variables('mcpFilesActive'), createArray(createObject('name', 'LOOM_MCP_DATA_DIR', 'value', variables('mcpMountPath'))), createArray()))]"
                       },
                       {
                         "name": "loom-mcp-bridge",
