@@ -2022,6 +2022,10 @@ jobs:
         env:
           CONSOLE_URL: ${{ steps.provision.outputs.console_url }}
           BOUNDARY: GCC-High
+          # The console is reached through the vanity domain here, so Tests 4-7
+          # read each app's own ingress from this RG instead of deriving it
+          # from CONSOLE_URL (#5759).
+          RG_NAME: rg-csa-loom-admin-${{ env.AZURE_LOCATION }}
 
       # NEVER ON THE SCHEDULE. This condition used to read
       #   (github.event_name == 'schedule' || inputs.run_mode == 'full')
@@ -2143,7 +2147,16 @@ jobs:
     # schedule by itself. Named explicitly rather than left to ride on that
     # chain, since this job is exactly the kind of thing that "needs the
     # environment approval" the schedule-preflight contract exists to skip.
-    if: ${{ inputs.keep_resources && inputs.run_mode == 'full' && needs.deploy-validate.result == 'success' && needs.deploy-validate.outputs.estate_paused != 'true' }}
+    #
+    # OFF IN GCC-HIGH UNTIL THE BOOTSTRAP IS GOV-SAFE (#5781). This job had never
+    # run from a deploy: the smoke test failed falsely on every run (#5759), so
+    # `deploy-validate` never succeeded. Fixing the smoke test would switch on
+    # ~60 bootstrap steps against GCC-High for the first time, and some still
+    # call Commercial hosts: the Power Platform Administrator and Graph app-role
+    # steps (graph.microsoft.com), Power Platform management-app registration
+    # (api.bap.microsoft.com) and the AI Search index step (search.windows.net
+    # default). #5781 lists them. Remove `false &&` once each is boundary-aware.
+    if: ${{ false && inputs.keep_resources && inputs.run_mode == 'full' && needs.deploy-validate.result == 'success' && needs.deploy-validate.outputs.estate_paused != 'true' }}
     uses: ./.github/workflows/csa-loom-post-deploy-bootstrap.yml
     secrets: inherit
     with:

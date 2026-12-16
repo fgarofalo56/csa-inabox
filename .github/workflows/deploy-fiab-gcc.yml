@@ -1030,6 +1030,7 @@ jobs:
         env:
           CONSOLE_URL: ${{ steps.provision.outputs.console_url }}
           SKIP_DIRECT_LAKE_TEST: true   # No F-SKU in GCC
+          RG_NAME: rg-csa-loom-admin-${{ env.AZURE_LOCATION }}   # Tests 4-7 read app ingress from ARM (#5759)
 
       # NEVER ON THE SCHEDULE — identical defect to deploy-fiab-gcch.yml. The
       # daily 08:00 UTC cron would tear the GCC estate down on every successful

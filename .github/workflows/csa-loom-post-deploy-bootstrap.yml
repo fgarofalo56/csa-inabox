@@ -156,15 +156,23 @@ env:
   # uami-loom-console-<region> -g rg-csa-loom-admin-<region>` and overrides these
   # in $GITHUB_ENV). Empty by default (no estate principal). Every grant step
   # references these, so the runtime resolution re-targets the whole bootstrap.
-  CONSOLE_UAMI_PRINCIPAL: ${{ vars.LOOM_CONSOLE_UAMI_PRINCIPAL || '' }}
-  CONSOLE_UAMI_CLIENT: ${{ vars.LOOM_CONSOLE_UAMI_CLIENT || '' }}
+  #
+  # REPO VARIABLES DESCRIBE THE COMMERCIAL ESTATE (#5759). This workflow runs
+  # with no `environment:`, so `vars.*` are the repository-level values, and
+  # the ones that name an estate object (LOOM_CONSOLE_UAMI_PRINCIPAL,
+  # LOOM_PURVIEW_ACCOUNT, LOOM_VERIFY_URL, DATABRICKS_ACCOUNT_ID are set today)
+  # name Commercial objects. In GCC / GCC-High / IL5 they are ignored and the
+  # value is resolved from that boundary's own estate, so a Commercial principal,
+  # account or URL is never sent to a sovereign tenant.
+  CONSOLE_UAMI_PRINCIPAL: ${{ inputs.boundary == 'Commercial' && vars.LOOM_CONSOLE_UAMI_PRINCIPAL || '' }}
+  CONSOLE_UAMI_CLIENT: ${{ inputs.boundary == 'Commercial' && vars.LOOM_CONSOLE_UAMI_CLIENT || '' }}
   # Console UAMI display NAME used for the Synapse SQL CREATE LOGIN/USER FROM
   # EXTERNAL PROVIDER steps. identity.bicep names it uami-loom-console-<region>,
   # so this DERIVES from the region input; the "Resolve Console UAMI SQL name"
   # step below OVERRIDES it with the actual UAMI discovered in the admin RG so it
   # is correct even for a renamed identity. Override via repo var
   # LOOM_CONSOLE_UAMI_NAME to pin it explicitly.
-  CONSOLE_SQL_UAMI: ${{ vars.LOOM_CONSOLE_UAMI_NAME || format('uami-loom-console-{0}', inputs.region) }}
+  CONSOLE_SQL_UAMI: ${{ (inputs.boundary == 'Commercial' && vars.LOOM_CONSOLE_UAMI_NAME) || format('uami-loom-console-{0}', inputs.region) }}
   # Weave (Semantic Ontology) graph store — the Console UAMI's Entra principal
   # NAME registered in PostgreSQL (must match LOOM_POSTGRES_AAD_USER on the
   # Console, default loom-console). The PG server name is resolved at runtime.
@@ -366,8 +374,9 @@ jobs:
             RES_PRINCIPAL=$(echo "$UAMI_JSON" | python3 -c "import sys,json;print(json.load(sys.stdin).get('principalId',''))" 2>/dev/null || true)
             RES_CLIENT=$(echo "$UAMI_JSON"   | python3 -c "import sys,json;print(json.load(sys.stdin).get('clientId',''))"   2>/dev/null || true)
           fi
-          # Repo-var override wins; else runtime-resolved; else keep the env default.
-          if [ -n "${{ vars.LOOM_CONSOLE_UAMI_PRINCIPAL }}" ]; then
+          # Repo-var override wins (Commercial only, see the env block); else
+          # runtime-resolved; else keep the env default.
+          if [ -n "${{ inputs.boundary == 'Commercial' && vars.LOOM_CONSOLE_UAMI_PRINCIPAL || '' }}" ]; then
             echo "Using repo var LOOM_CONSOLE_UAMI_PRINCIPAL (override)"
           elif [ -n "${RES_PRINCIPAL:-}" ]; then
             echo "CONSOLE_UAMI_PRINCIPAL=$RES_PRINCIPAL" >> "$GITHUB_ENV"
@@ -375,14 +384,14 @@ jobs:
           else
             echo "::warning::Could not resolve Console UAMI in $ADMIN_RG — keeping default CONSOLE_UAMI_PRINCIPAL. Set LOOM_CONSOLE_UAMI_PRINCIPAL or check region/admin_subscription."
           fi
-          if [ -n "${{ vars.LOOM_CONSOLE_UAMI_CLIENT }}" ]; then
+          if [ -n "${{ inputs.boundary == 'Commercial' && vars.LOOM_CONSOLE_UAMI_CLIENT || '' }}" ]; then
             echo "Using repo var LOOM_CONSOLE_UAMI_CLIENT (override)"
           elif [ -n "${RES_CLIENT:-}" ]; then
             echo "CONSOLE_UAMI_CLIENT=$RES_CLIENT" >> "$GITHUB_ENV"
             echo "Resolved Console UAMI clientId: $RES_CLIENT"
           fi
           # Display NAME for the SQL CREATE LOGIN steps (repo var still wins).
-          if [ -z "${{ vars.LOOM_CONSOLE_UAMI_NAME }}" ]; then
+          if [ -z "${{ inputs.boundary == 'Commercial' && vars.LOOM_CONSOLE_UAMI_NAME || '' }}" ]; then
             echo "CONSOLE_SQL_UAMI=$UAMI_NAME" >> "$GITHUB_ENV"
             echo "Resolved Console UAMI SQL name: $UAMI_NAME"
           fi
@@ -534,7 +543,7 @@ jobs:
           (env.CONSOLE_APP_SUPPLIED == 'true' && steps.msal-app.outcome == 'failure'))
         env:
           AZURE_CLOUD: ${{ ((inputs.boundary == 'GCC-High' || inputs.boundary == 'IL5') && 'AzureUSGovernment') || 'AzureCloud' }}
-          VERIFY_URL: ${{ vars.LOOM_VERIFY_URL || '' }}
+          VERIFY_URL: ${{ inputs.boundary == 'Commercial' && vars.LOOM_VERIFY_URL || '' }}   # repo var = Commercial console (#5759)
           CONSOLE_APP_EXPECTED_NAME: ${{ vars.LOOM_CONSOLE_APP_NAME || '' }}
         run: |
           set -euo pipefail
@@ -750,7 +759,7 @@ jobs:
         # when none resolves. See docs/fiab/copilot-retrieval-remediation.md §9.
         env:
           INTERNAL_TOKEN: ${{ secrets.LOOM_INTERNAL_TOKEN }}
-          VERIFY_URL: ${{ vars.LOOM_VERIFY_URL || '' }}
+          VERIFY_URL: ${{ inputs.boundary == 'Commercial' && vars.LOOM_VERIFY_URL || '' }}   # repo var = Commercial console (#5759)
         run: |
           set -uo pipefail
           if [ -z "${INTERNAL_TOKEN:-}" ]; then
@@ -808,7 +817,7 @@ jobs:
           # exist in a different-region deploy (which left the grant failing after a
           # "successful" deploy). PURVIEW_CLOUD drives the Data Map host TLD (.us in
           # US Gov); the token audience stays https://purview.azure.net in all clouds.
-          PURVIEW_ACCOUNT: ${{ vars.LOOM_PURVIEW_ACCOUNT || '' }}
+          PURVIEW_ACCOUNT: ${{ inputs.boundary == 'Commercial' && vars.LOOM_PURVIEW_ACCOUNT || '' }}   # repo var = Commercial account; Gov discovers its own (#5759)
           PURVIEW_CLOUD: ${{ vars.LOOM_CLOUD || vars.AZURE_CLOUD || ((inputs.boundary == 'GCC-High' || inputs.boundary == 'IL5') && 'AzureUSGovernment') || 'AzureCloud' }}
         run: |
           set -uo pipefail
@@ -1147,6 +1156,17 @@ jobs:
         # THIS public runner and fails silently on a PE-only workspace (the dev
         # endpoint is private). Run the create+approve IN-VNET as the deploy SP,
         # where the dev endpoint is reachable — same pattern as the RBAC grant.
+        #
+        # The deploy SP and the cloud are chosen by BOUNDARY (#5759). This step
+        # used to pass the Commercial AZURE_* secrets in every boundary and no
+        # AZ_CLOUD, so in GCC-High / IL5 the in-VNET job would have logged in to
+        # AzureCloud with the Commercial SP. run-spark-storage-fix-invnet-job.sh
+        # reads AZ_CLOUD (default AzureCloud).
+        env:
+          DEPLOY_SP_CLIENT_ID: ${{ (inputs.boundary == 'Commercial' && secrets.AZURE_CLIENT_ID) || (inputs.boundary == 'GCC' && secrets.AZURE_GCC_CLIENT_ID) || secrets.AZURE_GOV_CLIENT_ID }}
+          DEPLOY_SP_SECRET: ${{ (inputs.boundary == 'Commercial' && secrets.AZURE_CLIENT_SECRET) || (inputs.boundary == 'GCC' && secrets.AZURE_GCC_CLIENT_SECRET) || secrets.AZURE_GOV_CLIENT_SECRET }}
+          DEPLOY_SP_TENANT: ${{ (inputs.boundary == 'Commercial' && secrets.AZURE_TENANT_ID) || (inputs.boundary == 'GCC' && secrets.AZURE_GCC_TENANT_ID) || secrets.AZURE_GOV_TENANT_ID }}
+          AZ_CLOUD: ${{ ((inputs.boundary == 'GCC-High' || inputs.boundary == 'IL5') && 'AzureUSGovernment') || 'AzureCloud' }}
         run: |
           set -uo pipefail
           CAE_NAME=$(az containerapp env list -g "$ADMIN_RG" --subscription "$ADMIN_SUB" \
@@ -1155,13 +1175,14 @@ jobs:
             echo "::warning::No Container App Environment in $ADMIN_RG — skipping the in-VNET Synapse Spark storage fix."
             exit 0
           fi
-          echo "Console CAE for in-VNET Spark storage fix: $CAE_NAME"
+          if [ -z "${DEPLOY_SP_CLIENT_ID:-}" ] || [ -z "${DEPLOY_SP_TENANT:-}" ]; then
+            echo "::warning::No deploy SP credentials for boundary $BOUNDARY — skipping the in-VNET Synapse Spark storage fix rather than using another boundary's."
+            exit 0
+          fi
+          echo "Console CAE for in-VNET Spark storage fix: $CAE_NAME ($AZ_CLOUD)"
           chmod +x scripts/csa-loom/run-spark-storage-fix-invnet-job.sh
           ADMIN_RG="$ADMIN_RG" ADMIN_SUB="$ADMIN_SUB" CAE="$CAE_NAME" \
           DLZ_SUB="$DLZ_SUB" SYNAPSE_WS="$SYNAPSE_WS" \
-          DEPLOY_SP_CLIENT_ID="${{ secrets.AZURE_CLIENT_ID }}" \
-          DEPLOY_SP_SECRET="${{ secrets.AZURE_CLIENT_SECRET }}" \
-          DEPLOY_SP_TENANT="${{ secrets.AZURE_TENANT_ID }}" \
             bash scripts/csa-loom/run-spark-storage-fix-invnet-job.sh \
             || echo "::warning::In-VNET Synapse Spark storage-fix job did not complete — Spark notebooks may hang reading the lake. Check the CAE Log Analytics (ContainerName_s=='sparkfix')."
 
@@ -1790,7 +1811,7 @@ jobs:
         # If either is absent the step prints how to do it and continues — UC
         # enablement is never a hard deploy blocker.
         env:
-          DATABRICKS_ACCOUNT_ID: ${{ vars.DATABRICKS_ACCOUNT_ID || secrets.DATABRICKS_ACCOUNT_ID }}
+          DATABRICKS_ACCOUNT_ID: ${{ inputs.boundary == 'Commercial' && (vars.DATABRICKS_ACCOUNT_ID || secrets.DATABRICKS_ACCOUNT_ID) || '' }}   # Commercial account id; a Gov account is a different account (#5759)
           # OPTIONAL sovereign override. Commercial/GCC default to
           # accounts.azuredatabricks.net; GCC-High/IL5 default to
           # accounts.azuredatabricks.us (Azure US Government). A repo var still
