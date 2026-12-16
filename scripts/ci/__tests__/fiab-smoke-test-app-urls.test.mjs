@@ -180,7 +180,13 @@ test('vanity CONSOLE_URL + RG_NAME, every backing app internal: the run passes w
   assert.match(r.out, /Skipped \(with stated reason\): 5/);
   // The console's own API is still probed (Tests 1, 2, 8); nothing else on its host is.
   assert.ok(r.curled.includes(`${VANITY}/api/health`), r.curled.join('\n'));
-  const offConsoleApi = r.curled.filter((u) => u.startsWith(VANITY) && !u.startsWith(`${VANITY}/api/`));
+  // Parsed-origin compare, not a string prefix. BREAKS ON: any probe of the
+  // console's own origin outside /api/.
+  const consoleOrigin = new URL(VANITY).origin;
+  const offConsoleApi = r.curled.filter((u) => {
+    const p = new URL(u);
+    return p.origin === consoleOrigin && !p.pathname.startsWith('/api/');
+  });
   assert.deepEqual(offConsoleApi, [], 'a backing-app probe hit the console');
 });
 
