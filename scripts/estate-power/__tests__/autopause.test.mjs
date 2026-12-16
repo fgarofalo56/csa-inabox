@@ -6,6 +6,7 @@ import path from 'node:path';
 import { runAutopause } from '../autopause.mjs';
 import { readRecentPipelineRuns, discoverActivityTargets } from '../read-activity.mjs';
 import { EXIT } from '../estate-power.mjs';
+import { deployLanesFor } from '../deploy-in-flight.mjs';
 import {
   SENTINEL, ENV, ADF_ID, ESTATE_ID, SUB, RG, fakeSpawn, fakeFetch, ok, accepted, bad, capture, fakeClock,
   runningBody, previewBody, pausedBody, power,
@@ -30,6 +31,9 @@ const ghRuns = (byStatus = {}) => {
   return fn;
 };
 
+// The REAL derivation over .github/workflows, computed once (it reads ~160 files) and reused.
+const COMMERCIAL_LANES = deployLanesFor('Commercial');
+
 function harness({ st = runningBody(), rest = emptyRest, register = null, list = null, githubFetch = ghRuns(), env = GH_ENV } = {}) {
   let paused = false;
   const fetchFn = fakeFetch((b) => {
@@ -40,7 +44,7 @@ function harness({ st = runningBody(), rest = emptyRest, register = null, list =
   const c = capture();
   const summaryFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'ap-')), 'summary.md');
   const spawn = fakeSpawn({ rest, list });
-  const run = () => runAutopause({ boundary: 'Commercial' }, { env, spawn, fetchFn, githubFetch, register, summaryFile, now: () => NOW, sleep: fakeClock(NOW).sleep, ...c.deps });
+  const run = () => runAutopause({ boundary: 'Commercial' }, { env, spawn, fetchFn, githubFetch, deployLanes: () => COMMERCIAL_LANES, register, summaryFile, now: () => NOW, sleep: fakeClock(NOW).sleep, ...c.deps });
   return { run, fetchFn, c, summaryFile, spawn, githubFetch };
 }
 const pauseCalls = (h) => h.fetchFn.calls.filter((x) => x.body.action === 'pause').length;
