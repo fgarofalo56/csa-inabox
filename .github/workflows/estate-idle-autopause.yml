@@ -18,6 +18,10 @@ name: estate-idle-autopause
 # summary. Missing secrets/variables take the NEUTRAL SKIP path: a ::warning::
 # plus a summary that says nothing was done, rather than a silent green.
 #
+# DEPLOY IN FLIGHT (#5779): the policy also skips while any deploy, roll or image-build
+# workflow for the boundary is queued or in progress (scripts/estate-power/
+# deploy-in-flight.mjs derives the lanes from this directory). A failed read skips.
+#
 # Declared pause: if the boundary is already paused per the console state, or
 # declared in scripts/ci/estate-pause-declaration.json, the policy skips.
 #
@@ -41,6 +45,7 @@ on:
 
 permissions:
   contents: read
+  actions: read   # #5779: a queued/running deploy, roll or image build blocks the pause
 
 jobs:
   commercial:
@@ -104,6 +109,8 @@ jobs:
         name: Decide and (if idle) pause - Commercial
         env:
           IN_DRY_RUN: ${{ inputs.dry_run }}
+          # #5779: lists this repo's queued / in-progress deploy, roll and build runs.
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           args=(--boundary Commercial)
           [[ "$IN_DRY_RUN" == "true" ]] && args+=(--dry-run)
@@ -180,6 +187,8 @@ jobs:
         name: Decide and (if idle) pause - GCC-High
         env:
           IN_DRY_RUN: ${{ inputs.dry_run }}
+          # #5779: lists this repo's queued / in-progress deploy, roll and build runs.
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           args=(--boundary GCC-High)
           [[ "$IN_DRY_RUN" == "true" ]] && args+=(--dry-run)

@@ -22,6 +22,7 @@ import { acquireToken, assertBoundary, defaultSpawn, sanitizeLine, scrub } from 
 import { callConsole, endpointUrl, EXIT, runPower } from './estate-power.mjs';
 import { decideIdlePause } from './idle-policy.mjs';
 import { discoverActivityTargets, readRecentPipelineRuns } from './read-activity.mjs';
+import { deployLanesFor, readDeploysInFlight } from './deploy-in-flight.mjs';
 import { classifyPauseDeclaration, PAUSE_DECLARATION_PATH } from '../ci/_estate-pause-declaration.mjs';
 
 const stdoutSink = (s) => process.stdout.write(`${s}\n`);
@@ -55,7 +56,10 @@ export function consolePipelineActivity(state) {
   }
   if (!pa.ok) return { ok: false, reason: `console: ${String(pa.reason ?? 'no reason reported')}`, sources };
   if (!Array.isArray(pa.runs)) return { ok: false, reason: 'the console reported ok but sent no runs array', sources };
-  return { ok: true, runs: pa.runs, sources };
+  // #5779: configured sources the console established do not exist (ARM GET 404
+  // ResourceNotFound on the resource itself). Allowlisted for the same reason as sources.
+  const absent = Array.isArray(pa.absent) ? pa.absent.map(String).filter((s) => KNOWN_SOURCES.includes(s)) : [];
+  return { ok: true, runs: pa.runs, sources, absent };
 }
 
 export async function runAutopause({ boundary, dryRun = false }, deps = {}) {
@@ -102,7 +106,7 @@ export async function runAutopause({ boundary, dryRun = false }, deps = {}) {
 
   // Cheap pass first: pipeline activity can only ADD a skip, so when the console
   // fields alone say skip there is no reason to spend ARM calls on the reads.
-  const cheap = decideIdlePause({ state, activity: { ok: true, runs: [] }, now: nowDate, declared });
+  const cheap = decideIdlePause({ state, activity: { ok: true, runs: [] }, deploys: { ok: true, runs: [] }, now: nowDate, declared });
   if (cheap.decision !== 'pause') {
     skip(cheap);
     if (state[FIELD.state] !== ESTATE_STATE.paused) return EXIT.OK;
@@ -120,6 +124,18 @@ export async function runAutopause({ boundary, dryRun = false }, deps = {}) {
     return r.ok ? EXIT.OK : EXIT.FAILED;
   }
 
+  // #5779: a deploy, roll or image build for this boundary that is queued or running
+  // blocks the pause. Lanes are derived from .github/workflows at run time; the runs are
+  // listed with the job's GITHUB_TOKEN (permissions: actions: read). Fails closed.
+  const ghToken = env.GITHUB_TOKEN || env.GH_TOKEN;
+  if (ghToken) secrets.push(ghToken);
+  const lanes = (deps.deployLanes ?? deployLanesFor)(boundary);
+  const deploys = lanes.ok
+    ? await readDeploysInFlight({ lanes: lanes.files, env, fetchFn: deps.githubFetch ?? globalThis.fetch })
+    : lanes;
+  if (deploys.ok) out(`deploy lanes: ${lanes.files.length} workflow(s) watched for ${boundary}; ${deploys.runs.length} run(s) queued or in progress`);
+  else out(`::warning::deploy-in-flight not established: ${sanitizeLine(scrub(deploys.reason, secrets))}`);
+
   // Prefer the console's SERVER-SIDE read: the runner cannot reach a private
   // Synapse endpoint (PublicNetworkAccessDenied, run 39242926745). Fall back to
   // the runner read only when the console did not send one (older console).
@@ -131,6 +147,9 @@ export async function runAutopause({ boundary, dryRun = false }, deps = {}) {
     if (fromConsole.ok && fromConsole.sources.length === 0) {
       out('::warning::the console reports NO Data Factory or Synapse workspace configured (LOOM_ADF_NAME / LOOM_SYNAPSE_WORKSPACE unset), so pipeline runs cannot block a pause. If this estate has pipelines, that env is missing.');
     }
+    if (fromConsole.ok && fromConsole.absent.includes('adf')) {
+      out('::warning::the console\'s configured Data Factory (LOOM_ADF_NAME) does not exist: an ARM GET on it returned 404 ResourceNotFound, so it contributes no pipeline runs. If this estate runs pipelines in a different factory, LOOM_ADF_NAME is pointing at the wrong one.');
+    }
   } else {
     const windowHours = Number(state[FIELD.power]?.[FIELD.autoPause]?.[FIELD.autoPauseIdleHours]);
     const found = discoverActivityTargets({ state, spawn });
@@ -141,7 +160,7 @@ export async function runAutopause({ boundary, dryRun = false }, deps = {}) {
   }
   if (!activity.ok) out(`::warning::pipeline activity not established: ${sanitizeLine(scrub(activity.reason, secrets))}`);
 
-  const decision = decideIdlePause({ state, activity, now: nowDate, declared });
+  const decision = decideIdlePause({ state, activity, deploys, now: nowDate, declared });
   skip(decision);
   if (decision.decision !== 'pause') return EXIT.OK;
 
