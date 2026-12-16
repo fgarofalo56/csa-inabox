@@ -8,8 +8,13 @@ the rule condition is met.
 ## Diagnosis
 
 ```bash
-# 1. Check Activator Engine health
-curl https://<activator-url>/health
+# 1. Check the Activator Engine app. It is a background worker with no HTTP
+#    endpoint (#5764), so read its state from ARM and its log, not a URL.
+#    It is deployed with minReplicas 0 until ADX_CLUSTER_URI / ADX_DATABASE /
+#    WORKSPACE_ID are wired; "AdxRulePoller idling" in the log means they are not.
+az containerapp show -g <admin-rg> -n loom-activator \
+  --query "{status:properties.runningStatus, min:properties.template.scale.minReplicas}"
+az containerapp logs show -g <admin-rg> -n loom-activator --type console --tail 50
 
 # 2. Check rule definition in Cosmos
 az cosmosdb sql query \

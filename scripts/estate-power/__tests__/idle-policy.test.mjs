@@ -16,7 +16,7 @@ const state = ({ st = 'RUNNING', last = iso(14400), idle = 14400, enabled = true
   },
 });
 const quiet = { ok: true, runs: [] };
-const go = (o) => decideIdlePause({ now: NOW, declared: { declared: false }, activity: quiet, state: state(), ...o });
+const go = (o) => decideIdlePause({ now: NOW, declared: { declared: false }, activity: quiet, deploys: quiet, state: state(), ...o });
 
 test('POSITIVE CONTROL / boundary: idle for exactly idleHours (14400s) pauses', () => {
   const d = go({});
@@ -173,4 +173,38 @@ test('#5348 RESUME_FAILED still honours every other rule (autopause off, recent 
 
 test('#5348 a RUNNING estate does not need resumeStartedAt (the new clock is RESUME_FAILED-only)', () => {
   assert.equal(go({ state: state() }).decision, 'pause');
+});
+
+// ---- #5779: a deploy, roll or image build in flight blocks the pause ----
+// The incident: Commercial idle past the window, deploy-fiab-commercial run 49703152891 in
+// Provision, and the policy said PAUSE. Every other input below is the idle positive control.
+const INCIDENT = { ok: true, runs: [{ id: 49703152891, workflow: 'deploy-fiab-commercial.yml', status: 'in_progress' }] };
+
+test('#5779 an in-progress deploy run on an otherwise idle estate -> skip deploy-in-flight naming the run (breaks if the deploy check is removed: the same input pauses)', () => {
+  const d = go({ deploys: INCIDENT });
+  assert.equal(d.decision, 'skip');
+  assert.equal(d.code, 'deploy-in-flight');
+  assert.match(d.reason, /deploy-fiab-commercial\.yml run 49703152891 \(in_progress\)/);
+  assert.equal(go({ deploys: { ok: true, runs: [] } }).decision, 'pause', 'positive control: the same estate with no deploy running pauses');
+});
+
+test('#5779 a QUEUED roll also blocks (breaks if only in_progress runs were counted)', () => {
+  const d = go({ deploys: { ok: true, runs: [{ id: 7, workflow: 'gov-console-roll.yml', status: 'queued' }] } });
+  assert.equal(d.code, 'deploy-in-flight');
+});
+
+for (const [label, deploys] of [
+  ['ok:false (the GitHub read failed)', { ok: false, reason: 'listing in_progress workflow runs returned HTTP 403: Resource not accessible by integration' }],
+  ['missing (no read was made)', undefined],
+  ['ok:true without a runs array', { ok: true }],
+]) {
+  test(`#5779 deploy read ${label} -> skip deploy-read-failed, never "no deploy running" (breaks if a failed read is treated as runs: [])`, () => {
+    const d = go({ deploys });
+    assert.equal(d.decision, 'skip');
+    assert.equal(d.code, 'deploy-read-failed');
+  });
+}
+
+test('#5779 a failed deploy read names WHY in the reason', () => {
+  assert.match(go({ deploys: { ok: false, reason: 'HTTP 403: Resource not accessible by integration' } }).reason, /Resource not accessible by integration/);
 });

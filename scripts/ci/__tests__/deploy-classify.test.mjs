@@ -1147,3 +1147,71 @@ test('#4472 the taxonomy on disk carries the new signal with the exact two-term 
   assert.equal(TAXONOMY.classes.transient.retryable, true);
 });
 
+
+// ---------------------------------------------------------------------------
+// #5772: APIM's system-assigned identity credential fetch returned Unauthorized
+// (deploy-fiab-gcch run 49677745815). Breaks if: the signal is deleted (the leaf
+// goes back to unknown), either allOf string is dropped or misspelled (the leaf
+// stops matching), or the matcher is widened to a bare "unauthorized" (the
+// discrimination cases below start classifying transient).
+const SIGNAL_5772 = 'transient.apim-system-identity-credential-unauthorized';
+
+/** The real leaf, verbatim from run 49677745815 (subscription, guids and sig redacted). */
+const LEAF_5772 = {
+  code: 'BadRequest',
+  message:
+    "Request to resource 'https://control-usgovvirginia.identity.usgovcloudapi.net/subscriptions/" +
+    '<sub>/resourcegroups/rg-csa-loom-admin-usgovvirginia/providers/Microsoft.ApiManagement/service/' +
+    'apim-csa-loom-usgovvirginia/credentials/v2/systemassigned?arpid=<guid>&keyid=<guid>&said=<guid>' +
+    "&sigver=1.0&tid=<guid>&sig=<redacted>&api-version=2023-01-31-PREVIEW' failed with StatusCode: " +
+    'Unauthorized',
+  resourceType: 'Microsoft.ApiManagement/service',
+  resourceName: 'apim-csa-loom-usgovvirginia',
+};
+
+test('#5772 the verbatim APIM leaf classifies transient + retryable, evidence from that leaf', () => {
+  const [d] = classifyLeaves([LEAF_5772]);
+  assert.equal(
+    d.diagnosis.signalId,
+    SIGNAL_5772,
+    `the APIM identity leaf classified "${d.diagnosis.signalId ?? 'unknown'}"; run 49677745815 failed ` +
+      'closed on attempt 1 because it was unknown',
+  );
+  assert.equal(d.diagnosis.class, 'transient');
+  assert.equal(d.diagnosis.retryable, true);
+  assert.notEqual(d.diagnosis.exitCode, 0, 'a classified failure still exits non-zero');
+  const leafText = `${LEAF_5772.code}: ${LEAF_5772.message}`.toLowerCase();
+  assert.ok(d.diagnosis.evidence.length > 0, 'matched with no evidence');
+  for (const e of d.diagnosis.evidence) {
+    assert.ok(leafText.includes(e.signal), `evidence "${e.signal}" is not a substring of the leaf (R7)`);
+  }
+  assert.doesNotMatch(render(d.diagnosis, 'az deployment sub create (gcch)'), /could not classify/i);
+});
+
+test('#5772 discrimination: Unauthorized without the identity-credential path is never this signal', () => {
+  // Each input carries ONE of the two allOf halves, or an RBAC denial on the same
+  // service. If the matcher is narrowed to either half alone, one of these turns
+  // transient and the test fails.
+  const mustNotMatch = [
+    "Request to resource 'https://management.usgovcloudapi.net/subscriptions/<sub>/resourceGroups/rg/" +
+      "providers/Microsoft.KeyVault/vaults/kv/secrets/x' failed with StatusCode: Unauthorized",
+    "Request to resource 'https://control-usgovvirginia.identity.usgovcloudapi.net/subscriptions/<sub>/" +
+      "providers/Microsoft.ApiManagement/service/apim/credentials/v2/systemassigned' failed with " +
+      'StatusCode: NotFound',
+    "ERROR: (AuthorizationFailed) The client does not have authorization to perform action " +
+      "'Microsoft.ApiManagement/service/write' over scope",
+  ];
+  for (const input of mustNotMatch) {
+    const d = classify(input);
+    assert.notEqual(d.signalId, SIGNAL_5772, `"${input.slice(0, 70)}..." reached ${SIGNAL_5772}`);
+    assert.notEqual(d.class, 'transient', `"${input.slice(0, 70)}..." classified TRANSIENT (${d.signalId})`);
+  }
+});
+
+test('#5772 the entry cites its run and says what it does not establish', () => {
+  const sig = TAXONOMY.signals.find((s) => s.id === SIGNAL_5772);
+  assert.ok(sig, `failure-taxonomy.json is missing "${SIGNAL_5772}"`);
+  assert.match(sig.observed, /49677745815/, 'provenance: the observed run id');
+  assert.match(sig.observed, /49853853927/, 'the evidence for transient: the run that succeeded');
+  assert.match(sig.remediation, /does not establish/i, 'the remediation must not assert identity state');
+});

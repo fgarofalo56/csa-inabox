@@ -93,7 +93,11 @@ EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD curl -fsS http://localhost:${PORT}/health || exit 1
 
-ENTRYPOINT ["uvicorn", "loom_setup_orchestrator.main:app", "--host", "0.0.0.0", "--port", "8000"]
+# #5764: bind ${PORT} (default 8000). This used to hard-code --port 8000 while
+# the Container App set PORT=8080 and pointed ingress at 8080, so the startup
+# probe never connected and every revision was ActivationFailed. exec keeps
+# uvicorn as PID 1 so it receives SIGTERM directly.
+ENTRYPOINT ["/bin/sh", "-c", "exec uvicorn loom_setup_orchestrator.main:app --host 0.0.0.0 --port \"${PORT:-8000}\""]
 
 LABEL csa.loom.component="setup-orchestrator"
 LABEL csa.loom.version="0.1.0"

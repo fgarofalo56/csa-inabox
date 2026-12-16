@@ -272,22 +272,22 @@ probe_app loom-setup-orchestrator "${ORCH_URL:-}" ORCH_URL /health "Setup Orches
 # ---------------------------------------------------------------------
 # Test 6: Direct-Lake-Shim refresh latency (skip in GCC)
 # ---------------------------------------------------------------------
-if [[ "$SKIP_DIRECT_LAKE_TEST" == "true" || "$BOUNDARY" == "GCC" ]]; then
-  echo "Test 6: SKIPPED (GCC has no F-SKU / Direct Lake parity per LD-7)"
-else
-  echo "Test 6: Direct-Lake-Shim refresh latency telemetry exists"
-  # Without a real Power BI Premium model wired, we can only verify the
-  # shim service is up and reporting telemetry.
-  probe_app loom-direct-lake-shim "${SHIM_URL:-}" SHIM_URL /health "Direct-Lake-Shim"
-fi
+# #5764: loom-direct-lake-shim is a Service Bus worker with no HTTP listener and
+# no ingress (admin-plane/main.bicep), so no URL can answer /health. Reported as a
+# counted skip with its reason, never as a 404 against some other host.
+echo "Test 6: Direct-Lake-Shim"
+skip "loom-direct-lake-shim is a worker with no HTTP endpoint (#5764)"
 
 # ---------------------------------------------------------------------
 # Test 7: Activator + Mirroring health
 # ---------------------------------------------------------------------
-echo "Test 7.activator: loom-activator health endpoint"
-probe_app loom-activator "${ACTIVATOR_URL:-}" ACTIVATOR_URL /health "loom-activator"
-echo "Test 7.mirroring: loom-mirroring health endpoint"
-probe_app loom-mirroring "${MIRRORING_URL:-}" MIRRORING_URL /connectors "loom-mirroring"
+# #5764: loom-activator and loom-mirroring are dormant workers with no ingress.
+# The old test probed loom-activator-engine / loom-mirroring-engine, names no
+# Container App has ever carried.
+echo "Test 7.activator: loom-activator"
+skip "loom-activator is a worker with no HTTP endpoint (#5764)"
+echo "Test 7.mirroring: loom-mirroring"
+skip "loom-mirroring is a worker with no HTTP endpoint (#5764)"
 
 # ---------------------------------------------------------------------
 # Test 8: Copilot orchestration tier (GCC-High / IL5 MAF — A-4 / PMF-64)

@@ -26,10 +26,34 @@ export const ADF_PAGE_CAP = 50;
 export interface PipelineActivityDeps {
   env: Record<string, string | undefined>;
   listAdfRuns: (windowDays: number) => Promise<Array<{ runStart?: string | null; status?: string | null }>>;
+  /**
+   * ARM GET on the configured factory itself. `false` ONLY when ARM answered 404 with
+   * error code `ResourceNotFound`; `true` when it exists; THROWS on anything else
+   * (403, 5xx, `ResourceGroupNotFound`, transport), so absence is never inferred.
+   */
+  adfFactoryExists: () => Promise<boolean>;
   querySynapseRuns: (afterIso: string, beforeIso: string) => Promise<{
     value: Array<{ runStart?: string | null; status?: string | null }>;
     continuationToken?: string;
   }>;
+}
+
+/**
+ * True only for an ARM 404 whose body's `error.code` is exactly `ResourceNotFound`
+ * (adf-client's jsonOrThrow: `Error("<label> failed 404: <body>")` with `status: 404`).
+ * A 404 for a missing resource GROUP is `ResourceGroupNotFound` and does not match:
+ * that names a different misconfiguration, and the read stays unestablished.
+ */
+export function isArmResourceNotFound(e: unknown): boolean {
+  if ((e as { status?: unknown } | null)?.status !== 404) return false;
+  const msg = e instanceof Error ? e.message : String(e);
+  const i = msg.indexOf('{');
+  if (i < 0) return false;
+  try {
+    return JSON.parse(msg.slice(i))?.error?.code === 'ResourceNotFound';
+  } catch {
+    return false;
+  }
 }
 
 async function defaultDeps(): Promise<PipelineActivityDeps> {
@@ -38,6 +62,15 @@ async function defaultDeps(): Promise<PipelineActivityDeps> {
   return {
     env: process.env,
     listAdfRuns: (windowDays) => adf.listPipelineRuns(undefined, windowDays),
+    adfFactoryExists: async () => {
+      try {
+        await adf.getDefaultFactory();
+        return true;
+      } catch (e) {
+        if (isArmResourceNotFound(e)) return false;
+        throw e;
+      }
+    },
     querySynapseRuns: (after, before) => syn.queryPipelineRuns({ lastUpdatedAfter: after, lastUpdatedBefore: before }),
   };
 }
@@ -55,7 +88,8 @@ export async function loadPipelineActivity(
   const d = deps ?? (await defaultDeps());
   const runs: Array<{ startedAt: string | null; status: string | null }> = [];
   const sources: string[] = [];
-  const map = (x: { runStart?: string | null; status?: string | null }) => ({
+  const absent: string[] = [];
+  const map =(x: { runStart?: string | null; status?: string | null }) => ({
     startedAt: x?.runStart ?? null,
     status: x?.status ?? null,
   });
@@ -70,7 +104,20 @@ export async function loadPipelineActivity(
       }
       runs.push(...list.map(map));
     } catch (e) {
-      return { ok: false, reason: `adf: ${errText(e)}`, sources };
+      // #5779, measured on GCC-High 2026-12-16 (autopause run 49694822707): LOOM_ADF_NAME
+      // named a factory that ARM reported ResourceNotFound, so every scheduled run skipped
+      // `activity-read-failed` and the estate never auto-paused. A factory that does not
+      // exist runs no pipelines, but a 404 on the RUN listing is not proof of that, so
+      // GET the factory itself and treat it as absent only on 404 ResourceNotFound there.
+      if ((e as { status?: unknown } | null)?.status !== 404) return { ok: false, reason: `adf: ${errText(e)}`, sources };
+      let exists: boolean;
+      try {
+        exists = await d.adfFactoryExists();
+      } catch (probe) {
+        return { ok: false, reason: `adf: ${errText(e)}; the factory GET did not establish that it is absent: ${errText(probe)}`, sources };
+      }
+      if (exists) return { ok: false, reason: `adf: ${errText(e)} (the factory itself exists)`, sources };
+      absent.push('adf');
     }
   }
 
@@ -89,5 +136,5 @@ export async function loadPipelineActivity(
     }
   }
 
-  return { ok: true, runs, sources };
+  return { ok: true, runs, sources, ...(absent.length ? { absent } : {}) };
 }
