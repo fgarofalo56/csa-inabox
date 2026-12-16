@@ -6,7 +6,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.47.16.16243",
-      "templateHash": "13128072813049577496"
+      "templateHash": "7226264394831100014"
     }
   },
   "definitions": {
@@ -2724,7 +2724,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.47.16.16243",
-              "templateHash": "6451030818129366789"
+              "templateHash": "14556864247871350678"
             }
           },
           "definitions": {
@@ -18109,37 +18109,39 @@
                         "image": "[format('loom-activator:{0}', parameters('appImageTags').activator)]",
                         "uamiId": "[reference('identity').outputs.uamiActivatorId.value]",
                         "uamiClientId": "[reference('identity').outputs.uamiActivatorClientId.value]",
-                        "ingressPort": 8080,
-                        "external": false,
-                        "healthPath": "/health",
                         "tier": "activator",
-                        "minReplicas": 1,
-                        "maxReplicas": 3
+                        "noProbes": true,
+                        "scaleRules": [],
+                        "minReplicas": 0,
+                        "maxReplicas": 1
                       },
                       {
                         "name": "loom-mirroring",
                         "image": "[format('loom-mirroring:{0}', parameters('appImageTags').mirroring)]",
                         "uamiId": "[reference('identity').outputs.uamiMirroringId.value]",
                         "uamiClientId": "[reference('identity').outputs.uamiMirroringClientId.value]",
-                        "ingressPort": 8083,
-                        "external": false,
-                        "healthPath": "/connectors",
                         "tier": "mirroring",
-                        "minReplicas": 1,
-                        "maxReplicas": 2
+                        "noProbes": true,
+                        "scaleRules": [],
+                        "minReplicas": 0,
+                        "maxReplicas": 1,
+                        "env": [
+                          {
+                            "name": "HEAP_OPTS",
+                            "value": "-Xms256M -Xmx640M"
+                          }
+                        ]
                       },
                       {
                         "name": "loom-direct-lake-shim",
                         "image": "[format('loom-direct-lake-shim:{0}', parameters('appImageTags').directLake)]",
                         "uamiId": "[reference('identity').outputs.uamiDirectLakeId.value]",
                         "uamiClientId": "[reference('identity').outputs.uamiDirectLakeClientId.value]",
-                        "ingressPort": 8080,
-                        "external": false,
-                        "healthPath": "/health",
                         "tier": "direct-lake-shim",
                         "minReplicas": "[if(parameters('loomDirectLakeShimEnabled'), 1, 0)]",
-                        "noProbes": "[not(parameters('loomDirectLakeShimEnabled'))]",
-                        "maxReplicas": 2,
+                        "noProbes": true,
+                        "scaleRules": [],
+                        "maxReplicas": 1,
                         "env": [
                           {
                             "name": "COSMOS_ENDPOINT",
@@ -28073,7 +28075,7 @@
                     "value": "[format('{0}/loom-setup-orchestrator:{1}', reference('registry').outputs.acrLoginServer.value, parameters('appImageTags').setupOrchestrator)]"
                   },
                   "targetPort": {
-                    "value": 8080
+                    "value": 8000
                   },
                   "internalToken": {
                     "value": "[variables('loomInternalToken')]"

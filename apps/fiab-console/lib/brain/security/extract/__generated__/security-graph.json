@@ -46832,7 +46832,7 @@
             "declaredSinkCount": 2,
             "sinks": [
               {
-                "id": "stdout:member:27",
+                "id": "stdout:member:28",
                 "surface": "stdout",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -46842,7 +46842,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "stderr:member:28",
+                "id": "stderr:member:29",
                 "surface": "stderr",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,

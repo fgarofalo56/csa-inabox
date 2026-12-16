@@ -104,9 +104,12 @@ for app in $APPS; do
     loom-mcp)                HPATH="/.well-known/health"; PORT=8080 ;;
     loom-orchestrator)       HPATH="/health"; PORT=8000 ;;
     loom-copilot)            HPATH="/api/health"; PORT=8000 ;;
-    loom-activator)          HPATH="/health"; PORT=8080 ;;
-    loom-mirroring)          HPATH="/health"; PORT=8080 ;;
-    loom-direct-lake-shim)   HPATH="/health"; PORT=8080 ;;
+    loom-setup-orchestrator) HPATH="/health"; PORT=8000 ;;
+    # #5764: background workers with no HTTP listener and no ingress
+    # (admin-plane/main.bicep). There is nothing to probe; say so.
+    loom-activator|loom-mirroring|loom-direct-lake-shim)
+      echo "  - $app: worker without an HTTP listener, no health endpoint to probe (#5764)"
+      continue ;;
     *)                       HPATH="/health"; PORT=8080 ;;
   esac
 

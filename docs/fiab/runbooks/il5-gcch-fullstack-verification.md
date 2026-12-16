@@ -140,7 +140,9 @@ Run after a `full` redeploy and capture each as a receipt line:
 - [ ] `az deployment sub show` → `provisioningState=Succeeded`.
 - [ ] `consoleUrl` output is on `*.usgovcloudapi.net` and `/api/health` → 200.
 - [ ] `/api/workspaces` unauth → 401/403 (auth gate intact).
-- [ ] MCP `/.well-known/health`, orchestrator/activator/mirroring `/health` → 200.
+- [ ] MCP `/.well-known/health` and orchestrator `/health` → 200. Activator,
+      mirroring and direct-lake-shim are workers with no HTTP endpoint (#5764):
+      record their `runningStatus` and minReplicas from ARM instead.
 - [ ] `/api/copilot/orchestrate` unauth → 401/403 (Test 8); record `copilotMafEndpoint`.
 - [ ] If MAF active: an authed `POST /api/copilot/orchestrate` returns an SSE
       `OrchestratorStep` stream (proxied to `loom-copilot-maf` → Gov AOAI).

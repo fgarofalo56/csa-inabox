@@ -115,6 +115,12 @@ export interface EstatePipelineActivity {
   runs?: Array<{ startedAt: string | null; status: string | null }>;
   /** Which sources were read ('adf' | 'synapse'); an unconfigured source is absent. */
   sources: string[];
+  /**
+   * Configured sources whose backing resource does NOT exist, established by an ARM GET
+   * on the resource itself returning 404 `ResourceNotFound` (#5779). They contribute no
+   * runs. Any other failure is `ok: false`, never an entry here.
+   */
+  absent?: string[];
 }
 
 /** Added under `power` on every `state` and `preview` response (cookie and SP). */
