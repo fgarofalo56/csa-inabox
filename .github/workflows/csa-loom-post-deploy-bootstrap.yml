@@ -1336,10 +1336,13 @@ jobs:
       - name: Enable Databricks public access (temp, so GHA can reach SCIM)
         run: |
           set -e
-          # The Databricks workspace lives behind a private endpoint. The
-          # GHA runner can't reach `/api/2.0/preview/scim/v2/...` without
-          # publicNetworkAccess=Enabled. We flip it on, do the SCIM PATCH,
-          # and restore disabled in the always-run cleanup step below.
+          # The Databricks workspace lives behind a private endpoint. This
+          # window was opened for the runner-side SCIM call; SCIM now runs
+          # in-VNet (#5748) and does not depend on it. The pool / Delta Sharing /
+          # warehouse steps below still call from this runner, and runs
+          # 47976958945/49187421503/49729066422 show the workspace refusing the
+          # runner even with the window open (in-VNet path for those: #3744).
+          # Restored to disabled in the always-run cleanup step below.
           DBX_RID=$(az resource list --subscription "$DLZ_SUB" -g $DLZ_RG --resource-type Microsoft.Databricks/workspaces --query "[?name=='$DBX_WS'].id" -o tsv)
           if [ -z "$DBX_RID" ]; then
             DBX_RID=$(az resource list --subscription "$ADMIN_SUB" -g $ADMIN_RG --resource-type Microsoft.Databricks/workspaces --query "[?name=='$DBX_WS'].id" -o tsv)
@@ -1352,55 +1355,51 @@ jobs:
             sleep 30
           fi
 
-      - name: Bootstrap Databricks SCIM (Console UAMI as SP)
+      - name: Bootstrap Databricks SCIM (Console UAMI as SP, in-VNet) — #5748
+        env:
+          # Deploy SP by BOUNDARY, as for the in-VNet Synapse grant above: GCC-High
+          # and IL5 are a different tenant + cloud (AZURE_GOV_*). It must be a
+          # Databricks workspace admin to call SCIM ServicePrincipals.
+          DEPLOY_SP_CLIENT_ID: ${{ ((inputs.boundary == 'GCC-High' || inputs.boundary == 'IL5') && secrets.AZURE_GOV_CLIENT_ID) || secrets.AZURE_CLIENT_ID }}
+          DEPLOY_SP_SECRET: ${{ ((inputs.boundary == 'GCC-High' || inputs.boundary == 'IL5') && secrets.AZURE_GOV_CLIENT_SECRET) || secrets.AZURE_CLIENT_SECRET }}
+          DEPLOY_SP_TENANT: ${{ ((inputs.boundary == 'GCC-High' || inputs.boundary == 'IL5') && secrets.AZURE_GOV_TENANT_ID) || secrets.AZURE_TENANT_ID }}
+          AZ_CLOUD: ${{ ((inputs.boundary == 'GCC-High' || inputs.boundary == 'IL5') && 'AzureUSGovernment') || 'AzureCloud' }}
+        # #5748. The workspace is PRIVATE (Commercial, measured 2026-12-16 via ARM:
+        # publicNetworkAccess=Disabled, requiredNsgRules=NoAzureDatabricksRules, 3
+        # private endpoints), and this public runner is refused with HTTP 403
+        # "Unauthorized network access to workspace" even inside the public-access
+        # window above. That refusal is NOT new: run 47976958945 (2026-12-08) got
+        # the same 403 on the SCIM POST and was green only because the old inline
+        # step never checked the POST status; #5671 made the 409 branch fail closed,
+        # so 49187421503 / 49729066422 went red. The call now runs from a Container
+        # App Job in the console's VNet-integrated environment (the same path as the
+        # Synapse grant above), where the workspace host resolves to its private
+        # endpoint via the hub privatelink.azuredatabricks.net zone. The job POSTs
+        # the SP, PATCHes it on 409, READS BACK all four entitlements, and is
+        # deleted on every exit. Any non-confirmed outcome fails this step.
         run: |
-          set -e
-          # DBX_HOST is resolved at runtime from the workspace (env default is now
-          # empty — no estate host is shipped). Skip cleanly when no Databricks
-          # workspace was bound in this deploy rather than curling https:///…
+          set -uo pipefail
+          # DBX_HOST is resolved at runtime from the workspace. Skip cleanly when
+          # no Databricks workspace was bound in this deploy.
           if [ -z "${DBX_HOST:-}" ]; then
             echo "::notice::No Databricks workspace resolved (DBX_HOST empty) — skipping SCIM bootstrap."
             exit 0
           fi
-          TOKEN=$(az account get-access-token --resource 2ff814a6-3304-4ab8-85cb-cd0e6f879c1d --query accessToken -o tsv)
-          # workspace-access + databricks-sql-access = browse, run notebooks, SQL warehouses
-          # allow-cluster-create = POST /api/2.1/clusters/create (fixes the 403 in
-          #   the Cluster editor reported 2026-05-27; PR #366)
-          # allow-instance-pool-create = POST /api/2.0/instance-pools/create
-          PAYLOAD=$(cat <<EOF
-          {
-            "schemas":["urn:ietf:params:scim:schemas:core:2.0:ServicePrincipal"],
-            "applicationId":"$CONSOLE_UAMI_CLIENT",
-            "displayName":"$CONSOLE_SQL_UAMI",
-            "groups":[],
-            "entitlements":[
-              {"value":"workspace-access"},
-              {"value":"databricks-sql-access"},
-              {"value":"allow-cluster-create"},
-              {"value":"allow-instance-pool-create"}
-            ]
-          }
-          EOF
-          )
-          # Try POST; on 409 (SP already exists from a prior bootstrap that
-          # only granted 2 entitlements), look up the SP id and PATCH the
-          # entitlements list to all four. Idempotent on re-run.
-          STATUS=$(curl -sS -w "%{http_code}" -o /tmp/scim.json -X POST \
-            "https://$DBX_HOST/api/2.0/preview/scim/v2/ServicePrincipals" \
-            -H "Authorization: Bearer $TOKEN" \
-            -H "Content-Type: application/scim+json" \
-            -d "$PAYLOAD")
-          echo "SCIM POST status: $STATUS"
-          cat /tmp/scim.json
-          echo
-          if [[ "$STATUS" == "409" ]] || grep -q "already exists\|exists" /tmp/scim.json 2>/dev/null; then
-            # Lookup + PATCH with status capture, bounded retry of transient
-            # outcomes, fail-closed + classified ::error:: (deploy-integrity R6/R7).
-            # Was an unchecked curl piped into json.load: an empty body crashed
-            # with JSONDecodeError (run 47976958945).
-            DBX_HOST="$DBX_HOST" TOKEN="$TOKEN" CONSOLE_UAMI_CLIENT="$CONSOLE_UAMI_CLIENT" \
-              bash scripts/csa-loom/databricks-scim-patch-existing-sp.sh || exit 1
+          if ! CAE_NAME=$(az containerapp env list -g "$ADMIN_RG" --subscription "$ADMIN_SUB" \
+                 --query "[?contains(name,'cae') || contains(name,'loom')].name | [0]" -o tsv 2>/tmp/cae-err); then
+            echo "::error::Databricks SCIM NOT RUN: could not list Container App Environments in $ADMIN_RG ($(head -c 300 /tmp/cae-err)), so whether one exists is unknown. The in-VNet SCIM job needs the console's environment."
+            exit 1
           fi
+          CAE_NAME="${CAE_NAME//$'\r'/}"
+          if [ -z "$CAE_NAME" ] || [ "$CAE_NAME" = "None" ]; then
+            echo "::error::Databricks SCIM NOT RUN: no Container App Environment in $ADMIN_RG. The workspace is private, so the registration runs in-VNet from the console's environment. Deploy the admin plane, then re-run the bootstrap."
+            exit 1
+          fi
+          echo "Console CAE for the in-VNet SCIM job: $CAE_NAME"
+          ADMIN_RG="$ADMIN_RG" ADMIN_SUB="$ADMIN_SUB" CAE="$CAE_NAME" \
+          DBX_HOST="$DBX_HOST" CONSOLE_UAMI_CLIENT="$CONSOLE_UAMI_CLIENT" \
+          CONSOLE_SQL_UAMI="${CONSOLE_SQL_UAMI:-}" \
+            bash scripts/csa-loom/databricks-scim-invnet-job.sh
 
       - name: Provision Databricks instance pools + Loom cluster policy
         # Deploy-time compute-provisioning gap: the Databricks workspace has 0
