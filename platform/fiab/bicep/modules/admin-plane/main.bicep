@@ -7084,48 +7084,90 @@ module appDeployments 'app-deployments.bicep' = if (containerPlatform == 'contai
       // array. It is deployed by the dedicated `setupOrchestrator` module below
       // (setup-orchestrator.bicep), gated on `setupOrchestratorActive`, running
       // AS the Console UAMI with the real Setup env (LOOM_ARM_ENDPOINT /
-      // LOOM_SETUP_TEMPLATE_URI / internal token) and port 8080. A duplicate
+      // LOOM_SETUP_TEMPLATE_URI / internal token) and port 8000. A duplicate
       // entry here (a legacy agent-orchestrator stub) would collide on the
       // container-app name once the orchestrator deploys by default — removed.
       {
+        // #5764: a BACKGROUND WORKER, so no ingress, no probes, no HTTP scale
+        // rule. apps/fiab-activator-engine is a Microsoft.NET.Sdk.Worker host
+        // (Host.CreateApplicationBuilder) and opens no port. With ingress on,
+        // ACA injects a default TCP startup probe on the target port, and this
+        // entry also declared HTTP /health probes on 8080. Either can only fail.
+        // Measured (Commercial LAW, 2026-12-06..15): 8,647 "failed startup
+        // probe, will be restarted" while the console log said "Application
+        // started" and never "Now listening on". Nothing calls it over HTTP.
+        //
+        // minReplicas 0 is the honest state: the engine reads its rules from
+        // ADX (WORKSPACE_ID / ADX_CLUSTER_URI / ADX_DATABASE), nothing in any
+        // boundary wires those, and every replica logged "AdxRulePoller idling"
+        // and did no work. The Azure-native Activator default is Azure Monitor
+        // (loomBackends.activator in main.bicep), which does not use this app.
+        // Raise minReplicas to 1 when those three values are wired; the worker
+        // shape stays correct either way.
         name: 'loom-activator'
         image: 'loom-activator:${appImageTags.activator}'
         uamiId: identity.outputs.uamiActivatorId
         uamiClientId: identity.outputs.uamiActivatorClientId
-        ingressPort: 8080
-        external: false
-        healthPath: '/health'
         tier: 'activator'
-        minReplicas: 1
-        maxReplicas: 3
+        noProbes: true
+        scaleRules: []
+        minReplicas: 0
+        maxReplicas: 1
       }
       {
+        // #5764: Debezium Kafka Connect needs a Kafka broker and no boundary
+        // supplies one. The image's BOOTSTRAP_SERVERS=localhost:9092 is the only
+        // value it has run with (Commercial LAW: "Using
+        // BOOTSTRAP_SERVERS=localhost:9092" 10,111 times, 2026-12-06..15;
+        // GCC-High the same, #5123). It cannot be healthy, so it is DORMANT: no
+        // ingress (so no injected TCP probe), no probes, no HTTP scale rule,
+        // zero replicas. Nothing in the console calls its REST port. The
+        // Azure-native mirrored-database default is ADF CDC / Synapse Link
+        // (no-fabric-dependency.md), which does not use this app.
+        //
+        // Wiring a broker is more than an env var: Event Hubs' Kafka surface with
+        // local auth disabled (MCAPSGovDeployPolicies EventHubDisableLocalAuth,
+        // effect modify) needs SASL OAUTHBEARER with an Entra login callback
+        // handler, which the Debezium image does not ship. Tracked on #5764.
+        //
+        // HEAP_OPTS: the replicas ran with jvm.args -Xms256M -Xmx2G (LAW), a heap
+        // larger than the 1Gi every non-console app gets here, and exited 137
+        // 10,113 times in the same window. HEAP_OPTS is the variable the
+        // Debezium connect entrypoint reads for the worker heap. Sized now so
+        // the JVM is not the next failure once a broker exists; NOT verified
+        // live, because no replica runs while the app is dormant.
         name: 'loom-mirroring'
         image: 'loom-mirroring:${appImageTags.mirroring}'
         uamiId: identity.outputs.uamiMirroringId
         uamiClientId: identity.outputs.uamiMirroringClientId
-        ingressPort: 8083
-        external: false
-        healthPath: '/connectors'
         tier: 'mirroring'
-        minReplicas: 1
-        maxReplicas: 2
+        noProbes: true
+        scaleRules: []
+        minReplicas: 0
+        maxReplicas: 1
+        env: [
+          { name: 'HEAP_OPTS', value: '-Xms256M -Xmx640M' }
+        ]
       }
       {
         name: 'loom-direct-lake-shim'
         image: 'loom-direct-lake-shim:${appImageTags.directLake}'
         uamiId: identity.outputs.uamiDirectLakeId
         uamiClientId: identity.outputs.uamiDirectLakeClientId
-        ingressPort: 8080
-        external: false
-        healthPath: '/health'
         tier: 'direct-lake-shim'
-        // Disabled (default) => no always-on failing replica: scale to zero and declare
-        // no probes (the worker serves no /health listener; crash-looped since 2026-07-23).
-        // Enabled => unchanged (min 1, the three HTTP probes).
+        // #5764: a BACKGROUND WORKER (Service Bus consumer, no listener), so no
+        // ingress, no probes and no HTTP scale rule in BOTH states. #5068 dropped
+        // the declared probes when disabled but kept ingress, and ACA then
+        // injects a default TCP startup probe on the target port. Measured
+        // (Commercial LAW, 2026-12-06..15): 4,326 "failed startup probe, will be
+        // restarted" on a revision with probes [] and minReplicas 0. The enabled
+        // branch kept HTTP /health probes the worker cannot answer.
+        // Disabled => zero replicas. Enabled => one replica consuming the queue
+        // (an HTTP rule cannot scale a worker that takes no HTTP).
         minReplicas: loomDirectLakeShimEnabled ? 1 : 0
-        noProbes: !loomDirectLakeShimEnabled
-        maxReplicas: 2
+        noProbes: true
+        scaleRules: []
+        maxReplicas: 1
         env: [
           // Cosmos config store the shim reads its per-model refresh policy from
           // (direct-lake-config.refresh-policies). Same account as the Console
@@ -8947,7 +8989,13 @@ module setupOrchestrator 'setup-orchestrator.bicep' = if (setupOrchestratorActiv
     uamiClientId: identity.outputs.uamiConsoleClientId
     acrLoginServer: registry.outputs.acrLoginServer
     image: '${registry.outputs.acrLoginServer}/loom-setup-orchestrator:${appImageTags.setupOrchestrator}'
-    targetPort: 8080
+    // #5764: the image's uvicorn binds 8000 (apps/fiab-setup-orchestrator/
+    // Dockerfile). This said 8080, so the injected TCP startup probe never
+    // connected and the latest revision is ActivationFailed (LAW, 2026-11-29:
+    // "Uvicorn running on http://0.0.0.0:8000", then 233 x "Probe of StartUp
+    // failed"). The Dockerfile now honours PORT as well, so a later change to
+    // either side cannot reopen the gap.
+    targetPort: 8000
     internalToken: loomInternalToken
     armEndpoint: boundary == 'GCC-High' || boundary == 'IL5' ? 'https://management.usgovcloudapi.net' : 'https://management.azure.com'
     setupTemplateUri: setupTemplateUri
