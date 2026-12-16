@@ -30,7 +30,7 @@ const ghRuns = (byStatus = {}) => {
   return fn;
 };
 
-function harness({ st = runningBody(), rest = emptyRest, register = null, list = null, githubFetch = ghRuns() } = {}) {
+function harness({ st = runningBody(), rest = emptyRest, register = null, list = null, githubFetch = ghRuns(), env = GH_ENV } = {}) {
   let paused = false;
   const fetchFn = fakeFetch((b) => {
     if (b.action === 'pause') { paused = true; return accepted({ state: 'PAUSING', estateId: ESTATE_ID }); }
@@ -40,7 +40,7 @@ function harness({ st = runningBody(), rest = emptyRest, register = null, list =
   const c = capture();
   const summaryFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'ap-')), 'summary.md');
   const spawn = fakeSpawn({ rest, list });
-  const run = () => runAutopause({ boundary: 'Commercial' }, { env: GH_ENV, spawn, fetchFn, githubFetch, register, summaryFile, now: () => NOW, sleep: fakeClock(NOW).sleep, ...c.deps });
+  const run = () => runAutopause({ boundary: 'Commercial' }, { env, spawn, fetchFn, githubFetch, register, summaryFile, now: () => NOW, sleep: fakeClock(NOW).sleep, ...c.deps });
   return { run, fetchFn, c, summaryFile, spawn, githubFetch };
 }
 const pauseCalls = (h) => h.fetchFn.calls.filter((x) => x.body.action === 'pause').length;
@@ -271,13 +271,12 @@ test('#5779 the GitHub read FAILS (403) => SKIP deploy-read-failed with a ::warn
 });
 
 test('#5779 no GITHUB_TOKEN in the env => SKIP deploy-read-failed and no GitHub request', async () => {
-  const githubFetch = ghRuns();
-  const fetchFn = fakeFetch((b) => (b.action === 'preview' ? ok(previewBody()) : ok(runningBody())));
-  const c = capture();
-  await runAutopause({ boundary: 'Commercial' }, { env: ENV, spawn: fakeSpawn(), fetchFn, githubFetch, register: null, now: () => NOW, sleep: fakeClock(NOW).sleep, ...c.deps });
-  assert.equal(fetchFn.calls.filter((x) => x.body.action === 'pause').length, 0);
-  assert.equal(githubFetch.calls.length, 0);
-  assert.match(c.out.join('\n'), /deploy-read-failed.*GITHUB_TOKEN is not set/);
+  // Breaks if a missing token is read as "no deploy running": the harness would pause.
+  const h = harness({ env: ENV });
+  assert.equal(await h.run(), EXIT.OK);
+  assert.equal(pauseCalls(h), 0);
+  assert.equal(h.githubFetch.calls.length, 0);
+  assert.match(h.c.out.join('\n'), /deploy-read-failed.*GITHUB_TOKEN is not set/);
 });
 
 test('#5779 console reports the configured ADF absent => a ::warning:: names it, and the estate still pauses when idle', async () => {
