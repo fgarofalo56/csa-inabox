@@ -23,9 +23,11 @@ function ms(v) {
  * @param {{ok:boolean, reason?:string, runs?:Array<{startedAt:string|null,status?:string}>}} p.activity
  * @param {Date|number} p.now
  * @param {{declared:boolean, reason?:string}} [p.declared]  classifyPauseDeclaration result
+ * @param {{ok:boolean, reason?:string, runs?:Array<{id:number,workflow:string,status:string}>}} p.deploys
+ *   deploy/roll/image-build workflow runs queued or in progress for this boundary (deploy-in-flight.mjs, #5779)
  * @returns {{decision:'pause'|'skip', code:string, reason:string}}
  */
-export function decideIdlePause({ state, activity, now, declared }) {
+export function decideIdlePause({ state, activity, now, declared, deploys }) {
   const skip = (code, reason) => ({ decision: 'skip', code, reason });
   const nowMs = now instanceof Date ? now.getTime() : Number(now);
   if (!Number.isFinite(nowMs)) return skip('now-invalid', 'the clock reading was not a number, so idleness cannot be computed');
@@ -56,6 +58,18 @@ export function decideIdlePause({ state, activity, now, declared }) {
   if (lastMs === null) return skip('activity-unknown', 'lastActivityAt is null or unparseable (null means no activity recorded, NOT idle forever); unknown is never idle');
   const serverIdle = act[FIELD.idleForSeconds];
   if (typeof serverIdle !== 'number' || !Number.isFinite(serverIdle)) return skip('activity-unknown', 'idleForSeconds is not a number although lastActivityAt is set');
+
+  // #5779: a running deploy is activity the console never sees. Measured 2026-12-16: this
+  // lane paused Commercial at 03:14Z while deploy-fiab-commercial run 49703152891 was in
+  // Provision, and Provision failed on the resources the pause stopped. A failed read of
+  // the runs is unknown, and unknown is never idle.
+  if (!deploys || deploys.ok !== true || !Array.isArray(deploys.runs)) {
+    return skip('deploy-read-failed', `whether a deploy, roll or image-build workflow is running for this boundary could not be read (${deploys?.reason ?? 'no reason reported'}); not pausing on an unestablished answer`);
+  }
+  if (deploys.runs.length > 0) {
+    const named = deploys.runs.map((r) => `${r?.workflow ?? 'unknown workflow'} run ${r?.id ?? '?'} (${r?.status ?? 'n/a'})`).join(', ');
+    return skip('deploy-in-flight', `${deploys.runs.length} deploy/roll/image-build workflow run(s) queued or in progress for this boundary: ${named}; pausing now would stop resources the deploy is using`);
+  }
 
   if (!activity || activity.ok !== true || !Array.isArray(activity.runs)) {
     return skip('activity-read-failed', `pipeline activity could not be read (${activity?.reason ?? 'no reason reported'}); not pausing on an unestablished answer`);

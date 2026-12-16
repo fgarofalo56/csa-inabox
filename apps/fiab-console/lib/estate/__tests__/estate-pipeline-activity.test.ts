@@ -4,7 +4,7 @@
  * clean "no runs" answer (which is what lets auto-pause stop a working estate).
  */
 import { describe, it, expect } from 'vitest';
-import { loadPipelineActivity, ADF_PAGE_CAP, type PipelineActivityDeps } from '../estate-pipeline-activity';
+import { loadPipelineActivity, isArmResourceNotFound, ADF_PAGE_CAP, type PipelineActivityDeps } from '../estate-pipeline-activity';
 
 const NOW = Date.parse('2026-10-19T12:00:00Z');
 const run = (minsAgo: number, status = 'Succeeded') => ({ runStart: new Date(NOW - minsAgo * 60_000).toISOString(), status });
@@ -15,6 +15,7 @@ function deps(over: Partial<PipelineActivityDeps> = {}): PipelineActivityDeps & 
     calls,
     env: { LOOM_ADF_NAME: 'adf-loom', LOOM_SYNAPSE_WORKSPACE: 'syn-loom' },
     listAdfRuns: async () => { calls.push('adf'); return []; },
+    adfFactoryExists: async () => { calls.push('adf-get'); return true; },
     querySynapseRuns: async () => { calls.push('synapse'); return { value: [] }; },
     ...over,
   };
@@ -79,5 +80,68 @@ describe('loadPipelineActivity', () => {
     const d = deps();
     expect((await loadPipelineActivity(0, NOW, d)).ok).toBe(false);
     expect(d.calls).toEqual([]);
+  });
+});
+
+// #5779 — GCC-High autopause run 49694822707 (2026-12-16) skipped `activity-read-failed` on
+// exactly this error: LOOM_ADF_NAME names a factory ARM reports ResourceNotFound.
+const ADF_404 = Object.assign(
+  new Error('listPipelineRuns failed 404: {"error":{"code":"ResourceNotFound","message":"The Resource \'Microsoft.DataFactory/factories/adf-x\' under resource group \'rg-x\' was not found."}}'),
+  { status: 404 },
+);
+const armErr = (status: number, code: string) =>
+  Object.assign(new Error(`getDefaultFactory failed ${status}: {"error":{"code":"${code}","message":"m"}}`), { status });
+
+describe('loadPipelineActivity — configured ADF factory absent (#5779)', () => {
+  it('listing 404 + the factory GET says absent -> ok, adf named absent, Synapse still read and its runs kept', async () => {
+    // Breaks if the 404 still returns ok:false (the GCC-High never-pauses bug), or if
+    // absence short-circuits the Synapse read (a running Synapse pipeline would be missed).
+    const d = deps({
+      listAdfRuns: async () => { throw ADF_404; },
+      adfFactoryExists: async () => false,
+      querySynapseRuns: async () => { d.calls.push('synapse'); return { value: [run(5, 'InProgress')] }; },
+    });
+    const r = await loadPipelineActivity(2, NOW, d);
+    expect(r).toEqual({ ok: true, runs: [{ startedAt: run(5).runStart, status: 'InProgress' }], sources: ['adf', 'synapse'], absent: ['adf'] });
+    expect(d.calls).toContain('synapse');
+  });
+
+  it('listing 404 but the factory EXISTS -> ok:false (a 404 alone is not proof of absence)', async () => {
+    // Breaks if any 404 on the run listing is read as "no factory".
+    const r = await loadPipelineActivity(2, NOW, deps({ listAdfRuns: async () => { throw ADF_404; }, adfFactoryExists: async () => true }));
+    expect(r.ok).toBe(false);
+    expect(r.reason).toMatch(/the factory itself exists/);
+  });
+
+  it('listing 404 and the factory GET itself fails (403) -> ok:false naming both', async () => {
+    // Breaks if a probe failure is swallowed into "absent".
+    const r = await loadPipelineActivity(2, NOW, deps({ listAdfRuns: async () => { throw ADF_404; }, adfFactoryExists: async () => { throw armErr(403, 'AuthorizationFailed'); } }));
+    expect(r.ok).toBe(false);
+    expect(r.reason).toMatch(/did not establish that it is absent: .*AuthorizationFailed/);
+  });
+
+  it('a NON-404 listing failure never probes and stays ok:false', async () => {
+    // Breaks if the absence path is entered for e.g. a 500.
+    const d = deps({ listAdfRuns: async () => { throw Object.assign(new Error('listPipelineRuns failed 500: boom'), { status: 500 }); } });
+    const r = await loadPipelineActivity(2, NOW, d);
+    expect(r.ok).toBe(false);
+    expect(d.calls).not.toContain('adf-get');
+    expect(r.reason).toMatch(/^adf: listPipelineRuns failed 500/);
+  });
+
+  it('a clean read carries no `absent` key (positive control for the key being conditional)', async () => {
+    expect('absent' in (await loadPipelineActivity(2, NOW, deps()))).toBe(false);
+  });
+});
+
+describe('isArmResourceNotFound', () => {
+  it('true ONLY for status 404 with error.code exactly ResourceNotFound', () => {
+    expect(isArmResourceNotFound(armErr(404, 'ResourceNotFound'))).toBe(true);
+    // Each of these breaks a looser check: a missing RG, a non-404 with the same code, a near-miss code, no body.
+    expect(isArmResourceNotFound(armErr(404, 'ResourceGroupNotFound'))).toBe(false);
+    expect(isArmResourceNotFound(armErr(403, 'ResourceNotFound'))).toBe(false);
+    expect(isArmResourceNotFound(armErr(404, 'ParentResourceNotFound'))).toBe(false);
+    expect(isArmResourceNotFound(Object.assign(new Error('getDefaultFactory failed 404: '), { status: 404 }))).toBe(false);
+    expect(isArmResourceNotFound(null)).toBe(false);
   });
 });

@@ -6,6 +6,7 @@ import path from 'node:path';
 import { runAutopause } from '../autopause.mjs';
 import { readRecentPipelineRuns, discoverActivityTargets } from '../read-activity.mjs';
 import { EXIT } from '../estate-power.mjs';
+import { deployLanesFor } from '../deploy-in-flight.mjs';
 import {
   SENTINEL, ENV, ADF_ID, ESTATE_ID, SUB, RG, fakeSpawn, fakeFetch, ok, accepted, bad, capture, fakeClock,
   runningBody, previewBody, pausedBody, power,
@@ -14,7 +15,26 @@ import {
 const NOW = Date.parse('2026-10-13T12:00:00Z');
 const emptyRest = () => ({ status: 0, stdout: JSON.stringify({ value: [] }), stderr: '', error: null });
 
-function harness({ st = runningBody(), rest = emptyRest, register = null, list = null } = {}) {
+// #5779: GitHub Actions run listing. Default: nothing queued or running (a complete, empty answer).
+const GH_SENTINEL = 'ghs_GH-SENTINEL-DO-NOT-PRINT';
+const GH_ENV = { ...ENV, GITHUB_TOKEN: GH_SENTINEL, GITHUB_REPOSITORY: 'owner/repo' };
+const ghRuns = (byStatus = {}) => {
+  const fn = async (url) => {
+    fn.calls.push(url);
+    const status = new URL(url).searchParams.get('status');
+    const r = byStatus[status];
+    if (r?.httpStatus) return { ok: false, status: r.httpStatus, text: async () => r.text ?? '', json: async () => ({}) };
+    const runs = r ?? [];
+    return { ok: true, status: 200, text: async () => '', json: async () => ({ total_count: runs.length, workflow_runs: runs }) };
+  };
+  fn.calls = [];
+  return fn;
+};
+
+// The REAL derivation over .github/workflows, computed once (it reads ~160 files) and reused.
+const COMMERCIAL_LANES = deployLanesFor('Commercial');
+
+function harness({ st = runningBody(), rest = emptyRest, register = null, list = null, githubFetch = ghRuns(), env = GH_ENV } = {}) {
   let paused = false;
   const fetchFn = fakeFetch((b) => {
     if (b.action === 'pause') { paused = true; return accepted({ state: 'PAUSING', estateId: ESTATE_ID }); }
@@ -24,8 +44,8 @@ function harness({ st = runningBody(), rest = emptyRest, register = null, list =
   const c = capture();
   const summaryFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'ap-')), 'summary.md');
   const spawn = fakeSpawn({ rest, list });
-  const run = () => runAutopause({ boundary: 'Commercial' }, { env: ENV, spawn, fetchFn, register, summaryFile, now: () => NOW, sleep: fakeClock(NOW).sleep, ...c.deps });
-  return { run, fetchFn, c, summaryFile, spawn };
+  const run = () => runAutopause({ boundary: 'Commercial' }, { env, spawn, fetchFn, githubFetch, deployLanes: () => COMMERCIAL_LANES, register, summaryFile, now: () => NOW, sleep: fakeClock(NOW).sleep, ...c.deps });
+  return { run, fetchFn, c, summaryFile, spawn, githubFetch };
 }
 const pauseCalls = (h) => h.fetchFn.calls.filter((x) => x.body.action === 'pause').length;
 
@@ -220,4 +240,56 @@ test('no console block (older console) => falls back to the runner read', async 
   assert.equal(await h.run(), EXIT.OK);
   assert.ok(azReads(h) > 0, 'the runner read ran');
   assert.match(h.c.out.join('\n'), /pipeline activity: read from the runner/);
+});
+
+// ── #5779: a deploy, roll or image build in flight blocks the pause ─────────
+const incidentRun = { id: 49703152891, path: '.github/workflows/deploy-fiab-commercial.yml', status: 'in_progress' };
+
+test('#5779 THE INCIDENT: idle estate + deploy-fiab-commercial in_progress => NO pause, SKIP deploy-in-flight naming the run', async () => {
+  // Breaks if the deploy check is removed: this exact harness with no run listed pauses
+  // (the first test above). Lanes come from the REAL .github/workflows.
+  const h = harness({ githubFetch: ghRuns({ in_progress: [incidentRun] }) });
+  assert.equal(await h.run(), EXIT.OK);
+  assert.equal(pauseCalls(h), 0, 'a pause was sent while a deploy was in Provision');
+  const out = h.c.out.join('\n');
+  assert.match(out, /SKIP \(deploy-in-flight\).*deploy-fiab-commercial\.yml run 49703152891 \(in_progress\)/);
+  assert.match(fs.readFileSync(h.summaryFile, 'utf8'), /deploy-in-flight/);
+});
+
+test('#5779 a run of a workflow that is NOT a Commercial deploy lane does not block (positive control for the filter)', async () => {
+  // Breaks if every in-progress run blocked (the estate would never pause while any CI runs).
+  const h = harness({ githubFetch: ghRuns({ in_progress: [{ id: 1, path: '.github/workflows/deploy-fiab-gcch.yml', status: 'in_progress' }, { id: 2, path: '.github/workflows/estate-idle-autopause.yml', status: 'in_progress' }] }) });
+  assert.equal(await h.run(), EXIT.OK);
+  assert.equal(pauseCalls(h), 1);
+});
+
+test('#5779 the GitHub read FAILS (403) => SKIP deploy-read-failed with a ::warning::, no pause, and the token is never printed', async () => {
+  // Breaks if a failed read is treated as "no deploy running" (would pause: everything else is idle).
+  const h = harness({ githubFetch: ghRuns({ in_progress: { httpStatus: 403, text: `Resource not accessible by integration ${GH_SENTINEL}` } }) });
+  assert.equal(await h.run(), EXIT.OK);
+  assert.equal(pauseCalls(h), 0);
+  const out = h.c.out.join('\n');
+  assert.match(out, /::warning::deploy-in-flight not established: .*HTTP 403/);
+  assert.match(out, /SKIP \(deploy-read-failed\)/);
+  assert.ok(![...h.c.out, ...h.c.err, fs.readFileSync(h.summaryFile, 'utf8')].join('\n').includes(GH_SENTINEL), 'the GitHub token was printed');
+});
+
+test('#5779 no GITHUB_TOKEN in the env => SKIP deploy-read-failed and no GitHub request', async () => {
+  // Breaks if a missing token is read as "no deploy running": the harness would pause.
+  const h = harness({ env: ENV });
+  assert.equal(await h.run(), EXIT.OK);
+  assert.equal(pauseCalls(h), 0);
+  assert.equal(h.githubFetch.calls.length, 0);
+  assert.match(h.c.out.join('\n'), /deploy-read-failed.*GITHUB_TOKEN is not set/);
+});
+
+test('#5779 console reports the configured ADF absent => a ::warning:: names it, and the estate still pauses when idle', async () => {
+  // Breaks if `absent` is dropped (no warning) or treated as a failed read (no pause).
+  const st = runningBody({ power: power({ pipelineActivity: { ok: true, runs: [], sources: ['adf'], absent: ['adf', '<evil>'] } }) });
+  const h = harness({ st });
+  assert.equal(await h.run(), EXIT.OK);
+  assert.equal(pauseCalls(h), 1);
+  const out = h.c.out.join('\n');
+  assert.match(out, /::warning::the console's configured Data Factory \(LOOM_ADF_NAME\) does not exist/);
+  assert.ok(!out.includes('<evil>'), 'a non-allowlisted absent source name must not be printed');
 });
