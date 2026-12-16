@@ -9,6 +9,7 @@
  *   node gov-shared-by-default-probe.mjs teardown   delete everything the probe recorded
  *
  * Env: BASE (console URL), SS (session secret), AOID, AGRP, RUN_ID,
+ *      SYN_WS / SYN_POOL (the console's own LOOM_SYNAPSE_WORKSPACE / LOOM_SYNAPSE_SPARK_POOL),
  *      STATE_FILE (default temp/sbd5614-state.json), GITHUB_STEP_SUMMARY.
  * The session is minted exactly as gov-exercise.yml / gov-gates.yml do (AES-256-GCM
  * `loom_session`, HKDF 'loom-session-v1'); the secret never leaves the environment.
@@ -52,6 +53,47 @@ export function assertPoolsUnchanged(before, after) {
     else if (b[n] !== a[n]) problems.push(`pool '${n}' spec changed (sha256 ${b[n].slice(0, 12)} -> ${a[n].slice(0, 12)})`);
   }
   return problems;
+}
+
+/** Synapse workspace NAME from the console's LOOM_SYNAPSE_WORKSPACE (a bare name, or a dev-endpoint URL). */
+export function workspaceNameOf(raw) {
+  const s = String(raw || '').trim().replace(/^https?:\/\//i, '');
+  return (s.split('/')[0].split('.')[0] || '').toLowerCase();
+}
+
+const POOL_ID_RE = /\/workspaces\/([^/]+)\/bigdatapools\/([^/]+)$/i;
+
+/** Pool rows ({id, name}) that belong to the given Synapse workspace; everything else is dropped. */
+export function poolsInWorkspace(rows, workspace) {
+  const ws = workspaceNameOf(workspace);
+  const out = [];
+  for (const r of rows || []) {
+    const m = POOL_ID_RE.exec(String(r?.id || ''));
+    if (ws && m && m[1].toLowerCase() === ws) out.push({ id: r.id, name: r.name || m[2] });
+  }
+  return out;
+}
+
+/**
+ * Pick the pools the probe may touch: ONLY those in the console's Synapse workspace.
+ * rows = [{id, name}] from Resource Graph. Never falls back to a pool outside the workspace.
+ * Run pool: the console's configured pool (exact, else the single pool whose name starts with it,
+ * as the console's spark-pool-resolver does for loompool -> loompool2); with no configured pool,
+ * the alphabetically-first pool in the workspace, named in `rule` so the receipt states it.
+ * Returns {pools:[names], runPool, rule} or {problems:[...]}.
+ */
+export function selectProbePools(rows, workspace, poolHint) {
+  const ws = workspaceNameOf(workspace);
+  if (!ws) return { problems: ["the console env LOOM_SYNAPSE_WORKSPACE is empty, so the console's Synapse workspace is not established and no pool can be chosen (never falling back to a pool outside it)"] };
+  const pools = [...new Set(poolsInWorkspace(rows, ws).map((r) => r.name))].sort();
+  if (!pools.length) return { problems: [`no Spark pool was found in the console's Synapse workspace '${ws}' (Resource Graph showed ${(rows || []).length} pool(s) elsewhere, all ignored)`] };
+  const hint = String(poolHint || '').trim().toLowerCase();
+  if (!hint) return { pools, runPool: pools[0], rule: `no LOOM_SYNAPSE_SPARK_POOL on the console; alphabetically-first of ${pools.length} pool(s) in workspace '${ws}'` };
+  const exact = pools.filter((n) => n.toLowerCase() === hint);
+  if (exact.length === 1) return { pools, runPool: exact[0], rule: `console LOOM_SYNAPSE_SPARK_POOL='${exact[0]}' (exact) in workspace '${ws}'` };
+  const pre = pools.filter((n) => n.toLowerCase().startsWith(hint));
+  if (pre.length === 1) return { pools, runPool: pre[0], rule: `console LOOM_SYNAPSE_SPARK_POOL='${poolHint}' resolved by name prefix to '${pre[0]}' in workspace '${ws}'` };
+  return { problems: [pre.length ? `console pool '${poolHint}' matches ${pre.length} pools in workspace '${ws}' (${pre.join(', ')}); refusing to guess` : `console pool '${poolHint}' is not among the pools of workspace '${ws}' (${pools.join(', ')})`] };
 }
 
 const decodeIdList = (raw) => {
@@ -228,10 +270,11 @@ function az(args) {
 function snapshotPools() {
   const q = "Resources | where type =~ 'microsoft.synapse/workspaces/bigdatapools' | project id, name";
   const rows = JSON.parse(az(['graph', 'query', '-q', q, '--first', '100', '-o', 'json'])).data || [];
-  if (!rows.length) fail('Resource Graph returned no Synapse Spark pools visible to the deploy principal, so the pool-unchanged assertion cannot be established.');
+  const sel = selectProbePools(rows, process.env.SYN_WS, process.env.SYN_POOL);
+  if (sel.problems) fail(`Spark pool selection: ${sel.problems.join('; ')}`);
   const hashes = {};
-  for (const r of rows) hashes[r.name] = poolHash(JSON.parse(az(['resource', 'show', '--ids', r.id, '--api-version', '2021-06-01', '-o', 'json'])));
-  return hashes;
+  for (const r of poolsInWorkspace(rows, process.env.SYN_WS)) hashes[r.name] = poolHash(JSON.parse(az(['resource', 'show', '--ids', r.id, '--api-version', '2021-06-01', '-o', 'json'])));
+  return { hashes, runPool: sel.runPool, rule: sel.rule };
 }
 
 const saveState = (st) => { fs.mkdirSync(path.dirname(STATE_FILE), { recursive: true }); fs.writeFileSync(STATE_FILE, JSON.stringify(st, null, 2)); };
@@ -329,12 +372,13 @@ async function probe() {
     const envItem = await getItem('spark-environment', envId);
     const pr = await call('PATCH', `/api/cosmos-items/spark-environment/${envId}`, { state: { ...(envItem.state || {}), sparkProperties: { 'spark.loom.smoke5614': unique } } });
     if (pr.status !== 200) fail(`PATCH spark-environment -> HTTP ${pr.status}: ${pr.text.slice(0, 300)}`);
-    const before = snapshotPools();
+    const snap = snapshotPools();
+    const before = snap.hashes;
     const pub = await call('POST', `/api/spark-environment/${envId}/publish`, { target: 'session' });
     if (pub.status !== 200 || pub.json?.ok !== true || pub.json?.target !== 'session' || pub.json?.publishStatus !== 'succeeded') {
       fail(`publish(session) -> HTTP ${pub.status}, ok=${pub.json?.ok}, target=${pub.json?.target}, publishStatus=${pub.json?.publishStatus}: ${pub.text.slice(0, 300)}`);
     }
-    const poolName = Object.keys(before).sort()[0];
+    const poolName = snap.runPool;
     const nbId = await mk('notebook', `sbd-nb-${runId}`);
     const nbItem = await getItem('notebook', nbId);
     const np = await call('PATCH', `/api/cosmos-items/notebook/${nbId}`, { state: { ...(nbItem.state || {}), environmentId: envId } });
@@ -355,10 +399,10 @@ async function probe() {
       verdict = classifyRunOutput(p.json, unique);
       if (verdict.verdict !== 'pending') break;
     }
-    rec.spark = { pool: poolName, runId: cur, verdict: verdict.verdict, line: verdict.line };
+    rec.spark = { poolRule: snap.rule, pool: poolName, runId: cur, verdict: verdict.verdict, line: verdict.line };
     if (verdict.verdict === 'pending') fail(`Spark run did not produce output within 25 min (last runId ${cur}); cold-start or session failure not established.`);
     if (verdict.verdict === 'fail') fail(verdict.reason);
-    const after = snapshotPools();
+    const after = snapshotPools().hashes;
     const pp = assertPoolsUnchanged(before, after);
     rec.spark.poolsUnchanged = pp.length === 0;
     rec.spark.poolHashes = Object.fromEntries(Object.entries(before).map(([k, v]) => [k, v.slice(0, 12)]));
