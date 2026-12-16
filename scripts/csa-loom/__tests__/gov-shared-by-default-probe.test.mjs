@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  poolHash, assertPoolsUnchanged, assertSharedPlacement, assertEventIsolation, classifyRunOutput, eventTag, sourceSaveRequests, assertSourceNode,
+  poolHash, assertPoolsUnchanged, assertSharedPlacement, assertEventIsolation, classifyRunOutput, eventTag, sourceSaveRequests, assertSourceNode, selectProbePools, poolsInWorkspace, workspaceNameOf,
 } from '../gov-shared-by-default-probe.mjs';
 
 const WS = 'ws-1';
@@ -119,4 +119,36 @@ test('probe() saves + reads back the source node BEFORE the first POST /events (
   const check = body.indexOf('assertSourceNode(back');
   const send = body.indexOf("call('POST', `/api/items/eventstream/${ids[i]}/events`");
   assert.ok(save > 0 && check > save && send > check, `order must be save(${save}) < read-back(${check}) < send(${send}), all present`);
+});
+
+// ---- pool scoping to the console's Synapse workspace (#5614) ----
+const pid = (w, n) => ({ id: `/subscriptions/s/resourceGroups/rg/providers/Microsoft.Synapse/workspaces/${w}/bigdatapools/${n}`, name: n });
+const GCCH_ROWS = [pid('syn-dev', 'devsparkpool'), pid('syn-loom--usgovvirginia', 'loompool'), pid('syn-loom--usgovvirginia', 'zeta')];
+
+test('selectProbePools: a pool in ANOTHER workspace is ignored even though it sorts first (devsparkpool < loompool)', () => {
+  const r = selectProbePools(GCCH_ROWS, 'syn-loom--usgovvirginia', '');
+  assert.deepEqual(r.pools, ['loompool', 'zeta']);
+  assert.equal(r.runPool, 'loompool', 'would be devsparkpool if the workspace filter were missing');
+  assert.match(r.rule, /alphabetically-first/);
+});
+
+test('selectProbePools: the console-configured pool wins over alphabetical order, exactly or by prefix', () => {
+  assert.equal(selectProbePools(GCCH_ROWS, 'SYN-LOOM--usgovvirginia', 'zeta').runPool, 'zeta');
+  const rows = [pid('w', 'loompool2'), pid('w', 'aaa')];
+  const r = selectProbePools(rows, 'https://w.dev.azuresynapse.usgovcloudapi.net', 'loompool');
+  assert.equal(r.runPool, 'loompool2', 'prefix resolution like spark-pool-resolver (loompool -> loompool2)');
+  assert.match(r.rule, /prefix/);
+});
+
+test('selectProbePools fails closed: empty workspace, no pool in workspace, hint absent from workspace, ambiguous hint', () => {
+  assert.match(selectProbePools(GCCH_ROWS, '', '').problems[0], /LOOM_SYNAPSE_WORKSPACE is empty/);
+  assert.match(selectProbePools(GCCH_ROWS, 'syn-other', '').problems[0], /no Spark pool was found/);
+  assert.match(selectProbePools(GCCH_ROWS, 'syn-loom--usgovvirginia', 'devsparkpool').problems[0], /not among the pools/, 'a pool that exists only OUTSIDE the workspace must not be accepted');
+  assert.match(selectProbePools([pid('w', 'lp1'), pid('w', 'lp2')], 'w', 'lp').problems[0], /matches 2 pools/);
+});
+
+test('poolsInWorkspace / workspaceNameOf: only the console workspace rows survive (snapshot scope)', () => {
+  assert.deepEqual(poolsInWorkspace(GCCH_ROWS, 'syn-loom--usgovvirginia').map((r) => r.name), ['loompool', 'zeta']);
+  assert.deepEqual(poolsInWorkspace(GCCH_ROWS, ''), [], 'empty workspace selects nothing, never everything');
+  assert.equal(workspaceNameOf('https://Syn-X.dev.azuresynapse.usgovcloudapi.net/'), 'syn-x');
 });
