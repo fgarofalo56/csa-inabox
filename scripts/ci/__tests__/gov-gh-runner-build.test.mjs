@@ -89,10 +89,57 @@ test('loom-uat leg: Dockerfile.uat, un-ignored e2e/tests, dockerignore restored,
   }
 });
 
-test('default leg: apps/$APP context on both builders', () => {
+test('default leg: the resolved $CTX context on both builders', () => {
   const { gh, acr } = legBlock(IMAGES, '*');
-  assert.match(gh, /"apps\/\$APP"/);
-  assert.match(acr, /"apps\/\$APP"/);
+  // RED if either leg goes back to "apps/$APP", which cannot build an image
+  // whose directory differs from its name (#5764).
+  assert.match(gh, /"\$CTX"/);
+  assert.match(acr, /"\$CTX"/);
+  assert.doesNotMatch(gh + acr, /"apps\/\$APP"/);
+});
+
+// ── #5764: image name -> build context map ──────────────────────────────────
+const govCtx = () => {
+  const m = IMAGES.match(/\n {2}GOV_APP_CONTEXTS: '(\{[^']*\})'\n/);
+  assert.ok(m, 'GOV_APP_CONTEXTS missing from the workflow env');
+  return JSON.parse(m[1]);
+};
+const ctxJq = () => {
+  // Lift the jq program the build step runs, so the probe cannot disagree with it.
+  const m = IMAGES.match(/CTX=\$\(jq -r --arg a "\$APP" '([^']+)' <<<"\$GOV_APP_CONTEXTS"\)/);
+  assert.ok(m, 'build step no longer resolves CTX with jq over GOV_APP_CONTEXTS');
+  return m[1];
+};
+const resolveCtx = (app) => {
+  const r = spawnSync('jq', ['-r', '--arg', 'a', app, ctxJq()], {
+    input: JSON.stringify(govCtx()), encoding: 'utf8',
+  });
+  assert.equal(r.status, 0, `jq failed: ${r.stderr}`);
+  return r.stdout.trim();
+};
+
+test('GOV_APP_CONTEXTS matches the Commercial lane for every renamed image', () => {
+  const acrTasks = read('.github/workflows/build-fiab-images-acr-tasks.yml');
+  const m = acrTasks.match(/DEFAULT_APPS='(\[[^']*\])'/);
+  assert.ok(m, 'DEFAULT_APPS not found in build-fiab-images-acr-tasks.yml');
+  // loom-console is excluded on purpose: it has its own leg in both case blocks
+  // (pinned by the 'loom-console leg' test above) and never reaches the map.
+  const renamed = JSON.parse(m[1])
+    .filter((a) => a.name !== 'loom-console' && !a.file && a.ctx.replace(/^\.\//, '') !== `apps/${a.name}`)
+    .map((a) => [a.name, a.ctx.replace(/^\.\//, '')]);
+  // Positive control: the population is non-trivial (6 fiab-* images + 2).
+  assert.ok(renamed.length >= 6, `expected >= 6 renamed images, got ${renamed.length}`);
+  // RED if an entry is dropped from GOV_APP_CONTEXTS or points elsewhere.
+  for (const [name, ctx] of renamed) assert.equal(govCtx()[name], ctx, `${name}: Gov ${govCtx()[name]} vs Commercial ${ctx}`);
+});
+
+test('every mapped context has a Dockerfile; the resolver maps and falls back', () => {
+  for (const ctx of Object.values(govCtx())) assert.ok(existsSync(join(ROOT, ctx, 'Dockerfile')), `${ctx}/Dockerfile missing`);
+  // The measured defect: this resolved to apps/loom-mcp-bridge, which has no Dockerfile.
+  assert.equal(resolveCtx('loom-mcp-bridge'), 'apps/fiab-mcp-bridge');
+  assert.ok(!existsSync(join(ROOT, 'apps', 'loom-mcp-bridge', 'Dockerfile')), 'premise: apps/loom-mcp-bridge has no Dockerfile');
+  // An unlisted image keeps its old context.
+  assert.equal(resolveCtx('loom-unity'), 'apps/loom-unity');
 });
 
 test('every gh-runner leg passes --cache-image "$APP" and the tag list mirrors IMG_ARGS', () => {
