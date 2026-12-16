@@ -105,9 +105,13 @@ export const BOUNDARY = 'Commercial';
 // Paused 2026-08-23. minReplicas restored to what each carried BEFORE.
 export const APPS = [
   { name: 'loom-capacity-broker', rg: RG_ADMIN, min: 2 },
-  { name: 'loom-activator', rg: RG_ADMIN, min: 1 },
-  { name: 'loom-direct-lake-shim', rg: RG_ADMIN, min: 1 },
-  { name: 'loom-mirroring', rg: RG_ADMIN, min: 1 },
+  // #5764 / #5786: these three are workers with no HTTP listener, and the bicep
+  // now ships them at minReplicas 0 (admin-plane/main.bicep; the shim is 1 only
+  // when loomDirectLakeShimEnabled, which Commercial leaves false). Resuming them
+  // to 1 started a replica the deploy never asks for.
+  { name: 'loom-activator', rg: RG_ADMIN, min: 0 },
+  { name: 'loom-direct-lake-shim', rg: RG_ADMIN, min: 0 },
+  { name: 'loom-mirroring', rg: RG_ADMIN, min: 0 },
   { name: 'loom-onelake', rg: RG_ADMIN, min: 1 },
   // #5524: the hand-made loom-prpt-r3 is replaced by the bicep-owned renderer
   // (admin-plane/main.bicep; min 0, stateless, scales from zero on first call).

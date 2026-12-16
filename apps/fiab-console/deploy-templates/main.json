@@ -6,7 +6,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.47.16.16243",
-      "templateHash": "7226264394831100014"
+      "templateHash": "13344099495217661781"
     }
   },
   "definitions": {
@@ -2724,7 +2724,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.47.16.16243",
-              "templateHash": "14556864247871350678"
+              "templateHash": "2265073709245998231"
             }
           },
           "definitions": {
@@ -5609,6 +5609,7 @@
             "mcpStorageRegistrationName": "mcp-data",
             "mcpMountPath": "/data",
             "mcpCaeName": "[format('cae-csa-loom-{0}', parameters('location'))]",
+            "storageFileDataSmbMiAdminRoleId": "a235d3ee-5935-4cfb-8cc5-a3303ad5995e",
             "aiSearchDebugStorageName": "[take(format('sasrchdbg{0}', uniqueString(resourceGroup().id)), 24)]",
             "effectiveAdxSkuName": "[if(and(or(equals(parameters('boundary'), 'GCC-High'), equals(parameters('boundary'), 'IL5')), startsWith(variables('adxSkuName'), 'Dev(No SLA)_')), 'Standard_E8as_v5+1TB_PS', variables('adxSkuName'))]",
             "purviewShirDeployed": "[and(and(and(parameters('purviewShirEnabled'), parameters('purviewEnabled')), not(empty(parameters('purviewIrAuthKey')))), not(empty(parameters('purviewShirAdminPassword'))))]",
@@ -5708,7 +5709,7 @@
             "mcpStorage": {
               "condition": "[variables('mcpFilesActive')]",
               "type": "Microsoft.Storage/storageAccounts",
-              "apiVersion": "2024-01-01",
+              "apiVersion": "2025-01-01",
               "name": "[variables('mcpStorageAccountName')]",
               "location": "[parameters('location')]",
               "tags": "[parameters('complianceTags')]",
@@ -5718,7 +5719,13 @@
               },
               "properties": {
                 "allowBlobPublicAccess": false,
-                "allowSharedKeyAccess": true,
+                "allowSharedKeyAccess": false,
+                "azureFilesIdentityBasedAuthentication": {
+                  "directoryServiceOptions": "None",
+                  "smbOAuthSettings": {
+                    "isSmbOAuthEnabled": true
+                  }
+                },
                 "minimumTlsVersion": "TLS1_2",
                 "supportsHttpsTrafficOnly": true,
                 "largeFileSharesState": "Enabled",
@@ -5776,22 +5783,38 @@
                 "network"
               ]
             },
+            "mcpStorageCaeSmbMiAdmin": {
+              "condition": "[and(variables('mcpFilesActive'), not(parameters('skipRoleGrants')))]",
+              "type": "Microsoft.Authorization/roleAssignments",
+              "apiVersion": "2022-04-01",
+              "scope": "[resourceId('Microsoft.Storage/storageAccounts', variables('mcpStorageAccountName'))]",
+              "name": "[guid(resourceGroup().id, variables('mcpStorageAccountName'), variables('mcpCaeName'), variables('storageFileDataSmbMiAdminRoleId'))]",
+              "properties": {
+                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('storageFileDataSmbMiAdminRoleId'))]",
+                "principalId": "[reference('containerPlatformModule').outputs.caePrincipalId.value]",
+                "principalType": "ServicePrincipal"
+              },
+              "dependsOn": [
+                "containerPlatformModule",
+                "mcpStorage"
+              ]
+            },
             "mcpEnvStorage": {
               "condition": "[variables('mcpFilesActive')]",
               "type": "Microsoft.App/managedEnvironments/storages",
-              "apiVersion": "2024-03-01",
+              "apiVersion": "2026-03-02-preview",
               "name": "[format('{0}/{1}', variables('mcpCaeName'), variables('mcpStorageRegistrationName'))]",
               "properties": {
                 "azureFile": {
                   "accountName": "[variables('mcpStorageAccountName')]",
-                  "accountKey": "[if(variables('mcpFilesActive'), listKeys('mcpStorage', '2024-01-01').keys[0].value, '')]",
+                  "identity": "system",
                   "shareName": "[variables('mcpShareName')]",
                   "accessMode": "ReadWrite"
                 }
               },
               "dependsOn": [
                 "containerPlatformModule",
-                "mcpStorage",
+                "mcpStorageCaeSmbMiAdmin",
                 "mcpStoragePeDnsGroup"
               ]
             },
@@ -10125,7 +10148,7 @@
                     "_generator": {
                       "name": "bicep",
                       "version": "0.47.16.16243",
-                      "templateHash": "6874500262357846581"
+                      "templateHash": "6855025551576362249"
                     }
                   },
                   "parameters": {
@@ -10205,6 +10228,9 @@
                       "name": "[format('cae-csa-loom-{0}', parameters('location'))]",
                       "location": "[parameters('location')]",
                       "tags": "[parameters('complianceTags')]",
+                      "identity": {
+                        "type": "SystemAssigned"
+                      },
                       "properties": {
                         "workloadProfiles": [
                           {
@@ -10450,6 +10476,10 @@
                     "caeStaticIp": {
                       "type": "string",
                       "value": "[if(equals(parameters('containerPlatform'), 'containerApps'), reference(resourceId('Microsoft.App/managedEnvironments', format('cae-csa-loom-{0}', parameters('location'))), '2025-02-02-preview').staticIp, '')]"
+                    },
+                    "caePrincipalId": {
+                      "type": "string",
+                      "value": "[if(equals(parameters('containerPlatform'), 'containerApps'), reference(resourceId('Microsoft.App/managedEnvironments', format('cae-csa-loom-{0}', parameters('location'))), '2025-02-02-preview', 'full').identity.principalId, '')]"
                     },
                     "infrastructureSubnetPrefix": {
                       "type": "string",
@@ -19870,6 +19900,18 @@
                   "caeId": {
                     "value": "[reference('containerPlatformModule').outputs.caeId.value]"
                   },
+                  "caePrincipalId": {
+                    "value": "[reference('containerPlatformModule').outputs.caePrincipalId.value]"
+                  },
+                  "privateEndpointsSubnetId": {
+                    "value": "[reference('network').outputs.privateEndpointsSubnetId.value]"
+                  },
+                  "fileDnsZoneId": {
+                    "value": "[reference('network').outputs.privateDnsZoneIds.value.file]"
+                  },
+                  "skipRoleGrants": {
+                    "value": "[parameters('skipRoleGrants')]"
+                  },
                   "uamiId": {
                     "value": "[reference('identity').outputs.uamiConsoleId.value]"
                   },
@@ -19902,7 +19944,7 @@
                     "_generator": {
                       "name": "bicep",
                       "version": "0.47.16.16243",
-                      "templateHash": "8646268931646634492"
+                      "templateHash": "5559622217185535270"
                     }
                   },
                   "parameters": {
@@ -20010,6 +20052,33 @@
                         "description": "Compliance tags applied to every resource."
                       }
                     },
+                    "caePrincipalId": {
+                      "type": "string",
+                      "metadata": {
+                        "description": "#5764: principal id of the Container Apps environment system-assigned identity (container-platform.bicep output caePrincipalId). The DAG/log share mounts authenticate as it; this module grants it Storage File Data SMB MI Admin on the share account."
+                      }
+                    },
+                    "privateEndpointsSubnetId": {
+                      "type": "string",
+                      "defaultValue": "",
+                      "metadata": {
+                        "description": "#5764: private-endpoints subnet for the share account `file` private endpoint (network.bicep privateEndpointsSubnetId). The tenant policy disables public network access on the account, so without this endpoint the environment has no path to the shares. Empty = no endpoint."
+                      }
+                    },
+                    "fileDnsZoneId": {
+                      "type": "string",
+                      "defaultValue": "",
+                      "metadata": {
+                        "description": "#5764: privatelink.file.<storage suffix> zone id (network.bicep privateDnsZoneIds.file) the endpoint registers its A record in. Required when privateEndpointsSubnetId is set."
+                      }
+                    },
+                    "skipRoleGrants": {
+                      "type": "bool",
+                      "defaultValue": false,
+                      "metadata": {
+                        "description": "Skip the role grant (redeploys where it already exists, or a deployer without User Access Administrator). Same switch as every other grant in admin-plane."
+                      }
+                    },
                     "privateEndpointsEnabled": {
                       "type": "bool",
                       "defaultValue": true,
@@ -20037,6 +20106,8 @@
                     "dagsStorageLink": "airflowdags",
                     "logsStorageLink": "airflowlogs",
                     "effectivePublicNetworkAccess": "[if(parameters('privateEndpointsEnabled'), 'Disabled', 'Enabled')]",
+                    "storageFileDataSmbMiAdminRoleId": "a235d3ee-5935-4cfb-8cc5-a3303ad5995e",
+                    "fileEndpointActive": "[and(not(empty(parameters('privateEndpointsSubnetId'))), not(empty(parameters('fileDnsZoneId'))))]",
                     "airflowSharedEnv": [
                       {
                         "name": "AIRFLOW__DATABASE__SQL_ALCHEMY_CONN",
@@ -20155,7 +20226,7 @@
                     },
                     {
                       "type": "Microsoft.Storage/storageAccounts",
-                      "apiVersion": "2024-01-01",
+                      "apiVersion": "2025-01-01",
                       "name": "[variables('storageAccountName')]",
                       "location": "[parameters('location')]",
                       "tags": "[parameters('complianceTags')]",
@@ -20166,9 +20237,76 @@
                       "properties": {
                         "minimumTlsVersion": "TLS1_2",
                         "allowBlobPublicAccess": false,
-                        "allowSharedKeyAccess": true,
-                        "supportsHttpsTrafficOnly": true
+                        "allowSharedKeyAccess": false,
+                        "supportsHttpsTrafficOnly": true,
+                        "azureFilesIdentityBasedAuthentication": {
+                          "directoryServiceOptions": "None",
+                          "smbOAuthSettings": {
+                            "isSmbOAuthEnabled": true
+                          }
+                        }
                       }
+                    },
+                    {
+                      "condition": "[not(parameters('skipRoleGrants'))]",
+                      "type": "Microsoft.Authorization/roleAssignments",
+                      "apiVersion": "2022-04-01",
+                      "scope": "[resourceId('Microsoft.Storage/storageAccounts', variables('storageAccountName'))]",
+                      "name": "[guid(resourceId('Microsoft.Storage/storageAccounts', variables('storageAccountName')), parameters('caeId'), variables('storageFileDataSmbMiAdminRoleId'))]",
+                      "properties": {
+                        "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('storageFileDataSmbMiAdminRoleId'))]",
+                        "principalId": "[parameters('caePrincipalId')]",
+                        "principalType": "ServicePrincipal"
+                      },
+                      "dependsOn": [
+                        "[resourceId('Microsoft.Storage/storageAccounts', variables('storageAccountName'))]"
+                      ]
+                    },
+                    {
+                      "condition": "[variables('fileEndpointActive')]",
+                      "type": "Microsoft.Network/privateEndpoints",
+                      "apiVersion": "2024-05-01",
+                      "name": "[format('pe-{0}-file', variables('storageAccountName'))]",
+                      "location": "[parameters('location')]",
+                      "tags": "[parameters('complianceTags')]",
+                      "properties": {
+                        "subnet": {
+                          "id": "[parameters('privateEndpointsSubnetId')]"
+                        },
+                        "privateLinkServiceConnections": [
+                          {
+                            "name": "file-link",
+                            "properties": {
+                              "privateLinkServiceId": "[resourceId('Microsoft.Storage/storageAccounts', variables('storageAccountName'))]",
+                              "groupIds": [
+                                "file"
+                              ]
+                            }
+                          }
+                        ]
+                      },
+                      "dependsOn": [
+                        "[resourceId('Microsoft.Storage/storageAccounts', variables('storageAccountName'))]"
+                      ]
+                    },
+                    {
+                      "condition": "[variables('fileEndpointActive')]",
+                      "type": "Microsoft.Network/privateEndpoints/privateDnsZoneGroups",
+                      "apiVersion": "2024-05-01",
+                      "name": "[format('{0}/{1}', format('pe-{0}-file', variables('storageAccountName')), 'default')]",
+                      "properties": {
+                        "privateDnsZoneConfigs": [
+                          {
+                            "name": "file-zone",
+                            "properties": {
+                              "privateDnsZoneId": "[parameters('fileDnsZoneId')]"
+                            }
+                          }
+                        ]
+                      },
+                      "dependsOn": [
+                        "[resourceId('Microsoft.Network/privateEndpoints', format('pe-{0}-file', variables('storageAccountName')))]"
+                      ]
                     },
                     {
                       "type": "Microsoft.Storage/storageAccounts/fileServices",
@@ -20202,36 +20340,40 @@
                     },
                     {
                       "type": "Microsoft.App/managedEnvironments/storages",
-                      "apiVersion": "2024-03-01",
+                      "apiVersion": "2026-03-02-preview",
                       "name": "[format('{0}/{1}', variables('caeName'), variables('dagsStorageLink'))]",
                       "properties": {
                         "azureFile": {
                           "accountName": "[variables('storageAccountName')]",
-                          "accountKey": "[listKeys(resourceId('Microsoft.Storage/storageAccounts', variables('storageAccountName')), '2024-01-01').keys[0].value]",
+                          "identity": "system",
                           "shareName": "[variables('dagsShareName')]",
                           "accessMode": "ReadWrite"
                         }
                       },
                       "dependsOn": [
+                        "[extensionResourceId(resourceId('Microsoft.Storage/storageAccounts', variables('storageAccountName')), 'Microsoft.Authorization/roleAssignments', guid(resourceId('Microsoft.Storage/storageAccounts', variables('storageAccountName')), parameters('caeId'), variables('storageFileDataSmbMiAdminRoleId')))]",
                         "[resourceId('Microsoft.Storage/storageAccounts/fileServices/shares', variables('storageAccountName'), 'default', variables('dagsShareName'))]",
-                        "[resourceId('Microsoft.Storage/storageAccounts', variables('storageAccountName'))]"
+                        "[resourceId('Microsoft.Storage/storageAccounts', variables('storageAccountName'))]",
+                        "[resourceId('Microsoft.Network/privateEndpoints/privateDnsZoneGroups', format('pe-{0}-file', variables('storageAccountName')), 'default')]"
                       ]
                     },
                     {
                       "type": "Microsoft.App/managedEnvironments/storages",
-                      "apiVersion": "2024-03-01",
+                      "apiVersion": "2026-03-02-preview",
                       "name": "[format('{0}/{1}', variables('caeName'), variables('logsStorageLink'))]",
                       "properties": {
                         "azureFile": {
                           "accountName": "[variables('storageAccountName')]",
-                          "accountKey": "[listKeys(resourceId('Microsoft.Storage/storageAccounts', variables('storageAccountName')), '2024-01-01').keys[0].value]",
+                          "identity": "system",
                           "shareName": "[variables('logsShareName')]",
                           "accessMode": "ReadWrite"
                         }
                       },
                       "dependsOn": [
+                        "[extensionResourceId(resourceId('Microsoft.Storage/storageAccounts', variables('storageAccountName')), 'Microsoft.Authorization/roleAssignments', guid(resourceId('Microsoft.Storage/storageAccounts', variables('storageAccountName')), parameters('caeId'), variables('storageFileDataSmbMiAdminRoleId')))]",
                         "[resourceId('Microsoft.Storage/storageAccounts/fileServices/shares', variables('storageAccountName'), 'default', variables('logsShareName'))]",
-                        "[resourceId('Microsoft.Storage/storageAccounts', variables('storageAccountName'))]"
+                        "[resourceId('Microsoft.Storage/storageAccounts', variables('storageAccountName'))]",
+                        "[resourceId('Microsoft.Network/privateEndpoints/privateDnsZoneGroups', format('pe-{0}-file', variables('storageAccountName')), 'default')]"
                       ]
                     },
                     {
@@ -20392,6 +20534,7 @@
                 "containerPlatformModule",
                 "identity",
                 "monitoring",
+                "network",
                 "registry"
               ]
             },

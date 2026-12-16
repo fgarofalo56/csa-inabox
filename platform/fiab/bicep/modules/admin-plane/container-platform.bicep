@@ -43,6 +43,18 @@ resource cae 'Microsoft.App/managedEnvironments@2025-02-02-preview' = if (contai
   name: 'cae-csa-loom-${location}'
   location: location
   tags: complianceTags
+  // #5764: the identity Azure Files SMB mounts authenticate with. The tenant's
+  // MCAPS policy (StorageAccount_DisableLocalAuth_Modify) forces
+  // allowSharedKeyAccess=false on every storage account, so a key-based
+  // managedEnvironments/storages mount fails with mount error(13). Container
+  // Apps mounts SMB shares with the ENVIRONMENT's identity (not the app's), per
+  // Learn "Use storage mounts in Azure Container Apps" (ARM tab). The env had no
+  // identity before this, so there was nothing to preserve; system-assigned is
+  // the documented default. Each storage-owning module grants this principal
+  // Storage File Data SMB MI Admin on its own account (output caePrincipalId).
+  identity: {
+    type: 'SystemAssigned'
+  }
   properties: {
     // WORKLOAD PROFILES — the D8 profile is DECLARED but reserves NOTHING at idle.
     //
@@ -230,6 +242,8 @@ output caeId string = containerPlatform == 'containerApps' ? cae!.id : ''
 output caeName string = containerPlatform == 'containerApps' ? cae!.name : ''
 output caeDefaultDomain string = containerPlatform == 'containerApps' ? cae!.properties.defaultDomain : ''
 output caeStaticIp string = containerPlatform == 'containerApps' ? cae!.properties.staticIp : ''
+// #5764: principal that SMB managed-identity mounts authenticate as.
+output caePrincipalId string = containerPlatform == 'containerApps' ? cae!.identity.principalId : ''
 
 /**
  * The CIDR of the subnet this Container Apps environment injects into.

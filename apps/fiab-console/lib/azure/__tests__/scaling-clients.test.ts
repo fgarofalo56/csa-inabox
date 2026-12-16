@@ -374,36 +374,37 @@ describe('container-apps-arm-client / deployMcpContainerApp + Azure Files', () =
     process.env.LOOM_MCP_DATA_DIR = '/data';
   });
 
-  it('upsertEnvStorage PUTs the managedEnvironments/storages azureFile body', async () => {
+  it('upsertEnvStorage PUTs an identity mount on the identity-capable API, with no key (#5764)', async () => {
     const calls = captureFetch(() => ({ body: { name: 'mcp-data', properties: { provisioningState: 'Succeeded' } } }));
     const { upsertEnvStorage } = await import('../container-apps-arm-client');
     const out = await upsertEnvStorage({
-      storageName: 'mcp-data', accountName: 'samcptest', accountKey: 'KEY==', shareName: 'mcp-data', accessMode: 'ReadWrite',
+      storageName: 'mcp-data', accountName: 'samcptest', shareName: 'mcp-data', accessMode: 'ReadWrite',
     });
     expect(calls[0].url).toMatch(/Microsoft\.App\/managedEnvironments\/cae-test\/storages\/mcp-data/);
+    // Breaks if the PUT goes back to ACA_API (2024-03-01), which has no
+    // azureFile.identity and would 400 or silently drop it.
+    expect(calls[0].url).toContain('api-version=2026-03-02-preview');
     expect(calls[0].init?.method).toBe('PUT');
     const body = JSON.parse(String(calls[0].init?.body));
+    // Exact equality: an accountKey (or any other extra field) makes this red.
     expect(body.properties.azureFile).toEqual({
-      accountName: 'samcptest', accountKey: 'KEY==', shareName: 'mcp-data', accessMode: 'ReadWrite',
+      accountName: 'samcptest', identity: 'system', shareName: 'mcp-data', accessMode: 'ReadWrite',
     });
     expect(out.name).toBe('mcp-data');
   });
 
-  it('upsertEnvStorage rejects a missing account key (identity mounts unsupported)', async () => {
-    captureFetch(() => ({ body: {} }));
+  it('upsertEnvStorage passes a user-assigned identity id through and rejects anything else', async () => {
+    const uami = '/subscriptions/s1/resourceGroups/rg1/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-x';
+    const calls = captureFetch(() => ({ body: { name: 'mcp-data' } }));
     const { upsertEnvStorage } = await import('../container-apps-arm-client');
+    await upsertEnvStorage({ storageName: 'mcp-data', accountName: 'samcptest', shareName: 'mcp-data', identity: uami });
+    expect(JSON.parse(String(calls[0].init?.body)).properties.azureFile.identity).toBe(uami);
+    // A client id (a bare GUID) is not accepted by ARM here; Learn asks for the full resource id.
     await expect(upsertEnvStorage({
-      storageName: 'mcp-data', accountName: 'samcptest', accountKey: '', shareName: 'mcp-data',
-    })).rejects.toThrow(/accountKey required/);
-  });
-
-  it('getStorageAccountKey POSTs listKeys and returns the primary key', async () => {
-    const calls = captureFetch(() => ({ body: { keys: [{ keyName: 'key1', value: 'PRIMARY==' }, { keyName: 'key2', value: 'SECONDARY==' }] } }));
-    const { getStorageAccountKey } = await import('../container-apps-arm-client');
-    const key = await getStorageAccountKey('samcptest', 'rg-admin');
-    expect(calls[0].url).toMatch(/Microsoft\.Storage\/storageAccounts\/samcptest\/listKeys/);
-    expect(calls[0].init?.method).toBe('POST');
-    expect(key).toBe('PRIMARY==');
+      storageName: 'mcp-data', accountName: 'samcptest', shareName: 'mcp-data',
+      identity: '00000000-0000-0000-0000-000000000000',
+    })).rejects.toThrow(/identity must be 'system'/);
+    expect(calls).toHaveLength(1);
   });
 
   it('deployMcpContainerApp GETs then PUTs with volumes + volumeMounts + secretRef env', async () => {
@@ -454,7 +455,7 @@ describe('container-apps-arm-client / deployMcpContainerApp + Azure Files', () =
     process.env.LOOM_AKS_CLUSTER_NAME = 'aks-test';
     const mod = await import('../container-apps-arm-client');
     await expect(mod.deployMcpContainerApp({ storageName: 'mcp-data', mountPath: '/data' })).rejects.toThrow(mod.AcaPlatformError);
-    await expect(mod.upsertEnvStorage({ storageName: 'mcp-data', accountName: 'a', accountKey: 'k', shareName: 's' })).rejects.toThrow(mod.AcaPlatformError);
+    await expect(mod.upsertEnvStorage({ storageName: 'mcp-data', accountName: 'a', shareName: 's' })).rejects.toThrow(mod.AcaPlatformError);
   });
 });
 

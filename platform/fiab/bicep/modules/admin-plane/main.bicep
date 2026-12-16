@@ -3479,10 +3479,15 @@ var builtinMcpUrl = loomBuiltinMcpActive ? builtinMcp!.outputs.mcpEndpoint : ''
 // MCP persistence — Azure Files share + managedEnvironments/storages mount
 // ---------------------------------------------------------------------------
 //
-// Container Apps does NOT support identity-based access to Azure file shares
-// (Microsoft Learn — "Use storage mounts in Azure Container Apps"), so the
-// storages registration uses the storage-account KEY (allowSharedKeyAccess must
-// be true on THIS account; the app's own env secrets stay Key Vault-backed).
+// #5764: the mount authenticates with the CONTAINER APPS ENVIRONMENT's
+// system-assigned identity (managed-identity SMB mounts, preview; Learn "Use
+// storage mounts in Azure Container Apps", ARM tab). The key-based mount this
+// replaces never worked on the estate: the tenant's MCAPS policy
+// StorageAccount_DisableLocalAuth_Modify forces allowSharedKeyAccess=false, and
+// loom-mcp logged 77,389 "mount error(13): Permission denied" in 90 days. Three
+// pieces, all below: SMB OAuth on the account, Storage File Data SMB MI Admin
+// for the env identity on the account, and a storages definition that names
+// `identity: 'system'` with NO accountKey.
 // Container Apps only — on AKS boundaries the MCP workload uses an Azure Files
 // PVC (gitopsManifest path). Azure-native; no Microsoft Fabric dependency.
 var mcpFilesActive = mcpPersistenceEnabled && containerPlatform == 'containerApps' && deployAppsEnabled
@@ -3495,7 +3500,12 @@ var mcpMountPath = '/data'
 // of deployment (the storages child name cannot reference a module output).
 var mcpCaeName = 'cae-csa-loom-${location}'
 
-resource mcpStorage 'Microsoft.Storage/storageAccounts@2024-01-01' = if (mcpFilesActive) {
+// Storage File Data SMB MI Admin (built-in; Learn "Azure built-in roles for
+// Storage"). The role Container Apps requires on the account for an SMB
+// managed-identity mount.
+var storageFileDataSmbMiAdminRoleId = 'a235d3ee-5935-4cfb-8cc5-a3303ad5995e'
+
+resource mcpStorage 'Microsoft.Storage/storageAccounts@2025-01-01' = if (mcpFilesActive) {
   name: mcpStorageAccountName
   location: location
   tags: complianceTags
@@ -3503,8 +3513,20 @@ resource mcpStorage 'Microsoft.Storage/storageAccounts@2024-01-01' = if (mcpFile
   sku: { name: 'Standard_LRS' }
   properties: {
     allowBlobPublicAccess: false
-    // REQUIRED by Container Apps Azure Files mounts (identity mounts unsupported).
-    allowSharedKeyAccess: true
+    // #5764: false, matching what the MCAPS DisableLocalAuth policy enforces
+    // anyway. Nothing reads this account's key: the mount uses the env identity.
+    allowSharedKeyAccess: false
+    // Managed Identity for SMB (`SMBOAuth`): the storage-side switch the
+    // identity mount needs (Learn "Access SMB Azure file shares by using managed
+    // identities"; ARM property per Microsoft.Storage storageAccounts 2025-01-01).
+    // directoryServiceOptions is a required sibling; 'None' leaves end-user
+    // AD / Entra Kerberos share auth off.
+    azureFilesIdentityBasedAuthentication: {
+      directoryServiceOptions: 'None'
+      smbOAuthSettings: {
+        isSmbOAuthEnabled: true
+      }
+    }
     minimumTlsVersion: 'TLS1_2'
     supportsHttpsTrafficOnly: true
     largeFileSharesState: 'Enabled'
@@ -3591,22 +3613,43 @@ resource mcpStoragePeDnsGroup 'Microsoft.Network/privateEndpoints/privateDnsZone
   }
 }
 
+// #5764: the env identity's data-plane role on the account. Name derives from
+// start-of-deployment values only (account name + env name + role), so it is
+// stable across redeploys; principalId is a runtime module output.
+resource mcpStorageCaeSmbMiAdmin 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (mcpFilesActive && !skipRoleGrants) {
+  name: guid(resourceGroup().id, mcpStorageAccountName, mcpCaeName, storageFileDataSmbMiAdminRoleId)
+  scope: mcpStorage
+  properties: {
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', storageFileDataSmbMiAdminRoleId)
+    principalId: containerPlatformModule.outputs.caePrincipalId
+    principalType: 'ServicePrincipal'
+  }
+}
+
 // Register the share on the managed environment. The console's
 // container-apps-arm-client re-PUTs this exact resource on the "Mount
-// persistence" admin action (same accountKey-from-listKeys path).
+// persistence" admin action (same identity mount, same API version).
 //
 // #2958 — ordered AFTER the private endpoint + its DNS zone group. The
 // registration itself is a control-plane PUT, but the revision that mounts the
 // share resolves <account>.file.<suffix> from the VNet; creating the PE first
 // means the name already resolves privately the first time anything mounts,
 // instead of racing the policy seal.
-resource mcpEnvStorage 'Microsoft.App/managedEnvironments/storages@2024-03-01' = if (mcpFilesActive) {
+//
+// #5764: API 2026-03-02-preview is the first that accepts azureFile.identity.
+// Only this CHILD moves to it: the environment resource stays on
+// 2025-02-02-preview (container-platform.bicep), which already accepts the
+// identity block, so no other app in the environment changes API version.
+// Ordered after the role assignment too; Learn notes a dependsOn does not wait
+// out RBAC propagation, so the first revision after a fresh grant can still
+// retry its mount for a few minutes.
+resource mcpEnvStorage 'Microsoft.App/managedEnvironments/storages@2026-03-02-preview' = if (mcpFilesActive) {
   name: '${mcpCaeName}/${mcpStorageRegistrationName}'
-  dependsOn: [ containerPlatformModule, mcpStoragePeDnsGroup ]
+  dependsOn: [ containerPlatformModule, mcpStoragePeDnsGroup, mcpStorageCaeSmbMiAdmin ]
   properties: {
     azureFile: {
       accountName: mcpStorageAccountName
-      accountKey: mcpFilesActive ? mcpStorage!.listKeys().keys[0].value : ''
+      identity: 'system'
       shareName: mcpShareName
       accessMode: 'ReadWrite'
     }
@@ -7439,6 +7482,12 @@ module airflow 'airflow.bicep' = if (airflowHostActive) {
   params: {
     location: location
     caeId: containerPlatformModule.outputs.caeId
+    // #5764: DAG/log shares mount with the env identity over a `file` private
+    // endpoint (the tenant policy disables public access + shared keys).
+    caePrincipalId: containerPlatformModule.outputs.caePrincipalId
+    privateEndpointsSubnetId: network.outputs.privateEndpointsSubnetId
+    fileDnsZoneId: network.outputs.privateDnsZoneIds.file
+    skipRoleGrants: skipRoleGrants
     uamiId: identity.outputs.uamiConsoleId
     uamiClientId: identity.outputs.uamiConsoleClientId
     // Estate ACR the deploy workflow mirrors apache/airflow into (az acr import);

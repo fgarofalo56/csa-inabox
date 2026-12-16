@@ -247,10 +247,26 @@ test('#5524 — a not-deployed min-0 app is reported and skipped, NOT failed', (
 
 test('#5524 — a not-found app with min >= 1 STILL fails the resume', () => {
   // Pairs with the test above: breaks if the skip is widened to every app
-  // (loom-activator is min 1, so its absence is a real gap).
-  const { code, out } = resumeWithMissing('loom-activator');
+  // (loom-onelake is min 1, so its absence is a real gap). #5764 moved this off
+  // loom-activator, which is now a min-0 worker and correctly skipped.
+  assert.equal(APPS.find((a) => a.name === 'loom-onelake')?.min, 1, 'precondition: the probe app must be min >= 1');
+  const { code, out } = resumeWithMissing('loom-onelake');
   assert.notEqual(code, 0, out);
-  assert.match(out, /loom-activator\s+FAILED/);
+  assert.match(out, /loom-onelake\s+FAILED/);
+});
+
+test('#5764 — the listener-less workers resume to min 0, matching the bicep', () => {
+  // Breaks if any of the three goes back to min 1 (the pre-#5786 contract):
+  // the resume would then start a replica of a worker the deploy ships at 0.
+  for (const worker of ['loom-activator', 'loom-mirroring', 'loom-direct-lake-shim']) {
+    const row = APPS.find((a) => a.name === worker);
+    assert.ok(row, `${worker} must stay listed so a resume still verifies it`);
+    assert.equal(row.min, 0, `${worker} is a 0-replica worker since #5786`);
+  }
+  // Positive pair: a missing min-0 worker is skipped, not failed.
+  const { code, out } = resumeWithMissing('loom-activator');
+  assert.equal(code, 0, out);
+  assert.match(out, /loom-activator\s+not deployed \/ not visible to this session — min 0, nothing to resume/);
 });
 
 test('#4149 — every printed line names the boundary AND a subscription', () => {
