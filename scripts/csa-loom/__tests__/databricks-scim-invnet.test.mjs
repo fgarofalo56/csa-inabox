@@ -220,7 +220,10 @@ test('caller: dry run writes nothing; unknown cloud refused', () => {
   const d = runCaller({ DRY_RUN: '1' });
   assert.equal(d.status, 0, d.out);
   assert.deepEqual(writes(d.calls), []);
-  assert.match(d.out, /workspace:\s+adb-1\.19\.azuredatabricks\.net/);
+  // Exact host compare (not a regex over the output). BREAKS ON: the dry run
+  // naming a different workspace, or not naming one at all.
+  const wsLine = d.out.split(/\r?\n/).map((l) => l.trim()).find((l) => l.startsWith('workspace:'));
+  assert.equal(wsLine?.slice('workspace:'.length).trim(), 'adb-1.19.azuredatabricks.net', d.out);
   const bad = runCaller({ AZ_CLOUD: 'AzureChinaCloud' });
   assert.equal(bad.status, 2);
   assert.deepEqual(bad.calls, []);
