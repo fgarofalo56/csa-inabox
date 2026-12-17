@@ -15,10 +15,12 @@
  *     orchestrator discovers its tools automatically.
  *
  *   • Azure Files persistence mount (body has `mountPath`/`accessMode`/…): a real
- *     two-step ARM op — PUT managedEnvironments/storages registering the share
- *     as a managed-identity SMB mount (the environment's identity; no account
- *     key, #5764), then PUT the loom-mcp container app with the volume +
- *     volumeMount → new revision.
+ *     ARM op — PUT managedEnvironments/storages registering the share, then PUT
+ *     the loom-mcp container app with the volume + volumeMount → new revision.
+ *     Where LOOM_ACA_STORAGE_IDENTITY_MOUNTS is true (Commercial) the share is a
+ *     managed-identity SMB mount with no account key (#5764); elsewhere (the Gov
+ *     boundaries until #5792) the account key is read with listKeys first, as
+ *     before.
  *
  * Azure-native end-to-end (Container Apps + Key Vault + Cosmos) — no Microsoft
  * Fabric / Power BI dependency. On the AKS boundaries (GCC-High / IL5 / DoD) the
@@ -37,6 +39,8 @@ import { saveMcpServer } from '@/lib/azure/mcp-config-store';
 import {
   upsertEnvStorage,
   deployMcpContainerApp,
+  getStorageAccountKey,
+  acaStorageIdentityMounts,
   readMcpFilesConfig,
   McpFilesNotConfiguredError,
   AcaNotConfiguredError,
@@ -384,11 +388,15 @@ async function mountMcpPersistence(body: MountBody) {
     const cfg = readMcpFilesConfig();
     const mountPath = body.mountPath || cfg.mountPath;
 
-    // 1. Register the share on the managed environment (identity mount, #5764).
+    // 1. Register the share on the managed environment: an identity mount where
+    //    the bicep enabled it (#5764), otherwise the account-key mount (#5792).
+    const auth = acaStorageIdentityMounts()
+      ? { identity: 'system' }
+      : { accountKey: await getStorageAccountKey(cfg.storageAccount, cfg.resourceGroup) };
     const storage = await upsertEnvStorage({
       storageName: cfg.storageName,
       accountName: cfg.storageAccount,
-      identity: 'system',
+      ...auth,
       shareName: cfg.shareName,
       accessMode,
     });

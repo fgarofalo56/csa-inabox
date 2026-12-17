@@ -33,7 +33,9 @@ only (`callArm`), with an honest gate when the boundary is not Container Apps.
 
 | Symbol | ARM operation | What it does |
 |--------|---------------|--------------|
-| `upsertEnvStorage(opts)` | `PUT Microsoft.App/managedEnvironments/{env}/storages/{name}` | Registers the Azure Files share on the managed environment as a managed-identity SMB mount (`azureFile`: accountName / identity / shareName / accessMode, API `2026-03-02-preview`). `identity` is `system` (the environment's system-assigned identity, the default) or a user-assigned identity resource id; anything else is a 400. No account key is read or sent (#5764). |
+| `upsertEnvStorage(opts)` | `PUT Microsoft.App/managedEnvironments/{env}/storages/{name}` | Registers the Azure Files share on the managed environment. Without `accountKey` it is a managed-identity SMB mount (`azureFile`: accountName / identity / shareName / accessMode, API `2026-03-02-preview`); `identity` is `system` (the default) or a user-assigned identity resource id, anything else is a 400. With `accountKey` it sends the key body on API `2024-03-01`. Passing both is a 400. |
+| `acaStorageIdentityMounts()` | — | True when `LOOM_ACA_STORAGE_IDENTITY_MOUNTS` is `true`. The bicep sets it from the `acaStorageIdentityMounts` param: true in Commercial, false in GCC / GCC-High / IL5 / DoD (#5792). Unset means the key path. |
+| `getStorageAccountKey(account, rg)` | `POST Microsoft.Storage/storageAccounts/{a}/listKeys` | Fetches the primary account key for the key-mount path only. Console UAMI needs `…/listkeys/action` (covered by Contributor on the admin RG, `scaling-rbac.bicep`). |
 | `deployMcpContainerApp(opts)` | `GET` then `PUT Microsoft.App/containerApps/{name}` | GET-merge-PUT: layers `template.volumes[]` (`storageType:'AzureFile'`) + per-container `volumeMounts[]`, an optional image roll, optional `workloadProfileName`, **KV-backed `configuration.secrets[]`** (`{name, keyVaultUrl, identity}`, identity picked from the app's own UAMI), and **allowlisted `secretRef`/value env** onto the existing app, preserving every bicep-declared property. |
 | `createMcpContainerApp(opts)` | `PUT Microsoft.App/containerApps/{name}` (create) | Full create for a brand-new catalog-deployed server: internal ingress, assigned UAMI, KV secrets, secretRef env. |
 | `readMcpFilesConfig()` | — | Resolves `LOOM_MCP_FILES_ACCOUNT` / `LOOM_MCP_FILES_SHARE` / `LOOM_MCP_FILES_RG` / `LOOM_MCP_STORAGE_NAME` / `LOOM_MCP_DATA_DIR`; throws `McpFilesNotConfiguredError` (→ honest 503) when unset. |
@@ -63,16 +65,17 @@ With `activeRevisionsMode: 'Single'` the new revision replaces the old, so expec
 a brief MCP connection drop on apply. `mountPath` must be absolute; `subPath`
 must not start with `/` (Azure Files constraint) — both enforced.
 
-> **Identity mount (#5764).** The tenant policy forces
-> `allowSharedKeyAccess: false` on every storage account, so the key-based
-> mount this page used to describe failed with `mount error(13)`. The share is
-> now mounted with the Container Apps environment's system-assigned identity
-> (managed-identity SMB mounts are in preview). `admin-plane/main.bicep`
-> enables SMB OAuth on the account (`azureFilesIdentityBasedAuthentication.
-> smbOAuthSettings.isSmbOAuthEnabled`), grants the environment identity
-> Storage File Data SMB MI Admin on it, and declares the storages resource with
-> `identity: 'system'`. The console's re-PUT sends the same body. Azure
-> Government availability of this preview is not established; see #5764.
+> **Mount mode per cloud (#5764, #5792).** In Commercial the share is mounted
+> with the Container Apps environment's system-assigned identity
+> (managed-identity SMB mounts are in preview), because the tenant policy forces
+> `allowSharedKeyAccess: false` and a key mount fails with `mount error(13)`.
+> `admin-plane/main.bicep` enables SMB OAuth on the account
+> (`azureFilesIdentityBasedAuthentication.smbOAuthSettings.isSmbOAuthEnabled`),
+> grants the environment identity Storage File Data SMB MI Admin on it, and
+> declares the storages resource with `identity: 'system'`. GCC, GCC-High, IL5
+> and DoD keep the account-key mount unchanged (`acaStorageIdentityMounts =
+> false` in their param files) until the preview API is confirmed in Azure
+> Government, tracked in #5792. The console's re-PUT follows the same switch.
 
 ---
 
@@ -94,7 +97,7 @@ The deploy path never accepts an arbitrary env/secrets blob:
 `apps/fiab-console/app/api/admin/mcp-servers/deploy/route.ts`:
 
 - `mountMcpPersistence()` runs the real 2-step op:
-  `upsertEnvStorage` (identity mount) → `deployMcpContainerApp`
+  `upsertEnvStorage` (identity mount in Commercial; `getStorageAccountKey` first where `acaStorageIdentityMounts()` is false) → `deployMcpContainerApp`
   (mounts `mcp-data` into `loom-mcp` and re-publishes `LOOM_MCP_DATA_DIR`).
 - `deployCatalogServer()` writes per-field KV secrets, then
   `createMcpContainerApp`; on failure it rolls back any secrets it wrote so a

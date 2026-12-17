@@ -407,6 +407,50 @@ describe('container-apps-arm-client / deployMcpContainerApp + Azure Files', () =
     expect(calls).toHaveLength(1);
   });
 
+  it('upsertEnvStorage with accountKey sends the previous key body on ACA_API (Gov path, #5792)', async () => {
+    const calls = captureFetch(() => ({ body: { name: 'mcp-data' } }));
+    const { upsertEnvStorage } = await import('../container-apps-arm-client');
+    await upsertEnvStorage({
+      storageName: 'mcp-data', accountName: 'samcptest', shareName: 'mcp-data', accountKey: 'KEY==',
+    });
+    // Breaks if the key body is sent on 2026-03-02-preview (not established in
+    // Azure Government) or if identity leaks into it.
+    expect(calls[0].url).toContain('api-version=2024-03-01');
+    expect(JSON.parse(String(calls[0].init?.body)).properties.azureFile).toEqual({
+      accountName: 'samcptest', accountKey: 'KEY==', shareName: 'mcp-data', accessMode: 'ReadWrite',
+    });
+    await expect(upsertEnvStorage({
+      storageName: 'mcp-data', accountName: 'samcptest', shareName: 'mcp-data',
+      accountKey: 'KEY==', identity: 'system',
+    })).rejects.toThrow(/not both/);
+    expect(calls).toHaveLength(1);
+  });
+
+  it('acaStorageIdentityMounts is true only for LOOM_ACA_STORAGE_IDENTITY_MOUNTS=true', async () => {
+    const { acaStorageIdentityMounts } = await import('../container-apps-arm-client');
+    const prev = process.env.LOOM_ACA_STORAGE_IDENTITY_MOUNTS;
+    try {
+      delete process.env.LOOM_ACA_STORAGE_IDENTITY_MOUNTS;
+      expect(acaStorageIdentityMounts()).toBe(false); // pre-#5764 console: key path
+      process.env.LOOM_ACA_STORAGE_IDENTITY_MOUNTS = 'false';
+      expect(acaStorageIdentityMounts()).toBe(false);
+      process.env.LOOM_ACA_STORAGE_IDENTITY_MOUNTS = 'true';
+      expect(acaStorageIdentityMounts()).toBe(true);
+    } finally {
+      if (prev === undefined) delete process.env.LOOM_ACA_STORAGE_IDENTITY_MOUNTS;
+      else process.env.LOOM_ACA_STORAGE_IDENTITY_MOUNTS = prev;
+    }
+  });
+
+  it('getStorageAccountKey POSTs listKeys and returns the primary key', async () => {
+    const calls = captureFetch(() => ({ body: { keys: [{ keyName: 'key1', value: 'PRIMARY==' }, { keyName: 'key2', value: 'SECONDARY==' }] } }));
+    const { getStorageAccountKey } = await import('../container-apps-arm-client');
+    const key = await getStorageAccountKey('samcptest', 'rg-admin');
+    expect(calls[0].url).toMatch(/Microsoft\.Storage\/storageAccounts\/samcptest\/listKeys/);
+    expect(calls[0].init?.method).toBe('POST');
+    expect(key).toBe('PRIMARY==');
+  });
+
   it('deployMcpContainerApp GETs then PUTs with volumes + volumeMounts + secretRef env', async () => {
     const calls = captureFetch((url, init) => {
       if (init?.method === 'PUT') return { body: { id: '/x', name: 'loom-mcp', location: 'eastus2', properties: { provisioningState: 'Updating' } } };

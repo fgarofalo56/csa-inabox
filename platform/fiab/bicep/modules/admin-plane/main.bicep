@@ -156,6 +156,9 @@ var effectiveLoomEstateId = string(complianceTags[?'loom-estate-id'] ?? 'loom:${
 @description('Skip role-assignment grants — set true when re-provisioning an environment that already has the grants, to avoid RoleAssignmentExists.')
 param skipRoleGrants bool = false
 
+@description('#5764: mount the loom-mcp and loom-airflow Azure Files shares with the Container Apps environment managed identity (SMB OAuth, managedEnvironments/storages 2026-03-02-preview). Default true only in AzureCloud, where that API is measured available. False deploys the previous account-key mounts unchanged. The Gov param files set it false explicitly (follow-up #5792).')
+param acaStorageIdentityMounts bool = environment().name == 'AzureCloud'
+
 @description('Soft-delete retention days for ADLS Gen2 recovery — surfaced to the Console as LOOM_RECYCLE_RETENTION_DAYS (OneLake Recycle bin restore window). Must match the storage account deleteRetentionPolicy. 1–365. Default 30.')
 @minValue(1)
 @maxValue(365)
@@ -3429,6 +3432,7 @@ module containerPlatformModule 'container-platform.bicep' = {
     // In-VNet DNS for the internal CAE (hosted Loom apps) — the zone is
     // created by network.bicep; the records must point at the CAE static IP.
     acaPrivatelinkZoneName: 'privatelink.${location}.azurecontainerapps.${(boundary == 'GCC-High' || boundary == 'IL5') ? 'us' : 'io'}'
+    acaStorageIdentityMounts: acaStorageIdentityMounts
   }
 }
 
@@ -3505,7 +3509,57 @@ var mcpCaeName = 'cae-csa-loom-${location}'
 // managed-identity mount.
 var storageFileDataSmbMiAdminRoleId = 'a235d3ee-5935-4cfb-8cc5-a3303ad5995e'
 
-resource mcpStorage 'Microsoft.Storage/storageAccounts@2025-01-01' = if (mcpFilesActive) {
+// #5764 BOUNDARY GATE. Identity mounts need managedEnvironments/storages
+// 2026-03-02-preview and SMB OAuth, measured available in Commercial ARM only.
+// Where acaStorageIdentityMounts is false the KEY-AUTH twins below deploy
+// instead, byte-for-byte origin/main's resources and API versions, so those
+// boundaries are unchanged. Gov follow-up: #5792.
+resource mcpStorageKeyAuth 'Microsoft.Storage/storageAccounts@2024-01-01' = if (mcpFilesActive && !acaStorageIdentityMounts) {
+  name: mcpStorageAccountName
+  location: location
+  tags: complianceTags
+  kind: 'StorageV2'
+  sku: { name: 'Standard_LRS' }
+  properties: {
+    allowBlobPublicAccess: false
+    // REQUIRED by Container Apps Azure Files mounts (identity mounts unsupported).
+    allowSharedKeyAccess: true
+    minimumTlsVersion: 'TLS1_2'
+    supportsHttpsTrafficOnly: true
+    largeFileSharesState: 'Enabled'
+    // #2958 — the `file` PRIVATE ENDPOINT below is now the durable path in.
+    //
+    // Loom's bicep deliberately does NOT set publicNetworkAccess here. The
+    // platform Azure Policy assignment `StorageAccount_PublicNetwork_Modify`
+    // (effect: modify) does — the same behaviour copilot-evaluator-job.bicep:
+    // 19-21 already documents. Verified live 2026-08-04: this account reports
+    // NonCompliant against exactly that assignment while both sibling accounts
+    // in the RG are already Disabled, i.e. the seal is PENDING and lands on the
+    // next ARM write. Until #2958 the account had no private endpoint, so that
+    // write would have left the loom-mcp SMB mount with no network path in.
+    //
+    // We keep declaring defaultAction 'Allow' + AzureServices bypass rather
+    // than pre-emptively sealing it ourselves: that is the strictly safer
+    // ordering. If policy seals the account, the PE carries the mount; if it
+    // does not, nothing changes and the PE is belt-and-braces. Writing
+    // publicNetworkAccess:'Disabled' from here would make Loom the actor for a
+    // cut-over we cannot rehearse without a deploy.
+    networkAcls: {
+      defaultAction: 'Allow'
+      bypass: 'AzureServices'
+    }
+  }
+
+  resource fileServices 'fileServices@2024-01-01' = {
+    name: 'default'
+    resource share 'shares@2024-01-01' = {
+      name: mcpShareName
+      properties: { shareQuota: 100 }
+    }
+  }
+}
+
+resource mcpStorage 'Microsoft.Storage/storageAccounts@2025-01-01' = if (mcpFilesActive && acaStorageIdentityMounts) {
   name: mcpStorageAccountName
   location: location
   tags: complianceTags
@@ -3587,6 +3641,8 @@ resource mcpStorage 'Microsoft.Storage/storageAccounts@2025-01-01' = if (mcpFile
 // scripts/ci/check-bicep-param-cap.mjs).
 resource mcpStoragePe 'Microsoft.Network/privateEndpoints@2024-05-01' = if (mcpFilesActive) {
   name: 'pe-${mcpStorageAccountName}-file'
+  // Either twin of the account (same name), whichever this boundary deploys.
+  dependsOn: [ mcpStorage, mcpStorageKeyAuth ]
   location: location
   tags: complianceTags
   properties: {
@@ -3595,7 +3651,7 @@ resource mcpStoragePe 'Microsoft.Network/privateEndpoints@2024-05-01' = if (mcpF
       {
         name: 'file-link'
         properties: {
-          privateLinkServiceId: mcpStorage!.id
+          privateLinkServiceId: resourceId('Microsoft.Storage/storageAccounts', mcpStorageAccountName)
           groupIds: ['file']
         }
       }
@@ -3616,7 +3672,7 @@ resource mcpStoragePeDnsGroup 'Microsoft.Network/privateEndpoints/privateDnsZone
 // #5764: the env identity's data-plane role on the account. Name derives from
 // start-of-deployment values only (account name + env name + role), so it is
 // stable across redeploys; principalId is a runtime module output.
-resource mcpStorageCaeSmbMiAdmin 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (mcpFilesActive && !skipRoleGrants) {
+resource mcpStorageCaeSmbMiAdmin 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (mcpFilesActive && acaStorageIdentityMounts && !skipRoleGrants) {
   name: guid(resourceGroup().id, mcpStorageAccountName, mcpCaeName, storageFileDataSmbMiAdminRoleId)
   scope: mcpStorage
   properties: {
@@ -3643,13 +3699,26 @@ resource mcpStorageCaeSmbMiAdmin 'Microsoft.Authorization/roleAssignments@2022-0
 // Ordered after the role assignment too; Learn notes a dependsOn does not wait
 // out RBAC propagation, so the first revision after a fresh grant can still
 // retry its mount for a few minutes.
-resource mcpEnvStorage 'Microsoft.App/managedEnvironments/storages@2026-03-02-preview' = if (mcpFilesActive) {
+resource mcpEnvStorage 'Microsoft.App/managedEnvironments/storages@2026-03-02-preview' = if (mcpFilesActive && acaStorageIdentityMounts) {
   name: '${mcpCaeName}/${mcpStorageRegistrationName}'
   dependsOn: [ containerPlatformModule, mcpStoragePeDnsGroup, mcpStorageCaeSmbMiAdmin ]
   properties: {
     azureFile: {
       accountName: mcpStorageAccountName
       identity: 'system'
+      shareName: mcpShareName
+      accessMode: 'ReadWrite'
+    }
+  }
+}
+
+resource mcpEnvStorageKeyAuth 'Microsoft.App/managedEnvironments/storages@2024-03-01' = if (mcpFilesActive && !acaStorageIdentityMounts) {
+  name: '${mcpCaeName}/${mcpStorageRegistrationName}'
+  dependsOn: [ containerPlatformModule, mcpStoragePeDnsGroup ]
+  properties: {
+    azureFile: {
+      accountName: mcpStorageAccountName
+      accountKey: (mcpFilesActive && !acaStorageIdentityMounts) ? mcpStorageKeyAuth!.listKeys().keys[0].value : ''
       shareName: mcpShareName
       accessMode: 'ReadWrite'
     }
@@ -4508,7 +4577,7 @@ module appDeployments 'app-deployments.bicep' = if (containerPlatform == 'contai
   // The loom-mcp app references the mcp-data managedEnvironments/storages
   // registration by name — make the storages resource a hard predecessor so
   // the mount exists before the container app is created.
-  dependsOn: mcpFilesActive ? [ mcpEnvStorage ] : []
+  dependsOn: mcpFilesActive ? [ mcpEnvStorage, mcpEnvStorageKeyAuth ] : []
   params: {
     location: location
     containerPlatform: containerPlatform
@@ -5803,6 +5872,8 @@ module appDeployments 'app-deployments.bicep' = if (containerPlatform == 'contai
             { name: 'LOOM_SQL_GIT_GITHUB_BRANCH',     value: loomSqlGitGithubBranch }
             { name: 'LOOM_SQL_GIT_GITHUB_PAT_SECRET', value: loomSqlGitGithubPatSecretName }
             { name: 'AZURE_CLOUD', value: !empty(loomAzureCloud) ? loomAzureCloud : (boundary == 'GCC-High' || boundary == 'IL5' ? 'AzureUSGovernment' : 'AzureCloud') }
+            // #5764: which body the "Mount persistence" re-PUT sends (identity vs account key).
+            { name: 'LOOM_ACA_STORAGE_IDENTITY_MOUNTS', value: acaStorageIdentityMounts ? 'true' : 'false' }
             // Canonical 4-way sovereign discriminator for cloud-endpoints.ts.
             // IL5 collapses to GCC-High (same AzureUSGovernment endpoints); the
             // other boundaries pass through verbatim (Commercial | GCC | GCC-High).
@@ -7507,6 +7578,7 @@ module airflow 'airflow.bicep' = if (airflowHostActive) {
     privateEndpointsSubnetId: network.outputs.privateEndpointsSubnetId
     fileDnsZoneId: network.outputs.privateDnsZoneIds.file
     skipRoleGrants: skipRoleGrants
+    acaStorageIdentityMounts: acaStorageIdentityMounts
     uamiId: identity.outputs.uamiConsoleId
     uamiClientId: identity.outputs.uamiConsoleClientId
     // Estate ACR the deploy workflow mirrors apache/airflow into (az acr import);

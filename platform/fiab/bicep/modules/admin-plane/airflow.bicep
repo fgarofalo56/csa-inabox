@@ -107,6 +107,9 @@ param fileDnsZoneId string = ''
 @description('Skip the role grant (redeploys where it already exists, or a deployer without User Access Administrator). Same switch as every other grant in admin-plane.')
 param skipRoleGrants bool = false
 
+@description('#5764: true = mount the DAG/log shares with the Container Apps environment managed identity (storage API 2025-01-01 + SMB OAuth + storages 2026-03-02-preview). false = the previous account-key mounts, unchanged. Set by admin-plane/main.bicep; Gov boundaries pass false until #5792.')
+param acaStorageIdentityMounts bool = false
+
 // Postgres admin login (password auth — Airflow's SQLAlchemy conn is password-based;
 // Entra-token auth can't be refreshed inside the long-lived scheduler process).
 var pgAdminLogin = 'loomairflow'
@@ -191,7 +194,25 @@ resource pgDb 'Microsoft.DBforPostgreSQL/flexibleServers/databases@2024-08-01' =
 // The mount now authenticates with the Container Apps environment's identity
 // (Learn "Use storage mounts in Azure Container Apps", ARM tab) and reaches the
 // account over the `file` private endpoint below.
-resource storage 'Microsoft.Storage/storageAccounts@2025-01-01' = {
+// #5764 BOUNDARY GATE: the key-auth twin is origin/main's account, deployed
+// where acaStorageIdentityMounts is false (Gov until #5792). Same name; one of
+// the two deploys.
+resource storageKeyAuth 'Microsoft.Storage/storageAccounts@2024-01-01' = if (!acaStorageIdentityMounts) {
+  name: storageAccountName
+  location: location
+  tags: complianceTags
+  sku: { name: 'Standard_LRS' }
+  kind: 'StorageV2'
+  properties: {
+    minimumTlsVersion: 'TLS1_2'
+    allowBlobPublicAccess: false
+    // Required: ACA Azure Files volume mounts authenticate with the account key.
+    allowSharedKeyAccess: true
+    supportsHttpsTrafficOnly: true
+  }
+}
+
+resource storage 'Microsoft.Storage/storageAccounts@2025-01-01' = if (acaStorageIdentityMounts) {
   name: storageAccountName
   location: location
   tags: complianceTags
@@ -218,8 +239,8 @@ resource storage 'Microsoft.Storage/storageAccounts@2025-01-01' = {
 // account scope Learn specifies.
 var storageFileDataSmbMiAdminRoleId = 'a235d3ee-5935-4cfb-8cc5-a3303ad5995e'
 
-resource caeSmbMiAdmin 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (!skipRoleGrants) {
-  name: guid(storage.id, caeId, storageFileDataSmbMiAdminRoleId)
+resource caeSmbMiAdmin 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (acaStorageIdentityMounts && !skipRoleGrants) {
+  name: guid(resourceId('Microsoft.Storage/storageAccounts', storageAccountName), caeId, storageFileDataSmbMiAdminRoleId)
   scope: storage
   properties: {
     roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', storageFileDataSmbMiAdminRoleId)
@@ -236,6 +257,9 @@ var fileEndpointActive = !empty(privateEndpointsSubnetId) && !empty(fileDnsZoneI
 
 resource storageFilePe 'Microsoft.Network/privateEndpoints@2024-05-01' = if (fileEndpointActive) {
   name: 'pe-${storageAccountName}-file'
+  // Whichever twin of the account this boundary deploys. API 2024-05-01 is the
+  // one mcpStoragePe already deploys in GCC-High, so this stays boundary-neutral.
+  dependsOn: [ storage, storageKeyAuth ]
   location: location
   tags: complianceTags
   properties: {
@@ -244,7 +268,7 @@ resource storageFilePe 'Microsoft.Network/privateEndpoints@2024-05-01' = if (fil
       {
         name: 'file-link'
         properties: {
-          privateLinkServiceId: storage.id
+          privateLinkServiceId: resourceId('Microsoft.Storage/storageAccounts', storageAccountName)
           groupIds: ['file']
         }
       }
@@ -262,9 +286,15 @@ resource storageFilePeDnsGroup 'Microsoft.Network/privateEndpoints/privateDnsZon
   }
 }
 
+// Parent by name so the shares hang off whichever account twin deployed.
+resource storageRef 'Microsoft.Storage/storageAccounts@2024-01-01' existing = {
+  name: storageAccountName
+}
+
 resource fileSvc 'Microsoft.Storage/storageAccounts/fileServices@2024-01-01' = {
-  parent: storage
+  parent: storageRef
   name: 'default'
+  dependsOn: [ storage, storageKeyAuth ]
 }
 
 resource dagsShare 'Microsoft.Storage/storageAccounts/fileServices/shares@2024-01-01' = {
@@ -294,12 +324,12 @@ resource cae 'Microsoft.App/managedEnvironments@2024-03-01' existing = {
 // system-assigned identity, and accountKey is deliberately absent (Learn: the
 // two modes are mutually exclusive). Ordered after the role grant and the
 // private endpoint; a dependsOn does not wait out RBAC propagation.
-resource dagsCaeStorage 'Microsoft.App/managedEnvironments/storages@2026-03-02-preview' = {
+resource dagsCaeStorage 'Microsoft.App/managedEnvironments/storages@2026-03-02-preview' = if (acaStorageIdentityMounts) {
   parent: cae
   name: dagsStorageLink
   properties: {
     azureFile: {
-      accountName: storage.name
+      accountName: storageAccountName
       identity: 'system'
       shareName: dagsShareName
       accessMode: 'ReadWrite'
@@ -312,12 +342,12 @@ resource dagsCaeStorage 'Microsoft.App/managedEnvironments/storages@2026-03-02-p
   ]
 }
 
-resource logsCaeStorage 'Microsoft.App/managedEnvironments/storages@2026-03-02-preview' = {
+resource logsCaeStorage 'Microsoft.App/managedEnvironments/storages@2026-03-02-preview' = if (acaStorageIdentityMounts) {
   parent: cae
   name: logsStorageLink
   properties: {
     azureFile: {
-      accountName: storage.name
+      accountName: storageAccountName
       identity: 'system'
       shareName: logsShareName
       accessMode: 'ReadWrite'
@@ -327,6 +357,38 @@ resource logsCaeStorage 'Microsoft.App/managedEnvironments/storages@2026-03-02-p
     logsShare
     caeSmbMiAdmin
     storageFilePeDnsGroup
+  ]
+}
+
+resource dagsCaeStorageKeyAuth 'Microsoft.App/managedEnvironments/storages@2024-03-01' = if (!acaStorageIdentityMounts) {
+  parent: cae
+  name: dagsStorageLink
+  properties: {
+    azureFile: {
+      accountName: storageAccountName
+      accountKey: storageKeyAuth!.listKeys().keys[0].value
+      shareName: dagsShareName
+      accessMode: 'ReadWrite'
+    }
+  }
+  dependsOn: [
+    dagsShare
+  ]
+}
+
+resource logsCaeStorageKeyAuth 'Microsoft.App/managedEnvironments/storages@2024-03-01' = if (!acaStorageIdentityMounts) {
+  parent: cae
+  name: logsStorageLink
+  properties: {
+    azureFile: {
+      accountName: storageAccountName
+      accountKey: storageKeyAuth!.listKeys().keys[0].value
+      shareName: logsShareName
+      accessMode: 'ReadWrite'
+    }
+  }
+  dependsOn: [
+    logsShare
   ]
 }
 
@@ -473,4 +535,4 @@ output airflowInternalEndpoint string = 'https://${airflow.properties.configurat
 output pgServerName string = pg.name
 output pgFqdn string = pg.properties.fullyQualifiedDomainName
 output dagShareName string = dagsShareName
-output storageAccountName string = storage.name
+output storageAccountName string = storageAccountName
