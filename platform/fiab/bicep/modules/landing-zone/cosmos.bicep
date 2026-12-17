@@ -555,6 +555,11 @@ var loomContainers = [
   { name: 'apiplane-usage',    partitionKey: '/tenantId', ttl: -1 }
   { name: 'apiplane-notify',   partitionKey: '/tenantId', ttl: -1 }
   { name: 'sql-cancel-intents',    partitionKey: '/requestId', ttl: 120 }
+  // #5804 - per-run Spark ledger for the UAT clean-up. disableLocalAuth=true means the console
+  // cannot create containers through data-plane RBAC, so the row must exist. KEEP IN STEP with
+  // SPARK_LEDGER_TTL_SECONDS in apps/fiab-console/lib/azure/spark-run-ledger.ts and the sibling
+  // resource in admin-plane/loom-console-cosmos.bicep (spark-run-ledger-drift.test.ts).
+  { name: 'spark-run-ledger',      partitionKey: '/runTag', ttl: 86400 }
 ]
 
 resource loomDb 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases@2024-12-01-preview' = {

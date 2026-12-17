@@ -13,6 +13,9 @@
  * carries its tag. Nothing else is touched: a person's session never has the
  * suffix, so "everything on the pool" is never the selector.
  *
+ * Since #5804 the clean-up selects by the run's ledger (`spark-run-ledger`), not by this
+ * suffix; the suffix is only the match key for an id-less ledger intent.
+ *
  * Honest limits: only Spark work created inside a wrapped request is stamped
  * (`withSession` routes and the notebook run route). Sessions the warm pool created
  * ahead of time are pool-owned (the pool's own reaper/idle timeout handle them) and
@@ -35,6 +38,11 @@ export function parseUatRunTag(value: string | null | undefined): string | null 
 /** Run `fn` with the tag in scope; a missing/invalid tag runs `fn` unchanged. */
 export function runWithUatRunTag<T>(tag: string | null, fn: () => T): T {
   return tag ? store.run(tag, fn) : fn();
+}
+
+/** The run tag of the request in scope, or null for untagged (normal user) traffic. */
+export function currentUatRunTag(): string | null {
+  return store.getStore() ?? null;
 }
 
 /** Append the run suffix to a Livy session/batch name when a tagged request is in scope. */

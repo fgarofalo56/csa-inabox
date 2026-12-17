@@ -31,6 +31,7 @@
  */
 
 import { stampSparkName } from '@/lib/azure/spark-run-marker';
+import { withSparkLedger } from '@/lib/azure/spark-run-ledger';
 import { fetchWithTimeout } from '@/lib/azure/fetch-with-timeout';
 import { PagingBudget, PAGE_DEADLINE, type PagingTruncation } from '@/lib/azure/paging-budget';
 import {
@@ -92,7 +93,9 @@ async function callDev(url: string, init?: RequestInit, timeoutMs?: number): Pro
 
 async function jsonOrThrow<T>(r: Response, label: string): Promise<T> {
   if (!r.ok && r.status !== 202) {
-    throw new Error(`${label} failed ${r.status}: ${await r.text()}`);
+    const err = new Error(`${label} failed ${r.status}: ${await r.text()}`) as Error & { status?: number };
+    err.status = r.status;
+    throw err;
   }
   const text = await r.text();
   if (!text) return {} as T;
@@ -197,11 +200,14 @@ export async function createLivySession(
     numExecutors: opts.numExecutors ?? 2,
   };
   if (opts.conf && Object.keys(opts.conf).length) body.conf = opts.conf;
-  const r = await callDev(`${livyBase(poolName)}/sessions`, {
-    method: 'POST',
-    body: JSON.stringify(body),
-  });
-  return jsonOrThrow<LivySession>(r, `createLivySession(${poolName})`);
+  // #5804: a tagged run records the session in its ledger (no-op when untagged).
+  return withSparkLedger(poolName, 'session', async () => {
+    const r = await callDev(`${livyBase(poolName)}/sessions`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+    return jsonOrThrow<LivySession>(r, `createLivySession(${poolName})`);
+  }, (id) => killLivySession(poolName, id));
 }
 
 export async function getLivySession(poolName: string, sessionId: number): Promise<LivySession> {

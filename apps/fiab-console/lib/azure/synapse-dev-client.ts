@@ -16,6 +16,7 @@
  */
 
 import { stampSparkName } from '@/lib/azure/spark-run-marker';
+import { withSparkLedger, statusError, ensureSessionDeleted } from '@/lib/azure/spark-run-ledger';
 import { armCountedFetch } from '@/lib/azure/arm-counted-fetch';
 import { assertEstateAllowsWake } from '@/lib/estate/estate-wake-guard';
 import {
@@ -524,8 +525,9 @@ export async function submitSparkBatchJob(
 ): Promise<SparkBatchJob> {
   // #5691: a tagged run's batches carry its name suffix (spark-run-marker).
   const body = JSON.stringify(typeof job?.name === 'string' ? { ...job, name: stampSparkName(job.name) } : job);
-  const r = await callDev(`${livyPoolBase(poolName)}/batches?detailed=true`, { method: 'POST', body });
-  return jsonOrThrow<SparkBatchJob>(r, `submitSparkBatchJob(${poolName})`);
+  return withSparkLedger(poolName, 'batch', async () => jsonOrThrow<SparkBatchJob>( // #5804 ledger
+    await callDev(`${livyPoolBase(poolName)}/batches?detailed=true`, { method: 'POST', body }), `submitSparkBatchJob(${poolName})`,
+  ), (id) => cancelSparkBatchJob(poolName, id));
 }
 
 /**
@@ -592,9 +594,7 @@ export async function cancelSparkBatchJob(poolName: string, batchId: number): Pr
     `${livyPoolBase(poolName)}/batches/${batchId}`,
     { method: 'DELETE' },
   );
-  if (!r.ok && r.status !== 200) {
-    throw new Error(`cancelSparkBatchJob failed ${r.status}: ${await r.text()}`);
-  }
+  if (!r.ok && r.status !== 200) throw statusError(`cancelSparkBatchJob failed ${r.status}: ${await r.text()}`, r.status);
 }
 
 // ============================================================
@@ -997,22 +997,24 @@ export async function submitLivyBatch(args: {
   const { poolName, code, kind = 'pyspark', jobName } = args;
 
   // 1) Create interactive session
-  const sessRes = await callDev(
-    `${livyPoolBase(poolName)}/sessions`,
-    {
-      method: 'POST',
-      body: JSON.stringify({
-        kind,
-        name: stampSparkName(jobName || `loom-session-${Date.now()}`),
-        driverMemory: '4g',
-        driverCores: 4,
-        executorMemory: '4g',
-        executorCores: 4,
-        numExecutors: 2,
-      }),
-    },
-  );
-  const sess = await jsonOrThrow<{ id: number; state: string; appInfo?: any }>(sessRes, `createLivySession(${poolName})`);
+  const sess = await withSparkLedger(poolName, 'session', async () => { // #5804 ledger
+    const sessRes = await callDev(
+      `${livyPoolBase(poolName)}/sessions`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          kind,
+          name: stampSparkName(jobName || `loom-session-${Date.now()}`),
+          driverMemory: '4g',
+          driverCores: 4,
+          executorMemory: '4g',
+          executorCores: 4,
+          numExecutors: 2,
+        }),
+      },
+    );
+    return jsonOrThrow<{ id: number; state: string; appInfo?: any }>(sessRes, `createLivySession(${poolName})`);
+  }, (id) => callDev(`${livyPoolBase(poolName)}/sessions/${id}`, { method: 'DELETE' }).then(ensureSessionDeleted));
 
   // 2) Poll session until 'idle' — Synapse Livy refuses statement submission
   //    while the session is in 'starting'/'busy'/'shutting_down' states.
@@ -1118,11 +1120,9 @@ export async function createLivySessionAsync(
     ...(sizing?.conf || {}),
   };
   request.conf = conf;
-  const r = await callDev(
-    `${livyPoolBase(poolName)}/sessions`,
-    { method: 'POST', body: JSON.stringify(request) },
-  );
-  const sess = await jsonOrThrow<{ id: number; state: string; appInfo?: any }>(r, `createLivySession(${poolName})`);
+  const sess = await withSparkLedger(poolName, 'session', async () => jsonOrThrow<{ id: number; state: string; appInfo?: any }>( // #5804 ledger
+    await callDev(`${livyPoolBase(poolName)}/sessions`, { method: 'POST', body: JSON.stringify(request) }), `createLivySession(${poolName})`,
+  ), (id) => callDev(`${livyPoolBase(poolName)}/sessions/${id}`, { method: 'DELETE' }).then(ensureSessionDeleted));
   return { ...sess, request };
 }
 
