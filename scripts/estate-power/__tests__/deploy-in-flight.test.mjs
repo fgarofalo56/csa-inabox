@@ -4,7 +4,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { classifyWorkflow, deployLanesFor, readDeploysInFlight, MAX_PAGES, IN_FLIGHT_STATUSES } from '../deploy-in-flight.mjs';
+import { classifyWorkflow, deployLanesFor, readDeploysInFlight, MAX_PAGES, IN_FLIGHT_STATUSES, STALE_QUEUED_HOURS } from '../deploy-in-flight.mjs';
 
 const COM_LOGIN = 'clientId: "${{ secrets.AZURE_CLIENT_ID }}"';
 const GOV_LOGIN = 'clientId: "${{ secrets.AZURE_GOV_CLIENT_ID }}"\n      environment: AzureUSGovernment';
@@ -86,7 +86,7 @@ function gh(pages) {
 test('read: the incident run (in_progress deploy-fiab-commercial) is returned; a run of an unwatched workflow is not', async () => {
   const fetchFn = gh({ in_progress: [{ total_count: 2, workflow_runs: [runOf(49703152891, 'deploy-fiab-commercial.yml', 'in_progress'), runOf(5, 'ci.yml', 'in_progress')] }] });
   const r = await readDeploysInFlight({ lanes: ['deploy-fiab-commercial.yml'], env: ENV, fetchFn });
-  assert.deepEqual(r, { ok: true, runs: [{ id: 49703152891, workflow: 'deploy-fiab-commercial.yml', status: 'in_progress' }] });
+  assert.deepEqual(r, { ok: true, runs: [{ id: 49703152891, workflow: 'deploy-fiab-commercial.yml', status: 'in_progress' }], stale: [] });
   assert.equal(fetchFn.calls[0].auth, 'Bearer ghs_SENTINEL', 'positive: the token was sent');
 });
 
@@ -128,4 +128,50 @@ test('read: no token, no repository, or no lanes is ok:false and makes no reques
   assert.equal((await readDeploysInFlight({ lanes: ['a.yml'], env: { GITHUB_TOKEN: 't' }, fetchFn })).ok, false);
   assert.equal((await readDeploysInFlight({ lanes: [], env: ENV, fetchFn })).ok, false);
   assert.equal(fetchFn.calls.length, 0);
+});
+
+// ── stale queued runs (ghost runs, 2026-12-17) ─────────────────────────────
+// Clock is injected; `at(h)` is a created_at that is exactly h hours before NOW.
+const NOW = Date.parse('2026-12-17T12:00:00Z');
+const at = (h) => new Date(NOW - h * 3600e3).toISOString();
+const withCreated = (id, file, status, createdAt) => ({ ...runOf(id, file, status), ...(createdAt === undefined ? {} : { created_at: createdAt }) });
+const readOne = (run, status) => readDeploysInFlight({
+  lanes: ['loom-dataplane-roll.yml'], env: ENV, now: NOW,
+  fetchFn: gh({ [status]: [{ total_count: 1, workflow_runs: [run] }] }),
+});
+
+test('stale: a queued run 7 h old is NOT in flight and is named in `stale` (fails if the filter is removed: runs would hold it)', async () => {
+  const r = await readOne(withCreated(47900596493, 'loom-dataplane-roll.yml', 'queued', at(7)), 'queued');
+  assert.deepEqual(r.runs, []);
+  assert.deepEqual(r.stale, [{ id: 47900596493, workflow: 'loom-dataplane-roll.yml', createdAt: at(7), ageHours: 7 }]);
+});
+
+test('stale: a queued run 5 h old still counts (fails if the cutoff is lowered below 5 h)', async () => {
+  const r = await readOne(withCreated(11, 'loom-dataplane-roll.yml', 'queued', at(5)), 'queued');
+  assert.deepEqual(r.runs, [{ id: 11, workflow: 'loom-dataplane-roll.yml', status: 'queued' }]);
+  assert.deepEqual(r.stale, []);
+});
+
+test('stale: an in_progress run 30 h old ALWAYS counts (fails if the age filter is applied to in_progress)', async () => {
+  const r = await readOne(withCreated(12, 'loom-dataplane-roll.yml', 'in_progress', at(30)), 'in_progress');
+  assert.deepEqual(r.runs, [{ id: 12, workflow: 'loom-dataplane-roll.yml', status: 'in_progress' }]);
+  assert.deepEqual(r.stale, []);
+});
+
+test('stale: a queued run with no created_at, or an unparseable one, COUNTS (fails if unknown age is treated as stale)', async () => {
+  for (const created of [undefined, 'not-a-date', null]) {
+    const r = await readOne(withCreated(13, 'loom-dataplane-roll.yml', 'queued', created), 'queued');
+    assert.deepEqual(r.runs.map((x) => x.id), [13], `created_at=${String(created)}`);
+    assert.deepEqual(r.stale, [], `created_at=${String(created)}`);
+  }
+});
+
+test('stale: the cutoff is strict, age > 6 h is stale; exactly 6 h counts, 6 h + 1 s is stale (fails if > becomes >= or the reverse)', async () => {
+  assert.equal(STALE_QUEUED_HOURS, 6);
+  const exact = await readOne(withCreated(14, 'loom-dataplane-roll.yml', 'queued', at(6)), 'queued');
+  assert.deepEqual(exact.runs.map((x) => x.id), [14], 'exactly 6 h is still in flight');
+  assert.deepEqual(exact.stale, []);
+  const over = await readOne(withCreated(15, 'loom-dataplane-roll.yml', 'queued', new Date(NOW - 6 * 3600e3 - 1000).toISOString()), 'queued');
+  assert.deepEqual(over.runs, []);
+  assert.deepEqual(over.stale.map((x) => x.id), [15], '6 h + 1 s is stale');
 });

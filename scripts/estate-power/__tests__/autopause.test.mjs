@@ -293,3 +293,13 @@ test('#5779 console reports the configured ADF absent => a ::warning:: names it,
   assert.match(out, /::warning::the console's configured Data Factory \(LOOM_ADF_NAME\) does not exist/);
   assert.ok(!out.includes('<evil>'), 'a non-allowlisted absent source name must not be printed');
 });
+
+test('stale queued run (47900596493, queued 10 days) does not block the pause, and the log NAMES it (fails if the filter is removed: SKIP deploy-in-flight; or if the log line is dropped)', async () => {
+  const ghost = { id: 47900596493, path: '.github/workflows/loom-dataplane-roll.yml', status: 'queued', created_at: new Date(NOW - 240 * 3600e3).toISOString() };
+  const h = harness({ githubFetch: ghRuns({ queued: [ghost] }) });
+  assert.equal(await h.run(), EXIT.OK);
+  const out = h.c.out.join('\n');
+  assert.doesNotMatch(out, /SKIP \(deploy-in-flight\)/);
+  assert.match(out, /ignoring 1 stale queued run\(s\) older than 6 h.*loom-dataplane-roll\.yml run 47900596493 \(queued 240 h\)/);
+  assert.equal(pauseCalls(h), 1, 'positive: the idle estate was paused once the ghost was ignored');
+});
