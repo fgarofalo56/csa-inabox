@@ -26,6 +26,16 @@
  * pages than MAX_PAGES, zero lanes derived) is {ok:false, reason}; the idle policy
  * turns that into a skip. A failed read is never "no deploy running".
  *
+ * STALE QUEUED RUNS. A `queued` run whose created_at is older than STALE_QUEUED_HOURS (6)
+ * has never started a job, so it is not touching the estate, and it is NOT in flight. It
+ * is returned in `stale` so the caller can name it. Measured 2026-12-17: loom-dataplane-roll
+ * run 47900596493 and deploy-loom-verify run 47899610809 sat `queued` with no jobs since
+ * 2026-12-07; GitHub refused cancel and force-cancel on both, so every hourly auto-pause
+ * skipped Commercial and the estate ran about 12 h after the deploy ended. `in_progress`
+ * runs ALWAYS count, whatever their age (a long deploy is real). A queued run whose
+ * created_at is missing or unparseable COUNTS (fail closed). The cutoff is strict:
+ * a queued run is stale only when its age is GREATER than 6 h; exactly 6 h still counts.
+ *
  * NOT COUNTED: status `waiting` (a run parked on an environment approval). A Gov run
  * can sit there for days (the deploy-fiab-gcch note in estate-idle-autopause.yml);
  * counting it would keep the estate up, billing, until someone noticed.
@@ -39,6 +49,8 @@ export const WORKFLOWS_DIR = '.github/workflows';
 /** The run statuses that mean "this deploy is, or is about to be, touching the estate". */
 export const IN_FLIGHT_STATUSES = Object.freeze(['in_progress', 'queued']);
 export const MAX_PAGES = 5;
+/** A queued run older than this never started a job; it is a ghost, not a deploy. */
+export const STALE_QUEUED_HOURS = 6;
 const PER_PAGE = 100;
 
 export const MUTATION = /\baz\s+deployment\s+(?:sub|group|mg|tenant)\s+create\b|\baz\s+containerapp\s+(?:update|create|up)\b|\baz\s+containerapp\s+revision\s+restart\b|\baz\s+containerapp\s+job\s+(?:update|create)\b|\baz\s+acr\s+build\b|\baz\s+acr\s+task\s+run\b|\bdocker\s+push\b|\bazure\/arm-deploy@/i;
@@ -104,9 +116,10 @@ const laneOf = (run) => path.posix.basename(String(run?.path ?? '').split('@')[0
 
 /**
  * Queued or in-progress runs of `lanes` in this repository.
- * @returns {Promise<{ok:true, runs:Array<{id:number, workflow:string, status:string}>} | {ok:false, reason:string}>}
+ * Stale queued runs (see header) are returned in `stale`, not `runs`.
+ * @returns {Promise<{ok:true, runs:Array<{id:number, workflow:string, status:string}>, stale:Array<{id:number, workflow:string, createdAt:string, ageHours:number}>} | {ok:false, reason:string}>}
  */
-export async function readDeploysInFlight({ lanes, env = process.env, fetchFn = globalThis.fetch }) {
+export async function readDeploysInFlight({ lanes, env = process.env, fetchFn = globalThis.fetch, now = Date.now() }) {
   if (!Array.isArray(lanes) || lanes.length === 0) return { ok: false, reason: 'no deploy lanes were established for this boundary' };
   const token = env.GITHUB_TOKEN || env.GH_TOKEN;
   const repo = env.GITHUB_REPOSITORY;
@@ -115,6 +128,7 @@ export async function readDeploysInFlight({ lanes, env = process.env, fetchFn = 
   const api = String(env.GITHUB_API_URL || 'https://api.github.com').replace(/\/+$/, '');
   const wanted = new Set(lanes);
   const runs = [];
+  const stale = [];
   for (const status of IN_FLIGHT_STATUSES) {
     let seen = 0;
     for (let page = 1; ; page += 1) {
@@ -137,11 +151,21 @@ export async function readDeploysInFlight({ lanes, env = process.env, fetchFn = 
         return { ok: false, reason: `listing ${status} workflow runs returned no workflow_runs array / total_count` };
       }
       for (const r of json.workflow_runs) {
-        if (wanted.has(laneOf(r))) runs.push({ id: r.id, workflow: laneOf(r), status: String(r.status ?? status) });
+        if (!wanted.has(laneOf(r))) continue;
+        const runStatus = String(r.status ?? status);
+        if (runStatus === 'queued') {
+          const created = typeof r.created_at === 'string' ? Date.parse(r.created_at) : NaN;
+          const ageHours = (now - created) / 3600e3;
+          if (Number.isFinite(ageHours) && ageHours > STALE_QUEUED_HOURS) {
+            stale.push({ id: r.id, workflow: laneOf(r), createdAt: r.created_at, ageHours: Math.round(ageHours * 10) / 10 });
+            continue;
+          }
+        }
+        runs.push({ id: r.id, workflow: laneOf(r), status: runStatus });
       }
       seen += json.workflow_runs.length;
       if (json.workflow_runs.length === 0 || seen >= json.total_count) break;
     }
   }
-  return { ok: true, runs };
+  return { ok: true, runs, stale };
 }
