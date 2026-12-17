@@ -136,6 +136,20 @@ export const LIVY_MAX_PAGE_SIZE = 20;
  */
 export const LIVY_MAX_WALK_PAGES = 10;
 
+/**
+ * Pages a `walkRecentBatches(limit)` needs to REACH its `limit` newest rows when
+ * the list is navigable by `total`: the head probe, the tail probe (one page,
+ * which is also the first page collected on an ascending list), then the
+ * remaining `ceil(limit / pageSize) - 1` pages, i.e. `ceil(limit / pageSize) + 1`.
+ * The default `LIVY_MAX_WALK_PAGES` (10) is one short of that for `limit` 200,
+ * so a caller asking for that many rows must size `maxPages` from here or its
+ * walk is truncated by arithmetic on any pool holding more than ~180 batches.
+ */
+export function pagesForRecentWindow(limit: number): number {
+  const want = Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : LIVY_MAX_PAGE_SIZE;
+  return Math.max(LIVY_MAX_WALK_PAGES, Math.ceil(want / LIVY_MAX_PAGE_SIZE) + 1);
+}
+
 /** Clamp a requested page size into [1, LIVY_MAX_PAGE_SIZE] for one Livy request. */
 export function clampLivyPageSize(size: number): number {
   const n = Number.isFinite(size) ? Math.floor(size) : LIVY_MAX_PAGE_SIZE;

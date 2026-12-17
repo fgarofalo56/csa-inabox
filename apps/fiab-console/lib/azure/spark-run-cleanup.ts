@@ -5,6 +5,16 @@
 import { listSparkPools, cancelSparkBatchJob, listRecentSparkBatchJobs } from '@/lib/azure/synapse-dev-client';
 import { listLivySessionsResult, killLivySession } from '@/lib/azure/synapse-livy-client';
 import { sparkNameBelongsToRun } from '@/lib/azure/spark-run-marker';
+import { pagesForRecentWindow } from '@/lib/azure/livy-batch-paging';
+
+/**
+ * How many of the pool's newest batches the clean-up inspects. The page budget
+ * is sized from it: the walk's default 10-page cap is one short of 200 rows,
+ * which truncated every census on a pool past ~180 batches
+ * (loom-roll-and-validate 50084999747, 50094292561). A pool still too big for
+ * this budget stays `incomplete` and fails the clean-up.
+ */
+const RECENT_BATCH_WINDOW = 200;
 
 const TERMINAL = new Set(['dead', 'killed', 'error', 'success', 'failed', 'cancelled', 'succeeded']);
 
@@ -39,7 +49,7 @@ export async function cancelUatRunSparkWork(tag: string): Promise<UatSparkCleanu
       out.errors.push(`sessions ${pool}: ${e?.message || String(e)}`);
     }
     try {
-      const recent = await listRecentSparkBatchJobs(pool, 200);
+      const recent = await listRecentSparkBatchJobs(pool, RECENT_BATCH_WINDOW, { maxPages: pagesForRecentWindow(RECENT_BATCH_WINDOW) });
       if (recent.truncatedBy) out.incomplete = true;
       for (const b of recent.sessions) {
         if (!sparkNameBelongsToRun(b.name, tag)) continue;
