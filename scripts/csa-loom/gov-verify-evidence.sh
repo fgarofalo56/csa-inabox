@@ -102,6 +102,13 @@ if ! command -v python >/dev/null 2>&1 && ! command -v python3 >/dev/null 2>&1; 
 elif ! command -v az >/dev/null 2>&1; then
   DET_STATUS="SKIPPED (az CLI not on PATH; bicep build unavailable)"
   echo -e "${YELLOW}  az CLI not found — bicep build tests are skipped (needs_az).${NC}"
+elif ! "$(command -v python || command -v python3)" -c 'import pytest' 2>/tmp/gov-pytest-probe.err; then
+  # pytest is not importable, so the tests cannot run at all. Say exactly that:
+  # recording it as FAIL ("tests reported failures") claimed a test result that
+  # never existed (deploy-integrity R7; measured on GCC-High run 49959031773,
+  # where the log was "/usr/bin/python: No module named pytest").
+  DET_STATUS="SKIPPED (pytest not importable on this runner: $(tail -1 /tmp/gov-pytest-probe.err))"
+  echo -e "${YELLOW}  pytest is not installed for $(command -v python || command -v python3); deterministic tests NOT run.${NC}"
 else
   PY="$(command -v python || command -v python3)"
   if "$PY" -m pytest -ra "$BICEP_TESTS" \
