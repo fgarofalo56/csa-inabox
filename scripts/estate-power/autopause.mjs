@@ -22,7 +22,7 @@ import { acquireToken, assertBoundary, defaultSpawn, sanitizeLine, scrub } from 
 import { callConsole, endpointUrl, EXIT, runPower } from './estate-power.mjs';
 import { decideIdlePause } from './idle-policy.mjs';
 import { discoverActivityTargets, readRecentPipelineRuns } from './read-activity.mjs';
-import { deployLanesFor, readDeploysInFlight } from './deploy-in-flight.mjs';
+import { deployLanesFor, readDeploysInFlight, STALE_QUEUED_HOURS } from './deploy-in-flight.mjs';
 import { classifyPauseDeclaration, PAUSE_DECLARATION_PATH } from '../ci/_estate-pause-declaration.mjs';
 
 const stdoutSink = (s) => process.stdout.write(`${s}\n`);
@@ -131,10 +131,13 @@ export async function runAutopause({ boundary, dryRun = false }, deps = {}) {
   if (ghToken) secrets.push(ghToken);
   const lanes = (deps.deployLanes ?? deployLanesFor)(boundary);
   const deploys = lanes.ok
-    ? await readDeploysInFlight({ lanes: lanes.files, env, fetchFn: deps.githubFetch ?? globalThis.fetch })
+    ? await readDeploysInFlight({ lanes: lanes.files, env, fetchFn: deps.githubFetch ?? globalThis.fetch, now: deps.now ? Number(new Date(deps.now())) : Date.now() })
     : lanes;
   if (deploys.ok) out(`deploy lanes: ${lanes.files.length} workflow(s) watched for ${boundary}; ${deploys.runs.length} run(s) queued or in progress`);
   else out(`::warning::deploy-in-flight not established: ${sanitizeLine(scrub(deploys.reason, secrets))}`);
+  if (deploys.ok && deploys.stale?.length) {
+    out(sanitizeLine(`::warning::ignoring ${deploys.stale.length} stale queued run(s) older than ${STALE_QUEUED_HOURS} h (never started a job): ${deploys.stale.map((x) => `${x.workflow} run ${x.id} (queued ${x.ageHours} h)`).join(', ')}`));
+  }
 
   // Prefer the console's SERVER-SIDE read: the runner cannot reach a private
   // Synapse endpoint (PublicNetworkAccessDenied, run 39242926745). Fall back to

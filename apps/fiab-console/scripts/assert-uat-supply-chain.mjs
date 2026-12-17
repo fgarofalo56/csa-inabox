@@ -39,11 +39,33 @@ import path from 'node:path';
 export const MIN_TAR = [7, 5, 19];
 
 /**
+ * Minimum cross-spawn that carries the CVE-2026-137199 fix. pnpm vendors its
+ * own copy at pnpm/dist/node_modules/cross-spawn; the 2026-12-16 scan of this
+ * image (run 49963978619, "Build loom-uat via Docker push") found 7.0.6 there,
+ * in pnpm 10.34.5 (and 10.34.8 vendors the same).
+ */
+export const MIN_CROSS_SPAWN = [7, 1, 0];
+
+/**
  * @param {string} version e.g. "7.5.19"
  * @param {number[]} [min]
  * @returns {boolean} true when version >= min
  */
 export function tarVersionIsPatched(version, min = MIN_TAR) {
+  return versionAtLeast(version, min);
+}
+
+/**
+ * @param {string} version e.g. "7.1.2"
+ * @param {number[]} [min]
+ * @returns {boolean} true when version >= min
+ */
+export function crossSpawnVersionIsPatched(version, min = MIN_CROSS_SPAWN) {
+  return versionAtLeast(version, min);
+}
+
+/** Strict x.y.z comparison; anything unparseable is NOT at least min. */
+function versionAtLeast(version, min) {
   const got = String(version)
     .split('.')
     .map((p) => Number.parseInt(p, 10));
@@ -89,11 +111,15 @@ export function findVendoredNpmTar(root, io = { readdirSync }) {
 /**
  * @param {string} root global node_modules root (`npm root -g`)
  * @param {{readFileSync?: typeof readFileSync, readdirSync?: typeof readdirSync}} [io]
- * @returns {{ok: true, tar: string} | {ok: false, error: string}}
+ * @returns {{ok: true, tar: string, crossSpawn: string} | {ok: false, error: string}}
  */
 export function assertSupplyChain(root, io = {}) {
   const rf = io.readFileSync || readFileSync;
   const pnpmTarJson = path.posix.join(root, 'pnpm/dist/node_modules/tar/package.json');
+  const pnpmCrossSpawnJson = path.posix.join(
+    root,
+    'pnpm/dist/node_modules/cross-spawn/package.json',
+  );
 
   let tar;
   try {
@@ -120,6 +146,30 @@ export function assertSupplyChain(root, io = {}) {
     };
   }
 
+  let crossSpawn;
+  try {
+    crossSpawn = JSON.parse(rf(pnpmCrossSpawnJson, 'utf8')).version;
+  } catch (e) {
+    return {
+      ok: false,
+      error:
+        `cannot read pnpm's vendored cross-spawn at ${pnpmCrossSpawnJson} ` +
+        `(${e?.message || e}). pnpm's dist layout changed — re-derive the path ` +
+        `and re-verify against CVE-2026-137199 before trusting this image.`,
+    };
+  }
+
+  if (!crossSpawnVersionIsPatched(crossSpawn)) {
+    return {
+      ok: false,
+      error:
+        `pnpm vendors cross-spawn ${crossSpawn}, below ${MIN_CROSS_SPAWN.join('.')} ` +
+        `(CVE-2026-137199). Raise PNPM_VERSION in Dockerfile.uat — verified ` +
+        `against registry.npmjs.org: pnpm 10.34.5 and 10.34.8 -> 7.0.6, ` +
+        `10.34.10 -> 7.1.2.`,
+    };
+  }
+
   const offenders = findVendoredNpmTar(root, io.readdirSync ? io : { readdirSync });
   if (offenders.length) {
     return {
@@ -130,7 +180,7 @@ export function assertSupplyChain(root, io = {}) {
     };
   }
 
-  return { ok: true, tar };
+  return { ok: true, tar, crossSpawn };
 }
 
 const isMain =
@@ -148,6 +198,6 @@ if (isMain) {
     process.exit(1);
   }
   console.log(
-    `SC1 ok: pnpm vendors node-tar ${result.tar} (>= ${MIN_TAR.join('.')}); npm removed from the image.`,
+    `SC1 ok: pnpm vendors node-tar ${result.tar} (>= ${MIN_TAR.join('.')}), cross-spawn ${result.crossSpawn} (>= ${MIN_CROSS_SPAWN.join('.')}); npm removed from the image.`,
   );
 }

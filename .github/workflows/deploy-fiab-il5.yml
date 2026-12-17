@@ -703,6 +703,9 @@ jobs:
         # until the in-repo AKS workload deployment for the Loom apps lands.
         # Never fails the job (|| true) — the receipt is evidence, not a gate.
         run: |
+          # Evidence 1 runs pytest; the runner image does not ship it. Without this
+          # install the deterministic ARM tests never ran (GCC-High run 49959031773).
+          python -m pip install --quiet 'pytest>=7.0.0,<10.0.0'
           bash scripts/csa-loom/gov-verify-evidence.sh \
             --boundary il5 --live \
             --out "$RUNNER_TEMP/gov-verify-receipt-il5-${{ github.run_id }}.txt" || true

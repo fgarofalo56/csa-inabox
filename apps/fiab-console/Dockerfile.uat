@@ -33,7 +33,11 @@ FROM mcr.microsoft.com/playwright:v1.48.0-jammy
 # That second one is why "bump the Playwright base to a tag with a newer npm"
 # is NOT the fix: pnpm vendors its own. Verified against the published
 # tarballs on registry.npmjs.org — pnpm 9.15.9 vendors tar 6.2.1, pnpm 10.34.5
-# vendors 7.5.19, pnpm 11.20.0 vendors 7.5.22. pnpm 10 is the right step: it
+# vendors 7.5.19, pnpm 10.34.10 vendors 7.5.24, pnpm 11.20.0 vendors 7.5.22.
+#
+# cross-spawn (CVE-2026-137199, fixed >= 7.1.0) is vendored the same way:
+# pnpm 10.34.5 and 10.34.8 vendor 7.0.6, pnpm 10.34.10 vendors 7.1.2 (run
+# 49963978619 found 7.0.6). Hence PNPM_VERSION=10.34.10. pnpm 10 is the right step: it
 # reads this project's `lockfileVersion: '9.0'` natively AND still honours
 # `pnpm.overrides` in package.json (pnpm 11 is the release that stopped, per
 # apps/fiab-console/pnpm-workspace.yaml), so the CVE-floor overrides keep
@@ -47,7 +51,7 @@ FROM mcr.microsoft.com/playwright:v1.48.0-jammy
 # Every step below is ASSERTED. A layout change upstream must fail the build
 # loudly — "I could not find the vulnerable file" is not the same as "it is
 # gone", and silently shipping the CVE is how this gate stops measuring.
-ARG PNPM_VERSION=10.34.5
+ARG PNPM_VERSION=10.34.10
 COPY scripts/assert-uat-supply-chain.mjs /tmp/assert-uat-supply-chain.mjs
 RUN set -eu; \
     NODE_MODULES_ROOT="$(npm root -g)"; \

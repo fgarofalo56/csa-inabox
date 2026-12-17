@@ -93,7 +93,7 @@
       "brace-expansion@1": ">=1.1.21 <2",
       "brace-expansion@2": ">=2.1.7 <3",
       "brace-expansion@5": ">=5.0.12 <6",
-      "vite": "^7.3.7",
+      "vite": "^7.3.8",
       "browserslist": ">=4.28.7",
       "dompurify": ">=3.5.1 <4"
     }
