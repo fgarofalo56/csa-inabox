@@ -202,3 +202,13 @@ export async function withSparkLedger<T extends { id: number }>(
   }
   return created;
 }
+
+/** An Error carrying the HTTP status, so callers can tell a 404 (already gone) from a failure. */
+export function statusError(message: string, status: number): Error & { status: number } {
+  return Object.assign(new Error(message), { status });
+}
+
+/** Undo for a just-created Livy session: the DELETE response must be OK or 404 (already gone), else throw. */
+export async function ensureSessionDeleted(r: Response): Promise<void> {
+  if (!r.ok && r.status !== 404) throw statusError(`deleteLivySession failed ${r.status}: ${await r.text()}`, r.status);
+}

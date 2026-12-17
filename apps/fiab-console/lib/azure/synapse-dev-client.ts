@@ -16,7 +16,7 @@
  */
 
 import { stampSparkName } from '@/lib/azure/spark-run-marker';
-import { withSparkLedger } from '@/lib/azure/spark-run-ledger';
+import { withSparkLedger, statusError, ensureSessionDeleted } from '@/lib/azure/spark-run-ledger';
 import { armCountedFetch } from '@/lib/azure/arm-counted-fetch';
 import { assertEstateAllowsWake } from '@/lib/estate/estate-wake-guard';
 import {
@@ -525,11 +525,9 @@ export async function submitSparkBatchJob(
 ): Promise<SparkBatchJob> {
   // #5691: a tagged run's batches carry its name suffix (spark-run-marker).
   const body = JSON.stringify(typeof job?.name === 'string' ? { ...job, name: stampSparkName(job.name) } : job);
-  // #5804: a tagged run records the batch in its ledger (no-op when untagged).
-  return withSparkLedger(poolName, 'batch', async () => {
-    const r = await callDev(`${livyPoolBase(poolName)}/batches?detailed=true`, { method: 'POST', body });
-    return jsonOrThrow<SparkBatchJob>(r, `submitSparkBatchJob(${poolName})`);
-  }, (id) => cancelSparkBatchJob(poolName, id));
+  return withSparkLedger(poolName, 'batch', async () => jsonOrThrow<SparkBatchJob>( // #5804 ledger
+    await callDev(`${livyPoolBase(poolName)}/batches?detailed=true`, { method: 'POST', body }), `submitSparkBatchJob(${poolName})`,
+  ), (id) => cancelSparkBatchJob(poolName, id));
 }
 
 /**
@@ -591,24 +589,12 @@ export async function getSparkBatchJob(poolName: string, batchId: number): Promi
   return jsonOrThrow<SparkBatchJob>(r, `getSparkBatchJob(${poolName},${batchId})`);
 }
 
-/** DELETE a Livy session; 404 = already gone. Used to undo a creation whose ledger write failed (#5804). */
-async function deleteLivySessionDev(poolName: string, sessionId: number): Promise<void> {
-  const r = await callDev(`${livyPoolBase(poolName)}/sessions/${sessionId}`, { method: 'DELETE' });
-  if (!r.ok && r.status !== 404) {
-    throw new Error(`deleteLivySession failed ${r.status}: ${await r.text()}`);
-  }
-}
-
 export async function cancelSparkBatchJob(poolName: string, batchId: number): Promise<void> {
   const r = await callDev(
     `${livyPoolBase(poolName)}/batches/${batchId}`,
     { method: 'DELETE' },
   );
-  if (!r.ok && r.status !== 200) {
-    const err = new Error(`cancelSparkBatchJob failed ${r.status}: ${await r.text()}`) as Error & { status?: number };
-    err.status = r.status;
-    throw err;
-  }
+  if (!r.ok && r.status !== 200) throw statusError(`cancelSparkBatchJob failed ${r.status}: ${await r.text()}`, r.status);
 }
 
 // ============================================================
@@ -1011,8 +997,7 @@ export async function submitLivyBatch(args: {
   const { poolName, code, kind = 'pyspark', jobName } = args;
 
   // 1) Create interactive session
-  // #5804: a tagged run records the session in its ledger (no-op when untagged).
-  const sess = await withSparkLedger(poolName, 'session', async () => {
+  const sess = await withSparkLedger(poolName, 'session', async () => { // #5804 ledger
     const sessRes = await callDev(
       `${livyPoolBase(poolName)}/sessions`,
       {
@@ -1029,7 +1014,7 @@ export async function submitLivyBatch(args: {
       },
     );
     return jsonOrThrow<{ id: number; state: string; appInfo?: any }>(sessRes, `createLivySession(${poolName})`);
-  }, (id) => deleteLivySessionDev(poolName, id));
+  }, (id) => callDev(`${livyPoolBase(poolName)}/sessions/${id}`, { method: 'DELETE' }).then(ensureSessionDeleted));
 
   // 2) Poll session until 'idle' — Synapse Livy refuses statement submission
   //    while the session is in 'starting'/'busy'/'shutting_down' states.
@@ -1135,14 +1120,9 @@ export async function createLivySessionAsync(
     ...(sizing?.conf || {}),
   };
   request.conf = conf;
-  // #5804: a tagged run records the session in its ledger (no-op when untagged).
-  const sess = await withSparkLedger(poolName, 'session', async () => {
-    const r = await callDev(
-      `${livyPoolBase(poolName)}/sessions`,
-      { method: 'POST', body: JSON.stringify(request) },
-    );
-    return jsonOrThrow<{ id: number; state: string; appInfo?: any }>(r, `createLivySession(${poolName})`);
-  }, (id) => deleteLivySessionDev(poolName, id));
+  const sess = await withSparkLedger(poolName, 'session', async () => jsonOrThrow<{ id: number; state: string; appInfo?: any }>( // #5804 ledger
+    await callDev(`${livyPoolBase(poolName)}/sessions`, { method: 'POST', body: JSON.stringify(request) }), `createLivySession(${poolName})`,
+  ), (id) => callDev(`${livyPoolBase(poolName)}/sessions/${id}`, { method: 'DELETE' }).then(ensureSessionDeleted));
   return { ...sess, request };
 }
 
