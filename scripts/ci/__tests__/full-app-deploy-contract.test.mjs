@@ -366,3 +366,22 @@ test('assertSupplyChain treats an UNREADABLE layout as a failure, not a pass', (
   assert.match(r.error, /cannot read pnpm/);
   assert.match(r.error, /layout changed/);
 });
+
+// Jobs that run after the roll must carry a status function in `if:`. Without
+// one GitHub applies an implicit success() over EVERY upstream job, so a failed
+// build leg for a non-roll-blocking image (loom-uat) skipped the post-deploy
+// bootstrap on run 49963978619 although the roll succeeded. The value that
+// breaks this: deleting `!cancelled() &&` from post-deploy-bootstrap's `if:`.
+test('every job gated on the roll result carries a status function in its if:', async () => {
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync(new URL('../../../.github/workflows/full-app-deploy-commercial.yml', import.meta.url), 'utf8');
+  const jobs = ['post-deploy-bootstrap', 'publish-dlz-template', 'post-deploy-evals'];
+  for (const job of jobs) {
+    const block = parseJobBlock(src, job);
+    assert.ok(block, `job ${job} not found in the workflow`);
+    const ifLine = block.split(/\r?\n/).find((l) => /^ {4}if:/.test(l));
+    assert.ok(ifLine, `job ${job} has no if: line`);
+    assert.match(ifLine, /needs\.redeploy-with-apps\.result == 'success'/, `job ${job} no longer gates on the roll`);
+    assert.match(ifLine, /!cancelled\(\)|always\(\)/, `job ${job} if: has no status function: ${ifLine.trim()}`);
+  }
+});

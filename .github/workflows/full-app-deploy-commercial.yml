@@ -1300,7 +1300,11 @@ jobs:
   post-deploy-bootstrap:
     name: Post-deploy bootstrap (Commercial)
     needs: [resolve, redeploy-with-apps]
-    if: ${{ inputs.enable_apps_after && needs.redeploy-with-apps.result == 'success' }}
+    # !cancelled(): with no status function GitHub applies an implicit success(),
+    # which checks EVERY upstream job, not just `needs`. A failed build leg for an
+    # image that does not block the roll (loom-uat) therefore skipped this job even
+    # though the roll succeeded (run 49963978619, 2026-12-17).
+    if: ${{ !cancelled() && inputs.enable_apps_after && needs.redeploy-with-apps.result == 'success' }}
     uses: ./.github/workflows/csa-loom-post-deploy-bootstrap.yml
     secrets: inherit
     with:
