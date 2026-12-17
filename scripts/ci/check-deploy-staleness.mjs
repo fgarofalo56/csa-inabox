@@ -181,7 +181,10 @@ export const WATCHED = [
       'scripts/ci/resolve-automation-oid.mjs',
       'scripts/ci/_azure-redact.mjs',
       'scripts/csa-loom/bootstrap-weave-pg.sh',
-      // The SCIM step's 409 branch (lookup + entitlement PATCH) runs through this script.
+      // #5748 — the SCIM step runs in-VNet through this driver, which ships the
+      // container script and the 409 branch (lookup + entitlement PATCH) into the job.
+      'scripts/csa-loom/databricks-scim-invnet-job.sh',
+      'scripts/csa-loom/databricks-scim-container.sh',
       'scripts/csa-loom/databricks-scim-patch-existing-sp.sh',
       'scripts/csa-loom/dataverse-add-appuser.sh',
       'scripts/csa-loom/enable-all-diagnostics.sh',
