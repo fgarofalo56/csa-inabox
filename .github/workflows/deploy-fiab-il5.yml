@@ -1154,7 +1154,10 @@ jobs:
   post-deploy-bootstrap:
     name: Post-deploy bootstrap (IL5)
     needs: deploy-validate
-    if: ${{ inputs.run_mode == 'full' && inputs.topology != 'dlz-attach' && needs.deploy-validate.result == 'success' }}
+    # OFF IN IL5 UNTIL THE BOOTSTRAP IS GOV-SAFE (#5781): the same reusable
+    # bootstrap still calls Commercial Graph / Power Platform / AI Search hosts
+    # in several steps (listed in #5781). Remove `false &&` once they are fixed.
+    if: ${{ false && inputs.run_mode == 'full' && inputs.topology != 'dlz-attach' && needs.deploy-validate.result == 'success' }}
     uses: ./.github/workflows/csa-loom-post-deploy-bootstrap.yml
     secrets: inherit
     with:
