@@ -287,7 +287,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `admin/load-sample-data/route.ts` | POST | admin |  | ADX, ARM, Cosmos, Managed Identity |
 | `admin/mcp-servers/bridge/route.ts` | GET | admin |  | Cosmos |
 | `admin/mcp-servers/builtin/route.ts` | GET | admin |  | — |
-| `admin/mcp-servers/deploy/route.ts` | GET POST | admin | ● | ADLS, ARM, Azure Monitor, Container Apps, Cosmos, Fabric, Key Vault, Microsoft Graph, Power BI |
+| `admin/mcp-servers/deploy/route.ts` | GET POST | admin | ● | ADLS, ARM, Azure Monitor, Azure Storage, Container Apps, Cosmos, Fabric, Key Vault, Microsoft Graph, Power BI |
 | `admin/mcp-servers/deployed/status/route.ts` | GET | admin |  | ARM, Container Apps, Cosmos |
 | `admin/mcp-servers/deployed/teardown/route.ts` | DELETE | admin |  | ARM, Azure Monitor, Container Apps, Cosmos, Key Vault |
 | `admin/mcp-servers/ms-remote/config/route.ts` | GET PUT | admin |  | AI Foundry, ARM, Cosmos, Dataverse, Fabric, Microsoft Graph, Microsoft Sentinel, Power BI |
@@ -2988,7 +2988,7 @@ caps the NUMBER of cuts at three; it does not bound what one cut can hide.
 | `apps/fiab-console/lib/azure/cloud-endpoints-graph.ts` | Microsoft Graph |
 | `apps/fiab-console/lib/azure/cloud-endpoints.ts` | AAS, ADF, ADLS, ADX, AI Search, AML, ARM, App Configuration, Azure AI Services, Azure DevOps, Azure Monitor, Azure OpenAI, Azure SQL, Azure Storage, Batch, Cosmos, Event Hubs / Service Bus, Key Vault, Log Analytics, Logic Apps, Power Automate, Power BI, Power Platform, Synapse SQL |
 | `apps/fiab-console/lib/azure/connection-probe.ts` | ADX |
-| `apps/fiab-console/lib/azure/container-apps-arm-client.ts` | Container Apps |
+| `apps/fiab-console/lib/azure/container-apps-arm-client.ts` | Azure Storage, Container Apps |
 | `apps/fiab-console/lib/azure/copilot-orchestrator.ts` | Azure Monitor, Azure OpenAI |
 | `apps/fiab-console/lib/azure/copilot-personas-notebook.ts` | Azure OpenAI |
 | `apps/fiab-console/lib/azure/copilot-personas.ts` | ADX, Azure Monitor, Synapse |

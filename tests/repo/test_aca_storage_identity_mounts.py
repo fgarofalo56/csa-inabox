@@ -91,7 +91,8 @@ GOV_SIDE = ("gcc.bicepparam", "gcc-high.bicepparam", "il5.bicepparam", "dod.bice
 
 
 def _template() -> dict[str, Any]:
-    return json.loads(COMPILED.read_text(encoding="utf-8"))
+    tpl: dict[str, Any] = json.loads(COMPILED.read_text(encoding="utf-8"))
+    return tpl
 
 
 def _resources(tpl: dict[str, Any]) -> Iterator[tuple[str, dict[str, Any]]]:
@@ -109,7 +110,8 @@ def _deployment(tpl: dict[str, Any], symbol: str) -> dict[str, Any]:
 
 
 def _nested(tpl: dict[str, Any], symbol: str) -> dict[str, Any]:
-    return _deployment(tpl, symbol)["properties"]["template"]
+    nested: dict[str, Any] = _deployment(tpl, symbol)["properties"]["template"]
+    return nested
 
 
 def _gate(r: dict[str, Any]) -> bool | None:
