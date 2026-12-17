@@ -372,7 +372,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `admin/spark/chaos/route.ts` | POST | admin | ● | ARM, Cosmos, Resource Graph, Synapse |
 | `admin/spark/health/route.ts` | GET | admin | ● | ADX, ARM, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics, Resource Graph, Synapse |
 | `admin/spark/recover/route.ts` | GET POST | admin | ● | ADX, ARM, Azure Cache for Redis, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics, Resource Graph, Synapse |
-| `admin/spark/uat-cleanup/route.ts` | POST | admin |  | ARM, Cosmos, Resource Graph, Synapse |
+| `admin/spark/uat-cleanup/route.ts` | POST | admin |  | ARM, Cosmos, Synapse |
 | `admin/synthetic-runs/route.ts` | GET | admin | ● | Azure Storage, Cosmos |
 | `admin/tenant-settings/groups/route.ts` | GET | admin | ● | Microsoft Graph |
 | `admin/tenant-settings/route.ts` | GET PUT | admin |  | ADLS, ARM, Azure Monitor, Cosmos, Microsoft Graph |
