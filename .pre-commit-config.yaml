@@ -106,6 +106,16 @@ repos:
     rev: v1.15.0
     hooks:
       - id: mypy
-        additional_dependencies: [types-cachetools]
+        additional_dependencies:
+          - types-cachetools
+          - "PyJWT>=2.8.0,<3.0.0"
+          - "tenacity>=8.2.0,<10.0.0"
+          - "openai>=1.0.0,<4.0.0"
+          - "azure-identity>=1.17.0,<2.0.0"
+          - "pydantic>=2.7.0,<3.0.0"
+          - "pydantic-settings>=2.3.0,<3.0.0"
+          - "pytest>=8.0.0"
+          - "types-PyYAML>=6.0,<7.0"
+          - "types-requests>=2.31.0,<3.0.0"
         args: [--config-file=pyproject.toml]
         pass_filenames: false
