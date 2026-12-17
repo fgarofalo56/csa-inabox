@@ -27,6 +27,8 @@ import {
   findVendoredNpmTar,
   assertSupplyChain,
   MIN_TAR,
+  MIN_CROSS_SPAWN,
+  crossSpawnVersionIsPatched,
 } from '../../../apps/fiab-console/scripts/assert-uat-supply-chain.mjs';
 
 // The workflow is CRLF in a Windows checkout and LF on a hosted runner. A
@@ -268,22 +270,68 @@ test('findVendoredNpmTar returns nothing once npm is removed', () => {
 
 const ROOT = '/usr/lib/node_modules';
 const PNPM_TAR = `${ROOT}/pnpm/dist/node_modules/tar/package.json`;
+const PNPM_CROSS_SPAWN = `${ROOT}/pnpm/dist/node_modules/cross-spawn/package.json`;
 const cleanTree = { [ROOT]: ['pnpm'], [`${ROOT}/pnpm`]: [] };
 
-test('assertSupplyChain passes on pnpm 10 + npm removed', () => {
+/** Reader serving tar + cross-spawn versions; any other path throws ENOENT. */
+function fakeRead({ tar = '7.5.24', crossSpawn = '7.1.2' } = {}) {
+  return (p) => {
+    if (p === PNPM_TAR) return JSON.stringify({ version: tar });
+    if (p === PNPM_CROSS_SPAWN) {
+      if (crossSpawn === null) throw new Error(`ENOENT: ${p}`);
+      return JSON.stringify({ version: crossSpawn });
+    }
+    throw new Error(`unexpected read ${p}`);
+  };
+}
+
+test('MIN_CROSS_SPAWN is the CVE-2026-137199 fixed version', () => {
+  assert.deepEqual(MIN_CROSS_SPAWN, [7, 1, 0]);
+});
+
+test('crossSpawnVersionIsPatched is exact at the boundary', () => {
+  // 7.0.6 is what run 49963978619 found in pnpm 10.34.5's dist; 7.1.2 is 10.34.10's.
+  assert.equal(crossSpawnVersionIsPatched('7.0.6'), false);
+  assert.equal(crossSpawnVersionIsPatched('7.0.99'), false);
+  assert.equal(crossSpawnVersionIsPatched('7.1.0'), true);
+  assert.equal(crossSpawnVersionIsPatched('7.1.2'), true);
+  assert.equal(crossSpawnVersionIsPatched('8.0.0'), true);
+  assert.equal(crossSpawnVersionIsPatched('6.9.9'), false);
+  assert.equal(crossSpawnVersionIsPatched('nonsense'), false);
+});
+
+test('assertSupplyChain passes on pnpm 10.34.10 + npm removed', () => {
   const r = assertSupplyChain(ROOT, {
-    readFileSync: (p) => {
-      assert.equal(p, PNPM_TAR);
-      return JSON.stringify({ version: '7.5.19' });
-    },
+    readFileSync: fakeRead(),
     readdirSync: fakeReaddir(cleanTree),
   });
-  assert.deepEqual(r, { ok: true, tar: '7.5.19' });
+  assert.deepEqual(r, { ok: true, tar: '7.5.24', crossSpawn: '7.1.2' });
+});
+
+test('assertSupplyChain FAILS on the vendored cross-spawn 7.0.6 (run 49963978619)', () => {
+  // Breaks on: cross-spawn 7.0.6 with an otherwise-clean tar and npm removed.
+  const r = assertSupplyChain(ROOT, {
+    readFileSync: fakeRead({ crossSpawn: '7.0.6' }),
+    readdirSync: fakeReaddir(cleanTree),
+  });
+  assert.equal(r.ok, false);
+  assert.match(r.error, /vendors cross-spawn 7\.0\.6/);
+  assert.match(r.error, /CVE-2026-137199/);
+});
+
+test('assertSupplyChain FAILS when the vendored cross-spawn file is missing', () => {
+  // Breaks on: pnpm dist layout moved (cross-spawn package.json absent).
+  const r = assertSupplyChain(ROOT, {
+    readFileSync: fakeRead({ crossSpawn: null }),
+    readdirSync: fakeReaddir(cleanTree),
+  });
+  assert.equal(r.ok, false);
+  assert.match(r.error, /cannot read pnpm's vendored cross-spawn/);
 });
 
 test('assertSupplyChain FAILS on the pnpm 9 vendored tar (the finding)', () => {
   const r = assertSupplyChain(ROOT, {
-    readFileSync: () => JSON.stringify({ version: '6.2.1' }),
+    readFileSync: fakeRead({ tar: '6.2.1' }),
     readdirSync: fakeReaddir(cleanTree),
   });
   assert.equal(r.ok, false);
@@ -300,7 +348,7 @@ test('assertSupplyChain FAILS when npm survived the rm', () => {
     [`${ROOT}/pnpm`]: [],
   };
   const r = assertSupplyChain(ROOT, {
-    readFileSync: () => JSON.stringify({ version: '7.5.19' }),
+    readFileSync: fakeRead(),
     readdirSync: fakeReaddir(tree),
   });
   assert.equal(r.ok, false);
