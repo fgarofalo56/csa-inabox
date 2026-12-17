@@ -165,6 +165,15 @@ function storageUrl(cfg: AcaConfig, envName: string, storageName: string): strin
   return `${armBase()}/subscriptions/${cfg.subscriptionId}/resourceGroups/${cfg.resourceGroup}/providers/Microsoft.App/managedEnvironments/${envName}/storages/${storageName}`;
 }
 
+/**
+ * #5764: managedEnvironments/storages API that accepts `azureFile.identity`
+ * (managed-identity SMB mount). Used ONLY for an identity-mount storages PUT;
+ * the key path and the rest of this client stay on ACA_API. Must match the
+ * bicep (admin-plane/main.bicep mcpEnvStorage) so the admin re-PUT does not
+ * regress the deployed mount.
+ */
+export const ACA_ENV_STORAGE_API = '2026-03-02-preview';
+
 const STORAGE_API = '2023-01-01';
 
 /** Microsoft.Storage/storageAccounts/{name}/listKeys URL. */
@@ -676,13 +685,29 @@ export async function acrManifestExists(registry: string, repo: string, tag: str
 //   2. Add a `template.volumes[]` entry (storageType: AzureFile) + per-container
 //      `volumeMounts[]` to the container app and roll a new revision.
 //
-// CRITICAL Azure constraint (Learn): Container Apps does NOT support
-// identity-based access to Azure file shares — the storage-account KEY is
-// mandatory on the storages resource (a secure-string property; not a Key
-// Vault secretRef on the 2024-03-01 api-version). The app's *env* secrets stay
-// Key Vault-backed. We surface this honestly rather than attempting an identity
-// mount that silently fails. With activeRevisionsMode 'Single' the new revision
-// replaces the old one — expect a brief MCP connection drop on apply.
+// #5764: two mount modes, chosen per boundary by the bicep param
+// acaStorageIdentityMounts (surfaced as LOOM_ACA_STORAGE_IDENTITY_MOUNTS):
+//   * identity (Commercial): the share is mounted with the managed ENVIRONMENT's
+//     identity (managed-identity SMB mount, preview; Learn "Use storage mounts
+//     in Azure Container Apps"). The tenant policy forces
+//     allowSharedKeyAccess=false, so a key mount fails with mount error(13).
+//     The bicep grants the environment identity Storage File Data SMB MI Admin
+//     and enables SMB OAuth on the account. No key is read or sent.
+//   * account key (GCC / GCC-High / IL5 / DoD until #5792): the previous body,
+//     on ACA_API, with the key from a listKeys call. Kept because the
+//     2026-03-02-preview storages API is not established in Azure Government.
+// With activeRevisionsMode 'Single' the new revision replaces the old one —
+// expect a brief MCP connection drop on apply.
+
+/**
+ * True when this deployment mounts Azure Files with the environment identity.
+ * The bicep always sets LOOM_ACA_STORAGE_IDENTITY_MOUNTS; when it is absent
+ * (a console from before #5764) the key path is used, which is what that
+ * deployment's bicep registered.
+ */
+export function acaStorageIdentityMounts(): boolean {
+  return (process.env.LOOM_ACA_STORAGE_IDENTITY_MOUNTS || '').trim().toLowerCase() === 'true';
+}
 
 export type AcaAccessMode = 'ReadWrite' | 'ReadOnly';
 
@@ -741,16 +766,27 @@ export interface UpsertEnvStorageOptions {
   /** Azure Files storage account name. */
   accountName: string;
   /**
-   * Storage account key. Required — Container Apps does NOT support
-   * identity-based access to Azure file shares (Learn). Resolve from Key Vault
-   * (kv-client) or a storage-account listKeys ARM call before calling.
+   * Environment identity the mount authenticates as: 'system' (the
+   * environment's system-assigned identity) or the full ARM resource id of a
+   * user-assigned identity attached to the environment. Used when accountKey
+   * is absent; defaults to 'system'.
    */
-  accountKey: string;
+  identity?: string;
+  /**
+   * Storage account key, for boundaries that still use key mounts
+   * (acaStorageIdentityMounts() false). When set, the PUT sends the previous
+   * key body on ACA_API. Mutually exclusive with identity.
+   */
+  accountKey?: string;
   /** Azure file share name. */
   shareName: string;
   /** Mount access mode. Defaults to ReadWrite. */
   accessMode?: AcaAccessMode;
 }
+
+/** Full ARM resource id of a user-assigned managed identity. */
+const UAMI_RESOURCE_ID_RE =
+  /^\/subscriptions\/[^/]+\/resourceGroups\/[^/]+\/providers\/Microsoft\.ManagedIdentity\/userAssignedIdentities\/[^/]+$/i;
 
 export interface EnvStorageInfo {
   name: string;
@@ -760,8 +796,8 @@ export interface EnvStorageInfo {
 /**
  * PUT a managedEnvironments/storages resource registering an Azure Files share
  * on the managed environment so container apps in that environment can mount
- * it. The storage-account key is passed inline (identity mounts are
- * unsupported — see module header).
+ * it, authenticated by the environment's managed identity or, where
+ * accountKey is given, by the storage-account key (see section header).
  */
 export async function upsertEnvStorage(opts: UpsertEnvStorageOptions): Promise<EnvStorageInfo> {
   assertAcaPlatform();
@@ -772,10 +808,15 @@ export async function upsertEnvStorage(opts: UpsertEnvStorageOptions): Promise<E
   }
   if (!opts.storageName) throw new AcaArmError(400, undefined, 'storageName required');
   if (!opts.accountName) throw new AcaArmError(400, undefined, 'accountName required');
-  if (!opts.accountKey) {
+  if (opts.accountKey && opts.identity) {
+    throw new AcaArmError(400, undefined, 'pass accountKey or identity, not both');
+  }
+  const useKey = !!opts.accountKey;
+  const identity = opts.identity || 'system';
+  if (!useKey && identity !== 'system' && !UAMI_RESOURCE_ID_RE.test(identity)) {
     throw new AcaArmError(
       400, undefined,
-      'accountKey required — Container Apps cannot mount Azure Files with a managed identity.',
+      `identity must be 'system' or a user-assigned identity resource id (got ${identity})`,
     );
   }
   if (!opts.shareName) throw new AcaArmError(400, undefined, 'shareName required');
@@ -785,16 +826,23 @@ export async function upsertEnvStorage(opts: UpsertEnvStorageOptions): Promise<E
   }
   const body = {
     properties: {
-      azureFile: {
-        accountName: opts.accountName,
-        accountKey: opts.accountKey,
-        shareName: opts.shareName,
-        accessMode,
-      },
+      azureFile: useKey
+        ? {
+            accountName: opts.accountName,
+            accountKey: opts.accountKey,
+            shareName: opts.shareName,
+            accessMode,
+          }
+        : {
+            accountName: opts.accountName,
+            identity,
+            shareName: opts.shareName,
+            accessMode,
+          },
     },
   };
   const r = await callArm(
-    `${storageUrl(cfg, envName, opts.storageName)}?api-version=${ACA_API}`,
+    `${storageUrl(cfg, envName, opts.storageName)}?api-version=${useKey ? ACA_API : ACA_ENV_STORAGE_API}`,
     { method: 'PUT', body: JSON.stringify(body) },
   );
   if (!r.ok && r.status !== 201 && r.status !== 202) {
@@ -1151,10 +1199,10 @@ export function readMcpFilesConfig(): McpFilesConfig {
 
 /**
  * POST Microsoft.Storage/storageAccounts/{account}/listKeys to fetch the
- * primary account key. Container Apps cannot mount Azure Files with a managed
- * identity (Learn), so the key must be supplied inline to upsertEnvStorage.
- * The Console UAMI needs Microsoft.Storage/storageAccounts/listkeys/action
- * (covered by Contributor on the admin RG — scaling-rbac.bicep).
+ * primary account key, for the key-mount path (acaStorageIdentityMounts()
+ * false: the Gov boundaries until #5792). The Console UAMI needs
+ * Microsoft.Storage/storageAccounts/listkeys/action (covered by Contributor on
+ * the admin RG — scaling-rbac.bicep).
  */
 export async function getStorageAccountKey(account: string, resourceGroup?: string): Promise<string> {
   assertAcaPlatform();

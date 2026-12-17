@@ -140,7 +140,7 @@ test('the shipped smoke script is present: these tests drive the REAL script', (
 // CAE-default substitution path being deleted.
 test('CONTROL: a CAE-default CONSOLE_URL still derives loom-mcp and probes it (no RG_NAME)', () => {
   const r = run({ consoleUrl: CAE_DEFAULT });
-  const mcpHealth = 'https://loom-mcp.blue-sky-123.usgovvirginia.azurecontainerapps.us/.well-known/health';
+  const mcpHealth = 'https://loom-mcp.blue-sky-123.usgovvirginia.azurecontainerapps.us/health';
   assert.ok(r.curled.includes(mcpHealth), `expected a probe of ${mcpHealth}; curled:\n${r.curled.join('\n')}`);
   assert.match(section(r.out, 'Test 4:'), /✅ PASS/);
 });
@@ -150,7 +150,7 @@ test('CONTROL: a CAE-default CONSOLE_URL still derives loom-mcp and probes it (n
 test('vanity CONSOLE_URL without RG_NAME: Test 4 refuses to probe the console and FAILS saying why', () => {
   const r = run({ consoleUrl: VANITY });
   const t4 = section(r.out, 'Test 4:');
-  assert.ok(!r.curled.includes(`${VANITY}/.well-known/health`), `the console was probed as loom-mcp:\n${r.curled.join('\n')}`);
+  assert.ok(!r.curled.includes(`${VANITY}/health`), `the console was probed as loom-mcp:\n${r.curled.join('\n')}`);
   assert.match(t4, /❌ FAIL: cannot locate loom-mcp/);
   assert.doesNotMatch(t4, /got 404/, 'a 404 from the console must not be reported as loom-mcp health');
   assert.notEqual(r.status, 0, 'an unlocatable app is a failure, not a pass');
@@ -163,7 +163,7 @@ test('vanity CONSOLE_URL + RG_NAME: a stopped, internal loom-mcp is a SKIP with 
   const t4 = section(r.out, 'Test 4:');
   assert.match(t4, /⏭️ {2}SKIP — loom-mcp is not reachable from this runner: runningStatus is Stopped; its ingress is internal-only \(external=false\)/);
   assert.doesNotMatch(t4, /FAIL|PASS/);
-  assert.ok(!r.curled.some((u) => u.includes('/.well-known/health')), `nothing should be probed for loom-mcp:\n${r.curled.join('\n')}`);
+  assert.ok(!r.curled.some((u) => new URL(u).pathname === '/health'), `nothing should be probed for loom-mcp:\n${r.curled.join('\n')}`);
   assert.match(r.azCalls, /containerapp show -n loom-mcp -g rg-csa-loom-admin-usgovvirginia/, 'the app must be read from the named RG');
 });
 
@@ -192,7 +192,7 @@ test('vanity CONSOLE_URL + RG_NAME, every backing app internal: the run passes w
 
 // Positive pairing for the SKIP arms: a public, running app on a public env IS
 // probed at its own FQDN. BREAKS ON: resolve_from_arm skipping everything.
-test('RG_NAME with a public, running loom-mcp: probes https://<its fqdn>/.well-known/health and passes', () => {
+test('RG_NAME with a public, running loom-mcp: probes https://<its fqdn>/health and passes', () => {
   const fqdn = 'loom-mcp.public-env.eastus.azurecontainerapps.io';
   const r = run({
     consoleUrl: VANITY,
@@ -200,7 +200,7 @@ test('RG_NAME with a public, running loom-mcp: probes https://<its fqdn>/.well-k
     apps: { 'loom-mcp': { fqdn, external: true, running: 'Running', envId: '/subs/x/env' } },
     envInternal: 'false',
   });
-  assert.ok(r.curled.includes(`https://${fqdn}/.well-known/health`), r.curled.join('\n'));
+  assert.ok(r.curled.includes(`https://${fqdn}/health`), r.curled.join('\n'));
   assert.match(section(r.out, 'Test 4:'), /✅ PASS/);
 });
 
@@ -222,7 +222,7 @@ test('an explicit MCP_URL equal to the console host is refused, not probed', () 
   const r = run({ consoleUrl: VANITY, env: { MCP_URL: `${VANITY}/` } });
   const t4 = section(r.out, 'Test 4:');
   assert.match(t4, /❌ FAIL: refusing to probe loom-mcp at https:\/\/csaloom-gov\.example\.test: that is the console's own host/);
-  assert.ok(!r.curled.includes(`${VANITY}/.well-known/health`), r.curled.join('\n'));
+  assert.ok(!r.curled.includes(`${VANITY}/health`), r.curled.join('\n'));
 });
 
 // An ARM read that fails for a reason other than "the app does not exist" is

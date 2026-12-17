@@ -33,8 +33,9 @@ only (`callArm`), with an honest gate when the boundary is not Container Apps.
 
 | Symbol | ARM operation | What it does |
 |--------|---------------|--------------|
-| `getStorageAccountKey(account, rg)` | `POST Microsoft.Storage/storageAccounts/{a}/listKeys` | Fetches the primary account key. Required because **Container Apps cannot mount Azure Files with a managed identity** (Learn) — the key is mandatory on the storages resource. Console UAMI needs `…/listkeys/action` (covered by Contributor on the admin RG, `scaling-rbac.bicep`). |
-| `upsertEnvStorage(opts)` | `PUT Microsoft.App/managedEnvironments/{env}/storages/{name}` | Registers the Azure Files share on the managed environment (`azureFile`: accountName / accountKey / shareName / accessMode). Rejects a missing `accountKey` with an honest 400. |
+| `upsertEnvStorage(opts)` | `PUT Microsoft.App/managedEnvironments/{env}/storages/{name}` | Registers the Azure Files share on the managed environment. Without `accountKey` it is a managed-identity SMB mount (`azureFile`: accountName / identity / shareName / accessMode, API `2026-03-02-preview`); `identity` is `system` (the default) or a user-assigned identity resource id, anything else is a 400. With `accountKey` it sends the key body on API `2024-03-01`. Passing both is a 400. |
+| `acaStorageIdentityMounts()` | — | True when `LOOM_ACA_STORAGE_IDENTITY_MOUNTS` is `true`. The bicep sets it from the `acaStorageIdentityMounts` param: true in Commercial, false in GCC / GCC-High / IL5 / DoD (#5792). Unset means the key path. |
+| `getStorageAccountKey(account, rg)` | `POST Microsoft.Storage/storageAccounts/{a}/listKeys` | Fetches the primary account key for the key-mount path only. Console UAMI needs `…/listkeys/action` (covered by Contributor on the admin RG, `scaling-rbac.bicep`). |
 | `deployMcpContainerApp(opts)` | `GET` then `PUT Microsoft.App/containerApps/{name}` | GET-merge-PUT: layers `template.volumes[]` (`storageType:'AzureFile'`) + per-container `volumeMounts[]`, an optional image roll, optional `workloadProfileName`, **KV-backed `configuration.secrets[]`** (`{name, keyVaultUrl, identity}`, identity picked from the app's own UAMI), and **allowlisted `secretRef`/value env** onto the existing app, preserving every bicep-declared property. |
 | `createMcpContainerApp(opts)` | `PUT Microsoft.App/containerApps/{name}` (create) | Full create for a brand-new catalog-deployed server: internal ingress, assigned UAMI, KV secrets, secretRef env. |
 | `readMcpFilesConfig()` | — | Resolves `LOOM_MCP_FILES_ACCOUNT` / `LOOM_MCP_FILES_SHARE` / `LOOM_MCP_FILES_RG` / `LOOM_MCP_STORAGE_NAME` / `LOOM_MCP_DATA_DIR`; throws `McpFilesNotConfiguredError` (→ honest 503) when unset. |
@@ -55,7 +56,7 @@ Mounting a share is a two-step operation per
 [Use storage mounts in Azure Container Apps](https://learn.microsoft.com/azure/container-apps/storage-mounts-azure-files):
 
 1. Register `Microsoft.App/managedEnvironments/{env}/storages/{name}` with
-   `azureFile` (accountName / accountKey / shareName / accessMode) —
+   `azureFile` (accountName / identity / shareName / accessMode) —
    `upsertEnvStorage`.
 2. Add `template.volumes[].storageType='AzureFile'` + container `volumeMounts[]`
    and roll a new revision — `deployMcpContainerApp`.
@@ -64,12 +65,17 @@ With `activeRevisionsMode: 'Single'` the new revision replaces the old, so expec
 a brief MCP connection drop on apply. `mountPath` must be absolute; `subPath`
 must not start with `/` (Azure Files constraint) — both enforced.
 
-> **CRITICAL real-world constraint.** Container Apps does **not** support
-> identity-based access to Azure file shares; the storage-account key is
-> mandatory on the storages resource (`allowSharedKeyAccess: true` on the
-> account). The code honors this instead of attempting a silent-fail identity
-> mount. The app's *env* secrets stay Key Vault-backed; only the file-share
-> account key is inline.
+> **Mount mode per cloud (#5764, #5792).** In Commercial the share is mounted
+> with the Container Apps environment's system-assigned identity
+> (managed-identity SMB mounts are in preview), because the tenant policy forces
+> `allowSharedKeyAccess: false` and a key mount fails with `mount error(13)`.
+> `admin-plane/main.bicep` enables SMB OAuth on the account
+> (`azureFilesIdentityBasedAuthentication.smbOAuthSettings.isSmbOAuthEnabled`),
+> grants the environment identity Storage File Data SMB MI Admin on it, and
+> declares the storages resource with `identity: 'system'`. GCC, GCC-High, IL5
+> and DoD keep the account-key mount unchanged (`acaStorageIdentityMounts =
+> false` in their param files) until the preview API is confirmed in Azure
+> Government, tracked in #5792. The console's re-PUT follows the same switch.
 
 ---
 
@@ -90,8 +96,8 @@ The deploy path never accepts an arbitrary env/secrets blob:
 `POST /api/admin/mcp-servers/deploy` →
 `apps/fiab-console/app/api/admin/mcp-servers/deploy/route.ts`:
 
-- `mountMcpPersistence()` runs the real 3-step op:
-  `getStorageAccountKey` → `upsertEnvStorage` → `deployMcpContainerApp`
+- `mountMcpPersistence()` runs the real 2-step op:
+  `upsertEnvStorage` (identity mount in Commercial; `getStorageAccountKey` first where `acaStorageIdentityMounts()` is false) → `deployMcpContainerApp`
   (mounts `mcp-data` into `loom-mcp` and re-publishes `LOOM_MCP_DATA_DIR`).
 - `deployCatalogServer()` writes per-field KV secrets, then
   `createMcpContainerApp`; on failure it rolls back any secrets it wrote so a
@@ -173,8 +179,8 @@ client.
 ## Verification
 
 - `apps/fiab-console/lib/azure/__tests__/scaling-clients.test.ts` (container-apps-arm-client
-  MCP path): asserts `upsertEnvStorage` PUT body, missing-key rejection,
-  `getStorageAccountKey` listKeys, `deployMcpContainerApp` GET-then-PUT with
+  MCP path): asserts the `upsertEnvStorage` identity-mount PUT body and API
+  version, the identity-id validation, `deployMcpContainerApp` GET-then-PUT with
   volumes + volumeMounts + KV secret-with-identity + secretRef env,
   relative-mountPath / leading-slash-subPath rejection, and `AcaPlatformError`
   on AKS.

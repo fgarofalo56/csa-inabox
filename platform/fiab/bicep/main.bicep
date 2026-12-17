@@ -442,6 +442,9 @@ var loomTags = union(complianceTags, { 'loom-estate-id': effectiveLoomEstateId }
 @description('Skip role-assignment grants — set true when re-provisioning an environment that already has the grants, to avoid RoleAssignmentExists.')
 param skipRoleGrants bool = false
 
+@description('#5764: mount the loom-mcp / loom-airflow Azure Files shares with the Container Apps environment managed identity (managedEnvironments/storages 2026-03-02-preview + SMB OAuth). Default true only for AzureCloud, where that API is measured available; false keeps the previous account-key mounts unchanged. gcc / gcc-high / il5 / dod param files set false explicitly until #5792.')
+param acaStorageIdentityMounts bool = environment == 'AzureCloud'
+
 @description('#3336 — arm the CROSS-SUBSCRIPTION lake grant pass (modules/data-plane/dlz-lake-grant-pass.bicep). This is a MEASUREMENT, not a preference: the deploy lane runs scripts/csa-loom/probe-lake-grant-rights.mjs AS THE DEPLOYING IDENTITY against ARM\'s Microsoft.Authorization/permissions endpoint at the adopted lake\'s resource group, and passes the answer here. The customer performs NO step (auto-bind-by-default.md) — the platform establishes its own rights and acts on them. DEFAULT FALSE, deliberately: a nested deployment into another subscription needs Microsoft.Resources/deployments/write there and the grant needs Microsoft.Authorization/roleAssignments/write, and an identity holding neither does not get a skipped grant — it gets AuthorizationFailed and the WHOLE deployment fails, which is exactly the P0 that failed two Commercial deploys on 2026-08-13 (#3333). False reproduces today\'s behaviour EXACTLY (no cross-sub module is deployed), so an un-measured caller — a hand-run az deployment, a what-if, the Setup Orchestrator before it learns this param — can never be made worse by this flag existing. Only relevant when the lake was ADOPTED from another subscription; on a same-sub estate loomStorageAccountSameSub is true, admin-plane makes its own grants, and this pass is skipped regardless of the value.')
 param crossSubLakeGrantsEnabled bool = false
 
@@ -1400,6 +1403,7 @@ module adminPlane 'modules/admin-plane/main.bicep' = if (deployAdminPlane) {
     // and a drift there does not error — it silently owns nothing.
     complianceTags: loomTags
     skipRoleGrants: skipRoleGrants
+    acaStorageIdentityMounts: acaStorageIdentityMounts
     recycleRetentionDays: recycleRetentionDays
     // DR0/CMK1 — narrowed to the hub-relevant properties (enableBlobPitr rides
     // the landing-zone calls instead; admin-plane's typed bag knows the tier +

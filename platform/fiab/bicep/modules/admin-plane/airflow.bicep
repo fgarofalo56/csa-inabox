@@ -29,12 +29,12 @@
 // this module (per no-vaporware.md / no-fabric-dependency.md). BYO webserver
 // stays an opt-in alternative (a per-item webserver URL overrides this host).
 //
-// SHARED-KEY STORAGE (disclosed deviation): ACA Azure Files volume mounts
-// require the storage account key (there is no MSI/SMB mount for ACA), so this
-// module provisions a DEDICATED storage account with allowSharedKeyAccess=true
-// rather than reusing the AAD-only estate lake (allowSharedKeyAccess=false via
-// policy — a key mount there is rejected). The account holds only DAG source +
-// task logs; Entra still gates the Postgres metadata DB and the webserver API.
+// DAG/LOG STORAGE: a DEDICATED account holding only DAG source + task logs,
+// mounted with the Container Apps environment's managed identity over a `file`
+// private endpoint (#5764). The earlier shared-key mount could not work here:
+// the tenant policy forces allowSharedKeyAccess=false and disables public
+// network access on every storage account. Entra still gates the Postgres
+// metadata DB and the webserver API.
 //
 // Grounding: Microsoft Learn "How does Azure Data Factory Workflow
 // Orchestration Manager work?" + "What is an Apache Airflow job?" (Fabric) +
@@ -94,6 +94,21 @@ param appInsightsConnectionString string = ''
 
 @description('Compliance tags applied to every resource.')
 param complianceTags object = {}
+
+@description('#5764: principal id of the Container Apps environment system-assigned identity (container-platform.bicep output caePrincipalId). The DAG/log share mounts authenticate as it; this module grants it Storage File Data SMB MI Admin on the share account.')
+param caePrincipalId string
+
+@description('#5764: private-endpoints subnet for the share account `file` private endpoint (network.bicep privateEndpointsSubnetId). The tenant policy disables public network access on the account, so without this endpoint the environment has no path to the shares. Empty = no endpoint.')
+param privateEndpointsSubnetId string = ''
+
+@description('#5764: privatelink.file.<storage suffix> zone id (network.bicep privateDnsZoneIds.file) the endpoint registers its A record in. Required when privateEndpointsSubnetId is set.')
+param fileDnsZoneId string = ''
+
+@description('Skip the role grant (redeploys where it already exists, or a deployer without User Access Administrator). Same switch as every other grant in admin-plane.')
+param skipRoleGrants bool = false
+
+@description('#5764: true = mount the DAG/log shares with the Container Apps environment managed identity (storage API 2025-01-01 + SMB OAuth + storages 2026-03-02-preview). false = the previous account-key mounts, unchanged. Set by admin-plane/main.bicep; Gov boundaries pass false until #5792.')
+param acaStorageIdentityMounts bool = false
 
 // Postgres admin login (password auth — Airflow's SQLAlchemy conn is password-based;
 // Entra-token auth can't be refreshed inside the long-lived scheduler process).
@@ -171,8 +186,18 @@ resource pgDb 'Microsoft.DBforPostgreSQL/flexibleServers/databases@2024-08-01' =
   }
 }
 
-// ── DAG + logs storage: dedicated account (shared-key for the ACA mount) ──────
-resource storage 'Microsoft.Storage/storageAccounts@2024-01-01' = {
+// ── DAG + logs storage: dedicated account (managed-identity SMB mount) ────────
+// #5764: the key-based mount never worked on the estate. The tenant's MCAPS
+// policy forces allowSharedKeyAccess=false (StorageAccount_DisableLocalAuth_Modify)
+// and publicNetworkAccess=Disabled (StorageAccount_PublicNetwork_Modify), and
+// loom-airflow logged 7,494 "mount error(13): Permission denied" per container.
+// The mount now authenticates with the Container Apps environment's identity
+// (Learn "Use storage mounts in Azure Container Apps", ARM tab) and reaches the
+// account over the `file` private endpoint below.
+// #5764 BOUNDARY GATE: the key-auth twin is origin/main's account, deployed
+// where acaStorageIdentityMounts is false (Gov until #5792). Same name; one of
+// the two deploys.
+resource storageKeyAuth 'Microsoft.Storage/storageAccounts@2024-01-01' = if (!acaStorageIdentityMounts) {
   name: storageAccountName
   location: location
   tags: complianceTags
@@ -187,9 +212,89 @@ resource storage 'Microsoft.Storage/storageAccounts@2024-01-01' = {
   }
 }
 
-resource fileSvc 'Microsoft.Storage/storageAccounts/fileServices@2024-01-01' = {
-  parent: storage
+resource storage 'Microsoft.Storage/storageAccounts@2025-01-01' = if (acaStorageIdentityMounts) {
+  name: storageAccountName
+  location: location
+  tags: complianceTags
+  sku: { name: 'Standard_LRS' }
+  kind: 'StorageV2'
+  properties: {
+    minimumTlsVersion: 'TLS1_2'
+    allowBlobPublicAccess: false
+    // Nothing reads the key any more; false matches what the policy enforces.
+    allowSharedKeyAccess: false
+    supportsHttpsTrafficOnly: true
+    // Managed Identity for SMB (`SMBOAuth`). directoryServiceOptions is a
+    // required sibling; 'None' leaves end-user Kerberos share auth off.
+    azureFilesIdentityBasedAuthentication: {
+      directoryServiceOptions: 'None'
+      smbOAuthSettings: {
+        isSmbOAuthEnabled: true
+      }
+    }
+  }
+}
+
+// Storage File Data SMB MI Admin (built-in) for the environment identity, at the
+// account scope Learn specifies.
+var storageFileDataSmbMiAdminRoleId = 'a235d3ee-5935-4cfb-8cc5-a3303ad5995e'
+
+resource caeSmbMiAdmin 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (acaStorageIdentityMounts && !skipRoleGrants) {
+  name: guid(resourceId('Microsoft.Storage/storageAccounts', storageAccountName), caeId, storageFileDataSmbMiAdminRoleId)
+  scope: storage
+  properties: {
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', storageFileDataSmbMiAdminRoleId)
+    principalId: caePrincipalId
+    principalType: 'ServicePrincipal'
+  }
+}
+
+// `file` private endpoint + DNS zone group: same shape as admin-plane/main.bicep's
+// mcpStoragePe / mcpStoragePeDnsGroup. The zone name derives from
+// environment().suffixes.storage in network.bicep, so one definition serves
+// Commercial and Gov. The pair is created together or not at all.
+var fileEndpointActive = !empty(privateEndpointsSubnetId) && !empty(fileDnsZoneId)
+
+resource storageFilePe 'Microsoft.Network/privateEndpoints@2024-05-01' = if (fileEndpointActive) {
+  name: 'pe-${storageAccountName}-file'
+  // Whichever twin of the account this boundary deploys. API 2024-05-01 is the
+  // one mcpStoragePe already deploys in GCC-High, so this stays boundary-neutral.
+  dependsOn: [ storage, storageKeyAuth ]
+  location: location
+  tags: complianceTags
+  properties: {
+    subnet: { id: privateEndpointsSubnetId }
+    privateLinkServiceConnections: [
+      {
+        name: 'file-link'
+        properties: {
+          privateLinkServiceId: resourceId('Microsoft.Storage/storageAccounts', storageAccountName)
+          groupIds: ['file']
+        }
+      }
+    ]
+  }
+}
+
+resource storageFilePeDnsGroup 'Microsoft.Network/privateEndpoints/privateDnsZoneGroups@2024-05-01' = if (fileEndpointActive) {
+  parent: storageFilePe
   name: 'default'
+  properties: {
+    privateDnsZoneConfigs: [
+      { name: 'file-zone', properties: { privateDnsZoneId: fileDnsZoneId } }
+    ]
+  }
+}
+
+// Parent by name so the shares hang off whichever account twin deployed.
+resource storageRef 'Microsoft.Storage/storageAccounts@2024-01-01' existing = {
+  name: storageAccountName
+}
+
+resource fileSvc 'Microsoft.Storage/storageAccounts/fileServices@2024-01-01' = {
+  parent: storageRef
+  name: 'default'
+  dependsOn: [ storage, storageKeyAuth ]
 }
 
 resource dagsShare 'Microsoft.Storage/storageAccounts/fileServices/shares@2024-01-01' = {
@@ -213,13 +318,55 @@ resource cae 'Microsoft.App/managedEnvironments@2024-03-01' existing = {
   name: caeName
 }
 
-resource dagsCaeStorage 'Microsoft.App/managedEnvironments/storages@2024-03-01' = {
+// #5764: API 2026-03-02-preview is the first that accepts azureFile.identity.
+// Only these children move to it; the environment resource stays on its own API
+// in container-platform.bicep. `identity: 'system'` selects the environment's
+// system-assigned identity, and accountKey is deliberately absent (Learn: the
+// two modes are mutually exclusive). Ordered after the role grant and the
+// private endpoint; a dependsOn does not wait out RBAC propagation.
+resource dagsCaeStorage 'Microsoft.App/managedEnvironments/storages@2026-03-02-preview' = if (acaStorageIdentityMounts) {
   parent: cae
   name: dagsStorageLink
   properties: {
     azureFile: {
-      accountName: storage.name
-      accountKey: storage.listKeys().keys[0].value
+      accountName: storageAccountName
+      identity: 'system'
+      shareName: dagsShareName
+      accessMode: 'ReadWrite'
+    }
+  }
+  dependsOn: [
+    dagsShare
+    caeSmbMiAdmin
+    storageFilePeDnsGroup
+  ]
+}
+
+resource logsCaeStorage 'Microsoft.App/managedEnvironments/storages@2026-03-02-preview' = if (acaStorageIdentityMounts) {
+  parent: cae
+  name: logsStorageLink
+  properties: {
+    azureFile: {
+      accountName: storageAccountName
+      identity: 'system'
+      shareName: logsShareName
+      accessMode: 'ReadWrite'
+    }
+  }
+  dependsOn: [
+    logsShare
+    caeSmbMiAdmin
+    storageFilePeDnsGroup
+  ]
+}
+
+resource dagsCaeStorageKeyAuth 'Microsoft.App/managedEnvironments/storages@2024-03-01' = if (!acaStorageIdentityMounts) {
+  parent: cae
+  name: dagsStorageLink
+  properties: {
+    azureFile: {
+      accountName: storageAccountName
+      accountKey: storageKeyAuth!.listKeys().keys[0].value
       shareName: dagsShareName
       accessMode: 'ReadWrite'
     }
@@ -229,13 +376,13 @@ resource dagsCaeStorage 'Microsoft.App/managedEnvironments/storages@2024-03-01' 
   ]
 }
 
-resource logsCaeStorage 'Microsoft.App/managedEnvironments/storages@2024-03-01' = {
+resource logsCaeStorageKeyAuth 'Microsoft.App/managedEnvironments/storages@2024-03-01' = if (!acaStorageIdentityMounts) {
   parent: cae
   name: logsStorageLink
   properties: {
     azureFile: {
-      accountName: storage.name
-      accountKey: storage.listKeys().keys[0].value
+      accountName: storageAccountName
+      accountKey: storageKeyAuth!.listKeys().keys[0].value
       shareName: logsShareName
       accessMode: 'ReadWrite'
     }
@@ -388,4 +535,4 @@ output airflowInternalEndpoint string = 'https://${airflow.properties.configurat
 output pgServerName string = pg.name
 output pgFqdn string = pg.properties.fullyQualifiedDomainName
 output dagShareName string = dagsShareName
-output storageAccountName string = storage.name
+output storageAccountName string = storageAccountName

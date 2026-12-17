@@ -15,10 +15,12 @@
  *     orchestrator discovers its tools automatically.
  *
  *   • Azure Files persistence mount (body has `mountPath`/`accessMode`/…): a real
- *     two-step ARM op — listKeys on the MCP Azure Files storage account (identity
- *     mounts are unsupported by Container Apps — Learn), PUT
- *     managedEnvironments/storages registering the share, then PUT the loom-mcp
- *     container app with the volume + volumeMount → new revision.
+ *     ARM op — PUT managedEnvironments/storages registering the share, then PUT
+ *     the loom-mcp container app with the volume + volumeMount → new revision.
+ *     Where LOOM_ACA_STORAGE_IDENTITY_MOUNTS is true (Commercial) the share is a
+ *     managed-identity SMB mount with no account key (#5764); elsewhere (the Gov
+ *     boundaries until #5792) the account key is read with listKeys first, as
+ *     before.
  *
  * Azure-native end-to-end (Container Apps + Key Vault + Cosmos) — no Microsoft
  * Fabric / Power BI dependency. On the AKS boundaries (GCC-High / IL5 / DoD) the
@@ -38,6 +40,7 @@ import {
   upsertEnvStorage,
   deployMcpContainerApp,
   getStorageAccountKey,
+  acaStorageIdentityMounts,
   readMcpFilesConfig,
   McpFilesNotConfiguredError,
   AcaNotConfiguredError,
@@ -385,19 +388,20 @@ async function mountMcpPersistence(body: MountBody) {
     const cfg = readMcpFilesConfig();
     const mountPath = body.mountPath || cfg.mountPath;
 
-    // 1. Resolve the storage-account key (identity mounts unsupported by ACA).
-    const accountKey = await getStorageAccountKey(cfg.storageAccount, cfg.resourceGroup);
-
-    // 2. Register the share on the managed environment.
+    // 1. Register the share on the managed environment: an identity mount where
+    //    the bicep enabled it (#5764), otherwise the account-key mount (#5792).
+    const auth = acaStorageIdentityMounts()
+      ? { identity: 'system' }
+      : { accountKey: await getStorageAccountKey(cfg.storageAccount, cfg.resourceGroup) };
     const storage = await upsertEnvStorage({
       storageName: cfg.storageName,
       accountName: cfg.storageAccount,
-      accountKey,
+      ...auth,
       shareName: cfg.shareName,
       accessMode,
     });
 
-    // 3. Mount it into the loom-mcp container app (new revision).
+    // 2. Mount it into the loom-mcp container app (new revision).
     const app = await deployMcpContainerApp({
       name: 'loom-mcp',
       storageName: cfg.storageName,

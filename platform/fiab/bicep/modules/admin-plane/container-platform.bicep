@@ -32,6 +32,9 @@ param consolePrincipalId string = ''
 @description('When true, skip all role grants (e.g. re-deploy where RBAC already exists or the deployer lacks User Access Administrator).')
 param skipRoleGrants bool = false
 
+@description('#5764: mount Azure Files shares with the environment\'s managed identity (SMB OAuth, storages API 2026-03-02-preview). True gives the CAE a system-assigned identity. False keeps the environment exactly as before (no identity) for boundaries where that API is not established. Set by admin-plane/main.bicep.')
+param acaStorageIdentityMounts bool = false
+
 @description('Private DNS zone for the internal CAE default domain (privatelink.<location>.azurecontainerapps.<suffix>, created by network.bicep). When set, A records for the env label + wildcard are created pointing at the CAE static IP so IN-VNET clients resolve every hosted app. Without them the zone ships EMPTY and authoritatively shadows public DNS — every *.azurecontainerapps FQDN is ENOTFOUND in-VNet (live incident 2026-07-19: hosted Loom-app probes failed until the records were added by hand). Empty = skip.')
 param acaPrivatelinkZoneName string = ''
 
@@ -43,6 +46,20 @@ resource cae 'Microsoft.App/managedEnvironments@2025-02-02-preview' = if (contai
   name: 'cae-csa-loom-${location}'
   location: location
   tags: complianceTags
+  // #5764: the identity Azure Files SMB mounts authenticate with. The tenant's
+  // MCAPS policy (StorageAccount_DisableLocalAuth_Modify) forces
+  // allowSharedKeyAccess=false on every storage account, so a key-based
+  // managedEnvironments/storages mount fails with mount error(13). Container
+  // Apps mounts SMB shares with the ENVIRONMENT's identity (not the app's), per
+  // Learn "Use storage mounts in Azure Container Apps" (ARM tab). The env had no
+  // identity before this, so there was nothing to preserve; system-assigned is
+  // the documented default. Each storage-owning module grants this principal
+  // Storage File Data SMB MI Admin on its own account (output caePrincipalId).
+  // Off (null, the property is omitted) where acaStorageIdentityMounts is false,
+  // so those boundaries deploy the environment unchanged.
+  identity: acaStorageIdentityMounts ? {
+    type: 'SystemAssigned'
+  } : null
   properties: {
     // WORKLOAD PROFILES — the D8 profile is DECLARED but reserves NOTHING at idle.
     //
@@ -230,6 +247,8 @@ output caeId string = containerPlatform == 'containerApps' ? cae!.id : ''
 output caeName string = containerPlatform == 'containerApps' ? cae!.name : ''
 output caeDefaultDomain string = containerPlatform == 'containerApps' ? cae!.properties.defaultDomain : ''
 output caeStaticIp string = containerPlatform == 'containerApps' ? cae!.properties.staticIp : ''
+// #5764: principal that SMB managed-identity mounts authenticate as.
+output caePrincipalId string = (containerPlatform == 'containerApps' && acaStorageIdentityMounts) ? cae!.identity.principalId : ''
 
 /**
  * The CIDR of the subnet this Container Apps environment injects into.

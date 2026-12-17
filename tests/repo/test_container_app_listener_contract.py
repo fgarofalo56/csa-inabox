@@ -25,6 +25,9 @@ What makes each test fail (assertion-design.md):
 - test_setup_orchestrator_ingress_matches_the_port_uvicorn_binds: targetPort
   8080 in the module call (the measured defect), or an ENTRYPOINT that
   hard-codes `--port 8000` instead of reading PORT.
+- test_mcp_server_listens_where_ingress_and_probes_point: see its docstring
+  (no `server start --transport http`, port drift, /.well-known/health, no
+  AzureAd env).
 The positive arms (the worker SDK is detected, the apps are found in the
 template, the orchestrator targetPort is read as an integer) keep the absence
 checks from passing on an empty population.
@@ -124,3 +127,54 @@ def test_setup_orchestrator_ingress_matches_the_port_uvicorn_binds() -> None:
     # Not redundant with the PORT check: it pins the value the image binds when
     # nothing overrides it to the value ingress targets.
     assert target_port == default_port, f"ingress targets {target_port}; the image binds {default_port}"
+
+
+# The one anonymous route the Azure MCP Server's authenticated HTTP host maps:
+# microsoft/mcp @ the MS_MCP_REF the Dockerfile pins,
+# core/Microsoft.Mcp.Core/src/Areas/Server/Commands/ServerStartCommand.cs,
+# `app.MapHealthChecks("/health").AllowAnonymous()`. TRANSCRIBED, not lifted:
+# upstream source is not in this repo. Re-check it when MS_MCP_REF moves.
+AZURE_MCP_HEALTH_PATH = "/health"
+AZURE_MCP_PINNED_REF = "e944bde4cfeed8dae8567b924c9fa3f9ee38f0e3"
+
+
+def test_mcp_server_listens_where_ingress_and_probes_point() -> None:
+    """loom-mcp: a long-running HTTP server, on the ingress port, probed where it answers.
+
+    Breaks on: an ENTRYPOINT without `server start --transport http` (the
+    measured defect: `dotnet azmcp.dll` alone prints help and exits);
+    ASPNETCORE_URLS on a port other than ingressPort; healthPath back on
+    /.well-known/health (the old value, which nothing serves); the AzureAd
+    TenantId/ClientId env dropped (the authenticated host then has no audience);
+    or MS_MCP_REF moved without re-checking the transcribed health path.
+    """
+    app = _app_entries().get("loom-mcp")
+    assert app is not None, "loom-mcp not found in the compiled template"
+    ingress_port = app.get("ingressPort")
+    assert isinstance(ingress_port, int), f"loom-mcp ingressPort is not a literal int: {ingress_port!r}"
+
+    dockerfile = (REPO_ROOT / "apps" / "fiab-mcp-config" / "Dockerfile").read_text(encoding="utf-8")
+    instructions = [line for line in dockerfile.splitlines() if not line.lstrip().startswith("#")]
+    entrypoint = next(line for line in instructions if line.startswith("ENTRYPOINT"))
+    assert "server start" in entrypoint, f"ENTRYPOINT runs the CLI, not the server: {entrypoint}"
+    assert "--transport http" in entrypoint, f"ENTRYPOINT does not select HTTP transport: {entrypoint}"
+
+    urls = next((line for line in instructions if line.startswith("ENV ASPNETCORE_URLS=")), None)
+    assert urls, "the image sets no ASPNETCORE_URLS, so the host binds its own default"
+    bound = re.search(r":(\d+)\s*$", urls)
+    assert bound, f"no port in {urls!r}"
+    assert int(bound.group(1)) == ingress_port, f"image binds {bound.group(1)}; ingress targets {ingress_port}"
+
+    ref = re.search(r"^ARG MS_MCP_REF=(\w+)", dockerfile, re.M)
+    assert ref, "Dockerfile no longer pins MS_MCP_REF"
+    assert ref.group(1) == AZURE_MCP_PINNED_REF, (
+        f"MS_MCP_REF moved to {ref.group(1)}: re-check the upstream health route, then update AZURE_MCP_PINNED_REF"
+    )
+    assert app.get("healthPath") == AZURE_MCP_HEALTH_PATH, (
+        f"loom-mcp probes {app.get('healthPath')!r}; the server only answers {AZURE_MCP_HEALTH_PATH}"
+    )
+
+    env = app.get("env")
+    assert isinstance(env, str), "loom-mcp env is expected as a compiled expression"
+    for name in ("AzureAd__TenantId", "AzureAd__ClientId", "AzureAd__Instance"):
+        assert f"'{name}'" in env, f"loom-mcp env has no {name}; incoming Entra auth has no configuration"

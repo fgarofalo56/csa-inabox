@@ -261,7 +261,8 @@ probe_app() {
 # Test 4: MCP server health
 # ---------------------------------------------------------------------
 echo "Test 4: MCP server health endpoint"
-probe_app loom-mcp "${MCP_URL:-}" MCP_URL /.well-known/health "MCP server"
+# #5764: the Azure MCP Server maps /health (anonymous); /.well-known/health 404s.
+probe_app loom-mcp "${MCP_URL:-}" MCP_URL /health "MCP server"
 
 # ---------------------------------------------------------------------
 # Test 5: Setup Orchestrator health

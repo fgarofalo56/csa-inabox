@@ -110,6 +110,13 @@ param fabricEnabled              = false
 // <<< BYO-WIZARD END
 
 param environment = 'AzureUSGovernment'
+
+// #5764 / #5792: keep the loom-mcp and loom-airflow Azure Files mounts on
+// account keys here. The managed-identity mounts Commercial uses need
+// managedEnvironments/storages 2026-03-02-preview, which is not established in
+// this cloud (a GCC-High what-if could not run: run 49942911920). Flip to true
+// only with a per-boundary receipt (#5792).
+param acaStorageIdentityMounts = false
 param location = 'usgovvirginia'
 param boundary = 'DoD'
 param loomAzureCloud = 'AzureUSGovernment'   // Console AZURE_CLOUD discriminator (IL5 runs on AzureUSGovernment endpoints)

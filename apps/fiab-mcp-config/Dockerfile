@@ -67,17 +67,33 @@ RUN groupadd --system loom && useradd --system --gid loom loom \
     && chown -R loom:loom /app
 USER loom
 
-# Default to MCP HTTP transport on 8080
+# HTTP transport on 8080. In authenticated HTTP mode the upstream host binds
+# whatever ASPNETCORE_URLS says (standard ASP.NET Core config binding,
+# ServerStartCommand.cs InitializeListingUrls), so this is the one knob for
+# the port. It MUST equal the Container App ingress targetPort (ingressPort
+# 8080 in admin-plane/main.bicep; tests/repo/test_container_app_listener_contract.py).
 ENV ASPNETCORE_URLS=http://+:8080
+# Container Apps / AKS ingress terminates TLS and forwards plain HTTP; without
+# this the host 307-redirects every request to https on the same port. Same
+# setting, same reason, as upstream's ACA sample (azmcp-foundry-aca-mi).
+ENV AZURE_MCP_DANGEROUSLY_DISABLE_HTTPS_REDIRECTION=true
 ENV LOOM_MCP_CONFIG=/app/config/loom-mcp.json
 EXPOSE 8080
 
-# Health endpoint — MCP servers expose /.well-known/health
-HEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 \
-  CMD wget -q -O /dev/null http://localhost:8080/.well-known/health || exit 1
+# The HTTP host maps ONE anonymous health route: /health
+# (ServerStartCommand.cs `app.MapHealthChecks("/health").AllowAnonymous()`).
+# There is no /.well-known/health. The Docker HEALTHCHECK that used to point
+# there is removed: Container Apps and AKS ignore it, and the platform probes
+# (healthPath '/health' in admin-plane/main.bicep) are the health signal.
 
-# Resolve the actual server entry-point dll at runtime — upstream
-# microsoft/mcp occasionally renames the published assembly. Falling
-# back to a glob-and-exec keeps us building against `main` without
-# pinning to a specific assembly name.
-ENTRYPOINT ["/bin/sh", "-c", "dll=$(ls /app/azmcp.dll /app/Azure.Mcp.Server*.dll 2>/dev/null | head -1); if [ -z \"$dll\" ]; then echo 'ERROR: no MCP server dll found in /app:'; ls /app; exit 1; fi; exec dotnet \"$dll\""]
+# #5764: start the server as a long-running HTTP MCP server. With no
+# arguments `azmcp` prints help and exits, which is why loom-mcp never stayed
+# up. The command and flags are upstream's documented remote mode
+# (servers/Azure.Mcp.Server/TROUBLESHOOTING.md "HTTP Mode (Remote)":
+# `server start --transport http --outgoing-auth-strategy
+# UseHostingEnvironmentIdentity`). Incoming calls are Entra-authenticated;
+# `--dangerously-disable-http-incoming-auth` is deliberately NOT used
+# (upstream: it lets anyone run Azure operations as the app's identity).
+# The dll is resolved at runtime because upstream has renamed the published
+# assembly before. "$@" passes any extra args (e.g. --read-only, --mode).
+ENTRYPOINT ["/bin/sh", "-c", "dll=$(ls /app/azmcp.dll /app/Azure.Mcp.Server*.dll 2>/dev/null | head -1); if [ -z \"$dll\" ]; then echo 'ERROR: no MCP server dll found in /app:'; ls /app; exit 1; fi; exec dotnet \"$dll\" server start --transport http --outgoing-auth-strategy UseHostingEnvironmentIdentity \"$@\"", "loom-mcp"]

@@ -101,7 +101,7 @@ for app in $APPS; do
   # health path varies per app — bind by convention
   case "$app" in
     loom-console)            HPATH="/api/health"; PORT=3000 ;;
-    loom-mcp)                HPATH="/.well-known/health"; PORT=8080 ;;
+    loom-mcp)                HPATH="/health"; PORT=8080 ;;  # #5764: the only route the Azure MCP Server maps
     loom-orchestrator)       HPATH="/health"; PORT=8000 ;;
     loom-copilot)            HPATH="/api/health"; PORT=8000 ;;
     loom-setup-orchestrator) HPATH="/health"; PORT=8000 ;;
