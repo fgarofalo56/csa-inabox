@@ -191,6 +191,7 @@ if [[ -z "$CONSOLE_URL" || "$CONSOLE_URL" == *.csa-loom.internal ]]; then
   exit 2
 fi
 CONSOLE_URL="$CONSOLE_URL" BOUNDARY="$BOUNDARY_LABEL" MAF_ENDPOINT="$MAF_ENDPOINT" \
+  RG_NAME="rg-csa-loom-admin-${AZURE_LOCATION}" \
   bash "${REPO_ROOT}/.github/scripts/fiab-smoke-test.sh"
 
 echo -e "${GREEN}== ${BOUNDARY_LABEL} teardown -> redeploy complete ==${NC}"

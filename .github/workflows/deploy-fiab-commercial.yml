@@ -3466,6 +3466,7 @@ jobs:
         run: bash .github/scripts/fiab-smoke-test.sh
         env:
           CONSOLE_URL: ${{ steps.provision.outputs.console_url }}
+          RG_NAME: rg-csa-loom-admin-${{ steps.reconcile.outputs.region }}   # Tests 4-7 read app ingress from ARM (#5759)
 
       # THE SCHEDULE MUST NEVER REACH THIS STEP (refs #2775).
       #

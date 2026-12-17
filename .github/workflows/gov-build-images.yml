@@ -242,6 +242,15 @@ env:
   # GOV_IMAGES_BUILDER (so the schedule can be overridden with no code change),
   # else gh-runner. `inputs.*` is empty on schedule, hence the blank input default.
   BUILDER: ${{ inputs.builder || vars.GOV_IMAGES_BUILDER || 'gh-runner' }}
+  # #5764: image name -> build context, for every image whose source directory
+  # is NOT apps/<image name>. Without it a request for loom-mcp-bridge looked
+  # for apps/loom-mcp-bridge/Dockerfile and failed resolve, so these images
+  # could not be built for Gov at all (GCC-High's loom-mcp-bridge still runs an
+  # old :v0.1 whose entrypoint.sh does not exec, #5123). The pairs are the
+  # Commercial lane's (build-fiab-images-acr-tasks.yml DEFAULT_APPS);
+  # scripts/ci/__tests__/gov-gh-runner-build.test.mjs fails if they drift.
+  # Names not listed build from apps/<name>, as before.
+  GOV_APP_CONTEXTS: '{"loom-setup-orchestrator":"apps/fiab-setup-orchestrator","loom-mcp":"apps/fiab-mcp-config","loom-mcp-bridge":"apps/fiab-mcp-bridge","loom-activator":"apps/fiab-activator-engine","loom-mirroring":"apps/fiab-mirroring-engine","loom-direct-lake-shim":"apps/fiab-direct-lake-shim","loom-copilot-maf":"apps/copilot-maf","loom-prpt-renderer":"apps/fiab-prpt-renderer","loom-health-dicom-ldap":"apps/loom-health-dicom/ldap"}'
 
 jobs:
   resolve:
@@ -335,7 +344,8 @@ jobs:
             case "$a" in
               loom-uat) [ -f apps/fiab-console/Dockerfile.uat ] || { echo "::error::apps/fiab-console/Dockerfile.uat missing"; exit 1; } ;;
               loom-console) [ -f apps/fiab-console/Dockerfile ] || { echo "::error::apps/fiab-console/Dockerfile missing"; exit 1; } ;;
-              *) [ -f "apps/$a/Dockerfile" ] || { echo "::error::apps/$a/Dockerfile missing — no build context for '$a'"; exit 1; } ;;
+              *) CTX=$(jq -r --arg a "$a" '.[$a] // ("apps/" + $a)' <<<"$GOV_APP_CONTEXTS")
+                 [ -f "$CTX/Dockerfile" ] || { echo "::error::$CTX/Dockerfile missing — no build context for '$a'"; exit 1; } ;;
             esac
           done
 
@@ -382,6 +392,10 @@ jobs:
         run: |
           set -euo pipefail
           APP='${{ matrix.app }}'
+          # #5764: the build context for the default leg (see GOV_APP_CONTEXTS).
+          CTX=$(jq -r --arg a "$APP" '.[$a] // ("apps/" + $a)' <<<"$GOV_APP_CONTEXTS")
+          [ -f "$CTX/Dockerfile" ] || { echo "::error::$CTX/Dockerfile missing for $APP"; exit 1; }
+          echo "::notice::$APP builds from $CTX"
           # #2603: take the OWNED firewall lease, never a bare toggle — a
           # cancelled sibling's cleanup must not re-lock under this push.
           LOOM_ACR_LEASE_TTL_MINUTES=120 \
@@ -479,7 +493,7 @@ jobs:
                 cp /tmp/di.bak apps/fiab-console/.dockerignore
                 ;;
               *)
-                "${GHB[@]}" "${GH_TAGS[@]}" "apps/$APP"
+                "${GHB[@]}" "${GH_TAGS[@]}" "$CTX"
                 ;;
             esac
           else
@@ -511,7 +525,7 @@ jobs:
               ;;
             *)
               # shellcheck disable=SC2086
-              az acr build --registry "$ACR" --no-logs $IMG_ARGS "apps/$APP"
+              az acr build --registry "$ACR" --no-logs $IMG_ARGS "$CTX"
               ;;
           esac
           fi
