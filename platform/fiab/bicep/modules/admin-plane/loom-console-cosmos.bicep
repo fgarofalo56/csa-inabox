@@ -337,6 +337,26 @@ resource sqlCancelIntents 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/co
   }
 }
 
+// #5804 — per-run Spark ledger for the UAT clean-up. Declared here (not only lazily
+// created by `spark-run-ledger.ts`) because this account sets disableLocalAuth=true:
+// the console reaches Cosmos only through Entra data-plane RBAC, which does not
+// authorise creating a container, so without this row every tagged request fails at
+// the intent write. KEEP partition key + TTL in step with SPARK_LEDGER_TTL_SECONDS in
+// apps/fiab-console/lib/azure/spark-run-ledger.ts and with the row in
+// landing-zone/cosmos.bicep; `spark-run-ledger-drift.test.ts` fails if they diverge.
+resource sparkRunLedger 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers@2024-12-01-preview' = {
+  parent: loomDb
+  name: 'spark-run-ledger'
+  properties: {
+    resource: {
+      id: 'spark-run-ledger'
+      partitionKey: { paths: ['/runTag'], kind: 'Hash' }
+      defaultTtl: 86400
+      indexingPolicy: { indexingMode: 'consistent', automatic: true }
+    }
+  }
+}
+
 resource pe 'Microsoft.Network/privateEndpoints@2024-05-01' = {
   name: 'pe-${accountName}'
   location: location

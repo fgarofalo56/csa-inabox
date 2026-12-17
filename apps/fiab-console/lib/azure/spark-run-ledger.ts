@@ -76,27 +76,70 @@ export async function sparkLedgerStore(): Promise<SparkLedgerStore> {
     const { CosmosClient } = await import('@azure/cosmos');
     const client = new CosmosClient({ endpoint, aadCredentials: loomServerCredential as any });
     const { database } = await client.databases.createIfNotExists({ id: process.env.LOOM_COSMOS_DATABASE || 'loom' });
-    const { container } = await database.containers.createIfNotExists({
-      id: SPARK_LEDGER_CONTAINER,
-      partitionKey: { paths: ['/runTag'] },
-      defaultTtl: SPARK_LEDGER_TTL_SECONDS,
-    });
+    // The account sets disableLocalAuth=true, so the console holds Entra DATA-plane RBAC only and
+    // that does not authorise creating a container. The container is declared in bicep
+    // (admin-plane/loom-console-cosmos.bicep + landing-zone/cosmos.bicep); this create is only the
+    // fallback for an account whose own role can create one. Read first, create only on 404.
+    const existing = database.container(SPARK_LEDGER_CONTAINER);
+    try {
+      await existing.read();
+    } catch (readErr: any) {
+      if (cosmosStatus(readErr) !== 404) throw readErr;
+      try {
+        await database.containers.createIfNotExists({
+          id: SPARK_LEDGER_CONTAINER,
+          partitionKey: { paths: ['/runTag'] },
+          defaultTtl: SPARK_LEDGER_TTL_SECONDS,
+        });
+      } catch (createErr: any) {
+        throw new Error(missingContainerMessage(createErr?.message || String(createErr)));
+      }
+    }
+    const container = existing;
     _cosmos = {
-      async upsert(entry) { await container.items.upsert(entry); },
+      async upsert(entry) {
+        try { await container.items.upsert(entry); }
+        catch (e: any) { throw rethrowCosmos(e); }
+      },
+      // Read-your-writes assumption: the clean-up runs on a different replica than the writers, so
+      // it relies on the account's default consistency (Session or stronger) plus the UAT run's own
+      // seconds-long gap between the last create and the clean-up. A ledger read that lags would
+      // under-report; it is NOT retried here because an empty result is indistinguishable from "no work".
       async listByTag(runTag) {
-        const { resources } = await container.items
-          .query<SparkLedgerEntry>(
-            { query: 'SELECT * FROM c WHERE c.runTag = @t', parameters: [{ name: '@t', value: runTag }] },
-            { partitionKey: runTag },
-          )
-          .fetchAll();
-        return resources;
+        try {
+          const { resources } = await container.items
+            .query<SparkLedgerEntry>(
+              { query: 'SELECT * FROM c WHERE c.runTag = @t', parameters: [{ name: '@t', value: runTag }] },
+              { partitionKey: runTag },
+            )
+            .fetchAll();
+          return resources;
+        } catch (e: any) { throw rethrowCosmos(e); }
       },
     };
     return _cosmos;
   } catch (e: any) {
+    if (e instanceof SparkLedgerUnavailableError) throw e;
     throw new SparkLedgerUnavailableError(e?.message || String(e));
   }
+}
+
+function cosmosStatus(e: unknown): number | undefined {
+  const x = e as { code?: unknown; statusCode?: unknown } | null;
+  const s = typeof x?.code === 'number' ? x.code : x?.statusCode;
+  return typeof s === 'number' ? s : undefined;
+}
+
+/** What is true when the container is absent: only the infra deploy creates it. */
+export function missingContainerMessage(detail: string): string {
+  return `Cosmos container '${SPARK_LEDGER_CONTAINER}' does not exist and could not be created with the console's identity (${detail}). `
+    + 'It is created by the infra deploy (platform/fiab/bicep, workflow deploy-fiab-commercial with run_mode=full, or the Gov equivalent); '
+    + 'an image roll does not apply bicep and will not create it.';
+}
+
+function rethrowCosmos(e: any): Error {
+  if (cosmosStatus(e) === 404) return new Error(missingContainerMessage(e?.message || String(e)));
+  return e instanceof Error ? e : new Error(String(e));
 }
 
 /** A definite rejection: the service answered 4xx, so it created nothing. 408 is ambiguous and excluded. */

@@ -172,3 +172,16 @@ describe('creation sites are wired through the ledger', () => {
     expect(calls).toEqual(['upsert:intent', 'upsert:not-created']);
   });
 });
+
+describe('wrapped client: a store that throws at the intent write', () => {
+  it('the request fails and the POST is never sent (no unrecorded Spark work)', async () => {
+    _setSparkLedgerStoreForTests({
+      upsert: async () => { throw new Error('cosmos 503'); },
+      listByTag: async () => [],
+    });
+    const { submitSparkBatchJob } = await import('../synapse-dev-client');
+    await expect(runWithUatRunTag(TAG, () => submitSparkBatchJob('loombatch', { name: 'j', file: 'f' } as any)))
+      .rejects.toThrow(/Spark run ledger unavailable.*cosmos 503/);
+    expect(requests.filter((r) => r.method === 'POST')).toHaveLength(0);
+  });
+});

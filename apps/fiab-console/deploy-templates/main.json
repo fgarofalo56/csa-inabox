@@ -6,7 +6,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.47.16.16243",
-      "templateHash": "12453816720815910972"
+      "templateHash": "12804631931048417805"
     }
   },
   "definitions": {
@@ -2734,7 +2734,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.47.16.16243",
-              "templateHash": "17964004015700063752"
+              "templateHash": "10526410510744595261"
             }
           },
           "definitions": {
@@ -9348,7 +9348,7 @@
                     "_generator": {
                       "name": "bicep",
                       "version": "0.47.16.16243",
-                      "templateHash": "17787666216334642969"
+                      "templateHash": "11332280622119593426"
                     }
                   },
                   "parameters": {
@@ -9666,6 +9666,30 @@
                             "kind": "Hash"
                           },
                           "defaultTtl": 120,
+                          "indexingPolicy": {
+                            "indexingMode": "consistent",
+                            "automatic": true
+                          }
+                        }
+                      },
+                      "dependsOn": [
+                        "[resourceId('Microsoft.DocumentDB/databaseAccounts/sqlDatabases', parameters('accountName'), variables('loomDatabase'))]"
+                      ]
+                    },
+                    {
+                      "type": "Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers",
+                      "apiVersion": "2024-12-01-preview",
+                      "name": "[format('{0}/{1}/{2}', parameters('accountName'), variables('loomDatabase'), 'spark-run-ledger')]",
+                      "properties": {
+                        "resource": {
+                          "id": "spark-run-ledger",
+                          "partitionKey": {
+                            "paths": [
+                              "/runTag"
+                            ],
+                            "kind": "Hash"
+                          },
+                          "defaultTtl": 86400,
                           "indexingPolicy": {
                             "indexingMode": "consistent",
                             "automatic": true
@@ -32576,7 +32600,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.47.16.16243",
-              "templateHash": "15389225940188032880"
+              "templateHash": "2431642895395716416"
             }
           },
           "functions": [
@@ -38662,7 +38686,7 @@
                     "_generator": {
                       "name": "bicep",
                       "version": "0.47.16.16243",
-                      "templateHash": "7622592429565311180"
+                      "templateHash": "10607866088143237015"
                     }
                   },
                   "parameters": {
@@ -39083,6 +39107,11 @@
                         "name": "sql-cancel-intents",
                         "partitionKey": "/requestId",
                         "ttl": 120
+                      },
+                      {
+                        "name": "spark-run-ledger",
+                        "partitionKey": "/runTag",
+                        "ttl": 86400
                       }
                     ],
                     "containerExcludedPaths": {
@@ -42754,7 +42783,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.47.16.16243",
-              "templateHash": "15389225940188032880"
+              "templateHash": "2431642895395716416"
             }
           },
           "functions": [
@@ -48840,7 +48869,7 @@
                     "_generator": {
                       "name": "bicep",
                       "version": "0.47.16.16243",
-                      "templateHash": "7622592429565311180"
+                      "templateHash": "10607866088143237015"
                     }
                   },
                   "parameters": {
@@ -49261,6 +49290,11 @@
                         "name": "sql-cancel-intents",
                         "partitionKey": "/requestId",
                         "ttl": 120
+                      },
+                      {
+                        "name": "spark-run-ledger",
+                        "partitionKey": "/runTag",
+                        "ttl": 86400
                       }
                     ],
                     "containerExcludedPaths": {
@@ -53097,7 +53131,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.47.16.16243",
-              "templateHash": "15389225940188032880"
+              "templateHash": "2431642895395716416"
             }
           },
           "functions": [
@@ -59183,7 +59217,7 @@
                     "_generator": {
                       "name": "bicep",
                       "version": "0.47.16.16243",
-                      "templateHash": "7622592429565311180"
+                      "templateHash": "10607866088143237015"
                     }
                   },
                   "parameters": {
@@ -59604,6 +59638,11 @@
                         "name": "sql-cancel-intents",
                         "partitionKey": "/requestId",
                         "ttl": 120
+                      },
+                      {
+                        "name": "spark-run-ledger",
+                        "partitionKey": "/runTag",
+                        "ttl": 86400
                       }
                     ],
                     "containerExcludedPaths": {
