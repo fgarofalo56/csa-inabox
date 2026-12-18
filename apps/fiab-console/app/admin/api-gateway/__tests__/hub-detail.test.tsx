@@ -155,11 +155,33 @@ describe('Manage section', () => {
     vi.unstubAllGlobals();
   });
 
-  it('item-route panes on a registered gateway say they are not scoped instead of showing the default gateway data', () => {
+  it('no Manage tab shows a not-scoped banner for a registered gateway (#5200, #5203)', () => {
+    // Breaks if any tab renders manage-unscoped. Paired with a positive: the pane itself mounts.
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, text: async () => JSON.stringify({ ok: true }) })));
     render(<GatewayDetail gateway={gw()} onChanged={() => {}} />);
     fireEvent.click(screen.getByRole('tab', { name: 'Manage' }));
-    fireEvent.click(screen.getByRole('tab', { name: 'APIs' }));
-    expect(screen.getByTestId('manage-unscoped')).toBeTruthy();
+    for (const name of ['APIs', 'Products', 'Named values', 'Policies']) {
+      fireEvent.click(screen.getByRole('tab', { name }));
+      expect(screen.queryByTestId('manage-unscoped'), `${name} still shows the not-scoped banner`).toBeNull();
+      expect(screen.getByRole('tab', { name, selected: true })).toBeTruthy();
+    }
+    vi.unstubAllGlobals();
+  });
+});
+
+describe('Telemetry card read access (#5202)', () => {
+  it('a gateway the Console cannot read shows accessDenied, never a pass', () => {
+    // Breaks if the read-access row is rendered green for canRead=false.
+    render(<GatewayDetail gateway={gw({ access: { canRead: false, canWrite: false, checkedAt: 'now', source: 'permissions' } })} onChanged={() => {}} />);
+    const row = screen.getByTestId('telemetry-read-access');
+    expect(row.getAttribute('data-state')).toBe('accessDenied');
+    expect(row.textContent).toContain('access denied');
+  });
+  it('a readable gateway shows pass (positive pair)', () => {
+    render(<GatewayDetail gateway={gw()} onChanged={() => {}} />);
+    const row = screen.getByTestId('telemetry-read-access');
+    expect(row.getAttribute('data-state')).toBe('pass');
+    expect(row.textContent).not.toContain('access denied');
   });
 });
 

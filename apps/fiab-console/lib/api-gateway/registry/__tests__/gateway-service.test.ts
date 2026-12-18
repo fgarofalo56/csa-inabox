@@ -74,6 +74,26 @@ describe('ensureDeployGateway', () => {
     expect(await listGateways(good, 't1')).toHaveLength(1);
   });
 
+  it('adopts a hand-registered doc for the SAME resource as deploy-owned, once, without a second doc (#5210)', async () => {
+    // The live-estate state: an operator registered the deploy gateway by hand, so a doc with
+    // ownedBy:'registered' and canRead:true already exists. Breaks if ensureDeployGateway returns it
+    // as-is (ownedBy stays 'registered', so a clean roll never lists an `ownedBy: deploy` gateway).
+    const d = deps();
+    const hand = await registerGateway(d, actor, { resourceId: GW_ID });
+    expect(hand.ok && hand.data.ownedBy).toBe('registered');
+    const adopted = await ensureDeployGateway(d, actor, env);
+    expect(adopted.ok && adopted.data?.ownedBy).toBe('deploy');
+    expect(adopted.ok && adopted.data?.id).toBe(gatewayId(GW_ID));
+    const listed = await listGateways(d, 't1');
+    expect(listed.map((g) => g.ownedBy)).toEqual(['deploy']);
+    // A second call is idempotent: one adopt audit row in total, not two.
+    await ensureDeployGateway(d, actor, env);
+    expect(audits.map((a) => a.kind)).toEqual(['apiplane.gateway.register', 'apiplane.gateway.adopt']);
+    // Positive pair: once deploy-owned it can no longer be removed by hand (409).
+    const denied = await removeGateway(d, actor, gatewayId(GW_ID));
+    expect(!denied.ok && denied.status).toBe(409);
+  });
+
   it('is a no-op when the id is unset or the plane is disabled', async () => {
     const d = deps();
     expect(await ensureDeployGateway(d, actor, { LOOM_APIPLANE_ENABLED: 'true' })).toEqual({ ok: true, data: null });

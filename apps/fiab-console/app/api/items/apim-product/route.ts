@@ -7,6 +7,7 @@ import { slugify } from '@/lib/util/trim';
 import { NextRequest, NextResponse } from 'next/server';
 import { listProducts, upsertProduct, apimConfigGate, ApimError } from '@/lib/azure/apim-client';
 import { withSession } from '@/lib/api/route-toolkit';
+import { scopeRoute } from '@/lib/api-gateway/registry/resolve-gateway';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -31,7 +32,7 @@ function gate(): NextResponse | null {
   }, { status: 503 });
 }
 
-export const GET = withSession(async (_req, { session }) => {
+const GET_h = withSession(async (_req, { session }) => {
   const g = gate();
   if (g) return g;
   try {
@@ -43,7 +44,7 @@ export const GET = withSession(async (_req, { session }) => {
   }
 });
 
-export const POST = withSession(async (req: NextRequest) => {
+const POST_h = withSession(async (req: NextRequest) => {
   const g = gate();
   if (g) return g;
   const body = await req.json().catch(() => ({}));
@@ -64,3 +65,7 @@ export const POST = withSession(async (req: NextRequest) => {
     return NextResponse.json({ ok: false, error: e?.message || String(e), body: e?.body, status }, { status });
   }
 });
+
+// `?gateway=<id>` retargets the handler at a registered gateway; absent = unchanged (#5200).
+export const GET = scopeRoute(GET_h);
+export const POST = scopeRoute(POST_h);

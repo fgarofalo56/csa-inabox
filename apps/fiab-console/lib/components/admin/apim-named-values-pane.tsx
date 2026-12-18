@@ -10,7 +10,20 @@ import { Delete24Regular, Edit24Regular, KeyMultiple24Regular } from '@fluentui/
 import { Section, Toolbar } from '@/lib/components/ui/section';
 import { LoomDataTable, type LoomColumn } from '@/lib/components/ui/loom-data-table';
 import { ApimNamedValueSummary } from '@/lib/azure/apim-client';
-import { apimFetchJson } from './apim-pane-fetch';
+import { KeyVaultSecretPicker } from '@/lib/components/azure/keyvault-secret-picker';
+import { apimFetchJson, withGateway } from './apim-pane-fetch';
+
+/** Split `https://<vault>.vault.<suffix>/secrets/<name>[/<version>]` into the vault URI and the secret name. */
+export function splitSecretIdentifier(id: string): { vault: string; name: string } {
+  const m = /^(https:\/\/[a-z0-9-]+\.vault\.[a-z0-9.-]+)\/secrets\/([^/\s]+)/i.exec(id.trim());
+  return m ? { vault: m[1], name: m[2] } : { vault: '', name: '' };
+}
+
+/** Inverse of splitSecretIdentifier: a VERSIONLESS identifier, or '' until a vault and a secret are both chosen. */
+export function joinSecretIdentifier(vault: string | null | undefined, name: string | null | undefined): string {
+  const v = (vault ?? '').trim().replace(/\/+$/, '');
+  return v && name ? `${v}/secrets/${name}` : '';
+}
 
 type NamedValueMode = 'inline' | 'keyvault';
 
@@ -19,19 +32,22 @@ interface NamedValueForm {
   mode: NamedValueMode;
   value: string;
   /** Key Vault secret identifier (keyvault mode). */
+  /** Key Vault (keyvault mode): the vault URI and the picked secret NAME. The identifier is derived. */
+  vault: string;
+  secretName: string;
   secretIdentifier: string;
   secret: boolean;
   tags: string;
 }
 
 const EMPTY_FORM: NamedValueForm = {
-  displayName: '', mode: 'inline', value: '', secretIdentifier: '', secret: false, tags: '',
+  displayName: '', mode: 'inline', value: '', vault: '', secretName: '', secretIdentifier: '', secret: false, tags: '',
 };
 
 // A KV secret identifier, e.g. https://my-vault.vault.azure.net/secrets/my-secret[/version].
 const KV_SECRET_ID_RE = /^https:\/\/[a-z0-9-]+\.vault\.[a-z0-9.-]+\/secrets\/[^/\s]+(\/[^/\s]+)?\/?$/i;
 
-export function ApimNamedValuesPane() {
+export function ApimNamedValuesPane({ gatewayId }: { gatewayId?: string } = {}) {
   const [values, setValues] = useState<ApimNamedValueSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -52,7 +68,7 @@ export function ApimNamedValuesPane() {
   const reload = useCallback(() => {
     setLoading(true);
     setError(null);
-    apimFetchJson('/api/apim/named-values')
+    apimFetchJson(withGateway('/api/apim/named-values', gatewayId))
       .then((d) => {
         if (d.ok && Array.isArray(d.namedValues)) {
           setValues(d.namedValues as ApimNamedValueSummary[]);
@@ -62,7 +78,7 @@ export function ApimNamedValuesPane() {
         setLoading(false);
       })
       .catch((e) => { setError(e instanceof Error ? e.message : String(e)); setLoading(false); });
-  }, []);
+  }, [gatewayId]);
 
   useEffect(() => { reload(); }, [reload]);
 
@@ -83,6 +99,8 @@ export function ApimNamedValuesPane() {
       displayName: v.displayName,
       mode: kv ? 'keyvault' : 'inline',
       value: v.secret ? '' : (v.value || ''),
+      vault: kv ? splitSecretIdentifier(kv).vault : '',
+      secretName: kv ? splitSecretIdentifier(kv).name : '',
       secretIdentifier: kv || '',
       secret: !!v.secret,
       tags: (v.tags || []).join(', '),
@@ -113,7 +131,7 @@ export function ApimNamedValuesPane() {
       // POST upserts by id/displayName (edit reuses the existing displayName).
       // The route does a real ARM PUT /namedValues.
       const tags = form.tags.split(',').map((t) => t.trim()).filter(Boolean);
-      const d = await apimFetchJson('/api/apim/named-values', {
+      const d = await apimFetchJson(withGateway('/api/apim/named-values', gatewayId), {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
@@ -143,7 +161,7 @@ export function ApimNamedValuesPane() {
     if (!deleting) return;
     setDeleteBusy(true);
     try {
-      const d = await apimFetchJson(`/api/apim/named-values?id=${encodeURIComponent(deleting.name)}`, {
+      const d = await apimFetchJson(withGateway(`/api/apim/named-values?id=${encodeURIComponent(deleting.name)}`, gatewayId), {
         method: 'DELETE',
       });
       if (d.ok) {
@@ -318,17 +336,18 @@ export function ApimNamedValuesPane() {
                   </>
                 ) : (
                   <>
-                    <Field
-                      label="Key Vault secret identifier"
-                      required
-                      hint="Versionless URI auto-refreshes when the secret rotates; a versioned URI pins one version."
-                    >
-                      <Input
-                        value={form.secretIdentifier}
-                        placeholder="https://my-vault.vault.azure.net/secrets/my-secret"
-                        onChange={(_, d) => setForm((f) => ({ ...f, secretIdentifier: d.value }))}
-                      />
-                    </Field>
+                    <KeyVaultSecretPicker
+                      label="Key Vault secret"
+                      vault={form.vault || undefined}
+                      value={form.secretName || undefined}
+                      onVaultChange={(v) => setForm((f) => ({ ...f, vault: v ?? '', secretName: '', secretIdentifier: '' }))}
+                      onChange={(n) => setForm((f) => ({ ...f, secretName: n ?? '', secretIdentifier: joinSecretIdentifier(f.vault, n) }))}
+                    />
+                    <Caption1>
+                      {form.secretIdentifier
+                        ? `Versionless reference: ${form.secretIdentifier} (auto-refreshes when the secret rotates).`
+                        : 'Pick a vault, then a secret. The reference is versionless so it auto-refreshes when the secret rotates.'}
+                    </Caption1>
                     <MessageBar intent="warning">
                       <MessageBarBody>
                         The APIM service&apos;s managed identity must have <strong>GET</strong> on this
