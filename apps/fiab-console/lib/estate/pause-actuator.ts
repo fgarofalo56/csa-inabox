@@ -272,7 +272,7 @@ interface AcaBody {
   properties?: {
     provisioningState?: string;
     runningStatus?: string;
-    template?: { scale?: { minReplicas?: number; maxReplicas?: number } };
+    template?: { revisionSuffix?: string; scale?: { minReplicas?: number; maxReplicas?: number } };
   };
 }
 
@@ -615,10 +615,22 @@ export async function createArmActuator(): Promise<EstateActuator> {
   };
 
   /** PATCH template.scale on the VERIFIED id only; both bounds are always sent. */
-  const patchAcaScale = (resourceId: string, version: string, minReplicas: number, maxReplicas: number) =>
-    armPatch(`${resourceId}?api-version=${version}`, {
-      properties: { template: { scale: { minReplicas, maxReplicas } } },
-    });
+  /**
+   * A scale change is revision-scoped (Microsoft Learn, Container Apps revisions: revision suffix and scale
+   * rules are properties.template changes, and a revision-scope change creates a new revision). A roll that
+   * pinned `template.revisionSuffix` leaves it on the app, so the new revision would reuse an existing name
+   * and ARM rejects the write (measured 2026-12-18: loom-transform-runner, loom-mcp, loom-mcp-bridge ended
+   * provisioningState Failed at minReplicas 1; apps with no suffix scaled fine). A pinned suffix is therefore
+   * cleared ("") in the SAME write so ACA generates a unique name. An app with no suffix gets exactly the
+   * scale-only body it always did. Used by the pause AND the resume restore.
+   */
+  const patchAcaScale = async (resourceId: string, version: string, minReplicas: number, maxReplicas: number) => {
+    const app = await armGet<AcaBody>(`${resourceId}?api-version=${version}`);
+    const pinned = app?.properties?.template?.revisionSuffix;
+    const scale = { minReplicas, maxReplicas };
+    const template = typeof pinned === 'string' && pinned !== '' ? { revisionSuffix: '', scale } : { scale };
+    return armPatch(`${resourceId}?api-version=${version}`, { properties: { template } });
+  };
 
   const readAcaScale = async (resourceId: string, version: string) => {
     const app = await armGet<AcaBody>(`${resourceId}?api-version=${version}`);
