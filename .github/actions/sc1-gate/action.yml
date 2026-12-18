@@ -1,9 +1,9 @@
 name: SC1 supply-chain gate (single image)
 description: >-
-  Trivy CRITICAL gate then keyless cosign sign + verify of ONE pushed ACR image,
+  Trivy CRITICAL gate then keyless signing and verification of ONE pushed ACR image,
   addressed by digest. Fail-closed: there is no skip input and no step here
   discards a result. Reuses the same pinned trivy-action, cosign install helper
-  and cosign sign helper as build-fiab-images-acr-tasks, gov-build-images and
+  and signing helper as build-fiab-images-acr-tasks, gov-build-images and
   gov-console-roll (#4584). Sigstore is reached from the GitHub-hosted runner,
   not from inside the Azure boundary, so this behaves the same in Commercial,
   GCC-High and IL5.
@@ -45,9 +45,18 @@ runs:
       run: |
         set -euo pipefail
         bash scripts/ci/acr-login-retry.sh --acr "$ACR"
-        DIGEST=$(az acr repository show --name "$ACR" --image "$IMAGE:$TAG" --query digest -o tsv | tr -d '\r')
-        if [ -z "$DIGEST" ]; then
-          echo "::error::SC1: no manifest digest was returned for $IMAGE:$TAG on $ACR, so it was not scanned or signed. The build step reported success; this step does not establish why the digest is empty."
+        # resolve-acr-digest.sh keeps the answers apart: 0 digest on stdout,
+        # 3 the registry answered "absent", 4 the registry could not be read.
+        set +e
+        DIGEST=$(bash "$GITHUB_WORKSPACE/scripts/ci/resolve-acr-digest.sh" --acr "$ACR" --image "$IMAGE:$TAG")
+        RC=$?
+        set -e
+        if [ "$RC" -eq 3 ]; then
+          echo "::error::SC1: the registry answered that $IMAGE:$TAG is absent on $ACR, so nothing was scanned or signed."
+          exit 1
+        fi
+        if [ "$RC" -ne 0 ] || [ -z "$DIGEST" ]; then
+          echo "::error::SC1: could not read a digest for $IMAGE:$TAG on $ACR (resolver exit $RC; see its output above). That does not establish the tag is missing. Nothing was scanned or signed."
           exit 1
         fi
         echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
