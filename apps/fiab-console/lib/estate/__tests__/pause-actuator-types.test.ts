@@ -76,15 +76,16 @@ function entry(kind: Kind, over?: Partial<PausedResourceSnapshot>): PausedResour
 const res = (kind: Kind) => ({ resourceId: ids[kind], resourceType: types[kind], name: `${kind}-v` });
 
 /** Container App mock: mutable scale + replica count, PATCH applies. */
-function acaWorld(init: { min: number; max: number; replicas?: number; ignorePatch?: boolean }) {
-  const w = { ...init, replicas: init.replicas ?? 0 };
+function acaWorld(init: { min: number; max: number; replicas?: number; ignorePatch?: boolean; suffix?: string }) {
+  const w: { min: number; max: number; replicas: number; ignorePatch?: boolean; suffix?: string } = { ...init, replicas: init.replicas ?? 0 };
   armGet.mockImplementation(async (url: unknown) => {
     const u = String(url);
     if (u.includes('/revisions?')) return { value: [{ properties: { active: true, replicas: w.replicas } }] };
-    return { properties: { provisioningState: 'Succeeded', template: { scale: { minReplicas: w.min, maxReplicas: w.max } } } };
+    return { properties: { provisioningState: 'Succeeded', template: { ...(w.suffix !== undefined ? { revisionSuffix: w.suffix } : {}), scale: { minReplicas: w.min, maxReplicas: w.max } } } };
   });
   armPatch.mockImplementation(async (_u: unknown, body: any) => {
     if (!w.ignorePatch) {
+      if (body.properties.template.revisionSuffix !== undefined) w.suffix = body.properties.template.revisionSuffix;
       const s = body.properties.template.scale;
       w.min = s.minReplicas; w.max = s.maxReplicas;
     }
@@ -253,6 +254,32 @@ describe('Container Apps — exact restore of the replica range', () => {
     const r = await a.resume(entry('aca', { scale: power.scale }));
     expect(r.ok).toBe(true);
     expect([w.min, w.max]).toEqual([2, 5]);
+  });
+
+  // Input that breaks it: a scale-only PATCH over an app whose roll pinned template.revisionSuffix (r50385884072-1):
+  // the new revision reuses that name and ARM rejects it. The body must carry revisionSuffix '' on pause AND restore.
+  it('#5821 an app with a pinned revisionSuffix gets it cleared in the pause PATCH and in the restore PATCH', async () => {
+    const w = acaWorld({ min: 1, max: 3, replicas: 1, suffix: 'r50385884072-1' });
+    const a = await createArmActuator();
+    const power = await a.readPower(res('aca'));
+    expect((await a.pause(candidate('aca'))).ok).toBe(true);
+    expect(armPatch.mock.calls[0][1]).toEqual({ properties: { template: { revisionSuffix: '', scale: { minReplicas: 0, maxReplicas: 3 } } } });
+    expect(w.suffix).toBe('');
+    // The restore is a separate write on an app whose suffix was re-pinned (a roll between pause and resume).
+    w.suffix = 'r50385884072-2';
+    expect((await a.resume(entry('aca', { scale: power.scale }))).ok).toBe(true);
+    expect(armPatch).toHaveBeenCalledTimes(2);
+    expect(armPatch.mock.calls[1][1]).toEqual({ properties: { template: { revisionSuffix: '', scale: { minReplicas: 1, maxReplicas: 3 } } } });
+  });
+
+  // Input that breaks it: clearing unconditionally, i.e. sending revisionSuffix on an app that has none.
+  it('#5821 an app with NO suffix (absent or empty) keeps the scale-only body', async () => {
+    for (const suffix of [undefined, '']) {
+      armPatch.mockReset();
+      acaWorld({ min: 1, max: 3, replicas: 1, ...(suffix !== undefined ? { suffix } : {}) });
+      expect((await (await createArmActuator()).pause(candidate('aca'))).ok).toBe(true);
+      expect(armPatch.mock.calls[0][1]).toEqual({ properties: { template: { scale: { minReplicas: 0, maxReplicas: 3 } } } });
+    }
   });
 
   // Input that breaks it: pause PATCHing 0 over an app already at 0 (or inventing a value on resume).
