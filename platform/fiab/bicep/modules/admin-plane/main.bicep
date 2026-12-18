@@ -7595,6 +7595,13 @@ module airflow 'airflow.bicep' = if (airflowHostActive) {
     // TLS gate it). Compliance carve-out per docs/best-practices/security-compliance.md.
     privateEndpointsEnabled: false
   }
+  // Storage-write chain on the shared CAE (ManagedEnvironmentStorageLockConflict):
+  // mcpEnvStorage -> airflow -> loomUnity -> redisOss. ARM serializes only what
+  // is ordered; unordered storages writes on one environment collide.
+  dependsOn: [
+    mcpEnvStorage
+    mcpEnvStorageKeyAuth
+  ]
 }
 
 // =====================================================================
@@ -8445,6 +8452,7 @@ module loomUnity '../compute/loom-unity-app.bicep' = if (loomUnityActive) {
   // skipRoleGrants.)
   dependsOn: [
     loomUnityAcrPull
+    airflow // storage-write chain on the shared CAE (see airflow module)
   ]
 }
 
@@ -8645,6 +8653,7 @@ module redisOss '../shared/redis-oss-aca.bicep' = if (redisOssActive) {
   dependsOn: [
     redisOssAcrPull
     keyvault
+    loomUnity // storage-write chain on the shared CAE (see airflow module)
   ]
 }
 

@@ -715,6 +715,16 @@
       "remediation": "The resource refused the write because it reported itself mid-update at that instant. The platform retries: a resource that is merely finishing a prior control-plane operation accepts the same request unchanged once the window closes, with no operator action. WHAT THIS SIGNAL DOES NOT ESTABLISH: it reads no resource state — the ARM message names none beyond 'being updated' — so it is evidence NEITHER that the resource is healthy NOR that the window is short. On budget exhaustion do NOT assume it simply had not closed yet: read the state before concluding anything, e.g. `az resource show --ids <resource-id> --query 'properties.state' -o tsv` (no 2>/dev/null — that would collapse an unreadable answer and a genuinely stuck resource into the same empty string, R7), and find the concurrent operation that held it with `az deployment operation group list -g <rg> --name <deployment>`. For Microsoft.AnalysisServices/servers specifically, a server left Paused/Suspending by the estate PAUSE tier is the first thing to check — `az resource show --ids <server-id> --query 'properties.state' -o tsv` — and if the estate is expected to sit paused while this lane runs, the durable fix is a preflight that settles the server before the apply, in the shape of scripts/ci/ensure-adx-cluster-running.mjs, rather than a longer retry budget here. Refs #3948."
     },
     {
+      "id": "transient.cae-storage-lock-conflict",
+      "class": "transient",
+      "anyOf": [
+        "managedenvironmentstoragelockconflict"
+      ],
+      "observed": "Verified verbatim from deploy-fiab-commercial run 50188019698 (2026-12-18T00:18Z, run_mode=full), ARM leaf on cae-csa-loom-centralus/airflowlogs: ManagedEnvironmentStorageLockConflict, 'another modification is in progress. Please retry the operation.' Probable cause (inferred from the compiled template, not from operation timestamps): unordered managedEnvironments/storages writes on one Container Apps environment. The code is ARM's own, so the match is on the code alone. The bicep now chains every storages write on the environment (mcp -> airflow dags -> logs -> loom-unity -> redis) so a repeat means a new unordered storage, not a transient.",
+      "remediationKind": "platform-will-fix",
+      "remediation": "The Container Apps environment refused a storage write because another storage write on the same environment was still in progress. The platform retries with bounded backoff and fails closed on exhaustion. If it exhausts the budget, a new managedEnvironments/storages resource was added without being ordered behind the existing chain."
+    },
+    {
       "id": "transient.acr-lease-held-past-roll-budget",
       "class": "transient",
       "allOf": [

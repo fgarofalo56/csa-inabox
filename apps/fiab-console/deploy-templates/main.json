@@ -6,7 +6,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.47.16.16243",
-      "templateHash": "12804631931048417805"
+      "templateHash": "9308581801793912992"
     }
   },
   "definitions": {
@@ -2734,7 +2734,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.47.16.16243",
-              "templateHash": "10526410510744595261"
+              "templateHash": "8097467973020706572"
             }
           },
           "definitions": {
@@ -20061,7 +20061,7 @@
                     "_generator": {
                       "name": "bicep",
                       "version": "0.47.16.16243",
-                      "templateHash": "8246775485302150547"
+                      "templateHash": "6771141841280151765"
                     }
                   },
                   "parameters": {
@@ -20517,6 +20517,7 @@
                       },
                       "dependsOn": [
                         "[extensionResourceId(resourceId('Microsoft.Storage/storageAccounts', variables('storageAccountName')), 'Microsoft.Authorization/roleAssignments', guid(resourceId('Microsoft.Storage/storageAccounts', variables('storageAccountName')), parameters('caeId'), variables('storageFileDataSmbMiAdminRoleId')))]",
+                        "[resourceId('Microsoft.App/managedEnvironments/storages', variables('caeName'), variables('dagsStorageLink'))]",
                         "[resourceId('Microsoft.Storage/storageAccounts/fileServices/shares', variables('storageAccountName'), 'default', variables('logsShareName'))]",
                         "[resourceId('Microsoft.Network/privateEndpoints/privateDnsZoneGroups', format('pe-{0}-file', variables('storageAccountName')), 'default')]"
                       ]
@@ -20553,6 +20554,7 @@
                         }
                       },
                       "dependsOn": [
+                        "[resourceId('Microsoft.App/managedEnvironments/storages', variables('caeName'), variables('dagsStorageLink'))]",
                         "[resourceId('Microsoft.Storage/storageAccounts/fileServices/shares', variables('storageAccountName'), 'default', variables('logsShareName'))]",
                         "[resourceId('Microsoft.Storage/storageAccounts', variables('storageAccountName'))]"
                       ]
@@ -20714,6 +20716,8 @@
               "dependsOn": [
                 "containerPlatformModule",
                 "identity",
+                "mcpEnvStorage",
+                "mcpEnvStorageKeyAuth",
                 "monitoring",
                 "network",
                 "registry"
@@ -24604,6 +24608,7 @@
                 }
               },
               "dependsOn": [
+                "airflow",
                 "containerPlatformModule",
                 "entraAppReg",
                 "identity",
@@ -25338,6 +25343,7 @@
               "dependsOn": [
                 "containerPlatformModule",
                 "keyvault",
+                "loomUnity",
                 "monitoring",
                 "redisOssAcrPull",
                 "redisOssUami",
