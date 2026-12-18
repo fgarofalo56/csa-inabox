@@ -23,6 +23,8 @@ import {
 import { CONSUMPTION_PLAN_REASON, isConsumptionPlanSku } from '../pause-guards';
 import type { DiscoveredResource, PauseScope } from '../pause-inventory';
 
+/** #5818: poll a pause one minute after its last write: in flight, not stale. */
+const young = (s: { updatedAt: string }) => ({ nowMs: Date.parse(s.updatedAt) + 60_000 });
 const armGet = vi.fn();
 vi.mock('@/lib/azure/arm-client', () => ({
   armGet: (...a: unknown[]) => armGet(...a),
@@ -124,7 +126,7 @@ describe('#5111 defect 3 - the prior power state', () => {
   it('pollPause labels each row by its recorded prior: running for Online, stopped for Paused', async () => {
     const actuator = statefulActuator({ [POOL.resourceId]: 'Online', [ADX.resourceId]: 'Paused' });
     const run = await startPause(planPause([POOL, ADX], { scope: SCOPE }), actuator, ctx());
-    const poll = await pollPause(run.snapshot, actuator);
+    const poll = await pollPause(run.snapshot, actuator, young(run.snapshot));
     const exp = Object.fromEntries(poll.progress.map((p) => [p.name, p.expectation]));
     expect(exp).toEqual({ loompool: 'running', 'adx-loom': 'stopped' });
   });
@@ -214,7 +216,7 @@ describe('#5111 defect 2 - Consumption-plan sites', () => {
     it('a Consumption site still reading Online is a confirmed NO-OP: the estate reaches PAUSED', async () => {
       const snap = await snapshotWith();
       expect(snap.resources.map((r) => r.name).sort()).toEqual(['func-csa-loom-mcp', 'loompool']);
-      const poll = await pollPause(snap, powerOf({ [POOL.resourceId]: 'Paused', [FUNC.resourceId]: 'Online' }, new Set([FUNC.resourceId])));
+      const poll = await pollPause(snap, powerOf({ [POOL.resourceId]: 'Paused', [FUNC.resourceId]: 'Online' }, new Set([FUNC.resourceId])), young(snap));
       expect(poll.state).toBe('PAUSED');
       expect(poll.confirmed).toBe(2);
       const f = poll.progress.find((p) => p.name === 'func-csa-loom-mcp')!;
@@ -229,7 +231,7 @@ describe('#5111 defect 2 - Consumption-plan sites', () => {
     // Positive pair / breaks if: the no-op rule is a blanket "web sites are settled" (plan NOT established).
     it('the same site with its plan NOT established stays unconfirmed: the estate stays PAUSING', async () => {
       const snap = await snapshotWith();
-      const poll = await pollPause(snap, powerOf({ [POOL.resourceId]: 'Paused', [FUNC.resourceId]: 'Online' }, new Set()));
+      const poll = await pollPause(snap, powerOf({ [POOL.resourceId]: 'Paused', [FUNC.resourceId]: 'Online' }, new Set()), young(snap));
       expect(poll.state).toBe('PAUSING');
       expect(poll.confirmed).toBe(1);
       expect(poll.progress.find((p) => p.name === 'func-csa-loom-mcp')!.noop).toBeUndefined();
@@ -238,7 +240,7 @@ describe('#5111 defect 2 - Consumption-plan sites', () => {
     // Breaks if: consumptionPlan is honoured for any resource type (a pool flagged by mistake would be settled while Online).
     it('consumptionPlan on a NON-site resource that is Online does not settle it', async () => {
       const snap = await snapshotWith();
-      const poll = await pollPause(snap, powerOf({ [POOL.resourceId]: 'Online', [FUNC.resourceId]: 'Online' }, new Set([POOL.resourceId, FUNC.resourceId])));
+      const poll = await pollPause(snap, powerOf({ [POOL.resourceId]: 'Online', [FUNC.resourceId]: 'Online' }, new Set([POOL.resourceId, FUNC.resourceId])), young(snap));
       expect(poll.progress.find((p) => p.name === 'loompool')!.atExpectedState).toBe(false);
       expect(poll.state).toBe('PAUSING');
     });

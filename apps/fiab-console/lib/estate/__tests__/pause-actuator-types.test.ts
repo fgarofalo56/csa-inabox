@@ -19,6 +19,7 @@ vi.mock('@/lib/azure/arm-client', () => ({
   armDelete: vi.fn(),
 }));
 
+import { ACA_PAUSE_RETRY } from '../pause-actuator';
 import {
   createArmActuator,
   normalizePowerState,
@@ -106,6 +107,7 @@ function webOnPlan(sku: { name?: string; tier?: string } | null, farmId: string 
 
 beforeEach(() => {
   vi.resetAllMocks();
+  ACA_PAUSE_RETRY.delayMs = 0; // the retry is bounded by count; no real waiting in tests
   armPost.mockResolvedValue({});
   armPatch.mockResolvedValue({});
   webOnPlan({ name: 'P1v3', tier: 'PremiumV3' });
@@ -297,6 +299,61 @@ describe('Container Apps — exact restore of the replica range', () => {
     const p = await a.pause(candidate('aca'));
     expect(p.ok).toBe(false);
     expect(p.error).toBe('aca-readback-mismatch:min=2');
+  });
+
+  // #5818. Input that breaks it: a single-shot PATCH, which fails the pause on the first 409 and leaves
+  // the app at min 1 (the measured shape). Two 409s then success must LAND, in exactly three writes.
+  it('#5818 scale-to-zero retries a transient 409 and lands on the third write', async () => {
+    const w = acaWorld({ min: 1, max: 5 });
+    let calls = 0;
+    const apply = armPatch.getMockImplementation()!;
+    armPatch.mockImplementation(async (u: unknown, b: unknown) => {
+      calls += 1;
+      if (calls < 3) throw new Error('ARM PATCH x failed 409: another operation is in progress');
+      return apply(u, b);
+    });
+    const p = await (await createArmActuator()).pause(candidate('aca'));
+    expect(p.ok).toBe(true);
+    expect(calls).toBe(3);
+    expect(w.min).toBe(0);
+  });
+
+  // Input that breaks it: swallowing the error, or an unbounded retry. 409 forever -> exactly 3 writes, ok:false,
+  // and the ARM text is on the result so the snapshot's pauseFailed carries it.
+  it('#5818 a 409 that never clears fails after 3 attempts and carries the ARM error', async () => {
+    acaWorld({ min: 1, max: 5 });
+    armPatch.mockImplementation(async () => { throw new Error('ARM PATCH x failed 409: another operation is in progress'); });
+    const p = await (await createArmActuator()).pause(candidate('aca'));
+    expect(armPatch).toHaveBeenCalledTimes(3);
+    expect(p.ok).toBe(false);
+    expect(p.error).toContain('409');
+    expect(p.detail).toMatch(/after 3 attempt/);
+  });
+
+  // Input that breaks it: retrying a permission error, which would hammer ARM and delay the message.
+  it('#5818 a 403 is NOT retried and surfaces at once', async () => {
+    acaWorld({ min: 1, max: 5 });
+    armPatch.mockImplementation(async () => { throw new Error('ARM PATCH x failed 403: AuthorizationFailed'); });
+    const p = await (await createArmActuator()).pause(candidate('aca'));
+    expect(armPatch).toHaveBeenCalledTimes(1);
+    expect(p.ok).toBe(false);
+    expect(p.error).toContain('403');
+  });
+
+  // Input that breaks it: an immediate single read-back after an async (202) PATCH, which still shows min 1.
+  it('#5818 a read-back that lags the PATCH is re-read, and lands', async () => {
+    const w = acaWorld({ min: 1, max: 5 });
+    let patched = false;
+    let readsAfter = 0;
+    armPatch.mockImplementation(async () => { patched = true; return {}; });
+    armGet.mockImplementation(async (url: unknown) => {
+      if (String(url).includes('/revisions?')) return { value: [] };
+      if (patched) { readsAfter += 1; if (readsAfter >= 2) w.min = 0; }
+      return { properties: { template: { scale: { minReplicas: w.min, maxReplicas: w.max } } } };
+    });
+    const p = await (await createArmActuator()).pause(candidate('aca'));
+    expect(p.ok).toBe(true);
+    expect(armPatch).toHaveBeenCalledTimes(1);
   });
 
   // Input that breaks it: resume reporting ok when the read-back range differs from the recorded one.

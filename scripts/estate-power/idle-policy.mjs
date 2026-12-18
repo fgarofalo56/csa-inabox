@@ -47,7 +47,9 @@ export function decideIdlePause({ state, activity, now, declared, deploys }) {
   // RESUME_FAILED (#5348) is mostly RUNNING and billing, and used to be unstoppable. It is
   // eligible under the same rules, with one more clock below (the failed resume's start).
   const failedResume = st === ESTATE_STATE.resumeFailed;
-  if (st !== ESTATE_STATE.running && !failedResume) return skip('not-running', `estate state is ${JSON.stringify(st ?? null)}, not ${ESTATE_STATE.running}`);
+  // PAUSE_FAILED (#5818) is retryable and mostly billing: the idle lane re-runs the pause.
+  const failedPause = st === ESTATE_STATE.pauseFailed;
+  if (st !== ESTATE_STATE.running && !failedResume && !failedPause) return skip('not-running', `estate state is ${JSON.stringify(st ?? null)}, not ${ESTATE_STATE.running}`);
 
   const idleHours = Number(ap[FIELD.autoPauseIdleHours]);
   if (!Number.isFinite(idleHours) || idleHours <= 0) return skip('idle-hours-invalid', `autoPause.idleHours is ${JSON.stringify(ap[FIELD.autoPauseIdleHours] ?? null)}, not a positive number`);

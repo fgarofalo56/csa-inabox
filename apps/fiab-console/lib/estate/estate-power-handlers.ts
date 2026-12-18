@@ -259,7 +259,7 @@ async function computeStateFields(
     return { ...payload, snapshotId: snapshot?.id ?? null, power };
   }
 
-  if (snapshot.state === 'PAUSING' || snapshot.state === 'PAUSED') {
+  if (snapshot.state === 'PAUSING' || snapshot.state === 'PAUSED' || snapshot.state === 'PAUSE_FAILED') {
     let polled = await pollPause(snapshot, actuator);
     // #5348: THIS READ CAN SEND ONE VERB. A PAUSING estate whose Container App cannot drain (every active
     // revision failed for 10+ minutes) is unstuck by the native stop (only when the pause is armed), and an app
@@ -307,8 +307,13 @@ async function computeStateFields(
       } else {
         await savePauseSnapshot(applyPausePoll(snapshot, poll)).catch(() => {});
       }
+    } else if (poll.pauseProgress && poll.pauseProgress.at !== (snapshot.pauseProgress?.at ?? snapshot.updatedAt)) {
+      // #5818: the stale clock is only evidence if it survives to the next read. Written only when it
+      // changed (a confirmed count rose), so an idle estate does not write on every poll.
+      await savePauseSnapshot({ ...snapshot, pauseProgress: poll.pauseProgress, updatedAt: snapshot.updatedAt }).catch(() => {});
     }
     return {
+      ...(poll.failures ? { pauseFailures: poll.failures } : {}),
       state: poll.state,
       estateId: snapshot.estateId,
       cloud: detectLoomCloud(),
@@ -645,10 +650,28 @@ async function pausePostImpl(caller: EstateCaller, body: PauseBody) {
   }
 
   // --- Refuse to re-pause an estate that is already paused or mid-transition.
-  const existing = await loadPauseSnapshot(tenantId).catch(() => null);
+  let existing = await loadPauseSnapshot(tenantId).catch(() => null);
+  // #5818: a PAUSING snapshot that can no longer finish (every straggler's pause write was rejected,
+  // or nothing progressed for the stale window) is judged HERE, so a re-run of pause is the way out
+  // and the operator does not wait on a lock nothing will ever release. A pause that is still
+  // progressing keeps refusing: re-pausing over it would overwrite the snapshot resume restores from.
+  if (existing?.state === 'PAUSING') {
+    const judged = await pollPause(existing, actuator).catch(() => null);
+    if (judged?.state === 'PAUSE_FAILED') {
+      const failedSnapshot = applyPausePoll(existing, judged);
+      await savePauseSnapshot(failedSnapshot).catch(() => {});
+      await audit(caller, 'estate-pause.stale-pausing-failed', {
+        estateId: manifest.estateId,
+        snapshotId: existing.id,
+        failures: (judged.failures ?? []).map((f) => ({ id: f.resourceId, powerState: f.powerState, error: f.error ?? null })),
+      });
+      existing = failedSnapshot;
+    }
+  }
   // RESUME_FAILED may be paused (#5348): it leaves most of the estate running, and with no way
-  // to stop it the estate billed indefinitely. PAUSING / PAUSED / RESUMING still refuse.
-  if (existing && existing.state !== 'RUNNING' && existing.state !== 'RESUME_FAILED') {
+  // to stop it the estate billed indefinitely. PAUSE_FAILED (#5818) may be re-paused for the same
+  // reason. PAUSING / PAUSED / RESUMING still refuse.
+  if (existing && existing.state !== 'RUNNING' && existing.state !== 'RESUME_FAILED' && existing.state !== 'PAUSE_FAILED') {
     return apiConflict(
       `The estate is already ${existing.state}. Wait for it to settle, or resume it first — `
         + 'a second pause over an in-flight one would overwrite the snapshot that resume restores from.',
@@ -658,7 +681,7 @@ async function pausePostImpl(caller: EstateCaller, body: PauseBody) {
   // The new snapshot REPLACES the RESUME_FAILED one, which holds the only record of how to
   // restore what the failed resume left stopped. Re-read every previous entry BEFORE any
   // mutation and carry forward what is still stopped; refuse if any cannot be established.
-  const carry = existing?.state === 'RESUME_FAILED'
+  const carry = existing?.state === 'RESUME_FAILED' || existing?.state === 'PAUSE_FAILED'
     ? await reconcilePreviousSnapshot(existing, actuator)
     : null;
   if (carry?.refusal) {

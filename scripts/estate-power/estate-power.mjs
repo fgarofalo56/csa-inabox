@@ -96,6 +96,17 @@ export function verifyPaused(data, expectedIds) {
       if (!seen.has(id.toLowerCase())) failures.push({ name: id, type: '', state: 'absent', why: 'not present in the read-back' });
     }
   }
+  if (st === ESTATE_STATE.pauseFailed) {
+    // #5818: terminal. The console has established that no pause write is still in flight; each
+    // entry names a resource that missed its target and carries the ARM error when one was recorded.
+    const named = (Array.isArray(data?.[FIELD.pauseFailures]) ? data[FIELD.pauseFailures] : []).map((f) => ({
+      name: String(f?.[FIELD.pauseFailureName] ?? f?.[FIELD.pauseFailureResourceId] ?? '<unnamed>'),
+      type: '',
+      state: String(f?.[FIELD.pauseFailurePowerState] ?? 'Unknown'),
+      why: String(f?.[FIELD.pauseFailureDetail] ?? ''),
+    }));
+    return { ok: false, terminal: true, failures: named.length > 0 ? named : failures, note: String(data?.[FIELD.reason] ?? 'the console reported PAUSE_FAILED') };
+  }
   if (st !== ESTATE_STATE.paused) return { ok: false, terminal: false, failures, note: `estate state is ${JSON.stringify(st ?? null)}, not ${ESTATE_STATE.paused}` };
   if (!progress || progress.length === 0) return { ok: false, terminal: false, failures, note: 'state is PAUSED but the response carried no per-resource progress, so nothing was verified' };
   if (data?.[FIELD.drifted] === true) failures.push({ name: 'estate', type: '', state: 'drifted', why: `drifted resources: ${JSON.stringify(data?.[FIELD.driftedResources] ?? null)}` });
@@ -291,15 +302,15 @@ export async function runPower(args, deps = {}) {
     if (v.ok) { out('already PAUSED and every resource reads back at its expected state; no pause sent.'); return hourly('pause', [cur.data], ESTATE_STATE.paused); }
     return fail(EXIT.FAILED, `estate state is PAUSED but not verified: ${v.note}. Nothing was sent.`);
   }
-  if (isPause && curState !== ESTATE_STATE.running && curState !== ESTATE_STATE.resumeFailed) {
-    return fail(EXIT.FAILED, `estate state is ${JSON.stringify(curState ?? null)}; pause needs RUNNING or RESUME_FAILED. Nothing was sent.`);
+  if (isPause && curState !== ESTATE_STATE.running && curState !== ESTATE_STATE.resumeFailed && curState !== ESTATE_STATE.pauseFailed) {
+    return fail(EXIT.FAILED, `estate state is ${JSON.stringify(curState ?? null)}; pause needs RUNNING, RESUME_FAILED or PAUSE_FAILED. Nothing was sent.`);
   }
   if (!isPause && curState === ESTATE_STATE.running) {
     out('estate is already RUNNING per the console; no resume sent.');
     return hourly('resume', [cur.data], ESTATE_STATE.running);
   }
-  if (!isPause && curState !== ESTATE_STATE.paused && curState !== ESTATE_STATE.resumeFailed) {
-    return fail(EXIT.FAILED, `estate state is ${JSON.stringify(curState ?? null)}; resume needs PAUSED or RESUME_FAILED. Nothing was sent.`);
+  if (!isPause && curState !== ESTATE_STATE.paused && curState !== ESTATE_STATE.resumeFailed && curState !== ESTATE_STATE.pauseFailed) {
+    return fail(EXIT.FAILED, `estate state is ${JSON.stringify(curState ?? null)}; resume needs PAUSED, RESUME_FAILED or PAUSE_FAILED. Nothing was sent.`);
   }
 
   // Establish the real set: preview.wouldPause for pause, the snapshot resources for resume.
@@ -358,7 +369,9 @@ export async function runPower(args, deps = {}) {
   err(`ERROR: ${args.action} is NOT verified${last.terminal ? '' : ` within ${args.timeoutMin} minute(s)`}: ${last.note}`);
   for (const f of last.failures) err(`  - ${f.name} | ${f.type} | ${f.state} (${f.why})`);
   err(last.terminal
-    ? 'REMEDIATION: the console reported RESUME_FAILED. Read the per-resource reasons above (they come from the console), fix the named cause, then re-run action=resume.'
+    ? (isPause
+      ? 'REMEDIATION: the console reported PAUSE_FAILED. The resources above missed their pause target (the ARM error is shown when one was recorded). Fix the named cause if there is one, then re-run action=pause: PAUSE_FAILED is retryable and is not in flight.'
+      : 'REMEDIATION: the console reported RESUME_FAILED. Read the per-resource reasons above (they come from the console), fix the named cause, then re-run action=resume.')
     : `REMEDIATION: the ${args.action} was accepted but is unverified. Run action=state, and if a resource stays stuck read its ARM activity log; re-run action=${args.action} once the console reports no pause/resume in flight.`);
   return EXIT.FAILED;
 }

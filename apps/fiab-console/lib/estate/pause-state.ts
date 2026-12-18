@@ -66,7 +66,13 @@ export type EstatePauseState =
   /** A resume is in flight. */
   | 'RESUMING'
   /** A resume finished WITHOUT confirming every resource. R-CAP-4. */
-  | 'RESUME_FAILED';
+  | 'RESUME_FAILED'
+  /**
+   * A pause that can no longer reach PAUSED on its own (#5818): every resource still short of
+   * its target either had its pause write rejected, or nothing has progressed for the stale
+   * window. Terminal until retried: a re-run of pause retries it, and it is NOT "in flight".
+   */
+  | 'PAUSE_FAILED';
 
 export const ESTATE_PAUSE_STATES: readonly EstatePauseState[] = [
   'RUNNING',
@@ -74,6 +80,7 @@ export const ESTATE_PAUSE_STATES: readonly EstatePauseState[] = [
   'PAUSED',
   'RESUMING',
   'RESUME_FAILED',
+  'PAUSE_FAILED',
 ] as const;
 
 /**
@@ -102,10 +109,13 @@ export const ESTATE_PAUSE_STATES: readonly EstatePauseState[] = [
  */
 const LEGAL_TRANSITIONS: Readonly<Record<EstatePauseState, readonly EstatePauseState[]>> = {
   RUNNING: ['PAUSING'],
-  PAUSING: ['PAUSING', 'PAUSED', 'RESUMING', 'RUNNING'],
+  PAUSING: ['PAUSING', 'PAUSED', 'PAUSE_FAILED', 'RESUMING', 'RUNNING'],
   PAUSED: ['RESUMING'],
   RESUMING: ['RUNNING', 'RESUME_FAILED'],
   RESUME_FAILED: ['RESUMING', 'PAUSING'],
+  // #5818: retried by a new pause (-> PAUSING), self-heals to PAUSED if the stragglers settle,
+  // and resume stays the safe direction.
+  PAUSE_FAILED: ['PAUSING', 'PAUSED', 'RESUMING'],
 };
 
 /** True iff `from -> to` is a legal estate transition. */
@@ -475,6 +485,18 @@ export interface PausedResourceSnapshot {
  * `createdAt`/`updatedAt`, and `createdBy` for the audit trail. `schemaVersion`
  * is additional to that pattern and is mandatory here.
  */
+/** One resource that missed its pause target (#5818). */
+export interface PauseFailure {
+  resourceId: string;
+  name: string;
+  /** What ARM says it is now. */
+  powerState: EstatePowerState;
+  /** The ARM error recorded when the pause write was rejected; absent when none was recorded. */
+  error?: string;
+  /** A sentence naming the resource and the miss. */
+  detail: string;
+}
+
 export interface EstatePauseSnapshot {
   /** snapshotId (UUID). */
   id: string;
@@ -518,6 +540,17 @@ export interface EstatePauseSnapshot {
    * database whose start failed (that consumer is `skipped`, not held).
    */
   resumeHeld?: ResumeHold[];
+  /**
+   * #5818: the last pause progress evidence. `confirmed` is the count of resources confirmed at
+   * their target when it last INCREASED, and `at` is when. A PAUSING estate whose count has not
+   * increased for the stale window is PAUSE_FAILED. Absent on a snapshot written before #5818:
+   * the stale clock then starts at `updatedAt`.
+   */
+  pauseProgress?: { confirmed: number; at: string };
+  /** #5818: set when the estate entered PAUSE_FAILED. */
+  pauseFailedAt?: string;
+  /** #5818: every resource that missed its target when the pause was declared failed. */
+  pauseFailures?: PauseFailure[];
 }
 
 export interface ResumeHold {

@@ -106,9 +106,9 @@ function fullSnapshot(): EstatePauseSnapshot {
 // ---------------------------------------------------------------------------
 
 describe('the estate state machine', () => {
-  it('has exactly the five states', () => {
+  it('has exactly the six states', () => {
     expect([...ESTATE_PAUSE_STATES].sort()).toEqual(
-      ['PAUSED', 'PAUSING', 'RESUMING', 'RESUME_FAILED', 'RUNNING'].sort(),
+      ['PAUSED', 'PAUSE_FAILED', 'PAUSING', 'RESUMING', 'RESUME_FAILED', 'RUNNING'].sort(),
     );
   });
 
