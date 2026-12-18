@@ -6273,3 +6273,83 @@ test('ACK WIRING: the GCC-High re-pin step passes vars.LOOM_ALLOW_IMAGE_TAG_REVE
   assert.ok(step, 'the re-pin step (id: repin) was not found');
   assert.match(step, /\n {10}LOOM_ALLOW_IMAGE_TAG_REVERT: \$\{\{ vars\.LOOM_ALLOW_IMAGE_TAG_REVERT \}\}\n/);
 });
+
+// ---------------------------------------------------------------------------
+// #5815 -- an app with NO revision taking traffic (stopped / scaled to zero)
+// failed two successful deploys as UNKNOWN. Its TEMPLATE image is compared
+// instead, and says so. Source for the claim: ARM documents trafficWeight and
+// runningState as separate revision fields and does not say a stop zeroes the
+// weight, so the code reports "no revision takes traffic", never "stopped".
+// ---------------------------------------------------------------------------
+const MCP_APPLIED = '0.80.0';
+const MCP_NEWER = '0.81.0';
+const mcpRev = (name, createdTime, tag, trafficWeight) => ({
+  name, createdTime, trafficWeight, image: `acr1.azurecr.io/loom-mcp:${tag}`,
+});
+const consoleOk = [rev('loom-console--0000900', '2026-08-19T07:10:19+00:00', ROLLED, 100)];
+const mcpContainers = (tag) => [
+  { name: 'loom-console', image: `acr1.azurecr.io/loom-console:${ROLLED}` },
+  { name: 'loom-mcp', image: `acr1.azurecr.io/loom-mcp:${tag}` },
+];
+const runMcp = (mcpRevs, templateTag, extraRevs = {}) => runRollAll({
+  revs: { 'loom-console.json': consoleOk, 'loom-mcp.json': mcpRevs, ...extraRevs },
+  containers: mcpContainers(templateTag),
+  env: { LOOM_MCP_TAG: MCP_APPLIED },
+});
+
+test('#5815: zero-traffic app whose TEMPLATE image is the applied tag passes, and the log names the template', () => {
+  // Would fail (UNKNOWN, exit 1) on main: every weight is 0 and there was no template fallback.
+  const r = runMcp([mcpRev('loom-mcp--0000001', '2026-08-01T00:00:00+00:00', MCP_APPLIED, 0)], MCP_APPLIED);
+  assert.equal(r.code, 0, r.logs);
+  assert.match(r.logs, /estate-vs-roll \[loom-mcp\] OK/);
+  assert.match(r.logs, /TEMPLATE image loom-mcp:0\.80\.0/, 'the comparison basis must be labelled as the template');
+  assert.doesNotMatch(r.logs, /UNKNOWN/);
+});
+
+test('#5815 teeth: the same zero-traffic app FAILS when the revision history shows this apply overwrote a newer image', () => {
+  // newer 0.81.0 landed inside the window, then our 0.80.0 followed it; all weight 0.
+  const r = runMcp([
+    mcpRev('loom-mcp--0000001', '2026-08-19T07:00:00+00:00', MCP_NEWER, 0),
+    mcpRev('loom-mcp--0000002', '2026-08-19T07:05:00+00:00', MCP_APPLIED, 0),
+  ], MCP_APPLIED);
+  assert.equal(r.code, 1, 'an overwritten newer image must stay red when the app is not taking traffic');
+  assert.ok(r.outLines.includes('verdict=regression'), JSON.stringify(r.outLines));
+  assert.match(r.logs, /estate-vs-roll \[loom-mcp\] REGRESSION/);
+});
+
+test('#5815 teeth: zero-traffic template OLDER than the last roll fails (console)', () => {
+  // The serving read now yields the template tag (STALE); the roll comparison must still reject it.
+  const sel = selectServingRevision(
+    [rev('loom-console--0000900', '2026-08-19T07:10:19+00:00', STALE, 0)],
+    { app: 'loom-console', templateImage: `acr1.azurecr.io/loom-console:${STALE}` },
+  );
+  assert.equal(sel.status, 'found');
+  assert.equal(sel.tag, STALE);
+  const d = decideEstateRegression({
+    appliedTag: ROLLED, estateTag: sel.tag,
+    rollSelection: { status: 'found', roll: { sha: ROLLED, workflow: 'loom-roll-and-validate.yml', id: 1, completedAt: '2026-08-19T07:11:02Z' } },
+    revisionSelection: null,
+  });
+  assert.equal(d.verdict, 'drifted', 'a template that is neither the roll nor the applied tag must not pass');
+});
+
+test('#5815: a FAILED revision read stays UNKNOWN (no template fallback launders it)', () => {
+  const r2 = runRollAll({
+    revs: { 'loom-console.json': consoleOk, 'loom-mcp.err': 'az containerapp revision list -n loom-mcp exited 3: (Forbidden)' },
+    containers: mcpContainers(MCP_APPLIED),
+    env: { LOOM_MCP_TAG: MCP_APPLIED },
+  });
+  assert.equal(r2.code, 1);
+  assert.match(r2.logs, /estate-vs-roll \[loom-mcp\] UNKNOWN/);
+  assert.match(r2.logs, /Forbidden/);
+});
+
+test('#5815: zero traffic AND a tagless template image is UNKNOWN', () => {
+  const sel = selectServingRevision(
+    [mcpRev('loom-mcp--0000001', '2026-08-01T00:00:00+00:00', MCP_APPLIED, 0)],
+    { app: 'loom-mcp', templateImage: 'acr1.azurecr.io/loom-mcp@sha256:abc' },
+  );
+  assert.equal(sel.status, 'unknown');
+  const none = selectServingRevision([mcpRev('x', '2026-08-01T00:00:00+00:00', MCP_APPLIED, 0)], { app: 'loom-mcp' });
+  assert.equal(none.status, 'unknown', 'no template supplied: the old behaviour must hold');
+});

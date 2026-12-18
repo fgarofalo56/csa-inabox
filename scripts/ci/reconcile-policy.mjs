@@ -1203,7 +1203,7 @@ export function selectLastConsoleRoll(runs) {
  * @returns {{status:'found'|'unweighted'|'unknown', tag?:string, name?:string,
  *            weight?:number, reason:string}}
  */
-export function selectServingRevision(revisions, { app = CONSOLE_APP_NAME } = {}) {
+export function selectServingRevision(revisions, { app = CONSOLE_APP_NAME, templateImage = '' } = {}) {
   if (revisions === null || revisions === undefined || !Array.isArray(revisions)) {
     return {
       status: 'unknown',
@@ -1229,12 +1229,38 @@ export function selectServingRevision(revisions, { app = CONSOLE_APP_NAME } = {}
   }
   const serving = weighted.filter((x) => x.w > 0);
   if (!serving.length) {
+    // ── #5815 — NOTHING IS TAKING TRAFFIC, SO COMPARE WHAT IS CONFIGURED ────
+    // An app that is stopped or scaled to zero (or carries no ingress traffic
+    // config) has no revision at weight > 0. Whether ARM zeroes trafficWeight on
+    // stop is NOT documented (Learn: trafficWeight is the weight assigned to the
+    // revision, runningState is a separate field), so this does not claim the app
+    // is stopped. It claims only what was read: no revision takes traffic, and
+    // the TEMPLATE names this image. The template is the last WRITE, which is
+    // exactly what an apply can leave behind and what the app runs when it
+    // starts. That is weaker than "serving" and the reason says so. A template
+    // that is absent or carries no tag stays UNKNOWN.
+    const tref = parseImageRef(String(templateImage ?? ''));
+    if (tref && tref.tag) {
+      return {
+        status: 'found',
+        source: 'template',
+        tag: tref.tag,
+        name: '',
+        weight: 0,
+        reason:
+          `all ${weighted.length} revision(s) of ${app} report traffic weight 0, so NO revision is taking traffic ` +
+          `(stopped, scaled to zero or no ingress split — runningStatus was not read); the comparison uses the ` +
+          `TEMPLATE image ${app}:${tref.tag} (properties.template.containers[0].image), which is what it will run, ` +
+          'not an image that is being served.',
+      };
+    }
     return {
       status: 'unknown',
       reason:
         `all ${weighted.length} revision(s) that report a traffic weight report 0, so NO revision is taking ` +
-        'traffic and the image the estate serves cannot be derived from the split. That is not "the newest one" — ' +
-        'it is an app that is serving nothing, which this gate will not guess past.',
+        'traffic and the image the estate serves cannot be derived from the split, and the template image ' +
+        `${JSON.stringify(String(templateImage ?? ''))} carries no tag this gate can compare either. That is not ` +
+        '"the newest one" — it is an app that is serving nothing, which this gate will not guess past.',
     };
   }
   const tags = new Set();
@@ -1359,7 +1385,7 @@ export function selectServingRevision(revisions, { app = CONSOLE_APP_NAME } = {}
  *            liveFrom?:'traffic',
  *            window?:Array<{name:string,createdTime:string,tag:string}>}}
  */
-export function selectRevisionOverwrite(revisions, { measuredAt = '', appliedTag = '', app = CONSOLE_APP_NAME } = {}) {
+export function selectRevisionOverwrite(revisions, { measuredAt = '', appliedTag = '', app = CONSOLE_APP_NAME, templateImage = '' } = {}) {
   const applied = String(appliedTag || '').trim();
   if (revisions === null || revisions === undefined) {
     return {
@@ -1441,7 +1467,7 @@ export function selectRevisionOverwrite(revisions, { measuredAt = '', appliedTag
   // from recency instead: the one production caller projects `trafficWeight`
   // (contract-tested), so an unweighted payload means the projection changed
   // under us, which is UNKNOWN and fails closed.
-  const servingSel = selectServingRevision(revisions, { app });
+  const servingSel = selectServingRevision(revisions, { app, templateImage });
   if (servingSel.status !== 'found') {
     return {
       status: 'unknown',
@@ -1835,6 +1861,8 @@ export function selectWatchedApps({ containers = null, pinned = {}, table = APP_
 
   /** repo -> the apps running it, from the post-apply read. */
   const byRepo = new Map();
+  /** app -> the image its TEMPLATE names (`properties.template.containers[0].image`), from the same read. */
+  const templateImageByApp = new Map();
   /** Apps whose image names no repository this run pins — reported, not watched. */
   const unwatched = [];
   for (const c of containers) {
@@ -1851,6 +1879,7 @@ export function selectWatchedApps({ containers = null, pinned = {}, table = APP_
     const list = byRepo.get(ref.repo) || [];
     list.push(name);
     byRepo.set(ref.repo, list);
+    templateImageByApp.set(name, raw);
   }
 
   const apps = [];
@@ -1867,7 +1896,9 @@ export function selectWatchedApps({ containers = null, pinned = {}, table = APP_
       created.push({ key: entry.key, repo: entry.repo, appliedTag: tag });
       continue;
     }
-    for (const app of hits) apps.push({ app, key: entry.key, repo: entry.repo, appliedTag: tag });
+    for (const app of hits) {
+      apps.push({ app, key: entry.key, repo: entry.repo, appliedTag: tag, templateImage: templateImageByApp.get(app) ?? '' });
+    }
   }
 
   // Anything running a repository this run did NOT pin is out of scope, and
@@ -2980,6 +3011,7 @@ export function cliMain(argv, io) {
         measuredAt,
         appliedTag: w.appliedTag,
         app: w.app,
+        templateImage: w.templateImage,
       });
       if (revisionsError) {
         revisionSelection = { ...revisionSelection, reason: `${revisionSelection.reason} Detail: ${revisionsError}` };
@@ -2990,7 +3022,7 @@ export function cliMain(argv, io) {
       // in the payload that was fetched, and adding a second read per app would
       // both double the az calls and reintroduce the template-vs-serving
       // disagreement #3798 exists to resolve.
-      const serving = selectServingRevision(revisions, { app: w.app });
+      const serving = selectServingRevision(revisions, { app: w.app, templateImage: w.templateImage });
       const estateTag = serving.status === 'found' ? serving.tag : null;
       const estateReadError =
         serving.status === 'found'
@@ -3019,6 +3051,9 @@ export function cliMain(argv, io) {
         revisionSelection,
         app: w.app,
       });
+      // #5815: when the comparison basis was the TEMPLATE image (no revision takes
+      // traffic), every verdict line says so, whichever branch produced it.
+      if (serving.source === 'template') verdict.reason = `${verdict.reason} [basis: ${serving.reason}]`;
       perApp.push({ app: w.app, key: w.key, ...verdict });
     }
 
