@@ -60,7 +60,7 @@ import { isTabHidden, isThrottledResponse, nextPollDelayMs } from '@/lib/compone
 //     eventually says "done".
 // ===========================================================================
 
-type EstateState = 'RUNNING' | 'PAUSING' | 'PAUSED' | 'RESUMING' | 'RESUME_FAILED';
+type EstateState = 'RUNNING' | 'PAUSING' | 'PAUSED' | 'RESUMING' | 'RESUME_FAILED' | 'PAUSE_FAILED';
 
 interface EstateProgressRow {
   resourceId: string;
@@ -108,6 +108,12 @@ const ESTATE_PRESENTATION: Record<EstateState, {
     color: 'warning',
     accent: tokens.colorPaletteYellowBorderActive,
     hint: 'Resume is in flight. Loom reports Running only once every resource answers a real request, not merely when Azure reports it online.',
+  },
+  PAUSE_FAILED: {
+    label: 'Pause failed',
+    color: 'danger',
+    accent: tokens.colorPaletteRedBorderActive,
+    hint: 'The pause stopped making progress. Some resources never reached their target and are still billing; the per-resource rows say which and why. Press Pause to retry exactly those.',
   },
   RESUME_FAILED: {
     label: 'Resume failed',
@@ -385,9 +391,10 @@ export function EstatePowerPanel({ styles }: { styles: Record<string, string> })
   // own merge risk.
   const notArmed = population?.armed === false;
   // A failed resume leaves most of the estate running, so Pause is also offered there (#5348).
-  const pauseOffered = state === 'RUNNING' || state === 'RESUME_FAILED';
+  // A failed pause is retryable and still billing, so Pause is offered there too (#5818).
+  const pauseOffered = state === 'RUNNING' || state === 'RESUME_FAILED' || state === 'PAUSE_FAILED';
   const canPause = pauseOffered && !notArmed && !population?.empty && preview.length > 0;
-  const canResume = state === 'PAUSED' || state === 'RESUME_FAILED';
+  const canResume = state === 'PAUSED' || state === 'RESUME_FAILED' || state === 'PAUSE_FAILED';
 
   async function doPause() {
     setBusy('pause');

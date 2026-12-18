@@ -61,6 +61,8 @@ import {
 } from '../pause-state';
 import type { DiscoveredResource, PauseScope } from '../pause-inventory';
 
+/** #5818: poll a pause one minute after its last write: in flight, not stale. */
+const young = (s: { updatedAt: string }) => ({ nowMs: Date.parse(s.updatedAt) + 60_000 });
 const ESTATE = 'loom:estate-a';
 const SCOPE: PauseScope = { kind: 'explicit-inventory', estateId: ESTATE };
 const SUB = 'sub-under-test';
@@ -416,13 +418,13 @@ describe('startPause / pollPause', () => {
 
     // Still stopping: one confirmed, one not.
     const half = recorder({ power: (id) => (id === MIXED_LOOM.resourceId ? 'Paused' : 'Pausing') });
-    const mid = await pollPause(dispatched.snapshot, half.actuator);
+    const mid = await pollPause(dispatched.snapshot, half.actuator, young(dispatched.snapshot));
     expect(mid.state).toBe('PAUSING');
     expect(mid.confirmed).toBe(1);
 
     // Both confirmed.
     const done = recorder({ power: () => 'Paused' });
-    const end = await pollPause(dispatched.snapshot, done.actuator);
+    const end = await pollPause(dispatched.snapshot, done.actuator, young(dispatched.snapshot));
     expect(end.state).toBe('PAUSED');
     expect(end.confirmed).toBe(2);
   });
@@ -431,7 +433,7 @@ describe('startPause / pollPause', () => {
     const plan = planPause(ALL, { scope: SCOPE });
     const dispatched = await startPause(plan, recorder().actuator, ctx());
     const blind = recorder({ power: (id) => (id === MIXED_LOOM.resourceId ? null : 'Paused') });
-    const poll = await pollPause(dispatched.snapshot, blind.actuator);
+    const poll = await pollPause(dispatched.snapshot, blind.actuator, young(dispatched.snapshot));
     expect(poll.state).toBe('PAUSING');
     expect(poll.confirmed).toBe(1);
     expect(poll.progress.find((p) => p.resourceId === MIXED_LOOM.resourceId)?.phase).toBe('unknown');
@@ -450,7 +452,7 @@ describe('startPause / pollPause', () => {
     const paused: EstatePauseSnapshot = { ...run.snapshot, state: 'PAUSED' };
 
     const drifted = recorder({ power: (id) => (id === MIXED_LOOM.resourceId ? 'Online' : 'Paused') });
-    const poll = await pollPause(paused, drifted.actuator);
+    const poll = await pollPause(paused, drifted.actuator, young(paused));
 
     expect(poll.state).toBe('PAUSED');
     expect(poll.drifted).toBe(true);
@@ -468,7 +470,7 @@ describe('startPause / pollPause', () => {
   it('a PAUSING estate that has not settled still reports its OWN state, not a hard-coded one', async () => {
     const plan = planPause(ALL, { scope: SCOPE });
     const run = await startPause(plan, recorder().actuator, ctx());
-    const poll = await pollPause(run.snapshot, recorder({ power: () => 'Pausing' }).actuator);
+    const poll = await pollPause(run.snapshot, recorder({ power: () => 'Pausing' }).actuator, young(run.snapshot));
     expect(poll.state).toBe('PAUSING');
     expect(poll.drifted).toBe(false);
     expect(poll.driftedResources).toEqual([]);
@@ -478,7 +480,7 @@ describe('startPause / pollPause', () => {
   it('drift is NOT reported for a PAUSING estate — a resource still up is just in flight', async () => {
     const plan = planPause(ALL, { scope: SCOPE });
     const run = await startPause(plan, recorder().actuator, ctx());
-    const poll = await pollPause(run.snapshot, recorder({ power: () => 'Online' }).actuator);
+    const poll = await pollPause(run.snapshot, recorder({ power: () => 'Online' }).actuator, young(run.snapshot));
     expect(poll.state).toBe('PAUSING');
     expect(poll.drifted).toBe(false);
   });

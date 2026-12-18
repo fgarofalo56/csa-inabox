@@ -1560,7 +1560,8 @@ describe('RESUME_FAILED can be paused (#5348)', () => {
   });
 
   it.each(['PAUSING', 'RESUMING'] as const)('an existing %s snapshot is still refused (409)', async (state) => {
-    loadPauseSnapshot.mockResolvedValue(pausedSnapshotFixture({ state }));
+    // updatedAt is now: a PAUSING that was just written is in flight (a stale one is PAUSE_FAILED, #5818).
+    loadPauseSnapshot.mockResolvedValue(pausedSnapshotFixture({ state, updatedAt: new Date().toISOString() }));
     const fake = scripted({});
     createArmActuator.mockResolvedValue(fake.actuator);
     const res = await doPause();
@@ -1646,5 +1647,90 @@ describe('resume drops a resource ARM positively reports absent (#5348)', () => 
     const j = await stateOf(resuming(), { [ADX_ID]: { error: 'ARM GET was throttled (429) after 3 attempts', throttled: true } });
     expect(j.state).not.toBe('RUNNING');
     expect(j.outcomes.find((x: { resourceId: string }) => x.resourceId === ADX_ID).confirmation).toBe('unknown');
+  });
+});
+
+// ===========================================================================
+// #5818 - a PAUSING estate that cannot finish must be retryable
+// ===========================================================================
+
+describe('stale PAUSING is PAUSE_FAILED and a re-run of pause sends (#5818)', () => {
+  function world(reads: Record<string, EstatePowerState>) {
+    const touched: string[] = [];
+    const actuator = {
+      readTags: vi.fn(async () => ({ 'loom-estate-id': ESTATE })),
+      readPower: vi.fn(async (r: { resourceId: string }) => ({
+        reading: armPowerReading({ resourceId: r.resourceId, powerState: reads[r.resourceId] ?? 'Online', armApiVersion: '2021-06-01' }),
+        sku: { name: 'DW100c', capacity: 100 },
+      })),
+      pause: vi.fn(async (c: { resource: { resourceId: string; name: string } }) => {
+        touched.push(c.resource.resourceId);
+        return { ok: true, detail: `paused ${c.resource.name}` };
+      }),
+      resume: vi.fn(async () => ({ ok: true, detail: 'resumed' })),
+      probeServable: vi.fn(async () => ({ servable: true, probed: true, detail: 'answered' })),
+    };
+    return { actuator, touched };
+  }
+
+  /** The pool's pause write was rejected; ADX reached its target. */
+  function wedged(updatedAt: string, rejected: boolean) {
+    const snap = pausedSnapshotFixture({ state: 'PAUSING', updatedAt });
+    delete snap.pausedAt;
+    if (rejected) snap.resources[0] = { ...snap.resources[0], pauseFailed: 'ARM PATCH failed 409: Conflict' };
+    return snap;
+  }
+  const doPause = async () => {
+    const { POST } = await import('../pause/route');
+    return POST(post({ confirm: ESTATE, confirmToken: tok() }), { params: Promise.resolve({}) } as never);
+  };
+
+  it('the state read turns an 8-hour PAUSING with one resource off target into PAUSE_FAILED, naming it and the ARM error', async () => {
+    loadPauseSnapshot.mockResolvedValue(wedged('2026-08-23T00:05:00.000Z', true));
+    createArmActuator.mockResolvedValue(world({ [POOL_ID]: 'Online', [ADX_ID]: 'Paused' }).actuator);
+    const { GET } = await import('../state/route');
+    const j = await (await GET(get(), { params: Promise.resolve({}) } as never)).json();
+    expect(j.state).toBe('PAUSE_FAILED');
+    expect(j.pauseFailures).toHaveLength(1);
+    expect(j.pauseFailures[0].resourceId).toBe(POOL_ID);
+    expect(j.pauseFailures[0].error).toContain('409');
+    const saved = savePauseSnapshot.mock.calls.at(-1)![0] as EstatePauseSnapshot;
+    expect(saved.state).toBe('PAUSE_FAILED');
+  });
+
+  it('a re-run of pause over a stale PAUSING SENDS the pause (breaks at 409 "already PAUSING" on current main)', async () => {
+    loadPauseSnapshot.mockResolvedValue(wedged('2026-08-23T00:05:00.000Z', true));
+    const w = world({ [POOL_ID]: 'Online', [ADX_ID]: 'Paused' });
+    createArmActuator.mockResolvedValue(w.actuator);
+    const res = await doPause();
+    expect(res.status).toBe(202);
+    expect(w.touched).toEqual([POOL_ID]); // only what is still running; ADX stays carried, not re-sent
+    const saved = savePauseSnapshot.mock.calls.at(-1)![0] as EstatePauseSnapshot;
+    expect(saved.state).toBe('PAUSING');
+    expect(saved.id).not.toBe('snap-1');
+    // The target ADX was stopped by the failed pause: its ORIGINAL Online record must survive.
+    expect(saved.resources.find((r) => r.resourceId === ADX_ID)?.prePausePowerState).toBe('Online');
+  });
+
+  it('a PAUSING that is still progressing keeps refusing, and sends nothing', async () => {
+    // Fresh stamp: nothing rejected, updated a moment ago. Breaks if every PAUSING became retryable.
+    loadPauseSnapshot.mockResolvedValue(wedged(new Date().toISOString(), false));
+    const w = world({ [POOL_ID]: 'Pausing', [ADX_ID]: 'Paused' });
+    createArmActuator.mockResolvedValue(w.actuator);
+    const res = await doPause();
+    expect(res.status).toBe(409);
+    expect(w.touched).toEqual([]);
+    expect(savePauseSnapshot).not.toHaveBeenCalled();
+  });
+
+  it('a PAUSE_FAILED snapshot can be paused directly too', async () => {
+    const snap = wedged('2026-08-23T00:05:00.000Z', true);
+    snap.state = 'PAUSE_FAILED';
+    loadPauseSnapshot.mockResolvedValue(snap);
+    const w = world({ [POOL_ID]: 'Online', [ADX_ID]: 'Paused' });
+    createArmActuator.mockResolvedValue(w.actuator);
+    const res = await doPause();
+    expect(res.status).toBe(202);
+    expect(w.touched).toEqual([POOL_ID]);
   });
 });

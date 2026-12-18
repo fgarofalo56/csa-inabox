@@ -69,6 +69,7 @@ import {
   type ArmPowerReading,
   type EstatePauseSnapshot,
   type EstatePauseState,
+  type PauseFailure,
   type EstatePowerState,
   type EstateSkuSnapshot,
   type PausedResourceSnapshot,
@@ -762,6 +763,27 @@ export interface PausePollResult {
   reason: string;
   /** How many resources' power reads were throttled (429) in this poll. */
   throttled: number;
+  /**
+   * #5818: set only when `state` is PAUSE_FAILED: each resource that missed its target, with the
+   * ARM error recorded when its pause write was rejected.
+   */
+  failures?: PauseFailure[];
+  /** #5818: the progress evidence to persist (see EstatePauseSnapshot.pauseProgress). */
+  pauseProgress?: { confirmed: number; at: string };
+}
+
+/**
+ * A PAUSING estate whose confirmed count has not increased for this long is PAUSE_FAILED (#5818).
+ * The slowest legitimate pause verb (a dedicated SQL pool, an ADX stop) confirms inside a few
+ * minutes, so 30 minutes without ANY resource progressing is not a slow pause. A pause that is
+ * still progressing never reaches it: each increase restarts the clock.
+ */
+export const PAUSE_STALE_AFTER_MS = 30 * 60 * 1000;
+
+export interface PollPauseOptions {
+  /** Test seam: the clock, ms since epoch. */
+  nowMs?: number;
+  staleAfterMs?: number;
 }
 
 /**
@@ -774,7 +796,10 @@ export interface PausePollResult {
 export async function pollPause(
   snapshot: EstatePauseSnapshot,
   actuator: EstateActuator,
+  opts: PollPauseOptions = {},
 ): Promise<PausePollResult> {
+  const nowMs = opts.nowMs ?? Date.now();
+  const staleAfterMs = opts.staleAfterMs ?? PAUSE_STALE_AFTER_MS;
   const progress: ResourceProgress[] = [];
   const driftedResources: string[] = [];
   let confirmed = 0;
@@ -837,8 +862,45 @@ export async function pollPause(
 
   const total = snapshot.resources.length;
   const allConfirmed = total > 0 && confirmed === total;
-  if (allConfirmed && snapshot.state === 'PAUSING') {
+  if (allConfirmed && (snapshot.state === 'PAUSING' || snapshot.state === 'PAUSE_FAILED')) {
     assertTransition(snapshot.state, 'PAUSED');
+  }
+
+  // #5818 - a pause that cannot finish must say so instead of holding the estate in PAUSING.
+  // Two independent evidences, whichever comes first:
+  //   (a) every resource still short of its target is one whose pause write was REJECTED (recorded
+  //       as `pauseFailed` at dispatch) - nothing is left in flight that could still settle;
+  //   (b) the confirmed count has not INCREASED for the stale window (and no read was throttled,
+  //       because a throttled read says nothing about progress).
+  let pauseProgress: { confirmed: number; at: string } | undefined;
+  let failures: PauseFailure[] | undefined;
+  const inPausePhase = snapshot.state === 'PAUSING' || snapshot.state === 'PAUSE_FAILED';
+  if (inPausePhase && !allConfirmed) {
+    const prior = snapshot.pauseProgress
+      ?? { confirmed, at: snapshot.updatedAt ?? snapshot.createdAt };
+    pauseProgress = confirmed > prior.confirmed
+      ? { confirmed, at: new Date(nowMs).toISOString() }
+      : { confirmed, at: prior.at };
+    const atMs = Date.parse(pauseProgress.at);
+    const stale = Number.isFinite(atMs) && nowMs - atMs >= staleAfterMs && throttled === 0;
+    const byId = new Map(snapshot.resources.map((r) => [r.resourceId.toLowerCase(), r]));
+    const unsettled = progress.filter((p) => !p.atExpectedState);
+    const onlyRejectedLeft = unsettled.length > 0
+      && unsettled.every((p) => Boolean(byId.get(p.resourceId.toLowerCase())?.pauseFailed));
+    if (snapshot.state === 'PAUSE_FAILED' || onlyRejectedLeft || stale) {
+      failures = unsettled.map((p) => {
+        const error = byId.get(p.resourceId.toLowerCase())?.pauseFailed;
+        return {
+          resourceId: p.resourceId,
+          name: p.name,
+          powerState: p.powerState,
+          ...(error ? { error } : {}),
+          detail: `${p.name} did not reach its pause target (reads ${p.powerState}; `
+            + (error ? `ARM error recorded when the pause was sent: ${error}` : 'no pause error was recorded, so the pause was accepted but never took effect')
+            + ').',
+        };
+      });
+    }
   }
 
   // The reason must match the STATE it is describing. The first version always
@@ -850,6 +912,11 @@ export async function pollPause(
   let reason: string;
   if (allConfirmed) {
     reason = `All ${total} resource(s) confirmed stopped from authoritative ARM reads.`;
+  } else if (failures) {
+    reason =
+      `The pause FAILED: ${failures.length} of ${total} resource(s) missed their target and nothing is still in flight. `
+      + failures.map((f) => f.detail).join(' ')
+      + ' This is not an in-flight pause: press Pause again to retry exactly these.';
   } else if (driftedResources.length > 0) {
     reason =
       `The estate is PAUSED, but ${driftedResources.length} of ${total} resource(s) are RUNNING `
@@ -864,7 +931,9 @@ export async function pollPause(
   }
 
   return {
-    state: allConfirmed ? 'PAUSED' : snapshot.state,
+    state: allConfirmed ? 'PAUSED' : failures ? 'PAUSE_FAILED' : snapshot.state,
+    ...(failures ? { failures } : {}),
+    ...(pauseProgress ? { pauseProgress } : {}),
     progress,
     confirmed,
     total,
@@ -887,6 +956,10 @@ export function applyPausePoll(
     state: poll.state,
     updatedAt: now,
     ...(poll.state === 'PAUSED' ? { pausedAt: now } : {}),
+    ...(poll.pauseProgress ? { pauseProgress: poll.pauseProgress } : {}),
+    ...(poll.state === 'PAUSE_FAILED'
+      ? { pauseFailedAt: snapshot.pauseFailedAt ?? now, pauseFailures: poll.failures ?? snapshot.pauseFailures ?? [] }
+      : {}),
   };
 }
 

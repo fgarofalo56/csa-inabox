@@ -180,6 +180,34 @@ test('pause when already PAUSED (verified): exit 0, nothing sent', async () => {
   assert.deepEqual(actions(fetchFn), ['state']);
 });
 
+test('#5818 pause from PAUSE_FAILED is NOT refused as in flight: it previews and SENDS the pause', async () => {
+  // Input that breaks it: PAUSE_FAILED treated like PAUSING (exit 1, only ['state'] sent) or like an unknown state.
+  let phase = 'failed';
+  const fetchFn = fakeFetch((b) => {
+    if (b.action === 'preview') return ok(previewBody());
+    if (b.action === 'pause') { phase = 'pausing'; return accepted({ state: 'PAUSING', estateId: ESTATE_ID, snapshotId: 's2' }); }
+    return ok(phase === 'failed' ? pausedBody('PAUSE_FAILED', false) : pausedBody('PAUSED', true));
+  });
+  const { code } = await run(base({ action: 'pause', confirm: ESTATE_ID }), fetchFn);
+  assert.equal(code, EXIT.OK);
+  assert.ok(actions(fetchFn).includes('pause'), 'the pause must actually be sent');
+});
+
+test('#5818 verifyPaused: PAUSE_FAILED is terminal and names each resource with the console\'s ARM error', () => {
+  const body = {
+    ...pausedBody('PAUSE_FAILED', false),
+    reason: 'The pause FAILED: 1 of 2 resource(s) missed their target',
+    pauseFailures: [{ resourceId: AAS_ID, name: 'loom-mcp-bridge', powerState: 'Online', error: 'ARM PATCH failed 409', detail: 'loom-mcp-bridge did not reach its pause target (reads Online; ARM error recorded when the pause was sent: ARM PATCH failed 409).' }],
+  };
+  const v = verifyPaused(body, []);
+  assert.equal(v.ok, false);
+  assert.equal(v.terminal, true, 'must not poll to the deadline');
+  assert.equal(v.failures.length, 1);
+  assert.equal(v.failures[0].name, 'loom-mcp-bridge');
+  assert.match(v.failures[0].why, /ARM PATCH failed 409/);
+  assert.equal(verifyPaused(pausedBody('PAUSING', false), []).terminal, false, 'control: PAUSING keeps polling');
+});
+
 test('pause or resume while PAUSING/RESUMING: fails, nothing sent', async () => {
   for (const [action, body] of [['pause', pausedBody('PAUSING', false)], ['resume', resumeBody('RESUMING')]]) {
     const fetchFn = fakeFetch(() => ok(body));

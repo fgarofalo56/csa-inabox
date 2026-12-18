@@ -54,7 +54,7 @@ const caller: EstateCaller = { tenantId: 't1', who: 'admin@x', actorOid: 'o', ac
 const savedEnv = { ...process.env };
 
 const snapshot = () => ({
-  id: 's1', tenantId: 't1', schemaVersion: 1, estateId: 'loom:estate-a', state: 'PAUSING', createdAt: '2026-12-15T00:00:00Z', updatedAt: '2026-12-15T00:00:00Z',
+  id: 's1', tenantId: 't1', schemaVersion: 1, estateId: 'loom:estate-a', state: 'PAUSING', createdAt: '2026-12-15T00:00:00Z', updatedAt: new Date().toISOString(),
   resources: [{
     resourceId: ID, resourceType: 'microsoft.app/containerapps', name: 'loom-mcp', resourceGroup: 'rg-admin', subscriptionId: 's',
     prePausePowerState: 'Online', powerStateSource: 'arm', powerStateReadAt: '2026-12-15T00:00:00Z', powerStateApiVersion: '2024-03-01',

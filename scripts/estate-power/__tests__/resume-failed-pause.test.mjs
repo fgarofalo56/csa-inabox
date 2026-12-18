@@ -40,7 +40,7 @@ test('pause from a state that is neither RUNNING nor RESUME_FAILED is still refu
   const { code, c } = await run(base({ action: 'pause', confirm: ESTATE_ID }), fetchFn);
   assert.equal(code, EXIT.FAILED);
   assert.deepEqual(actions(fetchFn), ['state']);
-  assert.match(c.err.join('\n'), /pause needs RUNNING or RESUME_FAILED[.] Nothing was sent[.]/);
+  assert.match(c.err.join('\n'), /pause needs RUNNING, RESUME_FAILED or PAUSE_FAILED[.] Nothing was sent[.]/);
 });
 
 test('dry-run pause that started at RESUME_FAILED hands the hourly guard the CURRENT state, so the guard passes', async () => {

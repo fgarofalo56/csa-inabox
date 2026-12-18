@@ -244,8 +244,8 @@ test('main never throws, even with no boundary and no env', async () => {
   assert.equal(res.decision.standdown, false);
 });
 
-test('the state vocabulary is exactly the six the workflows and docs name', () => {
-  assert.deepEqual([...STATES].sort(), ['PAUSED', 'PAUSING', 'RESUMING', 'RESUME_FAILED', 'RUNNING', 'UNKNOWN'].sort());
+test('the state vocabulary is exactly the seven the workflows and docs name', () => {
+  assert.deepEqual([...STATES].sort(), ['PAUSED', 'PAUSE_FAILED', 'PAUSING', 'RESUMING', 'RESUME_FAILED', 'RUNNING', 'UNKNOWN'].sort());
 });
 
 // renderVerdict is pure: the fields operators read.

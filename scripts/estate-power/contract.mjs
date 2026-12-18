@@ -22,11 +22,12 @@ export const ROLE_CLAIM = 'Estate.Power';
 export const ENDPOINT_PATH = '/api/estate/power';
 
 /**
- * pause-state.ts: EstatePauseState = RUNNING | PAUSING | PAUSED | RESUMING | RESUME_FAILED.
+ * pause-state.ts: EstatePauseState = RUNNING | PAUSING | PAUSED | RESUMING | RESUME_FAILED | PAUSE_FAILED.
  * Top-level `state` of every state/preview/pause/resume body (handlers: `state: poll.state`).
  */
 export const ESTATE_STATE = Object.freeze({
   running: 'RUNNING', pausing: 'PAUSING', paused: 'PAUSED', resuming: 'RESUMING', resumeFailed: 'RESUME_FAILED',
+  pauseFailed: 'PAUSE_FAILED', // #5818: a pause that cannot finish; retryable, NOT in flight
 });
 export const IN_FLIGHT_STATES = Object.freeze([ESTATE_STATE.pausing, ESTATE_STATE.resuming]);
 
@@ -59,6 +60,11 @@ export const FIELD = Object.freeze({
   driftedResources: 'driftedResources', // ditto
   reason: 'reason', // ditto
   outcomes: 'outcomes', // handleStateRead RESUMING/RESUME_FAILED body: ResumeOutcome[]
+  pauseFailures: 'pauseFailures', // handleStateRead PAUSE_FAILED body: PauseFailure[] {resourceId,name,powerState,error?,detail}
+  pauseFailureResourceId: 'resourceId', // pause-state.ts PauseFailure.resourceId
+  pauseFailureName: 'name', // PauseFailure.name
+  pauseFailurePowerState: 'powerState', // PauseFailure.powerState
+  pauseFailureDetail: 'detail', // PauseFailure.detail (carries the ARM error when one was recorded)
   outcomeResourceId: 'resourceId', // pause-state.ts ResumeOutcome.resourceId
   outcomeConfirmation: 'confirmation', // ResumeOutcome.confirmation
   outcomeReason: 'reason', // ResumeOutcome.reason

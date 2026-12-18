@@ -235,6 +235,14 @@ export function normalizePowerState(resourceType: string, raw: unknown): EstateP
   }
 }
 
+/** #5818: bounded retry for the Container App scale-to-zero write and its read-back. Mutable for tests. */
+export const ACA_PAUSE_RETRY = { attempts: 3, delayMs: 2000 };
+
+/** An ARM failure worth retrying: a conflicting in-flight write (409), throttling (429) or a 5xx. */
+export function isTransientArmError(message: string): boolean {
+  return /\bfailed (409|429|500|502|503|504)\b/.test(message) || /\b(ETIMEDOUT|ECONNRESET|EAI_AGAIN)\b/.test(message);
+}
+
 /** Classify one Databricks warehouse/cluster state. Unrecognised => 'unknown' (fail safe). */
 export function dbxStateClass(raw: string): 'running' | 'starting' | 'stopping' | 'stopped' | 'unknown' {
   const st = String(raw ?? '').trim().toUpperCase();
@@ -668,6 +676,44 @@ export async function createArmActuator(): Promise<EstateActuator> {
   /** Bounded wait for `start` to take the app out of Stopped. Reads are single-shot (act-time). */
   const ACA_START_WAIT = { attempts: 8, delayMs: 3000 };
 
+  /**
+   * #5818: the scale-to-zero write was single-shot with an immediate read-back. A 409 (another write
+   * to the same environment in flight), a 429 or a 5xx rejected it once and the app stayed at its
+   * old minReplicas; an async PATCH (202) read back before it landed looked the same. Both are
+   * transient, so each is retried a bounded number of times. A non-transient rejection (403, 400,
+   * 404) is NOT retried and surfaces at once with ARM's own message.
+   */
+  const patchAndConfirmZero = async (resourceId: string, name: string, version: string, max: number): Promise<ActuatorResult> => {
+    const { attempts, delayMs } = ACA_PAUSE_RETRY;
+    let lastError = '';
+    for (let i = 1; i <= attempts; i += 1) {
+      if (i > 1) await new Promise((r) => setTimeout(r, delayMs));
+      try {
+        await patchAcaScale(resourceId, version, 0, max);
+      } catch (err) {
+        lastError = err instanceof Error ? err.message : String(err);
+        if (isTransientArmError(lastError) && i < attempts) continue;
+        return {
+          ok: false,
+          detail: `The scale-to-zero write for ${name} was REJECTED by ARM${isTransientArmError(lastError) ? ` after ${i} attempt(s)` : ''}: ${lastError.slice(0, 300)}. It is still running at its old range.`,
+          error: lastError,
+        };
+      }
+      let after = await readAcaScale(resourceId, version);
+      for (let r = 1; r < attempts && after.minReplicas !== 0; r += 1) {
+        await new Promise((res) => setTimeout(res, delayMs));
+        after = await readAcaScale(resourceId, version);
+      }
+      if (after.minReplicas === 0) return { ok: true, detail: '' };
+      lastError = `aca-readback-mismatch:min=${String(after.minReplicas)}`;
+    }
+    return {
+      ok: false,
+      detail: `ARM accepted the scale-to-zero of ${name} ${attempts} time(s) but a read-back still reports minReplicas ${lastError.split('=')[1] ?? 'unknown'}, not 0.`,
+      error: lastError,
+    };
+  };
+
   /** Container App pause: record-free here (the snapshot already holds the range). */
   const pauseContainerApp = async (resource: { resourceId: string; name: string }): Promise<ActuatorResult> => {
     const version = apiVersion('microsoft.app/containerapps');
@@ -699,15 +745,8 @@ export async function createArmActuator(): Promise<EstateActuator> {
         error: 'aca-scale-unreadable',
       };
     }
-    await patchAcaScale(resource.resourceId, version, 0, max);
-    const after = await readAcaScale(resource.resourceId, version);
-    if (after.minReplicas !== 0) {
-      return {
-        ok: false,
-        detail: `ARM accepted the scale-to-zero of ${resource.name} but a read-back reports minReplicas ${String(after.minReplicas)}, not 0.`,
-        error: `aca-readback-mismatch:min=${String(after.minReplicas)}`,
-      };
-    }
+    const landed = await patchAndConfirmZero(resource.resourceId, resource.name, version, max);
+    if (!landed.ok) return landed;
     return { ok: true, detail: `Container App ${resource.name} scaled to minReplicas 0 (was ${current.minReplicas}/${max}); read-back confirmed.` };
   };
 
