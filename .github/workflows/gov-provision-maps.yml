@@ -24,6 +24,9 @@ on:
         options: [build-only, whatif, full]
 permissions:
   contents: read
+  # SC1: keyless cosign signing exchanges the Actions OIDC token for a
+  # short-lived Fulcio certificate (.github/actions/sc1-gate).
+  id-token: write
 env:
   RG: rg-csa-loom-admin-usgovvirginia
   ACR: acrloomdcmt6cqoezlgs
@@ -103,6 +106,15 @@ jobs:
             --image "loom-maps-tileserver:$SHA" --image "loom-maps-tileserver:v1" \
             apps/loom-maps-tileserver
           echo "::notice::loom-maps-tileserver:$SHA built + pushed."
+
+      - name: SC1 gate - loom-maps-tileserver (Trivy CRITICAL, cosign sign + verify)
+        uses: ./.github/actions/sc1-gate
+        with:
+          acr: ${{ env.ACR }}
+          acr-login: ${{ env.ACR_LOGIN }}
+          image: loom-maps-tileserver
+          tag: ${{ env.SHA }}
+          workflow-file: gov-provision-maps.yml
 
       - name: Release the ACR firewall lease (always)
         if: always()

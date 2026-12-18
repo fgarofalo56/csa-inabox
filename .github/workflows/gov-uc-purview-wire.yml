@@ -87,6 +87,9 @@ on:
 
 permissions:
   contents: read
+  # SC1: keyless cosign signing exchanges the Actions OIDC token for a
+  # short-lived Fulcio certificate (.github/actions/sc1-gate).
+  id-token: write
 
 env:
   RG: rg-csa-loom-admin-usgovvirginia
@@ -204,6 +207,16 @@ jobs:
           # revision as the pre-fix run — whose logs still carried the old
           # container's output (a line stamped 14:57 read at 16:02).
           echo "UNITY_DIGEST=$DIGEST" >> "$GITHUB_ENV"
+
+      - name: SC1 gate - loom-unity (Trivy CRITICAL, cosign sign + verify)
+        if: ${{ inputs.skip_unity != 'true' }}
+        uses: ./.github/actions/sc1-gate
+        with:
+          acr: ${{ env.ACR }}
+          acr-login: ${{ env.ACR_LOGIN }}
+          image: loom-unity
+          tag: ${{ env.SHA }}
+          workflow-file: gov-uc-purview-wire.yml
 
       - name: Release the ACR firewall lease (always)
         if: always()

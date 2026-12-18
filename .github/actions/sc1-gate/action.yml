@@ -1,0 +1,89 @@
+name: SC1 supply-chain gate (single image)
+description: >-
+  Trivy CRITICAL gate then keyless cosign sign + verify of ONE pushed ACR image,
+  addressed by digest. Fail-closed: there is no skip input and no step here
+  discards a result. Reuses the same pinned trivy-action, cosign install helper
+  and cosign sign helper as build-fiab-images-acr-tasks, gov-build-images and
+  gov-console-roll (#4584). Sigstore is reached from the GitHub-hosted runner,
+  not from inside the Azure boundary, so this behaves the same in Commercial,
+  GCC-High and IL5.
+
+  CALLER REQUIREMENTS - `permissions: id-token: write` on the job; the Azure CLI
+  already logged in to the right cloud; the ACR data plane OPEN (inside the
+  firewall lease, before it is released); a prior actions/checkout.
+
+inputs:
+  acr:
+    description: ACR resource name (e.g. acrloomxxxx).
+    required: true
+  acr-login:
+    description: ACR login server (e.g. acrloomxxxx.azurecr.us). Read it from ARM or the lane env, never derive the suffix.
+    required: true
+  image:
+    description: Repository name in the ACR (e.g. loom-dbt-runner).
+    required: true
+  tag:
+    description: Tag that was just pushed. Resolved to a digest; the digest is what is scanned, signed and verified.
+    required: true
+  workflow-file:
+    description: >-
+      File name (no path) of the workflow that signs, e.g. gov-provision-dbt.yml.
+      For a reusable workflow this is the CALLED workflow's file name: Fulcio
+      binds the certificate to job_workflow_ref.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Resolve pushed digest
+      id: digest
+      shell: bash
+      env:
+        ACR: ${{ inputs.acr }}
+        IMAGE: ${{ inputs.image }}
+        TAG: ${{ inputs.tag }}
+      run: |
+        set -euo pipefail
+        bash scripts/ci/acr-login-retry.sh --acr "$ACR"
+        DIGEST=$(az acr repository show --name "$ACR" --image "$IMAGE:$TAG" --query digest -o tsv | tr -d '\r')
+        if [ -z "$DIGEST" ]; then
+          echo "::error::SC1: no manifest digest was returned for $IMAGE:$TAG on $ACR, so it was not scanned or signed. The build step reported success; this step does not establish why the digest is empty."
+          exit 1
+        fi
+        echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
+        echo "::notice::SC1 $IMAGE:$TAG -> $DIGEST"
+
+    - name: Trivy gate (fail on CRITICAL CVEs)
+      uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # 0.36.0
+      with:
+        image-ref: ${{ inputs.acr-login }}/${{ inputs.image }}@${{ steps.digest.outputs.digest }}
+        severity: CRITICAL
+        exit-code: '1'
+        ignore-unfixed: true
+        # Vuln gating only + the reviewed baseline: same posture as the
+        # Commercial producer and the other Gov lanes.
+        scanners: vuln
+        trivyignores: .trivyignore
+        format: table
+
+    - name: Install cosign
+      shell: bash
+      # Pinned and retried for the reasons recorded at the other sites
+      # (scripts/ci/check-cosign-install-retry-adoption.mjs).
+      run: bash scripts/ci/cosign-install-retry.sh --version v2.6.1
+
+    - name: Sign and verify the digest
+      shell: bash
+      env:
+        REF: ${{ inputs.acr-login }}/${{ inputs.image }}@${{ steps.digest.outputs.digest }}
+        WORKFLOW_FILE: ${{ inputs.workflow-file }}
+        REPO: ${{ github.repository }}
+      run: |
+        set -euo pipefail
+        bash scripts/ci/cosign-sign-retry.sh --ref "$REF"
+        WF_RE="${WORKFLOW_FILE//./\\.}"
+        cosign verify \
+          --certificate-identity-regexp "^https://github\\.com/${REPO}/\\.github/workflows/${WF_RE}@" \
+          --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+          "$REF" > /dev/null
+        echo "::notice::SC1 signed and verified $REF"

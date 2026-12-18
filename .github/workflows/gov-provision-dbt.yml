@@ -17,6 +17,9 @@ on:
         default: 'false'
 permissions:
   contents: read
+  # SC1: keyless cosign signing exchanges the Actions OIDC token for a
+  # short-lived Fulcio certificate (.github/actions/sc1-gate).
+  id-token: write
 env:
   RG: rg-csa-loom-admin-usgovvirginia
   ACR: acrloomdcmt6cqoezlgs
@@ -96,6 +99,16 @@ jobs:
           az acr build --registry "$ACR" --no-logs \
             --image "loom-dbt-runner:$SHA" --image "loom-dbt-runner:latest" \
             apps/fiab-dbt-runner
+
+      - name: SC1 gate - loom-dbt-runner (Trivy CRITICAL, cosign sign + verify)
+        if: ${{ inputs.apply == 'true' }}
+        uses: ./.github/actions/sc1-gate
+        with:
+          acr: ${{ env.ACR }}
+          acr-login: ${{ env.ACR_LOGIN }}
+          image: loom-dbt-runner
+          tag: ${{ env.SHA }}
+          workflow-file: gov-provision-dbt.yml
 
       - name: Release the ACR firewall lease (always)
         if: always()

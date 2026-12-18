@@ -150,6 +150,12 @@ jobs:
     name: Build the DEFAULT-ON data-plane images (IL5 ACR)
     needs: precheck
     if: needs.precheck.outputs.configured == 'true' && inputs.run_mode == 'full'
+    # The called workflow signs images keylessly (SC1, #4584), which needs the OIDC
+    # token. A reusable workflow cannot be granted more than its caller gives it, so
+    # this job-level block is what keeps the call from failing at startup.
+    permissions:
+      contents: read
+      id-token: write
     uses: ./.github/workflows/gov-provision-streaming-migrate.yml
     secrets: inherit
     with:
