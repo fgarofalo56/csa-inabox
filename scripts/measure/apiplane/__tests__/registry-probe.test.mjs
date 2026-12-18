@@ -14,7 +14,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import {
-  APIM_API_VERSION, armApiCount, armListCount, compareApiCounts, gatewayIdFor, loomGateway, parseArgs, serviceNameOf,
+  APIM_API_VERSION, armApiCount, armCounts, armListCount, compareApiCounts, compareCounts, gatewayIdFor, loomGateway, parseArgs, serviceNameOf,
 } from '../registry-probe.mjs';
 
 const RID = '/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-x/providers/Microsoft.ApiManagement/service/apim-x';
@@ -126,7 +126,7 @@ function fetchDouble(status, body) {
 }
 const gw = (over = {}) => ({
   id: gatewayIdFor(RID),
-  inventory: { apis: 4, lastSyncAt: CTX.lastSyncAt, partialTypes: [], ...over },
+  inventory: { apis: 4, products: 1, backends: 1, namedValues: 1, lastSyncAt: CTX.lastSyncAt, partialTypes: [], ...over },
 });
 
 test('gatewayIdFor matches a literal computed outside this repo, and lowercases the id', () => {
@@ -178,4 +178,54 @@ test('parseArgs requires https (localhost excepted), a known ARM host and an API
   assert.throws(() => parseArgs(['--resource-id', `${RID}/apis/x`, '--base-url', 'https://c.example']), /API Management service id/);
   assert.throws(() => parseArgs(['--base-url', 'https://c.example']), /--resource-id is required/);
   assert.equal(serviceNameOf(RID), 'apim-x');
+});
+
+// ---- four-type compare (#5186) ---------------------------------------------
+
+const FOUR = { apis: 2, products: 3, backends: 4, namedValues: 5 };
+
+test('compareCounts: a mismatch in ONE non-API type fails, and names that type', () => {
+  // BREAKS IF: the compare looks only at APIs (the old behaviour): apis match here, backends differ.
+  const r = compareCounts({ arm: FOUR, loom: { ...FOUR, backends: 3 }, ...CTX });
+  assert.equal(r.ok, false);
+  assert.match(r.message, /MISMATCH backends: ARM lists 4 backends .* Loom inventory\.backends = 3/);
+  assert.match(r.message, /MATCH APIs/);
+  assert.equal(r.rows.filter((x) => !x.ok).length, 1);
+});
+
+test('compareCounts: all four equal is ok and prints four MATCH rows', () => {
+  const r = compareCounts({ arm: FOUR, loom: { ...FOUR }, ...CTX });
+  assert.equal(r.ok, true);
+  assert.equal((r.message.match(/^MATCH /gm) ?? []).length, 4);
+});
+
+test('compareCounts: a missing type is refused, not read as 0', () => {
+  // BREAKS IF: an absent loom.namedValues defaults to 0 and matches an ARM zero.
+  assert.throws(() => compareCounts({ arm: FOUR, loom: { apis: 2, products: 3, backends: 4 }, ...CTX }), /named values: loom count is undefined/);
+});
+
+test('armCounts reads all four collections and shares one positive control for zeros', () => {
+  const runAz = scriptedAz({
+    '/apis?': [{ value: [1, 2] }],
+    '/products?': [{ value: [] }],
+    '/backends?': [{ value: [] }],
+    '/namedValues?': [{ value: [1] }],
+    '/subscriptions?': [{ value: [{ n: 'master' }] }],
+  });
+  assert.deepEqual(armCounts(RID, ARM, runAz), { apis: 2, products: 0, backends: 0, namedValues: 1 });
+  assert.equal(runAz.calls.filter((u) => u.includes('/subscriptions?')).length, 1);
+  const bare = scriptedAz({ '/apis?': [{ value: [1] }], '/products?': [{ value: [] }], '/subscriptions?': [{ value: [] }] });
+  assert.throws(() => armCounts(RID, ARM, bare), /0 products .* positive control/);
+});
+
+test('loomGateway: a partial list of ANY compared type is refused, and counts come back for all four', async () => {
+  const inv = { ...FOUR, lastSyncAt: CTX.lastSyncAt, partialTypes: [] };
+  const ok = await loomGateway('https://c.example', RID, SECRET, fetchDouble(200, { data: { gateways: [{ id: gatewayIdFor(RID), inventory: inv }] } }));
+  assert.deepEqual(ok.counts, FOUR);
+  for (const t of ['product', 'backend', 'namedValue']) {
+    await assert.rejects(
+      () => loomGateway('https://c.example', RID, SECRET, fetchDouble(200, { data: { gateways: [{ id: gatewayIdFor(RID), inventory: { ...inv, partialTypes: [t] } }] } })),
+      /partially/,
+    );
+  }
 });

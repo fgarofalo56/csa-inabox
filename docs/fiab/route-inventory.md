@@ -1248,13 +1248,13 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `items/apim-api/[id]/route.ts` | GET PUT DELETE | session-only |  | APIM, ARM |
 | `items/apim-api/[id]/spec/route.ts` | GET | session-only |  | APIM, ARM |
 | `items/apim-api/[id]/test-call/route.ts` | POST | session-only |  | APIM, ARM |
-| `items/apim-api/route.ts` | GET POST | session-only | ● | APIM, ARM, Cosmos |
+| `items/apim-api/route.ts` | GET POST | session-only | ● | Cosmos |
 | `items/apim-policy/[id]/route.ts` | GET PUT | session-only |  | APIM, ARM |
-| `items/apim-policy/route.ts` | GET PUT | session-only | ● | APIM, ARM |
+| `items/apim-policy/route.ts` | GET PUT | session-only | ● | Cosmos |
 | `items/apim-product/[id]/apis/route.ts` | GET POST DELETE | session-only |  | APIM, ARM |
 | `items/apim-product/[id]/route.ts` | GET PUT DELETE | session-only |  | APIM, ARM |
 | `items/apim-product/[id]/subscriptions/route.ts` | GET | session-only |  | APIM, ARM |
-| `items/apim-product/route.ts` | GET POST | session-only | ● | APIM, ARM, Cosmos |
+| `items/apim-product/route.ts` | GET POST | session-only | ● | Cosmos |
 | `items/automl/[id]/assist/route.ts` | — | public |  | — |
 | `items/automl/jobs/[name]/route.ts` | GET DELETE | session-only | ● | AML, ARM |
 | `items/automl/jobs/route.ts` | GET | session-only | ● | AML, ARM |

@@ -4,11 +4,14 @@
  * Gateway Plane (PRPs/active/loom-api-gateway-plane/apigw-W01-gateway-registry-observe.md,
  * row W1-7: "inventory counts match `az`").
  *
- * WHAT IT COMPARES, AND WHAT EACH NUMBER COUNTS
- *   ARM   the number of entries returned by GET <gateway resource id>/apis
+ * WHAT IT COMPARES, AND WHAT EACH NUMBER COUNTS - FOUR TYPES, ONE ROW EACH
+ *   APIs, products, backends and named values (#5186: an API-only compare lets a sync
+ *   that drops products, backends or named values read as MATCH).
+ *   ARM   the number of entries returned by GET <gateway resource id>/<type>
+ *         (apis | products | backends | namedValues)
  *         (api-version 2024-06-01-preview, the version the console uses), followed
  *         through every nextLink. Counted with `az rest`, as the operator's identity.
- *   Loom  `inventory.apis` on the gateway record returned by
+ *   Loom  `inventory.<apis|products|backends|namedValues>` on the gateway record returned by
  *         GET <base-url>/api/admin/api-gateway/gateways - the count the last
  *         inventory sync stored.
  * They are the same quantity read two ways. A sync run BEFORE an API was added or
@@ -27,8 +30,8 @@
  *   (ARM)                 `az login` in the current environment. No token is read here.
  *
  * EXIT CODES
- *   0  counts equal, and every refusal rule below passed
- *   1  counts differ (the message names both numbers and what each counts)
+ *   0  all four counts equal, and every refusal rule below passed
+ *   1  a count differs (the message names every type, both numbers and what each counts)
  *   2  the instrument is invalid or the input is unusable: a query failed, a
  *      zero could not be proven real, the sync was never run, the list was partial
  *
@@ -46,6 +49,18 @@ import { pathToFileURL } from 'node:url';
 import { az, MeasurementError } from '../measure.mjs';
 
 export const APIM_API_VERSION = '2024-06-01-preview';
+
+/**
+ * The compared types. `observed` is the name sync.ts puts in inventory.partialTypes for the
+ * type (a partial list is not a total, so that type is refused); `key` is the field on the
+ * gateway record's inventory; `path` is the ARM collection.
+ */
+export const COUNT_TYPES = [
+  { key: 'apis', label: 'APIs', path: 'apis', observed: 'api' },
+  { key: 'products', label: 'products', path: 'products', observed: 'product' },
+  { key: 'backends', label: 'backends', path: 'backends', observed: 'backend' },
+  { key: 'namedValues', label: 'named values', path: 'namedValues', observed: 'namedValue' },
+];
 
 const ARM_HOSTS = new Set([
   'https://management.azure.com',
@@ -157,6 +172,59 @@ export function armApiCount(resourceId, armEndpoint, runAz = az) {
   return 0;
 }
 
+/**
+ * Pure comparison over every COUNT_TYPES row. `arm` and `loom` are { apis, products, backends,
+ * namedValues } integer maps. ok only when EVERY type matches; the message carries one
+ * MATCH/MISMATCH sentence per type so a drop in one type cannot hide behind the others.
+ */
+export function compareCounts({ arm, loom, gatewayName, gatewayId, lastSyncAt }) {
+  const rows = COUNT_TYPES.map((t) => compareOne(t, arm?.[t.key], loom?.[t.key], gatewayName, gatewayId, lastSyncAt));
+  return { ok: rows.every((r) => r.ok), rows, message: rows.map((r) => r.message).join('\n') };
+}
+
+function compareOne(t, arm, loom, gatewayName, gatewayId, lastSyncAt) {
+  for (const [k, v] of [['arm', arm], ['loom', loom]]) {
+    if (!Number.isInteger(v) || v < 0) {
+      throw new MeasurementError(`${t.label}: ${k} count is ${String(v)}, not a non-negative integer: refusing to compare`, { type: t.key, k, v });
+    }
+  }
+  const armWhat = `ARM lists ${arm} ${t.label} (GET .../service/${gatewayName}/${t.path}, api-version ${APIM_API_VERSION}, every page)`;
+  const loomWhat = `Loom inventory.${t.key} = ${loom} (gateway record ${gatewayId}, last sync ${lastSyncAt})`;
+  if (arm === loom) return { ok: true, type: t.key, message: `MATCH ${t.label}: ${armWhat}; ${loomWhat}.` };
+  return {
+    ok: false,
+    type: t.key,
+    message:
+      `MISMATCH ${t.label}: ${armWhat}, but ${loomWhat}. Difference ${Math.abs(arm - loom)}. ` +
+      'If the gateway changed after that sync, re-sync and probe again; otherwise this is a sync defect.',
+  };
+}
+
+/**
+ * ARM counts for every COUNT_TYPES row, each followed through every page. The zero rule is
+ * per type: a 0 is returned only when the service's /subscriptions list is non-empty (read
+ * once, lazily), proving the query path and the identity work.
+ */
+export function armCounts(resourceId, armEndpoint, runAz = az) {
+  const base = `${armEndpoint}${resourceId}`;
+  let control = null;
+  const out = {};
+  for (const t of COUNT_TYPES) {
+    const n = armListCount(`${base}/${t.path}?api-version=${APIM_API_VERSION}`, armEndpoint, runAz);
+    if (n > 0) { out[t.key] = n; continue; }
+    if (control === null) control = armListCount(`${base}/subscriptions?api-version=${APIM_API_VERSION}`, armEndpoint, runAz);
+    if (!(control > 0)) {
+      throw new MeasurementError(
+        `ARM reports 0 ${t.label} and the positive control (the service built-in subscription list) is also empty: ` +
+          'a zero here would be indistinguishable from a broken query. Refusing.',
+        { type: t.key, control },
+      );
+    }
+    out[t.key] = 0;
+  }
+  return out;
+}
+
 /** Read the gateway record from Loom. The cookie is only ever placed in the request header. */
 export async function loomGateway(baseUrl, resourceId, cookie, fetchImpl = fetch) {
   if (!cookie) throw new MeasurementError('LOOM_SESSION_COOKIE is not set (the loom_session cookie value of an admin session)', {});
@@ -190,20 +258,29 @@ export async function loomGateway(baseUrl, resourceId, cookie, fetchImpl = fetch
   if (!inv || !inv.lastSyncAt) {
     throw new MeasurementError(`gateway ${id} has never synced: inventory.apis=0 there means "not synced", not "no APIs". Run Sync inventory first`, { id });
   }
-  if (Array.isArray(inv.partialTypes) && inv.partialTypes.includes('api')) {
-    throw new MeasurementError(`the last sync of ${id} read the API list partially (partialTypes includes "api"): its count is not a total, re-sync`, { id });
+  const counts = {};
+  for (const t of COUNT_TYPES) {
+    if (Array.isArray(inv.partialTypes) && inv.partialTypes.includes(t.observed)) {
+      throw new MeasurementError(`the last sync of ${id} read the ${t.label} list partially (partialTypes includes "${t.observed}"): its count is not a total, re-sync`, { id });
+    }
+    if (!Number.isInteger(inv[t.key])) throw new MeasurementError(`gateway record has no integer inventory.${t.key}`, { id });
+    counts[t.key] = inv[t.key];
   }
-  if (!Number.isInteger(inv.apis)) throw new MeasurementError('gateway record has no integer inventory.apis', { id });
-  return { id, apis: inv.apis, lastSyncAt: inv.lastSyncAt };
+  return { id, apis: inv.apis, counts, lastSyncAt: inv.lastSyncAt };
 }
 
 export async function main(argv, env = process.env) {
+  if (argv.includes('--help') || argv.includes('-h')) {
+    console.log('usage: registry-probe.mjs --resource-id <APIM service id> --base-url <https://console-host> [--arm-endpoint <ARM host>]\n' +
+      `compares ARM with Loom inventory for: ${COUNT_TYPES.map((t) => t.label).join(', ')}. Needs LOOM_SESSION_COOKIE and an az login.`);
+    return 0;
+  }
   try {
     const a = parseArgs(argv);
     const name = serviceNameOf(a.resourceId);
-    const arm = armApiCount(a.resourceId, a.armEndpoint);
+    const arm = armCounts(a.resourceId, a.armEndpoint);
     const gw = await loomGateway(a.baseUrl, a.resourceId, env.LOOM_SESSION_COOKIE);
-    const r = compareApiCounts({ arm, loom: gw.apis, gatewayName: name, gatewayId: gw.id, lastSyncAt: gw.lastSyncAt });
+    const r = compareCounts({ arm, loom: gw.counts, gatewayName: name, gatewayId: gw.id, lastSyncAt: gw.lastSyncAt });
     (r.ok ? console.log : console.error)(r.message);
     return r.ok ? 0 : 1;
   } catch (e) {

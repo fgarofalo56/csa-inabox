@@ -60,14 +60,14 @@ const useStyles = makeStyles({
 });
 
 const MANAGE_TABS = [
-  { id: 'service', label: 'Service & SKU', icon: <Server24Regular />, itemRoutes: false },
-  { id: 'apis', label: 'APIs', icon: <Apps24Regular />, itemRoutes: true },
-  { id: 'products', label: 'Products', icon: <Box24Regular />, itemRoutes: true },
-  { id: 'subscriptions', label: 'Subscriptions', icon: <Key24Regular />, itemRoutes: false },
-  { id: 'named-values', label: 'Named values', icon: <Tag24Regular />, itemRoutes: true },
-  { id: 'backends', label: 'Backends', icon: <Server24Regular />, itemRoutes: false },
-  { id: 'policies', label: 'Policies', icon: <ShieldTask24Regular />, itemRoutes: true },
-  { id: 'developer-portal', label: 'Developer portal', icon: <PersonBoard24Regular />, itemRoutes: false },
+  { id: 'service', label: 'Service & SKU', icon: <Server24Regular /> },
+  { id: 'apis', label: 'APIs', icon: <Apps24Regular /> },
+  { id: 'products', label: 'Products', icon: <Box24Regular /> },
+  { id: 'subscriptions', label: 'Subscriptions', icon: <Key24Regular /> },
+  { id: 'named-values', label: 'Named values', icon: <Tag24Regular /> },
+  { id: 'backends', label: 'Backends', icon: <Server24Regular /> },
+  { id: 'policies', label: 'Policies', icon: <ShieldTask24Regular /> },
+  { id: 'developer-portal', label: 'Developer portal', icon: <PersonBoard24Regular /> },
 ] as const;
 type ManageTab = (typeof MANAGE_TABS)[number]['id'];
 
@@ -79,7 +79,7 @@ export function ManagePanes({ gatewayId, tab }: { gatewayId?: string; tab: Manag
     case 'apis': return <ApimApisPane key={key} gatewayId={gatewayId} />;
     case 'products': return <ApimProductsPane key={key} gatewayId={gatewayId} />;
     case 'subscriptions': return <ApimSubscriptionsPane key={key} gatewayId={gatewayId} />;
-    case 'named-values': return <ApimNamedValuesPane key={key} />;
+    case 'named-values': return <ApimNamedValuesPane key={key} gatewayId={gatewayId} />;
     case 'backends': return <ApimBackendsPane key={key} gatewayId={gatewayId} />;
     case 'policies': return <ApimPoliciesPane key={key} gatewayId={gatewayId} />;
     case 'developer-portal': return <ApimDeveloperPortalPane key={key} gatewayId={gatewayId} />;
@@ -112,7 +112,6 @@ export function GatewayDetail({ gateway, onChanged, onRemove }: {
   const inv = gateway.inventory;
   const neverSynced = !inv.lastSyncAt;
   const paneId = paneGatewayId(gateway);
-  const active = MANAGE_TABS.find((t) => t.id === manageTab)!;
 
   const doSync = async () => {
     setSyncing(true);
@@ -197,11 +196,11 @@ export function GatewayDetail({ gateway, onChanged, onRemove }: {
               />
             </div>
             {telemetryChecks(gateway).map((c) => (
-              <div key={c.id} className={s.checkRow}>
+              <div key={c.id} className={s.checkRow} data-testid={`telemetry-${c.id}`} data-state={c.state === 'pass' ? 'pass' : 'accessDenied'}>
                 <span className={c.state === 'pass' ? s.pass : s.fail}>
                   {c.state === 'pass' ? <CheckmarkCircle16Regular /> : <DismissCircle16Regular />}
                 </span>
-                <Body1>{c.label}</Body1>
+                <Body1>{c.state === 'pass' ? c.label : `${c.label}: access denied`}</Body1>
                 <Caption1 className={s.muted}>{c.detail}</Caption1>
               </div>
             ))}
@@ -228,17 +227,7 @@ export function GatewayDetail({ gateway, onChanged, onRemove }: {
             {MANAGE_TABS.map((t) => <Tab key={t.id} value={t.id} icon={t.icon}>{t.label}</Tab>)}
           </TabList>
           <div className={s.panes}>
-            {paneId && active.itemRoutes ? (
-              <MessageBar intent="info" data-testid="manage-unscoped">
-                <MessageBarBody>
-                  {active.label} for a registered gateway is not available yet: this pane is not
-                  gateway-scoped, so it would show the deploy-owned gateway&apos;s data. Service &amp; SKU,
-                  Subscriptions, Backends and Developer portal are scoped.
-                </MessageBarBody>
-              </MessageBar>
-            ) : (
-              <ManagePanes gatewayId={paneId} tab={manageTab} />
-            )}
+            <ManagePanes gatewayId={paneId} tab={manageTab} />
           </div>
         </div>
       )}

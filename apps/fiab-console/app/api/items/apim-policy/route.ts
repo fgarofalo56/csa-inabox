@@ -11,8 +11,9 @@
  * is the missing non-[id] handler, backed by the real apim-client policy REST.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { withSession } from '@/lib/api/route-toolkit';
 import { getPolicy, upsertPolicy, apimConfigGate, ApimError } from '@/lib/azure/apim-client';
+import { scopeRoute } from '@/lib/api-gateway/registry/resolve-gateway';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -31,9 +32,7 @@ function gate() {
   return null;
 }
 
-export async function GET(req: NextRequest) {
-  const s = getSession();
-  if (!s) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+const GET_h = withSession(async (req: NextRequest) => {
   const g = gate();
   if (g) return g;
   const scope = (req.nextUrl.searchParams.get('scope') || 'service').trim();
@@ -47,11 +46,9 @@ export async function GET(req: NextRequest) {
     if (status === 404) return NextResponse.json({ ok: true, value: '', format: 'xml', scope });
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status });
   }
-}
+});
 
-export async function PUT(req: NextRequest) {
-  const s = getSession();
-  if (!s) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+const PUT_h = withSession(async (req: NextRequest) => {
   const g = gate();
   if (g) return g;
   const body = await req.json().catch(() => ({} as any));
@@ -65,4 +62,8 @@ export async function PUT(req: NextRequest) {
     const status = e instanceof ApimError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e), body: e?.body }, { status });
   }
-}
+});
+
+// `?gateway=<id>` retargets the handler at a registered gateway; absent = unchanged (#5200).
+export const GET = scopeRoute(GET_h);
+export const PUT = scopeRoute(PUT_h);

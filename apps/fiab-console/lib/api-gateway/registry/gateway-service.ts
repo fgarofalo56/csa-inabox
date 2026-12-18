@@ -146,7 +146,12 @@ export async function registerGateway(
   if (existing) {
     // Re-registration refreshes ONLY access, on a fresh read, etag-guarded: it must never
     // overwrite environmentKey (or any other field) a concurrent classification just wrote.
-    return { ok: true, data: await refreshAccess(d, actor.tenantId, id, access) };
+    const adopt = ownedBy === 'deploy' && existing.ownedBy !== 'deploy';
+    const refreshed = await refreshAccess(d, actor.tenantId, id, access, adopt ? 'deploy' : undefined);
+    if (adopt) {
+      await audit(d, actor, 'adopt', id, { ownedBy: existing.ownedBy }, { ownedBy: 'deploy' }, now);
+    }
+    return { ok: true, data: refreshed };
   }
   const doc = newDoc(actor, { resourceId: target.resourceId, name: target.name, displayName, ownedBy }, access, d.cloud(), now.toISOString());
   await d.repo.upsert(doc);
@@ -154,11 +159,17 @@ export async function registerGateway(
   return { ok: true, data: doc };
 }
 
-async function refreshAccess(d: RegistryDeps, tenantId: string, id: string, access: GatewayAccess): Promise<GatewayDoc> {
+async function refreshAccess(
+  d: RegistryDeps,
+  tenantId: string,
+  id: string,
+  access: GatewayAccess,
+  adoptAs?: GatewayOwner,
+): Promise<GatewayDoc> {
   for (let attempt = 0; ; attempt++) {
     const cur = await d.repo.get(tenantId, id);
     if (!cur) throw new Error(`Gateway ${id} disappeared during refresh`);
-    const next: GatewayDoc = { ...cur, access };
+    const next: GatewayDoc = { ...cur, access, ...(adoptAs ? { ownedBy: adoptAs } : {}) };
     try {
       await d.repo.replaceBatch(tenantId, [{ doc: next, expectedEtag: cur._etag }]);
       return next;
@@ -214,6 +225,8 @@ export async function ensureDeployGateway(
     };
   }
   const existing = await d.repo.get(actor.tenantId, gatewayId(target.resourceId));
-  if (existing?.access.canRead) return { ok: true, data: existing };
+  // A hand-registered doc for the SAME resource id (the live-estate case, #5210) is adopted as
+  // deploy-owned, not returned as-is: otherwise ownedBy stays 'registered' forever.
+  if (existing?.access.canRead && existing.ownedBy === 'deploy') return { ok: true, data: existing };
   return registerGateway(d, actor, { resourceId: raw }, 'deploy');
 }

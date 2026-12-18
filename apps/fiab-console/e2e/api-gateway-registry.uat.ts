@@ -8,9 +8,8 @@
  * no error banner. Those cases are not repeated. This spec covers what W1-5 does not:
  *   1. registering a SECOND gateway through the dialog (brownfield, by pasted resource id);
  *   2. the inventory appearing for it (the dialog kicks the first sync);
- *   3. the Manage panes for that registered gateway: five scoped panes render, three show the
- *      documented not-scoped message (the known W1 gap - this test pins the gap, and goes red if
- *      the gap is closed without updating the docs);
+ *   3. the Manage panes for that registered gateway: all eight are gateway-scoped (none shows the
+ *      not-scoped message);
  *   4. a narrow-width pass on the registered gateway and on the Register dialog;
  *   5. first-open of the newly registered gateway shows no error banner;
  *   6. a refused registration shows the verbatim message and no fabricated success;
@@ -31,8 +30,7 @@ import { BASE, signIn, recordVerdict, captureFailures } from './_lib/uat';
 
 const SECOND = process.env.UAT_SECOND_APIM_RESOURCE_ID ?? '';
 const SERVICE_NAME = SECOND.split('/').pop() ?? '';
-const SCOPED = ['Service & SKU', 'Subscriptions', 'Named values', 'Backends', 'Developer portal'] as const;
-const NOT_SCOPED = ['APIs', 'Products', 'Policies'] as const;
+const SCOPED = ['Service & SKU', 'APIs', 'Products', 'Subscriptions', 'Named values', 'Backends', 'Policies', 'Developer portal'] as const;
 
 test.beforeEach(async ({ context }) => { await signIn(context); });
 
@@ -86,14 +84,10 @@ test.describe('with a second APIM', () => {
     });
   });
 
-  test('registry: Manage panes for the registered gateway - five scoped, three not-scoped (known W1 gap)', async ({ page }) => {
+  test('registry: all eight Manage panes are gateway-scoped for the registered gateway', async ({ page }) => {
     await captureFailures(page, async () => {
       await registerSecond(page);
       await page.getByRole('tab', { name: 'Manage' }).click();
-      for (const tab of NOT_SCOPED) {
-        await page.getByRole('tab', { name: tab }).click();
-        await expect(page.getByTestId('manage-unscoped'), `${tab} should say it is not gateway-scoped yet`).toBeVisible();
-      }
       for (const tab of SCOPED) {
         await page.getByRole('tab', { name: tab }).click();
         // A scoped pane renders its own surface instead of the not-scoped message.
