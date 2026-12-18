@@ -44,6 +44,8 @@ on:
 
 permissions:
   contents: read
+  # SC1: keyless cosign signing needs the Actions OIDC token (.github/actions/sc1-gate).
+  id-token: write
 
 jobs:
   bluegreen:
@@ -416,14 +418,21 @@ jobs:
           # Pool scale-down: see the verified, if: always() step "Release the ACR
           # build pool" at the end of this job (the inline `--no-wait || true` it
           # replaces never ran on a cancelled run and discarded every failure).
-          # Re-locks only if this run still holds the lease; re-locks
-          # unconditionally when nobody does (fail closed).
-          bash scripts/csa-loom/acr-firewall-lease.sh release --acr "$ACR"
+          # The lease is NOT released here any more: the SC1 gate below must pull
+          # the image while the data plane is still open (#4584). The always-step
+          # after it is now the one release, and it runs on failure/cancel too.
 
-      # Safety net: if the build step above dies before its inline release (a
-      # failed `az acr build`, a cancelled run), the registry would otherwise be
-      # left publicly reachable until the scheduled sweeper notices. `release`
-      # is idempotent, so running it again here is free.
+      - name: SC1 gate - loom-console (Trivy CRITICAL, cosign sign + verify)
+        uses: ./.github/actions/sc1-gate
+        with:
+          acr: ${{ steps.resolve.outputs.acr }}
+          acr-login: ${{ steps.resolve.outputs.login }}
+          image: loom-console
+          tag: ${{ steps.build.outputs.sha }}
+          workflow-file: console-bluegreen-roll.yml
+
+      # The ONLY release of the ACR firewall lease in this job. It runs after the
+      # build and the SC1 gate, and on failure or cancel. `release` is idempotent.
       - name: Release the ACR firewall lease (always)
         if: always()
         # C24 (#3088): NO `|| true`. This is the SAFETY-NET release — it runs

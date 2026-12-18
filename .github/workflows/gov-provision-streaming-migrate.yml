@@ -76,6 +76,9 @@ on:
         default: v0.1
 permissions:
   contents: read
+  # SC1: keyless cosign signing exchanges the Actions OIDC token for a
+  # short-lived Fulcio certificate (.github/actions/sc1-gate).
+  id-token: write
 env:
   MODE: ${{ inputs.mode || 'whatif' }}
   BOUNDARY: ${{ inputs.boundary || 'GCC-High' }}
@@ -287,6 +290,56 @@ jobs:
             --image "loom-report-subscriptions:latest" \
             --image "loom-report-subscriptions:$SHA" \
             azure-functions/report-subscriptions
+
+      - name: SC1 gate - loom-migrate (Trivy CRITICAL, cosign sign + verify)
+        if: ${{ env.MODE != 'whatif' && steps.discover.outputs.estate == 'present' }}
+        uses: ./.github/actions/sc1-gate
+        with:
+          acr: ${{ env.ACR }}
+          acr-login: ${{ env.ACR_LOGIN }}
+          image: loom-migrate
+          tag: ${{ env.SHA }}
+          workflow-file: gov-provision-streaming-migrate.yml
+
+      - name: SC1 gate - loom-risingwave (Trivy CRITICAL, cosign sign + verify)
+        if: ${{ env.MODE != 'whatif' && steps.discover.outputs.estate == 'present' }}
+        uses: ./.github/actions/sc1-gate
+        with:
+          acr: ${{ env.ACR }}
+          acr-login: ${{ env.ACR_LOGIN }}
+          image: loom-risingwave
+          tag: ${{ env.SHA }}
+          workflow-file: gov-provision-streaming-migrate.yml
+
+      - name: SC1 gate - loom-lineage-extractor (Trivy CRITICAL, cosign sign + verify)
+        if: ${{ env.MODE != 'whatif' && steps.discover.outputs.estate == 'present' }}
+        uses: ./.github/actions/sc1-gate
+        with:
+          acr: ${{ env.ACR }}
+          acr-login: ${{ env.ACR_LOGIN }}
+          image: loom-lineage-extractor
+          tag: ${{ env.SHA }}
+          workflow-file: gov-provision-streaming-migrate.yml
+
+      - name: SC1 gate - loom-secret-expiry-monitor (Trivy CRITICAL, cosign sign + verify)
+        if: ${{ env.MODE != 'whatif' && steps.discover.outputs.estate == 'present' }}
+        uses: ./.github/actions/sc1-gate
+        with:
+          acr: ${{ env.ACR }}
+          acr-login: ${{ env.ACR_LOGIN }}
+          image: loom-secret-expiry-monitor
+          tag: ${{ env.SHA }}
+          workflow-file: gov-provision-streaming-migrate.yml
+
+      - name: SC1 gate - loom-report-subscriptions (Trivy CRITICAL, cosign sign + verify)
+        if: ${{ env.MODE != 'whatif' && steps.discover.outputs.estate == 'present' }}
+        uses: ./.github/actions/sc1-gate
+        with:
+          acr: ${{ env.ACR }}
+          acr-login: ${{ env.ACR_LOGIN }}
+          image: loom-report-subscriptions
+          tag: ${{ env.SHA }}
+          workflow-file: gov-provision-streaming-migrate.yml
 
       - name: Prove both manifests exist at the deploy tag
         if: ${{ env.MODE != 'whatif' && steps.discover.outputs.estate == 'present' }}

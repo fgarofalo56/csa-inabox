@@ -143,6 +143,9 @@ on:
 
 permissions:
   contents: read
+  # SC1: keyless cosign signing exchanges the Actions OIDC token for a
+  # short-lived Fulcio certificate (.github/actions/sc1-gate).
+  id-token: write
 
 # Both builds take the SAME per-registry ACR firewall lease, so two concurrent
 # runs against one boundary would fight over it. Queue instead of cancelling —
@@ -336,6 +339,26 @@ jobs:
             --image "loom-copilot-evaluator:$SHA_TAG" \
             --file azure-functions/copilot-evaluator/Dockerfile \
             .
+
+      - name: SC1 gate - loom-transform-runner (Trivy CRITICAL, cosign sign + verify)
+        if: ${{ inputs.apply == 'true' }}
+        uses: ./.github/actions/sc1-gate
+        with:
+          acr: ${{ env.ACR }}
+          acr-login: ${{ env.ACR_LOGIN }}
+          image: loom-transform-runner
+          tag: ${{ env.SHA_TAG }}
+          workflow-file: gov-provision-runner-images.yml
+
+      - name: SC1 gate - loom-copilot-evaluator (Trivy CRITICAL, cosign sign + verify)
+        if: ${{ inputs.apply == 'true' }}
+        uses: ./.github/actions/sc1-gate
+        with:
+          acr: ${{ env.ACR }}
+          acr-login: ${{ env.ACR_LOGIN }}
+          image: loom-copilot-evaluator
+          tag: ${{ env.SHA_TAG }}
+          workflow-file: gov-provision-runner-images.yml
 
       # ── #3416 — MAKE AN ACR-SIDE BUILD FAILURE SELF-DIAGNOSING (R6) ─────────
       #

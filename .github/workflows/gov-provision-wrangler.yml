@@ -15,6 +15,9 @@ on:
         default: 'false'
 permissions:
   contents: read
+  # SC1: keyless cosign signing exchanges the Actions OIDC token for a
+  # short-lived Fulcio certificate (.github/actions/sc1-gate).
+  id-token: write
 env:
   RG: rg-csa-loom-admin-usgovvirginia
   ACR: acrloomdcmt6cqoezlgs
@@ -88,6 +91,16 @@ jobs:
           az acr build --registry "$ACR" --no-logs \
             --image "loom-wrangler-host:$SHA" --image "loom-wrangler-host:latest" \
             apps/fiab-wrangler-host
+
+      - name: SC1 gate - loom-wrangler-host (Trivy CRITICAL, cosign sign + verify)
+        if: ${{ inputs.apply == 'true' }}
+        uses: ./.github/actions/sc1-gate
+        with:
+          acr: ${{ env.ACR }}
+          acr-login: ${{ env.ACR_LOGIN }}
+          image: loom-wrangler-host
+          tag: ${{ env.SHA }}
+          workflow-file: gov-provision-wrangler.yml
 
       - name: Release the ACR firewall lease (always)
         if: always()

@@ -19,6 +19,9 @@ on:
         default: 'false'
 permissions:
   contents: read
+  # SC1: keyless cosign signing exchanges the Actions OIDC token for a
+  # short-lived Fulcio certificate (.github/actions/sc1-gate).
+  id-token: write
 env:
   RG: rg-csa-loom-admin-usgovvirginia
   ACR: acrloomdcmt6cqoezlgs
@@ -95,6 +98,16 @@ jobs:
           # gets "UNAUTHORIZED: authentication required" against a network-Denied
           # ACR. The final "Re-lock ACR" step (if: always) releases the lease.
           echo "::notice::loom-dbx-init:$SHA built on Gov ACR (ACR lease held through job create; released at end)."
+
+      - name: SC1 gate - loom-dbx-init (Trivy CRITICAL, cosign sign + verify)
+        if: ${{ inputs.apply == 'true' }}
+        uses: ./.github/actions/sc1-gate
+        with:
+          acr: ${{ env.ACR }}
+          acr-login: ${{ env.ACR_LOGIN }}
+          image: loom-dbx-init
+          tag: ${{ env.SHA }}
+          workflow-file: gov-provision-dbx-sql-invnet.yml
 
       - name: Run the warehouse-create job in-VNet + wait
         if: ${{ inputs.apply == 'true' }}

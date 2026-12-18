@@ -80,6 +80,9 @@ on:
         default: ''
 permissions:
   contents: read
+  # SC1: keyless cosign signing exchanges the Actions OIDC token for a
+  # short-lived Fulcio certificate (.github/actions/sc1-gate).
+  id-token: write
 env:
   APP: loom-console
   # Pinned upstream Apache-2.0 tag — never :latest. Registered in
@@ -254,6 +257,56 @@ jobs:
           set -euo pipefail
           echo "::notice::TEMPLATE PULLS  $ACR_LOGIN/loom-health-cp:$TAG"
           az acr build --registry "$ACR" --no-logs --image "loom-health-cp:$TAG" --image "loom-health-cp:$SHA_TAG" --image "loom-health-cp:latest" --file apps/loom-health-cp/Dockerfile .
+
+      - name: SC1 gate - loom-duckdb (Trivy CRITICAL, cosign sign + verify)
+        if: ${{ inputs.apply == 'true' }}
+        uses: ./.github/actions/sc1-gate
+        with:
+          acr: ${{ env.ACR }}
+          acr-login: ${{ env.ACR_LOGIN }}
+          image: loom-duckdb
+          tag: ${{ env.SHA_TAG }}
+          workflow-file: gov-provision-dataplane-images.yml
+
+      - name: SC1 gate - loom-trino (Trivy CRITICAL, cosign sign + verify)
+        if: ${{ inputs.apply == 'true' }}
+        uses: ./.github/actions/sc1-gate
+        with:
+          acr: ${{ env.ACR }}
+          acr-login: ${{ env.ACR_LOGIN }}
+          image: loom-trino
+          tag: ${{ env.SHA_TAG }}
+          workflow-file: gov-provision-dataplane-images.yml
+
+      - name: SC1 gate - loom-directlake (Trivy CRITICAL, cosign sign + verify)
+        if: ${{ inputs.apply == 'true' }}
+        uses: ./.github/actions/sc1-gate
+        with:
+          acr: ${{ env.ACR }}
+          acr-login: ${{ env.ACR_LOGIN }}
+          image: loom-directlake
+          tag: ${{ env.SHA_TAG }}
+          workflow-file: gov-provision-dataplane-images.yml
+
+      - name: SC1 gate - loom-prpt-renderer (Trivy CRITICAL, cosign sign + verify)
+        if: ${{ inputs.apply == 'true' }}
+        uses: ./.github/actions/sc1-gate
+        with:
+          acr: ${{ env.ACR }}
+          acr-login: ${{ env.ACR_LOGIN }}
+          image: loom-prpt-renderer
+          tag: ${{ env.SHA_TAG }}
+          workflow-file: gov-provision-dataplane-images.yml
+
+      - name: SC1 gate - loom-health-cp (Trivy CRITICAL, cosign sign + verify)
+        if: ${{ inputs.apply == 'true' }}
+        uses: ./.github/actions/sc1-gate
+        with:
+          acr: ${{ env.ACR }}
+          acr-login: ${{ env.ACR_LOGIN }}
+          image: loom-health-cp
+          tag: ${{ env.SHA_TAG }}
+          workflow-file: gov-provision-dataplane-images.yml
 
       # ── Mirror third-party upstream images into the Gov ACR (#2682) ──────────
       # No sovereign Container App may pull a third-party image from a public
