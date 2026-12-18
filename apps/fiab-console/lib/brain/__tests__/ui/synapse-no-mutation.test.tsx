@@ -367,11 +367,29 @@ describe('a lane that could not be evaluated says so on screen', () => {
     // to move with the fact, or it pins the surface to a claim that stopped
     // being true (deploy-integrity R7).
     wrap(viewWith(UNEVALUATED_LAYERS));
-    const bar = await screen.findByTestId('new-not-available');
-    expect(bar.textContent).toMatch(/fewer than two graph versions/i);
+    // `new-not-available` also renders in the LOADING state (history === null,
+    // "The edge history has not been loaded yet."), so findByTestId alone can
+    // resolve on that bar before the load settles (#5811). Wait for the reason.
+    await waitFor(() =>
+      expect(screen.getByTestId('new-not-available').textContent).toMatch(
+        /fewer than two graph versions/i,
+      ),
+    );
+    const bar = screen.getByTestId('new-not-available');
     // Neither direction may be invented: nothing is NEW and nothing is UNCHANGED.
     expect(bar.textContent).toMatch(/marked NEW/);
     expect(bar.textContent).toMatch(/marked UNCHANGED/);
+  });
+
+  it('the growth lane while LOADING says "not loaded yet", which the settled assertion rejects (#5811)', async () => {
+    // Witness: a loader that never settles pins the view on history === null.
+    // The bar is present, and the text the settled test waits for is absent, so
+    // that test cannot pass on the loading state.
+    const loading = <SynapseView {...viewWith(UNEVALUATED_LAYERS).props} loadLayers={() => new Promise<never>(() => {})} />;
+    wrap(loading);
+    const bar = await screen.findByTestId('new-not-available');
+    expect(bar.textContent).toMatch(/has not been loaded yet/i);
+    expect(bar.textContent).not.toMatch(/fewer than two graph versions/i);
   });
 
   it('the hot lane distinguishes "no telemetry" from "no traffic"', async () => {
