@@ -550,6 +550,16 @@
       }
     },
     {
+      "name": "transient — Container Apps environment storage write collided with another storage write",
+      "source": "deploy-fiab-commercial run 50188019698, 2026-12-18T00:18Z (run_mode=full), centralus — the leaf that classified unknown and exited the run 17",
+      "input": "ManagedEnvironmentStorageLockConflict: Cannot modify managed environment storage 'airflowlogs' because another modification is in progress. Please retry the operation.",
+      "expect": {
+        "class": "transient",
+        "signalId": "transient.cae-storage-lock-conflict",
+        "retryable": true
+      }
+    },
+    {
       "name": "unknown — the SAME failure as the classifier actually received it, before the annotation fix",
       "source": "deploy-fiab-commercial run 32806407520 — the two details[] annotations deploy-arm-errors.mjs used to emit INSTEAD of the parent message. Kept as a permanent control: this input carries no cause, so it must stay unclassifiable no matter how many signals are added. If a future entry ever makes THIS classify, that entry is matching on a correlation id.",
       "input": "ARM leaf failures (2) drilled from the failed deployment operations:\n  RootActivityId: <guid> [Microsoft.AnalysisServices/servers '<aas-server>']\n  Param1: <aas-server> [Microsoft.AnalysisServices/servers '<aas-server>']",

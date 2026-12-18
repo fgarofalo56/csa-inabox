@@ -357,6 +357,9 @@ resource logsCaeStorage 'Microsoft.App/managedEnvironments/storages@2026-03-02-p
     logsShare
     caeSmbMiAdmin
     storageFilePeDnsGroup
+    // Serialize storage writes on the shared CAE: ARM rejects concurrent
+    // writes with ManagedEnvironmentStorageLockConflict.
+    dagsCaeStorage
   ]
 }
 
@@ -389,6 +392,7 @@ resource logsCaeStorageKeyAuth 'Microsoft.App/managedEnvironments/storages@2024-
   }
   dependsOn: [
     logsShare
+    dagsCaeStorageKeyAuth // serialize: ManagedEnvironmentStorageLockConflict
   ]
 }
 

@@ -381,3 +381,38 @@ describe('#3948 — an Analysis Services server mid-update (run 32806407520)', (
     expect(retryable.sort()).toEqual(['capacity', 'eventual-consistency', 'transient']);
   });
 });
+
+describe('R1 — a Container Apps environment storage write collided with another (run 50188019698)', () => {
+  const REAL_LEAF =
+    "ManagedEnvironmentStorageLockConflict: Cannot modify managed environment storage 'airflowlogs' " +
+    'because another modification is in progress. Please retry the operation.';
+
+  it('classifies the real leaf as transient, retryable, and bounded', () => {
+    const d = classifyDeployFailure(REAL_LEAF);
+    // Breaks if the signal is deleted: the leaf falls back to `unknown` (exit 17).
+    expect(d.class).toBe('transient');
+    expect(d.signalId).toBe('transient.cae-storage-lock-conflict');
+    expect(d.retryable).toBe(true);
+    // R6: a retry that cannot fail is forbidden, so the budget must be finite.
+    expect(d.defaultMaxAttempts).toBeGreaterThan(1);
+    expect(d.defaultMaxAttempts).toBeLessThan(20);
+  });
+
+  it('is absorbed by the platform and states only what was established (R7)', () => {
+    const d = classifyDeployFailure(REAL_LEAF);
+    expect(isPlatformRemediable(d)).toBe(true);
+    for (const e of d.evidence) {
+      expect(REAL_LEAF.toLowerCase()).toContain(e.signal);
+    }
+  });
+
+  it('the prose alone does not match: the ARM code is the signal', () => {
+    // Without the code, 'another modification is in progress' could be any
+    // conflict; it must stay unclassified rather than become a retry.
+    const d = classifyDeployFailure(
+      'Cannot modify the resource because another modification is in progress.',
+    );
+    expect(d.signalId).not.toBe('transient.cae-storage-lock-conflict');
+    expect(d.class).toBe('unknown');
+  });
+});
