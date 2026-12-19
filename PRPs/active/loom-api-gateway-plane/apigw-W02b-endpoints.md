@@ -40,6 +40,7 @@ Each criterion names the value or output that would make it fail.
 
 ## Read first
 - `adr/ADR-004-identity-registrations-and-principals.md` and `adr/ADR-008-environments.md` (endpoint classification).
+- `apps/fiab-console/lib/azure/foundry-client.ts`
 - `apps/fiab-console/lib/azure/foundry-client.ts` (existing symbols; add role-assignment and deny-assignment reads only).
 - `apps/fiab-console/lib/api-gateway/registry/resource-id.ts`, `registry/gateway-service.ts` (patterns to match).
 - `apps/fiab-console/lib/api-gateway/environments/` (`permits()` and findings that extend to endpoints).
@@ -56,6 +57,7 @@ Exact repo-relative paths:
 - `apps/fiab-console/app/admin/api-gateway/models/endpoints/**`
 - `apps/fiab-console/app/admin/api-gateway/models/register/**`
 - `apps/fiab-console/lib/azure/foundry-client.ts`
+- `apps/fiab-console/lib/nav/admin-sections.ts` (one nav entry, approved 2026-12-20)
 
 ## Must NOT touch
 - `lib/api-gateway/plan/**` and `lib/azure/apim-client.ts` (apigw-W02a): consume them, add no changes. If a needed function is missing, raise it on W02a before this PRP starts.
