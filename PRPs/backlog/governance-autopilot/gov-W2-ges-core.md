@@ -94,8 +94,8 @@ Read PRPs/backlog/governance-autopilot/PRP.md, DESIGN.md s5.1/5.3/5.4 and this f
 ## Execution state
 | Item | Status | Branch | Model | Evidence | Updated |
 |------|--------|--------|-------|----------|---------|
-| W2-1 reconcile state-machine design note (Opus) | todo | | sonnet | | |
-| W2-2 governance-bindings container + store | todo | | sonnet | | |
-| W2-3 purviewName + dedupe + enroll core | todo | | sonnet | | |
-| W2-4 backingStore on every slug | todo | | sonnet | | |
-| W2-5 mutation receipt | todo | | sonnet | | |
+| W2-1 reconcile state-machine design note (Opus) | in-review | feat/gov-w2-ges-core | sonnet | PR #5831; vitest + sandbox mutations in PR body | 2026-12-19 |
+| W2-2 governance-bindings container + store | in-review | feat/gov-w2-ges-core | sonnet | PR #5831; vitest + sandbox mutations in PR body | 2026-12-19 |
+| W2-3 purviewName + dedupe + enroll core | in-review | feat/gov-w2-ges-core | sonnet | PR #5831; vitest + sandbox mutations in PR body | 2026-12-19 |
+| W2-4 backingStore on every slug | in-review | feat/gov-w2-ges-core | sonnet | PR #5831; vitest + sandbox mutations in PR body | 2026-12-19 |
+| W2-5 mutation receipt | in-review | feat/gov-w2-ges-core | sonnet | PR #5831; vitest + sandbox mutations in PR body | 2026-12-19 |

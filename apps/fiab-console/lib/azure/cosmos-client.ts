@@ -539,6 +539,7 @@ let _dqFindings: Container | null = null;
 // N17 — observability monitors + incident lifecycle console (PK /tenantId; MIG1: incident-model.ts).
 let _monitors: Container | null = null;
 let _incidents: Container | null = null;
+let _governanceBindings: Container | null = null; // Governance Autopilot W2
 let _ensured = false;
 
 /**
@@ -1371,6 +1372,7 @@ async function ensure() {
   // N17 — observability monitors + incidents. PK /tenantId; withMigrations (MIG1).
   _monitors = withMigrations((await database.containers.createIfNotExists({ id: MONITOR_CONTAINER, partitionKey: { paths: ['/tenantId'] } })).container, MONITOR_CONTAINER);
   _incidents = withMigrations((await database.containers.createIfNotExists({ id: INCIDENT_CONTAINER, partitionKey: { paths: ['/tenantId'] } })).container, INCIDENT_CONTAINER);
+  _governanceBindings = await mk('governance-bindings', '/tenantKey'); // W2: one binding per backing source; bicep is W3
   // API Gateway Plane (W1-1) — PK /tenantId; defaultTtl -1 (TTL ON, no blanket expiry) so
   // usage facts / leases can carry per-doc ttl. Declared in landing-zone/cosmos.bicep too.
   _apiplaneDesired = await createTtlEnabledContainer(database, 'apiplane-desired', '/tenantId');
@@ -1547,6 +1549,7 @@ export async function dqFindingsContainer(): Promise<Container> { await ensure()
 export async function monitorsContainer(): Promise<Container> { await ensure(); return _monitors!; }
 /** N17 — incident lifecycle console (open→acknowledged→resolved), PK /tenantId. */
 export async function incidentsContainer(): Promise<Container> { await ensure(); return _incidents!; }
+export async function governanceBindingsContainer(): Promise<Container> { await ensure(); return _governanceBindings!; }
 
 // Foundation admin containers (shared cloud-endpoints resolver task).
 /** Admin Workspace Catalog — one row per Loom-managed workspace, PK /tenantId. */
