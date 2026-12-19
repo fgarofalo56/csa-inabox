@@ -55,9 +55,10 @@ const useStyles = makeStyles({
 });
 
 interface GateRow extends GateDef {
-  status: 'configured' | 'blocked' | 'opt-in' | 'cloud-unavailable';
+  status: 'configured' | 'blocked' | 'opt-in' | 'cloud-unavailable' | 'unknown';
   missing: string[];
   detail?: string;
+  fixScript?: string;
   /** X2 — the backing service's availability in the ACTIVE cloud. */
   cloudAvailability?: 'ga' | 'limited' | 'unavailable';
   /** X2 — the Azure-native / OSS / Loom-native fallback for this cloud. */
@@ -69,7 +70,7 @@ export default function AdminGatesPage() {
   const [rows, setRows] = useState<GateRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [writeError, setWriteError] = useState<string | null>(null);
-  const [statusFilter, setStatusFilter] = useState<'all' | 'blocked' | 'configured' | 'opt-in' | 'cloud-unavailable'>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'blocked' | 'configured' | 'opt-in' | 'cloud-unavailable' | 'unknown'>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [query, setQuery] = useState('');
   const [fixGateId, setFixGateId] = useState<string | null>(null);
@@ -128,7 +129,7 @@ export default function AdminGatesPage() {
     // Blocked first (actionable), then cloud-unavailable, then opt-in, then
     // configured; within a band: severity, then id.
     const sevRank = { critical: 0, recommended: 1 } as Record<string, number>;
-    const stRank = { blocked: 0, 'cloud-unavailable': 1, 'opt-in': 2, configured: 3 } as Record<string, number>;
+    const stRank = { blocked: 0, unknown: 1, 'cloud-unavailable': 2, 'opt-in': 3, configured: 4 } as Record<string, number>;
     return [...out].sort((a, b) =>
       (stRank[a.status] - stRank[b.status]) ||
       (sevRank[a.severity] - sevRank[b.severity]) ||
@@ -139,7 +140,14 @@ export default function AdminGatesPage() {
   const cloudUnavailable = (rows || []).filter((r) => r.status === 'cloud-unavailable').length;
   const optIn = (rows || []).filter((r) => r.status === 'opt-in').length;
   const blocked = (rows || []).filter((r) => r.status === 'blocked').length;
-  const fixGate = fixGateId ? getGate(fixGateId) : undefined;
+  // Probe gates whose live check could not be established: neither configured nor blocked.
+  const unknown = (rows || []).filter((r) => r.status === 'unknown').length;
+  const fixGateStatic = fixGateId ? getGate(fixGateId) : undefined;
+  // A probe gate's exact role grant (scope + principal) is only known from the live row.
+  const fixRow = (rows || []).find((r) => r.id === fixGateId);
+  const fixGate: GateDef | undefined = fixGateStatic && fixRow?.kind === 'probe' && fixRow.fixScript
+    ? { ...fixGateStatic, fixit: { ...fixGateStatic.fixit, grantNote: fixRow.fixScript } }
+    : fixGateStatic;
 
   return (
     <AdminShell
@@ -175,6 +183,7 @@ export default function AdminGatesPage() {
           <Subtitle2>{configured} configured</Subtitle2>
           <Warning20Regular style={{ color: tokens.colorPaletteYellowForeground1 }} />
           <Subtitle2>{blocked} blocked</Subtitle2>
+          {unknown > 0 && <Subtitle2>{unknown} unknown</Subtitle2>}
           {optIn > 0 && <Subtitle2>{optIn} opt-in</Subtitle2>}
           {cloudUnavailable > 0 && <Subtitle2>{cloudUnavailable} cloud-unavailable</Subtitle2>}
           <Caption1>of {rows.length} registered gates</Caption1>
@@ -192,6 +201,7 @@ export default function AdminGatesPage() {
         >
           <Option value="all">All statuses</Option>
           <Option value="blocked">blocked</Option>
+          <Option value="unknown">unknown</Option>
           <Option value="opt-in">opt-in</Option>
           <Option value="configured">configured</Option>
           <Option value="cloud-unavailable">cloud-unavailable</Option>
@@ -236,7 +246,7 @@ export default function AdminGatesPage() {
                       color={
                         g.status === 'configured' ? 'success'
                           : g.status === 'cloud-unavailable' ? 'informative'
-                            : g.status === 'opt-in' ? 'informative'
+                            : g.status === 'opt-in' || g.status === 'unknown' ? 'informative'
                               : 'warning'
                       }
                       size="small"
@@ -262,7 +272,10 @@ export default function AdminGatesPage() {
                     <Tooltip content={g.remediation} relationship="description">
                       <span>{g.title}</span>
                     </Tooltip>
-                    <Caption1 style={{ display: 'block' }}><code>{g.id}</code> · {g.category}</Caption1>
+                    <Caption1 style={{ display: 'block' }}><code>{g.id}</code> · {g.category}{g.kind === 'probe' ? ' · live check' : ''}</Caption1>
+                    {g.kind === 'probe' && g.detail && (
+                      <Caption1 data-testid={`gate-evidence-${g.id}`} style={{ display: 'block' }}>{g.detail}</Caption1>
+                    )}
                   </TableCell>
                   <TableCell>
                     <div className={s.envList}>
@@ -286,7 +299,18 @@ export default function AdminGatesPage() {
                   </TableCell>
                   <TableCell><Caption1>{g.severity}</Caption1></TableCell>
                   <TableCell>
-                    {g.status === 'blocked' ? (
+                    {g.fixit.kind === 'none' ? (
+                      // Declared gap (ux-baseline G2 carve-out): nothing the platform or
+                      // the operator can do, so no button that would do nothing.
+                      <Tooltip content={g.remediation} relationship="description">
+                        <Caption1>Declared gap, no action</Caption1>
+                      </Tooltip>
+                    ) : g.status === 'unknown' ? (
+                      // The live check did not establish a finding: the honest action is to re-run it.
+                      <Button size="small" appearance="secondary" icon={<ArrowSync16Regular />} onClick={reload}>
+                        Re-check
+                      </Button>
+                    ) : g.status === 'blocked' ? (
                       <Button
                         size="small"
                         appearance="primary"
