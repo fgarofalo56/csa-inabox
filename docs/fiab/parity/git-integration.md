@@ -14,9 +14,9 @@ Microsoft Fabric or Power BI workspace is required — this works with
 
 | Fabric Git capability | Loom coverage | Backend |
 |---|---|---|
-| Connect repository (GitHub / Azure DevOps) | ✅ `workspace-settings-drawer.tsx` GitSection → `POST /api/workspaces/[id]/scm` | Cosmos `workspace-git` + KV (PAT) |
+| Connect repository (GitHub / Azure DevOps) | ✅ `GitIntegrationPane` (`lib/panes/git-integration.tsx`) → `POST /api/admin/workspaces/[id]/git` | Cosmos `workspace-git` + KV (PAT) |
 | Branch selection | ✅ branch field in connect form; used by every REST call | ADO/GitHub refs |
-| Source-control status (changed items list) | ✅ `GET /api/git-integration/status` → SourceControlPanel list with added/modified/removed badges | `getStatus` (list + per-file diff) |
+| Source-control status (changed items list) | ✅ `GET /api/git-integration/status` → `GitIntegrationPane` list with added/modified/removed badges | `getStatus` (list + per-file diff) |
 | Commit (push selected items) | ✅ checkboxes + commit message + `Commit selected` → `POST /api/git-integration/commit` | ADO Pushes 7.1 / GitHub Git Data API (blobs→tree→commit→ref) |
 | Update (pull from remote) | ✅ `Update (pull)` → `POST /api/git-integration/pull` (applies to Cosmos `state.content`) | ADO Items 7.1 / GitHub Trees+Contents |
 | Resolve conflicts (keep local / take from repo) | ✅ per-row `Resolve…` dialog → `POST /api/git-integration/resolve` | commit (local) or pull (remote) for the one item |

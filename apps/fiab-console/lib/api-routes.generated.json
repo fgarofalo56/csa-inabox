@@ -1,6 +1,6 @@
 {
   "__generated": "node scripts/ci/generate-client-route-map.mjs — do not edit by hand",
-  "count": 1730,
+  "count": 1731,
   "patterns": [
     "/api/a2a",
     "/api/a2a/agent-cards",
@@ -610,6 +610,7 @@
     "/api/foundry/models-catalog",
     "/api/foundry/networking",
     "/api/foundry/observability",
+    "/api/foundry/projects",
     "/api/foundry/quota",
     "/api/foundry/rbac",
     "/api/foundry/workspace",
@@ -2342,6 +2343,7 @@
     "^/api/foundry/models-catalog/?$",
     "^/api/foundry/networking/?$",
     "^/api/foundry/observability/?$",
+    "^/api/foundry/projects/?$",
     "^/api/foundry/quota/?$",
     "^/api/foundry/rbac/?$",
     "^/api/foundry/workspace/?$",

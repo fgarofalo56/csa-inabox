@@ -26,7 +26,7 @@ import {
   Drawer, DrawerHeader, DrawerHeaderTitle, DrawerBody,
   Tab, TabList,
   Button, Tooltip, Field, Input, Textarea, Dropdown, Option,
-  MessageBar, MessageBarBody, MessageBarActions, Spinner, Divider, Subtitle2, Caption1, Text,
+  MessageBar, MessageBarBody, MessageBarActions, MessageBarTitle, Spinner, Divider, Subtitle2, Caption1, Text,
   Dialog, DialogTrigger, DialogSurface, DialogBody, DialogTitle,
   DialogContent, DialogActions,
   Badge, Checkbox, RadioGroup, Radio,
@@ -266,14 +266,13 @@ function ImageSection({ workspace, onSaved }: { workspace: Workspace; onSaved: (
 // target the right PBI workspace under user-passthrough (OBO) auth (built
 // separately). Real REST both ways: GET/PUT /api/workspaces/[id]/powerbi-mapping.
 // When the Console UAMI can reach Power BI we offer a live workspace picker
-// (/api/powerbi/workspaces); otherwise the manual GUID field + an honest gate.
-
-const PBI_GUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+// (/api/powerbi/workspaces); otherwise a guided opt-in state with a Fix-it
+// (#4816) — the workspace id is never typed, and the display name comes from the pick.
 
 interface PbiWorkspaceOption { id: string; name: string }
 interface PbiMappingDoc { pbiWorkspaceId: string; pbiWorkspaceName?: string; mappedBy?: string; mappedAt?: string }
 
-function PowerBiMappingSection({ workspace }: { workspace: Workspace }) {
+export function PowerBiMappingSection({ workspace }: { workspace: Workspace }) {
   const styles = useStyles();
   // #2968 — `pbiConfigured` only says "the Console has a credential that COULD
   // reach Power BI"; it is NOT the Power BI opt-in. Listing groups on that alone
@@ -287,11 +286,11 @@ function PowerBiMappingSection({ workspace }: { workspace: Workspace }) {
   const [pbiName, setPbiName] = useState('');
   const [list, setList] = useState<PbiWorkspaceOption[] | null>(null);
   const [listHint, setListHint] = useState<string | null>(null);
+  const [listLoading, setListLoading] = useState(false);
+  const [listTick, setListTick] = useState(0);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  const idValid = pbiId.trim() === '' || PBI_GUID_RE.test(pbiId.trim());
 
   useEffect(() => {
     clientFetch(`/api/workspaces/${workspace.id}/powerbi-mapping`)
@@ -302,6 +301,7 @@ function PowerBiMappingSection({ workspace }: { workspace: Workspace }) {
           setPbiConfigured(!!d.pbiConfigured);
           if (d.mapping) { setPbiId(d.mapping.pbiWorkspaceId || ''); setPbiName(d.mapping.pbiWorkspaceName || ''); }
           if (d.pbiConfigured && pbiOptIn) {
+            setListLoading(true);
             clientFetch('/api/powerbi/workspaces')
               .then((r) => r.json())
               .then((w: any) => {
@@ -312,14 +312,15 @@ function PowerBiMappingSection({ workspace }: { workspace: Workspace }) {
                   setListHint(w?.hint || w?.error || null);
                 }
               })
-              .catch((e) => { setList(null); setListHint(String(e?.message || e)); });
+              .catch((e) => { setList(null); setListHint(String(e?.message || e)); })
+              .finally(() => setListLoading(false));
           }
         } else {
           setCurrent(null);
         }
       })
       .catch((e) => { setCurrent(null); setError(String(e?.message || e)); });
-  }, [workspace.id, pbiOptIn]);
+  }, [workspace.id, pbiOptIn, listTick]);
 
   const save = async (clear = false) => {
     setSaving(true); setError(null); setSaved(false);
@@ -368,11 +369,18 @@ function PowerBiMappingSection({ workspace }: { workspace: Workspace }) {
         </MessageBar>
       )}
 
-      {pbiConfigured && Array.isArray(list) && list.length > 0 && (
-        <Field label="Power BI workspace (picker)">
+      {/* #4816 — the workspace is PICKED, never typed. States: reading the list,
+          a live picker, an honest list failure (Retry), and the opt-in-off /
+          not-configured state, which is guided (Fix-it), never a GUID box. */}
+      {pbiConfigured && pbiOptIn && listLoading && <Spinner size="tiny" label="Reading Power BI workspaces…" />}
+
+      {pbiConfigured && pbiOptIn && !listLoading && Array.isArray(list) && (
+        <Field label="Power BI workspace" hint={list.length === 0 ? 'The Console identity can see no Power BI workspaces.' : undefined}>
           <Dropdown
-            placeholder="Select a Power BI workspace…"
-            value={pbiName || (list.find((w) => w.id === pbiId)?.name ?? '')}
+            aria-label="Power BI workspace"
+            placeholder={list.length === 0 ? 'No Power BI workspaces visible' : 'Select a Power BI workspace…'}
+            disabled={list.length === 0 && !pbiId}
+            value={pbiName || (list.find((w) => w.id === pbiId)?.name ?? (pbiId ? `${pbiId} (not listed)` : ''))}
             selectedOptions={pbiId ? [pbiId] : []}
             onOptionSelect={(_, d) => {
               const w = list.find((x) => x.id === d.optionValue);
@@ -380,48 +388,54 @@ function PowerBiMappingSection({ workspace }: { workspace: Workspace }) {
               setPbiName(w?.name || '');
             }}
           >
+            {/* A saved mapping the live list no longer carries stays selectable, not silently dropped. */}
+            {pbiId && !list.some((w) => w.id === pbiId) && (
+              <Option key={pbiId} value={pbiId} text={pbiName || pbiId}>{`${pbiName || pbiId} (saved, not listed)`}</Option>
+            )}
             {list.map((w) => <Option key={w.id} value={w.id} text={w.name}>{w.name}</Option>)}
           </Dropdown>
         </Field>
       )}
 
-      {pbiConfigured && list === null && (
+      {pbiConfigured && pbiOptIn && !listLoading && list === null && (
         <MessageBar intent="warning">
           <MessageBarBody>
-            Could not list Power BI workspaces{listHint ? <> — {listHint}</> : null}. Enter the workspace
-            GUID manually below.
+            <MessageBarTitle>Could not list Power BI workspaces</MessageBarTitle>
+            {listHint || 'Power BI did not return a workspace list.'}
           </MessageBarBody>
+          <MessageBarActions>
+            <Button size="small" onClick={() => setListTick((t) => t + 1)}>Retry</Button>
+          </MessageBarActions>
         </MessageBar>
       )}
 
-      {!pbiConfigured && (
-        <MessageBar intent="warning">
+      {(!pbiConfigured || !pbiOptIn) && (
+        <MessageBar intent="info">
           <MessageBarBody>
-            Power BI is not configured for this deployment, so the live workspace picker is unavailable.
-            Set <code>LOOM_UAMI_CLIENT_ID</code> (and grant the Console UAMI Power BI tenant access) to
-            enable the picker. You can still record the mapping manually below.
+            <MessageBarTitle>Power BI is opt-in</MessageBarTitle>
+            {!pbiConfigured
+              ? 'Power BI is not configured for this deployment, so there is no workspace list to pick from. '
+              : 'The Power BI backend is not enabled, so no workspace list is read. '}
+            Reports and semantic models run on the Azure-native layer with no mapping; turn the Power BI
+            backend on to bind this workspace to one.
           </MessageBarBody>
+          <MessageBarActions>
+            <Button
+              size="small"
+              onClick={() => { try { window.location.assign('/admin/env-config#power-bi-backend'); } catch { /* navigation blocked */ } }}
+            >
+              Open Power BI settings
+            </Button>
+          </MessageBarActions>
         </MessageBar>
       )}
-
-      <Field
-        label="Power BI workspace id (GUID)"
-        validationState={idValid ? 'none' : 'error'}
-        validationMessage={idValid ? undefined : 'Enter a valid workspace GUID (00000000-0000-0000-0000-000000000000).'}
-      >
-        <Input value={pbiId} onChange={(_, d) => setPbiId(d.value)}
-          placeholder="00000000-0000-0000-0000-000000000000" />
-      </Field>
-      <Field label="Display name (optional)">
-        <Input value={pbiName} onChange={(_, d) => setPbiName(d.value)} placeholder="Finance – Power BI" />
-      </Field>
 
       {error && <MessageBar intent="error"><MessageBarBody>{error}</MessageBarBody></MessageBar>}
       {saved && <MessageBar intent="success"><MessageBarBody>Saved.</MessageBarBody></MessageBar>}
 
       <div className={styles.row}>
         <Button appearance="primary" onClick={() => save(false)}
-          disabled={saving || !pbiId.trim() || !idValid}>
+          disabled={saving || !pbiId.trim()}>
           {saving ? 'Saving…' : 'Save mapping'}
         </Button>
         {current !== 'loading' && current && (
@@ -822,306 +836,11 @@ function DeferredSection({ title, body }: { title: string; body: string }) {
 // PermissionsSection was replaced; see lib/panes/manage-access-pane.tsx.
 
 // ------------------------------ Git ------------------------------
-// The Git integration tab now embeds GitIntegrationPane (F12) — Azure-native
-// source control over REAL Azure DevOps + GitHub REST: connect, browse
-// org/project/repo/branch, commit every workspace item as JSON, live status,
-// disconnect. The PAT/SPN secret is stored in Key Vault (never Cosmos). The
-// legacy GitSection below is retained (SourceControlPanel depends on its
-// types) but no longer wired to the git tab; see lib/panes/git-integration.tsx
-// + app/api/admin/workspaces/[id]/git/**.
-
-interface GitBinding {
-  provider: 'github' | 'ado';
-  repoHost: string; repoPath: string; repoUrl: string;
-  branch: string; directory?: string;
-  status: string; connectedBy: string; connectedAt: string;
-  patSecretRef?: string;
-  lastSyncedSha?: string;
-}
-
-interface GitChange {
-  itemId?: string;
-  itemType: string;
-  displayName: string;
-  status: 'modified' | 'added' | 'removed';
-}
-
-function GitSection({ workspaceId }: { workspaceId: string }) {
-  const styles = useStyles();
-  const [binding, setBinding] = useState<GitBinding | null | 'loading'>('loading');
-  const [provider, setProvider] = useState<GitBinding['provider']>('github');
-  const [repoHost, setRepoHost] = useState('github.com');
-  const [repoPath, setRepoPath] = useState('');
-  const [branch, setBranch] = useState('main');
-  const [directory, setDirectory] = useState('');
-  const [pat, setPat] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const load = () =>
-    clientFetch(`/api/workspaces/${workspaceId}/scm`).then(r => r.json())
-      .then(d => {
-        setBinding(d?.git ?? null);
-        if (d?.git) {
-          setProvider(d.git.provider);
-          setRepoHost(d.git.repoHost || (d.git.provider === 'github' ? 'github.com' : 'dev.azure.com'));
-          setRepoPath(d.git.repoPath || '');
-          setBranch(d.git.branch || 'main');
-          setDirectory(d.git.directory || '');
-        }
-      })
-      .catch(() => setBinding(null));
-
-  useEffect(() => { load(); }, [workspaceId]);
-
-  const save = async () => {
-    setBusy(true); setError(null);
-    const r = await clientFetch(`/api/workspaces/${workspaceId}/scm`, {
-      method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        provider, repoHost, repoPath, branch,
-        directory: directory || undefined,
-        pat: pat || undefined,
-      }),
-    });
-    const j = await r.json();
-    if (!r.ok) { setError(j?.detail || j?.error || `HTTP ${r.status}`); setBusy(false); return; }
-    setPat(''); setBusy(false); load();
-  };
-
-  const disconnect = async () => {
-    await clientFetch(`/api/workspaces/${workspaceId}/scm`, { method: 'DELETE' });
-    setBinding(null); setRepoHost('github.com'); setRepoPath(''); setDirectory('');
-  };
-
-  return (
-    <div className={styles.section}>
-      <MessageBar intent="info">
-        <MessageBarBody>
-          Connect an Azure DevOps or GitHub repository, then commit and update
-          workspace items directly from Loom. Each item is serialized to a
-          canonical text form (TMSL <code>model.bim</code> for semantic models,
-          PBIR for reports, JSON for everything else). The PAT is stored in Key
-          Vault — never in Cosmos or returned to the browser.
-        </MessageBarBody>
-      </MessageBar>
-      {binding === 'loading' && <Spinner size="tiny" label="Loading…" />}
-      <Field label="Provider">
-        <Dropdown value={provider} selectedOptions={[provider]}
-          onOptionSelect={(_, d) => setProvider((d.optionValue || 'github') as GitBinding['provider'])}>
-          <Option value="github">GitHub</Option>
-          <Option value="ado">Azure DevOps</Option>
-        </Dropdown>
-      </Field>
-      <Field label="Repository host" required>
-        <Input value={repoHost} onChange={(_, d) => setRepoHost(d.value)}
-          placeholder="github.com / dev.azure.com" />
-      </Field>
-      <Field label={provider === 'ado' ? 'Repository path (org/project/_git/repo)' : 'Repository path (owner/repo)'} required>
-        <Input value={repoPath} onChange={(_, d) => setRepoPath(d.value)}
-          placeholder={provider === 'ado' ? 'myorg/myproject/_git/myrepo' : 'owner/repo'} />
-      </Field>
-      <Field label="Branch">
-        <Input value={branch} onChange={(_, d) => setBranch(d.value)} placeholder="main" />
-      </Field>
-      <Field label="Directory (optional)">
-        <Input value={directory} onChange={(_, d) => setDirectory(d.value)}
-          placeholder="fabric-items/" />
-      </Field>
-      <Field label={provider === 'ado'
-        ? 'PAT (Code: Read & Write scope; stored in Key Vault)'
-        : 'PAT (repo scope; stored in Key Vault)'}>
-        <Input value={pat} onChange={(_, d) => setPat(d.value)} type="password"
-          placeholder={binding && binding !== 'loading' && binding.patSecretRef ? '•••••• (on file — leave blank to keep)' : ''} />
-      </Field>
-      {error && <MessageBar intent="error"><MessageBarBody>{error}</MessageBarBody></MessageBar>}
-      <div className={styles.row}>
-        <Button appearance="primary" onClick={save}
-          disabled={!repoHost.trim() || !repoPath.trim() || busy}>
-          {busy ? 'Saving…' : (binding && binding !== 'loading' ? 'Update' : 'Connect')}
-        </Button>
-        {binding && binding !== 'loading' && (
-          <Button appearance="subtle" onClick={disconnect}>Disconnect</Button>
-        )}
-      </div>
-
-      {binding && binding !== 'loading' && (
-        <>
-          <Divider />
-          <Subtitle2>Source control</Subtitle2>
-          <SourceControlPanel workspaceId={workspaceId} binding={binding} />
-        </>
-      )}
-    </div>
-  );
-}
-
-// ------------------------- Source control panel -------------------------
-
-function SourceControlPanel({ workspaceId, binding }: { workspaceId: string; binding: GitBinding }) {
-  const styles = useStyles();
-  const [status, setStatus] = useState<'idle' | 'loading'>('idle');
-  const [changed, setChanged] = useState<GitChange[] | null>(null);
-  const [headSha, setHeadSha] = useState<string | null>(null);
-  const [selected, setSelected] = useState<Record<string, boolean>>({});
-  const [message, setMessage] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [note, setNote] = useState<{ intent: 'success' | 'error' | 'warning'; text: string } | null>(null);
-  const [resolveTarget, setResolveTarget] = useState<GitChange | null>(null);
-
-  const fetchStatus = async () => {
-    setStatus('loading'); setNote(null);
-    try {
-      const r = await clientFetch(`/api/git-integration/status?workspaceId=${encodeURIComponent(workspaceId)}`);
-      const j = await r.json();
-      if (!r.ok || !j?.ok) {
-        setChanged(null);
-        setNote({ intent: 'warning', text: j?.detail || j?.error || `Status failed (HTTP ${r.status})` });
-        return;
-      }
-      setChanged(j.changed || []);
-      setHeadSha(j.headSha || null);
-      const sel: Record<string, boolean> = {};
-      for (const c of j.changed || []) if (c.itemId && c.status !== 'removed') sel[c.itemId] = true;
-      setSelected(sel);
-    } catch (e: any) {
-      setNote({ intent: 'error', text: e?.message || String(e) });
-    } finally {
-      setStatus('idle');
-    }
-  };
-
-  useEffect(() => { fetchStatus(); }, [workspaceId]);
-
-  const selectedIds = Object.entries(selected).filter(([, v]) => v).map(([k]) => k);
-
-  const commit = async () => {
-    if (selectedIds.length === 0) { setNote({ intent: 'warning', text: 'Select at least one item to commit.' }); return; }
-    setBusy(true); setNote(null);
-    try {
-      const r = await clientFetch('/api/git-integration/commit', {
-        method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ workspaceId, itemIds: selectedIds, message: message || 'Loom commit' }),
-      });
-      const j = await r.json();
-      if (!r.ok || !j?.ok) { setNote({ intent: 'error', text: j?.detail || j?.error || `Commit failed (HTTP ${r.status})` }); return; }
-      setNote({ intent: 'success', text: `Committed ${j.files} file(s) — ${String(j.commitSha).slice(0, 8)}` });
-      setMessage('');
-      await fetchStatus();
-    } finally { setBusy(false); }
-  };
-
-  const update = async () => {
-    setBusy(true); setNote(null);
-    try {
-      const r = await clientFetch('/api/git-integration/pull', {
-        method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ workspaceId }),
-      });
-      const j = await r.json();
-      if (!r.ok || !j?.ok) { setNote({ intent: 'error', text: j?.detail || j?.error || `Update failed (HTTP ${r.status})` }); return; }
-      setNote({ intent: 'success', text: `Updated ${j.applied} item(s) from ${String(j.headSha || '').slice(0, 8)}` });
-      await fetchStatus();
-    } finally { setBusy(false); }
-  };
-
-  const resolve = async (target: GitChange, resolution: 'local' | 'remote') => {
-    if (!target.itemId) return;
-    setBusy(true); setNote(null); setResolveTarget(null);
-    try {
-      const r = await clientFetch('/api/git-integration/resolve', {
-        method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ workspaceId, itemId: target.itemId, resolution }),
-      });
-      const j = await r.json();
-      if (!r.ok || !j?.ok) { setNote({ intent: 'error', text: j?.detail || j?.error || `Resolve failed (HTTP ${r.status})` }); return; }
-      setNote({
-        intent: 'success',
-        text: resolution === 'local'
-          ? `Kept local — committed ${String(j.commitSha || '').slice(0, 8)}`
-          : `Took from repo — applied to ${target.displayName}`,
-      });
-      await fetchStatus();
-    } finally { setBusy(false); }
-  };
-
-  const badge = (s: GitChange['status']) =>
-    s === 'added' ? <Badge color="success" appearance="tint">added</Badge>
-      : s === 'removed' ? <Badge color="danger" appearance="tint">removed</Badge>
-        : <Badge color="warning" appearance="tint">modified</Badge>;
-
-  return (
-    <div className={styles.section}>
-      <div className={styles.honest}>
-        Repo: <code>{binding.repoHost}/{binding.repoPath}</code> · branch <code>{binding.branch}</code>
-        {binding.lastSyncedSha && <> · last sync <code>{binding.lastSyncedSha.slice(0, 8)}</code></>}
-        {headSha && <> · HEAD <code>{headSha.slice(0, 8)}</code></>}
-      </div>
-      <div className={styles.row}>
-        <Button appearance="secondary" onClick={fetchStatus} disabled={status === 'loading' || busy}>
-          {status === 'loading' ? 'Fetching…' : 'Fetch status'}
-        </Button>
-        <Button appearance="secondary" onClick={update} disabled={busy || status === 'loading'}>Update (pull)</Button>
-      </div>
-
-      {note && <MessageBar intent={note.intent}><MessageBarBody>{note.text}</MessageBarBody></MessageBar>}
-
-      {status !== 'loading' && changed && changed.length === 0 && (
-        <div className={styles.honest}>No changes — workspace matches the repo.</div>
-      )}
-
-      {changed && changed.length > 0 && (
-        <>
-          {changed.map((c, i) => (
-            <div key={(c.itemId || c.displayName) + i} className={styles.row} style={{ justifyContent: 'space-between' }}>
-              <div className={styles.row}>
-                {c.itemId && c.status !== 'removed' && (
-                  <Checkbox checked={!!selected[c.itemId]}
-                    onChange={(_, d) => setSelected(s => ({ ...s, [c.itemId!]: !!d.checked }))} />
-                )}
-                <span>{c.displayName}.{c.itemType}</span>
-                {badge(c.status)}
-              </div>
-              {c.status === 'modified' && c.itemId && (
-                <Button size="small" appearance="subtle" onClick={() => setResolveTarget(c)}>Resolve…</Button>
-              )}
-            </div>
-          ))}
-          <Field label="Commit message">
-            <Input value={message} onChange={(_, d) => setMessage(d.value)} placeholder="Update workspace items" />
-          </Field>
-          <div className={styles.row}>
-            <Button appearance="primary" onClick={commit} disabled={busy || selectedIds.length === 0}>
-              {busy ? 'Working…' : `Commit selected (${selectedIds.length})`}
-            </Button>
-          </div>
-        </>
-      )}
-
-      <Dialog open={!!resolveTarget} onOpenChange={(_, d) => { if (!d.open) setResolveTarget(null); }}>
-        <DialogSurface>
-          <DialogBody>
-            <DialogTitle>Resolve conflict — {resolveTarget?.displayName}</DialogTitle>
-            <DialogContent>
-              This item differs between Loom and the repo. Choose which version wins:
-              <ul>
-                <li><strong>Keep local</strong> — commit your Loom version, overwriting the repo.</li>
-                <li><strong>Take from repo</strong> — overwrite the Loom item with the repo version.</li>
-              </ul>
-            </DialogContent>
-            <DialogActions>
-              <Button appearance="secondary" onClick={() => resolveTarget && resolve(resolveTarget, 'local')} disabled={busy}>Keep local</Button>
-              <Button appearance="primary" onClick={() => resolveTarget && resolve(resolveTarget, 'remote')} disabled={busy}>Take from repo</Button>
-              <DialogTrigger disableButtonEnhancement>
-                <Button appearance="subtle">Cancel</Button>
-              </DialogTrigger>
-            </DialogActions>
-          </DialogBody>
-        </DialogSurface>
-      </Dialog>
-    </div>
-  );
-}
+// The Git tab embeds GitIntegrationPane (F12): source control over real Azure
+// DevOps + GitHub REST, PAT/SPN secret stored in Key Vault, never Cosmos. The
+// legacy in-drawer GitSection (and its SourceControlPanel) were unmounted and
+// carried the last raw-PAT password box in this file; they are deleted (#4816).
+// See lib/panes/git-integration.tsx + app/api/admin/workspaces/[id]/git/**.
 
 // ------------------------------ OneLake ------------------------------
 
