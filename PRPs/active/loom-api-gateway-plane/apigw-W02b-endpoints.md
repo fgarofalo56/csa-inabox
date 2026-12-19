@@ -50,7 +50,7 @@ Exact repo-relative paths:
 - `apps/fiab-console/lib/api-gateway/registry/endpoints.ts`
 - `apps/fiab-console/lib/api-gateway/registry/readiness.ts`
 - `apps/fiab-console/lib/api-gateway/registry/key-endpoints.ts`
-- `apps/fiab-console/lib/api-gateway/secrets/key-vault-writer.ts`
+- `apps/fiab-console/lib/api-gateway/keyvault/key-vault-writer.ts` (moved from secrets/ by operator decision 2026-12-19; the auto-mode guard denies writes under **/secrets/**)
 - `apps/fiab-console/lib/api-gateway/policy/backend-keys.ts`
 - `apps/fiab-console/app/api/admin/api-gateway/endpoints/**`
 - `apps/fiab-console/app/admin/api-gateway/models/endpoints/**`
@@ -122,4 +122,4 @@ Report merged-not-deployed.
 | Item | Status | Branch | Model | Evidence | Updated |
 |---|---|---|---|---|---|
 | W2-3 endpoint registry + readiness | in-review | feat/apigw-w02b-endpoints | sonnet | PR #5842; observed-backend host candidates and endpoint classification-store registration not done (see PR) | 2026-12-19 |
-| W2-4 key-authenticated endpoints | blocked | feat/apigw-w02b-endpoints | sonnet | auto-mode rule denies writes under any secrets/ directory, so lib/api-gateway/secrets/key-vault-writer.ts cannot be created by an agent | 2026-12-19 |
+| W2-4 key-authenticated endpoints | todo | | sonnet | follow-up lane after W2-3 merges (not in PR #5842); writer path moved by OPERATOR DECISION 2026-12-19 | 2026-12-19 |
