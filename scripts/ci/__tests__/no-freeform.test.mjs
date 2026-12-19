@@ -26,6 +26,7 @@ import {
   ACCEPTED,
   CONTROLS,
   SHAPE_PATTERNS,
+  TOUCH_EXEMPT,
   analyze,
   applyAccepted,
   attrSkeleton,
@@ -640,13 +641,13 @@ test('the measured population is real: hundreds of sites, and not everything is 
   const total = Object.values(current).reduce((a, b) => a + b, 0);
   assert.ok(files.length > 1000, `only ${files.length} tracked .tsx enumerated`);
   assert.ok(sites > 1800, `only ${sites} free-text sites extracted`);
-  // 170 is MIN_LIVE_SITES in check-no-freeform.mjs, and the two must move
+  // 158 is MIN_LIVE_SITES in check-no-freeform.mjs, and the two must move
   // TOGETHER or one of them stops meaning anything. Both are the same control —
   // "the detector still detects" — and this one was 200 while the guard's was
   // 200, which is how it went red the moment console-ui-w2 removed real sites
   // (211 -> 187) rather than when the classifier broke. Lower BOTH in the same
   // PR that removes sites; never lower this one alone.
-  assert.ok(total > 170, `only ${total} violations classified`);
+  assert.ok(total > 158, `only ${total} violations classified`);
   // A classifier that flagged every free-text box would be useless in the other
   // direction: `<Input>` for a display name is correct and there are thousands.
   assert.ok(total < sites / 4, `${total}/${sites} sites flagged — the classifier is no longer discriminating`);
@@ -730,4 +731,45 @@ test('#3598 — a CONDITIONALLY read-only / disabled control is still an ask; on
       `${tag} — expected isPermanentlyOff(${name}) === ${expected}`,
     );
   }
+});
+
+// ── 12. ib-03 — the cleared files stay cleared ──────────────────────────────
+//
+// copilot-agents-config.tsx and workspace-settings-drawer.tsx each held a
+// TOUCH_EXEMPT entry and a baseline count that existed only to defer sites
+// (#4444, #4816). Both are cleared; this pins that neither the exemption nor
+// the baseline count comes back, and that the KQL ingest "Target table" (#4389)
+// is not a bare Input.
+//
+// What would make each assertion fail: re-adding either Map key; re-adding the
+// baseline key at any count; restoring `<Input ... placeholder="events" />`
+// directly under the "Target table" caption in the KQL editor.
+test('ib-03: the cleared files carry no TOUCH_EXEMPT entry and no baseline count', () => {
+  const drained = [
+    'apps/fiab-console/lib/components/admin/copilot-agents-config.tsx',
+    'apps/fiab-console/lib/components/workspace-settings-drawer.tsx',
+  ];
+  const baseline = JSON.parse(
+    fs.readFileSync(path.join(REPO_ROOT, 'scripts', 'ci', 'no-freeform-inputs-baseline.json'), 'utf8'),
+  );
+  for (const f of drained) {
+    assert.equal(TOUCH_EXEMPT.has(f), false, `${f} regained a TOUCH_EXEMPT entry`);
+    assert.equal(f in baseline.entries, false, `${f} regained a baseline count`);
+  }
+  // Positive control: the Map and the baseline are the real, populated ones, so
+  // the two absences above were not read off an empty structure.
+  assert.ok(TOUCH_EXEMPT.size > 0, 'TOUCH_EXEMPT is empty, so the absence checks proved nothing');
+  assert.ok(Object.keys(baseline.entries).length > 20, 'baseline.entries is nearly empty');
+});
+
+test('ib-03: the KQL ingest "Target table" is a freeform Combobox, not a bare Input (#4389)', () => {
+  const src = fs.readFileSync(
+    path.join(REPO_ROOT, 'apps', 'fiab-console', 'lib', 'editors', 'phase3', 'kql-database-editor.tsx'),
+    'utf8',
+  ).replace(/\r\n/g, '\n');
+  const caption = '<Caption1>Target table</Caption1>';
+  const at = src.indexOf(caption);
+  assert.ok(at >= 0, 'the Target table caption was not found');
+  const next = src.slice(at + caption.length).trimStart();
+  assert.match(next, /^(\{\/\*[\s\S]*?\*\/\}\s*)?<Combobox\s+freeform\b/, 'the field after the caption is not a freeform Combobox');
 });

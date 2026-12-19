@@ -21,8 +21,8 @@ import { clientFetch } from '@/lib/client-fetch';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Button, Dropdown, Option, Field, Input, Spinner, Badge, Switch,
-  MessageBar, MessageBarBody, MessageBarTitle,
+  Button, Combobox, Dropdown, Option, Field, Input, Spinner, Badge, Switch,
+  MessageBar, MessageBarActions, MessageBarBody, MessageBarTitle,
   Caption1, Body1, makeStyles, tokens,
 } from '@fluentui/react-components';
 import { Save24Regular, ArrowClockwise20Regular, Sparkle20Regular, Sparkle24Regular, PlugConnected20Regular, Open16Regular } from '@fluentui/react-icons';
@@ -41,6 +41,9 @@ import {
 interface AccountRow { name: string; rg: string; sub?: string; location?: string; kind?: string; endpoint?: string }
 interface DeploymentRow { name: string; modelName?: string; modelVersion?: string; provisioningState?: string }
 interface IndexRow { name: string }
+/** One Foundry project on the selected account (GET /api/foundry/projects). */
+interface ProjectRow { name: string; displayName?: string; endpoint?: string; projectId?: string }
+interface FabricWsRow { id: string; name: string }
 /** Deployment-level env-var fallbacks the chat backends already honor (so the
  *  surface can show Copilot "linked + working day-one" before any save). */
 interface EnvDefaults {
@@ -90,6 +93,14 @@ export function CopilotAgentsConfig() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
+  // #4444 — Foundry project picker (null = still reading) + endpoint override + Fabric picker.
+  const [projects, setProjects] = useState<ProjectRow[] | null>(null);
+  const [projectsError, setProjectsError] = useState<{ error: string; hint?: string } | null>(null);
+  const [projectsTick, setProjectsTick] = useState(0);
+  const [overrideEndpoint, setOverrideEndpoint] = useState(false);
+  const [fabricWs, setFabricWs] = useState<FabricWsRow[] | null>(null);
+  const [fabricWsError, setFabricWsError] = useState<{ error: string; hint?: string } | null>(null);
+  const [fabricTick, setFabricTick] = useState(0);
 
   const set = useCallback((patch: Partial<TenantCopilotConfig>) => {
     setConfig((c) => ({ ...c, ...patch }));
@@ -173,6 +184,52 @@ export function CopilotAgentsConfig() {
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [account, accountRg, accountSub]);
+
+  // #4444 — list the Foundry projects on the selected account so the Agent
+  // Service endpoint + project GUID are PICKED, not typed.
+  useEffect(() => {
+    if (!account) { setProjects(null); setProjectsError(null); return; }
+    let cancelled = false;
+    setProjects(null); setProjectsError(null);
+    const params = new URLSearchParams({ account });
+    if (accountRg) params.set('rg', accountRg);
+    if (accountSub) params.set('sub', accountSub);
+    clientFetch(`/api/foundry/projects?${params.toString()}`)
+      .then(async (r) => {
+        const j = await r.json().catch(() => ({}));
+        if (cancelled) return;
+        if (!r.ok || !j.ok) {
+          setProjects([]);
+          setProjectsError({ error: j.error || `Could not list Foundry projects (HTTP ${r.status})`, hint: j.hint });
+          return;
+        }
+        setProjects(Array.isArray(j.data?.projects) ? j.data.projects : []);
+      })
+      .catch((e) => { if (!cancelled) { setProjects([]); setProjectsError({ error: String(e?.message || e) }); } });
+    return () => { cancelled = true; };
+  }, [account, accountRg, accountSub, projectsTick]);
+
+  // #4444 — Fabric is the OPT-IN backend (no-fabric-dependency.md): only read the
+  // workspace list once the admin turns the Fabric path on, and never gate on it.
+  const fabricOn = !!config.fabricCopilotBackend;
+  useEffect(() => {
+    if (!fabricOn) { setFabricWs(null); setFabricWsError(null); return; }
+    let cancelled = false;
+    setFabricWs(null); setFabricWsError(null);
+    clientFetch('/api/fabric/workspaces')
+      .then(async (r) => {
+        const j = await r.json().catch(() => ({}));
+        if (cancelled) return;
+        if (j?.ok && Array.isArray(j.workspaces)) {
+          setFabricWs(j.workspaces.map((w: any) => ({ id: String(w.id), name: String(w.name || w.id) })));
+        } else {
+          setFabricWs([]);
+          setFabricWsError({ error: j?.error || `HTTP ${r.status}`, hint: j?.hint });
+        }
+      })
+      .catch((e) => { if (!cancelled) { setFabricWs([]); setFabricWsError({ error: String(e?.message || e) }); } });
+    return () => { cancelled = true; };
+  }, [fabricOn, fabricTick]);
 
   // Load AI Search indexes when a grounding service is named.
   const groundingService = config.groundingSearchService;
@@ -358,12 +415,54 @@ export function CopilotAgentsConfig() {
           </Dropdown>
         </Field>
 
-        <Field label="AOAI endpoint" hint="Auto-filled from the selected account. Override only for custom domains.">
-          <Input
-            value={config.aoaiEndpoint || ''}
-            placeholder="https://<account>.openai.azure.com"
-            onChange={(_, d) => set({ aoaiEndpoint: d.value || undefined })}
-          />
+        <Field
+          label="AOAI endpoint"
+          hint={overrideEndpoint
+            ? 'Overriding the account endpoint. Pick a known endpoint or type a custom domain.'
+            : 'Derived from the selected account. Use Override only for a custom domain.'}
+        >
+          {overrideEndpoint ? (
+            <div style={{ display: 'flex', gap: tokens.spacingHorizontalS, alignItems: 'center', minWidth: 0 }}>
+              <Combobox
+                freeform
+                aria-label="AOAI endpoint override"
+                style={{ flex: 1, minWidth: 0 }}
+                value={config.aoaiEndpoint || ''}
+                selectedOptions={config.aoaiEndpoint ? [config.aoaiEndpoint] : []}
+                placeholder="Pick or type an endpoint"
+                onOptionSelect={(_, d) => set({ aoaiEndpoint: d.optionValue || undefined })}
+                onChange={(e) => set({ aoaiEndpoint: (e.target as HTMLInputElement).value || undefined })}
+              >
+                {Array.from(new Set([
+                  accounts.find((a) => a.name === account)?.endpoint,
+                  envDefaults.aoaiEndpoint,
+                ].filter((x): x is string => !!x))).map((ep) => (
+                  <Option key={ep} value={ep} text={ep}>{ep}</Option>
+                ))}
+              </Combobox>
+              <Button
+                size="small"
+                appearance="subtle"
+                onClick={() => {
+                  setOverrideEndpoint(false);
+                  set({ aoaiEndpoint: accounts.find((a) => a.name === account)?.endpoint || envDefaults.aoaiEndpoint });
+                }}
+              >
+                Use derived
+              </Button>
+            </div>
+          ) : (
+            <div style={{ display: 'flex', gap: tokens.spacingHorizontalS, alignItems: 'center', minWidth: 0 }}>
+              <Input
+                readOnly
+                aria-label="AOAI endpoint (derived)"
+                style={{ flex: 1, minWidth: 0 }}
+                value={config.aoaiEndpoint || ''}
+                placeholder={account ? 'Resolving from the account…' : 'Select a Foundry account'}
+              />
+              <Button size="small" appearance="subtle" onClick={() => setOverrideEndpoint(true)}>Override</Button>
+            </div>
+          )}
         </Field>
 
         {deploymentDropdown(
@@ -442,21 +541,78 @@ export function CopilotAgentsConfig() {
           </>
         )}
 
-        <Field label="Foundry project endpoint (optional)" hint="Agent Service endpoint for workspace data agents: https://<acct>.services.ai.azure.com/api/projects/<project>">
-          <Input
-            value={config.foundryProjectEndpoint || ''}
-            placeholder="https://<acct>.services.ai.azure.com/api/projects/<project>"
-            onChange={(_, d) => set({ foundryProjectEndpoint: d.value || undefined })}
-          />
-        </Field>
+        {(() => {
+          // #4444 — the Agent Service endpoint is PICKED from the projects on the
+          // selected account; the project GUID is DERIVED from that pick.
+          const normEp = (v?: string) => (v || '').trim().replace(/\/+$/, '').toLowerCase();
+          const current = config.foundryProjectEndpoint;
+          const picked = (projects || []).find((p) => normEp(p.endpoint) === normEp(current));
+          // A saved / env-seeded endpoint the live list does not carry stays visible and selected.
+          const orphan = current && !picked ? current : undefined;
+          const label = picked ? (picked.displayName || picked.name) : (orphan || '');
+          return (
+            <>
+              <Field
+                label="Foundry project (optional)"
+                hint="Agent Service project for workspace data agents. Picked from the projects on the selected account."
+              >
+                <Dropdown
+                  aria-label="Foundry project"
+                  placeholder={!account ? 'Select a Foundry account first' : projects === null ? 'Loading projects…' : 'Select a project…'}
+                  disabled={!account || projects === null}
+                  value={label}
+                  selectedOptions={current ? [current] : []}
+                  onOptionSelect={(_, d) => {
+                    if (!d.optionValue || d.optionValue === NONE) { set({ foundryProjectEndpoint: undefined, foundryProjectId: undefined }); return; }
+                    const p = (projects || []).find((x) => x.endpoint === d.optionValue);
+                    set({ foundryProjectEndpoint: d.optionValue, foundryProjectId: p ? p.projectId : config.foundryProjectId });
+                  }}
+                >
+                  <Option value={NONE} text="(none)">(none)</Option>
+                  {orphan && <Option key={orphan} value={orphan} text={orphan}>{orphan} (current)</Option>}
+                  {(projects || []).filter((p) => p.endpoint).map((p) => (
+                    <Option key={p.endpoint} value={p.endpoint as string} text={p.displayName || p.name}>
+                      {p.displayName || p.name}
+                    </Option>
+                  ))}
+                </Dropdown>
+              </Field>
 
-        <Field label="Foundry project GUID (optional)" hint="Workspace GUID for downstream Foundry / Copilot Studio connections.">
-          <Input
-            value={config.foundryProjectId || ''}
-            placeholder="00000000-0000-0000-0000-000000000000"
-            onChange={(_, d) => set({ foundryProjectId: d.value || undefined })}
-          />
-        </Field>
+              <Field label="Foundry project GUID (derived)" hint="Workspace GUID of the selected project, for downstream Foundry / Copilot Studio connections. Set by the project pick; not typed.">
+                <Input
+                  readOnly
+                  aria-label="Foundry project GUID (derived)"
+                  value={config.foundryProjectId || ''}
+                  placeholder={current ? 'Not reported by ARM for this project' : 'Derived from the selected project'}
+                />
+              </Field>
+            </>
+          );
+        })()}
+
+        {account && projectsError && (
+          <MessageBar intent="warning" className={s.full}>
+            <MessageBarBody>
+              <MessageBarTitle>Foundry project list unavailable</MessageBarTitle>
+              {projectsError.error}
+              {projectsError.hint ? <div style={{ marginTop: tokens.spacingVerticalXS, fontSize: '12px' }}>{projectsError.hint}</div> : null}
+            </MessageBarBody>
+            <MessageBarActions>
+              <Button size="small" onClick={() => setProjectsTick((t) => t + 1)}>Retry</Button>
+            </MessageBarActions>
+          </MessageBar>
+        )}
+
+        {account && !projectsError && projects !== null && projects.length === 0 && !config.foundryProjectEndpoint && (
+          <MessageBar intent="info" className={s.full}>
+            <MessageBarBody>
+              <MessageBarTitle>No Foundry projects on “{account}”</MessageBarTitle>
+              ARM listed this account successfully but it has no projects. The Foundry project is
+              optional; workspace data agents use the platform default until one exists
+              (<code>platform/fiab/bicep/modules/admin-plane/ai-foundry.bicep</code> deploys one).
+            </MessageBarBody>
+          </MessageBar>
+        )}
 
         <Field label="Grounding AI Search service (optional)" hint="Microsoft.Search service name used for RAG grounding.">
           <Input
@@ -502,13 +658,41 @@ export function CopilotAgentsConfig() {
           <Field
             className={s.full}
             label="Fabric workspace id"
-            hint="Workspace on F2+ capacity. The Console UAMI must be added as Member or Contributor. When empty, the orchestrator stays on the Azure-native path."
+            hint="Workspace on F2+ capacity. The Console UAMI must be added as Member or Contributor. When none is picked, the orchestrator stays on the Azure-native path."
           >
-            <Input
-              value={config.fabricCopilotWorkspaceId || ''}
-              placeholder="00000000-0000-0000-0000-000000000000"
-              onChange={(_, d) => set({ fabricCopilotWorkspaceId: d.value || undefined })}
-            />
+            {fabricWs === null ? <Spinner size="tiny" label="Loading Fabric workspaces…" /> : (
+              <Dropdown
+                aria-label="Fabric workspace"
+                placeholder={fabricWs.length ? 'Select a Fabric workspace' : 'No Fabric workspace bound'}
+                value={
+                  fabricWs.find((w) => w.id === config.fabricCopilotWorkspaceId)?.name
+                  ?? (config.fabricCopilotWorkspaceId ? `${config.fabricCopilotWorkspaceId} (not listed)` : '')
+                }
+                selectedOptions={config.fabricCopilotWorkspaceId ? [config.fabricCopilotWorkspaceId] : []}
+                onOptionSelect={(_, d) => set({ fabricCopilotWorkspaceId: !d.optionValue || d.optionValue === NONE ? undefined : d.optionValue })}
+              >
+                <Option value={NONE} text="(none — stay Azure-native)">(none — stay Azure-native)</Option>
+                {config.fabricCopilotWorkspaceId && !fabricWs.some((w) => w.id === config.fabricCopilotWorkspaceId) && (
+                  <Option value={config.fabricCopilotWorkspaceId} text={config.fabricCopilotWorkspaceId}>
+                    {config.fabricCopilotWorkspaceId} (not listed)
+                  </Option>
+                )}
+                {fabricWs.map((w) => <Option key={w.id} value={w.id} text={w.name}>{w.name}</Option>)}
+              </Dropdown>
+            )}
+            {fabricWs !== null && fabricWs.length === 0 && (
+              <MessageBar intent={fabricWsError ? 'warning' : 'info'} style={{ marginTop: tokens.spacingVerticalS }}>
+                <MessageBarBody>
+                  <MessageBarTitle>{fabricWsError ? 'Could not list Fabric workspaces' : 'No Fabric workspace bound'}</MessageBarTitle>
+                  {fabricWsError
+                    ? <>{fabricWsError.error}{fabricWsError.hint ? ` ${fabricWsError.hint}` : ''}</>
+                    : 'No Fabric workspace is visible to the Console identity. Copilot keeps running on the Azure-native path; nothing is blocked.'}
+                </MessageBarBody>
+                <MessageBarActions>
+                  <Button size="small" onClick={() => setFabricTick((t) => t + 1)}>Retry</Button>
+                </MessageBarActions>
+              </MessageBar>
+            )}
           </Field>
         )}
       </div>

@@ -1,6 +1,6 @@
 /**
  * GENERATED — do not edit by hand. TYPE-ONLY (no runtime import is emitted).
- * Source: apps/fiab-console/app/api/**\/route.ts   (1725 routes)
+ * Source: apps/fiab-console/app/api/**\/route.ts   (1726 routes)
  * Regenerate: node scripts/ci/generate-client-route-map.mjs
  * Drift gate:  node scripts/ci/generate-client-route-map.mjs --check
  *
@@ -452,6 +452,7 @@ export type StaticApiRoute =
   | '/api/foundry/models-catalog'
   | '/api/foundry/networking'
   | '/api/foundry/observability'
+  | '/api/foundry/projects'
   | '/api/foundry/quota'
   | '/api/foundry/rbac'
   | '/api/foundry/workspace'

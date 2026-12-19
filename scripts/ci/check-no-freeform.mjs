@@ -503,8 +503,11 @@ const MIN_FREETEXT_SITES = 1800;
  *  headroom the 200/211 pair had (~95%), so an ordinary fix does not trip it
  *  but a detector COLLAPSE — the failure this floor exists for — still does.
  *  Lowered 178 -> 170 in #4838, which removed the access-request inbox scope
- *  input: the measured population was 178 there (~95% headroom kept). */
-const MIN_LIVE_SITES = 170;
+ *  input: the measured population was 178 there (~95% headroom kept).
+ *  Lowered 170 -> 158 in ib-03 (#4444, #4816), which cleared 6 sites
+ *  (copilot-agents-config.tsx 4, workspace-settings-drawer.tsx 2): the measured
+ *  population is 166 there (~95% headroom kept). */
+const MIN_LIVE_SITES = 158;
 
 // ═══════════════════════════════════════════════════════════════════════════
 // PART 1 — raw-JSON-config surfaces (unchanged behaviour, HARD ZERO)
@@ -2278,60 +2281,18 @@ export const TOUCH_EXEMPT = new Map([
   // was dead code, not a live amnesty. Verified rather than reasoned:
   // `RATCHET_BASE_REF=origin/main node scripts/ci/check-no-freeform.mjs` is rc=0
   // with the entry removed.
-  // ── #4432 / #4443 ─────────────────────────────────────────────────────────
-  // copilot-agents-config.tsx was touched to ADD two honest gates, not to add a
-  // box: the Foundry account list and the model-deployment list could each come
-  // back EMPTY-BUT-SUCCESSFUL (ARM's Accounts_List is RBAC-filtered per page and
-  // the client dropped `nextLink`, so page 1 was empty while the subscription
-  // held three accounts — measured on the live estate 2026-09-10). The dropdowns
-  // rendered zero options and NOTHING said why, because nothing had failed. The
-  // diff here is two MessageBars; it goes nowhere near the four free-text sites.
-  //
-  // What each remaining site actually needs — stated from the code, not assumed:
-  //   :362  AOAI endpoint. Already auto-filled from the selected account
-  //         (`accounts[].endpoint`, written by the account picker's
-  //         onOptionSelect); the box exists only for a custom-domain override.
-  //         This is the one site that needs NO new API — the fix is to render it
-  //         read-only with an explicit override affordance, which is a
-  //         behaviour change to the override path and belongs in its own diff.
-  //   :446  Foundry project endpoint. Needs a "list projects on this account"
-  //         discovery call. app/api/foundry/ has accounts / workspace /
-  //         model-deployments / … and NO project enumeration, so there is no
-  //         existing route to point a picker at.
-  //   :454  Foundry project GUID. Derives from whatever :446 resolves to; it
-  //         cannot clear before :446 does.
-  //   :507  Fabric workspace id. Needs a Fabric workspace picker that degrades
-  //         cleanly when no Fabric tenant is bound (no-fabric-dependency.md —
-  //         Fabric is the opt-in alternative), i.e. not a day-one gate.
-  //
-  // Dated exception in the shape #3626 / #4201 / #3530 established, NOT amnesty
-  // and NOT --update-baseline (which does not clear the boy-scout rule at all).
-  // Acceptance — including DELETING this entry — is #4444.
-  [
-    'apps/fiab-console/lib/components/admin/copilot-agents-config.tsx',
-    '#4443 added two empty-but-successful honest gates here (the #4432 ARM-paging defect); the 4 sites need pickers — :362 a read-only derived endpoint, :446/:454 a Foundry project enumeration that has no route yet, :507 a Fabric workspace picker — tracked in #4444',
-  ],
-  // ── #4619 / #4816 ─────────────────────────────────────────────────────────
-  // workspace-settings-drawer.tsx was touched for the storage binding only: it
-  // is admin-only now, and picker-only. Its free-text ARM-id fallback (the
-  // `Storage account ARM resource id` box, formerly :1215) is CLEARED in the
-  // same diff, not deferred — a failed or empty account list now renders a
-  // guided MessageBar with Retry instead of a text box.
-  //
-  // This Map is keyed by FILE, so the entry cannot name sites; the two it
-  // covers are, measured with `--report` at the head that adds it:
-  //   :412  Power BI workspace id (GUID) — needs a workspace picker that
-  //         degrades cleanly with no Power BI / Fabric tenant bound
-  //         (no-fabric-dependency.md), not a day-one gate.
-  //   :934  the Git PAT password field — needs a Key Vault secret reference
-  //         so the browser never handles the raw token.
-  //
-  // Dated exception in the shape #3626 / #3530 / #4443 established, NOT
-  // amnesty. Acceptance — including DELETING this entry — is #4816.
-  [
-    'apps/fiab-console/lib/components/workspace-settings-drawer.tsx',
-    '#4619 touches only the storage binding, which is cleared; the two unrelated sites are tracked in #4816 (:412 a Power BI workspace picker, :934 a Key Vault secret reference for the Git PAT)',
-  ],
+  // ── #4443 / #4444 and #4619 / #4816 RETIRED (ib-03) ────────────────────────
+  // Both exemptions deferred sites that are now cleared, so the entries are gone
+  // with them (the acceptance each issue wrote for itself):
+  //   copilot-agents-config.tsx  4 sites -> 0. The AOAI endpoint is derived and
+  //     read-only with an explicit Override (a freeform Combobox); the Foundry
+  //     project endpoint is picked from GET /api/foundry/projects and the GUID is
+  //     derived from the pick; the Fabric workspace is a Dropdown that degrades
+  //     to "No Fabric workspace bound" without gating.
+  //   workspace-settings-drawer.tsx  2 sites -> 0. The Power BI workspace is a
+  //     picker with a guided opt-in state; the :934 PAT box lived in the
+  //     unmounted legacy GitSection, which is deleted (the live Git tab is
+  //     GitIntegrationPane).
   // shortcut-wizard-dialog.tsx — touched only to correct the EXAMPLE text of its
   // two typed Key Vault secret-name fields (:156 external ADLS SAS, :214 Delta
   // Sharing credential file) to the `loom-sc-` name-space the shortcut routes
