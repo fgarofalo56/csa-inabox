@@ -504,10 +504,11 @@ const MIN_FREETEXT_SITES = 1800;
  *  but a detector COLLAPSE — the failure this floor exists for — still does.
  *  Lowered 178 -> 170 in #4838, which removed the access-request inbox scope
  *  input: the measured population was 178 there (~95% headroom kept).
- *  Lowered 170 -> 158 in ib-03 (#4444, #4816), which cleared 6 sites
- *  (copilot-agents-config.tsx 4, workspace-settings-drawer.tsx 2): the measured
- *  population is 166 there (~95% headroom kept). */
-const MIN_LIVE_SITES = 158;
+ *  Lowered 170 -> 164 in ib-03 (#4444, #4816): 172 measured on main, minus the
+ *  6 sites ib-03 removed (copilot-agents-config.tsx 4, workspace-settings-drawer.tsx 2),
+ *  gives 166, with 2 sites of headroom as before.
+ *  */
+const MIN_LIVE_SITES = 164;
 
 // ═══════════════════════════════════════════════════════════════════════════
 // PART 1 — raw-JSON-config surfaces (unchanged behaviour, HARD ZERO)

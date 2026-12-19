@@ -51,7 +51,7 @@ function stubFetch(impl: (url: string) => Reply) {
 
 const accountBody = { id: ACCT, name: 'ais1', kind: 'AIServices', location: 'eastus2', properties: { customSubDomainName: 'ais1' } };
 
-async function call(qs = '?account=ais1&rg=rg-a&sub=sub-1') {
+async function call(qs = '?account=ais1&rg=rg-a&sub=00000000-0000-0000-0000-000000000001') {
   const { GET } = await import('@/app/api/foundry/projects/route');
   const { NextRequest } = await import('next/server');
   const r = await GET(new NextRequest(`http://localhost/api/foundry/projects${qs}`));
@@ -129,5 +129,35 @@ describe('GET /api/foundry/projects', () => {
     const { status, j } = await call();
     expect(status).toBe(503);
     expect(j.notDeployed).toBe(true);
+  });
+
+  // Value that breaks it: a route that follows `nextLink` verbatim would fetch
+  // evil.example with the ARM bearer token and return 200 with its rows; the
+  // origin pin makes the walk throw, so the status is >= 500 and no fetch host
+  // other than the ARM host appears.
+  it('fails closed on a foreign-origin nextLink and never fetches the foreign host', async () => {
+    const urls = stubFetch((url) => (url.includes('/projects?')
+      ? { body: { value: [{ id: `${ACCT}/projects/p1`, name: 'p1', properties: {} }], nextLink: 'https://evil.example/steal?api-version=2025-04-01-preview' } }
+      : { body: accountBody }));
+    const { status, j } = await call();
+    expect(status).toBeGreaterThanOrEqual(500);
+    expect(j.ok).toBe(false);
+    const hosts = new Set(urls.map((u) => new URL(u).host));
+    expect(hosts.has('evil.example')).toBe(false);
+    expect(Array.from(hosts)).toEqual(['management.azure.com']); // positive: the ARM calls did happen
+  });
+
+  // Value that breaks it: interpolating `sub` into the ARM path unvalidated
+  // sends a request to a re-targeted path (200/5xx and a fetch), not a 400.
+  it.each([
+    ['sub=abc/../x', '?account=ais1&rg=rg-a&sub=abc/../x'],
+    ['rg with a slash', '?account=ais1&rg=rg-a/../x&sub=00000000-0000-0000-0000-000000000001'],
+    ['account with a query', '?account=ais1%3Fx%3D1&rg=rg-a'],
+  ])('400 and no fetch for a bad selector (%s)', async (_n, qs) => {
+    const urls = stubFetch(() => ({ body: accountBody }));
+    const { status, j } = await call(qs);
+    expect(status).toBe(400);
+    expect(j.ok).toBe(false);
+    expect(urls).toEqual([]);
   });
 });
