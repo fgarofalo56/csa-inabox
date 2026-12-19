@@ -19,7 +19,8 @@ import {
   type RenderedPolicy, type TierCapabilities,
 } from './common';
 
-export type QuotaPeriod = 'Hourly' | 'Daily' | 'Weekly' | 'Monthly' | 'Yearly';
+const QUOTA_PERIODS = ['Hourly', 'Daily', 'Weekly', 'Monthly', 'Yearly'] as const;
+export type QuotaPeriod = (typeof QUOTA_PERIODS)[number];
 
 export interface PublicationFragmentSpec {
   /** Slug of the publication; the fragment is `loom-pub-<slug>`. */
@@ -63,7 +64,11 @@ function validate(spec: PublicationFragmentSpec): void {
   }
   if (spec.limits?.tokensPerMinute !== undefined) posInt(spec.limits.tokensPerMinute, 'tokensPerMinute');
   if (spec.limits?.requestsPerMinute !== undefined) posInt(spec.limits.requestsPerMinute, 'requestsPerMinute');
-  if (spec.limits?.tokenQuota) posInt(spec.limits.tokenQuota.amount, 'tokenQuota.amount');
+  if (spec.limits?.tokenQuota) {
+    posInt(spec.limits.tokenQuota.amount, 'tokenQuota.amount');
+    // The period is written into an XML attribute: whitelist it, never escape-and-hope.
+    if (!QUOTA_PERIODS.includes(spec.limits.tokenQuota.period)) throw new PolicyRenderError('invalidSpec', `tokenQuota.period must be one of ${QUOTA_PERIODS.join(', ')}`);
+  }
 }
 
 export function renderPublicationFragment(spec: PublicationFragmentSpec): RenderedPolicy {

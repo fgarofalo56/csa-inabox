@@ -169,6 +169,13 @@ describe('production adapter through the real engine (no engine-level double)', 
     });
     const r = await apply(deps, { tenantId: TENANT, planId: doc.id, actor: 't' });
     expect(r.ok).toBe(true);
+    // Every create PUT is create-only on the wire; reads carry no precondition (breaks if createOnly is not applied).
+    const puts = fetchMock.mock.calls.filter((c) => (c[1] as RequestInit | undefined)?.method === 'PUT');
+    expect(puts.length).toBe(6);
+    expect(puts.map((c) => (c[1] as { headers: Record<string, string> }).headers['If-None-Match'])).toEqual(Array(6).fill('*'));
+    const gets = fetchMock.mock.calls.filter((c) => !(c[1] as RequestInit | undefined)?.method);
+    expect(gets.length).toBeGreaterThan(0);
+    expect(gets.every((c) => !(c[1] as { headers?: Record<string, string> } | undefined)?.headers?.['If-None-Match'])).toBe(true);
     const base = h.gateways.get(GW_ID)!.resourceId;
     const stored = arm.get(`${base}/policyFragments/loom-pub-gpt4o`) as { properties: { format: string; value: string } };
     expect(stored.properties.format).toBe('rawxml');

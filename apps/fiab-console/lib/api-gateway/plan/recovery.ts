@@ -4,7 +4,7 @@
  * lease, then re-establishes deny through registered hooks, marks the run failed (its created resources
  * stay in ownership as orphans for the operator or a later unpublish), and releases the lock.
  */
-import type { ApiplaneRepo, PlanDoc, RunDoc, WriteLockDoc } from '../types';
+import type { ApiplaneRepo, PlanDoc, RunDoc } from '../types';
 import { lockId } from './lease';
 import { boundError } from './registry';
 import type { EngineDeps } from './apply';
@@ -20,7 +20,7 @@ export async function recoverInterruptedRun(
   if (req.confirmWorkerStopped !== true) {
     return { ok: false, status: 400, code: 'confirmationRequired', message: 'Recovery needs explicit confirmation that the worker that held the lock has stopped.' };
   }
-  const locks = deps.repo as ApiplaneRepo<WriteLockDoc>;
+  const locks = deps.locks;
   const lock = await locks.get(req.tenantId, lockId(req.gatewayId));
   if (!lock) return { ok: false, status: 404, code: 'noLock', message: 'This gateway has no write lock to recover.' };
   if (Date.parse(lock.expiresAt) > deps.now()) {

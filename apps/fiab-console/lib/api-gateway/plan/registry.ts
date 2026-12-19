@@ -34,6 +34,12 @@ export interface ApimNamedValueWrite {
 }
 
 export interface ApimClientLike {
+  /**
+   * Run `fn` so every PUT inside it is create-only (`If-None-Match: *`): a resource someone else created after the
+   * engine read it answers 412 instead of being overwritten. Required, never optional: a client that cannot
+   * guarantee it must not be usable by apply().
+   */
+  createOnly<T>(fn: () => Promise<T>): Promise<T>;
   getNamedValue(id: string): Promise<unknown | null>;
   putNamedValue(id: string, body: ApimNamedValueWrite): Promise<void>;
   deleteNamedValue(id: string): Promise<void>;
@@ -268,6 +274,7 @@ export function realApimClient(resourceId: string): ApimClientLike {
     return c.withApimGateway(resourceId, () => fn(c));
   };
   return {
+    createOnly: async (fn) => (await m()).withApimCreateOnly(fn),
     getNamedValue: (id) => on((c) => c.getNamedValue(id)),
     putNamedValue: (id, b) => on(async (c) => {
       if (b.keyVault) await c.putKeyVaultNamedValue(resourceId, id, { displayName: b.displayName, secretIdentifier: b.keyVault.secretIdentifier, identityClientId: b.keyVault.identityClientId, tags: b.tags });

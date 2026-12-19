@@ -2,16 +2,18 @@
  * apply(): the only code path that writes a gateway on behalf of a plan (ADR-002). See plan.ts for the
  * module contract, order of checks and mutation table.
  */
-import type { ApiplaneRepo, PlanDoc, RunDoc, StepResult, WriteLockDoc, PlanStep, ApiplaneDoc } from '../types';
+import type { ApiplaneRepo, PlanDoc, RunDoc, StepResult, PlanStep, ApiplaneDoc } from '../types';
 import type { GatewayDoc } from '../registry/types';
 import { plan as planFn, resourceKey } from './plan';
-import { acquireWriteLock, releaseWriteLock, renewWriteLock } from './lease';
+import { acquireWriteLock, releaseWriteLock, renewWriteLock, type LockRepo } from './lease';
 import { boundError, observeResources, type ApimClientLike, type ObservedResource, type StepRegistry } from './registry';
 import { rollback } from './rollback';
 
 export interface EngineDeps {
-  /** The `apiplane-plans` container (plans, runs, write locks). */
+  /** The `apiplane-plans` container (plans and runs). */
   repo: ApiplaneRepo<ApiplaneDoc>;
+  /** Write locks (same container) through a repo with atomic create and holder-conditional replace; no fallback exists. */
+  locks: LockRepo;
   gateways: { get(tenantId: string, id: string): Promise<GatewayDoc | undefined> };
   clientFor(gateway: GatewayDoc): ApimClientLike;
   registry: StepRegistry;
@@ -55,7 +57,7 @@ class StepRefusal extends Error {
 
 const plansRepo = (d: EngineDeps) => d.repo as ApiplaneRepo<PlanDoc>;
 const runsRepo = (d: EngineDeps) => d.repo as ApiplaneRepo<RunDoc>;
-const locksRepo = (d: EngineDeps) => d.repo as ApiplaneRepo<WriteLockDoc>;
+const locksRepo = (d: EngineDeps) => d.locks;
 
 export const planeEnabled = (env: Record<string, string | undefined> = process.env): boolean =>
   (env.LOOM_APIPLANE_ENABLED ?? 'true').toLowerCase() !== 'false';
@@ -105,9 +107,14 @@ async function executeStep(
       throw new StepRefusal('existsRefused', `${key} was planned as a create but already exists on the gateway; it was not overwritten. Re-plan to review it.`);
     }
     try {
-      await h.write(c, step, ctx);
+      // create-only PUT (If-None-Match: *): a foreign object that appeared after the read above answers 412.
+      await c.createOnly(() => h.write(c, step, ctx));
       await readBack(deps, c, step);
     } catch (e) {
+      if ((e as { status?: unknown } | null)?.status === 412) {
+        // Someone else created it between our read and our PUT. It is NOT ours: never recorded as created, so rollback cannot delete it.
+        throw new StepRefusal('existsRefused', `${key} was created by someone else while this run was writing (the create-only PUT was refused, 412); it was not overwritten. Re-plan to review it.`);
+      }
       // The create may have landed before the failure; this run held the lock and saw it absent, so it is this run's.
       const landed = await h.read(c, step.name).catch(() => ({ exists: false }) as ObservedResource);
       if (landed.exists) throw Object.assign(e instanceof Error ? e : new Error(String(e)), { createdBeforeFailure: true });

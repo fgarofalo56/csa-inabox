@@ -71,6 +71,16 @@ export function withApimGateway<T>(resourceId: string | undefined, fn: () => Pro
   return resourceId ? gatewayOverride.run(resourceId, fn) : fn();
 }
 
+/**
+ * Plan engine create steps: every PUT inside `fn` carries `If-None-Match: *`, so a resource created by someone
+ * else between the engine's read and its write answers 412 instead of being overwritten (W2a, ADR-002 decision 4).
+ * Not verified live against APIM; the live receipt must show a 412 on a pre-created object.
+ */
+const createOnlyScope = new AsyncLocalStorage<boolean>();
+export function withApimCreateOnly<T>(fn: () => Promise<T>): Promise<T> {
+  return createOnlyScope.run(true, fn);
+}
+
 function apimBase(): string {
   const ov = gatewayOverride.getStore();
   if (ov) return `${armBase()}${ov}`;
@@ -132,6 +142,7 @@ async function apimFetch(
     ...rest,
     headers: {
       ...(rest.headers || {}),
+      ...(createOnlyScope.getStore() && String(rest.method).toUpperCase() === 'PUT' ? { 'If-None-Match': '*' } : {}),
       authorization: `Bearer ${token.token}`,
       'content-type': 'application/json',
     },

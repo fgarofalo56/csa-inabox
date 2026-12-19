@@ -114,6 +114,11 @@ describe('renderPublicationFragment()', () => {
 
   it('rejects specs that would inject into the trace expression or leave no way in', () => {
     expect(() => renderPublicationFragment({ ...SPEC, attribution: { model: 'x" + System.IO.File.ReadAllText("/etc/passwd") + "' } })).toThrow(/attribution\.model/);
+    // clientApp is the one attribution field that IS emitted into the C# trace expression (a=...): it must throw too.
+    expect(() => renderPublicationFragment({ ...SPEC, attribution: { clientApp: 'x" + 1 + "' } })).toThrow(/attribution\.clientApp/);
+    expect(renderPublicationFragment({ ...SPEC, attribution: { clientApp: 'app-1.example' } }).xml).toContain('a=app-1.example');
+    expect(() => renderPublicationFragment({ ...SPEC, limits: { tokenQuota: { amount: 5, period: 'Hourly" foo="x' as never } } })).toThrow(/tokenQuota\.period/);
+    expect(renderPublicationFragment({ ...SPEC, limits: { tokenQuota: { amount: 5, period: 'Hourly' } } }).xml).toContain('token-quota-period="Hourly"');
     expect(() => renderPublicationFragment({ ...SPEC, intake: { subscriptionKey: false } })).toThrow(/caller credential/);
     expect(() => renderPublicationFragment({ ...SPEC, limits: { tokensPerMinute: 0 } })).toThrow(/positive whole number/);
     expect(() => renderPublicationFragment({ ...SPEC, slug: 'Bad Slug' })).toThrow(/slug/);

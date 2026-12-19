@@ -1,11 +1,12 @@
 /** Test doubles for the plan engine: an in-memory APIM gateway that records every write, plus builders. */
-import type { ApiplaneDoc, ApiplaneRepo, DesiredResource, PlanDoc, RunDoc } from '../../types';
+import type { ApiplaneDoc, ApiplaneRepo, DesiredResource, PlanDoc, RunDoc, WriteLockDoc } from '../../types';
 import type { GatewayDoc } from '../../registry/types';
 import { InMemoryApiplaneRepo } from '../../__tests__/repos/in-memory-repo';
 import { renderApiPolicy, renderPublicationFragment, type PublicationFragmentSpec } from '../../policy/publication';
 import { environmentFingerprint } from '../digest';
 import { createStepRegistry, type ApimClientLike, type StepRegistry } from '../registry';
 import type { EngineDeps } from '../apply';
+import type { LockRepo } from '../lease';
 import { createPlan } from '../plan';
 
 export const TENANT = 'tenant-1';
@@ -37,7 +38,20 @@ export class FakeGateway implements ApimClientLike {
     }
     return this.store.get(key) ?? null;
   }
+  /** Create-only scope flag (set by createOnly()). */
+  private co = false;
+  /** Simulate a foreign object appearing between the engine's read and its PUT. */
+  foreignOnPut?: { key: string; entry?: Entry };
+  createOnly = async <T>(fn: () => Promise<T>): Promise<T> => {
+    this.co = true;
+    try { return await fn(); } finally { this.co = false; }
+  };
+  private guard(key: string): void {
+    if (this.foreignOnPut?.key === key) { this.store.set(key, this.foreignOnPut.entry ?? { body: { owner: 'someone-else' } }); this.foreignOnPut = undefined; }
+    if (this.co && this.store.has(key)) throw Object.assign(new Error('precondition failed'), { status: 412, body: null });
+  }
   private put(key: string, entry: Entry): void {
+    this.guard(key);
     if (this.failWrite.has(key)) throw Object.assign(new Error(`boom writing ${key} {"secret":"must-not-leak"}`), { status: 500, body: { secret: 'must-not-leak' } });
     this.log.push(`put ${key}`);
     this.store.set(key, entry);
@@ -63,6 +77,7 @@ export class FakeGateway implements ApimClientLike {
   putFragment = async (id: string, body: { xml: string }) => {
     const key = `fragment:${id}`;
     const mode = this.drop.get(id);
+    this.guard(key);
     this.log.push(`put ${key}`);
     if (this.failWrite.has(key)) throw new Error('fragment write failed');
     if (mode === 'immediate') return;
@@ -135,6 +150,7 @@ export interface Harness {
   registry: StepRegistry;
   gateways: Map<string, ReturnType<typeof gatewayDoc>>;
   clock: { t: number };
+  locks: LockRepo;
   plan(desired?: DesiredResource[], priorOwnership?: string[], kind?: PlanDoc['kind']): Promise<PlanDoc>;
   runs(): Promise<RunDoc[]>;
 }
@@ -147,8 +163,19 @@ export function harness(over: { gateway?: Partial<GatewayDoc>; leaseTtlMs?: numb
   const gateways = new Map([[GW_ID, gatewayDoc(over.gateway)]]);
   let n = 0;
   const fp = environmentFingerprint({ gatewayEnv: null, resourceEnv: null, requireClassification: false });
+  // Test lock repo: the claim in create() is synchronous like a Cosmos create; replaceIfHolder checks the holder.
+  const taken = new Set<string>();
+  const locks: LockRepo = {
+    get: (t, i) => repo.get(t, i) as Promise<WriteLockDoc | undefined>,
+    list: (t, d) => repo.list(t, d) as Promise<WriteLockDoc[]>,
+    upsert: async (d) => (await repo.upsert(d)) as WriteLockDoc,
+    remove: async (t, i) => { taken.delete(i); return repo.remove(t, i); },
+    create: async (d) => { if (taken.has(d.id)) return false; taken.add(d.id); if (await repo.get(d.tenantId, d.id)) return false; await repo.upsert(d); return true; },
+    replaceIfHolder: async (d, run) => { const cur = (await repo.get(d.tenantId, d.id)) as WriteLockDoc | undefined; if (!cur || cur.runId !== run) return false; await repo.upsert(d); return true; },
+  };
   const deps: EngineDeps = {
     repo,
+    locks,
     gateways: { get: async (_t, id) => gateways.get(id) },
     clientFor: () => gw,
     registry,
@@ -161,7 +188,7 @@ export function harness(over: { gateway?: Partial<GatewayDoc>; leaseTtlMs?: numb
     settleMs: 1,
   };
   return {
-    deps, gw, repo, registry, gateways, clock,
+    deps, gw, repo, registry, gateways, clock, locks,
     plan: (desired = publicationDesired(), priorOwnership = [], kind = 'publish') => createPlan(
       { repo: repo as unknown as ApiplaneRepo<PlanDoc>, registry, client: gw, now: () => clock.t, newId: () => String(++n) },
       { tenantId: TENANT, gatewayId: GW_ID, kind, ownerKey: 'pub-1', desired, priorOwnership, environmentFingerprint: fp, appliedVersion: 1, actor: 'tester' },

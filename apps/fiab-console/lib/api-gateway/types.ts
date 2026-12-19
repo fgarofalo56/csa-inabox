@@ -60,11 +60,6 @@ export interface ApiplaneRepo<T extends ApiplaneDoc = ApiplaneDoc> {
   get(tenantId: string, id: string): Promise<T | undefined>;
   list(tenantId: string, docType?: string): Promise<T[]>;
   remove(tenantId: string, id: string): Promise<boolean>;
-  /**
-   * Insert only if absent (Cosmos `create`, 409 -> false). Optional: a repo without it gets the lease
-   * module's read-after-write fallback, which narrows but cannot close the race window.
-   */
-  create?(doc: T): Promise<boolean>;
 }
 
 // ---------------------------------------------------------------------------
@@ -152,6 +147,8 @@ export interface RollbackReport {
   failed: Array<{ resourceId: string; error: string }>;
   /** Created by this run and still present; the operator must remove these (nothing reconciles orphans). */
   remaining: string[];
+  /** Created by this run but deliberately NOT deleted: a later run changed it, or it is no longer in the owner's ownership list. */
+  skipped?: Array<{ resourceId: string; reason: string }>;
 }
 
 export interface RunDoc extends ApiplaneDoc {

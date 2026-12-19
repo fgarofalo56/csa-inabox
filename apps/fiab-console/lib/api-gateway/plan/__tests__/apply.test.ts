@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { apply } from '../apply';
 import { rollback, rollbackRun } from '../rollback';
-import { acquireWriteLock, lockId, releaseWriteLock } from '../lease';
+import { acquireWriteLock, lockId, releaseWriteLock, renewWriteLock } from '../lease';
 import { recoverInterruptedRun } from '../recovery';
 import { boundError } from '../registry';
 import type { ApiplaneRepo, PlanDoc, RunDoc, StepResult, WriteLockDoc } from '../../types';
-import { GW_ID, TENANT, harness, publicationDesired } from './fixtures';
+import { GW_ID, SPEC, TENANT, harness, publicationDesired } from './fixtures';
 
 const ALL = ['backend:loom-be-gpt4o', 'fragment:loom-pub-gpt4o', 'api:loom-api-gpt4o', 'apiPolicy:loom-api-gpt4o', 'product:loom-prod-gpt4o', 'productApi:loom-prod-gpt4o/loom-api-gpt4o'];
 
@@ -218,6 +218,23 @@ describe('apply(): execution', () => {
   });
 });
 
+describe('create-only PUT (If-None-Match: *)', () => {
+  it('a foreign product that appears between the read and the PUT is refused 409 existsRefused, NOT recorded as created, and rollback leaves it alone (breaks if the PUT overwrites or the 412 is counted as created)', async () => {
+    const h = harness();
+    const p = await h.plan();
+    h.gw.foreignOnPut = { key: 'product:loom-prod-gpt4o', entry: { body: { owner: 'someone-else' } } };
+    const r = await apply(h.deps, { tenantId: TENANT, planId: p.id, actor: 'a' });
+    expect(r).toMatchObject({ ok: false, status: 409, code: 'existsRefused' });
+    if (r.ok) return;
+    const prod = r.run!.results.find((x) => x.resourceType === 'product')!;
+    expect(prod.outcome).toBe('failed');
+    expect(r.run!.results.filter((x) => x.outcome === 'created').map((x) => x.resourceType)).toEqual(['backend', 'fragment', 'api', 'apiPolicy']);
+    expect(h.gw.store.get('product:loom-prod-gpt4o')?.body).toEqual({ owner: 'someone-else' });
+    expect(h.gw.deletes()).not.toContain('delete product:loom-prod-gpt4o');
+    expect(r.run!.ownership).not.toContain('product:loom-prod-gpt4o');
+  });
+});
+
 describe('rollback()', () => {
   const res = (type: string, name: string, outcome: StepResult['outcome'], runId = 'run-1'): StepResult =>
     ({ stepId: `${type}:${name}`, resourceId: `${type}:${name}`, resourceType: type, name, outcome, runId });
@@ -250,13 +267,55 @@ describe('rollback()', () => {
     const h = harness();
     const ok = await apply(h.deps, { tenantId: TENANT, planId: (await h.plan()).id, actor: 'a' });
     if (!ok.ok) throw new Error('setup failed');
-    const r = await rollbackRun({ client: h.gw, registry: h.registry, repo: h.repo as unknown as ApiplaneRepo<RunDoc>, now: h.deps.now }, TENANT, ok.run.id);
+    const r = await rollbackRun({ client: h.gw, registry: h.registry, repo: h.repo as unknown as ApiplaneRepo<RunDoc>, locks: h.locks, now: h.deps.now }, TENANT, ok.run.id);
     expect(r.ok).toBe(true);
     if (!r.ok) return;
     expect(r.run.state).toBe('rolledBack');
     expect(r.run.ownership).toEqual([]);
     expect(h.gw.store.size).toBe(0);
-    expect(await rollbackRun({ client: h.gw, registry: h.registry, repo: h.repo as unknown as ApiplaneRepo<RunDoc>, now: h.deps.now }, TENANT, ok.run.id)).toMatchObject({ ok: false, status: 409 });
+    expect(await rollbackRun({ client: h.gw, registry: h.registry, repo: h.repo as unknown as ApiplaneRepo<RunDoc>, locks: h.locks, now: h.deps.now }, TENANT, ok.run.id)).toMatchObject({ ok: false, status: 409 });
+  });
+});
+
+describe('rollbackRun(): current ownership and later runs', () => {
+  const deps = (h: ReturnType<typeof harness>) => ({ client: h.gw, registry: h.registry, repo: h.repo as unknown as ApiplaneRepo<RunDoc>, locks: h.locks, now: h.deps.now });
+
+  it('a run-A create that a later run B updated is NOT deleted when A is rolled back (breaks if only the run-A result is consulted)', async () => {
+    const h = harness();
+    const a = await apply(h.deps, { tenantId: TENANT, planId: (await h.plan()).id, actor: 'a' });
+    if (!a.ok) throw new Error('setup failed');
+    // Run B: same owner, changes the fragment (owned, content differs) -> `updated`.
+    const changed = publicationDesired({ ...SPEC, limits: { tokensPerMinute: 900 } });
+    h.clock.t += 60_000;
+    const b = await apply(h.deps, { tenantId: TENANT, planId: (await h.plan(changed, a.run.ownership)).id, actor: 'a' });
+    expect(b.ok && b.run.results.find((x) => x.resourceType === 'fragment')?.outcome).toBe('updated');
+    const r = await rollbackRun(deps(h), TENANT, a.run.id);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.run.rollback?.skipped?.map((x) => x.resourceId)).toContain('fragment:loom-pub-gpt4o');
+    expect(h.gw.store.has('fragment:loom-pub-gpt4o')).toBe(true);
+    expect(h.gw.deletes()).not.toContain('delete fragment:loom-pub-gpt4o');
+    // untouched-by-B resources of run A are still rolled back
+    expect(h.gw.store.has('backend:loom-be-gpt4o')).toBe(false);
+  });
+
+  it('a name no longer in the owner\'s current ownership list is not deleted', async () => {
+    const h = harness();
+    const a = await apply(h.deps, { tenantId: TENANT, planId: (await h.plan()).id, actor: 'a' });
+    if (!a.ok) throw new Error('setup failed');
+    await h.repo.upsert({ ...a.run, ownership: a.run.ownership.filter((x) => x !== 'product:loom-prod-gpt4o') });
+    const r = await rollbackRun(deps(h), TENANT, a.run.id);
+    expect(r.ok && r.run.rollback?.skipped?.map((x) => x.resourceId)).toEqual(['product:loom-prod-gpt4o']);
+    expect(h.gw.store.has('product:loom-prod-gpt4o')).toBe(true);
+  });
+
+  it('rollbackRun is refused while another run holds the gateway write lock', async () => {
+    const h = harness();
+    const a = await apply(h.deps, { tenantId: TENANT, planId: (await h.plan()).id, actor: 'a' });
+    if (!a.ok) throw new Error('setup failed');
+    await h.locks.create({ id: lockId(GW_ID), tenantId: TENANT, docType: 'writeLock', gatewayId: GW_ID, runId: 'run-live', holder: 'x', acquiredAt: 'a', expiresAt: new Date(h.clock.t + 60_000).toISOString() });
+    expect(await rollbackRun(deps(h), TENANT, a.run.id)).toMatchObject({ ok: false, status: 409 });
+    expect(h.gw.deletes()).toEqual([]);
   });
 });
 
@@ -279,24 +338,32 @@ describe('write lock and recovery', () => {
     expect(h.gw.log).toEqual([]);
   });
 
-  it('release frees only the holder\'s own lock; atomic create (when the repo has one) lets exactly one of two racers win', async () => {
+  it('release frees only the holder\'s own lock; atomic create lets exactly one of two racers win', async () => {
     const h = harness();
-    const repo = h.repo as unknown as ApiplaneRepo<WriteLockDoc>;
-    const taken = new Set<string>();
-    const withCreate: ApiplaneRepo<WriteLockDoc> = {
-      ...repo,
-      get: (t, i) => repo.get(t, i), list: (t, d) => repo.list(t, d), upsert: (d) => repo.upsert(d), remove: (t, i) => repo.remove(t, i),
-      // The check-and-claim is synchronous (like a Cosmos create, which is atomic server-side).
-      create: async (doc) => { if (taken.has(doc.id)) return false; taken.add(doc.id); await repo.upsert(doc); return true; },
-    };
+    const repo = h.locks;
     const lease = (runId: string) => ({ tenantId: TENANT, gatewayId: GW_ID, runId, holder: runId, ttlMs: 1000, now: () => h.clock.t });
-    const [a, b] = await Promise.all([acquireWriteLock(withCreate, lease('A')), acquireWriteLock(withCreate, lease('B'))]);
+    const [a, b] = await Promise.all([acquireWriteLock(repo, lease('A')), acquireWriteLock(repo, lease('B'))]);
     expect([a.ok, b.ok].sort()).toEqual([false, true]);
     const winner = a.ok ? 'A' : 'B';
     const loser = a.ok ? 'B' : 'A';
     expect(await releaseWriteLock(repo, TENANT, GW_ID, loser)).toBe(false);
     expect(await repo.get(TENANT, lockId(GW_ID))).toMatchObject({ runId: winner });
     expect(await releaseWriteLock(repo, TENANT, GW_ID, winner)).toBe(true);
+  });
+
+  it('renew by a non-holder fails and leaves the holder\'s expiry untouched; the holder renews (breaks if renew is a blind upsert)', async () => {
+    const h = harness();
+    const lease = (runId: string, ttlMs: number) => ({ tenantId: TENANT, gatewayId: GW_ID, runId, holder: runId, ttlMs, now: () => h.clock.t });
+    expect((await acquireWriteLock(h.locks, lease('A', 1000))).ok).toBe(true);
+    const before = (await h.locks.get(TENANT, lockId(GW_ID)))!.expiresAt;
+    expect(await renewWriteLock(h.locks, lease('B', 999_000))).toBe(false);
+    expect((await h.locks.get(TENANT, lockId(GW_ID)))!.expiresAt).toBe(before);
+    // A rival that wins the race between the holder check and the write: the conditional replace refuses.
+    const racing = { ...h.locks, replaceIfHolder: async () => false };
+    expect(await renewWriteLock(racing, lease('A', 5000))).toBe(false);
+    h.clock.t += 10;
+    expect(await renewWriteLock(h.locks, lease('A', 5000))).toBe(true);
+    expect(Date.parse((await h.locks.get(TENANT, lockId(GW_ID)))!.expiresAt)).toBe(h.clock.t + 5000);
   });
 
   it('recovery needs explicit confirmation, refuses a live lease, then marks the run failed, calls deny hooks and frees the lock', async () => {
