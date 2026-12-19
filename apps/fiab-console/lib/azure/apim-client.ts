@@ -28,12 +28,13 @@ import { AcaManagedIdentityCredential } from '@/lib/azure/aca-managed-identity';
 import { armBase, armScope, stripArmBase } from './cloud-endpoints';
 import { trimEdges } from '@/lib/util/trim';
 import { resolveSameOriginUrl } from '@/lib/util/same-origin-url';
+import { createOnlyActive } from '@/lib/api-gateway/plan/apim-plan-client';
 
-const ARM_SCOPE = armScope();
-const APIM_API = '2024-06-01-preview';
+export const ARM_SCOPE = armScope();
+export const APIM_API = '2024-06-01-preview';
 
 const uamiClientId = process.env.LOOM_UAMI_CLIENT_ID || process.env.AZURE_CLIENT_ID;
-const credential: ChainedTokenCredential | DefaultAzureCredential = uamiClientId
+export const credential: ChainedTokenCredential | DefaultAzureCredential = uamiClientId
   ? new ChainedTokenCredential(
       new AcaManagedIdentityCredential(),
       new ManagedIdentityCredential({ clientId: uamiClientId }),
@@ -71,7 +72,7 @@ export function withApimGateway<T>(resourceId: string | undefined, fn: () => Pro
   return resourceId ? gatewayOverride.run(resourceId, fn) : fn();
 }
 
-function apimBase(): string {
+export function apimBase(): string {
   const ov = gatewayOverride.getStore();
   if (ov) return `${armBase()}${ov}`;
   const sub = apimSub();
@@ -116,7 +117,7 @@ export class ApimError extends Error {
   }
 }
 
-async function apimFetch(
+export async function apimFetch(
   path: string,
   init: RequestInit & { query?: Record<string, string>; apiVersion?: string } = {},
 ): Promise<Response> {
@@ -133,12 +134,11 @@ async function apimFetch(
     headers: {
       ...(rest.headers || {}),
       authorization: `Bearer ${token.token}`,
-      'content-type': 'application/json',
+      'content-type': 'application/json', ...(createOnlyActive() && String(rest.method).toUpperCase() === 'PUT' ? { 'If-None-Match': '*' } : {}),
     },
   });
 }
-
-async function readJson<T>(res: Response): Promise<T | null> {
+export async function readJson<T>(res: Response): Promise<T | null> {
   if (res.status === 404) return null;
   const text = await res.text();
   let parsed: unknown = undefined;
@@ -1251,7 +1251,7 @@ export interface ApimNamedValueBody {
   keyVault?: { secretIdentifier: string };
 }
 
-function shapeNamedValue(raw: any): ApimNamedValueSummary {
+export function shapeNamedValue(raw: any): ApimNamedValueSummary {
   const p = raw?.properties || {};
   const kv = p.keyVault;
   return {
@@ -1386,7 +1386,7 @@ export interface ApimBackendBody {
   tls?: ApimBackendTls;
 }
 
-function shapeBackend(raw: any): ApimBackendSummary {
+export function shapeBackend(raw: any): ApimBackendSummary {
   const p = raw?.properties || {};
   const creds = p.credentials || undefined;
   const credentials: ApimBackendCredentials | undefined = creds

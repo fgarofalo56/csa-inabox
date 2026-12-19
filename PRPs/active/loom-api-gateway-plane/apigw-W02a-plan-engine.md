@@ -132,5 +132,5 @@ mutation receipts per TEST-STRATEGY section 1 in a sandbox copy. Report merged-n
 ## Execution state
 | Item | Status | Branch | Model | Evidence | Updated |
 |---|---|---|---|---|---|
-| W2-1 engine design + core | todo | | opus (design) / sonnet | | 2026-11-14 |
-| W2-2 shapes + renderers | todo | | sonnet | | 2026-11-14 |
+| W2-1 engine design + core | in-review | feat/apigw-w02a-plan-engine | sonnet | design note in plan/plan.ts; vitest 68 pass; mutation arms RED; live Commercial apply refusal (step 6) owed | 2026-12-19 |
+| W2-2 shapes + renderers | in-review | feat/apigw-w02a-plan-engine | sonnet | shapes, assessDeployment, publication renderers; per-cloud live receipts owed | 2026-12-19 |
