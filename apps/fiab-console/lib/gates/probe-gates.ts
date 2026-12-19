@@ -297,3 +297,37 @@ export async function allGateStatusesWithProbes(
   const probed = await Promise.all(probeGates.map((g) => evaluateProbeGate(g, ctx, opts)));
   return [...allGateStatuses(), ...probed];
 }
+
+/** Copilot `loom_list_gates`: every gate (env + probe) with live status, as markdown. */
+export async function listGatesForCopilot(
+  ctx: ProbeContext,
+  filter: string,
+): Promise<{ md: string; summary: string }> {
+  const statuses = new Map((await allGateStatusesWithProbes(ctx)).map((s) => [s.id, s]));
+  const lines: string[] = [];
+  let blocked = 0;
+  let unknown = 0;
+  for (const g of GATES) {
+    const st = statuses.get(g.id);
+    // No status object = never evaluated: unknown, not blocked and not configured.
+    const stat = st?.status ?? 'unknown';
+    if (stat === 'blocked') blocked += 1;
+    if (stat === 'unknown') unknown += 1;
+    if (filter !== 'all' && stat !== filter) continue;
+    const miss = st?.missing?.length
+      ? ` - missing: ${st.missing.join(', ')}`
+      : g.kind === 'probe' && st ? ` - ${st.check.detail}` : '';
+    const auto = g.canAutoResolve ? ' (auto-resolves on a push-button deploy)' : '';
+    const icon = stat === 'configured' ? '✅' : stat === 'unknown' ? '❔' : '⚠️';
+    lines.push(`- ${icon} **${g.title}** (\`${g.id}\`, ${g.severity})${miss}${auto}`);
+  }
+  const ok = GATES.length - blocked - unknown;
+  const md = [
+    `## Gate registry - ${GATES.length} gates, ${ok} configured · ${blocked} blocked${unknown ? ` · ${unknown} unknown (live check not established)` : ''}`,
+    '',
+    ...lines,
+    '',
+    'Use loom_explain_gate for the exact remediation of one gate, or loom_resolve_gate (tenant admin) to set its values. Full UI: /admin/gates.',
+  ].join('\n');
+  return { md, summary: `Gates · ${ok}/${GATES.length} configured` };
+}

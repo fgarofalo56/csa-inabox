@@ -1011,35 +1011,10 @@ export function buildDefaultRegistry(): LoomToolRegistry {
     whenToUse: 'Ask “what is blocked / not configured / what gates remain?”',
     parameters: obj({ status: { type: 'string', enum: ['all', 'blocked', 'configured', 'unknown'] } }),
     handler: async ({ status }, ctx) => {
-      const { GATES } = await import('@/lib/gates/registry');
-      const { allGateStatusesWithProbes } = await import('@/lib/gates/probe-gates');
+      const { listGatesForCopilot } = await import('@/lib/gates/probe-gates');
       const { tenantScopeId } = await import('@/lib/auth/session');
-      const statuses = new Map(
-        (await allGateStatusesWithProbes({ tenantId: tenantScopeId(ctx.session as any) })).map((s) => [s.id, s]),
-      );
-      const filter = String(status || 'all');
-      const lines: string[] = [];
-      let blocked = 0;
-      let unknown = 0;
-      for (const g of GATES) {
-        const st = statuses.get(g.id);
-        // No status object = never evaluated: unknown, not blocked and not configured.
-        const stat = st?.status ?? 'unknown';
-        if (stat === 'blocked') blocked += 1;
-        if (stat === 'unknown') unknown += 1;
-        if (filter !== 'all' && stat !== filter) continue;
-        const miss = st?.missing?.length ? ` — missing: ${st.missing.join(', ')}` : (g.kind === 'probe' && st ? ` — ${st.check.detail}` : '');
-        const auto = g.canAutoResolve ? ' (auto-resolves on a push-button deploy)' : '';
-        lines.push(`- ${stat === 'configured' ? '✅' : stat === 'unknown' ? '❔' : '⚠️'} **${g.title}** (\`${g.id}\`, ${g.severity})${miss}${auto}`);
-      }
-      const md = [
-        `## Gate registry — ${GATES.length} gates, ${GATES.length - blocked - unknown} configured · ${blocked} blocked${unknown ? ` · ${unknown} unknown (live check not established)` : ''}`,
-        '',
-        ...lines,
-        '',
-        'Use loom_explain_gate for the exact remediation of one gate, or loom_resolve_gate (tenant admin) to set its values. Full UI: /admin/gates.',
-      ].join('\n');
-      return asSummary(md, `Gates · ${GATES.length - blocked - unknown}/${GATES.length} configured`);
+      const r = await listGatesForCopilot({ tenantId: tenantScopeId(ctx.session as any) }, String(status || 'all'));
+      return asSummary(r.md, r.summary);
     },
   });
   r.register({
