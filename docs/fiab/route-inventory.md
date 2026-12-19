@@ -2581,7 +2581,7 @@ silently downgrading the route.
 
 ## Backend signals (derived)
 
-473 module(s) ORIGINATE a backend label — the derivation read an
+475 module(s) ORIGINATE a backend label — the derivation read an
 Azure identifier out of them. Every other route/module below inherits through the
 call graph. Nothing in this section is a Loom module name someone typed: the
 modules are derived, and only the Microsoft-owned identifier vocabulary is seeded.
@@ -2941,6 +2941,8 @@ caps the NUMBER of cuts at three; it does not bound what one cut can hide.
 | `apps/fiab-console/lib/api-gateway/registry/gateway-service.ts` | APIM |
 | `apps/fiab-console/lib/api-gateway/registry/preflight.ts` | APIM, Azure RBAC |
 | `apps/fiab-console/lib/api-gateway/registry/resource-id.ts` | APIM |
+| `apps/fiab-console/lib/api-gateway/shapes/assess.ts` | AI Foundry, Azure AI Services, Azure OpenAI |
+| `apps/fiab-console/lib/api-gateway/shapes/index.ts` | Azure AI Services |
 | `apps/fiab-console/lib/apps/app-resources.ts` | ADX, AI Search, Azure AI Services, Azure RBAC, Azure Storage, Cosmos, Event Hubs, Key Vault, PostgreSQL, Resource Graph |
 | `apps/fiab-console/lib/apps/content-bundles/app-data-governance.ts` | Purview |
 | `apps/fiab-console/lib/apps/content-bundles/app-direct-lake-replacement.ts` | ADLS, Azure SQL, Azure Storage, Power BI |
