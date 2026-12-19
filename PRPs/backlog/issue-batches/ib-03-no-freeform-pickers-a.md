@@ -96,9 +96,9 @@ Wave: 1 (batch lane) · Blocked-by: none · Branch: fix/ib-03-no-freeform-picker
 ## Execution state
 | Item | Status | Branch | Model | Evidence | Updated |
 |------|--------|--------|-------|----------|---------|
-| #4389 | todo | | sonnet | | |
-| #4444 | todo | | sonnet | | |
-| #4816 | todo | | sonnet | | |
+| #4389 | in-review | feat/ib-03-no-freeform-pickers-a | sonnet | PR (this) | 2026-12-19 |
+| #4444 | in-review | feat/ib-03-no-freeform-pickers-a | sonnet | PR (this) | 2026-12-19 |
+| #4816 | in-review (Power BI half + dead PAT box; PAT secretRef deferred, see PR) | feat/ib-03-no-freeform-pickers-a | sonnet | PR (this) | 2026-12-19 |
 
 Deferred candidates: #3511, #3526, #3540, #3541, #3543, #3742, #4201, #4740 (code on main appears to implement each: `mirrored-database.ts` auto-discovery comment, `AzureBackedField kind="eventgrid-topic-endpoint"` and `databricks-access-connector`, Dropdown/Combobox for Model deployment, #4915 "already fixed" for #4740; they need a live in-browser receipt and operator closure, no code PR, and Service Bus and managed-identity-id halves of #3526/#3540 were not checked); #4854, #3626, #4039 are in `ib-04-no-freeform-pickers-b`.
 
