@@ -11,6 +11,7 @@
  * id (`taken` maps purviewName -> owner id), and the base is cut so the total stays <= 63.
  */
 import { createHash } from 'node:crypto';
+import { trimEdges } from '@/lib/util/trim';
 
 export type PurviewNameKind = 'source' | 'scan' | 'ruleset' | 'collection';
 
@@ -23,15 +24,15 @@ export function stableSuffix(id: string): string {
 }
 
 function sanitize(loomName: string): string {
-  return loomName
+  const dashed = loomName
     .normalize('NFKD')
     .replace(/[̀-ͯ]/g, '')
-    .replace(/[^A-Za-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '');
+    .replace(/[^A-Za-z0-9]+/g, '-');
+  return trimEdges(dashed, '-');
 }
 
 function cut(base: string, max: number): string {
-  return base.slice(0, max).replace(/-+$/g, '');
+  return trimEdges(base.slice(0, max), '-');
 }
 
 export function purviewName(

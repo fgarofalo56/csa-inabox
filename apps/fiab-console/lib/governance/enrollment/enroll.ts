@@ -4,6 +4,7 @@
  * Callers (W4/W5a/W7a/W8a) pass a BindingDocStore (the real Cosmos container in production)
  * and, for dry-run, `dryRun: true`. No Purview calls are made here.
  */
+import { trimSlashes } from '@/lib/util/trim';
 import { resolveBacking } from '@/lib/governance/backing-resolver';
 import { BACKING_STORE_BY_SLUG } from '@/lib/catalog/fabric-item-types';
 import type { BackingStoreKind } from '@/lib/catalog/item-types/types';
@@ -49,14 +50,14 @@ export function locateSource(
     const host = u.host.toLowerCase();
     const isAbfs = u.protocol === 'abfss:' || u.protocol === 'abfs:';
     const origin = `${isAbfs ? 'https:' : u.protocol}//${host}`;
-    const path = u.pathname.replace(/^\/+|\/+$/g, '');
+    const path = trimSlashes(u.pathname);
     const scope = isAbfs ? [u.username, path].filter(Boolean).join('/') : path;
     return { key: origin, scope, label: labelOf(origin) };
   }
   const base = platform[storeKind];
   if (!base) return null;
   const key = base.toLowerCase();
-  return { key, scope: value.replace(/^\/+|\/+$/g, ''), label: labelOf(key) };
+  return { key, scope: trimSlashes(value), label: labelOf(key) };
 }
 
 export type EnrollOutcome =
