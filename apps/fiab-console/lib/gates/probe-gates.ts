@@ -12,6 +12,8 @@
  *    'configured' (never pass on an unverified outcome);
  *  - evidence only states what was observed.
  */
+import type { SessionPayload } from '@/lib/auth/session';
+import { tenantScopeId } from '@/lib/auth/session';
 import type { GateDef, GateProbeResult, GateStatus } from '@/lib/gates/registry/types';
 import {
   API_GATEWAY_GATE_IDS,
@@ -29,6 +31,8 @@ import { parseApimResourceId } from '@/lib/api-gateway/registry/resource-id';
 import type { GatewayCloud, GatewayDoc } from '@/lib/api-gateway/registry/types';
 
 export const PROBE_TIMEOUT_MS = 8000;
+export const EVIDENCE_WITHHELD =
+  'Evidence withheld: it names gateways, scopes and principals and needs the admin.env-config Admin capability.';
 const PERMISSIONS_API = '2022-04-01';
 /** The reads the telemetry card needs; Monitoring Reader (or Reader) grants both. */
 export const TELEMETRY_ACTIONS = [
@@ -88,6 +92,12 @@ export async function probeTelemetryRead(
   if (r.status !== 200 || !Array.isArray(value)) return 'unknown';
   const entries = value as Array<{ actions?: string[]; notActions?: string[] }>;
   return TELEMETRY_ACTIONS.every((a) => actionAllowed(entries, a)) ? 'ok' : 'denied';
+}
+
+/** Status of a direct GET of the APIM service (same api-version the preflight fallback uses). */
+async function serviceGetStatus(scope: string, arm: ArmPort): Promise<number> {
+  const token = await arm.getToken();
+  return (await arm.get(`${arm.armBase()}${scope}?api-version=2024-06-01-preview`, token)).status;
 }
 
 type PerGateway = { gw: GatewayDoc; outcome: 'ok' | 'fail' | 'unknown'; note: string; fix?: string };
@@ -159,6 +169,14 @@ export function makeApiGatewayProbes(loadDeps: () => Promise<ProbeDeps> = defaul
           llmLogs: 'offered',
         }).find((i) => i.gate.id === API_GATEWAY_GATE_IDS.gatewayRole);
         if (!hit) return { outcome: 'ok', note: 'host identity has the required access' };
+        // The permissions call did not answer and preflight fell back to a GET of the service.
+        // Only a 403/404 on that GET is a finding; a 5xx / 429 / 401 is transient or unestablished (R7).
+        if (access.source === 'probe' && !access.canRead) {
+          const status = await serviceGetStatus(target.resourceId, arm);
+          if (status !== 403 && status !== 404) {
+            return { outcome: 'unknown', note: `the permissions read did not answer and a direct read of the service returned ${status}; the role was not established` };
+          }
+        }
         return {
           outcome: 'fail',
           note: `host identity lacks ${hit.roleGrant?.roleName ?? 'access'} at ${gw.resourceId}`,
@@ -192,7 +210,7 @@ export function makeApiGatewayProbes(loadDeps: () => Promise<ProbeDeps> = defaul
         };
       });
       return rows
-        ? fold(rows, `Effective permissions include ${TELEMETRY_ACTIONS.join(' and ')} at ${rows.length} registered gateway scope(s).`)
+        ? fold(rows, `Effective permissions include ${TELEMETRY_ACTIONS.join(' and ')} at ${rows.length} registered gateway scope(s) (the permissions API does not account for deny assignments).`)
         : NO_GATEWAYS;
     },
 
@@ -300,10 +318,12 @@ export async function allGateStatusesWithProbes(
 
 /** Copilot `loom_list_gates`: every gate (env + probe) with live status, as markdown. */
 export async function listGatesForCopilot(
-  ctx: ProbeContext,
+  session: SessionPayload,
   filter: string,
 ): Promise<{ md: string; summary: string }> {
-  const statuses = new Map((await allGateStatusesWithProbes(ctx)).map((s) => [s.id, s]));
+  const admin = await canSeeProbeEvidence(session);
+  const all = await allGateStatusesWithProbes({ tenantId: tenantScopeId(session) });
+  const statuses = new Map(all.map((s) => [s.id, admin ? s : redactProbeStatus(s)]));
   const lines: string[] = [];
   let blocked = 0;
   let unknown = 0;
@@ -330,4 +350,23 @@ export async function listGatesForCopilot(
     'Use loom_explain_gate for the exact remediation of one gate, or loom_resolve_gate (tenant admin) to set its values. Full UI: /admin/gates.',
   ].join('\n');
   return { md, summary: `Gates · ${ok}/${GATES.length} configured` };
+}
+
+/** Probe evidence names gateways, resource ids and principal oids: admin.env-config Admin only (same capability as loom_resolve_gate). */
+export async function canSeeProbeEvidence(session: SessionPayload): Promise<boolean> {
+  const { checkCapability } = await import('@/lib/auth/feature-gate');
+  return (await checkCapability(session as never, 'admin.env-config', 'Admin')).allow;
+}
+
+/** Status only: drops a probe gate's detail and fix script. Env gates pass through unchanged. */
+export function redactProbeStatus(st: GateStatus): GateStatus {
+  if (!GATES.some((g) => g.id === st.id && g.kind === 'probe')) return st;
+  const { fixScript: _drop, ...check } = st.check;
+  return { ...st, check: { ...check, detail: EVIDENCE_WITHHELD } };
+}
+
+/** Copilot loom_explain_gate for a probe gate: live evaluation, evidence only for an admin. */
+export async function evaluateProbeGateForCopilot(gate: GateDef, session: SessionPayload): Promise<GateStatus> {
+  const st = await evaluateProbeGate(gate, { tenantId: tenantScopeId(session) });
+  return (await canSeeProbeEvidence(session)) ? st : redactProbeStatus(st);
 }

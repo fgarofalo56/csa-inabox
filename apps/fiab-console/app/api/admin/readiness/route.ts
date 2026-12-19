@@ -15,6 +15,9 @@
  * gate-derived graph (probes empty), so the surface degrades honestly instead
  * of erroring. Admin-scoped to the same capability as the gate registry.
  *
+ * Env gates only (ENV_GATES): the kind:'probe' api-gateway.* gates are not
+ * capability nodes here yet (follow-up on #5201: they need a live evaluator).
+ *
  * Route-toolkit: withCapability('admin.env-config', 'Admin') (R1/R3) — the
  * hand-rolled getSession() + enforceCapability prologue is now structural, so
  * there is no `if (gate) return gate;` line that can be deleted.

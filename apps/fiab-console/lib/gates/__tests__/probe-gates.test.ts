@@ -131,6 +131,21 @@ describe('api-gateway.gateway-role probe (real preflight read)', () => {
     expect((await runProbe(gate(API_GATEWAY_GATE_IDS.gatewayRole), CTX, { probes: rw.table })).status).toBe('pass');
   });
 
+  it('R7: permissions refused + service GET 503 is unknown (no role-grant fix); 403 and 404 are fail', async () => {
+    // permissions undefined => the double answers 403 on the permissions call, forcing the GET fallback.
+    const run = async (probeStatus: number) =>
+      runProbe(gate(API_GATEWAY_GATE_IDS.gatewayRole), CTX, { probes: probes([gw()], { probeStatus }).table });
+    const transient = await run(503);
+    // Breaks if a transient 503 is reported as a missing role.
+    expect(transient.status).toBe('unknown');
+    expect(transient.fixScript).toBeUndefined();
+    expect(transient.evidence).toContain('returned 503');
+    const denied = await run(403);
+    expect(denied.status).toBe('fail');
+    expect(denied.fixScript).toContain('--scope ' + GW_ID);
+    expect((await run(404)).status).toBe('fail');
+  });
+
   it('no registered gateway is unknown (nothing to probe), not pass', async () => {
     const { table } = probes([], { permissions: READER_PERMS });
     const r = await runProbe(gate(API_GATEWAY_GATE_IDS.gatewayRole), CTX, { probes: table });

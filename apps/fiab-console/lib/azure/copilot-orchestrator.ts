@@ -1012,8 +1012,7 @@ export function buildDefaultRegistry(): LoomToolRegistry {
     parameters: obj({ status: { type: 'string', enum: ['all', 'blocked', 'configured', 'unknown'] } }),
     handler: async ({ status }, ctx) => {
       const { listGatesForCopilot } = await import('@/lib/gates/probe-gates');
-      const { tenantScopeId } = await import('@/lib/auth/session');
-      const r = await listGatesForCopilot({ tenantId: tenantScopeId(ctx.session as any) }, String(status || 'all'));
+      const r = await listGatesForCopilot(ctx.session as any, String(status || 'all'));
       return asSummary(r.md, r.summary);
     },
   });
@@ -1030,9 +1029,8 @@ export function buildDefaultRegistry(): LoomToolRegistry {
       if (!g) return { ok: false, error: `unknown gate id '${gateId}' — call loom_list_gates for valid ids.` };
       let st = gateStatus(g.id);
       if (g.kind === 'probe') {
-        const { evaluateProbeGate } = await import('@/lib/gates/probe-gates');
-        const { tenantScopeId } = await import('@/lib/auth/session');
-        st = await evaluateProbeGate(g, { tenantId: tenantScopeId(ctx.session as any) });
+        const { evaluateProbeGateForCopilot } = await import('@/lib/gates/probe-gates');
+        st = await evaluateProbeGateForCopilot(g, ctx.session as any);
       }
       const md = [
         `## ${g.title} (\`${g.id}\`)`,
