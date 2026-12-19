@@ -1,10 +1,11 @@
 /**
  * GET /api/admin/gates — the COMPLETE gate registry + live status in ONE call.
  *
- * Returns every gate in lib/gates/registry.ts (derived from self-audit
- * ENV_CHECKS — the single declarative source) with its LIVE evaluation:
- * 'configured' (every required value present or auto-resolved default) or
- * 'blocked' (missing values; the owning surfaces honest-gate). The evaluation
+ * Returns every gate in lib/gates/registry (env gates derived from self-audit
+ * ENV_CHECKS, plus kind:'probe' gates whose status is a live role/ARM read)
+ * with its LIVE evaluation: 'configured' (every required value present, or the
+ * probe passed), 'blocked' (missing values / the probe failed; the owning
+ * surfaces honest-gate) or 'unknown' (a probe that could not be established). The evaluation
  * is the REAL env-presence check the per-client *ConfigGate() helpers gate on
  * — no synthetic status (no-vaporware.md). Also reports whether the runtime
  * env-write path (ACA revision / AKS rolling update) is available so the UI
@@ -19,22 +20,27 @@
  */
 import { NextResponse } from 'next/server';
 import { withCapability } from '@/lib/api/route-toolkit';
-import { GATES, allGateStatuses, gateAdminDiagnostic } from '@/lib/gates/registry';
+import { GATES, gateAdminDiagnostic } from '@/lib/gates/registry';
+import { allGateStatusesWithProbes } from '@/lib/gates/probe-gates';
+import { tenantScopeId } from '@/lib/auth/session';
 import { envWriteAvailability } from '@/lib/admin/env-apply';
 import { detectLoomCloud } from '@/lib/azure/cloud-endpoints';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export const GET = withCapability('admin.env-config', 'Admin', async () => {
-  const statuses = allGateStatuses();
+export const GET = withCapability('admin.env-config', 'Admin', async (_req, { session }) => {
+  // Env gates are a sync presence check; probe gates (kind 'probe') run a live,
+  // bounded role/ARM read and report 'unknown' when it cannot be established.
+  const statuses = await allGateStatusesWithProbes({ tenantId: tenantScopeId(session) });
   const byId = new Map(statuses.map((s) => [s.id, s]));
   const gates = GATES.map((g) => {
     const st = byId.get(g.id);
     const diagnostic = gateAdminDiagnostic(g.id);
     return {
       ...g,
-      status: st?.status ?? 'blocked',
+      // No status object = the gate was never evaluated: say so, never 'blocked'/'configured'.
+      status: st?.status ?? 'unknown',
       missing: st?.missing ?? [],
       detail: st?.check.detail,
       // #4776 — a runtime producer's admin-only diagnostic (e.g. what SCIM Me
@@ -57,6 +63,8 @@ export const GET = withCapability('admin.env-config', 'Admin', async () => {
   const optIn = gates.filter((g) => g.status === 'opt-in').length;
   const cloudUnavailable = gates.filter((g) => g.status === 'cloud-unavailable').length;
   const blocked = gates.filter((g) => g.status === 'blocked').length;
+  // 'unknown' = a probe gate whose live check could not be established.
+  const unknown = gates.filter((g) => g.status === 'unknown').length;
   const { platform, writeConfigured, writeError } = envWriteAvailability();
 
   return NextResponse.json({
@@ -66,6 +74,7 @@ export const GET = withCapability('admin.env-config', 'Admin', async () => {
     optIn,
     cloudUnavailable,
     blocked,
+    unknown,
     gates,
     platform,
     writeConfigured,

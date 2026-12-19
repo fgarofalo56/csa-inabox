@@ -25,8 +25,11 @@ export type {
   CreateConfigChoice,
   CreateConfig,
   FabricItemType,
+  BackingStore,
+  BackingStoreKind,
+  GovernanceTreatment,
 } from './item-types/types';
-import type { FabricItemType, WorkloadCategory } from './item-types/types';
+import type { FabricItemType, WorkloadCategory, BackingStore, BackingStoreKind, GovernanceTreatment } from './item-types/types';
 
 // Per-category item-type slices. Editing one workload no longer touches this
 // merge-conflict-magnet file — add/remove items in the relevant slice module.
@@ -63,7 +66,59 @@ import { healthItems } from './item-types/health';
  *   • within-category order is preserved.
  * (Not frozen — matches the original mutable, readonly-typed array.)
  */
-export const FABRIC_ITEM_TYPES: readonly FabricItemType[] = [
+// ---------------------------------------------------------------------------
+// Governance Autopilot (DESIGN s5.4): backing-store treatment of EVERY slug.
+// Declared here (not in the 23 slice files) so this wave owns one file. Each group
+// is explicit; a slug in no group is undefined and fails the coverage test, and a
+// slug here that is not in the catalog fails it too.
+// ---------------------------------------------------------------------------
+function group(kind: BackingStoreKind, treatment: GovernanceTreatment, slugs: readonly string[]): [string, BackingStore][] {
+  return slugs.map((s) => [s, { kind, treatment }]);
+}
+
+export const BACKING_STORE_BY_SLUG: Readonly<Record<string, BackingStore>> = Object.fromEntries([
+  // S: register source + scan
+  ...group('adls', 'S', ['lakehouse', 'mirrored-database', 'materialized-lake-view']),
+  ...group('synapse-sql', 'S', ['warehouse', 'synapse-serverless-sql-pool', 'synapse-dedicated-sql-pool', 'sql-analytics-endpoint']),
+  ...group('adx', 'S', ['kql-database', 'eventhouse', 'kql-queryset', 'workspace-monitor']),
+  ...group('azure-sql', 'S', ['azure-sql-database', 'azure-sql-managed-instance', 'azure-sql-server', 'sql-database']),
+  ...group('databricks-uc', 'S', ['mirrored-databricks']),
+  // A: Atlas entity + lineage
+  ...group('adx', 'A', ['kql-dashboard']),
+  ...group('databricks-uc', 'A', ['databricks-notebook', 'databricks-job', 'databricks-pipeline', 'databricks-sql-warehouse', 'ml-model', 'feature-table']),
+  ...group('eventhubs', 'A', ['eventstream', 'event-hubs-namespace']),
+  ...group('pipeline', 'A', [
+    'data-pipeline', 'adf-pipeline', 'synapse-pipeline', 'copy-job', 'mapping-dataflow', 'dataflow',
+    'airflow-job', 'dbt-job', 'geo-pipeline', 'transformation-project', 'mounted-adf',
+  ]),
+  ...group('spark', 'A', ['notebook', 'synapse-notebook', 'spark-job-definition', 'spark-environment']),
+  ...group('loom-native', 'A', ['semantic-model', 'report', 'paginated-report', 'dashboard', 'dataset', 'code-report', 'analysis-board', 'datamart']),
+  // E: Atlas entity + tags only
+  ...group('purview-uc', 'E', ['data-product', 'data-product-instance', 'data-product-template', 'data-contract', 'data-quality']),
+  ...group('azure-service', 'E', [
+    'event-schema-set', 'ai-search-index', 'prompt-flow', 'evaluation', 'logic-app', 'stream-analytics-job', 'streaming-sql', 'activator',
+    'vector-store', 'model-serving-endpoint', 'event-grid-topic', 'service-bus-namespace', 'azure-cosmos-account',
+    'cosmos-gremlin-graph', 'postgres-flexible-server', 'lakebase-postgres',
+    'sql-server-2025-vector-index', 'ducklake-catalog', 'ai-foundry-hub', 'ai-foundry-project',
+  ]),
+  // N: no governable store (surface, UI shell, compute with no data of its own, or a pointer)
+  ...group('none', 'N', [
+    'activation-sync', 'adf-dataset', 'adf-trigger', 'agent-flow', 'ai-builder-model', 'ai-enrichment', 'ai-red-team',
+    'aip-logic', 'apim-api', 'apim-policy', 'apim-product', 'automl', 'batch-pool', 'compute', 'content-safety',
+    'copilot-studio-action', 'copilot-studio-agent', 'copilot-studio-analytics', 'copilot-studio-channel',
+    'copilot-studio-knowledge', 'copilot-studio-topic', 'copilot-template-library', 'cross-item-copilot',
+    'cypher-graph', 'data-agent', 'data-api-builder', 'data-marketplace', 'databricks-cluster', 'digital-twin',
+    'environment', 'fine-tuning-job', 'fusion-sheet', 'geo-dataset', 'geo-map', 'geo-query', 'gql-graph',
+    'graph-model', 'graphql-api', 'health-check', 'health-tenant', 'integration-runtime', 'lakehouse-shortcut',
+    'linked-service', 'loom-app', 'loom-app-runtime', 'map', 'ml-experiment', 'notepad', 'ontology', 'ontology-sdk',
+    'operations-agent', 'plan', 'power-app', 'power-automate-flow', 'power-page', 'powerplatform-environment',
+    'rayfin-app', 'release-environment', 's3-gateway', 'scorecard', 'slate-app', 'sql-lab', 'synapse-spark-pool',
+    'synthetic-data', 'tapestry', 'tracing', 'user-data-function', 'variable-library', 'workshop-app',
+    'dataverse-table',
+  ]),
+]);
+
+const RAW_ITEM_TYPES: readonly FabricItemType[] = [
   ...fabricAppsItems,
   ...dataEngineeringItems,
   ...dataFactoryItems,
@@ -88,6 +143,15 @@ export const FABRIC_ITEM_TYPES: readonly FabricItemType[] = [
   ...aiAgentsItems,
   ...healthItems,
 ];
+
+/**
+ * The catalog with `backingStore` stamped from BACKING_STORE_BY_SLUG. A slug absent from the map
+ * stays `undefined` and fails lib/catalog/__tests__/backing-store-coverage.test.ts.
+ */
+export const FABRIC_ITEM_TYPES: readonly FabricItemType[] = RAW_ITEM_TYPES.map((t) => {
+  const backingStore = BACKING_STORE_BY_SLUG[t.slug];
+  return backingStore ? { ...t, backingStore } : t;
+});
 
 
 export const WORKLOAD_CATEGORIES: readonly WorkloadCategory[] = [

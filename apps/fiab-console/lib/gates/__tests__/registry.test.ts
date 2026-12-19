@@ -8,8 +8,12 @@
  */
 import { describe, it, expect } from 'vitest';
 import { ENV_CHECKS } from '@/lib/admin/self-audit';
+import type { GateDef } from '../registry';
 import {
   GATES,
+  ENV_GATES,
+  API_GATEWAY_GATE_IDS,
+  isEnvGate,
   GATE_META,
   getGate,
   gateForLegacyCode,
@@ -17,13 +21,59 @@ import {
   allGateStatuses,
 } from '../registry';
 
+/**
+ * The census: ENV-BACKED gates must equal ENV_CHECKS, id for id. Probe gates
+ * (kind 'probe') have no env spec by design and are not counted. The helper is
+ * pure so the positive controls below can feed it doctored inputs.
+ */
+function envCensus(gates: GateDef[], specIds: string[]) {
+  const env = gates.filter(isEnvGate);
+  const gateIds = new Set(env.map((g) => g.id));
+  const specs = new Set(specIds);
+  return {
+    missingGate: [...specs].filter((id) => !gateIds.has(id)),
+    orphanGate: [...gateIds].filter((id) => !specs.has(id)),
+    envCount: env.length,
+  };
+}
+
 describe('gate registry completeness', () => {
-  it('has exactly one gate per ENV_CHECKS spec (no drift either way)', () => {
-    const specIds = new Set(ENV_CHECKS.map((s) => s.id));
-    const gateIds = new Set(GATES.map((g) => g.id));
-    expect([...specIds].filter((id) => !gateIds.has(id))).toEqual([]);
-    expect([...gateIds].filter((id) => !specIds.has(id))).toEqual([]);
-    expect(GATES.length).toBe(ENV_CHECKS.length);
+  it('has exactly one ENV gate per ENV_CHECKS spec (no drift either way)', () => {
+    const c = envCensus(GATES, ENV_CHECKS.map((s) => s.id));
+    expect(c.missingGate).toEqual([]);
+    expect(c.orphanGate).toEqual([]);
+    expect(c.envCount).toBe(ENV_CHECKS.length);
+    expect(ENV_GATES.length).toBe(ENV_CHECKS.length);
+  });
+
+  it('POSITIVE CONTROL: the census goes RED when an env gate is missing from ENV_CHECKS (or vice versa)', () => {
+    const specIds = ENV_CHECKS.map((s) => s.id);
+    // A spec dropped from ENV_CHECKS leaves its env gate an orphan.
+    const dropped = specIds[0];
+    expect(envCensus(GATES, specIds.slice(1)).orphanGate).toEqual([dropped]);
+    // An env gate dropped from the registry leaves its spec uncovered.
+    expect(envCensus(GATES.filter((g) => g.id !== dropped), specIds).missingGate).toEqual([dropped]);
+    // An env-kind gate with no spec is an orphan (the filter does not ignore non-spec ids).
+    const fake: GateDef = { ...GATES[0], id: 'svc-not-a-real-spec' };
+    expect(envCensus([...GATES, fake], specIds).orphanGate).toEqual(['svc-not-a-real-spec']);
+  });
+
+  it('probe gates are in GATES but NOT in the env census (the three API gateway gates)', () => {
+    const probeIds = GATES.filter((g) => !isEnvGate(g)).map((g) => g.id);
+    expect(probeIds).toEqual([
+      API_GATEWAY_GATE_IDS.gatewayRole,
+      API_GATEWAY_GATE_IDS.monitoringReader,
+      API_GATEWAY_GATE_IDS.llmLogsUnavailable,
+    ]);
+    // Breaks if the api-gateway family is dropped from the registry composition.
+    expect(GATES.length).toBe(ENV_CHECKS.length + 3);
+    // And counting them would break the census: they have no ENV_CHECKS spec.
+    expect(envCensus(GATES.map((g) => ({ ...g, kind: 'env' as const })), ENV_CHECKS.map((s) => s.id)).orphanGate).toEqual(probeIds);
+    // Every probe gate names a probe id (the server-side check) and a Fix-it kind.
+    for (const g of GATES.filter((x) => !isEnvGate(x))) {
+      expect(g.probeId, `probe gate ${g.id} has no probeId`).toBe(g.id);
+      expect(g.surfaces.length).toBeGreaterThan(0);
+    }
   });
 
   it('every ENV_CHECKS spec has an explicit GATE_META enrichment (surfaces + fixit)', () => {
@@ -33,8 +83,8 @@ describe('gate registry completeness', () => {
     expect(orphanMeta).toEqual([]);
   });
 
-  it('every gate names at least one surface and at least one required setting', () => {
-    for (const g of GATES) {
+  it('every ENV gate names at least one surface and at least one required setting', () => {
+    for (const g of ENV_GATES) {
       expect(g.surfaces.length, `gate ${g.id} has no surfaces`).toBeGreaterThan(0);
       expect(g.requiredSettings.length, `gate ${g.id} has no settings`).toBeGreaterThan(0);
       expect(g.remediation.length, `gate ${g.id} has no remediation`).toBeGreaterThan(10);
@@ -268,7 +318,8 @@ describe('gate live status (evalEnv-backed)', () => {
 
   it('evaluates the whole registry in one pass', () => {
     const all = allGateStatuses();
-    expect(all.length).toBe(GATES.length);
+    // allGateStatuses is the env-presence pass: env gates only (probe gates need a live check).
+    expect(all.length).toBe(ENV_GATES.length);
     for (const st of all) {
       expect(['configured', 'blocked', 'opt-in', 'cloud-unavailable']).toContain(st.status);
     }

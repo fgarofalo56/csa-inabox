@@ -16,7 +16,7 @@
  * The CI guard (scripts/ci/check-health-coverage.mjs) keys on
  * GATES_REGISTRY_WIRED — do not rename.
  */
-import { GATES, gateStatus } from '@/lib/gates/registry';
+import { ENV_GATES, gateStatus } from '@/lib/gates/registry';
 
 export interface ExternalGateCheck {
   /** Stable check id (prefixed `gate-`). */
@@ -77,7 +77,7 @@ export async function runRuntimeProducers(): Promise<void> {
 }
 
 export async function loadExternalGates(): Promise<ExternalGateCheck[]> {
-  return GATES.map((g) => ({
+  return ENV_GATES.map((g) => ({
     id: `gate-${g.id}`,
     title: g.title,
     evaluate: async () => {
