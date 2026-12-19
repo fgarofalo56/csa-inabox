@@ -19,7 +19,7 @@
  */
 import { NextResponse } from 'next/server';
 import { withCapability } from '@/lib/api/route-toolkit';
-import { GATES, allGateStatuses } from '@/lib/gates/registry';
+import { ENV_GATES, allGateStatuses } from '@/lib/gates/registry';
 import {
   buildTenantProfile, renderProfileMarkdown, GATE_PROBE_MAP,
   type ProbeLite, type TenantEnvironment,
@@ -65,7 +65,7 @@ export const GET = withCapability('admin.env-config', 'Admin', async (req) => {
   const statuses = allGateStatuses();
   const probes = await collectProbes();
   const profile = buildTenantProfile(
-    { gates: GATES, statuses, probes },
+    { gates: ENV_GATES, statuses, probes },
     { generatedAt: now, cloud: detectLoomCloud(), environment: tenantEnvironment() },
   );
 

@@ -1007,32 +1007,39 @@ export function buildDefaultRegistry(): LoomToolRegistry {
     name: 'loom_list_gates',
     service: 'Loom',
     description:
-      'List EVERY configuration gate in the CSA Loom deployment with live status (configured / blocked), the missing env vars, and the owning surfaces. Use when asked what is not configured, what gates exist, why a feature shows a warning banner, or what setup remains. Follow up with loom_explain_gate / loom_resolve_gate.',
+      'List EVERY configuration gate in the CSA Loom deployment with live status (configured / blocked / unknown), the missing env vars, and the owning surfaces. Env gates read the process env; probe gates (e.g. the API gateway role gates) run a live role/ARM check and report unknown when it could not be established. Use when asked what is not configured, what gates exist, why a feature shows a warning banner, or what setup remains. Follow up with loom_explain_gate / loom_resolve_gate.',
     whenToUse: 'Ask “what is blocked / not configured / what gates remain?”',
-    parameters: obj({ status: { type: 'string', enum: ['all', 'blocked', 'configured'] } }),
-    handler: async ({ status }) => {
-      const { GATES, allGateStatuses } = await import('@/lib/gates/registry');
-      const statuses = new Map(allGateStatuses().map((s) => [s.id, s]));
+    parameters: obj({ status: { type: 'string', enum: ['all', 'blocked', 'configured', 'unknown'] } }),
+    handler: async ({ status }, ctx) => {
+      const { GATES } = await import('@/lib/gates/registry');
+      const { allGateStatusesWithProbes } = await import('@/lib/gates/probe-gates');
+      const { tenantScopeId } = await import('@/lib/auth/session');
+      const statuses = new Map(
+        (await allGateStatusesWithProbes({ tenantId: tenantScopeId(ctx.session as any) })).map((s) => [s.id, s]),
+      );
       const filter = String(status || 'all');
       const lines: string[] = [];
       let blocked = 0;
+      let unknown = 0;
       for (const g of GATES) {
         const st = statuses.get(g.id);
-        const stat = st?.status ?? 'blocked';
+        // No status object = never evaluated: unknown, not blocked and not configured.
+        const stat = st?.status ?? 'unknown';
         if (stat === 'blocked') blocked += 1;
+        if (stat === 'unknown') unknown += 1;
         if (filter !== 'all' && stat !== filter) continue;
-        const miss = st?.missing?.length ? ` — missing: ${st.missing.join(', ')}` : '';
+        const miss = st?.missing?.length ? ` — missing: ${st.missing.join(', ')}` : (g.kind === 'probe' && st ? ` — ${st.check.detail}` : '');
         const auto = g.canAutoResolve ? ' (auto-resolves on a push-button deploy)' : '';
-        lines.push(`- ${stat === 'configured' ? '✅' : '⚠️'} **${g.title}** (\`${g.id}\`, ${g.severity})${miss}${auto}`);
+        lines.push(`- ${stat === 'configured' ? '✅' : stat === 'unknown' ? '❔' : '⚠️'} **${g.title}** (\`${g.id}\`, ${g.severity})${miss}${auto}`);
       }
       const md = [
-        `## Gate registry — ${GATES.length} gates, ${GATES.length - blocked} configured · ${blocked} blocked`,
+        `## Gate registry — ${GATES.length} gates, ${GATES.length - blocked - unknown} configured · ${blocked} blocked${unknown ? ` · ${unknown} unknown (live check not established)` : ''}`,
         '',
         ...lines,
         '',
         'Use loom_explain_gate for the exact remediation of one gate, or loom_resolve_gate (tenant admin) to set its values. Full UI: /admin/gates.',
       ].join('\n');
-      return asSummary(md, `Gates · ${GATES.length - blocked}/${GATES.length} configured`);
+      return asSummary(md, `Gates · ${GATES.length - blocked - unknown}/${GATES.length} configured`);
     },
   });
   r.register({
@@ -1042,14 +1049,19 @@ export function buildDefaultRegistry(): LoomToolRegistry {
       'Explain ONE configuration gate by id (from loom_list_gates): what it gates, live status, every required env var (with example value), the RBAC role, the bicep module that provisions it, the owning surfaces, and the exact pre-filled fix script. Use before resolving a gate or when a user asks why a specific surface is gated.',
     whenToUse: 'Ask “why is X gated / what does gate Y need?”',
     parameters: obj({ gateId: S_STRING }, ['gateId']),
-    handler: async ({ gateId }) => {
+    handler: async ({ gateId }, ctx) => {
       const { getGate, gateStatus } = await import('@/lib/gates/registry');
       const g = getGate(String(gateId));
       if (!g) return { ok: false, error: `unknown gate id '${gateId}' — call loom_list_gates for valid ids.` };
-      const st = gateStatus(g.id);
+      let st = gateStatus(g.id);
+      if (g.kind === 'probe') {
+        const { evaluateProbeGate } = await import('@/lib/gates/probe-gates');
+        const { tenantScopeId } = await import('@/lib/auth/session');
+        st = await evaluateProbeGate(g, { tenantId: tenantScopeId(ctx.session as any) });
+      }
       const md = [
         `## ${g.title} (\`${g.id}\`)`,
-        `**Status:** ${st?.status ?? 'blocked'}${st?.missing?.length ? ` — missing: ${st.missing.join(', ')}` : ''}`,
+        `**Status:** ${st?.status ?? 'unknown'}${st?.missing?.length ? ` — missing: ${st.missing.join(', ')}` : ''}${g.kind === 'probe' && st ? ` — ${st.check.detail}` : ''}`,
         `**Severity:** ${g.severity} · **Category:** ${g.category}${g.canAutoResolve ? ' · **auto-resolves on a push-button deploy**' : ''}`,
         '',
         `**Remediation:** ${g.remediation}`,
@@ -1063,7 +1075,11 @@ export function buildDefaultRegistry(): LoomToolRegistry {
         g.surfaces.length ? `**Surfaces:** ${g.surfaces.map((s) => s.label).join(' · ')}` : '',
         st?.check.fixScript ? `\n**Fix script (pre-filled):**\n\`\`\`powershell\n${st.check.fixScript}\n\`\`\`` : '',
         '',
-        `A tenant admin can apply values with loom_resolve_gate (gateId \`${g.id}\`) or the Fix-it wizard on /admin/gates.`,
+        g.kind === 'probe'
+          ? (g.fixit.kind === 'none'
+            ? 'This is a declared gap: there is no action to take (see the remediation above).'
+            : 'This gate is a live role check, not an env value: run the fix script above (or the Fix-it on /admin/gates) and re-check.')
+          : `A tenant admin can apply values with loom_resolve_gate (gateId \`${g.id}\`) or the Fix-it wizard on /admin/gates.`,
       ].filter(Boolean).join('\n');
       return asSummary(md, `Gate · ${g.title}`);
     },
@@ -1079,6 +1095,12 @@ export function buildDefaultRegistry(): LoomToolRegistry {
       const { getGate, gateStatus } = await import('@/lib/gates/registry');
       const g = getGate(String(gateId));
       if (!g) return { ok: false, error: `unknown gate id '${gateId}' — call loom_list_gates for valid ids.` };
+      if (g.kind === 'probe') {
+        return {
+          ok: false,
+          error: `gate '${g.id}' is a live role check, not an env value, so loom_resolve_gate cannot set it. Use loom_explain_gate for the exact role grant to run.`,
+        };
+      }
       if (!values || typeof values !== 'object' || Array.isArray(values)) {
         return { ok: false, error: 'values must be an object mapping env var → value.' };
       }

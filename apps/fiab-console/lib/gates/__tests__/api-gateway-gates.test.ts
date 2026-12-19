@@ -32,15 +32,17 @@ function input(over: Partial<ApiGatewayGateInput> = {}): ApiGatewayGateInput {
   };
 }
 
-describe('api-gateway gate family is defined and does not pollute the env-derived registry', () => {
-  it('defines exactly the three ids, none of them in GATES (GATES === ENV_CHECKS census is untouched)', () => {
+describe('api-gateway gate family is defined and joins GATES as probe gates', () => {
+  it('defines exactly the three ids; all three are in GATES as kind probe (the env census counts env gates only)', () => {
     expect(API_GATEWAY_GATES.map((g) => g.id)).toEqual([
       'api-gateway.gateway-role',
       'api-gateway.monitoring-reader',
       'api-gateway.llm-logs-unavailable',
     ]);
-    // Breaks if a family gate leaks into GATES (census test would then fail on orphans).
-    expect(GATES.filter((g) => g.id.startsWith('api-gateway.'))).toEqual([]);
+    // Breaks if the family is dropped from the GATES composition (the registry index import removed).
+    const inGates = GATES.filter((g) => g.id.startsWith('api-gateway.'));
+    expect(inGates.map((g) => g.id)).toEqual(API_GATEWAY_GATES.map((g) => g.id));
+    expect(inGates.every((g) => g.kind === 'probe')).toBe(true);
   });
 
   it('role-grant gates carry kind role-grant; the llm-logs gate is a declared gap with NO Fix-it', () => {
