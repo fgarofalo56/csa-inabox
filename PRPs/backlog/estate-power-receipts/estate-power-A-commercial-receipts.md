@@ -86,4 +86,4 @@ Read PRPs/backlog/estate-power-receipts/PRP.md and estate-power-A-commercial-rec
 ## Execution state
 | Item | Status | Branch | Model | Evidence | Updated |
 |---|---|---|---|---|---|
-| estate-power-A-commercial-receipts | receipts recorded (PR open; gaps disclosed in the doc) | chore/estate-power-a-commercial-receipts | sonnet | docs/fiab/receipts/estate-power-commercial.md; runs 50410589706, 50375843715, 50195428347, 50223244275, 50235587528 | 2026-12-18 |
+| estate-power-A-commercial-receipts | merged | chore/estate-power-a-commercial-receipts | sonnet | docs/fiab/receipts/estate-power-commercial.md; runs 50410589706, 50375843715, 50195428347, 50223244275, 50235587528 | 2026-12-18 |

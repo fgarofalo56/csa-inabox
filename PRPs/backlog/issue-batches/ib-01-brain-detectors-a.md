@@ -103,11 +103,11 @@ None of the registry hot files. `touches_bicep: no`.
 ## Execution state
 | Item | Status | Branch | Model | Evidence | Updated |
 |------|--------|--------|-------|----------|---------|
-| #3963 | todo | | sonnet | | |
-| #3964 | todo | | sonnet | | |
-| #3967 | todo | | sonnet | | |
-| #3970 | todo | | sonnet | | |
-| #4016 | todo | | sonnet | | |
+| #3963 | merged | (no PR needed) | sonnet | #5302 + re-measure 2026-12-18: headline + A-F RED on main (sandbox) | 2026-12-18 |
+| #3964 | merged | (no PR needed) | sonnet | re-measure 2026-12-18: both cleared-branch mutations RED (2 of 81) | 2026-12-18 |
+| #3967 | merged | (no PR needed) | sonnet | re-measure 2026-12-18: azur: literal RED (8 of 48) | 2026-12-18 |
+| #3970 | merged | (no PR needed) | sonnet | re-measure 2026-12-18: hollow arms c6-c8 caught 28/28; missing extractors are out of scope (issue stays open) | 2026-12-18 |
+| #4016 | merged | (no PR needed) | sonnet | re-measure 2026-12-18: guard deletion RED (4 of 22); live receipt owed | 2026-12-18 |
 
 Deferred candidates: #4029 and #4807 (required-check and roll-gate decisions, branch protection is operator-held, see ib-02 note); #4504, #4522, #4557, #4806, #4819, #4411 (security-graph extractor, `ib-02-brain-detectors-b` or deferred there).
 
