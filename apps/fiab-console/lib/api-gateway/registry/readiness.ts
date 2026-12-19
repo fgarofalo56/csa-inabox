@@ -15,7 +15,7 @@
  * Reads only. Granting the role is the operator's one-line fix, named exactly in `recommendedRole`.
  */
 import { ROLE_READER, actionAllowed, buildMissingRole, type ArmPort } from './preflight';
-import { armReason } from './endpoints';
+import { armListPaged, armReason } from './endpoints';
 import type { MissingRole } from './types';
 
 const AUTHZ_API = '2022-04-01';
@@ -121,11 +121,11 @@ export async function evaluateDataAccess(arm: ArmPort, i: EvaluateInput): Promis
   const filter = encodeURIComponent(`principalId eq '${i.principalId}'`);
   let assignments: RawAssignment[];
   try {
-    const r = await arm.get(`${base}${i.scope}/providers/Microsoft.Authorization/roleAssignments?api-version=${AUTHZ_API}&$filter=${filter}`, token);
-    if (r.status !== 200) {
-      return verdict({ state: 'unknown', canInvoke: null, reason: `Role assignments could not be read (${armReason(r.status, r.body)}). The Console identity needs "${ROLE_READER.name}" at ${i.scope}.` });
+    const r = await armListPaged<RawAssignment>(arm, `${base}${i.scope}/providers/Microsoft.Authorization/roleAssignments?api-version=${AUTHZ_API}&$filter=${filter}`, token);
+    if (r.failure) {
+      return verdict({ state: 'unknown', canInvoke: null, reason: `Role assignments could not be read completely (${r.failure.reason}). The Console identity needs "${ROLE_READER.name}" at ${i.scope}.` });
     }
-    assignments = ((r.body as { value?: unknown })?.value as RawAssignment[] | undefined) ?? [];
+    assignments = r.items;
   } catch (e) {
     return verdict({ state: 'unknown', canInvoke: null, reason: `Role assignments could not be read: ${e instanceof Error ? e.message : String(e)}` });
   }
@@ -137,6 +137,10 @@ export async function evaluateDataAccess(arm: ArmPort, i: EvaluateInput): Promis
     const roleDefinitionId = a.properties?.roleDefinitionId;
     const scope = a.properties?.scope;
     if (!roleDefinitionId || !scope) continue;
+    // a roleDefinitionId comes out of a response body and is concatenated onto the ARM base: it must be an ARM path
+    if (!/^\/(subscriptions|providers)\//i.test(roleDefinitionId)) {
+      return verdict({ state: 'unknown', canInvoke: null, reason: 'A role assignment carried a role definition id that is not an ARM path; it was not followed.', evidence });
+    }
     const relation = relationOf(i.scope, scope);
     if (!relation) continue;
     let grants = defCache.get(lc(roleDefinitionId));
@@ -159,10 +163,11 @@ export async function evaluateDataAccess(arm: ArmPort, i: EvaluateInput): Promis
   // 3) deny assignments at the scope (explicit deny beats any grant)
   let denyChecked = false;
   try {
-    const r = await arm.get(`${base}${i.scope}/providers/Microsoft.Authorization/denyAssignments?api-version=${AUTHZ_API}&$filter=atScope()`, token);
-    if (r.status === 200) {
-      denyChecked = true;
-      const denies = ((r.body as { value?: unknown })?.value as RawDeny[] | undefined) ?? [];
+    const r = await armListPaged<RawDeny>(arm, `${base}${i.scope}/providers/Microsoft.Authorization/denyAssignments?api-version=${AUTHZ_API}&$filter=atScope()`, token);
+    {
+      // a matching deny on any page read is decisive; only a COMPLETE read proves there is none
+      denyChecked = !r.failure;
+      const denies = r.items;
       const hit = denies.find((x) => {
         const p = x.properties;
         const covers = (p?.principals ?? []).some((q) => q.id && (lc(q.id) === lc(i.principalId) || q.id === EVERYONE));
@@ -182,7 +187,7 @@ export async function evaluateDataAccess(arm: ArmPort, i: EvaluateInput): Promis
   const wide = granting.filter((e) => e.relation !== 'narrower');
   const confirmed = wide.find((e) => !e.conditional);
   if (confirmed && denyChecked) {
-    return verdict({ state: 'ready', canInvoke: true, reason: `Role at ${confirmed.relation === 'direct' ? 'the account scope' : 'a parent scope'} grants ${i.dataAction}; no deny assignment applies.`, evidence, denyChecked });
+    return verdict({ state: 'ready', canInvoke: true, reason: `Role at ${confirmed.relation === 'direct' ? 'the account scope' : 'a parent scope'} grants ${i.dataAction}; no deny assignment names this identity or Everyone (deny assignments targeted at groups are not evaluated).`, evidence, denyChecked });
   }
   if (confirmed && !denyChecked) {
     return verdict({ state: 'notConfirmed', canInvoke: null, reason: 'A role grants the data action, but deny assignments could not be read, so access is not confirmed. Grant the Console identity Reader at the scope.', recommendedRole: undefined, evidence, denyChecked });

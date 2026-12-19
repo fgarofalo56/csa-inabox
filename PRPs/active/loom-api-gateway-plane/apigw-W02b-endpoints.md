@@ -75,6 +75,7 @@ Exact repo-relative paths:
 1. Endpoint registry by resource id: pasted id, hosts observed as AI backends, per-subscription scan with partial-read detection; projects map to `account_scope`; overlap refusal; deployment sync (`2024-10-01`) into `observedModelDeployment`; removal guard.
 2. Runtime readiness by data actions: direct / inherited / narrower scope, three-valued conditions, deny assignments, network path; states and recommended roles.
 3. Models -> Endpoints tab with the Access card (guided empty state, no red first open).
+   - The readiness Fix-it is copy-az-command, not a one-click grant: the role assignment needs a permission only an operator holds (a disclosed auto-bind exception, auto-bind-by-default.md "Allowed").
 4. Key endpoints: URL registration with refusals; `credentialSecretUri` or pasted `apiKey` written once as `loom-apiplane-key-<resource>-<hex>` with tags, versionless identifier, 422 scrub; declared deployments (immutable); key check; `<backend>-key` named-value plan step with `keyVault.lastStatus` read-back; gateway identity Secrets User readiness; Replace API key; Register -> "Azure AI with an API key" tab.
 5. Tests per Acceptance criteria; mutation arms in a sandbox copy.
 6. Commercial live receipt (G1 walk with real data).

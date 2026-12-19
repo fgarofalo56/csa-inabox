@@ -8,7 +8,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { assessEndpointReadiness, INVOKE_DATA_ACTION } from '../readiness';
-import { ACCOUNT, GW_PRINCIPAL, OPENAI_USER_ACTIONS, PROJECT, RG_SCOPE, assignment, readinessRoutes, routedArm } from './endpoint-fixtures';
+import { ACCOUNT, GW_PRINCIPAL, OPENAI_USER_ACTIONS, PROJECT, RG_SCOPE, assignment, readinessRoutes, routedArm, type Reply, type Routes } from './endpoint-fixtures';
 
 const ep = (over: Record<string, unknown> = {}) => ({ accountScope: ACCOUNT, publicNetworkAccess: 'Enabled', approvedPrivateEndpoints: 0, ...over });
 const run = (routes: ReturnType<typeof readinessRoutes>, e = ep()) => assessEndpointReadiness(routedArm(routes), e, GW_PRINCIPAL, () => new Date('2026-12-19T00:00:00Z'));
@@ -99,5 +99,57 @@ describe('assessEndpointReadiness', () => {
     const arm = routedArm([]);
     expect((await assessEndpointReadiness(arm, { accountScope: undefined }, GW_PRINCIPAL)).state).toBe('unknown');
     expect((await assessEndpointReadiness(arm, ep(), undefined)).state).toBe('unknown');
+  });
+});
+
+describe('paging and hardening (review round)', () => {
+  const denyAll = { properties: { permissions: [{ dataActions: ['Microsoft.CognitiveServices/*'] }], principals: [{ id: GW_PRINCIPAL }] } };
+  const base = readinessRoutes({ assignments: [assignment(ACCOUNT)] });
+  const withDenyPages = (page2: Reply): Routes => [
+    ['denyPage2', page2],
+    ['/denyAssignments?', { status: 200, body: { value: [], nextLink: 'https://management.azure.com/denyPage2' } }],
+    ...base,
+  ];
+
+  it('a matching deny on PAGE 2 gives denied (page-1-only reads would say ready)', async () => {
+    const v = await run(withDenyPages({ status: 200, body: { value: [denyAll] } }));
+    expect(v.state).toBe('denied');
+  });
+
+  it('page 2 failing makes the deny read incomplete: notConfirmed, never ready', async () => {
+    const v = await run(withDenyPages({ status: 500, body: {} }));
+    expect(v.state).toBe('notConfirmed');
+    expect(v.denyChecked).toBe(false);
+  });
+
+  it('role assignments paged: a grant only on page 2 is found', async () => {
+    const v = await run([
+      ['asgPage2', { status: 200, body: { value: [assignment(ACCOUNT)] } }],
+      ['/roleAssignments?', { status: 200, body: { value: [], nextLink: 'https://management.azure.com/asgPage2' } }],
+      ...base.slice(1),
+    ]);
+    expect(v.state).toBe('ready');
+  });
+
+  it('role assignments page failure is unknown, not noRole', async () => {
+    const v = await run([
+      ['asgPage2', { status: 500, body: {} }],
+      ['/roleAssignments?', { status: 200, body: { value: [], nextLink: 'https://management.azure.com/asgPage2' } }],
+      ...base.slice(1),
+    ]);
+    expect(v.state).toBe('unknown');
+  });
+
+  it('the ready reason states what was actually evaluated', async () => {
+    const v = await run(base);
+    expect(v.reason).toContain('names this identity or Everyone');
+    expect(v.reason).toContain('not evaluated');
+  });
+
+  it('a roleDefinitionId that is not an ARM path is refused, not fetched', async () => {
+    const arm = routedArm(readinessRoutes({ assignments: [{ properties: { roleDefinitionId: 'https://evil.example/x', scope: ACCOUNT } }] }));
+    const v = await assessEndpointReadiness(arm, ep(), GW_PRINCIPAL);
+    expect(v.state).toBe('unknown');
+    expect(arm.calls.some((u) => u.includes('evil.example'))).toBe(false);
   });
 });

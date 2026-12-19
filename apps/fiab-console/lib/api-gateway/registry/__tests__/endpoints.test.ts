@@ -178,3 +178,22 @@ describe('scanEndpointCandidates', () => {
     expect(r.subscriptionsScanned).toBe(2);
   });
 });
+
+describe('removal guard fails closed on the architecture shape', () => {
+  it('a publication written with kind only (no docType match) still blocks removal with 409', async () => {
+    const d = makeDeps(routedArm([['/deployments?', DEPLOYMENTS([])], [`${ACCOUNT}?`, account()]]));
+    const reg = await registerEndpoint(d, ACTOR, { resourceId: ACCOUNT });
+    if (!reg.ok) throw new Error('setup');
+    await d.pubs.upsert({ id: 'pub-k', tenantId: 'tenant-1', docType: 'doc', kind: 'publication', endpointId: reg.data.id });
+    const r = await removeEndpoint(d, ACTOR, reg.data.id);
+    expect(r.ok).toBe(false);
+    if (!r.ok) { expect(r.status).toBe(409); expect(r.error).toContain('pub-k'); }
+  });
+  it('an unrelated doc that names the endpoint does not block', async () => {
+    const d = makeDeps(routedArm([['/deployments?', DEPLOYMENTS([])], [`${ACCOUNT}?`, account()]]));
+    const reg = await registerEndpoint(d, ACTOR, { resourceId: ACCOUNT });
+    if (!reg.ok) throw new Error('setup');
+    await d.pubs.upsert({ id: 'x', tenantId: 'tenant-1', docType: 'entitlement', endpointId: reg.data.id });
+    expect((await removeEndpoint(d, ACTOR, reg.data.id)).ok).toBe(true);
+  });
+});

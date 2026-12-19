@@ -93,6 +93,8 @@ export interface ObservedModelDeploymentDoc extends ApiplaneDoc {
 
 /** Just enough of a publication to guard removal; W2c owns the full type. */
 export interface PublicationRef extends ApiplaneDoc {
+  /** The architecture shape writes `kind: 'publication'`; either discriminator counts. */
+  kind?: string;
   endpointId?: string;
   unpublishedAt?: string;
 }
@@ -363,7 +365,7 @@ export async function refreshDeployments(d: EndpointDeps, actor: Actor, id: stri
 export async function removeEndpoint(d: EndpointDeps, actor: Actor, id: string): Promise<ServiceResult<{ id: string; secretName?: string }>> {
   const ep = await d.repo.get(actor.tenantId, id);
   if (!ep || ep.docType !== 'modelEndpoint') return { ok: false, status: 404, code: 'not_found', error: `Endpoint ${id} is not registered.` };
-  const pubs = (await d.publications.list(actor.tenantId, 'publication')).filter((p) => p.endpointId === id && !p.unpublishedAt);
+  const pubs = (await d.publications.list(actor.tenantId)).filter((p) => (p.kind === 'publication' || p.docType === 'publication') && p.endpointId === id && !p.unpublishedAt);
   if (pubs.length > 0) {
     return {
       ok: false, status: 409, code: 'in_use',
