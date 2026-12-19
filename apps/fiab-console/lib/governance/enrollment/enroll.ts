@@ -8,7 +8,7 @@ import { trimSlashes } from '@/lib/util/trim';
 import { resolveBacking } from '@/lib/governance/backing-resolver';
 import { BACKING_STORE_BY_SLUG } from '@/lib/catalog/fabric-item-types';
 import type { BackingStoreKind } from '@/lib/catalog/item-types/types';
-import { purviewName } from './purview-name';
+import { purviewName, sanitizePurviewName, stableSuffix, PURVIEW_NAME_MAX } from './purview-name';
 import { bindingId, sameDesiredState, upsertBinding, type BindingDocStore } from './binding-store';
 import type {
   BindingBackingKind, EnrollItem, EnrollOp, GovernanceBinding, PlannedAction, PurviewReadPort,
@@ -62,9 +62,8 @@ export function locateSource(
 
 export type EnrollOutcome =
   | { outcome: 'not-applicable'; reason: 'no-governable-store' }
-  | { outcome: 'entity-only'; reason: 'no-registrable-source'; storeKind: BackingStoreKind }
-  | { outcome: 'unresolved'; reason: string }
-  | { outcome: 'enrolled' | 'unchanged' | 'removed' | 'dry-run'; binding: GovernanceBinding; changed: boolean };
+  | { outcome: 'entity-only' | 'unresolved'; reason: string; leftBindings: string[] }
+  | { outcome: 'enrolled' | 'unchanged' | 'removed' | 'dry-run'; binding: GovernanceBinding; changed: boolean; leftBindings: string[] };
 
 export interface EnrollOptions {
   dryRun?: boolean;
@@ -73,35 +72,63 @@ export interface EnrollOptions {
 
 const uniq = (xs: string[]) => [...new Set(xs)].sort();
 
-function withoutItem(b: GovernanceBinding, itemId: string): GovernanceBinding {
-  const scanScopes = b.scanScopes
-    .map((s) => ({ ...s, itemIds: s.itemIds.filter((i) => i !== itemId) }))
-    .filter((s) => s.itemIds.length > 0);
-  const loomItemIds = b.loomItemIds.filter((i) => i !== itemId);
-  const none = loomItemIds.length === 0;
+/**
+ * desired.* is DERIVED from the members' treatments on every add and remove: register/scan/
+ * schedule/classify iff ANY member is S (an A/E-only binding is lineage-only), lineage iff any
+ * member exists. Never "set at creation, revived at empty" (that left an S item stuck at
+ * register=false when an A item had created the binding first).
+ */
+function recomputeDesired(b: GovernanceBinding): GovernanceBinding['desired'] {
+  const members = Object.values(b.itemTreatments);
+  const anyS = members.includes('S');
   return {
-    ...b,
-    loomItemIds,
-    scanScopes,
-    workspaceIds: uniq(scanScopes.map((s) => s.workspaceId)),
-    desired: none ? { ...b.desired, register: false, scan: false, schedule: false } : b.desired,
+    ...b.desired,
+    register: anyS, scan: anyS, schedule: anyS, classify: anyS,
+    lineage: members.length > 0,
   };
 }
 
-function withItem(b: GovernanceBinding, item: EnrollItem, scope: string, revive: GovernanceBinding["desired"]): GovernanceBinding {
-  // Re-adding must not inherit withoutItem's "last item left, retire registration" rule.
-  const stripped = { ...withoutItem(b, item.id), desired: b.loomItemIds.length === 0 ? revive : b.desired };
+function finish(b: GovernanceBinding): GovernanceBinding {
+  const scanScopes = b.scanScopes.filter((s) => s.itemIds.length > 0);
+  return { ...b, scanScopes, workspaceIds: uniq(scanScopes.map((s) => s.workspaceId)), desired: recomputeDesired(b) };
+}
+
+function withoutItem(b: GovernanceBinding, itemId: string): GovernanceBinding {
+  const { [itemId]: _gone, ...itemTreatments } = b.itemTreatments;
+  return finish({
+    ...b,
+    itemTreatments,
+    loomItemIds: b.loomItemIds.filter((i) => i !== itemId),
+    scanScopes: b.scanScopes.map((s) => ({ ...s, itemIds: s.itemIds.filter((i) => i !== itemId) })),
+  });
+}
+
+function withItem(b: GovernanceBinding, item: EnrollItem, scope: string, treatment: 'S' | 'A' | 'E'): GovernanceBinding {
+  const stripped = withoutItem(b, item.id);
   const scanScopes = stripped.scanScopes.map((s) => ({ ...s, itemIds: [...s.itemIds] }));
   const hit = scanScopes.find((s) => s.workspaceId === item.workspaceId && s.scope === scope);
   if (hit) hit.itemIds = uniq([...hit.itemIds, item.id]);
   else scanScopes.push({ workspaceId: item.workspaceId, scope, itemIds: [item.id] });
   scanScopes.sort((x, y) => (x.workspaceId + '|' + x.scope).localeCompare(y.workspaceId + '|' + y.scope));
-  return {
+  return finish({
     ...stripped,
     loomItemIds: uniq([...stripped.loomItemIds, item.id]),
-    workspaceIds: uniq(scanScopes.map((s) => s.workspaceId)),
+    itemTreatments: { ...stripped.itemTreatments, [item.id]: treatment },
     scanScopes,
-  };
+  });
+}
+
+/** Remove the item from every binding that lists it except `exceptId`; dry-run only reports. */
+async function leaveOthers(
+  store: BindingDocStore, item: EnrollItem, bindings: GovernanceBinding[], exceptId: string | null, dryRun: boolean | undefined,
+): Promise<string[]> {
+  const left: string[] = [];
+  for (const b of bindings) {
+    if (b.id === exceptId || !b.loomItemIds.includes(item.id)) continue;
+    left.push(b.id);
+    if (!dryRun) await upsertBinding(store, item.tenantKey, b.backingResourceId, (cur) => withoutItem(cur ?? b, item.id));
+  }
+  return left;
 }
 
 export async function enroll(
@@ -118,41 +145,39 @@ export async function enroll(
   if (op === 'delete') {
     // The item doc may already be gone, so find it by membership, not by re-resolving its source.
     const owner = tenantBindings.find((b) => b.loomItemIds.includes(item.id));
-    if (!owner) return { outcome: 'unchanged', binding: placeholder(item), changed: false };
-    return write(store, item, owner.backingResourceId, opts, (cur) => withoutItem(cur ?? owner, item.id), 'removed');
+    if (!owner) return { outcome: 'unchanged', binding: placeholder(item), changed: false, leftBindings: [] };
+    return write(store, item, owner.backingResourceId, opts, (cur) => withoutItem(cur ?? owner, item.id), 'removed', []);
   }
 
   const res = resolveBacking(item.type, item.values);
   if (res.resolverStatus !== 'resolved' || !res.backingResourceId || !res.backingIdKind) {
-    return { outcome: 'unresolved', reason: res.reason ?? res.resolverStatus };
+    const leftBindings = await leaveOthers(store, item, tenantBindings, null, opts.dryRun);
+    return { outcome: 'unresolved', reason: res.reason ?? res.resolverStatus, leftBindings };
   }
   if (!REAL_KINDS.has(treatment.kind as BindingBackingKind)) {
-    return { outcome: 'entity-only', reason: 'no-registrable-source', storeKind: treatment.kind };
+    const leftBindings = await leaveOthers(store, item, tenantBindings, null, opts.dryRun);
+    return { outcome: 'entity-only', reason: 'no-registrable-source', leftBindings };
   }
   const located = locateSource(res.backingIdKind, res.backingResourceId, treatment.kind, opts.platformSources ?? {});
-  if (!located) return { outcome: 'unresolved', reason: `source-not-locatable:${res.backingIdKind}` };
-
-  const id = bindingId(item.tenantKey, located.key);
-  const taken = new Map<string, string>();
-  for (const b of tenantBindings) taken.set(b.purviewSourceName, b.id);
-
-  // An item that moved sources must leave its old binding (one item, one source).
-  if (!opts.dryRun) {
-    for (const b of tenantBindings) {
-      if (b.id !== id && b.loomItemIds.includes(item.id)) {
-        await upsertBinding(store, item.tenantKey, b.backingResourceId, (cur) => withoutItem(cur ?? b, item.id));
-      }
-    }
+  if (!located) {
+    const leftBindings = await leaveOthers(store, item, tenantBindings, null, opts.dryRun);
+    return { outcome: 'unresolved', reason: `source-not-locatable:${res.backingIdKind}`, leftBindings };
   }
 
+  const id = bindingId(item.tenantKey, located.key);
+  // An item that moved sources must leave its old binding (one item, one source).
+  const leftBindings = await leaveOthers(store, item, tenantBindings, id, opts.dryRun);
+
   const kind = treatment.kind as BindingBackingKind;
-  const isScan = treatment.treatment === 'S';
-  const desiredFor = { register: isScan, scan: isScan, schedule: isScan, classify: isScan, label: false, lineage: true };
-  const fresh = (): GovernanceBinding => {
+  const t = treatment.treatment as 'S' | 'A' | 'E';
+  // Built INSIDE the fold, from a fresh listing, so a lease retry recomputes name collisions.
+  const fresh = async (): Promise<GovernanceBinding> => {
+    const taken = new Map<string, string>();
+    for (const b of await store.listByTenant(item.tenantKey)) taken.set(b.purviewSourceName, b.id);
     const sourceName = purviewName('source', located.label, id, taken);
     return {
       id, tenantKey: item.tenantKey, cloud: item.cloud,
-      loomItemIds: [], workspaceIds: [],
+      loomItemIds: [], itemTreatments: {}, workspaceIds: [],
       domainId: item.domainId,
       backingResourceId: located.key, backingKind: kind, scanScopes: [],
       purviewSourceName: sourceName,
@@ -160,17 +185,17 @@ export async function enroll(
       purviewSourceAdopted: false,
       scans: [],
       nameMap: { [located.label]: sourceName },
-      desired: desiredFor,
+      desired: { register: false, scan: false, schedule: false, classify: false, label: false, lineage: false },
       observed: { sourceExists: null, scanExists: null, permissionsOk: null, computePaused: null },
       drift: 'none', version: 0,
     };
   };
-  return write(store, item, located.key, opts, (cur) => withItem(cur ?? fresh(), item, located.scope, desiredFor), 'enrolled');
+  return write(store, item, located.key, opts, async (cur) => withItem(cur ?? (await fresh()), item, located.scope, t), 'enrolled', leftBindings);
 }
 
 function placeholder(item: EnrollItem): GovernanceBinding {
   return {
-    id: '', tenantKey: item.tenantKey, cloud: item.cloud, loomItemIds: [], workspaceIds: [], backingResourceId: '',
+    id: '', tenantKey: item.tenantKey, cloud: item.cloud, loomItemIds: [], itemTreatments: {}, workspaceIds: [], backingResourceId: '',
     backingKind: 'none', scanScopes: [], purviewSourceName: '', purviewCollection: '', purviewSourceAdopted: false,
     scans: [], nameMap: {},
     desired: { register: false, scan: false, schedule: false, classify: false, label: false, lineage: false },
@@ -183,16 +208,17 @@ async function write(
   item: EnrollItem,
   key: string,
   opts: EnrollOptions,
-  fold: (cur: GovernanceBinding | null) => GovernanceBinding,
+  fold: (cur: GovernanceBinding | null) => GovernanceBinding | Promise<GovernanceBinding>,
   kindOnChange: 'enrolled' | 'removed',
+  leftBindings: string[],
 ): Promise<EnrollOutcome> {
   if (opts.dryRun) {
     const cur = await store.read(bindingId(item.tenantKey, key), item.tenantKey);
-    const next = fold(cur);
-    return { outcome: 'dry-run', binding: next, changed: !cur || !sameDesiredState(cur, next) };
+    const next = await fold(cur);
+    return { outcome: 'dry-run', binding: next, changed: !cur || !sameDesiredState(cur, next), leftBindings };
   }
   const r = await upsertBinding(store, item.tenantKey, key, fold);
-  return { outcome: r.changed ? kindOnChange : 'unchanged', binding: r.binding, changed: r.changed };
+  return { outcome: r.changed ? kindOnChange : 'unchanged', binding: r.binding, changed: r.changed, leftBindings };
 }
 
 // ---- reconcile (read-only port; plans, never writes to Purview) ---------------------------
@@ -208,7 +234,12 @@ export interface ReconcilePlan {
 }
 
 export function scanNameFor(binding: GovernanceBinding, workspaceId: string): string {
-  return purviewName('scan', `${binding.purviewSourceName}-${workspaceId}`, `${binding.id}|${workspaceId}`);
+  // A long source name plus a GUID workspace id overflows 63 chars; a plain cut would give two
+  // workspaces the SAME scan name, so when characters would be dropped reserve a hash of (binding, ws).
+  const full = sanitizePurviewName(`${binding.purviewSourceName}-${workspaceId}`);
+  if (full.length <= PURVIEW_NAME_MAX) return purviewName('scan', full, `${binding.id}|${workspaceId}`);
+  const suffix = stableSuffix(`${binding.id}|${workspaceId}`);
+  return purviewName('scan', `${full.slice(0, PURVIEW_NAME_MAX - suffix.length - 1)}-${suffix}`, `${binding.id}|${workspaceId}`);
 }
 
 export async function reconcileBinding(
@@ -239,7 +270,7 @@ export async function reconcileBinding(
     actions.push({ kind: 'register-source', sourceName: binding.purviewSourceName, collection: binding.purviewCollection });
   }
   const wsScopes = new Map<string, string[]>();
-  for (const s of binding.scanScopes) wsScopes.set(s.workspaceId, [...(wsScopes.get(s.workspaceId) ?? []), s.scope]);
+  for (const s of binding.scanScopes.filter((x) => x.itemIds.some((i) => binding.itemTreatments[i] === 'S'))) wsScopes.set(s.workspaceId, [...(wsScopes.get(s.workspaceId) ?? []), s.scope]);
   let missingScan = false;
   if (binding.desired.scan) {
     for (const [ws, scopes] of [...wsScopes].sort(([a], [b]) => a.localeCompare(b))) {

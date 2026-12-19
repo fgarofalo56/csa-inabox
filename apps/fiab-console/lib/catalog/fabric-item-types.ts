@@ -81,7 +81,7 @@ export const BACKING_STORE_BY_SLUG: Readonly<Record<string, BackingStore>> = Obj
   ...group('adls', 'S', ['lakehouse', 'mirrored-database', 'materialized-lake-view']),
   ...group('synapse-sql', 'S', ['warehouse', 'synapse-serverless-sql-pool', 'synapse-dedicated-sql-pool', 'sql-analytics-endpoint']),
   ...group('adx', 'S', ['kql-database', 'eventhouse', 'kql-queryset', 'workspace-monitor']),
-  ...group('azure-sql', 'S', ['azure-sql-database', 'azure-sql-managed-instance', 'sql-database']),
+  ...group('azure-sql', 'S', ['azure-sql-database', 'azure-sql-managed-instance', 'azure-sql-server', 'sql-database']),
   ...group('databricks-uc', 'S', ['mirrored-databricks']),
   // A: Atlas entity + lineage
   ...group('adx', 'A', ['kql-dashboard']),
@@ -98,7 +98,7 @@ export const BACKING_STORE_BY_SLUG: Readonly<Record<string, BackingStore>> = Obj
   ...group('azure-service', 'E', [
     'event-schema-set', 'ai-search-index', 'prompt-flow', 'evaluation', 'logic-app', 'stream-analytics-job', 'streaming-sql', 'activator',
     'vector-store', 'model-serving-endpoint', 'event-grid-topic', 'service-bus-namespace', 'azure-cosmos-account',
-    'cosmos-gremlin-graph', 'postgres-flexible-server', 'lakebase-postgres', 'azure-sql-server',
+    'cosmos-gremlin-graph', 'postgres-flexible-server', 'lakebase-postgres',
     'sql-server-2025-vector-index', 'ducklake-catalog', 'ai-foundry-hub', 'ai-foundry-project',
   ]),
   // N: no governable store (surface, UI shell, compute with no data of its own, or a pointer)

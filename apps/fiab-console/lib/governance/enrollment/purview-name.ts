@@ -23,7 +23,7 @@ export function stableSuffix(id: string): string {
   return createHash('sha256').update(id).digest('hex').slice(0, 6);
 }
 
-function sanitize(loomName: string): string {
+export function sanitizePurviewName(loomName: string): string {
   const dashed = loomName
     .normalize('NFKD')
     .replace(/[̀-ͯ]/g, '')
@@ -42,11 +42,14 @@ export function purviewName(
   taken: ReadonlyMap<string, string> = new Map(),
 ): string {
   const suffix = stableSuffix(id);
-  let base = cut(sanitize(loomName), PURVIEW_NAME_MAX);
+  let base = cut(sanitizePurviewName(loomName), PURVIEW_NAME_MAX);
   // Too short (or nothing left after sanitising, e.g. an all-symbol or CJK name): kind + suffix.
   if (base.length < PURVIEW_NAME_MIN) base = `${kind}-${suffix}`;
-  const owner = taken.get(base);
-  if (owner === undefined || owner === id) return base;
+  // Purview names are case-insensitive: `My-Store` and `my-store` collide.
+  const lower = base.toLowerCase();
+  let owner: string | undefined;
+  for (const [k, v] of taken) if (k.toLowerCase() === lower && v !== id) owner = v;
+  if (owner === undefined) return base;
   const room = PURVIEW_NAME_MAX - suffix.length - 1;
   return `${cut(base, room)}-${suffix}`;
 }

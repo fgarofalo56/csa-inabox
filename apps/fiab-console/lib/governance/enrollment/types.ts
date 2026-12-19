@@ -68,6 +68,8 @@ export interface GovernanceBinding {
   tenantKey: string;
   cloud: GovernanceCloud;
   loomItemIds: string[];
+  /** Per-member treatment (S scan / A artifact / E entity). `desired.register|scan` = any member is S. */
+  itemTreatments: Record<string, 'S' | 'A' | 'E'>;
   workspaceIds: string[];
   domainId?: string;
   /** The dedupe key (ARM id, or normalised account origin for URL-addressed stores). */
@@ -89,6 +91,16 @@ export interface GovernanceBinding {
   etag?: string;
 }
 
+/**
+ * The tenant partition key. MUST be the Entra `tid` of the authenticated SESSION, never a value
+ * taken from a request body, query or header. The brand makes a raw `string` a compile error
+ * at `EnrollItem.tenantKey`; only `sessionTenantKey()` mints one, and its call site is the
+ * place a reviewer checks. NOTE: a binding doc lists item ids across EVERY workspace of the
+ * tenant, so a binding must never be returned to a workspace-scoped caller (admin/service use).
+ */
+export type SessionTenantKey = string & { readonly __brand: 'SessionTenantKey' };
+export const sessionTenantKey = (tid: string): SessionTenantKey => tid as SessionTenantKey;
+
 /** What `enroll` needs to know about a Loom item (all of it already on the item doc). */
 export interface EnrollItem {
   id: string;
@@ -98,7 +110,7 @@ export interface EnrollItem {
   workspaceName?: string;
   domainId?: string;
   domainName?: string;
-  tenantKey: string;
+  tenantKey: SessionTenantKey;
   cloud: GovernanceCloud;
   /** state-relative key path -> value, as `resolveBacking` consumes it. */
   values: Readonly<Record<string, unknown>>;

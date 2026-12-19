@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { enroll, locateSource, reconcileBinding, scanNameFor } from '../enroll';
 import { bindingId, getBindingBySource, MAX_LEASE_RETRIES, BindingLeaseError, BindingConflictError, upsertBinding } from '../binding-store';
-import type { EnrollItem, GovernanceBinding, PurviewReadPort } from '../types';
+import { sessionTenantKey, type EnrollItem, type GovernanceBinding, type PurviewReadPort } from '../types';
 import { FakeBindingStore } from './fake-store';
 
-const T = 'tid-1';
+const T = sessionTenantKey('tid-1');
 const ROOT = 'provisioning.secondaryIds.adlsRoot';
 const lake = (id: string, root: string, ws = 'ws1', name = id): EnrollItem => ({
   id, type: 'lakehouse', name, workspaceId: ws, tenantKey: T, cloud: 'commercial', values: { [ROOT]: root },
@@ -152,7 +152,7 @@ describe('enroll: lifecycle and outcomes', () => {
     expect((await enroll(s, { ...base, type: 'tracing', values: {} }, 'create')).outcome).toBe('not-applicable');
     expect((await enroll(s, { ...base, type: 'lakehouse', values: {} }, 'create')).outcome).toBe('unresolved');
     const wh = { ...base, type: 'warehouse', values: { database: 'dwh1' } };
-    expect(await enroll(s, wh, 'create')).toEqual({ outcome: 'unresolved', reason: 'source-not-locatable:name-or-path' });
+    expect(await enroll(s, wh, 'create')).toEqual({ outcome: 'unresolved', reason: 'source-not-locatable:name-or-path', leftBindings: [] });
     const ok = await enroll(s, wh, 'create', {
       platformSources: { 'synapse-sql': '/subscriptions/s/resourceGroups/r/providers/Microsoft.Synapse/workspaces/wsx' },
     });

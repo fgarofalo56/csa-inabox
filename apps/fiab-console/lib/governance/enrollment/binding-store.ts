@@ -12,8 +12,8 @@ import type { GovernanceBinding } from './types';
 export const MAX_LEASE_RETRIES = 4;
 
 export class BindingConflictError extends Error {
-  constructor(public readonly status: 409 | 412) {
-    super(status === 409 ? 'binding already exists' : 'binding etag precondition failed');
+  constructor(public readonly status: 404 | 409 | 412) {
+    super(status === 409 ? 'binding already exists' : status === 404 ? 'binding vanished before replace' : 'binding etag precondition failed');
     this.name = 'BindingConflictError';
   }
 }
@@ -40,13 +40,23 @@ export function bindingId(tenantKey: string, backingResourceId: string): string 
   return 'gb-' + createHash('sha256').update(`${tenantKey}|${backingResourceId.toLowerCase()}`).digest('hex').slice(0, 32);
 }
 
+/** Key-sorted JSON so key order (spread order, Cosmos round-trip) never decides equality. */
+export function canonical(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(canonical).join(',')}]`;
+  if (v && typeof v === 'object') {
+    const o = v as Record<string, unknown>;
+    return `{${Object.keys(o).filter((k) => o[k] !== undefined).sort().map((k) => `${JSON.stringify(k)}:${canonical(o[k])}`).join(',')}}`;
+  }
+  return JSON.stringify(v) ?? 'null';
+}
+
 /** Structural equality ignoring what changes without meaning: etag, version, observed.lastReconciled. */
 export function sameDesiredState(a: GovernanceBinding, b: GovernanceBinding): boolean {
   const strip = (x: GovernanceBinding) => {
     const { etag: _e, version: _v, ...rest } = x;
-    return JSON.stringify({ ...rest, observed: { ...rest.observed, lastReconciled: undefined } });
+    return { ...rest, observed: { ...rest.observed, lastReconciled: undefined } };
   };
-  return strip(a) === strip(b);
+  return canonical(strip(a)) === canonical(strip(b));
 }
 
 export interface UpsertResult {
@@ -63,19 +73,21 @@ export async function upsertBinding(
   store: BindingDocStore,
   tenantKey: string,
   backingResourceId: string,
-  fold: (current: GovernanceBinding | null) => GovernanceBinding,
+  fold: (current: GovernanceBinding | null) => GovernanceBinding | Promise<GovernanceBinding>,
 ): Promise<UpsertResult> {
   const id = bindingId(tenantKey, backingResourceId);
   for (let attempt = 0; attempt < MAX_LEASE_RETRIES; attempt++) {
     const current = await store.read(id, tenantKey);
-    const next = fold(current);
+    const next = await fold(current);
     if (current && sameDesiredState(current, next)) return { binding: current, changed: false };
     try {
       if (!current) {
         const created = await store.create({ ...next, id, tenantKey, version: 1, etag: undefined });
         return { binding: created, changed: true };
       }
-      const written = await store.replace({ ...next, id, tenantKey, version: current.version + 1 }, current.etag ?? '');
+      // Never send IfMatch '': a stored doc without an etag cannot be leased, so fail closed.
+      if (!current.etag) throw new Error(`binding ${id} has no etag; refusing an unconditional replace`);
+      const written = await store.replace({ ...next, id, tenantKey, version: current.version + 1 }, current.etag);
       return { binding: written, changed: true };
     } catch (e) {
       if (e instanceof BindingConflictError) continue; // lost the lease: re-read, re-fold
@@ -131,6 +143,7 @@ export function cosmosBindingDocStore(container: any): BindingDocStore {
         return fromCosmos(resource);
       } catch (e) {
         if (codeOf(e) === 412) throw new BindingConflictError(412);
+        if (codeOf(e) === 404) throw new BindingConflictError(404); // deleted under us: re-read, re-create
         throw e;
       }
     },
