@@ -25,6 +25,53 @@ This file is maintained automatically by
 [Conventional Commits](https://www.conventionalcommits.org/). See
 [RELEASE.md](RELEASE.md) for the release process.
 
+## [0.127.0](https://github.com/fgarofalo56/csa-inabox/compare/csa-inabox-v0.126.0...csa-inabox-v0.127.0) (2026-12-19)
+
+
+### Features
+
+* **apigw:** W1b close W1 gaps (adopt deploy gateway, scoped panes, telemetry, 4-type probe) ([#5822](https://github.com/fgarofalo56/csa-inabox/issues/5822)) ([d04a7e5](https://github.com/fgarofalo56/csa-inabox/commit/d04a7e5e8260f14773325ad967df885b36ef80dc))
+
+
+### Bug Fixes
+
+* **apps:** mount the mcp and airflow shares with the environment identity ([#5791](https://github.com/fgarofalo56/csa-inabox/issues/5791)) ([8f0796a](https://github.com/fgarofalo56/csa-inabox/commit/8f0796a3f938f2df239aae56d45b5a1d0e1a83db))
+* **apps:** worker apps have no HTTP ingress; setup-orchestrator listens where its ingress points ([#5786](https://github.com/fgarofalo56/csa-inabox/issues/5786)) ([916c481](https://github.com/fgarofalo56/csa-inabox/commit/916c4812457ecd1617abd001f24ed42e32298226))
+* **bootstrap:** run the Databricks SCIM registration in-VNet ([#5783](https://github.com/fgarofalo56/csa-inabox/issues/5783)) ([28f6eea](https://github.com/fgarofalo56/csa-inabox/commit/28f6eea17986141703ed198e4a1d155a806f2638))
+* **brain:** growth-lane test read the loading bar before history settled ([#5811](https://github.com/fgarofalo56/csa-inabox/issues/5811)) ([#5812](https://github.com/fgarofalo56/csa-inabox/issues/5812)) ([f797dae](https://github.com/fgarofalo56/csa-inabox/commit/f797dae071f11859f5c43d029a63dea337cedcae))
+* **ci:** smoke Tests 4-7 read app ingress from ARM, never the console; Gov bootstrap stays off until [#5781](https://github.com/fgarofalo56/csa-inabox/issues/5781) ([#5785](https://github.com/fgarofalo56/csa-inabox/issues/5785)) ([ffe1aed](https://github.com/fgarofalo56/csa-inabox/commit/ffe1aed1766f69377681b8e8d28e6853552d8d50))
+* **ci:** the GCC-High probe uses the console's own Spark pool ([#5773](https://github.com/fgarofalo56/csa-inabox/issues/5773)) ([1acf508](https://github.com/fgarofalo56/csa-inabox/commit/1acf50812f7856276cfe4fbd788bddeab9353c76)), closes [#5614](https://github.com/fgarofalo56/csa-inabox/issues/5614)
+* **console:** size the UAT spark clean-up page budget to its 200-row window ([#5805](https://github.com/fgarofalo56/csa-inabox/issues/5805)) ([ca06655](https://github.com/fgarofalo56/csa-inabox/commit/ca06655ad77510380da4dfe63324920d787ad6f5))
+* **deploy:** classify the APIM identity credential Unauthorized as transient ([#5772](https://github.com/fgarofalo56/csa-inabox/issues/5772)) ([#5780](https://github.com/fgarofalo56/csa-inabox/issues/5780)) ([60fe7d8](https://github.com/fgarofalo56/csa-inabox/commit/60fe7d89e2ef61e30e35b57602242955a949e70a))
+* **deploy:** estate-vs-roll compares the template image when no revision takes traffic ([#5815](https://github.com/fgarofalo56/csa-inabox/issues/5815)) ([#5819](https://github.com/fgarofalo56/csa-inabox/issues/5819)) ([1c465dc](https://github.com/fgarofalo56/csa-inabox/commit/1c465dccd39ed1cba4930a8b95d6246026f42670))
+* **deploy:** run the post-deploy bootstrap after a non-roll-blocking build failure ([#5798](https://github.com/fgarofalo56/csa-inabox/issues/5798)) ([5f0b1fc](https://github.com/fgarofalo56/csa-inabox/commit/5f0b1fc64b0cb5c6edee776a5d6aa74a49cd9a99))
+* **deploy:** serialize managedEnvironments/storages writes on the CAE ([#5809](https://github.com/fgarofalo56/csa-inabox/issues/5809)) ([18e0180](https://github.com/fgarofalo56/csa-inabox/commit/18e01800e7032abe8ae6bd8375215f67ee729c7e)), closes [#5791](https://github.com/fgarofalo56/csa-inabox/issues/5791)
+* **dev:** give the pre-commit mypy hook the deps CI's mypy sees ([#5802](https://github.com/fgarofalo56/csa-inabox/issues/5802)) ([77b8844](https://github.com/fgarofalo56/csa-inabox/commit/77b88441a6043af27aaa9ad09f96893dbe1f7361))
+* **estate-power:** a queued run older than 6 h no longer blocks the idle auto-pause ([#5801](https://github.com/fgarofalo56/csa-inabox/issues/5801)) ([b25f57d](https://github.com/fgarofalo56/csa-inabox/commit/b25f57d3cf109017b403d8d0364d28df16f937ad))
+* **estate-power:** the idle auto-pause waits for in-flight deploys and tells an absent factory from a failed read ([#5784](https://github.com/fgarofalo56/csa-inabox/issues/5784)) ([73d97ee](https://github.com/fgarofalo56/csa-inabox/commit/73d97ee3a9a3c768bd560280b4873a02749a2eb2))
+* **estate:** clear a pinned template.revisionSuffix in the pause and resume scale PATCH ([#5826](https://github.com/fgarofalo56/csa-inabox/issues/5826)) ([2cc9127](https://github.com/fgarofalo56/csa-inabox/commit/2cc91276161b3d8d8115af66799a092a519b9ae1))
+* **estate:** PAUSING that cannot finish becomes retryable PAUSE_FAILED ([#5818](https://github.com/fgarofalo56/csa-inabox/issues/5818)) ([#5820](https://github.com/fgarofalo56/csa-inabox/issues/5820)) ([062fffc](https://github.com/fgarofalo56/csa-inabox/commit/062fffcc471bcfe4c288c274df5a43b4cec33410))
+* **gov:** gov-build-images maps each image to its real build context ([#5787](https://github.com/fgarofalo56/csa-inabox/issues/5787)) ([3a3d603](https://github.com/fgarofalo56/csa-inabox/commit/3a3d60362dbbff35290ccac1e37263dea8a93dde))
+* **gov:** run the deterministic ARM evidence tests, and stop calling a missing pytest a test failure ([#5793](https://github.com/fgarofalo56/csa-inabox/issues/5793)) ([c259127](https://github.com/fgarofalo56/csa-inabox/commit/c25912736b85775e7c3cd7c4dd6b9e47b1aeda40))
+* **uat:** clean up Spark work from a per-run ledger, not a pool census ([#5806](https://github.com/fgarofalo56/csa-inabox/issues/5806)) ([ea1d76e](https://github.com/fgarofalo56/csa-inabox/commit/ea1d76eefcbcd2ae4906d51adab59c7ffe3c5298))
+* **uat:** clear the two Trivy CRITICALs in the loom-uat image ([#5795](https://github.com/fgarofalo56/csa-inabox/issues/5795)) ([a482e15](https://github.com/fgarofalo56/csa-inabox/commit/a482e153ad26cd78bc2e4382fe7e5d1f063f3afd))
+
+
+### Documentation
+
+* **estate:** Commercial estate-power receipts (pause, resume, idle auto-pause) ([#5827](https://github.com/fgarofalo56/csa-inabox/issues/5827)) ([1ef66ea](https://github.com/fgarofalo56/csa-inabox/commit/1ef66ea12ebde7e987b00057c01c712391e8b981))
+* **prp:** ship shared-by-default ([#5614](https://github.com/fgarofalo56/csa-inabox/issues/5614)) ([#5778](https://github.com/fgarofalo56/csa-inabox/issues/5778)) ([cad16b0](https://github.com/fgarofalo56/csa-inabox/commit/cad16b097e383807e159f8ce8abd4b0bae31af4d))
+
+
+### Continuous Integration
+
+* **gov:** gate every Gov image lane with Trivy CRITICAL + cosign sign/verify ([#5823](https://github.com/fgarofalo56/csa-inabox/issues/5823)) ([e9a4d74](https://github.com/fgarofalo56/csa-inabox/commit/e9a4d74fdd59c898ebbd589216b89c5517de0c6c))
+
+
+### Miscellaneous
+
+* **prp:** record round 1 results and regenerate the schedule ([#5829](https://github.com/fgarofalo56/csa-inabox/issues/5829)) ([42814a4](https://github.com/fgarofalo56/csa-inabox/commit/42814a4f35b910260d11a2a3a43a53d676cb2a5f))
+
 ## [0.126.0](https://github.com/fgarofalo56/csa-inabox/compare/csa-inabox-v0.125.1...csa-inabox-v0.126.0) (2026-12-15)
 
 
