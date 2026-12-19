@@ -74,6 +74,25 @@ export interface CreateConfig {
   templates?: CreateConfigChoice[];  // -> forwarded as templateId
 }
 
+/**
+ * Governance Autopilot (DESIGN s5.4): what Purview does with an item type.
+ *  S = register the backing source + scan it
+ *  A = Atlas entity + lineage (artifact, no scan)
+ *  E = enrolled as an Atlas entity with tags only
+ *  N = no governable store (listed with reason `no-governable-store`, never silently skipped)
+ */
+export type GovernanceTreatment = 'S' | 'A' | 'E' | 'N';
+
+/** The backing store family a Loom item type sits on (or `none`). */
+export type BackingStoreKind =
+  | 'adls' | 'synapse-sql' | 'azure-sql' | 'adx' | 'databricks-uc' | 'eventhubs'
+  | 'pipeline' | 'spark' | 'purview-uc' | 'loom-native' | 'azure-service' | 'none';
+
+export interface BackingStore {
+  kind: BackingStoreKind;
+  treatment: GovernanceTreatment;
+}
+
 export interface FabricItemType {
   /** Route slug — used at /items/[slug]/[id] */
   slug: string;
@@ -155,6 +174,12 @@ export interface FabricItemType {
    *  regression). The Azure-native option MUST be `default:true`; Fabric is opt-in
    *  only (never default) per no-fabric-dependency.md. */
   createConfig?: CreateConfig;
+  /**
+   * Governance Autopilot: the backing-store treatment of this item type. Declared once in
+   * BACKING_STORE_BY_SLUG (fabric-item-types.ts) and stamped onto the catalog there; a slug
+   * missing from that map fails the coverage test.
+   */
+  backingStore?: BackingStore;
   /** Learn / Getting started popup content. Required for every type. */
   learnContent?: LearnContent;
 }
