@@ -11,6 +11,7 @@
  * never delete deployments it simply did not see).
  */
 import { createHash } from 'node:crypto';
+import { resolveSameOriginUrl } from '@/lib/util/same-origin-url';
 import { buildApiplaneAuditRecord } from '../audit';
 import type { ApiplaneAuditRecord, ApiplaneDoc, ApiplaneRepo } from '../types';
 import { buildMissingRole, oidFromToken, ROLE_READER, type ArmPort } from './preflight';
@@ -167,7 +168,6 @@ export interface PagedRead<T> {
 export async function armListPaged<T>(arm: ArmPort, firstUrl: string, token: string): Promise<PagedRead<T>> {
   const items: T[] = [];
   let url: string | undefined = firstUrl;
-  const base = new URL(arm.armBase()).origin;
   for (let page = 0; url; page++) {
     if (page >= MAX_PAGES) return { items, failure: { status: 200, reason: `Stopped after ${MAX_PAGES} pages; more results exist.` } };
     let res: { status: number; body: unknown };
@@ -185,10 +185,8 @@ export async function armListPaged<T>(arm: ArmPort, firstUrl: string, token: str
       continue;
     }
     // A nextLink comes out of a response body and is fetched with the ARM token: pin it to the ARM origin.
-    let origin: string | null = null;
-    try { origin = new URL(link).origin; } catch { origin = null; }
-    if (origin !== base) return { items, failure: { status: 200, reason: 'A nextLink left the ARM host and was not followed; more results may exist.' } };
-    url = link;
+    try { url = resolveSameOriginUrl(link, arm.armBase(), 'the ARM token'); }
+    catch { return { items, failure: { status: 200, reason: 'A nextLink left the ARM host and was not followed; more results may exist.' } }; }
   }
   return { items };
 }

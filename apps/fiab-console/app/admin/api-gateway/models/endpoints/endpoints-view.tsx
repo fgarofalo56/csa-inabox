@@ -6,7 +6,7 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import {
-  Badge, Body1, Button, Caption1, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle,
+  Badge, Body1, Button, Caption1, Dialog, DialogActions, Dropdown, Option, DialogBody, DialogContent, DialogSurface, DialogTitle,
   Field, Input, MessageBar, MessageBarBody, Spinner, Subtitle2, makeStyles, tokens,
 } from '@fluentui/react-components';
 import { Add20Regular, ArrowSync20Regular, BrainCircuit24Regular, Delete20Regular } from '@fluentui/react-icons';
@@ -130,20 +130,15 @@ function RegisterDialog({ open, onClose, onRegistered }: { open: boolean; onClos
               {scan && scan.partial && (
                 <MessageBar intent="warning"><MessageBarBody>{`Some reads failed (${scan.failures.length}); the list below may be incomplete.`}</MessageBarBody></MessageBar>
               )}
-              {scan && scan.candidates.length > 0 && (
-                <div className={s.pick}>
-                  {scan.candidates.map((c) => (
-                    <Button
-                      key={c.resourceId} appearance="subtle" disabled={Boolean(c.registeredAs)}
-                      onClick={() => { setResourceId(c.resourceId); setDisplayName(c.name); setFail(null); }}
-                    >
-                      {c.name}{c.registeredAs ? ' (registered)' : ''}{c.kind ? ` - ${c.kind}` : ''}
-                    </Button>
-                  ))}
-                </div>
-              )}
-              <Field label="Account or project resource id" required>
-                <Input value={resourceId} onChange={(_, d) => setResourceId(d.value)} placeholder="/subscriptions/<guid>/resourceGroups/<rg>/providers/Microsoft.CognitiveServices/accounts/<name>" />
+              <Field label="Account" required hint="Pick from the accounts the Console identity can read.">
+                <Dropdown
+                  placeholder={scan ? 'Choose an account' : 'Scanning...'}
+                  value={scan?.candidates.find((c) => c.resourceId === resourceId)?.name ?? ''}
+                  selectedOptions={resourceId ? [resourceId] : []}
+                  onOptionSelect={(_, d) => { if (d.optionValue) { setResourceId(d.optionValue); setDisplayName(d.optionText ?? ''); setFail(null); } }}
+                >
+                  {(scan?.candidates ?? []).filter((c) => !c.registeredAs).map((c) => <Option key={c.resourceId} value={c.resourceId} text={c.name}>{c.name}</Option>)}
+                </Dropdown>
               </Field>
               <Field label="Display name (optional)">
                 <Input value={displayName} onChange={(_, d) => setDisplayName(d.value)} />
