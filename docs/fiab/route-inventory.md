@@ -13,9 +13,9 @@ verdict is DERIVED, not name-matched — see "How the owner column is decided".
 
 | Metric | Count |
 | --- | ---: |
-| Total routes | 1725 |
+| Total routes | 1726 |
 | Public (no session) | 60 |
-| Session-only | 616 |
+| Session-only | 617 |
 | Owner-scoped | 707 |
 | Admin | 342 |
 | Unknown (generator fails) | 0 |
@@ -1009,6 +1009,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `foundry/models-catalog/route.ts` | GET | session-only |  | ARM, Azure AI Services |
 | `foundry/networking/route.ts` | GET PATCH | session-only |  | ARM, Azure AI Services |
 | `foundry/observability/route.ts` | GET | session-only |  | AML, ARM |
+| `foundry/projects/route.ts` | GET | session-only |  | AI Foundry, ARM, Azure AI Services, Cosmos |
 | `foundry/quota/route.ts` | GET POST | session-only |  | ARM, Azure AI Services |
 | `foundry/rbac/route.ts` | GET | session-only |  | ARM, Azure AI Services, Azure RBAC |
 | `foundry/workspace/route.ts` | GET | session-only |  | AML, ARM |
@@ -2581,7 +2582,7 @@ silently downgrading the route.
 
 ## Backend signals (derived)
 
-472 module(s) ORIGINATE a backend label — the derivation read an
+473 module(s) ORIGINATE a backend label — the derivation read an
 Azure identifier out of them. Every other route/module below inherits through the
 call graph. Nothing in this section is a Loom module name someone typed: the
 modules are derived, and only the Microsoft-owned identifier vocabulary is seeded.
@@ -2857,6 +2858,7 @@ caps the NUMBER of cuts at three; it does not bound what one cut can hide.
 | `apps/fiab-console/app/api/data-products/route.ts` | Purview |
 | `apps/fiab-console/app/api/data-products/search/route.ts` | AI Search |
 | `apps/fiab-console/app/api/foundry/data-sources/route.ts` | AI Search |
+| `apps/fiab-console/app/api/foundry/projects/route.ts` | AI Foundry, Azure AI Services |
 | `apps/fiab-console/app/api/governance-domains/route.ts` | Purview |
 | `apps/fiab-console/app/api/governance/govern/embed/route.ts` | Power BI |
 | `apps/fiab-console/app/api/governance/purview/status/route.ts` | Purview |
@@ -3171,7 +3173,7 @@ caps the NUMBER of cuts at three; it does not bound what one cut can hide.
 | `apps/fiab-console/lib/components/pipeline/trigger-wizard.tsx` | Azure Storage |
 | `apps/fiab-console/lib/components/purview-gate.tsx` | Purview |
 | `apps/fiab-console/lib/components/realtime-hub/connect-source-dialog.tsx` | Key Vault |
-| `apps/fiab-console/lib/components/workspace-settings-drawer.tsx` | Azure DevOps, Azure Storage |
+| `apps/fiab-console/lib/components/workspace-settings-drawer.tsx` | Azure Storage |
 | `apps/fiab-console/lib/copilot/activator-tools.ts` | Azure Monitor |
 | `apps/fiab-console/lib/copilot/agent-registry.ts` | Azure OpenAI, Fabric, Power BI |
 | `apps/fiab-console/lib/copilot/powerbi-skills.ts` | Fabric, Power BI |

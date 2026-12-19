@@ -19,8 +19,8 @@
  *   endpoint, endpointSource, projectId, resourceId, provisioningState }] } }
  * or { ok: false, error, hint? } with the matching status.
  */
-import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { NextResponse } from 'next/server';
+import { withSession } from '@/lib/api/route-toolkit';
 import { resolveAccount, CsError, CsNotConfiguredError } from '@/lib/azure/foundry-cs-client';
 import { armGet } from '@/lib/azure/arm-client';
 import { isGovCloud } from '@/lib/azure/cloud-endpoints';
@@ -86,9 +86,7 @@ function armStatus(e: unknown): number | undefined {
   return m ? Number(m[1]) : undefined;
 }
 
-export async function GET(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(async (req) => {
   try {
     const acct = await resolveAccount(false, selectorFromQuery(req));
     const sub = acct.subscriptionId || selectorFromQuery(req)?.sub;
@@ -134,4 +132,4 @@ export async function GET(req: NextRequest) {
       : undefined;
     return NextResponse.json({ ok: false, error: e?.message || String(e), hint }, { status });
   }
-}
+});
