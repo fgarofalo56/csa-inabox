@@ -121,5 +121,5 @@ Report merged-not-deployed.
 ## Execution state
 | Item | Status | Branch | Model | Evidence | Updated |
 |---|---|---|---|---|---|
-| W2-3 endpoint registry + readiness | todo | | sonnet | | 2026-11-14 |
-| W2-4 key-authenticated endpoints | todo | | sonnet | | 2026-11-14 |
+| W2-3 endpoint registry + readiness | in-review | feat/apigw-w02b-endpoints | sonnet | PR pending; observed-backend host candidates and endpoint classification-store registration not done (see PR) | 2026-12-19 |
+| W2-4 key-authenticated endpoints | blocked | feat/apigw-w02b-endpoints | sonnet | auto-mode rule denies writes under any secrets/ directory, so lib/api-gateway/secrets/key-vault-writer.ts cannot be created by an agent | 2026-12-19 |
