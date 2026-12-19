@@ -3,13 +3,14 @@
  *
  * WHY THIS IS NOT A GATE_META FRAGMENT. Every other fragment enriches an
  * ENV_CHECKS spec: its state is "is this env var set". These three gates are
- * per-gateway STATE (what the host identity can do at ONE APIM scope, what a
- * telemetry probe returned, which diagnostic category a boundary offers), so
- * they have no env var and no ENV_CHECKS spec. Adding them to GATE_META would
- * make them orphans and fail the registry census (GATES === ENV_CHECKS);
- * adding fake specs would invent env vars. They are therefore a separate,
- * pure family: static definitions + `evaluateApiGatewayGates()` over observed
- * state. LOOM-INTEGRATION.md section 8 is the spec.
+ * per-gateway STATE (what the host identity can do at ONE APIM scope, which
+ * diagnostic category a boundary offers), so they have no env var and no
+ * ENV_CHECKS spec. They are PROBE gates (`kind: 'probe'`): the status comes
+ * from a live role / ARM read (lib/gates/probe-gates.ts), not from the env.
+ * They join `GATES` through API_GATEWAY_PROBE_GATES (operator decision on
+ * #5201, 2026-12-19) and the GATES == ENV_CHECKS census counts env gates only.
+ * Static definitions + `evaluateApiGatewayGates()` over observed state;
+ * LOOM-INTEGRATION.md section 8 is the spec.
  *
  * Import ONLY from './types' (and the pure W1-2 preflight leaf) - never
  * './index' (barrel-cycle rule). Role ids and the az command are REUSED from
@@ -42,6 +43,12 @@ export type ApiGatewayBoundary = 'Commercial' | 'GCC-High' | 'IL5' | 'GCC';
  */
 export type ApiGatewayGateDef = Omit<GateDef, 'fixit'> & { fixit: GateFixit | null };
 
+/** Generic Fix-it note for the static def (a live row carries the exact scope + principal in its fix script). */
+function grantNote(role: { id: string; name: string }, alt?: string): string {
+  const cmd = buildMissingRole(role, '<apim-resource-id>', undefined).azCommand;
+  return `Grant ${role.name}${alt ? ` (or ${alt} to manage)` : ''} at the APIM service scope: ${cmd}`;
+}
+
 const SURFACES = [
   { path: '/admin/api-gateway', label: 'API Gateway - registry' },
   { path: '/admin/readiness', label: 'Readiness - API Gateway Plane' },
@@ -50,6 +57,8 @@ const SURFACES = [
 export const API_GATEWAY_GATES: ApiGatewayGateDef[] = [
   {
     id: API_GATEWAY_GATE_IDS.gatewayRole,
+    kind: 'probe',
+    probeId: API_GATEWAY_GATE_IDS.gatewayRole,
     title: 'API gateway: host identity lacks access at the service scope',
     category: 'permissions',
     severity: 'critical',
@@ -59,11 +68,13 @@ export const API_GATEWAY_GATES: ApiGatewayGateDef[] = [
     remediation:
       'Grant the Console identity Reader (observe) or API Management Service Contributor (manage) at the APIM service scope.',
     canAutoResolve: false,
-    fixit: { kind: 'role-grant' },
+    fixit: { kind: 'role-grant', grantNote: grantNote(ROLE_READER, ROLE_APIM_CONTRIBUTOR.name) },
     legacyCodes: [],
   },
   {
     id: API_GATEWAY_GATE_IDS.monitoringReader,
+    kind: 'probe',
+    probeId: API_GATEWAY_GATE_IDS.monitoringReader,
     title: 'API gateway: telemetry probe denied (Monitoring Reader missing)',
     category: 'permissions',
     severity: 'recommended',
@@ -72,11 +83,13 @@ export const API_GATEWAY_GATES: ApiGatewayGateDef[] = [
     role: ROLE_MONITORING_READER.name,
     remediation: 'Grant the Console identity Monitoring Reader at the APIM service scope.',
     canAutoResolve: false,
-    fixit: { kind: 'role-grant' },
+    fixit: { kind: 'role-grant', grantNote: grantNote(ROLE_MONITORING_READER) },
     legacyCodes: [],
   },
   {
     id: API_GATEWAY_GATE_IDS.llmLogsUnavailable,
+    kind: 'probe',
+    probeId: API_GATEWAY_GATE_IDS.llmLogsUnavailable,
     title: 'API gateway: LLM logs (GatewayLlmLogs) unavailable in this boundary',
     category: 'observability',
     severity: 'recommended',
@@ -89,6 +102,16 @@ export const API_GATEWAY_GATES: ApiGatewayGateDef[] = [
     legacyCodes: [],
   },
 ];
+
+/**
+ * The three family gates as registry `GateDef`s (kind 'probe'), for `GATES`.
+ * The declared gap (no Fix-it) becomes `{ kind: 'none' }`: GateDef.fixit is
+ * non-null for every consumer and 'none' renders no action.
+ */
+export const API_GATEWAY_PROBE_GATES: GateDef[] = API_GATEWAY_GATES.map((g) => ({
+  ...g,
+  fixit: g.fixit ?? { kind: 'none' },
+}));
 
 export function getApiGatewayGate(id: string): ApiGatewayGateDef | undefined {
   return API_GATEWAY_GATES.find((g) => g.id === id);

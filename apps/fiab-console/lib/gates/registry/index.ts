@@ -47,6 +47,7 @@ export * from './types';
 // API Gateway Plane gate family (W1-6): per-gateway state, not env-var presence,
 // so it is exported beside GATES rather than inside it (see api-gateway.ts).
 export * from './api-gateway';
+import { API_GATEWAY_PROBE_GATES } from './api-gateway';
 import {
   type GateDef,
   type GateFixit,
@@ -150,11 +151,12 @@ function withRuntimeProducedOverlay(def: GateDef, spec: EnvSpec): GateDef {
   return def;
 }
 
-/** The complete gate registry — one entry per ENV_CHECKS spec, enriched. */
-export const GATES: GateDef[] = ENV_CHECKS.map((spec) => {
+/** The env-backed gates — exactly one per ENV_CHECKS spec, enriched (the census set). */
+export const ENV_GATES: GateDef[] = ENV_CHECKS.map((spec) => {
   const meta = GATE_META[spec.id];
   const def: GateDef = {
     id: spec.id,
+    kind: 'env',
     title: spec.title,
     category: spec.category,
     severity: spec.severity,
@@ -172,6 +174,20 @@ export const GATES: GateDef[] = ENV_CHECKS.map((spec) => {
   };
   return spec.runtimeProduced?.length ? withRuntimeProducedOverlay(def, spec) : def;
 });
+
+/** True for a gate whose status is an env-presence check (kind 'env'). */
+export function isEnvGate(g: GateDef): boolean {
+  return g.kind === 'env';
+}
+
+/**
+ * The complete gate registry: every env-backed gate plus the probe gates whose
+ * status is a live check (API Gateway family, #5201). Consumers that need an
+ * env-presence status (readiness, gateStatus) iterate ENV_GATES; the Admin
+ * gate page and Copilot list GATES and evaluate probe gates server-side via
+ * lib/gates/probe-gates.ts.
+ */
+export const GATES: GateDef[] = [...ENV_GATES, ...API_GATEWAY_PROBE_GATES];
 
 const GATES_BY_ID = new Map(GATES.map((g) => [g.id, g]));
 
@@ -289,7 +305,9 @@ export function gateStatus(id: string): GateStatus | undefined {
   };
 }
 
-/** Evaluate every gate (one cheap in-process pass — no network). */
+/** Evaluate every ENV gate (one cheap in-process pass — no network). Probe
+ * gates need a live check: use evaluateProbeGate / allGateStatusesWithProbes
+ * from lib/gates/probe-gates.ts (server-only). */
 export function allGateStatuses(): GateStatus[] {
-  return GATES.map((g) => gateStatus(g.id)!).filter(Boolean);
+  return ENV_GATES.map((g) => gateStatus(g.id)!).filter(Boolean);
 }

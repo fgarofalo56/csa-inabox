@@ -12,7 +12,34 @@ import type {
   ServiceAvailability,
 } from '@/lib/admin/env-checks';
 
-export type FixitKind = 'env-picker' | 'resource-picker' | 'role-grant' | 'wizard' | 'provision';
+export type FixitKind =
+  | 'env-picker'
+  | 'resource-picker'
+  | 'role-grant'
+  | 'wizard'
+  | 'provision'
+  /** A DECLARED GAP: no action the platform or the operator can take (a button
+   * that did nothing would be vaporware). Only probe gates may use it. */
+  | 'none';
+
+/**
+ * How a gate's status is established.
+ *  - 'env'   : the values in `requiredSettings` are present in the process env
+ *              (the ENV_CHECKS census: exactly one env gate per ENV_CHECKS spec).
+ *  - 'probe' : a LIVE check (a role / ARM read) run server-side, named by
+ *              `GateDef.probeId`. The check lives in lib/gates/probe-gates.ts
+ *              (server-only) so this registry stays importable by client bundles.
+ */
+export type GateKind = 'env' | 'probe';
+
+/** Outcome of one probe. 'unknown' = the probe could not establish a finding. */
+export interface GateProbeResult {
+  status: 'pass' | 'fail' | 'unknown';
+  /** What was observed, in words that are true (deploy-integrity.md R7). */
+  evidence: string;
+  /** Exact operator command for a failing role gate. */
+  fixScript?: string;
+}
 
 /**
  * A REAL ARM options-loader for one env var of a gate: the resolve dialog
@@ -124,8 +151,12 @@ export interface GateSurface {
 }
 
 export interface GateDef {
-  /** Stable gate id == the ENV_CHECKS spec id (e.g. 'svc-aoai'). */
+  /** Stable gate id. For kind 'env' it equals the ENV_CHECKS spec id (e.g. 'svc-aoai'). */
   id: string;
+  /** How the status is established. See `GateKind`. */
+  kind: GateKind;
+  /** kind 'probe' only: key into the server-side probe table (lib/gates/probe-gates.ts). */
+  probeId?: string;
   title: string;
   category: AuditCategory;
   severity: AuditSeverity;
@@ -177,8 +208,12 @@ export interface GateStatus {
    *                         structurally unavailable in the active cloud — the
    *                         honest bar names the Azure-native/OSS fallback
    *                         (`fallbackNote`) with NO Fix-it (you cannot provision
-   *                         the impossible). Distinct from 'blocked'. */
-  status: 'configured' | 'blocked' | 'opt-in' | 'cloud-unavailable';
+   *                         the impossible). Distinct from 'blocked'.
+   *  'unknown'            — probe gates only: the live check could not run or did
+   *                         not finish (timeout, throw, nothing to probe). Nothing
+   *                         was established either way; never shown or counted as
+   *                         configured. */
+  status: 'configured' | 'blocked' | 'opt-in' | 'cloud-unavailable' | 'unknown';
   /** The underlying audit result (detail, portalSteps, fixScript). */
   check: CheckResult;
   /** Missing env vars (preferred member of each unsatisfied group). */

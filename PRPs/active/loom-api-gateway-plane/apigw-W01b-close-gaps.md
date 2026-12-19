@@ -113,7 +113,7 @@ Report "merged, not deployed" until /build-marker.txt matches.
 |---|---|---|---|---|---|
 | W1b-1 | verifying | feat/apigw-w01b-close-gaps | sonnet | #5210 root cause: ensureDeployGateway returned a hand-registered doc as-is, ownedBy stayed registered; env var IS wired in main.bicep; now adopts. Live receipt owed | 2026-12-18 |
 | W1b-2 | verifying | feat/apigw-w01b-close-gaps | sonnet | scopeRoute on 3 list routes, named-values pane scoped + KV picker. OPEN: items/apim-*/[id]/** routes unscoped (outside Owns) | 2026-12-18 |
-| W1b-3 | blocked | feat/apigw-w01b-close-gaps | sonnet | Telemetry card accessDenied done (#5202). STOPPED #5201: GATES==ENV_CHECKS census + /api/admin/gates status are env-based; needs design + non-Owns files | 2026-12-18 |
+| W1b-3 | in-review | feat/apigw-w1b3-probe-gates | sonnet | #5201 half: probe-based gate kind, three api-gateway gates in GATES, census counts env gates only. PR #5832 (telemetry card half #5202 already merged) | 2026-12-19 |
 | W1b-4 | verifying | feat/apigw-w01b-close-gaps | sonnet | probe compares 4 types (real path scripts/measure/apiplane/registry-probe.mjs); Actions run + Q18 owed | 2026-12-18 |
 | W1b-5 | todo | | sonnet | #5187 #5179 | 2026-11-14 |
 

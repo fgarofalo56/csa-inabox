@@ -15,13 +15,16 @@
  * gate-derived graph (probes empty), so the surface degrades honestly instead
  * of erroring. Admin-scoped to the same capability as the gate registry.
  *
+ * Env gates only (ENV_GATES): the kind:'probe' api-gateway.* gates are not
+ * capability nodes here yet (follow-up on #5201: they need a live evaluator).
+ *
  * Route-toolkit: withCapability('admin.env-config', 'Admin') (R1/R3) — the
  * hand-rolled getSession() + enforceCapability prologue is now structural, so
  * there is no `if (gate) return gate;` line that can be deleted.
  */
 import { NextResponse } from 'next/server';
 import { withCapability } from '@/lib/api/route-toolkit';
-import { GATES, allGateStatuses, gateAdminDiagnostic } from '@/lib/gates/registry';
+import { ENV_GATES, allGateStatuses, gateAdminDiagnostic } from '@/lib/gates/registry';
 import { runRuntimeProducers } from '@/lib/admin/gate-registry';
 import { buildReadiness, GATE_PROBE_MAP, type ProbeLite } from '@/lib/admin/readiness';
 import { getOrComputeCached } from '@/lib/azure/query-result-cache';
@@ -94,14 +97,14 @@ export const GET = withCapability('admin.env-config', 'Admin', async (req) => {
   ]);
   const statuses = allGateStatuses();
   const report = buildReadiness(
-    { gates: GATES, statuses, probes },
+    { gates: ENV_GATES, statuses, probes },
     { generatedAt: new Date().toISOString(), cloud: detectLoomCloud() },
   );
   // #4776 — admin-only producer diagnostics keyed by gate id (e.g. what SCIM Me
   // measured about the Console identity). Never part of the gate detail above,
   // which non-admin readers share; this route is admin-capability gated.
   const diagnostics = Object.fromEntries(
-    GATES.map((g) => [g.id, gateAdminDiagnostic(g.id)] as const).filter(([, d]) => !!d),
+    ENV_GATES.map((g) => [g.id, gateAdminDiagnostic(g.id)] as const).filter(([, d]) => !!d),
   );
 
   return NextResponse.json({
