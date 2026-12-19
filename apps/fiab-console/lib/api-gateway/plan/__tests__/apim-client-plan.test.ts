@@ -12,9 +12,10 @@ vi.mock('@azure/identity', () => {
   return { DefaultAzureCredential: Cred, ManagedIdentityCredential: Cred, ChainedTokenCredential: Cred };
 });
 
+import { ApimError } from '@/lib/azure/apim-client';
 import {
-  ApimError, apimWriteLro, deletePolicyFragment, getApiDiagnostics, getPolicyFragment, putBackendForPlane, putKeyVaultNamedValue, putPolicyFragment,
-} from '@/lib/azure/apim-client';
+  apimWriteLro, deletePolicyFragment, getApiDiagnostics, getPolicyFragment, putBackendForPlane, putKeyVaultNamedValue, putPolicyFragment,
+} from '../apim-plan-client';
 import { apply } from '../apply';
 import { realApimClient } from '../registry';
 import { GW_ID, TENANT, harness, publicationDesired } from './fixtures';

@@ -269,24 +269,25 @@ export async function observeResources(
  */
 export function realApimClient(resourceId: string): ApimClientLike {
   const m = () => import('@/lib/azure/apim-client');
+  const pc = () => import('./apim-plan-client');
   const on = async <T>(fn: (c: Awaited<ReturnType<typeof m>>) => Promise<T>): Promise<T> => {
     const c = await m();
     return c.withApimGateway(resourceId, () => fn(c));
   };
   return {
-    createOnly: async (fn) => (await m()).withApimCreateOnly(fn),
+    createOnly: async (fn) => (await pc()).withApimCreateOnly(fn),
     getNamedValue: (id) => on((c) => c.getNamedValue(id)),
     putNamedValue: (id, b) => on(async (c) => {
-      if (b.keyVault) await c.putKeyVaultNamedValue(resourceId, id, { displayName: b.displayName, secretIdentifier: b.keyVault.secretIdentifier, identityClientId: b.keyVault.identityClientId, tags: b.tags });
+      if (b.keyVault) await (await pc()).putKeyVaultNamedValue(resourceId, id, { displayName: b.displayName, secretIdentifier: b.keyVault.secretIdentifier, identityClientId: b.keyVault.identityClientId, tags: b.tags });
       else await c.upsertNamedValue(id, { displayName: b.displayName, value: b.value, secret: b.secret, tags: b.tags });
     }),
     deleteNamedValue: (id) => on((c) => c.deleteNamedValue(id)),
     getBackend: (id) => on((c) => c.getBackend(id)),
-    putBackend: (id, b) => on(async (c) => { await c.putBackendForPlane(resourceId, id, b as unknown as Parameters<typeof c.putBackendForPlane>[2]); }),
+    putBackend: (id, b) => on(async (c) => { await (await pc()).putBackendForPlane(resourceId, id, b as unknown as Parameters<Awaited<ReturnType<typeof pc>>['putBackendForPlane']>[2]); }),
     deleteBackend: (id) => on((c) => c.deleteBackend(id)),
-    getFragment: async (id) => (await (await m()).getPolicyFragment(resourceId, id)),
-    putFragment: async (id, b) => { await (await m()).putPolicyFragment(resourceId, id, b); },
-    deleteFragment: async (id) => { await (await m()).deletePolicyFragment(resourceId, id); },
+    getFragment: async (id) => (await (await pc()).getPolicyFragment(resourceId, id)),
+    putFragment: async (id, b) => { await (await pc()).putPolicyFragment(resourceId, id, b); },
+    deleteFragment: async (id) => { await (await pc()).deletePolicyFragment(resourceId, id); },
     getApi: (id) => on((c) => c.getApi(id)),
     putApi: (id, b) => on(async (c) => { await c.upsertApi(id, b as unknown as Parameters<typeof c.upsertApi>[1]); }),
     deleteApi: (id) => on((c) => c.deleteApi(id)),
@@ -298,7 +299,7 @@ export function realApimClient(resourceId: string): ApimClientLike {
       return p && p.value ? { xml: p.value } : null;
     }),
     putApiPolicy: (id, xml) => on(async (c) => { await c.upsertPolicy(`apis/${encodeURIComponent(id)}`, xml); }),
-    deleteApiPolicy: async (id) => { await (await m()).deleteApiPolicy(resourceId, id); },
+    deleteApiPolicy: async (id) => { await (await pc()).deleteApiPolicy(resourceId, id); },
     getProduct: (id) => on((c) => c.getProduct(id)),
     putProduct: (id, b) => on(async (c) => { await c.upsertProduct(id, b as unknown as Parameters<typeof c.upsertProduct>[1]); }),
     deleteProduct: (id) => on((c) => c.deleteProduct(id)),
