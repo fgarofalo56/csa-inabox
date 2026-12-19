@@ -29,7 +29,7 @@ import {
   MessageBar, MessageBarBody, MessageBarTitle, MessageBarActions,
   Tooltip,
   Dialog, DialogSurface, DialogTitle, DialogBody, DialogContent, DialogActions,
-  Select, Textarea, Switch, Divider,
+  Select, Textarea, Switch, Divider, Combobox, Option,
   tokens,
 } from '@fluentui/react-components';
 import { SqlAccessModeSection } from '@/lib/panes/sql-access-mode-section';
@@ -1933,7 +1933,31 @@ export function KqlDatabaseEditor({ item, id }: { item: FabricItemType; id: stri
                     {wizardKind === 'ingest' && (
                       <>
                         <Caption1>Target table</Caption1>
-                        <Input value={wizSource} onChange={(_: unknown, d: any) => setWizSource(d.value)} placeholder="events" />
+                        {/* #4389: PICKED from the live cluster tables (same list the MV
+                            wizard reads), still freeform so a table the list has not
+                            seen yet can be typed — no closed-list dead end. The escape
+                            hatch is the controlled value + onChange, as in the
+                            ingestion-mapping field below. */}
+                        <Combobox
+                          freeform
+                          aria-label="Target table"
+                          value={wizSource}
+                          selectedOptions={wizSource ? [wizSource] : []}
+                          placeholder="events"
+                          onOptionSelect={(_: unknown, d: any) => setWizSource(d.optionValue ?? '')}
+                          onChange={(e: any) => setWizSource((e.target as HTMLInputElement).value)}
+                          style={{ minWidth: 0 }}
+                        >
+                          {Array.from(new Set([
+                            ...wizTables,
+                            ...((info?.tables || []).map((t) => t.name)),
+                          ].filter(Boolean))).map((n) => (
+                            <Option key={n} value={n} text={n}>{n}</Option>
+                          ))}
+                        </Combobox>
+                        <Caption1 style={{ color: tokens.colorNeutralForeground3 }}>
+                          Pick a table on this database, or type a new name to ingest into one that does not exist yet.
+                        </Caption1>
                         <Caption1>Format</Caption1>
                         <Select value={wizIngestFormat} onChange={(_: unknown, d: any) => setWizIngestFormat(d.value)}>
                           {['csv', 'tsv', 'psv', 'json', 'parquet', 'avro', 'orc'].map((fmt) => (
