@@ -120,6 +120,19 @@ export const ADMIN_CLAIM_SPELLINGS: readonly (readonly [string, string])[] = [
   ['hasTenantAdminRole', 'hasTenantAdminRole'],
 ] as const;
 
+/**
+ * Route-toolkit wrappers whose refusal is a verdict call made on the caller's
+ * behalf (#4806). `withTenantAdmin` is NOT here: it emits an `authorizer` node
+ * via `ADMIN_CLAIM_SPELLINGS`. `withWorkspaceOwner` is an owns resolver, not a
+ * verdict symbol. `withCapability` wraps `enforceCapability`, `withDlzAccess`
+ * wraps `denyIfNoDlzAccess`, `withApprovalAuthority` resolves approval authority.
+ */
+export const AUTHORIZING_WRAPPERS: readonly string[] = [
+  'withCapability',
+  'withDlzAccess',
+  'withApprovalAuthority',
+] as const;
+
 /** Query parameters that name a resource. Deliberately narrow — see `resourceScoped`. */
 const ID_SHAPED_PARAM = /^(?:id|.*Id)$/;
 
@@ -312,6 +325,7 @@ export function extractRouteNodes(
         sinks,
         sinkKinds,
         allowlisted,
+        wrappers,
       });
       emitLedger.push({
         subject: `${file.path}#${handler.method}:verdict-call`,
@@ -408,6 +422,7 @@ interface VerdictArgs {
   sinks: readonly SinkHit[];
   sinkKinds: readonly PrivilegedSinkKind[];
   allowlisted: boolean;
+  wrappers: readonly string[];
 }
 
 /**
@@ -417,6 +432,40 @@ interface VerdictArgs {
  */
 function emitVerdictCalls(v: VerdictArgs): NoEmitReason | null {
   let emitted = 0;
+
+  // #4806 — a route-toolkit wrapper that AUTHORIZES performs the verdict call
+  // and its `if (gate) return gate` INSIDE `lib/api/route-toolkit.ts`, so the
+  // route file carries no `enforceCapability(` token. Without a node here a route
+  // migrated from `enforceCapability` onto `withCapability` lost its authorization
+  // node while its authorization was unchanged, and read as unguarded. The
+  // wrapper's refusal is total by construction (it returns the gate before the
+  // handler runs), so the node says `returned` + every sink consumed.
+  for (const wrapper of AUTHORIZING_WRAPPERS) {
+    if (!v.wrappers.includes(wrapper)) continue;
+    for (const call of findCalls(v.handler.body, wrapper)) {
+      const facet: VerdictCallFacet = {
+        kind: 'verdict-call',
+        callSite: `${v.handler.method} ${v.routePath}:${call.line}`,
+        symbol: wrapper,
+        returnsVerdictUnion: true,
+        pathsToPrivilegedSink: v.sinks.length,
+        pathsConsumingAsRefusal: v.sinks.length,
+        consumption: 'returned',
+        allowlisted: v.allowlisted,
+        allowlistPremiseTested: false,
+        sinkPrivileged: v.sinks.length > 0,
+        sinkKind: v.sinkKinds[0] ?? 'none',
+      };
+      v.nodes.push({
+        id: securityNodeId('verdict-call', v.file.path, `${v.handler.method}:${wrapper}:${call.line}`),
+        kind: 'verdict-call',
+        provenance: 'declared',
+        label: `${v.handler.method} ${v.routePath} -> ${wrapper}`,
+        facet,
+      });
+      emitted += 1;
+    }
+  }
   for (const call of findVerdictCalls(v.handler.body)) {
     const consumption = classifyConsumption(v.handler.body, call.index);
 

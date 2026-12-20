@@ -157,6 +157,27 @@ extensions. The count is printed by every run and is not committed (#4798),
 because a count there moved with every file added under the root.
 A narrowed scope is fine; an undeclared one is the defect.
 
+**Reasoning about whether a change drifts the artifact (#4522).** `scripts/` and
+`.github/` are *publication roots*; together with `apps/fiab-console/app/api`
+they are the *scan roots*. A `.yml` under a publication root is **in scope**: it
+is not ignored, it is counted into `meta.skipped` with its extension list. The
+extension list decides how a file is *counted*, never whether it is *in scope*.
+Reason from adds, deletes and renames under the scan roots, not from
+extensions: modifying an existing in-scope file does not change the node set,
+while adding or removing one (a `.yml` under `.github/` included) does, and
+`--check` will then report drift.
+
+**Case of directory names (#4411).** The walk is intersected with
+`git ls-files`. Where the on-disk case of a directory differs from the case git
+records (a case-insensitive checkout), files are resolved to git's spelling
+rather than dropped, so a local derivation matches CI. A path git carries under
+no case stays excluded.
+
+**Wrapper verdict nodes (#4806).** A `verdict-call` node emitted for
+`withCapability`, `withDlzAccess` or `withApprovalAuthority` records that the
+route's refusal runs inside the toolkit. It does not judge the capability id or
+role, the same as the `enforceCapability` node.
+
 ### The extractor's own population contract
 
 `population.ts` makes a *detector* unable to report a narrowed sweep as clean.
