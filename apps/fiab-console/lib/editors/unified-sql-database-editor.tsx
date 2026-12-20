@@ -53,6 +53,7 @@ import {
 import { ItemEditorChrome } from './item-editor-chrome';
 import { useCollapsibleState, CollapsedRail } from '@/lib/components/collapsible-side-panel';
 import { ResultsPanel } from './components/results-panel';
+import { AdfRunPicker } from './components/adf-run-picker';
 import { EditorResultsSplit } from './components/editor-results-split';
 import type { BatchQueryResponse } from './components/results-panel';
 import { MonacoTextarea } from '@/lib/components/editor/monaco-textarea';
@@ -2197,14 +2198,12 @@ export function UnifiedSqlDatabaseEditor({ item, id }: { item: FabricItemType; i
               <div className={s.card}>
                 <Subtitle2><Play20Regular style={{ verticalAlign: 'middle' }} /> Pipeline run receipt</Subtitle2>
                 <Caption1>
-                  After running the pipeline / dataflow in ADF Studio, paste its <strong>Run ID</strong> and click{' '}
+                  After running the pipeline created by <strong>New pipeline</strong> in ADF Studio, pick its run and click{' '}
                   <strong>Check count delta</strong> — it switches to the Query tab with a <code>SELECT COUNT(*)</code>{' '}
                   template so you can confirm new rows landed in <code>{database || 'the target database'}</code>.
                 </Caption1>
-                <Field label="ADF pipeline run ID">
-                  <Input value={receiptRunId} onChange={(_, d) => setReceiptRunId(d.value)}
-                    placeholder="00000000-0000-0000-0000-000000000000" />
-                </Field>
+                <AdfRunPicker itemId={id} ready={!!(server && database)} active={tab === 'get-data'}
+                  value={receiptRunId} onChange={setReceiptRunId} />
                 <Button appearance="primary" icon={<Play20Regular />}
                   disabled={!receiptRunId.trim() || !server || !database}
                   onClick={() => {

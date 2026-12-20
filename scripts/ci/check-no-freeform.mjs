@@ -507,8 +507,11 @@ const MIN_FREETEXT_SITES = 1800;
  *  Lowered 170 -> 164 in ib-03 (#4444, #4816): 172 measured on main, minus the
  *  6 sites ib-03 removed (copilot-agents-config.tsx 4, workspace-settings-drawer.tsx 2),
  *  gives 166, with 2 sites of headroom as before.
+ *  Lowered 164 -> 163 in ib-04 (#3626): 166 measured on main (after ib-03), minus
+ *  the 1 site ib-04 removed (unified-sql-database-editor.tsx, the ADF run id),
+ *  gives 165, with 2 sites of headroom as before.
  *  */
-const MIN_LIVE_SITES = 164;
+const MIN_LIVE_SITES = 163;
 
 // ═══════════════════════════════════════════════════════════════════════════
 // PART 1 — raw-JSON-config surfaces (unchanged behaviour, HARD ZERO)
@@ -2044,10 +2047,9 @@ export const TOUCH_EXEMPT = new Map([
   // block and in the entry below is re-measured from `--report` at the head
   // that carries it; a number that moved and a sentence that did not is the
   // §11 "prose out-lives the measurement" failure this file exists to catch.)
-  [
-    'apps/fiab-console/lib/editors/unified-sql-database-editor.tsx',
-    'GHSA-v8r7-c2p5-mjf2 required binding the server selection here. Of the sites this entry once covered the Entra sid picker shipped (#3516, EntraAdminPicker at :669) and the PG admin password is minted server-side into Key Vault in this diff; the one that remains, :2205, is an ADF run ID needing a FACTORY-scoped runs route (the existing one resolves an adf-pipeline item binding this editor does not have) — #3626',
-  ],
+  // unified-sql-database-editor.tsx RETIRED (ib-04, #3626): the last site, the
+  // typed ADF run id, is a Dropdown fed by the item-bound adf-runs route, so the
+  // file has LEFT the baseline and this entry is gone with it.
   // #4201 RETIRED (this diff). Both Spark editors carried a TOUCH_EXEMPT entry
   // deferring their `abfss://` sites; the sites are gone, so the entries are
   // gone with them — the acceptance #4201 wrote for itself.
