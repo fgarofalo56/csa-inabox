@@ -13,11 +13,11 @@ verdict is DERIVED, not name-matched — see "How the owner column is decided".
 
 | Metric | Count |
 | --- | ---: |
-| Total routes | 1726 |
+| Total routes | 1731 |
 | Public (no session) | 60 |
 | Session-only | 617 |
 | Owner-scoped | 707 |
-| Admin | 342 |
+| Admin | 347 |
 | Unknown (generator fails) | 0 |
 | Gated (backend config) | 504 |
 | Areas | 122 |
@@ -197,6 +197,11 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `admin/access-requests/route.ts` | GET | admin |  | Cosmos |
 | `admin/agent-quality/eval-alert/route.ts` | GET POST DELETE | admin | ● | ARM, Azure Monitor |
 | `admin/agent-quality/route.ts` | GET | admin | ● | AI Foundry, Cosmos |
+| `admin/api-gateway/endpoints/[id]/readiness/route.ts` | GET | admin |  | ARM, Azure AI Services, Azure RBAC, Cosmos |
+| `admin/api-gateway/endpoints/[id]/route.ts` | GET DELETE | admin |  | ARM, Cosmos |
+| `admin/api-gateway/endpoints/[id]/sync/route.ts` | POST | admin |  | ARM, Cosmos |
+| `admin/api-gateway/endpoints/candidates/route.ts` | GET | admin |  | AI Foundry, ARM, Azure AI Services, Azure OpenAI, Cosmos |
+| `admin/api-gateway/endpoints/route.ts` | GET POST | admin |  | AI Foundry, ARM, Azure AI Services, Azure OpenAI, Cosmos |
 | `admin/api-gateway/environments/[key]/route.ts` | PUT DELETE | admin |  | Cosmos |
 | `admin/api-gateway/environments/findings/route.ts` | GET | admin |  | Cosmos |
 | `admin/api-gateway/environments/matrix/route.ts` | GET | admin |  | Cosmos |
@@ -2582,7 +2587,7 @@ silently downgrading the route.
 
 ## Backend signals (derived)
 
-476 module(s) ORIGINATE a backend label — the derivation read an
+479 module(s) ORIGINATE a backend label — the derivation read an
 Azure identifier out of them. Every other route/module below inherits through the
 call graph. Nothing in this section is a Loom module name someone typed: the
 modules are derived, and only the Microsoft-owned identifier vocabulary is seeded.
@@ -2823,6 +2828,7 @@ caps the NUMBER of cuts at three; it does not bound what one cut can hide.
 | `apps/fiab-console/app/admin/migrate/page.tsx` | Key Vault |
 | `apps/fiab-console/app/admin/scaling/page.tsx` | AML |
 | `apps/fiab-console/app/api/adf/factories/create/route.ts` | ADF |
+| `apps/fiab-console/app/api/admin/api-gateway/endpoints/_deps.ts` | Cosmos |
 | `apps/fiab-console/app/api/admin/audit-logs/route.ts` | Cosmos |
 | `apps/fiab-console/app/api/admin/brain/_lib/arg-collect.ts` | Container Apps, Resource Graph |
 | `apps/fiab-console/app/api/admin/brain/_lib/cost-model.ts` | Retail Prices API |
@@ -2940,8 +2946,10 @@ caps the NUMBER of cuts at three; it does not bound what one cut can hide.
 | `apps/fiab-console/lib/api-gateway/environments/deps.ts` | Cosmos |
 | `apps/fiab-console/lib/api-gateway/registry/deps.ts` | Cosmos |
 | `apps/fiab-console/lib/api-gateway/registry/discovery/scan.ts` | APIM |
+| `apps/fiab-console/lib/api-gateway/registry/endpoints.ts` | AI Foundry, Azure AI Services, Azure OpenAI |
 | `apps/fiab-console/lib/api-gateway/registry/gateway-service.ts` | APIM |
 | `apps/fiab-console/lib/api-gateway/registry/preflight.ts` | APIM, Azure RBAC |
+| `apps/fiab-console/lib/api-gateway/registry/readiness.ts` | Azure AI Services, Azure RBAC, Key Vault |
 | `apps/fiab-console/lib/api-gateway/registry/resource-id.ts` | APIM |
 | `apps/fiab-console/lib/api-gateway/shapes/assess.ts` | AI Foundry, Azure AI Services, Azure OpenAI |
 | `apps/fiab-console/lib/api-gateway/shapes/index.ts` | Azure AI Services |

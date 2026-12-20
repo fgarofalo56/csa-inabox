@@ -1,6 +1,6 @@
 /**
  * GENERATED — do not edit by hand. TYPE-ONLY (no runtime import is emitted).
- * Source: apps/fiab-console/app/api/**\/route.ts   (1726 routes)
+ * Source: apps/fiab-console/app/api/**\/route.ts   (1731 routes)
  * Regenerate: node scripts/ci/generate-client-route-map.mjs
  * Drift gate:  node scripts/ci/generate-client-route-map.mjs --check
  *
@@ -44,6 +44,8 @@ export type StaticApiRoute =
   | '/api/admin/access-requests'
   | '/api/admin/agent-quality'
   | '/api/admin/agent-quality/eval-alert'
+  | '/api/admin/api-gateway/endpoints'
+  | '/api/admin/api-gateway/endpoints/candidates'
   | '/api/admin/api-gateway/environments'
   | '/api/admin/api-gateway/environments/findings'
   | '/api/admin/api-gateway/environments/matrix'
@@ -888,6 +890,9 @@ export type DynamicApiRoute =
   | `/api/admin/access-requests/${string}`
   | `/api/admin/access-requests/${string}/create-user`
   | `/api/admin/access-requests/${string}/invite-guest`
+  | `/api/admin/api-gateway/endpoints/${string}`
+  | `/api/admin/api-gateway/endpoints/${string}/readiness`
+  | `/api/admin/api-gateway/endpoints/${string}/sync`
   | `/api/admin/api-gateway/environments/${string}`
   | `/api/admin/api-gateway/gateways/${string}`
   | `/api/admin/api-gateway/gateways/${string}/sync`

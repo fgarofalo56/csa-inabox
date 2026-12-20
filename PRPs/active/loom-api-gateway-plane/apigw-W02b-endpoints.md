@@ -40,6 +40,7 @@ Each criterion names the value or output that would make it fail.
 
 ## Read first
 - `adr/ADR-004-identity-registrations-and-principals.md` and `adr/ADR-008-environments.md` (endpoint classification).
+- `apps/fiab-console/lib/azure/foundry-client.ts`
 - `apps/fiab-console/lib/azure/foundry-client.ts` (existing symbols; add role-assignment and deny-assignment reads only).
 - `apps/fiab-console/lib/api-gateway/registry/resource-id.ts`, `registry/gateway-service.ts` (patterns to match).
 - `apps/fiab-console/lib/api-gateway/environments/` (`permits()` and findings that extend to endpoints).
@@ -50,12 +51,13 @@ Exact repo-relative paths:
 - `apps/fiab-console/lib/api-gateway/registry/endpoints.ts`
 - `apps/fiab-console/lib/api-gateway/registry/readiness.ts`
 - `apps/fiab-console/lib/api-gateway/registry/key-endpoints.ts`
-- `apps/fiab-console/lib/api-gateway/secrets/key-vault-writer.ts`
+- `apps/fiab-console/lib/api-gateway/keyvault/key-vault-writer.ts` (moved from secrets/ by operator decision 2026-12-19; the auto-mode guard denies writes under **/secrets/**)
 - `apps/fiab-console/lib/api-gateway/policy/backend-keys.ts`
 - `apps/fiab-console/app/api/admin/api-gateway/endpoints/**`
 - `apps/fiab-console/app/admin/api-gateway/models/endpoints/**`
 - `apps/fiab-console/app/admin/api-gateway/models/register/**`
 - `apps/fiab-console/lib/azure/foundry-client.ts`
+- `apps/fiab-console/lib/nav/admin-sections.ts` (one nav entry, approved 2026-12-20)
 
 ## Must NOT touch
 - `lib/api-gateway/plan/**` and `lib/azure/apim-client.ts` (apigw-W02a): consume them, add no changes. If a needed function is missing, raise it on W02a before this PRP starts.
@@ -75,6 +77,7 @@ Exact repo-relative paths:
 1. Endpoint registry by resource id: pasted id, hosts observed as AI backends, per-subscription scan with partial-read detection; projects map to `account_scope`; overlap refusal; deployment sync (`2024-10-01`) into `observedModelDeployment`; removal guard.
 2. Runtime readiness by data actions: direct / inherited / narrower scope, three-valued conditions, deny assignments, network path; states and recommended roles.
 3. Models -> Endpoints tab with the Access card (guided empty state, no red first open).
+   - The readiness Fix-it is copy-az-command, not a one-click grant: the role assignment needs a permission only an operator holds (a disclosed auto-bind exception, auto-bind-by-default.md "Allowed").
 4. Key endpoints: URL registration with refusals; `credentialSecretUri` or pasted `apiKey` written once as `loom-apiplane-key-<resource>-<hex>` with tags, versionless identifier, 422 scrub; declared deployments (immutable); key check; `<backend>-key` named-value plan step with `keyVault.lastStatus` read-back; gateway identity Secrets User readiness; Replace API key; Register -> "Azure AI with an API key" tab.
 5. Tests per Acceptance criteria; mutation arms in a sandbox copy.
 6. Commercial live receipt (G1 walk with real data).
@@ -121,5 +124,5 @@ Report merged-not-deployed.
 ## Execution state
 | Item | Status | Branch | Model | Evidence | Updated |
 |---|---|---|---|---|---|
-| W2-3 endpoint registry + readiness | todo | | sonnet | | 2026-11-14 |
-| W2-4 key-authenticated endpoints | todo | | sonnet | | 2026-11-14 |
+| W2-3 endpoint registry + readiness | in-review | feat/apigw-w02b-endpoints | sonnet | PR #5842; observed-backend host candidates and endpoint classification-store registration not done (see PR) | 2026-12-19 |
+| W2-4 key-authenticated endpoints | todo | | sonnet | follow-up lane after W2-3 merges (not in PR #5842); writer path moved by OPERATOR DECISION 2026-12-19 | 2026-12-19 |
