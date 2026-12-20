@@ -173,7 +173,7 @@ Follow-ups: a reserved partition-name deny list; an ensureRole interruption test
 
 | Item | Status | Branch | Notes |
 |---|---|---|---|
-| W2-5 sidecar wiring | review | feat/lhds-w2-5-scrubber-sidecar | Code and unit tests only; merged is not deployed. The live sentinel receipt below is OWED, not claimed. |
+| W2-5 sidecar wiring | review | feat/lhds-w2-5-scrubber-sidecar | PR #5869. Code and unit tests only; merged is not deployed. The live sentinel receipt below is OWED, not claimed. |
 
 Design (operator transport decision 2026-12-20: no unscrubbed PHI on node disk). The engine logs through logback to a named pipe (FIFO) on a `medium: Memory` emptyDir; `loom-health-scrubber --input <fifo>` is the only reader and its stdout is the only log stream the cluster sees. The distroless engine image cannot create a FIFO, so an init container running the scrubber image (`mkfifo -m 0600`) does. The engine config is `apps/loom-health-fhir/config/logback-loom.xml` (no console appender; async appender with `neverBlock`), selected by `LOGGING_CONFIG`. The scrubber image reference comes from `LOOM_HEALTH_CP_SCRUBBER_IMAGE` (digest-pinned); without it the host refuses to apply an engine (`scrubber_image_missing`). The scrubber image and the wiring version are hashed into every engine revision, so the drift reconciler rolls every engine once.
 
