@@ -93,8 +93,8 @@ Read PRPs/backlog/governance-autopilot/PRP.md, DESIGN.md s5.5 and W0-RECEIPT.md 
 ## Execution state
 | Item | Status | Branch | Model | Evidence | Updated |
 |------|--------|--------|-------|----------|---------|
-| W4-1 purview-client scan functions (additive) | todo | | sonnet | | |
-| W4-2 scan create/run/schedule/read-back | todo | | sonnet | | |
-| W4-3 failure classes + bounded retry | todo | | sonnet | | |
-| W4-4 cost guard + pause skip | todo | | sonnet | | |
-| W4-5 JobKind + live receipt | todo | | sonnet | | |
+| W4-1 purview-client scan functions (additive) | review | feat/gov-w4-scan-orchestration | sonnet | descoped from purview-client.ts (size-frozen): scans/scan-rest.ts reuses its exports | 2026-12-19 |
+| W4-2 scan create/run/schedule/read-back | review | feat/gov-w4-scan-orchestration | sonnet | scans/run-scan.ts + tests | 2026-12-19 |
+| W4-3 failure classes + bounded retry | review | feat/gov-w4-scan-orchestration | sonnet | classify.ts, retry.ts + tests | 2026-12-19 |
+| W4-4 cost guard + pause skip | review | feat/gov-w4-scan-orchestration | sonnet | cost-guard.ts; paused-skip mutation RED | 2026-12-19 |
+| W4-5 JobKind + live receipt | in-progress | feat/gov-w4-scan-orchestration | sonnet | JobKind dispatch done; union widening in scheduler-store.ts is out of Owns; live receipt pending W3 | 2026-12-19 |
