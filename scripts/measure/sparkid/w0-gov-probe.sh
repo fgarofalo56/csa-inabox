@@ -108,7 +108,13 @@ uami_token() {
 # http <method> <url> <token> [extra curl args...]: prints the status code; body in $OUT/body.txt. 000 = no HTTP answer.
 http() {
   local m="$1" u="$2" t="$3"; shift 3
-  curl -sS -o "$OUT/body.txt" -w '%{http_code}' -X "$m" -H "Authorization: Bearer $t" -H "x-ms-version: 2021-08-06" "$@" "$u" 2> "$OUT/curl.err" || echo "[spark-id-w0] curl exited non-zero for $m (HTTP code above is 000 if no answer): $(head -n 1 "$OUT/curl.err")" >&2
+  local code rc
+  code="$(curl -sS -o "$OUT/body.txt" -w '%{http_code}' -X "$m" -H "Authorization: Bearer $t" -H "x-ms-version: 2021-08-06" "$@" "$u" 2> "$OUT/curl.err")"; rc=$?
+  if [[ $rc -ne 0 ]]; then
+    echo "[spark-id-w0] curl exit $rc for $m (no HTTP answer is reported as 000): $(head -n 1 "$OUT/curl.err")" >&2
+    [[ -n "$code" ]] || code=000
+  fi
+  echo "$code"
 }
 
 # wait_code <label> <expected> <timeout-s> <method> <url> <tokenfn-args...>: poll until expected status (RBAC propagation).
