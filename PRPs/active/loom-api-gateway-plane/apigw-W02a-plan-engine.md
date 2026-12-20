@@ -132,5 +132,5 @@ mutation receipts per TEST-STRATEGY section 1 in a sandbox copy. Report merged-n
 ## Execution state
 | Item | Status | Branch | Model | Evidence | Updated |
 |---|---|---|---|---|---|
-| W2-1 engine design + core | in-review | feat/apigw-w02a-plan-engine | sonnet | design note in plan/plan.ts; vitest 68 pass; mutation arms RED; live Commercial apply refusal (step 6) owed | 2026-12-19 |
-| W2-2 shapes + renderers | in-review | feat/apigw-w02a-plan-engine | sonnet | shapes, assessDeployment, publication renderers; per-cloud live receipts owed | 2026-12-19 |
+| W2-1 engine design + core | merged | feat/apigw-w02a-plan-engine | sonnet | merged, not deployed; live receipt owed: a Commercial apply (with a pre-created product) and GCC-High (#5834, squash 3e447efd4). Design note in plan/plan.ts; vitest 68 pass; mutation arms RED. Follow-ups #5837 #5838 #5839. The plan APIM functions live in `lib/api-gateway/plan/apim-plan-client.ts` (that module and apim-client import each other) | 2026-12-19 |
+| W2-2 shapes + renderers | merged | feat/apigw-w02a-plan-engine | sonnet | merged, not deployed; live receipt owed: a Commercial apply (with a pre-created product) and GCC-High (#5834, squash 3e447efd4). Shapes, assessDeployment, publication renderers. Follow-ups #5837 #5838 #5839 | 2026-12-19 |

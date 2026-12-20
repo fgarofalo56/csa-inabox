@@ -97,7 +97,7 @@ Start with the SBOM claim vs `build-fiab-images-acr-tasks.yml`, then W2-2 and W2
 
 | Item | Status | Branch | Model | Evidence | Updated |
 |---|---|---|---|---|---|
-| W2-1 HAPI image + plugin skeleton + baked US Core | merged | feat/lhds-w2-1-hapi-image | sonnet | #5290 = ea1a38d72, merged, not deployed; docs #5292 open; SBOM + cosign UNVERIFIED | 2026-11-14 |
+| W2-1 HAPI image + plugin skeleton + baked US Core | merged | feat/lhds-w2-1-hapi-image | sonnet | #5290 = ea1a38d72, merged, not deployed; docs #5292 MERGED; cosign VERIFIED live (deploy-health 45826171054); SBOM still unverified (see Remaining) | 2026-11-14 |
 | W2-2 engine config per tenant | in-progress | feat/lhds-w2-2a-engine-config | sonnet | Split 2026-11-16. **W2-2a** (config + `fhir-tenant.*` jobs, no bicep) #5338 = `e80d46342`, merged, not deployed: 38 job tests; a local HAPI 8.12 + PG16 probe passed (50 parallel conditional creates gave 1, RI rejects 400/409, history SELECTs bounded); 7 job mutations RED; C6 is a disclosed blind arm for `conditional_create_duplicate_identifiers_enabled`. CodeQL #1436 dismissed by the operator as a false positive (sha256 over config naming a KV secret). **W2-2b re-planned 2026-11-21 (#5422; operator decisions there): it jumped the bicep slot ahead of apim-WA.**
 - The CP drives the private stamp AKS through ARM runCommand. That runs kubectl as the CALLER (measured), so the CP holds an `edit` RoleBinding in `loom-health`.
 - PostgreSQL is Entra-only, so HAPI uses per-tenant workload identity. The KV secret `t-<slug>-fhir-db` and the password role are DROPPED.
@@ -157,3 +157,13 @@ The loom-health-cp vitest suite is green locally (579). It runs in no CI (#5396)
 Follow-ups: a reserved partition-name deny list; an ensureRole interruption test. | 2026-11-24 |
 | W2-3 PDP + audit interceptors | merged | feat/lhds-w2-3-interceptors | sonnet | #5310 = `da67b2691`, merged, not deployed (wired into an engine only by W2-2). Two review rounds: an update-over-existing bypass was found and fixed, and the plugin CI lane `health-fhir-plugin-test.yml` was added (125 mvn tests). Built against the frozen contract ahead of W2-2; the assumptions are in the PR body. Follow-ups #5316, including the real-JPA hook receipt. 2026-11-16: #5337 = `ecc04ce52` merged, not deployed. Bundle.total is kept only for unconstrained wildcard read scopes. Audit gets a sink-failure counter + an alert, DSYNC, returned/hidden patient ids, and an XFF trusted only from `LOOM_HEALTH_TRUSTED_PROXIES`. The image-contract test is fixed. 138 mvn tests; 8 mutations RED. Remainders: typed `_getpages` is still denied; no real-OPA test yet (#5340). **Operator decision 2026-11-16: audit FAILS CLOSED before real PHI** (#5339); today it is fail-open + alerted, shipped in #5310. | 2026-11-17 |
 | W2-5 log scrubber + sentinel | merged | feat/lhds-w2-5-scrubber | sonnet | #5312 = `ea0098278`, merged, not deployed. Real-HAPI capture fixture; the sentinel is visible unscrubbed in 4 channels and absent after scrubbing (22 tests). Image producer row added. The sidecar wiring beside the engine is NOT built (README). | 2026-11-15 |
+
+## Remaining (measured 2026-12-19)
+
+- SBOM: the README claims one but no per-image step exists.
+- W2-5 scrubber sidecar wiring plus a live sentinel receipt.
+- The negative cross-namespace NetworkPolicy check.
+- The reserved partition-name deny list.
+- The ensureRole interruption test.
+- #5458 (lease vs maxReplicas).
+- #5233 and #5241 are Gov umbrella issues.

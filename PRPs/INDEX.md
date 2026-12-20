@@ -112,6 +112,7 @@
 | [ib-10-deploy-workflows](backlog/issue-batches/ib-10-deploy-workflows.md) | P2 | 110 | - | - | opus / sonnet | required |
 | [ib-11-bicep-autobind-env](backlog/issue-batches/ib-11-bicep-autobind-env.md) | P2 | 111 | - | - | opus / sonnet | required |
 | [ib-12-lakehouse-routes](backlog/issue-batches/ib-12-lakehouse-routes.md) | P2 | 112 | - | - | opus / sonnet | required |
+| [ib-13-git-pat-key-vault-secret](backlog/issue-batches/ib-13-git-pat-key-vault-secret.md) | P2 | 113 | - | - | opus / sonnet | required |
 
 ## Blocked
 
