@@ -31,8 +31,9 @@ CAP_USD = 25.0
 ASSUMED_USD_PER_VCORE_HOUR = 0.30
 FIXED_OTHER_USD = 1.0  # storage, transactions, federated token calls: pennies; 1.0 is headroom
 POOL_NODES = 3  # Synapse minimum for a Spark pool
+POOL_NODE_SIZE = "Small"
 POOL_NODE_VCORES = 4  # "Small"
-JOB_HOURS = 1.25  # the probe job's timeout-minutes (75)
+JOB_HOURS = 2.0  # the probe job timeout-minutes (120); a test ties the two together
 
 ARM_CONDITION_MAX = 8192  # measured on Commercial: ARM error "Condition length cannot exceed '8192'"
 
@@ -111,9 +112,12 @@ def main(argv: list[str]) -> int:
     r.add_argument("--prefix", default="lakehouses/ws-")
     sub.add_parser("length")
     t = sub.add_parser("cost")
-    t.add_argument("--nodes", type=int, required=True)
-    t.add_argument("--vcores", type=int, required=True)
-    t.add_argument("--hours", type=float, required=True)
+    t.add_argument("--pinned", action="store_true", help="use POOL_NODES, POOL_NODE_VCORES, JOB_HOURS")
+    t.add_argument("--nodes", type=int)
+    t.add_argument("--vcores", type=int)
+    t.add_argument("--hours", type=float)
+    ps = sub.add_parser("pool-shape")
+    ps.add_argument("field", choices=["size", "count"])
     g = sub.add_parser("rg-guard")
     g.add_argument("name")
     a = ap.parse_args(argv)
@@ -139,11 +143,20 @@ def main(argv: list[str]) -> int:
         print(len(sys.stdin.read().rstrip("\n")))
         return 0
     if a.cmd == "cost":
-        est = cost_estimate(a.nodes, a.vcores, a.hours)
+        if a.pinned:
+            est = cost_estimate(POOL_NODES, POOL_NODE_VCORES, JOB_HOURS)
+        elif a.nodes is None or a.vcores is None or a.hours is None:
+            print("cost: give --pinned or all of --nodes --vcores --hours", file=sys.stderr)
+            return 2
+        else:
+            est = cost_estimate(a.nodes, a.vcores, a.hours)
         print(f"{est:.2f}")
         if est > CAP_USD:
             print(f"cost: estimate USD {est:.2f} exceeds the cap USD {CAP_USD:.2f}", file=sys.stderr)
             return 1
+        return 0
+    if a.cmd == "pool-shape":
+        print(POOL_NODE_SIZE if a.field == "size" else POOL_NODES)
         return 0
     if a.cmd == "rg-guard":
         if a.name != SANDBOX_RG:

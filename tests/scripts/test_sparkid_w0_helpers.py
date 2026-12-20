@@ -55,11 +55,11 @@ def test_rg_guard_accepts_only_the_literal_name() -> None:
 
 def test_cost_guard_passes_pinned_shape_and_fails_a_bigger_one() -> None:
     pinned = h.cost_estimate(h.POOL_NODES, h.POOL_NODE_VCORES, h.JOB_HOURS)
-    assert pinned == 5.5  # 3*4*1.25*0.30 + 1.0; breaks if a constant moves
-    assert h.main(["cost", "--nodes", "3", "--vcores", "4", "--hours", "1.25"]) == 0
-    # 30 Small nodes for the same window is 55.0 > 25: the guard must say no.
-    assert h.main(["cost", "--nodes", "30", "--vcores", "4", "--hours", "1.25"]) == 1
-    assert h.cost_estimate(30, 4, 1.25) > h.CAP_USD
+    assert pinned == 8.2  # 3*4*2.0*0.30 + 1.0; breaks if a constant moves
+    assert h.main(["cost", "--nodes", "3", "--vcores", "4", "--hours", "2.0"]) == 0
+    # 30 Small nodes for the same window is 73.0 > 25: the guard must say no.
+    assert h.main(["cost", "--nodes", "30", "--vcores", "4", "--hours", "2.0"]) == 1
+    assert h.cost_estimate(30, 4, 2.0) > h.CAP_USD
 
 
 def test_condition_final_shape_has_list_guard_and_move_clause() -> None:
@@ -182,3 +182,30 @@ def test_teardown_exists_false_is_a_clean_readback(tmp_path: Path) -> None:
     assert rc == 0
     assert "group delete" not in calls
     assert f"group exists -n {h.SANDBOX_RG}" in calls
+
+
+# ---- coupling: the cap check and the real pool/job cannot drift apart ------------------------------
+
+import re  # noqa: E402
+
+_YML = _PATH.parents[3] / ".github" / "workflows" / "spark-id-w00-gov-probe.yml"
+
+
+def test_pool_create_takes_its_shape_from_the_helper_constants() -> None:
+    # Breaks if someone writes a literal `--node-count 5` into the script: the cap check
+    # (`cost --pinned`) would still price POOL_NODES and the real pool would be bigger.
+    src = _SH.read_text(encoding="utf-8")
+    line = next(ln for ln in src.splitlines() if "--node-count" in ln)
+    assert '--node-count "$(pool_shape count)"' in line
+    assert '--node-size "$(pool_shape size)"' in line
+    assert not re.search(r"--node-count\s+\d", src)
+    assert not re.search(r"--hours\s+[\d.]+", src)  # cap check must use --pinned, not a literal window
+    assert h.main(["pool-shape", "count"]) == 0
+
+
+def test_job_timeout_equals_the_hours_the_cost_model_prices() -> None:
+    # Breaks if the workflow timeout is raised without JOB_HOURS (or the reverse): the estimate would price a different window.
+    m = re.search(r"^\s+timeout-minutes:\s*(\d+)\s+#\s*w0_helpers", _YML.read_text(encoding="utf-8"), re.M)
+    assert m is not None
+    assert int(m.group(1)) == round(h.JOB_HOURS * 60)
+    assert h.cost_estimate(h.POOL_NODES, h.POOL_NODE_VCORES, h.JOB_HOURS) <= h.CAP_USD

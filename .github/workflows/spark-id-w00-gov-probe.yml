@@ -21,9 +21,9 @@ name: spark-id-w00-gov-probe
 # token. The resulting token is an Entra token for the UAMI's principal, but it is NOT an IMDS token. If a
 # Gov region refuses federated credentials on a UAMI the affected cells say not-measured with that reason.
 #
-# COST. Pinned shape, no input widens it: Small x3 nodes (12 vCores), auto-pause 5 min, job timeout 75 min.
-# Worst case = 12 vCores x 1.25 h x USD 0.30 (ASSUMED rate, about double the Commercial list price, not a
-# Gov price reading) + USD 1.00 other = USD 5.50, against the USD 25 cap. `preflight` runs that arithmetic
+# COST. Pinned shape, no input widens it: Small x3 nodes (12 vCores), auto-pause 5 min, job timeout 120 min.
+# Worst case = 12 vCores x 2 h x USD 0.30 (ASSUMED rate, about double the Commercial list price, not a
+# Gov price reading) + USD 1.00 other = USD 8.20, against the USD 25 cap. `preflight` runs that arithmetic
 # (scripts/measure/sparkid/w0_helpers.py cost) and refuses to create anything if it exceeds the cap; a test
 # pins that a 30-node pool fails it.
 #
@@ -107,7 +107,7 @@ jobs:
     name: Sandbox, measure, tear down (one approval)
     needs: [precheck]
     runs-on: ubuntu-latest
-    timeout-minutes: 75   # JOB_HOURS 1.25 in w0_helpers.py is derived from this; a test-free coupling, keep them equal
+    timeout-minutes: 120   # w0_helpers.JOB_HOURS = this / 60; tests/scripts/test_sparkid_w0_helpers.py fails if they differ
     environment: gcc-high-deploy   # manual approval, as apiplane-w0-gov-probe.yml
     permissions:
       contents: read

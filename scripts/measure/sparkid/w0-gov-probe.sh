@@ -57,6 +57,7 @@ run_az() {
       say "$label: transient failure (stderr matched a transient pattern), retry $try of 2 after $((try*15))s"
       sleep $((try*15)); try=$((try+1)); continue
     fi
+    cp "$err" "$OUT/last-err.txt"; LAST_CLASS="$cls"
     echo "::error::$label failed. class=$cls (from pattern match on stderr, not a verified cause). first stderr lines, GUIDs redacted:" >&2
     head -n 8 "$err" | redact >&2
     case "$cls" in
@@ -68,6 +69,8 @@ run_az() {
     rm -f "$err"; return 1
   done
 }
+
+pool_shape() { "${PY[@]}" pool-shape "$1"; }
 
 guard_rg() { "${PY[@]}" rg-guard "$1" || { echo "::error::refusing resource group '$1': only '$RG' may be created or deleted by this probe" >&2; exit 1; }; }
 
@@ -98,7 +101,7 @@ uami_token() {
     fi
     echo "::error::az login as $name failed; stderr (redacted): $(head -n 4 "$OUT/login.err" | redact | tr '\n' ' ')" >&2; return 1
   done
-  echo "::error::federated credential for $name still rejected after 10 attempts / 5 min (last stderr matched the not-yet-visible pattern); is federated identity credential supported for UAMIs in this Gov region? Not verified." >&2
+  echo "::error::federated credential for $name still rejected after 10 attempts / 5 min (last stderr matched the not-yet-visible pattern); whether federated credentials on UAMIs work in this Gov region is not established." >&2
   return 1
 }
 
@@ -124,7 +127,7 @@ SP_STORAGE_RES="https://storage.azure.com/"
 
 # ---- subcommands ----------------------------------------------------------------------------
 cmd_plan() {
-  local est; est="$("${PY[@]}" cost --nodes 3 --vcores 4 --hours 1.25)" || { echo "::error::cost shape exceeds the cap" >&2; exit 1; }
+  local est; est="$("${PY[@]}" cost --pinned)" || { echo "::error::cost shape exceeds the cap" >&2; exit 1; }
   cat <<EOF
 PLAN (no Azure call is made by this subcommand)
   sandbox RG        : $RG  (location $LOC, tags delete-by=<+7d> purpose=$PURPOSE)
@@ -140,7 +143,7 @@ EOF
 
 cmd_preflight() {
   local rp state
-  "${PY[@]}" cost --nodes 3 --vcores 4 --hours 1.25 >/dev/null || { echo "::error::cost estimate above cap; refusing to create anything" >&2; exit 1; }
+  "${PY[@]}" cost --pinned >/dev/null || { echo "::error::cost estimate above cap; refusing to create anything" >&2; exit 1; }
   for rp in Microsoft.Synapse Microsoft.Storage Microsoft.ManagedIdentity Microsoft.Authorization; do
     state="$(run_az "provider show $rp" az provider show -n "$rp" --query registrationState -o tsv)" || exit 1
     [[ "$state" == Registered ]] || { echo "::error::resource provider $rp is '$state' on the Gov subscription. remediation: az provider register -n $rp (operator or a registration workflow), then dispatch again. Nothing was created." >&2; exit 1; }
@@ -165,7 +168,7 @@ cmd_setup() {
     put "CID_$n" "$(jq -r .clientId <<<"$out")"; put "PID_$n" "$(jq -r .principalId <<<"$out")"
     run_az "federated credential $n" az identity federated-credential create --identity-name "$n" -g "$RG" -n gh-actions \
       --issuer https://token.actions.githubusercontent.com --subject "repo:${GITHUB_REPOSITORY}:environment:gcc-high-deploy" \
-      --audiences api://AzureADTokenExchangeUS -o none || { nm 1 "federated identity credential could not be created for a UAMI in this Gov region; see the error above"; exit 1; }
+      --audiences api://AzureADTokenExchangeUS -o none || { nm 1 "federated identity credential create failed (class printed above); whether Gov supports it for UAMIs is not established by this run"; exit 1; }
   done
   local acct ws
   acct="sparkidw0$(openssl rand -hex 5)"; ws="sparkidw0ws$(openssl rand -hex 4)"
@@ -198,7 +201,7 @@ cmd_setup() {
   run_az "synapse firewall" az synapse workspace firewall-rule create -g "$RG" --workspace-name "$ws" -n runner --start-ip-address "$ip" --end-ip-address "$ip" -o none || exit 1
   # Pinned cost shape: Small x3, auto-pause 5 min. Nothing here is tunable by input.
   run_az "spark pool create" az synapse spark pool create --workspace-name "$ws" -n "$WS_POOL" --resource-group "$RG" \
-    --node-size Small --node-count 3 --enable-auto-pause true --delay 5 --spark-version 3.4 -o none || { nm 1 "spark pool could not be created (Spark 3.4 / Small x3 in $LOC; class printed above)"; exit 1; }
+    --node-size "$(pool_shape size)" --node-count "$(pool_shape count)" --enable-auto-pause true --delay 5 --spark-version 3.4 -o none || { nm 1 "spark pool could not be created (Spark 3.4 / Small x3 in $LOC; class printed above)"; exit 1; }
   run_az "synapse compute operator" az synapse role assignment create --workspace-name "$ws" --role "Synapse Compute Operator" \
     --assignee-object-id "$(get PID_uami-ws-a)" --assignee-principal-type ServicePrincipal --scope "workspaces/$ws/bigDataPools/$WS_POOL" -o none || exit 1
   # uami-ws-a: ABAC-conditioned Contributor (root rootA, container lake) + container-scope Contributor on synapse (Commercial finding)
@@ -206,6 +209,9 @@ cmd_setup() {
   run_az "abac grant uami-ws-a" az role assignment create --assignee-object-id "$(get PID_uami-ws-a)" --assignee-principal-type ServicePrincipal \
     --role "Storage Blob Data Contributor" --scope "$acct_id" --condition "$cond" --condition-version 2.0 -o none
   local rc=$?; put ABAC_GRANT_RC "$rc"
+  if [[ $rc -ne 0 ]]; then
+    if grep -qiE "condition|InvalidRoleAssignment|not referenced in role" "$OUT/last-err.txt"; then put ABAC_GRANT_REJECTION condition; else put ABAC_GRANT_REJECTION "other:${LAST_CLASS:-unknown}"; fi
+  fi
   run_az "synapse container grant uami-ws-a" az role assignment create --assignee-object-id "$(get PID_uami-ws-a)" --assignee-principal-type ServicePrincipal \
     --role "Storage Blob Data Contributor" --scope "$acct_id/blobServices/default/containers/synapse" -o none || exit 1
   # seed with the SP (Blob Data Owner)
@@ -255,9 +261,13 @@ cmd_m4() {
 cmd_m6m5() {
   local dfs; dfs="$(acct_dfs)"; local c
   if [[ "$(get PNA)" != Enabled ]]; then
-    nm 5 "storage publicNetworkAccess reads back '$(get PNA)' (set to Enabled in the create call); the runner cannot reach the data plane"; nm 6 "same: data plane unreachable from the runner"; return 0
+    nm 5 "storage publicNetworkAccess read back '$(get PNA)' after being set to Enabled; data-plane reachability from the runner was not tested"; nm 6 "same: publicNetworkAccess read back '$(get PNA)', data-plane reachability not tested"; return 0
   fi
-  [[ "$(get ABAC_GRANT_RC)" == 0 ]] || { emit 6 measured '{"abacAvailable":"n","evidence":"ARM did not accept the conditioned role assignment (setup step failed; see log)"}'; nm 5 "no conditioned assignment exists"; return 0; }
+  if [[ "$(get ABAC_GRANT_RC)" != 0 ]]; then
+    if [[ "$(get ABAC_GRANT_REJECTION)" == condition ]]; then emit 6 measured '{"abacAvailable":"n","evidence":"ARM rejected the conditioned role assignment and the stderr matched a condition/role-assignment pattern (see log)"}'
+    else nm 6 "conditioned role assignment failed with $(get ABAC_GRANT_REJECTION), not an ABAC rejection pattern; availability not established"; fi
+    nm 5 "no conditioned assignment exists"; return 0
+  fi
   # positive control: in-root read must become 200 (propagation), else every denial below proves nothing
   c="$(wait_code "control in-root read" 200 420 GET "$dfs/lake/rootA/seed.txt" uami-ws-a "$SP_STORAGE_RES")"; local rc=$?
   if [[ $rc -ne 0 ]]; then
@@ -391,9 +401,9 @@ PYEOF
 cmd_teardown() {
   guard_rg "$RG"
   local ex i tag
-  ex="$(az group exists -n "$RG" 2> "$OUT/td.err")" || { echo "::error::cannot read 'az group exists' (stderr: $(head -n 2 "$OUT/td.err" | redact | tr '\n' ' ')). The sandbox state is UNKNOWN; a run that cannot confirm teardown fails." >&2; exit 1; }
+  ex="$(run_az "group exists" az group exists -n "$RG")" || { echo "::error::cannot read 'az group exists' after retries. The sandbox state is UNKNOWN; a run that cannot confirm teardown fails." >&2; exit 1; }
   if [[ "$ex" == false ]]; then say "TEARDOWN-READBACK az group exists = false (nothing to delete)"; echo "SPARKID-W0-TEARDOWN exists=false"; return 0; fi
-  tag="$(az group show -n "$RG" --query 'tags.purpose' -o tsv 2> "$OUT/td.err")" || { echo "::error::cannot read the tags of $RG (stderr: $(head -n 2 "$OUT/td.err" | redact | tr '\n' ' ')); refusing to delete without the purpose tag" >&2; exit 1; }
+  tag="$(run_az "group show tags" az group show -n "$RG" --query tags.purpose -o tsv)" || { echo "::error::cannot read the tags of $RG after retries; refusing to delete without the purpose tag" >&2; exit 1; }
   if [[ "$tag" != "$PURPOSE" ]]; then echo "::error::$RG exists but its purpose tag reads '$tag', not '$PURPOSE'. Refusing to delete a group this probe cannot show it created. Operator action needed." >&2; exit 1; fi
   for i in 1 2 3; do
     if az group delete -n "$RG" --yes --no-wait 2> "$OUT/td.err"; then break; fi
@@ -402,7 +412,7 @@ cmd_teardown() {
   done
   local start=$SECONDS
   while (( SECONDS - start < 2400 )); do
-    ex="$(az group exists -n "$RG" 2> "$OUT/td.err")" || ex=unknown
+    ex="$(run_az "group exists (poll)" az group exists -n "$RG")" || ex=unknown
     [[ "$ex" == false ]] && { say "TEARDOWN-READBACK az group exists = false after $((SECONDS-start))s"; echo "SPARKID-W0-TEARDOWN exists=false seconds=$((SECONDS-start))"; return 0; }
     sleep 30
   done
