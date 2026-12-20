@@ -13,6 +13,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import {
   assertSecretReadAllowed,
   isReservedPlatformSecret,
+  isOtherFeatureMintedSecret,
   KeyVaultSecretPolicyError,
   KV_SECRET_PURPOSES,
   type KvSecretPurpose,
@@ -168,5 +169,13 @@ describe('pipeline parameters cannot dereference a platform credential', () => {
   });
   it('allows an operator-created pipeline secret', () => {
     expect(() => assertSecretReadAllowed('contoso-pipeline-sas', 'pipeline-parameter')).not.toThrow();
+  });
+});
+
+describe('isOtherFeatureMintedSecret', () => {
+  it('is true inside another feature name-space and false outside (loom-conn- yes, loom-apiplane-ref- no)', () => {
+    expect(isOtherFeatureMintedSecret('loom-conn-1234')).toBe(true);
+    expect(isOtherFeatureMintedSecret('LOOM-GIT-ws-pat')).toBe(true);
+    expect(isOtherFeatureMintedSecret('loom-apiplane-ref-myaoai')).toBe(false);
   });
 });

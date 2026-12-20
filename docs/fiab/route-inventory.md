@@ -13,11 +13,11 @@ verdict is DERIVED, not name-matched — see "How the owner column is decided".
 
 | Metric | Count |
 | --- | ---: |
-| Total routes | 1732 |
+| Total routes | 1734 |
 | Public (no session) | 60 |
 | Session-only | 617 |
 | Owner-scoped | 708 |
-| Admin | 347 |
+| Admin | 349 |
 | Unknown (generator fails) | 0 |
 | Gated (backend config) | 505 |
 | Areas | 122 |
@@ -197,10 +197,12 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `admin/access-requests/route.ts` | GET | admin |  | Cosmos |
 | `admin/agent-quality/eval-alert/route.ts` | GET POST DELETE | admin | ● | ARM, Azure Monitor |
 | `admin/agent-quality/route.ts` | GET | admin | ● | AI Foundry, Cosmos |
+| `admin/api-gateway/endpoints/[id]/key/route.ts` | GET POST | admin |  | Azure RBAC, Cosmos, Key Vault |
 | `admin/api-gateway/endpoints/[id]/readiness/route.ts` | GET | admin |  | ARM, Azure AI Services, Azure RBAC, Cosmos |
-| `admin/api-gateway/endpoints/[id]/route.ts` | GET DELETE | admin |  | ARM, Cosmos |
+| `admin/api-gateway/endpoints/[id]/route.ts` | GET DELETE | admin |  | ARM, Cosmos, Key Vault |
 | `admin/api-gateway/endpoints/[id]/sync/route.ts` | POST | admin |  | ARM, Cosmos |
 | `admin/api-gateway/endpoints/candidates/route.ts` | GET | admin |  | AI Foundry, ARM, Azure AI Services, Azure OpenAI, Cosmos |
+| `admin/api-gateway/endpoints/key/route.ts` | POST | admin |  | AI Foundry, Azure AI Services, Azure OpenAI, Cosmos, Key Vault |
 | `admin/api-gateway/endpoints/route.ts` | GET POST | admin |  | AI Foundry, ARM, Azure AI Services, Azure OpenAI, Cosmos |
 | `admin/api-gateway/environments/[key]/route.ts` | PUT DELETE | admin |  | Cosmos |
 | `admin/api-gateway/environments/findings/route.ts` | GET | admin |  | Cosmos |
@@ -2588,7 +2590,7 @@ silently downgrading the route.
 
 ## Backend signals (derived)
 
-480 module(s) ORIGINATE a backend label — the derivation read an
+482 module(s) ORIGINATE a backend label — the derivation read an
 Azure identifier out of them. Every other route/module below inherits through the
 call graph. Nothing in this section is a Loom module name someone typed: the
 modules are derived, and only the Microsoft-owned identifier vocabulary is seeded.
@@ -2824,6 +2826,7 @@ caps the NUMBER of cuts at three; it does not bound what one cut can hide.
 
 | Module | Backends |
 | --- | --- |
+| `apps/fiab-console/app/admin/api-gateway/models/register/page.tsx` | AI Foundry, Azure AI Services, Azure OpenAI |
 | `apps/fiab-console/app/admin/api-gateway/register-dialog.tsx` | APIM |
 | `apps/fiab-console/app/admin/capacity/page.tsx` | Power BI |
 | `apps/fiab-console/app/admin/migrate/page.tsx` | Key Vault |
@@ -2949,6 +2952,7 @@ caps the NUMBER of cuts at three; it does not bound what one cut can hide.
 | `apps/fiab-console/lib/api-gateway/registry/discovery/scan.ts` | APIM |
 | `apps/fiab-console/lib/api-gateway/registry/endpoints.ts` | AI Foundry, Azure AI Services, Azure OpenAI |
 | `apps/fiab-console/lib/api-gateway/registry/gateway-service.ts` | APIM |
+| `apps/fiab-console/lib/api-gateway/registry/key-endpoints.ts` | AI Foundry, Azure AI Services, Azure OpenAI, Key Vault |
 | `apps/fiab-console/lib/api-gateway/registry/preflight.ts` | APIM, Azure RBAC |
 | `apps/fiab-console/lib/api-gateway/registry/readiness.ts` | Azure AI Services, Azure RBAC, Key Vault |
 | `apps/fiab-console/lib/api-gateway/registry/resource-id.ts` | APIM |

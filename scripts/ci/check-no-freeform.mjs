@@ -2494,6 +2494,19 @@ export const ACCEPTED = [
       'origin declaration as apim-backends-pane.tsx, reached from the explorer instead of the pane.',
   },
   {
+    file: 'apps/fiab-console/app/admin/api-gateway/models/register/register-view.tsx',
+    sites: 4,
+    kind: 'byo',
+    ref: 'auto-bind-by-default.md §Allowed',
+    why:
+      'Key-authenticated model endpoint registration (apigw W2-4). The API key value (register and Replace ' +
+      'API key password fields) is BYO: a credential issued by the endpoint owner, inherently free-form, ' +
+      'sent once to the server, written to Key Vault and never stored or shown again. The endpoint URL is ' +
+      'the external Azure AI host the key belongs to, which no discovery call can know. The Key Vault ' +
+      'secret URI (restricted to loom-apiplane-ref-* names in the environment vault) is improvable to a ' +
+      'picker and is tracked in #5852.',
+  },
+  {
     file: 'apps/fiab-console/lib/components/marketplace/api-marketplace.tsx',
     sites: 1,
     kind: 'byo',

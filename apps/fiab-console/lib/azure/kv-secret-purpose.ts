@@ -220,6 +220,12 @@ function envAllowedNamesFor(purpose: KvSecretPurpose): string[] {
   return out;
 }
 
+/** True when `name` sits in another feature's Loom-minted name-space (connections, git, shortcuts). */
+export function isOtherFeatureMintedSecret(name: string): boolean {
+  const n = (name || '').trim().toLowerCase();
+  return Object.values(MINTED_NAMESPACES).some((prefixes) => prefixes.some((p) => n.startsWith(p)));
+}
+
 /** True when `name` is a platform-reserved credential (never user-readable). */
 export function isReservedPlatformSecret(name: string): boolean {
   const n = (name || '').trim().toLowerCase();

@@ -35,6 +35,7 @@ Each criterion names the value or output that would make it fail.
 - [ ] Public network access disabled with no VNet path yields `networkUnreachable`; value that breaks it: a ready verdict.
 - [ ] A pasted API key never appears in any stored document, log line or error body, paired with: the secret identifier is stored and the named-value plan step references it; value that breaks it: the key text found in any of the three.
 - [ ] The Key Vault writer refuses to parse the vault write response; value that breaks it: a response body surfaced to the caller.
+- [ ] A referenced vault secret (`credentialSecretUri`) is accepted only when its name starts with `loom-apiplane-ref-` (explicit opt-in, orchestrator decision 2026-12-20); `loom-apiplane-key-` names, reserved and other features' secrets are refused; value that breaks it: a record created for `loom-cosmos-primary-key`.
 - [ ] Registration of a host outside `*.openai.azure.com`, `*.cognitiveservices.azure.com`, `*.services.ai.azure.com` is refused; value that breaks it: a record created for `example.com`.
 - [ ] Commercial receipt on the estate Foundry account quotes the verdict and the role; a key registration, publish, call and replace-key round trip is recorded (scratch publication deleted).
 
@@ -125,4 +126,4 @@ Report merged-not-deployed.
 | Item | Status | Branch | Model | Evidence | Updated |
 |---|---|---|---|---|---|
 | W2-3 endpoint registry + readiness | merged | feat/apigw-w02b-endpoints | sonnet | #5842 (02b6d3b2d), merged, not deployed; live receipt owed (readiness verdict + role quote on the estate Foundry account, Commercial + GCC-High). observed-backend host candidates and endpoint classification-store registration not done (see PR) | 2026-12-20 |
-| W2-4 key-authenticated endpoints | todo | | sonnet | follow-up lane after W2-3 merges (not in PR #5842); writer path moved by OPERATOR DECISION 2026-12-19 | 2026-12-19 |
+| W2-4 key-authenticated endpoints | review | feat/apigw-w02b-w24-key-endpoints | sonnet | #5847; merged-not-deployed until rolled; Commercial G1 walk + replace-key round trip owed (live receipt, GCC-High via Actions) | 2026-12-19 |
