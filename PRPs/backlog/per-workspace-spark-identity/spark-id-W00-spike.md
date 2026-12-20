@@ -107,3 +107,4 @@ Verdict: (b1) ABAC | (b2) ACL   Reason: ____
 | Item | Status | Branch | Model | Evidence | Updated |
 |---|---|---|---|---|---|
 | W00 | merged | spike/spark-identity-w00 | sonnet | #5850 (d104d3eda); merged, not deployed; live receipt owed: Commercial measured, verdict b1 (ABAC); GCC-High/IL5 half owed in the next Gov window | 2026-12-20 |
+| W00-gov | review | feat/spark-id-w00-gov-probe | sonnet | PR TBD: dispatch workflow `spark-id-w00-gov-probe.yml` built, NOT exercised; receipt owed: next Gov window dispatch (`gh workflow run spark-id-w00-gov-probe.yml -f dry_run=false`). GCC-High built-not-exercised; IL5/GCC not exercised | 2026-12-20 |
