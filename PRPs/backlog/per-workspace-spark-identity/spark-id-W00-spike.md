@@ -106,4 +106,4 @@ Verdict: (b1) ABAC | (b2) ACL   Reason: ____
 ## Execution state
 | Item | Status | Branch | Model | Evidence | Updated |
 |---|---|---|---|---|---|
-| W00 | review | spike/spark-identity-w00 | sonnet | PR #5850 (Commercial measured; Gov half pending) | 2026-12-20 |
+| W00 | merged | spike/spark-identity-w00 | sonnet | #5850 (d104d3eda); merged, not deployed; live receipt owed: Commercial measured, verdict b1 (ABAC); GCC-High/IL5 half owed in the next Gov window | 2026-12-20 |

@@ -95,9 +95,9 @@ Wave: 2 · Blocked-by: ib-03-no-freeform-pickers-a · Branch: fix/ib-04-no-freef
 ## Execution state
 | Item | Status | Branch | Model | Evidence | Updated |
 |------|--------|--------|-------|----------|---------|
-| #4854 | blocked | feat/ib-04-no-freeform-pickers-b | sonnet | agent denied read of the credentials route (credentials-path deny rule); delta_sharing store path not started | 2026-12-19 |
-| #3626 | review | feat/ib-04-no-freeform-pickers-b | sonnet | adf-runs route + Dropdown; baseline 109 to 108, floor 164 to 163 | 2026-12-19 |
-| #4039 | review | feat/ib-04-no-freeform-pickers-b | sonnet | R7/R8 already witnessed by #4347 (re-mutated, RED); R4 test added via fiber onClick, RED under mutation; shared harness not built | 2026-12-19 |
+| #4854 | blocked | feat/ib-04-no-freeform-pickers-b | sonnet | agent permission rule denies reads of app/api/lakehouse/shortcuts/credentials/route.ts; operator is adding an exception; delta_sharing store path not started. Follow-up #5858 | 2026-12-20 |
+| #3626 | merged | feat/ib-04-no-freeform-pickers-b | sonnet | #5848 (8313eb2bf); merged, not deployed; live receipt owed: adf-runs picker walk; baseline 109 to 108, floor 164 to 163 | 2026-12-20 |
+| #4039 | merged | feat/ib-04-no-freeform-pickers-b | sonnet | #5848 (8313eb2bf); merged, not deployed; live receipt owed: R4 submit-guard walk. R7/R8 already witnessed by #4347; R4 test RED under mutation; shared route-harness not built (acceptance met without it) | 2026-12-20 |
 
 Deferred candidates: none beyond those listed in `ib-03-no-freeform-pickers-a` (#3511, #3526, #3540, #3541, #3543, #3742, #4201, #4740: appear shipped on main, need live verification and operator closure).
 
