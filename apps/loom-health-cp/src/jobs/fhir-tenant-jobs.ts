@@ -25,6 +25,7 @@ import {
   reconcileExisting,
   OverridesSchema,
   PARTITION_NAME,
+  isReservedPartitionName,
   type EngineOverrides,
   type FhirIdentity,
   type PartitionSpec,
@@ -114,7 +115,7 @@ const REVISION = /^[0-9a-f]{64}$/;
 
 // DEFAULT is HAPI's built-in partition; a tenant partition named it (any case) is refused at the door, not at the engine.
 const PartitionsSchema = z
-  .array(z.string().regex(PARTITION_NAME).refine((n) => n.toLowerCase() !== 'default', 'DEFAULT is reserved'))
+  .array(z.string().regex(PARTITION_NAME).refine((n) => !isReservedPartitionName(n), 'that partition name is reserved'))
   .max(200);
 
 interface Resolved {

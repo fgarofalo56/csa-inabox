@@ -13,6 +13,7 @@ import {
   mergePartitions,
   reconcileExisting,
   PARTITION_NAME,
+  RESERVED_PARTITION_NAMES,
   renderEngineConfig,
   type RenderedEngineConfig,
 } from '../src/jobs/fhir-tenant-config.js';
@@ -125,6 +126,8 @@ describe('renderEngineConfig', () => {
     const bad: Array<Array<{ id: number; name: string }>> = [
       [{ id: 1, name: 'DEFAULT' }],
       [{ id: 1, name: 'default' }],
+      [{ id: 1, name: 'metadata' }],
+      [{ id: 1, name: 'Actuator' }],
       [{ id: 1, name: 'Site_A' }],
       [{ id: 1, name: 'a' }],
       [{ id: 1, name: 'site-a"; DROP' }],
@@ -425,6 +428,37 @@ describe('fhir-tenant.create', () => {
     expect([host.ensureRoleCalls, host.applyCalls.length]).toEqual([0, 0]);
   });
 
+  it('ensureRole interrupted AFTER the role was created (before its readback): the re-run adopts the scoped role, does not re-create it, and applies', async () => {
+    const { host, run } = setup();
+    // The crash: the role exists and is scoped, but the call threw (connection lost) before the job read it back.
+    const realEnsure = host.ensureDatabaseRole.bind(host);
+    let crashed = false;
+    host.ensureDatabaseRole = async (i) => {
+      await realEnsure(i);
+      if (!crashed) {
+        crashed = true;
+        throw new Error('connection reset after the PG job committed');
+      }
+    };
+    const first = await run('fhir-tenant.create', 'k1');
+    expect(first.state).toBe('failed');
+    expect(host.applyCalls).toHaveLength(0); // the config is NOT applied behind an unproven role
+    const second = await run('fhir-tenant.create', 'k2');
+    expect(second.state, JSON.stringify(second.error)).toBe('succeeded');
+    expect(host.ensureRoleCalls).toBe(1); // 2 would mean the re-run re-created a role that already existed
+    expect(second.receipts.map((r) => r.step)).toContain('role.unchanged');
+    expect(host.applyCalls).toHaveLength(1);
+  });
+
+  it('ensureRole interrupted MID-WAY (role exists, connects to nothing): the re-run repairs it instead of trusting that it exists', async () => {
+    const { host, run } = setup();
+    host.role = { exists: true, connectableDatabases: [] }; // what a crash between CREATE ROLE and GRANT CONNECT leaves
+    const job = await run('fhir-tenant.create', 'k1');
+    expect(job.state, JSON.stringify(job.error)).toBe('succeeded');
+    expect(host.ensureRoleCalls).toBe(1); // 0 would mean "exists" was taken as "scoped"
+    expect(job.receipts.find((r) => r.step === 'role.readback')?.detail).toBe(`role=${IDENT.name} exists=true databases=1`);
+  });
+
   it('refuses a role that can reach another database and does NOT apply the config', async () => {
     const { host, run } = setup();
     // The input that breaks it: PUBLIC keeps CONNECT, so the role reaches a neighbour tenant database.
@@ -532,11 +566,21 @@ describe('fhir-tenant.create', () => {
     expect(mergePartitions(r.existing, r.reassign)).toEqual([...r.existing, { id: 10, name: 'site-c' }]); // clears the highest id anywhere
   });
 
-  it('refuses the reserved DEFAULT partition name at the door', async () => {
+  it('refuses every reserved partition name at the door (any case), and accepts a near-miss (positive control)', async () => {
     const { run } = setup();
-    for (const n of ['DEFAULT', 'default']) {
-      await expect(run('fhir-tenant.create', `k-${n}`, { partitions: [n] })).rejects.toThrow();
+    // 'metadata' breaks it if the deny list shrinks to DEFAULT only: /fhir/metadata/Patient would shadow the capability statement path.
+    for (const n of ['DEFAULT', 'default', 'metadata', 'Metadata', 'all', 'actuator', 'swagger-ui']) {
+      await expect(run('fhir-tenant.create', `k-${n}`, { partitions: [n] }), n).rejects.toThrow();
     }
+    const ok = await run('fhir-tenant.create', 'k-near', { partitions: ['metadata-clinic'] }); // contains a reserved word, is not one
+    expect(ok.state, JSON.stringify(ok.error)).toBe('succeeded');
+  });
+
+  it('every reserved name matches the partition pattern (an entry the pattern already refuses denies nothing)', () => {
+    for (const n of RESERVED_PARTITION_NAMES) {
+      expect(PARTITION_NAME.test(n), n).toBe(true);
+    }
+    expect(RESERVED_PARTITION_NAMES.has('default')).toBe(true);
   });
 
   it('names the PostgreSQL gap instead of guessing when the stamp has none', async () => {
