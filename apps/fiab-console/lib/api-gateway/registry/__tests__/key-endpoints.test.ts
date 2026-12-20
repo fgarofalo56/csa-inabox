@@ -189,24 +189,31 @@ describe('registerKeyEndpoint: refusals leave no record and touch no vault', () 
 });
 
 describe('registerKeyEndpoint: a referenced secret', () => {
+  it('accepts a secret named loom-apiplane-ref-<name>', () => {
+    expect(parseCredentialSecretUri(`${BASE}/secrets/loom-apiplane-ref-myaoai`, BASE)).toEqual({ secretName: 'loom-apiplane-ref-myaoai', secretIdentifier: `${BASE}/secrets/loom-apiplane-ref-myaoai` });
+  });
+
   it('stores the versionless identifier, writes nothing, probes nothing, and sets referenced', async () => {
     const { deps, v, probes } = setup();
-    const r = await registerKeyEndpoint(deps, ACTOR, { baseUrl: URL_OK, deployments: ['gpt-4o'], credentialSecretUri: `${BASE}/secrets/team-aoai-key/0123456789abcdef0123456789abcdef` });
+    const r = await registerKeyEndpoint(deps, ACTOR, { baseUrl: URL_OK, deployments: ['gpt-4o'], credentialSecretUri: `${BASE}/secrets/loom-apiplane-ref-team/0123456789abcdef0123456789abcdef` });
     expect(r.ok).toBe(true);
     if (!r.ok) return;
-    expect(r.data.credential).toMatchObject({ secretIdentifier: `${BASE}/secrets/team-aoai-key`, secretName: 'team-aoai-key', referenced: true });
+    expect(r.data.credential).toMatchObject({ secretIdentifier: `${BASE}/secrets/loom-apiplane-ref-team`, secretName: 'loom-apiplane-ref-team', referenced: true });
     expect(r.data.credential?.check).toBeUndefined(); // the secret is deliberately not read: no key check
     expect(v.calls).toHaveLength(0);
     expect(probes).toHaveLength(0);
   });
 
   it.each([
-    ['another vault origin', 'https://other-kv.vault.azure.net/secrets/k', 'secret_vault_mismatch'],
-    ['a look-alike origin', `${BASE}.evil.example/secrets/k`, 'secret_vault_mismatch'],
+    ['another vault origin', 'https://other-kv.vault.azure.net/secrets/loom-apiplane-ref-k', 'secret_vault_mismatch'],
+    ['a look-alike origin', `${BASE}.evil.example/secrets/loom-apiplane-ref-k`, 'secret_vault_mismatch'],
     ['a reserved platform secret', `${BASE}/secrets/loom-msal-client-secret`, 'secret_reserved'],
     ['a reserved pattern', `${BASE}/secrets/loom-github-mcp-pat`, 'secret_reserved'],
     ["another feature's connection secret", `${BASE}/secrets/loom-conn-1234`, 'secret_reserved'],
-    ['a query string', `${BASE}/secrets/k?x=1`, 'invalid_secret_uri'],
+    ['a non-reserved platform-looking secret (opt-in prefix required)', `${BASE}/secrets/loom-cosmos-primary-key`, 'secret_not_opted_in'],
+    ['an arbitrary operator secret (opt-in prefix required)', `${BASE}/secrets/my-aoai-key`, 'secret_not_opted_in'],
+    ['a key secret this plane minted', `${BASE}/secrets/loom-apiplane-key-aoai-0123456789ab`, 'secret_reserved'],
+    ['a query string', `${BASE}/secrets/loom-apiplane-ref-k?x=1`, 'invalid_secret_uri'],
     ['a non-secret path', `${BASE}/keys/k`, 'invalid_secret_uri'],
   ])('refuses %s', async (_n, credentialSecretUri, code) => {
     const { deps } = setup();
@@ -218,9 +225,32 @@ describe('registerKeyEndpoint: a referenced secret', () => {
   });
 
   it('parseCredentialSecretUri compares the parsed origin (the same host under http or another port is refused)', () => {
-    expect('error' in parseCredentialSecretUri('http://kv-test.vault.azure.net/secrets/k', BASE)).toBe(true);
-    expect('error' in parseCredentialSecretUri('https://kv-test.vault.azure.net:8443/secrets/k', BASE)).toBe(true);
-    expect(parseCredentialSecretUri(`${BASE}/secrets/k`, BASE)).toEqual({ secretName: 'k', secretIdentifier: `${BASE}/secrets/k` });
+    expect('error' in parseCredentialSecretUri('http://kv-test.vault.azure.net/secrets/loom-apiplane-ref-k', BASE)).toBe(true);
+    expect('error' in parseCredentialSecretUri('https://kv-test.vault.azure.net:8443/secrets/loom-apiplane-ref-k', BASE)).toBe(true);
+    expect(parseCredentialSecretUri(`${BASE}/secrets/loom-apiplane-ref-k`, BASE)).toEqual({ secretName: 'loom-apiplane-ref-k', secretIdentifier: `${BASE}/secrets/loom-apiplane-ref-k` });
+  });
+});
+
+describe('two endpoints and one secret', () => {
+  it('B cannot reference the key A minted, so deleting A cannot destroy B\'s secret', async () => {
+    const { deps } = setup();
+    const a = await registerKeyEndpoint(deps, ACTOR, input());
+    if (!a.ok) throw new Error('setup');
+    const b = await registerKeyEndpoint(deps, ACTOR, {
+      baseUrl: 'https://other.openai.azure.com', deployments: ['d'], credentialSecretUri: a.data.credential!.secretIdentifier,
+    });
+    expect(b.ok === false && b.code === 'secret_reserved').toBe(true);
+    expect((await deps.repo.list('tenant-1')).map((e) => e.id)).toEqual([a.data.id]);
+  });
+
+  it('deleteEndpointSecret leaves a secret that a remaining endpoint still names (legacy shared data)', async () => {
+    const name = mintApiKeySecretName('aoai');
+    const v = vault();
+    const other = { credential: { secretName: name, secretIdentifier: `${BASE}/secrets/${name}`, referenced: true, rotatedAt: 't' } };
+    expect(await deleteEndpointSecret(v, name, [other])).toBe('shared');
+    expect(v.calls).toHaveLength(0); // value that breaks it: a DELETE against the shared secret
+    expect(await deleteEndpointSecret(v, name, [])).toBe('deleted');
+    expect(v.calls).toHaveLength(1);
   });
 });
 
@@ -250,7 +280,7 @@ describe('replaceEndpointKey', () => {
 
   it('refuses a referenced credential, an entra endpoint, and an unknown id, without calling the vault', async () => {
     const { deps, v } = setup();
-    const ref = await registerKeyEndpoint(deps, ACTOR, { baseUrl: URL_OK, deployments: ['d'], credentialSecretUri: `${BASE}/secrets/k` });
+    const ref = await registerKeyEndpoint(deps, ACTOR, { baseUrl: URL_OK, deployments: ['d'], credentialSecretUri: `${BASE}/secrets/loom-apiplane-ref-k` });
     if (!ref.ok) throw new Error('setup');
     const entra: ModelEndpointDoc = { ...ref.data, id: 'ep-entra', auth: 'entra', credential: undefined, host: 'x.openai.azure.com' };
     await deps.repo.upsert(entra);
@@ -282,7 +312,7 @@ describe('deleteEndpointSecret', () => {
     expect(ok.calls.map((c) => c.method)).toEqual(['DELETE']);
     expect(await deleteEndpointSecret(vault(403), name)).toBe('failed');
     const guard = vault();
-    expect(await deleteEndpointSecret(guard, 'team-aoai-key')).toBe('failed');
+    expect(await deleteEndpointSecret(guard, 'loom-apiplane-ref-team')).toBe('failed');
     expect(guard.calls).toHaveLength(0); // value that breaks it: a DELETE against an operator-owned secret
   });
 });

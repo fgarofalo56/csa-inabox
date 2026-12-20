@@ -35,6 +35,7 @@ Each criterion names the value or output that would make it fail.
 - [ ] Public network access disabled with no VNet path yields `networkUnreachable`; value that breaks it: a ready verdict.
 - [ ] A pasted API key never appears in any stored document, log line or error body, paired with: the secret identifier is stored and the named-value plan step references it; value that breaks it: the key text found in any of the three.
 - [ ] The Key Vault writer refuses to parse the vault write response; value that breaks it: a response body surfaced to the caller.
+- [ ] A referenced vault secret (`credentialSecretUri`) is accepted only when its name starts with `loom-apiplane-ref-` (explicit opt-in, orchestrator decision 2026-12-20); `loom-apiplane-key-` names, reserved and other features' secrets are refused; value that breaks it: a record created for `loom-cosmos-primary-key`.
 - [ ] Registration of a host outside `*.openai.azure.com`, `*.cognitiveservices.azure.com`, `*.services.ai.azure.com` is refused; value that breaks it: a record created for `example.com`.
 - [ ] Commercial receipt on the estate Foundry account quotes the verdict and the role; a key registration, publish, call and replace-key round trip is recorded (scratch publication deleted).
 

@@ -27,9 +27,22 @@ export const GET = withPlaneGroupHint<{ id: string }>(withCapability<{ id: strin
 }));
 
 export const DELETE = withPlaneGroupHint<{ id: string }>(withCapability<{ id: string }>(PLANE_ADMIN_CAPABILITY, 'Admin', async (_req, { session, params }) => {
-  const r = await removeEndpoint(endpointDeps(), actorFromSession(session), params.id);
+  const deps = endpointDeps();
+  const tenantId = actorFromSession(session).tenantId;
+  const r = await removeEndpoint(deps, actorFromSession(session), params.id);
   if (!r.ok) return NextResponse.json({ ok: false, error: r.error, code: r.code, data: r.data }, { status: r.status });
   // A key this plane stored is deleted with its endpoint (W2-4); a referenced secret is never touched.
-  const secret = await deleteEndpointSecret(hostKeyVaultPort(), r.data.secretName);
+  // A secret another endpoint still names is left alone.
+  const remaining = await deps.repo.list(tenantId, 'modelEndpoint');
+  const secret = await deleteEndpointSecret(hostKeyVaultPort(), r.data.secretName, remaining);
+  if (secret === 'failed') {
+    // The record is gone but the vault delete failed: say so, never a silent ok.
+    return NextResponse.json({
+      ok: true,
+      data: { id: r.data.id, secret },
+      code: 'secret_orphaned',
+      warning: `The endpoint was removed, but its stored key "${r.data.secretName}" could not be deleted from Key Vault and is orphaned. Delete it in the vault.`,
+    });
+  }
   return NextResponse.json({ ok: true, data: { id: r.data.id, secret } });
 }));

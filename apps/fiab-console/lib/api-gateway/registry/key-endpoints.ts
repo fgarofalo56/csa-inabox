@@ -10,9 +10,9 @@
  *
  * Reads and writes only through injected ports so the routes and tests share one implementation.
  */
-import { isReservedPlatformSecret } from '@/lib/azure/kv-secret-purpose';
+import { isOtherFeatureMintedSecret, isReservedPlatformSecret } from '@/lib/azure/kv-secret-purpose';
 import { buildApiplaneAuditRecord } from '../audit';
-import { deleteApiKey, KeyVaultWriteError, rotateApiKey, writeApiKey, type KeyVaultPort } from '../keyvault/key-vault-writer';
+import { API_KEY_SECRET_PREFIX, deleteApiKey, KeyVaultWriteError, rotateApiKey, validateApiKeyValue, writeApiKey, type KeyVaultPort } from '../keyvault/key-vault-writer';
 import type { Actor, ServiceResult } from './gateway-service';
 import {
   armListPaged, endpointId, findOverlap, isAiHost, nowOf, type EndpointCredential, type EndpointDeps, type ModelEndpointDoc,
@@ -22,8 +22,8 @@ import { evaluateDataAccess, ROLE_KV_SECRETS_USER, SECRET_DATA_ACTION, type Read
 export const KEY_CHECK_API = '2024-10-01';
 const MAX_DEPLOYMENTS = 50;
 const DEPLOYMENT_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
-/** Another Loom feature's minted name-space: a referenced secret there would hand one feature's credential to another. */
-const FOREIGN_MINTED_PREFIXES = ['loom-conn-', 'loom-git-', 'loom-app-git-', 'loom-sc-', 'loom-shortcut-', 'loom-dsp-'] as const;
+/** A referenced vault secret is an explicit opt-in: only a secret NAMED with this prefix may be referenced. */
+export const REFERENCED_SECRET_PREFIX = 'loom-apiplane-ref-';
 
 export interface KeyEndpointDeps extends EndpointDeps {
   vault: KeyVaultPort;
@@ -90,8 +90,13 @@ export function parseCredentialSecretUri(input: unknown, vaultBase: string): { s
   if (!m) return { code: 'invalid_secret_uri', error: 'credentialSecretUri must look like https://<vault>/secrets/<name> (a version suffix is dropped; the gateway always reads the latest).' };
   const secretName = m[1];
   const lower = secretName.toLowerCase();
-  if (isReservedPlatformSecret(lower) || FOREIGN_MINTED_PREFIXES.some((p) => lower.startsWith(p))) {
-    return { code: 'secret_reserved', error: `The secret "${secretName}" belongs to the Loom platform or to another Loom feature and cannot be used as an endpoint key. Create a dedicated secret.` };
+  // A minted key secret is owned by ONE endpoint (deleting that endpoint deletes it): it can never be referenced.
+  if (lower.startsWith(API_KEY_SECRET_PREFIX) || isReservedPlatformSecret(lower) || isOtherFeatureMintedSecret(lower)) {
+    return { code: 'secret_reserved', error: `The secret "${secretName}" belongs to the Loom platform or to another Loom feature (or is a key this plane stored) and cannot be referenced. Create a dedicated secret named ${REFERENCED_SECRET_PREFIX}<name>.` };
+  }
+  // Opt-in: otherwise a plane admin could have the gateway send any vault secret as an api-key to a host they own.
+  if (!lower.startsWith(REFERENCED_SECRET_PREFIX)) {
+    return { code: 'secret_not_opted_in', error: `Only a secret whose name starts with "${REFERENCED_SECRET_PREFIX}" can be referenced (an explicit opt-in). Create "${REFERENCED_SECRET_PREFIX}<name>" in the environment vault and reference that.` };
   }
   return { secretName, secretIdentifier: `${vault.origin}/secrets/${secretName}` };
 }
@@ -151,14 +156,16 @@ export async function registerKeyEndpoint(d: KeyEndpointDeps, actor: Actor, inpu
     ({ secretName, secretIdentifier } = referenced);
   } else {
     let written;
+    let key: string;
     try {
-      written = await writeApiKey(d.vault, { hint: url.host.split('.')[0], value: input.apiKey, tags: { 'loom-endpoint': id } });
+      key = validateApiKeyValue(input.apiKey);
+      written = await writeApiKey(d.vault, { hint: url.host.split('.')[0], value: key, tags: { 'loom-endpoint': id } });
     } catch (e) {
       return vaultFailure(e);
     }
     ({ secretName, secretIdentifier } = written);
     // The key is held in memory only for this call; the probe reads the same value that was just stored.
-    check = await runCheck(d, url.baseUrl, (input.apiKey as string).trim(), at);
+    check = await runCheck(d, url.baseUrl, key, at);
   }
 
   const displayName = typeof input.displayName === 'string' && input.displayName.trim() ? input.displayName.trim() : url.host.split('.')[0];
@@ -197,12 +204,14 @@ export async function replaceEndpointKey(d: KeyEndpointDeps, actor: Actor, id: s
     return fail(409, 'referenced_credential', 'This endpoint references a secret you manage. Rotate it in Key Vault; the gateway picks up the new version.');
   }
   const at = nowOf(d);
+  let key: string;
   try {
-    await rotateApiKey(d.vault, ep.credential.secretName, input.apiKey, { 'loom-endpoint': id });
+    key = validateApiKeyValue(input.apiKey);
+    await rotateApiKey(d.vault, ep.credential.secretName, key, { 'loom-endpoint': id });
   } catch (e) {
     return vaultFailure(e);
   }
-  const check = await runCheck(d, ep.baseUrl, (input.apiKey as string).trim(), at);
+  const check = await runCheck(d, ep.baseUrl, key, at);
   const next: ModelEndpointDoc = { ...ep, credential: { ...ep.credential, rotatedAt: at.toISOString(), check } };
   try {
     await d.repo.upsert(next);
@@ -214,8 +223,14 @@ export async function replaceEndpointKey(d: KeyEndpointDeps, actor: Actor, id: s
 }
 
 /** After `removeEndpoint`: delete the stored key (a secret this plane minted; a referenced secret is never touched). */
-export async function deleteEndpointSecret(vault: KeyVaultPort, secretName: string | undefined): Promise<'deleted' | 'failed' | 'none'> {
+export async function deleteEndpointSecret(
+  vault: KeyVaultPort,
+  secretName: string | undefined,
+  /** The endpoints that REMAIN after the removal: a secret any of them still names is not deleted. */
+  remaining: ReadonlyArray<Pick<ModelEndpointDoc, 'credential'>> = [],
+): Promise<'deleted' | 'failed' | 'none' | 'shared'> {
   if (!secretName) return 'none';
+  if (remaining.some((e) => e.credential?.secretName === secretName)) return 'shared';
   return (await deleteApiKey(vault, secretName)).deleted ? 'deleted' : 'failed';
 }
 

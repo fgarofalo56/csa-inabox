@@ -225,7 +225,7 @@ function KeyTab({ onDone }: { onDone: () => void }) {
             <Input type="password" autoComplete="off" value={apiKey} onChange={(_, d) => setApiKey(d.value)} />
           </Field>
         ) : (
-          <Field label="Key Vault secret identifier" required hint="https://<vault>/secrets/<name> in the environment vault. The key is not read, so no key check is run.">
+          <Field label="Key Vault secret identifier" required hint="https://<vault>/secrets/loom-apiplane-ref-<name> in the environment vault. Only secrets named loom-apiplane-ref-... can be referenced (opt-in). The key is not read, so no key check is run.">
             <Input value={secretUri} onChange={(_, d) => setSecretUri(d.value)} />
           </Field>
         )}

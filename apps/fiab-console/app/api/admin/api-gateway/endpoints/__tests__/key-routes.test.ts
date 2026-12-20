@@ -126,6 +126,17 @@ describe('register -> status -> replace -> remove', () => {
     expect(await deps.repo.list('tenant-1')).toHaveLength(0);
   });
 
+  it('DELETE whose vault delete fails still removes the record but says the key is orphaned (not a silent ok)', async () => {
+    const ep = (await (await POST_REGISTER(req(regBody), undefined as never)).json()).data;
+    vaultStatus = 403;
+    const del = await DELETE(req(), idCtx(ep.id));
+    const body = await del.json();
+    expect(body.data.secret).toBe('failed'); // value that breaks it: 'deleted' or no field
+    expect(body.code).toBe('secret_orphaned');
+    expect(body.warning).toContain(ep.credential.secretName);
+    expect(await deps.repo.list('tenant-1')).toHaveLength(0);
+  });
+
   it('GET key on an unknown id is 404; replace on an unknown id is 404', async () => {
     expect((await GET_KEY(req(undefined), idCtx('ep-missing'))).status).toBe(404);
     expect((await POST_REPLACE(req({ apiKey: NEW_KEY }), idCtx('ep-missing'))).status).toBe(404);
