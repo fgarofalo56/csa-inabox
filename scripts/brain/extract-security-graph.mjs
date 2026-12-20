@@ -41,7 +41,7 @@
 
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -147,13 +147,58 @@ function gitVisibleFiles(roots, cwd = REPO_ROOT) {
  * file under a scan root today, and a filter that is only ever handed inputs it
  * accepts has not been shown to reject anything.
  */
-export function scanFiles(repoRoot, root, predicate, visible) {
-  return walk(
-    path.join(repoRoot, root),
-    (rel) => predicate(rel) && visible.has(rel),
-    [],
-    repoRoot,
-  );
+export function scanFiles(repoRoot, root, predicate, visible, exists = existsSync, walkFn = walk) {
+  // #4411 — `visible.has(rel)` alone is a case-SENSITIVE lookup, and `rel` is
+  // built from the DISK's directory names. On a case-insensitive filesystem a
+  // directory whose on-disk case differs from the case git records (`powershell/`
+  // on disk, `PowerShell/` in the index) produced paths the Set did not contain,
+  // so those files were silently dropped (182 counted where the true figure was
+  // 187), while CI on Linux, where the two cannot disagree, derived 187.
+  //
+  // A path git does not carry under ANY case is still dropped (that is the #4216
+  // ignore filter). A path git carries under a different case is resolved to
+  // GIT'S spelling, so the ids and counts the artifact embeds are the ones CI
+  // derives. Two git paths that differ only by case (legal on Linux) are never
+  // folded together: an exact match always wins, and an ambiguous fold is
+  // dropped rather than guessed.
+  //
+  // The fold is applied ONLY when git's spelling is not itself on the walk (an
+  // untracked `Foo.mjs` beside a tracked `foo.mjs` is an extra file, not a
+  // second spelling, and must stay excluded), only when that spelling resolves
+  // on this filesystem (`exists`: on a case-sensitive disk the git-case path
+  // would ENOENT), and the output is de-duplicated.
+  const folded = foldedIndex(visible);
+  const walked = walkFn(path.join(repoRoot, root), (rel) => predicate(rel), [], repoRoot).map((full) => ({
+    full,
+    rel: path.relative(repoRoot, full).split(path.sep).join('/'),
+  }));
+  const onWalk = new Set(walked.map((w) => w.rel));
+  const out = new Set();
+  for (const { full, rel } of walked) {
+    if (visible.has(rel)) {
+      out.add(full);
+      continue;
+    }
+    const canonical = folded.get(rel.toLowerCase());
+    if (!canonical || onWalk.has(canonical)) continue;
+    const resolved = path.join(repoRoot, ...canonical.split('/'));
+    if (exists(resolved)) out.add(resolved);
+  }
+  return [...out];
+}
+
+/** lowercased path -> git's spelling, or `null` when two git paths fold to one. */
+const FOLDED_INDEX = new WeakMap();
+function foldedIndex(visible) {
+  let index = FOLDED_INDEX.get(visible);
+  if (index) return index;
+  index = new Map();
+  for (const p of visible) {
+    const key = p.toLowerCase();
+    index.set(key, index.has(key) ? null : p);
+  }
+  FOLDED_INDEX.set(visible, index);
+  return index;
 }
 
 export { gitVisibleFiles };
