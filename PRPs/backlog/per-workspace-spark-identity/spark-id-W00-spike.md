@@ -106,4 +106,4 @@ Verdict: (b1) ABAC | (b2) ACL   Reason: ____
 ## Execution state
 | Item | Status | Branch | Model | Evidence | Updated |
 |---|---|---|---|---|---|
-| W00 | review | spike/spark-identity-w00 | sonnet | PR_NUM (Commercial measured; Gov half pending) | 2026-12-20 |
+| W00 | review | spike/spark-identity-w00 | sonnet | PR #5850 (Commercial measured; Gov half pending) | 2026-12-20 |
