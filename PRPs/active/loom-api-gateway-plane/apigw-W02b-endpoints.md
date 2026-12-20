@@ -124,5 +124,5 @@ Report merged-not-deployed.
 ## Execution state
 | Item | Status | Branch | Model | Evidence | Updated |
 |---|---|---|---|---|---|
-| W2-3 endpoint registry + readiness | in-review | feat/apigw-w02b-endpoints | sonnet | PR #5842; observed-backend host candidates and endpoint classification-store registration not done (see PR) | 2026-12-19 |
+| W2-3 endpoint registry + readiness | merged | feat/apigw-w02b-endpoints | sonnet | #5842 (02b6d3b2d), merged, not deployed; live receipt owed (readiness verdict + role quote on the estate Foundry account, Commercial + GCC-High). observed-backend host candidates and endpoint classification-store registration not done (see PR) | 2026-12-20 |
 | W2-4 key-authenticated endpoints | todo | | sonnet | follow-up lane after W2-3 merges (not in PR #5842); writer path moved by OPERATOR DECISION 2026-12-19 | 2026-12-19 |
