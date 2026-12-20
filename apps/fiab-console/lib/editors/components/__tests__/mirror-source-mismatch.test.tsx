@@ -14,7 +14,7 @@
  * letting the mismatch travel into a create.
  */
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { render, screen, waitFor, cleanup, fireEvent } from '@testing-library/react';
+import { render, screen, waitFor, cleanup, fireEvent, act } from '@testing-library/react';
 import { MirrorSourceWizard } from '../mirror-source-wizard';
 import { installFetchMock } from '../../__tests__/test-helpers';
 
@@ -229,6 +229,11 @@ describe('the mismatch blocks the WRITE, not just the button (#4039 R4)', () => 
    * `|| connMismatch` from `submit()` leaves this whole file GREEN (mutation R4,
    * RC=0, 12/12 passed). That is recorded here rather than hidden — a suite that
    * claims to witness a line it cannot reach is worse than one that says so.
+   * The DOM-attribute route stays unreachable. The test that DOES reach the
+   * line is 'submit() itself refuses a mismatch when the fiber onClick is
+   * invoked directly' below: it calls the Button element's own `onClick` (the
+   * real submit) from the React fiber. Measured: deleting `|| connMismatch`
+   * turns it RED (1 failed / 12 passed); restored, 13/13 green.
    *
    * WHAT THESE TESTS DO ESTABLISH: with a mismatch on screen, NO write leaves
    * the wizard — through the affordance, or with the affordance stripped out of
@@ -277,6 +282,53 @@ describe('the mismatch blocks the WRITE, not just the button (#4039 R4)', () => 
 
     // Give any dispatched submit a turn to reach fetch before asserting absence.
     await waitFor(() => expect(screen.getByText(/Source type does not match this connection/i)).toBeInTheDocument());
+    const writes = calls.filter(
+      (c) => c.url.includes('/api/items/mirrored-database')
+        && ['POST', 'PATCH'].includes(String(c.init?.method || '').toUpperCase()),
+    );
+    expect(writes).toEqual([]);
+  });
+
+  it('submit() itself refuses a mismatch when the fiber onClick is invoked directly (#4039 R4)', async () => {
+    // WHY THIS REACHES submit() WHEN THE TEST ABOVE CANNOT: React will not
+    // dispatch a click to a `disabled` button, but the handler is still in the
+    // fiber's props. Calling it directly is what a refactor that dropped the
+    // `disabled` prop would do. Value that breaks it: deleting `|| connMismatch`
+    // from submit() makes this POST fire and `writes` non-empty.
+    const { calls } = installFetchMock({
+      '/api/connections': () => ({ ok: true, connections: [GENERIC_SQL_CONN] }),
+      '/api/items/mirrored-database': () => ({ ok: true, mirroredDatabase: { id: 'must-not-exist' } }),
+    });
+    mountNew();
+    await waitFor(() => expect(screen.getByText(/Choose a source/i)).toBeInTheDocument());
+    fireEvent.click(screen.getByText('Snowflake'));
+    await waitFor(() => expect(screen.getByPlaceholderText('myorg-account123')).toBeInTheDocument());
+    await pickConnection('onprem-sqlserver');
+    await waitFor(() => expect(screen.getByText(/Source type does not match this connection/i)).toBeInTheDocument());
+    fireEvent.change(screen.getByPlaceholderText('prod-sales-mirror'), { target: { value: 'snow-mirror' } });
+
+    const create = screen.getByRole('button', { name: /Create mirror/i });
+    expect(create).toBeDisabled();
+    // Fluent's Button wraps `onClick` and swallows it while `disabled`, so the
+    // DOM node's own handler never reaches submit(). Walk up the fiber to the
+    // Button ELEMENT whose props carry the wizard's own callback.
+    const fiberKey = Object.keys(create).find((k) => k.startsWith('__reactFiber$'));
+    expect(fiberKey).toBeDefined();
+    // React keeps two versions of each fiber (current + alternate); the DOM node
+    // can point at either, and the stale one closes over the pre-typing state
+    // (empty name -> submit() returns early for the WRONG reason). Collect the
+    // Button callbacks from BOTH versions and call every one.
+    const handlers = new Set<() => unknown>();
+    for (const start of [(create as any)[fiberKey as string], (create as any)[fiberKey as string].alternate]) {
+      for (let fiber: any = start; fiber; fiber = fiber.return) {
+        const p = fiber.memoizedProps;
+        if (p && p.appearance === 'primary' && typeof p.onClick === 'function' && p.disabled === true) handlers.add(p.onClick);
+      }
+    }
+    // Positive pin: at least one callback was found, so a silent no-op cannot pass.
+    expect(handlers.size).toBeGreaterThan(0);
+    await act(async () => { for (const h of handlers) await h(); });
+
     const writes = calls.filter(
       (c) => c.url.includes('/api/items/mirrored-database')
         && ['POST', 'PATCH'].includes(String(c.init?.method || '').toUpperCase()),

@@ -188,6 +188,41 @@ describe('UnifiedSqlDatabaseEditor (registered azure-sql-database editor)', () =
     expect(calls.some((c) => c.url.endsWith('/connect'))).toBe(false);
   });
 
+  // #3626 — the run receipt picks a real ADF run instead of asking for a GUID.
+  //   MUTATION: restore the `Input` for `receiptRunId`, or drop the adf-runs fetch
+  //   -> no 'ADF pipeline run' combobox and no call to .../adf-runs.
+  it('Pipeline run receipt is a picker fed by the item-bound adf-runs route', async () => {
+    const m = installFetchMock({
+      '/api/items/sql-databases': () => ({
+        ok: true,
+        sql: { servers: [{ id: 'srv1', name: 'loom-sql-01', location: 'eastus2', fqdn: 'loom-sql-01.database.windows.net' }] },
+        mi: { instances: [] }, postgres: { servers: [] },
+      }),
+      '/api/items/azure-sql-server/sqldb-fixture/databases': () => ({ ok: true, databases: [{ name: 'appdb' }] }),
+      '/api/items/azure-sql-database/sqldb-fixture/get-data': () => ({ ok: true, action: 'copy-data', factoryName: 'loom-adf' }),
+      '/api/items/azure-sql-database/sqldb-fixture/adf-runs': () => ({
+        ok: true, factoryName: 'loom-adf', databaseScope: 'appdb', days: 7, truncated: false,
+        runs: [{ runId: 'run-aaa', pipelineName: 'loom_ingest_appdb_20261218100000', status: 'Succeeded', runStart: '2026-12-18T10:00:00Z', runEnd: null }],
+      }),
+    });
+    calls = m.calls;
+    renderEditor();
+    await pickServer();
+    await waitFor(() => expect(screen.getAllByRole('option', { name: 'appdb' }).length).toBeGreaterThan(0));
+    const dbSelect = screen.getAllByRole('combobox').find((el) => within(el).queryAllByRole('option', { name: 'appdb' }).length > 0);
+    fireEvent.change(dbSelect!, { target: { value: 'appdb' } });
+    fireEvent.click(await screen.findByRole('tab', { name: /Get data/i }));
+
+    await waitFor(() => expect(calls.some((c) => c.url.includes('/api/items/azure-sql-database/sqldb-fixture/adf-runs'))).toBe(true));
+    const picker = await screen.findByRole('combobox', { name: /ADF pipeline run/i });
+    fireEvent.click(picker);
+    fireEvent.click(await screen.findByRole('option', { name: /loom_ingest_appdb_20261218100000/ }));
+    // Picking the run enables the receipt action, and its SQL names that run id.
+    await waitFor(() => expect(screen.getByRole('button', { name: /Check count delta/i })).not.toBeDisabled());
+    // There is no free-text "Run ID" box any more.
+    expect(screen.queryByPlaceholderText('00000000-0000-0000-0000-000000000000')).toBeNull();
+  });
+
   it('mounts the sys.* object navigator (SqlDbTree) in the Schema tab wired to the selected Azure SQL connection', async () => {
     renderEditor();
     await pickServer();

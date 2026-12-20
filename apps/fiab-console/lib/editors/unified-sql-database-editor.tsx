@@ -1254,6 +1254,21 @@ export function UnifiedSqlDatabaseEditor({ item, id }: { item: FabricItemType; i
     { ok: boolean; text: string; url?: string; factoryName?: string; privateNetworkGate?: boolean; factoryMiPrincipalHint?: string } | null
   >(null);
   const [receiptRunId, setReceiptRunId] = useState('');
+  // Runs of the pipelines THIS database's Get-data minted, from the item-bound
+  // adf-runs route (real ADF queryPipelineRuns) — picked, never typed (#3626).
+  type ReceiptRun = { runId: string; pipelineName: string; status: string | null; runStart: string | null };
+  const [receiptRuns, setReceiptRuns] = useState<ReceiptRun[]>([]);
+  const [receiptRunsBusy, setReceiptRunsBusy] = useState(false);
+  const [receiptRunsErr, setReceiptRunsErr] = useState<string | null>(null);
+  const loadReceiptRuns = useCallback(async () => {
+    if (!id || !server || !database) return;
+    setReceiptRunsBusy(true); setReceiptRunsErr(null);
+    const j = await fetchJson(`/api/items/azure-sql-database/${encodeURIComponent(id)}/adf-runs`);
+    setReceiptRunsBusy(false);
+    if (!j.ok) { setReceiptRuns([]); setReceiptRunsErr(j.error || 'Could not load pipeline runs'); return; }
+    setReceiptRuns(Array.isArray(j.runs) ? j.runs : []);
+  }, [id, server, database]);
+  useEffect(() => { if (tab === 'get-data') void loadReceiptRuns(); }, [tab, loadReceiptRuns]);
 
   const openGetData = useCallback(async (action: GetDataAction) => {
     if (!server || !database) { setGetDataMsg({ ok: false, text: 'Pick a server + database on the Connect tab first.' }); setTab('get-data'); return; }
@@ -2197,13 +2212,35 @@ export function UnifiedSqlDatabaseEditor({ item, id }: { item: FabricItemType; i
               <div className={s.card}>
                 <Subtitle2><Play20Regular style={{ verticalAlign: 'middle' }} /> Pipeline run receipt</Subtitle2>
                 <Caption1>
-                  After running the pipeline / dataflow in ADF Studio, paste its <strong>Run ID</strong> and click{' '}
+                  After running the pipeline created by <strong>New pipeline</strong> in ADF Studio, pick its run and click{' '}
                   <strong>Check count delta</strong> — it switches to the Query tab with a <code>SELECT COUNT(*)</code>{' '}
                   template so you can confirm new rows landed in <code>{database || 'the target database'}</code>.
                 </Caption1>
-                <Field label="ADF pipeline run ID">
-                  <Input value={receiptRunId} onChange={(_, d) => setReceiptRunId(d.value)}
-                    placeholder="00000000-0000-0000-0000-000000000000" />
+                {receiptRunsErr && (
+                  <MessageBar intent="warning"><MessageBarBody>{receiptRunsErr}</MessageBarBody></MessageBar>
+                )}
+                <Field label="ADF pipeline run"
+                  hint={receiptRunsBusy ? 'Loading runs…'
+                    : receiptRuns.length === 0 && !receiptRunsErr ? 'No runs yet for pipelines created from this database. Run one in ADF Studio, then refresh.' : undefined}>
+                  <div style={{ display: 'flex', gap: tokens.spacingHorizontalS, alignItems: 'center', minWidth: 0 }}>
+                    <Dropdown
+                      style={{ flex: 1, minWidth: 0 }}
+                      placeholder={receiptRunsBusy ? 'Loading…' : 'Select a pipeline run'}
+                      value={(() => {
+                        const r = receiptRuns.find((x) => x.runId === receiptRunId);
+                        return r ? `${r.pipelineName} · ${r.status || 'unknown'}` : '';
+                      })()}
+                      selectedOptions={receiptRunId ? [receiptRunId] : []}
+                      onOptionSelect={(_, d) => setReceiptRunId(d.optionValue || '')}
+                    >
+                      {receiptRuns.map((r) => (
+                        <Option key={r.runId} value={r.runId} text={`${r.pipelineName} · ${r.status || 'unknown'}`}>
+                          {r.pipelineName} · {r.status || 'unknown'}{r.runStart ? ` · ${new Date(r.runStart).toLocaleString()}` : ''}
+                        </Option>
+                      ))}
+                    </Dropdown>
+                    <Button size="small" appearance="subtle" disabled={receiptRunsBusy} onClick={() => void loadReceiptRuns()}>Refresh</Button>
+                  </div>
                 </Field>
                 <Button appearance="primary" icon={<Play20Regular />}
                   disabled={!receiptRunId.trim() || !server || !database}

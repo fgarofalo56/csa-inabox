@@ -13,13 +13,13 @@ verdict is DERIVED, not name-matched — see "How the owner column is decided".
 
 | Metric | Count |
 | --- | ---: |
-| Total routes | 1731 |
+| Total routes | 1732 |
 | Public (no session) | 60 |
 | Session-only | 617 |
-| Owner-scoped | 707 |
+| Owner-scoped | 708 |
 | Admin | 347 |
 | Unknown (generator fails) | 0 |
-| Gated (backend config) | 504 |
+| Gated (backend config) | 505 |
 | Areas | 122 |
 
 **Auth scope** — `public`: no session check; `session-only`: signed-in but
@@ -1267,6 +1267,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `items/automl/options/route.ts` | GET | session-only | ● | ADLS, AML, ARM, Azure Storage |
 | `items/automl/submit/route.ts` | POST | session-only | ● | AML, ARM |
 | `items/azure-sql-database/[id]/aad-admin/route.ts` | GET PUT | owner-scoped |  | ARM, Azure SQL, Cosmos, Microsoft Graph, PostgreSQL |
+| `items/azure-sql-database/[id]/adf-runs/route.ts` | GET | owner-scoped | ● | ADF, ARM, Azure SQL, Cosmos, Microsoft Graph, PostgreSQL, Resource Graph |
 | `items/azure-sql-database/[id]/connect/route.ts` | POST | owner-scoped |  | AI Search, ARM, Cosmos, Microsoft Graph |
 | `items/azure-sql-database/[id]/copilot/route.ts` | POST | owner-scoped | ● | AML, ARM, Azure AI Services, Azure OpenAI, Azure SQL, Cosmos, Microsoft Graph, PostgreSQL |
 | `items/azure-sql-database/[id]/create-db/route.ts` | POST | owner-scoped |  | ARM, Azure SQL, Cosmos, Microsoft Graph, PostgreSQL |
