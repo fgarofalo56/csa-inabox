@@ -56,6 +56,7 @@ const FLOOR_PATH = process.env.ROUTE_SMOKE_FLOOR_FILE
 /** KEEP IN SYNC with e2e/_lib/route-enum.ts DYNAMIC_FIXTURES. */
 const DYNAMIC_FIXTURES = {
   '/items/[type]/[id]': '/items/lakehouse/new',
+  '/admin/api-gateway/cost-centers/[id]': '/admin/api-gateway/cost-centers/cc-general',
 };
 
 function walk(dir, out = []) {
