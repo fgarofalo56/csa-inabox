@@ -566,14 +566,36 @@ describe('fhir-tenant.create', () => {
     expect(mergePartitions(r.existing, r.reassign)).toEqual([...r.existing, { id: 10, name: 'site-c' }]); // clears the highest id anywhere
   });
 
-  it('refuses every reserved partition name at the door (any case), and accepts a near-miss (positive control)', async () => {
+  it('refuses every reserved partition name at the door, and accepts a near-miss (positive control)', async () => {
     const { run } = setup();
+    // Disclosure (assertion-design): 'Metadata'/'DEFAULT' are refused by the lowercase-only PARTITION_NAME regex, not by the deny list, so this loop proves the list only for the lowercase entries.
     // 'metadata' breaks it if the deny list shrinks to DEFAULT only: /fhir/metadata/Patient would shadow the capability statement path.
-    for (const n of ['DEFAULT', 'default', 'metadata', 'Metadata', 'all', 'actuator', 'swagger-ui']) {
+    for (const n of ['DEFAULT', 'default', 'metadata', 'all', 'actuator', 'swagger-ui']) {
       await expect(run('fhir-tenant.create', `k-${n}`, { partitions: [n] }), n).rejects.toThrow();
     }
     const ok = await run('fhir-tenant.create', 'k-near', { partitions: ['metadata-clinic'] }); // contains a reserved word, is not one
     expect(ok.state, JSON.stringify(ok.error)).toBe('succeeded');
+  });
+
+  it('grandfathers a reserved name the tenant already holds: it still renders, a NEW reserved partition is refused (render level)', () => {
+    const held = [{ id: 1, name: 'api' }];
+    // Breaks if grandfathering is dropped: bad_partition would make a tenant that holds `api` unrenderable on every re-apply.
+    expect(() => renderEngineConfig({ ...baseInput, partitions: held, grandfatheredPartitionNames: ['api'] })).not.toThrow();
+    // Breaks if the grandfather list is ignored the other way (everything exempt): `api` was NOT held, so it must be refused.
+    expect(() => renderEngineConfig({ ...baseInput, partitions: [{ id: 1, name: 'site-a' }, { id: 2, name: 'api' }], grandfatheredPartitionNames: ['site-a'] })).toThrow(/bad_partition|reserved/i);
+    expect(() => renderEngineConfig({ ...baseInput, partitions: held })).toThrow(/reserved/i); // no grandfather list: refused
+    // Grandfathering exempts the reserved list ONLY: a held name the pattern refuses is still refused.
+    expect(() => renderEngineConfig({ ...baseInput, partitions: [{ id: 1, name: 'Api_X' }], grandfatheredPartitionNames: ['Api_X'] })).toThrow(/reserved|pattern/i);
+  });
+
+  it('a tenant whose engine already holds `api` can be reconfigured, but cannot be asked for a new reserved name (job level)', async () => {
+    const { host, run } = setup();
+    host.config = { revision: 'x', overrides: {}, partitioning: true, partitions: [{ id: 1, name: 'api' }] };
+    const ok = await run('fhir-tenant.configure', 'g1', { maxPageSize: 50 });
+    expect(ok.state, JSON.stringify(ok.error)).toBe('succeeded'); // `failed`/bad_partition when grandfathering is dropped
+    expect(host.applyCalls.at(-1)?.partitions).toEqual([{ id: 1, name: 'api' }]);
+    // A different tenant state: asking to add `admin` (not held) is refused at the door.
+    await expect(run('fhir-tenant.configure', 'g2', { partitions: ['admin'] })).rejects.toThrow();
   });
 
   it('every reserved name matches the partition pattern (an entry the pattern already refuses denies nothing)', () => {

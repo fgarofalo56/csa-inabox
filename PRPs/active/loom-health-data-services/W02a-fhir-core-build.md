@@ -166,5 +166,5 @@ Follow-ups: a reserved partition-name deny list; an ensureRole interruption test
 - Negative cross-namespace NetworkPolicy check: LIVE only, owed. Proof: from a throwaway pod in another namespace (for example `default`) on the stamp AKS, `curl -m 5` to the engine service on 8080 must time out, while the `aks-command` path (the CP probe) still returns `engine.probe ready=true`. Run it through `az aks command invoke` in a deploy window; no script was added because it would be unexercised.
 - Reserved partition-name deny list: done in the CP (PR #5861). The Java plugin `DesiredPartitions` still only refuses `default`; the CP is the only writer of the list.
 - The ensureRole interruption test: done (PR #5861).
-- #5458: `subject-lock.ts` (#5568) already provides the durable cross-replica lease, so the maxReplicas=1 option is not needed. The issue stays open for a live two-replica receipt (two concurrent `fhir-tenant.create` for one tenant with the CP scaled to 2: exactly one claims at a time).
+- #5458: the lease code exists (`subject-lock.ts`, #5568), so maxReplicas=1 is not needed; the live two-replica receipt is OWED and the issue stays open (two concurrent `fhir-tenant.create` for one tenant with the CP scaled to 2: exactly one claims at a time).
 - #5233 and #5241 are Gov umbrella issues.
