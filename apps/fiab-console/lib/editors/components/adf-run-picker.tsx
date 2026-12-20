@@ -6,7 +6,7 @@
  * minted. Never a typed GUID.
  */
 import { useCallback, useEffect, useState } from 'react';
-import { Button, Dropdown, Field, MessageBar, MessageBarBody, Option, tokens } from '@fluentui/react-components';
+import { Button, Dropdown, Field, Input, MessageBar, MessageBarBody, Option, tokens } from '@fluentui/react-components';
 import { clientFetch } from '@/lib/client-fetch';
 
 type ReceiptRun = { runId: string; pipelineName: string; status: string | null; runStart: string | null };
@@ -27,6 +27,7 @@ export function AdfRunPicker({ itemId, ready, active, value, onChange }: AdfRunP
   const [runs, setRuns] = useState<ReceiptRun[]>([]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [truncated, setTruncated] = useState(false);
   const load = useCallback(async () => {
     if (!itemId || !ready) return;
     setBusy(true); setErr(null);
@@ -38,8 +39,9 @@ export function AdfRunPicker({ itemId, ready, active, value, onChange }: AdfRunP
       j = { ok: false, error: e?.message || String(e) };
     }
     setBusy(false);
-    if (!j.ok) { setRuns([]); setErr(j.error || 'Could not load pipeline runs'); return; }
+    if (!j.ok) { setRuns([]); setTruncated(false); setErr(j.error || 'Could not load pipeline runs'); return; }
     setRuns(Array.isArray(j.runs) ? j.runs : []);
+    setTruncated(j.truncated === true);
   }, [itemId, ready]);
   useEffect(() => { if (active) void load(); }, [active, load]);
   const picked = runs.find((x) => x.runId === value);
@@ -63,6 +65,17 @@ export function AdfRunPicker({ itemId, ready, active, value, onChange }: AdfRunP
           <Button size="small" appearance="subtle" disabled={busy} onClick={() => void load()}>Refresh</Button>
         </div>
       </Field>
+      {!busy && truncated && !err && (
+        <MessageBar intent="warning"><MessageBarBody>
+          Only the newest pipelines and runs are listed. If yours is missing, enter its run id below.
+        </MessageBarBody></MessageBar>
+      )}
+      {/* Fallback so a user is never stuck when ADF cannot be listed (ux-baseline G2). */}
+      {!busy && (err || runs.length === 0 || truncated) && (
+        <Field label="Enter run id manually" hint="Only needed when the list above is unavailable, empty or incomplete.">
+          <Input value={value} onChange={(_, d) => onChange(d.value.trim())} />
+        </Field>
+      )}
     </>
   );
 }
