@@ -4,7 +4,7 @@ import type { ModelEndpointDoc } from '@/lib/api-gateway/registry/endpoints';
 import type { ReadinessVerdict } from '@/lib/api-gateway/registry/readiness';
 import type { ApiResult } from '../endpoints/api';
 
-export { listEndpoints, listGatewaysForAccess, registerEndpoint } from '../endpoints/api';
+export { listEndpoints, listGatewaysForAccess, registerEndpoint, scanCandidates } from '../endpoints/api';
 
 const BASE = '/api/admin/api-gateway';
 

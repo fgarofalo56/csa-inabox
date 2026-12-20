@@ -242,10 +242,8 @@ const VAULT_ID_RE = /^\/subscriptions\/[0-9a-f-]{36}\/resourceGroups\/[A-Za-z0-9
 const SUBSCRIPTIONS_API = '2022-12-01';
 const RESOURCES_API = '2021-04-01';
 
-/** The vault's ARM id: LOOM_KEY_VAULT_RESOURCE_ID when set, else found by name across the readable subscriptions. */
+/** The vault's ARM id: found by name across the readable subscriptions. */
 export async function resolveVaultScope(d: Pick<EndpointDeps, 'arm'>, vaultBase: string): Promise<{ scope: string } | { reason: string }> {
-  const fromEnv = (process.env.LOOM_KEY_VAULT_RESOURCE_ID ?? '').trim();
-  if (fromEnv) return VAULT_ID_RE.test(fromEnv) ? { scope: fromEnv } : { reason: 'LOOM_KEY_VAULT_RESOURCE_ID is set but is not a Key Vault resource id.' };
   let name: string;
   try { name = new URL(vaultBase).hostname.split('.')[0]; } catch { return { reason: 'The vault URL is not valid.' }; }
   const token = await d.arm.getToken();
@@ -259,7 +257,7 @@ export async function resolveVaultScope(d: Pick<EndpointDeps, 'arm'>, vaultBase:
     if (hit?.id) return { scope: hit.id };
     if (r.failure) return { reason: `Subscription ${s.subscriptionId} could not be searched (${r.failure.reason}); the vault was not located.` };
   }
-  return { reason: `The vault "${name}" was not found in any readable subscription. Set LOOM_KEY_VAULT_RESOURCE_ID to its resource id.` };
+  return { reason: `The vault "${name}" was not found in any readable subscription. Grant the Console identity Reader on the vault subscription.` };
 }
 
 /** Can the gateway identity read secrets from the environment vault (APIM resolves the named value with it)? Reads only. */

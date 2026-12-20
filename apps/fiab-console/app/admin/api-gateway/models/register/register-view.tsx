@@ -16,10 +16,10 @@ import {
 import { Key24Regular, KeyReset20Regular } from '@fluentui/react-icons';
 import { EmptyState } from '@/lib/components/empty-state';
 import { TileGrid } from '@/lib/components/ui/tile-grid';
-import type { ModelEndpointDoc } from '@/lib/api-gateway/registry/endpoints';
+import type { EndpointScanResult, ModelEndpointDoc } from '@/lib/api-gateway/registry/endpoints';
 import type { ReadinessVerdict } from '@/lib/api-gateway/registry/readiness';
 import type { GatewayDoc } from '@/lib/api-gateway/registry/types';
-import { getKeyStatus, listEndpoints, listGatewaysForAccess, registerEndpoint, registerKeyEndpoint, replaceApiKey } from './api';
+import { getKeyStatus, listEndpoints, listGatewaysForAccess, registerEndpoint, registerKeyEndpoint, replaceApiKey, scanCandidates } from './api';
 
 const useStyles = makeStyles({
   root: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalM, minWidth: 0 },
@@ -55,6 +55,17 @@ function ResourceIdTab({ onDone }: { onDone: () => void }) {
   const [displayName, setDisplayName] = useState('');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ intent: 'success' | 'warning'; text: string } | null>(null);
+  const [scan, setScan] = useState<EndpointScanResult | null>(null);
+  const [scanError, setScanError] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    void scanCandidates().then((r) => {
+      if (!live) return;
+      if (r.ok && r.data) setScan(r.data);
+      else setScanError(r.error ?? 'Discovery is unavailable.');
+    });
+    return () => { live = false; };
+  }, []);
   const submit = async () => {
     setBusy(true); setMsg(null);
     const r = await registerEndpoint(resourceId.trim(), displayName.trim() || undefined);
@@ -66,9 +77,19 @@ function ResourceIdTab({ onDone }: { onDone: () => void }) {
   };
   return (
     <div className={s.form}>
-      <Body1>Register an Azure AI Foundry or Azure OpenAI account by ARM resource id. The gateway calls it with its managed identity: no key is involved.</Body1>
-      <Field label="Account resource id" required hint="/subscriptions/.../providers/Microsoft.CognitiveServices/accounts/<name>">
-        <Input value={resourceId} onChange={(_, d) => setResourceId(d.value)} />
+      <Body1>Register an Azure AI Foundry or Azure OpenAI account by ARM resource id. The gateway calls it with its managed identity: no key is involved. Loom lists the accounts it can read.</Body1>
+      {!scan && !scanError && <Spinner size="tiny" label="Scanning subscriptions" />}
+      {scanError && <Caption1 className={s.muted}>{scanError}</Caption1>}
+      {scan?.partial && <MessageBar intent="warning"><MessageBarBody>{`Some reads failed (${scan.failures.length}); the list may be incomplete.`}</MessageBarBody></MessageBar>}
+      <Field label="Account" required hint="Pick from the accounts the Console identity can read.">
+        <Dropdown
+          placeholder={scan ? 'Choose an account' : 'Scanning...'}
+          value={scan?.candidates.find((c) => c.resourceId === resourceId)?.name ?? ''}
+          selectedOptions={resourceId ? [resourceId] : []}
+          onOptionSelect={(_, d) => { if (d.optionValue) { setResourceId(d.optionValue); setDisplayName(d.optionText ?? ''); } }}
+        >
+          {(scan?.candidates ?? []).filter((c) => !c.registeredAs).map((c) => <Option key={c.resourceId} value={c.resourceId} text={c.name}>{c.name}</Option>)}
+        </Dropdown>
       </Field>
       <Field label="Display name (optional)"><Input value={displayName} onChange={(_, d) => setDisplayName(d.value)} /></Field>
       {msg && <MessageBar intent={msg.intent}><MessageBarBody>{msg.text}</MessageBarBody></MessageBar>}
