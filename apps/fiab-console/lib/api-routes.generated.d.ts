@@ -1,6 +1,6 @@
 /**
  * GENERATED — do not edit by hand. TYPE-ONLY (no runtime import is emitted).
- * Source: apps/fiab-console/app/api/**\/route.ts   (1733 routes)
+ * Source: apps/fiab-console/app/api/**\/route.ts   (1734 routes)
  * Regenerate: node scripts/ci/generate-client-route-map.mjs
  * Drift gate:  node scripts/ci/generate-client-route-map.mjs --check
  *
@@ -1173,6 +1173,7 @@ export type DynamicApiRoute =
   | `/api/items/automl/${string}/assist`
   | `/api/items/automl/jobs/${string}`
   | `/api/items/azure-sql-database/${string}/aad-admin`
+  | `/api/items/azure-sql-database/${string}/adf-runs`
   | `/api/items/azure-sql-database/${string}/connect`
   | `/api/items/azure-sql-database/${string}/copilot`
   | `/api/items/azure-sql-database/${string}/create-db`
