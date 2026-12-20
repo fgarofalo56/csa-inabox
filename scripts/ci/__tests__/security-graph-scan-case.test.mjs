@@ -106,7 +106,7 @@ test('#4411: two git paths that differ only by case are never folded into one', 
 test('#4411 review: an untracked Foo.mjs beside tracked foo.mjs is NOT admitted and nothing is returned twice', () => {
   // The walk is injected: a case-insensitive disk (Windows, macOS) cannot hold
   // both files, so the on-disk shape is supplied directly.
-  const repo = join(tmpdir(), 'scan-case-fake-root');
+  const repo = join(process.cwd(), 'scan-case-fake-root'); // never created: the walk is injected
   const fakeWalk = () => [join(repo, 'scripts/a/foo.mjs'), join(repo, 'scripts/a/Foo.mjs')];
   // Git carries only the lowercase one. Without the "git spelling is already on
   // the walk" check, Foo.mjs folds to foo.mjs: the untracked file is admitted
