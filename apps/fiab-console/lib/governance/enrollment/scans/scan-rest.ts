@@ -9,8 +9,7 @@
  * ARM-resolved / LOOM_PURVIEW_ENDPOINT value). Token scope is cloud-invariant (W0-RECEIPT).
  * Scan-plane api-version 2022-07-01-preview, the version proven live (purview-client.ts:1855).
  */
-import { ChainedTokenCredential, DefaultAzureCredential, ManagedIdentityCredential } from '@azure/identity';
-import { AcaManagedIdentityCredential } from '@/lib/azure/aca-managed-identity';
+import { uamiArmCredential } from '@/lib/azure/arm-credential';
 import { fetchWithTimeout } from '@/lib/azure/fetch-with-timeout';
 import { normalizePurviewAccountName, purviewBaseSync } from '@/lib/azure/purview-endpoints';
 import type { RunView, ScanLevel, ScanPlane, ScanSchedule, ScanView, SourceView, TriggerView } from './types';
@@ -26,14 +25,9 @@ export class ScanRestError extends Error {
   }
 }
 
-let cred: ChainedTokenCredential | DefaultAzureCredential | undefined;
+let cred: ReturnType<typeof uamiArmCredential> | undefined;
 function credential() {
-  if (cred) return cred;
-  const id = process.env.LOOM_UAMI_CLIENT_ID || process.env.AZURE_CLIENT_ID;
-  cred = id
-    ? new ChainedTokenCredential(new AcaManagedIdentityCredential(), new ManagedIdentityCredential({ clientId: id }), new DefaultAzureCredential())
-    : new DefaultAzureCredential();
-  return cred;
+  return (cred ??= uamiArmCredential());
 }
 
 function base(): string {
