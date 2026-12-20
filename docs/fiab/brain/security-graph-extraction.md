@@ -173,6 +173,11 @@ records (a case-insensitive checkout), files are resolved to git's spelling
 rather than dropped, so a local derivation matches CI. A path git carries under
 no case stays excluded.
 
+**Wrapper verdict nodes (#4806).** A `verdict-call` node emitted for
+`withCapability`, `withDlzAccess` or `withApprovalAuthority` records that the
+route's refusal runs inside the toolkit. It does not judge the capability id or
+role, the same as the `enforceCapability` node.
+
 ### The extractor's own population contract
 
 `population.ts` makes a *detector* unable to report a narrowed sweep as clean.

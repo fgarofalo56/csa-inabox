@@ -41,7 +41,7 @@
 
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -147,7 +147,7 @@ function gitVisibleFiles(roots, cwd = REPO_ROOT) {
  * file under a scan root today, and a filter that is only ever handed inputs it
  * accepts has not been shown to reject anything.
  */
-export function scanFiles(repoRoot, root, predicate, visible) {
+export function scanFiles(repoRoot, root, predicate, visible, exists = existsSync, walkFn = walk) {
   // #4411 — `visible.has(rel)` alone is a case-SENSITIVE lookup, and `rel` is
   // built from the DISK's directory names. On a case-insensitive filesystem a
   // directory whose on-disk case differs from the case git records (`powershell/`
@@ -161,15 +161,30 @@ export function scanFiles(repoRoot, root, predicate, visible) {
   // derives. Two git paths that differ only by case (legal on Linux) are never
   // folded together: an exact match always wins, and an ambiguous fold is
   // dropped rather than guessed.
+  //
+  // The fold is applied ONLY when git's spelling is not itself on the walk (an
+  // untracked `Foo.mjs` beside a tracked `foo.mjs` is an extra file, not a
+  // second spelling, and must stay excluded), only when that spelling resolves
+  // on this filesystem (`exists`: on a case-sensitive disk the git-case path
+  // would ENOENT), and the output is de-duplicated.
   const folded = foldedIndex(visible);
-  return walk(path.join(repoRoot, root), (rel) => predicate(rel), [], repoRoot)
-    .map((full) => {
-      const rel = path.relative(repoRoot, full).split(path.sep).join('/');
-      if (visible.has(rel)) return full;
-      const canonical = folded.get(rel.toLowerCase());
-      return canonical ? path.join(repoRoot, ...canonical.split('/')) : null;
-    })
-    .filter((full) => full !== null);
+  const walked = walkFn(path.join(repoRoot, root), (rel) => predicate(rel), [], repoRoot).map((full) => ({
+    full,
+    rel: path.relative(repoRoot, full).split(path.sep).join('/'),
+  }));
+  const onWalk = new Set(walked.map((w) => w.rel));
+  const out = new Set();
+  for (const { full, rel } of walked) {
+    if (visible.has(rel)) {
+      out.add(full);
+      continue;
+    }
+    const canonical = folded.get(rel.toLowerCase());
+    if (!canonical || onWalk.has(canonical)) continue;
+    const resolved = path.join(repoRoot, ...canonical.split('/'));
+    if (exists(resolved)) out.add(resolved);
+  }
+  return [...out];
 }
 
 /** lowercased path -> git's spelling, or `null` when two git paths fold to one. */

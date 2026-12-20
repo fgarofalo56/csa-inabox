@@ -10,7 +10,7 @@
  * INPUTS to `scanFiles`; the function itself is the code under test.
  *
  * What value breaks each assertion:
- *   - the count assertion fails at 3 (the pre-fix result: the mismatched files
+ *   - the count assertion fails at 1 (the pre-fix result: the mismatched files
  *     are dropped, as 182 was reported where 187 was true) instead of 5;
  *   - the spelling assertion fails if a file is returned in the DISK's case,
  *     because the artifact would then embed ids CI does not derive;
@@ -42,6 +42,9 @@ function fixture() {
   return repo;
 }
 
+// Stands in for a case-insensitive filesystem, where git's spelling resolves.
+const CASE_INSENSITIVE_FS = () => true;
+
 const rels = (repo, found) => found.map((f) => relative(repo, f).split(sep).join('/')).sort();
 const include = (rel) => rel.endsWith('.mjs');
 
@@ -56,7 +59,7 @@ test('#4411: a directory whose disk case differs from git is still scanned, in g
       'scripts/Synapse-DEP/Create_WHL.mjs',
       'scripts/Synapse-DEP/local.mjs',
     ]);
-    const got = scanFiles(repo, 'scripts', include, visible);
+    const got = scanFiles(repo, 'scripts', include, visible, CASE_INSENSITIVE_FS);
     assert.equal(got.length, 5, 'the pre-fix result was 1: every file under a mismatched-case directory was dropped');
     assert.deepEqual(rels(repo, got), [...visible].sort());
     assert.ok(
@@ -95,6 +98,37 @@ test('#4411: two git paths that differ only by case are never folded into one', 
     // Positive pair: an exact match still wins when a fold collision exists.
     const exact = new Set(['scripts/exact.mjs', 'scripts/EXACT.mjs']);
     assert.deepEqual(rels(repo, scanFiles(repo, 'scripts', only, exact)), ['scripts/exact.mjs']);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('#4411 review: an untracked Foo.mjs beside tracked foo.mjs is NOT admitted and nothing is returned twice', () => {
+  // The walk is injected: a case-insensitive disk (Windows, macOS) cannot hold
+  // both files, so the on-disk shape is supplied directly.
+  const repo = join(tmpdir(), 'scan-case-fake-root');
+  const fakeWalk = () => [join(repo, 'scripts/a/foo.mjs'), join(repo, 'scripts/a/Foo.mjs')];
+  // Git carries only the lowercase one. Without the "git spelling is already on
+  // the walk" check, Foo.mjs folds to foo.mjs: the untracked file is admitted
+  // and foo.mjs is returned twice (2 entries, not 1).
+  const visible = new Set(['scripts/a/foo.mjs']);
+  const got = scanFiles(repo, 'scripts', include, visible, CASE_INSENSITIVE_FS, fakeWalk);
+  assert.deepEqual(rels(repo, got), ['scripts/a/foo.mjs']);
+});
+
+test('#4411 review: git tracks a/foo.mjs but only a/Foo.mjs exists and the spelling does not resolve -> dropped, no ENOENT path', () => {
+  const repo = mkdtempSync(join(tmpdir(), 'scan-case-'));
+  try {
+    mkdirSync(join(repo, 'scripts/a'), { recursive: true });
+    writeFileSync(join(repo, 'scripts/a/Foo.mjs'), '// fixture\n');
+    const visible = new Set(['scripts/a/foo.mjs']);
+    // Case-sensitive: git's spelling does not exist. Returning it would ENOENT on read.
+    assert.deepEqual(scanFiles(repo, 'scripts', include, visible, () => false), []);
+    // Positive pair: where the spelling does resolve, it is returned.
+    assert.deepEqual(
+      rels(repo, scanFiles(repo, 'scripts', include, visible, CASE_INSENSITIVE_FS)),
+      ['scripts/a/foo.mjs'],
+    );
   } finally {
     rmSync(repo, { recursive: true, force: true });
   }
