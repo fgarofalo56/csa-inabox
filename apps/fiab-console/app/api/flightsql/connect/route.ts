@@ -47,7 +47,7 @@ export const GET = withSession(async (req) => {
   // `https://0.0.0.0:3000/api/flightsql/session` in a copy-paste snippet.
   // `externalOrigin` reads the forwarded host, the same header this app already
   // trusts for the OAuth redirect_uri. Same defect as #3442, different route.
-  const ticketMintUrl = new URL('/api/flightsql/session', externalOrigin(req.headers)).toString();
+  const ticketMintUrl = new URL('/api/flightsql/session', req.nextUrl.origin).toString();
 
   const snippets = buildFlightSnippets({
     endpoint,
