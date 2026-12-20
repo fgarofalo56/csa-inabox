@@ -11,7 +11,8 @@
   WHY ASYNC + neverBlock: a write to a pipe blocks when the reader is slow or gone. With neverBlock=true a request thread never
   waits on the pipe: when the queue is full the line is DROPPED (discardingThreshold 0 = never discard early, only when full).
   If the scrubber container dies the writer gets EPIPE, the line is lost (never emitted unscrubbed), the kubelet restarts the
-  scrubber, and logging resumes. A lost log line is the accepted failure; an unscrubbed one is not.
+  scrubber. That logging RESUMES afterwards relies on logback's ResilientFileOutputStream recovery and is NOT tested (#5870).
+  A lost log line is the accepted failure; an unscrubbed one is not.
 
   Residual, disclosed: direct System.out/System.err writes that bypass logback (the Spring banner, a JVM crash banner) still go
   to container stdout. They carry no request or resource content.

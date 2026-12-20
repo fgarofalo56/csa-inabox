@@ -3,6 +3,9 @@
 // Every assertion names the value that breaks it; each absence check is paired with a positive one.
 
 import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { compose } from '../src/compose.js';
 import { RestAksRunCommand, RUN_COMMAND_API, RUN_COMMAND_ATTEMPTS, type AksRunCommand, type AksTarget, type RunCommandResult } from '../src/jobs/aks-run-command.js';
@@ -25,6 +28,7 @@ import {
   readPrincipalSteps,
   removePrincipalSteps,
   renderEngineManifest,
+  LOG_FIFO_INIT_COMMAND,
   renderEngineNetworkPolicy,
   ENGINE_INGRESS_PEERS,
   ENGINE_PORT,
@@ -1175,7 +1179,27 @@ describe('engine log pipeline: scrubber sidecar on a memory-backed pipe (W2-5)',
     const init = podSpec.initContainers as Array<Record<string, any>>;
     expect(init).toHaveLength(1);
     expect(init[0]!.image).toBe(SCRUBBER_IMAGE);
-    expect(init[0]!.command).toEqual(['mkfifo', '-m', '0600', '/var/log/loom/engine.fifo']);
+    expect(init[0]!.command).toEqual(LOG_FIFO_INIT_COMMAND);
+    expect(init[0]!.env).toEqual([{ name: 'LOOM_LOG_FIFO', value: '/var/log/loom/engine.fifo' }]);
+  });
+
+  it.skipIf(process.platform === 'win32')('the init command is IDEMPOTENT: run twice (a recreated sandbox over a surviving emptyDir) it succeeds and leaves a FIFO, and it replaces a stray regular file', () => {
+    // Breaks when the command is a plain `mkfifo`: the second run fails EEXIST (exit 1) = Init:CrashLoopBackOff = an engine outage.
+    const dir = mkdtempSync(join(tmpdir(), 'lhds-init-'));
+    const fifo = join(dir, 'engine.fifo');
+    try {
+      const [bin, ...args] = LOG_FIFO_INIT_COMMAND as [string, ...string[]];
+      const run = () => spawnSync(bin, args, { env: { ...process.env, LOOM_LOG_FIFO: fifo }, encoding: 'utf8' });
+      expect(run().status).toBe(0);
+      expect(run().status).toBe(0);
+      expect(statSync(fifo).isFIFO()).toBe(true);
+      rmSync(fifo);
+      writeFileSync(fifo, 'stray');
+      expect(run().status).toBe(0);
+      expect(statSync(fifo).isFIFO()).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('the engine log goes to the pipe: logback config selected, pipe path rendered, and no stdout log config is left', () => {
@@ -1184,7 +1208,7 @@ describe('engine log pipeline: scrubber sidecar on a memory-backed pipe (W2-5)',
     expect(env.LOGGING_CONFIG).toBe('file:/opt/loom/fhir/config/logback-loom.xml');
     expect(env.LOOM_LOG_FIFO).toBe('/var/log/loom/engine.fifo');
     // The pipe path in the env is the one the init container creates and the scrubber reads (three places, one value).
-    expect([env.LOOM_LOG_FIFO, (podSpec.initContainers as any[])[0].command[3], scrubber!.args[1]]).toEqual(Array(3).fill('/var/log/loom/engine.fifo'));
+    expect([env.LOOM_LOG_FIFO, (podSpec.initContainers as any[])[0].env[0].value, scrubber!.args[1]]).toEqual(Array(3).fill('/var/log/loom/engine.fifo'));
   });
 
   it('every added container is as restricted as the engine, and the NetworkPolicy is unchanged (the sidecar needs no network)', () => {
@@ -1199,8 +1223,9 @@ describe('engine log pipeline: scrubber sidecar on a memory-backed pipe (W2-5)',
 
   it('renderEngineManifest REFUSES a missing or unpinned scrubber image (nothing is rendered)', () => {
     // Breaks when the guard is removed: a tag reference or an empty string would render an engine with a movable or absent sidecar.
-    for (const bad of ['', 'acrx.azurecr.io/loom-health-scrubber:v1', 'acrx.azurecr.io/loom-health-scrubber@sha256:abc']) {
-      expect(() => renderEngineManifest(cfgFor(), { image: FHIR_IMAGE, scrubberImage: bad, namespace: 'loom-health' }), bad).toThrow(expect.objectContaining({ code: 'scrubber_image_missing' }));
+    // Distinct codes (R7): empty = not configured; a tag or a short digest = configured but unpinned.
+    for (const [bad, code] of [['', 'scrubber_image_missing'], ['acrx.azurecr.io/loom-health-scrubber:v1', 'scrubber_image_unpinned'], ['acrx.azurecr.io/loom-health-scrubber@sha256:abc', 'scrubber_image_unpinned']] as const) {
+      expect(() => renderEngineManifest(cfgFor(), { image: FHIR_IMAGE, scrubberImage: bad, namespace: 'loom-health' }), bad).toThrow(expect.objectContaining({ code }));
     }
   });
 

@@ -40,6 +40,12 @@ export const PG_ADMIN_SERVICE_ACCOUNT = 'lhds-pg-admin';
 export const ENGINE_PORT = 8080;
 /** The memory-backed emptyDir that carries the engine log pipe to the scrubber sidecar (W2-5). */
 export const LOG_VOLUME = 'loom-log';
+/**
+ * The init container's command. Idempotent on purpose: init containers re-run when the pod sandbox is recreated while the Memory emptyDir
+ * persists, and a plain `mkfifo` then fails EEXIST (Init:CrashLoopBackOff = an engine outage). `rm -f` also clears a stray regular file at the
+ * path; it is safe because init runs before either app container. The path comes from the env, never interpolated into the script.
+ */
+export const LOG_FIFO_INIT_COMMAND = ['sh', '-c', 'rm -f "$LOOM_LOG_FIFO" && mkfifo -m 0600 "$LOOM_LOG_FIFO"'];
 export const SERVICE_PORT = 80;
 export const ANN_REVISION = 'loom.health/engine-revision';
 export const ANN_OVERRIDES = 'loom.health/engine-overrides';
@@ -154,8 +160,11 @@ export function renderEngineNetworkPolicy(o: { name: string; tenantId: string; n
 export function renderEngineManifest(cfg: RenderedEngineConfig, o: { image: string; scrubberImage: string; namespace: string; edgePeers?: readonly IngressPeer[]; placement?: EnginePlacement }): string {
   // Fail closed BEFORE anything is rendered: an engine whose logback config points at a pipe nobody reads would block (or drop) its own log,
   // and an unpinned sidecar image can change under a running tenant.
-  if (!IMAGE_BY_DIGEST.test(o.scrubberImage ?? '')) {
-    throw new JobFailure('scrubber_image_missing', 'the log scrubber image is not configured as a digest-pinned reference (name@sha256:<64 hex>); no engine manifest was rendered, because an engine without its scrubber sidecar would log request content unscrubbed or not at all');
+  if (!o.scrubberImage) {
+    throw new JobFailure('scrubber_image_missing', 'the log scrubber image is not configured; no engine manifest was rendered, because an engine without its scrubber sidecar would log request content unscrubbed or not at all');
+  }
+  if (!IMAGE_BY_DIGEST.test(o.scrubberImage)) {
+    throw new JobFailure('scrubber_image_unpinned', 'the log scrubber image is not a digest-pinned reference (name@sha256:<64 hex>); no engine manifest was rendered, because an engine without its scrubber sidecar would log request content unscrubbed or not at all');
   }
   const { workloadName: name } = fhirNames(cfg.tenantId);
   const restricted = { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: ['ALL'] } };
@@ -195,7 +204,8 @@ export function renderEngineManifest(cfg: RenderedEngineConfig, o: { image: stri
                   name: 'log-fifo',
                   image: o.scrubberImage,
                   imagePullPolicy: 'IfNotPresent',
-                  command: ['mkfifo', '-m', '0600', ENGINE_LOG_FIFO],
+                  command: LOG_FIFO_INIT_COMMAND,
+                  env: [{ name: 'LOOM_LOG_FIFO', value: ENGINE_LOG_FIFO }],
                   resources: { requests: { cpu: '10m', memory: '16Mi' }, limits: { cpu: '100m', memory: '64Mi' } },
                   securityContext: restricted,
                   volumeMounts: [logMount],
