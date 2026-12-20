@@ -85,12 +85,23 @@
  * that census could not sample. Reporting a file-corpus rate as if it bounded
  * the hook's real exposure was the error, not the arithmetic.
  */
-function maskQuoted(s) {
+function maskQuoted(s, keepRc = false) {
   let out = '';
   let quote = null;
   for (let i = 0; i < s.length; i++) {
     const c = s[i];
     if (quote) {
+      // `keepRc` (rc-after-pipe only, #4580): a `$?` inside DOUBLE quotes is an
+      // expansion bash performs, so `echo "rc=$?"` reads the last status. The
+      // pipe-masking question and the `$?` question are different questions
+      // about the same span: pipes inside quotes are still blanked (the jq
+      // false positive stays fixed), only the two characters `$?` survive.
+      // Single quotes never expand, so `'$?'` stays masked.
+      if (keepRc && quote === '"' && c === '$' && s[i + 1] === '?') {
+        out += '$?';
+        i++;
+        continue;
+      }
       // PRESERVE THE NEWLINE, not just the length. This branch used to emit
       // `__` for backslash+anything, which keeps the character count but
       // DESTROYS A LINE when the escaped character is a newline. `rawLines[i]`
@@ -281,6 +292,34 @@ function stripHeredocBodies(s) {
   return out.join('\n');
 }
 
+/**
+ * Pipefail state after one (quote/comment-masked) line, given the state before.
+ * Reads `set` at COMMAND position (line start or after `;` `&` `|` `(` `{`) and
+ * walks its words: an `-o`/`+o` flag cluster (`-o`, `-eo`, `-euo`) followed by
+ * the word `pipefail` turns it on (`-`) or off (`+`), in order, so
+ * `set -o pipefail; set +o pipefail` ends off.
+ *
+ * WHAT IT CANNOT SEE (#4581, stated rather than hidden): a `pipefail` set in an
+ * EARLIER Bash tool call (the hook judges one command string; absent means
+ * "assume off", which is the safe-but-noisy side and the deliberate choice);
+ * subshell/function scoping (`( set -o pipefail; ... )` is treated as set for
+ * the rest of the string); `set` after `then`/`do`/`else`; `bash -o pipefail -c`
+ * and `shell: bash` in workflow YAML.
+ */
+function pipefailAfter(line, state) {
+  let on = state;
+  const setRe = /(?:^|[;&|({])\s*set\s+([^;&|\n)]*)/g;
+  let m;
+  while ((m = setRe.exec(line)) !== null) {
+    const words = m[1].trim().split(/\s+/);
+    for (let k = 0; k + 1 < words.length; k++) {
+      const flag = /^([-+])[A-Za-z]*o$/.exec(words[k]);
+      if (flag && words[k + 1] === 'pipefail') on = flag[1] === '-';
+    }
+  }
+  return on;
+}
+
 // EXPORTED so the suite can census EVERY rule's remediation text rather than
 // the three ids it happens to know about. A needle over known ids is a
 // regression guard; iterating the real array is what lets a NEW rule with a
@@ -290,21 +329,31 @@ export const RULES = [
     id: 'rc-after-pipe',
     // `... | ... ; RC=$?`  or a pipeline line followed by a line capturing $?
     test: (raw) => {
-      const cmd = maskQuoted(raw);
+      const cmd = maskQuoted(raw, true);
       const lines = cmd.split(/\r?\n/);
       const rawLines = raw.split(/\r?\n/);
+      // `set -o pipefail` in scope makes `$?` after a pipeline the rightmost
+      // NON-ZERO status, i.e. correct (#4581). Tracked line by line over the
+      // quote/comment-masked text, so a comment or string that merely mentions
+      // pipefail does not count and `set +o pipefail` turns it back off.
+      let pipefail = /^#!.*\s-[A-Za-z]*o\s+pipefail\b/.test(rawLines[0] || '');
       for (let i = 0; i < lines.length; i++) {
         const line = lines[i];
+        pipefail = pipefailAfter(line, pipefail);
+        if (pipefail) continue;
         // same-line:  foo | bar; RC=$?
         if (/\|[^|]*;\s*\w+=\$\?/.test(line)) return rawLines[i].trim();
+        // same-line, any read of $?:  foo | bar; echo "rc=$?"  (#4580)
+        // A single `|` only: `||` is not a pipe.
+        if (/(?<!\|)\|(?!\|)[^;\n]*;[^\n]*\$\?/.test(line)) return rawLines[i].trim();
         // next-line:  foo | bar
-        //             RC=$?
+        //             RC=$?      (or echo "rc=$?", [ "$?" -ne 0 ], MSG="rc=$?")
         const pipeline = /\|/.test(line) && !/\|\|/.test(line) && !/^\s*#/.test(line);
         const next = (lines[i + 1] || '').trim();
         const rawNext = (rawLines[i + 1] || '').trim();
-        if (pipeline && /^\w+=\$\?/.test(next)) return `${rawLines[i].trim()}  ⏎  ${rawNext}`;
+        if (pipeline && /\$\?/.test(next)) return `${rawLines[i].trim()}  ⏎  ${rawNext}`;
         // assignment from a pipeline, then $?:  R=$(a | b)\n RC=$?
-        if (/=\$\([^)]*\|[^)]*\)/.test(line) && /^\w+=\$\?/.test(next)) {
+        if (/=\$\([^)]*\|[^)]*\)/.test(line) && /\$\?/.test(next)) {
           return `${rawLines[i].trim()}  ⏎  ${rawNext}`;
         }
       }
@@ -322,9 +371,10 @@ export const RULES = [
       `  STATED CAREFULLY: this rule sees a pipeline and a \`$?\` capture in the\n` +
       `  same command. It does NOT establish that the capture is READ, nor that\n` +
       `  the pipeline is a measurement — they may merely co-occur, e.g. both sit\n` +
-      `  in a heredoc body being written to a file. It also does not know whether\n` +
-      `  \`set -o pipefail\` is in scope, which would make the capture CORRECT\n` +
-      `  (tracked as issue 4581).\n` +
+      `  in a heredoc body being written to a file.\n` +
+      `  ALTERNATIVE FIX: \`set -o pipefail\` earlier in the SAME command string\n` +
+      `  makes the capture correct (rightmost non-zero status) and this rule\n` +
+      `  stands down. A pipefail set in an earlier Bash call is not visible.\n` +
       `  When it IS live, this exact shape reported seven apps at "0 requests,\n` +
       `  rc=0" from a query that never ran.`,
   },
