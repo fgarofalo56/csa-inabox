@@ -114,7 +114,7 @@ Do not start any other wave until W00 has a b1/b2 verdict per boundary. Proof of
 ## Execution state
 | Item | Status | Branch | Model | Evidence | Updated |
 |---|---|---|---|---|---|
-| W00 spike | todo | spike/spark-identity-w00 | sonnet | no receipt, no issue | 2026-11-14 |
+| W00 spike | merged | spike/spark-identity-w00 | sonnet | #5850 (d104d3eda); merged, not deployed; live receipt owed: Commercial measured, verdict b1 (ABAC); GCC-High/IL5 half owed in the next Gov window | 2026-12-20 |
 | W01 abfss builder | todo | feat/spark-id-w01-abfss | sonnet | none | 2026-11-14 |
 | W02 client credential | todo | feat/spark-id-w02-client | sonnet | none | 2026-11-14 |
 | W03 lakehouse roots | todo | feat/spark-id-w03-roots | sonnet | none | 2026-11-14 |

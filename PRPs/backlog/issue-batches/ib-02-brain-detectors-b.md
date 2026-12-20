@@ -94,11 +94,11 @@ Wave: 1 (batch lane) · Blocked-by: none · Branch: fix/ib-02-brain-detectors-b 
 ## Execution state
 | Item | Status | Branch | Model | Evidence | Updated |
 |------|--------|--------|-------|----------|---------|
-| #4411 | review | feat/ib-02-brain-detectors-b | sonnet | PR #5845 | 2026-12-19 |
-| #4504 | review | feat/ib-02-brain-detectors-b | sonnet | PR #5845 | 2026-12-19 |
-| #4522 | review | feat/ib-02-brain-detectors-b | sonnet | PR #5845 | 2026-12-19 |
-| #4806 | review | feat/ib-02-brain-detectors-b | sonnet | PR #5845 | 2026-12-19 |
-| #4819 | review | feat/ib-02-brain-detectors-b | sonnet | PR #5845 | 2026-12-19 |
+| #4411 | merged | feat/ib-02-brain-detectors-b | sonnet | #5845 (fdeb0ab0b); merged, not deployed; live receipt owed: risk lane shows the new verdict-call nodes after the console roll | 2026-12-20 |
+| #4504 | merged | feat/ib-02-brain-detectors-b | sonnet | #5845 (fdeb0ab0b); merged, not deployed; live receipt owed: risk lane shows the new verdict-call nodes after the console roll | 2026-12-20 |
+| #4522 | merged | feat/ib-02-brain-detectors-b | sonnet | #5845 (fdeb0ab0b); merged, not deployed; live receipt owed: risk lane shows the new verdict-call nodes after the console roll | 2026-12-20 |
+| #4806 | merged | feat/ib-02-brain-detectors-b | sonnet | #5845 (fdeb0ab0b); merged, not deployed; live receipt owed: risk lane shows the new verdict-call nodes after the console roll | 2026-12-20 |
+| #4819 | merged | feat/ib-02-brain-detectors-b | sonnet | #5845 (fdeb0ab0b); merged, not deployed; live receipt owed: risk lane shows the new verdict-call nodes after the console roll | 2026-12-20 |
 
 Deferred candidates: #4557 (positional ordinal identity, large, artifact-shape change), #4029 (make drift gate a required context, branch protection, operator-held), #4807 (roll gate on artifact drift, `scripts/ci/roll-gate-decision.mjs`), #4282 (required lane compares three integers; overlaps #4557).
 
