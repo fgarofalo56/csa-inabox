@@ -16,6 +16,8 @@ import {
   assertPartitions,
   ENGINE_EDGE_PEERS,
   ENGINE_INGRESS_PEERS,
+  ENGINE_LOG_DIR,
+  ENGINE_LOG_FIFO,
   fhirNames,
   IDENTITY_NAME,
   type EngineOverrides,
@@ -36,6 +38,8 @@ export const ENGINE_NAMESPACE = 'loom-health';
 /** The stamp-wide ServiceAccount federated to the PG administrator UAMI (B2a, stamp manifest). */
 export const PG_ADMIN_SERVICE_ACCOUNT = 'lhds-pg-admin';
 export const ENGINE_PORT = 8080;
+/** The memory-backed emptyDir that carries the engine log pipe to the scrubber sidecar (W2-5). */
+export const LOG_VOLUME = 'loom-log';
 export const SERVICE_PORT = 80;
 export const ANN_REVISION = 'loom.health/engine-revision';
 export const ANN_OVERRIDES = 'loom.health/engine-overrides';
@@ -80,6 +84,14 @@ export interface RunCommandHostOptions {
   fhirImage: string;
   /** Digest-pinned PG client image (psql + busybox wget), in the hub ACR. */
   pgClientImage: string;
+  /**
+   * Digest-pinned loom-health-scrubber image (W2-5), in the hub ACR: the engine's log sidecar. Optional so a control plane whose deploy
+   * has not yet been given the image still starts and serves every other path; WITHOUT it applyEngineConfig refuses (scrubber_image_missing)
+   * rather than render an engine whose log is unscrubbed.
+   */
+  scrubberImage?: string;
+  /** Environment the scrubber image falls back to (LOOM_HEALTH_CP_SCRUBBER_IMAGE); defaults to process.env. Tests pass one. */
+  env?: NodeJS.ProcessEnv;
   /** OAuth scope for Azure Database for PostgreSQL tokens in this cloud. */
   pgScope: string;
   namespace?: string;
@@ -141,8 +153,15 @@ export function renderEngineNetworkPolicy(o: { name: string; tenantId: string; n
 }
 
 /** ServiceAccount + Deployment + Service + NetworkPolicy of one tenant engine, as a kubectl `List` (JSON is valid YAML). */
-export function renderEngineManifest(cfg: RenderedEngineConfig, o: { image: string; namespace: string; edgePeers?: readonly IngressPeer[]; placement?: EnginePlacement }): string {
+export function renderEngineManifest(cfg: RenderedEngineConfig, o: { image: string; scrubberImage: string; namespace: string; edgePeers?: readonly IngressPeer[]; placement?: EnginePlacement }): string {
+  // Fail closed BEFORE anything is rendered: an engine whose logback config points at a pipe nobody reads would block (or drop) its own log,
+  // and an unpinned sidecar image can change under a running tenant.
+  if (!IMAGE_BY_DIGEST.test(o.scrubberImage ?? '')) {
+    throw new JobFailure('scrubber_image_missing', 'the log scrubber image is not configured as a digest-pinned reference (name@sha256:<64 hex>); no engine manifest was rendered, because an engine without its scrubber sidecar would log request content unscrubbed or not at all');
+  }
   const { workloadName: name } = fhirNames(cfg.tenantId);
+  const restricted = { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: ['ALL'] } };
+  const logMount = { name: LOG_VOLUME, mountPath: ENGINE_LOG_DIR };
   const labels = { app: name, 'app.kubernetes.io/managed-by': 'loom-health-cp', 'loom.health/tenant': cfg.tenantId };
   const list = {
     apiVersion: 'v1',
@@ -171,6 +190,19 @@ export function renderEngineManifest(cfg: RenderedEngineConfig, o: { image: stri
               ...podPlacement(o.placement),
               serviceAccountName: name,
               securityContext: { runAsNonRoot: true, runAsUser: 65532, seccompProfile: { type: 'RuntimeDefault' } },
+              // The log pipe is created before either container starts: the distroless engine image has no mkfifo and no shell, so the
+              // scrubber image (Debian, coreutils) creates it on the shared memory-backed volume. 0600: both containers run as the pod uid.
+              initContainers: [
+                {
+                  name: 'log-fifo',
+                  image: o.scrubberImage,
+                  imagePullPolicy: 'IfNotPresent',
+                  command: ['mkfifo', '-m', '0600', ENGINE_LOG_FIFO],
+                  resources: { requests: { cpu: '10m', memory: '16Mi' }, limits: { cpu: '100m', memory: '64Mi' } },
+                  securityContext: restricted,
+                  volumeMounts: [logMount],
+                },
+              ],
               containers: [
                 {
                   name: 'hapi',
@@ -183,14 +215,29 @@ export function renderEngineManifest(cfg: RenderedEngineConfig, o: { image: stri
                   env: envList(cfg.env),
                   ports: [{ name: 'http', containerPort: ENGINE_PORT }],
                   resources: { requests: { cpu: '500m', memory: '1Gi' }, limits: { cpu: '2', memory: '2Gi' } },
-                  securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: ['ALL'] } },
-                  volumeMounts: [{ name: 'tmp', mountPath: '/tmp' }],
+                  securityContext: restricted,
+                  volumeMounts: [{ name: 'tmp', mountPath: '/tmp' }, logMount],
                   startupProbe: { httpGet: { path: '/fhir/metadata', port: ENGINE_PORT }, periodSeconds: 10, failureThreshold: 30 },
                   readinessProbe: { httpGet: { path: '/fhir/metadata', port: ENGINE_PORT }, periodSeconds: 10, timeoutSeconds: 5 },
                   livenessProbe: { httpGet: { path: '/fhir/metadata', port: ENGINE_PORT }, periodSeconds: 20, timeoutSeconds: 5, failureThreshold: 6 },
                 },
+                {
+                  // The ONLY reader of the log pipe; its stdout is the only log stream the cluster pipeline sees for this pod.
+                  // No egress is needed (it reads a local pipe and writes stdout), so the NetworkPolicy is unchanged.
+                  name: 'scrubber',
+                  image: o.scrubberImage,
+                  imagePullPolicy: 'IfNotPresent',
+                  args: ['--input', ENGINE_LOG_FIFO],
+                  resources: { requests: { cpu: '25m', memory: '64Mi' }, limits: { cpu: '250m', memory: '192Mi' } },
+                  securityContext: restricted,
+                  volumeMounts: [logMount],
+                },
               ],
-              volumes: [{ name: 'tmp', emptyDir: {} }],
+              volumes: [
+                { name: 'tmp', emptyDir: {} },
+                // Memory-backed: a pipe holds nothing in the filesystem, and `medium: Memory` means even a stray regular file here would never reach node disk.
+                { name: LOG_VOLUME, emptyDir: { medium: 'Memory', sizeLimit: '16Mi' } },
+              ],
             },
           },
         },
@@ -523,10 +570,16 @@ export class RunCommandFhirEngineHost implements FhirEngineHost, PgSqlRunner {
   private readonly ns: string;
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly log: (event: string, fields: Record<string, string | number>) => void;
+  private readonly scrubber: string | undefined;
 
   constructor(private readonly o: RunCommandHostOptions) {
     assertEngineImagePinned(o.fhirImage);
     if (!IMAGE_BY_DIGEST.test(o.pgClientImage)) throw new JobFailure('pg_client_image_unpinned', 'the PG client image must be pinned by digest (name@sha256:<64 hex>)');
+    // The option wins; otherwise the deploy's env var (same family as the other two images; the loader in fhir-engine-config.ts predates the
+    // sidecar and is not changed here). A configured value must be a digest; an absent one is allowed here and refused at apply.
+    const fromEnv = ((o.env ?? process.env).LOOM_HEALTH_CP_SCRUBBER_IMAGE ?? '').trim();
+    this.scrubber = o.scrubberImage ?? (fromEnv || undefined);
+    if (this.scrubber !== undefined && !IMAGE_BY_DIGEST.test(this.scrubber)) throw new JobFailure('scrubber_image_unpinned', 'the log scrubber image (LOOM_HEALTH_CP_SCRUBBER_IMAGE) must be pinned by digest (name@sha256:<64 hex>)');
     this.ns = o.namespace ?? ENGINE_NAMESPACE;
     this.sleep = o.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
     this.log = o.log ?? (() => {});
@@ -535,6 +588,11 @@ export class RunCommandFhirEngineHost implements FhirEngineHost, PgSqlRunner {
   /** The reference renderEngineManifest puts in every engine Deployment; the jobs hash the same value into the revision (#5439). */
   get engineImage(): string {
     return this.o.fhirImage;
+  }
+
+  /** The log sidecar image renderEngineManifest puts in every engine pod; the jobs hash the same value into the revision (W2-5). */
+  get scrubberImage(): string | undefined {
+    return this.scrubber;
   }
 
   /** The placement renderEngineManifest applies; render() hashes the same value into the revision (#5627). */
@@ -640,7 +698,11 @@ export class RunCommandFhirEngineHost implements FhirEngineHost, PgSqlRunner {
     const name = fhirNames(cfg.tenantId).workloadName;
     // The edge router is admitted on every apply. The same peer list is hashed into cfg.revision (fhir-tenant-config.ts
     // ingressPeersTerm), so an engine rendered before a peer change differs in revision and is re-applied on its next ensure.
-    const manifest = renderEngineManifest(cfg, { image: this.o.fhirImage, namespace: this.ns, placement: this.o.placement, edgePeers: ENGINE_EDGE_PEERS });
+    // Checked before any kubectl call: an engine must never be applied without its scrubber sidecar (it would log request content unscrubbed).
+    if (!this.scrubber) {
+      throw new JobFailure('scrubber_image_missing', `the log scrubber image (LOOM_HEALTH_CP_SCRUBBER_IMAGE) is not configured, so the engine for ${cfg.tenantId} was not applied; an engine without its scrubber sidecar would log request content unscrubbed. Nothing was changed.`);
+    }
+    const manifest = renderEngineManifest(cfg, { image: this.o.fhirImage, scrubberImage: this.scrubber, namespace: this.ns, placement: this.o.placement, edgePeers: ENGINE_EDGE_PEERS });
     const secs = this.o.rolloutSeconds ?? DEFAULT_ROLLOUT_SECONDS;
     // At most one chunk of waiting rides inside the apply command (it must finish inside the client's poll budget); the remainder is
     // bounded rollout-status commands.

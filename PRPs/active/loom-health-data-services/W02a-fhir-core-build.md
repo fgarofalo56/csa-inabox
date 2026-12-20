@@ -43,6 +43,7 @@ GCC: supported-in-code, never exercised. IL5/DoD: params only. FHIR stays Azure-
 ## Owns
 `apps/loom-health-fhir/**`; `apps/loom-health-cp/src/jobs/fhir-tenant-*.ts` (new); `platform/fiab/bicep/modules/health/engines.bicep` (HAPI workload only); `apps/loom-health-scrubber/**`; `tests/health/log-scrub.test.ts`;
 `apps/loom-health-pdp/input-contract.json` + Rego (W2-3 only, to confirm the PROVISIONAL fields; same PR as the interceptor).
+**Owns extended 2026-12-20 (operator decision, W2-5 sidecar wiring only):** `apps/loom-health-cp/src/jobs/fhir-engine-host.ts` (`renderEngineManifest`: pod spec, revision inputs, NetworkPolicy) and the FHIR engine's logging configuration under `apps/loom-health-fhir/**`, plus the `apps/loom-health-cp/test/` files that assert them.
 
 ## Must NOT touch
 `apps/loom-health-cp/src/auth/**`, `src/routing/**`; `lib/copilot/health-tools.ts`, `lib/gates/registry/health.ts`, `lib/catalog/item-types/health.ts` (W02b); `apps/loom-health-dicom*`; `tenant.bicep` (W03a); `main.bicep`; other `.github/workflows` matrix rows.
@@ -167,3 +168,15 @@ Follow-ups: a reserved partition-name deny list; an ensureRole interruption test
 - The ensureRole interruption test.
 - #5458 (lease vs maxReplicas).
 - #5233 and #5241 are Gov umbrella issues.
+
+## W2-5 scrubber sidecar wiring (2026-12-20)
+
+| Item | Status | Branch | Notes |
+|---|---|---|---|
+| W2-5 sidecar wiring | review | feat/lhds-w2-5-scrubber-sidecar | Code and unit tests only; merged is not deployed. The live sentinel receipt below is OWED, not claimed. |
+
+Design (operator transport decision 2026-12-20: no unscrubbed PHI on node disk). The engine logs through logback to a named pipe (FIFO) on a `medium: Memory` emptyDir; `loom-health-scrubber --input <fifo>` is the only reader and its stdout is the only log stream the cluster sees. The distroless engine image cannot create a FIFO, so an init container running the scrubber image (`mkfifo -m 0600`) does. The engine config is `apps/loom-health-fhir/config/logback-loom.xml` (no console appender; async appender with `neverBlock`), selected by `LOGGING_CONFIG`. The scrubber image reference comes from `LOOM_HEALTH_CP_SCRUBBER_IMAGE` (digest-pinned); without it the host refuses to apply an engine (`scrubber_image_missing`). The scrubber image and the wiring version are hashed into every engine revision, so the drift reconciler rolls every engine once.
+
+If the scrubber container dies: the engine keeps serving; log lines are dropped (EPIPE in the async worker, one logback status error on stdout with no request content); nothing is emitted unscrubbed; the kubelet restarts the scrubber and logging resumes. A full pipe never blocks request threads (`neverBlock`). Measured locally against the pinned HAPI image: 300 searches with the scrubber killed took 17 s and the engine answered 200.
+
+Acceptance still owed (live, a later deploy window; Commercial and GCC-High both NOT exercised): on a synthetic tenant run create, read, search `?family=ZZ-SENTINEL-LHDS`, delete and `$everything`; the sentinel must be absent from the engine container logs, the scrubber container logs and the Log Analytics tables. A pod rendered without the scrubber (the pre-wiring revision) is the positive control and must show it. Deploy prerequisites outside this PR: `LOOM_HEALTH_CP_SCRUBBER_IMAGE` in the deploy-health workflow and bicep, the digest of a built `loom-health-scrubber` image, and an engine image rebuilt with `logback-loom.xml`.

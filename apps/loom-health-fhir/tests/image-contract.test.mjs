@@ -233,3 +233,39 @@ test('the hapiwar probe stage uses the same HAPI digest as runtime (B2b)', () =>
   assert.equal(d.length, 2, 'expected exactly the hapiwar and runtime stages on the HAPI image');
   assert.equal(d[0][1], d[1][1]);
 });
+
+// ---- W2-5: the engine logs only to the scrubber sidecar's pipe --------------------------------------------------
+const logback = read(join(APP, 'config', 'logback-loom.xml'));
+const cpConfig = read(join(ROOT, 'apps', 'loom-health-cp', 'src', 'jobs', 'fhir-tenant-config.ts'));
+// Lift the CP's constants out of the source instead of transcribing them (assertion-design 3).
+const cpConst = (name) => {
+  const m = cpConfig.match(new RegExp(`export const ${name} = '([^']+)';`));
+  assert.ok(m, `could not lift ${name} from fhir-tenant-config.ts`);
+  return m[1];
+};
+
+test('logback-loom.xml has NO console appender and exactly one real sink: the pipe, behind a non-blocking async appender', () => {
+  // BREAKS when: a ConsoleAppender (or STDOUT/STDERR target) is added or restored, so request content reaches container stdout
+  // unscrubbed; or neverBlock is dropped (a full or dead pipe then parks request threads); or the root logger gets a second appender.
+  const xml = logback.replace(/<!--[\s\S]*?-->/g, ''); // comments explain the policy and mention the words; only live config counts
+  assert.doesNotMatch(xml, /ConsoleAppender|System\.out|System\.err|STDOUT|STDERR/);
+  const appenders = [...xml.matchAll(/<appender name="([A-Z_]+)" class="([\w.]+)"/g)].map((m) => [m[1], m[2]]);
+  assert.deepEqual(appenders, [['FIFO', 'ch.qos.logback.core.FileAppender'], ['ASYNC_FIFO', 'ch.qos.logback.classic.AsyncAppender']]);
+  assert.match(xml, /<neverBlock>true<\/neverBlock>/);
+  assert.match(xml, /<discardingThreshold>0<\/discardingThreshold>/);
+  assert.deepEqual([...xml.matchAll(/<root level="[A-Z]+">([\s\S]*?)<\/root>/g)].map((m) => [...m[1].matchAll(/ref="([A-Z_]+)"/g)].map((r) => r[1])), [['ASYNC_FIFO']]);
+  // Positive pair: the sink path is the pipe the control plane renders (default value in the XML == CP constant).
+  // (ENGINE_LOG_FIFO is `${ENGINE_LOG_DIR}/engine.fifo`; the dir is lifted, the file name is checked on the same line.)
+  assert.ok(xml.includes(`<file>\${LOOM_LOG_FIFO:-${cpConst('ENGINE_LOG_DIR')}/engine.fifo}</file>`));
+  assert.match(cpConfig, /export const ENGINE_LOG_FIFO = `\$\{ENGINE_LOG_DIR\}\/engine\.fifo`;/);
+});
+
+test('the image carries logback-loom.xml at the path the control plane selects with LOGGING_CONFIG', () => {
+  // BREAKS when: the COPY is removed or moved. Spring then cannot load LOGGING_CONFIG and falls back to the starter's CONSOLE
+  // appender, which is the unscrubbed-stdout state this wiring exists to prevent.
+  const target = cpConst('ENGINE_LOGBACK_CONFIG').replace(/^file:/, '');
+  assert.equal(target, '/opt/loom/fhir/config/logback-loom.xml');
+  const runtime = stage('runtime');
+  assert.ok(runtime.includes(`COPY config/logback-loom.xml ${target}\n`), `runtime stage must COPY config/logback-loom.xml to ${target}`);
+  assert.ok(existsSync(join(APP, 'config', 'logback-loom.xml')));
+});

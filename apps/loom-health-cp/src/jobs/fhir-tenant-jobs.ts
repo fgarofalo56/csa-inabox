@@ -68,6 +68,8 @@ export interface EngineProbe {
 export interface FhirEngineHost {
   /** The engine image reference this host renders into every engine Deployment. Hashed into the rendered revision (#5439). */
   readonly engineImage: string;
+  /** The log-scrubber sidecar image this host renders beside every engine (W2-5); hashed into the revision. Absent = the host cannot apply an engine. */
+  readonly scrubberImage?: string;
   /** The engines node pool placement this host renders into every engine pod (#5627); hashed into the revision. Absent = no pool. */
   readonly enginePlacement?: EnginePlacement;
   /**
@@ -289,6 +291,7 @@ function render(deps: FhirTenantJobDeps, r: Resolved, overrides: EngineOverrides
     overrides,
     // The image the host renders is part of the revision (#5439): a re-pinned digest makes every engine stale, so the reconciler rolls it.
     engineImage: deps.engine.engineImage,
+    scrubberImage: deps.engine.scrubberImage,
     placement: deps.engine.enginePlacement,
   });
 }

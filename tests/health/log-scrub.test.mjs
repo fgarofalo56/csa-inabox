@@ -15,8 +15,9 @@
 // assertion-design.md: every test states the input that breaks it ("BREAKS when").
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { closeSync, createWriteStream, existsSync, mkdtempSync, openSync, readFileSync, rmSync, writeSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -377,4 +378,99 @@ test('GUARD (documentation of intent, not a behaviour test): otel.properties cap
   }
   assert.equal(props['otel.logs.exporter'], 'none');
   assert.equal(props['otel.instrumentation.common.db-statement-sanitizer.enabled'], 'true');
+});
+
+// ---- 6. FIFO sidecar mode (LHDS W2-5 wiring) ------------------------------------------------------------
+// The engine writes its log to a named pipe on a memory-backed emptyDir; `cli.mjs --input <fifo>` is the only reader.
+// POSIX only: a Windows checkout has no FIFOs (the CI runner is Linux).
+const FIFO_OK = process.platform !== 'win32';
+const fifoTest = (name, fn) => test(name, { skip: FIFO_OK ? false : 'no named pipes on win32' }, fn);
+
+async function withFifo(fn) {
+  const dir = mkdtempSync(join(tmpdir(), 'lhds-fifo-'));
+  const path = join(dir, 'engine.fifo');
+  const mk = spawnSync('mkfifo', [path]);
+  assert.equal(mk.status, 0, `mkfifo failed: ${mk.stderr}`);
+  try { return await fn(path); } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+function startSidecar(path) {
+  const child = spawn(process.execPath, [CLI, '--input', path], { stdio: ['ignore', 'pipe', 'pipe'] });
+  const state = { out: '', err: '', exited: null };
+  child.stdout.on('data', (d) => { state.out += d; });
+  child.stderr.on('data', (d) => { state.err += d; });
+  child.on('exit', (code, sig) => { state.exited = { code, sig }; });
+  return { child, state };
+}
+const until = async (pred, ms = 5000) => {
+  const t0 = Date.now();
+  while (!pred()) {
+    if (Date.now() - t0 > ms) throw new Error('timed out waiting for the sidecar');
+    await new Promise((r) => setTimeout(r, 20));
+  }
+};
+// Write through a short-lived writer, as the engine's logging does; resolves once the writer is closed.
+const writeOnce = (path, text) => new Promise((resolveWrite, rejectWrite) => {
+  const w = createWriteStream(path);
+  w.on('error', rejectWrite);
+  w.end(text, resolveWrite);
+});
+
+fifoTest('fifo: lines written to the pipe come out scrubbed, and the sentinel is not in the sidecar output', async () => {
+  // BREAKS when: the sidecar forwards the raw pipe bytes (a `cat`), because the sentinel then survives in state.out;
+  // and when it emits nothing at all, because the exact-equality assertion needs the scrubbed line.
+  await withFifo(async (path) => {
+    const { child, state } = startSidecar(path);
+    try {
+      await writeOnce(path, `Params[?_count=5&family=${SENTINEL}] ResponseEncoding[]\n`);
+      await until(() => state.out.includes('ResponseEncoding'));
+      assert.equal(state.out, 'Params[?_count=5&family=[REDACTED]] ResponseEncoding[]\n');
+      assert.equal(SENTINEL_ANY.test(state.out + state.err), false);
+    } finally { child.kill('SIGKILL'); }
+  });
+});
+
+fifoTest('fifo: the sidecar survives its writer closing (an engine restart) and scrubs the next writer', async () => {
+  // BREAKS when: the pipe is opened read-only ('r'): the first writer closing is EOF, the process exits, and the
+  // second line is never read (state.exited is set and the until() times out).
+  await withFifo(async (path) => {
+    const { child, state } = startSidecar(path);
+    try {
+      for (const n of [1, 2]) {
+        await writeOnce(path, `Params[?_count=${n}&family=${SENTINEL}] end${n}\n`);
+        await until(() => state.out.includes(`end${n}`));
+      }
+      assert.equal(state.exited, null, 'sidecar exited after the first writer closed');
+      assert.equal(state.out, 'Params[?_count=1&family=[REDACTED]] end1\nParams[?_count=2&family=[REDACTED]] end2\n');
+    } finally { child.kill('SIGKILL'); }
+  });
+});
+
+fifoTest('fifo: when the scrubber DIES an open writer gets EPIPE promptly (no block, nothing lands at rest)', async () => {
+  // Pins the kernel behaviour the engine design relies on: the engine's async log worker sees EPIPE and drops lines, and request
+  // threads never block on the pipe. BREAKS when: the pipe were a regular file (the write would succeed with no reader: PHI at rest),
+  // or the write blocked (the time bound fails).
+  await withFifo(async (path) => {
+    const { child, state } = startSidecar(path);
+    const fd = openSync(path, 'w'); // a write-open blocks until a reader exists, so this also proves the reader is up
+    try {
+      writeSync(fd, `Params[?family=${SENTINEL}] alive\n`); // positive control: a live scrubber accepts the write
+      await until(() => state.out.includes('alive'));
+      child.kill('SIGKILL');
+      await until(() => state.exited !== null);
+      const t0 = Date.now();
+      assert.throws(() => writeSync(fd, `Params[?family=${SENTINEL}] orphan\n`), (e) => e.code === 'EPIPE');
+      assert.ok(Date.now() - t0 < 2000, 'the failed write must return promptly, not block');
+      assert.equal(state.out.includes('orphan'), false);
+    } finally { try { closeSync(fd); } catch { /* already closed */ } child.kill('SIGKILL'); }
+  });
+});
+
+test('cli: an unknown argument or a bare --input exits 2 and never falls back to reading an idle stdin', () => {
+  // BREAKS when: the unknown-argument branch is removed (the process would read the empty stdin and exit 0, not 2).
+  for (const args of [['--no-scrub'], ['--input'], ['--input', '--other']]) {
+    const r = spawnSync(process.execPath, [CLI, ...args], { input: '', encoding: 'utf8', timeout: 5000 });
+    assert.equal(r.status, 2, `${args.join(' ')}: ${r.stderr}`);
+    assert.equal(r.stdout, '');
+  }
 });

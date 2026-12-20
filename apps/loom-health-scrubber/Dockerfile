@@ -9,7 +9,8 @@
 #
 #   <engine log stream> | docker run -i --rm loom-health-scrubber
 #
-# How it is wired next to the engine on a stamp is NOT done here (see README "Not covered").
+# On a stamp it runs as the engine pod's `scrubber` sidecar with `--input /var/log/loom/engine.fifo`
+# (see README "Wiring"); the same image's init container creates the pipe with mkfifo.
 FROM node:22-slim
 
 WORKDIR /app
