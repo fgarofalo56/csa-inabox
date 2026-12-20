@@ -255,8 +255,9 @@ function resolveAge(options: ResolveOptions): AgeVerdict {
       reason:
         `This server's directory carries an image-context marker (found ${built.markers.join(', ')}) ` +
         `but not the image build date ${where}, so ${unknownAge} The console Dockerfile ` +
-        'writes the marker and the date together in every image it builds, so either this ' +
-        'directory was not populated by it, or the date file was removed afterward.',
+        'writes the marker and the date together in every image it builds. The marker alone does ' +
+        'not establish which case this is: an image whose date file was removed, or a local ' +
+        'run of a standalone bundle from its own directory, which also has the marker.',
     };
   }
   if (built.state === 'unreadable') {

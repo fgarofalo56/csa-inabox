@@ -49,6 +49,7 @@ function safeMessage(e: unknown, fallback: string): string {
  * hint) when the backend isn't configured in this deployment, else null.
  */
 export async function gateFor(kind: JobKind): Promise<{ missing: string } | null> {
+  if ((kind as string) === GOVERNANCE_SCAN_KIND) return process.env.LOOM_PURVIEW_ACCOUNT ? null : { missing: 'LOOM_PURVIEW_ACCOUNT' };
   switch (kind) {
     case 'adf-pipeline': {
       const { adfConfigGate } = await import('@/lib/azure/adf-client');
@@ -74,6 +75,19 @@ export async function gateFor(kind: JobKind): Promise<{ missing: string } | null
     }
     default:
       return { missing: 'unknown job kind' };
+  }
+}
+
+// ── Governance scan (GES W4) ─────────────────────────────────────────────────
+export const GOVERNANCE_SCAN_KIND = 'governance-scan';
+
+/** itemRef.id is the governance binding id; the schedule's tenant is the binding partition key. */
+async function runGovernanceScan(s: ScheduleDoc): Promise<TriggerResult> {
+  try {
+    const { runGovernanceScanJob } = await import('@/lib/governance/enrollment/scans/job');
+    return await runGovernanceScanJob(s.tenantId, s.itemRef?.id ?? '');
+  } catch (e) {
+    return { status: 'failed', error: safeMessage(e, 'Governance scan failed') };
   }
 }
 
@@ -213,6 +227,9 @@ async function runSynapseLivy(s: ScheduleDoc): Promise<TriggerResult> {
  * doc — no mock arrays, no placeholder returns.
  */
 export async function triggerRun(schedule: ScheduleDoc): Promise<TriggerResult> {
+  // `governance-scan` (GES W4). The JobKind union lives in scheduler-store.ts (outside this
+  // PRP's Owns), so it is matched as a string until that union is widened by its owner.
+  if ((schedule.jobKind as string) === GOVERNANCE_SCAN_KIND) return runGovernanceScan(schedule);
   switch (schedule.jobKind) {
     case 'adf-pipeline':
       return runAdf(schedule);

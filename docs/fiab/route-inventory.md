@@ -1122,7 +1122,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `internal/copilot/tools/route.ts` | GET | session-only |  | AAS, ADF, ADLS, ADX, AI Foundry, AI Search, AKS, AML, APIM, ARM, Azure AI Services, Azure Cache for Redis, Azure Monitor, Azure Networking, Azure OpenAI, Azure RBAC, Azure SQL, Azure Storage, Batch, Compute, Container Apps, Cosmos, Cost Management, Databricks, Event Grid, Event Hubs, Event Hubs / Service Bus, Fabric, IoT Hub, Key Vault, Log Analytics, Loom service, Managed Identity, Microsoft Graph, PostgreSQL, Power Automate, Power BI, Power Platform, Purview, Resource Graph, Service Bus, Stream Analytics, Synapse, Synapse SQL |
 | `internal/cost-anomaly/run/route.ts` | POST | public | ● | ARM, Azure Cache for Redis, Azure Monitor, Cosmos, Cost Management |
 | `internal/lineage/reconcile/route.ts` | POST | public |  | Cosmos, Purview |
-| `internal/scheduler/tick/route.ts` | POST | public | ● | ADF, ADX, AML, ARM, Azure Storage, Cosmos, Managed Identity, Resource Graph, Synapse |
+| `internal/scheduler/tick/route.ts` | POST | public | ● | ADF, ADLS, ADX, AML, ARM, Azure SQL, Azure Storage, Cosmos, Managed Identity, PostgreSQL, Purview, Resource Graph, Synapse |
 | `internal/spark/keep-warm/route.ts` | GET POST | session-only | ● | ARM, Azure Cache for Redis, Azure Monitor, Cosmos, Resource Graph, Synapse |
 | `internal/topology/register-domain/route.ts` | POST | public |  | Cosmos |
 
@@ -2216,7 +2216,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | Route | Methods | Auth scope | Gated | Backends |
 | --- | --- | --- | :---: | --- |
 | `scheduler/[id]/route.ts` | GET PATCH DELETE | session-only | ● | Cosmos |
-| `scheduler/[id]/run/route.ts` | POST | session-only | ● | ADF, ADX, AML, ARM, Azure Storage, Cosmos, Managed Identity, Resource Graph, Synapse |
+| `scheduler/[id]/run/route.ts` | POST | session-only | ● | ADF, ADLS, ADX, AML, ARM, Azure SQL, Azure Storage, Cosmos, Managed Identity, PostgreSQL, Purview, Resource Graph, Synapse |
 | `scheduler/[id]/runs/route.ts` | GET | session-only | ● | Cosmos |
 | `scheduler/route.ts` | GET POST | session-only | ● | Cosmos |
 
@@ -2826,7 +2826,6 @@ caps the NUMBER of cuts at three; it does not bound what one cut can hide.
 | Module | Backends |
 | --- | --- |
 | `apps/fiab-console/app/admin/api-gateway/models/register/page.tsx` | AI Foundry, Azure AI Services, Azure OpenAI |
-| `apps/fiab-console/app/admin/api-gateway/models/register/register-view.tsx` | Azure AI Services |
 | `apps/fiab-console/app/admin/api-gateway/register-dialog.tsx` | APIM |
 | `apps/fiab-console/app/admin/capacity/page.tsx` | Power BI |
 | `apps/fiab-console/app/admin/migrate/page.tsx` | Key Vault |
@@ -3268,6 +3267,7 @@ caps the NUMBER of cuts at three; it does not bound what one cut can hide.
 | `apps/fiab-console/lib/gates/registry/azure-services.ts` | Cost Management |
 | `apps/fiab-console/lib/gates/registry/data-plane.ts` | Azure RBAC |
 | `apps/fiab-console/lib/gates/registry/types.ts` | AAS, ADF, ADX, AI Search, AML, APIM, Azure AI Services, Azure Maps, Azure SQL, Azure Storage, Batch, Container Apps, Cosmos, Databricks, Event Hubs, Key Vault, Log Analytics, PostgreSQL, Purview, Service Bus, Synapse |
+| `apps/fiab-console/lib/governance/enrollment/scans/scan-rest.ts` | Purview |
 | `apps/fiab-console/lib/governance/workspace-egress-pane.tsx` | Azure Storage |
 | `apps/fiab-console/lib/install/provisioners/ai-search.ts` | AI Search |
 | `apps/fiab-console/lib/install/provisioners/data-product.ts` | Purview |
