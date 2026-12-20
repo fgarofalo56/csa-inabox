@@ -1207,7 +1207,7 @@ describe('engine log pipeline: scrubber sidecar on a memory-backed pipe (W2-5)',
   it('applyEngineConfig with no scrubber image configured sends NOTHING to the cluster and says why', async () => {
     // Breaks when the host falls back to rendering an engine without the sidecar: commands would be non-empty.
     const c = new FakeCluster();
-    const h = new RunCommandFhirEngineHost({ run: c, target: async () => TARGET, fhirImage: FHIR_IMAGE, pgClientImage: PG_IMAGE, pgScope: 's', sleep: async () => {}, env: {}, log: () => {} });
+    const h = new RunCommandFhirEngineHost({ run: c, target: async () => TARGET, fhirImage: FHIR_IMAGE, pgClientImage: PG_IMAGE, pgScope: 's', sleep: async () => {}, log: () => {} });
     await expect(h.applyEngineConfig(cfgFor())).rejects.toMatchObject({ code: 'scrubber_image_missing' });
     expect(c.commands).toHaveLength(0);
     // Positive control: the same host WITH the image applies and sends the manifest containing the sidecar.
@@ -1216,10 +1216,13 @@ describe('engine log pipeline: scrubber sidecar on a memory-backed pipe (W2-5)',
     expect(ok.commands.join('\n')).toContain('"name":"scrubber"');
   });
 
-  it('the scrubber image may come from LOOM_HEALTH_CP_SCRUBBER_IMAGE, and a non-digest value refuses to start', () => {
-    const base = { run: new FakeCluster(), target: async () => TARGET, fhirImage: FHIR_IMAGE, pgClientImage: PG_IMAGE, pgScope: 's' };
-    expect(new RunCommandFhirEngineHost({ ...base, env: { LOOM_HEALTH_CP_SCRUBBER_IMAGE: SCRUBBER_IMAGE } }).scrubberImage).toBe(SCRUBBER_IMAGE);
-    expect(() => new RunCommandFhirEngineHost({ ...base, env: { LOOM_HEALTH_CP_SCRUBBER_IMAGE: 'acrx.azurecr.io/loom-health-scrubber:v1' } })).toThrow(/pinned by digest/);
+  it('the loader reads LOOM_HEALTH_CP_SCRUBBER_IMAGE into the config, and a non-digest value refuses to start', () => {
+    // Breaks when the loader drops the variable (undefined: every engine apply then fails scrubber_image_missing) or accepts a tag.
+    const base = { LOOM_HEALTH_CP_FHIR_IMAGE: FHIR_IMAGE, LOOM_HEALTH_CP_PG_CLIENT_IMAGE: PG_IMAGE };
+    expect(loadFhirEngineConfig('commercial', { ...base, LOOM_HEALTH_CP_SCRUBBER_IMAGE: SCRUBBER_IMAGE })?.scrubberImage).toBe(SCRUBBER_IMAGE);
+    expect(loadFhirEngineConfig('gcc-high', { ...base, LOOM_HEALTH_CP_SCRUBBER_IMAGE: SCRUBBER_IMAGE })?.scrubberImage).toBe(SCRUBBER_IMAGE);
+    expect(loadFhirEngineConfig('commercial', base)?.scrubberImage).toBeUndefined();
+    expect(() => loadFhirEngineConfig('commercial', { ...base, LOOM_HEALTH_CP_SCRUBBER_IMAGE: 'acrx.azurecr.io/loom-health-scrubber:v1' })).toThrow(/LOOM_HEALTH_CP_SCRUBBER_IMAGE.*digest/);
   });
 
   it('revision: the scrubber image and the wiring version move every engine revision; an unchanged input does not', () => {

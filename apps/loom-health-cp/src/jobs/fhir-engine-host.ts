@@ -90,8 +90,6 @@ export interface RunCommandHostOptions {
    * rather than render an engine whose log is unscrubbed.
    */
   scrubberImage?: string;
-  /** Environment the scrubber image falls back to (LOOM_HEALTH_CP_SCRUBBER_IMAGE); defaults to process.env. Tests pass one. */
-  env?: NodeJS.ProcessEnv;
   /** OAuth scope for Azure Database for PostgreSQL tokens in this cloud. */
   pgScope: string;
   namespace?: string;
@@ -575,10 +573,9 @@ export class RunCommandFhirEngineHost implements FhirEngineHost, PgSqlRunner {
   constructor(private readonly o: RunCommandHostOptions) {
     assertEngineImagePinned(o.fhirImage);
     if (!IMAGE_BY_DIGEST.test(o.pgClientImage)) throw new JobFailure('pg_client_image_unpinned', 'the PG client image must be pinned by digest (name@sha256:<64 hex>)');
-    // The option wins; otherwise the deploy's env var (same family as the other two images; the loader in fhir-engine-config.ts predates the
-    // sidecar and is not changed here). A configured value must be a digest; an absent one is allowed here and refused at apply.
-    const fromEnv = ((o.env ?? process.env).LOOM_HEALTH_CP_SCRUBBER_IMAGE ?? '').trim();
-    this.scrubber = o.scrubberImage ?? (fromEnv || undefined);
+    // The loader (fhir-engine-config.ts) reads LOOM_HEALTH_CP_SCRUBBER_IMAGE. A configured value must be a digest; an absent one is
+    // allowed here and refused at apply.
+    this.scrubber = o.scrubberImage || undefined;
     if (this.scrubber !== undefined && !IMAGE_BY_DIGEST.test(this.scrubber)) throw new JobFailure('scrubber_image_unpinned', 'the log scrubber image (LOOM_HEALTH_CP_SCRUBBER_IMAGE) must be pinned by digest (name@sha256:<64 hex>)');
     this.ns = o.namespace ?? ENGINE_NAMESPACE;
     this.sleep = o.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
