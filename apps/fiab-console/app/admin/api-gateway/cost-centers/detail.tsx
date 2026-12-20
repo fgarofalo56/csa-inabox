@@ -2,11 +2,12 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import {
-  Badge, Body1, Button, Caption1, Dropdown, Field, Input, MessageBar, MessageBarActions, MessageBarBody, MessageBarTitle, Option, Spinner, Subtitle2,
+  Badge, Body1, Button, Caption1, Field, Input, MessageBar, MessageBarActions, MessageBarBody, MessageBarTitle, Spinner, Subtitle2,
   Switch, Table, TableBody, TableCell, TableHeader, TableHeaderCell, TableRow, makeStyles, tokens,
 } from '@fluentui/react-components';
-import { Delete20Regular, PersonAdd20Regular } from '@fluentui/react-icons';
+import { Delete20Regular } from '@fluentui/react-icons';
 import { EmptyState } from '@/lib/components/empty-state';
+import { IdentityPicker } from '@/lib/components/ui/identity-picker';
 import type { CostCenterDoc } from '@/lib/api-gateway/cost-centers/types';
 import { call, getCenter, listCenters, type RevokeData } from './api';
 
@@ -30,8 +31,6 @@ export function CostCenterDetail({ id }: { id: string }) {
   const [loadError, setLoadError] = useState<string | undefined>();
   const [notice, setNotice] = useState<{ intent: 'success' | 'warning' | 'error'; text: string } | undefined>();
   const [name, setName] = useState('');
-  const [mid, setMid] = useState('');
-  const [mtype, setMtype] = useState<'user' | 'group'>('user');
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
@@ -60,9 +59,9 @@ export function CostCenterDetail({ id }: { id: string }) {
     const r = await call('', { method: 'PUT', body: { defaultCostCenterId: id } });
     if (r.ok) { setIsDefault(true); setNotice({ intent: 'success', text: 'This is now the tenant default cost center.' }); } else setNotice({ intent: 'error', text: r.error ?? 'Could not set the default.' });
   });
-  const addMember = () => run(async () => {
-    const r = await call<{ costCenter: CostCenterDoc }>(`/${enc}/members`, { method: 'POST', body: { id: mid.trim(), type: mtype } });
-    if (r.ok && r.data) { setCc(r.data.costCenter); setMid(''); setNotice(undefined); } else setNotice({ intent: 'error', text: r.error ?? 'Could not add the member.' });
+  const addMember = (member: { id: string; type: 'user' | 'group'; displayName?: string }) => run(async () => {
+    const r = await call<{ costCenter: CostCenterDoc }>(`/${enc}/members`, { method: 'POST', body: member });
+    if (r.ok && r.data) { setCc(r.data.costCenter); setNotice(undefined); } else setNotice({ intent: 'error', text: r.error ?? 'Could not add the member.' });
   });
   const removeMember = (principalId: string) => run(async () => {
     const r = await call<RevokeData>(`/${enc}/members?principalId=${encodeURIComponent(principalId)}`, { method: 'DELETE' });
@@ -118,18 +117,16 @@ export function CostCenterDetail({ id }: { id: string }) {
       <div className={s.card}>
         <Subtitle2>Members</Subtitle2>
         <Caption1 className={s.muted}>{isDefault ? 'This is the tenant default, so everyone can charge it. Members here are listed for completeness.' : 'Members, and members of listed groups, may charge this cost center.'}</Caption1>
-        <div className={s.row}>
-          <Field label="Entra object id"><Input value={mid} onChange={(_, d) => setMid(d.value)} placeholder="User or group object id" /></Field>
-          <Field label="Type">
-            <Dropdown value={mtype === 'user' ? 'User' : 'Group'} selectedOptions={[mtype]} onOptionSelect={(_, d) => setMtype(d.optionValue === 'group' ? 'group' : 'user')}>
-              <Option value="user">User</Option>
-              <Option value="group">Group</Option>
-            </Dropdown>
-          </Field>
-          <Button icon={<PersonAdd20Regular />} disabled={busy || !mid.trim()} onClick={() => void addMember()}>Add member</Button>
-        </div>
+        <IdentityPicker
+          kind={['user', 'group']}
+          label="Add a member"
+          hint="Search the directory for a user or a group."
+          allowManualEntry={false}
+          disabled={busy}
+          onSelect={(hit) => void addMember({ id: hit.id, type: hit.type === 'group' ? 'group' : 'user', displayName: hit.displayName })}
+        />
         {cc.members.length === 0 ? (
-          <EmptyState title="No members listed" body="Add a user or a group by Entra object id. Nobody is listed on this cost center yet." />
+          <EmptyState title="No members listed" body="Search for a user or a group above. Nobody is listed on this cost center yet." />
         ) : (
           <div className={s.tableWrap}>
             <Table aria-label="Members">

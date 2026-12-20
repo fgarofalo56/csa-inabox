@@ -1,6 +1,6 @@
 /**
  * GENERATED — do not edit by hand. TYPE-ONLY (no runtime import is emitted).
- * Source: apps/fiab-console/app/api/**\/route.ts   (1734 routes)
+ * Source: apps/fiab-console/app/api/**\/route.ts   (1743 routes)
  * Regenerate: node scripts/ci/generate-client-route-map.mjs
  * Drift gate:  node scripts/ci/generate-client-route-map.mjs --check
  *
@@ -44,6 +44,8 @@ export type StaticApiRoute =
   | '/api/admin/access-requests'
   | '/api/admin/agent-quality'
   | '/api/admin/agent-quality/eval-alert'
+  | '/api/admin/api-gateway/cost-centers'
+  | '/api/admin/api-gateway/cost-centers/backfill'
   | '/api/admin/api-gateway/endpoints'
   | '/api/admin/api-gateway/endpoints/candidates'
   | '/api/admin/api-gateway/endpoints/key'
@@ -54,6 +56,10 @@ export type StaticApiRoute =
   | '/api/admin/api-gateway/environments/suggestions'
   | '/api/admin/api-gateway/gateways'
   | '/api/admin/api-gateway/gateways/discover'
+  | '/api/admin/api-gateway/pricing'
+  | '/api/admin/api-gateway/pricing/clouds'
+  | '/api/admin/api-gateway/pricing/unpriced'
+  | '/api/admin/api-gateway/pricing/versions'
   | '/api/admin/api-gateway/runtime'
   | '/api/admin/audit-logs'
   | '/api/admin/autopilot'
@@ -891,6 +897,9 @@ export type DynamicApiRoute =
   | `/api/admin/access-requests/${string}`
   | `/api/admin/access-requests/${string}/create-user`
   | `/api/admin/access-requests/${string}/invite-guest`
+  | `/api/admin/api-gateway/cost-centers/${string}`
+  | `/api/admin/api-gateway/cost-centers/${string}/members`
+  | `/api/admin/api-gateway/cost-centers/${string}/recheck`
   | `/api/admin/api-gateway/endpoints/${string}`
   | `/api/admin/api-gateway/endpoints/${string}/key`
   | `/api/admin/api-gateway/endpoints/${string}/readiness`

@@ -37,6 +37,6 @@ async function run(): Promise<Response> {
 const adminRun = withPlaneGroupHint(withCapability(PLANE_ADMIN_CAPABILITY, 'Admin', async () => run()));
 
 export async function POST(req: NextRequest) {
-  if (isSweepSystemCaller(req)) return run();
+  if (req.headers && isSweepSystemCaller(req)) return run();
   return adminRun(req, { params: Promise.resolve({}) });
 }

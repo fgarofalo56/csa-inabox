@@ -92,7 +92,9 @@ def fetch(meter: str, cache: Path | None) -> list[dict]:
         page: dict = {}
         for attempt in range(6):
             try:
-                with urllib.request.urlopen(nxt, timeout=60) as r:
+                if not nxt.startswith("https://prices.azure.com/"):
+                    raise SystemExit(f"error: refusing to follow a non-Retail-Prices URL: {nxt!r}")
+                with urllib.request.urlopen(nxt, timeout=60) as r:  # nosec B310 - host pinned by the check above
                     page = json.load(r)
                 break
             except urllib.error.HTTPError as e:
