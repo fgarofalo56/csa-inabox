@@ -94,11 +94,11 @@ Wave: 1 (batch lane) · Blocked-by: none · Branch: fix/ib-02-brain-detectors-b 
 ## Execution state
 | Item | Status | Branch | Model | Evidence | Updated |
 |------|--------|--------|-------|----------|---------|
-| #4411 | todo | | sonnet | | |
-| #4504 | todo | | sonnet | | |
-| #4522 | todo | | sonnet | | |
-| #4806 | todo | | sonnet | | |
-| #4819 | todo | | sonnet | | |
+| #4411 | review | feat/ib-02-brain-detectors-b | sonnet | PR pending | 2026-12-19 |
+| #4504 | review | feat/ib-02-brain-detectors-b | sonnet | PR pending | 2026-12-19 |
+| #4522 | review | feat/ib-02-brain-detectors-b | sonnet | PR pending | 2026-12-19 |
+| #4806 | review | feat/ib-02-brain-detectors-b | sonnet | PR pending | 2026-12-19 |
+| #4819 | review | feat/ib-02-brain-detectors-b | sonnet | PR pending | 2026-12-19 |
 
 Deferred candidates: #4557 (positional ordinal identity, large, artifact-shape change), #4029 (make drift gate a required context, branch protection, operator-held), #4807 (roll gate on artifact drift, `scripts/ci/roll-gate-decision.mjs`), #4282 (required lane compares three integers; overlaps #4557).
 

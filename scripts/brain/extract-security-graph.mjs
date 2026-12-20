@@ -148,12 +148,42 @@ function gitVisibleFiles(roots, cwd = REPO_ROOT) {
  * accepts has not been shown to reject anything.
  */
 export function scanFiles(repoRoot, root, predicate, visible) {
-  return walk(
-    path.join(repoRoot, root),
-    (rel) => predicate(rel) && visible.has(rel),
-    [],
-    repoRoot,
-  );
+  // #4411 — `visible.has(rel)` alone is a case-SENSITIVE lookup, and `rel` is
+  // built from the DISK's directory names. On a case-insensitive filesystem a
+  // directory whose on-disk case differs from the case git records (`powershell/`
+  // on disk, `PowerShell/` in the index) produced paths the Set did not contain,
+  // so those files were silently dropped (182 counted where the true figure was
+  // 187), while CI on Linux, where the two cannot disagree, derived 187.
+  //
+  // A path git does not carry under ANY case is still dropped (that is the #4216
+  // ignore filter). A path git carries under a different case is resolved to
+  // GIT'S spelling, so the ids and counts the artifact embeds are the ones CI
+  // derives. Two git paths that differ only by case (legal on Linux) are never
+  // folded together: an exact match always wins, and an ambiguous fold is
+  // dropped rather than guessed.
+  const folded = foldedIndex(visible);
+  return walk(path.join(repoRoot, root), (rel) => predicate(rel), [], repoRoot)
+    .map((full) => {
+      const rel = path.relative(repoRoot, full).split(path.sep).join('/');
+      if (visible.has(rel)) return full;
+      const canonical = folded.get(rel.toLowerCase());
+      return canonical ? path.join(repoRoot, ...canonical.split('/')) : null;
+    })
+    .filter((full) => full !== null);
+}
+
+/** lowercased path -> git's spelling, or `null` when two git paths fold to one. */
+const FOLDED_INDEX = new WeakMap();
+function foldedIndex(visible) {
+  let index = FOLDED_INDEX.get(visible);
+  if (index) return index;
+  index = new Map();
+  for (const p of visible) {
+    const key = p.toLowerCase();
+    index.set(key, index.has(key) ? null : p);
+  }
+  FOLDED_INDEX.set(visible, index);
+  return index;
 }
 
 export { gitVisibleFiles };

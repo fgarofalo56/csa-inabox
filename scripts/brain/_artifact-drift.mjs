@@ -260,7 +260,8 @@ function identityKey(arr) {
  * ordinal-based member identity (`console:member:<N>`, where N is a source
  * offset), which makes an unrelated edit above a sink renumber every sink id in
  * the file. Nothing here changes how those ids are minted; this only stops the
- * REPORT from smearing. The identity scheme is still open on #4275.
+ * REPORT from smearing. The identity scheme is tracked on #4557 (#4275, which
+ * this reporter closed, covered only the reporting half).
  */
 function collectKeyed(a, b, key, path, out, cap) {
   const indexA = new Map(a.map((element, i) => [element[key], i]));
