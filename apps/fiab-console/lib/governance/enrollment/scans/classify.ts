@@ -53,7 +53,7 @@ export function classifyScanError(e: unknown, ctx: ClassifyContext): ScanFailure
       }
       : {
         class: 'permission', message, retryable: false, status,
-        remediation: `The Loom service identity needs the Purview Data Source Administrator role on collection '${purviewCollection}' (Data Map role, not ARM RBAC); run scripts/csa-loom/grant-purview-datamap-role.sh, then retry.`,
+        remediation: `The Loom service identity needs the Purview Data Source Administrator role on collection '${purviewCollection}' (Data Map role, not ARM RBAC); the post-deploy bootstrap workflow (csa-loom-post-deploy-bootstrap.yml) grants it; if it is missing, re-run that workflow, then retry.`,
       };
   }
   if (status === 429 || QUOTA_RE.test(message)) {

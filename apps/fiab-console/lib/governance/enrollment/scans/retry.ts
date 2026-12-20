@@ -3,6 +3,7 @@
  * retryable, at most `attempts` times, with capped jittered exponential backoff. Exhaustion
  * rethrows the LAST error so the caller records `failed`: a retry that cannot fail is forbidden.
  */
+import { randomInt } from 'node:crypto';
 import type { ClassifyContext } from './classify';
 import { classifyScanError } from './classify';
 
@@ -21,7 +22,7 @@ const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 export async function withRetry<T>(op: () => Promise<T>, ctx: ClassifyContext, o: RetryOptions = {}): Promise<T> {
   const attempts = o.attempts ?? DEFAULT_ATTEMPTS;
   const sleep = o.sleep ?? defaultSleep;
-  const rnd = o.random ?? Math.random;
+  const rnd = o.random ?? (() => randomInt(0, 1_000_000) / 1_000_000);
   let last: unknown;
   for (let i = 1; i <= attempts; i++) {
     try {
