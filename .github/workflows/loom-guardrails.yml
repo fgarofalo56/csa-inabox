@@ -292,6 +292,9 @@ jobs:
       - name: ws-credential-adoption (credential-factory ratchet — loom-next-level I5)
         if: ${{ !cancelled() }}
         run: node scripts/ci/check-workspace-credential-adoption.mjs
+      - name: abfss-builder (no literal DFS suffix at the W01 sites — spark-id W01)
+        if: ${{ !cancelled() }}
+        run: node scripts/ci/check-abfss-builder.mjs
       - name: cloud-endpoint-literals (bare Commercial host literals ratchet — X1)
         if: ${{ !cancelled() }}
         run: node scripts/ci/check-cloud-endpoint-literals.mjs

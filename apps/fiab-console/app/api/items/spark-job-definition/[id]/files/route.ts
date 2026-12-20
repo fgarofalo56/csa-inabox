@@ -13,6 +13,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth/session';
 import { uploadFile } from '@/lib/azure/adls-client';
+import { buildLakehouseAbfssUri } from '@/lib/azure/lakehouse-abfss';
 import { jerr, loadOwnedItem } from '../../../_lib/item-crud';
 
 export const runtime = 'nodejs';
@@ -58,7 +59,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     }
     const accountName = accountFromEnv.replace(/^https?:\/\//, '').split('.')[0] || '';
     await uploadFile(CONTAINER, path, buf, f.type || 'application/octet-stream');
-    const abfssPath = `abfss://${CONTAINER}@${accountName}.dfs.core.windows.net/${path}`;
+    const abfssPath = buildLakehouseAbfssUri(CONTAINER, accountName, path);
     return NextResponse.json({ ok: true, filename, path, abfssPath, size: buf.length }, { status: 201 });
   } catch (e: any) {
     return jerr(e?.message || String(e), 502);
