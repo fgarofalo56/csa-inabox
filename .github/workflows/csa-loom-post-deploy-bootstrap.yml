@@ -898,6 +898,111 @@ jobs:
             bash scripts/csa-loom/grant-purview-datamap-role.sh \
             || echo "::warning::Purview Data Map role grants failed — the deploy SP may not be Collection Admin on $PURVIEW_ACCOUNT (add it once in the Purview portal, then re-run)."
 
+      - name: Grant Purview account MSI scan roles (ARM + ADX) and read them back (governance W3)
+        # governance-autopilot W3 / DESIGN s5.6, auto-bind-by-default.md item 5: the Purview
+        # account managed identity must hold the roles its scans need on every Loom-owned
+        # backing store, with no hand-run grant. purview-scan-grants.bicep deploys them where
+        # the lake is in this subscription and Purview is deployed by this template; this step
+        # covers what bicep cannot reach (a lake in the DLZ subscription, a reused tenant
+        # Purview such as GCC-High) and then READS EVERYTHING BACK with
+        # scripts/measure/governance-permissions.mjs, which exits non-zero and names the
+        # principal, role and scope of any missing assignment.
+        #
+        # Idempotent: an existing assignment is success; any other failure is a failure (the
+        # sibling steps' `grep -v "already exists"` pattern hides real errors, R7). A failure
+        # here fails the JOB through the last step, "Fail the job if a gated bootstrap step
+        # failed", via this step's id.
+        #
+        # Not here: Synapse SQL contained users (next sql steps, opt-in public window) and
+        # Azure SQL contained users (customer-owned servers, W9 Fix-it).
+        id: governance_permissions
+        continue-on-error: true
+        env:
+          PURVIEW_ACCOUNT_PIN: ${{ inputs.boundary == 'Commercial' && vars.LOOM_PURVIEW_ACCOUNT || '' }}   # Commercial account only (#5759); other boundaries discover
+        run: |
+          set -uo pipefail
+          FAIL=0
+          # 1. Purview account: the pinned Commercial var, else the Loom account in the admin RG,
+          #    else the ONLY account visible to this identity (a reused tenant account). More than
+          #    one candidate is ambiguous and is reported, never guessed (deploy-integrity R5).
+          ACCT="${PURVIEW_ACCOUNT_PIN:-}"
+          if [ -z "$ACCT" ]; then
+            ACCT="$(az resource list --subscription "$ADMIN_SUB" -g "$ADMIN_RG" --resource-type Microsoft.Purview/accounts \
+              --query "[?starts_with(name,'purview-csa-loom')].name | [0]" -o tsv)" || { echo "::error::Could not list Purview accounts in $ADMIN_RG"; exit 1; }
+          fi
+          if [ -z "$ACCT" ]; then
+            ALL="$(az graph query -q "resources | where type =~ 'microsoft.purview/accounts' | project name" --query "data[].name" -o tsv)" \
+              || { echo "::error::Resource Graph query for Purview accounts failed"; exit 1; }
+            N="$(printf '%s\n' "$ALL" | grep -c .)"
+            if [ "$N" = 1 ]; then ACCT="$ALL"; fi
+            if [ "$N" -gt 1 ]; then
+              echo "::error::$N Purview accounts are visible and none is the Loom account. Set repo var LOOM_PURVIEW_ACCOUNT (Commercial) or deploy with a single account; not guessing which one scans should use."
+              exit 1
+            fi
+          fi
+          if [ -z "$ACCT" ]; then
+            echo "No Purview account exists for this deploy (purviewEnabled=false and no tenant account visible, or Atlas on AKS): no Purview scan grants to make."
+            exit 0
+          fi
+          echo "Purview account: $ACCT"
+          echo "PURVIEW_SCAN_ACCOUNT=$ACCT" >> "$GITHUB_ENV"
+          PV_ID="$(az graph query -q "resources | where type =~ 'microsoft.purview/accounts' and name =~ '$ACCT' | project id" --query "data[0].id" -o tsv)" \
+            || { echo "::error::Could not resolve the resource id of Purview account $ACCT"; exit 1; }
+          [ -n "$PV_ID" ] && [ "$PV_ID" != None ] || { echo "::error::Purview account $ACCT is not visible to Resource Graph"; exit 1; }
+          PV_PRINCIPAL="$(az resource show --ids "$PV_ID" --query identity.principalId -o tsv)" \
+            || { echo "::error::Could not read Purview account identity"; exit 1; }
+          [ -n "$PV_PRINCIPAL" ] && [ "$PV_PRINCIPAL" != None ] || { echo "::error::Purview account $ACCT has no system-assigned identity, so scans cannot authenticate to any source. Enable it, then re-run."; exit 1; }
+          # 2. Targets: the lake storage account in the DLZ RG and the Loom ADX cluster in the admin RG.
+          STG_ID="$(az storage account list --subscription "$DLZ_SUB" -g "$DLZ_RG" \
+            --query "[?starts_with(name,'saloomdefault') || contains(name,'lake') || contains(name,'adls')].id | [0]" -o tsv)" \
+            || { echo "::error::Could not list storage accounts in $DLZ_RG"; exit 1; }
+          ADX_ID="$(az resource list --subscription "$ADMIN_SUB" -g "$ADMIN_RG" --resource-type Microsoft.Kusto/clusters \
+            --query "[?starts_with(name,'adx-csa-loom')].id | [0]" -o tsv)" \
+            || { echo "::error::Could not list ADX clusters in $ADMIN_RG"; exit 1; }
+          [ "$STG_ID" = None ] && STG_ID=""
+          [ "$ADX_ID" = None ] && ADX_ID=""
+          ensure_arm_role() {   # principal role scope label
+            local out rc
+            out="$(az role assignment create --assignee-object-id "$1" --assignee-principal-type ServicePrincipal --role "$2" --scope "$3" -o none 2>&1)"; rc=$?
+            if [ "$rc" -ne 0 ] && ! printf '%s' "$out" | grep -qi 'already exists'; then
+              echo "::error::Could not grant '$2' to $4 on ${3##*/}: $out"; FAIL=1
+            else
+              echo "ok: $4 holds '$2' on ${3##*/}"
+            fi
+          }
+          if [ -n "$STG_ID" ]; then
+            ensure_arm_role "$PV_PRINCIPAL" "Storage Blob Data Reader" "$STG_ID" "Purview MSI"
+            ensure_arm_role "$CONSOLE_UAMI_PRINCIPAL" "Reader" "$STG_ID" "Console UAMI"
+            STG_NAME="${STG_ID##*/}"
+          else
+            echo "::warning::No lake storage account found in $DLZ_RG: no storage scan grants made."
+            STG_NAME=""
+          fi
+          if [ -n "$ADX_ID" ]; then
+            ensure_arm_role "$CONSOLE_UAMI_PRINCIPAL" "Reader" "$ADX_ID" "Console UAMI"
+            ARM="$(az cloud show --query endpoints.resourceManager -o tsv)" || { echo "::error::Could not read the ARM endpoint"; exit 1; }
+            ARM="${ARM%/}"
+            # Same name as the bicep resource, so a later bicep deploy updates this in place.
+            az rest --method put --url "${ARM}${ADX_ID}/principalAssignments/purview-msi-alldatabasesviewer?api-version=2024-04-13" \
+              --body "{\"properties\":{\"principalId\":\"$PV_PRINCIPAL\",\"principalType\":\"App\",\"role\":\"AllDatabasesViewer\"}}" -o none \
+              && echo "ok: Purview MSI holds AllDatabasesViewer on ${ADX_ID##*/}" \
+              || { echo "::error::Could not grant AllDatabasesViewer to the Purview MSI on ${ADX_ID##*/} (the deploy identity needs Contributor on the cluster)"; FAIL=1; }
+            ADX_NAME="${ADX_ID##*/}"
+          else
+            echo "::warning::No Loom ADX cluster found in $ADMIN_RG: no ADX scan grants made."
+            ADX_NAME=""
+          fi
+          # 3. Read back. Exit 1 = a named assignment is missing, 2 = could not establish; both fail.
+          if [ -z "$STG_NAME" ] && [ -z "$ADX_NAME" ]; then
+            echo "::warning::No Loom storage account or ADX cluster found, so there is nothing to read back (not a pass: the warnings above name what was not found)."
+            exit "$FAIL"
+          fi
+          SUBS="$ADMIN_SUB"; [ "$DLZ_SUB" != "$ADMIN_SUB" ] && SUBS="$ADMIN_SUB,$DLZ_SUB"
+          node scripts/measure/governance-permissions.mjs --cloud "$(printf '%s' "$BOUNDARY" | tr 'A-Z' 'a-z')" \
+            --subscriptions "$SUBS" --purview-account "$ACCT" --console-principal "$CONSOLE_UAMI_PRINCIPAL" \
+            --storage-accounts "$STG_NAME" --adx-clusters "$ADX_NAME" || FAIL=1
+          exit "$FAIL"
+
       - name: Purview Unified Catalog governance-domain + Data Product Owner (guidance)
         # Day-one gap closure plan §D3/§D4. The Purview UNIFIED Catalog
         # (purview.microsoft.com) governance-domain creation AND its role grants
@@ -1342,6 +1447,61 @@ jobs:
               EXEC sp_addrolemember 'db_owner', '$CONSOLE_SQL_UAMI';
             " || echo "::warning::Per-DB grant on serverless DB '$DB' incomplete (continuing)."
           done
+
+      - name: Grant Purview account MSI scan access (Synapse SQL, governance W3)
+        # DESIGN s5.6 / W0-RECEIPT 2b: Purview scans Synapse as a contained SQL user, which is
+        # T-SQL state and cannot be bicep. Nothing granted the Purview account MSI before this
+        # step. Same OPT-IN window and same reachability limit as the three sqlcmd steps above
+        # (the SQL endpoints are private-endpoint-only): on the default no-public path this step
+        # is skipped, so the Synapse scan grant lands only when LOOM_SYNAPSE_PUBLIC_TOGGLE=true.
+        # That is a DISCLOSED GAP, not a pass; the in-VNet grant job is the follow-up.
+        # The principal is the Purview account NAME (an MSI's Entra display name), the same
+        # statements as the Console UAMI steps: dedicated pools reject ALTER ROLE ... ADD MEMBER,
+        # so sp_addrolemember; serverless needs the master login first, then a user per database.
+        # db_datareader + VIEW DEFINITION only (read-only), never db_owner.
+        id: purview_synapse_sql_grant
+        continue-on-error: true
+        if: ${{ vars.LOOM_SYNAPSE_PUBLIC_TOGGLE == 'true' && env.PURVIEW_SCAN_ACCOUNT != '' }}
+        run: |
+          set -uo pipefail
+          export PATH="$PATH:/opt/mssql-tools18/bin"
+          case "$BOUNDARY" in
+            GCC-High|IL5) SQL_SUFFIX="sql.azuresynapse.usgovcloudapi.net" ;;
+            *) SQL_SUFFIX="sql.azuresynapse.net" ;;
+          esac
+          case "$BOUNDARY" in
+            GCC-High|IL5) SQL_AUD="https://database.usgovcloudapi.net" ;;
+            *) SQL_AUD="https://database.windows.net" ;;
+          esac
+          TOKEN="$(az account get-access-token --resource "$SQL_AUD" --query accessToken -o tsv)" \
+            || { echo "::error::Could not get a SQL access token"; exit 1; }
+          P="$PURVIEW_SCAN_ACCOUNT"
+          FAIL=0
+          POOL="${LOOM_SYNAPSE_DEDICATED_POOL:-loompool}"
+          sqlcmd -S "$SYNAPSE_WS.$SQL_SUFFIX" -d "$POOL" -G -P "$TOKEN" -I -b -Q "
+          IF NOT EXISTS (SELECT 1 FROM sys.database_principals WHERE name = '$P')
+            CREATE USER [$P] FROM EXTERNAL PROVIDER;
+          IF IS_ROLEMEMBER('db_datareader','$P') = 0
+            EXEC sp_addrolemember 'db_datareader', '$P';
+          GRANT VIEW DEFINITION TO [$P];
+          " || { echo "::error::Could not grant the Purview MSI db_datareader + VIEW DEFINITION on dedicated pool '$POOL' (pool must be resumed; the deploy identity must be Synapse SQL admin)."; FAIL=1; }
+          ONDEMAND="$SYNAPSE_WS-ondemand.$SQL_SUFFIX"
+          sqlcmd -S "$ONDEMAND" -d master -G -P "$TOKEN" -I -b -Q "
+          IF NOT EXISTS (SELECT 1 FROM sys.server_principals WHERE name = '$P')
+            CREATE LOGIN [$P] FROM EXTERNAL PROVIDER;
+          " || { echo "::error::Could not create the serverless master login for the Purview MSI."; FAIL=1; }
+          DBS="$(sqlcmd -S "$ONDEMAND" -d master -G -P "$TOKEN" -h -1 -W -Q "SET NOCOUNT ON; SELECT name FROM sys.databases WHERE database_id > 4 AND name <> 'master';" | grep -vE '^\s*$' || true)"
+          for DB in $DBS; do
+            sqlcmd -S "$ONDEMAND" -d "$DB" -G -P "$TOKEN" -I -b -Q "
+            IF NOT EXISTS (SELECT 1 FROM sys.database_principals WHERE name = '$P')
+              CREATE USER [$P] FROM EXTERNAL PROVIDER;
+            IF IS_ROLEMEMBER('db_datareader','$P') = 0
+              EXEC sp_addrolemember 'db_datareader', '$P';
+            GRANT VIEW DEFINITION TO [$P];
+            " || { echo "::error::Could not grant the Purview MSI read access on serverless DB '$DB'."; FAIL=1; }
+          done
+          [ -n "$DBS" ] || echo "No serverless user databases yet (created on first item): master login is sufficient for now; re-run after the first warehouse is created."
+          exit "$FAIL"
 
       - name: Restore Synapse public access disabled (safety net) — Refs #1549
         # Runs always(). On the no-public default path the public toggle was never
@@ -3214,6 +3374,8 @@ jobs:
         # block and pins which failure classes warn and which fail the job.
         env:
           SYN_OUTCOME: ${{ steps.synapse_rbac_grant.outcome }}
+          GOVPERM_OUTCOME: ${{ steps.governance_permissions.outcome }}
+          PVSQL_OUTCOME: ${{ steps.purview_synapse_sql_grant.outcome }}
           WH_OUTCOME: ${{ steps.dbx_sql_warehouse.outcome }}
           WH_REASON: ${{ steps.dbx_sql_warehouse.outputs.reason }}
           WH_PHASE: ${{ steps.dbx_sql_warehouse.outputs.phase }}
@@ -3228,6 +3390,18 @@ jobs:
           echo "Synapse RBAC grant step (synapse_rbac_grant) outcome: ${SYN_OUTCOME:-not reached}"
           if [ "${SYN_OUTCOME:-}" = "failure" ]; then
             echo "::error::Step 'Grant Console UAMI Synapse RBAC (in-VNET, NO public access)' failed: the Console identity is not confirmed to hold the three Synapse roles, so warehouse and notebook calls may still return 403 or 'Login failed for user'. The step's own log names the cause (environment not found, job not started, execution Failed, poll timeout, or job not removed). Fix that, then re-run the bootstrap or dispatch gov-synapse-rbac-grant (GCC-High) / csa-loom-grant-synapse-rbac."
+            SYN_FAILED=1
+          fi
+          # Governance W3 scan grants: the step fails unless every expected Purview-MSI / Console
+          # assignment was read back at its exact scope, so a failure means scans may 403.
+          echo "Purview scan grants step (governance_permissions) outcome: ${GOVPERM_OUTCOME:-not reached}"
+          if [ "${GOVPERM_OUTCOME:-}" = "failure" ]; then
+            echo "::error::Step 'Grant Purview account MSI scan roles (ARM + ADX) and read them back' failed: at least one assignment the Purview scans need is missing or could not be read. The step log lists each MISSING line with principal, role and scope; grant it (the deploy identity needs User Access Administrator or Owner on that scope), then re-run the bootstrap."
+            SYN_FAILED=1
+          fi
+          echo "Purview Synapse SQL grant step (purview_synapse_sql_grant) outcome: ${PVSQL_OUTCOME:-not reached}"
+          if [ "${PVSQL_OUTCOME:-}" = "failure" ]; then
+            echo "::error::Step 'Grant Purview account MSI scan access (Synapse SQL)' failed: Purview scans of Synapse will fail with a login error. The step log names which pool or database; the deploy identity must be Synapse SQL admin and the dedicated pool resumed. Re-run the bootstrap."
             SYN_FAILED=1
           fi
           echo "SQL warehouse step (dbx_sql_warehouse) outcome: ${WH_OUTCOME:-not reached}"

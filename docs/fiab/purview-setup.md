@@ -282,3 +282,4 @@ UAMI can self-grant once it's been added as a root Collection Admin via ARM.
 - Gate component: `apps/fiab-console/lib/components/purview-gate.tsx`
 - Role grant: `scripts/csa-loom/grant-purview-datamap-role.sh`
 - Env wiring: `platform/fiab/bicep/modules/admin-plane/main.bicep` (`LOOM_PURVIEW_ACCOUNT`)
+- Scan grants (governance autopilot W3): `platform/fiab/bicep/modules/admin-plane/purview-scan-grants.bicep` (Purview MSI Storage Blob Data Reader on the lake account, AllDatabasesViewer on the ADX cluster, Console UAMI Reader), the bootstrap steps "Grant Purview account MSI scan roles" and "Grant Purview account MSI scan access (Synapse SQL)", and the read-back `node scripts/measure/governance-permissions.mjs --cloud <commercial|gcc-high|...>` (exit 1 names each missing assignment by principal, role and scope). The W10 walkthrough covers the full flow.

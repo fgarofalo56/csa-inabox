@@ -479,6 +479,9 @@ resource domainImagesReaderRole 'Microsoft.Authorization/roleAssignments@2022-04
 output catalogKind string = catalogPrimary
 output purviewAccountId string = purviewEnabled ? purview.id : ''
 output purviewAccountName string = purviewEnabled ? purview.name : ''
+// Purview account system-assigned MSI (object id). Consumed by purview-scan-grants.bicep;
+// '' when Purview is not deployed here so a consumer's grant is skipped, not malformed.
+output purviewPrincipalId string = purviewEnabled ? purview.identity.principalId : ''
 output purviewEndpoint string = purviewEnabled
   ? 'https://${purview.name}.purview.azure.${boundary == 'GCC-High' || boundary == 'IL5' ? 'us' : 'com'}'
   : ''
