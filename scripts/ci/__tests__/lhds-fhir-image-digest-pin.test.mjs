@@ -431,7 +431,7 @@ function runDeployStep(name, { env = {}, outputs = {} } = {}) {
     env: {
       ...process.env, STUB_BIN: `${d}/bin`, STUB_LOG: `${d}/log.txt`, STUB_OUTPUTS: `${d}/outputs.json`,
       PF: 'p.bicepparam', HUB_LOCATION: 'eastus2', ADMIN_GROUP: 'g', GITHUB_RUN_ID: '1', GITHUB_STEP_SUMMARY: `${d}/summary.md`,
-      TLS_URI: '', PDP_FETCHED: 'false', FHIR_DIGEST: '', ...env,
+      TLS_URI: '', PDP_FETCHED: 'false', FHIR_DIGEST: '', SCRUBBER_DIGEST: '', ...env,
     },
   });
   return { status: r.status, out: r.stdout + r.stderr, calls: readFileSync(join(dir, 'log.txt'), 'utf8').split('\n').filter(Boolean) };
@@ -451,17 +451,18 @@ test('phase 1: the resolved digest is passed to the deployment as fhirImageDiges
   assert.ok(!deploys(none.calls)[0].includes('fhirImageDigest'), deploys(none.calls)[0]);
 });
 
-const OK2 = (img) => ({ healthPdpState: { value: { deployed: true } }, healthControlPlaneState: { value: { deployed: true, fhirImage: img } }, healthStamp: { value: {} } });
+const SDIGEST = `sha256:${'4'.repeat(64)}`;
+const OK2 = (img, scrub = `acrx.azurecr.io/loom-health-scrubber@${SDIGEST}`) => ({ healthPdpState: { value: { deployed: true } }, healthControlPlaneState: { value: { deployed: true, fhirImage: img, scrubberImage: scrub } }, healthStamp: { value: {} } });
 
 test('phase 2: with the PDP, the digest is passed and the deployed reference is read back as <acr>/loom-health-fhir@<digest>', () => {
-  const r = runDeployStep(PHASE2, { env: { FHIR_DIGEST: DIGEST, PDP_FETCHED: 'true' }, outputs: OK2(`acrx.azurecr.io/loom-health-fhir@${DIGEST}`) });
+  const r = runDeployStep(PHASE2, { env: { FHIR_DIGEST: DIGEST, PDP_FETCHED: 'true', SCRUBBER_DIGEST: SDIGEST }, outputs: OK2(`acrx.azurecr.io/loom-health-fhir@${DIGEST}`) });
   assert.equal(r.status, 0, r.out);
   assert.ok(deploys(r.calls)[0].includes(PIN_ARG), deploys(r.calls)[0]);
   assert.match(r.out, /renders engines from acrx\.azurecr\.io\/loom-health-fhir@sha256:3{64} \(digest-pinned\)/);
 });
 
 test('phase 2: a PDP key with NO digest refuses before the deployment (it would render the moving tag)', () => {
-  const r = runDeployStep(PHASE2, { env: { FHIR_DIGEST: '', PDP_FETCHED: 'true' }, outputs: OK2('acrx.azurecr.io/loom-health-fhir:v0.1') });
+  const r = runDeployStep(PHASE2, { env: { FHIR_DIGEST: '', PDP_FETCHED: 'true', SCRUBBER_DIGEST: SDIGEST }, outputs: OK2('acrx.azurecr.io/loom-health-fhir:v0.1') });
   // Breaks if the guard is removed: the deployment runs (1 call) and the tag is deployed.
   assert.equal(r.status, 1, r.out);
   assert.equal(deploys(r.calls).length, 0, r.calls.join('\n'));
@@ -470,7 +471,7 @@ test('phase 2: a PDP key with NO digest refuses before the deployment (it would 
 
 test('phase 2: a deployment that gave the control plane the TAG (or another digest) fails the read-back', () => {
   for (const img of ['acrx.azurecr.io/loom-health-fhir:v0.1', `acrx.azurecr.io/loom-health-fhir@sha256:${'5'.repeat(64)}`, '']) {
-    const r = runDeployStep(PHASE2, { env: { FHIR_DIGEST: DIGEST, PDP_FETCHED: 'true' }, outputs: OK2(img) });
+    const r = runDeployStep(PHASE2, { env: { FHIR_DIGEST: DIGEST, PDP_FETCHED: 'true', SCRUBBER_DIGEST: SDIGEST }, outputs: OK2(img) });
     // Breaks if the read-back is removed or matches on the repository only.
     assert.equal(r.status, 1, `${img}: ${r.out}`);
     assert.match(r.out, /not <acr>\/loom-health-fhir@sha256:3{64}/);
@@ -486,3 +487,37 @@ test('phase 2: TLS only (no PDP key, no digest) still deploys and does not read 
 });
 
 test.after(() => rmSync(tmp, { recursive: true, force: true }));
+
+// ── W2-5: the scrubber sidecar image rides the same deployments ────────────────────────────────────
+
+test('W2-5 phase 2: the scrubber digest is passed as scrubberImageDigest and read back as <acr>/loom-health-scrubber@<digest>', () => {
+  const r = runDeployStep(PHASE2, { env: { FHIR_DIGEST: DIGEST, PDP_FETCHED: 'true', SCRUBBER_DIGEST: SDIGEST }, outputs: OK2(`acrx.azurecr.io/loom-health-fhir@${DIGEST}`) });
+  // Breaks if the argument is dropped or the read-back is removed.
+  assert.equal(r.status, 0, r.out);
+  assert.ok(deploys(r.calls)[0].includes(`scrubberImageDigest=${SDIGEST}`), deploys(r.calls)[0]);
+  assert.match(r.out, /sidecar from acrx\.azurecr\.io\/loom-health-scrubber@sha256:4{64} \(digest-pinned\)/);
+});
+
+test('W2-5 phase 2: a PDP with NO scrubber digest refuses before the deployment (every engine apply would fail closed)', () => {
+  const r = runDeployStep(PHASE2, { env: { FHIR_DIGEST: DIGEST, PDP_FETCHED: 'true', SCRUBBER_DIGEST: '' }, outputs: OK2(`acrx.azurecr.io/loom-health-fhir@${DIGEST}`) });
+  // Breaks if the guard is removed: the deployment runs (1 call) without LOOM_HEALTH_CP_SCRUBBER_IMAGE.
+  assert.equal(r.status, 1, r.out);
+  assert.equal(deploys(r.calls).length, 0, r.calls.join('\n'));
+  assert.match(r.out, /no loom-health-scrubber digest was resolved/);
+});
+
+test('W2-5 phase 2: a deployment that gave the control plane no scrubber image, or another digest, fails the read-back', () => {
+  for (const scrub of ['', `acrx.azurecr.io/loom-health-scrubber@sha256:${'6'.repeat(64)}`, 'acrx.azurecr.io/loom-health-scrubber:v0.1']) {
+    const r = runDeployStep(PHASE2, { env: { FHIR_DIGEST: DIGEST, PDP_FETCHED: 'true', SCRUBBER_DIGEST: SDIGEST }, outputs: OK2(`acrx.azurecr.io/loom-health-fhir@${DIGEST}`, scrub) });
+    assert.equal(r.status, 1, `${scrub}: ${r.out}`);
+    assert.match(r.out, /not <acr>\/loom-health-scrubber@sha256:4{64}/);
+  }
+});
+
+test('W2-5 phase 1: the scrubber digest is passed when resolved and absent otherwise', () => {
+  const r = runDeployStep(PHASE1, { env: { FHIR_DIGEST: DIGEST, SCRUBBER_DIGEST: SDIGEST } });
+  assert.equal(r.status, 0, r.out);
+  assert.ok(deploys(r.calls)[0].includes(`scrubberImageDigest=${SDIGEST}`), deploys(r.calls)[0]);
+  const none = runDeployStep(PHASE1, { env: { FHIR_DIGEST: DIGEST } });
+  assert.ok(!deploys(none.calls)[0].includes('scrubberImageDigest'), deploys(none.calls)[0]);
+});

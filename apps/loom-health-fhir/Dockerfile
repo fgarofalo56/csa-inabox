@@ -103,6 +103,10 @@ COPY --from=tools /baked/jdbc-auth/ /app/extra-classes/
 # Per-tenant policy; the CP renders SPRING_CONFIG_ADDITIONAL_LOCATION=optional:file:<this path>
 # (apps/loom-health-cp/src/jobs/fhir-tenant-config.ts). `optional:` drops a missing file SILENTLY.
 COPY config/application.yaml /opt/loom/fhir/config/application.yaml
+# W2-5: logging goes ONLY to the scrubber sidecar's pipe (no console appender). Selected per engine by LOGGING_CONFIG
+# (apps/loom-health-cp/src/jobs/fhir-tenant-config.ts ENGINE_LOGBACK_CONFIG); a missing file would fall back to the console, so
+# tests/image-contract.test.mjs pins this COPY.
+COPY config/logback-loom.xml /opt/loom/fhir/config/logback-loom.xml
 COPY --from=tools /baked/packages /opt/loom/fhir/packages
 COPY --from=tools /baked/validator /opt/loom/fhir/validator
 COPY --from=tools /baked/home /opt/loom/fhir/home

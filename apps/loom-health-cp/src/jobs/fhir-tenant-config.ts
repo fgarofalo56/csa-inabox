@@ -105,6 +105,16 @@ export type FhirIdentity = Pick<TenantFhirIdentity, 'name' | 'clientId' | 'princ
 /** Names are interpolated into SQL and shell by the host, so the name shape is re-checked where it is rendered. */
 export const IDENTITY_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$/;
 
+/** Where the engine's logback config lives in the image, and the named pipe it writes to (a memory-backed emptyDir mounted by the manifest). */
+export const ENGINE_LOGBACK_CONFIG = 'file:/opt/loom/fhir/config/logback-loom.xml';
+export const ENGINE_LOG_DIR = '/var/log/loom';
+export const ENGINE_LOG_FIFO = `${ENGINE_LOG_DIR}/engine.fifo`;
+/** Bump when the sidecar wiring changes shape (volume, FIFO path, containers): it is hashed into every engine's revision. */
+export const LOG_PIPELINE_VERSION = 'fifo-sidecar-v1';
+export function logPipelineTerm(scrubberImage: string | undefined): string {
+  return `${LOG_PIPELINE_VERSION}|${scrubberImage ?? ''}`;
+}
+
 /** The datasource plugin baked into the engine image by lane B2b. */
 export const JDBC_AUTH_PLUGIN = 'com.azure.identity.extensions.jdbc.postgresql.AzurePostgresqlAuthenticationPlugin';
 
@@ -216,6 +226,11 @@ export interface RenderInput {
    */
   engineImage?: string;
   /**
+   * The loom-health-scrubber image the host renders as the engine's log sidecar (W2-5), digest-pinned. Hashed into the revision (with
+   * LOG_PIPELINE_VERSION). The host refuses to apply an engine without one, so an engine never runs with nowhere safe to log.
+   */
+  scrubberImage?: string;
+  /**
    * Engines node pool placement the host renders into the pod spec (#5627). Hashed into the revision ONLY when set, so a stamp without the
    * pool keeps its existing revisions, and a placement change re-applies every engine through the reconciler.
    */
@@ -312,6 +327,10 @@ export function renderEngineConfig(i: RenderInput): RenderedEngineConfig {
     SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE: String(Math.min(pool, POOL_MIN)),
     SPRING_DATASOURCE_HIKARI_CONNECTION_TIMEOUT: '10000',
     SPRING_CONFIG_ADDITIONAL_LOCATION: 'optional:file:/opt/loom/fhir/config/application.yaml',
+    // W2-5: the engine logs ONLY to the named pipe the scrubber sidecar reads (no console appender), so its stdout carries no request
+    // or resource content. logback-loom.xml is baked into the image (apps/loom-health-fhir/Dockerfile); the pipe path is the manifest's mount.
+    LOGGING_CONFIG: ENGINE_LOGBACK_CONFIG,
+    LOOM_LOG_FIFO: ENGINE_LOG_FIFO,
     HAPI_FHIR_MAX_PAGE_SIZE: String(maxPage),
     HAPI_FHIR_DEFAULT_PAGE_SIZE: String(defPage),
     HAPI_FHIR_MAX_BINARY_SIZE: String(overrides.maxBinaryBytes ?? MAX_BINARY_BYTES_CEILING),
@@ -332,8 +351,10 @@ export function renderEngineConfig(i: RenderInput): RenderedEngineConfig {
   // The NetworkPolicy peer list is in the revision but not in the returned body: it is not engine config, it is what the host
   // renders beside it. A peer change therefore re-applies (and, through the pod-template revision annotation, restarts) every engine once.
   // The engine image is in the revision for the same reason (#5439): a new digest re-applies and restarts every engine once.
+  // The log pipeline (scrubber image + the wiring version) is in the revision for the same reason: a new scrubber digest, or a change to
+  // how the sidecar is wired, re-applies and restarts every engine once, so no engine keeps logging through an older pipeline.
   const revision = createHash('sha256')
-    .update(canonical({ ...body, ingressPeers: ingressPeersTerm(i.ingressPeers), engineImage: i.engineImage ?? '', ...(i.placement ? { placement: placementTerm(i.placement) } : {}) }))
+    .update(canonical({ ...body, ingressPeers: ingressPeersTerm(i.ingressPeers), engineImage: i.engineImage ?? '', logPipeline: logPipelineTerm(i.scrubberImage), ...(i.placement ? { placement: placementTerm(i.placement) } : {}) }))
     .digest('hex');
   return { ...body, revision };
 }
