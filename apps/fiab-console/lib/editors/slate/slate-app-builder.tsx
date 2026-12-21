@@ -37,12 +37,21 @@ import {
   Table20Regular, DataUsage20Regular, NumberSymbol20Regular, DocumentText20Regular,
   Apps20Regular, Globe20Regular, Flash20Regular, Database20Regular,
   Edit20Regular, ArrowMaximize20Regular, Code20Regular, Cursor20Regular,
+  TextField20Regular, NumberRow20Regular, CalendarClock20Regular, ChevronCircleDown20Regular,
+  CursorClick20Regular, Tab20Regular, Alert20Regular, Flow20Regular, TextBulletListTree20Regular,
+  ImageMultiple20Regular, DataBarVertical20Regular, GanttChart20Regular, TableSimple20Regular,
+  Timeline20Regular, DataTrending20Regular,
 } from '@fluentui/react-icons';
 import { MonacoTextarea } from '@/lib/components/editor/monaco-textarea';
 import { LoomChart, type LoomChartType } from '@/lib/components/charts/loom-chart';
 import { ResizableCanvasRegion } from '@/lib/components/canvas/resizable-canvas';
 import { EmptyState } from '@/lib/components/empty-state';
 import { SplitPane } from '@/lib/components/shared/split-pane';
+import { interpolate, resolveVarValue } from './slate-interpolation';
+import { InputWidget, isInputKind, parseOptions } from './widgets/input-widgets';
+import { GraphWidget, TreeWidget, GalleryWidget } from './widgets/viz-widgets';
+import { VegaWidget, GanttWidget, PivotWidget, TimelineWidget, TimeSeriesWidget, PIVOT_AGGS, type PivotAgg } from './widgets/chart-widgets';
+import { DependencyPanel } from './widgets/dependency-panel';
 
 // ───────────────────────── types ─────────────────────────
 
@@ -65,7 +74,14 @@ export interface SlateQueryDef {
   sql?: string;
 }
 
-export type SlateWidgetKind = 'table' | 'chart' | 'metric' | 'text' | 'container';
+export type SlateWidgetKind =
+  | 'table' | 'chart' | 'metric' | 'text' | 'container'
+  // input + action widgets (#4360)
+  | 'textInput' | 'numberInput' | 'dateTime' | 'dropdown' | 'button' | 'tabs' | 'toast'
+  // structure widgets (#4362)
+  | 'graph' | 'tree' | 'gallery'
+  // chart widgets (#4929)
+  | 'vega' | 'gantt' | 'pivot' | 'timeline' | 'timeseries';
 
 export interface SlateWidgetLayout { x: number; y: number; w: number; h: number }
 
@@ -118,17 +134,37 @@ export interface SlateWidgetDef {
   text?: string;
   // interactions (event → effect wiring, executed live in Preview)
   interactions?: SlateInteraction[];
+  /** Input widgets / toast: the variable this widget writes (or, for toast, watches). */
+  variableId?: string;
+  /** Dropdown static options / tab labels: newline or comma separated. */
+  options?: string;
+  /** Button caption. */
+  buttonLabel?: string;
+  /** Toast body (supports {{var}}). */
+  toastMessage?: string;
+  toastIntent?: 'info' | 'success' | 'warning' | 'error';
+  /** Column roles for query-bound structure / chart widgets (role -> result column). */
+  fields?: Record<string, string>;
+  /** Vega widget: Vega-Lite spec (supported subset, see widgets/chart-widgets.tsx). */
+  vegaSpec?: string;
+  pivotAgg?: PivotAgg;
+  /** Time-series widget: moving-average window in observations. */
+  tsWindow?: number;
 }
 
-interface RunResult {
+export interface SlateRunResult {
   loading?: boolean;
   error?: string;
   gate?: { reason: string; remediation: string };
   columns?: string[];
   rows?: unknown[][];
   rowCount?: number;
+  /** Server-side execution time reported by the query route. */
   executionMs?: number;
+  /** Browser round trip of the run call, measured here. */
+  clientMs?: number;
 }
+type RunResult = SlateRunResult;
 
 // ───────────────────────── canvas geometry (inherent px) ─────────────────────────
 // Absolute-grid layout dimensions; no Fluent token expresses pixel coordinates.
@@ -144,6 +180,21 @@ const DEFAULT_SIZE: Record<SlateWidgetKind, { w: number; h: number }> = {
   metric: { w: 208, h: 144 },
   text: { w: 320, h: 160 },
   container: { w: 480, h: 288 },
+  textInput: { w: 240, h: 96 },
+  numberInput: { w: 240, h: 96 },
+  dateTime: { w: 272, h: 96 },
+  dropdown: { w: 240, h: 112 },
+  button: { w: 192, h: 96 },
+  tabs: { w: 384, h: 96 },
+  toast: { w: 320, h: 112 },
+  graph: { w: 480, h: 288 },
+  tree: { w: 320, h: 288 },
+  gallery: { w: 480, h: 288 },
+  vega: { w: 416, h: 272 },
+  gantt: { w: 480, h: 272 },
+  pivot: { w: 480, h: 272 },
+  timeline: { w: 320, h: 288 },
+  timeseries: { w: 480, h: 288 },
 };
 
 const KIND_META: Record<SlateWidgetKind, { label: string; icon: ReactElement; hint: string }> = {
@@ -152,6 +203,42 @@ const KIND_META: Record<SlateWidgetKind, { label: string; icon: ReactElement; hi
   metric: { label: 'Metric', icon: <NumberSymbol20Regular />, hint: 'A single aggregated KPI number' },
   text: { label: 'Text', icon: <DocumentText20Regular />, hint: 'Markdown-lite label / description' },
   container: { label: 'Container', icon: <Apps20Regular />, hint: 'A titled layout frame to group widgets' },
+  textInput: { label: 'Text input', icon: <TextField20Regular />, hint: 'Writes typed text to a variable' },
+  numberInput: { label: 'Numeric input', icon: <NumberRow20Regular />, hint: 'Writes a number to a variable' },
+  dateTime: { label: 'Date-time', icon: <CalendarClock20Regular />, hint: 'Writes a date and time to a variable' },
+  dropdown: { label: 'Dropdown', icon: <ChevronCircleDown20Regular />, hint: 'Pick one value from a list or a query column' },
+  button: { label: 'Button', icon: <CursorClick20Regular />, hint: 'Fires its On click interactions' },
+  tabs: { label: 'Tabs', icon: <Tab20Regular />, hint: 'Tab strip; the active tab is written to a variable' },
+  toast: { label: 'Toast', icon: <Alert20Regular />, hint: 'Message shown while a variable is set' },
+  graph: { label: 'Graph', icon: <Flow20Regular />, hint: 'Nodes and edges from source/target query columns' },
+  tree: { label: 'Tree', icon: <TextBulletListTree20Regular />, hint: 'Hierarchy from id/parent query columns' },
+  gallery: { label: 'Image gallery', icon: <ImageMultiple20Regular />, hint: 'Images from a URL column' },
+  vega: { label: 'Vega chart', icon: <DataBarVertical20Regular />, hint: 'Vega-Lite subset over query results' },
+  gantt: { label: 'Gantt', icon: <GanttChart20Regular />, hint: 'Task bars from start/end columns' },
+  pivot: { label: 'Pivot table', icon: <TableSimple20Regular />, hint: 'Row x column aggregation' },
+  timeline: { label: 'Timeline', icon: <Timeline20Regular />, hint: 'Events ordered by time' },
+  timeseries: { label: 'Time series', icon: <DataTrending20Regular />, hint: 'Line with moving average and trend stats' },
+};
+
+/** Unknown kinds (a saved app from a newer build) get a labelled placeholder instead of throwing. */
+const UNKNOWN_META = { label: 'Unknown widget', icon: <Apps20Regular />, hint: 'This widget kind is not available in this build' };
+const kindMeta = (k: string) => (KIND_META as Record<string, typeof UNKNOWN_META>)[k] || UNKNOWN_META;
+const sizeOf = (k: string): { w: number; h: number } => (DEFAULT_SIZE as Record<string, { w: number; h: number }>)[k] || DEFAULT_SIZE.table;
+
+/** Kinds that render the rows of a bound query. */
+const DATA_KINDS: SlateWidgetKind[] = ['table', 'chart', 'metric', 'graph', 'tree', 'gallery', 'vega', 'gantt', 'pivot', 'timeline', 'timeseries'];
+const isDataKind = (k: string): boolean => (DATA_KINDS as string[]).includes(k);
+
+/** Column roles per kind, shown as column dropdowns in the inspector. */
+const FIELD_ROLES: Partial<Record<SlateWidgetKind, Array<{ key: string; label: string }>>> = {
+  dropdown: [{ key: 'optionsField', label: 'Options column' }],
+  graph: [{ key: 'source', label: 'Source column' }, { key: 'target', label: 'Target column' }],
+  tree: [{ key: 'id', label: 'Id column' }, { key: 'parent', label: 'Parent column' }, { key: 'label', label: 'Label column' }],
+  gallery: [{ key: 'url', label: 'Image URL column' }, { key: 'caption', label: 'Caption column' }],
+  gantt: [{ key: 'task', label: 'Task column' }, { key: 'start', label: 'Start column' }, { key: 'end', label: 'End column' }],
+  pivot: [{ key: 'row', label: 'Row column' }, { key: 'col', label: 'Column column' }, { key: 'value', label: 'Value column' }],
+  timeline: [{ key: 'time', label: 'Time column' }, { key: 'label', label: 'Label column' }, { key: 'detail', label: 'Detail column' }],
+  timeseries: [{ key: 'time', label: 'Time column' }, { key: 'value', label: 'Value column' }],
 };
 
 const QUERY_TYPE_META: Record<SlateQueryType, { label: string; icon: ReactElement; backend: string }> = {
@@ -168,18 +255,7 @@ const METRIC_AGGS: NonNullable<SlateWidgetDef['metricAgg']>[] = ['count', 'sum',
 /** Runtime variable values while Preview runs (variable id → string value). */
 export type SlateRuntime = Record<string, string>;
 
-/** Current value of a variable name (runtime override, else its default). */
-function resolveVarValue(name: string, variables: SlateVariable[], runtime: SlateRuntime): string {
-  const v = variables.find((x) => x.name === name.trim());
-  if (!v) return '';
-  const rv = runtime[v.id];
-  return rv !== undefined ? rv : (v.defaultValue ?? '');
-}
-
-/** Interpolate {{var}} tokens in a plain string (navigate URLs, literals). */
-function interpolate(text: string, variables: SlateVariable[], runtime: SlateRuntime): string {
-  return (text || '').replace(/\{\{(\w+)\}\}/g, (_, n) => resolveVarValue(String(n), variables, runtime));
-}
+// resolveVarValue / interpolate live in ./slate-interpolation (shared with the widgets).
 
 /**
  * Apply {{var}} substitution to a query spec — INJECTION-SAFE per query type:
@@ -188,7 +264,7 @@ function interpolate(text: string, variables: SlateVariable[], runtime: SlateRun
  *   • kql      → replace with an escaped double-quoted string literal.
  * Returns a materialised query object + any bound SQL parameters.
  */
-function applyVarsToQuery(
+export function applyVarsToQuery(
   q: SlateQueryDef, variables: SlateVariable[], runtime: SlateRuntime,
 ): { query: Partial<SlateQueryDef>; parameters?: Array<{ name: string; value: string }> } {
   const resolve = (n: string) => resolveVarValue(n, variables, runtime);
@@ -218,15 +294,17 @@ async function runSlateQuery(
   id: string,
   body: { queryId?: string; query?: Partial<SlateQueryDef>; parameters?: Array<{ name: string; value: string }> },
 ): Promise<RunResult> {
+  const t0 = Date.now();
   try {
     const r = await clientFetch(`/api/items/slate-app/${encodeURIComponent(id)}/query/run`, {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
     });
     const j = await r.json().catch(() => ({}));
-    if (!j?.ok) return { error: j?.error || `HTTP ${r.status}`, gate: j?.gate };
-    return { columns: j.columns || [], rows: j.rows || [], rowCount: j.rowCount ?? (j.rows?.length || 0), executionMs: j.executionMs };
+    const clientMs = Date.now() - t0;
+    if (!j?.ok) return { error: j?.error || `HTTP ${r.status}`, gate: j?.gate, clientMs };
+    return { columns: j.columns || [], rows: j.rows || [], rowCount: j.rowCount ?? (j.rows?.length || 0), executionMs: j.executionMs, clientMs };
   } catch (e: any) {
-    return { error: e?.message || String(e) };
+    return { error: e?.message || String(e), clientMs: Date.now() - t0 };
   }
 }
 
@@ -241,7 +319,7 @@ function isBound(w: SlateWidgetDef): boolean {
  * an ad-hoc `query`) with {{var}} substitution applied. Returns null when the
  * binding can't be resolved.
  */
-function resolveQueryBody(
+export function resolveQueryBody(
   w: SlateWidgetDef, queries: SlateQueryDef[], variables: SlateVariable[], runtime: SlateRuntime,
 ): { query: Partial<SlateQueryDef>; parameters?: Array<{ name: string; value: string }> } | null {
   if (w.queryId) {
@@ -492,20 +570,37 @@ function QueryResultTable({
 
 // ───────────────────────── widget content renderer ─────────────────────────
 
-function WidgetView({
+export function WidgetView({
   widget, result, height, selectable, selectedRow, onSelectRow,
+  variables = [], runtime = {}, interactive = false, onSetVar, onButtonClick,
 }: {
   widget: SlateWidgetDef; result?: RunResult; height: number;
   selectable?: boolean; selectedRow?: number | null; onSelectRow?: (index: number, row: unknown[]) => void;
+  variables?: SlateVariable[]; runtime?: SlateRuntime; interactive?: boolean;
+  onSetVar?: (varId: string, value: string) => void; onButtonClick?: () => void;
 }) {
   const s = useStyles();
   if (widget.kind === 'text') {
-    return <div>{renderMarkdownLite(widget.text || '_Empty text widget — set its content in the inspector._')}</div>;
+    // {{var}} is substituted BEFORE the markdown-lite pass; the result is rendered as React
+    // text nodes (never innerHTML), so a variable value containing markup shows as text.
+    return <div>{renderMarkdownLite(interpolate(widget.text || '_Empty text widget — set its content in the inspector._', variables, runtime))}</div>;
   }
   if (widget.kind === 'container') {
     return <div className={s.containerBody}><Caption1>Container — group related widgets inside this frame</Caption1></div>;
   }
-  // Data-bound widgets (table / chart / metric).
+  if (isInputKind(widget.kind)) {
+    const ok = !!result?.columns && !result.error && !result.gate;
+    return (
+      <InputWidget widget={widget} variables={variables} runtime={runtime} interactive={interactive}
+        columns={ok ? result!.columns : undefined} rows={ok ? result!.rows : undefined}
+        optionsError={result?.error || (result?.gate ? result.gate.reason : undefined)}
+        onSetVar={onSetVar || (() => {})} onButtonClick={onButtonClick || (() => {})} />
+    );
+  }
+  if (!isDataKind(widget.kind)) {
+    return <div className={s.empty}><Caption1>{`Unknown widget kind "${String(widget.kind)}". It is kept in the app and renders again in a build that supports it.`}</Caption1></div>;
+  }
+  // Data-bound widgets (table / chart / metric / graph / tree / gallery / vega / gantt / pivot / timeline / timeseries).
   if (!isBound(widget)) {
     return <div className={s.empty}><Caption1>Bind a query in the inspector to show data.</Caption1></div>;
   }
@@ -527,6 +622,18 @@ function WidgetView({
     if (rows.length === 0) return <div className={s.empty}><Caption1>Query returned no rows.</Caption1></div>;
     return <LoomChart type={widget.chartType || 'column'} rows={toRecords(columns, rows)} height={Math.max(120, height - HEADER_H - 24)} />;
   }
+  const wh = Math.max(120, height - HEADER_H - 24);
+  switch (widget.kind) {
+    case 'graph': return <GraphWidget widget={widget} columns={columns} rows={rows} />;
+    case 'tree': return <TreeWidget widget={widget} columns={columns} rows={rows} />;
+    case 'gallery': return <GalleryWidget widget={widget} columns={columns} rows={rows} />;
+    case 'vega': return <VegaWidget widget={widget} columns={columns} rows={rows} height={wh} />;
+    case 'gantt': return <GanttWidget widget={widget} columns={columns} rows={rows} height={wh} />;
+    case 'pivot': return <PivotWidget widget={widget} columns={columns} rows={rows} height={wh} />;
+    case 'timeline': return <TimelineWidget widget={widget} columns={columns} rows={rows} height={wh} />;
+    case 'timeseries': return <TimeSeriesWidget widget={widget} columns={columns} rows={rows} height={wh} />;
+    default: break;
+  }
   // table
   if (rows.length === 0) return <div className={s.empty}><Caption1>Query returned no rows.</Caption1></div>;
   return <QueryResultTable columns={columns} rows={rows} pageSize={10} selectable={selectable} selectedRow={selectedRow} onSelectRow={onSelectRow} />;
@@ -537,13 +644,16 @@ function WidgetView({
 function CanvasWidget({
   widget, selected, readOnly, result, onSelect, onMove, onResize, onRemove,
   onWidgetClick, onRowSelect, selectedRow, hasClick,
+  variables, runtime, onSetVar, onButtonClick,
 }: {
   widget: SlateWidgetDef; selected: boolean; readOnly: boolean; result?: RunResult;
   onSelect: () => void; onMove: (x: number, y: number) => void; onResize: (w: number, h: number) => void; onRemove: () => void;
   onWidgetClick?: () => void; onRowSelect?: (index: number, row: unknown[]) => void; selectedRow?: number | null; hasClick?: boolean;
+  variables?: SlateVariable[]; runtime?: SlateRuntime;
+  onSetVar?: (varId: string, value: string) => void; onButtonClick?: () => void;
 }) {
   const s = useStyles();
-  const layout = widget.layout || { x: GRID, y: GRID, ...DEFAULT_SIZE[widget.kind] };
+  const layout = widget.layout || { x: GRID, y: GRID, ...sizeOf(widget.kind) };
 
   const startDrag = useCallback((e: React.PointerEvent) => {
     if (readOnly) return;
@@ -575,7 +685,7 @@ function CanvasWidget({
       aria-label={`${widget.title} (${widget.kind})`}
     >
       <div className={s.widgetHeader} onPointerDown={startDrag}>
-        <span style={{ display: 'flex', color: tokens.colorBrandForeground1 }}>{KIND_META[widget.kind].icon}</span>
+        <span style={{ display: 'flex', color: tokens.colorBrandForeground1 }}>{kindMeta(widget.kind).icon}</span>
         <span className={s.widgetTitle} title={widget.title}>{widget.title}</span>
         {!readOnly && (widget.interactions?.length ? <Badge appearance="tint" color="brand" size="small" icon={<Cursor20Regular />}>{widget.interactions.length}</Badge> : null)}
         {!readOnly && (
@@ -587,7 +697,9 @@ function CanvasWidget({
       </div>
       <div className={s.widgetBody}>
         <WidgetView widget={widget} result={result} height={layout.h}
-          selectable={readOnly && !!onRowSelect} selectedRow={selectedRow} onSelectRow={onRowSelect} />
+          selectable={readOnly && !!onRowSelect} selectedRow={selectedRow} onSelectRow={onRowSelect}
+          variables={variables} runtime={runtime} interactive={readOnly}
+          onSetVar={onSetVar} onButtonClick={onButtonClick} />
       </div>
       {!readOnly && <div className={s.resizeHandle} onPointerDown={startResize} aria-hidden />}
     </div>
@@ -613,19 +725,26 @@ function WidgetPalette({ onAdd }: { onAdd: (kind: SlateWidgetKind) => void }) {
 // ───────────────────────── inspector ─────────────────────────
 
 function WidgetInspector({
-  widget, queries, discoveredColumns, onChange, onRemove, onEditInteractions,
+  widget, queries, variables, discoveredColumns, onChange, onRemove, onEditInteractions,
 }: {
-  widget: SlateWidgetDef; queries: SlateQueryDef[]; discoveredColumns: string[];
+  widget: SlateWidgetDef; queries: SlateQueryDef[]; variables: SlateVariable[]; discoveredColumns: string[];
   onChange: (patch: Partial<SlateWidgetDef>) => void; onRemove: () => void; onEditInteractions: () => void;
 }) {
   const s = useStyles();
-  const dataBound = widget.kind === 'table' || widget.kind === 'chart' || widget.kind === 'metric';
+  const dataBound = isDataKind(widget.kind) || widget.kind === 'dropdown';
   const interactionCount = widget.interactions?.length || 0;
+  const roles = FIELD_ROLES[widget.kind] || [];
+  const setField = (key: string, value: string | undefined) => {
+    const next = { ...(widget.fields || {}) };
+    if (value) next[key] = value; else delete next[key];
+    onChange({ fields: next });
+  };
+  const boundVar = variables.find((v) => v.id === widget.variableId);
   return (
     <div className={s.inspector}>
       <div className={s.sectionHead}>
         <span className={s.sectionIcon}><Edit20Regular /></span>
-        <div><Subtitle2>Properties</Subtitle2><Caption1 as="p" block className={s.hint}>{KIND_META[widget.kind].label} widget</Caption1></div>
+        <div><Subtitle2>Properties</Subtitle2><Caption1 as="p" block className={s.hint}>{kindMeta(widget.kind).label} widget</Caption1></div>
       </div>
       <Field label="Title"><Input value={widget.title} onChange={(_, d) => onChange({ title: d.value })} /></Field>
 
@@ -669,8 +788,69 @@ function WidgetInspector({
       )}
 
       {widget.kind === 'text' && (
-        <Field label="Content (markdown-lite)" hint="# heading, **bold**, - list items. Use {{variable}} to show a live value.">
+        <Field label="Content (markdown-lite)" hint="# heading, **bold**, - list items. {{variable}} shows the variable's current value in Preview (its default in Design).">
           <Textarea value={widget.text || ''} onChange={(_, d) => onChange({ text: d.value })} rows={6} resize="vertical" placeholder={'# Section title\nSome **bold** copy.\n- point one\n- point two'} />
+        </Field>
+      )}
+
+      {(isInputKind(widget.kind) && widget.kind !== 'button') && (
+        <Field label={widget.kind === 'toast' ? 'Shown while variable is set' : 'Writes to variable'} hint={variables.length === 0 ? 'Add a variable in the Variables panel first.' : 'Queries that reference {{name}} re-run when it changes.'}>
+          <Dropdown value={boundVar?.name || ''} selectedOptions={widget.variableId ? [widget.variableId] : []} placeholder="Select a variable"
+            onOptionSelect={(_, d) => onChange({ variableId: d.optionValue || undefined })}>
+            {variables.map((v) => <Option key={v.id} value={v.id} text={v.name}>{`${v.name} · ${VAR_TYPE_LABEL[v.type]}`}</Option>)}
+          </Dropdown>
+        </Field>
+      )}
+      {(widget.kind === 'dropdown' || widget.kind === 'tabs') && !(widget.kind === 'dropdown' && (widget.queryId || widget.query)) && (
+        <Field label={widget.kind === 'tabs' ? 'Tab labels' : 'Options'} hint="One per line, or comma separated.">
+          <Textarea value={widget.options || ''} rows={4} resize="vertical" onChange={(_, d) => onChange({ options: d.value })} />
+        </Field>
+      )}
+      {widget.kind === 'button' && (
+        <Field label="Button label" hint="Add the effect in Interactions (On click).">
+          <Input value={widget.buttonLabel || ''} onChange={(_, d) => onChange({ buttonLabel: d.value })} placeholder={widget.title} />
+        </Field>
+      )}
+      {widget.kind === 'toast' && (
+        <>
+          <Field label="Message" hint="Supports {{variable}}.">
+            <Textarea value={widget.toastMessage || ''} rows={3} resize="vertical" onChange={(_, d) => onChange({ toastMessage: d.value })} />
+          </Field>
+          <Field label="Intent">
+            <Dropdown value={widget.toastIntent || 'info'} selectedOptions={[widget.toastIntent || 'info']}
+              onOptionSelect={(_, d) => onChange({ toastIntent: (d.optionValue as SlateWidgetDef['toastIntent']) || 'info' })}>
+              {(['info', 'success', 'warning', 'error'] as const).map((i) => <Option key={i} value={i}>{i}</Option>)}
+            </Dropdown>
+          </Field>
+        </>
+      )}
+
+      {dataBound && roles.map((r) => (
+        <Field key={r.key} label={r.label} hint={discoveredColumns.length ? 'Columns discovered from the last query run.' : 'Run the bound query once to discover columns.'}>
+          <Dropdown value={widget.fields?.[r.key] || ''} selectedOptions={widget.fields?.[r.key] ? [widget.fields[r.key]] : []} placeholder="Select a column"
+            onOptionSelect={(_, d) => setField(r.key, d.optionValue || undefined)}>
+            <Option value="">None</Option>
+            {discoveredColumns.map((c) => <Option key={c} value={c}>{c}</Option>)}
+          </Dropdown>
+        </Field>
+      ))}
+      {widget.kind === 'pivot' && (
+        <Field label="Aggregation">
+          <Dropdown value={widget.pivotAgg || 'count'} selectedOptions={[widget.pivotAgg || 'count']}
+            onOptionSelect={(_, d) => onChange({ pivotAgg: (d.optionValue as PivotAgg) || 'count' })}>
+            {PIVOT_AGGS.map((a) => <Option key={a} value={a}>{a}</Option>)}
+          </Dropdown>
+        </Field>
+      )}
+      {widget.kind === 'timeseries' && (
+        <Field label="Moving-average window" hint="Observations averaged per point (1 to 60).">
+          <Input type="number" value={String(widget.tsWindow ?? 3)} onChange={(_, d) => onChange({ tsWindow: Math.max(1, Math.min(60, Math.floor(Number(d.value)) || 3)) })} />
+        </Field>
+      )}
+      {widget.kind === 'vega' && (
+        <Field label="Vega-Lite spec" hint="Supported subset: mark (bar, line, area, point, arc) + encoding.x / encoding.y fields, optional y.aggregate. Data comes from the bound query.">
+          <Textarea value={widget.vegaSpec || ''} rows={8} resize="vertical" onChange={(_, d) => onChange({ vegaSpec: d.value })}
+            placeholder={'{"mark":"bar","encoding":{"x":{"field":"region"},"y":{"field":"sales","aggregate":"sum"}}}'} />
         </Field>
       )}
 
@@ -998,9 +1178,12 @@ export interface SlateAppBuilderProps {
   onQueriesChange: (next: SlateQueryDef[]) => void;
   onWidgetsChange: (next: SlateWidgetDef[]) => void;
   onVariablesChange: (next: SlateVariable[]) => void;
+  /** Item-state history shown in the Dependencies panel (ISO timestamps). */
+  lastGeneratedAt?: string;
+  lastPublishedAt?: string;
 }
 
-export function SlateAppBuilder({ id, apiBaseUrl, queries, widgets, variables, onQueriesChange, onWidgetsChange, onVariablesChange }: SlateAppBuilderProps) {
+export function SlateAppBuilder({ id, apiBaseUrl, queries, widgets, variables, onQueriesChange, onWidgetsChange, onVariablesChange, lastGeneratedAt, lastPublishedAt }: SlateAppBuilderProps) {
   const s = useStyles();
   const [mode, setMode] = useState<'design' | 'preview'>('design');
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -1024,7 +1207,7 @@ export function SlateAppBuilder({ id, apiBaseUrl, queries, widgets, variables, o
     let y = GRID;
     return widgets.map((w) => {
       if (w.layout) return w;
-      const size = DEFAULT_SIZE[w.kind] || DEFAULT_SIZE.table;
+      const size = sizeOf(w.kind);
       const placed = { ...w, layout: { x: GRID, y, w: size.w, h: size.h } };
       y += size.h + GRID;
       return placed;
@@ -1038,15 +1221,19 @@ export function SlateAppBuilder({ id, apiBaseUrl, queries, widgets, variables, o
   }, [normalized]);
 
   const addWidget = useCallback((kind: SlateWidgetKind) => {
-    const size = DEFAULT_SIZE[kind];
+    const size = sizeOf(kind);
     const maxBottom = normalized.reduce((m, w) => Math.max(m, (w.layout?.y || 0) + (w.layout?.h || 0)), 0);
     const wid = `w_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const widget: SlateWidgetDef = {
-      id: wid, kind, title: `${KIND_META[kind].label} ${widgets.filter((w) => w.kind === kind).length + 1}`,
+      id: wid, kind, title: `${kindMeta(kind).label} ${widgets.filter((w) => w.kind === kind).length + 1}`,
       layout: { x: GRID, y: maxBottom ? maxBottom + GRID : GRID, w: size.w, h: size.h },
       ...(kind === 'chart' ? { chartType: 'column' as LoomChartType } : {}),
       ...(kind === 'metric' ? { metricAgg: 'count' as const } : {}),
       ...(kind === 'text' ? { text: '# New text widget\nEdit me in the inspector.' } : {}),
+      ...(kind === 'pivot' ? { pivotAgg: 'count' as const } : {}),
+      ...(kind === 'timeseries' ? { tsWindow: 3 } : {}),
+      ...(kind === 'toast' ? { toastIntent: 'info' as const } : {}),
+      ...(kind === 'tabs' ? { options: 'Tab 1\nTab 2' } : {}),
     };
     onWidgetsChange([...widgets, widget]);
     setSelectedId(wid);
@@ -1055,13 +1242,13 @@ export function SlateAppBuilder({ id, apiBaseUrl, queries, widgets, variables, o
   const patchWidget = useCallback((wid: string, patch: Partial<SlateWidgetDef>) => {
     onWidgetsChange(widgets.map((w) => {
       if (w.id !== wid) return w;
-      const base = w.layout ? w : { ...w, layout: { x: GRID, y: GRID, ...DEFAULT_SIZE[w.kind] } };
+      const base = w.layout ? w : { ...w, layout: { x: GRID, y: GRID, ...sizeOf(w.kind) } };
       return { ...base, ...patch };
     }));
   }, [widgets, onWidgetsChange]);
 
   const moveWidget = useCallback((wid: string, x: number, y: number) => {
-    onWidgetsChange(widgets.map((w) => (w.id === wid ? { ...w, layout: { ...(w.layout || { w: DEFAULT_SIZE[w.kind].w, h: DEFAULT_SIZE[w.kind].h, x, y }), x, y } } : w)));
+    onWidgetsChange(widgets.map((w) => (w.id === wid ? { ...w, layout: { ...(w.layout || { w: sizeOf(w.kind).w, h: sizeOf(w.kind).h, x, y }), x, y } } : w)));
   }, [widgets, onWidgetsChange]);
 
   const resizeWidget = useCallback((wid: string, w: number, h: number) => {
@@ -1167,6 +1354,7 @@ export function SlateAppBuilder({ id, apiBaseUrl, queries, widgets, variables, o
             </div>
           ) : normalized.map((w) => (
             <CanvasWidget key={w.id} widget={w} selected={selectedId === w.id} readOnly={false} result={results[w.id]}
+              variables={variables} runtime={runtime}
               onSelect={() => setSelectedId(w.id)} onMove={(x, y) => moveWidget(w.id, x, y)} onResize={(cw, ch) => resizeWidget(w.id, cw, ch)} onRemove={() => removeWidget(w.id)} />
           ))}
         </div>
@@ -1224,7 +1412,7 @@ export function SlateAppBuilder({ id, apiBaseUrl, queries, widgets, variables, o
               dividerLabel="Resize inspector"
             >
               {canvasBlock}
-              <WidgetInspector widget={selected} queries={queries} discoveredColumns={discoveredForSelected}
+              <WidgetInspector widget={selected} queries={queries} variables={variables} discoveredColumns={discoveredForSelected}
                 onChange={(patch) => patchWidget(selected.id, patch)} onRemove={() => removeWidget(selected.id)}
                 onEditInteractions={() => setIxWidgetId(selected.id)} />
             </SplitPane>
@@ -1248,12 +1436,16 @@ export function SlateAppBuilder({ id, apiBaseUrl, queries, widgets, variables, o
                   <EmptyState icon={<Play20Regular />} title="Nothing to preview yet" body="Switch to Design and add widgets bound to queries, then come back to Run mode." />
                 </div>
               ) : normalized.map((w) => {
-                const hasClick = (w.interactions || []).some((i) => i.trigger === 'onClick');
+                // A Button widget fires its onClick from the button itself, not the whole tile.
+                const hasClick = w.kind !== 'button' && (w.interactions || []).some((i) => i.trigger === 'onClick');
                 const hasSelect = (w.interactions || []).some((i) => i.trigger === 'onSelect');
                 return (
                   <CanvasWidget key={w.id} widget={w} selected={false} readOnly result={results[w.id]}
                     onSelect={() => {}} onMove={() => {}} onResize={() => {}} onRemove={() => {}}
                     hasClick={hasClick}
+                    variables={variables} runtime={runtime}
+                    onSetVar={setRuntimeScalar}
+                    onButtonClick={() => void runInteractions(w, 'onClick')}
                     onWidgetClick={hasClick ? () => void runInteractions(w, 'onClick') : undefined}
                     selectedRow={selectedRows[w.id] ?? null}
                     onRowSelect={hasSelect ? (index, row) => {
@@ -1267,6 +1459,9 @@ export function SlateAppBuilder({ id, apiBaseUrl, queries, widgets, variables, o
           </ResizableCanvasRegion>
         </div>
       )}
+
+      <DependencyPanel widgets={normalized} queries={queries} variables={variables} results={results}
+        lastGeneratedAt={lastGeneratedAt} lastPublishedAt={lastPublishedAt} />
 
       <InteractionsDialog open={!!ixWidget} widget={ixWidget} variables={variables} columns={columnsForWidget(ixWidget)}
         onClose={() => setIxWidgetId(null)} onChange={(interactions) => ixWidget && patchWidget(ixWidget.id, { interactions })} />
