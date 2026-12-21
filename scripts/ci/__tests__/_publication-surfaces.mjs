@@ -548,7 +548,12 @@ function streamOfTarget(target) {
  *
  * LIMIT, stated: the target must be written inline. `const FD = 1;
  * fs.writeSync(FD, raw)` is not resolved. That direction under-counts, so it is
- * disclosed here rather than claimed covered. An unbalanced call is reported
+ * disclosed here rather than claimed covered. ALSO NOT DETECTED (known
+ * under-counts, #4505 residual; no detection added for them): `fs.write` /
+ * `writev` / `writevSync` to fd 1/2, `copyFile*` to `/dev/stdout`, an aliased or
+ * destructured-and-renamed `writeSync` (`const { writeSync: w } = fs; w(1, x)`),
+ * `openSync('/dev/stdout')` followed by a write to the returned fd, and a target
+ * built with `${}` inside a template-literal argument. An unbalanced call is reported
  * with `balanced: false` and `stream: 'unknown'` (fails closed).
  *
  * @param {string} src

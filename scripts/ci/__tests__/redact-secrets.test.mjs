@@ -187,13 +187,21 @@ test('#4515 -- the linear scan matches the old regex on a generated corpus', () 
   // the (now regex-free) source. Inputs that any OTHER rule would touch are
   // skipped so only the JWT rule is compared.
   const oracle = /eyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]*/g;
-  const parts = ['eyJ', 'eyJ', 'A', 'b', '_', '-', '.', '.', ' ', 'AAAAAA', 'x'];
+  const parts = ['eyJ', 'eyJ', 'A', 'b', '_', '-', '.', '.', ' ', 'AAAAAA', 'x', 'eyJabcdef', '.abcdefg.', 'abcdefg', 'eyJabcdef.abcdefg.', 'eyJabcdef.abcdefg.abc'];
+  let matched = 0;
   let seed = 7;
   const next = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff);
   for (let n = 0; n < 20000; n++) {
     let s = '';
-    const len = 1 + (next() % 14);
-    for (let i = 0; i < len; i++) s += parts[next() % parts.length];
-    assert.equal(redactSecrets(s), s.replace(oracle, '[redacted-jwt]'), `diverged on ${JSON.stringify(s)}`);
+    const len = 1 + ((next() >>> 8) % 14);
+    for (let i = 0; i < len; i++) s += parts[(next() >>> 8) % parts.length];
+    const want = s.replace(oracle, '[redacted-jwt]');
+    if (want !== s) matched++;
+    assert.equal(redactSecrets(s), want, `diverged on ${JSON.stringify(s)}`);
   }
+  // Floor: without it a generator that stops producing JWT-shaped strings
+  // (all inputs unchanged) would pass vacuously. Measured with the generator
+  // above; the breaking input is a corpus where fewer than 2000 of 20000 strings
+  // contain a JWT match.
+  assert.ok(matched >= 2000, `only ${matched}/20000 generated strings contained a JWT; the differential has no power`);
 });
