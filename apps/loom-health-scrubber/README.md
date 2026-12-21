@@ -3,13 +3,12 @@
 PHI log scrubber for the CSA Loom Health Data Services (LHDS) engines. Wave W2-5
 (`PRPs/active/loom-health-data-services/W02a-fhir-core-build.md`; design in
 `SECURITY-AND-COMPLIANCE.md` section 8.3). **Merged is not deployed**: nothing in this
-directory runs on a stamp yet, and the image has no build-matrix row (a separate
-integration PR adds it).
+directory runs on a stamp yet.
 
 ## What it is
 
-A zero-dependency Node program (`src/cli.mjs`): log lines in on stdin, scrubbed lines out on
-stdout. There is no bypass flag, and a line that cannot be scrubbed (rule error, or longer
+A zero-dependency Node program (`src/cli.mjs`): log lines in on stdin (or from a named pipe with
+`--input <path>`), scrubbed lines out on stdout. There is no bypass flag, and a line that cannot be scrubbed (rule error, or longer
 than 1 MiB) is dropped and replaced by a marker, never passed through. The same rules are
 exported as functions (`src/scrub.mjs`) for structured data:
 
@@ -62,11 +61,17 @@ Rules, in order of strength:
 - **Metric labels:** HAPI's own metrics do not carry the sentinel except through the exemplar
   `url.query` above, so the "label allow-list" is proven by unit test, not by a leak the real
   engine produces.
-- **Wiring.** How the filter sits next to the engine (the distroless HAPI image has no shell, so
-  a `java | scrubber` pipe is not available; a sidecar tailing a shared log volume, or a log
-  agent stage, is) is **not implemented here**. The `Dockerfile` only packages the filter.
-  Until the engine's stdout is actually routed through it on a stamp, nothing is scrubbed in
-  production.
+- **Wiring (built, not deployed).** The distroless HAPI image has no shell, so a `java | scrubber`
+  pipe is not available. The control plane (`renderEngineManifest`) renders each engine pod with a
+  memory-backed emptyDir holding a named pipe: an init container creates it (`mkfifo -m 0600`), the
+  engine's logback config (`apps/loom-health-fhir/config/logback-loom.xml`, no console appender)
+  writes to it, and this program runs as the `scrubber` sidecar with `--input <fifo>`. Only the
+  sidecar's stdout reaches the cluster log pipeline, and no unscrubbed content is written to node
+  disk. If the sidecar dies the engine keeps serving and drops log lines (it never emits them
+  unscrubbed); a full pipe never blocks request threads. Residual: direct `System.out` or
+  `System.err` writes that bypass logback (logback's own startup status lines, a JVM crash) still
+  reach container stdout and carry no request content. The live sentinel receipt is owed (PRP
+  `W02a-fhir-core-build.md`, section "W2-5 scrubber sidecar wiring").
 - **Stack traces and wrapped exceptions.** Only the `Failure during REST processing` line and
   `HAPI-NNNN` echo messages get message redaction. A stack-trace continuation line or a
   `Caused by: ...` line gets only the shape rules (SSN, e-mail, MRN, DOB, DICOM) and the query

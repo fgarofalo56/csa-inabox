@@ -197,7 +197,7 @@ describe('hosts: rollout waits', () => {
     const mk = (script: (cmd: string) => RunCommandResult) => {
       const s = scripted((cmd) => script(cmd));
       const host = new RunCommandFhirEngineHost({
-        run: s.run, target: async () => ETARGET, fhirImage: 'acrx.azurecr.io/loom-health-fhir:v0.1', pgClientImage: `acrx.azurecr.io/postgres@sha256:${'a'.repeat(64)}`, pgScope: 's', sleep: async () => {}, jobMaxPolls: 1, log: () => {},
+        run: s.run, target: async () => ETARGET, fhirImage: 'acrx.azurecr.io/loom-health-fhir:v0.1', pgClientImage: `acrx.azurecr.io/postgres@sha256:${'a'.repeat(64)}`, pgScope: 's', scrubberImage: `acrx.azurecr.io/loom-health-scrubber@sha256:${'c'.repeat(64)}`, sleep: async () => {}, jobMaxPolls: 1, log: () => {},
       });
       return { host, sent: s.sent };
     };

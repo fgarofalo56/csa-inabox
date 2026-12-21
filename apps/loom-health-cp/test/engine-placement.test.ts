@@ -49,7 +49,7 @@ function pods(p: typeof placement): Array<{ name: string; spec: PodSpec }> {
     identity: { name: 'id-fhir', clientId: '11111111-2222-3333-4444-555555555555', principalId: PID },
     maxRequestsPerMinute: 600, pdpUrl: 'http://loom-health-pdp.loom-health.svc.cluster.local', pgAdminName: 'id-pgadmin',
   });
-  const fhir = (JSON.parse(renderEngineManifest(fhirCfg, { image: 'acrx.azurecr.io/loom-health-fhir:v0.1', namespace: 'loom-health', placement: p })) as { items: Item[] }).items;
+  const fhir = (JSON.parse(renderEngineManifest(fhirCfg, { image: 'acrx.azurecr.io/loom-health-fhir:v0.1', scrubberImage: `acrx.azurecr.io/loom-health-scrubber@sha256:${'c'.repeat(64)}`, namespace: 'loom-health', placement: p })) as { items: Item[] }).items;
   const dicom = (JSON.parse(renderDicomManifest({ spec: dicomSpec, images: IMAGES, namespace: 'loom-health', postgresFqdn: 'pg.example', placement: p })) as { items: Item[] }).items;
   const gw = (JSON.parse(renderGatewayManifest({ tenantId: SLUG, image: IMAGES.gateway, namespace: 'loom-health', pdpUrl: 'http://loom-health-pdp.loom-health.svc.cluster.local', stampBaseUrl: 'https://x.example/', placement: p })) as { items: Item[] }).items;
   const pick = (items: Item[], kind: string) => {

@@ -3,6 +3,9 @@
 // Every assertion names the value that breaks it; each absence check is paired with a positive one.
 
 import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { compose } from '../src/compose.js';
 import { RestAksRunCommand, RUN_COMMAND_API, RUN_COMMAND_ATTEMPTS, type AksRunCommand, type AksTarget, type RunCommandResult } from '../src/jobs/aks-run-command.js';
@@ -25,6 +28,7 @@ import {
   readPrincipalSteps,
   removePrincipalSteps,
   renderEngineManifest,
+  LOG_FIFO_INIT_COMMAND,
   renderEngineNetworkPolicy,
   ENGINE_INGRESS_PEERS,
   ENGINE_PORT,
@@ -51,6 +55,7 @@ const IDENT = { name: 'id-lhds-dev01-acme-health-fhir', clientId: '11111111-2222
 const PG_FQDN = 'pg-dev01.postgres.database.azure.com';
 const PDP = 'http://loom-health-pdp.loom-health.svc.cluster.local';
 const FHIR_IMAGE = 'acrx.azurecr.io/loom-health-fhir:v0.1';
+const SCRUBBER_IMAGE = `acrx.azurecr.io/loom-health-scrubber@sha256:${'c'.repeat(64)}`;
 const PG_IMAGE = `acrx.azurecr.io/postgres@sha256:${'a'.repeat(64)}`;
 const TARGET: EngineTarget = { resourceGroup: 'rg-csa-loom-health-dev01-eastus2', cluster: 'aks-lhds-dev01', postgresFqdn: PG_FQDN, pgAdminName: 'id-lhds-dev01-pgadmin' };
 
@@ -169,7 +174,7 @@ describe('RestAksRunCommand', () => {
 // ────────────────────────────────────────────────────────────── pure renderers
 
 describe('renderEngineManifest', () => {
-  const list = JSON.parse(renderEngineManifest(cfgFor(), { image: FHIR_IMAGE, namespace: 'loom-health' })) as { items: Array<Record<string, any>> };
+  const list = JSON.parse(renderEngineManifest(cfgFor(), { image: FHIR_IMAGE, scrubberImage: SCRUBBER_IMAGE, namespace: 'loom-health' })) as { items: Array<Record<string, any>> };
   const sa = list.items.find((i) => i.kind === 'ServiceAccount') as Record<string, any>;
   const dep = list.items.find((i) => i.kind === 'Deployment') as Record<string, any>;
   const svc = list.items.find((i) => i.kind === 'Service') as Record<string, any>;
@@ -223,7 +228,7 @@ describe('renderEngineManifest', () => {
   describe('NetworkPolicy (#5441)', () => {
     type Peer = { namespaceSelector?: { matchLabels?: Record<string, string> }; podSelector?: { matchLabels?: Record<string, string> } };
     const build = (slug: string, edgePeers?: Peer[]) => {
-      const l = JSON.parse(renderEngineManifest(cfgFor({ tenantId: slug }), { image: FHIR_IMAGE, namespace: 'loom-health', ...(edgePeers ? { edgePeers: edgePeers as never } : {}) })) as { items: Array<Record<string, any>> };
+      const l = JSON.parse(renderEngineManifest(cfgFor({ tenantId: slug }), { image: FHIR_IMAGE, scrubberImage: SCRUBBER_IMAGE, namespace: 'loom-health', ...(edgePeers ? { edgePeers: edgePeers as never } : {}) })) as { items: Array<Record<string, any>> };
       return { l, np: l.items.filter((i) => i.kind === 'NetworkPolicy') };
     };
 
@@ -501,7 +506,7 @@ function hostOver(cluster: FakeCluster, over: { jobMaxPolls?: number } = {}) {
     run: cluster,
     target: async () => TARGET,
     fhirImage: FHIR_IMAGE,
-    pgClientImage: PG_IMAGE,
+    pgClientImage: PG_IMAGE, scrubberImage: SCRUBBER_IMAGE,
     pgScope: 'https://ossrdbms-aad.database.windows.net/.default',
     sleep: async () => {},
     jobMaxPolls: over.jobMaxPolls ?? 3,
@@ -687,7 +692,7 @@ describe('RunCommandFhirEngineHost', () => {
     const h = hostOver(c);
     const cfg = cfgFor({ partitions: WANT });
     await h.applyEngineConfig(cfg);
-    const dep = (JSON.parse(renderEngineManifest(cfg, { image: FHIR_IMAGE, namespace: 'loom-health' })) as { items: Array<Record<string, any>> }).items.find((i) => i.kind === 'Deployment')!;
+    const dep = (JSON.parse(renderEngineManifest(cfg, { image: FHIR_IMAGE, scrubberImage: SCRUBBER_IMAGE, namespace: 'loom-health' })) as { items: Array<Record<string, any>> }).items.find((i) => i.kind === 'Deployment')!;
     expect(dep.metadata.annotations['loom.health/partitions']).toBe('[{"id":7,"name":"site-a"},{"id":8,"name":"site-b"}]');
     expect(dep.spec.template.spec.containers[0].env.find((e: any) => e.name === 'LOOM_HEALTH_PARTITIONS').value).toBe('[{"id":7,"name":"site-a"},{"id":8,"name":"site-b"}]');
     expect((await h.readEngineConfig(SLUG))?.partitions).toEqual(WANT);
@@ -815,7 +820,7 @@ describe('RunCommandFhirEngineHost', () => {
 
   it('refuses a stamp with no pgAdminIdentity name (B2a output) before sending anything', async () => {
     const c = new FakeCluster();
-    const h = new RunCommandFhirEngineHost({ run: c, target: async () => ({ ...TARGET, pgAdminName: '' }), fhirImage: FHIR_IMAGE, pgClientImage: PG_IMAGE, pgScope: 's', sleep: async () => {} });
+    const h = new RunCommandFhirEngineHost({ run: c, target: async () => ({ ...TARGET, pgAdminName: '' }), fhirImage: FHIR_IMAGE, pgClientImage: PG_IMAGE, scrubberImage: SCRUBBER_IMAGE, pgScope: 's', sleep: async () => {} });
     await expect(h.readDatabaseRole(SLUG, IDENT.name)).rejects.toMatchObject({ code: 'stamp_manifest_incomplete' });
     expect(c.commands).toHaveLength(0);
   });
@@ -843,7 +848,7 @@ function e2e() {
     },
   } as unknown as TenantArm;
   const cluster = new FakeCluster();
-  const host = new RunCommandFhirEngineHost({ run: cluster, target: armEngineTarget({ stamps, tenants, arm }), fhirImage: FHIR_IMAGE, pgClientImage: PG_IMAGE, pgScope: 's', sleep: async () => {}, jobMaxPolls: 3, log: () => {} });
+  const host = new RunCommandFhirEngineHost({ run: cluster, target: armEngineTarget({ stamps, tenants, arm }), fhirImage: FHIR_IMAGE, pgClientImage: PG_IMAGE, scrubberImage: SCRUBBER_IMAGE, pgScope: 's', sleep: async () => {}, jobMaxPolls: 3, log: () => {} });
   const runner = new JobRunner(jobsStore, async (_t, i) => i === SLUG, () => {});
   for (const h of fhirTenantHandlers({ stamps, tenants, arm, engine: host, pdpUrl: PDP })) runner.register(h);
   const run = async (kind: 'fhir-tenant.create' | 'fhir-tenant.teardown', key: string, input: Record<string, unknown> = {}) => {
@@ -1019,7 +1024,7 @@ describe('teardown when the tenant database is already gone, and ensure for a re
 });
 
 describe('engine image pin', () => {
-  const mk = (fhirImage: string) => () => new RunCommandFhirEngineHost({ run: new FakeCluster(), target: async () => TARGET, fhirImage, pgClientImage: PG_IMAGE, pgScope: 's' });
+  const mk = (fhirImage: string) => () => new RunCommandFhirEngineHost({ run: new FakeCluster(), target: async () => TARGET, fhirImage, pgClientImage: PG_IMAGE, scrubberImage: SCRUBBER_IMAGE, pgScope: 's' });
   it('refuses :latest, an untagged reference (also behind a registry port) and accepts an explicit tag or a digest', () => {
     expect(mk('acrx.azurecr.io/loom-health-fhir:latest')).toThrow(/fhir engine image must carry an explicit tag/i);
     expect(mk('acrx.azurecr.io/loom-health-fhir:LATEST')).toThrow(/explicit tag/);
@@ -1059,7 +1064,7 @@ describe('engine image pin', () => {
   });
   it('#5439: the host exposes as engineImage exactly the reference it renders into the Deployment', async () => {
     const c = new FakeCluster();
-    const host = new RunCommandFhirEngineHost({ run: c, target: async () => TARGET, fhirImage: DIGEST_REF, pgClientImage: PG_IMAGE, pgScope: 's', sleep: async () => {} });
+    const host = new RunCommandFhirEngineHost({ run: c, target: async () => TARGET, fhirImage: DIGEST_REF, pgClientImage: PG_IMAGE, scrubberImage: SCRUBBER_IMAGE, pgScope: 's', sleep: async () => {} });
     expect(host.engineImage).toBe(DIGEST_REF);
     await host.applyEngineConfig(cfgFor());
     const cmd = c.commands.find((x) => x.includes('"kind":"List"')) ?? '';
@@ -1087,7 +1092,7 @@ describe('listEngineConfigs (engine drift reconciler)', () => {
       c.commands.push(cmd);
       return { exitCode: 0, logs: logs(c) };
     };
-    return new RunCommandFhirEngineHost({ run: c, target: async () => TARGET, stampTarget: async () => TARGET, fhirImage: FHIR_IMAGE, pgClientImage: PG_IMAGE, pgScope: 'x', sleep: async () => {}, log: () => {} });
+    return new RunCommandFhirEngineHost({ run: c, target: async () => TARGET, stampTarget: async () => TARGET, fhirImage: FHIR_IMAGE, pgClientImage: PG_IMAGE, scrubberImage: SCRUBBER_IMAGE, pgScope: 'x', sleep: async () => {}, log: () => {} });
   }
 
   it('lists what readEngineConfig reads, for the same Deployment, in one command', async () => {
@@ -1131,5 +1136,130 @@ describe('listEngineConfigs (engine drift reconciler)', () => {
 
   it('without a stamp target the host refuses to list (the reconciler then logs it), rather than answer empty', async () => {
     await expect(hostOver(new FakeCluster()).listEngineConfigs('dev01')).rejects.toMatchObject({ code: 'engine_list_unavailable' });
+  });
+});
+
+// ────────────────────────────────────────────────────────────── W2-5: the log scrubber sidecar
+
+describe('engine log pipeline: scrubber sidecar on a memory-backed pipe (W2-5)', () => {
+  const render = (extra: Partial<Parameters<typeof renderEngineManifest>[1]> = {}) =>
+    JSON.parse(renderEngineManifest(cfgFor(), { image: FHIR_IMAGE, scrubberImage: SCRUBBER_IMAGE, namespace: 'loom-health', ...extra })) as { items: Array<Record<string, any>> };
+  const dep = render().items.find((i) => i.kind === 'Deployment')!;
+  const podSpec = dep.spec.template.spec as Record<string, any>;
+  const containers = podSpec.containers as Array<Record<string, any>>;
+  const hapi = containers.find((c) => c.name === 'hapi')!;
+  const scrubber = containers.find((c) => c.name === 'scrubber');
+  const envOf = (c: Record<string, any>) => Object.fromEntries((c.env as Array<{ name: string; value: string }>).map((e) => [e.name, e.value]));
+
+  it('the pod has the hapi container AND a scrubber sidecar that is the only reader of the pipe', () => {
+    // Breaks when the sidecar container is dropped (scrubber undefined, 1 container): the engine would write to a pipe nobody reads.
+    expect(containers.map((c) => c.name)).toEqual(['hapi', 'scrubber']);
+    expect(scrubber!.image).toBe(SCRUBBER_IMAGE);
+    expect(scrubber!.args).toEqual(['--input', '/var/log/loom/engine.fifo']);
+    // The scrubber has NO bypass: no env, no command override that would swap the program for a plain copy.
+    expect(scrubber!.command).toBeUndefined();
+    expect(scrubber!.env).toBeUndefined();
+  });
+
+  it('the log volume is memory-backed: unscrubbed content can never reach node disk', () => {
+    // Breaks when `medium: Memory` is dropped (a disk-backed emptyDir: `{}`), or the volume is not the one both containers mount.
+    const vol = (podSpec.volumes as Array<Record<string, any>>).find((v) => v.name === 'loom-log')!;
+    expect(vol.emptyDir.medium).toBe('Memory');
+    expect(vol.emptyDir.sizeLimit).toBe('16Mi');
+    for (const c of [hapi, scrubber!, (podSpec.initContainers as Array<Record<string, any>>)[0]!]) {
+      expect(c.volumeMounts).toContainEqual({ name: 'loom-log', mountPath: '/var/log/loom' });
+    }
+    // Paired positive: the engine's /tmp stays the plain disk-backed emptyDir (the Memory requirement is for the log volume only).
+    expect((podSpec.volumes as Array<Record<string, any>>).find((v) => v.name === 'tmp')!.emptyDir).toEqual({});
+  });
+
+  it('an init container creates the FIFO (the distroless engine image cannot) with owner-only permissions', () => {
+    // Breaks when the init container is dropped: the engine's logback would create a REGULAR FILE at the path, on a Memory volume but
+    // with no reader, and the scrubber would read an empty file.
+    const init = podSpec.initContainers as Array<Record<string, any>>;
+    expect(init).toHaveLength(1);
+    expect(init[0]!.image).toBe(SCRUBBER_IMAGE);
+    expect(init[0]!.command).toEqual(LOG_FIFO_INIT_COMMAND);
+    expect(init[0]!.env).toEqual([{ name: 'LOOM_LOG_FIFO', value: '/var/log/loom/engine.fifo' }]);
+  });
+
+  it.skipIf(process.platform === 'win32')('the init command is IDEMPOTENT: run twice (a recreated sandbox over a surviving emptyDir) it succeeds and leaves a FIFO, and it replaces a stray regular file', () => {
+    // Breaks when the command is a plain `mkfifo`: the second run fails EEXIST (exit 1) = Init:CrashLoopBackOff = an engine outage.
+    const dir = mkdtempSync(join(tmpdir(), 'lhds-init-'));
+    const fifo = join(dir, 'engine.fifo');
+    try {
+      const [bin, ...args] = LOG_FIFO_INIT_COMMAND as [string, ...string[]];
+      const run = () => spawnSync(bin, args, { env: { ...process.env, LOOM_LOG_FIFO: fifo }, encoding: 'utf8' });
+      expect(run().status).toBe(0);
+      expect(run().status).toBe(0);
+      expect(statSync(fifo).isFIFO()).toBe(true);
+      rmSync(fifo);
+      writeFileSync(fifo, 'stray');
+      expect(run().status).toBe(0);
+      expect(statSync(fifo).isFIFO()).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('the engine log goes to the pipe: logback config selected, pipe path rendered, and no stdout log config is left', () => {
+    // Breaks when LOGGING_CONFIG is removed (the starter logs to the console again = unscrubbed stdout), or points at a file the image lacks.
+    const env = envOf(hapi);
+    expect(env.LOGGING_CONFIG).toBe('file:/opt/loom/fhir/config/logback-loom.xml');
+    expect(env.LOOM_LOG_FIFO).toBe('/var/log/loom/engine.fifo');
+    // The pipe path in the env is the one the init container creates and the scrubber reads (three places, one value).
+    expect([env.LOOM_LOG_FIFO, (podSpec.initContainers as any[])[0].env[0].value, scrubber!.args[1]]).toEqual(Array(3).fill('/var/log/loom/engine.fifo'));
+  });
+
+  it('every added container is as restricted as the engine, and the NetworkPolicy is unchanged (the sidecar needs no network)', () => {
+    const restricted = { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: ['ALL'] } };
+    expect(scrubber!.securityContext).toEqual(restricted);
+    expect((podSpec.initContainers as any[])[0].securityContext).toEqual(restricted);
+    expect(scrubber!.ports).toBeUndefined();
+    const np = render().items.find((i) => i.kind === 'NetworkPolicy')!;
+    expect(np.spec.policyTypes).toEqual(['Ingress']);
+    expect(np.spec.ingress[0].ports).toEqual([{ protocol: 'TCP', port: ENGINE_PORT }]);
+  });
+
+  it('renderEngineManifest REFUSES a missing or unpinned scrubber image (nothing is rendered)', () => {
+    // Breaks when the guard is removed: a tag reference or an empty string would render an engine with a movable or absent sidecar.
+    // Distinct codes (R7): empty = not configured; a tag or a short digest = configured but unpinned.
+    for (const [bad, code] of [['', 'scrubber_image_missing'], ['acrx.azurecr.io/loom-health-scrubber:v1', 'scrubber_image_unpinned'], ['acrx.azurecr.io/loom-health-scrubber@sha256:abc', 'scrubber_image_unpinned']] as const) {
+      expect(() => renderEngineManifest(cfgFor(), { image: FHIR_IMAGE, scrubberImage: bad, namespace: 'loom-health' }), bad).toThrow(expect.objectContaining({ code }));
+    }
+  });
+
+  it('applyEngineConfig with no scrubber image configured sends NOTHING to the cluster and says why', async () => {
+    // Breaks when the host falls back to rendering an engine without the sidecar: commands would be non-empty.
+    const c = new FakeCluster();
+    const h = new RunCommandFhirEngineHost({ run: c, target: async () => TARGET, fhirImage: FHIR_IMAGE, pgClientImage: PG_IMAGE, pgScope: 's', sleep: async () => {}, log: () => {} });
+    await expect(h.applyEngineConfig(cfgFor())).rejects.toMatchObject({ code: 'scrubber_image_missing' });
+    expect(c.commands).toHaveLength(0);
+    // Positive control: the same host WITH the image applies and sends the manifest containing the sidecar.
+    const ok = new FakeCluster();
+    await hostOver(ok).applyEngineConfig(cfgFor());
+    expect(ok.commands.join('\n')).toContain('"name":"scrubber"');
+  });
+
+  it('the loader reads LOOM_HEALTH_CP_SCRUBBER_IMAGE into the config, and a non-digest value refuses to start', () => {
+    // Breaks when the loader drops the variable (undefined: every engine apply then fails scrubber_image_missing) or accepts a tag.
+    const base = { LOOM_HEALTH_CP_FHIR_IMAGE: FHIR_IMAGE, LOOM_HEALTH_CP_PG_CLIENT_IMAGE: PG_IMAGE };
+    expect(loadFhirEngineConfig('commercial', { ...base, LOOM_HEALTH_CP_SCRUBBER_IMAGE: SCRUBBER_IMAGE })?.scrubberImage).toBe(SCRUBBER_IMAGE);
+    expect(loadFhirEngineConfig('gcc-high', { ...base, LOOM_HEALTH_CP_SCRUBBER_IMAGE: SCRUBBER_IMAGE })?.scrubberImage).toBe(SCRUBBER_IMAGE);
+    expect(loadFhirEngineConfig('commercial', base)?.scrubberImage).toBeUndefined();
+    expect(() => loadFhirEngineConfig('commercial', { ...base, LOOM_HEALTH_CP_SCRUBBER_IMAGE: 'acrx.azurecr.io/loom-health-scrubber:v1' })).toThrow(/LOOM_HEALTH_CP_SCRUBBER_IMAGE.*digest/);
+  });
+
+  it('revision: the scrubber image and the wiring version move every engine revision; an unchanged input does not', () => {
+    // Breaks when the log pipeline is dropped from the hash: a new scrubber digest would not re-apply a running engine
+    // (it would keep logging through the old scrubber), and the three revisions below would be equal.
+    const a = cfgFor({ scrubberImage: SCRUBBER_IMAGE }).revision;
+    const b = cfgFor({ scrubberImage: `acrx.azurecr.io/loom-health-scrubber@sha256:${'d'.repeat(64)}` }).revision;
+    const none = cfgFor().revision;
+    expect(a).not.toBe(b);
+    expect(a).not.toBe(none);
+    expect(cfgFor({ scrubberImage: SCRUBBER_IMAGE }).revision).toBe(a); // deterministic
+    // The env the engine receives is in the body, so the logging env is also covered by the existing body hash.
+    expect(cfgFor().env.LOGGING_CONFIG).toBe('file:/opt/loom/fhir/config/logback-loom.xml');
   });
 });
