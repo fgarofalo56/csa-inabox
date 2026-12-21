@@ -38,3 +38,20 @@ def test_snet_pe_disables_pe_policies() -> None:
     m = re.search(r"privateEndpointNetworkPolicies:\s*'([^']*)'", block)
     assert m, "snet-pe must set privateEndpointNetworkPolicies explicitly"
     assert m.group(1) == "Disabled", f"snet-pe has {m.group(1)!r}; Gov rejects private endpoints unless Disabled"
+
+
+def _zones_value(param_file: str) -> str | None:
+    path = NETWORK.parents[2] / "health-params" / param_file
+    m = re.search(r"^\s*useAvailabilityZones:\s*(\w+)", path.read_text(encoding="utf-8"), re.M)
+    return m.group(1) if m else None
+
+
+def test_usgovarizona_stamps_disable_availability_zones() -> None:
+    # usgovarizona has no zones (AKS AvailabilityZoneNotSupported, run 50852996195).
+    # Fails if any Gov param drops the line (value None) or sets it true.
+    for f in ("gcc-high-health.bicepparam", "il5-health.bicepparam", "dod-health.bicepparam"):
+        text = (NETWORK.parents[2] / "health-params" / f).read_text(encoding="utf-8")
+        assert "location: 'usgovarizona'" in text, f"{f}: stamp region changed; re-derive the zones answer"
+        assert _zones_value(f) == "false", (
+            f"{f}: useAvailabilityZones={_zones_value(f)!r}, must be false in usgovarizona"
+        )

@@ -90,3 +90,16 @@ test('WAF body-size and Postgres version errors classify as template/region defe
   });
   assert.match(pg.out, /::error::QUOTA\/CAPACITY\/REGION/);
 });
+
+test('a private endpoint refused for subnet network policies is a template defect, even beside a zone error (#5898)', () => {
+  // Breaking value: run 50852996195 carried BOTH errors. The old mapping matched the zone error first and
+  // printed QUOTA/CAPACITY/REGION, so this goes RED on it (and on UNCLASSIFIED when the PE error stands alone).
+  const pe = failedOp('Microsoft.Network/privateEndpoints', 'pe-kv', 'PrivateEndpointCannotBeCreatedInSubnetThatHasNetworkPoliciesEnabled: Private endpoint pe-kv cannot be created in a subnet snet-pe since it has private endpoint network policies enabled.');
+  const zone = failedOp('Microsoft.ContainerService/managedClusters', 'aks-x', "AvailabilityZoneNotSupported: zone(s) '1' not supported");
+  for (const operations of [[zone, pe], [pe]]) {
+    const r = runFailedApply({ stderr: 'ERROR: DeploymentFailed\n', operations });
+    assert.match(r.out, /::error::TEMPLATE\/PARAMETER defect.*privateEndpointNetworkPolicies/);
+    assert.doesNotMatch(r.out, /::error::QUOTA\/CAPACITY\/REGION/);
+    assert.doesNotMatch(r.out, /UNCLASSIFIED/);
+  }
+});
