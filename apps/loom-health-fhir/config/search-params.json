@@ -1,0 +1,19 @@
+{
+  "$comment": "ADR-008 curated search-parameter set, v1 (LHDS W2-6). Source: CAPACITY-MODEL section 4 patterns 1-9 plus the US Core required parameters for those resource types. Every other standard parameter is disabled. The engine advertises exactly these in its CapabilityStatement; tests/search-params.test.mjs pins the file, and the cohort test (tests/health/conformance) proves each one changes a result set.",
+  "version": 1,
+  "resources": {
+    "Patient": ["identifier", "name", "birthdate", "_lastUpdated"],
+    "Observation": ["patient", "category", "code", "date", "_lastUpdated"],
+    "Condition": ["patient", "category", "code", "_lastUpdated"],
+    "MedicationRequest": ["patient", "status", "_lastUpdated"],
+    "AllergyIntolerance": ["patient", "_lastUpdated"],
+    "Encounter": ["patient", "location", "date", "_lastUpdated"],
+    "DocumentReference": ["patient", "type", "date", "_lastUpdated"],
+    "ImagingStudy": ["patient", "_lastUpdated"],
+    "Group": ["_lastUpdated"]
+  },
+  "composites": [
+    ["Observation", "patient", "category", "date"],
+    ["Observation", "patient", "code", "date"]
+  ]
+}

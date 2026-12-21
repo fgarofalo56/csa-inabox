@@ -1,6 +1,6 @@
 # ADR-007 — Async write path: transactional outbox, Event Hubs, idempotent consumers
 
-Status: Proposed. Date: 2026-10-22. Evidence: `../research/terminology-conformance-ops-facts.md` section C (Event Hubs limits), `../research/azure-gov-availability.md`.
+Status: Proposed. Date: 2026-10-22. W2-4 (2026-12-21): outbox interceptor, relay core, gap detector and change-feed pager are in code and unit-tested, NOT yet registered in the engine or wired to Event Hubs/PostgreSQL adapters; merged is not deployed. Evidence: `../research/terminology-conformance-ops-facts.md` section C (Event Hubs limits), `../research/azure-gov-availability.md`.
 
 ## Context
 Downstream consumers (lakehouse sink, subscriptions, DICOM-to-FHIR
