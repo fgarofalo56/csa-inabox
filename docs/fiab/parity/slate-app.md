@@ -1,7 +1,8 @@
 <!-- parity-doc-meta
-Reviewed-on: 2026-09-07
+Reviewed-on: 2026-12-21
 Validated-against:
   - apps/fiab-console/lib/editors/slate/slate-app-builder.tsx
+  - apps/fiab-console/lib/editors/slate/widgets
   - apps/fiab-console/lib/editors/palantir/slate-app-editor.tsx
   - apps/fiab-console/lib/editors/_palantir-codegen.ts
   - apps/fiab-console/app/api/items/slate-app
@@ -24,7 +25,7 @@ Routes: `app/api/items/slate-app/route.ts`, `app/api/items/slate-app/[id]/route.
 Codegen: `apps/fiab-console/lib/editors/_palantir-codegen.ts` → `generateSlateBundle`
 Catalog: `slate-app` / restType `SlateApp` / category **Fabric IQ** (preview)
 
-**Last verified: 2026-09-07 against current code** (previous pass 2026-07-01).
+**Last verified: 2026-12-21 against current code** (previous pass 2026-09-07). The 2026-12-21 pass added the widget kinds, interpolation and dependency panel for rows 5, 7, 8, 9, 10, 31 and 32; the other rows were not re-read and keep their 2026-09-07 `file:line` citations, which have shifted in `slate-app-builder.tsx`.
 The sources this pass was read against — and the date the freshness guard
 (`scripts/ci/check-parity-doc-freshness.mjs`) measures them from — are declared
 in the `parity-doc-meta` block at the top of this file, so a later commit to any
@@ -107,12 +108,12 @@ and maps every gap to an Azure-native build (no Microsoft Fabric on the default 
 | 2 | ❌ MISSING | Only `mode:'design'\|'preview'`; single canvas, no page model/nav. The `navigate` effect goes to a URL, not a page. | #4363 |
 | 3 | ⚠️ partial | `WidgetPalette` `:597-609` renders `KIND_META`'s 5 kinds as buttons — a flat list, not Slate's 8 categories. Widens with #4360/#4361/#4362. | #4360 |
 | 4 | ⚠️ partial | Real client sort + Prev/Next paging + columns, **single-row selection** (`selectable`/`selectedRow`/`onSelectRow`, `:420-489`) feeding `onSelect` interactions, and widget-level click events. No column order/width/align, no per-cell tooltips, no transpose, no multi/checkbox selection. Server-side paging is #4364. | #4360 |
-| 5 | ⚠️ 3 of 8 | `LoomChart` real SVG renderer bound to live results (`:526`). The `N of M` counts **inventory row 5's eight chart widgets**: **Chart XY** (`CHART_TYPES :161` — column/bar/line/area/scatter), **Pie** (pie/donut, same list) and **Metric Card** (the separate `metric` kind, `SlateWidgetKind :66`, rendered at `:515`) are built (3); **Vega Chart, Gantt, Pivot Table, Timeline and Time-Series Analysis are absent (#4929)** — zero case-insensitive matches for any of the five names in the builder. Scored ✅ BUILT by the 2026-07-01 pass; that was an overstatement of a bundled row, corrected by #4384. | #4929 |
+| 5 | ⚠️ 8 of 8 in code, G1 walk owed | `LoomChart` real SVG renderer bound to live results. **Chart XY**, **Pie** and **Metric Card** were already built; this pass adds **Gantt** (`GanttWidget`, task/start/end columns, time-scaled bars), **Pivot Table** (`PivotWidget`, row x column x aggregation count/sum/avg/min/max with totals), **Timeline** (`TimelineWidget`) and **Time-Series Analysis** (`TimeSeriesWidget`: moving average window, min/max/mean, least-squares trend, % change) in `lib/editors/slate/widgets/chart-widgets.tsx`, plus **Vega Chart** (`VegaWidget`). **Vega is a declared SUBSET, not the Vega runtime**: the console carries no Vega dependency, so the widget accepts a Vega-Lite spec limited to `mark` (bar, line, area, point/circle/square, arc), `encoding.x`/`y` fields (or `color`/`theta` for arc) and an optional `y.aggregate` (sum, mean, count, min, max), draws it with `LoomChart` over the bound query rows, and names any spec outside the subset in a warning instead of drawing it wrong. Full Vega (layers, transforms, signals) needs a dependency decision (`vega-embed`), left to the operator. Built in code 2026-12-21 (PR for ib-05); **G1 in-browser walk owed**, so this row stays below BUILT until the receipt is attached. | #4929 |
 | 6 | ❌ MISSING | No Map widget (`SlateWidgetKind` `:66` has no map). Must land on **both** map backends (`resolveMapsBackend`: Azure Maps **and** OSS MapLibre) — see **Boundaries** below. | #4361 |
-| 7 | ❌ MISSING | No graph/tree/image widgets. | #4362 |
-| 8 | ❌ MISSING | No input/control widgets. Variables can only be driven from the Variables panel or a table row-select. | #4360 |
-| 9 | ❌ MISSING | No button/action/tabs/toast widgets. | #4360 |
-| 10 | ⚠️ partial | `text` kind renders sanitized markdown-lite (`renderMarkdownLite :281`); no iframe/PDF/video. **`{{var}}` is NOT interpolated in widget text**: `interpolate()` is called at exactly two sites in the builder — `:1098` (setVariable literal) and `:1108` (navigate URL) — and `WidgetView :501` hands `widget.text` straight to `renderMarkdownLite(text: string) :281`, which takes no variables. The inspector hint at `:670` ("Use {{variable}} to show a live value") promises behaviour the renderer does not implement; filed as **#4374**. | #4360, #4374 |
+| 7 | ⚠️ in code, G1 walk owed | `GraphWidget` (nodes are the shared `canvas-node-kit` `CanvasNode`, layered longest-path layout, SVG edges, cycle-safe, 60-node cap disclosed in the widget), `TreeWidget` (Fluent `Tree` from id/parent/label columns, cycle rows counted, not drawn) and `GalleryWidget` (`TileGrid` of images from a URL column; only http(s), rooted paths and raster data URIs are rendered, `javascript:` and SVG data are refused and counted) in `widgets/viz-widgets.tsx`. All three render the bound query rows only. Built in code 2026-12-21 (PR for ib-05); **G1 in-browser walk owed**, so this row stays below BUILT until the receipt is attached. | #4362 |
+| 8 | ⚠️ in code, G1 walk owed | **Text Input, Numeric Input, Date-Time and Dropdown** (static list or distinct values of a query column) in `widgets/input-widgets.tsx`. Each writes its bound `SlateVariable` through `setRuntimeScalar`, which re-runs every query that references `{{var}}`; text, numeric and date-time commit on blur or Enter. Controls are disabled in Design and live in Preview. Not built from the inventory row: **String Selector, User Select, Filter List** (no equivalent identity or object-set source yet). Built in code 2026-12-21 (PR for ib-05); **G1 in-browser walk owed**, so this row stays below BUILT until the receipt is attached. | #4360 |
+| 9 | ⚠️ in code, G1 walk owed | **Button** (fires its `onClick` interactions), **Tabs** (active tab written to a variable) and **Toast** (interpolated message shown while its variable is set) in `widgets/input-widgets.tsx`. Not built from the inventory row: **Button Group, Inline Action Form, Media Uploader, Comments**. Built in code 2026-12-21 (PR for ib-05); **G1 in-browser walk owed**, so this row stays below BUILT until the receipt is attached. | #4360 |
+| 10 | ⚠️ partial | `text` kind renders sanitized markdown-lite (`renderMarkdownLite`); no iframe/PDF/video. **`{{var}}` is now interpolated in widget text** (#4374): `WidgetView` calls `interpolate()` with the live runtime before the markdown pass, Design shows variable defaults, Preview the live value, and a value containing markup renders as characters (React text nodes, never HTML). The inspector hint was reworded to match. | #4360 |
 | 11 | ❌ MISSING | `container` kind is a decorative dashed frame only (`:503-505`); does not nest child widgets. | #4363 |
 | 12 | ⚠️ 3 of 5 | `QueriesPanel :843-913` — add/edit/remove named queries, type dropdown (datasource picker), per-query **Run** executes the real route and renders rowCount + executionMs. The `N of M` counts **inventory row 12's five**: named queries / datasource picker / Test-Preview are built (3); **no editor toolbar** (zero case-insensitive matches for `toolbar` in the builder) and **no raw-JSON view** (`JSON.stringify` occurs twice in the whole file, `:221` and `:1121`, both of them fetch bodies) (2 absent, #4364). Scored ✅ BUILT by the 2026-07-01 pass; that was an overstatement of a bundled row, corrected here. | #4364 |
 | 13 | ⚠️ 3 of 5 | `rest-dab` (HTTP-JSON), `kql`, `sql` wired (`/query/run` dispatch); ontology/function not first-class. The `N of M` counts **inventory row 13's five**, and the mapping is stated because it is not one-to-one: **HTTP-JSON → `rest-dab`**, **API Gateway → `rest-dab`** (the same client, pointed at APIM rather than DAB — one Loom type satisfies two inventory entries), **legacy SQL (Postgres) → `sql`** (Synapse serverless T-SQL, a dialect substitution, not Postgres) — 3 built; **Ontology/OSDK object-set and Foundry Function are absent (#4364)**. `kql` is a Loom addition the Slate inventory row does not list, so — by the same rule row 18 applies to `date` and row 21 to `onChange` — it does not raise the numerator. | #4364 |
@@ -133,16 +134,18 @@ and maps every gap to an Azure-native build (no Microsoft Fabric on the default 
 | 28 | ❌ MISSING | No public-app / upload support. | #4367 |
 | 29 | ⚠️ partial | **Real** publish: `publish/route.ts:75-96` provisions/updates `Microsoft.Web/staticSites` via ARM, zip-deploys the generated bundle, polls `waitForContentLive`, and appends a version record to Cosmos `state.versions[]`; the editor renders the version table + "Open live app" (`palantir/slate-app-editor.tsx:195-229`). Two limits the word "real" does not carry: **(a) honest gate** — `publish/route.ts:48-52` returns **503 `swa_not_configured`** when `swaConfig()` (`lib/azure/swa-publish.ts:31-40`) finds `LOOM_SWA_SUBSCRIPTION_ID` / `LOOM_SWA_RESOURCE_GROUP` unset; the builder and Preview still work, only Publish is gated. **(b) the published bundle is narrower than the app** — `publish/route.ts:54-65` keeps only widgets whose query resolves to a `rest-dab` path and coerces kind to table/chart/metric, so **KQL and SQL widgets, text and container widgets, variables and interactions run in Preview but are not in the deployed site**. The editor discloses **the KQL/SQL half of that** itself, and only that half — `slate-app-editor.tsx:187` reads "REST-bound widgets are embedded; KQL / SQL widgets run live in Preview but aren't part of the static bundle", which says nothing about text/container widgets, variables or interactions; those three are established from the route's filter above, not from the editor's copy. No import/export/duplicate, no kiosk/redact mode. | #4367 |
 | 30 | n/a | Out of scope for this editor (Loom Marketplace is separate). | — |
-| 31 | ❌ MISSING | Only a property inspector; no debug/dependency/perf surface. | #4368 |
-| 32 | ❌ MISSING | `state.lastGeneratedAt` / `state.lastPublishedAt` are written, but there is no usage/edit-history UI. | #4368 |
+| 31 | ⚠️ in code, G1 walk owed | `widgets/dependency-panel.tsx`, shown under the canvas in Design and Preview: per widget the bound query, the variables it reads (query text and widget text), the variables it writes (bound input, `setVariable` interactions), references that do not resolve (deleted query, undefined `{{var}}`), and from `runPreview` the status, row count, server ms, round-trip ms and full error text. Not built: query/index optimisation advice, a profiler flame view. Built in code 2026-12-21 (PR for ib-05); **G1 in-browser walk owed**, so this row stays below BUILT until the receipt is attached. | #4368 |
+| 32 | ⚠️ partial | The Dependencies panel shows `state.lastGeneratedAt` and `state.lastPublishedAt` (passed from the item state). Not built: per-user usage metrics and an edit-history list. The publish route already keeps `state.versions[]`. | #4368 |
 
 ## Grade
 
-**Grade today: ~C−.** Counting the 31 in-scope rows (30 is n/a): **0 ✅ BUILT**,
-**14 ⚠️ partial** (1, 3, 4, 5, 10, 12, 13, 14, 16, 18, 21, 22, 23, 29),
-**17 ❌ MISSING** (2, 6, 7, 8, 9, 11, 15, 17, 19, 20, 24, 25, 26, 27, 28, 31, 32).
+**Grade today: ~C.** Counting the 31 in-scope rows (30 is n/a): **0 ✅ BUILT**,
+**19 ⚠️ partial** (1, 3, 4, 5, 7, 8, 9, 10, 12, 13, 14, 16, 18, 21, 22, 23, 29, 31, 32;
+rows 5, 7, 8, 9 and 31 are code-complete for what they list and wait only on the
+G1 in-browser walk, so they are not scored BUILT),
+**12 ❌ MISSING** (2, 6, 11, 15, 17, 19, 20, 24, 25, 26, 27, 28).
 `ui-parity.md` grades a surface **A only at zero ❌**, so slate-app cannot be A
-until the seventeen rows below land. The reading has moved down twice without the
+until the twelve rows below land. The reading has moved down twice without the
 code changing: an earlier revision read ~C+ off **5 ✅ BUILT / 10 ⚠️ partial**;
 applying the `N of M` rule to rows 1, 12 and 21 gave ~C at **2 ✅ / 13 ⚠️ / 16 ❌**;
 and #4384 applied the same rule to the last two ✅ rows — row 5 to ⚠️ 3 of 8, row
@@ -193,15 +196,15 @@ only here. Row 5's five missing chart widgets were untracked while it was scored
 |---|---|---|---|
 | #4360 | 8, 9 (+1, 3, 4, 10, 21, 22) | M | Control / input and action widgets — text, numeric, date, dropdown, button, tabs, toast. Also drag-from-palette placement (row 1's missing verb) and `onChange` dispatch on variable edit (row 21) |
 | #4361 | 6 | M | Map widget — Azure Maps **and** OSS MapLibre backends (location / heatmap / shape / choropleth). Azure-Maps-only would be Commercial-only |
-| #4362 | 7 | M | Graph / tree / image-gallery widgets |
+| #4362 | 7 | M | Graph / tree / image-gallery widgets. In code 2026-12-21; G1 walk owed |
 | #4363 | 2, 11 (+18, 21) | M | Multi-page apps, real container nesting, page-scoped variables (row 18's missing scope axis), and the `didOpen`/`didClose` triggers containers/dialogs would carry (row 21) |
 | #4364 | 14, 15, 16, 17, 24 (+12, 13) | M | Handlebars query helpers, partials, conditional triggers, server-side paging/sort. Also the Queries-panel editor toolbar and raw-JSON view (row 12's two missing capabilities), and the ontology/OSDK/Foundry-Function read path (row 13's two missing query types and all four of row 24's capabilities) |
 | #4365 | 19, 20 (+18) | M | Variable transformations, object-set filter variables, per-user persisted storage, struct/object-set variable types (row 18's missing type axis) |
 | #4366 | 25, 26 | M | Per-widget styles, global stylesheet, custom HTML/Handlebars widget |
 | #4367 | 27, 28, 29 (+23) | M | App parameters / module interface, public apps, import-export-duplicate, kiosk mode |
-| #4368 | 31, 32 | M | Dependency/debug inspector and usage metrics / edit history |
-| #4374 | 10 | S | **Defect, not a gap:** the inspector hint at `:670` promises `{{variable}}` interpolation in text widgets that `renderMarkdownLite` never performs — implement it, or delete the sentence |
-| #4929 | 5 | M | Chart widgets absent from the Slate set — Vega Chart, Gantt, Pivot Table, Timeline, Time-Series Analysis (Chart XY, Pie and Metric Card are built) |
+| #4368 | 31, 32 | M | Dependency/debug inspector and usage metrics / edit history. Dependencies panel + history timestamps in code 2026-12-21, G1 walk owed; usage metrics and edit history not built |
+| #4374 | 10 | S | **Fixed in code 2026-12-21:** text widgets interpolate `{{variable}}`; live-value check on the estate owed |
+| #4929 | 5 | M | Chart widgets absent from the Slate set — Vega Chart, Gantt, Pivot Table, Timeline, Time-Series Analysis. In code 2026-12-21 (Vega as a Vega-Lite subset); G1 walk owed |
 
 ## Build plan
 

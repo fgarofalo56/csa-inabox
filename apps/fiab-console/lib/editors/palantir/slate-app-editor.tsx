@@ -178,6 +178,8 @@ export function SlateAppEditor({ item, id }: { item: FabricItemType; id: string 
           onQueriesChange={onQueriesChange}
           onWidgetsChange={onWidgetsChange}
           onVariablesChange={onVariablesChange}
+          lastGeneratedAt={state.lastGeneratedAt}
+          lastPublishedAt={state.lastPublishedAt}
         />
 
         {genErr && <MessageBar intent="error"><MessageBarBody>{genErr}</MessageBarBody></MessageBar>}
