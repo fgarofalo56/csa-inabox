@@ -810,7 +810,7 @@ export function renderMarkdown(report, meta = {}) {
     }
   }
   if (meta.floorsProvisional) {
-    lines.push('', '_Floors are PROVISIONAL (set pre-first-run); `ratchet-eval-floors.mjs` raises them from measured runs — raise-only._');
+    lines.push('', '_Some floors are PROVISIONAL (seeded, not yet ratcheted from measured runs; see `provisionalMetrics` per surface in eval-floors.json); `ratchet-eval-floors.mjs` raises them from measured runs — raise-only._');
   }
   return lines.join('\n') + '\n';
 }
@@ -888,6 +888,7 @@ export function ratchetFloors(floorsDoc, observations, opts = {}) {
     }
     const floor = next.floors[surface] ?? {};
     let raised = false;
+    const raisedMetrics = [];
     for (const [metric, rule] of Object.entries(RATCHET_RULES)) {
       const values = runs.map((r) => r?.[metric]).filter((v) => v !== null && v !== undefined && Number.isFinite(v));
       // grounding ratchets ONLY on a fully-judged window: any 'deferred' run
@@ -928,10 +929,20 @@ export function ratchetFloors(floorsDoc, observations, opts = {}) {
         changes.push({ surface, metric, from: Number.isFinite(floor[metric]) ? floor[metric] : null, to: proposed });
         floor[metric] = proposed;
         raised = true;
+        raisedMetrics.push(metric);
       }
     }
     if (raised) {
-      floor.provisional = false; // measured reality has replaced the seed
+      // #3846 — `provisional` is per SURFACE but a surface can be measured on
+      // one metric and seeded on another. `provisionalMetrics` names the seeded
+      // ones; a metric leaves it only when THIS ratchet raised it from measured
+      // runs. A floor without the list (legacy shape) clears as before.
+      if (Array.isArray(floor.provisionalMetrics)) {
+        floor.provisionalMetrics = floor.provisionalMetrics.filter((m) => !raisedMetrics.includes(m));
+        floor.provisional = floor.provisionalMetrics.length > 0;
+      } else {
+        floor.provisional = false; // measured reality has replaced the seed
+      }
       next.floors[surface] = floor;
     }
   }

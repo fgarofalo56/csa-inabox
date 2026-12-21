@@ -128,6 +128,40 @@ class TestRegressionGate:
         kinds = {r.kind for r in dec.regressions}
         assert "latency" in kinds
 
+    def test_latency_zero_baseline_is_not_a_regression(self) -> None:
+        # #4386: baseline 0.0 -> current 0.1 must not read as a regression.
+        gate = RegressionGate(max_latency_p95_regression_pct=10.0)
+        dec = gate.compare(_report(run_id="b", latency_p95=0.0), _report(run_id="c", latency_p95=0.1))
+        assert dec.passed is True
+        assert [r for r in dec.regressions if r.kind == "latency"] == []
+
+    def test_latency_sub_floor_baseline_jitter_is_not_a_regression(self) -> None:
+        # #4386: the run that flapped had a committed baseline p95 of 0.0272
+        # (printed "0.0" at one decimal) and a current of 0.0565: +107% of a
+        # sub-millisecond number. Fails (regression reported) if the gate
+        # percent-compares a baseline below the measurable floor.
+        gate = RegressionGate(max_latency_p95_regression_pct=10.0)
+        dec = gate.compare(
+            _report(run_id="b", latency_p95=0.02720000338740647),
+            _report(run_id="c", latency_p95=0.0565),
+        )
+        assert dec.passed is True
+        assert "not compared" in dec.message  # disclosed, not silently skipped
+
+    def test_latency_measurable_baseline_still_regresses(self) -> None:
+        # +25% over a 2.0 baseline (above the floor) is still a regression;
+        # a gate that skipped everything would pass this.
+        gate = RegressionGate(max_latency_p95_regression_pct=10.0)
+        dec = gate.compare(_report(run_id="b", latency_p95=2.0), _report(run_id="c", latency_p95=2.5))
+        assert dec.passed is False
+        assert [r.kind for r in dec.regressions] == ["latency"]
+
+    def test_latency_baseline_exactly_at_floor_is_compared(self) -> None:
+        # Boundary: floor is inclusive-measurable (baseline == 1.0 is compared).
+        gate = RegressionGate(max_latency_p95_regression_pct=10.0)
+        dec = gate.compare(_report(run_id="b", latency_p95=1.0), _report(run_id="c", latency_p95=1.5))
+        assert dec.passed is False
+
     def test_latency_improvement_detected(self) -> None:
         gate = RegressionGate(max_latency_p95_regression_pct=10.0)
         base = _report(run_id="b", latency_p95=1000.0)

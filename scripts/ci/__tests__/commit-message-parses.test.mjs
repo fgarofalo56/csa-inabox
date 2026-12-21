@@ -64,7 +64,10 @@ import {
   judgeMessage,
   parseLog,
   parserIsAvailable,
+  repairInstruction,
   runSelfTest,
+  tagsContaining,
+  topmostSectionLabel,
 } from '../check-commit-message-parses.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -625,15 +628,82 @@ test(
       // `#N` into a markdown link — so match on the sha, which survives both.
       if (!changelog.includes(d.sha.slice(0, 7))) missing.push(d);
     }
+    // #4637 - the remediation depends on whether a tag contains the commit, so it
+    // is built only when something is missing (it shells out to git per commit).
+    const remediation =
+      missing.length === 0
+        ? ''
+        : repairInstruction(
+            missing.map((m) => ({ sha: m.sha, tags: tagsContaining(m.sha, { cwd: REPO_ROOT }) })),
+            changelog,
+          );
     assert.deepEqual(
       missing.map((m) => `${m.sha.slice(0, 8)} ${m.subject}`),
       [],
       'these commits were silently dropped from the changelog by the parser and have not been ' +
-        'repaired. Add each to the release section of the version that first contains it ' +
-        '(`git tag --contains <sha>`), in the shape release-please writes.',
+        `repaired. ${remediation}`,
     );
   },
 );
+
+// #4637 - the remediation text. UNGATED (pure functions, no parser, no history).
+const CL_TOP_RELEASED = '# Changelog\n\nintro\n\n## [0.126.0](https://x/compare) (2026-12-15)\n\n* a\n\n## [0.125.0] (2026-12-04)\n';
+const CL_TOP_UNRELEASED = '# Changelog\n\n## [Unreleased]\n\n* a\n\n## [0.125.0] (2026-12-04)\n';
+const DROP_SHA_A = 'a'.repeat(40);
+const DROP_SHA_B = 'b'.repeat(40);
+
+test('#4637: an untagged dropped commit is said to be contained by no tag and sent to the topmost release section', () => {
+  const msg = repairInstruction([{ sha: DROP_SHA_A, tags: [] }], CL_TOP_RELEASED);
+  assert.match(msg, /aaaaaaaa is contained by no tag/);
+  assert.ok(msg.includes('`## [0.126.0]`'), `must name the topmost section, got: ${msg}`);
+  assert.doesNotMatch(msg, /Unreleased/, 'CHANGELOG has no Unreleased at the top: naming one sends the author nowhere');
+  assert.doesNotMatch(msg, /Add each to the release section of the version that first contains it/, 'the tagged wording must not be applied to an untagged sha');
+});
+
+test('#4637: a tagged dropped commit keeps the original wording exactly', () => {
+  const msg = repairInstruction([{ sha: DROP_SHA_A, tags: ['csa-inabox-v0.100.0'] }], CL_TOP_RELEASED);
+  assert.equal(
+    msg,
+    'Add each to the release section of the version that first contains it ' +
+      '(`git tag --contains <sha>`), in the shape release-please writes.',
+  );
+  assert.doesNotMatch(msg, /no tag/);
+});
+
+test('#4637: a mix says each case about the right sha only', () => {
+  const msg = repairInstruction(
+    [{ sha: DROP_SHA_A, tags: ['v1'] }, { sha: DROP_SHA_B, tags: [] }],
+    CL_TOP_RELEASED,
+  );
+  assert.match(msg, /^Add each tagged commit to the release section/);
+  assert.match(msg, /bbbbbbbb is contained by no tag/);
+  assert.doesNotMatch(msg, /aaaaaaaa/, 'the tagged sha is not named as untagged');
+});
+
+test('#4637: an Unreleased section is named only when the CHANGELOG actually has one on top', () => {
+  assert.equal(topmostSectionLabel(CL_TOP_UNRELEASED), 'Unreleased');
+  assert.equal(topmostSectionLabel(CL_TOP_RELEASED), '0.126.0');
+  assert.equal(topmostSectionLabel('no headings'), null);
+  assert.match(repairInstruction([{ sha: DROP_SHA_A, tags: [] }], CL_TOP_UNRELEASED), /`## \[Unreleased\]`/);
+});
+
+test('#4637: tagsContaining reports no tag for a commit no tag contains (the premise of the issue)', () => {
+  // Premise check against a throwaway repo: a commit with no tag yields [], not an error.
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'tagscontain-'));
+  try {
+    const git = (...a) => execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...a], { encoding: 'utf8' });
+    git('init', '-q');
+    git('commit', '-q', '--allow-empty', '-m', 'one');
+    git('tag', 'v1');
+    git('commit', '-q', '--allow-empty', '-m', 'two');
+    const head = git('rev-parse', 'HEAD').trim();
+    const first = git('rev-parse', 'HEAD~1').trim();
+    assert.deepEqual(tagsContaining(head, { cwd: dir }), []);
+    assert.deepEqual(tagsContaining(first, { cwd: dir }), ['v1']);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 /**
  * DELIBERATELY UNGATED — no parser, no git, no history. This is the half that

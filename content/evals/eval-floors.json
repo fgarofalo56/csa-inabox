@@ -28,61 +28,71 @@
       "retrievalHitRate": 0.55,
       "groundingAvg": 3,
       "passRate": 0.4,
-      "provisional": false
+      "provisional": true,
+      "provisionalMetrics": ["groundingAvg", "passRate"]
     },
     "deploy-planner": {
       "retrievalHitRate": 0.56,
       "groundingAvg": 3,
       "passRate": 0.4,
-      "provisional": false
+      "provisional": true,
+      "provisionalMetrics": ["groundingAvg", "passRate"]
     },
     "lakehouse": {
       "retrievalHitRate": 0.77,
       "groundingAvg": 3,
       "passRate": 0.4,
-      "provisional": false
+      "provisional": true,
+      "provisionalMetrics": ["groundingAvg", "passRate"]
     },
     "kql-database": {
       "retrievalHitRate": 0.65,
       "groundingAvg": 3,
       "passRate": 0.4,
-      "provisional": false
+      "provisional": true,
+      "provisionalMetrics": ["groundingAvg", "passRate"]
     },
     "data-agent": {
       "retrievalHitRate": 0.83,
       "groundingAvg": 3,
       "passRate": 0.4,
-      "provisional": false
+      "provisional": true,
+      "provisionalMetrics": ["groundingAvg", "passRate"]
     },
     "cost": {
       "retrievalHitRate": 0.95,
       "groundingAvg": 3,
       "passRate": 0.4,
-      "provisional": false
+      "provisional": true,
+      "provisionalMetrics": ["groundingAvg", "passRate"]
     },
     "health": {
       "retrievalHitRate": 0.66,
       "groundingAvg": 3,
       "passRate": 0.4,
-      "provisional": false
+      "provisional": true,
+      "provisionalMetrics": ["groundingAvg", "passRate"]
     },
     "report": {
       "retrievalHitRate": 0.78,
       "groundingAvg": 3,
       "passRate": 0.4,
-      "provisional": false
+      "provisional": true,
+      "provisionalMetrics": ["groundingAvg", "passRate"]
     },
     "rbac": {
       "retrievalHitRate": 0.61,
       "groundingAvg": 3,
       "passRate": 0.4,
-      "provisional": false
+      "provisional": true,
+      "provisionalMetrics": ["groundingAvg", "passRate"]
     },
     "eventstream": {
       "retrievalHitRate": 0.52,
       "groundingAvg": 3,
       "passRate": 0.4,
-      "provisional": false
+      "provisional": true,
+      "provisionalMetrics": ["groundingAvg", "passRate"]
     }
   },
   "_searchMeta": {

@@ -314,6 +314,59 @@ export function expectedCount(base, head, { withMerges = false, cwd = process.cw
 }
 
 /**
+ * The first `## [...]` heading of a CHANGELOG, or null. Pure, so a test can hand it text.
+ * @param {string} changelog
+ * @returns {string|null} the bracketed label, e.g. `0.126.0` or `Unreleased`
+ */
+export function topmostSectionLabel(changelog) {
+  const m = /^## \[([^\]]+)\]/m.exec(String(changelog).replace(/\r\n/g, '\n'));
+  return m ? m[1] : null;
+}
+
+/**
+ * #4637 - the repair instruction for changelog entries release-please dropped.
+ *
+ * The old text always said "the version that first contains it (`git tag --contains`)".
+ * For a commit still on an open branch that names a target that does not exist: the
+ * command prints nothing (no tag contains it). And it never mentions that CHANGELOG.md
+ * may have no Unreleased section either, so the only real home is the topmost release
+ * section. This says which case applies, per commit, and names only sections the file has.
+ *
+ * @param {{sha: string, tags: string[]}[]} commits `tags` = `git tag --contains <sha>`
+ * @param {string} changelog CHANGELOG.md text
+ * @returns {string}
+ */
+export function repairInstruction(commits, changelog) {
+  const tagged = commits.filter((c) => c.tags.length > 0);
+  const untagged = commits.filter((c) => c.tags.length === 0);
+  const parts = [];
+  if (tagged.length > 0 || untagged.length === 0) {
+    parts.push(
+      (untagged.length > 0 ? 'Add each tagged commit' : 'Add each') + ' to the release section of the version that first contains it ' +
+        '(`git tag --contains <sha>`), in the shape release-please writes.',
+    );
+  }
+  if (untagged.length > 0) {
+    const top = topmostSectionLabel(changelog);
+    const target = top === null ? 'the topmost release section' : `the topmost section, \`## [${top}]\``;
+    parts.push(
+      `${untagged.map((c) => c.sha.slice(0, 8)).join(', ')} ` +
+        `${untagged.length === 1 ? 'is' : 'are'} contained by no tag, so there is no version that ` +
+        `first contains ${untagged.length === 1 ? 'it' : 'them'}. Add ` +
+        `${untagged.length === 1 ? 'its entry' : 'their entries'} to ${target} of CHANGELOG.md, ` +
+        'in the shape release-please writes.',
+    );
+  }
+  return parts.join(' ');
+}
+
+/** `git tag --contains <sha>` as a list. Throws on a git failure: an empty list must mean "no tag". */
+export function tagsContaining(sha, { cwd = process.cwd() } = {}) {
+  const out = execFileSync('git', ['tag', '--contains', sha], { encoding: 'utf8', cwd });
+  return out.split('\n').map((s) => s.trim()).filter(Boolean);
+}
+
+/**
  * Split a `git log --format=%H%x00%B<RS>` payload into records. A PURE function of the
  * text, so a test can hand it a payload carrying a stray U+0001 without having to build a
  * repository that produces one.
