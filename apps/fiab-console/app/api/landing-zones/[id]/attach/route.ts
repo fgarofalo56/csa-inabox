@@ -17,8 +17,7 @@
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { apiError } from '@/lib/api/respond';
-import { getSession } from '@/lib/auth/session';
-import { enforceCapability } from '@/lib/auth/feature-gate';
+import { withCapability } from '@/lib/api/route-toolkit';
 import { pdpCheck } from '@/lib/auth/pdp/enforce';
 import { getUserArmToken } from '@/lib/azure/user-token-store';
 import { uamiArmCredential } from '@/lib/azure/arm-credential';
@@ -79,12 +78,9 @@ function nameFromArmId(id: string): string {
   return parts[parts.length - 1] || id;
 }
 
-export async function POST(req: NextRequest, { params }: { params: { id: string } }) {
-  const session = getSession();
-  const gate = await enforceCapability(session, CAP, 'Admin');
-  if (gate) return gate;
-  const tenantId = session!.claims.tid || session!.claims.oid;
-  const blocked = await pdpCheck(session!, { level: 'domain', id: tenantId }, 'admin');
+export const POST = withCapability<{ id: string }>(CAP, 'Admin', async (req: NextRequest, { session, params }) => {
+  const tenantId = session.claims.tid || session.claims.oid;
+  const blocked = await pdpCheck(session, { level: 'domain', id: tenantId }, 'admin');
   if (blocked) return blocked;
 
   const landingZoneId = decodeLandingZoneId(params.id);
@@ -105,7 +101,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
   } catch { /* fall through */ }
   if (rows.length === 0) {
     try {
-      const userToken = await getUserArmToken(session!.claims.oid);
+      const userToken = await getUserArmToken(session.claims.oid);
       if (userToken) rows = await runArgById(userToken, ids);
     } catch { /* leave empty */ }
   }
@@ -121,7 +117,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
 
   // Resolve the Console UAMI principal once — every attach in this batch grants
   // to the same identity (Phase-2 auto-RBAC). Best-effort: null → honest gate.
-  const registryTenantId = attachedTenantId(session!);
+  const registryTenantId = attachedTenantId(session);
   const principalId = await resolveUamiPrincipalId().catch(() => null);
 
   for (const svc of requested) {
@@ -141,7 +137,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     const displayName = svc.displayName?.trim() || row?.name || nameFromArmId(armResourceId) || kindLabel(kind);
 
     try {
-      const view = await createAttachedService(session!, {
+      const view = await createAttachedService(session, {
         landingZoneId,
         kind,
         displayName,
@@ -211,8 +207,8 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
   }
 
   emitAuditEvent({
-    actorOid: session!.claims.oid,
-    actorUpn: session!.claims.upn || session!.claims.email || tenantId,
+    actorOid: session.claims.oid,
+    actorUpn: session.claims.upn || session.claims.email || tenantId,
     action: 'landing-zone.attach-service',
     targetType: 'landing-zone',
     targetId: landingZoneId,
@@ -237,4 +233,4 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
         'resources still need a hub PE path (Phase 3).',
     },
   });
-}
+});

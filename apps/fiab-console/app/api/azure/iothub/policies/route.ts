@@ -17,10 +17,11 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import { getUserArmToken } from '@/lib/azure/user-token-store';
 import { uamiArmCredential } from '@/lib/azure/arm-credential';
 import { armBase, armScope } from '@/lib/azure/arm-endpoint';
+import { withSession } from '@/lib/api/route-toolkit';
+import { armCountedRawFetch } from '@/lib/util/arm-counted-raw-fetch';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -53,7 +54,7 @@ async function listKeys(
   const url = `${armBase()}${iotHubId}/listkeys?api-version=${IOTHUB_API}`;
   let res: Response;
   try {
-    res = await fetch(url, {
+    res = await armCountedRawFetch(url, {
       method: 'POST',
       headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
       cache: 'no-store',
@@ -76,9 +77,7 @@ async function listKeys(
   return { ok: true, rows };
 }
 
-export async function GET(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(async (req: NextRequest, { session }) => {
 
   const iotHubId = (req.nextUrl.searchParams.get('iotHubId') || '').trim();
   if (!iotHubId) {
@@ -123,4 +122,4 @@ export async function GET(req: NextRequest) {
       'ServiceConnect rights (iothubowner or service) for ADX ingestion.' + (lastErr ? ` [${lastErr}]` : ''),
     fallback: BUILTIN_POLICIES,
   }, { status: 200 });
-}
+});

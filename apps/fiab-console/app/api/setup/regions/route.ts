@@ -16,7 +16,6 @@
  *   { ok: false, error }                                          (auth only)
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import { armBase } from '@/lib/azure/cloud-endpoints';
 import { uamiArmCredential } from '@/lib/azure/arm-credential';
 import {
@@ -25,6 +24,8 @@ import {
   type AzureRegion,
   type RegionBoundary,
 } from '@/lib/azure/azure-regions';
+import { withSession } from '@/lib/api/route-toolkit';
+import { armCountedRawFetch } from '@/lib/util/arm-counted-raw-fetch';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -40,7 +41,7 @@ async function liveRegions(subId: string): Promise<AzureRegion[] | null> {
     const arm = armBase();
     const t = await credential.getToken(`${arm}/.default`);
     if (!t?.token) return null;
-    const r = await fetch(
+    const r = await armCountedRawFetch(
       `${arm}/subscriptions/${subId}/locations?api-version=2022-12-01`,
       { headers: { authorization: `Bearer ${t.token}` }, cache: 'no-store' },
     );
@@ -62,9 +63,7 @@ async function liveRegions(subId: string): Promise<AzureRegion[] | null> {
   }
 }
 
-export async function GET(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(async (req: NextRequest) => {
 
   const { searchParams } = new URL(req.url);
   const subId = (searchParams.get('subscription') || '').trim();
@@ -80,4 +79,4 @@ export async function GET(req: NextRequest) {
   }
 
   return NextResponse.json({ ok: true, source: 'static', regions: regionsForBoundary(boundary) });
-}
+});

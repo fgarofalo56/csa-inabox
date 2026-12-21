@@ -18,8 +18,8 @@
  * mirroring /api/azure/connectables. Tokens are never logged or returned.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
-import { enforceCapability } from '@/lib/auth/feature-gate';
+import { withCapability } from '@/lib/api/route-toolkit';
+import { armCountedRawFetch } from '@/lib/util/arm-counted-raw-fetch';
 import { getUserArmToken } from '@/lib/azure/user-token-store';
 import { uamiArmCredential } from '@/lib/azure/arm-credential';
 import { armBase, armScope } from '@/lib/azure/cloud-endpoints';
@@ -53,7 +53,7 @@ async function runArg(
     if (skipToken) options.$skipToken = skipToken;
     let res: Response;
     try {
-      res = await fetch(ARG_URL, {
+      res = await armCountedRawFetch(ARG_URL, {
         method: 'POST',
         headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
         body: JSON.stringify({ query, options }),
@@ -84,10 +84,7 @@ const GATE_MESSAGE =
   'the tenant root management group so the UAMI fallback can enumerate resources. Once either is in ' +
   'place, resources you can access appear here.';
 
-export async function GET(req: NextRequest) {
-  const session = getSession();
-  const gate = await enforceCapability(session, CAP, 'Admin');
-  if (gate) return gate;
+export const GET = withCapability(CAP, 'Admin', async (req: NextRequest, { session }) => {
 
   const kinds = parseKindsParam(req.nextUrl.searchParams.get('kinds'));
   const query = buildDiscoveryQuery(kinds);
@@ -102,7 +99,7 @@ export async function GET(req: NextRequest) {
 
   // (a) user delegated ARM token — per-user RBAC + ABAC.
   try {
-    const userToken = (await getUserArmToken(session!.claims.oid)) || null;
+    const userToken = (await getUserArmToken(session.claims.oid)) || null;
     if (userToken) {
       const r = await runArg(userToken, query);
       if (r.ok && r.rows.length > 0) return finalize(r.rows, 'user');
@@ -130,4 +127,4 @@ export async function GET(req: NextRequest) {
     { ok: false, code: 'no_access', error: `${GATE_MESSAGE}${detail}` },
     { status: 200 },
   );
-}
+});

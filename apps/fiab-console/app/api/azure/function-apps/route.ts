@@ -13,8 +13,9 @@
 
 import { NextResponse } from 'next/server';
 import { uamiArmCredential } from '@/lib/azure/arm-credential';
-import { getSession } from '@/lib/auth/session';
 import { armBase } from '@/lib/azure/cloud-endpoints';
+import { withSession } from '@/lib/api/route-toolkit';
+import { armCountedRawFetch } from '@/lib/util/arm-counted-raw-fetch';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -49,9 +50,7 @@ function rgFromId(id: string): string | undefined {
   return m ? m[1] : undefined;
 }
 
-export async function GET() {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(async () => {
 
   const sub = process.env.LOOM_SUBSCRIPTION_ID;
   if (!sub) {
@@ -65,7 +64,7 @@ export async function GET() {
   try {
     const token = await armToken();
     const url = `${arm()}/subscriptions/${sub}/providers/Microsoft.Web/sites?api-version=2023-12-01`;
-    const res = await fetch(url, {
+    const res = await armCountedRawFetch(url, {
       headers: {
         authorization: `Bearer ${token}`,
         'content-type': 'application/json',
@@ -100,4 +99,4 @@ export async function GET() {
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
-}
+});

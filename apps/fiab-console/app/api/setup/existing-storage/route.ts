@@ -29,9 +29,10 @@
  *   { ok: false, error, hint? }
  */
 import { NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import { armBase } from '@/lib/azure/cloud-endpoints';
 import { uamiArmCredential } from '@/lib/azure/arm-credential';
+import { withSession } from '@/lib/api/route-toolkit';
+import { armCountedRawFetch } from '@/lib/util/arm-counted-raw-fetch';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -47,9 +48,7 @@ interface ExistingStorageAccount {
   isLoomNamed: boolean;
 }
 
-export async function GET() {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(async () => {
 
   const arm = armBase();
   let token: string;
@@ -69,7 +68,7 @@ export async function GET() {
   }
 
   try {
-    const res = await fetch(
+    const res = await armCountedRawFetch(
       `${arm}/providers/Microsoft.ResourceGraph/resources?api-version=2022-10-01`,
       {
         method: 'POST',
@@ -109,4 +108,4 @@ export async function GET() {
       { status: 502 },
     );
   }
-}
+});
