@@ -28,6 +28,9 @@ param healthConfig = {
   enginesPoolMin: 1
   enginesPoolMax: 3
   location: 'usgovarizona'
+  // usgovarizona has no availability zones: AKS preflight failed with AvailabilityZoneNotSupported
+  // ("The zone(s) '1' for resource 'system' is not supported. The supported zones for location 'usgovarizona' are ''", run 50852996195, #5898).
+  useAvailabilityZones: false
   pairedLocation: 'usgovtexas'
   // PostgreSQL Flexible measured available in usgovarizona (W0-RECEIPT s4.1b); the Gov
   // main.bicep param files hold postgresQuotaAvailable=false as an Airflow posture hold.
