@@ -16,7 +16,17 @@ case "$1 $2 $3" in
     if [ -n "${STUB_CREATE_FAIL:-}" ]; then echo "ERROR: create refused" >&2; exit 1; fi
     : > "$STUB_DIR/job"; exit 0 ;;
   "containerapp job update") : > "$STUB_DIR/job"; exit 0 ;;
-  "containerapp job secret") : > "$STUB_DIR/secret"; exit 0 ;;
+  "containerapp job secret")
+    # STUB_SECRET_FAIL_N: the first N calls exit 1 with STUB_SECRET_FAIL_MSG after az's spinner
+    # text (no newline), reproducing run 50688257721's stderr shape.
+    if [ -n "${STUB_SECRET_FAIL_N:-}" ]; then
+      n=$(cat "$STUB_DIR/secret_calls" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$STUB_DIR/secret_calls"
+      if [ "$n" -le "$STUB_SECRET_FAIL_N" ]; then
+        printf '/ Running ..\r| Running ..%s\n' "${STUB_SECRET_FAIL_MSG:-ERROR: ('Connection aborted.', ConnectionResetError(104, 'Connection reset by peer'))}" >&2
+        exit 1
+      fi
+    fi
+    : > "$STUB_DIR/secret"; exit 0 ;;
   "containerapp job start")
     if [ -n "${STUB_START_FAIL:-}" ]; then echo "ERROR: start refused" >&2; exit 1; fi
     echo "exec1"; exit 0 ;;

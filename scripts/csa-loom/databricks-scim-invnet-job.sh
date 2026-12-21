@@ -165,9 +165,27 @@ if ! az containerapp job create -n "$JOB_NAME" -g "$ADMIN_RG" --subscription "$A
 fi
 rm -f "$TMP"; TMP=""
 
-if ! az containerapp job secret set -n "$JOB_NAME" -g "$ADMIN_RG" --subscription "$ADMIN_SUB" \
+# RETRY WITH CLASSIFICATION (#5872, deploy-integrity R6): same transient-reset
+# class as grant-synapse-rbac-invnet-job.sh; the reason is the sanitised TAIL of
+# stderr because az's spinner fills the head (R7).
+SECRET_TRANSIENT='ConnectionResetError|Connection aborted|Connection reset|RemoteDisconnected|ConnectionError|ReadTimeout|timed out|TooManyRequests|\(429\)|\(50[234]\)|BadGateway|ServiceUnavailable|GatewayTimeout'
+SECRET_OK=0
+SECRET_ERR=""
+for attempt in 1 2 3; do
+  if az containerapp job secret set -n "$JOB_NAME" -g "$ADMIN_RG" --subscription "$ADMIN_SUB" \
        --secrets "sp-secret=$DEPLOY_SP_SECRET" -o none 2>"$ERRF"; then
-  echo "::error::Could not set the deploy credential on job '$JOB_NAME': $(head -c 300 "$ERRF"). The SCIM registration did not run."
+    SECRET_OK=1; break
+  fi
+  SECRET_ERR="$(tr '\r' '\n' <"$ERRF" | sed -E 's/[-/|\\] Running \.*//g' | tr '\n' ' ' | tail -c 400 | sed -E 's/^ +//; s/ +$//')"
+  if [ "$attempt" -lt 3 ] && printf '%s' "$SECRET_ERR" | grep -qE "$SECRET_TRANSIENT"; then
+    echo "::warning::Setting the deploy credential on job '$JOB_NAME' hit a transient error (attempt $attempt/3), retrying: $SECRET_ERR"
+    sleep "$(( attempt * ${SECRET_RETRY_SECONDS:-5} ))"
+    continue
+  fi
+  break
+done
+if [ "$SECRET_OK" != 1 ]; then
+  echo "::error::Could not set the deploy credential on job '$JOB_NAME' after $attempt attempt(s): ${SECRET_ERR:-no stderr captured}. The SCIM registration did not run."
   exit 1
 fi
 

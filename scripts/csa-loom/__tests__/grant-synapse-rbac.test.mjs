@@ -141,6 +141,33 @@ test('caller: Succeeded -> exit 0, deploy credential removed from the job (job d
   assert.doesNotMatch(r.out, new RegExp(SECRET), 'the secret value must never be printed');
 });
 
+const secretSets = (calls) => calls.filter((c) => c.includes('job secret set')).length;
+
+test('caller (#5872): one transient connection reset on secret set -> retried, then Succeeded, exit 0', () => {
+  const r = sh(CALLER, callerEnv({ STUB_STATUS: 'Succeeded', STUB_SECRET_FAIL_N: '1', SECRET_RETRY_SECONDS: '0' }));
+  assert.equal(r.status, 0, r.out);
+  assert.equal(secretSets(r.calls), 2, 'a script that does not retry makes 1 call and exits 1 (the run-50688257721 failure)');
+  assert.match(r.out, /transient error \(attempt 1\/3\)/);
+  assert.match(r.out, /CONFIRMED/);
+});
+
+test('caller (#5872): connection reset on every attempt -> fails closed after exactly 3, reason is the real error not spinner text', () => {
+  const r = sh(CALLER, callerEnv({ STUB_SECRET_FAIL_N: '99', SECRET_RETRY_SECONDS: '0' }));
+  assert.notEqual(r.status, 0);
+  assert.equal(secretSets(r.calls), 3, 'an unbounded retry would exceed 3; no retry would be 1');
+  assert.match(r.out, /after 3 attempt\(s\): .*ConnectionResetError\(104/, 'the old head -c 300 kept only "/ Running .." and lost this text');
+  assert.doesNotMatch(r.out, /Running \.\./, 'spinner text must be stripped from the reason');
+  assert.equal(r.secretLeft, false);
+  assert.equal(r.jobLeft, false, 'the job must still be deleted on the failure path');
+});
+
+test('caller (#5872): a non-transient secret-set error (Forbidden) is NOT retried', () => {
+  const r = sh(CALLER, callerEnv({ STUB_SECRET_FAIL_N: '99', STUB_SECRET_FAIL_MSG: 'ERROR: (AuthorizationFailed) caller lacks write', SECRET_RETRY_SECONDS: '0' }));
+  assert.notEqual(r.status, 0);
+  assert.equal(secretSets(r.calls), 1, 'a retry-everything loop would make 3 calls here');
+  assert.match(r.out, /after 1 attempt\(s\): ERROR: \(AuthorizationFailed\)/);
+});
+
 test('caller: Failed execution -> non-zero AND credential still removed', () => {
   const r = sh(CALLER, callerEnv({ STUB_STATUS: 'Failed' }));
   assert.notEqual(r.status, 0, 'the old script ended 0 on a Failed execution');
