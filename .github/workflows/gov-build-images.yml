@@ -393,8 +393,15 @@ jobs:
           set -euo pipefail
           APP='${{ matrix.app }}'
           # #5764: the build context for the default leg (see GOV_APP_CONTEXTS).
+          # #5882: loom-console and loom-uat both build from apps/fiab-console
+          # (Dockerfile / Dockerfile.uat, hard-coded in the legs below), so they
+          # are not in the map and must not be resolved as apps/<name>. Same
+          # case as the resolve job's pre-check.
           CTX=$(jq -r --arg a "$APP" '.[$a] // ("apps/" + $a)' <<<"$GOV_APP_CONTEXTS")
-          [ -f "$CTX/Dockerfile" ] || { echo "::error::$CTX/Dockerfile missing for $APP"; exit 1; }
+          DF="$CTX/Dockerfile"
+          if [ "$APP" = "loom-console" ]; then CTX=apps/fiab-console; DF="$CTX/Dockerfile"; fi
+          if [ "$APP" = "loom-uat" ]; then CTX=apps/fiab-console; DF="$CTX/Dockerfile.uat"; fi
+          [ -f "$DF" ] || { echo "::error::$DF missing for $APP"; exit 1; }
           echo "::notice::$APP builds from $CTX"
           # #2603: take the OWNED firewall lease, never a bare toggle — a
           # cancelled sibling's cleanup must not re-lock under this push.
