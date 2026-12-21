@@ -15,6 +15,11 @@ RUN npm run build
 FROM node:22-bookworm-slim AS runtime
 WORKDIR /app
 ENV NODE_ENV=production
+# SC1 (Trivy CRITICAL gate, #5823): pull patched Debian packages (perl etc.) at build
+# time; the floating base tag lags the Debian security feed.
+RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y --no-install-recommends \
+    && rm -rf /var/lib/apt/lists/*
 COPY package*.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 # B-SC1' (loom-apex): drop the bundled npm/npx from the RUNTIME layer once the

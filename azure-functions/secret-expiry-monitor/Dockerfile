@@ -19,8 +19,17 @@ RUN npm run build
 FROM node:20-bookworm-slim AS runtime
 WORKDIR /app
 ENV NODE_ENV=production
+# SC1 (Trivy CRITICAL gate, #5823): pull patched Debian packages (perl etc.) at build
+# time; the floating base tag lags the Debian security feed.
+RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y --no-install-recommends \
+    && rm -rf /var/lib/apt/lists/*
 COPY package*.json ./
 RUN npm ci --omit=dev && npm cache clean --force
+# The runtime never runs npm; the copy bundled in the base image carries its own
+# cross-spawn/tar that Trivy reports as CRITICAL. Remove it (as lineage-extractor does).
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx \
+    && rm -rf /root/.npm
 COPY --from=build /app/dist ./dist
 # Non-root for least privilege (the base image ships a `node` user).
 USER node
