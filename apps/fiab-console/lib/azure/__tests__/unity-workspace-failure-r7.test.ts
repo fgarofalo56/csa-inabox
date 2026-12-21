@@ -36,6 +36,7 @@ vi.mock('@azure/identity', () => {
 });
 
 import { describeWorkspaceFailure, listAllMetastores, type UCMetastore } from '../unity-catalog-client';
+import { flushUnityAudit } from '../unity-audit';
 
 const realFetch = global.fetch;
 function mockFetch(handler: (url: string) => any) {
@@ -52,7 +53,17 @@ beforeEach(() => {
   delete process.env.LOOM_DATABRICKS_HOSTNAME;
   delete process.env.LOOM_UC_BACKEND;
 });
-afterEach(() => { global.fetch = realFetch; vi.restoreAllMocks(); });
+afterEach(async () => {
+  // ucFetch records every call to the audit trail FIRE-AND-FORGET
+  // (`void recordUnityAccess`), and that write console.warn()s when Cosmos is
+  // unreachable (always, in CI). Undrained, it logs after the test file has
+  // finished and the worker closes its rpc channel with the log pending:
+  // `EnvironmentTeardownError: Closing rpc while "onUserConsoleLog" was pending`.
+  // Awaiting the flush keeps that write inside the test that caused it.
+  await flushUnityAudit();
+  global.fetch = realFetch;
+  vi.restoreAllMocks();
+});
 
 describe('#3841 — "unreachable" is reserved for an actual absence of response', () => {
   it('does NOT say unreachable for ANY status the server answered with', () => {
