@@ -1726,6 +1726,158 @@
           }
         },
         {
+          "id": "sec:verdict-call:apps/fiab-console/app/api/admin/api-gateway/pools/[id]/apply/route.ts#POST:withCapability:1",
+          "kind": "verdict-call",
+          "provenance": "declared",
+          "label": "POST /api/admin/api-gateway/pools/[id]/apply -> withCapability",
+          "facet": {
+            "kind": "verdict-call",
+            "callSite": "POST /api/admin/api-gateway/pools/[id]/apply:1",
+            "symbol": "withCapability",
+            "returnsVerdictUnion": true,
+            "pathsToPrivilegedSink": 0,
+            "pathsConsumingAsRefusal": 0,
+            "consumption": "returned",
+            "allowlisted": false,
+            "allowlistPremiseTested": false,
+            "sinkPrivileged": false,
+            "sinkKind": "none"
+          }
+        },
+        {
+          "id": "sec:verdict-call:apps/fiab-console/app/api/admin/api-gateway/pools/[id]/health/route.ts#GET:withCapability:1",
+          "kind": "verdict-call",
+          "provenance": "declared",
+          "label": "GET /api/admin/api-gateway/pools/[id]/health -> withCapability",
+          "facet": {
+            "kind": "verdict-call",
+            "callSite": "GET /api/admin/api-gateway/pools/[id]/health:1",
+            "symbol": "withCapability",
+            "returnsVerdictUnion": true,
+            "pathsToPrivilegedSink": 0,
+            "pathsConsumingAsRefusal": 0,
+            "consumption": "returned",
+            "allowlisted": false,
+            "allowlistPremiseTested": false,
+            "sinkPrivileged": false,
+            "sinkKind": "none"
+          }
+        },
+        {
+          "id": "sec:verdict-call:apps/fiab-console/app/api/admin/api-gateway/pools/[id]/plan/route.ts#POST:withCapability:1",
+          "kind": "verdict-call",
+          "provenance": "declared",
+          "label": "POST /api/admin/api-gateway/pools/[id]/plan -> withCapability",
+          "facet": {
+            "kind": "verdict-call",
+            "callSite": "POST /api/admin/api-gateway/pools/[id]/plan:1",
+            "symbol": "withCapability",
+            "returnsVerdictUnion": true,
+            "pathsToPrivilegedSink": 0,
+            "pathsConsumingAsRefusal": 0,
+            "consumption": "returned",
+            "allowlisted": false,
+            "allowlistPremiseTested": false,
+            "sinkPrivileged": false,
+            "sinkKind": "none"
+          }
+        },
+        {
+          "id": "sec:verdict-call:apps/fiab-console/app/api/admin/api-gateway/pools/[id]/route.ts#GET:withCapability:1",
+          "kind": "verdict-call",
+          "provenance": "declared",
+          "label": "GET /api/admin/api-gateway/pools/[id] -> withCapability",
+          "facet": {
+            "kind": "verdict-call",
+            "callSite": "GET /api/admin/api-gateway/pools/[id]:1",
+            "symbol": "withCapability",
+            "returnsVerdictUnion": true,
+            "pathsToPrivilegedSink": 0,
+            "pathsConsumingAsRefusal": 0,
+            "consumption": "returned",
+            "allowlisted": false,
+            "allowlistPremiseTested": false,
+            "sinkPrivileged": false,
+            "sinkKind": "none"
+          }
+        },
+        {
+          "id": "sec:verdict-call:apps/fiab-console/app/api/admin/api-gateway/pools/[id]/route.ts#DELETE:withCapability:1",
+          "kind": "verdict-call",
+          "provenance": "declared",
+          "label": "DELETE /api/admin/api-gateway/pools/[id] -> withCapability",
+          "facet": {
+            "kind": "verdict-call",
+            "callSite": "DELETE /api/admin/api-gateway/pools/[id]:1",
+            "symbol": "withCapability",
+            "returnsVerdictUnion": true,
+            "pathsToPrivilegedSink": 0,
+            "pathsConsumingAsRefusal": 0,
+            "consumption": "returned",
+            "allowlisted": false,
+            "allowlistPremiseTested": false,
+            "sinkPrivileged": false,
+            "sinkKind": "none"
+          }
+        },
+        {
+          "id": "sec:verdict-call:apps/fiab-console/app/api/admin/api-gateway/pools/route.ts#GET:withCapability:1",
+          "kind": "verdict-call",
+          "provenance": "declared",
+          "label": "GET /api/admin/api-gateway/pools -> withCapability",
+          "facet": {
+            "kind": "verdict-call",
+            "callSite": "GET /api/admin/api-gateway/pools:1",
+            "symbol": "withCapability",
+            "returnsVerdictUnion": true,
+            "pathsToPrivilegedSink": 0,
+            "pathsConsumingAsRefusal": 0,
+            "consumption": "returned",
+            "allowlisted": false,
+            "allowlistPremiseTested": false,
+            "sinkPrivileged": false,
+            "sinkKind": "none"
+          }
+        },
+        {
+          "id": "sec:verdict-call:apps/fiab-console/app/api/admin/api-gateway/pools/route.ts#POST:withCapability:1",
+          "kind": "verdict-call",
+          "provenance": "declared",
+          "label": "POST /api/admin/api-gateway/pools -> withCapability",
+          "facet": {
+            "kind": "verdict-call",
+            "callSite": "POST /api/admin/api-gateway/pools:1",
+            "symbol": "withCapability",
+            "returnsVerdictUnion": true,
+            "pathsToPrivilegedSink": 0,
+            "pathsConsumingAsRefusal": 0,
+            "consumption": "returned",
+            "allowlisted": false,
+            "allowlistPremiseTested": false,
+            "sinkPrivileged": false,
+            "sinkKind": "none"
+          }
+        },
+        {
+          "id": "sec:verdict-call:apps/fiab-console/app/api/admin/api-gateway/pools/suggestions/route.ts#GET:withCapability:1",
+          "kind": "verdict-call",
+          "provenance": "declared",
+          "label": "GET /api/admin/api-gateway/pools/suggestions -> withCapability",
+          "facet": {
+            "kind": "verdict-call",
+            "callSite": "GET /api/admin/api-gateway/pools/suggestions:1",
+            "symbol": "withCapability",
+            "returnsVerdictUnion": true,
+            "pathsToPrivilegedSink": 0,
+            "pathsConsumingAsRefusal": 0,
+            "consumption": "returned",
+            "allowlisted": false,
+            "allowlistPremiseTested": false,
+            "sinkPrivileged": false,
+            "sinkKind": "none"
+          }
+        },
+        {
           "id": "sec:verdict-call:apps/fiab-console/app/api/admin/api-gateway/pricing/clouds/route.ts#PUT:withCapability:1",
           "kind": "verdict-call",
           "provenance": "declared",
@@ -22282,7 +22434,7 @@
             "declaredSinkCount": 13,
             "sinks": [
               {
-                "id": "console:member:586",
+                "id": "console:member:617",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -22292,7 +22444,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:592",
+                "id": "console:member:623",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -22302,7 +22454,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:597",
+                "id": "console:member:628",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -22312,7 +22464,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:603",
+                "id": "console:member:634",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -22322,7 +22474,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:606",
+                "id": "console:member:637",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -22332,7 +22484,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:610",
+                "id": "console:member:641",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -22342,47 +22494,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:618",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:622",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:631",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:642",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:646",
+                "id": "console:member:649",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -22402,7 +22514,47 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:659",
+                "id": "console:member:662",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:673",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:677",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:684",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:690",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -26005,10 +26157,10 @@
           "facet": {
             "kind": "publication",
             "module": "scripts/ci/check-empty-claim-read-evidence.mjs",
-            "declaredSinkCount": 29,
+            "declaredSinkCount": 30,
             "sinks": [
               {
-                "id": "stdout:member:2170",
+                "id": "stdout:member:2260",
                 "surface": "stdout",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -26018,7 +26170,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:2128",
+                "id": "console:member:2216",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -26028,7 +26180,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:2129",
+                "id": "console:member:2217",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -26038,157 +26190,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:2130",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:2137",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:2181",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:2182",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:2183",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:2184",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:2185",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:2186",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:2187",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:2188",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:2191",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:2193",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:2197",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:2207",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:2222",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:2223",
+                "id": "console:member:2218",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -26208,7 +26210,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:2227",
+                "id": "console:member:2271",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -26218,7 +26220,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:2228",
+                "id": "console:member:2272",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -26228,7 +26230,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:2229",
+                "id": "console:member:2273",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -26238,7 +26240,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:2237",
+                "id": "console:member:2274",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -26248,7 +26250,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:2244",
+                "id": "console:member:2275",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -26258,7 +26260,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:2248",
+                "id": "console:member:2276",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -26268,7 +26270,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:2249",
+                "id": "console:member:2277",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -26278,7 +26280,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:2250",
+                "id": "console:member:2278",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -26288,7 +26290,167 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:2255",
+                "id": "console:member:2279",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:2282",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:2284",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:2288",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:2298",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:2313",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:2314",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:2316",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:2318",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:2319",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:2320",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:2328",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:2335",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:2339",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:2340",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:2341",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:2346",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -48364,6 +48526,39 @@
           }
         },
         {
+          "id": "sec:publication:scripts/measure/apiplane/pool-probe.mjs#module",
+          "kind": "publication",
+          "provenance": "declared",
+          "label": "scripts/measure/apiplane/pool-probe.mjs",
+          "facet": {
+            "kind": "publication",
+            "module": "scripts/measure/apiplane/pool-probe.mjs",
+            "declaredSinkCount": 2,
+            "sinks": [
+              {
+                "id": "console:member:180",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:207",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              }
+            ]
+          }
+        },
+        {
           "id": "sec:publication:scripts/measure/apiplane/registry-probe.mjs#module",
           "kind": "publication",
           "provenance": "declared",
@@ -50840,6 +51035,46 @@
         {
           "nodeId": "sec:verdict-call:apps/fiab-console/app/api/admin/api-gateway/gateways/route.ts#POST:withCapability:1",
           "codeModuleId": "code:apps/fiab-console/app/api/admin/api-gateway/gateways/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/admin/api-gateway/pools/[id]/apply/route.ts#POST:withCapability:1",
+          "codeModuleId": "code:apps/fiab-console/app/api/admin/api-gateway/pools/[id]/apply/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/admin/api-gateway/pools/[id]/health/route.ts#GET:withCapability:1",
+          "codeModuleId": "code:apps/fiab-console/app/api/admin/api-gateway/pools/[id]/health/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/admin/api-gateway/pools/[id]/plan/route.ts#POST:withCapability:1",
+          "codeModuleId": "code:apps/fiab-console/app/api/admin/api-gateway/pools/[id]/plan/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/admin/api-gateway/pools/[id]/route.ts#GET:withCapability:1",
+          "codeModuleId": "code:apps/fiab-console/app/api/admin/api-gateway/pools/[id]/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/admin/api-gateway/pools/[id]/route.ts#DELETE:withCapability:1",
+          "codeModuleId": "code:apps/fiab-console/app/api/admin/api-gateway/pools/[id]/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/admin/api-gateway/pools/route.ts#GET:withCapability:1",
+          "codeModuleId": "code:apps/fiab-console/app/api/admin/api-gateway/pools/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/admin/api-gateway/pools/route.ts#POST:withCapability:1",
+          "codeModuleId": "code:apps/fiab-console/app/api/admin/api-gateway/pools/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/admin/api-gateway/pools/suggestions/route.ts#GET:withCapability:1",
+          "codeModuleId": "code:apps/fiab-console/app/api/admin/api-gateway/pools/suggestions/route.ts",
           "deployedAs": "loom-console"
         },
         {
@@ -55785,6 +56020,11 @@
           "reason": "repository tooling — run by a developer or by CI, never by a deployed Loom service."
         },
         {
+          "nodeId": "sec:publication:scripts/measure/apiplane/pool-probe.mjs#module",
+          "codeModuleId": "code:scripts/measure/apiplane/pool-probe.mjs",
+          "reason": "repository tooling — run by a developer or by CI, never by a deployed Loom service."
+        },
+        {
           "nodeId": "sec:publication:scripts/measure/apiplane/registry-probe.mjs#module",
           "codeModuleId": "code:scripts/measure/apiplane/registry-probe.mjs",
           "reason": "repository tooling — run by a developer or by CI, never by a deployed Loom service."
@@ -56369,7 +56609,7 @@
         },
         {
           "subject": "scripts/ci/check-empty-claim-read-evidence.mjs",
-          "reason": "module declares no PUBLICATION-SINKS marker, so C4's declared-count drift check is INERT for it (declaredSinkCount is set to the observed 29). Recorded so the inertness is countable rather than invisible — a check that cannot fail must not be mistaken for a check that passed."
+          "reason": "module declares no PUBLICATION-SINKS marker, so C4's declared-count drift check is INERT for it (declaredSinkCount is set to the observed 30). Recorded so the inertness is countable rather than invisible — a check that cannot fail must not be mistaken for a check that passed."
         },
         {
           "subject": "scripts/ci/check-env-sync.mjs",
@@ -57110,6 +57350,10 @@
         {
           "subject": "scripts/measure/__tests__/injection-arms.mjs",
           "reason": "module declares no PUBLICATION-SINKS marker, so C4's declared-count drift check is INERT for it (declaredSinkCount is set to the observed 12). Recorded so the inertness is countable rather than invisible — a check that cannot fail must not be mistaken for a check that passed."
+        },
+        {
+          "subject": "scripts/measure/apiplane/pool-probe.mjs",
+          "reason": "module declares no PUBLICATION-SINKS marker, so C4's declared-count drift check is INERT for it (declaredSinkCount is set to the observed 2). Recorded so the inertness is countable rather than invisible — a check that cannot fail must not be mistaken for a check that passed."
         },
         {
           "subject": "scripts/measure/apiplane/registry-probe.mjs",

@@ -852,35 +852,72 @@ test('#3844 SELF-DEFENCE — both predicates fire on the verbatim before-shape',
 //     shouldFile('') returns {file:false, category:'pending'}. Only
 //     gov-console-roll had the VALUE pinned; `--result ""` on
 //     loom-dataplane-roll kept both suites at RC=0 with zero failures.
+//     That presence-only ratchet is gone from deploy-notify-failure.test.mjs
+//     (#3961 item 3): THIS test is the single `--result` ratchet.
 //
 // Enumerated MECHANICALLY across every workflow, so a seventh caller added
 // later cannot skip either property. Population is asserted before anything
 // else, per this file's own rule: a guard over an empty set is green and blind.
+
+/**
+ * The per-file population floor of the family ratchet, as a function so a test
+ * can run it on a fixture (#3961 item 4). Returns the parsed call sites, or
+ * THROWS when the file invokes the notifier and the step splitter cannot see it.
+ */
+export function parsedNotifierSites(f, src) {
+  const found = notifierCallSites(src);
+  // PER-FILE FLOOR, not just an aggregate one. A file whose steps stop
+  // parsing contributes zero sites and would be silently excused by an
+  // aggregate count that other files still satisfy.
+  assert.ok(
+    found.length >= 1,
+    `${f} invokes ${NOTIFIER_SCRIPT} but no call site parsed out of it — the step/job splitter drifted on that file, so it is UNCHECKED rather than compliant`,
+  );
+  // AND EVERY INVOCATION MUST LAND INSIDE A PARSED STEP. The floor above is
+  // satisfied by ONE parsed site; a second invocation in the same file that
+  // the splitter missed would be invisible, which is the narrow form of the
+  // same blindness.
+  const inFile = stripComments(src).split(NOTIFIER_SCRIPT).length - 1;
+  const inSites = found.reduce((n, s) => n + (s.text.split(NOTIFIER_SCRIPT).length - 1), 0);
+  assert.equal(
+    inSites,
+    inFile,
+    `${f} contains ${inFile} invocation(s) of ${NOTIFIER_SCRIPT} but only ${inSites} landed inside a parsed step — the remainder are UNCHECKED by every assertion below`,
+  );
+  return found;
+}
+
+test('#3961 item 4 — a 4-space `steps:` list is a RED at the per-file floor, not a silent zero', () => {
+  // Same workflow, two list styles. The 6-space style is the repo's; the 4-space
+  // style (`- name:` at the indent of `steps:`) is valid YAML that namedSteps
+  // has never seen in a real file.
+  const six = [
+    'name: x', 'on: workflow_dispatch', 'jobs:', '  j:', '    runs-on: ubuntu-latest', '    steps:',
+    '      - name: notify',
+    '        if: failure()',
+    '        env:',
+    '          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}',
+    `        run: node ${NOTIFIER_SCRIPT} --workflow x --result "\${{ job.status }}"`, '',
+  ].join('\n');
+  const four = six.replace(/^ {6}- name:/m, '    - name:').replace(/^ {8}(if|env|run):/gm, '      $1:').replace(/^ {10}GH_TOKEN/m, '        GH_TOKEN');
+  // Positive control: the 6-space fixture parses to exactly one step and passes the floor.
+  assert.equal(namedSteps(six).length, 1, 'the 6-space control must yield its one step');
+  assert.equal(parsedNotifierSites('six.yml', six).length, 1);
+  // The 4-space fixture really is a different layout (the edit applied) ...
+  assert.notEqual(four, six);
+  assert.ok(/^ {4}- name: notify/m.test(four), 'the fixture must carry a 4-space list entry');
+  // ... namedSteps sees nothing in it (this is the silent zero) ...
+  assert.deepEqual(namedSteps(four), []);
+  // ... and the floor turns that into a failure instead of excusing the file.
+  assert.throws(() => parsedNotifierSites('four.yml', four), /no call site parsed out of it/);
+});
 
 test('#3844 FAMILY RATCHET — every notifier caller binds a credential AND passes a non-empty --result', () => {
   const callers = workflowNames().filter((f) => stripComments(readWorkflow(f)).includes(NOTIFIER_SCRIPT));
   const sites = [];
   for (const f of callers) {
     const src = readWorkflow(f);
-    const found = notifierCallSites(src);
-    // PER-FILE FLOOR, not just an aggregate one. A file whose steps stop
-    // parsing contributes zero sites and would be silently excused by an
-    // aggregate count that other files still satisfy.
-    assert.ok(
-      found.length >= 1,
-      `${f} invokes ${NOTIFIER_SCRIPT} but no call site parsed out of it — the step/job splitter drifted on that file, so it is UNCHECKED rather than compliant`,
-    );
-    // AND EVERY INVOCATION MUST LAND INSIDE A PARSED STEP. The floor above is
-    // satisfied by ONE parsed site; a second invocation in the same file that
-    // the splitter missed would be invisible, which is the narrow form of the
-    // same blindness.
-    const inFile = stripComments(src).split(NOTIFIER_SCRIPT).length - 1;
-    const inSites = found.reduce((n, s) => n + (s.text.split(NOTIFIER_SCRIPT).length - 1), 0);
-    assert.equal(
-      inSites,
-      inFile,
-      `${f} contains ${inFile} invocation(s) of ${NOTIFIER_SCRIPT} but only ${inSites} landed inside a parsed step — the remainder are UNCHECKED by every assertion below`,
-    );
+    const found = parsedNotifierSites(f, src);
     // The id population the `needs.*` / `steps.*` checks resolve against, taken
     // from the SAME file as the call site. Attached per site rather than passed
     // as a default so the check cannot silently degrade to shape-matching.

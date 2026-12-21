@@ -164,7 +164,7 @@ export function Panel() {
 // The bases (WRAPPED, LOUD) and the review's acceptance set live in ONE module,
 // so this suite and the round-6 comparison harness judge the same text.
 import {
-  variant, WRAPPED, LOUD, FIXTURES, REVIEW_IDS, ROUND7_IDS, ROUND8_IDS, ROUND9_IDS, COCKPIT_GETJSON, COCKPIT_READSTATE,
+  variant, WRAPPED, LOUD, FIXTURES, REVIEW_IDS, ROUND7_IDS, ROUND8_IDS, ROUND9_IDS, ROUND10_IDS, COCKPIT_GETJSON, COCKPIT_READSTATE,
 } from './_empty-claim-e6-acceptance.mjs';
 
 test('E6 POSITIVE: a folded react-query outcome gates the claim (the finops cockpit shape)', () => {
@@ -238,10 +238,9 @@ test('E6 NEGATIVE: a claim on the ERRORED side of the gate is unguarded (ternary
 });
 
 test('E6 NEGATIVE: a claim that IS the early return of `if (q.isError)` is unguarded', () => {
-  // The early-return pass misreads this COND as required-false (pre-existing,
-  // disclosed in the guard header). The data link HOLDS via the earlier
-  // `if (…length) return`, so only E6's refusal of flagged literals stops it:
-  // RED if that refusal goes.
+  // The claim is the returned value, so COND (`q.isError`) is required TRUE
+  // (#4800). The data link HOLDS via the earlier `if (…length) return`, so only
+  // the polarity of that literal stops E6: RED if it is read as required-false.
   const src = variant(LOUD,
     'if (q.isError) return <MessageBar intent="error">failed</MessageBar>;',
     'if ((q.data?.prompts || []).length) return <List items={q.data.prompts} />;\n  if (q.isError) return <EmptyState title="No prompts" />;');
@@ -322,12 +321,24 @@ test('the acceptance set carries every fixture the review named, by id', () => {
   // C-distinct-key) minus 1 unjudged (U1). Round 8 flipped P3, P4 and P5 to
   // unguarded (allow-list refusals). Adding a fixture without deciding its
   // class turns this RED.
-  assert.equal(FIXTURES.length, 80);
-  assert.equal(FIXTURES.filter((f) => f.expect === 'unguarded').length, 75);
+  // ib-07 (ROUND10) adds 17: 13 unguarded, 2 safe, 2 gate. Totals: 97 fixtures,
+  // 88 unguarded, 6 safe, 2 gate, 1 unjudged.
+  assert.equal(FIXTURES.length, 97);
+  assert.equal(FIXTURES.filter((f) => f.expect === 'unguarded').length, 88);
+  assert.equal(FIXTURES.filter((f) => f.expect === 'gate').length, 2);
   assert.deepEqual(
     FIXTURES.filter((f) => f.expect === 'safe').map((f) => f.id).sort(),
-    ['P1', 'P2', 'R-S1b', 'C-distinct-key'].sort(),
+    ['P1', 'P2', 'R-S1b', 'C-distinct-key', 'W-state-err-gate', 'K-invalidate-only'].sort(),
   );
+});
+
+test('the acceptance set carries every ib-07 shape (#4800, #4836, #4928), by id', () => {
+  // LITERAL, as above.
+  assert.deepEqual([...ROUND10_IDS].sort(), [
+    'W-state-err-return', 'W-state-null-return', 'W-state-err-gate', 'Q-iserror-return',
+    'K-defaults', 'K-alias', 'K-hydration', 'K-two-imports', 'K-client-handoff', 'K-invalidate-only',
+    'G-enabled-gate', 'G-option-only', 'G-other-cond', 'G-and-cond', 'G-positive-flag', 'G-state-enabled', 'G-unrelated-const',
+  ].sort());
 });
 
 test('the acceptance set carries every round-7 re-review shape, by id', () => {
@@ -449,6 +460,34 @@ test('E6 REAL SITES: each of the six real E6 claims is SAFE on its allow-listed 
   }
 });
 
+test('#4800 REAL SITES: the three early-return claims are gated on the not-errored side, so the baseline did not rise', () => {
+  const EDITORS = join(ADMIN, '..', '..', 'editors');
+  const aq = judgeSource(readFileSync(join(ADMIN, 'agent-quality-panel.tsx'), 'utf8'), 'aq').claims;
+  const picks = aq.filter((c) => (c.literals || []).includes('!agent'));
+  // Two "Select an agent" claims. Breaks if either loses its `if (err)` branch:
+  // the claim is then unguarded and this list contains an unguarded verdict.
+  assert.equal(picks.length, 2, 'the evaluations and traces "Select an agent" claims');
+  assert.deepEqual(picks.map((c) => c.verdict), ['safe', 'safe'], JSON.stringify(picks));
+  // The panel's unguarded count equals its baseline entry (1): breaks at 2 or more.
+  assert.equal(aq.filter((c) => c.verdict === 'unguarded').length, 1);
+  const dp = judgeSource(readFileSync(join(EDITORS, 'data-product-detail.tsx'), 'utf8'), 'dp').claims;
+  // The load-error surface is no longer an EmptyState claim: breaks if it is put back
+  // (the claim then renders on loadErr TRUE, which is unguarded).
+  assert.deepEqual(dp.filter((c) => c.verdict !== 'safe'), [], JSON.stringify(dp));
+});
+
+test('#4928 REAL SITES: the runtime-flag gates are skipped, the real data claims beside them are still judged', () => {
+  const EDITORS = join(ADMIN, '..', '..', 'editors');
+  const sql = judgeSource(readFileSync(join(EDITORS, 'sql-lab-editor.tsx'), 'utf8'), 'sql');
+  const duck = judgeSource(readFileSync(join(EDITORS, 'ducklake-catalog-editor.tsx'), 'utf8'), 'duck');
+  // Breaks if the gate recognition is removed (sql-lab reads 1 unguarded, ducklake 3).
+  assert.equal(sql.featureGates, 1);
+  assert.equal(sql.claims.filter((c) => c.verdict === 'unguarded').length, 0);
+  assert.equal(duck.featureGates, 1);
+  // Breaks if the skip swallows the ducklake data claims too (they stay judged: 2).
+  assert.equal(duck.claims.filter((c) => c.verdict === 'unguarded').length, 2);
+});
+
 test('the WRAPPED base carries the cockpit helper and fold verbatim', () => {
   // Breaks on ANY character of drift between finops-cockpit-pane.tsx and the
   // fixture bases, so the Shape W fixtures cannot quietly describe old code.
@@ -494,12 +533,19 @@ for (const f of FIXTURES) {
       assert.equal(r.noReadClaims, 1);
       return;
     }
+    if (f.expect === 'gate') {
+      // Breaks if the gate is judged (claims non-empty) or not counted as a gate.
+      assert.deepEqual(r.claims, [], `${f.id}: a feature gate must not be judged (stopped by: ${f.rule})`);
+      assert.equal(r.featureGates, 1, `${f.id}: the gate must be counted`);
+      return;
+    }
     const got = [...r.claims].sort((a, b) => a.line - b.line);
     assert.ok(got.length >= 1, `${f.id}: no claim judged`);
+    assert.equal(r.featureGates, 0, `${f.id}: no claim here is a feature gate`);
     const judged = f.firstClaimOnly ? [got[0]] : got;
     for (const c of judged) {
       assert.equal(c.verdict, f.expect, `${f.id} must be ${f.expect} (stopped by: ${f.rule}); got ${c.verdict} ${c.why || ''}`);
     }
-    if (f.expect === 'safe') assert.match(String(got[0].why), /^E6 /);
+    if (f.expect === 'safe') assert.match(String(got[0].why), f.whyMatch ?? /^E6 /);
   });
 }
