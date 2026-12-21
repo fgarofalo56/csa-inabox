@@ -38,6 +38,8 @@ export interface BindingResult {
   domainRegistration?: Workspace['domainRegistration'];
   backingRgProvision?: Workspace['backingRgProvision'];
   workspaceIdentity?: Workspace['workspaceIdentity'];
+  /** W4-1: the auto-bound API Gateway Plane cost center (code = workspace slug). */
+  costCenter?: { status: 'created' | 'exists' | 'skipped' | 'failed'; id?: string; code?: string; error?: string; at: string };
 }
 
 export interface BindingOptions {
@@ -123,6 +125,9 @@ export async function applyWorkspaceBindings(ws: Workspace, opts: BindingOptions
   // receipt); provisions ONLY when LOOM_WORKSPACE_IDENTITY_MODE != off AND the
   // sub/RG config gate is clear. Best-effort — never blocks the create.
   out.workspaceIdentity = await applyWorkspaceIdentity(ws);
+
+  // --- W4-1: auto-bound cost center (code = workspace slug); best-effort, never throws ---
+  out.costCenter = await (await import('@/lib/api-gateway/cost-centers/workspace-hook')).applyWorkspaceCostCenter(ws);
 
   return out;
 }

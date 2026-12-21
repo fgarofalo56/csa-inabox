@@ -1,0 +1,174 @@
+{
+  "$schema": "./model-prices.schema.json",
+  "schemaVersion": 1,
+  "currency": "USD",
+  "readDate": "2026-12-20",
+  "referenceRegion": "eastus2",
+  "sources": [
+    {
+      "id": "azure-retail-prices",
+      "name": "Azure Retail Prices API",
+      "url": "https://prices.azure.com/api/retail/prices",
+      "docs": "https://learn.microsoft.com/rest/api/cost-management/retail-prices/azure-retail-prices",
+      "service": "Foundry Models",
+      "readDate": "2026-12-20"
+    }
+  ],
+  "prices": [
+    {
+      "id": "AzureCloud:gpt-4o:GlobalStandard",
+      "cloud": "AzureCloud",
+      "model": "gpt-4o",
+      "deploymentType": "GlobalStandard",
+      "billing": "token",
+      "inputPer1M": 2.5,
+      "outputPer1M": 10.0,
+      "effectiveFrom": "2024-08-01",
+      "sourceId": "azure-retail-prices",
+      "meters": [
+        "gpt-4o-0806-Inp-glbl Tokens",
+        "gpt-4o-0806-Outp-glbl Tokens"
+      ]
+    },
+    {
+      "id": "AzureCloud:gpt-4o:Standard",
+      "cloud": "AzureCloud",
+      "model": "gpt-4o",
+      "deploymentType": "Standard",
+      "billing": "token",
+      "inputPer1M": 2.75,
+      "outputPer1M": 11.0,
+      "effectiveFrom": "2024-08-01",
+      "sourceId": "azure-retail-prices",
+      "meters": [
+        "gpt-4o-0806-Inp-regnl Tokens",
+        "gpt-4o-0806-Outp-regnl Tokens"
+      ]
+    },
+    {
+      "id": "AzureCloud:gpt-4o-mini:GlobalStandard",
+      "cloud": "AzureCloud",
+      "model": "gpt-4o-mini",
+      "deploymentType": "GlobalStandard",
+      "billing": "token",
+      "inputPer1M": 0.15,
+      "outputPer1M": 0.6,
+      "effectiveFrom": "2024-07-01",
+      "sourceId": "azure-retail-prices",
+      "meters": [
+        "gpt-4o-mini-0718-Inp-glbl Tokens",
+        "gpt-4o-mini-0718-Outp-glbl Tokens"
+      ]
+    },
+    {
+      "id": "AzureCloud:gpt-4o-mini:Standard",
+      "cloud": "AzureCloud",
+      "model": "gpt-4o-mini",
+      "deploymentType": "Standard",
+      "billing": "token",
+      "inputPer1M": 0.165,
+      "outputPer1M": 0.66,
+      "effectiveFrom": "2024-07-01",
+      "sourceId": "azure-retail-prices",
+      "meters": [
+        "gpt-4o-mini-0718-Inp-regnl Tokens",
+        "gpt-4o-mini-0718-Outp-regnl Tokens"
+      ]
+    },
+    {
+      "id": "AzureCloud:text-embedding-3-small:GlobalStandard",
+      "cloud": "AzureCloud",
+      "model": "text-embedding-3-small",
+      "deploymentType": "GlobalStandard",
+      "billing": "token",
+      "inputPer1M": 0.02,
+      "outputPer1M": null,
+      "effectiveFrom": "2024-06-01",
+      "sourceId": "azure-retail-prices",
+      "meters": [
+        "text-embedding-3-small-glbl Tokens"
+      ]
+    },
+    {
+      "id": "AzureCloud:text-embedding-3-small:Standard",
+      "cloud": "AzureCloud",
+      "model": "text-embedding-3-small",
+      "deploymentType": "Standard",
+      "billing": "token",
+      "inputPer1M": 0.022,
+      "outputPer1M": null,
+      "effectiveFrom": "2025-09-01",
+      "sourceId": "azure-retail-prices",
+      "meters": [
+        "text-embedding-3-small-regional Tokens"
+      ]
+    },
+    {
+      "id": "AzureCloud:text-embedding-3-large:GlobalStandard",
+      "cloud": "AzureCloud",
+      "model": "text-embedding-3-large",
+      "deploymentType": "GlobalStandard",
+      "billing": "token",
+      "inputPer1M": 0.13,
+      "outputPer1M": null,
+      "effectiveFrom": "2024-06-01",
+      "sourceId": "azure-retail-prices",
+      "meters": [
+        "text-embedding-3-large-glbl Tokens"
+      ]
+    },
+    {
+      "id": "AzureCloud:text-embedding-3-large:Standard",
+      "cloud": "AzureCloud",
+      "model": "text-embedding-3-large",
+      "deploymentType": "Standard",
+      "billing": "token",
+      "inputPer1M": 0.143,
+      "outputPer1M": null,
+      "effectiveFrom": "2025-09-01",
+      "sourceId": "azure-retail-prices",
+      "meters": [
+        "text-embedding-3-large-regional Tokens"
+      ]
+    },
+    {
+      "id": "AzureCloud:*:GlobalProvisionedManaged",
+      "cloud": "AzureCloud",
+      "model": "*",
+      "deploymentType": "GlobalProvisionedManaged",
+      "billing": "ptu",
+      "ptuPerHour": 1.0,
+      "effectiveFrom": "2026-10-01",
+      "sourceId": "azure-retail-prices",
+      "meters": [
+        "Provisioned Managed Global Unit"
+      ]
+    },
+    {
+      "id": "AzureCloud:*:ProvisionedManaged",
+      "cloud": "AzureCloud",
+      "model": "*",
+      "deploymentType": "ProvisionedManaged",
+      "billing": "ptu",
+      "ptuPerHour": 2.0,
+      "effectiveFrom": "2026-10-01",
+      "sourceId": "azure-retail-prices",
+      "meters": [
+        "Provisioned Managed Regional Unit"
+      ]
+    },
+    {
+      "id": "AzureCloud:*:DataZoneProvisionedManaged",
+      "cloud": "AzureCloud",
+      "model": "*",
+      "deploymentType": "DataZoneProvisionedManaged",
+      "billing": "ptu",
+      "ptuPerHour": 1.1,
+      "effectiveFrom": "2026-11-01",
+      "sourceId": "azure-retail-prices",
+      "meters": [
+        "Provisioned Managed Data Zone Unit"
+      ]
+    }
+  ]
+}
