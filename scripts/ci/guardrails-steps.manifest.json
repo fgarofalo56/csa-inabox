@@ -291,6 +291,10 @@
     },
     {
       "shard": "guardrails-static",
+      "key": "main-json-size (main.json stays under 3,800,000 B so the 4 MiB ARM cap is never the surprise) #cb48e22d2595131d"
+    },
+    {
+      "shard": "guardrails-static",
       "key": "internal-token single writer (a deploy must never re-mint the trust token — #a26e8537cddbe09f"
     },
     {

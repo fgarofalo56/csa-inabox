@@ -45,6 +45,8 @@ import {
   MIN_NESTED_TEMPLATES,
   MIN_TAGGABLE_RESOURCES,
   NON_TAGGABLE,
+  SOURCES,
+  mergeAudits,
   OUT_OF_BAND_TAGGED,
   audit,
   bindNestedParams,
@@ -365,4 +367,27 @@ test('the exemption lists carry a reason for every entry — no bare type names'
     assert.ok(spec.applier && spec.applier.length > 0, `${type} names no applier`);
     assert.ok(spec.why && spec.why.length > 20, `${type} has no substantive recorded reason`);
   }
+});
+
+// ── #5905: the guard judges single-sub.bicep too ─────────────────────────────
+
+test('SOURCES covers main.bicep AND single-sub.bicep (the modules moved out of main in #5905)', () => {
+  assert.deepEqual(SOURCES, ['platform/fiab/bicep/main.bicep', 'platform/fiab/bicep/single-sub.bicep']);
+});
+
+test('mergeAudits keeps a resource missing its tag in the SECOND entrypoint (sandbox-mutation shape)', () => {
+  const scopeOk = { $schema: 'x', variables: { loomTags: "[union(parameters('t'), createObject('loom-estate-id', 'x'))]" }, resources: [
+    { type: 'Microsoft.Resources/resourceGroups', name: 'rg', tags: "[variables('loomTags')]" },
+  ] };
+  const noTags = { $schema: 'x', variables: {}, resources: [
+    { type: 'Microsoft.Resources/resourceGroups', name: 'rg-single' },
+  ] };
+  const first = audit(scopeOk);
+  const second = audit(noTags);
+  assert.equal(first.missing.length, 0, 'the first entrypoint is clean by construction');
+  assert.equal(second.missing.length, 1, 'the second declares no tags at all');
+  const merged = mergeAudits([first, second]);
+  assert.equal(merged.missing.length, 1, 'breaks if the merge drops the second entrypoint (the main.bicep-only guard)');
+  assert.equal(merged.missing[0].type, 'Microsoft.Resources/resourceGroups');
+  assert.equal(merged.covered, first.covered + second.covered);
 });

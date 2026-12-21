@@ -208,11 +208,12 @@ test('CONTROL — a mutated grant condition flips the verdict', () => {
   scope.variables.existingAdfFactory = 'adf-loom-somewhere';
   const real = tpl.resources.adoptedAdfKeyVaultRbac.condition;
   assert.equal(evaluateExpr(real, scope), true, 'the shipped condition must be reachable on topology=tenant');
-  // Re-gate it the way it used to be gated. If this does NOT go false, the
-  // assertion above proves nothing about the fix.
+  // Re-gate it on the DLZ gate that is false on topology=tenant (the useSingleDlz twin
+  // left main.bicep in #5905). If this does NOT go false, the assertion above proves
+  // nothing about the fix.
   const mutated = real.replace(
     "variables('deployAdminPlane')",
-    "variables('useSingleDlz')",
+    "variables('useMultiDlz')",
   );
   assert.notEqual(mutated, real, 'the mutation must actually change the expression');
   const scope2 = topologyScope({ topology: 'tenant', deploymentMode: 'single-sub' }, {});
@@ -227,9 +228,10 @@ test('the shipped param files pin a topology that makes BOTH DLZ gates false', (
   const bothFalse = [];
   for (const p of SHIPPED) {
     const scope = topologyScope(p);
-    const single = evaluateExpr(tpl.variables.useSingleDlz, scope);
+    // #5905: the single-sub gate left main.bicep (single-sub.bicep owns it). The variable
+    // must be ABSENT: if it reappears, the single-sub modules are back in main.json.
+    assert.equal(tpl.variables.useSingleDlz, undefined, `${p.file}: main.json must not carry a useSingleDlz variable`);
     const multi = evaluateExpr(tpl.variables.useMultiDlz, scope);
-    assert.equal(single, false, `${p.file}: useSingleDlz must be false (topology=${p.topology || '(unset)'})`);
     if (multi === false) bothFalse.push(p.file);
   }
   // The five boundary files are the population this fix exists for. If a future
@@ -295,8 +297,8 @@ test('every call site actually PUTs a Key Vault Secrets User assignment', () => 
   const names = callSites.map(([k]) => k).sort();
   assert.deepEqual(
     names.filter((n) => /AdfKeyVaultRbac$/.test(n)).sort(),
-    ['adoptedAdfKeyVaultRbac', 'dlzAdfKeyVaultRbac', 'dlzAttachAdfKeyVaultRbac', 'singleDlzAdfKeyVaultRbac'],
-    'all four factory shapes — single-sub, multi-sub, adopted, dlz-attach — must carry the grant',
+    ['adoptedAdfKeyVaultRbac', 'dlzAdfKeyVaultRbac', 'dlzAttachAdfKeyVaultRbac'],
+    'the three factory shapes main.json owns — multi-sub, adopted, dlz-attach — must carry the grant (single-sub carries it in single-sub.bicep, #5905)',
   );
   for (const n of names.filter((x) => /AdfKeyVaultRbac$/.test(x))) {
     const nested = tpl.resources[n].properties.template;

@@ -1211,6 +1211,22 @@ export const WATCHED = [
   // listed by hand above). Add a fourth app to ROLL_TARGETS and the last
   // successful run rolled a DIFFERENT set of apps than main describes — drift
   // that would otherwise be invisible.
+  // #5905 - the single-sub DLZ unit. Dispatch-only; a default dispatch is whatif-only and its run-name
+  // carries DRY_RUN_MARKER, so only a `full` apply clears this entry.
+  {
+    workflow: 'deploy-single-sub.yml',
+    why: 'The ONLY path that deploys the in-subscription single-sub Data Landing Zone and the deploy-planner modules (platform/fiab/bicep/single-sub.bicep). They left main.bicep in #5905, so a merged fix to any of them reaches the estate only through this lane.',
+    paths: [
+      '.github/workflows/deploy-single-sub.yml',
+      'platform/fiab/bicep/single-sub.bicep',
+      'platform/fiab/bicep/single-sub-params/**',
+      'platform/fiab/bicep/modules/landing-zone/**',
+      'platform/fiab/bicep/modules/deploy-planner/**',
+      'scripts/ci/estate-pause-declared.mjs',
+      'scripts/ci/_estate-pause-declaration.mjs',
+    ],
+    maxDays: 30,
+  },
   {
     workflow: 'loom-dataplane-roll.yml',
     why: 'The ONLY roll path for loom-unity, iceberg-catalog and loom-trino — the Loom Unity catalog, its Iceberg REST endpoint and the Trino federation engine. Databricks Unity Catalog does not exist in Azure Government, so in a sovereign boundary these three ARE the catalog and federation story (cloud-parity.md). Before this lane they had no automated roll at all: full-app-deploy-commercial.yml builds the loom-unity and loom-trino images but rolls neither, and loom-roll-and-validate.yml is hard-wired to a single fixed APP_NAME. Stale here means a fix merged into the catalog image cannot reach the estate, which is exactly the state PR #3150 (the Iceberg warehouse auto-bind, which lives in the loom-unity entrypoint) was in.',

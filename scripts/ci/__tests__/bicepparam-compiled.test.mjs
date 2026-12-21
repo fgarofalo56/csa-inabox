@@ -512,7 +512,7 @@ test('POPULATION A5: a pathspec TYPO that matches nothing is caught', () => {
   // same substring-vs-glob confusion R6 was already built to avoid, on the
   // other side of the same job. Reviewer-measured as a survivor.
   assert.ok(r4, `expected R4, got: ${analyze(mutated, PARAMS).violations.join(' | ')}`);
-  assert.match(r4, /matches none of 22 tracked param file\(s\)/);
+  assert.match(r4, /matches none of 24 tracked param file\(s\)/);
 });
 
 test('POPULATION A7/R8: deleting the reconciliation is a violation', () => {

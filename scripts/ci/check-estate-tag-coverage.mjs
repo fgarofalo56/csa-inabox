@@ -83,8 +83,15 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { assertInterpreterSafeArgs, resolveWindowsInterpreter } from './check-deploy-template-sync.mjs';
 
-/** The bicep this guard compiles and judges. */
+/** The bicep this guard compiles and judges FIRST (it also owns the app env / LOOM_ESTATE_ID half). */
 export const SOURCE = 'platform/fiab/bicep/main.bicep';
+
+/**
+ * Every subscription-scope entrypoint whose resources reach ARM. #5905 moved the single-sub DLZ and the
+ * deploy-planner modules out of main.bicep into single-sub.bicep, so judging main.bicep alone would have
+ * silently stopped covering ~30 modules. Results are merged (see mergeAudits) before the verdict.
+ */
+export const SOURCES = [SOURCE, 'platform/fiab/bicep/single-sub.bicep'];
 
 /** The ownership tag key. Same literal `lib/brain/graph/extractors/resource-graph.ts` exports as `LOOM_ESTATE_TAG_KEY`. */
 export const ESTATE_TAG_KEY = 'loom-estate-id';
@@ -135,12 +142,12 @@ export const ESTATE_ID_SUB8 = 'substring(';
  */
 export const NON_TAGGABLE = new Map([
   ['Microsoft.Authorization/roleAssignments', 'BCP187 — RBAC assignments have no tags property (254 in this template).'],
-  ['Microsoft.Authorization/policyAssignments', 'BCP187 — policy assignments carry identity/location but no tags.'],
+  ['Microsoft.Authorization/policyAssignments', 'BCP187 — policy assignments carry identity/location but no tags (deployed by single-sub.bicep dpPolicy).'],
   ['Microsoft.Insights/diagnosticSettings', 'BCP187 — an extension resource on its target; no tags property.'],
   ['Microsoft.SecurityInsights/alertRules', 'BCP187 — Sentinel extension resource on the LAW; no tags property.'],
   ['Microsoft.SecurityInsights/onboardingStates', 'BCP187 — Sentinel onboarding state; no tags property.'],
   ['Microsoft.SecurityInsights/automationRules', 'BCP187 — Sentinel automation rule; no tags property.'],
-  ['Microsoft.Security/pricings', 'BCP187 — Defender plan selection, a subscription setting; no tags property.'],
+  ['Microsoft.Security/pricings', 'BCP187 — Defender plan selection, a subscription setting; no tags property (deployed by single-sub.bicep dpDefenderCloud).'],
   ['Microsoft.Consumption/budgets', 'BCP187 — budgets have no tags property (they FILTER on tags instead).'],
 ]);
 
@@ -379,6 +386,29 @@ export function audit(template) {
 
   walk(template, new Map(), '');
   return { covered, missing, exempt, outOfBand, wronglyExempt, nestedTemplates, estateEnv, taggedSamples };
+}
+
+/**
+ * Merge the audits of several entrypoints into one result the verdict can judge. Counts add; the dead-exemption
+ * checks in verdict() then see a type that appears in ANY entrypoint.
+ * @param {Array<ReturnType<typeof audit>>} results
+ */
+export function mergeAudits(results) {
+  const addMaps = (key) => {
+    const m = new Map();
+    for (const r of results) for (const [k, v] of r[key]) m.set(k, (m.get(k) || 0) + v);
+    return m;
+  };
+  return {
+    covered: results.reduce((a, r) => a + r.covered, 0),
+    missing: results.flatMap((r) => r.missing),
+    exempt: addMaps('exempt'),
+    outOfBand: addMaps('outOfBand'),
+    wronglyExempt: results.flatMap((r) => r.wronglyExempt),
+    nestedTemplates: results.reduce((a, r) => a + r.nestedTemplates, 0),
+    estateEnv: results.flatMap((r) => r.estateEnv),
+    taggedSamples: results.flatMap((r) => r.taggedSamples),
+  };
 }
 
 /**
@@ -694,23 +724,23 @@ function compile(srcAbs) {
 
 function main(root = process.cwd()) {
   const log = (m) => console.log(`[estate-tag-coverage] ${m}`);
-  const srcAbs = path.join(root, SOURCE);
-
-  if (!fs.existsSync(srcAbs)) {
-    console.error(`\n::error::estate-tag-coverage — ${SOURCE} is missing; nothing could be verified.`);
-    process.exit(1);
+  const audits = [];
+  for (const source of SOURCES) {
+    const srcAbs = path.join(root, source);
+    if (!fs.existsSync(srcAbs)) {
+      console.error(`\n::error::estate-tag-coverage — ${source} is missing; nothing could be verified.`);
+      process.exit(1);
+    }
+    try {
+      log(`compiling ${source} …`);
+      audits.push(audit(compile(srcAbs)));
+    } catch (e) {
+      console.error(`\n::error::estate-tag-coverage — ${e.message}`);
+      process.exit(1);
+    }
   }
 
-  let template;
-  try {
-    log(`compiling ${SOURCE} …`);
-    template = compile(srcAbs);
-  } catch (e) {
-    console.error(`\n::error::estate-tag-coverage — ${e.message}`);
-    process.exit(1);
-  }
-
-  const result = audit(template);
+  const result = mergeAudits(audits);
   const sum = (m) => [...m.values()].reduce((a, b) => a + b, 0);
   log(
     `walked ${result.nestedTemplates} template(s): ${result.covered} taggable resource(s) carry \`${ESTATE_TAG_KEY}\`, ` +

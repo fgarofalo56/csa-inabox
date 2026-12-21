@@ -53,6 +53,8 @@ const REPO = resolve(HERE, '..', '..');
 export const PATHS = {
   catalog: 'apps/fiab-console/lib/deploy/adoption-catalog.ts',
   rootBicep: 'platform/fiab/bicep/main.bicep',
+  // #5905: the single-sub unit owns the modules (AML, ...) that used to be gated in main.bicep.
+  singleSubBicep: 'platform/fiab/bicep/single-sub.bicep',
   adminPlane: 'platform/fiab/bicep/modules/admin-plane/main.bicep',
   attachKinds: 'apps/fiab-console/lib/azure/attached-service-kinds.ts',
   commercialParams: 'platform/fiab/bicep/params/commercial-full.bicepparam',
@@ -355,7 +357,7 @@ export function runChecks(files) {
 
     // A3 — the provision var must actually be USED. A declared-but-unreferenced
     // suppression var is a gate that gates nothing.
-    const uses = files.rootBicep
+    const uses = `${files.rootBicep}\n${files.singleSubBicep ?? ''}`
       .split('\n')
       .filter((l) => l.includes(def.provisionVar) && !l.startsWith(`var ${def.provisionVar} =`)).length;
     if (uses === 0) {
@@ -378,12 +380,12 @@ export function runChecks(files) {
           `carries the adopt decision, so a revert of the gate would go unnoticed.`,
       );
     } else if (def.provisionSink === 'if') {
-      const gated = files.rootBicep
+      const gated = `${files.rootBicep}\n${files.singleSubBicep ?? ''}`
         .split('\n')
         .some((l) => /=\s*if\s*\(/.test(l) && l.includes(def.provisionVar));
       if (!gated) {
         problems.push(
-          `${def.key}: provisionSink is 'if' but no module in ${PATHS.rootBicep} is gated ` +
+          `${def.key}: provisionSink is 'if' but no module in ${PATHS.rootBicep} or ${PATHS.singleSubBicep} is gated ` +
             `\`= if (… ${def.provisionVar} …)\`, so choosing "adopt" would still deploy a new ${def.label}.`,
         );
       }
@@ -552,6 +554,7 @@ export function loadFiles() {
   return {
     catalog: read(PATHS.catalog),
     rootBicep: read(PATHS.rootBicep),
+    singleSubBicep: read(PATHS.singleSubBicep),
     adminPlane: read(PATHS.adminPlane),
     attachKinds: read(PATHS.attachKinds),
     commercialParams: read(PATHS.commercialParams),

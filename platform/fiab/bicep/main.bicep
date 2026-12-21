@@ -54,6 +54,19 @@ param deploymentMode string
 @allowed(['', 'single-sub', 'tenant', 'dlz-attach'])
 param topology string = ''
 
+// #5905 - the `single-sub` topology (admin plane + ONE in-subscription DLZ in a
+// single template) was split out of this file: its modules compiled to ~800 KB
+// of main.json and were gated on a flag that every shipped params file leaves
+// false. Selecting it here (deploymentMode 'single-sub' with no explicit
+// `topology`, or topology 'single-sub') now fails at parameter validation with
+// the value below, which names the replacement: deploy this template with
+// topology 'tenant', then platform/fiab/bicep/single-sub.bicep
+// (.github/workflows/deploy-single-sub.yml). See docs/fiab/topology-modes.md.
+@description('Guard, never set. Defaults to the only allowed value unless the effective topology is the retired single-sub, in which case validation fails and the default names the replacement deploy unit.')
+@allowed(['ok'])
+param singleSubTopologyMovedToSingleSubBicep string = any((empty(topology) ? deploymentMode : topology) == 'single-sub' ? 'single-sub-moved-use-topology-tenant-then-single-sub.bicep' : 'ok')
+
+
 @description('dlz-attach ONLY: hub coordinates from the tenant (DMLZ) deployment topologyManifest output. REQUIRED when topology=dlz-attach (the admin plane is skipped, so the DLZ + cross-sub RBAC modules read the hub wiring from here instead of adminPlane.outputs). Shape: { adminPlaneRgName, hubVnetId, lawId, appInsightsConnectionString, privateDnsZoneIds, adxClusterPrincipalId, consolePrincipalId, consoleUamiName, consoleUamiAppId, consoleUamiResourceId, activatorPrincipalId, catalogEndpoint, aiServicesAccountName }. Ignored in single-sub / tenant / legacy modes (those read adminPlane.outputs).')
 param hubCoordinates object = {}
 
@@ -1017,53 +1030,8 @@ param appGatewayTier string = 'Standard_v2'
 @maxValue(32)
 param appGatewayCapacity int = 2
 
-// Derive a valid Redis family + capacity for the chosen SKU (Premium uses the
-// P family starting at capacity 1; Basic/Standard use the C family at 0).
-// Applies only to the CLASSIC backend — see redisBackend below.
-var redisIsPremium = redisSkuName == 'Premium'
-var redisSkuFamily = redisIsPremium ? 'P' : 'C'
-var redisSkuCapacity = redisIsPremium ? 1 : 0
-
-// #2642 — Azure Cache for Redis is retiring. Azure Managed Redis
-// (Microsoft.Cache/redisEnterprise) is the successor.
-//
-// TIMELINE — REVISED BY MICROSOFT IN JULY 2026. Re-verified 2026-08-04 against
-// https://learn.microsoft.com/azure/azure-cache-for-redis/cache-whats-new
-// ("July 2026"): *"Microsoft is removing creation block timeline for Basic,
-// Standard, and Premium tiers for ALL CLOUDS."* What survives is only:
-//   2026-04-01  creation blocked for NEW customers — IN THE PUBLIC CLOUD ONLY
-//   2028-10-01  all remaining Basic/Standard/Premium caches turned off
-// The dates this comment used to carry — public/existing 2026-10-01, and the
-// Azure Government pair 2026-10-01 (new) / 2027-04-01 (existing) — were
-// WITHDRAWN by that update and are no longer operative. Do not reinstate them
-// from a stale secondary source: the AVM `avm/res/cache/redis` README and
-// several Advisor recommendation strings still print the old table.
-//
-// CONSEQUENCE FOR THIS DERIVATION: a from-scratch SOVEREIGN deploy on the
-// classic provider is NOT blocked in 2026. The only hard date left for Gov is
-// the 2028-10-01 turn-off, which is a migrate-before deadline, not a
-// create-blocked-now one.
-//
-// AMR remains AZURE PUBLIC CLOUD ONLY (re-verified 2026-08-04):
-//   "Azure Managed Redis is only available in the global Azure cloud"
-//   https://learn.microsoft.com/azure/redis/planning-faq
-//   "The Azure Redis Enterprise and Enterprise Flash tiers are available only
-//    in the Public cloud"  (AMR *is* that redisEnterprise provider)
-//   https://learn.microsoft.com/azure/azure-cache-for-redis/cache-planning-faq
-// Microsoft Q&A, on Gov specifically: *"Azure Managed Redis is not available
-// at this time, and there is no publicly announced ETA for when support will
-// be introduced in Azure Government or other sovereign clouds."*
-//   https://learn.microsoft.com/answers/a/12551338
-//
-// So the backend is DERIVED from the boundary rather than exposed as a new
-// param (main.bicep is at the ARM 256-param ceiling): Commercial gets the
-// forward path, every other boundary stays on the classic provider because the
-// successor does not exist there. Written as an allowlist of ONE
-// (`== 'Commercial'`) rather than a denylist of the three sovereign values on
-// purpose: if the boundary @allowed list ever grows, an unrecognised boundary
-// must fall to the universally-available classic provider, not to a
-// Public-cloud-only one.
-var redisBackend = boundary == 'Commercial' ? 'managed' : 'classic'
+// The Redis family/capacity/backend derivations (#2642) moved with the dpRedis module to
+// platform/fiab/bicep/single-sub.bicep (#5905); the redisEnabled / redisSkuName params stay declared here.
 
 // ---------- User access patterns ----------
 
@@ -1285,8 +1253,7 @@ var deployAdminPlane = effectiveTopology != 'dlz-attach'
 var deployLandingZones = effectiveTopology != 'tenant'
 // single-sub uses the in-sub singleDlz module; legacy multi-sub + dlz-attach use
 // the cross-sub dlz[for] fan-out over dlzSubscriptionIds.
-var useSingleDlz = deployLandingZones && effectiveTopology == 'single-sub'
-var useMultiDlz = deployLandingZones && effectiveTopology != 'single-sub'
+var useMultiDlz = deployLandingZones
 
 // audit-t156 — the admin-plane RG name. dlz-attach may point at the EXISTING
 // tenant admin-plane RG (from hubCoordinates.adminPlaneRgName) so cross-RG
@@ -1487,7 +1454,7 @@ module adminPlane 'modules/admin-plane/main.bicep' = if (deployAdminPlane) {
       // was never told about — tracked separately, not fixed here (#4774).
       loomEhSchemaGroup: !empty(existingEventHubSchemaGroup)
         ? existingEventHubSchemaGroup
-        : (((useSingleDlz || effectiveTopology == 'dlz-attach') && provisionEventHubs) ? 'loom-schemas' : '')
+        : ((effectiveTopology == 'dlz-attach' && provisionEventHubs) ? 'loom-schemas' : '')
     }
     copilotMafEnabled: copilotMafEnabled
     setupOrchestratorEnabled: setupOrchestratorEnabled
@@ -1609,7 +1576,7 @@ module adminPlane 'modules/admin-plane/main.bicep' = if (deployAdminPlane) {
       // the real name.
       serviceBusNamespace: !empty(adoptName(adopt, 'servicebus'))
         ? adoptName(adopt, 'servicebus')
-        : ((useSingleDlz && deployServiceBus) ? 'sbns-loom-default-${location}' : '')
+        : ''
       // The namespace's own RG/sub travel WITH the name, so LOOM_SERVICEBUS_RG /
       // _SUB address where it actually lives instead of assuming the DLZ RG in
       // the deployment subscription. Empty on the convention path — admin-plane
@@ -1622,7 +1589,7 @@ module adminPlane 'modules/admin-plane/main.bicep' = if (deployAdminPlane) {
       // so the Console auto-selects the real CI and the notebook "No Compute
       // Instance available" gate clears with zero post-deploy steps. Carried on
       // byoExisting (not scalar params) to stay under admin-plane's 256-param ceiling.
-      amlDefaultCompute: (useSingleDlz && provisionAml) ? take('ci-loom-${uniqueString(singleDlzRg.id)}', 24) : ''
+      amlDefaultCompute: ''
       amlComputeIdleTtl: mlComputeIdleTtl
       // Azure Batch account (SVC-5) — LOOM_BATCH_ACCOUNT / its RG for the Data
       // Engineering "Batch pool" item. The name is DERIVED deterministically the
@@ -1653,7 +1620,7 @@ module adminPlane 'modules/admin-plane/main.bicep' = if (deployAdminPlane) {
       // actually exists rather than the one the naming convention predicts.
       batchAccount: !empty(adoptName(adopt, 'batch'))
         ? adoptName(adopt, 'batch')
-        : ((useSingleDlz && batchEnabled) ? take('batchloom${uniqueString(singleDlzRg.id)}', 24) : '')
+        : ''
       // The account's RG travels with the name. NOTE, honestly: there is no
       // LOOM_BATCH_SUB in the admin-plane env array today, so an adopted Batch
       // account in a DIFFERENT subscription from the deployment would be named
@@ -1664,7 +1631,7 @@ module adminPlane 'modules/admin-plane/main.bicep' = if (deployAdminPlane) {
       // what discover-dlz-adopt-plan.sh produces today — is fully bound.
       batchRg: !empty(adoptName(adopt, 'batch'))
         ? adoptRg(adopt, 'batch')
-        : ((useSingleDlz && batchEnabled) ? singleDlzRg.name : '')
+        : ''
       // Slate-app / Workshop-app Publish → Azure Static Web Apps target RG
       // (LOOM_SWA_RESOURCE_GROUP; empty → the admin RG) + the BYO
       // user-data-function Functions host (LOOM_UDF_FUNCTION_BASE; empty →
@@ -1693,8 +1660,8 @@ module adminPlane 'modules/admin-plane/main.bicep' = if (deployAdminPlane) {
     // we wire it WITHOUT referencing dpMlWorkspace.outputs (that module depends
     // on adminPlane's UAMI principal — referencing its output here would create
     // a cycle). Empty when the module isn't enabled → AML toggle honest-gates.
-    amlWorkspaceName: !empty(adoptName(adopt, 'aml')) ? adoptName(adopt, 'aml') : ((useSingleDlz && provisionAml) ? take('aml-loom-${uniqueString(singleDlzRg.id)}', 33) : '')
-    amlWorkspaceRg: !empty(adoptName(adopt, 'aml')) ? adoptRg(adopt, 'aml') : ((useSingleDlz && provisionAml) ? singleDlzRg.name : '')
+    amlWorkspaceName: !empty(adoptName(adopt, 'aml')) ? adoptName(adopt, 'aml') : ''
+    amlWorkspaceRg: !empty(adoptName(adopt, 'aml')) ? adoptRg(adopt, 'aml') : ''
     vpnGatewayEnabled: vpnGatewayEnabled
     appGatewayEnabled: appGatewayEnabled
     appGatewayRequestTimeoutSeconds: appGatewayRequestTimeoutSeconds
@@ -1728,7 +1695,7 @@ module adminPlane 'modules/admin-plane/main.bicep' = if (deployAdminPlane) {
     // separately by loomStorageAccountSameSub below.
     loomStorageAccount: !empty(adoptName(adopt, 'storage-adls'))
       ? adoptName(adopt, 'storage-adls')
-      : (useSingleDlz ? take('saloomdefault${uniqueString(singleDlzRg.id)}', 24) : '')
+      : ''
     // Grants can only be created in THIS subscription. An adopted lake with no
     // explicit `sub` is assumed local (the adopt plan omits it for same-sub
     // targets); a different sub disables the grant modules while leaving the
@@ -1751,9 +1718,9 @@ module adminPlane 'modules/admin-plane/main.bicep' = if (deployAdminPlane) {
     // cluster's DLZ-scoped Event Hub / storage grants must NOT fire — they would
     // target the non-existent rg-csa-loom-dlz-single-<loc> RG (ResourceGroupNotFound).
     // Empty in non-single-sub so the grants skip; the DLZ applies them on attach.
-    loomEventHubNamespace: (useSingleDlz && loomEventHubEnabled) ? 'evhns-loom-default-${location}' : ''
+    loomEventHubNamespace: ''
     loomEventHubSpillNamespaceCount: eventHubSpillNamespaceCount
-    loomDlzRg: useSingleDlz ? singleDlzRg.name : adminPlaneRgName
+    loomDlzRg: adminPlaneRgName
     // Stream Analytics navigator binding. Single-sub: the starter job + its
     // Stream-Analytics-Contributor grant live in the DLZ RG, so LOOM_ASA_RG must
     // point there for the stream-analytics-job editor + the Eventstream transform
@@ -1761,17 +1728,17 @@ module adminPlane 'modules/admin-plane/main.bicep' = if (deployAdminPlane) {
     // existing job, bind to its RG/SUB/name instead; empty when ASA is disabled or
     // for tenant/multi-sub (the console can't bind one DLZ's job — patched post-
     // deploy via patch-navigator-env.sh).
-    loomAsaRg: !empty(existingAsaJob) ? existingAsaRg : ((useSingleDlz && loomStreamAnalyticsEnabled) ? singleDlzRg.name : '')
+    loomAsaRg: !empty(existingAsaJob) ? existingAsaRg : ''
     loomAsaSub: !empty(existingAsaJob) ? existingAsaSub : ''
     loomAsaJobName: !empty(existingAsaJob) ? existingAsaJob : 'asa-loom-default-${location}'
-    loomCosmosAccount: take('cosmos-loom-default-${uniqueString(singleDlzRg.id)}', 44)
+    loomCosmosAccount: take('cosmos-loom-default-${uniqueString(singleDlzRgId)}', 44)
     // Tenant/dlz-attach: no local DLZ hosts the Console's `loom` Cosmos, so the
     // admin plane provisions it in the hub (else the Console points at a missing
     // account and all item/config CRUD fails). useSingleDlz already deploys it
     // via the DLZ cosmos.bicep; BYO Cosmos overrides both. loomConsoleCosmosEnabled
     // (default true) is the opt-out flag — disabling it is only valid alongside a
     // BYO existingCosmosAccount (the empty() guard already enforces that).
-    deployConsoleCosmos: provisionConsoleCosmos && !useSingleDlz
+    deployConsoleCosmos: provisionConsoleCosmos
     // Forward the Cosmos data-plane endpoints to the Console so the vector-store
     // and graph editors bind to the deployed accounts by default (no manual
     // config). The DLZ `cosmos-graph-vector` module (cosmosGraphVectorEnabled,
@@ -1788,12 +1755,12 @@ module adminPlane 'modules/admin-plane/main.bicep' = if (deployAdminPlane) {
     // creates, so a bare endpoint would target a non-existent db/graph.
     // Multi-sub mode can't be wired from a single admin-plane (one Console env,
     // N DLZs) — operators run scripts/csa-loom/patch-navigator-env.sh there.
-    loomCosmosVectorEndpoint: (useSingleDlz && cosmosGraphVectorEnabled) ? 'https://${take('cosmos-loom-vec-default-${uniqueString(singleDlzRg.id)}', 44)}.documents.${cosmosDocSuffix}:443/' : ''
-    loomCosmosVectorDatabase: (useSingleDlz && cosmosGraphVectorEnabled) ? 'loom-vectors' : ''
-    loomCosmosVectorContainer: (useSingleDlz && cosmosGraphVectorEnabled) ? 'docs-vec' : ''
-    loomCosmosGremlinEndpoint: (useSingleDlz && cosmosGraphVectorEnabled) ? 'wss://${take('cosmos-loom-gremlin-default-${uniqueString(singleDlzRg.id)}', 44)}.${gremlinHostSuffix}:443/' : ''
-    loomCosmosGremlinDatabase: (useSingleDlz && cosmosGraphVectorEnabled) ? 'loom-graph' : ''
-    loomCosmosGremlinGraph: (useSingleDlz && cosmosGraphVectorEnabled) ? 'default' : ''
+    loomCosmosVectorEndpoint: ''
+    loomCosmosVectorDatabase: ''
+    loomCosmosVectorContainer: ''
+    loomCosmosGremlinEndpoint: ''
+    loomCosmosGremlinDatabase: ''
+    loomCosmosGremlinGraph: ''
     // Weave (Semantic Ontology) graph store — the DLZ postgres-weave module
     // (weaveOntologyEnabled, default on) provisions a PG flexible server named
     // deterministically as psql-loom-weave-default-<uniq> (max 63) over the DLZ
@@ -1813,7 +1780,7 @@ module adminPlane 'modules/admin-plane/main.bicep' = if (deployAdminPlane) {
     // `weavePgSuppliedByDlz = !empty(loomWeavePgFqdn)` would then suppress the
     // admin-plane's own server too. The Console must see EMPTY here so its
     // registered svc-weave-ontology gate fires instead of dialling a dead host.
-    loomWeavePgFqdn: (useSingleDlz && weaveOntologyEnabled && postgresQuotaAvailable) ? '${take('psql-loom-weave-default-${uniqueString(singleDlzRg.id)}', 63)}.${pgHostSuffix}' : ''
+    loomWeavePgFqdn: ''
     // Lakebase Postgres FQDN — reconstructs the deterministic name of
     // modules/deploy-planner/postgres.bicep (psql-loom-<uniqueString(dlzRg)>,
     // the ONLY postgres module the single-DLZ path deploys) + the sovereign
@@ -1821,9 +1788,9 @@ module adminPlane 'modules/admin-plane/main.bicep' = if (deployAdminPlane) {
     // not deployed → the console's LOOM_POSTGRES_HOST stays unset and
     // svc-postgres reads opt-in (#2755). Avoids a module-output cycle (adminPlane
     // deploys before dpPostgres, which needs adminPlane's console principal).
-    loomPostgresHost: (useSingleDlz && postgresEnabled && postgresQuotaAvailable) ? '${take('psql-loom-${uniqueString(singleDlzRg.id)}', 63)}.${pgHostSuffix}' : ''
-    loomWeavePgDatabase: (useSingleDlz && weaveOntologyEnabled && postgresQuotaAvailable) ? 'loom-weave' : ''
-    loomWeaveGraph: (useSingleDlz && weaveOntologyEnabled && postgresQuotaAvailable) ? 'loom_ontology' : ''
+    loomPostgresHost: ''
+    loomWeavePgDatabase: ''
+    loomWeaveGraph: ''
     // DAB preview runtime (loom-dab-preview) — default-on. SQL target defaults to
     // the DLZ Synapse serverless SQL endpoint (deterministic workspace name, same
     // pattern as loomSynapseWorkspace below); the DAB engine boots healthy on an
@@ -1887,9 +1854,7 @@ module adminPlane 'modules/admin-plane/main.bicep' = if (deployAdminPlane) {
     // character-for-character identical to `stagingAccountName` in
     // modules/landing-zone/mirror-staging.bicep or the console binds to an
     // account that was never created.
-    loomMirrorStagingAccount: useSingleDlz
-      ? take('saloomstg${uniqueString(singleDlzRg.id, 'loom-mirror-staging')}', 24)
-      : ''
+    loomMirrorStagingAccount: ''
     // No-Fabric mode (default): force the bound workspace empty so nothing
     // hard-depends on a Fabric capacity/workspace (no-fabric-dependency.md). Set
     // fabricEnabled=true ONLY to opt into a bound Fabric workspace.
@@ -2125,153 +2090,20 @@ var topologyManifestDlzsMulti = [for (subId, i) in dlzSubscriptionIds: {
   subscriptionId: subId
   resourceGroup: 'rg-csa-loom-dlz-${dlzDomainNames[i]}-${location}'
 }]
-var topologyManifestDlzsSingle = [
-  {
-    domainName: 'default'
-    subscriptionId: adminPlaneSubId
-    resourceGroup: 'rg-csa-loom-dlz-single-${location}'
-  }
-]
-var topologyManifestDlzs = useSingleDlz ? topologyManifestDlzsSingle : (deployLandingZones ? topologyManifestDlzsMulti : [])
+var topologyManifestDlzs = deployLandingZones ? topologyManifestDlzsMulti : []
 
 // =====================================================================
 // Data Landing Zone resource groups (created here so DLZ modules can target them)
 // =====================================================================
 
-resource singleDlzRg 'Microsoft.Resources/resourceGroups@2024-03-01' = if (useSingleDlz) {
-  name: 'rg-csa-loom-dlz-single-${location}'
-  location: location
-  tags: loomTags
-}
-
-// =====================================================================
-// Data Landing Zone(s)
-//
-// Single-sub mode: 1 DLZ in same sub as Admin Plane
-// Multi-sub mode:  per-DLZ subs, one module per element of dlzSubscriptionIds
-// =====================================================================
-
-// Single-sub: 1 DLZ in same sub
-module singleDlz 'modules/landing-zone/main.bicep' = if (useSingleDlz) {
-  name: 'dlz-single'
-  scope: singleDlzRg
-  params: {
-    location: location
-    boundary: effectiveBoundary
-    domainName: 'default'
-    containerPlatform: containerPlatform
-    capacitySku: capacitySku
-    adminPlaneHubVnetId: hub.hubVnetId
-    adminPlaneLawId: hub.lawId
-    adminPlaneAppInsightsConnectionString: hub.appInsightsConnectionString
-    adminPlanePrivateDnsZoneIds: hubPrivateDnsZoneIds
-    adminPlaneAdxClusterRgName: adminPlaneRgName
-    adxEnabled: provisionAdx
-    loomSynapseEnabled: provisionSynapse
-    loomDatabricksEnabled: provisionDatabricks
-    loomDataFactoryEnabled: provisionAdf
-    loomSelfHostedIrEnabled: loomSelfHostedIrEnabled
-    adxClusterPrincipalId: hub.adxClusterPrincipalId
-    adminEntraGroupId: adminEntraGroupId
-    activatorPrincipalId: hub.activatorPrincipalId
-    consolePrincipalId: hub.consolePrincipalId
-    consoleUamiName: hub.consoleUamiName
-    consoleUamiAppId: hub.consoleUamiAppId
-    synapseSqlPrivateDnsZoneId: string(hubPrivateDnsZoneIds.?synapseSql ?? '')
-    adfPrivateDnsZoneId: string(hubPrivateDnsZoneIds.?adf ?? '')
-    catalogEndpoint: hub.catalogEndpoint
-    databricksUnityCatalogEnabled: databricksUnityCatalogEnabled
-    databricksSqlWarehouseEnabled: databricksSqlWarehouseEnabled
-    databricksAccountId: databricksAccountId
-    databricksUcScriptUamiId: hub.consoleUamiResourceId
-    storageRequireCmk: storageRequireCmk
-    powerBiSku: powerBiSku
-    complianceTags: loomTags
-    skipRoleGrants: skipRoleGrants
-    consolePrincipalNeedsLifecycleWrite: consolePrincipalNeedsLifecycleWrite
-    consolePrincipalNeedsCmkBind: consolePrincipalNeedsCmkBind
-    shirAdminPassword: effShirAdminPassword
-    recycleRetentionDays: recycleRetentionDays
-    storageSkuName: storageSkuName
-    enableBlobPitr: drConfig.?enableBlobPitr ?? true
-    // CMK1 — Cosmos CMK-at-rest opt-in trio (drConfig bag; default OFF =
-    // service-managed keys). Applies to the DLZ state account AND the
-    // graph/vector accounts in this landing zone.
-    cosmosRequireCmk: drConfig.?cosmosRequireCmk ?? false
-    cosmosCmkKeyUri: drConfig.?cosmosCmkKeyUri ?? ''
-    cosmosCmkIdentityId: drConfig.?cosmosCmkIdentityId ?? ''
-    cosmosGraphVectorEnabled: cosmosGraphVectorEnabled
-    weaveOntologyEnabled: weaveOntologyEnabled
-    // 3449d — the Weave AGE store is a Microsoft.DBforPostgreSQL/flexibleServers
-    // deploy, so the landing zone must see the same quota gate the admin plane
-    // consults. Without this forward the module keeps its `= true` default and
-    // the DLZ path re-arms the exact failure the admin-plane fix removed.
-    postgresQuotaAvailable: postgresQuotaAvailable
-    // RTI (Real-Time Intelligence) opt-out flags + existing-namespace reuse.
-    // Single-sub: the Eventstream/Data Explorer navigators bind to this DLZ's
-    // namespace, so reuse-an-existing skips provisioning here AND the admin-plane
-    // env points at the reused namespace (existingEventHubNamespace below).
-    loomEventHubEnabled: provisionEventHubs
-    eventHubSpillNamespaceCount: eventHubSpillNamespaceCount
-    provisionCosmos: provisionConsoleCosmos
-    existingEventHubNamespaceName: existingEventHubNamespace
-    enableStreamAnalytics: provisionStreamAnalytics
-    // Service Bus + Event Grid navigators (queues/topics + custom topics). Both
-    // default-on (opt-out). Single-sub binds the admin-plane env to these names.
-    deployServiceBus: deployServiceBus
-    deployEventGrid: deployEventGrid
-  }
-}
-
-// F8 (Manage Policies) / T14 — let the Console UAMI assign container-scoped
-// Storage Blob Data roles on the lake account when an access request is
-// approved. Constrained RBAC-Administrator (data-plane roles only) — see the
-// module header. Scoped to the DLZ RG where the storage account lives.
-module singleDlzAccessPolicyRbac 'modules/admin-plane/access-policy-rbac.bicep' = if (useSingleDlz) {
-  name: 'dlz-single-access-policy-rbac'
-  scope: singleDlzRg
-  params: {
-    consolePrincipalId: hub.consolePrincipalId
-    storageAccountName: singleDlz!.outputs.storageAccountName
-    skipRoleGrants: skipRoleGrants
-  }
-}
-
-// F16 (Notebook AI functions) — grant the DLZ Spark identities (Synapse
-// workspace MSI + Databricks Access Connector MSI) Cognitive Services OpenAI
-// User on the admin-plane AOAI account, so ai.summarize / classify / extract /
-// translate / sentiment in a PySpark/pandas notebook cell can call AOAI. The
-// AOAI account lives in the Admin Plane RG (deployed before the DLZ), so the
-// grant is made here (orchestrator) at admin-plane scope, fed the Spark
-// identities from the DLZ outputs. The module no-ops (its role assignments are
-// guarded on !empty(aiServicesAccountName)) when admin-plane used an existing
-// external AOAI account — the operator grants the role manually then.
-module singleDlzAoaiSparkRbac 'modules/admin-plane/aoai-spark-rbac.bicep' = if (useSingleDlz) {
-  name: 'dlz-single-aoai-spark-rbac'
-  scope: resourceGroup(adminPlaneRgName)
-  params: {
-    aiServicesAccountName: hub.aiServicesAccountName
-    synapseWorkspacePrincipalId: singleDlz!.outputs.synapseManagedIdentityPrincipalId
-    databricksAccessConnectorPrincipalId: singleDlz!.outputs.databricksAccessConnectorPrincipalId
-    skipRoleGrants: skipRoleGrants
-  }
-}
-
-// Mirrored-database auto-bind (Snowflake): grant the DLZ Data Factory's MI
-// "Key Vault Secrets User" on the admin-plane Loom Key Vault, so the linked
-// service the Console auto-binds can dereference the Loom Connection secret
-// instead of embedding it. Same orchestrator shape as the AOAI/Spark grant
-// above and for the same reason: the vault is deployed by the admin plane
-// (before the DLZ), so the factory principal only exists at this point.
-module singleDlzAdfKeyVaultRbac 'modules/admin-plane/adf-keyvault-rbac.bicep' = if (useSingleDlz && deployAdminPlane) {
-  name: 'dlz-single-adf-keyvault-rbac'
-  scope: resourceGroup(adminPlaneRgName)
-  params: {
-    keyVaultName: last(split(adminPlane!.outputs.keyVaultId, '/'))
-    dataFactoryPrincipalId: singleDlz!.outputs.adfFactoryPrincipalId
-    skipRoleGrants: skipRoleGrants
-  }
-}
+// The in-subscription Data Landing Zone for the old `single-sub` topology
+// (singleDlzRg, singleDlz and its three admin-plane RBAC grants) moved out of
+// this template into its own deploy unit, platform/fiab/bicep/single-sub.bicep
+// (#5905). It was gated on a flag that is false on every shipped params file
+// and cost ~800 KB of the 4 MiB ARM limit on main.json. The RG name below is
+// kept so every consumer of `rg-csa-loom-dlz-single-<region>` still resolves.
+var singleDlzRgName = 'rg-csa-loom-dlz-single-${location}'
+var singleDlzRgId = subscriptionResourceId('Microsoft.Resources/resourceGroups', singleDlzRgName)
 
 // Mirrored-database auto-bind (Snowflake), THE ESTATES THAT ACTUALLY RUN.
 //
@@ -2412,51 +2244,8 @@ module dlzAdfKeyVaultRbac 'modules/admin-plane/adf-keyvault-rbac.bicep' = [for (
   }
 }]
 
-// Console UAMI at the Admin Plane RG + each DLZ RG, so one-click resource
-// attaches can assign the apps UAMI its data-plane roles (see the module
-// header for the exact allowed-role ABAC constraint). Shipped imperatively
-// 2026-07-18; encoded here for from-scratch parity.
-//
-// COLLISION GATING (2026-08-07). ARM enforces uniqueness on the (scope,
-// principalId, roleDefinitionId) TRIPLE, and workspace-rbac.bicep grants the
-// SAME RBAC-Admin role to the SAME Console UAMI at `loomDlzRg` — which is
-// `useSingleDlz ? singleDlzRg.name : adminPlaneRgName` (see the admin-plane
-// params above). So exactly one of the two may exist per scope:
-//
-//   useSingleDlz = true  → workspaceRbac lands on singleDlzRg
-//                          ⇒ admin RG is free  → deploy adminAppResourcesRbac
-//                          ⇒ singleDlz RG taken → SKIP singleDlzAppResourcesRbac
-//   useSingleDlz = false → workspaceRbac lands on adminPlaneRgName
-//                          ⇒ admin RG taken    → SKIP adminAppResourcesRbac
-//                          (per-domain DLZ RGs are untouched by workspaceRbac,
-//                           so the multi-DLZ loop below still deploys)
-//
-// In every skipped case the roles are NOT lost — workspace-rbac.bicep carries
-// them in its union ABAC condition. Before this gating the app-resources leaf
-// failed RoleAssignmentExists on EVERY deploy in BOTH topologies; it only ever
-// "worked" because the grant was created imperatively on 2026-07-18.
-module adminAppResourcesRbac 'modules/admin-plane/app-resources-rbac.bicep' = if (deployAdminPlane && useSingleDlz) {
-  name: 'admin-app-resources-rbac'
-  scope: resourceGroup(adminPlaneRgName)
-  params: {
-    consolePrincipalId: hub.consolePrincipalId
-    skipRoleGrants: skipRoleGrants
-  }
-}
-
-// Intentionally NEVER deployed: when useSingleDlz is true, loomDlzRg IS
-// singleDlzRg, so workspace-rbac.bicep already holds the only RBAC-Admin
-// assignment ARM permits at this scope (with the app-resources roles folded
-// into its condition). Kept as a documented no-op rather than deleted so the
-// dead-end is explicit and nobody re-adds the colliding grant.
-module singleDlzAppResourcesRbac 'modules/admin-plane/app-resources-rbac.bicep' = if (false) {
-  name: 'dlz-single-app-resources-rbac'
-  scope: singleDlzRg
-  params: {
-    consolePrincipalId: hub.consolePrincipalId
-    skipRoleGrants: skipRoleGrants
-  }
-}
+// adminAppResourcesRbac (Console UAMI app-resources RBAC on the admin RG) was
+// only reachable in the old single-sub topology and moved to single-sub.bicep.
 
 @batchSize(1)
 module dlzAppResourcesRbac 'modules/admin-plane/app-resources-rbac.bicep' = [for (subId, i) in dlzSubscriptionIds: if (useMultiDlz) {
@@ -2873,379 +2662,10 @@ module dlzAttachAdfKeyVaultRbac 'modules/admin-plane/adf-keyvault-rbac.bicep' = 
 // /editor can drive the resource over Entra-only data/control planes.
 // =====================================================================
 
+// The 29 deploy-planner `dp*` modules (postgres ... policy) moved to
+// platform/fiab/bicep/single-sub.bicep (#5905); their toggle params stay declared
+// above so existing param files and the Setup Wizard still bind.
 var dpConsolePrincipalId = hub.consolePrincipalId
-
-// 3449d — `postgresQuotaAvailable` is in the predicate for the same reason it
-// gates every other flexibleServers consumer: `postgresEnabled` says the
-// OPERATOR wants a Lakebase Postgres, it does not say the SUBSCRIPTION can
-// create one. In a boundary whose bicepparam pins the quota gate false, opting
-// in here WOULD produce the same ParameterOutOfRange 'Version' should be in: []
-// hard-failure the Weave server produced — an empty permitted-version set that
-// no postgresVersion value satisfies.
-//
-// "WOULD", not "did": `postgresEnabled` defaults false (see its param above) and
-// NO shipped .bicepparam sets it, so no Gov deploy has ever opted in and that
-// event has not been observed. The observed one is the Weave leaf —
-// psql-loom-weave-default-*, GitHub Actions run 32019775757 (deploy-fiab-gcch,
-// 2026-08-17). Stating an unobserved event in the past tense is the R7 shape
-// this repo has already paid for.
-//
-// Skipping instead leaves LOOM_POSTGRES_HOST empty, which svc-postgres already
-// reads as its honest gate (#2755). Commercial is unaffected:
-// postgresQuotaAvailable defaults true and no shipped Commercial bicepparam sets
-// it false.
-module dpPostgres 'modules/deploy-planner/postgres.bicep' = if (useSingleDlz && postgresEnabled && postgresQuotaAvailable) {
-  name: 'dp-postgres'
-  scope: singleDlzRg
-  params: {
-    location: location
-    postgresVersion: postgresVersion
-    storageSizeGB: postgresStorageSizeGB
-    entraAdminObjectId: dpConsolePrincipalId
-    entraAdminName: hub.consoleUamiName
-    complianceTags: loomTags
-  }
-}
-
-module dpMysql 'modules/deploy-planner/mysql.bicep' = if (useSingleDlz && mysqlEnabled) {
-  name: 'dp-mysql'
-  scope: singleDlzRg
-  params: {
-    location: location
-    mysqlVersion: mysqlVersion
-    storageSizeGB: mysqlStorageSizeGB
-    entraAdminObjectId: dpConsolePrincipalId
-    entraAdminName: hub.consoleUamiName
-    complianceTags: loomTags
-  }
-}
-
-module dpRedis 'modules/deploy-planner/redis.bicep' = if (useSingleDlz && redisEnabled) {
-  name: 'dp-redis'
-  scope: singleDlzRg
-  params: {
-    location: location
-    redisBackend: redisBackend
-    skuName: redisSkuName
-    skuFamily: redisSkuFamily
-    skuCapacity: redisSkuCapacity
-    consolePrincipalId: dpConsolePrincipalId
-    complianceTags: loomTags
-  }
-}
-
-module dpEventGrid 'modules/deploy-planner/event-grid.bicep' = if (useSingleDlz && eventGridEnabled) {
-  name: 'dp-eventgrid'
-  scope: singleDlzRg
-  params: {
-    location: location
-    consolePrincipalId: dpConsolePrincipalId
-    skipRoleGrants: skipRoleGrants
-    complianceTags: loomTags
-  }
-}
-
-module dpServiceBus 'modules/deploy-planner/service-bus.bicep' = if (useSingleDlz && serviceBusEnabled) {
-  name: 'dp-servicebus'
-  scope: singleDlzRg
-  params: {
-    location: location
-    skuName: serviceBusSkuName
-    consolePrincipalId: dpConsolePrincipalId
-    skipRoleGrants: skipRoleGrants
-    complianceTags: loomTags
-  }
-}
-
-module dpSignalr 'modules/deploy-planner/signalr.bicep' = if (useSingleDlz && signalrEnabled) {
-  name: 'dp-signalr'
-  scope: singleDlzRg
-  params: {
-    location: location
-    skuName: signalrSkuName
-    skuCapacity: signalrSkuCapacity
-    consolePrincipalId: dpConsolePrincipalId
-    skipRoleGrants: skipRoleGrants
-    complianceTags: loomTags
-  }
-}
-
-module dpStorageQueues 'modules/deploy-planner/storage-queues.bicep' = if (useSingleDlz && storageQueuesEnabled) {
-  name: 'dp-storagequeues'
-  scope: singleDlzRg
-  params: {
-    location: location
-    consolePrincipalId: dpConsolePrincipalId
-    skipRoleGrants: skipRoleGrants
-    complianceTags: loomTags
-  }
-}
-
-module dpAiServices 'modules/deploy-planner/cognitive-account.bicep' = if (useSingleDlz && aiServicesEnabled) {
-  name: 'dp-aiservices'
-  scope: singleDlzRg
-  params: {
-    location: location
-    kind: 'CognitiveServices'
-    nameFragment: 'aiservices'
-    consolePrincipalId: dpConsolePrincipalId
-    skipRoleGrants: skipRoleGrants
-    complianceTags: loomTags
-  }
-}
-
-module dpDocIntel 'modules/deploy-planner/cognitive-account.bicep' = if (useSingleDlz && documentIntelligenceEnabled) {
-  name: 'dp-docintel'
-  scope: singleDlzRg
-  params: {
-    location: location
-    kind: 'FormRecognizer'
-    nameFragment: 'docintel'
-    consolePrincipalId: dpConsolePrincipalId
-    skipRoleGrants: skipRoleGrants
-    complianceTags: loomTags
-  }
-}
-
-module dpContentSafety 'modules/deploy-planner/cognitive-account.bicep' = if (useSingleDlz && contentSafetyEnabled) {
-  name: 'dp-contentsafety'
-  scope: singleDlzRg
-  params: {
-    location: location
-    kind: 'ContentSafety'
-    nameFragment: 'contentsafety'
-    consolePrincipalId: dpConsolePrincipalId
-    skipRoleGrants: skipRoleGrants
-    complianceTags: loomTags
-  }
-}
-
-module dpAppService 'modules/deploy-planner/app-service.bicep' = if (useSingleDlz && appServiceEnabled) {
-  name: 'dp-appservice'
-  scope: singleDlzRg
-  params: {
-    location: location
-    planSku: appServicePlanSku
-    linuxFxVersion: appServiceLinuxFxVersion
-    consolePrincipalId: dpConsolePrincipalId
-    skipRoleGrants: skipRoleGrants
-    complianceTags: loomTags
-  }
-}
-
-module dpFunctions 'modules/deploy-planner/functions.bicep' = if (useSingleDlz && functionsEnabled) {
-  name: 'dp-functions'
-  scope: singleDlzRg
-  params: {
-    location: location
-    functionsWorkerRuntime: functionsWorkerRuntime
-    linuxFxVersion: functionsLinuxFxVersion
-    consolePrincipalId: dpConsolePrincipalId
-    skipRoleGrants: skipRoleGrants
-    complianceTags: loomTags
-  }
-}
-
-module dpContainerInstances 'modules/deploy-planner/container-instances.bicep' = if (useSingleDlz && containerInstancesEnabled) {
-  name: 'dp-aci'
-  scope: singleDlzRg
-  params: {
-    location: location
-    cpuCores: containerInstancesCpuCores
-    memoryInGB: containerInstancesMemoryInGB
-    consolePrincipalId: dpConsolePrincipalId
-    skipRoleGrants: skipRoleGrants
-    complianceTags: loomTags
-  }
-}
-
-module dpStreamAnalytics 'modules/deploy-planner/stream-analytics.bicep' = if (useSingleDlz && streamAnalyticsEnabled) {
-  name: 'dp-streamanalytics'
-  scope: singleDlzRg
-  params: {
-    location: location
-    startingStreamingUnits: streamAnalyticsStreamingUnits
-    consolePrincipalId: dpConsolePrincipalId
-    skipRoleGrants: skipRoleGrants
-    complianceTags: loomTags
-  }
-}
-
-module dpDataFactory 'modules/deploy-planner/data-factory.bicep' = if (useSingleDlz && dataFactoryEnabled) {
-  name: 'dp-datafactory'
-  scope: singleDlzRg
-  params: {
-    location: location
-    consolePrincipalId: dpConsolePrincipalId
-    skipRoleGrants: skipRoleGrants
-    complianceTags: loomTags
-  }
-}
-
-module dpVm 'modules/deploy-planner/virtual-machine.bicep' = if (useSingleDlz && vmEnabled) {
-  name: 'dp-vm'
-  scope: singleDlzRg
-  params: {
-    location: location
-    vmSize: vmSize
-    adminSshPublicKey: vmAdminSshPublicKey
-    consolePrincipalId: dpConsolePrincipalId
-    skipRoleGrants: skipRoleGrants
-    complianceTags: loomTags
-  }
-}
-
-module dpBatch 'modules/deploy-planner/batch.bicep' = if (useSingleDlz && batchEnabled) {
-  name: 'dp-batch'
-  scope: singleDlzRg
-  params: {
-    location: location
-    consolePrincipalId: dpConsolePrincipalId
-    skipRoleGrants: skipRoleGrants
-    complianceTags: loomTags
-  }
-}
-
-module dpLogicApps 'modules/deploy-planner/logic-app.bicep' = if (useSingleDlz && logicAppsEnabled) {
-  name: 'dp-logicapps'
-  scope: singleDlzRg
-  params: {
-    location: location
-    consolePrincipalId: dpConsolePrincipalId
-    skipRoleGrants: skipRoleGrants
-    complianceTags: loomTags
-  }
-}
-
-module dpStaticWebApps 'modules/deploy-planner/static-web-app.bicep' = if (useSingleDlz && staticWebAppsEnabled) {
-  name: 'dp-staticwebapps'
-  scope: singleDlzRg
-  params: {
-    location: location
-    skuName: staticWebAppsSkuName
-    consolePrincipalId: dpConsolePrincipalId
-    skipRoleGrants: skipRoleGrants
-    complianceTags: loomTags
-  }
-}
-
-module dpCdn 'modules/deploy-planner/cdn.bicep' = if (useSingleDlz && cdnEnabled) {
-  name: 'dp-cdn'
-  scope: singleDlzRg
-  params: {
-    location: location
-    skuName: cdnSkuName
-    consolePrincipalId: dpConsolePrincipalId
-    skipRoleGrants: skipRoleGrants
-    complianceTags: loomTags
-  }
-}
-
-module dpLoadBalancer 'modules/deploy-planner/load-balancer.bicep' = if (useSingleDlz && loadBalancerEnabled) {
-  name: 'dp-loadbalancer'
-  scope: singleDlzRg
-  params: {
-    location: location
-    consolePrincipalId: dpConsolePrincipalId
-    skipRoleGrants: skipRoleGrants
-    complianceTags: loomTags
-  }
-}
-
-module dpFirewall 'modules/deploy-planner/firewall.bicep' = if (useSingleDlz && firewallEnabled) {
-  name: 'dp-firewall'
-  scope: singleDlzRg
-  params: {
-    location: location
-    firewallTier: firewallTier
-    consolePrincipalId: dpConsolePrincipalId
-    skipRoleGrants: skipRoleGrants
-    complianceTags: loomTags
-  }
-}
-
-module dpVision 'modules/deploy-planner/cognitive-account.bicep' = if (useSingleDlz && visionServicesEnabled) {
-  name: 'dp-vision'
-  scope: singleDlzRg
-  params: {
-    location: location
-    kind: 'ComputerVision'
-    nameFragment: 'vision'
-    consolePrincipalId: dpConsolePrincipalId
-    skipRoleGrants: skipRoleGrants
-    complianceTags: loomTags
-  }
-}
-
-module dpSpeech 'modules/deploy-planner/cognitive-account.bicep' = if (useSingleDlz && speechServicesEnabled) {
-  name: 'dp-speech'
-  scope: singleDlzRg
-  params: {
-    location: location
-    kind: 'SpeechServices'
-    nameFragment: 'speech'
-    consolePrincipalId: dpConsolePrincipalId
-    skipRoleGrants: skipRoleGrants
-    complianceTags: loomTags
-  }
-}
-
-module dpLanguage 'modules/deploy-planner/cognitive-account.bicep' = if (useSingleDlz && languageServicesEnabled) {
-  name: 'dp-language'
-  scope: singleDlzRg
-  params: {
-    location: location
-    kind: 'TextAnalytics'
-    nameFragment: 'language'
-    consolePrincipalId: dpConsolePrincipalId
-    skipRoleGrants: skipRoleGrants
-    complianceTags: loomTags
-  }
-}
-
-// SVC-1 — Translator (TextTranslation) account backing the TranslateText
-// AI-enrichment pipeline activity. Console UAMI granted Cognitive Services User.
-module dpTranslator 'modules/deploy-planner/cognitive-account.bicep' = if (useSingleDlz && translatorEnabled) {
-  name: 'dp-translator'
-  scope: singleDlzRg
-  params: {
-    location: location
-    kind: 'TextTranslation'
-    nameFragment: 'translator'
-    consolePrincipalId: dpConsolePrincipalId
-    skipRoleGrants: skipRoleGrants
-    complianceTags: loomTags
-  }
-}
-
-module dpMlWorkspace 'modules/deploy-planner/ml-workspace.bicep' = if (useSingleDlz && provisionAml) {
-  name: 'dp-mlworkspace'
-  scope: singleDlzRg
-  params: {
-    location: location
-    richDisplayComputeVmSize: mlComputeVmSize
-    mlComputeIdleTtl: mlComputeIdleTtl
-    consolePrincipalId: dpConsolePrincipalId
-    skipRoleGrants: skipRoleGrants
-    complianceTags: loomTags
-    // Route AML workspace diagnostics (AmlComputeJobEvent / AmlComputeClusterEvent /
-    // Spark job telemetry) to the central Loom LAW — universal Spark telemetry.
-    // Empty in dlz-attach with no hub LAW coordinate → diag skipped honestly.
-    workspaceId: effHubLawId
-  }
-}
-
-// Subscription-scoped deploy-planner toggles. Defender pricings + Azure Policy
-// assignments are subscription resources, so these modules deploy at sub scope.
-module dpDefenderCloud 'modules/deploy-planner/defender-cloud.bicep' = if (useSingleDlz && defenderCloudEnabled) {
-  name: 'dp-defendercloud'
-  scope: subscription()
-}
-
-module dpPolicy 'modules/deploy-planner/policy-assignment.bicep' = if (useSingleDlz && policyEnabled) {
-  name: 'dp-policy'
-  scope: subscription()
-}
 
 // Console UAMI → Monitoring Reader at subscription scope, so the /monitor tabs
 // (metrics / activity / health / alerts) and the Activator run-history grid
@@ -3275,7 +2695,7 @@ module consoleMonitoringReaderRbac 'modules/admin-plane/monitoring-reader-rbac.b
 // with no override (no local DLZ RG to scope to — grant post-attach instead).
 var wsIdentityRbacRg = !empty(workspaceIdentityConfig.?wsIdentityRg ?? '')
   ? (workspaceIdentityConfig.?wsIdentityRg ?? '')
-  : (useSingleDlz ? singleDlzRg.name : '')
+  : ''
 module wsIdentityRbac 'modules/admin-plane/ws-identity-rbac.bicep' = if (deployAdminPlane && !empty(wsIdentityRbacRg)) {
   name: 'ws-identity-rbac'
   scope: resourceGroup(wsIdentityRbacRg)
@@ -3428,10 +2848,9 @@ module setupOrchestratorSpokeRbac 'modules/admin-plane/setup-orchestrator-rbac.b
   }
 }]
 
-output dlzSynapseWorkspaceName string = useSingleDlz ? singleDlz!.outputs.synapseWorkspaceName : ''
-output dlzSynapseDedicatedPoolName string = useSingleDlz ? singleDlz!.outputs.synapseDedicatedPoolName : ''
-output dlzResourceGroupName string = useSingleDlz ? singleDlz!.outputs.dlzResourceGroupName : ''
-output dlzStorageAccountName string = useSingleDlz ? singleDlz!.outputs.storageAccountName : ''
+// dlzSynapseWorkspaceName / dlzSynapseDedicatedPoolName / dlzResourceGroupName /
+// dlzStorageAccountName were single-sub-only outputs ('' on every shipped path);
+// they are outputs of platform/fiab/bicep/single-sub.bicep now.
 
 // =====================================================================
 // Outputs

@@ -76,7 +76,7 @@ rail, in the order it runs, measured against
 | # | Step (rail label) | What you decide | Notes |
 |---|---|---|---|
 | 1 | **Cloud boundary** | Commercial · GCC · GCC-High / IL4 · IL5 | Selects the boundary parameter file *and* the workflow the deploy dispatches to. GCC is M365 GCC identity over Azure Public; GCC-High and IL5 are Azure Government |
-| 2 | **Deployment mode** | single-sub or multi-sub | Single-sub puts the Admin Plane and one Data Landing Zone in the same subscription |
+| 2 | **Deployment mode** | single-sub or multi-sub | Single-sub puts the Admin Plane and one Data Landing Zone in the same subscription: deploy the admin plane with `topology='tenant'`, then the DLZ with `single-sub.bicep` (see [topology modes](../topology-modes.md)) |
 | 2b | **Deploy new, or wire existing?** | *only when mode = multi-sub* — deploy a new DLZ, or wire already-deployed DLZs into this Admin Plane (RBAC + env, no re-deploy) | A **dynamic** sub-step inserted after *Deployment mode*; it is not in the static rail. The *wire-existing* branch **skips steps 4–7 entirely** and goes straight to Review |
 | 3 | **Subscription & region** | The deploy target | Region choice is load-bearing — see the region-caveat table in [Greenfield](greenfield.md#phase-1--infrastructure-4090-min) |
 | 4 | **Domain name** | The landing-zone name, plus an optional **vanity URL** | Becomes `rg-csa-loom-dlz-<domain>-<location>` — see [resource-group layout](resource-groups.md) |
