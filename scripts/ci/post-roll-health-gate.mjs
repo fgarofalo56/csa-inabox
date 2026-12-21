@@ -184,6 +184,94 @@ export function runGate(rg, deps, opts, targets = HEALTH_TARGETS) {
   return { results, failed: results.filter((r) => r.verdict === 'unhealthy') };
 }
 
+/**
+ * #5873 - background workers with NO HTTP listener and NO ingress
+ * (admin-plane/main.bicep). There is no route to probe, so the only honest
+ * health signal is the REPLICA: its running state and its container restart
+ * count. Revision `healthState` is NOT that signal: on 2026-12-20 revision
+ * loom-mirroring--r50688257721-1 reported healthState=Healthy and
+ * runningState=RunningAtMaxScale while its replica had restartCount 13 and was
+ * exiting 2 every ~3 minutes (no Kafka broker, #5799).
+ *
+ * A freshly rolled revision must show 0 restarts; any restart means the
+ * container exited after the roll. Zero replicas is healthy ONLY for an app
+ * deliberately scaled to zero (minReplicas 0).
+ */
+export const WORKER_APPS = Object.freeze(['loom-activator', 'loom-mirroring', 'loom-direct-lake-shim']);
+
+/**
+ * Workers whose crash-loop is a RECORDED, tracked defect with no fix yet. The
+ * gate still reports the crash loudly (verdict 'blocked', ::warning::) but does
+ * not turn the roll red for it. Every entry needs an open issue; remove the
+ * entry when the issue closes. Anything NOT listed here fails closed.
+ */
+export const KNOWN_BLOCKED_WORKERS = Object.freeze({
+  'loom-mirroring': '#5799 (no Kafka broker wired; Debezium Connect exits 2 on AdminClient timeout)',
+});
+
+/** Replica-level facts: restart count and container state, one row per container. */
+export function summariseReplicas(replicas) {
+  const out = [];
+  for (const r of replicas ?? []) {
+    const p = r?.properties ?? {};
+    const containers = p.containers ?? [];
+    for (const c of containers) {
+      out.push({
+        replica: r?.name ?? '?',
+        container: c?.name ?? '?',
+        restartCount: Number(c?.restartCount ?? 0),
+        state: c?.runningState ?? p.runningState ?? 'Unknown',
+        detail: c?.runningStateDetails ?? p.runningStateDetails ?? '',
+      });
+    }
+    if (containers.length === 0) {
+      out.push({ replica: r?.name ?? '?', container: '?', restartCount: 0, state: p.runningState ?? 'Unknown', detail: p.runningStateDetails ?? '' });
+    }
+  }
+  return out;
+}
+
+/**
+ * Judge one worker from its replicas. Pure over `deps.az`.
+ * @returns {{app:string, verdict:'healthy'|'absent'|'unhealthy'|'blocked', detail:string}}
+ */
+export function judgeWorker(rg, app, deps) {
+  const show = deps.az(['containerapp', 'show', '-g', rg, '-n', app]);
+  if (!show.ok) {
+    if (/ResourceNotFound|could not be found|was not found/i.test(show.text || '')) {
+      return { app, verdict: 'absent', detail: `ARM answered ResourceNotFound for ${app} in ${rg}; this estate does not carry it` };
+    }
+    return { app, verdict: 'unhealthy', detail: `could not establish whether ${app} exists (az said: ${String(show.text).slice(0, 200).trim()}); refusing to skip it` };
+  }
+  const props = show.json?.properties ?? {};
+  const rev = props.latestRevisionName;
+  const minReplicas = props.template?.scale?.minReplicas ?? 0;
+  if (!rev) return { app, verdict: 'unhealthy', detail: `${app} reports no latestRevisionName, so its replicas cannot be read; UNVERIFIED, failing closed` };
+  const list = deps.az(['containerapp', 'replica', 'list', '-g', rg, '-n', app, '--revision', rev]);
+  if (!list.ok) {
+    return { app, verdict: 'unhealthy', detail: `could not list replicas of ${rev} (az said: ${String(list.text).slice(0, 200).trim()}); UNVERIFIED, failing closed` };
+  }
+  const reps = summariseReplicas(Array.isArray(list.json) ? list.json : []);
+  const ctx = `revision ${rev}, minReplicas=${minReplicas}`;
+  if (reps.length === 0) {
+    if (minReplicas === 0) return { app, verdict: 'healthy', detail: `no replica running, deliberately scaled to zero (${ctx})` };
+    return { app, verdict: 'unhealthy', detail: `no replica of ${rev} is running although minReplicas=${minReplicas} (${ctx})` };
+  }
+  const bad = reps.filter((r) => r.restartCount > 0 || !/^running$/i.test(r.state));
+  if (bad.length === 0) {
+    return { app, verdict: 'healthy', detail: `${reps.length} replica(s) Running with 0 container restarts (${ctx})` };
+  }
+  const seen = bad.map((r) => `${r.replica}/${r.container} state=${r.state} restarts=${r.restartCount}${r.detail ? ` (${String(r.detail).slice(0, 80)})` : ''}`).join('; ');
+  const tracked = KNOWN_BLOCKED_WORKERS[app];
+  if (tracked) return { app, verdict: 'blocked', detail: `crash-looping, KNOWN and tracked: ${tracked}. ${seen} (${ctx})` };
+  return { app, verdict: 'unhealthy', detail: `replica is restarting or not Running: ${seen} (${ctx}); revision healthState is not consulted because it reads Healthy over a crash loop` };
+}
+
+export function runWorkerGate(rg, deps, apps = WORKER_APPS) {
+  const results = apps.map((a) => judgeWorker(rg, a, deps));
+  return { results, failed: results.filter((r) => r.verdict === 'unhealthy') };
+}
+
 function main(argv) {
   const get = (f, d) => { const i = argv.indexOf(f); return i >= 0 ? argv[i + 1] : d; };
   const rg = get('--rg');
@@ -197,13 +285,16 @@ function main(argv) {
     now: () => Date.now(),
     sleep: (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); },
   };
-  const { results, failed } = runGate(rg, deps, { retries, intervalMs });
+  const http = runGate(rg, deps, { retries, intervalMs });
+  const workers = runWorkerGate(rg, deps);
+  const results = [...http.results, ...workers.results];
+  const failed = [...http.failed, ...workers.failed];
   console.log(`-- post-roll health gate: ${results.length} app(s) (${rg}) --`);
   for (const r of results) {
-    const mark = { healthy: 'OK    ', absent: 'ABSENT', unhealthy: 'FAIL  ' }[r.verdict];
+    const mark = { healthy: 'OK    ', absent: 'ABSENT', unhealthy: 'FAIL  ', blocked: 'BLOCKD' }[r.verdict];
     console.log(`  ${mark} ${r.app}: ${r.detail}`);
     if (r.verdict === 'unhealthy') console.log(`::error::${r.app} is not healthy after the roll: ${r.detail}`);
-    if (r.verdict === 'absent') console.log(`::warning::${r.app}: ${r.detail}`);
+    if (r.verdict === 'absent' || r.verdict === 'blocked') console.log(`::warning::${r.app}: ${r.detail}`);
   }
   if (failed.length) {
     console.log(`::error::post-roll health gate FAILED for ${failed.map((f) => f.app).join(', ')}. The roll is NOT validated.`);
