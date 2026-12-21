@@ -222,6 +222,13 @@ export function isUninstallable(rel) {
 export const MIN_PACKAGES = 9;
 
 /** Directory names never descended into when looking for spec files. */
+/**
+ * Wall-clock budget for ONE package's `npm test` (#5879). A suite that hangs
+ * (e.g. vitest 5 on a node it does not support) otherwise sits silent until the
+ * job's 25-minute cancel, which names nothing. Override: STANDALONE_SUITE_TIMEOUT_MS.
+ */
+export const SUITE_TIMEOUT_MS = Number(process.env.STANDALONE_SUITE_TIMEOUT_MS) || 8 * 60 * 1000;
+
 const SKIP_DIRS = new Set(['node_modules', 'dist', '.next', 'coverage', '.git']);
 
 /** True when a package.json `scripts.test` actually invokes vitest. */
@@ -516,10 +523,14 @@ export function installWithRetry({
 }
 
 /** Run a command, echoing its output live-ish while also capturing it. */
-function runCaptured(cmd, args, cwd) {
+function runCaptured(cmd, args, cwd, timeoutMs) {
   const r = spawnSync(cmd, args, {
     cwd,
     encoding: 'utf8',
+    // Undefined = no limit (installs). A hung test suite must fail by name
+    // inside the step, not as a 25-minute job cancel (#5879, R7).
+    timeout: timeoutMs,
+    killSignal: 'SIGKILL',
     shell: process.platform === 'win32',
     maxBuffer: 32 * 1024 * 1024,
   });
@@ -621,7 +632,17 @@ function main() {
     // `--passWithNoTests` is deliberately NOT passed, so a package matching no
     // spec fails rather than reporting an empty pass. And unlike the install,
     // this is single-shot on purpose: a retried test masks a flaky test.
-    const test = runCaptured('npm', ['test', '--silent'], p.dir);
+    const test = runCaptured('npm', ['test', '--silent'], p.dir, SUITE_TIMEOUT_MS);
+    if (test.error && test.error.code === 'ETIMEDOUT') {
+      console.error(
+        `FAIL: ${p.rel} \`npm test\` was killed after ${SUITE_TIMEOUT_MS}ms with no exit ` +
+          `(node ${process.version}). The suite HUNG; this is not a test assertion failure. ` +
+          "Check that the node version satisfies the package's vitest engines, and look " +
+          'for handles left open (servers, FIFOs, child processes).',
+      );
+      failed += 1;
+      continue;
+    }
     if (test.status !== 0) {
       console.error(`FAIL: ${p.rel} vitest exited ${test.status}.`);
       failed += 1;

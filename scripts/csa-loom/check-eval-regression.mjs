@@ -34,7 +34,7 @@
  * Usage (artifact mode — the E4 workflow path; dependency-free):
  *   node scripts/csa-loom/check-eval-regression.mjs \
  *     --artifact eval-run.json [--previous prev-run.json] \
- *     [--delta-status evaluated|absent|unstated] \
+ *     [--delta-status evaluated|absent|unavailable|unstated] \
  *     [--floors content/evals/eval-floors.json] [--summary summary.md] \
  *     [--strict-missing]
  *
@@ -90,6 +90,8 @@ const floorsPath = opt('--floors') ?? path.join(repo, 'content', 'evals', 'eval-
 //   evaluated  NOT accepted from the caller — see below. Derived ONLY from a
 //              baseline this process actually loaded.
 //   absent     the caller established there is no prior run to compare against
+//   unavailable the caller walked the recent successful runs and established
+//              none carried a baseline artifact (#4376)
 //   unstated   nobody said — the honest default, never rendered as "absent"
 //
 // `evaluated` is deliberately NOT a value the caller may assert. Whether the
@@ -104,7 +106,7 @@ const floorsPath = opt('--floors') ?? path.join(repo, 'content', 'evals', 'eval-
 // `gh run download` — a download can succeed and still yield no
 // `eval-run.json`, after which `[ -f prev/eval-run.json ]` is false and
 // `--previous` is never passed. So the combination is a REFUSAL, not a render.
-const DELTA_STATUS = new Set(['evaluated', 'absent', 'unstated']);
+const DELTA_STATUS = new Set(['evaluated', 'absent', 'unavailable', 'unstated']);
 const deltaStatusArg = opt('--delta-status');
 if (deltaStatusArg !== undefined && !DELTA_STATUS.has(deltaStatusArg)) {
   console.error(`check-eval-regression: --delta-status must be one of ${[...DELTA_STATUS].join('|')} (got "${deltaStatusArg}")`);
@@ -112,6 +114,7 @@ if (deltaStatusArg !== undefined && !DELTA_STATUS.has(deltaStatusArg)) {
 }
 function describeDeltaStatus(status) {
   if (status === 'absent') return 'NOT evaluated — no prior successful main run';
+  if (status === 'unavailable') return 'NOT evaluated — none of the recent successful main runs carried a baseline artifact';
   return 'NOT evaluated — the caller did not state whether a baseline exists';
 }
 

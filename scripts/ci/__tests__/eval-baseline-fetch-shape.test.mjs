@@ -28,7 +28,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync, writeFileSync, mkdtempSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdtempSync, mkdirSync, chmodSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -281,4 +281,200 @@ test('#4277 the upload that makes the empty-artifact case reachable is still unc
   assert.match(step, /name: copilot-quality-eval-run/);
   assert.match(step, /eval-run\.json/);
   assert.match(step, /eval-summary\.md/);
+});
+
+/* ── 3. BEHAVIOUR: run the step's real bash against a fake `gh` ──────────────
+ * The shape tests above read the YAML as text. Replacing the download-failure
+ * `exit 1` with `exit 0` left all 15 of them green (measured 2026-12-21,
+ * sandbox copy), i.e. the #4277 arm was BLIND. These execute the step.
+ */
+
+/** The `run: |` body of a step, dedented, as a bash script. */
+function stepScript(nameFragment) {
+  const step = stepBlock(readFileSync(WORKFLOW, 'utf8').replace(/\r\n/g, '\n'), nameFragment).split('\n');
+  const i = step.findIndex((l) => /^\s*run:\s*\|\s*$/.test(l));
+  assert.ok(i >= 0, `step ${nameFragment} has no run: | block`);
+  const indent = step[i + 1].match(/^(\s*)/)[1].length;
+  return step.slice(i + 1).map((l) => l.slice(indent)).join('\n');
+}
+
+const FAKE_GH = `#!/bin/bash
+case "$1 $2" in
+  "run list")
+    [ -n "$FAKE_LIST_FAIL" ] && exit 4
+    printf '%s' "$FAKE_RUNS"; exit 0 ;;
+  "run download")
+    echo "download $3" >> "$FAKE_LOG"
+    [ -n "$FAKE_DL_FAIL" ] && exit 1
+    mkdir -p prev
+    [ -z "$FAKE_DL_EMPTY" ] && echo '{}' > prev/eval-run.json
+    exit 0 ;;
+esac
+if [ "$1" = "api" ]; then
+  id=$(echo "$2" | sed -E 's#.*/runs/([0-9]+)/artifacts.*#\\1#')
+  echo "api $id" >> "$FAKE_LOG"
+  v=FAKE_API_FAIL_$id; [ -n "\${!v}" ] && exit 1
+  v=FAKE_ARTS_$id; echo "\${!v:-0}"; exit 0
+fi
+exit 9
+`;
+
+const PATH_SEP = process.platform === 'win32' ? ';' : ':';
+
+/** Run the baseline step with the given fake-gh scenario. */
+function runBaseline(env) {
+  const dir = mkdtempSync(join(tmpdir(), 'eval-baseline-run-'));
+  const bin = join(dir, 'bin');
+  mkdirSync(bin);
+  writeFileSync(join(bin, 'gh'), FAKE_GH, { mode: 0o755 });
+  chmodSync(join(bin, 'gh'), 0o755);
+  writeFileSync(join(dir, 'step.sh'), stepScript('Fetch the previous run artifact'));
+  const out = join(dir, 'out');
+  const summary = join(dir, 'summary');
+  const log = join(dir, 'log');
+  for (const f of [out, summary, log]) writeFileSync(f, '');
+  const r = spawnSync('bash', ['step.sh'], {
+    cwd: dir,
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      PATH: `${bin}${PATH_SEP}${process.env.PATH}`,
+      GITHUB_OUTPUT: out,
+      GITHUB_STEP_SUMMARY: summary,
+      GITHUB_REPOSITORY: 'o/r',
+      FAKE_LOG: log,
+      ...env,
+    },
+  });
+  return {
+    code: r.status,
+    stdout: r.stdout || '',
+    stderr: r.stderr || '',
+    out: readFileSync(out, 'utf8'),
+    summary: readFileSync(summary, 'utf8'),
+    log: readFileSync(log, 'utf8'),
+    prevExists: existsSync(join(dir, 'prev', 'eval-run.json')),
+  };
+}
+
+test('#4376 newest run has no artifact, an older one does: the OLDER run is the baseline', () => {
+  // Breaks if the loop is reverted to `--limit 1` / first-run-only: the newest
+  // run (300, zero artifacts) would then be the only one examined.
+  const r = runBaseline({ FAKE_RUNS: '300\n200\n100\n', FAKE_ARTS_200: '1' });
+  assert.equal(r.code, 0, r.stdout + r.stderr);
+  assert.match(r.out, /delta_status=evaluated/);
+  assert.equal(r.log.trim().split('\n').join('|'), 'api 300|api 200|download 200');
+  assert.ok(r.prevExists);
+});
+
+test('#4376 every listed run established artifact-less: exit 0, unavailable, ::error annotation', () => {
+  const r = runBaseline({ FAKE_RUNS: '5\n4\n3\n2\n1\n' });
+  assert.equal(r.code, 0, 'unavailable must not wedge the pointer: this run has to be able to succeed');
+  assert.match(r.out, /delta_status=unavailable/);
+  assert.doesNotMatch(r.out, /delta_status=evaluated/);
+  assert.match(r.stdout, /::error::none of the 5 most recent/);
+  assert.match(r.summary, /Delta: NOT evaluated/);
+  assert.equal(r.log.split('\n').filter((l) => l.startsWith('api ')).length, 5, 'all 5 runs must be examined');
+});
+
+test('#4376 an artifacts-API FAILURE on a run is exit 1, never read as "no artifact"', () => {
+  const r = runBaseline({ FAKE_RUNS: '300\n200\n', FAKE_API_FAIL_300: '1', FAKE_ARTS_200: '1' });
+  assert.equal(r.code, 1);
+  assert.doesNotMatch(r.out, /delta_status=/);
+  assert.match(r.stdout, /could not LIST the artifacts of run 300/);
+});
+
+test('#4376 the run LISTING failing is still exit 1', () => {
+  const r = runBaseline({ FAKE_LIST_FAIL: '1' });
+  assert.equal(r.code, 1);
+  assert.doesNotMatch(r.out, /delta_status=/);
+  assert.match(r.stdout, /could not LIST previous runs/);
+});
+
+test('#4376 no prior successful run at all stays absent / exit 0', () => {
+  const r = runBaseline({ FAKE_RUNS: '' });
+  assert.equal(r.code, 0);
+  assert.match(r.out, /delta_status=absent/);
+});
+
+test('#4277 behaviour: an artifact that is listed but will not download FAILS the step', () => {
+  // The arm the text-shape tests could not see: `exit 1` -> `exit 0` on the
+  // download failure leaves this at code 0 and delta_status unset.
+  const r = runBaseline({ FAKE_RUNS: '300\n', FAKE_ARTS_300: '1', FAKE_DL_FAIL: '1' });
+  assert.equal(r.code, 1);
+  assert.doesNotMatch(r.out, /delta_status=/);
+  assert.match(r.stdout, /could not be downloaded/);
+});
+
+test('#4277 behaviour: a downloaded artifact with no eval-run.json FAILS, never evaluated', () => {
+  const r = runBaseline({ FAKE_RUNS: '300\n', FAKE_ARTS_300: '1', FAKE_DL_EMPTY: '1' });
+  assert.equal(r.code, 1);
+  assert.doesNotMatch(r.out, /delta_status=evaluated/);
+});
+
+test('#4376 the gate script renders "Delta: NOT evaluated" for unavailable, without the absent wording', () => {
+  const r = gate(['--delta-status', 'unavailable']);
+  assert.equal(r.code, 0);
+  assert.match(r.md, /Delta: NOT evaluated — none of the recent successful main runs carried a baseline artifact/);
+  assert.doesNotMatch(r.md, /no prior successful main run/, 'unavailable is not absent');
+});
+
+/* ── 4. #3857 provenance step: an HTML body is printed, and never a match ─── */
+
+function runProvenance(body, httpCode) {
+  const dir = mkdtempSync(join(tmpdir(), 'eval-prov-'));
+  const bin = join(dir, 'bin');
+  mkdirSync(bin);
+  // fake curl: write BODY to the -o file, print the http code
+  writeFileSync(
+    join(bin, 'curl'),
+    `#!/bin/bash
+while [ $# -gt 0 ]; do [ "$1" = "-o" ] && { shift; OUTF="$1"; }; shift; done
+printf '%s' "$FAKE_BODY" > "$OUTF"
+printf '%s' "$FAKE_HTTP"
+`,
+    { mode: 0o755 },
+  );
+  writeFileSync(join(dir, 'step.sh'), stepScript('Corpus provenance'));
+  const out = join(dir, 'out');
+  writeFileSync(out, '');
+  const r = spawnSync('bash', ['step.sh'], {
+    cwd: dir,
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      PATH: `${bin}${PATH_SEP}${process.env.PATH}`,
+      GITHUB_OUTPUT: out,
+      CONSOLE_URL: 'https://console.invalid',
+      INTERNAL_TOKEN: 'x',
+      CHECKOUT_COMMIT: 'abc1234',
+      FAKE_BODY: body,
+      FAKE_HTTP: httpCode,
+    },
+  });
+  return { code: r.status, stdout: r.stdout || '', out: readFileSync(out, 'utf8') };
+}
+
+test('#3857 a 200 with an HTML body prints its first 200 bytes and the state is NOT match', () => {
+  const html = `<html><head><title>EDGE-PAGE-MARKER</title></head>${'x'.repeat(400)}TAIL-BEYOND-200</html>`;
+  const r = runProvenance(html, '200');
+  assert.equal(r.code, 0);
+  assert.match(r.stdout, /UNPARSEABLE/);
+  assert.ok(r.stdout.includes('EDGE-PAGE-MARKER'), 'the leading bytes of the body must be in the log');
+  assert.ok(!r.stdout.includes('TAIL-BEYOND-200'), 'only the first 200 bytes may be printed');
+  assert.match(r.out, /^state=unresolved$/m);
+  assert.doesNotMatch(r.out, /^state=match$/m);
+});
+
+test('#3857 a JSON manifest carrying the checkout commit IS a match (positive control)', () => {
+  const r = runProvenance('{"ok":true,"corpusCommit":"abc1234"}', '200');
+  assert.match(r.out, /^state=match$/m);
+});
+
+test('#3857 on a pull_request with provenance != match the gate is report-only, not failed', () => {
+  // Structural: the gate decides REPORT_ONLY from event + PROV_STATE, and the
+  // report-only branch captures the exit status instead of letting set -e fail.
+  const gateStep = stepBlock(readFileSync(WORKFLOW, 'utf8').replace(/\r\n/g, '\n'), 'check-eval-regression');
+  assert.match(gateStep, /"pull_request" \] && \[ "\$\{PROV_STATE:-unresolved\}" != 'match' \]|'pull_request' \] && \[ "\$\{PROV_STATE:-unresolved\}" != 'match' \]/);
+  assert.match(gateStep, /set \+e\n\s*node scripts\/csa-loom\/check-eval-regression\.mjs "\$\{ARGS\[@\]\}"\n\s*GATE_RC=\$\?/);
 });
