@@ -105,6 +105,15 @@ export function evaluateExhausted({ responses, attempts, memberHosts }) {
   ];
 }
 
+/** Linear slash trim (a regex run-trim is quadratic; check-quadratic-trims). */
+function trimSlashes(s) {
+  let a = 0;
+  let b = s.length;
+  while (a < b && s[a] === '/') a++;
+  while (b > a && s[b - 1] === '/') b--;
+  return s.slice(a, b);
+}
+
 export function parseArgs(argv) {
   const out = { 'member-host': [] };
   for (let i = 0; i < argv.length; i++) {
@@ -133,7 +142,7 @@ export function parseArgs(argv) {
   const wait = Number(out['trace-wait-seconds'] ?? 600);
   if (!Number.isInteger(wait) || wait < 0 || wait > 3600) throw new MeasurementError('--trace-wait-seconds must be 0..3600', {});
   return {
-    mode: out.mode, gatewayOrigin: gw.origin, poolPath: out['pool-path'].replace(/^\/+|\/+$/g, ''), deployment: out.deployment, resourceId: out['resource-id'],
+    mode: out.mode, gatewayOrigin: gw.origin, poolPath: trimSlashes(out['pool-path']), deployment: out.deployment, resourceId: out['resource-id'],
     apiId: out['api-id'], shape, requests, memberHosts: out['member-host'], cloud, traceWaitSeconds: wait,
   };
 }
