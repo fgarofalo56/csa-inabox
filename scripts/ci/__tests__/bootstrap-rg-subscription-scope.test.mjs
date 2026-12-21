@@ -38,6 +38,7 @@ import {
   GATE_MUST_NOT_FLAG,
   PROFILE_PINS,
   checkProfilePins,
+  errexitEffect,
   runPinControls,
   PIN_MUST_FLAG,
   PIN_MUST_NOT_FLAG,
@@ -380,7 +381,7 @@ test('profile pins: every PIN_MUST_FLAG control is flagged and every PIN_MUST_NO
   // Breaks if the rule stops detecting a removed / mis-pointed / suppressed /
   // late / set +e pin, or starts flagging the intact or CRLF ${VAR} form.
   assert.deepEqual(runPinControls(), []);
-  assert.ok(PIN_MUST_FLAG.length >= 7 && PIN_MUST_NOT_FLAG.length >= 2);
+  assert.ok(PIN_MUST_FLAG.length >= 9 && PIN_MUST_NOT_FLAG.length >= 3);
   assert.deepEqual(PROFILE_PINS.map((p) => p.sub), ['ADMIN_SUB', 'DLZ_SUB']);
 });
 
@@ -402,6 +403,22 @@ test('profile pins: the real workflow is intact, and removing, re-pointing or su
   suppressed[at] = `${WEAVE_PIN} || true`;
   // Breaks if a suppressed pin passes (a failed pin would then not stop the step).
   assert.match(checkProfilePins(suppressed.join('\n')).join('\n'), /is followed by `\|\| true`/);
+});
+
+test('profile pins (#4802): set +o errexit and set +eu before the SCC pin are flagged, set -eu re-enables', () => {
+  const scc = PIN_MUST_FLAG.filter((c) => /set \+o errexit|set \+eu/.test(c.why));
+  // Breaks if either new control is dropped from the must-flag set (the guard would
+  // then regress to accepting the form without any test going red).
+  assert.equal(scc.length, 2);
+  for (const c of scc) {
+    // Breaks if the suppression match goes back to /^set\s+\+e\b/, which misses both.
+    assert.match(checkProfilePins(c.src).join('\n'), /provision-scc-labels-sidecar\.sh runs after `set \+e`/, c.why);
+  }
+  assert.equal(errexitEffect('set +o errexit'), false);
+  assert.equal(errexitEffect('set +eu'), false);
+  assert.equal(errexitEffect('set -euo pipefail'), true);
+  assert.equal(errexitEffect('set +u'), null);
+  assert.equal(errexitEffect('echo set +e'), null);
 });
 
 test('profile pins: removing the real SCC admin pin is caught', () => {

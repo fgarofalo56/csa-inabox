@@ -149,6 +149,21 @@ describe('DataProductDetailEditor', () => {
     );
   });
 
+  it('a failed read shows the error as a MessageBar with recovery links, not an empty-state claim (#4800)', async () => {
+    installFetchMock({
+      '/api/data-products/': () => ({ ok: false, error: 'Cosmos query timed out' }),
+    });
+    render(<DataProductDetailEditor item={makeItem('data-product', 'Data product')} id="p1" />);
+    // The route's own error text is shown, under the load-failure title.
+    await waitFor(() => expect(screen.getByText(/Cosmos query timed out/)).toBeInTheDocument());
+    expect(screen.getByText(/Couldn.t open this data product/)).toBeInTheDocument();
+    // Both recovery actions are real links; breaks if the surface loses them.
+    expect(screen.getByRole('link', { name: 'Browse the marketplace' })).toHaveAttribute('href', '/marketplace');
+    expect(screen.getByRole('link', { name: 'Create a data product' })).toHaveAttribute('href', '/items/data-product/new');
+    // And it is not the not-found empty state, which asserts the product is absent.
+    expect(screen.queryByText('Data product not found')).not.toBeInTheDocument();
+  });
+
   it('exposes a working Edit ribbon action (not a dead button)', async () => {
     mountWith();
     const ribbon = await screen.findByTestId('ribbon');

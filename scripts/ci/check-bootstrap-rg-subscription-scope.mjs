@@ -457,12 +457,40 @@ export function runGateControls() {
 // names the required variable, stands alone on its line (no `||`, `;`, `&&`,
 // redirection), and is not preceded by `set +e` (under which a failed pin would
 // not stop the step).
+//
+// NAMED KNOWN LIMIT (#4802): this is a line scan, not a control-flow analysis.
+// A pin inside a branch that never runs (`if false; then az account set ...; fi`)
+// is accepted, and so is one inside a function that is never called. Telling a
+// dead branch from a live one needs a shell parser; reviewers own that case.
 export const PROFILE_PINS = Object.freeze([
   Object.freeze({ script: 'scripts/csa-loom/provision-scc-labels-sidecar.sh', sub: 'ADMIN_SUB' }),
   Object.freeze({ script: 'scripts/csa-loom/bootstrap-weave-pg.sh', sub: 'DLZ_SUB' }),
 ]);
 
 const ACCOUNT_SET = /^az\s+account\s+set\s+(?:--subscription|-s)\s+("?)\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?\1(.*)$/;
+
+/**
+ * What a `set` line does to errexit: true = enables it, false = disables it,
+ * null = not a `set` line or no change. Covers `set +e`, combined flags
+ * (`set +eu`, `set -eu`) and `set +o errexit` / `set -o errexit` (#4802).
+ * A trailing `# comment` is cut so `set +e  # why` still reads.
+ */
+export function errexitEffect(line) {
+  const m = line.replace(/\s+#.*$/, '').match(/^set\s+(.*)$/);
+  if (!m) return null;
+  const toks = m[1].split(/\s+/).filter(Boolean);
+  let effect = null;
+  for (let i = 0; i < toks.length; i++) {
+    const t = toks[i];
+    if (t === '-o' || t === '+o') {
+      if (toks[i + 1] === 'errexit') effect = t === '-o';
+      i += 1;
+    } else if (/^[-+][a-zA-Z]+$/.test(t) && t.slice(1).includes('e')) {
+      effect = t[0] === '-';
+    }
+  }
+  return effect;
+}
 
 /** Fold a run block into logical lines: CRLF-normalised, `\` continuations joined, trimmed. */
 function foldRun(run) {
@@ -506,8 +534,8 @@ export function checkProfilePins(text, pins = PROFILE_PINS, job = FAILURE_GATE.j
       let setPlusE = false;
       for (let i = 0; i < callIdx; i++) {
         const l = lines[i];
-        if (/^set\s+\+e\b/.test(l)) setPlusE = true;
-        if (/^set\s+-e\b/.test(l)) setPlusE = false;
+        const eo = errexitEffect(l);
+        if (eo !== null) setPlusE = !eo;
         const m = l.match(ACCOUNT_SET);
         if (m) pinned = { sub: m[2], rest: m[3].trim(), afterSetPlusE: setPlusE };
       }
@@ -553,11 +581,14 @@ export const PIN_MUST_FLAG = [
   { why: 'the weave pin moved after the call', src: PIN_GOOD.replace('          az account set --subscription "$DLZ_SUB"\n', '').replace('            || echo "::warning::incomplete"\n', '            || echo "::warning::incomplete"\n          az account set --subscription "$DLZ_SUB"\n') },
   { why: 'the scc pin removed', src: PIN_GOOD.replace('          az account set --subscription "$ADMIN_SUB"\n', '') },
   { why: 'the scc pin placed after set +e', src: PIN_GOOD.replace('          az account set --subscription "$ADMIN_SUB"\n          set +e\n', '          set +e\n          az account set --subscription "$ADMIN_SUB"\n') },
+  { why: 'the scc pin placed after set +o errexit', src: PIN_GOOD.replace('          az account set --subscription "$ADMIN_SUB"\n          set +e\n', '          set +o errexit\n          az account set --subscription "$ADMIN_SUB"\n') },
+  { why: 'the scc pin placed after set +eu', src: PIN_GOOD.replace('          az account set --subscription "$ADMIN_SUB"\n          set +e\n', '          set +eu\n          az account set --subscription "$ADMIN_SUB"\n') },
   { why: 'the weave script no longer called anywhere', src: PIN_GOOD.replace('bash scripts/csa-loom/bootstrap-weave-pg.sh', 'echo skipped') },
 ];
 
 export const PIN_MUST_NOT_FLAG = [
   { why: 'the intact pins', src: PIN_GOOD },
+  { why: 'set +e then set -eu re-enables errexit before the pin', src: PIN_GOOD.replace('          az account set --subscription "$ADMIN_SUB"\n          set +e\n', '          set +e\n          set -eu\n          az account set --subscription "$ADMIN_SUB"\n') },
   { why: 'the intact pins, CRLF, ${VAR} form', src: PIN_GOOD.replace('"$DLZ_SUB"\n          SUB', '"${DLZ_SUB}"\n          SUB').replace(/\n/g, '\r\n') },
 ];
 
