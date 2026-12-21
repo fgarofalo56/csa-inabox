@@ -467,3 +467,110 @@ export const CONTROL_WRITE_COUNT = 9;
  * consumer passes at least those three.
  */
 export const CONTROL_VIOLATION_COUNT = 6;
+
+/**
+ * The first top-level argument of a call and the whole argument text.
+ * String / template / nesting aware, so a comma or paren inside a literal or a
+ * nested call does not end the argument early. Unbalanced input is reported as
+ * `balanced: false` and treated by callers as "could not tell".
+ *
+ * @param {string} code  comment-stripped source
+ * @param {number} open  index of the `(`
+ * @returns {{first:string, all:string, balanced:boolean}}
+ */
+function callArguments(code, open) {
+  const close = closingParen(code, open);
+  const balanced = close !== -1;
+  const all = balanced ? code.slice(open + 1, close) : code.slice(open + 1, open + 161);
+  let depth = 0;
+  let quote = null;
+  let end = all.length;
+  for (let i = 0; i < all.length; i += 1) {
+    const c = all[i];
+    if (quote) {
+      if (c === '\\') { i += 1; continue; }
+      if (c === quote) quote = null;
+      continue;
+    }
+    if (c === "'" || c === '"' || c === '`') { quote = c; continue; }
+    if (c === '(' || c === '[' || c === '{') depth += 1;
+    else if (c === ')' || c === ']' || c === '}') depth -= 1;
+    else if (c === ',' && depth === 0) { end = i; break; }
+  }
+  return { first: all.slice(0, end).trim(), all: all.trim(), balanced };
+}
+
+/**
+ * Which public stream a file-descriptor or device-path target names, or null.
+ *
+ *   1, 2                                  raw fds
+ *   process.stdout.fd / process.stderr.fd the same, spelled out
+ *   '/dev/stdout', '/dev/stderr'          device paths
+ *   '/dev/fd/1', '/proc/self/fd/2'        fd paths
+ */
+function streamOfTarget(target) {
+  const t = String(target).trim();
+  if (t === '1') return 'stdout';
+  if (t === '2') return 'stderr';
+  const proc = /^process\s*(?:\.\s*(stdout|stderr)|\[\s*['"`](stdout|stderr)['"`]\s*\])\s*\.\s*fd$/.exec(t);
+  if (proc) return proc[1] ?? proc[2];
+  const lit = /^(['"`])(.*)\1$/.exec(t);
+  if (lit) {
+    const p = lit[2];
+    if (p === '/dev/stdout') return 'stdout';
+    if (p === '/dev/stderr') return 'stderr';
+    const fdPath = /^\/(?:dev|proc\/self)\/fd\/([12])$/.exec(p);
+    if (fdPath) return fdPath[1] === '1' ? 'stdout' : 'stderr';
+  }
+  return null;
+}
+
+/**
+ * #4505 -- writes that reach a public stream by FILE DESCRIPTOR or DEVICE PATH,
+ * which none of `streamWrites`, `unboundedWrites`, `forbiddenPublishers` or
+ * `inheritedStreamSpawns` can see:
+ *
+ *     fs.writeSync(1, raw)                      fs.writeSync(process.stdout.fd, raw)
+ *     fs.writeSync(2, raw)                      fs.appendFileSync('/dev/stdout', raw)
+ *     fs.createWriteStream(null, { fd: 1 })
+ *
+ * Each reaches the public Actions log with no `process.stdout.write` in the
+ * source, so a file using one reads as a zero population everywhere else.
+ *
+ * COUNTED: `writeSync`, `writeFileSync`, `writeFile`, `appendFileSync`,
+ * `appendFile` when the FIRST argument names fd 1/2 or a stdout/stderr device
+ * path, and `createWriteStream` when its first argument is such a path or its
+ * options carry `fd: 1|2|process.std*.fd`.
+ *
+ * NOT COUNTED, by design: the same calls to an ordinary path (that is a file,
+ * not a log) and `process.stdout.write(raw)` (already counted by `streamWrites`,
+ * and counting it here would make the two enumerators double-report it).
+ *
+ * LIMIT, stated: the target must be written inline. `const FD = 1;
+ * fs.writeSync(FD, raw)` is not resolved. That direction under-counts, so it is
+ * disclosed here rather than claimed covered. An unbalanced call is reported
+ * with `balanced: false` and `stream: 'unknown'` (fails closed).
+ *
+ * @param {string} src
+ * @returns {{fn:string, stream:'stdout'|'stderr'|'unknown', line:number, balanced:boolean}[]}
+ */
+export function fdWrites(src) {
+  const code = stripComments(src);
+  const re = /(?<![\w$])(?:[A-Za-z_$][\w$]*\s*\.\s*)*(writeSync|writeFileSync|writeFile|appendFileSync|appendFile|createWriteStream)\s*\(/g;
+  const hits = [];
+  let m;
+  while ((m = re.exec(code)) !== null) {
+    const fn = m[1];
+    const open = m.index + m[0].length - 1;
+    const { first, all, balanced } = callArguments(code, open);
+    let stream = streamOfTarget(first);
+    if (stream === null && fn === 'createWriteStream') {
+      const opt = /\bfd\s*:\s*([^,}]+)/.exec(all);
+      if (opt) stream = streamOfTarget(opt[1]);
+    }
+    if (!balanced) stream = stream ?? 'unknown';
+    if (stream === null) continue;
+    hits.push({ fn, stream, line: code.slice(0, m.index).split('\n').length, balanced });
+  }
+  return hits;
+}

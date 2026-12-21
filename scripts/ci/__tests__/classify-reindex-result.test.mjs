@@ -1109,3 +1109,64 @@ test('#4498 round 16 M2 — the sourceCommit 12-char bound must redact BEFORE it
   // a property it does not check is the B2 shape one file over.
   assert.match(ok.message, /revision abcdef012345\)/, 'a genuine short sha must still render at EXACTLY 12 chars');
 });
+
+// ---------------------------------------------------------------------------
+// #4392 -- an authenticated response body must not reach the Actions log.
+//
+// The reindex POST carries `Authorization: Bearer <internal token>`. If an
+// endpoint echoes request headers into an error body (a reflecting 401/403
+// handler, a proxy error page), `firstLine(raw)` / `summarize()` would publish
+// them on a PUBLIC repo. Fixtures are built at runtime from a low-entropy seed.
+//
+// WHAT THESE TESTS CAN AND CANNOT KILL. They drive the exported classifier, which
+// redacts at TWO layers (`firstLine()` and then `redactVerdict()` over the
+// assembled message). Removing only ONE layer is an equivalent mutant at this
+// seam: the other still redacts. Both layers removed turns the redaction tests
+// below RED (mutation run recorded in the PR). The straddle tests above pin the
+// ordering inside `firstLine()` itself.
+//
+// What was NOT observed: the live 401/403 body shape of the reindex endpoint.
+// The 401/403 arm prints a fixed message and never interpolates the body, which
+// the last test below pins.
+// ---------------------------------------------------------------------------
+const TOKEN = 'tok' + 'x'.repeat(14);
+const JWT = 'eyJ' + 'a'.repeat(10) + '.' + 'b'.repeat(10) + '.' + 'c'.repeat(10);
+const ECHO = `request rejected; Authorization: Bearer ${TOKEN} and bare ${JWT}`;
+
+/** The credential-bearing values are gone, a marker is present, diagnostics survive. */
+function assertEchoRedacted(message, arm) {
+  assert.ok(!message.includes(TOKEN), `${arm}: the bearer token reached the log: ${message}`);
+  assert.ok(!message.includes(JWT), `${arm}: the bare JWT reached the log: ${message}`);
+  assert.ok(!message.includes('c'.repeat(10)), `${arm}: a JWT signature fragment survived: ${message}`);
+  assert.match(
+    message,
+    /request rejected; Authorization: Bearer \[redacted\] and bare \[redacted-jwt\]/,
+    `${arm}: redaction lost the surrounding diagnostic text`,
+  );
+}
+
+test('#4392 5xx arm: an echoed bearer token and bare JWT are redacted, diagnostics kept', () => {
+  const r = classifyReindexResult({ code: 500, body: ECHO });
+  assert.equal(r.verdict, 'fail');
+  assertEchoRedacted(r.message, '500');
+});
+
+test('#4392 unexpected-4xx arm (404): an echoed bearer token and bare JWT are redacted', () => {
+  const r = classifyReindexResult({ code: 404, body: ECHO });
+  assert.equal(r.verdict, 'fail');
+  assertEchoRedacted(r.message, '404');
+});
+
+test('#4392 summarize() path: a JSON `error` carrying the echo is redacted', () => {
+  const r = classifyReindexResult({ code: 502, body: JSON.stringify({ ok: false, backend: 'ai-search', error: ECHO }) });
+  assert.match(r.message, /backend=ai-search/, 'summarize lost its non-secret fields');
+  assertEchoRedacted(r.message, '502 JSON error');
+});
+
+test('#4392 401/403 arms never interpolate the response body', () => {
+  for (const code of [401, 403]) {
+    const r = classifyReindexResult({ code, body: ECHO });
+    assert.ok(!r.message.includes(TOKEN) && !r.message.includes(JWT), `${code}: body text reached the message`);
+    assert.match(r.message, new RegExp(`reindex rejected \\(HTTP ${code}\\)`), `${code}: the fixed diagnostic is gone`);
+  }
+});

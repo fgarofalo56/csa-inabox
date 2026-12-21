@@ -135,3 +135,65 @@ test('#4498 round 7 — a benign operational message is not damaged', () => {
     assertUntouched(s, 'an ordinary diagnostic');
   }
 });
+
+// ---------------------------------------------------------------------------
+// #4515 -- the JWT rule was quadratic.
+//
+// The input that breaks it is NOT `'eyJ' + 'A'.repeat(n)` (one start, one scan:
+// 2 ms before the fix, measured). It is `eyJ` REPEATED, where every start
+// re-scans the whole run behind it: 131 070 chars took ~11 s on the regex.
+// A 1 s ceiling is ~10x the linear cost on a slow runner and ~10x below the
+// quadratic cost, so it fails on the defect and does not flake.
+// ---------------------------------------------------------------------------
+
+function elapsedMs(fn) {
+  const t0 = process.hrtime.bigint();
+  fn();
+  return Number(process.hrtime.bigint() - t0) / 1e6;
+}
+
+test('#4515 -- repeated `eyJ` starts redact in linear time (input: `eyJ` x 43690)', () => {
+  const hostile = 'eyJ'.repeat(43690);
+  const ms = elapsedMs(() => redactSecrets(hostile));
+  assert.ok(ms < 1000, `128 KB of repeated eyJ took ${ms.toFixed(0)} ms; the regex took ~11000`);
+});
+
+test('#4515 -- eyJ-prefixed runs with short tails stay linear (input: (eyJ + 10 x A) x 9000)', () => {
+  const hostile = ('eyJ' + 'A'.repeat(10)).repeat(9000);
+  const ms = elapsedMs(() => redactSecrets(hostile));
+  assert.ok(ms < 1000, `took ${ms.toFixed(0)} ms; the regex took ~2000`);
+});
+
+test('#4515 -- a hostile prefix does not hide the JWT behind it', () => {
+  // Positive control for the skip logic: the dead-end run must not swallow a
+  // real token that follows it. A "fast" fix that skips too far fails here.
+  const jwt = 'eyJ' + 'a'.repeat(10) + '.' + 'b'.repeat(10) + '.' + 'c'.repeat(10);
+  assert.equal(redactSecrets('eyJ'.repeat(5000) + ' ' + jwt + ' tail'), 'eyJ'.repeat(5000) + ' [redacted-jwt] tail');
+});
+
+test('#4515 -- a well-formed JWT still redacts; a JWT cut mid third segment still redacts', () => {
+  const head = 'eyJ' + 'a'.repeat(10) + '.' + 'b'.repeat(10) + '.';
+  assert.equal(redactSecrets(`t=${head}${'c'.repeat(20)}!`), 't=[redacted-jwt]!');
+  // Straddle: a truncation boundary that lands inside the signature segment
+  // leaves a shorter third segment (even an empty one). A fix that required a
+  // full-length signature would publish the header and payload.
+  assert.equal(redactSecrets(`t=${head}`), 't=[redacted-jwt]');
+  assert.equal(redactSecrets(`t=${head}ccc`), 't=[redacted-jwt]');
+});
+
+test('#4515 -- the linear scan matches the old regex on a generated corpus', () => {
+  // ORACLE, deliberately a hand-kept copy of the pre-fix regex: it is the
+  // reference this replacement must agree with, so it must not be lifted from
+  // the (now regex-free) source. Inputs that any OTHER rule would touch are
+  // skipped so only the JWT rule is compared.
+  const oracle = /eyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]*/g;
+  const parts = ['eyJ', 'eyJ', 'A', 'b', '_', '-', '.', '.', ' ', 'AAAAAA', 'x'];
+  let seed = 7;
+  const next = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff);
+  for (let n = 0; n < 20000; n++) {
+    let s = '';
+    const len = 1 + (next() % 14);
+    for (let i = 0; i < len; i++) s += parts[next() % parts.length];
+    assert.equal(redactSecrets(s), s.replace(oracle, '[redacted-jwt]'), `diverged on ${JSON.stringify(s)}`);
+  }
+});

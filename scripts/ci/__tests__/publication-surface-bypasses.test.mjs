@@ -40,6 +40,7 @@ import path from 'node:path';
 
 import {
   closingParen,
+  fdWrites,
   forbiddenPublishers,
   inheritedStreamSpawns,
   streamBindings,
@@ -231,6 +232,23 @@ test('#3876 — the six real publication scripts are clean under the WIDENED enu
     // fact rather than silencing a complaint.
     ['scripts/ci/parse-reindex-poll.mjs', ['parsePollFile', 'postJobId', 'redactBodyFile'], []],
   ];
+  // #4505: the DECLARED set of raw fd / device-path writes per subject. Exact,
+  // not "zero": it is empty for all six today (measured with `fdWrites`), and a
+  // subject that gains one must declare it here with its disclosure. Keyed by
+  // path so a subject added above without a row here fails the key check.
+  const declaredFdWrites = {
+    'scripts/ci/deploy-arm-errors.mjs': [],
+    'scripts/ci/deploy-retry.mjs': [],
+    '.github/scripts/deploy-notify-failure.mjs': [],
+    'scripts/csa-loom/converge-role-assignment.mjs': [],
+    'scripts/ci/classify-reindex-result.mjs': [],
+    'scripts/ci/parse-reindex-poll.mjs': [],
+  };
+  assert.deepEqual(
+    Object.keys(declaredFdWrites).sort(),
+    subjects.map((s) => s[0]).sort(),
+    'a subject was added without a declared fd-write set (#4505)',
+  );
   let total = 0;
   for (const [rel, boundaries, declaredInherited] of subjects) {
     const file = path.resolve(root, rel);
@@ -273,6 +291,12 @@ test('#3876 — the six real publication scripts are clean under the WIDENED enu
     // declared files, and #4504 records line-based ids drifting under unrelated
     // edits; the SHAPE and the inherited slots are what carry the meaning.
     assert.deepEqual(
+      fdWrites(src).map((w) => `${w.fn} -> ${w.stream}`),
+      declaredFdWrites[rel],
+      `${rel}: a raw fd / device-path write reaches a public stream; no other enumerator here can see it (#4505). ` +
+        'Declare it above with its disclosure, or remove it',
+    );
+    assert.deepEqual(
       inheritedStreamSpawns(src).map((s) => `${s.stdio} -> ${s.inherits.join(',')}`),
       declaredInherited,
       `${rel}: the set of spawns handing a child this process's public log CHANGED. ` +
@@ -287,4 +311,75 @@ test('#3876 — the six real publication scripts are clean under the WIDENED enu
   // 15 keeps the deliberate slack a pinned count would lose (a count is only a
   // fact with the commit it was taken at attached) without being free.
   assert.ok(total >= 15, `expected >=15 real stream writes across the six scripts, found ${total}`);
+});
+
+// ── #4505 — RAW FD / DEVICE-PATH WRITES ──────────────────────────────────────
+
+test('#4505 — each raw-fd shape is counted by fdWrites, on the right stream', () => {
+  const src = crlf(
+    'fs.writeSync(1, raw);',
+    'fs.writeSync(process.stdout.fd, raw);',
+    'fs.writeSync(2, raw);',
+    "fs.appendFileSync('/dev/stdout', raw);",
+    'const s = fs.createWriteStream(null, { fd: 1 });',
+    '',
+  );
+  const writes = fdWrites(src);
+  // EXACT, not "at least": a matcher that over-counts (the ordinary-path shape
+  // below) or under-counts (any one of these five) changes this number.
+  assert.deepEqual(
+    writes.map((w) => `${w.fn}:${w.stream}`),
+    ['writeSync:stdout', 'writeSync:stdout', 'writeSync:stderr', 'appendFileSync:stdout', 'createWriteStream:stdout'],
+  );
+  assert.deepEqual(writes.map((w) => w.line), [1, 2, 3, 4, 5], 'a hit was reported at the wrong line');
+});
+
+test('#4505 — further spellings of the same surfaces are counted (no one-spelling matcher)', () => {
+  const src = crlf(
+    "fs.writeFileSync('/dev/stderr', raw);",
+    "appendFileSync('/proc/self/fd/1', raw);",
+    "fs.promises.appendFile('/dev/fd/2', raw);",
+    "fs.writeSync(process['stderr'].fd, raw);",
+    "createWriteStream('/dev/stdout');",
+    "fs.createWriteStream('', { fd: process.stderr.fd });",
+    '',
+  );
+  assert.deepEqual(
+    fdWrites(src).map((w) => w.stream),
+    ['stderr', 'stdout', 'stderr', 'stderr', 'stdout', 'stderr'],
+  );
+});
+
+test('#4505 — an ordinary-path write and process.stdout.write are NOT counted by fdWrites', () => {
+  // The two shapes the enumerator must leave alone. An enumerator that counts
+  // the ordinary-path shape would flag every script that writes a report file.
+  const src = crlf(
+    "fs.appendFileSync('out/report.txt', raw);",
+    "fs.writeFileSync(path.join(dir, 'log'), raw);",
+    "fs.createWriteStream('out/log.txt');",
+    'fs.writeSync(fd, raw);',
+    'fs.writeSync(3, raw);',
+    'process.stdout.write(raw);',
+    '',
+  );
+  assert.deepEqual(fdWrites(src), [], 'a non-stream target was counted as a public stream');
+  // Positive control for the pair: the second shape IS the other enumerator's.
+  assert.equal(streamWrites(src).length, 1, 'process.stdout.write stopped being counted by streamWrites');
+});
+
+test('#4505 — comments do not count, and an unbalanced call fails closed', () => {
+  assert.deepEqual(fdWrites(crlf('// fs.writeSync(1, raw)', '/* fs.writeSync(2, raw) */', '')), []);
+  const unbalanced = fdWrites(crlf('fs.writeSync(process.stdout.fd, a', ''));
+  assert.equal(unbalanced.length, 1, 'an unbalanced fd write was dropped instead of reported');
+  assert.equal(unbalanced[0].balanced, false);
+  // "could not tell" on an ordinary-path call is reported as unknown, not safe.
+  assert.equal(fdWrites(crlf("fs.appendFileSync('x.txt', a", ''))[0].stream, 'unknown');
+});
+
+test('#4505 — a comma inside the FIRST argument does not hide the target', () => {
+  // `fs.writeSync(pick(a, 1), raw)` has a first argument that is a call; the
+  // target is not statically 1/2, so it is not counted. The same call with a
+  // literal `1` after a nested comma must not be mis-split into target `pick(a`.
+  assert.deepEqual(fdWrites(crlf('fs.writeSync(pick(a, 1), raw);', '')), []);
+  assert.equal(fdWrites(crlf('fs.writeSync(1, pick(a, 2));', '')).length, 1);
 });
