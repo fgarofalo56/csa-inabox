@@ -128,7 +128,9 @@ test('CLI on a sandbox fixture file: exit 0 when all exist, exit 1 after one Pur
     writeFileSync(badFile, JSON.stringify(bad));
     const ok = spawnSync(process.execPath, [SCRIPT, '--fixture', okFile], { encoding: 'utf8' });
     const ko = spawnSync(process.execPath, [SCRIPT, '--fixture', badFile], { encoding: 'utf8' });
+    // Breaks (status 1 or 2) if the process exit code stops following exitCodeFor, or if the fixture path is not read.
     assert.equal(ok.status, 0, ok.stdout + ok.stderr);
+    // Breaks (status 0) if a deleted Purview-MSI assignment no longer turns the process exit non-zero.
     assert.equal(ko.status, 1, ko.stdout + ko.stderr);
     assert.match(ko.stdout, new RegExp(`MISSING purview-msi \\(${PV}\\) Storage Blob Data Reader @ ${SA.replace(/\//g, '\\/')}`));
     assert.match(ko.stdout, /3\/4 expected assignments present, 1 missing/);
@@ -139,6 +141,7 @@ test('CLI on a sandbox fixture file: exit 0 when all exist, exit 1 after one Pur
 
 test('CLI without --fixture and without --cloud is UNKNOWN (exit 2), not a pass', () => {
   const r = spawnSync(process.execPath, [SCRIPT], { encoding: 'utf8' });
+  // Breaks (status 0) if a run with no inputs is ever allowed to report success.
   assert.equal(r.status, 2);
   assert.match(r.stderr, /UNKNOWN: --cloud must be one of/);
 });

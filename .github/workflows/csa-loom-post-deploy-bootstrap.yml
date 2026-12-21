@@ -928,15 +928,15 @@ jobs:
           ACCT="${PURVIEW_ACCOUNT_PIN:-}"
           if [ -z "$ACCT" ]; then
             ACCT="$(az resource list --subscription "$ADMIN_SUB" -g "$ADMIN_RG" --resource-type Microsoft.Purview/accounts \
-              --query "[?starts_with(name,'purview-csa-loom')].name | [0]" -o tsv)" || { echo "::error::Could not list Purview accounts in $ADMIN_RG"; exit 1; }
+              --query "[?starts_with(name,'purview-csa-loom')].name | [0]" -o tsv)" || { echo "FAILED: Could not list Purview accounts in $ADMIN_RG"; exit 1; }
           fi
           if [ -z "$ACCT" ]; then
             ALL="$(az graph query -q "resources | where type =~ 'microsoft.purview/accounts' | project name" --query "data[].name" -o tsv)" \
-              || { echo "::error::Resource Graph query for Purview accounts failed"; exit 1; }
+              || { echo "FAILED: Resource Graph query for Purview accounts failed"; exit 1; }
             N="$(printf '%s\n' "$ALL" | grep -c .)"
             if [ "$N" = 1 ]; then ACCT="$ALL"; fi
             if [ "$N" -gt 1 ]; then
-              echo "::error::$N Purview accounts are visible and none is the Loom account. Set repo var LOOM_PURVIEW_ACCOUNT (Commercial) or deploy with a single account; not guessing which one scans should use."
+              echo "FAILED: $N Purview accounts are visible and none is the Loom account. Set repo var LOOM_PURVIEW_ACCOUNT (Commercial) or deploy with a single account; not guessing which one scans should use."
               exit 1
             fi
           fi
@@ -947,25 +947,33 @@ jobs:
           echo "Purview account: $ACCT"
           echo "PURVIEW_SCAN_ACCOUNT=$ACCT" >> "$GITHUB_ENV"
           PV_ID="$(az graph query -q "resources | where type =~ 'microsoft.purview/accounts' and name =~ '$ACCT' | project id" --query "data[0].id" -o tsv)" \
-            || { echo "::error::Could not resolve the resource id of Purview account $ACCT"; exit 1; }
-          [ -n "$PV_ID" ] && [ "$PV_ID" != None ] || { echo "::error::Purview account $ACCT is not visible to Resource Graph"; exit 1; }
+            || { echo "FAILED: Could not resolve the resource id of Purview account $ACCT"; exit 1; }
+          [ -n "$PV_ID" ] && [ "$PV_ID" != None ] || { echo "FAILED: Purview account $ACCT is not visible to Resource Graph"; exit 1; }
           PV_PRINCIPAL="$(az resource show --ids "$PV_ID" --query identity.principalId -o tsv)" \
-            || { echo "::error::Could not read Purview account identity"; exit 1; }
-          [ -n "$PV_PRINCIPAL" ] && [ "$PV_PRINCIPAL" != None ] || { echo "::error::Purview account $ACCT has no system-assigned identity, so scans cannot authenticate to any source. Enable it, then re-run."; exit 1; }
+            || { echo "FAILED: Could not read Purview account identity"; exit 1; }
+          [ -n "$PV_PRINCIPAL" ] && [ "$PV_PRINCIPAL" != None ] || { echo "FAILED: Purview account $ACCT has no system-assigned identity, so scans cannot authenticate to any source. Enable it, then re-run."; exit 1; }
           # 2. Targets: the lake storage account in the DLZ RG and the Loom ADX cluster in the admin RG.
-          STG_ID="$(az storage account list --subscription "$DLZ_SUB" -g "$DLZ_RG" \
-            --query "[?starts_with(name,'saloomdefault') || contains(name,'lake') || contains(name,'adls')].id | [0]" -o tsv)" \
-            || { echo "::error::Could not list storage accounts in $DLZ_RG"; exit 1; }
+          # DLZ_RG is empty when discovery found no landing zone for this boundary; `-g ""` would
+          # fail the listing, so skip the storage half with a warning that says why (the ADX half
+          # and the Console/Purview checks still run).
+          STG_ID=""
+          if [ -n "${DLZ_RG:-}" ]; then
+            STG_ID="$(az storage account list --subscription "$DLZ_SUB" -g "$DLZ_RG" \
+              --query "[?starts_with(name,'saloomdefault') || contains(name,'lake') || contains(name,'adls')].id | [0]" -o tsv)" \
+              || { echo "FAILED: Could not list storage accounts in $DLZ_RG"; exit 1; }
+          else
+            echo "::warning::DLZ_RG is empty (no Data Landing Zone resolved for this boundary), so the lake storage scan grants were skipped."
+          fi
           ADX_ID="$(az resource list --subscription "$ADMIN_SUB" -g "$ADMIN_RG" --resource-type Microsoft.Kusto/clusters \
             --query "[?starts_with(name,'adx-csa-loom')].id | [0]" -o tsv)" \
-            || { echo "::error::Could not list ADX clusters in $ADMIN_RG"; exit 1; }
+            || { echo "FAILED: Could not list ADX clusters in $ADMIN_RG"; exit 1; }
           [ "$STG_ID" = None ] && STG_ID=""
           [ "$ADX_ID" = None ] && ADX_ID=""
           ensure_arm_role() {   # principal role scope label
             local out rc
             out="$(az role assignment create --assignee-object-id "$1" --assignee-principal-type ServicePrincipal --role "$2" --scope "$3" -o none 2>&1)"; rc=$?
             if [ "$rc" -ne 0 ] && ! printf '%s' "$out" | grep -qi 'already exists'; then
-              echo "::error::Could not grant '$2' to $4 on ${3##*/}: $out"; FAIL=1
+              echo "FAILED: Could not grant '$2' to $4 on ${3##*/}: $out"; FAIL=1
             else
               echo "ok: $4 holds '$2' on ${3##*/}"
             fi
@@ -980,13 +988,15 @@ jobs:
           fi
           if [ -n "$ADX_ID" ]; then
             ensure_arm_role "$CONSOLE_UAMI_PRINCIPAL" "Reader" "$ADX_ID" "Console UAMI"
-            ARM="$(az cloud show --query endpoints.resourceManager -o tsv)" || { echo "::error::Could not read the ARM endpoint"; exit 1; }
+            ARM="$(az cloud show --query endpoints.resourceManager -o tsv)" || { echo "FAILED: Could not read the ARM endpoint"; exit 1; }
             ARM="${ARM%/}"
             # Same name as the bicep resource, so a later bicep deploy updates this in place.
-            az rest --method put --url "${ARM}${ADX_ID}/principalAssignments/purview-msi-alldatabasesviewer?api-version=2024-04-13" \
-              --body "{\"properties\":{\"principalId\":\"$PV_PRINCIPAL\",\"principalType\":\"App\",\"role\":\"AllDatabasesViewer\"}}" -o none \
-              && echo "ok: Purview MSI holds AllDatabasesViewer on ${ADX_ID##*/}" \
-              || { echo "::error::Could not grant AllDatabasesViewer to the Purview MSI on ${ADX_ID##*/} (the deploy identity needs Contributor on the cluster)"; FAIL=1; }
+            if az rest --method put --url "${ARM}${ADX_ID}/principalAssignments/purview-msi-alldatabasesviewer?api-version=2024-04-13" \
+              --body "{\"properties\":{\"principalId\":\"$PV_PRINCIPAL\",\"principalType\":\"App\",\"role\":\"AllDatabasesViewer\"}}" -o none; then
+              echo "ok: Purview MSI holds AllDatabasesViewer on ${ADX_ID##*/}"
+            else
+              echo "FAILED: Could not grant AllDatabasesViewer to the Purview MSI on ${ADX_ID##*/} (the deploy identity needs Contributor on the cluster)"; FAIL=1
+            fi
             ADX_NAME="${ADX_ID##*/}"
           else
             echo "::warning::No Loom ADX cluster found in $ADMIN_RG: no ADX scan grants made."
@@ -998,7 +1008,7 @@ jobs:
             exit "$FAIL"
           fi
           SUBS="$ADMIN_SUB"; [ "$DLZ_SUB" != "$ADMIN_SUB" ] && SUBS="$ADMIN_SUB,$DLZ_SUB"
-          node scripts/measure/governance-permissions.mjs --cloud "$(printf '%s' "$BOUNDARY" | tr 'A-Z' 'a-z')" \
+          node scripts/measure/governance-permissions.mjs --cloud "$(printf '%s' "$BOUNDARY" | tr '[:upper:]' '[:lower:]')" \
             --subscriptions "$SUBS" --purview-account "$ACCT" --console-principal "$CONSOLE_UAMI_PRINCIPAL" \
             --storage-accounts "$STG_NAME" --adx-clusters "$ADX_NAME" || FAIL=1
           exit "$FAIL"
@@ -1474,7 +1484,7 @@ jobs:
             *) SQL_AUD="https://database.windows.net" ;;
           esac
           TOKEN="$(az account get-access-token --resource "$SQL_AUD" --query accessToken -o tsv)" \
-            || { echo "::error::Could not get a SQL access token"; exit 1; }
+            || { echo "FAILED: Could not get a SQL access token"; exit 1; }
           P="$PURVIEW_SCAN_ACCOUNT"
           FAIL=0
           POOL="${LOOM_SYNAPSE_DEDICATED_POOL:-loompool}"
@@ -1484,12 +1494,12 @@ jobs:
           IF IS_ROLEMEMBER('db_datareader','$P') = 0
             EXEC sp_addrolemember 'db_datareader', '$P';
           GRANT VIEW DEFINITION TO [$P];
-          " || { echo "::error::Could not grant the Purview MSI db_datareader + VIEW DEFINITION on dedicated pool '$POOL' (pool must be resumed; the deploy identity must be Synapse SQL admin)."; FAIL=1; }
+          " || { echo "FAILED: Could not grant the Purview MSI db_datareader + VIEW DEFINITION on dedicated pool '$POOL' (pool must be resumed; the deploy identity must be Synapse SQL admin)."; FAIL=1; }
           ONDEMAND="$SYNAPSE_WS-ondemand.$SQL_SUFFIX"
           sqlcmd -S "$ONDEMAND" -d master -G -P "$TOKEN" -I -b -Q "
           IF NOT EXISTS (SELECT 1 FROM sys.server_principals WHERE name = '$P')
             CREATE LOGIN [$P] FROM EXTERNAL PROVIDER;
-          " || { echo "::error::Could not create the serverless master login for the Purview MSI."; FAIL=1; }
+          " || { echo "FAILED: Could not create the serverless master login for the Purview MSI."; FAIL=1; }
           DBS="$(sqlcmd -S "$ONDEMAND" -d master -G -P "$TOKEN" -h -1 -W -Q "SET NOCOUNT ON; SELECT name FROM sys.databases WHERE database_id > 4 AND name <> 'master';" | grep -vE '^\s*$' || true)"
           for DB in $DBS; do
             sqlcmd -S "$ONDEMAND" -d "$DB" -G -P "$TOKEN" -I -b -Q "
@@ -1498,7 +1508,7 @@ jobs:
             IF IS_ROLEMEMBER('db_datareader','$P') = 0
               EXEC sp_addrolemember 'db_datareader', '$P';
             GRANT VIEW DEFINITION TO [$P];
-            " || { echo "::error::Could not grant the Purview MSI read access on serverless DB '$DB'."; FAIL=1; }
+            " || { echo "FAILED: Could not grant the Purview MSI read access on serverless DB '$DB'."; FAIL=1; }
           done
           [ -n "$DBS" ] || echo "No serverless user databases yet (created on first item): master login is sufficient for now; re-run after the first warehouse is created."
           exit "$FAIL"

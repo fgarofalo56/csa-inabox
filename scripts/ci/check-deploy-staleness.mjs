@@ -198,6 +198,8 @@ export const WATCHED = [
       // #2929 — the bootstrap refreshes the `loom-docs` Copilot index through
       // this shared driver, so a change to it changes what the bootstrap does.
       'scripts/ci/reindex-loom-docs.sh',
+      // Governance W3: the bootstrap reads the Purview scan grants back through this script.
+      'scripts/measure/governance-permissions.mjs',
       'scripts/csa-loom/ensure-vpn-dns-resolver.sh',
       'scripts/csa-loom/fix-synapse-spark-storage-access.sh',
       'scripts/csa-loom/grant-console-rbac.sh',
