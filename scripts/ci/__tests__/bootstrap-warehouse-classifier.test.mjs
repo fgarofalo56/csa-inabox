@@ -91,6 +91,13 @@ function lift() {
       assert.equal(m[1], 'synapse_rbac_grant', `gate env ${k} reads step '${m[1]}'`);
       continue;
     }
+    // Governance W3 scan-grant steps are the gate's third and fourth gated steps. Same rule as
+    // SYN_OUTCOME: each must read ONLY its own step, and neither is part of the warehouse model.
+    const OTHER_GATED = { GOVPERM_OUTCOME: 'governance_permissions', PVSQL_OUTCOME: 'purview_synapse_sql_grant' };
+    if (Object.hasOwn(OTHER_GATED, k)) {
+      assert.equal(m[1], OTHER_GATED[k], `gate env ${k} reads step '${m[1]}', not '${OTHER_GATED[k]}'`);
+      continue;
+    }
     assert.equal(m[1], STEP_ID, `gate env ${k} reads step '${m[1]}', not '${STEP_ID}'`);
     envMap[k] = m[3] ? { output: m[3] } : { outcome: true };
   }

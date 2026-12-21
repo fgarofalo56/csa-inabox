@@ -6,7 +6,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.47.16.16243",
-      "templateHash": "6900213851389360862"
+      "templateHash": "5628862740154284338"
     }
   },
   "definitions": {
@@ -2756,7 +2756,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.47.16.16243",
-              "templateHash": "7617232610047891986"
+              "templateHash": "362964232784076649"
             }
           },
           "definitions": {
@@ -15857,6 +15857,95 @@
                 "identity"
               ]
             },
+            "purviewScanGrantsLake": {
+              "condition": "[and(and(parameters('purviewEnabled'), not(parameters('skipRoleGrants'))), variables('loomStorageGrantable'))]",
+              "type": "Microsoft.Resources/deployments",
+              "apiVersion": "2025-04-01",
+              "name": "purview-scan-grants-lake",
+              "resourceGroup": "[variables('loomStorageRg')]",
+              "properties": {
+                "expressionEvaluationOptions": {
+                  "scope": "inner"
+                },
+                "mode": "Incremental",
+                "parameters": {
+                  "purviewPrincipalId": {
+                    "value": "[reference('catalog').outputs.purviewPrincipalId.value]"
+                  },
+                  "consolePrincipalId": {
+                    "value": "[reference('identity').outputs.uamiConsolePrincipalId.value]"
+                  },
+                  "storageAccountName": {
+                    "value": "[parameters('loomStorageAccount')]"
+                  },
+                  "skipRoleGrants": {
+                    "value": "[parameters('skipRoleGrants')]"
+                  }
+                },
+                "template": {
+                  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+                  "contentVersion": "1.0.0.0",
+                  "metadata": {
+                    "_generator": {
+                      "name": "bicep",
+                      "version": "0.47.16.16243",
+                      "templateHash": "11706882766287481497"
+                    }
+                  },
+                  "parameters": {
+                    "purviewPrincipalId": {
+                      "type": "string",
+                      "defaultValue": ""
+                    },
+                    "consolePrincipalId": {
+                      "type": "string",
+                      "defaultValue": ""
+                    },
+                    "storageAccountName": {
+                      "type": "string"
+                    },
+                    "skipRoleGrants": {
+                      "type": "bool",
+                      "defaultValue": false
+                    }
+                  },
+                  "variables": {
+                    "storageBlobDataReaderRoleId": "2a2b9908-6ea1-4ae2-8e65-a410df84e7d1",
+                    "readerRoleId": "acdd72a7-3385-48ef-bd42-f606fba81ae7"
+                  },
+                  "resources": [
+                    {
+                      "condition": "[and(not(parameters('skipRoleGrants')), not(empty(parameters('purviewPrincipalId'))))]",
+                      "type": "Microsoft.Authorization/roleAssignments",
+                      "apiVersion": "2022-04-01",
+                      "scope": "[resourceId('Microsoft.Storage/storageAccounts', parameters('storageAccountName'))]",
+                      "name": "[guid(resourceId('Microsoft.Storage/storageAccounts', parameters('storageAccountName')), parameters('purviewPrincipalId'), variables('storageBlobDataReaderRoleId'), 'purview-scan-grants')]",
+                      "properties": {
+                        "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('storageBlobDataReaderRoleId'))]",
+                        "principalId": "[parameters('purviewPrincipalId')]",
+                        "principalType": "ServicePrincipal"
+                      }
+                    },
+                    {
+                      "condition": "[and(not(parameters('skipRoleGrants')), not(empty(parameters('consolePrincipalId'))))]",
+                      "type": "Microsoft.Authorization/roleAssignments",
+                      "apiVersion": "2022-04-01",
+                      "scope": "[resourceId('Microsoft.Storage/storageAccounts', parameters('storageAccountName'))]",
+                      "name": "[guid(resourceId('Microsoft.Storage/storageAccounts', parameters('storageAccountName')), parameters('consolePrincipalId'), variables('readerRoleId'), 'purview-scan-grants')]",
+                      "properties": {
+                        "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('readerRoleId'))]",
+                        "principalId": "[parameters('consolePrincipalId')]",
+                        "principalType": "ServicePrincipal"
+                      }
+                    }
+                  ]
+                }
+              },
+              "dependsOn": [
+                "catalog",
+                "identity"
+              ]
+            },
             "azureConnectionsRbac": {
               "condition": "[and(not(parameters('skipRoleGrants')), variables('loomStorageGrantable'))]",
               "type": "Microsoft.Resources/deployments",
@@ -16439,7 +16528,7 @@
                     "_generator": {
                       "name": "bicep",
                       "version": "0.47.16.16243",
-                      "templateHash": "7537747232522570172"
+                      "templateHash": "10290659348296632716"
                     }
                   },
                   "parameters": {
@@ -16951,6 +17040,10 @@
                     "purviewAccountName": {
                       "type": "string",
                       "value": "[if(parameters('purviewEnabled'), variables('purviewAccountName'), '')]"
+                    },
+                    "purviewPrincipalId": {
+                      "type": "string",
+                      "value": "[if(parameters('purviewEnabled'), reference(resourceId('Microsoft.Purview/accounts', variables('purviewAccountName')), '2024-04-01-preview', 'full').identity.principalId, '')]"
                     },
                     "purviewEndpoint": {
                       "type": "string",

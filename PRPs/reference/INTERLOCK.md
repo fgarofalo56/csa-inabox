@@ -31,6 +31,7 @@ table below in the same PR. A PR that finds the slot held rebases its non-bicep 
 | feat/lhds-5555-dicom-flag | W03a-dicom-core-a (W3-4 #5555) | 2026-12-02 | 2026-12-03 (#5609 merged `a5d7f23f9`) |
 | fix/5627-aks-engine-user-pool | W01b-close-deploy-receipts (#5627 AKS engine pool) | 2026-12-03 | 2026-12-03 (#5630 merged `b9324722b`; slot free) |
 | fix/5627-engines-pool-child-resource | W01b-close-deploy-receipts (#5627 engines pool child resource) | 2026-12-03 | |
+| feat/gov-w3-permissions-infra | gov-W3-permissions-infra | 2026-12-21 | |
 
 Rationale: `main.bicep`, `admin-plane/main.bicep`, `apim.bicep`, `health.bicep` (~279 KB) and the seven `params/*.bicepparam` files are
 co-edited by five programs, and `main.json` has an ARM size ceiling (measure it with `git cat-file -s` at the ref; never quote a number).

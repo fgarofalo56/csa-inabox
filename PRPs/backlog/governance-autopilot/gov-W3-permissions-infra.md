@@ -99,8 +99,8 @@ Read PRPs/backlog/governance-autopilot/PRP.md, DESIGN.md s5.6/s6.3, W0-RECEIPT.m
 ## Execution state
 | Item | Status | Branch | Model | Evidence | Updated |
 |------|--------|--------|-------|----------|---------|
-| W3-1 purview-scan-grants.bicep + catalog wiring | todo | | sonnet | | |
-| W3-2 params all boundaries | todo | | sonnet | | |
-| W3-3 bootstrap grant steps | todo | | sonnet | | |
-| W3-4 governance-permissions.mjs read-back | todo | | sonnet | | |
-| W3-5 What-If receipts Commercial + GCC-High | todo | | sonnet | | |
+| W3-1 purview-scan-grants.bicep + catalog wiring | code done, merged-not-deployed pending | feat/gov-w3-permissions-infra | sonnet | az bicep build rc 0 (module, catalog, admin-plane, main); main.json regenerated 4179977 B vs 4165453 B at origin/main (ceiling 4194304) | 2026-12-21 |
+| W3-2 params all boundaries | no param change needed | feat/gov-w3-permissions-infra | sonnet | modules key off existing purviewEnabled; all 8 bicepparam files compile; gcc-high/il5/dod have purviewEnabled=false so bicep emits nothing and the bootstrap step covers a reused account | 2026-12-21 |
+| W3-3 bootstrap grant steps | code done | feat/gov-w3-permissions-infra | sonnet | ARM+ADX step (ADX grants are bootstrap-only, bicep invocation dropped for main.json headroom) with read-back, Synapse SQL step (opt-in window), both wired into the failure gate | 2026-12-21 |
+| W3-4 governance-permissions.mjs read-back | done | feat/gov-w3-permissions-infra | sonnet | node --test scripts/measure/governance-permissions.test.mjs 10/10; 8 mutation arms RED in a sandbox copy | 2026-12-21 |
+| W3-5 What-If receipts Commercial + GCC-High | owed | | sonnet | needs an Actions What-If run per boundary; not dispatched from this lane | 2026-12-21 |
