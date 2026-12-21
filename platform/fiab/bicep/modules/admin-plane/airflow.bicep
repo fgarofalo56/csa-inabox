@@ -67,10 +67,21 @@ param airflowImage string = 'apache/airflow:2.10.5-python3.12'
 // public pull on a deploy path).
 var airflowImageRef = '${acrLoginServer}/${airflowImage}'
 
+// REVISION FORCING. Container Apps resolves a secret into a replica's environment
+// when the replica STARTS; writing a new secret value does not replace a running
+// revision. When the database password changed in one apply but the app template
+// did not, the running revision kept the old value and retried it against the
+// server until someone restarted it. This marker is a short, non-reversible
+// digest of the password placed in the container env, so ANY password change
+// changes the template, and the app moves to a new revision in the same apply.
+// Truncated to 8 characters: enough to notice a change, not enough to be a
+// useful oracle for the password.
+var credentialFingerprint = take(uniqueString(adminPassword, 'loom-airflow-pg-credential-v1'), 8)
+
 @description('Airflow admin (and REST Basic-auth) username the Console authenticates as.')
 param adminUsername string = 'loom'
 
-@description('Airflow admin + Postgres password. UNPREDICTABLE — derived by the orchestrator from loomGeneratedSecretSeed (newGuid()), never guid(rg.id, <const>). Marked @secure() so it never lands in deployment output/logs.')
+// Password: stable across redeploys (derived from loomInternalToken by the orchestrator); a change is folded into the pod template via credentialFingerprint.
 @secure()
 param adminPassword string
 
@@ -123,8 +134,11 @@ var dagsStorageLink = 'airflowdags'
 var logsStorageLink = 'airflowlogs'
 
 // ── Metadata DB: Azure Database for PostgreSQL Flexible Server ────────────────
-@description('Deny public network access (publicNetworkAccess=Disabled) — reachable only over a private endpoint / VNet path. Hardened default true. The orchestrator passes false in topologies with no private-endpoint wiring for this service, keeping it reachable over Entra-only public access until a private endpoint is added. Derivation mirrors admin-plane/ai-foundry.bicep.')
+// true = private endpoint + public access Disabled; needs privateEndpointsSubnetId + postgresPrivateDnsZoneId.
 param privateEndpointsEnabled bool = true
+
+// The hub's single privatelink.postgres zone (never created here; see ZONE-COLLISION CONTRACT in admin-plane/main.bicep).
+param postgresPrivateDnsZoneId string = ''
 
 var effectivePublicNetworkAccess = privateEndpointsEnabled ? 'Disabled' : 'Enabled'
 
@@ -164,16 +178,51 @@ resource pg 'Microsoft.DBforPostgreSQL/flexibleServers@2024-08-01' = {
   }
 }
 
-// Allow Azure-internal services (the CAE's egress) to reach the server. Entra is
-// off here (password auth), so the metadata DB is gated by the strong seed-derived
-// password + TLS (sslmode=require). start==end==0.0.0.0 is the Azure-services
-// special case, NOT anonymous internet access.
+// Allow Azure-internal services (the CAE's egress) to reach the server. Declared
+// only on the public-access path (privateEndpointsEnabled=false). When private the
+// server has public access Disabled and this rule is not declared. An incremental
+// deploy never deletes a rule an earlier deploy created, so on a server that
+// predates the private endpoint the old rule stays, inert while public access is
+// Disabled.
 resource pgFwAzure 'Microsoft.DBforPostgreSQL/flexibleServers/firewallRules@2024-08-01' = if (!privateEndpointsEnabled) {
   parent: pg
   name: 'AllowAllAzureServicesAndResourcesWithinAzureIps'
   properties: {
     startIpAddress: '0.0.0.0'
     endIpAddress: '0.0.0.0'
+  }
+}
+
+// Private endpoint for the metadata DB: same shape as the DuckLake catalog store
+// (data-plane/ducklake-catalog-postgres.bicep). An existing public-access flexible
+// server takes a private endpoint in place, with no recreate.
+var pgPrivateActive = privateEndpointsEnabled && !empty(privateEndpointsSubnetId) && !empty(postgresPrivateDnsZoneId)
+
+resource pgPe 'Microsoft.Network/privateEndpoints@2024-05-01' = if (pgPrivateActive) {
+  name: 'pe-${pgServerName}'
+  location: location
+  tags: complianceTags
+  properties: {
+    subnet: { id: privateEndpointsSubnetId }
+    privateLinkServiceConnections: [
+      {
+        name: 'loom-airflow-pg'
+        properties: {
+          privateLinkServiceId: pg.id
+          groupIds: ['postgresqlServer']
+        }
+      }
+    ]
+  }
+}
+
+resource pgPeDnsGroup 'Microsoft.Network/privateEndpoints/privateDnsZoneGroups@2024-05-01' = if (pgPrivateActive) {
+  parent: pgPe
+  name: 'default'
+  properties: {
+    privateDnsZoneConfigs: [
+      { name: 'postgres-zone', properties: { privateDnsZoneId: postgresPrivateDnsZoneId } }
+    ]
   }
 }
 
@@ -415,6 +464,8 @@ var airflowSharedEnv = [
   // Managed identity for in-DAG Azure operators (Storage/ADF/etc.).
   { name: 'AZURE_CLIENT_ID', value: uamiClientId }
   { name: 'APPLICATIONINSIGHTS_CONNECTION_STRING', value: appInsightsConnectionString }
+  // Template-visible digest of the DB credential: a password change replaces the revision.
+  { name: 'LOOM_PG_CREDENTIAL_FINGERPRINT', value: credentialFingerprint }
 ]
 
 var airflowVolumes = [
@@ -432,6 +483,10 @@ resource airflow 'Microsoft.App/containerApps@2025-02-02-preview' = {
   name: 'loom-airflow'
   location: location
   tags: complianceTags
+  // The private path must resolve before the first replica starts.
+  dependsOn: [
+    pgPeDnsGroup
+  ]
   identity: {
     type: 'UserAssigned'
     userAssignedIdentities: {
