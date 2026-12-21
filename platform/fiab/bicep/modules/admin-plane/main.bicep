@@ -4333,6 +4333,27 @@ module labelRbacGrants 'label-rbac-grants.bicep' = if (!skipRoleGrants && loomSt
   }
 }
 
+// Governance autopilot W3 (DESIGN s5.6) — Purview account MSI scan grants as
+// infrastructure. Storage Blob Data Reader for the Purview MSI on the lake
+// account (account scope, read-only, condition-free: survives the per-workspace
+// spark-identity ABAC narrowing) plus Reader for the Console UAMI so the
+// source-readiness check can name the missing role. Only when THIS template
+// deploys Purview (purviewEnabled): a reused tenant Purview (GCC-High) has no
+// principal here, and the post-deploy bootstrap step resolves that account and
+// grants by CLI. Same `loomStorageGrantable` gate as labelRbacGrants above, so a
+// cross-subscription lake is skipped here and covered by the bootstrap step. ADX grants
+// come from the bootstrap step only (a second module invocation cost ~7 KB of main.json).
+module purviewScanGrantsLake 'purview-scan-grants.bicep' = if (purviewEnabled && !skipRoleGrants && loomStorageGrantable) {
+  name: 'purview-scan-grants-lake'
+  scope: resourceGroup(loomStorageRg)
+  params: {
+    purviewPrincipalId: catalog.outputs.purviewPrincipalId
+    consolePrincipalId: identity.outputs.uamiConsolePrincipalId
+    storageAccountName: loomStorageAccount
+    skipRoleGrants: skipRoleGrants
+  }
+}
+
 // F16 Azure Connections — grant the Console UAMI Storage Blob Data Contributor
 // on the DLZ ADLS account + Log Analytics Contributor on the LAW so a
 // workspace's "Azure connections" bindings are fully functional (dataflow

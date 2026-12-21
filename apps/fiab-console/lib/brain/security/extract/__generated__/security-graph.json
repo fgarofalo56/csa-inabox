@@ -24900,7 +24900,7 @@
             "declaredSinkCount": 32,
             "sinks": [
               {
-                "id": "console:member:2248",
+                "id": "console:member:2253",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -24910,7 +24910,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:2252",
+                "id": "console:member:2257",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -24920,7 +24920,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:2259",
+                "id": "console:member:2264",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -24930,7 +24930,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:2267",
+                "id": "console:member:2272",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -24940,7 +24940,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:2268",
+                "id": "console:member:2273",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -24950,7 +24950,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:2270",
+                "id": "console:member:2275",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -24960,37 +24960,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:2276",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:2289",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:2292",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:2293",
+                "id": "console:member:2281",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -25010,6 +24980,26 @@
                 "childProvenRedacting": null
               },
               {
+                "id": "console:member:2297",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:2298",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
                 "id": "console:member:2299",
                 "surface": "console",
                 "accessPath": "member",
@@ -25020,7 +25010,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:2302",
+                "id": "console:member:2304",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -25030,7 +25020,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:2303",
+                "id": "console:member:2307",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -25050,7 +25040,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:2309",
+                "id": "console:member:2313",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -25060,7 +25050,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:2310",
+                "id": "console:member:2314",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -25080,7 +25070,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:2317",
+                "id": "console:member:2320",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -25090,7 +25080,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:2318",
+                "id": "console:member:2322",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -25100,7 +25090,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:2319",
+                "id": "console:member:2323",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -25111,36 +25101,6 @@
               },
               {
                 "id": "console:member:2324",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:2326",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:2327",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:2328",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -25200,7 +25160,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:2335",
+                "id": "console:member:2336",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -25210,7 +25170,47 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:2336",
+                "id": "console:member:2337",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:2338",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:2339",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:2340",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:2341",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -49016,6 +49016,49 @@
           }
         },
         {
+          "id": "sec:publication:scripts/measure/governance-permissions.mjs#module",
+          "kind": "publication",
+          "provenance": "declared",
+          "label": "scripts/measure/governance-permissions.mjs",
+          "facet": {
+            "kind": "publication",
+            "module": "scripts/measure/governance-permissions.mjs",
+            "declaredSinkCount": 3,
+            "sinks": [
+              {
+                "id": "console:member:191",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:192",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:195",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              }
+            ]
+          }
+        },
+        {
           "id": "sec:publication:scripts/measure/governance-purview-dataplane.mjs#module",
           "kind": "publication",
           "provenance": "declared",
@@ -56123,6 +56166,11 @@
           "reason": "repository tooling — run by a developer or by CI, never by a deployed Loom service."
         },
         {
+          "nodeId": "sec:publication:scripts/measure/governance-permissions.mjs#module",
+          "codeModuleId": "code:scripts/measure/governance-permissions.mjs",
+          "reason": "repository tooling — run by a developer or by CI, never by a deployed Loom service."
+        },
+        {
           "nodeId": "sec:publication:scripts/measure/governance-purview-dataplane.mjs#module",
           "codeModuleId": "code:scripts/measure/governance-purview-dataplane.mjs",
           "reason": "repository tooling — run by a developer or by CI, never by a deployed Loom service."
@@ -57444,6 +57492,10 @@
         {
           "subject": "scripts/measure/governance-cost.mjs",
           "reason": "module declares no PUBLICATION-SINKS marker, so C4's declared-count drift check is INERT for it (declaredSinkCount is set to the observed 1). Recorded so the inertness is countable rather than invisible — a check that cannot fail must not be mistaken for a check that passed."
+        },
+        {
+          "subject": "scripts/measure/governance-permissions.mjs",
+          "reason": "module declares no PUBLICATION-SINKS marker, so C4's declared-count drift check is INERT for it (declaredSinkCount is set to the observed 3). Recorded so the inertness is countable rather than invisible — a check that cannot fail must not be mistaken for a check that passed."
         },
         {
           "subject": "scripts/measure/governance-purview-dataplane.mjs",
