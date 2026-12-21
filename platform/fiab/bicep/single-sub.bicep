@@ -977,4 +977,3 @@ module dpPolicy 'modules/deploy-planner/policy-assignment.bicep' = if (policyEna
   name: 'dp-policy'
   scope: subscription()
 }
-
