@@ -1202,6 +1202,13 @@ jobs:
               --step "az containerapp update ($app)" \
               --artifact "$GITHUB_WORKSPACE/deploy-failure.json" \
               -- az containerapp update -g "$RG" -n "$app" --image "$ACR/$app:$ROLL_TAG" --revision-suffix "$SUFFIX" -o none
+            # #5876: the update above mints a revision with no scale trigger, which
+            # leaves ONE replica running. A dormant app (hold-dormant-apps.mjs
+            # DORMANT_APPS, e.g. loom-mirroring) is stopped and read back as Stopped
+            # with zero replicas, or this step fails: no continue-on-error.
+            if node scripts/ci/hold-dormant-apps.mjs --is-dormant "$app"; then
+              node scripts/ci/hold-dormant-apps.mjs --hold --rg "$RG" --app "$app"
+            fi
             echo "::endgroup::"
           done
           CONSOLE_FQDN=$(az containerapp show -g "$RG" -n loom-console --query "properties.configuration.ingress.fqdn" -o tsv 2>/dev/null || echo "")
