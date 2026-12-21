@@ -326,6 +326,11 @@ jobs:
         run: |
           node scripts/ci/check-postgres-quota-gate.mjs --self-test
           node scripts/ci/check-postgres-quota-gate.mjs
+      - name: airflow-pg-private (Airflow + Weave Postgres private, Airflow DB password stable)
+        if: ${{ !cancelled() }}
+        run: |
+          node --test scripts/ci/__tests__/airflow-pg-private.test.mjs
+          node scripts/ci/check-airflow-pg-private.mjs
       - name: deploy-script-reachability (every deploy-*-job.sh runs from CI — #2816)
         if: ${{ !cancelled() }}
         run: node scripts/ci/check-deploy-script-reachability.mjs

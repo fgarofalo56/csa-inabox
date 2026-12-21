@@ -207,6 +207,10 @@
     },
     {
       "shard": "guardrails-static",
+      "key": "airflow-pg-private (Airflow + Weave Postgres private, Airflow DB password stable) #18fb87df5a78e099"
+    },
+    {
+      "shard": "guardrails-static",
       "key": "deploy-script-reachability (every deploy-*-job.sh runs from CI — #16a3159fd7753ab0"
     },
     {
