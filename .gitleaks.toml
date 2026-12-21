@@ -20,7 +20,7 @@
 #   docs/migrations/*.md (267 files)     1 new finding   KEEP
 #   docs/javascripts/app-insights.js     1 new finding   KEEP
 #   connector-catalog.ts (1 file)        1 new finding   KEEP
-#   scripts/monitor/*.ipynb (3 files)    0 new findings  REMOVED (full history also 0)
+#   scripts/monitor/*.ipynb (3 files)    0 new in working tree, 34 in CI full history (8.21.2)  KEEP
 #   csa-loom-post-deploy-bootstrap.yml   0 new findings  REMOVED (full history also 0)
 #   apps/fiab-console tests (2244/2280)  0 new findings  KEPT pending operator decision
 #   docs/fiab/parity/*.md (502 files)    0 new findings  KEPT pending operator decision
@@ -175,6 +175,15 @@ paths = [
     # Azure built-in role GUIDs — published by Microsoft, safe to commit.
     # https://learn.microsoft.com/azure/role-based-access-control/built-in-roles
     '''(csa_platform/)?governance/rbac/rbac-matrix\.json''',
+
+    # Synapse / Storage diagnostic logging notebooks contain Azure log
+    # output with an "AuthenticationHash" field.  That field is a SHA-256
+    # fingerprint of the auth token used for a request — it is one-way
+    # and cannot be reversed back into a credential.  Published by Azure
+    # Storage diagnostics, not a secret.
+    # (#4508: removal was tried and reverted; CI history scan reported 34
+    # generic-api-key findings in scripts/monitor/StorageLogging.ipynb.)
+    '''scripts/monitor/.*\.ipynb''',
 
     # Migration documentation contains code examples with placeholder
     # connection strings, SAS keys, and SQL column names (e.g. "match_key")

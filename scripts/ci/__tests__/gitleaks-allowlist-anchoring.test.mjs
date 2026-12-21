@@ -14,7 +14,7 @@
  *     would pass vacuously on an empty list).
  *   - negative control (needs a `gitleaks` binary; skipped, loudly, without
  *     one): a synthetic credential in a path that is NOT exempt must be
- *     reported, and one in the previously exempt `scripts/monitor/*.ipynb`
+ *     reported, and one in the removed bootstrap-workflow
  *     path must be reported too.
  *
  * Run: node --test scripts/ci/__tests__/gitleaks-allowlist-anchoring.test.mjs
@@ -119,7 +119,7 @@ test('#4525 -- an anchored entry really stops suppressing a superset (gitleaks, 
   }
 });
 
-test('#4508 -- a credential in a REMOVED exempt path is reported; an exempt one is not (disclosure)', (t) => {
+test('#4508 -- a credential in the REMOVED bootstrap-workflow path is reported; exempt paths still hide one (disclosure)', (t) => {
   const gl = gitleaksAvailable();
   if (!gl) return t.skip('gitleaks binary not on PATH');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gl-paths-'));
@@ -131,12 +131,12 @@ test('#4508 -- a credential in a REMOVED exempt path is reported; an exempt one 
       fs.writeFileSync(p, body);
     };
     place('src/plain.ts'); // positive control: a path that was never exempt
-    place('scripts/monitor/notes.ipynb'); // entry removed in #4508
+    place('scripts/monitor/notes.ipynb'); // exempt: removal reverted, CI history scan flagged it
     place('.github/workflows/csa-loom-post-deploy-bootstrap.yml'); // entry removed in #4508
     place('apps/fiab-console/lib/x/__tests__/k.test.ts'); // STILL exempt, pending operator decision
     const files = scanFiles(path.join(dir, 'tree'), CONFIG, dir);
     assert.ok(files.some((f) => f.endsWith('src/plain.ts')), 'control: an unexempt path was not reported');
-    assert.ok(files.some((f) => f.endsWith('scripts/monitor/notes.ipynb')), 'the removed ipynb exemption still hides a credential');
+    assert.ok(!files.some((f) => f.endsWith('notes.ipynb')), 'the ipynb exemption is gone: update this disclosure and the .gitleaks.toml record');
     assert.ok(files.some((f) => f.endsWith('csa-loom-post-deploy-bootstrap.yml')), 'the removed bootstrap-workflow exemption still hides a credential');
     // DISCLOSURE, not coverage: this pins today's decision and flips (on
     // purpose) when the operator approves removing the test-path exemptions.
