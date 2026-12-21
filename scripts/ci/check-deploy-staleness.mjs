@@ -200,6 +200,9 @@ export const WATCHED = [
       'scripts/ci/reindex-loom-docs.sh',
       // Governance W3: the bootstrap reads the Purview scan grants back through this script.
       'scripts/measure/governance-permissions.mjs',
+      // Its import chain (deploy-watched-completeness: every imported module is watched).
+      'scripts/measure/measure.mjs',
+      'scripts/measure/cmd-quote.mjs',
       'scripts/csa-loom/ensure-vpn-dns-resolver.sh',
       'scripts/csa-loom/fix-synapse-spark-storage-access.sh',
       'scripts/csa-loom/grant-console-rbac.sh',
