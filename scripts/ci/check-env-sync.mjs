@@ -1381,6 +1381,38 @@ export function compiledNestedParamRefs(templateText, paramName) {
  */
 export const KNOWN_INERT = new Map([
   [
+    'LOOM_COSMOS_GREMLIN_DATABASE',
+    "#5905 - was derived only from the single in-subscription DLZ resource group (the graph Cosmos database), which moved out of main.bicep into single-sub.bicep. tenant and dlz-attach never produced it, so main.bicep passes '' on every path. Binding it after a single-sub deploy is the adopt plan's job, not this template's.",
+  ],
+  [
+    'LOOM_COSMOS_GREMLIN_ENDPOINT',
+    "#5905 - was derived only from the single in-subscription DLZ resource group (the graph Cosmos Gremlin account), which moved out of main.bicep into single-sub.bicep. tenant and dlz-attach never produced it, so main.bicep passes '' on every path. Binding it after a single-sub deploy is the adopt plan's job, not this template's.",
+  ],
+  [
+    'LOOM_COSMOS_GREMLIN_GRAPH',
+    "#5905 - was derived only from the single in-subscription DLZ resource group (the graph name), which moved out of main.bicep into single-sub.bicep. tenant and dlz-attach never produced it, so main.bicep passes '' on every path. Binding it after a single-sub deploy is the adopt plan's job, not this template's.",
+  ],
+  [
+    'LOOM_COSMOS_VECTOR_CONTAINER',
+    "#5905 - was derived only from the single in-subscription DLZ resource group (the vector-store container), which moved out of main.bicep into single-sub.bicep. tenant and dlz-attach never produced it, so main.bicep passes '' on every path. Binding it after a single-sub deploy is the adopt plan's job, not this template's.",
+  ],
+  [
+    'LOOM_COSMOS_VECTOR_DATABASE',
+    "#5905 - was derived only from the single in-subscription DLZ resource group (the vector-store database), which moved out of main.bicep into single-sub.bicep. tenant and dlz-attach never produced it, so main.bicep passes '' on every path. Binding it after a single-sub deploy is the adopt plan's job, not this template's.",
+  ],
+  [
+    'LOOM_COSMOS_VECTOR_ENDPOINT',
+    "#5905 - was derived only from the single in-subscription DLZ resource group (the vector-store Cosmos account), which moved out of main.bicep into single-sub.bicep. tenant and dlz-attach never produced it, so main.bicep passes '' on every path. Binding it after a single-sub deploy is the adopt plan's job, not this template's.",
+  ],
+  [
+    'LOOM_MIRROR_STAGING_ACCOUNT',
+    "#5905 - was derived only from the single in-subscription DLZ resource group (the Snowflake mirror staging account), which moved out of main.bicep into single-sub.bicep. tenant and dlz-attach never produced it, so main.bicep passes '' on every path. Binding it after a single-sub deploy is the adopt plan's job, not this template's.",
+  ],
+  [
+    'NEXT_PUBLIC_LOOM_COSMOS_GREMLIN_ENDPOINT',
+    "#5905 - was derived only from the single in-subscription DLZ resource group (the graph Cosmos Gremlin account, public mirror), which moved out of main.bicep into single-sub.bicep. tenant and dlz-attach never produced it, so main.bicep passes '' on every path. Binding it after a single-sub deploy is the adopt plan's job, not this template's.",
+  ],
+  [
     'LOOM_ONELAKE_URL',
     "#3370 — hard-coded ''. compute/loom-onelake-app.bicep exists and apps/loom-onelake has a Dockerfile, but NO orchestrator invokes the module and NO CI lane builds the image (it is absent from the APPS list in build-fiab-images-acr-tasks.yml, full-app-deploy-commercial.yml and gov-provision-dataplane-images.yml). Fixing it means the full #3291 treatment — UAMI + AcrPull + module invocation + image lanes in both clouds — not a one-line wiring change. loom-onelake-client.ts honest-503s and the per-item library path still works, so this is capability loss, not breakage.",
   ],

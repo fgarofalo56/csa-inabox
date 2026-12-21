@@ -81,6 +81,15 @@
       "reviewBy": "2026-12-01",
       "acknowledges": ["drift"],
       "reason": "Shipping this image requires a per-run human security acceptance that no trigger can supply, so an automatic trigger would produce a lane that is red by construction rather than a lane that deploys. MEASURED (recorded in the workflow's own header, scanned 2026-08-02 with --ignore-unfixed --severity CRITICAL): the upstream delta-sharing payload's jars carry 38 CRITICAL findings that no packaging change clears, upstream has published no image since April 2024, and .trivyignore is deliberately empty. The lane therefore REPORTS and REFUSES unless the dispatcher sets `accept_upstream_cves`, which defaults false and is recorded in the run title. On a push or schedule event that input is empty, so every automatic run would fail the Trivy gate after having already pushed the image — a permanently red lane whose redness says nothing about drift. Accepting 38 unfixable upstream CRITICALs is a reviewed operator decision, not a workflow default. TO CHANGE THIS: an upstream rebuild that clears the findings, or a Loom-built server image, removes the acceptance and with it this disposition."
+    },
+    {
+      "workflow": "deploy-single-sub.yml",
+      "disposition": "dispatch-only",
+      "owner": "fgarofalo56",
+      "declaredOn": "2026-12-21",
+      "reviewBy": "2027-03-21",
+      "acknowledges": ["never-run"],
+      "reason": "New in #5905: the single-sub DLZ unit split out of main.bicep. Dispatch-only by design (no schedule; the unit needs a deployed tenant admin plane and reads its topologyManifest). It has never run, so Commercial and GCC-High are supported-in-code and unexercised; GCC is not offered. Receipts owed: a whatif-only dispatch on each offered boundary, then a full apply. Review by 2027-03-21."
     }
   ]
 }

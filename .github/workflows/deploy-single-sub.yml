@@ -167,10 +167,10 @@ jobs:
             GCC-High)   PF=platform/fiab/bicep/single-sub-params/gcc-high-single-sub.bicepparam ;;
             *) echo "::error::Boundary '$BOUNDARY' is not offered by this lane (Commercial and GCC-High only)."; exit 1 ;;
           esac
-          az deployment sub list --query "sort_by([?properties.provisioningState=='Succeeded' && properties.outputs.topologyManifest != null], &properties.timestamp)[-1].name" -o tsv > temp/hub-dep.txt
+          az deployment sub list --query "sort_by([?properties.provisioningState=='Succeeded' && properties.outputs.topologyManifest != null && properties.outputs.topologyManifest.value.topology == 'tenant' && properties.outputs.topologyManifest.value.adminPlaneDeployed], &properties.timestamp)[-1].name" -o tsv > temp/hub-dep.txt
           DEP=$(cat temp/hub-dep.txt)
           if [ -z "$DEP" ] || [ "$DEP" = "None" ]; then
-            echo "::error::No succeeded subscription deployment with a topologyManifest output exists in this subscription, so the hub coordinates are unknown. Deploy the tenant admin plane (main.bicep, topology tenant) first. Nothing was deployed."
+            echo "::error::No succeeded subscription deployment whose topologyManifest says topology tenant with the admin plane deployed exists in this subscription, so the hub coordinates are unknown. Deploy the tenant admin plane (main.bicep, topology tenant) first. Nothing was deployed."
             exit 1
           fi
           az deployment sub show -n "$DEP" --query "properties.outputs.topologyManifest.value.hub" -o json > temp/hub.json
