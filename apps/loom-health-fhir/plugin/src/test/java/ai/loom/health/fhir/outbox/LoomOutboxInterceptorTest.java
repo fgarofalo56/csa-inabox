@@ -25,9 +25,13 @@ class LoomOutboxInterceptorTest {
   }
 
   static ServletRequestDetails rd() {
-    ServletRequestDetails rd = new ServletRequestDetails();
-    rd.setFhirContext(CTX);
-    return rd;
+    // ServletRequestDetails has no setter for the context; override the getter the interceptor reads.
+    return new ServletRequestDetails() {
+      @Override
+      public FhirContext getFhirContext() {
+        return CTX;
+      }
+    };
   }
 
   static Patient patient(String id, String version) {
@@ -53,7 +57,7 @@ class LoomOutboxInterceptorTest {
 
   @Test
   void rowCarriesNoPayload() {
-    // BREAKS when: any field of the row embeds resource content (the surname marker would appear).
+    // BREAKS when: any field of the row embeds resource content. The value that fails it: the surname "Zzsynthetic-Surname-Marker" appearing anywhere in OutboxRow.toString().
     List<OutboxRow> rows = new ArrayList<>();
     new LoomOutboxInterceptor(rows::add, cfg("t-one")).created(patient("a", "1"), rd());
     assertEquals(1, rows.size());
