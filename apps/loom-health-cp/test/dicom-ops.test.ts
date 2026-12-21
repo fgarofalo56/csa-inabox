@@ -1,5 +1,5 @@
 // W3-4 DICOM change-feed pager and W3-5 purge. Each test names the input that breaks it. Synthetic UIDs only.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { readDicomChangeFeed } from '../src/relay/dicom-change-feed.js';
 import { planPurge, runPurge, type PurgeHost, type SoftDeletedInstance } from '../src/jobs/dicom-purge.js';
 import type { OutboxReader } from '../src/relay/types.js';
@@ -116,9 +116,10 @@ class FakeBlobs implements PurgeHost {
   present = new Set<string>();
   deleted: string[] = [];
   ignoreDelete = false;
+  throwOnDelete: string | null = null;
   constructor(public items: SoftDeletedInstance[]) { for (const i of items) this.present.add(i.blobPath); }
   async listSoftDeleted() { return this.items; }
-  async purgeBlob(p: string) { this.deleted.push(p); if (!this.ignoreDelete) this.present.delete(p); }
+  async purgeBlob(p: string) { if (this.throwOnDelete) throw new Error(this.throwOnDelete); this.deleted.push(p); if (!this.ignoreDelete) this.present.delete(p); }
   async blobExists(p: string) { return this.present.has(p); }
 }
 
@@ -145,6 +146,18 @@ describe('runPurge', () => {
     const host = new FakeBlobs([item('1.1', '2026-12-01T00:00:00.000Z'), item('1.2', 'soon')]);
     await expect(runPurge(host, { tenant: T, retentionDays: 30, hold: NO_HOLD, now: NOW })).rejects.toThrow(/unparseable/);
     expect(host.deleted).toEqual([]);
+  });
+
+  it('a failing delete reports only the literal public message plus a ref, never the error text (BREAKS when e.message is returned)', async () => {
+    const host = new FakeBlobs([item('1.2', '2026-12-01T00:00:00.000Z')]);
+    host.throwOnDelete = 'https://acct.blob.example/pixel?sig=SECRETISH';
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const r = await runPurge(host, { tenant: T, retentionDays: 30, hold: NO_HOLD, now: NOW });
+    spy.mockRestore();
+    expect(r.purged).toEqual([]);
+    expect(r.failed).toHaveLength(1);
+    expect(r.failed[0]!.reason).toMatch(/^blob delete failed \(ref: [0-9a-f]{8}\)$/);
+    expect(host.present.has(host.items[0]!.blobPath)).toBe(true);
   });
 
   it('a held tenant makes zero delete calls', async () => {

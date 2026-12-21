@@ -4,6 +4,7 @@
 //    immutability purges nothing at all (ADR-004: a lifecycle delete never removes a held version);
 //  - a blob path outside `<tenant>/` is refused, so a bad row cannot delete another tenant's pixel data;
 //  - "purged" is claimed only after a read-back shows the blob absent.
+import { publicErrorMessage } from '../safe-error.js';
 import { JobFailure } from './types.js';
 
 export interface SoftDeletedInstance {
@@ -76,7 +77,7 @@ export async function runPurge(host: PurgeHost, args: { tenant: string; retentio
       if (await host.blobExists(i.blobPath)) failed.push({ blobPath: i.blobPath, reason: 'blob still present after delete' });
       else purged.push(i.blobPath);
     } catch (e) {
-      failed.push({ blobPath: i.blobPath, reason: e instanceof Error ? e.message.slice(0, 200) : 'delete failed' });
+      failed.push({ blobPath: i.blobPath, reason: publicErrorMessage(e, 'blob delete failed') });
     }
   }
   return { purged, failed, notDue: plan.notDue, heldBy: plan.heldBy };
