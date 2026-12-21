@@ -191,6 +191,20 @@ test('caller: Succeeded -> exit 0, job + secret deleted, secret never printed', 
   assert.ok(!r.out.includes(SECRET));
 });
 
+test('caller (#5872): one transient connection reset on secret set -> retried, exit 0', () => {
+  const r = runCaller({ STUB_STATUS: 'Succeeded', STUB_SECRET_FAIL_N: '1', SECRET_RETRY_SECONDS: '0' });
+  assert.equal(r.status, 0, r.out);
+  assert.equal(r.calls.filter((c) => c.includes('job secret set')).length, 2, 'no retry would make 1 call and exit 1');
+});
+
+test('caller (#5872): reset on every attempt -> fails closed after 3 with the real error', () => {
+  const r = runCaller({ STUB_SECRET_FAIL_N: '99', SECRET_RETRY_SECONDS: '0' });
+  assert.notEqual(r.status, 0);
+  assert.equal(r.calls.filter((c) => c.includes('job secret set')).length, 3);
+  assert.match(r.out, /after 3 attempt\(s\): .*ConnectionResetError\(104/);
+  assert.equal(r.secretLeft, false);
+});
+
 test('caller: Failed execution -> exit 1 and the secret is still removed', () => {
   const r = runCaller({ STUB_STATUS: 'Failed' });
   assert.equal(r.status, 1, 'breaks if a Failed execution is reported as success');
