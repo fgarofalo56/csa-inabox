@@ -15,7 +15,7 @@
 
 import { Badge, Body1, Caption1, Subtitle2, Table, TableBody, TableCell, TableHeader, TableHeaderCell, TableRow, makeStyles, tokens } from '@fluentui/react-components';
 import { Bug20Regular } from '@fluentui/react-icons';
-import type { SlateQueryDef, SlateRunResult, SlateVariable, SlateWidgetDef } from '../slate-app-builder';
+import type { SlateQueryDef, SlateRunResult, SlateVariable, SlateWidgetDef } from '../slate-types';
 import { varRefs } from '../slate-interpolation';
 
 export interface DependencyRow {

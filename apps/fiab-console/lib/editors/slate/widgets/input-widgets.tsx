@@ -10,7 +10,7 @@
 
 import { useEffect, useState } from 'react';
 import { Button, Caption1, Dropdown, Input, MessageBar, MessageBarBody, Option, Tab, TabList, makeStyles, tokens } from '@fluentui/react-components';
-import type { SlateRuntime, SlateVariable, SlateWidgetDef, SlateWidgetKind } from '../slate-app-builder';
+import type { SlateRuntime, SlateVariable, SlateWidgetDef, SlateWidgetKind } from '../slate-types';
 import { interpolate } from '../slate-interpolation';
 
 export const INPUT_KINDS: readonly SlateWidgetKind[] = ['textInput', 'numberInput', 'dateTime', 'dropdown', 'button', 'tabs', 'toast'];

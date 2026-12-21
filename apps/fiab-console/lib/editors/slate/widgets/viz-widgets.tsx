@@ -11,7 +11,7 @@ import { Caption1, Tree, TreeItem, TreeItemLayout, makeStyles, tokens } from '@f
 import { Flow20Regular } from '@fluentui/react-icons';
 import { CanvasNode, CATEGORY_ACCENT } from '@/lib/components/canvas/canvas-node-kit';
 import { TileGrid } from '@/lib/components/ui/tile-grid';
-import type { SlateWidgetDef } from '../slate-app-builder';
+import type { SlateWidgetDef } from '../slate-types';
 
 export const VIZ_KINDS = ['graph', 'tree', 'gallery'] as const;
 

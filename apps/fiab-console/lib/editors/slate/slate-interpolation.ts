@@ -3,7 +3,7 @@
  * renderers. Kept free of React so widgets can import it without a cycle
  * back into `slate-app-builder.tsx` (type-only imports are erased).
  */
-import type { SlateVariable, SlateRuntime } from './slate-app-builder';
+import type { SlateVariable, SlateRuntime } from './slate-types';
 
 /** Current value of a variable name (runtime override, else its default). */
 export function resolveVarValue(name: string, variables: SlateVariable[], runtime: SlateRuntime): string {

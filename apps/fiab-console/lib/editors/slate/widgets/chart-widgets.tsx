@@ -12,7 +12,7 @@
 
 import { Badge, Caption1, MessageBar, MessageBarBody, Table, TableBody, TableCell, TableHeader, TableHeaderCell, TableRow, makeStyles, tokens } from '@fluentui/react-components';
 import { LoomChart, type LoomChartType } from '@/lib/components/charts/loom-chart';
-import type { SlateWidgetDef } from '../slate-app-builder';
+import type { SlateWidgetDef } from '../slate-types';
 
 export const CHART_KINDS = ['vega', 'gantt', 'pivot', 'timeline', 'timeseries'] as const;
 
@@ -113,7 +113,8 @@ export function buildGantt(columns: string[], rows: unknown[][], f: { task?: str
 
 // ───────────────────────── pivot ─────────────────────────
 
-export type PivotAgg = 'count' | 'sum' | 'avg' | 'min' | 'max';
+import type { PivotAgg } from '../slate-types';
+export type { PivotAgg };
 export const PIVOT_AGGS: PivotAgg[] = ['count', 'sum', 'avg', 'min', 'max'];
 export const MAX_PIVOT_ROWS = 200;
 export const MAX_PIVOT_COLS = 30;
