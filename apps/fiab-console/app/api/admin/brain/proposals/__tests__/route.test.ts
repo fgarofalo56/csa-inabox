@@ -9,9 +9,10 @@
  * spec gets 200 instead.
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   brainSnapshot,
+  collectionReport,
   ESTATE_ID,
   FINDING_ID,
   wireFinding,
@@ -42,6 +43,7 @@ vi.mock('@/lib/brain-actions/state-store', () => ({
 }));
 
 import { POST } from '../route';
+import { ResourceGraphCollectionError } from '../../_lib/arg-collect';
 import { getSession } from '@/lib/auth/session';
 
 const ADMIN = {
@@ -58,6 +60,8 @@ function req(body: unknown) {
   } as never;
 }
 const ctx = { params: Promise.resolve({}) } as never;
+
+afterEach(() => vi.unstubAllEnvs());
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -100,8 +104,37 @@ describe('POST /api/admin/brain/proposals — ownership', () => {
     expect(store.recordDecision).toHaveBeenCalledTimes(1);
   });
 
+  it('503s and records nothing when the estate read fails (ResourceGraphCollectionError)', async () => {
+    snap.loadSnapshot.mockRejectedValue(
+      new ResourceGraphCollectionError('ARG throttled', 429, 'too many requests'),
+    );
+    const res = await POST(req({ findingId: FINDING_ID, decision: 'approved' }), ctx);
+    expect(res.status).toBe(503);
+    expect(store.recordDecision).not.toHaveBeenCalled();
+  });
+
+  it('409s and records nothing over an INCOMPLETE snapshot, even for an owned finding', async () => {
+    snap.loadSnapshot.mockResolvedValue(
+      brainSnapshot({ collection: collectionReport({ complete: false, totalRecords: null }) }),
+    );
+    const res = await POST(req({ findingId: FINDING_ID, decision: 'approved' }), ctx);
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as { guard: string }).guard).toBe('snapshot-complete');
+    expect(store.recordDecision).not.toHaveBeenCalled();
+  });
+
   it('refuses an approval when the estate cannot be identified (fails closed)', async () => {
-    delete process.env.LOOM_ESTATE_ID;
+    // Pin every fallback resolveEstateId reads, so a developer shell that sets
+    // one cannot turn this into an identified estate.
+    for (const k of [
+      'LOOM_ESTATE_ID',
+      'LOOM_SUBSCRIPTION_ID',
+      'LOOM_ADMIN_RG',
+      'LOOM_ACA_RG',
+      'LOOM_DLZ_RG',
+    ]) {
+      vi.stubEnv(k, '');
+    }
     const res = await POST(req({ findingId: FINDING_ID, decision: 'approved' }), ctx);
     expect(res.status).toBe(409);
     expect(store.recordDecision).not.toHaveBeenCalled();

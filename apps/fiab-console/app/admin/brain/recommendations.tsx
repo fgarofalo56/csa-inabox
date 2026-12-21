@@ -373,9 +373,13 @@ export function Recommendations({
       });
     }
   }
+  // Intersected with what is VISIBLE: a filter change must never leave a hidden
+  // card staged by "Execute selected (N)". The operator can only execute what
+  // they can see ticked.
+  const shownIds = new Set(shown.map((f) => f.id));
   const batchItems = [...selected].flatMap((id) => {
     const it = selectable.get(id);
-    return it ? [it] : [];
+    return it && shownIds.has(id) ? [it] : [];
   });
   const toggleSelected = React.useCallback((id: string, on: boolean) => {
     setSelected((prev) => {
@@ -491,7 +495,12 @@ export function Recommendations({
       <TabList
         size="small"
         selectedValue={ownershipFilter}
-        onTabSelect={(_, d) => setOwnershipFilter(d.value as OwnershipFilter)}
+        onTabSelect={(_, d) => {
+          setOwnershipFilter(d.value as OwnershipFilter);
+          // Also drop the selection: a hidden tick that silently returns on
+          // switching back is a surprise on a destructive action.
+          setSelected(new Set<string>());
+        }}
         data-testid="ownership-filter"
         aria-label="Filter recommendations by ownership"
       >

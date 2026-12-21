@@ -168,9 +168,8 @@ describe('the owned / observed list', () => {
     renderList([FA, FS], twoStep().perform);
     await screen.findAllByTestId('perform');
     const sentinel = cardFor('fs');
-    expect(within(sentinel).getByTestId('ownership-withheld').getAttribute('data-ownership')).toBe(
-      'observed',
-    );
+    expect(sentinel.querySelector('[data-ownership="observed"]')).not.toBeNull();
+    expect(sentinel.querySelector('[data-ownership="indeterminate"]')).toBeNull();
     expect(within(sentinel).queryByTestId('approve')).toBeNull();
     expect(within(sentinel).queryByTestId('perform')).toBeNull();
     expect(within(sentinel).queryByTestId('select-finding')).toBeNull();
@@ -263,6 +262,21 @@ describe('batch select + execute', () => {
     expect(within(cardFor('fb')).queryByTestId('perform')).toBeNull();
     // fc, never selected, still offers its control
     expect(within(cardFor('fc')).getByTestId('perform')).toBeTruthy();
+  });
+
+  it('a finding hidden by the filter is never staged or sent to perform', async () => {
+    // FA and FB are owned, FS observed. Tick fa, switch to Observed (fa hidden):
+    // breaking input is the stale selection staging 'fa' from a view that hides it.
+    const t = twoStep();
+    renderList([FA, FB, FS], t.perform);
+    await screen.findAllByTestId('select-finding');
+    fireEvent.click(within(cardFor('fa')).getByRole('checkbox'));
+    expect(screen.getByTestId('batch-count').textContent).toBe('1 selected');
+    fireEvent.click(screen.getByRole('tab', { name: 'Observed (1)' }));
+    expect(screen.queryByTestId('batch-execute')).toBeNull();
+    fireEvent.click(screen.getByRole('tab', { name: 'All (3)' }));
+    expect(screen.queryByTestId('batch-execute')).toBeNull();
+    expect(t.calls).toHaveLength(0);
   });
 
   it('Cancel at review executes nothing', async () => {
