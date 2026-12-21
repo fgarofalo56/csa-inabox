@@ -1142,6 +1142,9 @@ export const WATCHED = [
       // through a shared helper. Editing it changes whether the lane can
       // authenticate at all.
       'scripts/ci/acr-login-retry.sh',
+      // #5885 — every Azure login in this lane runs through this bounded-retry
+      // helper; editing it changes whether any job can authenticate.
+      'scripts/ci/az-login-retry.sh',
       // refs #3439 — the AcrPull probe-before-create helper. This lane used to
       // carry that logic inline; consolidating it into one tested place (after a
       // reviewer found the SAME fail-open duplicated into two workflows) made the
