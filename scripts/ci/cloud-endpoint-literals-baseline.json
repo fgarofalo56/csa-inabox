@@ -19,7 +19,6 @@
     "apps/fiab-console/app/api/items/eventstream/[id]/asa-sync/route.ts": 1,
     "apps/fiab-console/app/api/items/eventstream/[id]/sql-operator/route.ts": 1,
     "apps/fiab-console/app/api/items/fine-tuning-job/[id]/route.ts": 1,
-    "apps/fiab-console/app/api/items/spark-job-definition/[id]/files/route.ts": 1,
     "apps/fiab-console/app/api/lakehouse/history/route.ts": 1,
     "apps/fiab-console/app/api/lakehouse/permissions/route.ts": 1,
     "apps/fiab-console/app/api/mesh/run/route.ts": 1,

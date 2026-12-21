@@ -150,7 +150,17 @@ const SKIP_DIRS = new Set([
 
 /**
  * Every directory under `root` that contains a Cargo.toml, as repo-relative
- * POSIX paths WITHOUT a leading slash (e.g. `apps/loom-directlake`).
+ * POSIX paths WITHOUT a leading slash (e.g. `apps/loom-directlake`). The repo
+ * root itself is reported as the empty string, matching `normaliseDir('/')`.
+ *
+ * WORKSPACE SHAPE IS NOT MODELLED (#4614, disclosed). Rule 1 demands one cargo
+ * entry per directory holding a Cargo.toml. Dependabot updates a Cargo
+ * WORKSPACE through its root manifest, so a repo that grows a `[workspace]`
+ * would see this guard demand per-member entries Dependabot has no use for.
+ * This repo has no `[workspace]` stanza today (one crate,
+ * apps/loom-directlake). When one appears the guard goes red with a true
+ * message ("no cargo entry for <member>"), never silently green: decide the
+ * workspace rule then.
  */
 export function findCargoManifestDirs(root) {
   const found = [];
@@ -163,7 +173,11 @@ export function findCargoManifestDirs(root) {
     }
     if (entries.some((e) => e.isFile() && e.name === 'Cargo.toml')) {
       const rel = relative(root, abs).split(sep).join('/');
-      if (rel !== '') found.push(rel);
+      // The repo root is a legitimate crate directory: rel === '' pairs with
+      // normaliseDir('/') === ''. Dropping it (#4614) made a correct
+      // `directory: "/"` entry read as a ghost with a false "contains no
+      // Cargo.toml" message.
+      found.push(rel);
     }
     for (const e of entries) {
       if (e.isDirectory() && !SKIP_DIRS.has(e.name)) walk(join(abs, e.name));
@@ -223,6 +237,12 @@ const normaliseDir = (d) => String(d ?? '').replace(/^\/+/, '').replace(/\/+$/, 
  * The structural region of a line: everything that is not inside a quoted
  * scalar and not inside a comment. A tab here is YAML-fatal; a tab in the other
  * two places is legal content.
+ *
+ * KNOWN LIMITATION (#4624 item 3, disclosed, not fixed): the walk breaks on ANY
+ * `#`, but YAML only opens a comment at `#` preceded by whitespace or at line
+ * start. A key such as `a#b:<TAB>value` therefore stops the walk early and its
+ * structural tab goes unseen (PyYAML rejects it, this guard reports clean).
+ * Under-fire only; no dependabot.yml carries such a key.
  *
  * Round-4: this walks the line tracking quote state rather than cutting at the
  * FIRST quote. The cut-at-first-quote version hid every tab that came after a
@@ -446,7 +466,9 @@ function main(root) {
     console.error(
       `\n[cargo-dependabot-coverage] ${missing.length} Rust crate(s) have no cargo update lane:\n`,
     );
-    for (const d of missing) console.error(`  ${d}/Cargo.toml  -> no cargo entry in ${DEPENDABOT_PATH}`);
+    for (const d of missing) {
+      console.error(`  ${d === '' ? '' : `${d}/`}Cargo.toml  -> no cargo entry in ${DEPENDABOT_PATH}`);
+    }
     console.error(
       '\n  Security ALERTS fire from the dependency graph without a dependabot.yml\n' +
         '  entry; version-update PRs do NOT. A crate with alerts and no update lane\n' +

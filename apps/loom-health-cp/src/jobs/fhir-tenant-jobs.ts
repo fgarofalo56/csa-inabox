@@ -25,6 +25,7 @@ import {
   reconcileExisting,
   OverridesSchema,
   PARTITION_NAME,
+  isReservedPartitionName,
   type EngineOverrides,
   type FhirIdentity,
   type PartitionSpec,
@@ -68,6 +69,8 @@ export interface EngineProbe {
 export interface FhirEngineHost {
   /** The engine image reference this host renders into every engine Deployment. Hashed into the rendered revision (#5439). */
   readonly engineImage: string;
+  /** The log-scrubber sidecar image this host renders beside every engine (W2-5); hashed into the revision. Absent = the host cannot apply an engine. */
+  readonly scrubberImage?: string;
   /** The engines node pool placement this host renders into every engine pod (#5627); hashed into the revision. Absent = no pool. */
   readonly enginePlacement?: EnginePlacement;
   /**
@@ -112,9 +115,9 @@ export function fhirTenantHandlers(deps: FhirTenantJobDeps): JobHandler[] {
 export const RECONCILE_KIND = 'fhir-tenant.reconcile';
 const REVISION = /^[0-9a-f]{64}$/;
 
-// DEFAULT is HAPI's built-in partition; a tenant partition named it (any case) is refused at the door, not at the engine.
+// Reserved names (RESERVED_PARTITION_NAMES) are refused at the door, not at the engine. Upper-case forms are already refused by the lowercase-only PARTITION_NAME regex; the lower-casing in isReservedPartitionName is defence in depth that no test can kill.
 const PartitionsSchema = z
-  .array(z.string().regex(PARTITION_NAME).refine((n) => n.toLowerCase() !== 'default', 'DEFAULT is reserved'))
+  .array(z.string().regex(PARTITION_NAME).refine((n) => !isReservedPartitionName(n), 'that partition name is reserved'))
   .max(200);
 
 interface Resolved {
@@ -275,9 +278,13 @@ async function desiredPartitions(ctx: JobContext, deps: FhirTenantJobDeps, tenan
   return mergePartitions(existing, [...reassign, ...requested]);
 }
 
-function render(deps: FhirTenantJobDeps, r: Resolved, overrides: EngineOverrides | undefined, partitions: PartitionSpec[]): RenderedEngineConfig {
+function render(deps: FhirTenantJobDeps, r: Resolved, overrides: EngineOverrides | undefined, partitions: PartitionSpec[], requested: string[] = []): RenderedEngineConfig {
+  // A name the tenant already holds is grandfathered past the reserved list (#5861): refusing it would make the tenant unrenderable forever. Only a name
+  // requested in THIS job is held to the list.
+  const grandfatheredPartitionNames = partitions.map((p) => p.name).filter((n) => !requested.includes(n));
   return renderEngineConfig({
     partitions,
+    grandfatheredPartitionNames,
     pgAdminName: r.pgAdminName,
     tenantId: r.tenant.id,
     stampId: r.stamp.id,
@@ -289,6 +296,7 @@ function render(deps: FhirTenantJobDeps, r: Resolved, overrides: EngineOverrides
     overrides,
     // The image the host renders is part of the revision (#5439): a re-pinned digest makes every engine stale, so the reconciler rolls it.
     engineImage: deps.engine.engineImage,
+    scrubberImage: deps.engine.scrubberImage,
     placement: deps.engine.enginePlacement,
   });
 }
@@ -305,7 +313,7 @@ export function fhirTenantCreateHandler(deps: FhirTenantJobDeps): JobHandler {
       await requireTenantDatabase(ctx, deps, r);
       // Self-heal: an engine that already carries overrides keeps them across a re-run of create.
       const existing = await deps.engine.readEngineConfig(r.tenant.id);
-      const cfg = render(deps, r, existing?.overrides, await desiredPartitions(ctx, deps, r.tenant.id, existing?.partitions ?? [], (ctx.input.partitions as string[] | undefined) ?? []));
+      const cfg = render(deps, r, existing?.overrides, await desiredPartitions(ctx, deps, r.tenant.id, existing?.partitions ?? [], (ctx.input.partitions as string[] | undefined) ?? []), (ctx.input.partitions as string[] | undefined) ?? []);
       await ensureRole(ctx, deps, cfg);
       await applyAndVerify(ctx, deps, cfg);
     },
@@ -331,7 +339,7 @@ export function fhirTenantConfigureHandler(deps: FhirTenantJobDeps): JobHandler 
       }
       const { partitions, ...patch } = ctx.input as EngineOverrides & { partitions?: string[] };
       const merged: EngineOverrides = { ...existing.overrides, ...patch };
-      const cfg = render(deps, r, merged, await desiredPartitions(ctx, deps, r.tenant.id, existing.partitions, partitions ?? []));
+      const cfg = render(deps, r, merged, await desiredPartitions(ctx, deps, r.tenant.id, existing.partitions, partitions ?? []), partitions ?? []);
       await ensureRole(ctx, deps, cfg);
       await applyAndVerify(ctx, deps, cfg);
     },

@@ -11,9 +11,10 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { withWorkspaceOwner } from '@/lib/api/route-toolkit';
 import { uploadFile } from '@/lib/azure/adls-client';
-import { jerr, loadOwnedItem } from '../../../_lib/item-crud';
+import { buildLakehouseAbfssUri } from '@/lib/azure/lakehouse-abfss';
+import { jerr } from '../../../_lib/item-crud';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -23,14 +24,9 @@ const ITEM_TYPE = 'spark-job-definition';
 const MAX_BYTES = 256 * 1024 * 1024;
 const CONTAINER = 'landing';
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return jerr('unauthenticated', 401);
-  const { id } = await ctx.params;
+export const POST = withWorkspaceOwner(ITEM_TYPE, async (req, { params }) => {
+  const { id } = params;
   try {
-    const item = await loadOwnedItem(id, ITEM_TYPE, session.claims.oid);
-    if (!item) return jerr('not found', 404);
-
     let form: FormData;
     try { form = await req.formData(); }
     catch (e: any) { return jerr(`invalid multipart body: ${e?.message || e}`, 400); }
@@ -58,9 +54,9 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     }
     const accountName = accountFromEnv.replace(/^https?:\/\//, '').split('.')[0] || '';
     await uploadFile(CONTAINER, path, buf, f.type || 'application/octet-stream');
-    const abfssPath = `abfss://${CONTAINER}@${accountName}.dfs.core.windows.net/${path}`;
+    const abfssPath = buildLakehouseAbfssUri(CONTAINER, accountName, path);
     return NextResponse.json({ ok: true, filename, path, abfssPath, size: buf.length }, { status: 201 });
   } catch (e: any) {
     return jerr(e?.message || String(e), 502);
   }
-}
+});
