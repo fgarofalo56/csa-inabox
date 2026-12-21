@@ -6,7 +6,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.47.16.16243",
-      "templateHash": "12151072826806916840"
+      "templateHash": "17368714265578968077"
     }
   },
   "definitions": {
@@ -2734,7 +2734,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.47.16.16243",
-              "templateHash": "880980440748042120"
+              "templateHash": "7222687723627851685"
             }
           },
           "definitions": {
@@ -15789,7 +15789,7 @@
                     "_generator": {
                       "name": "bicep",
                       "version": "0.47.16.16243",
-                      "templateHash": "9674621927705389733"
+                      "templateHash": "11706882766287481497"
                     }
                   },
                   "parameters": {
@@ -15802,12 +15802,7 @@
                       "defaultValue": ""
                     },
                     "storageAccountName": {
-                      "type": "string",
-                      "defaultValue": ""
-                    },
-                    "adxClusterName": {
-                      "type": "string",
-                      "defaultValue": ""
+                      "type": "string"
                     },
                     "skipRoleGrants": {
                       "type": "bool",
@@ -15816,17 +15811,15 @@
                   },
                   "variables": {
                     "storageBlobDataReaderRoleId": "2a2b9908-6ea1-4ae2-8e65-a410df84e7d1",
-                    "readerRoleId": "acdd72a7-3385-48ef-bd42-f606fba81ae7",
-                    "purviewGrants": "[and(not(parameters('skipRoleGrants')), not(empty(parameters('purviewPrincipalId'))))]",
-                    "consoleGrants": "[and(not(parameters('skipRoleGrants')), not(empty(parameters('consolePrincipalId'))))]"
+                    "readerRoleId": "acdd72a7-3385-48ef-bd42-f606fba81ae7"
                   },
                   "resources": [
                     {
-                      "condition": "[and(variables('purviewGrants'), not(empty(parameters('storageAccountName'))))]",
+                      "condition": "[and(not(parameters('skipRoleGrants')), not(empty(parameters('purviewPrincipalId'))))]",
                       "type": "Microsoft.Authorization/roleAssignments",
                       "apiVersion": "2022-04-01",
-                      "scope": "[resourceId('Microsoft.Storage/storageAccounts', if(empty(parameters('storageAccountName')), 'placeholder', parameters('storageAccountName')))]",
-                      "name": "[guid(resourceId('Microsoft.Storage/storageAccounts', if(empty(parameters('storageAccountName')), 'placeholder', parameters('storageAccountName'))), parameters('purviewPrincipalId'), variables('storageBlobDataReaderRoleId'), 'purview-scan-grants')]",
+                      "scope": "[resourceId('Microsoft.Storage/storageAccounts', parameters('storageAccountName'))]",
+                      "name": "[guid(resourceId('Microsoft.Storage/storageAccounts', parameters('storageAccountName')), parameters('purviewPrincipalId'), variables('storageBlobDataReaderRoleId'), 'purview-scan-grants')]",
                       "properties": {
                         "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('storageBlobDataReaderRoleId'))]",
                         "principalId": "[parameters('purviewPrincipalId')]",
@@ -15834,162 +15827,21 @@
                       }
                     },
                     {
-                      "condition": "[and(variables('consoleGrants'), not(empty(parameters('storageAccountName'))))]",
+                      "condition": "[and(not(parameters('skipRoleGrants')), not(empty(parameters('consolePrincipalId'))))]",
                       "type": "Microsoft.Authorization/roleAssignments",
                       "apiVersion": "2022-04-01",
-                      "scope": "[resourceId('Microsoft.Storage/storageAccounts', if(empty(parameters('storageAccountName')), 'placeholder', parameters('storageAccountName')))]",
-                      "name": "[guid(resourceId('Microsoft.Storage/storageAccounts', if(empty(parameters('storageAccountName')), 'placeholder', parameters('storageAccountName'))), parameters('consolePrincipalId'), variables('readerRoleId'), 'purview-scan-grants')]",
+                      "scope": "[resourceId('Microsoft.Storage/storageAccounts', parameters('storageAccountName'))]",
+                      "name": "[guid(resourceId('Microsoft.Storage/storageAccounts', parameters('storageAccountName')), parameters('consolePrincipalId'), variables('readerRoleId'), 'purview-scan-grants')]",
                       "properties": {
                         "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('readerRoleId'))]",
                         "principalId": "[parameters('consolePrincipalId')]",
                         "principalType": "ServicePrincipal"
-                      }
-                    },
-                    {
-                      "condition": "[and(variables('consoleGrants'), not(empty(parameters('adxClusterName'))))]",
-                      "type": "Microsoft.Authorization/roleAssignments",
-                      "apiVersion": "2022-04-01",
-                      "scope": "[resourceId('Microsoft.Kusto/clusters', if(empty(parameters('adxClusterName')), 'placeholder', parameters('adxClusterName')))]",
-                      "name": "[guid(resourceId('Microsoft.Kusto/clusters', if(empty(parameters('adxClusterName')), 'placeholder', parameters('adxClusterName'))), parameters('consolePrincipalId'), variables('readerRoleId'), 'purview-scan-grants')]",
-                      "properties": {
-                        "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('readerRoleId'))]",
-                        "principalId": "[parameters('consolePrincipalId')]",
-                        "principalType": "ServicePrincipal"
-                      }
-                    },
-                    {
-                      "condition": "[and(variables('purviewGrants'), not(empty(parameters('adxClusterName'))))]",
-                      "type": "Microsoft.Kusto/clusters/principalAssignments",
-                      "apiVersion": "2024-04-13",
-                      "name": "[format('{0}/{1}', if(empty(parameters('adxClusterName')), 'placeholder', parameters('adxClusterName')), 'purview-msi-alldatabasesviewer')]",
-                      "properties": {
-                        "principalId": "[parameters('purviewPrincipalId')]",
-                        "principalType": "App",
-                        "role": "AllDatabasesViewer"
                       }
                     }
                   ]
                 }
               },
               "dependsOn": [
-                "catalog",
-                "identity"
-              ]
-            },
-            "purviewScanGrantsAdx": {
-              "condition": "[and(and(and(parameters('purviewEnabled'), not(parameters('skipRoleGrants'))), parameters('adxEnabled')), equals(variables('byoAdxSub'), subscription().subscriptionId))]",
-              "type": "Microsoft.Resources/deployments",
-              "apiVersion": "2025-04-01",
-              "name": "purview-scan-grants-adx",
-              "resourceGroup": "[if(empty(parameters('existingAdxClusterName')), resourceGroup().name, variables('byoAdxRg'))]",
-              "properties": {
-                "expressionEvaluationOptions": {
-                  "scope": "inner"
-                },
-                "mode": "Incremental",
-                "parameters": {
-                  "purviewPrincipalId": {
-                    "value": "[reference('catalog').outputs.purviewPrincipalId.value]"
-                  },
-                  "consolePrincipalId": {
-                    "value": "[reference('identity').outputs.uamiConsolePrincipalId.value]"
-                  },
-                  "adxClusterName": "[if(empty(parameters('existingAdxClusterName')), createObject('value', variables('adxClusterNameEff')), createObject('value', parameters('existingAdxClusterName')))]",
-                  "skipRoleGrants": {
-                    "value": "[parameters('skipRoleGrants')]"
-                  }
-                },
-                "template": {
-                  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
-                  "contentVersion": "1.0.0.0",
-                  "metadata": {
-                    "_generator": {
-                      "name": "bicep",
-                      "version": "0.47.16.16243",
-                      "templateHash": "9674621927705389733"
-                    }
-                  },
-                  "parameters": {
-                    "purviewPrincipalId": {
-                      "type": "string",
-                      "defaultValue": ""
-                    },
-                    "consolePrincipalId": {
-                      "type": "string",
-                      "defaultValue": ""
-                    },
-                    "storageAccountName": {
-                      "type": "string",
-                      "defaultValue": ""
-                    },
-                    "adxClusterName": {
-                      "type": "string",
-                      "defaultValue": ""
-                    },
-                    "skipRoleGrants": {
-                      "type": "bool",
-                      "defaultValue": false
-                    }
-                  },
-                  "variables": {
-                    "storageBlobDataReaderRoleId": "2a2b9908-6ea1-4ae2-8e65-a410df84e7d1",
-                    "readerRoleId": "acdd72a7-3385-48ef-bd42-f606fba81ae7",
-                    "purviewGrants": "[and(not(parameters('skipRoleGrants')), not(empty(parameters('purviewPrincipalId'))))]",
-                    "consoleGrants": "[and(not(parameters('skipRoleGrants')), not(empty(parameters('consolePrincipalId'))))]"
-                  },
-                  "resources": [
-                    {
-                      "condition": "[and(variables('purviewGrants'), not(empty(parameters('storageAccountName'))))]",
-                      "type": "Microsoft.Authorization/roleAssignments",
-                      "apiVersion": "2022-04-01",
-                      "scope": "[resourceId('Microsoft.Storage/storageAccounts', if(empty(parameters('storageAccountName')), 'placeholder', parameters('storageAccountName')))]",
-                      "name": "[guid(resourceId('Microsoft.Storage/storageAccounts', if(empty(parameters('storageAccountName')), 'placeholder', parameters('storageAccountName'))), parameters('purviewPrincipalId'), variables('storageBlobDataReaderRoleId'), 'purview-scan-grants')]",
-                      "properties": {
-                        "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('storageBlobDataReaderRoleId'))]",
-                        "principalId": "[parameters('purviewPrincipalId')]",
-                        "principalType": "ServicePrincipal"
-                      }
-                    },
-                    {
-                      "condition": "[and(variables('consoleGrants'), not(empty(parameters('storageAccountName'))))]",
-                      "type": "Microsoft.Authorization/roleAssignments",
-                      "apiVersion": "2022-04-01",
-                      "scope": "[resourceId('Microsoft.Storage/storageAccounts', if(empty(parameters('storageAccountName')), 'placeholder', parameters('storageAccountName')))]",
-                      "name": "[guid(resourceId('Microsoft.Storage/storageAccounts', if(empty(parameters('storageAccountName')), 'placeholder', parameters('storageAccountName'))), parameters('consolePrincipalId'), variables('readerRoleId'), 'purview-scan-grants')]",
-                      "properties": {
-                        "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('readerRoleId'))]",
-                        "principalId": "[parameters('consolePrincipalId')]",
-                        "principalType": "ServicePrincipal"
-                      }
-                    },
-                    {
-                      "condition": "[and(variables('consoleGrants'), not(empty(parameters('adxClusterName'))))]",
-                      "type": "Microsoft.Authorization/roleAssignments",
-                      "apiVersion": "2022-04-01",
-                      "scope": "[resourceId('Microsoft.Kusto/clusters', if(empty(parameters('adxClusterName')), 'placeholder', parameters('adxClusterName')))]",
-                      "name": "[guid(resourceId('Microsoft.Kusto/clusters', if(empty(parameters('adxClusterName')), 'placeholder', parameters('adxClusterName'))), parameters('consolePrincipalId'), variables('readerRoleId'), 'purview-scan-grants')]",
-                      "properties": {
-                        "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('readerRoleId'))]",
-                        "principalId": "[parameters('consolePrincipalId')]",
-                        "principalType": "ServicePrincipal"
-                      }
-                    },
-                    {
-                      "condition": "[and(variables('purviewGrants'), not(empty(parameters('adxClusterName'))))]",
-                      "type": "Microsoft.Kusto/clusters/principalAssignments",
-                      "apiVersion": "2024-04-13",
-                      "name": "[format('{0}/{1}', if(empty(parameters('adxClusterName')), 'placeholder', parameters('adxClusterName')), 'purview-msi-alldatabasesviewer')]",
-                      "properties": {
-                        "principalId": "[parameters('purviewPrincipalId')]",
-                        "principalType": "App",
-                        "role": "AllDatabasesViewer"
-                      }
-                    }
-                  ]
-                }
-              },
-              "dependsOn": [
-                "adxCluster",
                 "catalog",
                 "identity"
               ]

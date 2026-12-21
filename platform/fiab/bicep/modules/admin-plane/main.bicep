@@ -4304,7 +4304,8 @@ module labelRbacGrants 'label-rbac-grants.bicep' = if (!skipRoleGrants && loomSt
 // deploys Purview (purviewEnabled): a reused tenant Purview (GCC-High) has no
 // principal here, and the post-deploy bootstrap step resolves that account and
 // grants by CLI. Same `loomStorageGrantable` gate as labelRbacGrants above, so a
-// cross-subscription lake is skipped here and covered by the bootstrap step.
+// cross-subscription lake is skipped here and covered by the bootstrap step. ADX grants
+// come from the bootstrap step only (a second module invocation cost ~7 KB of main.json).
 module purviewScanGrantsLake 'purview-scan-grants.bicep' = if (purviewEnabled && !skipRoleGrants && loomStorageGrantable) {
   name: 'purview-scan-grants-lake'
   scope: resourceGroup(loomStorageRg)
@@ -4312,23 +4313,6 @@ module purviewScanGrantsLake 'purview-scan-grants.bicep' = if (purviewEnabled &&
     purviewPrincipalId: catalog.outputs.purviewPrincipalId
     consolePrincipalId: identity.outputs.uamiConsolePrincipalId
     storageAccountName: loomStorageAccount
-    skipRoleGrants: skipRoleGrants
-  }
-}
-
-// Same module for the ADX cluster (AllDatabasesViewer for the Purview MSI,
-// Reader for the Console UAMI). Sequenced after the cluster module because ADX
-// serializes principalAssignment writes per cluster. A BYO cluster in another
-// subscription is skipped (a sub-scoped deployment cannot write there); the
-// bootstrap step covers it.
-module purviewScanGrantsAdx 'purview-scan-grants.bicep' = if (purviewEnabled && !skipRoleGrants && adxEnabled && byoAdxSub == subscription().subscriptionId) {
-  name: 'purview-scan-grants-adx'
-  scope: resourceGroup(empty(existingAdxClusterName) ? resourceGroup().name : byoAdxRg)
-  dependsOn: [ adxCluster ]
-  params: {
-    purviewPrincipalId: catalog.outputs.purviewPrincipalId
-    consolePrincipalId: identity.outputs.uamiConsolePrincipalId
-    adxClusterName: empty(existingAdxClusterName) ? adxClusterNameEff : existingAdxClusterName
     skipRoleGrants: skipRoleGrants
   }
 }

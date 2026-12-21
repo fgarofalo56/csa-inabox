@@ -901,8 +901,9 @@ jobs:
       - name: Grant Purview account MSI scan roles (ARM + ADX) and read them back (governance W3)
         # governance-autopilot W3 / DESIGN s5.6, auto-bind-by-default.md item 5: the Purview
         # account managed identity must hold the roles its scans need on every Loom-owned
-        # backing store, with no hand-run grant. purview-scan-grants.bicep deploys them where
-        # the lake is in this subscription and Purview is deployed by this template; this step
+        # backing store, with no hand-run grant. purview-scan-grants.bicep deploys the storage roles where
+        # the lake is in this subscription and Purview is deployed by this template. ADX grants (Purview MSI
+        # AllDatabasesViewer, Console Reader) come from this step only, on every boundary. This step also
         # covers what bicep cannot reach (a lake in the DLZ subscription, a reused tenant
         # Purview such as GCC-High) and then READS EVERYTHING BACK with
         # scripts/measure/governance-permissions.mjs, which exits non-zero and names the
@@ -990,7 +991,7 @@ jobs:
             ensure_arm_role "$CONSOLE_UAMI_PRINCIPAL" "Reader" "$ADX_ID" "Console UAMI"
             ARM="$(az cloud show --query endpoints.resourceManager -o tsv)" || { echo "FAILED: Could not read the ARM endpoint"; exit 1; }
             ARM="${ARM%/}"
-            # Same name as the bicep resource, so a later bicep deploy updates this in place.
+            # Stable name, so a re-run updates this assignment in place (PUT is idempotent).
             if az rest --method put --url "${ARM}${ADX_ID}/principalAssignments/purview-msi-alldatabasesviewer?api-version=2024-04-13" \
               --body "{\"properties\":{\"principalId\":\"$PV_PRINCIPAL\",\"principalType\":\"App\",\"role\":\"AllDatabasesViewer\"}}" -o none; then
               echo "ok: Purview MSI holds AllDatabasesViewer on ${ADX_ID##*/}"
