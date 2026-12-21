@@ -21,6 +21,8 @@ export interface DicomChangeEvent {
 
 export interface DicomChangeFeedPage {
   events: DicomChangeEvent[];
+  /** Seqs absent from the window between `after` and its last row, over rows of every kind. */
+  missingSeqs: number[];
   /** Pass back as `after`. Advances past rows that were read but are not DICOM events, so paging never stalls. */
   nextSeq: number;
   hasMore: boolean;
@@ -43,10 +45,13 @@ export function assertAscending(seqs: number[], after: number): void {
   }
 }
 
-/** Seqs missing between `after` and the last event of a page. A hole is reported, not hidden (the gap detector alerts on it). */
-export function missingSeqs(events: DicomChangeEvent[], after: number): number[] {
-  const have = new Set(events.map((e) => e.seq));
-  const last = events.length ? events[events.length - 1]!.seq : after;
+/**
+ * Seqs absent from the UNFILTERED window (rows of every kind), anchored at `after`. Filtering to DICOM first would read
+ * every interleaved FHIR seq as a hole and miss real ones.
+ */
+export function missingSeqs(windowSeqs: number[], after: number): number[] {
+  const have = new Set(windowSeqs);
+  const last = windowSeqs.length ? windowSeqs[windowSeqs.length - 1]! : after;
   const out: number[] = [];
   for (let s = after + 1; s < last; s++) if (!have.has(s)) out.push(s);
   return out;
@@ -63,5 +68,5 @@ export async function readDicomChangeFeed(reader: OutboxReader, tenant: string, 
   assertAscending(parsed.map((e) => e.seq), after);
   const window = parsed.slice(0, size);
   const events = window.filter((e) => e.kind === 'dicom').map(toEvent);
-  return { events, nextSeq: window.length ? window[window.length - 1]!.seq : after, hasMore: parsed.length > size };
+  return { events, missingSeqs: missingSeqs(window.map((e) => e.seq), after), nextSeq: window.length ? window[window.length - 1]!.seq : after, hasMore: parsed.length > size };
 }

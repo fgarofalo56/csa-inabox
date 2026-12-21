@@ -40,12 +40,17 @@ export interface PurgeResult {
 }
 
 const DAY_MS = 86_400_000;
+/** Strict ISO-8601 with a zone: Date.parse alone accepts "2027" and other loose forms. */
+const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
 
 export function planPurge(args: { tenant: string; items: SoftDeletedInstance[]; retentionDays: number; hold: PurgeHold; now: Date }): PurgePlan {
   const { tenant, items, retentionDays, hold, now } = args;
   if (!Number.isFinite(retentionDays) || retentionDays < 0) throw new JobFailure('bad_retention', 'retentionDays must be a non-negative number');
+  if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(tenant)) throw new JobFailure('bad_tenant', 'refusing to plan a purge for an empty or malformed tenant');
   for (const i of items) {
-    if (!i.blobPath.startsWith(`${tenant}/`) || i.blobPath.includes('..') || i.blobPath.includes('//')) {
+    const rest = i.blobPath.startsWith(`${tenant}/`) ? i.blobPath.slice(tenant.length + 1) : null;
+    const segs = rest === null || rest.includes('\\') ? null : rest.split('/');
+    if (segs === null || segs.some((x) => x === '' || x === '.' || x === '..')) {
       throw new JobFailure('foreign_blob_path', `refusing to plan a purge for a path outside tenant ${tenant}`);
     }
   }
@@ -53,7 +58,7 @@ export function planPurge(args: { tenant: string; items: SoftDeletedInstance[]; 
   if (heldBy) return { due: [], notDue: items.length, heldBy };
   const due: SoftDeletedInstance[] = [];
   for (const i of items) {
-    const at = Date.parse(i.deletedAt);
+    const at = ISO.test(i.deletedAt) ? Date.parse(i.deletedAt) : Number.NaN;
     if (Number.isNaN(at)) throw new JobFailure('bad_deleted_at', 'a soft-deleted row has an unparseable deletedAt; refusing to guess its age');
     if (now.getTime() >= at + retentionDays * DAY_MS) due.push(i);
   }

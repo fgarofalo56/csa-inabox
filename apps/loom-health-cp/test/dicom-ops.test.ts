@@ -1,6 +1,6 @@
 // W3-4 DICOM change-feed pager and W3-5 purge. Each test names the input that breaks it. Synthetic UIDs only.
 import { describe, expect, it } from 'vitest';
-import { readDicomChangeFeed, missingSeqs } from '../src/relay/dicom-change-feed.js';
+import { readDicomChangeFeed } from '../src/relay/dicom-change-feed.js';
 import { planPurge, runPurge, type PurgeHost, type SoftDeletedInstance } from '../src/jobs/dicom-purge.js';
 import type { OutboxReader } from '../src/relay/types.js';
 
@@ -21,13 +21,26 @@ describe('readDicomChangeFeed', () => {
   it('5 STOW rows give 5 events seq 1..5 (BREAKS when a row is skipped: length 4 and seq 3 missing)', async () => {
     const p = await readDicomChangeFeed(readerOf([1, 2, 3, 4, 5].map((s) => row(s))), T, 0, 100);
     expect(p.events.map((e) => e.seq)).toEqual([1, 2, 3, 4, 5]);
-    expect(missingSeqs(p.events, 0)).toEqual([]);
+    expect(p.missingSeqs).toEqual([]);
     expect(p.events[0]).toMatchObject({ level: 'instance', uid: '1.2.3.1', op: 'create' });
   });
 
   it('reports a hole instead of hiding it (BREAKS when seq 3 is absent: missingSeqs is [3])', async () => {
     const p = await readDicomChangeFeed(readerOf([row(1), row(2), row(4), row(5)]), T, 0, 100);
-    expect(missingSeqs(p.events, 0)).toEqual([3]);
+    expect(p.missingSeqs).toEqual([3]);
+  });
+
+  const fhir = (seq: number) => row(seq, { kind: 'fhir', resourceType: 'Patient', id: `p${seq}` });
+
+  it('mixed kinds with NO gap report [] (BREAKS when holes are computed over the dicom-only events: seq 2 would read as missing)', async () => {
+    const p = await readDicomChangeFeed(readerOf([row(1), fhir(2), row(3)]), T, 0, 100);
+    expect(p.events.map((e) => e.seq)).toEqual([1, 3]);
+    expect(p.missingSeqs).toEqual([]);
+  });
+
+  it('mixed kinds with a REAL gap report it (BREAKS when computed over dicom-only events: [1 dicom, 3 fhir] would show no hole at 2)', async () => {
+    expect((await readDicomChangeFeed(readerOf([row(1), fhir(3)]), T, 0, 100)).missingSeqs).toEqual([2]);
+    expect((await readDicomChangeFeed(readerOf([fhir(2), row(3)]), T, 0, 100)).missingSeqs).toEqual([1]);
   });
 
   it('rejects a reordered read (BREAKS when seq 3 precedes seq 2)', async () => {
@@ -77,6 +90,22 @@ describe('planPurge', () => {
     expect(planPurge({ tenant: T, hold: { legalHold: false, immutability: true }, now: NOW, retentionDays: 30, items: old })).toMatchObject({ due: [], heldBy: 'immutability' });
   });
 
+  it('refuses malformed paths and a malformed tenant (BREAKS when any of these is accepted)', () => {
+    for (const bad of [T + '/', T + '/2026//x', T + '/2026/./x', T + '/2026/x/.', T + '/2026/x/..', T + '/2026\\x', T + '/../tenant-b/x', 'tenant-ab/2026/x']) {
+      expect(() => planPurge({ tenant: T, hold: NO_HOLD, now: NOW, retentionDays: 30, items: [{ blobPath: bad, deletedAt: '2026-01-01T00:00:00.000Z' }] }), bad).toThrow(/outside tenant/);
+    }
+    expect(() => planPurge({ tenant: '', hold: NO_HOLD, now: NOW, retentionDays: 30, items: [{ blobPath: '/2026/x', deletedAt: '2026-01-01T00:00:00.000Z' }] })).toThrow(/malformed tenant/);
+  });
+
+  it('requires strict ISO-8601 and does not purge a future deletedAt (BREAKS when "2027" is accepted or a future date is due)', () => {
+    for (const bad of ['2027', '2027-01-01', 'Jan 1 2027', '2027-01-01T00:00:00']) {
+      expect(() => planPurge({ tenant: T, hold: NO_HOLD, now: NOW, retentionDays: 0, items: [item('1.1', bad)] }), bad).toThrow(/unparseable/);
+    }
+    const p = planPurge({ tenant: T, hold: NO_HOLD, now: NOW, retentionDays: 0, items: [item('1.1', '2027-03-01T00:00:00.000Z')] });
+    expect(p.due).toEqual([]);
+    expect(p.notDue).toBe(1);
+  });
+
   it('refuses a path outside the tenant and an unparseable age', () => {
     expect(() => planPurge({ tenant: T, hold: NO_HOLD, now: NOW, retentionDays: 30, items: [{ blobPath: 'tenant-b/2026/1/2/3', deletedAt: '2026-01-01T00:00:00.000Z' }] })).toThrow(/outside tenant/);
     expect(() => planPurge({ tenant: T, hold: NO_HOLD, now: NOW, retentionDays: 30, items: [item('1.1', 'soon')] })).toThrow(/unparseable/);
@@ -110,6 +139,12 @@ describe('runPurge', () => {
     const r = await runPurge(host, { tenant: T, retentionDays: 30, hold: NO_HOLD, now: NOW });
     expect(r.purged).toEqual([]);
     expect(r.failed).toEqual([{ blobPath: host.items[0]!.blobPath, reason: 'blob still present after delete' }]);
+  });
+
+  it('fails closed on a bad row: one due item plus one unparseable row makes ZERO delete calls (BREAKS when bad rows are skipped)', async () => {
+    const host = new FakeBlobs([item('1.1', '2026-12-01T00:00:00.000Z'), item('1.2', 'soon')]);
+    await expect(runPurge(host, { tenant: T, retentionDays: 30, hold: NO_HOLD, now: NOW })).rejects.toThrow(/unparseable/);
+    expect(host.deleted).toEqual([]);
   });
 
   it('a held tenant makes zero delete calls', async () => {
