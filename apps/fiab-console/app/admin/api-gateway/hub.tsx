@@ -10,7 +10,7 @@ import {
   makeStyles, mergeClasses, tokens,
 } from '@fluentui/react-components';
 import {
-  Add16Regular, BotSparkle16Regular, Globe24Regular, Settings16Regular,
+  Add16Regular, ArrowSplit16Regular, BotSparkle16Regular, Globe24Regular, Settings16Regular,
 } from '@fluentui/react-icons';
 import { EmptyState } from '@/lib/components/empty-state';
 import { SplitPane } from '@/lib/components/shared/split-pane';
@@ -123,6 +123,7 @@ export function Hub() {
         </div>
         <div className={s.toolbar}>
           <Button appearance="primary" icon={<Add16Regular />} onClick={() => setRegisterOpen(true)}>Register gateway</Button>
+          <Button as="a" href="/admin/api-gateway/pools" icon={<ArrowSplit16Regular />}>Pools</Button>
           <Button as="a" href="/admin/api-gateway/settings" icon={<Settings16Regular />}>Settings</Button>
           <Button appearance="subtle" icon={<BotSparkle16Regular />} onClick={openCopilot}>Ask Copilot</Button>
         </div>

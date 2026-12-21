@@ -28,9 +28,10 @@ first: registering a gateway reads it and changes nothing in the service.
 5. [The Manage panes](#the-manage-panes)
 6. [Who can administer the API Gateway Plane](#who-can-administer-the-api-gateway-plane)
 7. [Gates and Fix its](#gates-and-fix-its)
-8. [Per-cloud status](#per-cloud-status)
-9. [Rollback](#rollback)
-10. [When a step fails](#when-a-step-fails)
+8. [Model pools](#model-pools)
+9. [Per-cloud status](#per-cloud-status)
+10. [Rollback](#rollback)
+11. [When a step fails](#when-a-step-fails)
 
 ## Register a gateway
 
@@ -204,6 +205,21 @@ The **Telemetry** card shows only checks that run today: **read access**, from
 the registration preflight. There is no logger check and no diagnostic-routing
 check in the code, so they are not shown (not shown as passing either).
 
+## Model pools
+
+A pool puts one model behind one gateway URL and spreads requests over its deployments on several endpoints. Open **Pools** from the hub.
+
+1. **Register at least two endpoints** that host a deployment with the same name, under Models. Endpoints registered by resource id (Microsoft Entra) can be members; key-authenticated ones cannot yet.
+2. **Create a pool.** Pick the gateway (manage mode, writable by the Console identity), the model name, the routing and the members. Balanced pools spread load by weight and skip a member that is throttling. PTU first sends traffic to provisioned-throughput deployments and overflows to pay-as-you-go. In order tries each member in turn, at most 10, with no circuit breaker. If two registered endpoints already host the same deployment, a suggested pool card offers to fill the form for you; one endpoint never produces a suggestion.
+3. **Review plan.** Planning reads the gateway and writes nothing. The plan lists every backend, the backend pool, the policy fragment, the API, its operations and its policy, and warns about anything it will leave alone.
+4. **Apply this plan.** Apply sends the digest you reviewed. If the gateway changed after the review, apply refuses (stale plan) and writes nothing. A failed step rolls back what that run created.
+5. **Watch health.** The pool card reads the `loom-attempt` traces the pool policy writes: requests, how many failed over to another member, how many ended in an error, and per-member throttles. "No data" means no traces were found in the window, with the reason; a failed read says why and what to grant (Monitoring Reader on the APIM instance, the `GatewayLogs` diagnostic setting).
+6. **Remove.** A pool with objects on the gateway is removed in two steps: Plan removal, review, apply (this deletes only objects this plane created), then Delete.
+
+What a caller sees: the final answer of the pool. A throttled caller gets the member's `Retry-After`; response headers that identify a member (region, deployment) are removed.
+
+Limits in this release: one model per pool; every member carries the same deployment name; batch deployments cannot be members; pool access (grants and keys) arrives with the next wave. Behaviour on a live gateway has not been measured: see the known pool gaps in [Parity: AI gateway](../parity/apim-ai-gateway.md).
+
 ## Per-cloud status
 
 The hub is the same code in every boundary; what differs is what each boundary's
@@ -218,6 +234,8 @@ W1 has been deployed or run there.**
 | IL5 | **No.** `deploy-fiab-il5.yml` has never run. Supported-in-code, never exercised. | Not measured. | Everything (LLM logs, token limits, MCP type) is "not measured"; token limits are refused where unavailable, never substituted silently. |
 | DoD | **No.** Treated as IL5 by the hub (a DoD cloud gateway is shown with the IL5 gaps). Not separately measured. | Not measured. | As IL5. |
 | GCC | **No.** No GCC tenant exists. Supported-in-code, never exercised. | Not measured. | Everything. |
+
+Pools (W7-1, W7-2) are the same code in every boundary: merged is not deployed, and no boundary has a pool receipt. The Commercial receipt owed is `scripts/measure/apiplane/pool-probe.mjs` against a pool with a throttled member; GCC-High needs the same through GitHub Actions or a measured limitation (the Gov gateway may be unreachable from Actions, per W0). IL5, DoD and GCC are not exercised. Anthropic-on-Foundry pools exist only where the account exists: none is offered in Azure Government.
 
 Do not read Commercial and GCC-High as "working" because they are the measured
 rows: they are the rows where W0 *measurements* exist. W1 itself has no receipt

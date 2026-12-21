@@ -131,7 +131,8 @@ Legend: **built ✅** = full 1:1 + real backend · **partial ⚠️** = exists, 
 | Azure capability | Loom | Backend |
 | --- | --- | --- |
 | List / create / delete backends; runtime URL, protocol (http/soap), title | **built ✅** navigator group + dialog | `listBackends` / `upsertBackend` / `deleteBackend` |
-| Backend **credentials** (header/query/auth, client cert, authorization), **TLS validation**, **circuit breaker**, **load-balanced pool**, **resource-id** to an Azure resource | **MISSING ❌** | — |
+| Backend **credentials** (header/query/auth, client cert, authorization), **TLS validation**, **resource-id** to an Azure resource | **MISSING ❌** | — |
+| **Circuit breaker**, **load-balanced pool** | **partial ⚠️** built in Admin, API Gateway, Pools (W7): balanced, PTU first and in-order pools with per-member breakers, created through a reviewed plan. This Backends pane still has no pool or breaker form. Unit-tested, not live-verified. | plan engine `putBackendForPlane` |
 | Edit existing backend | **partial ⚠️** upsert only, no edit form | `upsertBackend` |
 
 ### Policies
