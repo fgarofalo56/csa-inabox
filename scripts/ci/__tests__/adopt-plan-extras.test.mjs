@@ -741,9 +741,10 @@ test('compiled template: admin-plane receives the warehouse id and the schema gr
   assert.equal(passed.loomDatabricksLineageWarehouseId?.value, "[variables('existingDatabricksSqlWarehouseId')]");
   assert.equal(
     passed.eventsConfig?.value?.loomEhSchemaGroup,
-    // #4774 — extended from useSingleDlz-only to also cover dlz-attach (the
-    // only other topology whose namespace the console actually binds).
-    "[if(not(empty(variables('existingEventHubSchemaGroup'))), variables('existingEventHubSchemaGroup'), if(and(or(variables('useSingleDlz'), equals(variables('effectiveTopology'), 'dlz-attach')), variables('provisionEventHubs')), 'loom-schemas', ''))]",
+    // #4774 — dlz-attach is the topology whose namespace the console binds. #5905 — the
+    // useSingleDlz term is gone: single-sub moved to single-sub.bicep, so a 'useSingleDlz'
+    // variable reappearing in this expression (re-adding the topology to main.bicep) fails here.
+    "[if(not(empty(variables('existingEventHubSchemaGroup'))), variables('existingEventHubSchemaGroup'), if(and(equals(variables('effectiveTopology'), 'dlz-attach'), variables('provisionEventHubs')), 'loom-schemas', ''))]",
   );
   assert.deepEqual(Object.keys(passed.eventsConfig.value), ['loomEhSchemaGroup'],
     'only the schema group is set; every other eventsConfigT field must keep its admin-plane default');
