@@ -325,6 +325,97 @@ const ROUND9 = [
 /** The round-9 ids, for a LITERAL membership test. */
 export const ROUND9_IDS = ROUND9.map((f) => f.id);
 
+/**
+ * ib-07 (#4800, #4836, #4928). `expect: 'gate'` is a fourth outcome: the claim
+ * is a feature gate and is SKIPPED (no claim judged, `featureGates` counts it).
+ *
+ * #4800 W-* fixtures (useState shapes) are WITNESSES of the polarity fix: the
+ * old guard read `if (err) return <EmptyState/>` as "err required FALSE" and
+ * called it SAFE (E2). Q-iserror-return is a HELD regression guard, not a
+ * witness: the old guard also refused it (E6 refused the flagged literal).
+ *
+ * #4836 K-* fixtures each differ from the SAFE base (LOUD) by one edit that the
+ * old cache-writer list did not name.
+ */
+const CF_IMPORT_LINE = "import { clientFetch } from '@/lib/client-fetch';";
+const RQ_IMPORT_LINE = "import { useQuery } from '@tanstack/react-query';";
+export const STATE_ERR_BASE = `'use client';
+import { useState, useEffect } from 'react';
+${CF_IMPORT_LINE}
+export function Panel() {
+  const [rows, setRows] = useState<string[] | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => {
+    clientFetch('/api/rows').then((r) => r.json()).then((j) => setRows(j.rows || []))
+      .catch((e) => setErr(String(e)));
+  }, []);
+  if (err) return <MessageBar intent="error">{err}</MessageBar>;
+  if (!rows) return <Spinner />;
+  return <div>{rows.length === 0 ? <EmptyState title="No rows" /> : <List items={rows} />}</div>;
+}
+`;
+export const GATE_BASE = `'use client';
+import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+${CF_IMPORT_LINE}
+import { useRuntimeFlag } from '@/lib/components/ui/use-runtime-flag';
+async function fetchThing() {
+  const r = await clientFetch('/api/thing');
+  return r.json();
+}
+export function Panel() {
+  const [open, setOpen] = useState(false);
+  const enabled = useRuntimeFlag('some-flag');
+  const q = useQuery({ queryKey: ['thing'], queryFn: async () => { return await fetchThing(); }, enabled });
+  if (!enabled) {
+    return <EmptyState title="Thing is turned off for this deployment" />;
+  }
+  return <div>{q.data}</div>;
+}
+`;
+const SHADOW = "  const shadowQ = useLite({ queryKey: ['p'], queryFn: async () => ({ ok: true, prompts: [] }) });\n";
+const ROUND10 = [
+  { id: 'W-state-err-return', extra: true, klass: 'polarity', expect: 'unguarded', firstClaimOnly: true, rule: 'a claim returned under `if (err)` is on the ERRORED side (required TRUE, not FALSE)',
+    src: variant(STATE_ERR_BASE, '  if (err) return <MessageBar intent="error">{err}</MessageBar>;\n  if (!rows) return <Spinner />;\n',
+      '  if (err) return <EmptyState title="Could not load" />;\n  if (!rows) return <Spinner />;\n') },
+  { id: 'W-state-null-return', extra: true, klass: 'polarity', expect: 'unguarded', firstClaimOnly: true, rule: 'a claim returned under `if (!rows)` is the NOT-LOADED side (rows required falsy, not truthy)',
+    src: variant(STATE_ERR_BASE, '  if (err) return <MessageBar intent="error">{err}</MessageBar>;\n  if (!rows) return <Spinner />;\n',
+      '  if (!rows) return <EmptyState title="Nothing yet" />;\n') },
+  { id: 'W-state-err-gate', extra: true, klass: 'positive control', expect: 'safe', whyMatch: /^E2/, rule: 'the unedited base: `if (err) return <MessageBar/>` before the claim is real E2 evidence',
+    src: STATE_ERR_BASE },
+  { id: 'Q-iserror-return', extra: true, klass: 'polarity (held guard)', expect: 'unguarded', firstClaimOnly: true, rule: 'a claim returned under `if (q.isError)` is on the errored side',
+    src: variant(LOUD, 'if (q.isError) return <MessageBar intent="error">failed</MessageBar>;', 'if (q.isError) return <EmptyState title="No prompts" />;') },
+  { id: 'K-defaults', extra: true, klass: 'allow-list refusal', expect: 'unguarded', rule: 'a client used for anything but invalidateQueries (setQueryDefaults seeds initialData)',
+    src: withQueryClient(inPanel("  const qc = useQueryClient();\n  qc.setQueryDefaults(['p'], { initialData: { ok: true, prompts: [] } });\n")) },
+  { id: 'K-alias', extra: true, klass: 'allow-list refusal', expect: 'unguarded', rule: 'no `as` alias on the react-query import (useQuery as useLite hides a second query on the same key)',
+    src: variant(inPanel(SHADOW), RQ_IMPORT_LINE, "import { useQuery, useQuery as useLite } from '@tanstack/react-query';") },
+  { id: 'K-hydration', extra: true, klass: 'allow-list refusal', expect: 'unguarded', rule: 'only useQuery / useMutation / useQueryClient may be imported (HydrationBoundary fills the cache from server state)',
+    src: variant(LOUD, RQ_IMPORT_LINE, "import { useQuery, HydrationBoundary } from '@tanstack/react-query';") },
+  { id: 'K-two-imports', extra: true, klass: 'allow-list refusal', expect: 'unguarded', rule: 'exactly one react-query import',
+    src: variant(LOUD, RQ_IMPORT_LINE, RQ_IMPORT_LINE + "\nimport { useMutation } from '@tanstack/react-query';") },
+  { id: 'K-client-handoff', extra: true, klass: 'allow-list refusal', expect: 'unguarded', rule: 'a useQueryClient binding is used only as X.invalidateQueries(',
+    src: withQueryClient(inPanel("  const qc = useQueryClient();\n  const stash = qc;\n")) },
+  { id: 'K-invalidate-only', extra: true, klass: 'positive control', expect: 'safe', rule: 'a client used only as qc.invalidateQueries( keeps the claim SAFE',
+    src: withQueryClient(inPanel("  const qc = useQueryClient();\n  const refresh = () => qc.invalidateQueries({ queryKey: ['p'] });\n")) },
+  { id: 'G-enabled-gate', extra: true, klass: 'feature gate', expect: 'gate', rule: '`if (!enabled)` over a runtime flag is a feature gate, even with an inline queryFn that calls a reading helper',
+    src: GATE_BASE },
+  { id: 'G-option-only', extra: true, klass: 'feature gate', expect: 'gate', rule: '`if (!enabled)` where enabled is the useQuery `enabled:` option and not a useState',
+    src: variant(GATE_BASE, "  const enabled = useRuntimeFlag('some-flag');\n", '  const enabled = Boolean(window.location.hash);\n') },
+  { id: 'G-other-cond', extra: true, klass: 'feature gate', expect: 'unguarded', rule: 'a condition that is NOT the negation of enabled stays judged',
+    src: variant(GATE_BASE, '  if (!enabled) {', '  if (!open) {') },
+  { id: 'G-and-cond', extra: true, klass: 'feature gate', expect: 'unguarded', rule: '`!enabled && open` has two literals and stays judged',
+    src: variant(GATE_BASE, '  if (!enabled) {', '  if (!enabled && open) {') },
+  { id: 'G-positive-flag', extra: true, klass: 'feature gate', expect: 'unguarded', rule: '`if (enabled) return <EmptyState/>` renders the claim when the flag is ON, so it is not the gate-off shape',
+    src: variant(GATE_BASE, '  if (!enabled) {', '  if (enabled) {') },
+  { id: 'G-unrelated-const', extra: true, klass: 'feature gate', expect: 'unguarded', rule: '`!X` where X is neither a runtime flag nor an `enabled:` value is not a gate',
+    src: variant(variant(GATE_BASE, '  if (!enabled) {', '  if (!hasId) {'), '  const q = useQuery(', '  const hasId = Boolean(open);\n  const q = useQuery(') },
+  { id: 'G-state-enabled', extra: true, klass: 'feature gate', expect: 'unguarded', rule: 'an `enabled:` value that is a useState variable is data, not configuration',
+    src: variant(variant(GATE_BASE, "  const enabled = useRuntimeFlag('some-flag');\n", '  const [enabled, setEnabled] = useState(false);\n'), '  const [open, setOpen] = useState(false);\n', '') },
+];
+
+/** The ib-07 ids, for a LITERAL membership test. */
+export const ROUND10_IDS = ROUND10.map((f) => f.id);
+
 /** Where each fixture sits in the review: E6-specific, shared with E2, or a held negative/control. */
 export const FIXTURES = [
   // ---- positive controls (SAFE on the new guard) ----
@@ -445,6 +536,7 @@ export const FIXTURES = [
   ...ROUND7,
   ...ROUND8,
   ...ROUND9,
+  ...ROUND10,
 ];
 
 /** The review's own 28 (the extras are ours). */
