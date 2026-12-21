@@ -238,3 +238,79 @@ test('MUTATION — making the console-failure last resort PASS (sandbox copy) fl
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// ---- #5873: worker replica gate (no HTTP listener, revision health lies) ----
+import { judgeWorker, runWorkerGate, WORKER_APPS, KNOWN_BLOCKED_WORKERS, summariseReplicas } from '../post-roll-health-gate.mjs';
+
+/** A replica as `az containerapp replica list` returns it (shape read live, 2026-12-21). */
+const replica = (restartCount, runningState = 'Running') => ({
+  name: 'w--r1-1-abc',
+  properties: { containers: [{ name: 'w', restartCount, runningState, runningStateDetails: '' }] },
+});
+const workerDeps = ({ min = 0, replicas = [], showOk = true, listOk = true, showText = '' } = {}) => ({
+  az: (args) => {
+    if (args[1] === 'show') return showOk ? { ok: true, json: { properties: { latestRevisionName: 'w--r1-1', template: { scale: { minReplicas: min } } } } } : { ok: false, text: showText };
+    if (args[1] === 'replica') return listOk ? { ok: true, json: replicas } : { ok: false, text: 'throttled' };
+    throw new Error(`unexpected az ${args.join(' ')}`);
+  },
+});
+
+test('WORKER_APPS is the literal set of no-listener workers', () => {
+  assert.deepEqual([...WORKER_APPS], ['loom-activator', 'loom-mirroring', 'loom-direct-lake-shim']);
+});
+
+test('a replica with restartCount 13 FAILS even though its state reads Running (the 2026-12-20 mirroring shape)', () => {
+  const r = judgeWorker('rg', 'loom-activator', workerDeps({ min: 0, replicas: [replica(13)] }));
+  assert.equal(r.verdict, 'unhealthy', r.detail); // breaks if restartCount is ignored
+  assert.match(r.detail, /restarts=13/);
+});
+
+test('restartCount 0 and Running is healthy (positive pair)', () => {
+  assert.equal(judgeWorker('rg', 'loom-activator', workerDeps({ replicas: [replica(0)] })).verdict, 'healthy');
+});
+
+test('a Waiting replica (CrashLoopBackOff) fails even at restartCount 0', () => {
+  assert.equal(judgeWorker('rg', 'loom-activator', workerDeps({ replicas: [replica(0, 'Waiting')] })).verdict, 'unhealthy');
+});
+
+test('zero replicas: healthy only when minReplicas is 0; unhealthy when min is 1', () => {
+  assert.equal(judgeWorker('rg', 'loom-activator', workerDeps({ min: 0, replicas: [] })).verdict, 'healthy');
+  assert.equal(judgeWorker('rg', 'loom-activator', workerDeps({ min: 1, replicas: [] })).verdict, 'unhealthy');
+});
+
+test('unreadable replicas or unreadable app fail closed; only ResourceNotFound is absent', () => {
+  assert.equal(judgeWorker('rg', 'loom-activator', workerDeps({ listOk: false })).verdict, 'unhealthy');
+  assert.equal(judgeWorker('rg', 'loom-activator', workerDeps({ showOk: false, showText: 'throttled' })).verdict, 'unhealthy');
+  assert.equal(judgeWorker('rg', 'loom-activator', workerDeps({ showOk: false, showText: 'ResourceNotFound' })).verdict, 'absent');
+});
+
+test('loom-mirroring crash loop is BLOCKED (tracked #5799), not silent and not red; the same replica on any other worker is red', () => {
+  const reps = [replica(13)];
+  const m = judgeWorker('rg', 'loom-mirroring', workerDeps({ replicas: reps }));
+  assert.equal(m.verdict, 'blocked');
+  assert.match(m.detail, /#5799/);
+  assert.match(m.detail, /restarts=13/, 'the crash is still reported');
+  assert.equal(judgeWorker('rg', 'loom-direct-lake-shim', workerDeps({ replicas: reps })).verdict, 'unhealthy');
+  assert.deepEqual(Object.keys(KNOWN_BLOCKED_WORKERS), ['loom-mirroring']);
+  assert.equal(runWorkerGate('rg', workerDeps({ replicas: reps })).failed.length, 2, 'activator + shim fail; mirroring does not');
+});
+
+test('summariseReplicas reads restartCount from the live ARM field names', () => {
+  assert.deepEqual(summariseReplicas([replica(7)]).map((r) => r.restartCount), [7]);
+});
+
+test('MUTATION — ignoring restartCount (sandbox copy) passes the 13-restart replica', async () => {
+  const src = readFileSync(GATE_SRC, 'utf8');
+  const needle = 'r.restartCount > 0 || !/^running$/i.test(r.state)';
+  assert.ok(src.includes(needle), 'the mutation site must exist');
+  const dir = mkdtempSync(join(tmpdir(), 'prhg-restart-'));
+  try {
+    writeFileSync(join(dir, 'post-roll-health-gate.mjs'), src.replace(needle, '!/^running$/i.test(r.state)'));
+    const m = await import(pathToFileURL(join(dir, 'post-roll-health-gate.mjs')).href);
+    const d = workerDeps({ replicas: [replica(13)] });
+    assert.equal(judgeWorker('rg', 'loom-activator', d).verdict, 'unhealthy', 'real gate fails');
+    assert.equal(m.judgeWorker('rg', 'loom-activator', d).verdict, 'healthy', 'mutant passes, so the restart test goes RED against it');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
