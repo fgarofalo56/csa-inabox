@@ -30,7 +30,7 @@ pushes an image from outside the VNet has to open the firewall, work, and close
 it again:
 
 - `build-fiab-images-acr-tasks` (the `az acr build` matrix)
-- `full-app-deploy-commercial`, `console-bluegreen-roll`, `gov-console-roll`
+- `full-app-deploy-commercial`, `gov-console-roll`
 - `loom-roll-and-validate` (cosign verify-before-roll reads the data plane)
 - `gov-provision-{dbt,maps,wrangler,dbx-sql-invnet}`, `gov-uc-purview-wire`
 - `scripts/csa-loom/deploy-{copilot-evaluator,lineage-extractor,loom-uat,secret-expiry}-job.sh`

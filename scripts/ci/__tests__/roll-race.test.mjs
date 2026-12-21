@@ -4856,12 +4856,6 @@ const UNLEASED_IMAGE_WRITERS = Object.freeze({
     reason:
       'workflow_dispatch only, loops every app. A human-run full app deploy racing the nightly apply is a possible collision, but it is not automatic and it is not the 2026-08-19 shape. #3676.',
   },
-  'console-bluegreen-roll.yml': {
-    writes: 1,
-    recorded: '2026-09-08',
-    reason:
-      'workflow_dispatch only, loom-console — the same app the leased roll lane writes, so a dispatched blue/green roll CAN still race the apply. Not automatic. #3676.',
-  },
   'gov-console-roll.yml': {
     writes: 3,
     recorded: '2026-09-08',

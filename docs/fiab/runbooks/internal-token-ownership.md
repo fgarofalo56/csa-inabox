@@ -255,7 +255,7 @@ value reaches a log, an output, or an artifact.
 | GCC-High / IL5 (AKS) | step wired, `deploy-fiab-gcch.yml` / `deploy-fiab-il5.yml` | console + jobs | **not run**, and on an AKS boundary the console is not a Container App, so the resolver honestly reports greenfield and warns rather than inventing a value. Wiring the AKS-side holder is open work. |
 
 The `LOOM_INTERNAL_TOKEN` GitHub secret addresses the **Commercial** console (see
-`console-bluegreen-roll.yml`), so the Gov lane of the drift guard deliberately
+`loom-roll-and-validate.yml`), so the Gov lane of the drift guard deliberately
 does **not** compare it — doing so would manufacture a drift that does not exist.
 The Gov lane says so in its own log rather than implying coverage it lacks.
 

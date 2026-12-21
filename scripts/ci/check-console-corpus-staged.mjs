@@ -215,7 +215,6 @@ export function scanConsoleCorpusStaging(root = ROOT) {
 const EXPECTED_CONSOLE_BUILDERS = [
   'build-fiab-images-acr-tasks.yml',
   'build-fiab-images.yml',
-  'console-bluegreen-roll.yml',
   'full-app-deploy-commercial.yml',
   'gov-build-images.yml',
   'gov-console-roll.yml',

@@ -41,7 +41,7 @@ const INLINE_GATED = ['build-fiab-images-acr-tasks.yml', 'gov-build-images.yml',
 const COMPOSITE_LANES = [
   'gov-provision-dataplane-images.yml', 'gov-provision-dbt.yml', 'gov-provision-dbx-sql-invnet.yml',
   'gov-provision-maps.yml', 'gov-provision-runner-images.yml', 'gov-provision-streaming-migrate.yml',
-  'gov-provision-wrangler.yml', 'gov-uc-purview-wire.yml', 'gov-provision-trino.yml', 'console-bluegreen-roll.yml',
+  'gov-provision-wrangler.yml', 'gov-uc-purview-wire.yml', 'gov-provision-trino.yml',
 ];
 
 const isGov = (t) => /AZURE_GOV_|AzureUSGovernment/.test(t);

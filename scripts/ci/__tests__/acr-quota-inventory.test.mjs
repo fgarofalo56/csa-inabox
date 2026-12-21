@@ -60,7 +60,7 @@ test('attribute: a consumer with no resolvable cores makes the remainder UNKNOWN
 });
 
 // ---- workflow wiring -----------------------------------------------------
-const ROLLS = ['gov-console-roll.yml', 'gov-build-images.yml', 'console-bluegreen-roll.yml'];
+const ROLLS = ['gov-console-roll.yml', 'gov-build-images.yml'];
 for (const f of ROLLS) {
   test(`${f}: no best-effort pool scale-down remains (--no-wait / || true on agentpool update)`, () => {
     const t = wf(f);
