@@ -300,3 +300,49 @@ test('prune input: default false, dispatch only, never reaches the schedule path
     'dropping the event_name guard lets an input leak into scheduled runs');
   assert.match(REAPER, /\[\[ "\$IN_PRUNE" == "true" \]\] && args\+=\(--prune-failed\)/);
 });
+
+// ── #5882: every DEFAULT app must resolve to a real Dockerfile ──────────────
+// The scheduled run builds the workflow-level APPS_IN default. loom-console and
+// loom-uat were in it but not in GOV_APP_CONTEXTS, so the build step looked for
+// apps/loom-console/Dockerfile and failed every day. Everything below is LIFTED
+// from the workflow at runtime and the lifted shell is EXECUTED, not regexed.
+const defaultApps = (text) => {
+  const m = text.match(/\n {2}APPS_IN: \$\{\{ inputs\.apps \|\| '([^']+)' \}\}\r?\n/);
+  assert.ok(m, 'APPS_IN default missing from the workflow env');
+  return m[1].split(',').map((a) => a.trim()).filter(Boolean);
+};
+const buildStepResolver = (text) => {
+  const m = text.match(/( {10}CTX=\$\(jq -r --arg a "\$APP"[\s\S]*?\[ -f "\$DF" \][^\n]*\n)/);
+  assert.ok(m, 'build step no longer resolves CTX/DF (anchor: CTX=$(jq ... through [ -f "$DF" ])');
+  return m[1].replace(/\r/g, '');
+};
+// Runs the lifted resolver for `app` from the repo root; returns the exit status.
+const resolveStatus = (text, app) => {
+  const ctxMap = text.match(/\n {2}GOV_APP_CONTEXTS: '(\{[^']*\})'\r?\n/)[1];
+  const r = spawnSync('bash', ['-c', buildStepResolver(text)], {
+    cwd: ROOT, encoding: 'utf8', env: { ...process.env, APP: app, GOV_APP_CONTEXTS: ctxMap },
+  });
+  return { status: r.status, out: r.stdout + r.stderr };
+};
+
+test('every app in the default build list resolves to an existing Dockerfile', () => {
+  const apps = defaultApps(IMAGES);
+  // Positive control: the list is the real one and still carries the two that broke.
+  assert.ok(apps.includes('loom-console') && apps.includes('loom-uat'), `default list lost console/uat: ${apps}`);
+  for (const app of apps) {
+    const r = resolveStatus(IMAGES, app);
+    // Breaks on: an app mapped to / defaulting to a directory with no Dockerfile.
+    assert.equal(r.status, 0, `${app} does not resolve to a Dockerfile: ${r.out}`);
+  }
+});
+
+test('the resolver guard has teeth: dropping the console/uat overrides turns it RED', () => {
+  // Mutation applied to an in-memory copy of the workflow text (tracked tree untouched).
+  const mutated = IMAGES.replace(/\r?\n\s+if \[ \"\$APP\" = \"loom-console\" \][^\n]*/, '')
+    .replace(/\r?\n\s+if \[ \"\$APP\" = \"loom-uat\" \][^\n]*/, '');
+  assert.notEqual(mutated, IMAGES, 'mutation did not change the workflow text');
+  assert.notEqual(resolveStatus(mutated, 'loom-console').status, 0, 'unmapped loom-console must fail');
+  assert.notEqual(resolveStatus(mutated, 'loom-uat').status, 0, 'unmapped loom-uat must fail');
+  // And a made-up app is rejected even on the fixed workflow.
+  assert.notEqual(resolveStatus(IMAGES, 'loom-no-such-app').status, 0);
+});
