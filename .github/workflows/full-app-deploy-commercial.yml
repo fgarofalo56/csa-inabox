@@ -1196,16 +1196,25 @@ jobs:
               exit 1
             fi
             echo "::group::roll $app -> $ACR/$app:$ROLL_TAG"
-            node scripts/ci/deploy-retry.mjs \
-              --class-allow transient,eventual-consistency \
-              --max-attempts 6 --backoff 30 --jitter 0.3 --wall-clock 15m \
-              --step "az containerapp update ($app)" \
-              --artifact "$GITHUB_WORKSPACE/deploy-failure.json" \
-              -- az containerapp update -g "$RG" -n "$app" --image "$ACR/$app:$ROLL_TAG" --revision-suffix "$SUFFIX" -o none
-            # #5876: the update above mints a revision with no scale trigger, which
-            # leaves ONE replica running. A dormant app (hold-dormant-apps.mjs
-            # DORMANT_APPS, e.g. loom-mirroring) is stopped and read back as Stopped
-            # with zero replicas, or this step fails: no continue-on-error.
+            # #5876: a dormant app that is already Stopped is NOT updated (the effect
+            # of `az containerapp update` on a Stopped app is unmeasured, and a red
+            # roll is P0): a decided skip, logged by --plan. An unreadable status
+            # fails the roll closed. A running dormant app (first roll) is updated.
+            PLAN=$(node scripts/ci/hold-dormant-apps.mjs --plan --rg "$RG" --app "$app") || exit 1
+            if [[ "$PLAN" == "update" ]]; then
+              node scripts/ci/deploy-retry.mjs \
+                --class-allow transient,eventual-consistency \
+                --max-attempts 6 --backoff 30 --jitter 0.3 --wall-clock 15m \
+                --step "az containerapp update ($app)" \
+                --artifact "$GITHUB_WORKSPACE/deploy-failure.json" \
+                -- az containerapp update -g "$RG" -n "$app" --image "$ACR/$app:$ROLL_TAG" --revision-suffix "$SUFFIX" -o none
+            else
+              echo "dormant+stopped: $app image not rolled (no replicas; roll it when #5799 un-dormants it)"
+            fi
+            # The update mints a revision with no scale trigger, which leaves ONE
+            # replica running. A dormant app (hold-dormant-apps.mjs DORMANT_APPS) is
+            # stopped and read back as Stopped with zero replicas, or this step
+            # fails: no continue-on-error.
             if node scripts/ci/hold-dormant-apps.mjs --is-dormant "$app"; then
               node scripts/ci/hold-dormant-apps.mjs --hold --rg "$RG" --app "$app"
             fi

@@ -27,6 +27,7 @@
  * Usage:
  *   node scripts/ci/hold-dormant-apps.mjs --list
  *   node scripts/ci/hold-dormant-apps.mjs --is-dormant <app>      (exit 0 yes, 1 no)
+ *   node scripts/ci/hold-dormant-apps.mjs --plan --rg <rg> --app <app>  (prints update|skip)
  *   node scripts/ci/hold-dormant-apps.mjs --hold --rg <rg> --app <app>
  */
 import { execFileSync } from 'node:child_process';
@@ -38,6 +39,20 @@ export const DORMANT_APPS = Object.freeze(['loom-mirroring']);
 export const isDormant = (app) => DORMANT_APPS.includes(app);
 
 const API = 'api-version=2024-03-01';
+
+/**
+ * Decide the roll step for `app`. 'update' = roll the image as today. 'skip' =
+ * dormant AND already Stopped: the image update is skipped (a decided, logged
+ * skip; the effect of `az containerapp update` on a Stopped app is unmeasured
+ * and a red roll is P0). Throws if runningStatus cannot be read (fail closed).
+ */
+export function planRoll({ app, rg, sub, az }) {
+  if (!isDormant(app)) return { action: 'update', status: null };
+  const id = `/subscriptions/${sub}/resourceGroups/${rg}/providers/Microsoft.App/containerApps/${app}`;
+  const status = az(['rest', '--method', 'get', '--url', `${id}?${API}`, '--query', 'properties.runningStatus', '-o', 'tsv']).trim();
+  if (status === '') throw new Error(`runningStatus of ${app} read back empty; not guessing`);
+  return { action: status === 'Stopped' ? 'skip' : 'update', status };
+}
 
 /**
  * Stop `app` and read it back. `az(args)` returns stdout (throws on non-zero).
@@ -70,6 +85,21 @@ function main(argv) {
   const get = (f) => { const i = argv.indexOf(f); return i >= 0 ? argv[i + 1] : undefined; };
   if (argv.includes('--list')) { console.log(DORMANT_APPS.join(' ')); return 0; }
   if (argv.includes('--is-dormant')) return isDormant(get('--is-dormant')) ? 0 : 1;
+  if (argv.includes('--plan')) {
+    const rg = get('--rg'); const app = get('--app');
+    if (!rg || !app) { console.error('::error::--plan needs --rg and --app'); return 2; }
+    if (!isDormant(app)) { console.log('update'); return 0; }
+    try {
+      const sub = realAz(['account', 'show', '--query', 'id', '-o', 'tsv']).trim();
+      const p = planRoll({ app, rg, sub, az: realAz });
+      if (p.action === 'skip') console.error(`dormant+stopped: ${app} image not rolled (no replicas; roll it when it is un-dormanted, #5799)`);
+      console.log(p.action);
+      return 0;
+    } catch (e) {
+      console.error(`::error::could not establish the running status of ${app}: ${String(e.message).slice(0, 300)}. Nothing was rolled for it.`);
+      return 1;
+    }
+  }
   if (argv.includes('--hold')) {
     const rg = get('--rg'); const app = get('--app');
     if (!rg || !app) { console.error('::error::--hold needs --rg and --app'); return 2; }

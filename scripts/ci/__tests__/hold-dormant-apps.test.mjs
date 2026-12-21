@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DORMANT_APPS, isDormant, holdDormantApp } from '../hold-dormant-apps.mjs';
+import { spawnSync } from 'node:child_process';
+import { DORMANT_APPS, isDormant, holdDormantApp, planRoll } from '../hold-dormant-apps.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const read = (p) => readFileSync(join(ROOT, p), 'utf8');
@@ -81,7 +82,51 @@ test('the commercial roll calls the hold for dormant apps right after the update
   const upd = wf.indexOf('--revision-suffix "$SUFFIX" -o none');
   const hold = wf.indexOf('hold-dormant-apps.mjs --hold --rg "$RG" --app "$app"');
   assert.ok(upd > 0 && hold > upd, 'hold must come after the roll update');
-  assert.ok(hold - upd < 900, 'hold must be inside the same per-app loop iteration');
+  assert.ok(hold - upd < 1500, 'hold must be inside the same per-app loop iteration');
   const line = wf.slice(wf.lastIndexOf('\n', hold) + 1, wf.indexOf('\n', hold));
   assert.doesNotMatch(line, /\|\| true|2>\/dev\/null/);
+});
+
+// ---- roll plan: skip the image update for a dormant app that is already Stopped (#5876) ----
+const statusAz = (status) => () => status;
+
+test('plan: dormant + Stopped -> skip (value that breaks it: Stopped read as update)', () => {
+  assert.deepEqual(planRoll({ app: 'loom-mirroring', rg: 'r', sub: 's', az: statusAz('Stopped\n') }), { action: 'skip', status: 'Stopped' });
+});
+
+test('plan: dormant + Running -> update (first roll keeps today path)', () => {
+  assert.equal(planRoll({ app: 'loom-mirroring', rg: 'r', sub: 's', az: statusAz('Running\n') }).action, 'update');
+});
+
+test('plan: non-dormant -> update with zero az calls, even if the fake would say Stopped', () => {
+  let calls = 0;
+  const r = planRoll({ app: 'loom-console', rg: 'r', sub: 's', az: () => { calls += 1; return 'Stopped'; } });
+  assert.equal(r.action, 'update');
+  assert.equal(calls, 0);
+});
+
+test('plan: unreadable status fails closed (throws), empty read is not guessed', () => {
+  assert.throws(() => planRoll({ app: 'loom-mirroring', rg: 'r', sub: 's', az: () => { throw new Error('boom'); } }), /boom/);
+  assert.throws(() => planRoll({ app: 'loom-mirroring', rg: 'r', sub: 's', az: statusAz('') }), /not guessing/);
+});
+
+test('CLI --plan: non-dormant prints update (exit 0); dormant with no usable az exits non-zero', () => {
+  const script = join(ROOT, 'scripts', 'ci', 'hold-dormant-apps.mjs');
+  const env = { ...process.env, PATH: dirname(process.execPath) };
+  const ok = spawnSync(process.execPath, [script, '--plan', '--rg', 'r', '--app', 'loom-console'], { encoding: 'utf8', env });
+  assert.equal(ok.status, 0);
+  assert.equal(ok.stdout.trim(), 'update');
+  const bad = spawnSync(process.execPath, [script, '--plan', '--rg', 'r', '--app', 'loom-mirroring'], { encoding: 'utf8', env });
+  assert.notEqual(bad.status, 0);
+  assert.equal(bad.stdout.trim(), '', 'must not print update/skip when status is unknown');
+});
+
+test('workflow: plan precedes the update, the update runs only on "update", hold still follows', () => {
+  const wf = read('.github/workflows/full-app-deploy-commercial.yml');
+  const plan = wf.indexOf('PLAN=$(node scripts/ci/hold-dormant-apps.mjs --plan');
+  const guard = wf.indexOf('if [[ "$PLAN" == "update" ]]; then');
+  const upd = wf.indexOf('--revision-suffix "$SUFFIX" -o none');
+  const hold = wf.indexOf('hold-dormant-apps.mjs --hold --rg "$RG" --app "$app"');
+  assert.ok(plan > 0 && guard > plan && upd > guard && hold > upd, 'order: plan, guard, update, hold');
+  assert.match(wf.slice(plan, guard), /\|\| exit 1/, 'an unreadable plan must fail the roll');
 });
