@@ -130,10 +130,10 @@ jobs:
         with:
           # full history so check-parity-doc-freshness can read per-file commit dates
           fetch-depth: 0
-      - name: Set up Node.js 20
+      - name: Set up Node.js 22
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "20"
+          node-version: "22"
       - name: env-sync (LOOM_* read-but-not-emitted)
         if: ${{ !cancelled() }}
         run: node scripts/ci/check-env-sync.mjs
@@ -1566,10 +1566,10 @@ jobs:
         with:
           # full history so check-parity-doc-freshness can read per-file commit dates
           fetch-depth: 0
-      - name: Set up Node.js 20
+      - name: Set up Node.js 22
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "20"
+          node-version: "22"
       - name: tid-boundary-chokepoint SELF-TEST (section 10's stale-pin arm actually fires)
         if: ${{ !cancelled() }}
         run: node scripts/ci/check-tid-boundary-chokepoint.selftest.mjs
@@ -1788,10 +1788,10 @@ jobs:
         with:
           # full history so check-parity-doc-freshness can read per-file commit dates
           fetch-depth: 0
-      - name: Set up Node.js 20
+      - name: Set up Node.js 22
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "20"
+          node-version: "22"
       # EVERY node:test suite in the tree (#2856), including all of
       # scripts/ci/__tests__/*.test.mjs. Those suites used to ALSO run in a
       # step of their own (`node --test scripts/ci/__tests__/*.test.mjs`, added
@@ -1844,11 +1844,11 @@ jobs:
             scripts/ci
             .github/workflows
       # The same pinned Node the shards run, not the runner image's.
-      - name: Set up Node.js 20
+      - name: Set up Node.js 22
         if: ${{ always() }}
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "20"
+          node-version: "22"
       - name: every guardrails shard concluded success (skipped or cancelled is a FAIL)
         if: ${{ always() }}
         env:
@@ -1904,10 +1904,10 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Set up Node.js 20
+      - name: Set up Node.js 22
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "20"
+          node-version: "22"
       - name: copilot-corpus-stages (the Copilot corpus stager survives this diff's docs/ + PRPs/)
         if: ${{ !cancelled() }}
         run: |
