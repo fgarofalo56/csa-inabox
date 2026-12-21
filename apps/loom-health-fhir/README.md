@@ -183,8 +183,8 @@ Context is **this directory** (not the repo root):
 
 CI builds it with `az acr build` through `.github/workflows/build-fiab-images-acr-tasks.yml`
 (matrix row `loom-health-fhir`, `ctx: ./apps/loom-health-fhir`), the same lane that builds
-Commercial and GCC-High/IL5 (`boundary` input), with the shared Trivy CRITICAL gate, SBOM and
-cosign steps. The build **fails** if the baked validator cannot accept a valid US Core Patient and
+Commercial and GCC-High/IL5 (`boundary` input), with the shared Trivy CRITICAL gate and
+cosign steps. There is no SBOM for this image: the workflow has no SBOM step, so none is claimed. The build **fails** if the baked validator cannot accept a valid US Core Patient and
 reject an invalid one (`check/check-validator.sh`).
 
 ## Verify a built image
