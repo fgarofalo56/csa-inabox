@@ -126,5 +126,5 @@ Report merged-not-deployed.
 ## Execution state
 | Item | Status | Branch | Model | Evidence | Updated |
 |---|---|---|---|---|---|
-| W4-1 cost centers + auto-bind | todo | | sonnet | | 2026-11-14 |
-| W4-4 pricing | todo | | sonnet | | 2026-11-14 |
+| W4-1 cost centers + auto-bind | review | feat/apigw-w04a-cost-centers-pricing | sonnet | PR #5864 (merged-not-deployed; G1 + Commercial receipt owed) | 2026-12-20 |
+| W4-4 pricing | review | feat/apigw-w04a-cost-centers-pricing | sonnet | PR #5864 (seed read 2026-12-20, Commercial only) | 2026-12-20 |

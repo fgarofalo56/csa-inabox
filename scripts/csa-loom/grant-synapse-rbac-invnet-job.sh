@@ -175,9 +175,31 @@ fi
 rm -f "$TMP"; TMP=""
 
 # Set the real SP secret (never written to the YAML on disk, never printed).
-if ! az containerapp job secret set -n "$JOB_NAME" -g "$ADMIN_RG" --subscription "$ADMIN_SUB" \
+# RETRY WITH CLASSIFICATION (#5872, deploy-integrity R6): a TCP reset mid-call is
+# transient (run 50688257721: ConnectionResetError(104) failed the bootstrap).
+# Only the connection/throttle classes below are retried (3 attempts, bounded
+# backoff); auth/not-found/quota fail on attempt 1; exhaustion fails closed.
+# The reason is the SANITISED TAIL of stderr: az's progress spinner
+# ("| Running ..") fills the head of the file, so `head -c 300` printed only
+# spinner text and cut the real error off (R7).
+SECRET_TRANSIENT='ConnectionResetError|Connection aborted|Connection reset|RemoteDisconnected|ConnectionError|ReadTimeout|timed out|TooManyRequests|\(429\)|\(50[234]\)|BadGateway|ServiceUnavailable|GatewayTimeout'
+SECRET_OK=0
+SECRET_ERR=""
+for attempt in 1 2 3; do
+  if az containerapp job secret set -n "$JOB_NAME" -g "$ADMIN_RG" --subscription "$ADMIN_SUB" \
        --secrets "sp-secret=$DEPLOY_SP_SECRET" -o none 2>"$ERRF"; then
-  echo "::error::Could not set the deploy credential on job '$JOB_NAME': $(head -c 300 "$ERRF"). The grant did not run."
+    SECRET_OK=1; break
+  fi
+  SECRET_ERR="$(tr '\r' '\n' <"$ERRF" | sed -E 's/[-/|\\] Running \.*//g' | tr '\n' ' ' | tail -c 400 | sed -E 's/^ +//; s/ +$//')"
+  if [ "$attempt" -lt 3 ] && printf '%s' "$SECRET_ERR" | grep -qE "$SECRET_TRANSIENT"; then
+    echo "::warning::Setting the deploy credential on job '$JOB_NAME' hit a transient error (attempt $attempt/3), retrying: $SECRET_ERR"
+    sleep "$(( attempt * ${SECRET_RETRY_SECONDS:-5} ))"
+    continue
+  fi
+  break
+done
+if [ "$SECRET_OK" != 1 ]; then
+  echo "::error::Could not set the deploy credential on job '$JOB_NAME' after $attempt attempt(s): ${SECRET_ERR:-no stderr captured}. The grant did not run."
   exit 1
 fi
 

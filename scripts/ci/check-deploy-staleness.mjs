@@ -1102,6 +1102,9 @@ export const WATCHED = [
       'scripts/ci/check-container-app-image-immutable.mjs',
       'scripts/ci/resolve-acr-digest.sh',
       'scripts/ci/post-roll-health-gate.mjs',
+      // #5876 — the roll stops a dormant app (loom-mirroring) after updating it;
+      // a commit here decides whether the roll goes red on a running replica.
+      'scripts/ci/hold-dormant-apps.mjs',
       // The INSTALLER for that same signer (#4156). Same argument one step
       // earlier: if cosign is not on the runner, nothing is signed and nothing
       // is verified — so a commit here can decide whether this lane deploys at

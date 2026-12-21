@@ -42,6 +42,7 @@ const APP_DIR = path.join(__dirname, '..', '..', 'app');
  */
 export const DYNAMIC_FIXTURES: Record<string, string> = {
   '/items/[type]/[id]': '/items/lakehouse/new',
+  '/admin/api-gateway/cost-centers/[id]': '/admin/api-gateway/cost-centers/cc-general',
 };
 
 function walk(dir: string, out: string[] = []): string[] {

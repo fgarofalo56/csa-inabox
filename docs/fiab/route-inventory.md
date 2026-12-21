@@ -13,11 +13,11 @@ verdict is DERIVED, not name-matched — see "How the owner column is decided".
 
 | Metric | Count |
 | --- | ---: |
-| Total routes | 1734 |
+| Total routes | 1743 |
 | Public (no session) | 60 |
 | Session-only | 617 |
 | Owner-scoped | 708 |
-| Admin | 349 |
+| Admin | 358 |
 | Unknown (generator fails) | 0 |
 | Gated (backend config) | 505 |
 | Areas | 122 |
@@ -197,6 +197,11 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `admin/access-requests/route.ts` | GET | admin |  | Cosmos |
 | `admin/agent-quality/eval-alert/route.ts` | GET POST DELETE | admin | ● | ARM, Azure Monitor |
 | `admin/agent-quality/route.ts` | GET | admin | ● | AI Foundry, Cosmos |
+| `admin/api-gateway/cost-centers/[id]/members/route.ts` | POST DELETE | admin |  | Cosmos |
+| `admin/api-gateway/cost-centers/[id]/recheck/route.ts` | POST | admin |  | Cosmos |
+| `admin/api-gateway/cost-centers/[id]/route.ts` | GET PUT DELETE | admin |  | Cosmos |
+| `admin/api-gateway/cost-centers/backfill/route.ts` | POST | admin |  | Cosmos |
+| `admin/api-gateway/cost-centers/route.ts` | GET POST PUT | admin |  | Cosmos |
 | `admin/api-gateway/endpoints/[id]/key/route.ts` | GET POST | admin |  | Azure RBAC, Cosmos, Key Vault |
 | `admin/api-gateway/endpoints/[id]/readiness/route.ts` | GET | admin |  | ARM, Azure AI Services, Azure RBAC, Cosmos |
 | `admin/api-gateway/endpoints/[id]/route.ts` | GET DELETE | admin |  | ARM, Cosmos, Key Vault |
@@ -214,6 +219,10 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `admin/api-gateway/gateways/[id]/sync/route.ts` | POST | admin |  | APIM, ARM, Cosmos |
 | `admin/api-gateway/gateways/discover/route.ts` | GET | admin |  | APIM, ARM, Azure RBAC, Cosmos |
 | `admin/api-gateway/gateways/route.ts` | GET POST | admin |  | APIM, ARM, Azure RBAC, Cosmos |
+| `admin/api-gateway/pricing/clouds/route.ts` | PUT | admin |  | Cosmos |
+| `admin/api-gateway/pricing/route.ts` | GET | admin |  | Cosmos |
+| `admin/api-gateway/pricing/unpriced/route.ts` | GET | admin |  | AI Foundry, Azure AI Services, Azure OpenAI, Cosmos |
+| `admin/api-gateway/pricing/versions/route.ts` | POST | admin |  | Cosmos |
 | `admin/api-gateway/runtime/route.ts` | GET | admin |  | Cosmos |
 | `admin/audit-logs/route.ts` | GET | admin |  | ARM, Azure Cache for Redis, Cosmos, Log Analytics, Purview |
 | `admin/autopilot/apply/route.ts` | POST | admin |  | ADX, AKS, ARM, Azure Cache for Redis, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics, Resource Graph, Synapse |
@@ -2463,7 +2472,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 
 ## Authorization resolvers (derived)
 
-220 function(s) across 102 module(s) reach an owner / workspace-ACL
+221 function(s) across 103 module(s) reach an owner / workspace-ACL
 decision. Derived by `scripts/ci/_route-auth-scope.mjs` from the seeds above —
 nothing here is hand-maintained. A change to this list in a diff means the
 authorization surface moved.
@@ -2517,6 +2526,7 @@ authorization surface moved.
 | `apps/fiab-console/lib/access/request-asset.ts` | `resolveRequestableAsset` |
 | `apps/fiab-console/lib/activation/run-service.ts` | `executeActivationRun` |
 | `apps/fiab-console/lib/admin/service-probes.ts` | `getExerciseRunState`, `startExerciseRun` |
+| `apps/fiab-console/lib/api-gateway/cost-centers/service.ts` | `removeMember` |
 | `apps/fiab-console/lib/api/route-toolkit.ts` | `withWorkspaceOwner` |
 | `apps/fiab-console/lib/assets/asset-registry.ts` | `getAssetRegistry` |
 | `apps/fiab-console/lib/assets/materialize.ts` | `materializeActivationSync`, `materializeAsset`, `materializeTransform` |
@@ -2590,7 +2600,7 @@ silently downgrading the route.
 
 ## Backend signals (derived)
 
-481 module(s) ORIGINATE a backend label — the derivation read an
+483 module(s) ORIGINATE a backend label — the derivation read an
 Azure identifier out of them. Every other route/module below inherits through the
 call graph. Nothing in this section is a Loom module name someone typed: the
 modules are derived, and only the Microsoft-owned identifier vocabulary is seeded.
@@ -2946,7 +2956,9 @@ caps the NUMBER of cuts at three; it does not bound what one cut can hide.
 | `apps/fiab-console/lib/admin/lcu-autopilot-loop.ts` | ADX, Synapse |
 | `apps/fiab-console/lib/admin/self-audit.ts` | AI Search, Azure AI Services, Microsoft Graph |
 | `apps/fiab-console/lib/admin/service-probes.ts` | Power Platform |
+| `apps/fiab-console/lib/api-gateway/cost-centers/deps.ts` | Cosmos |
 | `apps/fiab-console/lib/api-gateway/environments/deps.ts` | Cosmos |
+| `apps/fiab-console/lib/api-gateway/pricing/clouds.ts` | AI Foundry, Azure AI Services, Azure OpenAI |
 | `apps/fiab-console/lib/api-gateway/registry/deps.ts` | Cosmos |
 | `apps/fiab-console/lib/api-gateway/registry/discovery/scan.ts` | APIM |
 | `apps/fiab-console/lib/api-gateway/registry/endpoints.ts` | AI Foundry, Azure AI Services, Azure OpenAI |
