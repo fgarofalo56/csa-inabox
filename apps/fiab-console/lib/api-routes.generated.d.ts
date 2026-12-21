@@ -1,6 +1,6 @@
 /**
  * GENERATED — do not edit by hand. TYPE-ONLY (no runtime import is emitted).
- * Source: apps/fiab-console/app/api/**\/route.ts   (1743 routes)
+ * Source: apps/fiab-console/app/api/**\/route.ts   (1749 routes)
  * Regenerate: node scripts/ci/generate-client-route-map.mjs
  * Drift gate:  node scripts/ci/generate-client-route-map.mjs --check
  *
@@ -56,6 +56,8 @@ export type StaticApiRoute =
   | '/api/admin/api-gateway/environments/suggestions'
   | '/api/admin/api-gateway/gateways'
   | '/api/admin/api-gateway/gateways/discover'
+  | '/api/admin/api-gateway/pools'
+  | '/api/admin/api-gateway/pools/suggestions'
   | '/api/admin/api-gateway/pricing'
   | '/api/admin/api-gateway/pricing/clouds'
   | '/api/admin/api-gateway/pricing/unpriced'
@@ -907,6 +909,10 @@ export type DynamicApiRoute =
   | `/api/admin/api-gateway/environments/${string}`
   | `/api/admin/api-gateway/gateways/${string}`
   | `/api/admin/api-gateway/gateways/${string}/sync`
+  | `/api/admin/api-gateway/pools/${string}`
+  | `/api/admin/api-gateway/pools/${string}/apply`
+  | `/api/admin/api-gateway/pools/${string}/health`
+  | `/api/admin/api-gateway/pools/${string}/plan`
   | `/api/admin/copilot-quality/${string}`
   | `/api/admin/copilot-quality/prompts/${string}`
   | `/api/admin/copilot/memory/${string}`

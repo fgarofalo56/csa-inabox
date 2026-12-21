@@ -61,8 +61,8 @@ Legend: built ✅ · honest gate ⚠️ (the platform cannot act) · partial ◐
 
 | Azure capability | Loom status | Plan |
 |---|---|---|
-| Backend load balancer (round-robin, weighted, priority, session-aware) | bicep pool for Loom's own gateway; Backends pane lacks pools (apim-service row 134) | -> W7 |
-| Circuit breaker honouring `Retry-After` | bicep only | -> W7 |
+| Backend load balancer (round-robin, weighted, priority, session-aware) | **built ✅** in Pools (W7-1): balanced (weighted), PTU first (priority), in order (policy-selected, at most 10 members). Session-aware is not built. The generic Backends pane still has no pool form (apim-service row 134). Unit-tested, not live-verified. | W7-1 |
+| Circuit breaker honouring `Retry-After` | **built ✅** per member of a balanced or PTU-first pool: trips on 429 and stays open for `Retry-After` or 10 s; the "throttling and errors" preset also trips on 5xx for 30 s. Linear pools have no breaker by design. Unit-tested, not live-verified. | W7-1 |
 | Multi-region, scale units | ✗ | #4442 Wave C / Q5 |
 
 ### 6. Security and safety
@@ -95,7 +95,7 @@ Legend: built ✅ · honest gate ⚠️ (the platform cannot act) · partial ◐
 | Settings: Notifications | -> Settings | MISSING ❌ | -> W5 |
 | Dashboard (pending approvals, telemetry health, pools with problems, budget overflow) | Overview | ◐ shell with gateway totals only; cards MISSING ❌ | -> W4 / W5 / W7 |
 | Models (Publications, Endpoints, Register, Deploy model) | -> Models | MISSING ❌ | -> W2, W7 |
-| Pools | -> Pools | MISSING ❌ | -> W7 |
+| Pools (Overview, Models and deployments, Health, Suggestions) | Pools | **built ✅** create, review plan, apply, remove plan, health from `loom-attempt` traces, suggested pools. Access and connection (grants, keys) MISSING ❌ | W7-1, W7-2 built; access -> W7-3 |
 | MCP servers workbench (absorbs `admin/mcp-servers`) | hub MCP tab hosts the existing panel unchanged | ◐ | -> W6 |
 | Identity / Entitlements (Agents, Users, Groups, Grants, Requests, Effective, Approval policies) | -> Entitlements | MISSING ❌ | -> W3, W9 |
 | Cost centers | -> Cost centers | MISSING ❌ | -> W4, W5 |
@@ -117,6 +117,19 @@ All "built ✅" rows above are **unit-tested, not live-verified**. "Unit-tested"
 | Settings: Findings | yes (producer + wiring test that goes RED if the import is removed) | **no** |
 | Settings: Runtime | yes (route + tab tests) | **no**; not click-walked |
 | Brownfield registration | the access preflight and 422 message are unit-tested | **no** brownfield receipt exists. Registration is by pasted resource id; **discovery and offer (deploy-integrity R5) are not built**. |
+
+| Pools: create, plan, apply, remove | yes (validation, renderers, plan then apply on the gateway double, routes, page) | **no**. `scripts/measure/apiplane/pool-probe.mjs` (offline unit test only) is the intended receipt: a throttled member, the next request served by another member, two attempts in the traces. |
+| Pools: health and suggestions | yes (no traces is `noData`; one endpoint gives no suggestion) | **no**. Whether the gateway's `TraceRecords` carries the `loom-attempt` lines is unmeasured. |
+
+## Known pool gaps (W7-1, W7-2)
+
+1. One pool model per pool in this release. A second model is a second pool.
+2. Every member of a pool carries a deployment with the same name as the pool model. A backend pool sends one request to any member, so the name in the request has to exist on all of them.
+3. Members must be registered with Microsoft Entra (resource id). A key-authenticated endpoint is refused with that reason, because each member would need its own backend credential.
+4. Batch deployments (`GlobalBatch`, `DataZoneBatch`) cannot be members; a deployment whose SKU was not observed is treated as pay-as-you-go and the plan says so.
+5. Not verified live: that `context.Variables` set inside `retry` persists between attempts; that the trace names the member that answered (when it cannot, health shows pool-level numbers and counts the attempts as unattributed); the full list of response headers that identify a member (the policy strips `x-ms-region`, `x-ms-deployment-name`, `azureml-model-deployment`, `x-ms-model-name`).
+6. Health needs Monitoring Reader on the APIM instance and the `GatewayLogs` diagnostic setting. When either is missing the page says which; it never shows that as "no data".
+7. The Overview dashboard has no Pools card yet; the hub has a Pools button.
 
 ## Known W1 gaps (stated, not hidden)
 
@@ -149,6 +162,11 @@ All "built ✅" rows above are **unit-tested, not live-verified**. "Unit-tested"
 | Findings | observed `mcp` documents x registered MCP endpoints (none until W2) |
 | Runtime | capability grants in Cosmos |
 | Gate Fix it | no backend call; shows the role, scope and `az` command |
+| Pools: create | Cosmos `apiplane-desired` read of endpoints and `apiplane-observed` deployments, upsert of the pool, audit write; nothing is written to Azure |
+| Pools: review plan | ARM reads of the gateway through `plan/apim-plan-client` (backends, backend pools, fragments, APIs, operations, policies); stored plan in `apiplane-plans` |
+| Pools: apply | the plan engine: write lock in `apiplane-plans`, digest re-check, create-only PUTs of backends (with circuit breakers), the backend pool, the `loom-pool-<slug>` fragment, the API, its operations and the API policy, read-back, rollback of this run's creations |
+| Pools: health | Log Analytics resource-centric query `POST /v1{apim resource id}/query` over `ApiManagementGatewayLogs.TraceRecords` for `loom-attempt` |
+| Pools: suggestions | Cosmos read of registered endpoints and observed deployments; no Azure call |
 | Manage panes | existing `/api/apim/*` routes with `?gateway=` for non-default gateways (five panes); `/api/items/apim-*` (three panes, default gateway only) |
 
 ## Bookkeeping

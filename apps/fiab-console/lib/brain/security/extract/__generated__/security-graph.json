@@ -1726,6 +1726,158 @@
           }
         },
         {
+          "id": "sec:verdict-call:apps/fiab-console/app/api/admin/api-gateway/pools/[id]/apply/route.ts#POST:withCapability:1",
+          "kind": "verdict-call",
+          "provenance": "declared",
+          "label": "POST /api/admin/api-gateway/pools/[id]/apply -> withCapability",
+          "facet": {
+            "kind": "verdict-call",
+            "callSite": "POST /api/admin/api-gateway/pools/[id]/apply:1",
+            "symbol": "withCapability",
+            "returnsVerdictUnion": true,
+            "pathsToPrivilegedSink": 0,
+            "pathsConsumingAsRefusal": 0,
+            "consumption": "returned",
+            "allowlisted": false,
+            "allowlistPremiseTested": false,
+            "sinkPrivileged": false,
+            "sinkKind": "none"
+          }
+        },
+        {
+          "id": "sec:verdict-call:apps/fiab-console/app/api/admin/api-gateway/pools/[id]/health/route.ts#GET:withCapability:1",
+          "kind": "verdict-call",
+          "provenance": "declared",
+          "label": "GET /api/admin/api-gateway/pools/[id]/health -> withCapability",
+          "facet": {
+            "kind": "verdict-call",
+            "callSite": "GET /api/admin/api-gateway/pools/[id]/health:1",
+            "symbol": "withCapability",
+            "returnsVerdictUnion": true,
+            "pathsToPrivilegedSink": 0,
+            "pathsConsumingAsRefusal": 0,
+            "consumption": "returned",
+            "allowlisted": false,
+            "allowlistPremiseTested": false,
+            "sinkPrivileged": false,
+            "sinkKind": "none"
+          }
+        },
+        {
+          "id": "sec:verdict-call:apps/fiab-console/app/api/admin/api-gateway/pools/[id]/plan/route.ts#POST:withCapability:1",
+          "kind": "verdict-call",
+          "provenance": "declared",
+          "label": "POST /api/admin/api-gateway/pools/[id]/plan -> withCapability",
+          "facet": {
+            "kind": "verdict-call",
+            "callSite": "POST /api/admin/api-gateway/pools/[id]/plan:1",
+            "symbol": "withCapability",
+            "returnsVerdictUnion": true,
+            "pathsToPrivilegedSink": 0,
+            "pathsConsumingAsRefusal": 0,
+            "consumption": "returned",
+            "allowlisted": false,
+            "allowlistPremiseTested": false,
+            "sinkPrivileged": false,
+            "sinkKind": "none"
+          }
+        },
+        {
+          "id": "sec:verdict-call:apps/fiab-console/app/api/admin/api-gateway/pools/[id]/route.ts#GET:withCapability:1",
+          "kind": "verdict-call",
+          "provenance": "declared",
+          "label": "GET /api/admin/api-gateway/pools/[id] -> withCapability",
+          "facet": {
+            "kind": "verdict-call",
+            "callSite": "GET /api/admin/api-gateway/pools/[id]:1",
+            "symbol": "withCapability",
+            "returnsVerdictUnion": true,
+            "pathsToPrivilegedSink": 0,
+            "pathsConsumingAsRefusal": 0,
+            "consumption": "returned",
+            "allowlisted": false,
+            "allowlistPremiseTested": false,
+            "sinkPrivileged": false,
+            "sinkKind": "none"
+          }
+        },
+        {
+          "id": "sec:verdict-call:apps/fiab-console/app/api/admin/api-gateway/pools/[id]/route.ts#DELETE:withCapability:1",
+          "kind": "verdict-call",
+          "provenance": "declared",
+          "label": "DELETE /api/admin/api-gateway/pools/[id] -> withCapability",
+          "facet": {
+            "kind": "verdict-call",
+            "callSite": "DELETE /api/admin/api-gateway/pools/[id]:1",
+            "symbol": "withCapability",
+            "returnsVerdictUnion": true,
+            "pathsToPrivilegedSink": 0,
+            "pathsConsumingAsRefusal": 0,
+            "consumption": "returned",
+            "allowlisted": false,
+            "allowlistPremiseTested": false,
+            "sinkPrivileged": false,
+            "sinkKind": "none"
+          }
+        },
+        {
+          "id": "sec:verdict-call:apps/fiab-console/app/api/admin/api-gateway/pools/route.ts#GET:withCapability:1",
+          "kind": "verdict-call",
+          "provenance": "declared",
+          "label": "GET /api/admin/api-gateway/pools -> withCapability",
+          "facet": {
+            "kind": "verdict-call",
+            "callSite": "GET /api/admin/api-gateway/pools:1",
+            "symbol": "withCapability",
+            "returnsVerdictUnion": true,
+            "pathsToPrivilegedSink": 0,
+            "pathsConsumingAsRefusal": 0,
+            "consumption": "returned",
+            "allowlisted": false,
+            "allowlistPremiseTested": false,
+            "sinkPrivileged": false,
+            "sinkKind": "none"
+          }
+        },
+        {
+          "id": "sec:verdict-call:apps/fiab-console/app/api/admin/api-gateway/pools/route.ts#POST:withCapability:1",
+          "kind": "verdict-call",
+          "provenance": "declared",
+          "label": "POST /api/admin/api-gateway/pools -> withCapability",
+          "facet": {
+            "kind": "verdict-call",
+            "callSite": "POST /api/admin/api-gateway/pools:1",
+            "symbol": "withCapability",
+            "returnsVerdictUnion": true,
+            "pathsToPrivilegedSink": 0,
+            "pathsConsumingAsRefusal": 0,
+            "consumption": "returned",
+            "allowlisted": false,
+            "allowlistPremiseTested": false,
+            "sinkPrivileged": false,
+            "sinkKind": "none"
+          }
+        },
+        {
+          "id": "sec:verdict-call:apps/fiab-console/app/api/admin/api-gateway/pools/suggestions/route.ts#GET:withCapability:1",
+          "kind": "verdict-call",
+          "provenance": "declared",
+          "label": "GET /api/admin/api-gateway/pools/suggestions -> withCapability",
+          "facet": {
+            "kind": "verdict-call",
+            "callSite": "GET /api/admin/api-gateway/pools/suggestions:1",
+            "symbol": "withCapability",
+            "returnsVerdictUnion": true,
+            "pathsToPrivilegedSink": 0,
+            "pathsConsumingAsRefusal": 0,
+            "consumption": "returned",
+            "allowlisted": false,
+            "allowlistPremiseTested": false,
+            "sinkPrivileged": false,
+            "sinkKind": "none"
+          }
+        },
+        {
           "id": "sec:verdict-call:apps/fiab-console/app/api/admin/api-gateway/pricing/clouds/route.ts#PUT:withCapability:1",
           "kind": "verdict-call",
           "provenance": "declared",
@@ -48374,6 +48526,39 @@
           }
         },
         {
+          "id": "sec:publication:scripts/measure/apiplane/pool-probe.mjs#module",
+          "kind": "publication",
+          "provenance": "declared",
+          "label": "scripts/measure/apiplane/pool-probe.mjs",
+          "facet": {
+            "kind": "publication",
+            "module": "scripts/measure/apiplane/pool-probe.mjs",
+            "declaredSinkCount": 2,
+            "sinks": [
+              {
+                "id": "console:member:180",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:207",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              }
+            ]
+          }
+        },
+        {
           "id": "sec:publication:scripts/measure/apiplane/registry-probe.mjs#module",
           "kind": "publication",
           "provenance": "declared",
@@ -50850,6 +51035,46 @@
         {
           "nodeId": "sec:verdict-call:apps/fiab-console/app/api/admin/api-gateway/gateways/route.ts#POST:withCapability:1",
           "codeModuleId": "code:apps/fiab-console/app/api/admin/api-gateway/gateways/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/admin/api-gateway/pools/[id]/apply/route.ts#POST:withCapability:1",
+          "codeModuleId": "code:apps/fiab-console/app/api/admin/api-gateway/pools/[id]/apply/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/admin/api-gateway/pools/[id]/health/route.ts#GET:withCapability:1",
+          "codeModuleId": "code:apps/fiab-console/app/api/admin/api-gateway/pools/[id]/health/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/admin/api-gateway/pools/[id]/plan/route.ts#POST:withCapability:1",
+          "codeModuleId": "code:apps/fiab-console/app/api/admin/api-gateway/pools/[id]/plan/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/admin/api-gateway/pools/[id]/route.ts#GET:withCapability:1",
+          "codeModuleId": "code:apps/fiab-console/app/api/admin/api-gateway/pools/[id]/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/admin/api-gateway/pools/[id]/route.ts#DELETE:withCapability:1",
+          "codeModuleId": "code:apps/fiab-console/app/api/admin/api-gateway/pools/[id]/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/admin/api-gateway/pools/route.ts#GET:withCapability:1",
+          "codeModuleId": "code:apps/fiab-console/app/api/admin/api-gateway/pools/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/admin/api-gateway/pools/route.ts#POST:withCapability:1",
+          "codeModuleId": "code:apps/fiab-console/app/api/admin/api-gateway/pools/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/admin/api-gateway/pools/suggestions/route.ts#GET:withCapability:1",
+          "codeModuleId": "code:apps/fiab-console/app/api/admin/api-gateway/pools/suggestions/route.ts",
           "deployedAs": "loom-console"
         },
         {
@@ -55795,6 +56020,11 @@
           "reason": "repository tooling — run by a developer or by CI, never by a deployed Loom service."
         },
         {
+          "nodeId": "sec:publication:scripts/measure/apiplane/pool-probe.mjs#module",
+          "codeModuleId": "code:scripts/measure/apiplane/pool-probe.mjs",
+          "reason": "repository tooling — run by a developer or by CI, never by a deployed Loom service."
+        },
+        {
           "nodeId": "sec:publication:scripts/measure/apiplane/registry-probe.mjs#module",
           "codeModuleId": "code:scripts/measure/apiplane/registry-probe.mjs",
           "reason": "repository tooling — run by a developer or by CI, never by a deployed Loom service."
@@ -57120,6 +57350,10 @@
         {
           "subject": "scripts/measure/__tests__/injection-arms.mjs",
           "reason": "module declares no PUBLICATION-SINKS marker, so C4's declared-count drift check is INERT for it (declaredSinkCount is set to the observed 12). Recorded so the inertness is countable rather than invisible — a check that cannot fail must not be mistaken for a check that passed."
+        },
+        {
+          "subject": "scripts/measure/apiplane/pool-probe.mjs",
+          "reason": "module declares no PUBLICATION-SINKS marker, so C4's declared-count drift check is INERT for it (declaredSinkCount is set to the observed 2). Recorded so the inertness is countable rather than invisible — a check that cannot fail must not be mistaken for a check that passed."
         },
         {
           "subject": "scripts/measure/apiplane/registry-probe.mjs",
