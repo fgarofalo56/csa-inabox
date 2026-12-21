@@ -22,7 +22,7 @@ import {
   refreshCpToken, refresherName, renderBlobListScript, resolvePublicBase, stowBody, us,
 } from './lhds-dicom-probe-run.mjs';
 import {
-  Q3_LEVELS, Q6_SIZES, QUESTION_IDS, compareBlobAndRow, decideQ1, decideQ2, decideQ3, decideQ4, decideQ5, decideQ6, decideQ7, overallMeasureCode, parseMeasureLogs, q6Stats,
+  Q3_LEVELS, Q6_SIZES, QUESTION_IDS, compareBlobAndRow, decideQ1, decideQ2, decideQ3, decideQ4, decideQ5, decideQ6, decideQ7, overallMeasureCode, parseMeasureLogs, q6Stats, scrubText,
   unknownResult, valuesOf, writeResults,
 } from './lhds-measure-lib.mjs';
 import { q1DropSql, q1ReportSql, q1SetupSql, q6DropSql, q6ReportSql, q6RoleDdlSql, q6RoleSql, q6SetupSql, q7Sql } from './lhds-measure-sql.mjs';
@@ -142,7 +142,8 @@ export async function discoverStorage(c, deps, account) {
 // ---- the session -------------------------------------------------------------------------------------------------------------------------
 
 export async function phaseMeasure(c, deps = {}) {
-  const say = mkSay(deps);
+  const rawSay = mkSay(deps);
+  const say = (s) => rawSay(scrubText(s));
   const sleep = deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
   const now = deps.now ?? (() => Date.now());
   const minted = []; const secrets = [];

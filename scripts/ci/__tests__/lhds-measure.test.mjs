@@ -143,10 +143,17 @@ test('Q4: a tier that reads back as Hot after a 200 Set Tier is UNKNOWN (the blo
 });
 
 test('Q4: WADO 409 or 5xx on an archived blob means the gateway must map to 202 + Retry-After; WADO 200 means it did not; 404 is not classified', () => {
-  const base = { tier_set_status: '200', tier_after: 'Archive', rehydrate_status: '202', archive_status_after_rehydrate: 'rehydrate-pending-to-hot' };
+  const base = { wado_baseline: '200', tier_set_status: '200', tier_after: 'Archive', rehydrate_status: '202', archive_status_after_rehydrate: 'rehydrate-pending-to-hot' };
   const blocked = decideQ4({ ...base, wado_status: '500', wado_body: 'BlobArchived: this operation is not permitted on an archived blob' });
   assert.equal(blocked.status, 'ANSWERED'); assert.equal(blocked.facts.wadoClass, 'blocked'); assert.match(blocked.decision, /202 \+ Retry-After/); assert.equal(blocked.facts.bodyMentionsArchive, true); assert.equal(blocked.facts.rehydrateStarted, true);
-  assert.equal(decideQ4({ ...base, wado_status: '409', wado_body: 'x' }).facts.bodyMentionsArchive, false, 'a 409 that does not name the archive state must say detection needs the tier');
+  const noName = decideQ4({ ...base, wado_status: '409', wado_body: 'x' });
+  assert.equal(noName.facts.bodyMentionsArchive, false, 'a 409 that does not name the archive state must say detection needs the tier');
+  assert.equal(noName.status, 'PARTIAL', 'a 409 whose body does not name the archive state is not an ANSWERED archived-read error');
+  // Breaking input: a 5xx AFTER Set Tier with a Hot-tier baseline that was ALSO not 2xx (the instance was never readable) must not become "archived read fails".
+  for (const bad of ['500', '404', undefined]) {
+    const r = decideQ4({ ...base, wado_baseline: bad, wado_status: '500', wado_body: 'BlobArchived' });
+    assert.equal(r.status, 'UNKNOWN', `baseline ${bad}`); assert.match(r.reason, /BEFORE Set Tier/); assert.equal(r.facts.wadoClass, undefined);
+  }
   assert.equal(decideQ4({ ...base, wado_status: '200' }).facts.wadoClass, 'served');
   const amb = decideQ4({ ...base, wado_status: '404' }); assert.equal(amb.status, 'PARTIAL'); assert.equal(amb.facts.wadoClass, 'ambiguous');
   assert.match(blocked.limits.join(' '), /Azure Government/, 'the Gov gap stays disclosed');
@@ -382,6 +389,23 @@ shTest('lhds-measure.sh: refuses a non-synthetic tenant BEFORE any kubectl or cu
   } finally { rig?.done(); }
 });
 
+shTest('lhds-measure.sh cleanup deletes ONLY by this run\'s label: a ConfigMap named like another tenant\'s (dcm-ms-clinic, dcm-ms-a-<other ts>) is never in a delete call and the script never lists ConfigMaps to glob them; every pgq ConfigMap is labelled with the run', () => {
+  const rig = shellRig({}, { kubectl: 'echo "$*" >> "$KLOG"; case "$*" in "get configmap"*) printf "configmap/dcm-ms-clinic\\nconfigmap/dcm-ms-a-202601010000-q1setup\\n" ;; esac; exit 0' });
+  try {
+    const klog = join(rig.dir, 'klog');
+    const run = (action) => spawnSync('sh', ['lhds-measure.sh', action], { cwd: rig.dir, encoding: 'utf8', env: { ...process.env, KLOG: klog, PATH: `${join(rig.dir, 'bin')}:${process.env.PATH}` } });
+    run('cleanup');
+    let log = readFileSync(klog, 'utf8');
+    const dels = log.split('\n').filter((l) => /^delete /.test(l));
+    assert.ok(dels.some((l) => l.includes(`-l loom.health/measure=true,loom.health/measure-run=${MS_A}`)), `the delete must select by this run's label: ${dels.join(' | ')}`);
+    assert.equal(/dcm-ms-clinic|dcm-ms-a-2026/.test(log), false, 'another tenant\'s ConfigMap must never appear in any kubectl call (the glob loop printed and deleted it)');
+    assert.equal(/^get configmap/m.test(log), false, 'cleanup must not list ConfigMaps to match by name');
+    rmSync(klog); run('q7');
+    log = readFileSync(klog, 'utf8');
+    assert.match(log, new RegExp(`label configmap dcm-ms-q7 -n loom-health loom\\.health/measure=true loom\\.health/measure-run=${MS_A}`), 'the pgq ConfigMap must carry the run label (an unlabelled one is invisible to the label delete and leaks)');
+  } finally { rig.done(); }
+});
+
 shTest('lhds-measure.sh q5 against a stub curl: the emitted facts parse and decide to "feasible as a QUERY filter"; with the stub answering 2 rows for issuer A the decision flips (the awk counter is what is under test)', () => {
   const curl = String.raw`out=''; hdr=''; prev=''; url=''
 for a in "$@"; do case "$prev" in -o) out=$a ;; -D) hdr=$a ;; esac; prev=$a; url=$a; done
@@ -418,7 +442,7 @@ const DEFAULT_LOGS = {
   q3a: (env) => [...Object.entries({ instance: 2, series: 1, study: 0 }).flatMap(([l, after]) => [`MEASURE q3 lvl_${l}_stow_ok=1`, `MEASURE q3 lvl_${l}_inst_before=3`, `MEASURE q3 lvl_${l}_reject=204`, `MEASURE q3 lvl_${l}_inst_after=${after}`]), blobLines(env, [2010, 2020, 2030], 3)].join('\n'),
   q3b: (env) => [...['instance', 'series', 'study'].flatMap((l) => [`MEASURE q3 lvl_${l}_hard=204`, `MEASURE q3 lvl_${l}_inst_hard=0`]), blobLines(env, [2010, 2020, 2030], 3), 'PROBE phase=after_wait', blobLines(env, [], 0)].join('\n'),
   q4a: (env) => ['MEASURE q4 stow=200', `PROBE blob name=${env.T}/2026/s/se/${muid('1', Number(env.BASE), 3000)}`, 'PROBE blob listed=1'].join('\n'),
-  q4b: 'MEASURE q4 tier_before=hot\nMEASURE q4 tier_set_status=200\nMEASURE q4 tier_after=archive\nMEASURE q4 wado_status=409\nMEASURE q4 wado_headers=HTTP/1.1 409\nMEASURE q4 wado_body=BlobArchived\nMEASURE q4 rehydrate_status=202\nMEASURE q4 archive_status_after_rehydrate=rehydrate-pending-to-hot',
+  q4b: 'MEASURE q4 tier_before=hot\nMEASURE q4 wado_baseline=200\nMEASURE q4 tier_set_status=200\nMEASURE q4 tier_after=archive\nMEASURE q4 wado_status=409\nMEASURE q4 wado_headers=HTTP/1.1 409\nMEASURE q4 wado_body=BlobArchived\nMEASURE q4 rehydrate_status=202\nMEASURE q4 archive_status_after_rehydrate=rehydrate-pending-to-hot',
   q5: 'MEASURE q5 stow_a=200\nMEASURE q5 stow_b=200\nMEASURE q5 qido_all=2\nMEASURE q5 qido_issuer_a=1\nMEASURE q5 qido_issuer_b=1\nMEASURE q5 qido_issuer_none=0\nMEASURE q5 qido_cross=0',
   q6ports: 'MEASURE q6 svc_ports=http:8080,hl7:2575,\nMEASURE q6 np_ingress_ports=8080,',
   q6setup: 'MEASURE q6 triggers_created=3', q6role: 'MEASURE q6 role_insert=ok', q6conc: 'MEASURE q6 conc_n=20\nMEASURE q6 conc_ok=20',

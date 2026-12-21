@@ -67,11 +67,12 @@ pgq() {
   who=$1; db=$2; nm="dcm-ms-$3"; sqlf=$4; PGQ_ERR=''
   if [ "$who" = admin ]; then SA='lhds-pg-admin'; PU=$PGADMIN; else SA=$ARC; PU=$PGTENANT; fi
   kubectl delete job "$nm" -n "$NS" --ignore-not-found > /dev/null 2>&1
-  if ! { kubectl create configmap "$nm" -n "$NS" --from-file=q.sql="$sqlf" --from-file=pgq.sh=pgq.sh --dry-run=client -o yaml > "$TMP.c" 2> "$TMP.pe" && kubectl apply --server-side --force-conflicts -f "$TMP.c" > /dev/null 2> "$TMP.pe"; }; then PGQ_ERR=apply_failed; return 1; fi
+  if ! { kubectl create configmap "$nm" -n "$NS" --from-file=q.sql="$sqlf" --from-file=pgq.sh=pgq.sh --dry-run=client -o yaml > "$TMP.c" 2> "$TMP.pe" && kubectl apply --server-side --force-conflicts -f "$TMP.c" > /dev/null 2> "$TMP.pe" && kubectl label configmap "$nm" -n "$NS" loom.health/measure=true "loom.health/measure-run=$T" --overwrite > /dev/null 2> "$TMP.pe"; }; then PGQ_ERR=apply_failed; kubectl delete configmap "$nm" -n "$NS" --ignore-not-found > /dev/null 2>&1; return 1; fi
+  # (every ConfigMap carries loom.health/measure=true and this run's tenant as loom.health/measure-run: cleanup deletes by that label only, never by name pattern)
   cat > "$TMP.j" <<JOBEOF
 apiVersion: batch/v1
 kind: Job
-metadata: { name: $nm, namespace: $NS, labels: { app: $nm, loom.health/measure: 'true' } }
+metadata: { name: $nm, namespace: $NS, labels: { app: $nm, loom.health/measure: 'true', loom.health/measure-run: $T } }
 spec:
   backoffLimit: 0
   activeDeadlineSeconds: 240
@@ -230,6 +231,9 @@ case "$act" in
     U="$EP/pixel/$BLOB"
     tier_of() { curl -sS --max-time 30 -I -H '@hdrS' -H 'x-ms-version: 2023-11-03' "$U" > "$TMP.h" 2> /dev/null || true; tr 'A-Z' 'a-z' < "$TMP.h" | tr -d '\r' | awk -F': *' -v k="$1" '$1 == k { print $2; exit }'; }
     emit q4 tier_before "$(tier_of x-ms-access-tier)"
+    # Hot-tier baseline: the same WADO BEFORE Set Tier. Without a 2xx here a later 409/5xx proves nothing about the archive tier.
+    req GET "$GW/studies/$(uid 2 3000)/series/$(uid 3 3000)/instances/$(uid 1 3000)" 'multipart/related; type="application/dicom"; transfer-syntax=*'
+    emit q4 wado_baseline "$CODE"
     o=$(curl -sS --max-time 30 -o /dev/null -w '%{http_code}' -X PUT -H '@hdrS' -H 'x-ms-version: 2023-11-03' -H 'x-ms-access-tier: Archive' -H 'Content-Length: 0' "$U?comp=tier" 2> /dev/null) || o=000
     emit q4 tier_set_status "$o"
     emit q4 tier_after "$(tier_of x-ms-access-tier)"
@@ -306,8 +310,8 @@ case "$act" in
       pgq admin "$DB" q1drop q1_drop.sql; [ -z "$PGQ_ERR" ] || r=partial
       pgq admin "$DB" q6drop q6_drop.sql; [ -z "$PGQ_ERR" ] || r=partial
     else r=partial; fi
-    kubectl delete job,configmap -n "$NS" -l loom.health/measure=true --ignore-not-found > /dev/null 2>&1 || true
-    for n in $(kubectl get configmap -n "$NS" -o name 2> /dev/null); do case "$n" in configmap/dcm-ms-*) kubectl delete "$n" -n "$NS" --ignore-not-found > /dev/null 2>&1 ;; esac; done
+    # By THIS run's label only: another run's objects and a real tenant whose slug starts ms- are never matched.
+    kubectl delete job,configmap -n "$NS" -l "loom.health/measure=true,loom.health/measure-run=$T" --ignore-not-found > /dev/null 2>&1 || true
     emit run cleanup "$r"
     ;;
   *) emit run error unknown_action ;;
