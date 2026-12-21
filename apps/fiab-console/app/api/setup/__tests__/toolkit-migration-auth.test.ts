@@ -135,4 +135,36 @@ describe('toolkit-migrated setup/admin/azure routes keep their authorization', (
     const paths = countedSpy.mock.calls.map((c) => new URL(c[0]).pathname);
     expect(paths).toContain(`/subscriptions/${SUB}`);
   });
+
+  // The loops above only prove "not 401/403". These two pin a real 200 so a handler that
+  // throws (-> withSession's 500) or a gate that answers 503 cannot pass as "admitted".
+  it('session route (setup/config): a signed-in user gets 200 with the config body, not a 500', async () => {
+    getSessionMock.mockReturnValue({ claims: { oid: 'someone-else', tid: 't1' } });
+    process.env.LOOM_SUBSCRIPTION_ID = SUB;
+    try {
+      const { GET } = await import('../config/route');
+      const res = await GET(new NextRequest('https://x/api/setup/config'), { params: {} } as any);
+      expect(res.status, 'a throwing handler would be 500').toBe(200);
+      const j = await res.json();
+      expect(j.ok).toBe(true);
+      expect(j.adminSubscriptionId).toBe(SUB);
+    } finally {
+      delete process.env.LOOM_SUBSCRIPTION_ID;
+    }
+  });
+
+  it('admin route (admin/azure-resources): a tenant admin gets 200 with the inventory envelope, not a 500/503', async () => {
+    getSessionMock.mockReturnValue({ claims: { oid: ADMIN_OID, tid: 't1' } });
+    process.env.LOOM_SUBSCRIPTION_ID = SUB;
+    try {
+      const { GET } = await import('../../admin/azure-resources/route');
+      const res = await GET(new NextRequest('https://x/api/admin/azure-resources'), { params: {} } as any);
+      expect(res.status, 'a throwing handler is 500; an unset subscription is 503').toBe(200);
+      const j = await res.json();
+      expect(j.ok).toBe(true);
+      expect(fetchMock).toHaveBeenCalled();
+    } finally {
+      delete process.env.LOOM_SUBSCRIPTION_ID;
+    }
+  });
 });
