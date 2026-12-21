@@ -6,7 +6,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.47.16.16243",
-      "templateHash": "17004142869310762864"
+      "templateHash": "3383165126535846671"
     }
   },
   "definitions": {
@@ -2734,7 +2734,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.47.16.16243",
-              "templateHash": "1707683043540424702"
+              "templateHash": "7617232610047891986"
             }
           },
           "definitions": {
@@ -20140,7 +20140,7 @@
                     "_generator": {
                       "name": "bicep",
                       "version": "0.47.16.16243",
-                      "templateHash": "1027674979783296166"
+                      "templateHash": "461975579760686203"
                     }
                   },
                   "parameters": {
@@ -20297,7 +20297,7 @@
                   },
                   "variables": {
                     "airflowImageRef": "[format('{0}/{1}', parameters('acrLoginServer'), parameters('airflowImage'))]",
-                    "credentialFingerprint": "[take(uniqueString(parameters('adminPassword'), 'loom-airflow-pg-credential-v1'), 8)]",
+                    "credentialFingerprint": "[take(uniqueString(parameters('adminPassword'), parameters('webserverSecretKey'), 'loom-airflow-pg-credential-v1'), 8)]",
                     "pgAdminLogin": "loomairflow",
                     "pgServerName": "[take(format('psql-loom-airflow-{0}', uniqueString(resourceGroup().id)), 63)]",
                     "pgDatabaseName": "airflow",
@@ -20742,8 +20742,12 @@
                             {
                               "name": "webserver",
                               "image": "[variables('airflowImageRef')]",
+                              "command": [
+                                "/bin/bash",
+                                "-c"
+                              ],
                               "args": [
-                                "webserver"
+                                "(for i in $(seq 1 120); do airflow users list 2>/dev/null | grep -q \"$_AIRFLOW_WWW_USER_USERNAME\" && airflow users reset-password --username \"$_AIRFLOW_WWW_USER_USERNAME\" --password \"$_AIRFLOW_WWW_USER_PASSWORD\" && break; sleep 15; done) >/dev/null 2>&1 || true & exec /usr/bin/dumb-init -- /entrypoint webserver"
                               ],
                               "env": "[concat(variables('airflowSharedEnv'), createArray(createObject('name', '_AIRFLOW_DB_MIGRATE', 'value', 'true'), createObject('name', '_AIRFLOW_WWW_USER_CREATE', 'value', 'true'), createObject('name', '_AIRFLOW_WWW_USER_USERNAME', 'value', parameters('adminUsername')), createObject('name', '_AIRFLOW_WWW_USER_PASSWORD', 'secretRef', 'admin-password')))]",
                               "resources": {

@@ -74,9 +74,10 @@ var airflowImageRef = '${acrLoginServer}/${airflowImage}'
 // server until someone restarted it. This marker is a short, non-reversible
 // digest of the password placed in the container env, so ANY password change
 // changes the template, and the app moves to a new revision in the same apply.
-// Truncated to 8 characters: enough to notice a change, not enough to be a
+// Keyed with webserverSecretKey (a loomInternalToken-derived secret) so the digest
+// cannot be checked offline against a guessed password. Truncated to 8 characters: enough to notice a change, not enough to be a
 // useful oracle for the password.
-var credentialFingerprint = take(uniqueString(adminPassword, 'loom-airflow-pg-credential-v1'), 8)
+var credentialFingerprint = take(uniqueString(adminPassword, webserverSecretKey, 'loom-airflow-pg-credential-v1'), 8)
 
 @description('Airflow admin (and REST Basic-auth) username the Console authenticates as.')
 param adminUsername string = 'loom'
@@ -529,7 +530,13 @@ resource airflow 'Microsoft.App/containerApps@2025-02-02-preview' = {
           // migrate + admin-user create on boot (official image entrypoint).
           name: 'webserver'
           image: airflowImageRef
-          args: [ 'webserver' ]
+          // The official entrypoint only CREATES the admin user (a no-op once it
+          // exists), so a rotated password would never reach the Airflow web user
+          // and the Console's Basic auth would 401. Run the stock entrypoint and,
+          // in the background, reset the admin password once the user exists. The
+          // reset is backgrounded and `|| true`, so it cannot block the webserver.
+          command: [ '/bin/bash', '-c' ]
+          args: [ '(for i in $(seq 1 120); do airflow users list 2>/dev/null | grep -q "$_AIRFLOW_WWW_USER_USERNAME" && airflow users reset-password --username "$_AIRFLOW_WWW_USER_USERNAME" --password "$_AIRFLOW_WWW_USER_PASSWORD" && break; sleep 15; done) >/dev/null 2>&1 || true & exec /usr/bin/dumb-init -- /entrypoint webserver' ]
           env: concat(airflowSharedEnv, [
             { name: '_AIRFLOW_DB_MIGRATE', value: 'true' }
             { name: '_AIRFLOW_WWW_USER_CREATE', value: 'true' }

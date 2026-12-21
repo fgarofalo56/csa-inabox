@@ -22,7 +22,14 @@
  *     the 0.0.0.0 firewall rule is declared only `if (!privateEndpointsEnabled)`,
  *     and a postgresqlServer private endpoint exists.
  *  R4 airflow.bicep: no per-deploy input (newGuid / loomGeneratedSecretSeed), and
- *     the credential fingerprint env var is present and derived from adminPassword.
+ *     the credential fingerprint env var is present, derived from adminPassword and
+ *     keyed with webserverSecretKey (not checkable offline against a guess).
+ *  R5 postgres-private-zone.bicep and ducklake-catalog-postgres.bicep derive the
+ *     identical zone name (`privatelink.postgres${pgHostSuffix}` over the same
+ *     suffix expression) and a `link-${uniqueString(` link name, so the fallback
+ *     and the DuckLake store re-PUT one resource instead of colliding.
+ *  R6 main.bicep: the zone fallback is declared only when DuckLake is not
+ *     (`!ducklakeCatalogActive`) and the module call is conditional on it.
  *
  * Usage: node scripts/ci/check-airflow-pg-private.mjs [repoRoot]
  * Exit 0 clean, 1 violations, 2 unreadable input (fails closed).
@@ -35,6 +42,8 @@ const REL = {
   main: 'platform/fiab/bicep/modules/admin-plane/main.bicep',
   airflow: 'platform/fiab/bicep/modules/admin-plane/airflow.bicep',
   weave: 'platform/fiab/bicep/modules/landing-zone/postgres-weave.bicep',
+  ducklake: 'platform/fiab/bicep/modules/data-plane/ducklake-catalog-postgres.bicep',
+  zone: 'platform/fiab/bicep/modules/admin-plane/postgres-private-zone.bicep',
 };
 
 export function stripComments(src) {
@@ -100,6 +109,31 @@ export function check(files) {
   if (!/name:\s*'LOOM_PG_CREDENTIAL_FINGERPRINT'\s*,\s*value:\s*credentialFingerprint/.test(airflow)) v.push('R4 airflow.bicep: LOOM_PG_CREDENTIAL_FINGERPRINT env is missing');
   const fp = varLine(airflow, 'credentialFingerprint');
   if (fp === null || !/adminPassword/.test(fp)) v.push('R4 airflow.bicep: credentialFingerprint is not derived from adminPassword');
+  if (fp !== null && !/webserverSecretKey/.test(fp)) v.push('R4 airflow.bicep: credentialFingerprint is not keyed with webserverSecretKey');
+
+  // R5: the fallback zone must be the same resource the DuckLake module declares.
+  const dl = stripComments(files.ducklake);
+  const zn = stripComments(files.zone);
+  const dlSql = varLine(dl, 'sqlHostSuffix');
+  const dlSuffix = varLine(dl, 'pgHostSuffix');
+  const znSuffix = varLine(zn, 'pgHostSuffix');
+  const squash = (x) => x.replace(/\s+/g, '');
+  if (dlSql === null || dlSuffix === null || znSuffix === null) v.push('R5 zone/ducklake: pgHostSuffix or sqlHostSuffix var not found');
+  else if (squash(dlSuffix.split('sqlHostSuffix').join(dlSql)) !== squash(znSuffix))
+    v.push(`R5 pgHostSuffix differs between ducklake (${dlSuffix}) and postgres-private-zone (${znSuffix})`);
+  const ZONE = "'privatelink.postgres${pgHostSuffix}'";
+  const dlZone = varLine(dl, 'privateDnsZoneName');
+  const znZone = /resource\s+zone\s+'Microsoft\.Network\/privateDnsZones@[^']+'\s*=\s*\{\s*name:\s*('[^']*')/.exec(zn);
+  if (dlZone === null || dlZone.trim() !== ZONE || !znZone || znZone[1] !== ZONE)
+    v.push(`R5 zone name differs: ducklake ${dlZone} vs postgres-private-zone ${znZone && znZone[1]}`);
+  const linkRe = /name:\s*'link-\$\{uniqueString\(/;
+  if (!linkRe.test(dl) || !linkRe.test(zn)) v.push("R5 link name is not 'link-${uniqueString(' in both ducklake and postgres-private-zone");
+
+  // R6: the fallback exists only when DuckLake does not own the zone.
+  const fb = varLine(main, 'postgresZoneFallbackActive');
+  if (fb === null || !/!\s*ducklakeCatalogActive/.test(fb)) v.push('R6 main.bicep: postgresZoneFallbackActive lacks !ducklakeCatalogActive');
+  if (!/^module\s+postgresPrivateZoneFallback\s+'[^']+'\s*=\s*if\s*\(\s*postgresZoneFallbackActive\s*\)/m.test(main))
+    v.push('R6 main.bicep: postgresPrivateZoneFallback module is not conditional on postgresZoneFallbackActive');
   return v;
 }
 
@@ -115,7 +149,7 @@ export function run(root) {
   }
   const v = check(files);
   for (const x of v) console.error(`::error::${x}`);
-  if (v.length === 0) console.log('check-airflow-pg-private: ok (4 rules, 3 files)');
+  if (v.length === 0) console.log('check-airflow-pg-private: ok (6 rules, 5 files)');
   return v.length ? 1 : 0;
 }
 

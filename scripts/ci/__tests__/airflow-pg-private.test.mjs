@@ -21,6 +21,8 @@ const SRC = {
   main: read('platform/fiab/bicep/modules/admin-plane/main.bicep'),
   airflow: read('platform/fiab/bicep/modules/admin-plane/airflow.bicep'),
   weave: read('platform/fiab/bicep/modules/landing-zone/postgres-weave.bicep'),
+  ducklake: read('platform/fiab/bicep/modules/data-plane/ducklake-catalog-postgres.bicep'),
+  zone: read('platform/fiab/bicep/modules/admin-plane/postgres-private-zone.bicep'),
 };
 
 /** Replace `from` with `to` in one file; fail loudly if the anchor is absent so a
@@ -90,6 +92,41 @@ test('airflow module takes the seed directly -> R4 red', () => {
 test('fingerprint env dropped (revision no longer forced) -> R4 red', () => {
   const f = mutate('airflow', "{ name: 'LOOM_PG_CREDENTIAL_FINGERPRINT', value: credentialFingerprint }", '');
   assert.ok(rules(f).includes('R4'), check(f).join('\n'));
+});
+
+test('fingerprint no longer keyed with the secret -> R4 red', () => {
+  const f = mutate('airflow', 'uniqueString(adminPassword, webserverSecretKey,', 'uniqueString(adminPassword,');
+  assert.ok(rules(f).includes('R4'), check(f).join('\n'));
+});
+
+test('zone module suffix drifts from ducklake -> R5 red', () => {
+  const f = mutate('zone', "'.database.azure.com'", "'.postgres.database.azure.com'");
+  assert.ok(rules(f).includes('R5'), check(f).join('\n'));
+});
+
+test('zone module zone name drifts -> R5 red', () => {
+  const f = mutate('zone', "name: 'privatelink.postgres${pgHostSuffix}'", "name: 'privatelink.pg${pgHostSuffix}'");
+  assert.ok(rules(f).includes('R5'), check(f).join('\n'));
+});
+
+test('zone module link name drifts -> R5 red', () => {
+  const f = mutate('zone', "name: 'link-${uniqueString(hubVnetId)}'", "name: 'hub-link'");
+  assert.ok(rules(f).includes('R5'), check(f).join('\n'));
+});
+
+test('ducklake link name drifts -> R5 red', () => {
+  const f = mutate('ducklake', "name: 'link-${uniqueString(vnetId)}'", "name: 'dl-${uniqueString(vnetId)}'");
+  assert.ok(rules(f).includes('R5'), check(f).join('\n'));
+});
+
+test('fallback loses the !ducklakeCatalogActive condition -> R6 red', () => {
+  const f = mutate('main', '(airflowHostActive || weavePgLocalActive) && !ducklakeCatalogActive', '(airflowHostActive || weavePgLocalActive)');
+  assert.ok(rules(f).includes('R6'), check(f).join('\n'));
+});
+
+test('fallback module made unconditional -> R6 red', () => {
+  const f = mutate('main', "'postgres-private-zone.bicep' = if (postgresZoneFallbackActive) {", "'postgres-private-zone.bicep' = {");
+  assert.ok(rules(f).includes('R6'), check(f).join('\n'));
 });
 
 test('a comment cannot satisfy a rule: R1 text only in a comment -> still red', () => {
