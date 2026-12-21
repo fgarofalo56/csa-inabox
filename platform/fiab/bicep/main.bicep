@@ -66,6 +66,24 @@ param topology string = ''
 @allowed(['ok'])
 param singleSubTopologyMovedToSingleSubBicep string = any((empty(topology) ? deploymentMode : topology) == 'single-sub' ? 'single-sub-moved-use-topology-tenant-then-single-sub.bicep' : 'ok')
 
+// #5905: the single-sub DLZ that used to derive these console bindings left this template (single-sub.bicep).
+// They are plain pass-through params now: empty on every shipped path (as before), settable per deployment
+// once the DLZ exists (adopt plan / operator). main.json stays far below the 256-param ceiling.
+@description('Console binding: https endpoint of the vector-store Cosmos NoSQL account. Empty = not bound (the editor honest-gates).')
+param loomCosmosVectorEndpoint string = ''
+@description('Console binding: database of the vector-store Cosmos account (loom-vectors). Empty = not bound (the editor honest-gates).')
+param loomCosmosVectorDatabase string = ''
+@description('Console binding: container of the vector-store Cosmos account (docs-vec). Empty = not bound (the editor honest-gates).')
+param loomCosmosVectorContainer string = ''
+@description('Console binding: wss endpoint of the graph Cosmos Gremlin account. Empty = not bound (the editor honest-gates).')
+param loomCosmosGremlinEndpoint string = ''
+@description('Console binding: database of the graph Cosmos account (loom-graph). Empty = not bound (the editor honest-gates).')
+param loomCosmosGremlinDatabase string = ''
+@description('Console binding: graph name of the graph Cosmos account (default). Empty = not bound (the editor honest-gates).')
+param loomCosmosGremlinGraph string = ''
+@description('Console binding: Snowflake mirror staging scratch storage account. Empty = not bound (the editor honest-gates).')
+param loomMirrorStagingAccount string = ''
+
 @description('dlz-attach ONLY: hub coordinates from the tenant (DMLZ) deployment topologyManifest output. REQUIRED when topology=dlz-attach (the admin plane is skipped, so the DLZ + cross-sub RBAC modules read the hub wiring from here instead of adminPlane.outputs). Shape: { adminPlaneRgName, hubVnetId, lawId, appInsightsConnectionString, privateDnsZoneIds, adxClusterPrincipalId, consolePrincipalId, consoleUamiName, consoleUamiAppId, consoleUamiResourceId, activatorPrincipalId, catalogEndpoint, aiServicesAccountName }. Ignored in single-sub / tenant / legacy modes (those read adminPlane.outputs).')
 param hubCoordinates object = {}
 
@@ -1754,12 +1772,12 @@ module adminPlane 'modules/admin-plane/main.bicep' = if (deployAdminPlane) {
     // creates, so a bare endpoint would target a non-existent db/graph.
     // Multi-sub mode can't be wired from a single admin-plane (one Console env,
     // N DLZs) — operators run scripts/csa-loom/patch-navigator-env.sh there.
-    loomCosmosVectorEndpoint: ''
-    loomCosmosVectorDatabase: ''
-    loomCosmosVectorContainer: ''
-    loomCosmosGremlinEndpoint: ''
-    loomCosmosGremlinDatabase: ''
-    loomCosmosGremlinGraph: ''
+    loomCosmosVectorEndpoint: loomCosmosVectorEndpoint
+    loomCosmosVectorDatabase: loomCosmosVectorDatabase
+    loomCosmosVectorContainer: loomCosmosVectorContainer
+    loomCosmosGremlinEndpoint: loomCosmosGremlinEndpoint
+    loomCosmosGremlinDatabase: loomCosmosGremlinDatabase
+    loomCosmosGremlinGraph: loomCosmosGremlinGraph
     // Weave (Semantic Ontology) graph store — the DLZ postgres-weave module
     // (weaveOntologyEnabled, default on) provisions a PG flexible server named
     // deterministically as psql-loom-weave-default-<uniq> (max 63) over the DLZ
@@ -1853,7 +1871,7 @@ module adminPlane 'modules/admin-plane/main.bicep' = if (deployAdminPlane) {
     // character-for-character identical to `stagingAccountName` in
     // modules/landing-zone/mirror-staging.bicep or the console binds to an
     // account that was never created.
-    loomMirrorStagingAccount: ''
+    loomMirrorStagingAccount: loomMirrorStagingAccount
     // No-Fabric mode (default): force the bound workspace empty so nothing
     // hard-depends on a Fabric capacity/workspace (no-fabric-dependency.md). Set
     // fabricEnabled=true ONLY to opt into a bound Fabric workspace.

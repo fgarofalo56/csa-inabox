@@ -6,7 +6,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.47.16.16243",
-      "templateHash": "8589264451516904672"
+      "templateHash": "6595201647539385543"
     }
   },
   "definitions": {
@@ -310,6 +310,55 @@
       ],
       "metadata": {
         "description": "Guard, never set. Defaults to the only allowed value unless the effective topology is the retired single-sub, in which case validation fails and the default names the replacement deploy unit."
+      }
+    },
+    "loomCosmosVectorEndpoint": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Console binding: https endpoint of the vector-store Cosmos NoSQL account. Empty = not bound (the editor honest-gates)."
+      }
+    },
+    "loomCosmosVectorDatabase": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Console binding: database of the vector-store Cosmos account (loom-vectors). Empty = not bound (the editor honest-gates)."
+      }
+    },
+    "loomCosmosVectorContainer": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Console binding: container of the vector-store Cosmos account (docs-vec). Empty = not bound (the editor honest-gates)."
+      }
+    },
+    "loomCosmosGremlinEndpoint": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Console binding: wss endpoint of the graph Cosmos Gremlin account. Empty = not bound (the editor honest-gates)."
+      }
+    },
+    "loomCosmosGremlinDatabase": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Console binding: database of the graph Cosmos account (loom-graph). Empty = not bound (the editor honest-gates)."
+      }
+    },
+    "loomCosmosGremlinGraph": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Console binding: graph name of the graph Cosmos account (default). Empty = not bound (the editor honest-gates)."
+      }
+    },
+    "loomMirrorStagingAccount": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Console binding: Snowflake mirror staging scratch storage account. Empty = not bound (the editor honest-gates)."
       }
     },
     "hubCoordinates": {
@@ -2545,22 +2594,22 @@
             "value": "[variables('provisionConsoleCosmos')]"
           },
           "loomCosmosVectorEndpoint": {
-            "value": ""
+            "value": "[parameters('loomCosmosVectorEndpoint')]"
           },
           "loomCosmosVectorDatabase": {
-            "value": ""
+            "value": "[parameters('loomCosmosVectorDatabase')]"
           },
           "loomCosmosVectorContainer": {
-            "value": ""
+            "value": "[parameters('loomCosmosVectorContainer')]"
           },
           "loomCosmosGremlinEndpoint": {
-            "value": ""
+            "value": "[parameters('loomCosmosGremlinEndpoint')]"
           },
           "loomCosmosGremlinDatabase": {
-            "value": ""
+            "value": "[parameters('loomCosmosGremlinDatabase')]"
           },
           "loomCosmosGremlinGraph": {
-            "value": ""
+            "value": "[parameters('loomCosmosGremlinGraph')]"
           },
           "loomWeavePgFqdn": {
             "value": ""
@@ -2677,7 +2726,7 @@
             "value": "[parameters('loomMirrorCopyCadence')]"
           },
           "loomMirrorStagingAccount": {
-            "value": ""
+            "value": "[parameters('loomMirrorStagingAccount')]"
           },
           "loomDefaultFabricWorkspace": "[if(parameters('fabricEnabled'), createObject('value', parameters('loomDefaultFabricWorkspace')), createObject('value', ''))]",
           "loomVersion": {
