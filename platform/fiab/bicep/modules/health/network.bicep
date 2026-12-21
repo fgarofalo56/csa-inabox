@@ -305,12 +305,15 @@ resource snetFirewall 'Microsoft.Network/virtualNetworks/subnets@2024-05-01' = i
   properties: { addressPrefix: fwPrefix }
 }
 
+// privateEndpointNetworkPolicies must be Disabled: Azure Government rejects every private
+// endpoint in this subnet otherwise (PrivateEndpointCannotBeCreatedInSubnetThatHasNetworkPoliciesEnabled,
+// deploy-health run 50852996195, #5898). Commercial tolerates Enabled, which hid it.
 resource snetPe 'Microsoft.Network/virtualNetworks/subnets@2024-05-01' = {
   parent: vnet
   name: 'snet-pe'
   properties: {
     addressPrefix: pePrefix
-    privateEndpointNetworkPolicies: 'Enabled'
+    privateEndpointNetworkPolicies: 'Disabled'
   }
   dependsOn: [snetFirewall]
 }
