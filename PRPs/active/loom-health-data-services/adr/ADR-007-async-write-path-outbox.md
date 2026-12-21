@@ -82,3 +82,56 @@ B2: the relay is a sidecar container in each tenant's engine pod, using the pod'
 - Receipts owed on Commercial and GCC-High: lag p95 <= 5 s and a gap alert within 60 s. GCC stays supported-in-code, never exercised.
 
 This amendment does not edit the Status line above; #5890's edit to that line and this section do not overlap.
+
+## Amendment A2 (2026-12-21): who writes DICOM outbox rows
+
+Status: Proposed. Decision OPEN, with a recommendation below. Tracking: LHDS issue "ADR-007 A2, who writes DICOM outbox rows" (Refs #5906, #5892, #5893). A1 settled where the relay runs; it did not say what produces `kind=dicom` rows. For FHIR the producer is the HAPI interceptor (#5890), which inserts in the engine's own transaction. For DICOM nothing writes rows today: #5906 adds the change-feed pager and purge planner over the `OutboxReader` port, and the DICOM tag and partition work that would feed them is blocked on this. Facts are from code at origin/main; anything not in code is marked unmeasured.
+
+### Measured facts
+- The gateway (`apps/loom-health-dicom-gateway`) routes only `qido`, `wado` and `stow`: GET, HEAD and POST. Any other method or path is 404 or 405 before authentication (`routes.ts`; the README lists `delete` under "Not here"). It has no PostgreSQL client or config key (`config.ts` holds PDP, public base, archive template, AET, timeouts, STOW cap).
+- The archive Service is reachable only from pods labelled as the tenant's gateway, on port 8080 (NetworkPolicy, `dicom-tenant-gateway.ts`). Whether any other port (DIMSE, HL7) is exposed by the Service is unmeasured.
+- The archive is dcm4chee-arc-light 5.35.2, PostgreSQL flavour, digest-pinned (`apps/loom-health-dicom/Dockerfile`). It stores in the tenant database named by `POSTGRES_DB`; the control plane applies the vendored 5.35.2 schema (`dicom-archive-schema-sql.ts`, sha256-asserted) and grants the archive identity DML on those tables, explicitly no TRIGGER, TRUNCATE or REFERENCES (`dicom-tenant-engine.ts`). The control plane therefore already owns DDL on that database.
+- The outbox DDL (`outbox.sql`) is created by the FHIR plugin's `ensureSchema`; the DICOM database has no `loom_outbox` table. Row shape is frozen (CONTRACT-FREEZE-W2 section 2): `kind=dicom`, `resource_type` is `study|series|instance`, `id` the UID, `version_id NOT NULL`, `op` in create/update/delete, no payload. DICOM has no version number; the mapping for `version_id` and `hash` is not defined and is part of this decision.
+- The gap detector flags a missing `seq` in rows that exist. It cannot see an event that was never inserted.
+
+### Options
+
+**A. Gateway-side observer (STOW and DELETE through Loom's gateway).**
+- Completeness: sees only requests that pass the gateway. A STOW reply can report partial success (stored and failed SOP lists), so the observer must parse the reply body to know which instances committed; the gateway buffers bodies only up to 16 MiB. Bypassed: anything dcm4chee does itself (scheduled deletion, rejection expiry, storage verification, any DIMSE or HL7 ingest if a port is exposed), and the future DELETE route only if every delete goes through it. Lifecycle deletes in W3-5 are Loom-initiated but their path is not built yet.
+- Ordering: `seq` reflects the order the gateway inserted rows, not the order the archive committed.
+- Transactions: none. Archive commit and outbox insert are two systems. A gateway crash after the archive commits loses the event; inserting first can publish an event for a store that failed. Neither is detectable by the gap detector.
+- B2 fit: the gateway would need a PG role and connection per tenant, new code in a service that today holds none. The relay sidecar is unchanged.
+- Blast radius: on the request path of every STOW; a PG outage either fails uploads or silently drops events.
+- Cloud parity: no cloud-specific part. Auto-bind: needs a PG grant and env wiring from the control plane.
+
+**B. dcm4chee export, audit or notification hooks.**
+- What 5.35.2 exposes (documentation, not measured against our image): Export Rules that queue an Exporter (DICOM, WADO and custom exporters, a custom one being a jar on the archive's class path) per received instance ([Export Rule](https://github.com/dcm4che/dcm4chee-arc-light/wiki/Export-Rule), [Exporter descriptor](https://dcm4chee-arc-cs.readthedocs.io/en/latest/networking/config/exporter.html)); an Audit Logger that emits DICOM audit messages over syslog UDP or TLS and supports suppress criteria ([Audit Logger](https://github.com/dcm4che/dcm4chee-arc-light/wiki/Audit-Logger), [Emission of Audit Messages](https://github.com/dcm4che/dcm4chee-arc-light/wiki/Emission-of-Audit-Messages)); the instance availability task table `ian_task` exists in the schema. Export rules fire on receive, so they do not cover delete; whether an audit message exists for each delete and reject path is unmeasured.
+- Completeness: audit covers store and delete if the archive emits for every path (unmeasured). UDP syslog is lossy by design; TLS syslog needs a listener that is up when the archive writes.
+- Ordering: emission is asynchronous through a queue; order and timing are not tied to commit order.
+- Transactions: none. Delivery is after commit and at most once on UDP.
+- B2 fit: a syslog listener could live in the relay sidecar over localhost, but then the sidecar parses DICOM audit XML and owns a second ingest path next to the outbox.
+- Coupling and upgrade risk: configuration lives in the archive's LDAP store (we manage it in `ldap/harden.sh` and `descriptor-sync.sh`), message formats and queue behaviour change with archive versions, and a custom exporter jar would be our code inside the WildFly module tree, which the Dockerfile already patches by hand for CVEs. Highest upgrade cost of the three.
+- Cloud parity: no cloud-specific part. Auto-bind: LDAP configuration through the existing descriptor sync.
+
+**C. PostgreSQL triggers on the archive tables writing `loom_outbox` (new option from the code).**
+- Idea: the control plane, which already applies the archive schema and holds DDL rights, also creates `loom_outbox` in the DICOM database and AFTER INSERT and AFTER DELETE triggers on `study`, `series` and `instance`, plus an AFTER UPDATE trigger on `instance` for the rejection state change (`reject_code_fk`) that models a soft delete. Triggers run as the writing role; the archive's DML grant needs INSERT on `loom_outbox` and USAGE on its sequence.
+- Completeness: every writer that goes through the database, including dcm4chee's own internal jobs, direct access and lifecycle deletes. It does not see blob-only changes; W3-5 purge deletes blobs after a delete already produced a row. Whether soft delete is one UPDATE on `instance` or a separate table write is unmeasured. Trigger noise is a risk: each store also updates `series` and `study` counters, so only INSERT and DELETE are hooked there.
+- Ordering and transactions: the row commits in the same transaction as the metadata row, so a rolled-back store leaves no event and a committed one cannot lose its event. `seq` is assigned at insert, so two concurrent STOWs can commit out of `seq` order; `relayOnce` reads unrelayed rows by ascending `seq`, so a late lower `seq` is relayed late but not lost, and the 60 s gap alert must tolerate that. This applies to FHIR as well and has not been measured for either. Pixel data is written to Blob around the metadata commit; the order is unmeasured, so an event can precede blob visibility.
+- B2 fit: best. The same relay image reads `loom_outbox` the same way; it needs a second sidecar placement in the archive pod (`dcm-<tenant>`), using the pod's workload identity and the same Entra JDBC flow the archive already uses. Whether the #5893 sidecar image is parameterised for that pod is unmeasured.
+- Blast radius: a trigger fault aborts the archive's store transaction for that tenant, which is the same fail-closed posture as the FHIR interceptor. Per tenant only.
+- Coupling and upgrade risk: depends on 5.35.2 table and column names. The schema is already pinned by version and sha256, so a bump has a test to extend (assert trigger targets exist). Triggers are applied by a separate idempotent step, since the schema step runs only when no archive table exists.
+- Cloud parity: plain SQL and the same image digest in every cloud; Event Hubs suffix from config as in A1. Auto-bind: one more `ensure-engine` step beside the schema steps, re-asserted on the existing refresh schedule so a dropped trigger heals.
+
+### Recommendation
+Option C, with a periodic reconcile of archive instance counts against the outbox (the archive already serves `/instances/count`) as the backstop that the gap detector cannot provide. A is rejected for completeness and for having no transaction with the store; B is kept only as a possible audit cross-check.
+
+### Decision
+OPEN. To be accepted by the operator. The mapping of `version_id` and `hash` for DICOM is also open (proposal: a monotonic per-UID counter or the row's created time for `version_id`, a hash of UID, level and op for `hash`).
+
+### Unmeasured; needs the live-stamp measurement session (next Commercial window)
+- Which tables and operations fire for a one-instance and a multi-series STOW, a soft delete, a hard delete and an expiry job on 5.35.2 (a statement log or a counting trigger on a scratch tenant).
+- STOW p95 with and without the triggers at 1, 100 and 1000 instances; and `seq` versus commit order under concurrent STOW.
+- Whether dcm4chee writes any row outside the gateway path (DIMSE or HL7 ports, scheduled jobs).
+- Order of Blob write and metadata commit.
+- That the admin identity can create the triggers and that the archive role's insert grant suffices, on Commercial and GCC-High. Gov and GCC receipts are owed; GCC stays supported-in-code, never exercised.
+- Whether audit messages exist for every delete and reject path (only if B is kept as a cross-check).

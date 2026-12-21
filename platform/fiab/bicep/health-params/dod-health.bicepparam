@@ -14,6 +14,9 @@ param healthConfig = {
   enginesPoolMin: 1
   enginesPoolMax: 3
   location: 'usgovarizona'
+  // usgovarizona has no availability zones: AKS preflight failed with AvailabilityZoneNotSupported
+  // ("The zone(s) '1' for resource 'system' is not supported. The supported zones for location 'usgovarizona' are ''", run 50852996195, #5898).
+  useAvailabilityZones: false
   pairedLocation: 'usgovtexas'
   postgres: 'enabled'
   // #5555: the DICOM engine is not delivered here. #5123 owns the Gov receipt; until it lands this stays false (supported-in-code, never exercised).
