@@ -99,16 +99,17 @@ jobs:
       contract_refs: ${{ steps.contract.outputs.contract_refs }}
     steps:
       - uses: actions/checkout@v7.0.1
-      - name: Azure login
-        uses: Azure/login@v2
-        with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_TENANT_ID }}",
-              "subscriptionId": "${{ inputs.subscription || secrets.AZURE_SUBSCRIPTION_ID }}"
-            }
+      # #5885: bounded-retry login (scripts/ci/az-login-retry.sh). azure/login
+      # has no retry and one transient `JSON is invalid ... char 0` in a build
+      # leg skipped the whole roll on 2026-12-21. No continue-on-error: the
+      # script exits 1 when its attempts are spent.
+      - name: Azure login with retry
+        env:
+          AZ_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZ_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZ_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZ_SUBSCRIPTION_ID: ${{ inputs.subscription || secrets.AZURE_SUBSCRIPTION_ID }}
+        run: bash scripts/ci/az-login-retry.sh
       - id: acr
         run: |
           # DISCOVER the admin RG + ACR; never CONSTRUCT them from a region
@@ -266,16 +267,17 @@ jobs:
     steps:
       # Needed for scripts/csa-loom/acr-firewall-lease.sh (#2603).
       - uses: actions/checkout@v7.0.1
-      - name: Azure login
-        uses: Azure/login@v2
-        with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_TENANT_ID }}",
-              "subscriptionId": "${{ inputs.subscription || secrets.AZURE_SUBSCRIPTION_ID }}"
-            }
+      # #5885: bounded-retry login (scripts/ci/az-login-retry.sh). azure/login
+      # has no retry and one transient `JSON is invalid ... char 0` in a build
+      # leg skipped the whole roll on 2026-12-21. No continue-on-error: the
+      # script exits 1 when its attempts are spent.
+      - name: Azure login with retry
+        env:
+          AZ_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZ_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZ_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZ_SUBSCRIPTION_ID: ${{ inputs.subscription || secrets.AZURE_SUBSCRIPTION_ID }}
+        run: bash scripts/ci/az-login-retry.sh
       - name: Enable ACR public access + admin user + disable quarantine/trust
         run: |
           ACR_NAME="${{ needs.resolve.outputs.acr_name }}"
@@ -520,16 +522,17 @@ jobs:
             file: ./apps/loom-health-cp/Dockerfile
     steps:
       - uses: actions/checkout@v7.0.1
-      - name: Azure login
-        uses: Azure/login@v2
-        with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_TENANT_ID }}",
-              "subscriptionId": "${{ inputs.subscription || secrets.AZURE_SUBSCRIPTION_ID }}"
-            }
+      # #5885: bounded-retry login (scripts/ci/az-login-retry.sh). azure/login
+      # has no retry and one transient `JSON is invalid ... char 0` in a build
+      # leg skipped the whole roll on 2026-12-21. No continue-on-error: the
+      # script exits 1 when its attempts are spent.
+      - name: Azure login with retry
+        env:
+          AZ_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZ_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZ_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZ_SUBSCRIPTION_ID: ${{ inputs.subscription || secrets.AZURE_SUBSCRIPTION_ID }}
+        run: bash scripts/ci/az-login-retry.sh
       # Build + push via ACR Tasks (`az acr build`) — the image is built and
       # pushed SERVER-SIDE inside Azure by ACR, which is a trusted Azure service
       # (the registry has networkRuleBypassOptions: AzureServices). This works
@@ -721,9 +724,18 @@ jobs:
   # ── SC1: verify-before-roll — every image the roll will ship must carry a
   # valid keyless cosign signature from a trusted build workflow before the
   # roll job may proceed. Runs while the ACR is still open (before close-acr).
-  # `!cancelled()` preserves the pre-SC1 lenient behavior for PARTIAL build
-  # failures (fail-fast is off; the roll ships whatever :TAG images exist) —
-  # but each existing :TAG image must verify. When skip_build=true the deploy
+  # The cosign loop in this job is lenient about a MISSING image: it skips an
+  # app whose :TAG the registry says is absent, and every image that does exist
+  # must verify. That leniency is NOT the end of the story: the "Image contract"
+  # step below fails the job (and so skips the roll) when ANY tag the
+  # apps-enabled deploy pulls is absent, and so does the roll-tag step when the
+  # registry cannot be read. A partial build failure therefore stops the roll;
+  # it does not roll "whatever exists" (#5885: one failed build leg skipped the
+  # whole roll). That is deliberate: rolling a template that references a tag
+  # the registry does not have is worse. The failure message names the apps
+  # whose image is missing and says the roll was skipped because of it.
+  # `!cancelled()` only keeps this job running after a FAILED build job so
+  # both problems show in one run. When skip_build=true the deploy
   # rolls pre-existing images and this job is skipped — the roll step emits a
   # loud warning for that path.
   #
@@ -752,16 +764,17 @@ jobs:
       # "the registry answered: absent" from "I could not read the registry",
       # and must never skip an image on the strength of the second.
       - uses: actions/checkout@v7.0.1
-      - name: Azure login
-        uses: Azure/login@v2
-        with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_TENANT_ID }}",
-              "subscriptionId": "${{ inputs.subscription || secrets.AZURE_SUBSCRIPTION_ID }}"
-            }
+      # #5885: bounded-retry login (scripts/ci/az-login-retry.sh). azure/login
+      # has no retry and one transient `JSON is invalid ... char 0` in a build
+      # leg skipped the whole roll on 2026-12-21. No continue-on-error: the
+      # script exits 1 when its attempts are spent.
+      - name: Azure login with retry
+        env:
+          AZ_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZ_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZ_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZ_SUBSCRIPTION_ID: ${{ inputs.subscription || secrets.AZURE_SUBSCRIPTION_ID }}
+        run: bash scripts/ci/az-login-retry.sh
       - name: Install cosign
         if: ${{ !inputs.skip_supply_chain }}
         # PIN THE CLI. cosign-installer v4 defaults to Cosign v3.0.5 — a MAJOR
@@ -990,6 +1003,7 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           CONTRACT_REFS: ${{ needs.resolve.outputs.contract_refs }}
+          BUILD_RESULT: ${{ needs.build.result }}
         run: |
           set -uo pipefail
           if [[ -z "${CONTRACT_REFS// /}" ]]; then
@@ -1005,6 +1019,11 @@ jobs:
             --acr "${{ needs.resolve.outputs.acr_name }}" \
             --rg "${{ needs.resolve.outputs.rg }}" \
             $CONTRACT_REFS
+          CONTRACT_RC=$?
+          if [ "$CONTRACT_RC" -ne 0 ]; then
+            echo "::error::THE ROLL WAS SKIPPED because the image contract failed (assert-acr-image-tags exit ${CONTRACT_RC}; the lines above name each missing or unreadable <app>:<tag>). Build result: ${BUILD_RESULT}. A missing image almost always means its build leg failed: open the failed 'Build <app>' job in this run. Rolling a template that references a tag the registry does not have would be worse than not rolling, so this gate stays fail-closed (#5885)."
+            exit "$CONTRACT_RC"
+          fi
 
   close-acr:
     name: Re-lock ACR (private endpoint only)
@@ -1021,16 +1040,17 @@ jobs:
     steps:
       # Needed for scripts/csa-loom/acr-firewall-lease.sh (#2603).
       - uses: actions/checkout@v7.0.1
-      - name: Azure login
-        uses: Azure/login@v2
-        with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_TENANT_ID }}",
-              "subscriptionId": "${{ inputs.subscription || secrets.AZURE_SUBSCRIPTION_ID }}"
-            }
+      # #5885: bounded-retry login (scripts/ci/az-login-retry.sh). azure/login
+      # has no retry and one transient `JSON is invalid ... char 0` in a build
+      # leg skipped the whole roll on 2026-12-21. No continue-on-error: the
+      # script exits 1 when its attempts are spent.
+      - name: Azure login with retry
+        env:
+          AZ_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZ_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZ_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZ_SUBSCRIPTION_ID: ${{ inputs.subscription || secrets.AZURE_SUBSCRIPTION_ID }}
+        run: bash scripts/ci/az-login-retry.sh
       - name: Disable ACR public access + admin user
         run: |
           set -euo pipefail
@@ -1102,16 +1122,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
-      - name: Azure login
-        uses: Azure/login@v2
-        with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_TENANT_ID }}",
-              "subscriptionId": "${{ inputs.subscription || secrets.AZURE_SUBSCRIPTION_ID }}"
-            }
+      # #5885: bounded-retry login (scripts/ci/az-login-retry.sh). azure/login
+      # has no retry and one transient `JSON is invalid ... char 0` in a build
+      # leg skipped the whole roll on 2026-12-21. No continue-on-error: the
+      # script exits 1 when its attempts are spent.
+      - name: Azure login with retry
+        env:
+          AZ_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZ_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZ_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZ_SUBSCRIPTION_ID: ${{ inputs.subscription || secrets.AZURE_SUBSCRIPTION_ID }}
+        run: bash scripts/ci/az-login-retry.sh
       # Roll each Container App directly to the freshly-built image. This
       # deliberately does NOT run `az deployment sub create` (full main.bicep):
       # the live env is already provisioned, and re-running the template fights
@@ -1252,16 +1273,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
-      - name: Azure login
-        uses: Azure/login@v2
-        with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_TENANT_ID }}",
-              "subscriptionId": "${{ inputs.subscription || secrets.AZURE_SUBSCRIPTION_ID }}"
-            }
+      # #5885: bounded-retry login (scripts/ci/az-login-retry.sh). azure/login
+      # has no retry and one transient `JSON is invalid ... char 0` in a build
+      # leg skipped the whole roll on 2026-12-21. No continue-on-error: the
+      # script exits 1 when its attempts are spent.
+      - name: Azure login with retry
+        env:
+          AZ_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZ_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZ_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZ_SUBSCRIPTION_ID: ${{ inputs.subscription || secrets.AZURE_SUBSCRIPTION_ID }}
+        run: bash scripts/ci/az-login-retry.sh
       - name: Setup Bicep
         run: az bicep install
       - name: Compile + publish main.json, wire LOOM_DLZ_TEMPLATE_URI / LOOM_SETUP_TEMPLATE_URI
@@ -1422,16 +1444,17 @@ jobs:
     continue-on-error: true
     steps:
       - uses: actions/checkout@v7.0.1
-      - name: Azure login
-        uses: Azure/login@v2
-        with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_TENANT_ID }}",
-              "subscriptionId": "${{ inputs.subscription || secrets.AZURE_SUBSCRIPTION_ID }}"
-            }
+      # #5885: bounded-retry login (scripts/ci/az-login-retry.sh). azure/login
+      # has no retry and one transient `JSON is invalid ... char 0` in a build
+      # leg skipped the whole roll on 2026-12-21. No continue-on-error: the
+      # script exits 1 when its attempts are spent.
+      - name: Azure login with retry
+        env:
+          AZ_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZ_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZ_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZ_SUBSCRIPTION_ID: ${{ inputs.subscription || secrets.AZURE_SUBSCRIPTION_ID }}
+        run: bash scripts/ci/az-login-retry.sh
       - name: Start a corpus re-baseline execution of the copilot-evaluator job
         # The script this calls used to be a 633-line inline `run:` block of
         # 38,355 UTF-8 bytes. GitHub refuses to LOAD a workflow whose single
