@@ -85,4 +85,4 @@ Read PRPs/backlog/per-workspace-spark-identity/PRP.md, spark-id-W01-abfss-builde
 ## Execution state
 | Item | Status | Branch | Model | Evidence | Updated |
 |---|---|---|---|---|---|
-| W01 | todo | feat/spark-id-w01-abfss | sonnet | none (no issue yet) | 2026-11-14 |
+| W01 | review | feat/spark-id-w01-abfss | sonnet | PR #5862 | 2026-12-20 |

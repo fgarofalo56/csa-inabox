@@ -2600,7 +2600,7 @@ silently downgrading the route.
 
 ## Backend signals (derived)
 
-484 module(s) ORIGINATE a backend label — the derivation read an
+483 module(s) ORIGINATE a backend label — the derivation read an
 Azure identifier out of them. Every other route/module below inherits through the
 call graph. Nothing in this section is a Loom module name someone typed: the
 modules are derived, and only the Microsoft-owned identifier vocabulary is seeded.
@@ -2912,7 +2912,6 @@ caps the NUMBER of cuts at three; it does not bound what one cut can hide.
 | `apps/fiab-console/app/api/items/report/[id]/data-source/route.ts` | AAS |
 | `apps/fiab-console/app/api/items/report/[id]/fields/route.ts` | AAS |
 | `apps/fiab-console/app/api/items/report/[id]/map-token/route.ts` | Azure Maps |
-| `apps/fiab-console/app/api/items/spark-job-definition/[id]/files/route.ts` | ADLS |
 | `apps/fiab-console/app/api/items/sql-database/[id]/route.ts` | Azure SQL, PostgreSQL |
 | `apps/fiab-console/app/api/items/sql-database/route.ts` | Azure SQL, PostgreSQL |
 | `apps/fiab-console/app/api/items/stream-analytics-job/[name]/test/route.ts` | Stream Analytics |

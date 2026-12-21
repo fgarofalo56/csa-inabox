@@ -102,6 +102,13 @@ test('exactly one bare G2 remediation bar survives, unmasked: LOOM_DRIFT_MONITOR
  * views keeps the disclosure in the PR body true: the guard's green is a mask,
  * and the assertion above is what holds the line underneath it.
  */
-test('the masked view is empty, which is why this file has no baseline key', () => {
-  assert.deepEqual(scanSource(REL, SRC).bareGates, []);
+test('#4359 fixed: the masked view now equals the unmasked view, so the guard sees the bar', () => {
+  // The file-wide `honestGate > 0 ? [] : bareGates` short-circuit is gone, so
+  // the view CI sees is no longer empty. WHAT MAKES THIS FAIL: restoring the
+  // short-circuit (masked view becomes []) or dropping this file's baseline key.
+  assert.deepEqual(
+    scanSource(REL, SRC).bareGates.map((g) => g.envVar),
+    ['LOOM_DRIFT_MONITOR'],
+  );
+  assert.deepEqual(scanSource(REL, SRC).bareGates.map((g) => g.envVar), unmasked(SRC).bareGates.map((g) => g.envVar));
 });

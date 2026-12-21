@@ -183,6 +183,10 @@
     },
     {
       "shard": "guardrails-static",
+      "key": "abfss-builder (no literal DFS suffix at the W01 sites — spark-id W01) #e1524e6bb65ab482"
+    },
+    {
+      "shard": "guardrails-static",
       "key": "cloud-endpoint-literals (bare Commercial host literals ratchet — X1) #988b458e5efe0748"
     },
     {

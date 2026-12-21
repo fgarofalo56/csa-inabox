@@ -121,17 +121,29 @@ export interface PartitionSpec {
 export const PARTITION_NAME = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])$/;
 /** HAPI's built-in default partition is id 0 named DEFAULT; a tenant partition may be neither. */
 export const RESERVED_PARTITION_NAME = 'default';
+/**
+ * Partition names a tenant may not take. The partition name is a URL path segment (`/fhir/<partition>/Patient`), so a name equal to a
+ * path the edge or the engine serves itself (`metadata`, `actuator`, ...) would shadow it, and names HAPI or Loom use as keywords
+ * (`default`, `all`, `system`) would be ambiguous in audit and routing. Conservative on purpose: adding a name later is a one-word change,
+ * removing one after a tenant took it is not.
+ */
+export const RESERVED_PARTITION_NAMES: ReadonlySet<string> = new Set([
+  RESERVED_PARTITION_NAME, 'all', 'system', 'admin', 'audit', 'metadata', 'fhir', 'health', 'ready', 'live', 'actuator', 'api', 'internal', 'swagger-ui', 'openapi', 'null', 'undefined',
+]);
+export function isReservedPartitionName(name: string): boolean {
+  return RESERVED_PARTITION_NAMES.has(name.toLowerCase());
+}
 
 /** Strict validation of the list that is rendered into the engine's environment. Throws before anything is rendered. */
-export function assertPartitions(list: PartitionSpec[]): void {
+export function assertPartitions(list: PartitionSpec[], grandfathered: readonly string[] = []): void {
   const ids = new Set<number>();
   const names = new Set<string>();
   for (const p of list) {
     if (!Number.isInteger(p.id) || p.id < 1 || p.id > 2_147_483_647) {
       throw new JobFailure('bad_partition', `refusing partition id ${String(p.id)}: ids are integers from 1 (0 is the engine's default partition); nothing was rendered`);
     }
-    if (typeof p.name !== 'string' || !PARTITION_NAME.test(p.name) || p.name.toLowerCase() === RESERVED_PARTITION_NAME) {
-      throw new JobFailure('bad_partition', 'refusing a partition name that does not match the facility name pattern or is the reserved default; nothing was rendered');
+    if (typeof p.name !== 'string' || !PARTITION_NAME.test(p.name) || (isReservedPartitionName(p.name) && !grandfathered.includes(p.name))) {
+      throw new JobFailure('bad_partition', 'refusing a partition name that does not match the facility name pattern or is a reserved name (default, all, metadata, ...); nothing was rendered');
     }
     if (ids.has(p.id) || names.has(p.name)) throw new JobFailure('bad_partition', 'refusing a partition list that repeats an id or a name; nothing was rendered');
     ids.add(p.id);
@@ -190,6 +202,8 @@ export interface RenderInput {
   overrides?: EngineOverrides;
   /** The partitions the engine must hold. Never shrinks (see mergePartitions). */
   partitions?: PartitionSpec[];
+  /** Names already held by the tenant: exempt from the reserved-name list only (pattern, id and uniqueness checks still apply). */
+  grandfatheredPartitionNames?: readonly string[];
   /** The stamp PG administrator role (`pgAdminIdentity.name`): the engine grants it SELECT on the partition table, nothing else. */
   pgAdminName: string;
   /** The NetworkPolicy peer list hashed into the revision. Defaults to what the production host renders; tests vary it. */
@@ -278,7 +292,7 @@ export function renderEngineConfig(i: RenderInput): RenderedEngineConfig {
     throw new JobFailure('stamp_manifest_incomplete', 'the stamp manifest has no valid pgAdminIdentity.name (lane B2a output); the engine cannot be told which role may read its partition table, so no engine is configured');
   }
   const partitions = [...(i.partitions ?? [])].map((p) => ({ id: p.id, name: p.name })).sort((a, b) => a.id - b.id);
-  assertPartitions(partitions);
+  assertPartitions(partitions, i.grandfatheredPartitionNames);
   const overrides = OverridesSchema.parse(i.overrides ?? {});
   const maxPage = overrides.maxPageSize ?? BASE_MAX_PAGE_SIZE;
   const defPage = overrides.defaultPageSize ?? Math.min(20, maxPage);

@@ -273,7 +273,7 @@ test('a leading UTF-8 BOM does not masquerade as a missing version: key', () => 
   // top-level `version:` key" about a key that is plainly there — a message
   // asserting more than the code established.
   // FAILS IF: the BOM strip is removed.
-  assert.deepEqual(configRejectionReasons('﻿' + YML_CARGO), []);
+  assert.deepEqual(configRejectionReasons('\uFEFF' + YML_CARGO), []);
 });
 
 test('tabs PAST a quoted scalar are still structural', () => {
@@ -374,6 +374,82 @@ test('a tab inside a quoted scalar or a comment BODY is NOT flagged', () => {
     '    directory: "/apps/mine"\n';
   assert.deepEqual(configRejectionReasons(inScalar), []);
   assert.deepEqual(configRejectionReasons(inComment), []);
+});
+
+test('an ESCAPED quote followed by a tab inside the same double-quoted scalar is NOT flagged (#4624)', () => {
+  // PyYAML 6.0.2 loads this: the scalar is `a"<TAB>b`. Without the backslash
+  // branch in structuralRegion the escaped quote closes the scalar early, the
+  // tab lands in the "structural" region and the guard over-fires.
+  // FAILS IF: the `if (quote === '"' && ch === '\\') { i++; continue; }` branch
+  // is removed (input: the commit-message value below -> FLAGGED instead of []).
+  const yml =
+    'version: 2\nupdates:\n  - package-ecosystem: "cargo"\n' +
+    '    directory: "/apps/mine"\n    commit-message: "a\\"\tb"\n';
+  assert.ok(yml.includes('\\"\t'), 'fixture must contain backslash, quote, tab in sequence');
+  assert.deepEqual(configRejectionReasons(yml), []);
+  // Positive pair: the same line with the tab OUTSIDE the scalar is still flagged.
+  const outside = yml.replace('"a\\"\tb"', '"a\\"b"\t');
+  assert.match(configRejectionReasons(outside)[0], /TAB character used as structural whitespace/);
+});
+
+test('the BOM fixture is written as an escape, not a literal invisible byte (#4624)', () => {
+  // FAILS IF: a literal U+FEFF is committed into this file (count > 0).
+  const src = readFileSync(fileURLToPath(import.meta.url), 'utf8');
+  assert.equal(src.split('\uFEFF').length - 1, 0, 'literal BOM found in test source');
+  assert.ok(src.includes("'\\uFEFF' + YML_CARGO"), 'escape-form BOM fixture must be present');
+});
+
+// ── the repo ROOT as a crate directory (#4614) ───────────────────────────────
+
+const YML_ROOT = YML_CARGO.replace('/apps/loom-directlake', '/');
+
+test('a root Cargo.toml is a crate directory, reported as the empty string (#4614)', () => {
+  const root = scratch({ 'Cargo.toml': CRATE, 'apps/other/readme.md': 'x' });
+  try {
+    // FAILS IF: `rel !== ''` is reinstated in findCargoManifestDirs -> [].
+    assert.deepEqual(findCargoManifestDirs(root), ['']);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('root manifest + `directory: "/"` is clean end-to-end, no false ghost (#4614)', () => {
+  const root = scratch({ '.github/dependabot.yml': YML_ROOT, 'Cargo.toml': CRATE });
+  try {
+    const r = runGuard(root);
+    // FAILS IF: the root is dropped from manifestDirs: the vacuity check
+    // ("found 0 Cargo.toml") or a false "contains no Cargo.toml" ghost fires, exit 1.
+    assert.equal(r.code, 0, `expected exit 0, got ${r.code}: ${r.stdout}${r.stderr}`);
+    assert.match(r.stdout, /OK — 1 crate\(s\), 1 cargo entr/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('root manifest with NO cargo entry is flagged missing, with a true path (#4614)', () => {
+  const root = scratch({ '.github/dependabot.yml': YML_NO_CARGO, 'Cargo.toml': CRATE });
+  try {
+    const r = runGuard(root);
+    assert.equal(r.code, 1, `expected exit 1, got ${r.code}: ${r.stdout}${r.stderr}`);
+    // FAILS IF: the root manifest is excluded (guard goes vacuous / green) or
+    // the message prints "/Cargo.toml" for a root-level file.
+    assert.match(r.stderr, /^ {2}Cargo\.toml {2}-> no cargo entry/m);
+    assert.match(r.stderr, /directory: "\/"/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('`directory: "/"` with the root manifest ABSENT is a ghost whose message is true (#4614)', () => {
+  const root = scratch({ '.github/dependabot.yml': YML_ROOT, 'apps/mine/Cargo.toml': CRATE });
+  try {
+    const r = runGuard(root);
+    assert.equal(r.code, 1, `expected exit 1, got ${r.code}: ${r.stdout}${r.stderr}`);
+    // The root dir exists and holds no Cargo.toml: "EXISTS but contains no" is TRUE here.
+    assert.match(r.stderr, /directory: "\/" {2}-> directory EXISTS but contains no Cargo\.toml/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 // ── the walker ───────────────────────────────────────────────────────────────

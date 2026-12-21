@@ -135,6 +135,17 @@ const CONTAINER_URL_ENV: Record<KnownContainer, string> = {
  * without an abort signal a HEAD against an unreachable account retries with
  * backoff and hangs, and several callers resolve lakehouses in series.
  */
+/**
+ * The ONE builder of an `abfss://` URI from (container, account, path). The DFS
+ * suffix is the active boundary's (`dfsSuffix()`): the public-cloud host in
+ * Commercial/GCC, the Azure Government host in GCC-High/IL5/DoD. Sites that
+ * compose an abfss URI from parts go through here; the
+ * `scripts/ci/check-abfss-builder.mjs` ratchet keeps a literal suffix out.
+ */
+export function buildLakehouseAbfssUri(container: string, account: string, path: string): string {
+  return `abfss://${container}@${account}.${dfsSuffix()}/${path}`;
+}
+
 export const PROBE_TIMEOUT_MS = 6000;
 
 function isKnownContainer(name: string): name is KnownContainer {
@@ -593,7 +604,7 @@ export async function resolveLakehouseStorage(
     const decided = await checkRecorded({
       account: explicitAccount.toLowerCase(),
       bound: {
-        abfss: `abfss://${recContainer}@${explicitAccount}.${dfsSuffix()}/${clean}`,
+        abfss: buildLakehouseAbfssUri(recContainer, explicitAccount, clean),
         container: recContainer,
         root: clean,
       },
