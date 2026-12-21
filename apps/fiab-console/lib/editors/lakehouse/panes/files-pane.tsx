@@ -19,12 +19,22 @@ import { useLakehouseCtx } from '../lakehouse-editor-context';
 import { useLakehouseReadOnly, LAKEHOUSE_READ_ONLY_TITLE } from '../hooks/use-lakehouse-access';
 import { relativeToRoot } from '../lakehouse-binding';
 
+/**
+ * #4620 — writes are refused (403) on any container other than the one the open item
+ * is bound to, so New folder / Delete are not offered there. Unbound items (no
+ * binding known client-side) keep the controls: the server is the authority there.
+ */
+export const LAKEHOUSE_FOREIGN_CONTAINER_TITLE =
+  'This container is not the one this lakehouse is bound to. Writes are only allowed inside the lakehouse\'s own container.';
+
 export function FilesPane() {
   const s = useStyles();
   const ctx = useLakehouseCtx();
   // A read-only role can browse, preview and download; the controls that write stay
   // focusable but inert, and say why.
   const readOnly = useLakehouseReadOnly(ctx.id, ctx.isNewItem);
+  const foreign = !!ctx.binding?.container && !!ctx.activeContainer && ctx.activeContainer !== ctx.binding.container;
+  const writeTitle = readOnly ? LAKEHOUSE_READ_ONLY_TITLE : foreign ? LAKEHOUSE_FOREIGN_CONTAINER_TITLE : undefined;
   const {
     activeContainer, currentPrefix, rootPrefix, goToPrefix, onUploadClick, onFolderUploadClick,
     onNewFolder, refreshActive,
@@ -97,8 +107,8 @@ export function FilesPane() {
           title={readOnly ? LAKEHOUSE_READ_ONLY_TITLE : undefined} onClick={onFolderUploadClick}>
           Upload folder
         </Button>
-        <Button appearance="outline" icon={<FolderAdd20Regular />} disabled={!activeContainer} disabledFocusable={readOnly}
-          title={readOnly ? LAKEHOUSE_READ_ONLY_TITLE : undefined} onClick={onNewFolder}>
+        <Button appearance="outline" icon={<FolderAdd20Regular />} disabled={!activeContainer} disabledFocusable={readOnly || foreign}
+          title={writeTitle} onClick={onNewFolder}>
           New folder
         </Button>
         <Button appearance="outline" icon={<ArrowSync20Regular />} disabled={!activeContainer} onClick={refreshActive}>
@@ -314,8 +324,8 @@ export function FilesPane() {
                               Change tier…
                             </MenuItem>
                           )}
-                          <MenuItem icon={<Delete20Regular />} disabled={readOnly}
-                            title={readOnly ? LAKEHOUSE_READ_ONLY_TITLE : undefined} onClick={() => ctx.onDelete(entry)}>
+                          <MenuItem icon={<Delete20Regular />} disabled={readOnly || foreign}
+                            title={writeTitle} onClick={() => ctx.onDelete(entry)}>
                             Delete
                           </MenuItem>
                         </MenuList>

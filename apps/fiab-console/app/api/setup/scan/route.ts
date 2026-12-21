@@ -26,9 +26,10 @@
  *   { ok: false, error, hint? }
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import { armBase } from '@/lib/azure/cloud-endpoints';
 import { uamiArmCredential } from '@/lib/azure/arm-credential';
+import { withSession } from '@/lib/api/route-toolkit';
+import { armCountedRawFetch } from '@/lib/util/arm-counted-raw-fetch';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -91,9 +92,7 @@ interface GraphRow {
   svcType: string;
 }
 
-export async function GET(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(async (req: NextRequest) => {
 
   const deploySub = (req.nextUrl.searchParams.get('deploySub') || '').toLowerCase();
 
@@ -118,7 +117,7 @@ export async function GET(req: NextRequest) {
 
   let rows: GraphRow[] = [];
   try {
-    const r = await fetch(`${arm()}/providers/Microsoft.ResourceGraph/resources?api-version=2022-10-01`, {
+    const r = await armCountedRawFetch(`${arm()}/providers/Microsoft.ResourceGraph/resources?api-version=2022-10-01`, {
       method: 'POST',
       headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
       body: JSON.stringify({ query, options: { resultFormat: 'objectArray', $top: 500 } }),
@@ -184,4 +183,4 @@ export async function GET(req: NextRequest) {
   });
 
   return NextResponse.json({ ok: true, services });
-}
+});

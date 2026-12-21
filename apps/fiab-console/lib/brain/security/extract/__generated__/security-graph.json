@@ -2134,25 +2134,6 @@
           }
         },
         {
-          "id": "sec:verdict-call:apps/fiab-console/app/api/admin/azure-resources/route.ts#GET:requireTenantAdmin:6",
-          "kind": "verdict-call",
-          "provenance": "declared",
-          "label": "GET /api/admin/azure-resources -> requireTenantAdmin",
-          "facet": {
-            "kind": "verdict-call",
-            "callSite": "GET /api/admin/azure-resources:6",
-            "symbol": "requireTenantAdmin",
-            "returnsVerdictUnion": true,
-            "pathsToPrivilegedSink": 1,
-            "pathsConsumingAsRefusal": 1,
-            "consumption": "returned",
-            "allowlisted": false,
-            "allowlistPremiseTested": false,
-            "sinkPrivileged": true,
-            "sinkKind": "cosmos-write"
-          }
-        },
-        {
           "id": "sec:authorizer:apps/fiab-console/app/api/admin/batch-labeling/route.ts#GET",
           "kind": "authorizer",
           "provenance": "declared",
@@ -9587,25 +9568,6 @@
           }
         },
         {
-          "id": "sec:verdict-call:apps/fiab-console/app/api/admin/security/purview/discover/route.ts#GET:requireTenantAdmin:3",
-          "kind": "verdict-call",
-          "provenance": "declared",
-          "label": "GET /api/admin/security/purview/discover -> requireTenantAdmin",
-          "facet": {
-            "kind": "verdict-call",
-            "callSite": "GET /api/admin/security/purview/discover:3",
-            "symbol": "requireTenantAdmin",
-            "returnsVerdictUnion": true,
-            "pathsToPrivilegedSink": 0,
-            "pathsConsumingAsRefusal": 0,
-            "consumption": "returned",
-            "allowlisted": false,
-            "allowlistPremiseTested": false,
-            "sinkPrivileged": false,
-            "sinkKind": "none"
-          }
-        },
-        {
           "id": "sec:authorizer:apps/fiab-console/app/api/admin/security/purview/domains/route.ts#GET",
           "kind": "authorizer",
           "provenance": "declared",
@@ -16485,14 +16447,14 @@
           }
         },
         {
-          "id": "sec:verdict-call:apps/fiab-console/app/api/landing-zones/[id]/attach/preflight/route.ts#POST:enforceCapability:3",
+          "id": "sec:verdict-call:apps/fiab-console/app/api/landing-zones/[id]/attach/preflight/route.ts#POST:withCapability:1",
           "kind": "verdict-call",
           "provenance": "declared",
-          "label": "POST /api/landing-zones/[id]/attach/preflight -> enforceCapability",
+          "label": "POST /api/landing-zones/[id]/attach/preflight -> withCapability",
           "facet": {
             "kind": "verdict-call",
-            "callSite": "POST /api/landing-zones/[id]/attach/preflight:3",
-            "symbol": "enforceCapability",
+            "callSite": "POST /api/landing-zones/[id]/attach/preflight:1",
+            "symbol": "withCapability",
             "returnsVerdictUnion": true,
             "pathsToPrivilegedSink": 0,
             "pathsConsumingAsRefusal": 0,
@@ -16504,14 +16466,14 @@
           }
         },
         {
-          "id": "sec:verdict-call:apps/fiab-console/app/api/landing-zones/[id]/attach/route.ts#POST:enforceCapability:3",
+          "id": "sec:verdict-call:apps/fiab-console/app/api/landing-zones/[id]/attach/route.ts#POST:withCapability:1",
           "kind": "verdict-call",
           "provenance": "declared",
-          "label": "POST /api/landing-zones/[id]/attach -> enforceCapability",
+          "label": "POST /api/landing-zones/[id]/attach -> withCapability",
           "facet": {
             "kind": "verdict-call",
-            "callSite": "POST /api/landing-zones/[id]/attach:3",
-            "symbol": "enforceCapability",
+            "callSite": "POST /api/landing-zones/[id]/attach:1",
+            "symbol": "withCapability",
             "returnsVerdictUnion": true,
             "pathsToPrivilegedSink": 0,
             "pathsConsumingAsRefusal": 0,
@@ -16523,13 +16485,13 @@
           }
         },
         {
-          "id": "sec:verdict-call:apps/fiab-console/app/api/landing-zones/[id]/attach/route.ts#POST:pdpCheck:6",
+          "id": "sec:verdict-call:apps/fiab-console/app/api/landing-zones/[id]/attach/route.ts#POST:pdpCheck:3",
           "kind": "verdict-call",
           "provenance": "declared",
           "label": "POST /api/landing-zones/[id]/attach -> pdpCheck",
           "facet": {
             "kind": "verdict-call",
-            "callSite": "POST /api/landing-zones/[id]/attach:6",
+            "callSite": "POST /api/landing-zones/[id]/attach:3",
             "symbol": "pdpCheck",
             "returnsVerdictUnion": true,
             "pathsToPrivilegedSink": 0,
@@ -16599,14 +16561,14 @@
           }
         },
         {
-          "id": "sec:verdict-call:apps/fiab-console/app/api/landing-zones/discover/route.ts#GET:enforceCapability:3",
+          "id": "sec:verdict-call:apps/fiab-console/app/api/landing-zones/discover/route.ts#GET:withCapability:1",
           "kind": "verdict-call",
           "provenance": "declared",
-          "label": "GET /api/landing-zones/discover -> enforceCapability",
+          "label": "GET /api/landing-zones/discover -> withCapability",
           "facet": {
             "kind": "verdict-call",
-            "callSite": "GET /api/landing-zones/discover:3",
-            "symbol": "enforceCapability",
+            "callSite": "GET /api/landing-zones/discover:1",
+            "symbol": "withCapability",
             "returnsVerdictUnion": true,
             "pathsToPrivilegedSink": 0,
             "pathsConsumingAsRefusal": 0,
@@ -49638,13 +49600,6 @@
           "provenance": "declared"
         },
         {
-          "id": "sec-edge:calls:sec:authorizer:apps/fiab-console/app/api/admin/azure-resources/route.ts#GET->sec:verdict-call:apps/fiab-console/app/api/admin/azure-resources/route.ts#GET:requireTenantAdmin:6",
-          "from": "sec:authorizer:apps/fiab-console/app/api/admin/azure-resources/route.ts#GET",
-          "to": "sec:verdict-call:apps/fiab-console/app/api/admin/azure-resources/route.ts#GET:requireTenantAdmin:6",
-          "kind": "calls",
-          "provenance": "declared"
-        },
-        {
           "id": "sec-edge:calls:sec:authorizer:apps/fiab-console/app/api/admin/capacity/chargeback/route.ts#GET->sec:verdict-call:apps/fiab-console/app/api/admin/capacity/chargeback/route.ts#GET:requireTenantAdmin:3",
           "from": "sec:authorizer:apps/fiab-console/app/api/admin/capacity/chargeback/route.ts#GET",
           "to": "sec:verdict-call:apps/fiab-console/app/api/admin/capacity/chargeback/route.ts#GET:requireTenantAdmin:3",
@@ -50334,13 +50289,6 @@
           "id": "sec-edge:calls:sec:authorizer:apps/fiab-console/app/api/admin/security/purview/dataquality/route.ts#GET->sec:verdict-call:apps/fiab-console/app/api/admin/security/purview/dataquality/route.ts#GET:requireTenantAdmin:4",
           "from": "sec:authorizer:apps/fiab-console/app/api/admin/security/purview/dataquality/route.ts#GET",
           "to": "sec:verdict-call:apps/fiab-console/app/api/admin/security/purview/dataquality/route.ts#GET:requireTenantAdmin:4",
-          "kind": "calls",
-          "provenance": "declared"
-        },
-        {
-          "id": "sec-edge:calls:sec:authorizer:apps/fiab-console/app/api/admin/security/purview/discover/route.ts#GET->sec:verdict-call:apps/fiab-console/app/api/admin/security/purview/discover/route.ts#GET:requireTenantAdmin:3",
-          "from": "sec:authorizer:apps/fiab-console/app/api/admin/security/purview/discover/route.ts#GET",
-          "to": "sec:verdict-call:apps/fiab-console/app/api/admin/security/purview/discover/route.ts#GET:requireTenantAdmin:3",
           "kind": "calls",
           "provenance": "declared"
         },
@@ -51230,11 +51178,6 @@
         },
         {
           "nodeId": "sec:authorizer:apps/fiab-console/app/api/admin/azure-resources/route.ts#GET",
-          "codeModuleId": "code:apps/fiab-console/app/api/admin/azure-resources/route.ts",
-          "deployedAs": "loom-console"
-        },
-        {
-          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/admin/azure-resources/route.ts#GET:requireTenantAdmin:6",
           "codeModuleId": "code:apps/fiab-console/app/api/admin/azure-resources/route.ts",
           "deployedAs": "loom-console"
         },
@@ -52814,11 +52757,6 @@
           "deployedAs": "loom-console"
         },
         {
-          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/admin/security/purview/discover/route.ts#GET:requireTenantAdmin:3",
-          "codeModuleId": "code:apps/fiab-console/app/api/admin/security/purview/discover/route.ts",
-          "deployedAs": "loom-console"
-        },
-        {
           "nodeId": "sec:authorizer:apps/fiab-console/app/api/admin/security/purview/domains/route.ts#GET",
           "codeModuleId": "code:apps/fiab-console/app/api/admin/security/purview/domains/route.ts",
           "deployedAs": "loom-console"
@@ -54384,17 +54322,17 @@
           "deployedAs": "loom-console"
         },
         {
-          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/landing-zones/[id]/attach/preflight/route.ts#POST:enforceCapability:3",
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/landing-zones/[id]/attach/preflight/route.ts#POST:withCapability:1",
           "codeModuleId": "code:apps/fiab-console/app/api/landing-zones/[id]/attach/preflight/route.ts",
           "deployedAs": "loom-console"
         },
         {
-          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/landing-zones/[id]/attach/route.ts#POST:enforceCapability:3",
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/landing-zones/[id]/attach/route.ts#POST:withCapability:1",
           "codeModuleId": "code:apps/fiab-console/app/api/landing-zones/[id]/attach/route.ts",
           "deployedAs": "loom-console"
         },
         {
-          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/landing-zones/[id]/attach/route.ts#POST:pdpCheck:6",
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/landing-zones/[id]/attach/route.ts#POST:pdpCheck:3",
           "codeModuleId": "code:apps/fiab-console/app/api/landing-zones/[id]/attach/route.ts",
           "deployedAs": "loom-console"
         },
@@ -54414,7 +54352,7 @@
           "deployedAs": "loom-console"
         },
         {
-          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/landing-zones/discover/route.ts#GET:enforceCapability:3",
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/landing-zones/discover/route.ts#GET:withCapability:1",
           "codeModuleId": "code:apps/fiab-console/app/api/landing-zones/discover/route.ts",
           "deployedAs": "loom-console"
         },

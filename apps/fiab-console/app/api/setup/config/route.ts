@@ -18,9 +18,10 @@
  * No secrets are ever returned (mirrors the env-config masking convention).
  */
 import { NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import { armBase, cloudBoundaryLabel } from '@/lib/azure/cloud-endpoints';
 import { uamiArmCredential } from '@/lib/azure/arm-credential';
+import { withSession } from '@/lib/api/route-toolkit';
+import { armCountedRawFetch } from '@/lib/util/arm-counted-raw-fetch';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -36,7 +37,7 @@ async function resolveSubName(subId: string): Promise<string | undefined> {
     const arm = armBase();
     const t = await credential.getToken(`${arm}/.default`);
     if (!t?.token) return undefined;
-    const r = await fetch(`${arm}/subscriptions/${subId}?api-version=2022-12-01`, {
+    const r = await armCountedRawFetch(`${arm}/subscriptions/${subId}?api-version=2022-12-01`, {
       headers: { authorization: `Bearer ${t.token}` },
       cache: 'no-store',
     });
@@ -48,9 +49,7 @@ async function resolveSubName(subId: string): Promise<string | undefined> {
   }
 }
 
-export async function GET() {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(async () => {
 
   const adminSubscriptionId = (process.env.LOOM_SUBSCRIPTION_ID || '').trim();
   const location = (process.env.LOOM_LOCATION || '').trim();
@@ -67,4 +66,4 @@ export async function GET() {
     location: location || undefined,
     boundary: cloudBoundaryLabel(),
   });
-}
+});

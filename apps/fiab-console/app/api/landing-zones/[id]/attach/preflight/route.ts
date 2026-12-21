@@ -20,8 +20,7 @@
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { apiError } from '@/lib/api/respond';
-import { getSession } from '@/lib/auth/session';
-import { enforceCapability } from '@/lib/auth/feature-gate';
+import { withCapability } from '@/lib/api/route-toolkit';
 import { getUserArmToken } from '@/lib/azure/user-token-store';
 import { uamiArmCredential } from '@/lib/azure/arm-credential';
 import { armBase, armScope } from '@/lib/azure/cloud-endpoints';
@@ -70,10 +69,7 @@ async function runArgById(token: string, ids: string[]): Promise<{ ok: boolean; 
   }
 }
 
-export async function POST(req: NextRequest, { params }: { params: { id: string } }) {
-  const session = getSession();
-  const gate = await enforceCapability(session, CAP, 'Admin');
-  if (gate) return gate;
+export const POST = withCapability<{ id: string }>(CAP, 'Admin', async (req: NextRequest, { session, params }) => {
   const landingZoneId = decodeLandingZoneId(params.id);
 
   const body = await req.json().catch(() => ({}));
@@ -97,7 +93,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
   } catch { /* fall through to user token */ }
   if (rows.length === 0) {
     try {
-      const userToken = await getUserArmToken(session!.claims.oid);
+      const userToken = await getUserArmToken(session.claims.oid);
       if (userToken) {
         const r = await runArgById(userToken, ids);
         argOk = argOk || r.ok;
@@ -127,4 +123,4 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
 
   const allOk = results.every((r) => r.ok);
   return NextResponse.json({ ok: true, landingZoneId, allOk, results });
-}
+});

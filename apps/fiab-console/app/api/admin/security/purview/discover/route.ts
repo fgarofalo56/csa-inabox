@@ -23,11 +23,9 @@
  * (no-fabric-dependency.md) — every kind is an Azure-native backend.
  */
 import { NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
-import { requireTenantAdmin } from '@/lib/auth/feature-gate';
 import { apiServerError } from '@/lib/api/respond';
 import { uamiArmCredential } from '@/lib/azure/arm-credential';
-import { fetchWithTimeout } from '@/lib/azure/fetch-with-timeout';
+import { armCountedFetch } from '@/lib/azure/arm-counted-fetch';
 import {
   armBase, armScope,
   dfsSuffix, getBlobSuffix, getSqlSuffix, synapseSqlSuffix,
@@ -37,6 +35,7 @@ import {
   PURVIEW_DISCOVERY_ARM_TYPES, toPurviewSourceName,
   type DiscoveredPurviewSource,
 } from '@/lib/azure/purview-source-mapping';
+import { withTenantAdmin } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -97,7 +96,7 @@ async function runArg(
     if (skipToken) options.$skipToken = skipToken;
     let res: Response;
     try {
-      res = await fetchWithTimeout(ARG_URL, {
+      res = await armCountedFetch(ARG_URL, {
         method: 'POST',
         headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
         body: JSON.stringify({ query, options }),
@@ -228,10 +227,7 @@ const GATE_MESSAGE =
   'Cosmos / PostgreSQL resources you want to register), then retry. You can still register a source ' +
   'manually via the "Custom source" path.';
 
-export async function GET() {
-  const s = getSession();
-  const denied = requireTenantAdmin(s);
-  if (denied) return denied;
+export const GET = withTenantAdmin(async () => {
 
   try {
     const tok = await uamiArmCredential().getToken(ARM_SCOPE);
@@ -256,4 +252,4 @@ export async function GET() {
   } catch (e) {
     return apiServerError(e, 'Failed to discover data sources', 'discover_failed');
   }
-}
+});

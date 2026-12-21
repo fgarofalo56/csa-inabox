@@ -234,7 +234,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `admin/autopilot/apply/route.ts` | POST | admin |  | ADX, AKS, ARM, Azure Cache for Redis, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics, Resource Graph, Synapse |
 | `admin/autopilot/route.ts` | GET PUT | admin |  | ADX, AKS, ARM, Azure Cache for Redis, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics, Resource Graph, Synapse |
 | `admin/autopilot/run/route.ts` | POST | admin |  | ADX, AKS, ARM, Azure Cache for Redis, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics, Resource Graph, Synapse |
-| `admin/azure-resources/route.ts` | GET | admin | ● | ARM |
+| `admin/azure-resources/route.ts` | GET | admin | ● | ARM, Cosmos |
 | `admin/batch-labeling/route.ts` | GET POST | admin |  | Cosmos, Fabric, Microsoft Graph, Power BI, Purview |
 | `admin/bootstrap-catalogs/route.ts` | POST | admin |  | AI Search, Cosmos |
 | `admin/brain/graph/route.ts` | GET | admin |  | ARM, Container Apps, Cosmos, Resource Graph, Retail Prices API |
@@ -594,7 +594,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | --- | --- | --- | :---: | --- |
 | `azure/connectables/route.ts` | GET | session-only |  | ARM, Azure SQL, Cosmos, Event Hubs / Service Bus, Key Vault, Resource Graph, Synapse SQL |
 | `azure/function-apps/functions/route.ts` | GET | session-only |  | AAS, ARM, App Service, Azure SQL, Azure Storage, Cosmos, Power BI |
-| `azure/function-apps/route.ts` | GET | session-only | ● | ARM, App Service |
+| `azure/function-apps/route.ts` | GET | session-only | ● | ARM, App Service, Cosmos |
 | `azure/iothub/policies/route.ts` | GET | session-only |  | ARM, Cosmos, IoT Hub |
 | `azure/resources/route.ts` | GET | session-only |  | ADF, ARM, App Service, Azure Networking, Cosmos, Cost Management, Management Groups, Resource Graph |
 | `azure/servicebus-entities/route.ts` | GET | session-only |  | ARM, Cosmos, Service Bus |
@@ -2263,23 +2263,23 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 
 | Route | Methods | Auth scope | Gated | Backends |
 | --- | --- | --- | :---: | --- |
-| `setup/config/route.ts` | GET | session-only |  | ARM |
+| `setup/config/route.ts` | GET | session-only |  | ARM, Cosmos |
 | `setup/deploy-preflight/route.ts` | GET | admin |  | ADX, ARM, Azure Networking, Azure RBAC, Azure Storage, Cosmos, Key Vault, Managed Identity |
 | `setup/deploy-status/route.ts` | GET | session-only |  | ARM, Cosmos |
 | `setup/deploy/route.ts` | POST | admin |  | ADX, ARM, Azure Networking, Azure RBAC, Azure Storage, Container Apps, Cosmos, Key Vault, Managed Identity |
 | `setup/discover-services/route.ts` | GET | admin | ● | ADF, ADX, AI Search, APIM, ARM, Azure AI Services, Azure Maps, Azure Storage, Container Apps, Cosmos, Databricks, Event Hubs, Key Vault, PostgreSQL, Purview, Resource Graph, Stream Analytics, Synapse |
 | `setup/estate-scan/route.ts` | POST | admin |  | ARM, Container Apps, Cosmos, Resource Graph |
-| `setup/existing-aoai/route.ts` | GET | session-only |  | ARM, Azure AI Services, Resource Graph |
+| `setup/existing-aoai/route.ts` | GET | session-only |  | ARM, Azure AI Services, Cosmos, Resource Graph |
 | `setup/existing-dlzs/route.ts` | GET | session-only |  | ARM, Cosmos, Resource Graph |
-| `setup/existing-storage/route.ts` | GET | session-only |  | ARM, Resource Graph |
+| `setup/existing-storage/route.ts` | GET | session-only |  | ARM, Cosmos, Resource Graph |
 | `setup/identity/route.ts` | GET POST | session-only |  | Cosmos, Microsoft Graph |
 | `setup/landing-zones/grant/route.ts` | POST | admin |  | ARM, Azure RBAC, Cosmos |
 | `setup/landing-zones/route.ts` | GET | session-only |  | ARM, Azure RBAC, Cosmos, Resource Graph |
-| `setup/quota-preflight/route.ts` | POST | session-only |  | ARM, Compute |
-| `setup/regions/route.ts` | GET | session-only |  | ARM |
+| `setup/quota-preflight/route.ts` | POST | session-only |  | ARM, Compute, Cosmos |
+| `setup/regions/route.ts` | GET | session-only |  | ARM, Cosmos |
 | `setup/scan-cosmos/route.ts` | GET | session-only |  | ARM, Cosmos |
-| `setup/scan-purview/route.ts` | GET | session-only |  | ARM, Purview, Resource Graph |
-| `setup/scan/route.ts` | GET | session-only |  | ARM, Resource Graph |
+| `setup/scan-purview/route.ts` | GET | session-only |  | ARM, Cosmos, Purview, Resource Graph |
+| `setup/scan/route.ts` | GET | session-only |  | ARM, Cosmos, Resource Graph |
 | `setup/subscriptions/route.ts` | GET | session-only |  | ARM, Cosmos |
 | `setup/tenant-topology/route.ts` | GET | session-only |  | Cosmos |
 | `setup/validate-adoption/route.ts` | POST | admin | ● | ARM, Azure RBAC, Azure Storage, Container Apps, Cosmos, Resource Graph |

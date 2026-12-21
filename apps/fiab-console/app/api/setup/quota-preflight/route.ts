@@ -26,7 +26,6 @@
  *   { ok: false, error }                            on auth / bad-request
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import { armBase } from '@/lib/azure/cloud-endpoints';
 import { uamiArmCredential } from '@/lib/azure/arm-credential';
 import {
@@ -36,6 +35,8 @@ import {
   type QuotaBoundary,
   type QuotaEvaluation,
 } from '@/lib/setup/quota-preflight';
+import { withSession } from '@/lib/api/route-toolkit';
+import { armCountedRawFetch } from '@/lib/util/arm-counted-raw-fetch';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -65,7 +66,7 @@ async function readComputeUsages(
   token: string,
 ): Promise<{ usages: ComputeUsageEntry[]; error?: string }> {
   try {
-    const res = await fetch(
+    const res = await armCountedRawFetch(
       `${armBase()}/subscriptions/${subscriptionId}/providers/Microsoft.Compute/locations/${encodeURIComponent(
         location,
       )}/usages?api-version=2024-07-01`,
@@ -87,9 +88,7 @@ async function readComputeUsages(
   }
 }
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withSession(async (req: NextRequest) => {
 
   let body: { boundary?: QuotaBoundary; targets?: TargetInput[] };
   try {
@@ -151,4 +150,4 @@ export async function POST(req: NextRequest) {
 
   const ok = evaluations.every((e) => e.ok || e.error);
   return NextResponse.json({ ok, evaluations });
-}
+});

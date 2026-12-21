@@ -19,7 +19,6 @@
  * No Fabric handles anywhere (no-fabric-dependency) — coordinates are Azure ids.
  */
 import { NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import { armBase, armScope } from '@/lib/azure/cloud-endpoints';
 import { uamiArmCredential } from '@/lib/azure/arm-credential';
 import { getTenantTopologySafe } from '@/lib/setup/tenant-topology';
@@ -35,6 +34,8 @@ import {
   type LogicalLandingZoneRow,
 } from '@/lib/setup/landing-zones-model';
 import { listLandingZones } from '@/lib/azure/landing-zones-store';
+import { withSession } from '@/lib/api/route-toolkit';
+import { armCountedRawFetch } from '@/lib/util/arm-counted-raw-fetch';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -47,9 +48,7 @@ async function armToken(): Promise<string> {
   return t.token;
 }
 
-export async function GET() {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(async (_req, { session }) => {
 
   // ── Hub coordinates ───────────────────────────────────────────────────────
   const topo = await getTenantTopologySafe();
@@ -90,7 +89,7 @@ export async function GET() {
 
   let dlzRows: DlzRgRow[] = [];
   try {
-    const res = await fetch(
+    const res = await armCountedRawFetch(
       `${armBase()}/providers/Microsoft.ResourceGraph/resources?api-version=2022-10-01`,
       {
         method: 'POST',
@@ -203,4 +202,4 @@ export async function GET() {
     logicalZones,
   );
   return NextResponse.json({ ok: true, ...overview });
-}
+});
