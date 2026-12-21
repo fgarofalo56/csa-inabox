@@ -272,38 +272,28 @@ jobs:
               exit 1
             fi
           fi
-      - name: Azure login (Commercial)
+      # #5885: bounded-retry login (scripts/ci/az-login-retry.sh); azure/login
+      # has no retry and one transient `JSON is invalid` skipped a whole roll.
+      - name: Azure login with retry (Commercial)
         if: env.BOUNDARY == 'Commercial'
-        uses: azure/login@v2.3.0
-        with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_TENANT_ID }}",
-              "subscriptionId": "${{ secrets.AZURE_SUBSCRIPTION_ID }}"
-            }
+        env:
+          AZ_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZ_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZ_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZ_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+        run: bash scripts/ci/az-login-retry.sh
       # GCC-High / IL5. Same SP set every other gov-* workflow uses, with the
       # sovereign ARM/AAD endpoints; `az cloud set` afterwards so every plain
       # `az` call later in the job (acr build, acr repository show, acr login)
       # targets the Government cloud too.
-      - name: Azure login (Gov)
+      - name: Azure login with retry (Gov)
         if: env.BOUNDARY != 'Commercial'
-        uses: azure/login@v2.3.0
-        with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_GOV_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_GOV_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_GOV_TENANT_ID }}",
-              "subscriptionId": "${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}",
-              "activeDirectoryEndpointUrl": "https://login.microsoftonline.us",
-              "resourceManagerEndpointUrl": "https://management.usgovcloudapi.net/",
-              "sqlManagementEndpointUrl": "https://management.core.usgovcloudapi.net:8443/",
-              "galleryEndpointUrl": "https://gallery.usgovcloudapi.net/",
-              "managementEndpointUrl": "https://management.core.usgovcloudapi.net/"
-            }
-          environment: AzureUSGovernment
+        env:
+          AZ_CLIENT_ID: ${{ secrets.AZURE_GOV_CLIENT_ID }}
+          AZ_CLIENT_SECRET: ${{ secrets.AZURE_GOV_CLIENT_SECRET }}
+          AZ_TENANT_ID: ${{ secrets.AZURE_GOV_TENANT_ID }}
+          AZ_SUBSCRIPTION_ID: ${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}
+        run: bash scripts/ci/az-login-retry.sh --cloud AzureUSGovernment
       - name: Set Azure cloud to Gov
         if: env.BOUNDARY != 'Commercial'
         run: az cloud set --name AzureUSGovernment
@@ -459,38 +449,28 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
 
-      - name: Azure login (Commercial)
+      # #5885: bounded-retry login (scripts/ci/az-login-retry.sh); azure/login
+      # has no retry and one transient `JSON is invalid` skipped a whole roll.
+      - name: Azure login with retry (Commercial)
         if: env.BOUNDARY == 'Commercial'
-        uses: azure/login@v2.3.0
-        with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_TENANT_ID }}",
-              "subscriptionId": "${{ secrets.AZURE_SUBSCRIPTION_ID }}"
-            }
+        env:
+          AZ_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZ_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZ_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZ_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+        run: bash scripts/ci/az-login-retry.sh
       # GCC-High / IL5. Same SP set every other gov-* workflow uses, with the
       # sovereign ARM/AAD endpoints; `az cloud set` afterwards so every plain
       # `az` call later in the job (acr build, acr repository show, acr login)
       # targets the Government cloud too.
-      - name: Azure login (Gov)
+      - name: Azure login with retry (Gov)
         if: env.BOUNDARY != 'Commercial'
-        uses: azure/login@v2.3.0
-        with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_GOV_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_GOV_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_GOV_TENANT_ID }}",
-              "subscriptionId": "${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}",
-              "activeDirectoryEndpointUrl": "https://login.microsoftonline.us",
-              "resourceManagerEndpointUrl": "https://management.usgovcloudapi.net/",
-              "sqlManagementEndpointUrl": "https://management.core.usgovcloudapi.net:8443/",
-              "galleryEndpointUrl": "https://gallery.usgovcloudapi.net/",
-              "managementEndpointUrl": "https://management.core.usgovcloudapi.net/"
-            }
-          environment: AzureUSGovernment
+        env:
+          AZ_CLIENT_ID: ${{ secrets.AZURE_GOV_CLIENT_ID }}
+          AZ_CLIENT_SECRET: ${{ secrets.AZURE_GOV_CLIENT_SECRET }}
+          AZ_TENANT_ID: ${{ secrets.AZURE_GOV_TENANT_ID }}
+          AZ_SUBSCRIPTION_ID: ${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}
+        run: bash scripts/ci/az-login-retry.sh --cloud AzureUSGovernment
       - name: Set Azure cloud to Gov
         if: env.BOUNDARY != 'Commercial'
         run: az cloud set --name AzureUSGovernment
@@ -942,34 +922,24 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7.0.1
-      - name: Azure login (Commercial)
+      # #5885: bounded-retry login (scripts/ci/az-login-retry.sh); azure/login
+      # has no retry and one transient `JSON is invalid` skipped a whole roll.
+      - name: Azure login with retry (Commercial)
         if: env.BOUNDARY == 'Commercial'
-        uses: azure/login@v2.3.0
-        with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_TENANT_ID }}",
-              "subscriptionId": "${{ secrets.AZURE_SUBSCRIPTION_ID }}"
-            }
-      - name: Azure login (Gov)
+        env:
+          AZ_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZ_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZ_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZ_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+        run: bash scripts/ci/az-login-retry.sh
+      - name: Azure login with retry (Gov)
         if: env.BOUNDARY != 'Commercial'
-        uses: azure/login@v2.3.0
-        with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_GOV_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_GOV_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_GOV_TENANT_ID }}",
-              "subscriptionId": "${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}",
-              "activeDirectoryEndpointUrl": "https://login.microsoftonline.us",
-              "resourceManagerEndpointUrl": "https://management.usgovcloudapi.net/",
-              "sqlManagementEndpointUrl": "https://management.core.usgovcloudapi.net:8443/",
-              "galleryEndpointUrl": "https://gallery.usgovcloudapi.net/",
-              "managementEndpointUrl": "https://management.core.usgovcloudapi.net/"
-            }
-          environment: AzureUSGovernment
+        env:
+          AZ_CLIENT_ID: ${{ secrets.AZURE_GOV_CLIENT_ID }}
+          AZ_CLIENT_SECRET: ${{ secrets.AZURE_GOV_CLIENT_SECRET }}
+          AZ_TENANT_ID: ${{ secrets.AZURE_GOV_TENANT_ID }}
+          AZ_SUBSCRIPTION_ID: ${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}
+        run: bash scripts/ci/az-login-retry.sh --cloud AzureUSGovernment
       - name: Set Azure cloud to Gov
         if: env.BOUNDARY != 'Commercial'
         run: az cloud set --name AzureUSGovernment
@@ -1016,38 +986,28 @@ jobs:
       lease_state: ${{ steps.acquire.outputs.lease_state }}
     steps:
       - uses: actions/checkout@v7.0.1
-      - name: Azure login (Commercial)
+      # #5885: bounded-retry login (scripts/ci/az-login-retry.sh); azure/login
+      # has no retry and one transient `JSON is invalid` skipped a whole roll.
+      - name: Azure login with retry (Commercial)
         if: env.BOUNDARY == 'Commercial'
-        uses: azure/login@v2.3.0
-        with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_TENANT_ID }}",
-              "subscriptionId": "${{ secrets.AZURE_SUBSCRIPTION_ID }}"
-            }
+        env:
+          AZ_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZ_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZ_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZ_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+        run: bash scripts/ci/az-login-retry.sh
       # GCC-High / IL5. Same SP set every other gov-* workflow uses, with the
       # sovereign ARM/AAD endpoints; `az cloud set` afterwards so every plain
       # `az` call later in the job (acr build, acr repository show, acr login)
       # targets the Government cloud too.
-      - name: Azure login (Gov)
+      - name: Azure login with retry (Gov)
         if: env.BOUNDARY != 'Commercial'
-        uses: azure/login@v2.3.0
-        with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_GOV_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_GOV_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_GOV_TENANT_ID }}",
-              "subscriptionId": "${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}",
-              "activeDirectoryEndpointUrl": "https://login.microsoftonline.us",
-              "resourceManagerEndpointUrl": "https://management.usgovcloudapi.net/",
-              "sqlManagementEndpointUrl": "https://management.core.usgovcloudapi.net:8443/",
-              "galleryEndpointUrl": "https://gallery.usgovcloudapi.net/",
-              "managementEndpointUrl": "https://management.core.usgovcloudapi.net/"
-            }
-          environment: AzureUSGovernment
+        env:
+          AZ_CLIENT_ID: ${{ secrets.AZURE_GOV_CLIENT_ID }}
+          AZ_CLIENT_SECRET: ${{ secrets.AZURE_GOV_CLIENT_SECRET }}
+          AZ_TENANT_ID: ${{ secrets.AZURE_GOV_TENANT_ID }}
+          AZ_SUBSCRIPTION_ID: ${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}
+        run: bash scripts/ci/az-login-retry.sh --cloud AzureUSGovernment
       - name: Set Azure cloud to Gov
         if: env.BOUNDARY != 'Commercial'
         run: az cloud set --name AzureUSGovernment
@@ -1079,34 +1039,24 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7.0.1
-      - name: Azure login (Commercial)
+      # #5885: bounded-retry login (scripts/ci/az-login-retry.sh); azure/login
+      # has no retry and one transient `JSON is invalid` skipped a whole roll.
+      - name: Azure login with retry (Commercial)
         if: env.BOUNDARY == 'Commercial'
-        uses: azure/login@v2.3.0
-        with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_TENANT_ID }}",
-              "subscriptionId": "${{ secrets.AZURE_SUBSCRIPTION_ID }}"
-            }
-      - name: Azure login (Gov)
+        env:
+          AZ_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZ_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZ_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZ_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+        run: bash scripts/ci/az-login-retry.sh
+      - name: Azure login with retry (Gov)
         if: env.BOUNDARY != 'Commercial'
-        uses: azure/login@v2.3.0
-        with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_GOV_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_GOV_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_GOV_TENANT_ID }}",
-              "subscriptionId": "${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}",
-              "activeDirectoryEndpointUrl": "https://login.microsoftonline.us",
-              "resourceManagerEndpointUrl": "https://management.usgovcloudapi.net/",
-              "sqlManagementEndpointUrl": "https://management.core.usgovcloudapi.net:8443/",
-              "galleryEndpointUrl": "https://gallery.usgovcloudapi.net/",
-              "managementEndpointUrl": "https://management.core.usgovcloudapi.net/"
-            }
-          environment: AzureUSGovernment
+        env:
+          AZ_CLIENT_ID: ${{ secrets.AZURE_GOV_CLIENT_ID }}
+          AZ_CLIENT_SECRET: ${{ secrets.AZURE_GOV_CLIENT_SECRET }}
+          AZ_TENANT_ID: ${{ secrets.AZURE_GOV_TENANT_ID }}
+          AZ_SUBSCRIPTION_ID: ${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}
+        run: bash scripts/ci/az-login-retry.sh --cloud AzureUSGovernment
       - name: Set Azure cloud to Gov
         if: env.BOUNDARY != 'Commercial'
         run: az cloud set --name AzureUSGovernment
@@ -1132,38 +1082,28 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
-      - name: Azure login (Commercial)
+      # #5885: bounded-retry login (scripts/ci/az-login-retry.sh); azure/login
+      # has no retry and one transient `JSON is invalid` skipped a whole roll.
+      - name: Azure login with retry (Commercial)
         if: env.BOUNDARY == 'Commercial'
-        uses: azure/login@v2.3.0
-        with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_TENANT_ID }}",
-              "subscriptionId": "${{ secrets.AZURE_SUBSCRIPTION_ID }}"
-            }
+        env:
+          AZ_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZ_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZ_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZ_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+        run: bash scripts/ci/az-login-retry.sh
       # GCC-High / IL5. Same SP set every other gov-* workflow uses, with the
       # sovereign ARM/AAD endpoints; `az cloud set` afterwards so every plain
       # `az` call later in the job (acr build, acr repository show, acr login)
       # targets the Government cloud too.
-      - name: Azure login (Gov)
+      - name: Azure login with retry (Gov)
         if: env.BOUNDARY != 'Commercial'
-        uses: azure/login@v2.3.0
-        with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_GOV_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_GOV_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_GOV_TENANT_ID }}",
-              "subscriptionId": "${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}",
-              "activeDirectoryEndpointUrl": "https://login.microsoftonline.us",
-              "resourceManagerEndpointUrl": "https://management.usgovcloudapi.net/",
-              "sqlManagementEndpointUrl": "https://management.core.usgovcloudapi.net:8443/",
-              "galleryEndpointUrl": "https://gallery.usgovcloudapi.net/",
-              "managementEndpointUrl": "https://management.core.usgovcloudapi.net/"
-            }
-          environment: AzureUSGovernment
+        env:
+          AZ_CLIENT_ID: ${{ secrets.AZURE_GOV_CLIENT_ID }}
+          AZ_CLIENT_SECRET: ${{ secrets.AZURE_GOV_CLIENT_SECRET }}
+          AZ_TENANT_ID: ${{ secrets.AZURE_GOV_TENANT_ID }}
+          AZ_SUBSCRIPTION_ID: ${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}
+        run: bash scripts/ci/az-login-retry.sh --cloud AzureUSGovernment
       - name: Set Azure cloud to Gov
         if: env.BOUNDARY != 'Commercial'
         run: az cloud set --name AzureUSGovernment
