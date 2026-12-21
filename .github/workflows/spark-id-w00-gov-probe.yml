@@ -1,0 +1,194 @@
+name: spark-id-w00-gov-probe
+
+# CSA Loom - per-workspace Spark identity W00 measurement, AZURE GOVERNMENT / GCC-HIGH half
+# (PRPs/backlog/per-workspace-spark-identity/spark-id-W00-spike.md step 8; Commercial half is
+# docs/fiab/spikes/spark-identity-w0.md, merged in #5850).
+#
+# STATUS: built, NOT exercised. Nothing here has run in any boundary. IL5 and GCC are not covered
+# (IL5 has no deploy receipt; GCC has no tenant: cloud-parity.md). GCC-High is the only boundary this
+# file targets.
+#
+# WHAT IT DOES. Creates ONE sandbox resource group, rg-sparkid-w0-sandbox-usgv, in the default Gov
+# subscription (operator decision 2026-12-20: default Gov sub, cap USD 25, tags delete-by=<+7d>
+# purpose=spark-id-W00): two UAMIs, an ADLS Gen2 account, a Synapse workspace (no managed vnet) and a
+# Small x3 Spark pool. Measurements: 8 (dev-endpoint audience), 4 (ABAC size + ARM acceptance), 6 and 5
+# (ABAC enforced; rename in-root to out-of-root = 403, with a no-move-clause mutation arm), 1 (Livy session
+# storage principal), 2 (batch storage principal). NOT measured here: 3 (needs storage diagnostic logs),
+# 7, 9. Each result is one `SPARKID-W0-RESULT {json}` log line and a row in the job summary.
+#
+# HOW A UAMI TOKEN IS OBTAINED. Commercial used a VM and IMDS. Here the UAMIs get a federated identity
+# credential for this repo's gcc-high-deploy environment and the job logs in AS the UAMI with its GitHub OIDC
+# token. The resulting token is an Entra token for the UAMI's principal, but it is NOT an IMDS token. If a
+# Gov region refuses federated credentials on a UAMI the affected cells say not-measured with that reason.
+#
+# COST. Pinned shape, no input widens it: Small x3 nodes (12 vCores), auto-pause 5 min, job timeout 120 min.
+# Worst case = 12 vCores x 2 h x USD 0.30 (ASSUMED rate, about double the Commercial list price, not a
+# Gov price reading) + USD 1.00 other = USD 8.20, against the USD 25 cap. `preflight` runs that arithmetic
+# (scripts/measure/sparkid/w0_helpers.py cost) and refuses to create anything if it exceeds the cap; a test
+# pins that a 30-node pool fails it.
+#
+# TEARDOWN. The final step is `if: always()` and deletes ONLY the literal name above (w0_helpers.py rg-guard
+# refuses any other name; it also refuses a group whose purpose tag is not spark-id-W00), then reads back
+# `az group exists` = false and FAILS THE RUN if it does not. It is a step in the same job rather than a
+# second job on purpose: every job in the gcc-high-deploy environment needs its own manual approval, and a
+# teardown job waiting on an approval nobody gives is a sandbox that keeps billing. mode=teardown-only runs
+# the same step alone for recovery (for example after a runner loss).
+#
+# FAILS CLOSED. precheck exits 1 on a missing secret or malformed input on every trigger (same reasoning as
+# apiplane-w0-gov-probe.yml: a run that measured nothing must not look like a pass). The summarize step
+# fails if any of results 1,2,4,5,6,8 is missing or any is `invalid` (a control failed).
+#
+# dry_run (default true) prints the plan and makes no Azure call at all (no login, no environment secrets
+# used beyond the precheck presence test).
+#
+# Dispatch (Gov window; this lane has a manual approval gate):
+#   gh workflow run spark-id-w00-gov-probe.yml -f dry_run=false
+#   gh workflow run spark-id-w00-gov-probe.yml -f dry_run=false -f location=usgovvirginia
+#   gh workflow run spark-id-w00-gov-probe.yml -f dry_run=false -f mode=teardown-only
+#
+# PUBLIC REPO: logs are world-readable. Output carries names, states, HTTP codes and sandbox principal ids;
+# error text is passed through a GUID redactor. The deploy identity's own object id is never printed.
+
+run-name: spark-id-w00-gov-probe gov dry_run=${{ inputs.dry_run }} mode=${{ inputs.mode }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'true = print the plan, make no Azure call. Set false for the real run.'
+        type: boolean
+        required: false
+        default: true
+      mode:
+        description: 'run = create, measure, tear down. teardown-only = just delete the sandbox RG and read it back.'
+        type: choice
+        options: [run, teardown-only]
+        required: false
+        default: run
+      location:
+        description: 'Gov region for the sandbox.'
+        type: choice
+        options: [usgovarizona, usgovvirginia]
+        required: false
+        default: usgovarizona
+
+permissions:
+  contents: read
+
+concurrency:
+  group: spark-id-w00-gov-probe
+  cancel-in-progress: false
+
+jobs:
+  precheck:
+    name: Verify Gov secrets (fails closed)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fail closed on a missing secret
+        env:
+          GOV_C: ${{ secrets.AZURE_GOV_CLIENT_ID }}
+          GOV_S: ${{ secrets.AZURE_GOV_CLIENT_SECRET }}
+          GOV_T: ${{ secrets.AZURE_GOV_TENANT_ID }}
+          GOV_U: ${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}
+        run: |
+          set -uo pipefail
+          missing=""
+          [[ -z "$GOV_C" ]] && missing="$missing AZURE_GOV_CLIENT_ID"
+          [[ -z "$GOV_S" ]] && missing="$missing AZURE_GOV_CLIENT_SECRET"
+          [[ -z "$GOV_T" ]] && missing="$missing AZURE_GOV_TENANT_ID"
+          [[ -z "$GOV_U" ]] && missing="$missing AZURE_GOV_SUBSCRIPTION_ID"
+          if [[ -n "$missing" ]]; then
+            echo "::error::spark-id-w00-gov-probe cannot authenticate - missing secret(s):$missing. Failing instead of reporting a green run that measured nothing, on every trigger including a manual dispatch."
+            exit 1
+          fi
+          echo "precheck ok: 4 Gov secrets present"
+
+  probe:
+    name: Sandbox, measure, tear down (one approval)
+    needs: [precheck]
+    runs-on: ubuntu-latest
+    timeout-minutes: 120   # w0_helpers.JOB_HOURS = this / 60; tests/scripts/test_sparkid_w0_helpers.py fails if they differ
+    environment: gcc-high-deploy   # manual approval, as apiplane-w0-gov-probe.yml
+    permissions:
+      contents: read
+      id-token: write   # GitHub OIDC token, exchanged for the sandbox UAMIs (federated credential)
+    env:
+      DRY_RUN: ${{ inputs.dry_run }}
+      MODE: ${{ inputs.mode }}
+      W0_LOCATION: ${{ inputs.location }}
+      W0_OUT: ${{ github.workspace }}/temp/spark-id-w0-gov
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Plan (always printed; the only thing a dry run does)
+        run: bash scripts/measure/sparkid/w0-gov-probe.sh plan
+
+      - name: Azure login (Gov sub) - limitlessdata_deploy SP
+        if: ${{ !inputs.dry_run }}
+        uses: Azure/login@v2
+        with:
+          creds: |
+            {
+              "clientId": "${{ secrets.AZURE_GOV_CLIENT_ID }}",
+              "clientSecret": "${{ secrets.AZURE_GOV_CLIENT_SECRET }}",
+              "tenantId": "${{ secrets.AZURE_GOV_TENANT_ID }}",
+              "subscriptionId": "${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}",
+              "activeDirectoryEndpointUrl": "https://login.microsoftonline.us",
+              "resourceManagerEndpointUrl": "https://management.usgovcloudapi.net/",
+              "sqlManagementEndpointUrl": "https://management.core.usgovcloudapi.net:8443/",
+              "galleryEndpointUrl": "https://gallery.usgovcloudapi.net/",
+              "managementEndpointUrl": "https://management.core.usgovcloudapi.net/"
+            }
+          environment: AzureUSGovernment
+
+      - name: Set Azure cloud to Gov
+        if: ${{ !inputs.dry_run }}
+        run: az cloud set --name AzureUSGovernment
+
+      - name: Preflight (cost shape, providers, no pre-existing sandbox)
+        if: ${{ !inputs.dry_run && inputs.mode == 'run' }}
+        run: bash scripts/measure/sparkid/w0-gov-probe.sh preflight
+
+      - name: Setup sandbox (RG, UAMIs, storage, Synapse, Spark pool, grants)
+        id: setup
+        if: ${{ !inputs.dry_run && inputs.mode == 'run' }}
+        run: bash scripts/measure/sparkid/w0-gov-probe.sh setup
+
+      - name: M8 dev-endpoint token audience
+        if: ${{ !inputs.dry_run && inputs.mode == 'run' && steps.setup.outcome == 'success' }}
+        run: bash scripts/measure/sparkid/w0-gov-probe.sh m8
+
+      - name: M4 ABAC condition size and ARM acceptance
+        if: ${{ !inputs.dry_run && inputs.mode == 'run' && steps.setup.outcome == 'success' }}
+        run: bash scripts/measure/sparkid/w0-gov-probe.sh m4
+
+      - name: M6 and M5 ABAC enforced, rename in-root to out-of-root, mutation arm
+        if: ${{ !inputs.dry_run && inputs.mode == 'run' && steps.setup.outcome == 'success' }}
+        run: bash scripts/measure/sparkid/w0-gov-probe.sh m6m5
+
+      - name: M1 Livy session storage principal
+        if: ${{ !inputs.dry_run && inputs.mode == 'run' && steps.setup.outcome == 'success' }}
+        run: bash scripts/measure/sparkid/w0-gov-probe.sh m1
+
+      - name: M2 Livy batch storage principal
+        if: ${{ !inputs.dry_run && inputs.mode == 'run' && steps.setup.outcome == 'success' }}
+        run: bash scripts/measure/sparkid/w0-gov-probe.sh m2
+
+      - name: Teardown (always; literal sandbox RG only; reads back az group exists)
+        id: teardown
+        if: ${{ always() && !inputs.dry_run }}
+        timeout-minutes: 50
+        run: bash scripts/measure/sparkid/w0-gov-probe.sh teardown
+
+      - name: Summarize results (fails if a required result is missing or invalid)
+        if: ${{ always() && !inputs.dry_run && inputs.mode == 'run' }}
+        run: bash scripts/measure/sparkid/w0-gov-probe.sh summarize
+
+      - name: Upload results (names, states, HTTP codes, sandbox ids only)
+        if: ${{ always() && !inputs.dry_run }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: spark-id-w00-gov
+          path: ${{ github.workspace }}/temp/spark-id-w0-gov/results.jsonl
+          if-no-files-found: warn
+          retention-days: 14
