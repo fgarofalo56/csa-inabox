@@ -939,3 +939,82 @@ test('#4587: the discarded-stderr FIX still names a real stderr redirect', () =>
     `the rule must still tell the reader where to send stderr; got ${JSON.stringify(stderrTargets)}`,
   );
 });
+
+// ------------------------------------------- #4580: $? hidden by quote-masking
+// The rule used to mask quoted spans wholesale, which also hid a `$?` that
+// bash EXPANDS inside double quotes. The pipe-masking and `$?`-masking
+// questions are different; only `$?` in double quotes is now preserved.
+const PIPE_THEN = (tail) => `node x.mjs | tail -5; ${tail}`;
+
+test('#4580 POSITIVE: the reviewer witness `| tail -5; echo "rc=$?"` is denied', () => {
+  // WHAT MAKES THIS FAIL: restoring plain `maskQuoted(raw)` in rc-after-pipe
+  // (the `$?` inside the quotes is blanked and the command is ALLOWED).
+  assert.ok(has('node x.mjs | tail -5; echo "rc=$?"', 'rc-after-pipe'));
+});
+
+test('#4580 survey: every quoted-$? shape after a pipeline is denied, one verdict per shape', () => {
+  // Each shape was ALLOWED before the fix and is denied now. The heredoc shape
+  // is a documented residual: its `$?` is not adjacent to the pipeline line.
+  const shapes = {
+    'echo "rc=$?" same line': PIPE_THEN('echo "rc=$?"'),
+    'printf same line': PIPE_THEN(`printf 'rc=%s\\n' "$?"`),
+    'quoted assignment same line': PIPE_THEN('MSG="failed rc=$?"'),
+    'test bracket same line': PIPE_THEN('[ "$?" -ne 0 ] && echo bad'),
+    'echo next line': `node x.mjs | tail -5\necho "rc=$?"`,
+    'printf next line': `node x.mjs | tail -5\nprintf 'rc=%s\\n' "$?"`,
+    'quoted assignment next line': `node x.mjs | tail -5\nMSG="failed rc=$?"`,
+    'test bracket next line': `node x.mjs | tail -5\nif [ "$?" != 0 ]; then echo bad; fi`,
+    'heredoc body, non-adjacent': `node x.mjs | tail -5\ncat <<EOF\nEOF\necho "rc=$?"`,
+  };
+  const allowed = Object.entries(shapes)
+    .filter(([, c]) => !has(c, 'rc-after-pipe'))
+    .map(([k]) => k);
+  assert.deepEqual(allowed, ['heredoc body, non-adjacent'], 'only the documented non-adjacent shape may pass');
+});
+
+test('#4580 NEGATIVE: the jq false positive stays allowed with the new `$?` preservation', () => {
+  // WHAT MAKES THIS FAIL: preserving quoted PIPES instead of only `$?`.
+  const cmd = `gh api x --jq '.x[] | select(.a == "$?")' > out.json 2>err.txt\nRC=$?`;
+  assert.equal(has(cmd, 'rc-after-pipe'), false);
+});
+
+test('#4580 NEGATIVE: a `$?` in SINGLE quotes after a pipeline is a literal, not a read', () => {
+  // Single quotes never expand. Paired with the positive above so the rule is
+  // not simply "any $? anywhere".
+  assert.equal(has(PIPE_THEN(`echo 'rc=$?'`), 'rc-after-pipe'), false);
+});
+
+test('#4580 NEGATIVE: `||` after a command is not a pipe', () => {
+  assert.equal(has('test -f x || echo missing; echo "rc=$?"', 'rc-after-pipe'), false);
+});
+
+// ------------------------------------------------ #4581: pipefail in scope
+const CAPTURE = `R=$(az x | tr -d '\\r')\nRC=$?`;
+
+test('#4581 POSITIVE: the capture with NO pipefail stays denied', () => {
+  // WHAT MAKES THIS FAIL: treating "no pipefail" as "pipefail on".
+  assert.ok(has(CAPTURE, 'rc-after-pipe'));
+});
+
+test('#4581 NEGATIVE: the same capture after `set -o pipefail` is allowed', () => {
+  // WHAT MAKES THIS FAIL: removing the pipefail scope check (denied again).
+  assert.equal(has(`set -o pipefail\n${CAPTURE}`, 'rc-after-pipe'), false);
+});
+
+test('#4581 clustered flags and shebang enable it; `set +o` and look-alikes do not', () => {
+  assert.equal(has(`set -euo pipefail\n${CAPTURE}`, 'rc-after-pipe'), false, '-euo cluster');
+  assert.equal(has(`set -o errexit -o pipefail\n${CAPTURE}`, 'rc-after-pipe'), false, 'second -o');
+  assert.equal(has(`#!/bin/bash -o pipefail\n${CAPTURE}`, 'rc-after-pipe'), false, 'shebang');
+  assert.equal(has(`set -o pipefail; a | b; RC=$?`, 'rc-after-pipe'), false, 'same line');
+  // Unset again: the real defect returns.
+  assert.ok(has(`set -o pipefail\nset +o pipefail\n${CAPTURE}`, 'rc-after-pipe'), 'set +o');
+  // A comment or a string that merely mentions pipefail is not a setting.
+  assert.ok(has(`# set -o pipefail\n${CAPTURE}`, 'rc-after-pipe'), 'comment');
+  assert.ok(has(`echo "set -o pipefail"\n${CAPTURE}`, 'rc-after-pipe'), 'quoted string');
+  assert.ok(has(`echo set -o pipefail\n${CAPTURE}`, 'rc-after-pipe'), 'argument of echo');
+  assert.ok(has(`set -e\n${CAPTURE}`, 'rc-after-pipe'), 'set without pipefail');
+});
+
+test('#4581 pipefail also stands the quoted-$? shape down (both fixes compose)', () => {
+  assert.equal(has(`set -o pipefail\n${PIPE_THEN('echo "rc=$?"')}`, 'rc-after-pipe'), false);
+});

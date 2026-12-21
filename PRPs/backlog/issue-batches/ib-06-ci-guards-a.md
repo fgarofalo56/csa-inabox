@@ -94,12 +94,12 @@ None of the registry hot files. `touches_bicep: no`.
 ## Execution state
 | Item | Status | Branch | Model | Evidence | Updated |
 |------|--------|--------|-------|----------|---------|
-| #4614 | todo | | sonnet | | |
-| #4624 | todo | | sonnet | | |
-| #4580 | todo | | sonnet | | |
-| #4581 | todo | | sonnet | | |
-| #4359 | todo | | sonnet | | |
-| #4358 | todo | | sonnet | | |
+| #4614 | review | fix/ib-06-ci-guards-a (PR #5863) | sonnet | root crate + both-direction tests, mutation RED | 2026-12-20 |
+| #4624 | review | fix/ib-06-ci-guards-a (PR #5863) | sonnet | items 1+2 fixed, item 3 disclosed in header | 2026-12-20 |
+| #4580 | review | fix/ib-06-ci-guards-a (PR #5863) | sonnet | quoted $? kept by maskQuoted(keepRc) | 2026-12-20 |
+| #4581 | review | fix/ib-06-ci-guards-a (PR #5863) | sonnet | pipefail scope tracked; README documented | 2026-12-20 |
+| #4359 | review | fix/ib-06-ci-guards-a (PR #5863) | sonnet | all bare bars reported; baseline +3 files | 2026-12-20 |
+| #4358 | review | fix/ib-06-ci-guards-a (PR #5863) | sonnet | sha-qualified figures + advisory note | 2026-12-20 |
 
 Deferred candidates: #4101 (authorization-scope idiom; touches `app/api/items/mirrored-database/route.ts` and `check-route-guards.mjs`, security path, needs `review: required`), #4108 (class-level "assert the outcome" redesign across four PRs, not a bounded change), #4282 (required lane vs the security-graph artifact; coupled to `ib-02-brain-detectors-b` and deferred #4557), #4597 (nine guards plus six `blankComments` copies, too large and needs a scanner design decision).
 
