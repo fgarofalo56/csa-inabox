@@ -62,6 +62,8 @@ const AMR = 'platform/fiab/bicep/modules/shared/managed-redis.bicep';
 const HBAND = 'platform/fiab/bicep/modules/compute/hband-shared.bicep';
 const DP_REDIS = 'platform/fiab/bicep/modules/deploy-planner/redis.bicep';
 const MAIN = 'platform/fiab/bicep/main.bicep';
+// #5905: the backend derivation moved with the dpRedis module out of main.bicep into the single-sub unit.
+const SINGLE_SUB = 'platform/fiab/bicep/single-sub.bicep';
 const NETWORK = 'platform/fiab/bicep/modules/admin-plane/network.bicep';
 const BUNDLED_ARM = 'apps/fiab-console/deploy-templates/main.json';
 const OSS = 'platform/fiab/bicep/modules/shared/redis-oss-aca.bicep';
@@ -178,7 +180,7 @@ describe('#2642 — GOV SAFETY: sovereign boundaries must NOT be sent to AMR', (
   // pointed Gov at redisEnterprise would replace a service that stops taking
   // new caches in Oct 2026 with one that has never existed there.
   it('main.bicep derives the backend from boundary, Commercial-only for managed', () => {
-    const src = read(MAIN);
+    const src = read(SINGLE_SUB);
     expect(src).toMatch(/var redisBackend = boundary == 'Commercial' \? 'managed' : 'classic'/);
     expect(src).toMatch(/redisBackend: redisBackend/);
   });
@@ -186,13 +188,13 @@ describe('#2642 — GOV SAFETY: sovereign boundaries must NOT be sent to AMR', (
   it('is written as an allowlist of one, so an unknown boundary falls back to classic', () => {
     // A denylist (`boundary == 'GCC' || … ? 'classic' : 'managed'`) would hand a
     // future/unrecognised sovereign boundary a Public-cloud-only provider.
-    expect(readCode(MAIN)).not.toMatch(/var redisBackend = \([^)]*boundary == 'GCC'[^)]*\)\s*\?\s*'classic'/);
+    expect(readCode(SINGLE_SUB)).not.toMatch(/var redisBackend = \([^)]*boundary == 'GCC'[^)]*\)\s*\?\s*'classic'/);
   });
 
   it('records in-source WHY Gov cannot use the managed backend', () => {
     // The next agent to read this must not "fix" Gov by flipping the ternary.
     // Grounded in Learn, not in memory.
-    const src = read(MAIN);
+    const src = read(SINGLE_SUB);
     expect(src).toMatch(/only available in the global Azure cloud/);
     expect(src).toMatch(/learn\.microsoft\.com\/azure\/redis\/planning-faq/);
   });
@@ -229,35 +231,31 @@ describe('#2642 — the SHIPPED artifact carries the change, not just the source
   // bicep SOURCE's, which is exactly why they could never have caught #2945.
   const bundled = read(BUNDLED_ARM);
 
-  it('contains the redisEnterprise provider', () => {
-    expect(bundled).toContain('Microsoft.Cache/redisEnterprise');
-  });
-
-  it('carries the boundary-derived backend variable', () => {
-    const tpl = JSON.parse(bundled) as { variables: Record<string, unknown> };
-    expect(tpl.variables.redisBackend).toBe(
-      "[if(equals(parameters('boundary'), 'Commercial'), 'managed', 'classic')]",
-    );
-  });
-
-  it('creates the classic cache only when the managed backend is off', () => {
-    // Proven in COMPILED ARM, not in a bicep comment.
+  // #5905: the Redis modules (dpRedis) moved to single-sub.bicep, so the shipped
+  // main.json must NO LONGER carry the Redis resources or the backend derivation.
+  // Each assertion fails if the single-sub modules are re-added to main.bicep.
+  it('main.json no longer carries the Redis resources (moved to single-sub.bicep, #5905)', () => {
     const tpl = JSON.parse(bundled) as Record<string, unknown>;
-    const asList = (r: unknown): Record<string, unknown>[] =>
-      Array.isArray(r) ? r : Object.values((r ?? {}) as Record<string, Record<string, unknown>>);
-    let classicCondition: string | undefined;
-    let sawManagedCluster = false;
+    const types: string[] = [];
     const walk = (resources: unknown): void => {
-      for (const r of asList(resources)) {
-        if (r.type === 'Microsoft.Cache/redis') classicCondition = r.condition as string;
-        if (r.type === 'Microsoft.Cache/redisEnterprise') sawManagedCluster = true;
+      const list = Array.isArray(resources)
+        ? (resources as Record<string, unknown>[])
+        : Object.values((resources ?? {}) as Record<string, Record<string, unknown>>);
+      for (const r of list) {
+        types.push(String(r.type));
         const props = r.properties as { template?: { resources?: unknown } } | undefined;
         if (props?.template?.resources) walk(props.template.resources);
       }
     };
     walk(tpl.resources);
-    expect(classicCondition).toBe("[not(variables('useManagedRedis'))]");
-    expect(sawManagedCluster).toBe(true);
+    expect(types.filter((t) => t === 'Microsoft.Cache/redis' || t === 'Microsoft.Cache/redisEnterprise')).toEqual([]);
+    expect(types.length).toBeGreaterThan(100); // the walk reached real resources, not an empty template
+  });
+
+  it('main.json no longer derives the Redis backend (the derivation lives in single-sub.bicep)', () => {
+    const tpl = JSON.parse(bundled) as { variables: Record<string, unknown> };
+    expect(tpl.variables.redisBackend).toBeUndefined();
+    expect(read(SINGLE_SUB)).toMatch(/var redisBackend = boundary == 'Commercial' \? 'managed' : 'classic'/);
   });
 
   it('stays under ARM\'s 4 MB inline-template limit', () => {
@@ -757,4 +755,3 @@ describe('#4265 review — the runbook rollback and the module comment must be T
     expect(arm).toContain("reference('redisOss').outputs.endpoint.value");
   });
 });
-

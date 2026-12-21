@@ -65,6 +65,14 @@ export function planToBicepparam(sub: PlanSubscription): string {
   // domain must be multi-sub.
   const mode = sub.deploymentMode || (domainNames.length > 1 ? 'multi-sub' : 'single-sub');
   lines.push(`param deploymentMode = '${mode}'`);
+  if (mode === 'single-sub') {
+    // #5905: main.bicep rejects topology 'single-sub' (it moved to single-sub.bicep). Pin 'tenant'
+    // so this file still deploys the admin plane; the in-subscription DLZ and the service toggles
+    // below that only the DLZ consumes are deployed by single-sub.bicep (deploy-single-sub.yml).
+    lines.push(`// single-sub moved out of main.bicep (#5905): this file deploys the admin plane (topology 'tenant').`);
+    lines.push(`// Deploy the DLZ + the service toggles below with platform/fiab/bicep/single-sub.bicep afterwards.`);
+    lines.push(`param topology = 'tenant'`);
+  }
   lines.push(`param dlzDomainNames = [${domainNames.map((n) => `'${n}'`).join(', ')}]`);
   if (mode === 'multi-sub') {
     // dlzSubscriptionIds holds the real Azure sub GUIDs (parallel to

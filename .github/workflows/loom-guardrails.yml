@@ -541,6 +541,10 @@ jobs:
       - name: deploy-template-sync (the compiled ARM template that SHIPS must match its bicep — #2945)
         if: ${{ !cancelled() }}
         run: node scripts/ci/check-deploy-template-sync.mjs
+      # main.json size headroom (#5905): ARM rejects a template over 4 MiB.
+      - name: main-json-size (main.json stays under 3,800,000 B so the 4 MiB ARM cap is never the surprise)
+        if: ${{ !cancelled() }}
+        run: node scripts/ci/check-main-json-size.mjs
       # INTERNAL-TOKEN SINGLE WRITER (#3056). `LOOM_INTERNAL_TOKEN` had TWO
       # writers and no owner, and it broke the estate three times in two days.
       # bicep derived it from `loomGeneratedSecretSeed`, whose ARM default

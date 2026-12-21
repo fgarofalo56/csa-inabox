@@ -31,7 +31,7 @@ per Data Landing Zone**. There is no finer split today — see
 |---|---|---|
 | Admin Plane (hub) | `rg-csa-loom-admin-<location>` | `main.bicep`, `var adminPlaneRgName` |
 | Data Landing Zone — named domain | `rg-csa-loom-dlz-<domain>-<location>` | `main.bicep`, the multi-DLZ loop and every cross-scope `resourceGroup(subId, …)` reference |
-| Data Landing Zone — single-sub | `rg-csa-loom-dlz-single-<location>` | `main.bicep`, `resource singleDlzRg` |
+| Data Landing Zone — single-sub | `rg-csa-loom-dlz-single-<location>` | `single-sub.bicep`, `resource singleDlzRg` (moved from `main.bicep`, #5905) |
 | DLZ being attached (`topology=dlz-attach`) | `rg-csa-loom-dlz-<attachDomainName>-<location>` | `main.bicep`, the attach branch |
 
 `<location>` is the Azure region short name (`centralus`, `eastus2`,

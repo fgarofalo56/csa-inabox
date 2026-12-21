@@ -11,7 +11,7 @@ honored and maps onto the new modes for back-compat.
 
 | `topology`    | Admin plane (console, Front Door, Cosmos, hub, LAW, shared svcs) | Landing zone(s) | Use |
 |---------------|------------------------------------------------------------------|-----------------|-----|
-| `single-sub`  | ✅ deployed                                                       | ✅ one, in the same sub | dev / demo (the pre-t156 default, byte-identical) |
+| `single-sub`  | **moved out of `main.bicep` (#5905)**: deploy `tenant`, then `single-sub.bicep` (see "single-sub is its own deploy unit") | ✅ one, in the same sub | dev / demo |
 | `tenant`      | ✅ deployed (the **DMLZ**)                                        | ❌ none          | the one-console-per-tenant deploy; domains attach later |
 | `dlz-attach`  | ❌ **skipped** (must already exist)                              | ✅ into the target sub(s) | onboard a domain landing zone wired to the existing hub |
 
@@ -29,13 +29,40 @@ Derived gating booleans in `main.bicep`:
   subscription-scoped console-RBAC modules (see "Subscription-scoped RBAC runs
   in every topology" below).
 - `deployLandingZones = effectiveTopology != 'tenant'`.
-- `useSingleDlz` / `useMultiDlz` pick the in-sub `singleDlz` module vs the
-  cross-sub `dlz[for]` fan-out over `dlzSubscriptionIds` / `dlzDomainNames`.
-  `useSingleDlz` is what gates the 21 `dp*` deploy-planner modules, the
-  single-sub AOAI-spark RBAC (`singleDlzAoaiSparkRbac`), and the single-sub
-  access-policy RBAC; `useMultiDlz` gates the cross-sub DLZ fan-out, its
-  access-policy RBAC, and the setup-orchestrator **spoke** RBAC. None of these
-  are gated by `deployAdminPlane`.
+- `useMultiDlz` gates the cross-sub `dlz[for]` fan-out over `dlzSubscriptionIds` /
+  `dlzDomainNames`, its access-policy RBAC, and the setup-orchestrator **spoke**
+  RBAC. It is not gated by `deployAdminPlane`. (`useSingleDlz`, the in-sub
+  `singleDlz` module and the 29 `dp*` deploy-planner modules left `main.bicep`
+  in #5905; see below.)
+
+### single-sub is its own deploy unit (#5905)
+
+The in-subscription DLZ, its three admin-plane RBAC grants, the Console UAMI
+app-resources grant and the 29 `dp*` modules compiled to about 900 KB of
+`main.json`, and every shipped params file left them off (`topology='tenant'`).
+`main.json` is submitted inline to ARM, which rejects templates over 4 MiB, so
+they now live in `platform/fiab/bicep/single-sub.bicep`.
+
+- `main.bicep` fails parameter validation when the effective topology is
+  `single-sub` (`topology='single-sub'`, or `deploymentMode='single-sub'` with no
+  `topology`). The failing parameter is `singleSubTopologyMovedToSingleSubBicep`
+  and its value names the replacement. Every shipped params file already pins
+  `topology='tenant'`, so none of them change.
+- To get the old shape: deploy `main.bicep` with `topology='tenant'`, then run
+  `.github/workflows/deploy-single-sub.yml` (dispatch-only; whatif-only or full;
+  Commercial and GCC-High; GCC is supported in code and has never been
+  exercised). The workflow reads the tenant deployment's `topologyManifest.hub`
+  and passes it as `hubCoordinates`, the same object `dlz-attach` takes.
+  Params: `platform/fiab/bicep/single-sub-params/`.
+- Behaviour differences from the old branch: the admin plane no longer renders
+  console env values derived from the DLZ resource group (they were `''` on every
+  shipped path); bind the console to the new DLZ through the adopt plan
+  (`scripts/csa-loom/discover-dlz-adopt-plan.sh`). Backend flags create or skip
+  directly (no adopt-or-create inside the unit, except `existingAmlWorkspace` and
+  `existingEventHubNamespace`). `loomConsoleCosmosEnabled` defaults to false there
+  because the tenant admin plane already owns the Console's Cosmos account.
+- Size guard: `scripts/ci/check-main-json-size.mjs` fails when `main.json` passes
+  3,800,000 bytes.
 
 ### Subscription-scoped RBAC runs in **every** topology (including `dlz-attach`)
 
@@ -162,11 +189,11 @@ az deployment sub create --subscription <sub> -l eastus2 \
 
 ## Verify (what-if)
 
-- `tenant` → what-if shows **no** landing-zone resources (no `singleDlz`/`dlz[*]`).
+- `tenant` → what-if shows **no** landing-zone resources (no `dlz[*]`).
 - `dlz-attach` → what-if shows **zero** console / Front Door / Cosmos / hub
   resources (the admin plane is skipped); only the landing-zone RG + its
   resources, wired to the existing hub.
-- `single-sub` → identical to the pre-t156 deployment.
+- `single-sub` → `main.bicep` refuses it (see above); what-if `single-sub.bicep` through `deploy-single-sub.yml` instead.
 
 ## Bootstrap + console sync
 

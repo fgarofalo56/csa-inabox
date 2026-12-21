@@ -67,13 +67,14 @@ describe('embed-codes / org-visuals bicep wiring', () => {
       /loomStorageAccount:\s*!empty\(adoptName\(adopt, 'storage-adls'\)\)/,
     );
 
-    // (c) The convention branch is STILL gated on single-sub and STILL falls back
-    //     to '' — this is the half that keeps multi-sub honest-gating when there
-    //     is nothing to adopt. Accept the resolved `useSingleDlz` var (current)
-    //     or the original `deploymentMode == 'single-sub'` literal.
+    // (c) #5905: the single-sub convention branch left main.bicep with the rest of the
+    //     single-sub topology (single-sub.bicep owns it). The fallback is '' and nothing
+    //     in the loomStorageAccount expression may derive a name. Breaks if the
+    //     expression ends in anything but `: ''`, e.g. a re-added `saloomdefault` derive.
     expect(topMain).toMatch(
-      /\(\s*(?:useSingleDlz|deploymentMode == 'single-sub')\s*\?\s*take\('saloomdefault\$\{uniqueString\(singleDlzRg\.id\)\}', 24\)\s*:\s*''\s*\)/,
+      /loomStorageAccount: !empty\(adoptName\(adopt, 'storage-adls'\)\)\s*\? adoptName\(adopt, 'storage-adls'\)\s*: ''\s/,
     );
+    expect(topMain).not.toMatch(/loomStorageAccount:[^\n]*\n[^\n]*\n[^\n]*saloomdefault/);
   });
 
   it('grants are gated on the lake being in THIS subscription, not merely configured', () => {

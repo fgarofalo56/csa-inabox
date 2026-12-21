@@ -17,6 +17,8 @@ const here = dirname(fileURLToPath(import.meta.url));
 // __tests__ → deploy-planner → components → lib → fiab-console → apps → repo root
 const repoRoot = resolve(here, '../../../../../..');
 const mainBicep = readFileSync(resolve(repoRoot, 'platform/fiab/bicep/main.bicep'), 'utf8');
+// #5905: the deploy-planner modules moved out of main.bicep into the single-sub unit.
+const singleSubBicep = readFileSync(resolve(repoRoot, 'platform/fiab/bicep/single-sub.bicep'), 'utf8');
 
 const plan = (): PlanSubscription[] => ([
   {
@@ -136,13 +138,13 @@ describe('bicep-sync — every config field maps to a real main.bicep param', ()
 
   it('forwards the config params into the deploy-planner modules', () => {
     // The module receiving each param must reference it (sku/version/runtime).
-    expect(mainBicep).toMatch(/skuName:\s*redisSkuName/);
-    expect(mainBicep).toMatch(/planSku:\s*appServicePlanSku/);
-    expect(mainBicep).toMatch(/linuxFxVersion:\s*appServiceLinuxFxVersion/);
-    expect(mainBicep).toMatch(/functionsWorkerRuntime:\s*functionsWorkerRuntime/);
-    expect(mainBicep).toMatch(/postgresVersion:\s*postgresVersion/);
-    expect(mainBicep).toMatch(/storageSizeGB:\s*postgresStorageSizeGB/);
-    expect(mainBicep).toMatch(/mysqlVersion:\s*mysqlVersion/);
-    expect(mainBicep).toMatch(/storageSizeGB:\s*mysqlStorageSizeGB/);
+    expect(singleSubBicep).toMatch(/skuName:\s*redisSkuName/);
+    expect(singleSubBicep).toMatch(/planSku:\s*appServicePlanSku/);
+    expect(singleSubBicep).toMatch(/linuxFxVersion:\s*appServiceLinuxFxVersion/);
+    expect(singleSubBicep).toMatch(/functionsWorkerRuntime:\s*functionsWorkerRuntime/);
+    expect(singleSubBicep).toMatch(/postgresVersion:\s*postgresVersion/);
+    expect(singleSubBicep).toMatch(/storageSizeGB:\s*postgresStorageSizeGB/);
+    expect(singleSubBicep).toMatch(/mysqlVersion:\s*mysqlVersion/);
+    expect(singleSubBicep).toMatch(/storageSizeGB:\s*mysqlStorageSizeGB/);
   });
 });
