@@ -68,10 +68,13 @@ import {
   Button,
   Caption1,
   Card,
+  Checkbox,
   MessageBar,
   MessageBarBody,
   MessageBarTitle,
   Subtitle2,
+  Tab,
+  TabList,
   Text,
   Textarea,
   Tooltip,
@@ -87,11 +90,21 @@ import { EmptyState } from '@/lib/components/empty-state';
 import { LearnPopover } from '@/lib/components/ui/learn-popover';
 import type { ProposalDecision, WireFinding } from '@/app/api/admin/brain/_lib/wire';
 import type { RecommendationStateRecord } from '@/lib/brain-actions/types';
+import type { OwnershipVerdict } from '@/lib/brain/graph/extractors/resource-graph';
+import { BatchExecuteBar, type BatchItem } from './batch-execute';
+import {
+  countByOwnership,
+  filterByOwnership,
+  findingOwnership,
+  type FindingOwnership,
+  type OwnershipFilter,
+} from './ownership-split';
 import {
   PerformControls,
   PerformStateDisclosure,
   PersistedStateBanner,
   RECOMMEND_ONLY_SENTENCE,
+  performDisposition,
   fetchPerformState,
   performOfferSummary,
   performStateNoticeShown,
@@ -152,6 +165,12 @@ const useStyles = makeStyles({
 export interface RecommendationsProps {
   readonly findings: readonly WireFinding[];
   readonly onFocusNode: (id: string) => void;
+  /**
+   * The server's per-node ownership verdict, keyed by node id (#4255). Absent
+   * means NOT KNOWN: an unconfirmed finding then reads `indeterminate`, never
+   * `observed`, because "not Loom's" is a claim only the verdict can make.
+   */
+  readonly nodeOwnership?: ReadonlyMap<string, OwnershipVerdict>;
   /** Injected so the test can drive review without a network. */
   readonly submitDecision?: (
     findingId: string,
@@ -245,6 +264,7 @@ export function costSourceClause(findings: readonly WireFinding[]): string {
 export function Recommendations({
   findings,
   onFocusNode,
+  nodeOwnership,
   submitDecision,
   loadPerformState,
   performRecommendation,
@@ -327,6 +347,48 @@ export function Recommendations({
   const priced = findings.filter((f) => f.cost).length;
   const approvable = findings.filter((f) => f.ownershipConfirmed).length;
   const costClause = costSourceClause(findings);
+  const ownershipCounts = countByOwnership(findings, nodeOwnership);
+
+  // ── owned / observed split (#4255 W4) ───────────────────────────────────
+  const [ownershipFilter, setOwnershipFilter] = React.useState<OwnershipFilter>('all');
+  const shown = filterByOwnership(findings, ownershipFilter, nodeOwnership);
+
+  // ── batch selection (#4255 W6) ──────────────────────────────────────────
+  // A finding is batch-selectable only when the ONE predicate says the page
+  // offers its Perform control AND it has exactly one subject (a multi-subject
+  // finding asks which subject, so it stays on its own card). The selection is
+  // re-intersected with that set every render, so a finding that was performed
+  // or lost its offer can never stay selected.
+  const [selected, setSelected] = React.useState<ReadonlySet<string>>(() => new Set<string>());
+  const selectable = new Map<string, BatchItem>();
+  for (const f of findings) {
+    const d = performDisposition(f, performState, records.get(f.id), performedInSession);
+    const subject = f.subjects[0];
+    if (d.kind === 'offer' && f.subjects.length === 1 && subject !== undefined) {
+      selectable.set(f.id, {
+        findingId: f.id,
+        detector: f.detector,
+        subjectNodeId: subject,
+        title: f.title,
+      });
+    }
+  }
+  // Intersected with what is VISIBLE: a filter change must never leave a hidden
+  // card staged by "Execute selected (N)". The operator can only execute what
+  // they can see ticked.
+  const shownIds = new Set(shown.map((f) => f.id));
+  const batchItems = [...selected].flatMap((id) => {
+    const it = selectable.get(id);
+    return it && shownIds.has(id) ? [it] : [];
+  });
+  const toggleSelected = React.useCallback((id: string, on: boolean) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (on) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }, []);
 
   if (findings.length === 0) {
     return (
@@ -408,7 +470,13 @@ export function Recommendations({
               {totalDerived.toFixed(2)} per 30 days ({costClause}).{' '}
             </>
           )}
-          {approvable} of {findings.length} can be approved (ownership established).{' '}
+          {approvable} of {findings.length} can be approved (ownership established):{' '}
+          {ownershipCounts.owned} Loom-owned, {ownershipCounts.observed} observed (visible, not
+          Loom&apos;s, so withheld)
+          {ownershipCounts.indeterminate > 0
+            ? `, ${ownershipCounts.indeterminate} not determined (tags unreadable)`
+            : ''}
+          .{' '}
           <LearnPopover
             title="Recommendations"
             content={
@@ -424,12 +492,58 @@ export function Recommendations({
 
       <PerformStateDisclosure state={performState} onRetry={() => setReloadTick((t) => t + 1)} />
 
-      {findings.map((f) => {
+      <TabList
+        size="small"
+        selectedValue={ownershipFilter}
+        onTabSelect={(_, d) => {
+          setOwnershipFilter(d.value as OwnershipFilter);
+          // Also drop the selection: a hidden tick that silently returns on
+          // switching back is a surprise on a destructive action.
+          setSelected(new Set<string>());
+        }}
+        data-testid="ownership-filter"
+        aria-label="Filter recommendations by ownership"
+      >
+        <Tab value="all">All ({findings.length})</Tab>
+        <Tab value="owned">Loom-owned ({ownershipCounts.owned})</Tab>
+        <Tab value="observed">Observed ({ownershipCounts.observed})</Tab>
+        {ownershipCounts.indeterminate > 0 ? (
+          <Tab value="indeterminate">Not determined ({ownershipCounts.indeterminate})</Tab>
+        ) : null}
+      </TabList>
+
+      <BatchExecuteBar
+        items={batchItems}
+        perform={perform}
+        onPerformed={(id) => {
+          markPerformed(id);
+          setSelected((prev) => {
+            if (!prev.has(id)) return prev;
+            const next = new Set(prev);
+            next.delete(id);
+            return next;
+          });
+        }}
+        onClear={() => setSelected(new Set<string>())}
+      />
+
+      {shown.length === 0 ? (
+        <Caption1 data-testid="ownership-filter-empty">
+          No findings in this view. {findings.length} exist in the snapshot; switch the filter
+          to see them.
+        </Caption1>
+      ) : null}
+
+      {shown.map((f) => {
         const record: RecommendationStateRecord | undefined = records.get(f.id);
         return (
           <FindingCard
             key={f.id}
             finding={f}
+            ownership={findingOwnership(f, nodeOwnership)}
+            selectable={selectable.has(f.id)}
+            selected={selected.has(f.id)}
+            onToggleSelected={toggleSelected}
             onFocusNode={onFocusNode}
             submit={submit}
             performState={performState}
@@ -447,6 +561,10 @@ export function Recommendations({
 
 function FindingCard({
   finding,
+  ownership,
+  selectable,
+  selected,
+  onToggleSelected,
   onFocusNode,
   submit,
   performState,
@@ -457,6 +575,10 @@ function FindingCard({
   record,
 }: {
   finding: WireFinding;
+  ownership: FindingOwnership;
+  selectable: boolean;
+  selected: boolean;
+  onToggleSelected: (findingId: string, on: boolean) => void;
   onFocusNode: (id: string) => void;
   submit: (id: string, d: ProposalDecision, note: string) => Promise<{ ok: boolean; error?: string }>;
   performState: PerformStateResult | null;
@@ -504,6 +626,14 @@ function FindingCard({
       {/* WHAT the Brain recommends leads the card; the meta badges follow it
           (#4241 defect 10). A five-badge row above the title buried the one
           thing the operator opened this tab to read. */}
+      {selectable ? (
+        <Checkbox
+          checked={selected}
+          onChange={(_, d) => onToggleSelected(finding.id, d.checked === true)}
+          label="Select for batch execute"
+          data-testid="select-finding"
+        />
+      ) : null}
       <Body1Strong>{finding.title}</Body1Strong>
       <Body1>{finding.summary}</Body1>
 
@@ -534,11 +664,29 @@ function FindingCard({
             no cost derived
           </Badge>
         )}
-        {finding.ownershipConfirmed ? (
-          <Badge appearance="tint" color="success">ownership established</Badge>
+        {ownership === 'owned' ? (
+          <Badge appearance="tint" color="success" data-ownership="owned">
+            Loom-owned
+          </Badge>
+        ) : ownership === 'observed' ? (
+          // Observed is an ordinary state (a resource we can see and do not
+          // own), so it is neutral rather than a red alarm: a clean first open.
+          <Badge
+            appearance="tint"
+            color="informative"
+            data-testid="ownership-withheld"
+            data-ownership="observed"
+          >
+            observed, not Loom-owned
+          </Badge>
         ) : (
-          <Badge appearance="tint" color="danger" data-testid="ownership-withheld">
-            ownership NOT established
+          <Badge
+            appearance="tint"
+            color="warning"
+            data-testid="ownership-withheld"
+            data-ownership="indeterminate"
+          >
+            ownership not determined
           </Badge>
         )}
       </div>
@@ -678,12 +826,18 @@ function FindingCard({
           </div>
         </>
       ) : (
-        <MessageBar intent="warning">
+        <MessageBar intent="info" data-testid="not-approvable" data-ownership={ownership}>
           <MessageBarBody>
-            <MessageBarTitle>Reported, not approvable.</MessageBarTitle>
-            No ownership edge covers this resource, so the Brain cannot prove it belongs to this
-            Loom estate. The finding stands; the proposal is withheld. Stamp the estate ownership
-            tag in the deploy and this becomes approvable.
+            <MessageBarTitle>
+              {ownership === 'observed' ? 'Observed, not approvable.' : 'Reported, not approvable.'}
+            </MessageBarTitle>
+            {ownership === 'observed'
+              ? "This resource is visible to the Brain but does not carry this estate's " +
+                "ownership tag, so it is not Loom's to act on. The finding stands; Approve and " +
+                'Perform are not offered, and the server refuses an approval for it.'
+              : "The Brain could not read this resource's tags, so it cannot say whether it " +
+                'belongs to this Loom estate. The finding stands; the proposal is withheld ' +
+                'until ownership is established.'}
           </MessageBarBody>
         </MessageBar>
       )}

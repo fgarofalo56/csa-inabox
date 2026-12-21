@@ -65,11 +65,16 @@ const loadSnapshot = vi.fn(async () => ({
   generatedAt: '2026-08-23T00:00:00Z',
   nodes: [],
   edges: [],
-  findings: [],
+  // #4255: approvals re-read ownership from this snapshot, so the finding ids the
+  // specs below approve must exist here and be Loom-owned.
+  findings: [
+    { id: 'f1', ownershipConfirmed: true },
+    { id: 'unreachable-always-on:azure:/x', ownershipConfirmed: true },
+  ],
   detectors: [],
   coverage: {},
   ownership: { confirmed: 0, examined: 0, indeterminate: 0, blind: true, note: '' },
-  collection: {},
+  collection: { complete: true },
   nodesByKind: {},
   edgesByProvenance: {},
   edgesByResolution: { resolved: 0, dangling: 0 },
@@ -133,6 +138,7 @@ function postReq(body: unknown) {
 beforeEach(() => {
   vi.clearAllMocks();
   (requireTenantAdmin as unknown as ReturnType<typeof vi.fn>).mockReturnValue(null);
+  process.env.LOOM_ESTATE_ID = 'estate-authz-test';
 });
 
 describe('GET /api/admin/brain/graph — the REAL withTenantAdmin', () => {
