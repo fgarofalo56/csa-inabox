@@ -27,6 +27,11 @@ export interface FhirEngineConfig {
   fhirImage: string;
   pgClientImage: string;
   pgScope: string;
+  /**
+   * Digest-pinned loom-health-scrubber image (W2-5), from LOOM_HEALTH_CP_SCRUBBER_IMAGE (deploy-health resolves and verifies it).
+   * Optional here so the control plane still starts without it; the host then refuses to apply any engine (scrubber_image_missing).
+   */
+  scrubberImage?: string;
   /** Engines node pool selector and toleration (#5627); undefined when the stamp has no engines pool. */
   placement?: EnginePlacement;
 }
@@ -49,7 +54,9 @@ export function loadFhirEngineConfig(cloud: Cloud, env: NodeJS.ProcessEnv = proc
     throw new ConfigError('LOOM_HEALTH_CP_FHIR_IMAGE must carry an explicit tag other than latest, or a digest');
   }
   if (!IMAGE_BY_DIGEST.test(pgClientImage)) throw new ConfigError('LOOM_HEALTH_CP_PG_CLIENT_IMAGE must be pinned by digest (name@sha256:<64 hex>)');
-  return { fhirImage, pgClientImage, pgScope: PG_SCOPE_BY_CLOUD[cloud], placement: loadEnginePlacement(env) };
+  const scrubberImage = (env.LOOM_HEALTH_CP_SCRUBBER_IMAGE ?? '').trim();
+  if (scrubberImage && !IMAGE_BY_DIGEST.test(scrubberImage)) throw new ConfigError('LOOM_HEALTH_CP_SCRUBBER_IMAGE must be pinned by digest (name@sha256:<64 hex>)');
+  return { fhirImage, pgClientImage, pgScope: PG_SCOPE_BY_CLOUD[cloud], scrubberImage: scrubberImage || undefined, placement: loadEnginePlacement(env) };
 }
 
 export function fhirEngineHostFromConfig(
@@ -71,6 +78,7 @@ export function fhirEngineHostFromConfig(
     fhirImage: c.fhirImage,
     pgClientImage: c.pgClientImage,
     pgScope: c.pgScope,
+    scrubberImage: c.scrubberImage,
     placement: c.placement,
     log: (event, fields) => process.stdout.write(JSON.stringify({ ts: new Date().toISOString(), event, ...fields }) + '\n'),
   });

@@ -2,6 +2,14 @@
 /**
  * GUARDRAIL: tid-boundary-chokepoint  (merge-blocker — issue #2703)
  * ---------------------------------------------------------------------------
+ * ENFORCEMENT STATUS (#4358): this guard runs in the loom-guardrails lane, but
+ * its `node:test` suites run under the `node:test suites (node 20)` context,
+ * which is NOT one of the repo's required status contexts. The ratchets in
+ * those suites are therefore ADVISORY: a red there is visible in the checks
+ * list and does not by itself block a merge. Do not read a red there as a
+ * blocked merge, nor a merge as proof the suite was green. Promoting the
+ * context to required is a branch-protection decision held by the operator.
+ *
  * RULE:
  *
  *   The cross-tenant boundary in `resolveWorkspaceAccessByOid` (step 4: the
@@ -2746,11 +2754,16 @@ function isWorkspaceAuthzModule(rel, masked) {
  *     `.eslintrc.json` extends only `next/core-web-vitals` and sets neither
  *     `explicit-module-boundary-types` nor `explicit-function-return-type`, and
  *     an unannotated export is the ORDINARY case here, not the odd one. Measured
- *     2026-09-07 by `node scripts/ci/count-exported-fn-annotations.mjs`, whose
+ *     by `node scripts/ci/count-exported-fn-annotations.mjs`, whose
  *     population is every `export [default] [async] function <name>(…)`
  *     declaration in apps/fiab-console (*.ts/*.tsx, excluding node_modules,
- *     .next, dist, build, coverage and __generated__): 6129 files, 11687
- *     declarations, 3198 UNANNOTATED against 8489 annotated. The earlier text
+ *     .next, dist, build, coverage and __generated__). Re-run 2026-12-20 at
+ *     origin/main f0cac538f on a clean worktree (#4358): files=6936,
+ *     annotated=9455, unannotated=3111, total=12566. The 2026-09-07 run read
+ *     6129 files / 11687 declarations / 3198 unannotated / 8489 annotated and
+ *     was already stale at its own head (re-run: 6138 / 11699 / 3202 / 8497).
+ *     Any commit touching the console moves these, so treat the figures as
+ *     "of that sha", and re-run the script rather than trusting them. The earlier text
  *     here cited 2999/7719 with no population and no command; #3850 residual 1
  *     is that a number stated as established and never re-derived goes stale
  *     silently, and the re-derivation is now a script anyone can re-run rather

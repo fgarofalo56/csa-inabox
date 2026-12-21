@@ -101,6 +101,10 @@ param issuedTlsSecretUri string = ''
 @maxLength(71)
 param fhirImageDigest string = ''
 
+@description('W2-5: the sha256 digest (sha256:<64 lowercase hex>) of loom-health-scrubber:<controlPlaneConfig.imageTag> in the hub registry, resolved and cosign-verified by deploy-health.yml before the deploy. Rendered as LOOM_HEALTH_CP_SCRUBBER_IMAGE (the engine log sidecar). Empty = not rendered; the control plane then refuses to apply an engine.')
+@maxLength(71)
+param scrubberImageDigest string = ''
+
 @description('#5555 (W3-4): the sha256 digest (sha256:<64 lowercase hex>) of loom-health-dicom:<controlPlaneConfig.imageTag> in the hub registry. Used ONLY when healthConfig.dicomEngine is true; ignored (and not rendered) otherwise. With the flag on, all three DICOM digests are required and a missing or malformed one FAILS the deployment: the control plane carries all three DICOM image envs or none.')
 @maxLength(71)
 param dicomImageDigest string = ''
@@ -367,6 +371,16 @@ var cpFhirImage = !pdpDeploy
           ? '${cpAcrLoginServer}/loom-health-fhir@${fhirImageDigest}'
           : fail('fhirImageDigest must be sha256:<64 lowercase hex> (deploy-health.yml resolves it from loom-health-fhir:<imageTag>); refusing to deploy a malformed FHIR engine image reference')))
 
+var scrubberDigestHex = length(scrubberImageDigest) > 7 ? substring(scrubberImageDigest, 7) : ''
+var scrubberDigestBadChars = filter(map(range(0, length(scrubberDigestHex)), i => substring(scrubberDigestHex, i, 1)), c => !contains('0123456789abcdef', c))
+var scrubberDigestValid = length(scrubberImageDigest) == 71 && startsWith(scrubberImageDigest, 'sha256:') && empty(scrubberDigestBadChars)
+// W2-5: digest only, no tag fallback (a sidecar that can change under a running tenant is refused by the control plane anyway).
+var cpScrubberImage = (!pdpDeploy || empty(scrubberImageDigest))
+  ? ''
+  : (scrubberDigestValid
+      ? '${cpAcrLoginServer}/loom-health-scrubber@${scrubberImageDigest}'
+      : fail('scrubberImageDigest must be sha256:<64 lowercase hex> (deploy-health.yml resolves it from loom-health-scrubber:<imageTag>); refusing to deploy a malformed log scrubber image reference'))
+
 // #5555 (W3-4): DICOM engine delivery is a per-stamp opt-in (operator decision 2026-12-02): healthConfig.dicomEngine, default false,
 // true only in health-params/commercial-health.bicepparam. Commercial-only; Gov supported-in-code, never exercised (#5123).
 // Flag off = the three DICOM envs are NOT rendered, so the control plane env is byte-identical to a stamp that never had them.
@@ -434,6 +448,7 @@ module healthControlPlane 'modules/health/control-plane.bicep' = if (cpDeploy) {
     // pushes loom-health-fhir under the same tag as loom-health-cp, so the two are one release, and the digest is that tag's
     // content at deploy time. The PG client image is DIGEST-pinned from pg-client-image.json, the file deploy-health imports.
     fhirImage: cpFhirImage
+    scrubberImage: cpScrubberImage
     dicomImage: cpDicomImages.archive
     dicomLdapImage: cpDicomImages.ldap
     dicomGatewayImage: cpDicomImages.gateway
@@ -698,6 +713,8 @@ output healthControlPlaneState object = cpDeploy ? {
   authFederatedCredential: healthControlPlane!.outputs.authFederatedCredential
   // #5439: the FHIR engine reference the control plane was given (digest-pinned when deploy-health passed fhirImageDigest; empty without the PDP). deploy-health reads it back after phase 2.
   fhirImage: cpFhirImage
+  // W2-5: the log scrubber sidecar reference the control plane was given (digest-pinned; empty without the PDP or the digest). deploy-health reads it back.
+  scrubberImage: cpScrubberImage
   // #5555: the DICOM engine references the control plane was given (all empty when healthConfig.dicomEngine is false). deploy-health reads them back.
   dicomImage: cpDicomImages.archive
   dicomLdapImage: cpDicomImages.ldap

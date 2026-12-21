@@ -244,9 +244,16 @@ export function scanSource(fileName, text) {
       bareGates.push({ line: lineOf(text, el.index), envVar: '(interpolated)' });
     }
   }
-  // A file that mounts HonestGate has an in-product Fix-it path; its remaining
-  // bars are treated as covered by that surface's gate.
-  return { honestGate, bareGates: honestGate > 0 ? [] : bareGates };
+  // EVERY bare bar is reported, whether or not the file also mounts a
+  // `<HonestGate>` (#4359). The old short-circuit
+  // (`honestGate > 0 ? [] : bareGates`) let ONE HonestGate, scoped to one gate
+  // id on one surface, zero the whole file's count: in a multi-editor module
+  // (foundry-sub-editors.tsx, eight editors) it hid bars that had not changed,
+  // and a NEW bare bar added next to a HonestGate left the guard green. A
+  // HonestGate renders its own bar through the shared component, so it is not a
+  // `<MessageBar>` element in this file; whatever bare `<MessageBar>` remains
+  // is hand-rolled and counts. The baseline absorbs the newly visible ones.
+  return { honestGate, bareGates };
 }
 
 /** Scan the whole console. @returns {Map<string, number>} rel path -> bare gate count */
@@ -311,8 +318,25 @@ function selftest() {
 
   const withGate = bare.replace('export function E() { return (',
     'export function E() { return (<><HonestGate gateId="svc-aml" surface="X" />') .replace('</MessageBar>);', '</MessageBar></>);');
-  ok('the SAME bar is NOT a violation once HonestGate is mounted',
-    scanSource('b.tsx', withGate).bareGates.length === 0);
+  // #4359: a HonestGate mounted ALONGSIDE a retained bare bar no longer hides
+  // it. The old file-wide short-circuit returned 0 here, so this is RED
+  // against that code.
+  ok('#4359 - a HonestGate in the file does NOT mask a bare bar that is still there',
+    scanSource('b.tsx', withGate).bareGates.length === 1);
+  const replacedByGate = `
+    export function E() { return (<HonestGate gateId="svc-aml" surface="X" />); }`;
+  ok('#4359 - the bar REPLACED by HonestGate (no bare MessageBar left) is clean',
+    scanSource('b2.tsx', replacedByGate).bareGates.length === 0);
+  // The issue's shape: one HonestGate and TWO other bare bars -> both reported.
+  const mixed = `export function E() { return (<>
+    <HonestGate gateId="svc-aml" surface="X" />
+    <MessageBar intent="warning"><MessageBarBody>Set <code>LOOM_ONE</code> on the app.</MessageBarBody></MessageBar>
+    <MessageBar intent="error"><MessageBarBody>Not configured: set <code>LOOM_TWO</code>.</MessageBarBody></MessageBar>
+  </>); }`;
+  const mixedScan = scanSource('mixed.tsx', mixed);
+  ok('#4359 - one HonestGate + two bare bars reports exactly the two bare bars',
+    mixedScan.honestGate === 1 && mixedScan.bareGates.map((g) => g.envVar).join(',') === 'LOOM_ONE,LOOM_TWO',
+    `got ${JSON.stringify(mixedScan)}`);
 
   const runtimeBar = `
     export function E() { return (
@@ -359,8 +383,8 @@ function selftest() {
   const interpolatedWithGate = interpolated
     .replace('export function E() { return (', 'export function E() { return (<><HonestGate gateId="svc-apim" surface="X" />')
     .replace('</MessageBar>);', '</MessageBar></>);');
-  ok('#3708 — the SAME interpolated bar stops counting once HonestGate is mounted',
-    scanSource('h.tsx', interpolatedWithGate).bareGates.length === 0);
+  ok('#3708 / #4359 — the interpolated bar still counts while it is in the file, HonestGate or not',
+    scanSource('h.tsx', interpolatedWithGate).bareGates.length === 1);
 
   // The other direction: widening must not have turned every warning bar into a
   // gate. A runtime-state bar that happens to say "missing" in prose, with no

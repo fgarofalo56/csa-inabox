@@ -147,6 +147,9 @@ param engineNodeTaint string = ''
 @description('Hub-ACR reference of the HAPI FHIR engine image (loom-health-fhir), emitted as LOOM_HEALTH_CP_FHIR_IMAGE. Digest-pinned (<acr>/loom-health-fhir@sha256:<hex>) when deploy-health passes health.bicep fhirImageDigest (#5439), else tag-pinned. The control plane refuses :latest and a malformed digest. Empty = no env emitted.')
 param fhirImage string = ''
 
+@description('W2-5: hub-ACR reference of the engine log sidecar (loom-health-scrubber), emitted as LOOM_HEALTH_CP_SCRUBBER_IMAGE next to the FHIR engine image. Digest-pinned (<acr>/loom-health-scrubber@sha256:<hex>). Empty = not emitted, and the control plane then refuses to apply any engine (scrubber_image_missing).')
+param scrubberImage string = ''
+
 @description('#5555 (W3-4): digest-pinned hub-ACR reference of the DICOM archive image (loom-health-dicom), emitted as LOOM_HEALTH_CP_DICOM_IMAGE. The three DICOM images are emitted together or not at all; empty = none.')
 param dicomImage string = ''
 
@@ -537,10 +540,10 @@ var enginePlacementEnv = concat(
 )
 
 // #5422 B2d: the FHIR engine host needs BOTH images (it throws on one), so they are emitted together or not at all.
-var engineImageEnv = (empty(fhirImage) || empty(pgClientImage)) ? [] : [
+var engineImageEnv = (empty(fhirImage) || empty(pgClientImage)) ? [] : concat([
   { name: 'LOOM_HEALTH_CP_FHIR_IMAGE', value: fhirImage }
   { name: 'LOOM_HEALTH_CP_PG_CLIENT_IMAGE', value: pgClientImage }
-]
+], empty(scrubberImage) ? [] : [{ name: 'LOOM_HEALTH_CP_SCRUBBER_IMAGE', value: scrubberImage }])
 
 // #5555 (W3-4): all three DICOM images or none (a partial set would deliver an engine the control plane cannot stand up).
 var dicomImageEnv = (empty(dicomImage) || empty(dicomLdapImage) || empty(dicomGatewayImage)) ? [] : [
