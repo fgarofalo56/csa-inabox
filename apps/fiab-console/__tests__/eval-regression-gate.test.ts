@@ -596,6 +596,37 @@ describe('ratchetFloors — raise-only', () => {
     expect(next.floors.help).toEqual(floorsDoc.floors.help);
   });
 
+  it('#3846 raising ONE metric clears only that metric from provisionalMetrics, the surface stays provisional', () => {
+    // Breaks if the ratchet sets provisional=false on any raise (the old
+    // behaviour): `mixed` would then claim passRate/groundingAvg were measured.
+    const doc = {
+      _meta: { deltaConvention: 'points' },
+      floors: {
+        mixed: {
+          retrievalHitRate: 0.5, groundingAvg: 3.0, passRate: 0.4,
+          provisional: true, provisionalMetrics: ['groundingAvg', 'passRate', 'retrievalHitRate'],
+        },
+      },
+    };
+    // grounding 2.0 and pass 0.1 sit BELOW their floors, so only hit-rate raises.
+    const streak = obs([run('mixed', 0.82, 2.0, 0.1), run('mixed', 0.85, 2.0, 0.1), run('mixed', 0.9, 2.0, 0.1)]);
+    const { next, changes } = ratchetFloors(doc, streak, { minRuns: 3 });
+    expect(changes.map((c: any) => c.metric)).toEqual(['retrievalHitRate']);
+    expect(next.floors.mixed.provisionalMetrics).toEqual(['groundingAvg', 'passRate']);
+    expect(next.floors.mixed.provisional).toBe(true);
+  });
+
+  it('#3846 raising the LAST provisional metric clears the surface flag', () => {
+    const doc = {
+      _meta: { deltaConvention: 'points' },
+      floors: { one: { retrievalHitRate: 0.5, groundingAvg: 3.0, passRate: 0.4, provisional: true, provisionalMetrics: ['retrievalHitRate'] } },
+    };
+    const streak = obs([run('one', 0.82, 2.0, 0.1), run('one', 0.85, 2.0, 0.1), run('one', 0.9, 2.0, 0.1)]);
+    const { next } = ratchetFloors(doc, streak, { minRuns: 3 });
+    expect(next.floors.one.provisionalMetrics).toEqual([]);
+    expect(next.floors.one.provisional).toBe(false);
+  });
+
   it('never lowers a floor', () => {
     const streak = obs([run('help', 0.7, 3.5, 0.7), run('help', 0.72, 3.6, 0.7), run('help', 0.71, 3.6, 0.7)]);
     const { next, changes } = ratchetFloors(floorsDoc, streak, { minRuns: 3 });
@@ -680,6 +711,23 @@ describe('eval-floors.json (the committed floors)', () => {
     }
   });
 
+  it('#3846 passRate and groundingAvg are provisional on every surface; the measured retrievalHitRate is not', async () => {
+    // Fails if any surface drops passRate/groundingAvg from provisionalMetrics
+    // (a never-ratcheted number presented as measured), or lists
+    // retrievalHitRate (which WAS ratcheted from six runs on 2026-08-06).
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const doc = JSON.parse(
+      fs.readFileSync(path.resolve(__dirname, '../../../content/evals/eval-floors.json'), 'utf-8'),
+    );
+    const entries = Object.entries<any>(doc.floors);
+    expect(entries.length).toBe(10);
+    for (const [surface, f] of entries) {
+      expect([surface, f.provisional]).toEqual([surface, true]);
+      expect([surface, [...f.provisionalMetrics].sort()]).toEqual([surface, ['groundingAvg', 'passRate']]);
+    }
+  });
+
   it('records the basis of every ratchet, so a floor can never be a number with no provenance', async () => {
     // 2026-08-06: the first real ratchet. `provisional` was seeded true before
     // any run data existed; a floor that has since moved from MEASURED runs must
@@ -691,7 +739,11 @@ describe('eval-floors.json (the committed floors)', () => {
     const doc = JSON.parse(
       fs.readFileSync(path.resolve(__dirname, '../../../content/evals/eval-floors.json'), 'utf-8'),
     );
-    const ratcheted = Object.values(doc.floors).some((f: any) => f.provisional === false);
+    // A floor is ratcheted when any metric on it is NOT listed as provisional
+    // (#3846: `provisional` is per surface, `provisionalMetrics` is per metric).
+    const ratcheted = Object.values(doc.floors).some(
+      (f: any) => f.provisional === false || (Array.isArray(f.provisionalMetrics) && f.provisionalMetrics.length < 3),
+    );
     if (!ratcheted) {
       expect(doc._meta.lastRatchet).toBeNull();
       return;
