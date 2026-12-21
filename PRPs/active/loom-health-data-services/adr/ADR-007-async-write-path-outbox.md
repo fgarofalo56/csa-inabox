@@ -31,7 +31,7 @@ Low; the outbox table is additive and consumers are isolated.
 
 ## Amendment A1 (2026-12-21): where the relay runs
 
-Status: Proposed. Decision OPEN, to be made by the operator. Tracking: #5892. Code context: #5890 (relay core as ports only).
+Status: Accepted (operator, 2026-12-21): B2, the relay as a digest-pinned sidecar in the engine pod. Tracking: #5892. Code context: #5890 (relay core as ports only).
 
 ADR-007 says "one worker per tenant partition" and does not say where it runs. #5890 implements `relayOnce` (read unrelayed rows in ascending `seq`, publish, then mark relayed) behind two ports, `OutboxReader` (PostgreSQL) and `EventSink` (Event Hubs). Nothing implements the ports yet. This section compares the places the worker can live. Facts below are from the code at origin/main plus #5890; anything not found in code is marked unmeasured.
 
@@ -44,14 +44,14 @@ ADR-007 says "one worker per tenant partition" and does not say where it runs. #
 
 ### Options
 
-**A. Relay in the control plane (direct pg + @azure/event-hubs).**
+**A. Relay in the control plane (direct pg + @azure/event-hubs).** Rejected.
 - Latency: a poll loop in-process can meet the 5 s p95 if the network path exists; no Job start cost. Unmeasured, since no such client exists.
 - Failure and ordering: mark-after-send holds (`relayOnce`); a CP crash between send and mark re-sends, consumers upsert on `seq`. One CP replica per tenant partition needs a lease or leader election (the CP already has `subject-lock.ts`, not verified for this use).
 - Blast radius: largest. The CP gets a standing PG connection to every tenant database and send rights on every tenant hub; a relay bug or stall shares a process with provisioning and auth. Cross-tenant risk: `relayOnce` refuses rows from another tenant, which is the only guard.
 - Cloud parity: needs a network route CP to tenant PG. On `aks` it exists; on `containerApps` there are 0 peerings, so it fails there until a route is built. Gov depends on which `cpPlatform` GCC-High uses (not established here).
 - Auto-bind: the CP must be granted a PG role per tenant database and Event Hubs Data Sender per hub, through the existing `ensurePrincipal` job; doable, new code.
 
-**B. Relay in the engine pod.**
+**B. Relay in the engine pod.** B2 (sidecar) accepted; B1 rejected.
 - B1, in-process in the HAPI JVM: reuses the live DataSource, so the outbox read costs no new connection. Needs the Event Hubs Java client in the plugin and a scheduler thread. Shares memory and CPU with the engine (limits 2 CPU / 2 Gi), so a relay fault can degrade writes.
 - B2, a third container (sidecar) in the same pod: isolates the relay from the JVM, uses the pod's workload identity for both PG (same token flow) and Event Hubs (one new role assignment on the tenant hub). Own resource limits; restart does not restart HAPI. Needs a new image, digest-pinned and built like the scrubber (`build-fiab-images-acr-tasks.yml`), and a pod revision change per tenant.
 - Latency: local network to PG, same VNet as Event Hubs private endpoint; best option for the 5 s p95. Unmeasured.
@@ -60,19 +60,25 @@ ADR-007 says "one worker per tenant partition" and does not say where it runs. #
 - Cloud parity: no cross-network route needed in either cloud; PG scope already differs per cloud in `fhir-engine-config.ts`. Event Hubs endpoint suffix differs in Gov (`servicebus.usgovcloudapi.net`) and must come from config, not code.
 - Auto-bind: the role assignment and the sidecar come from `tenant.bicep` and `renderEngineManifest`; no user step. Gap alert consumers stay outside the pod.
 
-**C. Job-per-poll (a PG Job or runCommand per cycle).**
+**C. Job-per-poll (a PG Job or runCommand per cycle).** Rejected.
 - Latency: cannot meet 5 s p95. One `runPgJob` costs at minimum one 6 s status poll sleep before the first read, plus pod schedule, image start, and a 3 s runCommand poll per kubectl call. The measured Job start latency is NOT recorded in code or receipts, so the exact figure is unmeasured; the 6 s poll floor alone exceeds 5 s.
 - Failure and ordering: workable (Jobs are idempotent), but a Job cannot send to Event Hubs without becoming option B in a different shape.
 - Blast radius: low per run, high in volume: one Job and several runCommands per tenant per cycle against the 60 s ARM scheduling limit and ARM throttling. Cost is unmeasured.
 - Cloud parity: same as the existing PG Jobs.
 - Auto-bind: nothing new, but it fails the SLO, so it is useful only as the backfill and reconciliation path, not the live relay.
 
-### Recommendation (not a decision)
-B2, the relay as a sidecar in the engine pod: per-tenant blast radius, no new network route in any boundary, workload identity for both PG and Event Hubs, and the lowest latency path. Option A is the fallback if the operator prefers the relay stay in the CP, but only on the `aks` placement; on `containerApps` it needs a route that does not exist.
+### Decision
+B2: the relay is a sidecar container in each tenant's engine pod, using the pod's workload identity for both PostgreSQL and Event Hubs. Rejected, one line each:
+- A, relay in the control plane: needs a pg and Event Hubs client the CP lacks, a standing connection to every tenant database, and a network route that does not exist on the `containerApps` placement (0 peerings).
+- B1, in-process in the HAPI JVM: a relay fault shares memory and CPU with the engine and can degrade writes; a sidecar has its own limits and restarts alone.
+- C, Job-per-poll: the 6 s status poll floor in `runPgJob` alone exceeds the 5 s p95 target (Job start latency itself is unmeasured); kept only for backfill and reconciliation.
 
-### Consequences of each choice for the follow-up lanes
-- A or B1: the interceptor registration lane (#5893) and the relay lane share a deploy, and W02b's "relay runs in the control plane image" line changes for B.
-- B2: adds a new image to `build-fiab-images-acr-tasks.yml` and a `touches_bicep: yes` change (Event Hubs Data Sender for the tenant UAMI).
-- Any option: lag p95 and gap-alert receipts are owed on Commercial and GCC-High; GCC stays supported-in-code, never exercised.
+### Consequences
+- New relay image, built and shipped like the scrubber: a row in the `build-fiab-images-acr-tasks.yml` matrix, Trivy and cosign gates, and a digest pin resolved and verified by deploy-health (a setting beside the fhir and scrubber images, refused unpinned). `renderEngineManifest` adds the container and the revision hash includes its digest, so every engine re-applies on the next ensure.
+- Event Hubs Data Sender granted to each tenant identity on that tenant's hub only, from `tenant.bicep` (`touches_bicep: yes`). The Event Hubs endpoint suffix comes from config, since Gov differs.
+- replicas stays 1, so there is one relayer per tenant with no election; scaling the engine later needs a lease.
+- The interceptor registration lane (#5893) and the relay lane ship separately; #5893 depends on the relay placement only through the outbox table it writes.
+- W02b's line "the relay runs in the control plane image" no longer holds; the control plane keeps the change-feed pager and gap detector.
+- Receipts owed on Commercial and GCC-High: lag p95 <= 5 s and a gap alert within 60 s. GCC stays supported-in-code, never exercised.
 
 This amendment does not edit the Status line above; #5890's edit to that line and this section do not overlap.
