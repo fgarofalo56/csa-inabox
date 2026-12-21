@@ -907,17 +907,20 @@ function callerWorkflowNames() {
   return [...names];
 }
 
-test('RATCHET — every deploy-notify-failure caller passes --result', () => {
+// The `--result` ratchet for every caller lives in ONE place:
+// gov-deploy-lanes.test.mjs, '#3844 FAMILY RATCHET' (#3961 item 3). It asserts
+// the VALUE (a real outcome, not blank, not a bare shell variable), which is
+// strictly stronger than the presence-only `/--result\b/` ratchet this file
+// used to carry: `--result ""` satisfied that one while shouldFile('') files
+// nothing. Two ratchets over one population is a drift surface, so the weaker
+// one is gone rather than kept in step. This file keeps the population helper
+// (notifyInvocations) for the redaction tests below.
+test('the caller population this file reads is not empty (the redaction tests key off it)', () => {
   const hits = notifyInvocations();
   // Fail closed on a broken matcher: this repo has five call sites today, and
   // zero would mean the regex drifted, not that the callers vanished.
   assert.ok(hits.length >= 5, `expected >=5 call sites, found ${hits.length} — the matcher drifted`);
-  const missing = hits.filter((h) => !/--result\b/.test(h.invocation)).map((h) => h.file);
-  assert.deepEqual(
-    missing,
-    [],
-    'a caller invokes the filer without --result; it cannot tell a failure from a cancellation and will file blind (#3368)',
-  );
+  assert.ok(callerWorkflowNames().length >= 5, 'the --workflow values the redaction tests key off were not read');
 });
 
 test('RATCHET — no caller gates the filer on a `!= \'success\'` predicate', () => {
@@ -944,7 +947,6 @@ test('SELF-DEFENCE — the ratchet can actually detect the defect it guards', ()
   assert.ok(/^\s*if:.*\.result\s*!=\s*'success'/.test(before), 'the != success matcher must catch the #3356 line');
   const after = "        if: ${{ needs.redeploy-with-apps.result == 'failure' }}";
   assert.equal(/^\s*if:.*\.result\s*!=\s*'success'/.test(after), false, 'and must not catch the fixed line');
-
-  const noFlag = 'node .github/scripts/deploy-notify-failure.mjs \\\n  --workflow x \\\n  --failure-json y.json';
-  assert.equal(/--result\b/.test(noFlag), false, 'the --result matcher must catch an unadopted caller');
+  // The `--result` half of this self-defence moved with its ratchet to
+  // gov-deploy-lanes.test.mjs (#3961 item 3).
 });

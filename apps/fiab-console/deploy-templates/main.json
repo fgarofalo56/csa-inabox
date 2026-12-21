@@ -6,7 +6,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.47.16.16243",
-      "templateHash": "17368714265578968077"
+      "templateHash": "16142442426867092066"
     }
   },
   "definitions": {
@@ -2734,7 +2734,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.47.16.16243",
-              "templateHash": "7222687723627851685"
+              "templateHash": "362964232784076649"
             }
           },
           "definitions": {
@@ -5472,8 +5472,9 @@
             "airflowPostgresOverride": "[toLower(string(coalesce(tryGet(parameters('loomBackends'), 'airflowPostgres'), '')))]",
             "airflowPostgresAllowed": "[if(equals(variables('airflowPostgresOverride'), 'enabled'), true(), if(equals(variables('airflowPostgresOverride'), 'disabled'), false(), parameters('postgresQuotaAvailable')))]",
             "airflowHostActive": "[and(and(and(variables('airflowHostEnabled'), equals(parameters('containerPlatform'), 'containerApps')), parameters('deployAppsEnabled')), variables('airflowPostgresAllowed'))]",
-            "airflowAdminPassword": "[format('Af7{0}!Qz', uniqueString(parameters('loomGeneratedSecretSeed'), 'loom-airflow-admin-v1'))]",
-            "airflowWebserverSecretKey": "[uniqueString(parameters('loomGeneratedSecretSeed'), 'loom-airflow-wsk-v1')]",
+            "airflowAdminPassword": "[format('Af7{0}!Qz', uniqueString(variables('loomInternalToken'), 'loom-airflow-admin-v1'))]",
+            "airflowWebserverSecretKey": "[uniqueString(variables('loomInternalToken'), 'loom-airflow-wsk-v1')]",
+            "postgresZoneFallbackActive": "[and(or(variables('airflowHostActive'), variables('weavePgLocalActive')), not(variables('ducklakeCatalogActive')))]",
             "ducklakeCatalogEnabled": true,
             "postgresStoresOverride": "[toLower(string(coalesce(tryGet(parameters('loomBackends'), 'postgresStores'), '')))]",
             "postgresStoresAllowed": "[if(equals(variables('postgresStoresOverride'), 'enabled'), true(), if(equals(variables('postgresStoresOverride'), 'disabled'), false(), parameters('postgresQuotaAvailable')))]",
@@ -6208,6 +6209,83 @@
                 "publicNetworkAccess": "Enabled",
                 "zoneRedundancy": "Disabled"
               }
+            },
+            "postgresPrivateZoneFallback": {
+              "condition": "[variables('postgresZoneFallbackActive')]",
+              "type": "Microsoft.Resources/deployments",
+              "apiVersion": "2025-04-01",
+              "name": "postgres-private-zone",
+              "properties": {
+                "expressionEvaluationOptions": {
+                  "scope": "inner"
+                },
+                "mode": "Incremental",
+                "parameters": {
+                  "hubVnetId": {
+                    "value": "[reference('network').outputs.hubVnetId.value]"
+                  },
+                  "complianceTags": {
+                    "value": "[parameters('complianceTags')]"
+                  }
+                },
+                "template": {
+                  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+                  "contentVersion": "1.0.0.0",
+                  "metadata": {
+                    "_generator": {
+                      "name": "bicep",
+                      "version": "0.47.16.16243",
+                      "templateHash": "10484406291972663439"
+                    }
+                  },
+                  "parameters": {
+                    "hubVnetId": {
+                      "type": "string"
+                    },
+                    "complianceTags": {
+                      "type": "object",
+                      "defaultValue": {}
+                    }
+                  },
+                  "variables": {
+                    "pgHostSuffix": "[if(equals(environment().suffixes.sqlServerHostname, '.database.windows.net'), '.database.azure.com', environment().suffixes.sqlServerHostname)]"
+                  },
+                  "resources": [
+                    {
+                      "type": "Microsoft.Network/privateDnsZones",
+                      "apiVersion": "2024-06-01",
+                      "name": "[format('privatelink.postgres{0}', variables('pgHostSuffix'))]",
+                      "location": "global",
+                      "tags": "[parameters('complianceTags')]"
+                    },
+                    {
+                      "type": "Microsoft.Network/privateDnsZones/virtualNetworkLinks",
+                      "apiVersion": "2024-06-01",
+                      "name": "[format('{0}/{1}', format('privatelink.postgres{0}', variables('pgHostSuffix')), format('link-{0}', uniqueString(parameters('hubVnetId'))))]",
+                      "location": "global",
+                      "tags": "[parameters('complianceTags')]",
+                      "properties": {
+                        "registrationEnabled": false,
+                        "virtualNetwork": {
+                          "id": "[parameters('hubVnetId')]"
+                        }
+                      },
+                      "dependsOn": [
+                        "[resourceId('Microsoft.Network/privateDnsZones', format('privatelink.postgres{0}', variables('pgHostSuffix')))]"
+                      ]
+                    }
+                  ],
+                  "outputs": {
+                    "privateDnsZoneId": {
+                      "type": "string",
+                      "value": "[resourceId('Microsoft.Network/privateDnsZones', format('privatelink.postgres{0}', variables('pgHostSuffix')))]"
+                    }
+                  }
+                }
+              },
+              "dependsOn": [
+                "network"
+              ]
             },
             "eventHubsSpillAdopted": {
               "condition": "[variables('eventHubSpillBesideAdopted')]",
@@ -20144,8 +20222,9 @@
                     "value": "[parameters('complianceTags')]"
                   },
                   "privateEndpointsEnabled": {
-                    "value": false
-                  }
+                    "value": true
+                  },
+                  "postgresPrivateDnsZoneId": "[if(variables('ducklakeCatalogActive'), createObject('value', reference('ducklakeCatalog').outputs.privateDnsZoneId.value), if(variables('postgresZoneFallbackActive'), createObject('value', reference('postgresPrivateZoneFallback').outputs.privateDnsZoneId.value), createObject('value', '')))]"
                 },
                 "template": {
                   "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
@@ -20154,7 +20233,7 @@
                     "_generator": {
                       "name": "bicep",
                       "version": "0.47.16.16243",
-                      "templateHash": "6771141841280151765"
+                      "templateHash": "461975579760686203"
                     }
                   },
                   "parameters": {
@@ -20204,10 +20283,7 @@
                       }
                     },
                     "adminPassword": {
-                      "type": "securestring",
-                      "metadata": {
-                        "description": "Airflow admin + Postgres password. UNPREDICTABLE — derived by the orchestrator from loomGeneratedSecretSeed (newGuid()), never guid(rg.id, <const>). Marked @secure() so it never lands in deployment output/logs."
-                      }
+                      "type": "securestring"
                     },
                     "webserverSecretKey": {
                       "type": "securestring",
@@ -20298,10 +20374,11 @@
                     },
                     "privateEndpointsEnabled": {
                       "type": "bool",
-                      "defaultValue": true,
-                      "metadata": {
-                        "description": "Deny public network access (publicNetworkAccess=Disabled) — reachable only over a private endpoint / VNet path. Hardened default true. The orchestrator passes false in topologies with no private-endpoint wiring for this service, keeping it reachable over Entra-only public access until a private endpoint is added. Derivation mirrors admin-plane/ai-foundry.bicep."
-                      }
+                      "defaultValue": true
+                    },
+                    "postgresPrivateDnsZoneId": {
+                      "type": "string",
+                      "defaultValue": ""
                     },
                     "estatePauseConsumers": {
                       "type": "string",
@@ -20313,6 +20390,7 @@
                   },
                   "variables": {
                     "airflowImageRef": "[format('{0}/{1}', parameters('acrLoginServer'), parameters('airflowImage'))]",
+                    "credentialFingerprint": "[take(uniqueString(parameters('adminPassword'), parameters('webserverSecretKey'), 'loom-airflow-pg-credential-v1'), 8)]",
                     "pgAdminLogin": "loomairflow",
                     "pgServerName": "[take(format('psql-loom-airflow-{0}', uniqueString(resourceGroup().id)), 63)]",
                     "pgDatabaseName": "airflow",
@@ -20323,6 +20401,7 @@
                     "dagsStorageLink": "airflowdags",
                     "logsStorageLink": "airflowlogs",
                     "effectivePublicNetworkAccess": "[if(parameters('privateEndpointsEnabled'), 'Disabled', 'Enabled')]",
+                    "pgPrivateActive": "[and(and(parameters('privateEndpointsEnabled'), not(empty(parameters('privateEndpointsSubnetId')))), not(empty(parameters('postgresPrivateDnsZoneId'))))]",
                     "storageFileDataSmbMiAdminRoleId": "a235d3ee-5935-4cfb-8cc5-a3303ad5995e",
                     "fileEndpointActive": "[and(not(empty(parameters('privateEndpointsSubnetId'))), not(empty(parameters('fileDnsZoneId'))))]",
                     "airflowSharedEnv": [
@@ -20361,6 +20440,10 @@
                       {
                         "name": "APPLICATIONINSIGHTS_CONNECTION_STRING",
                         "value": "[parameters('appInsightsConnectionString')]"
+                      },
+                      {
+                        "name": "LOOM_PG_CREDENTIAL_FINGERPRINT",
+                        "value": "[variables('credentialFingerprint')]"
                       }
                     ],
                     "airflowVolumes": [
@@ -20427,6 +20510,52 @@
                       },
                       "dependsOn": [
                         "[resourceId('Microsoft.DBforPostgreSQL/flexibleServers', variables('pgServerName'))]"
+                      ]
+                    },
+                    {
+                      "condition": "[variables('pgPrivateActive')]",
+                      "type": "Microsoft.Network/privateEndpoints",
+                      "apiVersion": "2024-05-01",
+                      "name": "[format('pe-{0}', variables('pgServerName'))]",
+                      "location": "[parameters('location')]",
+                      "tags": "[parameters('complianceTags')]",
+                      "properties": {
+                        "subnet": {
+                          "id": "[parameters('privateEndpointsSubnetId')]"
+                        },
+                        "privateLinkServiceConnections": [
+                          {
+                            "name": "loom-airflow-pg",
+                            "properties": {
+                              "privateLinkServiceId": "[resourceId('Microsoft.DBforPostgreSQL/flexibleServers', variables('pgServerName'))]",
+                              "groupIds": [
+                                "postgresqlServer"
+                              ]
+                            }
+                          }
+                        ]
+                      },
+                      "dependsOn": [
+                        "[resourceId('Microsoft.DBforPostgreSQL/flexibleServers', variables('pgServerName'))]"
+                      ]
+                    },
+                    {
+                      "condition": "[variables('pgPrivateActive')]",
+                      "type": "Microsoft.Network/privateEndpoints/privateDnsZoneGroups",
+                      "apiVersion": "2024-05-01",
+                      "name": "[format('{0}/{1}', format('pe-{0}', variables('pgServerName')), 'default')]",
+                      "properties": {
+                        "privateDnsZoneConfigs": [
+                          {
+                            "name": "postgres-zone",
+                            "properties": {
+                              "privateDnsZoneId": "[parameters('postgresPrivateDnsZoneId')]"
+                            }
+                          }
+                        ]
+                      },
+                      "dependsOn": [
+                        "[resourceId('Microsoft.Network/privateEndpoints', format('pe-{0}', variables('pgServerName')))]"
                       ]
                     },
                     {
@@ -20706,8 +20835,12 @@
                             {
                               "name": "webserver",
                               "image": "[variables('airflowImageRef')]",
+                              "command": [
+                                "/bin/bash",
+                                "-c"
+                              ],
                               "args": [
-                                "webserver"
+                                "(for i in $(seq 1 120); do airflow users list 2>/dev/null | grep -q \"$_AIRFLOW_WWW_USER_USERNAME\" && airflow users reset-password --username \"$_AIRFLOW_WWW_USER_USERNAME\" --password \"$_AIRFLOW_WWW_USER_PASSWORD\" && break; sleep 15; done) >/dev/null 2>&1 || true & exec /usr/bin/dumb-init -- /entrypoint webserver"
                               ],
                               "env": "[concat(variables('airflowSharedEnv'), createArray(createObject('name', '_AIRFLOW_DB_MIGRATE', 'value', 'true'), createObject('name', '_AIRFLOW_WWW_USER_CREATE', 'value', 'true'), createObject('name', '_AIRFLOW_WWW_USER_USERNAME', 'value', parameters('adminUsername')), createObject('name', '_AIRFLOW_WWW_USER_PASSWORD', 'secretRef', 'admin-password')))]",
                               "resources": {
@@ -20770,7 +20903,8 @@
                         }
                       },
                       "dependsOn": [
-                        "[resourceId('Microsoft.DBforPostgreSQL/flexibleServers', variables('pgServerName'))]"
+                        "[resourceId('Microsoft.DBforPostgreSQL/flexibleServers', variables('pgServerName'))]",
+                        "[resourceId('Microsoft.Network/privateEndpoints/privateDnsZoneGroups', format('pe-{0}', variables('pgServerName')), 'default')]"
                       ]
                     }
                   ],
@@ -20808,11 +20942,13 @@
               },
               "dependsOn": [
                 "containerPlatformModule",
+                "ducklakeCatalog",
                 "identity",
                 "mcpEnvStorage",
                 "mcpEnvStorageKeyAuth",
                 "monitoring",
                 "network",
+                "postgresPrivateZoneFallback",
                 "registry"
               ]
             },
@@ -25831,8 +25967,12 @@
                     "value": "[parameters('complianceTags')]"
                   },
                   "privateEndpointsEnabled": {
-                    "value": false
-                  }
+                    "value": true
+                  },
+                  "privateEndpointSubnetId": {
+                    "value": "[reference('network').outputs.privateEndpointsSubnetId.value]"
+                  },
+                  "postgresPrivateDnsZoneId": "[if(variables('ducklakeCatalogActive'), createObject('value', reference('ducklakeCatalog').outputs.privateDnsZoneId.value), if(variables('postgresZoneFallbackActive'), createObject('value', reference('postgresPrivateZoneFallback').outputs.privateDnsZoneId.value), createObject('value', '')))]"
                 },
                 "template": {
                   "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
@@ -25841,7 +25981,7 @@
                     "_generator": {
                       "name": "bicep",
                       "version": "0.47.16.16243",
-                      "templateHash": "4689078298093223568"
+                      "templateHash": "5402990203161416812"
                     }
                   },
                   "parameters": {
@@ -25950,10 +26090,15 @@
                     },
                     "privateEndpointsEnabled": {
                       "type": "bool",
-                      "defaultValue": true,
-                      "metadata": {
-                        "description": "Deny public network access (publicNetworkAccess=Disabled) — reachable only over a private endpoint / VNet path. Hardened default true. The orchestrator passes false in topologies with no private-endpoint wiring for this service, keeping it reachable over Entra-only public access until a private endpoint is added. Derivation mirrors admin-plane/ai-foundry.bicep."
-                      }
+                      "defaultValue": true
+                    },
+                    "privateEndpointSubnetId": {
+                      "type": "string",
+                      "defaultValue": ""
+                    },
+                    "postgresPrivateDnsZoneId": {
+                      "type": "string",
+                      "defaultValue": ""
                     },
                     "estatePauseConsumers": {
                       "type": "string",
@@ -25967,6 +26112,7 @@
                     "serverName": "[take(format('psql-loom-weave-{0}-{1}', parameters('domainName'), uniqueString(resourceGroup().id)), 63)]",
                     "weaveDatabaseName": "loom-weave",
                     "effectivePublicNetworkAccess": "[if(parameters('privateEndpointsEnabled'), 'Disabled', 'Enabled')]",
+                    "pgPrivateActive": "[and(and(parameters('privateEndpointsEnabled'), not(empty(parameters('privateEndpointSubnetId')))), not(empty(parameters('postgresPrivateDnsZoneId'))))]",
                     "pgHostSuffix": "[if(or(equals(parameters('boundary'), 'GCC-High'), equals(parameters('boundary'), 'IL5')), 'postgres.database.usgovcloudapi.net', 'postgres.database.azure.com')]"
                   },
                   "resources": [
@@ -26036,6 +26182,52 @@
                       "dependsOn": [
                         "[resourceId('Microsoft.DBforPostgreSQL/flexibleServers/configurations', variables('serverName'), 'shared_preload_libraries')]",
                         "[resourceId('Microsoft.DBforPostgreSQL/flexibleServers', variables('serverName'))]"
+                      ]
+                    },
+                    {
+                      "condition": "[variables('pgPrivateActive')]",
+                      "type": "Microsoft.Network/privateEndpoints",
+                      "apiVersion": "2024-05-01",
+                      "name": "[format('pe-{0}', variables('serverName'))]",
+                      "location": "[parameters('location')]",
+                      "tags": "[parameters('complianceTags')]",
+                      "properties": {
+                        "subnet": {
+                          "id": "[parameters('privateEndpointSubnetId')]"
+                        },
+                        "privateLinkServiceConnections": [
+                          {
+                            "name": "loom-weave-pg",
+                            "properties": {
+                              "privateLinkServiceId": "[resourceId('Microsoft.DBforPostgreSQL/flexibleServers', variables('serverName'))]",
+                              "groupIds": [
+                                "postgresqlServer"
+                              ]
+                            }
+                          }
+                        ]
+                      },
+                      "dependsOn": [
+                        "[resourceId('Microsoft.DBforPostgreSQL/flexibleServers', variables('serverName'))]"
+                      ]
+                    },
+                    {
+                      "condition": "[variables('pgPrivateActive')]",
+                      "type": "Microsoft.Network/privateEndpoints/privateDnsZoneGroups",
+                      "apiVersion": "2024-05-01",
+                      "name": "[format('{0}/{1}', format('pe-{0}', variables('serverName')), 'default')]",
+                      "properties": {
+                        "privateDnsZoneConfigs": [
+                          {
+                            "name": "postgres-zone",
+                            "properties": {
+                              "privateDnsZoneId": "[parameters('postgresPrivateDnsZoneId')]"
+                            }
+                          }
+                        ]
+                      },
+                      "dependsOn": [
+                        "[resourceId('Microsoft.Network/privateEndpoints', format('pe-{0}', variables('serverName')))]"
                       ]
                     },
                     {
@@ -26114,8 +26306,11 @@
                 }
               },
               "dependsOn": [
+                "ducklakeCatalog",
                 "identity",
-                "monitoring"
+                "monitoring",
+                "network",
+                "postgresPrivateZoneFallback"
               ]
             },
             "uatResultsStore": {
@@ -32699,7 +32894,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.47.16.16243",
-              "templateHash": "2431642895395716416"
+              "templateHash": "11482606821032993211"
             }
           },
           "functions": [
@@ -41822,7 +42017,7 @@
                     "_generator": {
                       "name": "bicep",
                       "version": "0.47.16.16243",
-                      "templateHash": "4689078298093223568"
+                      "templateHash": "5402990203161416812"
                     }
                   },
                   "parameters": {
@@ -41931,10 +42126,15 @@
                     },
                     "privateEndpointsEnabled": {
                       "type": "bool",
-                      "defaultValue": true,
-                      "metadata": {
-                        "description": "Deny public network access (publicNetworkAccess=Disabled) — reachable only over a private endpoint / VNet path. Hardened default true. The orchestrator passes false in topologies with no private-endpoint wiring for this service, keeping it reachable over Entra-only public access until a private endpoint is added. Derivation mirrors admin-plane/ai-foundry.bicep."
-                      }
+                      "defaultValue": true
+                    },
+                    "privateEndpointSubnetId": {
+                      "type": "string",
+                      "defaultValue": ""
+                    },
+                    "postgresPrivateDnsZoneId": {
+                      "type": "string",
+                      "defaultValue": ""
                     },
                     "estatePauseConsumers": {
                       "type": "string",
@@ -41948,6 +42148,7 @@
                     "serverName": "[take(format('psql-loom-weave-{0}-{1}', parameters('domainName'), uniqueString(resourceGroup().id)), 63)]",
                     "weaveDatabaseName": "loom-weave",
                     "effectivePublicNetworkAccess": "[if(parameters('privateEndpointsEnabled'), 'Disabled', 'Enabled')]",
+                    "pgPrivateActive": "[and(and(parameters('privateEndpointsEnabled'), not(empty(parameters('privateEndpointSubnetId')))), not(empty(parameters('postgresPrivateDnsZoneId'))))]",
                     "pgHostSuffix": "[if(or(equals(parameters('boundary'), 'GCC-High'), equals(parameters('boundary'), 'IL5')), 'postgres.database.usgovcloudapi.net', 'postgres.database.azure.com')]"
                   },
                   "resources": [
@@ -42017,6 +42218,52 @@
                       "dependsOn": [
                         "[resourceId('Microsoft.DBforPostgreSQL/flexibleServers/configurations', variables('serverName'), 'shared_preload_libraries')]",
                         "[resourceId('Microsoft.DBforPostgreSQL/flexibleServers', variables('serverName'))]"
+                      ]
+                    },
+                    {
+                      "condition": "[variables('pgPrivateActive')]",
+                      "type": "Microsoft.Network/privateEndpoints",
+                      "apiVersion": "2024-05-01",
+                      "name": "[format('pe-{0}', variables('serverName'))]",
+                      "location": "[parameters('location')]",
+                      "tags": "[parameters('complianceTags')]",
+                      "properties": {
+                        "subnet": {
+                          "id": "[parameters('privateEndpointSubnetId')]"
+                        },
+                        "privateLinkServiceConnections": [
+                          {
+                            "name": "loom-weave-pg",
+                            "properties": {
+                              "privateLinkServiceId": "[resourceId('Microsoft.DBforPostgreSQL/flexibleServers', variables('serverName'))]",
+                              "groupIds": [
+                                "postgresqlServer"
+                              ]
+                            }
+                          }
+                        ]
+                      },
+                      "dependsOn": [
+                        "[resourceId('Microsoft.DBforPostgreSQL/flexibleServers', variables('serverName'))]"
+                      ]
+                    },
+                    {
+                      "condition": "[variables('pgPrivateActive')]",
+                      "type": "Microsoft.Network/privateEndpoints/privateDnsZoneGroups",
+                      "apiVersion": "2024-05-01",
+                      "name": "[format('{0}/{1}', format('pe-{0}', variables('serverName')), 'default')]",
+                      "properties": {
+                        "privateDnsZoneConfigs": [
+                          {
+                            "name": "postgres-zone",
+                            "properties": {
+                              "privateDnsZoneId": "[parameters('postgresPrivateDnsZoneId')]"
+                            }
+                          }
+                        ]
+                      },
+                      "dependsOn": [
+                        "[resourceId('Microsoft.Network/privateEndpoints', format('pe-{0}', variables('serverName')))]"
                       ]
                     },
                     {
@@ -42882,7 +43129,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.47.16.16243",
-              "templateHash": "2431642895395716416"
+              "templateHash": "11482606821032993211"
             }
           },
           "functions": [
@@ -52005,7 +52252,7 @@
                     "_generator": {
                       "name": "bicep",
                       "version": "0.47.16.16243",
-                      "templateHash": "4689078298093223568"
+                      "templateHash": "5402990203161416812"
                     }
                   },
                   "parameters": {
@@ -52114,10 +52361,15 @@
                     },
                     "privateEndpointsEnabled": {
                       "type": "bool",
-                      "defaultValue": true,
-                      "metadata": {
-                        "description": "Deny public network access (publicNetworkAccess=Disabled) — reachable only over a private endpoint / VNet path. Hardened default true. The orchestrator passes false in topologies with no private-endpoint wiring for this service, keeping it reachable over Entra-only public access until a private endpoint is added. Derivation mirrors admin-plane/ai-foundry.bicep."
-                      }
+                      "defaultValue": true
+                    },
+                    "privateEndpointSubnetId": {
+                      "type": "string",
+                      "defaultValue": ""
+                    },
+                    "postgresPrivateDnsZoneId": {
+                      "type": "string",
+                      "defaultValue": ""
                     },
                     "estatePauseConsumers": {
                       "type": "string",
@@ -52131,6 +52383,7 @@
                     "serverName": "[take(format('psql-loom-weave-{0}-{1}', parameters('domainName'), uniqueString(resourceGroup().id)), 63)]",
                     "weaveDatabaseName": "loom-weave",
                     "effectivePublicNetworkAccess": "[if(parameters('privateEndpointsEnabled'), 'Disabled', 'Enabled')]",
+                    "pgPrivateActive": "[and(and(parameters('privateEndpointsEnabled'), not(empty(parameters('privateEndpointSubnetId')))), not(empty(parameters('postgresPrivateDnsZoneId'))))]",
                     "pgHostSuffix": "[if(or(equals(parameters('boundary'), 'GCC-High'), equals(parameters('boundary'), 'IL5')), 'postgres.database.usgovcloudapi.net', 'postgres.database.azure.com')]"
                   },
                   "resources": [
@@ -52200,6 +52453,52 @@
                       "dependsOn": [
                         "[resourceId('Microsoft.DBforPostgreSQL/flexibleServers/configurations', variables('serverName'), 'shared_preload_libraries')]",
                         "[resourceId('Microsoft.DBforPostgreSQL/flexibleServers', variables('serverName'))]"
+                      ]
+                    },
+                    {
+                      "condition": "[variables('pgPrivateActive')]",
+                      "type": "Microsoft.Network/privateEndpoints",
+                      "apiVersion": "2024-05-01",
+                      "name": "[format('pe-{0}', variables('serverName'))]",
+                      "location": "[parameters('location')]",
+                      "tags": "[parameters('complianceTags')]",
+                      "properties": {
+                        "subnet": {
+                          "id": "[parameters('privateEndpointSubnetId')]"
+                        },
+                        "privateLinkServiceConnections": [
+                          {
+                            "name": "loom-weave-pg",
+                            "properties": {
+                              "privateLinkServiceId": "[resourceId('Microsoft.DBforPostgreSQL/flexibleServers', variables('serverName'))]",
+                              "groupIds": [
+                                "postgresqlServer"
+                              ]
+                            }
+                          }
+                        ]
+                      },
+                      "dependsOn": [
+                        "[resourceId('Microsoft.DBforPostgreSQL/flexibleServers', variables('serverName'))]"
+                      ]
+                    },
+                    {
+                      "condition": "[variables('pgPrivateActive')]",
+                      "type": "Microsoft.Network/privateEndpoints/privateDnsZoneGroups",
+                      "apiVersion": "2024-05-01",
+                      "name": "[format('{0}/{1}', format('pe-{0}', variables('serverName')), 'default')]",
+                      "properties": {
+                        "privateDnsZoneConfigs": [
+                          {
+                            "name": "postgres-zone",
+                            "properties": {
+                              "privateDnsZoneId": "[parameters('postgresPrivateDnsZoneId')]"
+                            }
+                          }
+                        ]
+                      },
+                      "dependsOn": [
+                        "[resourceId('Microsoft.Network/privateEndpoints', format('pe-{0}', variables('serverName')))]"
                       ]
                     },
                     {
@@ -53230,7 +53529,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.47.16.16243",
-              "templateHash": "2431642895395716416"
+              "templateHash": "11482606821032993211"
             }
           },
           "functions": [
@@ -62353,7 +62652,7 @@
                     "_generator": {
                       "name": "bicep",
                       "version": "0.47.16.16243",
-                      "templateHash": "4689078298093223568"
+                      "templateHash": "5402990203161416812"
                     }
                   },
                   "parameters": {
@@ -62462,10 +62761,15 @@
                     },
                     "privateEndpointsEnabled": {
                       "type": "bool",
-                      "defaultValue": true,
-                      "metadata": {
-                        "description": "Deny public network access (publicNetworkAccess=Disabled) — reachable only over a private endpoint / VNet path. Hardened default true. The orchestrator passes false in topologies with no private-endpoint wiring for this service, keeping it reachable over Entra-only public access until a private endpoint is added. Derivation mirrors admin-plane/ai-foundry.bicep."
-                      }
+                      "defaultValue": true
+                    },
+                    "privateEndpointSubnetId": {
+                      "type": "string",
+                      "defaultValue": ""
+                    },
+                    "postgresPrivateDnsZoneId": {
+                      "type": "string",
+                      "defaultValue": ""
                     },
                     "estatePauseConsumers": {
                       "type": "string",
@@ -62479,6 +62783,7 @@
                     "serverName": "[take(format('psql-loom-weave-{0}-{1}', parameters('domainName'), uniqueString(resourceGroup().id)), 63)]",
                     "weaveDatabaseName": "loom-weave",
                     "effectivePublicNetworkAccess": "[if(parameters('privateEndpointsEnabled'), 'Disabled', 'Enabled')]",
+                    "pgPrivateActive": "[and(and(parameters('privateEndpointsEnabled'), not(empty(parameters('privateEndpointSubnetId')))), not(empty(parameters('postgresPrivateDnsZoneId'))))]",
                     "pgHostSuffix": "[if(or(equals(parameters('boundary'), 'GCC-High'), equals(parameters('boundary'), 'IL5')), 'postgres.database.usgovcloudapi.net', 'postgres.database.azure.com')]"
                   },
                   "resources": [
@@ -62548,6 +62853,52 @@
                       "dependsOn": [
                         "[resourceId('Microsoft.DBforPostgreSQL/flexibleServers/configurations', variables('serverName'), 'shared_preload_libraries')]",
                         "[resourceId('Microsoft.DBforPostgreSQL/flexibleServers', variables('serverName'))]"
+                      ]
+                    },
+                    {
+                      "condition": "[variables('pgPrivateActive')]",
+                      "type": "Microsoft.Network/privateEndpoints",
+                      "apiVersion": "2024-05-01",
+                      "name": "[format('pe-{0}', variables('serverName'))]",
+                      "location": "[parameters('location')]",
+                      "tags": "[parameters('complianceTags')]",
+                      "properties": {
+                        "subnet": {
+                          "id": "[parameters('privateEndpointSubnetId')]"
+                        },
+                        "privateLinkServiceConnections": [
+                          {
+                            "name": "loom-weave-pg",
+                            "properties": {
+                              "privateLinkServiceId": "[resourceId('Microsoft.DBforPostgreSQL/flexibleServers', variables('serverName'))]",
+                              "groupIds": [
+                                "postgresqlServer"
+                              ]
+                            }
+                          }
+                        ]
+                      },
+                      "dependsOn": [
+                        "[resourceId('Microsoft.DBforPostgreSQL/flexibleServers', variables('serverName'))]"
+                      ]
+                    },
+                    {
+                      "condition": "[variables('pgPrivateActive')]",
+                      "type": "Microsoft.Network/privateEndpoints/privateDnsZoneGroups",
+                      "apiVersion": "2024-05-01",
+                      "name": "[format('{0}/{1}', format('pe-{0}', variables('serverName')), 'default')]",
+                      "properties": {
+                        "privateDnsZoneConfigs": [
+                          {
+                            "name": "postgres-zone",
+                            "properties": {
+                              "privateDnsZoneId": "[parameters('postgresPrivateDnsZoneId')]"
+                            }
+                          }
+                        ]
+                      },
+                      "dependsOn": [
+                        "[resourceId('Microsoft.Network/privateEndpoints', format('pe-{0}', variables('serverName')))]"
                       ]
                     },
                     {

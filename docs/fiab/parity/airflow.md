@@ -94,3 +94,23 @@ surfaces the documented warning MessageBar naming the env var and this module â€
 per `no-vaporware.md`, the gate itself must render live. A per-item BYO webserver
 URL works with `LOOM_DEFAULT_FABRIC_WORKSPACE` UNSET, confirming no Fabric
 dependency on any path.
+
+## Metadata database: credential and network
+
+- The Postgres admin password is derived from the estate-owned shared trust token
+  (`loomInternalToken`, adopted on every deploy), so a routine redeploy does not
+  change it. Rotate it by rotating that token
+  (`docs/fiab/runbooks/internal-token-ownership.md`); the next deploy resets the
+  server password and, through the `LOOM_PG_CREDENTIAL_FINGERPRINT` env var, moves
+  `loom-airflow` to a new revision in the same apply.
+- The server is reached over a private endpoint in the hub `snet-private-endpoints`
+  with public network access Disabled and no Azure-services firewall rule. The
+  endpoint registers in the hub's single `privatelink.postgres.<suffix>` zone
+  (the DuckLake store's zone when it deploys, `postgres-private-zone.bicep`
+  otherwise). The Weave graph store on the admin plane follows the same pattern.
+- Brownfield: an existing public-access server takes the endpoint in place. An
+  incremental deploy does not delete the old firewall rule; it stays inert while
+  public access is Disabled.
+- Cloud status: Commercial path. Gov, IL5 and DoD params still pin
+  `airflowPostgres` off; the code path is supported-in-code and has not been
+  exercised there.

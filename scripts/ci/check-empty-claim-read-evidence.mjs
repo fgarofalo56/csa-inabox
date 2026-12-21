@@ -107,8 +107,8 @@
  *            `initialData` / `placeholderData` show data no read produced, and
  *            `enabled` can leave the query pending with nothing fetched.
  *         b. the literal is required FALSE — the claim is on the not-errored
- *            side (never inside `if (…isError) return <EmptyState/>`, which the
- *            early-return pass misreads, and never under a return that is
+ *            side (never inside `if (…isError) return <EmptyState/>`, which is
+ *            required TRUE there (#4800), and never under a return that is
  *            itself CONDITIONAL inside `if (…isError) { … }`; E6 refuses both
  *            by flag).
  *         c. the isError is COMPLETE — decided by an ALLOW-LIST, not a
@@ -216,11 +216,27 @@
  *     fetches, a conditional return under the error test, a claim in a
  *     useMemo, no settled gate) are tracked on #4800, not fixed here, because
  *     tightening E2 moves real claims and needs a baseline decision.
- *   - The early-return pass reads `if (COND) return <EmptyState/>` — where the
- *     claim IS the returned value — as if COND were required FALSE. It should
- *     be TRUE. Correcting it moves 3 claims from safe to unguarded
- *     (agent-quality-panel.tsx:431, :580; data-product-detail.tsx:783) and so
- *     needs a baseline RAISE; left for an operator decision (#4800).
+ *   - FIXED (#4800): the early-return pass used to read `if (COND) return
+ *     <EmptyState/>` — where the claim IS the returned value — as if COND were
+ *     required FALSE. It is now required TRUE. The three claims that were SAFE
+ *     only by that misreading (agent-quality-panel.tsx twice,
+ *     data-product-detail.tsx once) were given real evidence in the components
+ *     (an `if (err)` branch before the "Select an agent" claim; the load-error
+ *     surface is a MessageBar, not an EmptyState), so the baseline did not rise.
+ *   - FEATURE GATES (#4928): a claim whose ONLY render condition is `!X`, with
+ *     X a `useRuntimeFlag(...)` const or the `enabled:` value of the component's
+ *     own query and not a useState variable, asserts no data emptiness and is
+ *     skipped (counted in the summary, never silent). `!X && more`, `X`, and any
+ *     other identifier stay judged. KNOWN LIMIT: the `enabled:` match is textual
+ *     inside the component; it does not check the enclosing object is a
+ *     `useQuery` options object.
+ *   - E6's file-level provenance is a POSITIVE rule (#4836): one
+ *     `@tanstack/react-query` import naming only useQuery / useMutation /
+ *     useQueryClient with no alias, and every useQueryClient() binding used
+ *     only as `X.invalidateQueries(`. The old cache-writer name list is kept
+ *     behind it as defence in depth. NOT done (optional in #4836): treating two
+ *     keys as distinct only when their first elements are different string
+ *     literals.
  *
  * ---------------------------------------------------------------------------
  * EMBEDDED CONTROLS (run on EVERY invocation, not behind a flag)
@@ -1221,6 +1237,48 @@ function e6ShapeW(ctx, fn, wrapper) {
  */
 const E6_CACHE_WRITERS = /(?<![\w$])(?:setQueryData|setQueriesData|fetchQuery|prefetchQuery|ensureQueryData|fetchInfiniteQuery|prefetchInfiniteQuery|useQueries|useSuspenseQuery|useSuspenseQueries|useInfiniteQuery|useSuspenseInfiniteQuery|usePrefetchQuery|usePrefetchInfiniteQuery)(?![\w$])/;
 
+const E6_RQ_MODULE = /@tanstack\/react-query/g;
+const E6_RQ_IMPORT = /^import\s*\{([^}]*)\}\s*from\s*'@tanstack\/react-query'\s*;?[ \t]*\r?$/gm;
+const E6_RQ_NAMES = new Set(['useQuery', 'useMutation', 'useQueryClient']);
+
+/**
+ * #4836 — the POSITIVE rule that replaced the cache-writer refuse-list as E6's
+ * first gate. A file passes only when react-query reaches it in the one way
+ * that cannot write a cache entry behind Q's queryFn:
+ *   1. `@tanstack/react-query` is named exactly once in the file, by one
+ *      `import { … } from` whose names are all in {useQuery, useMutation,
+ *      useQueryClient} with no `as` alias, no `type` marker, no default or
+ *      namespace import (so no HydrationBoundary, QueryClient, useQueries,
+ *      aliased `useQuery as useLite`, dehydrate, devtools or dynamic import);
+ *   2. every `useQueryClient` mention after the import is a
+ *      `const X = useQueryClient()` binding, and every other mention of X is
+ *      `X.invalidateQueries(` (so no setQueryDefaults, setQueryData, getQueryCache,
+ *      or hand-off of the client to a helper).
+ * Matched on the ORIGINAL source: a mention in a comment is a false alarm,
+ * never a false SAFE.
+ */
+function e6ReactQueryClean(src) {
+  const mentions = src.match(E6_RQ_MODULE) || [];
+  const imports = [...src.matchAll(E6_RQ_IMPORT)];
+  if (mentions.length !== 1 || imports.length !== 1) return false;
+  const names = imports[0][1].split(',').map((n) => n.trim()).filter(Boolean);
+  if (names.length === 0 || !names.every((n) => E6_RQ_NAMES.has(n))) return false;
+  const after = src.slice(imports[0].index + imports[0][0].length);
+  const bindRe = /\bconst\s+([A-Za-z_$][\w$]*)\s*=\s*useQueryClient\s*\(\s*\)/g;
+  const binds = [...after.matchAll(bindRe)];
+  if ((after.match(/(?<![\w$])useQueryClient(?![\w$])/g) || []).length !== binds.length) return false;
+  for (const name of new Set(binds.map((b) => b[1]))) {
+    const decls = new Set(binds.filter((b) => b[1] === name).map((b) => b.index + b[0].indexOf(name, 5)));
+    const use = new RegExp(String.raw`(?<![\w$.])${name.replace(/\$/g, '\\$')}(?![\w$])`, 'g');
+    let u;
+    while ((u = use.exec(after))) {
+      if (decls.has(u.index)) continue;
+      if (!/^\s*\.\s*invalidateQueries\s*\(/.test(after.slice(u.index + name.length))) return false;
+    }
+  }
+  return true;
+}
+
 /** Every `useQuery(…)` / `useQuery<T>(…)` CALL in the file, as its `( … )` span. */
 function e6QueryCalls(ctx) {
   const { text, pairs } = ctx;
@@ -1280,6 +1338,9 @@ function e6QueryKeyOf(ctx, span) {
  * checked (guard header).
  */
 function e6SoleCacheWriter(ctx, call) {
+  if (!e6ReactQueryClean(ctx.src)) return false;
+  // Defence in depth: a client that reaches the file by another route (a prop,
+  // a module-level `queryClient`) still has to spell a writer's name.
   if (E6_CACHE_WRITERS.test(ctx.src)) return false;
   const own = e6QueryKeyOf(ctx, call);
   if (own === null) return false;
@@ -1320,7 +1381,7 @@ function dataLinked(q, conds, info) {
  * claim renders before any read returned (fixture 10).
  */
 function querySettled(q, literals) {
-  return literals.some((l) => !l.consequentMisread && !l.conditionalReturn && (
+  return literals.some((l) => !l.conditionalReturn && (
     (!l.polarity && new RegExp(`^${q}\\??\\.isPending$`).test(l.expr))
     || (l.polarity && new RegExp(`^${q}\\??\\.(?:isSuccess|data)$`).test(l.expr))));
 }
@@ -1380,7 +1441,7 @@ function claimOutOfReach(ctx, scope, claimIdx, q) {
  */
 function queryErrorEvidence(info, literals, ctx) {
   for (const lit of literals) {
-    if (lit.polarity || lit.consequentMisread || lit.conditionalReturn) continue;
+    if (lit.polarity || lit.conditionalReturn) continue;
     let q = null; let wrapper = null;
     if (lit.kind === 'query-error') { q = lit.root; wrapper = lit.wrapper; }
     else {
@@ -1561,23 +1622,19 @@ export function requiredLiterals(text, pairs, scope, claimIdx, conds = null) {
     const rest = text.slice(p.close + 1, Math.min(p.close + 400, scope.end));
     if (!/^\s*(?:\{[^{}]*)?return\b/.test(rest)) continue;
     // The claim may BE the returned value: `if (err) return <EmptyState …/>`.
-    // Then COND is really required TRUE, and reading it as a dominating early
-    // exit (required FALSE, below) is WRONG. That misreading is pre-existing
-    // and is deliberately NOT corrected here: correcting it moves three claims
-    // from safe to unguarded (agent-quality-panel.tsx:431 and :580,
-    // data-product-detail.tsx:783), which needs a baseline RAISE and an operator
-    // decision. What IS done: literals read that way are flagged, and E6 refuses
-    // them, so the new rule can never inherit the misreading.
+    // Then COND is required TRUE for the claim to render (#4800). Reading it as a
+    // dominating early exit (required FALSE, below) was the old misreading: it
+    // let `if (q.isError) return <EmptyState/>` pass as proof the read did NOT
+    // fail. Here the literals carry their true polarity.
     const cond = text.slice(p.open + 1, p.close);
     const inConsequent = claimIdx > p.close && claimIdx < consequentEnd(text, pairs, p.close + 1, scope.end);
     if (inConsequent) {
-      const misread = literalsOf(cond, false, []);
-      for (const l of misread) out.push({ ...l, consequentMisread: true });
+      literalsOf(cond, true, out);
       continue;
     }
     // `if (COND) { if (x) return …; }` returns only SOMETIMES, so it does not
     // dominate the claim (fixture 5d). The existing E1/E2/E4 reading of it is
-    // unchanged (pre-existing, #4800); E6 refuses literals flagged here.
+    // unchanged (pre-existing, tracked on #4800); E6 refuses literals flagged here.
     if (!/^\s*(?:\{\s*)?return\b/.test(rest)) {
       const partial = literalsOf(cond, false, []);
       for (const l of partial) out.push({ ...l, conditionalReturn: true });
@@ -1716,6 +1773,33 @@ function verdictFor(info, literals, ctx = null) {
   return { safe: false, why: null };
 }
 
+/**
+ * #4928 — is the claim a FEATURE GATE rather than a data claim? True only when
+ * its sole render condition is `!X` (X required falsy, nothing else) and X is
+ * a value this component takes from configuration, not from a read:
+ *   - `const X = useRuntimeFlag(…)`, or
+ *   - the `enabled:` option of one of the component's own `useQuery` calls,
+ *     where X is not a `useState` variable.
+ * `!X && more`, `X`, and `!other` (any other identifier) stay judged. The
+ * early return that reaches the claim may be `if (!X) return <Claim/>` or the
+ * dominating `if (X) return …; <Claim/>`: both render the claim only when the
+ * flag is off.
+ */
+function isFeatureGate(text, scope, info, literals) {
+  if (literals.length !== 1) return false;
+  const [lit] = literals;
+  if (lit.polarity || lit.conditionalReturn || lit.kind || !lit.root || lit.expr !== lit.root) return false;
+  const x = lit.root;
+  if (info.states.has(x)) return false;
+  const body = text.slice(scope.start, scope.end);
+  const id = x.replace(/\$/g, '\\$');
+  if (new RegExp(String.raw`\bconst\s+${id}\s*=\s*useRuntimeFlag\s*\(`).test(body)) return true;
+  // KNOWN LIMIT: the `enabled:` match is textual inside the component; it does
+  // not check that the object it sits in is a `useQuery` options object.
+  return new RegExp(String.raw`\benabled\s*:\s*${id}\s*(?=[,}\n])`).test(body)
+    || (x === 'enabled' && /[{,]\s*enabled\s*(?=[,}])/.test(body));
+}
+
 // ===========================================================================
 // 7. The pass.
 // ===========================================================================
@@ -1732,6 +1816,7 @@ export function judgeSource(src, path = '<memory>') {
   const scopes = componentScopes(text);
   const claims = [];
   let noReadClaims = 0;
+  let featureGates = 0;
 
   // The analyser lost sync somewhere in this file. Every claim in it is
   // UNKNOWN — not "fine". See balanced().
@@ -1790,6 +1875,9 @@ export function judgeSource(src, path = '<memory>') {
       claims.push({ path, scope: scope.name, line, tag: m[1], verdict: 'unknown', why: 'unresolvable render structure' });
       continue;
     }
+    // #4928: a feature-flag-off EmptyState asserts no data emptiness, so it is
+    // not a read-success claim. Counted and reported, never silently dropped.
+    if (isFeatureGate(text, scope, info, literals)) { featureGates++; continue; }
     const v = verdictFor(info, literals, { text, src, pairs, helpers, conds, scope, claimIdx: at });
     claims.push({
       path,
@@ -1801,7 +1889,7 @@ export function judgeSource(src, path = '<memory>') {
       literals: literals.map((l) => `${l.polarity ? '' : '!'}${l.expr}`),
     });
   }
-  return { claims, noReadClaims, parseOk };
+  return { claims, noReadClaims, featureGates, parseOk };
 }
 
 // ===========================================================================
@@ -2141,6 +2229,7 @@ function main() {
   const files = SCAN_ROOTS.flatMap((r) => walk(r));
   const claims = [];
   let noReadClaims = 0;
+  let featureGates = 0;
   let filesWithClaims = 0;
 
   for (const f of files) {
@@ -2152,6 +2241,7 @@ function main() {
     const r = judgeSource(src, path);
     claims.push(...r.claims);
     noReadClaims += r.noReadClaims;
+    featureGates += r.featureGates;
   }
 
   const unguarded = claims.filter((c) => c.verdict === 'unguarded');
@@ -2186,6 +2276,7 @@ function main() {
     console.log(`  unguarded                             : ${unguarded.length}`);
     console.log(`  unknown (structure unresolvable)      : ${unknown.length}`);
     console.log(`claims UNJUDGED (no read in component)  : ${noReadClaims}`);
+    console.log(`claims SKIPPED  (feature gate, #4928)   : ${featureGates}`);
     const byFile = new Map();
     for (const c of unguarded) byFile.set(c.path, (byFile.get(c.path) || 0) + 1);
     console.log(`\ntop unguarded files:`);
@@ -2258,6 +2349,7 @@ function main() {
     + `${safe.length} gated on read-success evidence, ${unguarded.length} not, `
     + `${unknown.length} unresolvable; all within baseline. `
     + `${noReadClaims} further claim(s) sit in components with no read of their own and are NOT judged. `
+    + `${featureGates} feature-gate claim(s) (\`if (!enabled)\` over a runtime flag) are skipped as not data claims. `
     + `${CONTROLS.length} embedded controls intact.)`,
   );
 }

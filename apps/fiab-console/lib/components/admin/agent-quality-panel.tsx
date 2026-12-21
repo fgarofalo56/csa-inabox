@@ -428,7 +428,12 @@ export function AgentQualityPanel() {
   // ── Sub-renderers (closures over state) ──
 
   function renderEvaluations() {
-    if (!agent) return <EmptyState icon={<Beaker24Regular />} title="Select an agent" body="Pick an agent above to view its evaluation runs and LLM-judge scores." />;
+    // The agent list comes from the snapshot read: when that read failed, say so
+    // rather than ask the user to pick from a list that never loaded (#4800).
+    if (!agent) {
+      if (err) return <MessageBar intent="warning"><MessageBarBody>{err}</MessageBarBody></MessageBar>;
+      return <EmptyState icon={<Beaker24Regular />} title="Select an agent" body="Pick an agent above to view its evaluation runs and LLM-judge scores." />;
+    }
     if (!snap?.agents.configured && snap?.agents.gate) {
       return <GateBar gate={snap.agents.gate} />;
     }
@@ -577,7 +582,10 @@ export function AgentQualityPanel() {
   }
 
   function renderTraces() {
-    if (!agent) return <EmptyState icon={<Timeline24Regular />} title="Select an agent" body="Pick an agent above to see its run traces, token/cost/latency and per-step timeline." />;
+    if (!agent) {
+      if (err) return <MessageBar intent="warning"><MessageBarBody>{err}</MessageBarBody></MessageBar>;
+      return <EmptyState icon={<Timeline24Regular />} title="Select an agent" body="Pick an agent above to see its run traces, token/cost/latency and per-step timeline." />;
+    }
     if (!snap?.agents.configured && snap?.agents.gate) return <GateBar gate={snap.agents.gate} />;
     if (traceGate) return <MessageBar intent="warning"><MessageBarBody>{traceGate}</MessageBarBody></MessageBar>;
     if (!traceRuns) return <Spinner size="tiny" label="Loading traces…" labelPosition="after" />;

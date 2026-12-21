@@ -47,9 +47,12 @@
 
 import type { NextRequest } from 'next/server';
 import { withTenantAdmin } from '@/lib/api/route-toolkit';
-import { apiBadRequest, apiOk, apiServerError } from '@/lib/api/respond';
+import { apiBadRequest, apiError, apiOk, apiServerError } from '@/lib/api/respond';
 import { emitAuditEvent } from '@/lib/admin/audit-stream';
 import { recommendationStateStore } from '@/lib/brain-actions/state-store';
+import { guardApprovable } from '@/lib/brain-actions/approval';
+import { ResourceGraphCollectionError } from '../_lib/arg-collect';
+import { loadSnapshot } from '../_lib/snapshot';
 import type { ProposalDecision } from '../_lib/wire';
 
 export const dynamic = 'force-dynamic';
@@ -81,6 +84,39 @@ export const POST = withTenantAdmin(async (req: NextRequest, { session }) => {
     const raw = await req.json().catch(() => null);
     const parsed = parseBody(raw);
     if (typeof parsed === 'string') return apiBadRequest(parsed);
+
+    // #4255: only a Loom-owned finding can be APPROVED. Re-derived from a fresh
+    // estate-scoped snapshot, never taken from the client. A dismissal is a
+    // false-positive label and stays open for any finding. A refusal is audited
+    // as `denied` so a forged approve on a non-Loom resource leaves a row.
+    if (parsed.decision === 'approved') {
+      let refusal;
+      try {
+        refusal = await guardApprovable(parsed.findingId, { loadSnapshot });
+      } catch (e) {
+        if (e instanceof ResourceGraphCollectionError) {
+          return apiError(
+            `Ownership could not be established: the estate read failed (${e.message}). ` +
+              'No decision was recorded.',
+            503,
+          );
+        }
+        throw e;
+      }
+      if (refusal) {
+        emitAuditEvent({
+          actorOid: session.claims.oid,
+          actorUpn: session.claims.upn,
+          action: 'brain-proposal.approved',
+          targetType: 'brain-finding',
+          targetId: parsed.findingId,
+          outcome: 'denied',
+          detail: { guard: refusal.guard, reason: refusal.reason, mutatedAzure: false },
+          tenantId: session.claims.tid ?? session.claims.oid,
+        });
+        return apiError(refusal.reason, 409, { guard: refusal.guard });
+      }
+    }
 
     emitAuditEvent({
       actorOid: session.claims.oid,

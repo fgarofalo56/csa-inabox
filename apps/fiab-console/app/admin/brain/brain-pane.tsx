@@ -335,6 +335,11 @@ function ReadySurface({
 }) {
   const view = React.useMemo(() => applyFilters(snapshot, filters), [snapshot, filters]);
   const costs = React.useMemo(() => costByNode(snapshot.findings), [snapshot.findings]);
+  // The server's per-node owned / observed verdict (#4255), for the split.
+  const nodeOwnership = React.useMemo(
+    () => new Map(snapshot.nodes.map((n) => [n.id, n.ownership] as const)),
+    [snapshot.nodes],
+  );
   const findingsFor = React.useMemo(() => findingsByNode(snapshot.findings), [snapshot.findings]);
   const findingCounts = React.useMemo(() => {
     const m = new Map<string, number>();
@@ -517,6 +522,7 @@ function ReadySurface({
       {tab === 'recommendations' && (
         <Recommendations
           findings={snapshot.findings}
+          nodeOwnership={nodeOwnership}
           onFocusNode={focus}
           {...(submitDecision ? { submitDecision } : {})}
         />

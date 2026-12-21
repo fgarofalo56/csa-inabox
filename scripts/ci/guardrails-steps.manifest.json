@@ -3,7 +3,7 @@
   "_origin": "Generated from the shard union and checked equal to the pre-split single job at 09b5ab9f37086b1b968d036e982ef0e3cc583540 (168 guard steps + Checkout/Setup Node), plus the one step #5529 L4 added: guardrails-aggregate self-test.",
   "setupKeys": [
     "Checkout #0adacdd4cf346aac",
-    "Set up Node.js 20 #730a2bb3ad8543d8"
+    "Set up Node.js 22 #d3513540a9e71d18"
   ],
   "_pinnedAfterInstall": "Steps that ran AFTER `Install pinned actionlint + shellcheck` in the single job; they must stay in the install step's shard, after it, so they see the pinned tools.",
   "installKey": "Install pinned actionlint + shellcheck (workflow lint toolchain) #6e1fc6912467b845",
@@ -23,7 +23,7 @@
     },
     {
       "shard": "guardrails-static",
-      "key": "Set up Node.js 20 #730a2bb3ad8543d8"
+      "key": "Set up Node.js 22 #d3513540a9e71d18"
     },
     {
       "shard": "guardrails-static",
@@ -204,6 +204,10 @@
     {
       "shard": "guardrails-static",
       "key": "postgres-quota-gate (every PG flexible server consults the Gov quota gate — 3449d) #ef79bdef8a957fc7"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "airflow-pg-private (Airflow + Weave Postgres private, Airflow DB password stable) #18fb87df5a78e099"
     },
     {
       "shard": "guardrails-static",
@@ -663,7 +667,7 @@
     },
     {
       "shard": "guardrails-suites",
-      "key": "Set up Node.js 20 #730a2bb3ad8543d8"
+      "key": "Set up Node.js 22 #d3513540a9e71d18"
     },
     {
       "shard": "guardrails-suites",
@@ -723,7 +727,7 @@
     },
     {
       "shard": "guardrails-node-tests",
-      "key": "Set up Node.js 20 #730a2bb3ad8543d8"
+      "key": "Set up Node.js 22 #d3513540a9e71d18"
     },
     {
       "shard": "guardrails-node-tests",

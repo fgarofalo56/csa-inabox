@@ -71,8 +71,14 @@ param complianceTags object
 var serverName = take('psql-loom-weave-${domainName}-${uniqueString(resourceGroup().id)}', 63)
 var weaveDatabaseName = 'loom-weave'
 
-@description('Deny public network access (publicNetworkAccess=Disabled) — reachable only over a private endpoint / VNet path. Hardened default true. The orchestrator passes false in topologies with no private-endpoint wiring for this service, keeping it reachable over Entra-only public access until a private endpoint is added. Derivation mirrors admin-plane/ai-foundry.bicep.')
+// true = private endpoint + public access Disabled; needs privateEndpointSubnetId + postgresPrivateDnsZoneId. Admin-plane passes true; the DLZ call site passes false (no postgres zone is linked to the spoke VNet).
 param privateEndpointsEnabled bool = true
+
+// Hub snet-private-endpoints; empty = no endpoint.
+param privateEndpointSubnetId string = ''
+
+// The hub's single privatelink.postgres zone (never created here); empty = no endpoint.
+param postgresPrivateDnsZoneId string = ''
 
 var effectivePublicNetworkAccess = privateEndpointsEnabled ? 'Disabled' : 'Enabled'
 
@@ -208,10 +214,44 @@ resource cfgExtensions 'Microsoft.DBforPostgreSQL/flexibleServers/configurations
   ]
 }
 
+// Private endpoint (same shape as data-plane/ducklake-catalog-postgres.bicep). An
+// existing public-access flexible server takes a private endpoint in place.
+var pgPrivateActive = privateEndpointsEnabled && !empty(privateEndpointSubnetId) && !empty(postgresPrivateDnsZoneId)
+
+resource pgPe 'Microsoft.Network/privateEndpoints@2024-05-01' = if (pgPrivateActive) {
+  name: 'pe-${serverName}'
+  location: location
+  tags: complianceTags
+  properties: {
+    subnet: { id: privateEndpointSubnetId }
+    privateLinkServiceConnections: [
+      {
+        name: 'loom-weave-pg'
+        properties: {
+          privateLinkServiceId: pg.id
+          groupIds: ['postgresqlServer']
+        }
+      }
+    ]
+  }
+}
+
+resource pgPeDnsGroup 'Microsoft.Network/privateEndpoints/privateDnsZoneGroups@2024-05-01' = if (pgPrivateActive) {
+  parent: pgPe
+  name: 'default'
+  properties: {
+    privateDnsZoneConfigs: [
+      { name: 'postgres-zone', properties: { privateDnsZoneId: postgresPrivateDnsZoneId } }
+    ]
+  }
+}
+
 // Allow Azure-internal services (Container Apps egress) to reach the server.
-// The Console runs in-VNet; this 0.0.0.0 rule is the Azure-services special
-// case (start==end==0.0.0.0) — Entra-only auth still gates every connection,
-// so there is no anonymous access. Mirrors the deploy-planner firewall pattern.
+// Declared only on the public-access path (privateEndpointsEnabled=false); when
+// private, public access is Disabled and this rule is not declared. An
+// incremental deploy never deletes a rule an earlier deploy created, so on a
+// server that predates the endpoint the old rule stays, inert while public
+// access is Disabled. Entra-only auth gates every connection either way.
 resource fwAzure 'Microsoft.DBforPostgreSQL/flexibleServers/firewallRules@2024-08-01' = if (!privateEndpointsEnabled) {
   parent: pg
   name: 'AllowAllAzureServicesAndResourcesWithinAzureIps'

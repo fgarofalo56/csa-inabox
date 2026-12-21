@@ -1470,13 +1470,50 @@ var airflowPostgresOverride = toLower(string(loomBackends.?airflowPostgres ?? ''
 var airflowPostgresAllowed = airflowPostgresOverride == 'enabled' ? true : (airflowPostgresOverride == 'disabled' ? false : postgresQuotaAvailable)
 var airflowHostActive = airflowHostEnabled && containerPlatform == 'containerApps' && deployAppsEnabled && airflowPostgresAllowed
 
-// Airflow admin (+ Postgres + REST Basic-auth) password. UNPREDICTABLE — derived
-// from loomGeneratedSecretSeed (newGuid()), NEVER guid(rg.id, <public-const>),
-// which would be offline-derivable. Character set [A-Za-z0-9!] keeps it URL-safe
-// in the SQLAlchemy DSN. The SAME value is passed to the airflow module (@secure())
-// AND injected to the Console as the ACA secret `loom-airflow-admin-password`.
-var airflowAdminPassword = 'Af7${uniqueString(loomGeneratedSecretSeed, 'loom-airflow-admin-v1')}!Qz'
-var airflowWebserverSecretKey = uniqueString(loomGeneratedSecretSeed, 'loom-airflow-wsk-v1')
+// Airflow admin (+ Postgres + REST Basic-auth) password. UNPREDICTABLE and STABLE.
+//
+// STABLE: it is derived from loomInternalToken, the estate-owned value every
+// deploy path adopts from the live console (#3056), and NOT from
+// loomGeneratedSecretSeed. That seed defaults to newGuid() and ARM re-evaluates it
+// on EVERY deployment, so the old derivation reset the Postgres admin password on
+// each full deploy. A loom-airflow revision that was not replaced kept the previous
+// value in its ACA secret and retried it against the server. Greenfield (nothing to
+// adopt) still mints from the seed once; the next deploy adopts that value, so the
+// password does not move again.
+//
+// ROTATION: rotate the internal token per docs/fiab/runbooks/internal-token-ownership.md;
+// the next deploy re-derives this password, resets the server, and (via the
+// credential fingerprint env in airflow.bicep) moves loom-airflow to a new revision
+// in the same apply. Do NOT reintroduce a per-deploy input here:
+// scripts/ci/check-airflow-pg-private.mjs fails on it.
+//
+// UNPREDICTABLE: loomInternalToken is secret, so this is NEVER guid(rg.id,
+// <public-const>), which would be offline-derivable. Character set [A-Za-z0-9!]
+// keeps it URL-safe in the SQLAlchemy DSN. The SAME value is passed to the airflow
+// module (@secure()) AND injected to the Console as the ACA secret
+// `loom-airflow-admin-password`.
+var airflowAdminPassword = 'Af7${uniqueString(loomInternalToken, 'loom-airflow-admin-v1')}!Qz'
+var airflowWebserverSecretKey = uniqueString(loomInternalToken, 'loom-airflow-wsk-v1')
+
+// ── Private Postgres for Airflow + Weave ──────────────────────────────────────
+// Both servers sit behind a private endpoint in the hub snet-private-endpoints with
+// publicNetworkAccess Disabled. They resolve through ONE privatelink.postgres zone
+// on the hub VNet (ZONE-COLLISION CONTRACT, see ducklakeCatalog below): the zone
+// the DuckLake catalog store owns when it deploys; otherwise the same-named zone
+// declared by postgres-private-zone.bicep (byte-compatible with the DuckLake
+// module's zone + link names). Weave also deploys when apps are off (phase 1 of
+// the two-phase path), when DuckLake is not, so the fallback is required.
+var postgresZoneFallbackActive = (airflowHostActive || weavePgLocalActive) && !ducklakeCatalogActive
+
+module postgresPrivateZoneFallback 'postgres-private-zone.bicep' = if (postgresZoneFallbackActive) {
+  name: 'postgres-private-zone'
+  params: {
+    hubVnetId: network.outputs.hubVnetId
+    complianceTags: complianceTags
+  }
+}
+
+var postgresPrivateDnsZoneId = ducklakeCatalogActive ? ducklakeCatalog!.outputs.privateDnsZoneId : (postgresZoneFallbackActive ? postgresPrivateZoneFallback!.outputs.privateDnsZoneId : '')
 
 // ── N8 lab 1 — DuckLake catalog metadata store (default-ON) ───────────────────
 // ducklakeCatalogEnabled (var, default true — same 256-param-cap rationale as
@@ -7610,11 +7647,12 @@ module airflow 'airflow.bicep' = if (airflowHostActive) {
     webserverSecretKey: airflowWebserverSecretKey
     appInsightsConnectionString: monitoring.outputs.appInsightsConnectionString
     complianceTags: complianceTags
-    // Airflow's Postgres metadata DB has no private-endpoint wiring here — pass
-    // false so it keeps its Azure-services firewall rule + public network access
-    // (Entra is off on this control-plane metadata DB; the seed-derived password +
-    // TLS gate it). Compliance carve-out per docs/best-practices/security-compliance.md.
-    privateEndpointsEnabled: false
+    // Airflow's Postgres metadata DB: private endpoint in the hub PE subnet,
+    // public network access Disabled, no Azure-services firewall rule. Password
+    // auth stays (Airflow's SQLAlchemy connection cannot refresh an Entra token),
+    // so the endpoint is the control that gates it.
+    privateEndpointsEnabled: true
+    postgresPrivateDnsZoneId: postgresPrivateDnsZoneId
   }
   // Storage-write chain on the shared CAE (ManagedEnvironmentStorageLockConflict):
   // mcpEnvStorage -> airflow -> loomUnity -> redisOss. ARM serializes only what
@@ -8793,11 +8831,11 @@ module loomDirectLake '../compute/loom-directlake-app.bicep' = if (directLakeSvc
 // unnecessary. Preferring the measured value over a recomputed one is the same
 // reasoning deploy-integrity.md R7 applies to error strings.
 //
-// privateEndpointsEnabled: false matches the DLZ call site — there is no PE
-// wiring for this service on either path, so the server keeps its
-// Azure-services firewall rule with Entra-only token auth gating every
-// connection. Passing true here would produce a server the Console cannot
-// reach. Documented compliance carve-out, same as the DLZ comment.
+// privateEndpointsEnabled: true — the server sits behind a private endpoint in the
+// hub PE subnet with public network access Disabled; the Console (same VNet)
+// resolves it through the shared privatelink.postgres zone. The DLZ call site
+// (landing-zone/main.bicep) still passes false: no privatelink.postgres zone is
+// linked to the spoke VNet there. Entra-only token auth gates every connection.
 module weavePg '../landing-zone/postgres-weave.bicep' = if (weavePgLocalActive) {
   name: 'admin-postgres-weave'
   params: {
@@ -8807,7 +8845,9 @@ module weavePg '../landing-zone/postgres-weave.bicep' = if (weavePgLocalActive) 
     consolePrincipalId: identity.outputs.uamiConsolePrincipalId
     workspaceId: monitoring.outputs.lawId
     complianceTags: complianceTags
-    privateEndpointsEnabled: false
+    privateEndpointsEnabled: true
+    privateEndpointSubnetId: network.outputs.privateEndpointsSubnetId
+    postgresPrivateDnsZoneId: postgresPrivateDnsZoneId
   }
 }
 

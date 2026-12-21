@@ -36,7 +36,7 @@ import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import dynamic from 'next/dynamic';
 import {
   Avatar, Badge, Body1, Button, Caption1, Card, CardHeader, Divider, Dropdown, Field, Input, Label,
-  MessageBar, MessageBarBody, MessageBarTitle, Option, ProgressBar, Spinner, Subtitle1, Subtitle2,
+  MessageBar, MessageBarActions, MessageBarBody, MessageBarTitle, Option, ProgressBar, Spinner, Subtitle1, Subtitle2,
   Switch, Tab, TabList, Text,
   Table, TableBody, TableCell, TableHeader, TableHeaderCell, TableRow,
   makeStyles, tokens,
@@ -780,13 +780,18 @@ export function DataProductDetailEditor({ item: itemProp, id }: { item?: FabricI
     if (loading) return <Spinner label="Loading data product…" />;
     if (loadErr) {
       return (
-        <EmptyState
-          icon={<DatabaseRegular />}
-          title="Couldn't open this data product"
-          body={loadErr}
-          primaryAction={{ label: 'Browse the marketplace', href: '/marketplace' }}
-          secondaryAction={{ label: 'Create a data product', href: '/items/data-product/new' }}
-        />
+        // A failed read is an error surface, not an empty-state claim (#4800): the
+        // EmptyState below renders only once the read has not failed.
+        <MessageBar intent="warning">
+          <MessageBarBody>
+            <MessageBarTitle>Couldn&apos;t open this data product</MessageBarTitle>
+            {loadErr}
+          </MessageBarBody>
+          <MessageBarActions>
+            <Button appearance="transparent" as="a" href="/marketplace">Browse the marketplace</Button>
+            <Button appearance="transparent" as="a" href="/items/data-product/new">Create a data product</Button>
+          </MessageBarActions>
+        </MessageBar>
       );
     }
     if (!product) {

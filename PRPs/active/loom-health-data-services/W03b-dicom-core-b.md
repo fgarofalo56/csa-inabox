@@ -35,7 +35,7 @@ Edge: only W3-4 has a real code dependency on W02b (the W2-4 outbox relay). W3-5
 `W03a-dicom-core-a.md`, `CONTRACT-FREEZE-W2.md` (sections 2, 3, 4), `adr/ADR-004`, `adr/ADR-007`, `adr/ADR-017-viewer-ohif.md`, `AHDS-MODEL-MAP.md`, `TEST-STRATEGY.md` sections 3, 5, `CAPACITY-MODEL.md` (L3/L4 targets), `apps/loom-health-dicom-gateway/` (from W03a), the `health-tenant` provisioner/editor exemplar.
 
 ## Owns
-`apps/loom-health-dicom-gateway/src/{changefeed,tags,partitions,lifecycle}/**`; `apps/loom-health-cp/src/relay/dicom-*.ts`, `src/jobs/dicom-purge.ts`; `lib/install/provisioners/health-dicom-service.ts`; `lib/editors/health/dicom-service-editor.tsx`; `app/api/health/[tenant]/dicomweb/**`;
+`apps/loom-health-dicom-gateway/src/{changefeed,tags,partitions,lifecycle}/**`; `apps/loom-health-cp/src/relay/dicom-*.ts` (pager and gap detector only; the relay is the engine-pod sidecar, ADR-007 A1, #5892/#5893), `src/jobs/dicom-purge.ts`; `lib/install/provisioners/health-dicom-service.ts`; `lib/editors/health/dicom-service-editor.tsx`; `app/api/health/[tenant]/dicomweb/**`;
 `docs/fiab/parity/health-dicom-service.md`; `apps/loom-health-viewer/**` (build only); `tests/health/viewer-smoke.spec.ts`; `.github/workflows/health-load.yml`; `tests/health/load/dicom-*.js`.
 
 ## Must NOT touch
@@ -89,8 +89,8 @@ Append your `health-tools.ts` and item-type blocks after W02b's. Proof of done: 
 
 | Item | Status | Branch | Model | Evidence | Updated |
 |---|---|---|---|---|---|
-| W3-4 change feed + tags + partitions | todo | | sonnet | | 2026-11-14 |
-| W3-5 soft delete, retention, rehydration | todo | | sonnet | | 2026-11-14 |
-| W3-6 health-dicom-service item + editor | todo | | sonnet | | 2026-11-14 |
-| W3-7 OHIF viewer smoke | todo | | sonnet | | 2026-11-14 |
-| W3-8 load L3/L4 + per-cloud receipts | todo | | sonnet | | 2026-11-14 |
+| W3-4 change feed + tags + partitions | partial | feat/lhds-w3b-dicom-ops | sonnet | CP pager relay/dicom-change-feed.ts + tests, ports only. NOT built: relay (ADR-007 A1 = engine-pod sidecar, #5892), a DICOM outbox producer (nothing writes kind=dicom rows), tags, partitions (dcm4chee behaviour unmeasured) | 2026-12-21 |
+| W3-5 soft delete, retention, rehydration | partial | feat/lhds-w3b-dicom-ops | sonnet | jobs/dicom-purge.ts plan+run over ports, hold-aware, tests. NOT built: Blob host adapter, handler registration, delete route, 202 rehydration | 2026-12-21 |
+| W3-6 health-dicom-service item + editor | blocked | | sonnet | needs a live stamp for the G1 walk (no-vaporware) | 2026-12-21 |
+| W3-7 OHIF viewer smoke | blocked | | sonnet | needs viewer image and a live DICOMweb | 2026-12-21 |
+| W3-8 load L3/L4 + per-cloud receipts | blocked | | sonnet | needs a live stamp and a spend dispatch | 2026-12-21 |

@@ -13,11 +13,11 @@ verdict is DERIVED, not name-matched — see "How the owner column is decided".
 
 | Metric | Count |
 | --- | ---: |
-| Total routes | 1743 |
+| Total routes | 1749 |
 | Public (no session) | 60 |
 | Session-only | 617 |
 | Owner-scoped | 708 |
-| Admin | 358 |
+| Admin | 364 |
 | Unknown (generator fails) | 0 |
 | Gated (backend config) | 505 |
 | Areas | 122 |
@@ -219,6 +219,12 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `admin/api-gateway/gateways/[id]/sync/route.ts` | POST | admin |  | APIM, ARM, Cosmos |
 | `admin/api-gateway/gateways/discover/route.ts` | GET | admin |  | APIM, ARM, Azure RBAC, Cosmos |
 | `admin/api-gateway/gateways/route.ts` | GET POST | admin |  | APIM, ARM, Azure RBAC, Cosmos |
+| `admin/api-gateway/pools/[id]/apply/route.ts` | POST | admin |  | AI Foundry, Azure AI Services, Azure OpenAI, Cosmos |
+| `admin/api-gateway/pools/[id]/health/route.ts` | GET | admin |  | ARM, Cosmos, Log Analytics |
+| `admin/api-gateway/pools/[id]/plan/route.ts` | POST | admin |  | AI Foundry, Azure AI Services, Azure OpenAI, Cosmos |
+| `admin/api-gateway/pools/[id]/route.ts` | GET DELETE | admin |  | Cosmos |
+| `admin/api-gateway/pools/route.ts` | GET POST | admin |  | AI Foundry, Azure AI Services, Azure OpenAI, Cosmos |
+| `admin/api-gateway/pools/suggestions/route.ts` | GET | admin |  | Cosmos |
 | `admin/api-gateway/pricing/clouds/route.ts` | PUT | admin |  | Cosmos |
 | `admin/api-gateway/pricing/route.ts` | GET | admin |  | Cosmos |
 | `admin/api-gateway/pricing/unpriced/route.ts` | GET | admin |  | AI Foundry, Azure AI Services, Azure OpenAI, Cosmos |
@@ -235,7 +241,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `admin/brain/history/route.ts` | GET POST | admin |  | ARM, Container Apps, Cosmos, Resource Graph |
 | `admin/brain/ownership-backfill/route.ts` | GET POST | admin |  | AAS, ADX, ARM, Azure Monitor, Compute, Cosmos, Synapse |
 | `admin/brain/perform/route.ts` | GET POST | admin | ● | ADX, ARM, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics, Resource Graph, Retail Prices API |
-| `admin/brain/proposals/route.ts` | POST | admin |  | Azure Monitor, Cosmos |
+| `admin/brain/proposals/route.ts` | POST | admin |  | ARM, Azure Monitor, Container Apps, Cosmos, Resource Graph, Retail Prices API |
 | `admin/brain/synapses/route.ts` | GET | admin |  | Cosmos |
 | `admin/capacity/chargeback/route.ts` | GET | admin |  | ARM, Azure Cache for Redis, Cosmos, Cost Management |
 | `admin/capacity/cost/route.ts` | GET | admin |  | ARM, Azure Cache for Redis, Cosmos, Cost Management, Microsoft Graph |
@@ -2600,7 +2606,7 @@ silently downgrading the route.
 
 ## Backend signals (derived)
 
-483 module(s) ORIGINATE a backend label — the derivation read an
+484 module(s) ORIGINATE a backend label — the derivation read an
 Azure identifier out of them. Every other route/module below inherits through the
 call graph. Nothing in this section is a Loom module name someone typed: the
 modules are derived, and only the Microsoft-owned identifier vocabulary is seeded.
@@ -2843,6 +2849,7 @@ caps the NUMBER of cuts at three; it does not bound what one cut can hide.
 | `apps/fiab-console/app/admin/scaling/page.tsx` | AML |
 | `apps/fiab-console/app/api/adf/factories/create/route.ts` | ADF |
 | `apps/fiab-console/app/api/admin/api-gateway/endpoints/_deps.ts` | Cosmos |
+| `apps/fiab-console/app/api/admin/api-gateway/pools/_deps.ts` | Cosmos |
 | `apps/fiab-console/app/api/admin/audit-logs/route.ts` | Cosmos |
 | `apps/fiab-console/app/api/admin/brain/_lib/arg-collect.ts` | Container Apps, Resource Graph |
 | `apps/fiab-console/app/api/admin/brain/_lib/cost-model.ts` | Retail Prices API |
