@@ -29,13 +29,14 @@
  *
  * THE COMMENT TRAP IS REAL HERE, NOT HYPOTHETICAL
  *
- *   Three workflows in this tree mention `--no-logs` ONLY inside comments —
- *   console-bluegreen-roll.yml, gov-console-roll.yml and loom-guardrails.yml.
+ *   Two workflows in this tree mention `--no-logs` ONLY inside comments —
+ *   gov-console-roll.yml and loom-guardrails.yml (a third, console-bluegreen-roll.yml,
+ *   was retired 2026-12-21).
  *   gov-console-roll's two mentions are the sentence "the `--no-logs` opt-out is
  *   gone", i.e. the exact opposite of the defect. A matcher written as
- *   `src.includes('--no-logs')` reports a population of 12 and flags three
+ *   `src.includes('--no-logs')` reports a population of 11 and flags two
  *   compliant files; the comment-stripped matcher reports 9 and flags none of
- *   them. Those three files are kept as LIVE negative controls below rather than
+ *   them. Those two files are kept as LIVE negative controls below rather than
  *   as fixtures, because a fixture cannot rot the way the tree can.
  *
  * CRLF
@@ -1499,10 +1500,10 @@ test('#3416 RATCHET — no NEW suppressed-log build lane may ship without a log 
 });
 
 test('#3416 SELF-DEFENCE — the matcher ignores comment-only mentions (live in-tree controls)', () => {
-  // These three files mention `--no-logs` and are NOT part of the population.
+  // These two files mention `--no-logs` and are NOT part of the population.
   // gov-console-roll's mentions are the sentence "the `--no-logs` opt-out is
   // gone" — a naive src.includes() would flag the file that FIXED this defect.
-  const controls = ['console-bluegreen-roll.yml', 'gov-console-roll.yml', 'loom-guardrails.yml'];
+  const controls = ['gov-console-roll.yml', 'loom-guardrails.yml'];
   for (const f of controls) {
     const src = readWorkflow(f);
     assert.ok(/--no-logs\b/.test(src), `${f} no longer mentions --no-logs at all; pick a different negative control rather than deleting this assertion`);

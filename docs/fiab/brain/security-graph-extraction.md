@@ -403,7 +403,7 @@ UTC date taken with `date -u` at build time. That file is never committed, and
 `build-date.ts#readImageBuildDate` reads it at runtime. Every console image
 path builds that `Dockerfile`: `build-fiab-images-acr-tasks.yml`,
 `build-fiab-images.yml`, `full-app-deploy-commercial.yml`,
-`console-bluegreen-roll.yml`, `gov-build-images.yml`, `gov-console-roll.yml` and
+`gov-build-images.yml`, `gov-console-roll.yml` and
 `publish-ghcr-images.yml`. So the date reaches Commercial and Gov images alike,
 with no workflow change. In Gov the console cannot reach GitHub, so this date is
 the runtime's only staleness signal for the `.github/**` and `scripts/**` half
