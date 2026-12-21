@@ -88,7 +88,7 @@ Do W2-4 first so W03b can start. Confirm W02a is merged and the stamp is live (W
 
 | Item | Status | Branch | Model | Evidence | Updated |
 |---|---|---|---|---|---|
-| W2-4 outbox + relay + change feed | todo | | sonnet | | 2026-11-14 |
-| W2-6 curated search + reindex gate | todo | | sonnet | | 2026-11-14 |
+| W2-4 outbox + relay + change feed | partial | feat/lhds-w2b-fhir-ops | sonnet | code + unit tests; engine registration, PG/Event Hubs adapters, feed route NOT done | 2026-11-14 |
+| W2-6 curated search + reindex gate | partial | feat/lhds-w2b-fhir-ops | sonnet | search-params.json + reindex handler; cohort test, gate, host adapter NOT done | 2026-11-14 |
 | W2-7 health-fhir-service item + editor | todo | | sonnet | | 2026-11-14 |
 | W2-8 conformance (Inferno, validator) | todo | | sonnet | | 2026-11-14 |
