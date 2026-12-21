@@ -154,6 +154,7 @@ const useStyles = makeStyles({
   graphCanvas: { position: 'relative' },
   graphNode: { position: 'absolute' },
   tile: {
+    margin: tokens.spacingVerticalNone,
     display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalXXS, minWidth: 0,
     padding: tokens.spacingHorizontalXS, borderRadius: tokens.borderRadiusMedium,
     border: `1px solid ${tokens.colorNeutralStroke2}`, backgroundColor: tokens.colorNeutralBackground1,
@@ -239,7 +240,7 @@ export function GalleryWidget({ widget, columns, rows }: { widget: SlateWidgetDe
     <div>
       <TileGrid minTileWidth={120}>
         {g.items.map((it, i) => (
-          <figure key={i} className={s.tile} style={{ margin: 0 }}>
+          <figure key={i} className={s.tile}>
             <img className={s.img} src={it.url} alt={it.caption || `Image ${i + 1}`} loading="lazy" referrerPolicy="no-referrer" />
             {it.caption && <Caption1 className={s.caption} title={it.caption}>{it.caption}</Caption1>}
           </figure>
