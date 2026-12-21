@@ -116,6 +116,13 @@ python -m apps.copilot.evals gate \
   --max-latency-p95-regression-pct 10
 ```
 
+Latency rule (#4386): the P95 comparison is a percentage, so it is only
+meaningful against a baseline that is itself a latency measurement. A baseline
+P95 below `min_latency_baseline` (default 1.0, in the report's unit) is not
+compared; the gate output carries a `Note: latency_p95 not compared` line
+instead of a verdict. The committed offline baseline sits in that range, so
+the latency term does not fire on it. Score regressions are unaffected.
+
 Exit codes:
 
 * `0` — no regression

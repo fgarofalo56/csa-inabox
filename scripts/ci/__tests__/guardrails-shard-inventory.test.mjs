@@ -88,7 +88,7 @@ test('no guard step runs in two shards, and every shard starts with the same Che
   assert.deepEqual(doubled, [], `guard step(s) run in more than one shard: ${doubled.join(' | ')}`);
   for (const id of SHARDS) {
     const keys = ROWS.filter((r) => r.shard === id).map((r) => r.key);
-    assert.deepEqual(keys.slice(0, 2), MANIFEST.setupKeys, `${id} does not start with the shared Checkout + Set up Node.js 20`);
+    assert.deepEqual(keys.slice(0, 2), MANIFEST.setupKeys, `${id} does not start with the shared Checkout + Set up Node.js 22`);
     const extraUses = (AFTER.jobs[id]?.steps ?? []).slice(2).filter((s) => s.uses != null).map(label);
     assert.deepEqual(extraUses, [], `${id} adds uses: step(s)`);
   }
