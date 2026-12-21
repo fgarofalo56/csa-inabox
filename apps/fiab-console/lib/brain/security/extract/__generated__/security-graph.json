@@ -18929,7 +18929,7 @@
             "declaredSinkCount": 2,
             "sinks": [
               {
-                "id": "stdout:bracket:141",
+                "id": "stdout:bracket:142",
                 "surface": "stdout",
                 "accessPath": "bracket",
                 "wholeExpressionBounded": false,
@@ -18939,7 +18939,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "inherited-fd:spawn-stdio:220",
+                "id": "inherited-fd:spawn-stdio:221",
                 "surface": "inherited-fd",
                 "accessPath": "spawn-stdio",
                 "wholeExpressionBounded": false,

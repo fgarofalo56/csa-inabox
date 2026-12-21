@@ -6,6 +6,26 @@
 #
 # Anything added here has been reviewed and is explicitly NOT a secret.
 # Real leaks must still be rotated and removed from history.
+#
+# #4525 / #4508 record (measured with gitleaks 8.30.1 locally; CI pins 8.21.2,
+# so counts are from a different version than the gate that enforces them).
+# Every `allowlist.regexes` entry is anchored `^...$`; the anchoring test is
+# scripts/ci/__tests__/gitleaks-allowlist-anchoring.test.mjs.
+#
+# `allowlist.paths` is a global exemption: a real credential committed under an
+# exempt path is NOT reported (gitleaks 8.21.2 has no per-rule path allowlist in
+# the global block). Measured by removing each entry in turn (working tree, 15349
+# tracked files; `--no-git`):
+#   rbac-matrix.json (1 file)            1 new finding   KEEP
+#   docs/migrations/*.md (267 files)     1 new finding   KEEP
+#   docs/javascripts/app-insights.js     1 new finding   KEEP
+#   connector-catalog.ts (1 file)        1 new finding   KEEP
+#   scripts/monitor/*.ipynb (3 files)    0 new in working tree, 34 in CI full history (8.21.2)  KEEP
+#   csa-loom-post-deploy-bootstrap.yml   0 new findings  REMOVED (full history also 0)
+#   apps/fiab-console tests (2244/2280)  0 new findings  KEPT pending operator decision
+#   docs/fiab/parity/*.md (502 files)    0 new findings  KEPT pending operator decision
+# Entries covering more than 100 files are not removed without the operator's
+# confirmation (they exempt ~19 percent of tracked files from scanning).
 
 [extend]
 # Start from the built-in ruleset.
@@ -26,36 +46,36 @@ regexes = [
     # https://learn.microsoft.com/azure/role-based-access-control/built-in-roles
     # Specific roles used in this repo's Bicep (KV Secrets User, AOAI User,
     # Storage Blob Data Reader/Contributor, Search Index Data Reader, etc.)
-    '''4633458b-17de-408a-b874-0445c86b69e6''',  # Key Vault Secrets User
-    '''00482a5a-887f-4fb3-b363-3b7fe8e74483''',  # Key Vault Administrator
-    '''b86a8fe4-44ce-4948-aee5-eccb2c155cd7''',  # Key Vault Secrets Officer
-    '''5e0bd9bd-7b93-4f28-af87-19fc36ad61bd''',  # Cognitive Services OpenAI User
-    '''a001fd3d-188f-4b5d-821b-7da978bf7442''',  # Cognitive Services OpenAI Contributor
-    '''ba92f5b4-2d11-453d-a403-e96b0029c9fe''',  # Storage Blob Data Contributor
-    '''2a2b9908-6ea1-4ae2-8e65-a410df84e7d1''',  # Storage Blob Data Reader
-    '''b24988ac-6180-42a0-ab88-20f7382dd24c''',  # Contributor
-    '''8ebe5a00-799e-43f5-a45b-b3b502350a71''',  # Search Index Data Reader
-    '''1407120a-92aa-4202-b7e9-c0e197c71c8f''',  # Search Index Data Contributor
-    '''5bd9cd88-fe45-4216-938b-f97437e15450''',  # DocumentDB Account Contributor (Cosmos keys)
-    '''312a565d-c81f-4fd8-895a-4e21e48d571c''',  # API Management Service Contributor
-    '''87a39d53-fc1b-424a-814c-f7e04687dc9e''',  # Logic App Contributor
-    '''673868aa-7521-48a0-acc6-0f60742d39f5''',  # Data Factory Contributor
+    '''^4633458b-17de-408a-b874-0445c86b69e6$''',  # Key Vault Secrets User
+    '''^00482a5a-887f-4fb3-b363-3b7fe8e74483$''',  # Key Vault Administrator
+    '''^b86a8fe4-44ce-4948-aee5-eccb2c155cd7\.?$''',  # Key Vault Secrets Officer (optional trailing period: keyvault.bicep:136 comment prose)
+    '''^5e0bd9bd-7b93-4f28-af87-19fc36ad61bd$''',  # Cognitive Services OpenAI User
+    '''^a001fd3d-188f-4b5d-821b-7da978bf7442$''',  # Cognitive Services OpenAI Contributor
+    '''^ba92f5b4-2d11-453d-a403-e96b0029c9fe$''',  # Storage Blob Data Contributor
+    '''^2a2b9908-6ea1-4ae2-8e65-a410df84e7d1$''',  # Storage Blob Data Reader
+    '''^b24988ac-6180-42a0-ab88-20f7382dd24c$''',  # Contributor
+    '''^8ebe5a00-799e-43f5-a45b-b3b502350a71$''',  # Search Index Data Reader
+    '''^1407120a-92aa-4202-b7e9-c0e197c71c8f$''',  # Search Index Data Contributor
+    '''^5bd9cd88-fe45-4216-938b-f97437e15450$''',  # DocumentDB Account Contributor (Cosmos keys)
+    '''^312a565d-c81f-4fd8-895a-4e21e48d571c$''',  # API Management Service Contributor
+    '''^87a39d53-fc1b-424a-814c-f7e04687dc9e$''',  # Logic App Contributor
+    '''^673868aa-7521-48a0-acc6-0f60742d39f5$''',  # Data Factory Contributor
 
     # Fake/example values (tests, parity docs, code defaults) that trip the
     # generic-api-key entropy heuristic but are NON-secret identifiers:
-    '''0{8}-0{4}-0{4}-0{4}-0{12}''',                          # all-zeros example subscription/tenant GUID
-    '''[a-z]+-csa-loom-[a-z0-9]+''',                          # CSA Loom Azure resource names (apim-csa-loom-eastus2)
-    '''(syn|adf|dbx|kv|st|cosmos|fd|acr|loom)-?loom[a-z0-9-]*-[a-z0-9]+''',  # other Loom resource-name shapes
+    '''^0{8}-0{4}-0{4}-0{4}-0{12}$''',                          # all-zeros example subscription/tenant GUID
+    '''^[a-z]+-csa-loom-[a-z0-9]+$''',                          # CSA Loom Azure resource names (apim-csa-loom-eastus2)
+    '''^(syn|adf|dbx|kv|st|cosmos|fd|acr|loom)-?loom[a-z0-9-]*-[a-z0-9]+$''',  # other Loom resource-name shapes
 
     # Container Apps secretRef values in udf-runtime.bicep name a CA/KV secret
     # (APP_PY_B64 -> secretRef 'app-py-b64', etc.) — a reference to a secret BY
     # NAME, never a secret value. Trips the generic-api-key entropy heuristic.
-    '''(app-py|fabric-funcs|default-src)-b64''',
+    '''^(app-py|fabric-funcs|default-src)-b64$''',
 
     # localStorage KEY NAME for left-nav collapse state (NAV_COLLAPSE_LS_KEY in
     # apps/fiab-console/lib/components/nav-collapse.tsx). A client-side storage
     # key string, never a credential; trips the generic-api-key entropy heuristic.
-    '''loom\.nav\.sections\.collapsed\.v1''',
+    '''^loom\.nav\.sections\.collapsed\.v1$''',
 
     # #4498 redaction fixtures. `scripts/ci/redact-secrets.mjs` strips SAS `sig=`
     # and `AccountKey=` values out of the surfaces that publish a remote error —
@@ -161,6 +181,8 @@ paths = [
     # fingerprint of the auth token used for a request — it is one-way
     # and cannot be reversed back into a credential.  Published by Azure
     # Storage diagnostics, not a secret.
+    # (#4508: removal was tried and reverted; CI history scan reported 34
+    # generic-api-key findings in scripts/monitor/StorageLogging.ipynb.)
     '''scripts/monitor/.*\.ipynb''',
 
     # Migration documentation contains code examples with placeholder
@@ -178,13 +200,6 @@ paths = [
     # cap bounds cost; if someone abuses the key they pollute our
     # telemetry, not steal data.
     '''docs/javascripts/app-insights\.js''',
-
-    # CSA Loom one-shot bootstrap workflow — references public Azure
-    # resource names (APIM_NAME, SYNAPSE_WS, DBX_WS, UAMI principal id,
-    # workspace IDs). These are not secrets; they are tenant-visible
-    # resource identifiers. Real credentials are pulled via
-    # ${{ secrets.AZURE_CLIENT_SECRET }} GitHub Actions secret.
-    '''\.github/workflows/csa-loom-post-deploy-bootstrap\.yml''',
 
     # Vitest/Jest backend contract tests set FAKE Azure resource *names* and
     # zero/example GUIDs (e.g. LOOM_APIM_NAME='apim-csa-loom-eastus2',

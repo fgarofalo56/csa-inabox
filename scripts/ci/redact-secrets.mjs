@@ -41,7 +41,7 @@
  * @returns {string} the same text with known credential shapes replaced
  */
 export function redactSecrets(value) {
-  return String(value ?? '')
+  const out = String(value ?? '')
     // SAS signatures, storage/service-bus keys, and query-string passwords.
     // Bounded by the separators that end a query param or a connection-string
     // segment, so only the VALUE is eaten and the key name survives.
@@ -71,8 +71,53 @@ export function redactSecrets(value) {
     // would cost diagnosis and buy nothing.
     .replace(/(?<![A-Za-z0-9_])(code=)[A-Za-z0-9._~+/=-]{20,}/gi, '$1[redacted]')
     .replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi, '$1[redacted]')
-    // A JWT in any position, including one not introduced by `Bearer`.
-    .replace(/eyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]*/g, '[redacted-jwt]');
+    ;
+  // A JWT in any position, including one not introduced by `Bearer`. Runs LAST,
+  // as the regex it replaced did, so no caller sees a different rule order.
+  return redactJwts(out);
+}
+
+const B64URL = /[A-Za-z0-9_-]/;
+
+/** Index of the first non-base64url character at or after `from`. */
+function runEnd(text, from) {
+  let i = from;
+  while (i < text.length && B64URL.test(text[i])) i++;
+  return i;
+}
+
+/**
+ * Replace each JWT with `[redacted-jwt]`. Matches exactly what the earlier
+ * regex `eyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]*` matched, in
+ * LINEAR time (#4515).
+ *
+ * WHY NOT THE REGEX. Every `eyJ` start re-scanned the whole base64url run that
+ * follows it, so `eyJ` repeated n times cost O(n^2): about 11 s at 128 KB
+ * (measured). A failed attempt here skips to the end of the run it already
+ * scanned, because any later `eyJ` inside that run hits the same dead end: the
+ * segment that failed does not depend on where in the run the start was.
+ */
+function redactJwts(text) {
+  let out = '';
+  let copied = 0;
+  let pos = 0;
+  for (;;) {
+    const start = text.indexOf('eyJ', pos);
+    if (start === -1) break;
+    const e1 = runEnd(text, start + 3);
+    if (e1 - (start + 3) >= 6 && text[e1] === '.') {
+      const e2 = runEnd(text, e1 + 1);
+      if (e2 - (e1 + 1) >= 6 && text[e2] === '.') {
+        const end = runEnd(text, e2 + 1);
+        out += text.slice(copied, start) + '[redacted-jwt]';
+        copied = end;
+        pos = end;
+        continue;
+      }
+    }
+    pos = Math.max(e1, start + 3);
+  }
+  return out + text.slice(copied);
 }
 
 export default redactSecrets;
