@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 /**
  * synthetic-tenant.mjs -- the ONE definition of "a synthetic tenant id" for the LHDS
- * tooling (#5629). Four families mint tenant ids, each `<prefix><12 digits>`:
+ * tooling (#5629). Five families mint tenant ids, each `<prefix><12 digits>`:
  *   g1-          the G1 gate tenants
  *   fc-a- fc-b-  the FHIR CRUD probe  (.github/workflows/lhds-fhir-crud-probe.yml)
  *   dc-a- dc-b-  the DICOM probe      (.github/workflows/lhds-dicom-probe.yml)
+ *   ms-a- ms-b-  the LHDS measurement session (same workflow, mode=measure; writes scratch triggers and blob tiers, so only on these)
  *   ep-a- ep-b-  the edge probe       (.github/workflows/lhds-edge-probe.yml, #5691)
  * The prefix LIST lives in apps/loom-health-cp/src/jobs/synthetic-tenant-prefixes.json, shared
  * with the control plane, which gives these tenants the cheaper 2048-bit keys on Commercial

@@ -10,6 +10,8 @@
  *                                   the archive's datasource evidence; then the runner (in-VNet, Entra login) lists the pixel container.
  *            --mode kill_criterion  an in-cluster Job STOWs continuously for >= 200 min (ADR-002 W3 kill criterion); this process refreshes the
  *                                   Job's bearer token, then collects attempts/failures, archive restarts and refresher evidence.
+ *            --mode measure        the LHDS measurement session (plan Q1-Q7, ADR-007 A2): hands over to lhds-measure-run.mjs (synthetic ms- tenants only;
+ *                                  see docs/fiab/health/lhds-measurement-session.md). Exit 0 all ANSWERED, 2 some UNKNOWN/PARTIAL, 1 runner or cleanup failed.
  *   cleanup  delegates to the CRUD probe's phaseCleanup (disable clients, tenant.destroy, then the engines' teardown).
  *
  * Exit 0 pass, 1 defect, 2 unmeasured (deploy-integrity R7: a claim is made only for what was established).
@@ -47,9 +49,9 @@ export const refresherName = (t) => `dcm-${t}-ref`;
 export const gatewayBase = (t) => `http://${gatewayName(t)}.${NAMESPACE}.svc.cluster.local:${GATEWAY_PORT}/${t}/dicomweb/v1`;
 export const archivePodSelector = (t) => `app=${archiveName(t)},loom.health/tenant=${t}`;
 
-const mkSay = (deps) => { const out = deps.out ?? ((s) => console.log(s)); return (s) => out(`lhds-dicom-probe: ${s}`); };
+export const mkSay = (deps) => { const out = deps.out ?? ((s) => console.log(s)); return (s) => out(`lhds-dicom-probe: ${s}`); };
 const errText = (r) => r.status === 'network-error' ? `network-error ${r.code}` : `HTTP ${r.status} ${redact(r.json?.error?.code ?? '-', 60)}: ${redact(r.json?.error?.message ?? '(no body)', 200)}`;
-const api = (c, deps, method, path, body) => cpCall(deps, method, `${new URL(c.cpUrl).origin}${path}`, { body, bearer: c.cpToken });
+export const api = (c, deps, method, path, body) => cpCall(deps, method, `${new URL(c.cpUrl).origin}${path}`, { body, bearer: c.cpToken });
 
 export function parseArgs(argv, env) {
   const a = {};
@@ -60,6 +62,7 @@ export function parseArgs(argv, env) {
     cpAudience: pick('cp-audience'), publicBase: pick('public-base'), blobGrantNote: pick('blob-grant-note'), ownedFile: pick('owned-file'), outputsFile: pick('outputs-file'), timeoutS: Number.parseInt(pick('timeout-s', '1500'), 10), issuerPath: pick('issuer-path', '/auth'),
     aksRg: pick('aks-rg'), aksName: pick('aks-name'), aksSub: pick('aks-subscription'), engineJobA: pick('engine-job-a'), engineJobB: pick('engine-job-b'),
     durationMin: Number.parseInt(pick('duration-min', String(MIN_DURATION_MIN)), 10), retryS: Number.parseInt(pick('retry-s', '300'), 10),
+    measureBudgetMin: Number.parseInt(pick('measure-budget-min', '45'), 10), questions: pick('questions', 'q1,q2,q3,q4,q5,q6,q7'), demoTenant: pick('demo-tenant', 'demo-loom-hea-ab3844'), resultsDir: pick('results-dir'),
     partition: 'probe-site',
     cpToken: String(env.LHDS_CP_TOKEN ?? '').replace(/[\r\n]/g, ''),
   };
@@ -67,7 +70,9 @@ export function parseArgs(argv, env) {
 
 export function validate(c) {
   if (!['create', 'probe', 'cleanup'].includes(c.phase)) return 'phase must be create, probe or cleanup';
-  if (!['receipt', 'kill_criterion'].includes(c.mode)) return 'mode must be receipt or kill_criterion';
+  if (!['receipt', 'kill_criterion', 'measure'].includes(c.mode)) return 'mode must be receipt, kill_criterion or measure';
+  // measure writes (triggers, blob tier, rejects, deletes): only on synthetic ms-* tenants this run creates, never on a name that could be a real tenant.
+  if (c.mode === 'measure' && !(/^ms-a-\d{12}$/.test(c.a) && /^ms-b-\d{12}$/.test(c.b))) return 'mode measure needs synthetic tenants named ms-a-<yyyymmddhhmm> and ms-b-<yyyymmddhhmm>';
   if (!c.cpToken) return 'no control-plane bearer token (set env LHDS_CP_TOKEN)';
   if (!SLUG_RE.test(c.a) || !SLUG_RE.test(c.b) || c.a === c.b) return 'tenant-a and tenant-b must be distinct slugs matching ^[a-z0-9][a-z0-9-]{1,19}$';
   if (!/^[a-z0-9]{1,20}$/.test(c.stamp)) return 'stamp must match ^[a-z0-9]{1,20}$';
@@ -78,6 +83,11 @@ export function validate(c) {
     if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$/.test(c.aksName)) return 'aks-name is required (the stamp AKS cluster)';
     if (c.aksSub && !GUID_RE.test(c.aksSub)) return 'aks-subscription must be a GUID when given';
     if (!JOB_ID_RE.test(c.engineJobA)) return 'engine-job-a must be the dicom-tenant.ensure-engine job id from the create phase';
+    if (c.mode === 'measure') {
+      if (!Number.isInteger(c.measureBudgetMin) || c.measureBudgetMin < 5 || c.measureBudgetMin > 120) return 'measure-budget-min must be 5-120';
+      if (!/^q[1-7](,q[1-7])*$/.test(c.questions)) return 'questions must be a comma list of q1..q7';
+      if (!/^[a-z0-9][a-z0-9-]{1,40}$/.test(c.demoTenant)) return 'demo-tenant must be a tenant slug';
+    }
     if (c.mode === 'kill_criterion' && (!Number.isInteger(c.durationMin) || c.durationMin < MIN_DURATION_MIN || c.durationMin > MAX_DURATION_MIN)) {
       return `duration-min must be ${MIN_DURATION_MIN}-${MAX_DURATION_MIN} (two ${TOKEN_LIFE_S / 60}-minute expiries need at least ${REQUIRED_EXPIRIES * TOKEN_LIFE_S / 60} minutes of load)`;
     }
@@ -95,7 +105,7 @@ function writeOutputs(c, say, kv) {
 
 // ---- synthetic DICOM (no PHI) ------------------------------------------------------------------------------------------
 
-const SOP_PREFIX = '1.2.826.0.1.3680043.10.5555.'; // 28 chars; + 20 digits = 48 chars, even, < 64
+export const SOP_PREFIX = '1.2.826.0.1.3680043.10.5555.'; // 28 chars; + 20 digits = 48 chars, even, < 64
 export const SOP_UID_LEN = 48;
 /**
  * The probe's SOP Instance UID: prefix + a 20-digit last component. A DICOM UID component never has a leading zero, and the gateway's route grammar rejects
@@ -103,7 +113,7 @@ export const SOP_UID_LEN = 48;
  */
 export const sopUid = (nowMs) => `${SOP_PREFIX}1${String(nowMs).padStart(19, '0')}`;
 const evenPad = (buf, pad) => (buf.length % 2 === 0 ? buf : Buffer.concat([buf, Buffer.from([pad])]));
-function el(group, elem, vr, value) {
+export function el(group, elem, vr, value) {
   const v = Buffer.isBuffer(value) ? value : Buffer.from(String(value), 'latin1');
   const val = evenPad(v, vr === 'UI' ? 0x00 : vr === 'OB' ? 0x00 : 0x20);
   const tag = Buffer.alloc(4); tag.writeUInt16LE(group, 0); tag.writeUInt16LE(elem, 2);
@@ -111,8 +121,8 @@ function el(group, elem, vr, value) {
   const len = Buffer.alloc(2); len.writeUInt16LE(val.length, 0);
   return Buffer.concat([tag, Buffer.from(vr, 'latin1'), len, val]);
 }
-const us = (n) => { const b = Buffer.alloc(2); b.writeUInt16LE(n, 0); return b; };
-const SOP_CLASS = '1.2.840.10008.5.1.4.1.1.7'; // Secondary Capture Image Storage
+export const us = (n) => { const b = Buffer.alloc(2); b.writeUInt16LE(n, 0); return b; };
+export const SOP_CLASS = '1.2.840.10008.5.1.4.1.1.7'; // Secondary Capture Image Storage
 
 /** A tiny valid Part-10 instance (explicit VR little endian, 2x2 8-bit). UIDs are inserted verbatim; all are ASCII with no PHI. */
 export function buildDicom({ study, series, sop, date }) {
@@ -291,9 +301,14 @@ export const BLOB_NAME_RE = /^[A-Za-z0-9._/-]{1,200}$/;
  * The pod lists container pixel with the tenant's own Entra identity: no shared key, no public endpoint, nothing on the CI runner. Prints strict
  * `PROBE blob` lines only.
  */
-export function renderBlobListScript({ tenantA, sop }) {
+export function renderBlobListScript({ tenantA, sop, tries, pause, meta, prefix }) {
   if (!SLUG_RE.test(tenantA)) throw new Error('renderBlobListScript: tenantA is not a tenant slug');
   if (!UID_RE.test(sop)) throw new Error('renderBlobListScript: sop is not a UID');
+  // Measurement-session options (lhds-measure-run.mjs). All undefined = the receipt's script, byte for byte in the Job spec.
+  if (tries !== undefined && (!Number.isInteger(tries) || tries < 1 || tries > 20)) throw new Error('renderBlobListScript: tries must be 1-20');
+  if (pause !== undefined && (!Number.isInteger(pause) || pause < 0 || pause > 60)) throw new Error('renderBlobListScript: pause must be 0-60');
+  if (prefix !== undefined && !BLOB_NAME_RE.test(prefix)) throw new Error('renderBlobListScript: prefix has characters outside the blob name set');
+  const extraEnv = `${tries === undefined ? '' : `            - { name: LIST_TRIES, value: '${tries}' }\n`}${pause === undefined ? '' : `            - { name: LIST_PAUSE, value: '${pause}' }\n`}${meta ? "            - { name: LIST_META, value: '1' }\n" : ''}`;
   return `#!/bin/sh
 set -u
 NS='${NAMESPACE}'
@@ -340,9 +355,9 @@ spec:
             - { name: LOOM_STORAGE_SCOPE_ENC, value: '${encodeURIComponent('https://storage.azure.com/.default')}' }
             - { name: ENDPOINT, value: '$EP' }
             - { name: CONTAINER, value: '${PIXEL_CONTAINER}' }
-            - { name: PREFIX, value: '$T/' }
+            - { name: PREFIX, value: '${prefix ?? '$T/'}' }
             - { name: SOP, value: '$SOP' }
-          securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: ['ALL'] }, readOnlyRootFilesystem: true }
+${extraEnv}          securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: ['ALL'] }, readOnlyRootFilesystem: true }
           resources: { requests: { cpu: 20m, memory: 32Mi }, limits: { memory: 64Mi } }
           volumeMounts: [ { name: tpl, mountPath: /tpl }, { name: tmp, mountPath: /tmp } ]
       volumes:
@@ -387,6 +402,8 @@ while [ "$i" -lt "$TRIES" ]; do
     if grep -q "$SOP" "$W/names" || [ "$i" -ge "$TRIES" ]; then
       while IFS= read -r nm || [ -n "$nm" ]; do echo "BLOB name=$nm"; done < "$W/names"
       echo "BLOB listed=$(wc -l < "$W/names" | tr -d ' ')"
+      # Measurement session only (LIST_META=1): each blob's Creation-Time, so the runner can order the blob write against the archive's row timestamp.
+      if [ "\${LIST_META:-0}" = 1 ]; then tr '<' '\\n' < "$W/list.xml" | while IFS= read -r l; do case "$l" in Name\\>*) cur=\${l#Name>} ;; Creation-Time\\>*) echo "BLOB meta=$cur|\${l#Creation-Time>}" ;; esac; done | head -n 300; fi
       # Evidence for a non-match: the first 300 bytes of the List Blobs response (names, never a token) reduced to a safe charset on one line.
       if ! grep -q "$SOP" "$W/names"; then echo "BLOB resp=$(head -c 300 "$W/list.xml" | tr '\\r\\n' '||' | tr -c 'A-Za-z0-9 .,:_/={}|"<>[-' '_')"; fi
       exit 0
@@ -403,7 +420,7 @@ const RECEIPT_LINE = /^PROBE step=(ds_count|stow|qido_a|x_qido|x_study|notok|wad
 const WADO_LINE = /^PROBE step=wado status=(\d{3}) bytes=(\d{1,12}|none) sha_crlf=([0-9a-f]{64}|none) sha_nocrlf=([0-9a-f]{64}|none) sha_whole=([0-9a-f]{64}|none)$/;
 const TARGET_LINE = /^PROBE wado_target src=(retrieve_url|constructed) same_as_sent=(yes|no) path=(studies\/[0-9.]{1,64}\/series\/[0-9.]{1,64}\/instances\/[0-9.]{1,64})$/;
 const EVID_LINE = /^PROBE evid (stow_body|wado_body|wado_hdr)=([A-Za-z0-9 .,:_/={}|"[-]{0,1100})$/;
-const BLOB_LINE = /^PROBE blob (?:name=([A-Za-z0-9._/-]{1,200})|listed=(\d{1,6})|error=([a-z0-9_]{1,60})|note=([a-z0-9_]{1,60})|attempt=\d{1,2} http=(\d{3}|none)|resp=([A-Za-z0-9 .,:_/={}|"<>[-]{0,320}))$/;
+const BLOB_LINE = /^PROBE blob (?:name=([A-Za-z0-9._/-]{1,200})|listed=(\d{1,6})|error=([a-z0-9_]{1,60})|note=([a-z0-9_]{1,60})|attempt=\d{1,2} http=(\d{3}|none)|resp=([A-Za-z0-9 .,:_/={}|"<>[-]{0,320})|meta=([A-Za-z0-9._/-]{1,200})\|([A-Za-z0-9 ,:]{1,40}))$/;
 const TOOL_LINE = /^PROBE tool (sha256sum|head|tail|wc|kubectl|base64|od)=(yes|no)$/;
 const DUMP_LINE = /^PROBE wado_dump (?:format=(b64|hex) bytes=(\d{1,7})|skipped=([a-z_]{1,24})(?: bytes=(\d{1,12}))?)$/;
 const B64_LINE = /^PROBE wado_b64 ([A-Za-z0-9+/=]{1,200})$/;
@@ -412,7 +429,7 @@ const DSLOG_LINE = /^PROBE dslog (?:matched=(\d{1,9})|unreadable=(no_kubectl|for
 
 /** Step results from a pod's log text. The LAST line per step wins; nothing that is not a PROBE line is read or echoed. */
 export function parseReceiptLogs(text) {
-  const steps = {}; const tools = {}; let dslog; let tries = 0; let target; const evid = {}; const blob = { names: [], unparsed: [] };
+  const steps = {}; const tools = {}; let dslog; let tries = 0; let target; const evid = {}; const blob = { names: [], unparsed: [], meta: [] };
   let dump; const dumpParts = [];
   for (const raw of String(text ?? '').split(/\r?\n/)) {
     const line = raw.trim();
@@ -432,6 +449,7 @@ export function parseReceiptLogs(text) {
       if (m[1] !== undefined) blob.names.push(m[1]); else if (m[2] !== undefined) blob.listed = Number(m[2]); else if (m[3] !== undefined) blob.error = m[3]; else if (m[4] !== undefined) blob.note = m[4];
       else if (m[5] !== undefined) blob.http = m[5];
       else if (m[6] !== undefined) blob.resp = m[6];
+      else if (m[7] !== undefined) blob.meta.push({ name: m[7], created: m[8] });
     } else if ((m = TOOL_LINE.exec(line))) tools[m[1]] = m[2] === 'yes';
     else if ((m = DSLOG_LINE.exec(line))) dslog = m[1] !== undefined ? { matched: Number(m[1]) } : { unreadable: m[2] };
     else if (/^PROBE step=ds_try n=\d+ status=\d{3}$/.test(line)) tries += 1;
@@ -1028,7 +1046,7 @@ export function judgeKill({ fin, before, crons, reloads = [], nodeEvents = [], l
  * One `az aks command invoke` with `files` attached by name (cwd = dir). Follows a non-terminal answer with `az aks command result` (az stops
  * waiting at about 300 s). Returns { ok, logs, podExit, note }: never raw az output.
  */
-async function aksRun(c, deps, dir, command, files, secrets) {
+export async function aksRun(c, deps, dir, command, files, secrets) {
   const exec = deps.exec ?? defaultExec;
   const sleep = deps.sleep ?? ((ms) => new Promise((res) => setTimeout(res, ms)));
   const base = ['-g', c.aksRg, '-n', c.aksName, ...(c.aksSub ? ['--subscription', c.aksSub] : [])];
@@ -1094,9 +1112,11 @@ async function chainedDicomJob(c, deps, say, tj) {
 }
 
 export const BLOB_READER_ROLE = 'Storage Blob Data Reader';
+/** mode=measure only: Q4 sets the blob tier of ONE synthetic blob, a data-plane write. Scoped to the synthetic account, deleted with it at tenant.destroy. */
+export const BLOB_CONTRIBUTOR_ROLE = 'Storage Blob Data Contributor';
 
 /** `az role assignment create` for the signed-in service principal (app id in `--assignee`; `--assignee-principal-type` is valid ONLY beside `--assignee-object-id`, and pairing it with `--assignee` was the usage error of run 47909696490) on one storage account. Never ok on a failure: { ok:false, note:<az error> }. */
-export async function grantBlobReader(c, deps, account) {
+export async function grantBlobReader(c, deps, account, role = BLOB_READER_ROLE) {
   const exec = deps.exec ?? defaultExec;
   const sub = c.aksSub ? ['--subscription', c.aksSub] : [];
   const who = await exec('az', ['account', 'show', '--query', 'user.name', '-o', 'tsv'], {});
@@ -1107,7 +1127,7 @@ export async function grantBlobReader(c, deps, account) {
   if (found.code !== 0 || !/^\/subscriptions\/[^/]+\/resourceGroups\/[^/]+\/providers\/Microsoft\.Storage\/storageAccounts\/[a-z0-9]{3,24}$/i.test(scope)) {
     return { ok: false, note: `could not resolve the resource id of ${account} (az exit ${found.code}): ${redact(found.stderr || 'no matching account', 300)}` };
   }
-  const r = await exec('az', ['role', 'assignment', 'create', '--assignee', appId, '--role', BLOB_READER_ROLE, '--scope', scope, '-o', 'none'], {});
+  const r = await exec('az', ['role', 'assignment', 'create', '--assignee', appId, '--role', role, '--scope', scope, '-o', 'none'], {});
   if (r.code !== 0) return { ok: false, note: `az role assignment create exited ${r.code}: ${redact(r.stderr || '(no stderr)', 400)}` };
   return { ok: true, note: '' };
 }
@@ -1140,8 +1160,9 @@ export async function phaseCreate(c, deps = {}) {
     // The probe lists tenant A's pixel container as the CI deploy identity. Grant it Storage Blob Data Reader on THAT synthetic account only, now, so the
     // assignment propagates while the PDP publish waits for approval. The assignment is scoped to the account, so it is deleted with the account at tenant.destroy.
     const acct = await pixelAccountFromJob(c, deps, engines[0].id);
-    const grant = acct.error ? { ok: false, note: acct.error } : await grantBlobReader(c, deps, acct.account);
-    say(grant.ok ? `Storage Blob Data Reader granted to the CI identity on ${acct.account} only` : `BLOB READ GRANT FAILED (the blob layout step will be UNMEASURED): ${redact(grant.note, 400)}`);
+    const role = c.mode === 'measure' ? BLOB_CONTRIBUTOR_ROLE : BLOB_READER_ROLE;
+    const grant = acct.error ? { ok: false, note: acct.error } : await grantBlobReader(c, deps, acct.account, role);
+    say(grant.ok ? `${role} granted to the CI identity on ${acct.account} only` : `BLOB READ GRANT FAILED (the blob layout step will be UNMEASURED): ${redact(grant.note, 400)}`);
     writeOutputs(c, say, grant.ok ? { blob_grant: 'ok' } : { blob_grant: 'failed', blob_grant_note: String(grant.note).replace(/[^A-Za-z0-9:/._,-]/g, '_').slice(0, 200) });
     let disc;
     try { disc = await discoverIssuer({ ...deps, cpUrl: c.cpUrl, issuerPath: c.issuerPath }); } catch (e) {
@@ -1478,6 +1499,7 @@ export async function main(argv, env, deps = {}) {
   if (bad) { mkSay(deps)(`REFUSED (input): ${redact(bad, 200)}. Nothing was contacted.`); return 2; }
   if (c.phase === 'create') return phaseCreate(c, deps);
   if (c.phase === 'cleanup') return crudCleanup({ ...c, partition: c.partition }, deps);
+  if (c.mode === 'measure') return (await import('./lhds-measure-run.mjs')).phaseMeasure(c, deps);
   return c.mode === 'kill_criterion' ? phaseKill(c, deps) : phaseReceipt(c, deps);
 }
 
