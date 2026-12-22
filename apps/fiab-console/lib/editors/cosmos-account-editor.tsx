@@ -50,7 +50,6 @@ import type {
   CosmosConsistencyPolicy, CosmosBackupPolicy, CosmosVirtualNetworkRule,
 } from '@/lib/azure/cosmos-account-client';
 import { ItemEditorChrome } from './item-editor-chrome';
-import { EmptyState } from '@/lib/components/empty-state';
 import type { FabricItemType } from '@/lib/catalog/fabric-item-types';
 import type { RibbonTab } from '@/lib/components/ribbon';
 import { CosmosTree, type CosmosSelection, type CosmosAction } from '@/lib/components/cosmos/cosmos-tree';
@@ -181,12 +180,15 @@ export function CosmosAccountEditor({ item, id }: { item: FabricItemType; id: st
         id={id}
         ribbon={[]}
         main={
-          <EmptyState
-            icon={<ShieldKeyhole20Regular />}
-            title="Tenant admin access required"
-            body={refusal}
-            primaryAction={{ label: 'Open permissions', href: '/admin/permissions' }}
-          />
+          <MessageBar intent="warning">
+            <MessageBarBody>
+              <MessageBarTitle>Tenant admin access required</MessageBarTitle>
+              {refusal}
+            </MessageBarBody>
+            <MessageBarActions>
+              <Button as="a" href="/admin/permissions" icon={<ShieldKeyhole20Regular />}>Open permissions</Button>
+            </MessageBarActions>
+          </MessageBar>
         }
       />
     );
