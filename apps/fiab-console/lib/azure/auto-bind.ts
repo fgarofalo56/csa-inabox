@@ -1032,9 +1032,10 @@ export function stripLakehouseCreateState(state: Record<string, unknown> | null 
  * `app/api/items/_lib/synapse-item-scope.ts`, `adx-item-scope.ts`), so they are
  * written only by the provisioning path AFTER the item exists
  * (`app/api/apps/[id]/install`, `app/api/learn/notebook-import`), never by a
- * create body or a copy of another item's state.
+ * create body or a copy of another item's state. `healthTenant`, the
+ * health-tenant binding, is server-owned item state: a new item gets its own.
  */
-export const CREATE_CLEARED_STATE_KEYS = ['provisioning', 'storageAccount', 'adxCreatedDatabases'] as const;
+export const CREATE_CLEARED_STATE_KEYS = ['provisioning', 'storageAccount', 'adxCreatedDatabases', 'healthTenant'] as const;
 
 /**
  * `state` as a NEW item of `itemType` may start with: a lakehouse loses every

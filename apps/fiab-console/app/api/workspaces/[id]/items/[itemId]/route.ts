@@ -132,6 +132,9 @@ export async function DELETE(
         }, { partitionKey: params.id })
         .fetchAll();
       for (const p of paired) {
+        // Only the auto-paired endpoint type cascades: `state.sqlEndpointFor`
+        // is ordinary item state, and other types have their own delete path.
+        if (p.itemType !== 'warehouse') continue;
         try {
           await items.item(p.id, p.workspaceId).delete();
           void deleteLoomDoc(`it:${p.id}`);

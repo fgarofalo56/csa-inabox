@@ -131,6 +131,9 @@ export const DELETE = withSession<{ type: string; id: string }>(async (_req: Nex
           }, { partitionKey: item.workspaceId })
           .fetchAll();
         for (const p of paired) {
+          // Only the auto-paired endpoint type cascades: `state.sqlEndpointFor`
+          // is ordinary item state, and other types have their own delete path.
+          if (p.itemType !== 'warehouse') continue;
           try { await items.item(p.id, p.workspaceId).delete(); } catch { /* ignore */ }
         }
       } catch { /* best-effort */ }
