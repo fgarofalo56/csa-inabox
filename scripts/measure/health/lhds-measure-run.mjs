@@ -150,7 +150,7 @@ export async function phaseMeasure(c, deps = {}) {
   const selected = QUESTION_IDS.filter((q) => c.questions.split(',').includes(q));
   const startedAt = new Date(now()).toISOString();
   const results = new Map();
-  const resultsDir = c.resultsDir || join(deps.tmpRoot ?? process.env.RUNNER_TEMP ?? tmpdir(), 'lhds-measure-results');
+  const resultsDir = c.resultsDir || mkdtempSync(join(deps.tmpRoot ?? process.env.RUNNER_TEMP ?? tmpdir(), 'lhds-measure-results-'));
   let dir; let code = 0; let started = false; let abort = '';
   const wipe = () => { if (dir) { rmSync(dir, { recursive: true, force: true }); dir = undefined; } };
   const base = Math.floor(now() / 1000) * 1_000_000;
