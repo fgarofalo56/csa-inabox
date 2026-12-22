@@ -179,8 +179,12 @@ interface ProjectedBinding {
   itemCount: number;
   /** True when the source is also used by a workspace the caller cannot see. */
   sharedBeyondScope: boolean;
+  /** null = not measured, OR withheld (see fieldsWithheld). */
   registered: boolean | null;
-  drift: GovernanceBinding['drift'];
+  /** null only when withheld (see fieldsWithheld). */
+  drift: GovernanceBinding['drift'] | null;
+  /** Whole-binding fields hidden because the source spans a workspace the caller cannot see. */
+  fieldsWithheld: string[];
   scans: BindingScan[];
   error?: { class: string; remediation: string; detail?: string };
 }
@@ -193,6 +197,7 @@ function project(b: GovernanceBinding, v: Visible): ProjectedBinding | null {
   const itemIds = new Set<string>();
   for (const s of b.scanScopes) if (seenSet.has(s.workspaceId)) for (const id of s.itemIds) itemIds.add(id);
   const shared = seen.length < all.size;
+  const withhold = shared && v.scope !== 'tenant';
   return {
     id: b.id,
     backingResourceId: b.backingResourceId,
@@ -200,14 +205,17 @@ function project(b: GovernanceBinding, v: Visible): ProjectedBinding | null {
     workspaceIds: seen.sort(),
     itemCount: itemIds.size,
     sharedBeyondScope: shared,
-    registered: b.observed.sourceExists,
-    drift: b.drift,
+    // registered / drift / error describe the WHOLE binding and can reflect an out-of-scope
+    // workspace, so a non-admin sees them only when every workspace on the source is theirs.
+    registered: withhold ? null : b.observed.sourceExists,
+    drift: withhold ? null : b.drift,
+    fieldsWithheld: withhold ? ['registered', 'drift', 'error'] : [],
     scans: b.scans.map((s) => ({
       ...s,
       // Asset counts span every workspace on the source: withhold them when part of it is out of scope.
       lastRun: s.lastRun && shared ? { ...s.lastRun, discoveredAssets: undefined, classifiedAssets: undefined } : s.lastRun,
     })),
-    ...(b.error
+    ...(b.error && !withhold
       ? { error: { class: b.error.class, remediation: b.error.remediation, ...(v.scope === 'tenant' ? { detail: b.error.detail } : {}) } }
       : {}),
   };
@@ -244,7 +252,8 @@ async function run(
   if (scope === 'tenant') {
     const auth = await authorizeTenantScope(ctx);
     if (!auth.ok) {
-      audit(ctx, tool, undefined, 'denied', { scope, code: auth.code, workspaceId: workspaceId ?? null }, target);
+      const sessionTid = (ctx.session.claims as { tid?: string }).tid;
+      audit(ctx, tool, sessionTid, 'denied', { scope, code: auth.code, workspaceId: workspaceId ?? null }, target);
       return auth;
     }
   }
@@ -303,13 +312,15 @@ export async function governanceStatusTool(ctx: ToolContext, args: ToolArgs, dep
     const byScanState: Record<string, number> = {};
     let registered = 0;
     let unobserved = 0;
+    let withheld = 0;
     let withScan = 0;
     let items = 0;
     for (const b of bs) {
-      tick(byDrift, b.drift);
+      tick(byDrift, b.drift ?? 'withheld');
       tick(byKind, b.backingKind);
-      if (b.registered === true) registered += 1;
-      if (b.registered === null) unobserved += 1;
+      if (b.fieldsWithheld.length) withheld += 1;
+      else if (b.registered === true) registered += 1;
+      else if (b.registered === null) unobserved += 1;
       if (b.scans.length) withScan += 1;
       for (const s of b.scans) tick(byScanState, s.state);
       items += b.itemCount;
@@ -320,7 +331,7 @@ export async function governanceStatusTool(ctx: ToolContext, args: ToolArgs, dep
       envelope: {
         ok: true,
         scope: v.scope,
-        bindings: { total: bs.length, registered, notObserved: unobserved, withScan, withError: bs.filter((b) => b.error).length },
+        bindings: { total: bs.length, registered, notObserved: unobserved, withheld, withScan, withError: bs.filter((b) => b.error).length },
         itemsEnrolled: items,
         byDrift,
         byBackingKind: byKind,
@@ -351,6 +362,7 @@ export async function governanceCoverageTool(ctx: ToolContext, args: ToolArgs, d
         scanned: b.scans.length === 0 ? false : b.scans.some((s) => s.state === 'scanned'),
         scanCount: b.scans.length,
         drift: b.drift,
+        ...(b.fieldsWithheld.length ? { fieldsWithheld: b.fieldsWithheld } : {}),
         ...(b.error ? { error: b.error } : {}),
       }));
     const { p, hint } = pageOf(rows, (r) => r.bindingId, args, GOVERNANCE_COVERAGE_TOOL);

@@ -187,6 +187,42 @@ describe('scope is derived from the session, never from arguments', () => {
     expect(adm.scans[0].lastRun.discoveredAssets).toBe(40);
   });
 
+  it('a shared source whose OUT-OF-SCOPE workspace drives drift:"scope" withholds registered/drift/error from a non-admin, on every tool, and the drift filter cannot probe it', async () => {
+    await seed(binding({
+      id: 'sh',
+      workspaceIds: ['ws-mine', 'ws-secret'],
+      scanScopes: [
+        { workspaceId: 'ws-mine', scope: 'c1', itemIds: ['i1'] },
+        { workspaceId: 'ws-secret', scope: 'c2', itemIds: ['i2'] },
+      ],
+      drift: 'scope',
+      observed: { sourceExists: false, scanExists: null, permissionsOk: null, computePaused: null },
+      error: { class: 'permission', detail: 'd', remediation: 'grant role on ws-secret scope', since: 't' },
+    }));
+    const cov: any = await governanceCoverageTool(ctx, {}, { store });
+    // Break value: returning b.drift / b.observed.sourceExists / b.error for a shared row.
+    expect(cov.bindings[0]).toMatchObject({ drift: null, registered: null, fieldsWithheld: ['registered', 'drift', 'error'] });
+    expect(cov.bindings[0].error).toBeUndefined();
+    expect(JSON.stringify(cov)).not.toContain('grant role');
+    // Probing with drift:"scope" must not find the row (that would reveal the hidden value).
+    const probe: any = await governanceCoverageTool(ctx, { drift: 'scope' }, { store });
+    expect(probe.total).toBe(0);
+    const st: any = await governanceStatusTool(ctx, {}, { store });
+    expect(st.byDrift).toEqual({ withheld: 1 });
+    expect(st.bindings).toMatchObject({ withheld: 1, registered: 0, notObserved: 0 });
+    // A tenant admin sees the real values.
+    asAdmin();
+    const adm: any = await governanceCoverageTool(ctx, { scope: 'tenant' }, { store });
+    expect(adm.bindings[0]).toMatchObject({ drift: 'scope', registered: false });
+    expect(adm.bindings[0].fieldsWithheld).toBeUndefined();
+  });
+
+  it('a denied tenant call is audited with the session tid as tenantId', async () => {
+    const withTid = { userOid: ME, session: { claims: { oid: ME, upn: 'me@example.test', tid: TID } } };
+    await governanceStatusTool(withTid, { scope: 'tenant' }, { store });
+    expect(h.emitAuditEvent.mock.calls[0][0]).toMatchObject({ outcome: 'denied', tenantId: TID });
+  });
+
   it('error.detail is withheld from workspace-scoped callers, remediation kept', async () => {
     await seed(binding({ id: 'e', drift: 'rbac', error: { class: 'permission', detail: 'secret-detail-xyz', remediation: 'grant role', since: 't' } }));
     const r: any = await governanceCoverageTool(ctx, {}, { store });
@@ -255,7 +291,7 @@ describe('content', () => {
       binding({ id: 'b', scans: [{ scanName: 's', scopes: ['c1'], state: 'scanned' }], observed: { sourceExists: null, scanExists: null, permissionsOk: null, computePaused: null } }),
     );
     const r: any = await governanceStatusTool(ctx, {}, { store });
-    expect(r.bindings).toEqual({ total: 2, registered: 1, notObserved: 1, withScan: 1, withError: 0 });
+    expect(r.bindings).toEqual({ total: 2, registered: 1, notObserved: 1, withheld: 0, withScan: 1, withError: 0 });
     expect(r.byDrift).toEqual({ 'missing-scan': 1, none: 1 });
     expect(r.byScanState).toEqual({ scanned: 1 });
     expect(r.itemsEnrolled).toBe(2);
