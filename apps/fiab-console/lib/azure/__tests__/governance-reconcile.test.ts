@@ -219,3 +219,55 @@ describe('cursor', () => {
     }
   });
 });
+
+describe('time budget: one call never runs past its budget, and never lies about being complete', () => {
+  // A clock that advances 100 ms per reading; budget 250 ms => the 4th unit is refused.
+  const ticking = () => { let t = 0; return () => { const v = t; t += 100; return v; }; };
+  const five = () => ['a', 'b', 'c', 'd', 'e'].map((x, i) => item(x, 'wsA', `https://kc${i}.eastus.kusto.windows.net`));
+
+  it('items phase: cut mid-page returns partial:true and a cursor that resumes at the next item', async () => {
+    const m = mk();
+    const d = data(WS, five());
+    const r1 = await runGovernanceSweep({}, { ...m.deps, data: d, budgetMs: 250, clockMs: ticking() });
+    expect(r1.partial, 'a budget-cut call reported as complete').toBe(true);
+    expect(r1.items!.seen, 'budget 250 at 100 ms/unit handles exactly 3 items').toBe(3);
+    expect(r1.nextCursor, 'a cut call must hand back a cursor, not null').not.toBeNull();
+    expect(decodeCursor(r1.nextCursor)).toMatchObject({ p: 'items', o: 3 });
+    expect((await m.store.listByTenant(T1)).length).toBe(3);
+    const r2 = await runGovernanceSweep({ cursor: r1.nextCursor! }, { ...m.deps, data: d });
+    expect(r2.items!.seen, 'resume must handle the remaining 2, not redo or skip').toBe(2);
+    expect(r2.partial).toBeUndefined();
+    expect((await m.store.listByTenant(T1)).length).toBe(5);
+  });
+
+  it('a budget that is already spent still handles one unit (progress is guaranteed)', async () => {
+    const m = mk();
+    const r = await runGovernanceSweep({}, { ...m.deps, data: data(WS, five()), budgetMs: 0, clockMs: ticking() });
+    expect(r.items!.seen).toBe(1);
+    expect(r.partial).toBe(true);
+  });
+
+  it('bindings phase: cut after the budget, cursor resumes after the last binding handled', async () => {
+    const m = mk();
+    const d = data(WS, five());
+    await runGovernanceSweep({ limit: 500 }, { ...m.deps, data: d });
+    const seen: string[] = [];
+    let cursor: string | undefined = encodeCursor({ p: 'bindings' });
+    let partials = 0;
+    for (let i = 0; i < 10 && cursor; i++) {
+      const r: Awaited<ReturnType<typeof runGovernanceSweep>> = await runGovernanceSweep({ cursor }, { ...m.deps, data: d, budgetMs: 150, clockMs: ticking() });
+      if (r.partial) partials++;
+      seen.push(...r.bindings!.map((b) => b.bindingId));
+      cursor = r.nextCursor ?? undefined;
+    }
+    expect(partials, 'budget 150 at 100 ms/unit cannot fit 5 bindings in one call').toBeGreaterThan(0);
+    expect(new Set(seen).size, 'every binding handled exactly once across resumed calls').toBe(5);
+    expect(seen.length).toBe(5);
+  });
+
+  it('a negative or fractional cursor offset is rejected', () => {
+    for (const o of [-1, 1.5, '2']) {
+      expect(() => decodeCursor(Buffer.from(JSON.stringify({ p: 'items', o })).toString('base64url'))).toThrow(CursorError);
+    }
+  });
+});

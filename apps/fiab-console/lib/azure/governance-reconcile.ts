@@ -23,6 +23,7 @@ import {
 } from './governance-triggers';
 
 export const DEFAULT_RETENTION_DAYS = 30;
+export const DEFAULT_BUDGET_MS = 240_000;
 const MAX_ITEMS_PER_PAGE = 500;
 const MAX_BINDINGS_PER_PAGE = 50;
 
@@ -31,7 +32,8 @@ export function retentionDaysFromEnv(env: Record<string, string | undefined> = p
   return Number.isInteger(n) && n > 0 ? n : DEFAULT_RETENTION_DAYS;
 }
 
-interface Cursor { p: 'items' | 'bindings'; t?: string; a?: string }
+/** `o` = items of the page at token `t` already handled (a budget-cut page resumes there). */
+interface Cursor { p: 'items' | 'bindings'; t?: string; a?: string; o?: number }
 
 export function encodeCursor(c: Cursor): string { return Buffer.from(JSON.stringify(c), 'utf-8').toString('base64url'); }
 
@@ -41,10 +43,10 @@ export function decodeCursor(raw: string | undefined | null): Cursor {
   let v: unknown;
   try { v = JSON.parse(Buffer.from(raw, 'base64url').toString('utf-8')); } catch { throw new CursorError('cursor is not valid'); }
   const c = v as Cursor;
-  if (!c || (c.p !== 'items' && c.p !== 'bindings') || (c.t !== undefined && typeof c.t !== 'string') || (c.a !== undefined && typeof c.a !== 'string')) {
+  if (!c || (c.p !== 'items' && c.p !== 'bindings') || (c.t !== undefined && typeof c.t !== 'string') || (c.a !== undefined && typeof c.a !== 'string') || (c.o !== undefined && !(Number.isInteger(c.o) && c.o >= 0))) {
     throw new CursorError('cursor is not valid');
   }
-  return { p: c.p, ...(c.t !== undefined ? { t: c.t } : {}), ...(c.a !== undefined ? { a: c.a } : {}) };
+  return { p: c.p, ...(c.t !== undefined ? { t: c.t } : {}), ...(c.a !== undefined ? { a: c.a } : {}), ...(c.o !== undefined ? { o: c.o } : {}) };
 }
 export class CursorError extends Error { constructor(m: string) { super(m); this.name = 'CursorError'; } }
 
@@ -85,6 +87,10 @@ export interface SweepDeps {
   deleteSource?: (name: string) => Promise<boolean>;
   now?: () => Date;
   retentionDays?: number;
+  /** Wall-clock budget for ONE call (ms). Default 240 s, under the route's maxDuration of 300 s. */
+  budgetMs?: number;
+  /** Monotonic clock in ms; injectable for tests. */
+  clockMs?: () => number;
 }
 
 export interface SweepOptions { cursor?: string; limit?: number; trigger?: 'sweep' | 'manual' }
@@ -100,12 +106,18 @@ export interface SweepResult {
   trigger: 'sweep' | 'manual';
   phase: 'items' | 'bindings';
   nextCursor: string | null;
+  /** True when the time budget cut this call short: `nextCursor` resumes exactly where it stopped. */
+  partial?: boolean;
   items?: { seen: number; enrolled: number; unchanged: number; notApplicable: number; entityOnly: number; unresolved: number; noTenantKey: number; errors: number; collections: { ok: number; failed: number } };
   bindings?: BindingSweepRow[];
 }
 
 export async function runGovernanceSweep(opts: SweepOptions = {}, deps: SweepDeps = {}): Promise<SweepResult> {
   const trigger = opts.trigger ?? 'sweep';
+  const clock = deps.clockMs ?? Date.now;
+  const deadline = clock() + (deps.budgetMs ?? DEFAULT_BUDGET_MS);
+  // Always handle at least one unit per call, so a tiny budget still makes progress.
+  const outOfTime = (handled: number) => handled > 0 && clock() >= deadline;
   const cursor = decodeCursor(opts.cursor);
   const data = deps.data ?? cosmosSweepData();
   const store = deps.store ?? await (await import('@/lib/governance/enrollment')).defaultBindingStore();
@@ -118,7 +130,12 @@ export async function runGovernanceSweep(opts: SweepOptions = {}, deps: SweepDep
     const stat = { seen: 0, enrolled: 0, unchanged: 0, notApplicable: 0, entityOnly: 0, unresolved: 0, noTenantKey: 0, errors: 0, collections: { ok: 0, failed: 0 } };
     const mirrored = new Set<string>();
     const mirror = deps.mirrorWorkspace ?? (await import('@/lib/azure/domain-sync')).mirrorWorkspaceCollection;
-    for (const item of page.items) {
+    const start = cursor.o ?? 0;
+    let handled = 0;
+    let cut = false;
+    for (const item of page.items.slice(start)) {
+      if (outOfTime(handled)) { cut = true; break; }
+      handled++;
       stat.seen++;
       const ws = wsById.get(item.workspaceId) ?? null;
       const tid = (ws?.tid || '').trim();
@@ -140,6 +157,9 @@ export async function runGovernanceSweep(opts: SweepOptions = {}, deps: SweepDep
         console.error(JSON.stringify({ evt: 'governance-sweep-item-failed', itemId: item.id, error: e instanceof Error ? e.message : String(e) }));
       }
     }
+    if (cut) {
+      return { trigger, phase: 'items', partial: true, items: stat, nextCursor: encodeCursor({ p: 'items', ...(cursor.t !== undefined ? { t: cursor.t } : {}), o: start + handled }) };
+    }
     return { trigger, phase: 'items', items: stat, nextCursor: encodeCursor(page.next ? { p: 'items', t: page.next } : { p: 'bindings' }) };
   }
 
@@ -152,10 +172,16 @@ export async function runGovernanceSweep(opts: SweepOptions = {}, deps: SweepDep
   const after = cursor.a ?? '';
   const todo = all.filter((b) => (b.tenantKey + '|' + b.id) > after).slice(0, limit);
   const rows: BindingSweepRow[] = [];
-  for (const b of todo) rows.push(await sweepBinding(b, store, deps));
-  const last = todo[todo.length - 1];
+  const done: GovernanceBinding[] = [];
+  for (const b of todo) {
+    if (outOfTime(done.length)) break;
+    rows.push(await sweepBinding(b, store, deps));
+    done.push(b);
+  }
+  const partial = done.length < todo.length;
+  const last = done[done.length - 1];
   const more = last && all.some((b) => (b.tenantKey + '|' + b.id) > (last.tenantKey + '|' + last.id));
-  return { trigger, phase: 'bindings', bindings: rows, nextCursor: more ? encodeCursor({ p: 'bindings', a: last.tenantKey + '|' + last.id }) : null };
+  return { trigger, phase: 'bindings', ...(partial ? { partial: true } : {}), bindings: rows, nextCursor: more ? encodeCursor({ p: 'bindings', a: last.tenantKey + '|' + last.id }) : null };
 }
 
 async function sweepBinding(b: GovernanceBinding, store: BindingDocStore, deps: SweepDeps): Promise<BindingSweepRow> {

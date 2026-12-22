@@ -527,6 +527,7 @@ const ALLOWLIST = new Set([
   'LOOM_POSTGRES_HOST',             // Lakebase server FQDN — genuinely opt-in/metered (landing-zone/postgres-flexible.bicep is a standalone entrypoint by design); pgvector no longer depends on it, see LOOM_PGVECTOR_HOST above
   'LOOM_PURVIEW_AUTOSCAN',          // opt-in Purview auto-register flag
   'LOOM_GOVERNANCE_ENROLL',         // W5a rollback switch: 'off' disables governance enrollment (default ON, so no deploy value is needed)
+  'LOOM_GOVERNANCE_RETENTION_DAYS', // W5a opt-in override: days a retired governance source is kept before deregistration (code default 30)
   'LOOM_PURVIEW_DEFAULT_DOMAIN_NAME', // Purview domain default (code default)
   'LOOM_PURVIEW_ENDPOINT',          // optional operator override: explicit Purview data-plane base URL (default: ARM-derived endpoints → cloud-aware convention host; purview-endpoints.ts)
   'LOOM_PURVIEW_GOVERNANCE_DOMAIN_ID', // derived Purview governance domain
