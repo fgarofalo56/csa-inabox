@@ -15,6 +15,14 @@ name: lhds dicom probe
 #                     duration_min minutes (>= 200, i.e. >= 2 expiries of the ~89-minute storage token). This job refreshes the Job's bearer through a Secret
 #                     (the workload cannot mint). PASS only if failed STOWs == 0 AND archive restartCount unchanged AND >= 2 expiries crossed AND the refresher
 #                     CronJob's lastSuccessfulTime moved; each FAIL names the value. Expiries are counted from the load pod's own clock against the ADR's 89 min.
+# mode=measure        the LHDS live-stamp measurement session (ADR-007 A2, plan Q1-Q7): two SYNTHETIC tenants ms-a-<yyyymmddhhmm> / ms-b-<...>, the same create, PDP publish
+#                     (approval on `health-pdp-publish`) and always-cleanup path, then scripts/measure/health/lhds-measure-run.mjs drives lhds-measure.sh through
+#                     `az aks command invoke`. Writes ONLY on those tenants (STOW, reject, delete, scratch triggers named loom_mq*, one blob's access tier); the demo
+#                     tenant is read-only (one unauthenticated metadata GET, one BEGIN READ ONLY query). No DIMSE/HL7 port is opened or connected to (reported as
+#                     NEEDS_OPERATOR). One JSON file per question + summary.md/summary.json are uploaded as the artifact `lhds-measure-results` and summarised in the
+#                     job summary. Exit 0 = all selected questions ANSWERED; 2 = some UNKNOWN/PARTIAL/NEEDS_OPERATOR (a statement about what was measured, not a defect);
+#                     1 = the runner or its cleanup failed. The create job additionally grants the CI identity Storage Blob Data Contributor on the synthetic tenant's
+#                     pixel account only (deleted with the account) for the archive-tier test. Duration about 4-5 h with the default budget.
 # Both modes publish the PDP bundle (environment `health-pdp-publish`, THE RUN PAUSES THERE for approval), then ALWAYS clean up.
 #
 # SCOPE: Commercial dev01 only (the in-VNet `loom-aca` fleet exists only there; Gov has no equivalent runner, a disclosed gap per cloud-parity.md).
@@ -24,10 +32,22 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: receipt = the live DICOM receipt; kill_criterion = the ADR-002 token-expiry run (>= 200 min).
+        description: receipt = the live DICOM receipt; kill_criterion = the ADR-002 token-expiry run (>= 200 min); measure = the LHDS measurement session (Q1-Q7, about 4-5 h).
         type: choice
-        options: [receipt, kill_criterion]
+        options: [receipt, kill_criterion, measure]
         default: receipt
+      measure_budget_min:
+        description: measure only - total minutes the Q6 STOW load may take (5-120, split over six cells).
+        type: string
+        default: '45'
+      questions:
+        description: measure only - comma list of the questions to run (q1..q7).
+        type: string
+        default: 'q1,q2,q3,q4,q5,q6,q7'
+      demo_tenant:
+        description: measure only - the kept demo tenant that Q7 READS (never written).
+        type: string
+        default: 'demo-loom-hea-ab3844'
       duration_min:
         description: kill_criterion only - minutes of continuous STOW load (200-300; 200 is the minimum for two 89-minute expiries).
         type: string
@@ -65,6 +85,9 @@ jobs:
       MODE: ${{ inputs.mode }}
       DURATION_MIN: ${{ inputs.duration_min }}
       RETRY_S: ${{ inputs.retry_window_s }}
+      MEASURE_BUDGET_MIN: ${{ inputs.measure_budget_min }}
+      QUESTIONS: ${{ inputs.questions }}
+      DEMO_TENANT: ${{ inputs.demo_tenant }}
       SUB: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
     steps:
       - uses: actions/checkout@v7.0.1
@@ -77,21 +100,38 @@ jobs:
         id: names
         run: |
           set -euo pipefail
-          [[ "$MODE" =~ ^(receipt|kill_criterion)$ ]] || { echo "::error::mode must be receipt or kill_criterion"; exit 1; }
+          [[ "$MODE" =~ ^(receipt|kill_criterion|measure)$ ]] || { echo "::error::mode must be receipt, kill_criterion or measure"; exit 1; }
+          if [ "$MODE" = measure ]; then
+            [[ "$MEASURE_BUDGET_MIN" =~ ^[0-9]{1,3}$ ]] && [ "$MEASURE_BUDGET_MIN" -ge 5 ] && [ "$MEASURE_BUDGET_MIN" -le 120 ] || { echo "::error::measure_budget_min must be 5-120"; exit 1; }
+            [[ "$QUESTIONS" =~ ^q[1-7](,q[1-7])*$ ]] || { echo "::error::questions must be a comma list of q1..q7"; exit 1; }
+            [[ "$DEMO_TENANT" =~ ^[a-z0-9][a-z0-9-]{1,40}$ ]] || { echo "::error::demo_tenant must be a tenant slug"; exit 1; }
+            TP=ms
+          else
+            TP=dc
+          fi
           [[ "$DURATION_MIN" =~ ^[0-9]{3}$ ]] && [ "$DURATION_MIN" -ge 200 ] && [ "$DURATION_MIN" -le 300 ] || { echo "::error::duration_min must be 200-300 (two 89-minute token expiries need at least 178 minutes of load)"; exit 1; }
           [[ "$RETRY_S" =~ ^[0-9]{1,3}$ ]] && [ "$RETRY_S" -le 420 ] || { echo "::error::retry_window_s must be 0-420"; exit 1; }
           if [ -z "$SUB" ]; then echo "::error::AZURE_SUBSCRIPTION_ID secret is empty"; exit 1; fi
           STAMP_TS="$(date -u +%Y%m%d%H%M)"
+          # Literal names (not ${TP}-): scripts/ci/__tests__/lhds-synthetic-tenant.test.mjs lifts these prefixes from this text and proves each is a synthetic tenant.
+          if [ "$MODE" = measure ]; then
+            {
+              echo "TENANT_A=ms-a-${STAMP_TS}"
+              echo "TENANT_B=ms-b-${STAMP_TS}"
+              echo "OWNED_FILE=${RUNNER_TEMP}/lhds-dicom-owned.txt"
+            } >> "$GITHUB_ENV"
+          else
+            {
+              echo "TENANT_A=dc-a-${STAMP_TS}"
+              echo "TENANT_B=dc-b-${STAMP_TS}"
+              echo "OWNED_FILE=${RUNNER_TEMP}/lhds-dicom-owned.txt"
+            } >> "$GITHUB_ENV"
+          fi
           {
-            echo "TENANT_A=dc-a-${STAMP_TS}"
-            echo "TENANT_B=dc-b-${STAMP_TS}"
-            echo "OWNED_FILE=${RUNNER_TEMP}/lhds-dicom-owned.txt"
-          } >> "$GITHUB_ENV"
-          {
-            echo "tenant_a=dc-a-${STAMP_TS}"
-            echo "tenant_b=dc-b-${STAMP_TS}"
+            echo "tenant_a=${TP}-a-${STAMP_TS}"
+            echo "tenant_b=${TP}-b-${STAMP_TS}"
           } >> "$GITHUB_OUTPUT"
-          echo "synthetic tenants: dc-a-${STAMP_TS} dc-b-${STAMP_TS} (mode ${MODE})"
+          echo "synthetic tenants: ${TP}-a-${STAMP_TS} ${TP}-b-${STAMP_TS} (mode ${MODE})"
 
       - name: Azure login (Commercial - limitlessdata_deploy SP)
         uses: azure/login@v2
@@ -126,7 +166,7 @@ jobs:
       # (capped at 12 h) and start it if Stopped. Released by the release-power-hold job (always()).
       - name: Hold the stamp up for this run (loom-power-hold on the AKS) and start its PostgreSQL, gateway and AKS if Stopped
         env:
-          HOLD_MIN: ${{ inputs.mode == 'kill_criterion' && '680' || '390' }}
+          HOLD_MIN: ${{ inputs.mode == 'kill_criterion' && '680' || inputs.mode == 'measure' && '540' || '390' }}
         run: node scripts/estate-power/power-hold.mjs set --stamp-rg "rg-csa-loom-health-${STAMP_ID}-${REGION}" --minutes "$HOLD_MIN" --ensure-running
 
       - name: Pre-install the containerapp CLI extension
@@ -182,7 +222,7 @@ jobs:
           if [ -z "$TOKEN" ]; then echo "::error::empty access token for the control plane audience"; exit 1; fi
           echo "::add-mask::$TOKEN"
           # unset-var-ok: STAMP_SUB
-          LHDS_CP_TOKEN="$TOKEN" node scripts/measure/health/lhds-dicom-probe-run.mjs --phase create --owned-file "$OWNED_FILE" \
+          LHDS_CP_TOKEN="$TOKEN" node scripts/measure/health/lhds-dicom-probe-run.mjs --phase create --mode "$MODE" --owned-file "$OWNED_FILE" \
             --outputs-file "$GITHUB_OUTPUT" --cp-url "$LOOM_HEALTH_CP_URL" --stamp "$STAMP_ID" \
             --tenant-a "$TENANT_A" --tenant-b "$TENANT_B" --timeout-s 1500 --aks-subscription "$STAMP_SUB"
 
@@ -253,17 +293,21 @@ jobs:
     secrets: inherit
 
   probe:
-    name: ${{ inputs.mode == 'kill_criterion' && 'ADR-002 kill-criterion STOW load' || 'DICOM receipt through the gateway' }}
+    name: ${{ inputs.mode == 'kill_criterion' && 'ADR-002 kill-criterion STOW load' || inputs.mode == 'measure' && 'LHDS measurement session Q1-Q7' || 'DICOM receipt through the gateway' }}
     needs: [create, publish]
     runs-on: [self-hosted, loom-aca]
     # kill_criterion: >= 200 min of load + setup, refreshes and collection stays under the 6 h job limit (max duration_min 300 + ~45 min).
-    timeout-minutes: ${{ inputs.mode == 'kill_criterion' && 350 || 60 }}
+    # measure: 6 Q6 cells share measure_budget_min (max 120) + about 90 min for Q1-Q5, Q7, the 5-minute Q3 wait and the per-step Jobs; 240 min bounds it.
+    timeout-minutes: ${{ inputs.mode == 'kill_criterion' && 350 || inputs.mode == 'measure' && 240 || 60 }}
     env:
       STAMP_ID: dev01
       REGION: centralus
       MODE: ${{ inputs.mode }}
       DURATION_MIN: ${{ inputs.duration_min }}
       RETRY_S: ${{ inputs.retry_window_s }}
+      MEASURE_BUDGET_MIN: ${{ inputs.measure_budget_min }}
+      QUESTIONS: ${{ inputs.questions }}
+      DEMO_TENANT: ${{ inputs.demo_tenant }}
       SUB: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
       TENANT_A: ${{ needs.create.outputs.tenant_a }}
       TENANT_B: ${{ needs.create.outputs.tenant_b }}
@@ -282,11 +326,17 @@ jobs:
       - name: Validate the values handed over by the create job
         run: |
           set -euo pipefail
-          [[ "$TENANT_A" =~ ^dc-a-[0-9]{12}$ && "$TENANT_B" =~ ^dc-b-[0-9]{12}$ ]] || { echo "::error::tenant names from the create job have an unexpected shape"; exit 1; }
+          [[ "$MODE" =~ ^(receipt|kill_criterion|measure)$ ]] || { echo "::error::mode has an unexpected value"; exit 1; }
+          if [ "$MODE" = measure ]; then TP=ms; else TP=dc; fi
+          [[ "$TENANT_A" =~ ^${TP}-a-[0-9]{12}$ && "$TENANT_B" =~ ^${TP}-b-[0-9]{12}$ ]] || { echo "::error::tenant names from the create job have an unexpected shape"; exit 1; }
           [[ "$ENGINE_JOB_A" =~ ^job-[0-9a-f]{32}$ && "$ENGINE_JOB_B" =~ ^job-[0-9a-f]{32}$ ]] || { echo "::error::engine job ids from the create job have an unexpected shape"; exit 1; }
           [[ "$CP_URL" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?$ ]] || { echo "::error::control plane URL from the create job is not a bare https origin"; exit 1; }
           [[ "$CP_AUDIENCE" =~ ^[A-Za-z0-9:/._-]{1,200}$ ]] || { echo "::error::control plane audience from the create job has an unexpected shape"; exit 1; }
-          [[ "$MODE" =~ ^(receipt|kill_criterion)$ ]] || { echo "::error::mode has an unexpected value"; exit 1; }
+          if [ "$MODE" = measure ]; then
+            [[ "$MEASURE_BUDGET_MIN" =~ ^[0-9]{1,3}$ ]] && [ "$MEASURE_BUDGET_MIN" -ge 5 ] && [ "$MEASURE_BUDGET_MIN" -le 120 ] || { echo "::error::measure_budget_min must be 5-120"; exit 1; }
+            [[ "$QUESTIONS" =~ ^q[1-7](,q[1-7])*$ ]] || { echo "::error::questions must be a comma list of q1..q7"; exit 1; }
+            [[ "$DEMO_TENANT" =~ ^[a-z0-9][a-z0-9-]{1,40}$ ]] || { echo "::error::demo_tenant must be a tenant slug"; exit 1; }
+          fi
           [[ "$DURATION_MIN" =~ ^[0-9]{3}$ ]] || { echo "::error::duration_min has an unexpected shape"; exit 1; }
           [[ "$RETRY_S" =~ ^[0-9]{1,3}$ ]] && [ "$RETRY_S" -le 420 ] || { echo "::error::retry_window_s must be 0-420"; exit 1; }
           if [ -z "$SUB" ]; then echo "::error::AZURE_SUBSCRIPTION_ID secret is empty"; exit 1; fi
@@ -337,16 +387,34 @@ jobs:
           # unset-var-ok: STAMP_SUB
           # The CP bearer lives about an hour; a 200-minute run mints a client token per refresh. --cp-audience lets the runner re-acquire a fresh CP bearer
           # from this az login before every mint and before the client disable at the end (it never reuses the one above past its life).
+          MEASURE_ARGS=()
+          if [ "$MODE" = measure ]; then MEASURE_ARGS=(--measure-budget-min "$MEASURE_BUDGET_MIN" --questions "$QUESTIONS" --demo-tenant "$DEMO_TENANT" --results-dir "${RUNNER_TEMP}/lhds-measure-results"); fi
           LHDS_CP_TOKEN="$TOKEN" node scripts/measure/health/lhds-dicom-probe-run.mjs --phase probe --mode "$MODE" \
             --cp-url "$CP_URL" --cp-audience "$CP_AUDIENCE" --stamp "$STAMP_ID" --tenant-a "$TENANT_A" --tenant-b "$TENANT_B" \
             --engine-job-a "$ENGINE_JOB_A" --engine-job-b "$ENGINE_JOB_B" \
             --aks-rg "$STAMP_RG" --aks-name "aks-lhds-${STAMP_ID}" --aks-subscription "$STAMP_SUB" \
-            --retry-s "$RETRY_S" --duration-min "$DURATION_MIN" --blob-grant-note "${BLOB_GRANT_NOTE:-}" | tee -a "$GITHUB_STEP_SUMMARY"
+            --retry-s "$RETRY_S" --duration-min "$DURATION_MIN" --blob-grant-note "${BLOB_GRANT_NOTE:-}" ${MEASURE_ARGS[@]+"${MEASURE_ARGS[@]}"} | tee -a "$GITHUB_STEP_SUMMARY"
           rc="${PIPESTATUS[0]}"
           set -e
           echo '```' >> "$GITHUB_STEP_SUMMARY"
           echo "exit code: $rc (0 = pass, 1 = defect/failed, 2 = UNMEASURED: nothing here is a claim the engine, gateway or PDP is broken)"
           exit "$rc"
+
+      # measure only: the per-question result files. summary.md carries no subscription id, tenant GUID, token or host name (scrubbed in lhds-measure-lib.mjs).
+      - name: Publish the measurement summary
+        if: always() && inputs.mode == 'measure'
+        run: |
+          set -euo pipefail
+          if [ -f "${RUNNER_TEMP}/lhds-measure-results/summary.md" ]; then cat "${RUNNER_TEMP}/lhds-measure-results/summary.md" >> "$GITHUB_STEP_SUMMARY"; else echo "No measurement summary was written (the session aborted before the result files)." >> "$GITHUB_STEP_SUMMARY"; fi
+
+      - name: Upload the measurement results
+        if: always() && inputs.mode == 'measure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lhds-measure-results
+          path: ${{ runner.temp }}/lhds-measure-results
+          if-no-files-found: warn
+          retention-days: 30
 
   cleanup:
     name: Cleanup - disable clients, destroy the tenants this run created, remove their engines
@@ -356,6 +424,7 @@ jobs:
     timeout-minutes: 120
     env:
       STAMP_ID: dev01
+      MODE: ${{ inputs.mode }}
       SUB: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
       TENANT_A: ${{ needs.create.outputs.tenant_a }}
       TENANT_B: ${{ needs.create.outputs.tenant_b }}
@@ -373,8 +442,9 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "$OWNED" ]; then echo "HAVE_OWNED=false" >> "$GITHUB_ENV"; echo "this run created no tenant (no ownership record); nothing to clean up"; exit 0; fi
-          [[ "$TENANT_A" =~ ^dc-a-[0-9]{12}$ && "$TENANT_B" =~ ^dc-b-[0-9]{12}$ ]] || { echo "::error::tenant names from the create job have an unexpected shape; nothing was destroyed"; exit 1; }
-          [[ "$OWNED" =~ ^(dc-[ab]-[0-9]{12})(,dc-[ab]-[0-9]{12})?$ ]] || { echo "::error::the owned list from the create job has an unexpected shape; nothing was destroyed"; exit 1; }
+          if [ "$MODE" = measure ]; then TP=ms; else TP=dc; fi
+          [[ "$TENANT_A" =~ ^${TP}-a-[0-9]{12}$ && "$TENANT_B" =~ ^${TP}-b-[0-9]{12}$ ]] || { echo "::error::tenant names from the create job have an unexpected shape; nothing was destroyed"; exit 1; }
+          [[ "$OWNED" =~ ^(${TP}-[ab]-[0-9]{12})(,${TP}-[ab]-[0-9]{12})?$ ]] || { echo "::error::the owned list from the create job has an unexpected shape; nothing was destroyed"; exit 1; }
           [[ "$CP_URL" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?$ ]] || { echo "::error::control plane URL from the create job is not a bare https origin; nothing was destroyed"; exit 1; }
           [[ "$CP_AUDIENCE" =~ ^[A-Za-z0-9:/._-]{1,200}$ ]] || { echo "::error::control plane audience from the create job has an unexpected shape; nothing was destroyed"; exit 1; }
           if [ -z "$SUB" ]; then echo "::error::AZURE_SUBSCRIPTION_ID secret is empty"; exit 1; fi

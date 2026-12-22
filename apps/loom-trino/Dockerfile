@@ -76,6 +76,15 @@ RUN chmod 0755 /opt/loom-sc1/sc1-netty.sh \
     && /opt/loom-sc1/sc1-netty.sh \
     && rm -rf /opt/loom-sc1
 
+# ── SC2 supply-chain gate — httpclient5 (CVE-2026-71290, CRITICAL) ────────────
+# 16 plugin copies of httpclient5 5.6.2 plus a 5.4.4 shaded inside the
+# clickhouse-jdbc all-jar. Same file-not-heredoc rule as above; the whole
+# justification, digests and assertions live in scripts/sc2-httpclient5.sh.
+COPY scripts/sc2-httpclient5.sh /opt/loom-sc2/sc2-httpclient5.sh
+RUN chmod 0755 /opt/loom-sc2/sc2-httpclient5.sh \
+    && /opt/loom-sc2/sc2-httpclient5.sh \
+    && rm -rf /opt/loom-sc2
+
 USER trino:trino
 
 EXPOSE 8080

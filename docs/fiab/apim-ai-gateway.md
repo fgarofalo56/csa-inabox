@@ -110,3 +110,37 @@ carries the gateway URL but is inert, because the console needs both flags.
 Proof: `platform/fiab/bicep/tests/test_apim_default_on_matrix.py` evaluates the
 effective values for each boundary. Status: **merged, not deployed** until the
 operator-run Commercial deploy and a Copilot turn show an `ApiManagementGatewayLogs` row.
+
+## SKU and capacity contract (Wave C)
+
+The SKU is fixed per boundary (Q5, answered 2026-10-29): PremiumV2 in Commercial, GCC
+and DMLZ, classic Premium in GCC-High, IL5 and DoD. `apimSku` has no default and allows
+only those two values. There is no `Developer` path, and `apimSkuName` is a cost-estimator
+input that no deployment reads.
+
+Capacity is `observabilityConfig.apimCapacity` (integer 1-10, same bag as
+`apiplaneLlmLogs`, so no new top-level parameter). `admin-plane/main.bicep` passes it to
+`apim.bicep` as `capacity`, and unset means 1. The root `main.bicep` already passes the
+whole bag, so it needed no change.
+
+| Boundary | SKU | Capacity set in params | Live readback |
+|---|---|---|---|
+| Commercial, Commercial-full, DMLZ | PremiumV2 | none (1) | exercised estate `apim-csa-loom-centralus`, reported PremiumV2 x1 in the Reference measurement of 2026-11-14; **not re-measured by this change** |
+| GCC | PremiumV2 | none (1) | supported-in-code, never exercised |
+| GCC-High | Premium | none (1) | not re-measured, last W0-RECEIPT 2026-10-29 |
+| IL5, DoD | Premium | none (1) | supported-in-code, never exercised |
+
+No boundary has load evidence for more than one unit, so every file stays at 1. Each
+extra unit is billed at the full per-unit rate of the SKU, so raising it is a spend
+decision for the operator. To raise it, set `apimCapacity` in that boundary's
+`observabilityConfig`, update this table, and update
+`test_every_boundary_resolves_to_one`. Lowering it on a deployed instance is a
+service-side scale-in: read back `az apim show --query sku.capacity` afterwards.
+Ignored when `existingApimName` adopts a customer APIM.
+
+Central US caveat: Learn lists Central US PremiumV2 as "new instance creation
+temporarily unavailable" (existing instances unaffected, checked 2026-09-11). The live
+instance is safe, but do not plan a second PremiumV2 instance in Central US.
+
+Proof: `platform/fiab/bicep/tests/test_apim_capacity_contract.py`. Status: **merged, not
+deployed** until a Commercial deploy and `az apim show` read back capacity.

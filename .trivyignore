@@ -150,6 +150,17 @@
 #   fails the build rather than being patched on top of something the analysis
 #   never saw.
 #
+# ── 2026-12-22: CVE-2026-71290 (httpclient5 < 5.6.4), FIXED IN THE IMAGES ────
+# The Trivy gate failed loom-trino (Total: 2) and loom-unity (Total: 1) on main.
+#   loom-trino: SIXTEEN physical copies of httpclient5-5.6.2 (one per plugin) plus
+#     5.4.4 SHADED inside the clickhouse-jdbc 0.9.8 all-jar. All 16 -> 5.6.4; the
+#     driver jar -> clickhouse-jdbc 0.11.3-all (first release shading 5.6.4).
+#     apps/loom-trino/scripts/sc2-httpclient5.sh, counts asserted.
+#   loom-unity: one copy, 5.4.3 on the server classpath, -> 5.6.4 with httpcore5 +
+#     httpcore5-h2 5.3.4 -> 5.4.3, classpath repointed.
+#     apps/loom-unity/scripts/sc2-httpclient5.sh.
+# No ignore entry was added for this CVE.
+#
 # Do NOT add an entry here to make a build go green. Fix the image, or open the
 # gate's emergency valve (skip_supply_chain) with an incident note.
 

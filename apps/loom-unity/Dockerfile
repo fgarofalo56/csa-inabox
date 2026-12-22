@@ -480,6 +480,16 @@ COPY scripts/sc1-netty.sh scripts/NettyLinkCheck.java /opt/loom-sc1/
 RUN chmod 0755 /opt/loom-sc1/sc1-netty.sh \
     && /opt/loom-sc1/sc1-netty.sh
 
+# ── SC2 supply-chain gate — httpclient5 (CVE-2026-71290, CRITICAL) ────────────
+# httpclient5 5.4.3 on the SERVER classpath, upgraded in place to 5.6.4 together
+# with httpcore5 / httpcore5-h2 (5.3.4 -> 5.4.3, the core 5.6.4 declares). Digest
+# pins, classpath repoint and assertions live in scripts/sc2-httpclient5.sh. Runs
+# before the cache prune for the same reason as the netty swap above.
+COPY scripts/sc2-httpclient5.sh /opt/loom-sc2/sc2-httpclient5.sh
+RUN chmod 0755 /opt/loom-sc2/sc2-httpclient5.sh \
+    && /opt/loom-sc2/sc2-httpclient5.sh \
+    && rm -rf /opt/loom-sc2
+
 # ── SC1 supply-chain gate — Java layer ────────────────────────────────────────
 # The upstream image bakes its whole sbt/coursier build cache (864 jars, 1.3 GB)
 # into the runtime layer, but its launch scripts only ever load the 311 jars
