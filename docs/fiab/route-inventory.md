@@ -425,7 +425,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `admin/workspaces/[id]/networking/outbound/route.ts` | GET POST DELETE | admin |  | ARM, Azure Networking, Cosmos, Microsoft Graph |
 | `admin/workspaces/[id]/networking/trusted-resources/route.ts` | GET POST DELETE | admin | ● | ARM, Azure Storage, Cosmos, Managed Identity, Microsoft Graph |
 | `admin/workspaces/[id]/networking/trusted/route.ts` | GET POST DELETE | admin |  | ARM, Azure Networking, Cosmos, Microsoft Graph |
-| `admin/workspaces/[id]/route.ts` | GET PATCH DELETE | admin |  | AI Search, ARM, Azure Monitor, Azure RBAC, Azure Storage, Cosmos, Fabric, Managed Identity, Microsoft Graph |
+| `admin/workspaces/[id]/route.ts` | GET PATCH DELETE | admin |  | AI Search, ARM, Azure Monitor, Azure RBAC, Azure Storage, Cosmos, Fabric, Loom service, Managed Identity, Microsoft Graph |
 | `admin/workspaces/[id]/spark/environment/route.ts` | GET POST | admin | ● | ARM, Azure Monitor, Cosmos, Databricks, Microsoft Graph |
 | `admin/workspaces/[id]/spark/jobs/route.ts` | GET POST | admin | ● | ARM, Cosmos, Databricks, Microsoft Graph |
 | `admin/workspaces/[id]/spark/pools/route.ts` | GET POST DELETE | admin | ● | ARM, Cosmos, Databricks, Microsoft Graph |
@@ -2468,14 +2468,14 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `workspaces/[id]/powerbi-mapping/route.ts` | GET PUT | owner-scoped | ● | ARM, Cosmos, Microsoft Graph |
 | `workspaces/[id]/role-assignments/[principalId]/route.ts` | DELETE | admin |  | ARM, Azure RBAC, Cosmos, Fabric, Microsoft Graph |
 | `workspaces/[id]/role-assignments/route.ts` | GET POST | admin |  | ARM, Azure RBAC, Cosmos, Fabric, Microsoft Graph |
-| `workspaces/[id]/route.ts` | GET PATCH DELETE | admin |  | ADF, ADLS, ADX, AI Search, AML, ARM, Azure Monitor, Azure RBAC, Azure SQL, Azure Storage, Cosmos, Event Hubs, IoT Hub, Managed Identity, Microsoft Graph, PostgreSQL, Purview, Resource Graph, Service Bus, Stream Analytics, Synapse, Synapse SQL |
+| `workspaces/[id]/route.ts` | GET PATCH DELETE | admin |  | ADF, ADLS, ADX, AI Search, AML, ARM, Azure Monitor, Azure RBAC, Azure SQL, Azure Storage, Cosmos, Event Hubs, IoT Hub, Loom service, Managed Identity, Microsoft Graph, PostgreSQL, Purview, Resource Graph, Service Bus, Stream Analytics, Synapse, Synapse SQL |
 | `workspaces/[id]/scm/route.ts` | GET POST DELETE | owner-scoped | ● | ARM, Cosmos, Key Vault, Microsoft Graph |
 | `workspaces/[id]/task-flows/[flowId]/route.ts` | GET PUT DELETE | owner-scoped |  | Cosmos |
 | `workspaces/[id]/task-flows/[flowId]/run/route.ts` | GET POST | owner-scoped |  | ADF, ARM, Azure Monitor, Compute, Cosmos, Microsoft Graph, Resource Graph, Synapse |
 | `workspaces/[id]/task-flows/route.ts` | GET POST | owner-scoped |  | Cosmos |
 | `workspaces/[id]/time-branches/[branchId]/route.ts` | DELETE | admin |  | ARM, Cosmos, Microsoft Graph |
 | `workspaces/[id]/time-branches/route.ts` | GET POST | admin |  | ARM, Cosmos, Microsoft Graph |
-| `workspaces/bulk-delete/route.ts` | GET POST | admin |  | ADF, ADLS, ADX, AI Search, AML, ARM, Azure Monitor, Azure SQL, Azure Storage, Cosmos, Event Hubs, IoT Hub, Managed Identity, Microsoft Graph, PostgreSQL, Purview, Resource Graph, Service Bus, Stream Analytics, Synapse, Synapse SQL |
+| `workspaces/bulk-delete/route.ts` | GET POST | admin |  | ADF, ADLS, ADX, AI Search, AML, ARM, Azure Monitor, Azure SQL, Azure Storage, Cosmos, Event Hubs, IoT Hub, Loom service, Managed Identity, Microsoft Graph, PostgreSQL, Purview, Resource Graph, Service Bus, Stream Analytics, Synapse, Synapse SQL |
 | `workspaces/route.ts` | GET POST | admin |  | ADX, AI Search, ARM, Azure Monitor, Azure RBAC, Azure Storage, Cosmos, Event Hubs, Fabric, Managed Identity, Purview, Resource Graph |
 
 ## Authorization resolvers (derived)
