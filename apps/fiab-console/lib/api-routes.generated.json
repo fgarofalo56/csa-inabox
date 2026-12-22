@@ -1,6 +1,6 @@
 {
   "__generated": "node scripts/ci/generate-client-route-map.mjs — do not edit by hand",
-  "count": 1750,
+  "count": 1751,
   "patterns": [
     "/api/a2a",
     "/api/a2a/agent-cards",
@@ -268,6 +268,7 @@
     "/api/admin/workspaces/[id]/git",
     "/api/admin/workspaces/[id]/git/branch-out",
     "/api/admin/workspaces/[id]/git/meta",
+    "/api/admin/workspaces/[id]/git/pat",
     "/api/admin/workspaces/[id]/git/status",
     "/api/admin/workspaces/[id]/git/sync",
     "/api/admin/workspaces/[id]/identity",
@@ -2020,6 +2021,7 @@
     "^/api/admin/workspaces/[^/]+/git/?$",
     "^/api/admin/workspaces/[^/]+/git/branch-out/?$",
     "^/api/admin/workspaces/[^/]+/git/meta/?$",
+    "^/api/admin/workspaces/[^/]+/git/pat/?$",
     "^/api/admin/workspaces/[^/]+/git/status/?$",
     "^/api/admin/workspaces/[^/]+/git/sync/?$",
     "^/api/admin/workspaces/[^/]+/identity/?$",

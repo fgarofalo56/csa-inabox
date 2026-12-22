@@ -19,6 +19,7 @@ import {
   kvSecretsConfigGate,
 } from '@/lib/azure/kv-secrets-client';
 import { workspaceGitContainer } from '@/lib/azure/cosmos-client';
+import { workspacePendingSecretName } from '@/lib/azure/git-host-policy';
 
 export type GitProvider = 'ado' | 'github';
 export type GitAuthMethod = 'pat' | 'spn';
@@ -102,8 +103,10 @@ export interface ConnectInput {
   authMethod: GitAuthMethod;
   spnTenantId?: string;
   spnClientId?: string;
-  /** The PAT / SPN client secret — written to KV, never stored in Cosmos. */
-  secret: string;
+  /** The PAT / SPN client secret — written to KV, never stored in Cosmos. Legacy path; prefer `secretRef`. */
+  secret?: string;
+  /** KV secret already minted for this workspace (POST .../git/pat). When set, nothing is written. */
+  secretRef?: string;
   connectedBy: string;
 }
 
@@ -121,8 +124,14 @@ export async function saveBinding(input: ConnectInput): Promise<GitBindingView> 
     e.missing = gate.missing;
     throw e;
   }
-  const secretName = `loom-git-${input.workspaceId}-${input.authMethod}`;
-  const { name } = await putKeyVaultSecret(secretName, input.secret);
+  let name: string;
+  if (input.secretRef) {
+    name = input.secretRef;
+  } else if (input.secret) {
+    ({ name } = await putKeyVaultSecret(`loom-git-${input.workspaceId}-${input.authMethod}`, input.secret));
+  } else {
+    throw Object.assign(new Error('A credential or a minted secret reference is required.'), { status: 400 });
+  }
 
   const now = new Date().toISOString();
   const doc: GitBinding = {
@@ -166,6 +175,8 @@ export async function recordSync(
 export async function deleteBinding(workspaceId: string): Promise<void> {
   const existing = await loadBinding(workspaceId);
   if (existing?.secretRef) await deleteKeyVaultSecret(existing.secretRef);
+  // A staged PAT from an abandoned wizard run (see git-host-policy.ts).
+  await deleteKeyVaultSecret(workspacePendingSecretName(workspaceId));
   const c = await workspaceGitContainer();
   try {
     await c.item(workspaceId, workspaceId).delete();
