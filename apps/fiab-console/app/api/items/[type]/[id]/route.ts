@@ -9,6 +9,7 @@ import { recordItemOpen } from '@/lib/items/record-open';
 import { assertNoServerOwnedStateChange, carryServerDerivedScope, ServerOwnedStateError } from '@/app/api/items/_lib/item-crud';
 import { withSession } from '@/lib/api/route-toolkit';
 import { teardownForItemDelete } from '@/lib/azure/item-teardown-registry';
+import { healthTenantDeleteGate } from '@/app/api/items/_lib/health-tenant-delete';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -247,6 +248,9 @@ export const DELETE = withSession<{ type: string; id: string }>(async (
     const { item, denied } = await loadItem(params.id, params.type, session, { allowReadRoles: false });
     if (denied) return denied;
     if (!item) return err('Item not found', 404, 'not_found');
+    // #5942 — a health tenant is destroyed before any teardown or delete.
+    const health = await healthTenantDeleteGate(item, session);
+    if (health.refusal) return health.refusal;
     // #5046 — tear down the backing Azure resource(s) the item's state RECORDS
     // BEFORE the doc goes (the refs live on it). `loadItem` above already
     // required a write-capable workspace role (Owner/Admin/Member or tenant
@@ -269,6 +273,7 @@ export const DELETE = withSession<{ type: string; id: string }>(async (
     return NextResponse.json({
       ok: true,
       teardown,
+      ...(health.destroyJobId ? { destroyJobId: health.destroyJobId } : {}),
       ...(teardown.warning ? { warning: teardown.warning } : {}),
     });
   } catch (e: any) {

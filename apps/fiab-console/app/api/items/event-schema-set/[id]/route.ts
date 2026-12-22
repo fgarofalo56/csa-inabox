@@ -11,6 +11,7 @@ import { authorizeItemWorkspace } from '@/lib/auth/workspace-guard';
 import { itemsContainer } from '@/lib/azure/cosmos-client';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 import { schemaRegistryConfigGate } from '@/lib/azure/eventhubs-client';
+import { healthTenantDeleteGateById } from '@/app/api/items/_lib/health-tenant-delete';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -114,6 +115,8 @@ export async function DELETE(req: NextRequest, ctx: { params: Promise<{ id: stri
   }
   try {
     const items = await itemsContainer();
+    const health = await healthTenantDeleteGateById(items, (await ctx.params).id, workspaceId, s);
+    if (health.refusal) return health.refusal;
     await items.item((await ctx.params).id, workspaceId).delete();
     return NextResponse.json({ ok: true });
   } catch (e: any) {

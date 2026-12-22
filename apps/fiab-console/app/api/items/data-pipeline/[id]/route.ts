@@ -14,6 +14,7 @@ import { itemsContainer } from '@/lib/azure/cosmos-client';
 import { getPipeline, upsertPipeline, deletePipeline, adfConfigGate, type AdfPipeline } from '@/lib/azure/adf-client';
 import { pipelineDefinitionFromContent, toAdfWireShape } from '@/lib/azure/pipeline-binding';
 import type { WorkspaceItem } from '@/lib/types/workspace';
+import { healthTenantDeleteGate } from '@/app/api/items/_lib/health-tenant-delete';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -219,6 +220,8 @@ export async function DELETE(req: NextRequest, ctx: { params: Promise<{ id: stri
   try {
     const items = await itemsContainer();
     const { resource: existing } = await items.item((await ctx.params).id, workspaceId).read<WorkspaceItem>();
+    const health = await healthTenantDeleteGate(existing, s);
+    if (health.refusal) return health.refusal;
     const adfName = (existing?.state as any)?.adfPipelineName;
     if (adfName) { try { await deletePipeline(adfName); } catch { /* tolerate ADF 404 */ } }
     await items.item((await ctx.params).id, workspaceId).delete();

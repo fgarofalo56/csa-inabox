@@ -8,7 +8,7 @@
  *
  * GET    /api/cosmos-items/[type]/[id]   → item record from Cosmos
  * PATCH  /api/cosmos-items/[type]/[id]   → update displayName/description/state
- * DELETE /api/cosmos-items/[type]/[id]   → soft delete from Cosmos
+ * DELETE /api/cosmos-items/[type]/[id]   → permanent delete from Cosmos
  */
 
 import { NextRequest, NextResponse } from 'next/server';
@@ -21,6 +21,7 @@ import {
   assertNoServerOwnedStateChange, carryServerDerivedScope, ServerOwnedStateError,
 } from '@/app/api/items/_lib/item-crud';
 import { withSession } from '@/lib/api/route-toolkit';
+import { healthTenantDeleteGate } from '@/app/api/items/_lib/health-tenant-delete';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -115,6 +116,9 @@ export const DELETE = withSession<{ type: string; id: string }>(async (_req: Nex
       return err('Delete requires workspace write access', 403, 'forbidden');
     }
     const item = access.item;
+    // #5942 — this delete is permanent: destroy a health tenant first.
+    const health = await healthTenantDeleteGate(item, session);
+    if (health.refusal) return health.refusal;
     const items = await itemsContainer();
 
     // Cascade: when a lakehouse is deleted, also drop its auto-paired SQL
@@ -137,7 +141,7 @@ export const DELETE = withSession<{ type: string; id: string }>(async (_req: Nex
     }
 
     await items.item(item.id, item.workspaceId).delete();
-    return NextResponse.json({ ok: true });
+    return NextResponse.json({ ok: true, ...(health.destroyJobId ? { destroyJobId: health.destroyJobId } : {}) });
   } catch (e: any) {
     return err(e?.message || 'Failed to delete item', 500, 'cosmos_error');
   }
