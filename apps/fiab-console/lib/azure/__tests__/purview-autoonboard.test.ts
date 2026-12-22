@@ -22,6 +22,8 @@ const h = vi.hoisted(() => ({
   cosmosReplace: vi.fn(),
   cosmosItem: vi.fn(),
   itemsContainer: vi.fn(),
+  deleteDataSource: vi.fn(),
+  enrollItemGovernance: vi.fn(),
 }));
 
 vi.mock('../purview-client', () => ({
@@ -29,6 +31,13 @@ vi.mock('../purview-client', () => ({
   ensureClassificationDefs: h.ensureClassificationDefs,
   deleteAtlasEntityByQualifiedName: h.deleteAtlasEntityByQualifiedName,
   ensureColumnEntities: h.ensureColumnEntities,
+  deleteDataSource: h.deleteDataSource,
+}));
+
+// The GES trigger is covered in governance-triggers.test.ts; here only the DELEGATION is pinned.
+vi.mock('../governance-triggers', () => ({
+  governanceEnrollEnabled: () => (process.env.LOOM_GOVERNANCE_ENROLL || '').trim().toLowerCase() !== 'off',
+  enrollItemGovernance: h.enrollItemGovernance,
 }));
 
 vi.mock('@/lib/azure/cosmos-client', () => ({
@@ -271,6 +280,40 @@ describe('offboardFromPurview', () => {
     process.env.LOOM_PURVIEW_ACCOUNT = 'pv-test';
     h.deleteAtlasEntityByQualifiedName.mockRejectedValue(new Error('403'));
     await expect(offboardFromPurview(item, 'tenant-1')).resolves.toBeUndefined();
+  });
+});
+
+// ── W5a: delegation to the Governance Enrollment Service ────────────────────
+
+describe('GES delegation (W5a)', () => {
+  const withSource = { ...item, state: { purviewSourceName: 'loom-lakehouse-i1' } } as any;
+
+  it('create delegates source/scan registration to enrollItemGovernance with the session context', async () => {
+    process.env.LOOM_PURVIEW_ACCOUNT = 'pv-test';
+    h.registerAtlasEntity.mockResolvedValue({ primaryGuid: undefined });
+    await autoOnboardToPurview(item, 'oid-1', { tid: 'tid-9' });
+    expect(h.enrollItemGovernance).toHaveBeenCalledWith(item, 'oid-1', 'create', { tid: 'tid-9' });
+  });
+
+  it('delete leaves the binding and does NOT deregister the source (D8: no immediate deregistration)', async () => {
+    process.env.LOOM_PURVIEW_ACCOUNT = 'pv-test';
+    await offboardFromPurview(withSource, 'oid-1');
+    expect(h.enrollItemGovernance).toHaveBeenCalledWith(withSource, 'oid-1', 'delete', {});
+    expect(h.deleteDataSource, 'an immediate source delete on item delete').not.toHaveBeenCalled();
+  });
+
+  it('LOOM_GOVERNANCE_ENROLL=off restores the legacy per-item behaviour (rollback)', async () => {
+    process.env.LOOM_PURVIEW_ACCOUNT = 'pv-test';
+    process.env.LOOM_GOVERNANCE_ENROLL = 'off';
+    await offboardFromPurview(withSource, 'oid-1');
+    expect(h.deleteDataSource).toHaveBeenCalledWith('loom-lakehouse-i1');
+    expect(h.enrollItemGovernance).not.toHaveBeenCalled();
+  });
+
+  it('a GES failure on delete never fails the delete', async () => {
+    process.env.LOOM_PURVIEW_ACCOUNT = 'pv-test';
+    h.enrollItemGovernance.mockRejectedValue(new Error('cosmos down'));
+    await expect(offboardFromPurview(withSource, 'oid-1')).resolves.toBeUndefined();
   });
 });
 

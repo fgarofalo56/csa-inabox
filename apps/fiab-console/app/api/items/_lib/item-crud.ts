@@ -20,6 +20,7 @@ import {
   upsertGovernanceItem, deleteGovernanceItem, docForGovernanceItem, isCatalogDataType,
 } from '@/lib/azure/governance-catalog-index';
 import { autoOnboardToPurview, offboardFromPurview } from '@/lib/azure/purview-autoonboard';
+import { governanceOnItemChange } from '@/lib/azure/governance-hooks';
 import { resolveDataProductDocTenant } from '@/lib/dataproducts/owner-tenant';
 import { reconcileThreadEdgesOnDelete, restoreThreadEdgesForItem } from '@/lib/thread/thread-edges';
 import { labelRank } from '@/lib/governance/label-propagation';
@@ -940,7 +941,9 @@ export async function createOwnedItem(
   void mirrorGovernanceDoc(resource!, session.claims.oid);
   // Auto-onboard to Microsoft Purview as a catalog asset (best-effort; no-throw;
   // cheap no-op when LOOM_PURVIEW_ACCOUNT is unset).
-  void autoOnboardToPurview(resource!, session.claims.oid);
+  void autoOnboardToPurview(resource!, session.claims.oid, {
+    tid: session.claims.tid, actorOid: session.claims.oid, actorUpn: session.claims.upn || session.claims.email,
+  });
   // BR-WEBHOOK — item lifecycle event (best-effort, fire-and-forget).
   emitLoomEvent({
     type: 'item.created',
@@ -1001,6 +1004,8 @@ export async function updateOwnedItem(
   void upsertLoomDoc(docForItem(resource!, tenantId));
   void mirrorDataProduct(resource!);
   void mirrorGovernanceDoc(resource!, tenantId);
+  // Re-bind governance enrollment when the backing key changed (best-effort; no-throw).
+  void governanceOnItemChange(resource!, tenantId, 'update');
   emitLoomEvent({
     type: 'item.updated',
     tenantId,
@@ -1183,6 +1188,8 @@ export async function softDeleteOwnedItem(
   // touching this item so the Weave graph hides stale lineage while the item is
   // recycled; restoreOwnedItem un-tombstones it (best-effort; no-throw).
   void reconcileThreadEdgesOnDelete(tenantId, current.id, { mode: 'tombstone' });
+  // Leave the governance binding while recycled (source kept, D8); restore re-enrolls.
+  void governanceOnItemChange(current, tenantId, 'delete');
   // BR-WEBHOOK — the user "delete" action (soft-delete → Recycle bin) is the
   // item.deleted lifecycle event subscribers care about (a later automatic
   // purge does not re-emit).
@@ -1234,6 +1241,7 @@ export async function restoreOwnedItem(
   // Auto-reconcile lineage — un-tombstone every Thread edge this item's
   // soft-delete had hidden, bringing its lineage back (best-effort; no-throw).
   void restoreThreadEdgesForItem(tenantId, restored!.id);
+  void governanceOnItemChange(restored!, tenantId, 'create');
   return restored!;
 }
 
