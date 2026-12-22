@@ -105,6 +105,7 @@ import { resolvePersona, type CopilotPersonaDef } from './copilot-personas';
 import { registerDaxTools } from '@/lib/copilot/dax-tools';
 import { registerKnowledgeTools } from '@/lib/copilot/knowledge-tools';
 import { registerGovernanceInventoryTool, listToolParameters } from '@/lib/governance/inventory-tool';
+import { registerGovernanceReadTools } from '@/lib/copilot/governance-tools';
 // Opt-in Power BI remote MCP (no-fabric-dependency): config state + per-user
 // delegated token. Used ONLY by the powerbi_mcp_status meta-tool below — never
 // to reach a Fabric/Power BI host on a default path. The remote MCP's tools
@@ -974,6 +975,7 @@ export function buildDefaultRegistry(): LoomToolRegistry {
     handler: async (a, ctx) => (await import('@/lib/governance/inventory')).workspaceListTool(ctx, a),
   });
   registerGovernanceInventoryTool(r); // read-only manifest: lib/governance/inventory-tool.ts
+  registerGovernanceReadTools(r); // read-only status / coverage / scan results (W7a): lib/copilot/governance-tools.ts
 
   // -------- agent-loom: self-audit + healer --------
   // These let the built-in Copilot (agent-loom) review the whole deployment and
