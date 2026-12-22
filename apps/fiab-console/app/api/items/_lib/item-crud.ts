@@ -1273,6 +1273,12 @@ export async function purgeRecycledItem(
 ): Promise<boolean> {
   const current = await loadRecycledItem(itemId, tenantId, opts);
   if (!current) return false;
+  // #5942 — purge is where a recycled health tenant is destroyed. Throws
+  // HealthTenantPurgeRefused, keeping the item, when that cannot happen.
+  if (current.itemType === 'health-tenant') {
+    const { assertHealthTenantPurgeable } = await import('./health-tenant-purge');
+    await assertHealthTenantPurgeable(current, opts.session);
+  }
   const items = await itemsContainer();
   await items.item(current.id, current.workspaceId).delete();
   const actorOid = opts.session?.claims.oid ?? tenantId;
