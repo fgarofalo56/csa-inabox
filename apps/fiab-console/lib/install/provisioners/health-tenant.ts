@@ -492,9 +492,21 @@ export const healthTenantProvisioner: Provisioner = async (input) => {
 };
 
 /** Result of the delete-time teardown: proceed with the Cosmos delete, or refuse and say why. */
+export type DestroyJobsClient = Pick<typeof realCp, 'submitJob' | 'retryJob' | 'getJob'>;
+
+/** Retry a failed destroy job. A 409 means it left `failed` under us, so re-read it and let the caller judge the state. */
+async function requeueDestroyJob(jobId: string, jobs: DestroyJobsClient): Promise<CpJob> {
+  try {
+    return await jobs.retryJob(jobId);
+  } catch (e) {
+    if (e instanceof CpError && e.status === 409) return jobs.getJob(jobId);
+    throw e;
+  }
+}
+
 export type DestroyOutcome =
   | { ok: true; destroyJobId?: string }
-  | { ok: false; status: 502 | 503; code: string; message: string }
+  | { ok: false; status: 409 | 502 | 503; code: string; message: string }
   /** The caller lacks health.tenant-admin: return this 403 as-is, keep the item. */
   | { ok: false; denied: NextResponse };
 
@@ -510,7 +522,7 @@ export type DestroyOutcome =
 export async function destroyHealthTenantForItem(
   item: Pick<WorkspaceItem, 'id' | 'itemType' | 'state'>,
   session: SessionPayload,
-  submitJob: typeof realCp.submitJob = realCp.submitJob,
+  jobs: DestroyJobsClient = realCp,
 ): Promise<DestroyOutcome> {
   if (item.itemType !== 'health-tenant') return { ok: true };
   const binding = readBinding(item.state as Record<string, unknown> | undefined);
@@ -520,13 +532,28 @@ export async function destroyHealthTenantForItem(
   const denied = await enforceHealthTenantAdmin(session, 'Contributor');
   if (denied) return { ok: false, denied };
   try {
-    const job = await submitJob({
+    let job = await jobs.submitJob({
       kind: 'tenant.destroy',
       subjectType: 'tenant',
       subjectId: binding.tenantId,
       idempotencyKey: `destroy-${item.id}`,
       input: { confirmTenantId: binding.tenantId },
     });
+    // The submit answers with the EXISTING job for this key whatever its state, so an
+    // earlier failed destroy comes back `failed` and nothing is running. Re-queue it.
+    if (job.state === 'failed') job = await requeueDestroyJob(job.id, jobs);
+    if (job.state === 'failed') {
+      return {
+        ok: false, status: 502, code: 'health_destroy_job_failed',
+        message: `The item was NOT deleted: the destroy job ${job.id} for health tenant "${binding.tenantId}" has failed and was not re-queued (${job.error?.code ?? 'failed'}: ${job.error?.message ?? 'no error recorded'}).`,
+      };
+    }
+    if (job.state === 'cancelled') {
+      return {
+        ok: false, status: 409, code: 'health_destroy_job_cancelled',
+        message: `The item was NOT deleted: the destroy job ${job.id} for health tenant "${binding.tenantId}" is cancelled. The control plane only retries failed jobs, so this delete stays blocked while that job is cancelled.`,
+      };
+    }
     return { ok: true, destroyJobId: job.id };
   } catch (e) {
     if (e instanceof CpNotConfiguredError) {
@@ -576,13 +603,14 @@ function itemLabel(i: WorkspaceChild): string {
  * deletes or tears down anything (#5942). Fails closed for the whole workspace:
  * on `ok: false` the caller must delete nothing. The capability is checked once
  * for all of them before the first job is submitted. A later submit can still
- * fail after an earlier one was accepted; those jobs are returned and named, and
- * a retry re-uses the same `destroy-<itemId>` idempotency key.
+ * fail after an earlier one was accepted; those jobs are returned and named. A
+ * second attempt gets the same job per item (`destroy-<itemId>`) and re-queues
+ * one that has failed.
  */
 export async function destroyHealthTenantsForWorkspace(
   children: WorkspaceChild[],
   session: SessionPayload,
-  submitJob: typeof realCp.submitJob = realCp.submitJob,
+  jobs: DestroyJobsClient = realCp,
 ): Promise<WorkspaceDestroyOutcome> {
   const tenants = children.filter(
     (c) => c.itemType === 'health-tenant' && !!readBinding(c.state as Record<string, unknown> | undefined)?.tenantId,
@@ -591,7 +619,7 @@ export async function destroyHealthTenantsForWorkspace(
   if (!tenants.length) return { ok: true, destroyJobs };
 
   const submittedNote = () => (destroyJobs.length
-    ? ` The control plane had already accepted destroy jobs for: ${destroyJobs.map((j) => `item ${j.itemId} (job ${j.destroyJobId})`).join(', ')}. Those items still exist; retrying the delete is safe (same idempotency key).`
+    ? ` The control plane had already accepted destroy jobs for: ${destroyJobs.map((j) => `item ${j.itemId} (job ${j.destroyJobId})`).join(', ')}. Those items still exist. Deleting again reuses each of those jobs and re-queues one that has failed.`
     : '');
   const refuseDenied = async (denied: NextResponse, names: string): Promise<WorkspaceDestroyOutcome> => {
     const body = (await denied.clone().json().catch(() => ({}))) as Record<string, string | undefined>;
@@ -615,7 +643,7 @@ export async function destroyHealthTenantsForWorkspace(
   for (const item of tenants) {
     let r: DestroyOutcome;
     try {
-      r = await destroyHealthTenantForItem(item, session, submitJob);
+      r = await destroyHealthTenantForItem(item, session, jobs);
     } catch (e) {
       return {
         ok: false, status: 500, code: 'health_destroy_failed', destroyJobs,

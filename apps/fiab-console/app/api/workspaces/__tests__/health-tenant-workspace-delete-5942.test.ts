@@ -13,7 +13,10 @@ const h = vi.hoisted(() => ({
   log: [] as string[],
   grants: [] as any[],
   children: {} as Record<string, any[]>,
-  submit: undefined as undefined | ((req: any) => Promise<{ id: string }>),
+  submit: undefined as undefined | ((req: any) => Promise<any>),
+  retry: undefined as undefined | ((id: string) => Promise<any>),
+  get: undefined as undefined | ((id: string) => Promise<any>),
+  queryError: undefined as undefined | Error,
 }));
 
 vi.mock('@/lib/auth/session', () => ({
@@ -31,12 +34,34 @@ vi.mock('@/lib/azure/cosmos-client', () => ({
     items: { query: () => ({ fetchAll: async () => ({ resources: h.grants }) }) },
   }),
   itemsContainer: async () => ({
-    items: { query: (_q: any, o: any) => ({ fetchAll: async () => ({ resources: h.children[o.partitionKey] ?? [] }) }) },
-    item: (id: string) => ({ delete: async () => { h.log.push(`delete-item:${id}`); } }),
+    items: {
+      query: (q: any, o: any) => ({
+        fetchAll: async () => {
+          if (h.queryError) throw h.queryError;
+          if (q.query.includes('sqlEndpointFor')) return { resources: [] };
+          // Project like Cosmos does: a field the query does not SELECT is not returned.
+          const select = /^SELECT (.+?) FROM c /.exec(q.query)![1];
+          const fields = select === '*' ? null : select.split(',').map((f) => f.trim().replace(/^c\./, ''));
+          return {
+            resources: (h.children[o.partitionKey] ?? []).map((row) => (fields
+              ? Object.fromEntries(fields.filter((f) => f in row).map((f) => [f, row[f]]))
+              : row)),
+          };
+        },
+      }),
+    },
+    item: (id: string, pk: string) => ({
+      read: async () => ({ resource: (h.children[pk] ?? []).find((r) => r.id === id) }),
+      delete: async () => { h.log.push(`delete-item:${id}`); },
+    }),
   }),
   workspacesContainer: async () => ({
-    item: (id: string) => ({ delete: async () => { h.log.push(`delete-ws:${id}`); } }),
+    item: (id: string, pk: string) => ({
+      read: async () => ({ resource: { id, tenantId: pk } }),
+      delete: async () => { h.log.push(`delete-ws:${id}`); },
+    }),
   }),
+  foldersContainer: async () => ({}),
 }));
 vi.mock('@/app/api/health/tenants/_lib/cp-client', async (orig) => {
   const real = await orig<typeof import('@/app/api/health/tenants/_lib/cp-client')>();
@@ -45,6 +70,8 @@ vi.mock('@/app/api/health/tenants/_lib/cp-client', async (orig) => {
     cp: {
       ...real.cp,
       submitJob: async (req: any) => { h.log.push(`destroy:${req.subjectId}`); return h.submit!(req); },
+      retryJob: async (id: string) => { h.log.push(`retry:${id}`); return h.retry!(id); },
+      getJob: async (id: string) => h.get!(id),
     },
   };
 });
@@ -58,7 +85,7 @@ vi.mock('@/lib/auth/workspace-guard', () => ({
 }));
 vi.mock('@/lib/auth/feature-gate', () => ({ isTenantAdmin: () => true, requireTenantAdmin: () => null }));
 vi.mock('@/lib/azure/loom-search', () => ({ upsertLoomDoc: vi.fn(), deleteLoomDoc: vi.fn(), docForWorkspace: vi.fn() }));
-vi.mock('@/lib/azure/lineage-gc', () => ({ cleanupWorkspaceMetadata: vi.fn() }));
+vi.mock('@/lib/azure/lineage-gc', () => ({ cleanupWorkspaceMetadata: vi.fn(), cleanupItemMetadata: vi.fn() }));
 vi.mock('@/lib/azure/item-teardown-registry', () => ({ cascadeSharedCheck: () => () => false }));
 vi.mock('@/lib/azure/resource-teardown', () => ({
   teardownWorkspaceBackends: async () => { h.log.push('teardown-backends'); return []; },
@@ -79,6 +106,7 @@ import { CpError, CpNotConfiguredError } from '@/app/api/health/tenants/_lib/cp-
 import { DELETE as ownerDelete } from '../[id]/route';
 import { POST as bulkDelete } from '../bulk-delete/route';
 import { DELETE as adminDelete } from '../../admin/workspaces/[id]/route';
+import { DELETE as itemDelete } from '../[id]/items/[itemId]/route';
 
 const tenant = (n: number) => ({
   id: `ht-${n}`, itemType: 'health-tenant', displayName: `Clinic ${n}`,
@@ -114,7 +142,10 @@ const SINGLE: Array<[string, () => Promise<{ status: number; body: any }>]> = [
 
 beforeEach(() => {
   h.log = []; h.grants = grant; h.children = { wsA: [other, tenant(1)] };
-  h.submit = async (req) => ({ id: `job-${req.subjectId}` });
+  h.submit = async (req) => ({ id: `job-${req.subjectId}`, state: 'queued' });
+  h.retry = async (id) => ({ id, state: 'queued' });
+  h.get = async (id) => ({ id, state: 'queued' });
+  h.queryError = undefined;
 });
 afterEach(() => vi.clearAllMocks());
 
@@ -163,7 +194,7 @@ describe.each(SINGLE)('%s with a health-tenant child (#5942)', (_name, call) => 
     h.children = { wsA: [tenant(1), tenant(2)] };
     h.submit = async (req) => {
       if (req.subjectId === 'clinic-2') throw new CpError(500, 'boom', 'no');
-      return { id: `job-${req.subjectId}` };
+      return { id: `job-${req.subjectId}`, state: 'queued' };
     };
     const out = await call();
     expect(out.status).toBe(502);
@@ -206,5 +237,106 @@ describe.each([false, true])('bulk-delete cascade=%s with health tenants (#5942)
     expect(out.body.deleted).toEqual(['wsB']);
     expect(out.body.failed).toEqual([]);
     expect('destroyJobs' in out.body).toBe(false);
+  });
+});
+
+async function viaItem() {
+  const r = await itemDelete({} as any, { params: Promise.resolve({ id: 'wsA', itemId: 'ht-1' }) });
+  return { status: r.status, body: await r.json() };
+}
+async function viaBulkOne() {
+  const out = await viaBulk(['wsA'], false);
+  return { status: out.status, body: { ...out.body, error: out.body.failed[0]?.error } };
+}
+
+/** Every route that reaches the destroy. `gone` is the delete that proves it went ahead. */
+const ALL: Array<[string, () => Promise<{ status: number; body: any }>]> = [
+  ...SINGLE,
+  ['bulk-delete', viaBulkOne],
+  ['item DELETE', viaItem],
+];
+const job = (state: string, extraFields: object = {}) => async () => ({ id: 'job-old', state, ...extraFields });
+const deletes = () => h.log.filter((e) => e.startsWith('delete-') || e.startsWith('teardown-'));
+const failedEarlier = () => { h.submit = job('failed', { error: { code: 'arm_failed', message: 'delete denied' } }); };
+
+describe.each(ALL)('%s when the destroy job already exists (#5942)', (_name, call) => {
+  it('failed: retried once, then the delete proceeds', async () => {
+    failedEarlier();
+    await call();
+    // Ignoring job.state leaves no retry entry and deletes over a tenant nothing is destroying.
+    expect(h.log.filter((e) => e.startsWith('retry:'))).toEqual(['retry:job-old']);
+    expect(h.log).toContain('delete-item:ht-1');
+  });
+
+  it.each<[string, () => void, RegExp]>([
+    ['retry throws', () => { failedEarlier(); h.retry = async () => { throw new CpError(500, 'boom', 'no'); }; }, /boom: no/],
+    ['retry returns it still failed', () => { failedEarlier(); h.retry = job('failed'); }, /has failed and was not re-queued/],
+    ['409 and the re-read is still failed', () => {
+      failedEarlier();
+      h.retry = async () => { throw new CpError(409, 'conflict', 'modified'); };
+      h.get = job('failed');
+    }, /has failed and was not re-queued/],
+    ['cancelled', () => { h.submit = job('cancelled'); }, /job-old .* is cancelled/],
+  ])('%s: nothing is deleted and the reason is true', async (_c, arrange, reason) => {
+    arrange();
+    const out = await call();
+    expect(out.body.error).toMatch(reason);
+    expect(deletes()).toEqual([]);
+  });
+
+  it('cancelled is never retried (retry only accepts failed jobs)', async () => {
+    h.submit = job('cancelled');
+    await call();
+    expect(h.log).toEqual(['destroy:clinic-1']);
+  });
+
+  it('409 because another caller re-queued it: the re-read decides and the delete proceeds', async () => {
+    failedEarlier();
+    h.retry = async () => { throw new CpError(409, 'conflict', 'only a failed job can be retried'); };
+    h.get = job('running');
+    await call();
+    expect(h.log).toContain('delete-item:ht-1');
+  });
+
+  it.each(['queued', 'running', 'succeeded'])('%s: proceeds without a retry', async (state) => {
+    h.submit = job(state);
+    await call();
+    expect(h.log.some((e) => e.startsWith('retry:'))).toBe(false);
+    expect(h.log).toContain('delete-item:ht-1');
+  });
+});
+
+describe.each(SINGLE)('%s failure branches (#5942)', (_name, call) => {
+  it('the item query throws: 500, nothing destroyed or deleted', async () => {
+    h.queryError = new Error('cosmos unavailable');
+    const out = await call();
+    expect(out.status).toBe(500);
+    expect(out.body.error).toContain('cosmos unavailable');
+    expect(h.log).toEqual([]);
+  });
+
+  it('a non-control-plane throw from submit: health_destroy_failed, nothing deleted', async () => {
+    h.submit = async () => { throw new TypeError('socket hang up'); };
+    const out = await call();
+    expect(out.status).toBe(500);
+    expect(out.body.code).toBe('health_destroy_failed');
+    expect(out.body.error).toContain('"Clinic 1" (item ht-1) failed: socket hang up');
+    expect(deletes()).toEqual([]);
+  });
+});
+
+describe('bulk-delete failure branches (#5942)', () => {
+  it('the item query throws: that workspace is reported failed and nothing is deleted', async () => {
+    h.queryError = new Error('cosmos unavailable');
+    const out = await viaBulk(['wsA'], true);
+    expect(out.body.failed).toEqual([{ id: 'wsA', error: 'cosmos unavailable' }]);
+    expect(h.log).toEqual([]);
+  });
+
+  it('a non-control-plane throw from submit: failed entry, nothing deleted', async () => {
+    h.submit = async () => { throw new TypeError('socket hang up'); };
+    const out = await viaBulk(['wsA'], true);
+    expect(out.body.failed[0].error).toContain('failed: socket hang up');
+    expect(deletes()).toEqual([]);
   });
 });
