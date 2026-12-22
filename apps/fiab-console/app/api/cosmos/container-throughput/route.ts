@@ -38,7 +38,7 @@ export const GET = withTenantAdmin(async (req: NextRequest) => {
     if (!db || !container) {
       return NextResponse.json({ ok: false, error: 'db and container query params are required' }, { status: 400 });
     }
-    const throughput = await getContainerThroughput(db, container);
+    const throughput = await getContainerThroughput(db, container, { ownStoreRead: true });
     return NextResponse.json({ ok: true, throughput });
   } catch (e) {
     return errorResponse(e);

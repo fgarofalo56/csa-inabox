@@ -45,7 +45,7 @@ import { submitSparkBatchJob, type SparkBatchRequest } from './synapse-dev-clien
 import { resolveSparkPoolOrThrow } from './spark-pool-resolver';
 import { listPipelineRuns, adfConfigGate } from './adf-client';
 import { executePostgresQuery, listPostgresTables, postgresQueryGate, type PgExplicitAuth } from './postgres-flex-client';
-import { queryItems } from './cosmos-data-client';
+import { assertCosmosReadTarget, queryItems } from './cosmos-data-client';
 import { listContainers } from './cosmos-account-client';
 import {
   upsertAdfCdc, startAdfCdc, statusAdfCdc, adfCdcConfigGate,
@@ -1073,6 +1073,8 @@ export async function runMirrorSnapshot(
   const isPg = MIRROR_PG_FAMILY.has(src.sourceType);
   const isCosmos = MIRROR_COSMOS_FAMILY.has(src.sourceType);
   const isAdfCopy = MIRROR_ADF_COPY_FAMILY.has(src.sourceType);
+  // A saved mirror is judged on every run, not only when it was saved.
+  if (isCosmos) await assertCosmosReadTarget(src.database);
   // Per-table saved watermark from the prior run — built for every incremental
   // family (SQL Change-Tracking version, PG/Cosmos watermark). The first Start
   // has no prior status → undefined → full snapshot.

@@ -72,6 +72,7 @@ import {
 import { safeRecord } from '@/lib/security/safe-object';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 import { withSession } from '@/lib/api/route-toolkit';
+import { ownStoreResponse } from '@/lib/api/loom-own-store-response';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -266,6 +267,7 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
   try {
     resolved = await resolveReportModel(item, oid);
   } catch (e: any) {
+    const own = ownStoreResponse(e); if (own) return own;
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
 

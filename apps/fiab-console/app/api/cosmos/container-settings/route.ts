@@ -33,7 +33,7 @@ export const GET = withTenantAdmin(async (req: NextRequest) => {
     if (!db || !container) {
       return NextResponse.json({ ok: false, error: 'db and container query params are required' }, { status: 400 });
     }
-    const detail = await getContainer(db, container);
+    const detail = await getContainer(db, container, { ownStoreRead: true });
     if (!detail) return NextResponse.json({ ok: false, error: `container ${db}/${container} not found` }, { status: 404 });
     return NextResponse.json({ ok: true, container: detail });
   } catch (e) {

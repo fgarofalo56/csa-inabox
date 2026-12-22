@@ -26,7 +26,7 @@ export const GET = withTenantAdmin(async (req: NextRequest) => {
   try {
     const db = req.nextUrl.searchParams.get('db');
     if (!db) return NextResponse.json({ ok: false, error: 'db query param is required' }, { status: 400 });
-    const containers = await listContainers(db, { withThroughput: true });
+    const containers = await listContainers(db, { withThroughput: true, ownStoreRead: true });
     return NextResponse.json({ ok: true, containers });
   } catch (e) {
     return errorResponse(e);

@@ -22,7 +22,7 @@ export const dynamic = 'force-dynamic';
 export const GET = withTenantAdmin(async (_req: NextRequest) => {
   const gated = gateResponse(); if (gated) return gated;
   try {
-    const databases = await listSqlDatabases({ withThroughput: true });
+    const databases = await listSqlDatabases({ withThroughput: true, ownStoreRead: true });
     return NextResponse.json({ ok: true, databases });
   } catch (e) {
     return errorResponse(e);

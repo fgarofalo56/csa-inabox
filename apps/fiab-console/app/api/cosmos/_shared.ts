@@ -17,6 +17,7 @@ import type { TenantAdminRefusal } from '@/lib/auth/feature-gate';
 import { isLoomOwnedDatabase } from '@/lib/azure/loom-own-store';
 import { cosmosConfigGate, CosmosArmError } from '@/lib/azure/cosmos-account-client';
 import { CosmosDataError, CosmosDataPlaneRbacError } from '@/lib/azure/cosmos-data-client';
+import { ownStoreResponse } from '@/lib/api/loom-own-store-response';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -59,6 +60,7 @@ export function gateResponse(): NextResponse | null {
 
 /** Map a thrown error (ARM or otherwise) to a structured { ok:false } JSON. */
 export function errorResponse(e: unknown): NextResponse {
+  const own = ownStoreResponse(e); if (own) return own;
   // Data-plane 403 → the UAMI has control-plane access but is missing the
   // Cosmos DB *data-plane* RBAC role. Honest-gate with the exact role to grant
   // (per no-vaporware.md), not a fake document. Surfaced as 403 so the UI can

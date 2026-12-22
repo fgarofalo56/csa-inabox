@@ -135,6 +135,8 @@ describe.each(HANDLERS)('%s %s', (dir, method) => {
 
   it('lets a tenant admin through to the client', async () => {
     h.session = session('admin-oid');
+    // Account-level changes are refused on Loom's own account.
+    if (dir === 'account-management') vi.stubEnv('LOOM_COSMOS_ACCOUNT', 'acct-customer');
     const r = await invoke(dir, method);
     expect(r.status).toBe(200);
     expect(h.calls.length).toBeGreaterThan(0);

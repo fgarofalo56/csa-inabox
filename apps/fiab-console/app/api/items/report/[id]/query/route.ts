@@ -89,6 +89,7 @@ import { parseAsOf, isLive, TimeMachineError } from '@/lib/time-machine/time-mac
 import { runtimeFlag } from '@/lib/admin/runtime-flags';
 import { runGovernedMetricQuery } from '@/lib/metrics/run';
 import { METRIC_ENGINES, type MetricEngine, type MetricFilter } from '@/lib/metrics/metric-compiler';
+import { ownStoreResponse } from '@/lib/api/loom-own-store-response';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -247,6 +248,7 @@ export const POST = withSession(async (req: NextRequest, { session, params }) =>
   try {
     resolved = await resolveReportModel(item, session.claims.oid);
   } catch (e: any) {
+    const own = ownStoreResponse(e); if (own) return own;
     const status = e instanceof AasError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e), status }, { status });
   }

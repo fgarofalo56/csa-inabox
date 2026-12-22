@@ -27,6 +27,7 @@ import { connectorToEngineSource, foldSchemaCapture, type CdcSchemaTracking } fr
 // #3149).
 import { withSourceAuth } from '@/lib/azure/connection-auth';
 import { captureSourceSchema } from '@/lib/cdc/schema-capture';
+import { ownStoreResponse } from '@/lib/api/loom-own-store-response';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -119,6 +120,6 @@ export const POST = withWorkspaceOwner('cdc-connector', async (req: NextRequest,
       sourceAuth,
     });
   } catch (e) {
-    return apiServerError(e);
+    return ownStoreResponse(e) ?? apiServerError(e);
   }
 });

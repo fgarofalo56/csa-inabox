@@ -31,6 +31,7 @@ import { resolveSqlAuth, mirrorBindingMismatch } from '@/lib/azure/connection-au
 import { withSession } from '@/lib/api/route-toolkit';
 import { MIRROR_SQL_FAMILY, MIRROR_PG_FAMILY, MIRROR_COSMOS_FAMILY, MIRROR_ADF_COPY_FAMILY } from '@/lib/azure/mirror-engine';
 import { listSnowflakeTables } from '@/lib/azure/snowflake-adf';
+import { ownStoreResponse } from '@/lib/api/loom-own-store-response';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -104,6 +105,7 @@ export const GET = withSession<{ id: string }>(async (req: NextRequest, { sessio
     tables.sort((a, b) => `${a.schema}.${a.table}`.localeCompare(`${b.schema}.${b.table}`));
     return NextResponse.json({ ok: true, tables });
   } catch (e: any) {
+    const own = ownStoreResponse(e); if (own) return own;
     if (e?.code === 404) return apiError('mirrored database not found', 404);
     return apiError(e?.message || String(e), e?.status || 500);
   }

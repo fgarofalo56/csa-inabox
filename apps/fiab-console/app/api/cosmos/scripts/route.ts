@@ -63,16 +63,16 @@ export const GET = withTenantAdmin(async (req: NextRequest) => {
         return NextResponse.json({ ok: false, error: "kind must be 'storedProcedure' | 'trigger' | 'udf'" }, { status: 400 });
       }
       const script =
-        kind === 'storedProcedure' ? await getStoredProcedure(db, container, name)
-          : kind === 'trigger' ? await getTrigger(db, container, name)
-            : await getUdf(db, container, name);
+        kind === 'storedProcedure' ? await getStoredProcedure(db, container, name, { ownStoreRead: true })
+          : kind === 'trigger' ? await getTrigger(db, container, name, { ownStoreRead: true })
+            : await getUdf(db, container, name, { ownStoreRead: true });
       if (!script) {
         return NextResponse.json({ ok: false, error: `${kind} "${name}" not found` }, { status: 404 });
       }
       return NextResponse.json({ ok: true, script });
     }
     // Otherwise the full list bundle (backward-compatible with the tree).
-    const scripts = await listContainerScripts(db, container);
+    const scripts = await listContainerScripts(db, container, { ownStoreRead: true });
     return NextResponse.json({ ok: true, ...scripts });
   } catch (e) {
     return errorResponse(e);

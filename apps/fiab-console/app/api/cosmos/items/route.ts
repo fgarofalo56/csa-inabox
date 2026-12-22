@@ -62,6 +62,7 @@ export const POST = withTenantAdmin(async (req: NextRequest) => {
 
     const result = await queryItems(body.db.trim(), body.container.trim(), query, {
       maxItems,
+      ownStoreRead: true,
       crossPartition: body.crossPartition !== false,
       continuation: body.continuation ?? null,
       parameters: Array.isArray(body.parameters) ? body.parameters : [],
@@ -94,7 +95,7 @@ export const GET = withTenantAdmin(async (req: NextRequest) => {
     // pk-less legacy case) the value can be the id itself or omitted.
     const pkRaw = sp.get('pk');
     const pk = pkRaw === null ? id : pkRaw;
-    const result = await getItem(db, container, id, pk);
+    const result = await getItem(db, container, id, pk, { ownStoreRead: true });
     if (!result.document) {
       return NextResponse.json({ ok: false, error: 'document not found', status: 404 }, { status: 404 });
     }

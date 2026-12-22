@@ -15,6 +15,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { queryItems } from '@/lib/azure/cosmos-data-client';
 import { withTenantAdmin } from '@/lib/api/route-toolkit';
 import { COSMOS_ADMIN_REFUSAL } from '../../_shared';
+import { ownStoreResponse } from '@/lib/api/loom-own-store-response';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -45,10 +46,12 @@ export const POST = withTenantAdmin(async (req: NextRequest) => {
   try {
     const result = await queryItems(db, container, query, {
       crossPartition: true,
+      ownStoreRead: true,
       parameters: [{ name: '@intent', value: intent }],
     });
     return NextResponse.json({ ok: true, ...result, query });
   } catch (e: any) {
+    const own = ownStoreResponse(e); if (own) return own;
     const msg = e?.message || String(e);
     // Honest preview gate: the reranker is waitlisted; surface the real reason.
     if (/semantic_rerank|rerank|not enabled|not supported|BadRequest|syntax/i.test(msg)) {

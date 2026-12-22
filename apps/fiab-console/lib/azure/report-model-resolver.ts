@@ -82,7 +82,8 @@ import { sqlWithNoContainmentGuarantee } from '@/lib/sql/trusted-sql';
 import { executeStatement, databricksConfigGate } from '@/lib/azure/databricks-client';
 import { withResolvedWarehouse } from '@/lib/azure/databricks-sql-warehouse';
 import { executePostgresQuery, postgresQueryGate } from '@/lib/azure/postgres-flex-client';
-import { queryItems } from '@/lib/azure/cosmos-data-client';
+import { assertCosmosReadTarget, queryItems } from '@/lib/azure/cosmos-data-client';
+import { LoomOwnStoreError } from '@/lib/azure/loom-own-store';
 import {
   executeQuery as kustoExecuteQuery,
   defaultDatabase as kustoDefaultDatabase,
@@ -1908,6 +1909,7 @@ export async function buildConnectionExecutor(
             'database',
           );
         }
+        await assertCosmosReadTarget(db, ref.mode === 'table' ? ref.table : undefined);
         return {
           backend: 'connection',
           connType: 'cosmos',
@@ -1989,6 +1991,7 @@ export async function buildConnectionExecutor(
   } catch (e: any) {
     // Config-time failure (KV secret read, gate construction) → honest gate,
     // never a crash. Runtime query failures surface from the executor methods.
+    if (e instanceof LoomOwnStoreError) throw e; // a refusal, not a config gap
     return connGate(
       `The connection "${conn.name}" could not be prepared as a report source: ${e?.message || String(e)}.`,
       'connection',

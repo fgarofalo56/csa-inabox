@@ -32,6 +32,7 @@ import {
 } from '@/lib/azure/cosmos-account-client';
 import { withTenantAdmin } from '@/lib/api/route-toolkit';
 import { COSMOS_ADMIN_REFUSAL, gateResponse, errorResponse, readBody } from '../_shared';
+import { navigatorUsesLoomAccount } from '@/lib/azure/loom-own-store';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -67,6 +68,16 @@ interface PatchBody {
 
 export const PATCH = withTenantAdmin(async (req: NextRequest) => {
   const gated = gateResponse(); if (gated) return gated;
+  if (navigatorUsesLoomAccount()) {
+    return NextResponse.json(
+      {
+        ok: false,
+        code: 'loom_own_store',
+        error: 'This is the account CSA Loom stores its own data in. Its settings are managed by the deployment.',
+      },
+      { status: 403 },
+    );
+  }
   try {
     const body = await readBody<PatchBody>(req);
     let management;
