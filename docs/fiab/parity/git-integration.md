@@ -58,6 +58,14 @@ table below.
 
 - Connect / disconnect → Cosmos `workspace-git` upsert/delete (`/api/workspaces/[id]/scm`)
 - PAT storage → Key Vault `putKeyVaultSecret` / `deleteKeyVaultSecret` (kv-secrets-client.ts)
+- PAT mint → `POST /api/admin/workspaces/[id]/git/pat` stages the PAT in `loom-git-<workspaceId>-pat-pending`; connect probes it, then promotes it to `loom-git-<workspaceId>-pat` and deletes the staged copy. The pane then
+  sends only `patSecretRef` to `git/meta` and to connect; the PAT is never in a URL, a log line or the Cosmos
+  binding. A `patSecretRef` must name this workspace's own secret. A raw `pat` in the connect body is still
+  accepted for existing clients and is written to Key Vault.
+- Git host policy (`lib/azure/git-host-policy.ts`) → a PAT is only sent to github.com, api.github.com,
+  `<subdomain>.ghe.com`, dev.azure.com, or an exact host the operator lists in `LOOM_GIT_ALLOWED_HOSTS`
+  (comma separated, for GitHub Enterprise Server). Any other host is refused with the allowed list. The variable
+  is optional: the built-in list needs no deploy change.
 - Commit → `commitItems` → ADO Pushes 7.1 or GitHub blobs→tree→commit→ref
 - Pull → `pullItemFiles` → ADO/GitHub item content read → deserialize → Cosmos `items` replace
 - Status → `getStatus` → list repo files + per-file content compare (no writes)

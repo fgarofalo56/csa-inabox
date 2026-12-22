@@ -13,13 +13,13 @@ verdict is DERIVED, not name-matched — see "How the owner column is decided".
 
 | Metric | Count |
 | --- | ---: |
-| Total routes | 1750 |
+| Total routes | 1751 |
 | Public (no session) | 61 |
 | Session-only | 617 |
 | Owner-scoped | 708 |
-| Admin | 364 |
+| Admin | 365 |
 | Unknown (generator fails) | 0 |
-| Gated (backend config) | 505 |
+| Gated (backend config) | 507 |
 | Areas | 122 |
 
 **Auth scope** — `public`: no session check; `session-only`: signed-in but
@@ -413,7 +413,8 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `admin/workspaces/[id]/connections/route.ts` | GET POST | admin |  | ADLS, ARM, Azure RBAC, Azure Storage, Cosmos, Log Analytics, Managed Identity, Microsoft Graph |
 | `admin/workspaces/[id]/folders/route.ts` | GET POST PATCH DELETE | admin |  | Cosmos |
 | `admin/workspaces/[id]/git/branch-out/route.ts` | POST | admin |  | ADF, ADLS, ADX, AI Search, ARM, Azure DevOps, Azure RBAC, Azure SQL, Azure Storage, Compute, Cosmos, Event Hubs, Fabric, Key Vault, Loom service, Managed Identity, Microsoft Graph, PostgreSQL, Purview, Resource Graph, Synapse |
-| `admin/workspaces/[id]/git/meta/route.ts` | GET | admin |  | ARM, Azure DevOps, Cosmos, Key Vault, Microsoft Graph |
+| `admin/workspaces/[id]/git/meta/route.ts` | GET | admin | ● | ARM, Azure DevOps, Cosmos, Key Vault, Microsoft Graph |
+| `admin/workspaces/[id]/git/pat/route.ts` | POST | admin | ● | ARM, Azure DevOps, Cosmos, Key Vault, Microsoft Graph |
 | `admin/workspaces/[id]/git/route.ts` | GET POST DELETE | admin |  | ARM, Azure DevOps, Cosmos, Key Vault, Microsoft Graph |
 | `admin/workspaces/[id]/git/status/route.ts` | GET | admin |  | ARM, Azure DevOps, Cosmos, Key Vault, Microsoft Graph |
 | `admin/workspaces/[id]/git/sync/route.ts` | POST | admin |  | ARM, Azure DevOps, Cosmos, Key Vault, Microsoft Graph |
@@ -2608,7 +2609,7 @@ silently downgrading the route.
 
 ## Backend signals (derived)
 
-484 module(s) ORIGINATE a backend label — the derivation read an
+485 module(s) ORIGINATE a backend label — the derivation read an
 Azure identifier out of them. Every other route/module below inherits through the
 call graph. Nothing in this section is a Loom module name someone typed: the
 modules are derived, and only the Microsoft-owned identifier vocabulary is seeded.
@@ -3060,6 +3061,7 @@ caps the NUMBER of cuts at three; it does not bound what one cut can hide.
 | `apps/fiab-console/lib/azure/foundry-connections-client.ts` | AML |
 | `apps/fiab-console/lib/azure/foundry-cs-client.ts` | Azure AI Services, Azure Monitor, Azure RBAC |
 | `apps/fiab-console/lib/azure/function-receiver.ts` | App Service |
+| `apps/fiab-console/lib/azure/git-host-policy.ts` | Azure DevOps |
 | `apps/fiab-console/lib/azure/gremlin-client.ts` | Cosmos |
 | `apps/fiab-console/lib/azure/help-copilot-orchestrator.ts` | Cosmos |
 | `apps/fiab-console/lib/azure/index-my-data-plan.ts` | Azure Storage |
