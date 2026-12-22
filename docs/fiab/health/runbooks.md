@@ -76,7 +76,9 @@
   the item's binding has no `engine: ready` (older tenants, a failed engine job, a host configured
   later) and the editor follows the engine job's receipts while it rolls out.
 - Destroy: job `tenant.destroy` requires `confirmTenantId` equal to the job
-  subject. Deleting the health-tenant item in the console submits it.
+  subject. Deleting the health-tenant item in the console submits it, and so does
+  deleting a workspace that holds one (single, bulk or admin delete). If any
+  destroy is refused, the workspace delete stops with nothing deleted.
   - If the tenant deployment `lhds-tenant-<slug>` is still `Running` or
     `Accepted`, destroy waits for it (at most 8 min, kept under the 10 min job lease) before naming or deleting
     anything. If it is still running at the cap, the job fails

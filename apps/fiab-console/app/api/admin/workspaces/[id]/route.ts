@@ -36,6 +36,7 @@ import {
   type WorkspaceIdentityCascadeOutcome,
 } from '@/lib/azure/workspace-identity-client';
 import { emitAuditEvent } from '@/lib/admin/audit-stream';
+import { destroyHealthTenantsForWorkspace } from '@/lib/install/provisioners/health-tenant';
 import type { Workspace, WorkspaceItem, WorkspaceLicenseMode } from '@/lib/types/workspace';
 import { apiError } from '@/lib/api/respond';
 import { logSafe } from '@/lib/util/log-safe';
@@ -194,10 +195,16 @@ export async function DELETE(_req: NextRequest, props: { params: Promise<{ id: s
     const items = await itemsContainer();
     const { resources: children } = await items.items
       .query<WorkspaceItem>({
-        query: 'SELECT c.id, c.workspaceId FROM c WHERE c.workspaceId = @w',
+        query: 'SELECT c.id, c.workspaceId, c.itemType, c.displayName, c.state FROM c WHERE c.workspaceId = @w',
         parameters: [{ name: '@w', value: ws.id }],
       }, { partitionKey: ws.id })
       .fetchAll();
+    // #5942 - same fail-closed health-tenant destroy as DELETE /api/workspaces/[id].
+    const destroy = await destroyHealthTenantsForWorkspace(children, session);
+    if (!destroy.ok) {
+      const { status, message, ...rest } = destroy;
+      return NextResponse.json({ ...rest, ok: false, error: message }, { status });
+    }
     for (const child of children) {
       await items.item(child.id, ws.id).delete().catch(() => {});
       void deleteLoomDoc(`it:${child.id}`);
@@ -226,7 +233,11 @@ export async function DELETE(_req: NextRequest, props: { params: Promise<{ id: s
       tenantId: session.claims.tid || session.claims.oid,
       detail: { name: ws.name, deletedItems: children.length },
     });
-    return NextResponse.json({ ok: true, ...(identityCascade ? { identityCascade } : {}) });
+    return NextResponse.json({
+      ok: true,
+      ...(destroy.destroyJobs.length ? { destroyJobs: destroy.destroyJobs } : {}),
+      ...(identityCascade ? { identityCascade } : {}),
+    });
   } catch (e: any) {
     return err(e?.message || 'Failed to delete workspace', 500, 'cosmos_error');
   }

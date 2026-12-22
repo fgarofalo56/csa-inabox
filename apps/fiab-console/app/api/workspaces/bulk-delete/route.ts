@@ -6,8 +6,9 @@
  * so this route accepts a batch of ids and deletes each one using the
  * EXACT same semantics as DELETE /api/workspaces/[id]:
  *   1. resolveWorkspaceAccessByOid(oid, id, …)  — the shared access ladder
- *   2. cascade-delete the workspace's items (+ remove their loom-search docs)
- *   3. delete the workspace doc            (+ remove its loom-search doc)
+ *   2. destroy every health tenant the items own; a refusal stops here (#5942)
+ *   3. cascade-delete the workspace's items (+ remove their loom-search docs)
+ *   4. delete the workspace doc            (+ remove its loom-search doc)
  *
  * ─────────────────────────────────────────────────────────────────────────────
  * #3833 — THIS ROUTE USED TO DELETE ACROSS THE TENANT BOUNDARY.
@@ -66,7 +67,8 @@
  *   Request : { ids: string[], cascade?: boolean }
  *   Response: { ok: boolean, deleted: string[],
  *               failed: { id, error, reason?, remediation? }[],
- *               budgetExhausted?: true, notAttempted?: string[], elapsedMs?: number }
+ *               budgetExhausted?: true, notAttempted?: string[], elapsedMs?: number,
+ *               destroyJobs?: Record<workspaceId, { itemId, destroyJobId }[]> }
  *   - ok   : true when at least one id deleted AND no failures, else false.
  *   - per-id `error`: 'not_found' | 'forbidden' | 'tenant_unconfirmed'
  *                   | 'not_attempted' | <message>
@@ -90,12 +92,14 @@ import { cascadeSharedCheck } from '@/lib/azure/item-teardown-registry';
 import { teardownWorkspaceBackends, teardownWorkspaceSharedHubs, type TeardownItem, type TeardownOutcome } from '@/lib/azure/resource-teardown';
 import { teardownWorkspaceSharedKqlDb } from '@/lib/azure/shared-kql-db-teardown';
 import { teardownWorkspaceBindings } from '@/lib/azure/workspace-bindings';
+import { destroyHealthTenantsForWorkspace, type HealthDestroyJob } from '@/lib/install/provisioners/health-tenant';
 import type { TeardownResourceResult } from '@/lib/azure/resource-teardown';
 import {
   resolveWorkspaceAccessByOid,
   type WorkspaceAccessDiagnostics,
 } from '@/lib/auth/workspace-access';
 import type { Workspace } from '@/lib/types/workspace';
+import type { SessionPayload } from '@/lib/auth/session';
 import { safeRecord } from '@/lib/security/safe-object';
 import { apiError } from '@/lib/api/respond';
 import { withSession } from '@/lib/api/route-toolkit';
@@ -165,7 +169,11 @@ interface BulkDeleteFailure {
 async function deleteOne(
   ws: Workspace,
   cascade: boolean,
-): Promise<{ teardown?: TeardownOutcome[]; bindings: TeardownResourceResult[] }> {
+  session: SessionPayload,
+): Promise<
+  | { refused: { error: string; reason?: string; remediation?: string }; destroyJobs: HealthDestroyJob[] }
+  | { refused?: undefined; destroyJobs: HealthDestroyJob[]; teardown?: TeardownOutcome[]; bindings: TeardownResourceResult[] }
+> {
   const items = await itemsContainer();
   const { resources: children } = await items.items
     .query<CleanupItem & { displayName?: string }>(
@@ -178,6 +186,15 @@ async function deleteOne(
       { partitionKey: ws.id },
     )
     .fetchAll();
+
+  // #5942 - before any teardown or delete, cascade or not.
+  const destroy = await destroyHealthTenantsForWorkspace(children, session);
+  if (!destroy.ok) {
+    return {
+      refused: { error: destroy.message, reason: destroy.reason, remediation: destroy.remediation },
+      destroyJobs: destroy.destroyJobs,
+    };
+  }
 
   let teardown: TeardownOutcome[] | undefined;
   if (cascade) {
@@ -206,7 +223,7 @@ async function deleteOne(
   const wsContainer = await workspacesContainer();
   await wsContainer.item(ws.id, ws.tenantId).delete();
   void deleteLoomDoc(`ws:${ws.id}`);
-  return { teardown, bindings };
+  return { teardown, bindings, destroyJobs: destroy.destroyJobs };
 }
 
 export const GET = withSession(async (_req, { session }) => {
@@ -256,6 +273,8 @@ export const POST = withSession(async (req, { session }) => {
   // #5612 - per-workspace binding teardown receipts + the ones that FAILED (orphans).
   const bindingsTeardown: Array<TeardownResourceResult & { workspaceId: string }> = [];
   const orphans: Array<TeardownResourceResult & { workspaceId: string }> = [];
+  // #5942 - per-workspace health-tenant destroy jobs, including a partly refused one.
+  const destroyJobs = safeRecord<HealthDestroyJob[]>();
   // #3838 §3 — the budget clock. Started before the first access resolution so it bounds
   // the WHOLE loop, including the resolver work, not just the deletes.
   const startedAt = Date.now();
@@ -303,7 +322,12 @@ export const POST = withSession(async (req, { session }) => {
         continue;
       }
       const ws: Workspace = access.workspace;
-      const receipts = await deleteOne(ws, cascade);
+      const receipts = await deleteOne(ws, cascade, session);
+      if (receipts.destroyJobs.length) destroyJobs[id] = receipts.destroyJobs;
+      if (receipts.refused) {
+        failed.push({ id, ...receipts.refused });
+        continue;
+      }
       if (receipts.teardown) teardown[id] = receipts.teardown;
       for (const r of receipts.bindings) bindingsTeardown.push({ workspaceId: id, ...r });
       const left = receipts.bindings.filter((r) => r.result === 'error');
@@ -337,6 +361,7 @@ export const POST = withSession(async (req, { session }) => {
       ? { budgetExhausted: true, notAttempted, elapsedMs: Date.now() - startedAt }
       : {}),
     ...(cascade ? { teardown } : {}),
+    ...(Object.keys(destroyJobs).length ? { destroyJobs } : {}),
     ...(bindingsTeardown.length ? { bindingsTeardown } : {}),
     ...(orphans.length
       ? { orphans, warning: `${new Set(orphans.map((o) => o.workspaceId)).size} deleted workspace(s) left registrations/resources orphaned; see orphans.` }

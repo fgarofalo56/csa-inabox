@@ -211,12 +211,15 @@ export interface TeardownOutcome {
 export async function deleteWorkspace(
   id: string,
   opts?: { cascade?: boolean },
-): Promise<{ ok: boolean; teardown?: TeardownOutcome[] }> {
+): Promise<{ ok: boolean; teardown?: TeardownOutcome[]; destroyJobs?: HealthDestroyJob[] }> {
   const qs = opts?.cascade ? '?cascade=true' : '';
-  return fetchJson<{ ok: boolean; teardown?: TeardownOutcome[] }>(`/api/workspaces/${id}${qs}`, {
+  return fetchJson<{ ok: boolean; teardown?: TeardownOutcome[]; destroyJobs?: HealthDestroyJob[] }>(`/api/workspaces/${id}${qs}`, {
     method: 'DELETE',
   });
 }
+
+/** A `tenant.destroy` job submitted because a health-tenant item's workspace was deleted. */
+export interface HealthDestroyJob { itemId: string; destroyJobId: string }
 
 export interface BulkDeleteResult {
   ok: boolean;
@@ -224,6 +227,8 @@ export interface BulkDeleteResult {
   failed: Array<{ id: string; error: string }>;
   /** Per-workspace-id teardown receipts (only present when cascade was set). */
   teardown?: Record<string, TeardownOutcome[]>;
+  /** Per-workspace-id health-tenant destroy jobs the control plane accepted. */
+  destroyJobs?: Record<string, HealthDestroyJob[]>;
 }
 
 /** Multi-delete. The server authorizes per workspace: tenant admins delete

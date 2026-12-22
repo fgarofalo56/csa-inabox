@@ -544,3 +544,92 @@ export async function destroyHealthTenantForItem(
     throw e;
   }
 }
+
+export interface HealthDestroyJob { itemId: string; destroyJobId: string }
+
+export type WorkspaceDestroyOutcome =
+  | { ok: true; destroyJobs: HealthDestroyJob[] }
+  | {
+      ok: false;
+      status: number;
+      code: string;
+      /** Names the blocking item(s) and states what was and was not done. */
+      message: string;
+      /** Jobs the control plane had already accepted before the refusal. */
+      destroyJobs: HealthDestroyJob[];
+      capability?: string;
+      requiredRole?: string;
+      reason?: string;
+      remediation?: string;
+    };
+
+type WorkspaceChild = Pick<WorkspaceItem, 'id' | 'itemType' | 'state'> & { displayName?: string };
+
+const NOTHING_DELETED = 'Nothing in this workspace was deleted.';
+
+function itemLabel(i: WorkspaceChild): string {
+  return `"${i.displayName || i.id}" (item ${i.id})`;
+}
+
+/**
+ * Destroy every bound health tenant among a workspace's items, BEFORE the caller
+ * deletes or tears down anything (#5942). Fails closed for the whole workspace:
+ * on `ok: false` the caller must delete nothing. The capability is checked once
+ * for all of them before the first job is submitted. A later submit can still
+ * fail after an earlier one was accepted; those jobs are returned and named, and
+ * a retry re-uses the same `destroy-<itemId>` idempotency key.
+ */
+export async function destroyHealthTenantsForWorkspace(
+  children: WorkspaceChild[],
+  session: SessionPayload,
+  submitJob: typeof realCp.submitJob = realCp.submitJob,
+): Promise<WorkspaceDestroyOutcome> {
+  const tenants = children.filter(
+    (c) => c.itemType === 'health-tenant' && !!readBinding(c.state as Record<string, unknown> | undefined)?.tenantId,
+  );
+  const destroyJobs: HealthDestroyJob[] = [];
+  if (!tenants.length) return { ok: true, destroyJobs };
+
+  const submittedNote = () => (destroyJobs.length
+    ? ` The control plane had already accepted destroy jobs for: ${destroyJobs.map((j) => `item ${j.itemId} (job ${j.destroyJobId})`).join(', ')}. Those items still exist; retrying the delete is safe (same idempotency key).`
+    : '');
+  const refuseDenied = async (denied: NextResponse, names: string): Promise<WorkspaceDestroyOutcome> => {
+    const body = (await denied.clone().json().catch(() => ({}))) as Record<string, string | undefined>;
+    const why = body.remediation || body.reason || body.error || 'The request was refused.';
+    return {
+      ok: false,
+      status: denied.status,
+      code: 'forbidden',
+      message: `${NOTHING_DELETED} Deleting it destroys the health tenant behind ${names}, and you are not allowed to do that. ${why}${submittedNote()}`,
+      destroyJobs,
+      capability: body.capability,
+      requiredRole: body.requiredRole,
+      reason: body.reason,
+      remediation: body.remediation,
+    };
+  };
+
+  const denied = await enforceHealthTenantAdmin(session, 'Contributor');
+  if (denied) return refuseDenied(denied, tenants.map(itemLabel).join(', '));
+
+  for (const item of tenants) {
+    let r: DestroyOutcome;
+    try {
+      r = await destroyHealthTenantForItem(item, session, submitJob);
+    } catch (e) {
+      return {
+        ok: false, status: 500, code: 'health_destroy_failed', destroyJobs,
+        message: `${NOTHING_DELETED} Destroying the health tenant behind ${itemLabel(item)} failed: ${(e as Error)?.message ?? String(e)}.${submittedNote()}`,
+      };
+    }
+    if (!r.ok) {
+      if ('denied' in r) return refuseDenied(r.denied, itemLabel(item));
+      return {
+        ok: false, status: r.status, code: r.code, destroyJobs,
+        message: `${NOTHING_DELETED} Health tenant item ${itemLabel(item)} blocked the delete. ${r.message.replace(/^The item was NOT deleted: /, '')}${submittedNote()}`,
+      };
+    }
+    if (r.destroyJobId) destroyJobs.push({ itemId: item.id, destroyJobId: r.destroyJobId });
+  }
+  return { ok: true, destroyJobs };
+}
