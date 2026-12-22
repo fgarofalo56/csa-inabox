@@ -1143,7 +1143,14 @@ jobs:
     needs: [resolve, acr_enable, pool_acquire, build]
     if: always()
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # 50: release waits up to 1800 s for an unsettled pool (--settle-seconds).
+    # Measured 2026-12-22: loombuild2 refused updates from 22:24:31Z (`Queued`,
+    # then `Creating`) and first read `Succeeded` at 22:46:06Z, about 21 min.
+    # 120 polls x (15 s sleep + up to 5 s az show) = 40 min, plus 45 s update
+    # backoff, the other az reads, login retry and checkout (under 5 min).
+    # This job holds no ACR firewall lease, but the run keeps its concurrency
+    # slot, so the next build of this boundary queues while it waits.
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v7.0.1
       # #5082: this job is the cost backstop, so its login must survive a
@@ -1180,7 +1187,7 @@ jobs:
           # The next run's pool_acquire sets the count it WANTS (acquire() in
           # acr-build-pool.mjs updates --count until the read-back is >= want),
           # so a stale count left by a failed release is never assumed to be 0.
-          node scripts/ci/acr-build-pool.mjs release --acr "$ACR" --pool "$BUILD_POOL_NAME" || {
+          node scripts/ci/acr-build-pool.mjs release --acr "$ACR" --pool "$BUILD_POOL_NAME" --settle-seconds 1800 || {
             # The specific cause (scale-down not confirmed, state unreadable, ...)
             # is the ::error:: line acr-build-pool.mjs printed just above; it is
             # not restated here because a generic "still billing" would be
