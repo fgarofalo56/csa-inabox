@@ -1143,7 +1143,9 @@ jobs:
     needs: [resolve, acr_enable, pool_acquire, build]
     if: always()
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # 25: release waits up to 600 s for an unsettled pool (acr-build-pool.mjs),
+    # plus 45 s of update backoff, the az reads and the login retry.
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7.0.1
       # #5082: this job is the cost backstop, so its login must survive a

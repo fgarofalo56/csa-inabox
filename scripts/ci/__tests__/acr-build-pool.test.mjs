@@ -391,3 +391,90 @@ test('release --wait: an UNREADABLE run list is not waited on and not scaled (un
   assert.equal(slept.length, 0, 'only a measured-busy pool is waited on');
   assert.equal(updated(f.calls), false);
 });
+
+// ---- release waits out an unsettled pool (run 51180110672) ----------------
+/** az fake over stateAz: update is refused while the current state is unsettled,
+ *  and a run is listed on the pool once `buildAfter` shows have happened. */
+function releaseStateAz(states, { buildAfter = Infinity } = {}) {
+  const f = stateAz(states, { count: 1 });
+  let shows = 0;
+  let count = 1;
+  const az = (args) => {
+    const j = args.join(' ');
+    if (j.startsWith('acr agentpool list')) { f.calls.push(j); return { ok: true, value: [{ name: 'p', count }] }; }
+    if (j.includes('--queue-count')) { f.calls.push(j); return { ok: true, value: { count: 0 } }; }
+    if (j.startsWith('acr task list-runs')) {
+      f.calls.push(j);
+      return { ok: true, value: shows >= buildAfter ? [{ agentPoolName: 'p' }] : [] };
+    }
+    const r = f.az(args);
+    if (j.startsWith('acr agentpool show')) shows += 1;
+    if (j.startsWith('acr agentpool update') && r.ok) count = 0;
+    return r;
+  };
+  return { az, calls: f.calls };
+}
+
+test('release: an unsettled pool is waited out, then updated once and read back at 0', () => {
+  // Breaking input: 3 unsettled reads. Without the wait all 3 updates are refused and it exits 1.
+  const f = releaseStateAz(['Queued', 'Queued', 'Creating', 'Succeeded']);
+  const slept = [];
+  const r = release('acr', 'p', f.az, { sleep: (ms) => slept.push(ms), pollSeconds: 7 });
+  assert.equal(r.code, 0, r.msg);
+  assert.match(r.msg, /read-back count=0/);
+  assert.deepEqual(slept, [7000, 7000, 7000], '3 polls and no update backoff');
+  assert.equal(updates(f.calls), 1, 'the only update is issued after the pool settled');
+});
+test('release: a pool that never settles FAILS CLOSED naming the state and the time waited', () => {
+  const f = releaseStateAz(['Queued']);
+  const slept = [];
+  const r = release('acr', 'p', f.az, { sleep: (ms) => slept.push(ms), settleSeconds: 63, pollSeconds: 7 });
+  assert.equal(r.code, 1, 'a never-settling pool must not be reported released');
+  assert.match(r.msg, /last observed provisioningState: Queued/);
+  assert.match(r.msg, /waited 63s of a 63s budget/);
+  assert.equal(slept.filter((m) => m === 7000).length, 9, '63s / 7s = 9 polls, shared across the 3 attempts');
+});
+test('release: a build that starts DURING the settle wait blocks the scale-down', () => {
+  // Breaking input: no run at the first assessment, one after 2 shows. Deciding
+  // only before the wait would issue --count 0 under that build.
+  const f = releaseStateAz(['Queued', 'Queued', 'Succeeded'], { buildAfter: 2 });
+  const r = release('acr', 'p', f.az, { pollSeconds: 7 });
+  assert.equal(r.code, 0, r.msg);
+  assert.match(r.msg, /leave - \d+ run\(s\) active/);
+  assert.equal(updates(f.calls), 0, 'no update may be issued once a run is active');
+});
+test('release: a build that starts during a retry backoff blocks the next update', () => {
+  // Breaking input: first update fails, a run appears before the second. Retrying blind would send 3 updates.
+  const f = fakeAz({ failUpdate: true });
+  let started = false;
+  const az = (args) => (args.join(' ').startsWith('acr task list-runs') && started
+    ? { ok: true, value: [{ agentPoolName: 'p' }] } : f.az(args));
+  const r = release('acr', 'p', az, { sleep: () => { started = true; } });
+  assert.equal(r.code, 0, r.msg);
+  assert.equal(updates(f.calls), 1, 'only the pre-build attempt');
+});
+test('release: the settle budget is shared across drain rounds, not reset per round', () => {
+  // Each round sees Queued then Succeeded; a run shows up after every odd sleep (the settle poll) and
+  // clears after the drain poll. Breaking input: a budget reset per round waits a 3rd time (sleeps > 4).
+  const f = stateAz(['Queued', 'Succeeded', 'Queued', 'Succeeded', 'Queued', 'Succeeded'], { count: 1 });
+  const slept = [];
+  let done = false;
+  const az = (args) => {
+    const j = args.join(' ');
+    if (j.startsWith('acr agentpool list')) return { ok: true, value: [{ name: 'p', count: 1 }] };
+    if (j.includes('--queue-count')) return { ok: true, value: { count: 0 } };
+    if (j.startsWith('acr task list-runs')) return { ok: true, value: slept.length % 2 ? [{ agentPoolName: 'p' }] : [] };
+    if (done && j.startsWith('acr agentpool show')) return { ok: true, value: { count: 0, provisioningState: 'Succeeded' } };
+    const r = f.az(args);
+    if (j.startsWith('acr agentpool update') && r.ok) done = true;
+    return r;
+  };
+  const r = release('acr', 'p', az, { sleep: (ms) => slept.push(ms), waitSeconds: 70, pollSeconds: 7, settleSeconds: 14 });
+  assert.equal(r.code, 0, r.msg);
+  assert.match(r.msg, /read-back count=0/);
+  assert.equal(slept.length, 4, '2 settle polls (14s budget) + 2 drain polls');
+});
+test('workflow: pool_release timeout covers the 600 s settle wait', () => {
+  const t = /^ {4}timeout-minutes: (\d+)\s*$/m.exec(J.pool_release);
+  assert.ok(Number(t[1]) >= 25, `timeout ${t[1]} cannot hold a 10 min settle wait plus login retry and reads`);
+});
