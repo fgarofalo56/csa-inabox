@@ -200,6 +200,16 @@ Properties, each with its governing rule:
 
 Concurrency: a per-binding lease (Cosmos etag) prevents the sweep and an inline create enrolling the same source at once. A sweep is resumable: it stores a cursor and processes bounded batches.
 
+**As built in W5a (code in `lib/azure/governance-triggers.ts`, `governance-reconcile.ts`, `governance-hooks.ts`, `app/api/internal/governance/reconcile/route.ts`).**
+
+- Item hooks. `createOwnedItem` calls `autoOnboardToPurview`, which keeps the Atlas entity step and hands source/scan registration to `enrollItemGovernance`. Update, soft-delete and restore call `governanceOnItemChange`; hard delete and purge go through `offboardFromPurview`. Every hook is fire-and-forget and never throws: a failure is a `governance-*-failed` console line plus a `governance.enroll.<op>` audit row with `outcome=failure`, and the sweep retries it. The tenant key is the session `tid` on create, otherwise the `tid` on the item's workspace document, never a request value; with neither, the item is skipped and logged.
+- Rollback flag: `LOOM_GOVERNANCE_ENROLL=off` restores the pre-GES per-item registration and the immediate source delete. Any other value (including unset) leaves enrollment on.
+- Cost: `LOOM_PURVIEW_AUTOSCAN` stays the opt-in for an immediate run. When it is unset the source and scan are registered and the weekly trigger is set, but the first run is queued (daily full cap 0), not started.
+- Sweep. `POST /api/internal/governance/reconcile` takes the internal service token only (`LOOM_INTERNAL_TOKEN`; a user session cookie is never read). One call handles one page and returns `nextCursor`: phase `items` (cross-partition read of every live item, workspace collections mirrored, items folded into bindings) then phase `bindings` (converge each binding: re-register a missing source, re-create a missing scan under the same deterministic name). Bindings and sweep tenant come from the workspace `tid`; workspaces without one are counted and skipped.
+- Delete (D8). Leaving a binding never touches Purview. A binding with no member items is stamped `retiredAt`, kept for `LOOM_GOVERNANCE_RETENTION_DAYS` (default 30), then its source is deregistered, unless the source was adopted from the customer or an item references it again.
+- Collections. `mirrorWorkspaceCollection` asserts `ws-<id hex>` under the domain's collection (the root when the domain collection is not mirrored yet); `domain-sync` does not report these as drift. The binding's source and scans live in the domain collection that exists in Purview, else the root.
+- Not built here: the workspace-create route does not call the collection mirror (the item hook and the sweep do, so the collection exists before its first scanned item); the `loom.retired=true` asset attribute needs a typedef change in `purview-client.ts` (W4); items deleted out of band in Cosmos are not detected (hooks and the retention path cover deletes made through Loom).
+
 ### 5.3 Desired-state model: `governance-binding` and collection mirror
 
 New Cosmos container `governance-bindings`, PK `/tenantKey` (tenant = Entra `tid`, see 5.13), one document per **backing source** (not per item), because Purview forbids duplicate registration and many items share one account.
@@ -311,6 +321,8 @@ Brownfield variants: where the customer owns the storage/Synapse/ADX, GES cannot
 ### 5.8 Copilot tools
 
 Nine tools in a new `lib/copilot/governance-tools.ts`, registered in `LoomToolRegistry` (`copilot-orchestrator.ts:409`). Because there is no scope field on `ToolDef` (3.5), authorization is enforced inside each handler by one shared helper `requireGovernanceCapability(ctx, level)` (added in this PRP) that resolves **group-based admins correctly** (fixing the gap noted at 3.5 by passing the resolved capability set into `ToolContext`; if that is invasive, W1 documents the limitation and falls back to the session-claim path used by `loom_resolve_gate`).
+
+**As built in W7a (read half, `lib/copilot/governance-tools.ts`).** The read tools shipped as `governance_status` (summary counts), `governance_coverage` (paged rows per enrolled source) and `governance_scan_results` (paged rows per scan), not the `bindingId|itemId` shapes below. Scope comes from the session tid, never from arguments; `workspaceId` is only intersected with what the caller can access; a source shared with a workspace outside the caller's access shows only the caller's workspaces and its asset counts are withheld; `scope:'tenant'` is tenant admins only and every such call is audited as `copilot.<tool>.tenant`. Rate limit: 10 calls per minute per caller across the three tools (the 11th is refused with `rate_limited`).
 
 | Tool | Kind | Auth | Input (JSON schema summary) | Behaviour | Confirm | Audit event |
 |---|---|---|---|---|---|---|

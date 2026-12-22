@@ -1,6 +1,6 @@
 /**
  * GENERATED — do not edit by hand. TYPE-ONLY (no runtime import is emitted).
- * Source: apps/fiab-console/app/api/**\/route.ts   (1750 routes)
+ * Source: apps/fiab-console/app/api/**\/route.ts   (1751 routes)
  * Regenerate: node scripts/ci/generate-client-route-map.mjs
  * Drift gate:  node scripts/ci/generate-client-route-map.mjs --check
  *
@@ -521,6 +521,7 @@ export type StaticApiRoute =
   | '/api/internal/copilot/skills/learn'
   | '/api/internal/copilot/tools'
   | '/api/internal/cost-anomaly/run'
+  | '/api/internal/governance/reconcile'
   | '/api/internal/lineage/reconcile'
   | '/api/internal/scheduler/tick'
   | '/api/internal/spark/keep-warm'

@@ -389,5 +389,41 @@ export async function upsertDomainBinding(
   else doc.items.push(next);
   doc.updatedAt = now;
   await c.item(docId, tenantId).replace(doc);
+  // A domain this call CREATED gets its Purview collection too (self-healed by the sweep otherwise).
+  if (idx < 0) void mirrorNewDomainCollection({ id: next.id, name: next.name, description: next.description });
   return next;
+}
+
+// ---------------------------------------------------------------------------
+// Purview collection mirror: domain > workspace (governance autopilot W5a)
+// ---------------------------------------------------------------------------
+
+/**
+ * Purview collection referenceName for a Loom workspace: `ws-` + the id's hex digits (a GUID is
+ * 32 hex digits, so the name is 35 chars and inside Purview's 36-char limit with the whole id kept,
+ * never truncated into a collision). Pure and deterministic.
+ */
+export function workspaceCollectionName(workspaceId: string): string {
+  const hex = String(workspaceId || '').toLowerCase().replace(/[^0-9a-f]/g, '');
+  return `ws-${hex}`.slice(0, 36);
+}
+
+/** True for a name `workspaceCollectionName` produced (used so domain-sync never reports one as drift). */
+export function isWorkspaceCollectionName(name: string): boolean {
+  return /^ws-[0-9a-f]{32}$/.test(String(name || '').toLowerCase());
+}
+
+/**
+ * Best-effort Purview collection for a NEWLY registered domain (dlz-attach registers domains here
+ * without going through the admin route's mirror). Never throws; a no-op without Purview. Purview
+ * only: the Unity Catalog mirror stays with the admin route (it needs CREATE CATALOG).
+ */
+export async function mirrorNewDomainCollection(d: { id: string; name: string; description?: string }): Promise<void> {
+  if (!process.env.LOOM_PURVIEW_ACCOUNT) return;
+  try {
+    const { createBusinessDomain } = await import('@/lib/azure/purview-client');
+    await createBusinessDomain({ id: d.id, name: d.name, description: d.description });
+  } catch (e) {
+    console.warn(JSON.stringify({ evt: 'domain-collection-mirror-failed', domainId: d.id, error: e instanceof Error ? e.message : String(e) }));
+  }
 }

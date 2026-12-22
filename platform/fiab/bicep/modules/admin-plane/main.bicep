@@ -375,6 +375,9 @@ type observabilityConfigT = {
   @description('API Gateway Plane W1-2 - enable the GatewayLlmLogs APIM diagnostic category. Set per boundary from the W0-9 measurement: true on Commercial, false on GCC-High (category absent) and on IL5 / GCC / DoD (unmeasured). Unset = false.')
   apiplaneLlmLogs: bool?
 
+  @description('APIM Wave C - unit count for the Loom-provisioned APIM (apim.bicep capacity, 1-10). Unset = 1, the deployed state on every boundary. Raising it is a spend decision: PremiumV2 and classic Premium bill per unit. A DEcrease on a deployed instance is a service-side scale-in. Ignored for BYO-APIM (existingApimName).')
+  apimCapacity: int?
+
   @description('Cron for the synthetic-journey runs. Default every 15 minutes.')
   syntheticMonitorCron: string?
 
@@ -4143,6 +4146,7 @@ module apim 'apim.bicep' = if (apimEnabled && empty(existingApimName)) {
     location: location
     boundary: boundary
     sku: apimSku
+    capacity: observabilityConfig.?apimCapacity ?? 1
     publisherEmail: 'csa-loom-ops@example.com'   // override in .bicepparam
     apimSubnetId: network.outputs.apimSubnetId
     appInsightsId: monitoring.outputs.appInsightsId

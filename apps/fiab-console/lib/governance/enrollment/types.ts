@@ -87,6 +87,11 @@ export interface GovernanceBinding {
   drift: BindingDrift;
   error?: { class: BindingErrorClass; detail: string; remediation: string; since: string };
   version: number;
+  /**
+   * ISO time the binding first had no member items (D8: the source is deregistered only after the
+   * retention window). Cleared when an item re-enrolls. Written by the W5a sweep only.
+   */
+  retiredAt?: string;
   /** Cosmos _etag, present on stored docs. Excluded from the equality check. */
   etag?: string;
 }

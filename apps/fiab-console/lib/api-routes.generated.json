@@ -1,6 +1,6 @@
 {
   "__generated": "node scripts/ci/generate-client-route-map.mjs — do not edit by hand",
-  "count": 1750,
+  "count": 1751,
   "patterns": [
     "/api/a2a",
     "/api/a2a/agent-cards",
@@ -698,6 +698,7 @@
     "/api/internal/copilot/tools",
     "/api/internal/copilot/tools/[name]/invoke",
     "/api/internal/cost-anomaly/run",
+    "/api/internal/governance/reconcile",
     "/api/internal/lineage/reconcile",
     "/api/internal/scheduler/tick",
     "/api/internal/spark/keep-warm",
@@ -2450,6 +2451,7 @@
     "^/api/internal/copilot/tools/?$",
     "^/api/internal/copilot/tools/[^/]+/invoke/?$",
     "^/api/internal/cost-anomaly/run/?$",
+    "^/api/internal/governance/reconcile/?$",
     "^/api/internal/lineage/reconcile/?$",
     "^/api/internal/scheduler/tick/?$",
     "^/api/internal/spark/keep-warm/?$",

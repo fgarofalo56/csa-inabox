@@ -13,8 +13,8 @@ verdict is DERIVED, not name-matched — see "How the owner column is decided".
 
 | Metric | Count |
 | --- | ---: |
-| Total routes | 1750 |
-| Public (no session) | 60 |
+| Total routes | 1751 |
+| Public (no session) | 61 |
 | Session-only | 617 |
 | Owner-scoped | 708 |
 | Admin | 365 |
@@ -1137,10 +1137,11 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `internal/copilot/tools/[name]/invoke/route.ts` | POST | session-only |  | AAS, ADF, ADLS, ADX, AI Foundry, AI Search, AKS, AML, APIM, ARM, Azure AI Services, Azure Cache for Redis, Azure Monitor, Azure Networking, Azure OpenAI, Azure RBAC, Azure SQL, Azure Storage, Batch, Compute, Container Apps, Cosmos, Cost Management, Databricks, Event Grid, Event Hubs, Event Hubs / Service Bus, Fabric, IoT Hub, Key Vault, Log Analytics, Loom service, Managed Identity, Microsoft Graph, PostgreSQL, Power Automate, Power BI, Power Platform, Purview, Resource Graph, Service Bus, Stream Analytics, Synapse, Synapse SQL |
 | `internal/copilot/tools/route.ts` | GET | session-only |  | AAS, ADF, ADLS, ADX, AI Foundry, AI Search, AKS, AML, APIM, ARM, Azure AI Services, Azure Cache for Redis, Azure Monitor, Azure Networking, Azure OpenAI, Azure RBAC, Azure SQL, Azure Storage, Batch, Compute, Container Apps, Cosmos, Cost Management, Databricks, Event Grid, Event Hubs, Event Hubs / Service Bus, Fabric, IoT Hub, Key Vault, Log Analytics, Loom service, Managed Identity, Microsoft Graph, PostgreSQL, Power Automate, Power BI, Power Platform, Purview, Resource Graph, Service Bus, Stream Analytics, Synapse, Synapse SQL |
 | `internal/cost-anomaly/run/route.ts` | POST | public | ● | ARM, Azure Cache for Redis, Azure Monitor, Cosmos, Cost Management |
+| `internal/governance/reconcile/route.ts` | POST | public |  | ADLS, ADX, ARM, Azure SQL, Azure Storage, Cosmos, PostgreSQL, Purview, Resource Graph, Synapse |
 | `internal/lineage/reconcile/route.ts` | POST | public |  | Cosmos, Purview |
 | `internal/scheduler/tick/route.ts` | POST | public | ● | ADF, ADLS, ADX, AML, ARM, Azure SQL, Azure Storage, Cosmos, Managed Identity, PostgreSQL, Purview, Resource Graph, Synapse |
 | `internal/spark/keep-warm/route.ts` | GET POST | session-only | ● | ARM, Azure Cache for Redis, Azure Monitor, Cosmos, Resource Graph, Synapse |
-| `internal/topology/register-domain/route.ts` | POST | public |  | Cosmos |
+| `internal/topology/register-domain/route.ts` | POST | public |  | Cosmos, Purview |
 
 ## iq
 
@@ -2479,7 +2480,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 
 ## Authorization resolvers (derived)
 
-221 function(s) across 103 module(s) reach an owner / workspace-ACL
+222 function(s) across 104 module(s) reach an owner / workspace-ACL
 decision. Derived by `scripts/ci/_route-auth-scope.mjs` from the seeds above —
 nothing here is hand-maintained. A change to this list in a diff means the
 authorization surface moved.
@@ -2577,6 +2578,7 @@ authorization surface moved.
 | `apps/fiab-console/lib/copilot/a2a-platform-execute.ts` | `executePlatformSkill` |
 | `apps/fiab-console/lib/copilot/activator-tools.ts` | `buildActivatorTools`, `resolveRuleOwner` |
 | `apps/fiab-console/lib/copilot/dax-tools.ts` | `getModelState`, `handleDescribeModel`, `handleSaveDescriptions` |
+| `apps/fiab-console/lib/copilot/governance-tools.ts` | `resolveVisible` |
 | `apps/fiab-console/lib/dataproducts/certification-dq.ts` | `measureCertificationDq`, `resolveEntitledDqTarget` |
 | `apps/fiab-console/lib/dataproducts/contract-gate.ts` | `evaluateContractGate` |
 | `apps/fiab-console/lib/dataproducts/discoverability.ts` | `resolveDiscoveryAccess` |

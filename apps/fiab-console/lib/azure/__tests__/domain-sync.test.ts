@@ -32,7 +32,8 @@ const DOMAINS = [
   { id: 'people', name: 'People', parentId: 'operations', createdAt: '', createdBy: '' },
 ];
 
-vi.mock('../domain-registry', () => ({
+vi.mock('../domain-registry', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../domain-registry')>()),
   loadOrSeedDomains: async () => ({ id: 'domains:t', tenantId: 't', kind: 'domains', items: DOMAINS, updatedAt: '' }),
 }));
 
@@ -63,6 +64,7 @@ vi.mock('../purview-client', () => ({
     { name: 'root' }, // the root collection (no parentCollection)
     { name: 'finance', parentCollection: 'root' },
     { name: 'orphan-col', parentCollection: 'root' }, // no Loom domain → drift
+    { name: `ws-${'a1'.repeat(16)}`, parentCollection: 'finance' }, // a W5a workspace collection: Loom-owned, NOT drift
   ],
   PurviewNotConfiguredError,
   PurviewError,
@@ -101,6 +103,8 @@ describe('domain-sync reconciler', () => {
     expect(driftNames).toContain('purview:orphan-col');
     expect(driftNames).toContain('unity:operations.legacy');
     expect(driftNames).not.toContain('purview:root'); // the root collection is never drift
+    // Breaks if the workspace-collection exemption is removed: the ws- collection would be reported as drift.
+    expect(driftNames.some((n) => n.startsWith('purview:ws-')), 'a workspace collection reported as drift').toBe(false);
   });
 
   it('apply upserts every domain roots-first and never deletes', async () => {
@@ -127,5 +131,46 @@ describe('domain-sync reconciler', () => {
     expect(res.rows.every((r) => r.purview.state === 'skipped' && r.unity.state === 'skipped')).toBe(true);
     expect(upsertCalls).toEqual([]); // nothing to apply when no target configured
     expect(res.drift).toEqual([]);
+  });
+});
+
+describe('mirrorWorkspaceCollection (W5a)', () => {
+  const cols = [{ name: 'root' }, { name: 'finance', parentCollection: 'root' }];
+  const mk = () => {
+    const puts: any[] = [];
+    return { puts, deps: { configured: () => true, list: async () => cols as any, put: (async (b: any) => { puts.push(b); return {} as any; }) as any } };
+  };
+
+  it('puts the workspace collection under its domain collection, named from the id', async () => {
+    const { mirrorWorkspaceCollection } = await import('../domain-sync');
+    const { puts, deps } = mk();
+    const r = await mirrorWorkspaceCollection({ id: '11111111-2222-3333-4444-555555555555', name: 'Sales', domain: 'finance' }, deps);
+    expect(r).toMatchObject({ ok: true, parent: 'finance', collection: 'ws-11111111222233334444555555555555' });
+    expect(puts[0]).toMatchObject({ id: 'ws-11111111222233334444555555555555', name: 'Sales', parentId: 'finance' });
+  });
+
+  it('falls back to the ROOT when the domain collection is not mirrored yet (a missing parent would 4xx)', async () => {
+    const { mirrorWorkspaceCollection } = await import('../domain-sync');
+    const { puts, deps } = mk();
+    const r = await mirrorWorkspaceCollection({ id: 'abc', name: 'W', domain: 'hr' }, deps);
+    expect(r.parent).toBe('root');
+    expect(puts[0].parentId).toBe('root');
+  });
+
+  it('is a skip, not an error, when Purview is not configured; and never throws on a Purview failure', async () => {
+    const { mirrorWorkspaceCollection } = await import('../domain-sync');
+    expect(await mirrorWorkspaceCollection({ id: 'a', name: 'W' }, { configured: () => false })).toEqual({ ok: true, skipped: true });
+    const bad = await mirrorWorkspaceCollection({ id: 'a', name: 'W' }, { configured: () => true, list: async () => { throw new Error('403'); } });
+    expect(bad).toMatchObject({ ok: false, error: '403' });
+  });
+
+  it('workspaceCollectionName is deterministic, <= 36 chars, and distinct per id', async () => {
+    const { workspaceCollectionName, isWorkspaceCollectionName } = await import('../domain-registry');
+    const a = workspaceCollectionName('11111111-2222-3333-4444-555555555555');
+    const b = workspaceCollectionName('11111111-2222-3333-4444-555555555556');
+    expect(a).not.toBe(b);
+    expect(a.length).toBeLessThanOrEqual(36);
+    expect(isWorkspaceCollectionName(a)).toBe(true);
+    expect(isWorkspaceCollectionName('finance'), 'a domain slug must not look like a workspace collection').toBe(false);
   });
 });

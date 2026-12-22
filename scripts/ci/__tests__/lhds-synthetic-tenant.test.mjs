@@ -32,11 +32,12 @@ test('every name the probe workflows mint is synthetic (lifted from their text, 
   for (const wf of ['lhds-fhir-crud-probe.yml', 'lhds-dicom-probe.yml', 'lhds-edge-probe.yml']) {
     const src = read(`.github/workflows/${wf}`);
     const found = [...src.matchAll(/echo "TENANT_[AB]=([a-z0-9-]+?)\$\{STAMP_TS\}"/g)].map((m) => m[1]);
-    assert.equal(found.length, 2, `${wf}: expected two minted TENANT_A/TENANT_B prefixes`);
+    // The DICOM probe mints two families: dc- (receipt, kill_criterion) and ms- (mode=measure, the LHDS measurement session).
+    assert.equal(found.length, wf === 'lhds-dicom-probe.yml' ? 4 : 2, `${wf}: expected the minted TENANT_A/TENANT_B prefixes`);
     minted.push(...found);
   }
   // #5691: ep-a-/ep-b- are the edge probe's tenants (lhds-edge-probe.yml mints them per run and destroys them in its cleanup job).
-  assert.deepEqual(new Set(minted), new Set(['fc-a-', 'fc-b-', 'dc-a-', 'dc-b-', 'ep-a-', 'ep-b-']));
+  assert.deepEqual(new Set(minted), new Set(['fc-a-', 'fc-b-', 'dc-a-', 'dc-b-', 'ep-a-', 'ep-b-', 'ms-a-', 'ms-b-']));
   for (const p of minted) {
     assert.ok(SYNTHETIC_TENANT_RE.test(`${p}${D}`), `${p}<12 digits> must be synthetic`);
     assert.equal(validate(cfg(`${p}${D}`)), null, `${p}<12 digits> must pass the destroy guard without allow_non_synthetic`);

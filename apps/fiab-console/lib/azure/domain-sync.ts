@@ -29,7 +29,7 @@
  * whichever target IS configured.
  */
 import { tenantSettingsContainer } from '@/lib/azure/cosmos-client';
-import { loadOrSeedDomains, type DomainItem } from '@/lib/azure/domain-registry';
+import { loadOrSeedDomains, workspaceCollectionName, isWorkspaceCollectionName, type DomainItem } from '@/lib/azure/domain-registry';
 import { rootAncestorId } from '@/lib/azure/domain-hierarchy';
 import {
   mirrorDomainUpsert,
@@ -353,6 +353,7 @@ export async function runDomainSync(
   if (pv.configured) {
     for (const name of pv.collections) {
       if (name === pv.rootName) continue;
+      if (isWorkspaceCollectionName(name)) continue; // W5a: a workspace collection is Loom-owned, not drift
       if (!claimedCollections.has(name)) {
         drift.push({
           target: 'purview',
@@ -441,5 +442,43 @@ export async function loadDomainSyncStatus(tenantId: string): Promise<DomainSync
   } catch (e: any) {
     if (e?.code === 404) return null;
     throw e;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Workspace collections (governance autopilot W5a): Purview hierarchy domain > workspace
+// ---------------------------------------------------------------------------
+
+export interface WorkspaceCollectionOutcome {
+  ok: boolean;
+  skipped?: boolean;
+  /** Purview referenceName of the workspace collection. */
+  collection?: string;
+  /** referenceName of the parent actually used (the domain collection, or the root). */
+  parent?: string;
+  error?: string;
+}
+
+/**
+ * Idempotently assert the Purview collection for one workspace under its domain's collection
+ * (or under the root when the workspace has no domain or the domain collection is not mirrored
+ * yet: the next sweep re-parents it once the domain exists). Never throws.
+ */
+export async function mirrorWorkspaceCollection(
+  ws: { id: string; name: string; domain?: string },
+  deps: { configured?: () => boolean; list?: typeof listCollections; put?: typeof import('@/lib/azure/purview-client').createBusinessDomain } = {},
+): Promise<WorkspaceCollectionOutcome> {
+  if (!(deps.configured ?? isPurviewConfigured)()) return { ok: true, skipped: true };
+  const collection = workspaceCollectionName(ws.id);
+  try {
+    const cols = await (deps.list ?? listCollections)();
+    const root = cols.find((c) => !c.parentCollection)?.name;
+    const domainCol = ws.domain ? domainCollectionName(ws.domain) : undefined;
+    const parent = domainCol && cols.some((c) => (c.name || '').toLowerCase() === domainCol.toLowerCase()) ? domainCol : root;
+    const put = deps.put ?? (await import('@/lib/azure/purview-client')).createBusinessDomain;
+    await put({ id: collection, name: ws.name, ...(parent ? { parentId: parent } : {}) });
+    return { ok: true, collection, parent };
+  } catch (e) {
+    return { ok: false, collection, error: e instanceof Error ? e.message : String(e) };
   }
 }
