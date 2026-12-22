@@ -146,7 +146,7 @@ test('workflow: pool_release logs in through az-login-retry.sh, NOT azure/login,
 });
 test('workflow: pool_release failure names the exact az command and fails the job', () => {
   const s = stepBody(jobBody('pool_release'), 'Scale the build pool to 0');
-  assert.match(s, /acr-build-pool\.mjs release --acr "\$ACR" --pool "\$BUILD_POOL_NAME" \|\| \{/, 'a bare release call without the loud handler turns this red');
+  assert.match(s, /acr-build-pool\.mjs release --acr "\$ACR" --pool "\$BUILD_POOL_NAME" --settle-seconds 1800 \|\| \{/, 'a bare release call without the loud handler turns this red');
   assert.match(s, /az acr agentpool update -r \$\{ACR\} -n \$\{BUILD_POOL_NAME\} --count 0/, 'the hand-run command must carry registry and pool');
   assert.match(s, /exit 1/, 'handler must fail the job');
   assert.doesNotMatch(s, /\|\| true/, 'a swallowed release failure is the leak');

@@ -7,6 +7,7 @@
  *                                  clamped to [1,4]; junk/empty -> DEFAULT (never 0,
  *                                  never unbounded - a typo must not multiply spend)
  *   release --acr A --pool P [--subscription S] [--wait-seconds N<=900]
+ *           [--settle-seconds N<=1800, default 600]
  *                                  scale pool P to 0 and READ BACK the count.
  *
  * release is the guaranteed scale-down (final `if: always()` job). It does NOT
@@ -15,7 +16,7 @@
  * acr-agentpool-reaper.yml collects it once idle). Any read that fails is
  * `unknown`, which exits 1 - it never reports a pool released that it did not
  * read back as 0. A pool whose provisioningState is unsettled (`Queued`,
- * `Creating`, ...) is waited out before each update (up to 600 s in total), and
+ * `Creating`, ...) is waited out before each update (--settle-seconds in total), and
  * the in-flight-work check is re-run after any such wait.
  *
  * Exit: 0 pool is 0, absent, or deliberately left for in-flight work (said so)
@@ -233,6 +234,20 @@ export function acquire(acr, pool, want, az, { attempts = 5, sleep = () => {}, w
   };
 }
 
+/**
+ * The two release waits from the CLI. A typo or negative must not mean "wait
+ * forever": --wait-seconds (drain) defaults to 0, cap 900; --settle-seconds
+ * (unsettled provisioningState) defaults to 600, cap 1800.
+ */
+export function releaseWaits(argv) {
+  const num = (k, dflt, max) => {
+    const i = argv.indexOf(k);
+    const n = i >= 0 ? Number.parseInt(argv[i + 1], 10) : NaN;
+    return Number.isFinite(n) ? Math.min(max, Math.max(0, n)) : dflt;
+  };
+  return { waitSeconds: num('--wait-seconds', 0, 900), settleSeconds: num('--settle-seconds', 600, 1800) };
+}
+
 function main(argv) {
   const arg = (k) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : undefined; };
   if (argv[0] === 'clamp') {
@@ -266,11 +281,8 @@ function main(argv) {
     const pool = arg('--pool');
     if (!acr || !pool) { console.error('usage: acr-build-pool.mjs release --acr A --pool P [--subscription S]'); return 2; }
     const sub = arg('--subscription') ?? '';
-    const waitRaw = Number(arg('--wait-seconds') ?? 0);
-    // A typo or negative must not mean "wait forever"; cap at 15 minutes.
-    const waitSeconds = Number.isFinite(waitRaw) ? Math.min(900, Math.max(0, waitRaw)) : 0;
     const r = release(acr, pool, (a) => realAz(a, sub), {
-      waitSeconds,
+      ...releaseWaits(argv),
       sleep: (ms) => spawnSync(process.execPath, ['-e', `setTimeout(()=>{},${ms})`]),
     });
     console.log(r.code ? `::error::${r.msg}` : r.msg);

@@ -13,7 +13,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { clampCount, decideRelease, release, acquire, isUnsettled, resolvePoolApps } from '../acr-build-pool.mjs';
+import { clampCount, decideRelease, release, acquire, isUnsettled, resolvePoolApps, releaseWaits } from '../acr-build-pool.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const WF = (process.env.ACR_POOL_TEST_WF
@@ -474,7 +474,35 @@ test('release: the settle budget is shared across drain rounds, not reset per ro
   assert.match(r.msg, /read-back count=0/);
   assert.equal(slept.length, 4, '2 settle polls (14s budget) + 2 drain polls');
 });
-test('workflow: pool_release timeout covers the 600 s settle wait', () => {
+
+// ---- the workflow's settle budget covers the measured incident ------------
+test('workflow: pool_release settles a pool that needs 1300 s, using the configured --settle-seconds', () => {
+  // Breaking input: --settle-seconds 600 (or none) in the workflow. Measured 2026-12-22: about 21 min unsettled.
+  const line = /acr-build-pool\.mjs (release [^|\n]*)/.exec(J.pool_release);
+  assert.ok(line, 'positive control: the release command line must be found');
+  const waits = releaseWaits(line[1].trim().split(/\s+/));
+  let elapsed = 0;
+  let count = 1;
+  const state = () => (elapsed >= 1300_000 ? 'Succeeded' : 'Creating');
+  const az = (args) => {
+    const j = args.join(' ');
+    if (j.startsWith('acr agentpool list')) return { ok: true, value: [{ name: 'p', count }] };
+    if (j.includes('--queue-count')) return { ok: true, value: { count: 0 } };
+    if (j.startsWith('acr task list-runs')) return { ok: true, value: [] };
+    if (j.startsWith('acr agentpool show')) return { ok: true, value: { count, provisioningState: state() } };
+    if (state() !== 'Succeeded') return { ok: false, err: 'RegistryStatusConflict' };
+    count = 0;
+    return { ok: true, value: {} };
+  };
+  const r = release('acr', 'p', az, { ...waits, sleep: (ms) => { elapsed += ms; } });
+  assert.equal(r.code, 0, r.msg);
+  assert.match(r.msg, /read-back count=0/);
+  // The job must outlive the whole budget at 20 s per 15 s poll, plus 5 min of other work.
   const t = /^ {4}timeout-minutes: (\d+)\s*$/m.exec(J.pool_release);
-  assert.ok(Number(t[1]) >= 25, `timeout ${t[1]} cannot hold a 10 min settle wait plus login retry and reads`);
+  assert.ok(Number(t[1]) >= (waits.settleSeconds / 15) * 20 / 60 + 5, `timeout ${t[1]} cannot hold the budget`);
+});
+test('releaseWaits: defaults, caps and junk', () => {
+  assert.deepEqual(releaseWaits([]), { waitSeconds: 0, settleSeconds: 600 });
+  assert.deepEqual(releaseWaits(['--wait-seconds', '9999', '--settle-seconds', '9999']), { waitSeconds: 900, settleSeconds: 1800 });
+  assert.deepEqual(releaseWaits(['--wait-seconds', 'x', '--settle-seconds', '-5']), { waitSeconds: 0, settleSeconds: 0 });
 });
