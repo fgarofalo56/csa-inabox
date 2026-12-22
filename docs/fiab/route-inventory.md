@@ -2478,7 +2478,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 
 ## Authorization resolvers (derived)
 
-221 function(s) across 103 module(s) reach an owner / workspace-ACL
+222 function(s) across 104 module(s) reach an owner / workspace-ACL
 decision. Derived by `scripts/ci/_route-auth-scope.mjs` from the seeds above —
 nothing here is hand-maintained. A change to this list in a diff means the
 authorization surface moved.
@@ -2576,6 +2576,7 @@ authorization surface moved.
 | `apps/fiab-console/lib/copilot/a2a-platform-execute.ts` | `executePlatformSkill` |
 | `apps/fiab-console/lib/copilot/activator-tools.ts` | `buildActivatorTools`, `resolveRuleOwner` |
 | `apps/fiab-console/lib/copilot/dax-tools.ts` | `getModelState`, `handleDescribeModel`, `handleSaveDescriptions` |
+| `apps/fiab-console/lib/copilot/governance-tools.ts` | `resolveVisible` |
 | `apps/fiab-console/lib/dataproducts/certification-dq.ts` | `measureCertificationDq`, `resolveEntitledDqTarget` |
 | `apps/fiab-console/lib/dataproducts/contract-gate.ts` | `evaluateContractGate` |
 | `apps/fiab-console/lib/dataproducts/discoverability.ts` | `resolveDiscoveryAccess` |
