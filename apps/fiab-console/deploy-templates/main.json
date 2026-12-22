@@ -6,7 +6,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.47.16.16243",
-      "templateHash": "8589264451516904672"
+      "templateHash": "8989288288794004137"
     }
   },
   "definitions": {
@@ -2752,7 +2752,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.47.16.16243",
-              "templateHash": "362964232784076649"
+              "templateHash": "18411745428291742422"
             }
           },
           "definitions": {
@@ -3155,6 +3155,13 @@
                   "nullable": true,
                   "metadata": {
                     "description": "API Gateway Plane W1-2 - enable the GatewayLlmLogs APIM diagnostic category. Set per boundary from the W0-9 measurement: true on Commercial, false on GCC-High (category absent) and on IL5 / GCC / DoD (unmeasured). Unset = false."
+                  }
+                },
+                "apimCapacity": {
+                  "type": "int",
+                  "nullable": true,
+                  "metadata": {
+                    "description": "APIM Wave C - unit count for the Loom-provisioned APIM (apim.bicep capacity, 1-10). Unset = 1, the deployed state on every boundary. Raising it is a spend decision: PremiumV2 and classic Premium bill per unit. A DEcrease on a deployed instance is a service-side scale-in. Ignored for BYO-APIM (existingApimName)."
                   }
                 },
                 "syntheticMonitorCron": {
@@ -14116,6 +14123,9 @@
                   },
                   "sku": {
                     "value": "[parameters('apimSku')]"
+                  },
+                  "capacity": {
+                    "value": "[coalesce(tryGet(parameters('observabilityConfig'), 'apimCapacity'), 1)]"
                   },
                   "publisherEmail": {
                     "value": "csa-loom-ops@example.com"
