@@ -210,6 +210,10 @@ server ships against `validator.lock`. Package/validator bumps: edit the lock, r
   `NoClassDefFoundError: HttpMessageConverters$ServerBuilder`, because the rest of the server is
   Spring Framework 6.2. Clearing it needs a HAPI starter built on Spring Boot 4 (a new W0 pin),
   which is outside this image's ownership.
+- **Tomcat patched (2026-12-22):** `tomcat-embed-core`/`-el`/`-websocket` 10.1.59 in `main.war`
+  (CVE-2026-118028) are swapped for the sha256-pinned 10.1.62 jars in `tomcat.lock.tsv`; the tools stage
+  rebuilds `main.war` with stored entries and the runtime stage copies it over `/app/main.war`. No `.trivyignore`.
+  Drop the swap when the pinned HAPI base already ships Tomcat >= 10.1.62.
 
 
 - Terminology bindings are not checked by the baked validator (`-tx n/a`: there is no terminology

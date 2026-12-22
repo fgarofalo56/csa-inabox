@@ -34,7 +34,7 @@ FROM hapiproject/hapi@sha256:0ff86aac4c7bd13a1ee226444a70263bb46ed1c28ef543c30a4
 FROM maven:3.9.9-eclipse-temurin-21 AS tools
 WORKDIR /build
 
-COPY validator.lock otel-agent.lock packages.lock.tsv jdbc-auth.lock.tsv ./
+COPY validator.lock otel-agent.lock packages.lock.tsv jdbc-auth.lock.tsv tomcat.lock.tsv ./
 COPY scripts/fetch-baked-assets.sh ./scripts/fetch-baked-assets.sh
 RUN sh ./scripts/fetch-baked-assets.sh /build /baked
 
@@ -68,6 +68,21 @@ RUN set -eu; mkdir -p /hapi/lib && cd /hapi/lib && jar xf /hapi/main.war WEB-INF
     java -cp "/hapi/lib/WEB-INF/lib/*:/baked/jdbc-auth/*:/build/plugin/target/loom-health-fhir-plugin.jar" \
       ai.loom.health.fhir.JdbcAuthProbe | tee /tmp/jdbc-auth-load.json; \
     grep -q '"loadable":true' /tmp/jdbc-auth-load.json
+
+# Tomcat patch (CVE-2026-118028): swap the war's embedded Tomcat 10.1.59 jars for the sha256-pinned
+# 10.1.62 ones (tomcat.lock.tsv), then rebuild the war with every entry STORED (Spring Boot's
+# launcher cannot read compressed nested jars). Fails if a 10.1.59 jar is missing or survives.
+RUN set -eu; \
+    rm -rf /war && mkdir /war && cd /war && jar xf /hapi/main.war; \
+    for a in core el websocket; do \
+      [ -f "WEB-INF/lib/tomcat-embed-$a-10.1.59.jar" ] || { echo "FAIL: war has no tomcat-embed-$a-10.1.59.jar"; exit 1; }; \
+      rm "WEB-INF/lib/tomcat-embed-$a-10.1.59.jar"; \
+      cp "/baked/tomcat/tomcat-embed-$a-10.1.62.jar" WEB-INF/lib/; \
+    done; \
+    jar --create --file /baked/main.war --manifest META-INF/MANIFEST.MF --no-compress -C /war . ; \
+    [ "$(jar tf /baked/main.war | grep -c '^WEB-INF/lib/tomcat-embed-.*-10\.1\.62\.jar$')" -eq 3 ]; \
+    [ "$(jar tf /baked/main.war | grep -c '^WEB-INF/lib/tomcat-embed-.*-10\.1\.59\.jar$')" -eq 0 ]; \
+    rm -rf /war
 
 COPY check ./check
 RUN sh ./check/check-validator.sh /baked/validator/validator_cli.jar /baked/home /build/check
@@ -114,6 +129,8 @@ COPY --from=tools /baked/home /opt/loom/fhir/home
 COPY --from=ospatch /out/root/usr/lib/x86_64-linux-gnu/ /usr/lib/x86_64-linux-gnu/
 COPY --from=ospatch /out/status.d/ /var/lib/dpkg/status.d/
 COPY --from=tools /baked/agent/opentelemetry-javaagent.jar /app/opentelemetry-javaagent.jar
+# Tomcat-patched war (CVE-2026-118028): same server, embedded Tomcat 10.1.62 (tomcat.lock.tsv).
+COPY --from=tools /baked/main.war /app/main.war
 
 LABEL org.opencontainers.image.title="Loom Health FHIR Engine (HAPI FHIR JPA)"
 LABEL org.opencontainers.image.source="https://github.com/fgarofalo56/csa-inabox"
