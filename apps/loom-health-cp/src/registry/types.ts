@@ -57,6 +57,8 @@ export const StampPatchSchema = z
   .partial()
   .refine((p) => Object.keys(p).length > 0, 'at least one field is required');
 
+const ownerId = z.string().regex(/^[A-Za-z0-9._:-]{1,64}$/);
+
 const QuotasSchema = z.strictObject({
   maxRequestsPerMinute: z.number().int().min(1).max(1_000_000),
   maxStorageGiB: z.number().int().min(1).max(10_000_000),
@@ -67,7 +69,13 @@ export const TenantCreateSchema = z.strictObject({
   displayName: text,
   stampId: slug,
   quotas: QuotasSchema,
+  // The Loom item the tenant belongs to. Set at create (or claimed once through
+  // POST /tenants/{id}/owner); deliberately absent from TenantPatchSchema.
+  ownerItemId: ownerId.optional(),
+  ownerWorkspaceId: ownerId.optional(),
 });
+
+export const TenantOwnerSchema = z.strictObject({ itemId: ownerId, workspaceId: ownerId.optional() });
 
 export const TenantPatchSchema = z
   .strictObject({
@@ -102,6 +110,9 @@ export interface TenantDoc extends Doc {
   quotas: { maxRequestsPerMinute: number; maxStorageGiB: number };
   policyBundleVersion?: string;
   drainTargetStampId?: string;
+  /** Owning Loom item. Absent on records created before owners were recorded. */
+  ownerItemId?: string;
+  ownerWorkspaceId?: string;
   createdAt: string;
   updatedAt: string;
   updatedBy: string;

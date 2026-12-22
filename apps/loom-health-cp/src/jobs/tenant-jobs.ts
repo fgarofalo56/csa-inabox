@@ -308,6 +308,29 @@ async function chainDicom(ctx: JobContext, deps: TenantJobDeps, tenantId: string
   }
 }
 
+/** An item-driven destroy names its item in the key (`destroy-<item uuid>`), including from a console that sends no ownerItemId. */
+const ITEM_DESTROY_KEY = /^destroy-([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$/;
+
+/**
+ * Refuse, before anything changes, a destroy requested for an item other than the tenant's owner. A record with no owner
+ * relies on the caller's binding; a request naming no item is an administrative destroy. Both are receipted.
+ */
+async function checkOwner(ctx: JobContext, tenant: TenantDoc): Promise<void> {
+  const item = typeof ctx.input.ownerItemId === 'string' ? ctx.input.ownerItemId : ITEM_DESTROY_KEY.exec(ctx.job.idempotencyKey)?.[1];
+  if (!item) {
+    await ctx.receipt('owner.administrative', `no item id supplied; administrative destroy (owner ${tenant.ownerItemId ? `recorded: ${tenant.ownerItemId}` : 'not recorded'})`);
+    return;
+  }
+  if (!tenant.ownerItemId) {
+    await ctx.receipt('owner.unrecorded', `the tenant records no owner; destroying on the binding held by item ${item}`);
+    return;
+  }
+  if (tenant.ownerItemId !== item) {
+    throw new JobFailure('owner_mismatch', `tenant ${tenant.id} belongs to a different item than the one requesting this destroy; nothing was changed`);
+  }
+  await ctx.receipt('owner.match', `item=${item}`);
+}
+
 export function tenantDestroyHandler(deps: TenantJobDeps): JobHandler {
   return {
     kind: 'tenant.destroy',
@@ -315,12 +338,13 @@ export function tenantDestroyHandler(deps: TenantJobDeps): JobHandler {
     subjectType: 'tenant',
     // The caller must restate the tenant id: a destroy is not something a stray retry or a
     // wrong-subject submit may trigger.
-    inputSchema: z.strictObject({ confirmTenantId: z.string().min(1).max(60), allowMissingStorage: z.boolean().optional(), allowMissingEngine: z.boolean().optional() }),
+    inputSchema: z.strictObject({ confirmTenantId: z.string().min(1).max(60), allowMissingStorage: z.boolean().optional(), allowMissingEngine: z.boolean().optional(), ownerItemId: z.string().min(1).max(64).optional() }),
     async run(ctx) {
       if (ctx.input.confirmTenantId !== ctx.job.subjectId) {
         throw new JobFailure('confirmation_mismatch', 'confirmTenantId does not equal the tenant id; nothing was changed');
       }
       const r = await resolve(ctx, deps, false);
+      await checkOwner(ctx, r.tenant);
       if (r.tenant.status !== 'destroying') {
         await deps.registry.updateTenant(r.tenant.id, { status: 'destroying' }, 'job:tenant.destroy');
         await ctx.receipt('tenant.destroying', `tenant=${r.tenant.id}`);

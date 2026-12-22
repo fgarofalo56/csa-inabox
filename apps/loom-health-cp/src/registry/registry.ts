@@ -5,6 +5,7 @@ import {
   StampCreateSchema,
   StampPatchSchema,
   TenantCreateSchema,
+  TenantOwnerSchema,
   TenantPatchSchema,
   type StampDoc,
   type StampStatus,
@@ -120,6 +121,34 @@ export class Registry {
       if (e instanceof StoreConflictError) throw conflict('tenant already exists');
       throw e;
     }
+  }
+
+  /**
+   * Record the owning item on a tenant that has none. Conditional on the stored
+   * version (etag), so two claimants cannot both win; repeating the same claim
+   * is a no-op and a different owner is a conflict.
+   */
+  async claimTenantOwner(id: string, body: unknown, actor: string): Promise<TenantDoc> {
+    const v = parse(TenantOwnerSchema.safeParse(body));
+    for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
+      const cur = await this.getTenant(id);
+      if (cur.ownerItemId === v.itemId) return cur;
+      if (cur.ownerItemId) throw conflict('tenant is owned by another item');
+      if (cur.status === 'destroying') throw conflict('tenant is being destroyed');
+      const next: TenantDoc = {
+        ...cur,
+        ownerItemId: v.itemId,
+        ...(v.workspaceId ? { ownerWorkspaceId: v.workspaceId } : {}),
+        updatedAt: this.now().toISOString(),
+        updatedBy: actor,
+      };
+      try {
+        return await this.tenants.replace(next);
+      } catch (e) {
+        if (!(e instanceof StoreConflictError)) throw e;
+      }
+    }
+    throw conflict('tenant was modified concurrently; retry');
   }
 
   async updateTenant(id: string, body: unknown, actor: string): Promise<TenantDoc> {

@@ -42,10 +42,22 @@ Responses are `{ok:true,data}` or `{ok:false,error:{code,message}}`.
 | `GET /pdp/stamps/{id}/bundle.tar.gz` (signed OPA bundle, raw gzip, ETag / 304; 404 unknown stamp or unpublished bundle, 503 store unconfigured) | `HealthCP.Reader` or `HealthCP.Admin` |
 | `PUT /pdp/stamps/{id}/bundle` body `{revision, sha256, bundleBase64}` (publish a pipeline-built bundle into the `health-pdp-bundles` container; 400 on a sha256 mismatch, non-gzip or oversize (40 KiB) bundle, 404 unknown stamp, 503 when `LOOM_HEALTH_CP_PDP_BUNDLE_DIR` selects the read-only file source) | `HealthCP.Admin` |
 | `PUT /stamps/{id}/slo` | `HealthCP.StampReporter` or `HealthCP.Admin` |
+| `POST /tenants/{id}/owner` body `{itemId, workspaceId?}` (record the owner of a tenant that has none; repeating it is a no-op, a different item gets 409) | `HealthCP.Admin` |
 
 (All `/api/health/...` paths.) 401 = token cannot be verified (signature,
 issuer, audience, expiry); 403 = verified but missing the role or not an
 allowed caller app.
+
+### Tenant owner
+
+A tenant records the Loom item it belongs to (`ownerItemId`), set by `POST /tenants` or claimed once through
+`/tenants/{id}/owner`. `PATCH /tenants/{id}` cannot set it. `tenant.destroy` refuses (`owner_mismatch`, before
+anything changes) when `input.ownerItemId`, or the item named by a `destroy-<item uuid>` key, is not the recorded
+owner. A record with no owner is destroyed on the caller's binding, and a request naming no item is an
+administrative destroy; both are receipted.
+
+Deploy the control plane before the console that sends owners. A newer console still works against an older
+control plane, but no owner is recorded or enforced there.
 
 ## Environment
 

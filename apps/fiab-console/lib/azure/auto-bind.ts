@@ -960,7 +960,7 @@ export async function healthTenantAutoBindOnCreate(
     if (await enforceHealthTenantAdmin(session, 'Contributor')) return null;
     const { ensureHealthTenant, realDeps } = await import('@/lib/install/provisioners/health-tenant');
     const outcome = await ensureHealthTenant(
-      { itemId: item.id, displayName: item.displayName, state: undefined },
+      { itemId: item.id, workspaceId: item.workspaceId, displayName: item.displayName, state: undefined },
       deps ?? realDeps(item.id, item.workspaceId),
     );
     // ensureHealthTenant reports most failures as an OUTCOME, not a throw (#5177).

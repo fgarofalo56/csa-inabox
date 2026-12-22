@@ -201,7 +201,7 @@ function setup(stampStatus: StampDoc['status'] = 'healthy', tenantStatus: Tenant
     await runner.idle();
     return runner.get(job.id);
   };
-  return { arm, tenants, run, sleeps };
+  return { arm, tenants, registry, run, sleeps };
 }
 
 describe('names agree with tenant.bicep', () => {
@@ -999,5 +999,63 @@ describe('tenant.create key size (seam: the keySize deployTenant is given)', () 
     const r = await create(SLUG, 'commercial');
     expect(r.sizes).toEqual([3072]);
     expect(r.deployed).toMatch(/ keySize=3072$/);
+  });
+});
+
+describe('tenant owner', () => {
+  const ITEM = 'aaaaaaaa-0000-0000-0000-000000000000';
+  const OTHER = 'bbbbbbbb-0000-0000-0000-000000000000';
+  const destroyAs = async (owner: string | undefined, key: string, input: Record<string, unknown> = {}) => {
+    const s = setup();
+    await s.run('tenant.create', 'c1');
+    if (owner) await s.registry.claimTenantOwner(SLUG, { itemId: owner }, 'test');
+    const job = await s.run('tenant.destroy', key, { confirmTenantId: SLUG, ...input });
+    const tenant = await s.registry.getTenant(SLUG);
+    return { job, tenant, steps: job.receipts.map((r) => r.step) };
+  };
+
+  it('refuses a destroy for a different item before anything changes', async () => {
+    const { job, tenant, steps } = await destroyAs(ITEM, 'd1', { ownerItemId: OTHER });
+    expect(job.error?.code).toBe('owner_mismatch');
+    // Fails if the check runs after the status flip or any teardown: status 'destroying' or further receipts.
+    expect(tenant.status).toBe('active');
+    expect(steps).toEqual([]);
+  });
+
+  it('refuses the same for an item-keyed destroy that sends no item id (an older console)', async () => {
+    const { job, tenant } = await destroyAs(ITEM, `destroy-${OTHER}`);
+    expect(job.error?.code).toBe('owner_mismatch');
+    expect(tenant.status).toBe('active');
+  });
+
+  it.each([
+    ['the owner asks', ITEM, 'd1', { ownerItemId: ITEM }, 'owner.match'],
+    ['no owner is recorded', undefined, 'd1', { ownerItemId: ITEM }, 'owner.unrecorded'],
+    ['an administrator destroys an owned tenant', ITEM, 'fc-destroy-x', {}, 'owner.administrative'],
+  ])('proceeds and receipts it when %s', async (_n, owner, key, input, step) => {
+    const { job, steps } = await destroyAs(owner, key, input);
+    // Fails if the check refuses a legitimate destroy, or does not record which case it was.
+    expect(job.error).toBeUndefined();
+    expect(steps).toContain(step);
+    expect(steps).toContain('tenant.destroying');
+  });
+
+  it('records an owner once; ordinary PATCH cannot set or change it', async () => {
+    const s = setup();
+    await s.registry.claimTenantOwner(SLUG, { itemId: ITEM }, 'test');
+    await expect(s.registry.claimTenantOwner(SLUG, { itemId: ITEM }, 'test')).resolves.toMatchObject({ ownerItemId: ITEM });
+    await expect(s.registry.claimTenantOwner(SLUG, { itemId: OTHER }, 'test')).rejects.toThrow(/owned by another item/);
+    await expect(s.registry.updateTenant(SLUG, { ownerItemId: OTHER }, 'test')).rejects.toThrow(/ownerItemId/);
+    await s.registry.updateTenant(SLUG, { displayName: 'Renamed' }, 'test');
+    expect((await s.registry.getTenant(SLUG)).ownerItemId).toBe(ITEM);
+  });
+
+  it('accepts an owner at create and leaves records without one valid', async () => {
+    const s = setup();
+    const quotas = { maxRequestsPerMinute: 1, maxStorageGiB: 1 };
+    const base = await s.registry.getTenant(SLUG);
+    expect(base.ownerItemId).toBeUndefined();
+    const made = await s.registry.createTenant({ id: 'owned-one', displayName: 'O', stampId: base.stampId, quotas, ownerItemId: ITEM }, 'test');
+    expect(made.ownerItemId).toBe(ITEM);
   });
 });

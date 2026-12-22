@@ -44,7 +44,7 @@ function fake(opts: { persistOk?: boolean; getTenant?: () => Promise<CpTenant | 
       getTenant: opts.getTenant ?? (async (id: string) => tenants[id] ?? null),
       createTenant: async (b: any) => {
         calls.createTenant.push(b);
-        const t: CpTenant = { id: b.id, displayName: b.displayName, stampId: b.stampId, status: 'creating', createdAt: '2026-10-27T11:00:00.000Z', quotas: b.quotas };
+        const t: CpTenant = { id: b.id, displayName: b.displayName, stampId: b.stampId, status: 'creating', createdAt: '2026-10-27T11:00:00.000Z', quotas: b.quotas, ownerItemId: b.ownerItemId };
         tenants[b.id] = t;
         return t;
       },
