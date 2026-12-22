@@ -7,6 +7,7 @@
  *                                  clamped to [1,4]; junk/empty -> DEFAULT (never 0,
  *                                  never unbounded - a typo must not multiply spend)
  *   release --acr A --pool P [--subscription S] [--wait-seconds N<=900]
+ *           [--settle-seconds N<=1800, default 600]
  *                                  scale pool P to 0 and READ BACK the count.
  *
  * release is the guaranteed scale-down (final `if: always()` job). It does NOT
@@ -14,7 +15,9 @@
  * on that pool is non-zero, it leaves the pool alone (the hourly
  * acr-agentpool-reaper.yml collects it once idle). Any read that fails is
  * `unknown`, which exits 1 - it never reports a pool released that it did not
- * read back as 0.
+ * read back as 0. A pool whose provisioningState is unsettled (`Queued`,
+ * `Creating`, ...) is waited out before each update (--settle-seconds in total), and
+ * the in-flight-work check is re-run after any such wait.
  *
  * Exit: 0 pool is 0, absent, or deliberately left for in-flight work (said so)
  *       1 a read failed or the read-back count is not 0 (still billing)
@@ -59,23 +62,28 @@ function realAz(args, subscription) {
 }
 
 /** @param {(args:string[])=>{ok:boolean,value?:any,err?:string}} az */
-export function release(acr, pool, az, { attempts = 3, sleep = () => {}, waitSeconds = 0, pollSeconds = 15 } = {}) {
+export function release(acr, pool, az, { attempts = 3, sleep = () => {}, waitSeconds = 0, pollSeconds = 15, settleSeconds = 600 } = {}) {
   // Bounded drain wait (Gov/blue-green rolls): while the ONLY thing stopping the
   // scale-down is a non-empty queue or an active run, poll up to waitSeconds
   // (never longer) and re-assess. Any other outcome returns at once. After the
   // budget the pool is still left alone (it may be another lane's work), but the
   // message says so and the reaper collects it once idle.
   const rounds = Math.max(0, Math.ceil(waitSeconds / pollSeconds));
-  let r = releaseOnce(acr, pool, az, { attempts, sleep });
+  // ONE settle budget for the whole release, shared by every drain round, so the
+  // two waits ADD (waitSeconds + settleSeconds) and never multiply.
+  const settle = { budget: settleSeconds, waited: 0, state: 'unread' };
+  const opts = { attempts, sleep, pollSeconds, settle };
+  let r = releaseOnce(acr, pool, az, opts);
   for (let i = 0; i < rounds && r.left; i += 1) {
     sleep(pollSeconds * 1000);
-    r = releaseOnce(acr, pool, az, { attempts, sleep });
+    r = releaseOnce(acr, pool, az, opts);
   }
   if (r.left && rounds > 0) r.msg += ` Still busy after waiting ${waitSeconds}s; acr-agentpool-reaper.yml scales it down once idle.`;
   return { code: r.code, msg: r.msg };
 }
 
-function releaseOnce(acr, pool, az, { attempts, sleep }) {
+/** Measure the pool and its in-flight work. `null` = idle and above 0: scale it. */
+function assessRelease(acr, pool, az) {
   const list = az(['acr', 'agentpool', 'list', '-r', acr]);
   if (!list.ok) return { code: 1, msg: `could not list pools on ${acr}: ${list.err}. Pool left as-is.` };
   const found = (list.value || []).find((x) => x.name === pool);
@@ -106,10 +114,32 @@ function releaseOnce(acr, pool, az, { attempts, sleep }) {
   });
   if (d.action === 'unknown') return { code: 1, msg: `${acr}/${pool}: ${d.reason}; whether it is idle was NOT established. Left as-is - the reaper retries hourly.` };
   if (d.action !== 'scale') return { code: 0, left: d.action === 'leave', msg: `${acr}/${pool}: ${d.action} - ${d.reason}.` };
+  return null;
+}
+
+function releaseOnce(acr, pool, az, { attempts, sleep, pollSeconds, settle }) {
+  const first = assessRelease(acr, pool, az);
+  if (first) return first;
   // Bounded retry (#5082): one transient ARM error must not leave the pool
   // billing. Each round is update + READ BACK; only a read-back of 0 passes.
   let last = 'no attempt ran';
   for (let i = 1; i <= attempts; i += 1) {
+    // An unsettled pool rejects updates (RegistryStatusConflict, run
+    // 51180110672), so wait it out as acquire() does.
+    let cur = az(['acr', 'agentpool', 'show', '-r', acr, '-n', pool]);
+    let waitedNow = false;
+    while (cur.ok && isUnsettled(cur.value?.provisioningState) && settle.waited < settle.budget) {
+      settle.state = cur.value.provisioningState;
+      sleep(pollSeconds * 1000);
+      settle.waited += pollSeconds;
+      waitedNow = true;
+      cur = az(['acr', 'agentpool', 'show', '-r', acr, '-n', pool]);
+    }
+    if (cur.ok) settle.state = cur.value?.provisioningState ?? settle.state;
+    // A build may have started during a wait or a retry backoff: decide again
+    // on fresh reads before every update that follows one.
+    const again = waitedNow || i > 1 ? assessRelease(acr, pool, az) : null;
+    if (again) return again;
     const up = az(['acr', 'agentpool', 'update', '-r', acr, '-n', pool, '--count', '0']);
     const back = up.ok ? az(['acr', 'agentpool', 'show', '-r', acr, '-n', pool]) : up;
     if (up.ok && back.ok && back.value?.count === 0) {
@@ -120,7 +150,7 @@ function releaseOnce(acr, pool, az, { attempts, sleep }) {
   }
   return {
     code: 1,
-    msg: `${acr}/${pool} scale-down NOT confirmed after ${attempts} attempts (last: ${last}). It is still billing. Run: az acr agentpool update -r ${acr} -n ${pool} --count 0`,
+    msg: `${acr}/${pool} scale-down NOT confirmed after ${attempts} attempts (last: ${last}; last observed provisioningState: ${settle.state}; waited ${settle.waited}s of a ${settle.budget}s budget for it to settle). It is still billing. Run: az acr agentpool update -r ${acr} -n ${pool} --count 0`,
   };
 }
 
@@ -204,6 +234,20 @@ export function acquire(acr, pool, want, az, { attempts = 5, sleep = () => {}, w
   };
 }
 
+/**
+ * The two release waits from the CLI. A typo or negative must not mean "wait
+ * forever": --wait-seconds (drain) defaults to 0, cap 900; --settle-seconds
+ * (unsettled provisioningState) defaults to 600, cap 1800.
+ */
+export function releaseWaits(argv) {
+  const num = (k, dflt, max) => {
+    const i = argv.indexOf(k);
+    const n = i >= 0 ? Number.parseInt(argv[i + 1], 10) : NaN;
+    return Number.isFinite(n) ? Math.min(max, Math.max(0, n)) : dflt;
+  };
+  return { waitSeconds: num('--wait-seconds', 0, 900), settleSeconds: num('--settle-seconds', 600, 1800) };
+}
+
 function main(argv) {
   const arg = (k) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : undefined; };
   if (argv[0] === 'clamp') {
@@ -237,11 +281,8 @@ function main(argv) {
     const pool = arg('--pool');
     if (!acr || !pool) { console.error('usage: acr-build-pool.mjs release --acr A --pool P [--subscription S]'); return 2; }
     const sub = arg('--subscription') ?? '';
-    const waitRaw = Number(arg('--wait-seconds') ?? 0);
-    // A typo or negative must not mean "wait forever"; cap at 15 minutes.
-    const waitSeconds = Number.isFinite(waitRaw) ? Math.min(900, Math.max(0, waitRaw)) : 0;
     const r = release(acr, pool, (a) => realAz(a, sub), {
-      waitSeconds,
+      ...releaseWaits(argv),
       sleep: (ms) => spawnSync(process.execPath, ['-e', `setTimeout(()=>{},${ms})`]),
     });
     console.log(r.code ? `::error::${r.msg}` : r.msg);
