@@ -1,7 +1,7 @@
 /**
  * F12 Git integration — dependent-dropdown metadata (all GET, no WAF concern).
  *
- * GET /api/admin/workspaces/[id]/git/meta?action=...&...&pat=...
+ * GET /api/admin/workspaces/[id]/git/meta?action=...&...&patSecretRef=...
  *
  * Actions (chained by the connect wizard's dropdowns):
  *   - projects   (ADO)    &org=               → list org projects
@@ -10,15 +10,17 @@
  *   - gh-repos   (GitHub) &owner=             → list user/org repos
  *   - gh-branches(GitHub) &owner=&repo=       → list branches
  *
- * The PAT is supplied inline (`pat=`) while the user is filling the connect
- * wizard (no binding exists yet). When a binding already exists and no `pat` is
- * passed, the PAT is resolved from Key Vault via the stored binding's secretRef —
- * so the dropdowns keep working after connect without re-entering the token.
+ * While the user fills the connect wizard, the PAT has already been minted into
+ * Key Vault (POST .../git/pat) and the wizard passes its name as `patSecretRef`.
+ * The PAT value itself is never in the URL. With no `patSecretRef`, the PAT is
+ * resolved from Key Vault via the stored binding's secretRef.
  */
 
 import { NextRequest, NextResponse } from 'next/server';
 import { resolveAdminWorkspace } from '@/lib/auth/workspace-guard';
 import { loadBinding, resolveSecret } from '@/lib/azure/git-binding-store';
+import { getKeyVaultSecretValue } from '@/lib/azure/kv-secrets-client';
+import { checkGitHost, isOwnPatSecretRef } from '@/lib/azure/git-host-policy';
 import {
   adoListProjects, adoListRepos, adoListBranches,
   githubListRepos, githubListBranches, githubCloudGate, githubApiBase,
@@ -39,17 +41,26 @@ export async function GET(req: NextRequest, props: { params: Promise<{ id: strin
 
   const q = req.nextUrl.searchParams;
   const action = q.get('action') || '';
-  const inlinePat = q.get('pat') || '';
+  const patSecretRef = (q.get('patSecretRef') || '').trim();
 
-  // Resolve the PAT: inline (connect wizard) wins, else from the stored binding.
-  let pat = inlinePat;
-  if (!pat) {
-    const binding = await loadBinding(params.id);
-    if (binding) {
-      try { pat = await resolveSecret(binding); } catch { /* fall through to 400 */ }
+  // The PAT never rides in the URL. Resolve it from Key Vault: the secret minted
+  // by the connect wizard (`patSecretRef`, this workspace's own only), else the
+  // stored binding's secretRef. A legacy `pat=` query parameter is ignored.
+  const binding = await loadBinding(params.id);
+  let pat = '';
+  if (patSecretRef) {
+    if (!isOwnPatSecretRef(patSecretRef, params.id, binding?.secretRef)) {
+      return fail('patSecretRef does not belong to this workspace.', 403, { code: 'pat_ref_not_owned' });
     }
+    try { pat = await getKeyVaultSecretValue(patSecretRef, 'git-credential'); } catch { /* fall through to 400 */ }
+  } else if (binding) {
+    try { pat = await resolveSecret(binding); } catch { /* fall through to 400 */ }
   }
   if (!pat) return fail('A Personal Access Token is required to browse the repository.', 400, { code: 'no_pat' });
+
+  // Never send the PAT to a host outside the git host policy.
+  const hostDecision = checkGitHost(action.startsWith('gh-') ? 'github' : 'ado', action.startsWith('gh-') ? q.get('host') || '' : '');
+  if (!hostDecision.ok) return fail(hostDecision.message, 400, { code: 'git_host_not_allowed' });
 
   try {
     switch (action) {

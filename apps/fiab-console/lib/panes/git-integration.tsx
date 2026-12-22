@@ -366,7 +366,10 @@ function ConnectWizard({ workspaceId, caps, onConnected }: { workspaceId: string
   const githubAvailable = caps?.githubAvailable !== false;
 
   const [provider, setProvider] = useState<Provider>('ado');
+  // The PAT is typed here, minted into Key Vault once (POST .../git/pat), then
+  // dropped from state: only the Key Vault secret NAME (patRef) is kept and sent.
   const [pat, setPat] = useState('');
+  const [patRef, setPatRef] = useState('');
   const [authMethod, setAuthMethod] = useState<AuthMethod>('pat');
   const [spnTenantId, setSpnTenantId] = useState('');
   const [spnClientId, setSpnClientId] = useState('');
@@ -397,22 +400,43 @@ function ConnectWizard({ workspaceId, caps, onConnected }: { workspaceId: string
   const [error, setError] = useState<string | null>(null);
   const [connecting, setConnecting] = useState(false);
 
+  const hasPat = !!(pat.trim() || patRef);
+  const onPatChange = useCallback((v: string) => { setPat(v); setPatRef(''); }, []);
+
+  /** Mint the typed PAT into Key Vault (once) and return its secret name; null on failure (error set). */
+  const ensurePatRef = useCallback(async (): Promise<string | null> => {
+    if (patRef) return patRef;
+    const typed = pat.trim();
+    if (!typed) return null;
+    const body: Record<string, unknown> = { provider, pat: typed };
+    if (provider === 'github' && ghHostKind === 'ghe') body.githubHost = ghSubdomain.trim();
+    const { res, json } = await getJson(`/api/admin/workspaces/${workspaceId}/git/pat`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+    });
+    if (!res.ok || !json.ok || !json.patSecretRef) { setError(json?.error || `Could not store the token (HTTP ${res.status})`); return null; }
+    setPatRef(String(json.patSecretRef));
+    setPat('');
+    return String(json.patSecretRef);
+  }, [patRef, pat, provider, ghHostKind, ghSubdomain, workspaceId]);
+
   const meta = useCallback(
     async (qs: string) => {
+      const ref = await ensurePatRef();
+      if (!ref) return { res: { ok: false, status: 400 } as Response, json: { ok: false, error: 'Enter a PAT first.' } as any };
       const sep = qs.includes('?') ? '&' : '?';
-      return getJson(`/api/admin/workspaces/${workspaceId}/git/meta${qs}${sep}pat=${encodeURIComponent(pat)}`);
+      return getJson(`/api/admin/workspaces/${workspaceId}/git/meta${qs}${sep}patSecretRef=${encodeURIComponent(ref)}`);
     },
-    [workspaceId, pat],
+    [workspaceId, ensurePatRef],
   );
 
   const loadAdoProjects = useCallback(async () => {
-    if (!org.trim() || !pat.trim()) { setError('Enter the organization and a PAT first.'); return; }
+    if (!org.trim() || !hasPat) { setError('Enter the organization and a PAT first.'); return; }
     setBusyAction('projects'); setError(null);
     const { res, json } = await meta(`?action=projects&org=${encodeURIComponent(org.trim())}`);
     if (!res.ok || !json.ok) setError(json?.error || `HTTP ${res.status}`);
     else { setProjects(json.projects || []); setProject(''); setRepos([]); setRepoId(''); setBranches([]); }
     setBusyAction(null);
-  }, [org, pat, meta]);
+  }, [org, hasPat, meta]);
 
   const loadAdoRepos = useCallback(async (proj: string) => {
     setBusyAction('repos'); setError(null);
@@ -431,13 +455,13 @@ function ConnectWizard({ workspaceId, caps, onConnected }: { workspaceId: string
   }, [org, project, meta]);
 
   const loadGhRepos = useCallback(async () => {
-    if (!pat.trim()) { setError('Enter a GitHub PAT first.'); return; }
+    if (!hasPat) { setError('Enter a GitHub PAT first.'); return; }
     setBusyAction('gh-repos'); setError(null);
     const { res, json } = await meta(`?action=gh-repos&owner=${encodeURIComponent(ghOwner.trim())}`);
     if (!res.ok || !json.ok) setError(json?.error || `HTTP ${res.status}`);
     else { setGhRepos(json.repos || []); setGhRepo(''); setBranches([]); }
     setBusyAction(null);
-  }, [pat, ghOwner, meta]);
+  }, [hasPat, ghOwner, meta]);
 
   const loadGhBranches = useCallback(async (owner: string, repo: string) => {
     setBusyAction('gh-branches'); setError(null);
@@ -448,7 +472,7 @@ function ConnectWizard({ workspaceId, caps, onConnected }: { workspaceId: string
     setBusyAction(null);
   }, [meta, ghHostKind, ghSubdomain]);
 
-  const canConnect = pat.trim() && branch.trim() && (
+  const canConnect = hasPat && branch.trim() && (
     provider === 'ado' ? org.trim() && project.trim() && repoId.trim()
       : provider === 'github' && ghHostKind === 'ghe'
         ? ghSubdomain.trim() && ghOwner.trim() && ghRepoInput.trim()
@@ -457,7 +481,9 @@ function ConnectWizard({ workspaceId, caps, onConnected }: { workspaceId: string
 
   const connect = useCallback(async () => {
     setConnecting(true); setError(null);
-    const payload: Record<string, unknown> = { provider, branch: branch.trim(), folder: folder.trim() || 'loom-workspace', pat: pat.trim() };
+    const ref = await ensurePatRef();
+    if (!ref) { setConnecting(false); return; }
+    const payload: Record<string, unknown> = { provider, branch: branch.trim(), folder: folder.trim() || 'loom-workspace', patSecretRef: ref };
     if (provider === 'ado') {
       payload.adoOrg = org.trim(); payload.adoProject = project.trim(); payload.repoId = repoId.trim(); payload.repoName = repoName.trim();
       payload.authMethod = authMethod;
@@ -481,7 +507,7 @@ function ConnectWizard({ workspaceId, caps, onConnected }: { workspaceId: string
     await getJson(`/api/admin/workspaces/${workspaceId}/git/sync`, { method: 'POST' }).catch(() => {});
     setConnecting(false);
     onConnected();
-  }, [provider, branch, folder, pat, org, project, repoId, repoName, authMethod, spnTenantId, spnClientId, ghRepos, ghRepo, ghOwner, ghHostKind, ghSubdomain, ghRepoInput, workspaceId, onConnected]);
+  }, [provider, branch, folder, ensurePatRef, org, project, repoId, repoName, authMethod, spnTenantId, spnClientId, ghRepos, ghRepo, ghOwner, ghHostKind, ghSubdomain, ghRepoInput, workspaceId, onConnected]);
 
   return (
     <div className={styles.card}>
@@ -531,12 +557,12 @@ function ConnectWizard({ workspaceId, caps, onConnected }: { workspaceId: string
             </div>
           )}
           <Field label={authMethod === 'spn' ? 'SPN client secret' : 'Personal Access Token (Code: Read & Write)'} required>
-            <Input type="password" value={pat} onChange={(_, d) => setPat(d.value)} placeholder="paste token" />
+            <Input type="password" value={pat} onChange={(_, d) => onPatChange(d.value)} placeholder={patRef ? 'Stored in Key Vault (type to replace)' : 'paste token'} />
           </Field>
           <Field label="Organization" required>
             <div className={styles.row}>
               <Input value={org} onChange={(_, d) => setOrg(d.value)} placeholder="myorg" className={styles.grow} />
-              <Button onClick={loadAdoProjects} disabled={busyAction === 'projects' || !org.trim() || !pat.trim()}>
+              <Button onClick={loadAdoProjects} disabled={busyAction === 'projects' || !org.trim() || !hasPat}>
                 {busyAction === 'projects' ? 'Loading…' : 'Load projects'}
               </Button>
             </div>
@@ -571,7 +597,7 @@ function ConnectWizard({ workspaceId, caps, onConnected }: { workspaceId: string
           </Field>
           <Field label="Personal Access Token (repo scope)" required
             hint={ghHostKind === 'ghe' ? 'Mint the token on your <subdomain>.ghe.com tenant — ghe.com PATs are per-host.' : undefined}>
-            <Input type="password" value={pat} onChange={(_, d) => setPat(d.value)} placeholder="paste token" />
+            <Input type="password" value={pat} onChange={(_, d) => onPatChange(d.value)} placeholder={patRef ? 'Stored in Key Vault (type to replace)' : 'paste token'} />
           </Field>
 
           {ghHostKind === 'ghe' ? (
@@ -587,7 +613,7 @@ function ConnectWizard({ workspaceId, caps, onConnected }: { workspaceId: string
                 <div className={styles.row}>
                   <Input value={ghRepoInput} onChange={(_, d) => { setGhRepoInput(d.value); setBranches([]); }} placeholder="my-repo" className={styles.grow} />
                   <Button onClick={() => void loadGhBranches(ghOwner.trim(), ghRepoInput.trim())}
-                    disabled={busyAction === 'gh-branches' || !pat.trim() || !ghSubdomain.trim() || !ghOwner.trim() || !ghRepoInput.trim()}>
+                    disabled={busyAction === 'gh-branches' || !hasPat || !ghSubdomain.trim() || !ghOwner.trim() || !ghRepoInput.trim()}>
                     {busyAction === 'gh-branches' ? 'Loading…' : 'Load branches'}
                   </Button>
                 </div>
@@ -598,7 +624,7 @@ function ConnectWizard({ workspaceId, caps, onConnected }: { workspaceId: string
               <Field label="Owner / organization (blank = your repos)">
                 <div className={styles.row}>
                   <Input value={ghOwner} onChange={(_, d) => setGhOwner(d.value)} placeholder="my-org (optional)" className={styles.grow} />
-                  <Button onClick={loadGhRepos} disabled={busyAction === 'gh-repos' || !pat.trim()}>
+                  <Button onClick={loadGhRepos} disabled={busyAction === 'gh-repos' || !hasPat}>
                     {busyAction === 'gh-repos' ? 'Loading…' : 'Load repos'}
                   </Button>
                 </div>

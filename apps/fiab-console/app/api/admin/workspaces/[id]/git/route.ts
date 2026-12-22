@@ -23,6 +23,8 @@ import {
   loadBinding, saveBinding, deleteBinding, toView,
   type GitProvider, type GitAuthMethod,
 } from '@/lib/azure/git-binding-store';
+import { getKeyVaultSecretValue } from '@/lib/azure/kv-secrets-client';
+import { checkGitHost, isOwnPatSecretRef } from '@/lib/azure/git-host-policy';
 import {
   adoListBranches, githubListBranches, githubCloudGate, githubAvailable, githubApiBase,
   GitIntegrationError,
@@ -58,12 +60,30 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
   const authMethod = (String(body?.authMethod || 'pat') as GitAuthMethod);
   const branch = String(body?.branch || 'main').trim();
   const folder = String(body?.folder || 'loom-workspace').trim();
-  const secret = String(body?.secret || body?.pat || body?.spnSecret || '');
+  // `patSecretRef` (minted via POST .../git/pat) is the supported path: the PAT
+  // never travels here. A raw `pat`/`secret`/`spnSecret` body is the legacy path,
+  // still accepted so existing clients keep working; it is written to Key Vault
+  // by saveBinding and never stored in Cosmos.
+  const patSecretRef = String(body?.patSecretRef || '').trim();
+  let secret = String(body?.secret || body?.pat || body?.spnSecret || '');
 
   if (provider !== 'ado' && provider !== 'github') return fail('provider must be "ado" or "github"', 400);
-  if (!secret) return fail('A Personal Access Token (or SPN secret) is required to connect.', 400);
+  if (!patSecretRef && !secret) return fail('A Personal Access Token (or SPN secret) is required to connect.', 400);
 
   try {
+    const hostDecision = checkGitHost(provider, provider === 'github' ? String(body?.githubHost || '') : '');
+    if (!hostDecision.ok) return fail(hostDecision.message, 400, { code: 'git_host_not_allowed' });
+
+    if (patSecretRef) {
+      const existing = await loadBinding(params.id);
+      // Only this workspace's own minted secret: a ref to another workspace's PAT is refused.
+      if (!isOwnPatSecretRef(patSecretRef, params.id, existing?.secretRef)) {
+        return fail('patSecretRef does not belong to this workspace.', 403, { code: 'pat_ref_not_owned' });
+      }
+      secret = await getKeyVaultSecretValue(patSecretRef, 'git-credential');
+    }
+    const credential = patSecretRef ? { secretRef: patSecretRef } : { secret };
+
     if (provider === 'github') {
       const gate = githubCloudGate();
       if (gate) return fail(gate.message, gate.status, { code: gate.code });
@@ -78,7 +98,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
       await githubListBranches(owner, repo, secret, base);
       const view = await saveBinding({
         workspaceId: params.id, provider, branch, folder, authMethod: 'pat',
-        githubOwner: owner, githubRepo: repo, githubHost, secret, connectedBy: s.claims.upn || s.claims.email || s.claims.oid,
+        githubOwner: owner, githubRepo: repo, githubHost, ...credential, connectedBy: s.claims.upn || s.claims.email || s.claims.oid,
       });
       return NextResponse.json({ ok: true, git: view });
     }
@@ -96,7 +116,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
       adoOrg: org, adoProject: project, repoId, repoName,
       spnTenantId: authMethod === 'spn' ? String(body?.spnTenantId || '').trim() : undefined,
       spnClientId: authMethod === 'spn' ? String(body?.spnClientId || '').trim() : undefined,
-      secret, connectedBy: s.claims.upn || s.claims.email || s.claims.oid,
+      ...credential, connectedBy: s.claims.upn || s.claims.email || s.claims.oid,
     });
     return NextResponse.json({ ok: true, git: view });
   } catch (e: any) {
