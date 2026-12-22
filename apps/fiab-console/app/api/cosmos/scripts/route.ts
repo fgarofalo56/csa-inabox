@@ -34,7 +34,8 @@ import {
   getTrigger, upsertTrigger, deleteTrigger,
   getUdf, upsertUdf, deleteUdf,
 } from '@/lib/azure/cosmos-account-client';
-import { requireSession, gateResponse, errorResponse, readBody } from '../_shared';
+import { withTenantAdmin } from '@/lib/api/route-toolkit';
+import { COSMOS_ADMIN_REFUSAL, gateResponse, errorResponse, readBody, loomStoreWriteRefusal } from '../_shared';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -45,8 +46,7 @@ function parseKind(v: unknown): ScriptKind | null {
   return v === 'storedProcedure' || v === 'trigger' || v === 'udf' ? v : null;
 }
 
-export async function GET(req: NextRequest) {
-  const unauth = requireSession(); if (unauth) return unauth;
+export const GET = withTenantAdmin(async (req: NextRequest) => {
   const gated = gateResponse(); if (gated) return gated;
   try {
     const p = req.nextUrl.searchParams;
@@ -77,10 +77,9 @@ export async function GET(req: NextRequest) {
   } catch (e) {
     return errorResponse(e);
   }
-}
+}, COSMOS_ADMIN_REFUSAL);
 
-export async function PUT(req: NextRequest) {
-  const unauth = requireSession(); if (unauth) return unauth;
+export const PUT = withTenantAdmin(async (req: NextRequest) => {
   const gated = gateResponse(); if (gated) return gated;
   try {
     const body = await readBody<{
@@ -98,6 +97,7 @@ export async function PUT(req: NextRequest) {
     if (typeof body.body !== 'string') {
       return NextResponse.json({ ok: false, error: 'body (the script source) is required' }, { status: 400 });
     }
+    const ownStore = loomStoreWriteRefusal(db, container, id); if (ownStore) return ownStore;
     let script;
     if (kind === 'storedProcedure') {
       script = await upsertStoredProcedure(db, container, { id, body: body.body });
@@ -112,10 +112,9 @@ export async function PUT(req: NextRequest) {
   } catch (e) {
     return errorResponse(e);
   }
-}
+}, COSMOS_ADMIN_REFUSAL);
 
-export async function DELETE(req: NextRequest) {
-  const unauth = requireSession(); if (unauth) return unauth;
+export const DELETE = withTenantAdmin(async (req: NextRequest) => {
   const gated = gateResponse(); if (gated) return gated;
   try {
     const p = req.nextUrl.searchParams;
@@ -126,6 +125,7 @@ export async function DELETE(req: NextRequest) {
     if (!db || !container || !kind || !name) {
       return NextResponse.json({ ok: false, error: 'db, container, kind, and name query params are required' }, { status: 400 });
     }
+    const ownStore = loomStoreWriteRefusal(db, container, name); if (ownStore) return ownStore;
     if (kind === 'storedProcedure') await deleteStoredProcedure(db, container, name);
     else if (kind === 'udf') await deleteUdf(db, container, name);
     else await deleteTrigger(db, container, name);
@@ -133,4 +133,4 @@ export async function DELETE(req: NextRequest) {
   } catch (e) {
     return errorResponse(e);
   }
-}
+}, COSMOS_ADMIN_REFUSAL);

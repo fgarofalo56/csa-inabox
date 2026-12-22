@@ -30,13 +30,13 @@ import {
   type CosmosBackupPolicy,
   type CosmosVirtualNetworkRule,
 } from '@/lib/azure/cosmos-account-client';
-import { requireSession, gateResponse, errorResponse, readBody } from '../_shared';
+import { withTenantAdmin } from '@/lib/api/route-toolkit';
+import { COSMOS_ADMIN_REFUSAL, gateResponse, errorResponse, readBody } from '../_shared';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function GET(_req: NextRequest) {
-  const unauth = requireSession(); if (unauth) return unauth;
+export const GET = withTenantAdmin(async (_req: NextRequest) => {
   const gated = gateResponse(); if (gated) return gated;
   try {
     const management = await getAccountManagement();
@@ -50,7 +50,7 @@ export async function GET(_req: NextRequest) {
   } catch (e) {
     return errorResponse(e);
   }
-}
+}, COSMOS_ADMIN_REFUSAL);
 
 interface PatchBody {
   section?: 'consistency' | 'globalDistribution' | 'backup' | 'networking';
@@ -65,8 +65,7 @@ interface PatchBody {
   virtualNetworkRules?: CosmosVirtualNetworkRule[];
 }
 
-export async function PATCH(req: NextRequest) {
-  const unauth = requireSession(); if (unauth) return unauth;
+export const PATCH = withTenantAdmin(async (req: NextRequest) => {
   const gated = gateResponse(); if (gated) return gated;
   try {
     const body = await readBody<PatchBody>(req);
@@ -115,4 +114,4 @@ export async function PATCH(req: NextRequest) {
   } catch (e) {
     return errorResponse(e);
   }
-}
+}, COSMOS_ADMIN_REFUSAL);

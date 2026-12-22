@@ -13,13 +13,13 @@ import { NextRequest, NextResponse } from 'next/server';
 import {
   listSqlDatabases, createSqlDatabase, deleteSqlDatabase,
 } from '@/lib/azure/cosmos-account-client';
-import { requireSession, gateResponse, errorResponse, readBody } from '../_shared';
+import { withTenantAdmin } from '@/lib/api/route-toolkit';
+import { COSMOS_ADMIN_REFUSAL, gateResponse, errorResponse, readBody, loomStoreWriteRefusal } from '../_shared';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function GET(_req: NextRequest) {
-  const unauth = requireSession(); if (unauth) return unauth;
+export const GET = withTenantAdmin(async (_req: NextRequest) => {
   const gated = gateResponse(); if (gated) return gated;
   try {
     const databases = await listSqlDatabases({ withThroughput: true });
@@ -27,16 +27,16 @@ export async function GET(_req: NextRequest) {
   } catch (e) {
     return errorResponse(e);
   }
-}
+}, COSMOS_ADMIN_REFUSAL);
 
-export async function POST(req: NextRequest) {
-  const unauth = requireSession(); if (unauth) return unauth;
+export const POST = withTenantAdmin(async (req: NextRequest) => {
   const gated = gateResponse(); if (gated) return gated;
   try {
     const body = await readBody<{ id?: string; throughput?: number; maxThroughput?: number }>(req);
     if (!body.id?.trim()) {
       return NextResponse.json({ ok: false, error: 'id is required' }, { status: 400 });
     }
+    const ownStore = loomStoreWriteRefusal(body.id.trim()); if (ownStore) return ownStore;
     const db = await createSqlDatabase({
       id: body.id.trim(),
       throughput: body.throughput,
@@ -46,17 +46,17 @@ export async function POST(req: NextRequest) {
   } catch (e) {
     return errorResponse(e);
   }
-}
+}, COSMOS_ADMIN_REFUSAL);
 
-export async function DELETE(req: NextRequest) {
-  const unauth = requireSession(); if (unauth) return unauth;
+export const DELETE = withTenantAdmin(async (req: NextRequest) => {
   const gated = gateResponse(); if (gated) return gated;
   try {
     const db = req.nextUrl.searchParams.get('db');
     if (!db) return NextResponse.json({ ok: false, error: 'db query param is required' }, { status: 400 });
+    const ownStore = loomStoreWriteRefusal(db); if (ownStore) return ownStore;
     await deleteSqlDatabase(db);
     return NextResponse.json({ ok: true });
   } catch (e) {
     return errorResponse(e);
   }
-}
+}, COSMOS_ADMIN_REFUSAL);

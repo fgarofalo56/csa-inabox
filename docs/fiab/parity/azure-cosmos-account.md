@@ -11,6 +11,11 @@
 **Catalog description:** "Cosmos DB for NoSQL — a live Data Explorer over
 databases, containers, throughput, and server-side scripts."
 
+**Access:** the navigator routes under `/api/cosmos/**` require a tenant admin
+and an interactive browser sign-in; other callers see a "Tenant admin access
+required" state. Databases that CSA Loom stores its own data in are read-only in
+the navigator.
+
 **No-Fabric note:** Cosmos DB is a pure Azure service
 (`Microsoft.DocumentDB/databaseAccounts`). No Fabric dependency. Missing-config
 surfaces render an honest Fluent MessageBar (per `no-vaporware.md`).

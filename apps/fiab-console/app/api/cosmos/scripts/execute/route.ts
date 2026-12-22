@@ -20,13 +20,13 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { executeStoredProcedure } from '@/lib/azure/cosmos-data-client';
-import { requireSession, gateResponse, errorResponse, readBody } from '../../_shared';
+import { withTenantAdmin } from '@/lib/api/route-toolkit';
+import { COSMOS_ADMIN_REFUSAL, gateResponse, errorResponse, readBody, loomStoreWriteRefusal } from '../../_shared';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function POST(req: NextRequest) {
-  const unauth = requireSession(); if (unauth) return unauth;
+export const POST = withTenantAdmin(async (req: NextRequest) => {
   const gated = gateResponse(); if (gated) return gated;
   try {
     const body = await readBody<{
@@ -39,6 +39,7 @@ export async function POST(req: NextRequest) {
     if (!db || !container || !sprocName) {
       return NextResponse.json({ ok: false, error: 'db, container, and sprocName are required' }, { status: 400 });
     }
+    const ownStore = loomStoreWriteRefusal(db, container, sprocName); if (ownStore) return ownStore;
     const params = Array.isArray(body.params) ? body.params : [];
     const { result, requestCharge } = await executeStoredProcedure(db, container, sprocName, {
       params,
@@ -48,4 +49,4 @@ export async function POST(req: NextRequest) {
   } catch (e) {
     return errorResponse(e);
   }
-}
+}, COSMOS_ADMIN_REFUSAL);

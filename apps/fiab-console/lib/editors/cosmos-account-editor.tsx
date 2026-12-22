@@ -50,6 +50,7 @@ import type {
   CosmosConsistencyPolicy, CosmosBackupPolicy, CosmosVirtualNetworkRule,
 } from '@/lib/azure/cosmos-account-client';
 import { ItemEditorChrome } from './item-editor-chrome';
+import { EmptyState } from '@/lib/components/empty-state';
 import type { FabricItemType } from '@/lib/catalog/fabric-item-types';
 import type { RibbonTab } from '@/lib/components/ribbon';
 import { CosmosTree, type CosmosSelection, type CosmosAction } from '@/lib/components/cosmos/cosmos-tree';
@@ -146,7 +147,54 @@ function tabIcon(kind: WorkTabKind) {
   }
 }
 
+/**
+ * The navigator routes are tenant-admin only. Ask once; a refusal replaces the
+ * whole studio with one explanation instead of an error in every pane. Any other
+ * answer (including an unconfigured account) leaves the studio in place.
+ */
+function useNavigatorRefusal(): string | null {
+  const [reason, setReason] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    (async () => {
+      try {
+        const res = await clientFetch('/api/cosmos/account');
+        if (res.status !== 403) return;
+        const body = await res.json();
+        if (body?.code !== 'admin_only' && body?.code !== 'interactive_sign_in_required') return;
+        if (live) setReason(String(body.reason || body.error));
+      } catch {
+        // Transport failures are reported by the panes themselves.
+      }
+    })();
+    return () => { live = false; };
+  }, []);
+  return reason;
+}
+
 export function CosmosAccountEditor({ item, id }: { item: FabricItemType; id: string }) {
+  const refusal = useNavigatorRefusal();
+  if (refusal) {
+    return (
+      <ItemEditorChrome splitKeyPrefix={item.slug}
+        item={item}
+        id={id}
+        ribbon={[]}
+        main={
+          <EmptyState
+            icon={<ShieldKeyhole20Regular />}
+            title="Tenant admin access required"
+            body={refusal}
+            primaryAction={{ label: 'Open permissions', href: '/admin/permissions' }}
+          />
+        }
+      />
+    );
+  }
+  return <CosmosAccountStudio item={item} id={id} />;
+}
+
+function CosmosAccountStudio({ item, id }: { item: FabricItemType; id: string }) {
   const s = useStyles();
   const [refreshKey, setRefreshKey] = useState(0);
   const [tabs, setTabs] = useState<WorkTab[]>([HOME_TAB]);

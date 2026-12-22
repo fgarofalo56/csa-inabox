@@ -15,13 +15,13 @@ import {
   listContainers, createContainer, deleteContainer,
   type CosmosIndexingPolicy, type CosmosUniqueKeyPolicy,
 } from '@/lib/azure/cosmos-account-client';
-import { requireSession, gateResponse, errorResponse, readBody } from '../_shared';
+import { withTenantAdmin } from '@/lib/api/route-toolkit';
+import { COSMOS_ADMIN_REFUSAL, gateResponse, errorResponse, readBody, loomStoreWriteRefusal } from '../_shared';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function GET(req: NextRequest) {
-  const unauth = requireSession(); if (unauth) return unauth;
+export const GET = withTenantAdmin(async (req: NextRequest) => {
   const gated = gateResponse(); if (gated) return gated;
   try {
     const db = req.nextUrl.searchParams.get('db');
@@ -31,10 +31,9 @@ export async function GET(req: NextRequest) {
   } catch (e) {
     return errorResponse(e);
   }
-}
+}, COSMOS_ADMIN_REFUSAL);
 
-export async function POST(req: NextRequest) {
-  const unauth = requireSession(); if (unauth) return unauth;
+export const POST = withTenantAdmin(async (req: NextRequest) => {
   const gated = gateResponse(); if (gated) return gated;
   try {
     const body = await readBody<{
@@ -46,6 +45,7 @@ export async function POST(req: NextRequest) {
     if (!body.partitionKey?.trim()) {
       return NextResponse.json({ ok: false, error: 'partitionKey is required (e.g. /id)' }, { status: 400 });
     }
+    const ownStore = loomStoreWriteRefusal(body.db.trim(), body.id.trim()); if (ownStore) return ownStore;
     const container = await createContainer(body.db.trim(), {
       id: body.id.trim(),
       partitionKey: body.partitionKey.trim(),
@@ -59,10 +59,9 @@ export async function POST(req: NextRequest) {
   } catch (e) {
     return errorResponse(e);
   }
-}
+}, COSMOS_ADMIN_REFUSAL);
 
-export async function DELETE(req: NextRequest) {
-  const unauth = requireSession(); if (unauth) return unauth;
+export const DELETE = withTenantAdmin(async (req: NextRequest) => {
   const gated = gateResponse(); if (gated) return gated;
   try {
     const db = req.nextUrl.searchParams.get('db');
@@ -70,9 +69,10 @@ export async function DELETE(req: NextRequest) {
     if (!db || !container) {
       return NextResponse.json({ ok: false, error: 'db and container query params are required' }, { status: 400 });
     }
+    const ownStore = loomStoreWriteRefusal(db, container); if (ownStore) return ownStore;
     await deleteContainer(db, container);
     return NextResponse.json({ ok: true });
   } catch (e) {
     return errorResponse(e);
   }
-}
+}, COSMOS_ADMIN_REFUSAL);

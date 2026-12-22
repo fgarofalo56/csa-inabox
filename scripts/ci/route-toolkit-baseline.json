@@ -179,7 +179,6 @@
     "apps/fiab-console/app/api/copilot/dax/route.ts": 1,
     "apps/fiab-console/app/api/copilot/notebook-assist/route.ts": 1,
     "apps/fiab-console/app/api/copilot/orchestrate/route.ts": 1,
-    "apps/fiab-console/app/api/cosmos/items/rerank/route.ts": 1,
     "apps/fiab-console/app/api/dab/[id]/apply-to-runtime/route.ts": 1,
     "apps/fiab-console/app/api/dab/[id]/config/route.ts": 1,
     "apps/fiab-console/app/api/dab/[id]/download/route.ts": 1,

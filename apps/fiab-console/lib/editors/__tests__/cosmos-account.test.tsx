@@ -43,3 +43,28 @@ describe('CosmosAccountEditor (Data Explorer studio)', () => {
     if (err) expect(String((err as any)?.message || err)).toMatch(/unauth|fetch|cannot read|undefined|null|require|import/i);
   });
 });
+
+describe('CosmosAccountEditor when the navigator refuses the caller', () => {
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  const answer = (status: number, body: unknown) =>
+    vi.spyOn(global, 'fetch').mockImplementation(async () =>
+      new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } }));
+
+  it('replaces the studio with the reason on an admin-only 403', async () => {
+    answer(403, { ok: false, error: 'forbidden', code: 'admin_only', reason: 'restricted to tenant admins' });
+    render(<CosmosAccountEditor item={makeItem('cosmos-account', 'Cosmos DB account')} id="acct1" />);
+    await waitFor(() => expect(screen.getByText('Tenant admin access required')).toBeInTheDocument(), { timeout: 5000 });
+    expect(screen.getByText('restricted to tenant admins')).toBeInTheDocument();
+    expect(screen.queryByRole('tablist', { name: /Cosmos Data Explorer tabs/i })).toBeNull();
+  });
+
+  it('keeps the studio for a 403 that is not the role refusal', async () => {
+    const spy = answer(403, { ok: false, code: 'dataplane_rbac', error: 'missing data-plane role' });
+    render(<CosmosAccountEditor item={makeItem('cosmos-account', 'Cosmos DB account')} id="acct1" />);
+    await waitFor(() => expect(spy).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.getByRole('tablist', { name: /Cosmos Data Explorer tabs/i })).toBeInTheDocument();
+    expect(screen.queryByText('Tenant admin access required')).toBeNull();
+  });
+});

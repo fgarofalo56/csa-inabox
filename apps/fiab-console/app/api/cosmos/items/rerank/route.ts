@@ -12,8 +12,9 @@
  * Docs: https://devblogs.microsoft.com/cosmosdb/announcing-the-public-preview-of-semantic-reranker-in-azure-cosmos-db-for-nosql/
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import { queryItems } from '@/lib/azure/cosmos-data-client';
+import { withTenantAdmin } from '@/lib/api/route-toolkit';
+import { COSMOS_ADMIN_REFUSAL } from '../../_shared';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -24,10 +25,7 @@ interface Body { db?: string; container?: string; intent?: string; field?: strin
 // the path can be embedded in the ORDER BY RANK clause (it can't be a parameter).
 const SAFE_FIELD = /^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$/;
 
-export async function POST(req: NextRequest) {
-  const s = getSession();
-  if (!s) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-
+export const POST = withTenantAdmin(async (req: NextRequest) => {
   let body: Body;
   try { body = await req.json(); } catch { return NextResponse.json({ ok: false, error: 'invalid body' }, { status: 400 }); }
   const db = body.db?.trim();
@@ -66,4 +64,4 @@ export async function POST(req: NextRequest) {
     }
     return NextResponse.json({ ok: false, error: msg }, { status: e?.status || 502 });
   }
-}
+}, COSMOS_ADMIN_REFUSAL);

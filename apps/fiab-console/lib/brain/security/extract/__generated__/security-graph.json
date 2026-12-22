@@ -12157,6 +12157,573 @@
           }
         },
         {
+          "id": "sec:authorizer:apps/fiab-console/app/api/cosmos/account-management/route.ts#GET",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "GET /api/cosmos/account-management",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "GET /api/cosmos/account-management",
+            "params": [],
+            "resourceScoped": false,
+            "callerNamedResourceInputs": [],
+            "allowPaths": [
+              {
+                "id": "get:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
+          }
+        },
+        {
+          "id": "sec:authorizer:apps/fiab-console/app/api/cosmos/account-management/route.ts#PATCH",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "PATCH /api/cosmos/account-management",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "PATCH /api/cosmos/account-management",
+            "params": [],
+            "resourceScoped": false,
+            "callerNamedResourceInputs": [],
+            "allowPaths": [
+              {
+                "id": "patch:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
+          }
+        },
+        {
+          "id": "sec:authorizer:apps/fiab-console/app/api/cosmos/account/route.ts#GET",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "GET /api/cosmos/account",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "GET /api/cosmos/account",
+            "params": [],
+            "resourceScoped": false,
+            "callerNamedResourceInputs": [],
+            "allowPaths": [
+              {
+                "id": "get:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
+          }
+        },
+        {
+          "id": "sec:authorizer:apps/fiab-console/app/api/cosmos/container-settings/route.ts#GET",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "GET /api/cosmos/container-settings",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "GET /api/cosmos/container-settings",
+            "params": [],
+            "resourceScoped": false,
+            "callerNamedResourceInputs": [],
+            "allowPaths": [
+              {
+                "id": "get:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
+          }
+        },
+        {
+          "id": "sec:authorizer:apps/fiab-console/app/api/cosmos/container-settings/route.ts#PATCH",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "PATCH /api/cosmos/container-settings",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "PATCH /api/cosmos/container-settings",
+            "params": [],
+            "resourceScoped": false,
+            "callerNamedResourceInputs": [],
+            "allowPaths": [
+              {
+                "id": "patch:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
+          }
+        },
+        {
+          "id": "sec:authorizer:apps/fiab-console/app/api/cosmos/container-throughput/route.ts#GET",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "GET /api/cosmos/container-throughput",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "GET /api/cosmos/container-throughput",
+            "params": [],
+            "resourceScoped": false,
+            "callerNamedResourceInputs": [],
+            "allowPaths": [
+              {
+                "id": "get:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
+          }
+        },
+        {
+          "id": "sec:authorizer:apps/fiab-console/app/api/cosmos/container-throughput/route.ts#PATCH",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "PATCH /api/cosmos/container-throughput",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "PATCH /api/cosmos/container-throughput",
+            "params": [],
+            "resourceScoped": false,
+            "callerNamedResourceInputs": [],
+            "allowPaths": [
+              {
+                "id": "patch:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
+          }
+        },
+        {
+          "id": "sec:authorizer:apps/fiab-console/app/api/cosmos/containers/route.ts#GET",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "GET /api/cosmos/containers",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "GET /api/cosmos/containers",
+            "params": [],
+            "resourceScoped": false,
+            "callerNamedResourceInputs": [],
+            "allowPaths": [
+              {
+                "id": "get:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
+          }
+        },
+        {
+          "id": "sec:authorizer:apps/fiab-console/app/api/cosmos/containers/route.ts#POST",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "POST /api/cosmos/containers",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "POST /api/cosmos/containers",
+            "params": [],
+            "resourceScoped": false,
+            "callerNamedResourceInputs": [],
+            "allowPaths": [
+              {
+                "id": "post:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
+          }
+        },
+        {
+          "id": "sec:authorizer:apps/fiab-console/app/api/cosmos/containers/route.ts#DELETE",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "DELETE /api/cosmos/containers",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "DELETE /api/cosmos/containers",
+            "params": [],
+            "resourceScoped": false,
+            "callerNamedResourceInputs": [],
+            "allowPaths": [
+              {
+                "id": "delete:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
+          }
+        },
+        {
+          "id": "sec:authorizer:apps/fiab-console/app/api/cosmos/databases/route.ts#GET",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "GET /api/cosmos/databases",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "GET /api/cosmos/databases",
+            "params": [],
+            "resourceScoped": false,
+            "callerNamedResourceInputs": [],
+            "allowPaths": [
+              {
+                "id": "get:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
+          }
+        },
+        {
+          "id": "sec:authorizer:apps/fiab-console/app/api/cosmos/databases/route.ts#POST",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "POST /api/cosmos/databases",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "POST /api/cosmos/databases",
+            "params": [],
+            "resourceScoped": false,
+            "callerNamedResourceInputs": [],
+            "allowPaths": [
+              {
+                "id": "post:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
+          }
+        },
+        {
+          "id": "sec:authorizer:apps/fiab-console/app/api/cosmos/databases/route.ts#DELETE",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "DELETE /api/cosmos/databases",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "DELETE /api/cosmos/databases",
+            "params": [],
+            "resourceScoped": false,
+            "callerNamedResourceInputs": [],
+            "allowPaths": [
+              {
+                "id": "delete:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
+          }
+        },
+        {
+          "id": "sec:authorizer:apps/fiab-console/app/api/cosmos/items/action/route.ts#POST",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "POST /api/cosmos/items/action",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "POST /api/cosmos/items/action",
+            "params": [],
+            "resourceScoped": false,
+            "callerNamedResourceInputs": [],
+            "allowPaths": [
+              {
+                "id": "post:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
+          }
+        },
+        {
+          "id": "sec:authorizer:apps/fiab-console/app/api/cosmos/items/rerank/route.ts#POST",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "POST /api/cosmos/items/rerank",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "POST /api/cosmos/items/rerank",
+            "params": [],
+            "resourceScoped": false,
+            "callerNamedResourceInputs": [],
+            "allowPaths": [
+              {
+                "id": "post:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
+          }
+        },
+        {
+          "id": "sec:authorizer:apps/fiab-console/app/api/cosmos/items/route.ts#POST",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "POST /api/cosmos/items",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "POST /api/cosmos/items",
+            "params": [],
+            "resourceScoped": false,
+            "callerNamedResourceInputs": [],
+            "allowPaths": [
+              {
+                "id": "post:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
+          }
+        },
+        {
+          "id": "sec:authorizer:apps/fiab-console/app/api/cosmos/items/route.ts#GET",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "GET /api/cosmos/items",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "GET /api/cosmos/items",
+            "params": [],
+            "resourceScoped": false,
+            "callerNamedResourceInputs": [],
+            "allowPaths": [
+              {
+                "id": "get:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
+          }
+        },
+        {
+          "id": "sec:authorizer:apps/fiab-console/app/api/cosmos/scripts/execute/route.ts#POST",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "POST /api/cosmos/scripts/execute",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "POST /api/cosmos/scripts/execute",
+            "params": [],
+            "resourceScoped": false,
+            "callerNamedResourceInputs": [],
+            "allowPaths": [
+              {
+                "id": "post:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
+          }
+        },
+        {
+          "id": "sec:authorizer:apps/fiab-console/app/api/cosmos/scripts/route.ts#GET",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "GET /api/cosmos/scripts",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "GET /api/cosmos/scripts",
+            "params": [],
+            "resourceScoped": false,
+            "callerNamedResourceInputs": [],
+            "allowPaths": [
+              {
+                "id": "get:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
+          }
+        },
+        {
+          "id": "sec:authorizer:apps/fiab-console/app/api/cosmos/scripts/route.ts#PUT",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "PUT /api/cosmos/scripts",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "PUT /api/cosmos/scripts",
+            "params": [],
+            "resourceScoped": false,
+            "callerNamedResourceInputs": [],
+            "allowPaths": [
+              {
+                "id": "put:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
+          }
+        },
+        {
+          "id": "sec:authorizer:apps/fiab-console/app/api/cosmos/scripts/route.ts#DELETE",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "DELETE /api/cosmos/scripts",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "DELETE /api/cosmos/scripts",
+            "params": [],
+            "resourceScoped": false,
+            "callerNamedResourceInputs": [],
+            "allowPaths": [
+              {
+                "id": "delete:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
+          }
+        },
+        {
           "id": "sec:authorizer:apps/fiab-console/app/api/databricks/unity-catalog/grants/route.ts#GET",
           "kind": "authorizer",
           "provenance": "declared",
@@ -35363,6 +35930,16 @@
             "declaredSinkCount": 96,
             "sinks": [
               {
+                "id": "console:member:3026",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
                 "id": "console:member:3027",
                 "surface": "console",
                 "accessPath": "member",
@@ -35393,7 +35970,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3030",
+                "id": "console:member:3151",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -35443,7 +36020,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3156",
+                "id": "console:member:3158",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -35453,7 +36030,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3159",
+                "id": "console:member:3294",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -35493,7 +36070,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3298",
+                "id": "console:member:3300",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -35503,7 +36080,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3301",
+                "id": "console:member:3361",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -35523,7 +36100,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3363",
+                "id": "console:member:3365",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -35533,7 +36110,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3366",
+                "id": "console:member:3427",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -35573,7 +36150,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3431",
+                "id": "console:member:3433",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -35583,7 +36160,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3434",
+                "id": "console:member:3530",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -35653,7 +36230,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3537",
+                "id": "console:member:3542",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -35733,7 +36310,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3550",
+                "id": "console:member:3551",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -35763,7 +36340,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3554",
+                "id": "console:member:3555",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -35863,7 +36440,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3565",
+                "id": "console:member:3569",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -36083,7 +36660,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3591",
+                "id": "console:member:3595",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -36123,7 +36700,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3599",
+                "id": "console:member:3600",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -36143,7 +36720,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3602",
+                "id": "console:member:3603",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -36213,7 +36790,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3610",
+                "id": "console:member:3614",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -36293,7 +36870,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3622",
+                "id": "console:member:3625",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -36304,16 +36881,6 @@
               },
               {
                 "id": "console:member:3626",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:3627",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -53322,6 +53889,111 @@
         {
           "nodeId": "sec:authorizer:apps/fiab-console/app/api/copilot/skills/suggested/route.ts#GET",
           "codeModuleId": "code:apps/fiab-console/app/api/copilot/skills/suggested/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/cosmos/account-management/route.ts#GET",
+          "codeModuleId": "code:apps/fiab-console/app/api/cosmos/account-management/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/cosmos/account-management/route.ts#PATCH",
+          "codeModuleId": "code:apps/fiab-console/app/api/cosmos/account-management/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/cosmos/account/route.ts#GET",
+          "codeModuleId": "code:apps/fiab-console/app/api/cosmos/account/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/cosmos/container-settings/route.ts#GET",
+          "codeModuleId": "code:apps/fiab-console/app/api/cosmos/container-settings/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/cosmos/container-settings/route.ts#PATCH",
+          "codeModuleId": "code:apps/fiab-console/app/api/cosmos/container-settings/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/cosmos/container-throughput/route.ts#GET",
+          "codeModuleId": "code:apps/fiab-console/app/api/cosmos/container-throughput/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/cosmos/container-throughput/route.ts#PATCH",
+          "codeModuleId": "code:apps/fiab-console/app/api/cosmos/container-throughput/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/cosmos/containers/route.ts#GET",
+          "codeModuleId": "code:apps/fiab-console/app/api/cosmos/containers/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/cosmos/containers/route.ts#POST",
+          "codeModuleId": "code:apps/fiab-console/app/api/cosmos/containers/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/cosmos/containers/route.ts#DELETE",
+          "codeModuleId": "code:apps/fiab-console/app/api/cosmos/containers/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/cosmos/databases/route.ts#GET",
+          "codeModuleId": "code:apps/fiab-console/app/api/cosmos/databases/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/cosmos/databases/route.ts#POST",
+          "codeModuleId": "code:apps/fiab-console/app/api/cosmos/databases/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/cosmos/databases/route.ts#DELETE",
+          "codeModuleId": "code:apps/fiab-console/app/api/cosmos/databases/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/cosmos/items/action/route.ts#POST",
+          "codeModuleId": "code:apps/fiab-console/app/api/cosmos/items/action/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/cosmos/items/rerank/route.ts#POST",
+          "codeModuleId": "code:apps/fiab-console/app/api/cosmos/items/rerank/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/cosmos/items/route.ts#POST",
+          "codeModuleId": "code:apps/fiab-console/app/api/cosmos/items/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/cosmos/items/route.ts#GET",
+          "codeModuleId": "code:apps/fiab-console/app/api/cosmos/items/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/cosmos/scripts/execute/route.ts#POST",
+          "codeModuleId": "code:apps/fiab-console/app/api/cosmos/scripts/execute/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/cosmos/scripts/route.ts#GET",
+          "codeModuleId": "code:apps/fiab-console/app/api/cosmos/scripts/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/cosmos/scripts/route.ts#PUT",
+          "codeModuleId": "code:apps/fiab-console/app/api/cosmos/scripts/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/cosmos/scripts/route.ts#DELETE",
+          "codeModuleId": "code:apps/fiab-console/app/api/cosmos/scripts/route.ts",
           "deployedAs": "loom-console"
         },
         {
