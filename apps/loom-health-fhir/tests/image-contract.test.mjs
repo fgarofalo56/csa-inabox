@@ -107,6 +107,24 @@ test('CVE patch locks are sha256-pinned and wired into the runtime stage', () =>
   assert.match(runtime, /COPY --from=ospatch \/out\/status\.d\/ \/var\/lib\/dpkg\/status\.d\//);
 });
 
+test('the war ships embedded Tomcat >= 10.1.62 (CVE-2026-118028), pinned by sha256, and the runtime serves the patched war', () => {
+  // BREAKS when: tomcat.lock.tsv drops a jar or lists a version below 10.1.62 (e.g. back to 10.1.59), a
+  // sha256 is not 64 hex, a url leaves Maven Central, or the runtime COPY of /baked/main.war is removed
+  // (the server would then run the unpatched upstream war and Trivy fails closed again).
+  const rows = read(join(APP, 'tomcat.lock.tsv')).split('\n').filter(Boolean).map((l) => l.split('\t'));
+  assert.deepEqual(rows.map((r) => r[0]).sort(), [
+    'tomcat-embed-core-10.1.62.jar',
+    'tomcat-embed-el-10.1.62.jar',
+    'tomcat-embed-websocket-10.1.62.jar',
+  ]);
+  for (const [file, sum, url] of rows) {
+    assert.match(sum, /^[0-9a-f]{64}$/, `${file} sha256`);
+    assert.ok(url.startsWith('https://repo1.maven.org/maven2/org/apache/tomcat/embed/') && url.endsWith(`/10.1.62/${file}`), `${file} url`);
+  }
+  assert.match(stage('runtime'), /COPY --from=tools \/baked\/main\.war \/app\/main\.war/);
+  assert.match(stage('tools'), /--no-compress/);
+});
+
 // Strip Java block and line comments (a block-comment line need not start with "*"), then lift the real
 // registrations. shellCount emulates the build's `grep -cE '^[[:space:]]*svc\.registerInterceptor\('` on the raw text.
 function liftRegistrations(src) {

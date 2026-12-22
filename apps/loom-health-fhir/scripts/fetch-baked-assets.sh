@@ -61,6 +61,21 @@ done < "$OUT/jdbc-auth.lock.lf"
 [ "$JCOUNT" -ge 10 ] || { echo "ERROR: jdbc-auth.lock.tsv listed only $JCOUNT jars" >&2; exit 1; }
 echo "baked $JCOUNT JDBC auth jars"
 
+# tomcat.lock.tsv: the embedded Tomcat jars that replace the 10.1.59 ones inside the pinned HAPI
+# main.war (CVE-2026-118028, fixed in 10.1.62; same 10.1.x line, so Spring Boot 3.x stays
+# compatible). Columns: file, sha256, url. The tools stage swaps them into the war.
+mkdir -p "$OUT/tomcat"
+sed 's/[[:cntrl:]]*$//' "$LOCK_DIR/tomcat.lock.tsv" > "$OUT/tomcat.lock.lf"
+TCOUNT=0
+while IFS="$(printf '\t')" read -r FILE SUM URL; do
+  [ -z "$FILE" ] && continue
+  case "$URL" in https://repo1.maven.org/maven2/*) ;; *) echo "ERROR: tomcat url not Maven Central: $URL" >&2; exit 1 ;; esac
+  curl -fsSL --retry 3 -o "$OUT/tomcat/$FILE" "$URL"
+  verify "$OUT/tomcat/$FILE" "$SUM" "$FILE"
+  TCOUNT=$((TCOUNT + 1))
+done < "$OUT/tomcat.lock.lf"
+[ "$TCOUNT" -eq 3 ] || { echo "ERROR: tomcat.lock.tsv listed $TCOUNT jars, expected 3 (core, el, websocket)" >&2; exit 1; }
+
 # packages.lock.tsv: name <TAB> version <TAB> sha256
 COUNT=0
 sed 's/[[:cntrl:]]*$//' "$LOCK_DIR/packages.lock.tsv" > "$OUT/packages.lock.lf"
