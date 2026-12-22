@@ -39,6 +39,14 @@ vi.mock('@/lib/azure/cosmos-client', () => ({
         fetchAll: async () => {
           if (h.queryError) throw h.queryError;
           if (q.query.includes('sqlEndpointFor')) return { resources: [] };
+          // The cross-workspace "who else is recorded on this tenant" read.
+          if (q.query.includes('c.state.healthTenant.tenantId')) {
+            return {
+              resources: Object.values(h.children).flat()
+                .filter((r) => r.state?.healthTenant?.tenantId === q.parameters[0].value)
+                .map((r) => ({ id: r.id })),
+            };
+          }
           // Project like Cosmos does: a field the query does not SELECT is not returned.
           const select = /^SELECT (.+?) FROM c /.exec(q.query)![1];
           const fields = select === '*' ? null : select.split(',').map((f) => f.trim().replace(/^c\./, ''));

@@ -22,6 +22,7 @@ import { getSession } from '@/lib/auth/session';
 import { itemsContainer, workspacesContainer } from '@/lib/azure/cosmos-client';
 import { ONELAKE_TYPES } from '@/lib/catalog/onelake-types';
 import { restoreOwnedItem, purgeRecycledItem, type RecycledState } from '@/app/api/items/_lib/item-crud';
+import { HealthTenantPurgeRefused } from '@/app/api/items/_lib/health-tenant-purge';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -108,7 +109,13 @@ export async function DELETE(req: NextRequest) {
   const itemId = (new URL(req.url).searchParams.get('itemId') || '').trim();
   if (!itemId) return NextResponse.json({ ok: false, error: 'itemId query param is required' }, { status: 400 });
 
-  const purged = await purgeRecycledItem(itemId, s.claims.oid, { session: s });
+  let purged: boolean;
+  try {
+    purged = await purgeRecycledItem(itemId, s.claims.oid, { session: s });
+  } catch (e) {
+    if (e instanceof HealthTenantPurgeRefused) return e.response;
+    throw e;
+  }
   if (!purged) {
     return NextResponse.json({ ok: false, error: 'item not found in recycle bin' }, { status: 404 });
   }

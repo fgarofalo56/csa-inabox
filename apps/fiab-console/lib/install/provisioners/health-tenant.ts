@@ -89,6 +89,8 @@ export interface HealthBinding {
   resources: HealthResource[];
   engine?: HealthEngine;
   lastError?: { code: string; message: string };
+  /** Other items recorded against this tenant while it has no owner; set only then. */
+  sharedWithItemIds?: string[];
 }
 
 export type EnsureOutcome =
@@ -167,10 +169,13 @@ export interface EnsureDeps {
   defaultStampId: string | undefined;
   /** Persist `state.healthTenant`; false when the write did not land. */
   persist: (binding: HealthBinding) => Promise<boolean>;
+  /** Ids of the health-tenant items recorded against a tenant. Absent = owners are not backfilled. */
+  holders?: (tenantId: string) => Promise<string[]>;
 }
 
 export interface EnsureInput {
   itemId: string;
+  workspaceId?: string;
   displayName: string;
   state: Record<string, unknown> | undefined;
   /** Retry a failed create job instead of reporting it. */
@@ -209,22 +214,35 @@ export async function ensureHealthTenant(input: EnsureInput, deps: EnsureDeps): 
   }
 
   try {
-    const prior = readBinding(input.state);
+    let prior = readBinding(input.state);
     const base = healthTenantSlugFor(input.displayName);
     let tenantId = prior?.tenantId ?? base.slug;
     let tenant = await deps.cp.getTenant(tenantId);
+    let shared: string[] | undefined;
 
-    if (tenant && !prior && tenant.displayName !== input.displayName) {
-      // The plain slug belongs to a different tenant: take the item-suffixed one (deterministic per item).
-      tenantId = healthTenantCollisionSlug(base.slug, input.itemId);
-      steps.push(`Tenant id '${base.slug}' is taken by '${tenant.displayName}'; using '${tenantId}'.`);
-      tenant = await deps.cp.getTenant(tenantId);
-      if (tenant && tenant.displayName !== input.displayName) {
-        return failed(prior, { tenantId, sourceName: input.displayName, sanitized: tenantId !== input.displayName.toLowerCase(), stampId: tenant.stampId }, 'slug_conflict',
-          `Tenant id '${tenantId}' is held by a different tenant ('${tenant.displayName}'); rename this item.`, steps);
+    if (prior && tenant) {
+      const owned = await settleOwner(input, deps, tenant, steps);
+      if (owned.foreign) {
+        // The record names another item: this binding is not ours. Bind this item to its own tenant.
+        prior = undefined;
+        tenantId = base.slug;
+        tenant = await deps.cp.getTenant(tenantId);
+      } else {
+        shared = owned.shared;
       }
     }
-    if (tenant && !prior) steps.push(`Adopted existing tenant '${tenantId}' (display name matches this item).`);
+
+    if (tenant && !prior && tenant.ownerItemId !== input.itemId) {
+      // A matching display name is not ownership: take the item-suffixed slug (deterministic per item).
+      tenantId = healthTenantCollisionSlug(base.slug, input.itemId);
+      steps.push(`Tenant id '${base.slug}' belongs to another item or records no owner; using '${tenantId}'.`);
+      tenant = await deps.cp.getTenant(tenantId);
+      if (tenant && tenant.ownerItemId !== input.itemId) {
+        return failed(prior, { tenantId, sourceName: input.displayName, sanitized: tenantId !== input.displayName.toLowerCase(), stampId: tenant.stampId }, 'slug_conflict',
+          `Tenant id '${tenantId}' is held by a tenant that is not recorded as this item's; rename this item.`, steps);
+      }
+    }
+    if (tenant && !prior) steps.push(`Recovered tenant '${tenantId}' (the control plane records this item as its owner).`);
     if (!tenant && prior) steps.push(`Tenant '${tenantId}' was removed from the control plane; re-registering it.`);
 
     if (!tenant) {
@@ -238,7 +256,7 @@ export async function ensureHealthTenant(input: EnsureInput, deps: EnsureDeps): 
           steps,
         };
       }
-      tenant = await deps.cp.createTenant({ id: tenantId, displayName: input.displayName, stampId: pick.stamp.id, quotas: { ...DEFAULT_QUOTAS } });
+      tenant = await createOwnedTenant(deps, input, { id: tenantId, displayName: input.displayName, stampId: pick.stamp.id, quotas: { ...DEFAULT_QUOTAS } });
       steps.push(`Registered tenant '${tenantId}' on stamp '${pick.stamp.id}'.`);
     }
 
@@ -254,7 +272,9 @@ export async function ensureHealthTenant(input: EnsureInput, deps: EnsureDeps): 
       verifiedAt: prior?.verifiedAt,
       resources: prior?.resources ?? [],
       engine: prior?.engine,
+      ...(shared ? { sharedWithItemIds: shared } : {}),
     };
+    const sharingChanged = (prior?.sharedWithItemIds ?? []).join() !== (shared ?? []).join();
 
     // Decide whether a job is needed. A fresh tenant, an unverified one, or one past the TTL needs the
     // (idempotent, incremental) create job; a verified-recently active tenant is just read back.
@@ -264,7 +284,10 @@ export async function ensureHealthTenant(input: EnsureInput, deps: EnsureDeps): 
     if (!fresh && !stale && tenant.status === 'active') {
       // Self-healing (#5442): a verified tenant whose engine is not known to be ready (created before the engine was
       // chained, a failed engine job, or an engine host configured since) gets fhir-tenant.create re-submitted.
-      if (prior?.engine?.status === 'ready') return { phase: 'bound', binding: seed, tenant, steps, created: false };
+      if (prior?.engine?.status === 'ready') {
+        if (sharingChanged) await persist(deps, seed, steps);
+        return { phase: 'bound', binding: seed, tenant, steps, created: false };
+      }
       return await settleEngine(deps, seed, tenant, createKey(tenant), input.retry === true, steps, false);
     }
 
@@ -310,6 +333,64 @@ export async function ensureHealthTenant(input: EnsureInput, deps: EnsureDeps): 
     }
     return { phase: 'cp-error', code: 'unexpected', message: (e as Error)?.message ?? String(e), steps };
   }
+}
+
+/** True when the control plane predates tenant owners: it rejects the field by name. */
+function rejectsOwnerField(e: unknown): boolean {
+  return e instanceof CpError && e.status === 400 && e.message.includes('ownerItemId');
+}
+
+async function createOwnedTenant(
+  deps: EnsureDeps, input: EnsureInput, body: Parameters<EnsureDeps['cp']['createTenant']>[0],
+): Promise<CpTenant> {
+  try {
+    return await deps.cp.createTenant({
+      ...body, ownerItemId: input.itemId, ...(input.workspaceId ? { ownerWorkspaceId: input.workspaceId } : {}),
+    });
+  } catch (e) {
+    if (!rejectsOwnerField(e)) throw e;
+    return deps.cp.createTenant(body);
+  }
+}
+
+/**
+ * For a tenant this item is already bound to: is it another item's, and if it has no owner, record this one.
+ * Nothing is claimed while another item is recorded against the same tenant (the owner is not guessed) or when
+ * that could not be established.
+ */
+async function settleOwner(
+  input: EnsureInput, deps: EnsureDeps, tenant: CpTenant, steps: string[],
+): Promise<{ foreign: boolean; shared?: string[] }> {
+  if (tenant.ownerItemId) {
+    if (tenant.ownerItemId === input.itemId) return { foreign: false };
+    steps.push(`Tenant '${tenant.id}' belongs to another item; this item gets its own.`);
+    return { foreign: true };
+  }
+  if (!deps.holders) return { foreign: false };
+  let others: string[];
+  try {
+    others = (await deps.holders(tenant.id)).filter((id) => id !== input.itemId).sort();
+  } catch {
+    steps.push('Could not check whether other items use this tenant, so no owner was recorded.');
+    return { foreign: false };
+  }
+  if (others.length) {
+    console.warn(`[health-tenant] tenant ${tenant.id} has no owner and is recorded on items ${[input.itemId, ...others].join(', ')}`);
+    steps.push(`Tenant '${tenant.id}' is also recorded on item(s) ${others.join(', ')}, so no owner was recorded.`);
+    return { foreign: false, shared: others };
+  }
+  try {
+    await deps.cp.claimTenantOwner(tenant.id, { itemId: input.itemId, ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}) });
+    steps.push(`Recorded this item as the owner of tenant '${tenant.id}'.`);
+  } catch (e) {
+    // 404: a control plane without owners. 409: someone else claimed first, or the tenant is being destroyed.
+    if (!(e instanceof CpError) || (e.status !== 404 && e.status !== 409)) throw e;
+    if (e.status === 409) {
+      const now = await deps.cp.getTenant(tenant.id);
+      if (now?.ownerItemId && now.ownerItemId !== input.itemId) return { foreign: true };
+    }
+  }
+  return { foreign: false };
 }
 
 /** An unregistered job kind is the control plane saying it has no engine host / PDP url (jobs/runner.ts submit). */
@@ -403,6 +484,18 @@ export function livePhase(recorded: HealthBinding['status'], jobState: CpJob['st
 
 // ── real dependencies ────────────────────────────────────────────────────────
 
+/** Every health-tenant item recorded against a tenant, across workspaces (recycled items included). */
+export async function cosmosHolders(tenantId: string): Promise<string[]> {
+  const items = await itemsContainer();
+  const { resources } = await items.items
+    .query<{ id: string }>({
+      query: "SELECT c.id FROM c WHERE c.itemType = 'health-tenant' AND c.state.healthTenant.tenantId = @tenant",
+      parameters: [{ name: '@tenant', value: tenantId }],
+    })
+    .fetchAll();
+  return resources.map((r) => r.id);
+}
+
 /** Persist `state.healthTenant` on the Cosmos item (read-modify-replace on id + workspaceId). */
 export function cosmosPersist(itemId: string, workspaceId: string): EnsureDeps['persist'] {
   return async (binding) => {
@@ -422,6 +515,7 @@ export function realDeps(itemId: string, workspaceId: string): EnsureDeps {
     now: () => new Date(),
     defaultStampId: process.env.LOOM_HEALTH_DEFAULT_STAMP_ID?.trim() || undefined,
     persist: cosmosPersist(itemId, workspaceId),
+    holders: cosmosHolders,
   };
 }
 
@@ -485,14 +579,14 @@ export const healthTenantProvisioner: Provisioner = async (input) => {
   const items = await itemsContainer();
   const { resource: cur } = await items.item(input.cosmosItemId, input.workspaceId).read<WorkspaceItem>();
   const outcome = await ensureHealthTenant(
-    { itemId: input.cosmosItemId, displayName: input.displayName, state: cur?.state },
+    { itemId: input.cosmosItemId, workspaceId: input.workspaceId, displayName: input.displayName, state: cur?.state },
     realDeps(input.cosmosItemId, input.workspaceId),
   );
   return toProvisionResult(outcome);
 };
 
 /** Result of the delete-time teardown: proceed with the Cosmos delete, or refuse and say why. */
-export type DestroyJobsClient = Pick<typeof realCp, 'submitJob' | 'retryJob' | 'getJob'>;
+export type DestroyJobsClient = Pick<typeof realCp, 'submitJob' | 'retryJob' | 'getJob'> & Partial<Pick<typeof realCp, 'getTenant'>>;
 
 /** Retry a failed destroy job. A 409 means it left `failed` under us, so re-read it and let the caller judge the state. */
 async function requeueDestroyJob(jobId: string, jobs: DestroyJobsClient): Promise<CpJob> {
@@ -505,7 +599,8 @@ async function requeueDestroyJob(jobId: string, jobs: DestroyJobsClient): Promis
 }
 
 export type DestroyOutcome =
-  | { ok: true; destroyJobId?: string }
+  /** `tenantKept`: the item may be deleted, but the tenant is not its to destroy. */
+  | { ok: true; destroyJobId?: string; tenantKept?: 'other-owner' | 'shared' }
   | { ok: false; status: 409 | 502 | 503; code: string; message: string }
   /** The caller lacks health.tenant-admin: return this 403 as-is, keep the item. */
   | { ok: false; denied: NextResponse };
@@ -523,6 +618,8 @@ export async function destroyHealthTenantForItem(
   item: Pick<WorkspaceItem, 'id' | 'itemType' | 'state'>,
   session: SessionPayload,
   jobs: DestroyJobsClient = realCp,
+  /** `alsoDeleting`: items removed by the same operation that have already been handled. */
+  opts: { alsoDeleting?: ReadonlySet<string>; holders?: (tenantId: string) => Promise<string[]> } = {},
 ): Promise<DestroyOutcome> {
   if (item.itemType !== 'health-tenant') return { ok: true };
   const binding = readBinding(item.state as Record<string, unknown> | undefined);
@@ -532,13 +629,41 @@ export async function destroyHealthTenantForItem(
   const denied = await enforceHealthTenantAdmin(session, 'Contributor');
   if (denied) return { ok: false, denied };
   try {
-    let job = await jobs.submitJob({
+    // Best-effort read: when it fails, the owner id below still makes the control plane decide.
+    let tenant: CpTenant | null | undefined;
+    try {
+      tenant = await jobs.getTenant?.(binding.tenantId);
+    } catch (e) {
+      if (!(e instanceof CpError) && !(e instanceof CpNotConfiguredError)) throw e;
+    }
+    if (tenant?.ownerItemId && tenant.ownerItemId !== item.id) {
+      console.warn(`[health-tenant] item ${item.id}: tenant ${binding.tenantId} belongs to item ${tenant.ownerItemId}; not destroyed`);
+      return { ok: true, tenantKept: 'other-owner' };
+    }
+    if (tenant?.ownerItemId !== item.id) {
+      // No owner to go by: a tenant other items are recorded against goes with the last of them.
+      const others = (await (opts.holders ?? cosmosHolders)(binding.tenantId))
+        .filter((id) => id !== item.id && !opts.alsoDeleting?.has(id));
+      if (others.length) {
+        console.warn(`[health-tenant] item ${item.id}: tenant ${binding.tenantId} is also recorded on ${others.join(', ')}; not destroyed`);
+        return { ok: true, tenantKept: 'shared' };
+      }
+    }
+    const submit = (input: Record<string, unknown>) => jobs.submitJob({
       kind: 'tenant.destroy',
       subjectType: 'tenant',
       subjectId: binding.tenantId,
       idempotencyKey: `destroy-${item.id}`,
-      input: { confirmTenantId: binding.tenantId },
+      input,
     });
+    let job: CpJob;
+    try {
+      job = await submit({ confirmTenantId: binding.tenantId, ownerItemId: item.id });
+    } catch (e) {
+      // A control plane without owners. Only safe to omit the id when the record was read above.
+      if (!tenant || !rejectsOwnerField(e)) throw e;
+      job = await submit({ confirmTenantId: binding.tenantId });
+    }
     // The submit answers with the EXISTING job for this key whatever its state, so an
     // earlier failed destroy comes back `failed` and nothing is running. Re-queue it.
     if (job.state === 'failed') job = await requeueDestroyJob(job.id, jobs);
@@ -640,10 +765,12 @@ export async function destroyHealthTenantsForWorkspace(
   const denied = await enforceHealthTenantAdmin(session, 'Contributor');
   if (denied) return refuseDenied(denied, tenants.map(itemLabel).join(', '));
 
+  const handled = new Set<string>();
   for (const item of tenants) {
     let r: DestroyOutcome;
     try {
-      r = await destroyHealthTenantForItem(item, session, jobs);
+      r = await destroyHealthTenantForItem(item, session, jobs, { alsoDeleting: handled });
+      handled.add(item.id);
     } catch (e) {
       return {
         ok: false, status: 500, code: 'health_destroy_failed', destroyJobs,

@@ -65,6 +65,7 @@ interface Binding {
   tenantId: string; sourceName: string; tenantIdSanitized: boolean; stampId: string; createJobId?: string;
   status: 'provisioning' | 'bound' | 'failed'; boundAt?: string; verifiedAt?: string; resources: Resource[];
   lastError?: { code: string; message: string };
+  sharedWithItemIds?: string[];
 }
 interface Tenant { id: string; displayName: string; stampId: string; status: string; quotas: { maxRequestsPerMinute: number; maxStorageGiB: number } }
 interface StampInfo { id: string; status: string; pauseReason?: string }
@@ -316,6 +317,15 @@ export function HealthTenantEditor({ item, id }: { item: FabricItemType; id: str
             <MessageBar intent="warning" layout="multiline">
               <MessageBarBody><MessageBarTitle>{view.problem.title}</MessageBarTitle>{view.problem.text}</MessageBarBody>
               <MessageBarActions><Button size="small" onClick={() => { ensured.current = false; void open(); }}>Try again</Button></MessageBarActions>
+            </MessageBar>
+          )}
+          {!!view.binding?.sharedWithItemIds?.length && (
+            <MessageBar intent="warning" layout="multiline">
+              <MessageBarBody>
+                <MessageBarTitle>This tenant is recorded on more than one item</MessageBarTitle>
+                Item(s) {view.binding.sharedWithItemIds.join(', ')} use the same tenant and it has no recorded owner.
+                Deleting one of these items keeps the tenant; deleting the last one destroys it.
+              </MessageBarBody>
             </MessageBar>
           )}
           {view.liveError && (

@@ -119,6 +119,14 @@ export function buildRoutes(d: AppDeps): Route[] {
       true,
     ),
 
+    r(
+      'POST',
+      `/api/health/tenants/${ID}/owner`,
+      'write',
+      async (c) => ok(await d.registry.claimTenantOwner(c.params[0] ?? '', c.body, c.caller.id)),
+      true,
+    ),
+
     r('GET', '/api/health/routing-map', 'read', async () => {
       const m = await d.routing.current();
       if (!m) throw notFound('routing map');
