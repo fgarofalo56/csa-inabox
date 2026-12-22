@@ -34,6 +34,7 @@ import {
 import { dfsSuffix } from './cloud-endpoints';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 import { trimEdges } from '@/lib/util/trim';
+import type { GovernanceTriggerContext } from './governance-hooks';
 
 /**
  * Stable `loom://` qualifiedName for an item's Purview Atlas entity. The same
@@ -318,7 +319,8 @@ async function registerLoomItemAsScanSource(item: WorkspaceItem, tenantId: strin
   }
 }
 
-export async function autoOnboardToPurview(item: WorkspaceItem, tenantId: string): Promise<void> {
+
+export async function autoOnboardToPurview(item: WorkspaceItem, tenantId: string, ctx: GovernanceTriggerContext = {}): Promise<void> {
   if (!process.env.LOOM_PURVIEW_ACCOUNT) return; // not configured → silent no-op
   try {
     // TENANT-NAMESPACED TYPEDEF NAMES — `state.classifications` and
@@ -396,10 +398,12 @@ export async function autoOnboardToPurview(item: WorkspaceItem, tenantId: string
       catch { /* enrichment only — never block onboarding */ }
     }
 
-    // Register the item's backing store as a Purview scan source + define a scan
-    // so built-in classifications (SSN/credit-card/address) auto-detect. Best-
-    // effort + non-blocking; the scan trigger is gated on LOOM_PURVIEW_AUTOSCAN.
-    await registerLoomItemAsScanSource(item, tenantId);
+    // Source + scan registration is DELEGATED to the Governance Enrollment Service (W5a): the item
+    // is folded into ONE binding per backing source, which is then registered, scanned and scheduled
+    // and read back. LOOM_GOVERNANCE_ENROLL=off restores the pre-GES per-item registration.
+    const ges = await import('./governance-triggers');
+    if (ges.governanceEnrollEnabled()) await ges.enrollItemGovernance(item, tenantId, 'create', ctx);
+    else await registerLoomItemAsScanSource(item, tenantId);
   } catch {
     /* best-effort auto-onboard — never block or fail item creation */
   }
@@ -440,7 +444,7 @@ export function itemColumnNames(item: WorkspaceItem): string[] {
  *   • The typeName used for delete must match the one used on registration;
  *     `loomTypeToAtlasTypeName` guarantees both use the same mapping.
  */
-export async function offboardFromPurview(item: WorkspaceItem, tenantId: string): Promise<void> {
+export async function offboardFromPurview(item: WorkspaceItem, tenantId: string, ctx: GovernanceTriggerContext = {}): Promise<void> {
   if (!process.env.LOOM_PURVIEW_ACCOUNT) return; // not configured → silent no-op
   const typeName = loomTypeToAtlasTypeName(item.itemType);
   const qualifiedName = itemQualifiedName(item, tenantId);
@@ -463,14 +467,21 @@ export async function offboardFromPurview(item: WorkspaceItem, tenantId: string)
   } catch {
     /* best-effort offboard — never block or fail item deletion */
   }
-  // Also retire the Loom-owned Purview scan source, if we registered one on
-  // create (state.purviewSourceName stamped by registerLoomItemAsScanSource).
-  // Separate try/catch so an Atlas-delete failure never skips the source delete.
+  // Retire the item's membership of its governance binding (W5a, D8): scanned assets and the shared
+  // source are KEPT. The sweep deregisters a source only once no item references it and the
+  // retention window (default 30 days) has passed, so there is no immediate source delete here.
+  // LOOM_GOVERNANCE_ENROLL=off restores the pre-GES immediate delete of the per-item source.
+  // Separate try/catch so an Atlas-delete failure never skips this.
   try {
-    const state = (item.state || {}) as Record<string, unknown>;
-    const sourceName = typeof state.purviewSourceName === 'string' ? state.purviewSourceName.trim() : '';
-    if (sourceName) await deleteDataSource(sourceName);
+    const ges = await import('./governance-triggers');
+    if (ges.governanceEnrollEnabled()) {
+      await ges.enrollItemGovernance(item, tenantId, 'delete', ctx);
+    } else {
+      const state = (item.state || {}) as Record<string, unknown>;
+      const sourceName = typeof state.purviewSourceName === 'string' ? state.purviewSourceName.trim() : '';
+      if (sourceName) await deleteDataSource(sourceName);
+    }
   } catch {
-    /* best-effort source delete — never block or fail item deletion */
+    /* best-effort governance offboard — never block or fail item deletion */
   }
 }
