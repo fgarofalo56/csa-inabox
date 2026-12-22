@@ -87,7 +87,7 @@ function fake(opts: {
       },
       createTenant: async (b: any) => {
         calls.createTenant.push(b);
-        const t = tenant({ id: b.id, displayName: b.displayName, stampId: b.stampId, status: 'creating' });
+        const t = tenant({ id: b.id, displayName: b.displayName, stampId: b.stampId, status: 'creating', ownerItemId: b.ownerItemId });
         tenants[b.id] = t;
         return t;
       },
@@ -257,6 +257,7 @@ describe('ensureHealthTenant', () => {
     expect(f.calls.createTenant).toEqual([{
       id: 'mercy-general', displayName: 'Mercy General', stampId: 'east-s1',
       quotas: { maxRequestsPerMinute: 6000, maxStorageGiB: 1024 },
+      ownerItemId: '1234abcd-0000-0000-0000-000000000000',
     }]);
     expect(f.calls.submitJob[0]).toMatchObject({ kind: 'tenant.create', subjectType: 'tenant', subjectId: 'mercy-general' });
     expect(f.calls.submitJob[0].idempotencyKey).toMatch(/^create-/);
@@ -276,7 +277,7 @@ describe('ensureHealthTenant', () => {
 
   it('binds only when the job succeeded AND the tenant is active AND resources read back; names come from Azure ids', async () => {
     const f = fake({
-      tenants: { 'mercy-general': tenant() },
+      tenants: { 'mercy-general': tenant({ ownerItemId: '1234abcd-0000-0000-0000-000000000000' }) },
       job: job('succeeded', { finishedAt: NOW.toISOString(), receipts: [RB('database', '/s/pg/databases/lhds_mercy_general'), RB('eventhub', '/s/ns/eventhubs/eh-t-mercy-general')] }),
     });
     const o = await ensureHealthTenant(input(), f.deps);
@@ -287,11 +288,11 @@ describe('ensureHealthTenant', () => {
     expect(toProvisionResult(o).status).toBe('created');
   });
 
-  it('adopts an existing tenant with the SAME display name when the state write was lost (no duplicate create)', async () => {
-    const f = fake({ tenants: { 'mercy-general': tenant() }, job: job('running') });
+  it('recovers the tenant recorded as this item\'s when the state write was lost (no duplicate create)', async () => {
+    const f = fake({ tenants: { 'mercy-general': tenant({ ownerItemId: '1234abcd-0000-0000-0000-000000000000' }) }, job: job('running') });
     const o = await ensureHealthTenant(input(undefined), f.deps);
     expect(f.calls.createTenant).toHaveLength(0);
-    expect(o.steps.join(' ')).toMatch(/Adopted existing tenant/);
+    expect(o.steps.join(' ')).toMatch(/Recovered tenant/);
   });
 
   it('takes the item-suffixed id when the plain slug belongs to a DIFFERENT tenant', async () => {
@@ -367,7 +368,7 @@ describe('FHIR engine auto-bind (#5442)', () => {
 
   it('a freshly succeeded create job is followed by fhir-tenant.create under the key tenant.create chains with', async () => {
     const f = fake({
-      tenants: { 'mercy-general': tenant() },
+      tenants: { 'mercy-general': tenant({ ownerItemId: '1234abcd-0000-0000-0000-000000000000' }) },
       job: job('succeeded', { finishedAt: NOW.toISOString(), receipts: [RB('database', '/s/pg/databases/lhds_mercy_general')] }),
       submit: (b) => (b.kind === ENGINE_KIND ? engineJob('running') : undefined),
     });

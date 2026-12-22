@@ -60,7 +60,7 @@ describe('DELETE item: health-tenant teardown', () => {
       subjectType: 'tenant',
       subjectId: 'acme-clinic',
       idempotencyKey: 'destroy-it-1',
-      input: { confirmTenantId: 'acme-clinic' },
+      input: { confirmTenantId: 'acme-clinic', ownerItemId: 'it-1' },
     });
     expect(del).toHaveBeenCalledTimes(1);
     expect(submitJob.mock.invocationCallOrder[0]).toBeLessThan(del.mock.invocationCallOrder[0]);

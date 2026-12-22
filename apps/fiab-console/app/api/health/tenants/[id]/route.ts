@@ -96,7 +96,7 @@ export const POST = withHealthTenantAdmin<{ id: string }>('Contributor', async (
   } catch { /* an empty body is a plain ensure */ }
 
   const outcome = await ensureHealthTenant(
-    { itemId: item.id, displayName: item.displayName, state: item.state, retry },
+    { itemId: item.id, workspaceId: item.workspaceId, displayName: item.displayName, state: item.state, retry },
     realDeps(item.id, item.workspaceId),
   );
   switch (outcome.phase) {

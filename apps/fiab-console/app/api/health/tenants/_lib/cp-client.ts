@@ -123,6 +123,9 @@ export interface CpTenant {
   status: 'creating' | 'active' | 'draining' | 'suspended' | 'destroying';
   createdAt?: string;
   quotas: { maxRequestsPerMinute: number; maxStorageGiB: number };
+  /** The owning Loom item; absent on older records and on control planes that predate it. */
+  ownerItemId?: string;
+  ownerWorkspaceId?: string;
 }
 
 export interface CpJobReceipt { at: string; step: string; detail: string }
@@ -198,8 +201,13 @@ export const cp = {
       throw e;
     }
   },
-  createTenant: (b: { id: string; displayName: string; stampId: string; quotas: CpTenant['quotas'] }) =>
-    cpRequest<CpTenant>('POST', '/api/health/tenants', b),
+  createTenant: (b: {
+    id: string; displayName: string; stampId: string; quotas: CpTenant['quotas'];
+    ownerItemId?: string; ownerWorkspaceId?: string;
+  }) => cpRequest<CpTenant>('POST', '/api/health/tenants', b),
+  /** Record the owner of a tenant that has none (409 when another item owns it). */
+  claimTenantOwner: (id: string, b: { itemId: string; workspaceId?: string }) =>
+    cpRequest<CpTenant>('POST', `/api/health/tenants/${encodeURIComponent(id)}/owner`, b),
   /** Quota edit (control plane PATCH /tenants/{id}, strict schema: only the fields sent change). */
   updateTenantQuotas: (id: string, quotas: CpTenant['quotas']) =>
     cpRequest<CpTenant>('PATCH', `/api/health/tenants/${encodeURIComponent(id)}`, { quotas }),
