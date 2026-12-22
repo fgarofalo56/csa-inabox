@@ -9,6 +9,7 @@ import { cascadeSharedCheck } from '@/lib/azure/item-teardown-registry';
 import { teardownWorkspaceBackends, teardownWorkspaceSharedHubs, type TeardownItem, type TeardownOutcome } from '@/lib/azure/resource-teardown';
 import { teardownWorkspaceSharedKqlDb } from '@/lib/azure/shared-kql-db-teardown';
 import { teardownWorkspaceBindings } from '@/lib/azure/workspace-bindings';
+import { destroyHealthTenantsForWorkspace } from '@/lib/install/provisioners/health-tenant';
 import {
   cascadeDeleteWorkspaceIdentity,
   workspaceIdentityProvisioningEnabled,
@@ -179,6 +180,14 @@ export const DELETE = withSession<{ id: string }>(async (req, { params }) => {
       }, { partitionKey: ws.id })
       .fetchAll();
 
+    // #5942 - health tenants are destroyed FIRST, cascade or not (nothing else owns
+    // them once the item is gone). A refusal leaves the whole workspace in place.
+    const destroy = await destroyHealthTenantsForWorkspace(children, session);
+    if (!destroy.ok) {
+      const { status, message, ...rest } = destroy;
+      return NextResponse.json({ ...rest, ok: false, error: message }, { status });
+    }
+
     // On cascade, tear down each item's Azure backend BEFORE the Cosmos item
     // docs are deleted (teardown reads state.provisioning for the backend refs).
     // Best-effort + serial — never throws, so it can't block the delete.
@@ -233,6 +242,7 @@ export const DELETE = withSession<{ id: string }>(async (req, { params }) => {
     void deleteLoomDoc(`ws:${ws.id}`);
     return NextResponse.json({
       ok: true,
+      ...(destroy.destroyJobs.length ? { destroyJobs: destroy.destroyJobs } : {}),
       ...(teardown ? { teardown } : {}),
       ...(identityCascade ? { identityCascade } : {}),
       ...(bindingsTeardown.length ? { bindingsTeardown } : {}),

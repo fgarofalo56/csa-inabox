@@ -441,7 +441,16 @@ export async function createWorkspace(page: Page, name?: string, domain = 'defau
 export async function deleteWorkspace(page: Page, wsId: string) {
   // cascade=true also tears down the Azure backends each item provisioned.
   // Without it only the Cosmos doc goes and the backends leak (#5611).
-  try { await page.request.delete(`${BASE}/api/workspaces/${wsId}?cascade=true`); } catch { /* best-effort */ }
+  // Best-effort, but never silent: a refused delete leaves real resources behind (#5942).
+  try {
+    const r = await page.request.delete(`${BASE}/api/workspaces/${wsId}?cascade=true`);
+    if (!r.ok()) {
+      const body = (await r.text().catch(() => '')).slice(0, 600);
+      console.warn(`[uat-cleanup] workspace ${wsId} NOT deleted: HTTP ${r.status()} ${body}`);
+    }
+  } catch (e: any) {
+    console.warn(`[uat-cleanup] workspace ${wsId} delete request failed: ${e?.message || e}`);
+  }
 }
 
 /**
