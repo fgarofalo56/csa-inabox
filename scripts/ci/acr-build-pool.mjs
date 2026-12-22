@@ -139,13 +139,28 @@ export function resolvePoolApps(input, dflt) {
   return names;
 }
 
+export const SETTLED_PROVISIONING_STATES = ['Succeeded', 'Failed', 'Canceled'];
+
+/** True when ARM reports an in-flight operation on the pool (e.g. `Queued`, `Updating`). */
+export function isUnsettled(state) {
+  return typeof state === 'string' && state !== '' && !SETTLED_PROVISIONING_STATES.includes(state);
+}
+
 /**
- * Scale pool to `want` and read it back, tolerating a concurrent / in-progress
- * ARM update: an update error is NOT fatal by itself, the count is re-read and
- * the loop proceeds as soon as count >= want. Bounded: `attempts` rounds.
+ * Scale pool to `want` and read it back.
+ *
+ * A pool whose provisioningState is not settled (`Queued`, `Updating`, ...)
+ * rejects every update with RegistryStatusConflict. Runs 50929078602 and
+ * 50983425694 hit exactly that for the whole 5-attempt / 150 s window and failed
+ * the console build, so the state is WAITED OUT first: before each update, poll
+ * `show` every `pollSeconds` until the state settles or the shared `waitSeconds`
+ * budget (default 600 s) is spent. Once spent we still try the update (the state
+ * may be stale), and the failure message names the last observed state and the
+ * wait actually spent; it never claims a cause it did not read (R7).
+ * Bounded: `attempts` rounds, `waitSeconds` of waiting in total.
  * @param {(args:string[])=>{ok:boolean,value?:any,err?:string}} az
  */
-export function acquire(acr, pool, want, az, { attempts = 5, sleep = () => {} } = {}) {
+export function acquire(acr, pool, want, az, { attempts = 5, sleep = () => {}, waitSeconds = 600, pollSeconds = 15 } = {}) {
   const list = az(['acr', 'agentpool', 'list', '-r', acr]);
   if (!list.ok) return { code: 1, msg: `could not list pools on ${acr}: ${list.err}` };
   if (!(list.value || []).some((x) => x.name === pool)) {
@@ -158,10 +173,20 @@ export function acquire(acr, pool, want, az, { attempts = 5, sleep = () => {} } 
     }
   }
   let last = 'no read';
+  let lastState = 'unread';
+  let waited = 0;
   for (let i = 1; i <= attempts; i += 1) {
-    const cur = az(['acr', 'agentpool', 'show', '-r', acr, '-n', pool]);
+    let cur = az(['acr', 'agentpool', 'show', '-r', acr, '-n', pool]);
+    while (cur.ok && !(typeof cur.value?.count === 'number' && cur.value.count >= want)
+      && isUnsettled(cur.value?.provisioningState) && waited < waitSeconds) {
+      lastState = cur.value.provisioningState;
+      sleep(pollSeconds * 1000);
+      waited += pollSeconds;
+      cur = az(['acr', 'agentpool', 'show', '-r', acr, '-n', pool]);
+    }
+    if (cur.ok) lastState = cur.value?.provisioningState ?? lastState;
     if (cur.ok && typeof cur.value?.count === 'number' && cur.value.count >= want) {
-      return { code: 0, msg: `${acr}/${pool} at count=${cur.value.count} (wanted >= ${want}) after ${i} read(s).` };
+      return { code: 0, msg: `${acr}/${pool} at count=${cur.value.count} (wanted >= ${want}) after ${i} read(s), waited ${waited}s for the pool to settle.` };
     }
     last = cur.ok ? `count=${cur.value?.count}` : cur.err;
     const up = az(['acr', 'agentpool', 'update', '-r', acr, '-n', pool, '--count', String(want)]);
@@ -172,7 +197,11 @@ export function acquire(acr, pool, want, az, { attempts = 5, sleep = () => {} } 
   if (fin.ok && typeof fin.value?.count === 'number' && fin.value.count >= want) {
     return { code: 0, msg: `${acr}/${pool} at count=${fin.value.count} (wanted >= ${want}) on the final read.` };
   }
-  return { code: 1, msg: `${acr}/${pool} did NOT reach count ${want} after ${attempts} attempts (last: ${last}). Pool-routed images will fail; default-agent images still build.` };
+  if (fin.ok) lastState = fin.value?.provisioningState ?? lastState;
+  return {
+    code: 1,
+    msg: `${acr}/${pool} did NOT reach count ${want} after ${attempts} attempts (last: ${last}; last observed provisioningState: ${lastState}; waited ${waited}s of a ${waitSeconds}s budget for it to settle). Pool-routed images will fail; default-agent images still build. Check: az acr agentpool show -r ${acr} -n ${pool} --query "[provisioningState,count]"; once it settles, re-run the failed jobs of this workflow run.`,
+  };
 }
 
 function main(argv) {

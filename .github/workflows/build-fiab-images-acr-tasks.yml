@@ -919,7 +919,9 @@ jobs:
     needs: [resolve, acr_enable]
     if: ${{ !cancelled() && needs.resolve.result == 'success' && needs.acr_enable.result == 'success' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # 25: acquire waits up to 600 s for a `Queued`/`Updating` pool to settle
+    # (acr-build-pool.mjs) on top of 5 update attempts (~150 s backoff).
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7.0.1
       # #5885: bounded-retry login (scripts/ci/az-login-retry.sh); azure/login

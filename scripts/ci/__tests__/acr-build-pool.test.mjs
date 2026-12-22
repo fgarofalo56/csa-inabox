@@ -13,7 +13,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { clampCount, decideRelease, release, acquire, resolvePoolApps } from '../acr-build-pool.mjs';
+import { clampCount, decideRelease, release, acquire, isUnsettled, resolvePoolApps } from '../acr-build-pool.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const WF = (process.env.ACR_POOL_TEST_WF
@@ -250,6 +250,68 @@ test('acquire: creates the pool when absent', () => {
   const f = acquireAz({ counts: [2], pools: [] });
   assert.equal(acquire('acr', 'p', 2, f.az).code, 0);
   assert.ok(f.calls.some((c) => c.startsWith('acr agentpool create') && c.includes('--tier S3')));
+});
+
+// ---- acquire waits out an unsettled (Queued) pool (runs 50929078602, 50983425694) ----
+/** az fake: `show` walks `states` (last repeats); update is refused with the
+ *  real RegistryStatusConflict text while the CURRENT state is not settled. */
+function stateAz(states, { count = 0 } = {}) {
+  const calls = [];
+  let i = 0;
+  let cnt = count;
+  const cur = () => states[Math.min(i, states.length - 1)];
+  const az = (args) => {
+    const j = args.join(' ');
+    calls.push(j);
+    if (j.startsWith('acr agentpool list')) return { ok: true, value: [{ name: 'p' }] };
+    if (j.startsWith('acr agentpool show')) { const s = cur(); i += 1; return { ok: true, value: { count: cnt, provisioningState: s } }; }
+    if (j.startsWith('acr agentpool update')) {
+      const s = cur();
+      if (s !== 'Succeeded') return { ok: false, err: `Code: RegistryStatusConflict | Message: Cannot perform the operation as the resource 'p' is in '${s}' state.` };
+      cnt = Number(args[args.indexOf('--count') + 1]);
+      return { ok: true, value: {} };
+    }
+    return { ok: false, err: 'unexpected ' + j };
+  };
+  return { az, calls };
+}
+const updates = (calls) => calls.filter((c) => c.startsWith('acr agentpool update')).length;
+
+test('acquire: a Queued pool is WAITED OUT, no update is issued until it settles, then it scales', () => {
+  // Breaking input: 3 Queued reads. Without the wait the first update fires against
+  // 'Queued' and is refused (RegistryStatusConflict) - updates would be >= 1 before settle.
+  const f = stateAz(['Queued', 'Queued', 'Queued', 'Succeeded']);
+  const slept = [];
+  const r = acquire('acr', 'p', 1, f.az, { attempts: 5, sleep: (ms) => slept.push(ms), waitSeconds: 600, pollSeconds: 7 });
+  assert.equal(r.code, 0, r.msg);
+  assert.deepEqual(slept, [7000, 7000, 7000, 15000], '3 poll sleeps (one per Queued read) then ONE update-backoff sleep');
+  assert.equal(updates(f.calls), 1, 'exactly one update, issued only after the state read Succeeded');
+  assert.match(r.msg, /waited 21s/);
+});
+test('acquire: a pool that stays Queued FAILS CLOSED with the true state and wait, after the bounded budget', () => {
+  // Breaking input: state never leaves Queued. The message must NOT claim a cause beyond what was read.
+  const f = stateAz(['Queued']);
+  const slept = [];
+  const r = acquire('acr', 'p', 1, f.az, { attempts: 2, sleep: (ms) => slept.push(ms), waitSeconds: 63, pollSeconds: 7 });
+  assert.equal(r.code, 1, 'a never-settling pool must exit 1, not report success');
+  assert.match(r.msg, /did NOT reach count 1/);
+  assert.match(r.msg, /last observed provisioningState: Queued/);
+  assert.match(r.msg, /waited 63s of a 63s budget/);
+  assert.match(r.msg, /az acr agentpool show -r acr -n p/, 'must hand back the concrete check command');
+  assert.equal(slept.filter((m) => m === 7000).length, 9, 'wait budget is bounded: 63s / 7s = 9 polls, shared across attempts');
+  assert.equal(updates(f.calls), 2, 'after the budget is spent every attempt still tries the update (state may be stale)');
+});
+test('acquire: a settled pool (Succeeded) is updated at once with no wait', () => {
+  const f = stateAz(['Succeeded']);
+  const slept = [];
+  const r = acquire('acr', 'p', 1, f.az, { sleep: (ms) => slept.push(ms), pollSeconds: 7 });
+  assert.equal(r.code, 0, r.msg);
+  assert.equal(slept.filter((m) => m === 7000).length, 0, 'positive pair: no poll-sleep when the pool is already settled');
+});
+test('isUnsettled: Queued/Updating are unsettled; Succeeded/Failed/Canceled/absent are not', () => {
+  assert.equal(isUnsettled('Queued'), true);
+  assert.equal(isUnsettled('Updating'), true);
+  for (const s of ['Succeeded', 'Failed', 'Canceled', '', undefined, null]) assert.equal(isUnsettled(s), false, String(s));
 });
 
 // ---- pool_apps resolution + run-filter fail-closed -----------------------
