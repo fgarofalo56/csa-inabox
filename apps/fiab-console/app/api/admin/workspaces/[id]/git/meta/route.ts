@@ -34,6 +34,22 @@ function fail(error: string, status: number, extra?: Record<string, unknown>) {
   return NextResponse.json({ ok: false, error, ...extra }, { status });
 }
 
+/**
+ * Only a secret that is genuinely absent (404) or a binding with no credential
+ * (400) is `no_pat`. A Key Vault that is unreachable, forbidden or misconfigured
+ * says so instead of claiming the token is missing (deploy-integrity R7).
+ */
+function kvReadFailure(e: any): NextResponse | null {
+  const status = typeof e?.status === 'number' ? e.status : 502;
+  if (status === 404 || status === 400) return null;
+  const code = status === 403 ? 'kv_forbidden' : status === 503 ? 'kv_not_configured' : 'kv_unreachable';
+  return fail(
+    `Key Vault could not be read for the git PAT (${status}). ${String(e?.message || '').slice(0, 200)}`,
+    status === 403 || status === 503 ? status : 502,
+    { code },
+  );
+}
+
 export async function GET(req: NextRequest, props: { params: Promise<{ id: string }> }) {
   const params = await props.params;
   const resolved = await resolveAdminWorkspace(params.id);
@@ -52,9 +68,9 @@ export async function GET(req: NextRequest, props: { params: Promise<{ id: strin
     if (!isOwnPatSecretRef(patSecretRef, params.id, binding?.secretRef)) {
       return fail('patSecretRef does not belong to this workspace.', 403, { code: 'pat_ref_not_owned' });
     }
-    try { pat = await getKeyVaultSecretValue(patSecretRef, 'git-credential'); } catch { /* fall through to 400 */ }
+    try { pat = await getKeyVaultSecretValue(patSecretRef, 'git-credential'); } catch (e) { const r = kvReadFailure(e); if (r) return r; }
   } else if (binding) {
-    try { pat = await resolveSecret(binding); } catch { /* fall through to 400 */ }
+    try { pat = await resolveSecret(binding); } catch (e) { const r = kvReadFailure(e); if (r) return r; }
   }
   if (!pat) return fail('A Personal Access Token is required to browse the repository.', 400, { code: 'no_pat' });
 

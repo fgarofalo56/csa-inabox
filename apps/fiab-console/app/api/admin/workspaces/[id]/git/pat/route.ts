@@ -14,7 +14,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { resolveAdminWorkspace } from '@/lib/auth/workspace-guard';
 import { putKeyVaultSecret, kvSecretsConfigGate } from '@/lib/azure/kv-secrets-client';
-import { checkGitHost, workspacePatSecretName } from '@/lib/azure/git-host-policy';
+import { checkGitHost, workspacePendingSecretName } from '@/lib/azure/git-host-policy';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -46,7 +46,8 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
   if (gate) return fail(gate.detail, 503, { code: 'kv_not_configured', missing: gate.missing });
 
   try {
-    const { name } = await putKeyVaultSecret(workspacePatSecretName(params.id, 'pat'), pat);
+    // Staged, not canonical: connect promotes it after the live probe succeeds.
+    const { name } = await putKeyVaultSecret(workspacePendingSecretName(params.id), pat);
     return NextResponse.json({ ok: true, patSecretRef: name });
   } catch (e: any) {
     // The message comes from the Key Vault client and never contains the value.

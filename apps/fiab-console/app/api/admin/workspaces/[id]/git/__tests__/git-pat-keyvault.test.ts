@@ -22,17 +22,19 @@ const OTHER_WS = 'ws-two';
 
 const kv = vi.hoisted(() => ({
   store: new Map<string, string>(),
+  failGet: null as null | { status: number; message: string },
   gate: null as null | { missing: string; detail: string },
 }));
 vi.mock('@/lib/azure/kv-secrets-client', () => ({
   kvSecretsConfigGate: () => kv.gate,
   putKeyVaultSecret: vi.fn(async (name: string, value: string) => { kv.store.set(name, value); return { name }; }),
   getKeyVaultSecretValue: vi.fn(async (name: string) => {
+    if (kv.failGet) throw Object.assign(new Error(kv.failGet.message), { status: kv.failGet.status });
     const v = kv.store.get(name);
     if (v === undefined) throw Object.assign(new Error('not found'), { status: 404 });
     return v;
   }),
-  deleteKeyVaultSecret: vi.fn(),
+  deleteKeyVaultSecret: vi.fn(async (name: string) => { kv.store.delete(name); }),
 }));
 
 const cosmos = vi.hoisted(() => ({ docs: new Map<string, any>() }));
@@ -69,7 +71,7 @@ const post = (body: unknown) => ({ json: async () => body }) as any;
 const metaReq = (qs: string) => ({ nextUrl: new URL(`http://x/api/admin/workspaces/${WS}/git/meta?${qs}`) }) as any;
 
 beforeEach(() => {
-  kv.store.clear(); kv.gate = null; cosmos.docs.clear();
+  kv.store.clear(); kv.gate = null; kv.failGet = null; cosmos.docs.clear();
   Object.values(git).forEach((f) => f.mockClear());
   vi.mocked(resolveAdminWorkspace).mockResolvedValue({ session: { claims: { upn: 'admin@contoso.com', oid: 'oid-1' } } } as any);
 });
@@ -79,8 +81,8 @@ describe('POST .../git/pat (mint)', () => {
     const res = await mintPost(post({ provider: 'github', pat: PAT }), props());
     const text = await res.text();
     expect(res.status).toBe(200);
-    expect(JSON.parse(text)).toEqual({ ok: true, patSecretRef: `loom-git-${WS}-pat` });
-    expect(kv.store.get(`loom-git-${WS}-pat`)).toBe(PAT);
+    expect(JSON.parse(text)).toEqual({ ok: true, patSecretRef: `loom-git-${WS}-pat-pending` });
+    expect(kv.store.get(`loom-git-${WS}-pat-pending`)).toBe(PAT);
     expect(text).not.toContain(PAT);
   });
 
@@ -111,9 +113,46 @@ describe('POST .../git/pat (mint)', () => {
 describe('POST .../git (connect)', () => {
   const ghBody = (extra: Record<string, unknown>) => ({ provider: 'github', githubOwner: 'o', githubRepo: 'r', branch: 'main', ...extra });
 
+  // Break value: a mint that writes the CANONICAL secret leaves B as the latest
+  // version after a failed probe, so the working binding's sync reads B, not A.
+  it('failed probe: the canonical secret still holds the working PAT and the binding is untouched', async () => {
+    kv.store.set(`loom-git-${WS}-pat`, 'working-pat-A');
+    cosmos.docs.set(WS, { id: WS, workspaceId: WS, secretRef: `loom-git-${WS}-pat`, status: 'connected' });
+    const minted = await mintPost(post({ provider: 'github', pat: 'bad-pat-B' }), props());
+    expect(minted.status).toBe(200);
+    git.githubListBranches.mockRejectedValueOnce(Object.assign(new Error('rejected the token'), { status: 401 }));
+    const res = await connectPost(post(ghBody({ patSecretRef: `loom-git-${WS}-pat-pending` })), props());
+    expect(res.status).toBeGreaterThanOrEqual(400);
+    expect(git.githubListBranches).toHaveBeenCalledWith('o', 'r', 'bad-pat-B', 'https://api.github.com');
+    expect(kv.store.get(`loom-git-${WS}-pat`)).toBe('working-pat-A');
+    expect(cosmos.docs.get(WS)).toEqual({ id: WS, workspaceId: WS, secretRef: `loom-git-${WS}-pat`, status: 'connected' });
+    // The working binding still resolves its PAT for browse.
+    const meta = await metaGet(metaReq('action=gh-branches&owner=o&repo=r'), props());
+    expect(meta.status).toBe(200);
+    expect(git.githubListBranches).toHaveBeenLastCalledWith('o', 'r', 'working-pat-A', 'https://api.github.com');
+  });
+
+  it('successful probe: the pending PAT is promoted to the canonical secret and pending is removed', async () => {
+    kv.store.set(`loom-git-${WS}-pat`, 'working-pat-A');
+    await mintPost(post({ provider: 'github', pat: 'new-pat-B' }), props());
+    const res = await connectPost(post(ghBody({ patSecretRef: `loom-git-${WS}-pat-pending` })), props());
+    expect(res.status).toBe(200);
+    expect(kv.store.get(`loom-git-${WS}-pat`)).toBe('new-pat-B');
+    expect(kv.store.has(`loom-git-${WS}-pat-pending`)).toBe(false);
+  });
+
+  it('does not read Key Vault when a required field is missing', async () => {
+    kv.store.set(`loom-git-${WS}-pat-pending`, PAT);
+    const kvc = await import('@/lib/azure/kv-secrets-client');
+    vi.mocked(kvc.getKeyVaultSecretValue).mockClear();
+    const res = await connectPost(post({ provider: 'github', branch: 'main', patSecretRef: `loom-git-${WS}-pat-pending` }), props());
+    expect(res.status).toBe(400);
+    expect(kvc.getKeyVaultSecretValue).not.toHaveBeenCalled();
+  });
+
   it('with patSecretRef: probes with the KV value, stores only the ref in Cosmos, writes no new secret', async () => {
-    kv.store.set(`loom-git-${WS}-pat`, PAT);
-    const res = await connectPost(post(ghBody({ patSecretRef: `loom-git-${WS}-pat` })), props());
+    kv.store.set(`loom-git-${WS}-pat-pending`, PAT);
+    const res = await connectPost(post(ghBody({ patSecretRef: `loom-git-${WS}-pat-pending` })), props());
     const text = await res.text();
     expect(res.status).toBe(200);
     expect(git.githubListBranches).toHaveBeenCalledWith('o', 'r', PAT, 'https://api.github.com');
@@ -140,8 +179,8 @@ describe('POST .../git (connect)', () => {
   });
 
   it('refuses a PAT aimed at evil.example without any outbound call', async () => {
-    kv.store.set(`loom-git-${WS}-pat`, PAT);
-    const res = await connectPost(post(ghBody({ githubHost: 'evil.example', patSecretRef: `loom-git-${WS}-pat` })), props());
+    kv.store.set(`loom-git-${WS}-pat-pending`, PAT);
+    const res = await connectPost(post(ghBody({ githubHost: 'evil.example', patSecretRef: `loom-git-${WS}-pat-pending` })), props());
     expect((await res.json()).code).toBe('git_host_not_allowed');
     expect(res.status).toBe(400);
     expect(git.githubListBranches).not.toHaveBeenCalled();
@@ -157,8 +196,8 @@ describe('POST .../git (connect)', () => {
 
 describe('GET .../git/meta', () => {
   it('resolves the PAT from patSecretRef and calls the host with it', async () => {
-    kv.store.set(`loom-git-${WS}-pat`, PAT);
-    const res = await metaGet(metaReq(`action=gh-branches&owner=o&repo=r&patSecretRef=loom-git-${WS}-pat`), props());
+    kv.store.set(`loom-git-${WS}-pat-pending`, PAT);
+    const res = await metaGet(metaReq(`action=gh-branches&owner=o&repo=r&patSecretRef=loom-git-${WS}-pat-pending`), props());
     expect(res.status).toBe(200);
     expect(git.githubListBranches).toHaveBeenCalledWith('o', 'r', PAT, 'https://api.github.com');
   });
@@ -170,6 +209,22 @@ describe('GET .../git/meta', () => {
     expect(git.githubListBranches).not.toHaveBeenCalled();
   });
 
+  // Break value: a catch-all that maps every Key Vault failure to no_pat tells the
+  // operator the token is missing when the vault is forbidden or down.
+  it.each([
+    [404, 400, 'no_pat'],
+    [403, 403, 'kv_forbidden'],
+    [503, 503, 'kv_not_configured'],
+    [500, 502, 'kv_unreachable'],
+  ])('Key Vault read status %i -> HTTP %i code %s', async (kvStatus, httpStatus, code) => {
+    kv.failGet = { status: kvStatus, message: 'kv said so' };
+    const res = await metaGet(metaReq(`action=gh-branches&owner=o&repo=r&patSecretRef=loom-git-${WS}-pat-pending`), props());
+    const j = await res.json();
+    expect(res.status).toBe(httpStatus);
+    expect(j.code).toBe(code);
+    if (code !== 'no_pat') expect(j.error).toContain('Key Vault');
+  });
+
   it('refuses another workspace\'s ref with 403', async () => {
     kv.store.set(`loom-git-${OTHER_WS}-pat`, 'other-pat-value');
     const res = await metaGet(metaReq(`action=gh-branches&owner=o&repo=r&patSecretRef=loom-git-${OTHER_WS}-pat`), props());
@@ -178,8 +233,8 @@ describe('GET .../git/meta', () => {
   });
 
   it('refuses a disallowed host before sending the PAT', async () => {
-    kv.store.set(`loom-git-${WS}-pat`, PAT);
-    const res = await metaGet(metaReq(`action=gh-repos&owner=o&host=evil.example&patSecretRef=loom-git-${WS}-pat`), props());
+    kv.store.set(`loom-git-${WS}-pat-pending`, PAT);
+    const res = await metaGet(metaReq(`action=gh-repos&owner=o&host=evil.example&patSecretRef=loom-git-${WS}-pat-pending`), props());
     expect(res.status).toBe(400);
     expect(git.githubListRepos).not.toHaveBeenCalled();
   });

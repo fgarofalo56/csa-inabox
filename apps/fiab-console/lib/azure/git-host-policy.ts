@@ -83,6 +83,16 @@ export function workspacePatSecretName(workspaceId: string, authMethod: 'pat' | 
 }
 
 /**
+ * The STAGING secret a freshly typed PAT is minted into. It is overwritten on
+ * each attempt (at most one per workspace) and promoted to the canonical secret
+ * only after connect's live probe succeeds, so a failed reconnect or an abandoned
+ * wizard run never replaces the PAT a working binding reads.
+ */
+export function workspacePendingSecretName(workspaceId: string): string {
+  return sanitizeSecretName(`loom-git-${workspaceId}-pat-pending`);
+}
+
+/**
  * A `patSecretRef` from a request may only name THIS workspace's own minted
  * secret (or the secret its existing binding already holds). Anything else would
  * let an admin of workspace A reference workspace B's PAT.
@@ -90,7 +100,11 @@ export function workspacePatSecretName(workspaceId: string, authMethod: 'pat' | 
 export function isOwnPatSecretRef(ref: string, workspaceId: string, existingSecretRef?: string): boolean {
   const r = (ref || '').trim();
   if (!r) return false;
-  const own = [workspacePatSecretName(workspaceId, 'pat'), workspacePatSecretName(workspaceId, 'spn')];
+  const own = [
+    workspacePatSecretName(workspaceId, 'pat'),
+    workspacePatSecretName(workspaceId, 'spn'),
+    workspacePendingSecretName(workspaceId),
+  ];
   if (existingSecretRef) own.push(existingSecretRef);
   return own.includes(r);
 }

@@ -19,6 +19,7 @@ import {
   kvSecretsConfigGate,
 } from '@/lib/azure/kv-secrets-client';
 import { workspaceGitContainer } from '@/lib/azure/cosmos-client';
+import { workspacePendingSecretName } from '@/lib/azure/git-host-policy';
 
 export type GitProvider = 'ado' | 'github';
 export type GitAuthMethod = 'pat' | 'spn';
@@ -174,6 +175,8 @@ export async function recordSync(
 export async function deleteBinding(workspaceId: string): Promise<void> {
   const existing = await loadBinding(workspaceId);
   if (existing?.secretRef) await deleteKeyVaultSecret(existing.secretRef);
+  // A staged PAT from an abandoned wizard run (see git-host-policy.ts).
+  await deleteKeyVaultSecret(workspacePendingSecretName(workspaceId));
   const c = await workspaceGitContainer();
   try {
     await c.item(workspaceId, workspaceId).delete();

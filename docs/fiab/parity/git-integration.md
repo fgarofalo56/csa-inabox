@@ -58,7 +58,7 @@ table below.
 
 - Connect / disconnect → Cosmos `workspace-git` upsert/delete (`/api/workspaces/[id]/scm`)
 - PAT storage → Key Vault `putKeyVaultSecret` / `deleteKeyVaultSecret` (kv-secrets-client.ts)
-- PAT mint → `POST /api/admin/workspaces/[id]/git/pat` writes `loom-git-<workspaceId>-pat` once. The pane then
+- PAT mint → `POST /api/admin/workspaces/[id]/git/pat` stages the PAT in `loom-git-<workspaceId>-pat-pending`; connect probes it, then promotes it to `loom-git-<workspaceId>-pat` and deletes the staged copy. The pane then
   sends only `patSecretRef` to `git/meta` and to connect; the PAT is never in a URL, a log line or the Cosmos
   binding. A `patSecretRef` must name this workspace's own secret. A raw `pat` in the connect body is still
   accepted for existing clients and is written to Key Vault.

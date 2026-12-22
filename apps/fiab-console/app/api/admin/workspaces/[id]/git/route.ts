@@ -23,8 +23,8 @@ import {
   loadBinding, saveBinding, deleteBinding, toView,
   type GitProvider, type GitAuthMethod,
 } from '@/lib/azure/git-binding-store';
-import { getKeyVaultSecretValue } from '@/lib/azure/kv-secrets-client';
-import { checkGitHost, isOwnPatSecretRef } from '@/lib/azure/git-host-policy';
+import { getKeyVaultSecretValue, deleteKeyVaultSecret } from '@/lib/azure/kv-secrets-client';
+import { checkGitHost, isOwnPatSecretRef, workspacePendingSecretName } from '@/lib/azure/git-host-policy';
 import {
   adoListBranches, githubListBranches, githubCloudGate, githubAvailable, githubApiBase,
   GitIntegrationError,
@@ -74,15 +74,27 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
     const hostDecision = checkGitHost(provider, provider === 'github' ? String(body?.githubHost || '') : '');
     if (!hostDecision.ok) return fail(hostDecision.message, 400, { code: 'git_host_not_allowed' });
 
+    // Ownership is checked up front (no Key Vault read); the value is read only
+    // after the cloud gate and required-field checks below have passed.
+    const isPending = patSecretRef === workspacePendingSecretName(params.id);
     if (patSecretRef) {
       const existing = await loadBinding(params.id);
       // Only this workspace's own minted secret: a ref to another workspace's PAT is refused.
       if (!isOwnPatSecretRef(patSecretRef, params.id, existing?.secretRef)) {
         return fail('patSecretRef does not belong to this workspace.', 403, { code: 'pat_ref_not_owned' });
       }
-      secret = await getKeyVaultSecretValue(patSecretRef, 'git-credential');
     }
-    const credential = patSecretRef ? { secretRef: patSecretRef } : { secret };
+    // The staged (pending) secret is PROMOTED: probed first, then saveBinding
+    // writes it to the canonical secret, then the staged copy is deleted. A ref
+    // to an already-canonical secret is stored as is.
+    const loadCredential = async () => {
+      if (patSecretRef) {
+        secret = await getKeyVaultSecretValue(patSecretRef, 'git-credential');
+        return isPending ? { secret } : { secretRef: patSecretRef };
+      }
+      return { secret };
+    };
+    const dropPending = async () => { if (isPending) await deleteKeyVaultSecret(patSecretRef); };
 
     if (provider === 'github') {
       const gate = githubCloudGate();
@@ -94,12 +106,14 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
       // org-level browse) — owner+repo are always required for either host.
       if (!owner || !repo) return fail('githubOwner and githubRepo are required for GitHub.', 400);
       const base = githubApiBase(githubHost);
+      const credential = await loadCredential();
       // Live connectivity probe — rejects a bad PAT / wrong host before persisting.
       await githubListBranches(owner, repo, secret, base);
       const view = await saveBinding({
         workspaceId: params.id, provider, branch, folder, authMethod: 'pat',
         githubOwner: owner, githubRepo: repo, githubHost, ...credential, connectedBy: s.claims.upn || s.claims.email || s.claims.oid,
       });
+      await dropPending();
       return NextResponse.json({ ok: true, git: view });
     }
 
@@ -109,6 +123,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
     const repoId = String(body?.repoId || '').trim();
     const repoName = String(body?.repoName || '').trim();
     if (!org || !project || !repoId) return fail('adoOrg, adoProject and repoId are required for Azure DevOps.', 400);
+    const credential = await loadCredential();
     // Live connectivity probe.
     await adoListBranches(org, project, repoId, secret);
     const view = await saveBinding({
@@ -118,6 +133,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
       spnClientId: authMethod === 'spn' ? String(body?.spnClientId || '').trim() : undefined,
       ...credential, connectedBy: s.claims.upn || s.claims.email || s.claims.oid,
     });
+    await dropPending();
     return NextResponse.json({ ok: true, git: view });
   } catch (e: any) {
     if (e instanceof GitIntegrationError) return fail(e.message, e.status, { code: e.code });

@@ -67,6 +67,8 @@ describe('isOwnPatSecretRef', () => {
   it('accepts this workspace\'s minted names and its existing binding ref', () => {
     expect(isOwnPatSecretRef(workspacePatSecretName(ws, 'pat'), ws)).toBe(true);
     expect(isOwnPatSecretRef('loom-git-ws-aaaa-spn', ws)).toBe(true);
+    expect(isOwnPatSecretRef('loom-git-ws-aaaa-pat-pending', ws)).toBe(true);
+    expect(isOwnPatSecretRef('loom-git-ws-bbbb-pat-pending', ws)).toBe(false);
     expect(isOwnPatSecretRef('loom-git-pat-ws-aaaa', ws, 'loom-git-pat-ws-aaaa')).toBe(true);
   });
   it('refuses another workspace, a platform secret, and the empty ref', () => {
@@ -85,6 +87,7 @@ describe('git-credential namespace guard', () => {
   });
   it('allows the names this workspace mints', () => {
     expect(() => assertSecretReadAllowed('loom-git-ws-aaaa-pat', 'git-credential')).not.toThrow();
+    expect(() => assertSecretReadAllowed('loom-git-ws-aaaa-pat-pending', 'git-credential')).not.toThrow();
     expect(() => assertSecretReadAllowed('loom-app-git-abcd1234', 'git-credential')).not.toThrow();
   });
 });
