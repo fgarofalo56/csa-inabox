@@ -1,6 +1,6 @@
 /**
  * GENERATED — do not edit by hand. TYPE-ONLY (no runtime import is emitted).
- * Source: apps/fiab-console/app/api/**\/route.ts   (1749 routes)
+ * Source: apps/fiab-console/app/api/**\/route.ts   (1750 routes)
  * Regenerate: node scripts/ci/generate-client-route-map.mjs
  * Drift gate:  node scripts/ci/generate-client-route-map.mjs --check
  *
@@ -937,6 +937,7 @@ export type DynamicApiRoute =
   | `/api/admin/workspaces/${string}/git`
   | `/api/admin/workspaces/${string}/git/branch-out`
   | `/api/admin/workspaces/${string}/git/meta`
+  | `/api/admin/workspaces/${string}/git/pat`
   | `/api/admin/workspaces/${string}/git/status`
   | `/api/admin/workspaces/${string}/git/sync`
   | `/api/admin/workspaces/${string}/identity`

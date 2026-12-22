@@ -19,7 +19,7 @@ verdict is DERIVED, not name-matched — see "How the owner column is decided".
 | Owner-scoped | 708 |
 | Admin | 365 |
 | Unknown (generator fails) | 0 |
-| Gated (backend config) | 506 |
+| Gated (backend config) | 507 |
 | Areas | 122 |
 
 **Auth scope** — `public`: no session check; `session-only`: signed-in but
@@ -413,7 +413,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `admin/workspaces/[id]/connections/route.ts` | GET POST | admin |  | ADLS, ARM, Azure RBAC, Azure Storage, Cosmos, Log Analytics, Managed Identity, Microsoft Graph |
 | `admin/workspaces/[id]/folders/route.ts` | GET POST PATCH DELETE | admin |  | Cosmos |
 | `admin/workspaces/[id]/git/branch-out/route.ts` | POST | admin |  | ADF, ADLS, ADX, AI Search, ARM, Azure DevOps, Azure RBAC, Azure SQL, Azure Storage, Compute, Cosmos, Event Hubs, Fabric, Key Vault, Loom service, Managed Identity, Microsoft Graph, PostgreSQL, Purview, Resource Graph, Synapse |
-| `admin/workspaces/[id]/git/meta/route.ts` | GET | admin |  | ARM, Azure DevOps, Cosmos, Key Vault, Microsoft Graph |
+| `admin/workspaces/[id]/git/meta/route.ts` | GET | admin | ● | ARM, Azure DevOps, Cosmos, Key Vault, Microsoft Graph |
 | `admin/workspaces/[id]/git/pat/route.ts` | POST | admin | ● | ARM, Azure DevOps, Cosmos, Key Vault, Microsoft Graph |
 | `admin/workspaces/[id]/git/route.ts` | GET POST DELETE | admin |  | ARM, Azure DevOps, Cosmos, Key Vault, Microsoft Graph |
 | `admin/workspaces/[id]/git/status/route.ts` | GET | admin |  | ARM, Azure DevOps, Cosmos, Key Vault, Microsoft Graph |
