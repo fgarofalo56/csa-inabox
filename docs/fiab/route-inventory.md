@@ -659,7 +659,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `cdc/connectors/[id]/route.ts` | GET DELETE | owner-scoped |  | AI Search, ARM, Cosmos, Microsoft Graph, Purview |
 | `cdc/connectors/[id]/state/route.ts` | POST | owner-scoped |  | ADF, ADLS, ARM, Azure Monitor, Azure SQL, Azure Storage, Cosmos, Key Vault, Managed Identity, Microsoft Graph, PostgreSQL, Resource Graph |
 | `cdc/connectors/route.ts` | GET POST | owner-scoped |  | ADF, ADLS, ADX, AI Search, ARM, Azure Cache for Redis, Azure SQL, Azure Storage, Compute, Cosmos, Loom service, Microsoft Graph, PostgreSQL, Purview, Resource Graph, Synapse |
-| `cdc/connectors/source-tables/route.ts` | POST | session-only |  | Azure SQL, Cosmos, PostgreSQL |
+| `cdc/connectors/source-tables/route.ts` | POST | session-only |  | ARM, Azure SQL, Cosmos, PostgreSQL |
 
 ## cloud
 
@@ -1515,9 +1515,9 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `items/eventstream/[id]/source/route.ts` | POST | owner-scoped | ● | ADF, ADLS, ARM, Azure Storage, Cosmos, Event Hubs, Event Hubs / Service Bus, IoT Hub, Managed Identity, Resource Graph, Synapse |
 | `items/eventstream/[id]/sql-operator/route.ts` | GET POST | owner-scoped |  | ADX, ARM, Azure SQL, Azure Storage, Cosmos, Event Hubs, IoT Hub, PostgreSQL, Service Bus, Stream Analytics |
 | `items/eventstream/spark-binding/route.ts` | GET PUT | admin |  | ARM, Cosmos, Databricks, Synapse |
-| `items/feature-table/[id]/online/route.ts` | GET POST | owner-scoped |  | Azure Monitor, Cosmos, PostgreSQL |
-| `items/feature-table/[id]/pit-join/route.ts` | POST | owner-scoped |  | Azure Monitor, Cosmos, PostgreSQL |
-| `items/feature-table/[id]/route.ts` | GET POST DELETE | owner-scoped | ● | Azure Monitor, Cosmos, PostgreSQL |
+| `items/feature-table/[id]/online/route.ts` | GET POST | owner-scoped |  | ARM, Azure Monitor, Cosmos, PostgreSQL |
+| `items/feature-table/[id]/pit-join/route.ts` | POST | owner-scoped |  | ARM, Azure Monitor, Cosmos, PostgreSQL |
+| `items/feature-table/[id]/route.ts` | GET POST DELETE | owner-scoped | ● | ARM, Azure Monitor, Cosmos, PostgreSQL |
 | `items/feature-table/[id]/serve/route.ts` | POST | owner-scoped |  | AML, ARM, Azure Monitor, Cosmos, PostgreSQL |
 | `items/fine-tuning-job/[id]/deploy/route.ts` | POST | owner-scoped | ● | ARM, Azure AI Services, Azure OpenAI, Cosmos |
 | `items/fine-tuning-job/[id]/events/route.ts` | GET | owner-scoped |  | ARM, Azure AI Services, Cosmos |

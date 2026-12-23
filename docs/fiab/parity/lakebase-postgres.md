@@ -136,10 +136,15 @@ one. **This is a judgement call, flagged for the operator rather than actioned.*
 | **Branch** | `POST …/branches` | New server from snapshot (PITR) |
 | **Replicas** | `GET/POST …/replicas` | ARM read replicas |
 | **pgvector** enable / search | `POST …/pgvector` | `CREATE EXTENSION` / real kNN query |
+| Bind existing server | `PATCH …/:id` `bind` | ARM read; a tenant admin, unless this item provisioned the server |
 
 Real backend on every control. No mocks. No Fabric host contacted —
 `no-fabric-dependency.md` satisfied (Azure PostgreSQL is the default; Databricks
 Lakebase is opt-in).
+
+The bound server is verified against ARM on every use. It must be in a subscription
+this deployment manages and must not be one of Loom's own platform servers. The
+binding is written only by provision and bind.
 
 ## Assessment
 

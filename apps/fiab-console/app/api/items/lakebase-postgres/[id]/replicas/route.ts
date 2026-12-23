@@ -9,6 +9,8 @@
 import { NextRequest } from 'next/server';
 import { apiOk, apiError, apiServerError, apiHonestError } from '@/lib/api/respond';
 import { listReplicas, createReplica, PostgresError } from '@/lib/azure/postgres-flex-client';
+import { assertNewPostgresServer } from '@/lib/azure/postgres-server-binding';
+import { saveLakebase } from '@/lib/lakebase/lakebase-store';
 import { authItem, isError, requireBoundServer } from '../_shared';
 
 export const runtime = 'nodejs';
@@ -18,7 +20,7 @@ export async function GET(_req: NextRequest, props: { params: Promise<{ id: stri
   const { id } = await props.params;
   const r = await authItem(id);
   if (isError(r)) return r.error;
-  const bound = requireBoundServer(r.state);
+  const bound = await requireBoundServer(r.state);
   if ('error' in bound) return bound.error;
   try {
     const replicas = await listReplicas(bound.server.id || bound.server.name);
@@ -33,7 +35,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
   const { id } = await props.params;
   const r = await authItem(id, { write: true });
   if (isError(r)) return r.error;
-  const bound = requireBoundServer(r.state);
+  const bound = await requireBoundServer(r.state);
   if ('error' in bound) return bound.error;
 
   let body: any;
@@ -42,6 +44,10 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
   if (!newServerName) return apiError('newServerName required', 400);
 
   try {
+    await assertNewPostgresServer(
+      newServerName,
+      (typeof body?.resourceGroup === 'string' && body.resourceGroup) || bound.server.resourceGroup || '',
+    );
     const result = await createReplica({
       sourceServerNameOrId: bound.server.id || bound.server.name,
       newServerName,
@@ -49,6 +55,9 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
       location: typeof body?.location === 'string' ? body.location : undefined,
     });
     if (!result.ok) return apiHonestError(result.error, result.status >= 400 && result.status < 600 ? result.status : 502);
+    await saveLakebase(r.item, {
+      provisionedServerIds: [result.id.split('?')[0], ...(r.state.provisionedServerIds || [])].slice(0, 50),
+    });
     return apiOk({ replica: result }, { status: 202 });
   } catch (e) {
     if (e instanceof PostgresError) return apiHonestError(e.message, e.status >= 400 && e.status < 600 ? e.status : 502);

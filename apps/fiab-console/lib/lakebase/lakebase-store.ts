@@ -53,6 +53,8 @@ export interface LakebaseState {
   backend?: LakebaseBackend;
   /** The bound Flexible Server (Azure-native backend). */
   server?: LakebaseBoundServer;
+  /** ARM ids of servers this item created; any writer may bind these. */
+  provisionedServerIds?: string[];
   /** For the Databricks backend: the bound Lakebase instance name. */
   databricksInstance?: string;
   /** Working database name (defaults to 'postgres'). */

@@ -28,6 +28,7 @@ import { AcaManagedIdentityCredential } from '@/lib/azure/aca-managed-identity';
 import { armBase } from './cloud-endpoints';
 import { isAbsoluteHttpUrl, resolveSameOriginUrl } from '@/lib/util/same-origin-url';
 import { walkPagedListResult, type PagingTruncation } from './paging-budget';
+import { refusePostgresHost } from './postgres-host-policy';
 
 const PG_API_VERSION = '2024-08-01';
 
@@ -124,6 +125,8 @@ export interface PostgresFlexServer {
   earliestRestoreDate?: string;
   /** For a PITR-branch / replica: the source flexible-server resource id. */
   sourceServerResourceId?: string;
+  /** The FQDN exactly as ARM returned it (never composed from the suffix). */
+  armFqdn?: string;
   /** 'Primary' | 'AsyncReplica' | 'None' — read-replica role. */
   replicationRole?: string;
 }
@@ -139,6 +142,7 @@ function mapServer(s: any): PostgresFlexServer {
     name: s.name,
     location: s.location,
     fqdn: s.properties?.fullyQualifiedDomainName || `${s.name}.${pgHostSuffix()}`,
+    armFqdn: s.properties?.fullyQualifiedDomainName,
     state: s.properties?.state,
     version: s.properties?.version,
     administratorLogin: s.properties?.administratorLogin,
@@ -427,6 +431,18 @@ export async function listPostgresTables(
  */
 export interface PgExplicitAuth { user: string; password: string }
 
+/** Which path is connecting; see postgres-host-policy.ts. */
+export interface PgConnectOpts {
+  /** A platform path whose host comes from the deployment environment. */
+  platform?: boolean;
+}
+
+/** Throw unless this host may be connected to. Precedes every token request. */
+async function admitHost(fqdn: string, opts: PgConnectOpts, explicitAuth: boolean): Promise<void> {
+  const refusal = await refusePostgresHost(fqdn, { platform: opts.platform, explicitAuth }, listServersResult);
+  if (refusal) throw new PostgresError(refusal.error, refusal.status);
+}
+
 /**
  * Execute a SQL statement against a PostgreSQL flexible server over the real
  * `pg` wire protocol. Authenticates with an explicit stored-connection login
@@ -436,16 +452,18 @@ export interface PgExplicitAuth { user: string; password: string }
  * — the editor's Query tab runs arbitrary SQL the same way the T-SQL editor does.
  */
 export async function executePostgresQuery(
-  fqdn: string, database: string, sql: string, auth?: PgExplicitAuth,
+  fqdn: string, database: string, sql: string, auth?: PgExplicitAuth, opts: PgConnectOpts = {},
 ): Promise<PgQueryResult> {
   let user: string;
   let password: string;
   if (auth) {
+    await admitHost(fqdn, opts, true);
     user = auth.user;
     password = auth.password;
   } else {
     const aadUser = process.env.LOOM_POSTGRES_AAD_USER;
     if (!aadUser) throw new PostgresError('LOOM_POSTGRES_AAD_USER is not set; cannot authenticate to PostgreSQL.', 503);
+    await admitHost(fqdn, opts, false);
     const tok = await credential.getToken(pgAadScope());
     if (!tok?.token) throw new PostgresError('Failed to acquire an Entra token for PostgreSQL.', 401);
     user = aadUser;
@@ -709,9 +727,11 @@ export async function executePostgresBatch(
   fqdn: string,
   database: string,
   statements: PgBatchStatement[],
+  opts: PgConnectOpts = {},
 ): Promise<PgQueryResult[]> {
   const user = process.env.LOOM_POSTGRES_AAD_USER;
   if (!user) throw new PostgresError('LOOM_POSTGRES_AAD_USER is not set; cannot authenticate to PostgreSQL.', 503);
+  await admitHost(fqdn, opts, false);
   const tok = await credential.getToken(pgAadScope());
   if (!tok?.token) throw new PostgresError('Failed to acquire an Entra token for PostgreSQL.', 401);
 

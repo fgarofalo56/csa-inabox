@@ -14,6 +14,7 @@ import { randomUUID } from 'node:crypto';
 import { apiOk, apiError, apiServerError, apiHonestError } from '@/lib/api/respond';
 import { createBranch, PostgresError } from '@/lib/azure/postgres-flex-client';
 import { recordBranch } from '@/lib/lakebase/lakebase-store';
+import { assertNewPostgresServer } from '@/lib/azure/postgres-server-binding';
 import { authItem, isError, requireBoundServer } from '../_shared';
 
 export const runtime = 'nodejs';
@@ -32,7 +33,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
   if (isError(r)) return r.error;
   const { item, state, session } = r;
 
-  const bound = requireBoundServer(state);
+  const bound = await requireBoundServer(state);
   if ('error' in bound) return bound.error;
 
   let body: any;
@@ -52,6 +53,10 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
   if (!pointInTimeUTC) pointInTimeUTC = new Date().toISOString();
 
   try {
+    await assertNewPostgresServer(
+      newServerName,
+      (typeof body?.resourceGroup === 'string' && body.resourceGroup) || bound.server.resourceGroup || '',
+    );
     const result = await createBranch({
       sourceServerNameOrId: bound.server.id || bound.server.name,
       newServerName,

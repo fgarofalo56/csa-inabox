@@ -3,13 +3,15 @@
  *
  * Every route authenticates the session (getSession) then resolves per-ITEM
  * access via resolveItemAccessByOid (workspace ACL + item-level grants). Writes
- * require canWrite. The bound Flexible Server is resolved from the item's
- * persisted state.lakebase.server (never client-supplied), so a route only ever
- * talks to the server the item is bound to.
+ * require canWrite. The bound Flexible Server comes from state.lakebase.server,
+ * which only the provision and bind routes write, and is verified against ARM
+ * before use.
  */
 import { NextResponse } from 'next/server';
 import { getSession, type SessionPayload } from '@/lib/auth/session';
-import { apiUnauthorized, apiError } from '@/lib/api/respond';
+import { apiUnauthorized, apiError, apiHonestError, apiServerError } from '@/lib/api/respond';
+import { PostgresError, type PostgresFlexServer } from '@/lib/azure/postgres-flex-client';
+import { admitItemPostgresServer } from '@/lib/azure/postgres-server-binding';
 import { resolveItemAccessByOid } from '@/lib/auth/item-access';
 import { LAKEBASE_ITEM_TYPE, readLakebase, type LakebaseState } from '@/lib/lakebase/lakebase-store';
 import type { WorkspaceItem } from '@/lib/types/workspace';
@@ -43,8 +45,17 @@ export function isError(r: { error: NextResponse } | AuthedItem): r is { error: 
   return (r as { error: NextResponse }).error !== undefined;
 }
 
-/** The bound Flexible Server ref, or an honest 409 if none is bound yet. */
-export function requireBoundServer(state: LakebaseState): { server: NonNullable<LakebaseState['server']> } | { error: NextResponse } {
+/** A server refusal or ARM failure, with its reason. */
+export function serverError(e: unknown): NextResponse {
+  if (e instanceof PostgresError) return apiHonestError(e.message, e.status >= 400 && e.status < 600 ? e.status : 502);
+  return apiServerError(e, 'failed to verify the bound server');
+}
+
+/**
+ * The bound Flexible Server, re-verified against ARM on every use (the FQDN is
+ * ARM's, not the stored one), or an honest 409 if none is bound yet.
+ */
+export async function requireBoundServer(state: LakebaseState): Promise<{ server: PostgresFlexServer } | { error: NextResponse }> {
   if (!state.server?.name) {
     return {
       error: apiError(
@@ -54,5 +65,9 @@ export function requireBoundServer(state: LakebaseState): { server: NonNullable<
       ),
     };
   }
-  return { server: state.server };
+  try {
+    return { server: await admitItemPostgresServer(state.server.id || state.server.name) };
+  } catch (e) {
+    return { error: serverError(e) };
+  }
 }
