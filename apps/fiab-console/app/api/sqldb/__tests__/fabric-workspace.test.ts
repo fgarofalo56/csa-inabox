@@ -130,6 +130,14 @@ describe.each(ROUTES)('%s', (_n, go, client) => {
     await refused(id);
   });
 
+  // Breaks if the route skips the workspace check: the mapping itself is approved.
+  it('needs access to the Loom workspace, approved mapping or not', async () => {
+    const id = await create();
+    await as('admin', () => map(id, FAB));
+    expect((await as('stranger', () => go(id))).status).toBeGreaterThanOrEqual(400);
+    expect(client).not.toHaveBeenCalled();
+  });
+
   it('makes no Fabric call for a workspace that names none', async () => {
     await go(await create());
     expect(client).not.toHaveBeenCalled();
