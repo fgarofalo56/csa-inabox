@@ -24,6 +24,7 @@ import {
   SearchDataError,
 } from '@/lib/azure/search-index-client';
 import { isLoomInternalIndex } from '@/lib/azure/loom-internal-indexes';
+import { pickableIndexes } from '@/lib/azure/search-index-pickable';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -36,7 +37,7 @@ const NOT_CONFIGURED_HINT =
   'grounding, the Azure OpenAI account\'s managed identity also needs ' +
   '"Search Index Data Reader" + "Search Service Contributor" on the search service.';
 
-export const GET = withSession(async () => {
+export const GET = withSession(async (_req, { session }) => {
   const g = searchConfigGate();
   if (g) {
     return NextResponse.json({ ok: true, configured: false, missing: g.missing, hint: NOT_CONFIGURED_HINT });
@@ -44,13 +45,16 @@ export const GET = withSession(async () => {
   try {
     const service = resolveServiceName();
     const endpoint = searchServiceEndpoint();
-    const indexes = await listIndexes();
+    const indexes = (await listIndexes()).filter((i) => !isLoomInternalIndex(i.name));
+    // Once the approved list is enforced, the picker offers approved ones only.
+    const { offered, hidden } = await pickableIndexes(indexes, session.claims.oid);
     return NextResponse.json({
       ok: true,
       configured: true,
       service,
       endpoint,
-      indexes: indexes.filter((i) => !isLoomInternalIndex(i.name)).map((i) => ({ name: i.name, vectorEnabled: i.vectorEnabled, fieldCount: i.fieldCount })),
+      indexes: offered.map((i) => ({ name: i.name, vectorEnabled: i.vectorEnabled, fieldCount: i.fieldCount })),
+      unapprovedHidden: hidden,
     });
   } catch (e: any) {
     if (e instanceof SearchNotDeployedError) {

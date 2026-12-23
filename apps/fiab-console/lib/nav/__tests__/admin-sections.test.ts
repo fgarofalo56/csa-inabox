@@ -55,6 +55,7 @@ describe('ADMIN_SECTIONS (shared admin sidebar registry)', () => {
     '/admin/domains',
     '/admin/attribute-groups',
     '/admin/security',
+    '/admin/search-indexes',
     '/admin/policy-code',
     '/admin/permissions',
     '/admin/access-governance',

@@ -91,6 +91,7 @@ export const ADMIN_SECTIONS: AdminSectionGroup[] = [
     label: 'Access & security governance',
     items: [
       { href: '/admin/security', label: 'Security & governance', desc: 'Sensitivity labels, DLP policies, Purview hub link, workspace identity.' },
+      { href: '/admin/search-indexes', label: 'AI Search indexes', desc: 'Which Azure AI Search indexes data agents and chat may ground on: approve or remove, see which unapproved ones are in use and by whom, then switch from report only to enforced. Every change is audited.' },
       { href: '/admin/policy-code', label: 'Policy as code', desc: 'Governance-as-code — author one policy set (principals × resources × actions × conditions) and compile it in a single pass to Synapse SQL DENY/RLS, Unity Catalog grants + row filters (Databricks or OSS-UC), ADX row-level security, Purview markings, and API scopes. Reconcile loop reads live state, applies the delta, and self-heals drift. Runs from the CLI via `loom policy apply`.' },
       { href: '/admin/permissions', label: 'Feature permissions', desc: 'Fabric-style RBAC — grant Reader/Contributor/Admin on every editor type, admin page, and workload to Entra users and groups.' },
       // IA-06: access-requests / access-report / access-packages / access-reviews

@@ -10,9 +10,10 @@
  * Returns: { ok, message, link, linkLabel }
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { withSession } from '@/lib/api/route-toolkit';
 import { loadOwnedItem, updateOwnedItem, createOwnedItem } from '../../items/_lib/item-crud';
 import { recordThreadEdge } from '@/lib/thread/thread-edges';
+import { checkSearchIndex } from '@/lib/azure/search-index-gate';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -29,9 +30,7 @@ const SOURCE_TYPE: Record<string, string> = {
   'ai-search-index': 'ai-search',
 };
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withSession(async (req: NextRequest, { session }) => {
   const oid = session.claims.oid;
 
   const body = await req.json().catch(() => ({} as any));
@@ -49,6 +48,15 @@ export async function POST(req: NextRequest) {
   if (!src) return NextResponse.json({ ok: false, error: 'source item not found' }, { status: 404 });
 
   const source = { id: src.id, type: daType, name: from.name || src.displayName };
+
+  // Builders add approved indexes only. An index that does not exist yet is
+  // left to the run-time check.
+  if (daType === 'ai-search') {
+    const check = await checkSearchIndex({ name: source.name, via: 'agent-source', userOid: oid, itemId: src.id });
+    if (!check.ok && check.code !== 'index_not_found') {
+      return NextResponse.json({ ok: false, code: check.code, error: check.message }, { status: 403 });
+    }
+  }
 
   // ── Create a brand-new Data Agent seeded with this source ──────────────────
   if (agentId === '__new__') {
@@ -105,4 +113,4 @@ export async function POST(req: NextRequest) {
     link: `/items/data-agent/${agent.id}`,
     linkLabel: 'Open the Data Agent',
   });
-}
+});

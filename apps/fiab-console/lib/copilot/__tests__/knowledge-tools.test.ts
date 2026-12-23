@@ -23,6 +23,9 @@ vi.mock('../../azure/aisearch-knowledge', () => ({
   listKnowledgeSources: (...a: unknown[]) => listSourcesMock(...a),
 }));
 
+// The approved-list check has its own tests (search-index-routes.test.ts).
+vi.mock('../../azure/search-index-gate', () => ({ checkKnowledgeBase: async () => ({ ok: true }) }));
+
 import { registerKnowledgeTools } from '../knowledge-tools';
 
 function collect() {
