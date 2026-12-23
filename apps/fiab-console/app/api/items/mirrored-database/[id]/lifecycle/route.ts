@@ -32,6 +32,7 @@ import {
 // per-route copy is how the original "collected but never consumed" bug
 // survived, and how this fix would have half-landed.
 import { withSourceAuth } from '@/lib/azure/connection-auth';
+import { updateItemState } from '@/lib/azure/item-state-update';
 import { ownStoreResponse } from '@/lib/api/loom-own-store-response';
 
 export const runtime = 'nodejs';
@@ -86,11 +87,11 @@ export const POST = withSession(async (req, { session: s, params }) => {
     const before = { mirroringStatus: state.mirroringStatus || 'NotStarted' };
 
     if (action === 'stop') {
-      const nextState = { ...state, mirroringStatus: 'Stopped', lastStateChange: new Date().toISOString() };
-      const next: WorkspaceItem = { ...existing, state: nextState, updatedAt: new Date().toISOString() };
-      await items.item(existing.id, workspaceId).replace(next);
+      const saved = await updateItemState({ id: existing.id, workspaceId }, (now) => ({
+        ...now, mirroringStatus: 'Stopped', lastStateChange: new Date().toISOString(),
+      }));
       // Best-effort ADF telemetry so the receipt still carries the ADF run state.
-      const monitor = await getMirrorStatus(existing.id, workspaceId, nextState, existing.displayName);
+      const monitor = await getMirrorStatus(existing.id, workspaceId, (saved.state || {}) as Record<string, any>, existing.displayName);
       return NextResponse.json({
         ok: true, action,
         before, after: { mirroringStatus: 'Stopped' },
@@ -118,8 +119,9 @@ export const POST = withSession(async (req, { session: s, params }) => {
       : await runMirrorSnapshot(existing.id, workspaceId, src, prevTableStatus, enforceCtx);
 
     const mirroringStatus = run.status === 'Running' ? 'Running' : run.status === 'Gated' ? 'NotStarted' : 'Error';
-    const nextState = {
-      ...state,
+    // Onto the state as it is now: the item may have changed during the run.
+    const saved = await updateItemState({ id: existing.id, workspaceId }, (now) => ({
+      ...now,
       mirroringStatus,
       lastStateChange: new Date().toISOString(),
       tablesStatus: run.tables,
@@ -127,11 +129,9 @@ export const POST = withSession(async (req, { session: s, params }) => {
       // auth method). No credential material is persisted here — the resolved
       // secret never leaves the in-memory MirrorSource for this request.
       lastRun: { at: new Date().toISOString(), status: run.status, basePath: run.basePath, note: run.note, error: run.error, gate: run.gate, changeFeed: run.changeFeed, sourceAuth },
-    };
-    const next: WorkspaceItem = { ...existing, state: nextState, updatedAt: new Date().toISOString() };
-    await items.item(existing.id, workspaceId).replace(next);
+    }));
 
-    const monitor = await getMirrorStatus(existing.id, workspaceId, nextState, existing.displayName);
+    const monitor = await getMirrorStatus(existing.id, workspaceId, (saved.state || {}) as Record<string, any>, existing.displayName);
 
     if (run.status === 'Gated') {
       return NextResponse.json({

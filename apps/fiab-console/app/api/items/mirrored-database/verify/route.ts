@@ -1,6 +1,6 @@
 /**
  * POST /api/items/mirrored-database/verify
- *   body: { workspaceId, sourceType, server, database }
+ *   body: { workspaceId, sourceType, server, database, connectionId?, itemId? }
  *   → { ok, verified, detail }  — pre-create reachability check for the mirror
  *     wizard's Verify step.
  *
@@ -12,11 +12,14 @@
  * fake success (no-vaporware).
  *
  * It runs before the mirror exists, so it takes the workspace the mirror will
- * be created in, which the caller must be able to edit.
+ * be created in, which the caller must be able to edit. A SQL source is read with
+ * the connection's own login, or with the Console identity when `sqlSourceAccess`
+ * allows it.
  */
 import { NextResponse } from 'next/server';
 import { withSession } from '@/lib/api/route-toolkit';
-import { listSchemas, sqlConfigGate } from '@/lib/azure/sql-objects-client';
+import { listSchemas, listTablesWithAuth, sqlConfigGate } from '@/lib/azure/sql-objects-client';
+import { sqlSourceAccess } from '@/app/api/items/_lib/sql-source-access';
 import { denyWorkspaceEdit, sqlPolicyResponse } from '@/lib/api/sql-refusal';
 
 export const runtime = 'nodejs';
@@ -40,6 +43,16 @@ export const POST = withSession(async (req, { session: s }) => {
     const gate = sqlConfigGate(server);
     if (gate) return NextResponse.json({ ok: false, verified: false, error: `Not configured: ${gate.missing}` }, { status: 200 });
     try {
+      const connectionId = typeof body?.connectionId === 'string' ? body.connectionId.trim() || undefined : undefined;
+      const access = await sqlSourceAccess(s, { server, database, connectionId, itemId: body?.itemId, itemType: 'mirrored-database' });
+      if (access.denied) return access.denied;
+      if (access.auth) {
+        const tables = await listTablesWithAuth(server, database, access.auth);
+        return NextResponse.json({
+          ok: true, verified: true,
+          detail: `Reachable — ${tables.length} table(s) visible on ${server}/${database} with the connection's own login.`,
+        });
+      }
       const schemas = await listSchemas(server, database);
       return NextResponse.json({
         ok: true, verified: true,

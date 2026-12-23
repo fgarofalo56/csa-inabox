@@ -248,18 +248,18 @@ describe('POST /api/items/azure-sql-database/[id]/copilot — authority binding 
   it('403s when the body names a server different from the item’s bound connection', async () => {
     stubAoaiStream(['SELECT 1']);
     const { POST } = await import('@/app/api/items/azure-sql-database/[id]/copilot/route');
-    const r = await POST(postReq({ command: 'explain', server: 'attacker-srv', database: 'd', sql: 'SELECT 1' }), PARAMS);
+    const r = await POST(postReq({ command: 'explain', server: 'other-srv', database: 'd', sql: 'SELECT 1' }), PARAMS);
     expect(r.status).toBe(403);
     const j = await r.json();
     expect(j.code).toBe('server_mismatch');
-    // The attacker's DB is never read.
+    // The other DB is never read.
     expect(executeQueryMock).not.toHaveBeenCalled();
   });
 
   it('403s when the body names a different database than the bound one', async () => {
     stubAoaiStream(['SELECT 1']);
     const { POST } = await import('@/app/api/items/azure-sql-database/[id]/copilot/route');
-    const r = await POST(postReq({ command: 'explain', server: 's', database: 'attacker-db', sql: 'SELECT 1' }), PARAMS);
+    const r = await POST(postReq({ command: 'explain', server: 's', database: 'other-db', sql: 'SELECT 1' }), PARAMS);
     expect(r.status).toBe(403);
     expect((await r.json()).code).toBe('database_mismatch');
     expect(executeQueryMock).not.toHaveBeenCalled();

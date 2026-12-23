@@ -8,6 +8,10 @@
  * server and database an item names elsewhere in its state select a target and
  * permit nothing.
  *
+ * A record is for one database: its exact name and, on a logical server, the
+ * creation date Azure reports. Both are checked at use, so a similar name, or a
+ * database created later under the same name, needs its own record.
+ *
  * Two targets need no record, because the deployment configured them: its own
  * Synapse workspace, and its default Azure SQL database.
  *
@@ -17,19 +21,21 @@
  */
 import { itemsContainer } from '@/lib/azure/cosmos-client';
 import type { WorkspaceItem } from '@/lib/types/workspace';
+import { updateItemState } from './item-state-update';
+import { checkDatabaseIdentity, sameInstant, type SqlDatabaseIdentity } from './sql-database-identity';
 import {
   PLATFORM_DATABASE_REFUSAL,
   SqlHostRefusedError,
   deploymentSynapseHosts,
   isPlatformSqlDatabase,
-  sqlDatabaseKey,
+  sameSqlDatabase,
   sqlHostKey,
 } from './sql-host-policy';
 
-export interface RecordedSqlTarget {
+export interface RecordedSqlTarget extends SqlDatabaseIdentity {
   /** Normalized FQDN. */
   host: string;
-  /** Normalized database name; absent when only the server was connected. */
+  /** The database name as it was given; absent when only the server was connected. */
   database?: string;
   setBy: string;
   setByOid: string;
@@ -57,7 +63,7 @@ export const SQL_CONNECTION_ADMIN_ONLY = {
 
 export interface SqlTargetRefusal {
   status: number;
-  code: 'admin_only' | 'platform_database';
+  code: 'admin_only' | 'platform_database' | 'database_not_ready' | 'database_not_found' | 'server_lookup_failed';
   error: string;
 }
 
@@ -70,11 +76,12 @@ export function sqlTargetRecord(
   server: string,
   database: string | undefined,
   who: { oid: string; upn?: string },
+  identity: SqlDatabaseIdentity = {},
 ): RecordedSqlTarget {
-  const db = (database || '').trim();
   return {
     host: sqlHostKey(server),
-    ...(db ? { database: sqlDatabaseKey(db) } : {}),
+    ...(database ? { database } : {}),
+    ...identity,
     setBy: who.upn || who.oid,
     setByOid: who.oid,
     at: new Date().toISOString(),
@@ -86,22 +93,78 @@ function isDeploymentTarget(host: string, database: string | undefined): boolean
   if (deploymentSynapseHosts().includes(host)) return true;
   const env = process.env;
   const server = env.NEXT_PUBLIC_LOOM_AZURE_SQL_DEFAULT_SERVER || env.LOOM_AZURE_SQL_DEFAULT_SERVER;
-  const db = env.NEXT_PUBLIC_LOOM_AZURE_SQL_DEFAULT_DB || env.LOOM_AZURE_SQL_DEFAULT_DB;
-  return !!server && !!db && !!database && sqlHostKey(server) === host && sqlDatabaseKey(db) === sqlDatabaseKey(database);
+  const db = (env.NEXT_PUBLIC_LOOM_AZURE_SQL_DEFAULT_DB || env.LOOM_AZURE_SQL_DEFAULT_DB || '').trim();
+  return !!server && !!db && !!database && sqlHostKey(server) === host && sameSqlDatabase(host, db, database);
 }
 
 const list = (v: RecordedSqlTarget[] | undefined) => (Array.isArray(v) ? v : []);
+
+/** The records that name this database; `r.database` absent never matches a named one. */
+const naming = (records: RecordedSqlTarget[] | undefined, host: string, database: string) =>
+  list(records).filter((r) => r?.host === host && !!r.database && sameSqlDatabase(host, r.database, database));
+
+const NOT_RECORDED: SqlTargetRefusal = { status: 403, code: 'admin_only', error: SQL_CONNECT_ADMIN_ONLY.reason };
+
+/** How long a database Loom asked Azure to create may be missing before it counts as gone. */
+const CREATE_GRACE_MS = 30 * 60_000;
+
+/** Is the database a record names still the one it was made for? `null` when it is. */
+async function refuseRecord(
+  item: RecordedItem,
+  rec: RecordedSqlTarget,
+  provisioned: boolean,
+): Promise<SqlTargetRefusal | null> {
+  if (!rec.serverId || !(rec.createdAt || rec.provisionId)) return provisioned ? NOT_RECORDED : null;
+  const name = rec.database!;
+  try {
+    const now = await checkDatabaseIdentity(rec, name);
+    if (now.found === 'other') {
+      return {
+        ...NOT_RECORDED,
+        error: `The database '${name}' on ${rec.host} is not the one recorded for this item: its identity in Azure is different. ${NOT_RECORDED.error}`,
+      };
+    }
+    if (now.found === 'absent') {
+      return !rec.createdAt && Date.now() - Date.parse(rec.at) < CREATE_GRACE_MS
+        ? { status: 409, code: 'database_not_ready', error: `Azure does not list '${name}' yet. It was requested recently; try again in a few minutes.` }
+        : { status: 404, code: 'database_not_found', error: `Azure does not list a database named '${name}' on ${rec.host}.` };
+    }
+    if (!rec.createdAt && now.createdAt) await pinCreation(item, rec, now.createdAt);
+    return null;
+  } catch (e: any) {
+    return {
+      status: 503, code: 'server_lookup_failed',
+      error: `Could not check '${name}' with Azure Resource Manager: ${e?.message || String(e)}`,
+    };
+  }
+}
+
+/** From the first use on, a created database is matched on its creation date. */
+async function pinCreation(item: RecordedItem, rec: RecordedSqlTarget, createdAt: string): Promise<void> {
+  if (!item?.id || !item.workspaceId) return;
+  try {
+    await saveSqlBinding({ id: item.id, workspaceId: item.workspaceId, state: item.state }, (b) => ({
+      ...b,
+      provisioned: list(b.provisioned).map((r) => (r.provisionId === rec.provisionId ? { ...r, createdAt } : r)),
+    }));
+  } catch (e: any) {
+    // The tag matched, so the use goes ahead; the next one pins it.
+    console.warn('[sql-connection] creation date not recorded:', e?.message || e);
+  }
+}
+
+type RecordedItem = (Pick<WorkspaceItem, 'state'> & Partial<Pick<WorkspaceItem, 'id' | 'workspaceId'>>) | null | undefined;
 
 /**
  * `null` when the item may use the target. Pass no `database` for an action on
  * the server itself; that needs an admin's connection to the server, and a
  * database Loom created there does not count.
  */
-export function refuseItemSqlTarget(
-  item: Pick<WorkspaceItem, 'state'> | null | undefined,
+export async function refuseItemSqlTarget(
+  item: RecordedItem,
   server: string,
   database?: string,
-): SqlTargetRefusal | null {
+): Promise<SqlTargetRefusal | null> {
   if (database !== undefined && isPlatformSqlDatabase(server, database)) {
     return { status: 403, code: 'platform_database', error: PLATFORM_DATABASE_REFUSAL };
   }
@@ -112,28 +175,59 @@ export function refuseItemSqlTarget(
     if (database === undefined) {
       if (list(connected).some((r) => r?.host === host)) return null;
     } else {
-      const db = sqlDatabaseKey(database);
-      if ([...list(connected), ...list(provisioned)].some((r) => r?.host === host && r.database === db)) return null;
+      let refusal: SqlTargetRefusal | null = null;
+      for (const rec of naming(connected, host, database)) {
+        refusal = await refuseRecord(item, rec, false);
+        if (!refusal) return null;
+      }
+      for (const rec of naming(provisioned, host, database)) {
+        refusal = await refuseRecord(item, rec, true);
+        if (!refusal) return null;
+      }
+      if (refusal) return refusal;
     }
   }
-  return { status: 403, code: 'admin_only', error: SQL_CONNECT_ADMIN_ONLY.reason };
+  return NOT_RECORDED;
 }
 
-/** Write the record, updating `item` too. The caller has authorized the item. */
-export async function saveSqlBinding(item: WorkspaceItem, binding: SqlBinding): Promise<void> {
-  const next: WorkspaceItem = {
-    ...item,
-    state: { ...(item.state || {}), sqlBinding: binding },
-    updatedAt: new Date().toISOString(),
-  };
-  const items = await itemsContainer();
-  await items.item(item.id, item.workspaceId).replace<WorkspaceItem>(next);
+/**
+ * Was a dropped database one of this item's? Its name and the creation date
+ * Azure reports for it must both match a record.
+ */
+export function recordsDroppedDatabase(
+  item: Pick<WorkspaceItem, 'state'>,
+  server: string,
+  dropped: { databaseName: string; creationDate?: string },
+): boolean {
+  const host = sqlHostKey(server);
+  const { connected, provisioned } = readSqlBinding(item);
+  return !!host && !!dropped.creationDate && [...list(connected), ...list(provisioned)].some(
+    (r) => r?.host === host && !!r.database && sameSqlDatabase(host, r.database, dropped.databaseName)
+      && sameInstant(r.createdAt, dropped.creationDate),
+  );
+}
+
+/**
+ * Change the record on the item as it is stored now, updating `item.state` too.
+ * The caller has authorized the item.
+ */
+export async function saveSqlBinding(
+  item: Pick<WorkspaceItem, 'id' | 'workspaceId' | 'state'>,
+  change: (binding: SqlBinding) => SqlBinding,
+): Promise<void> {
+  const next = await updateItemState(item, (state) => ({ ...state, sqlBinding: change(readSqlBinding({ state })) }));
   item.state = next.state;
+}
+
+/** Does a record name exactly this target (a server alone when `database` is absent)? */
+export function isSameTarget(rec: RecordedSqlTarget, host: string, database: string | undefined): boolean {
+  if (rec.host !== host || !rec.database !== !database) return false;
+  return !database || sameSqlDatabase(host, rec.database!, database);
 }
 
 /** The record with one more target; the same target is stored once. */
 export function withTarget(existing: RecordedSqlTarget[] | undefined, added: RecordedSqlTarget): RecordedSqlTarget[] {
-  return [...list(existing).filter((r) => r.host !== added.host || r.database !== added.database), added];
+  return [...list(existing).filter((r) => !isSameTarget(r, added.host, added.database)), added];
 }
 
 /**
@@ -179,7 +273,7 @@ export function connectionNeedsAdmin(conn: ConsoleIdentityConnection): boolean {
   if (!host) return true;
   if (isDeploymentTarget(host, conn.database)) return false;
   const rec = conn.consoleIdentityTarget;
-  return !rec || rec.host !== host || rec.database !== (conn.database ? sqlDatabaseKey(conn.database) : undefined);
+  return !rec || !isSameTarget(rec, host, conn.database || undefined);
 }
 
 /** Throw when a stored connection may not sign in as the Console identity. */

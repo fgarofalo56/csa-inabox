@@ -13,6 +13,10 @@ const h = vi.hoisted(() => ({
   hosts: [] as string[],
   incomplete: '',
   listed: [] as string[],
+  workspaces: new Map<string, string[]>(),
+  workspaceError: '',
+  read: [] as string[],
+  attached: null as any,
 }));
 
 vi.mock('@azure/identity', () => {
@@ -44,19 +48,22 @@ vi.mock('mssql', async () => {
 });
 vi.mock('../sql-host-inventory', () => ({
   listSqlHosts: async (sub: string) => { h.listed.push(sub); return { hosts: h.hosts, incomplete: h.incomplete }; },
+  readSynapseHosts: async (id: string) => { h.read.push(id); return { hosts: h.workspaces.get(id) ?? [], incomplete: h.workspaceError }; },
 }));
+vi.mock('../attached-services-store', () => ({ resolveAttachedService: async () => h.attached }));
 
 import {
-  PLATFORM_DATABASE_REFUSAL, admitSqlHost, hostsPlatformDatabase, isPlatformSqlDatabase, normalizeSqlHost, resetSqlHostCache,
+  PLATFORM_DATABASE_REFUSAL, admitSqlHost, hostsPlatformDatabase, isPlatformSqlDatabase, normalizeSqlHost, resetSqlHostCache, sameSqlDatabase,
 } from '../sql-host-policy';
 import { executeParameterized, executeParameterizedWithAuth, executeQuery, executeQueryBatch } from '../azure-sql-client';
-import { executeQuery as synapseQuery, executeQueryAsUser, dedicatedTarget } from '../synapse-sql-client';
+import { runSqlLabQuery } from '../duckdb-client';
+import { executeQuery as synapseQuery, executeQueryAsUser, dedicatedTarget, dedicatedTargetResolved } from '../synapse-sql-client';
 import { tsql } from '@/lib/sql/trusted-sql';
 
 const ENV = [
   'LOOM_SUBSCRIPTION_ID', 'LOOM_SQL_AUTHORIZED_SUBSCRIPTIONS', 'LOOM_AZURE_SQL_DEFAULT_SERVER', 'NEXT_PUBLIC_LOOM_AZURE_SQL_DEFAULT_SERVER',
   'LOOM_WAREHOUSE_SERVER', 'LOOM_SYNAPSE_WORKSPACE', 'LOOM_SYNAPSE_DEDICATED_POOL', 'LOOM_AZURE_SQL_HOST_SUFFIX', 'LOOM_SYNAPSE_HOST_SUFFIX',
-  'LOOM_COPYJOB_CONTROL_SQL_SERVER', 'LOOM_COPYJOB_CONTROL_SQL_DB', 'LOOM_PLAN_BACKING_SQL_SERVER', 'LOOM_PLAN_BACKING_SQL_DATABASE',
+  'LOOM_DUCKDB_URL', 'LOOM_COPYJOB_CONTROL_SQL_SERVER', 'LOOM_COPYJOB_CONTROL_SQL_DB', 'LOOM_PLAN_BACKING_SQL_SERVER', 'LOOM_PLAN_BACKING_SQL_DATABASE',
 ];
 const saved = Object.fromEntries(ENV.map((k) => [k, process.env[k]]));
 const MINE = 'mine.database.windows.net';
@@ -75,6 +82,7 @@ beforeEach(() => {
   });
   h.tokens.length = 0; h.pools.length = 0; h.queries.length = 0; h.listed.length = 0;
   h.hosts = [MINE]; h.incomplete = '';
+  h.workspaces.clear(); h.workspaceError = ''; h.read.length = 0; h.attached = null;
   resetSqlHostCache();
 });
 afterEach(() => {
@@ -235,5 +243,71 @@ describe('Synapse client', () => {
     await synapseQuery({ ...dedicatedTarget(), cacheKey: 'same-key' }, 'SELECT 1');
     await synapseQuery({ ...target(MINE), cacheKey: 'same-key' }, 'SELECT 1');
     expect(h.pools.map((p) => p.server)).toEqual(['loomsyn.sql.azuresynapse.net', MINE]);
+  });
+});
+
+describe('an attached Synapse workspace', () => {
+  const ID = '/subscriptions/s/resourceGroups/r/providers/Microsoft.Synapse/workspaces/theirs';
+  const DED = 'theirs.sql.azuresynapse.net';
+  const OD = 'theirs-ondemand.sql.azuresynapse.net';
+  const attach = (extra: any = {}) => {
+    h.attached = { armResourceId: ID, displayName: 'x', origin: 'day2-attach', validation: { reachability: 'reachable' }, ...extra };
+  };
+  // The DuckDB query path (Synapse Serverless when DuckDB is not deployed), and the policy reconcile path.
+  const PATHS: Array<[string, string, () => Promise<unknown>]> = [
+    ['SQL Lab', OD, () => runSqlLabQuery('SELECT 1', { tenantId: 't' })],
+    ['dedicated', DED, async () => synapseQuery(await dedicatedTargetResolved('t'), 'SELECT 1')],
+  ];
+
+  it.each(PATHS)('%s connects once Azure confirms that resource id', async (_n, host, go) => {
+    attach(); h.workspaces.set(ID, [DED, OD]);
+    await go();
+    expect(h.read).toEqual([ID]);
+    expect(h.pools.map((p) => p.server)).toEqual([host]);
+  });
+
+  // Breaks if an attached target skips the confirmation.
+  it.each(PATHS)('%s sends nothing when Azure does not list it, or cannot say', async (_n, _h, go) => {
+    attach();
+    await refused(go(), 403);
+    h.workspaces.set(ID, ['another.sql.azuresynapse.net']);
+    await refused(go(), 403);
+    h.workspaces.clear(); h.workspaceError = 'reading the workspace returned HTTP 403';
+    await expect(go()).rejects.toMatchObject({ status: 503, message: expect.stringContaining('HTTP 403') });
+    nothingSent();
+  });
+
+  // Breaks if a workspace that could not be read when it was attached is used later.
+  it.each(PATHS)('%s sends nothing to one that was not confirmed when it was attached', async (_n, _h, go) => {
+    h.workspaces.set(ID, [DED, OD]);
+    for (const validation of [{ reachability: 'unknown' }, { reachability: 'blocked' }, undefined]) {
+      attach({ validation });
+      await expect(go()).rejects.toMatchObject({ status: 403, message: expect.stringContaining('attach it again') });
+    }
+    expect(h.read).toEqual([]);
+    nothingSent();
+  });
+
+  it('one the deployment seeded is confirmed by its id too; a seed with only a name uses the deployment workspace', async () => {
+    const seeded = ID.replace('theirs', 'seeded');
+    attach({ armResourceId: seeded, origin: 'day0-byo', validation: undefined });
+    h.workspaces.set(seeded, ['seeded-ondemand.sql.azuresynapse.net']);
+    await PATHS[0][2]();
+    h.attached = { armResourceId: 'byo:synapse:theirs', displayName: 'theirs', origin: 'day0-byo' };
+    await PATHS[0][2]();
+    expect(h.pools.map((p) => p.server)).toEqual(['seeded-ondemand.sql.azuresynapse.net', 'loomsyn-ondemand.sql.azuresynapse.net']);
+  });
+});
+
+describe('sameSqlDatabase', () => {
+  it('ignores ASCII case on a logical server only', () => {
+    expect(sameSqlDatabase(MINE, 'Finance', 'fINANCE')).toBe(true);
+    expect(sameSqlDatabase('mi.abc123.database.windows.net', 'Finance', 'finance')).toBe(false);
+    expect(sameSqlDatabase('loomsyn.sql.azuresynapse.net', 'Finance', 'finance')).toBe(false);
+    expect(sameSqlDatabase('mi.abc123.database.windows.net', 'Finance', 'Finance')).toBe(true);
+  });
+  // Each pair shares one platform key; none may share a record. 'K' is the Kelvin sign.
+  it.each([['fin ance', 'finance'], ['finance ', 'finance'], ['"a"', 'a'], ['[a]', 'a'], ['é', 'e'], ['É', 'é'], ['\u212a', 'k'], ['', 'master']])('keeps %j and %j apart', (a, b) => {
+    expect(sameSqlDatabase(MINE, a, b)).toBe(false);
   });
 });

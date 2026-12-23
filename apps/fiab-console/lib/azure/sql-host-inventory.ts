@@ -57,6 +57,28 @@ async function listType(subscriptionId: string, type: HostType, token: string): 
   return { hosts, incomplete: '' };
 }
 
+const SYNAPSE_ID_RE =
+  /^\/subscriptions\/[0-9a-z-]+\/resourceGroups\/[^/?#%]+\/providers\/Microsoft\.Synapse\/workspaces\/[0-9a-z-]+$/i;
+
+/** The SQL endpoints of one Synapse workspace. A workspace that does not exist has none. */
+export async function readSynapseHosts(resourceId: string): Promise<SqlHostListing> {
+  if (!SYNAPSE_ID_RE.test(resourceId)) return { hosts: [], incomplete: 'its resource id is not a Synapse workspace id' };
+  try {
+    const token = await uamiArmCredential().getToken(armScope());
+    if (!token?.token) return { hosts: [], incomplete: 'no Azure Resource Manager token was issued' };
+    const res: Response = await armCountedFetch(`${armBase()}${resourceId}?api-version=2021-06-01`, {
+      headers: { authorization: `Bearer ${token.token}`, accept: 'application/json' },
+      cache: 'no-store',
+    });
+    if (res.status === 404) return { hosts: [], incomplete: '' };
+    if (!res.ok) return { hosts: [], incomplete: `reading the workspace returned HTTP ${res.status}` };
+    const e = ((await res.json()) as { properties?: Record<string, any> }).properties?.connectivityEndpoints;
+    return { hosts: [e?.sql, e?.sqlOnDemand].filter((h): h is string => typeof h === 'string' && !!h), incomplete: '' };
+  } catch (e) {
+    return { hosts: [], incomplete: `reading the workspace failed (${e instanceof Error ? e.message : String(e)})` };
+  }
+}
+
 /** Every SQL host in the subscription. A failure is reported in `incomplete`, never as an empty list. */
 export async function listSqlHosts(subscriptionId: string): Promise<SqlHostListing> {
   const token = await uamiArmCredential().getToken(armScope());

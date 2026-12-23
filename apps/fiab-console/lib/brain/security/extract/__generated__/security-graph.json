@@ -16008,6 +16008,68 @@
           }
         },
         {
+          "id": "sec:authorizer:apps/fiab-console/app/api/items/azure-sql-database/[id]/restore/route.ts#GET",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "GET /api/items/azure-sql-database/[id]/restore",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "GET /api/items/azure-sql-database/[id]/restore",
+            "params": [
+              "id"
+            ],
+            "resourceScoped": true,
+            "callerNamedResourceInputs": [
+              "id"
+            ],
+            "allowPaths": [
+              {
+                "id": "get:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
+          }
+        },
+        {
+          "id": "sec:authorizer:apps/fiab-console/app/api/items/azure-sql-database/[id]/restore/route.ts#POST",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "POST /api/items/azure-sql-database/[id]/restore",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "POST /api/items/azure-sql-database/[id]/restore",
+            "params": [
+              "id"
+            ],
+            "resourceScoped": true,
+            "callerNamedResourceInputs": [
+              "id"
+            ],
+            "allowPaths": [
+              {
+                "id": "post:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
+          }
+        },
+        {
           "id": "sec:verdict-call:apps/fiab-console/app/api/items/batch-pool/jobs/route.ts#GET:denyIfNoDlzAccess:3",
           "kind": "verdict-call",
           "provenance": "declared",
@@ -17351,8 +17413,8 @@
             "callSite": "POST /api/items/mirrored-database/[id]/lifecycle:7",
             "symbol": "authorizeItemWorkspace",
             "returnsVerdictUnion": true,
-            "pathsToPrivilegedSink": 3,
-            "pathsConsumingAsRefusal": 3,
+            "pathsToPrivilegedSink": 1,
+            "pathsConsumingAsRefusal": 1,
             "consumption": "returned",
             "allowlisted": false,
             "allowlistPremiseTested": false,
@@ -17541,8 +17603,8 @@
             "callSite": "POST /api/items/mirrored-database/[id]/state:7",
             "symbol": "authorizeItemWorkspace",
             "returnsVerdictUnion": true,
-            "pathsToPrivilegedSink": 3,
-            "pathsConsumingAsRefusal": 3,
+            "pathsToPrivilegedSink": 1,
+            "pathsConsumingAsRefusal": 1,
             "consumption": "returned",
             "allowlisted": false,
             "allowlistPremiseTested": false,
@@ -56677,6 +56739,16 @@
         {
           "nodeId": "sec:verdict-call:apps/fiab-console/app/api/items/azure-sql-database/[id]/aad-admin/route.ts#PUT:requireTenantAdmin:4",
           "codeModuleId": "code:apps/fiab-console/app/api/items/azure-sql-database/[id]/aad-admin/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/items/azure-sql-database/[id]/restore/route.ts#GET",
+          "codeModuleId": "code:apps/fiab-console/app/api/items/azure-sql-database/[id]/restore/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/items/azure-sql-database/[id]/restore/route.ts#POST",
+          "codeModuleId": "code:apps/fiab-console/app/api/items/azure-sql-database/[id]/restore/route.ts",
           "deployedAs": "loom-console"
         },
         {

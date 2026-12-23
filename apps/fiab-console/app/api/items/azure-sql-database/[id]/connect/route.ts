@@ -61,7 +61,7 @@ export const POST = withSession<{ id: string }>(async (req, { session, params })
   // tenant admin (`/api/items/[type]/[id]/sql-connection`). Selecting only a
   // server is saved as before: it permits nothing.
   if (family !== 'postgres' && database) {
-    const denied = denyItemSqlTarget(session, item, server, database);
+    const denied = await denyItemSqlTarget(session, item, server, database);
     if (denied) return denied;
   }
 

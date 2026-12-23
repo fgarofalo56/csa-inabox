@@ -693,7 +693,7 @@ describe('POST /azure-sql-database/[id]/query (multi-result-set shape)', () => {
   it('403s a body that names a DIFFERENT server — the body can only trigger a rejection', async () => {
     (getSession as any).mockReturnValue(session);
     (loadOwnedItem as any).mockResolvedValue(boundItem);
-    const res = await sqlQueryPOST(bodyReq('http://x/', { server: 'attacker', database: 'd', sql: 'SELECT 1' }), ctx('i1'));
+    const res = await sqlQueryPOST(bodyReq('http://x/', { server: 'other', database: 'd', sql: 'SELECT 1' }), ctx('i1'));
     expect(res.status).toBe(403);
     expect(executeQueryBatch).not.toHaveBeenCalled();
   });

@@ -328,7 +328,7 @@ export function MirroredDatabaseEditor({ item, id }: Props) {
     try {
       const r = await clientFetch('/api/items/mirrored-database/verify', {
         method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ workspaceId, sourceType: sc.sourceType, server: sc.server, database: sc.database }),
+        body: JSON.stringify({ workspaceId, sourceType: sc.sourceType, server: sc.server, database: sc.database, connectionId: sc.connectionId || undefined, itemId: mirrorId || undefined }),
       });
       const j = await r.json();
       if (j.ok && j.verified) setTestMsg({ intent: 'success', text: j.detail });
@@ -336,7 +336,7 @@ export function MirroredDatabaseEditor({ item, id }: Props) {
       else setTestMsg({ intent: 'error', text: j.hint ? `${j.error} — ${j.hint}` : (j.error || 'verification failed') });
     } catch (e: any) { setTestMsg({ intent: 'error', text: e?.message || String(e) }); }
     finally { setTesting(false); }
-  }, [detail, workspaceId]);
+  }, [detail, workspaceId, mirrorId]);
 
   const del = useCallback(async () => {
     if (!workspaceId || !mirrorId) return;

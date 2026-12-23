@@ -6,7 +6,7 @@ vi.mock('@/lib/azure/arm-counted-fetch', () => ({ armCountedFetch: h.fetch }));
 vi.mock('@/lib/azure/arm-credential', () => ({ uamiArmCredential: () => ({ getToken: h.token }) }));
 
 import { armBase } from '../cloud-endpoints';
-import { listSqlHosts } from '../sql-host-inventory';
+import { listSqlHosts, readSynapseHosts } from '../sql-host-inventory';
 
 const ok = (body: unknown) => ({ ok: true, status: 200, json: async () => body });
 const server = (fqdn: string) => ({ properties: { fullyQualifiedDomainName: fqdn } });
@@ -63,5 +63,27 @@ describe('listSqlHosts', () => {
   it('stops a listing that never ends, and says it was cut short', async () => {
     h.fetch.mockImplementation(async (url: string) => ok({ value: [], nextLink: url }));
     expect((await listSqlHosts('sub')).incomplete).toContain('cut short');
+  });
+});
+
+describe('readSynapseHosts', () => {
+  const ID = '/subscriptions/s/resourceGroups/r g/providers/Microsoft.Synapse/workspaces/ws';
+  it('reads that workspace and returns its endpoints', async () => {
+    h.fetch.mockResolvedValue(ok({ properties: { connectivityEndpoints: { sql: 'a', sqlOnDemand: 'b', dev: 'c' } } }));
+    expect(await readSynapseHosts(ID)).toEqual({ hosts: ['a', 'b'], incomplete: '' });
+    expect(h.fetch.mock.calls[0][0]).toBe(`${armBase()}${ID}?api-version=2021-06-01`);
+  });
+  // Breaks if a caller-shaped id can reach another ARM path.
+  it.each(['', 'byo:synapse:ws', `${ID}/../x`, `${ID}?a=1`, '/subscriptions/s/resourceGroups/r/providers/Microsoft.Sql/servers/ws'])('does not call ARM for %j', async (id) => {
+    expect(await readSynapseHosts(id)).toMatchObject({ hosts: [], incomplete: expect.stringContaining('not a Synapse workspace id') });
+    expect(h.fetch).not.toHaveBeenCalled();
+  });
+  it('tells a missing workspace from a failed read', async () => {
+    h.fetch.mockResolvedValue({ ok: false, status: 404 });
+    expect(await readSynapseHosts(ID)).toEqual({ hosts: [], incomplete: '' });
+    h.fetch.mockResolvedValue({ ok: false, status: 403 });
+    expect((await readSynapseHosts(ID)).incomplete).toContain('403');
+    h.fetch.mockRejectedValue(new Error('socket'));
+    expect((await readSynapseHosts(ID)).incomplete).toContain('socket');
   });
 });

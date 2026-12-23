@@ -35,13 +35,21 @@ the existing `azure-sql-client.ts` already uses
 DefaultAzureCredential)`). The Loom UAMI must be a **Microsoft Entra admin** on
 the SQL server (or a DB user with `VIEW DEFINITION` + `ALTER`).
 
-The target **connection is item-scoped** (mirrors the ADX navigator): the BFF
-resolves `{ server, database }` from the **Fabric SqlDatabase** GET
-(`properties.connectionString`/`serverFqdn` + `properties.databaseName`) via
-`getFabricSqlDatabaseConnection(workspaceId, id)`, using `?workspaceId=&id=`
-from the navigator. The item is required, and it needs a record of the database
-(see "Access" in [azure-sql-database](azure-sql-database.md)). When no item
-connection resolves it falls back to the
+The target **connection is item-scoped** (mirrors the ADX navigator), and
+`?id=` is required. There are two kinds of item:
+
+- A **Loom SQL item** uses its own connection, or the `?server=&database=` the
+  editor selected, and needs a record of that database (see "Access" in
+  [azure-sql-database](azure-sql-database.md)).
+- A **Fabric SQL database** (opt-in: the Loom workspace is bound to a Fabric
+  workspace) takes the caller's access to `?workspaceId=`. The BFF reads
+  `{ server, database }` from the Fabric SqlDatabase GET
+  (`properties.serverFqdn`/`connectionString` + `properties.databaseName`) via
+  `getFabricSqlDatabaseConnection(workspaceId, id)` and connects to exactly that
+  host and database. The host must end in `.database.fabric.microsoft.com`; a
+  server in the request is ignored.
+
+When neither resolves a connection it falls back to the
 `NEXT_PUBLIC_LOOM_AZURE_SQL_DEFAULT_SERVER` / `…_DEFAULT_DB` env defaults
 (standalone/dev); when neither yields a server the routes 503 with
 `{ code: "not_configured", missing }` and the tree shows one honest MessageBar.

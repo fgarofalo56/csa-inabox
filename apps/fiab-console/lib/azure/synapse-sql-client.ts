@@ -16,7 +16,7 @@ import { workspaceScopedCredential } from '@/lib/azure/workspace-credential-fact
 import sql from 'mssql';
 import { getSqlSuffix, synapseSqlSuffix } from './cloud-endpoints';
 import { escapeSqlLiteral } from '@/lib/sql/quoting';
-import { admitSqlHost } from './sql-host-policy';
+import { admitSqlHost, type AttachedWorkspace } from './sql-host-policy';
 
 /**
  * TDS AAD token scope — cloud-portable. The SQL audience host differs per
@@ -51,7 +51,7 @@ export interface SynapseTarget {
   /** Connection-pool cache key. */
   cacheKey: string;
   /** Set only for the workspace an administrator attached to the landing zone. */
-  attached?: true;
+  attached?: AttachedWorkspace;
 }
 
 /** The checked host, resolved before a token or an open pool is used. */
@@ -115,11 +115,11 @@ export async function serverlessTargetResolved(
 ): Promise<SynapseTarget> {
   const database = opts?.database ?? 'master';
   try {
-    const { resolveSynapseWorkspaceName } = await import('./attached-target-resolver');
-    const ws = await resolveSynapseWorkspaceName(tenantId, opts?.landingZoneId);
+    const { resolveSynapseWorkspace } = await import('./attached-target-resolver');
+    const ws = await resolveSynapseWorkspace(tenantId, opts?.landingZoneId);
     if (ws) {
       const suffix = getSynapseSqlSuffix();
-      return { server: `${ws}-ondemand.${suffix}`, database, cacheKey: `serverless:${ws}:${database}`, attached: true };
+      return { server: `${ws.name}-ondemand.${suffix}`, database, cacheKey: `serverless:${ws.name}:${database}`, attached: ws };
     }
   } catch { /* fall back to env */ }
   return serverlessTarget(database);
@@ -131,12 +131,12 @@ export async function dedicatedTargetResolved(
   opts?: { landingZoneId?: string },
 ): Promise<SynapseTarget> {
   try {
-    const { resolveSynapseWorkspaceName } = await import('./attached-target-resolver');
-    const ws = await resolveSynapseWorkspaceName(tenantId, opts?.landingZoneId);
+    const { resolveSynapseWorkspace } = await import('./attached-target-resolver');
+    const ws = await resolveSynapseWorkspace(tenantId, opts?.landingZoneId);
     if (ws) {
       const pool = required('LOOM_SYNAPSE_DEDICATED_POOL');
       const suffix = getSynapseSqlSuffix();
-      return { server: `${ws}.${suffix}`, database: pool, cacheKey: `dedicated:${ws}:${pool}`, attached: true };
+      return { server: `${ws.name}.${suffix}`, database: pool, cacheKey: `dedicated:${ws.name}:${pool}`, attached: ws };
     }
   } catch { /* fall back to env */ }
   return dedicatedTarget();

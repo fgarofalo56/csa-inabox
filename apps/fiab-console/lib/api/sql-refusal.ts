@@ -14,7 +14,6 @@ import {
   type ConsoleIdentityConnection,
   type SqlTargetRefusal,
 } from '@/lib/azure/sql-connection-record';
-import type { WorkspaceItem } from '@/lib/types/workspace';
 
 export function sqlTargetRefused(
   session: SessionPayload,
@@ -29,13 +28,13 @@ export function sqlTargetRefused(
 }
 
 /** `null` when the item may use the target, else the response to return. */
-export function denyItemSqlTarget(
+export async function denyItemSqlTarget(
   session: SessionPayload,
-  item: Pick<WorkspaceItem, 'state'> | null | undefined,
+  item: Parameters<typeof refuseItemSqlTarget>[0],
   server: string,
   database?: string,
-): NextResponse | null {
-  const refusal = refuseItemSqlTarget(item, server, database);
+): Promise<NextResponse | null> {
+  const refusal = await refuseItemSqlTarget(item, server, database);
   return refusal ? sqlTargetRefused(session, refusal, { server, ...(database ? { database } : {}) }) : null;
 }
 

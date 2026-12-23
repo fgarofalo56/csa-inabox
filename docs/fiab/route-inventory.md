@@ -16,8 +16,8 @@ verdict is DERIVED, not name-matched — see "How the owner column is decided".
 | Total routes | 1752 |
 | Public (no session) | 61 |
 | Session-only | 578 |
-| Owner-scoped | 706 |
-| Admin | 407 |
+| Owner-scoped | 705 |
+| Admin | 408 |
 | Unknown (generator fails) | 0 |
 | Gated (backend config) | 507 |
 | Areas | 122 |
@@ -1301,7 +1301,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `items/azure-sql-database/[id]/query/cancel/route.ts` | POST | session-only |  | Cosmos |
 | `items/azure-sql-database/[id]/query/route.ts` | POST | owner-scoped |  | ARM, Azure SQL, Cosmos, Microsoft Graph, PostgreSQL, Synapse, Synapse SQL |
 | `items/azure-sql-database/[id]/replication/route.ts` | POST | owner-scoped |  | ARM, Azure SQL, Cosmos, Microsoft Graph, PostgreSQL, Synapse SQL |
-| `items/azure-sql-database/[id]/restore/route.ts` | GET POST | owner-scoped |  | ARM, Azure SQL, Cosmos, Microsoft Graph, PostgreSQL, Synapse SQL |
+| `items/azure-sql-database/[id]/restore/route.ts` | GET POST | admin |  | ARM, Azure SQL, Cosmos, Microsoft Graph, PostgreSQL, Synapse SQL |
 | `items/azure-sql-database/[id]/scale/route.ts` | POST | owner-scoped |  | ARM, Azure SQL, Cosmos, Microsoft Graph, PostgreSQL, Synapse SQL |
 | `items/azure-sql-database/[id]/search-management/route.ts` | GET POST | owner-scoped |  | ARM, Azure SQL, Cosmos, Microsoft Graph, PostgreSQL, Synapse, Synapse SQL |
 | `items/azure-sql-database/[id]/share/route.ts` | GET POST DELETE | owner-scoped |  | ARM, Azure RBAC, Azure SQL, Cosmos, Microsoft Graph, PostgreSQL, Synapse SQL |
@@ -2613,7 +2613,7 @@ silently downgrading the route.
 
 ## Backend signals (derived)
 
-489 module(s) ORIGINATE a backend label — the derivation read an
+490 module(s) ORIGINATE a backend label — the derivation read an
 Azure identifier out of them. Every other route/module below inherits through the
 call graph. Nothing in this section is a Loom module name someone typed: the
 modules are derived, and only the Microsoft-owned identifier vocabulary is seeded.
@@ -3126,6 +3126,7 @@ caps the NUMBER of cuts at three; it does not bound what one cut can hide.
 | `apps/fiab-console/lib/azure/spark-pool-resolver.ts` | Synapse |
 | `apps/fiab-console/lib/azure/sql-explicit-auth.ts` | Azure SQL |
 | `apps/fiab-console/lib/azure/sql-host-inventory.ts` | Azure SQL, Synapse |
+| `apps/fiab-console/lib/azure/sql-host-policy.ts` | Fabric |
 | `apps/fiab-console/lib/azure/storage-discovery.ts` | Azure Storage |
 | `apps/fiab-console/lib/azure/storage-user-token-store.ts` | Azure Storage |
 | `apps/fiab-console/lib/azure/stream-analytics-client.ts` | ADX, Azure SQL, Azure Storage, Event Hubs, IoT Hub, PostgreSQL, Service Bus, Stream Analytics |

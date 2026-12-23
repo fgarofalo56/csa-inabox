@@ -71,6 +71,15 @@ async function armToken(): Promise<string> {
 }
 
 async function armRequest<T = any>(path: string, init: RequestInit = {}): Promise<T> {
+  return (await armCall<T>(path, init)).json;
+}
+
+/** Did a create PUT make a new database? ARM answers 200, or names an update, when it changed an existing one. */
+function madeNew(status: number, json: any): boolean {
+  return status !== 200 && !/^(update|upgrade|alter)/i.test(String(json?.operation ?? ''));
+}
+
+async function armCall<T = any>(path: string, init: RequestInit = {}): Promise<{ status: number; json: T }> {
   const token = await armToken();
   const url = `${arm()}${path}`;
   const res = await armCountedFetch(url, {
@@ -90,7 +99,7 @@ async function armRequest<T = any>(path: string, init: RequestInit = {}): Promis
     const msg = (json?.error?.message || text || 'ARM call failed').toString();
     throw new AzureSqlError(msg, res.status, json || text);
   }
-  return json as T;
+  return { status: res.status, json: json as T };
 }
 
 // ============================================================
@@ -140,6 +149,9 @@ export interface AzureSqlDatabase {
   autoPauseDelay?: number;
   /** Serverless minimum vCores. GP serverless only. */
   minCapacity?: number;
+  /** When this database was created; a later one with the same name has another date. */
+  creationDate?: string;
+  tags?: Record<string, string>;
 }
 
 export async function listDatabases(serverIdOrName: string): Promise<AzureSqlDatabase[]> {
@@ -181,6 +193,8 @@ export async function getDatabase(serverIdOrName: string, dbName: string): Promi
     zoneRedundant: res.properties?.zoneRedundant,
     autoPauseDelay: res.properties?.autoPauseDelay,
     minCapacity: res.properties?.minCapacity,
+    creationDate: res.properties?.creationDate,
+    tags: res.tags,
   };
 }
 
@@ -238,6 +252,8 @@ export interface CreateDatabaseSpec {
    *  Use listDbMaintenanceConfigs() to discover valid IDs for the server's
    *  region. Only honored on vCore tiers (GP, BC, HS). */
   maintenanceConfigurationId?: string;
+  /** Tags for the new database. */
+  tags?: Record<string, string>;
 }
 
 export interface MaintenanceConfig {
@@ -282,7 +298,7 @@ export async function listDbMaintenanceConfigs(location: string): Promise<Mainte
 
 export async function createDatabase(
   spec: CreateDatabaseSpec,
-): Promise<{ ok: true; id: string; status?: string } | { ok: false; error: string; status: number }> {
+): Promise<{ ok: true; id: string; serverId: string; created: boolean; status?: string } | { ok: false; error: string; status: number }> {
   if (!spec.server || !spec.name) {
     return { ok: false, error: 'server and name are required', status: 400 };
   }
@@ -295,9 +311,10 @@ export async function createDatabase(
       location = servers.find((s) => s.id === scope || s.name === spec.server)?.location;
     }
     if (!location) return { ok: false, error: 'location could not be resolved for the target server', status: 400 };
-    const path = `${scope}/databases/${encodeURIComponent(spec.name)}?api-version=${SQL_API_VERSION}`;
+    const id = `${scope}/databases/${encodeURIComponent(spec.name)}`;
     const body: any = {
       location,
+      ...(spec.tags ? { tags: spec.tags } : {}),
       properties: {
         ...(spec.sampleName ? { sampleName: spec.sampleName } : {}),
         ...(typeof spec.zoneRedundant === 'boolean' ? { zoneRedundant: spec.zoneRedundant } : {}),
@@ -312,8 +329,8 @@ export async function createDatabase(
       },
       ...(spec.skuName ? { sku: { name: spec.skuName, ...(spec.tier ? { tier: spec.tier } : {}) } } : {}),
     };
-    const res = await armRequest<any>(path, { method: 'PUT', body: JSON.stringify(body) });
-    return { ok: true, id: res?.id || path, status: res?.properties?.status };
+    const { status, json } = await armCall<any>(`${id}?api-version=${SQL_API_VERSION}`, { method: 'PUT', body: JSON.stringify(body) });
+    return { ok: true, id: json?.id || id, serverId: scope, created: madeNew(status, json), status: json?.properties?.status };
   } catch (e: any) {
     const status = e instanceof AzureSqlError ? e.status : 502;
     return { ok: false, error: e?.message || String(e), status };
@@ -1213,10 +1230,15 @@ export interface StartRestoreSpec {
   /** Deletion date of the dropped source (required with the original db's
    *  resource id; ignored when restorableDroppedDatabaseId is the dropped id). */
   sourceDatabaseDeletionDate?: string;
+  /** Tags for the new database. */
+  tags?: Record<string, string>;
 }
 
 export interface StartRestoreResult {
   ok: boolean;
+  /** ARM id of the server, and whether ARM made a new database. */
+  serverId?: string;
+  created?: boolean;
   /** ARM id of the new (target) database being created. */
   targetDatabaseId?: string;
   /** Azure-AsyncOperation URL to poll for LRO completion (server re-fetches it). */
@@ -1269,7 +1291,7 @@ export async function startPointInTimeRestore(spec: StartRestoreSpec): Promise<S
         'content-type': 'application/json',
         accept: 'application/json',
       },
-      body: JSON.stringify({ ...(location ? { location } : {}), properties }),
+      body: JSON.stringify({ ...(location ? { location } : {}), ...(spec.tags ? { tags: spec.tags } : {}), properties }),
       cache: 'no-store',
     });
     if (!res.ok && res.status !== 202 && res.status !== 201 && res.status !== 200) {
@@ -1279,9 +1301,12 @@ export async function startPointInTimeRestore(spec: StartRestoreSpec): Promise<S
       const msg = (errJson?.error?.message || errText || `Restore PUT failed (HTTP ${res.status})`).toString();
       return { ok: false, error: msg, errorStatus: res.status };
     }
+    const made = await res.json().catch(() => null);
     const asyncOperationUrl = res.headers.get('azure-asyncoperation') || res.headers.get('location') || undefined;
     return {
       ok: true,
+      serverId: scope,
+      created: madeNew(res.status, made),
       targetDatabaseId: `${scope}/databases/${spec.targetDatabase}`,
       asyncOperationUrl: asyncOperationUrl || undefined,
       status: 'InProgress',

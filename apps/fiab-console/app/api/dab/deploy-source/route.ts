@@ -30,6 +30,7 @@
  * role / resource to provision. We never claim a registration we didn't wire.
  */
 
+import { randomUUID } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { withTenantAdmin } from '@/lib/api/route-toolkit';
 import { jerr, loadOwnedItem } from '../../items/_lib/item-crud';
@@ -38,7 +39,8 @@ import {
   listServers, createDatabase, getAadAdmin, getDatabase, type AadAdmin,
 } from '@/lib/azure/azure-sql-client';
 import { PLATFORM_DATABASE_REFUSAL, isPlatformSqlDatabase, sqlHostKey } from '@/lib/azure/sql-host-policy';
-import { readSqlBinding, saveSqlBinding, sqlTargetRecord, withTarget } from '@/lib/azure/sql-connection-record';
+import { SQL_PROVISION_TAG } from '@/lib/azure/sql-database-identity';
+import { saveSqlBinding, sqlTargetRecord, withTarget } from '@/lib/azure/sql-connection-record';
 import {
   isPurviewConfigured, getPurviewAccountName, registerDataSource,
 } from '@/lib/azure/purview-client';
@@ -209,6 +211,7 @@ export const POST = withTenantAdmin(async (req: NextRequest, { session }) => {
 
   // 1) Create the database (real ARM PUT). Default to a serverless GP SKU +
   //    an optional AdventureWorksLT sample so the new source has objects.
+  const provisionId = randomUUID();
   const created = await createDatabase({
     server,
     name,
@@ -216,23 +219,27 @@ export const POST = withTenantAdmin(async (req: NextRequest, { session }) => {
     skuName: body.skuName || 'GP_S_Gen5_1',
     tier: body.skuName ? undefined : 'GeneralPurpose',
     sampleName: body.sampleName,
+    tags: { [SQL_PROVISION_TAG]: provisionId },
   });
   if (!created.ok) {
     return NextResponse.json({ ok: false, error: `Database create failed: ${created.error}`, server }, { status: created.status || 502 });
   }
+  if (!created.created) {
+    return NextResponse.json(
+      { ok: false, code: 'database_exists', error: `'${name}' was created by another request at the same time, so nothing else was done here. Azure applied these settings to it; check them.` },
+      { status: 409 },
+    );
+  }
   steps.push({ step: 'create-database', state: 'done', detail: `Created database '${name}' on ${serverFqdn}.` });
 
   if (item) {
-    const binding = readSqlBinding(item);
-    await saveSqlBinding(item, {
-      ...binding,
-      provisioned: withTarget(binding.provisioned, sqlTargetRecord(serverFqdn, name, session.claims)),
-    });
+    const target = sqlTargetRecord(serverFqdn, name, session.claims, { serverId: created.serverId, provisionId });
+    await saveSqlBinding(item, (b) => ({ ...b, provisioned: withTarget(b.provisioned, target) }));
     steps.push({ step: 'connect-item', state: 'done', detail: `This Data API can use '${name}'.` });
   }
 
   // 2) The server's Entra admin: set when there is none, otherwise kept.
-  steps.push(await applyServerAdmin(server, existingAdmin, adminGroupSid
+  steps.push(await applyServerAdmin(server, adminGroupSid
     ? { login: body.adminGroupName || 'sql-admins', sid: adminGroupSid, tenantId: process.env.AZURE_TENANT_ID }
     : { login: session.claims.upn || session.claims.name || session.claims.oid, sid: session.claims.oid, tenantId: process.env.AZURE_TENANT_ID }));
 

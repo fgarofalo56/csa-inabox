@@ -453,7 +453,7 @@ async function authorizeAndResolve(
   // admitted against the authorized subscription set. The request's coordinates
   // can only trigger a refusal. Same resolver `[id]/query` and `[id]/copilot`
   // use, so there is one implementation of this rule, not two.
-  const target = resolveOwnedSqlTarget(item, submitted);
+  const target = await resolveOwnedSqlTarget(item, submitted);
   if (!target.ok) return { ok: false, res: gateOrError(target) };
   return { ok: true, reader: azureSqlReader(target.server, target.database) };
 }

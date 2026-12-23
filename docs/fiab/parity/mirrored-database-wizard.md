@@ -42,7 +42,7 @@ Source UI (grounded in Microsoft Learn):
 | Server / database coordinates                                | ✅ built (fields, prefilled from connection) | item state (Cosmos) |
 | **BigQuery project id + dataset fields**                     | ✅ built (source-aware step 2) | `state.projectId` + `state.database` (Cosmos) |
 | **Oracle host + service name + on-prem gateway (SHIR) + sync user fields** | ✅ built (source-aware step 2) | `state.{server,serviceName,gateway,syncUser}` (Cosmos) |
-| Test connectivity before create                              | ✅ built (Verify) | `/api/items/mirrored-database/verify` (real TDS probe for SQL family; source-specific honest note for BigQuery/Oracle) |
+| Test connectivity before create                              | ✅ built (Verify) | `/api/items/mirrored-database/verify` (real TDS probe for SQL family; source-specific honest note for BigQuery/Oracle). Uses the connection's own login; without one, a tenant admin or a recorded database, see "Access" in [azure-sql-database](azure-sql-database.md) |
 | Enumerate source tables                                      | ✅ built (Load tables) | `/[id]/tables` (credential-aware, KV secretRef) + `/source-tables` (pre-create) |
 | Include/exclude a subset of tables                           | ✅ built (checkbox grid + All/None) | persisted to `state.tables` |
 | **Include Iceberg tables** (Snowflake only, Fabric Build 2026)| ✅ built (Snowflake-only checkbox in step 3) | persisted to `state.includeIcebergTables` + `mirroring.json` source.typeProperties.includeIcebergTables; threaded into the engine `MirrorSource` on Start |

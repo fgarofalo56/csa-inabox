@@ -165,7 +165,7 @@ describe('admitReplicaServer — the geo-replication destination', () => {
   // primary alone still left an ARM PUT pointed at any subscription.
   //   MUTATION: pass `replicaServer` straight through in replication/route.ts.
   it('REFUSES a replica server in an ungoverned subscription', () => {
-    const r = admitReplicaServer(sqlId(FOREIGN, 'attacker'), 'sql');
+    const r = admitReplicaServer(sqlId(FOREIGN, 'other'), 'sql');
     expect(r.ok).toBe(false);
     if (r.ok) throw new Error('unreachable');
     expect(r.code).toBe('server_not_governed');
@@ -334,51 +334,51 @@ describe('admitBoundSqlTarget — Layer 3 for the query/copilot path (blocker 2)
   // string was returned RAW, and `PATCH /api/items/[type]/[id]` writes state
   // wholesale — so a caller could point /query at a host they control.
   //   MUTATION: return the raw `boundConnection(item).server`.
-  it('REFUSES a binding that names an arbitrary external host — no token egress', () => {
-    const r = admitBoundSqlTarget(bound('attacker.example.com'), undefined, 'sql', { requireDatabase: true });
+  it('REFUSES a binding that names an arbitrary external host — no token egress', async () => {
+    const r = await admitBoundSqlTarget(bound('other.example.com'), undefined, 'sql', { requireDatabase: true });
     // The item has no record of that host. Breaks if the record check is dropped.
     expect(r).toMatchObject({ ok: false, status: 403, code: 'admin_only' });
     // With a record, the server is still the first label, never the external host.
-    expect(admitBoundSqlTarget(bound('attacker.example.com', 'db', 'attacker'), undefined, 'sql', { requireDatabase: true }))
-      .toMatchObject({ ok: true, server: 'attacker' });
+    expect(await admitBoundSqlTarget(bound('other.example.com', 'db', 'other'), undefined, 'sql', { requireDatabase: true }))
+      .toMatchObject({ ok: true, server: 'other' });
   });
 
-  it('REFUSES a binding the item has no record of, or whose record is for another database', () => {
-    expect(admitBoundSqlTarget(bound('srv'), undefined, 'sql')).toMatchObject({ ok: false, code: 'admin_only' });
-    expect(admitBoundSqlTarget(bound('srv', 'other', 'srv'), undefined, 'sql')).toMatchObject({ ok: false, code: 'admin_only' });
-    expect(admitBoundSqlTarget(bound('srv', 'db', 'other'), undefined, 'sql')).toMatchObject({ ok: false, code: 'admin_only' });
+  it('REFUSES a binding the item has no record of, or whose record is for another database', async () => {
+    expect(await admitBoundSqlTarget(bound('srv'), undefined, 'sql')).toMatchObject({ ok: false, code: 'admin_only' });
+    expect(await admitBoundSqlTarget(bound('srv', 'other', 'srv'), undefined, 'sql')).toMatchObject({ ok: false, code: 'admin_only' });
+    expect(await admitBoundSqlTarget(bound('srv', 'db', 'other'), undefined, 'sql')).toMatchObject({ ok: false, code: 'admin_only' });
   });
 
-  it('REFUSES an ARM-id binding in an unauthorized subscription', () => {
-    const r = admitBoundSqlTarget(bound(sqlId(FOREIGN)), undefined, 'sql', { requireDatabase: true });
+  it('REFUSES an ARM-id binding in an unauthorized subscription', async () => {
+    const r = await admitBoundSqlTarget(bound(sqlId(FOREIGN)), undefined, 'sql', { requireDatabase: true });
     expect(r.ok).toBe(false);
     if (r.ok) throw new Error('unreachable');
     expect(r.code).toBe('server_not_governed');
   });
 
-  it('REFUSES a submitted ARM id in an unauthorized subscription, before comparing names', () => {
-    const r = admitBoundSqlTarget(bound('srv'), { server: sqlId(FOREIGN, 'srv') }, 'sql', { requireDatabase: true });
+  it('REFUSES a submitted ARM id in an unauthorized subscription, before comparing names', async () => {
+    const r = await admitBoundSqlTarget(bound('srv'), { server: sqlId(FOREIGN, 'srv') }, 'sql', { requireDatabase: true });
     expect(r.ok).toBe(false);
     if (r.ok) throw new Error('unreachable');
     expect(r.code).toBe('server_not_governed');
   });
 
-  it('keeps the #2723 refusals: unbound 409, server mismatch 403, database mismatch 403', () => {
-    const unbound = admitBoundSqlTarget({ state: {} } as any, undefined, 'sql', { requireDatabase: true });
+  it('keeps the #2723 refusals: unbound 409, server mismatch 403, database mismatch 403', async () => {
+    const unbound = await admitBoundSqlTarget({ state: {} } as any, undefined, 'sql', { requireDatabase: true });
     expect(unbound.ok).toBe(false);
     if (!unbound.ok) expect(unbound.code).toBe('no_bound_connection');
 
-    const srvMismatch = admitBoundSqlTarget(bound('srv'), { server: 'other' }, 'sql', { requireDatabase: true });
+    const srvMismatch = await admitBoundSqlTarget(bound('srv'), { server: 'other' }, 'sql', { requireDatabase: true });
     expect(srvMismatch.ok).toBe(false);
     if (!srvMismatch.ok) expect(srvMismatch.code).toBe('server_mismatch');
 
-    const dbMismatch = admitBoundSqlTarget(bound('srv'), { database: 'other' }, 'sql', { requireDatabase: true });
+    const dbMismatch = await admitBoundSqlTarget(bound('srv'), { database: 'other' }, 'sql', { requireDatabase: true });
     expect(dbMismatch.ok).toBe(false);
     if (!dbMismatch.ok) expect(dbMismatch.code).toBe('database_mismatch');
   });
 
-  it('CONTROL: the owner still gets their bound pair', () => {
-    const r = admitBoundSqlTarget(bound('srv', 'db', 'srv'), { server: 'srv', database: 'db' }, 'sql', { requireDatabase: true });
+  it('CONTROL: the owner still gets their bound pair', async () => {
+    const r = await admitBoundSqlTarget(bound('srv', 'db', 'srv'), { server: 'srv', database: 'db' }, 'sql', { requireDatabase: true });
     expect(r.ok).toBe(true);
     if (!r.ok) throw new Error('unreachable');
     expect([String(r.server), r.database]).toEqual(['srv', 'db']);
@@ -457,7 +457,7 @@ describe('boundConnection / serverRefsMatch', () => {  it('reads the shape POST 
   });
 
   it('does NOT match a different server', () => {
-    expect(serverRefsMatch('attacker', 'srv')).toBe(false);
-    expect(serverRefsMatch(sqlId(FOREIGN, 'attacker'), 'srv')).toBe(false);
+    expect(serverRefsMatch('other', 'srv')).toBe(false);
+    expect(serverRefsMatch(sqlId(FOREIGN, 'other'), 'srv')).toBe(false);
   });
 });

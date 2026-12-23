@@ -66,7 +66,7 @@ describe('POST /api/items/azure-sql-database/[id]/sql2025-features — probe tar
   it('401s when unauthenticated and opens NO connection', async () => {
     getSessionMock.mockReturnValue(null as any);
     const { POST } = await import('../route');
-    const r = await POST(postReq({ server: 'attacker.example.com', database: 'db' }), PARAMS);
+    const r = await POST(postReq({ server: 'other.example.com', database: 'db' }), PARAMS);
     expect(r.status).toBe(401);
     expect(enableSqlServer2025FeaturesMock).not.toHaveBeenCalled();
   });
@@ -86,8 +86,8 @@ describe('POST /api/items/azure-sql-database/[id]/sql2025-features — probe tar
   //   MUTATION: `enableSqlServer2025Features(String(body.server || server), …)`.
   it('never sends a body-supplied external FQDN to the TDS client', async () => {
     const { POST } = await import('../route');
-    const r = await POST(postReq({ server: 'attacker.example.com', database: 'db' }), PARAMS);
-    // 'attacker' !== 'srv', so this is refused outright as a mismatch.
+    const r = await POST(postReq({ server: 'other.example.com', database: 'db' }), PARAMS);
+    // 'other' !== 'srv', so this is refused outright as a mismatch.
     expect(r.status).toBe(403);
     expect((await r.json()).code).toBe('server_mismatch');
     expect(enableSqlServer2025FeaturesMock).not.toHaveBeenCalled();
@@ -99,13 +99,13 @@ describe('POST /api/items/azure-sql-database/[id]/sql2025-features — probe tar
   //   MUTATION: return `scoped(raw)` in admitGovernedServer's bare-name branch.
   it('reduces a bound external FQDN to its first label before it reaches TDS', async () => {
     loadOwnedItemMock.mockResolvedValue({
-      ...OWNED_ITEM, state: { connection: { family: 'azure-sql', server: 'attacker.example.com', database: 'db' }, sqlBinding: { connected: [{ host: 'attacker.database.windows.net', database: 'db' }] } },
+      ...OWNED_ITEM, state: { connection: { family: 'azure-sql', server: 'other.example.com', database: 'db' }, sqlBinding: { connected: [{ host: 'other.database.windows.net', database: 'db' }] } },
     } as any);
     const { POST } = await import('../route');
     const r = await POST(postReq({}), PARAMS);
     expect(r.status).toBe(200);
-    expect(enableSqlServer2025FeaturesMock).toHaveBeenCalledWith('attacker', 'db');
-    expect(enableSqlServer2025FeaturesMock).not.toHaveBeenCalledWith('attacker.example.com', 'db');
+    expect(enableSqlServer2025FeaturesMock).toHaveBeenCalledWith('other', 'db');
+    expect(enableSqlServer2025FeaturesMock).not.toHaveBeenCalledWith('other.example.com', 'db');
   });
 
   it('403s a body ARM id in an ungoverned subscription', async () => {

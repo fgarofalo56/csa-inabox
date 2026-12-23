@@ -79,7 +79,7 @@ export const GET = withSession<{ id: string }>(async (req: NextRequest, { sessio
     if (MIRROR_SQL_FAMILY.has(sourceType)) {
       if (!server) return apiError('this mirror has no source server set; edit the mirror first', 400);
       const auth = await resolveSqlAuth(s.claims.oid, connectionId);
-      const refused = auth ? null : denyItemSqlTarget(s, resource, server, database);
+      const refused = auth ? null : await denyItemSqlTarget(s, resource, server, database);
       if (refused) return refused;
       tables = (await listTablesWithAuth(server, database, auth)).map((t) => ({ schema: t.schema, table: t.name }));
     } else if (MIRROR_PG_FAMILY.has(sourceType)) {

@@ -69,18 +69,18 @@ export type SqlTargetResult =
  * than the ARM routes — `azure-sql-client.getPool` composes
  * `server.includes('.') ? server : `${server}.${sqlHostSuffix()}`` and presents
  * an Entra ACCESS TOKEN for the SQL scope to the resulting host, so a bound
- * `attacker.example.com` was arbitrary SQL *plus credential egress*.
+ * `other.example.com` was arbitrary SQL *plus credential egress*.
  *
  * It now delegates to `_lib/sql-server-scope.admitBoundSqlTarget`, which adds
  * Layer 3: an ARM-id binding must be in `sqlAuthorizedSubscriptions()`, and an
  * FQDN binding is reduced to its first DNS label so no bound value can name a
  * host outside this cloud's SQL suffix.
  */
-export function resolveOwnedSqlTarget(
+export async function resolveOwnedSqlTarget(
   item: WorkspaceItem,
   submitted?: { server?: unknown; database?: unknown },
-): SqlTargetResult {
-  const admitted = admitBoundSqlTarget(item, submitted, 'sql', { requireDatabase: true });
+): Promise<SqlTargetResult> {
+  const admitted = await admitBoundSqlTarget(item, submitted, 'sql', { requireDatabase: true });
   if (!admitted.ok) {
     return { ok: false, status: admitted.status, code: admitted.code, error: admitted.error };
   }

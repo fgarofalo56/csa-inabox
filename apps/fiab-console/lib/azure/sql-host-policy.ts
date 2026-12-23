@@ -5,6 +5,8 @@
  *    a host the deployment configured in its environment, or one Azure Resource
  *    Manager returns for an authorized subscription (logical server, managed
  *    instance or Synapse workspace endpoint). A host suffix alone is not enough.
+ *  - A Synapse workspace attached to a landing zone is confirmed by its own ARM
+ *    id, and a Fabric SQL database (opt-in) by the host Fabric returned for it.
  *  - Loom's own platform databases (copy-job control, Plan backing) are closed
  *    to every caller, with any credential, except Loom's own code paths, which
  *    pass `{ platform: true }` and may reach nothing else.
@@ -15,7 +17,7 @@
  */
 import { getSqlSuffix, synapseSqlSuffix } from './cloud-endpoints';
 import { sqlAuthorizedSubscriptions } from './loom-subscriptions';
-import { listSqlHosts, type SqlHostListing } from './sql-host-inventory';
+import { listSqlHosts, readSynapseHosts, type SqlHostListing } from './sql-host-inventory';
 
 /** The platform databases: which environment variables name them. */
 const PLATFORM_DATABASE_ENV = [
@@ -45,13 +47,19 @@ export class SqlHostRefusedError extends Error {
   }
 }
 
+export interface AttachedWorkspace {
+  resourceId: string;
+  /** Azure returned the workspace when it was attached. */
+  confirmed: boolean;
+}
+
 export interface SqlHostOptions {
   /** The database the connection opens; empty means the server's default (master). */
   database?: string;
   /** One of Loom's own code paths, reaching a platform database. */
   platform?: boolean;
-  /** The Synapse workspace an administrator attached to the landing zone. */
-  attached?: boolean;
+  /** The target is a Synapse workspace attached to a landing zone; it is confirmed by this ARM id. */
+  attached?: AttachedWorkspace;
   /** The connection signs in with its own login, not with a token Loom holds. */
   explicitAuth?: boolean;
 }
@@ -111,9 +119,10 @@ export function sqlHostKey(server: unknown): string {
 }
 
 /**
- * A database name as SQL Server would compare it: width and case folded, without
- * padding, quoting, or characters outside printable ASCII. An empty name is the
- * server's default database, `master`.
+ * A deliberately coarse key for the platform-database check only: width and case
+ * folded, without padding, quoting, or characters outside printable ASCII, so
+ * several names share one key. An empty name is the server's default database,
+ * `master`. To permit something, compare names with {@link sameSqlDatabase}.
  */
 export function sqlDatabaseKey(name: unknown): string {
   const folded = (typeof name === 'string' ? name : '').normalize('NFKC').toLowerCase();
@@ -127,6 +136,24 @@ function platformDatabases(): Array<{ host: string; database: string }> {
     const host = normalizeSqlHost(process.env[e.server]);
     return host ? [{ host, database: sqlDatabaseKey(process.env[e.database] || e.fallback) }] : [];
   });
+}
+
+/** `<server>.<suffix>`: a logical server, not a managed instance or a Synapse workspace. */
+export function isLogicalSqlServerHost(host: string): boolean {
+  const suffix = `.${sqlSuffix()}`;
+  return host.endsWith(suffix) && !host.slice(0, -suffix.length).includes('.');
+}
+
+const asciiLower = (s: string) => s.replace(/[A-Z]/g, (c) => c.toLowerCase());
+
+/**
+ * Do two names reach the same database on `host`? Names are equal when they are
+ * the same string. A logical server also ignores ASCII case. Everything else is
+ * treated as different: spaces, quotes, accents, and case on hosts whose
+ * collation Loom does not know.
+ */
+export function sameSqlDatabase(host: string, a: string, b: string): boolean {
+  return a === b || (isLogicalSqlServerHost(host) && asciiLower(a) === asciiLower(b));
 }
 
 /** Databases on a managed instance can query each other, so it counts as one database. */
@@ -170,9 +197,51 @@ function isDeploymentHost(host: string): boolean {
 const VERIFIED_TTL_MS = 60_000;
 const verified = new Map<string, number>();
 
-/** Test hook: forget which hosts Azure Resource Manager has confirmed. */
+const FABRIC_SQL_SUFFIX = '.database.fabric.microsoft.com';
+const FABRIC_TTL_MS = 5 * 60_000;
+const fabricTargets = new Map<string, number>();
+const fabricKey = (host: string, database: string) => JSON.stringify([host, database]);
+
+/** Test hook: forget which hosts Azure Resource Manager and Fabric have confirmed. */
 export function resetSqlHostCache(): void {
   verified.clear();
+  fabricTargets.clear();
+}
+
+/**
+ * Admit the SQL database Fabric returned for a workspace and item, and give back
+ * the host to connect to. Pass Fabric's own answer, never a value from a request.
+ */
+export function admitFabricSqlTarget(conn: { server: string; database: string }): string {
+  const s = conn.server.trim();
+  // Fabric reports the server with its port.
+  const host = normalizeSqlHost(s.endsWith(',1433') ? s.slice(0, -5) : s);
+  if (!host.endsWith(FABRIC_SQL_SUFFIX)) {
+    throw new SqlHostRefusedError('Fabric did not return a Fabric SQL database host for this item.', 502);
+  }
+  fabricTargets.set(fabricKey(host, conn.database), Date.now() + FABRIC_TTL_MS);
+  return host;
+}
+
+/** Confirm that the attached workspace still exists and that `host` is one of its endpoints. */
+async function confirmAttached(host: string, ws: AttachedWorkspace): Promise<void> {
+  if (!ws.confirmed) {
+    throw new SqlHostRefusedError(
+      `Azure did not return the attached Synapse workspace for '${host}' when it was attached, so Loom does not send a ` +
+        'sign-in token to it. Check the resource id, give the Loom identity Reader on the workspace, and attach it again.',
+      403,
+    );
+  }
+  const key = `${ws.resourceId.toLowerCase()}|${host}`;
+  if ((verified.get(key) || 0) > Date.now()) return;
+  const { hosts, incomplete } = await readSynapseHosts(ws.resourceId);
+  if (hosts.some((h) => normalizeSqlHost(h) === host)) {
+    verified.set(key, Date.now() + VERIFIED_TTL_MS);
+    return;
+  }
+  throw incomplete
+    ? new SqlHostRefusedError(`Could not confirm the attached Synapse workspace for '${host}': ${incomplete}.`, 503)
+    : new SqlHostRefusedError(`Azure Resource Manager does not list '${host}' for the attached Synapse workspace.`, 403);
 }
 
 async function confirmWithArm(host: string, list: SqlHostLister): Promise<void> {
@@ -228,7 +297,7 @@ export async function admitSqlHost(
   const host = normalizeSqlHost(server);
   if (!host) throw new SqlHostRefusedError('The SQL server name is not a valid host name.', 400);
   if (isDeploymentHost(host)) return host;
-  if (opts.attached && host.endsWith(`.${synapseSuffix()}`)) return host;
+  if ((fabricTargets.get(fabricKey(host, opts.database ?? '')) || 0) > Date.now()) return host;
   if (!host.endsWith(`.${sqlSuffix()}`) && !host.endsWith(`.${synapseSuffix()}`)) {
     throw new SqlHostRefusedError(
       `'${host}' is not an Azure SQL or Synapse host in this cloud, so Loom does not send a sign-in token to it. ` +
@@ -236,6 +305,7 @@ export async function admitSqlHost(
       403,
     );
   }
-  await confirmWithArm(host, list);
+  if (opts.attached) await confirmAttached(host, opts.attached);
+  else await confirmWithArm(host, list);
   return host;
 }

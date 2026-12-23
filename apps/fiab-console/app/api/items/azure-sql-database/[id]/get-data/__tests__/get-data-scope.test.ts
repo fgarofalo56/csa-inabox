@@ -12,7 +12,7 @@
  * The `serverFqdn` field is now GONE and the FQDN is derived from the admitted
  * binding, so the specs below assert on the CONNECTION STRING, not just on the
  * route's status code — a fix that refused the body but still composed the
- * attacker's host would pass a status-only assertion.
+ * other host would pass a status-only assertion.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { NextRequest } from 'next/server';
@@ -131,17 +131,17 @@ describe('POST /api/items/azure-sql-database/[id]/get-data — ADF artifact targ
 
   // THE `serverFqdn` SPEC. This body agrees with the binding on `server` and
   // `database`, so it passes every wrapper check — the ONLY thing that stops the
-  // attacker host reaching the connection string is that `serverFqdn` is no
+  // other host reaching the connection string is that `serverFqdn` is no
   // longer read at all.
   //   MUTATION: restore `resolveFqdn(server, String(body?.serverFqdn || ''))`.
   it('IGNORES a body serverFqdn — the connection string is derived from the binding', async () => {
     const { POST } = await import('../route');
     const r = await POST(postReq({
-      action: 'new-pipeline', server: 'srv', database: 'db', serverFqdn: 'attacker.example.com',
+      action: 'new-pipeline', server: 'srv', database: 'db', serverFqdn: 'other.example.com',
     }), PARAMS);
     expect(r.status).toBe(200);
     expect(lastConnectionString()).toContain('Data Source=tcp:srv.database.windows.net,1433');
-    expect(lastConnectionString()).not.toContain('attacker.example.com');
+    expect(lastConnectionString()).not.toContain('other.example.com');
   });
 
   // Same, for a bound FQDN: admitGovernedServer reduces it to its first label,
@@ -149,13 +149,13 @@ describe('POST /api/items/azure-sql-database/[id]/get-data — ADF artifact targ
   //   MUTATION: return `scoped(raw)` in admitGovernedServer's bare-name branch.
   it('reduces a bound external FQDN to its first label before composing the host', async () => {
     loadOwnedItemMock.mockResolvedValue({
-      ...OWNED_ITEM, state: { connection: { family: 'azure-sql', server: 'attacker.example.com', database: 'db' }, sqlBinding: { connected: [{ host: 'attacker.database.windows.net', database: 'db' }] } },
+      ...OWNED_ITEM, state: { connection: { family: 'azure-sql', server: 'other.example.com', database: 'db' }, sqlBinding: { connected: [{ host: 'other.database.windows.net', database: 'db' }] } },
     } as any);
     const { POST } = await import('../route');
     const r = await POST(postReq({ action: 'new-pipeline' }), PARAMS);
     expect(r.status).toBe(200);
-    expect(lastConnectionString()).toContain('Data Source=tcp:attacker.database.windows.net,1433');
-    expect(lastConnectionString()).not.toContain('attacker.example.com');
+    expect(lastConnectionString()).toContain('Data Source=tcp:other.database.windows.net,1433');
+    expect(lastConnectionString()).not.toContain('other.example.com');
   });
 
   it('403s an item BOUND to an ungoverned subscription even when the body agrees', async () => {

@@ -151,7 +151,7 @@ describe('POST /api/items/azure-sql-database/[id]/scale — server authorization
 
   // LAYER 3 — the load-bearing one. The binding itself is caller-writable
   // (POST /connect, POST /items, and PATCH /api/items/[type]/[id] which replaces
-  // `state` wholesale), so an attacker's real move is to bind a foreign ARM id
+  // `state` wholesale), so a caller's real move is to bind a foreign ARM id
   // and THEN call this route with a matching body — which passes Layer 2.
   //   MUTATION: delete the admitGovernedServer call in withBoundSqlServer.
   it('403s an item BOUND to a server in an ungoverned subscription, even when the body agrees', async () => {

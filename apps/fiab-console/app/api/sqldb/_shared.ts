@@ -18,6 +18,7 @@ import { readWorkspaceById } from '@/lib/auth/workspace-access';
 import { authorizeWorkspace } from '@/lib/auth/workspace-guard';
 import { getFabricSqlDatabaseConnection, FabricError } from '@/lib/azure/fabric-client';
 import { AzureSqlError } from '@/lib/azure/azure-sql-client';
+import { admitFabricSqlTarget, SqlHostRefusedError } from '@/lib/azure/sql-host-policy';
 import { denyItemSqlTarget } from '@/lib/api/sql-refusal';
 import { SQL_EDITOR_ITEM_TYPES, boundConnection, loadOwnedSqlItem } from '@/app/api/items/_lib/sql-server-scope';
 import { sqlConfigGate } from '@/lib/azure/sql-objects-client';
@@ -98,10 +99,10 @@ export async function guardSqlDbRequest(req: NextRequest): Promise<SqlDbGuardRes
       const fabricWs = fabricWsIdOf(await readWorkspaceById(workspaceId));
       if (fabricWs) {
         const conn = await getFabricSqlDatabaseConnection(fabricWs, itemId);
-        if (conn) { server = conn.server; database = conn.database; }
+        if (conn) { server = admitFabricSqlTarget(conn); database = conn.database; }
       }
     } catch (e: any) {
-      const status = e instanceof FabricError ? e.status : 502;
+      const status = e instanceof FabricError || e instanceof SqlHostRefusedError ? e.status : 502;
       return { res: NextResponse.json({ ok: false, error: e?.message || String(e), hint: e?.hint }, { status }) };
     }
   }
@@ -112,7 +113,7 @@ export async function guardSqlDbRequest(req: NextRequest): Promise<SqlDbGuardRes
     database = database || (process.env.NEXT_PUBLIC_LOOM_AZURE_SQL_DEFAULT_DB || process.env.LOOM_AZURE_SQL_DEFAULT_DB || '').trim();
   }
   if (item && server && database) {
-    const denied = denyItemSqlTarget(session, item, server, database);
+    const denied = await denyItemSqlTarget(session, item, server, database);
     if (denied) return { res: denied };
   }
 

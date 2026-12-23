@@ -267,7 +267,7 @@ describe('sql-security — LAYER 2/3: the Azure SQL target comes from the item',
   //   the resolveOwnedSqlTarget-derived pair. → these 403s become 200s.
   it('403s a GET whose ?server= differs from the item’s binding, reading NO catalog', async () => {
     const { GET } = await import('../route');
-    const r = await GET(getReq('azure-sql-database', '?server=attacker-srv&database=db'), params('azure-sql-database'));
+    const r = await GET(getReq('azure-sql-database', '?server=other-srv&database=db'), params('azure-sql-database'));
     expect(r.status).toBe(403);
     expect((await r.json()).code).toBe('server_mismatch');
     noSqlRan();
@@ -275,7 +275,7 @@ describe('sql-security — LAYER 2/3: the Azure SQL target comes from the item',
 
   it('403s a POST whose body server differs from the item’s binding, executing NO DDL', async () => {
     const { POST } = await import('../route');
-    const r = await POST(postReq('azure-sql-database', { server: 'attacker-srv', database: 'db', ...GRANT_BODY }), params('azure-sql-database'));
+    const r = await POST(postReq('azure-sql-database', { server: 'other-srv', database: 'db', ...GRANT_BODY }), params('azure-sql-database'));
     expect(r.status).toBe(403);
     expect((await r.json()).code).toBe('server_mismatch');
     noSqlRan();
@@ -283,7 +283,7 @@ describe('sql-security — LAYER 2/3: the Azure SQL target comes from the item',
 
   it('403s a body database that differs from the item’s binding', async () => {
     const { POST } = await import('../route');
-    const r = await POST(postReq('azure-sql-database', { server: 'srv', database: 'attacker-db', ...GRANT_BODY }), params('azure-sql-database'));
+    const r = await POST(postReq('azure-sql-database', { server: 'srv', database: 'other-db', ...GRANT_BODY }), params('azure-sql-database'));
     expect(r.status).toBe(403);
     expect((await r.json()).code).toBe('database_mismatch');
     noSqlRan();
@@ -319,13 +319,13 @@ describe('sql-security — LAYER 2/3: the Azure SQL target comes from the item',
   //   MUTATION: use the raw bound string instead of the admitted one.
   it('never lets a bound EXTERNAL host reach the TDS client — no token egress', async () => {
     loadOwnedItemMock.mockResolvedValue({
-      ...OWNED_ITEM, state: { connection: { server: 'attacker.example.com', database: 'db' }, sqlBinding: { connected: [{ host: 'attacker.database.windows.net', database: 'db' }] } },
+      ...OWNED_ITEM, state: { connection: { server: 'other.example.com', database: 'db' }, sqlBinding: { connected: [{ host: 'other.database.windows.net', database: 'db' }] } },
     } as any);
     const { GET } = await import('../route');
     const r = await GET(getReq('azure-sql-database', ''), params('azure-sql-database'));
     expect(r.status).toBe(200);
     const host = azureSqlExecuteMock.mock.calls.at(-1)?.[0] as string;
-    expect(host).toBe('attacker');
+    expect(host).toBe('other');
     expect(host).not.toContain('.');
   });
 
@@ -374,7 +374,7 @@ describe('sql-security — LAYER 2/3: the Azure SQL target comes from the item',
   //   MUTATION: return `gate(...)` for every refusal code.
   it('does NOT launder a mismatch into the 200 gate', async () => {
     const { POST } = await import('../route');
-    const r = await POST(postReq('azure-sql-database', { server: 'attacker-srv', ...GRANT_BODY }), params('azure-sql-database'));
+    const r = await POST(postReq('azure-sql-database', { server: 'other-srv', ...GRANT_BODY }), params('azure-sql-database'));
     expect(r.status).toBe(403);
     expect((await r.json()).gated).toBeUndefined();
   });
@@ -500,7 +500,7 @@ describe('sql-security — the unreachable-item message is actionable and honest
 describe('sql-security — Synapse branches', () => {
   it('DEDICATED takes NO caller coordinate: the body’s server/database are inert', async () => {
     const { POST } = await import('../route');
-    const r = await POST(postReq('synapse-dedicated-sql-pool', { server: 'attacker', database: 'victim', ...GRANT_BODY }), params('synapse-dedicated-sql-pool'));
+    const r = await POST(postReq('synapse-dedicated-sql-pool', { server: 'other', database: 'victim', ...GRANT_BODY }), params('synapse-dedicated-sql-pool'));
     expect(r.status).toBe(200);
     // The target is whatever dedicatedTarget() returned from env — never the body.
     expect(dedicatedTargetMock).toHaveBeenCalled();

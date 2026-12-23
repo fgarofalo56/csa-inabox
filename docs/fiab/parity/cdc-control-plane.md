@@ -37,7 +37,7 @@ no Kafka/Kafka-Connect requirement — the Loom mirror engine is the runtime.
 | 2 | ✅ | wizard steps (host / database / credential / table picker) — dropdown + identifier fields only | `POST /api/cdc/connectors` → `validateConnectorWizard` |
 | 3 | ✅ | credential field is a **Key Vault reference**; `isKeyVaultReference` rejects an inline value | validator |
 | 4 | ✅ | sync-mode dropdown (incremental / snapshot / continuous) → engine `syncMode` | mirror engine |
-| 5 | ✅ | table include picker, enumerated from the real source | `POST …/source-tables` → `listTables` / `listPostgresTables` |
+| 5 | ✅ | table include picker, enumerated from the real source | `POST …/source-tables` → `listTablesWithAuth` / `listPostgresTables` |
 | 6 | ✅ | Start / Stop / Delete | `POST …/state`, `DELETE …/[id]` → `runMirrorSnapshot` / `deleteOwnedItem` |
 | 7 | ✅ | phase badge (`not-started`→`snapshotting`→`streaming`→`stopped`/`error`) | `deriveConnectorHealth` over real run state |
 | 8 | ✅ | initial-snapshot ProgressBar (replicated / selected tables) | `deriveConnectorHealth.snapshotPercent` |

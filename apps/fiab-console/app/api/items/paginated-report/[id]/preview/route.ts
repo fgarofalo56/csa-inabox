@@ -43,7 +43,7 @@ export const POST = withWorkspaceOwner('paginated-report', async (req, { session
     return NextResponse.json({ ok: false, error: 'dataSource server and database are required to preview' }, { status: 400 });
   }
   if (ds.type === 'AzureSQL' || ds.type === 'Synapse') {
-    const denied = denyItemSqlTarget(session, item, ds.server, ds.database);
+    const denied = await denyItemSqlTarget(session, item, ds.server, ds.database);
     if (denied) return denied;
   }
 

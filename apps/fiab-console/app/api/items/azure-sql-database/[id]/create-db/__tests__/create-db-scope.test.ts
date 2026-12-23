@@ -41,7 +41,7 @@ vi.mock('@/lib/auth/feature-gate', () => ({ requireTenantAdmin: vi.fn(), enforce
 vi.mock('@/lib/auth/dlz-gate', () => ({ denyIfNoDlzAccess: vi.fn() }));
 vi.mock('@/lib/gates/registry', () => ({ getGate: vi.fn(), gateStatus: vi.fn() }));
 
-const createDatabaseMock = vi.fn(async () => ({ ok: true, id: '/subscriptions/x/db', status: 'Creating' }) as any);
+const createDatabaseMock = vi.fn(async () => ({ ok: true, created: true, id: '/subscriptions/x/db', status: 'Creating' }) as any);
 vi.mock('@/lib/azure/azure-sql-client', () => ({
   createDatabase: (...a: any[]) => createDatabaseMock(...a),
   getDatabase: async () => { throw Object.assign(new Error('not found'), { status: 404 }); },
@@ -64,7 +64,7 @@ beforeEach(() => {
   process.env.LOOM_SUBSCRIPTION_ID = GOVERNED;
   getSessionMock.mockReturnValue({ claims: { oid: OID, upn: 'owner@loom.test', tid: 'tid-1' }, exp: Date.now() / 1000 + 3600 } as any);
   loadOwnedItemMock.mockResolvedValue(OWNED_ITEM);
-  createDatabaseMock.mockResolvedValue({ ok: true, id: '/subscriptions/x/db', status: 'Creating' } as any);
+  createDatabaseMock.mockResolvedValue({ ok: true, created: true, id: '/subscriptions/x/db', status: 'Creating' } as any);
 });
 afterEach(() => {
   if (savedSub === undefined) delete process.env.LOOM_SUBSCRIPTION_ID; else process.env.LOOM_SUBSCRIPTION_ID = savedSub;

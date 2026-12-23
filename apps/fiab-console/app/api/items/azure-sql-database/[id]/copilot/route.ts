@@ -239,7 +239,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   // that names a DIFFERENT server/database is rejected outright; an item with no
   // bound connection still runs the Copilot, just without live schema grounding
   // (loadSchemaCatalog soft-fails on empty coordinates — no body-chosen DB read).
-  const bound = resolveOwnedSqlTarget(item, { server: body.server, database: body.database });
+  const bound = await resolveOwnedSqlTarget(item, { server: body.server, database: body.database });
   if (!bound.ok && bound.code !== 'no_bound_connection') {
     return NextResponse.json({ ok: false, error: bound.error, code: bound.code }, { status: bound.status });
   }

@@ -215,7 +215,7 @@ subscription, and a database name that already exists there is refused.
 | Target | What runs | Real vs gated |
 |---|---|---|
 | Azure SQL Database | `createDatabase` (ARM PUT, GP_S serverless SKU, optional AdventureWorksLT sample) on an existing logical server | **Real** when `LOOM_SUBSCRIPTION_ID` + a logical server exist; else honest-gated to the deploy-planner sql knob |
-| Server Entra admin | `setAadAdmin` (ARM PUT) only when the server has none: the group if supplied, else the session `oid`. An existing admin is kept, and asking for a different one is refused with 409 `server_admin_exists` before anything is created | **Real** |
+| Server Entra admin | `setAadAdmin` (ARM PUT) only when the server has none: the group if supplied, else the session `oid`. An existing admin is kept, and asking for a different one is refused with 409 `server_admin_exists` before anything is created. The admin is read again right before the change and after it; an admin set by someone else between the check and the change would be replaced | **Real** |
 | Console UAMI data-plane role | `CREATE USER … WITH SID` + `db_datareader/db_datawriter`, run by the Console identity in the new database | **Real** when that identity can administer the server; else the step shows the SQL for the server's admin to run |
 | Register in Purview | `registerDataSource` (PUT `/scan/datasources/{name}`, kind `AzureSqlDatabase`) | **Real** when `LOOM_PURVIEW_ACCOUNT` set; else honest-gated. Scan run is left to Admin → Purview → Scans |
 | Create Unity Catalog | `createUcCatalog` (POST `/api/2.1/unity-catalog/catalogs`) | **Real** when `LOOM_DATABRICKS_HOSTNAME` set; else honest-gated |

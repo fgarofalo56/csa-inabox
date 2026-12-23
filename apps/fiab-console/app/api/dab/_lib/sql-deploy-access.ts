@@ -2,7 +2,7 @@
  * Access steps of POST /api/dab/deploy-source: the server's Entra admin, and
  * the Console identity's own access inside the new database.
  */
-import { executeQuery, getDatabase, setAadAdmin, type AadAdmin } from '@/lib/azure/azure-sql-client';
+import { executeQuery, getAadAdmin, getDatabase, setAadAdmin, type AadAdmin } from '@/lib/azure/azure-sql-client';
 import { bracket, escapeSqlLiteral } from '@/lib/sql/quoting';
 
 const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -22,13 +22,21 @@ export function adminConflict(existing: AadAdmin | null, requestedSid: string | 
     + 'Leave the admin group blank to create the database under the existing admin, or change the admin in the Azure portal first.';
 }
 
-/** Set the server's Entra admin when it has none; otherwise leave it as it is. */
+/**
+ * Set the server's Entra admin when it has none; otherwise leave it as it is.
+ * The admin is read right before the write, and again after it.
+ */
 export async function applyServerAdmin(
   server: string,
-  existing: AadAdmin | null,
   requested: AadAdmin | null,
 ): Promise<StepResult> {
   const step = 'grant-admin';
+  let existing: AadAdmin | null;
+  try {
+    existing = await getAadAdmin(server);
+  } catch (e: any) {
+    return { step, state: 'error', detail: `The Entra admin of server ${server} was not changed, because Loom could not read it: ${e?.message || e}` };
+  }
   if (existing?.sid) {
     return { step, state: 'skipped', detail: `Server ${server} keeps its Entra admin '${existing.login || existing.sid}'.` };
   }
@@ -40,10 +48,25 @@ export async function applyServerAdmin(
   }
   try {
     await setAadAdmin(server, requested);
-    return { step, state: 'done', detail: `Server ${server} had no Entra admin; set it to '${requested.login}'.` };
   } catch (e: any) {
     return { step, state: 'error', detail: `Setting the Entra admin failed: ${e?.message || e}` };
   }
+  let after: AadAdmin | null;
+  try {
+    after = await getAadAdmin(server);
+  } catch (e: any) {
+    return { step, state: 'error', detail: `Azure accepted '${requested.login}' as the Entra admin of server ${server}, but Loom could not read it back: ${e?.message || e}` };
+  }
+  if (after?.sid?.toLowerCase() !== requested.sid.toLowerCase()) {
+    return {
+      step, state: 'error',
+      detail: `Loom set the Entra admin of server ${server} to '${requested.login}', but Azure now reports ${after?.sid ? `'${after.login || after.sid}'` : 'none'}. Check the server's Entra admin in the Azure portal.`,
+    };
+  }
+  return {
+    step, state: 'done',
+    detail: `Set the Entra admin of server ${server} to '${requested.login}'. It had none when Loom checked just before; an admin set by someone else between that check and this change would have been replaced.`,
+  };
 }
 
 /** The SID Azure SQL derives from an application's client id. */

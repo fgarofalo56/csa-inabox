@@ -54,7 +54,7 @@
  *     body JSON, no field-level validation (that route line is also the
  *     mechanism behind #3611).
  *
- * So "resolve it from item state" moves the attacker's input one hop; it does
+ * So "resolve it from item state" moves the caller's input one hop; it does
  * not remove it. This is the precise lesson GHSA-v2g8-gp3r-rg4r recorded, where
  * an auto-bind walked a caller-supplied name into the very scope the fix read
  * from. A scope-narrowing fix is only as strong as the write path into the
@@ -242,7 +242,7 @@ function refuse(status: number, code: string, error: string): ScopeRefusal {
  *      TDS path composes `server.includes('.') ? server : <name>.<suffix>`
  *      (`azure-sql-client.ts` getPool / :600 / :662) and then presents an Entra
  *      ACCESS TOKEN for the SQL scope to whatever host that yields. A binding of
- *      `attacker.example.com` would therefore egress a live credential. Taking
+ *      `other.example.com` would therefore egress a live credential. Taking
  *      the first label means a bound value can only ever name a HOST IN THE
  *      SQL SUFFIX for this cloud — which is why the routes in this module are
  *      immune to that path even though the shared TDS client is not.
@@ -554,7 +554,7 @@ export function withBoundSqlServer<P extends { id: string } = { id: string }>(
     // The binding selects a target; the item's record permits it. The check is
     // on the ADMITTED server, which is the one the handler acts on.
     if (opts.provider === 'sql') {
-      const denied = denyItemSqlTarget(
+      const denied = await denyItemSqlTarget(
         ctx.session, ctx.item, admitted.server, opts.serverScope ? undefined : bound.database || undefined,
       );
       if (denied) return denied;
@@ -647,7 +647,7 @@ export function withOwnedSqlItem<P extends { id: string } = { id: string }>(
  * Downstream they are WORSE than the ARM routes. `azure-sql-client.getPool`
  * composes `server.includes('.') ? server : `${server}.${sqlHostSuffix()}`` and
  * then presents an Entra ACCESS TOKEN for the SQL scope to that host, so a bound
- * `attacker.example.com` is arbitrary SQL *plus credential egress*. Running the
+ * `other.example.com` is arbitrary SQL *plus credential egress*. Running the
  * binding through {@link admitGovernedServer} closes it: an FQDN is reduced to
  * its first label, so no bound value can name a host outside the cloud's SQL
  * suffix, and an ARM id must be in {@link sqlAuthorizedSubscriptions}.
@@ -656,12 +656,12 @@ export type AdmittedSqlTarget =
   | { ok: true; server: ScopedSqlServer; database: string }
   | ScopeRefusal;
 
-export function admitBoundSqlTarget(
-  item: Pick<WorkspaceItem, 'state'> | null | undefined,
+export async function admitBoundSqlTarget(
+  item: (Pick<WorkspaceItem, 'state'> & Partial<Pick<WorkspaceItem, 'id' | 'workspaceId'>>) | null | undefined,
   submitted: { server?: unknown; database?: unknown } | undefined,
   provider: SqlProviderKind,
   opts: { requireDatabase?: boolean } = {},
-): AdmittedSqlTarget {
+): Promise<AdmittedSqlTarget> {
   const bound = boundConnection(item);
   if (!bound.server || (opts.requireDatabase && !bound.database)) {
     return refuse(
@@ -692,7 +692,7 @@ export function admitBoundSqlTarget(
   // The binding selects a target; the item's record permits it. The check is on
   // the ADMITTED server, which is the one the caller connects to.
   if (provider === 'sql') {
-    const refusal = refuseItemSqlTarget(item, admitted.server, bound.database || undefined);
+    const refusal = await refuseItemSqlTarget(item, admitted.server, bound.database || undefined);
     if (refusal) return refuse(refusal.status, refusal.code, refusal.error);
   }
   return { ok: true, server: admitted.server, database: bound.database };

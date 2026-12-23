@@ -17,8 +17,7 @@
 import type { NextRequest } from 'next/server';
 import { apiOk, apiError, apiServerError } from '@/lib/api/respond';
 import { withWorkspaceOwner } from '@/lib/api/route-toolkit';
-import { itemsContainer } from '@/lib/azure/cosmos-client';
-import type { WorkspaceItem } from '@/lib/types/workspace';
+import { updateItemState } from '@/lib/azure/item-state-update';
 import { runMirrorSnapshot, type MirrorTableResult } from '@/lib/azure/mirror-engine';
 import { connectorToEngineSource, foldSchemaCapture, type CdcSchemaTracking } from '@/lib/cdc/connector-plane';
 // SHARED with the mirrored-database lifecycle/state routes on purpose. A
@@ -41,15 +40,10 @@ export const POST = withWorkspaceOwner('cdc-connector', async (req: NextRequest,
 
   const state = (item.state || {}) as Record<string, unknown>;
   try {
-    const items = await itemsContainer();
-
     if (action === 'stop') {
-      const next: WorkspaceItem = {
-        ...item,
-        state: { ...state, mirroringStatus: 'Stopped', lastStateChange: new Date().toISOString() },
-        updatedAt: new Date().toISOString(),
-      };
-      await items.item(item.id, item.workspaceId).replace(next);
+      await updateItemState(item, (now) => ({
+        ...now, mirroringStatus: 'Stopped', lastStateChange: new Date().toISOString(),
+      }));
       return apiOk({ action, status: { mirroringStatus: 'Stopped' }, note: 'Connector stopped. Change-tracking watermarks and landed data remain; Start to resume.' });
     }
 
@@ -89,10 +83,9 @@ export const POST = withWorkspaceOwner('cdc-connector', async (req: NextRequest,
       } catch { /* schema capture is best-effort */ }
     }
 
-    const next: WorkspaceItem = {
-      ...item,
-      state: {
-        ...state,
+    // Onto the state as it is now: the item may have changed during the run.
+    await updateItemState(item, (now) => ({
+        ...now,
         mirroringStatus,
         lastStateChange: new Date().toISOString(),
         tablesStatus: run.tables,
@@ -106,10 +99,7 @@ export const POST = withWorkspaceOwner('cdc-connector', async (req: NextRequest,
           // whole point of #3149 was that it implied a credential it never used.
           sourceAuth,
         },
-      },
-      updatedAt: new Date().toISOString(),
-    };
-    await items.item(item.id, item.workspaceId).replace(next);
+    }));
 
     if (run.status === 'Gated') {
       return apiOk({ action, status: { mirroringStatus }, gate: run.gate, note: run.note, sourceAuth });

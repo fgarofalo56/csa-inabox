@@ -155,7 +155,7 @@ describe('POST /replication — the REPLICA destination (the second ARM coordina
   //   MUTATION: pass `replicaServer` straight through instead of admitting it.
   it('403s a replica server in an ungoverned subscription, replicating NOTHING', async () => {
     const { POST } = await import('../route');
-    const r = await POST(postReq({ ...GEO, replicaServer: sqlArm(FOREIGN, 'attacker-dr') }), PARAMS);
+    const r = await POST(postReq({ ...GEO, replicaServer: sqlArm(FOREIGN, 'other-dr') }), PARAMS);
     expect(r.status).toBe(403);
     expect((await r.json()).code).toBe('server_not_governed');
     expect(enableReplicationMock).not.toHaveBeenCalled();

@@ -284,7 +284,7 @@ export const PUT = withSession<{ id: string }>(async (req: NextRequest, { sessio
       const smItem = itemId ? await dqFindItem(itemId, session) : null;
       if (!smItem) return dqErr('This semantic model item was not found or you cannot edit it.', 404);
       if (server) {
-        const denied = denyItemSqlTarget(session, smItem, server, database || 'master');
+        const denied = await denyItemSqlTarget(session, smItem, server, database || 'master');
         if (denied) return denied;
       }
       if (sourceType === 'azure-sql') {

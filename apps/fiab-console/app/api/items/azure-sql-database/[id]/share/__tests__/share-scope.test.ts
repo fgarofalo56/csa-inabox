@@ -53,7 +53,7 @@ const delReq = (qs = '') => new NextRequest(`${BASE}${qs}`, { method: 'DELETE' }
 const postReq = (body: unknown) => new NextRequest(BASE, {
   method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
 });
-const GRANT = { principalId: 'attacker-oid', roleNameOrGuid: 'SQL DB Contributor' };
+const GRANT = { principalId: 'other-oid', roleNameOrGuid: 'SQL DB Contributor' };
 
 let savedSub: string | undefined;
 beforeEach(() => {
@@ -156,7 +156,7 @@ describe('POST /share — the role-grant half', () => {
     const { POST } = await import('../route');
     const r = await POST(postReq({ server: sqlArm(GOVERNED, 'srv'), database: 'db', ...GRANT }), PARAMS);
     expect(r.status).toBe(200);
-    expect(grantMock).toHaveBeenCalledWith('srv', 'db', 'attacker-oid', 'SQL DB Contributor', 'User');
+    expect(grantMock).toHaveBeenCalledWith('srv', 'db', 'other-oid', 'SQL DB Contributor', 'User');
   });
 
   it('still validates the principal fields it owns', async () => {

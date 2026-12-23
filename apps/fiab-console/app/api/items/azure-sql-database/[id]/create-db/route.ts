@@ -31,10 +31,12 @@
  * the missing role.
  */
 
+import { randomUUID } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { createDatabase, getDatabase } from '@/lib/azure/azure-sql-client';
 import { isPlatformSqlDatabase, PLATFORM_DATABASE_REFUSAL } from '@/lib/azure/sql-host-policy';
-import { readSqlBinding, saveSqlBinding, sqlTargetRecord, withTarget } from '@/lib/azure/sql-connection-record';
+import { SQL_PROVISION_TAG } from '@/lib/azure/sql-database-identity';
+import { saveSqlBinding, sqlTargetRecord, withTarget } from '@/lib/azure/sql-connection-record';
 import { withOwnedSqlItem, admitPickedServer, scopeRefused } from '@/app/api/items/_lib/sql-server-scope';
 
 export const runtime = 'nodejs';
@@ -136,6 +138,7 @@ export const POST = withOwnedSqlItem({}, async (_req, { session, item, body }) =
     }
   }
 
+  const provisionId = randomUUID();
   const result = await createDatabase({
     server,
     name,
@@ -147,12 +150,16 @@ export const POST = withOwnedSqlItem({}, async (_req, { session, item, body }) =
     collation,
     requestedBackupStorageRedundancy: backupRedundancy,
     maintenanceConfigurationId,
+    tags: { [SQL_PROVISION_TAG]: provisionId },
   });
   if (!result.ok) return NextResponse.json({ ok: false, error: result.error }, { status: result.status });
-  const binding = readSqlBinding(item);
-  await saveSqlBinding(item, {
-    ...binding,
-    provisioned: withTarget(binding.provisioned, sqlTargetRecord(server, name, session.claims)),
-  });
+  if (!result.created) {
+    return NextResponse.json(
+      { ok: false, code: 'database_exists', error: `'${name}' was created by another request at the same time, so it is not connected to this item. Azure applied these settings to it; check them.` },
+      { status: 409 },
+    );
+  }
+  const target = sqlTargetRecord(server, name, session.claims, { serverId: result.serverId, provisionId });
+  await saveSqlBinding(item, (b) => ({ ...b, provisioned: withTarget(b.provisioned, target) }));
   return NextResponse.json({ ok: true, id: result.id, status: result.status, provisionedBy: session.claims.upn }, { status: 201 });
 });
