@@ -202,7 +202,7 @@ describe('graph query route', () => {
 
 describe('vector store, Cosmos vCore backend', () => {
   const send = (body: unknown) => ({ json: async () => body }) as any;
-  const CALLS: [string, (backend: string) => Promise<Response>][] = [
+  const CALLS: [string, (backend: string) => Response | Promise<Response>][] = [
     ['read schema', (backend) => vectorIndex.GET(
       { nextUrl: new URL(`http://localhost/x?name=c&backend=${backend}`) } as any, ctx('item-1') as any)],
     ['create index', (backend) => vectorIndex.POST(send({ indexName: 'c', dim: 3, backend }), ctx('item-1') as any)],
