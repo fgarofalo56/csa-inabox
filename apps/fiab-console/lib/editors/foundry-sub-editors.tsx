@@ -47,6 +47,7 @@ import type { RibbonTab } from '@/lib/components/ribbon';
 import { useRegisterRibbonCommands } from '@/lib/components/shared/ribbon-commands';
 import { MonacoTextarea } from '@/lib/components/editor/monaco-textarea';
 import { AiSearchServiceTree } from '@/lib/components/ai-search/ai-search-tree';
+import { withServerReason } from '@/lib/components/ai-search/server-reason';
 import { IndexMyDataWizard } from '@/lib/components/ai-search/index-my-data-wizard';
 import { KnowledgeBasesPanel } from '@/lib/components/ai-search/knowledge-bases-panel';
 import { IndexerOpsPanel } from '@/lib/components/ai-search/indexer-ops';
@@ -232,7 +233,7 @@ function useApi<T>(url: string | null, deps: unknown[] = []) {
     setState({ loading: true, data: null });
     try {
       const r = await fetch(url);
-      const j = await r.json();
+      const j = withServerReason(await r.json());
       if (!j.ok) {
         setState({ loading: false, data: null, error: j.error || `HTTP ${r.status}`, hint: j.hint, notDeployed: j.notDeployed, code: j.code });
         return;
@@ -1462,7 +1463,7 @@ async function postJson(url: string, body?: unknown): Promise<any> {
     const t = await r.text();
     return { ok: false, error: `HTTP ${r.status}: ${t.slice(0, 200) || r.statusText}` };
   }
-  return r.json();
+  return withServerReason(await r.json());
 }
 
 /**
@@ -2361,7 +2362,7 @@ export function AiSearchIndexEditor({ item, id }: { item: FabricItemType; id: st
       method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ definition }),
     });
     const ct = r.headers.get('content-type') || '';
-    const j = ct.includes('json') ? await r.json() : { ok: false, error: `HTTP ${r.status}` };
+    const j = ct.includes('json') ? withServerReason(await r.json()) : { ok: false, error: `HTTP ${r.status}` };
     setSavingFields(false);
     if (!j.ok) setFieldsMsg({ intent: 'error', text: j.error || `HTTP ${r.status}` });
     else {
@@ -2385,7 +2386,7 @@ export function AiSearchIndexEditor({ item, id }: { item: FabricItemType; id: st
       method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ definition }),
     });
     const ct = r.headers.get('content-type') || '';
-    const j = ct.includes('json') ? await r.json() : { ok: false, error: `HTTP ${r.status}` };
+    const j = ct.includes('json') ? withServerReason(await r.json()) : { ok: false, error: `HTTP ${r.status}` };
     setSavingSchema(false);
     if (!j.ok) setSchemaMsg({ intent: 'error', text: j.error || `HTTP ${r.status}` });
     else { setSchemaMsg({ intent: 'success', text: 'Index definition updated.' }); setSchemaDirty(false); reloadDetail(); setTreeRefresh((n) => n + 1); }
@@ -2397,7 +2398,7 @@ export function AiSearchIndexEditor({ item, id }: { item: FabricItemType; id: st
     const url = navIndex ? '/api/ai-search/indexers' : `/api/items/ai-search-index/${encodeURIComponent(id)}/indexers`;
     const r = await fetch(url);
     const ct = r.headers.get('content-type') || '';
-    setIndexerData(ct.includes('json') ? await r.json() : { ok: false, error: `HTTP ${r.status}` });
+    setIndexerData(ct.includes('json') ? withServerReason(await r.json()) : { ok: false, error: `HTTP ${r.status}` });
     setIndexersLoading(false);
   }, [id, navIndex]);
 
@@ -2432,6 +2433,23 @@ export function AiSearchIndexEditor({ item, id }: { item: FabricItemType; id: st
       <IndexMyDataWizard open={imdOpen} onOpenChange={setImdOpen} />
     </>
   );
+
+  // Not a tenant admin: one state with the server's reason. Index my data stays,
+  // since it works on the caller's own sources.
+  const refused = [itemDetail, list, navDetail].find((r) => r.code === 'admin_only');
+  if (refused) {
+    return (
+      <>
+        <ItemEditorChrome splitKeyPrefix={item.slug} item={item} id={id} ribbon={ribbon} commandSearch main={
+          <div className={s.pad}>
+            <EmptyState icon={<Search20Regular />} title="Tenant admin access required" body={refused.error || ''}
+              primaryAction={{ label: 'Index my data', onClick: () => setImdOpen(true) }} />
+          </div>
+        } />
+        <IndexMyDataWizard open={imdOpen} onOpenChange={setImdOpen} />
+      </>
+    );
+  }
 
   // -------- Knowledge Bases (agentic retrieval) surface --------
   if (kbView) {

@@ -27,6 +27,8 @@ vi.mock('@/lib/azure/aisearch-knowledge', async (orig) => {
     createKnowledgeBase: (...a: unknown[]) => createBaseMock(...a),
     deleteKnowledgeBase: (...a: unknown[]) => deleteBaseMock(...a),
     retrieveKnowledge: (...a: unknown[]) => retrieveMock(...a),
+    getKnowledgeBase: async () => null,
+    listKnowledgeSources: async () => [],
     knowledgeGovGate: () => null,
     searchConfigGate: () => (configured ? null : { missing: 'LOOM_AI_SEARCH_SERVICE' }),
   };
@@ -45,6 +47,8 @@ function jsonReq(body: unknown, search = '') {
 beforeEach(() => {
   vi.clearAllMocks();
   configured = true;
+  // The session is a tenant admin; who is refused is covered in ai-search-access.test.ts.
+  process.env.LOOM_TENANT_ADMIN_OID = 'o';
   getSessionMock.mockReturnValue({ claims: { oid: 'o' }, exp: Date.now() / 1000 + 3600 } as any);
 });
 

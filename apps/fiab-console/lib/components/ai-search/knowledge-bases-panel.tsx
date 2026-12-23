@@ -16,6 +16,7 @@
  * a picker / dropdown / typed field. Honest MessageBar gates when AI Search is
  * unconfigured or the sovereign cloud hasn't confirmed the api-version.
  */
+import { withServerReason } from './server-reason';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   makeStyles, tokens, Button, Spinner, Badge, Switch,
@@ -74,7 +75,7 @@ const R = {
 
 async function readJson(res: Response): Promise<any> {
   const ct = res.headers.get('content-type') || '';
-  return ct.includes('json') ? res.json() : { ok: false, error: `HTTP ${res.status}` };
+  return ct.includes('json') ? withServerReason(await res.json()) : { ok: false, error: `HTTP ${res.status}` };
 }
 
 export function KnowledgeBasesPanel() {

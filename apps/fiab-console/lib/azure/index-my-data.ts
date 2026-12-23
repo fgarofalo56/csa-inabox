@@ -139,7 +139,8 @@ export function deriveArtifactNames(
   itemName: string,
   itemId: string,
 ): ArtifactNames {
-  const base = sanitizeSearchName(itemName || sourceType, sourceType);
+  // Cut the name part first, so the id fragment survives the length limit.
+  const base = sanitizeSearchName(itemName || sourceType, sourceType).slice(0, 80).replace(/-+$/, '');
   const frag = String(itemId || '').replace(/[^a-z0-9]/gi, '').toLowerCase().slice(0, 6) || '000000';
   const stem = sanitizeSearchName(`${base}-${frag}`, `${sourceType}-${frag}`);
   return {

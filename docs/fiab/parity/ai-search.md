@@ -320,3 +320,15 @@ vaporware (no mocks, real backend, honest gates). Grade: **B**.
 6. **Service stats / quotas panel** — consume the existing `getServiceStats()`
    (add a route) for an Overview/usage surface.
 7. **Debug sessions** + **Create demo app** (lower priority preview/utility tools).
+
+## Access
+
+Service navigator, index, indexer, data source, skillset, synonym map, alias and
+knowledge actions are tenant-admin only for now, including the item editor's
+routes and the Copilot knowledge tools. A user who is not a tenant admin sees
+that state with the server's reason and keeps **Index my data**, whose test query
+serves the index derived from a source item they can open.
+
+The index names Loom builds for itself (`lib/azure/loom-internal-indexes.ts`) are
+not taken by these routes, by chat or data agent grounding, or by install and
+delete. Loom's own search features read them directly.

@@ -98,6 +98,22 @@ export function parseDeltaColumns(t: any): SourceColumn[] {
 }
 
 /**
+ * True when `indexName` is the name index-my-data derives from a source item the
+ * caller can open. Nothing else records who an index belongs to.
+ */
+export async function isIndexOfOwnSource(
+  indexName: string,
+  sourceType: unknown,
+  itemId: unknown,
+  tenantId: string,
+): Promise<boolean> {
+  if (sourceType !== 'lakehouse' && sourceType !== 'warehouse' && sourceType !== 'kql-database') return false;
+  if (typeof itemId !== 'string' || !itemId) return false;
+  const item = await loadOwnedItem(itemId, sourceType, tenantId, { allowReadRoles: true });
+  return !!item && deriveArtifactNames(sourceType, item.displayName || sourceType, itemId).indexName === indexName;
+}
+
+/**
  * Resolve the full plan for a source item. Never throws for an expected gate —
  * it returns the gate string on `embeddingGate` / `connectionGate` so the UI can
  * surface the honest MessageBar. Throws only on an unexpected backend fault.

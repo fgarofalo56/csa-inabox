@@ -9,13 +9,13 @@
  * AI Search isn't wired. Real Azure AI Search data-plane REST. No mocks.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import { apiOk, apiError } from '@/lib/api/respond';
-import { withSession, withBackendGate } from '@/lib/api/route-toolkit';
+import { withTenantAdmin, withBackendGate } from '@/lib/api/route-toolkit';
 import {
   listIndexes, createIndex, deleteIndex,
   searchConfigGate, SearchNotDeployedError, SearchDataError,
 } from '@/lib/azure/search-index-client';
+import { AI_SEARCH_ADMIN_ONLY, internalIndexRefusal } from '@/lib/api/ai-search-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -39,9 +39,7 @@ function fail(e: any) {
   return NextResponse.json({ ok: false, error: e?.message || String(e), body: e?.body }, { status });
 }
 
-export async function GET(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withTenantAdmin(async (req: NextRequest) => {
   // `?service=` lets the admin Copilot-config picker list indexes on a search
   // service other than the env default (used for RAG grounding selection).
   const serviceOverride = req.nextUrl.searchParams.get('service')?.trim() || undefined;
@@ -50,14 +48,14 @@ export async function GET(req: NextRequest) {
     const indexes = await listIndexes(serviceOverride);
     return NextResponse.json({ ok: true, indexes });
   } catch (e: any) { return fail(e); }
-}
+}, AI_SEARCH_ADMIN_ONLY);
 
 // WS-D1/D2: session-first, then the normalized backend gate. `withBackendGate`
 // composes INSIDE `withSession` so a 401 always precedes any 503 config
 // disclosure. The gate 'svc-aisearch' is the SAME LOOM_AI_SEARCH_SERVICE
 // presence check `searchConfigGate()` runs, now surfaced through the shared
 // gate envelope ({ ok:false, gated:true, gate:{ id, remediation, fixItHref } }).
-export const POST = withSession(withBackendGate('svc-aisearch', async (req: NextRequest) => {
+export const POST = withTenantAdmin(withBackendGate('svc-aisearch', async (req: NextRequest) => {
   try {
     const body = await req.json().catch(() => ({}));
     let definition = body?.definition;
@@ -73,14 +71,16 @@ export const POST = withSession(withBackendGate('svc-aisearch', async (req: Next
     if (!definition?.name || !Array.isArray(definition?.fields) || definition.fields.length === 0) {
       return apiError('definition.name + non-empty definition.fields[] required (or { name } for a starter index)', 400);
     }
+    { const own = internalIndexRefusal(String(definition.name)); if (own) return own; }
     const index = await createIndex(definition);
     return apiOk({ index });
   } catch (e: any) { return fail(e); }
-}));
+}), AI_SEARCH_ADMIN_ONLY);
 
-export const DELETE = withSession(withBackendGate('svc-aisearch', async (req: NextRequest) => {
+export const DELETE = withTenantAdmin(withBackendGate('svc-aisearch', async (req: NextRequest) => {
   const name = req.nextUrl.searchParams.get('name');
   if (!name) return apiError('name query param required', 400);
+  { const own = internalIndexRefusal(name); if (own) return own; }
   try { await deleteIndex(name); return apiOk(); }
   catch (e: any) { return fail(e); }
-}));
+}), AI_SEARCH_ADMIN_ONLY);

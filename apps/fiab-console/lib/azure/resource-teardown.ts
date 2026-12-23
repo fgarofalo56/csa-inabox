@@ -54,6 +54,7 @@ import {
 } from '@/lib/azure/databricks-client';
 import { deleteNotebook as synapseDeleteNotebook } from '@/lib/azure/synapse-artifacts-client';
 import { deleteIndex } from '@/lib/azure/search-index-client';
+import { isLoomInternalIndex, LOOM_INTERNAL_INDEX_REFUSAL } from '@/lib/azure/loom-internal-indexes';
 import { deletePromptFlow } from '@/lib/azure/foundry-client';
 import { executeQuery as synapseExec, serverlessTarget } from '@/lib/azure/synapse-sql-client';
 import { escapeSqlLiteral } from '@/lib/sql/quoting';
@@ -917,7 +918,8 @@ export async function teardownItemBackend(
     case 'ai-search-index': {
       const idx = resourceId(item) || sid(item, 'index');
       const svc = sid(item, 'service');
-      if (idx) push(await attempt('ai-search-index', idx, () => deleteIndex(idx, svc)));
+      if (idx && isLoomInternalIndex(idx)) push(skip('ai-search-index', idx, LOOM_INTERNAL_INDEX_REFUSAL));
+      else if (idx) push(await attempt('ai-search-index', idx, () => deleteIndex(idx, svc)));
       else push(skip('ai-search-index', '(unknown)', 'No AI Search index recorded on the item state.'));
       break;
     }

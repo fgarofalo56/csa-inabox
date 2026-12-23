@@ -10,11 +10,12 @@
  * other ai-search route exactly. Real Azure AI Search data-plane REST. No mocks.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import {
   getKnowledgeBase,
   searchConfigGate, SearchNotDeployedError, SearchDataError,
 } from '@/lib/azure/aisearch-knowledge';
+import { withTenantAdmin } from '@/lib/api/route-toolkit';
+import { AI_SEARCH_ADMIN_ONLY } from '@/lib/api/ai-search-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -32,15 +33,13 @@ function fail(e: any) {
   return NextResponse.json({ ok: false, error: e?.message || String(e), body: e?.body }, { status });
 }
 
-export async function GET(_req: NextRequest, { params }: { params: Promise<{ name: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withTenantAdmin<{ name: string }>(async (_req: NextRequest, { params }) => {
   const g = gate(); if (g) return g;
-  const { name } = await params;
+  const { name } = params;
   if (!name) return NextResponse.json({ ok: false, error: 'name required' }, { status: 400 });
   try {
     const knowledgeBase = await getKnowledgeBase(name);
     if (!knowledgeBase) return NextResponse.json({ ok: false, error: `knowledge base "${name}" not found` }, { status: 404 });
     return NextResponse.json({ ok: true, knowledgeBase });
   } catch (e: any) { return fail(e); }
-}
+}, AI_SEARCH_ADMIN_ONLY);

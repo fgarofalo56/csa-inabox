@@ -21,7 +21,7 @@
  * If AI Search isn't wired we return an honest 503 gate naming the env var.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { withSession } from '@/lib/api/route-toolkit';
 import {
   chatCompletion,
   type ChatMessage,
@@ -30,14 +30,13 @@ import {
   CsNotConfiguredError,
 } from '@/lib/azure/foundry-cs-client';
 import { searchConfigGate, searchServiceEndpoint } from '@/lib/azure/search-index-client';
+import { internalIndexRefusal } from '@/lib/api/ai-search-access';
 import { selectorFromBody } from '../_selector';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withSession(async (req: NextRequest) => {
   try {
     const body = await req.json();
     const deployment = String(body?.deployment || '').trim();
@@ -81,6 +80,7 @@ export async function POST(req: NextRequest) {
         if (!indexName) {
           return NextResponse.json({ ok: false, error: 'each data source requires an indexName' }, { status: 400 });
         }
+        { const own = internalIndexRefusal(indexName); if (own) return own; }
         const useKey = d?.authType === 'api_key';
         const key = String(d?.apiKey || '').trim();
         if (useKey && !key) {
@@ -129,4 +129,4 @@ export async function POST(req: NextRequest) {
     }
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
-}
+});

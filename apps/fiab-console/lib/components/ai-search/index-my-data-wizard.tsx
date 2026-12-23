@@ -19,6 +19,7 @@
  * Honest gates render a Fluent MessageBar naming the exact env var / role.
  */
 
+import { withServerReason } from './server-reason';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Dialog, DialogSurface, DialogBody, DialogTitle, DialogContent, DialogActions,
@@ -213,9 +214,9 @@ export function IndexMyDataWizard({
       const r = await clientFetch(`/api/ai-search/indexes/${encodeURIComponent(result.indexName)}/search`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ search: testQuery || '*', top: 5, count: true }),
+        body: JSON.stringify({ search: testQuery || '*', top: 5, count: true, sourceType: picked?.sourceType, itemId: picked?.itemId }),
       }, 30000);
-      const j = await r.json();
+      const j = withServerReason(await r.json());
       if (!j?.ok) { setTestError(j?.error || 'Query failed.'); return; }
       setTestHits(j.result);
     } catch (e: any) {
@@ -223,7 +224,7 @@ export function IndexMyDataWizard({
     } finally {
       setTesting(false);
     }
-  }, [result, testQuery]);
+  }, [result, testQuery, picked]);
 
   // ---- Rendering ----
   const railItem = (idx: number, label: string) => {

@@ -287,7 +287,6 @@
     "apps/fiab-console/app/api/foundry/batch/[batchId]/route.ts": 1,
     "apps/fiab-console/app/api/foundry/batch/route.ts": 1,
     "apps/fiab-console/app/api/foundry/browser-tool/status/route.ts": 1,
-    "apps/fiab-console/app/api/foundry/chat/route.ts": 1,
     "apps/fiab-console/app/api/foundry/computes/[id]/start/route.ts": 1,
     "apps/fiab-console/app/api/foundry/computes/[id]/status/route.ts": 1,
     "apps/fiab-console/app/api/foundry/computes/route.ts": 1,

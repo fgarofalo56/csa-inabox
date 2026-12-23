@@ -23,6 +23,7 @@ import { NoAoaiDeploymentError } from '../azure/copilot-orchestrator';
 import { executeQuery as synapseExecute, dedicatedTarget, serverlessTarget } from '../azure/synapse-sql-client';
 import { listTableDetails, listTables, listFunctions, getTableSchema, kustoConfigGate, defaultDatabase, clusterUri } from '../azure/kusto-client';
 import { getIndex, searchConfigGate } from '../azure/search-index-client';
+import { isLoomInternalIndex, LOOM_INTERNAL_INDEX_REFUSAL } from '../azure/loom-internal-indexes';
 import { AGENT_CONFIG_COPILOT } from '../azure/copilot-personas';
 import { mergeSuggestionIntoSources } from '../editors/_da-config-merge';
 import type { DataAgentSource } from '../azure/data-agent-client';
@@ -167,6 +168,7 @@ async function searchSchema(src: DataAgentSource): Promise<SchemaResult> {
   if (gate) return { schemaText: '', gate: `AI Search not configured: set ${gate.missing}.` };
   const index = src.name || (src.tables ? src.tables.split(',')[0].trim() : '');
   if (!index) return { schemaText: '', gate: 'No AI Search index name on this source.' };
+  if (isLoomInternalIndex(index)) return { schemaText: '', gate: LOOM_INTERNAL_INDEX_REFUSAL };
   const def: any = await getIndex(index);
   if (!def) return { schemaText: '', gate: `AI Search index "${index}" not found.` };
   const fields: any[] = Array.isArray(def.fields) ? def.fields : [];
@@ -283,6 +285,7 @@ async function searchObjects(src: DataAgentSource): Promise<SourceObjectsResult>
   if (gate) return { objects: [], gate: `AI Search not configured: set ${gate.missing}.` };
   const index = src.name || (src.tables ? src.tables.split(',')[0].trim() : '');
   if (!index) return { objects: [], gate: 'No AI Search index name on this source.' };
+  if (isLoomInternalIndex(index)) return { objects: [], gate: LOOM_INTERNAL_INDEX_REFUSAL };
   const def: any = await getIndex(index); // real getIndex
   if (!def) return { objects: [], gate: `AI Search index "${index}" not found.` };
   const fields: any[] = Array.isArray(def.fields) ? def.fields : [];

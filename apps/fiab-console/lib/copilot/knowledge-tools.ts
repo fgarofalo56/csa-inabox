@@ -47,6 +47,7 @@
 
 import type { LoomToolRegistry, ToolContext } from '../azure/copilot-orchestrator';
 import { isLoomInternalIndex, LOOM_INTERNAL_INDEX_REFUSAL } from '../azure/loom-internal-indexes';
+import { knowledgeBaseReachesInternalIndex } from '../azure/search-internal-reach';
 import { getSession, type SessionPayload } from '../auth/session';
 import { requireTenantAdmin } from '../auth/feature-gate';
 import {
@@ -70,6 +71,8 @@ function askerIsTenantAdmin(ctx: ToolContext | undefined): boolean {
     : ({ claims: { oid: ctx.userOid }, exp: 0 } as unknown as SessionPayload);
   return requireTenantAdmin(asker) === null;
 }
+
+const KNOWLEDGE_ADMIN_ONLY = 'Azure AI Search knowledge bases are restricted to tenant admins.';
 
 const S_STRING = { type: 'string' } as const;
 const S_NUMBER = { type: 'number' } as const;
@@ -167,9 +170,10 @@ export function registerKnowledgeTools(r: LoomToolRegistry): void {
       'List the Azure AI Search knowledge bases available for agentic retrieval, with the knowledge sources each composes. Call this first to discover a knowledge base name to pass to knowledge_base_retrieve.',
     whenToUse: 'Discover which knowledge bases exist before grounding an answer with agentic retrieval.',
     parameters: obj({}),
-    handler: async () => {
+    handler: async (_args, ctx) => {
       const pre = await knowledgePreflight();
       if (pre) return { available: false, message: pre };
+      if (!askerIsTenantAdmin(ctx)) return { available: false, message: KNOWLEDGE_ADMIN_ONLY };
       const bases = await listKnowledgeBases();
       return {
         available: true,
@@ -192,12 +196,14 @@ export function registerKnowledgeTools(r: LoomToolRegistry): void {
       { knowledgeBase: S_STRING, query: S_STRING },
       ['knowledgeBase', 'query'],
     ),
-    handler: async ({ knowledgeBase, query }) => {
+    handler: async ({ knowledgeBase, query }, ctx) => {
       const pre = await knowledgePreflight();
       if (pre) return { grounded: false, message: pre };
       const kb = String(knowledgeBase || '').trim();
       const q = String(query || '').trim();
       if (!kb || !q) return { grounded: false, message: 'knowledgeBase and query are both required.' };
+      if (!askerIsTenantAdmin(ctx)) return { grounded: false, message: `No retrieval was run: ${KNOWLEDGE_ADMIN_ONLY}` };
+      if (await knowledgeBaseReachesInternalIndex(kb)) return { grounded: false, message: LOOM_INTERNAL_INDEX_REFUSAL };
       const result = await retrieveKnowledge(kb, { query: q });
       return {
         grounded: true,

@@ -12,7 +12,6 @@
  * Real Azure AI Search data-plane REST via lib/azure/search-index-client.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import {
   getIndex, updateIndex, deleteIndex, getIndexStats,
   SearchNotDeployedError, SearchDataError,
@@ -22,6 +21,9 @@ import {
   UnboundSearchIndexError,
 } from '@/lib/azure/search-binding';
 import { loadContentBackedItem, aiSearchIndexFromContent } from '../../_lib/ai-content-fallback';
+import { withSession, withTenantAdmin } from '@/lib/api/route-toolkit';
+import { requireTenantAdmin } from '@/lib/auth/feature-gate';
+import { AI_SEARCH_ADMIN_ONLY, internalIndexRefusal } from '@/lib/api/ai-search-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -49,10 +51,8 @@ function gateOr(e: any) {
   return NextResponse.json({ ok: false, error: e?.message || String(e), body: e?.body }, { status });
 }
 
-export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const { id } = await ctx.params;
+export const GET = withSession<{ id: string }>(async (_req: NextRequest, { session, params }) => {
+  const { id } = params;
   let indexName: string; let service: string | undefined;
   try {
     ({ indexName, service } = await resolveSearchBinding(id, SEARCH_ITEM_TYPE, session.claims.oid));
@@ -67,6 +67,9 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string
     const { status, body } = searchBindingErrorResponse(e);
     return NextResponse.json(body, { status });
   }
+  const denied = requireTenantAdmin(session, AI_SEARCH_ADMIN_ONLY);
+  if (denied) return denied;
+  { const own = internalIndexRefusal(indexName); if (own) return own; }
   try {
     const index = await getIndex(indexName, service);
     if (!index) {
@@ -89,12 +92,10 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string
     }
     return gateOr(e);
   }
-}
+});
 
-export async function PUT(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const { id } = await ctx.params;
+export const PUT = withTenantAdmin<{ id: string }>(async (req: NextRequest, { session, params }) => {
+  const { id } = params;
   const body = await req.json().catch(() => null);
   const definition = body?.definition || body;
   if (!definition || !Array.isArray(definition?.fields)) {
@@ -107,16 +108,15 @@ export async function PUT(req: NextRequest, ctx: { params: Promise<{ id: string 
     const { status, body: errBody } = searchBindingErrorResponse(e);
     return NextResponse.json(errBody, { status });
   }
+  { const own = internalIndexRefusal(indexName); if (own) return own; }
   try {
     const index = await updateIndex(indexName, definition, service);
     return NextResponse.json({ ok: true, index, boundTo: indexName });
   } catch (e: any) { return gateOr(e); }
-}
+}, AI_SEARCH_ADMIN_ONLY);
 
-export async function DELETE(_req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const { id } = await ctx.params;
+export const DELETE = withTenantAdmin<{ id: string }>(async (_req: NextRequest, { session, params }) => {
+  const { id } = params;
   let indexName: string; let service: string | undefined;
   try {
     ({ indexName, service } = await resolveSearchBinding(id, SEARCH_ITEM_TYPE, session.claims.oid));
@@ -124,8 +124,9 @@ export async function DELETE(_req: NextRequest, ctx: { params: Promise<{ id: str
     const { status, body } = searchBindingErrorResponse(e);
     return NextResponse.json(body, { status });
   }
+  { const own = internalIndexRefusal(indexName); if (own) return own; }
   try {
     await deleteIndex(indexName, service);
     return NextResponse.json({ ok: true });
   } catch (e: any) { return gateOr(e); }
-}
+}, AI_SEARCH_ADMIN_ONLY);

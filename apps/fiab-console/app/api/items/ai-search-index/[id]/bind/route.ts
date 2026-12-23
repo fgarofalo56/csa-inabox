@@ -15,7 +15,6 @@
  * Real AI Search REST + real Cosmos write. No mocks.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import {
   listIndexes, createIndex, isSearchConfigured,
   SearchNotDeployedError, SearchDataError,
@@ -24,16 +23,16 @@ import {
   loadSearchItem, persistSearchBinding, searchBindingErrorResponse,
   SearchItemNotFoundError, SEARCH_ITEM_TYPE,
 } from '@/lib/azure/search-binding';
+import { withTenantAdmin } from '@/lib/api/route-toolkit';
+import { AI_SEARCH_ADMIN_ONLY, internalIndexRefusal } from '@/lib/api/ai-search-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const NAME_RE = /^[a-z0-9][a-z0-9-]{0,127}$/; // AI Search index naming rules
 
-export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const { id } = await ctx.params;
+export const GET = withTenantAdmin<{ id: string }>(async (_req: NextRequest, { session, params }) => {
+  const { id } = params;
   try {
     const item = await loadSearchItem(id, SEARCH_ITEM_TYPE, session.claims.oid);
     if (!item) throw new SearchItemNotFoundError(SEARCH_ITEM_TYPE, id);
@@ -60,12 +59,10 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string
     const { status, body } = searchBindingErrorResponse(e);
     return NextResponse.json(body, { status });
   }
-}
+}, AI_SEARCH_ADMIN_ONLY);
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const { id } = await ctx.params;
+export const POST = withTenantAdmin<{ id: string }>(async (req: NextRequest, { session, params }) => {
+  const { id } = params;
   const body = await req.json().catch(() => ({}));
   const indexName = typeof body?.indexName === 'string' ? body.indexName.trim() : '';
   const create = body?.create === true;
@@ -75,6 +72,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   if (!NAME_RE.test(indexName)) {
     return NextResponse.json({ ok: false, error: 'indexName must be lowercase letters, digits or dashes (1-128 chars, start alphanumeric)' }, { status: 400 });
   }
+  { const own = internalIndexRefusal(indexName); if (own) return own; }
   try {
     if (create) {
       // Minimal valid index: a single key field unless the editor supplies a
@@ -96,4 +94,4 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     const { status, body: errBody } = searchBindingErrorResponse(e);
     return NextResponse.json(errBody, { status });
   }
-}
+}, AI_SEARCH_ADMIN_ONLY);
