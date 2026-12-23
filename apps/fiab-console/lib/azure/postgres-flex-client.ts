@@ -127,6 +127,9 @@ export interface PostgresFlexServer {
   sourceServerResourceId?: string;
   /** The FQDN exactly as ARM returned it (never composed from the suffix). */
   armFqdn?: string;
+  /** `systemData.createdAt`, when ARM returns it. */
+  createdAt?: string;
+  tags?: Record<string, string>;
   /** 'Primary' | 'AsyncReplica' | 'None' — read-replica role. */
   replicationRole?: string;
 }
@@ -143,6 +146,8 @@ function mapServer(s: any): PostgresFlexServer {
     location: s.location,
     fqdn: s.properties?.fullyQualifiedDomainName || `${s.name}.${pgHostSuffix()}`,
     armFqdn: s.properties?.fullyQualifiedDomainName,
+    createdAt: s.systemData?.createdAt,
+    tags: s.tags,
     state: s.properties?.state,
     version: s.properties?.version,
     administratorLogin: s.properties?.administratorLogin,
@@ -267,6 +272,7 @@ export async function listDatabases(serverNameOrId: string): Promise<PostgresDat
 // ============================================================
 
 export interface CreatePostgresSpec {
+  tags?: Record<string, string>;
   name: string;
   resourceGroup: string;
   location: string;
@@ -295,6 +301,7 @@ export async function createServer(
     `/providers/Microsoft.DBforPostgreSQL/flexibleServers/${encodeURIComponent(spec.name)}?api-version=${PG_API_VERSION}`;
   const body = {
     location: spec.location,
+    tags: spec.tags,
     sku: { name: spec.skuName, tier: spec.tier },
     properties: {
       administratorLogin: spec.administratorLogin,
@@ -306,7 +313,7 @@ export async function createServer(
   };
   try {
     const res = await armRequest<any>(path, { method: 'PUT', body: JSON.stringify(body) });
-    return { ok: true, id: res?.id || path, provisioningState: res?.properties?.state };
+    return { ok: true, id: res?.id || path.split('?')[0], provisioningState: res?.properties?.state };
   } catch (e: any) {
     return { ok: false, error: e?.message || String(e), status: e?.status || 502 };
   }

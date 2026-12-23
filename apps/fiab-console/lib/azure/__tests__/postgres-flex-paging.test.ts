@@ -14,7 +14,7 @@
  * route had just been rewritten to remove.
  *
  * The route-level consequences are asserted in
- * `app/api/items/postgres-flexible-server/__tests__/provision-credentials.test.ts`
+ * `app/api/items/postgres-flexible-server/__tests__/provision-login.test.ts`
  * (which mocks this client). THIS file measures the client itself, against a
  * mocked ARM transport, so the two halves of the fix are each covered by a test
  * that fails without it:

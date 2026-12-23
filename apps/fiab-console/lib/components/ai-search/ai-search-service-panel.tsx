@@ -331,7 +331,9 @@ export function AiSearchServicePanel({ onClose }: { onClose?: () => void }) {
 
               <div className={s.card}>
                 <Body1Strong>Query keys (read-only)</Body1Strong>
-                {data?.queryKeys?.error ? (
+                {data?.queryKeys?.restricted ? (
+                  <MessageBar intent="info"><MessageBarBody>{data.queryKeys.restricted}</MessageBarBody></MessageBar>
+                ) : data?.queryKeys?.error ? (
                   <MessageBar intent="warning"><MessageBarBody>Cannot read query keys: {data.queryKeys.error}.</MessageBarBody></MessageBar>
                 ) : (
                   <div className={s.tableWrap}>
@@ -351,10 +353,10 @@ export function AiSearchServicePanel({ onClose }: { onClose?: () => void }) {
                     </Table>
                   </div>
                 )}
-                <div className={s.actions}>
+                {!data?.queryKeys?.restricted && <div className={s.actions}>
                   <Field label="New query key name"><Input size="small" value={newQueryKeyName} placeholder="app-readonly" onChange={(_, d) => setNewQueryKeyName(d.value)} /></Field>
                   <Button size="small" appearance="primary" icon={<Add16Regular />} disabled={busy || !newQueryKeyName.trim()} onClick={createQueryKey}>Create query key</Button>
-                </div>
+                </div>}
               </div>
             </>
           )}

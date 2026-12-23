@@ -280,6 +280,9 @@ export const SERVER_DERIVED_SCOPE_KEYS: readonly string[] = [
   // The SQL databases this item may use with the Console identity: written only
   // by `saveSqlBinding` (lib/azure/sql-connection-record.ts), a direct replace.
   'sqlBinding',
+  // Which PostgreSQL servers the item provisioned or a tenant admin connected:
+  // written only through `savePostgresBinding`, a direct replace.
+  'postgresBinding',
 ];
 
 /** Own-property probe that refuses arrays and non-objects — never walks a proto chain. */
@@ -341,6 +344,9 @@ const SCOPE_REFUSAL_REASON: Record<string, string> = {
     'It records which SQL databases this item may use, so it is written only when a tenant admin connects '
     + 'one or Loom creates one for the item. If it changed while you were editing this item, reload it and '
     + 'reapply your change.',
+  postgresBinding:
+    'It records which PostgreSQL servers this item may use, so only the item\'s provision action '
+    + 'and a tenant admin\'s connect write it.',
   healthTenant:
     'It records which health tenant this item is bound to, which editing and deleting the item act on, '
     + 'so it is recorded by the server and cannot be set from a request body. If the binding was updated '
@@ -382,6 +388,9 @@ const SCOPE_REFUSAL_ON_CREATE: Record<string, string> = {
   sqlBinding:
     'It records which SQL databases an item may use, and Loom records it when a tenant admin connects one '
     + 'or Loom creates one. Create the item without it.',
+  postgresBinding:
+    'It records which PostgreSQL servers an item may use, and Loom records it when you provision one '
+    + 'or a tenant admin connects one. Create the item without it.',
   healthTenant:
     'It records which health tenant an item is bound to, and Loom records it when it provisions the '
     + 'tenant. Create the item without it.',

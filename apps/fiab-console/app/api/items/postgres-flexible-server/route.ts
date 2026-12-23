@@ -1,7 +1,7 @@
 /**
  * GET  /api/items/postgres-flexible-server          — list all PostgreSQL flexible servers in the subscription (ARM REST)
  * POST /api/items/postgres-flexible-server          — provision a new flexible server (ARM PUT, long-running)
- *      body { name, resourceGroup, location, administratorLogin, skuName, tier, version?, storageGb? }
+ *      body { name, resourceGroup, location, administratorLogin, skuName, tier, version?, storageGb?, itemId? }
  *      →    { ok, id, provisioningState, provisionedBy, adminSecretName }
  *
  * ── THE ADMIN PASSWORD IS MINTED HERE, NOT ASKED FOR (#3626) ────────────────
@@ -116,10 +116,13 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { randomBytes, randomInt } from 'node:crypto';
-import { listServers, listServersResult, createServer, PostgresError } from '@/lib/azure/postgres-flex-client';
+import { randomBytes, randomInt, randomUUID } from 'node:crypto';
+import { listServers, listServersResult, createServer, getServer, PostgresError } from '@/lib/azure/postgres-flex-client';
 import { kvSecretsConfigGate, putKeyVaultSecret, KeyVaultError } from '@/lib/azure/kv-secrets-client';
 import { withSession } from '@/lib/api/route-toolkit';
+import { apiNotFound } from '@/lib/api/respond';
+import { SQL_EDITOR_ITEM_TYPES, loadOwnedSqlItem } from '@/app/api/items/_lib/sql-server-scope';
+import { PROVISION_TAG, readPostgresBinding, savePostgresBinding } from '@/lib/azure/postgres-connection-record';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -173,7 +176,7 @@ export const SERVER_NAME_RE = /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/;
  *   - trimming a leading/trailing `-` is a no-op: the string starts `p` and
  *     ends on `n`'s last character, which the rule forces to be alphanumeric;
  *   - `slice(0, 127)` is a no-op: 9 + at most 63 characters.
- * `postgres-flexible-server/__tests__/provision-credentials.test.ts` mocks
+ * `postgres-flexible-server/__tests__/provision-login.test.ts` mocks
  * `@/lib/azure/kv-secrets-client` for the write, and a route that imported the
  * sanitizer from that module would be reaching through the mock for a pure
  * string function. The equality above is not assumed: it is asserted against
@@ -257,6 +260,12 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
       { status: 400 },
     );
   }
+
+  // The item the new server is for. It records the server, which is what lets
+  // the item's editors connect to it.
+  const itemId = String(body?.itemId || '').trim();
+  const item = itemId ? await loadOwnedSqlItem(itemId, session, SQL_EDITOR_ITEM_TYPES) : null;
+  if (itemId && !item) return apiNotFound();
 
   const kvGate = kvSecretsConfigGate();
   if (kvGate) {
@@ -364,6 +373,41 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
     );
   }
 
+  // Ask for this exact server too: the listing can miss one, and a create on an
+  // existing server updates it. This API takes no `If-None-Match`.
+  const targetId =
+    `/subscriptions/${process.env.LOOM_SUBSCRIPTION_ID}/resourceGroups/${resourceGroup}` +
+    `/providers/Microsoft.DBforPostgreSQL/flexibleServers/${name}`;
+  try {
+    const found = await getServer(targetId);
+    if (found?.id) {
+      return NextResponse.json(
+        {
+          ok: false,
+          code: 'server_exists',
+          error:
+            `A PostgreSQL flexible server named '${name}' already exists in resource group ` +
+            `'${resourceGroup}'. Nothing was minted, written or created. Choose a different name.`,
+          existingId: found.id,
+        },
+        { status: 409 },
+      );
+    }
+  } catch (e: any) {
+    if (e?.status !== 404) {
+      return NextResponse.json(
+        {
+          ok: false,
+          code: 'existence_check_failed',
+          error:
+            `Could not determine whether a PostgreSQL flexible server named '${name}' already exists, ` +
+            `so nothing was minted, written or created. The lookup failed with: ${e?.message || String(e)}`,
+        },
+        { status: 503 },
+      );
+    }
+  }
+
   const administratorLoginPassword = mintAdminPassword();
   let adminSecretName: string;
   try {
@@ -382,7 +426,9 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
     );
   }
 
+  const provisionId = randomUUID();
   const result = await createServer({
+    tags: { [PROVISION_TAG]: provisionId },
     name, resourceGroup, location, administratorLogin, administratorLoginPassword,
     skuName, tier: tier as any,
     version: body?.version ? String(body.version).trim() : undefined,
@@ -406,9 +452,26 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
       { status: result.status },
     );
   }
+  let recordWarning: string | undefined;
+  if (item) {
+    try {
+      // Read again: the create took long enough for the item to have changed.
+      const fresh = (await loadOwnedSqlItem(itemId, session, SQL_EDITOR_ITEM_TYPES)) || item;
+      const provisioned = [
+        ...(readPostgresBinding(fresh).provisioned || []),
+        { id: result.id, name, provisionId, at: new Date().toISOString() },
+      ];
+      await savePostgresBinding(fresh, { provisioned });
+    } catch (e: any) {
+      recordWarning =
+        `The server was created, but the item could not record it (${e?.message || String(e)}). ` +
+        'A tenant admin can connect it from the Connect tab.';
+    }
+  }
   return NextResponse.json(
     {
       ok: true,
+      recordWarning,
       id: result.id,
       provisioningState: result.provisioningState,
       provisionedBy: session.claims.upn,

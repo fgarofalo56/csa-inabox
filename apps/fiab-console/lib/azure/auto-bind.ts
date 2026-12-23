@@ -1037,7 +1037,7 @@ export function stripLakehouseCreateState(state: Record<string, unknown> | null 
  * as it does `lakebase`, the PostgreSQL server binding, and `sqlBinding`, the
  * SQL databases it may use.
  */
-export const CREATE_CLEARED_STATE_KEYS = ['provisioning', 'storageAccount', 'adxCreatedDatabases', 'healthTenant', 'lakebase', 'sqlBinding'] as const;
+export const CREATE_CLEARED_STATE_KEYS = ['provisioning', 'storageAccount', 'adxCreatedDatabases', 'healthTenant', 'lakebase', 'sqlBinding', 'postgresBinding'] as const;
 
 /**
  * `state` as a NEW item of `itemType` may start with: a lakehouse loses every

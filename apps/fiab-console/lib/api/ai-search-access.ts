@@ -12,6 +12,11 @@ export const AI_SEARCH_ADMIN_KEYS_ONLY = {
   reason: 'Search service admin keys are restricted to tenant admins.',
 };
 
+/** Query keys read every index on the service. */
+export const AI_SEARCH_QUERY_KEYS_ONLY = {
+  reason: 'Search service query keys are restricted to tenant admins.',
+};
+
 /** Applies to every caller and every backend. */
 export function internalIndexRefusal(name: string): NextResponse | null {
   return isLoomInternalIndex(name) ? internalReachRefusal() : null;

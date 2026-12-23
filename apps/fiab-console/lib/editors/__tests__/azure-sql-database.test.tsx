@@ -171,7 +171,7 @@ describe('UnifiedSqlDatabaseEditor (registered azure-sql-database editor)', () =
     await waitFor(() => {
       expect(calls.some((c) => c.url.endsWith('/connect') && c.init?.method === 'POST')).toBe(true);
     });
-    const bind = calls.find((c) => c.url.endsWith('/connect'));
+    const bind = calls.find((c) => c.url.endsWith('/connect') && c.init?.method === 'POST');
     expect(bind!.url).toBe('/api/items/azure-sql-database/sqldb-fixture/connect');
     expect(JSON.parse(String(bind!.init!.body))).toMatchObject({
       family: 'azure-sql', server: 'loom-sql-01',

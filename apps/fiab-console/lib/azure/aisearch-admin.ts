@@ -131,7 +131,14 @@ export async function createQueryKey(name: string, cfg?: SearchServiceConfig): P
 export async function deleteQueryKey(key: string, cfg?: SearchServiceConfig): Promise<void> {
   const c = cfg || readSearchConfig();
   if (!key) throw new SearchAdminError(400, key, 'query key value is required');
-  await armJson(`${serviceUrl(c)}/deleteQueryKey/${encodeURIComponent(key)}?api-version=${ADMIN_API}`, { method: 'DELETE' }, 'deleteQueryKey');
+  try {
+    await armJson(`${serviceUrl(c)}/deleteQueryKey/${encodeURIComponent(key)}?api-version=${ADMIN_API}`, { method: 'DELETE' }, 'deleteQueryKey');
+  } catch (e: any) {
+    // Delete failures carry no key value.
+    const redact = (s: string) => s.split(encodeURIComponent(key)).join('***').split(key).join('***');
+    const status = typeof e?.status === 'number' ? e.status : 502;
+    throw new SearchAdminError(status, undefined, redact(String(e?.message || e)));
+  }
 }
 
 // ---------------------------------------------------------------------------

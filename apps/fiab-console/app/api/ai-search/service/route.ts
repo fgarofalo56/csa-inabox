@@ -17,7 +17,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { withSession } from '@/lib/api/route-toolkit';
 import { denyIfNoDlzAccess } from '@/lib/auth/dlz-gate';
 import { isTenantAdmin, requireTenantAdmin } from '@/lib/auth/feature-gate';
-import { AI_SEARCH_ADMIN_KEYS_ONLY } from '@/lib/api/ai-search-access';
+import { AI_SEARCH_ADMIN_KEYS_ONLY, AI_SEARCH_QUERY_KEYS_ONLY } from '@/lib/api/ai-search-access';
 import {
   getServiceProperties, listAdminKeys, listQueryKeys,
   regenerateAdminKey, createQueryKey, deleteQueryKey,
@@ -57,7 +57,9 @@ export const GET = withSession(async (_req: NextRequest, { session }) => {
       isTenantAdmin(session)
         ? listAdminKeys(cfg).catch((e) => ({ error: e?.message || String(e) }))
         : Promise.resolve({ restricted: AI_SEARCH_ADMIN_KEYS_ONLY.reason }),
-      listQueryKeys(cfg).catch((e) => ({ error: e?.message || String(e) })),
+      isTenantAdmin(session)
+        ? listQueryKeys(cfg).catch((e) => ({ error: e?.message || String(e) }))
+        : Promise.resolve({ restricted: AI_SEARCH_QUERY_KEYS_ONLY.reason }),
       getServiceStatistics().catch((e) => ({ error: e?.message || String(e) })),
     ]);
     return NextResponse.json({ ok: true, service, adminKeys, queryKeys, stats });
@@ -80,12 +82,16 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
         return NextResponse.json({ ok: true, action, keyKind, adminKeys: keys });
       }
       case 'createQueryKey': {
+        const refused = requireTenantAdmin(session, AI_SEARCH_QUERY_KEYS_ONLY);
+        if (refused) return refused;
         const name = typeof body?.name === 'string' ? body.name.trim() : '';
         if (!name) return NextResponse.json({ ok: false, error: 'name is required' }, { status: 400 });
         const key = await createQueryKey(name, cfg);
         return NextResponse.json({ ok: true, action, queryKey: key });
       }
       case 'deleteQueryKey': {
+        const refused = requireTenantAdmin(session, AI_SEARCH_QUERY_KEYS_ONLY);
+        if (refused) return refused;
         const key = typeof body?.key === 'string' ? body.key : '';
         if (!key) return NextResponse.json({ ok: false, error: 'key is required' }, { status: 400 });
         await deleteQueryKey(key, cfg);
