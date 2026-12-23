@@ -307,7 +307,9 @@ export function AiSearchServicePanel({ onClose }: { onClose?: () => void }) {
                 <div className={s.head}><Body1Strong>Admin keys (read-write)</Body1Strong><div className={s.spacer} />
                   <Button size="small" icon={revealAdmin ? <EyeOff16Regular /> : <Eye16Regular />} onClick={() => setRevealAdmin((r) => !r)}>{revealAdmin ? 'Hide' : 'Reveal'}</Button>
                 </div>
-                {data?.adminKeys?.error ? (
+                {data?.adminKeys?.restricted ? (
+                  <MessageBar intent="info"><MessageBarBody>{data.adminKeys.restricted}</MessageBarBody></MessageBar>
+                ) : data?.adminKeys?.error ? (
                   <MessageBar intent="warning"><MessageBarBody>Cannot read admin keys: {data.adminKeys.error}. The UAMI needs Search Service Contributor.</MessageBarBody></MessageBar>
                 ) : (
                   <>

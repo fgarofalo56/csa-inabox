@@ -9,7 +9,7 @@ const { calls, fn, state } = vi.hoisted(() => {
     indexerTarget: 'sales',
     sources: [] as Array<{ name: string; searchIndexName: string }>,
     bound: 'sales',
-    ownItem: null as null | { displayName: string },
+    ownItem: null as null | { id: string; displayName: string },
   };
   const fn = (name: string, value: () => unknown = () => ({})) => async () => { calls.push(name); return value(); };
   return { calls, fn, state };
@@ -190,7 +190,7 @@ const every: Row[] = [
 ];
 
 describe('who is served', () => {
-  // Breaks on: any handler left at session-only (status is not 403, or a client call is recorded).
+  // Breaks on: a handler without the admin rule (status is not 403, or a client call is recorded).
   it.each(every)('%s: refused to a user who is not a tenant admin, before any call', async (_l, call) => {
     as('user');
     const res = await call('sales');
@@ -199,7 +199,7 @@ describe('who is served', () => {
     expect(calls).toEqual([]);
   });
 
-  // Breaks on: a handler that refuses everyone, or one that no longer reaches its backend.
+  // Breaks on: a handler that refuses everyone, or one that answers without reaching its backend.
   it.each(every)('%s: serves a tenant admin', async (_l, call) => {
     as('admin');
     const res = await call('sales');
@@ -229,7 +229,7 @@ describe('index names Loom builds for itself', () => {
     expect(calls).toEqual([]);
   });
 
-  // Breaks on: a write that trusts the object's own name and skips where it leads.
+  // Breaks on: checking only the object's own name and not the index it leads to.
   it.each(indirect)('%s: refused when it leads to one, with no write', async (_l, call) => {
     as('admin');
     state.indexerTarget = 'loom-items';
@@ -250,7 +250,7 @@ describe("the index-my-data wizard's test query", () => {
   // Breaks on: requiring admin here (the wizard's last step stops working for its user).
   it('serves the index derived from a source item the caller can open', async () => {
     as('user');
-    state.ownItem = { displayName: 'Sales' };
+    state.ownItem = { id: ITEM, displayName: 'Sales' };
     expect((await query(mine)).status).toBe(200);
     expect(calls).toEqual(['searchDocuments']);
   });
@@ -258,14 +258,14 @@ describe("the index-my-data wizard's test query", () => {
   // Breaks on: trusting the item id alone (any name would then be served).
   it('refuses another name, and an item the caller cannot open', async () => {
     as('user');
-    state.ownItem = { displayName: 'Sales' };
+    state.ownItem = { id: ITEM, displayName: 'Sales' };
     expect((await query('payroll')).status).toBe(403);
     state.ownItem = null;
     expect((await query(mine)).status).toBe(403);
     expect(calls).toEqual([]);
   });
 
-  // Breaks on: cutting only the joined string, which drops the id fragment from long names.
+  // Breaks on: applying the length limit only after the id fragment is appended.
   it('keeps the id fragment in the name however long the item name is', () => {
     const long = 'a'.repeat(200);
     expect(deriveArtifactNames('lakehouse', long, ITEM).indexName.endsWith('-abc123')).toBe(true);

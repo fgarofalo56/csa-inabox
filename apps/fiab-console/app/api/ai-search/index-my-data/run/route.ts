@@ -88,6 +88,18 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
     });
   }
 
+  // Nothing is written over a pipeline that exists, or one not yet checked for.
+  if (plan.indexExists === null) {
+    return apiError('Could not check whether the index already exists, so nothing was written.', 502, { code: 'index_lookup_failed' });
+  }
+  if (plan.indexExists) {
+    return apiError(
+      `The index ${plan.names.indexName} already exists for this item. Delete it first to build it again.`,
+      409,
+      { code: 'index_exists', indexName: plan.names.indexName },
+    );
+  }
+
   const { names, connection, embedding } = plan;
   // Compose the blob path prefix: the lakehouse root + an optional subfolder.
   const query = [connection.root, subPath].filter(Boolean).join('/');

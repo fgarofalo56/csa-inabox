@@ -12296,13 +12296,40 @@
           }
         },
         {
-          "id": "sec:verdict-call:apps/fiab-console/app/api/ai-search/service/route.ts#GET:denyIfNoDlzAccess:8",
+          "id": "sec:authorizer:apps/fiab-console/app/api/ai-search/service/route.ts#GET",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "GET /api/ai-search/service",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "GET /api/ai-search/service",
+            "params": [],
+            "resourceScoped": false,
+            "callerNamedResourceInputs": [],
+            "allowPaths": [
+              {
+                "id": "get:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
+          }
+        },
+        {
+          "id": "sec:verdict-call:apps/fiab-console/app/api/ai-search/service/route.ts#GET:denyIfNoDlzAccess:6",
           "kind": "verdict-call",
           "provenance": "declared",
           "label": "GET /api/ai-search/service -> denyIfNoDlzAccess",
           "facet": {
             "kind": "verdict-call",
-            "callSite": "GET /api/ai-search/service:8",
+            "callSite": "GET /api/ai-search/service:6",
             "symbol": "denyIfNoDlzAccess",
             "returnsVerdictUnion": true,
             "pathsToPrivilegedSink": 0,
@@ -12315,14 +12342,60 @@
           }
         },
         {
-          "id": "sec:verdict-call:apps/fiab-console/app/api/ai-search/service/route.ts#POST:denyIfNoDlzAccess:4",
+          "id": "sec:authorizer:apps/fiab-console/app/api/ai-search/service/route.ts#POST",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "POST /api/ai-search/service",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "POST /api/ai-search/service",
+            "params": [],
+            "resourceScoped": false,
+            "callerNamedResourceInputs": [],
+            "allowPaths": [
+              {
+                "id": "post:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
+          }
+        },
+        {
+          "id": "sec:verdict-call:apps/fiab-console/app/api/ai-search/service/route.ts#POST:denyIfNoDlzAccess:2",
           "kind": "verdict-call",
           "provenance": "declared",
           "label": "POST /api/ai-search/service -> denyIfNoDlzAccess",
           "facet": {
             "kind": "verdict-call",
-            "callSite": "POST /api/ai-search/service:4",
+            "callSite": "POST /api/ai-search/service:2",
             "symbol": "denyIfNoDlzAccess",
+            "returnsVerdictUnion": true,
+            "pathsToPrivilegedSink": 0,
+            "pathsConsumingAsRefusal": 0,
+            "consumption": "returned",
+            "allowlisted": true,
+            "allowlistPremiseTested": false,
+            "sinkPrivileged": false,
+            "sinkKind": "none"
+          }
+        },
+        {
+          "id": "sec:verdict-call:apps/fiab-console/app/api/ai-search/service/route.ts#POST:requireTenantAdmin:10",
+          "kind": "verdict-call",
+          "provenance": "declared",
+          "label": "POST /api/ai-search/service -> requireTenantAdmin",
+          "facet": {
+            "kind": "verdict-call",
+            "callSite": "POST /api/ai-search/service:10",
+            "symbol": "requireTenantAdmin",
             "returnsVerdictUnion": true,
             "pathsToPrivilegedSink": 0,
             "pathsConsumingAsRefusal": 0,
@@ -52791,6 +52864,27 @@
           "provenance": "declared"
         },
         {
+          "id": "sec-edge:calls:sec:authorizer:apps/fiab-console/app/api/ai-search/service/route.ts#GET->sec:verdict-call:apps/fiab-console/app/api/ai-search/service/route.ts#GET:denyIfNoDlzAccess:6",
+          "from": "sec:authorizer:apps/fiab-console/app/api/ai-search/service/route.ts#GET",
+          "to": "sec:verdict-call:apps/fiab-console/app/api/ai-search/service/route.ts#GET:denyIfNoDlzAccess:6",
+          "kind": "calls",
+          "provenance": "declared"
+        },
+        {
+          "id": "sec-edge:calls:sec:authorizer:apps/fiab-console/app/api/ai-search/service/route.ts#POST->sec:verdict-call:apps/fiab-console/app/api/ai-search/service/route.ts#POST:denyIfNoDlzAccess:2",
+          "from": "sec:authorizer:apps/fiab-console/app/api/ai-search/service/route.ts#POST",
+          "to": "sec:verdict-call:apps/fiab-console/app/api/ai-search/service/route.ts#POST:denyIfNoDlzAccess:2",
+          "kind": "calls",
+          "provenance": "declared"
+        },
+        {
+          "id": "sec-edge:calls:sec:authorizer:apps/fiab-console/app/api/ai-search/service/route.ts#POST->sec:verdict-call:apps/fiab-console/app/api/ai-search/service/route.ts#POST:requireTenantAdmin:10",
+          "from": "sec:authorizer:apps/fiab-console/app/api/ai-search/service/route.ts#POST",
+          "to": "sec:verdict-call:apps/fiab-console/app/api/ai-search/service/route.ts#POST:requireTenantAdmin:10",
+          "kind": "calls",
+          "provenance": "declared"
+        },
+        {
           "id": "sec-edge:calls:sec:authorizer:apps/fiab-console/app/api/approval-policies/[id]/route.ts#GET->sec:verdict-call:apps/fiab-console/app/api/approval-policies/[id]/route.ts#GET:requireTenantAdmin:4",
           "from": "sec:authorizer:apps/fiab-console/app/api/approval-policies/[id]/route.ts#GET",
           "to": "sec:verdict-call:apps/fiab-console/app/api/approval-policies/[id]/route.ts#GET:requireTenantAdmin:4",
@@ -55621,12 +55715,27 @@
           "deployedAs": "loom-console"
         },
         {
-          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/ai-search/service/route.ts#GET:denyIfNoDlzAccess:8",
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/ai-search/service/route.ts#GET",
           "codeModuleId": "code:apps/fiab-console/app/api/ai-search/service/route.ts",
           "deployedAs": "loom-console"
         },
         {
-          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/ai-search/service/route.ts#POST:denyIfNoDlzAccess:4",
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/ai-search/service/route.ts#GET:denyIfNoDlzAccess:6",
+          "codeModuleId": "code:apps/fiab-console/app/api/ai-search/service/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/ai-search/service/route.ts#POST",
+          "codeModuleId": "code:apps/fiab-console/app/api/ai-search/service/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/ai-search/service/route.ts#POST:denyIfNoDlzAccess:2",
+          "codeModuleId": "code:apps/fiab-console/app/api/ai-search/service/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/ai-search/service/route.ts#POST:requireTenantAdmin:10",
           "codeModuleId": "code:apps/fiab-console/app/api/ai-search/service/route.ts",
           "deployedAs": "loom-console"
         },

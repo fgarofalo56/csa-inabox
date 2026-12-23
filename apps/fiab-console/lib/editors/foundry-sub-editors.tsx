@@ -48,6 +48,7 @@ import { useRegisterRibbonCommands } from '@/lib/components/shared/ribbon-comman
 import { MonacoTextarea } from '@/lib/components/editor/monaco-textarea';
 import { AiSearchServiceTree } from '@/lib/components/ai-search/ai-search-tree';
 import { withServerReason } from '@/lib/components/ai-search/server-reason';
+import { AiSearchAdminOnly } from '@/lib/components/ai-search/admin-only-state';
 import { IndexMyDataWizard } from '@/lib/components/ai-search/index-my-data-wizard';
 import { KnowledgeBasesPanel } from '@/lib/components/ai-search/knowledge-bases-panel';
 import { IndexerOpsPanel } from '@/lib/components/ai-search/indexer-ops';
@@ -2434,22 +2435,9 @@ export function AiSearchIndexEditor({ item, id }: { item: FabricItemType; id: st
     </>
   );
 
-  // Not a tenant admin: one state with the server's reason. Index my data stays,
-  // since it works on the caller's own sources.
+  // Not a tenant admin: one state with the server's reason.
   const refused = [itemDetail, list, navDetail].find((r) => r.code === 'admin_only');
-  if (refused) {
-    return (
-      <>
-        <ItemEditorChrome splitKeyPrefix={item.slug} item={item} id={id} ribbon={ribbon} commandSearch main={
-          <div className={s.pad}>
-            <EmptyState icon={<Search20Regular />} title="Tenant admin access required" body={refused.error || ''}
-              primaryAction={{ label: 'Index my data', onClick: () => setImdOpen(true) }} />
-          </div>
-        } />
-        <IndexMyDataWizard open={imdOpen} onOpenChange={setImdOpen} />
-      </>
-    );
-  }
+  if (refused) return <ItemEditorChrome splitKeyPrefix={item.slug} item={item} id={id} ribbon={ribbon} commandSearch main={<AiSearchAdminOnly reason={refused.error || ''} open={imdOpen} onOpenChange={setImdOpen} />} />;
 
   // -------- Knowledge Bases (agentic retrieval) surface --------
   if (kbView) {

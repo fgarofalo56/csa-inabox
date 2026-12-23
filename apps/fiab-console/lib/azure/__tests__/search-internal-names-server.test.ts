@@ -1,7 +1,7 @@
 /**
  * Server paths that take an index name from stored configuration: data agent
  * grounding, chat grounding, install and delete. None of them uses an index
- * Loom builds for itself; other names are served as before.
+ * Loom builds for itself; they serve other names.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -46,7 +46,7 @@ describe('data agent grounding', () => {
   });
 
   // Breaks on: requiring a tenant admin, or refusing every name.
-  it('still grounds any user on another index', async () => {
+  it('grounds any user on another index', async () => {
     expect((await executeSourceQuery(source('sales'), 'q')).executed).toBe(true);
     expect((await listSourceObjects(source('sales'))).objects.length).toBe(1);
     expect(searchDocuments).toHaveBeenCalledTimes(1);

@@ -15,9 +15,9 @@ verdict is DERIVED, not name-matched — see "How the owner column is decided".
 | --- | ---: |
 | Total routes | 1751 |
 | Public (no session) | 61 |
-| Session-only | 585 |
+| Session-only | 584 |
 | Owner-scoped | 702 |
-| Admin | 403 |
+| Admin | 404 |
 | Unknown (generator fails) | 0 |
 | Gated (backend config) | 507 |
 | Areas | 122 |
@@ -485,7 +485,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `ai-search/knowledge-bases/route.ts` | GET POST DELETE | admin | ● | AI Search, Cosmos |
 | `ai-search/knowledge-sources/route.ts` | GET POST DELETE | admin | ● | AI Search, Cosmos |
 | `ai-search/service/metrics/route.ts` | GET | session-only | ● | AI Search, ARM, Cosmos, Microsoft Graph |
-| `ai-search/service/route.ts` | GET POST | session-only | ● | AI Search, ARM, Cosmos, Microsoft Graph |
+| `ai-search/service/route.ts` | GET POST | admin | ● | AI Search, ARM, Cosmos, Microsoft Graph |
 | `ai-search/skillsets/route.ts` | GET POST DELETE | admin | ● | AI Search, Cosmos |
 | `ai-search/synonymmaps/route.ts` | GET POST DELETE | admin | ● | AI Search, Cosmos |
 
@@ -1018,7 +1018,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `foundry/computes/[id]/status/route.ts` | GET | session-only |  | AML, ARM |
 | `foundry/computes/route.ts` | GET | session-only |  | AML, ARM |
 | `foundry/connections/route.ts` | GET POST PATCH DELETE | session-only |  | AML, ARM, Cosmos |
-| `foundry/data-sources/route.ts` | GET | session-only | ● | AI Search |
+| `foundry/data-sources/route.ts` | GET | session-only | ● | AI Search, Cosmos |
 | `foundry/datastores/route.ts` | GET | session-only |  | AML, ARM |
 | `foundry/deployments/route.ts` | GET | session-only |  | AML, ARM |
 | `foundry/evaluations/files/route.ts` | POST | session-only |  | ARM, Azure AI Services |

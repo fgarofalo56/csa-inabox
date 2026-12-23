@@ -13,8 +13,8 @@
  * index is threaded to POST /api/foundry/chat as `dataSources`, which maps it to
  * the chat completion's `data_sources[]` (On-Your-Data) server-side.
  */
-import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { NextResponse } from 'next/server';
+import { withSession } from '@/lib/api/route-toolkit';
 import {
   listIndexes,
   resolveServiceName,
@@ -23,6 +23,7 @@ import {
   SearchNotDeployedError,
   SearchDataError,
 } from '@/lib/azure/search-index-client';
+import { isLoomInternalIndex } from '@/lib/azure/loom-internal-indexes';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -35,10 +36,7 @@ const NOT_CONFIGURED_HINT =
   'grounding, the Azure OpenAI account\'s managed identity also needs ' +
   '"Search Index Data Reader" + "Search Service Contributor" on the search service.';
 
-export async function GET(_req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-
+export const GET = withSession(async () => {
   const g = searchConfigGate();
   if (g) {
     return NextResponse.json({ ok: true, configured: false, missing: g.missing, hint: NOT_CONFIGURED_HINT });
@@ -52,7 +50,7 @@ export async function GET(_req: NextRequest) {
       configured: true,
       service,
       endpoint,
-      indexes: indexes.map((i) => ({ name: i.name, vectorEnabled: i.vectorEnabled, fieldCount: i.fieldCount })),
+      indexes: indexes.filter((i) => !isLoomInternalIndex(i.name)).map((i) => ({ name: i.name, vectorEnabled: i.vectorEnabled, fieldCount: i.fieldCount })),
     });
   } catch (e: any) {
     if (e instanceof SearchNotDeployedError) {
@@ -61,4 +59,4 @@ export async function GET(_req: NextRequest) {
     const status = e instanceof SearchDataError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status });
   }
-}
+});
