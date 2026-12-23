@@ -26,6 +26,7 @@ import {
   makeStyles, tokens,
 } from '@fluentui/react-components';
 import { PathRowsEditor, CompositeIndexEditor, ConflictResolutionPolicyEditor } from './cosmos-policy-editors';
+import { ReadOnlyNotice, ReadOnlyRegion } from './cosmos-read-only';
 import type {
   ThroughputInfo, CosmosIndexingPolicy, CosmosUniqueKeyPolicy, ContainerDetail, CompositePath,
   CosmosConflictResolutionPolicy,
@@ -73,6 +74,8 @@ export function CosmosSettingsPanel({ db, container, partitionKey, defaultTtl, t
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [detail, setDetail] = useState<ContainerDetail | null>(null);
+  const [readOnlyReason, setReadOnlyReason] = useState<string | null>(null);
+  const readOnly = !!readOnlyReason;
 
   // live throughput (seeded from prop, refreshed from the detail fetch)
   const [tp, setTp] = useState<ThroughputInfo | undefined>(throughput);
@@ -106,6 +109,7 @@ export function CosmosSettingsPanel({ db, container, partitionKey, defaultTtl, t
       if (!r.ok) { setLoadError(r.error || r.hint || 'Failed to load container settings.'); setLoading(false); return; }
       const d = r.container as ContainerDetail;
       setDetail(d);
+      setReadOnlyReason(r.readOnlyReason || null);
       if (d.throughput) {
         setTp(d.throughput);
         setTpEditMode(d.throughput.mode === 'autoscale' ? 'autoscale' : 'manual');
@@ -254,6 +258,8 @@ export function CosmosSettingsPanel({ db, container, partitionKey, defaultTtl, t
         {mode !== 'unknown' && <Badge appearance="outline">{mode}</Badge>}
       </div>
 
+      <ReadOnlyNotice reason={readOnlyReason} />
+
       {loadError && (
         <MessageBar intent="error"><MessageBarBody><MessageBarTitle>Could not load settings</MessageBarTitle>{loadError}</MessageBarBody></MessageBar>
       )}
@@ -263,6 +269,7 @@ export function CosmosSettingsPanel({ db, container, partitionKey, defaultTtl, t
         <AccordionItem value="scale">
           <AccordionHeader>Scale</AccordionHeader>
           <AccordionPanel>
+            <ReadOnlyRegion readOnly={readOnly}>
             <div className={s.section}>
               <div className={s.kv}>
                 <span className={s.k}>Current throughput</span><span><Body1>{ruDisplay}</Body1></span>
@@ -296,7 +303,7 @@ export function CosmosSettingsPanel({ db, container, partitionKey, defaultTtl, t
                     </Caption1>
                   </Field>
                   <div className={s.actionRow}>
-                    <Button appearance="primary" disabled={tpBusy} onClick={saveThroughput}>
+                    <Button appearance="primary" disabled={readOnly || tpBusy} onClick={saveThroughput}>
                       {tpBusy ? <Spinner size="tiny" label="Saving…" labelPosition="after" /> : 'Save throughput'}
                     </Button>
                   </div>
@@ -306,6 +313,7 @@ export function CosmosSettingsPanel({ db, container, partitionKey, defaultTtl, t
                 </>
               )}
             </div>
+            </ReadOnlyRegion>
           </AccordionPanel>
         </AccordionItem>
 
@@ -313,6 +321,7 @@ export function CosmosSettingsPanel({ db, container, partitionKey, defaultTtl, t
         <AccordionItem value="ttl">
           <AccordionHeader>Time to Live</AccordionHeader>
           <AccordionPanel>
+            <ReadOnlyRegion readOnly={readOnly}>
             <div className={s.section}>
               <RadioGroup value={ttlMode} disabled={indexingNone} onChange={(_, d) => setTtlMode(d.value as typeof ttlMode)}>
                 <Radio value="off" label="Off" />
@@ -330,7 +339,7 @@ export function CosmosSettingsPanel({ db, container, partitionKey, defaultTtl, t
                 </Caption1>
               )}
               <div className={s.actionRow}>
-                <Button appearance="primary" disabled={ttlBusy || indexingNone} onClick={saveTtl}>
+                <Button appearance="primary" disabled={readOnly || ttlBusy || indexingNone} onClick={saveTtl}>
                   {ttlBusy ? <Spinner size="tiny" label="Saving…" labelPosition="after" /> : 'Save TTL'}
                 </Button>
               </div>
@@ -338,6 +347,7 @@ export function CosmosSettingsPanel({ db, container, partitionKey, defaultTtl, t
                 <MessageBar intent={ttlMsg.intent}><MessageBarBody>{ttlMsg.text}</MessageBarBody></MessageBar>
               )}
             </div>
+            </ReadOnlyRegion>
           </AccordionPanel>
         </AccordionItem>
 
@@ -359,6 +369,7 @@ export function CosmosSettingsPanel({ db, container, partitionKey, defaultTtl, t
         <AccordionItem value="indexing">
           <AccordionHeader>Indexing Policy</AccordionHeader>
           <AccordionPanel>
+            <ReadOnlyRegion readOnly={readOnly}>
             <div className={s.section}>
               <Field label="Indexing mode">
                 <RadioGroup
@@ -399,7 +410,7 @@ export function CosmosSettingsPanel({ db, container, partitionKey, defaultTtl, t
                 </>
               )}
               <div className={s.actionRow}>
-                <Button appearance="primary" disabled={idxBusy} onClick={saveIndexing}>
+                <Button appearance="primary" disabled={readOnly || idxBusy} onClick={saveIndexing}>
                   {idxBusy ? <Spinner size="tiny" label="Saving…" labelPosition="after" /> : 'Save indexing policy'}
                 </Button>
               </div>
@@ -407,6 +418,7 @@ export function CosmosSettingsPanel({ db, container, partitionKey, defaultTtl, t
                 <MessageBar intent={idxMsg.intent}><MessageBarBody>{idxMsg.text}</MessageBarBody></MessageBar>
               )}
             </div>
+            </ReadOnlyRegion>
           </AccordionPanel>
         </AccordionItem>
 
@@ -438,14 +450,15 @@ export function CosmosSettingsPanel({ db, container, partitionKey, defaultTtl, t
         <AccordionItem value="conflict">
           <AccordionHeader>Conflict Resolution</AccordionHeader>
           <AccordionPanel>
+            <ReadOnlyRegion readOnly={readOnly}>
             <div className={s.section}>
               <ConflictResolutionPolicyEditor
                 policy={conflictPolicy}
                 onChange={setConflictPolicy}
-                disabled={crpBusy}
+                disabled={readOnly || crpBusy}
               />
               <div className={s.actionRow}>
-                <Button appearance="primary" disabled={crpBusy} onClick={saveConflictPolicy}>
+                <Button appearance="primary" disabled={readOnly || crpBusy} onClick={saveConflictPolicy}>
                   {crpBusy ? <Spinner size="tiny" label="Saving…" labelPosition="after" /> : 'Save conflict resolution policy'}
                 </Button>
               </div>
@@ -453,6 +466,7 @@ export function CosmosSettingsPanel({ db, container, partitionKey, defaultTtl, t
                 <MessageBar intent={crpMsg.intent}><MessageBarBody>{crpMsg.text}</MessageBarBody></MessageBar>
               )}
             </div>
+            </ReadOnlyRegion>
           </AccordionPanel>
         </AccordionItem>
       </Accordion>

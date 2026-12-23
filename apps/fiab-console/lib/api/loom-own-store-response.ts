@@ -3,9 +3,9 @@ import { NextResponse } from 'next/server';
 /** The 403 for a `LoomOwnStoreError`; null for any other error. */
 export function ownStoreResponse(e: unknown): NextResponse | null {
   const err = e as { code?: unknown; message?: unknown } | null | undefined;
-  if (err?.code !== 'loom_own_store') return null;
+  if (err?.code !== 'loom_own_store' && err?.code !== 'database_list_unreadable') return null;
   return NextResponse.json(
-    { ok: false, code: 'loom_own_store', error: String(err.message), status: 403 },
+    { ok: false, code: err.code, error: String(err.message), status: 403 },
     { status: 403 },
   );
 }

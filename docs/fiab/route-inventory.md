@@ -15,9 +15,9 @@ verdict is DERIVED, not name-matched — see "How the owner column is decided".
 | --- | ---: |
 | Total routes | 1751 |
 | Public (no session) | 61 |
-| Session-only | 606 |
+| Session-only | 604 |
 | Owner-scoped | 708 |
-| Admin | 376 |
+| Admin | 378 |
 | Unknown (generator fails) | 0 |
 | Gated (backend config) | 507 |
 | Areas | 122 |
@@ -1344,9 +1344,9 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `items/copy-job/[id]/runs/route.ts` | GET | owner-scoped |  | ADF, ARM, Cosmos, Microsoft Graph, Resource Graph |
 | `items/copy-job/[id]/watermark/route.ts` | GET | owner-scoped |  | ARM, Azure SQL, Cosmos, Microsoft Graph |
 | `items/copy-job/route.ts` | GET POST | owner-scoped |  | ADF, ADLS, ADX, AI Search, ARM, Azure SQL, Azure Storage, Compute, Cosmos, Loom service, Microsoft Graph, PostgreSQL, Purview, Resource Graph, Synapse |
-| `items/cosmos-db/[id]/gremlin/route.ts` | POST | session-only | ● | ARM, Cosmos |
+| `items/cosmos-db/[id]/gremlin/route.ts` | POST | admin | ● | ARM, Cosmos |
 | `items/cosmos-db/[id]/keys/route.ts` | GET POST | admin |  | ARM, Cosmos, Microsoft Graph |
-| `items/cosmos-db/[id]/metrics/route.ts` | GET | session-only | ● | ARM, Cosmos |
+| `items/cosmos-db/[id]/metrics/route.ts` | GET | admin | ● | ARM, Cosmos, Microsoft Graph |
 | `items/cosmos-gremlin-graph/[id]/query/route.ts` | POST | session-only |  | Cosmos |
 | `items/cosmos-gremlin-graph/route.ts` | GET POST | owner-scoped |  | ADF, ADLS, ADX, AI Search, ARM, Azure SQL, Azure Storage, Compute, Cosmos, Loom service, Microsoft Graph, PostgreSQL, Purview, Resource Graph, Synapse |
 | `items/cypher-graph/[id]/assist/route.ts` | — | public |  | — |

@@ -9,11 +9,19 @@
 /** Raised before any network call. Routes turn it into a 403 `loom_own_store`. */
 export class LoomOwnStoreError extends Error {
   readonly status = 403 as const;
-  readonly code = 'loom_own_store' as const;
+  readonly code: 'loom_own_store' | 'database_list_unreadable' = 'loom_own_store';
   constructor(message: string) {
     super(message);
     this.name = 'LoomOwnStoreError';
   }
+}
+
+/**
+ * The refusal when the account's database list cannot be read. It says nothing
+ * about whose database was named; callers treat it like any other refusal.
+ */
+export class DatabaseListUnreadableError extends LoomOwnStoreError {
+  override readonly code = 'database_list_unreadable' as const;
 }
 
 /** Only the tenant-admin navigator routes pass this, and it covers reads only. */

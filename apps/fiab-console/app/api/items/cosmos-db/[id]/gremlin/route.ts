@@ -18,13 +18,17 @@
  *      endpoint / npm driver isn't wired. `executeGremlin` raises this with the
  *      exact env var + role to set.
  *
+ * Access: tenant admin. The traversal runs against one deployment-wide database
+ * (LOOM_COSMOS_GREMLIN_DATABASE / _GRAPH) that no Loom item scopes, so `[id]`
+ * selects nothing.
+ *
  * Traversal mutations (addV / addE) flow through the same `executeGremlin`
  * path as reads — the canvas re-queries `g.V()` afterwards to confirm
  * persistence (real round-trip, not a fake "saved" toast).
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { withTenantAdmin } from '@/lib/api/route-toolkit';
 import { executeGremlin, GremlinError } from '@/lib/azure/gremlin-client';
 import { gqlToGremlin, TranslationError } from '@/lib/azure/cypher-kql-translator';
 import { cosmosConfigGate, getAccountInfo } from '@/lib/azure/cosmos-account-client';
@@ -41,10 +45,7 @@ const NOT_GREMLIN_MESSAGE =
   'LOOM_COSMOS_GREMLIN_ENDPOINT (e.g. wss://<account>.gremlin.cosmos.azure.com:443/) on the ' +
   'Console Container App and grant the Console UAMI the Cosmos DB Built-in Data Contributor role.';
 
-export async function POST(req: NextRequest, _ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-
+export const POST = withTenantAdmin<{ id: string }>(async (req: NextRequest) => {
   const body = await req.json().catch(() => ({}));
   let query = String(body?.query || '').trim();
   const lang = String(body?.lang || 'gremlin');
@@ -99,4 +100,6 @@ export async function POST(req: NextRequest, _ctx: { params: Promise<{ id: strin
       { status },
     );
   }
-}
+}, {
+  reason: 'Graph traversals run against one shared deployment database and are restricted to tenant admins.',
+});

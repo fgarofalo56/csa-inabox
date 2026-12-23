@@ -46,6 +46,7 @@ import { resolveSparkPoolOrThrow } from './spark-pool-resolver';
 import { listPipelineRuns, adfConfigGate } from './adf-client';
 import { executePostgresQuery, listPostgresTables, postgresQueryGate, type PgExplicitAuth } from './postgres-flex-client';
 import { assertCosmosReadTarget, queryItems } from './cosmos-data-client';
+import { LoomOwnStoreError } from './loom-own-store';
 import { listContainers } from './cosmos-account-client';
 import {
   upsertAdfCdc, startAdfCdc, statusAdfCdc, adfCdcConfigGate,
@@ -721,7 +722,10 @@ async function snapshotTable(
           const result = await writeDeltaCsv(basePath, 'cosmos', t.table, columns, rows, lastSync, enforce);
           result.watermark = newWatermark;
           return result;
-        } catch { /* fall through to a full snapshot below */ }
+        } catch (e) {
+          if (e instanceof LoomOwnStoreError) throw e; // a refusal, not a reason to read everything
+          /* any other failure falls through to a full snapshot below */
+        }
       }
       // Full snapshot — capture the initial `_ts` watermark.
       const q = await queryItems(src.database, t.table, 'SELECT * FROM c', { maxItems: MAX_ROWS + 1, crossPartition: true });
@@ -826,6 +830,8 @@ async function snapshotTable(
     } catch { /* CT probe is best-effort; absence simply means next run re-snapshots */ }
     return result;
   } catch (e: any) {
+    // A refusal fails the run, so the saved watermarks are not overwritten.
+    if (e instanceof LoomOwnStoreError) throw e;
     return { schema: t.schema, table: t.table, status: 'error', rows: 0, bytes: 0, truncated: false, lastSync, error: e?.message || String(e) };
   }
 }
