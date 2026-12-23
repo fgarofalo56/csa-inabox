@@ -31,6 +31,7 @@ import {
 } from '@/lib/azure/connections-store';
 import { getKeyVaultSecretValue } from '@/lib/azure/kv-secrets-client';
 import type { SqlExplicitAuth } from '@/lib/azure/azure-sql-client';
+import { postgresSignIn } from '@/lib/azure/postgres-sign-in';
 import { assertConnectionAllowed } from '@/lib/azure/sql-connection-record';
 import { sqlPolicyResponse } from '@/lib/api/sql-refusal';
 import {
@@ -479,6 +480,7 @@ export async function introspectPostgres(
   if (level === 'catalog') {
     return [{ name: db, kind: 'catalog', hasChildren: true, selectable: false }];
   }
+  const login = await postgresSignIn(conn);
   if (level === 'schema') {
     const r = await executePostgresQuery(
       fqdn, db,
@@ -486,6 +488,7 @@ export async function introspectPostgres(
        WHERE schema_name NOT IN ('pg_catalog','information_schema')
          AND schema_name NOT LIKE 'pg_%'
        ORDER BY schema_name`,
+      login,
     );
     return r.rows.map((row) => ({
       name: String(row[0] ?? ''), kind: 'schema' as const, hasChildren: true, selectable: false,
@@ -500,6 +503,7 @@ export async function introspectPostgres(
     `SELECT table_schema, table_name, table_type FROM information_schema.tables
      WHERE ${where}
      ORDER BY table_schema, table_name`,
+    login,
   );
   return r.rows.map((row) => {
     const schema = String(row[0] ?? '');

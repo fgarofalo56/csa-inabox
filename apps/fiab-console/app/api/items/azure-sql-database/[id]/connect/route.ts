@@ -30,12 +30,12 @@ import {
   SQL_EDITOR_ITEM_TYPES, admitGovernedServer, boundConnection, loadOwnedSqlItem, scopeRefused,
 } from '@/app/api/items/_lib/sql-server-scope';
 import { getServer } from '@/lib/azure/postgres-flex-client';
-import { auditPostgresConnection } from './audit';
+import { auditPostgresConnection } from '@/lib/azure/postgres-connection-audit';
 import { updateOwnedItem, jerr } from '../../../_lib/item-crud';
 import { isPlatformPostgres, PLATFORM_SERVER_REFUSAL } from '@/lib/azure/postgres-host-policy';
 import { denyItemSqlTarget } from '@/lib/api/sql-refusal';
 import {
-  readPostgresBinding, savePostgresBinding, verifyRecordedPostgresServer, POSTGRES_CONNECT_ADMIN_ONLY,
+  creationDate, readPostgresBinding, savePostgresBinding, verifyRecordedPostgresServer, POSTGRES_CONNECT_ADMIN_ONLY,
 } from '@/lib/azure/postgres-connection-record';
 import { isTenantAdmin, requireTenantAdmin } from '@/lib/auth/feature-gate';
 
@@ -86,8 +86,10 @@ export const POST = withSession<{ id: string }>(async (req, { session, params })
       const admitted = admitGovernedServer(server, 'postgres');
       if (!admitted.ok) return scopeRefused(admitted);
       let found;
+      let createdAt: string;
       try {
         found = await getServer(admitted.server);
+        createdAt = creationDate(found);
       } catch (e: any) {
         return jerr(`Could not read PostgreSQL server '${server}': ${e?.message || String(e)}`, e?.status || 502);
       }
@@ -96,7 +98,7 @@ export const POST = withSession<{ id: string }>(async (req, { session, params })
         connected: {
           server,
           id: found.id,
-          createdAt: found.createdAt,
+          createdAt,
           setBy: session.claims.upn || session.claims.oid,
           setByOid: session.claims.oid,
           at: new Date().toISOString(),

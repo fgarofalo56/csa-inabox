@@ -21,7 +21,7 @@ import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vite
 const COLD_TRANSFORM_TIMEOUT_MS = 120_000;
 
 const ENV_SHARED = {
-  LOOM_DEFAULT_FABRIC_WORKSPACE: 'ws-fix-123',
+  LOOM_DEFAULT_FABRIC_WORKSPACE: '00000000-0000-4000-8000-0000000000e1',
   LOOM_KUSTO_CLUSTER_URI: 'https://adx-fix.kusto.usgovcloudapi.net',
   LOOM_KUSTO_CLUSTER_NAME: 'adx-fix',
   LOOM_KUSTO_RG: 'rg-fix',
@@ -73,7 +73,7 @@ const baseSession = {
 
 const baseTarget = {
   mode: 'shared' as const,
-  fabricWorkspaceId: 'ws-fix-123',
+  fabricWorkspaceId: '00000000-0000-4000-8000-0000000000e1',
 };
 
 // ---- Notebook ----
@@ -103,7 +103,7 @@ describe('notebookProvisioner', () => {
     });
     expect(r.status).toBe('created');
     expect(r.resourceId).toBe('nb-new');
-    expect(calls[0].url).toContain('/workspaces/ws-fix-123/notebooks');
+    expect(calls[0].url).toContain('/workspaces/00000000-0000-4000-8000-0000000000e1/notebooks');
     expect(calls[1].init?.method).toBe('POST');
     const body = JSON.parse(calls[1].init!.body as string);
     expect(body.displayName).toBe('My NB');
@@ -113,7 +113,7 @@ describe('notebookProvisioner', () => {
 
   it('updates definition when notebook with same name exists', async () => {
     const { calls } = captureFetch([
-      { status: 200, body: { value: [{ id: 'nb-exist', displayName: 'My NB' }] } },
+      { status: 200, body: { value: [{ id: '00000000-0000-4000-8000-0000000000e2', displayName: 'My NB' }] } },
       { status: 202, body: {}, headers: { location: 'https://api.fabric/long-running-id' } },
     ]);
     const { notebookProvisioner } = await import('../provisioners/notebook');
@@ -127,8 +127,8 @@ describe('notebookProvisioner', () => {
       appId: 'app-test',
     });
     expect(r.status).toBe('exists');
-    expect(r.resourceId).toBe('nb-exist');
-    expect(calls[1].url).toContain('/notebooks/nb-exist/updateDefinition');
+    expect(r.resourceId).toBe('00000000-0000-4000-8000-0000000000e2');
+    expect(calls[1].url).toContain('/notebooks/00000000-0000-4000-8000-0000000000e2/updateDefinition');
   });
 
   it('surfaces 403 as a structured remediation gate', async () => {

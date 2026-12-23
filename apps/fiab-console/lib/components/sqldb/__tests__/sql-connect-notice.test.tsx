@@ -39,6 +39,18 @@ describe('SqlConnectNotice', () => {
     expect(screen.queryByRole('button')).toBeNull();
   });
 
+  // Breaks if the family is lost on either request, or a database is named for a whole server.
+  it('connects a PostgreSQL server as a whole', async () => {
+    h.clientFetch
+      .mockResolvedValueOnce(reply({ ok: true, allowed: false, canConnect: true, message: 'm' }))
+      .mockResolvedValueOnce(reply({ ok: true }));
+    show({ family: 'postgres' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect srv' }));
+    await waitFor(() => expect(h.clientFetch).toHaveBeenCalledTimes(2));
+    expect(h.clientFetch.mock.calls[0][0]).toContain('family=postgres');
+    expect(JSON.parse(h.clientFetch.mock.calls[1][1].body)).toMatchObject({ server: 'srv', family: 'postgres' });
+  });
+
   it('shows the reason a connect was refused', async () => {
     h.clientFetch
       .mockResolvedValueOnce(reply({ ok: true, allowed: false, canConnect: true, message: 'm' }))

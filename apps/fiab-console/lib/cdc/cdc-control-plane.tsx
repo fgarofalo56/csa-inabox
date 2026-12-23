@@ -14,6 +14,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ConnectionPicker } from '@/lib/components/connections/connection-picker';
+import { SqlConnectNotice } from '@/lib/components/sqldb/sql-connect-notice';
 import { clientFetch } from '@/lib/client-fetch';
 import {
   Badge, Button, Caption1, Input, Select, Spinner, Subtitle2, Text, ProgressBar, Field,
@@ -103,6 +104,8 @@ export function CdcControlPlane() {
 
   // Wizard state.
   const [wizardOpen, setWizardOpen] = useState(false);
+  /** The source the last Start was refused for, until it is connected. */
+  const [refused, setRefused] = useState<{ id: string; server: string; database: string; family?: 'postgres' } | null>(null);
 
   // ── loaders ──
   useEffect(() => {
@@ -157,6 +160,7 @@ export function CdcControlPlane() {
         method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action }),
       });
       const j = await r.json();
+      setRefused(j.gate?.code === 'admin_only' && j.gate.sqlTarget ? { id: selectedId, ...j.gate.sqlTarget } : null);
       if (j.gate) setActionMsg({ intent: 'warning', text: `${action}: ${j.gate.message}` });
       else if (!j.ok) setActionMsg({ intent: 'error', text: `${action} failed: ${j.error || 'unknown error'}` });
       else setActionMsg({ intent: 'success', text: `${action} accepted. Status: ${j.status?.mirroringStatus || 'unknown'}. ${j.note || ''}` });
@@ -264,6 +268,12 @@ export function CdcControlPlane() {
                     <MessageBar intent={actionMsg.intent}>
                       <MessageBarBody>{actionMsg.text}</MessageBarBody>
                     </MessageBar>
+                  )}
+
+                  {refused?.id === selectedId && (
+                    <SqlConnectNotice itemType="cdc-connector" itemId={selectedId} server={refused.server}
+                      database={refused.database} family={refused.family}
+                      onConnected={() => { setActionMsg({ intent: 'success', text: 'Connected. Select Start to run the connector.' }); }} />
                   )}
 
                   <TabList selectedValue={tab} onTabSelect={(_, d) => setTab(d.value as 'overview' | 'monitor')}>

@@ -38,9 +38,8 @@ import { describeMirrorConnMismatch } from './mirror-source-compat';
 import { describeChangeTrackingFailure } from './change-tracking-failure-class';
 export { runMirrorAdfCopy, planCopyTrigger, type CopyTriggerPlan } from './mirror-adf-copy';
 
-
 import { listTables, listTablesWithAuth, sqlConfigGate } from './sql-objects-client';
-import { mirrorSqlGate } from './mirror-sql-gate';
+import { mirrorPostgresGate, mirrorSqlGate } from './mirror-sql-gate';
 import { uploadFile, pathToHttpsUrl, getAccountName, listPaths, resolveAbfssRoot, type PathEntry } from './adls-client';
 import { submitSparkBatchJob, type SparkBatchRequest } from './synapse-dev-client';
 import { resolveSparkPoolOrThrow } from './spark-pool-resolver';
@@ -266,7 +265,7 @@ export interface MirrorRunResult {
   basePath?: string;
   note: string;
   error?: string;
-  gate?: { missing: string; message: string; code?: string; sqlTarget?: { server: string; database: string } };
+  gate?: { missing: string; message: string; code?: string; sqlTarget?: { server: string; database: string; family?: 'postgres' } };
 }
 
 /**
@@ -1204,7 +1203,8 @@ export async function runMirrorSnapshot(
     };
   }
 
-  const sqlGate = isSqlFamily && !src.auth ? await mirrorSqlGate(mirrorId, workspaceId, src.server, src.database) : null;
+  const sourceGate = isSqlFamily && !src.auth ? mirrorSqlGate : isPg && !src.pgAuth ? mirrorPostgresGate : null;
+  const sqlGate = sourceGate ? await sourceGate(mirrorId, workspaceId, src) : null;
   if (sqlGate) return { ok: false, status: 'Gated', backend: 'azure-native-cdc', tables: [], gate: sqlGate, note };
   // Opt-in ADF CDC path (continuous CDC → ADLS Bronze **Delta**) — the canonical
   // no-Fabric mirrored-database backend per no-fabric-dependency.md. Selected when
@@ -1351,7 +1351,7 @@ export interface OpenMirrorRunResult {
   deltaPath: string;
   filesFound: number;
   note: string;
-  gate?: { missing: string; message: string; code?: string; sqlTarget?: { server: string; database: string } };
+  gate?: { missing: string; message: string; code?: string; sqlTarget?: { server: string; database: string; family?: 'postgres' } };
   error?: string;
 }
 

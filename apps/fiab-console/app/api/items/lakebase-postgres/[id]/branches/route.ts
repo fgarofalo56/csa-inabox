@@ -14,7 +14,8 @@ import { randomUUID } from 'node:crypto';
 import { apiOk, apiError, apiServerError, apiHonestError } from '@/lib/api/respond';
 import { createBranch, PostgresError } from '@/lib/azure/postgres-flex-client';
 import { recordBranch } from '@/lib/lakebase/lakebase-store';
-import { assertNewPostgresServer, copyRefusal } from '@/lib/azure/postgres-server-binding';
+import { PROVISION_TAG } from '@/lib/azure/postgres-connection-record';
+import { assertNewPostgresServer, copyRefusal, withCreatedServer } from '@/lib/azure/postgres-server-binding';
 import { authItem, isError, requireBoundServer } from '../_shared';
 
 export const runtime = 'nodejs';
@@ -59,7 +60,9 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
       newServerName,
       (typeof body?.resourceGroup === 'string' && body.resourceGroup) || bound.server.resourceGroup || '',
     );
+    const provisionId = randomUUID();
     const result = await createBranch({
+      tags: { [PROVISION_TAG]: provisionId },
       sourceServerNameOrId: bound.server.id || bound.server.name,
       newServerName,
       pointInTimeUTC,
@@ -76,7 +79,8 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
       createdAt: new Date().toISOString(),
       by: session.claims.oid,
     };
-    const updated = await recordBranch(item, branch);
+    const { createdServers } = await withCreatedServer(state.createdServers, result.id, provisionId);
+    const updated = await recordBranch(item, branch, createdServers);
     return apiOk({ branch, branches: (updated.state as any).lakebase.branches }, { status: 202 });
   } catch (e) {
     if (e instanceof PostgresError) return apiHonestError(e.message, e.status >= 400 && e.status < 600 ? e.status : 502);

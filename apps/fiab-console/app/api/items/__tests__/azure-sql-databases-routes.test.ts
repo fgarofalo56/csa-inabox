@@ -137,7 +137,7 @@ beforeEach(() => {
   process.env.LOOM_TENANT_ADMIN_OID = 't1';
   // ARM holds one server, `pg`; anything else is absent.
   vi.mocked(getPgServer).mockImplementation(async (ref: string) => {
-    if (ref === PG_ID || ref === 'pg') return { id: PG_ID, name: 'pg' } as any;
+    if (ref === PG_ID || ref === 'pg') return { id: PG_ID, name: 'pg', createdAt: '2026-01-01T00:00:00Z' } as any;
     throw Object.assign(new Error('not found'), { status: 404 });
   });
 });
@@ -309,7 +309,7 @@ describe('POST /azure-sql-database/[id]/connect', () => {
 
   it('binds the connection to item state on the happy path', async () => {
     (getSession as any).mockReturnValue(session);
-    (loadOwnedItem as any).mockResolvedValue({ ...ownedItem, state: { ...ownedItem.state, postgresBinding: { connected: { server: 'pg', id: PG_ID } } } });
+    (loadOwnedItem as any).mockResolvedValue({ ...ownedItem, state: { ...ownedItem.state, postgresBinding: { connected: { server: 'pg', id: PG_ID, createdAt: '2026-01-01T00:00:00Z' } } } });
     (updateOwnedItem as any).mockResolvedValue({ id: 'i1', state: { connection: {} } });
     const res = await connectPOST(bodyReq('http://x/', { family: 'postgres', server: 'pg', database: 'app' }), ctx('i1'));
     const j = await res.json();
@@ -522,7 +522,7 @@ describe('PostgreSQL flexible server routes', () => {
   // binding first would invert the flow (and race the editor's own
   // bind-on-selection effect). Authorization depth lives in
   // `postgres-flexible-server/[id]/databases/__tests__/databases-scope.test.ts`.
-  const pgOwnedItem = { id: 'i1', itemType: 'postgres-flexible-server', workspaceId: 'ws1', state: { postgresBinding: { connected: { server: 'pg', id: PG_ID } } } } as any;
+  const pgOwnedItem = { id: 'i1', itemType: 'postgres-flexible-server', workspaceId: 'ws1', state: { postgresBinding: { connected: { server: 'pg', id: PG_ID, createdAt: '2026-01-01T00:00:00Z' } } } } as any;
 
   it('GET databases — 404s a caller who does not own the [id] item, enumerating NOTHING', async () => {
     (getSession as any).mockReturnValue(session);
@@ -562,7 +562,7 @@ describe('PostgreSQL flexible server routes', () => {
   // delegation with the right args — plus the ownership requirement that is new.
   const pgFwBoundItem = {
     id: 'i1', itemType: 'postgres-flexible-server', workspaceId: 'ws1',
-    state: { connection: { family: 'postgres', server: 'pg' }, postgresBinding: { connected: { server: 'pg', id: PG_ID } } },
+    state: { connection: { family: 'postgres', server: 'pg' }, postgresBinding: { connected: { server: 'pg', id: PG_ID, createdAt: '2026-01-01T00:00:00Z' } } },
   } as any;
 
   it('firewall — 404s a caller who does not own the [id] item, touching NO rule', async () => {
@@ -606,7 +606,7 @@ describe('PostgreSQL flexible server routes', () => {
   // gate and the sql validation — plus the ownership requirement that is new.
   const pgBoundItem = {
     id: 'i1', itemType: 'azure-sql-database', workspaceId: 'ws1',
-    state: { connection: { family: 'postgres', server: 'pg', database: 'app' }, postgresBinding: { connected: { server: 'pg', id: PG_ID } } },
+    state: { connection: { family: 'postgres', server: 'pg', database: 'app' }, postgresBinding: { connected: { server: 'pg', id: PG_ID, createdAt: '2026-01-01T00:00:00Z' } } },
   } as any;
 
   it('query — 404s a caller who does not own the [id] item, before any gate', async () => {

@@ -19,6 +19,7 @@
  */
 
 import { fetchWithTimeout } from '@/lib/azure/fetch-with-timeout';
+import { fabricPathProblem } from '@/lib/azure/fabric-path';
 import { ChainedTokenCredential, DefaultAzureCredential, ManagedIdentityCredential } from '@azure/identity';
 import { AcaManagedIdentityCredential } from '@/lib/azure/aca-managed-identity';
 
@@ -71,6 +72,8 @@ interface CallOpts {
 
 async function call<T = any>(path: string, opts: CallOpts = {}): Promise<T> {
   const method = opts.method ?? 'GET';
+  const problem = fabricPathProblem(path);
+  if (problem) throw new ActivatorError(problem, 400);
   const token = await getToken();
   const url = `${FABRIC_BASE}${path}`;
   const res = await fetchWithTimeout(url, {

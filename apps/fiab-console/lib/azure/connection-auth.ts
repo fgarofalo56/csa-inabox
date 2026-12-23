@@ -29,7 +29,7 @@
  * `describeConnectionAuth()` exists so callers can report WHICH identity a run
  * used without ever touching the secret itself.
  */
-import { loadConnection } from './connections-store';
+import { loadConnection, type LoomConnection } from './connections-store';
 import { getKeyVaultSecretValue } from './kv-secrets-client';
 import { describeMirrorConnMismatch, type MirrorConnMismatch } from './mirror-source-compat';
 import type { SqlExplicitAuth } from './azure-sql-client';
@@ -158,7 +158,7 @@ export async function withSourceAuth<T extends { sourceType: string }>(
   tenantId: string,
   src: T,
   connectionId?: string,
-): Promise<{ src: T & { auth?: SqlExplicitAuth; pgAuth?: PgExplicitAuth; connectionId?: string; tenantId?: string; connType?: string }; descriptor: ConnectionAuthDescriptor }> {
+): Promise<{ src: T & { auth?: SqlExplicitAuth; pgAuth?: PgExplicitAuth; connectionId?: string; tenantId?: string; connType?: string; loginProblem?: string }; descriptor: ConnectionAuthDescriptor }> {
   // Stamp the NON-SECRET binding coordinates on every source, always. Sources
   // whose runtime authenticates itself (Snowflake via ADF) never get an `auth`
   // object, but they still need to know WHICH connection to build their linked
@@ -167,7 +167,8 @@ export async function withSourceAuth<T extends { sourceType: string }>(
   if (!connectionId) return { src: stamped, descriptor: UAMI_AUTH };
   if (PG_SOURCE_TYPES.has(src.sourceType)) {
     const { auth, descriptor } = await resolvePgAuthDescribed(tenantId, connectionId);
-    return { src: { ...stamped, pgAuth: auth, connType: descriptor.connectionType }, descriptor };
+    // `loginProblem`: the connection was to supply a login and cannot, so the run is refused.
+    return { src: { ...stamped, pgAuth: auth, connType: descriptor.connectionType, loginProblem: descriptor.fallbackReason }, descriptor };
   }
   const { auth, descriptor } = await resolveSqlAuthDescribed(tenantId, connectionId);
   // `connType` rides along so the ENGINE can refuse a source-type/connection
@@ -251,17 +252,24 @@ export async function resolvePgAuthDescribed(
     return {
       descriptor: {
         identity: 'uami',
-        fallbackReason: 'The connection bound to this mirror no longer exists; the run used the Console managed identity.',
+        fallbackReason: 'The connection chosen for this source no longer exists.',
       },
     };
   }
+  return describePgAuth(conn);
+}
+
+/** The same for a connection that is already loaded. */
+export async function describePgAuth(
+  conn: LoomConnection,
+): Promise<{ auth?: PgExplicitAuth; descriptor: ConnectionAuthDescriptor }> {
   const base = { connectionName: conn.name, authMethod: conn.authMethod, connectionType: conn.type };
   if (conn.authMethod === 'entra-mi') return { descriptor: { identity: 'uami', ...base } };
   if (!conn.secretRef) {
     return {
       descriptor: {
         identity: 'uami', ...base,
-        fallbackReason: `Connection "${conn.name}" has no Key Vault secret stored; the run used the Console managed identity.`,
+        fallbackReason: `Connection "${conn.name}" has no Key Vault secret stored.`,
       },
     };
   }
@@ -272,7 +280,7 @@ export async function resolvePgAuthDescribed(
   return {
     descriptor: {
       identity: 'uami', ...base,
-      fallbackReason: `Connection "${conn.name}" uses ${conn.authMethod}, which this PostgreSQL path cannot use as a login; the run used the Console managed identity.`,
+      fallbackReason: `Connection "${conn.name}" ${conn.authMethod === 'sql-password' ? 'has no username' : `uses ${conn.authMethod}, which PostgreSQL cannot use as a login`}.`,
     },
   };
 }

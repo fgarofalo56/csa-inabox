@@ -49,7 +49,8 @@ describe('recordSnapshot / recordBranch', () => {
     expect(snaps.length).toBe(50);
   });
   it('records a branch newest-first', async () => {
-    const updated = await recordBranch(baseItem, { id: 'b1', name: 'branch', pointInTimeUTC: 'x', createdAt: 'x' });
+    const updated = await recordBranch(baseItem, { id: 'b1', name: 'branch', pointInTimeUTC: 'x', createdAt: 'x' }, [{ id: 's1', provisionId: 'p1' }]);
     expect((updated.state as any).lakebase.branches[0].name).toBe('branch');
+    expect((updated.state as any).lakebase.createdServers).toEqual([{ id: 's1', provisionId: 'p1' }]);
   });
 });

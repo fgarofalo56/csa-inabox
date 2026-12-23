@@ -85,7 +85,7 @@ export const GET = withSession<{ id: string }>(async (req: NextRequest, { sessio
       tables = (await listTablesWithAuth(server, database, auth)).map((t) => ({ schema: t.schema, table: t.name }));
     } else if (MIRROR_PG_FAMILY.has(sourceType)) {
       if (!server) return apiError('this mirror has no source server set; edit the mirror first', 400);
-      const access = await postgresSourceAccess(s, connectionId);
+      const access = await postgresSourceAccess(s, { server, connectionId, itemId: params.id, itemType: 'mirrored-database', readOnly: true });
       if (access.denied) return access.denied;
       tables = await listPostgresTables(server, database, access.auth);
     } else if (MIRROR_COSMOS_FAMILY.has(sourceType)) {

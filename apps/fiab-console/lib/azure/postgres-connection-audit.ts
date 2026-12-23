@@ -3,7 +3,7 @@ import { auditLogContainer } from '@/lib/azure/cosmos-client';
 import type { SessionPayload } from '@/lib/auth/session';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 
-/** One row when an item's PostgreSQL server is connected or replaced. */
+/** One row when an item's PostgreSQL server is connected, replaced, or disconnected (`server` is empty). */
 export async function auditPostgresConnection(
   session: SessionPayload,
   item: WorkspaceItem,
@@ -11,7 +11,8 @@ export async function auditPostgresConnection(
   server: string,
 ): Promise<void> {
   const replaced = previousServer && previousServer !== server;
-  const action = replaced ? 'postgres-server.replace' : 'postgres-server.connect';
+  const action = !server ? 'postgres-server.disconnect'
+    : replaced ? 'postgres-server.replace' : 'postgres-server.connect';
   const tenantId = session.claims.tid ?? session.claims.oid;
   const detail = { server, ...(replaced ? { previousServer } : {}) };
   const who = session.claims.upn || session.claims.oid;

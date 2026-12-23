@@ -22,6 +22,7 @@
  * No mocks. No `return []`. All calls hit api.fabric.microsoft.com.
  */
 import { fetchWithTimeout } from '@/lib/azure/fetch-with-timeout';
+import { fabricPathProblem } from '@/lib/azure/fabric-path';
 import { ChainedTokenCredential, DefaultAzureCredential, ManagedIdentityCredential } from '@azure/identity';
 import { AcaManagedIdentityCredential } from '@/lib/azure/aca-managed-identity';
 
@@ -72,6 +73,9 @@ async function token(): Promise<string> {
 }
 
 async function call<T = any>(base: string, path: string, init?: { method?: string; body?: unknown; query?: Record<string, string> }): Promise<T> {
+  // The admin scan calls carry a scan id where the others carry a workspace id.
+  const problem = /^\/workspaces\/(getInfo|scan(Status|Result)\/)/.test(path) ? null : fabricPathProblem(path);
+  if (problem) throw new OneLakeError(problem, 400);
   const tok = await token();
   let url = `${base}${path}`;
   if (init?.query) {

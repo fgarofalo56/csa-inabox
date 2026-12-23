@@ -572,6 +572,7 @@ export function findSku(name: string): PgSkuOption | undefined {
 // ============================================================
 
 export interface CreateBranchSpec {
+  tags?: Record<string, string>;
   /** Source server (name or full resource id). */
   sourceServerNameOrId: string;
   /** New (branch) server name. */
@@ -613,6 +614,7 @@ export async function createBranch(
     `/providers/Microsoft.DBforPostgreSQL/flexibleServers/${encodeURIComponent(spec.newServerName)}?api-version=${PG_API_VERSION}`;
   const body = {
     location,
+    tags: spec.tags,
     properties: {
       createMode: 'PointInTimeRestore',
       sourceServerResourceId: source.id,
@@ -638,6 +640,7 @@ export async function listReplicas(serverNameOrId: string): Promise<PostgresFlex
 }
 
 export interface CreateReplicaSpec {
+  tags?: Record<string, string>;
   sourceServerNameOrId: string;
   newServerName: string;
   resourceGroup?: string;
@@ -669,6 +672,7 @@ export async function createReplica(
     `/providers/Microsoft.DBforPostgreSQL/flexibleServers/${encodeURIComponent(spec.newServerName)}?api-version=${PG_API_VERSION}`;
   const body = {
     location,
+    tags: spec.tags,
     properties: { createMode: 'Replica', sourceServerResourceId: source.id },
   };
   try {

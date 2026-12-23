@@ -66,9 +66,10 @@ describe('createBranch (PITR)', () => {
   it('resolves the source then PUTs a PointInTimeRestore server', async () => {
     responder = (url, method) => (method === 'GET' && url.includes('/flexibleServers/src?') ? srcServerJson() : { id: '/branch', properties: { state: 'Creating' } });
     const { createBranch } = await import('../postgres-flex-client');
-    const r = await createBranch({ sourceServerNameOrId: SRC_ID, newServerName: 'branch1', pointInTimeUTC: '2026-07-09T00:00:00Z' });
+    const r = await createBranch({ sourceServerNameOrId: SRC_ID, newServerName: 'branch1', pointInTimeUTC: '2026-07-09T00:00:00Z', tags: { t: 'b' } });
     expect(r.ok).toBe(true);
     const put = calls.find((c) => c.method === 'PUT' && c.url.includes('branch1'))!;
+    expect(put.body.tags).toEqual({ t: 'b' }); // identifies the branch while ARM has no date for it
     expect(put.body.properties.createMode).toBe('PointInTimeRestore');
     expect(put.body.properties.sourceServerResourceId).toBe(SRC_ID);
     expect(put.body.properties.pointInTimeUTC).toBe('2026-07-09T00:00:00Z');
@@ -79,9 +80,10 @@ describe('createReplica', () => {
   it('PUTs a Replica-createMode server', async () => {
     responder = (url, method) => (method === 'GET' && url.includes('/flexibleServers/src?') ? srcServerJson() : { id: '/replica', properties: { state: 'Creating' } });
     const { createReplica } = await import('../postgres-flex-client');
-    const r = await createReplica({ sourceServerNameOrId: SRC_ID, newServerName: 'replica1' });
+    const r = await createReplica({ sourceServerNameOrId: SRC_ID, newServerName: 'replica1', tags: { t: 'r' } });
     expect(r.ok).toBe(true);
     const put = calls.find((c) => c.method === 'PUT' && c.url.includes('replica1'))!;
+    expect(put.body.tags).toEqual({ t: 'r' });
     expect(put.body.properties.createMode).toBe('Replica');
     expect(put.body.properties.sourceServerResourceId).toBe(SRC_ID);
   });

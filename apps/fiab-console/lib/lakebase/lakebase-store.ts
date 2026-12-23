@@ -11,6 +11,7 @@
  */
 
 import { itemsContainer } from '@/lib/azure/cosmos-client';
+import type { AdminBind, CreatedServer } from '@/lib/azure/postgres-server-binding';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 
 export const LAKEBASE_ITEM_TYPE = 'lakebase-postgres';
@@ -53,10 +54,10 @@ export interface LakebaseState {
   backend?: LakebaseBackend;
   /** The bound Flexible Server (Azure-native backend). */
   server?: LakebaseBoundServer;
-  /** Set when a tenant admin binds the deployment's Lakebase server. */
-  adminBind?: { serverId: string; by: string; at: string };
-  /** ARM ids of servers this item created; any writer may bind these. */
-  provisionedServerIds?: string[];
+  /** The server a tenant admin bound. */
+  adminBind?: AdminBind;
+  /** Servers this item created; any writer may bind these. */
+  createdServers?: CreatedServer[];
   /** For the Databricks backend: the bound Lakebase instance name. */
   databricksInstance?: string;
   /** Working database name (defaults to 'postgres'). */
@@ -109,9 +110,9 @@ export async function recordSnapshot(item: WorkspaceItem, snap: LakebaseSnapshot
   return saveLakebase(item, { snapshots });
 }
 
-/** Prepend a branch record (capped). */
-export async function recordBranch(item: WorkspaceItem, branch: LakebaseBranch): Promise<WorkspaceItem> {
+/** Prepend a branch record (capped), with the item's created servers including it. */
+export async function recordBranch(item: WorkspaceItem, branch: LakebaseBranch, createdServers: CreatedServer[]): Promise<WorkspaceItem> {
   const current = readLakebase(item);
   const branches = [branch, ...(current.branches || [])].slice(0, MAX_HISTORY);
-  return saveLakebase(item, { branches });
+  return saveLakebase(item, { branches, createdServers });
 }

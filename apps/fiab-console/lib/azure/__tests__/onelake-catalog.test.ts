@@ -39,33 +39,33 @@ afterEach(() => { global.fetch = realFetch; });
 describe('listOneLakeWorkspaces', () => {
   it('hits /v1/workspaces and unwraps `value`', async () => {
     let url = '';
-    mockFetch((u) => { url = u; return { value: [{ id: 'w1', displayName: 'WS1' }] }; });
+    mockFetch((u) => { url = u; return { value: [{ id: '00000000-0000-4000-8000-0000000000e0', displayName: 'WS1' }] }; });
     const ws = await listOneLakeWorkspaces();
     expect(url).toContain('/v1/workspaces');
-    expect(ws).toEqual([{ id: 'w1', displayName: 'WS1' }]);
+    expect(ws).toEqual([{ id: '00000000-0000-4000-8000-0000000000e0', displayName: 'WS1' }]);
   });
 });
 
 describe('listAllOneLakeItems', () => {
   it('federates items across workspaces and decorates with workspaceName', async () => {
     mockFetch((url) => {
-      if (url.endsWith('/workspaces')) return { value: [{ id: 'w1', displayName: 'WS1' }, { id: 'w2', displayName: 'WS2' }] };
-      if (url.includes('/workspaces/w1/items')) return { value: [{ id: 'i1', displayName: 'lh-a', type: 'Lakehouse' }] };
-      if (url.includes('/workspaces/w2/items')) return { value: [{ id: 'i2', displayName: 'wh-b', type: 'Warehouse' }] };
+      if (url.endsWith('/workspaces')) return { value: [{ id: '00000000-0000-4000-8000-0000000000e0', displayName: 'WS1' }, { id: '00000000-0000-4000-8000-0000000000e1', displayName: 'WS2' }] };
+      if (url.includes('/workspaces/00000000-0000-4000-8000-0000000000e0/items')) return { value: [{ id: 'i1', displayName: 'lh-a', type: 'Lakehouse' }] };
+      if (url.includes('/workspaces/00000000-0000-4000-8000-0000000000e1/items')) return { value: [{ id: 'i2', displayName: 'wh-b', type: 'Warehouse' }] };
       return {};
     });
     const items = await listAllOneLakeItems();
     expect(items).toHaveLength(2);
-    expect(items[0]).toMatchObject({ id: 'i1', workspaceName: 'WS1', workspaceId: 'w1' });
-    expect(items[1]).toMatchObject({ id: 'i2', workspaceName: 'WS2', workspaceId: 'w2' });
+    expect(items[0]).toMatchObject({ id: 'i1', workspaceName: 'WS1', workspaceId: '00000000-0000-4000-8000-0000000000e0' });
+    expect(items[1]).toMatchObject({ id: 'i2', workspaceName: 'WS2', workspaceId: '00000000-0000-4000-8000-0000000000e1' });
   });
 });
 
 describe('searchOneLake', () => {
   it('filters by query and returns federated hits', async () => {
     mockFetch((url) => {
-      if (url.endsWith('/workspaces')) return { value: [{ id: 'w1', displayName: 'Customer Analytics' }] };
-      if (url.includes('/workspaces/w1/items')) return { value: [{ id: 'i1', displayName: 'customers-lh', type: 'Lakehouse' }, { id: 'i2', displayName: 'orders-wh', type: 'Warehouse' }] };
+      if (url.endsWith('/workspaces')) return { value: [{ id: '00000000-0000-4000-8000-0000000000e0', displayName: 'Customer Analytics' }] };
+      if (url.includes('/workspaces/00000000-0000-4000-8000-0000000000e0/items')) return { value: [{ id: 'i1', displayName: 'customers-lh', type: 'Lakehouse' }, { id: 'i2', displayName: 'orders-wh', type: 'Warehouse' }] };
       return {};
     });
     const hits = await searchOneLake('customer');
@@ -82,8 +82,8 @@ describe('addWorkspaceRoleAssignment', () => {
       observedUrl = url; observedBody = (init?.body as string) || '';
       return {};
     });
-    await addWorkspaceRoleAssignment('w1', { principal: { id: 'alice@contoso.com', type: 'User' }, role: 'Contributor' });
-    expect(observedUrl).toContain('/workspaces/w1/roleAssignments');
+    await addWorkspaceRoleAssignment('00000000-0000-4000-8000-0000000000e0', { principal: { id: 'alice@contoso.com', type: 'User' }, role: 'Contributor' });
+    expect(observedUrl).toContain('/workspaces/00000000-0000-4000-8000-0000000000e0/roleAssignments');
     expect(JSON.parse(observedBody)).toEqual({ principal: { id: 'alice@contoso.com', type: 'User' }, role: 'Contributor' });
   });
 });
@@ -91,6 +91,6 @@ describe('addWorkspaceRoleAssignment', () => {
 describe('getWorkspaceLineage', () => {
   it('throws OneLakeLineageNotSupportedError when admin scan returns 501', async () => {
     mockFetch(() => new Response('{"message":"FeatureNotAvailable"}', { status: 501 }));
-    await expect(getWorkspaceLineage('w1')).rejects.toBeInstanceOf(OneLakeLineageNotSupportedError);
+    await expect(getWorkspaceLineage('00000000-0000-4000-8000-0000000000e0')).rejects.toBeInstanceOf(OneLakeLineageNotSupportedError);
   });
 });

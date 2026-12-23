@@ -53,11 +53,19 @@ Connect binds it and writes an audit row. A connection with no record runs
 nothing until a tenant admin connects it. Creating a server with no saved item
 to record it needs a tenant admin.
 
+A mirrored database or CDC connector with a PostgreSQL source follows the same
+rule when its connection has no login of its own. The notice on the item has a
+**Connect** button for tenant admins, which calls
+`POST /api/items/{type}/{id}/sql-connection` with `family: "postgres"` and writes
+an audit row.
+
 The record is `state.postgresBinding`, written by the provision and connect
 routes (`lib/azure/postgres-connection-record.ts`). It holds the server's ARM id
 and what identifies that creation (a tag set at provision, or ARM's creation
-time), which query, firewall and database listing check against ARM. A record
-whose server is gone or has been created again is dropped.
+date), which query, firewall and database listing check against ARM. A server is
+not recorded without its creation date, and is refused when the record or ARM's
+answer has none. A record whose server is gone or has been created again is
+dropped.
 
 ## Backend per control
 

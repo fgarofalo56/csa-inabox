@@ -1,5 +1,6 @@
 /**
- * The SQL databases an item may use with the Console identity.
+ * The SQL databases, or with `family: 'postgres'` the PostgreSQL server, an
+ * item may use with the Console identity.
  *
  * GET    → the recorded databases, and whether this caller may connect one.
  *          `?server=&database=` adds whether the item may use that target.
@@ -22,6 +23,15 @@ import {
   sqlTargetRecord,
   withTarget,
 } from '@/lib/azure/sql-connection-record';
+import {
+  POSTGRES_CONNECT_ADMIN_ONLY,
+  readPostgresBinding,
+  savePostgresBinding,
+  verifyRecordedPostgresServer,
+} from '@/lib/azure/postgres-connection-record';
+import { PostgresError } from '@/lib/azure/postgres-flex-client';
+import { recordPostgresServer } from '@/lib/azure/postgres-server-connect';
+import { auditPostgresConnection } from '@/lib/azure/postgres-connection-audit';
 import { auditSqlConnection } from '@/lib/azure/sql-connection-audit';
 
 export const runtime = 'nodejs';
@@ -34,9 +44,18 @@ const text = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
 export const GET = withSession<Params>(async (req, { session, params }) => {
   const item = await loadOwnedItem(params.id, params.type, session.claims.oid, { session, allowReadRoles: true });
   if (!item) return apiNotFound();
-  const { connected = [], provisioned = [] } = readSqlBinding(item);
   const q = new URL(req.url).searchParams;
   const server = text(q.get('server'));
+  if (q.get('family') === 'postgres') {
+    const recorded = server ? await verifyRecordedPostgresServer(item, server) : null;
+    return apiOk({
+      ...(recorded ? { allowed: recorded.ok, message: recorded.ok ? undefined : recorded.error } : {}),
+      connected: readPostgresBinding(item).connected ?? null,
+      canConnect: isTenantAdmin(session),
+      reason: POSTGRES_CONNECT_ADMIN_ONLY.reason,
+    });
+  }
+  const { connected = [], provisioned = [] } = readSqlBinding(item);
   const refusal = server ? await refuseItemSqlTarget(item, server, text(q.get('database')) || undefined) : null;
   return apiOk({
     ...(server ? { allowed: !refusal, message: refusal?.error } : {}),
@@ -50,12 +69,24 @@ export const GET = withSession<Params>(async (req, { session, params }) => {
 export const POST = withSession<Params>(async (req, { session, params }) => {
   const item = await loadOwnedItem(params.id, params.type, session.claims.oid, { session });
   if (!item) return apiNotFound();
-  const denied = requireTenantAdmin(session, SQL_CONNECT_ADMIN_ONLY);
-  if (denied) return denied;
   const body = await req.json().catch(() => ({}));
+  const postgres = body?.family === 'postgres';
+  const denied = requireTenantAdmin(session, postgres ? POSTGRES_CONNECT_ADMIN_ONLY : SQL_CONNECT_ADMIN_ONLY);
+  if (denied) return denied;
   const server = text(body?.server);
   const database = text(body?.database) || undefined;
   if (!server) return apiError('server is required', 400);
+  if (postgres) {
+    try {
+      const connected = await recordPostgresServer(session.claims, server);
+      const previous = readPostgresBinding(item).connected?.server ?? '';
+      await savePostgresBinding(item, (b) => ({ ...b, connected }));
+      await auditPostgresConnection(session, item, previous, connected.server);
+      return apiOk({ connected });
+    } catch (e) {
+      return e instanceof PostgresError ? apiError(e.message, e.status) : apiServerError(e);
+    }
+  }
   try {
     const host = await admitSqlHost(server, { database: database ?? 'unspecified' });
     let identity = {};
@@ -79,6 +110,15 @@ export const DELETE = withSession<Params>(async (req, { session, params }) => {
   const item = await loadOwnedItem(params.id, params.type, session.claims.oid, { session });
   if (!item) return apiNotFound();
   const body = await req.json().catch(() => ({}));
+  if (body?.family === 'postgres') {
+    const { connected } = readPostgresBinding(item);
+    if (!connected || connected.server !== text(body?.server).toLowerCase()) {
+      return apiNotFound('That server is not connected to this item.');
+    }
+    await savePostgresBinding(item, (b) => (b.connected?.id === connected.id ? { ...b, connected: undefined } : b));
+    await auditPostgresConnection(session, item, connected.server, '');
+    return apiOk({ disconnected: 1 });
+  }
   const host = sqlHostKey(text(body?.server));
   const database = text(body?.database) || undefined;
   const removed = (readSqlBinding(item).connected ?? []).filter((r) => isSameTarget(r, host, database));

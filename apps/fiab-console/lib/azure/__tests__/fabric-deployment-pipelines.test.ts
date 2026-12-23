@@ -76,8 +76,8 @@ describe('listDeploymentPipelineStages', () => {
         { id: 's2', order: 1, displayName: 'Test', workspaceId: 'w2' },
       ] };
     });
-    const out = await listDeploymentPipelineStages('a5ded933');
-    expect(url).toContain('/v1/deploymentPipelines/a5ded933/stages');
+    const out = await listDeploymentPipelineStages('00000000-0000-4000-8000-0000000000e0');
+    expect(url).toContain('/v1/deploymentPipelines/00000000-0000-4000-8000-0000000000e0/stages');
     expect(out.map((s) => s.displayName)).toEqual(['Development', 'Test', 'Production']);
     expect(out[0].workspaceName).toBe('Dev WS');
   });
@@ -87,8 +87,8 @@ describe('listDeploymentPipelineStageItems', () => {
   it('GETs /{id}/stages/{stageId}/items', async () => {
     let url = '';
     mockFetch((u) => { url = u; return { value: [{ itemId: 'i1', itemDisplayName: 'Report A', itemType: 'Report' }] }; });
-    const out = await listDeploymentPipelineStageItems('dp1', 'stage1');
-    expect(url).toContain('/v1/deploymentPipelines/dp1/stages/stage1/items');
+    const out = await listDeploymentPipelineStageItems('00000000-0000-4000-8000-0000000000e1', '00000000-0000-4000-8000-0000000000e2');
+    expect(url).toContain('/v1/deploymentPipelines/00000000-0000-4000-8000-0000000000e1/stages/00000000-0000-4000-8000-0000000000e2/items');
     expect(out[0].itemType).toBe('Report');
   });
 });
@@ -100,8 +100,8 @@ describe('deployStageContent', () => {
       url = u; method = (init?.method as string) || 'GET'; body = JSON.parse((init?.body as string) || '{}');
       return { _status: 202, _headers: { location: 'https://api.fabric.microsoft.com/v1/operations/op-1' } };
     });
-    const out: any = await deployStageContent('dp1', { sourceStageId: 'src', targetStageId: 'tgt', note: 'go' });
-    expect(url).toContain('/v1/deploymentPipelines/dp1/deploy');
+    const out: any = await deployStageContent('00000000-0000-4000-8000-0000000000e1', { sourceStageId: 'src', targetStageId: 'tgt', note: 'go' });
+    expect(url).toContain('/v1/deploymentPipelines/00000000-0000-4000-8000-0000000000e1/deploy');
     expect(method).toBe('POST');
     expect(body.sourceStageId).toBe('src');
     expect(body.targetStageId).toBe('tgt');
@@ -114,7 +114,7 @@ describe('deployStageContent', () => {
   it('includes the items[] array on selective deploy', async () => {
     let body: any;
     mockFetch((_, init) => { body = JSON.parse((init?.body as string) || '{}'); return { _status: 202 }; });
-    await deployStageContent('dp1', {
+    await deployStageContent('00000000-0000-4000-8000-0000000000e1', {
       sourceStageId: 'src', targetStageId: 'tgt',
       items: [{ sourceItemId: 'i1', itemType: 'Report' }, { sourceItemId: 'i2', itemType: 'SemanticModel' }],
     });
@@ -124,8 +124,8 @@ describe('deployStageContent', () => {
 
   it('throws FabricError(400) when stage ids missing', async () => {
     mockFetch(() => ({}));
-    await expect(deployStageContent('dp1', { sourceStageId: '', targetStageId: 'tgt' } as any)).rejects.toBeInstanceOf(FabricError);
-    await expect(deployStageContent('dp1', { sourceStageId: 'src', targetStageId: '' } as any)).rejects.toBeInstanceOf(FabricError);
+    await expect(deployStageContent('00000000-0000-4000-8000-0000000000e1', { sourceStageId: '', targetStageId: 'tgt' } as any)).rejects.toBeInstanceOf(FabricError);
+    await expect(deployStageContent('00000000-0000-4000-8000-0000000000e1', { sourceStageId: 'src', targetStageId: '' } as any)).rejects.toBeInstanceOf(FabricError);
   });
 });
 
@@ -142,8 +142,8 @@ describe('listDeploymentPipelineOperations', () => {
         performedBy: { type: 'User', displayName: 'Frank G', userDetails: { userPrincipalName: 'f@t.com' } },
       }] };
     });
-    const out = await listDeploymentPipelineOperations('dp1');
-    expect(url).toContain('/v1/deploymentPipelines/dp1/operations');
+    const out = await listDeploymentPipelineOperations('00000000-0000-4000-8000-0000000000e1');
+    expect(url).toContain('/v1/deploymentPipelines/00000000-0000-4000-8000-0000000000e1/operations');
     expect(out[0].status).toBe('Succeeded');
     expect(out[0].note).toBe('release 1');
     expect(out[0].performedBy).toBe('Frank G');

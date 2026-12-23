@@ -34,7 +34,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
   if (isError(r)) return r.error;
   const { item, state, session } = r;
 
-  const bound = requireBoundServer(state);
+  const bound = await requireBoundServer(state);
   if ('error' in bound) return bound.error;
 
   let body: any;

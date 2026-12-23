@@ -34,11 +34,11 @@ describe('createOneLakeShortcut', () => {
       body = JSON.parse((init?.body as string) || '{}');
       return { name: 'bronze-cust', path: 'Files', target: body.target };
     });
-    const out = await createOneLakeShortcut('ws-1', {
-      itemId: 'lh-1', name: 'bronze-cust', path: 'Files',
+    const out = await createOneLakeShortcut('00000000-0000-4000-8000-0000000000e0', {
+      itemId: '00000000-0000-4000-8000-0000000000e1', name: 'bronze-cust', path: 'Files',
       target: { adlsGen2: { location: 'https://acct.dfs.core.windows.net', subpath: '/bronze/customers' } },
     });
-    expect(url).toContain('/workspaces/ws-1/items/lh-1/shortcuts');
+    expect(url).toContain('/workspaces/00000000-0000-4000-8000-0000000000e0/items/00000000-0000-4000-8000-0000000000e1/shortcuts');
     expect(body.name).toBe('bronze-cust');
     expect(body.target.adlsGen2.subpath).toBe('/bronze/customers');
     expect(out.name).toBe('bronze-cust');
@@ -46,9 +46,9 @@ describe('createOneLakeShortcut', () => {
 
   it('validates required fields', async () => {
     await expect(createOneLakeShortcut('', { itemId: 'x', name: 'n', path: 'Files', target: { adlsGen2: { location: 'a', subpath: '/b' } } })).rejects.toThrow(/workspaceId/);
-    await expect(createOneLakeShortcut('ws', { itemId: '', name: 'n', path: 'Files', target: { adlsGen2: { location: 'a', subpath: '/b' } } } as any)).rejects.toThrow(/itemId/);
-    await expect(createOneLakeShortcut('ws', { itemId: 'x', name: '', path: 'Files', target: { adlsGen2: { location: 'a', subpath: '/b' } } } as any)).rejects.toThrow(/name/);
-    await expect(createOneLakeShortcut('ws', { itemId: 'x', name: 'n', path: 'Files', target: {} } as any)).rejects.toThrow(/target/);
+    await expect(createOneLakeShortcut('00000000-0000-4000-8000-0000000000e3', { itemId: '', name: 'n', path: 'Files', target: { adlsGen2: { location: 'a', subpath: '/b' } } } as any)).rejects.toThrow(/itemId/);
+    await expect(createOneLakeShortcut('00000000-0000-4000-8000-0000000000e3', { itemId: 'x', name: '', path: 'Files', target: { adlsGen2: { location: 'a', subpath: '/b' } } } as any)).rejects.toThrow(/name/);
+    await expect(createOneLakeShortcut('00000000-0000-4000-8000-0000000000e3', { itemId: 'x', name: 'n', path: 'Files', target: {} } as any)).rejects.toThrow(/target/);
   });
 });
 
@@ -56,8 +56,8 @@ describe('listOneLakeShortcuts', () => {
   it('GETs shortcuts and returns the value array', async () => {
     let url = '';
     mockFetch((u) => { url = u; return { value: [{ name: 's1', path: 'Files', target: { adlsGen2: { location: 'a', subpath: '/b' } } }] }; });
-    const out = await listOneLakeShortcuts('ws-1', 'lh-1');
-    expect(url).toContain('/workspaces/ws-1/items/lh-1/shortcuts');
+    const out = await listOneLakeShortcuts('00000000-0000-4000-8000-0000000000e0', '00000000-0000-4000-8000-0000000000e1');
+    expect(url).toContain('/workspaces/00000000-0000-4000-8000-0000000000e0/items/00000000-0000-4000-8000-0000000000e1/shortcuts');
     expect(out.length).toBe(1);
     expect(out[0].name).toBe('s1');
   });
@@ -71,22 +71,22 @@ describe('deleteOneLakeShortcut', () => {
     // so the Response body MUST be null (passing '' makes the undici Response
     // constructor throw "Invalid response status code 204").
     mockFetch((u, init) => { url = u; method = (init?.method as string) || 'GET'; return new Response(null, { status: 204 }); });
-    await deleteOneLakeShortcut('ws-1', 'lh-1', 'Files', 's1');
+    await deleteOneLakeShortcut('00000000-0000-4000-8000-0000000000e0', '00000000-0000-4000-8000-0000000000e1', 'Files', 's1');
     expect(method).toBe('DELETE');
-    expect(url).toContain('/workspaces/ws-1/items/lh-1/shortcuts/Files/s1');
+    expect(url).toContain('/workspaces/00000000-0000-4000-8000-0000000000e0/items/00000000-0000-4000-8000-0000000000e1/shortcuts/Files/s1');
   });
 });
 
 describe('getFabricItem', () => {
   it('GETs the item by id and returns it', async () => {
-    mockFetch(() => ({ id: 'item-9', displayName: 'My Lakehouse', type: 'Lakehouse' }));
-    const item = await getFabricItem('ws-1', 'item-9');
-    expect(item.id).toBe('item-9');
+    mockFetch(() => ({ id: '00000000-0000-4000-8000-0000000000e2', displayName: 'My Lakehouse', type: 'Lakehouse' }));
+    const item = await getFabricItem('00000000-0000-4000-8000-0000000000e0', '00000000-0000-4000-8000-0000000000e2');
+    expect(item.id).toBe('00000000-0000-4000-8000-0000000000e2');
     expect(item.type).toBe('Lakehouse');
   });
 
   it('wraps non-2xx into FabricError', async () => {
     mockFetch(() => new Response(JSON.stringify({ errorCode: 'ItemNotFound', message: 'nope' }), { status: 404 }));
-    await expect(getFabricItem('ws', 'missing')).rejects.toBeInstanceOf(FabricError);
+    await expect(getFabricItem('00000000-0000-4000-8000-0000000000e3', '00000000-0000-4000-8000-0000000000e4')).rejects.toBeInstanceOf(FabricError);
   });
 });

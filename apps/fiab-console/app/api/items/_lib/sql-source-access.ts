@@ -8,13 +8,16 @@
  * route has already checked that the caller can edit the workspace.
  */
 import type { NextResponse } from 'next/server';
-import { apiNotFound } from '@/lib/api/respond';
+import { apiError, apiNotFound } from '@/lib/api/respond';
 import { sqlTargetRefused } from '@/lib/api/sql-refusal';
 import { requireTenantAdmin } from '@/lib/auth/feature-gate';
 import type { SessionPayload } from '@/lib/auth/session';
 import { resolvePgAuthDescribed, resolveSqlAuth } from '@/lib/azure/connection-auth';
 import { loadConnection } from '@/lib/azure/connections-store';
 import type { SqlExplicitAuth } from '@/lib/azure/azure-sql-client';
+import { unusableLogin } from '@/lib/azure/mirror-sql-gate';
+import { verifyRecordedPostgresServer } from '@/lib/azure/postgres-connection-record';
+import { connectionRecordsPostgres } from '@/lib/azure/postgres-sign-in';
 import type { PgExplicitAuth } from '@/lib/azure/postgres-flex-client';
 import {
   SQL_CONNECT_ADMIN_ONLY,
@@ -31,6 +34,8 @@ export interface SqlSourceRequest {
   /** The saved item being edited, when there is one. */
   itemId?: unknown;
   itemType: string;
+  /** The caller only reads the item. */
+  readOnly?: boolean;
 }
 
 export async function sqlSourceAccess(
@@ -57,20 +62,33 @@ export async function sqlSourceAccess(
 
 export const POSTGRES_SOURCE_ADMIN_ONLY = {
   reason:
-    'Listing the tables of a PostgreSQL database with the Loom identity needs a tenant admin. '
+    'Listing the tables of a PostgreSQL server that is not connected to this item needs a tenant admin. '
     + 'Use a connection with its own username and password, or type the tables as schema.table.',
 };
 
-/**
- * The same rule for a PostgreSQL source. A mirror or connector has no record of
- * PostgreSQL servers, so without a login of its own it needs a tenant admin.
- */
+/** The same rule for a PostgreSQL source, whose record names a server. */
 export async function postgresSourceAccess(
   session: SessionPayload,
-  connectionId?: string,
+  src: Omit<SqlSourceRequest, 'database'>,
 ): Promise<{ denied: NextResponse; auth?: undefined } | { denied?: undefined; auth?: PgExplicitAuth }> {
-  const { auth } = await resolvePgAuthDescribed(session.claims.oid, connectionId);
+  const { auth, descriptor } = await resolvePgAuthDescribed(session.claims.oid, src.connectionId);
   if (auth) return { auth };
+
+  const itemId = typeof src.itemId === 'string' ? src.itemId.trim() : '';
+  const item = itemId ? await loadOwnedItem(itemId, src.itemType, session.claims.oid, { session, allowReadRoles: src.readOnly }) : null;
+  if (itemId && !item) return { denied: apiNotFound() };
+  // A connection whose own login cannot be used is not replaced by the Console
+  // identity, on a server the item has a record of either.
+  if (descriptor.fallbackReason) {
+    return { denied: apiError(unusableLogin(descriptor.fallbackReason), 400, { code: 'no_login' }) };
+  }
+  if (item) {
+    const recorded = await verifyRecordedPostgresServer(item, src.server);
+    if (recorded.ok) return {};
+    if (recorded.code !== 'admin_only') return { denied: apiError(recorded.error, recorded.status, { code: recorded.code }) };
+  }
+  const conn = src.connectionId ? await loadConnection(session.claims.oid, src.connectionId) : null;
+  if (conn && await connectionRecordsPostgres(conn, src.server)) return {};
   const denied = requireTenantAdmin(session, POSTGRES_SOURCE_ADMIN_ONLY);
   return denied ? { denied } : {};
 }

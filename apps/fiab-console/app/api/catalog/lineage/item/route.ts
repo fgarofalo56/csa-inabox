@@ -14,7 +14,8 @@
  *   single-source behaviour below.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { isFabricId } from '@/lib/azure/fabric-path';
+import { withSession } from '@/lib/api/route-toolkit';
 import { getLineageSubgraph, PurviewNotConfiguredError, PurviewError } from '@/lib/azure/purview-client';
 import { getTableLineage, UnityCatalogNotConfiguredError, UnityCatalogError } from '@/lib/azure/unity-catalog-client';
 import { getWorkspaceLineage, OneLakeError, OneLakeLineageNotSupportedError } from '@/lib/azure/onelake-catalog-client';
@@ -29,9 +30,7 @@ export const dynamic = 'force-dynamic';
 export interface CanvasLineageNode { id: string; label: string; type?: string; source: 'purview'|'unity-catalog'|'onelake'|'weave'; focus?: boolean; columns?: string[]; openHref?: string; multiSource?: string[]; identity?: string; qualifiedName?: string; deleted?: boolean; }
 export interface CanvasLineageEdge { from: string; to: string; type?: string; }
 
-export async function GET(req: NextRequest) {
-  const s = getSession();
-  if (!s) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(async (req: NextRequest, { session: s }) => {
   const source = req.nextUrl.searchParams.get('source');
   const id = req.nextUrl.searchParams.get('id') || '';
   const host = req.nextUrl.searchParams.get('host') || '';
@@ -83,6 +82,9 @@ export async function GET(req: NextRequest) {
     }
     if (source === 'onelake') {
       if (!workspaceId) return NextResponse.json({ ok: false, error: 'workspaceId required' }, { status: 400 });
+      if (!isFabricId(workspaceId) || !isFabricId(id)) {
+        return NextResponse.json({ ok: false, error: 'The Fabric workspace id and item id must be GUIDs.' }, { status: 400 });
+      }
       const [item, wsEdges] = await Promise.all([ getFabricItem(workspaceId, id).catch(() => null), getWorkspaceLineage(workspaceId).catch(() => []) ]);
       const seen = new Set<string>();
       const nodes: CanvasLineageNode[] = [];
@@ -105,4 +107,4 @@ export async function GET(req: NextRequest) {
     const status = e instanceof PurviewError || e instanceof UnityCatalogError || e instanceof OneLakeError ? e.status : 500;
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: status || 500 });
   }
-}
+});

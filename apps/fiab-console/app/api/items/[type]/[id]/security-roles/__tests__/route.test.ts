@@ -353,3 +353,25 @@ describe('unauthenticated and unsupported-type refusals are unchanged', () => {
     expect(authorizeItemWorkspace).not.toHaveBeenCalled();
   });
 });
+
+describe('sync to Fabric', () => {
+  const WS = '11111111-1111-4111-8111-111111111111';
+  const ITEM = '22222222-2222-4222-8222-222222222222';
+  const sync = (workspaceId: string, fabricItemId: string) =>
+    POST(postReq({ action: 'sync-to-fabric', workspaceId, fabricItemId }), ctx('lakehouse', 'i-1')) as Promise<Response>;
+
+  // Breaks if the ids are not checked before the request: Fabric would be called.
+  it('refuses an id that is not a GUID with 400, and sends a valid one', async () => {
+    authorizeItemWorkspace.mockResolvedValue(null);
+    loadOwnedItem.mockResolvedValue({ id: 'i-1', itemType: 'lakehouse', workspaceId: WS, state: {} });
+    const sent = vi.fn(async (..._a: any[]) => new Response('{}', { status: 200 }));
+    vi.stubGlobal('fetch', sent);
+    vi.stubEnv('LOOM_FABRIC_SECURITY_ENABLED', 'true');
+    for (const [ws, item] of [[WS, '..'], ['..', ITEM]]) expect((await sync(ws, item)).status).toBe(400);
+    expect(sent).not.toHaveBeenCalled();
+    expect((await sync(WS, ITEM)).status).toBe(200);
+    expect(new URL(String(sent.mock.calls[0][0])).pathname).toBe(`/v1/workspaces/${WS}/items/${ITEM}/dataAccessRoles`);
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+});
