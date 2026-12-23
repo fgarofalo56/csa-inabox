@@ -16,8 +16,8 @@ verdict is DERIVED, not name-matched — see "How the owner column is decided".
 | Total routes | 1754 |
 | Public (no session) | 61 |
 | Session-only | 578 |
-| Owner-scoped | 702 |
-| Admin | 413 |
+| Owner-scoped | 701 |
+| Admin | 414 |
 | Unknown (generator fails) | 0 |
 | Gated (backend config) | 508 |
 | Areas | 123 |
@@ -682,7 +682,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `connections/[id]/objects/route.ts` | POST | owner-scoped |  | ADLS, ADX, ARM, Azure Monitor, Azure SQL, Azure Storage, Cosmos, Databricks, Event Hubs / Service Bus, Key Vault, Managed Identity, PostgreSQL, Synapse, Synapse SQL |
 | `connections/[id]/preview/route.ts` | POST | owner-scoped |  | ADLS, ADX, ARM, Azure Monitor, Azure SQL, Azure Storage, Cosmos, Databricks, Event Hubs / Service Bus, Key Vault, Managed Identity, PostgreSQL, Synapse, Synapse SQL |
 | `connections/[id]/purview/route.ts` | POST | owner-scoped | ● | ADLS, ADX, ARM, Azure SQL, Azure Storage, Cosmos, PostgreSQL, Purview, Resource Graph, Synapse, Synapse SQL |
-| `connections/[id]/route.ts` | GET PATCH DELETE | owner-scoped | ● | Azure SQL, Cosmos, Key Vault, Synapse SQL |
+| `connections/[id]/route.ts` | GET PATCH DELETE | owner-scoped | ● | ARM, Azure SQL, Cosmos, Key Vault, PostgreSQL, Synapse SQL |
 | `connections/[id]/test/route.ts` | POST | owner-scoped |  | ADLS, ADX, ARM, Azure SQL, Azure Storage, Cosmos, Key Vault, Managed Identity, Synapse, Synapse SQL |
 | `connections/route.ts` | GET POST DELETE | session-only |  | ADLS, ADX, ARM, Azure SQL, Azure Storage, Cosmos, Key Vault, PostgreSQL, Purview, Resource Graph, Synapse, Synapse SQL |
 | `connections/test/route.ts` | POST | owner-scoped |  | ADLS, ADX, ARM, Azure SQL, Azure Storage, Cosmos, Key Vault, Managed Identity, Synapse, Synapse SQL |
@@ -1191,7 +1191,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `items/[type]/[id]/shortcuts/[name]/route.ts` | PATCH DELETE | owner-scoped |  | ADLS, ARM, Azure Monitor, Azure SQL, Azure Storage, Cosmos, Managed Identity, Microsoft Graph, Synapse, Synapse SQL |
 | `items/[type]/[id]/shortcuts/[name]/test/route.ts` | POST | owner-scoped |  | ADLS, ARM, Azure Monitor, Azure SQL, Azure Storage, Cosmos, Managed Identity, Microsoft Graph, Synapse, Synapse SQL |
 | `items/[type]/[id]/shortcuts/route.ts` | GET POST | owner-scoped |  | ADLS, ARM, Azure Monitor, Azure SQL, Azure Storage, Cosmos, Managed Identity, Microsoft Graph, Synapse, Synapse SQL |
-| `items/[type]/[id]/sql-connection/route.ts` | GET POST DELETE | admin |  | ARM, Azure Monitor, Azure SQL, Cosmos, Microsoft Graph, Synapse, Synapse SQL |
+| `items/[type]/[id]/sql-connection/route.ts` | GET POST DELETE | admin |  | ARM, Azure Monitor, Azure SQL, Cosmos, Microsoft Graph, PostgreSQL, Synapse, Synapse SQL |
 | `items/[type]/[id]/sql-security/route.ts` | GET POST | owner-scoped | ● | ARM, Azure SQL, Cosmos, Managed Identity, Microsoft Graph, PostgreSQL, Synapse, Synapse SQL |
 | `items/[type]/[id]/statistics/route.ts` | GET POST | owner-scoped | ● | ARM, Azure Monitor, Azure SQL, Cosmos, Managed Identity, Microsoft Graph, Synapse, Synapse SQL |
 | `items/[type]/[id]/versions/[versionId]/restore/route.ts` | POST | owner-scoped | ● | ARM, Cosmos, Microsoft Graph |
@@ -1572,7 +1572,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `items/lakebase-postgres/[id]/provision/route.ts` | GET POST | owner-scoped |  | ARM, Cosmos, Microsoft Graph, PostgreSQL |
 | `items/lakebase-postgres/[id]/query/route.ts` | POST | owner-scoped | ● | ARM, Cosmos, Microsoft Graph, PostgreSQL |
 | `items/lakebase-postgres/[id]/replicas/route.ts` | GET POST | owner-scoped |  | ARM, Cosmos, Microsoft Graph, PostgreSQL |
-| `items/lakebase-postgres/[id]/route.ts` | GET PATCH | owner-scoped |  | ARM, Cosmos, Databricks, Microsoft Graph, PostgreSQL |
+| `items/lakebase-postgres/[id]/route.ts` | GET PATCH | admin |  | ARM, Cosmos, Databricks, Microsoft Graph, PostgreSQL |
 | `items/lakebase-postgres/[id]/snapshot/route.ts` | GET POST | owner-scoped |  | ARM, Cosmos, Microsoft Graph, PostgreSQL |
 | `items/lakehouse-shortcut/route.ts` | GET POST DELETE | owner-scoped | ● | ADLS, ARM, Azure Monitor, Azure SQL, Azure Storage, Cosmos, Key Vault, Managed Identity, Microsoft Graph, Synapse, Synapse SQL |
 | `items/lakehouse/[id]/abfss/route.ts` | GET | owner-scoped |  | ADLS, ARM, Azure Storage, Cosmos, Managed Identity, Microsoft Graph |

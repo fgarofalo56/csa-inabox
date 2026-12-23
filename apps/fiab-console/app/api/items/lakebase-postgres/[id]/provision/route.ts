@@ -14,6 +14,7 @@
  * surfaces as an honest ARM error, never a fake success.
  */
 import { NextRequest } from 'next/server';
+import { randomUUID } from 'node:crypto';
 import { apiOk, apiError, apiServerError, apiHonestError } from '@/lib/api/respond';
 import {
   createServer, listServers, getServer,
@@ -21,7 +22,8 @@ import {
   PostgresError, type CreatePostgresSpec,
 } from '@/lib/azure/postgres-flex-client';
 import { saveLakebase } from '@/lib/lakebase/lakebase-store';
-import { assertNewPostgresServer } from '@/lib/azure/postgres-server-binding';
+import { PROVISION_TAG } from '@/lib/azure/postgres-connection-record';
+import { assertNewPostgresServer, withCreatedServer } from '@/lib/azure/postgres-server-binding';
 import { authItem, isError } from '../_shared';
 
 export const runtime = 'nodejs';
@@ -76,23 +78,16 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
   };
 
   try {
-    const owned = state.provisionedServerIds || [];
-    await assertNewPostgresServer(spec.name, spec.resourceGroup, owned);
-    const result = await createServer(spec);
+    await assertNewPostgresServer(spec.name, spec.resourceGroup, state.createdServers);
+    const provisionId = randomUUID();
+    const result = await createServer({ ...spec, tags: { [PROVISION_TAG]: provisionId } });
     if (!result.ok) return apiHonestError(result.error, result.status >= 400 && result.status < 600 ? result.status : 502);
-    // Resolve the freshly-created server so the item binds to a concrete ref.
-    let bound;
-    try {
-      const srv = await getServer(spec.name);
-      bound = { name: srv.name, id: srv.id, fqdn: srv.fqdn, resourceGroup: srv.resourceGroup, location: srv.location };
-    } catch {
-      bound = { name: spec.name, id: result.id, fqdn: `${spec.name}.${process.env.LOOM_POSTGRES_HOST_SUFFIX || 'postgres.database.azure.com'}`, resourceGroup: spec.resourceGroup, location: spec.location };
-    }
-    const updated = await saveLakebase(item, {
-      server: bound,
-      backend: 'postgres',
-      provisionedServerIds: [result.id.split('?')[0], ...owned].slice(0, 50),
-    });
+    // Bind the item to the server as ARM returns it, or as requested while ARM has no answer yet.
+    const { createdServers, server: srv } = await withCreatedServer(state.createdServers, result.id, provisionId);
+    const bound = srv
+      ? { name: srv.name, id: srv.id, fqdn: srv.fqdn, resourceGroup: srv.resourceGroup, location: srv.location }
+      : { name: spec.name, id: createdServers[0].id, fqdn: `${spec.name}.${process.env.LOOM_POSTGRES_HOST_SUFFIX || 'postgres.database.azure.com'}`, resourceGroup: spec.resourceGroup, location: spec.location };
+    const updated = await saveLakebase(item, { server: bound, backend: 'postgres', createdServers });
     return apiOk({ provisioned: result, config: (updated.state as any).lakebase }, { status: 202 });
   } catch (e) {
     if (e instanceof PostgresError) return apiHonestError(e.message, e.status >= 400 && e.status < 600 ? e.status : 502);

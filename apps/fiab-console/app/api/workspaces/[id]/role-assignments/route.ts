@@ -20,6 +20,7 @@
  * (also surfaced via `rbacAdminGate` on GET). See no-vaporware.md.
  */
 import { NextRequest, NextResponse } from 'next/server';
+import { isFabricId } from '@/lib/azure/fabric-path';
 import { getSession, tenantScopeId } from '@/lib/auth/session';
 import { resolveWorkspaceRole } from '@/lib/auth/workspace-role';
 import { isTenantAdmin } from '@/lib/auth/feature-gate';
@@ -148,6 +149,9 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
     const displayName = (body?.displayName || principalId).toString().trim();
     const wsRole = body?.role;
     if (!principalId) return NextResponse.json({ ok: false, error: 'principalId required' }, { status: 400 });
+    if (!isFabricId(principalId)) {
+      return NextResponse.json({ ok: false, error: 'principalId must be the Entra object id (a GUID) of the user, group or service principal' }, { status: 400 });
+    }
     if (!PRINCIPAL_TYPES.includes(principalType)) {
       return NextResponse.json({ ok: false, error: `principalType must be one of ${PRINCIPAL_TYPES.join(', ')}` }, { status: 400 });
     }

@@ -29,7 +29,7 @@ vi.mock('@/lib/auth/session', () => ({ getSession: () => getSessionMock() }));
 const PG1_ID = `/subscriptions/${GOVERNED}/resourceGroups/rg/providers/Microsoft.DBforPostgreSQL/flexibleServers/pg1`;
 const OWNED_ITEM = {
   id: 'item1', workspaceId: 'ws1', itemType: 'postgres-flexible-server',
-  displayName: 'Mine', state: { connection: { family: 'postgres', server: 'pg1' }, postgresBinding: { connected: { server: 'pg1', id: PG1_ID } } },
+  displayName: 'Mine', state: { connection: { family: 'postgres', server: 'pg1' }, postgresBinding: { connected: { server: 'pg1', id: PG1_ID, createdAt: '2026-01-01T00:00:00Z' } } },
 } as any;
 const loadOwnedItemMock = vi.fn(async () => OWNED_ITEM);
 vi.mock('@/app/api/items/_lib/item-crud', () => ({
@@ -48,7 +48,7 @@ vi.mock('@/lib/azure/postgres-flex-client', () => ({
   listFirewallRules: (...a: any[]) => listFirewallRulesMock(...a),
   upsertFirewallRule: (...a: any[]) => upsertFirewallRuleMock(...a),
   deleteFirewallRule: (...a: any[]) => deleteFirewallRuleMock(...a),
-  getServer: async (id: string) => ({ id, name: 'pg1' }),
+  getServer: async (id: string) => ({ id, name: 'pg1', createdAt: '2026-01-01T00:00:00Z' }),
   PostgresError,
 }));
 

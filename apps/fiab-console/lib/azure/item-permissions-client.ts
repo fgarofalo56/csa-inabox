@@ -28,6 +28,7 @@
  */
 
 import { fetchWithTimeout } from '@/lib/azure/fetch-with-timeout';
+import { fabricPathProblem } from '@/lib/azure/fabric-path';
 import {
   ChainedTokenCredential,
   DefaultAzureCredential,
@@ -190,11 +191,13 @@ async function maybeFabricShare(opts: {
   if (!opts.fabricWorkspaceId || !opts.fabricItemId) {
     return { shared: false, hint: 'Fabric opt-in enabled but item is not bound to a Fabric workspace/item id — skipped (Azure-native grant is authoritative).' };
   }
+  const path = `/workspaces/${encodeURIComponent(opts.fabricWorkspaceId)}/items/${encodeURIComponent(opts.fabricItemId)}/users`;
+  const problem = fabricPathProblem(path);
+  if (problem) return { shared: false, hint: `${problem} The opt-in Fabric share was skipped.` };
   try {
     const t = await fabricCredential().getToken(FABRIC_SCOPE);
     if (!t?.token) return { shared: false, hint: 'Could not acquire a Fabric token for the opt-in /share mirror.' };
-    const url = `${FABRIC_BASE}/workspaces/${encodeURIComponent(opts.fabricWorkspaceId)}/items/${encodeURIComponent(opts.fabricItemId)}/users`;
-    const res = await fetchWithTimeout(url, {
+    const res = await fetchWithTimeout(`${FABRIC_BASE}${path}`, {
       method: 'POST',
       headers: { authorization: `Bearer ${t.token}`, 'content-type': 'application/json' },
       body: JSON.stringify({

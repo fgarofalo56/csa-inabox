@@ -297,6 +297,33 @@ describe('a record names one server, not one name', () => {
     expect(h.item.state.postgresBinding.connected).toBeUndefined();
   });
 
+  // Breaks if a server is recorded without a creation date.
+  it('is not made when Azure returns no creation date', async () => {
+    asAdmin();
+    addServer('shared', { createdAt: undefined });
+    const res = await connect('shared');
+    expect(res.status).toBe(502);
+    expect((await res.json()).error).toContain('no creation date');
+    expect(h.item.state.postgresBinding?.connected).toBeUndefined();
+  });
+
+  // Breaks if a missing date on either side counts as a match. An answer without
+  // one says nothing about the record, so the record stays.
+  it('refuses a connected server when either side has no creation date', async () => {
+    asAdmin();
+    await connect('shared');
+    asWriter();
+    addServer('shared', { createdAt: undefined });
+    expect((await query()).status).toBe(502);
+    expect(h.item.state.postgresBinding.connected).toBeDefined();
+    addServer('shared');
+    expect((await query()).status).toBe(200);
+    h.item.state.postgresBinding.connected.createdAt = undefined;
+    h.query.mockClear();
+    expect((await query()).status).toBe(403);
+    expect(h.query).not.toHaveBeenCalled();
+  });
+
   // Breaks if a missing server keeps its record past the grace period.
   it('drops an absent server, but not one still being created', async () => {
     await provision('mine');

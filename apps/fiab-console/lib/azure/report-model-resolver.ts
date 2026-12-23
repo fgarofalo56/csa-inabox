@@ -78,6 +78,7 @@ import {
   executeWithCredential,
   executeParameterized,
 } from '@/lib/azure/azure-sql-client';
+import { postgresSignIn } from '@/lib/azure/postgres-sign-in';
 import { assertConnectionAllowed } from '@/lib/azure/sql-connection-record';
 import { sqlWithNoContainmentGuarantee } from '@/lib/sql/trusted-sql';
 import { executeStatement, databricksConfigGate } from '@/lib/azure/databricks-client';
@@ -1857,7 +1858,7 @@ export async function buildConnectionExecutor(
         const fqdn = conn.host || '';
         const db = conn.database || 'postgres';
         const run: SqlRunner = async (sql) => {
-          const r = await executePostgresQuery(fqdn, db, sql);
+          const r = await executePostgresQuery(fqdn, db, sql, await postgresSignIn(conn));
           return { columns: r.columns, rows: rowsToRecords(r.columns, r.rows) };
         };
         const tableName = ref.mode === 'table' ? ref.table : 'Query';

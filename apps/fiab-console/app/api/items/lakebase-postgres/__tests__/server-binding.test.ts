@@ -16,6 +16,7 @@ const h = vi.hoisted(() => ({
   servers: {} as Record<string, any>,
   execQuery: vi.fn(async (..._a: any[]) => ({ columns: [], rows: [], rowCount: 0, executionMs: 1 })),
   createServer: vi.fn(async (..._a: any[]) => ({ ok: true, id: '' })),
+  copy: vi.fn(async (..._a: any[]) => ({ ok: true, id: '' })),
 }));
 vi.mock('@/lib/auth/item-access', () => ({
   resolveItemAccessByOid: vi.fn(async () => (h.access === 'none' ? null : {
@@ -34,6 +35,8 @@ vi.mock('@/lib/azure/postgres-flex-client', async (orig) => {
     postgresQueryGate: () => null,
     executePostgresQuery: (...a: any[]) => h.execQuery(...a),
     createServer: (...a: any[]) => h.createServer(...a),
+    createBranch: (...a: any[]) => h.copy(...a),
+    createReplica: (...a: any[]) => h.copy(...a),
     listDatabases: vi.fn(async () => []),
     getServer: vi.fn(async (ref: string) => {
       const s = h.servers[ref.split('/').pop() as string];
@@ -48,12 +51,16 @@ import { POST as QUERY } from '../[id]/query/route';
 import { POST as PROVISION } from '../[id]/provision/route';
 import { POST as REPLICA } from '../[id]/replicas/route';
 import { POST as BRANCH } from '../[id]/branches/route';
+import { POST as SNAPSHOT } from '../[id]/snapshot/route';
 
 const idOf = (name: string, sub = 'sub-admin') =>
   `/subscriptions/${sub}/resourceGroups/rg/providers/Microsoft.DBforPostgreSQL/flexibleServers/${name}`;
+const BORN = '2026-01-01T00:00:00Z';
+const LATER = '2026-06-01T00:00:00Z';
 const rec = (name: string) => ({
-  name, id: idOf(name), fqdn: `${name}.postgres.database.azure.com`, location: 'eastus', resourceGroup: 'rg',
+  createdAt: BORN, name, id: idOf(name), fqdn: `${name}.postgres.database.azure.com`, location: 'eastus', resourceGroup: 'rg',
 });
+const created = (name: string, extra: Record<string, unknown> = {}) => ({ id: idOf(name), provisionId: `p-${name}`, createdAt: BORN, ...extra });
 const params = { params: Promise.resolve({ id: 'lb-1' }) };
 const req = (method: string, body: unknown) =>
   new NextRequest('http://x/api', { method, body: JSON.stringify(body), headers: { 'content-type': 'application/json' } });
@@ -74,10 +81,11 @@ beforeEach(() => {
     'deploy-copy': { ...rec('deploy-copy'), sourceServerResourceId: idOf('deploy-pg') } };
   h.item = {
     id: 'lb-1', workspaceId: 'ws-1', itemType: 'lakebase-postgres',
-    state: { lakebase: { server: rec('mine'), provisionedServerIds: [idOf('mine')], database: 'app' } },
+    state: { lakebase: { server: rec('mine'), createdServers: [created('mine')], database: 'app' } },
   };
   h.execQuery.mockClear();
   h.createServer.mockClear();
+  h.copy.mockClear();
 });
 
 describe('bind', () => {
@@ -94,13 +102,33 @@ describe('bind', () => {
   it('lets a tenant admin bind it', async () => {
     process.env.LOOM_TENANT_ADMIN_OID = 'writer-1';
     expect((await bind('theirs')).status).toBe(200);
-    expect(h.saved[0].state.lakebase.server.id).toBe(idOf('theirs'));
+    expect(h.saved[0].state.lakebase).toMatchObject({ server: { id: idOf('theirs') }, adminBind: { serverId: idOf('theirs'), createdAt: BORN, by: 'writer-1' } });
+  });
+
+  // Breaks if being bound now counts as provisioned, or if a rebind drops the record.
+  it('lets a writer bind again only what an admin bound', async () => {
+    h.item.state.lakebase.server = rec('theirs');
+    expect((await bind('theirs')).status).toBe(403);
+    const adminBind = { serverId: idOf('theirs'), createdAt: BORN, by: 'admin-1', at: '2026-01-01T00:00:00Z' };
+    h.item.state.lakebase.adminBind = adminBind;
+    expect((await bind('theirs')).status).toBe(200);
+    expect(h.saved[0].state.lakebase.adminBind).toEqual(adminBind);
   });
 
   it('lets a writer bind a server this item provisioned', async () => {
     h.item.state.lakebase.server = undefined;
     expect((await bind('mine')).status).toBe(200);
     expect(h.saved[0].state.lakebase.server.id).toBe(idOf('mine'));
+  });
+
+  // Breaks if a bind is recorded without the date that identifies the server.
+  it('is refused to a tenant admin when Azure returns no creation date', async () => {
+    process.env.LOOM_TENANT_ADMIN_OID = 'writer-1';
+    h.servers.theirs = { ...rec('theirs'), createdAt: undefined };
+    const res = await bind('theirs');
+    expect(res.status).toBe(502);
+    expect((await res.json()).error).toContain('no creation date');
+    expect(h.saved).toHaveLength(0);
   });
 
   // Breaks if the platform refusal is skipped for admins.
@@ -117,11 +145,11 @@ describe("the deployment's own Lakebase server", () => {
   const bound = (extra: Record<string, unknown> = {}) => {
     h.item.state.lakebase = { server: rec('deploy-pg'), database: 'app', ...extra };
   };
-  const record = { serverId: idOf('deploy-pg'), by: 'admin-1', at: '2026-01-01T00:00:00Z' };
+  const record = { serverId: idOf('deploy-pg'), createdAt: BORN, by: 'admin-1', at: '2026-01-01T00:00:00Z' };
 
   // Breaks if a writer can bind it, including through this item's own server list.
   it('is not bindable by a writer, even when listed as this item\'s own', async () => {
-    h.item.state.lakebase.provisionedServerIds = [idOf('deploy-pg'), idOf('deploy-copy')];
+    h.item.state.lakebase.createdServers = [created('deploy-pg'), created('deploy-copy')];
     for (const name of ['deploy-pg', 'deploy-copy']) {
       const res = await bind(name);
       expect(res.status).toBe(403);
@@ -141,6 +169,8 @@ describe("the deployment's own Lakebase server", () => {
   it.each([
     ['no record', {}],
     ['a record for another server', { adminBind: { ...record, serverId: idOf('mine') } }],
+    ['a record without a creation date', { adminBind: { ...record, createdAt: undefined } }],
+    ['a record of an earlier server of that name', { adminBind: { ...record, createdAt: '2025-01-01T00:00:00Z' } }],
   ])('asks for an admin to bind it again when there is %s', async (_label, extra) => {
     bound(extra);
     const res = await query();
@@ -168,6 +198,73 @@ describe("the deployment's own Lakebase server", () => {
 });
 
 describe('an existing binding is re-checked on use', () => {
+  // Breaks if a bound server is used that the item did not create and no admin bound.
+  it('needs a server this item created, or one a tenant admin bound', async () => {
+    const lakebase = h.item.state.lakebase;
+    lakebase.server = rec('theirs');
+    const res = await query();
+    expect(res.status).toBe(403);
+    expect((await res.json()).error).toContain('needs a tenant admin');
+    lakebase.adminBind = { serverId: idOf('mine'), createdAt: BORN, by: 'admin-1', at: 'x' };
+    expect((await query()).status).toBe(403);
+    expect(h.execQuery).not.toHaveBeenCalled();
+    lakebase.adminBind.serverId = idOf('theirs');
+    expect((await query()).status).toBe(200);
+    lakebase.adminBind = undefined;
+    lakebase.createdServers = [created('theirs')];
+    expect((await query()).status).toBe(200);
+  });
+
+  // Breaks if the ARM id alone identifies the server, for either kind of record.
+  it.each([
+    ['this item created', { createdServers: [created('mine')] }],
+    ['a tenant admin bound', { createdServers: [], adminBind: { serverId: idOf('mine'), createdAt: BORN, by: 'a', at: BORN } }],
+  ])('refuses a server %s once it has been created again', async (_label, extra) => {
+    Object.assign(h.item.state.lakebase, extra);
+    expect((await query()).status).toBe(200);
+    h.execQuery.mockClear();
+    h.servers.mine = { ...rec('mine'), createdAt: LATER };
+    expect((await query()).status).toBe(403);
+    expect((await bind('mine')).status).toBe(403);
+    h.servers.mine = { ...rec('mine'), createdAt: undefined };
+    expect((await query()).status).toBe(403);
+    expect(h.execQuery).not.toHaveBeenCalled();
+  });
+
+  // Breaks if a missing date on both sides counts as the same date.
+  it('refuses when neither the record nor Azure has a creation date', async () => {
+    h.servers.mine = { ...rec('mine'), createdAt: undefined };
+    Object.assign(h.item.state.lakebase, { createdServers: [created('mine', { createdAt: undefined })] });
+    expect((await query()).status).toBe(403);
+    h.item.state.lakebase.adminBind = { serverId: idOf('mine'), by: 'a', at: BORN };
+    expect((await query()).status).toBe(403);
+    expect(h.execQuery).not.toHaveBeenCalled();
+  });
+
+  // Breaks if a record that holds no date, or only ids, still permits the server.
+  it.each([
+    ['ids only', { createdServers: undefined, provisionedServerIds: [idOf('mine')], branches: [{ serverId: idOf('mine') }] }],
+    ['an admin bind without a date', { createdServers: [], adminBind: { serverId: idOf('mine'), by: 'a', at: BORN } }],
+  ])('needs a tenant admin to bind again with %s, and works after', async (_label, extra) => {
+    Object.assign(h.item.state.lakebase, extra);
+    expect((await query()).status).toBe(403);
+    expect((await bind('mine')).status).toBe(403);
+    process.env.LOOM_TENANT_ADMIN_OID = 'writer-1';
+    expect((await bind('mine')).status).toBe(200);
+    h.item = h.saved[0];
+    delete process.env.LOOM_TENANT_ADMIN_OID;
+    expect((await query()).status).toBe(200);
+  });
+
+  // Breaks if the snapshot route does not wait for the check.
+  it('saves no snapshot for a refused server', async () => {
+    h.item.state.lakebase.server = rec('theirs');
+    expect((await SNAPSHOT(req('POST', {}), params)).status).toBe(403);
+    expect(h.saved).toHaveLength(0);
+    h.item.state.lakebase.server = rec('mine');
+    expect((await SNAPSHOT(req('POST', {}), params)).status).toBe(200);
+  });
+
   // Breaks if the stored fqdn is what gets connected to.
   it("connects to the FQDN ARM returns, not the stored one", async () => {
     h.item.state.lakebase.server = { ...rec('mine'), fqdn: 'elsewhere.example' };
@@ -206,7 +303,35 @@ describe('provision', () => {
       return { ok: true, id: idOf('fresh') };
     });
     expect((await PROVISION(req('POST', spec('fresh')), params)).status).toBe(202);
-    expect(h.saved[0].state.lakebase.provisionedServerIds).toEqual([idOf('fresh'), idOf('mine')]);
+    const tag = h.createServer.mock.calls[0][0].tags['loom-provision-id'];
+    expect(tag).toMatch(/^[0-9a-f-]{36}$/);
+    expect(h.saved[0].state.lakebase.createdServers).toEqual([{ id: idOf('fresh'), provisionId: tag, createdAt: BORN }, created('mine')]);
+  });
+
+  // Breaks if a server Azure does not list yet is recorded with nothing that identifies it.
+  it.each([
+    ['provision', PROVISION, () => spec('fresh'), h.createServer],
+    ['branch', BRANCH, () => ({ newServerName: 'fresh' }), h.copy],
+    ['replica', REPLICA, () => ({ newServerName: 'fresh' }), h.copy],
+  ] as const)('%s: a server listed later is recognised by the tag its create set', async (_l, post, body, create) => {
+    create.mockImplementation(async () => ({ ok: true, id: `${idOf('fresh')}?api-version=1` }));
+    expect((await post(req('POST', body()), params)).status).toBe(202);
+    const tags = create.mock.calls[0][0].tags;
+    h.item = h.saved[0];
+    h.servers.fresh = { ...rec('fresh'), tags };
+    expect((await bind('fresh')).status).toBe(200);
+    h.servers.fresh = { ...rec('fresh'), tags: { 'loom-provision-id': 'another' } };
+    expect((await bind('fresh')).status).toBe(403);
+  });
+
+  // Breaks if a create may address a server that was created again under an owned id.
+  it('submits again only the server it created', async () => {
+    h.createServer.mockImplementation(async () => ({ ok: true, id: idOf('mine') }));
+    expect((await PROVISION(req('POST', spec('mine')), params)).status).toBe(202);
+    h.createServer.mockClear();
+    h.servers.mine = { ...rec('mine'), createdAt: LATER };
+    expect((await PROVISION(req('POST', spec('mine')), params)).status).toBe(409);
+    expect(h.createServer).not.toHaveBeenCalled();
   });
 });
 

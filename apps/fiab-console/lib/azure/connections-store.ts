@@ -15,6 +15,7 @@
 import crypto from 'node:crypto';
 import { connectionsContainer, itemsContainer } from './cosmos-client';
 import { putKeyVaultSecret, deleteKeyVaultSecret, kvSecretsConfigGate } from './kv-secrets-client';
+import type { ConnectedServer } from './postgres-connection-record';
 import type { SessionPayload } from '@/lib/auth/session';
 import { isTenantAdmin } from '@/lib/auth/feature-gate';
 import { SqlHostRefusedError } from './sql-host-policy';
@@ -102,6 +103,8 @@ export interface LoomConnection {
   createdBy?: string;
   /** The SQL target a tenant admin allowed this connection to reach as the Console identity. */
   consoleIdentityTarget?: RecordedSqlTarget;
+  /** The same for PostgreSQL: the server a tenant admin saved. */
+  postgresTarget?: ConnectedServer;
   createdAt: string;
   updatedAt: string;
 }
@@ -191,6 +194,10 @@ export async function createConnection(session: SessionPayload, input: CreateCon
     host: input.host?.trim() || undefined,
     database: input.database?.trim() || undefined,
   });
+  const { postgresTargetFor } = await import('./postgres-sign-in');
+  const postgresTarget = await postgresTargetFor(session, {
+    type: input.type, authMethod: input.authMethod, host: input.host?.trim() || undefined,
+  });
 
   if (authNeedsSecret(input.authMethod)) {
     if (!input.secret) throw new Error(`The "${input.authMethod}" auth method requires a secret value.`);
@@ -226,6 +233,7 @@ export async function createConnection(session: SessionPayload, input: CreateCon
     origin: input.origin || (input.armResourceId ? 'existing' : 'manual'),
     secretRef,
     ...(consoleIdentityTarget ? { consoleIdentityTarget } : {}),
+    ...(postgresTarget ? { postgresTarget } : {}),
     createdBy: session.claims.upn || session.claims.email || tenantId,
     createdAt: now,
     updatedAt: now,

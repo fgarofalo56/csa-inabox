@@ -1067,6 +1067,7 @@ describe('PostgreSQL is never routed through the ADF CDC resource', () => {
     const r = await runMirrorSnapshot('pgmid', 'ws', {
       sourceType: 'AzurePostgreSql', server: 'pg.postgres.database.azure.com', database: 'prod',
       tables: [{ schema: 'public', table: 'orders' }],
+      pgAuth: { user: 'u', password: 'p' }, // its own login, so no item record is read
     });
     expect(upsertAdfCdc).not.toHaveBeenCalled();
     // It actually wrote a CSV snapshot to Bronze (real backend path, not gated).

@@ -7,7 +7,7 @@
  * PATCH /api/items/lakebase-postgres/[id]
  *   Mutate config: { action: 'bind' | 'setDatabase' | 'setBackend', ... }
  *   - bind:        { server: '<name>' }   → resolve via ARM + persist the ref
- *                  (tenant admin, unless this item provisioned the server)
+ *                  (tenant admin, unless this item created the server)
  *   - setDatabase: { database: '<name>' }
  *   - setBackend:  { backend: 'postgres' | 'databricks' }
  *
@@ -20,8 +20,9 @@ import {
 } from '@/lib/azure/postgres-flex-client';
 import { lakebaseDatabricksGate } from '@/lib/azure/lakebase-databricks-client';
 import { saveLakebase, type LakebaseBackend } from '@/lib/lakebase/lakebase-store';
-import { admitBoundLakebaseServer, admitItemPostgresServer, bindRefusal } from '@/lib/azure/postgres-server-binding';
-import { platformPostgresKind } from '@/lib/azure/postgres-host-policy';
+import { creationDate } from '@/lib/azure/postgres-connection-record';
+import { admitBoundLakebaseServer, admitItemPostgresServer, bindRefusal, boundByAdmin } from '@/lib/azure/postgres-server-binding';
+import { isTenantAdmin } from '@/lib/auth/feature-gate';
 import { authItem, isError } from './_shared';
 
 export const runtime = 'nodejs';
@@ -70,15 +71,14 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
       const name = String(body?.server || '').trim();
       if (!name) return apiError('server name required', 400);
       const srv = await admitItemPostgresServer(name, { lakebaseItem: true });
-      const own = [...(state.provisionedServerIds || []), ...(state.branches || []).map((b) => b.serverId), state.server?.id];
-      const refusal = bindRefusal(session, r, own, srv);
+      const refusal = bindRefusal(session, r, state, srv);
       if (refusal) return apiError(refusal, 403, { code: 'admin_only' });
       const updated = await saveLakebase(item, {
         server: { name: srv.name, id: srv.id, fqdn: srv.fqdn, resourceGroup: srv.resourceGroup, location: srv.location },
         backend: 'postgres',
-        adminBind: platformPostgresKind(srv) === 'lakebase'
-          ? { serverId: srv.id, by: session.claims.oid, at: new Date().toISOString() }
-          : undefined,
+        adminBind: isTenantAdmin(session)
+          ? { serverId: srv.id, createdAt: creationDate(srv), by: session.claims.oid, at: new Date().toISOString() }
+          : boundByAdmin(state.adminBind, srv) ? state.adminBind : undefined,
       });
       return apiOk({ config: (updated.state as any).lakebase });
     }

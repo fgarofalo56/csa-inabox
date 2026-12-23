@@ -67,6 +67,12 @@ recorded on it. The deployment's own Synapse workspace and default database are
 open to everyone. Connections with their own login are not affected. See "Access"
 in [azure-sql-database](azure-sql-database.md).
 
+A PostgreSQL connection that signs in as the Loom identity is saved by a tenant
+admin too. The connection records the server's ARM id and creation date
+(`postgresTarget`), and Loom checks both in Azure each time it connects. With a username
+and password, the connection signs in with those. If they cannot be used, the
+request is refused with the reason (`lib/azure/postgres-sign-in.ts`).
+
 ## Bicep / infra
 
 - Connections Key Vault: `modules/admin-plane/keyvault.bicep` (`kv-loom-*`, RBAC, private endpoint).

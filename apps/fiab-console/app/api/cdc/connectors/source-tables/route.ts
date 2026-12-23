@@ -46,7 +46,7 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
       tables = (await listTablesWithAuth(server, database, access.auth)).map((t) => ({ schema: t.schema, table: t.name }));
     } else if (MIRROR_PG_FAMILY.has(sourceType)) {
       if (!server) return apiError('server is required for PostgreSQL', 400);
-      const access = await postgresSourceAccess(session, connectionId);
+      const access = await postgresSourceAccess(session, { server, connectionId, itemType: 'cdc-connector' });
       if (access.denied) return access.denied;
       tables = await listPostgresTables(server, database, access.auth);
     } else {

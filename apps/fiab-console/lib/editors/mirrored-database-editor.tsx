@@ -728,7 +728,8 @@ export function MirroredDatabaseEditor({ item, id }: Props) {
           {testMsg && <MessageBar intent={testMsg.intent}><MessageBarBody><MessageBarTitle>Connection test</MessageBarTitle>{testMsg.text}</MessageBarBody></MessageBar>}
           {detail?.lastRun?.gate?.code === 'admin_only' && (
             <SqlConnectNotice itemType="mirrored-database" itemId={mirrorId}
-              server={detail.lastRun.gate.sqlTarget?.server} database={detail.lastRun.gate.sqlTarget?.database} />
+              server={detail.lastRun.gate.sqlTarget?.server} database={detail.lastRun.gate.sqlTarget?.database}
+              family={detail.lastRun.gate.sqlTarget?.family} />
           )}
           {detail?.lastRun?.gate && (
             <MessageBar intent="warning">

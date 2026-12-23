@@ -32,6 +32,7 @@
  */
 
 import { armCountedFetch } from '@/lib/azure/arm-counted-fetch';
+import { fabricPathProblem } from '@/lib/azure/fabric-path';
 import { ChainedTokenCredential, DefaultAzureCredential, ManagedIdentityCredential } from '@azure/identity';
 import { AcaManagedIdentityCredential } from '@/lib/azure/aca-managed-identity';
 import { buildModelBimTmsl, type TmslRelationship, AasError, aasDefaultDatabase } from './aas-tmsl';
@@ -173,6 +174,9 @@ export async function updateFabricSemanticModelTmsl(
   semanticModelId: string,
   tmslFullModel: string,
 ): Promise<{ ok: boolean; error?: string }> {
+  const path = `/workspaces/${encodeURIComponent(workspaceId)}/semanticModels/${encodeURIComponent(semanticModelId)}/updateDefinition`;
+  const problem = fabricPathProblem(path);
+  if (problem) return { ok: false, error: problem };
   let token: string;
   try {
     const t = await credential.getToken(FABRIC_SCOPE);
@@ -182,11 +186,8 @@ export async function updateFabricSemanticModelTmsl(
     return { ok: false, error: `Token acquisition failed: ${e?.message || String(e)}` };
   }
   const payloadB64 = Buffer.from(tmslFullModel, 'utf8').toString('base64');
-  const url =
-    `${FABRIC_BASE}/workspaces/${encodeURIComponent(workspaceId)}` +
-    `/semanticModels/${encodeURIComponent(semanticModelId)}/updateDefinition`;
   try {
-    const res = await armCountedFetch(url, {
+    const res = await armCountedFetch(`${FABRIC_BASE}${path}`, {
       method: 'POST',
       headers: { 'authorization': `Bearer ${token}`, 'content-type': 'application/json' },
       body: JSON.stringify({
@@ -785,11 +786,11 @@ export async function applyTmslViaFabric(
     ],
   };
 
+  const path = `/workspaces/${encodeURIComponent(workspaceId)}/semanticModels/${encodeURIComponent(semanticModelId)}/updateDefinition`;
+  const problem = fabricPathProblem(path);
+  if (problem) throw new AasError(problem, 400);
   const tok = await fabricToken();
-  const url = `${FABRIC_BASE}/workspaces/${encodeURIComponent(workspaceId)}/semanticModels/${encodeURIComponent(
-    semanticModelId,
-  )}/updateDefinition`;
-  const res = await armCountedFetch(url, {
+  const res = await armCountedFetch(`${FABRIC_BASE}${path}`, {
     method: 'POST',
     headers: { authorization: `Bearer ${tok}`, 'content-type': 'application/json' },
     body: JSON.stringify({ definition }),

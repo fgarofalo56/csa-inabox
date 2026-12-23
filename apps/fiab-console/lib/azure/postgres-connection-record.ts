@@ -10,10 +10,12 @@
  * A record names one server, not one name: it holds the ARM id and something
  * that identifies that creation, and both are checked against ARM at use. A
  * provisioned server carries a tag set by its create; a connected one is
- * matched on `systemData.createdAt` when ARM returns it.
+ * matched on `systemData.createdAt`. A server is not recorded without that
+ * date, and a record or an ARM answer without it does not match.
  */
+import { itemsContainer } from '@/lib/azure/cosmos-client';
 import { updateItemState } from '@/lib/azure/item-state-update';
-import { getServer, type PostgresFlexServer } from '@/lib/azure/postgres-flex-client';
+import { getServer, PostgresError, type PostgresFlexServer } from '@/lib/azure/postgres-flex-client';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 
 /** Tag a provision sets on the new server; its value is in the item's record. */
@@ -27,7 +29,8 @@ export interface ConnectedServer {
   /** Exactly as the item's connection names it. */
   server: string;
   id: string;
-  createdAt?: string;
+  /** ARM's `systemData.createdAt`. */
+  createdAt: string;
   setBy: string;
   setByOid: string;
   at: string;
@@ -56,6 +59,12 @@ export async function savePostgresBinding(
   item.state = next.state;
 }
 
+/** ARM's creation date of a server; throws when the answer has none. */
+export function creationDate(server: Pick<PostgresFlexServer, 'name' | 'createdAt'>): string {
+  if (server.createdAt) return server.createdAt;
+  throw new PostgresError(`Azure returned no creation date for PostgreSQL server '${server.name}', so it cannot be identified. Try again later.`, 502);
+}
+
 const key = (ref: unknown) => (typeof ref === 'string' ? ref.trim().toLowerCase() : '');
 
 export type RecordedServer =
@@ -80,6 +89,15 @@ async function compare(
   }
 }
 
+/** Is `server` still the connected one? 'none' when the record names another server, or there is no record. */
+export async function checkConnectedServer(
+  connected: ConnectedServer | undefined, server: string,
+): Promise<'same' | 'other' | 'absent' | 'none'> {
+  const want = key(server);
+  if (!want || !connected?.id || (key(connected.server) !== want && key(connected.id) !== want)) return 'none';
+  return compare(connected.id, (s) => !!connected.createdAt && creationDate(s) === connected.createdAt);
+}
+
 /**
  * The ARM id of the recorded server that `server` names, checked against ARM. A
  * record whose server is gone or has been created again is dropped.
@@ -89,9 +107,8 @@ export async function verifyRecordedPostgresServer(item: WorkspaceItem, server: 
   if (!want) return NOT_RECORDED;
   const { connected, provisioned } = readPostgresBinding(item);
   try {
-    if (connected?.id && (key(connected.server) === want || key(connected.id) === want)) {
-      const found = await compare(connected.id, (s) =>
-        !connected.createdAt || !s.createdAt || s.createdAt === connected.createdAt);
+    const found = await checkConnectedServer(connected, server);
+    if (connected && found !== 'none') {
       if (found === 'same') return { ok: true, id: connected.id };
       await savePostgresBinding(item, (b) => (
         b.connected?.id === connected.id && b.connected.at === connected.at ? { ...b, connected: undefined } : b));
@@ -115,4 +132,17 @@ export async function verifyRecordedPostgresServer(item: WorkspaceItem, server: 
     };
   }
   return NOT_RECORDED;
+}
+
+/** The same check for a run that holds only the item's id. An item that cannot be read has no record. */
+export async function verifyRecordedPostgresServerById(
+  itemId: string, workspaceId: string, server: string,
+): Promise<RecordedServer> {
+  let item: WorkspaceItem | undefined;
+  try {
+    item = (await (await itemsContainer()).item(itemId, workspaceId).read<WorkspaceItem>()).resource;
+  } catch (e: any) {
+    if (e?.code !== 404) throw e;
+  }
+  return item ? verifyRecordedPostgresServer(item, server) : NOT_RECORDED;
 }

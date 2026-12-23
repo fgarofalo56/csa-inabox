@@ -30,6 +30,7 @@
  */
 
 import { armCountedFetch } from '@/lib/azure/arm-counted-fetch';
+import { fabricPathProblem } from '@/lib/azure/fabric-path';
 import {
   ChainedTokenCredential,
   DefaultAzureCredential,
@@ -239,8 +240,11 @@ async function fabricAddRole(
   role: WorkspaceRoleName,
 ): Promise<SideEffectResult> {
   try {
+    const path = `/workspaces/${encodeURIComponent(fabricWorkspace)}/roleAssignments`;
+    const problem = fabricPathProblem(path);
+    if (problem) return { status: 'error', detail: problem };
     const token = await fabricToken();
-    const res = await armCountedFetch(`${fabricBase()}/workspaces/${fabricWorkspace}/roleAssignments`, {
+    const res = await armCountedFetch(`${fabricBase()}${path}`, {
       method: 'POST',
       headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', accept: 'application/json' },
       cache: 'no-store',
@@ -262,8 +266,11 @@ async function fabricAddRole(
 
 async function fabricRemoveRole(fabricWorkspace: string, principalId: string): Promise<SideEffectResult> {
   try {
+    const path = `/workspaces/${encodeURIComponent(fabricWorkspace)}/roleAssignments/${encodeURIComponent(principalId)}`;
+    const problem = fabricPathProblem(path);
+    if (problem) return { status: 'error', detail: problem };
     const token = await fabricToken();
-    const res = await armCountedFetch(`${fabricBase()}/workspaces/${fabricWorkspace}/roleAssignments/${principalId}`, {
+    const res = await armCountedFetch(`${fabricBase()}${path}`, {
       method: 'DELETE',
       headers: { authorization: `Bearer ${token}`, accept: 'application/json' },
       cache: 'no-store',

@@ -8,6 +8,7 @@ import {
   loadConnection, deleteConnection, authNeedsSecret, consoleIdentityTargetFor,
   type AuthMethod,
 } from '@/lib/azure/connections-store';
+import { postgresTargetFor } from '@/lib/azure/postgres-sign-in';
 import { putKeyVaultSecret, kvSecretsConfigGate } from '@/lib/azure/kv-secrets-client';
 import { connectionsContainer } from '@/lib/azure/cosmos-client';
 import type { LoomConnection } from '@/lib/azure/connections-store';
@@ -77,6 +78,7 @@ export const PATCH = withSession<{ id: string }>(async (req: NextRequest, { sess
     const consoleIdentityTarget = consoleIdentityTargetFor(
       session, { ...existing, authMethod, host, database }, existing,
     );
+    const postgresTarget = await postgresTargetFor(session, { ...existing, authMethod, host }, existing);
 
     // Rotate KV secret ONLY when a new non-empty secret is supplied.
     let secretRef = existing.secretRef;
@@ -105,6 +107,7 @@ export const PATCH = withSession<{ id: string }>(async (req: NextRequest, { sess
     const updated: LoomConnection = {
       ...existing,
       consoleIdentityTarget,
+      postgresTarget,
       name,
       authMethod,
       host,

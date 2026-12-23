@@ -8,7 +8,8 @@
  * to make N follow-up calls per tile.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { isFabricId } from '@/lib/azure/fabric-path';
+import { withSession } from '@/lib/api/route-toolkit';
 import { purviewPortalAssetLink } from '@/lib/azure/purview-endpoints';
 import {
   getAssetDetail, getLineageSubgraph,
@@ -23,10 +24,8 @@ import { getFabricItem, listOneLakeShortcuts, FabricError } from '@/lib/azure/fa
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function GET(req: NextRequest, ctx: { params: { id: string } }) {
-  const s = getSession();
-  if (!s) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const id = decodeURIComponent(ctx.params.id);
+export const GET = withSession<{ id: string }>(async (req: NextRequest, { params }) => {
+  const id = decodeURIComponent(params.id);
   const source = req.nextUrl.searchParams.get('source') || '';
   const host = req.nextUrl.searchParams.get('host') || '';
 
@@ -68,6 +67,9 @@ export async function GET(req: NextRequest, ctx: { params: { id: string } }) {
     if (source === 'onelake') {
       const workspaceId = req.nextUrl.searchParams.get('workspaceId') || '';
       if (!workspaceId) return NextResponse.json({ ok: false, error: 'workspaceId required' }, { status: 400 });
+      if (!isFabricId(workspaceId) || !isFabricId(id)) {
+        return NextResponse.json({ ok: false, error: 'The Fabric workspace id and item id must be GUIDs.' }, { status: 400 });
+      }
       const [item, shortcuts] = await Promise.all([
         getFabricItem(workspaceId, id).catch((e: any) => ({ _error: e?.message })),
         listOneLakeShortcuts(workspaceId, id).catch(() => []),
@@ -90,4 +92,4 @@ export async function GET(req: NextRequest, ctx: { params: { id: string } }) {
     const status = e instanceof PurviewError || e instanceof UnityCatalogError || e instanceof FabricError ? e.status : 500;
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: status || 500 });
   }
-}
+});

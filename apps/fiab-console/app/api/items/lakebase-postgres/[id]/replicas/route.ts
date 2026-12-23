@@ -7,9 +7,11 @@
  *   Body: { newServerName, resourceGroup?, location? }
  */
 import { NextRequest } from 'next/server';
+import { randomUUID } from 'node:crypto';
 import { apiOk, apiError, apiServerError, apiHonestError } from '@/lib/api/respond';
 import { listReplicas, createReplica, PostgresError } from '@/lib/azure/postgres-flex-client';
-import { assertNewPostgresServer, copyRefusal } from '@/lib/azure/postgres-server-binding';
+import { PROVISION_TAG } from '@/lib/azure/postgres-connection-record';
+import { assertNewPostgresServer, copyRefusal, withCreatedServer } from '@/lib/azure/postgres-server-binding';
 import { saveLakebase } from '@/lib/lakebase/lakebase-store';
 import { authItem, isError, requireBoundServer } from '../_shared';
 
@@ -50,16 +52,17 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
       newServerName,
       (typeof body?.resourceGroup === 'string' && body.resourceGroup) || bound.server.resourceGroup || '',
     );
+    const provisionId = randomUUID();
     const result = await createReplica({
+      tags: { [PROVISION_TAG]: provisionId },
       sourceServerNameOrId: bound.server.id || bound.server.name,
       newServerName,
       resourceGroup: typeof body?.resourceGroup === 'string' ? body.resourceGroup : undefined,
       location: typeof body?.location === 'string' ? body.location : undefined,
     });
     if (!result.ok) return apiHonestError(result.error, result.status >= 400 && result.status < 600 ? result.status : 502);
-    await saveLakebase(r.item, {
-      provisionedServerIds: [result.id.split('?')[0], ...(r.state.provisionedServerIds || [])].slice(0, 50),
-    });
+    const { createdServers } = await withCreatedServer(r.state.createdServers, result.id, provisionId);
+    await saveLakebase(r.item, { createdServers });
     return apiOk({ replica: result }, { status: 202 });
   } catch (e) {
     if (e instanceof PostgresError) return apiHonestError(e.message, e.status >= 400 && e.status < 600 ? e.status : 502);

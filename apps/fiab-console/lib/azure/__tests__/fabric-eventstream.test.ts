@@ -44,9 +44,9 @@ describe('buildEventstreamDefinition', () => {
 describe('publishEventstream', () => {
   it('POSTs to /workspaces/{ws}/eventstreams on create (no id)', async () => {
     let url = ''; let method = ''; let body: any;
-    mockFetch((u, init) => { url = u; method = (init?.method as string) || 'GET'; body = JSON.parse((init?.body as string) || '{}'); return { id: 'fes-1' }; });
-    await publishEventstream('ws-1', { displayName: 'My ES', topology: { sources: [], destinations: [], operators: [], streams: [] } });
-    expect(url).toContain('/workspaces/ws-1/eventstreams');
+    mockFetch((u, init) => { url = u; method = (init?.method as string) || 'GET'; body = JSON.parse((init?.body as string) || '{}'); return { id: '00000000-0000-4000-8000-0000000000e1' }; });
+    await publishEventstream('00000000-0000-4000-8000-0000000000e0', { displayName: 'My ES', topology: { sources: [], destinations: [], operators: [], streams: [] } });
+    expect(url).toContain('/workspaces/00000000-0000-4000-8000-0000000000e0/eventstreams');
     expect(url).not.toContain('updateDefinition');
     expect(method).toBe('POST');
     expect(body.displayName).toBe('My ES');
@@ -56,8 +56,8 @@ describe('publishEventstream', () => {
   it('POSTs to /eventstreams/{id}/updateDefinition when an id is supplied', async () => {
     let url = '';
     mockFetch((u) => { url = u; return { _status: 202 }; });
-    await publishEventstream('ws-1', { id: 'fes-9', displayName: 'My ES', topology: {} });
-    expect(url).toContain('/workspaces/ws-1/eventstreams/fes-9/updateDefinition');
+    await publishEventstream('00000000-0000-4000-8000-0000000000e0', { id: '00000000-0000-4000-8000-0000000000e2', displayName: 'My ES', topology: {} });
+    expect(url).toContain('/workspaces/00000000-0000-4000-8000-0000000000e0/eventstreams/00000000-0000-4000-8000-0000000000e2/updateDefinition');
   });
 });
 
@@ -65,8 +65,8 @@ describe('getEventstreamDefinition', () => {
   it('POSTs to /eventstreams/{id}/getDefinition', async () => {
     let url = ''; let method = '';
     mockFetch((u, init) => { url = u; method = (init?.method as string) || 'GET'; return { definition: { parts: [] } }; });
-    await getEventstreamDefinition('ws-1', 'fes-1');
-    expect(url).toContain('/workspaces/ws-1/eventstreams/fes-1/getDefinition');
+    await getEventstreamDefinition('00000000-0000-4000-8000-0000000000e0', '00000000-0000-4000-8000-0000000000e1');
+    expect(url).toContain('/workspaces/00000000-0000-4000-8000-0000000000e0/eventstreams/00000000-0000-4000-8000-0000000000e1/getDefinition');
     expect(method).toBe('POST');
   });
 });

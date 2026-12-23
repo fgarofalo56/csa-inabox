@@ -21,6 +21,7 @@
  */
 import type { SchemaMap, EngineSourceConfig } from './connector-plane';
 import { MIRROR_SQL_FAMILY, MIRROR_PG_FAMILY } from '@/lib/azure/mirror-engine';
+import { verifyRecordedPostgresServerById } from '@/lib/azure/postgres-connection-record';
 import { isMirrorConnectionCompatible } from '@/lib/azure/mirror-source-compat';
 import { tsql } from '@/lib/sql/trusted-sql';
 import type { PgExplicitAuth } from '@/lib/azure/postgres-flex-client';
@@ -65,14 +66,25 @@ function scopeToSelection(map: SchemaMap, source: EngineSourceConfig): SchemaMap
  * makes that message FALSE, which is the exact R7 defect the guard exists to
  * remove. A message whose truth depends on which caller ran is not a fix.
  *
+ * A PostgreSQL source with no login of its own is read only when `item` has a
+ * record of the server, and never when its connection has a login that cannot be
+ * used: the rule the engine applies.
+ *
  * Returns `{}` (the established best-effort contract) rather than throwing —
  * capture never blocks Start, and the mismatch is already surfaced with its own
  * message by the engine and the routes.
  */
-export async function captureSourceSchema(source: EngineSourceConfig): Promise<SchemaMap> {
+export async function captureSourceSchema(
+  source: EngineSourceConfig, item?: { id: string; workspaceId: string },
+): Promise<SchemaMap> {
   try {
     if (!isMirrorConnectionCompatible(source.sourceType, source.connType)) return {};
-    if (MIRROR_PG_FAMILY.has(source.sourceType)) return scopeToSelection(await capturePostgres(source), source);
+    if (MIRROR_PG_FAMILY.has(source.sourceType)) {
+      const { pgAuth: ownLogin, loginProblem } = source as { pgAuth?: PgExplicitAuth; loginProblem?: string };
+      if (loginProblem) return {};
+      if (!ownLogin && !(item && (await verifyRecordedPostgresServerById(item.id, item.workspaceId, source.server)).ok)) return {};
+      return scopeToSelection(await capturePostgres(source), source);
+    }
     if (MIRROR_SQL_FAMILY.has(source.sourceType)) return scopeToSelection(await captureSql(source), source);
     return {};
   } catch {

@@ -26,7 +26,7 @@ vi.mock('@/lib/auth/session', () => ({ getSession: () => getSessionMock() }));
 const PGSRV_ID = pgArm(GOVERNED);
 const OWNED_ITEM = {
   id: 'item1', workspaceId: 'ws1', itemType: 'azure-sql-database',
-  displayName: 'Mine', state: { connection: { family: 'postgres', server: 'pgsrv', database: 'appdb' }, postgresBinding: { connected: { server: 'pgsrv', id: PGSRV_ID } } },
+  displayName: 'Mine', state: { connection: { family: 'postgres', server: 'pgsrv', database: 'appdb' }, postgresBinding: { connected: { server: 'pgsrv', id: PGSRV_ID, createdAt: '2026-01-01T00:00:00Z' } } },
 } as any;
 const loadOwnedItemMock = vi.fn(async () => OWNED_ITEM);
 vi.mock('@/app/api/items/_lib/item-crud', () => ({
@@ -41,7 +41,7 @@ const enforceRateLimitMock = vi.fn(async () => null as any);
 vi.mock('@/lib/azure/rate-limiter', () => ({ enforceRateLimit: (...a: any[]) => enforceRateLimitMock(...a) }));
 
 class PostgresError extends Error { status = 502; }
-const getServerMock = vi.fn(async (ref: string) => ({ id: pgArm(GOVERNED), name: 'pgsrv', fqdn: 'pgsrv.postgres.database.azure.com', location: 'eastus2', __ref: ref }));
+const getServerMock = vi.fn(async (ref: string) => ({ id: pgArm(GOVERNED), createdAt: '2026-01-01T00:00:00Z', name: 'pgsrv', fqdn: 'pgsrv.postgres.database.azure.com', location: 'eastus2', __ref: ref }));
 const executePostgresQueryMock = vi.fn(async () => ({ columns: ['n'], rows: [[1]], rowCount: 1, truncated: false, executionMs: 2 }));
 const postgresQueryGateMock = vi.fn(() => null as any);
 vi.mock('@/lib/azure/postgres-flex-client', () => ({
@@ -69,7 +69,7 @@ beforeEach(() => {
   loadOwnedItemMock.mockResolvedValue(OWNED_ITEM);
   enforceRateLimitMock.mockResolvedValue(null);
   postgresQueryGateMock.mockReturnValue(null);
-  getServerMock.mockResolvedValue({ id: pgArm(GOVERNED), name: 'pgsrv', fqdn: 'pgsrv.postgres.database.azure.com', location: 'eastus2' } as any);
+  getServerMock.mockResolvedValue({ id: pgArm(GOVERNED), createdAt: '2026-01-01T00:00:00Z', name: 'pgsrv', fqdn: 'pgsrv.postgres.database.azure.com', location: 'eastus2' } as any);
   executePostgresQueryMock.mockResolvedValue({ columns: ['n'], rows: [[1]], rowCount: 1, truncated: false, executionMs: 2 } as any);
 });
 afterEach(() => {
@@ -200,7 +200,7 @@ describe('POST /api/items/postgres-flexible-server/[id]/query — server authori
   // to the bound SERVER. Asserted so the behaviour is deliberate, not accidental.
   it('uses a body database only when the item binds none — on the bound server', async () => {
     loadOwnedItemMock.mockResolvedValueOnce({
-      ...OWNED_ITEM, state: { connection: { family: 'postgres', server: 'pgsrv' }, postgresBinding: { connected: { server: 'pgsrv', id: PGSRV_ID } } },
+      ...OWNED_ITEM, state: { connection: { family: 'postgres', server: 'pgsrv' }, postgresBinding: { connected: { server: 'pgsrv', id: PGSRV_ID, createdAt: '2026-01-01T00:00:00Z' } } },
     } as any);
     const { POST } = await import('../route');
     const r = await POST(postReq({ database: 'other', sql: 'SELECT 1' }), PARAMS);

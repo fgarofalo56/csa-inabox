@@ -101,9 +101,10 @@ function actAsTenantAdmin(tid: string | undefined) {
   world.session = { claims: { oid: ADMIN_OID, upn: 'admin@contoso.test', tid } };
 }
 
+const PRINCIPAL = '33333333-3333-4333-8333-333333333333';
 const ctx = { params: Promise.resolve({ id: WS_ID, principalId: 'p-1' }) };
 const addBody = {
-  json: async () => ({ principalId: 'p-1', principalType: 'User', displayName: 'P', role: 'Admin' }),
+  json: async () => ({ principalId: PRINCIPAL, principalType: 'User', displayName: 'P', role: 'Admin' }),
 } as any;
 
 const priorAdminOid = process.env.LOOM_TENANT_ADMIN_OID;
@@ -147,6 +148,16 @@ describe('#3826 — ADD (POST) cannot escalate on an unconfirmed workspace', () 
     const res: any = await POST(addBody, ctx as any);
     expect(res.status).toBe(201);
     expect(addWorkspaceRole).toHaveBeenCalledTimes(1);
+  });
+
+  // Breaks if the id is not required to be a GUID: the role would be written.
+  it.each(['..', 'p-1', `${PRINCIPAL}/x`])('refuses principalId %s with 400', async (principalId) => {
+    actAsTenantAdmin(HOME_TID);
+    const body = { json: async () => ({ principalId, principalType: 'User', displayName: 'P', role: 'Admin' }) } as any;
+    const res: any = await POST(body, ctx as any);
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toContain('GUID');
+    expect(addWorkspaceRole).not.toHaveBeenCalled();
   });
 
   it('THE EXPLOIT, CLOSED: an UNSTAMPED workspace + an ACL row writes NOTHING', async () => {

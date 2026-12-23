@@ -142,8 +142,12 @@ Real backend on every control. No mocks. No Fabric host contacted —
 `no-fabric-dependency.md` satisfied (Azure PostgreSQL is the default; Databricks
 Lakebase is opt-in).
 
-The bound server is verified against ARM on every use. It must be in a subscription
-this deployment manages and must not be one of Loom's own platform servers (the
+The bound server is verified against ARM on every use. It must be one this item
+created (provisioned, a branch or a replica) or one a tenant admin bound. Both are
+recorded with the ARM id and what identifies that creation (ARM's creation date, or
+the tag set by the item's create), so a server created again under the same name is
+refused. A record without either needs a tenant admin to bind the server again. The
+server must be in a subscription this deployment manages and must not be one of Loom's own platform servers (the
 deployment's Lakebase server is allowed here after a tenant admin binds it). The
 binding is written only by provision and bind.
 

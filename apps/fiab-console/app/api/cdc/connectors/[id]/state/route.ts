@@ -78,7 +78,7 @@ export const POST = withWorkspaceOwner('cdc-connector', async (req: NextRequest,
     let cdcSchema = state.cdcSchema as CdcSchemaTracking | undefined;
     if (run.status !== 'Gated') {
       try {
-        const captured = await captureSourceSchema(src);
+        const captured = await captureSourceSchema(src, item);
         if (Object.keys(captured).length) cdcSchema = foldSchemaCapture(cdcSchema, captured, new Date().toISOString());
       } catch { /* schema capture is best-effort */ }
     }

@@ -4,6 +4,7 @@
  */
 import { getServer, PostgresError, type PostgresFlexServer } from './postgres-flex-client';
 import { isPlatformPostgres, platformPostgresKind, PLATFORM_SERVER_REFUSAL } from './postgres-host-policy';
+import { PROVISION_TAG } from './postgres-connection-record';
 import { sqlAuthorizedSubscriptions } from './loom-subscriptions';
 import { isTenantAdmin } from '@/lib/auth/feature-gate';
 import type { SessionPayload } from '@/lib/auth/session';
@@ -58,12 +59,13 @@ export async function admitItemPostgresServer(
 /**
  * The name of a server about to be CREATED must be unused: a create never
  * addresses an existing server.
- * `ownedIds` are servers this item created, which it may re-submit.
+ * `created` are the servers this item created, which it may re-submit while they
+ * are still the same ones.
  */
 export async function assertNewPostgresServer(
   name: string,
   resourceGroup: string,
-  ownedIds: readonly string[] = [],
+  created: readonly CreatedServer[] = [],
 ): Promise<void> {
   const sub = process.env.LOOM_SUBSCRIPTION_ID;
   if (!sub) refused('LOOM_SUBSCRIPTION_ID not set', 400);
@@ -73,9 +75,8 @@ export async function assertNewPostgresServer(
     refused("That name is reserved for Loom's own platform PostgreSQL servers. Choose another.", 403);
   }
   const id = `/subscriptions/${sub}/resourceGroups/${resourceGroup}/providers/Microsoft.DBforPostgreSQL/flexibleServers/${name}`;
-  if (ownedIds.some((o) => serverIdKey(o) === id.toLowerCase())) return;
   try {
-    await getServer(id);
+    if (createdByItem(created, await getServer(id))) return;
   } catch (e) {
     if (e instanceof PostgresError && e.status === 404) return;
     throw e;
@@ -84,47 +85,90 @@ export async function assertNewPostgresServer(
 }
 
 /** A tenant admin's bind of the deployment's Lakebase server, as recorded on the item. */
-export interface AdminBind { serverId: string; by: string; at: string }
+export interface AdminBind {
+  serverId: string;
+  /** ARM's `systemData.createdAt` of the bound server. */
+  createdAt?: string;
+  by: string;
+  at: string;
+}
+
+/**
+ * A server an item created, with what identifies that creation: ARM's creation
+ * date, and the tag its create set, for a server whose date ARM did not have yet.
+ */
+export interface CreatedServer { id: string; provisionId: string; createdAt?: string }
+
+const sameDate = (a: string | undefined, b: string | undefined) => !!a && a === b;
+
+/** Is `server` the one a tenant admin bound, by ARM id and creation date? */
+export function boundByAdmin(bind: AdminBind | undefined, server: PostgresFlexServer): boolean {
+  return !!bind && serverIdKey(bind.serverId) === serverIdKey(server.id) && sameDate(bind.createdAt, server.createdAt);
+}
+
+/** Is `server` one of those the item created, and still that one? */
+export function createdByItem(created: readonly CreatedServer[] | undefined, server: PostgresFlexServer): boolean {
+  return (created || []).some((c) => serverIdKey(c.id) === serverIdKey(server.id)
+    && (sameDate(c.createdAt, server.createdAt) || (!!c.provisionId && server.tags?.[PROVISION_TAG] === c.provisionId)));
+}
+
+/** The item's list with a server its create was just accepted for. */
+export async function withCreatedServer(
+  created: readonly CreatedServer[] | undefined, id: string, provisionId: string,
+): Promise<{ createdServers: CreatedServer[]; server?: PostgresFlexServer }> {
+  const armId = id.split('?')[0];
+  // ARM may not list a server it has just accepted; the tag identifies it then.
+  const server = await getServer(armId).catch(() => undefined);
+  const others = (created || []).filter((c) => serverIdKey(c.id) !== serverIdKey(armId));
+  return { createdServers: [{ id: armId, provisionId, createdAt: server?.createdAt }, ...others].slice(0, 50), server };
+}
 
 export const ADMIN_REBIND_MESSAGE =
   "This server is the deployment's own Lakebase server. A tenant admin must bind it to this item " +
   '(Provision, then Bind an existing server) before it can be used.';
 
 /**
- * The server a lakebase item is bound to, checked for use. `deployed` marks the
- * deployment's Lakebase server, which needs a recorded tenant-admin bind.
+ * The server a lakebase item is bound to, checked for use: one the item created,
+ * or one a tenant admin bound. `deployed` marks the deployment's Lakebase server,
+ * which always needs the bind.
  */
 export async function admitBoundLakebaseServer(state: {
   server?: { id?: string; name: string };
   adminBind?: AdminBind;
+  createdServers?: CreatedServer[];
 }): Promise<{ server: PostgresFlexServer; deployed: boolean }> {
   const server = await admitItemPostgresServer(state.server?.id || state.server?.name || '', { lakebaseItem: true });
   const deployed = platformPostgresKind(server) === 'lakebase';
-  if (deployed && serverIdKey(state.adminBind?.serverId) !== serverIdKey(server.id)) {
-    refused(ADMIN_REBIND_MESSAGE, 403);
+  if (!boundByAdmin(state.adminBind, server)) {
+    if (deployed) refused(ADMIN_REBIND_MESSAGE, 403);
+    if (!createdByItem(state.createdServers, server)) refused(needsAdmin(server.name), 403);
   }
   return { server, deployed };
 }
+
+const needsAdmin = (name: string) =>
+  `Binding '${name}' needs a tenant admin because this item has no record of creating it. ` +
+  'Ask a tenant admin to bind it, or provision a new server from this item.';
 
 const READ_ONLY = 'Read-only access';
 
 /**
  * Why this session may not bind `server`, or `null` when it may. `access` is the
- * caller's resolved access to the item. An item's writers may bind a server in `ownIds` (created by, or already bound to, the
- * item); any other server is a tenant admin's choice to make.
+ * caller's resolved access to the item. An item's writers may bind a server the
+ * item created, or the one a tenant admin bound to it; any other server is a
+ * tenant admin's choice to make.
  */
 export function bindRefusal(
   session: SessionPayload,
   access: Pick<ItemAccess, 'canWrite'>,
-  ownIds: ReadonlyArray<string | undefined>,
+  state: { adminBind?: AdminBind; createdServers?: CreatedServer[] },
   server: PostgresFlexServer,
 ): string | null {
   if (!access.canWrite) return READ_ONLY;
   if (isTenantAdmin(session)) return null;
   if (platformPostgresKind(server) === 'lakebase') return ADMIN_REBIND_MESSAGE;
-  if (ownIds.some((o) => o && serverIdKey(o) === serverIdKey(server.id))) return null;
-  return `Binding '${server.name}' needs a tenant admin because this item did not provision it. ` +
-    'Ask a tenant admin to bind it, or provision a new server from this item.';
+  if (boundByAdmin(state.adminBind, server) || createdByItem(state.createdServers, server)) return null;
+  return needsAdmin(server.name);
 }
 
 /**

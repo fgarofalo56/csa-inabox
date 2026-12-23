@@ -18,6 +18,7 @@
  */
 
 import { NextResponse } from 'next/server';
+import { fabricPathProblem } from '@/lib/azure/fabric-path';
 import { type SessionPayload } from '@/lib/auth/session';
 import { withSession } from '@/lib/api/route-toolkit';
 import { pdpCheck } from '@/lib/auth/pdp/enforce';
@@ -298,10 +299,12 @@ async function syncToFabric(
   fabricItemId: string,
   roles: OneLakeSecurityRole[],
 ): Promise<{ etag?: string }> {
+  const path = `/workspaces/${encodeURIComponent(workspaceId)}/items/${encodeURIComponent(fabricItemId)}/dataAccessRoles`;
+  const problem = fabricPathProblem(path);
+  if (problem) throw Object.assign(new Error(problem), { status: 400 });
   const t = await fabricCredential.getToken(FABRIC_SCOPE);
   if (!t?.token) throw Object.assign(new Error('Failed to acquire Fabric token'), { status: 401 });
-  const url = `${FABRIC_BASE}/workspaces/${encodeURIComponent(workspaceId)}/items/${encodeURIComponent(fabricItemId)}/dataAccessRoles`;
-  const res = await fetch(url, {
+  const res = await fetch(`${FABRIC_BASE}${path}`, {
     method: 'PUT',
     headers: {
       authorization: `Bearer ${t.token}`,

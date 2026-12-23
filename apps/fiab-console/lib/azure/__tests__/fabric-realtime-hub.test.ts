@@ -61,10 +61,10 @@ describe('connectEventstreamSource', () => {
   it('POSTs to /workspaces/{ws}/eventstreams with a Base64 eventstream.json definition', async () => {
     let url = ''; let method = ''; let body: any;
     mockFetch((u, init) => { url = u; method = (init?.method as string) || 'GET'; body = JSON.parse((init?.body as string) || '{}'); return { id: 'fes-new' }; });
-    const res: any = await connectEventstreamSource('ws-9', {
+    const res: any = await connectEventstreamSource('00000000-0000-4000-8000-0000000000e0', {
       displayName: 'Orders CDC', sourceName: 's1', sourceType: 'AzureSQLDBCDC', properties: { tableName: 'dbo.Orders' },
     });
-    expect(url).toContain('/workspaces/ws-9/eventstreams');
+    expect(url).toContain('/workspaces/00000000-0000-4000-8000-0000000000e0/eventstreams');
     expect(url).not.toContain('updateDefinition');
     expect(method).toBe('POST');
     expect(body.displayName).toBe('Orders CDC');
@@ -79,14 +79,14 @@ describe('connectEventstreamSource', () => {
   it('throws (400) for an unsupported source type — no eventstream is created', async () => {
     let called = false;
     mockFetch(() => { called = true; return {}; });
-    await expect(connectEventstreamSource('ws-1', { displayName: 'x', sourceName: 's', sourceType: 'Nope' as any }))
+    await expect(connectEventstreamSource('00000000-0000-4000-8000-0000000000e1', { displayName: 'x', sourceName: 's', sourceType: 'Nope' as any }))
       .rejects.toMatchObject({ status: 400 });
     expect(called).toBe(false);
   });
 
   it('treats a 202 (long-running) as accepted', async () => {
     mockFetch(() => ({ _status: 202 }));
-    const res: any = await connectEventstreamSource('ws-1', { displayName: 'x', sourceName: 's', sourceType: 'SampleData' });
+    const res: any = await connectEventstreamSource('00000000-0000-4000-8000-0000000000e1', { displayName: 'x', sourceName: 's', sourceType: 'SampleData' });
     expect(res._accepted).toBe(true);
   });
 });
@@ -95,8 +95,8 @@ describe('listKqlDatabases', () => {
   it('GETs /workspaces/{ws}/kqlDatabases and returns the value array', async () => {
     let url = '';
     mockFetch((u) => { url = u; return { value: [{ id: 'db1', displayName: 'Telemetry' }] }; });
-    const dbs = await listKqlDatabases('ws-7');
-    expect(url).toContain('/workspaces/ws-7/kqlDatabases');
+    const dbs = await listKqlDatabases('00000000-0000-4000-8000-0000000000e2');
+    expect(url).toContain('/workspaces/00000000-0000-4000-8000-0000000000e2/kqlDatabases');
     expect(dbs[0].displayName).toBe('Telemetry');
   });
 });

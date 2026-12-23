@@ -32,6 +32,7 @@ import { ChainedTokenCredential, DefaultAzureCredential, ManagedIdentityCredenti
 import { AcaManagedIdentityCredential } from '@/lib/azure/aca-managed-identity';
 import { armBase, armScope } from './cloud-endpoints';
 import { armCountedFetch } from './arm-counted-fetch';
+import { fabricPathProblem } from './fabric-path';
 import { assertSameOrigin, isAbsoluteHttpUrl } from '@/lib/util/same-origin-url';
 
 const FABRIC_BASE = process.env.LOOM_FABRIC_BASE || 'https://api.fabric.microsoft.com/v1';
@@ -103,6 +104,8 @@ interface CallOpts {
 
 async function call<T = any>(path: string, opts: CallOpts = {}): Promise<T> {
   const method = opts.method ?? 'GET';
+  const problem = fabricPathProblem(path);
+  if (problem) throw new FabricError(problem, 400);
   const token = await getToken();
   let url = `${FABRIC_BASE}${path}`;
   if (opts.query) {
@@ -407,6 +410,8 @@ export interface FabricOperationState {
  */
 function operationUrl(locationOrId: string): string {
   const v = (locationOrId || '').trim();
+  const problem = isAbsoluteHttpUrl(v) ? null : fabricPathProblem(v.startsWith('/') ? v : `/operations/${encodeURIComponent(v)}`);
+  if (problem) throw new FabricError(problem, 400);
   if (!v) throw new FabricError('operation location/id is required', 400);
   if (isAbsoluteHttpUrl(v)) return assertSameOrigin(v, FABRIC_BASE, 'the Fabric token');
   if (v.startsWith('/')) return `${FABRIC_BASE.replace(/\/v1$/, '')}${v.startsWith('/v1') ? v : `/v1${v}`}`;

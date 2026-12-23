@@ -4772,10 +4772,23 @@ const ADMIN_SHAPE_UNSCOPED = new Map([
     },
   ],
   [
+    'lib/azure/postgres-sign-in.ts:postgresTargetFor',
+    {
+      verdict: 'ORG-WIDE',
+      requires: ['usesConsoleIdentity(', 'isTenantAdmin(', 'recordPostgresServer('],
+      why:
+        'ORG-WIDE (the admin branch only). The PostgreSQL twin of consoleIdentityTargetFor above: ' +
+        '`isTenantAdmin` decides whether a stored connection may be recorded as using the Console ' +
+        'identity on a PostgreSQL server, a resource of the deployment. The connection is the ' +
+        'caller\'s own, written to and loaded from the caller\'s partition. No workspace or item ' +
+        'document is read.',
+    },
+  ],
+  [
     'lib/azure/postgres-server-binding.ts:bindRefusal',
     {
       verdict: 'ORG-WIDE',
-      requires: ['access.canWrite', 'isTenantAdmin(', 'platformPostgresKind(', 'ownIds.some('],
+      requires: ['access.canWrite', 'isTenantAdmin(', 'platformPostgresKind(', 'createdByItem('],
       why:
         'ORG-WIDE (the admin branch only). The only caller, the lakebase-postgres PATCH route, runs ' +
         '`authItem(id, { write: true })` (-> `resolveItemAccessByOid`, which carries the tenant ' +
