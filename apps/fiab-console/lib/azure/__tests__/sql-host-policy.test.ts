@@ -164,8 +164,8 @@ describe('Azure SQL client', () => {
   const calls: Array<[string, (s: string, d: string) => Promise<unknown>]> = [
     ['executeQuery', (s, d) => executeQuery(s, d, tsql`SELECT 1`)],
     ['executeQueryBatch', (s, d) => executeQueryBatch(s, d, tsql`SELECT 1`)],
-    ['executeParameterized', (s, d) => executeParameterized(s, d, 'SELECT 1', [])],
-    ['executeParameterizedWithAuth without a login', (s, d) => executeParameterizedWithAuth(s, d, 'SELECT 1', [])],
+    ['executeParameterized', (s, d) => executeParameterized(s, d, tsql`SELECT 1`, [])],
+    ['executeParameterizedWithAuth without a login', (s, d) => executeParameterizedWithAuth(s, d, tsql`SELECT 1`, [])],
   ];
 
   it.each(calls)('%s sends no token to a refused host or platform database', async (_n, run) => {
@@ -200,15 +200,15 @@ describe('Azure SQL client', () => {
   });
 
   it('lets a SQL login or a connection string reach an external server, with no Loom token', async () => {
-    await executeParameterizedWithAuth('sql.example.com', 'd', 'SELECT 1', [], { user: 'u', password: 'p' });
-    await executeParameterizedWithAuth('x', 'd', 'SELECT 1', [], { connectionString: 'Server=sql.example.com;Database=d;User Id=u;Password=p' });
+    await executeParameterizedWithAuth('sql.example.com', 'd', tsql`SELECT 1`, [], { user: 'u', password: 'p' });
+    await executeParameterizedWithAuth('x', 'd', tsql`SELECT 1`, [], { connectionString: 'Server=sql.example.com;Database=d;User Id=u;Password=p' });
     expect(h.tokens).toEqual([]);
     expect(h.pools).toHaveLength(2);
     expect(h.pools[0]).toMatchObject({ server: 'sql.example.com', user: 'u' });
   });
 
   it('checks the target inside a connection string, and refuses a managed-identity one', async () => {
-    const run = (connectionString: string) => executeParameterizedWithAuth('x', 'd', 'SELECT 1', [], { connectionString });
+    const run = (connectionString: string) => executeParameterizedWithAuth('x', 'd', tsql`SELECT 1`, [], { connectionString });
     await refused(run(`Server=tcp:${PLATFORM},1433;Database=loom-control;User Id=u;Password=p`), 403);
     await refused(run('Server=sql.example.com;Database=d;Authentication=Active Directory Integrated'), 403);
     await refused(run('Server=sql.example.com;Database=d;Authentication=Active Directory Integrated;Client Id=c;Msi Endpoint=http://x'), 403);
@@ -227,7 +227,7 @@ describe('Synapse client', () => {
   });
 
   it('sends no user token to a refused host', async () => {
-    await refused(executeQueryAsUser(target('sql.example.com'), 'SELECT 1', 'USER-TOKEN', 'oid-1'), 403);
+    await refused(executeQueryAsUser(target('sql.example.com'), tsql`SELECT 1`, 'USER-TOKEN', 'oid-1'), 403);
     nothingSent();
   });
 

@@ -39,7 +39,7 @@ vi.mock('@/lib/auth/session', () => ({ getSession: () => getSessionMock() }));
 /** The caller OWNS item1, bound to server 'srv' / database 'db'. */
 const OWNED_ITEM = {
   id: 'item1', workspaceId: 'ws1', itemType: 'azure-sql-database',
-  displayName: 'Mine', state: { connection: { family: 'azure-sql', server: 'srv', database: 'db' } },
+  displayName: 'Mine', state: { connection: { family: 'azure-sql', server: 'srv', database: 'db' }, sqlBinding: { connected: [{ host: 'srv.database.windows.net', database: 'db' }] } },
 } as any;
 const loadOwnedItemMock = vi.fn(async () => OWNED_ITEM);
 vi.mock('@/app/api/items/_lib/item-crud', () => ({
@@ -48,7 +48,7 @@ vi.mock('@/app/api/items/_lib/item-crud', () => ({
 
 // Route-toolkit's other imports — stubbed so the module loads without pulling in
 // the gate registry / feature-gate / dlz.
-vi.mock('@/lib/auth/feature-gate', () => ({ requireTenantAdmin: vi.fn(), enforceCapability: vi.fn() }));
+vi.mock('@/lib/auth/feature-gate', () => ({ isTenantAdmin: () => false, requireTenantAdmin: vi.fn(), enforceCapability: vi.fn() }));
 vi.mock('@/lib/auth/dlz-gate', () => ({ denyIfNoDlzAccess: vi.fn() }));
 vi.mock('@/lib/gates/registry', () => ({ getGate: vi.fn(), gateStatus: vi.fn() }));
 
@@ -319,7 +319,7 @@ describe('sql-security — LAYER 2/3: the Azure SQL target comes from the item',
   //   MUTATION: use the raw bound string instead of the admitted one.
   it('never lets a bound EXTERNAL host reach the TDS client — no token egress', async () => {
     loadOwnedItemMock.mockResolvedValue({
-      ...OWNED_ITEM, state: { connection: { server: 'attacker.example.com', database: 'db' } },
+      ...OWNED_ITEM, state: { connection: { server: 'attacker.example.com', database: 'db' }, sqlBinding: { connected: [{ host: 'attacker.database.windows.net', database: 'db' }] } },
     } as any);
     const { GET } = await import('../route');
     const r = await GET(getReq('azure-sql-database', ''), params('azure-sql-database'));
@@ -341,7 +341,7 @@ describe('sql-security — LAYER 2/3: the Azure SQL target comes from the item',
 
   it('CONTROL: a GET reads the catalog against the bound pair, ignoring the query string', async () => {
     loadOwnedItemMock.mockResolvedValue({
-      ...OWNED_ITEM, state: { connection: { server: 'bound-srv', database: 'bound-db' } },
+      ...OWNED_ITEM, state: { connection: { server: 'bound-srv', database: 'bound-db' }, sqlBinding: { connected: [{ host: 'bound-srv.database.windows.net', database: 'bound-db' }] } },
     } as any);
     const { GET } = await import('../route');
     // FQDN form of the SAME server → admitted, but the executed pair is the bound one.
