@@ -256,13 +256,15 @@ describe('polling is bounded and throttle-aware (review N3)', () => {
 
 describe('services that failed to pause are shown separately (review N4)', () => {
   // Breaks if: the failed app is folded into the count/names, or the failure is not shown at all.
-  it('count covers only stopped services; the failed one is named as still running', async () => {
+  it('count covers only stopped services; the failed one is named as not paused at that time', async () => {
     clientFetch.mockResolvedValue(json(paused({
       state: 'PAUSING', count: 2, names: ['loom-udf-runtime', 'loom-transform-runner'], failedToPause: ['loom-dab-preview'], canResume: false,
     })));
     mount(session());
     expect(await screen.findByText('Pausing 2 services')).toBeTruthy();
-    expect(screen.getByText(/1 service failed to pause and is still running: loom-dab-preview/)).toBeTruthy();
+    const when = new Date('2026-10-22T01:04:00.000Z').toLocaleString();
+    expect(screen.getByText((t) => t.includes(`1 service did not pause at ${when}: loom-dab-preview`))).toBeTruthy();
+    expect(screen.queryByText(/still running/)).toBeNull(); // the record cannot establish a CURRENT state
     expect(screen.getByTestId('estate-paused-banner').getAttribute('data-intent')).toBe('warning');
   });
 
@@ -284,5 +286,51 @@ describe('services that failed to pause are shown separately (review N4)', () =>
     mount(session());
     await screen.findByText('Pausing 1 service');
     expect(screen.queryByRole('button', { name: /resume/i })).toBeNull();
+  });
+});
+
+describe('PAUSED states the re-checked state, not the record of the pause run', () => {
+  const check = (over: Record<string, unknown> = {}) => ({
+    checkedAt: '2026-10-23T00:00:00.000Z', down: [], running: [], unconfirmed: [], ...over,
+  });
+  const show = async (over: Record<string, unknown>) => {
+    clientFetch.mockResolvedValue(json(paused({ count: 1, names: ['ok-app'], failedToPause: ['late-app'], ...over })));
+    mount(session());
+    return (await screen.findByTestId('estate-paused-banner')).textContent ?? '';
+  };
+
+  // Breaks if: a failed-then-down service is still called running, left out of the paused count (1, not 2),
+  // or the "did not pause" line is still shown beside a re-check.
+  it('a failed service now down is counted paused and never reported running', async () => {
+    const text = await show({ check: check({ down: ['ok-app', 'late-app'] }) });
+    expect(text).toContain('2 services are paused to save cost');
+    expect(text).toContain('ok-app, late-app. They may be unavailable');
+    expect(text).not.toContain('did not pause');
+    expect(text).not.toContain('still running');
+    expect(text).not.toContain('Not confirmed');
+  });
+
+  // Breaks if: a service that IS running is not named as running now.
+  it('a service read back as running is named "still running now" and not counted paused', async () => {
+    const text = await show({ check: check({ down: ['ok-app'], running: ['late-app'] }) });
+    expect(text).toContain('1 service is paused to save cost');
+    expect(text).toContain('1 service is still running now: late-app.');
+  });
+
+  // Breaks if: an unreadable service is claimed either way.
+  it('a failed re-check says not confirmed, claiming neither paused nor running', async () => {
+    const text = await show({ check: check({ unconfirmed: ['ok-app', 'late-app'] }) });
+    expect(text).toContain('No service is confirmed paused');
+    expect(text).toContain('Not confirmed: Loom could not check whether ok-app, late-app are running.');
+    expect(text).not.toContain('still running');
+    expect(text).not.toContain('services are paused');
+  });
+
+  // Breaks if: the line is dropped altogether, or a response without a re-check asserts a current state.
+  it('no re-check in the response: "did not pause" is shown, state "not confirmed"', async () => {
+    const text = await show({});
+    expect(text).toContain('1 service did not pause at');
+    expect(text).toContain('Their current state is not confirmed.');
+    expect(text).not.toContain('still running');
   });
 });

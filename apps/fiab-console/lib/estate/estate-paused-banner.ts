@@ -3,9 +3,10 @@
  * (operator decision 2026-10-22: "the console must show a banner when services
  * are paused, with a one-click resume").
  *
- * Reads ONLY the pause snapshot (one Cosmos point read, the same document the
- * Admin estate power panel reads), never ARM: the banner sits on every page of
- * every signed-in user and must not cost an ARM fan-out per page view. The
+ * This model is built from the pause snapshot ONLY (one Cosmos point read, the
+ * same document the Admin estate power panel reads). The CURRENT power state in
+ * state PAUSED comes from `estate-paused-recheck`, which is cached so that page
+ * views do not each cost an ARM fan-out. The
  * panel's state route stays the authority that PROMOTES a snapshot
  * (PAUSING -> PAUSED, RESUMING -> RUNNING); the banner for an admin drives that
  * route while a transition is in flight.
@@ -25,7 +26,7 @@ export interface PausedBannerModel {
   count: number;
   /** Display names of those services. */
   names: string[];
-  /** Services whose pause was REJECTED: still running, so NOT in count/names (review N4). */
+  /** Services whose pause was REJECTED when it ran, so NOT in count/names (review N4). Not a current state. */
   failedToPause: string[];
   pausedAt: string | null;
   /** Admins: the identity. Everyone else: null. */

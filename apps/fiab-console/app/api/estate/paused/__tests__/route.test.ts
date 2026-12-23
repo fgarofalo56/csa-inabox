@@ -13,6 +13,9 @@ const isTenantAdmin = vi.fn(() => false);
 vi.mock('@/lib/auth/feature-gate', () => ({ isTenantAdmin: (...a: unknown[]) => isTenantAdmin(...(a as [])) }));
 const loadPauseSnapshot = vi.fn();
 vi.mock('@/lib/estate/pause-orchestrator', () => ({ loadPauseSnapshot: (...a: unknown[]) => loadPauseSnapshot(...a) }));
+const recheckPausedSnapshot = vi.fn();
+vi.mock('@/lib/estate/estate-paused-recheck', () => ({ recheckPausedSnapshot: (...a: unknown[]) => recheckPausedSnapshot(...a) }));
+const CHECK = { checkedAt: '2026-10-23T00:00:00.000Z', down: ['loom-udf-runtime'], running: ['loom-dab-preview'], unconfirmed: [] };
 
 const USER = { claims: { oid: 'u-oid', upn: 'user@contoso.com', tid: 'tenant-1' }, exp: 9_999_999_999 };
 const ctx = { params: Promise.resolve({}) } as never;
@@ -32,6 +35,7 @@ beforeEach(() => {
   getSession.mockReturnValue(USER);
   isTenantAdmin.mockReturnValue(false);
   loadPauseSnapshot.mockResolvedValue(null);
+  recheckPausedSnapshot.mockResolvedValue(CHECK);
 });
 
 describe('GET /api/estate/paused', () => {
@@ -83,5 +87,26 @@ describe('GET /api/estate/paused', () => {
     const res = await GET(req(), ctx);
     expect(res.status).toBe(503);
     expect((await res.json()).paused).toBeUndefined();
+  });
+});
+
+describe('GET /api/estate/paused - current state re-check', () => {
+  // Breaks if: a PAUSED response carries only the stored record, or the re-check uses another partition.
+  it('PAUSED -> the re-check is returned', async () => {
+    loadPauseSnapshot.mockResolvedValue(snapshot());
+    const { GET } = await import('../route');
+    const j = await (await GET(req(), ctx)).json();
+    expect(j.check).toEqual(CHECK);
+    expect(recheckPausedSnapshot).toHaveBeenCalledWith('tenant-1', expect.objectContaining({ state: 'PAUSED' }));
+  });
+
+  // Breaks if: ARM is read for a never-paused or in-flight estate.
+  it.each([null, 'RUNNING', 'PAUSING', 'RESUMING', 'RESUME_FAILED'])('%s -> no re-check', async (state) => {
+    loadPauseSnapshot.mockResolvedValue(state ? snapshot({ state }) : null);
+    const { GET } = await import('../route');
+    const j = await (await GET(req(), ctx)).json();
+    expect(j.ok).toBe(true);
+    expect(j.check).toBeUndefined();
+    expect(recheckPausedSnapshot).not.toHaveBeenCalled();
   });
 });

@@ -7,8 +7,11 @@
  * `withTenantAdmin`. It exposes service NAMES and the time of the pause, never
  * resource ids, and the identity of whoever paused only to tenant admins.
  *
- * It reads the pause snapshot only (one Cosmos point read, the document the
- * admin estate power panel reads); it makes no ARM call. It is listed in
+ * It reads the pause snapshot (one Cosmos point read, the document the admin
+ * estate power panel reads). In state PAUSED only, it also re-reads each
+ * resource's power state from ARM, read-only and cached per replica
+ * (`estate-paused-recheck`), so the banner does not repeat what was true when
+ * the pause ran as if it were true now. It is listed in
  * `estate-activity.ts` NOT_ACTIVITY_PREFIXES: a banner that polls on every page
  * must not count as a person using the console, or it would pin the estate awake.
  *
@@ -22,6 +25,7 @@ import { sessionMayResumeEstate } from '@/lib/estate/estate-resume-access';
 import { tenantScopeId } from '@/lib/auth/session';
 import { loadPauseSnapshot } from '@/lib/estate/pause-orchestrator';
 import { summarizePausedSnapshot } from '@/lib/estate/estate-paused-banner';
+import { recheckPausedSnapshot } from '@/lib/estate/estate-paused-recheck';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -36,5 +40,9 @@ export const GET = withSession(async (_req: NextRequest, { session }) => {
     // failure as unknown and stays hidden rather than asserting either way.
     return apiHonestError(e, 503, 'The estate pause record could not be read, so whether services are paused is unknown.');
   }
-  return apiOk({ ...summarizePausedSnapshot(snapshot, { isAdmin }), canResume: isAdmin });
+  const summary = summarizePausedSnapshot(snapshot, { isAdmin });
+  const check = snapshot && summary.paused && summary.state === 'PAUSED'
+    ? await recheckPausedSnapshot(tenantScopeId(session), snapshot)
+    : undefined;
+  return apiOk({ ...summary, ...(check ? { check } : {}), canResume: isAdmin });
 });
