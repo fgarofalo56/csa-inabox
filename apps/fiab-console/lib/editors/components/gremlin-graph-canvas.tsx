@@ -378,7 +378,7 @@ export function GremlinGraphCanvas({ itemId }: GremlinGraphCanvasProps) {
                 ? 'Gremlin API not enabled on this account'
                 : gate.deferred ? 'Cosmos Gremlin runtime not configured' : 'Traversal failed'}
             </MessageBarTitle>
-            {gate.error}
+            {gate.reason || gate.error}
           </MessageBarBody>
         </MessageBar>
       )}

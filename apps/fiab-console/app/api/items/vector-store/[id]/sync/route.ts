@@ -18,7 +18,8 @@
  * Delta + Synapse Serverless + Azure OpenAI embeddings, all Gov-safe.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { withSession } from '@/lib/api/route-toolkit';
+import { internalIndexRefusal } from '../../_internal-index';
 import {
   syncDeltaToVectorIndex, getSyncStatus, SyncGateError,
 } from '@/lib/azure/vector-delta-sync';
@@ -31,24 +32,21 @@ function gate(missing: string, hint: string) {
   return NextResponse.json({ ok: false, deferred: true, error: missing, hint }, { status: 503 });
 }
 
-export async function GET(req: NextRequest, props: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const { id } = await props.params;
+export const GET = withSession<{ id: string }>(async (req: NextRequest, { params }) => {
+  const { id } = params;
   const name = req.nextUrl.searchParams.get('name');
   if (!name) return NextResponse.json({ ok: false, error: 'name query param required' }, { status: 400 });
+  { const own = internalIndexRefusal(name); if (own) return own; }
   try {
     const status = await getSyncStatus(id, name);
     return NextResponse.json({ ok: true, status });
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
-}
+});
 
-export async function POST(req: NextRequest, props: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const { id } = await props.params;
+export const POST = withSession<{ id: string }>(async (req: NextRequest, { params }) => {
+  const { id } = params;
   const body = await req.json().catch(() => ({}));
 
   const indexName = String(body?.indexName || '').trim();
@@ -60,6 +58,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
   const backend = body?.backend || 'ai-search';
 
   if (!indexName) return NextResponse.json({ ok: false, error: 'indexName required' }, { status: 400 });
+  { const own = internalIndexRefusal(indexName); if (own) return own; }
   if (!deltaUri) return NextResponse.json({ ok: false, error: 'deltaUri required' }, { status: 400 });
   if (!keyColumn) return NextResponse.json({ ok: false, error: 'keyColumn required' }, { status: 400 });
   if (contentColumns.length === 0) return NextResponse.json({ ok: false, error: 'contentColumns[] required' }, { status: 400 });
@@ -88,4 +87,4 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
     const status = e instanceof FoundryError ? e.status : (e?.status || 502);
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status });
   }
-}
+});

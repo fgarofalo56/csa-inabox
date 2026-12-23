@@ -64,6 +64,7 @@ import { GET as metrics } from '../metrics/route';
 import { POST as graphQuery } from '../../../cosmos-gremlin-graph/[id]/query/route';
 import * as vectorIndex from '../../../vector-store/[id]/index/route';
 import { POST as vectorSearchRoute } from '../../../vector-store/[id]/search/route';
+import * as vectorSync from '../../../vector-store/[id]/sync/route';
 
 const USER = { claims: { oid: 'user-oid', groups: [] }, exp: 9_999_999_999 };
 const ADMIN = { claims: { oid: 'admin-oid', groups: [] }, exp: 9_999_999_999 };
@@ -224,8 +225,49 @@ describe('vector store, Cosmos vCore backend', () => {
   });
 
   // Breaks on: refusing every backend (403).
-  it('leaves the AI Search backend as it was', async () => {
+  it('serves an AI Search query', async () => {
     expect((await CALLS[3][1]('ai-search')).status).toBe(200);
     expect(h.search).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('vector store, index names Loom builds for itself', () => {
+  const send = (body: unknown) => ({ json: async () => body }) as any;
+  const url = (name: string) => ({ nextUrl: new URL(`http://localhost/x?name=${name}`) }) as any;
+  const CALLS: [string, (name: string) => Response | Promise<Response>][] = [
+    ['read schema', (name) => vectorIndex.GET(url(name), ctx('item-1') as any)],
+    ['create index', (indexName) => vectorIndex.POST(send({ indexName, dim: 3 }), ctx('item-1') as any)],
+    ['upsert documents', (indexName) => vectorIndex.PUT(send({ indexName, documents: [{ id: '1' }] }), ctx('item-1') as any)],
+    ['search', (indexName) => vectorSearchRoute(send({ indexName, vector: [1, 0, 0] }), ctx('item-1') as any)],
+    ['sync status', (name) => vectorSync.GET(url(name), ctx('item-1') as any)],
+    ['sync', (indexName) => vectorSync.POST(
+      send({ indexName, deltaUri: 'u', keyColumn: 'k', contentColumns: ['c'] }), ctx('item-1') as any)],
+  ];
+
+  // Breaks on: the refusal missing from that handler, or applied to non-admins only.
+  it.each(CALLS)('%s refuses one, a tenant admin included', async (_label, call) => {
+    h.session = ADMIN;
+    const res = await call('loom-docs');
+    expect(res.status).toBe(403);
+    expect((await res.json()).code).toBe('loom_internal_index');
+    expect(h.search).not.toHaveBeenCalled();
+  });
+
+  // Breaks on: a list that lacks one owner's name, or a case-sensitive match.
+  it.each([
+    'loom-docs', 'loom-items', 'loom-governance-items', 'loom-data-products',
+    'loom-object-instances', 'copilot-memory-vec', 'LOOM-ITEMS',
+  ])('refuses %s', async (name) => {
+    expect((await CALLS[3][1](name)).status).toBe(403);
+  });
+
+  // Breaks on: ignoring the configured memory index name.
+  it('refuses the configured memory index', async () => {
+    vi.stubEnv('LOOM_COPILOT_MEMORY_VEC_INDEX', 'my-memory');
+    expect((await CALLS[3][1]('my-memory')).status).toBe(403);
+  });
+
+  it('serves any other name', async () => {
+    expect((await CALLS[3][1]('loom-docs-mine')).status).toBe(200);
   });
 });

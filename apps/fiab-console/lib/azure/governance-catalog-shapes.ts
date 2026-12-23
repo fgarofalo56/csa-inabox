@@ -8,9 +8,10 @@
  */
 
 import { escapeSqlLiteral } from '@/lib/sql/quoting';
+import { LOOM_GOVERNANCE_ITEMS_INDEX } from './loom-internal-indexes';
 
 /** AI Search index name for the data catalog. */
-export const GOVERNANCE_CATALOG_INDEX = 'loom-governance-items';
+export const GOVERNANCE_CATALOG_INDEX = LOOM_GOVERNANCE_ITEMS_INDEX;
 
 /**
  * Item types that belong in the data catalog. Only these are mirrored into the

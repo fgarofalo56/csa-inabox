@@ -1,7 +1,6 @@
 /**
- * The `cosmos-vcore` backend is one deployment-wide cluster
- * (LOOM_COSMOS_VCORE_CONNECTION_STRING) and the collection is named by the
- * caller, so item access cannot scope it: tenant admin.
+ * The `cosmos-vcore` backend is a deployment cluster
+ * (LOOM_COSMOS_VCORE_CONNECTION_STRING): tenant admin.
  */
 import { NextResponse } from 'next/server';
 import { requireTenantAdmin } from '@/lib/auth/feature-gate';

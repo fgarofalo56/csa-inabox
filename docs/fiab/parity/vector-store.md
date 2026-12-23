@@ -96,5 +96,6 @@ required for the data-plane `PUT /indexes`, `POST /docs/index`, and
   Commercial **and** Gov boundaries.
 
 ## Access
-The Cosmos DB vCore backend requires a tenant admin: it is one deployment-wide
-cluster and the collection is named in the request.
+The Cosmos DB vCore backend is a deployment cluster and requires a tenant admin,
+in the editor and in the Copilot tool `vector_store_retrieve`. Index names that
+CSA Loom builds for itself cannot be used as a vector store on any backend.

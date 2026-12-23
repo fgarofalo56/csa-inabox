@@ -45,7 +45,10 @@
  * Power BI dependency — both backends are Azure-native.
  */
 
-import type { LoomToolRegistry } from '../azure/copilot-orchestrator';
+import type { LoomToolRegistry, ToolContext } from '../azure/copilot-orchestrator';
+import { isLoomInternalIndex, LOOM_INTERNAL_INDEX_REFUSAL } from '../azure/loom-internal-indexes';
+import { getSession, type SessionPayload } from '../auth/session';
+import { requireTenantAdmin } from '../auth/feature-gate';
 import {
   listKnowledgeBases,
   retrieveKnowledge,
@@ -53,6 +56,20 @@ import {
   isSearchConfigured,
 } from '../azure/aisearch-knowledge';
 import { cosmosVcoreGate, CosmosVcoreDriverError } from '../azure/cosmos-vcore-vector-client';
+
+/**
+ * The request session when it is this user's (it carries the group claims);
+ * otherwise only the oid the tool context names.
+ */
+function askerIsTenantAdmin(ctx: ToolContext | undefined): boolean {
+  if (!ctx?.userOid) return false;
+  let session: SessionPayload | null = null;
+  try { session = getSession(); } catch { /* no request scope */ }
+  const asker = session?.claims.oid === ctx.userOid
+    ? session
+    : ({ claims: { oid: ctx.userOid }, exp: 0 } as unknown as SessionPayload);
+  return requireTenantAdmin(asker) === null;
+}
 
 const S_STRING = { type: 'string' } as const;
 const S_NUMBER = { type: 'number' } as const;
@@ -233,7 +250,7 @@ export function registerKnowledgeTools(r: LoomToolRegistry): void {
       { collection: S_STRING, query: S_STRING, k: S_NUMBER },
       ['collection', 'query'],
     ),
-    handler: async ({ collection, query, k }) => {
+    handler: async ({ collection, query, k }, ctx) => {
       const gate = cosmosVcoreGate();
       if (gate) {
         return {
@@ -246,6 +263,14 @@ export function registerKnowledgeTools(r: LoomToolRegistry): void {
       const q = String(query || '').trim();
       if (!coll || !q) {
         return { grounded: false, message: 'collection and query are both required.' };
+      }
+      // The same rules as the vector-store routes, for the user who is asking.
+      if (isLoomInternalIndex(coll)) return { grounded: false, message: LOOM_INTERNAL_INDEX_REFUSAL };
+      if (!askerIsTenantAdmin(ctx)) {
+        return {
+          grounded: false,
+          message: 'No search was run: Cosmos DB vector search is restricted to tenant admins.',
+        };
       }
       const topK = Number.isFinite(Number(k)) && Number(k) > 0 ? Math.min(Math.floor(Number(k)), 50) : 5;
 

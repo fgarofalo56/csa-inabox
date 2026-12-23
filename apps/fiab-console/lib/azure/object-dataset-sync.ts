@@ -45,6 +45,7 @@ import { AcaManagedIdentityCredential } from './aca-managed-identity';
 import { objectSyncJobsContainer } from './cosmos-client';
 import { safeRecord } from '@/lib/security/safe-object';
 import type { OntoDatasource } from '@/lib/editors/ontology-model';
+import { LOOM_OBJECT_INSTANCES_INDEX } from './loom-internal-indexes';
 
 // ============================================================
 // Types
@@ -123,7 +124,7 @@ async function searchToken(): Promise<string> {
  * Shared AI Search index name for all ontology object instances.
  * Documents are filtered by `ontologyId` + `objectType`.
  */
-export const OBJECT_INSTANCES_INDEX = 'loom-object-instances';
+export const OBJECT_INSTANCES_INDEX = LOOM_OBJECT_INSTANCES_INDEX;
 
 function searchBase(service: string): string {
   // Accept either bare name or fully-qualified host.

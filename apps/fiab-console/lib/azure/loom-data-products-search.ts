@@ -34,6 +34,7 @@ import { AcaManagedIdentityCredential } from '@/lib/azure/aca-managed-identity';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 import { escapeSqlLiteral } from '@/lib/sql/quoting';
 import { resolveLifecycleState, toPublishStatus } from '@/lib/dataproducts/lifecycle';
+import { LOOM_DATA_PRODUCTS_INDEX } from './loom-internal-indexes';
 
 const uamiClientId = process.env.LOOM_UAMI_CLIENT_ID || process.env.AZURE_CLIENT_ID;
 const credential = uamiClientId
@@ -46,7 +47,7 @@ const credential = uamiClientId
 
 const SEARCH_API = '2024-07-01';
 const SEARCH_SCOPE = 'https://search.azure.com/.default';
-export const DATA_PRODUCTS_INDEX = 'loom-data-products';
+export const DATA_PRODUCTS_INDEX = LOOM_DATA_PRODUCTS_INDEX;
 
 /** The publish states a data product can be in. Only `Published` is consumer-visible. */
 export type PublishStatus = 'Draft' | 'Published' | 'Deprecated';

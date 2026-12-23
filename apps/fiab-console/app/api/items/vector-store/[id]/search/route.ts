@@ -30,6 +30,7 @@ import {
   cosmosVcoreGate, vcoreVectorSearch, CosmosVcoreDriverError, CosmosVcoreError,
 } from '@/lib/azure/cosmos-vcore-vector-client';
 import { vcoreRefusal } from '../../_vcore-access';
+import { internalIndexRefusal } from '../../_internal-index';
 import { aoaiEmbed } from '@/lib/azure/aoai-chat-client';
 import { rerankByFusion } from '@/lib/azure/vector-rerank';
 
@@ -64,6 +65,7 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
   const bm25Text = String(body?.text || '').trim() || (queryText || undefined);
 
   if (!indexName) return NextResponse.json({ ok: false, error: 'indexName required' }, { status: 400 });
+  { const own = internalIndexRefusal(indexName); if (own) return own; }
   if (backend === 'cosmos-vcore') { const denied = vcoreRefusal(session); if (denied) return denied; }
 
   // Embed the query text when no explicit vector is supplied (text-only search).

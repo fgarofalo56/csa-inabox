@@ -37,6 +37,7 @@ import {
   CosmosVcoreDriverError, CosmosVcoreError,
 } from '@/lib/azure/cosmos-vcore-vector-client';
 import { vcoreRefusal } from '../../_vcore-access';
+import { internalIndexRefusal } from '../../_internal-index';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -76,6 +77,7 @@ export const GET = withSession(async (req: NextRequest, { session }) => {
   const name = req.nextUrl.searchParams.get('name');
   const backend = backendOf(req.nextUrl.searchParams.get('backend'));
   if (!name) return NextResponse.json({ ok: false, error: 'name query param required' }, { status: 400 });
+  { const own = internalIndexRefusal(name); if (own) return own; }
   if (backend === 'cosmos-vcore') { const denied = vcoreRefusal(session); if (denied) return denied; }
   try {
     if (backend === 'pgvector') {
@@ -104,6 +106,7 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
   const backend = backendOf(body?.backend);
   if (!indexName) return NextResponse.json({ ok: false, error: 'indexName required' }, { status: 400 });
   if (!dim || dim < 1) return NextResponse.json({ ok: false, error: 'dim must be a positive integer' }, { status: 400 });
+  { const own = internalIndexRefusal(indexName); if (own) return own; }
   if (backend === 'cosmos-vcore') { const denied = vcoreRefusal(session); if (denied) return denied; }
   try {
     if (backend === 'pgvector') {
@@ -134,6 +137,7 @@ export const PUT = withSession(async (req: NextRequest, { session }) => {
   const backend = backendOf(body?.backend);
   if (!indexName) return NextResponse.json({ ok: false, error: 'indexName required' }, { status: 400 });
   if (!documents || documents.length === 0) return NextResponse.json({ ok: false, error: 'documents[] required' }, { status: 400 });
+  { const own = internalIndexRefusal(indexName); if (own) return own; }
   if (backend === 'cosmos-vcore') { const denied = vcoreRefusal(session); if (denied) return denied; }
   try {
     if (backend === 'pgvector') {
