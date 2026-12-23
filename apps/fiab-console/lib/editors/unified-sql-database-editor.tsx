@@ -821,7 +821,7 @@ export function UnifiedSqlDatabaseEditor({ item, id }: { item: FabricItemType; i
 
   const binding = useConnectionBinding({
     id, family, server, database, boundKeyRef, postJson: fetchJson,
-    onPreselect: (srv) => pickServer('postgres', srv),
+    onPreselect: (srv, db) => { pickServer('postgres', srv); setDatabase(db); },
   });
 
   const bindConnection = useCallback(async () => {
@@ -1358,7 +1358,7 @@ export function UnifiedSqlDatabaseEditor({ item, id }: { item: FabricItemType; i
     });
     setProvMsg(j.ok
       ? { ok: true, text: `Azure SQL database '${newDbName}' provisioning on ${newDbServer} · collation ${newDbCollation}${newDbZoneRedundant ? ' · zone-redundant' : ''} (status: ${j.status || 'accepted'}). ARM continues async.` }
-      : { ok: false, text: j.error || 'create failed' });
+      : { ok: false, text: withServerReason(j)?.error || 'create failed' });
     if (j.ok) loadInventory();
     setProvBusy(false);
   }, [id, newDbServer, newDbName, newDbSku, newDbTier, newDbSample, newDbZoneRedundant, newDbCollation, newDbBackupRedundancy, newDbMaintenanceWindow, loadInventory]);

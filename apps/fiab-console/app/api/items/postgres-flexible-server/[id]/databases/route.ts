@@ -44,6 +44,9 @@ export const GET = withOwnedSqlItem({ allowReadRoles: true }, async (req, { sess
   if (!admitted.ok) return scopeRefused(admitted);
   const server = admitted.server;
   const recorded = await verifyRecordedPostgresServer(item, server);
+  if (!recorded.ok && recorded.code !== 'admin_only') {
+    return NextResponse.json({ ok: false, code: recorded.code, error: recorded.error }, { status: recorded.status });
+  }
   if (!recorded.ok) {
     const denied = requireTenantAdmin(session, POSTGRES_CONNECT_ADMIN_ONLY);
     if (denied) return denied;
