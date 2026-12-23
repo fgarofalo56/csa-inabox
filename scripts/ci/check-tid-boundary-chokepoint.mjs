@@ -4746,6 +4746,18 @@ const CENSUS_VERDICTS = new Set(['NARROWS', 'ORG-WIDE', 'UNRESOLVED']);
 
 const ADMIN_SHAPE_UNSCOPED = new Map([
   [
+    'lib/azure/connections-store.ts:consoleIdentityTargetFor',
+    {
+      verdict: 'ORG-WIDE',
+      requires: ['usesConsoleIdentityForSql(', 'connectionNeedsAdmin(', 'isTenantAdmin('],
+      why:
+        'ORG-WIDE (the admin branch only). `isTenantAdmin` decides whether a stored connection may ' +
+        'be recorded as using the Console identity on a SQL database, a resource of the deployment. ' +
+        'The connection is the caller\'s own: createConnection writes it to the caller\'s partition, ' +
+        'and the PATCH route loads it from there first. No workspace or item document is read.',
+    },
+  ],
+  [
     'lib/azure/postgres-server-binding.ts:bindRefusal',
     {
       verdict: 'ORG-WIDE',

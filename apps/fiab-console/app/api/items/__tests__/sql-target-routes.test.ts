@@ -77,6 +77,7 @@ vi.mock('@/lib/azure/cosmos-client', async () => {
   return {
     ...(await vi.importActual<any>('@/lib/azure/cosmos-client')),
     itemsContainer: async () => store(h.docs),
+    workspacesContainer: async () => store(new Map([['w1', { id: 'w1' }]])),
     connectionsContainer: async () => store(h.conns),
     auditLogContainer: async () => ({ items: { create: async (d: any) => { h.audits.push(d); } } }),
   };
@@ -221,6 +222,15 @@ describe('sqldb without a saved item', () => {
     expect((await list(`id=new&server=${MINE}&database=app`)).body.code).toBe('item_required');
     expect((await list(`id=nope&server=${MINE}&database=app`)).status).toBe(404);
     nothingSent();
+  });
+
+  it('for an id that is not a Loom item, needs the workspace and ignores a server in the request', async () => {
+    process.env.LOOM_AZURE_SQL_DEFAULT_SERVER = 'dflt';
+    process.env.LOOM_AZURE_SQL_DEFAULT_DB = 'shared';
+    expect((await list(`id=fab&workspaceId=w2&server=${MINE}&database=app`)).status).toBe(404);
+    nothingSent();
+    expect((await list(`id=fab&workspaceId=w1&server=${MINE}&database=app`)).status).toBe(200);
+    expect(new Set(h.pools.map((p) => `${p.server}/${p.database}`))).toEqual(new Set(['dflt.database.windows.net/shared']));
   });
 
   it('uses the deployment default for an unbound item', async () => {

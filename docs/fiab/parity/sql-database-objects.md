@@ -39,7 +39,9 @@ The target **connection is item-scoped** (mirrors the ADX navigator): the BFF
 resolves `{ server, database }` from the **Fabric SqlDatabase** GET
 (`properties.connectionString`/`serverFqdn` + `properties.databaseName`) via
 `getFabricSqlDatabaseConnection(workspaceId, id)`, using `?workspaceId=&id=`
-from the navigator. When no item connection resolves it falls back to the
+from the navigator. The item is required, and it needs a record of the database
+(see "Access" in [azure-sql-database](azure-sql-database.md)). When no item
+connection resolves it falls back to the
 `NEXT_PUBLIC_LOOM_AZURE_SQL_DEFAULT_SERVER` / `…_DEFAULT_DB` env defaults
 (standalone/dev); when neither yields a server the routes 503 with
 `{ code: "not_configured", missing }` and the tree shows one honest MessageBar.

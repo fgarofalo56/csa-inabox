@@ -40,7 +40,7 @@ export { runMirrorAdfCopy, planCopyTrigger, type CopyTriggerPlan } from './mirro
 
 
 import { listTables, listTablesWithAuth, sqlConfigGate } from './sql-objects-client';
-import { refuseItemSqlTargetById } from './sql-connection-record';
+import { mirrorSqlGate } from './mirror-sql-gate';
 import { uploadFile, pathToHttpsUrl, getAccountName, listPaths, resolveAbfssRoot, type PathEntry } from './adls-client';
 import { submitSparkBatchJob, type SparkBatchRequest } from './synapse-dev-client';
 import { resolveSparkPoolOrThrow } from './spark-pool-resolver';
@@ -1204,22 +1204,8 @@ export async function runMirrorSnapshot(
     };
   }
 
-  // With no login of its own, the run signs in as the Console identity, so the
-  // item needs a record of this database.
-  if (isSqlFamily && !src.auth) {
-    const refusal = await refuseItemSqlTargetById(mirrorId, workspaceId, src.server, src.database);
-    if (refusal) {
-      return {
-        ok: false, status: 'Gated', backend: 'azure-native-cdc', tables: [],
-        gate: {
-          missing: 'database connection', message: refusal.error, code: refusal.code,
-          sqlTarget: { server: src.server, database: src.database },
-        },
-        note,
-      };
-    }
-  }
-
+  const sqlGate = isSqlFamily && !src.auth ? await mirrorSqlGate(mirrorId, workspaceId, src.server, src.database) : null;
+  if (sqlGate) return { ok: false, status: 'Gated', backend: 'azure-native-cdc', tables: [], gate: sqlGate, note };
   // Opt-in ADF CDC path (continuous CDC → ADLS Bronze **Delta**) — the canonical
   // no-Fabric mirrored-database backend per no-fabric-dependency.md. Selected when
   // LOOM_ADF_NAME + the two linked-service env vars are set and the source is a

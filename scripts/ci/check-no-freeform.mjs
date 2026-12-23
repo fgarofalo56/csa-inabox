@@ -2713,6 +2713,19 @@ export const ACCEPTED = [
       '`AdlsPathPicker` that browses the real lake.',
   },
   {
+    file: 'apps/fiab-console/lib/editors/data-api-builder-editor.tsx',
+    sites: 1,
+    kind: 'byo',
+    ref: 'auto-bind-by-default.md §Allowed',
+    why:
+      'The server a Data API reads from, typed by hand. The discoverable case is a picker already: ' +
+      'GET /api/dab/sources lists the deployment\'s SQL and Synapse servers into a Dropdown above this ' +
+      'field. The field serves PostgreSQL and Cosmos accounts in other subscriptions, and the state ' +
+      'where discovery cannot run (ux-baseline.md G2, no dead end). A SQL server typed here still has ' +
+      'to be one the item was connected to. The file\'s other site, the SQL admin group object id, is ' +
+      'an EntraGroupPicker in dab-deploy-source-panel.tsx.',
+  },
+  {
     file: 'apps/fiab-console/lib/editors/lakehouse-shortcut-editor.tsx',
     sites: 5,
     kind: 'byo',

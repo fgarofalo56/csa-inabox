@@ -14,7 +14,8 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth/session';
-import { workspacesContainer } from '@/lib/azure/cosmos-client';
+import { readWorkspaceById } from '@/lib/auth/workspace-access';
+import { authorizeWorkspace } from '@/lib/auth/workspace-guard';
 import { getFabricSqlDatabaseConnection, FabricError } from '@/lib/azure/fabric-client';
 import { AzureSqlError } from '@/lib/azure/azure-sql-client';
 import { denyItemSqlTarget } from '@/lib/api/sql-refusal';
@@ -41,17 +42,6 @@ function fabricWsIdOf(ws: Workspace | null): string | null {
   return typeof cap === 'string' && cap ? cap : null;
 }
 
-async function loadWs(id: string, tenantId: string): Promise<Workspace | null> {
-  const c = await workspacesContainer();
-  try {
-    const { resource } = await c.item(id, tenantId).read<Workspace>();
-    return resource?.tenantId === tenantId ? resource : null;
-  } catch (e: any) {
-    if (e?.code === 404) return null;
-    throw e;
-  }
-}
-
 /**
  * Authorize the caller and resolve the TDS connection.
  *
@@ -60,7 +50,7 @@ async function loadWs(id: string, tenantId: string): Promise<Workspace | null> {
  * must be allowed to use it (`denyItemSqlTarget`).
  *
  * `?id=` is a Fabric SQL database of `?workspaceId=` (opt-in, no Loom item):
- * the caller owns the workspace, and the target is what Fabric returns for that
+ * the caller has the same access to the workspace, and the target is what Fabric returns for that
  * id, else the env defaults. A server in the request is not used here.
  *
  * If neither yields a server the honest gate fires.
@@ -99,15 +89,13 @@ export async function guardSqlDbRequest(req: NextRequest): Promise<SqlDbGuardRes
     return { res: NextResponse.json({ ok: false, error: 'item not found' }, { status: 404 }) };
   } else {
     try {
-      const ws = await loadWs(workspaceId, session.claims.oid);
-      if (!ws) {
-        return { res: NextResponse.json({ ok: false, error: 'workspace not found or not owned by your tenant' }, { status: 404 }) };
-      }
+      const denied = await authorizeWorkspace(session, workspaceId, { allowReadRoles: req.method === 'GET' });
+      if (denied) return { res: denied };
       // Fabric is strictly opt-in: only resolve a Fabric SQL connection when a
       // Fabric workspace is actually bound. When it is not, fall through to the
       // Azure-native env default below (per no-fabric-dependency.md) — never a
       // "bind a Fabric workspace" gate as the default path.
-      const fabricWs = fabricWsIdOf(ws);
+      const fabricWs = fabricWsIdOf(await readWorkspaceById(workspaceId));
       if (fabricWs) {
         const conn = await getFabricSqlDatabaseConnection(fabricWs, itemId);
         if (conn) { server = conn.server; database = conn.database; }

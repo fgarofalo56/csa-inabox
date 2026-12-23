@@ -209,12 +209,14 @@ differs (`azure-sql-client.getPool` connects directly to a fully-qualified serve
 
 `POST /api/dab/deploy-source` — the Data-source stage exposes a "Deploy a new
 data source" panel when no SQL/PostgreSQL/Cosmos is discoverable (or on demand).
+It is a tenant admin action. The server has to be in the deployment's
+subscription, and a database name that already exists there is refused.
 
 | Target | What runs | Real vs gated |
 |---|---|---|
 | Azure SQL Database | `createDatabase` (ARM PUT, GP_S serverless SKU, optional AdventureWorksLT sample) on an existing logical server | **Real** when `LOOM_SUBSCRIPTION_ID` + a logical server exist; else honest-gated to the deploy-planner sql knob |
-| Grant deploying user/group SQL admin | `setAadAdmin` (ARM PUT) — group object id if supplied, else the session `oid` | **Real** (gated only if the session has no `oid` and no group id) |
-| Console UAMI data-plane role | `CREATE USER … FROM EXTERNAL PROVIDER` + `db_datareader/db_datawriter` | **Honest-gated** — a one-time in-DB SQL action the new admin runs (named exactly, with `LOOM_UAMI_NAME`) |
+| Server Entra admin | `setAadAdmin` (ARM PUT) only when the server has none: the group if supplied, else the session `oid`. An existing admin is kept, and asking for a different one is refused with 409 `server_admin_exists` before anything is created | **Real** |
+| Console UAMI data-plane role | `CREATE USER … WITH SID` + `db_datareader/db_datawriter`, run by the Console identity in the new database | **Real** when that identity can administer the server; else the step shows the SQL for the server's admin to run |
 | Register in Purview | `registerDataSource` (PUT `/scan/datasources/{name}`, kind `AzureSqlDatabase`) | **Real** when `LOOM_PURVIEW_ACCOUNT` set; else honest-gated. Scan run is left to Admin → Purview → Scans |
 | Create Unity Catalog | `createUcCatalog` (POST `/api/2.1/unity-catalog/catalogs`) | **Real** when `LOOM_DATABRICKS_HOSTNAME` set; else honest-gated |
 | PostgreSQL / Cosmos | — | **Honest bicep handoff** — names `postgresEnabled` knob / core Cosmos + the `az deployment sub create` command + deploy-planner link. No fake create |

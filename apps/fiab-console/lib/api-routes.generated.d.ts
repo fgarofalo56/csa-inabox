@@ -1,6 +1,6 @@
 /**
  * GENERATED — do not edit by hand. TYPE-ONLY (no runtime import is emitted).
- * Source: apps/fiab-console/app/api/**\/route.ts   (1751 routes)
+ * Source: apps/fiab-console/app/api/**\/route.ts   (1752 routes)
  * Regenerate: node scripts/ci/generate-client-route-map.mjs
  * Drift gate:  node scripts/ci/generate-client-route-map.mjs --check
  *
@@ -1110,6 +1110,7 @@ export type DynamicApiRoute =
   | `/api/items/${string}/${string}/shortcuts`
   | `/api/items/${string}/${string}/shortcuts/${string}`
   | `/api/items/${string}/${string}/shortcuts/${string}/test`
+  | `/api/items/${string}/${string}/sql-connection`
   | `/api/items/${string}/${string}/sql-security`
   | `/api/items/${string}/${string}/statistics`
   | `/api/items/${string}/${string}/versions`

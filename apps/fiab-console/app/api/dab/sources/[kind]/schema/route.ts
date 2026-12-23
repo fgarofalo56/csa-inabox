@@ -8,8 +8,8 @@
  * gate (Cosmos is schema-less → user supplies the container + .gql).
  */
 
-import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { NextResponse } from 'next/server';
+import { withSession } from '@/lib/api/route-toolkit';
 import { jerr } from '../../../../items/_lib/item-crud';
 import { sqlConfigGate, listSchemas, listTables, listViews, listProcedures } from '@/lib/azure/sql-objects-client';
 import { isSqlLoginFailure, sqlLoginGateBody } from '@/lib/azure/sql-login-gate';
@@ -20,10 +20,8 @@ import { denyDabSqlSource } from '../../../_lib/sql-scope';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function GET(req: NextRequest, ctx: { params: Promise<{ kind: string }> }) {
-  const session = getSession();
-  if (!session) return jerr('unauthenticated', 401);
-  const { kind } = await ctx.params;
+export const GET = withSession<{ kind: string }>(async (req, { session, params }) => {
+  const { kind } = params;
   const server = req.nextUrl.searchParams.get('server') || '';
   const database = req.nextUrl.searchParams.get('database') || '';
 
@@ -68,4 +66,4 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ kind: strin
     }
     return sqlPolicyResponse(e) ?? apiServerError(e);
   }
-}
+});

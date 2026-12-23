@@ -29,7 +29,6 @@
     "apps/fiab-console/lib/editors/components/predict-wizard.tsx": 2,
     "apps/fiab-console/lib/editors/copilot-studio-editors.tsx": 1,
     "apps/fiab-console/lib/editors/copilot-topic-canvas.tsx": 1,
-    "apps/fiab-console/lib/editors/data-api-builder-editor.tsx": 2,
     "apps/fiab-console/lib/editors/databricks/job-editor.tsx": 2,
     "apps/fiab-console/lib/editors/databricks/pipeline-editor.tsx": 1,
     "apps/fiab-console/lib/editors/databricks/streaming-object-dialog.tsx": 1,

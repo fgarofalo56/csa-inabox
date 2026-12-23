@@ -14,8 +14,8 @@
  * It runs before the mirror exists, so it takes the workspace the mirror will
  * be created in, which the caller must be able to edit.
  */
-import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { NextResponse } from 'next/server';
+import { withSession } from '@/lib/api/route-toolkit';
 import { listSchemas, sqlConfigGate } from '@/lib/azure/sql-objects-client';
 import { denyWorkspaceEdit, sqlPolicyResponse } from '@/lib/api/sql-refusal';
 
@@ -24,9 +24,7 @@ export const dynamic = 'force-dynamic';
 
 const SQL_FAMILY = new Set(['AzureSqlDatabase', 'AzureSqlMI', 'SqlServer2025', 'MSSQL']);
 
-export async function POST(req: NextRequest) {
-  const s = getSession();
-  if (!s) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withSession(async (req, { session: s }) => {
   const body = await req.json().catch(() => ({}));
   const sourceType = String(body?.sourceType || '');
   const server = String(body?.server || '').trim();
@@ -78,4 +76,4 @@ export async function POST(req: NextRequest) {
     ok: true, verified: false,
     detail: `${sourceType || 'This source'} authenticates with its own credential — the connection is validated when the mirror first syncs. Ensure the server/database are correct and the credential (or managed identity) is granted read access.`,
   });
-}
+});
