@@ -50,10 +50,10 @@ test('every baked artifact is pinned by a 64-hex sha256, with no duplicates', ()
   assert.ok(v.url.includes(`/${v.version}/`), 'validator url must embed the pinned version');
 });
 
-test('validator version equals the org.hl7.fhir.core version the pinned HAPI ships (6.9.12)', () => {
+test('validator version equals the org.hl7.fhir.core version the pinned HAPI ships (6.10.3)', () => {
   // BREAKS when: validator.lock is bumped without re-measuring the server's bundled core version.
-  assert.match(read(join(APP, 'validator.lock')), /^version=6\.9\.12$/m);
-  assert.match(dockerfile, /ai\.loom\.health\.validator-version="6\.9\.12"/);
+  assert.match(read(join(APP, 'validator.lock')), /^version=6\.10\.3$/m);
+  assert.match(dockerfile, /ai\.loom\.health\.validator-version="6\.10\.3"/);
 });
 
 test('runtime stage downloads nothing; tools stage verifies what it fetches', () => {
@@ -91,38 +91,48 @@ test('the build context named in the workflow matrix row contains every COPY sou
   assert.ok(copies >= 6, `expected to examine the Dockerfile's COPY sources, saw ${copies}`);
 });
 
-test('CVE patch locks are sha256-pinned and wired into the runtime stage', () => {
-  // BREAKS when: either lock loses its 64-hex sha256, the otel version drops below the fixed
-  // 2.26.1 (CVE-2026-33701), libbrotli1 drops below 1.1.0-2+deb13u1 (CVE-2026-111497), or a
-  // COPY overlaying the patched artifact is removed from the runtime stage.
-  const kv = (f) => Object.fromEntries(read(join(APP, f)).split('\n').filter(Boolean).map((l) => l.split('=')));
-  const otel = kv('otel-agent.lock');
+test('the patched OpenTelemetry agent is sha256-pinned and replaces the base one', () => {
+  // BREAKS when: the lock loses its 64-hex sha256, the agent version drops below the fixed 2.26.1
+  // (CVE-2026-33701; the v9.0.0-1 base still ships 2.24.0), or the runtime COPY is removed.
+  const otel = Object.fromEntries(read(join(APP, 'otel-agent.lock')).split('\n').filter(Boolean).map((l) => l.split('=')));
   assert.match(otel.sha256, /^[0-9a-f]{64}$/);
   assert.equal(otel.version, '2.26.1');
-  const os = kv('os-patch.lock');
-  assert.match(os.sha256, /^[0-9a-f]{64}$/);
-  assert.equal(os.version, '1.1.0-2+deb13u1');
-  const runtime = stage('runtime');
-  assert.match(runtime, /COPY --from=tools \/baked\/agent\/opentelemetry-javaagent\.jar \/app\/opentelemetry-javaagent\.jar/);
-  assert.match(runtime, /COPY --from=ospatch \/out\/status\.d\/ \/var\/lib\/dpkg\/status\.d\//);
+  assert.match(stage('runtime'), /COPY --from=tools \/baked\/agent\/opentelemetry-javaagent\.jar \/app\/opentelemetry-javaagent\.jar/);
 });
 
-test('the war ships embedded Tomcat >= 10.1.62 (CVE-2026-118028), pinned by sha256, and the runtime serves the patched war', () => {
-  // BREAKS when: tomcat.lock.tsv drops a jar or lists a version below 10.1.62 (e.g. back to 10.1.59), a
-  // sha256 is not 64 hex, a url leaves Maven Central, or the runtime COPY of /baked/main.war is removed
+test('the war ships embedded Tomcat 11.0.29 (CVE-2026-118028), pinned by sha256, and the runtime serves the patched war', () => {
+  // BREAKS when: tomcat.lock.tsv drops a jar or lists a version other than 11.0.29 (e.g. back to the base's 11.0.22),
+  // a sha256 is not 64 hex, a url leaves Maven Central, or the runtime COPY of /baked/main.war is removed
   // (the server would then run the unpatched upstream war and Trivy fails closed again).
   const rows = read(join(APP, 'tomcat.lock.tsv')).split('\n').filter(Boolean).map((l) => l.split('\t'));
   assert.deepEqual(rows.map((r) => r[0]).sort(), [
-    'tomcat-embed-core-10.1.62.jar',
-    'tomcat-embed-el-10.1.62.jar',
-    'tomcat-embed-websocket-10.1.62.jar',
+    'tomcat-embed-core-11.0.29.jar',
+    'tomcat-embed-el-11.0.29.jar',
+    'tomcat-embed-websocket-11.0.29.jar',
   ]);
   for (const [file, sum, url] of rows) {
     assert.match(sum, /^[0-9a-f]{64}$/, `${file} sha256`);
-    assert.ok(url.startsWith('https://repo1.maven.org/maven2/org/apache/tomcat/embed/') && url.endsWith(`/10.1.62/${file}`), `${file} url`);
+    assert.ok(url.startsWith('https://repo1.maven.org/maven2/org/apache/tomcat/embed/') && url.endsWith(`/11.0.29/${file}`), `${file} url`);
   }
   assert.match(stage('runtime'), /COPY --from=tools \/baked\/main\.war \/app\/main\.war/);
   assert.match(stage('tools'), /--no-compress/);
+});
+
+test('the version the plugin compiles against is the version the image is labelled with', () => {
+  // BREAKS when: the Dockerfile base is re-pinned (and its label bumped) without moving <hapi.version> in the plugin
+  // pom, or the other way round: the plugin would compile against a HAPI the server does not ship.
+  const pom = read(join(APP, 'plugin/pom.xml')).match(/<hapi\.version>([\d.]+)<\/hapi\.version>/);
+  const label = dockerfile.match(/^LABEL ai\.loom\.health\.hapi-version="([\d.]+)"$/m);
+  assert.ok(pom && label, 'could not lift both versions');
+  assert.equal(pom[1], label[1]);
+});
+
+test('verify-image.sh probes through the launcher class the Spring Boot 4 image starts with', () => {
+  // BREAKS when: a probe goes back to the Boot 3.1 class name (org.springframework.boot.loader.PropertiesLauncher),
+  // which the pinned war no longer contains, so both docker probes would die with ClassNotFoundException.
+  const sh = read(join(APP, 'scripts/verify-image.sh'));
+  const launchers = [...sh.matchAll(/^ {2}(org\.springframework\.boot\.loader\.[\w.]*PropertiesLauncher)\)/gm)].map((m) => m[1]);
+  assert.deepEqual(launchers, Array(2).fill('org.springframework.boot.loader.launch.PropertiesLauncher'));
 });
 
 // Strip Java block and line comments (a block-comment line need not start with "*"), then lift the real

@@ -30,6 +30,8 @@ java -Duser.home="$HOME_DIR" \
   -profile http://hl7.org/fhir/us/core/StructureDefinition/us-core-patient \
   -tx n/a > "$LOG" 2>&1
 RC=$?
+# 6.10.x colours its report even when piped; drop the ANSI codes so the "-- <file>" headers are matchable.
+sed -i "s/$(printf '\033')\[[0-9;]*m//g" "$LOG"
 
 fail=0
 if grep -q "to the package cache" "$LOG"; then

@@ -4,7 +4,7 @@
 # The tenant-VARYING values (datasource, pool, caps, PDP url, tenant id) are rendered per tenant by
 # apps/loom-health-cp/src/jobs/fhir-tenant-config.ts as environment variables, which win over this file.
 #
-# Key names are the ones the pinned image (hapiproject/hapi 8.12.0) reads: taken from the image's own
+# Key names are the ones the pinned image (hapiproject/hapi 9.0.0) reads: taken from the image's own
 # WEB-INF/classes/application.yaml and exercised by config/probe/engine-config-probe.sh.
 #
 # Not here, on purpose: the interceptor list (custom-interceptor-classes) is rendered per tenant, because the

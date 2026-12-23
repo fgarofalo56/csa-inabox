@@ -33,7 +33,7 @@ export MSYS_NO_PATHCONV=1
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # LHDS_PROBE_CONFIG_DIR: point at a SANDBOX COPY of config/ to run a mutation (assertion-design: never mutate the tracked tree).
 CONF="${LHDS_PROBE_CONFIG_DIR:-$(cd "$HERE/.." && pwd)}"
-IMAGE="${LHDS_HAPI_IMAGE:-hapiproject/hapi@sha256:0ff86aac4c7bd13a1ee226444a70263bb46ed1c28ef543c30a44f865b80ca04e}"
+IMAGE="${LHDS_HAPI_IMAGE:-hapiproject/hapi@sha256:08afec00897a5813b165ff2e8b03ca075986493518bd7a279b9f7c0b89de152f}"
 PORT="${LHDS_PROBE_PORT:-18931}"
 NET=lhdsprobe; PG=lhds-pg; HAPI=lhds-hapi
 BASE="http://127.0.0.1:$PORT/fhir"

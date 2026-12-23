@@ -4,10 +4,10 @@ The LHDS FHIR engine image (W2-1 of `PRPs/active/loom-health-data-services/`).
 
 | Part | What | State |
 |---|---|---|
-| Base | `hapiproject/hapi` **8.12.0**, pinned by digest to the image W0-7 measured (FHIR R4 4.0.1) | real |
+| Base | `hapiproject/hapi` **9.0.0** (starter `image/v9.0.0-1`: Spring Boot 4, Spring Framework 7), pinned by digest (FHIR R4 4.0.1) | real |
 | Plugin | `/app/extra-classes/loom-health-fhir-plugin.jar`, Loom module layout (`pdp/`, `audit/`) | PDP + audit interceptors (W2-3, see "Interceptors" below). **Present, not wired**: nothing in this image enables them until the per-tenant engine config (W2-2) lists them. |
 | US Core | `hl7.fhir.us.core#6.1.0` + dependency closure, `/opt/loom/fhir/packages` | baked, sha256-pinned (`packages.lock.tsv`) |
-| Validator | `validator_cli.jar` **6.9.12** (same `org.hl7.fhir.core` as the server), `/opt/loom/fhir/validator` | baked, sha256-pinned (`validator.lock`) |
+| Validator | `validator_cli.jar` **6.10.3** (same `org.hl7.fhir.core` as the server), `/opt/loom/fhir/validator` | baked, sha256-pinned (`validator.lock`) |
 | Validator cache | `/opt/loom/fhir/home/.fhir/packages`, built from the pinned tarballs | baked |
 
 No runtime downloads. The runtime stage has no `curl`/package manager (the base is distroless).
@@ -19,7 +19,7 @@ W2-2b/W2-6.
 
 ## Per-tenant engine config (W2-2a)
 
-Two halves, both measured against the pinned image (8.12.0):
+Two halves, both measured against the pinned image (9.0.0):
 
 - **Policy, tenant-independent**: `config/application.yaml`, loaded as an additional Spring config
   file (`SPRING_CONFIG_ADDITIONAL_LOCATION=optional:file:/opt/loom/fhir/config/application.yaml`).
@@ -199,23 +199,22 @@ Change the base digest in `Dockerfile` **and** `scripts/measure/health/fhir-engi
 together (the contract test pins them equal), and re-check the `org.hl7.fhir.core` version the new
 server ships against `validator.lock`. Package/validator bumps: edit the lock, rebuild.
 
+## Upgrading a tenant database from 8.12.0
+
+Measured 2026-12-22 on local PostgreSQL 16 (see ADR-001, "Re-pin to HAPI 9.0.0"): 9.0.0 starts on a
+database 8.12.0 created and filled, issues no DDL and needs no extra grant, and 8.12.0 starts on it
+again afterwards. Two things do not come for free. A ValueSet that was pre-expanded before the upgrade
+keeps its old expansion until `$invalidate-expansion` is run on it (HAPI 9.0.0 upgrade notes). One engine of
+each version also served the same database at once without errors, which covers the overlap of a
+rolling update at small scale.
+
 ## Known limits
 
-- **Trivy CRITICAL (measured 2026-11-14): 2 of the 4 base-image CVEs are patched here, 2 remain.**
-  Patched with pinned, sha256-checked layers (no `.trivyignore`): `libbrotli1` CVE-2026-111497
-  (`os-patch.lock`, fixed .deb overlaid with its dpkg status entry) and `opentelemetry-javaagent`
-  CVE-2026-33701 (`otel-agent.lock`, 2.26.1). **Still failing the gate:** `spring-webmvc` 6.2.19
-  in `main.war`, CVE-2026-47884 / CVE-2026-47890. The only fixed version is 7.0.9+ (Maven Central's
-  6.2.x line ends at 6.2.19). Swapping that one jar for 7.0.10 was tried: boot fails with
-  `NoClassDefFoundError: HttpMessageConverters$ServerBuilder`, because the rest of the server is
-  Spring Framework 6.2. Clearing it needs a HAPI starter built on Spring Boot 4 (a new W0 pin),
-  which is outside this image's ownership.
-- **Tomcat patched (2026-12-22):** `tomcat-embed-core`/`-el`/`-websocket` 10.1.59 in `main.war`
-  (CVE-2026-118028) are swapped for the sha256-pinned 10.1.62 jars in `tomcat.lock.tsv`; the tools stage
-  rebuilds `main.war` with stored entries and the runtime stage copies it over `/app/main.war`. No `.trivyignore`.
-  Drop the swap when the pinned HAPI base already ships Tomcat >= 10.1.62.
-
-
+- **Trivy CRITICAL = 0 with no `.trivyignore` entry** (Trivy 0.70.0, the gate's flags, measured
+  2026-12-22). Two findings in the upstream v9.0.0-1 image are patched here with sha256-pinned jars:
+  `opentelemetry-javaagent` CVE-2026-33701 (`otel-agent.lock`, 2.26.1) and embedded Tomcat 11.0.22,
+  CVE-2026-118028 and five others (`tomcat.lock.tsv`, 11.0.29; the tools stage rebuilds `main.war`
+  with stored entries). Drop each swap when the pinned base ships the fixed version.
 - Terminology bindings are not checked by the baked validator (`-tx n/a`: there is no terminology
   server in the image). Profile structure, cardinality and invariants are.
 - The validator's own companion packages (terminology, extensions) are resolved "latest" by the
