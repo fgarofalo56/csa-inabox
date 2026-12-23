@@ -11,7 +11,8 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { decideReap, parseQueueCount } from '../reap-acr-agent-pools.mjs';
+import { readFileSync } from 'node:fs';
+import { decideReap, parseQueueCount, stuckPool, STUCK_MINUTES } from '../reap-acr-agent-pools.mjs';
 
 // Breaks if a null / empty / missing queue read becomes 0 ("queue empty"), which would let prune delete a pool whose
 // queue was never established. Number(null) and Number('') are both 0: exactly the inputs the old line accepted.
@@ -85,4 +86,35 @@ test('any unreadable input yields unknown, never reap', () => {
   assert.equal(decide({ lastModifiedMs: null }), 'unknown');
   assert.equal(decide({ runsReadable: false }), 'unknown');
   assert.equal(decide({ count: null }), 'unknown');
+});
+
+// ---- #5946: a pool this reaper keeps forever must not stay green ------------
+const stuck = (patch) => stuckPool({ ...LEAKED, ...patch }, NOW);
+
+test('stuckPool: a Queued or Creating pool above 0 is flagged, and stale after STUCK_MINUTES', () => {
+  // Breaking input: provisioningState 'Queued' at count 1 returning null (the silent hourly green).
+  for (const provisioningState of ['Queued', 'Creating', 'Failed', null]) {
+    assert.equal(stuck({ provisioningState })?.stale, true, String(provisioningState));
+  }
+  assert.equal(STUCK_MINUTES, 120);
+});
+test('stuckPool: recent change or recent run only warns; unreadable modification time only warns', () => {
+  // Breaking input: modified 119 min ago failing the run, or the two time checks OR-ed.
+  assert.equal(stuck({ provisioningState: 'Queued', lastModifiedMs: minsAgo(119) }).stale, false);
+  assert.equal(stuck({ provisioningState: 'Queued', lastRunFinishMs: minsAgo(119) }).stale, false);
+  assert.equal(stuck({ provisioningState: 'Queued', lastModifiedMs: null }).stale, false);
+  assert.equal(stuck({ provisioningState: 'Queued', lastModifiedMs: minsAgo(121), lastRunFinishMs: null }).stale, true);
+});
+test('stuckPool: a queue count with no listed run is flagged; a listed run is not', () => {
+  // Breaking inputs: queueCount 1 / activeRuns 0 returning null; a real running build flagged.
+  assert.equal(stuck({ queueCount: 1 })?.stale, true);
+  assert.equal(stuck({ queueCount: 1, activeRuns: 1 }), null);
+  assert.equal(stuck({}), null, 'the plain idle leak is reaped, not flagged');
+  assert.equal(stuck({ count: 0, provisioningState: 'Failed' }), null, 'a pool at 0 bills nothing');
+});
+test('reaper main: a stale stuck pool is an ::error:: and counts as a failure', () => {
+  // Breaking input: `failed += 1` or the stuckPool call removed from the keep branch.
+  const src = readFileSync(new URL('../reap-acr-agent-pools.mjs', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  assert.match(src, /const s = d\.action === 'keep' \? stuckPool\(p, Date\.now\(\)\) : null;/);
+  assert.match(src, /if \(s\.stale\) \{\n\s+outcome = 'STUCK';\n\s+failed \+= 1;\n\s+console\.log\(`::error::/);
 });

@@ -1143,11 +1143,12 @@ jobs:
     needs: [resolve, acr_enable, pool_acquire, build]
     if: always()
     runs-on: ubuntu-latest
-    # 50: release waits up to 1800 s for an unsettled pool (--settle-seconds).
+    # 50: release waits up to 1800 s, wall clock, for a pool that is busy or
+    # unsettled (--settle-seconds).
     # Measured 2026-12-22: loombuild2 refused updates from 22:24:31Z (`Queued`,
     # then `Creating`) and first read `Succeeded` at 22:46:06Z, about 21 min.
-    # 120 polls x (15 s sleep + up to 5 s az show) = 40 min, plus 45 s update
-    # backoff, the other az reads, login retry and checkout (under 5 min).
+    # Worst case: 30 min budget, about 1 min for the last re-check, 45 s update
+    # backoff, login retry and checkout: under 40 min.
     # This job holds no ACR firewall lease, but the run keeps its concurrency
     # slot, so the next build of this boundary queues while it waits.
     timeout-minutes: 50

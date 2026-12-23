@@ -445,10 +445,9 @@ jobs:
           POOL_ARGS=""
           # Pool acquire is skipped on gh-runner: nothing is built on a pool.
           if [ "$APP" = "loom-console" ] && [ "$BUILDER" = "acr-pool" ]; then
-            az acr agentpool show -r "$ACR" -n "$POOL" -o none 2>/dev/null \
-              || az acr agentpool create -r "$ACR" -n "$POOL" --tier S3 -o none
-            CNT=$(az acr agentpool show -r "$ACR" -n "$POOL" --query count -o tsv | tr -d '\r')
-            [ "${CNT:-0}" -ge 1 ] || az acr agentpool update -r "$ACR" -n "$POOL" --count 1 -o none
+            # acquire creates the pool (S3) if absent and waits out an unsettled
+            # state (up to 600 s + 150 s backoff, inside the 120 min lease).
+            node scripts/ci/acr-build-pool.mjs acquire --acr "$ACR" --pool "$POOL" --count 1
             POOL_ARGS="--agent-pool $POOL"
           fi
           STAMP=$(date -u +%Y-%m-%dT%H:%M:%SZ)

@@ -10,17 +10,19 @@
  *           [--settle-seconds N<=1800, default 600]
  *                                  scale pool P to 0 and READ BACK the count.
  *
- * release is the guaranteed scale-down (final `if: always()` job). It does NOT
- * kill in-flight work: if the pool queue or any Queued/Started/Running ACR run
- * on that pool is non-zero, it leaves the pool alone (the hourly
- * acr-agentpool-reaper.yml collects it once idle). Any read that fails is
- * `unknown`, which exits 1 - it never reports a pool released that it did not
- * read back as 0. A pool whose provisioningState is unsettled (`Queued`,
- * `Creating`, ...) is waited out before each update (--settle-seconds in total), and
- * the in-flight-work check is re-run after any such wait.
+ * release is the guaranteed scale-down (the `if: always()` job or step). It does
+ * NOT kill in-flight work. While the pool queue or a Queued/Started/Running ACR
+ * run on that pool is non-zero, or its provisioningState is unsettled (`Queued`,
+ * `Creating`, ...), it re-reads until that clears or one shared budget
+ * (--wait-seconds + --settle-seconds, wall clock) is spent. If runs are still
+ * listed then, the pool is left up and the message names them and who is
+ * expected to release it. If the queue count is above 0 with no run listed,
+ * nobody is, so it exits 1. Any read that fails is `unknown`, which exits 1 -
+ * it never reports a pool released that it did not read back as 0.
  *
- * Exit: 0 pool is 0, absent, or deliberately left for in-flight work (said so)
- *       1 a read failed or the read-back count is not 0 (still billing)
+ * Exit: 0 pool is 0, absent, or left for runs listed on it (::warning::)
+ *       1 a read failed, the read-back count is not 0, or the queue count stayed
+ *         above 0 with no run listed (still billing)
  *       2 usage
  */
 import { spawnSync } from 'node:child_process';
@@ -62,34 +64,53 @@ function realAz(args, subscription) {
 }
 
 /** @param {(args:string[])=>{ok:boolean,value?:any,err?:string}} az */
-export function release(acr, pool, az, { attempts = 3, sleep = () => {}, waitSeconds = 0, pollSeconds = 15, settleSeconds = 600 } = {}) {
-  // Bounded drain wait (Gov/blue-green rolls): while the ONLY thing stopping the
-  // scale-down is a non-empty queue or an active run, poll up to waitSeconds
-  // (never longer) and re-assess. Any other outcome returns at once. After the
-  // budget the pool is still left alone (it may be another lane's work), but the
-  // message says so and the reaper collects it once idle.
-  const rounds = Math.max(0, Math.ceil(waitSeconds / pollSeconds));
-  // ONE settle budget for the whole release, shared by every drain round, so the
-  // two waits ADD (waitSeconds + settleSeconds) and never multiply.
-  const settle = { budget: settleSeconds, waited: 0, state: 'unread' };
+export function release(acr, pool, az, { attempts = 3, sleep = () => {}, now = () => 0, waitSeconds = 0, pollSeconds = 15, settleSeconds = 600 } = {}) {
+  // ONE budget for every wait in this release (busy pool and unsettled pool), so
+  // the waits never multiply. It is measured on the wall clock as well as by the
+  // sleeps: each busy re-check is five az reads, and counting sleeps alone would
+  // let those reads run the job past its time limit.
+  const started = now();
+  const settle = {
+    budget: waitSeconds + settleSeconds,
+    waited: 0,
+    state: 'unread',
+    spent: () => Math.max(settle.waited, Math.floor((now() - started) / 1000)),
+  };
   const opts = { attempts, sleep, pollSeconds, settle };
   let r = releaseOnce(acr, pool, az, opts);
-  for (let i = 0; i < rounds && r.left; i += 1) {
+  let wasBusy = false;
+  // A failed read AFTER a busy one is re-read too: one transient ARM error must
+  // not end a long wait. A failed first read still returns at once.
+  while ((r.left || (wasBusy && r.unread)) && settle.spent() < settle.budget) {
+    wasBusy = true;
     sleep(pollSeconds * 1000);
+    settle.waited += pollSeconds;
     r = releaseOnce(acr, pool, az, opts);
   }
-  if (r.left && rounds > 0) r.msg += ` Still busy after waiting ${waitSeconds}s; acr-agentpool-reaper.yml scales it down once idle.`;
-  return { code: r.code, msg: r.msg };
+  if (!r.left) return { code: r.code, msg: r.msg };
+  const spent = `after ${settle.spent()}s of a ${settle.budget}s budget`;
+  if (r.runIds.length > 0) {
+    return {
+      code: 0,
+      warn: true,
+      msg: `${r.msg} LEFT UP at count=${r.count} and billing ${spent}: run(s) ${r.runIds.join(', ')} still Queued/Started/Running on it. Expected to release it: the release step of the workflow that submitted them. If it has none, acr-agentpool-reaper.yml (hourly) scales it down once it has been idle 30 min.`,
+    };
+  }
+  return {
+    code: 1,
+    msg: `${r.msg} Still at count=${r.count} ${spent}, and no run on this pool is listed Queued/Started/Running, so NOBODY is expected to release it (acr-agentpool-reaper.yml keeps a pool whose queue count is above 0). It is still billing. Run: az acr agentpool update -r ${acr} -n ${pool} --count 0`,
+  };
 }
 
 /** Measure the pool and its in-flight work. `null` = idle and above 0: scale it. */
 function assessRelease(acr, pool, az) {
   const list = az(['acr', 'agentpool', 'list', '-r', acr]);
-  if (!list.ok) return { code: 1, msg: `could not list pools on ${acr}: ${list.err}. Pool left as-is.` };
+  if (!list.ok) return { code: 1, unread: true, msg: `could not list pools on ${acr}: ${list.err}. Pool left as-is.` };
   const found = (list.value || []).find((x) => x.name === pool);
   if (!found) return { code: 0, msg: `${acr}/${pool} does not exist; nothing to release.` };
   const queue = az(['acr', 'agentpool', 'show', '-r', acr, '-n', pool, '--queue-count']);
   let activeRuns = 0;
+  const runIds = [];
   for (const st of ACTIVE_RUN_STATES) {
     const runs = az(['acr', 'task', 'list-runs', '-r', acr, '--run-status', st, '--top', '100']);
     if (!runs.ok) { activeRuns = null; break; }
@@ -103,7 +124,9 @@ function assessRelease(acr, pool, az) {
       activeRuns = null;
       break;
     }
-    activeRuns += rows.filter((x) => x.agentPoolName === pool).length;
+    const mine = rows.filter((x) => x.agentPoolName === pool);
+    activeRuns += mine.length;
+    runIds.push(...mine.map((x) => x.runId ?? '(no runId)'));
   }
   const qn = queue.ok ? Number(queue.value?.count ?? queue.value) : NaN;
   const d = decideRelease({
@@ -112,8 +135,10 @@ function assessRelease(acr, pool, az) {
     queueCount: Number.isFinite(qn) ? qn : null,
     activeRuns,
   });
-  if (d.action === 'unknown') return { code: 1, msg: `${acr}/${pool}: ${d.reason}; whether it is idle was NOT established. Left as-is - the reaper retries hourly.` };
-  if (d.action !== 'scale') return { code: 0, left: d.action === 'leave', msg: `${acr}/${pool}: ${d.action} - ${d.reason}.` };
+  if (d.action === 'unknown') return { code: 1, unread: true, msg: `${acr}/${pool}: ${d.reason}; whether it is idle was NOT established. Left as-is - the reaper retries hourly.` };
+  if (d.action !== 'scale') {
+    return { code: 0, left: d.action === 'leave', runIds: [...new Set(runIds)], count: found.count, msg: `${acr}/${pool}: ${d.action} - ${d.reason}.` };
+  }
   return null;
 }
 
@@ -128,7 +153,7 @@ function releaseOnce(acr, pool, az, { attempts, sleep, pollSeconds, settle }) {
     // 51180110672), so wait it out as acquire() does.
     let cur = az(['acr', 'agentpool', 'show', '-r', acr, '-n', pool]);
     let waitedNow = false;
-    while (cur.ok && isUnsettled(cur.value?.provisioningState) && settle.waited < settle.budget) {
+    while (cur.ok && isUnsettled(cur.value?.provisioningState) && settle.spent() < settle.budget) {
       settle.state = cur.value.provisioningState;
       sleep(pollSeconds * 1000);
       settle.waited += pollSeconds;
@@ -150,7 +175,7 @@ function releaseOnce(acr, pool, az, { attempts, sleep, pollSeconds, settle }) {
   }
   return {
     code: 1,
-    msg: `${acr}/${pool} scale-down NOT confirmed after ${attempts} attempts (last: ${last}; last observed provisioningState: ${settle.state}; waited ${settle.waited}s of a ${settle.budget}s budget for it to settle). It is still billing. Run: az acr agentpool update -r ${acr} -n ${pool} --count 0`,
+    msg: `${acr}/${pool} scale-down NOT confirmed after ${attempts} attempts (last: ${last}; last observed provisioningState: ${settle.state}; waited ${settle.spent()}s of a ${settle.budget}s budget for it to settle). It is still billing. Run: az acr agentpool update -r ${acr} -n ${pool} --count 0`,
   };
 }
 
@@ -284,8 +309,9 @@ function main(argv) {
     const r = release(acr, pool, (a) => realAz(a, sub), {
       ...releaseWaits(argv),
       sleep: (ms) => spawnSync(process.execPath, ['-e', `setTimeout(()=>{},${ms})`]),
+      now: Date.now,
     });
-    console.log(r.code ? `::error::${r.msg}` : r.msg);
+    console.log(r.code ? `::error::${r.msg}` : r.warn ? `::warning::${r.msg}` : r.msg);
     if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### ACR build pool release\n\n${r.msg}\n\nNote: if this run was CANCELLED or this job could not run, the pool may stay scaled up until the hourly acr-agentpool-reaper collects it.\n`);
     return r.code;
   }

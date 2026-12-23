@@ -598,17 +598,13 @@ jobs:
           # proven on run cjdy). Other apps stay on default agents.
           POOL_ARGS=""
           if [ "$APP" = "loom-console" ]; then
-            az acr agentpool show -r "$ACR_NAME" -n loombuild -o none 2>/dev/null \
-              || az acr agentpool create -r "$ACR_NAME" -n loombuild --tier S3 -o none
-            CNT=$(az acr agentpool show -r "$ACR_NAME" -n loombuild --query count -o tsv | tr -d '\r')
-            [ "${CNT:-0}" -ge 1 ] || az acr agentpool update -r "$ACR_NAME" -n loombuild --count 1 -o none
+            # acquire waits out an unsettled pool (up to 600 s, plus 150 s of
+            # update backoff) before scaling it to 1. That is inside the
+            # 180 min lease: 12.5 min here + the 90 min build wall clock below.
+            # The scale-down is the pool_release job.
+            node scripts/ci/acr-build-pool.mjs acquire --acr "$ACR_NAME" --pool loombuild --count 1
             POOL_ARGS="--agent-pool loombuild"
           fi
-          scale_down_pool() {
-            [ -z "$POOL_ARGS" ] && return 0
-            q=$(az acr agentpool show -r "$ACR_NAME" -n loombuild --queue-count -o tsv 2>/dev/null | tr -d '\r' || echo 1)
-            [ "${q:-1}" = "0" ] && az acr agentpool update -r "$ACR_NAME" -n loombuild --count 0 --no-wait -o none || true
-          }
           # RETRY WITH CLASSIFICATION (deploy-integrity.md R6).
           #
           # This used to be `for attempt in 1 2 3; do build; sleep 30; done`
@@ -639,7 +635,6 @@ jobs:
                  --file "$FILE" "$CTX"
           STATUS=$?
           set -e
-          scale_down_pool
           if [[ $STATUS -eq 0 ]]; then echo "✓ $APP built+pushed by ACR Tasks"; fi
           exit $STATUS
 
@@ -720,6 +715,31 @@ jobs:
         shell: bash
         run: |
           echo "::warning::skip_supply_chain is set — SKIPPING the SC1 Trivy CRITICAL gate + cosign signing for ${{ matrix.app }}. This image is UNSCANNED and UNSIGNED."
+
+  # ── #5946: verified scale-down of the console build pool ──
+  # A job of its own so a pool that will not release fails the run without
+  # failing a build leg. Holds no ACR firewall lease (ARM calls only).
+  # 50 min: release waits up to 1800 s wall clock for a busy or unsettled pool,
+  # plus the last re-check, 45 s update backoff, login and checkout: under 40.
+  pool_release:
+    name: Scale console build pool to 0 (read back)
+    needs: [resolve, build]
+    if: ${{ always() && !inputs.skip_build && needs.resolve.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Azure login with retry
+        env:
+          AZ_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZ_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZ_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZ_SUBSCRIPTION_ID: ${{ inputs.subscription || secrets.AZURE_SUBSCRIPTION_ID }}
+        run: bash scripts/ci/az-login-retry.sh
+      - name: Scale the build pool to 0 and read the count back
+        env:
+          ACR: ${{ needs.resolve.outputs.acr_name }}
+        run: node scripts/ci/acr-build-pool.mjs release --acr "$ACR" --pool loombuild --settle-seconds 1800
 
   # ── SC1: verify-before-roll — every image the roll will ship must carry a
   # valid keyless cosign signature from a trusted build workflow before the
@@ -1485,7 +1505,7 @@ jobs:
         run: bash scripts/csa-loom/start-copilot-evaluator-rebaseline.sh
   notify:
     name: Notify final state
-    needs: [resolve, build, close-acr, redeploy-with-apps, estate-gate]
+    needs: [resolve, build, pool_release, close-acr, redeploy-with-apps, estate-gate]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -1497,7 +1517,7 @@ jobs:
       # opens nothing; a FAILURE opens/updates one dedicated OPEN issue.
       - name: Summarise
         run: |
-          echo "full-app-deploy-commercial run ${{ github.run_id }}: build=${{ needs.build.result }}, close-acr=${{ needs.close-acr.result }}, redeploy=${{ needs.redeploy-with-apps.result }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "full-app-deploy-commercial run ${{ github.run_id }}: build=${{ needs.build.result }}, pool_release=${{ needs.pool_release.result }}, close-acr=${{ needs.close-acr.result }}, redeploy=${{ needs.redeploy-with-apps.result }}" >> "$GITHUB_STEP_SUMMARY"
           if [ "${{ needs.estate-gate.outputs.state }}" = "UNKNOWN" ] && [ "${{ needs.estate-gate.outputs.standdown }}" = "true" ]; then
             echo "**Roll STOOD DOWN: estate state could not be established on a scheduled run (fail-closed).** The images were built; nothing was rolled, so this run is NOT a deployed SHA. The next scheduled run retries." >> "$GITHUB_STEP_SUMMARY"
           elif [ "${{ github.event_name }}" = "schedule" ] && [ "${{ needs.estate-gate.result }}" != "success" ] && [ "${{ needs.estate-gate.result }}" != "skipped" ]; then
@@ -1526,6 +1546,7 @@ jobs:
         if: >-
           ${{ needs.resolve.result == 'failure'
            || needs.build.result == 'failure'
+           || needs.pool_release.result == 'failure'
            || needs.close-acr.result == 'failure'
            || needs.redeploy-with-apps.result == 'failure' }}
         env:
@@ -1543,6 +1564,7 @@ jobs:
         if: >-
           ${{ needs.resolve.result == 'cancelled'
            || needs.build.result == 'cancelled'
+           || needs.pool_release.result == 'cancelled'
            || needs.close-acr.result == 'cancelled'
            || needs.redeploy-with-apps.result == 'cancelled' }}
         run: |
@@ -1555,6 +1577,7 @@ jobs:
             --what 'full-app-deploy-commercial' \
             --result '${{ needs.resolve.result }}' \
             --result '${{ needs.build.result }}' \
+            --result '${{ needs.pool_release.result }}' \
             --result '${{ needs.close-acr.result }}' \
             --result '${{ needs.redeploy-with-apps.result }}'
           echo "This run was CANCELLED, not failed. No deploy-failure issue was opened, because a cancellation establishes nothing about the health of the deploy path (#3368)." >> "$GITHUB_STEP_SUMMARY"
