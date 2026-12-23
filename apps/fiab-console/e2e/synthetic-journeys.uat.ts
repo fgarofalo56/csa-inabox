@@ -40,7 +40,7 @@ import {
 import { BASE, mintSession, recordVerdict, cleanupWorkspaces, signIn, captureFailures, REAUTH_BEACONS, realConsoleErrors, reauthGatedErrors, isReauthGate } from './_lib/uat';
 import { loginViaMsal } from './_lib/msal-login';
 import { classifyWarehouseQuery, readPauseRecord, type EstatePauseReading } from '../lib/estate/estate-paused-recognition';
-import { resolveMonitorTenantId } from '../lib/estate/monitor-tenant';
+import { resolveMonitorTenantId } from './_lib/monitor-tenant';
 
 // Serial — the journeys share one seeded workspace and ordered teardown.
 test.describe.configure({ mode: 'serial' });
@@ -135,7 +135,7 @@ test.beforeAll(async () => {
   createdWorkspaces.push(workspaceId);
   // #5691: read the pause record ONCE. Anything short of an explicit answer stays `unknown`,
   // which excuses nothing. The session needs the tenant `tid`, or the console reads the wrong
-  // partition and answers "not paused" (see lib/estate/monitor-tenant.ts).
+  // partition and answers "not paused" (see e2e/_lib/monitor-tenant.ts).
   estate = await readEstatePause();
   // eslint-disable-next-line no-console
   console.log(`[synthetic] estate: ${estate.kind} (${estate.note})`);

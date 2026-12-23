@@ -1,7 +1,7 @@
 /** Synthetic-monitor pause recognition: each case names the input that breaks it. */
 import { describe, it, expect } from 'vitest';
 import { classifyWarehouseQuery, readPauseRecord, type EstatePauseReading } from '../estate-paused-recognition';
-import { resolveMonitorTenantId, tenantIdFromToken } from '../monitor-tenant';
+import { resolveMonitorTenantId, tenantIdFromToken } from '../../../e2e/_lib/monitor-tenant';
 
 const PAUSED: EstatePauseReading = { kind: 'paused', note: 'pause record state=PAUSED' };
 const RUNNING: EstatePauseReading = { kind: 'not-paused', note: 'the pause record does not say the estate is paused' };
