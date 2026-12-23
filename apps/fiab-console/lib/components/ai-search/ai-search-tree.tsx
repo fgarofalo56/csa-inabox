@@ -1,6 +1,5 @@
 'use client';
 
-import { withServerReason } from './server-reason';
 import { HonestGate } from '@/lib/components/shared/honest-gate';
 
 /**
@@ -86,7 +85,7 @@ const R = {
 
 async function readJson(res: Response): Promise<any> {
   const text = await res.text();
-  try { return text ? withServerReason(JSON.parse(text)) : {}; } catch { return { ok: false, error: text || `HTTP ${res.status}` }; }
+  try { return text ? JSON.parse(text) : {}; } catch { return { ok: false, error: text || `HTTP ${res.status}` }; }
 }
 
 interface IndexRow { name: string; fieldCount: number; vectorEnabled?: boolean }
@@ -484,8 +483,6 @@ export function AiSearchServiceTree({
   const [gate, setGate] = useState<{ missing: string } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  // The server's reason when this user may not manage the search service.
-  const [adminOnly, setAdminOnly] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const [indexes, setIndexes] = useState<IndexRow[]>([]);
@@ -554,7 +551,6 @@ export function AiSearchServiceTree({
       ]);
       for (const b of [ix, idr, ds, sk, sm, al]) { if (applyGate(b)) { setLoading(false); return; } }
       setGate(null);
-      if (ix.code === 'admin_only') { setAdminOnly(ix.error); return; }
       if (ix.ok) setIndexes(ix.indexes || []); else setError(ix.error || 'failed to list indexes');
       if (idr.ok) setIndexers(idr.indexers || []);
       if (ds.ok) setDataSources(ds.dataSources || []);
@@ -824,9 +820,6 @@ export function AiSearchServiceTree({
       {loading && <div style={{ padding: tokens.spacingVerticalS }}><Spinner size="tiny" label="Loading search service…" /></div>}
       {error && (
         <MessageBar intent="error"><MessageBarBody><MessageBarTitle>Service error</MessageBarTitle>{error}</MessageBarBody></MessageBar>
-      )}
-      {adminOnly && (
-        <MessageBar intent="warning"><MessageBarBody><MessageBarTitle>Tenant admin access required</MessageBarTitle>{adminOnly}</MessageBarBody></MessageBar>
       )}
 
       <div style={{ overflow: 'auto', flex: 1 }}>

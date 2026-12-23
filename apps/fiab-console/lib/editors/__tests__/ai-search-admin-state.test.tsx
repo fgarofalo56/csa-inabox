@@ -4,7 +4,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import { AiSearchIndexEditor } from '../foundry-sub-editors';
-import { AiSearchServiceTree } from '@/lib/components/ai-search/ai-search-tree';
 import { makeItem } from './test-helpers';
 
 const answer = (status: number, body: unknown) =>
@@ -25,13 +24,6 @@ describe('AI Search access state', () => {
     expect(screen.getAllByRole('button', { name: /Index my data/ }).length).toBeGreaterThan(0);
   });
 
-  // Breaks on: the navigator reading `error` ("forbidden") instead of the reason.
-  it('shows the reason in the navigator', async () => {
-    answer(403, REFUSAL);
-    render(<AiSearchServiceTree selectedIndex={null} onOpenIndex={() => {}} />);
-    await waitFor(() => expect(screen.getByText('Admins only for now.')).toBeInTheDocument(), { timeout: 5000 });
-    expect(screen.queryByText('forbidden')).toBeNull();
-  });
 
   // Positive control. Breaks on: showing the state for every answer.
   it('keeps the catalog for a caller who is served', async () => {

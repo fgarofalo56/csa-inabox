@@ -20,6 +20,7 @@
  */
 
 import { withServerReason } from './server-reason';
+import { SubfolderField } from './subfolder-field';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Dialog, DialogSurface, DialogBody, DialogTitle, DialogContent, DialogActions,
@@ -339,9 +340,7 @@ export function IndexMyDataWizard({
                     <Radio value="structured" label="Structured (JSON lines — chunk + embed)" />
                   </RadioGroup>
                 </Field>
-                <Field label="Subfolder (optional)" hint="Restrict indexing to a path under the lakehouse root. Leave blank to index the whole root.">
-                  <Input value={subPath} onChange={(_, d) => setSubPath(d.value)} placeholder="e.g. docs/handbooks" />
-                </Field>
+                <SubfolderField rootUri={plan.connection.abfss} value={subPath} onChange={setSubPath} />
               </>
             )}
           </>
