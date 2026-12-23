@@ -117,9 +117,16 @@ export async function isIndexOfOwnSource(
   if (!item) return false;
   const name = item.displayName || sourceType;
   if (deriveArtifactNames(sourceType, name, item.id).indexName === indexName) return true;
-  // The uncut form counts only while it keeps the id fragment.
-  return indexName.endsWith(`-${itemIdFragment(item.id)}`)
-    && uncutArtifactNames(sourceType, name, item.id).indexName === indexName;
+  return ownUncutNames(sourceType, name, item.id)?.indexName === indexName;
+}
+
+/**
+ * The uncut names, or null when they have lost the id fragment: two items with
+ * the same long name would share them, so neither can be shown to own them.
+ */
+function ownUncutNames(sourceType: IndexableSourceType, itemName: string, itemId: string): ArtifactNames | null {
+  const names = uncutArtifactNames(sourceType, itemName, itemId);
+  return names.indexName.endsWith(`-${itemIdFragment(itemId)}`) ? names : null;
 }
 
 /**
@@ -135,8 +142,8 @@ async function locateArtifacts(
   if (!isSearchConfigured()) return { names, indexExists: false };
   try {
     if (await getIndex(names.indexName)) return { names, indexExists: true };
-    const uncut = uncutArtifactNames(sourceType, itemName, itemId);
-    if (uncut.indexName !== names.indexName && await getIndex(uncut.indexName)) return { names: uncut, indexExists: true };
+    const uncut = ownUncutNames(sourceType, itemName, itemId);
+    if (uncut && uncut.indexName !== names.indexName && await getIndex(uncut.indexName)) return { names: uncut, indexExists: true };
   } catch {
     return { names, indexExists: null };
   }

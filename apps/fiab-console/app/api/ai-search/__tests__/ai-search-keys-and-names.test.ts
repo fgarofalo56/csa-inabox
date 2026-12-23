@@ -4,12 +4,16 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { listAdminKeys, regenerateAdminKey, getIndex, createDataSource, state } = vi.hoisted(() => ({
+const { svc, listAdminKeys, regenerateAdminKey, getIndex, createDataSource, state } = vi.hoisted(() => ({
+  svc: Object.fromEntries([
+    'getDataSource', 'deleteDataSource', 'createIndex', 'deleteIndex', 'getSkillset', 'createSkillset', 'deleteSkillset',
+    'getIndexer', 'createIndexer', 'deleteIndexer', 'resetIndexer', 'runIndexer',
+  ].map((n) => [n, vi.fn(async (..._a: unknown[]): Promise<unknown> => null)])),
   listAdminKeys: vi.fn(async () => ({ primaryKey: 'p', secondaryKey: 's' })),
   regenerateAdminKey: vi.fn(async () => ({ primaryKey: 'p2', secondaryKey: 's' })),
   getIndex: vi.fn(async (_n: string): Promise<unknown> => null),
   createDataSource: vi.fn(async () => ({})),
-  state: { item: null as null | { id: string; workspaceId: string; displayName: string; state: object } },
+  state: { item: null as null | { id: string; workspaceId: string; displayName: string; state: object }, canWrite: true },
 }));
 
 vi.mock('@/lib/auth/session', () => ({ getSession: vi.fn() }));
@@ -32,12 +36,17 @@ vi.mock('@/lib/azure/search-index-client', async (orig) => ({
   listIndexes: async () => ['loom-docs', 'sales', 'Loom-Items'].map((name) => ({ name, fieldCount: 1 })),
   getIndex,
   createDataSource,
+  ...svc,
 }));
-vi.mock('@/app/api/items/_lib/item-crud', async (orig) => ({ ...(await orig<any>()), loadOwnedItem: async () => state.item }));
+vi.mock('@/app/api/items/_lib/item-crud', async (orig) => ({ ...(await orig<any>()), loadOwnedItem: async (_i: string, _t: string, _o: string, opts?: { allowReadRoles?: boolean }) =>
+  (opts?.allowReadRoles || state.canWrite ? state.item : null) }));
 vi.mock('@/lib/azure/resource-graph-coords', () => ({
   discoverResourceCoordsByName: async () => ({ subscriptionId: 's', resourceGroup: 'rg' }),
 }));
 vi.mock('@/lib/azure/copilot-orchestrator', () => ({ resolveAoaiTarget: async () => ({ endpoint: 'https://a.openai.azure.com' }) }));
+vi.mock('@/lib/azure/search-indexer-health', () => ({
+  readIndexerHealth: async () => ({ status: {}, health: { verdict: 'pending', observed: '' } }),
+}));
 vi.mock('@/lib/azure/lakehouse-abfss', () => ({
   resolveLakehouseStorage: async () => ({
     ok: true,
@@ -61,6 +70,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   getIndex.mockImplementation(async () => null);
   state.item = null;
+  state.canWrite = true;
+  for (const fn of Object.values(svc)) fn.mockImplementation(async () => null);
   process.env.LOOM_TENANT_ADMIN_OID = 'admin';
 });
 
@@ -130,21 +141,6 @@ describe('index-my-data names', () => {
     expect((await plan()).names).toEqual(deriveArtifactNames('lakehouse', 'Sales', ID));
   });
 
-  // Breaks on: writing anything when the index is already there.
-  it('writes nothing over a pipeline that exists', async () => {
-    as('user');
-    state.item = item('Sales');
-    getIndex.mockImplementation(async () => ({}));
-    process.env.LOOM_AOAI_EMBED_DEPLOYMENT = 'text-embedding-3-large';
-    const res = await RUN(req({ sourceType: 'lakehouse', itemId: ID }), {} as any);
-    expect(await res.json()).toMatchObject({ code: 'index_exists' });
-    expect(res.status).toBe(409);
-    expect(createDataSource).not.toHaveBeenCalled();
-    getIndex.mockImplementation(async () => { throw new Error('denied'); });
-    expect((await RUN(req({ sourceType: 'lakehouse', itemId: ID }), {} as any)).status).toBe(502);
-    expect(createDataSource).not.toHaveBeenCalled();
-  });
-
   // Breaks on: dropping the uncut form from the entitlement, or serving it once the fragment is gone.
   it('serves the uncut name to the item reader only while it names the item', async () => {
     state.item = item(LONG);
@@ -154,5 +150,90 @@ describe('index-my-data names', () => {
     const bare = uncutArtifactNames('lakehouse', longer, ID).indexName;
     expect(bare.endsWith('-abc123')).toBe(false);
     expect(await isIndexOfOwnSource(bare, 'lakehouse', ID, 'u')).toBe(false);
+  });
+});
+
+describe('index-my-data re-run', () => {
+  const ID = 'abc123-0000';
+  const names = deriveArtifactNames('lakehouse', 'Sales', ID);
+  const DELETES = ['deleteDataSource', 'deleteIndex', 'deleteSkillset', 'deleteIndexer'] as const;
+  const run = async (extra: object = {}) => {
+    const res = await RUN(req({ sourceType: 'lakehouse', itemId: ID, ...extra }), {} as any);
+    return { status: res.status, body: await res.json() };
+  };
+  /** Everything an earlier attempt left behind. */
+  const built = () => {
+    getIndex.mockImplementation(async (n: string) => (n === names.indexName ? {} : null));
+    for (const n of ['getDataSource', 'getSkillset', 'getIndexer']) svc[n].mockImplementation(async () => ({}));
+  };
+  const written = () =>
+    createDataSource.mock.calls.length + svc.createIndex.mock.calls.length
+    + svc.createSkillset.mock.calls.length + svc.createIndexer.mock.calls.length + svc.resetIndexer.mock.calls.length;
+
+  beforeEach(() => {
+    as('user');
+    state.item = { id: ID, workspaceId: 'w', displayName: 'Sales', state: {} };
+    process.env.LOOM_AOAI_EMBED_DEPLOYMENT = 'text-embedding-3-large';
+  });
+
+  // Breaks on: a 409 for a writer who asks to rebuild, a second index create, or no reset and run.
+  it('lets a writer rebuild after a first run that failed', async () => {
+    built();
+    expect(await run()).toMatchObject({ status: 409, body: { code: 'index_exists', canRebuild: true } });
+    expect(written()).toBe(0);
+    expect(await run({ rebuild: true, chunkSize: 900 })).toMatchObject({ status: 200, body: { rebuilt: true } });
+    expect(svc.createIndex).not.toHaveBeenCalled();
+    expect(svc.resetIndexer).toHaveBeenCalledWith(names.indexerName);
+    expect(svc.runIndexer).toHaveBeenCalledWith(names.indexerName);
+  });
+
+  // Breaks on: taking the request's word for it instead of the write-scoped read.
+  it('refuses a reader', async () => {
+    built();
+    state.canWrite = false;
+    expect(await run({ rebuild: true })).toMatchObject({ status: 409, body: { canRebuild: false } });
+    expect(written()).toBe(0);
+  });
+
+  // Breaks on: rolling back objects that were there before the request.
+  it.each(['createSkillset', 'createIndexer', 'runIndexer'])('deletes nothing earlier when %s fails on a rebuild', async (step) => {
+    built();
+    svc[step].mockImplementation(async () => { throw new Error('boom'); });
+    expect(await run({ rebuild: true })).toMatchObject({ status: 502, body: { code: 'orchestration_failed', rolledBack: 0 } });
+    for (const d of DELETES) expect(svc[d]).not.toHaveBeenCalled();
+  });
+
+  // Breaks on: the rollback keeping what this request made, or removing what it found.
+  it('removes only what it created', async () => {
+    svc.getDataSource.mockImplementation(async () => ({}));
+    svc.createIndexer.mockImplementation(async () => { throw new Error('boom'); });
+    expect((await run()).status).toBe(502);
+    expect(svc.deleteIndex).toHaveBeenCalledWith(names.indexName);
+    expect(svc.deleteSkillset).toHaveBeenCalledWith(names.skillsetName);
+    expect(svc.deleteDataSource).not.toHaveBeenCalled();
+  });
+
+  // Breaks on: treating a failed lookup as "not there".
+  it.each(['getIndex', 'getDataSource', 'getSkillset', 'getIndexer'])('writes nothing when %s fails', async (step) => {
+    const fail = async () => { throw new Error('denied'); };
+    if (step === 'getIndex') getIndex.mockImplementation(fail);
+    else svc[step].mockImplementation(fail);
+    expect(await run()).toMatchObject({ status: 502, body: { code: 'index_lookup_failed' } });
+    expect(written()).toBe(0);
+  });
+
+  // Breaks on: adopting, or writing to, a long-name pipeline that another item may own.
+  it('leaves a pipeline it cannot show is this item\'s alone', async () => {
+    const long = 'y'.repeat(120);
+    const shared = uncutArtifactNames('lakehouse', long, ID);
+    state.item = { id: ID, workspaceId: 'w', displayName: long, state: {} };
+    getIndex.mockImplementation(async (n: string) => (n === shared.indexName ? {} : null));
+    expect((await run()).status).toBe(200);
+    const touched = [createDataSource, svc.createSkillset, svc.createIndexer]
+      .map((fn) => (fn.mock.calls[0] as any)[0].name);
+    const mine = deriveArtifactNames('lakehouse', long, ID);
+    expect(touched).toEqual([mine.dataSourceName, mine.skillsetName, mine.indexerName]);
+    expect(svc.createIndex.mock.calls[0][0]).toMatchObject({ name: mine.indexName });
+    expect(mine.indexName).not.toBe(shared.indexName);
   });
 });
