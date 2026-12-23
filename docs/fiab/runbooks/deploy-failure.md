@@ -171,6 +171,25 @@ filter the region and family (for the incident: `usgovvirginia`,
 `standardDDSv5Family`), request a limit above `used + 8`. In Azure Government use
 the Government portal. Then re-run the failed roll.
 
+### A pool run that stays `Queued` (#5946)
+
+Seen 2026-12-23: run `cjat9` stayed `Queued` for 65 minutes while `loombuild2`
+read count 1, `Succeeded`, queue 0. `az acr task cancel-run` was accepted and the
+run stayed listed. A pool build normally starts within 20 seconds.
+
+In `build-fiab-images-acr-tasks.yml` (poll mode) the wait step handles it. After
+10 minutes `Queued` with no `startTime`, on a `Succeeded` pool with no other run
+`Started` or `Running`, confirmed again 60 seconds later, it cancels the run,
+scales the pool to 0 and back (both read back) and submits once more. One bounce
+per job; a second stuck run fails the job. `pool_release` ignores the run ids
+this workflow run cancelled.
+
+The other pool lanes (`full-app-deploy-commercial.yml`, `gov-console-roll.yml`,
+`gov-build-images.yml`) and `submit_mode=legacy` do not do this, and neither their
+release steps nor the reaper know which listed runs were cancelled. By hand:
+cancel the run, `az acr agentpool update -r <acr> -n <pool> --count 0`, read it
+back, set the count again, then submit a new build.
+
 ### When ACR Tasks itself is out of capacity (#5102)
 
 **Backend-capacity signature.** The inventory reads our subscription's
