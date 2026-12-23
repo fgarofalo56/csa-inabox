@@ -78,6 +78,7 @@ interface ProbeRequest {
 const probe: {
   ACCESS_REQUESTS: ProbeRequest[];
   FAMILY_CONTROLS: ProbeRequest[];
+  DOMAIN_REQUESTS: ProbeRequest[];
   accessPath: (q: ProbeRequest, name: string) => string;
 } = await import(/* @vite-ignore */ pathToFileURL(
   join(__dirname, '../../../../../../scripts/ci/role-policy-probe.mjs'),
@@ -145,6 +146,16 @@ describe.each(table(probe.ACCESS_REQUESTS))('%s', (name, q) => {
       expect([r.status, r.body.code, h.calls]).toEqual([403, 'admin_only', []]);
     }
   });
+});
+
+describe('the domain admin key writes', () => {
+  it.each(probe.DOMAIN_REQUESTS.map((q): [string, ProbeRequest] => [JSON.stringify(q.body), q]))(
+    '%s past the role check stops at validation and reaches no client',
+    async (_name, q) => {
+      const r = await invoke(q);
+      expect([r.status, h.calls]).toEqual([400, []]);
+    },
+  );
 });
 
 describe('the admin family controls', () => {
