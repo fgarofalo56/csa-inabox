@@ -194,6 +194,10 @@ export function KnowledgeBasesPanel() {
     setBDialog(true);
   };
 
+  // Saving re-PUTs the whole definition, so a blank form would replace it.
+  const prefillFailed = (why?: string) =>
+    `Could not load the current definition${why ? `: ${why}` : ''}. Saving replaces it with what this form shows.`;
+
   const openEditBase = async (name: string) => {
     setBErr(null); setBEditing(true); setBName(name);
     setBSources([]); setBEffort('default'); setBMode('extractive'); setBModel(''); setBDesc('');
@@ -210,8 +214,10 @@ export function KnowledgeBasesPanel() {
         const dep = kb.models?.[0]?.azureOpenAIParameters?.deploymentId;
         if (dep) setBModel(dep);
         setBDesc(kb.description || '');
+      } else {
+        setBErr(prefillFailed(body?.error));
       }
-    } catch { /* keep the blank prefill; the operator can re-enter */ }
+    } catch (e: any) { setBErr(prefillFailed(e?.message)); }
   };
 
   // Build the AOAI model choice from the picked deployment (or null).
@@ -395,7 +401,7 @@ export function KnowledgeBasesPanel() {
                         <TableRow key={b.name}>
                           <TableCell><Body1Strong>{b.name}</Body1Strong></TableCell>
                           <TableCell><div className={s.chips}>{b.knowledgeSources.map((n) => <Badge key={n} appearance="tint">{n}</Badge>)}</div></TableCell>
-                          <TableCell>{describeKbOutputMode(b.outputMode, false)}</TableCell>
+                          <TableCell>{b.outputMode ? describeKbOutputMode(b.outputMode, false) : 'Shown when you edit'}</TableCell>
                           <TableCell>
                             <Button size="small" appearance="subtle" icon={<Play16Regular />} aria-label={`Test ${b.name}`} onClick={() => { setRBase(b.name); setTab('retrieve'); }} />
                             <Button size="small" appearance="subtle" icon={<Edit16Regular />} aria-label={`Edit ${b.name}`} disabled={busy} onClick={() => openEditBase(b.name)} />

@@ -11,7 +11,7 @@
  */
 import { NextRequest, NextResponse } from 'next/server';
 import {
-  getKnowledgeBase,
+  getKnowledgeBase, KB_PREVIEW_API,
   searchConfigGate, SearchNotDeployedError, SearchDataError,
 } from '@/lib/azure/aisearch-knowledge';
 import { withTenantAdmin } from '@/lib/api/route-toolkit';
@@ -38,7 +38,7 @@ export const GET = withTenantAdmin<{ name: string }>(async (_req: NextRequest, {
   const { name } = params;
   if (!name) return NextResponse.json({ ok: false, error: 'name required' }, { status: 400 });
   try {
-    const knowledgeBase = await getKnowledgeBase(name);
+    const knowledgeBase = await getKnowledgeBase(name, undefined, KB_PREVIEW_API);
     if (!knowledgeBase) return NextResponse.json({ ok: false, error: `knowledge base "${name}" not found` }, { status: 404 });
     return NextResponse.json({ ok: true, knowledgeBase });
   } catch (e: any) { return fail(e); }
