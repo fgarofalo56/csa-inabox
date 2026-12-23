@@ -4,10 +4,13 @@
  *   Returns 503 (Service Unavailable) with a deferred-reason message + the
  *   exact env vars / role to set if the Cosmos Gremlin runtime isn't wired
  *   (no LOOM_COSMOS_GREMLIN_ENDPOINT, or `gremlin` npm package not installed).
+ *
+ * Access: tenant admin. The traversal runs against one deployment-wide database
+ * that no Loom item scopes.
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { withTenantAdmin } from '@/lib/api/route-toolkit';
 import { enforceRateLimit } from '@/lib/azure/rate-limiter';
 import { executeGremlin, GremlinError } from '@/lib/azure/gremlin-client';
 import { gqlToGremlin, TranslationError } from '@/lib/azure/cypher-kql-translator';
@@ -15,9 +18,7 @@ import { gqlToGremlin, TranslationError } from '@/lib/azure/cypher-kql-translato
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withTenantAdmin<{ id: string }>(async (req: NextRequest, { session }) => {
   const limited = await enforceRateLimit(session, 'query');
   if (limited) return limited;
   const body = await req.json().catch(() => ({}));
@@ -46,4 +47,6 @@ export async function POST(req: NextRequest) {
     const status = e instanceof GremlinError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e), deferred: status === 503 }, { status });
   }
-}
+}, {
+  reason: 'Graph traversals run against one shared deployment database and are restricted to tenant admins.',
+});

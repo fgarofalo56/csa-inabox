@@ -68,6 +68,7 @@ import {
   type DocHit,
 } from './docs-corpus-ranker';
 import { currentSourceCommit, isBuildCommit, sameCommit } from './build-stamp';
+import { LOOM_DOCS_INDEX } from './loom-internal-indexes';
 
 // ---------- Types ----------
 
@@ -94,7 +95,7 @@ const credential = new ChainedTokenCredential(
 );
 
 const SEARCH_API = '2024-07-01';
-const INDEX = 'loom-docs';
+const INDEX = LOOM_DOCS_INDEX;
 const COSMOS_CONTAINER_ID = 'help-copilot-corpus';
 
 // ---------- Incremental-index manifest (WS-G / G1 + G2) ----------

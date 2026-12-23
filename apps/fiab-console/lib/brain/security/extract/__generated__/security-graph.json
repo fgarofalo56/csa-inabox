@@ -14598,6 +14598,37 @@
           }
         },
         {
+          "id": "sec:authorizer:apps/fiab-console/app/api/items/cosmos-db/[id]/gremlin/route.ts#POST",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "POST /api/items/cosmos-db/[id]/gremlin",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "POST /api/items/cosmos-db/[id]/gremlin",
+            "params": [
+              "id"
+            ],
+            "resourceScoped": true,
+            "callerNamedResourceInputs": [
+              "id"
+            ],
+            "allowPaths": [
+              {
+                "id": "post:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
+          }
+        },
+        {
           "id": "sec:verdict-call:apps/fiab-console/app/api/items/cosmos-db/[id]/keys/route.ts#GET:withDlzAccess:1",
           "kind": "verdict-call",
           "provenance": "declared",
@@ -14633,6 +14664,87 @@
             "allowlistPremiseTested": false,
             "sinkPrivileged": false,
             "sinkKind": "none"
+          }
+        },
+        {
+          "id": "sec:authorizer:apps/fiab-console/app/api/items/cosmos-db/[id]/metrics/route.ts#GET",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "GET /api/items/cosmos-db/[id]/metrics",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "GET /api/items/cosmos-db/[id]/metrics",
+            "params": [
+              "id"
+            ],
+            "resourceScoped": true,
+            "callerNamedResourceInputs": [
+              "id"
+            ],
+            "allowPaths": [
+              {
+                "id": "get:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": true,
+                "ownsResolver": "loadOwnedItem"
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
+          }
+        },
+        {
+          "id": "sec:verdict-call:apps/fiab-console/app/api/items/cosmos-db/[id]/metrics/route.ts#GET:requireTenantAdmin:2",
+          "kind": "verdict-call",
+          "provenance": "declared",
+          "label": "GET /api/items/cosmos-db/[id]/metrics -> requireTenantAdmin",
+          "facet": {
+            "kind": "verdict-call",
+            "callSite": "GET /api/items/cosmos-db/[id]/metrics:2",
+            "symbol": "requireTenantAdmin",
+            "returnsVerdictUnion": true,
+            "pathsToPrivilegedSink": 0,
+            "pathsConsumingAsRefusal": 0,
+            "consumption": "returned",
+            "allowlisted": false,
+            "allowlistPremiseTested": false,
+            "sinkPrivileged": false,
+            "sinkKind": "none"
+          }
+        },
+        {
+          "id": "sec:authorizer:apps/fiab-console/app/api/items/cosmos-gremlin-graph/[id]/query/route.ts#POST",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "POST /api/items/cosmos-gremlin-graph/[id]/query",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "POST /api/items/cosmos-gremlin-graph/[id]/query",
+            "params": [
+              "id"
+            ],
+            "resourceScoped": true,
+            "callerNamedResourceInputs": [
+              "id"
+            ],
+            "allowPaths": [
+              {
+                "id": "post:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
           }
         },
         {
@@ -16790,6 +16902,192 @@
           "facet": {
             "kind": "authorizer",
             "fnName": "POST /api/items/synapse-serverless-sql-pool/[id]/query",
+            "params": [
+              "id"
+            ],
+            "resourceScoped": true,
+            "callerNamedResourceInputs": [
+              "id"
+            ],
+            "allowPaths": [
+              {
+                "id": "post:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
+          }
+        },
+        {
+          "id": "sec:authorizer:apps/fiab-console/app/api/items/vector-store/[id]/index/route.ts#GET",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "GET /api/items/vector-store/[id]/index",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "GET /api/items/vector-store/[id]/index",
+            "params": [
+              "id"
+            ],
+            "resourceScoped": true,
+            "callerNamedResourceInputs": [
+              "id"
+            ],
+            "allowPaths": [
+              {
+                "id": "get:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
+          }
+        },
+        {
+          "id": "sec:authorizer:apps/fiab-console/app/api/items/vector-store/[id]/index/route.ts#POST",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "POST /api/items/vector-store/[id]/index",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "POST /api/items/vector-store/[id]/index",
+            "params": [
+              "id"
+            ],
+            "resourceScoped": true,
+            "callerNamedResourceInputs": [
+              "id"
+            ],
+            "allowPaths": [
+              {
+                "id": "post:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
+          }
+        },
+        {
+          "id": "sec:authorizer:apps/fiab-console/app/api/items/vector-store/[id]/index/route.ts#PUT",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "PUT /api/items/vector-store/[id]/index",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "PUT /api/items/vector-store/[id]/index",
+            "params": [
+              "id"
+            ],
+            "resourceScoped": true,
+            "callerNamedResourceInputs": [
+              "id"
+            ],
+            "allowPaths": [
+              {
+                "id": "put:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
+          }
+        },
+        {
+          "id": "sec:authorizer:apps/fiab-console/app/api/items/vector-store/[id]/search/route.ts#POST",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "POST /api/items/vector-store/[id]/search",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "POST /api/items/vector-store/[id]/search",
+            "params": [
+              "id"
+            ],
+            "resourceScoped": true,
+            "callerNamedResourceInputs": [
+              "id"
+            ],
+            "allowPaths": [
+              {
+                "id": "post:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
+          }
+        },
+        {
+          "id": "sec:authorizer:apps/fiab-console/app/api/items/vector-store/[id]/sync/route.ts#GET",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "GET /api/items/vector-store/[id]/sync",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "GET /api/items/vector-store/[id]/sync",
+            "params": [
+              "id"
+            ],
+            "resourceScoped": true,
+            "callerNamedResourceInputs": [
+              "id"
+            ],
+            "allowPaths": [
+              {
+                "id": "get:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
+          }
+        },
+        {
+          "id": "sec:authorizer:apps/fiab-console/app/api/items/vector-store/[id]/sync/route.ts#POST",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "POST /api/items/vector-store/[id]/sync",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "POST /api/items/vector-store/[id]/sync",
             "params": [
               "id"
             ],
@@ -51309,6 +51607,13 @@
           "provenance": "declared"
         },
         {
+          "id": "sec-edge:calls:sec:authorizer:apps/fiab-console/app/api/items/cosmos-db/[id]/metrics/route.ts#GET->sec:verdict-call:apps/fiab-console/app/api/items/cosmos-db/[id]/metrics/route.ts#GET:requireTenantAdmin:2",
+          "from": "sec:authorizer:apps/fiab-console/app/api/items/cosmos-db/[id]/metrics/route.ts#GET",
+          "to": "sec:verdict-call:apps/fiab-console/app/api/items/cosmos-db/[id]/metrics/route.ts#GET:requireTenantAdmin:2",
+          "kind": "calls",
+          "provenance": "declared"
+        },
+        {
           "id": "sec-edge:calls:sec:authorizer:apps/fiab-console/app/api/items/databricks-cluster/hygiene/route.ts#GET->sec:verdict-call:apps/fiab-console/app/api/items/databricks-cluster/hygiene/route.ts#GET:requireTenantAdmin:5",
           "from": "sec:authorizer:apps/fiab-console/app/api/items/databricks-cluster/hygiene/route.ts#GET",
           "to": "sec:verdict-call:apps/fiab-console/app/api/items/databricks-cluster/hygiene/route.ts#GET:requireTenantAdmin:5",
@@ -54505,6 +54810,11 @@
           "deployedAs": "loom-console"
         },
         {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/items/cosmos-db/[id]/gremlin/route.ts#POST",
+          "codeModuleId": "code:apps/fiab-console/app/api/items/cosmos-db/[id]/gremlin/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
           "nodeId": "sec:verdict-call:apps/fiab-console/app/api/items/cosmos-db/[id]/keys/route.ts#GET:withDlzAccess:1",
           "codeModuleId": "code:apps/fiab-console/app/api/items/cosmos-db/[id]/keys/route.ts",
           "deployedAs": "loom-console"
@@ -54512,6 +54822,21 @@
         {
           "nodeId": "sec:verdict-call:apps/fiab-console/app/api/items/cosmos-db/[id]/keys/route.ts#POST:withDlzAccess:1",
           "codeModuleId": "code:apps/fiab-console/app/api/items/cosmos-db/[id]/keys/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/items/cosmos-db/[id]/metrics/route.ts#GET",
+          "codeModuleId": "code:apps/fiab-console/app/api/items/cosmos-db/[id]/metrics/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/items/cosmos-db/[id]/metrics/route.ts#GET:requireTenantAdmin:2",
+          "codeModuleId": "code:apps/fiab-console/app/api/items/cosmos-db/[id]/metrics/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/items/cosmos-gremlin-graph/[id]/query/route.ts#POST",
+          "codeModuleId": "code:apps/fiab-console/app/api/items/cosmos-gremlin-graph/[id]/query/route.ts",
           "deployedAs": "loom-console"
         },
         {
@@ -55057,6 +55382,36 @@
         {
           "nodeId": "sec:authorizer:apps/fiab-console/app/api/items/synapse-serverless-sql-pool/[id]/query/route.ts#POST",
           "codeModuleId": "code:apps/fiab-console/app/api/items/synapse-serverless-sql-pool/[id]/query/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/items/vector-store/[id]/index/route.ts#GET",
+          "codeModuleId": "code:apps/fiab-console/app/api/items/vector-store/[id]/index/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/items/vector-store/[id]/index/route.ts#POST",
+          "codeModuleId": "code:apps/fiab-console/app/api/items/vector-store/[id]/index/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/items/vector-store/[id]/index/route.ts#PUT",
+          "codeModuleId": "code:apps/fiab-console/app/api/items/vector-store/[id]/index/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/items/vector-store/[id]/search/route.ts#POST",
+          "codeModuleId": "code:apps/fiab-console/app/api/items/vector-store/[id]/search/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/items/vector-store/[id]/sync/route.ts#GET",
+          "codeModuleId": "code:apps/fiab-console/app/api/items/vector-store/[id]/sync/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/items/vector-store/[id]/sync/route.ts#POST",
+          "codeModuleId": "code:apps/fiab-console/app/api/items/vector-store/[id]/sync/route.ts",
           "deployedAs": "loom-console"
         },
         {

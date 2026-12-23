@@ -65,12 +65,16 @@ function collect() {
 function vectorTool() {
   const t = collect().find((x) => x.name === 'vector_store_retrieve');
   expect(t, 'vector_store_retrieve must be registered').toBeTruthy();
-  return t;
+  // These cases are about retrieval, so they ask as a tenant admin.
+  return { ...t!, handler: (args: any, ctx: any = ADMIN_CTX) => t!.handler(args, ctx) };
 }
 
 let savedConn: string | undefined;
 
+const ADMIN_CTX = { userOid: 'admin-oid', session: { claims: { oid: 'admin-oid' } } };
+
 beforeEach(() => {
+  process.env.LOOM_TENANT_ADMIN_OID = 'admin-oid';
   vi.clearAllMocks();
   savedConn = process.env.LOOM_COSMOS_VCORE_CONNECTION_STRING;
   process.env.LOOM_COSMOS_VCORE_CONNECTION_STRING = CONN;
@@ -307,5 +311,33 @@ describe('vector_store_retrieve — failure classification (R7)', () => {
     expect(driverMsg).not.toBe(clusterMsg);
     expect(/backend failure, not an empty result/.test(driverMsg)).toBe(false);
     expect(/backend failure, not an empty result/.test(clusterMsg)).toBe(true);
+  });
+});
+
+describe('vector_store_retrieve — who is asking', () => {
+  const ask = async (collection: string, userOid?: string) => {
+    process.env.LOOM_COSMOS_VCORE_CONNECTION_STRING = 'mongodb+srv://loom.invalid/?tls=true';
+    const ctx = userOid ? { userOid, session: { claims: { oid: userOid } } } : null;
+    return (await vectorTool().handler({ collection, query: 'q' }, ctx)) as any;
+  };
+
+  // Breaks on: no admin check in the handler (grounded, or an embedding message).
+  it.each([['another user', 'user-oid'], ['nobody', undefined]])('runs nothing for %s', async (_label, oid) => {
+    const out = await ask('docs', oid);
+    expect(out.grounded).toBe(false);
+    expect(out.message).toContain('restricted to tenant admins');
+  });
+
+  // Breaks on: no internal-name check (the search runs).
+  it("refuses Loom's own index names, a tenant admin included", async () => {
+    const out = await ask('loom-items', 'admin-oid');
+    expect(out.grounded).toBe(false);
+    expect(out.message).toContain('CSA Loom builds for itself');
+  });
+
+  // Breaks on: refusing every caller.
+  it('passes a tenant admin through to the search', async () => {
+    const out = await ask('docs', 'admin-oid');
+    expect(out.message ?? '').not.toContain('restricted to tenant admins');
   });
 });

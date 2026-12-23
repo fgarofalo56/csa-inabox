@@ -46,6 +46,9 @@ Zero ❌, zero stub banners. The only non-functional states are honest infra
 gates (rows 11–12), and the full UI surface still renders in both.
 
 ## Backend per control
+Access: tenant admin, for reads and writes. The traversal runs against one
+deployment-wide database that item access cannot scope.
+
 - Run / quick `g.V()` / `addV` / `addE` → `POST /api/items/cosmos-db/[id]/gremlin`
   → `executeGremlin()` (gremlin TinkerPop npm + AAD `ChainedTokenCredential` /
   `LOOM_COSMOS_GREMLIN_KEY`). Returns the raw GraphSON rows.

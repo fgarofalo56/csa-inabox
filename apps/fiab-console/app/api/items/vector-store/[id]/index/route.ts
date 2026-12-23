@@ -23,7 +23,8 @@
  * still renders. Real errors from a wired backend are surfaced verbatim.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { withTenantAdmin } from '@/lib/api/route-toolkit';
+import { VECTOR_STORE_ADMIN_ONLY } from '../../_admin-only';
 import {
   getIndex, upsertIndex, uploadDocuments, buildVectorIndexDefinition,
   FoundryError, NotDeployedError,
@@ -36,6 +37,7 @@ import {
   cosmosVcoreGate, getVcoreVectorIndex, createVcoreVectorIndex, upsertVcoreDocs,
   CosmosVcoreDriverError, CosmosVcoreError,
 } from '@/lib/azure/cosmos-vcore-vector-client';
+import { internalIndexRefusal } from '../../_internal-index';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -71,12 +73,11 @@ function gateResponse(g: { missing: string; hint: string }) {
   return NextResponse.json({ ok: false, deferred: true, error: `${g.missing} not set.`, hint: g.hint }, { status: 503 });
 }
 
-export async function GET(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withTenantAdmin(async (req: NextRequest) => {
   const name = req.nextUrl.searchParams.get('name');
   const backend = backendOf(req.nextUrl.searchParams.get('backend'));
   if (!name) return NextResponse.json({ ok: false, error: 'name query param required' }, { status: 400 });
+  { const own = internalIndexRefusal(name); if (own) return own; }
   try {
     if (backend === 'pgvector') {
       const g = pgVectorGate(); if (g) return gateResponse(g);
@@ -93,11 +94,9 @@ export async function GET(req: NextRequest) {
     if (!def) return NextResponse.json({ ok: true, exists: false, index: null });
     return NextResponse.json({ ok: true, exists: true, index: def });
   } catch (e: any) { return gate(e); }
-}
+}, VECTOR_STORE_ADMIN_ONLY);
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withTenantAdmin(async (req: NextRequest) => {
   const body = await req.json().catch(() => ({}));
   const indexName = String(body?.indexName || '').trim();
   const dim = Number(body?.dim || 0);
@@ -106,6 +105,7 @@ export async function POST(req: NextRequest) {
   const backend = backendOf(body?.backend);
   if (!indexName) return NextResponse.json({ ok: false, error: 'indexName required' }, { status: 400 });
   if (!dim || dim < 1) return NextResponse.json({ ok: false, error: 'dim must be a positive integer' }, { status: 400 });
+  { const own = internalIndexRefusal(indexName); if (own) return own; }
   try {
     if (backend === 'pgvector') {
       const g = pgVectorGate(); if (g) return gateResponse(g);
@@ -125,18 +125,17 @@ export async function POST(req: NextRequest) {
     const created = await upsertIndex(indexName, def);
     return NextResponse.json({ ok: true, index: { name: created?.name || indexName, fields: created?.fields }, definition: def });
   } catch (e: any) { return gate(e); }
-}
+}, VECTOR_STORE_ADMIN_ONLY);
 
 /** PUT = bulk document upload (mergeOrUpload / upsert). body { indexName, documents:[], backend } */
-export async function PUT(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const PUT = withTenantAdmin(async (req: NextRequest) => {
   const body = await req.json().catch(() => ({}));
   const indexName = String(body?.indexName || '').trim();
   const documents = Array.isArray(body?.documents) ? body.documents : null;
   const backend = backendOf(body?.backend);
   if (!indexName) return NextResponse.json({ ok: false, error: 'indexName required' }, { status: 400 });
   if (!documents || documents.length === 0) return NextResponse.json({ ok: false, error: 'documents[] required' }, { status: 400 });
+  { const own = internalIndexRefusal(indexName); if (own) return own; }
   try {
     if (backend === 'pgvector') {
       const g = pgVectorGate(); if (g) return gateResponse(g);
@@ -152,4 +151,4 @@ export async function PUT(req: NextRequest) {
     const r = await uploadDocuments(indexName, documents);
     return NextResponse.json({ ok: true, uploaded: r.uploaded, results: r.results });
   } catch (e: any) { return gate(e); }
-}
+}, VECTOR_STORE_ADMIN_ONLY);

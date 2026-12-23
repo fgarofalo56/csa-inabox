@@ -53,6 +53,7 @@ let listFails = false;
 const realFetch = global.fetch;
 
 beforeEach(() => {
+  data.clearDatabaseNameCache();
   sent = [];
   listFails = false;
   h.session = { claims: { oid: 'admin-oid', groups: [] }, exp: 9_999_999_999 };
@@ -127,7 +128,7 @@ describe('client chokepoints', () => {
     const exported = (m: object) => Object.entries(m)
       .filter(([, v]) => typeof v === 'function' && !/^class\s/.test(String(v)))
       .map(([k]) => k);
-    const dataPure = ['cosmosDataEndpoint', 'buildAadAuthHeader', 'partitionKeyValueFromDoc'];
+    const dataPure = ['cosmosDataEndpoint', 'buildAadAuthHeader', 'partitionKeyValueFromDoc', 'clearDatabaseNameCache'];
     const accountLevel = [
       'cosmosConfigGate', 'cosmosAccountResourceId', 'listSqlDatabases', 'getAccountInfo',
       'accountEndpointFallback', 'listAccountKeys', 'listConnectionStrings', 'regenerateKey',
@@ -176,6 +177,99 @@ describe('client chokepoints', () => {
   });
 });
 
+describe('the reason a settings form is read-only', () => {
+  const get = async (path: string, url: string) => {
+    const req: any = new Request(url);
+    req.nextUrl = new URL(url);
+    const mod = await import(/* @vite-ignore */ path);
+    return (await mod.GET(req, { params: Promise.resolve({}) })).json();
+  };
+  const account = () => get('@/app/api/cosmos/account-management/route', 'http://localhost/x');
+  const container = (db: string) =>
+    get('@/app/api/cosmos/container-settings/route', `http://localhost/x?db=${db}&container=c`);
+
+  // Breaks on: no reason sent (undefined), or a reason sent for every account.
+  it("is sent for Loom's account only", async () => {
+    expect((await account()).readOnlyReason).toContain('managed by the deployment');
+    otherAccount();
+    const other = await account();
+    expect(other.ok).toBe(true);
+    expect(other.readOnlyReason).toBeUndefined();
+  });
+
+  // Breaks on: the account-wide test used here (a reason on "sales" too).
+  it("is sent for Loom's databases only", async () => {
+    expect((await container('control-db')).readOnlyReason).toContain('"control-db"');
+    const sales = await container('sales');
+    expect(sales.ok).toBe(true);
+    expect(sales.readOnlyReason).toBeUndefined();
+  });
+});
+
+describe('the database list cache', () => {
+  const lists = () => sent.filter((r) => r.url.pathname.endsWith('/sqlDatabases')).length;
+  const read = (db = 'sales') => data.queryItems(db, 'c', 'SELECT * FROM c');
+  let now = 0;
+
+  beforeEach(() => {
+    now = 1_000_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+  });
+  afterEach(() => { vi.mocked(Date.now).mockRestore(); LISTED.splice(5); });
+
+  // Breaks on: no cache (2 lists), or a cache that never expires (1 after the last read).
+  it('reads the list once a minute', async () => {
+    await read();
+    now += 59_000;
+    await read();
+    expect(lists()).toBe(1);
+    now += 2_000;
+    await read();
+    expect(lists()).toBe(2);
+  });
+
+  // Breaks on: caching the result only, with no shared in-flight read (5 lists).
+  it('shares one read between concurrent callers', async () => {
+    await Promise.all([read(), read(), read(), read(), read()]);
+    expect(lists()).toBe(1);
+    expect(reached().length).toBe(5);
+  });
+
+  // Breaks on: answering a miss from the cache (the new database is refused).
+  it('reads again for a name the cached list lacks', async () => {
+    await read();
+    LISTED.push('just-made');
+    await read('just-made');
+    expect(lists()).toBe(2);
+    await expect(read('never-made')).rejects.toMatchObject(refused);
+    expect(lists()).toBe(3);
+  });
+
+  // Breaks on: caching a failure (the second read is refused), or the code
+  // `loom_own_store` (which names an owner a failed lookup cannot establish).
+  it('refuses an unreadable list, says so, and keeps nothing', async () => {
+    listFails = true;
+    await expect(read()).rejects.toMatchObject({
+      status: 403,
+      code: 'database_list_unreadable',
+      message: 'The account\'s database list could not be read, so "sales" was not opened.',
+    });
+    expect(reached()).toEqual([]);
+    listFails = false;
+    await read();
+    expect(reached().length).toBe(1);
+  });
+
+  // Breaks on: one cache for every account (1 list).
+  it('keeps one list per account', async () => {
+    await read();
+    vi.stubEnv('LOOM_COSMOS_ACCOUNT', 'acct-second');
+    vi.stubEnv('LOOM_COSMOS_ENDPOINT', 'https://acct-second.documents.azure.com:443/');
+    await read();
+    expect(lists()).toBe(2);
+  });
+});
+
 describe('names that are not the listed name', () => {
   it.each([
     ['a listed name in the shape of a resource id', RID_SHAPED],
@@ -203,7 +297,8 @@ describe('names that are not the listed name', () => {
 
   it('refuses when the database list cannot be read', async () => {
     listFails = true;
-    await expect(DATA_CALLS.queryItems('sales')).rejects.toMatchObject(refused);
+    await expect(DATA_CALLS.queryItems('sales'))
+      .rejects.toMatchObject({ status: 403, code: 'database_list_unreadable' });
     expect(reached()).toEqual([]);
   });
 

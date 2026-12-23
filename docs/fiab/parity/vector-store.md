@@ -94,3 +94,11 @@ required for the data-plane `PUT /indexes`, `POST /docs/index`, and
   `searchEndpointBase(svc)` (no hard-coded `search.windows.net`), so a created
   index, an uploaded document, and a k-NN query all resolve the correct host in
   Commercial **and** Gov boundaries.
+
+## Access
+Vector store actions (read schema, create, add documents, search, Delta sync) are
+tenant-admin only for now, on every backend and in the Copilot tool
+`vector_store_retrieve`. Per-item access is planned. Anyone with access to the
+item can open and save it; the editor shows why the actions are unavailable.
+Index names that CSA Loom builds for itself cannot be used. On pgvector, only
+tables with the vector store's own columns are read or written.

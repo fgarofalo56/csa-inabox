@@ -21,6 +21,7 @@ import {
 } from '@/lib/azure/cosmos-account-client';
 import { withTenantAdmin } from '@/lib/api/route-toolkit';
 import { COSMOS_ADMIN_REFUSAL, gateResponse, errorResponse, readBody, loomStoreWriteRefusal } from '../_shared';
+import { isLoomOwnedDatabase } from '@/lib/azure/loom-own-store';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -35,7 +36,10 @@ export const GET = withTenantAdmin(async (req: NextRequest) => {
     }
     const detail = await getContainer(db, container, { ownStoreRead: true });
     if (!detail) return NextResponse.json({ ok: false, error: `container ${db}/${container} not found` }, { status: 404 });
-    return NextResponse.json({ ok: true, container: detail });
+    const readOnlyReason = isLoomOwnedDatabase(db)
+      ? `"${db}" is a database CSA Loom stores its own data in. Its containers are managed by the deployment.`
+      : undefined;
+    return NextResponse.json({ ok: true, container: detail, readOnlyReason });
   } catch (e) {
     return errorResponse(e);
   }

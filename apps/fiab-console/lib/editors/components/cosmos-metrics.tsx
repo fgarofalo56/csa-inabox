@@ -106,7 +106,7 @@ export function CosmosMetrics({ id, db, container }: CosmosMetricsProps) {
         return;
       }
       if (!j?.ok) {
-        setError(j?.error || `Failed to load metrics (HTTP ${r.status})`);
+        setError(j?.reason || j?.error || `Failed to load metrics (HTTP ${r.status})`);
         return;
       }
       setMetrics(j.metrics || []);

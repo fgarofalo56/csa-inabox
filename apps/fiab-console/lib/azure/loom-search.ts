@@ -24,6 +24,7 @@ import { ChainedTokenCredential, ManagedIdentityCredential, DefaultAzureCredenti
 import { AcaManagedIdentityCredential } from '@/lib/azure/aca-managed-identity';
 import { FoundryError, NotDeployedError } from './foundry-client';
 import { escapeSqlLiteral } from '@/lib/sql/quoting';
+import { LOOM_ITEMS_INDEX } from './loom-internal-indexes';
 
 const credential = new ChainedTokenCredential(
   new AcaManagedIdentityCredential(),
@@ -47,7 +48,7 @@ async function searchToken(): Promise<string> {
 }
 
 const SEARCH_API = '2024-07-01';
-const INDEX = 'loom-items';
+const INDEX = LOOM_ITEMS_INDEX;
 
 export interface LoomDoc {
   id: string;

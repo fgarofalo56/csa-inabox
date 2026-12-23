@@ -13,6 +13,10 @@
  * database/container exactly like the Azure portal "Metrics (classic)" /
  * "Insights" blades. The 429 series uses the StatusCode dimension.
  *
+ * Access: tenant admin when the account is the one CSA Loom stores its own data
+ * in. Otherwise read access to the `[id]` item (any workspace role), or tenant
+ * admin, who reads every item and also opens the navigator before it is saved.
+ *
  * Query params:
  *   db        — database name (optional; omit for account-level aggregate)
  *   container — container name (optional; requires db)
@@ -28,7 +32,11 @@
  *   already grants this) — no new role grant required.
  */
 import { NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { withSession } from '@/lib/api/route-toolkit';
+import { apiNotFound } from '@/lib/api/respond';
+import { requireTenantAdmin } from '@/lib/auth/feature-gate';
+import { loadOwnedItem } from '@/app/api/items/_lib/item-crud';
+import { navigatorUsesLoomAccount } from '@/lib/azure/loom-own-store';
 import { cosmosConfigGate, cosmosAccountResourceId } from '@/lib/azure/cosmos-account-client';
 import { fetchMetrics, type MetricResult } from '@/lib/azure/monitor-client';
 import { escapeSqlLiteral } from '@/lib/sql/quoting';
@@ -56,9 +64,17 @@ function grainFor(timespan: string): { timespan: string; ru: string; coarse: str
 // Escape single quotes in dimension values for the OData $filter literal.
 const odata = (v: string) => escapeSqlLiteral(v);
 
-export async function GET(req: Request, _ctx: { params: { id: string } }) {
-  const s = getSession();
-  if (!s) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+const ITEM_TYPE = 'azure-cosmos-account';
+
+export const GET = withSession<{ id: string }>(async (req, { session, params }) => {
+  const notAdmin = requireTenantAdmin(session, {
+    reason: 'Metrics for the account CSA Loom stores its own data in are restricted to tenant admins.',
+  });
+  if (notAdmin) {
+    if (navigatorUsesLoomAccount()) return notAdmin;
+    const item = await loadOwnedItem(params.id, ITEM_TYPE, session.claims.oid, { allowReadRoles: true, session });
+    if (!item) return apiNotFound();
+  }
 
   const gate = cosmosConfigGate();
   if (gate) {
@@ -137,4 +153,4 @@ export async function GET(req: Request, _ctx: { params: { id: string } }) {
       { status: 502 },
     );
   }
-}
+});

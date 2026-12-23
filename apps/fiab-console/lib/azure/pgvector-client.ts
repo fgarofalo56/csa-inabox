@@ -102,12 +102,13 @@ export async function getPgVectorSchema(table: string): Promise<PgVectorSchema |
   const res = await executePostgresBatch(pgHost(), pgDatabase(), [{
     sql:
       'SELECT a.attname AS column_name, format_type(a.atttypid, a.atttypmod) AS data_type, ' +
-      "  COALESCE((a.attnum = ANY((SELECT conkey FROM pg_constraint " +
-      "    WHERE conrelid = c.oid AND contype = 'p'))), false) AS is_key " +
+      '  EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conrelid = c.oid ' +
+      "    AND k.contype = 'p' AND a.attnum = ANY(k.conkey)) AS is_key " +
       'FROM pg_attribute a ' +
       'JOIN pg_class c ON c.oid = a.attrelid ' +
       'JOIN pg_namespace n ON n.oid = c.relnamespace ' +
-      'WHERE c.relname = $1 AND a.attnum > 0 AND NOT a.attisdropped ' +
+      // to_regclass resolves the name the same way the statements below do.
+      'WHERE c.oid = to_regclass(quote_ident($1)) AND a.attnum > 0 AND NOT a.attisdropped ' +
       'ORDER BY a.attnum',
     params: [t],
   }]);
@@ -127,7 +128,27 @@ export async function getPgVectorSchema(table: string): Promise<PgVectorSchema |
       dimensions: dimMatch ? Number(dimMatch[1]) : undefined,
     };
   });
+  if (!hasVectorStoreShape(fields)) {
+    throw new PostgresError(
+      `Table "${t}" is not a vector store table. A vector store table has exactly the columns ` +
+      `id (text, primary key), content (text), metadata (jsonb) and ${VEC_FIELD} (vector).`,
+      403,
+    );
+  }
   return { name: t, fields };
+}
+
+/** The table createPgVectorIndex makes. Nothing else is read or written here. */
+function hasVectorStoreShape(fields: PgVectorField[]): boolean {
+  const byName = new Map(fields.map((f) => [f.name, f]));
+  const id = byName.get('id');
+  return (
+    fields.length === 4 &&
+    id?.type === 'text' && id.key &&
+    byName.get('content')?.type === 'text' &&
+    byName.get('metadata')?.type === 'jsonb' &&
+    /^vector(\(\d+\))?$/.test(byName.get(VEC_FIELD)?.type ?? '')
+  );
 }
 
 /**
@@ -142,6 +163,7 @@ export async function createPgVectorIndex(opts: {
   algorithm: VectorAlgorithm;
 }): Promise<PgVectorSchema | null> {
   const t = qi(opts.table);
+  await getPgVectorSchema(opts.table); // refuses an existing table of another shape
   const dim = Math.max(1, Math.floor(opts.dim));
   const m = METRIC_MAP[opts.metric] || METRIC_MAP.cosine;
   const stmts = [
@@ -180,6 +202,7 @@ export async function upsertPgVectorDocs(opts: {
     };
   });
   if (stmts.length === 0) return { uploaded: 0, results: [] };
+  await getPgVectorSchema(opts.table);
   await executePostgresBatch(pgHost(), pgDatabase(), stmts);
   return {
     uploaded: stmts.length,
@@ -202,6 +225,7 @@ export async function pgVectorSearch(opts: {
   const sql =
     `SELECT id, content, metadata, (${distExpr}) AS distance, (${m.score(distExpr)}) AS score ` +
     `FROM ${t} ORDER BY ${distExpr} LIMIT ${k}`;
+  await getPgVectorSchema(opts.table);
   const res = await executePostgresBatch(pgHost(), pgDatabase(), [{ sql, params: [vecLit] }]);
   const r0 = res[0];
   const cols = r0?.columns || [];

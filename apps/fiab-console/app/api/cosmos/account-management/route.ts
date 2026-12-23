@@ -37,6 +37,9 @@ import { navigatorUsesLoomAccount } from '@/lib/azure/loom-own-store';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
+const OWN_ACCOUNT_SETTINGS =
+  'This is the account CSA Loom stores its own data in. Its settings are managed by the deployment.';
+
 export const GET = withTenantAdmin(async (_req: NextRequest) => {
   const gated = gateResponse(); if (gated) return gated;
   try {
@@ -47,7 +50,8 @@ export const GET = withTenantAdmin(async (_req: NextRequest) => {
         { status: 404 },
       );
     }
-    return NextResponse.json({ ok: true, management });
+    const readOnlyReason = navigatorUsesLoomAccount() ? OWN_ACCOUNT_SETTINGS : undefined;
+    return NextResponse.json({ ok: true, management, readOnlyReason });
   } catch (e) {
     return errorResponse(e);
   }
@@ -73,7 +77,7 @@ export const PATCH = withTenantAdmin(async (req: NextRequest) => {
       {
         ok: false,
         code: 'loom_own_store',
-        error: 'This is the account CSA Loom stores its own data in. Its settings are managed by the deployment.',
+        error: OWN_ACCOUNT_SETTINGS,
       },
       { status: 403 },
     );

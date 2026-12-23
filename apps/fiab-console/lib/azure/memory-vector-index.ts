@@ -24,6 +24,7 @@ import { embedText } from '@/lib/azure/embeddings-client';
 import { escapeSqlLiteral } from '@/lib/sql/quoting';
 import { embeddingModelDimensions } from '@/lib/azure/vectorizer-consistency';
 import type { MemoryRecord } from '@/lib/copilot/memory-types';
+import { copilotMemoryIndexName } from './loom-internal-indexes';
 
 const SEARCH_API = '2024-07-01';
 
@@ -44,7 +45,7 @@ export function isMemoryVectorConfigured(): boolean {
 }
 
 function indexName(): string {
-  return process.env.LOOM_COPILOT_MEMORY_VEC_INDEX || 'copilot-memory-vec';
+  return copilotMemoryIndexName();
 }
 
 function embedDim(): number {

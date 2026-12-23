@@ -55,8 +55,13 @@ import { fetchWithTimeout } from '@/lib/azure/fetch-with-timeout';
 import { type TokenCredential } from '@azure/identity';
 import { workspaceScopedCredential } from '@/lib/azure/workspace-credential-factory';
 import { getCosmosSuffix } from './cloud-endpoints';
-import { listSqlDatabases } from './cosmos-account-client';
-import { checkLoomStoreTarget, LoomOwnStoreError, type OwnStoreAccess } from './loom-own-store';
+import { cosmosAccountResourceId, listSqlDatabases } from './cosmos-account-client';
+import {
+  checkLoomStoreTarget,
+  DatabaseListUnreadableError,
+  LoomOwnStoreError,
+  type OwnStoreAccess,
+} from './loom-own-store';
 
 /** Cosmos data-plane REST API version (stable). */
 const COSMOS_DATA_API_VERSION = '2018-12-31';
@@ -160,6 +165,40 @@ interface DataResponse {
   continuation: string | null;
 }
 
+const DATABASE_NAMES_TTL_MS = 60_000;
+/** Successful database lists only, keyed by account. A failed read is never kept. */
+const databaseNames = new Map<string, { names: string[]; readAt: number }>();
+const databaseNameReads = new Map<string, Promise<string[]>>();
+
+export function clearDatabaseNameCache(): void {
+  databaseNames.clear();
+  databaseNameReads.clear();
+}
+
+/** One ARM list per account at a time; concurrent callers share it. */
+function readDatabaseNames(account: string): Promise<string[]> {
+  let read = databaseNameReads.get(account);
+  if (!read) {
+    read = listSqlDatabases()
+      .then((dbs) => {
+        const names = dbs.map((d) => d.name);
+        databaseNames.set(account, { names, readAt: Date.now() });
+        return names;
+      })
+      .finally(() => { databaseNameReads.delete(account); });
+    databaseNameReads.set(account, read);
+  }
+  return read;
+}
+
+/** A name the cached list lacks forces a fresh read, so a new database is found. */
+async function accountHasDatabase(db: string): Promise<boolean> {
+  const account = cosmosAccountResourceId();
+  const cached = databaseNames.get(account);
+  if (cached && Date.now() - cached.readAt < DATABASE_NAMES_TTL_MS && cached.names.includes(db)) return true;
+  return (await readDatabaseNames(account)).includes(db);
+}
+
 /**
  * Refuse before any network call. Reads and writes of Loom's own databases are
  * refused unless a navigator route opts a read in. On Loom's account any other
@@ -171,15 +210,15 @@ async function assertDataTarget(
   access: { write: boolean } & OwnStoreAccess,
 ): Promise<void> {
   if (!checkLoomStoreTarget(target, access)) return;
-  let names: string[];
+  let listed: boolean;
   try {
-    names = (await listSqlDatabases()).map((d) => d.name);
+    listed = await accountHasDatabase(target.db);
   } catch {
-    throw new LoomOwnStoreError(
+    throw new DatabaseListUnreadableError(
       `The account's database list could not be read, so "${target.db}" was not opened.`,
     );
   }
-  if (!names.includes(target.db)) {
+  if (!listed) {
     throw new LoomOwnStoreError(`"${target.db}" is not the name of a database on this account.`);
   }
 }

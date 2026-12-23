@@ -15,9 +15,9 @@ verdict is DERIVED, not name-matched — see "How the owner column is decided".
 | --- | ---: |
 | Total routes | 1751 |
 | Public (no session) | 61 |
-| Session-only | 606 |
+| Session-only | 600 |
 | Owner-scoped | 708 |
-| Admin | 376 |
+| Admin | 382 |
 | Unknown (generator fails) | 0 |
 | Gated (backend config) | 507 |
 | Areas | 122 |
@@ -1344,10 +1344,10 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `items/copy-job/[id]/runs/route.ts` | GET | owner-scoped |  | ADF, ARM, Cosmos, Microsoft Graph, Resource Graph |
 | `items/copy-job/[id]/watermark/route.ts` | GET | owner-scoped |  | ARM, Azure SQL, Cosmos, Microsoft Graph |
 | `items/copy-job/route.ts` | GET POST | owner-scoped |  | ADF, ADLS, ADX, AI Search, ARM, Azure SQL, Azure Storage, Compute, Cosmos, Loom service, Microsoft Graph, PostgreSQL, Purview, Resource Graph, Synapse |
-| `items/cosmos-db/[id]/gremlin/route.ts` | POST | session-only | ● | ARM, Cosmos |
+| `items/cosmos-db/[id]/gremlin/route.ts` | POST | admin | ● | ARM, Cosmos |
 | `items/cosmos-db/[id]/keys/route.ts` | GET POST | admin |  | ARM, Cosmos, Microsoft Graph |
-| `items/cosmos-db/[id]/metrics/route.ts` | GET | session-only | ● | ARM, Cosmos |
-| `items/cosmos-gremlin-graph/[id]/query/route.ts` | POST | session-only |  | Cosmos |
+| `items/cosmos-db/[id]/metrics/route.ts` | GET | admin | ● | ARM, Cosmos, Microsoft Graph |
+| `items/cosmos-gremlin-graph/[id]/query/route.ts` | POST | admin |  | Cosmos |
 | `items/cosmos-gremlin-graph/route.ts` | GET POST | owner-scoped |  | ADF, ADLS, ADX, AI Search, ARM, Azure SQL, Azure Storage, Compute, Cosmos, Loom service, Microsoft Graph, PostgreSQL, Purview, Resource Graph, Synapse |
 | `items/cypher-graph/[id]/assist/route.ts` | — | public |  | — |
 | `items/cypher-graph/route.ts` | GET POST | owner-scoped |  | ADF, ADLS, ADX, AI Search, ARM, Azure SQL, Azure Storage, Compute, Cosmos, Loom service, Microsoft Graph, PostgreSQL, Purview, Resource Graph, Synapse |
@@ -1880,9 +1880,9 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `items/user-data-function/endpoints/route.ts` | GET | session-only |  | Cosmos |
 | `items/variable-library/[id]/resolve/route.ts` | POST | owner-scoped |  | ARM, Cosmos, Key Vault, Microsoft Graph |
 | `items/variable-library/[id]/route.ts` | GET PATCH DELETE | owner-scoped |  | AI Search, ARM, Cosmos, Microsoft Graph, Purview |
-| `items/vector-store/[id]/index/route.ts` | GET POST PUT | session-only |  | AI Search, ARM, PostgreSQL |
-| `items/vector-store/[id]/search/route.ts` | POST | session-only | ● | AI Search, AML, ARM, Azure AI Services, Azure OpenAI, PostgreSQL |
-| `items/vector-store/[id]/sync/route.ts` | GET POST | session-only |  | AI Search, AML, ARM, Azure AI Services, Azure OpenAI, Azure SQL, Azure Storage, Cosmos, Managed Identity, Synapse SQL |
+| `items/vector-store/[id]/index/route.ts` | GET POST PUT | admin |  | AI Search, ARM, Cosmos, PostgreSQL |
+| `items/vector-store/[id]/search/route.ts` | POST | admin | ● | AI Search, AML, ARM, Azure AI Services, Azure OpenAI, Cosmos, PostgreSQL |
+| `items/vector-store/[id]/sync/route.ts` | GET POST | admin |  | AI Search, AML, ARM, Azure AI Services, Azure OpenAI, Azure SQL, Azure Storage, Cosmos, Managed Identity, Synapse SQL |
 | `items/vector-store/route.ts` | GET POST | owner-scoped |  | ADF, ADLS, ADX, AI Search, ARM, Azure SQL, Azure Storage, Compute, Cosmos, Loom service, Microsoft Graph, PostgreSQL, Purview, Resource Graph, Synapse |
 | `items/warehouse/[id]/cancel/route.ts` | POST | owner-scoped |  | ARM, Azure SQL, Cosmos, Microsoft Graph |
 | `items/warehouse/[id]/clone/route.ts` | POST | owner-scoped | ● | ADLS, ARM, Azure Monitor, Azure SQL, Azure Storage, Cosmos, Managed Identity, Microsoft Graph, Resource Graph, Synapse, Synapse SQL |
@@ -2480,7 +2480,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 
 ## Authorization resolvers (derived)
 
-222 function(s) across 104 module(s) reach an owner / workspace-ACL
+224 function(s) across 105 module(s) reach an owner / workspace-ACL
 decision. Derived by `scripts/ci/_route-auth-scope.mjs` from the seeds above —
 nothing here is hand-maintained. A change to this list in a diff means the
 authorization surface moved.
@@ -2579,6 +2579,7 @@ authorization surface moved.
 | `apps/fiab-console/lib/copilot/activator-tools.ts` | `buildActivatorTools`, `resolveRuleOwner` |
 | `apps/fiab-console/lib/copilot/dax-tools.ts` | `getModelState`, `handleDescribeModel`, `handleSaveDescriptions` |
 | `apps/fiab-console/lib/copilot/governance-tools.ts` | `resolveVisible` |
+| `apps/fiab-console/lib/copilot/knowledge-tools.ts` | `askerIsTenantAdmin`, `registerKnowledgeTools` |
 | `apps/fiab-console/lib/dataproducts/certification-dq.ts` | `measureCertificationDq`, `resolveEntitledDqTarget` |
 | `apps/fiab-console/lib/dataproducts/contract-gate.ts` | `evaluateContractGate` |
 | `apps/fiab-console/lib/dataproducts/discoverability.ts` | `resolveDiscoveryAccess` |

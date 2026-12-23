@@ -58,6 +58,7 @@ import { CosmosDataExplorer } from '@/lib/components/cosmos/cosmos-data-explorer
 import { CosmosHome } from '@/lib/components/cosmos/cosmos-home';
 import { CosmosConnectPanel } from '@/lib/components/cosmos/cosmos-connect-panel';
 import { GremlinGraphCanvas } from './components/gremlin-graph-canvas';
+import { ReadOnlyNotice, ReadOnlyRegion } from '@/lib/components/cosmos/cosmos-read-only';
 import { CosmosSettingsPanel } from '@/lib/components/cosmos/cosmos-settings-panel';
 import { CosmosContainerWizard } from '@/lib/components/cosmos/cosmos-container-wizard';
 import { CosmosScriptEditor } from '@/lib/components/cosmos/cosmos-script-editor';
@@ -597,6 +598,8 @@ interface MgmtState {
   data: CosmosAccountManagement | null;
   gate: { missing?: string; hint?: string } | null;
   error: string | null;
+  /** Set when the server will refuse every change to this account. */
+  readOnlyReason?: string | null;
 }
 
 /** Shared loader for every account-management panel: real ARM GET + section PATCH. */
@@ -616,7 +619,10 @@ function useAccountManagement() {
         setState({ loading: false, data: null, gate: null, error: j?.error || j?.hint || `Failed to load account (HTTP ${res.status})` });
         return;
       }
-      setState({ loading: false, data: j.management as CosmosAccountManagement, gate: null, error: null });
+      setState({
+        loading: false, data: j.management as CosmosAccountManagement, gate: null, error: null,
+        readOnlyReason: j.readOnlyReason || null,
+      });
     } catch (e) {
       setState({ loading: false, data: null, gate: null, error: (e as Error)?.message || 'Failed to load account' });
     }
@@ -645,7 +651,7 @@ function useAccountManagement() {
   return { ...state, reload: load, patch };
 }
 
-/** Loading / config-gate / error frame shared by the panels (null when ready). */
+/** Loading / config-gate / error frame shared by the panels. */
 function MgmtGate({ loading, gate, error, hasData, onRetry }: {
   loading: boolean; gate: MgmtState['gate']; error: string | null; hasData: boolean; onRetry: () => void;
 }) {
@@ -693,7 +699,8 @@ function normalizeLocations(locs: CosmosAccountLocation[]): CosmosAccountLocatio
 
 function GlobalDistributionPanel() {
   const s = useMgmtStyles();
-  const { loading, data, gate, error, reload, patch } = useAccountManagement();
+  const { loading, data, gate, error, reload, patch, readOnlyReason } = useAccountManagement();
+  const readOnly = !!readOnlyReason;
 
   const [locs, setLocs] = useState<CosmosAccountLocation[]>([]);
   const [newRegion, setNewRegion] = useState<string>('');
@@ -745,8 +752,10 @@ function GlobalDistributionPanel() {
     setReplBusy(false);
   }, [patch, multiWrite, autoFailover]);
 
-  const frame = <MgmtGate loading={loading} gate={gate} error={error} hasData={!!data} onRetry={reload} />;
-  if (frame) return frame;
+  // A JSX element is always truthy, so readiness is tested here, not on the element.
+  if (loading || gate || error || !data) {
+    return <MgmtGate loading={loading} gate={gate} error={error} hasData={!!data} onRetry={reload} />;
+  }
 
   const dirtyRegions = JSON.stringify(normalizeLocations(data!.locations || [])) !== JSON.stringify(locs);
   const dirtyRepl = multiWrite !== data!.enableMultipleWriteLocations || autoFailover !== data!.enableAutomaticFailover;
@@ -764,10 +773,13 @@ function GlobalDistributionPanel() {
         reads. The first region (failover priority 0) is the write region.
       </Body1>
 
+      <ReadOnlyNotice reason={readOnlyReason} />
+
       <Accordion multiple collapsible defaultOpenItems={['regions', 'replication']}>
         <AccordionItem value="regions">
           <AccordionHeader>Regions ({locs.length})</AccordionHeader>
           <AccordionPanel>
+            <ReadOnlyRegion readOnly={readOnly}>
             <div className={s.section}>
               {locs.map((l) => (
                 <div key={l.locationName} className={s.listRow}>
@@ -784,7 +796,7 @@ function GlobalDistributionPanel() {
                     <Button
                       appearance="subtle" icon={<Delete20Regular />}
                       aria-label={`Remove ${l.locationName}`}
-                      disabled={l.failoverPriority === 0}
+                      disabled={readOnly || l.failoverPriority === 0}
                       onClick={() => removeRegion(l.locationName)}
                     />
                   </Tooltip>
@@ -808,23 +820,25 @@ function GlobalDistributionPanel() {
                   checked={newZoneRedundant}
                   onChange={(_, d) => setNewZoneRedundant(d.checked)}
                 />
-                <Button icon={<Add20Regular />} disabled={!newRegion} onClick={addRegion}>Add</Button>
+                <Button icon={<Add20Regular />} disabled={readOnly || !newRegion} onClick={addRegion}>Add</Button>
               </div>
 
               <div className={s.actionRow}>
-                <Button appearance="primary" disabled={regionBusy || !dirtyRegions} onClick={saveRegions}>
+                <Button appearance="primary" disabled={readOnly || regionBusy || !dirtyRegions} onClick={saveRegions}>
                   {regionBusy ? <Spinner size="tiny" label="Saving…" labelPosition="after" /> : 'Save regions'}
                 </Button>
                 {dirtyRegions && <Caption1 className={s.note}>Unsaved region changes.</Caption1>}
               </div>
               {regionMsg && <MessageBar intent={regionMsg.intent}><MessageBarBody>{regionMsg.text}</MessageBarBody></MessageBar>}
             </div>
+            </ReadOnlyRegion>
           </AccordionPanel>
         </AccordionItem>
 
         <AccordionItem value="replication">
           <AccordionHeader>Replication settings</AccordionHeader>
           <AccordionPanel>
+            <ReadOnlyRegion readOnly={readOnly}>
             <div className={s.section}>
               <Switch
                 label="Multi-region writes (write to every region)"
@@ -845,12 +859,13 @@ function GlobalDistributionPanel() {
                 regional outage. Applies to single-write-region accounts.
               </Caption1>
               <div className={s.actionRow}>
-                <Button appearance="primary" disabled={replBusy || !dirtyRepl} onClick={saveReplication}>
+                <Button appearance="primary" disabled={readOnly || replBusy || !dirtyRepl} onClick={saveReplication}>
                   {replBusy ? <Spinner size="tiny" label="Saving…" labelPosition="after" /> : 'Save replication settings'}
                 </Button>
               </div>
               {replMsg && <MessageBar intent={replMsg.intent}><MessageBarBody>{replMsg.text}</MessageBarBody></MessageBar>}
             </div>
+            </ReadOnlyRegion>
           </AccordionPanel>
         </AccordionItem>
       </Accordion>
@@ -872,7 +887,8 @@ function GlobalDistributionPanel() {
 
 function ConsistencyPanel() {
   const s = useMgmtStyles();
-  const { loading, data, gate, error, reload, patch } = useAccountManagement();
+  const { loading, data, gate, error, reload, patch, readOnlyReason } = useAccountManagement();
+  const readOnly = !!readOnlyReason;
 
   const [level, setLevel] = useState<CosmosConsistencyLevel>('Session');
   const [prefix, setPrefix] = useState<string>('100000');
@@ -904,8 +920,10 @@ function ConsistencyPanel() {
     setBusy(false);
   }, [patch, level, prefix, staleSeconds]);
 
-  const frame = <MgmtGate loading={loading} gate={gate} error={error} hasData={!!data} onRetry={reload} />;
-  if (frame) return frame;
+  // A JSX element is always truthy, so readiness is tested here, not on the element.
+  if (loading || gate || error || !data) {
+    return <MgmtGate loading={loading} gate={gate} error={error} hasData={!!data} onRetry={reload} />;
+  }
 
   return (
     <div className={s.root}>
@@ -919,6 +937,9 @@ function ConsistencyPanel() {
         Stronger consistency costs more RU/s and latency; weaker is cheaper and faster.
       </Body1>
 
+      <ReadOnlyNotice reason={readOnlyReason} />
+
+      <ReadOnlyRegion readOnly={readOnly}>
       <RadioGroup value={level} onChange={(_, d) => setLevel(d.value as CosmosConsistencyLevel)}>
         {CONSISTENCY_LEVELS.map((c) => (
           <div key={c.value} className={s.section} style={{ gap: tokens.spacingVerticalXXS }}>
@@ -946,10 +967,11 @@ function ConsistencyPanel() {
       )}
 
       <div className={s.actionRow}>
-        <Button appearance="primary" disabled={busy} onClick={save}>
+        <Button appearance="primary" disabled={readOnly || busy} onClick={save}>
           {busy ? <Spinner size="tiny" label="Saving…" labelPosition="after" /> : 'Save consistency'}
         </Button>
       </div>
+      </ReadOnlyRegion>
       {msg && <MessageBar intent={msg.intent}><MessageBarBody>{msg.text}</MessageBarBody></MessageBar>}
 
       <Divider />
@@ -967,7 +989,8 @@ function ConsistencyPanel() {
 
 function BackupRestorePanel() {
   const s = useMgmtStyles();
-  const { loading, data, gate, error, reload, patch } = useAccountManagement();
+  const { loading, data, gate, error, reload, patch, readOnlyReason } = useAccountManagement();
+  const readOnly = !!readOnlyReason;
 
   const [type, setType] = useState<'Periodic' | 'Continuous'>('Periodic');
   const [intervalMin, setIntervalMin] = useState<string>('240');
@@ -1009,8 +1032,10 @@ function BackupRestorePanel() {
     setBusy(false);
   }, [patch, type, tier, intervalMin, retentionHr, redundancy]);
 
-  const frame = <MgmtGate loading={loading} gate={gate} error={error} hasData={!!data} onRetry={reload} />;
-  if (frame) return frame;
+  // A JSX element is always truthy, so readiness is tested here, not on the element.
+  if (loading || gate || error || !data) {
+    return <MgmtGate loading={loading} gate={gate} error={error} hasData={!!data} onRetry={reload} />;
+  }
 
   return (
     <div className={s.root}>
@@ -1025,6 +1050,9 @@ function BackupRestorePanel() {
         restore (PITR) to any second in the retention window.
       </Body1>
 
+      <ReadOnlyNotice reason={readOnlyReason} />
+
+      <ReadOnlyRegion readOnly={readOnly}>
       <Field label="Backup mode">
         <RadioGroup value={type} onChange={(_, d) => setType(d.value as 'Periodic' | 'Continuous')}>
           <Radio value="Periodic" label="Periodic (scheduled snapshots)" />
@@ -1097,10 +1125,11 @@ function BackupRestorePanel() {
       )}
 
       <div className={s.actionRow}>
-        <Button appearance="primary" disabled={busy || revertBlocked} onClick={save}>
+        <Button appearance="primary" disabled={readOnly || busy || revertBlocked} onClick={save}>
           {busy ? <Spinner size="tiny" label="Saving…" labelPosition="after" /> : 'Save backup policy'}
         </Button>
       </div>
+      </ReadOnlyRegion>
       {msg && <MessageBar intent={msg.intent}><MessageBarBody>{msg.text}</MessageBarBody></MessageBar>}
 
       <Divider />
@@ -1118,7 +1147,8 @@ function BackupRestorePanel() {
 
 function NetworkingPanel() {
   const s = useMgmtStyles();
-  const { loading, data, gate, error, reload, patch } = useAccountManagement();
+  const { loading, data, gate, error, reload, patch, readOnlyReason } = useAccountManagement();
+  const readOnly = !!readOnlyReason;
 
   const [publicAccess, setPublicAccess] = useState(true);
   const [vnetFilter, setVnetFilter] = useState(false);
@@ -1148,8 +1178,10 @@ function NetworkingPanel() {
     setBusy(false);
   }, [patch, publicAccess, vnetFilter, ipRules, vnetRules]);
 
-  const frame = <MgmtGate loading={loading} gate={gate} error={error} hasData={!!data} onRetry={reload} />;
-  if (frame) return frame;
+  // A JSX element is always truthy, so readiness is tested here, not on the element.
+  if (loading || gate || error || !data) {
+    return <MgmtGate loading={loading} gate={gate} error={error} hasData={!!data} onRetry={reload} />;
+  }
 
   const pecs = data!.privateEndpointConnections || [];
 
@@ -1163,10 +1195,13 @@ function NetworkingPanel() {
         </Badge>
       </div>
 
+      <ReadOnlyNotice reason={readOnlyReason} />
+
       <Accordion multiple collapsible defaultOpenItems={['public', 'firewall', 'vnet', 'pe']}>
         <AccordionItem value="public">
           <AccordionHeader>Public network access</AccordionHeader>
           <AccordionPanel>
+            <ReadOnlyRegion readOnly={readOnly}>
             <div className={s.section}>
               <Switch
                 label={publicAccess ? 'Public access enabled' : 'Public access disabled (private endpoints only)'}
@@ -1178,12 +1213,14 @@ function NetworkingPanel() {
                 firewall and VNet rules below apply only while public access is enabled.
               </Caption1>
             </div>
+            </ReadOnlyRegion>
           </AccordionPanel>
         </AccordionItem>
 
         <AccordionItem value="firewall">
           <AccordionHeader>IP firewall ({ipRules.length})</AccordionHeader>
           <AccordionPanel>
+            <ReadOnlyRegion readOnly={readOnly}>
             <div className={s.section}>
               {ipRules.length === 0 && (
                 <Caption1 className={s.note}>
@@ -1201,21 +1238,23 @@ function NetworkingPanel() {
                     />
                   </div>
                   <Tooltip content="Remove IP rule" relationship="label">
-                    <Button appearance="subtle" icon={<Delete20Regular />} aria-label={`Remove IP rule ${i + 1}`}
+                    <Button appearance="subtle" icon={<Delete20Regular />} aria-label={`Remove IP rule ${i + 1}`} disabled={readOnly}
                       onClick={() => setIpRules((prev) => prev.filter((_, j) => j !== i))} />
                   </Tooltip>
                 </div>
               ))}
               <div>
-                <Button icon={<Add20Regular />} onClick={() => setIpRules((prev) => [...prev, ''])}>Add IP rule</Button>
+                <Button disabled={readOnly} icon={<Add20Regular />} onClick={() => setIpRules((prev) => [...prev, ''])}>Add IP rule</Button>
               </div>
             </div>
+            </ReadOnlyRegion>
           </AccordionPanel>
         </AccordionItem>
 
         <AccordionItem value="vnet">
           <AccordionHeader>Virtual network rules ({vnetRules.length})</AccordionHeader>
           <AccordionPanel>
+            <ReadOnlyRegion readOnly={readOnly}>
             <div className={s.section}>
               <Switch
                 label="Enable virtual-network filter"
@@ -1234,13 +1273,13 @@ function NetworkingPanel() {
                     />
                   </div>
                   <Tooltip content="Remove VNet rule" relationship="label">
-                    <Button appearance="subtle" icon={<Delete20Regular />} aria-label={`Remove VNet rule ${i + 1}`}
+                    <Button appearance="subtle" icon={<Delete20Regular />} aria-label={`Remove VNet rule ${i + 1}`} disabled={readOnly}
                       onClick={() => setVnetRules((prev) => prev.filter((_, j) => j !== i))} />
                   </Tooltip>
                 </div>
               ))}
               <div>
-                <Button icon={<Add20Regular />} onClick={() => setVnetRules((prev) => [...prev, { id: '' }])}>Add subnet</Button>
+                <Button disabled={readOnly} icon={<Add20Regular />} onClick={() => setVnetRules((prev) => [...prev, { id: '' }])}>Add subnet</Button>
               </div>
               <Caption1 className={s.note}>
                 Each rule is a subnet resource id. The subnet must have the
@@ -1248,6 +1287,7 @@ function NetworkingPanel() {
                 filter and let ARM add it.
               </Caption1>
             </div>
+            </ReadOnlyRegion>
           </AccordionPanel>
         </AccordionItem>
 
@@ -1288,7 +1328,7 @@ function NetworkingPanel() {
       </Accordion>
 
       <div className={s.actionRow}>
-        <Button appearance="primary" disabled={busy} onClick={save}>
+        <Button appearance="primary" disabled={readOnly || busy} onClick={save}>
           {busy ? <Spinner size="tiny" label="Saving…" labelPosition="after" /> : 'Save networking'}
         </Button>
       </div>
