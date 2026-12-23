@@ -26,9 +26,10 @@ const OPEN_TO_WORLD = { name: 'AllowAll', startIpAddress: '0.0.0.0', endIpAddres
 const getSessionMock = vi.fn(() => ({ claims: { oid: OID, upn: 'owner@loom.test', tid: 'tid-1' }, exp: Date.now() / 1000 + 3600 }) as any);
 vi.mock('@/lib/auth/session', () => ({ getSession: () => getSessionMock() }));
 
+const PG1_ID = `/subscriptions/${GOVERNED}/resourceGroups/rg/providers/Microsoft.DBforPostgreSQL/flexibleServers/pg1`;
 const OWNED_ITEM = {
   id: 'item1', workspaceId: 'ws1', itemType: 'postgres-flexible-server',
-  displayName: 'Mine', state: { connection: { family: 'postgres', server: 'pg1' } },
+  displayName: 'Mine', state: { connection: { family: 'postgres', server: 'pg1' }, postgresBinding: { connected: { server: 'pg1', id: PG1_ID } } },
 } as any;
 const loadOwnedItemMock = vi.fn(async () => OWNED_ITEM);
 vi.mock('@/app/api/items/_lib/item-crud', () => ({
@@ -47,6 +48,7 @@ vi.mock('@/lib/azure/postgres-flex-client', () => ({
   listFirewallRules: (...a: any[]) => listFirewallRulesMock(...a),
   upsertFirewallRule: (...a: any[]) => upsertFirewallRuleMock(...a),
   deleteFirewallRule: (...a: any[]) => deleteFirewallRuleMock(...a),
+  getServer: async (id: string) => ({ id, name: 'pg1' }),
   PostgresError,
 }));
 
@@ -148,7 +150,7 @@ describe('POST .../postgres-flexible-server/[id]/firewall — network exposure a
     const { POST } = await import('../route');
     const r = await POST(postReq({ server: 'pg1', name: 'office', startIpAddress: '10.1.2.3', endIpAddress: '10.1.2.9' }), PARAMS);
     expect(r.status).toBe(200);
-    expect(upsertFirewallRuleMock).toHaveBeenCalledWith('pg1', {
+    expect(upsertFirewallRuleMock).toHaveBeenCalledWith(PG1_ID, {
       name: 'office', startIpAddress: '10.1.2.3', endIpAddress: '10.1.2.9',
     });
   });
@@ -167,7 +169,7 @@ describe('POST .../postgres-flexible-server/[id]/firewall — network exposure a
     const { POST } = await import('../route');
     const r = await POST(postReq({ server: governedId, ...OPEN_TO_WORLD }), PARAMS);
     expect(r.status).toBe(200);
-    expect(upsertFirewallRuleMock.mock.calls[0][0]).toBe('pg1');
+    expect(upsertFirewallRuleMock.mock.calls[0][0]).toBe(PG1_ID);
   });
 });
 
@@ -193,7 +195,7 @@ describe('GET .../postgres-flexible-server/[id]/firewall', () => {
     const { GET } = await import('../route');
     const r = await GET(getReq(), PARAMS);
     expect(r.status).toBe(200);
-    expect(listFirewallRulesMock).toHaveBeenCalledWith('pg1');
+    expect(listFirewallRulesMock).toHaveBeenCalledWith(PG1_ID);
     const opts = loadOwnedItemMock.mock.calls.at(-1)?.[3] as { allowReadRoles?: boolean } | undefined;
     expect(opts?.allowReadRoles).toBe(true);
   });
@@ -204,7 +206,7 @@ describe('GET .../postgres-flexible-server/[id]/firewall', () => {
     const { GET } = await import('../route');
     const r = await GET(getReq(`?server=${encodeURIComponent(governedId)}`), PARAMS);
     expect(r.status).toBe(200);
-    expect(listFirewallRulesMock.mock.calls[0][0]).toBe('pg1');
+    expect(listFirewallRulesMock.mock.calls[0][0]).toBe(PG1_ID);
   });
 });
 
@@ -237,7 +239,7 @@ describe('DELETE .../postgres-flexible-server/[id]/firewall', () => {
     const { DELETE } = await import('../route');
     const r = await DELETE(delReq('?server=pg1&rule=r1'), PARAMS);
     expect(r.status).toBe(200);
-    expect(deleteFirewallRuleMock).toHaveBeenCalledWith('pg1', 'r1');
+    expect(deleteFirewallRuleMock).toHaveBeenCalledWith(PG1_ID, 'r1');
   });
 
   it('still requires the rule name it owns', async () => {
@@ -253,6 +255,6 @@ describe('DELETE .../postgres-flexible-server/[id]/firewall', () => {
     const { DELETE } = await import('../route');
     const r = await DELETE(delReq(`?server=${encodeURIComponent(governedId)}&rule=r1`), PARAMS);
     expect(r.status).toBe(200);
-    expect(deleteFirewallRuleMock.mock.calls[0][0]).toBe('pg1');
+    expect(deleteFirewallRuleMock.mock.calls[0][0]).toBe(PG1_ID);
   });
 });

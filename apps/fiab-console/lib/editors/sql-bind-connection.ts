@@ -14,6 +14,8 @@
  * security-critical binding step is independently unit-testable.
  */
 
+import { withServerReason } from '@/lib/components/ai-search/server-reason';
+
 /** A stable identity for one server/database selection, used to bind at most once. */
 export function connectionKey(family: string, server: string, database: string): string {
   return `${family}|${server}|${database}`;
@@ -59,5 +61,5 @@ export async function bindItemConnection(opts: {
   }).catch(() => null);
 
   if (res?.ok) return { ok: true, key };
-  return { ok: false, error: res?.error || 'could not bind the connection to this item' };
+  return { ok: false, error: withServerReason(res)?.error || 'could not bind the connection to this item' };
 }
