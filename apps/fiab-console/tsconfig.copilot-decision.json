@@ -36,6 +36,7 @@
   "compilerOptions": { "noEmit": true, "incremental": false, "plugins": [] },
   "include": [
     "next-env.d.ts",
+    "types/mssql.d.ts",
     "e2e/_lib/copilot-verdict.ts",
     "e2e/copilot.uat.ts",
     "e2e/help-copilot.uat.ts",
