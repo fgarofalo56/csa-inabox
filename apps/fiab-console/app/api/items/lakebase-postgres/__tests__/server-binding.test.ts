@@ -11,13 +11,16 @@ vi.mock('@/lib/auth/session', () => ({ getSession: vi.fn(() => session) }));
 
 const h = vi.hoisted(() => ({
   item: null as any,
+  access: 'write' as 'write' | 'read' | 'none',
   saved: [] as any[],
   servers: {} as Record<string, any>,
   execQuery: vi.fn(async (..._a: any[]) => ({ columns: [], rows: [], rowCount: 0, executionMs: 1 })),
   createServer: vi.fn(async (..._a: any[]) => ({ ok: true, id: '' })),
 }));
 vi.mock('@/lib/auth/item-access', () => ({
-  resolveItemAccessByOid: vi.fn(async () => ({ item: h.item, role: 'Contributor', canWrite: true })),
+  resolveItemAccessByOid: vi.fn(async () => (h.access === 'none' ? null : {
+    item: h.item, role: 'Contributor', canWrite: h.access === 'write',
+  })),
 }));
 vi.mock('@/lib/azure/cosmos-client', () => ({
   itemsContainer: vi.fn(async () => ({
@@ -66,6 +69,7 @@ beforeEach(() => {
   process.env.LOOM_POSTGRES_HOST = 'deploy-pg.postgres.database.azure.com';
   process.env.LOOM_WEAVE_PG_FQDN = 'weave-pg.postgres.database.azure.com';
   h.saved.length = 0;
+  h.access = 'write';
   h.servers = { mine: rec('mine'), theirs: rec('theirs'), 'deploy-pg': rec('deploy-pg'), 'weave-pg': rec('weave-pg'),
     'deploy-copy': { ...rec('deploy-copy'), sourceServerResourceId: idOf('deploy-pg') } };
   h.item = {
@@ -203,5 +207,26 @@ describe('provision', () => {
     });
     expect((await PROVISION(req('POST', spec('fresh')), params)).status).toBe(202);
     expect(h.saved[0].state.lakebase.provisionedServerIds).toEqual([idOf('fresh'), idOf('mine')]);
+  });
+});
+
+// The admin rules apply on top of item access, for a tenant admin too. Each
+// breaks if a route stops resolving the item with write access.
+describe('item access comes first', () => {
+  const routes = [
+    ['bind', () => bind('mine')],
+    ['replica', () => REPLICA(req('POST', { newServerName: 'fresh' }), params)],
+    ['branch', () => BRANCH(req('POST', { newServerName: 'fresh' }), params)],
+  ] as const;
+
+  it.each(routes)('%s: 404 with no access, 403 read-only', async (_label, call) => {
+    process.env.LOOM_TENANT_ADMIN_OID = 'writer-1';
+    h.access = 'none';
+    expect((await call()).status).toBe(404);
+    h.access = 'read';
+    const res = await call();
+    expect(res.status).toBe(403);
+    expect((await res.json()).code).toBe('forbidden');
+    expect(h.saved).toHaveLength(0);
   });
 });

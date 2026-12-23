@@ -42,7 +42,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
   try { body = await req.json(); } catch { return apiError('Invalid JSON', 400, { code: 'bad_json' }); }
   const newServerName = String(body?.newServerName || '').trim();
   if (!newServerName) return apiError('newServerName required', 400);
-  const refusal = copyRefusal(r.session, bound.server);
+  const refusal = copyRefusal(r.session, r, bound.server);
   if (refusal) return apiError(refusal, 403, { code: 'admin_only' });
 
   try {

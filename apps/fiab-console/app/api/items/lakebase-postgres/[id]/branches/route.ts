@@ -41,7 +41,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
 
   const newServerName = String(body?.newServerName || '').trim();
   if (!newServerName) return apiError('newServerName required', 400);
-  const refusal = copyRefusal(session, bound.server);
+  const refusal = copyRefusal(session, r, bound.server);
   if (refusal) return apiError(refusal, 403, { code: 'admin_only' });
 
   // Resolve the point-in-time: an explicit value, a saved snapshot, or now.

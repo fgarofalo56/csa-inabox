@@ -71,7 +71,7 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
       if (!name) return apiError('server name required', 400);
       const srv = await admitItemPostgresServer(name, { lakebaseItem: true });
       const own = [...(state.provisionedServerIds || []), ...(state.branches || []).map((b) => b.serverId), state.server?.id];
-      const refusal = bindRefusal(session, own, srv);
+      const refusal = bindRefusal(session, r, own, srv);
       if (refusal) return apiError(refusal, 403, { code: 'admin_only' });
       const updated = await saveLakebase(item, {
         server: { name: srv.name, id: srv.id, fqdn: srv.fqdn, resourceGroup: srv.resourceGroup, location: srv.location },

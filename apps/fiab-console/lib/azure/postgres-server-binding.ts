@@ -7,6 +7,7 @@ import { isPlatformPostgres, platformPostgresKind, PLATFORM_SERVER_REFUSAL } fro
 import { sqlAuthorizedSubscriptions } from './loom-subscriptions';
 import { isTenantAdmin } from '@/lib/auth/feature-gate';
 import type { SessionPayload } from '@/lib/auth/session';
+import type { ItemAccess } from '@/lib/auth/item-access';
 
 const SERVER_ID_RE =
   /^\/subscriptions\/([^/]+)\/resourceGroups\/([\w.()-]+)\/providers\/Microsoft\.DBforPostgreSQL\/flexibleServers\/([A-Za-z0-9-]{1,63})$/i;
@@ -105,16 +106,20 @@ export async function admitBoundLakebaseServer(state: {
   return { server, deployed };
 }
 
+const READ_ONLY = 'Read-only access';
+
 /**
- * Why this session may not bind `server`, or `null` when it may. An item's
- * writers may bind a server in `ownIds` (created by, or already bound to, the
+ * Why this session may not bind `server`, or `null` when it may. `access` is the
+ * caller's resolved access to the item. An item's writers may bind a server in `ownIds` (created by, or already bound to, the
  * item); any other server is a tenant admin's choice to make.
  */
 export function bindRefusal(
   session: SessionPayload,
+  access: Pick<ItemAccess, 'canWrite'>,
   ownIds: ReadonlyArray<string | undefined>,
   server: PostgresFlexServer,
 ): string | null {
+  if (!access.canWrite) return READ_ONLY;
   if (isTenantAdmin(session)) return null;
   if (platformPostgresKind(server) === 'lakebase') return ADMIN_REBIND_MESSAGE;
   if (ownIds.some((o) => o && serverIdKey(o) === serverIdKey(server.id))) return null;
@@ -126,7 +131,12 @@ export function bindRefusal(
  * A copy (branch or replica) of the deployment's Lakebase server carries its
  * data, so creating one is a tenant admin's action.
  */
-export function copyRefusal(session: SessionPayload, source: PostgresFlexServer): string | null {
+export function copyRefusal(
+  session: SessionPayload,
+  access: Pick<ItemAccess, 'canWrite'>,
+  source: PostgresFlexServer,
+): string | null {
+  if (!access.canWrite) return READ_ONLY;
   if (platformPostgresKind(source) !== 'lakebase' || isTenantAdmin(session)) return null;
   return "Branches and replicas of the deployment's own Lakebase server need a tenant admin.";
 }
