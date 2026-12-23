@@ -12,9 +12,10 @@ import { apiNotFound } from '@/lib/api/respond';
 import { sqlTargetRefused } from '@/lib/api/sql-refusal';
 import { requireTenantAdmin } from '@/lib/auth/feature-gate';
 import type { SessionPayload } from '@/lib/auth/session';
-import { resolveSqlAuth } from '@/lib/azure/connection-auth';
+import { resolvePgAuthDescribed, resolveSqlAuth } from '@/lib/azure/connection-auth';
 import { loadConnection } from '@/lib/azure/connections-store';
 import type { SqlExplicitAuth } from '@/lib/azure/azure-sql-client';
+import type { PgExplicitAuth } from '@/lib/azure/postgres-flex-client';
 import {
   SQL_CONNECT_ADMIN_ONLY,
   connectionNeedsAdmin,
@@ -51,5 +52,25 @@ export async function sqlSourceAccess(
     refusal = await refuseItemSqlTarget(connected, src.server, src.database);
   }
   const denied = refusal ? requireTenantAdmin(session, SQL_CONNECT_ADMIN_ONLY) : null;
+  return denied ? { denied } : {};
+}
+
+export const POSTGRES_SOURCE_ADMIN_ONLY = {
+  reason:
+    'Listing the tables of a PostgreSQL database with the Loom identity needs a tenant admin. '
+    + 'Use a connection with its own username and password, or type the tables as schema.table.',
+};
+
+/**
+ * The same rule for a PostgreSQL source. A mirror or connector has no record of
+ * PostgreSQL servers, so without a login of its own it needs a tenant admin.
+ */
+export async function postgresSourceAccess(
+  session: SessionPayload,
+  connectionId?: string,
+): Promise<{ denied: NextResponse; auth?: undefined } | { denied?: undefined; auth?: PgExplicitAuth }> {
+  const { auth } = await resolvePgAuthDescribed(session.claims.oid, connectionId);
+  if (auth) return { auth };
+  const denied = requireTenantAdmin(session, POSTGRES_SOURCE_ADMIN_ONLY);
   return denied ? { denied } : {};
 }

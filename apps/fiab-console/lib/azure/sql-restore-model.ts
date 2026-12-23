@@ -59,6 +59,18 @@ function lowerSet(names?: string[]): Set<string> {
   return new Set((names || []).map((n) => n.trim().toLowerCase()).filter(Boolean));
 }
 
+/** What is wrong with the name of the new database, for any restore source; `''` when nothing is. */
+export function restoreTargetNameError(targetDatabase: string): string {
+  const target = targetDatabase.trim();
+  if (!target) return 'Enter a name for the restored database.';
+  if (target.length > SQL_DB_NAME_MAX) return `Database name must be ${SQL_DB_NAME_MAX} characters or fewer.`;
+  if (INVALID_DB_NAME_CHARS.test(target) || target.includes('\\')) {
+    return 'Database name contains characters Azure SQL does not allow (< > * % & : \\ / ? " |).';
+  }
+  // Also refuses `.` and `..`, which a URL path resolves instead of naming.
+  return /[ .]$/.test(target) ? 'Database name cannot end with a space or period.' : '';
+}
+
 /**
  * Validate a restore request against the real ARM window + naming rules.
  * Returns the FIRST failing reason so the UI can show a single precise message.
@@ -66,16 +78,8 @@ function lowerSet(names?: string[]): Set<string> {
  */
 export function validateRestoreRequest(input: RestoreValidationInput): RestoreValidation {
   const target = (input.targetDatabase || '').trim();
-  if (!target) return { ok: false, error: 'Enter a name for the restored database.' };
-  if (target.length > SQL_DB_NAME_MAX) {
-    return { ok: false, error: `Database name must be ${SQL_DB_NAME_MAX} characters or fewer.` };
-  }
-  if (INVALID_DB_NAME_CHARS.test(target)) {
-    return { ok: false, error: 'Database name contains characters Azure SQL does not allow (< > * % & : \\ / ? " |).' };
-  }
-  if (/[ .]$/.test(target)) {
-    return { ok: false, error: 'Database name cannot end with a space or period.' };
-  }
+  const nameError = restoreTargetNameError(target);
+  if (nameError) return { ok: false, error: nameError };
   const existing = lowerSet(input.existingNames);
   if (existing.has(target.toLowerCase())) {
     return { ok: false, error: `A database named "${target}" already exists on this server. Point-in-time restore creates a NEW database — choose a different name.` };

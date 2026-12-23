@@ -16,7 +16,7 @@
 import type { NextRequest } from 'next/server';
 import { apiOk, apiError, apiServerError } from '@/lib/api/respond';
 import { withSession } from '@/lib/api/route-toolkit';
-import { sqlSourceAccess } from '@/app/api/items/_lib/sql-source-access';
+import { postgresSourceAccess, sqlSourceAccess } from '@/app/api/items/_lib/sql-source-access';
 import { denyWorkspaceEdit, sqlPolicyResponse } from '@/lib/api/sql-refusal';
 import { cdcSource } from '@/lib/cdc/connector-plane';
 import { listTablesWithAuth } from '@/lib/azure/sql-objects-client';
@@ -36,17 +36,19 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
   const denied = await denyWorkspaceEdit(session, req.nextUrl.searchParams.get('workspaceId'));
   if (denied) return denied;
 
+  const connectionId = typeof body?.connectionId === 'string' ? body.connectionId.trim() || undefined : undefined;
   try {
     let tables: Array<{ schema: string; table: string }> = [];
     if (MIRROR_SQL_FAMILY.has(sourceType)) {
       if (!server) return apiError('server is required for SQL sources', 400);
-      const connectionId = typeof body?.connectionId === 'string' ? body.connectionId.trim() || undefined : undefined;
       const access = await sqlSourceAccess(session, { server, database, connectionId, itemType: 'cdc-connector' });
       if (access.denied) return access.denied;
       tables = (await listTablesWithAuth(server, database, access.auth)).map((t) => ({ schema: t.schema, table: t.name }));
     } else if (MIRROR_PG_FAMILY.has(sourceType)) {
       if (!server) return apiError('server is required for PostgreSQL', 400);
-      tables = await listPostgresTables(server, database);
+      const access = await postgresSourceAccess(session, connectionId);
+      if (access.denied) return access.denied;
+      tables = await listPostgresTables(server, database, access.auth);
     } else {
       return apiOk({
         gate: true,

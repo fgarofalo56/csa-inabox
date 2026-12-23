@@ -123,7 +123,7 @@ import { withSession } from '@/lib/api/route-toolkit';
 import { apiNotFound } from '@/lib/api/respond';
 import { SQL_EDITOR_ITEM_TYPES, loadOwnedSqlItem } from '@/app/api/items/_lib/sql-server-scope';
 import { requireTenantAdmin } from '@/lib/auth/feature-gate';
-import { PROVISION_TAG, readPostgresBinding, savePostgresBinding } from '@/lib/azure/postgres-connection-record';
+import { PROVISION_TAG, savePostgresBinding } from '@/lib/azure/postgres-connection-record';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -484,11 +484,8 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
     try {
       // Read again: the create took long enough for the item to have changed.
       const fresh = (await loadOwnedSqlItem(itemId, session, SQL_EDITOR_ITEM_TYPES)) || item;
-      const provisioned = [
-        ...(readPostgresBinding(fresh).provisioned || []),
-        { id: result.id, name, provisionId, at: new Date().toISOString() },
-      ];
-      await savePostgresBinding(fresh, { provisioned });
+      const added = { id: result.id, name, provisionId, at: new Date().toISOString() };
+      await savePostgresBinding(fresh, (b) => ({ ...b, provisioned: [...(b.provisioned || []), added] }));
     } catch (e: any) {
       recordWarning =
         `The server was created, but the item could not record it (${e?.message || String(e)}). ` +

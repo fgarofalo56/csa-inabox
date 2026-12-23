@@ -26,6 +26,7 @@ import {
 } from '@/lib/azure/fabric-client';
 import type { Workspace } from '@/lib/types/workspace';
 import { apiError } from '@/lib/api/respond';
+import { fabricWorkspaceTarget } from '@/lib/auth/fabric-workspace-target';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -50,12 +51,6 @@ async function loadWs(id: string, tenantId: string): Promise<Workspace | null> {
   } catch (e: any) { if (e?.code === 404) return null; throw e; }
 }
 
-function fabricWsIdOf(ws: Workspace | null): string | null {
-  if (!ws) return null;
-  const cap: any = (ws as any).capacity;
-  return cap?.fabricWorkspaceId || cap?.id || null;
-}
-
 export async function GET(req: NextRequest) {
   const s = getSession();
   if (!s) return err('unauthenticated', 401);
@@ -67,7 +62,8 @@ export async function GET(req: NextRequest) {
     try {
       const ws = await loadWs(workspaceId, s.claims.oid);
       if (!ws) return err('workspace not found', 404);
-      const fabricWs = fabricWsIdOf(ws);
+      const { id: fabricWs, denied } = fabricWorkspaceTarget(s, ws);
+      if (denied) return denied;
       if (fabricWs) {
         const value = await listFabricSqlDatabases(fabricWs);
         return NextResponse.json({
@@ -115,7 +111,8 @@ export async function POST(req: NextRequest) {
     try {
       const ws = await loadWs(workspaceId, s.claims.oid);
       if (!ws) return err('workspace not found', 404);
-      const fabricWs = fabricWsIdOf(ws);
+      const { id: fabricWs, denied } = fabricWorkspaceTarget(s, ws);
+      if (denied) return denied;
       if (fabricWs) {
         const created = await createFabricSqlDatabase(fabricWs, {
           displayName,

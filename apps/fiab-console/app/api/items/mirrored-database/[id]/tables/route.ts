@@ -32,6 +32,7 @@ import { withSession } from '@/lib/api/route-toolkit';
 import { MIRROR_SQL_FAMILY, MIRROR_PG_FAMILY, MIRROR_COSMOS_FAMILY, MIRROR_ADF_COPY_FAMILY } from '@/lib/azure/mirror-engine';
 import { listSnowflakeTables } from '@/lib/azure/snowflake-adf';
 import { denyItemSqlTarget } from '@/lib/api/sql-refusal';
+import { postgresSourceAccess } from '@/app/api/items/_lib/sql-source-access';
 import { ownStoreResponse } from '@/lib/api/loom-own-store-response';
 
 export const runtime = 'nodejs';
@@ -84,7 +85,9 @@ export const GET = withSession<{ id: string }>(async (req: NextRequest, { sessio
       tables = (await listTablesWithAuth(server, database, auth)).map((t) => ({ schema: t.schema, table: t.name }));
     } else if (MIRROR_PG_FAMILY.has(sourceType)) {
       if (!server) return apiError('this mirror has no source server set; edit the mirror first', 400);
-      tables = await listPostgresTables(server, database);
+      const access = await postgresSourceAccess(s, connectionId);
+      if (access.denied) return access.denied;
+      tables = await listPostgresTables(server, database, access.auth);
     } else if (MIRROR_COSMOS_FAMILY.has(sourceType)) {
       tables = (await listContainers(database)).map((c: any) => ({ schema: 'cosmos', table: c.name || c.id }));
     } else if (MIRROR_ADF_COPY_FAMILY.has(sourceType)) {

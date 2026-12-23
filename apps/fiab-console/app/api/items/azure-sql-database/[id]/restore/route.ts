@@ -73,7 +73,7 @@ import {
 } from '@/lib/azure/sql-connection-record';
 import { SQL_PROVISION_TAG } from '@/lib/azure/sql-database-identity';
 import { PLATFORM_DATABASE_REFUSAL, isPlatformSqlDatabase } from '@/lib/azure/sql-host-policy';
-import { validateRestoreRequest } from '@/lib/azure/sql-restore-model';
+import { restoreTargetNameError, validateRestoreRequest } from '@/lib/azure/sql-restore-model';
 import {
   withBoundSqlServer,
   admitBoundServerChild,
@@ -195,7 +195,8 @@ export const POST = withBoundSqlServer(
       });
       // Only enforce the window bound for a LIVE source (dropped restores skip it).
       if (sourceDatabase && !v.ok) return apiError(v.error || 'invalid restore request', 400);
-      if (!sourceDatabase && !targetDatabase) return apiError('targetDatabase is required', 400);
+      const nameError = restoreTargetNameError(targetDatabase);
+      if (nameError) return apiError(nameError, 400);
 
       if (isPlatformSqlDatabase(server, targetDatabase)) {
         return apiError(PLATFORM_DATABASE_REFUSAL, 403, { code: 'platform_database' });

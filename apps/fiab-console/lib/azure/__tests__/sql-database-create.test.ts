@@ -22,6 +22,13 @@ const MAKE: Array<[string, (tags?: Record<string, string>) => Promise<any>]> = [
 
 beforeEach(() => h.fetch.mockReset());
 
+// `.` and `..` are not encoded, and a URL resolves them to the parent resource.
+it.each(['.', '..'])('sends nothing for the database name %j', async (name) => {
+  await expect(getDatabase(SRV, name)).rejects.toMatchObject({ status: 400 });
+  expect((await createDatabase({ server: SRV, name, location: 'eastus2' }).catch((e) => ({ ok: false, e }))).ok).toBe(false);
+  expect(h.fetch).not.toHaveBeenCalled();
+});
+
 describe.each(MAKE)('%s', (_n, go) => {
   // Breaks if every successful PUT counts as a new database.
   it.each([

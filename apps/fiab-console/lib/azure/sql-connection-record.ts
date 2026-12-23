@@ -143,7 +143,7 @@ async function refuseRecord(
 async function pinCreation(item: RecordedItem, rec: RecordedSqlTarget, createdAt: string): Promise<void> {
   if (!item?.id || !item.workspaceId) return;
   try {
-    await saveSqlBinding({ id: item.id, workspaceId: item.workspaceId, state: item.state }, (b) => ({
+    await saveSqlBinding(item as Pick<WorkspaceItem, 'id' | 'workspaceId' | 'state'>, (b) => ({
       ...b,
       provisioned: list(b.provisioned).map((r) => (r.provisionId === rec.provisionId ? { ...r, createdAt } : r)),
     }));

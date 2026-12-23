@@ -239,14 +239,9 @@ function refuse(status: number, code: string, error: string): ScopeRefusal {
  *      servers in `LOOM_SUBSCRIPTION_ID` ONLY — not the DLZ subscription, not
  *      any extra. So a bare binding cannot address a second subscription at all.
  *
- *      REDUCING AN FQDN TO ITS FIRST LABEL IS LOAD-BEARING, not cosmetic. The
- *      TDS path composes `server.includes('.') ? server : <name>.<suffix>`
- *      (`azure-sql-client.ts` getPool / :600 / :662) and then presents an Entra
- *      ACCESS TOKEN for the SQL scope to whatever host that yields. A binding of
- *      `other.example.com` would therefore egress a live credential. Taking
- *      the first label means a bound value can only ever name a HOST IN THE
- *      SQL SUFFIX for this cloud — which is why the routes in this module are
- *      immune to that path even though the shared TDS client is not.
+ *      An FQDN is reduced to its first label, so a bound value names a host in
+ *      this cloud's SQL suffix. The TDS client checks the host again
+ *      (`lib/azure/sql-host-policy.ts`).
  *
  *      MANAGED INSTANCE IS THE KNOWN CASUALTY of that reduction, recorded here
  *      because this is the function that causes it and the function that would
@@ -652,21 +647,9 @@ export function withOwnedSqlItem<P extends { id: string } = { id: string }>(
  * The admitted server + database for a route that has ALREADY loaded its owned
  * item itself, rather than through {@link withBoundSqlServer}.
  *
- * WHY THIS EXISTS — the gap review found. `azure-sql-database/[id]/query` and
- * `[id]/copilot` were fixed by #2723 and were cited as the precedent for this
- * whole module, so they were assumed done and were NOT in the advisory's 19.
- * They carry Layer 1 (they own their item) and Layer 2 (`resolveOwnedSqlTarget`
- * resolves from `state.connection`) — but they had NO Layer 3, and by this
- * module's own thesis Layer 2 is not a boundary: `PATCH /api/items/[type]/[id]`
- * replaces `state` wholesale, so the caller writes the value Layer 2 reads.
- *
- * Downstream they are WORSE than the ARM routes. `azure-sql-client.getPool`
- * composes `server.includes('.') ? server : `${server}.${sqlHostSuffix()}`` and
- * then presents an Entra ACCESS TOKEN for the SQL scope to that host, so a bound
- * `other.example.com` is arbitrary SQL *plus credential egress*. Running the
- * binding through {@link admitGovernedServer} closes it: an FQDN is reduced to
- * its first label, so no bound value can name a host outside the cloud's SQL
- * suffix, and an ARM id must be in {@link sqlAuthorizedSubscriptions}.
+ * The binding is run through {@link admitGovernedServer}: an FQDN is reduced to
+ * its first label, and an ARM id must be in {@link sqlAuthorizedSubscriptions}.
+ * The item's record must then permit the database.
  */
 export type AdmittedSqlTarget =
   | { ok: true; server: ScopedSqlServer; database: string }

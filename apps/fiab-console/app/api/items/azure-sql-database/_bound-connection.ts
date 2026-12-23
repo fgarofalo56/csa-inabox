@@ -62,19 +62,10 @@ export type SqlTargetResult =
  *   - body names a different server           → 403 `server_mismatch`
  *   - body names a different database         → 403 `database_mismatch`
  *
- * GHSA-v8r7-c2p5-mjf2, second pass. This USED TO return the RAW bound string.
- * That was Layer 1 + Layer 2 only, and Layer 2 is not a boundary: `PATCH
- * /api/items/[type]/[id]` replaces `state` WHOLESALE with body JSON, so the
- * caller writes the very value this function read. Downstream that is worse
- * than the ARM routes — `azure-sql-client.getPool` composes
- * `server.includes('.') ? server : `${server}.${sqlHostSuffix()}`` and presents
- * an Entra ACCESS TOKEN for the SQL scope to the resulting host, so a bound
- * `other.example.com` was arbitrary SQL *plus credential egress*.
- *
- * It now delegates to `_lib/sql-server-scope.admitBoundSqlTarget`, which adds
- * Layer 3: an ARM-id binding must be in `sqlAuthorizedSubscriptions()`, and an
- * FQDN binding is reduced to its first DNS label so no bound value can name a
- * host outside this cloud's SQL suffix.
+ * The bound value comes from the item's state, which its editors can write, so it
+ * goes through `_lib/sql-server-scope.admitBoundSqlTarget`: an ARM-id binding must
+ * be in `sqlAuthorizedSubscriptions()`, an FQDN binding is reduced to its first
+ * DNS label, and the item's record must permit the database.
  */
 export async function resolveOwnedSqlTarget(
   item: WorkspaceItem,

@@ -16,8 +16,8 @@ verdict is DERIVED, not name-matched — see "How the owner column is decided".
 | Total routes | 1754 |
 | Public (no session) | 61 |
 | Session-only | 578 |
-| Owner-scoped | 703 |
-| Admin | 412 |
+| Owner-scoped | 702 |
+| Admin | 413 |
 | Unknown (generator fails) | 0 |
 | Gated (backend config) | 508 |
 | Areas | 123 |
@@ -2473,7 +2473,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `workspaces/[id]/items/[itemId]/route.ts` | PATCH DELETE | owner-scoped |  | AI Search, Cosmos, Loom service, Purview |
 | `workspaces/[id]/items/route.ts` | GET POST | admin |  | ADF, AI Search, ARM, Cosmos, Loom service, Microsoft Graph |
 | `workspaces/[id]/permissions/route.ts` | GET POST DELETE | owner-scoped |  | ARM, Cosmos, Microsoft Graph |
-| `workspaces/[id]/powerbi-mapping/route.ts` | GET PUT | owner-scoped | ● | ARM, Cosmos, Microsoft Graph |
+| `workspaces/[id]/powerbi-mapping/route.ts` | GET PUT | admin | ● | ARM, Cosmos, Microsoft Graph |
 | `workspaces/[id]/role-assignments/[principalId]/route.ts` | DELETE | admin |  | ARM, Azure RBAC, Cosmos, Fabric, Microsoft Graph |
 | `workspaces/[id]/role-assignments/route.ts` | GET POST | admin |  | ARM, Azure RBAC, Cosmos, Fabric, Microsoft Graph |
 | `workspaces/[id]/route.ts` | GET PATCH DELETE | admin |  | ADF, ADLS, ADX, AI Search, AML, ARM, Azure Monitor, Azure RBAC, Azure SQL, Azure Storage, Cosmos, Event Hubs, IoT Hub, Loom service, Managed Identity, Microsoft Graph, PostgreSQL, Purview, Resource Graph, Service Bus, Stream Analytics, Synapse, Synapse SQL |
@@ -2488,7 +2488,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 
 ## Authorization resolvers (derived)
 
-227 function(s) across 108 module(s) reach an owner / workspace-ACL
+228 function(s) across 108 module(s) reach an owner / workspace-ACL
 decision. Derived by `scripts/ci/_route-auth-scope.mjs` from the seeds above —
 nothing here is hand-maintained. A change to this list in a diff means the
 authorization surface moved.
@@ -2517,7 +2517,7 @@ authorization surface moved.
 | `apps/fiab-console/app/api/items/_lib/pbi-content-fallback.ts` | `listContentBackedItems`, `loadContentBackedItem`, `readContentBackedItem` |
 | `apps/fiab-console/app/api/items/_lib/semantic-model-checkpoints.ts` | `captureCheckpoint`, `listCheckpoints`, `restoreCheckpoint` |
 | `apps/fiab-console/app/api/items/_lib/sql-server-scope.ts` | `loadOwnedSqlItem`, `withBoundSqlServer`, `withOwnedSqlItem` |
-| `apps/fiab-console/app/api/items/_lib/sql-source-access.ts` | `sqlSourceAccess` |
+| `apps/fiab-console/app/api/items/_lib/sql-source-access.ts` | `postgresSourceAccess`, `sqlSourceAccess` |
 | `apps/fiab-console/app/api/items/_lib/synapse-item-scope.ts` | `guardSynapseItemRequest` |
 | `apps/fiab-console/app/api/items/_lib/synapse-model.ts` | `DELETE`, `GET`, `POST`, `makeSynapseModelHandlers` |
 | `apps/fiab-console/app/api/items/_lib/warehouse-item-binding.ts` | `authorizeWarehouseTarget`, `healWarehouseLink` |

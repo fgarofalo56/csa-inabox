@@ -42,7 +42,11 @@ The target **connection is item-scoped** (mirrors the ADX navigator), and
   editor selected, and needs a record of that database (see "Access" in
   [azure-sql-database](azure-sql-database.md)).
 - A **Fabric SQL database** (opt-in: the Loom workspace is bound to a Fabric
-  workspace) takes the caller's access to `?workspaceId=`. The BFF reads
+  workspace) takes the caller's access to `?workspaceId=`. The Fabric workspace is
+  the one a tenant admin saved under **Workspace settings, Power BI**; one that
+  someone else saved, or that `capacity` names, works for tenant admins only. The
+  same goes for `/api/items/sql-database` with `LOOM_SQL_DATABASE_BACKEND=fabric`.
+  The BFF reads
   `{ server, database }` from the Fabric SqlDatabase GET
   (`properties.serverFqdn`/`connectionString` + `properties.databaseName`) via
   `getFabricSqlDatabaseConnection(workspaceId, id)` and connects to exactly that

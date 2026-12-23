@@ -79,6 +79,12 @@ function madeNew(status: number, json: any): boolean {
   return status !== 200 && !/^(update|upgrade|alter)/i.test(String(json?.operation ?? ''));
 }
 
+/** A database name as one URL path segment; `.` and `..` would address its parent. */
+function databaseSegment(name: string): string {
+  if (/^\.{1,2}$/.test(name)) throw new AzureSqlError(`'${name}' is not a database name.`, 400);
+  return encodeURIComponent(name);
+}
+
 async function armCall<T = any>(path: string, init: RequestInit = {}): Promise<{ status: number; json: T }> {
   const token = await armToken();
   const url = `${arm()}${path}`;
@@ -180,7 +186,7 @@ export async function getDatabase(serverIdOrName: string, dbName: string): Promi
   const base = serverIdOrName.startsWith('/')
     ? serverIdOrName
     : await defaultServerScope(serverIdOrName);
-  const res = await armRequest<any>(`${base}/databases/${encodeURIComponent(dbName)}?api-version=2023-08-01-preview`);
+  const res = await armRequest<any>(`${base}/databases/${databaseSegment(dbName)}?api-version=2023-08-01-preview`);
   return {
     id: res.id,
     name: res.name,
@@ -311,7 +317,7 @@ export async function createDatabase(
       location = servers.find((s) => s.id === scope || s.name === spec.server)?.location;
     }
     if (!location) return { ok: false, error: 'location could not be resolved for the target server', status: 400 };
-    const id = `${scope}/databases/${encodeURIComponent(spec.name)}`;
+    const id = `${scope}/databases/${databaseSegment(spec.name)}`;
     const body: any = {
       location,
       ...(spec.tags ? { tags: spec.tags } : {}),
@@ -819,12 +825,12 @@ export async function enableReplication(
       ? replica.replicaServer
       : await defaultServerScope(replica.replicaServer);
     const dbName = replica.replicaDatabaseName || database;
-    const path = `${replicaScope}/databases/${encodeURIComponent(dbName)}?api-version=2023-08-01-preview`;
+    const path = `${replicaScope}/databases/${databaseSegment(dbName)}?api-version=2023-08-01-preview`;
     const body = {
       location: replica.location,
       properties: {
         createMode: 'Secondary',
-        sourceDatabaseId: `${primaryScope}/databases/${encodeURIComponent(database)}`,
+        sourceDatabaseId: `${primaryScope}/databases/${databaseSegment(database)}`,
       },
       ...(replica.skuName ? { sku: { name: replica.skuName } } : {}),
     };
@@ -948,7 +954,7 @@ export async function scaleDatabase(spec: ScaleDatabaseSpec): Promise<ScaleDatab
   }
 
   const scope = spec.serverId.startsWith('/') ? spec.serverId : await defaultServerScope(spec.serverId);
-  const dbPath = `${scope}/databases/${encodeURIComponent(spec.database)}?api-version=${SQL_API_VERSION}`;
+  const dbPath = `${scope}/databases/${databaseSegment(spec.database)}?api-version=${SQL_API_VERSION}`;
 
   // 1. before-state
   const beforeDb = await armRequest<any>(dbPath);
@@ -1189,7 +1195,7 @@ export async function getRestorableWindow(
 ): Promise<RestorableWindow | null> {
   const base = serverIdOrName.startsWith('/') ? serverIdOrName : await defaultServerScope(serverIdOrName);
   const res = await armRequest<any>(
-    `${base}/databases/${encodeURIComponent(dbName)}?api-version=${SQL_API_VERSION}`,
+    `${base}/databases/${databaseSegment(dbName)}?api-version=${SQL_API_VERSION}`,
   );
   const earliest: string | undefined = res?.properties?.earliestRestoreDate;
   if (!earliest) return null;
@@ -1266,7 +1272,7 @@ export async function startPointInTimeRestore(spec: StartRestoreSpec): Promise<S
   }
   try {
     const scope = spec.server.startsWith('/') ? spec.server : await defaultServerScope(spec.server);
-    const targetPath = `${scope}/databases/${encodeURIComponent(spec.targetDatabase)}?api-version=${SQL_API_VERSION}`;
+    const targetPath = `${scope}/databases/${databaseSegment(spec.targetDatabase)}?api-version=${SQL_API_VERSION}`;
 
     // Resolve region from the server (a restore target inherits the server region).
     let location: string | undefined;
@@ -1280,7 +1286,7 @@ export async function startPointInTimeRestore(spec: StartRestoreSpec): Promise<S
       if (spec.sourceDatabaseDeletionDate) properties.sourceDatabaseDeletionDate = spec.sourceDatabaseDeletionDate;
     } else {
       properties.createMode = 'PointInTimeRestore';
-      properties.sourceDatabaseId = `${scope}/databases/${encodeURIComponent(spec.sourceDatabase!)}`;
+      properties.sourceDatabaseId = `${scope}/databases/${databaseSegment(spec.sourceDatabase!)}`;
     }
 
     const token = await armToken();
@@ -1401,7 +1407,7 @@ export interface DbRoleAssignment {
 }
 
 function dbScopeFrom(serverScope: string, databaseName: string): string {
-  return `${serverScope}/databases/${encodeURIComponent(databaseName)}`;
+  return `${serverScope}/databases/${databaseSegment(databaseName)}`;
 }
 
 /** List the role assignments declared AT the database scope (atScope filter). */

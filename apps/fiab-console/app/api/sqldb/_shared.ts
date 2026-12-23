@@ -14,6 +14,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth/session';
+import { fabricWorkspaceTarget } from '@/lib/auth/fabric-workspace-target';
 import { readWorkspaceById } from '@/lib/auth/workspace-access';
 import { authorizeWorkspace } from '@/lib/auth/workspace-guard';
 import { getFabricSqlDatabaseConnection, FabricError } from '@/lib/azure/fabric-client';
@@ -22,7 +23,6 @@ import { admitFabricSqlTarget, SqlHostRefusedError } from '@/lib/azure/sql-host-
 import { denyItemSqlTarget } from '@/lib/api/sql-refusal';
 import { SQL_EDITOR_ITEM_TYPES, boundConnection, loadOwnedSqlItem } from '@/app/api/items/_lib/sql-server-scope';
 import { sqlConfigGate } from '@/lib/azure/sql-objects-client';
-import type { Workspace } from '@/lib/types/workspace';
 
 export interface SqlDbRouteContext {
   server: string;
@@ -35,14 +35,6 @@ export type SqlDbGuardResult =
   | { ctx: SqlDbRouteContext; res?: undefined }
   | { ctx?: undefined; res: NextResponse };
 
-function fabricWsIdOf(ws: Workspace | null): string | null {
-  if (!ws) return null;
-  const cap: any = (ws as any).capacity;
-  if (cap && typeof cap === 'object') return cap.fabricWorkspaceId || cap.id || null;
-  // capacity may be a bare string id on legacy records.
-  return typeof cap === 'string' && cap ? cap : null;
-}
-
 /**
  * Authorize the caller and resolve the TDS connection.
  *
@@ -51,8 +43,9 @@ function fabricWsIdOf(ws: Workspace | null): string | null {
  * must be allowed to use it (`denyItemSqlTarget`).
  *
  * `?id=` is a Fabric SQL database of `?workspaceId=` (opt-in, no Loom item):
- * the caller has the same access to the workspace, and the target is what Fabric returns for that
- * id, else the env defaults. A server in the request is not used here.
+ * the caller has the same access to the workspace, a tenant admin approved its
+ * Fabric workspace, and the target is what Fabric returns for that id, else the
+ * env defaults. A server in the request is not used here.
  *
  * If neither yields a server the honest gate fires.
  */
@@ -96,7 +89,8 @@ export async function guardSqlDbRequest(req: NextRequest): Promise<SqlDbGuardRes
       // Fabric workspace is actually bound. When it is not, fall through to the
       // Azure-native env default below (per no-fabric-dependency.md) — never a
       // "bind a Fabric workspace" gate as the default path.
-      const fabricWs = fabricWsIdOf(await readWorkspaceById(workspaceId));
+      const { id: fabricWs, denied: notApproved } = fabricWorkspaceTarget(session, await readWorkspaceById(workspaceId));
+      if (notApproved) return { res: notApproved };
       if (fabricWs) {
         const conn = await getFabricSqlDatabaseConnection(fabricWs, itemId);
         if (conn) { server = admitFabricSqlTarget(conn); database = conn.database; }

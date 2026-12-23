@@ -9,11 +9,13 @@
  * Auth mirrors the sibling PATCH /api/workspaces/[id]: any workspace role may
  * READ; setting/clearing the mapping requires a WRITE-capable role (Owner /
  * Admin / Member) via the workspace-roles ACL — the same guard that gates every
- * other workspace setting. The mapping persists on the workspace Cosmos doc; no
+ * other workspace setting. When a tenant admin saves it, Loom's own identity may
+ * use the mapped workspace too (lib/auth/fabric-workspace-target.ts). The mapping persists on the workspace Cosmos doc; no
  * new container (per no-fabric-dependency the mapping is opt-in).
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth/session';
+import { isTenantAdmin } from '@/lib/auth/feature-gate';
 import { workspacesContainer } from '@/lib/azure/cosmos-client';
 import { resolveWorkspaceAccessByOid, type WorkspaceAccess } from '@/lib/auth/workspace-access';
 import { powerbiConfigGate } from '@/lib/azure/powerbi-client';
@@ -28,7 +30,9 @@ async function loadAccess(id: string): Promise<{ access: WorkspaceAccess | null;
   const session = getSession();
   if (!session) return { access: null, session };
   const claims = session.claims as { oid: string; tid?: string; groups?: string[] };
-  const access = await resolveWorkspaceAccessByOid(claims.oid, id, { groups: claims.groups, callerTid: claims.tid });
+  const access = await resolveWorkspaceAccessByOid(claims.oid, id, {
+    groups: claims.groups, callerTid: claims.tid, tenantAdmin: isTenantAdmin(session),
+  });
   return { access, session };
 }
 
@@ -68,6 +72,7 @@ export async function PUT(req: NextRequest, props: { params: Promise<{ id: strin
       pbiWorkspaceName: rawName || undefined,
       mappedBy: session.claims.upn || session.claims.oid,
       mappedAt: new Date().toISOString(),
+      ...(isTenantAdmin(session) ? { consoleAccess: true } : {}),
     };
   }
 

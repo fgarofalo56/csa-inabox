@@ -103,6 +103,8 @@ const arm = vi.hoisted(() => ({
 }));
 vi.mock('@/lib/azure/azure-sql-client', async () => ({ ...(await vi.importActual<any>('@/lib/azure/azure-sql-client')), ...arm }));
 
+const pg = vi.hoisted(() => ({ listPostgresTables: vi.fn() }));
+vi.mock('@/lib/azure/postgres-flex-client', async () => ({ ...(await vi.importActual<any>('@/lib/azure/postgres-flex-client')), ...pg }));
 const fabric = vi.hoisted(() => ({ getFabricSqlDatabaseConnection: vi.fn() }));
 vi.mock('@/lib/azure/fabric-client', async () => ({ ...(await vi.importActual<any>('@/lib/azure/fabric-client')), ...fabric }));
 vi.mock('@/lib/azure/kv-secrets-client', async () => ({
@@ -129,6 +131,8 @@ async function call(mod: Promise<any>, method: string, url: string, body?: unkno
   const res: Response = await (await mod)[method](req, { params: Promise.resolve(params) });
   return { status: res.status, body: await res.json() };
 }
+const connect = (database: string) => call(import('@/app/api/items/azure-sql-database/[id]/connect/route'), 'POST', '/x',
+  { family: 'azure-sql', server: 'mine', database }, { id: 'i1' });
 const nothingSent = () => { expect(h.tokens).toEqual([]); expect(h.pools).toEqual([]); };
 
 const ENV = ['LOOM_SUBSCRIPTION_ID', 'LOOM_TENANT_ADMIN_OID', 'LOOM_COPYJOB_CONTROL_SQL_SERVER', 'LOOM_AZURE_SQL_DEFAULT_SERVER',
@@ -144,7 +148,7 @@ beforeEach(() => {
   h.docs.clear(); h.conns.clear();
   for (const a of [h.tokens, h.pools, h.queries, h.audits]) a.length = 0;
   resetSqlHostCache(); resetSqlIdentityCache();
-  h.race = null; h.workspace = { id: 'w1' }; h.admin = null;
+  h.race = null; h.workspace = { id: 'w1', tenantId: 'writer', tid: 't' }; h.admin = null;
   h.dbs.clear();
   for (const n of ['app', 'taken']) h.dbs.set(n, { status: 'Online', creationDate: BORN });
   vi.resetAllMocks();
@@ -325,6 +329,29 @@ describe('routes that run before the item exists', () => {
     nothingSent();
     expect((await go('w1', MINE, 'app', at)).body.ok).toBe(true);
   });
+  // Breaks if a PostgreSQL source is read with the Console identity for an editor.
+  describe.each([ROUTES[0], ROUTES[2], ['saved mirror tables', async (_ws, server, database, extra) => {
+    h.workspace.tenantId = h.oid; // this route reads the workspace itself
+    put('m1', 'mirrored-database', { sourceType: 'AzurePostgreSql', server, database, ...extra });
+    return call(import('@/app/api/items/mirrored-database/[id]/tables/route'), 'GET', '/x?workspaceId=w1', undefined, { id: 'm1' });
+  }] as (typeof ROUTES)[number]])('%s for PostgreSQL', (_n, go) => {
+    const list = (extra: any = {}) => go('w1', 'pg.postgres.database.azure.com', 'app', { sourceType: 'AzurePostgreSql', ...extra });
+    beforeEach(() => { pg.listPostgresTables.mockResolvedValue([{ schema: 's', table: 't' }]); });
+    it('needs a tenant admin with the Console identity', async () => {
+      expect(await list()).toMatchObject({ status: 403, body: { code: 'admin_only' } });
+      conn({ type: 'postgres', authMethod: 'entra-mi' });
+      expect((await list({ connectionId: 'c1' })).status).toBe(403);
+      expect(pg.listPostgresTables).not.toHaveBeenCalled();
+      h.oid = 'admin';
+      expect((await list()).body).toMatchObject({ ok: true, tables: [{ schema: 's', table: 't' }] });
+    });
+    it('uses a connection with its own login', async () => {
+      conn({ type: 'postgres', authMethod: 'sql-password', username: 'u', secretRef: 's' });
+      expect((await list({ connectionId: 'c1' })).body.ok).toBe(true);
+      expect(pg.listPostgresTables.mock.calls[0][2]).toEqual({ user: 'u', password: 'S' });
+    });
+  });
+
   // Breaks if the login of a connection of another kind is sent to a SQL server.
   it.each(ROUTES.slice(0, 2))('%s refuses a connection of another source type', async (_n, go) => {
     conn({ type: 'snowflake', authMethod: 'sql-password', username: 'u', secretRef: 's' });
@@ -630,6 +657,28 @@ describe('a record is for one creation of a database', () => {
     nothingSent();
   });
 
+  it('can be connected at its first use, by an editor', async () => {
+    await create();
+    expect(await connect('fresh')).toMatchObject({ status: 200, body: { ok: true } });
+    expect(h.docs.get('i1').state).toMatchObject({
+      connection: { database: 'fresh' }, sqlBinding: { provisioned: [{ database: 'fresh', createdAt: '2026-02-02T00:00:00Z' }] },
+    });
+  });
+
+  // Breaks if the connect sends back the records it read, which are older than the stored ones here.
+  it('connecting keeps a record someone else adds at that moment', async () => {
+    await create();
+    const other = { host: MINE, database: 'other' };
+    arm.getDatabase.mockImplementation(async (_s: string, n: string) => {
+      const d = h.docs.get('i1');
+      h.docs.set('i1', { ...d, state: { ...d.state, sqlBinding: { ...d.state.sqlBinding, connected: [other] } } });
+      return h.dbs.get(n);
+    });
+    h.docs.get('i1').state.sqlBinding.provisioned[0].createdAt = '2026-02-02T00:00:00Z';
+    expect((await connect('fresh')).status).toBe(200);
+    expect(h.docs.get('i1').state.sqlBinding).toMatchObject({ connected: [other], provisioned: [{ database: 'fresh' }] });
+  });
+
   // Breaks if a create that ARM treated as an update still writes a record.
   it('a concurrent create by someone else gives no record', async () => {
     arm.createDatabase.mockResolvedValue({ ok: true, id: 'x', serverId: SRV, created: false });
@@ -687,6 +736,24 @@ describe('azure-sql-database restore', () => {
     expect(h.docs.get('i1').state.sqlBinding.provisioned).toBeUndefined();
   });
 
+  // `.` and `..` survive URL encoding and address the parent resource.
+  it.each(['.', '..', 'a.', 'a/b', 'a\\b', '', 'x'.repeat(129)])('refuses the target name %j for either source', async (targetDatabase) => {
+    h.oid = 'admin';
+    for (const source of [{ sourceDatabase: 'app' }, { restorableDroppedDatabaseId: old('payroll').id }]) {
+      expect((await restore({ ...source, targetDatabase })).status).toBe(400);
+    }
+    expect(arm.getDatabase).not.toHaveBeenCalledWith(expect.anything(), targetDatabase);
+    expect(arm.startPointInTimeRestore).not.toHaveBeenCalled();
+  });
+
+  it('the restored database can then be connected, by an editor', async () => {
+    await restore({ sourceDatabase: 'app' });
+    expect(await connect('copy')).toMatchObject({ status: 200, body: { ok: true } });
+    expect(h.docs.get('i1').state).toMatchObject({
+      connection: { database: 'copy' }, sqlBinding: { provisioned: [{ database: 'copy', createdAt: '2026-02-02T00:00:00Z' }] },
+    });
+  });
+
   // 'payroll' breaks a missing check; 'app' (recorded without a date) breaks a match on the name alone.
   it.each(['payroll', 'app'])('refuses the dropped database %s, which is not on the record, except for a tenant admin', async (name) => {
     expect(await restore({ restorableDroppedDatabaseId: old(name).id })).toMatchObject({ status: 403, body: { code: 'admin_only' } });
@@ -706,7 +773,7 @@ describe('azure-sql-database restore', () => {
 describe('sqldb for a Fabric SQL database (opt-in)', () => {
   const HOST = 'abc-def.database.fabric.microsoft.com';
   const list = (q = 'id=fab&workspaceId=w1') => call(import('@/app/api/sqldb/tables/route'), 'GET', `/x?${q}`);
-  beforeEach(() => { h.workspace = { id: 'w1', capacity: { fabricWorkspaceId: 'fw' } }; });
+  beforeEach(() => { h.workspace = { id: 'w1', pbiWorkspaceMapping: { pbiWorkspaceId: 'fw', consoleAccess: true } }; });
 
   it('connects to the host Fabric returned, for that database only', async () => {
     fabric.getFabricSqlDatabaseConnection.mockResolvedValue({ server: `${HOST},1433`, database: 'fabdb' });
