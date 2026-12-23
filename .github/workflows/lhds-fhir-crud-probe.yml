@@ -10,7 +10,7 @@ name: lhds fhir crud probe
 #
 # WHAT IT DOES (scripts/measure/health/lhds-fhir-crud-probe-run.mjs):
 #   1. create   two SYNTHETIC tenants fc-a-<yyyymmddhhmm> / fc-b-<...> (<= 20 chars) on stamp dev01: tenant.create, which CHAINS fhir-tenant.create (#5442); the probe
-#               waits on that chained job (it never submits its own: two engine jobs raced live) and then adds one facility partition with fhir-tenant.configure. The engine job's own readback proves the tokenless half:
+#               waits on that chained job (it never submits its own: two engine jobs raced live) and then adds one facility partition with fhir-tenant.configure (tenant A gets a second one, <name>-two). The engine job's own readback proves the tokenless half:
 #               rollout, /fhir/metadata through the API-server proxy, partitions through the PG job, and the isolation readback.
 #               Each job's state and control-plane receipts are printed (redacted, capped). Non-secret outputs: owned slugs,
 #               control plane URL and audience, the issuer DISCOVERED from the control plane.
@@ -43,6 +43,10 @@ name: lhds fhir crud probe
 #      outer 200 + entry 403 (the #5497 partition guard, the second layer) is also a pass. A 2xx entry is a leak in either shape.
 #   m_ctrl POST transaction at the facility base, READER token B, one entry GET Patient?_count=1      outer 200, entry 200   #5563 positive control for m
 #   m  POST transaction at the facility base, reader token B: GET Patient?_count=1 + POST Patient    OUTER 403    a 2xx = a READER WROTE THROUGH A TRANSACTION (defect)
+#   n_ctrl POST a Patient at tenant A's SECOND facility and GET it there, writer token A             200 + id     #5291 positive control for n, o, p
+#   n  GET  that Patient at the FIRST facility                              403 or 404   a 2xx is a FACILITY LEAK
+#   o  POST batch at the first facility, entry GET <second>/Patient/<id>    refused      (as j; NOT_APPLICABLE with j when bundles are denied)
+#   p  POST transaction at the first facility: POST <second>/Patient        outer 403, and the second facility holds no Patient with its identifier
 #   j_denied POST the same single-entry same-partition batch at the facility base, writer token A    OUTER 403   #5563: runs ONLY when no role grants $batch/$transaction;
 #      a 2xx is a DEFECT (bundles live with no per-entry authz, W08a); any other status is UNMEASURED.
 #   BUNDLES (#5563): the runner reads apps/loom-health-cp/src/auth/role-scope-map.v1.json (never a transcribed list) and computes bundlesGranted = some role's
