@@ -2,7 +2,8 @@ name: role-policy-probe
 
 # Live role-policy probe of a RUNNING console: no session gets 401, a signed-in
 # non-admin is refused by the Cosmos navigator, AI Search, vector store and graph
-# query handlers, and a write naming the Loom database is refused. Handlers that
+# query handlers (PostgreSQL handlers are asked too and report UNMEASURED when a
+# lookup answers first), and a write naming the Loom database is refused. Handlers that
 # cannot be asked safely are listed as UNMEASURED. Script and rules:
 # scripts/ci/role-policy-probe.mjs (exit 0 pass, 1 defect, 2 unmeasured).
 #
@@ -54,6 +55,16 @@ jobs:
       - name: Refuse a commit that is not on main
         if: inputs.expected_sha != ''
         run: git merge-base --is-ancestor HEAD origin/main
+
+      # The PostgreSQL and query key rows expect the rules of 7120467e6 (which
+      # contains a59f8f34c), and an older probe would skip route families.
+      - name: Refuse a commit without the current rules and route families
+        if: inputs.expected_sha != ''
+        run: |
+          if ! git merge-base --is-ancestor 7120467e6 HEAD || ! grep -q "'items/lakebase-postgres'" scripts/ci/role-policy-probe.mjs; then
+            echo "::error::expected_sha is refused: it must contain 7120467e6 (tenant-admin rules for existing PostgreSQL servers and search query keys) and a probe with the PostgreSQL routes; nothing was probed."
+            exit 1
+          fi
 
       - name: Azure login (OIDC)
         uses: azure/login@v2
@@ -123,8 +134,8 @@ jobs:
       - name: Probe
         env:
           EXPECTED_SHA: ${{ inputs.expected_sha }}
-          # Optional; a variable, not a secret. Unset leaves that row unmeasured.
-          LOOM_PROBE_DOMAIN_ADMIN_GROUP: ${{ vars.LOOM_PROBE_DOMAIN_ADMIN_GROUP }}
+          # Optional. A secret so Actions masks it in the step env; unset is a declared gap.
+          LOOM_PROBE_DOMAIN_ADMIN_GROUP: ${{ secrets.LOOM_PROBE_DOMAIN_ADMIN_GROUP }}
           LOOM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
         run: node scripts/ci/role-policy-probe.mjs
 
@@ -149,6 +160,16 @@ jobs:
       - name: Refuse a commit that is not on main
         if: inputs.expected_sha != ''
         run: git merge-base --is-ancestor HEAD origin/main
+
+      # The PostgreSQL and query key rows expect the rules of 7120467e6 (which
+      # contains a59f8f34c), and an older probe would skip route families.
+      - name: Refuse a commit without the current rules and route families
+        if: inputs.expected_sha != ''
+        run: |
+          if ! git merge-base --is-ancestor 7120467e6 HEAD || ! grep -q "'items/lakebase-postgres'" scripts/ci/role-policy-probe.mjs; then
+            echo "::error::expected_sha is refused: it must contain 7120467e6 (tenant-admin rules for existing PostgreSQL servers and search query keys) and a probe with the PostgreSQL routes; nothing was probed."
+            exit 1
+          fi
 
       - name: Azure login (Gov sub) — deploy SP
         uses: Azure/login@v2
@@ -210,7 +231,7 @@ jobs:
       - name: Probe
         env:
           EXPECTED_SHA: ${{ inputs.expected_sha }}
-          # Optional; a variable, not a secret. Unset leaves that row unmeasured.
-          LOOM_PROBE_DOMAIN_ADMIN_GROUP: ${{ vars.CSA_LOOM_GCCH_PROBE_DOMAIN_ADMIN_GROUP }}
+          # Optional. A secret so Actions masks it in the step env; unset is a declared gap.
+          LOOM_PROBE_DOMAIN_ADMIN_GROUP: ${{ secrets.CSA_LOOM_GCCH_PROBE_DOMAIN_ADMIN_GROUP }}
           LOOM_TENANT_ID: ${{ secrets.AZURE_GOV_TENANT_ID }}
         run: node scripts/ci/role-policy-probe.mjs

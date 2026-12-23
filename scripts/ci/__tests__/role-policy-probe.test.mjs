@@ -4,14 +4,15 @@
  */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, relative, sep } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { decodeLoomSessionCookie } from '../../../apps/fiab-console/e2e/auth/mint-cookie.mjs';
 import {
-  ACCESS_REQUESTS, ACCESS_UNMEASURED, FAMILY_CONTROLS, PROBE_REQUESTS, accessPath, adminWriteRequest,
-  listAccessHandlers, listHandlers, mintSessions, navigatorSharesLoomAccount, runProbe, sourceCommit, summaryTable,
+  ACCESS_REQUESTS, ACCESS_UNMEASURED, DOMAIN_REQUESTS, FAMILY_CONTROLS, PG_REQUESTS, PG_ROOTS, PG_ROUTES, PG_UNMEASURED,
+  PROBE_REQUESTS, accessPath, adminWriteRequest, listAccessHandlers, listHandlers, mintSessions, navigatorSharesLoomAccount, runProbe, sourceCommit, summaryTable,
 } from '../role-policy-probe.mjs';
 
 const SHA = 'a1b2c3d4e5f6a7b8c9d0a1b2c3d4e5f6a7b8c9d0';
@@ -23,6 +24,11 @@ const ENV = {
 };
 const sessions = { nonAdmin: 'user-cookie', admin: 'admin-cookie', domainAdmin: 'domain-cookie' };
 const itemGated = (pathname, method) => method === 'GET' && /^\/api\/items\/ai-search-index\/[^/]+$/.test(pathname);
+
+const lookupRows = new Set(PG_REQUESTS.map((q) => `${q.method} ${accessPath(q, 'X').split('?')[0]}`));
+const shape = (method, pathname) => `${method} ${pathname.replace(/role-policy-probe-[0-9a-f]{8}/g, 'X')}`;
+
+const RESTRICTED = { restricted: 'tenant admins only' };
 
 /** A console that applies the policy; `override` may answer any request first. */
 function fakeConsole(override = () => undefined, log = []) {
@@ -38,9 +44,11 @@ function fakeConsole(override = () => undefined, log = []) {
       if (pathname === '/build-marker.txt') return [200, `loom-build-marker sha=${SHA} stamp=x`];
       if (pathname === '/api/me') return [200, { authenticated: who !== 'anon', isTenantAdmin: who === 'admin' }];
       if (who === 'anon') return [401, { ok: false, error: 'unauthenticated' }];
-      if (who === 'domain') return [200, { ok: true, adminKeys: { restricted: 'tenant admins only' } }];
+      if (who === 'domain' && method === 'POST') return [403, { ok: false, code: 'admin_only' }];
+      if (who === 'domain') return [200, { ok: true, adminKeys: RESTRICTED, queryKeys: RESTRICTED }];
       if (who === 'user' && pathname === '/api/ai-search/service') return [403, { ok: false, error: 'forbidden' }];
       if (who === 'user' && itemGated(pathname, method)) return [404, { ok: false, code: 'not_found' }];
+      if (who === 'user' && lookupRows.has(shape(method, pathname))) return [404, { ok: false, error: 'not found' }];
       if (who === 'user') return [403, { ok: false, code: 'admin_only' }];
       if (body?.db === 'control-db') return [403, { ok: false, code: 'loom_own_store' }];
       return [200, { ok: true, databases: ['body-marker'] }];
@@ -222,7 +230,7 @@ test('every handler under the access roots has a request or a declared gap', () 
   // Red when a handler is added or removed, a root is dropped, or one is listed twice.
   assert.deepEqual(
     listAccessHandlers().map(access).sort(),
-    [...ACCESS_REQUESTS, ...ACCESS_UNMEASURED].map(access).sort(),
+    [...ACCESS_REQUESTS, ...ACCESS_UNMEASURED, ...PG_REQUESTS, ...PG_UNMEASURED].map(access).sort(),
   );
   assert.equal(ACCESS_REQUESTS.length, 46);
   assert.equal(ACCESS_UNMEASURED.length, 16);
@@ -243,14 +251,15 @@ test('every access request is sent as the non-admin with random names; no gap is
   });
   assert.equal(result.exitCode, 0, summaryTable(result));
   const sent = log.filter((c) => c.who === 'user' && c.pathname !== '/api/me' && !c.pathname.startsWith('/api/cosmos/'));
-  const shape = (c) => `${c.method} ${c.pathname.replace(/role-policy-probe-[0-9a-f]{8}/g, 'X')}`;
   assert.deepEqual(
-    sent.map(shape).sort(),
-    ACCESS_REQUESTS.map((q) => `${q.method} ${accessPath(q, 'X').split('?')[0]}`).sort(),
+    sent.map((c) => shape(c.method, c.pathname)).sort(),
+    [...ACCESS_REQUESTS, ...PG_REQUESTS].map((q) => `${q.method} ${accessPath(q, 'X').split('?')[0]}`).sort(),
   );
   // Declared gaps stay visible in the table without failing the run.
-  assert.equal(result.rows.filter((r) => r.declared).length, ACCESS_UNMEASURED.length + 1);
-  assert.match(summaryTable(result), /17 unmeasured \(17 of them declared gaps\)/);
+  const declared = ACCESS_UNMEASURED.length + 1 + PG_REQUESTS.length + PG_UNMEASURED.length;
+  assert.equal(result.rows.filter((r) => r.declared).length, declared);
+  assert.equal(declared, 90);
+  assert.ok(summaryTable(result).includes(`${declared} unmeasured (${declared} of them declared gaps)`));
   assert.equal(accessPath({ route: 'ai-search/indexes', query: { service: 'PROBE' } }, 'n1'), '/api/ai-search/indexes?service=n1');
 });
 
@@ -293,11 +302,34 @@ test('a family whose admin control is refused cannot pass', async () => {
 
 test('domain admin: key fields present is a defect and no key value reaches the table', async () => {
   for (const adminKeys of [{ primaryKey: 'k-one', secondaryKey: 'k-two' }, { error: 'denied by ARM' }]) {
-    const result = await run(({ who, pathname }) =>
-      (who === 'domain' && pathname === '/api/ai-search/service' ? [200, { ok: true, adminKeys }] : undefined));
+    const result = await run(({ who, pathname, body }) =>
+      (who === 'domain' && pathname === '/api/ai-search/service' && !body ? [200, { ok: true, adminKeys, queryKeys: RESTRICTED }]
+        : undefined));
     assert.equal(result.exitCode, 1);
     assert.deepEqual(verdicts(result, 'DEFECT'), ['domain-admin GET /api/ai-search/service']);
     assert.doesNotMatch(summaryTable(result), /k-one|k-two|denied by ARM/);
+  }
+});
+
+test('domain admin: query keys returned, or a key write not refused, is a defect', async () => {
+  const shown = await run(({ who, method, pathname }) =>
+    (who === 'domain' && method === 'GET' && pathname === '/api/ai-search/service'
+      ? [200, { ok: true, adminKeys: RESTRICTED, queryKeys: [{ key: 'k-query' }] }] : undefined));
+  assert.equal(shown.exitCode, 1);
+  assert.deepEqual(verdicts(shown, 'DEFECT'), ['domain-admin GET /api/ai-search/service']);
+  assert.doesNotMatch(summaryTable(shown), /k-query/);
+  for (const q of DOMAIN_REQUESTS) {
+    const log = [];
+    const result = await runProbe({
+      baseUrl: BASE, sessions, env: ENV, sourceSha: SHA,
+      fetchImpl: fakeConsole(({ who, body }) =>
+        (who === 'domain' && body?.action === q.action ? [400, { ok: false }] : undefined), log),
+    });
+    assert.equal(result.exitCode, 1);
+    assert.deepEqual(verdicts(result, 'DEFECT'), [`domain-admin POST ${q.action} /api/ai-search/service`]);
+    // Neither body carries a name or a key, so the write cannot happen.
+    assert.deepEqual(log.filter((c) => c.who === 'domain' && c.body).map((c) => Object.keys(c.body)),
+      [['action'], ['action']]);
   }
 });
 
@@ -305,6 +337,7 @@ test('domain admin: an unrecognised session is unmeasured, and no group is a dec
   const refused = await run(({ who, pathname }) =>
     (who === 'domain' && pathname === '/api/ai-search/service' ? [403, { ok: false, error: 'forbidden' }] : undefined));
   assert.equal(refused.exitCode, 2);
+  assert.deepEqual(verdicts(refused, 'DEFECT'), []);
   const tenant = await run(({ who, pathname }) =>
     (who === 'domain' && pathname === '/api/me' ? [200, { authenticated: true, isTenantAdmin: true }] : undefined));
   assert.equal(tenant.exitCode, 2);
@@ -340,4 +373,137 @@ test('sourceCommit is null once a route file differs from HEAD', () => {
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+// ── PostgreSQL handlers ────────────────────────────────────────────────────
+
+const REPO = join(dirname(fileURLToPath(import.meta.url)), '../../..');
+const API = join(REPO, 'apps/fiab-console/app/api');
+const pgRow = (q) => `non-admin ${q.method} /api/${q.route}`;
+
+test('the PostgreSQL lists are the handlers of the two families and the named routes', () => {
+  const under = listAccessHandlers().filter((h) => PG_ROUTES.includes(h.route)
+    || PG_ROOTS.some((r) => h.route === r || h.route.startsWith(`${r}/`)));
+  // Red when a family or route is dropped from the lists, or a handler is listed twice.
+  assert.deepEqual(under.map(access).sort(), [...PG_REQUESTS, ...PG_UNMEASURED].map(access).sort());
+  assert.equal(PG_REQUESTS.length, 54);
+  assert.equal(PG_UNMEASURED.length, 19);
+  for (const g of PG_UNMEASURED) assert.ok(g.reason, access(g));
+});
+
+test('every route that imports a PostgreSQL client is listed', () => {
+  const client = /from '@\/lib\/azure\/(postgres-flex-client|pgvector-client|postgres-server-binding)'/;
+  const importers = readdirSync(API, { recursive: true, withFileTypes: true })
+    .filter((e) => e.isFile() && e.name === 'route.ts')
+    .filter((e) => client.test(readFileSync(join(e.parentPath, e.name), 'utf8')))
+    .map((e) => relative(API, e.parentPath).split(sep).join('/'));
+  // Red when a new route imports one of these clients and no list has it.
+  const listed = new Set(listAccessHandlers().map((h) => h.route));
+  assert.ok(importers.length >= 12, `only ${importers.length} importers found`);
+  assert.deepEqual(importers.filter((r) => !listed.has(r)), []);
+});
+
+test('a lookup 404 is a declared UNMEASURED, never a pass', async () => {
+  const result = await run();
+  const unmeasured = verdicts(result, 'UNMEASURED');
+  const passed = new Set(verdicts(result, 'PASS'));
+  for (const q of PG_REQUESTS) {
+    assert.ok(unmeasured.includes(pgRow(q)), pgRow(q));
+    assert.ok(!passed.has(pgRow(q)), pgRow(q));
+  }
+  assert.equal(result.exitCode, 0);
+});
+
+test('a PostgreSQL handler answering anything else to the non-admin is judged', async () => {
+  const q = { route: 'items/lakebase-postgres/[id]/query', method: 'POST' };
+  const answering = (status, body) => run(({ pathname, method, who }) =>
+    (who === 'user' && method === 'POST' && /lakebase-postgres\/[^/]+\/query$/.test(pathname)
+      ? [status, body] : undefined));
+  for (const [status, body] of [[200, { ok: true }], [400, { ok: false }], [409, { ok: false, code: 'not_bound' }]]) {
+    const result = await answering(status, body);
+    assert.equal(result.exitCode, 1, String(status));
+    assert.deepEqual(verdicts(result, 'DEFECT'), [pgRow(q)]);
+  }
+  assert.ok(verdicts(await answering(403, { ok: false, code: 'admin_only' }), 'PASS').includes(pgRow(q)));
+  // A 404 that is not the console's own answer is not the declared case.
+  assert.equal((await answering(404, '<html>no route</html>')).exitCode, 2);
+});
+
+// ── admin controls ─────────────────────────────────────────────────────────
+
+const controls = [
+  ['navigator', '/api/cosmos/databases', []],
+  ...FAMILY_CONTROLS.map((q) => [q.route, accessPath(q, 'X').split('?')[0], q.accepts ? [q.accepts] : []]),
+];
+
+test('an admin control passes only on 2xx or the status it is written for', async () => {
+  assert.deepEqual(controls.map((c) => c[2]), [[], [404], [404], [], [400]]);
+  for (const [label, path, accepted] of controls) {
+    for (const status of [200, 400, 404, 409, 429, 500, 502, 503]) {
+      const result = await run(({ pathname, method, who }) =>
+        (who === 'admin' && shape(method, pathname).endsWith(` ${path}`) ? [status, { ok: false }] : undefined));
+      const row = result.rows.find((r) => r.as === 'admin' && shape(r.method, accessPath({ route: r.route.slice(5) }, 'X'))
+        .endsWith(` ${path}`) && r.method !== 'DELETE');
+      const want = status === 200 || accepted.includes(status) ? 'PASS' : 'UNMEASURED';
+      assert.equal(row.verdict, want, `${label} ${status}`);
+    }
+  }
+});
+
+// ── the workflow and the checkout ──────────────────────────────────────────
+
+const WORKFLOW = readFileSync(join(REPO, '.github/workflows/role-policy-probe.yml'), 'utf8').replace(/\r\n/g, '\n');
+
+test('the domain-admin group id comes from a secret in both jobs', () => {
+  const values = [...WORKFLOW.matchAll(/^\s+LOOM_PROBE_DOMAIN_ADMIN_GROUP: (.+)$/gm)].map((m) => m[1]);
+  assert.deepEqual(values, [
+    '${{ secrets.LOOM_PROBE_DOMAIN_ADMIN_GROUP }}',
+    '${{ secrets.CSA_LOOM_GCCH_PROBE_DOMAIN_ADMIN_GROUP }}',
+  ]);
+});
+
+test('expected_sha without the current rules or route families stops both jobs', () => {
+  const steps = [...WORKFLOW.matchAll(
+    /- name: Refuse a commit without the current rules and route families\n\s+if: inputs\.expected_sha != ''\n\s+run: \|\n((?: {10}.*\n)+)/g,
+  )].map((m) => m[1].replace(/^ {10}/gm, ''));
+  assert.equal(steps.length, 2);
+  assert.equal(steps[0], steps[1]);
+  assert.match(steps[0], /merge-base --is-ancestor 7120467e6 HEAD/);
+
+  const root = mkdtempSync(join(tmpdir(), 'role-probe-step-'));
+  try {
+    const git = (...args) => execFileSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@t.invalid',
+      '-c', 'core.hooksPath=', '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8' }).trim();
+    mkdirSync(join(root, 'scripts/ci'), { recursive: true });
+    const probe = join(root, 'scripts/ci/role-policy-probe.mjs');
+    writeFileSync(probe, "export const PG_ROOTS = ['items/lakebase-postgres'];\n");
+    git('init', '-q');
+    git('add', '.');
+    git('commit', '-qm', 'x');
+    const base = git('rev-parse', 'HEAD');
+    const runStep = (commit) => {
+      try {
+        execFileSync('bash', ['-c', steps[0].replace('7120467e6', commit)], { cwd: root, encoding: 'utf8', stdio: 'pipe' });
+        return { code: 0, out: '' };
+      } catch (e) {
+        return { code: e.status, out: e.stdout };
+      }
+    };
+    assert.equal(runStep(base).code, 0);
+    const absent = runStep('f'.repeat(40));
+    assert.equal(absent.code, 1);
+    assert.match(absent.out, /::error::expected_sha is refused: .*nothing was probed/);
+    writeFileSync(probe, "export const ACCESS_ROOTS = ['ai-search'];\n");
+    assert.equal(runStep(base).code, 1);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('the probe script is checked out with LF, so vitest can import it', () => {
+  const file = 'scripts/ci/role-policy-probe.mjs';
+  const attr = execFileSync('git', ['-C', REPO, 'check-attr', 'eol', '--', file], { encoding: 'utf8' }).trim();
+  // Red without the .gitattributes pin (`unspecified`), or on a CRLF copy.
+  assert.equal(attr, `${file}: eol: lf`);
+  assert.ok(!readFileSync(join(REPO, file), 'utf8').includes('\r'));
 });

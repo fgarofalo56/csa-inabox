@@ -69,6 +69,10 @@ sdk/** text eol=lf
 *.mjs text
 *.cjs text
 
+# The role-policy probe starts with a shebang and two vitest files import it; a
+# CRLF checkout makes that import fail, so pin it to LF.
+scripts/ci/role-policy-probe.mjs text eol=lf
+
 
 # #2603 — the ACR firewall lease + its regression test are executed by `bash` on
 # Linux GitHub runners and are also invoked from the deploy-*-job.sh scripts. A
