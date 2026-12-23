@@ -1,8 +1,9 @@
 name: role-policy-probe
 
 # Live role-policy probe of a RUNNING console: no session gets 401, a signed-in
-# non-admin gets 403 `admin_only` from every handler under app/api/cosmos, and a
-# write naming the Loom database is refused. Script and rules:
+# non-admin is refused by the Cosmos navigator, AI Search, vector store and graph
+# query handlers, and a write naming the Loom database is refused. Handlers that
+# cannot be asked safely are listed as UNMEASURED. Script and rules:
 # scripts/ci/role-policy-probe.mjs (exit 0 pass, 1 defect, 2 unmeasured).
 #
 # Dispatch only. The console URL is not an input, because minted session cookies
@@ -18,7 +19,7 @@ on:
         required: true
         options: [Commercial, GCC-High]
       expected_sha:
-        description: 'Optional: fail unless the console is running this commit (7-40 hex)'
+        description: 'Optional: full 40-hex commit the console runs. The probe runs from that commit.'
         type: string
         default: ''
 
@@ -42,8 +43,11 @@ jobs:
     env:
       LOOM_URL: ${{ vars.LOOM_VERIFY_URL || 'https://csa-loom.limitlessdata.ai' }}
     steps:
+      # The handler list must come from the commit the console is running.
       - name: Checkout
         uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ inputs.expected_sha || github.sha }}
 
       - name: Azure login (OIDC)
         uses: azure/login@v2
@@ -113,6 +117,9 @@ jobs:
       - name: Probe
         env:
           EXPECTED_SHA: ${{ inputs.expected_sha }}
+          # Optional; a variable, not a secret. Unset leaves that row unmeasured.
+          LOOM_PROBE_DOMAIN_ADMIN_GROUP: ${{ vars.LOOM_PROBE_DOMAIN_ADMIN_GROUP }}
+          LOOM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
         run: node scripts/ci/role-policy-probe.mjs
 
   gcch:
@@ -125,8 +132,11 @@ jobs:
       APP: loom-console
       LOOM_URL: ${{ vars.CSA_LOOM_GCCH_CONSOLE_URL || 'https://loom-console-dcmt6cqoezlgs-agg6h9e5cjamh5h2.z01.azurefd.us' }}
     steps:
+      # The handler list must come from the commit the console is running.
       - name: Checkout
         uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ inputs.expected_sha || github.sha }}
 
       - name: Azure login (Gov sub) — deploy SP
         uses: Azure/login@v2
@@ -188,4 +198,7 @@ jobs:
       - name: Probe
         env:
           EXPECTED_SHA: ${{ inputs.expected_sha }}
+          # Optional; a variable, not a secret. Unset leaves that row unmeasured.
+          LOOM_PROBE_DOMAIN_ADMIN_GROUP: ${{ vars.CSA_LOOM_GCCH_PROBE_DOMAIN_ADMIN_GROUP }}
+          LOOM_TENANT_ID: ${{ secrets.AZURE_GOV_TENANT_ID }}
         run: node scripts/ci/role-policy-probe.mjs
