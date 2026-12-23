@@ -202,7 +202,7 @@ jobs:
             # Exit code, not stderr-emptiness — see the UAT_RESULT block above.
             set +e
             JRAW=$(az monitor log-analytics query -w "$WS" --analytics-query \
-              "ContainerAppConsoleLogs_CL | where TimeGenerated > ago(2h) | where ContainerJobName_s == '$JOB_NAME' | where ContainerGroupName_s startswith '$EXEC-' | where Log_s has_any ('synthetic J', 'UAT_FAIL', 'UAT_REAL_FAILS') | order by TimeGenerated asc | take 60 | project Log_s" \
+              "ContainerAppConsoleLogs_CL | where TimeGenerated > ago(2h) | where ContainerJobName_s == '$JOB_NAME' | where ContainerGroupName_s startswith '$EXEC-' | where Log_s has_any ('synthetic J', 'UAT_FAIL', 'UAT_REAL_FAILS', 'UAT_COVERAGE', 'UAT_GATED', 'UAT_NOT_RUN', 'UAT_NO_COVERAGE') | order by TimeGenerated asc | take 60 | project Log_s" \
               --query "[].Log_s" -o tsv 2>"$JERR")
             JRC=$?
             set -e
@@ -235,6 +235,28 @@ jobs:
               echo "::notice::No 'synthetic J' console lines for execution $EXEC (query succeeded, zero rows). This step does not establish why."
             fi
           fi
+
+          # A green execution is not full coverage: a gated journey was not evaluated.
+          # The runner prints UAT_COVERAGE / UAT_GATED (e2e/_lib/journey-coverage.mjs).
+          COVERAGE=$(printf '%s\n' "${JOURNEYS:-}" | grep -m1 '^UAT_COVERAGE ' || true)
+          GATED=$(printf '%s\n' "${JOURNEYS:-}" | grep '^UAT_GATED ' || true)
+          if [[ "$STATUS" == "Succeeded" ]]; then
+            if [[ -z "$COVERAGE" ]]; then
+              COVERAGE="coverage unknown: no UAT_COVERAGE line was retrieved for execution $EXEC"
+              echo "::warning::Green, but $COVERAGE. Do not read this run as full coverage (the job image may predate the line, or the log query returned nothing)."
+            elif [[ -n "$GATED" ]]; then
+              echo "::warning::GREEN WITH GATES, not full coverage. $COVERAGE"
+              printf '%s\n' "$GATED" | while IFS= read -r line; do echo "::warning::$line"; done
+              {
+                echo "### Green with gates (not full coverage)"
+                echo '```'
+                echo "$COVERAGE"
+                echo "$GATED"
+                echo '```'
+              } >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+          echo "coverage=$COVERAGE" >> "$GITHUB_OUTPUT"
 
           if [[ "$STATUS" != "Succeeded" ]]; then
             echo "::error::Synthetic journeys FAILED (status=$STATUS, execution $EXEC) — realFails>0 (the runner exits non-zero only on real code/login failures; honest infra gates exit 0). Inspect ContainerAppConsoleLogs_CL (ContainerJobName_s=='$JOB_NAME', ContainerGroupName_s startswith '$EXEC-') for the failing journey + the Journeys tab on /admin/health."
@@ -354,8 +376,11 @@ jobs:
       - name: Auto-close stale synthetic-monitor issues on success
         if: success() && steps.run.outputs.status == 'Succeeded'
         uses: actions/github-script@v9
+        env:
+          SYNTH_COVERAGE: ${{ steps.run.outputs.coverage }}
         with:
           script: |
+            const coverage = process.env.SYNTH_COVERAGE || 'coverage unknown';
             const open = await github.rest.issues.listForRepo({
               owner: context.repo.owner, repo: context.repo.repo,
               state: 'open', labels: 'synthetic-monitor', per_page: 20,
@@ -363,7 +388,7 @@ jobs:
             for (const iss of open.data) {
               await github.rest.issues.createComment({
                 owner: context.repo.owner, repo: context.repo.repo, issue_number: iss.number,
-                body: `Auto-resolved: synthetic journeys are GREEN (run ${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}). Closing.`,
+                body: `Auto-resolved: synthetic journeys are GREEN (run ${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}). Gated journeys were not evaluated. Coverage: ${coverage}. Closing.`,
               });
               await github.rest.issues.update({
                 owner: context.repo.owner, repo: context.repo.repo, issue_number: iss.number, state: 'closed',

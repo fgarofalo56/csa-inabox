@@ -15,6 +15,19 @@ Six real end-to-end journeys run against the LIVE deployment every 15 minutes, i
 
 Exit-code semantics: **realFails only** (honest infra gates exit 0). A `Failed` execution ⇒ a code or sign-in regression.
 
+## Gated journeys and a paused estate
+
+A gated or skipped journey was not evaluated. The runner prints `UAT_COVERAGE`
+and one `UAT_GATED` line per journey with the reason, adds them to `infraGated`
+in `UAT_RESULT`, and the workflow marks a green run with gates as
+"Green with gates". The run is red when no journey was evaluated, when any
+journey recorded no verdict, or when Playwright failed outside a journey (for
+example a `beforeAll` timeout).
+
+J4 is gated only when `/api/estate/paused` reports PAUSING or PAUSED and the
+query is refused with 409 for a paused SQL pool (or by the wake guard). The same
+409 with the estate running, or with the pause record unreadable, fails J4.
+
 ## What a push-button deploy wires — and the one thing it cannot
 
 Everything the `svc-synthetic-monitor` gate needs is deployed, with no operator step:

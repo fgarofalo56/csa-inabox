@@ -59,6 +59,7 @@ import { fileURLToPath } from 'node:url';
 // from it satisfies that constraint rather than bending it (#3804).
 import { requireAutomationOid } from './auth/mint-cookie.mjs';
 import { cleanupSparkWork } from './auth/spark-cleanup.mjs';
+import { summarizeJourneys, judgeCoverage } from './_lib/journey-coverage.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -512,11 +513,23 @@ async function main() {
   const { realFails, infraGatedSteps } = readGateAwareVerdicts();
   const realFailCount = realFails.length;
 
+  // Synthetic monitor only: which journeys ran, which were gated, and why. A gated journey
+  // counts in infraGated so the summary line cannot read as full coverage.
+  let coverage = null;
+  let journeyGates = 0;
+  if (project === 'journey') {
+    const ndjson = fs.existsSync(VERDICTS_NDJSON) ? fs.readFileSync(VERDICTS_NDJSON, 'utf-8') : '';
+    const journeys = summarizeJourneys(ndjson);
+    journeyGates = journeys.gated.length;
+    coverage = judgeCoverage(journeys, { playwrightFail: summary?.fail ?? 0, realFails: realFailCount });
+    for (const line of coverage.lines) console.log(line);
+  }
+
   if (summary) {
     const { pass, fail, skip } = summary;
     // Gate-aware: highlight real code bugs separately from infra-gated steps.
     console.log(
-      `\nUAT_RESULT pass=${pass} fail=${fail} skip=${skip} realFails=${realFailCount} infraGated=${infraGatedSteps}`,
+      `\nUAT_RESULT pass=${pass} fail=${fail} skip=${skip} realFails=${realFailCount} infraGated=${infraGatedSteps + journeyGates}`,
     );
     if (realFailCount > 0) {
       console.error(`[run-uat-unattended] ${realFailCount} REAL CODE FAILURE(S) — these are bugs, not infra-gates:`);
@@ -533,7 +546,9 @@ async function main() {
     }
     // Always enumerate the actual failing tests (all specs) for per-run triage.
     if (fail > 0) printFailedTests();
-    if (fail > 0 && realFailCount === 0 && !strictProvision) {
+    if (coverage?.red.length) {
+      console.error(`[run-uat-unattended] NOT a pass: ${coverage.red.join('; ')}.`);
+    } else if (fail > 0 && realFailCount === 0 && !strictProvision) {
       console.log(`[run-uat-unattended] All ${fail} Playwright failure(s) are infra-gated. No code bugs. Exiting 0.`);
     } else if (realFailCount === 0 && fail === 0) {
       console.log(`[run-uat-unattended] All tests PASSED.`);
@@ -620,7 +635,7 @@ async function main() {
   //   floorViolation        → non-zero regardless of mode (the run is unmeasured)
   //   strictProvision=true  → use Playwright's raw exit code (any fail = non-zero)
   //   strictProvision=false → non-zero only if there are real code bugs
-  if (floorViolation || sparkCleanupFailed) {
+  if (floorViolation || sparkCleanupFailed || coverage?.red.length) {
     process.exit(1);
   } else if (strictProvision) {
     process.exit(playwrightExitCode);
