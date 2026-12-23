@@ -1,0 +1,191 @@
+name: role-policy-probe
+
+# Live role-policy probe of a RUNNING console: no session gets 401, a signed-in
+# non-admin gets 403 `admin_only` from every handler under app/api/cosmos, and a
+# write naming the Loom database is refused. Script and rules:
+# scripts/ci/role-policy-probe.mjs (exit 0 pass, 1 defect, 2 unmeasured).
+#
+# Dispatch only. The console URL is not an input, because minted session cookies
+# are sent to it. Runner, login and SESSION_SECRET path per boundary are the ones
+# csa-loom-exercise-services.yml (Commercial) and gov-gates.yml (GCC-High) use.
+
+on:
+  workflow_dispatch:
+    inputs:
+      boundary:
+        description: 'Which console to probe'
+        type: choice
+        required: true
+        options: [Commercial, GCC-High]
+      expected_sha:
+        description: 'Optional: fail unless the console is running this commit (7-40 hex)'
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: role-policy-probe-${{ inputs.boundary }}
+  cancel-in-progress: false
+
+jobs:
+  commercial:
+    name: 'Role-policy probe (Commercial)'
+    if: inputs.boundary == 'Commercial'
+    # In-VNet runner: the SESSION_SECRET Key Vault is private-endpoint-locked.
+    runs-on: [self-hosted, loom-aca]
+    timeout-minutes: 15
+    permissions:
+      id-token: write   # OIDC token for azure/login
+      contents: read
+    env:
+      LOOM_URL: ${{ vars.LOOM_VERIFY_URL || 'https://csa-loom.limitlessdata.ai' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+
+      - name: Azure login (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id:       ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id:       ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Resolve Key Vault + fetch SESSION_SECRET
+        env:
+          VAR_KV:       ${{ vars.LOOM_KV_NAME }}
+          VAR_ADMIN_RG: ${{ vars.LOOM_ADMIN_RG }}
+        run: |
+          set -euo pipefail
+          KV="${VAR_KV:-}"
+          if [[ -z "$KV" ]]; then
+            if [[ -n "${VAR_ADMIN_RG:-}" ]]; then
+              KV=$(az keyvault list -g "$VAR_ADMIN_RG" --query "[0].name" -o tsv | tr -d '\r')
+            else
+              KV=$(az keyvault list --query "[?starts_with(name,'kv-loom') || starts_with(name,'loom-kv')].name | [0]" -o tsv | tr -d '\r')
+            fi
+          fi
+          [[ -n "$KV" ]] || { echo "::error::Could not resolve a Key Vault name. Set the LOOM_KV_NAME repo variable."; exit 2; }
+          SS=""
+          for NAME in session-secret loom-session-secret; do
+            if SS=$(az keyvault secret show --vault-name "$KV" --name "$NAME" --query value -o tsv | tr -d '\r') && [[ -n "$SS" ]]; then
+              break
+            fi
+          done
+          [[ -n "$SS" ]] || { echo "::error::Could not read the session secret from Key Vault $KV."; exit 2; }
+          echo "::add-mask::$SS"
+          echo "SESSION_SECRET=$SS" >> "$GITHUB_ENV"
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+
+      # An unresolved identity is not fatal: the admin rows report UNMEASURED.
+      - name: Resolve automation identity (from the console's tenant-admin binding)
+        env:
+          EXPLICIT_OID: ${{ vars.LOOM_AUTOMATION_OID || '' }}
+          CONSOLE_RG: ${{ vars.LOOM_ADMIN_RG }}
+        run: |
+          set -euo pipefail
+          if ! node scripts/ci/resolve-automation-oid.mjs; then
+            echo "::warning::no automation identity; admin rows will be UNMEASURED."
+          fi
+
+      - name: Read which Cosmos account and database the console uses
+        env:
+          VAR_ADMIN_RG: ${{ vars.LOOM_ADMIN_RG }}
+        run: |
+          set -euo pipefail
+          RG="${VAR_ADMIN_RG:-}"
+          if [[ -z "$RG" ]]; then
+            RG=$(az containerapp list --query "[?name=='loom-console'].resourceGroup | [0]" -o tsv | tr -d '\r')
+          fi
+          for NAME in LOOM_COSMOS_DATABASE LOOM_COSMOS_ENDPOINT LOOM_COSMOS_ACCOUNT LOOM_COSMOS_ACCOUNT_ENDPOINT; do
+            if VALUE=$(az containerapp show -n loom-console -g "$RG" --query "properties.template.containers[].env[] | [?name=='$NAME'].value | [0]" -o tsv | tr -d '\r'); then
+              echo "$NAME=$VALUE" >> "$GITHUB_ENV"
+            else
+              echo "::warning::could not read $NAME from the console; the admin write row will be UNMEASURED."
+            fi
+          done
+
+      - name: Probe
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: node scripts/ci/role-policy-probe.mjs
+
+  gcch:
+    name: 'Role-policy probe (GCC-High)'
+    if: inputs.boundary == 'GCC-High'
+    runs-on: ${{ fromJSON(startsWith(vars.CI_RUNNER, '[') && vars.CI_RUNNER || '["ubuntu-latest"]') }}
+    timeout-minutes: 15
+    env:
+      RG: rg-csa-loom-admin-usgovvirginia
+      APP: loom-console
+      LOOM_URL: ${{ vars.CSA_LOOM_GCCH_CONSOLE_URL || 'https://loom-console-dcmt6cqoezlgs-agg6h9e5cjamh5h2.z01.azurefd.us' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+
+      - name: Azure login (Gov sub) — deploy SP
+        uses: Azure/login@v2
+        with:
+          creds: |
+            {
+              "clientId": "${{ secrets.AZURE_GOV_CLIENT_ID }}",
+              "clientSecret": "${{ secrets.AZURE_GOV_CLIENT_SECRET }}",
+              "tenantId": "${{ secrets.AZURE_GOV_TENANT_ID }}",
+              "subscriptionId": "${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}",
+              "activeDirectoryEndpointUrl": "https://login.microsoftonline.us",
+              "resourceManagerEndpointUrl": "https://management.usgovcloudapi.net/",
+              "sqlManagementEndpointUrl": "https://management.core.usgovcloudapi.net:8443/",
+              "galleryEndpointUrl": "https://gallery.usgovcloudapi.net/",
+              "managementEndpointUrl": "https://management.core.usgovcloudapi.net/"
+            }
+          environment: AzureUSGovernment
+
+      - name: Set Azure cloud to Gov
+        run: az cloud set --name AzureUSGovernment
+
+      - name: Resolve SESSION_SECRET
+        run: |
+          set -euo pipefail
+          J=$(az containerapp secret show -n "$APP" -g "$RG" --secret-name session-secret -o json)
+          SS=$(echo "$J" | python3 -c "import json,sys;d=json.load(sys.stdin);print(d.get('value') or '')")
+          KVURL=$(echo "$J" | python3 -c "import json,sys;d=json.load(sys.stdin);print(d.get('keyVaultUrl') or '')")
+          if [ -z "$SS" ] && [ -n "$KVURL" ]; then SS=$(az keyvault secret show --id "$KVURL" --query value -o tsv | tr -d '\r'); fi
+          case "$SS" in https://*) SS=$(az keyvault secret show --id "$SS" --query value -o tsv | tr -d '\r');; esac
+          [ -n "$SS" ] || { echo "::error::session-secret unreadable"; exit 2; }
+          echo "::add-mask::$SS"; echo "SESSION_SECRET=$SS" >> "$GITHUB_ENV"
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+
+      # This console's own binding; the Commercial repo override does not apply here.
+      - name: Resolve automation identity (from the console's tenant-admin binding)
+        env:
+          CONSOLE_RG: ${{ env.RG }}
+        run: |
+          set -euo pipefail
+          if ! node scripts/ci/resolve-automation-oid.mjs; then
+            echo "::warning::no automation identity; admin rows will be UNMEASURED."
+          fi
+
+      - name: Read which Cosmos account and database the console uses
+        run: |
+          set -euo pipefail
+          for NAME in LOOM_COSMOS_DATABASE LOOM_COSMOS_ENDPOINT LOOM_COSMOS_ACCOUNT LOOM_COSMOS_ACCOUNT_ENDPOINT; do
+            if VALUE=$(az containerapp show -n "$APP" -g "$RG" --query "properties.template.containers[].env[] | [?name=='$NAME'].value | [0]" -o tsv | tr -d '\r'); then
+              echo "$NAME=$VALUE" >> "$GITHUB_ENV"
+            else
+              echo "::warning::could not read $NAME from the console; the admin write row will be UNMEASURED."
+            fi
+          done
+
+      - name: Probe
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: node scripts/ci/role-policy-probe.mjs
