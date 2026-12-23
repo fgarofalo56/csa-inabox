@@ -1,11 +1,11 @@
 /**
  * The pgvector client's SQL against a real PostgreSQL with the `vector`
- * extension. OPT-IN: skipped unless LOOM_TEST_PGVECTOR_URL names a THROWAWAY
+ * extension. OPT-IN: skipped unless PGVECTOR_TEST_URL names a THROWAWAY
  * database, because it creates and drops tables. No CI job sets it.
  *
  *   docker run -d --rm --name loom-pgvector-it -e POSTGRES_HOST_AUTH_METHOD=trust \
  *     -p 127.0.0.1:55439:5432 pgvector/pgvector:pg16
- *   LOOM_TEST_PGVECTOR_URL=postgres://postgres@127.0.0.1:55439/postgres \
+ *   PGVECTOR_TEST_URL=postgres://postgres@127.0.0.1:55439/postgres \
  *     npx vitest run lib/azure/__tests__/pgvector-client.integration
  *
  * Only the connection is replaced (the real one needs an Entra token and TLS);
@@ -13,7 +13,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
-const URL_ = process.env.LOOM_TEST_PGVECTOR_URL;
+const URL_ = process.env.PGVECTOR_TEST_URL;
 
 vi.mock('@/lib/azure/postgres-flex-client', async (importActual) => {
   const actual = await importActual<Record<string, any>>();
@@ -21,7 +21,7 @@ vi.mock('@/lib/azure/postgres-flex-client', async (importActual) => {
     ...actual,
     executePostgresBatch: async (_h: string, _d: string, statements: { sql: string; params?: unknown[] }[]) => {
       const { Client } = await import('pg');
-      const client = new Client({ connectionString: process.env.LOOM_TEST_PGVECTOR_URL });
+      const client = new Client({ connectionString: process.env.PGVECTOR_TEST_URL });
       try {
         await client.connect();
         const out = [];
@@ -62,7 +62,7 @@ async function cleanup() {
   await sql('DROP SCHEMA IF EXISTS loom_it_schema CASCADE');
 }
 
-describe.skipIf(!URL_)('pgvector client on a real PostgreSQL (set LOOM_TEST_PGVECTOR_URL to run)', () => {
+describe.skipIf(!URL_)('pgvector client on a real PostgreSQL (set PGVECTOR_TEST_URL to run)', () => {
   beforeAll(async () => {
     await sql('CREATE EXTENSION IF NOT EXISTS vector');
     await cleanup();
