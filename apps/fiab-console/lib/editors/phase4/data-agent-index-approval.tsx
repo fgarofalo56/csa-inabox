@@ -15,7 +15,21 @@ export interface IndexApprovals {
   statuses: Record<string, IndexApprovalStatus>;
 }
 
+/** The status route's limit on names per request. */
+const BATCH = 100;
+
+/** With no names, answers only whether the list is enforced. */
 export async function fetchIndexApprovals(names: string[]): Promise<IndexApprovals> {
+  const batches = [names.slice(0, BATCH)];
+  for (let i = BATCH; i < names.length; i += BATCH) batches.push(names.slice(i, i + BATCH));
+  const answers = await Promise.all(batches.map(fetchBatch));
+  return {
+    enforced: answers.some((a) => a.enforced),
+    statuses: Object.assign({}, ...answers.map((a) => a.statuses)),
+  };
+}
+
+async function fetchBatch(names: string[]): Promise<IndexApprovals> {
   const query = names.map((n) => `name=${encodeURIComponent(n)}`).join('&');
   const r = await clientFetch(`/api/search-indexes/status?${query}`);
   const j = await r.json().catch(() => ({}));

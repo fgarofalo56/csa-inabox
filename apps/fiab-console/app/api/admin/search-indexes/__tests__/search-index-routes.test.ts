@@ -15,6 +15,7 @@ const h = vi.hoisted(() => {
     itemsFail: false,
     itemRows: [] as any[],
     sources: [] as any[],
+    extraIndexes: [] as string[],
   };
   return { docs, audit, calls, state };
 });
@@ -52,6 +53,7 @@ vi.mock('@/lib/azure/search-index-client', async (orig) => ({
     { name: 'sales', vectorEnabled: false, fieldCount: 1 },
     { name: 'hr', vectorEnabled: false, fieldCount: 1 },
     { name: 'loom-docs', vectorEnabled: false, fieldCount: 1 },
+    ...h.state.extraIndexes.map((name) => ({ name, vectorEnabled: false, fieldCount: 1 })),
   ],
   listAliases: async () => [{ name: 'current', indexes: ['sales'] }],
 }));
@@ -90,7 +92,8 @@ import { POST as CHAT } from '../../../foundry/chat/route';
 import { POST as ADD_SOURCE } from '../../../thread/add-data-agent-source/route';
 import { LoomToolRegistry } from '@/lib/azure/copilot-orchestrator';
 import { registerKnowledgeTools } from '@/lib/copilot/knowledge-tools';
-import { indexNamesOfItem } from '@/lib/azure/search-index-discovery';
+import { indexNamesOfItem, searchIndexInventory } from '@/lib/azure/search-index-discovery';
+import { deriveArtifactNames } from '@/lib/azure/index-my-data';
 import { withSourceNotices } from '@/lib/azure/data-agent-notices';
 
 const ADMIN = { claims: { oid: 'admin-oid', tid: 'tenant-1', upn: 'admin' }, exp: 4_102_444_800 };
@@ -263,5 +266,47 @@ describe('the answer', () => {
     const out = withSourceNotices({ answer: 'Revenue rose.', tools: [{ notice }, { notice }, {}] });
     expect(out.answer).toBe(`Revenue rose.\n\n${notice}`);
     expect(withSourceNotices(out).answer).toBe(out.answer);
+  });
+});
+
+describe('what the page reports', () => {
+  beforeEach(() => {
+    h.state.session = ADMIN;
+    h.state.itemsFail = false;
+    h.state.extraIndexes = [];
+    h.state.itemRows = [];
+    h.docs.clear();
+  });
+
+  // Breaks on: matching the id fragment alone, which the gate does not accept.
+  it('calls an index built from an item only under the name the gate would derive', async () => {
+    const index = deriveArtifactNames('lakehouse', 'mylake', 'abc123de-0000').indexName;
+    h.state.extraIndexes = [index];
+    const item = { id: 'abc123de-0000', itemType: 'lakehouse' };
+    const rowOf = async () => (await searchIndexInventory()).indexes.find((r) => r.name === index)!;
+
+    h.state.itemRows = [{ ...item, displayName: 'mylake' }];
+    const own = await rowOf();
+    expect(own.builtFrom?.name).toBe('mylake');
+    expect(own.formerSource).toBeUndefined();
+
+    h.state.itemRows = [{ ...item, displayName: 'renamed' }];
+    const renamed = await rowOf();
+    expect(renamed.builtFrom).toBeUndefined();
+    expect(renamed.formerSource?.name).toBe('renamed');
+  });
+
+  // Breaks on: leaving hosted or published agents out of the page's exception list.
+  it('lists hosted and published agents', async () => {
+    h.state.itemRows = [
+      { id: 'a', itemType: 'data-agent', displayName: 'Hosted', sources: [{ type: 'agent', name: 'app' }] },
+      { id: 'b', itemType: 'data-agent', displayName: 'Pub', foundryAgentId: 'x', m365: true },
+      { id: 'c', itemType: 'data-agent', displayName: 'Plain', sources: [{ type: 'ai-search', name: 'hr' }] },
+    ];
+    expect((await searchIndexInventory()).outside.map((o) => `${o.name}:${o.how}`)).toEqual([
+      'Hosted:hosted agent app',
+      'Pub:published to Azure AI Foundry',
+      'Pub:published to Microsoft 365 Copilot',
+    ]);
   });
 });

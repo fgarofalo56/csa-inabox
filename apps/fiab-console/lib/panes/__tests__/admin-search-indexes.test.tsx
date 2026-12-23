@@ -14,7 +14,7 @@ import { sourceCandidatePlaceholder, useSourceCandidates } from '@/lib/editors/p
 const json = (body: unknown, status = 200) => ({ ok: status < 400, status, json: async () => body });
 const row = (name: string, users: any[] = []) => ({ name, live: true, approval: null, users });
 const inventory = (over: Record<string, unknown> = {}) => ({
-  ok: true, service: 'svc', enforced: false, indexes: [row('hr')], incomplete: [], ...over,
+  ok: true, service: 'svc', enforced: false, indexes: [row('hr')], outside: [], incomplete: [], ...over,
 });
 
 const show = () => render(
@@ -51,6 +51,30 @@ describe('the admin page', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Enforce' }));
     expect(await screen.findByText('hr (1 user of it)')).toBeTruthy();
     expect(h.clientFetch.mock.calls.filter((c) => c[1]?.method === 'POST')).toEqual([]);
+  });
+
+  // Breaks on: claiming the list covers every agent, or hiding the ones it does not.
+  it('names what the list does not cover, on the page and before enforcing', async () => {
+    h.clientFetch.mockResolvedValue(json(inventory({
+      enforced: false,
+      outside: [{ how: 'hosted agent app', name: 'Planner', itemId: 'a9', itemType: 'data-agent' }],
+    })));
+    show();
+    expect(await screen.findByText('Planner')).toBeTruthy();
+    expect(screen.getAllByText(/^Not covered by this list: hosted agent apps/)).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Enforce' }));
+    await waitFor(() => expect(screen.getAllByText(/^Not covered by this list/)).toHaveLength(2));
+  });
+
+  // Breaks on: listing an index built from an item among those everyone loses.
+  it('says readers of the source item keep their index', async () => {
+    const own = { ...row('idx-lake-abc123', [{ kind: 'data-agent', name: 'F' }]),
+      builtFrom: { id: 'abc123', name: 'lake', itemType: 'lakehouse' } };
+    h.clientFetch.mockResolvedValue(json(inventory({ indexes: [own] })));
+    show();
+    fireEvent.click(await screen.findByRole('button', { name: 'Enforce' }));
+    expect(await screen.findByText(/^People who can read the source item keep these/)).toBeTruthy();
+    expect(screen.queryByText(/will stop searching these indexes/)).toBeNull();
   });
 
   it('posts an approval', async () => {
@@ -90,6 +114,39 @@ describe('the data-agent source picker', () => {
   it('offers everything while report only', async () => {
     h.clientFetch.mockImplementation(answer(false, { sales: 'not-approved', hr: 'not-approved' }));
     expect((await pick()).options.map((o) => o.name)).toEqual(['sales', 'hr']);
+  });
+
+  // Breaks on: sending more names than the status route takes.
+  it('asks about more than 100 indexes in batches', async () => {
+    const many = { items: Array.from({ length: 150 }, (_, i) => ({ id: `${i}`, displayName: `i${i}` })) };
+    h.clientFetch.mockImplementation(async (url: string) => {
+      if (!url.startsWith('/api/search-indexes/status')) return json(many);
+      const names = new URL(url, 'http://local').searchParams.getAll('name');
+      if (names.length > 100) return json({ ok: false, error: 'At most 100 names per request.' }, 400);
+      return json({ ok: true, enforced: true, statuses: Object.fromEntries(names.map((n) => [n, 'approved'])) });
+    });
+    expect((await pick()).options).toHaveLength(150);
+  });
+
+  const failingNames = (enforced: boolean) => async (url: string) => {
+    if (!url.startsWith('/api/search-indexes/status')) return json(items);
+    return url.includes('name=') ? json({ ok: false, error: 'boom' }, 500) : json({ ok: true, enforced, statuses: {} });
+  };
+
+  // Breaks on: losing the whole picker to a lookup that report-only does not need.
+  it('keeps the items when the lookup fails while report only', async () => {
+    h.clientFetch.mockImplementation(failingNames(false));
+    const state = await pick();
+    expect(state.options.map((o) => o.name)).toEqual(['sales', 'hr']);
+    expect(state.error).toBeNull();
+  });
+
+  // Breaks on: offering unchecked items once enforced.
+  it('offers nothing when the lookup fails once enforced', async () => {
+    h.clientFetch.mockImplementation(failingNames(true));
+    const state = await pick();
+    expect(state.options).toEqual([]);
+    expect(state.error).toBe('boom');
   });
 
   // Breaks on: "None in this workspace" when items exist but none is approved.

@@ -21,7 +21,9 @@ const h = vi.hoisted(() => {
     calls.push({ fn, args });
     return value(...args);
   };
-  return { docs, state, calls, call };
+  let version = 0;
+  const etag = () => `v${version += 1}`;
+  return { docs, state, calls, call, etag };
 });
 
 vi.mock('@/lib/auth/session', () => ({ getSession: () => h.state.session }));
@@ -32,9 +34,21 @@ vi.mock('@/lib/azure/cosmos-client', () => ({
         if (h.state.listReadFails) throw Object.assign(new Error('cosmos is down'), { code: 503 });
         return { resource: h.docs.get(`${pk}|${id}`) };
       },
-      replace: async (doc: any) => { h.docs.set(`${pk}|${id}`, { ...doc, _etag: 'e' }); },
+      // Like Cosmos: IfMatch is honoured, and a write without it just wins.
+      replace: async (doc: any, options?: any) => {
+        const current = h.docs.get(`${pk}|${id}`);
+        const condition = options?.accessCondition?.condition;
+        if (condition && condition !== current?._etag) throw Object.assign(new Error('precondition'), { code: 412 });
+        h.docs.set(`${pk}|${id}`, { ...doc, _etag: h.etag() });
+      },
     }),
-    items: { create: async (doc: any) => { h.docs.set(`${doc.tenantId}|${doc.id}`, { ...doc, _etag: 'e' }); } },
+    items: {
+      create: async (doc: any) => {
+        const key = `${doc.tenantId}|${doc.id}`;
+        if (h.docs.has(key)) throw Object.assign(new Error('conflict'), { code: 409 });
+        h.docs.set(key, { ...doc, _etag: h.etag() });
+      },
+    },
   }),
   itemsContainer: async () => ({
     items: {
@@ -117,6 +131,16 @@ describe('the approval list', () => {
     await approve('sales');
     h.state.session = null;
     expect((await readApprovalList()).approved.map((a) => a.index)).toEqual(['sales']);
+  });
+
+  // Breaks on: replacing without IfMatch (the second write drops the first), or
+  // giving up on the conflict instead of reading again (the call rejects).
+  it('keeps both of two approvals made at once, on a new and on an existing list', async () => {
+    const names = async () => (await readApprovalList()).approved.map((a) => a.index).sort();
+    await Promise.all([approve('sales'), approve('hr')]);
+    expect(await names()).toEqual(['hr', 'sales']);
+    await Promise.all([approve('a'), approve('b')]);
+    expect(await names()).toEqual(['a', 'b', 'hr', 'sales']);
   });
 
   it('removes an approval', async () => {

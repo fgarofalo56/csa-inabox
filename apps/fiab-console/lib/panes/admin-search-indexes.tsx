@@ -51,7 +51,30 @@ export function unapprovedInUse(rows: IndexRow[]): IndexRow[] {
 
 function statusOf(r: IndexRow): string {
   if (r.approval) return 'Approved';
-  return r.users.length > 0 ? 'In use, not approved' : 'Not approved';
+  if (r.users.length > 0) return 'In use, not approved';
+  return r.formerSource ? 'Needs approval' : 'Not approved';
+}
+
+const NOT_COVERED = 'Not covered by this list: hosted agent apps, apps deployed from templates, and agents '
+  + 'published to Azure AI Foundry or Microsoft 365 Copilot search with their own configuration.';
+
+function OutsideAgents({ agents, unread }: { agents: IndexInventory['outside']; unread: boolean }) {
+  const s = useStyles();
+  return (
+    <>
+      <Caption1 block className={s.hint}>{NOT_COVERED}</Caption1>
+      {unread && <Caption1 block className={s.hint}>The hosted and published agents could not be read.</Caption1>}
+      {agents.length > 0 && (
+        <ul className={s.list}>
+          {agents.map((a) => (
+            <li key={`${a.how}-${a.itemId}`}>
+              <Caption1><NextLink href={`/items/${a.itemType}/${a.itemId}`}>{a.name}</NextLink>: {a.how}</Caption1>
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
 }
 
 function ReadFailure({ reason, onRetry }: { reason?: string; onRetry: () => void }) {
@@ -114,6 +137,14 @@ export function AdminSearchIndexesPane() {
   const incomplete = data.incomplete ?? [];
   const complete = incomplete.length === 0;
   const affected = unapprovedInUse(rows);
+  const stopping = affected.filter((r) => !r.builtFrom);
+  const readersOnly = affected.filter((r) => r.builtFrom);
+  const outside = (
+    <OutsideAgents agents={data.outside ?? []} unread={incomplete.includes('hosted and published agents')} />
+  );
+  const inUse = (r: IndexRow) => (
+    <li key={r.name}>{r.name} ({r.users.length} {r.users.length === 1 ? 'user' : 'users'} of it)</li>
+  );
 
   const columns: LoomColumn<IndexRow>[] = [
     {
@@ -125,6 +156,11 @@ export function AdminSearchIndexesPane() {
           {r.builtFrom && (
             <Caption1 className={s.hint}>
               Built from {r.builtFrom.itemType} &ldquo;{r.builtFrom.name}&rdquo;; people who can read it can use it
+            </Caption1>
+          )}
+          {r.formerSource && !r.approval && (
+            <Caption1 className={s.hint}>
+              Not the index of {r.formerSource.itemType} &ldquo;{r.formerSource.name}&rdquo; under its current name, so it needs an approval
             </Caption1>
           )}
         </div>
@@ -218,9 +254,10 @@ export function AdminSearchIndexesPane() {
           <Subtitle2>{data.enforced ? 'Enforced' : 'Report only'}</Subtitle2>
           <Body1>
             {data.enforced
-              ? 'Data agents and chat search approved indexes only. Anything else is skipped and the answer says so.'
+              ? 'Loom searches approved indexes only for data agents and chat. Anything else is skipped and the answer says so.'
               : 'Data agents and chat still search any index. Use of an unapproved one is recorded and listed below.'}
           </Body1>
+          {outside}
         </div>
         {data.enforced ? (
           <Button disabled={busy !== null} onClick={() => void post({ action: 'report-only' })}>Return to report only</Button>
@@ -254,22 +291,26 @@ export function AdminSearchIndexesPane() {
               {!complete && (
                 <Body1 block>The scan is incomplete, so more agents may be affected than are listed.</Body1>
               )}
-              {affected.length > 0 ? (
+              {stopping.length > 0 && (
                 <>
-                  <Body1 block>Agents and chat will stop searching these indexes, which are in use and not approved:</Body1>
-                  <ul className={s.list}>
-                    {affected.map((r) => (
-                      <li key={r.name}>{r.name} ({r.users.length} {r.users.length === 1 ? 'user' : 'users'} of it)</li>
-                    ))}
-                  </ul>
+                  <Body1 block>Data agents and chat will stop searching these indexes, which are in use and not approved:</Body1>
+                  <ul className={s.list}>{stopping.map(inUse)}</ul>
                 </>
-              ) : (
+              )}
+              {readersOnly.length > 0 && (
+                <>
+                  <Body1 block>People who can read the source item keep these; everyone else loses them:</Body1>
+                  <ul className={s.list}>{readersOnly.map(inUse)}</ul>
+                </>
+              )}
+              {affected.length === 0 && (
                 <Body1 block>
                   {complete
-                    ? 'The scan found no unapproved index in use. Agents and chat will search approved indexes only.'
-                    : 'Agents and chat will search approved indexes only.'}
+                    ? 'The scan found no unapproved index in use. Data agents and chat will search approved indexes only.'
+                    : 'Data agents and chat will search approved indexes only.'}
                 </Body1>
               )}
+              {outside}
             </DialogContent>
             <DialogActions>
               <Button onClick={() => setConfirming(false)}>Cancel</Button>

@@ -210,7 +210,12 @@ export function useSourceCandidates(
         .map((it: any) => ({ id: it.id, name: it.displayName || it.id }));
       // Once the approved list is enforced, only approved indexes are offered.
       if (forType === 'ai-search-index' && items.length) {
-        const approvals = await fetchIndexApprovals(items.map((i) => i.name));
+        const approvals = await fetchIndexApprovals(items.map((i) => i.name)).catch(async (e) => {
+          // Report only offers everything, so a failed lookup costs nothing there.
+          const mode = await fetchIndexApprovals([]).catch(() => null);
+          if (!mode || mode.enforced) throw e;
+          return mode;
+        });
         const offered = items.filter((i) => isPickable(approvals, i.name));
         const left = items.length - offered.length;
         setHidden((p) => ({ ...p, [type]: left }));

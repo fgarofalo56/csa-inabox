@@ -17,7 +17,10 @@ Every index on the search service except the ones Loom builds for itself, with:
   it, with their owners;
 - unapproved use recorded at run time, including chat playground requests that
   no saved item records;
-- for an index built by index-my-data, the item it was built from.
+- for an index built by index-my-data, the item it was built from, or that it
+  needs an approval because the item has been renamed;
+- the hosted agent apps and published agents it finds, which the list does not
+  cover.
 
 If any part of the scan fails, the page says which part, and shows "Unknown"
 where it would otherwise say that no use was found.
@@ -64,6 +67,11 @@ an approval.
   test) are tenant-admin tools and are not affected.
 - Cosmos DB vector search is not an AI Search index and keeps its own
   tenant-admin rule.
-- A hosted agent app, and an agent published to and run by Azure AI Foundry,
-  search with their own configuration. Loom does not sit between them and the
-  search service.
+- A hosted agent app, and an agent published to Azure AI Foundry or Microsoft
+  365 Copilot, search with their own configuration. Loom does not sit between
+  them and the search service.
+- The "Chat over your data" app template searches the index set on the app, as
+  the app's own identity.
+- The Copilot service's custom search tool
+  (`apps/copilot/tools/loom_data_agents.py`) searches the index it is given, as
+  the signed-in user.

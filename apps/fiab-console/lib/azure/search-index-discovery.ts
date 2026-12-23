@@ -30,6 +30,17 @@ export interface IndexRow {
   users: IndexUser[];
   /** The item index-my-data built it from; its readers may use it without an approval. */
   builtFrom?: { id: string; name: string; itemType: string };
+  /** An item whose id the index name carries, but not under its current name (renamed). */
+  formerSource?: { id: string; name: string; itemType: string };
+}
+
+/** An agent that searches with its own configuration: the list does not govern it. */
+export interface OutsideAgent {
+  how: 'hosted agent app' | 'published to Azure AI Foundry' | 'published to Microsoft 365 Copilot';
+  name: string;
+  itemId: string;
+  itemType: string;
+  owner?: string;
 }
 
 export interface IndexInventory {
@@ -38,6 +49,8 @@ export interface IndexInventory {
   enforcedBy?: string;
   enforcedAt?: string;
   indexes: IndexRow[];
+  /** Hosted and published agents found. */
+  outside: OutsideAgent[];
   /** What could not be read. Empty means the scan is complete. */
   incomplete: string[];
   missing?: string;
@@ -77,6 +90,30 @@ async function itemReferences(): Promise<Reference[]> {
   })));
 }
 
+const OUTSIDE_QUERY = 'SELECT c.id, c.itemType, c.displayName, c.createdBy, c.state.sources AS sources, '
+  + 'c.state.publishedSnapshot.sources AS published, c.state.foundryAgentId AS foundryAgentId, '
+  + 'IS_DEFINED(c.state.m365Copilot) AS m365 FROM c '
+  + "WHERE EXISTS(SELECT VALUE s FROM s IN c.state.sources WHERE s.type = 'agent') "
+  + "OR EXISTS(SELECT VALUE p FROM p IN c.state.publishedSnapshot.sources WHERE p.type = 'agent') "
+  + 'OR IS_DEFINED(c.state.foundryAgentId) OR IS_DEFINED(c.state.m365Copilot)';
+
+async function outsideAgents(): Promise<OutsideAgent[]> {
+  const items = await itemsContainer();
+  const { resources } = await items.items.query<any>({ query: OUTSIDE_QUERY }).fetchAll();
+  return (resources || []).flatMap((row: any) => {
+    const hosted = [row.sources, row.published]
+      .some((l) => Array.isArray(l) && l.some((s: any) => s?.type === 'agent'));
+    const how: OutsideAgent['how'][] = [
+      ...(hosted ? ['hosted agent app' as const] : []),
+      ...(row.foundryAgentId ? ['published to Azure AI Foundry' as const] : []),
+      ...(row.m365 ? ['published to Microsoft 365 Copilot' as const] : []),
+    ];
+    return how.map((h) => ({
+      how: h, name: row.displayName || row.id, itemId: row.id, itemType: row.itemType, owner: row.createdBy,
+    }));
+  });
+}
+
 async function knowledgeReferences(): Promise<Reference[]> {
   const [bases, sources] = await Promise.all([listKnowledgeBases(), listKnowledgeSources()]);
   const indexOf = new Map(sources.map((s) => [s.name, s.searchIndexName || '']));
@@ -90,13 +127,13 @@ async function knowledgeReferences(): Promise<Reference[]> {
 async function settingsReferences(): Promise<Reference[]> {
   const c = await copilotConfigContainer();
   const { resources } = await c.items
-    .query<{ index?: string; owner?: string }>({
-      query: 'SELECT c.groundingSearchIndex AS index, c.updatedBy AS owner FROM c WHERE IS_DEFINED(c.groundingSearchIndex)',
+    .query<{ groundingIndex?: string; owner?: string }>({
+      query: 'SELECT c.groundingSearchIndex AS groundingIndex, c.updatedBy AS owner FROM c WHERE IS_DEFINED(c.groundingSearchIndex)',
     })
     .fetchAll();
   return (resources || [])
-    .filter((r) => !!r.index)
-    .map((r) => ({ index: r.index!, kind: 'copilot-settings', name: 'Copilot & Agents settings', owner: r.owner }));
+    .filter((r) => !!r.groundingIndex)
+    .map((r) => ({ index: r.groundingIndex!, kind: 'copilot-settings', name: 'Copilot & Agents settings', owner: r.owner }));
 }
 
 export async function searchIndexInventory(): Promise<IndexInventory> {
@@ -116,7 +153,7 @@ export async function searchIndexInventory(): Promise<IndexInventory> {
   const gate = searchConfigGate();
   const service = gate ? '' : resolveServiceName();
 
-  const [live, aliases, fromItems, fromKnowledge, settings, used] = await Promise.all([
+  const [live, aliases, fromItems, fromKnowledge, settings, used, outside] = await Promise.all([
     gate ? Promise.resolve([]) : attempt('the list of indexes on the search service', () => listIndexes(), []),
     gate ? Promise.resolve([]) : attempt('index aliases', () => listAliases().catch((e: any) => {
       if (e?.status === 404 || (e?.status === 400 && /api-version/i.test(e?.message || ''))) return [];
@@ -126,6 +163,7 @@ export async function searchIndexInventory(): Promise<IndexInventory> {
     gate ? Promise.resolve([] as Reference[]) : attempt('knowledge bases', knowledgeReferences, [] as Reference[]),
     attempt('Copilot & Agents settings', settingsReferences, [] as Reference[]),
     attempt('recorded use', readIndexUse, []),
+    attempt('hosted and published agents', outsideAgents, [] as OutsideAgent[]),
   ]);
 
   const target = new Map(aliases.map((a) => [a.name.toLowerCase(), a.indexes[0] || a.name]));
@@ -168,8 +206,14 @@ export async function searchIndexInventory(): Promise<IndexInventory> {
   await Promise.all([...rows.values()].map(async (r) => {
     if (!r.live || r.approval) return;
     const found = await attempt(`the source item of ${r.name}`, () => sourceCandidatesOfIndex(r.name), []);
-    // The name carries the item's name and id fragment; one match identifies it.
-    if (found.length === 1) r.builtFrom = { id: found[0].id, name: found[0].displayName, itemType: found[0].itemType };
+    if (!found.length) return;
+    const { isIndexNameOfSource } = await import('./index-my-data-plan');
+    // The gate's own rule: an id fragment alone gives nobody access.
+    const own = found.find((i) => isIndexNameOfSource(r.name, i.itemType as any, i.displayName, i.id));
+    const item = own ?? found[0];
+    const ref = { id: item.id, name: item.displayName, itemType: item.itemType };
+    if (own) r.builtFrom = ref;
+    else r.formerSource = ref;
   }));
 
   return {
@@ -178,6 +222,7 @@ export async function searchIndexInventory(): Promise<IndexInventory> {
     enforcedBy: list.enforcedBy,
     enforcedAt: list.enforcedAt,
     indexes: [...rows.values()].sort((a, b) => a.name.localeCompare(b.name)),
+    outside,
     incomplete,
     ...(gate ? { missing: gate.missing } : {}),
   };
