@@ -105,7 +105,8 @@ async function ensureControlTable(server: string, database: string): Promise<voi
     '  table_name nvarchar(256) NOT NULL,' +
     '  last_value nvarchar(256) NULL,' +
     '  updated_utc datetimeoffset NOT NULL CONSTRAINT DF_copy_watermark_updated DEFAULT SYSDATETIMEOFFSET(),' +
-    '  CONSTRAINT PK_copy_watermark PRIMARY KEY (source, table_name));');
+    '  CONSTRAINT PK_copy_watermark PRIMARY KEY (source, table_name));',
+    { platform: true });
   await executeQuery(server, database,
     'CREATE OR ALTER PROCEDURE dbo.usp_write_watermark ' +
     '@source nvarchar(256), @table_name nvarchar(256), @last_value nvarchar(256) AS BEGIN ' +
@@ -114,7 +115,8 @@ async function ensureControlTable(server: string, database: string): Promise<voi
     'USING (SELECT @source AS source, @table_name AS table_name) AS src ' +
     'ON tgt.source = src.source AND tgt.table_name = src.table_name ' +
     'WHEN MATCHED THEN UPDATE SET last_value = @last_value, updated_utc = SYSDATETIMEOFFSET() ' +
-    'WHEN NOT MATCHED THEN INSERT (source, table_name, last_value) VALUES (@source, @table_name, @last_value); END;');
+    'WHEN NOT MATCHED THEN INSERT (source, table_name, last_value) VALUES (@source, @table_name, @last_value); END;',
+    { platform: true });
 }
 
 /**

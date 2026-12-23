@@ -16,6 +16,7 @@ import { workspaceScopedCredential } from '@/lib/azure/workspace-credential-fact
 import sql from 'mssql';
 import { getSqlSuffix, synapseSqlSuffix } from './cloud-endpoints';
 import { escapeSqlLiteral } from '@/lib/sql/quoting';
+import { admitSqlHost } from './sql-host-policy';
 
 /**
  * TDS AAD token scope — cloud-portable. The SQL audience host differs per
@@ -49,6 +50,13 @@ export interface SynapseTarget {
   database: string;
   /** Connection-pool cache key. */
   cacheKey: string;
+  /** Set only for the workspace an administrator attached to the landing zone. */
+  attached?: true;
+}
+
+/** The checked host, resolved before a token or an open pool is used. */
+function admitTarget(target: SynapseTarget): Promise<string> {
+  return admitSqlHost(target.server, { database: target.database, attached: target.attached });
 }
 
 /**
@@ -111,7 +119,7 @@ export async function serverlessTargetResolved(
     const ws = await resolveSynapseWorkspaceName(tenantId, opts?.landingZoneId);
     if (ws) {
       const suffix = getSynapseSqlSuffix();
-      return { server: `${ws}-ondemand.${suffix}`, database, cacheKey: `serverless:${ws}:${database}` };
+      return { server: `${ws}-ondemand.${suffix}`, database, cacheKey: `serverless:${ws}:${database}`, attached: true };
     }
   } catch { /* fall back to env */ }
   return serverlessTarget(database);
@@ -128,7 +136,7 @@ export async function dedicatedTargetResolved(
     if (ws) {
       const pool = required('LOOM_SYNAPSE_DEDICATED_POOL');
       const suffix = getSynapseSqlSuffix();
-      return { server: `${ws}.${suffix}`, database: pool, cacheKey: `dedicated:${ws}:${pool}` };
+      return { server: `${ws}.${suffix}`, database: pool, cacheKey: `dedicated:${ws}:${pool}`, attached: true };
     }
   } catch { /* fall back to env */ }
   return dedicatedTarget();
@@ -141,14 +149,17 @@ function required(key: string): string {
 }
 
 async function getPool(target: SynapseTarget): Promise<sql.ConnectionPool> {
-  const existing = pools.get(target.cacheKey);
+  const host = await admitTarget(target);
+  // The host is part of the key, so one cache key never serves two servers.
+  const key = `${host}|${target.database}|${target.cacheKey}`;
+  const existing = pools.get(key);
   if (existing?.connected) return existing;
 
   const token = await credential.getToken(sqlScope());
   if (!token?.token) throw new Error('Failed to acquire AAD token for Synapse SQL');
 
   const pool = new sql.ConnectionPool({
-    server: target.server,
+    server: host,
     database: target.database,
     options: {
       encrypt: true,
@@ -164,8 +175,8 @@ async function getPool(target: SynapseTarget): Promise<sql.ConnectionPool> {
   } as sql.config);
 
   await pool.connect();
-  pools.set(target.cacheKey, pool);
-  pool.on('error', () => pools.delete(target.cacheKey));
+  pools.set(key, pool);
+  pool.on('error', () => pools.delete(key));
   return pool;
 }
 
@@ -347,12 +358,13 @@ async function getUserPool(
   userSqlToken: string,
   userOid: string,
 ): Promise<sql.ConnectionPool> {
-  const cacheKey = `${target.cacheKey}:user:${userOid}`;
+  const host = await admitTarget(target);
+  const cacheKey = `${host}|${target.database}|${target.cacheKey}:user:${userOid}`;
   const existing = userPools.get(cacheKey);
   if (existing?.connected) return existing;
 
   const pool = new sql.ConnectionPool({
-    server: target.server,
+    server: host,
     database: target.database,
     options: {
       encrypt: true,

@@ -26,6 +26,8 @@ import { tsql, type TrustedSql } from '@/lib/sql/trusted-sql';
 import { armBase, getSqlSuffix } from './cloud-endpoints';
 import type { RestorableWindow, RestoreStatus } from './sql-restore-model';
 import { normalizeRestoreStatus } from './sql-restore-model';
+import { admitSqlHost, SqlHostRefusedError } from './sql-host-policy';
+import { explicitPool, type SqlExplicitAuth } from './sql-explicit-auth';
 
 function arm(): string {
   // Sovereign-cloud ARM base (cloud-endpoints honors LOOM_ARM_ENDPOINT + AZURE_CLOUD).
@@ -405,13 +407,30 @@ export interface QueryResult {
 
 const MAX_ROWS = 5_000;
 
-async function getPool(server: string, database: string): Promise<sql.ConnectionPool> {
-  const key = `${server}/${database}`;
+/** Options every token-authenticated query accepts. */
+export interface SqlTargetOptions {
+  /** One of Loom's own code paths, reaching a database the deployment configured. */
+  platform?: boolean;
+}
+
+/** Run a host-policy check, reporting a refusal as this client's error type. */
+async function policed<T>(check: () => Promise<T>): Promise<T> {
+  try {
+    return await check();
+  } catch (e) {
+    if (e instanceof SqlHostRefusedError) throw new AzureSqlError(e.message, e.status, { code: e.code });
+    throw e;
+  }
+}
+
+async function getPool(server: string, database: string, target: SqlTargetOptions = {}): Promise<sql.ConnectionPool> {
+  // Before the token and before an open pool is reused.
+  const host = await policed(() => admitSqlHost(server, { database, platform: target.platform }));
+  const key = `${host}/${database}`;
   const existing = pools.get(key);
   if (existing?.connected) return existing;
   const tok = await credential.getToken(sqlScope());
   if (!tok?.token) throw new AzureSqlError('Failed to acquire AAD token for Azure SQL', 401);
-  const host = server.includes('.') ? server : `${server}.${sqlHostSuffix()}`;
   const pool = new sql.ConnectionPool({
     server: host,
     database,
@@ -434,10 +453,10 @@ export async function executeQuery(
   server: string,
   database: string,
   sqlText: string,
-  opts?: { requestId?: string },
+  opts?: { requestId?: string } & SqlTargetOptions,
 ): Promise<QueryResult> {
   const started = Date.now();
-  const pool = await getPool(server, database);
+  const pool = await getPool(server, database, opts);
   const request = pool.request();
   // Register the live Request so the cancel route can send a TDS ATTENTION
   // packet for this exact in-flight query. Registered BEFORE .query() so a
@@ -513,10 +532,10 @@ export async function executeQueryBatch(
   server: string,
   database: string,
   sqlText: string,
-  opts?: { requestId?: string },
+  opts?: { requestId?: string } & SqlTargetOptions,
 ): Promise<BatchQueryResult> {
   const started = Date.now();
-  const pool = await getPool(server, database);
+  const pool = await getPool(server, database, opts);
   const request = pool.request();
   // Register the live Request so the cancel route can send a TDS ATTENTION
   // packet for this exact in-flight query. Registered BEFORE .query() so a
@@ -594,8 +613,9 @@ export async function executeParameterized<T = Record<string, unknown>>(
   database: string,
   sqlText: TrustedSql,
   params: Array<string | number | boolean> = [],
+  target?: SqlTargetOptions,
 ): Promise<T[]> {
-  const pool = await getPool(server, database);
+  const pool = await getPool(server, database, target);
   const request = pool.request();
   params.forEach((v, i) => request.input(`p${i}`, v));
   const result = await request.query(sqlText);
@@ -631,22 +651,7 @@ export async function executeParameterizedWithAuth<T = Record<string, unknown>>(
   auth?: SqlExplicitAuth,
 ): Promise<T[]> {
   if (!auth) return executeParameterized<T>(server, database, sqlText, params);
-  let pool: sql.ConnectionPool;
-  if ('connectionString' in auth) {
-    pool = new sql.ConnectionPool(auth.connectionString);
-  } else {
-    const host = server.includes('.') ? server : `${server}.${sqlHostSuffix()}`;
-    pool = new sql.ConnectionPool({
-      server: host,
-      database,
-      user: auth.user,
-      password: auth.password,
-      options: { encrypt: true, trustServerCertificate: false },
-      pool: { max: 4, min: 0, idleTimeoutMillis: 30_000 },
-      requestTimeout: 60_000,
-      connectionTimeout: 30_000,
-    } as sql.config);
-  }
+  const pool = await policed(() => explicitPool(server, database, auth));
   try {
     await pool.connect();
     const request = pool.request();
@@ -681,11 +686,7 @@ export async function executeParameterizedWithAuth<T = Record<string, unknown>>(
 //   assumption here is what CodeQL js/sql-injection #789 grew out of.
 // ============================================================
 
-/** SQL login + password (resolved from a Key Vault secretRef). */
-export interface SqlPasswordAuth { user: string; password: string }
-/** A full TDS connection string (resolved from a Key Vault secretRef). */
-export interface SqlConnStringAuth { connectionString: string }
-export type SqlExplicitAuth = SqlPasswordAuth | SqlConnStringAuth;
+export type { SqlPasswordAuth, SqlConnStringAuth, SqlExplicitAuth } from './sql-explicit-auth';
 
 export async function executeWithCredential<T = Record<string, unknown>>(
   server: string,
@@ -693,22 +694,7 @@ export async function executeWithCredential<T = Record<string, unknown>>(
   sqlText: string,
   auth: SqlExplicitAuth,
 ): Promise<T[]> {
-  let pool: sql.ConnectionPool;
-  if ('connectionString' in auth) {
-    pool = new sql.ConnectionPool(auth.connectionString);
-  } else {
-    const host = server.includes('.') ? server : `${server}.${sqlHostSuffix()}`;
-    pool = new sql.ConnectionPool({
-      server: host,
-      database,
-      user: auth.user,
-      password: auth.password,
-      options: { encrypt: true, trustServerCertificate: false },
-      pool: { max: 4, min: 0, idleTimeoutMillis: 30_000 },
-      requestTimeout: 60_000,
-      connectionTimeout: 30_000,
-    } as sql.config);
-  }
+  const pool = await policed(() => explicitPool(server, database, auth));
   try {
     await pool.connect();
     const result = await pool.request().query(sqlText);

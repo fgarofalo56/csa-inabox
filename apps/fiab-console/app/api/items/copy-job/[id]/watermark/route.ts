@@ -69,6 +69,7 @@ export const GET = withWorkspaceOwner(ITEM_TYPE, { allowReadRoles: true }, async
       database,
       tsql`SELECT source, table_name, last_value, CONVERT(varchar(33), updated_utc, 126) AS updated_utc FROM dbo.copy_watermark WHERE source = @p0 AND table_name = @p1`,
       [sourceName, sourceTable],
+      { platform: true },
     );
     return apiOk({ configured: true, watermark: rows[0] || null });
   } catch (e: any) {

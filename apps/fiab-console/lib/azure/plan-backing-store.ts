@@ -84,7 +84,7 @@ export interface ProvisionResult {
 /** Create the writeback table if it does not exist. Returns a structured result. */
 export async function provisionPlanTables(cfg: PlanBackingConfig): Promise<ProvisionResult> {
   try {
-    await executeQuery(cfg.server, cfg.database, DDL);
+    await executeQuery(cfg.server, cfg.database, DDL, { platform: true });
     return { ok: true, table: 'dbo.loom_plan_cells' };
   } catch (e: any) {
     return { ok: false, table: 'dbo.loom_plan_cells', error: e?.message || String(e) };
@@ -117,7 +117,7 @@ export async function writebackCells(
   if (cells.length === 0) return { ok: true, written: 0 };
   try {
     // Ensure the table exists (idempotent) so first-write doesn't 208-fail.
-    await executeQuery(cfg.server, cfg.database, DDL);
+    await executeQuery(cfg.server, cfg.database, DDL, { platform: true });
     let written = 0;
     for (const c of cells) {
       const sqlText = tsql`
@@ -129,7 +129,7 @@ WHEN NOT MATCHED THEN INSERT (plan_id, sheet_id, line_item_id, period_id, scenar
   VALUES (s.plan_id, s.sheet_id, s.line_item_id, s.period_id, s.scenario_id, s.value);`;
       await executeParameterized(cfg.server, cfg.database, sqlText, [
         planId, c.sheetId, c.lineItemId, c.periodId, c.scenarioId, c.value,
-      ]);
+      ], { platform: true });
       written += 1;
     }
     return { ok: true, written };
@@ -172,7 +172,7 @@ ELSE
   ORDER BY sheet_id, line_item_id, period_id, scenario_id;`;
     const rows = await executeParameterized<{
       sheet_id: string; line_item_id: string; period_id: string; scenario_id: string; value: number; updated_at: unknown;
-    }>(cfg.server, cfg.database, sqlText, [planId]);
+    }>(cfg.server, cfg.database, sqlText, [planId], { platform: true });
     const cells: PersistedPlanCell[] = rows
       .filter((r) => r.sheet_id != null)
       .map((r) => ({
