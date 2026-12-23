@@ -59,7 +59,7 @@ export const BASE =
 export const HOST = new URL(BASE).hostname;
 
 /** Mint a Loom session cookie identical to the one /auth/callback writes. */
-export function mintSession(): string {
+export function mintSession(extra: { tid?: string } = {}): string {
   const KEY = Buffer.from(crypto.hkdfSync('sha256', Buffer.from(SECRET, 'utf-8'),
     Buffer.alloc(32), Buffer.from('loom-session-v1'), 32));
   const payload = {
@@ -68,6 +68,7 @@ export function mintSession(): string {
       name:  process.env.UAT_NAME  || process.env.LOOM_AUTOMATION_NAME || 'Loom UAT',
       email: process.env.UAT_EMAIL || 'uat@example.invalid',
       upn:   process.env.UAT_UPN   || 'uat@example.invalid',
+      ...(extra.tid ? { tid: extra.tid } : {}),
     },
     exp: Math.floor(Date.now() / 1000) + 8 * 3600,
   };
