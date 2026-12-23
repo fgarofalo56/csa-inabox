@@ -5,7 +5,7 @@ import { Transform } from 'node:stream';
 import { StringDecoder } from 'node:string_decoder';
 import {
   REDACTED, REDACTED_MESSAGE, REDACTED_SQL, QUERY_ALLOW, QUERY_SEGMENT, JSON_KEY_RULE, PHI_JSON_KEYS,
-  REST_FAILURE_RULE, EXCEPTION_MESSAGE_RULE, HAPI_ECHO_RULE, SQL_BATCH_RULE, DB_ERROR_RULE,
+  REST_FAILURE_RULE, redactExceptionMessage, redactEmails, HAPI_ECHO_RULE, SQL_BATCH_RULE, DB_ERROR_RULE,
   RECORD_START, STACK_LINE, SHAPE_RULES, DROP_KEY, METRIC_LABEL_ALLOW,
 } from './rules.mjs';
 
@@ -45,11 +45,12 @@ export function scrubLine(line) {
   s = s.replace(SQL_BATCH_RULE, `$1 ${REDACTED_SQL}`);
   s = s.replace(DB_ERROR_RULE, `$1${REDACTED_MESSAGE}`);
   s = s.replace(REST_FAILURE_RULE, keepHead);
-  s = s.replace(EXCEPTION_MESSAGE_RULE, keepHead);
+  s = redactExceptionMessage(s, REDACTED_MESSAGE);
   s = s.replace(HAPI_ECHO_RULE, `$1 ${REDACTED_MESSAGE}`);
   s = s.replace(QUERY_SEGMENT, (_m, intro, quote, q) => `${intro}${quote}${scrubQueryText(q)}`);
   s = s.replace(JSON_KEY_RULE, (_m, head) => `${head}"${REDACTED}"`);
   for (const [re, rep] of SHAPE_RULES) s = s.replace(re, rep);
+  s = redactEmails(s);
   return s;
 }
 

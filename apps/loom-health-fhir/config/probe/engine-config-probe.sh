@@ -256,27 +256,49 @@ docker rm -f "$CANARY" >/dev/null 2>&1 || true
 docker run -d --name "$CANARY" --network "$NET" python:3.12-alpine python -u -c "$(cat "$HERE/canary.py")" >/dev/null
 for _ in $(seq 1 30); do grep -q LISTENING <<<"$(docker logs "$CANARY" 2>&1)" && break; sleep 1; done
 U="http://$CANARY"
-p() { code -X POST -H "$JSON" "$A/$1" -d "$2"; }
 XML='Content-Type: application/fhir+xml'
-STATUSES="$(p Patient '{"resourceType":"Patient","meta":{"profile":["'"$U"'/c-profile"]}}')"
-STATUSES="$STATUSES $(p Patient '{"resourceType":"Patient","meta":{"profile":["https://'"$CANARY"'/c-profile-tls"]}}')"
-STATUSES="$STATUSES $(p 'Patient/$validate' '{"resourceType":"Patient","meta":{"profile":["'"$U"'/c-validate"]}}')"
-STATUSES="$STATUSES $(p "Patient/\$validate?profile=$U/c-validate-param" '{"resourceType":"Patient"}')"
-STATUSES="$STATUSES $(p Patient '{"resourceType":"Patient","extension":[{"url":"'"$U"'/c-extension","valueString":"x"}]}')"
-STATUSES="$STATUSES $(p Observation '{"resourceType":"Observation","status":"final","code":{"coding":[{"system":"'"$U"'/c-system","code":"1"}]}}')"
-STATUSES="$STATUSES $(p QuestionnaireResponse '{"resourceType":"QuestionnaireResponse","status":"completed","questionnaire":"'"$U"'/c-questionnaire"}')"
-STATUSES="$STATUSES $(p DocumentReference '{"resourceType":"DocumentReference","status":"current","content":[{"attachment":{"url":"'"$U"'/c-attachment"}}]}')"
-STATUSES="$STATUSES $(p StructureDefinition '{"resourceType":"StructureDefinition","url":"urn:x:sd","name":"Sd","status":"active","kind":"resource","abstract":false,"type":"Patient","derivation":"constraint","baseDefinition":"'"$U"'/c-base","differential":{"element":[{"id":"Patient","path":"Patient"}]}}')"
-STATUSES="$STATUSES $(p ValueSet '{"resourceType":"ValueSet","url":"urn:x:vs","status":"active","compose":{"include":[{"valueSet":["'"$U"'/c-vs"]}]}}')"
-STATUSES="$STATUSES $(code "$A/ValueSet/\$expand?url=$U/c-expand")"
-STATUSES="$STATUSES $(code -X POST -H "$XML" "$A/Patient" -d '<Patient xmlns="http://hl7.org/fhir" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://hl7.org/fhir '"$U"'/c-schema.xsd"/>')"
-STATUSES="$STATUSES $(code -X POST -H "$XML" "$A/Patient" -d '<?xml version="1.0"?><!DOCTYPE Patient SYSTEM "'"$U"'/c-dtd" [<!ENTITY e SYSTEM "'"$U"'/c-entity">]><Patient xmlns="http://hl7.org/fhir"><id value="&e;"/></Patient>')"
-echo "INFO C13 statuses: $STATUSES"
-# Every payload must have been answered, or "no connection" would be true of a request that never arrived.
-case " $STATUSES " in *" 000 "*) fail "C13a a payload got no HTTP answer";; *) pass "C13a all 13 URL-carrying requests were answered";; esac
+# A request only says something about outbound calls if the server got as far as processing it: 2xx, or a 422 from
+# validating it. A refusal before that (400, 401, 404, 405, 415, 5xx, or a body that could not be parsed) is not evaluated.
+c13_class() { # $1 = HTTP status, $2 = response body. A 422 with no body to read says nothing about how far it got.
+  case "$1" in
+    2??) echo processed ;;
+    422) if [ -z "$2" ] || grep -qiE 'DOCTYPE is disallowed|failed to parse|SAXParseException|XMLStreamException|HAPI-0450|HAPI-1861|HAPI-1318' <<<"$2"; then echo not_evaluated; else echo processed; fi ;;
+    *) echo not_evaluated ;;
+  esac
+}
+SENT=0; PROCESSED=0; UNANSWERED=0; SKIPPED=''
+send() { # $1 = payload name, then curl arguments. The body comes back on stdout, ahead of the status line.
+  local name=$1 out s kind; shift
+  out=$(curl -s -w '\n%{http_code}' "$@" || true)
+  s=${out##*$'\n'}
+  kind=$(c13_class "$s" "${out%$'\n'*}")
+  SENT=$((SENT + 1))
+  [ "$s" != 000 ] || UNANSWERED=$((UNANSWERED + 1))
+  if [ "$kind" = processed ]; then PROCESSED=$((PROCESSED + 1)); else SKIPPED="$SKIPPED $name=$s"; fi
+  echo "INFO C13 $name status=$s $kind"
+  [ "$s" != 422 ] || echo "BODY $name: $(tr -d '\n' <<<"${out%$'\n'*}" | head -c 500)"
+}
+post() { send "$1" -X POST -H "$JSON" "$A/$2" -d "$3"; }
+post profile Patient '{"resourceType":"Patient","meta":{"profile":["'"$U"'/c-profile"]}}'
+post profile-tls Patient '{"resourceType":"Patient","meta":{"profile":["https://'"$CANARY"'/c-profile-tls"]}}'
+post validate-body 'Patient/$validate' '{"resourceType":"Patient","meta":{"profile":["'"$U"'/c-validate"]}}'
+post validate-param "Patient/\$validate?profile=$U/c-validate-param" '{"resourceType":"Patient"}'
+post extension Patient '{"resourceType":"Patient","extension":[{"url":"'"$U"'/c-extension","valueString":"x"}]}'
+post system Observation '{"resourceType":"Observation","status":"final","code":{"coding":[{"system":"'"$U"'/c-system","code":"1"}]}}'
+post questionnaire QuestionnaireResponse '{"resourceType":"QuestionnaireResponse","status":"completed","questionnaire":"'"$U"'/c-questionnaire"}'
+post attachment DocumentReference '{"resourceType":"DocumentReference","status":"current","content":[{"attachment":{"url":"'"$U"'/c-attachment"}}]}'
+post structure-definition StructureDefinition '{"resourceType":"StructureDefinition","url":"urn:x:sd","name":"Sd","status":"active","kind":"resource","abstract":false,"type":"Patient","derivation":"constraint","baseDefinition":"'"$U"'/c-base","differential":{"element":[{"id":"Patient","path":"Patient"}]}}'
+post value-set ValueSet '{"resourceType":"ValueSet","url":"urn:x:vs","status":"active","compose":{"include":[{"valueSet":["'"$U"'/c-vs"]}]}}'
+send expand "$A/ValueSet/\$expand?url=$U/c-expand"
+send xml-schema-location -X POST -H "$XML" "$A/Patient" -d '<Patient xmlns="http://hl7.org/fhir" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://hl7.org/fhir '"$U"'/c-schema.xsd"/>'
+send xml-dtd -X POST -H "$XML" "$A/Patient" -d '<?xml version="1.0"?><!DOCTYPE Patient SYSTEM "'"$U"'/c-dtd" [<!ENTITY e SYSTEM "'"$U"'/c-entity">]><Patient xmlns="http://hl7.org/fhir"><id value="&e;"/></Patient>'
+# Payload 1 (a named profile on a create) must be among the processed ones, or the claim is about nothing that validates.
+if [ "$UNANSWERED" != 0 ]; then fail "C13a $UNANSWERED payload(s) got no HTTP answer"
+elif [[ " $SKIPPED " == *" profile="* ]]; then fail "C13a the named-profile create was not processed:$SKIPPED"
+else pass "C13a $PROCESSED of $SENT URL-carrying requests were processed; not evaluated:${SKIPPED:- none}"; fi
 sleep 10
 HITS=$(docker logs "$CANARY" 2>&1 | grep -c '^HIT ' || true)
-[ "$HITS" = 0 ] && pass "C13b the engine opened no connection to any named URL (ports 80 and 443)" || { fail "C13b the canary saw $HITS connection(s)"; docker logs "$CANARY" 2>&1 | grep '^HIT ' | head -20; }
+[ "$HITS" = 0 ] && pass "C13b no connection to a named URL for the $PROCESSED processed requests (ports 80 and 443)" || { fail "C13b the canary saw $HITS connection(s)"; docker logs "$CANARY" 2>&1 | grep '^HIT ' | head -20; }
 # Control: from the engine's own network namespace the same name is reachable on both ports and both are recorded.
 docker run --rm --network "container:$HAPI" python:3.12-alpine python -c 'import socket,sys
 for port in (80,443):

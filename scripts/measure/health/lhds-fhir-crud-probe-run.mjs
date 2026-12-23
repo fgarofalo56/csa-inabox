@@ -65,6 +65,7 @@ export const IMAGE_REF_RE = /^[a-z0-9][a-z0-9.\-/:_]{0,200}(@sha256:[0-9a-f]{64}
 const DIGEST_RE = /^sha256:[0-9a-f]{64}$/;
 /** Why an engine's imageID could not be read; the in-cluster script prints only these words, never kubectl's text. */
 export const IMAGE_UNREADABLE = Object.freeze({
+  not_in_cluster: 'the script is not running in a pod (KUBERNETES_SERVICE_HOST is unset), so kubectl was not called',
   no_kubectl: 'kubectl is not in the aks-command pod',
   forbidden: 'kubectl answered Forbidden: the probe identity cannot read pods in the engine namespace',
   kubectl_failed: 'kubectl get pods failed (not Forbidden)',
@@ -407,6 +408,8 @@ if command -v sleep >/dev/null 2>&1; then echo 'PROBE tool sleep=yes'; HAVE_SLEE
 # (#5439) The image each probed engine RUNS: status.containerStatuses[].imageID of container ${ENGINE_CONTAINER}, per pod. Prints a digest or a
 # fixed reason word, never kubectl's own text. Builtins only (no grep): the pod is not assumed to have more than sh, curl and kubectl.
 engine_image() { # $1 = tenant slug
+  # Outside a pod kubectl would follow whatever context is current: call nothing. Which cluster the pod is in is not checked.
+  if [ -z "\${KUBERNETES_SERVICE_HOST:-}" ]; then echo "PROBE engine_image tenant=$1 unreadable=not_in_cluster"; return 0; fi
   if ! command -v kubectl >/dev/null 2>&1; then echo "PROBE engine_image tenant=$1 unreadable=no_kubectl"; return 0; fi
   if ! ids=$(kubectl get pods -n '${ENGINE_NAMESPACE}' -l "app=fhir-$1,loom.health/tenant=$1" -o jsonpath='{range .items[*]}{range .status.containerStatuses[?(@.name=="${ENGINE_CONTAINER}")]}{.imageID}{"\\n"}{end}{end}' 2>"$KF"); then
     why=kubectl_failed

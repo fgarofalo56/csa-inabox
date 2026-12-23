@@ -520,7 +520,7 @@ async function runScript(opts) {
     chmodSync(join(dir, 'bin', 'kubectl'), 0o755);
     const r = await new Promise((resolve) => {
       import('node:child_process').then(({ spawn }) => {
-        const p = spawn('sh', ['probe.sh'], { cwd: dir, env: { ...process.env, PATH: `${join(dir, 'bin')}${delimiter}${process.env.PATH}` } });
+        const p = spawn('sh', ['probe.sh'], { cwd: dir, env: { ...process.env, KUBERNETES_SERVICE_HOST: opts.inCluster === false ? '' : '10.0.0.1', KUBECONFIG: join(dir, 'no-kubeconfig'), PATH: `${join(dir, 'bin')}${delimiter}${process.env.PATH}` } });
         let out = '';
         p.stdout.on('data', (d) => { out += d; });
         p.on('close', (code) => resolve({ code, out }));
@@ -1019,6 +1019,14 @@ test('under sh+curl: kubectl Forbidden -> unreadable=forbidden; kubectl failing 
     assert.ok(!/Forbidden|Unauthorized|cannot list/.test(r.out), r.out);
     assert.ok(r.out.split('\n').filter(Boolean).every((l) => l.startsWith('PROBE ')), r.out);
   }
+});
+
+test('under sh+curl outside a pod: kubectl gets ZERO calls and each engine is unreadable=not_in_cluster (breaks if the script calls kubectl without KUBERNETES_SERVICE_HOST)', { skip: !SH && 'sh or curl is not available' }, async () => {
+  const r = await runScript({ inCluster: false });
+  assert.equal(r.kubectl, '');
+  const p = parseProbeLogs(r.out);
+  assert.deepEqual(p.engines, { 'fc-a-1': { digests: [], unreadable: ['not_in_cluster'] }, 'fc-b-1': { digests: [], unreadable: ['not_in_cluster'] } }, r.out);
+  assert.equal(p.steps.a.status, 200); // control: the script itself ran
 });
 
 // ---- #5563: bundles stay DENIED until W08a adds per-entry authorization ----------------------------------------------------------

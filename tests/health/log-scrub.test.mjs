@@ -514,3 +514,61 @@ test('cli: an unknown argument or a bare --input exits 2 and never falls back to
     assert.equal(r.stdout, '');
   }
 });
+
+// Every rule treats every line separator alike. The plain space is the control: it must pass for the others to mean anything.
+const SEPARATORS = { space: ' ', cr: '\r', ls: '\u2028', ps: '\u2029', nel: '\u0085', vt: '\v', ff: '\f' };
+const SEPARATED = {
+  restFailure: (s) => `ERROR Failure during REST processing: a.b.Broken: first${s}ZZVALUE`,
+  exception: (s) => `WARN a.b.FooException: first${s}ZZVALUE`,
+  hapiEcho: (s) => `WARN HAPI-0330: first${s}ZZVALUE`,
+  sqlBatch: (s) => `ERROR Batch entry 0 insert into hfj_res_ver values first${s}ZZVALUE`,
+  dbError: (s) => `WARN Detail: Key (fhir_id)=(first${s}ZZVALUE) already exists`,
+  jsonArray: (s) => `WARN {"given":["first${s}ZZVALUE"]}`,
+  jsonEscape: (s) => `WARN {"family":"first\\${s}ZZVALUE"}`,
+};
+for (const [rule, make] of Object.entries(SEPARATED)) {
+  test(`separators: ${rule} redacts the value after any line separator as after a space`, () => {
+    for (const [name, sep] of Object.entries(SEPARATORS)) {
+      const out = scrubLine(make(sep));
+      assert.equal(out.includes('ZZVALUE'), false, `${name}: ${JSON.stringify(out)}`);
+      assert.match(out, /\[REDACTED/, `${name}: nothing was redacted`);
+    }
+  });
+}
+
+const atCap = (unit, head = '') => head + unit.repeat(Math.floor((MAX_LINE_BYTES - head.length) / unit.length));
+// Each shape is tried at a sixteenth of the cap first, so a quadratic rule fails in seconds instead of running for hours.
+test('cost: a worst-case line at the size cap is scrubbed in under 2 s (breaks if a rule rescans the line from each position)', () => {
+  const worst = {
+    dotted: atCap('a.'), dottedException: atCap('a.', 'x '), letters: atCap('a'), localRun: atCap('a.', 'x@'),
+    domain: atCap('a.', 'x@y'), ats: atCap('a@'), openArray: atCap('"name":[ '), openString: atCap('"name":"\\'),
+    spaces: atCap(' ', 'MRN'), hapi: atCap('HAPI-'), rest: atCap('Failure during REST processing: '), queries: atCap('?a'),
+  };
+  const sizes = Object.entries(worst).flatMap(([name, line]) => [[name, line.slice(0, MAX_LINE_BYTES / 16)], [name, line]]);
+  for (const [name, line] of sizes) {
+    const t0 = process.hrtime.bigint();
+    scrubLine(line);
+    const ms = Number(process.hrtime.bigint() - t0) / 1e6;
+    assert.ok(ms < 2000, `${name}: ${Math.round(ms)} ms for ${line.length} characters`);
+  }
+});
+
+test('cost: there is no length past which a value gets through (long class, package and address parts; unterminated JSON)', () => {
+  const long = 'q'.repeat(100000);
+  for (const line of [
+    `WARN a.${long}.FooException: ZZVALUE`,
+    `WARN a.b.F${long}Exception: ZZVALUE`,
+    `WARN ZZVALUE${long}@example.org`,
+    `WARN ZZVALUE@${long}.org`,
+    `WARN x@${long}.ZZVALUE`,
+    `WARN {"family":"${long} ZZVALUE`,
+    `WARN {"given":["${long}", "ZZVALUE"`,
+  ]) assert.equal(scrubLine(line).includes('ZZVALUE'), false, line.slice(0, 60));
+});
+
+test('e-mail scan: the same spans as the shape it replaces (breaks if the local or domain walk is off by one)', () => {
+  assert.equal(scrubLine('to a.b+c@ex-ample.co.uk, ok'), 'to [REDACTED-EMAIL], ok');
+  assert.equal(scrubLine('x@y.org@z.net'), '[REDACTED-EMAIL]@z.net');
+  assert.equal(scrubLine('end a@b.io.'), 'end [REDACTED-EMAIL].');
+  for (const keep of ['a@b', 'a@.io', '@b.io', 'a@b.c']) assert.equal(scrubLine(keep), keep);
+});
