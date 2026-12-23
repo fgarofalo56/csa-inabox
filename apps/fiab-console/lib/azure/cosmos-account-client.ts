@@ -56,6 +56,7 @@ import {
 } from '@azure/identity';
 import { AcaManagedIdentityCredential } from '@/lib/azure/aca-managed-identity';
 import { armBase, armScope, getCosmosSuffix } from './cloud-endpoints';
+import { checkLoomStoreTarget, LoomOwnStoreError, type OwnStoreAccess } from './loom-own-store';
 
 const ARM_SCOPE = armScope();
 const COSMOS_ARM_API = '2024-11-15';
@@ -139,10 +140,31 @@ export class CosmosArmError extends Error {
   }
 }
 
+/**
+ * Refuse a database or container operation on Loom's own databases before any
+ * network call. Only a GET can be opted in.
+ */
+function assertArmTarget(path: string, method: string, access: OwnStoreAccess): void {
+  const segments = path.split('?')[0].split('/');
+  if (segments.some((s) => s === '.' || s === '..')) {
+    throw new CosmosArmError(400, null, '"." and ".." are not valid resource names.');
+  }
+  if (segments[1] !== 'sqlDatabases' || !segments[2]) return;
+  checkLoomStoreTarget(
+    {
+      db: decodeURIComponent(segments[2]),
+      container: segments[3] === 'containers' && segments[4] ? decodeURIComponent(segments[4]) : undefined,
+    },
+    { write: method !== 'GET', ownStoreRead: access.ownStoreRead },
+  );
+}
+
 async function armFetch(
   path: string,
   init: RequestInit = {},
+  access: OwnStoreAccess = {},
 ): Promise<Response> {
+  assertArmTarget(path, init.method || 'GET', access);
   const token = await credential.getToken(ARM_SCOPE);
   if (!token?.token) throw new CosmosArmError(401, null, 'Failed to acquire ARM token for Cosmos DB');
   const sep = path.includes('?') ? '&' : '?';
@@ -235,9 +257,9 @@ function shapeThroughput(raw: any): ThroughputInfo {
  * accounts (and fixed shared-throughput children) return 404 — we map that to
  * { mode:'serverless' } so the UI shows the honest state, never a fake RU.
  */
-async function readThroughput(scopePath: string): Promise<ThroughputInfo> {
+async function readThroughput(scopePath: string, access: OwnStoreAccess = {}): Promise<ThroughputInfo> {
   try {
-    const res = await armFetch(`${scopePath}/throughputSettings/default`);
+    const res = await armFetch(`${scopePath}/throughputSettings/default`, {}, access);
     if (res.status === 404) return { mode: 'serverless' };
     const j = await readJson<any>(res);
     if (!j) return { mode: 'serverless' };
@@ -268,14 +290,18 @@ function shapeDatabase(raw: any): SqlDatabaseSummary {
   };
 }
 
-export async function listSqlDatabases(opts: { withThroughput?: boolean } = {}): Promise<SqlDatabaseSummary[]> {
+export async function listSqlDatabases(opts: { withThroughput?: boolean } & OwnStoreAccess = {}): Promise<SqlDatabaseSummary[]> {
   const res = await armFetch('/sqlDatabases');
   const j = await readJson<{ value: any[] }>(res);
   const dbs = (j?.value || []).map(shapeDatabase);
   if (opts.withThroughput) {
     await Promise.all(
       dbs.map(async (d) => {
-        d.throughput = await readThroughput(`/sqlDatabases/${encodeURIComponent(d.name)}`);
+        // A refused database stays listed; only its throughput is withheld.
+        d.throughput = await readThroughput(`/sqlDatabases/${encodeURIComponent(d.name)}`, opts).catch((e) => {
+          if (e instanceof LoomOwnStoreError) return undefined;
+          throw e;
+        });
       }),
     );
   }
@@ -343,8 +369,8 @@ function shapeContainer(raw: any): ContainerSummary {
   };
 }
 
-export async function listContainers(db: string, opts: { withThroughput?: boolean } = {}): Promise<ContainerSummary[]> {
-  const res = await armFetch(`/sqlDatabases/${encodeURIComponent(db)}/containers`);
+export async function listContainers(db: string, opts: { withThroughput?: boolean } & OwnStoreAccess = {}): Promise<ContainerSummary[]> {
+  const res = await armFetch(`/sqlDatabases/${encodeURIComponent(db)}/containers`, {}, opts);
   const j = await readJson<{ value: any[] }>(res);
   const containers = (j?.value || []).map(shapeContainer);
   if (opts.withThroughput) {
@@ -352,6 +378,7 @@ export async function listContainers(db: string, opts: { withThroughput?: boolea
       containers.map(async (c) => {
         c.throughput = await readThroughput(
           `/sqlDatabases/${encodeURIComponent(db)}/containers/${encodeURIComponent(c.name)}`,
+          opts,
         );
       }),
     );
@@ -534,14 +561,14 @@ export async function createContainer(db: string, input: CreateContainerInput): 
  * partition key, defaultTtl, indexing policy, unique-key policy, and live
  * throughput. Returns null when the container does not exist (404).
  */
-export async function getContainer(db: string, container: string): Promise<ContainerDetail | null> {
+export async function getContainer(db: string, container: string, access: OwnStoreAccess = {}): Promise<ContainerDetail | null> {
   const path = `/sqlDatabases/${encodeURIComponent(db)}/containers/${encodeURIComponent(container)}`;
-  const res = await armFetch(path);
+  const res = await armFetch(path, {}, access);
   const j = await readJson<any>(res);
   if (!j) return null;
   const r = j?.properties?.resource || {};
   const base = shapeContainer(j);
-  const throughput = await readThroughput(path);
+  const throughput = await readThroughput(path, access);
   return {
     ...base,
     throughput,
@@ -596,8 +623,8 @@ export async function updateContainerSettings(
 }
 
 /** Read the container's live throughput (manual RU / autoscale max / serverless). */
-export async function getContainerThroughput(db: string, container: string): Promise<ThroughputInfo> {
-  return readThroughput(`/sqlDatabases/${encodeURIComponent(db)}/containers/${encodeURIComponent(container)}`);
+export async function getContainerThroughput(db: string, container: string, access: OwnStoreAccess = {}): Promise<ThroughputInfo> {
+  return readThroughput(`/sqlDatabases/${encodeURIComponent(db)}/containers/${encodeURIComponent(container)}`, access);
 }
 
 /**
@@ -673,17 +700,21 @@ export interface StoredProcedureSummary { id: string; name: string }
 export interface TriggerSummary { id: string; name: string; triggerType?: string; triggerOperation?: string }
 export interface UdfSummary { id: string; name: string }
 
-export async function listStoredProcedures(db: string, container: string): Promise<StoredProcedureSummary[]> {
+export async function listStoredProcedures(db: string, container: string, access: OwnStoreAccess = {}): Promise<StoredProcedureSummary[]> {
   const res = await armFetch(
     `/sqlDatabases/${encodeURIComponent(db)}/containers/${encodeURIComponent(container)}/storedProcedures`,
+    {},
+    access,
   );
   const j = await readJson<{ value: any[] }>(res);
   return (j?.value || []).map((raw) => ({ id: raw?.id, name: raw?.name ?? raw?.properties?.resource?.id }));
 }
 
-export async function listTriggers(db: string, container: string): Promise<TriggerSummary[]> {
+export async function listTriggers(db: string, container: string, access: OwnStoreAccess = {}): Promise<TriggerSummary[]> {
   const res = await armFetch(
     `/sqlDatabases/${encodeURIComponent(db)}/containers/${encodeURIComponent(container)}/triggers`,
+    {},
+    access,
   );
   const j = await readJson<{ value: any[] }>(res);
   return (j?.value || []).map((raw) => {
@@ -692,24 +723,26 @@ export async function listTriggers(db: string, container: string): Promise<Trigg
   });
 }
 
-export async function listUserDefinedFunctions(db: string, container: string): Promise<UdfSummary[]> {
+export async function listUserDefinedFunctions(db: string, container: string, access: OwnStoreAccess = {}): Promise<UdfSummary[]> {
   const res = await armFetch(
     `/sqlDatabases/${encodeURIComponent(db)}/containers/${encodeURIComponent(container)}/userDefinedFunctions`,
+    {},
+    access,
   );
   const j = await readJson<{ value: any[] }>(res);
   return (j?.value || []).map((raw) => ({ id: raw?.id, name: raw?.name ?? raw?.properties?.resource?.id }));
 }
 
 /** All three script collections for one container, in parallel. */
-export async function listContainerScripts(db: string, container: string): Promise<{
+export async function listContainerScripts(db: string, container: string, access: OwnStoreAccess = {}): Promise<{
   storedProcedures: StoredProcedureSummary[];
   triggers: TriggerSummary[];
   userDefinedFunctions: UdfSummary[];
 }> {
   const [storedProcedures, triggers, userDefinedFunctions] = await Promise.all([
-    listStoredProcedures(db, container),
-    listTriggers(db, container),
-    listUserDefinedFunctions(db, container),
+    listStoredProcedures(db, container, access),
+    listTriggers(db, container, access),
+    listUserDefinedFunctions(db, container, access),
   ]);
   return { storedProcedures, triggers, userDefinedFunctions };
 }
@@ -758,8 +791,8 @@ function scriptLeafPath(db: string, container: string, leaf: string, name: strin
 
 // --- Stored procedures ---
 
-export async function getStoredProcedure(db: string, container: string, name: string): Promise<StoredProcedureDetail | null> {
-  const res = await armFetch(scriptLeafPath(db, container, 'storedProcedures', name));
+export async function getStoredProcedure(db: string, container: string, name: string, access: OwnStoreAccess = {}): Promise<StoredProcedureDetail | null> {
+  const res = await armFetch(scriptLeafPath(db, container, 'storedProcedures', name), {}, access);
   const j = await readJson<any>(res);
   if (!j) return null;
   const r = j?.properties?.resource || {};
@@ -784,8 +817,8 @@ export async function deleteStoredProcedure(db: string, container: string, name:
 
 // --- Triggers ---
 
-export async function getTrigger(db: string, container: string, name: string): Promise<TriggerDetail | null> {
-  const res = await armFetch(scriptLeafPath(db, container, 'triggers', name));
+export async function getTrigger(db: string, container: string, name: string, access: OwnStoreAccess = {}): Promise<TriggerDetail | null> {
+  const res = await armFetch(scriptLeafPath(db, container, 'triggers', name), {}, access);
   const j = await readJson<any>(res);
   if (!j) return null;
   const r = j?.properties?.resource || {};
@@ -826,8 +859,8 @@ export async function deleteTrigger(db: string, container: string, name: string)
 
 // --- User-defined functions ---
 
-export async function getUdf(db: string, container: string, name: string): Promise<UdfDetail | null> {
-  const res = await armFetch(scriptLeafPath(db, container, 'userDefinedFunctions', name));
+export async function getUdf(db: string, container: string, name: string, access: OwnStoreAccess = {}): Promise<UdfDetail | null> {
+  const res = await armFetch(scriptLeafPath(db, container, 'userDefinedFunctions', name), {}, access);
   const j = await readJson<any>(res);
   if (!j) return null;
   const r = j?.properties?.resource || {};

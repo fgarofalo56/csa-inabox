@@ -34,6 +34,9 @@ import {
 } from '@/lib/azure/cosmos-account-client';
 import { gateResponse, errorResponse, readBody } from '../../../../cosmos/_shared';
 import { withDlzAccess } from '@/lib/api/route-toolkit';
+import { requireTenantAdmin } from '@/lib/auth/feature-gate';
+import type { SessionPayload } from '@/lib/auth/session';
+import { navigatorUsesLoomAccount } from '@/lib/azure/loom-own-store';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -63,6 +66,14 @@ function keysPermissionGate(): NextResponse {
   );
 }
 
+/** Keys of the account Loom stores its own data in are tenant-admin only. */
+function ownAccountRefusal(session: SessionPayload): NextResponse | null {
+  if (!navigatorUsesLoomAccount()) return null;
+  return requireTenantAdmin(session, {
+    reason: 'Keys for the account CSA Loom stores its own data in are restricted to tenant admins.',
+  });
+}
+
 /**
  * BOTH handlers return credential material for the env-pinned navigator account
  * (LOOM_COSMOS_ACCOUNT) — SHARED deployment infrastructure. `[id]` is decorative
@@ -74,7 +85,8 @@ function keysPermissionGate(): NextResponse {
  * ratchet: `requireSession()` from cosmos/_shared is AUTHENTICATION only — it
  * 401s an anonymous caller and returns null for every signed-in one.
  */
-export const GET = withDlzAccess<{ id: string }>('scaling', async () => {
+export const GET = withDlzAccess<{ id: string }>('scaling', async (_req, { session }) => {
+  const denied = ownAccountRefusal(session); if (denied) return denied;
   const gated = gateResponse(); if (gated) return gated;
   try {
     const [account, keys, connectionStrings] = await Promise.all([
@@ -98,7 +110,8 @@ export const GET = withDlzAccess<{ id: string }>('scaling', async () => {
 
 const VALID_KINDS: CosmosKeyKind[] = ['primary', 'secondary', 'primaryReadonly', 'secondaryReadonly'];
 
-export const POST = withDlzAccess<{ id: string }>('scaling', async (req: NextRequest) => {
+export const POST = withDlzAccess<{ id: string }>('scaling', async (req: NextRequest, { session }) => {
+  const denied = ownAccountRefusal(session); if (denied) return denied;
   const gated = gateResponse(); if (gated) return gated;
   const body = await readBody<{ keyKind?: string }>(req);
   const keyKind = body.keyKind as CosmosKeyKind | undefined;

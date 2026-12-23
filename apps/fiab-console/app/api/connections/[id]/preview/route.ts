@@ -21,7 +21,6 @@
  * 400 → bad body · 404 → connection not found · 401 → unauthenticated · 5xx
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import { loadConnection, type ConnectionType } from '@/lib/azure/connections-store';
 import {
   buildConnectionExecutor,
@@ -29,6 +28,8 @@ import {
   type ReportConnType,
   type ReportObjectRef,
 } from '@/lib/azure/report-model-resolver';
+import { ownStoreResponse } from '@/lib/api/loom-own-store-response';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -91,11 +92,9 @@ function toReportConnType(t: ConnectionType): ReportConnType | null {
   }
 }
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
 
-  const id = (await ctx.params).id;
+  const id = params.id;
   const conn = await loadConnection(session.claims.oid, id);
   if (!conn) return NextResponse.json({ ok: false, error: 'connection not found' }, { status: 404 });
 
@@ -131,6 +130,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   try {
     resolved = await buildConnectionExecutor(source, session.claims.oid);
   } catch (e: any) {
+    const own = ownStoreResponse(e); if (own) return own;
     return NextResponse.json({ ok: false, error: e?.message || String(e), status: 502 }, { status: 502 });
   }
 
@@ -152,4 +152,4 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e), status: 502 }, { status: 502 });
   }
-}
+});

@@ -15,9 +15,9 @@ verdict is DERIVED, not name-matched — see "How the owner column is decided".
 | --- | ---: |
 | Total routes | 1751 |
 | Public (no session) | 61 |
-| Session-only | 617 |
+| Session-only | 606 |
 | Owner-scoped | 708 |
-| Admin | 365 |
+| Admin | 376 |
 | Unknown (generator fails) | 0 |
 | Gated (backend config) | 507 |
 | Areas | 122 |
@@ -713,17 +713,17 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 
 | Route | Methods | Auth scope | Gated | Backends |
 | --- | --- | --- | :---: | --- |
-| `cosmos/account-management/route.ts` | GET PATCH | session-only |  | ARM, Cosmos |
-| `cosmos/account/route.ts` | GET | session-only |  | ARM, Cosmos |
-| `cosmos/container-settings/route.ts` | GET PATCH | session-only |  | ARM, Cosmos |
-| `cosmos/container-throughput/route.ts` | GET PATCH | session-only |  | ARM, Cosmos |
-| `cosmos/containers/route.ts` | GET POST DELETE | session-only |  | ARM, Cosmos |
-| `cosmos/databases/route.ts` | GET POST DELETE | session-only |  | ARM, Cosmos |
-| `cosmos/items/action/route.ts` | POST | session-only |  | ARM, Cosmos, Managed Identity |
-| `cosmos/items/rerank/route.ts` | POST | session-only |  | ARM, Cosmos, Managed Identity |
-| `cosmos/items/route.ts` | GET POST | session-only |  | ARM, Cosmos, Managed Identity |
-| `cosmos/scripts/execute/route.ts` | POST | session-only |  | ARM, Cosmos, Managed Identity |
-| `cosmos/scripts/route.ts` | GET PUT DELETE | session-only |  | ARM, Cosmos |
+| `cosmos/account-management/route.ts` | GET PATCH | admin |  | ARM, Cosmos |
+| `cosmos/account/route.ts` | GET | admin |  | ARM, Cosmos |
+| `cosmos/container-settings/route.ts` | GET PATCH | admin |  | ARM, Cosmos |
+| `cosmos/container-throughput/route.ts` | GET PATCH | admin |  | ARM, Cosmos |
+| `cosmos/containers/route.ts` | GET POST DELETE | admin |  | ARM, Cosmos |
+| `cosmos/databases/route.ts` | GET POST DELETE | admin |  | ARM, Cosmos |
+| `cosmos/items/action/route.ts` | POST | admin |  | ARM, Cosmos, Managed Identity |
+| `cosmos/items/rerank/route.ts` | POST | admin |  | ARM, Cosmos, Managed Identity |
+| `cosmos/items/route.ts` | GET POST | admin |  | ARM, Cosmos, Managed Identity |
+| `cosmos/scripts/execute/route.ts` | POST | admin |  | ARM, Cosmos, Managed Identity |
+| `cosmos/scripts/route.ts` | GET PUT DELETE | admin |  | ARM, Cosmos |
 
 ## cosmos-items
 

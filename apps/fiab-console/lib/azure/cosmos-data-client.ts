@@ -55,6 +55,8 @@ import { fetchWithTimeout } from '@/lib/azure/fetch-with-timeout';
 import { type TokenCredential } from '@azure/identity';
 import { workspaceScopedCredential } from '@/lib/azure/workspace-credential-factory';
 import { getCosmosSuffix } from './cloud-endpoints';
+import { listSqlDatabases } from './cosmos-account-client';
+import { checkLoomStoreTarget, LoomOwnStoreError, type OwnStoreAccess } from './loom-own-store';
 
 /** Cosmos data-plane REST API version (stable). */
 const COSMOS_DATA_API_VERSION = '2018-12-31';
@@ -158,7 +160,44 @@ interface DataResponse {
   continuation: string | null;
 }
 
-async function dataFetch(path: string, init: RequestInit & { headers?: Record<string, string> } = {}): Promise<DataResponse> {
+/**
+ * Refuse before any network call. Reads and writes of Loom's own databases are
+ * refused unless a navigator route opts a read in. On Loom's account any other
+ * database must be an exact name from the account's database list, and a list
+ * that cannot be read refuses.
+ */
+async function assertDataTarget(
+  target: { db: string; container?: string },
+  access: { write: boolean } & OwnStoreAccess,
+): Promise<void> {
+  if (!checkLoomStoreTarget(target, access)) return;
+  let names: string[];
+  try {
+    names = (await listSqlDatabases()).map((d) => d.name);
+  } catch {
+    throw new LoomOwnStoreError(
+      `The account's database list could not be read, so "${target.db}" was not opened.`,
+    );
+  }
+  if (!names.includes(target.db)) {
+    throw new LoomOwnStoreError(`"${target.db}" is not the name of a database on this account.`);
+  }
+}
+
+/** The read check, for callers that want the refusal before they start work. */
+export async function assertCosmosReadTarget(db: string, container?: string): Promise<void> {
+  await assertDataTarget({ db, container }, { write: false });
+}
+
+async function dataFetch(
+  target: { db: string; container: string; write: boolean } & OwnStoreAccess,
+  path: string,
+  init: RequestInit & { headers?: Record<string, string> } = {},
+): Promise<DataResponse> {
+  if (path.split('/').some((s) => s === '.' || s === '..')) {
+    throw new CosmosDataError(400, null, '"." and ".." are not valid resource names.');
+  }
+  await assertDataTarget(target, target);
   const token = await credential.getToken(dataPlaneScope());
   if (!token?.token) {
     throw new CosmosDataError(401, null, 'Failed to acquire AAD token for the Cosmos DB data plane');
@@ -211,7 +250,7 @@ export interface QueryParameter {
   value: unknown;
 }
 
-export interface QueryItemsOptions {
+export interface QueryItemsOptions extends OwnStoreAccess {
   /** Max items per page (x-ms-max-item-count). Default 100. */
   maxItems?: number;
   /** Allow fan-out across partitions when the query has no pk filter. Default true. */
@@ -257,6 +296,7 @@ export async function queryItems(
   if (continuation) headers['x-ms-continuation'] = continuation;
 
   const { json, requestCharge, continuation: nextCont } = await dataFetch(
+    { db, container: coll, write: false, ownStoreRead: opts.ownStoreRead },
     `/dbs/${seg(db)}/colls/${seg(coll)}/docs`,
     {
       method: 'POST',
@@ -317,9 +357,11 @@ export async function getItem(
   coll: string,
   id: string,
   pk: unknown,
+  access: OwnStoreAccess = {},
 ): Promise<ItemResult> {
   try {
     const { json, requestCharge } = await dataFetch(
+      { db, container: coll, write: false, ownStoreRead: access.ownStoreRead },
       `/dbs/${seg(db)}/colls/${seg(coll)}/docs/${seg(id)}`,
       { method: 'GET', headers: { 'x-ms-documentdb-partitionkey': partitionKeyHeader(pk) } },
     );
@@ -352,6 +394,7 @@ export async function upsertItem(
   pk: unknown,
 ): Promise<ItemResult> {
   const { json, requestCharge } = await dataFetch(
+    { db, container: coll, write: true },
     `/dbs/${seg(db)}/colls/${seg(coll)}/docs`,
     {
       method: 'POST',
@@ -379,6 +422,7 @@ export async function deleteItem(
 ): Promise<{ requestCharge: number }> {
   try {
     const { requestCharge } = await dataFetch(
+      { db, container: coll, write: true },
       `/dbs/${seg(db)}/colls/${seg(coll)}/docs/${seg(id)}`,
       { method: 'DELETE', headers: { 'x-ms-documentdb-partitionkey': partitionKeyHeader(pk) } },
     );
@@ -430,6 +474,7 @@ export async function executeStoredProcedure(
   opts: ExecuteStoredProcedureOptions,
 ): Promise<ExecuteStoredProcedureResult> {
   const { json, requestCharge } = await dataFetch(
+    { db, container: coll, write: true },
     `/dbs/${seg(db)}/colls/${seg(coll)}/sprocs/${seg(sprocName)}`,
     {
       method: 'POST',

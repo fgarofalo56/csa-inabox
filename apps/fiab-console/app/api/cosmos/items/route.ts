@@ -28,7 +28,8 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { queryItems, getItem } from '@/lib/azure/cosmos-data-client';
-import { requireSession, gateResponse, errorResponse, readBody } from '../_shared';
+import { withTenantAdmin } from '@/lib/api/route-toolkit';
+import { COSMOS_ADMIN_REFUSAL, gateResponse, errorResponse, readBody } from '../_shared';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -47,8 +48,7 @@ interface QueryBody {
   continuation?: string | null;
 }
 
-export async function POST(req: NextRequest) {
-  const unauth = requireSession(); if (unauth) return unauth;
+export const POST = withTenantAdmin(async (req: NextRequest) => {
   const gated = gateResponse(); if (gated) return gated;
   try {
     const body = await readBody<QueryBody>(req);
@@ -62,6 +62,7 @@ export async function POST(req: NextRequest) {
 
     const result = await queryItems(body.db.trim(), body.container.trim(), query, {
       maxItems,
+      ownStoreRead: true,
       crossPartition: body.crossPartition !== false,
       continuation: body.continuation ?? null,
       parameters: Array.isArray(body.parameters) ? body.parameters : [],
@@ -78,10 +79,9 @@ export async function POST(req: NextRequest) {
   } catch (e) {
     return errorResponse(e);
   }
-}
+}, COSMOS_ADMIN_REFUSAL);
 
-export async function GET(req: NextRequest) {
-  const unauth = requireSession(); if (unauth) return unauth;
+export const GET = withTenantAdmin(async (req: NextRequest) => {
   const gated = gateResponse(); if (gated) return gated;
   try {
     const sp = req.nextUrl.searchParams;
@@ -95,7 +95,7 @@ export async function GET(req: NextRequest) {
     // pk-less legacy case) the value can be the id itself or omitted.
     const pkRaw = sp.get('pk');
     const pk = pkRaw === null ? id : pkRaw;
-    const result = await getItem(db, container, id, pk);
+    const result = await getItem(db, container, id, pk, { ownStoreRead: true });
     if (!result.document) {
       return NextResponse.json({ ok: false, error: 'document not found', status: 404 }, { status: 404 });
     }
@@ -103,4 +103,4 @@ export async function GET(req: NextRequest) {
   } catch (e) {
     return errorResponse(e);
   }
-}
+}, COSMOS_ADMIN_REFUSAL);

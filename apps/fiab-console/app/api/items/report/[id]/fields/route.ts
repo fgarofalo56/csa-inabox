@@ -49,7 +49,6 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { bracket } from '@/lib/sql/quoting';
-import { getSession } from '@/lib/auth/session';
 import { readModel, resolveAasBinding, AasError } from '@/lib/azure/aas-client';
 import { loadModelItem } from '@/lib/azure/model-binding';
 import { extractContent } from '@/lib/azure/tabular-model';
@@ -67,6 +66,8 @@ import {
   loadContentBackedItem,
 } from '../../../_lib/pbi-content-fallback';
 import type { WorkspaceItem } from '@/lib/types/workspace';
+import { ownStoreResponse } from '@/lib/api/loom-own-store-response';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -423,11 +424,9 @@ async function resolveReportModel(item: WorkspaceItem, oid: string): Promise<Res
   }
 }
 
-export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
 
-  const id = (await ctx.params).id;
+  const id = params.id;
 
   // Optional active-query name. The Transform host can author MULTIPLE `shared`
   // queries; honoring the active one (via `onActiveQueryChange`) probes THAT
@@ -458,6 +457,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
       () => resolveReportModel(item, session.claims.oid),
     );
   } catch (e: any) {
+    const own = ownStoreResponse(e); if (own) return own;
     const status = e instanceof AasError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e), status }, { status });
   }
@@ -616,4 +616,4 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
     const status = e instanceof AasError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e), status }, { status });
   }
-}
+});

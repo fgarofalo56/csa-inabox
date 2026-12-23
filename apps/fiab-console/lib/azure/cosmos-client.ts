@@ -14,6 +14,7 @@
 import { CosmosClient, type Container, type Database } from '@azure/cosmos';
 import { ChainedTokenCredential, DefaultAzureCredential, ManagedIdentityCredential } from '@azure/identity';
 import { AcaManagedIdentityCredential } from '@/lib/azure/aca-managed-identity';
+import { loomStoreDatabaseId } from '@/lib/azure/loom-own-store';
 import { withMigrations } from '@/lib/azure/cosmos-migrations';
 import { createTtlEnabledContainer } from '@/lib/azure/cosmos-ttl';
 import { injectCosmosFault } from '@/lib/resilience/fault-injection';
@@ -769,10 +770,6 @@ function endpoint(): string {
   return v;
 }
 
-function databaseId(): string {
-  return process.env.LOOM_COSMOS_DATABASE || 'loom';
-}
-
 function credential() {
   const clientId = process.env.LOOM_UAMI_CLIENT_ID || process.env.AZURE_CLIENT_ID;
   const chain: any[] = [];
@@ -817,7 +814,7 @@ async function ensure() {
   await injectCosmosFault();
   if (_ensured) return;
   const c = client();
-  const { database } = await c.databases.createIfNotExists({ id: databaseId() });
+  const { database } = await c.databases.createIfNotExists({ id: loomStoreDatabaseId() });
   _db = database;
   const { container: ws } = await database.containers.createIfNotExists({
     id: 'workspaces',

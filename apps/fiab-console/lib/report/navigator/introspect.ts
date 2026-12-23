@@ -68,6 +68,8 @@ import {
 } from '@/lib/azure/databricks-sql-warehouse';
 import { executePostgresQuery, postgresQueryGate } from '@/lib/azure/postgres-flex-client';
 import { escapeSqlLiteral } from '@/lib/sql/quoting';
+import { ownStoreResponse } from '@/lib/api/loom-own-store-response';
+import { assertCosmosReadTarget } from '@/lib/azure/cosmos-data-client';
 
 // ── Contract ────────────────────────────────────────────────────────────────
 
@@ -524,11 +526,19 @@ export async function introspectCosmos(
       'database',
     );
   }
+  let containers: Awaited<ReturnType<typeof listCosmosContainers>> = [];
+  try {
+    // schema/tables → containers (a Cosmos collection is the bindable "table").
+    if (level !== 'catalog') containers = await listCosmosContainers(db);
+    else await assertCosmosReadTarget(db);
+  } catch (e) {
+    const own = ownStoreResponse(e);
+    if (own) return own;
+    throw e;
+  }
   if (level === 'catalog') {
     return [{ name: db, kind: 'catalog', hasChildren: true, selectable: false }];
   }
-  // schema/tables → containers (a Cosmos collection is the bindable "table").
-  const containers = await listCosmosContainers(db);
   return containers.map((c) => ({
     name: c.name,
     kind: 'table' as const,

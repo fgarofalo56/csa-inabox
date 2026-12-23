@@ -18,6 +18,7 @@ import { listSnowflakeTables } from '@/lib/azure/snowflake-adf';
 import { mirrorBindingMismatch } from '@/lib/azure/connection-auth';
 import { apiServerError } from '@/lib/api/respond';
 import { withSession } from '@/lib/api/route-toolkit';
+import { ownStoreResponse } from '@/lib/api/loom-own-store-response';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -85,6 +86,6 @@ export const POST = withSession(async (req: NextRequest, { session: s }) => {
     tables.sort((a, b) => `${a.schema}.${a.table}`.localeCompare(`${b.schema}.${b.table}`));
     return NextResponse.json({ ok: true, tables });
   } catch (e: any) {
-    return apiServerError(e);
+    return ownStoreResponse(e) ?? apiServerError(e);
   }
 });

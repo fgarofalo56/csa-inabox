@@ -10,13 +10,13 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { getAccountInfo } from '@/lib/azure/cosmos-account-client';
-import { requireSession, gateResponse, errorResponse } from '../_shared';
+import { withTenantAdmin } from '@/lib/api/route-toolkit';
+import { COSMOS_ADMIN_REFUSAL, gateResponse, errorResponse } from '../_shared';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function GET(_req: NextRequest) {
-  const unauth = requireSession(); if (unauth) return unauth;
+export const GET = withTenantAdmin(async (_req: NextRequest) => {
   const gated = gateResponse(); if (gated) return gated;
   try {
     const account = await getAccountInfo();
@@ -30,4 +30,4 @@ export async function GET(_req: NextRequest) {
   } catch (e) {
     return errorResponse(e);
   }
-}
+}, COSMOS_ADMIN_REFUSAL);

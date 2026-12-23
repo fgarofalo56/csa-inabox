@@ -26,7 +26,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import {
   upsertItem, deleteItem, partitionKeyValueFromDoc,
 } from '@/lib/azure/cosmos-data-client';
-import { requireSession, gateResponse, errorResponse, readBody } from '../../_shared';
+import { withTenantAdmin } from '@/lib/api/route-toolkit';
+import { COSMOS_ADMIN_REFUSAL, gateResponse, errorResponse, readBody, loomStoreWriteRefusal } from '../../_shared';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -43,8 +44,7 @@ interface ActionBody {
   id?: string;
 }
 
-export async function POST(req: NextRequest) {
-  const unauth = requireSession(); if (unauth) return unauth;
+export const POST = withTenantAdmin(async (req: NextRequest) => {
   const gated = gateResponse(); if (gated) return gated;
   try {
     const body = await readBody<ActionBody>(req);
@@ -52,6 +52,8 @@ export async function POST(req: NextRequest) {
     if (!body.container?.trim()) return NextResponse.json({ ok: false, error: 'container is required' }, { status: 400 });
     const db = body.db.trim();
     const container = body.container.trim();
+
+    const ownStore = loomStoreWriteRefusal(db, container, body.id); if (ownStore) return ownStore;
 
     if (body.op === 'delete') {
       if (!body.id) return NextResponse.json({ ok: false, error: 'id is required for delete' }, { status: 400 });
@@ -82,4 +84,4 @@ export async function POST(req: NextRequest) {
   } catch (e) {
     return errorResponse(e);
   }
-}
+}, COSMOS_ADMIN_REFUSAL);

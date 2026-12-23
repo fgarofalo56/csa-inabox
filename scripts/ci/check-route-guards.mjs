@@ -2191,7 +2191,6 @@ const ALLOWLIST_PREFIXES = [
   // (C) global read-only metadata / external catalog
   ['apps/fiab-console/app/api/catalog/', 'C: federated catalog metadata over external Purview/Unity/Fabric (no per-tenant Cosmos rows)'],
   ['apps/fiab-console/app/api/copilot/', 'C: read-only Copilot tool-catalog metadata'],
-  ['apps/fiab-console/app/api/cosmos/', 'C: Cosmos rerank utility over deployment config (no per-tenant item read by id)'],
   ['apps/fiab-console/app/api/help-copilot/', 'C: help index reindex over deployment-wide help content'],
 ];
 

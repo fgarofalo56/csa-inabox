@@ -32,6 +32,7 @@ import {
 // per-route copy is how the original "collected but never consumed" bug
 // survived, and how this fix would have half-landed.
 import { withSourceAuth } from '@/lib/azure/connection-auth';
+import { ownStoreResponse } from '@/lib/api/loom-own-store-response';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -152,5 +153,5 @@ export const POST = withSession(async (req, { session: s, params }) => {
       // Which identity read the source. Non-secret by construction.
       sourceAuth,
     });
-  } catch (e: any) { return apiServerError(e); }
+  } catch (e: any) { return ownStoreResponse(e) ?? apiServerError(e); }
 });

@@ -69,7 +69,6 @@
  */
 
 import { NextResponse, type NextRequest } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import {
   executeAasQuery,
   buildDaxFromVisual,
@@ -92,6 +91,8 @@ import {
   loadContentBackedItem,
 } from '../../../_lib/pbi-content-fallback';
 import type { WorkspaceItem } from '@/lib/types/workspace';
+import { ownStoreResponse } from '@/lib/api/loom-own-store-response';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -204,11 +205,7 @@ function shapeRows(
 
 // ── Route ────────────────────────────────────────────────────────────────────
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) {
-    return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  }
+export const POST = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
 
   // ── Honest gate FIRST (no-vaporware): without the executor there is nothing
   // real to call, so name the exact env var + the bicep module that deploys it.
@@ -282,7 +279,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       );
     }
 
-    const id = (await ctx.params).id;
+    const id = params.id;
     let item: WorkspaceItem | null;
     if (isLoomContentId(id)) {
       item = await loadContentBackedItem(cosmosIdFromLoomId(id), 'report', session.claims.oid);
@@ -300,6 +297,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     try {
       resolved = await resolveReportModel(item, session.claims.oid);
     } catch (e: any) {
+    const own = ownStoreResponse(e); if (own) return own;
       const status = e instanceof AasError ? e.status : 502;
       return NextResponse.json({ ok: false, error: e?.message || String(e), status }, { status });
     }
@@ -532,4 +530,4 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   // handler (script-visual.tsx) reads `j.image` / `j.mime` and renders a
   // `data:<mime>;base64,<image>` <img>. `dpi`/`durationMs` are not surfaced.
   return NextResponse.json({ ok: true, image: json.png, mime: 'image/png' });
-}
+});

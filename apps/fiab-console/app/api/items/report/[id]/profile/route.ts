@@ -74,6 +74,7 @@ import {
 } from '../../../_lib/pbi-content-fallback';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 import { stripTrailingSemicolons } from '@/lib/util/trim';
+import { ownStoreResponse } from '@/lib/api/loom-own-store-response';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -331,6 +332,7 @@ async function handle(
   try {
     resolved = await resolveReportModel(item, session.claims.oid);
   } catch (e: any) {
+    const own = ownStoreResponse(e); if (own) return own;
     const status = e instanceof AasError ? e.status : 502;
     return err(status, { error: e?.message || String(e), status });
   }
