@@ -1,2 +1,3 @@
 ai.loom.health.fhir.partition.LoomPartitionConfiguration
 ai.loom.health.fhir.partition.LoomTenantStrategyConfiguration
+ai.loom.health.fhir.outbox.LoomOutboxConfiguration

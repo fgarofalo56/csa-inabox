@@ -24,7 +24,7 @@ The OTel agent settings (no header capture, no log forwarding, DB statement sani
 
 ## What it covers (measured against the real HAPI image)
 
-Output of `hapiproject/hapi@sha256:0ff86aac...` (the Dockerfile-pinned digest, server 8.12.0)
+Output of `hapiproject/hapi@sha256:08afec00...` (the Dockerfile-pinned digest, server 9.0.0)
 under the OTel Java agent 2.26.1, after create, read, search `?family=ZZ-SENTINEL-LHDS`,
 `$everything`, delete and an invalid create carrying the sentinel. Unscrubbed, the sentinel
 appears in four places, and the test proves the scrubbed output has none:
@@ -40,7 +40,14 @@ Rules, in order of strength:
   only `_count`, `_offset`, `_total`, `_summary`, `_pretty`, `_format`, `_sort`, `_elements`,
   `_include`, `_revinclude`, each with a constrained value shape; everything else, including
   keys nobody has thought of yet, becomes `key=[REDACTED]`.
-- **HAPI exception messages:** the class and `HAPI-NNNN` code are kept, the message is dropped.
+- **Exception messages:** the exception class and `HAPI-NNNN` code are kept, the rest of the line is
+  dropped. This covers `Failure during REST processing`, `Exception thrown by interceptor` (where
+  validation errors quote the rejected value), stack heads and `Caused by:`.
+- **Database errors:** a Hibernate `Batch entry` line keeps the verb and table and loses the bound
+  values (they include the resource JSON); PostgreSQL `Detail:`, `Hint:`, `Where:` and
+  `jdbc.error : ERROR:` text is dropped.
+- **Multi-line messages (stream only):** after a redacted message, a line that is neither a new log
+  record nor a stack line is replaced by a marker, because a rejected value can carry a newline.
 - **JSON keys** (`family`, `given`, `birthDate`, `city`, `telecom`, ...) in an echoed resource
   fragment; **SSN, e-mail, `MRN...`, `DOB...`** shapes; **DICOM** `(0010,0010/0020/0030/0040)`
   tag lines and `PatientName=`/`PatientID=`/`PatientBirthDate=`.
@@ -52,7 +59,9 @@ Rules, in order of strength:
   message in a shape no rule knows ("Loading chart for Jane Doe") passes untouched. The
   guarantee is "the known HAPI channels are scrubbed", not "no PHI can ever appear".
 - **Only the engine output that was captured.** The suite proves the sentinel is absent for
-  HAPI 8.12.0 base-image behaviour with H2. It does not cover the W2-3 interceptors, which add
+  HAPI 9.0.0 base-image behaviour with H2. The error shapes above were also captured by hand from the
+  built engine image with `logback-loom.xml`, validation on and PostgreSQL; the tests carry those
+  lines with synthetic values, not that capture. The suite does not cover the W2-3 interceptors, which add
   their own logging, nor the DICOM engine, nor Postgres-side logs.
 - **Not a stamp run.** The local run uses an in-memory H2 database, no plugin jar, and the
   agent's `logging` exporters (spans and metrics printed to the same stream). The production
@@ -72,10 +81,10 @@ Rules, in order of strength:
   `System.err` writes that bypass logback (logback's own startup status lines, a JVM crash) still
   reach container stdout and carry no request content. The live sentinel receipt is owed (PRP
   `W02a-fhir-core-build.md`, section "W2-5 scrubber sidecar wiring").
-- **Stack traces and wrapped exceptions.** Only the `Failure during REST processing` line and
-  `HAPI-NNNN` echo messages get message redaction. A stack-trace continuation line or a
-  `Caused by: ...` line gets only the shape rules (SSN, e-mail, MRN, DOB, DICOM) and the query
-  and JSON-key rules, so a wrapped exception whose message echoes a value is a leak path.
+- **Other error wordings.** Message redaction keys on a package-qualified `...Exception:` or
+  `...Error:` class, a `HAPI-NNNN` code, or the database shapes above. A logger that writes a
+  rejected value as plain text with none of those passes it. A value holding a newline followed by
+  text shaped like a timestamp or a stack frame would also pass the stream's continuation check.
 - **Ids are not redacted.** `Patient/1000` stays in access logs by design
   (`SECURITY-AND-COMPLIANCE.md` 8.3: ids are logged, and logs are in the audit retention class).
 - **Network and storage:** request/response bodies on the wire and at rest are out of scope.

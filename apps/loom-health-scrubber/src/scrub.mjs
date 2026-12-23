@@ -4,13 +4,15 @@
 import { Transform } from 'node:stream';
 import { StringDecoder } from 'node:string_decoder';
 import {
-  REDACTED, REDACTED_MESSAGE, QUERY_ALLOW, QUERY_SEGMENT, JSON_KEY_RULE, PHI_JSON_KEYS,
-  REST_FAILURE_RULE, HAPI_ECHO_RULE, SHAPE_RULES, DROP_KEY, METRIC_LABEL_ALLOW,
+  REDACTED, REDACTED_MESSAGE, REDACTED_SQL, QUERY_ALLOW, QUERY_SEGMENT, JSON_KEY_RULE, PHI_JSON_KEYS,
+  REST_FAILURE_RULE, redactExceptionMessage, redactEmails, HAPI_ECHO_RULE, SQL_BATCH_RULE, DB_ERROR_RULE,
+  RECORD_START, STACK_LINE, SHAPE_RULES, DROP_KEY, METRIC_LABEL_ALLOW,
 } from './rules.mjs';
 
 export const MAX_LINE_BYTES = 1024 * 1024;
 export const OVERLONG_MARKER = '[SCRUBBER-DROPPED-OVERLONG-LINE]';
 export const ERROR_MARKER = '[SCRUBBER-DROPPED-LINE-ON-ERROR]';
+export const CONTINUATION_MARKER = '[SCRUBBER-REDACTED-CONTINUATION]';
 
 const SAFE_KEY = /^[A-Za-z_][A-Za-z0-9_.:-]{0,63}$/;
 
@@ -39,11 +41,16 @@ export function scrubQueryText(query) {
 /** Scrub one log line. Idempotent: scrubLine(scrubLine(x)) === scrubLine(x). */
 export function scrubLine(line) {
   let s = String(line);
-  s = s.replace(REST_FAILURE_RULE, (_m, head, code) => `${head}${code ? ` ${code}` : ''} ${REDACTED_MESSAGE}`);
+  const keepHead = (_m, head, code) => `${head}${code ? ` ${code}` : ''} ${REDACTED_MESSAGE}`;
+  s = s.replace(SQL_BATCH_RULE, `$1 ${REDACTED_SQL}`);
+  s = s.replace(DB_ERROR_RULE, `$1${REDACTED_MESSAGE}`);
+  s = s.replace(REST_FAILURE_RULE, keepHead);
+  s = redactExceptionMessage(s, REDACTED_MESSAGE);
   s = s.replace(HAPI_ECHO_RULE, `$1 ${REDACTED_MESSAGE}`);
   s = s.replace(QUERY_SEGMENT, (_m, intro, quote, q) => `${intro}${quote}${scrubQueryText(q)}`);
   s = s.replace(JSON_KEY_RULE, (_m, head) => `${head}"${REDACTED}"`);
   for (const [re, rep] of SHAPE_RULES) s = s.replace(re, rep);
+  s = redactEmails(s);
   return s;
 }
 
@@ -156,10 +163,23 @@ export function createScrubTransform(scrub = scrubLine) {
   let buf = '';
   const decoder = new StringDecoder('utf8');
   let discarding = false;
+  // True while the current log record has had a message redacted (or dropped): its further lines are
+  // that message unless they look like a new record or a stack line.
+  let inMessage = false;
   const emit = (self, line) => {
+    if (RECORD_START.test(line)) inMessage = false;
+    else if (inMessage && line !== '' && !STACK_LINE.test(line)) {
+      self.push(`${CONTINUATION_MARKER}\n`);
+      return;
+    }
     let res;
     try { res = scrub(line); } catch { res = ERROR_MARKER; }
+    if (res === ERROR_MARKER || res.includes(REDACTED_MESSAGE) || res.includes(REDACTED_SQL)) inMessage = true;
     self.push(`${res}\n`);
+  };
+  const overlong = (self) => {
+    inMessage = true;
+    self.push(`${OVERLONG_MARKER}\n`);
   };
   return new Transform({
     decodeStrings: false,
@@ -170,11 +190,11 @@ export function createScrubTransform(scrub = scrubLine) {
         const line = buf.slice(0, nl).replace(/\r$/, '');
         buf = buf.slice(nl + 1);
         if (discarding) { discarding = false; continue; }
-        if (Buffer.byteLength(line) > MAX_LINE_BYTES) this.push(`${OVERLONG_MARKER}\n`);
+        if (Buffer.byteLength(line) > MAX_LINE_BYTES) overlong(this);
         else emit(this, line);
       }
       if (buf.length > MAX_LINE_BYTES) {
-        if (!discarding) this.push(`${OVERLONG_MARKER}\n`);
+        if (!discarding) overlong(this);
         discarding = true;
         buf = '';
       }
