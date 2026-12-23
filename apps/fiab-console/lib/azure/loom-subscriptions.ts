@@ -114,3 +114,35 @@ export function loomResourceGroupScopes(adminSub: string): ResourceGroupScope[] 
 
   return out;
 }
+
+/**
+ * The subscriptions a SQL / PostgreSQL binding may name — the AUTHORIZATION
+ * boundary, deliberately NOT `loomSubscriptionScope()`.
+ *
+ * WHY ITS OWN SET, changed in review. `loomSubscriptionScope()` is a REPORTING
+ * set: it unions `LOOM_EXTRA_SUBSCRIPTIONS`, `LOOM_COST_SUBSCRIPTIONS` and five
+ * per-service `*_SUB` overrides, and `admin-plane/main.bicep` documents
+ * `loomExtraSubscriptions` as "extra subscription IDs to include in
+ * cross-subscription stream discovery". An operator adding a subscription so it
+ * shows up in cost aggregation has no reason to expect they have just widened
+ * who can be scaled, restored, or role-granted. Since this set is the ONE
+ * load-bearing layer of this whole module, it must be governed by its own
+ * purpose-named input rather than inherit a reporting one.
+ *
+ * Default: the admin subscription plus the DLZ subscription — the two places a
+ * Loom-managed database actually lives. `LOOM_SQL_AUTHORIZED_SUBSCRIPTIONS`
+ * (comma-separated) REPLACES that default for estates whose databases live
+ * elsewhere, so widening is an explicit, named act.
+ */
+export function sqlAuthorizedSubscriptions(): string[] {
+  const explicit = (process.env.LOOM_SQL_AUTHORIZED_SUBSCRIPTIONS || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (explicit.length) return Array.from(new Set(explicit));
+  const subs = new Set<string>();
+  for (const v of [adminSubscriptionId(), dlzSubscriptionId()]) {
+    if (v && v.trim()) subs.add(v.trim());
+  }
+  return Array.from(subs);
+}

@@ -23,6 +23,7 @@ import type { SchemaMap, EngineSourceConfig } from './connector-plane';
 import { MIRROR_SQL_FAMILY, MIRROR_PG_FAMILY } from '@/lib/azure/mirror-engine';
 import { isMirrorConnectionCompatible } from '@/lib/azure/mirror-source-compat';
 import { tsql } from '@/lib/sql/trusted-sql';
+import type { PgExplicitAuth } from '@/lib/azure/postgres-flex-client';
 
 /** Cap the captured surface so a pathological source can't bloat the fingerprint. */
 const MAX_TABLES = Number(process.env.LOOM_MIRROR_MAX_TABLES || 50);
@@ -104,7 +105,8 @@ async function capturePostgres(source: EngineSourceConfig): Promise<SchemaMap> {
     `SELECT table_schema, table_name, column_name
        FROM information_schema.columns
       WHERE table_schema NOT IN ('pg_catalog', 'information_schema')
-      ORDER BY table_schema, table_name, ordinal_position`);
+      ORDER BY table_schema, table_name, ordinal_position`,
+    (source as EngineSourceConfig & { pgAuth?: PgExplicitAuth }).pgAuth);
   const iS = res.columns.indexOf('table_schema');
   const iT = res.columns.indexOf('table_name');
   const iC = res.columns.indexOf('column_name');
