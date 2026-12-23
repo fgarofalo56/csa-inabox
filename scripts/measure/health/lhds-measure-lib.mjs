@@ -14,6 +14,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseReceiptLogs } from './lhds-dicom-probe-run.mjs';
+import { KOS_CUID, REJECT_CONCEPTS } from './lhds-measure-sql.mjs';
 
 export const RESULT_SCHEMA = 'lhds-measure/v1';
 export const QUESTION_IDS = Object.freeze(['q1', 'q2', 'q3', 'q4', 'q5', 'q6', 'q7']);
@@ -80,6 +81,20 @@ function result(id, status, o) {
 export const unknownResult = (id, reason, facts = {}) => result(id, 'UNKNOWN', { measured: 'nothing', decision: 'no decision: the question was not answered', reason, facts });
 export const needsOperatorResult = (id, reason, facts = {}) => result(id, 'NEEDS_OPERATOR', { measured: 'nothing', decision: 'no decision', reason: `NEEDS_OPERATOR: ${reason}`, facts });
 
+// ---- reject codes -----------------------------------------------------------------------------------------------------------------------
+
+/** 113039^DCM is the only code run 51187952657 found hidden from both QIDO and WADO; 113038^DCM (listed first) is kept as the comparison. */
+export const PRIMARY_REJECT = '113039%5EDCM';
+export const COMPARE_REJECT = '113038%5EDCM';
+
+/** `list` = { status, codes } from GET reject. primary is null (with the reason) unless the archive itself lists 113039: no other code stands in. */
+export function pickRejectCodes({ status, codes = [] } = {}) {
+  if (status !== '200' || !codes.length) return { primary: null, compare: null, reason: `UNMEASURED: the archive's reject code list was not read (status ${status ?? 'not run'}, ${codes.length} code(s) parsed), so whether it holds 113039^DCM is not known` };
+  const compare = codes.includes(COMPARE_REJECT) ? COMPARE_REJECT : null;
+  if (!codes.includes(PRIMARY_REJECT)) return { primary: null, compare, reason: `UNMEASURED: 113039^DCM is not in the archive's reject list (listed: ${codes.map((c) => c.replaceAll('%5E', '^')).join(', ')})` };
+  return { primary: PRIMARY_REJECT, compare, reason: '' };
+}
+
 // ---- Q1 ---------------------------------------------------------------------------------------------------------------------------------
 
 export const Q1_STEPS = Object.freeze([
@@ -89,9 +104,40 @@ export const Q1_STEPS = Object.freeze([
   { id: 'harddel', label: 'hard delete', acts: ['act_harddel'], required: true },
   { id: 'exprej', label: 'reject of a 3-instance study (expiry set-up)', acts: ['act_exprej'], required: false },
   { id: 'expiry', label: 'expiry job (DELETE rejected instances)', acts: ['act_expiry'], required: true },
+  { id: 'cmprej', label: 'reject with 113038^DCM (comparison)', acts: ['act_cmprej'], required: false },
 ]);
-const CNT = /^cnt_(stow1|stow3|softdel|harddel|exprej|expiry|idle)_([a-z0-9_]+)_(insert|update|delete)$/;
-const CHG = /^chg_(stow1|stow3|softdel|harddel|exprej|expiry|idle)_([a-z0-9_]+)$/;
+const CNT = /^cnt_(stow1|stow3|softdel|harddel|exprej|expiry|cmprej|idle)_([a-z0-9_]+)_(insert|update|delete)$/;
+const CHG = /^chg_(stow1|stow3|softdel|harddel|exprej|expiry|cmprej|idle)_([a-z0-9_]+)$/;
+const ROW = /^row_(stow1|stow3|softdel|harddel|exprej|expiry|cmprej)_(instance|series)_(insert|delete)$/;
+
+/**
+ * How the rows a reject adds can be told apart, from the trigger-row values the counting trigger recorded at INSERT and DELETE time.
+ * instance.atInsert is true only when (a) every instance row a reject step inserted is KOS with a reject concept and (b) the STOW steps inserted instance
+ * rows and none of them is (the control that can fail). atDelete is true when a deleted KOS row carried a reject concept, false when a deleted KOS row
+ * carried none. undefined = nothing was seen to judge it by.
+ */
+export function decideNoteRows(f) {
+  const rows = [];
+  for (const [k, v] of Object.entries(f)) {
+    const m = ROW.exec(k);
+    if (!m) continue;
+    for (const part of String(v).split('|')) {
+      const kv = Object.fromEntries(part.split(',').map((x) => x.split('=')));
+      if (kv.cuid) rows.push({ step: m[1], table: m[2], op: m[3], cuid: kv.cuid, code: kv.code, modality: kv.modality, n: num(kv.n) ?? 0 });
+    }
+  }
+  const concept = (c) => /^(\d+):DCM$/.exec(c ?? '')?.[1];
+  const isNote = (r) => r.cuid === KOS_CUID && REJECT_CONCEPTS.includes(concept(r.code));
+  const pick = (table, op, steps) => rows.filter((r) => r.table === table && r.op === op && steps.includes(r.step));
+  const added = pick('instance', 'insert', ['softdel', 'exprej', 'cmprej']);
+  const stored = pick('instance', 'insert', ['stow1', 'stow3']);
+  const deletedKos = pick('instance', 'delete', ['harddel', 'expiry']).filter((r) => r.cuid === KOS_CUID);
+  const atInsert = !added.length || !stored.length ? undefined : added.every(isNote) && !stored.some((r) => r.cuid === KOS_CUID);
+  const atDelete = !deletedKos.length ? undefined : deletedKos.every(isNote);
+  const seriesAdded = pick('series', 'insert', ['softdel', 'exprej', 'cmprej']);
+  const seriesKos = !seriesAdded.length ? undefined : seriesAdded.every((r) => r.cuid === KOS_CUID);
+  return { instance: { atInsert, atDelete }, series: { kosAtInsert: seriesKos, modality: [...new Set(seriesAdded.map((r) => r.modality).filter(Boolean))] }, rows };
+}
 
 export function decideQ1(f) {
   const created = num(f.triggers_created);
@@ -125,17 +171,26 @@ export function decideQ1(f) {
   const triggerSet = [...insDel].map(([table, o]) => ({ table, ops: [...o].sort() })).sort((a, b) => a.table.localeCompare(b.table));
   let softDelete = { established: false, reason: `soft delete step ${steps.softdel.status}: ${steps.softdel.note || 'not measured'}` };
   if (steps.softdel.status === 'measured') {
-    const upd = steps.softdel.ops.filter((o) => o.op === 'UPDATE'); const other = steps.softdel.ops.filter((o) => !(o.table === 'instance' && o.op === 'UPDATE'));
-    const cols = steps.softdel.changedColumns.instance ?? [];
-    softDelete = { established: true, instanceUpdateChangesRejectCode: upd.some((o) => o.table === 'instance') && cols.includes('reject_code_fk'), instanceUpdateColumns: cols, onlyThatUpdate: other.length === 0, otherWrites: other.map((o) => `${o.table}:${o.op}x${o.rows}`) };
+    const inserted = steps.softdel.ops.find((o) => o.table === 'rejected_instance' && o.op === 'INSERT')?.rows ?? 0;
+    softDelete = { established: true, rejectedInstanceInserts: inserted, instanceUpdateColumns: steps.softdel.changedColumns.instance ?? [], writes: steps.softdel.ops.map((o) => `${o.table}:${o.op}x${o.rows}`) };
   }
-  const status = nMeasured === required.length ? 'ANSWERED' : nMeasured > 0 ? 'PARTIAL' : 'UNKNOWN';
+  const note = decideNoteRows(f);
+  const noteKnown = note.instance.atInsert !== undefined && note.instance.atDelete !== undefined;
+  const status = nMeasured === required.length && noteKnown ? 'ANSWERED' : nMeasured > 0 ? 'PARTIAL' : 'UNKNOWN';
   const unknowns = required.filter((s) => steps[s.id].status !== 'measured').map((s) => `${s.label}: ${steps[s.id].note}`);
+  if (nMeasured > 0 && !noteKnown) unknowns.push(`recognising the rows a reject adds: at INSERT ${note.instance.atInsert ?? 'not seen'}, at DELETE ${note.instance.atDelete ?? 'no KOS row seen in a DELETE'}`);
+  const yn = (v) => (v === undefined ? 'NOT ESTABLISHED' : v ? 'yes' : 'NO');
+  const soft = !softDelete.established ? 'NOT ESTABLISHED' : softDelete.rejectedInstanceInserts > 0
+    ? `inserts ${softDelete.rejectedInstanceInserts} rejected_instance row(s), which the accepted AFTER INSERT trigger on rejected_instance detects`
+    : 'inserts NO rejected_instance row: the accepted trigger set would MISS it';
+  const cmp = steps.cmprej.status === 'measured' ? steps.cmprej.ops.map((o) => `${o.table}:${o.op}x${o.rows}`).join(', ') : `not measured (${steps.cmprej.note})`;
   const decision = `option C trigger set observed (INSERT/DELETE): ${triggerSet.length ? triggerSet.map((t) => `${t.table}[${t.ops.join('/')}]`).join(', ') : 'none established'}; `
-    + `soft delete is ${!softDelete.established ? 'NOT ESTABLISHED' : softDelete.instanceUpdateChangesRejectCode && softDelete.onlyThatUpdate ? 'exactly one UPDATE of instance.reject_code_fk (ADR-007 A2 :118 holds)' : `NOT only an UPDATE of instance.reject_code_fk (instance UPDATE changes reject_code_fk: ${softDelete.instanceUpdateChangesRejectCode}; other writes: ${softDelete.otherWrites.join(', ') || 'none'}; A2 :118 does not hold as written)`}`;
+    + `soft delete (reject 113039^DCM) ${soft}; 113038^DCM comparison writes: ${cmp}; `
+    + `rows a reject adds are recognisable by instance.sop_cuid = KOS and srcode_fk pointing at a reject concept in code (one primary-key lookup, only for KOS rows): at INSERT ${yn(note.instance.atInsert)}, at DELETE ${yn(note.instance.atDelete)}; `
+    + `series rows carry no concept code (sop_cuid KOS at INSERT: ${yn(note.series.kosAtInsert)}), so a user-stored KOS series looks the same`;
   return result('q1', status, {
-    measured: `rows per archive table and operation for ${nMeasured} of ${required.length} required steps (row-level counting trigger on ${f.triggers_created} of ${f.tables_total ?? '?'} archive tables)`,
-    decision, reason: unknowns.join(' | ') || undefined, facts: { triggerSet, softDelete, steps, idleRows: rows.idle ?? [] },
+    measured: `rows per archive table and operation for ${nMeasured} of ${required.length} required steps (row-level counting trigger on ${f.triggers_created} of ${f.tables_total ?? '?'} archive tables), with the SOP class and concept code of each inserted and deleted instance row`,
+    decision, reason: unknowns.join(' | ') || undefined, facts: { rejectCode: PRIMARY_REJECT, triggerSet, softDelete, noteRows: note, steps, idleRows: rows.idle ?? [] },
     limits: ['multi-series STOW is three requests into one study, not one multipart request', 'the expiry endpoint path is from the dcm4chee-arc-light documentation; its HTTP status is recorded'],
   });
 }
@@ -167,15 +222,36 @@ export function decideQ2(f, { codes = [] } = {}) {
 
 export const Q3_LEVELS = Object.freeze({ instance: 2, series: 1, study: 0 });
 
-export function decideQ3(f, { blobs = {}, storage = {}, codeSource = '' } = {}) {
-  const lv = {};
+/** The archive's refusal text with in-cluster host names removed; scrubText removes tokens, ids and resource paths on the way out. */
+const cleanReason = (s) => String(s ?? '').replace(/[a-z0-9.-]+\.svc(\.cluster\.local)?/gi, '<svc-host>').trim().slice(0, 300);
+
+/**
+ * What one level's reject left visible. `after - expected` rows are extra; they are the rejection note only when the same number of KOS rows appeared.
+ * The KOS count means nothing unless every listed row carried a SOP class (`cuid`), which is the control.
+ */
+function q3Level(f, p, expectAfter) {
+  const o = { stowOk: f[`${p}stow_ok`] === '1', before: num(f[`${p}inst_before`]), kosBefore: num(f[`${p}kos_before`]), reject: f[`${p}reject`], after: num(f[`${p}inst_after`]), kosAfter: num(f[`${p}kos_after`]), expectedAfter: expectAfter };
+  o.sopClassReturned = o.after !== undefined && num(f[`${p}cuid_after`]) === o.after;
+  o.measured = o.stowOk && o.before === 3 && o.kosBefore === 0 && is2xx(o.reject) && o.after !== undefined;
+  o.why = o.measured ? '' : `STOW ok=${f[`${p}stow_ok`] ?? 'not run'}, instances before reject ${o.before ?? 'n/a'} (need 3), KOS before ${o.kosBefore ?? 'n/a'} (need 0), reject ${o.reject ?? 'not run'}`;
+  if (!o.measured) return o;
+  const extra = o.after - expectAfter;
+  o.extraRows = !o.sopClassReturned || o.kosAfter === undefined ? 'unknown: QIDO did not return a SOP class for every row'
+    : extra === 0 && o.kosAfter === 0 ? 'none'
+      : extra > 0 && o.kosAfter === extra ? 'rejection note (KOS)'
+        : `not explained by KOS rows (${o.after} listed, ${expectAfter} expected, ${o.kosAfter} KOS)`;
+  o.visibleAsExpected = o.sopClassReturned ? o.after - (o.kosAfter ?? 0) === expectAfter : o.after === expectAfter;
+  return o;
+}
+
+export function decideQ3(f, { blobs = {}, storage = {} } = {}) {
+  const lv = {}; const cmp = {};
   for (const [name, expectAfter] of Object.entries(Q3_LEVELS)) {
     const p = `lvl_${name}_`;
-    const o = { stowOk: f[`${p}stow_ok`] === '1', before: num(f[`${p}inst_before`]), reject: f[`${p}reject`], after: num(f[`${p}inst_after`]), expectedAfter: expectAfter, hard: f[`${p}hard`], afterHard: num(f[`${p}inst_hard`]), blobT0: blobs[name]?.t0, blobT5: blobs[name]?.t5, blobHard: blobs[name]?.hard };
-    o.measured = o.stowOk && o.before === 3 && is2xx(o.reject) && o.after !== undefined;
-    o.why = o.measured ? '' : `STOW ok=${f[`${p}stow_ok`] ?? 'not run'}, instances before reject ${o.before ?? 'n/a'} (need 3), reject ${o.reject ?? 'not run'}`;
-    o.visibleAsExpected = o.measured ? o.after === expectAfter : undefined;
+    const o = q3Level(f, p, expectAfter);
+    Object.assign(o, { hard: f[`${p}hard`], hardReason: f[`${p}hard_body`] === undefined ? undefined : cleanReason(f[`${p}hard_body`]), afterHard: num(f[`${p}inst_hard`]), blobT0: blobs[name]?.t0, blobT5: blobs[name]?.t5, blobHard: blobs[name]?.hard });
     lv[name] = o;
+    cmp[name] = q3Level(f, `cmp_${name}_`, expectAfter);
   }
   const ok = Object.values(lv).filter((o) => o.measured);
   if (!ok.length) return unknownResult('q3', Object.entries(lv).map(([n, o]) => `${n}: ${o.why}`).join(' | '), f);
@@ -184,15 +260,21 @@ export function decideQ3(f, { blobs = {}, storage = {}, codeSource = '' } = {}) 
   const autoPurge = blobKnown.length ? blobKnown.some((o) => o.blobT5 < o.blobT0) : undefined;
   const hardKnown = ok.filter((o) => is2xx(o.hard) && o.blobHard !== undefined);
   const hardRemoves = hardKnown.length ? hardKnown.every((o) => o.blobHard === 0) : undefined;
-  const complete = ok.length === 3 && blobKnown.length === 3 && hardKnown.length === 3;
+  // A delete is answered when it was accepted and the blobs were listed, or when it was refused and the archive's reason was captured.
+  const hardAnswered = ok.filter((o) => (is2xx(o.hard) && o.blobHard !== undefined) || (/^4\d\d$/.test(o.hard ?? '') && o.hardReason));
+  const extraKnown = ok.every((o) => !String(o.extraRows).startsWith('unknown'));
+  const complete = ok.length === 3 && blobKnown.length === 3 && hardAnswered.length === 3 && extraKnown;
   const t = (v, y, n) => (v === undefined ? 'NOT ESTABLISHED' : v ? y : n);
-  const decision = `visibility after reject matches the expected instance count at ${ok.filter((o) => o.visibleAsExpected).length} of ${ok.length} measured levels (instance 2, series 1, study 0 of 3); `
+  const refused = Object.entries(lv).filter(([, o]) => o.hard && !is2xx(o.hard)).map(([n, o]) => `after the ${n}-level reject: ${o.hard} (${o.hardReason || 'no reason captured'})`);
+  const cmpText = Object.entries(cmp).map(([n, o]) => `${n} ${o.measured ? `${o.after} listed, ${o.kosAfter ?? '?'} KOS` : 'not measured'}`).join(', ');
+  const decision = `visibility after reject 113039^DCM, not counting KOS rows, matches the expected instance count at ${ok.filter((o) => o.visibleAsExpected).length} of ${ok.length} measured levels (instance 2, series 1, study 0 of 3); `
+    + `extra rows: ${ok.length ? Object.entries(lv).filter(([, o]) => o.measured).map(([n, o]) => `${n} ${o.extraRows}`).join(', ') : 'n/a'}; 113038^DCM comparison: ${cmpText}; `
     + `reject ${t(keeps, 'KEEPS every blob through +5 min', 'does NOT keep every blob through +5 min')}; anything purging on its own within 5 min: ${t(autoPurge, 'YES', 'no')}; `
-    + `hard delete ${t(hardRemoves, 'removes the blobs', 'leaves blobs behind (the purge adapter must delete them)')}; blob versioning: ${storage.versioning ?? 'not read'}`;
+    + `study delete ${t(hardRemoves, 'removes the blobs', 'leaves blobs behind (the purge adapter must delete them)')} where accepted (${hardKnown.length} of ${ok.length})${refused.length ? `; study delete refused ${refused.join(', ')}` : ''}; blob versioning: ${storage.versioning ?? 'not read'}`;
   return result('q3', complete ? 'ANSWERED' : 'PARTIAL', {
-    measured: `3 levels: STOW, reject (code ${codeSource || 'default'}), QIDO instance counts, pixel-container listing at +0 and +5 min and after the hard delete`, decision,
-    reason: Object.entries(lv).filter(([, o]) => !o.measured).map(([n, o]) => `${n}: ${o.why}`).join(' | ') || (complete ? undefined : 'some blob listings or hard deletes were not established'), facts: { levels: lv, storage, rejectCodeSource: codeSource },
-    limits: ['the +5 min wait is a lower bound on any scheduled purge, not proof none exists'],
+    measured: '3 levels: STOW, reject (113039^DCM, with 113038^DCM beside it), QIDO instance and KOS counts, pixel-container listing at +0 and +5 min and after a study delete', decision,
+    reason: Object.entries(lv).filter(([, o]) => !o.measured).map(([n, o]) => `${n}: ${o.why}`).join(' | ') || (complete ? undefined : 'some blob listings, study deletes or extra rows were not established'), facts: { levels: lv, comparison: cmp, storage, rejectCode: PRIMARY_REJECT },
+    limits: ['the +5 min wait is a lower bound on any scheduled purge, not proof none exists', 'the delete in this question is DELETE studies/{uid} at all three levels; the level names which reject preceded it'],
   });
 }
 
@@ -219,15 +301,18 @@ export function decideQ4(f, { account = {} } = {}) {
 // ---- Q5 ---------------------------------------------------------------------------------------------------------------------------------
 
 export function decideQ5(f) {
-  const a = num(f.qido_issuer_a); const b = num(f.qido_issuer_b); const none = num(f.qido_issuer_none); const all = num(f.qido_all); const cross = num(f.qido_cross);
+  const get = (k) => ({ n: num(f[k]), a: num(f[`${k}_has_a`]), b: num(f[`${k}_has_b`]) });
+  const all = get('qido_all'); const a = get('qido_issuer_a'); const b = get('qido_issuer_b'); const none = get('qido_issuer_none'); const cross = get('qido_cross');
   if (!is2xx(f.stow_a) || !is2xx(f.stow_b)) return unknownResult('q5', `STOW of the two studies returned ${f.stow_a ?? 'not run'} and ${f.stow_b ?? 'not run'}: nothing to filter`, f);
-  if (all !== 2) return unknownResult('q5', `the unfiltered QIDO returned ${all ?? 'no'} study row(s), expected the 2 stored: the positive control failed, so the filtered counts mean nothing`, f);
-  const works = a === 1 && b === 1 && none === 0 && cross === 0;
+  if (all.a !== 1 || all.b !== 1) return unknownResult('q5', `the unfiltered QIDO did not return both stored study UIDs (study A ${all.a ?? 'n/a'}, study B ${all.b ?? 'n/a'}, ${all.n ?? 'no'} row(s)): the positive control failed, so the filtered counts mean nothing`, f);
+  const is = (q, n, hasA, hasB) => q.n === n && q.a === hasA && q.b === hasB;
+  const works = is(a, 1, 1, 0) && is(b, 1, 0, 1) && is(none, 0, 0, 0) && is(cross, 0, 0, 0);
+  const show = (q) => `${q.n ?? 'n/a'} rows (A ${q.a ?? '?'}, B ${q.b ?? '?'})`;
   return result('q5', 'PARTIAL', {
-    measured: 'two studies with different Issuer of Patient ID in one tenant; QIDO unfiltered, by each issuer, by an unknown issuer, and PatientID of A with the issuer of B',
+    measured: `two studies with different Issuer of Patient ID in one tenant holding ${all.n} studies; QIDO unfiltered, by each issuer, by an unknown issuer, and PatientID of A with the issuer of B, each checked for the two stored study UIDs`,
     decision: works
-      ? 'QIDO filters by Issuer of Patient ID exactly (1 / 1 / 0, and the cross query returns 0): partition = facility via Issuer of Patient ID is feasible as a QUERY filter. It is a predicate, not an access boundary: isolation per facility must still be enforced by Loom (PDP/gateway), and dcm4chee supplies its own issuer when none is sent'
-      : `the Issuer of Patient ID filter did NOT behave as an exact partition key (issuer A ${a ?? 'n/a'} rows, issuer B ${b ?? 'n/a'}, unknown issuer ${none ?? 'n/a'}, cross ${cross ?? 'n/a'}; expected 1, 1, 0, 0): a Loom-side mapping table is needed`,
+      ? 'QIDO filters by Issuer of Patient ID exactly (issuer A returns study A only, issuer B study B only, unknown issuer and the cross query nothing): partition = facility via Issuer of Patient ID is feasible as a QUERY filter. It is a predicate, not an access boundary: isolation per facility must still be enforced by Loom (PDP/gateway), and dcm4chee supplies its own issuer when none is sent'
+      : `the Issuer of Patient ID filter did NOT behave as an exact partition key (issuer A ${show(a)}, issuer B ${show(b)}, unknown issuer ${show(none)}, cross ${show(cross)}; expected only A, only B, nothing, nothing): a Loom-side mapping table is needed`,
     reason: 'PARTIAL by design: the custom Extended query attribute (private tag) filter was NOT tried: it needs an archive configuration write (LDAP descriptor) outside what this run may change, so whether a Loom tag can be filtered natively is UNKNOWN',
     facts: f,
   });
@@ -249,37 +334,63 @@ export function q6Stats(times, done = {}, fail = {}) {
   return { cells, ratioP95: ratio };
 }
 
-export function decideQ6(f, { stats, stowsOkTrigger, blobCommit, ports = {} } = {}) {
+/** Rejects per mode in Q6, each of a different one-instance study. At least MIN_PERCENTILE_SAMPLES must succeed for a p95. */
+export const Q6_REJECTS = 30;
+
+export function q6RejectStats(times = {}, ok = {}, fail = {}) {
+  const cells = {};
+  for (const mode of ['nt', 'tr']) {
+    const v = times[mode] ?? [];
+    cells[mode] = { n: v.length, ok: ok[mode] ?? 0, failed: fail[mode] ?? 0, attempted: (ok[mode] ?? 0) + (fail[mode] ?? 0), p50: percentile(v, 0.5), p95: percentile(v, 0.95), mean: mean(v) };
+  }
+  const { nt, tr } = cells;
+  return { cells, ratioP95: nt.p95 !== null && tr.p95 !== null && nt.p95 > 0 ? Math.round((tr.p95 / nt.p95) * 100) / 100 : undefined };
+}
+
+export function decideQ6(f, { stats, stowsOkTrigger, rejects, rejectsReason = '', blobCommit, ports = {} } = {}) {
   const sub = {};
   const created = num(f.triggers_created);
-  sub.adminCreateTrigger = created === 3 ? { ok: true } : created > 0 ? { ok: false, note: `only ${created} of 3 triggers exist` } : { ok: false, note: `0 triggers created${sqlerr(f, 'setup') ? ` (${sqlerr(f, 'setup')})` : ''}` };
+  sub.adminCreateTrigger = created === 4 ? { ok: true } : created > 0 ? { ok: false, note: `only ${created} of 4 triggers exist` } : { ok: false, note: `0 triggers created${sqlerr(f, 'setup') ? ` (${sqlerr(f, 'setup')})` : ''}` };
   sub.roleInsertSuffices = f.role_insert === 'ok' ? { ok: true } : { ok: false, note: `the tenant role's INSERT on the outbox did not succeed${sqlerr(f, 'role') ? ` (${sqlerr(f, 'role')})` : ' (no confirmation line)'}` };
   const tc = num(f.tenant_trigger_created);
   sub.roleCannotCreateTrigger = tc === undefined ? { ok: undefined, note: `not established${sqlerr(f, 'roleddl') ? ` (${sqlerr(f, 'roleddl')})` : ''}` } : { ok: tc === 0, note: tc === 0 ? 'the tenant role was refused CREATE TRIGGER (as designed)' : 'THE TENANT ROLE COULD CREATE A TRIGGER: it holds more than DML on the archive schema' };
   const trFailed = Q6_SIZES.reduce((n, s) => n + (stats?.cells?.[`tr_${s}`]?.failed ?? 0), 0);
   const ntFailed = Q6_SIZES.reduce((n, s) => n + (stats?.cells?.[`nt_${s}`]?.failed ?? 0), 0);
   sub.triggersDoNotAbortStow = trFailed === 0 || ntFailed > 0 ? ((stowsOkTrigger ?? 0) > 0 ? { ok: true, note: `${trFailed} failed trigger-on STOWs; the only baseline is the trigger-off cells run earlier (${ntFailed} failed), not a paired run${ntFailed > 0 ? ', and that is not zero, so a trigger-on failure is not attributable to the triggers' : ''}` } : { ok: undefined, note: 'no trigger-on STOW succeeded' }) : { ok: false, note: `${trFailed} trigger-on STOW(s) failed while 0 trigger-off ones did: a trigger fault aborts the store` };
-  const ins = num(f.outbox_instance_inserts);
-  sub.eventsMatchStows = ins === undefined || stowsOkTrigger === undefined ? { ok: undefined, note: 'the outbox count or the STOW count was not read' }
-    : ins === stowsOkTrigger ? { ok: true, note: `${ins} instance INSERT rows = ${stowsOkTrigger} successful gateway STOWs: no row outside the gateway path in the window` }
-      : { ok: false, note: `${ins} instance INSERT rows against ${stowsOkTrigger} successful gateway STOWs: ${ins > stowsOkTrigger ? 'extra writers or duplicates' : 'events lost (a STOW committed without its row)'}` };
+  // Rejects with the triggers on. Each adds one instance row (the note) and one rejected_instance row.
+  const rj = rejects?.cells; const rejected = rj?.tr.ok ?? 0;
+  sub.triggersDoNotAbortReject = !rj || rj.tr.attempted === 0 ? { ok: undefined, note: rejectsReason || 'no trigger-on reject was run' }
+    : rj.tr.failed > 0 && rj.nt.failed === 0 && rj.nt.ok > 0 ? { ok: false, note: `${rj.tr.failed} trigger-on reject(s) failed while 0 trigger-off ones did` }
+      : rejected > 0 ? { ok: true, note: `${rj.tr.failed} failed trigger-on rejects (${rj.nt.failed} trigger-off)` } : { ok: undefined, note: 'no trigger-on reject succeeded' };
+  const ins = num(f.outbox_instance_inserts); const notes = num(f.outbox_instance_note_inserts); const soft = num(f.outbox_rejected_instance_inserts);
+  const stored = ins === undefined || notes === undefined ? undefined : ins - notes;
+  sub.eventsMatchStows = stored === undefined || stowsOkTrigger === undefined ? { ok: undefined, note: 'the outbox counts or the STOW count were not read' }
+    : stored === stowsOkTrigger ? { ok: true, note: `${stored} instance INSERT rows that are not rejection notes = ${stowsOkTrigger} successful gateway STOWs: no row outside the gateway path in the window` }
+      : ins === stowsOkTrigger + rejected && notes !== rejected ? { ok: undefined, note: `the note filter marked ${notes} of ${rejected} reject rows, so stored images cannot be separated from notes (${ins} rows in total = STOWs + rejects)` }
+        : { ok: false, note: `${stored} instance INSERT rows that are not rejection notes against ${stowsOkTrigger} successful gateway STOWs: ${stored > stowsOkTrigger ? 'extra writers or duplicates' : 'events lost (a STOW committed without its row)'}` };
+  sub.softDeleteDetected = soft === undefined || rejected === 0 ? { ok: undefined, note: 'no successful trigger-on reject, or the rejected_instance count was not read' }
+    : soft === rejected ? { ok: true, note: `${soft} rejected_instance INSERT rows = ${rejected} successful rejects` } : { ok: false, note: `${soft} rejected_instance INSERT rows against ${rejected} successful rejects` };
+  sub.rejectionNoteFilter = notes === undefined || rejected === 0 ? { ok: undefined, note: 'no successful trigger-on reject, or the note count was not read' }
+    : notes === rejected ? { ok: true, note: `sop_cuid = KOS plus the concept code marked ${notes} rows for ${rejected} rejects` } : { ok: false, note: `sop_cuid = KOS plus the concept code marked ${notes} rows for ${rejected} rejects` };
+  const lookup = { n: num(f.note_lookup_n), avgUs: num(f.note_lookup_avg_us), maxUs: num(f.note_lookup_max_us) };
   const ratios = stats?.ratioP95 ?? {};
   const ordering = f.track_commit_ts === 'on'
     ? { commitOrderInversions: num(f.commit_ts_inversions), note: 'seq vs commit order read from pg_xact_commit_timestamp over the last 20 concurrent STOW rows' }
     : { commitOrderInversions: null, note: `commit order is UNKNOWN: track_commit_timestamp=${f.track_commit_ts ?? 'not read'} (server-start parameter, not changed by this run); the insert-time vs seq inversion count (${f.at_vs_seq_inversions ?? 'n/a'}) is a proxy, not commit order` };
-  const blocker = ['adminCreateTrigger', 'roleInsertSuffices', 'triggersDoNotAbortStow', 'eventsMatchStows'].find((k) => sub[k].ok === false);
-  const established = ['adminCreateTrigger', 'roleInsertSuffices', 'eventsMatchStows'].every((k) => sub[k].ok !== undefined) && Object.keys(ratios).length > 0;
+  const blocker = ['adminCreateTrigger', 'roleInsertSuffices', 'triggersDoNotAbortStow', 'triggersDoNotAbortReject', 'eventsMatchStows', 'softDeleteDetected'].find((k) => sub[k].ok === false);
+  const established = ['adminCreateTrigger', 'roleInsertSuffices', 'triggersDoNotAbortReject', 'eventsMatchStows', 'softDeleteDetected'].every((k) => sub[k].ok !== undefined) && Object.keys(ratios).length > 0 && rejects?.ratioP95 !== undefined;
   const needsOperator = [`whether the HL7 (${ports.hl7 ? 'port in the Service' : 'no HL7 port in the Service'}) and DIMSE ports accept data from outside the gateway: connecting or sending would exercise a path the plan forbids opening; an operator test is needed (Service ports observed: ${ports.svc ?? 'not read'}; policy admits: ${ports.np ?? 'not read'})`];
-  const verdict = blocker ? `C_BLOCKED by ${blocker}: ${sub[blocker].note}` : established ? `C_FEASIBLE: privileges suffice, no event loss or outside writer in the window, trigger-on/off STOW p95 ratio ${Object.entries(ratios).map(([s, r]) => `${r}x at ${s}`).join(', ')}; ADR-007 sets no overhead threshold, so accepting C is the operator's call` : 'UNKNOWN: not enough was established to accept or reject option C';
+  const verdict = blocker ? `C_BLOCKED by ${blocker}: ${sub[blocker].note}` : established ? `C_FEASIBLE: privileges suffice, no event loss or outside writer in the window, trigger-on/off STOW p95 ratio ${Object.entries(ratios).map(([s, r]) => `${r}x at ${s}`).join(', ')}, reject p95 ratio ${rejects.ratioP95}x (${rj.nt.p95} ms off, ${rj.tr.p95} ms on); rejection note filter: ${sub.rejectionNoteFilter.note}${lookup.avgUs === undefined ? '' : `, lookup ${lookup.avgUs} us average, ${lookup.maxUs} us max`}; ADR-007 sets no overhead threshold, so accepting C is the operator's call` : 'UNKNOWN: not enough was established to accept or reject option C';
   // A cell that stopped at its time-budget share measured fewer instances than its label: it is named and the question is not ANSWERED.
   const incomplete = Object.entries(stats?.cells ?? {}).filter(([, cl]) => !cl.complete).map(([k, cl]) => `cell ${k}: ${cl.attempted} of ${cl.size} instances attempted (time budget or a failed step)`);
+  for (const [mode, c] of Object.entries(rj ?? {})) if (c.attempted < Q6_REJECTS) incomplete.push(`rejects ${mode}: ${c.attempted} of ${Q6_REJECTS} attempted`);
   const status = (blocker || established) && incomplete.length === 0 ? (stats ? 'ANSWERED' : 'PARTIAL') : (blocker || established || Object.values(sub).some((s) => s.ok !== undefined)) ? 'PARTIAL' : 'UNKNOWN';
   return result('q6', status, {
-    measured: `trigger create/insert privileges (admin and tenant role), STOW latency without and with the option C trigger set at ${Q6_SIZES.join('/')} instances, 20 concurrent STOWs, outbox rows vs STOWs, Service ports, blob vs row timing`,
+    measured: `trigger create/insert privileges (admin and tenant role), STOW latency at ${Q6_SIZES.join('/')} instances and reject latency, without and with the accepted option C trigger set, 20 concurrent STOWs, outbox rows vs STOWs and rejects, Service ports, blob vs row timing`,
     decision: verdict, needsOperator,
     reason: status === 'ANSWERED' ? undefined : [...incomplete, ...Object.entries(sub).filter(([, s]) => s.ok === undefined).map(([k, s]) => `${k}: ${s.note}`)].join(' | ') || undefined,
-    facts: { privileges: sub, latency: stats, ordering, blobBeforeCommit: blobCommit ?? { unknown: 'not measured' }, ports },
-    limits: ['p95 is reported only for cells with >= 20 samples; the 1-instance cell is one sample and has no p95', 'the version_id / hash mapping (ADR-007 :129) is not measured here', 'created_time is the row insert time, not the commit time'],
+    facts: { privileges: sub, latency: stats, rejectLatency: rejects ?? { unknown: rejectsReason || 'not run' }, noteLookup: lookup, ordering, blobBeforeCommit: blobCommit ?? { unknown: 'not measured' }, ports },
+    limits: ['p95 is reported only for cells with >= 20 samples; the 1-instance cell is one sample and has no p95', 'the version_id / hash mapping (ADR-007 :129) is not measured here', 'created_time is the row insert time, not the commit time', 'reject latency is archive-direct (port-forward from the command pod), not through the gateway, and is not comparable with STOW latency'],
   });
 }
 
@@ -330,8 +441,18 @@ export function scrubText(s) {
 }
 export const scrubDeep = (v) => JSON.parse(scrubText(JSON.stringify(v)));
 
+/** One line that says what a non-zero exit means: a partial or unmeasured question is a result, a failed runner is not. */
+export function headline(results, failed = false) {
+  if (failed) return 'RUN FAILED (exit 1): the runner or its cleanup did not complete; see the job log. Treat the table as incomplete.';
+  const count = (s) => results.filter((r) => r.status === s).length;
+  const partial = count('PARTIAL'); const unmeasured = count('UNKNOWN') + count('NEEDS_OPERATOR');
+  if (results.length > 0 && partial + unmeasured === 0) return `Measured, all ${results.length} questions answered (exit 0).`;
+  if (unmeasured === results.length) return `Nothing measured: ${unmeasured} of ${results.length} questions unmeasured (exit 2).`;
+  return `Measured, ${partial} questions partial, ${unmeasured} unmeasured, ${count('ANSWERED')} answered (exit 2 means exactly this, not a defect).`;
+}
+
 export function renderSummary(results, meta = {}) {
-  const lines = [`## LHDS measurement session (${meta.boundary ?? 'Commercial'} ${meta.stamp ?? 'dev01'}), ${results.length} question(s)`, '', '| Question | Status | Measured | Decision |', '|---|---|---|---|'];
+  const lines = [`## LHDS measurement session (${meta.boundary ?? 'Commercial'} ${meta.stamp ?? 'dev01'}), ${results.length} question(s)`, '', headline(results, meta.failed), '', '| Question | Status | Measured | Decision |', '|---|---|---|---|'];
   const cell = (t) => scrubText(String(t ?? '')).replace(/\|/g, '/').replace(/\s+/g, ' ').slice(0, 600);
   for (const r of results) lines.push(`| ${r.question.toUpperCase()} ${cell(r.title)} | ${r.status} | ${cell(r.measured)} | ${cell(r.decision)} |`);
   for (const r of results) {
