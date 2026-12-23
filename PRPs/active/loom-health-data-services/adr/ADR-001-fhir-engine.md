@@ -68,6 +68,11 @@ stub PDP; not Azure):
   terminology content. A ValueSet pre-expanded on 8.12.0 keeps its old expansion
   until `$invalidate-expansion` is run on it (HAPI 9.0.0 upgrade notes).
 
+The image config now sets `spring.ai.mcp.server.enabled: false`. The starter turns
+its MCP server on by default, the engine does not use it, and on 9.0.0 one of its
+threads is non-daemon: a startup that failed (a partition conflict) logged the error
+and then never exited. With MCP off it exits 1, as 8.12.0 did.
+
 One behaviour change touches Loom code: 9.0.0 fires `STORAGE_PARTITION_SELECTED`
 for requests with no resource type too (hapi-fhir #8387). The facility guard already
 tolerates that; its evidence test was updated.

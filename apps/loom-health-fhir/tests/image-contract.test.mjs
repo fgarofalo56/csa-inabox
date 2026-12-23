@@ -118,6 +118,13 @@ test('the war ships embedded Tomcat 11.0.29 (CVE-2026-118028), pinned by sha256,
   assert.match(stage('tools'), /--no-compress/);
 });
 
+test('the engine policy switches the starter\'s MCP server off', () => {
+  // BREAKS when: the spring.ai.mcp.server.enabled key is removed or set to true. The starter defaults it on; on 9.0.0
+  // its non-daemon session-sweeper thread then keeps a failed engine alive (engine-config-probe.sh C10e is the live check).
+  const yaml = read(join(APP, 'config/application.yaml'));
+  assert.match(yaml, /^spring:\n {2}ai:\n {4}mcp:\n {6}server:\n {8}enabled: false\n/m);
+});
+
 test('the version the plugin compiles against is the version the image is labelled with', () => {
   // BREAKS when: the Dockerfile base is re-pinned (and its label bumped) without moving <hapi.version> in the plugin
   // pom, or the other way round: the plugin would compile against a HAPI the server does not ship.

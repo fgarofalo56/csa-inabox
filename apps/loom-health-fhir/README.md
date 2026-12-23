@@ -27,7 +27,7 @@ Two halves, both measured against the pinned image (9.0.0):
   the bare base `/fhir/Patient` serves HAPI's DEFAULT partition through the plugin's
   `LoomTenantIdentificationStrategy`, #5489 and the ADR-003 amendment), referential integrity on write and delete, validation on write, versioning
   (ETag, history kept; expunge, multi-delete and cascading delete off), conditional-create uniqueness,
-  external references off, page-size ceiling 200.
+  external references off, page-size ceiling 200, and the starter's MCP server off.
 - **Per tenant**: rendered by `apps/loom-health-cp/src/jobs/fhir-tenant-config.ts` as environment
   variables: the datasource (the tenant's own database and its own role, `sslmode=require`), pool size
   from the request quota, page/binary caps (these may only lower the file's ceiling), the interceptor
