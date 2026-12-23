@@ -25,6 +25,13 @@ This file is maintained automatically by
 [Conventional Commits](https://www.conventionalcommits.org/). See
 [RELEASE.md](RELEASE.md) for the release process.
 
+## [0.127.1](https://github.com/fgarofalo56/csa-inabox/compare/csa-inabox-v0.127.0...csa-inabox-v0.127.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* **console:** tenant admins only for existing PostgreSQL servers and search query keys ([#5963](https://github.com/fgarofalo56/csa-inabox/issues/5963)) ([7120467](https://github.com/fgarofalo56/csa-inabox/commit/7120467e66715b142d04e5959749d10f20ce07dd))
+
 ## [0.127.0](https://github.com/fgarofalo56/csa-inabox/compare/csa-inabox-v0.126.0...csa-inabox-v0.127.0) (2026-12-23)
 
 
