@@ -325,6 +325,12 @@ describe('routes that run before the item exists', () => {
     nothingSent();
     expect((await go('w1', MINE, 'app', at)).body.ok).toBe(true);
   });
+  // Breaks if the login of a connection of another kind is sent to a SQL server.
+  it.each(ROUTES.slice(0, 2))('%s refuses a connection of another source type', async (_n, go) => {
+    conn({ type: 'snowflake', authMethod: 'sql-password', username: 'u', secretRef: 's' });
+    expect((await go('w1', MINE, 'app', { connectionId: 'c1' })).body).toMatchObject({ ok: false, error: expect.stringMatching(/snowflake/i) });
+    nothingSent();
+  });
   it.each(ROUTES.slice(0, 2))('%s uses the record of the mirror being edited, which the caller must be able to edit', async (_n, go) => {
     put('m1', 'mirrored-database', connected());
     expect((await go('w1', MINE, 'payroll', { itemId: 'm1' })).status).toBe(403);

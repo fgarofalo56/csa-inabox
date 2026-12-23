@@ -205,7 +205,7 @@ describe('POST /azure-sql-database/[id]/create-db', () => {
   it('delegates to createDatabase and returns 201', async () => {
     (getSession as any).mockReturnValue(session);
     (loadOwnedItem as any).mockResolvedValue(ownedItem);
-    (createDatabase as any).mockResolvedValue({ ok: true, id: '/subs/.../databases/d', status: 'Creating' });
+    (createDatabase as any).mockResolvedValue({ ok: true, created: true, id: '/subs/.../databases/d', status: 'Creating' });
     const res = await createDbPOST(bodyReq('http://x/', { server: 'srv', name: 'd', skuName: 'S0', tier: 'Standard' }), ctx('i1'));
     const j = await res.json();
     expect(res.status).toBe(201);
@@ -224,7 +224,7 @@ describe('POST /azure-sql-database/[id]/create-db', () => {
   it('passes collation + backup-redundancy + maintenance-config-id through to createDatabase', async () => {
     (getSession as any).mockReturnValue(session);
     (loadOwnedItem as any).mockResolvedValue(ownedItem);
-    (createDatabase as any).mockResolvedValue({ ok: true, id: '/subs/.../databases/d', status: 'Creating' });
+    (createDatabase as any).mockResolvedValue({ ok: true, created: true, id: '/subs/.../databases/d', status: 'Creating' });
     const res = await createDbPOST(bodyReq('http://x/', {
       server: 'srv', name: 'd',
       collation: 'Latin1_General_100_CI_AS_SC_UTF8',
@@ -252,7 +252,7 @@ describe('POST /azure-sql-database/[id]/create-db', () => {
   it('drops unknown requestedBackupStorageRedundancy values (allow-list: Geo|GeoZone|Local|Zone)', async () => {
     (getSession as any).mockReturnValue(session);
     (loadOwnedItem as any).mockResolvedValue(ownedItem);
-    (createDatabase as any).mockResolvedValue({ ok: true, id: '/subs/.../databases/d', status: 'Creating' });
+    (createDatabase as any).mockResolvedValue({ ok: true, created: true, id: '/subs/.../databases/d', status: 'Creating' });
     await createDbPOST(bodyReq('http://x/', { server: 'srv', name: 'd', requestedBackupStorageRedundancy: 'Unknown' }), ctx('i1'));
     expect(createDatabase).toHaveBeenCalledWith(expect.objectContaining({ requestedBackupStorageRedundancy: undefined }));
   });

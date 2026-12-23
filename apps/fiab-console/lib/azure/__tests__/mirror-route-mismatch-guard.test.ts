@@ -164,6 +164,7 @@ describe('every route that binds or runs a mirror source is guarded', () => {
       'items/mirrored-database/[id]/tables/route.ts',     // GET   — credential-aware enumerator
       'items/mirrored-database/route.ts',                 // POST  — create persists the binding
       'items/mirrored-database/source-tables/route.ts',   // POST  — pre-create enumerator
+      'items/mirrored-database/verify/route.ts',          // POST  — pre-create reachability check
     ]);
     expect(DIRECT.map((r) => r.rel).sort()).toEqual([
       'items/mirrored-database/[id]/route.ts',
@@ -171,6 +172,7 @@ describe('every route that binds or runs a mirror source is guarded', () => {
       'items/mirrored-database/[id]/tables/route.ts',
       'items/mirrored-database/route.ts',
       'items/mirrored-database/source-tables/route.ts',
+      'items/mirrored-database/verify/route.ts',
     ]);
     expect(DELEGATED.map((r) => r.rel).sort()).toEqual([
       'cdc/connectors/[id]/state/route.ts',
@@ -182,6 +184,7 @@ describe('every route that binds or runs a mirror source is guarded', () => {
     expect(ENUMERATORS.map((r) => r.rel).sort()).toEqual([
       'items/mirrored-database/[id]/tables/route.ts',
       'items/mirrored-database/source-tables/route.ts',
+      'items/mirrored-database/verify/route.ts',
     ]);
     // Every engine runner must land in exactly one class — an engine runner in
     // none of them would silently drop out of this contract entirely.

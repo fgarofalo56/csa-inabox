@@ -19,6 +19,7 @@
 import { NextResponse } from 'next/server';
 import { withSession } from '@/lib/api/route-toolkit';
 import { listSchemas, listTablesWithAuth, sqlConfigGate } from '@/lib/azure/sql-objects-client';
+import { mirrorBindingMismatch } from '@/lib/azure/connection-auth';
 import { sqlSourceAccess } from '@/app/api/items/_lib/sql-source-access';
 import { denyWorkspaceEdit, sqlPolicyResponse } from '@/lib/api/sql-refusal';
 
@@ -44,6 +45,8 @@ export const POST = withSession(async (req, { session: s }) => {
     if (gate) return NextResponse.json({ ok: false, verified: false, error: `Not configured: ${gate.missing}` }, { status: 200 });
     try {
       const connectionId = typeof body?.connectionId === 'string' ? body.connectionId.trim() || undefined : undefined;
+      const mismatch = await mirrorBindingMismatch(s.claims.oid, sourceType, connectionId);
+      if (mismatch) return NextResponse.json({ ok: false, verified: false, error: mismatch.message }, { status: 200 });
       const access = await sqlSourceAccess(s, { server, database, connectionId, itemId: body?.itemId, itemType: 'mirrored-database' });
       if (access.denied) return access.denied;
       if (access.auth) {
