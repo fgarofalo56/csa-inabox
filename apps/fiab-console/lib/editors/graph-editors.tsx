@@ -43,6 +43,7 @@ import {
   ArrowSync20Regular,
 } from '@fluentui/react-icons';
 import { ItemEditorChrome } from './item-editor-chrome';
+import { EmptyState } from '@/lib/components/empty-state';
 import type { FabricItemType } from '@/lib/catalog/fabric-item-types';
 import { MonacoTextarea } from '@/lib/components/editor/monaco-textarea';
 import type { RibbonTab } from '@/lib/components/ribbon';
@@ -878,6 +879,9 @@ export function VectorStoreEditor({ item, id }: { item: FabricItemType; id: stri
   // ai-search, pgvector and cosmos-vcore all have live data planes; cosmos-nosql
   // is the one config-only backend (honest gate).
   const backendLive = LIVE_BACKENDS.has(backend);
+  // The server's reason when this user may not run vector actions. The mount-time
+  // schema read below is what learns it.
+  const [adminOnly, setAdminOnly] = useState<string | null>(null);
 
   // Load persisted spec.
   //
@@ -988,6 +992,7 @@ export function VectorStoreEditor({ item, id }: { item: FabricItemType; id: stri
     try {
       const r = await clientFetch(`/api/items/vector-store/${encodeURIComponent(id || 'new')}/index?name=${encodeURIComponent(indexName)}&backend=${encodeURIComponent(backend)}`);
       const j = await r.json();
+      if (j.code === 'admin_only') { setAdminOnly(j.reason || j.error); return; }
       if (!j.ok) { setSchemaMsg(j); return; }
       setLiveIndex(j.exists ? j.index : null);
       if (!j.exists) setSchemaMsg({ ok: true, info: `Index "${indexName}" not created yet — click Create index.` });
@@ -1102,16 +1107,16 @@ export function VectorStoreEditor({ item, id }: { item: FabricItemType; id: stri
     { id: 'home', label: 'Home', groups: [
       { label: 'Index', actions: [
         { label: saving ? 'Saving…' : 'Save spec', icon: <Save20Regular />, onClick: (saving || !canPersistSpec) ? undefined : () => persistSpec(), disabled: saving || !canPersistSpec },
-        { label: creating ? 'Creating…' : 'Create index', icon: <Add20Regular />, onClick: creating ? undefined : createIndex, disabled: creating },
-        { label: 'Reload schema', icon: <ArrowClockwise20Regular />, onClick: loadSchema, disabled: !backendLive },
+        { label: creating ? 'Creating…' : 'Create index', icon: <Add20Regular />, onClick: (creating || adminOnly) ? undefined : createIndex, disabled: creating || !!adminOnly },
+        { label: 'Reload schema', icon: <ArrowClockwise20Regular />, onClick: adminOnly ? undefined : loadSchema, disabled: !backendLive || !!adminOnly },
       ]},
       { label: 'Test', actions: [
-        { label: 'Documents', icon: <Add20Regular />, onClick: () => setTab('documents') },
-        { label: 'Delta sync', icon: <ArrowSync20Regular />, onClick: () => setTab('sync') },
-        { label: 'Vector search', icon: <Search20Regular />, onClick: () => setTab('search') },
+        { label: 'Documents', icon: <Add20Regular />, onClick: adminOnly ? undefined : () => setTab('documents'), disabled: !!adminOnly },
+        { label: 'Delta sync', icon: <ArrowSync20Regular />, onClick: adminOnly ? undefined : () => setTab('sync'), disabled: !!adminOnly },
+        { label: 'Vector search', icon: <Search20Regular />, onClick: adminOnly ? undefined : () => setTab('search'), disabled: !!adminOnly },
       ]},
     ]},
-  ], [saving, canPersistSpec, persistSpec, creating, createIndex, loadSchema, backendLive]);
+  ], [saving, canPersistSpec, persistSpec, creating, createIndex, loadSchema, backendLive, adminOnly]);
   useRegisterRibbonCommands(ribbon, item.slug);
 
   const vectorField = useMemo(() => {
@@ -1196,7 +1201,16 @@ export function VectorStoreEditor({ item, id }: { item: FabricItemType; id: stri
               : <Badge appearance="tint" color="informative">New spec</Badge>}
         </div>
       }
-      main={
+      main={adminOnly ? (
+        <div className={s.pad}>
+          <EmptyState
+            icon={<Database24Regular />}
+            title="Tenant admin access required"
+            body={adminOnly}
+            primaryAction={canPersistSpec ? { label: saving ? 'Saving…' : 'Save spec', onClick: () => { void persistSpec(); } } : undefined}
+          />
+        </div>
+      ) : (
         <>
           <div style={{ padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalL} 0`, borderBottom: `1px solid ${tokens.colorNeutralStroke2}` }}>
             <TabList selectedValue={tab} onTabSelect={(_: unknown, d: any) => setTab(d.value)}>
@@ -1486,7 +1500,7 @@ export function VectorStoreEditor({ item, id }: { item: FabricItemType; id: stri
             )}
           </div>
         </>
-      }
+      )}
     />
   );
 }

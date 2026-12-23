@@ -18,7 +18,8 @@
  * Delta + Synapse Serverless + Azure OpenAI embeddings, all Gov-safe.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { withSession } from '@/lib/api/route-toolkit';
+import { withTenantAdmin } from '@/lib/api/route-toolkit';
+import { VECTOR_STORE_ADMIN_ONLY } from '../../_admin-only';
 import { internalIndexRefusal } from '../../_internal-index';
 import {
   syncDeltaToVectorIndex, getSyncStatus, SyncGateError,
@@ -32,7 +33,7 @@ function gate(missing: string, hint: string) {
   return NextResponse.json({ ok: false, deferred: true, error: missing, hint }, { status: 503 });
 }
 
-export const GET = withSession<{ id: string }>(async (req: NextRequest, { params }) => {
+export const GET = withTenantAdmin<{ id: string }>(async (req: NextRequest, { params }) => {
   const { id } = params;
   const name = req.nextUrl.searchParams.get('name');
   if (!name) return NextResponse.json({ ok: false, error: 'name query param required' }, { status: 400 });
@@ -43,9 +44,9 @@ export const GET = withSession<{ id: string }>(async (req: NextRequest, { params
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
-});
+}, VECTOR_STORE_ADMIN_ONLY);
 
-export const POST = withSession<{ id: string }>(async (req: NextRequest, { params }) => {
+export const POST = withTenantAdmin<{ id: string }>(async (req: NextRequest, { params }) => {
   const { id } = params;
   const body = await req.json().catch(() => ({}));
 
@@ -87,4 +88,4 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { param
     const status = e instanceof FoundryError ? e.status : (e?.status || 502);
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status });
   }
-});
+}, VECTOR_STORE_ADMIN_ONLY);

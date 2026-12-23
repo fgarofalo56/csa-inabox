@@ -45,11 +45,13 @@ function getReq(name?: string) {
   return { nextUrl: { searchParams: params } } as any;
 }
 
-const auth = () => (getSession as any).mockReturnValue({ claims: { upn: 'u@x' } });
+// A tenant admin; who is refused is covered in item-route-access.test.ts.
+const auth = () => (getSession as any).mockReturnValue({ claims: { oid: 'admin-oid', upn: 'u@x' } });
 
 beforeEach(() => {
   vi.resetAllMocks();
   process.env.LOOM_AI_SEARCH_SERVICE = 'search-loom-test';
+  process.env.LOOM_TENANT_ADMIN_OID = 'admin-oid';
 });
 
 describe('GET /api/items/vector-store/[id]/index', () => {

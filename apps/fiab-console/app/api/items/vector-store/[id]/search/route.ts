@@ -23,13 +23,13 @@
  * honest cosmos-nosql gate. Honest 503 + hint when a backend isn't wired.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { withSession } from '@/lib/api/route-toolkit';
+import { withTenantAdmin } from '@/lib/api/route-toolkit';
+import { VECTOR_STORE_ADMIN_ONLY } from '../../_admin-only';
 import { vectorSearch, FoundryError, NotDeployedError, LOOM_SEMANTIC_CONFIG } from '@/lib/azure/foundry-client';
 import { pgVectorGate, pgVectorSearch, type VectorMetric } from '@/lib/azure/pgvector-client';
 import {
   cosmosVcoreGate, vcoreVectorSearch, CosmosVcoreDriverError, CosmosVcoreError,
 } from '@/lib/azure/cosmos-vcore-vector-client';
-import { vcoreRefusal } from '../../_vcore-access';
 import { internalIndexRefusal } from '../../_internal-index';
 import { aoaiEmbed } from '@/lib/azure/aoai-chat-client';
 import { rerankByFusion } from '@/lib/azure/vector-rerank';
@@ -51,7 +51,7 @@ function candidateTop(k: number, rerank: boolean): number {
   return rerank ? Math.max(k * 5, 30) : k;
 }
 
-export const POST = withSession(async (req: NextRequest, { session }) => {
+export const POST = withTenantAdmin(async (req: NextRequest) => {
   const started = Date.now();
   const body = await req.json().catch(() => ({}));
   const indexName = String(body?.indexName || '').trim();
@@ -66,7 +66,6 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
 
   if (!indexName) return NextResponse.json({ ok: false, error: 'indexName required' }, { status: 400 });
   { const own = internalIndexRefusal(indexName); if (own) return own; }
-  if (backend === 'cosmos-vcore') { const denied = vcoreRefusal(session); if (denied) return denied; }
 
   // Embed the query text when no explicit vector is supplied (text-only search).
   if ((!vector || vector.length === 0) && queryText) {
@@ -144,4 +143,4 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
     const status = (e instanceof FoundryError || e instanceof CosmosVcoreError) ? e.status : (e?.status || 502);
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status });
   }
-});
+}, VECTOR_STORE_ADMIN_ONLY);

@@ -96,6 +96,9 @@ required for the data-plane `PUT /indexes`, `POST /docs/index`, and
   Commercial **and** Gov boundaries.
 
 ## Access
-The Cosmos DB vCore backend is a deployment cluster and requires a tenant admin,
-in the editor and in the Copilot tool `vector_store_retrieve`. Index names that
-CSA Loom builds for itself cannot be used as a vector store on any backend.
+Vector store actions (read schema, create, add documents, search, Delta sync) are
+tenant-admin only for now, on every backend and in the Copilot tool
+`vector_store_retrieve`. Per-item access is planned. Anyone with access to the
+item can open and save it; the editor shows why the actions are unavailable.
+Index names that CSA Loom builds for itself cannot be used. On pgvector, only
+tables with the vector store's own columns are read or written.

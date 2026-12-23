@@ -15,6 +15,7 @@ const h = vi.hoisted(() => ({
   fetchMetrics: vi.fn(),
   vcore: vi.fn(),
   search: vi.fn(),
+  embed: vi.fn(),
 }));
 
 vi.mock('@/lib/auth/session', async (importActual) => ({
@@ -44,6 +45,10 @@ vi.mock('@/lib/azure/gremlin-client', async (importActual) => ({
   executeGremlin: h.executeGremlin,
 }));
 vi.mock('@/lib/azure/monitor-client', () => ({ fetchMetrics: h.fetchMetrics }));
+vi.mock('@/lib/azure/aoai-chat-client', async (importActual) => ({
+  ...(await importActual<Record<string, unknown>>()),
+  aoaiEmbed: h.embed,
+}));
 vi.mock('@/lib/azure/rate-limiter', () => ({ enforceRateLimit: async () => null }));
 vi.mock('@/lib/azure/cosmos-vcore-vector-client', async (importActual) => ({
   ...(await importActual<Record<string, unknown>>()),
@@ -86,6 +91,7 @@ beforeEach(() => {
   h.fetchMetrics.mockReset().mockResolvedValue([]);
   h.vcore.mockReset().mockResolvedValue({ fields: [], value: [], uploaded: 1, results: [] });
   h.search.mockReset().mockResolvedValue({ value: [] });
+  h.embed.mockReset().mockResolvedValue({ vectors: [[1, 0, 0]] });
   vi.stubEnv('LOOM_COSMOS_ENDPOINT', 'https://loom-store.documents.azure.com:443/');
   vi.stubEnv('LOOM_COSMOS_ACCOUNT_ENDPOINT', '');
   vi.stubEnv('LOOM_TENANT_ADMIN_OID', 'admin-oid');
@@ -201,37 +207,49 @@ describe('graph query route', () => {
   });
 });
 
-describe('vector store, Cosmos vCore backend', () => {
+describe('vector store actions are tenant-admin only', () => {
   const send = (body: unknown) => ({ json: async () => body }) as any;
+  const url = (backend: string) => ({ nextUrl: new URL(`http://localhost/x?name=c&backend=${backend}`) }) as any;
+  const sync = { indexName: 'c', deltaUri: 'u', keyColumn: 'k', contentColumns: ['c'] };
   const CALLS: [string, (backend: string) => Response | Promise<Response>][] = [
-    ['read schema', (backend) => vectorIndex.GET(
-      { nextUrl: new URL(`http://localhost/x?name=c&backend=${backend}`) } as any, ctx('item-1') as any)],
+    ['read schema', (backend) => vectorIndex.GET(url(backend), ctx('item-1') as any)],
     ['create index', (backend) => vectorIndex.POST(send({ indexName: 'c', dim: 3, backend }), ctx('item-1') as any)],
     ['upsert documents', (backend) => vectorIndex.PUT(send({ indexName: 'c', documents: [{ id: '1' }], backend }), ctx('item-1') as any)],
     ['search', (backend) => vectorSearchRoute(send({ indexName: 'c', vector: [1, 0, 0], backend }), ctx('item-1') as any)],
+    ['search by text', (backend) => vectorSearchRoute(send({ indexName: 'c', queryText: 'q', backend }), ctx('item-1') as any)],
+    ['sync status', (backend) => vectorSync.GET(url(backend), ctx('item-1') as any)],
+    ['sync', (backend) => vectorSync.POST(send({ ...sync, backend }), ctx('item-1') as any)],
   ];
+  const EACH = CALLS.flatMap(([label, call]) =>
+    ['ai-search', 'pgvector', 'cosmos-vcore', 'cosmos-nosql'].map((b) => [label, b, call] as const));
 
-  // Breaks on: the refusal missing from that one handler (200, one call).
-  it.each(CALLS)('%s refuses a non-admin', async (_label, call) => {
-    const res = await call('cosmos-vcore');
+  // Breaks on: any handler left on the session wrapper, or item write access
+  // accepted (this caller has it).
+  it.each(EACH)('%s on %s refuses a non-admin before any backend', async (_label, backend, call) => {
+    h.access = { canWrite: true };
+    const res = await call(backend);
     expect(res.status).toBe(403);
+    const body = await res.json();
+    expect(body.code).toBe('admin_only');
+    expect(body.reason).toContain('open and save this item');
+    expect(h.search).not.toHaveBeenCalled();
     expect(h.vcore).not.toHaveBeenCalled();
+    expect(h.embed).not.toHaveBeenCalled();
   });
 
-  it.each(CALLS)('%s runs for a tenant admin', async (_label, call) => {
+  // Positive controls. Break on: refusing every caller.
+  it('serves a tenant admin on AI Search, vCore and text search', async () => {
     h.session = ADMIN;
-    expect((await call('cosmos-vcore')).status).toBe(200);
-    expect(h.vcore).toHaveBeenCalledTimes(1);
-  });
-
-  // Breaks on: refusing every backend (403).
-  it('serves an AI Search query', async () => {
     expect((await CALLS[3][1]('ai-search')).status).toBe(200);
-    expect(h.search).toHaveBeenCalledTimes(1);
+    expect((await CALLS[3][1]('cosmos-vcore')).status).toBe(200);
+    expect((await CALLS[4][1]('ai-search')).status).toBe(200);
+    expect(h.embed).toHaveBeenCalledTimes(1);
   });
 });
 
 describe('vector store, index names Loom builds for itself', () => {
+  beforeEach(() => { h.session = ADMIN; });
+
   const send = (body: unknown) => ({ json: async () => body }) as any;
   const url = (name: string) => ({ nextUrl: new URL(`http://localhost/x?name=${name}`) }) as any;
   const CALLS: [string, (name: string) => Response | Promise<Response>][] = [
