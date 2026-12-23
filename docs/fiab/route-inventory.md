@@ -15,9 +15,9 @@ verdict is DERIVED, not name-matched — see "How the owner column is decided".
 | --- | ---: |
 | Total routes | 1751 |
 | Public (no session) | 61 |
-| Session-only | 603 |
+| Session-only | 600 |
 | Owner-scoped | 708 |
-| Admin | 379 |
+| Admin | 382 |
 | Unknown (generator fails) | 0 |
 | Gated (backend config) | 507 |
 | Areas | 122 |
@@ -1880,9 +1880,9 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `items/user-data-function/endpoints/route.ts` | GET | session-only |  | Cosmos |
 | `items/variable-library/[id]/resolve/route.ts` | POST | owner-scoped |  | ARM, Cosmos, Key Vault, Microsoft Graph |
 | `items/variable-library/[id]/route.ts` | GET PATCH DELETE | owner-scoped |  | AI Search, ARM, Cosmos, Microsoft Graph, Purview |
-| `items/vector-store/[id]/index/route.ts` | GET POST PUT | session-only |  | AI Search, ARM, Cosmos, PostgreSQL |
-| `items/vector-store/[id]/search/route.ts` | POST | session-only | ● | AI Search, AML, ARM, Azure AI Services, Azure OpenAI, Cosmos, PostgreSQL |
-| `items/vector-store/[id]/sync/route.ts` | GET POST | session-only |  | AI Search, AML, ARM, Azure AI Services, Azure OpenAI, Azure SQL, Azure Storage, Cosmos, Managed Identity, Synapse SQL |
+| `items/vector-store/[id]/index/route.ts` | GET POST PUT | admin |  | AI Search, ARM, Cosmos, PostgreSQL |
+| `items/vector-store/[id]/search/route.ts` | POST | admin | ● | AI Search, AML, ARM, Azure AI Services, Azure OpenAI, Cosmos, PostgreSQL |
+| `items/vector-store/[id]/sync/route.ts` | GET POST | admin |  | AI Search, AML, ARM, Azure AI Services, Azure OpenAI, Azure SQL, Azure Storage, Cosmos, Managed Identity, Synapse SQL |
 | `items/vector-store/route.ts` | GET POST | owner-scoped |  | ADF, ADLS, ADX, AI Search, ARM, Azure SQL, Azure Storage, Compute, Cosmos, Loom service, Microsoft Graph, PostgreSQL, Purview, Resource Graph, Synapse |
 | `items/warehouse/[id]/cancel/route.ts` | POST | owner-scoped |  | ARM, Azure SQL, Cosmos, Microsoft Graph |
 | `items/warehouse/[id]/clone/route.ts` | POST | owner-scoped | ● | ADLS, ARM, Azure Monitor, Azure SQL, Azure Storage, Cosmos, Managed Identity, Microsoft Graph, Resource Graph, Synapse, Synapse SQL |
