@@ -32,7 +32,12 @@ const DEPLOYMENT_URL_ENV = ['LOOM_DUCKLAKE_CATALOG_URL', 'LOOM_UNITY_DB_URL'] as
 const PG_HOST_RE = /\.postgres\.database\.(?:azure\.com|usgovcloudapi\.net|chinacloudapi\.cn)$/;
 
 export function normalizePgHost(host: unknown): string {
-  return typeof host === 'string' ? host.trim().toLowerCase().replace(/\.+$/, '') : '';
+  if (typeof host !== 'string') return '';
+  const h = host.trim().toLowerCase();
+  // Trailing dots, by index: linear however many dots the input holds.
+  let end = h.length;
+  while (end > 0 && h[end - 1] === '.') end -= 1;
+  return h.slice(0, end);
 }
 
 function isPgSuffixHost(host: string): boolean {

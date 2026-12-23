@@ -39,7 +39,7 @@ vi.mock('@/lib/azure/arm-counted-fetch', () => ({
 }));
 
 import { executePostgresBatch, executePostgresQuery } from '../postgres-flex-client';
-import { resetPostgresHostCache } from '../postgres-host-policy';
+import { normalizePgHost, resetPostgresHostCache } from '../postgres-host-policy';
 
 const COM = '.postgres.database.azure.com';
 const server = (sub: string, name: string, props: Record<string, unknown> = {}) => ({
@@ -256,5 +256,21 @@ describe('a copy of the deployment Lakebase server', () => {
     await executePostgresQuery(`dr-copy${COM}`, 'postgres', 'select 1', undefined, { lakebaseBinding: true });
     await expect(executePostgresQuery(`dr-copy${COM}`, 'postgres', 'select 1')).rejects.toMatchObject({ status: 403 });
     expect(pgTokenRequests()).toHaveLength(1);
+  });
+});
+
+describe('normalizePgHost', () => {
+  it('drops trailing dots, spaces and letter case, and keeps inner dots', () => {
+    // Breaks if a trailing dot survives: the host then differs from the FQDN ARM returns.
+    expect(normalizePgHost(` My-PG${COM}.. `)).toBe(`my-pg${COM}`);
+    expect(normalizePgHost('...')).toBe('');
+    expect(normalizePgHost(undefined)).toBe('');
+  });
+
+  it('takes linear time on a long run of dots', () => {
+    // Breaks with a pattern that retries from every dot: 200,000 dots then take seconds.
+    const started = performance.now();
+    expect(normalizePgHost(`${'.'.repeat(200_000)}x`)).toHaveLength(200_001);
+    expect(performance.now() - started).toBeLessThan(500);
   });
 });
