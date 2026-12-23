@@ -5,21 +5,29 @@
  * Honest 503 gate. Real POST /docs/search REST.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import {
   searchDocuments, searchConfigGate, SearchNotDeployedError, SearchDataError, type SearchRequest,
 } from '@/lib/azure/search-index-client';
+import { withSession } from '@/lib/api/route-toolkit';
+import { requireTenantAdmin } from '@/lib/auth/feature-gate';
+import { AI_SEARCH_ADMIN_ONLY, internalIndexRefusal } from '@/lib/api/ai-search-access';
+import { isIndexOfOwnSource } from '@/lib/azure/index-my-data-plan';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ name: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withSession<{ name: string }>(async (req: NextRequest, { session, params }) => {
+  const { name } = params;
+  const body = await req.json().catch(() => ({}));
+  { const own = internalIndexRefusal(name); if (own) return own; }
+  const denied = requireTenantAdmin(session, AI_SEARCH_ADMIN_ONLY);
+  if (denied) {
+    // The index-my-data wizard queries the index it built from the caller's own item.
+    const mine = await isIndexOfOwnSource(name, body?.sourceType, body?.itemId, session.claims.oid);
+    if (!mine) return denied;
+  }
   const g = searchConfigGate();
   if (g) return NextResponse.json({ ok: false, code: 'not_configured', error: `Azure AI Search not configured: set ${g.missing}.`, missing: g.missing, notDeployed: true }, { status: 503 });
-  const { name } = await ctx.params;
-  const body = await req.json().catch(() => ({}));
   const request: SearchRequest = {
     search: typeof body?.search === 'string' ? body.search : (typeof body?.query === 'string' ? body.query : '*'),
     filter: typeof body?.filter === 'string' && body.filter.trim() ? body.filter : undefined,
@@ -51,4 +59,4 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ name: stri
     const status = e instanceof SearchDataError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e), body: e?.body }, { status });
   }
-}
+});

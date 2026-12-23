@@ -64,3 +64,23 @@ describe('AiSearchServicePanel — Scale tab (AIF-17)', () => {
     expect(screen.getByLabelText('partition-count')).toBeInTheDocument();
   });
 });
+
+describe('AiSearchServicePanel — admin keys', () => {
+  // Breaks on: rendering key rows and Regenerate from a restricted answer, or dropping the reason.
+  it('shows the server reason in place of the admin keys', async () => {
+    const { clientFetch } = await import('@/lib/client-fetch');
+    vi.mocked(clientFetch).mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({
+        ok: true, service: SERVICE, adminKeys: { restricted: 'Only tenant admins.' }, queryKeys: [], stats: { counters: {} },
+      }),
+    } as Response);
+    await renderPanel();
+    await screen.findByText('Service: search-loom');
+    fireEvent.click(screen.getByRole('tab', { name: /Keys/ }));
+    expect(await screen.findByText('Only tenant admins.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Regenerate/ })).not.toBeInTheDocument();
+    expect(screen.getByText('Query keys (read-only)')).toBeInTheDocument();
+  });
+});

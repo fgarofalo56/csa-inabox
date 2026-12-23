@@ -14,10 +14,12 @@ import { loadOwnedItem } from '@/app/api/items/_lib/item-crud';
 import { lakehouseStorageWithheldFields, resolveLakehouseStorage } from './lakehouse-abfss';
 import { discoverResourceCoordsByName } from './resource-graph-coords';
 import { resolveAoaiTarget } from './copilot-orchestrator';
-import { isSearchConfigured } from './search-index-client';
+import { getIndex, isSearchConfigured } from './search-index-client';
 import {
   sourceSupport,
   deriveArtifactNames,
+  uncutArtifactNames,
+  itemIdFragment,
   parseAbfss,
   storageAccountResourceId,
   embeddingDimensions,
@@ -52,6 +54,8 @@ export interface IndexPlan {
   itemName: string;
   support: SourceSupport;
   names: ArtifactNames;
+  /** Whether the search service holds an index under `names`; null when the lookup failed. */
+  indexExists: boolean | null;
   embedding: EmbeddingTarget | null;
   embeddingGate: string | null;
   searchConfigured: boolean;
@@ -98,6 +102,55 @@ export function parseDeltaColumns(t: any): SourceColumn[] {
 }
 
 /**
+ * True when `indexName` is the name index-my-data derives from a source item the
+ * caller can open. Nothing else records who an index belongs to.
+ */
+export async function isIndexOfOwnSource(
+  indexName: string,
+  sourceType: unknown,
+  itemId: unknown,
+  tenantId: string,
+): Promise<boolean> {
+  if (sourceType !== 'lakehouse' && sourceType !== 'warehouse' && sourceType !== 'kql-database') return false;
+  if (typeof itemId !== 'string' || !itemId) return false;
+  const item = await loadOwnedItem(itemId, sourceType, tenantId, { allowReadRoles: true });
+  if (!item) return false;
+  const name = item.displayName || sourceType;
+  if (deriveArtifactNames(sourceType, name, item.id).indexName === indexName) return true;
+  return ownUncutNames(sourceType, name, item.id)?.indexName === indexName;
+}
+
+/**
+ * The uncut names, or null when they have lost the id fragment: two items with
+ * the same long name would share them, so neither can be shown to own them.
+ */
+function ownUncutNames(sourceType: IndexableSourceType, itemName: string, itemId: string): ArtifactNames | null {
+  const names = uncutArtifactNames(sourceType, itemName, itemId);
+  return names.indexName.endsWith(`-${itemIdFragment(itemId)}`) ? names : null;
+}
+
+/**
+ * The pipeline names for an item, and whether its index exists. Looks under the
+ * uncut name too, so a long-named item keeps the pipeline it has.
+ */
+async function locateArtifacts(
+  sourceType: IndexableSourceType,
+  itemName: string,
+  itemId: string,
+): Promise<{ names: ArtifactNames; indexExists: boolean | null }> {
+  const names = deriveArtifactNames(sourceType, itemName, itemId);
+  if (!isSearchConfigured()) return { names, indexExists: false };
+  try {
+    if (await getIndex(names.indexName)) return { names, indexExists: true };
+    const uncut = ownUncutNames(sourceType, itemName, itemId);
+    if (uncut && uncut.indexName !== names.indexName && await getIndex(uncut.indexName)) return { names: uncut, indexExists: true };
+  } catch {
+    return { names, indexExists: null };
+  }
+  return { names, indexExists: false };
+}
+
+/**
  * Resolve the full plan for a source item. Never throws for an expected gate —
  * it returns the gate string on `embeddingGate` / `connectionGate` so the UI can
  * surface the honest MessageBar. Throws only on an unexpected backend fault.
@@ -111,7 +164,9 @@ export async function resolveIndexPlan(opts: {
 
   const item = await loadOwnedItem(itemId, sourceType, tenantId, { allowReadRoles: true });
   const support = sourceSupport(sourceType);
-  const names = deriveArtifactNames(sourceType, item?.displayName || sourceType, itemId);
+  const { names, indexExists } = item
+    ? await locateArtifacts(sourceType, item.displayName || sourceType, item.id)
+    : { names: deriveArtifactNames(sourceType, sourceType, itemId), indexExists: false };
   const base: IndexPlan = {
     ok: !!item,
     notFound: !item,
@@ -120,6 +175,7 @@ export async function resolveIndexPlan(opts: {
     itemName: item?.displayName || sourceType,
     support,
     names,
+    indexExists,
     embedding: null,
     embeddingGate: null,
     searchConfigured: isSearchConfigured(),

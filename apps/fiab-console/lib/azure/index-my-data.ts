@@ -139,8 +139,30 @@ export function deriveArtifactNames(
   itemName: string,
   itemId: string,
 ): ArtifactNames {
-  const base = sanitizeSearchName(itemName || sourceType, sourceType);
-  const frag = String(itemId || '').replace(/[^a-z0-9]/gi, '').toLowerCase().slice(0, 6) || '000000';
+  // Cut the name part first, so the id fragment survives the length limit.
+  return namesFrom(sanitizeSearchName(itemName || sourceType, sourceType).slice(0, 80).replace(/-+$/, ''), sourceType, itemId);
+}
+
+/**
+ * The names without the cut on the name part. They differ from
+ * {@link deriveArtifactNames} only for item names over 80 characters, and
+ * pipelines built under them are looked up by these.
+ */
+export function uncutArtifactNames(
+  sourceType: IndexableSourceType,
+  itemName: string,
+  itemId: string,
+): ArtifactNames {
+  return namesFrom(sanitizeSearchName(itemName || sourceType, sourceType), sourceType, itemId);
+}
+
+/** The id fragment every derived name carries. */
+export function itemIdFragment(itemId: string): string {
+  return String(itemId || '').replace(/[^a-z0-9]/gi, '').toLowerCase().slice(0, 6) || '000000';
+}
+
+function namesFrom(base: string, sourceType: IndexableSourceType, itemId: string): ArtifactNames {
+  const frag = itemIdFragment(itemId);
   const stem = sanitizeSearchName(`${base}-${frag}`, `${sourceType}-${frag}`);
   return {
     indexName: sanitizeSearchName(`idx-${stem}`, `idx-${frag}`),

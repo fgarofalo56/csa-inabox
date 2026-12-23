@@ -18,7 +18,9 @@ import {
 } from '@/lib/azure/search-index-client';
 import { buildFieldMappings, normalizeResyncOptions } from '@/lib/azure/search-indexer-shapes';
 import { readIndexerHealth } from '@/lib/azure/search-indexer-health';
-import { withSession } from '@/lib/api/route-toolkit';
+import { withTenantAdmin } from '@/lib/api/route-toolkit';
+import { AI_SEARCH_ADMIN_ONLY, internalIndexRefusal, internalReachRefusal } from '@/lib/api/ai-search-access';
+import { indexerReachesInternalIndex } from '@/lib/azure/search-internal-reach';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -36,13 +38,13 @@ function fail(e: any) {
   return NextResponse.json({ ok: false, error: e?.message || String(e), body: e?.body }, { status });
 }
 
-export const GET = withSession(async (_req, { session }) => {
+export const GET = withTenantAdmin(async (_req, { session }) => {
   const g = gate(); if (g) return g;
   try { return NextResponse.json({ ok: true, indexers: await listIndexers() }); }
   catch (e: any) { return fail(e); }
-});
+}, AI_SEARCH_ADMIN_ONLY);
 
-export const POST = withSession(async (req: NextRequest, { session }) => {
+export const POST = withTenantAdmin(async (req: NextRequest, { session }) => {
   const g = gate(); if (g) return g;
   const body = await req.json().catch(() => ({}));
 
@@ -54,6 +56,7 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
       return NextResponse.json({ ok: false, error: "action must be 'run', 'reset', 'resetDocs', 'resetSkills', 'resync', 'setFieldMappings', 'status', 'get' or 'setSchedule'" }, { status: 400 });
     }
     try {
+      if (body.action !== 'get' && body.action !== 'status' && await indexerReachesInternalIndex(indexer)) return internalReachRefusal();
       if (body.action === 'run') { await runIndexer(indexer); return NextResponse.json({ ok: true, action: 'run', indexer }); }
       if (body.action === 'reset') { await resetIndexer(indexer); return NextResponse.json({ ok: true, action: 'reset', indexer }); }
       if (body.action === 'resetDocs') {
@@ -121,7 +124,9 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
     if (err) return NextResponse.json({ ok: false, error: err }, { status: 400 });
     schedule = { interval: String(body.schedule.interval).toUpperCase(), startTime: body.schedule.startTime || undefined };
   }
+  { const own = internalIndexRefusal(targetIndexName); if (own) return own; }
   try {
+    if (await indexerReachesInternalIndex(name)) return internalReachRefusal();
     const indexer = await createIndexer({
       name, dataSourceName, targetIndexName,
       ...(body?.skillsetName ? { skillsetName: String(body.skillsetName).trim() } : {}),
@@ -130,12 +135,15 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
     });
     return NextResponse.json({ ok: true, indexer });
   } catch (e: any) { return fail(e); }
-});
+}, AI_SEARCH_ADMIN_ONLY);
 
-export const DELETE = withSession(async (req: NextRequest) => {
+export const DELETE = withTenantAdmin(async (req: NextRequest) => {
   const g = gate(); if (g) return g;
   const name = req.nextUrl.searchParams.get('name');
   if (!name) return NextResponse.json({ ok: false, error: 'name query param required' }, { status: 400 });
-  try { await deleteIndexer(name); return NextResponse.json({ ok: true }); }
-  catch (e: any) { return fail(e); }
-});
+  try {
+    if (await indexerReachesInternalIndex(name)) return internalReachRefusal();
+    await deleteIndexer(name);
+    return NextResponse.json({ ok: true });
+  } catch (e: any) { return fail(e); }
+}, AI_SEARCH_ADMIN_ONLY);

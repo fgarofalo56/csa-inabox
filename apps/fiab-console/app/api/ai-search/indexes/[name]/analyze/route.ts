@@ -4,20 +4,20 @@
  * Honest 503 gate. Real POST /indexes/{name}/analyze REST.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import {
   analyzeText, searchConfigGate, SearchNotDeployedError, SearchDataError,
 } from '@/lib/azure/search-index-client';
+import { withTenantAdmin } from '@/lib/api/route-toolkit';
+import { AI_SEARCH_ADMIN_ONLY, internalIndexRefusal } from '@/lib/api/ai-search-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ name: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withTenantAdmin<{ name: string }>(async (req: NextRequest, { params }) => {
   const g = searchConfigGate();
   if (g) return NextResponse.json({ ok: false, code: 'not_configured', error: `Azure AI Search not configured: set ${g.missing}.`, missing: g.missing, notDeployed: true }, { status: 503 });
-  const { name } = await ctx.params;
+  const { name } = params;
+  { const own = internalIndexRefusal(name); if (own) return own; }
   const body = await req.json().catch(() => ({}));
   const text = typeof body?.text === 'string' ? body.text : '';
   if (!text) return NextResponse.json({ ok: false, error: 'text is required' }, { status: 400 });
@@ -31,4 +31,4 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ name: stri
     const status = e instanceof SearchDataError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e), body: e?.body }, { status });
   }
-}
+}, AI_SEARCH_ADMIN_ONLY);

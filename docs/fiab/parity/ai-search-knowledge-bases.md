@@ -89,3 +89,15 @@ the routes (`app/api/ai-search/knowledge-bases/__tests__/route.test.ts`), and th
 Copilot tools (`lib/copilot/__tests__/knowledge-tools.test.ts`). Live receipt:
 create a knowledge source over a real index, create a base, `POST …/retrieve` with
 a multi-part question, confirm subqueries + citations + grounding in the pane.
+
+## Access
+
+Service navigator, index, indexer, data source, skillset, synonym map, alias and
+knowledge actions are tenant-admin only for now, including the item editor's
+routes and the Copilot knowledge tools. A user who is not a tenant admin sees
+that state with the server's reason and keeps **Index my data**, whose test query
+serves the index derived from a source item they can open.
+
+The index names Loom builds for itself (`lib/azure/loom-internal-indexes.ts`) are
+not taken by these routes, by chat or data agent grounding, or by install and
+delete. Loom's own search features read them directly.

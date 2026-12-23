@@ -19,6 +19,9 @@
  * Honest gates render a Fluent MessageBar naming the exact env var / role.
  */
 
+import { withServerReason } from './server-reason';
+import { SubfolderField } from './subfolder-field';
+import { RunErrorBar, type RunError } from './run-error-bar';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Dialog, DialogSurface, DialogBody, DialogTitle, DialogContent, DialogActions,
@@ -123,7 +126,7 @@ export function IndexMyDataWizard({
 
   // Run + finish.
   const [running, setRunning] = useState(false);
-  const [runError, setRunError] = useState<string | null>(null);
+  const [runError, setRunError] = useState<RunError | null>(null);
   const [result, setResult] = useState<any>(null);
 
   // Test query.
@@ -178,7 +181,7 @@ export function IndexMyDataWizard({
   const supported = !!plan?.support?.supported;
   const canCreate = !!plan && supported && plan.searchConfigured && !!plan.embedding && !!plan.connection;
 
-  const runOrchestration = useCallback(async () => {
+  const runOrchestration = useCallback(async (rebuild = false) => {
     if (!plan || !picked) return;
     setRunning(true); setRunError(null); setResult(null);
     try {
@@ -193,14 +196,15 @@ export function IndexMyDataWizard({
           chunkOverlap,
           subPath: subPath.trim() || undefined,
           scheduleInterval: scheduleInterval || undefined,
+          rebuild: rebuild || undefined,
         }),
       }, 60000);
       const j = await r.json();
-      if (!j?.ok) { setRunError(j?.error || 'Pipeline creation failed.'); return; }
+      if (!j?.ok) { setRunError({ message: j?.error || 'Pipeline creation failed.', code: j?.code, canRebuild: j?.canRebuild }); return; }
       setResult(j);
       setStep(4);
     } catch (e: any) {
-      setRunError(e?.message || String(e));
+      setRunError({ message: e?.message || String(e) });
     } finally {
       setRunning(false);
     }
@@ -213,9 +217,9 @@ export function IndexMyDataWizard({
       const r = await clientFetch(`/api/ai-search/indexes/${encodeURIComponent(result.indexName)}/search`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ search: testQuery || '*', top: 5, count: true }),
+        body: JSON.stringify({ search: testQuery || '*', top: 5, count: true, sourceType: picked?.sourceType, itemId: picked?.itemId }),
       }, 30000);
-      const j = await r.json();
+      const j = withServerReason(await r.json());
       if (!j?.ok) { setTestError(j?.error || 'Query failed.'); return; }
       setTestHits(j.result);
     } catch (e: any) {
@@ -223,7 +227,7 @@ export function IndexMyDataWizard({
     } finally {
       setTesting(false);
     }
-  }, [result, testQuery]);
+  }, [result, testQuery, picked]);
 
   // ---- Rendering ----
   const railItem = (idx: number, label: string) => {
@@ -338,9 +342,7 @@ export function IndexMyDataWizard({
                     <Radio value="structured" label="Structured (JSON lines — chunk + embed)" />
                   </RadioGroup>
                 </Field>
-                <Field label="Subfolder (optional)" hint="Restrict indexing to a path under the lakehouse root. Leave blank to index the whole root.">
-                  <Input value={subPath} onChange={(_, d) => setSubPath(d.value)} placeholder="e.g. docs/handbooks" />
-                </Field>
+                <SubfolderField rootUri={plan.connection.abfss} value={subPath} onChange={setSubPath} />
               </>
             )}
           </>
@@ -429,7 +431,7 @@ export function IndexMyDataWizard({
               <Caption1>Skillset</Caption1><span className={s.code}>{plan.names.skillsetName}</span>
               <Caption1>Indexer</Caption1><span className={s.code}>{plan.names.indexerName}</span>
             </div>
-            {runError && <MessageBar intent="error"><MessageBarBody><MessageBarTitle>Creation failed (rolled back)</MessageBarTitle>{runError}</MessageBarBody></MessageBar>}
+            {runError && <RunErrorBar error={runError} busy={running} onRebuild={() => runOrchestration(true)} />}
             {!canCreate && gates}
           </>
         );
@@ -524,7 +526,7 @@ export function IndexMyDataWizard({
             <Button appearance="secondary" onClick={() => onOpenChange(false)}>{atFinish ? 'Close' : 'Cancel'}</Button>
             {showNext && <Button appearance="primary" onClick={() => setStep((x) => Math.min(3, x + 1))} disabled={step === 0 && !canCreate}>Next</Button>}
             {showCreate && (
-              <Button appearance="primary" icon={running ? <Spinner size="tiny" /> : <BrainCircuit20Regular />} disabled={!canCreate || running} onClick={runOrchestration}>
+              <Button appearance="primary" icon={running ? <Spinner size="tiny" /> : <BrainCircuit20Regular />} disabled={!canCreate || running} onClick={() => runOrchestration()}>
                 {running ? 'Creating…' : 'Create & run'}
               </Button>
             )}

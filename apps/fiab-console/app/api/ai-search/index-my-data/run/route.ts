@@ -9,16 +9,21 @@
  *      before the skillset that projects into it
  *   3. skillset              (PUT /skillsets/{n}) — Split → embed → indexProjections
  *   4. indexer               (PUT /indexers/{n})  — binds all three (creating runs it)
- * If any step fails, every artifact created in THIS request is deleted in reverse
- * order so a mid-sequence failure leaves NO orphan objects (acceptance: rollback
- * proven). Then the indexer's real status is returned.
+ * If any step fails, the artifacts this request created are deleted in reverse
+ * order; objects that existed before it are never deleted. Then the indexer's
+ * real status is returned.
+ *
+ * Rebuild: when the item's index already exists, a caller with write access on
+ * the item may send `rebuild: true`. The index and its documents are kept, the
+ * data source, skillset and indexer are written again, and the indexer is reset
+ * and run.
  *
  * Security: the storage ResourceId + embedding endpoint are re-resolved
  * server-side from the item's provisioned coordinates via `resolveIndexPlan` —
  * the client never supplies them. Real REST only (no-vaporware.md).
  *
  * Body: { sourceType, itemId, preset?: 'documents'|'structured',
- *         chunkSize?, chunkOverlap?, subPath?, scheduleInterval? }
+ *         chunkSize?, chunkOverlap?, subPath?, scheduleInterval?, rebuild? }
  */
 import { NextRequest } from 'next/server';
 import { apiOk, apiError, apiServerError } from '@/lib/api/respond';
@@ -32,11 +37,12 @@ import {
   type ContentPreset,
 } from '@/lib/azure/index-my-data';
 import {
-  createDataSource, deleteDataSource,
+  getDataSource, createDataSource, deleteDataSource,
   createIndex, deleteIndex,
-  createSkillset, deleteSkillset,
-  createIndexer, deleteIndexer,
+  getSkillset, createSkillset, deleteSkillset,
+  getIndexer, createIndexer, deleteIndexer, resetIndexer, runIndexer,
 } from '@/lib/azure/search-index-client';
+import { loadOwnedItem } from '@/app/api/items/_lib/item-crud';
 import { readIndexerHealth } from '@/lib/azure/search-indexer-health';
 import { trimSlashes } from '@/lib/util/trim';
 import { withSession } from '@/lib/api/route-toolkit';
@@ -88,6 +94,25 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
     });
   }
 
+  // Nothing is written before it is known what exists.
+  const lookupFailed = () =>
+    apiError('Could not check what already exists on the search service, so nothing was written.', 502, { code: 'index_lookup_failed' });
+  if (plan.indexExists === null) return lookupFailed();
+  // An existing pipeline is rebuilt only on request, by someone who may write the item.
+  const rebuild = plan.indexExists;
+  if (rebuild) {
+    const canRebuild = !!(await loadOwnedItem(itemId, sourceType, session.claims.oid));
+    if (!canRebuild || body?.rebuild !== true) {
+      return apiError(
+        canRebuild
+          ? `The index ${plan.names.indexName} already exists for this item. Rebuild to apply these settings to it.`
+          : `The index ${plan.names.indexName} already exists for this item. Rebuilding it takes write access to the item.`,
+        409,
+        { code: 'index_exists', indexName: plan.names.indexName, canRebuild },
+      );
+    }
+  }
+
   const { names, connection, embedding } = plan;
   // Compose the blob path prefix: the lakehouse root + an optional subfolder.
   const query = [connection.root, subPath].filter(Boolean).join('/');
@@ -121,6 +146,18 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
     scheduleInterval,
   });
 
+  // What is already there. None of it is ever deleted by this request.
+  let existed: { datasource: boolean; skillset: boolean; indexer: boolean };
+  try {
+    existed = {
+      datasource: !!(await getDataSource(names.dataSourceName)),
+      skillset: !!(await getSkillset(names.skillsetName)),
+      indexer: !!(await getIndexer(names.indexerName)),
+    };
+  } catch {
+    return lookupFailed();
+  }
+
   // Rollback ledger — every artifact created THIS request, in creation order.
   const created: Array<{ kind: 'datasource' | 'index' | 'skillset' | 'indexer'; name: string }> = [];
   const rollback = async () => {
@@ -136,28 +173,45 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
 
   let failedStep = '';
   try {
+    // A reset makes the next run read the source again under the new settings.
+    if (rebuild && existed.indexer) {
+      failedStep = 'indexer reset';
+      await resetIndexer(names.indexerName);
+    }
+
     failedStep = 'data source';
     await createDataSource(dataSourceDef);
-    created.push({ kind: 'datasource', name: names.dataSourceName });
+    if (!existed.datasource) created.push({ kind: 'datasource', name: names.dataSourceName });
 
-    failedStep = 'index';
-    await createIndex(indexDef);
-    created.push({ kind: 'index', name: names.indexName });
+    if (!rebuild) {
+      failedStep = 'index';
+      await createIndex(indexDef);
+      created.push({ kind: 'index', name: names.indexName });
+    }
 
     failedStep = 'skillset';
     await createSkillset(skillsetDef);
-    created.push({ kind: 'skillset', name: names.skillsetName });
+    if (!existed.skillset) created.push({ kind: 'skillset', name: names.skillsetName });
 
     failedStep = 'indexer';
     // buildIndexerDefinition returns the full wire shape (incl. parameters +
     // fieldMappings); createIndexer PUTs it verbatim.
     await createIndexer(indexerDef as any);
-    created.push({ kind: 'indexer', name: names.indexerName });
+    if (!existed.indexer) created.push({ kind: 'indexer', name: names.indexerName });
+
+    if (rebuild && existed.indexer) {
+      failedStep = 'indexer run';
+      // 409: the update above already started a run.
+      await runIndexer(names.indexerName).catch((e) => { if (e?.status !== 409) throw e; });
+    }
   } catch (e: any) {
     await rollback();
     const detail = e?.message ? String(e.message) : String(e);
+    const kept = rebuild || Object.values(existed).some(Boolean);
     return apiError(
-      `Pipeline creation failed at the ${failedStep} step; all partial artifacts were rolled back. ${detail.slice(0, 300)}`,
+      `Pipeline creation failed at the ${failedStep} step; ${kept
+        ? 'what this attempt created was removed, and objects that existed before it were kept (some may carry the new settings)'
+        : 'all partial artifacts were rolled back'}. ${detail.slice(0, 300)}`,
       502,
       { code: 'orchestration_failed', failedStep, rolledBack: created.length },
     );
@@ -205,6 +259,7 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
   }
 
   return apiOk({
+    rebuilt: rebuild,
     created: names,
     indexName: names.indexName,
     preset,

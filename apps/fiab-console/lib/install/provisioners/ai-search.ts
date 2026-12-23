@@ -41,6 +41,7 @@ import { fetchWithTimeout } from '@/lib/azure/fetch-with-timeout';
 import { ChainedTokenCredential, DefaultAzureCredential, ManagedIdentityCredential } from '@azure/identity';
 import { AcaManagedIdentityCredential } from '@/lib/azure/aca-managed-identity';
 import { searchAadScope, searchEndpointBase, searchSuffix } from '@/lib/azure/cloud-endpoints';
+import { isLoomInternalIndex, LOOM_INTERNAL_INDEX_REFUSAL } from '@/lib/azure/loom-internal-indexes';
 import type { Provisioner, ProvisionResult } from './types';
 import { resolveInfraResidual } from './types';
 
@@ -271,6 +272,9 @@ export const aiSearchProvisioner: Provisioner = async (input): Promise<Provision
     return { status: 'skipped', steps: ['No schema in bundle; nothing to provision.'] };
   }
   const indexName = input.displayName.toLowerCase().replace(/[^a-z0-9-]/g, '-').slice(0, 128) || 'loom-index';
+  if (isLoomInternalIndex(indexName)) {
+    return { status: 'failed', error: LOOM_INTERNAL_INDEX_REFUSAL, steps };
+  }
   const indexUrl = `${searchEndpointBase(svc)}/indexes/${indexName}`;
   steps.push(`Target: ${indexUrl}`);
 

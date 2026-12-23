@@ -12,11 +12,13 @@
  * 503 gate. Real AI Search REST only.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import {
   retrieveKnowledge, searchConfigGate, SearchNotDeployedError, SearchDataError,
   type RetrieveTurn,
 } from '@/lib/azure/aisearch-knowledge';
+import { withTenantAdmin } from '@/lib/api/route-toolkit';
+import { AI_SEARCH_ADMIN_ONLY, internalReachRefusal } from '@/lib/api/ai-search-access';
+import { knowledgeBaseReachesInternalIndex } from '@/lib/azure/search-internal-reach';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -29,13 +31,11 @@ function fail(e: any) {
   return NextResponse.json({ ok: false, error: e?.message || String(e), body: e?.body }, { status });
 }
 
-export async function POST(req: NextRequest, { params }: { params: Promise<{ name: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withTenantAdmin<{ name: string }>(async (req: NextRequest, { params }) => {
   const g = searchConfigGate();
   if (g) return NextResponse.json({ ok: false, code: 'not_configured', error: `Azure AI Search not configured: set ${g.missing}.`, missing: g.missing }, { status: 503 });
 
-  const { name } = await params;
+  const { name } = params;
   const body = await req.json().catch(() => ({}));
   const query = typeof body?.query === 'string' ? body.query.trim() : '';
   if (!name || !query) {
@@ -51,6 +51,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ nam
     : undefined;
 
   try {
+    if (await knowledgeBaseReachesInternalIndex(name)) return internalReachRefusal();
     const result = await retrieveKnowledge(name, {
       query,
       history,
@@ -59,4 +60,4 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ nam
     });
     return NextResponse.json({ ok: true, result });
   } catch (e: any) { return fail(e); }
-}
+}, AI_SEARCH_ADMIN_ONLY);

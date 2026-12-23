@@ -20,11 +20,13 @@
  *     storage is also required; we surface that caveat in the response/UI.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import {
   listDebugSessions, createDebugSession, deleteDebugSession,
   debugSessionsPortalUrl, readSearchConfig, SearchNotConfiguredError, SearchArmError,
 } from '@/lib/azure/aisearch-client';
+import { withTenantAdmin } from '@/lib/api/route-toolkit';
+import { AI_SEARCH_ADMIN_ONLY, internalReachRefusal } from '@/lib/api/ai-search-access';
+import { indexerReachesInternalIndex } from '@/lib/azure/search-internal-reach';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -42,9 +44,7 @@ function fail(e: any) {
   return NextResponse.json({ ok: false, error: e?.message || String(e), body: e?.body }, { status });
 }
 
-export async function GET() {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withTenantAdmin(async () => {
   try {
     const cfg = readSearchConfig();
     const sessions = await listDebugSessions(cfg);
@@ -55,11 +55,9 @@ export async function GET() {
       storageConfigured: !!process.env.LOOM_AI_SEARCH_DEBUG_STORAGE_CONN,
     });
   } catch (e: any) { return fail(e); }
-}
+}, AI_SEARCH_ADMIN_ONLY);
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withTenantAdmin(async (req: NextRequest) => {
   const body = await req.json().catch(() => ({}));
   const name = typeof body?.name === 'string' ? body.name.trim() : '';
   const indexerName = typeof body?.indexerName === 'string' ? body.indexerName.trim() : '';
@@ -77,6 +75,7 @@ export async function POST(req: NextRequest) {
     }, { status: 400 });
   }
   try {
+    if (await indexerReachesInternalIndex(indexerName)) return internalReachRefusal();
     const cfg = readSearchConfig();
     const created = await createDebugSession({ sessionName: name, indexerName, storageConnectionString: storageConnStr }, cfg);
     return NextResponse.json({
@@ -86,15 +85,13 @@ export async function POST(req: NextRequest) {
       note: 'In a private-endpoint-locked deployment, the debug session also requires a shared private link from the search service to the storage account and "executionEnvironment":"private" on the indexer.',
     });
   } catch (e: any) { return fail(e); }
-}
+}, AI_SEARCH_ADMIN_ONLY);
 
-export async function DELETE(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const DELETE = withTenantAdmin(async (req: NextRequest) => {
   const name = req.nextUrl.searchParams.get('name');
   if (!name) return NextResponse.json({ ok: false, error: 'name query param required' }, { status: 400 });
   try {
     await deleteDebugSession(name);
     return NextResponse.json({ ok: true });
   } catch (e: any) { return fail(e); }
-}
+}, AI_SEARCH_ADMIN_ONLY);

@@ -590,6 +590,13 @@ export async function createDataSource(
   return readJsonGuarded(res, `create data source ${def.name}`);
 }
 
+/** GET /datasources/{name}. 404 → null. */
+export async function getDataSource(name: string, service?: string): Promise<any | null> {
+  const res = await call(`/datasources/${encodeURIComponent(name)}`, { service });
+  if (res.status === 404) return null;
+  return readJsonGuarded(res, `get data source ${name}`);
+}
+
 /** DELETE /datasources/{name}. */
 export async function deleteDataSource(name: string, service?: string): Promise<void> {
   const res = await call(`/datasources/${encodeURIComponent(name)}`, { service, method: 'DELETE' });

@@ -15,11 +15,12 @@
  * AI Search REST only (no mocks, no Fabric).
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import {
   listKnowledgeSources, createKnowledgeSource, deleteKnowledgeSource,
   knowledgeGovGate, searchConfigGate, SearchNotDeployedError, SearchDataError,
 } from '@/lib/azure/aisearch-knowledge';
+import { withTenantAdmin } from '@/lib/api/route-toolkit';
+import { AI_SEARCH_ADMIN_ONLY, internalIndexRefusal } from '@/lib/api/ai-search-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -37,24 +38,21 @@ function fail(e: any) {
   return NextResponse.json({ ok: false, error: e?.message || String(e), body: e?.body }, { status });
 }
 
-export async function GET() {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withTenantAdmin(async () => {
   const g = gate(); if (g) return g;
   const govGate = knowledgeGovGate();
   try {
     return NextResponse.json({ ok: true, knowledgeSources: await listKnowledgeSources(), govGate: govGate || undefined });
   } catch (e: any) { return fail(e); }
-}
+}, AI_SEARCH_ADMIN_ONLY);
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withTenantAdmin(async (req: NextRequest) => {
   const g = gate(); if (g) return g;
   const body = await req.json().catch(() => ({}));
   if (!body?.name || !body?.searchIndexName) {
     return NextResponse.json({ ok: false, error: 'name + searchIndexName are required' }, { status: 400 });
   }
+  { const own = internalIndexRefusal(String(body.searchIndexName)); if (own) return own; }
   try {
     const knowledgeSource = await createKnowledgeSource({
       name: String(body.name),
@@ -66,14 +64,12 @@ export async function POST(req: NextRequest) {
     });
     return NextResponse.json({ ok: true, knowledgeSource });
   } catch (e: any) { return fail(e); }
-}
+}, AI_SEARCH_ADMIN_ONLY);
 
-export async function DELETE(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const DELETE = withTenantAdmin(async (req: NextRequest) => {
   const g = gate(); if (g) return g;
   const name = req.nextUrl.searchParams.get('name');
   if (!name) return NextResponse.json({ ok: false, error: 'name query param required' }, { status: 400 });
   try { await deleteKnowledgeSource(name); return NextResponse.json({ ok: true }); }
   catch (e: any) { return fail(e); }
-}
+}, AI_SEARCH_ADMIN_ONLY);

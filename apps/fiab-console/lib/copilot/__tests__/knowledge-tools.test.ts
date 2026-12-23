@@ -10,12 +10,17 @@ const isConfiguredMock = vi.fn(() => true);
 const govGateMock = vi.fn(() => null as any);
 const listBasesMock = vi.fn();
 const retrieveMock = vi.fn();
+const getBaseMock = vi.fn();
+const listSourcesMock = vi.fn();
+const ADMIN = { userOid: 'admin' } as any;
 
 vi.mock('../../azure/aisearch-knowledge', () => ({
   isSearchConfigured: () => isConfiguredMock(),
   knowledgeGovGate: () => govGateMock(),
   listKnowledgeBases: (...a: unknown[]) => listBasesMock(...a),
   retrieveKnowledge: (...a: unknown[]) => retrieveMock(...a),
+  getKnowledgeBase: (...a: unknown[]) => getBaseMock(...a),
+  listKnowledgeSources: (...a: unknown[]) => listSourcesMock(...a),
 }));
 
 import { registerKnowledgeTools } from '../knowledge-tools';
@@ -31,6 +36,9 @@ beforeEach(() => {
   vi.clearAllMocks();
   isConfiguredMock.mockReturnValue(true);
   govGateMock.mockReturnValue(null);
+  process.env.LOOM_TENANT_ADMIN_OID = 'admin';
+  getBaseMock.mockResolvedValue({ knowledgeSources: [{ name: 'ks1' }] });
+  listSourcesMock.mockResolvedValue([{ name: 'ks1', searchIndexName: 'sales' }]);
 });
 
 describe('registerKnowledgeTools', () => {
@@ -52,7 +60,7 @@ describe('registerKnowledgeTools', () => {
       citations: [{ id: '0', docKey: 'doc-1', source: 'searchIndex' }],
     });
     const retrieve = collect().find((t) => t.name === 'knowledge_base_retrieve');
-    const out: any = await retrieve.handler({ knowledgeBase: 'kb1', query: 'why is X' });
+    const out: any = await retrieve.handler({ knowledgeBase: 'kb1', query: 'why is X' }, ADMIN);
     expect(retrieveMock).toHaveBeenCalledWith('kb1', { query: 'why is X' });
     expect(out.grounded).toBe(true);
     expect(out.grounding).toBe('grounding-json');
@@ -74,6 +82,29 @@ describe('registerKnowledgeTools', () => {
     const out: any = await retrieve.handler({ knowledgeBase: 'kb1', query: 'q' });
     expect(out.grounded).toBe(false);
     expect(out.message).toContain('GCC-High');
+    expect(retrieveMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('who the knowledge tools serve', () => {
+  const tool = (name: string) => collect().find((t) => t.name === name);
+  const ask = (ctx?: any) => tool('knowledge_base_retrieve').handler({ knowledgeBase: 'kb1', query: 'q' }, ctx);
+
+  // Breaks on: removing either admin check (the client is then called for this user).
+  it('runs nothing for a user who is not a tenant admin, or for no user', async () => {
+    for (const ctx of [{ userOid: 'user' }, undefined]) {
+      expect((await ask(ctx)).grounded).toBe(false);
+      expect((await tool('knowledge_base_list').handler({}, ctx)).available).toBe(false);
+    }
+    expect(retrieveMock).not.toHaveBeenCalled();
+    expect(listBasesMock).not.toHaveBeenCalled();
+    expect(getBaseMock).not.toHaveBeenCalled();
+  });
+
+  // Breaks on: skipping the look at the base's sources.
+  it('does not retrieve from a base over an index Loom builds for itself', async () => {
+    listSourcesMock.mockResolvedValue([{ name: 'ks1', searchIndexName: 'loom-items' }]);
+    expect((await ask(ADMIN)).grounded).toBe(false);
     expect(retrieveMock).not.toHaveBeenCalled();
   });
 });

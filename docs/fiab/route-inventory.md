@@ -15,9 +15,9 @@ verdict is DERIVED, not name-matched — see "How the owner column is decided".
 | --- | ---: |
 | Total routes | 1751 |
 | Public (no session) | 61 |
-| Session-only | 600 |
-| Owner-scoped | 708 |
-| Admin | 382 |
+| Session-only | 584 |
+| Owner-scoped | 702 |
+| Admin | 404 |
 | Unknown (generator fails) | 0 |
 | Gated (backend config) | 507 |
 | Areas | 122 |
@@ -469,25 +469,25 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 
 | Route | Methods | Auth scope | Gated | Backends |
 | --- | --- | --- | :---: | --- |
-| `ai-search/aliases/route.ts` | GET POST DELETE | session-only | ● | AI Search |
-| `ai-search/datasources/route.ts` | GET POST DELETE | session-only | ● | AI Search |
-| `ai-search/debug-sessions/route.ts` | GET POST DELETE | session-only | ● | AI Search, ARM |
+| `ai-search/aliases/route.ts` | GET POST DELETE | admin | ● | AI Search, Cosmos |
+| `ai-search/datasources/route.ts` | GET POST DELETE | admin | ● | AI Search, Cosmos |
+| `ai-search/debug-sessions/route.ts` | GET POST DELETE | admin | ● | AI Search, ARM, Cosmos |
 | `ai-search/index-my-data/prepare/route.ts` | GET | owner-scoped |  | ADLS, AI Search, AML, ARM, Azure AI Services, Azure OpenAI, Azure SQL, Azure Storage, Cosmos, Managed Identity, Microsoft Graph, Resource Graph, Synapse |
 | `ai-search/index-my-data/run/route.ts` | POST | owner-scoped | ● | ADLS, AI Search, AML, ARM, Azure AI Services, Azure OpenAI, Azure SQL, Azure Storage, Cosmos, Managed Identity, Microsoft Graph, Resource Graph, Synapse |
 | `ai-search/index-my-data/sources/route.ts` | GET | owner-scoped |  | ARM, Azure SQL, Cosmos, Microsoft Graph, Synapse |
-| `ai-search/indexers/route.ts` | GET POST DELETE | session-only | ● | AI Search, Cosmos |
-| `ai-search/indexes/[name]/analyze/route.ts` | POST | session-only | ● | AI Search |
-| `ai-search/indexes/[name]/route.ts` | GET PUT | session-only | ● | AI Search |
-| `ai-search/indexes/[name]/search/route.ts` | POST | session-only | ● | AI Search |
-| `ai-search/indexes/route.ts` | GET POST DELETE | session-only | ● | AI Search, Cosmos |
-| `ai-search/knowledge-bases/[name]/retrieve/route.ts` | POST | session-only | ● | AI Search |
-| `ai-search/knowledge-bases/[name]/route.ts` | GET | session-only | ● | AI Search |
-| `ai-search/knowledge-bases/route.ts` | GET POST DELETE | session-only | ● | AI Search |
-| `ai-search/knowledge-sources/route.ts` | GET POST DELETE | session-only | ● | AI Search |
+| `ai-search/indexers/route.ts` | GET POST DELETE | admin | ● | AI Search, Cosmos |
+| `ai-search/indexes/[name]/analyze/route.ts` | POST | admin | ● | AI Search, Cosmos |
+| `ai-search/indexes/[name]/route.ts` | GET PUT | admin | ● | AI Search, Cosmos |
+| `ai-search/indexes/[name]/search/route.ts` | POST | admin | ● | AI Search, ARM, Cosmos, Microsoft Graph |
+| `ai-search/indexes/route.ts` | GET POST DELETE | admin | ● | AI Search, Cosmos |
+| `ai-search/knowledge-bases/[name]/retrieve/route.ts` | POST | admin | ● | AI Search, Cosmos |
+| `ai-search/knowledge-bases/[name]/route.ts` | GET | admin | ● | AI Search, Cosmos |
+| `ai-search/knowledge-bases/route.ts` | GET POST DELETE | admin | ● | AI Search, Cosmos |
+| `ai-search/knowledge-sources/route.ts` | GET POST DELETE | admin | ● | AI Search, Cosmos |
 | `ai-search/service/metrics/route.ts` | GET | session-only | ● | AI Search, ARM, Cosmos, Microsoft Graph |
-| `ai-search/service/route.ts` | GET POST | session-only | ● | AI Search, ARM, Cosmos, Microsoft Graph |
-| `ai-search/skillsets/route.ts` | GET POST DELETE | session-only | ● | AI Search |
-| `ai-search/synonymmaps/route.ts` | GET POST DELETE | session-only | ● | AI Search |
+| `ai-search/service/route.ts` | GET POST | admin | ● | AI Search, ARM, Cosmos, Microsoft Graph |
+| `ai-search/skillsets/route.ts` | GET POST DELETE | admin | ● | AI Search, Cosmos |
+| `ai-search/synonymmaps/route.ts` | GET POST DELETE | admin | ● | AI Search, Cosmos |
 
 ## aml
 
@@ -1013,12 +1013,12 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `foundry/batch/[batchId]/route.ts` | GET DELETE | session-only |  | ARM, Azure AI Services |
 | `foundry/batch/route.ts` | GET POST | session-only |  | ARM, Azure AI Services |
 | `foundry/browser-tool/status/route.ts` | GET | session-only |  | — |
-| `foundry/chat/route.ts` | POST | session-only | ● | AI Search, ARM, Azure AI Services |
+| `foundry/chat/route.ts` | POST | session-only | ● | AI Search, ARM, Azure AI Services, Cosmos |
 | `foundry/computes/[id]/start/route.ts` | POST | session-only |  | AML, ARM |
 | `foundry/computes/[id]/status/route.ts` | GET | session-only |  | AML, ARM |
 | `foundry/computes/route.ts` | GET | session-only |  | AML, ARM |
 | `foundry/connections/route.ts` | GET POST PATCH DELETE | session-only |  | AML, ARM, Cosmos |
-| `foundry/data-sources/route.ts` | GET | session-only | ● | AI Search |
+| `foundry/data-sources/route.ts` | GET | session-only | ● | AI Search, Cosmos |
 | `foundry/datastores/route.ts` | GET | session-only |  | AML, ARM |
 | `foundry/deployments/route.ts` | GET | session-only |  | AML, ARM |
 | `foundry/evaluations/files/route.ts` | POST | session-only |  | ARM, Azure AI Services |
@@ -1245,13 +1245,13 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `items/ai-foundry-project/route.ts` | GET POST | session-only |  | AML, ARM |
 | `items/ai-red-team/[id]/route.ts` | GET PATCH DELETE | owner-scoped |  | AI Search, ARM, Cosmos, Microsoft Graph, Purview |
 | `items/ai-red-team/[id]/run/route.ts` | POST | owner-scoped | ● | AI Search, AML, ARM, Azure AI Services, Azure Cache for Redis, Azure OpenAI, Cosmos, Microsoft Graph |
-| `items/ai-search-index/[id]/analyze/route.ts` | POST | owner-scoped |  | AI Search, Cosmos |
-| `items/ai-search-index/[id]/bind/route.ts` | GET POST | owner-scoped |  | AI Search, Cosmos |
-| `items/ai-search-index/[id]/indexers/route.ts` | GET POST | owner-scoped |  | AI Search, Cosmos |
-| `items/ai-search-index/[id]/route.ts` | GET PUT DELETE | owner-scoped |  | AI Search, Cosmos |
-| `items/ai-search-index/[id]/search/route.ts` | POST | owner-scoped |  | AI Search, Cosmos |
-| `items/ai-search-index/[id]/stats/route.ts` | GET | owner-scoped |  | AI Search, Cosmos |
-| `items/ai-search-index/route.ts` | GET POST | session-only |  | AI Search |
+| `items/ai-search-index/[id]/analyze/route.ts` | POST | admin |  | AI Search, Cosmos |
+| `items/ai-search-index/[id]/bind/route.ts` | GET POST | admin |  | AI Search, Cosmos |
+| `items/ai-search-index/[id]/indexers/route.ts` | GET POST | admin |  | AI Search, Cosmos |
+| `items/ai-search-index/[id]/route.ts` | GET PUT DELETE | admin |  | AI Search, Cosmos |
+| `items/ai-search-index/[id]/search/route.ts` | POST | admin |  | AI Search, Cosmos |
+| `items/ai-search-index/[id]/stats/route.ts` | GET | admin |  | AI Search, Cosmos |
+| `items/ai-search-index/route.ts` | GET POST | admin |  | AI Search, Cosmos |
 | `items/aip-logic/[id]/bind-ontology/route.ts` | GET POST | owner-scoped |  | AI Search, ARM, Cosmos, Microsoft Graph, Purview |
 | `items/aip-logic/[id]/deploy/route.ts` | POST | owner-scoped | ● | AI Foundry, AML, ARM, Azure AI Services, Azure OpenAI, Cosmos, Microsoft Graph |
 | `items/aip-logic/[id]/eval/route.ts` | GET POST | owner-scoped |  | AAS, ADX, AI Search, AML, ARM, Azure AI Services, Azure Cache for Redis, Azure OpenAI, Azure SQL, Container Apps, Cosmos, Managed Identity, Microsoft Graph, Synapse SQL |
@@ -2480,7 +2480,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 
 ## Authorization resolvers (derived)
 
-224 function(s) across 105 module(s) reach an owner / workspace-ACL
+225 function(s) across 105 module(s) reach an owner / workspace-ACL
 decision. Derived by `scripts/ci/_route-auth-scope.mjs` from the seeds above —
 nothing here is hand-maintained. A change to this list in a diff means the
 authorization surface moved.
@@ -2553,7 +2553,7 @@ authorization surface moved.
 | `apps/fiab-console/lib/azure/copilot-orchestrator.ts` | `buildDefaultRegistry`, `updateSessionMeta` |
 | `apps/fiab-console/lib/azure/feature-store-item.ts` | `loadFeatureTableItem`, `persistFeatureTableItem`, `resolveFeatureTableItem` |
 | `apps/fiab-console/lib/azure/fine-tuning-item.ts` | `loadFineTuningItem`, `persistFineTuningItem`, `resolveFineTuningItem` |
-| `apps/fiab-console/lib/azure/index-my-data-plan.ts` | `resolveIndexPlan` |
+| `apps/fiab-console/lib/azure/index-my-data-plan.ts` | `isIndexOfOwnSource`, `resolveIndexPlan` |
 | `apps/fiab-console/lib/azure/iq-mcp-tools.ts` | `callIqTool` |
 | `apps/fiab-console/lib/azure/iq-mcp.ts` | `getIqOntology`, `getIqSemanticModel`, `listIqOntologies`, `listIqSemanticModels` |
 | `apps/fiab-console/lib/azure/kusto-client.ts` | `loadKustoItem` |

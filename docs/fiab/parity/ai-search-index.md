@@ -90,3 +90,15 @@ wire the env var into the `apps[]` list in `admin-plane/main.bicep`.
   worktree (no minted session / no deployed AI Search). Run against a deployment
   with `LOOM_AI_SEARCH_SERVICE` set + a bound index to capture the real-data
   receipt.
+
+## Access
+
+Service navigator, index, indexer, data source, skillset, synonym map, alias and
+knowledge actions are tenant-admin only for now, including the item editor's
+routes and the Copilot knowledge tools. A user who is not a tenant admin sees
+that state with the server's reason and keeps **Index my data**, whose test query
+serves the index derived from a source item they can open.
+
+The index names Loom builds for itself (`lib/azure/loom-internal-indexes.ts`) are
+not taken by these routes, by chat or data agent grounding, or by install and
+delete. Loom's own search features read them directly.

@@ -10,11 +10,13 @@
  * definition (authored as JSON in the dialog). Honest 503 gate. Real REST.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import {
   listSkillsets, getSkillset, createSkillset, deleteSkillset,
   searchConfigGate, SearchNotDeployedError, SearchDataError,
 } from '@/lib/azure/search-index-client';
+import { withTenantAdmin } from '@/lib/api/route-toolkit';
+import { AI_SEARCH_ADMIN_ONLY, internalReachRefusal } from '@/lib/api/ai-search-access';
+import { skillsetReachesInternalIndex } from '@/lib/azure/search-internal-reach';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -32,9 +34,7 @@ function fail(e: any) {
   return NextResponse.json({ ok: false, error: e?.message || String(e), body: e?.body }, { status });
 }
 
-export async function GET(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withTenantAdmin(async (req: NextRequest) => {
   const g = gate(); if (g) return g;
   // ?name=N → full definition (for editing an existing chain); else list.
   const name = req.nextUrl.searchParams.get('name');
@@ -46,27 +46,24 @@ export async function GET(req: NextRequest) {
     }
     return NextResponse.json({ ok: true, skillsets: await listSkillsets() });
   } catch (e: any) { return fail(e); }
-}
+}, AI_SEARCH_ADMIN_ONLY);
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withTenantAdmin(async (req: NextRequest) => {
   const g = gate(); if (g) return g;
   const body = await req.json().catch(() => ({}));
   const definition = body?.definition || body;
   if (!definition?.name || !Array.isArray(definition?.skills) || definition.skills.length === 0) {
     return NextResponse.json({ ok: false, error: 'definition.name + non-empty definition.skills[] required' }, { status: 400 });
   }
+  if (skillsetReachesInternalIndex(definition)) return internalReachRefusal();
   try { return NextResponse.json({ ok: true, skillset: await createSkillset(definition) }); }
   catch (e: any) { return fail(e); }
-}
+}, AI_SEARCH_ADMIN_ONLY);
 
-export async function DELETE(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const DELETE = withTenantAdmin(async (req: NextRequest) => {
   const g = gate(); if (g) return g;
   const name = req.nextUrl.searchParams.get('name');
   if (!name) return NextResponse.json({ ok: false, error: 'name query param required' }, { status: 400 });
   try { await deleteSkillset(name); return NextResponse.json({ ok: true }); }
   catch (e: any) { return fail(e); }
-}
+}, AI_SEARCH_ADMIN_ONLY);

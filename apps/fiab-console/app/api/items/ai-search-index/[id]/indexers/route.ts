@@ -21,7 +21,9 @@ import { readIndexerHealth } from '@/lib/azure/search-indexer-health';
 import {
   resolveSearchBinding, searchBindingErrorResponse, SEARCH_ITEM_TYPE,
 } from '@/lib/azure/search-binding';
-import { withSession } from '@/lib/api/route-toolkit';
+import { withTenantAdmin } from '@/lib/api/route-toolkit';
+import { AI_SEARCH_ADMIN_ONLY, internalIndexRefusal, internalReachRefusal } from '@/lib/api/ai-search-access';
+import { indexerReachesInternalIndex } from '@/lib/azure/search-internal-reach';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -34,7 +36,7 @@ function gateOr(e: any) {
   return NextResponse.json({ ok: false, error: e?.message || String(e), body: e?.body }, { status });
 }
 
-export const GET = withSession<{ id: string }>(async (_req: NextRequest, { session, params }) => {
+export const GET = withTenantAdmin<{ id: string }>(async (_req: NextRequest, { session, params }) => {
   const { id } = params;
   let indexName: string; let service: string | undefined;
   try {
@@ -43,6 +45,7 @@ export const GET = withSession<{ id: string }>(async (_req: NextRequest, { sessi
     const { status, body } = searchBindingErrorResponse(e);
     return NextResponse.json(body, { status });
   }
+  { const own = internalIndexRefusal(indexName); if (own) return own; }
   try {
     const [allIndexers, dataSources, skillsets] = await Promise.all([
       listIndexers(service),
@@ -56,9 +59,9 @@ export const GET = withSession<{ id: string }>(async (_req: NextRequest, { sessi
       .sort((a, b) => Number(b.targetsThisIndex) - Number(a.targetsThisIndex));
     return NextResponse.json({ ok: true, indexers, dataSources, skillsets, boundTo: indexName });
   } catch (e: any) { return gateOr(e); }
-});
+}, AI_SEARCH_ADMIN_ONLY);
 
-export const POST = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
+export const POST = withTenantAdmin<{ id: string }>(async (req: NextRequest, { session, params }) => {
   const { id } = params;
   const body = await req.json().catch(() => ({}));
   const action = body?.action;
@@ -72,14 +75,16 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
     const err = validateScheduleInterval(String(body.schedule.interval));
     if (err) return NextResponse.json({ ok: false, error: err }, { status: 400 });
   }
-  let service: string | undefined;
+  let indexName: string; let service: string | undefined;
   try {
-    ({ service } = await resolveSearchBinding(id, SEARCH_ITEM_TYPE, session.claims.oid));
+    ({ indexName, service } = await resolveSearchBinding(id, SEARCH_ITEM_TYPE, session.claims.oid));
   } catch (e) {
     const { status, body: errBody } = searchBindingErrorResponse(e);
     return NextResponse.json(errBody, { status });
   }
+  { const own = internalIndexRefusal(indexName); if (own) return own; }
   try {
+    if (action !== 'get' && action !== 'status' && await indexerReachesInternalIndex(indexer, service)) return internalReachRefusal();
     if (action === 'run') { await runIndexer(indexer, service); return NextResponse.json({ ok: true, action: 'run', indexer }); }
     if (action === 'reset') { await resetIndexer(indexer, service); return NextResponse.json({ ok: true, action: 'reset', indexer }); }
     if (action === 'resetDocs') {
@@ -125,4 +130,4 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
     const { status, health } = await readIndexerHealth(indexer, service);
     return NextResponse.json({ ok: true, action: 'status', indexer, status, health });
   } catch (e: any) { return gateOr(e); }
-});
+}, AI_SEARCH_ADMIN_ONLY);

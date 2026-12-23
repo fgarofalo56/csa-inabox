@@ -18,6 +18,7 @@ import { executeQuery as synapseExecute, dedicatedTarget, serverlessTarget } fro
 import { executeQuery as kustoExecute, clusterUri, defaultDatabase, kustoConfigGate } from './kusto-client';
 import { searchDocuments, searchConfigGate, getIndex, semanticConfigNames } from './search-index-client';
 import type { SearchRequest } from './search-field-shapes';
+import { isLoomInternalIndex, LOOM_INTERNAL_INDEX_REFUSAL } from './loom-internal-indexes';
 import { isVectorFieldType } from './search-field-shapes';
 import { graphGroundingSearch, GraphSearchAccessError, type GraphGroundingScope } from './graph-search-client';
 import { fetchWithTimeout } from './fetch-with-timeout';
@@ -187,6 +188,7 @@ export async function executeSourceQuery(source: DataAgentSource, query: string,
         if (gate) return { executed: false, gate: `AI Search not configured: set ${gate.missing}.` };
         const index = source.name || (source.tables ? source.tables.split(',')[0].trim() : '');
         if (!index) return { executed: false, gate: 'No AI Search index name on this source.' };
+        if (isLoomInternalIndex(index)) return { executed: false, gate: LOOM_INTERNAL_INDEX_REFUSAL };
 
         // Honor the typed per-source retrieval options (queryKind / top /
         // citations — see DataAgentAiSearchConfig). Every mode maps 1:1 onto
