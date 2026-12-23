@@ -866,7 +866,7 @@ async function probePostgres(h: ProbeHelpers): Promise<CheckResult> {
     const { postgresQueryGate, executePostgresQuery } = await import('@/lib/azure/postgres-flex-client');
     const g = postgresQueryGate();
     if (g) return { ...base, status: 'warn', detail: `Postgres server configured but AAD principal not registered: ${g.detail}`, remediation: `Set ${g.missing} and run the one-time pgaadauth_create_principal for the Console UAMI (ARM/provisioning/firewall already work).`, redeploy: true, ...h.envVarFix([g.missing]) };
-    const r = await withTimeout(executePostgresQuery(host, 'postgres', 'SELECT 1 AS loom_health'), 8000);
+    const r = await withTimeout(executePostgresQuery(host, 'postgres', 'SELECT 1 AS loom_health', undefined, { platform: true }), 8000);
     return { ...base, status: 'pass', detail: `Postgres reachable + AAD-authorized (${host}): SELECT 1 returned ${r.rows?.length ?? 0} row(s).` };
   } catch (e: any) {
     const msg = e?.message || String(e); const denied = probeDenied(e) || /password authentication|no pg_hba|role .* does not exist/i.test(msg);

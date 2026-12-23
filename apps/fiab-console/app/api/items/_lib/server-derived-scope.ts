@@ -274,6 +274,9 @@ export const SERVER_DERIVED_SCOPE_KEYS: readonly string[] = [
   // replace that does not pass through this rule, and read by that module to
   // decide which control-plane tenant the item acts on.
   'healthTenant',
+  // The Lakebase binding (bound server, database, backend, history): written
+  // only by the lakebase-postgres routes via `saveLakebase`, a direct replace.
+  'lakebase',
 ];
 
 /** Own-property probe that refuses arrays and non-objects — never walks a proto chain. */
@@ -327,6 +330,10 @@ const SCOPE_REFUSAL_REASON: Record<string, string> = {
     'It records the follower attach this item started (the configuration, the requested database and '
     + 'the leader), which detaching and confirming the attach act on, so it is recorded by the server '
     + 'and cannot be set from a request body.',
+  lakebase:
+    'It records which PostgreSQL server this item is bound to, which queries run against, so it is '
+    + 'written only by the item\'s provision and bind actions. If the binding changed while you were '
+    + 'editing this item, reload it and reapply your change.',
   healthTenant:
     'It records which health tenant this item is bound to, which editing and deleting the item act on, '
     + 'so it is recorded by the server and cannot be set from a request body. If the binding was updated '
@@ -362,6 +369,9 @@ const SCOPE_REFUSAL_ON_CREATE: Record<string, string> = {
     + 'server records it when one is created. Create the item without it.',
   followerAttach:
     'It records a follower attach the server started, so a create cannot supply one. Create the item without it.',
+  lakebase:
+    'It records which PostgreSQL server an item is bound to, and Loom records it when you provision or '
+    + 'bind one. Create the item without it.',
   healthTenant:
     'It records which health tenant an item is bound to, and Loom records it when it provisions the '
     + 'tenant. Create the item without it.',

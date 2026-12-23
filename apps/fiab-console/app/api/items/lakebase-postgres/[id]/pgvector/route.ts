@@ -34,7 +34,7 @@ export async function GET(_req: NextRequest, props: { params: Promise<{ id: stri
   const { id } = await props.params;
   const r = await authItem(id);
   if (isError(r)) return r.error;
-  const bound = requireBoundServer(r.state);
+  const bound = await requireBoundServer(r.state);
   if ('error' in bound) return bound.error;
   try {
     const allowlist = await getExtensionsAllowlist(bound.server.id || bound.server.name);
@@ -54,7 +54,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
   const r = await authItem(id, { write: true });
   if (isError(r)) return r.error;
   const { item, state } = r;
-  const bound = requireBoundServer(state);
+  const bound = await requireBoundServer(state);
   if ('error' in bound) return bound.error;
 
   let body: any;
@@ -77,7 +77,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
           queryGate: gate,
         });
       }
-      const [res] = await executePostgresBatch(server.fqdn, database, [{ sql: buildCreateExtensionSql() }]);
+      const [res] = await executePostgresBatch(server.fqdn, database, [{ sql: buildCreateExtensionSql() }], { lakebaseBinding: bound.deployed });
       const updated = await saveLakebase(item, { pgvectorEnabled: true });
       return apiOk({ allowlist, extensionCreated: true, command: res.command, config: (updated.state as any).lakebase });
     }
@@ -99,7 +99,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
         schema: typeof body?.schema === 'string' && body.schema ? body.schema : undefined,
         table, vectorColumn, distance, limit: clampLimit(Number(body?.limit)), selectColumns,
       });
-      const [result] = await executePostgresBatch(server.fqdn, database, [{ sql: built.sql, params: [literal] }]);
+      const [result] = await executePostgresBatch(server.fqdn, database, [{ sql: built.sql, params: [literal] }], { lakebaseBinding: bound.deployed });
       return apiOk({ result, operator: built.operator });
     }
 

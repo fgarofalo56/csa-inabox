@@ -7,6 +7,7 @@
  * PATCH /api/items/lakebase-postgres/[id]
  *   Mutate config: { action: 'bind' | 'setDatabase' | 'setBackend', ... }
  *   - bind:        { server: '<name>' }   → resolve via ARM + persist the ref
+ *                  (tenant admin, unless this item provisioned the server)
  *   - setDatabase: { database: '<name>' }
  *   - setBackend:  { backend: 'postgres' | 'databricks' }
  *
@@ -15,10 +16,12 @@
 import { NextRequest } from 'next/server';
 import { apiOk, apiError, apiServerError, apiHonestError } from '@/lib/api/respond';
 import {
-  getServer, listDatabases, postgresQueryGate, PostgresError,
+  listDatabases, postgresQueryGate, PostgresError,
 } from '@/lib/azure/postgres-flex-client';
 import { lakebaseDatabricksGate } from '@/lib/azure/lakebase-databricks-client';
 import { saveLakebase, type LakebaseBackend } from '@/lib/lakebase/lakebase-store';
+import { admitBoundLakebaseServer, admitItemPostgresServer, bindRefusal } from '@/lib/azure/postgres-server-binding';
+import { platformPostgresKind } from '@/lib/azure/postgres-host-policy';
 import { authItem, isError } from './_shared';
 
 export const runtime = 'nodejs';
@@ -34,10 +37,8 @@ export async function GET(_req: NextRequest, props: { params: Promise<{ id: stri
   let live: { server?: unknown; databases?: unknown; serverError?: string } = {};
   if (state.server?.name) {
     try {
-      const [server, databases] = await Promise.all([
-        getServer(state.server.id || state.server.name),
-        listDatabases(state.server.id || state.server.name).catch(() => []),
-      ]);
+      const { server } = await admitBoundLakebaseServer(state);
+      const databases = await listDatabases(server.id).catch(() => []);
       live = { server, databases };
     } catch (e) {
       // Honest, non-fatal: the editor still renders; surface the ARM message.
@@ -58,7 +59,7 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
   const { id } = await props.params;
   const r = await authItem(id, { write: true });
   if (isError(r)) return r.error;
-  const { item } = r;
+  const { item, state, session } = r;
 
   let body: any;
   try { body = await req.json(); } catch { return apiError('Invalid JSON', 400, { code: 'bad_json' }); }
@@ -68,10 +69,16 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
     if (action === 'bind') {
       const name = String(body?.server || '').trim();
       if (!name) return apiError('server name required', 400);
-      const srv = await getServer(name); // resolves + validates existence via ARM
+      const srv = await admitItemPostgresServer(name, { lakebaseItem: true });
+      const own = [...(state.provisionedServerIds || []), ...(state.branches || []).map((b) => b.serverId), state.server?.id];
+      const refusal = bindRefusal(session, r, own, srv);
+      if (refusal) return apiError(refusal, 403, { code: 'admin_only' });
       const updated = await saveLakebase(item, {
         server: { name: srv.name, id: srv.id, fqdn: srv.fqdn, resourceGroup: srv.resourceGroup, location: srv.location },
         backend: 'postgres',
+        adminBind: platformPostgresKind(srv) === 'lakebase'
+          ? { serverId: srv.id, by: session.claims.oid, at: new Date().toISOString() }
+          : undefined,
       });
       return apiOk({ config: (updated.state as any).lakebase });
     }

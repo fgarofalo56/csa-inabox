@@ -28,6 +28,7 @@ import { withSession } from '@/lib/api/route-toolkit';
 import { apiNotFound } from '@/lib/api/respond';
 import { SQL_EDITOR_ITEM_TYPES, loadOwnedSqlItem } from '@/app/api/items/_lib/sql-server-scope';
 import { updateOwnedItem, jerr } from '../../../_lib/item-crud';
+import { isPlatformPostgres, PLATFORM_SERVER_REFUSAL } from '@/lib/azure/postgres-host-policy';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -50,6 +51,10 @@ export const POST = withSession<{ id: string }>(async (req, { session, params })
   const database = String(body?.database || '').trim();
   if (!FAMILIES.has(family)) return jerr('family must be one of azure-sql | managed-instance | postgres', 400);
   if (!server) return jerr('server is required', 400);
+
+  if (family === 'postgres' && isPlatformPostgres({ name: server, fqdn: server })) {
+    return jerr(PLATFORM_SERVER_REFUSAL, 403);
+  }
 
   // MERGE the connection into the item's existing state (never replace it): the
   // /query + /copilot routes DERIVE their authority from state.connection

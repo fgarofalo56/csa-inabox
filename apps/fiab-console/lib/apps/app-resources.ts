@@ -666,6 +666,7 @@ export async function attachOntologyItemResource(
       const probe = () => executePostgresQuery(
         fqdn, weaveDb(),
         `SELECT 1 FROM pg_roles WHERE rolname = '${uami}';`,
+        undefined, { platform: true },
       );
       if ((await probe()).rowCount > 0) {
         grantStatus = 'already-exists';
@@ -680,6 +681,7 @@ export async function attachOntologyItemResource(
         await executePostgresQuery(
           fqdn, 'postgres',
           `SELECT * FROM pgaadauth_create_principal('${uami}', false, false);`,
+          undefined, { platform: true },
         ).catch(() => { /* may already exist under a race — the re-probe decides */ });
         await executePostgresQuery(
           fqdn, weaveDb(),
@@ -690,6 +692,7 @@ export async function attachOntologyItemResource(
           `GRANT USAGE ON SCHEMA "${graph}" TO "${uami}"; ` +
           `GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA "${graph}" TO "${uami}"; ` +
           `ALTER DEFAULT PRIVILEGES IN SCHEMA "${graph}" GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO "${uami}";`,
+          undefined, { platform: true },
         );
         if ((await probe()).rowCount > 0) {
           grantStatus = 'granted';
