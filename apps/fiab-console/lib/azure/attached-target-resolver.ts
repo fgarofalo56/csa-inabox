@@ -17,16 +17,36 @@
 import { resolveAttachedService } from './attached-services-store';
 import { kustoClusterUri } from './cloud-endpoints';
 
-/** Resolved Synapse workspace name (bare, no suffix) attached to a landing zone. */
-export async function resolveSynapseWorkspaceName(
+const SYNAPSE_WORKSPACE_ID_RE = /\/providers\/Microsoft\.Synapse\/workspaces\/[^/]+$/i;
+
+export interface AttachedSynapseWorkspace {
+  /** Bare name, no suffix. */
+  name: string;
+  resourceId: string;
+  /** Azure returned the workspace when it was attached, or the deployment configured it. */
+  confirmed: boolean;
+}
+
+/**
+ * The Synapse workspace attached to a landing zone. A registry entry without an
+ * ARM id (a day-0 seed that knew only the name) gives `null`: the deployment's
+ * own workspace setting applies.
+ */
+export async function resolveSynapseWorkspace(
   tenantId: string,
   landingZoneId?: string,
-): Promise<string | null> {
+): Promise<AttachedSynapseWorkspace | null> {
   try {
     const svc = await resolveAttachedService(tenantId, 'synapse', landingZoneId);
     if (!svc) return null;
-    // The Synapse workspace name is the resource name = last ARM id segment.
-    return armName(svc.armResourceId) || svc.displayName || null;
+    const resourceId = (svc.armResourceId || '').trim();
+    if (!SYNAPSE_WORKSPACE_ID_RE.test(resourceId)) return null;
+    const reach = svc.validation?.reachability;
+    return {
+      name: armName(resourceId),
+      resourceId,
+      confirmed: svc.origin === 'day0-byo' || reach === 'reachable' || reach === 'private-endpoint-needed',
+    };
   } catch {
     return null;
   }

@@ -520,6 +520,18 @@ const NON_AUTHORIZERS = new Map([
       'only because it lives in the module that DEFINES the flag.',
   ],
   [
+    'lib/auth/fabric-workspace-target.ts:consoleFabricTarget',
+    'reads two fields of a workspace document the route already authorized and loaded: ' +
+      'which Fabric workspace it names, and whether a tenant admin approved that name. ' +
+      'It takes no session, oid or tid.',
+  ],
+  [
+    'lib/auth/fabric-workspace-target.ts:denyFabricTarget',
+    'may the CONSOLE identity use an external Fabric workspace, a further DENY after the ' +
+      'route has called authorizeWorkspace. Its `null` is not access to a Loom workspace; ' +
+      'the only grant in it is requireTenantAdmin, the org-wide gate.',
+  ],
+  [
     'lib/auth/feature-gate.ts:enforceCapability',
     'gates an org-wide CAPABILITY (`capabilityId` + a role tier), not a workspace or an ' +
       'item. Nothing it returns carries a workspace document, so there is no tenant ' +
@@ -671,6 +683,8 @@ const NON_AUTHORIZER_BODY_PINS = new Map([
   // none reads a workspace document, so every reason above still holds.
   // requireTenantAdmin also carries #4788's optional `refusal` text override
   // (it rewords the 403 only), so its pin is the digest of the merged body.
+  ['lib/auth/fabric-workspace-target.ts:consoleFabricTarget', 'beba1da3d0df'],
+  ['lib/auth/fabric-workspace-target.ts:denyFabricTarget', '6ac8333cbff5'],
   ['lib/auth/feature-gate.ts:requireTenantAdmin', 'f4c06a6a9c09'],
   ['lib/auth/feature-gate.ts:enforceCapability', 'e9e7b6f8ad80'],
   ['lib/auth/feature-gate.ts:isTenantAdmin', '4284fea3226f'],
@@ -4745,6 +4759,18 @@ for (const p of PREFILTER_CONTROLS) {
 const CENSUS_VERDICTS = new Set(['NARROWS', 'ORG-WIDE', 'UNRESOLVED']);
 
 const ADMIN_SHAPE_UNSCOPED = new Map([
+  [
+    'lib/azure/connections-store.ts:consoleIdentityTargetFor',
+    {
+      verdict: 'ORG-WIDE',
+      requires: ['usesConsoleIdentityForSql(', 'connectionNeedsAdmin(', 'isTenantAdmin('],
+      why:
+        'ORG-WIDE (the admin branch only). `isTenantAdmin` decides whether a stored connection may ' +
+        'be recorded as using the Console identity on a SQL database, a resource of the deployment. ' +
+        'The connection is the caller\'s own: createConnection writes it to the caller\'s partition, ' +
+        'and the PATCH route loads it from there first. No workspace or item document is read.',
+    },
+  ],
   [
     'lib/azure/postgres-server-binding.ts:bindRefusal',
     {

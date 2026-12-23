@@ -1,6 +1,6 @@
 /**
  * POST /api/items/mirrored-database/verify
- *   body: { sourceType, server, database }
+ *   body: { workspaceId, sourceType, server, database, connectionId?, itemId? }
  *   → { ok, verified, detail }  — pre-create reachability check for the mirror
  *     wizard's Verify step.
  *
@@ -10,19 +10,25 @@
  * catalog. Sources that need their own credential (Postgres/Cosmos/Snowflake/
  * open-mirroring) return an honest 'validated on first sync' note rather than a
  * fake success (no-vaporware).
+ *
+ * It runs before the mirror exists, so it takes the workspace the mirror will
+ * be created in, which the caller must be able to edit. A SQL source is read with
+ * the connection's own login, or with the Console identity when `sqlSourceAccess`
+ * allows it.
  */
-import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
-import { listSchemas, sqlConfigGate } from '@/lib/azure/sql-objects-client';
+import { NextResponse } from 'next/server';
+import { withSession } from '@/lib/api/route-toolkit';
+import { listSchemas, listTablesWithAuth, sqlConfigGate } from '@/lib/azure/sql-objects-client';
+import { mirrorBindingMismatch } from '@/lib/azure/connection-auth';
+import { sqlSourceAccess } from '@/app/api/items/_lib/sql-source-access';
+import { denyWorkspaceEdit, sqlPolicyResponse } from '@/lib/api/sql-refusal';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const SQL_FAMILY = new Set(['AzureSqlDatabase', 'AzureSqlMI', 'SqlServer2025', 'MSSQL']);
 
-export async function POST(req: NextRequest) {
-  const s = getSession();
-  if (!s) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withSession(async (req, { session: s }) => {
   const body = await req.json().catch(() => ({}));
   const sourceType = String(body?.sourceType || '');
   const server = String(body?.server || '').trim();
@@ -33,15 +39,31 @@ export async function POST(req: NextRequest) {
   }
 
   if (SQL_FAMILY.has(sourceType)) {
+    const denied = await denyWorkspaceEdit(s, body?.workspaceId);
+    if (denied) return denied;
     const gate = sqlConfigGate(server);
     if (gate) return NextResponse.json({ ok: false, verified: false, error: `Not configured: ${gate.missing}` }, { status: 200 });
     try {
+      const connectionId = typeof body?.connectionId === 'string' ? body.connectionId.trim() || undefined : undefined;
+      const mismatch = await mirrorBindingMismatch(s.claims.oid, sourceType, connectionId);
+      if (mismatch) return NextResponse.json({ ok: false, verified: false, error: mismatch.message }, { status: 200 });
+      const access = await sqlSourceAccess(s, { server, database, connectionId, itemId: body?.itemId, itemType: 'mirrored-database' });
+      if (access.denied) return access.denied;
+      if (access.auth) {
+        const tables = await listTablesWithAuth(server, database, access.auth);
+        return NextResponse.json({
+          ok: true, verified: true,
+          detail: `Reachable — ${tables.length} table(s) visible on ${server}/${database} with the connection's own login.`,
+        });
+      }
       const schemas = await listSchemas(server, database);
       return NextResponse.json({
         ok: true, verified: true,
         detail: `Reachable — ${schemas.length} schema(s) visible on ${server}/${database}. The Console identity can read the catalog; mirroring can enumerate tables.`,
       });
     } catch (e: any) {
+      const refused = sqlPolicyResponse(e);
+      if (refused) return refused;
       return NextResponse.json({
         ok: false, verified: false,
         error: e?.message || String(e),
@@ -70,4 +92,4 @@ export async function POST(req: NextRequest) {
     ok: true, verified: false,
     detail: `${sourceType || 'This source'} authenticates with its own credential — the connection is validated when the mirror first syncs. Ensure the server/database are correct and the credential (or managed identity) is granted read access.`,
   });
-}
+});

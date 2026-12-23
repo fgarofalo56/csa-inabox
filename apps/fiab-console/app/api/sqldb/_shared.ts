@@ -1,11 +1,10 @@
 /**
  * Shared plumbing for the Azure SQL / Fabric SQL database object-navigator
  * BFF routes (`/api/sqldb/<group>`). Each route:
- *   1. validates the session cookie,
- *   2. resolves the target TDS connection (server + database) item-scoped via
- *      `?workspaceId=<loom ws>` + `?id=<Fabric SqlDatabase id>` — mirroring
- *      the ADX navigator's per-item resolution — falling back to the env
- *      defaults when mounted standalone (dev/smoke),
+ *   1. validates the session cookie and the caller's access to the item
+ *      (`?id=`): read access to list, write access to change,
+ *   2. resolves the target TDS connection from the request, the item's
+ *      connection or the env defaults, and checks the item may use it,
  *   3. applies the honest config gate ({@link sqlConfigGate}) when no
  *      connection can be resolved,
  *   4. runs real `sys.*` catalog queries over TDS and returns `{ ok, ... }`.
@@ -15,11 +14,15 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth/session';
-import { workspacesContainer } from '@/lib/azure/cosmos-client';
+import { consoleFabricTarget, denyFabricTarget } from '@/lib/auth/fabric-workspace-target';
+import { readWorkspaceById } from '@/lib/auth/workspace-access';
+import { authorizeWorkspace } from '@/lib/auth/workspace-guard';
 import { getFabricSqlDatabaseConnection, FabricError } from '@/lib/azure/fabric-client';
 import { AzureSqlError } from '@/lib/azure/azure-sql-client';
+import { admitFabricSqlTarget, SqlHostRefusedError } from '@/lib/azure/sql-host-policy';
+import { denyItemSqlTarget } from '@/lib/api/sql-refusal';
+import { SQL_EDITOR_ITEM_TYPES, boundConnection, loadOwnedSqlItem } from '@/app/api/items/_lib/sql-server-scope';
 import { sqlConfigGate } from '@/lib/azure/sql-objects-client';
-import type { Workspace } from '@/lib/types/workspace';
 
 export interface SqlDbRouteContext {
   server: string;
@@ -32,35 +35,19 @@ export type SqlDbGuardResult =
   | { ctx: SqlDbRouteContext; res?: undefined }
   | { ctx?: undefined; res: NextResponse };
 
-function fabricWsIdOf(ws: Workspace | null): string | null {
-  if (!ws) return null;
-  const cap: any = (ws as any).capacity;
-  if (cap && typeof cap === 'object') return cap.fabricWorkspaceId || cap.id || null;
-  // capacity may be a bare string id on legacy records.
-  return typeof cap === 'string' && cap ? cap : null;
-}
-
-async function loadWs(id: string, tenantId: string): Promise<Workspace | null> {
-  const c = await workspacesContainer();
-  try {
-    const { resource } = await c.item(id, tenantId).read<Workspace>();
-    return resource?.tenantId === tenantId ? resource : null;
-  } catch (e: any) {
-    if (e?.code === 404) return null;
-    throw e;
-  }
-}
-
 /**
- * Validate session + resolve the TDS connection. Resolution order:
- *   1. Explicit `?server=` / `?database=` overrides — used by the Unified
- *      Azure SQL editor, where the connection is an **Azure SQL** server the
- *      user picked from ARM inventory (not a Fabric SQL item). Same real
- *      `sys.*`-over-TDS backend; the navigator just follows the selected
- *      connection instead of a Fabric-resolved one.
- *   2. The Fabric SQL database id (`?id=`) + its workspace (`?workspaceId=`).
- *   3. The env defaults so the navigator still works standalone.
- * If none yields a server the honest gate fires.
+ * Authorize the caller and resolve the TDS connection.
+ *
+ * `?id=` is a Loom SQL item: `?server=` / `?database=` select a target, else
+ * the item's own connection, else the env defaults. Whichever it is, the item
+ * must be allowed to use it (`denyItemSqlTarget`).
+ *
+ * `?id=` is a Fabric SQL database of `?workspaceId=` (opt-in, no Loom item):
+ * the caller has the same access to the workspace, a tenant admin approved its
+ * Fabric workspace, and the target is what Fabric returns for that id, else the
+ * env defaults. A server in the request is not used here.
+ *
+ * If neither yields a server the honest gate fires.
  */
 export async function guardSqlDbRequest(req: NextRequest): Promise<SqlDbGuardResult> {
   const session = getSession();
@@ -75,28 +62,42 @@ export async function guardSqlDbRequest(req: NextRequest): Promise<SqlDbGuardRes
   const serverOverride = req.nextUrl.searchParams.get('server')?.trim() || '';
   const databaseOverride = req.nextUrl.searchParams.get('database')?.trim() || '';
 
-  let server = serverOverride;
-  let database = databaseOverride;
+  if (!itemId || itemId === 'new') {
+    return {
+      res: NextResponse.json({
+        ok: false, code: 'item_required', error: 'Save this item first, then browse its database.',
+      }, { status: 400 }),
+    };
+  }
 
-  // An explicit server override short-circuits Fabric resolution — the
-  // Unified editor already knows which Azure SQL server/database to target.
-  if (!server && itemId && itemId !== 'new' && workspaceId) {
+  const item = await loadOwnedSqlItem(itemId, session, SQL_EDITOR_ITEM_TYPES, {
+    allowReadRoles: req.method === 'GET',
+  });
+  let server = '';
+  let database = '';
+  if (item) {
+    const bound = boundConnection(item);
+    server = serverOverride || bound.server;
+    database = databaseOverride || (server === bound.server ? bound.database : '');
+  } else if (!workspaceId) {
+    return { res: NextResponse.json({ ok: false, error: 'item not found' }, { status: 404 }) };
+  } else {
     try {
-      const ws = await loadWs(workspaceId, session.claims.oid);
-      if (!ws) {
-        return { res: NextResponse.json({ ok: false, error: 'workspace not found or not owned by your tenant' }, { status: 404 }) };
-      }
+      const denied = await authorizeWorkspace(session, workspaceId, { allowReadRoles: req.method === 'GET' });
+      if (denied) return { res: denied };
       // Fabric is strictly opt-in: only resolve a Fabric SQL connection when a
       // Fabric workspace is actually bound. When it is not, fall through to the
       // Azure-native env default below (per no-fabric-dependency.md) — never a
       // "bind a Fabric workspace" gate as the default path.
-      const fabricWs = fabricWsIdOf(ws);
-      if (fabricWs) {
-        const conn = await getFabricSqlDatabaseConnection(fabricWs, itemId);
-        if (conn) { server = conn.server; database = conn.database; }
+      const fabricTarget = consoleFabricTarget(await readWorkspaceById(workspaceId));
+      const notApproved = denyFabricTarget(session, fabricTarget);
+      if (notApproved) return { res: notApproved };
+      if (fabricTarget.id) {
+        const conn = await getFabricSqlDatabaseConnection(fabricTarget.id, itemId);
+        if (conn) { server = admitFabricSqlTarget(conn); database = conn.database; }
       }
     } catch (e: any) {
-      const status = e instanceof FabricError ? e.status : 502;
+      const status = e instanceof FabricError || e instanceof SqlHostRefusedError ? e.status : 502;
       return { res: NextResponse.json({ ok: false, error: e?.message || String(e), hint: e?.hint }, { status }) };
     }
   }
@@ -105,6 +106,10 @@ export async function guardSqlDbRequest(req: NextRequest): Promise<SqlDbGuardRes
   if (!server) {
     server = (process.env.NEXT_PUBLIC_LOOM_AZURE_SQL_DEFAULT_SERVER || process.env.LOOM_AZURE_SQL_DEFAULT_SERVER || '').trim();
     database = database || (process.env.NEXT_PUBLIC_LOOM_AZURE_SQL_DEFAULT_DB || process.env.LOOM_AZURE_SQL_DEFAULT_DB || '').trim();
+  }
+  if (item && server && database) {
+    const denied = await denyItemSqlTarget(session, item, server, database);
+    if (denied) return { res: denied };
   }
 
   const gate = sqlConfigGate(server);

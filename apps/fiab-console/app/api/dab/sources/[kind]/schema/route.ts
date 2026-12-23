@@ -1,5 +1,5 @@
 /**
- * GET /api/dab/sources/[kind]/schema?server=&database=
+ * GET /api/dab/sources/[kind]/schema?itemId=&server=&database=
  *   → enumerate the database objects (schemas → tables / views / stored
  *     procedures) that can become DAB entities. Real data-plane introspection
  *     via sql-objects-client (sys.* catalog over the AAD-token TDS connection).
@@ -8,20 +8,20 @@
  * gate (Cosmos is schema-less → user supplies the container + .gql).
  */
 
-import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { NextResponse } from 'next/server';
+import { withSession } from '@/lib/api/route-toolkit';
 import { jerr } from '../../../../items/_lib/item-crud';
 import { sqlConfigGate, listSchemas, listTables, listViews, listProcedures } from '@/lib/azure/sql-objects-client';
 import { isSqlLoginFailure, sqlLoginGateBody } from '@/lib/azure/sql-login-gate';
 import { apiServerError } from '@/lib/api/respond';
+import { sqlPolicyResponse } from '@/lib/api/sql-refusal';
+import { denyDabSqlSource } from '../../../_lib/sql-scope';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function GET(req: NextRequest, ctx: { params: Promise<{ kind: string }> }) {
-  const session = getSession();
-  if (!session) return jerr('unauthenticated', 401);
-  const { kind } = await ctx.params;
+export const GET = withSession<{ kind: string }>(async (req, { session, params }) => {
+  const { kind } = params;
   const server = req.nextUrl.searchParams.get('server') || '';
   const database = req.nextUrl.searchParams.get('database') || '';
 
@@ -36,6 +36,8 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ kind: strin
     );
   }
   if (!server || !database) return jerr('server and database are required', 400);
+  const denied = await denyDabSqlSource(session, req.nextUrl.searchParams.get('itemId'), server, database);
+  if (denied) return denied;
   const gate = sqlConfigGate(server);
   if (gate) {
     return NextResponse.json({ ok: false, gate, error: `SQL source not configured: set ${gate.missing}.` }, { status: 503 });
@@ -62,6 +64,6 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ kind: strin
     if (isSqlLoginFailure(e)) {
       return NextResponse.json(sqlLoginGateBody({ target: `${server} / ${database}`, detail: e?.message }), { status: 503 });
     }
-    return apiServerError(e);
+    return sqlPolicyResponse(e) ?? apiServerError(e);
   }
-}
+});

@@ -20,7 +20,10 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-const who = vi.hoisted(() => ({ oid: 'oid-a' as string | null }));
+const who = vi.hoisted(() => {
+  process.env.LOOM_SYNAPSE_WORKSPACE = 'loomsyn'; // the deployment's own host, which the SQL host policy admits
+  return { oid: 'oid-a' as string | null };
+});
 vi.mock('@/lib/auth/session', () => ({
   getSession: () =>
     who.oid ? { claims: { oid: who.oid, tid: 'tid-1', upn: `${who.oid}@loom.test`, groups: [] } } : null,
@@ -92,7 +95,7 @@ vi.mock('@/lib/azure/workspace-credential-factory', () => ({
 }));
 vi.mock('@/lib/azure/synapse-sql-client', async () => ({
   ...(await vi.importActual<any>('@/lib/azure/synapse-sql-client')),
-  dedicatedTarget: () => ({ server: 'd', database: 'dwh01', cacheKey: 'cancel-scope:dwh01' }),
+  dedicatedTarget: () => ({ server: 'loomsyn.sql.azuresynapse.net', database: 'dwh01', cacheKey: 'cancel-scope:dwh01' }),
 }));
 
 import { POST as DEDICATED_QUERY } from '../synapse-dedicated-sql-pool/[id]/query/route';

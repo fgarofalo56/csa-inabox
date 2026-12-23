@@ -136,6 +136,47 @@ Legend: ✅ built (1:1 + real backend, reachable) · ⚠️ partial · ⚠️ ho
 | Maintenance window | ✅ built | Provision tab dropdown, options from `GET /maintenance-configs?location=` (ARM Maintenance API, scope=SQLDB) → `maintenanceConfigurationId` → ARM PUT. Empty region ⇒ System default only |
 | Ledger / elastic-pool placement / workload env | ❌ MISSING | not yet surfaced |
 
+### Access: which databases an item may use
+
+The Console signs in to Azure SQL and Synapse with its own identity, so two
+rules apply before it asks for a token.
+
+1. The host has to be one this deployment manages: a SQL server, managed instance
+   or Synapse workspace that Azure Resource Manager lists in an authorized
+   subscription (`LOOM_SUBSCRIPTION_ID`, plus `LOOM_SQL_AUTHORIZED_SUBSCRIPTIONS`),
+   or a host set in the deployment's environment. A Synapse workspace attached to a
+   landing zone is confirmed by its own resource id instead, and is used only if
+   Azure returned it when it was attached. If the list cannot be read, the
+   connection is refused and the message says why. The databases Loom keeps its own
+   data in are not available to items. (`lib/azure/sql-host-policy.ts`)
+2. The item has to have a record of the database. Loom writes it when it creates the
+   database, or restores one from the item's own. A tenant admin writes it for an existing database, from the **Connect**
+   button in the notice the editor shows, or with
+   `POST /api/items/{type}/{id}/sql-connection`. The deployment's own Synapse
+   workspace and its default database need no record.
+   (`lib/azure/sql-connection-record.ts`)
+
+A record is for one exact name. A logical server ignores ASCII case; any other
+difference, spaces included, is a different database. On a logical server the record
+also holds the creation date Azure reports, so a database dropped and created again
+under the same name needs a new record. On a managed instance or Synapse workspace,
+and on a stored connection, the record follows the name.
+
+Before a mirror or CDC connector is saved, its table list and connection test follow
+the same rule: the deployment's own database, a recorded one, or a tenant admin.
+
+A dropped database can be restored, and is listed, when it was on the item's record
+under the same name and creation date. A tenant admin can restore any of them.
+
+Reading schema takes read access to the item; running SQL or changing objects takes
+write access. Firewall and Entra admin actions need a connection to the server
+itself, made by a tenant admin, and changing the Entra admin is a tenant admin
+action. An item that was bound to a database before this rule needs one connect by
+a tenant admin.
+
+A stored connection with its own SQL login can still reach a server outside the
+deployment: it sends no Loom token.
+
 ### E. Security blade
 | Azure capability | Loom | Where / backend |
 | --- | --- | --- |

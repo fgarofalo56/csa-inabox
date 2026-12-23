@@ -1034,9 +1034,10 @@ export function stripLakehouseCreateState(state: Record<string, unknown> | null 
  * (`app/api/apps/[id]/install`, `app/api/learn/notebook-import`), never by a
  * create body or a copy of another item's state. `healthTenant`, the
  * health-tenant binding, is server-owned item state: a new item gets its own,
- * as it does `lakebase`, the PostgreSQL server binding.
+ * as it does `lakebase`, the PostgreSQL server binding, and `sqlBinding`, the
+ * SQL databases it may use.
  */
-export const CREATE_CLEARED_STATE_KEYS = ['provisioning', 'storageAccount', 'adxCreatedDatabases', 'healthTenant', 'lakebase', 'postgresBinding'] as const;
+export const CREATE_CLEARED_STATE_KEYS = ['provisioning', 'storageAccount', 'adxCreatedDatabases', 'healthTenant', 'lakebase', 'sqlBinding', 'postgresBinding'] as const;
 
 /**
  * `state` as a NEW item of `itemType` may start with: a lakehouse loses every

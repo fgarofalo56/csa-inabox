@@ -16,6 +16,15 @@ import crypto from 'node:crypto';
 import { connectionsContainer, itemsContainer } from './cosmos-client';
 import { putKeyVaultSecret, deleteKeyVaultSecret, kvSecretsConfigGate } from './kv-secrets-client';
 import type { SessionPayload } from '@/lib/auth/session';
+import { isTenantAdmin } from '@/lib/auth/feature-gate';
+import { SqlHostRefusedError } from './sql-host-policy';
+import {
+  SQL_CONNECTION_ADMIN_ONLY,
+  connectionNeedsAdmin,
+  sqlTargetRecord,
+  usesConsoleIdentityForSql,
+  type RecordedSqlTarget,
+} from './sql-connection-record';
 import { trimEdges } from '@/lib/util/trim';
 
 export type ConnectionType =
@@ -91,6 +100,8 @@ export interface LoomConnection {
   origin?: 'manual' | 'existing';
   description?: string;
   createdBy?: string;
+  /** The SQL target a tenant admin allowed this connection to reach as the Console identity. */
+  consoleIdentityTarget?: RecordedSqlTarget;
   createdAt: string;
   updatedAt: string;
 }
@@ -150,10 +161,36 @@ export async function listConnections(session: SessionPayload): Promise<LoomConn
   return (resources || []).map(toView);
 }
 
+/**
+ * The record a connection carries after a save. A SQL connection that signs in
+ * as the Console identity gets one when a tenant admin saves it, keeps one that
+ * still matches, and is refused otherwise. A save that changes neither the
+ * target nor the sign-in (`before` has the same ones) is not refused.
+ */
+export function consoleIdentityTargetFor(
+  session: SessionPayload,
+  conn: Pick<LoomConnection, 'type' | 'authMethod' | 'host' | 'database' | 'consoleIdentityTarget'>,
+  before?: Pick<LoomConnection, 'type' | 'authMethod' | 'host' | 'database'>,
+): RecordedSqlTarget | undefined {
+  if (!usesConsoleIdentityForSql(conn)) return undefined;
+  if (!connectionNeedsAdmin(conn)) return conn.consoleIdentityTarget;
+  if (isTenantAdmin(session)) return sqlTargetRecord(conn.host || '', conn.database, session.claims);
+  const unchanged = !!before && before.type === conn.type && before.authMethod === conn.authMethod
+    && before.host === conn.host && before.database === conn.database;
+  if (unchanged) return undefined;
+  throw new SqlHostRefusedError(SQL_CONNECTION_ADMIN_ONLY.reason, 403, 'admin_only');
+}
+
 export async function createConnection(session: SessionPayload, input: CreateConnectionInput): Promise<LoomConnectionView> {
   const tenantId = session.claims.oid;
   const id = crypto.randomUUID();
   let secretRef: string | undefined;
+  const consoleIdentityTarget = consoleIdentityTargetFor(session, {
+    type: input.type,
+    authMethod: input.authMethod,
+    host: input.host?.trim() || undefined,
+    database: input.database?.trim() || undefined,
+  });
 
   if (authNeedsSecret(input.authMethod)) {
     if (!input.secret) throw new Error(`The "${input.authMethod}" auth method requires a secret value.`);
@@ -188,6 +225,7 @@ export async function createConnection(session: SessionPayload, input: CreateCon
     location: input.location?.trim() || undefined,
     origin: input.origin || (input.armResourceId ? 'existing' : 'manual'),
     secretRef,
+    ...(consoleIdentityTarget ? { consoleIdentityTarget } : {}),
     createdBy: session.claims.upn || session.claims.email || tenantId,
     createdAt: now,
     updatedAt: now,

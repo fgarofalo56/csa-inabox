@@ -39,7 +39,11 @@
  *                                    `restorableDroppedDatabases` scope.
  *
  * `targetDatabase` stays caller-chosen: it is the NEW database's name, created
- * on the pinned server, which is the feature.
+ * on the pinned server, which is the feature. An existing name is refused, and
+ * the new database is recorded for this item, which can then use it.
+ *
+ * A dropped database is restored, and listed, when it was on this item's record
+ * (same name and creation date), or for a tenant admin.
  *
  * A FOURTH coordinate exists and is NOT pinned here, stated rather than left to
  * be discovered: GET `?mode=status&op=<asyncOperationUrl>` forwards that URL to
@@ -49,15 +53,27 @@
  * document. It is a genuine residual (an LRO id for an operation on another
  * subscription could be polled), not a claim of completeness.
  */
+import { randomUUID } from 'node:crypto';
 import { apiOk, apiError, apiHonestError, apiServerError } from '@/lib/api/respond';
+import { isTenantAdmin, requireTenantAdmin } from '@/lib/auth/feature-gate';
 import {
+  getDatabase,
   getRestorableWindow,
   listRestorableDroppedDatabases,
   startPointInTimeRestore,
   getRestoreOperationStatus,
   AzureSqlError,
 } from '@/lib/azure/azure-sql-client';
-import { validateRestoreRequest } from '@/lib/azure/sql-restore-model';
+import {
+  SQL_CONNECT_ADMIN_ONLY,
+  recordsDroppedDatabase,
+  saveSqlBinding,
+  sqlTargetRecord,
+  withTarget,
+} from '@/lib/azure/sql-connection-record';
+import { SQL_PROVISION_TAG } from '@/lib/azure/sql-database-identity';
+import { PLATFORM_DATABASE_REFUSAL, isPlatformSqlDatabase } from '@/lib/azure/sql-host-policy';
+import { restoreTargetNameError, validateRestoreRequest } from '@/lib/azure/sql-restore-model';
 import {
   withBoundSqlServer,
   admitBoundServerChild,
@@ -75,7 +91,7 @@ const RESTORE_ROLE_HINT =
 
 export const GET = withBoundSqlServer(
   { provider: 'sql', allowReadRoles: true },
-  async (req, { server, database }) => {
+  async (req, { session, item, server, database }) => {
     const url = new URL(req.url);
     try {
       if (url.searchParams.get('mode') === 'status') {
@@ -98,7 +114,11 @@ export const GET = withBoundSqlServer(
         getRestorableWindow(server, database),
         listRestorableDroppedDatabases(server).catch(() => []),
       ]);
-      return apiOk({ window, droppedDatabases });
+      const mayRestoreAny = isTenantAdmin(session);
+      return apiOk({
+        window,
+        droppedDatabases: droppedDatabases.filter((d) => mayRestoreAny || recordsDroppedDatabase(item, server, d)),
+      });
     } catch (e: any) {
       if (e instanceof AzureSqlError) {
         const hint = e.status === 403 ? RESTORE_ROLE_HINT : undefined;
@@ -111,7 +131,7 @@ export const GET = withBoundSqlServer(
 
 export const POST = withBoundSqlServer(
   { provider: 'sql' },
-  async (_req, { session, server, database, body }) => {
+  async (_req, { session, item, server, database, body }) => {
     const targetDatabase = String(body?.targetDatabase || '').trim();
     const restorePointInTime = String(body?.restorePointInTime || '').trim();
     const submittedSource = body?.sourceDatabase ? String(body.sourceDatabase).trim() : undefined;
@@ -175,9 +195,33 @@ export const POST = withBoundSqlServer(
       });
       // Only enforce the window bound for a LIVE source (dropped restores skip it).
       if (sourceDatabase && !v.ok) return apiError(v.error || 'invalid restore request', 400);
-      if (!sourceDatabase && !targetDatabase) return apiError('targetDatabase is required', 400);
+      const nameError = restoreTargetNameError(targetDatabase);
+      if (nameError) return apiError(nameError, 400);
 
+      if (isPlatformSqlDatabase(server, targetDatabase)) {
+        return apiError(PLATFORM_DATABASE_REFUSAL, 403, { code: 'platform_database' });
+      }
+      if (restorableDroppedDatabaseId) {
+        const id = restorableDroppedDatabaseId.toLowerCase();
+        const dropped = (await listRestorableDroppedDatabases(server)).find((d) => d.id?.toLowerCase() === id);
+        if (!dropped || !recordsDroppedDatabase(item, server, dropped)) {
+          const denied = requireTenantAdmin(session, {
+            reason: `This dropped database is not on this item's record. ${SQL_CONNECT_ADMIN_ONLY.reason}`,
+          });
+          if (denied) return denied;
+        }
+      }
+      // ARM's create also updates, so an existing name is refused.
+      try {
+        await getDatabase(server, targetDatabase);
+        return apiError(`A database named '${targetDatabase}' already exists on this server.`, 409, { code: 'database_exists' });
+      } catch (e: any) {
+        if (e?.status !== 404) throw e;
+      }
+
+      const provisionId = randomUUID();
       const result = await startPointInTimeRestore({
+        tags: { [SQL_PROVISION_TAG]: provisionId },
         server,
         targetDatabase,
         restorePointInTime,
@@ -194,6 +238,15 @@ export const POST = withBoundSqlServer(
           { hint },
         );
       }
+      if (!result.created) {
+        return apiError(
+          `'${targetDatabase}' was created by another request at the same time, so it is not connected to this item.`,
+          409,
+          { code: 'database_exists' },
+        );
+      }
+      const target = sqlTargetRecord(server, targetDatabase, session.claims, { serverId: result.serverId, provisionId });
+      await saveSqlBinding(item, (b) => ({ ...b, provisioned: withTarget(b.provisioned, target) }));
       return apiOk({
         targetDatabaseId: result.targetDatabaseId,
         asyncOperationUrl: result.asyncOperationUrl,

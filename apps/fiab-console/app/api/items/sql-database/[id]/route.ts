@@ -19,14 +19,15 @@
  * Fabric workspace to the Loom workspace. Only then are the Fabric REST calls
  * reached. Absent either, Loom stays on the Azure-native path silently.
  */
-import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
-import { workspacesContainer } from '@/lib/azure/cosmos-client';
+import { NextResponse } from 'next/server';
+import { withSession } from '@/lib/api/route-toolkit';
+import { readWorkspaceById } from '@/lib/auth/workspace-access';
+import { authorizeWorkspace } from '@/lib/auth/workspace-guard';
 import {
   getFabricSqlDatabase, deleteFabricSqlDatabase,
 } from '@/lib/azure/fabric-client';
-import type { Workspace } from '@/lib/types/workspace';
 import { apiError } from '@/lib/api/respond';
+import { consoleFabricTarget, denyFabricTarget } from '@/lib/auth/fabric-workspace-target';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -43,33 +44,20 @@ function err(error: string, status: number, extra?: Record<string, unknown>) {
   return apiError(error, status, extra);
 }
 
-async function loadWs(id: string, tenantId: string): Promise<Workspace | null> {
-  const c = await workspacesContainer();
-  try {
-    const { resource } = await c.item(id, tenantId).read<Workspace>();
-    return resource?.tenantId === tenantId ? resource : null;
-  } catch (e: any) { if (e?.code === 404) return null; throw e; }
-}
-
-function fabricWsIdOf(ws: Workspace | null): string | null {
-  if (!ws) return null;
-  const cap: any = (ws as any).capacity;
-  return cap?.fabricWorkspaceId || cap?.id || null;
-}
-
-export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const s = getSession();
-  if (!s) return err('unauthenticated', 401);
+export const GET = withSession<{ id: string }>(async (req, { session: s, params }) => {
   const workspaceId = req.nextUrl.searchParams.get('workspaceId');
   if (!workspaceId) return err('workspaceId required', 400);
-  const id = (await ctx.params).id;
+  const { id } = params;
 
   // ---- Fabric path: STRICTLY opt-in (env + bound workspace) ----
   if (fabricBackendOptedIn()) {
     try {
-      const ws = await loadWs(workspaceId, s.claims.oid);
-      if (!ws) return err('workspace not found', 404);
-      const fabricWs = fabricWsIdOf(ws);
+      const denied = await authorizeWorkspace(s, workspaceId, { allowReadRoles: true });
+      if (denied) return denied;
+      const target = consoleFabricTarget(await readWorkspaceById(workspaceId));
+      const notApproved = denyFabricTarget(s, target);
+      if (notApproved) return notApproved;
+      const fabricWs = target.id;
       if (fabricWs) {
         const value = await getFabricSqlDatabase(fabricWs, id);
         return NextResponse.json({ ok: true, backend: 'fabric', fabricWorkspaceId: fabricWs, sqlDatabase: value });
@@ -101,21 +89,22 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
       'Microsoft.DBforPostgreSQL/flexibleServers) and opened via the unified Azure SQL editor. ' +
       'No Fabric workspace is required.',
   });
-}
+});
 
-export async function DELETE(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const s = getSession();
-  if (!s) return err('unauthenticated', 401);
+export const DELETE = withSession<{ id: string }>(async (req, { session: s, params }) => {
   const workspaceId = req.nextUrl.searchParams.get('workspaceId');
   if (!workspaceId) return err('workspaceId required', 400);
-  const id = (await ctx.params).id;
+  const { id } = params;
 
   // ---- Fabric path: STRICTLY opt-in (env + bound workspace) ----
   if (fabricBackendOptedIn()) {
     try {
-      const ws = await loadWs(workspaceId, s.claims.oid);
-      if (!ws) return err('workspace not found', 404);
-      const fabricWs = fabricWsIdOf(ws);
+      const denied = await authorizeWorkspace(s, workspaceId);
+      if (denied) return denied;
+      const target = consoleFabricTarget(await readWorkspaceById(workspaceId));
+      const notApproved = denyFabricTarget(s, target);
+      if (notApproved) return notApproved;
+      const fabricWs = target.id;
       if (fabricWs) {
         await deleteFabricSqlDatabase(fabricWs, id);
         return NextResponse.json({ ok: true, backend: 'fabric' });
@@ -148,4 +137,4 @@ export async function DELETE(req: NextRequest, ctx: { params: Promise<{ id: stri
         'server\'s resource group. No Fabric workspace is required.',
     },
   );
-}
+});

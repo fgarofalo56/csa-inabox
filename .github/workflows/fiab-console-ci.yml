@@ -666,9 +666,9 @@ jobs:
         #      number. Measured at 106 on the branch that added this step. A
         #      tsconfig whose globs matched nothing compiles clean and exits 0 —
         #      indistinguishable from a clean codebase.
-        #   2. KNOWN-RED BY FILE, NEVER BY DIRECTORY. Seven files do not compile
-        #      at head (fixture typing, plus a missing @types/mssql two lib/azure
-        #      modules pull in transitively). They are named one by one, so a NEW
+        #   2. KNOWN-RED BY FILE, NEVER BY DIRECTORY. Four files do not compile
+        #      at head (fixture typing). mssql ships no types, so its declaration,
+        #      types/mssql.d.ts, is in the include. They are named one by one, so a NEW
         #      spec added anywhere under lib/brain is covered from the moment it
         #      lands rather than inheriting a directory-shaped exemption.
         #   3. THE LIST MUST SHRINK. If a known-red file starts compiling clean,
@@ -703,6 +703,7 @@ jobs:
             "include": [
               "next-env.d.ts",
               "vitest.setup.ts",
+              "types/mssql.d.ts",
               "lib/brain/**/__tests__/**/*.ts",
               "lib/brain/**/__tests__/**/*.tsx",
               "app/**/brain/**/__tests__/**/*.ts",
@@ -723,7 +724,7 @@ jobs:
             echo "::error::the brain-spec tsconfig matched only $n spec files, below the floor of 100 (measured at 106 on the branch that added this step). A type-check over a shrunken population is green and blind, so this refuses rather than reporting success."
             exit 1
           fi
-          # tsc's own exit code is NOT the verdict — six files are known red.
+          # tsc's own exit code is NOT the verdict — four files are known red.
           # Captured on the NEXT line, never after a pipe.
           set +e
           node_modules/.bin/tsc --noEmit -p "$cfg" > "$tmp/brain-spec-tsc.txt" 2>&1
@@ -753,8 +754,6 @@ jobs:
            * silently swallow every future spec added under it.
            */
           const KNOWN_RED = new Map([
-            ['lib/azure/azure-sql-client.ts', 'TS7016: no @types/mssql. Not a spec — imported transitively by one.'],
-            ['lib/azure/synapse-sql-client.ts', 'TS7016: no @types/mssql. Not a spec — imported transitively by one.'],
             ['lib/brain/__tests__/graph/snapshot-ownership.test.ts', 'TS2322: a tag fixture union is not assignable to Record<string, string>.'],
             ['lib/brain/run/__tests__/cli.test.ts', 'TS2345/TS2741: partial fixtures where a full record is required.'],
             ['lib/brain/run/__tests__/estate-id.test.ts', 'TS2345/TS2741: partial fixtures where a full record is required.'],

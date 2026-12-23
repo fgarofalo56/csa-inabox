@@ -26,6 +26,8 @@ import { tsql, type TrustedSql } from '@/lib/sql/trusted-sql';
 import { armBase, getSqlSuffix } from './cloud-endpoints';
 import type { RestorableWindow, RestoreStatus } from './sql-restore-model';
 import { normalizeRestoreStatus } from './sql-restore-model';
+import { admitSqlHost, SqlHostRefusedError } from './sql-host-policy';
+import { explicitPool, type SqlExplicitAuth } from './sql-explicit-auth';
 
 function arm(): string {
   // Sovereign-cloud ARM base (cloud-endpoints honors LOOM_ARM_ENDPOINT + AZURE_CLOUD).
@@ -69,6 +71,21 @@ async function armToken(): Promise<string> {
 }
 
 async function armRequest<T = any>(path: string, init: RequestInit = {}): Promise<T> {
+  return (await armCall<T>(path, init)).json;
+}
+
+/** Did a create PUT make a new database? ARM answers 200, or names an update, when it changed an existing one. */
+function madeNew(status: number, json: any): boolean {
+  return status !== 200 && !/^(update|upgrade|alter)/i.test(String(json?.operation ?? ''));
+}
+
+/** A database name as one URL path segment; `.` and `..` would address its parent. */
+function databaseSegment(name: string): string {
+  if (/^\.{1,2}$/.test(name)) throw new AzureSqlError(`'${name}' is not a database name.`, 400);
+  return encodeURIComponent(name);
+}
+
+async function armCall<T = any>(path: string, init: RequestInit = {}): Promise<{ status: number; json: T }> {
   const token = await armToken();
   const url = `${arm()}${path}`;
   const res = await armCountedFetch(url, {
@@ -88,7 +105,7 @@ async function armRequest<T = any>(path: string, init: RequestInit = {}): Promis
     const msg = (json?.error?.message || text || 'ARM call failed').toString();
     throw new AzureSqlError(msg, res.status, json || text);
   }
-  return json as T;
+  return { status: res.status, json: json as T };
 }
 
 // ============================================================
@@ -138,6 +155,9 @@ export interface AzureSqlDatabase {
   autoPauseDelay?: number;
   /** Serverless minimum vCores. GP serverless only. */
   minCapacity?: number;
+  /** When this database was created; a later one with the same name has another date. */
+  creationDate?: string;
+  tags?: Record<string, string>;
 }
 
 export async function listDatabases(serverIdOrName: string): Promise<AzureSqlDatabase[]> {
@@ -166,7 +186,7 @@ export async function getDatabase(serverIdOrName: string, dbName: string): Promi
   const base = serverIdOrName.startsWith('/')
     ? serverIdOrName
     : await defaultServerScope(serverIdOrName);
-  const res = await armRequest<any>(`${base}/databases/${encodeURIComponent(dbName)}?api-version=2023-08-01-preview`);
+  const res = await armRequest<any>(`${base}/databases/${databaseSegment(dbName)}?api-version=2023-08-01-preview`);
   return {
     id: res.id,
     name: res.name,
@@ -179,6 +199,8 @@ export async function getDatabase(serverIdOrName: string, dbName: string): Promi
     zoneRedundant: res.properties?.zoneRedundant,
     autoPauseDelay: res.properties?.autoPauseDelay,
     minCapacity: res.properties?.minCapacity,
+    creationDate: res.properties?.creationDate,
+    tags: res.tags,
   };
 }
 
@@ -236,6 +258,8 @@ export interface CreateDatabaseSpec {
    *  Use listDbMaintenanceConfigs() to discover valid IDs for the server's
    *  region. Only honored on vCore tiers (GP, BC, HS). */
   maintenanceConfigurationId?: string;
+  /** Tags for the new database. */
+  tags?: Record<string, string>;
 }
 
 export interface MaintenanceConfig {
@@ -280,7 +304,7 @@ export async function listDbMaintenanceConfigs(location: string): Promise<Mainte
 
 export async function createDatabase(
   spec: CreateDatabaseSpec,
-): Promise<{ ok: true; id: string; status?: string } | { ok: false; error: string; status: number }> {
+): Promise<{ ok: true; id: string; serverId: string; created: boolean; status?: string } | { ok: false; error: string; status: number }> {
   if (!spec.server || !spec.name) {
     return { ok: false, error: 'server and name are required', status: 400 };
   }
@@ -293,9 +317,10 @@ export async function createDatabase(
       location = servers.find((s) => s.id === scope || s.name === spec.server)?.location;
     }
     if (!location) return { ok: false, error: 'location could not be resolved for the target server', status: 400 };
-    const path = `${scope}/databases/${encodeURIComponent(spec.name)}?api-version=${SQL_API_VERSION}`;
+    const id = `${scope}/databases/${databaseSegment(spec.name)}`;
     const body: any = {
       location,
+      ...(spec.tags ? { tags: spec.tags } : {}),
       properties: {
         ...(spec.sampleName ? { sampleName: spec.sampleName } : {}),
         ...(typeof spec.zoneRedundant === 'boolean' ? { zoneRedundant: spec.zoneRedundant } : {}),
@@ -310,8 +335,8 @@ export async function createDatabase(
       },
       ...(spec.skuName ? { sku: { name: spec.skuName, ...(spec.tier ? { tier: spec.tier } : {}) } } : {}),
     };
-    const res = await armRequest<any>(path, { method: 'PUT', body: JSON.stringify(body) });
-    return { ok: true, id: res?.id || path, status: res?.properties?.status };
+    const { status, json } = await armCall<any>(`${id}?api-version=${SQL_API_VERSION}`, { method: 'PUT', body: JSON.stringify(body) });
+    return { ok: true, id: json?.id || id, serverId: scope, created: madeNew(status, json), status: json?.properties?.status };
   } catch (e: any) {
     const status = e instanceof AzureSqlError ? e.status : 502;
     return { ok: false, error: e?.message || String(e), status };
@@ -405,13 +430,30 @@ export interface QueryResult {
 
 const MAX_ROWS = 5_000;
 
-async function getPool(server: string, database: string): Promise<sql.ConnectionPool> {
-  const key = `${server}/${database}`;
+/** Options every token-authenticated query accepts. */
+export interface SqlTargetOptions {
+  /** One of Loom's own code paths, reaching a database the deployment configured. */
+  platform?: boolean;
+}
+
+/** Run a host-policy check, reporting a refusal as this client's error type. */
+async function policed<T>(check: () => Promise<T>): Promise<T> {
+  try {
+    return await check();
+  } catch (e) {
+    if (e instanceof SqlHostRefusedError) throw new AzureSqlError(e.message, e.status, { code: e.code });
+    throw e;
+  }
+}
+
+async function getPool(server: string, database: string, target: SqlTargetOptions = {}): Promise<sql.ConnectionPool> {
+  // Before the token and before an open pool is reused.
+  const host = await policed(() => admitSqlHost(server, { database, platform: target.platform }));
+  const key = `${host}/${database}`;
   const existing = pools.get(key);
   if (existing?.connected) return existing;
   const tok = await credential.getToken(sqlScope());
   if (!tok?.token) throw new AzureSqlError('Failed to acquire AAD token for Azure SQL', 401);
-  const host = server.includes('.') ? server : `${server}.${sqlHostSuffix()}`;
   const pool = new sql.ConnectionPool({
     server: host,
     database,
@@ -434,10 +476,10 @@ export async function executeQuery(
   server: string,
   database: string,
   sqlText: string,
-  opts?: { requestId?: string },
+  opts?: { requestId?: string } & SqlTargetOptions,
 ): Promise<QueryResult> {
   const started = Date.now();
-  const pool = await getPool(server, database);
+  const pool = await getPool(server, database, opts);
   const request = pool.request();
   // Register the live Request so the cancel route can send a TDS ATTENTION
   // packet for this exact in-flight query. Registered BEFORE .query() so a
@@ -513,10 +555,10 @@ export async function executeQueryBatch(
   server: string,
   database: string,
   sqlText: string,
-  opts?: { requestId?: string },
+  opts?: { requestId?: string } & SqlTargetOptions,
 ): Promise<BatchQueryResult> {
   const started = Date.now();
-  const pool = await getPool(server, database);
+  const pool = await getPool(server, database, opts);
   const request = pool.request();
   // Register the live Request so the cancel route can send a TDS ATTENTION
   // packet for this exact in-flight query. Registered BEFORE .query() so a
@@ -594,8 +636,9 @@ export async function executeParameterized<T = Record<string, unknown>>(
   database: string,
   sqlText: TrustedSql,
   params: Array<string | number | boolean> = [],
+  target?: SqlTargetOptions,
 ): Promise<T[]> {
-  const pool = await getPool(server, database);
+  const pool = await getPool(server, database, target);
   const request = pool.request();
   params.forEach((v, i) => request.input(`p${i}`, v));
   const result = await request.query(sqlText);
@@ -631,22 +674,7 @@ export async function executeParameterizedWithAuth<T = Record<string, unknown>>(
   auth?: SqlExplicitAuth,
 ): Promise<T[]> {
   if (!auth) return executeParameterized<T>(server, database, sqlText, params);
-  let pool: sql.ConnectionPool;
-  if ('connectionString' in auth) {
-    pool = new sql.ConnectionPool(auth.connectionString);
-  } else {
-    const host = server.includes('.') ? server : `${server}.${sqlHostSuffix()}`;
-    pool = new sql.ConnectionPool({
-      server: host,
-      database,
-      user: auth.user,
-      password: auth.password,
-      options: { encrypt: true, trustServerCertificate: false },
-      pool: { max: 4, min: 0, idleTimeoutMillis: 30_000 },
-      requestTimeout: 60_000,
-      connectionTimeout: 30_000,
-    } as sql.config);
-  }
+  const pool = await policed(() => explicitPool(server, database, auth));
   try {
     await pool.connect();
     const request = pool.request();
@@ -681,11 +709,7 @@ export async function executeParameterizedWithAuth<T = Record<string, unknown>>(
 //   assumption here is what CodeQL js/sql-injection #789 grew out of.
 // ============================================================
 
-/** SQL login + password (resolved from a Key Vault secretRef). */
-export interface SqlPasswordAuth { user: string; password: string }
-/** A full TDS connection string (resolved from a Key Vault secretRef). */
-export interface SqlConnStringAuth { connectionString: string }
-export type SqlExplicitAuth = SqlPasswordAuth | SqlConnStringAuth;
+export type { SqlPasswordAuth, SqlConnStringAuth, SqlExplicitAuth } from './sql-explicit-auth';
 
 export async function executeWithCredential<T = Record<string, unknown>>(
   server: string,
@@ -693,22 +717,7 @@ export async function executeWithCredential<T = Record<string, unknown>>(
   sqlText: string,
   auth: SqlExplicitAuth,
 ): Promise<T[]> {
-  let pool: sql.ConnectionPool;
-  if ('connectionString' in auth) {
-    pool = new sql.ConnectionPool(auth.connectionString);
-  } else {
-    const host = server.includes('.') ? server : `${server}.${sqlHostSuffix()}`;
-    pool = new sql.ConnectionPool({
-      server: host,
-      database,
-      user: auth.user,
-      password: auth.password,
-      options: { encrypt: true, trustServerCertificate: false },
-      pool: { max: 4, min: 0, idleTimeoutMillis: 30_000 },
-      requestTimeout: 60_000,
-      connectionTimeout: 30_000,
-    } as sql.config);
-  }
+  const pool = await policed(() => explicitPool(server, database, auth));
   try {
     await pool.connect();
     const result = await pool.request().query(sqlText);
@@ -816,12 +825,12 @@ export async function enableReplication(
       ? replica.replicaServer
       : await defaultServerScope(replica.replicaServer);
     const dbName = replica.replicaDatabaseName || database;
-    const path = `${replicaScope}/databases/${encodeURIComponent(dbName)}?api-version=2023-08-01-preview`;
+    const path = `${replicaScope}/databases/${databaseSegment(dbName)}?api-version=2023-08-01-preview`;
     const body = {
       location: replica.location,
       properties: {
         createMode: 'Secondary',
-        sourceDatabaseId: `${primaryScope}/databases/${encodeURIComponent(database)}`,
+        sourceDatabaseId: `${primaryScope}/databases/${databaseSegment(database)}`,
       },
       ...(replica.skuName ? { sku: { name: replica.skuName } } : {}),
     };
@@ -945,7 +954,7 @@ export async function scaleDatabase(spec: ScaleDatabaseSpec): Promise<ScaleDatab
   }
 
   const scope = spec.serverId.startsWith('/') ? spec.serverId : await defaultServerScope(spec.serverId);
-  const dbPath = `${scope}/databases/${encodeURIComponent(spec.database)}?api-version=${SQL_API_VERSION}`;
+  const dbPath = `${scope}/databases/${databaseSegment(spec.database)}?api-version=${SQL_API_VERSION}`;
 
   // 1. before-state
   const beforeDb = await armRequest<any>(dbPath);
@@ -1186,7 +1195,7 @@ export async function getRestorableWindow(
 ): Promise<RestorableWindow | null> {
   const base = serverIdOrName.startsWith('/') ? serverIdOrName : await defaultServerScope(serverIdOrName);
   const res = await armRequest<any>(
-    `${base}/databases/${encodeURIComponent(dbName)}?api-version=${SQL_API_VERSION}`,
+    `${base}/databases/${databaseSegment(dbName)}?api-version=${SQL_API_VERSION}`,
   );
   const earliest: string | undefined = res?.properties?.earliestRestoreDate;
   if (!earliest) return null;
@@ -1227,10 +1236,15 @@ export interface StartRestoreSpec {
   /** Deletion date of the dropped source (required with the original db's
    *  resource id; ignored when restorableDroppedDatabaseId is the dropped id). */
   sourceDatabaseDeletionDate?: string;
+  /** Tags for the new database. */
+  tags?: Record<string, string>;
 }
 
 export interface StartRestoreResult {
   ok: boolean;
+  /** ARM id of the server, and whether ARM made a new database. */
+  serverId?: string;
+  created?: boolean;
   /** ARM id of the new (target) database being created. */
   targetDatabaseId?: string;
   /** Azure-AsyncOperation URL to poll for LRO completion (server re-fetches it). */
@@ -1258,7 +1272,7 @@ export async function startPointInTimeRestore(spec: StartRestoreSpec): Promise<S
   }
   try {
     const scope = spec.server.startsWith('/') ? spec.server : await defaultServerScope(spec.server);
-    const targetPath = `${scope}/databases/${encodeURIComponent(spec.targetDatabase)}?api-version=${SQL_API_VERSION}`;
+    const targetPath = `${scope}/databases/${databaseSegment(spec.targetDatabase)}?api-version=${SQL_API_VERSION}`;
 
     // Resolve region from the server (a restore target inherits the server region).
     let location: string | undefined;
@@ -1272,7 +1286,7 @@ export async function startPointInTimeRestore(spec: StartRestoreSpec): Promise<S
       if (spec.sourceDatabaseDeletionDate) properties.sourceDatabaseDeletionDate = spec.sourceDatabaseDeletionDate;
     } else {
       properties.createMode = 'PointInTimeRestore';
-      properties.sourceDatabaseId = `${scope}/databases/${encodeURIComponent(spec.sourceDatabase!)}`;
+      properties.sourceDatabaseId = `${scope}/databases/${databaseSegment(spec.sourceDatabase!)}`;
     }
 
     const token = await armToken();
@@ -1283,7 +1297,7 @@ export async function startPointInTimeRestore(spec: StartRestoreSpec): Promise<S
         'content-type': 'application/json',
         accept: 'application/json',
       },
-      body: JSON.stringify({ ...(location ? { location } : {}), properties }),
+      body: JSON.stringify({ ...(location ? { location } : {}), ...(spec.tags ? { tags: spec.tags } : {}), properties }),
       cache: 'no-store',
     });
     if (!res.ok && res.status !== 202 && res.status !== 201 && res.status !== 200) {
@@ -1293,9 +1307,12 @@ export async function startPointInTimeRestore(spec: StartRestoreSpec): Promise<S
       const msg = (errJson?.error?.message || errText || `Restore PUT failed (HTTP ${res.status})`).toString();
       return { ok: false, error: msg, errorStatus: res.status };
     }
+    const made = await res.json().catch(() => null);
     const asyncOperationUrl = res.headers.get('azure-asyncoperation') || res.headers.get('location') || undefined;
     return {
       ok: true,
+      serverId: scope,
+      created: madeNew(res.status, made),
       targetDatabaseId: `${scope}/databases/${spec.targetDatabase}`,
       asyncOperationUrl: asyncOperationUrl || undefined,
       status: 'InProgress',
@@ -1390,7 +1407,7 @@ export interface DbRoleAssignment {
 }
 
 function dbScopeFrom(serverScope: string, databaseName: string): string {
-  return `${serverScope}/databases/${encodeURIComponent(databaseName)}`;
+  return `${serverScope}/databases/${databaseSegment(databaseName)}`;
 }
 
 /** List the role assignments declared AT the database scope (atScope filter). */

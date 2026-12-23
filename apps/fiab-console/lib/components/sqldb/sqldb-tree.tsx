@@ -48,6 +48,7 @@ import {
   BranchRequest20Regular,
 } from '@fluentui/react-icons';
 import { LoomDataTable } from '@/lib/components/ui/loom-data-table';
+import { SqlConnectNotice } from './sql-connect-notice';
 import { CREATE_TEMPLATES, type CreatableGroup } from '@/lib/azure/sql-templates';
 import { SqlConstraintsNode } from '@/lib/components/sqldb/sqldb-table-designer';
 import { SqlConstraintBuilder, type SqlConstraintRow as SqlConstraintRowT } from '@/lib/components/sqldb/sqldb-constraint-builder';
@@ -112,6 +113,8 @@ export interface SqlDbTreeProps {
    * ARM-selected connection here) instead of resolving via the Fabric item.
    */
   server?: string;
+  /** Loom item type of {@link itemId}; lets the tree offer to connect the database. */
+  itemType?: string;
   /** Explicit database override paired with {@link server}. */
   database?: string;
   /** Load a T-SQL statement into the editor's query tab. */
@@ -136,7 +139,7 @@ function notebookCell(sql: string): string {
 }
 
 /** A typed, SSMS/portal-faithful Azure SQL / Fabric SQL object navigator. */
-export function SqlDbTree({ workspaceId, itemId, server, database, onOpenQuery, onOpenInNotebook, refreshKey = 0 }: SqlDbTreeProps) {
+export function SqlDbTree({ workspaceId, itemId, itemType, server, database, onOpenQuery, onOpenInNotebook, refreshKey = 0 }: SqlDbTreeProps) {
   const s = useStyles();
   const { confirm, dialog: confirmDialog } = useConfirm();
   const router = useRouter();
@@ -221,7 +224,8 @@ export function SqlDbTree({ workspaceId, itemId, server, database, onOpenQuery, 
       for (const b of [tr, vr, pr, fr, sr, ttr]) { if (applyGate(b)) { setLoading(false); return; } }
       setGate(null);
       if (tr.ok) { setTables(tr.tables || []); setResolvedDb(tr.database || ''); }
-      else setError(tr.error || 'failed to list tables');
+      // With an item type, SqlConnectNotice below explains this refusal.
+      else if (!(itemType && tr.code === 'admin_only')) setError(tr.error || 'failed to list tables');
       if (vr.ok) setViews(vr.views || []);
       if (pr.ok) setProcs(pr.procedures || []);
       if (fr.ok) setFuncs(fr.functions || []);
@@ -516,6 +520,9 @@ export function SqlDbTree({ workspaceId, itemId, server, database, onOpenQuery, 
       </Field>
 
       {loading && <div className={s.pad}><Spinner size="tiny" label="Loading database objects…" /></div>}
+      {itemType && (
+        <SqlConnectNotice itemType={itemType} itemId={itemId} server={server} database={database} onConnected={loadAll} />
+      )}
       {error && (
         <MessageBar intent="error"><MessageBarBody><MessageBarTitle>Database error</MessageBarTitle>{error}</MessageBarBody></MessageBar>
       )}

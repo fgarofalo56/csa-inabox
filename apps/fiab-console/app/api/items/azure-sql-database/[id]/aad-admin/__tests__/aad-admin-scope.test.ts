@@ -27,7 +27,7 @@ vi.mock('@/lib/auth/session', () => ({ getSession: () => getSessionMock() }));
 
 const OWNED_ITEM = {
   id: 'item1', workspaceId: 'ws1', itemType: 'azure-sql-database',
-  displayName: 'Mine', state: { connection: { family: 'azure-sql', server: 'srv', database: 'db' } },
+  displayName: 'Mine', state: { connection: { family: 'azure-sql', server: 'srv', database: 'db' }, sqlBinding: { connected: [{ host: 'srv.database.windows.net' }] } },
 } as any;
 const loadOwnedItemMock = vi.fn(async () => OWNED_ITEM);
 vi.mock('@/app/api/items/_lib/item-crud', () => ({
@@ -40,7 +40,7 @@ vi.mock('@/lib/gates/registry', () => ({ getGate: vi.fn(), gateStatus: vi.fn() }
 
 class AzureSqlError extends Error { status = 502; }
 const getAadAdminMock = vi.fn(async () => ({ login: 'admins@loom.test', sid: 'sid-1' }));
-const setAadAdminMock = vi.fn(async () => ({ login: 'attacker@evil.test', sid: 'sid-x' }));
+const setAadAdminMock = vi.fn(async () => ({ login: 'other@example.com', sid: 'sid-x' }));
 vi.mock('@/lib/azure/azure-sql-client', () => ({
   getAadAdmin: (...a: any[]) => getAadAdminMock(...(a as [])),
   setAadAdmin: (...a: any[]) => setAadAdminMock(...(a as [])),
@@ -53,7 +53,7 @@ const getReq = (qs = '') => new NextRequest(`${BASE}${qs}`, { method: 'GET' });
 const putReq = (body: unknown) => new NextRequest(BASE, {
   method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
 });
-const ADMIN = { login: 'attacker@evil.test', sid: 'attacker-object-id' };
+const ADMIN = { login: 'other@example.com', sid: 'other-object-id' };
 
 let savedSub: string | undefined;
 beforeEach(() => {
@@ -63,7 +63,7 @@ beforeEach(() => {
   getSessionMock.mockReturnValue({ claims: { oid: OID, upn: 'owner@loom.test', tid: 'tid-1' }, exp: Date.now() / 1000 + 3600 } as any);
   loadOwnedItemMock.mockResolvedValue(OWNED_ITEM);
   getAadAdminMock.mockResolvedValue({ login: 'admins@loom.test', sid: 'sid-1' } as any);
-  setAadAdminMock.mockResolvedValue({ login: 'attacker@evil.test', sid: 'sid-x' } as any);
+  setAadAdminMock.mockResolvedValue({ login: 'other@example.com', sid: 'sid-x' } as any);
 });
 afterEach(() => {
   if (savedSub === undefined) delete process.env.LOOM_SUBSCRIPTION_ID;
@@ -146,7 +146,7 @@ describe('PUT /aad-admin — the privilege grant', () => {
   // database — requiring one would refuse a legitimate server-only binding.
   it('CONTROL: works on a server-only binding (no database bound)', async () => {
     loadOwnedItemMock.mockResolvedValueOnce({
-      ...OWNED_ITEM, state: { connection: { family: 'azure-sql', server: 'srv' } },
+      ...OWNED_ITEM, state: { connection: { family: 'azure-sql', server: 'srv' }, sqlBinding: { connected: [{ host: 'srv.database.windows.net' }] } },
     } as any);
     const { PUT } = await import('../route');
     const r = await PUT(putReq(ADMIN), PARAMS);

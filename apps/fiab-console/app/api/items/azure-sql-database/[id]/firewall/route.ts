@@ -57,7 +57,7 @@ function handleErr(e: any) {
 // Reading your own server's network posture is a read — a workspace reader may
 // see it without being able to change it.
 export const GET = withBoundSqlServer(
-  { provider: 'sql', allowReadRoles: true },
+  { provider: 'sql', allowReadRoles: true, serverScope: true },
   async (_req, { server }) => {
     try {
       const rules = await listFirewallRules(server);
@@ -67,7 +67,7 @@ export const GET = withBoundSqlServer(
 );
 
 export const POST = withBoundSqlServer(
-  { provider: 'sql' },
+  { provider: 'sql', serverScope: true },
   async (_req, { server, body }) => {
     const { name, startIpAddress, endIpAddress } = (body || {}) as Record<string, string>;
     if (!name || !startIpAddress || !endIpAddress) {
@@ -81,7 +81,7 @@ export const POST = withBoundSqlServer(
 );
 
 export const DELETE = withBoundSqlServer(
-  { provider: 'sql' },
+  { provider: 'sql', serverScope: true },
   async (req, { server }) => {
     const rule = new URL(req.url).searchParams.get('rule');
     if (!rule) return NextResponse.json({ ok: false, error: 'rule query param required' }, { status: 400 });

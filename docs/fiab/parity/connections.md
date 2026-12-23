@@ -59,6 +59,14 @@ Zero ❌ — no stub banners, no empty tabs.
 `microsoft.eventhub/namespaces`→event-hub · `microsoft.servicebus/namespaces`→service-bus ·
 `microsoft.keyvault/vaults`→key-vault.
 
+## Access
+
+An Azure SQL or Synapse connection that signs in as the Loom identity
+(`entra-mi`) is created, retargeted and first tested by a tenant admin, who is
+recorded on it. The deployment's own Synapse workspace and default database are
+open to everyone. Connections with their own login are not affected. See "Access"
+in [azure-sql-database](azure-sql-database.md).
+
 ## Bicep / infra
 
 - Connections Key Vault: `modules/admin-plane/keyvault.bicep` (`kv-loom-*`, RBAC, private endpoint).

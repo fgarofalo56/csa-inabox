@@ -21,9 +21,9 @@
  *   1. POPULATION. `--listFilesOnly` first, and the run REFUSES below
  *      DECISION_FLOOR matched decision files. A tsconfig whose globs matched
  *      nothing compiles clean and exits 0 — indistinguishable from clean code.
- *   2. KNOWN-RED BY FILE, NEVER BY DIRECTORY. Two transitively-pulled modules
- *      import `mssql`, which ships no types. Named one by one, so a NEW error
- *      anywhere else is covered from the moment it lands.
+ *   2. KNOWN-RED BY FILE, NEVER BY DIRECTORY. The list is empty today. An entry
+ *      names one file, so a NEW error anywhere else is covered from the moment
+ *      it lands.
  *   3. THE LIST MUST SHRINK. If a known-red file starts compiling clean, this
  *      FAILS telling you to delete its entry. An exemption that outlives its
  *      cause is a permanent hole, and chasing a guard's SILENCE is the only way
@@ -49,15 +49,10 @@ const DECISION_FLOOR = 7;
 const DECISION_RE = /(copilot-verdict\.ts|copilot\.uat\.ts|help-copilot\.uat\.ts|copilot-uat-verdict\.test\.ts|copilot-studio-gate-code\.test\.ts|orchestrate-error-envelope-4432\.test\.ts|chat-gate-codes\.test\.ts)$/;
 
 /**
- * Known-red, BY FILE. Both are the same pre-existing cause the brain-spec step
- * in fiab-console-ci.yml already records: `mssql` ships no type declarations,
- * so every consumer is TS7016. Neither is part of this decision; they arrive
- * transitively through the UAT spec's helpers.
+ * Known-red, BY FILE: path -> recorded reason. Empty: the two `mssql` consumers
+ * left it when the tsconfig started to load `types/mssql.d.ts`.
  */
-const KNOWN_RED = new Map([
-  ['lib/azure/azure-sql-client.ts', "TS7016 — `mssql` ships no types (no @types/mssql); pulled in transitively, not by the decision files"],
-  ['lib/azure/synapse-sql-client.ts', "TS7016 — same missing `mssql` types"],
-]);
+const KNOWN_RED = new Map([]);
 
 /**
  * The compiler's JS ENTRY, not the `.bin` shim.

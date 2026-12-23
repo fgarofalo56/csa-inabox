@@ -84,6 +84,7 @@ import { listDataSourceItems, mapLegacyDatabaseToItem, resolveDataSourceItem } f
 import type { WorkspaceItem } from '@/lib/types/workspace';
 import { escapeSqlLiteral } from '@/lib/sql/quoting';
 import { withSession } from '@/lib/api/route-toolkit';
+import { denyItemSqlTarget } from '@/lib/api/sql-refusal';
 import type { SessionPayload } from '@/lib/auth/session';
 
 export const runtime = 'nodejs';
@@ -280,6 +281,12 @@ export const PUT = withSession<{ id: string }>(async (req: NextRequest, { sessio
       }
 
       const sql = wantTables ? DQ_TABLE_SQL : DQ_PROBE_SQL;
+      const smItem = itemId ? await dqFindItem(itemId, session) : null;
+      if (!smItem) return dqErr('This semantic model item was not found or you cannot edit it.', 404);
+      if (server) {
+        const denied = await denyItemSqlTarget(session, smItem, server, database || 'master');
+        if (denied) return denied;
+      }
       if (sourceType === 'azure-sql') {
         if (!server) return dqErr('server (FQDN) required for azure-sql source', 400);
         const result = await azureSqlExecute(server, database || 'master', sql);

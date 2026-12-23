@@ -37,7 +37,9 @@
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
+const CONNECTED = { sqlBinding: { connected: [{ host: 'src.database.windows.net', database: 'salesdb' }] } };
 const h = {
+  state: CONNECTED as Record<string, unknown>,
   listTablesWithAuth: vi.fn(async (_s: string, _d: string, _a?: any) => [] as any[]),
   upsertPipeline: vi.fn(async () => ({})),
   upsertDataset: vi.fn(async () => ({})),
@@ -47,6 +49,11 @@ const h = {
 
 vi.mock('@/lib/azure/sql-objects-client', () => ({
   listTablesWithAuth: (...a: any[]) => (h.listTablesWithAuth as any)(...a),
+}));
+vi.mock('@/lib/azure/cosmos-client', () => ({
+  itemsContainer: async () => ({
+    item: () => ({ read: async () => ({ resource: { state: h.state } }) }),
+  }),
 }));
 vi.mock('@/lib/azure/adf-client', () => ({
   adfConfigGate: vi.fn(() => null),
@@ -58,6 +65,8 @@ vi.mock('@/lib/azure/adf-client', () => ({
 }));
 vi.mock('@/lib/azure/adls-client', () => ({ resolveAbfssRoot: vi.fn(() => null) }));
 vi.mock('@/lib/azure/cloud-endpoints', () => ({
+  getSqlSuffix: vi.fn(() => 'database.windows.net'),
+  synapseSqlSuffix: vi.fn(() => 'sql.azuresynapse.net'),
   armBase: vi.fn(() => 'https://management.azure.com'),
   armScope: vi.fn(() => 'https://management.azure.com/.default'),
   dfsUrl: vi.fn((a: string) => `https://${a}.dfs.core.windows.net`),
@@ -111,6 +120,7 @@ function copiedTables(): string[] {
 }
 
 beforeEach(() => {
+  h.state = CONNECTED;
   vi.clearAllMocks();
   h.listTablesWithAuth.mockImplementation(async () => []);
   h.runPipeline.mockImplementation(async () => ({ runId: 'run-1' }));
@@ -118,6 +128,14 @@ beforeEach(() => {
 });
 
 describe('mirrored-database — the source table list is discovered, not demanded', () => {
+  // Breaks if the provisioner reads the catalog without the item's record.
+  it('does not read a source no tenant admin connected, and says so', async () => {
+    h.state = {};
+    const r = await mirroredDatabaseProvisioner(input([]));
+    expect(h.listTablesWithAuth).not.toHaveBeenCalled();
+    expect(JSON.stringify(r)).toContain('needs a tenant admin');
+  });
+
   it('discovers dbo tables and authors one Copy activity each', async () => {
     h.listTablesWithAuth.mockImplementation(async () => [row('dbo', 'orders')]);
     const r = await mirroredDatabaseProvisioner(input([]));

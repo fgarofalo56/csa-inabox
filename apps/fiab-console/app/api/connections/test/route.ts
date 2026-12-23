@@ -39,6 +39,7 @@ import { probeConnection } from '@/lib/azure/connection-probe';
 // made a new connection type pass the UI and fail at the boundary.
 import { CONNECTION_TYPES, AUTH_METHODS } from '@/lib/azure/connectable-types';
 import { withSession } from '@/lib/api/route-toolkit';
+import { mayProbeAsConsole } from '@/lib/api/sql-refusal';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -103,7 +104,7 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
       }
     }
 
-    const result = await probeConnection(probe);
+    const result = await probeConnection({ ...probe, consoleIdentityAllowed: mayProbeAsConsole(session, probe) });
 
     if (!result.ok) return apiError(result.error, result.status, result.hint ? { hint: result.hint } : undefined);
     return apiOk({

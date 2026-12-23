@@ -18,6 +18,8 @@ const h = vi.hoisted(() => ({
   create: null as any,
   servers: new Map<string, any>(),
   audit: [] as any[],
+  /** Runs just before the next write to the item, once. */
+  race: null as null | (() => void),
 }));
 
 vi.mock('@/lib/auth/session', () => ({
@@ -37,7 +39,16 @@ vi.mock('@/app/api/items/_lib/item-crud', () => ({
 }));
 vi.mock('@/lib/azure/cosmos-client', () => ({
   itemsContainer: vi.fn(async () => ({
-    item: () => ({ replace: async (next: any) => { h.item = JSON.parse(JSON.stringify(next)); return { resource: next }; } }),
+    item: () => ({
+      read: async () => ({ resource: h.item && JSON.parse(JSON.stringify(h.item)) }),
+      replace: async (next: any, o?: any) => {
+        const race = h.race; h.race = null; race?.();
+        const want = o?.accessCondition?.condition;
+        if (want !== undefined && want !== h.item._etag) throw Object.assign(new Error('etag'), { code: 412 });
+        h.item = { ...JSON.parse(JSON.stringify(next)), _etag: `${h.item._etag ?? ''}x` };
+        return { resource: next };
+      },
+    }),
   })),
   auditLogContainer: vi.fn(async () => ({ items: { create: async (row: any) => { h.audit.push(row); } } })),
 }));
@@ -92,6 +103,7 @@ beforeEach(() => {
   asWriter();
   h.item = { id: 'i1', workspaceId: 'w1', itemType: 'postgres-flexible-server', state: {} };
   h.audit = [];
+  h.race = null;
   h.servers = new Map();
   addServer('shared');
   addServer('other');
@@ -135,6 +147,36 @@ describe('connecting an existing server', () => {
     asWriter();
     expect((await connect('other')).status).toBe(403);
     expect(h.item.state.connection.server).toBe('shared');
+  });
+});
+
+describe('a change made at the moment the record is written', () => {
+  const change = (state: any) => () => { h.item = { ...h.item, _etag: 'other', state }; };
+  beforeEach(() => { h.item._etag = 'first'; });
+
+  // Breaks if the record is written from the copy the request read first.
+  it('survives a connect', async () => {
+    asAdmin();
+    h.race = change({ note: 'new' });
+    expect((await connect('shared')).status).toBe(200);
+    expect(h.item.state).toMatchObject({ postgresBinding: { connected: { server: 'shared' } } });
+    expect(h.item.state.note).toBe('new');
+  });
+
+  it('survives a provision', async () => {
+    h.race = change({ postgresBinding: { provisioned: [{ id: armId('first'), name: 'first', provisionId: 'p1', at: 'x' }] } });
+    expect((await provision('mine')).status).toBe(201);
+    expect(h.item.state.postgresBinding.provisioned.map((p: any) => p.name)).toEqual(['first', 'mine']);
+  });
+
+  it('is not undone when an outdated record is dropped', async () => {
+    asAdmin();
+    await connect('shared');
+    addServer('shared', { createdAt: '2027-01-01T00:00:00Z' });
+    const now = { server: 'shared', id: armId('shared'), createdAt: '2027-01-01T00:00:00Z', setBy: 'a', setByOid: 'a', at: 'later' };
+    h.race = change({ ...h.item.state, postgresBinding: { connected: now } });
+    await query();
+    expect(h.item.state.postgresBinding.connected).toEqual(now);
   });
 });
 

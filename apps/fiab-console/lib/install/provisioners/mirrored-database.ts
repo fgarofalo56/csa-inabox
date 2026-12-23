@@ -49,6 +49,7 @@ import { resolveInfraResidual } from './types';
 // (mirror-engine.ts:1219) and on the per-item tables route; install-time
 // discovery calls the same one, against the same catalog.
 import { listTablesWithAuth } from '@/lib/azure/sql-objects-client';
+import { refuseItemSqlTargetById } from '@/lib/azure/sql-connection-record';
 // #4315 — and it must truncate with the same cap. Calling the same client is
 // NOT enough to make the two agree: discovery records its result to
 // `secondaryIds.discoveredTables` and never to `content.source.tables`, so
@@ -365,6 +366,10 @@ async function provisionAdfCdc(input: any, steps: string[]): Promise<ProvisionRe
           .filter((s) => s && s !== '*'),
       );
       try {
+        const refusal = src.auth
+          ? null
+          : await refuseItemSqlTargetById(input.cosmosItemId, input.workspaceId, server, database);
+        if (refusal) throw new Error(refusal.error);
         const rows = await listTablesWithAuth(server, database, src.auth);
         const matched = rows
           .filter((r) => wantSchemas.size === 0 || wantSchemas.has(String(r.schema).toLowerCase()))

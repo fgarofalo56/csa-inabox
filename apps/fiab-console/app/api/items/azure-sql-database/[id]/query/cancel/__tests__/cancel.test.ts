@@ -242,7 +242,7 @@ describe('cancel — the intent write is bounded (#3400 re-review)', () => {
   it('rejects a requestId that is not a UUID, BEFORE any Cosmos write', async () => {
     (getSession as any).mockReturnValue({ claims: { oid: 'u' } });
     recordCancelIntent.mockResolvedValue(true);
-    const res = await POST(postReq({ requestId: 'attacker-chosen-document-id' }));
+    const res = await POST(postReq({ requestId: 'other-chosen-document-id' }));
     const j = await res.json();
     expect(res.status).toBe(400);
     expect(j.ok).toBe(false);

@@ -26,7 +26,7 @@ vi.mock('@/lib/auth/session', () => ({ getSession: () => getSessionMock() }));
 // Default: the caller OWNS item1, which is bound to server 'srv' / database 'db'.
 const OWNED_ITEM = {
   id: 'item1', workspaceId: 'ws1', itemType: 'azure-sql-database',
-  displayName: 'Mine', state: { connection: { family: 'azure-sql', server: 'srv', database: 'db' } },
+  displayName: 'Mine', state: { connection: { family: 'azure-sql', server: 'srv', database: 'db' }, sqlBinding: { connected: [{ host: 'srv.database.windows.net', database: 'db' }] } },
 } as any;
 const loadOwnedItemMock = vi.fn(async () => OWNED_ITEM);
 vi.mock('@/app/api/items/_lib/item-crud', () => ({
@@ -149,13 +149,13 @@ describe('POST /api/items/azure-sql-database/[id]/query — authority binding (#
   });
 
   // (b) A body whose server/database DIFFER from the owned item's binding → 403,
-  //   NO execution against the attacker-chosen DB.
+  //   NO execution against the caller-chosen DB.
   //   MUTATION: pass the raw body server/database to executeQueryBatch instead of
   //   the resolveOwnedSqlTarget-derived pair. → these 403s become 200s and the
-  //   attacker's DB is queried.
+  //   other DB is queried.
   it('(b) 403s a body server that differs from the item’s bound server, executing NO SQL', async () => {
     const { POST } = await import('../route');
-    const r = await POST(postReq({ server: 'attacker-srv', database: 'db', sql: 'SELECT 1' }), PARAMS);
+    const r = await POST(postReq({ server: 'other-srv', database: 'db', sql: 'SELECT 1' }), PARAMS);
     expect(r.status).toBe(403);
     expect((await r.json()).code).toBe('server_mismatch');
     expect(executeQueryBatchMock).not.toHaveBeenCalled();
@@ -163,7 +163,7 @@ describe('POST /api/items/azure-sql-database/[id]/query — authority binding (#
 
   it('(b) 403s a body database that differs from the item’s bound database, executing NO SQL', async () => {
     const { POST } = await import('../route');
-    const r = await POST(postReq({ server: 'srv', database: 'attacker-db', sql: 'SELECT 1' }), PARAMS);
+    const r = await POST(postReq({ server: 'srv', database: 'other-db', sql: 'SELECT 1' }), PARAMS);
     expect(r.status).toBe(403);
     expect((await r.json()).code).toBe('database_mismatch');
     expect(executeQueryBatchMock).not.toHaveBeenCalled();
@@ -194,7 +194,7 @@ describe('POST /api/items/azure-sql-database/[id]/query — authority binding (#
     // Body sends a FQDN form of the same server (first label matches) → allowed,
     // but the executed target is the bound bare-name pair, not the body's.
     loadOwnedItemMock.mockResolvedValueOnce({
-      ...OWNED_ITEM, state: { connection: { server: 'bound-srv', database: 'bound-db' } },
+      ...OWNED_ITEM, state: { connection: { server: 'bound-srv', database: 'bound-db' }, sqlBinding: { connected: [{ host: 'bound-srv.database.windows.net', database: 'bound-db' }] } },
     });
     const { POST } = await import('../route');
     const r = await POST(postReq({ server: 'bound-srv.database.windows.net', database: 'bound-db', sql: 'SELECT 2', requestId: 'r1' }), PARAMS);
@@ -236,19 +236,19 @@ describe('POST /query — subscription + host admission (GHSA-v8r7-c2p5-mjf2)', 
   // THE CREDENTIAL-EGRESS RECEIPT. A caller PATCHes their own item's
   // state.connection.server to a host they control, then runs a query.
   //   MUTATION: return the raw bound string from resolveOwnedSqlTarget. → the
-  //   attacker host reaches executeQueryBatch, and from there getPool presents a
+  //   other host reaches executeQueryBatch, and from there getPool presents a
   //   live SQL-scope token to it.
   it('never lets a bound EXTERNAL host reach the TDS client — no token egress', async () => {
     loadOwnedItemMock.mockResolvedValue({
-      ...OWNED_ITEM, state: { connection: { server: 'attacker.example.com', database: 'db' } },
+      ...OWNED_ITEM, state: { connection: { server: 'other.example.com', database: 'db' }, sqlBinding: { connected: [{ host: 'other.database.windows.net', database: 'db' }] } },
     } as any);
     const { POST } = await import('../route');
     const r = await POST(postReq({ sql: 'SELECT 1' }), PARAMS);
     expect(r.status).toBe(200);
     const target = executeQueryBatchMock.mock.calls.at(-1)?.[0] as string;
     // Reduced to the first DNS label, so getPool can only ever compose
-    // `<label>.<sql-suffix>` — the attacker's host is unreachable from here.
-    expect(target).toBe('attacker');
+    // `<label>.<sql-suffix>` — the other host is unreachable from here.
+    expect(target).toBe('other');
     expect(target).not.toContain('.');
   });
 
@@ -274,7 +274,7 @@ describe('POST /query — subscription + host admission (GHSA-v8r7-c2p5-mjf2)', 
 
   it('CONTROL: an authorized ARM-id binding still executes, verbatim', async () => {
     loadOwnedItemMock.mockResolvedValue({
-      ...OWNED_ITEM, state: { connection: { server: sqlArm(GOVERNED, 'srv'), database: 'db' } },
+      ...OWNED_ITEM, state: { connection: { server: sqlArm(GOVERNED, 'srv'), database: 'db' }, sqlBinding: { connected: [{ host: 'srv.database.windows.net', database: 'db' }] } },
     } as any);
     const { POST } = await import('../route');
     const r = await POST(postReq({ sql: 'SELECT 1' }), PARAMS);

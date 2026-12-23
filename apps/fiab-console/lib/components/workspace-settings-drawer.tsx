@@ -270,7 +270,7 @@ function ImageSection({ workspace, onSaved }: { workspace: Workspace; onSaved: (
 // (#4816) — the workspace id is never typed, and the display name comes from the pick.
 
 interface PbiWorkspaceOption { id: string; name: string }
-interface PbiMappingDoc { pbiWorkspaceId: string; pbiWorkspaceName?: string; mappedBy?: string; mappedAt?: string }
+interface PbiMappingDoc { pbiWorkspaceId: string; pbiWorkspaceName?: string; mappedBy?: string; mappedAt?: string; consoleAccess?: boolean }
 
 export function PowerBiMappingSection({ workspace }: { workspace: Workspace }) {
   const styles = useStyles();
@@ -365,6 +365,7 @@ export function PowerBiMappingSection({ workspace }: { workspace: Workspace }) {
             {current.pbiWorkspaceName ? <> (<code>{current.pbiWorkspaceId}</code>)</> : null}
             {current.mappedBy ? <> · set by {current.mappedBy}</> : null}
             {current.mappedAt ? <> · {new Date(current.mappedAt).toLocaleString()}</> : null}
+            {current.consoleAccess ? null : <>. A tenant admin has to save this mapping before Loom&apos;s own identity uses the workspace.</>}
           </MessageBarBody>
         </MessageBar>
       )}

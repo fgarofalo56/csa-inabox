@@ -57,6 +57,7 @@ import { AdfRunPicker } from './components/adf-run-picker';
 import { EditorResultsSplit } from './components/editor-results-split';
 import type { BatchQueryResponse } from './components/results-panel';
 import { MonacoTextarea } from '@/lib/components/editor/monaco-textarea';
+import { SqlConnectNotice } from '@/lib/components/sqldb/sql-connect-notice';
 import { registerInlineCompletion } from '@/lib/components/editor/inline-completion';
 import { TsqlMonaco } from '@/lib/editors/components/tsql-monaco';
 import { SqlDbTree } from '@/lib/components/sqldb/sqldb-tree';
@@ -488,9 +489,9 @@ interface FirewallRule { name: string; startIpAddress: string; endIpAddress: str
 // the one copy of the `GET /aad-admin` response shape.
 
 function SqlServerAdminPanel({
-  id, family, server, database, servers,
+  id, itemType, family, server, database, servers,
 }: {
-  id: string; family: Family; server: string; database: string;
+  id: string; itemType: string; family: Family; server: string; database: string;
   servers: { name: string; location: string }[];
 }) {
   const s = useStyles();
@@ -630,6 +631,7 @@ function SqlServerAdminPanel({
           <MessageBarTitle>{family === 'postgres' ? 'Microsoft.DBforPostgreSQL/flexibleServers/firewallRules' : 'Microsoft.Sql/servers/firewallRules'}</MessageBarTitle>
           Inline ARM upsert/delete of server firewall rules. Requires the console UAMI to hold <code>Contributor</code> (or SQL Server Contributor) on the server's resource group; otherwise ARM returns 403 and it surfaces here.
         </MessageBarBody></MessageBar>
+        {family === 'azure-sql' && <SqlConnectNotice itemType={itemType} itemId={id} server={server} onConnected={loadFirewall} />}
         {fwError && <MessageBar intent="error"><MessageBarBody><MessageBarTitle>Firewall API error</MessageBarTitle>{fwError}</MessageBarBody></MessageBar>}
         <div className={s.tableWrap}>
           <Table size="small" aria-label="Firewall rules">
@@ -1538,6 +1540,7 @@ export function UnifiedSqlDatabaseEditor({ item, id }: { item: FabricItemType; i
           )}
           {dbError && <MessageBar intent="warning"><MessageBarBody><MessageBarTitle>Databases not reachable</MessageBarTitle>{dbError}</MessageBarBody></MessageBar>}
           {bindMsg && <Caption1>{bindMsg}</Caption1>}
+          {family === 'azure-sql' && database && <SqlConnectNotice itemType={item.slug} itemId={id} server={server} database={database} onConnected={bindConnection} />}
           {family === 'postgres' && <PostgresConnectionStatus id={id} server={server} binding={binding} />}
           {serverFqdn && (
             <Caption1>
@@ -1945,13 +1948,11 @@ export function UnifiedSqlDatabaseEditor({ item, id }: { item: FabricItemType; i
                     <Badge appearance="filled" color="brand" icon={<Database20Regular />}>sys.* object navigator</Badge>
                     <Caption1>Tables, views, procedures, functions, table types, schemas over live TDS · double-click an action to load it into the Query tab.</Caption1>
                   </div>
-                  {/* Real SqlDbTree wired to the SAME sys.*-over-TDS backend the
-                      Fabric SQL editor uses, targeting the user-selected Azure
-                      SQL server/database via the new server/database override. */}
+                  {/* The object tree the Fabric SQL editor uses, on the selected server and database. */}
                   <div className={s.treeWrap}>
                     <SqlDbTree
-                      // No Fabric workspace here — the explicit server/database
-                      // override drives resolution, so workspaceId is unused.
+                      itemType={item.slug}
+                      // The server/database pair selects the target; there is no Fabric workspace.
                       workspaceId=""
                       itemId={id}
                       server={server}
@@ -1987,7 +1988,7 @@ export function UnifiedSqlDatabaseEditor({ item, id }: { item: FabricItemType; i
           {/* ---------------- Server admin (firewall / Entra / geo-replication) ---------------- */}
           {tab === 'admin' && (
             <SqlServerAdminPanel
-              id={id}
+              id={id} itemType={item.slug}
               family={family}
               server={server}
               database={database}

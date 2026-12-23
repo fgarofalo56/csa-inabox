@@ -5,7 +5,7 @@
  */
 import { NextRequest, NextResponse } from 'next/server';
 import {
-  loadConnection, deleteConnection, authNeedsSecret,
+  loadConnection, deleteConnection, authNeedsSecret, consoleIdentityTargetFor,
   type AuthMethod,
 } from '@/lib/azure/connections-store';
 import { putKeyVaultSecret, kvSecretsConfigGate } from '@/lib/azure/kv-secrets-client';
@@ -13,6 +13,7 @@ import { connectionsContainer } from '@/lib/azure/cosmos-client';
 import type { LoomConnection } from '@/lib/azure/connections-store';
 import { apiServerError, apiError } from '@/lib/api/respond';
 import { withSession } from '@/lib/api/route-toolkit';
+import { sqlPolicyResponse } from '@/lib/api/sql-refusal';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -73,6 +74,10 @@ export const PATCH = withSession<{ id: string }>(async (req: NextRequest, { sess
 
     if (!name) return NextResponse.json({ ok: false, error: 'name is required' }, { status: 400 });
 
+    const consoleIdentityTarget = consoleIdentityTargetFor(
+      session, { ...existing, authMethod, host, database }, existing,
+    );
+
     // Rotate KV secret ONLY when a new non-empty secret is supplied.
     let secretRef = existing.secretRef;
     const newSecret = body?.secret ? String(body.secret) : undefined;
@@ -99,6 +104,7 @@ export const PATCH = withSession<{ id: string }>(async (req: NextRequest, { sess
     const now = new Date().toISOString();
     const updated: LoomConnection = {
       ...existing,
+      consoleIdentityTarget,
       name,
       authMethod,
       host,
@@ -123,7 +129,8 @@ export const PATCH = withSession<{ id: string }>(async (req: NextRequest, { sess
     return NextResponse.json({ ok: true, connection: toView((resource as LoomConnection) ?? updated) });
   } catch (e: any) {
     const status = e?.status || 500;
-    return NextResponse.json({ ok: false, error: e?.message || String(e), missing: e?.missing }, { status });
+    return sqlPolicyResponse(e)
+      ?? NextResponse.json({ ok: false, error: e?.message || String(e), missing: e?.missing }, { status });
   }
 });
 

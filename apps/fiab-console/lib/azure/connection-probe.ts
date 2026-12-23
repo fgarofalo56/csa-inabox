@@ -30,6 +30,7 @@ import { getServiceClientFor } from './adls-client';
 import { fetchWithTimeout } from './fetch-with-timeout';
 import { statusToken } from './status-token';
 import type { SqlExplicitAuth } from './azure-sql-client';
+import { SQL_CONNECTION_ADMIN_ONLY } from './sql-connection-record';
 import type { ConnectionType, AuthMethod } from './connections-store';
 
 export interface ProbeInput {
@@ -40,11 +41,13 @@ export interface ProbeInput {
   username?: string;
   /** Resolved plaintext secret (builder form or KV). NEVER logged or echoed. */
   secret?: string;
+  /** The caller checked that this target may be reached as the Console identity. */
+  consoleIdentityAllowed?: boolean;
 }
 
 /** Reachability outcome — success (real backend reached) or a honest failure. */
 export interface ProbeOk { ok: true; reachable: boolean; tableCount?: number; detail: string }
-export interface ProbeErr { ok: false; status: number; error: string; hint?: string }
+export interface ProbeErr { ok: false; status: number; error: string; hint?: string; code?: string }
 export type ProbeResult = ProbeOk | ProbeErr;
 
 /** Connection types that support a pre-flight TDS reachability test. */
@@ -139,6 +142,9 @@ export async function probeConnection(input: ProbeInput): Promise<ProbeResult> {
       if (!input.secret) return { ok: false, status: 400, error: 'a connection string is required to test', hint: 'Enter the connection string before testing.' };
       auth = { connectionString: input.secret };
     } else if (input.authMethod === 'entra-mi') {
+      if (!input.consoleIdentityAllowed) {
+        return { ok: false, status: 403, error: SQL_CONNECTION_ADMIN_ONLY.reason, code: 'admin_only' };
+      }
       auth = undefined; // UAMI AAD-token path
     } else {
       // service-principal / account-key: not a standalone TDS auth path.
@@ -221,7 +227,10 @@ export function classifySqlError(e: unknown, redact: (m: string) => string): Pro
   } else if (/ssl|certificate/i.test(msg)) {
     hint = 'TLS handshake failed. Check that the server accepts encrypted connections with a valid certificate.';
   }
-  return { ok: false, status: 502, error: msg, ...(hint ? { hint } : {}) };
+  // A host-policy refusal keeps its own status; everything else is the backend's.
+  const refused = (e as { body?: { code?: unknown } } | null)?.body?.code === 'sql_host_refused';
+  const status = refused ? (e as { status: number }).status : 502;
+  return { ok: false, status, error: msg, ...(hint ? { hint } : {}) };
 }
 
 /**

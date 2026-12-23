@@ -28,30 +28,33 @@ vi.mock('@/lib/auth/session', () => ({ getSession: () => getSessionMock() }));
 
 const OWNED_ITEM = {
   id: 'item1', workspaceId: 'ws1', itemType: 'azure-sql-database',
-  displayName: 'Mine', state: { connection: { family: 'azure-sql', server: 'srv', database: 'db' } },
+  displayName: 'Mine', state: { connection: { family: 'azure-sql', server: 'srv', database: 'db' }, sqlBinding: { connected: [{ host: 'srv.database.windows.net', database: 'db' }] } },
 } as any;
 const loadOwnedItemMock = vi.fn(async () => OWNED_ITEM);
 vi.mock('@/app/api/items/_lib/item-crud', () => ({
   loadOwnedItem: (...a: any[]) => loadOwnedItemMock(...a),
 }));
 
-vi.mock('@/lib/auth/feature-gate', () => ({ requireTenantAdmin: vi.fn(), enforceCapability: vi.fn() }));
+vi.mock('@/lib/auth/feature-gate', () => ({ requireTenantAdmin: vi.fn(), enforceCapability: vi.fn(), isTenantAdmin: () => true }));
+vi.mock('@/lib/azure/item-state-update', () => ({ updateItemState: vi.fn(async (i: any, f: any) => ({ ...i, state: f(i.state) })) }));
 vi.mock('@/lib/auth/dlz-gate', () => ({ denyIfNoDlzAccess: vi.fn() }));
 vi.mock('@/lib/gates/registry', () => ({ getGate: vi.fn(), gateStatus: vi.fn() }));
 
 class AzureSqlError extends Error { status = 502; }
 const windowMock = vi.fn(async () => ({ earliest: '2026-08-01T00:00:00Z', latest: '2026-08-16T00:00:00Z' }));
 const droppedListMock = vi.fn(async () => [] as any[]);
-const startRestoreMock = vi.fn(async () => ({ ok: true, targetDatabaseId: 'db-new', asyncOperationUrl: 'https://arm/op', status: 'InProgress' }));
+const startRestoreMock = vi.fn(async () => ({ ok: true, created: true, targetDatabaseId: 'db-new', asyncOperationUrl: 'https://arm/op', status: 'InProgress' }));
 const statusMock = vi.fn(async () => ({ status: 'InProgress', raw: 'Creating' }));
 vi.mock('@/lib/azure/azure-sql-client', () => ({
+  listServers: vi.fn(),
+  getDatabase: vi.fn(async () => { throw Object.assign(new Error('nf'), { status: 404 }); }),
   getRestorableWindow: (...a: any[]) => windowMock(...(a as [])),
   listRestorableDroppedDatabases: (...a: any[]) => droppedListMock(...(a as [])),
   startPointInTimeRestore: (...a: any[]) => startRestoreMock(...(a as [])),
   getRestoreOperationStatus: (...a: any[]) => statusMock(...(a as [])),
   AzureSqlError,
 }));
-vi.mock('@/lib/azure/sql-restore-model', () => ({ validateRestoreRequest: () => ({ ok: true }) }));
+vi.mock('@/lib/azure/sql-restore-model', async () => ({ ...(await vi.importActual<any>('@/lib/azure/sql-restore-model')), validateRestoreRequest: () => ({ ok: true }) }));
 
 const PARAMS = { params: Promise.resolve({ id: 'item1' }) } as any;
 const BASE = 'http://localhost/api/items/azure-sql-database/item1/restore';
@@ -70,7 +73,7 @@ beforeEach(() => {
   loadOwnedItemMock.mockResolvedValue(OWNED_ITEM);
   windowMock.mockResolvedValue({ earliest: '2026-08-01T00:00:00Z', latest: '2026-08-16T00:00:00Z' } as any);
   droppedListMock.mockResolvedValue([]);
-  startRestoreMock.mockResolvedValue({ ok: true, targetDatabaseId: 'db-new', asyncOperationUrl: 'https://arm/op', status: 'InProgress' } as any);
+  startRestoreMock.mockResolvedValue({ ok: true, created: true, targetDatabaseId: 'db-new', asyncOperationUrl: 'https://arm/op', status: 'InProgress' } as any);
   statusMock.mockResolvedValue({ status: 'InProgress', raw: 'Creating' } as any);
 });
 afterEach(() => {
