@@ -44,6 +44,7 @@ vi.mock('@/lib/azure/postgres-flex-client', async () => {
     // 201` on `POST create — delegates and returns 201`.
     listServersResult: vi.fn(),
     createServer: vi.fn(),
+    getServer: vi.fn(),
     listDatabases: vi.fn(),
     listFirewallRules: vi.fn(),
     upsertFirewallRule: vi.fn(),
@@ -57,7 +58,7 @@ vi.mock('@/lib/azure/postgres-flex-client', async () => {
 // `kv_not_configured` — the happy path here could never reach 201. Mocked to
 // "configured" so this file keeps testing DELEGATION; the vault contract itself
 // (mint, KV-before-ARM ordering, no secret in any response body) is asserted in
-// `postgres-flexible-server/__tests__/provision-credentials.test.ts`.
+// `postgres-flexible-server/__tests__/provision-login.test.ts`.
 vi.mock('@/lib/azure/kv-secrets-client', async () => {
   const actual: any = await vi.importActual('@/lib/azure/kv-secrets-client');
   return {
@@ -95,7 +96,7 @@ import { getSession } from '@/lib/auth/session';
 import { listServers as listSqlServers, listManagedInstances, createDatabase, executeQueryBatch } from '@/lib/azure/azure-sql-client';
 import {
   listServers as listPgServers, listServersResult as listPgServersResult, createServer as createPgServer,
-  listDatabases as listPgDatabases, listFirewallRules as listPgFw,
+  getServer as getPgServer, listDatabases as listPgDatabases, listFirewallRules as listPgFw,
   upsertFirewallRule as upsertPgFw, deleteFirewallRule as deletePgFw,
 } from '@/lib/azure/postgres-flex-client';
 import { updateOwnedItem, loadOwnedItem } from '../_lib/item-crud';
@@ -120,7 +121,20 @@ const ctx = (id: string) => ({ params: Promise.resolve({ id }) });
 const noParamsCtx = { params: Promise.resolve({}) } as any;
 const session = { claims: { oid: 't1', upn: 'u@x.com' } };
 
-beforeEach(() => { vi.resetAllMocks(); });
+const PG_SUB = '11111111-1111-1111-1111-111111111111';
+const PG_ID = `/subscriptions/${PG_SUB}/resourceGroups/rg/providers/Microsoft.DBforPostgreSQL/flexibleServers/pg`;
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  process.env.LOOM_SUBSCRIPTION_ID = PG_SUB;
+  // A PostgreSQL create with no itemId is a tenant admin's.
+  process.env.LOOM_TENANT_ADMIN_OID = 't1';
+  // ARM holds one server, `pg`; anything else is absent.
+  vi.mocked(getPgServer).mockImplementation(async (ref: string) => {
+    if (ref === PG_ID || ref === 'pg') return { id: PG_ID, name: 'pg' } as any;
+    throw Object.assign(new Error('not found'), { status: 404 });
+  });
+});
 
 // ---------------------------------------------------------------
 describe('GET /api/items/sql-databases (tenant inventory)', () => {
@@ -286,7 +300,7 @@ describe('POST /azure-sql-database/[id]/connect', () => {
 
   it('binds the connection to item state on the happy path', async () => {
     (getSession as any).mockReturnValue(session);
-    (loadOwnedItem as any).mockResolvedValue(ownedItem);
+    (loadOwnedItem as any).mockResolvedValue({ ...ownedItem, state: { ...ownedItem.state, postgresBinding: { connected: { server: 'pg', id: PG_ID } } } });
     (updateOwnedItem as any).mockResolvedValue({ id: 'i1', state: { connection: {} } });
     const res = await connectPOST(bodyReq('http://x/', { family: 'postgres', server: 'pg', database: 'app' }), ctx('i1'));
     const j = await res.json();
@@ -337,7 +351,7 @@ describe('PostgreSQL flexible server routes', () => {
   // and this happy-path case has to arrange "the name is free" — an unmocked
   // lookup is now a 503 `existence_check_failed`, which is the fix working, not
   // a regression. The 409 / 503 / nothing-minted assertions live in
-  // `postgres-flexible-server/__tests__/provision-credentials.test.ts`.
+  // `postgres-flexible-server/__tests__/provision-login.test.ts`.
   //
   // The name is `pg1`, not `pg`: the route validates against the documented
   // flexible-server rule (3-63 chars) BEFORE the vault gate, so a two-character
@@ -347,7 +361,7 @@ describe('PostgreSQL flexible server routes', () => {
     (listPgServers as any).mockResolvedValue([]);
     // A COMPLETE listing that found nothing — the only shape the create path
     // treats as "the name is free". A truncated one is refused with a 503; that
-    // contract is asserted in provision-credentials.test.ts.
+    // contract is asserted in provision-login.test.ts.
     (listPgServersResult as any).mockResolvedValue({ servers: [], truncatedBy: null, pagesFetched: 1 });
     (createPgServer as any).mockResolvedValue({ ok: true, id: '/subs/.../pg1', provisioningState: 'Creating' });
     const res = await pgCreatePOST(bodyReq('http://x/', {
@@ -458,7 +472,7 @@ describe('PostgreSQL flexible server routes', () => {
   /**
    * The route derives the secret slot itself (`adminSecretNameFor` collapses
    * hyphen runs) instead of importing `sanitizeSecretName`, because
-   * `provision-credentials.test.ts` mocks `@/lib/azure/kv-secrets-client` and a
+   * `provision-login.test.ts` mocks `@/lib/azure/kv-secrets-client` and a
    * route that reached through that mock for a pure string function would
    * return `undefined` and 500 on every create. The reduction is only valid
    * over names ARM accepts, so this asserts it against the REAL sanitizer —
@@ -499,7 +513,7 @@ describe('PostgreSQL flexible server routes', () => {
   // binding first would invert the flow (and race the editor's own
   // bind-on-selection effect). Authorization depth lives in
   // `postgres-flexible-server/[id]/databases/__tests__/databases-scope.test.ts`.
-  const pgOwnedItem = { id: 'i1', itemType: 'postgres-flexible-server', workspaceId: 'ws1', state: {} } as any;
+  const pgOwnedItem = { id: 'i1', itemType: 'postgres-flexible-server', workspaceId: 'ws1', state: { postgresBinding: { connected: { server: 'pg', id: PG_ID } } } } as any;
 
   it('GET databases — 404s a caller who does not own the [id] item, enumerating NOTHING', async () => {
     (getSession as any).mockReturnValue(session);
@@ -524,7 +538,7 @@ describe('PostgreSQL flexible server routes', () => {
     const j = await res.json();
     expect(j.ok).toBe(true);
     expect(j.databases).toHaveLength(2);
-    expect(listPgDatabases).toHaveBeenCalledWith('pg');
+    expect(listPgDatabases).toHaveBeenCalledWith(PG_ID);
   });
 
   // GHSA-v8r7-c2p5-mjf2 (third pass) — firewall now resolves its server from the
@@ -539,7 +553,7 @@ describe('PostgreSQL flexible server routes', () => {
   // delegation with the right args — plus the ownership requirement that is new.
   const pgFwBoundItem = {
     id: 'i1', itemType: 'postgres-flexible-server', workspaceId: 'ws1',
-    state: { connection: { family: 'postgres', server: 'pg' } },
+    state: { connection: { family: 'postgres', server: 'pg' }, postgresBinding: { connected: { server: 'pg', id: PG_ID } } },
   } as any;
 
   it('firewall — 404s a caller who does not own the [id] item, touching NO rule', async () => {
@@ -566,12 +580,12 @@ describe('PostgreSQL flexible server routes', () => {
     (upsertPgFw as any).mockResolvedValue({ name: 'r', startIpAddress: '1.1.1.1', endIpAddress: '1.1.1.2' });
     const ok = await pgFwPOST(bodyReq('http://x/', { server: 'pg', name: 'r', startIpAddress: '1.1.1.1', endIpAddress: '1.1.1.2' }), ctx('i1'));
     expect((await ok.json()).ok).toBe(true);
-    expect(upsertPgFw).toHaveBeenCalledWith('pg', { name: 'r', startIpAddress: '1.1.1.1', endIpAddress: '1.1.1.2' });
+    expect(upsertPgFw).toHaveBeenCalledWith(PG_ID, { name: 'r', startIpAddress: '1.1.1.1', endIpAddress: '1.1.1.2' });
 
     (deletePgFw as any).mockResolvedValue(undefined);
     const del = await pgFwDELETE(getReq('http://x/?server=pg&rule=r'), ctx('i1'));
     expect((await del.json()).ok).toBe(true);
-    expect(deletePgFw).toHaveBeenCalledWith('pg', 'r');
+    expect(deletePgFw).toHaveBeenCalledWith(PG_ID, 'r');
   });
 
   // GHSA-v8r7-c2p5-mjf2 — /query now resolves its server from the OWNED `[id]`
@@ -583,7 +597,7 @@ describe('PostgreSQL flexible server routes', () => {
   // gate and the sql validation — plus the ownership requirement that is new.
   const pgBoundItem = {
     id: 'i1', itemType: 'azure-sql-database', workspaceId: 'ws1',
-    state: { connection: { family: 'postgres', server: 'pg', database: 'app' } },
+    state: { connection: { family: 'postgres', server: 'pg', database: 'app' }, postgresBinding: { connected: { server: 'pg', id: PG_ID } } },
   } as any;
 
   it('query — 404s a caller who does not own the [id] item, before any gate', async () => {

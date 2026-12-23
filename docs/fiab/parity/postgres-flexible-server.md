@@ -43,6 +43,22 @@ Catalog · Get data). Catalog: `fabric-item-types.ts` slug
 | 7 | Microsoft Entra admin (PG) | ⚠️ | The shared Entra-admin control is wired for the `azure-sql` family; for `postgres` the server-admin surface honest-gates (PG admin is set at provision / via the PG-specific ARM path). |
 | 9 | HA / read-replica / backup blades | ❌ | Not built; portal Compute+Storage/HA/Backup blades are out of current scope. |
 
+## Who may connect a server
+
+The Console connects with its own identity, so an item uses a server only when
+the item provisioned it or a tenant admin connected it. Editors can use either.
+The Connect tab shows who connected the server, and shows the server's reason
+when the selected one needs a tenant admin. Choosing a server only selects it;
+Connect binds it and writes an audit row. A connection with no record runs
+nothing until a tenant admin connects it. Creating a server with no saved item
+to record it needs a tenant admin.
+
+The record is `state.postgresBinding`, written by the provision and connect
+routes (`lib/azure/postgres-connection-record.ts`). It holds the server's ARM id
+and what identifies that creation (a tag set at provision, or ARM's creation
+time), which query, firewall and database listing check against ARM. A record
+whose server is gone or has been created again is dropped.
+
 ## Backend per control
 
 - List / provision → `app/api/items/postgres-flexible-server/route.ts` (ARM).

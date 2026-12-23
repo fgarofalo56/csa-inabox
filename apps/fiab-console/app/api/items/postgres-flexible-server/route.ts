@@ -1,7 +1,7 @@
 /**
  * GET  /api/items/postgres-flexible-server          — list all PostgreSQL flexible servers in the subscription (ARM REST)
  * POST /api/items/postgres-flexible-server          — provision a new flexible server (ARM PUT, long-running)
- *      body { name, resourceGroup, location, administratorLogin, skuName, tier, version?, storageGb? }
+ *      body { name, resourceGroup, location, administratorLogin, skuName, tier, version?, storageGb?, itemId? }
  *      →    { ok, id, provisioningState, provisionedBy, adminSecretName }
  *
  * ── THE ADMIN PASSWORD IS MINTED HERE, NOT ASKED FOR (#3626) ────────────────
@@ -116,10 +116,15 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { randomBytes, randomInt } from 'node:crypto';
-import { listServers, listServersResult, createServer, PostgresError } from '@/lib/azure/postgres-flex-client';
+import { randomBytes, randomInt, randomUUID } from 'node:crypto';
+import { listServers, listServersResult, createServer, getServer, PostgresError } from '@/lib/azure/postgres-flex-client';
 import { kvSecretsConfigGate, putKeyVaultSecret, KeyVaultError } from '@/lib/azure/kv-secrets-client';
 import { withSession } from '@/lib/api/route-toolkit';
+import { apiNotFound } from '@/lib/api/respond';
+import { SQL_EDITOR_ITEM_TYPES, loadOwnedSqlItem } from '@/app/api/items/_lib/sql-server-scope';
+import { requireTenantAdmin } from '@/lib/auth/feature-gate';
+import { logSafe, logSafeError } from '@/lib/util/log-safe';
+import { PROVISION_TAG, readPostgresBinding, savePostgresBinding } from '@/lib/azure/postgres-connection-record';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -151,6 +156,15 @@ export function mintAdminPassword(): string {
  */
 export const SERVER_NAME_RE = /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/;
 
+/** Azure's resource-group rule. Path parts from a request match this or SERVER_NAME_RE. */
+const RESOURCE_GROUP_RE = /^(?!\.{1,2}$)[\w.()-]{1,90}$/;
+
+const UNATTACHED_ADMIN_ONLY = {
+  reason:
+    'Creating a PostgreSQL server that no item records needs a tenant admin. ' +
+    'Create it from a saved item instead.',
+};
+
 /**
  * Where the minted password lives, derived from the server it belongs to.
  *
@@ -173,7 +187,7 @@ export const SERVER_NAME_RE = /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/;
  *   - trimming a leading/trailing `-` is a no-op: the string starts `p` and
  *     ends on `n`'s last character, which the rule forces to be alphanumeric;
  *   - `slice(0, 127)` is a no-op: 9 + at most 63 characters.
- * `postgres-flexible-server/__tests__/provision-credentials.test.ts` mocks
+ * `postgres-flexible-server/__tests__/provision-login.test.ts` mocks
  * `@/lib/azure/kv-secrets-client` for the write, and a route that imported the
  * sanitizer from that module would be reaching through the mock for a pure
  * string function. The equality above is not assumed: it is asserted against
@@ -258,6 +272,25 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
     );
   }
 
+  if (!RESOURCE_GROUP_RE.test(resourceGroup)) {
+    return NextResponse.json(
+      { ok: false, code: 'invalid_resource_group', error: 'resourceGroup is not a valid Azure resource group name.' },
+      { status: 400 },
+    );
+  }
+
+  // The item the new server is for. It records the server, which is what lets
+  // the item's editors connect to it.
+  const itemId = String(body?.itemId || '').trim();
+  const item = itemId ? await loadOwnedSqlItem(itemId, session, SQL_EDITOR_ITEM_TYPES) : null;
+  if (itemId && !item) return apiNotFound();
+  // With no item to record it, only a tenant admin could connect the new server,
+  // so only a tenant admin may create one.
+  if (!item) {
+    const denied = requireTenantAdmin(session, UNATTACHED_ADMIN_ONLY);
+    if (denied) return denied;
+  }
+
   const kvGate = kvSecretsConfigGate();
   if (kvGate) {
     return NextResponse.json(
@@ -315,6 +348,7 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
     // Fail CLOSED. Not finding out is not the same as finding nothing, and the
     // cost of assuming absence here is overwriting a live credential.
     const status = e instanceof PostgresError ? e.status : 502;
+    console.warn('[postgres-provision] server listing failed:', logSafeError(e));
     return NextResponse.json(
       {
         ok: false,
@@ -323,7 +357,7 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
           `Could not determine whether a PostgreSQL flexible server named '${name}' already exists in this ` +
           'subscription, so nothing was minted, nothing was written to Key Vault, and no server was created. ' +
           'Creating one blind would overwrite the admin password of an existing server of the same name. ' +
-          `The lookup failed with: ${e?.message || String(e)}`,
+          `The lookup failed (HTTP ${status}).`,
       },
       { status: status === 401 || status === 403 ? status : 503 },
     );
@@ -347,21 +381,55 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
         ok: false,
         code: named ? 'server_exists' : 'secret_slot_taken',
         error: named
-          ? `A PostgreSQL flexible server named '${name}' already exists in this subscription ` +
-            `(${slotOwner.id}). Flexible-server names are globally unique, so the create would have failed at ` +
+          ? `A PostgreSQL flexible server named '${name}' already exists in this subscription. ` +
+            `Flexible-server names are globally unique, so the create would have failed at ` +
             `ARM — and the attempt would have overwritten '${adminSecretSlot}', which holds that server's ` +
             'live admin password. Nothing was minted, written or created. Choose a different name, or manage ' +
             'the existing server from its item page.'
           : `The admin password for '${name}' would be stored in '${adminSecretSlot}', and that secret already ` +
             `holds the live admin password of a DIFFERENT server in this subscription, '${slotOwner.name}' ` +
-            `(${slotOwner.id}): Key Vault collapses repeated hyphens, so both names map onto the one slot. ` +
+            `Key Vault collapses repeated hyphens, so both names map onto the one slot. ` +
             'Nothing was minted, written or created. Choose a name that differs by more than a repeated hyphen.',
-        existingId: slotOwner.id,
         existingName: slotOwner.name,
         adminSecretName: adminSecretSlot,
       },
       { status: 409 },
     );
+  }
+
+  // Ask for this exact server too: the listing can miss one, and a create on an
+  // existing server updates it. This API takes no `If-None-Match`.
+  const targetId =
+    `/subscriptions/${process.env.LOOM_SUBSCRIPTION_ID}/resourceGroups/${encodeURIComponent(resourceGroup)}` +
+    `/providers/Microsoft.DBforPostgreSQL/flexibleServers/${encodeURIComponent(name)}`;
+  try {
+    const found = await getServer(targetId);
+    if (found?.id) {
+      return NextResponse.json(
+        {
+          ok: false,
+          code: 'server_exists',
+          error:
+            `A PostgreSQL flexible server named '${name}' already exists in resource group ` +
+            `'${resourceGroup}'. Nothing was minted, written or created. Choose a different name.`,
+        },
+        { status: 409 },
+      );
+    }
+  } catch (e: any) {
+    if (e?.status !== 404) {
+      console.warn('[postgres-provision] server read failed:', logSafeError(e));
+      return NextResponse.json(
+        {
+          ok: false,
+          code: 'existence_check_failed',
+          error:
+            `Could not determine whether a PostgreSQL flexible server named '${name}' already exists, ` +
+            `so nothing was minted, written or created. The lookup failed (HTTP ${e?.status || 502}).`,
+        },
+        { status: 503 },
+      );
+    }
   }
 
   const administratorLoginPassword = mintAdminPassword();
@@ -382,18 +450,24 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
     );
   }
 
+  const provisionId = randomUUID();
   const result = await createServer({
+    tags: { [PROVISION_TAG]: provisionId },
     name, resourceGroup, location, administratorLogin, administratorLoginPassword,
     skuName, tier: tier as any,
     version: body?.version ? String(body.version).trim() : undefined,
     storageGb: typeof body?.storageGb === 'number' ? body.storageGb : undefined,
   });
   if (!result.ok) {
+    console.warn('[postgres-provision] create refused:', logSafe(result.error));
+    const cause = result.status === 409 || result.status === 503
+      ? `Azure refused the create (HTTP ${result.status})`
+      : result.error;
     return NextResponse.json(
       {
         ok: false,
         error:
-          `${result.error} — the admin password had already been written to Key Vault as '${adminSecretName}'. ` +
+          `${cause} — the admin password had already been written to Key Vault as '${adminSecretName}'. ` +
           `Before it was written, a full listing of THIS subscription (every page ARM returned to the console ` +
           `identity) showed no PostgreSQL flexible server whose admin-password secret is '${adminSecretName}' — ` +
           `neither one named '${name}' nor one whose name folds onto the same secret — so that secret is not ` +
@@ -406,9 +480,26 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
       { status: result.status },
     );
   }
+  let recordWarning: string | undefined;
+  if (item) {
+    try {
+      // Read again: the create took long enough for the item to have changed.
+      const fresh = (await loadOwnedSqlItem(itemId, session, SQL_EDITOR_ITEM_TYPES)) || item;
+      const provisioned = [
+        ...(readPostgresBinding(fresh).provisioned || []),
+        { id: result.id, name, provisionId, at: new Date().toISOString() },
+      ];
+      await savePostgresBinding(fresh, { provisioned });
+    } catch (e: any) {
+      recordWarning =
+        `The server was created, but the item could not record it (${e?.message || String(e)}). ` +
+        'A tenant admin can connect it from the Connect tab.';
+    }
+  }
   return NextResponse.json(
     {
       ok: true,
+      recordWarning,
       id: result.id,
       provisioningState: result.provisioningState,
       provisionedBy: session.claims.upn,

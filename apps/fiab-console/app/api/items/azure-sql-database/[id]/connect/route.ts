@@ -26,9 +26,17 @@
 import { NextResponse } from 'next/server';
 import { withSession } from '@/lib/api/route-toolkit';
 import { apiNotFound } from '@/lib/api/respond';
-import { SQL_EDITOR_ITEM_TYPES, loadOwnedSqlItem } from '@/app/api/items/_lib/sql-server-scope';
+import {
+  SQL_EDITOR_ITEM_TYPES, admitGovernedServer, boundConnection, loadOwnedSqlItem, scopeRefused,
+} from '@/app/api/items/_lib/sql-server-scope';
+import { getServer } from '@/lib/azure/postgres-flex-client';
+import { auditPostgresConnection } from './audit';
 import { updateOwnedItem, jerr } from '../../../_lib/item-crud';
 import { isPlatformPostgres, PLATFORM_SERVER_REFUSAL } from '@/lib/azure/postgres-host-policy';
+import {
+  readPostgresBinding, savePostgresBinding, verifyRecordedPostgresServer, POSTGRES_CONNECT_ADMIN_ONLY,
+} from '@/lib/azure/postgres-connection-record';
+import { isTenantAdmin, requireTenantAdmin } from '@/lib/auth/feature-gate';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -56,17 +64,79 @@ export const POST = withSession<{ id: string }>(async (req, { session, params })
     return jerr(PLATFORM_SERVER_REFUSAL, 403);
   }
 
+  // An existing PostgreSQL server the item has no record of needs a tenant
+  // admin, and the record says who connected which server.
+  const previous = boundConnection(item);
+  let recordedNow = false;
+  if (family === 'postgres') {
+    const recorded = await verifyRecordedPostgresServer(item, server);
+    if (!recorded.ok && recorded.code !== 'admin_only') return jerr(recorded.error, recorded.status);
+    if (!recorded.ok) {
+      const denied = requireTenantAdmin(session, POSTGRES_CONNECT_ADMIN_ONLY);
+      if (denied) return denied;
+      const admitted = admitGovernedServer(server, 'postgres');
+      if (!admitted.ok) return scopeRefused(admitted);
+      let found;
+      try {
+        found = await getServer(admitted.server);
+      } catch (e: any) {
+        return jerr(`Could not read PostgreSQL server '${server}': ${e?.message || String(e)}`, e?.status || 502);
+      }
+      await savePostgresBinding(item, {
+        connected: {
+          server,
+          id: found.id,
+          createdAt: found.createdAt,
+          setBy: session.claims.upn || session.claims.oid,
+          setByOid: session.claims.oid,
+          at: new Date().toISOString(),
+        },
+      });
+      recordedNow = true;
+    }
+  }
+
   // MERGE the connection into the item's existing state (never replace it): the
   // /query + /copilot routes DERIVE their authority from state.connection
   // (#2723), and binding must not wipe sibling state (mirror status, sensitivity
   // label, …). `item` is the owner-scoped item resolved above; its OWN itemType
   // is what the write-back is keyed on.
+  // `postgresBinding` is left out of the body: the update carries the stored one.
+  const { postgresBinding: _stored, ...state } = (item.state ?? {}) as Record<string, unknown>;
   const updated = await updateOwnedItem(id, item.itemType, session.claims.oid, {
     state: {
-      ...(item.state ?? {}),
+      ...state,
       connection: { family, server, database: database || undefined, boundAt: new Date().toISOString() },
     },
   });
   if (!updated) return jerr('item not found or not owned by your tenant', 404);
+  if (family === 'postgres' && (recordedNow || previous.server !== server)) {
+    await auditPostgresConnection(session, item, previous.family === 'postgres' ? previous.server : '', server);
+  }
   return NextResponse.json({ ok: true, item: updated });
+});
+
+/**
+ * GET — the item's connection, who connected its PostgreSQL server when that is
+ * recorded, and whether this caller may connect an existing one.
+ */
+export const GET = withSession<{ id: string }>(async (_req, { session, params }) => {
+  const item = params.id
+    ? await loadOwnedSqlItem(params.id, session, SQL_EDITOR_ITEM_TYPES, { allowReadRoles: true })
+    : null;
+  if (!item) return apiNotFound();
+  const connection = boundConnection(item);
+  const { connected } = readPostgresBinding(item);
+  const current = connected && connected.server === connection.server ? connected : null;
+  const recorded = connection.server
+    ? (await verifyRecordedPostgresServer(item, connection.server)).ok
+    : false;
+  return NextResponse.json({
+    ok: true,
+    connection,
+    connectedBy: current ? { setBy: current.setBy, at: current.at } : null,
+    recorded,
+    canConnectExisting: isTenantAdmin(session),
+    reason: POSTGRES_CONNECT_ADMIN_ONLY.reason,
+  });
 });

@@ -1036,7 +1036,7 @@ export function stripLakehouseCreateState(state: Record<string, unknown> | null 
  * health-tenant binding, is server-owned item state: a new item gets its own,
  * as it does `lakebase`, the PostgreSQL server binding.
  */
-export const CREATE_CLEARED_STATE_KEYS = ['provisioning', 'storageAccount', 'adxCreatedDatabases', 'healthTenant', 'lakebase'] as const;
+export const CREATE_CLEARED_STATE_KEYS = ['provisioning', 'storageAccount', 'adxCreatedDatabases', 'healthTenant', 'lakebase', 'postgresBinding'] as const;
 
 /**
  * `state` as a NEW item of `itemType` may start with: a lakehouse loses every

@@ -56,6 +56,13 @@ describe('bindItemConnection', () => {
     expect((r as { error: string }).error).toMatch(/could not bind/);
   });
 
+  // Breaks on: returning the bare `error` code in place of the server's reason.
+  it('reports the server reason on an admin-only refusal', async () => {
+    const postJson = vi.fn(async () => ({ ok: false, error: 'forbidden', code: 'admin_only', reason: 'Needs a tenant admin.' }));
+    const r = await bindItemConnection({ ...SEL, cachedKey: '', postJson });
+    expect((r as { error: string }).error).toBe('Needs a tenant admin.');
+  });
+
   it('refuses an unsaved item (id=new) without calling the route', async () => {
     const postJson = vi.fn(async () => ({ ok: true }));
     const r = await bindItemConnection({ ...SEL, id: 'new', cachedKey: '', postJson });

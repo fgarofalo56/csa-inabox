@@ -23,9 +23,10 @@ const pgArm = (sub: string, name = 'pgsrv') =>
 const getSessionMock = vi.fn(() => ({ claims: { oid: OID, upn: 'owner@loom.test', tid: 'tid-1' }, exp: Date.now() / 1000 + 3600 }) as any);
 vi.mock('@/lib/auth/session', () => ({ getSession: () => getSessionMock() }));
 
+const PGSRV_ID = pgArm(GOVERNED);
 const OWNED_ITEM = {
   id: 'item1', workspaceId: 'ws1', itemType: 'azure-sql-database',
-  displayName: 'Mine', state: { connection: { family: 'postgres', server: 'pgsrv', database: 'appdb' } },
+  displayName: 'Mine', state: { connection: { family: 'postgres', server: 'pgsrv', database: 'appdb' }, postgresBinding: { connected: { server: 'pgsrv', id: PGSRV_ID } } },
 } as any;
 const loadOwnedItemMock = vi.fn(async () => OWNED_ITEM);
 vi.mock('@/app/api/items/_lib/item-crud', () => ({
@@ -181,7 +182,7 @@ describe('POST /api/items/postgres-flexible-server/[id]/query — server authori
     const { POST } = await import('../route');
     const r = await POST(postReq({ server: 'pgsrv', database: 'appdb', sql: 'SELECT 1' }), PARAMS);
     expect(r.status).toBe(200);
-    expect(getServerMock).toHaveBeenCalledWith('pgsrv');
+    expect(getServerMock).toHaveBeenCalledWith(PGSRV_ID);
     expect(executePostgresQueryMock).toHaveBeenCalledWith('pgsrv.postgres.database.azure.com', 'appdb', 'SELECT 1');
   });
 
@@ -192,19 +193,19 @@ describe('POST /api/items/postgres-flexible-server/[id]/query — server authori
     const { POST } = await import('../route');
     const r = await POST(postReq({ server: pgArm(GOVERNED, 'pgsrv'), database: 'appdb', sql: 'SELECT 1' }), PARAMS);
     expect(r.status).toBe(200);
-    expect(getServerMock).toHaveBeenCalledWith('pgsrv');
+    expect(getServerMock).toHaveBeenCalledWith(PGSRV_ID);
   });
 
   // The documented residual: with no bound database the body picks one, scoped
   // to the bound SERVER. Asserted so the behaviour is deliberate, not accidental.
   it('uses a body database only when the item binds none — on the bound server', async () => {
     loadOwnedItemMock.mockResolvedValueOnce({
-      ...OWNED_ITEM, state: { connection: { family: 'postgres', server: 'pgsrv' } },
+      ...OWNED_ITEM, state: { connection: { family: 'postgres', server: 'pgsrv' }, postgresBinding: { connected: { server: 'pgsrv', id: PGSRV_ID } } },
     } as any);
     const { POST } = await import('../route');
     const r = await POST(postReq({ database: 'other', sql: 'SELECT 1' }), PARAMS);
     expect(r.status).toBe(200);
-    expect(getServerMock).toHaveBeenCalledWith('pgsrv');
+    expect(getServerMock).toHaveBeenCalledWith(PGSRV_ID);
     expect(executePostgresQueryMock).toHaveBeenCalledWith('pgsrv.postgres.database.azure.com', 'other', 'SELECT 1');
   });
 
@@ -251,7 +252,7 @@ describe('POST /api/items/postgres-flexible-server/[id]/query — item TYPE reso
     const { POST } = await import('../route');
     const r = await POST(postReq({ sql: 'SELECT 1' }), PARAMS);
     expect(r.status).toBe(200);
-    expect(getServerMock).toHaveBeenCalledWith('pgsrv');
+    expect(getServerMock).toHaveBeenCalledWith(PGSRV_ID);
     expect(executePostgresQueryMock).toHaveBeenCalledWith(
       'pgsrv.postgres.database.azure.com', 'appdb', 'SELECT 1',
     );

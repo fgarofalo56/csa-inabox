@@ -15,9 +15,9 @@ verdict is DERIVED, not name-matched — see "How the owner column is decided".
 | --- | ---: |
 | Total routes | 1753 |
 | Public (no session) | 61 |
-| Session-only | 585 |
-| Owner-scoped | 702 |
-| Admin | 405 |
+| Session-only | 584 |
+| Owner-scoped | 700 |
+| Admin | 408 |
 | Unknown (generator fails) | 0 |
 | Gated (backend config) | 508 |
 | Areas | 123 |
@@ -1288,7 +1288,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `items/automl/submit/route.ts` | POST | session-only | ● | AML, ARM |
 | `items/azure-sql-database/[id]/aad-admin/route.ts` | GET PUT | owner-scoped |  | ARM, Azure SQL, Cosmos, Microsoft Graph, PostgreSQL |
 | `items/azure-sql-database/[id]/adf-runs/route.ts` | GET | owner-scoped | ● | ADF, ARM, Azure SQL, Cosmos, Microsoft Graph, PostgreSQL, Resource Graph |
-| `items/azure-sql-database/[id]/connect/route.ts` | POST | owner-scoped |  | AI Search, ARM, Cosmos, Microsoft Graph |
+| `items/azure-sql-database/[id]/connect/route.ts` | GET POST | admin |  | AI Search, ARM, Azure Monitor, Azure SQL, Cosmos, Microsoft Graph, PostgreSQL |
 | `items/azure-sql-database/[id]/copilot/route.ts` | POST | owner-scoped | ● | AML, ARM, Azure AI Services, Azure OpenAI, Azure SQL, Cosmos, Microsoft Graph, PostgreSQL |
 | `items/azure-sql-database/[id]/create-db/route.ts` | POST | owner-scoped |  | ARM, Azure SQL, Cosmos, Microsoft Graph, PostgreSQL |
 | `items/azure-sql-database/[id]/firewall/route.ts` | GET POST DELETE | owner-scoped |  | ARM, Azure SQL, Cosmos, Microsoft Graph, PostgreSQL |
@@ -1705,10 +1705,10 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `items/plan/[id]/model/route.ts` | GET POST | owner-scoped |  | ARM, Cosmos, Microsoft Graph |
 | `items/plan/[id]/route.ts` | GET PATCH DELETE | owner-scoped |  | AI Search, ARM, Cosmos, Microsoft Graph, Purview |
 | `items/plan/[id]/writeback/route.ts` | GET POST | owner-scoped | ● | ARM, Azure SQL, Cosmos, Microsoft Graph |
-| `items/postgres-flexible-server/[id]/databases/route.ts` | GET | owner-scoped |  | ARM, Azure SQL, Cosmos, Microsoft Graph, PostgreSQL |
+| `items/postgres-flexible-server/[id]/databases/route.ts` | GET | admin |  | ARM, Azure SQL, Cosmos, Microsoft Graph, PostgreSQL |
 | `items/postgres-flexible-server/[id]/firewall/route.ts` | GET POST DELETE | owner-scoped |  | ARM, Azure SQL, Cosmos, Microsoft Graph, PostgreSQL |
 | `items/postgres-flexible-server/[id]/query/route.ts` | POST | owner-scoped |  | ARM, Azure SQL, Cosmos, Microsoft Graph, PostgreSQL |
-| `items/postgres-flexible-server/route.ts` | GET POST | session-only | ● | ARM, Cosmos, Key Vault, PostgreSQL |
+| `items/postgres-flexible-server/route.ts` | GET POST | admin | ● | ARM, Cosmos, Key Vault, Microsoft Graph, PostgreSQL |
 | `items/power-app/[id]/publish/route.ts` | POST | owner-scoped |  | Cosmos, Power Automate, Power Platform |
 | `items/power-app/[id]/route.ts` | GET | owner-scoped |  | Cosmos, Power Automate, Power Platform |
 | `items/power-app/[id]/state/route.ts` | GET POST | owner-scoped |  | Cosmos |
@@ -2617,7 +2617,7 @@ silently downgrading the route.
 
 ## Backend signals (derived)
 
-487 module(s) ORIGINATE a backend label — the derivation read an
+488 module(s) ORIGINATE a backend label — the derivation read an
 Azure identifier out of them. Every other route/module below inherits through the
 call graph. Nothing in this section is a Loom module name someone typed: the
 modules are derived, and only the Microsoft-owned identifier vocabulary is seeded.
@@ -2927,6 +2927,7 @@ caps the NUMBER of cuts at three; it does not bound what one cut can hide.
 | `apps/fiab-console/app/api/items/loom-app-runtime/[id]/git-credential/route.ts` | Azure DevOps |
 | `apps/fiab-console/app/api/items/map/[id]/geocode/route.ts` | Azure Maps |
 | `apps/fiab-console/app/api/items/mirrored-databricks/[id]/catalog/route.ts` | Databricks |
+| `apps/fiab-console/app/api/items/postgres-flexible-server/route.ts` | PostgreSQL |
 | `apps/fiab-console/app/api/items/report/[id]/data-source/route.ts` | AAS |
 | `apps/fiab-console/app/api/items/report/[id]/fields/route.ts` | AAS |
 | `apps/fiab-console/app/api/items/report/[id]/map-token/route.ts` | Azure Maps |

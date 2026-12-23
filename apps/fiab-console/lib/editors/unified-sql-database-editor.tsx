@@ -74,6 +74,8 @@ import { useSharedEditorStyles } from './shared-styles';
 import { EntraAdminPicker, loginFor, type AadAdminState, type EntraPrincipalLite } from './components/sql-server-admin';
 import { bindItemConnection } from './sql-bind-connection';
 import { ConnectionStringsCard } from './components/connection-strings-card';
+import { withServerReason } from '@/lib/components/ai-search/server-reason';
+import { PostgresConnectionStatus, useConnectionBinding } from './components/postgres-connection-status';
 
 // ── Real Azure database option sets (parity with the portal create blades) ──
 const AZURE_REGIONS = [
@@ -788,31 +790,6 @@ export function UnifiedSqlDatabaseEditor({ item, id }: { item: FabricItemType; i
   // this item so `run()` binds the connection at most once per selection.
   const boundKeyRef = useRef<string>('');
 
-  // GHSA-v8r7-c2p5-mjf2 — PERSIST the selection as soon as it changes, not only
-  // when a query runs.
-  //
-  // The scale / restore / replication / share / Entra-admin panels now derive
-  // their target from THIS item's bound connection (the request body can only
-  // trigger a rejection, never pick the target), so an item that has never been
-  // bound would refuse every one of them with 409 `no_bound_connection` —
-  // refusing legitimate users, which is not a fix. Binding on selection also
-  // covers PostgreSQL, whose `/query` route previously took its server from the
-  // body and was therefore skipped here.
-  //
-  // `bindItemConnection` short-circuits on `boundKeyRef`, so this is at most one
-  // POST per distinct selection, and `run()` keeps its own awaited bind so a
-  // query never races this effect.
-  useEffect(() => {
-    if (!server || !id || id === 'new') return;
-    let cancelled = false;
-    void (async () => {
-      const b = await bindItemConnection({
-        id, family, server, database, cachedKey: boundKeyRef.current, postJson: fetchJson,
-      });
-      if (!cancelled && b.ok) boundKeyRef.current = b.key;
-    })();
-    return () => { cancelled = true; };
-  }, [id, family, server, database]);
 
   const serverFqdn = useMemo(() => {
     if (!inv) return '';
@@ -842,6 +819,11 @@ export function UnifiedSqlDatabaseEditor({ item, id }: { item: FabricItemType; i
     loadDatabases(fam, srv);
   }, [loadDatabases]);
 
+  const binding = useConnectionBinding({
+    id, family, server, database, boundKeyRef, postJson: fetchJson,
+    onPreselect: (srv, db) => { pickServer('postgres', srv); setDatabase(db); },
+  });
+
   const bindConnection = useCallback(async () => {
     setBindMsg(null);
     if (id === 'new') { setBindMsg('Save this item first (it lives in a workspace), then bind a connection.'); return; }
@@ -849,7 +831,7 @@ export function UnifiedSqlDatabaseEditor({ item, id }: { item: FabricItemType; i
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ family, server, database }),
     });
-    setBindMsg(j.ok ? `Bound ${family} · ${server}${database ? ' / ' + database : ''} to this item.` : (j.error || 'bind failed'));
+    setBindMsg(j.ok ? `Bound ${family} · ${server}${database ? ' / ' + database : ''} to this item.` : (withServerReason(j).error || 'bind failed'));
   }, [id, family, server, database]);
 
   // ---- query ----
@@ -908,6 +890,7 @@ export function UnifiedSqlDatabaseEditor({ item, id }: { item: FabricItemType; i
     // the PostgreSQL /query route on the same footing, so it binds too — the
     // family is carried through so the route can tell which backend it is.
     // Bound at most once per selection (boundKeyRef).
+    if (id !== 'new' && !binding.mayBind) { setQResult({ ok: false, error: `Connect ${server} first.` }); return; }
     if (id !== 'new') {
       const b = await bindItemConnection({ id, family, server, database, cachedKey: boundKeyRef.current, postJson: fetchJson });
       if (!b.ok) { setQResult({ ok: false, error: b.error }); return; }
@@ -936,7 +919,7 @@ export function UnifiedSqlDatabaseEditor({ item, id }: { item: FabricItemType; i
       },
     });
     setActiveJobId(jobId);
-  }, [queryUrl, server, database, family, sqlText, startSqlQuery, id]);
+  }, [queryUrl, server, database, family, sqlText, startSqlQuery, id, binding.mayBind]);
 
   // Cancel an in-flight query by sending a TDS ATTENTION packet to the BFF. The
   // running fetch in the jobs-store then resolves with { ok:false, code:'ECANCEL' }
@@ -1375,7 +1358,7 @@ export function UnifiedSqlDatabaseEditor({ item, id }: { item: FabricItemType; i
     });
     setProvMsg(j.ok
       ? { ok: true, text: `Azure SQL database '${newDbName}' provisioning on ${newDbServer} · collation ${newDbCollation}${newDbZoneRedundant ? ' · zone-redundant' : ''} (status: ${j.status || 'accepted'}). ARM continues async.` }
-      : { ok: false, text: j.error || 'create failed' });
+      : { ok: false, text: withServerReason(j)?.error || 'create failed' });
     if (j.ok) loadInventory();
     setProvBusy(false);
   }, [id, newDbServer, newDbName, newDbSku, newDbTier, newDbSample, newDbZoneRedundant, newDbCollation, newDbBackupRedundancy, newDbMaintenanceWindow, loadInventory]);
@@ -1389,18 +1372,20 @@ export function UnifiedSqlDatabaseEditor({ item, id }: { item: FabricItemType; i
       body: JSON.stringify({
         name: pgName, resourceGroup: pgRg, location: pgLocation,
         administratorLogin: pgAdmin, skuName: pgSku, tier: pgTier, version: pgVersion,
+        itemId: isNew ? undefined : id,
       }),
     });
     setProvMsg(j.ok
       ? {
         ok: true,
         text: `PostgreSQL flexible server '${pgName}' provisioning in ${pgRg} (${j.provisioningState || 'accepted'}). `
-          + `Admin password minted and stored in Key Vault as '${j.adminSecretName}'. ARM continues async.`,
+          + `Admin password minted and stored in Key Vault as '${j.adminSecretName}'. ARM continues async.`
+          + (j.recordWarning ? ` ${j.recordWarning}` : ''),
       }
       : { ok: false, text: j.error || 'create failed' });
     if (j.ok) loadInventory();
     setProvBusy(false);
-  }, [pgName, pgRg, pgLocation, pgAdmin, pgSku, pgTier, pgVersion, loadInventory]);
+  }, [id, isNew, pgName, pgRg, pgLocation, pgAdmin, pgSku, pgTier, pgVersion, loadInventory]);
 
   // ---- catalog register ----
   const [catBusy, setCatBusy] = useState(false);
@@ -1435,7 +1420,7 @@ export function UnifiedSqlDatabaseEditor({ item, id }: { item: FabricItemType; i
     { id: 'home', label: 'Home', groups: [
       { label: 'Connection', actions: [
         { label: invLoading ? 'Refreshing…' : 'Refresh inventory', onClick: invLoading ? undefined : loadInventory, disabled: invLoading },
-        { label: 'Bind connection', onClick: server ? bindConnection : undefined, disabled: !server, title: !server ? 'Pick a server first' : undefined },
+        { label: 'Bind connection', onClick: server && family !== 'postgres' ? bindConnection : undefined, disabled: !server || family === 'postgres', title: !server ? 'Pick a server first' : family === 'postgres' ? 'Use Connect beside the server list' : undefined },
       ]},
       { label: 'Query', actions: [
         { label: qLoading ? 'Running…' : 'Run', onClick: !qLoading ? () => run() : undefined, disabled: qLoading || !server },
@@ -1553,6 +1538,7 @@ export function UnifiedSqlDatabaseEditor({ item, id }: { item: FabricItemType; i
           )}
           {dbError && <MessageBar intent="warning"><MessageBarBody><MessageBarTitle>Databases not reachable</MessageBarTitle>{dbError}</MessageBarBody></MessageBar>}
           {bindMsg && <Caption1>{bindMsg}</Caption1>}
+          {family === 'postgres' && <PostgresConnectionStatus id={id} server={server} binding={binding} />}
           {serverFqdn && (
             <Caption1>
               FQDN: <code>{serverFqdn}</code>
@@ -1651,7 +1637,7 @@ export function UnifiedSqlDatabaseEditor({ item, id }: { item: FabricItemType; i
                             <TableCell>PG {x.version}</TableCell>
                             <TableCell>{x.location}</TableCell>
                             <TableCell><code style={{ fontSize: tokens.fontSizeBase100 }}>{x.fqdn}</code></TableCell>
-                            <TableCell><Button size="small" appearance="subtle" onClick={() => { pickServer('postgres', x.name); setTab('query'); }}>Connect</Button></TableCell>
+                            <TableCell><Button size="small" appearance="subtle" onClick={() => pickServer('postgres', x.name)}>Select</Button></TableCell>
                           </TableRow>
                         ))}
                       </TableBody>

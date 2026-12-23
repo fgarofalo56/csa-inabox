@@ -84,3 +84,23 @@ describe('AiSearchServicePanel — admin keys', () => {
     expect(screen.getByText('Query keys (read-only)')).toBeInTheDocument();
   });
 });
+
+describe('AiSearchServicePanel: query keys', () => {
+  // Breaks on: rendering the table or the create field from a restricted answer.
+  it('shows the server reason in place of the query keys and the create field', async () => {
+    const { clientFetch } = await import('@/lib/client-fetch');
+    vi.mocked(clientFetch).mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({
+        ok: true, service: SERVICE, adminKeys: {}, queryKeys: { restricted: 'Query keys: tenant admins.' }, stats: { counters: {} },
+      }),
+    } as Response);
+    await renderPanel();
+    await screen.findByText('Service: search-loom');
+    fireEvent.click(screen.getByRole('tab', { name: /Keys/ }));
+    expect(await screen.findByText('Query keys: tenant admins.')).toBeInTheDocument();
+    expect(screen.queryByRole('table', { name: 'Query keys' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Create query key/ })).not.toBeInTheDocument();
+  });
+});

@@ -85,6 +85,7 @@ import { apiError, apiNotFound } from '@/lib/api/respond';
 import { loadOwnedItem } from '@/app/api/items/_lib/item-crud';
 import { sqlAuthorizedSubscriptions } from '@/lib/azure/loom-subscriptions';
 import { isPlatformPostgres, PLATFORM_SERVER_REFUSAL } from '@/lib/azure/postgres-host-policy';
+import { verifyRecordedPostgresServer } from '@/lib/azure/postgres-connection-record';
 
 export { sqlAuthorizedSubscriptions };
 
@@ -288,7 +289,7 @@ export function admitGovernedServer(ref: unknown, provider: SqlProviderKind): Ad
         'The bound server is not a well-formed Azure resource id.',
       );
     }
-    const [, sub, , providerPath, name] = m;
+    const [, sub, group, providerPath, name] = m;
     if (providerPath.toLowerCase() !== PROVIDER_PATH[provider]) {
       return refuse(
         403,
@@ -298,6 +299,11 @@ export function admitGovernedServer(ref: unknown, provider: SqlProviderKind): Ad
     }
     if (!SERVER_NAME_RE.test(name)) {
       return refuse(400, 'malformed_server_id', 'The bound server name is not a valid Azure server name.');
+    }
+    // The id goes into an ARM path as it is, so its resource group is held to
+    // Azure's rule too.
+    if (provider === 'postgres' && !/^(?!\.{1,2}$)[\w.()-]{1,90}$/.test(group)) {
+      return refuse(400, 'malformed_server_id', 'The bound server is not a well-formed Azure resource id.');
     }
     const governed = sqlAuthorizedSubscriptions();
     if (!governed.length) {
@@ -500,7 +506,7 @@ export function withBoundSqlServer<P extends { id: string } = { id: string }>(
       );
     }
 
-    const admitted = admitGovernedServer(bound.server, opts.provider);
+    let admitted = admitGovernedServer(bound.server, opts.provider);
     if (!admitted.ok) {
       return apiError(admitted.error, admitted.status, { code: admitted.code });
     }
@@ -541,6 +547,16 @@ export function withBoundSqlServer<P extends { id: string } = { id: string }>(
         403,
         { code: 'database_mismatch' },
       );
+    }
+
+    // PostgreSQL also needs a record of the server, and the handler is given the
+    // recorded ARM id rather than a name.
+    if (opts.provider === 'postgres') {
+      const recorded = await verifyRecordedPostgresServer(ctx.item, bound.server);
+      if (!recorded.ok) return apiError(recorded.error, recorded.status, { code: recorded.code });
+      const byId = admitGovernedServer(recorded.id, opts.provider);
+      if (!byId.ok) return apiError(byId.error, byId.status, { code: byId.code });
+      admitted = byId;
     }
 
     return handler(req, {

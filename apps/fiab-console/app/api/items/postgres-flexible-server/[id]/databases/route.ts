@@ -21,17 +21,21 @@
  * dead end rather than a boundary.
  *
  * So the caller must own the `[id]` item, and the picked server must be in
- * `sqlAuthorizedSubscriptions()`. Listing is a read, so `allowReadRoles`.
+ * `sqlAuthorizedSubscriptions()`. A server the item has no record of
+ * (`postgres-connection-record.ts`) is listed for tenant admins only. Listing is
+ * a read, so `allowReadRoles`.
  */
 
 import { NextResponse } from 'next/server';
 import { listDatabases, PostgresError } from '@/lib/azure/postgres-flex-client';
+import { verifyRecordedPostgresServer, POSTGRES_CONNECT_ADMIN_ONLY } from '@/lib/azure/postgres-connection-record';
+import { requireTenantAdmin } from '@/lib/auth/feature-gate';
 import { withOwnedSqlItem, admitPickedServer, scopeRefused } from '@/app/api/items/_lib/sql-server-scope';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export const GET = withOwnedSqlItem({ allowReadRoles: true }, async (req) => {
+export const GET = withOwnedSqlItem({ allowReadRoles: true }, async (req, { session, item }) => {
   const admitted = admitPickedServer(
     new URL(req.url).searchParams.get('server'),
     'postgres',
@@ -39,8 +43,16 @@ export const GET = withOwnedSqlItem({ allowReadRoles: true }, async (req) => {
   );
   if (!admitted.ok) return scopeRefused(admitted);
   const server = admitted.server;
+  const recorded = await verifyRecordedPostgresServer(item, server);
+  if (!recorded.ok && recorded.code !== 'admin_only') {
+    return NextResponse.json({ ok: false, code: recorded.code, error: recorded.error }, { status: recorded.status });
+  }
+  if (!recorded.ok) {
+    const denied = requireTenantAdmin(session, POSTGRES_CONNECT_ADMIN_ONLY);
+    if (denied) return denied;
+  }
   try {
-    const databases = await listDatabases(server);
+    const databases = await listDatabases(recorded.ok ? recorded.id : server);
     return NextResponse.json({ ok: true, server, databases });
   } catch (e: any) {
     const status = e instanceof PostgresError ? e.status : 502;
