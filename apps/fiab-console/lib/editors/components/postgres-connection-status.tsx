@@ -11,7 +11,7 @@ import { clientFetch } from '@/lib/client-fetch';
 import { bindItemConnection } from '../sql-bind-connection';
 
 interface Status {
-  connection?: { family?: string; server?: string };
+  connection?: { family?: string; server?: string; database?: string };
   connectedBy?: { setBy: string; at: string } | null;
   recorded?: boolean;
   canConnectExisting?: boolean;
@@ -33,7 +33,7 @@ export function useConnectionBinding({ id, family, server, database, boundKeyRef
   boundKeyRef: MutableRefObject<string>;
   postJson: (url: string, init: RequestInit) => Promise<any>;
   /** A tenant admin's stored connection that has no record yet. */
-  onPreselect: (server: string) => void;
+  onPreselect: (server: string, database: string) => void;
 }): ConnectionBinding {
   const [refusal, setRefusal] = useState('');
   const [status, setStatus] = useState<Status | null>(null);
@@ -56,7 +56,7 @@ export function useConnectionBinding({ id, family, server, database, boundKeyRef
         setConnected(j.recorded ? stored : '');
         if (stored && !j.recorded && j.canConnectExisting && !preselected.current) {
           preselected.current = true;
-          preselect.current(stored);
+          preselect.current(stored, j.connection.database || '');
         }
       } catch { /* informational; the connect action reports its own errors */ }
     })();

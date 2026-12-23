@@ -75,6 +75,8 @@ import { Button, MessageBar, MessageBarBody, MessageBarTitle } from '@fluentui/r
 import { ArrowSync16Regular } from '@fluentui/react-icons';
 import { clientFetch } from '@/lib/client-fetch';
 import type { DaSourceType } from '../_family-utils';
+import { fetchIndexApprovals, isPickable } from './data-agent-index-approval';
+export { IndexApprovalBadge } from './data-agent-index-approval';
 
 /** One selectable item in the picker's Item dropdown. */
 export interface SourceCandidate { id: string; name: string }
@@ -114,6 +116,8 @@ export interface SourceCandidatesState {
    * merely unproven, it is about a lookup the code is designed never to perform.
    */
   unbound: boolean;
+  /** AI Search items left out because their index is not approved. */
+  unapproved: number;
   /** Re-run the lookup for the current type (the Retry affordance). */
   reload: () => void;
 }
@@ -189,6 +193,7 @@ export function useSourceCandidates(
 ): SourceCandidatesState {
   const [cache, setCache] = useState<Record<string, SourceCandidate[]>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [hidden, setHidden] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(false);
 
   const load = useCallback(async (type: string, forType: string) => {
@@ -201,8 +206,21 @@ export function useSourceCandidates(
       const j = await r.json().catch(() => ({}));
       // (B) A non-2xx is a FAILURE, not an empty workspace.
       if (!r.ok || j?.ok === false) throw new Error(j?.error || `HTTP ${r.status}`);
-      const items: SourceCandidate[] = (Array.isArray(j.items) ? j.items : [])
+      let items: SourceCandidate[] = (Array.isArray(j.items) ? j.items : [])
         .map((it: any) => ({ id: it.id, name: it.displayName || it.id }));
+      // Once the approved list is enforced, only approved indexes are offered.
+      if (forType === 'ai-search-index' && items.length) {
+        const approvals = await fetchIndexApprovals(items.map((i) => i.name)).catch(async (e) => {
+          // Report only offers everything, so a failed lookup costs nothing there.
+          const mode = await fetchIndexApprovals([]).catch(() => null);
+          if (!mode || mode.enforced) throw e;
+          return mode;
+        });
+        const offered = items.filter((i) => isPickable(approvals, i.name));
+        const left = items.length - offered.length;
+        setHidden((p) => ({ ...p, [type]: left }));
+        items = offered;
+      }
       setCache((p) => ({ ...p, [type]: items }));
     } catch (e: any) {
       // (A) Seed the key even on failure so the guarded effect cannot re-arm.
@@ -231,6 +249,7 @@ export function useSourceCandidates(
     // truth about it.
     deferred: !workspaceId,
     unbound: !sourceTypeBindsLoomItem(itemType),
+    unapproved: hidden[pickerType] || 0,
     reload: useCallback(() => load(pickerType, itemType), [load, pickerType, itemType]),
   };
 }
@@ -255,7 +274,7 @@ export function useSourceCandidates(
  * never end.
  */
 export function sourceCandidatePlaceholder(
-  s: Pick<SourceCandidatesState, 'options' | 'loading' | 'error' | 'deferred' | 'unbound'>,
+  s: Pick<SourceCandidatesState, 'options' | 'loading' | 'error' | 'deferred' | 'unbound'> & { unapproved?: number },
 ): string {
   if (s.loading) return 'Loading…';
   if (s.options.length) return 'Select…';
@@ -265,6 +284,8 @@ export function sourceCandidatePlaceholder(
   if (s.unbound) return 'No item to pick — configured below';
   // Nothing was asked, so nothing may be asserted about the answer.
   if (s.deferred) return 'Waiting for the workspace…';
+  // Items exist; a tenant admin has approved none of their indexes.
+  if (s.unapproved) return 'No approved index — ask a tenant admin';
   return 'None in this workspace';
 }
 

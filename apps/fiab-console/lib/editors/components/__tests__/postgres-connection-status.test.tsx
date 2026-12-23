@@ -14,10 +14,11 @@ const preselect = vi.fn();
 
 function Harness({ initial = '', family = 'postgres' }: { initial?: string; family?: string }) {
   const [server, setServer] = useState(initial);
+  const [database, setDatabase] = useState('');
   const boundKeyRef = useRef('');
   const binding = useConnectionBinding({
-    id: 'i1', family, server, database: '', boundKeyRef, postJson,
-    onPreselect: (s) => { preselect(s); setServer(s); },
+    id: 'i1', family, server, database, boundKeyRef, postJson,
+    onPreselect: (s, db) => { preselect(s); setServer(s); setDatabase(db); },
   });
   return (
     <FluentProvider theme={webLightTheme}>
@@ -78,6 +79,20 @@ describe('a stored connection with no record', () => {
     await new Promise((r) => setTimeout(r, 50));
     expect(preselect).not.toHaveBeenCalled();
     expect(screen.queryByText(/This item names/)).not.toBeInTheDocument();
+  });
+});
+
+describe('an admin reconnecting', () => {
+  // Breaks if the preselect drops the stored database.
+  it('keeps the stored database name', async () => {
+    h.status = status({
+      connection: { family: 'postgres', server: 'shared', database: 'appdb' },
+      recorded: false, canConnectExisting: true,
+    });
+    render(<Harness />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect shared' }));
+    await waitFor(() => expect(postJson).toHaveBeenCalled());
+    expect(JSON.parse((postJson.mock.calls[0] as any)[1].body).database).toBe('appdb');
   });
 });
 

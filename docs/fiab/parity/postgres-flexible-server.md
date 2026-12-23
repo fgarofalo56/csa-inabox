@@ -50,7 +50,8 @@ the item provisioned it or a tenant admin connected it. Editors can use either.
 The Connect tab shows who connected the server, and shows the server's reason
 when the selected one needs a tenant admin. Choosing a server only selects it;
 Connect binds it and writes an audit row. A connection with no record runs
-nothing until a tenant admin connects it.
+nothing until a tenant admin connects it. Creating a server with no saved item
+to record it needs a tenant admin.
 
 The record is `state.postgresBinding`, written by the provision and connect
 routes (`lib/azure/postgres-connection-record.ts`). It holds the server's ARM id

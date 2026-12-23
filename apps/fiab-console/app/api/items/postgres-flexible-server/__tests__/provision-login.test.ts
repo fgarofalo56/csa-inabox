@@ -139,6 +139,10 @@ beforeAll(async () => { await import('../route'); }, 300_000);
 beforeEach(() => {
   vi.clearAllMocks();
   getSessionMock.mockReturnValue({ claims: { oid: 'oid-1', upn: UPN, tid: 'tid-1' }, exp: Date.now() / 1000 + 3600 } as any);
+  // These requests carry no itemId, which is a tenant admin's create.
+  process.env.LOOM_TENANT_ADMIN_OID = 'oid-1';
+  delete process.env.LOOM_TENANT_ADMIN_GROUP_ID;
+  process.env.LOOM_SUBSCRIPTION_ID = 'sub-1';
   kvGateMock.mockReturnValue(null);
   listServersMock.mockResolvedValue([]);
   listServersResultMock.mockResolvedValue({ servers: [], truncatedBy: null, pagesFetched: 1 });
@@ -296,6 +300,73 @@ describe('POST — the exact server is read before anything is written', () => {
     expect((await r.json()).code).toBe('existence_check_failed');
     expect(putKeyVaultSecretMock).not.toHaveBeenCalled();
     expect(createServerMock).not.toHaveBeenCalled();
+  });
+});
+
+const noArm = () => {
+  expect(listServersResultMock).not.toHaveBeenCalled();
+  expect(getServerMock).not.toHaveBeenCalled();
+  expect(createServerMock).not.toHaveBeenCalled();
+  expect(putKeyVaultSecretMock).not.toHaveBeenCalled();
+};
+
+describe('POST — path parts are validated before any ARM call', () => {
+  const bad = ['a/b', '..', '.', 'rg?x=1', 'rg#frag', 'rg%2fx', '../../x', 'rg x'];
+
+  // Breaks if either rule is dropped or loosened to admit a path character.
+  it.each(bad)('400s the resource group %s', async (resourceGroup) => {
+    const { POST } = await import('../route');
+    expect((await POST(postReq({ ...VALID, resourceGroup }), NO_PARAMS)).status).toBe(400);
+    noArm();
+  });
+
+  it.each(bad)('400s the server name %s', async (name) => {
+    const { POST } = await import('../route');
+    expect((await POST(postReq({ ...VALID, name }), NO_PARAMS)).status).toBe(400);
+    noArm();
+  });
+
+  // Breaks if the rule is tighter than Azure's.
+  it('accepts a resource group with dots, parentheses and underscores', async () => {
+    const { POST } = await import('../route');
+    expect((await POST(postReq({ ...VALID, resourceGroup: 'rg.loom_(1)' }), NO_PARAMS)).status).toBe(201);
+  });
+});
+
+describe('POST — a create no item records needs a tenant admin', () => {
+  it('403s anyone else, before any ARM call', async () => {
+    process.env.LOOM_TENANT_ADMIN_OID = 'someone-else';
+    const { POST } = await import('../route');
+    const r = await POST(postReq(VALID), NO_PARAMS);
+    expect(r.status).toBe(403);
+    expect((await r.json()).code).toBe('admin_only');
+    noArm();
+  });
+});
+
+describe('POST — 409 and 503 carry neither ARM text nor an id the caller did not send', () => {
+  const ARM_TEXT = 'arm-detail-7f3';
+  const ID = '/subscriptions/s/resourceGroups/other-rg/providers/Microsoft.DBforPostgreSQL/flexibleServers/pg1';
+  const answer = async () => {
+    const { POST } = await import('../route');
+    const r = await POST(postReq(VALID), NO_PARAMS);
+    return { status: r.status, text: await bodyText(r) };
+  };
+
+  it.each<[string, number, () => void]>([
+    ['the listing fails', 503, () => listServersResultMock.mockRejectedValue(new PostgresError(ARM_TEXT, 500))],
+    ['the listing finds it', 409, () => lookupFound([{ id: ID, name: 'pg1' }])],
+    ['the read finds it', 409, () => getServerMock.mockImplementation(async () => ({ id: ID, name: 'pg1' }))],
+    ['the read fails', 503, () => getServerMock.mockImplementation(async () => { throw new PostgresError(ARM_TEXT, 500); })],
+    ['the create conflicts', 409, () => createServerMock.mockResolvedValue({ ok: false, error: ARM_TEXT, status: 409 })],
+    ['the create is unavailable', 503, () => createServerMock.mockResolvedValue({ ok: false, error: ARM_TEXT, status: 503 })],
+  ])('when %s', async (_why, status, arrange) => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    arrange();
+    const got = await answer();
+    expect(got.status).toBe(status);
+    expect(got.text).not.toContain(ARM_TEXT);
+    expect(got.text).not.toContain('other-rg');
   });
 });
 

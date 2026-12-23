@@ -31,6 +31,7 @@ import {
   type DataAgentTool,
   type ChatTurn,
 } from './data-agent-client';
+import { withSourceNotices } from './data-agent-notices';
 import { resolveAoaiTarget } from './copilot-orchestrator';
 import {
   routeTurnTier,
@@ -1079,6 +1080,16 @@ export function reasoningReceiptExtras(answer: ReasoningAnswer): ReasoningReceip
  * model is deployed — the route surfaces the same honest gate as single-shot.
  */
 export async function runReasoningAgent(
+  cfg: DataAgentConfig,
+  history: ChatTurn[],
+  question: string,
+  ctx?: ReasoningRunContext,
+): Promise<ReasoningAnswer> {
+  // A synthesized answer drops the per-step notices; put them back.
+  return withSourceNotices(await reason(cfg, history, question, ctx));
+}
+
+async function reason(
   cfg: DataAgentConfig,
   history: ChatTurn[],
   question: string,

@@ -16,6 +16,7 @@ const { searchDocuments, getIndex, deleteIndex, chatCompletion, fetchSpy } = vi.
 vi.mock('@/lib/azure/search-index-client', async (orig) => ({
   ...(await orig<any>()),
   searchConfigGate: () => null,
+  resolveServiceName: () => 'svc',
   searchServiceEndpoint: () => 'https://svc.search.windows.net',
   searchDocuments,
   getIndex,
@@ -24,6 +25,13 @@ vi.mock('@/lib/azure/search-index-client', async (orig) => ({
 vi.mock('@/lib/azure/fetch-with-timeout', async (orig) => ({ ...(await orig<any>()), fetchWithTimeout: fetchSpy }));
 vi.mock('@/lib/auth/session', () => ({ getSession: () => ({ claims: { oid: 'user' }, exp: 9e9 }) }));
 vi.mock('@/lib/azure/foundry-cs-client', async (orig) => ({ ...(await orig<any>()), chatCompletion }));
+
+vi.mock('@/lib/azure/search-index-approvals-store', async (orig) => ({
+  ...(await orig<any>()),
+  // Report only, nothing approved: the state of a deployment before Enforce.
+  readApprovalList: async () => ({ enforced: false, approved: [] }),
+  recordIndexUse: async () => undefined,
+}));
 
 import { executeSourceQuery } from '../data-agent-execute';
 import { fetchSourceSchema, listSourceObjects } from '@/lib/copilot/agent-config-tools';

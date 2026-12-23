@@ -290,3 +290,26 @@ describe('provisioning over an existing server', () => {
     expect(h.item.state.postgresBinding).toBeUndefined();
   });
 });
+
+describe('which ids reach ARM', () => {
+  // Breaks if the resource group of a submitted id is not checked.
+  it.each(['..', 'rg?x=1', 'rg#y', 'rg%2fz'])('refuses an id with resource group %s, reading nothing', async (rg) => {
+    asAdmin();
+    const { getServer } = await import('@/lib/azure/postgres-flex-client');
+    vi.mocked(getServer).mockClear();
+    const res = await connect(`/subscriptions/${SUB}/resourceGroups/${rg}/providers/Microsoft.DBforPostgreSQL/flexibleServers/shared`);
+    expect(res.status).toBe(400);
+    expect(getServer).not.toHaveBeenCalled();
+  });
+
+  // Breaks if a failed lookup is answered as "needs a tenant admin".
+  it('reports a failed lookup as itself when listing databases', async () => {
+    asAdmin();
+    await connect('shared');
+    asWriter();
+    h.servers.get = () => { throw Object.assign(new Error('throttled'), { status: 429 }); };
+    const res = await databases('shared');
+    expect(res.status).toBe(502);
+    expect((await res.json()).code).toBe('server_lookup_failed');
+  });
+});

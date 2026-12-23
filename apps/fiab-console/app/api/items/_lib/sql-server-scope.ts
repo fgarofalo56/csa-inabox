@@ -291,7 +291,7 @@ export function admitGovernedServer(ref: unknown, provider: SqlProviderKind): Ad
         'The bound server is not a well-formed Azure resource id.',
       );
     }
-    const [, sub, , providerPath, name] = m;
+    const [, sub, group, providerPath, name] = m;
     if (providerPath.toLowerCase() !== PROVIDER_PATH[provider]) {
       return refuse(
         403,
@@ -301,6 +301,11 @@ export function admitGovernedServer(ref: unknown, provider: SqlProviderKind): Ad
     }
     if (!SERVER_NAME_RE.test(name)) {
       return refuse(400, 'malformed_server_id', 'The bound server name is not a valid Azure server name.');
+    }
+    // The id goes into an ARM path as it is, so its resource group is held to
+    // Azure's rule too.
+    if (provider === 'postgres' && !/^(?!\.{1,2}$)[\w.()-]{1,90}$/.test(group)) {
+      return refuse(400, 'malformed_server_id', 'The bound server is not a well-formed Azure resource id.');
     }
     const governed = sqlAuthorizedSubscriptions();
     if (!governed.length) {

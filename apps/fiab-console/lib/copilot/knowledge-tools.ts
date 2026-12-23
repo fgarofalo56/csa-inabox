@@ -48,6 +48,7 @@
 import type { LoomToolRegistry, ToolContext } from '../azure/copilot-orchestrator';
 import { isLoomInternalIndex, LOOM_INTERNAL_INDEX_REFUSAL } from '../azure/loom-internal-indexes';
 import { knowledgeBaseReachesInternalIndex } from '../azure/search-internal-reach';
+import { checkKnowledgeBase } from '../azure/search-index-gate';
 import { getSession, type SessionPayload } from '../auth/session';
 import { requireTenantAdmin } from '../auth/feature-gate';
 import {
@@ -204,6 +205,8 @@ export function registerKnowledgeTools(r: LoomToolRegistry): void {
       if (!kb || !q) return { grounded: false, message: 'knowledgeBase and query are both required.' };
       if (!askerIsTenantAdmin(ctx)) return { grounded: false, message: `No retrieval was run: ${KNOWLEDGE_ADMIN_ONLY}` };
       if (await knowledgeBaseReachesInternalIndex(kb)) return { grounded: false, message: LOOM_INTERNAL_INDEX_REFUSAL };
+      const approval = await checkKnowledgeBase(kb, { userOid: ctx?.userOid });
+      if (!approval.ok) return { grounded: false, message: approval.message };
       const result = await retrieveKnowledge(kb, { query: q });
       return {
         grounded: true,

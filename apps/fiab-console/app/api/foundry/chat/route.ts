@@ -31,12 +31,13 @@ import {
 } from '@/lib/azure/foundry-cs-client';
 import { searchConfigGate, searchServiceEndpoint } from '@/lib/azure/search-index-client';
 import { internalIndexRefusal } from '@/lib/api/ai-search-access';
+import { checkSearchIndex } from '@/lib/azure/search-index-gate';
 import { selectorFromBody } from '../_selector';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export const POST = withSession(async (req: NextRequest) => {
+export const POST = withSession(async (req: NextRequest, { session }) => {
   try {
     const body = await req.json();
     const deployment = String(body?.deployment || '').trim();
@@ -81,6 +82,13 @@ export const POST = withSession(async (req: NextRequest) => {
           return NextResponse.json({ ok: false, error: 'each data source requires an indexName' }, { status: 400 });
         }
         { const own = internalIndexRefusal(indexName); if (own) return own; }
+        const check = await checkSearchIndex({ name: indexName, via: 'chat', userOid: session.claims.oid });
+        if (!check.ok) {
+          return NextResponse.json(
+            { ok: false, code: check.code, error: check.message },
+            { status: check.code === 'index_not_found' ? 404 : check.code === 'approval_unavailable' ? 503 : 403 },
+          );
+        }
         const useKey = d?.authType === 'api_key';
         const key = String(d?.apiKey || '').trim();
         if (useKey && !key) {
@@ -90,7 +98,7 @@ export const POST = withSession(async (req: NextRequest) => {
           type: 'azure_search',
           parameters: {
             endpoint,
-            index_name: indexName,
+            index_name: check.index,
             authentication: useKey
               ? { type: 'api_key', key }
               : { type: 'system_assigned_managed_identity' },

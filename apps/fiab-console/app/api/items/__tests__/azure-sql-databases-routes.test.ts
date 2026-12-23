@@ -133,6 +133,8 @@ const PG_ID = `/subscriptions/${PG_SUB}/resourceGroups/rg/providers/Microsoft.DB
 beforeEach(() => {
   vi.resetAllMocks();
   process.env.LOOM_SUBSCRIPTION_ID = PG_SUB;
+  // A PostgreSQL create with no itemId is a tenant admin's.
+  process.env.LOOM_TENANT_ADMIN_OID = 't1';
   // ARM holds one server, `pg`; anything else is absent.
   vi.mocked(getPgServer).mockImplementation(async (ref: string) => {
     if (ref === PG_ID || ref === 'pg') return { id: PG_ID, name: 'pg' } as any;
