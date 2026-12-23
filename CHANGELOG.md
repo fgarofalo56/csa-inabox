@@ -25,6 +25,24 @@ This file is maintained automatically by
 [Conventional Commits](https://www.conventionalcommits.org/). See
 [RELEASE.md](RELEASE.md) for the release process.
 
+## [0.128.0](https://github.com/fgarofalo56/csa-inabox/compare/csa-inabox-v0.127.1...csa-inabox-v0.128.0) (2026-12-23)
+
+
+### Features
+
+* **console:** one access policy for SQL connections ([#5965](https://github.com/fgarofalo56/csa-inabox/issues/5965)) ([ff9f179](https://github.com/fgarofalo56/csa-inabox/commit/ff9f179cd091d1eaa5b3166a5bcc94dbba98a54e))
+
+
+### Bug Fixes
+
+* **console:** list knowledge bases with fields the search API has ([#5968](https://github.com/fgarofalo56/csa-inabox/issues/5968)) ([e28beb7](https://github.com/fgarofalo56/csa-inabox/commit/e28beb70e292870624e90a17db3a9794a0ff9ceb))
+* **console:** use existing PostgreSQL servers only with a record ([#5970](https://github.com/fgarofalo56/csa-inabox/issues/5970)) ([03cbf73](https://github.com/fgarofalo56/csa-inabox/commit/03cbf73834a6c7b92b3aa69f4dfe414e54c1ac77))
+
+
+### Continuous Integration
+
+* **acr:** bounce a build pool that never picks up a queued run ([#5966](https://github.com/fgarofalo56/csa-inabox/issues/5966)) ([f15d173](https://github.com/fgarofalo56/csa-inabox/commit/f15d173280027b4ac973434911d7ab734bfed3cc)), closes [#5946](https://github.com/fgarofalo56/csa-inabox/issues/5946)
+
 ## [0.127.1](https://github.com/fgarofalo56/csa-inabox/compare/csa-inabox-v0.127.0...csa-inabox-v0.127.1) (2026-12-23)
 
 
