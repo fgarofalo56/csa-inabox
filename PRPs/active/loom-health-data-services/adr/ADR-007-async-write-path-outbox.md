@@ -44,14 +44,16 @@ ADR-007 says "one worker per tenant partition" and does not say where it runs. #
 
 ### Options
 
-**A. Relay in the control plane (direct pg + @azure/event-hubs).** Rejected.
+**A. Relay in the control plane (direct pg + @azure/event-hubs).**
+ Rejected.
 - Latency: a poll loop in-process can meet the 5 s p95 if the network path exists; no Job start cost. Unmeasured, since no such client exists.
 - Failure and ordering: mark-after-send holds (`relayOnce`); a CP crash between send and mark re-sends, consumers upsert on `seq`. One CP replica per tenant partition needs a lease or leader election (the CP already has `subject-lock.ts`, not verified for this use).
 - Blast radius: largest. The CP gets a standing PG connection to every tenant database and send rights on every tenant hub; a relay bug or stall shares a process with provisioning and auth. Cross-tenant risk: `relayOnce` refuses rows from another tenant, which is the only guard.
 - Cloud parity: needs a network route CP to tenant PG. On `aks` it exists; on `containerApps` there are 0 peerings, so it fails there until a route is built. Gov depends on which `cpPlatform` GCC-High uses (not established here).
 - Auto-bind: the CP must be granted a PG role per tenant database and Event Hubs Data Sender per hub, through the existing `ensurePrincipal` job; doable, new code.
 
-**B. Relay in the engine pod.** B2 (sidecar) accepted; B1 rejected.
+**B. Relay in the engine pod.**
+ B2 (sidecar) accepted; B1 rejected.
 - B1, in-process in the HAPI JVM: reuses the live DataSource, so the outbox read costs no new connection. Needs the Event Hubs Java client in the plugin and a scheduler thread. Shares memory and CPU with the engine (limits 2 CPU / 2 Gi), so a relay fault can degrade writes.
 - B2, a third container (sidecar) in the same pod: isolates the relay from the JVM, uses the pod's workload identity for both PG (same token flow) and Event Hubs (one new role assignment on the tenant hub). Own resource limits; restart does not restart HAPI. Needs a new image, digest-pinned and built like the scrubber (`build-fiab-images-acr-tasks.yml`), and a pod revision change per tenant.
 - Latency: local network to PG, same VNet as Event Hubs private endpoint; best option for the 5 s p95. Unmeasured.
@@ -60,7 +62,8 @@ ADR-007 says "one worker per tenant partition" and does not say where it runs. #
 - Cloud parity: no cross-network route needed in either cloud; PG scope already differs per cloud in `fhir-engine-config.ts`. Event Hubs endpoint suffix differs in Gov (`servicebus.usgovcloudapi.net`) and must come from config, not code.
 - Auto-bind: the role assignment and the sidecar come from `tenant.bicep` and `renderEngineManifest`; no user step. Gap alert consumers stay outside the pod.
 
-**C. Job-per-poll (a PG Job or runCommand per cycle).** Rejected.
+**C. Job-per-poll (a PG Job or runCommand per cycle).**
+ Rejected.
 - Latency: cannot meet 5 s p95. One `runPgJob` costs at minimum one 6 s status poll sleep before the first read, plus pod schedule, image start, and a 3 s runCommand poll per kubectl call. The measured Job start latency is NOT recorded in code or receipts, so the exact figure is unmeasured; the 6 s poll floor alone exceeds 5 s.
 - Failure and ordering: workable (Jobs are idempotent), but a Job cannot send to Event Hubs without becoming option B in a different shape.
 - Blast radius: low per run, high in volume: one Job and several runCommands per tenant per cycle against the 60 s ARM scheduling limit and ARM throttling. Cost is unmeasured.
@@ -85,11 +88,11 @@ This amendment does not edit the Status line above; #5890's edit to that line an
 
 ## Amendment A2 (2026-12-21): who writes DICOM outbox rows
 
-Status: Proposed. Decision OPEN, with a recommendation below. Tracking: LHDS issue "ADR-007 A2, who writes DICOM outbox rows" (Refs #5906, #5892, #5893). A1 settled where the relay runs; it did not say what produces `kind=dicom` rows. For FHIR the producer is the HAPI interceptor (#5890), which inserts in the engine's own transaction. For DICOM nothing writes rows today: #5906 adds the change-feed pager and purge planner over the `OutboxReader` port, and the DICOM tag and partition work that would feed them is blocked on this. Facts are from code at origin/main; anything not in code is marked unmeasured.
+Status: Accepted (operator, 2026-12-23 UTC): Option C, with the corrections recorded under Decision below. Text the measurement disproved is struck through. Tracking: LHDS issue "ADR-007 A2, who writes DICOM outbox rows" (Refs #5906, #5892, #5893). A1 settled where the relay runs; it did not say what produces `kind=dicom` rows. For FHIR the producer is the HAPI interceptor (#5890), which inserts in the engine's own transaction. For DICOM nothing writes rows today: #5906 adds the change-feed pager and purge planner over the `OutboxReader` port, and the DICOM tag and partition work that would feed them is blocked on this. Facts are from code at origin/main; anything not in code is marked unmeasured.
 
 ### Measured facts
 - The gateway (`apps/loom-health-dicom-gateway`) routes only `qido`, `wado` and `stow`: GET, HEAD and POST. Any other method or path is 404 or 405 before authentication (`routes.ts`; the README lists `delete` under "Not here"). It has no PostgreSQL client or config key (`config.ts` holds PDP, public base, archive template, AET, timeouts, STOW cap).
-- The archive Service is reachable only from pods labelled as the tenant's gateway, on port 8080 (NetworkPolicy, `dicom-tenant-gateway.ts`). Whether any other port (DIMSE, HL7) is exposed by the Service is unmeasured.
+- The archive Service is reachable only from pods labelled as the tenant's gateway, on port 8080 (NetworkPolicy, `dicom-tenant-gateway.ts`). ~~Whether any other port (DIMSE, HL7) is exposed by the Service is unmeasured.~~ Corrected 2026-12-23: the Service exposes only http 8080 (Q6). Whether DIMSE or HL7 accept data from outside the gateway is still open.
 - The archive is dcm4chee-arc-light 5.35.2, PostgreSQL flavour, digest-pinned (`apps/loom-health-dicom/Dockerfile`). It stores in the tenant database named by `POSTGRES_DB`; the control plane applies the vendored 5.35.2 schema (`dicom-archive-schema-sql.ts`, sha256-asserted) and grants the archive identity DML on those tables, explicitly no TRIGGER, TRUNCATE or REFERENCES (`dicom-tenant-engine.ts`). The control plane therefore already owns DDL on that database.
 - The outbox DDL (`outbox.sql`) is created by the FHIR plugin's `ensureSchema`; the DICOM database has no `loom_outbox` table. Row shape is frozen (CONTRACT-FREEZE-W2 section 2): `kind=dicom`, `resource_type` is `study|series|instance`, `id` the UID, `version_id NOT NULL`, `op` in create/update/delete, no payload. DICOM has no version number; the mapping for `version_id` and `hash` is not defined and is part of this decision.
 - The gap detector flags a missing `seq` in rows that exist. It cannot see an event that was never inserted.
@@ -114,8 +117,8 @@ Status: Proposed. Decision OPEN, with a recommendation below. Tracking: LHDS iss
 - Cloud parity: no cloud-specific part. Auto-bind: LDAP configuration through the existing descriptor sync.
 
 **C. PostgreSQL triggers on the archive tables writing `loom_outbox` (new option from the code).**
-- Idea: the control plane, which already applies the archive schema and holds DDL rights, also creates `loom_outbox` in the DICOM database and AFTER INSERT and AFTER DELETE triggers on `study`, `series` and `instance`, plus an AFTER UPDATE trigger on `instance` for the rejection state change (`reject_code_fk`) that models a soft delete. Triggers run as the writing role; the archive's DML grant needs INSERT on `loom_outbox` and USAGE on its sequence.
-- Completeness: every writer that goes through the database, including dcm4chee's own internal jobs, direct access and lifecycle deletes. It does not see blob-only changes; W3-5 purge deletes blobs after a delete already produced a row. Whether soft delete is one UPDATE on `instance` or a separate table write is unmeasured. Trigger noise is a risk: each store also updates `series` and `study` counters, so only INSERT and DELETE are hooked there.
+- Idea: the control plane, which already applies the archive schema and holds DDL rights, also creates `loom_outbox` in the DICOM database and AFTER INSERT and AFTER DELETE triggers on `study`, `series` and `instance`, ~~plus an AFTER UPDATE trigger on `instance` for the rejection state change (`reject_code_fk`) that models a soft delete~~ (corrected 2026-12-23: a reject does not update `reject_code_fk`; see Decision). Triggers run as the writing role; the archive's DML grant needs INSERT on `loom_outbox` and USAGE on its sequence.
+- Completeness: every writer that goes through the database, including dcm4chee's own internal jobs, direct access and lifecycle deletes. It does not see blob-only changes; W3-5 purge deletes blobs after a delete already produced a row. ~~Whether soft delete is one UPDATE on `instance` or a separate table write is unmeasured.~~ Measured 2026-12-23: it is a separate table write, to `rejected_instance`. ~~Trigger noise is a risk: each store also updates `series` and `study` counters,~~ (corrected: the STOW steps measured no `series` or `study` UPDATE; a reject does update both) so only INSERT and DELETE are hooked there.
 - Ordering and transactions: the row commits in the same transaction as the metadata row, so a rolled-back store leaves no event and a committed one cannot lose its event. `seq` is assigned at insert, so two concurrent STOWs can commit out of `seq` order; `relayOnce` reads unrelayed rows by ascending `seq`, so a late lower `seq` is relayed late but not lost, and the 60 s gap alert must tolerate that. This applies to FHIR as well and has not been measured for either. Pixel data is written to Blob around the metadata commit; the order is unmeasured, so an event can precede blob visibility.
 - B2 fit: best. The same relay image reads `loom_outbox` the same way; it needs a second sidecar placement in the archive pod (`dcm-<tenant>`), using the pod's workload identity and the same Entra JDBC flow the archive already uses. Whether the #5893 sidecar image is parameterised for that pod is unmeasured.
 - Blast radius: a trigger fault aborts the archive's store transaction for that tenant, which is the same fail-closed posture as the FHIR interceptor. Per tenant only.
@@ -126,12 +129,31 @@ Status: Proposed. Decision OPEN, with a recommendation below. Tracking: LHDS iss
 Option C, with a periodic reconcile of archive instance counts against the outbox (the archive already serves `/instances/count`) as the backstop that the gap detector cannot provide. A is rejected for completeness and for having no transaction with the store; B is kept only as a possible audit cross-check.
 
 ### Decision
-OPEN. To be accepted by the operator. The mapping of `version_id` and `hash` for DICOM is also open (proposal: a monotonic per-UID counter or the row's created time for `version_id`, a hash of UID, level and op for `hash`).
+Option C, accepted by the operator on 2026-12-23 UTC. A and B are not built. The measurement behind it is run 51187952657 (Commercial dev01, 2026-12-23). The run exited 2 because some questions were left partial or unmeasured: Q3, Q4 and Q7 are PARTIAL, Q5 is UNKNOWN, and Q6 has one item that needs an operator test.
 
-### Unmeasured; needs the live-stamp measurement session (next Commercial window)
-- Which tables and operations fire for a one-instance and a multi-series STOW, a soft delete, a hard delete and an expiry job on 5.35.2 (a statement log or a counting trigger on a scratch tenant).
-- STOW p95 with and without the triggers at 1, 100 and 1000 instances; and `seq` versus commit order under concurrent STOW.
-- Whether dcm4chee writes any row outside the gateway path (DIMSE or HL7 ports, scheduled jobs).
-- Order of Blob write and metadata commit.
-- That the admin identity can create the triggers and that the archive role's insert grant suffices, on Commercial and GCC-High. Gov and GCC receipts are owed; GCC stays supported-in-code, never exercised.
+Corrected trigger set, all writing `loom_outbox`:
+- AFTER INSERT and AFTER DELETE on `study`, `series` and `instance`.
+- AFTER INSERT on `rejected_instance`, which is how a soft delete is detected. No UPDATE trigger on `instance`: the reject changed no `reject_code_fk`.
+
+A reject also inserts one `series` row and one `instance` row (the same for a one-instance reject and a three-instance reject). These are probably the rejection note, which the run did not confirm. They must not produce create events, and the implementing lane must confirm how to recognise them. A hard delete and the expiry call removed more `series` and `instance` rows than the images stored, so the same lane must decide what the DELETE triggers do with those rows.
+
+`version_id` is a monotonic counter per UID. `hash` is a hash of UID, level and op. The counter has to survive both the deletion of the archive row and the 7-day outbox retention.
+
+The periodic reconcile of archive instance counts against the outbox stays, and it has to account for the rows a reject adds.
+
+### Measured 2026-12-23 (run 51187952657, Commercial dev01)
+- Writes per step (Q1, a counting trigger on 41 of 41 archive tables). A one-instance STOW inserts into `study`, `series`, `instance`, `location`, `patient`, `patient_id`, `person_name`, `soundex_code` and `dicomattrs`, and updates `patient`. A multi-series STOW (3 series, sent as 3 requests) inserts 1 `study`, 3 `series` and 3 `instance` rows.
+- Soft delete (Q1): inserts into `rejected_instance`, `series`, `instance`, `location`, `code` and `dicomattrs`, and updates `study`, `series` and `patient`. The reject code used was the first in the archive's list (113038 by the order in the Q2 result), not 113039. The write set of a 113039 reject was not measured.
+- Hard delete (Q1, study level, 204): deletes from `study`, `series`, `instance`, `rejected_instance` and `dicomattrs`; `location` rows are updated, not deleted.
+- Expiry (Q1): `DELETE /dcm4chee-arc/reject/{code}?rejectedBefore=` returned 200 and deleted `study`, `series`, `instance`, `rejected_instance` and `dicomattrs` rows. This was the on-demand call. A scheduled expiry job was not observed, and nothing purged on its own within 5 minutes (Q3).
+- Overhead (Q6): STOW p95 without and with triggers was 80 ms and 76 ms at 100 images, and 82 ms and 79 ms at 1,000. The single-image cell has one sample and no p95. No STOW failed, and 1,121 instance INSERT events matched 1,121 successful STOWs. The measured trigger set was the earlier one (INSERT and DELETE on the three tables, UPDATE on `instance`), so it had no `rejected_instance` trigger.
+- Privileges (Q6): the admin identity created the triggers, the tenant role's insert grant was enough, and the tenant role was refused CREATE TRIGGER.
+
+### Still open
+- Commit order versus `seq` under concurrent STOW: `track_commit_timestamp` is off. Insert time against `seq` showed 0 inversions, which does not measure commit order.
+- Whether the DIMSE and HL7 ports accept data from outside the gateway (needs an operator test). The Service exposes only http 8080, with no HL7 port, and the run could not read the NetworkPolicy. The 1,121 match shows no outside writer during that window only.
+- Blob write versus metadata commit order: 10 of 10 compared pairs tied at one-second resolution.
+- How to recognise the rows a reject adds.
+- Latency and privileges with the `rejected_instance` trigger in place.
+- Gov and GCC receipts, all of them, GCC-High included. GCC stays supported-in-code, never exercised.
 - Whether audit messages exist for every delete and reject path (only if B is kept as a cross-check).
