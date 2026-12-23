@@ -29,6 +29,7 @@ import { apiNotFound } from '@/lib/api/respond';
 import { SQL_EDITOR_ITEM_TYPES, loadOwnedSqlItem } from '@/app/api/items/_lib/sql-server-scope';
 import { updateOwnedItem, jerr } from '../../../_lib/item-crud';
 import { isPlatformPostgres, PLATFORM_SERVER_REFUSAL } from '@/lib/azure/postgres-host-policy';
+import { denyItemSqlTarget } from '@/lib/api/sql-refusal';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -54,6 +55,14 @@ export const POST = withSession<{ id: string }>(async (req, { session, params })
 
   if (family === 'postgres' && isPlatformPostgres({ name: server, fqdn: server })) {
     return jerr(PLATFORM_SERVER_REFUSAL, 403);
+  }
+
+  // An Azure SQL database the item has no record of is connected first, by a
+  // tenant admin (`/api/items/[type]/[id]/sql-connection`). Selecting only a
+  // server is saved as before: it permits nothing.
+  if (family !== 'postgres' && database) {
+    const denied = denyItemSqlTarget(session, item, server, database);
+    if (denied) return denied;
   }
 
   // MERGE the connection into the item's existing state (never replace it): the

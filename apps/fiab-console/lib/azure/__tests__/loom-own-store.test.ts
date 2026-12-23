@@ -22,6 +22,7 @@ vi.mock('@/lib/auth/dlz-gate', () => ({ denyIfNoDlzAccess: async () => null }));
 vi.mock('@/lib/auth/workspace-guard', async (importActual) => ({
   ...(await importActual<Record<string, unknown>>()),
   authorizeItemWorkspace: async () => null,
+  authorizeWorkspace: async () => null,
 }));
 vi.mock('@/lib/azure/cosmos-client', async (importActual) => ({
   ...(await importActual<Record<string, unknown>>()),
@@ -353,7 +354,7 @@ const CALLERS: Record<string, (db: string) => Promise<Outcome>> = {
       'http://localhost/x?workspaceId=w1', { action: 'start' });
   },
   'source tables': (db) => route('@/app/api/items/mirrored-database/source-tables/route', 'POST',
-    'http://localhost/x', { sourceType: 'CosmosDb', database: db }),
+    'http://localhost/x', { workspaceId: 'w1', sourceType: 'CosmosDb', database: db }),
   'saved mirror tables': (db) => {
     h.item = mirrorItem(db);
     return route('@/app/api/items/mirrored-database/[id]/tables/route', 'GET', 'http://localhost/x?workspaceId=w1');

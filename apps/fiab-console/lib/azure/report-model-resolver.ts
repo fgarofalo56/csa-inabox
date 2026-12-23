@@ -78,6 +78,7 @@ import {
   executeWithCredential,
   executeParameterized,
 } from '@/lib/azure/azure-sql-client';
+import { assertConnectionAllowed } from '@/lib/azure/sql-connection-record';
 import { sqlWithNoContainmentGuarantee } from '@/lib/sql/trusted-sql';
 import { executeStatement, databricksConfigGate } from '@/lib/azure/databricks-client';
 import { withResolvedWarehouse } from '@/lib/azure/databricks-sql-warehouse';
@@ -1671,6 +1672,7 @@ async function azureSqlRunner(conn: LoomConnection): Promise<SqlRunner> {
   const db = conn.database || '';
   if (conn.authMethod === 'entra-mi') {
     return async (sql, params) => {
+      assertConnectionAllowed(conn);
       if (params && params.length) {
         // executeParameterized binds the array by index as @p0,@p1,… — re-key the
         // bag by each marker's own index so the bound inputs always line up with
@@ -1710,6 +1712,7 @@ async function synapseConnRunner(conn: LoomConnection): Promise<SqlRunner> {
       cacheKey: `conn:synapse:${conn.id}`,
     };
     return async (sql, params) => {
+      assertConnectionAllowed(conn);
       const r = await executeQuery(target, sql, 60_000, params);
       return { columns: r.columns, rows: rowsToRecords(r.columns, r.rows) };
     };

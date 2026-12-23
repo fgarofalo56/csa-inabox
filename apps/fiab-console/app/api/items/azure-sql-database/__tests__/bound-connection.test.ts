@@ -35,7 +35,10 @@ describe('sqlHostsMatch', () => {
 });
 
 describe('resolveOwnedSqlTarget', () => {
-  const bound = item({ connection: { server: 'srv', database: 'db' } });
+  const bound = item({
+    connection: { server: 'srv', database: 'db' },
+    sqlBinding: { connected: [{ host: 'srv.database.windows.net', database: 'db' }] },
+  });
 
   it('derives the bound server/database and ignores a matching body', () => {
     expect(resolveOwnedSqlTarget(bound, { server: 'srv', database: 'db' })).toEqual({ ok: true, server: 'srv', database: 'db' });

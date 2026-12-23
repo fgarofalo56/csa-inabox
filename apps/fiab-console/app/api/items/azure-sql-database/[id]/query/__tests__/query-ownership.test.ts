@@ -26,7 +26,7 @@ vi.mock('@/lib/auth/session', () => ({ getSession: () => getSessionMock() }));
 // Default: the caller OWNS item1, which is bound to server 'srv' / database 'db'.
 const OWNED_ITEM = {
   id: 'item1', workspaceId: 'ws1', itemType: 'azure-sql-database',
-  displayName: 'Mine', state: { connection: { family: 'azure-sql', server: 'srv', database: 'db' } },
+  displayName: 'Mine', state: { connection: { family: 'azure-sql', server: 'srv', database: 'db' }, sqlBinding: { connected: [{ host: 'srv.database.windows.net', database: 'db' }] } },
 } as any;
 const loadOwnedItemMock = vi.fn(async () => OWNED_ITEM);
 vi.mock('@/app/api/items/_lib/item-crud', () => ({
@@ -194,7 +194,7 @@ describe('POST /api/items/azure-sql-database/[id]/query — authority binding (#
     // Body sends a FQDN form of the same server (first label matches) → allowed,
     // but the executed target is the bound bare-name pair, not the body's.
     loadOwnedItemMock.mockResolvedValueOnce({
-      ...OWNED_ITEM, state: { connection: { server: 'bound-srv', database: 'bound-db' } },
+      ...OWNED_ITEM, state: { connection: { server: 'bound-srv', database: 'bound-db' }, sqlBinding: { connected: [{ host: 'bound-srv.database.windows.net', database: 'bound-db' }] } },
     });
     const { POST } = await import('../route');
     const r = await POST(postReq({ server: 'bound-srv.database.windows.net', database: 'bound-db', sql: 'SELECT 2', requestId: 'r1' }), PARAMS);
@@ -240,7 +240,7 @@ describe('POST /query — subscription + host admission (GHSA-v8r7-c2p5-mjf2)', 
   //   live SQL-scope token to it.
   it('never lets a bound EXTERNAL host reach the TDS client — no token egress', async () => {
     loadOwnedItemMock.mockResolvedValue({
-      ...OWNED_ITEM, state: { connection: { server: 'attacker.example.com', database: 'db' } },
+      ...OWNED_ITEM, state: { connection: { server: 'attacker.example.com', database: 'db' }, sqlBinding: { connected: [{ host: 'attacker.database.windows.net', database: 'db' }] } },
     } as any);
     const { POST } = await import('../route');
     const r = await POST(postReq({ sql: 'SELECT 1' }), PARAMS);
@@ -274,7 +274,7 @@ describe('POST /query — subscription + host admission (GHSA-v8r7-c2p5-mjf2)', 
 
   it('CONTROL: an authorized ARM-id binding still executes, verbatim', async () => {
     loadOwnedItemMock.mockResolvedValue({
-      ...OWNED_ITEM, state: { connection: { server: sqlArm(GOVERNED, 'srv'), database: 'db' } },
+      ...OWNED_ITEM, state: { connection: { server: sqlArm(GOVERNED, 'srv'), database: 'db' }, sqlBinding: { connected: [{ host: 'srv.database.windows.net', database: 'db' }] } },
     } as any);
     const { POST } = await import('../route');
     const r = await POST(postReq({ sql: 'SELECT 1' }), PARAMS);

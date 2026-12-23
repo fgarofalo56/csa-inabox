@@ -35,12 +35,13 @@ export const PLATFORM_DATABASE_REFUSAL =
   'choose a different database.';
 
 export class SqlHostRefusedError extends Error {
-  readonly code = 'sql_host_refused';
   readonly status: number;
-  constructor(message: string, status: number) {
+  readonly code: 'sql_host_refused' | 'admin_only';
+  constructor(message: string, status: number, code: 'sql_host_refused' | 'admin_only' = 'sql_host_refused') {
     super(message);
     this.name = 'SqlHostRefusedError';
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -97,7 +98,7 @@ function serverName(server: unknown): string {
  * without a protocol, port or instance name, and with the private-link and
  * public-endpoint aliases mapped to the server's own name.
  */
-function comparableHost(server: unknown): string {
+export function sqlHostKey(server: unknown): string {
   let s = serverName(server).toLowerCase();
   if (s.startsWith('tcp:')) s = s.slice(4);
   for (const sep of [',', '\\', ':']) {
@@ -114,7 +115,7 @@ function comparableHost(server: unknown): string {
  * padding, quoting, or characters outside printable ASCII. An empty name is the
  * server's default database, `master`.
  */
-function databaseKey(name: unknown): string {
+export function sqlDatabaseKey(name: unknown): string {
   const folded = (typeof name === 'string' ? name : '').normalize('NFKC').toLowerCase();
   let out = '';
   for (const ch of folded) if (ch > ' ' && ch <= '~' && !'[]"\''.includes(ch)) out += ch;
@@ -124,7 +125,7 @@ function databaseKey(name: unknown): string {
 function platformDatabases(): Array<{ host: string; database: string }> {
   return PLATFORM_DATABASE_ENV.flatMap((e) => {
     const host = normalizeSqlHost(process.env[e.server]);
-    return host ? [{ host, database: databaseKey(process.env[e.database] || e.fallback) }] : [];
+    return host ? [{ host, database: sqlDatabaseKey(process.env[e.database] || e.fallback) }] : [];
   });
 }
 
@@ -136,7 +137,7 @@ function isManagedInstanceHost(host: string): boolean {
 
 /** Does this server hold one of Loom's platform databases? */
 export function hostsPlatformDatabase(server: unknown): boolean {
-  const host = comparableHost(server);
+  const host = sqlHostKey(server);
   return !!host && platformDatabases().some((p) => p.host === host);
 }
 
@@ -145,8 +146,8 @@ export function hostsPlatformDatabase(server: unknown): boolean {
  * server counts, because databases are created, copied and dropped from there.
  */
 export function isPlatformSqlDatabase(server: unknown, database: unknown): boolean {
-  const host = comparableHost(server);
-  const db = databaseKey(database);
+  const host = sqlHostKey(server);
+  const db = sqlDatabaseKey(database);
   return platformDatabases().some(
     (p) => p.host === host && (p.database === db || db === 'master' || isManagedInstanceHost(host)),
   );
@@ -217,7 +218,7 @@ export async function admitSqlHost(
 ): Promise<string> {
   if (opts.platform) {
     const host = normalizeSqlHost(server);
-    const db = databaseKey(opts.database);
+    const db = sqlDatabaseKey(opts.database);
     if (host && platformDatabases().some((p) => p.host === host && p.database === db)) return host;
     throw new SqlHostRefusedError(`'${server}' is not a platform database this deployment configured.`, 403);
   }

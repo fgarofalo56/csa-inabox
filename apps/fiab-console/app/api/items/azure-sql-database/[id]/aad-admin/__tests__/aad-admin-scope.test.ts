@@ -27,7 +27,7 @@ vi.mock('@/lib/auth/session', () => ({ getSession: () => getSessionMock() }));
 
 const OWNED_ITEM = {
   id: 'item1', workspaceId: 'ws1', itemType: 'azure-sql-database',
-  displayName: 'Mine', state: { connection: { family: 'azure-sql', server: 'srv', database: 'db' } },
+  displayName: 'Mine', state: { connection: { family: 'azure-sql', server: 'srv', database: 'db' }, sqlBinding: { connected: [{ host: 'srv.database.windows.net' }] } },
 } as any;
 const loadOwnedItemMock = vi.fn(async () => OWNED_ITEM);
 vi.mock('@/app/api/items/_lib/item-crud', () => ({
@@ -146,7 +146,7 @@ describe('PUT /aad-admin — the privilege grant', () => {
   // database — requiring one would refuse a legitimate server-only binding.
   it('CONTROL: works on a server-only binding (no database bound)', async () => {
     loadOwnedItemMock.mockResolvedValueOnce({
-      ...OWNED_ITEM, state: { connection: { family: 'azure-sql', server: 'srv' } },
+      ...OWNED_ITEM, state: { connection: { family: 'azure-sql', server: 'srv' }, sqlBinding: { connected: [{ host: 'srv.database.windows.net' }] } },
     } as any);
     const { PUT } = await import('../route');
     const r = await PUT(putReq(ADMIN), PARAMS);

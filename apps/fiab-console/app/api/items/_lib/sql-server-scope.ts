@@ -85,6 +85,8 @@ import { apiError, apiNotFound } from '@/lib/api/respond';
 import { loadOwnedItem } from '@/app/api/items/_lib/item-crud';
 import { sqlAuthorizedSubscriptions } from '@/lib/azure/loom-subscriptions';
 import { isPlatformPostgres, PLATFORM_SERVER_REFUSAL } from '@/lib/azure/postgres-host-policy';
+import { refuseItemSqlTarget } from '@/lib/azure/sql-connection-record';
+import { denyItemSqlTarget } from '@/lib/api/sql-refusal';
 
 export { sqlAuthorizedSubscriptions };
 
@@ -414,6 +416,12 @@ export interface BoundSqlOpts {
    * and PostgreSQL (whose database is chosen per query on a bound server) do not.
    */
   requireDatabase?: boolean;
+  /**
+   * The handler acts on the whole server (firewall, Entra admin). For Azure SQL
+   * that needs the server connected by a tenant admin; a database Loom created
+   * for the item does not cover it.
+   */
+  serverScope?: boolean;
 }
 
 /**
@@ -541,6 +549,15 @@ export function withBoundSqlServer<P extends { id: string } = { id: string }>(
         403,
         { code: 'database_mismatch' },
       );
+    }
+
+    // The binding selects a target; the item's record permits it. The check is
+    // on the ADMITTED server, which is the one the handler acts on.
+    if (opts.provider === 'sql') {
+      const denied = denyItemSqlTarget(
+        ctx.session, ctx.item, admitted.server, opts.serverScope ? undefined : bound.database || undefined,
+      );
+      if (denied) return denied;
     }
 
     return handler(req, {
@@ -671,6 +688,12 @@ export function admitBoundSqlTarget(
   }
   if (subDatabase && bound.database && subDatabase.toLowerCase() !== bound.database.toLowerCase()) {
     return refuse(403, 'database_mismatch', 'The requested database does not match this item’s bound connection.');
+  }
+  // The binding selects a target; the item's record permits it. The check is on
+  // the ADMITTED server, which is the one the caller connects to.
+  if (provider === 'sql') {
+    const refusal = refuseItemSqlTarget(item, admitted.server, bound.database || undefined);
+    if (refusal) return refuse(refusal.status, refusal.code, refusal.error);
   }
   return { ok: true, server: admitted.server, database: bound.database };
 }

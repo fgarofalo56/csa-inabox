@@ -25,7 +25,7 @@ vi.mock('@/lib/auth/session', () => ({ getSession: () => getSessionMock() }));
 
 const OWNED_ITEM = {
   id: 'item1', workspaceId: 'ws1', itemType: 'azure-sql-database',
-  displayName: 'Mine', state: { connection: { family: 'azure-sql', server: 'srv', database: 'db' } },
+  displayName: 'Mine', state: { connection: { family: 'azure-sql', server: 'srv', database: 'db' }, sqlBinding: { connected: [{ host: 'srv.database.windows.net', database: 'db' }] } },
 } as any;
 const loadOwnedItemMock = vi.fn(async () => OWNED_ITEM);
 vi.mock('@/app/api/items/_lib/item-crud', () => ({
@@ -176,7 +176,7 @@ describe('POST /api/items/azure-sql-database/[id]/scale — server authorization
 
   it('409s an item bound to a server but no database', async () => {
     loadOwnedItemMock.mockResolvedValueOnce({
-      ...OWNED_ITEM, state: { connection: { family: 'azure-sql', server: 'srv' } },
+      ...OWNED_ITEM, state: { connection: { family: 'azure-sql', server: 'srv' }, sqlBinding: { connected: [{ host: 'srv.database.windows.net' }] } },
     } as any);
     const { POST } = await import('../route');
     const r = await POST(postReq({ database: 'victim-db', ...SKU }), PARAMS);
@@ -197,7 +197,7 @@ describe('POST /api/items/azure-sql-database/[id]/scale — server authorization
   it('CONTROL: a governed ARM-id binding is admitted and used verbatim', async () => {
     const governedId = `/subscriptions/${GOVERNED}/resourceGroups/rg-loom/providers/Microsoft.Sql/servers/srv`;
     loadOwnedItemMock.mockResolvedValueOnce({
-      ...OWNED_ITEM, state: { connection: { family: 'azure-sql', server: governedId, database: 'db' } },
+      ...OWNED_ITEM, state: { connection: { family: 'azure-sql', server: governedId, database: 'db' }, sqlBinding: { connected: [{ host: 'srv.database.windows.net', database: 'db' }] } },
     } as any);
     const { POST } = await import('../route');
     const r = await POST(postReq(SKU), PARAMS);

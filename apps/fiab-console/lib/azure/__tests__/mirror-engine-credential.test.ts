@@ -39,6 +39,15 @@ vi.mock('../postgres-flex-client', () => ({
   postgresQueryGate: () => null,
 }));
 
+// The mirror item, connected to the source database. Without this record a run
+// that has no login of its own is refused.
+const stored = vi.hoisted(() => ({
+  connected: { sqlBinding: { connected: [{ host: 'srv.database.windows.net', database: 'appdb' }] } } as Record<string, unknown>,
+}));
+vi.mock('../cosmos-client', () => ({
+  itemsContainer: async () => ({ item: () => ({ read: async () => ({ resource: { state: stored.connected } }) }) }),
+}));
+
 // The engine pulls in ADLS / Spark / ADF / Cosmos / contract enforcement; stub
 // them so this test exercises only the credential threading.
 vi.mock('../adls-client', () => ({
@@ -82,6 +91,29 @@ beforeEach(() => {
 function allArgs(mock: { mock: { calls: any[][] } }): any[] {
   return mock.mock.calls.flat();
 }
+
+describe('mirror engine: a run with no login of its own needs the item to be connected', () => {
+  const src: MirrorSource = {
+    sourceType: 'AzureSqlDatabase', server: 'srv.database.windows.net', database: 'appdb',
+    tables: [{ schema: 'dbo', table: 'Orders' }],
+  };
+  // Each breaks if runMirrorSnapshot stops reading the item's record.
+  it.each([
+    ['no record', {}],
+    ['a record for another database', { sqlBinding: { connected: [{ host: 'srv.database.windows.net', database: 'other' }] } }],
+    ['only the item\'s own state naming the server', { server: 'srv.database.windows.net', database: 'appdb' }],
+  ])('is gated with %s, before any SQL', async (_n, state) => {
+    const before = stored.connected;
+    stored.connected = state;
+    try {
+      const r = await runMirrorSnapshot('m9', 'ws1', src, []);
+      expect(r).toMatchObject({ status: 'Gated', gate: { code: 'admin_only', sqlTarget: { server: src.server, database: 'appdb' } } });
+      for (const fn of [h.enableMirroring, h.listTables, h.executeParameterized]) expect(fn).not.toHaveBeenCalled();
+    } finally {
+      stored.connected = before;
+    }
+  });
+});
 
 describe('mirror engine consumes MirrorSource.auth (SQL family)', () => {
   const base: MirrorSource = {

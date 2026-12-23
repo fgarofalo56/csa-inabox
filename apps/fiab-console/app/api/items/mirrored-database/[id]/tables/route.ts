@@ -31,6 +31,7 @@ import { resolveSqlAuth, mirrorBindingMismatch } from '@/lib/azure/connection-au
 import { withSession } from '@/lib/api/route-toolkit';
 import { MIRROR_SQL_FAMILY, MIRROR_PG_FAMILY, MIRROR_COSMOS_FAMILY, MIRROR_ADF_COPY_FAMILY } from '@/lib/azure/mirror-engine';
 import { listSnowflakeTables } from '@/lib/azure/snowflake-adf';
+import { denyItemSqlTarget } from '@/lib/api/sql-refusal';
 import { ownStoreResponse } from '@/lib/api/loom-own-store-response';
 
 export const runtime = 'nodejs';
@@ -78,6 +79,8 @@ export const GET = withSession<{ id: string }>(async (req: NextRequest, { sessio
     if (MIRROR_SQL_FAMILY.has(sourceType)) {
       if (!server) return apiError('this mirror has no source server set; edit the mirror first', 400);
       const auth = await resolveSqlAuth(s.claims.oid, connectionId);
+      const refused = auth ? null : denyItemSqlTarget(s, resource, server, database);
+      if (refused) return refused;
       tables = (await listTablesWithAuth(server, database, auth)).map((t) => ({ schema: t.schema, table: t.name }));
     } else if (MIRROR_PG_FAMILY.has(sourceType)) {
       if (!server) return apiError('this mirror has no source server set; edit the mirror first', 400);

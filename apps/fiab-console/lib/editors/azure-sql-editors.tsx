@@ -36,6 +36,7 @@ import { ItemEditorChrome } from './item-editor-chrome';
 import { EmptyState } from '@/lib/components/empty-state';
 import { BackendStateBar } from '@/lib/components/backend-state-bar';
 import { SqlDbTree } from '@/lib/components/sqldb/sqldb-tree';
+import { SqlConnectNotice } from '@/lib/components/sqldb/sql-connect-notice';
 import type { FabricItemType } from '@/lib/catalog/fabric-item-types';
 import { MonacoTextarea } from '@/lib/components/editor/monaco-textarea';
 import { FullTextSearchPanel, VectorIndexPanel } from './components/sql-search-management';
@@ -561,8 +562,9 @@ export function AzureSqlServerEditor({ item, id }: { item: FabricItemType; id: s
               </div>
               <div className={s.schemaBrowserBox}>
                 <SqlDbTree
+                  itemType={item.slug}
                   workspaceId=""
-                  itemId="new"
+                  itemId={id}
                   server={selected.fqdn}
                   database={selectedDb}
                   refreshKey={browserRefreshKey}
@@ -736,6 +738,7 @@ export function AzureSqlServerEditor({ item, id }: { item: FabricItemType; id: s
                 <DialogTitle>Firewall rules — {selected?.name}</DialogTitle>
                 <DialogContent>
                   {fwBusy && <Spinner size="tiny" label="Calling ARM…" labelPosition="after" />}
+                  <SqlConnectNotice itemType={item.slug} itemId={id} server={selected?.name} onConnected={loadFirewall} />
                   {fwError && (
                     <MessageBar intent="error"><MessageBarBody><MessageBarTitle>Firewall API error</MessageBarTitle>{fwError}</MessageBarBody></MessageBar>
                   )}
@@ -1206,6 +1209,7 @@ export function AzureSqlDatabaseEditor({ item, id }: { item: FabricItemType; id:
                 </div>
                 <div className={s.schemaBrowserBox}>
                   <SqlDbTree
+                    itemType={item.slug}
                     workspaceId=""
                     itemId={id}
                     server={server}
@@ -1542,7 +1546,7 @@ export function SqlManagedInstanceEditor({ item, id }: { item: FabricItemType; i
               </div>
               <div className={s.schemaBrowserBox}>
                 <SqlDbTree
-                  workspaceId="" itemId={id}
+                  itemType={item.slug} workspaceId="" itemId={id}
                   server={selectedFqdn} database={navDb}
                   refreshKey={browserRefreshKey}
                   onOpenQuery={(sql) => { setSqlText(sql); setTab('query'); }}

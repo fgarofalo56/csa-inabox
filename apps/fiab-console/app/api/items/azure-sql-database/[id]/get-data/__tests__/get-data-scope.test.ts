@@ -27,7 +27,7 @@ vi.mock('@/lib/auth/session', () => ({ getSession: () => getSessionMock() }));
 
 const OWNED_ITEM = {
   id: 'item1', workspaceId: 'ws1', itemType: 'azure-sql-database',
-  displayName: 'Mine', state: { connection: { family: 'azure-sql', server: 'srv', database: 'db' } },
+  displayName: 'Mine', state: { connection: { family: 'azure-sql', server: 'srv', database: 'db' }, sqlBinding: { connected: [{ host: 'srv.database.windows.net', database: 'db' }] } },
 } as any;
 const loadOwnedItemMock = vi.fn(async () => OWNED_ITEM);
 vi.mock('@/app/api/items/_lib/item-crud', () => ({
@@ -149,7 +149,7 @@ describe('POST /api/items/azure-sql-database/[id]/get-data — ADF artifact targ
   //   MUTATION: return `scoped(raw)` in admitGovernedServer's bare-name branch.
   it('reduces a bound external FQDN to its first label before composing the host', async () => {
     loadOwnedItemMock.mockResolvedValue({
-      ...OWNED_ITEM, state: { connection: { family: 'azure-sql', server: 'attacker.example.com', database: 'db' } },
+      ...OWNED_ITEM, state: { connection: { family: 'azure-sql', server: 'attacker.example.com', database: 'db' }, sqlBinding: { connected: [{ host: 'attacker.database.windows.net', database: 'db' }] } },
     } as any);
     const { POST } = await import('../route');
     const r = await POST(postReq({ action: 'new-pipeline' }), PARAMS);

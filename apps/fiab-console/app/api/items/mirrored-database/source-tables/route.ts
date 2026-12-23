@@ -1,6 +1,6 @@
 /**
  * POST /api/items/mirrored-database/source-tables
- *   body: { sourceType, server, database }
+ *   body: { workspaceId, sourceType, server, database }
  *   → { ok, tables: [{schema, table}] }   — enumerate the mirror source's
  *     tables/containers so the create/edit wizard can offer a real multi-select
  *     (pick a subset to mirror) instead of always mirroring everything.
@@ -8,6 +8,9 @@
  * Uses the same per-family enumerators the mirror engine uses (SQL catalog /
  * PostgreSQL information_schema / Cosmos containers). Honest gate when the
  * source family isn't directly enumerable.
+ *
+ * It runs before the mirror exists, so it takes the workspace the mirror will
+ * be created in, which the caller must be able to edit.
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { listTables } from '@/lib/azure/sql-objects-client';
@@ -19,6 +22,7 @@ import { mirrorBindingMismatch } from '@/lib/azure/connection-auth';
 import { apiServerError } from '@/lib/api/respond';
 import { withSession } from '@/lib/api/route-toolkit';
 import { ownStoreResponse } from '@/lib/api/loom-own-store-response';
+import { denyWorkspaceEdit, sqlPolicyResponse } from '@/lib/api/sql-refusal';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -31,6 +35,8 @@ export const POST = withSession(async (req: NextRequest, { session: s }) => {
   const connectionId = body?.connectionId ? String(body.connectionId).trim() : undefined;
 
   if (!database) return NextResponse.json({ ok: false, error: 'database is required' }, { status: 400 });
+  const denied = await denyWorkspaceEdit(s, body?.workspaceId);
+  if (denied) return denied;
 
   try {
     // Refuse a source-type/connection mismatch BEFORE the family dispatch below,
@@ -86,6 +92,6 @@ export const POST = withSession(async (req: NextRequest, { session: s }) => {
     tables.sort((a, b) => `${a.schema}.${a.table}`.localeCompare(`${b.schema}.${b.table}`));
     return NextResponse.json({ ok: true, tables });
   } catch (e: any) {
-    return ownStoreResponse(e) ?? apiServerError(e);
+    return ownStoreResponse(e) ?? sqlPolicyResponse(e) ?? apiServerError(e);
   }
 });

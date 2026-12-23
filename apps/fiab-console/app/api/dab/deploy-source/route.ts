@@ -11,16 +11,19 @@
  *          skuName?, sampleName?, adminGroupSid?, adminGroupName?,
  *          registerPurview?: boolean, registerUnityCatalog?: boolean }
  *   → deploy a new source AND register it as far as is REAL:
- *       • SQL: real `createDatabase` on an existing logical server (ARM PUT);
- *         then grant the DEPLOYING USER (and optional admin GROUP) as the
- *         server's Entra admin via `setAadAdmin`; optionally register the
- *         server as a Purview data source + (best-effort) trigger a scan; and
- *         (when Databricks UC is configured) create a UC catalog to land
- *         governed external references.
+ *       • SQL: real `createDatabase` of a NEW database on an existing logical
+ *         server (ARM PUT). The server's Entra admin is set only when it has
+ *         none, never replaced: a requested group that differs from the current
+ *         admin is refused before anything is created. The Console identity gets
+ *         a user in the database when it can sign in, and the DAB item gets a
+ *         record of the database. Optionally registers the server as a Purview
+ *         data source and creates a Unity Catalog catalog.
  *       • PostgreSQL / Cosmos: there is no in-product ARM create path for these
  *         in Loom today; they provision through the deploy-planner bicep knob
  *         (`postgresEnabled` / core Cosmos). We HONEST-GATE with the exact knob
  *         + command rather than faking a create.
+ *
+ * Tenant admins only: it creates a resource and can set who administers a server.
  *
  * Per .claude/rules/no-vaporware.md: every step that runs is a real Azure REST
  * call; every step that can't run returns a precise gate naming the env var /
@@ -28,12 +31,14 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
-import { jerr } from '../../items/_lib/item-crud';
+import { withTenantAdmin } from '@/lib/api/route-toolkit';
+import { jerr, loadOwnedItem } from '../../items/_lib/item-crud';
+import { adminConflict, applyServerAdmin, grantConsoleAccess, type StepResult } from '../_lib/sql-deploy-access';
 import {
-  listServers, createDatabase, setAadAdmin, type AadAdmin,
+  listServers, createDatabase, getAadAdmin, getDatabase, type AadAdmin,
 } from '@/lib/azure/azure-sql-client';
-import { getSqlSuffix } from '@/lib/azure/cloud-endpoints';
+import { PLATFORM_DATABASE_REFUSAL, isPlatformSqlDatabase, sqlHostKey } from '@/lib/azure/sql-host-policy';
+import { readSqlBinding, saveSqlBinding, sqlTargetRecord, withTarget } from '@/lib/azure/sql-connection-record';
 import {
   isPurviewConfigured, getPurviewAccountName, registerDataSource,
 } from '@/lib/azure/purview-client';
@@ -43,10 +48,17 @@ import {
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+export const maxDuration = 180;
 
 const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+const ADMIN_ONLY = {
+  reason: 'Deploying a data source creates an Azure database and can set who administers its server, so it needs a tenant admin.',
+};
+
 interface DeployBody {
+  /** The DAB item the new database is for; it gets a record that lets it use the database. */
+  itemId?: string;
   target?: 'sql' | 'postgresql' | 'cosmos';
   name?: string;
   server?: string;
@@ -60,18 +72,7 @@ interface DeployBody {
   registerUnityCatalog?: boolean;
 }
 
-/** A registration / permission step result the UI lists honestly. */
-interface StepResult {
-  step: string;
-  state: 'done' | 'gated' | 'error' | 'skipped';
-  detail: string;
-  gate?: { missing: string };
-}
-
-export async function GET() {
-  const session = getSession();
-  if (!session) return jerr('unauthenticated', 401);
-
+export const GET = withTenantAdmin(async (_req, { session }) => {
   const subOk = !!process.env.LOOM_SUBSCRIPTION_ID;
   let sqlServers: string[] = [];
   if (subOk) {
@@ -102,12 +103,9 @@ export async function GET() {
       unityCatalog: { configured: !dbxGate, gate: dbxGate || undefined },
     },
   });
-}
+}, ADMIN_ONLY);
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) return jerr('unauthenticated', 401);
-
+export const POST = withTenantAdmin(async (req: NextRequest, { session }) => {
   const body = (await req.json().catch(() => ({}))) as DeployBody;
   const target = body.target;
   if (!target) return jerr('target is required (sql | postgresql | cosmos)', 400);
@@ -172,7 +170,40 @@ export async function POST(req: NextRequest) {
     }
     server = servers[0].name;
   }
-  const serverFqdn = servers.find((s) => s.name === server)?.fqdn || `${server}.${getSqlSuffix()}`;
+  const chosen = servers.find((s) => sqlHostKey(s.fqdn) === sqlHostKey(server));
+  if (!chosen) return jerr(`Azure SQL server '${server}' was not found in this deployment's subscription.`, 404);
+  server = chosen.name;
+  const serverFqdn = chosen.fqdn;
+  if (isPlatformSqlDatabase(serverFqdn, name)) {
+    return NextResponse.json({ ok: false, code: 'platform_database', error: PLATFORM_DATABASE_REFUSAL }, { status: 403 });
+  }
+
+  const itemId = typeof body.itemId === 'string' ? body.itemId.trim() : '';
+  const item = itemId ? await loadOwnedItem(itemId, 'data-api-builder', session.claims.oid, { session }) : null;
+  if (itemId && !item) return jerr('Data API item not found', 404);
+
+  // Everything that can refuse runs before the create.
+  const adminGroupSid = (body.adminGroupSid || '').trim();
+  if (adminGroupSid && !GUID_RE.test(adminGroupSid)) return jerr('adminGroupSid must be an Entra object id (GUID)', 400);
+  let existingAdmin: AadAdmin | null;
+  try {
+    existingAdmin = await getAadAdmin(server);
+  } catch (e: any) {
+    return jerr(`Could not read the Entra admin of server ${server}, so nothing was created: ${e?.message || e}`, e?.status || 502);
+  }
+  const conflict = adminConflict(existingAdmin, adminGroupSid || undefined, server);
+  if (conflict) return NextResponse.json({ ok: false, code: 'server_admin_exists', error: conflict }, { status: 409 });
+
+  // ARM's create also updates, so an existing name is refused.
+  try {
+    await getDatabase(server, name);
+    return NextResponse.json(
+      { ok: false, code: 'database_exists', error: `A database named '${name}' already exists on ${server}.` },
+      { status: 409 },
+    );
+  } catch (e: any) {
+    if (e?.status !== 404) return jerr(`Could not check whether '${name}' already exists: ${e?.message || e}`, e?.status || 502);
+  }
 
   const steps: StepResult[] = [];
 
@@ -191,44 +222,22 @@ export async function POST(req: NextRequest) {
   }
   steps.push({ step: 'create-database', state: 'done', detail: `Created database '${name}' on ${serverFqdn}.` });
 
-  // 2) Grant the DEPLOYING USER as the server's Entra admin (real ARM PUT).
-  //    SQL servers carry a single AD admin; if a group is supplied, prefer it
-  //    (groups scale better) and note that the user is a member.
-  try {
-    const tenantId = process.env.AZURE_TENANT_ID;
-    if (body.adminGroupSid && GUID_RE.test(body.adminGroupSid)) {
-      const admin: AadAdmin = { login: body.adminGroupName || 'sql-admins', sid: body.adminGroupSid, tenantId };
-      await setAadAdmin(server, admin);
-      steps.push({ step: 'grant-admin', state: 'done', detail: `Set Entra admin group '${admin.login}' on server ${server}. Add the deploying user (${session.claims.upn}) to that group for admin access.` });
-    } else if (GUID_RE.test(session.claims.oid)) {
-      const admin: AadAdmin = { login: session.claims.upn || session.claims.name || session.claims.oid, sid: session.claims.oid, tenantId };
-      await setAadAdmin(server, admin);
-      steps.push({ step: 'grant-admin', state: 'done', detail: `Set the deploying user (${admin.login}) as Entra admin on server ${server}.` });
-    } else {
-      steps.push({ step: 'grant-admin', state: 'gated', detail: 'Session has no Entra object id (oid) to grant; supply an admin group object id instead.', gate: { missing: 'adminGroupSid' } });
-    }
-  } catch (e: any) {
-    steps.push({ step: 'grant-admin', state: 'error', detail: `Admin grant failed: ${e?.message || e}` });
+  if (item) {
+    const binding = readSqlBinding(item);
+    await saveSqlBinding(item, {
+      ...binding,
+      provisioned: withTarget(binding.provisioned, sqlTargetRecord(serverFqdn, name, session.claims)),
+    });
+    steps.push({ step: 'connect-item', state: 'done', detail: `This Data API can use '${name}'.` });
   }
 
-  // 3) Console UAMI data-plane role. The Console's user-assigned identity needs
-  //    to be a DB principal to read/write the new database for DAB schema
-  //    introspection. This is a CREATE USER FROM EXTERNAL PROVIDER inside the
-  //    DB, which the UAMI can only run AFTER it (or the deploying user) is the
-  //    server AD admin — a one-time SQL action, not an ARM call. Honest-gate it.
-  {
-    const uami = process.env.LOOM_UAMI_NAME || process.env.LOOM_UAMI_CLIENT_ID;
-    steps.push({
-      step: 'uami-db-role',
-      state: 'gated',
-      detail: uami
-        ? `Grant the Console UAMI (${uami}) data-plane access by running, as the new server admin: ` +
-          `CREATE USER [${uami}] FROM EXTERNAL PROVIDER; ALTER ROLE db_datareader ADD MEMBER [${uami}]; ` +
-          `(add db_datawriter for write entities) — run it on database '${name}'.`
-        : 'Set LOOM_UAMI_NAME to the Console user-assigned identity name, then grant it db_datareader/db_datawriter on the new database.',
-      gate: { missing: uami ? 'one-time SQL CREATE USER FROM EXTERNAL PROVIDER' : 'LOOM_UAMI_NAME' },
-    });
-  }
+  // 2) The server's Entra admin: set when there is none, otherwise kept.
+  steps.push(await applyServerAdmin(server, existingAdmin, adminGroupSid
+    ? { login: body.adminGroupName || 'sql-admins', sid: adminGroupSid, tenantId: process.env.AZURE_TENANT_ID }
+    : { login: session.claims.upn || session.claims.name || session.claims.oid, sid: session.claims.oid, tenantId: process.env.AZURE_TENANT_ID }));
+
+  // 3) The Console identity's own access inside the new database.
+  steps.push(await grantConsoleAccess(server, name));
 
   // 4) Register into Microsoft Purview (real PUT /scan/datasources/{name}).
   if (body.registerPurview) {
@@ -285,4 +294,4 @@ export async function POST(req: NextRequest) {
     source: { kind: 'mssql', server, fqdn: serverFqdn, database: name },
     steps,
   });
-}
+}, ADMIN_ONLY);

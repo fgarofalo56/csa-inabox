@@ -5,6 +5,7 @@
  */
 import { armCountedFetch } from '@/lib/azure/arm-counted-fetch';
 import { uamiArmCredential } from '@/lib/azure/arm-credential';
+import { isSameOrigin } from '@/lib/util/same-origin-url';
 import { armBase, armScope } from './cloud-endpoints';
 
 export interface SqlHostListing {
@@ -39,7 +40,7 @@ async function listType(subscriptionId: string, type: HostType, token: string): 
   for (let page = 0; url; page += 1) {
     if (page >= MAX_PAGES) return { hosts, incomplete: `the ${type.path} listing was cut short` };
     // A next page is followed only on the ARM host the first page came from.
-    if (new URL(url).origin !== new URL(base).origin) {
+    if (!isSameOrigin(url, base)) {
       return { hosts, incomplete: `the ${type.path} listing continued on another host` };
     }
     const res: Response = await armCountedFetch(url, {

@@ -26,6 +26,7 @@ vi.mock('@/lib/azure/azure-sql-client', async () => {
     listServers: vi.fn(),
     listManagedInstances: vi.fn(),
     createDatabase: vi.fn(),
+    getDatabase: vi.fn(async () => { throw Object.assign(new Error('not found'), { status: 404 }); }),
     executeQueryBatch: vi.fn(),
   };
 });
@@ -71,6 +72,11 @@ vi.mock('@/lib/azure/kv-secrets-client', async () => {
 // owner/workspace access on the `[id]` routes — #2723 moved /connect and /query
 // onto that wrapper, so it must be mocked here too or the wrapper throws (500)
 // / short-circuits 404 before the handler body ever runs.
+vi.mock('@/lib/azure/sql-connection-record', async () => ({
+  ...(await vi.importActual<any>('@/lib/azure/sql-connection-record')),
+  saveSqlBinding: vi.fn(async () => undefined), // a Cosmos write; sql-target-routes.test.ts drives it
+}));
+
 vi.mock('../_lib/item-crud', () => ({
   jerr: (error: string, status = 500) => ({ status, json: async () => ({ ok: false, error }) }),
   updateOwnedItem: vi.fn(),
@@ -257,7 +263,10 @@ describe('POST /azure-sql-database/[id]/create-db', () => {
 // first passes the owner check (`loadOwnedItem`) before the handler body runs.
 describe('POST /azure-sql-database/[id]/connect', () => {
   /** The owner-scoped item `withWorkspaceOwner` resolves for id=i1. */
-  const ownedItem = { id: 'i1', itemType: 'azure-sql-database', state: { mirror: 'kept' } } as any;
+  const ownedItem = {
+    id: 'i1', itemType: 'azure-sql-database',
+    state: { mirror: 'kept', sqlBinding: { connected: [{ host: 'srv.database.windows.net', database: 'db' }] } },
+  } as any;
 
   it('401 without session', async () => {
     (getSession as any).mockReturnValue(null);
@@ -622,7 +631,10 @@ describe('POST /azure-sql-database/[id]/query (multi-result-set shape)', () => {
   /** Owned item bound (by POST /connect) to server 's' / database 'd'. */
   const boundItem = {
     id: 'i1', itemType: 'azure-sql-database',
-    state: { connection: { family: 'azure-sql', server: 's', database: 'd' } },
+    state: {
+      connection: { family: 'azure-sql', server: 's', database: 'd' },
+      sqlBinding: { connected: [{ host: 's.database.windows.net', database: 'd' }] },
+    },
   } as any;
 
   it('401 without session', async () => {

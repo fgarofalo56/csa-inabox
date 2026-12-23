@@ -12,6 +12,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const fake = vi.hoisted(() => {
+  process.env.LOOM_SYNAPSE_WORKSPACE = 'loomsyn'; // the deployment's own host, which the SQL host policy admits
   const requests: Array<{ cancelled: boolean }> = [];
   class FakeRequest {
     cancelled = false;
@@ -47,7 +48,7 @@ vi.mock('@/lib/azure/workspace-credential-factory', () => ({
 
 import { executeQuery, cancelActiveQuery, type SqlCancelKey } from '../synapse-sql-client';
 
-const TARGET = { server: 's', database: 'd', cacheKey: 'registry-test' };
+const TARGET = { server: 'loomsyn.sql.azuresynapse.net', database: 'd', cacheKey: 'registry-test' };
 const KEY: SqlCancelKey = { family: 'warehouse', oid: 'oid-a', itemId: 'wh-1', queryId: 'q-1' };
 
 /** Start a query under `key` and wait until it is registered (in flight). */

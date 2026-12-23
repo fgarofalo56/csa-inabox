@@ -77,7 +77,7 @@ export const POST = withWorkspaceOwner('cdc-connector', async (req: NextRequest,
     // NEVER AFTER A GATED VERDICT. `Gated` means the engine refused BEFORE
     // contacting anything — including the source-type/connection mismatch gate,
     // whose message states that no request was sent to either system. Capture
-    // dials the source itself (captureSql → executeParameterized →
+    // dials the source itself (captureSql → executeParameterizedWithAuth →
     // azure-sql-client, which CONSTRUCTS the hostname from `server`), so running
     // it here would have made that message false on this one path. There is also
     // nothing to fingerprint: a gated Start did not run.

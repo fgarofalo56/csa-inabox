@@ -322,8 +322,11 @@ describe('sqlAuthorizedSubscriptions — the authorization set is NOT the report
 });
 
 describe('admitBoundSqlTarget — Layer 3 for the query/copilot path (blocker 2)', () => {
-  const bound = (server: string, database = 'db') =>
-    ({ state: { connection: { family: 'azure-sql', server, database } } }) as any;
+  const bound = (server: string, database = 'db', recorded = '') =>
+    ({ state: {
+      connection: { family: 'azure-sql', server, database },
+      ...(recorded ? { sqlBinding: { connected: [{ host: `${recorded}.database.windows.net`, database: 'db' }] } } : {}),
+    } }) as any;
 
   // THE CREDENTIAL-EGRESS PATH. `azure-sql-client.getPool` composes
   // `server.includes('.') ? server : `${server}.${suffix}`` and then presents an
@@ -333,12 +336,17 @@ describe('admitBoundSqlTarget — Layer 3 for the query/copilot path (blocker 2)
   //   MUTATION: return the raw `boundConnection(item).server`.
   it('REFUSES a binding that names an arbitrary external host — no token egress', () => {
     const r = admitBoundSqlTarget(bound('attacker.example.com'), undefined, 'sql', { requireDatabase: true });
-    // Reduced to its first DNS label, which is not a routable external host —
-    // the TDS client can then only ever reach `<label>.<sql-suffix>`.
-    expect(r.ok).toBe(true);
-    if (!r.ok) throw new Error('unreachable');
-    expect(r.server).toBe('attacker');
-    expect(String(r.server)).not.toContain('.');
+    // The item has no record of that host. Breaks if the record check is dropped.
+    expect(r).toMatchObject({ ok: false, status: 403, code: 'admin_only' });
+    // With a record, the server is still the first label, never the external host.
+    expect(admitBoundSqlTarget(bound('attacker.example.com', 'db', 'attacker'), undefined, 'sql', { requireDatabase: true }))
+      .toMatchObject({ ok: true, server: 'attacker' });
+  });
+
+  it('REFUSES a binding the item has no record of, or whose record is for another database', () => {
+    expect(admitBoundSqlTarget(bound('srv'), undefined, 'sql')).toMatchObject({ ok: false, code: 'admin_only' });
+    expect(admitBoundSqlTarget(bound('srv', 'other', 'srv'), undefined, 'sql')).toMatchObject({ ok: false, code: 'admin_only' });
+    expect(admitBoundSqlTarget(bound('srv', 'db', 'other'), undefined, 'sql')).toMatchObject({ ok: false, code: 'admin_only' });
   });
 
   it('REFUSES an ARM-id binding in an unauthorized subscription', () => {
@@ -370,7 +378,7 @@ describe('admitBoundSqlTarget — Layer 3 for the query/copilot path (blocker 2)
   });
 
   it('CONTROL: the owner still gets their bound pair', () => {
-    const r = admitBoundSqlTarget(bound('srv'), { server: 'srv', database: 'db' }, 'sql', { requireDatabase: true });
+    const r = admitBoundSqlTarget(bound('srv', 'db', 'srv'), { server: 'srv', database: 'db' }, 'sql', { requireDatabase: true });
     expect(r.ok).toBe(true);
     if (!r.ok) throw new Error('unreachable');
     expect([String(r.server), r.database]).toEqual(['srv', 'db']);

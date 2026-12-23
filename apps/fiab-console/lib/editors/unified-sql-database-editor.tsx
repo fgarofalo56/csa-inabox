@@ -57,6 +57,7 @@ import { AdfRunPicker } from './components/adf-run-picker';
 import { EditorResultsSplit } from './components/editor-results-split';
 import type { BatchQueryResponse } from './components/results-panel';
 import { MonacoTextarea } from '@/lib/components/editor/monaco-textarea';
+import { SqlConnectNotice } from '@/lib/components/sqldb/sql-connect-notice';
 import { registerInlineCompletion } from '@/lib/components/editor/inline-completion';
 import { TsqlMonaco } from '@/lib/editors/components/tsql-monaco';
 import { SqlDbTree } from '@/lib/components/sqldb/sqldb-tree';
@@ -486,9 +487,9 @@ interface FirewallRule { name: string; startIpAddress: string; endIpAddress: str
 // the one copy of the `GET /aad-admin` response shape.
 
 function SqlServerAdminPanel({
-  id, family, server, database, servers,
+  id, itemType, family, server, database, servers,
 }: {
-  id: string; family: Family; server: string; database: string;
+  id: string; itemType: string; family: Family; server: string; database: string;
   servers: { name: string; location: string }[];
 }) {
   const s = useStyles();
@@ -628,6 +629,9 @@ function SqlServerAdminPanel({
           <MessageBarTitle>{family === 'postgres' ? 'Microsoft.DBforPostgreSQL/flexibleServers/firewallRules' : 'Microsoft.Sql/servers/firewallRules'}</MessageBarTitle>
           Inline ARM upsert/delete of server firewall rules. Requires the console UAMI to hold <code>Contributor</code> (or SQL Server Contributor) on the server's resource group; otherwise ARM returns 403 and it surfaces here.
         </MessageBarBody></MessageBar>
+        {family === 'azure-sql' && (
+          <SqlConnectNotice itemType={itemType} itemId={id} server={server} onConnected={loadFirewall} />
+        )}
         {fwError && <MessageBar intent="error"><MessageBarBody><MessageBarTitle>Firewall API error</MessageBarTitle>{fwError}</MessageBarBody></MessageBar>}
         <div className={s.tableWrap}>
           <Table size="small" aria-label="Firewall rules">
@@ -1553,6 +1557,9 @@ export function UnifiedSqlDatabaseEditor({ item, id }: { item: FabricItemType; i
           )}
           {dbError && <MessageBar intent="warning"><MessageBarBody><MessageBarTitle>Databases not reachable</MessageBarTitle>{dbError}</MessageBarBody></MessageBar>}
           {bindMsg && <Caption1>{bindMsg}</Caption1>}
+          {family === 'azure-sql' && database && (
+            <SqlConnectNotice itemType={item.slug} itemId={id} server={server} database={database} onConnected={bindConnection} />
+          )}
           {serverFqdn && (
             <Caption1>
               FQDN: <code>{serverFqdn}</code>
@@ -1964,6 +1971,7 @@ export function UnifiedSqlDatabaseEditor({ item, id }: { item: FabricItemType; i
                       SQL server/database via the new server/database override. */}
                   <div className={s.treeWrap}>
                     <SqlDbTree
+                      itemType={item.slug}
                       // No Fabric workspace here — the explicit server/database
                       // override drives resolution, so workspaceId is unused.
                       workspaceId=""
@@ -2000,7 +2008,7 @@ export function UnifiedSqlDatabaseEditor({ item, id }: { item: FabricItemType; i
 
           {/* ---------------- Server admin (firewall / Entra / geo-replication) ---------------- */}
           {tab === 'admin' && (
-            <SqlServerAdminPanel
+            <SqlServerAdminPanel itemType={item.slug}
               id={id}
               family={family}
               server={server}

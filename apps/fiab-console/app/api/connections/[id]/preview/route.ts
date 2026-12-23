@@ -30,6 +30,7 @@ import {
 } from '@/lib/azure/report-model-resolver';
 import { ownStoreResponse } from '@/lib/api/loom-own-store-response';
 import { withSession } from '@/lib/api/route-toolkit';
+import { sqlPolicyResponse } from '@/lib/api/sql-refusal';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -150,6 +151,7 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
     const out = await resolved.executor.preview(limit);
     return NextResponse.json({ ok: true, columns: out.columns, rows: out.rows, truncated: out.truncated });
   } catch (e: any) {
+    const refused = sqlPolicyResponse(e); if (refused) return refused;
     return NextResponse.json({ ok: false, error: e?.message || String(e), status: 502 }, { status: 502 });
   }
 });

@@ -10,8 +10,9 @@
  *
  * Azure-native; no Microsoft Fabric dependency.
  */
-import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { NextResponse } from 'next/server';
+import { withWorkspaceOwner } from '@/lib/api/route-toolkit';
+import { denyItemSqlTarget } from '@/lib/api/sql-refusal';
 import { executeQuery as executeAzureSql } from '@/lib/azure/azure-sql-client';
 import { executeQuery as executeSynapse, type SynapseTarget } from '@/lib/azure/synapse-sql-client';
 import type { RdlDataSourceType, RdlFieldType } from '@/lib/azure/paginated-report-client';
@@ -29,10 +30,8 @@ function inferType(v: unknown): RdlFieldType {
   return 'String';
 }
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-
+// The caller writes the SQL, so this takes write access to the report.
+export const POST = withWorkspaceOwner('paginated-report', async (req, { session, item }) => {
   let body: { dataSource?: { type?: RdlDataSourceType; server?: string; database?: string }; query?: string };
   try { body = await req.json(); } catch { return NextResponse.json({ ok: false, error: 'invalid json body' }, { status: 400 }); }
 
@@ -42,6 +41,10 @@ export async function POST(req: NextRequest) {
   if (!query) return NextResponse.json({ ok: false, error: 'query required' }, { status: 400 });
   if (!ds.server || !ds.database) {
     return NextResponse.json({ ok: false, error: 'dataSource server and database are required to preview' }, { status: 400 });
+  }
+  if (ds.type === 'AzureSQL' || ds.type === 'Synapse') {
+    const denied = denyItemSqlTarget(session, item, ds.server, ds.database);
+    if (denied) return denied;
   }
 
   try {
@@ -78,4 +81,4 @@ export async function POST(req: NextRequest) {
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: e?.status || 502 });
   }
-}
+});

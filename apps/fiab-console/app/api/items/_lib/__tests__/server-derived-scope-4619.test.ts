@@ -296,7 +296,7 @@ describe('#4619 — updateOwnedItem refuses a rewritten server-derived scope', (
     // make the loop below assert nothing while still passing.
     expect(SERVER_DERIVED_SCOPE_KEYS).toEqual([
       'provisioning', 'storageAccount', 'lakehouseRoot', 'adlsContainer', 'ownedContainers', 'adxCreatedDatabases',
-      'followerAttach', 'healthTenant', 'lakebase',
+      'followerAttach', 'healthTenant', 'lakebase', 'sqlBinding',
     ]);
 
     for (const key of SERVER_DERIVED_SCOPE_KEYS) {

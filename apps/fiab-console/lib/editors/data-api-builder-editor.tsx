@@ -50,9 +50,11 @@ import {
 } from '@fluentui/react-icons';
 import { ItemEditorChrome } from './item-editor-chrome';
 import { EmptyState } from '@/lib/components/empty-state';
+import { SqlConnectNotice } from '@/lib/components/sqldb/sql-connect-notice';
 import type { FabricItemType } from '@/lib/catalog/fabric-item-types';
 import type { RibbonTab } from '@/lib/components/ribbon';
 import { useRegisterRibbonCommands } from '@/lib/components/shared/ribbon-commands';
+import { withServerReason } from '@/lib/components/ai-search/server-reason';
 import type {
   DabConfig, DabEntity, DabDatabaseType, DabSourceType, DabAction,
   DabPermission, DabRelationship, DabHostMode, DabAuthProvider, DabField,
@@ -395,9 +397,9 @@ function DabBuilder({ item, id }: { item: FabricItemType; id: string }) {
             </MessageBarBody></MessageBar>
           )}
 
-          {stage === 'source' && <SourceStage cfg={cfg} mutate={mutate} />}
+          {stage === 'source' && <SourceStage itemId={id} cfg={cfg} mutate={mutate} />}
           {stage === 'entities' && (
-            <EntitiesStage cfg={cfg} mutate={mutate} activeEntity={activeEntity} setActiveEntity={setActiveEntity} />
+            <EntitiesStage itemId={id} cfg={cfg} mutate={mutate} activeEntity={activeEntity} setActiveEntity={setActiveEntity} />
           )}
           {stage === 'runtime' && <RuntimeStage cfg={cfg} mutate={mutate} />}
           {stage === 'preview' && <PreviewStage cfg={cfg} id={id} mutate={mutate} />}
@@ -412,7 +414,7 @@ function DabBuilder({ item, id }: { item: FabricItemType; id: string }) {
 
 interface ServerSrc { server: string; fqdn?: string; databases: { name: string }[]; synapseRole?: DabSynapseRole; note?: string }
 
-function SourceStage({ cfg, mutate }: { cfg: DabConfig; mutate: (fn: (c: DabConfig) => DabConfig) => void }) {
+function SourceStage({ itemId, cfg, mutate }: { itemId: string; cfg: DabConfig; mutate: (fn: (c: DabConfig) => DabConfig) => void }) {
   const s = useStyles();
   const [sources, setSources] = useState<ServerSrc[] | null>(null);
   const [gate, setGate] = useState<{ missing: string; error: string } | null>(null);
@@ -555,7 +557,7 @@ function SourceStage({ cfg, mutate }: { cfg: DabConfig; mutate: (fn: (c: DabConf
       )}
       {selServer?.note && <Caption1>{selServer.note}</Caption1>}
 
-      {showDeploy && <DeploySourcePanel cfg={cfg} mutate={mutate} onClose={() => setShowDeploy(false)} onDeployed={loadSources} />}
+      {showDeploy && <DeploySourcePanel itemId={itemId} cfg={cfg} mutate={mutate} onClose={() => setShowDeploy(false)} onDeployed={loadSources} />}
 
       {/* Manual entry — always available so the surface renders even when gated. */}
       {uiKind !== 'databricks' && (
@@ -589,8 +591,8 @@ function SourceStage({ cfg, mutate }: { cfg: DabConfig; mutate: (fn: (c: DabConf
 
 interface DeployStep { step: string; state: 'done' | 'gated' | 'error' | 'skipped'; detail: string; gate?: { missing: string } }
 
-function DeploySourcePanel({ cfg, mutate, onClose, onDeployed }: {
-  cfg: DabConfig; mutate: (fn: (c: DabConfig) => DabConfig) => void; onClose: () => void; onDeployed: () => void;
+function DeploySourcePanel({ itemId, cfg, mutate, onClose, onDeployed }: {
+  itemId: string; cfg: DabConfig; mutate: (fn: (c: DabConfig) => DabConfig) => void; onClose: () => void; onDeployed: () => void;
 }) {
   const s = useStyles();
   const [target, setTarget] = useState<'sql' | 'postgresql' | 'cosmos'>('sql');
@@ -613,9 +615,9 @@ function DeploySourcePanel({ cfg, mutate, onClose, onDeployed }: {
     try {
       const r = await clientFetch('/api/dab/deploy-source', {
         method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ target, name: name.trim(), adminGroupSid: adminGroupSid.trim() || undefined, registerPurview, registerUnityCatalog: registerUc }),
-      });
-      const j = await r.json();
+        body: JSON.stringify({ itemId, target, name: name.trim(), adminGroupSid: adminGroupSid.trim() || undefined, registerPurview, registerUnityCatalog: registerUc }),
+      }, 170_000);
+      const j = withServerReason(await r.json());
       setResult(j);
       if (j.ok && j.source) {
         // Register the freshly-deployed source so it's usable as a DAB source.
@@ -624,8 +626,9 @@ function DeploySourcePanel({ cfg, mutate, onClose, onDeployed }: {
       }
     } catch (e: any) { setResult({ ok: false, error: e?.message || String(e) }); }
     finally { setBusy(false); }
-  }, [target, name, adminGroupSid, registerPurview, registerUc, mutate, onDeployed]);
+  }, [itemId, target, name, adminGroupSid, registerPurview, registerUc, mutate, onDeployed]);
 
+  const adminOnly = caps?.code === 'admin_only' ? (caps.reason || caps.error) : null;
   const sqlGate = caps?.capabilities?.sql?.gate;
   const purviewConfigured = caps?.registration?.purview?.configured;
   const ucConfigured = caps?.registration?.unityCatalog?.configured;
@@ -654,7 +657,13 @@ function DeploySourcePanel({ cfg, mutate, onClose, onDeployed }: {
           <Input value={name} onChange={(_, d) => setName(d.value)} placeholder="myapidb" />
         </div>
       </div>
-      {target === 'sql' && (
+      {adminOnly && (
+        <MessageBar intent="warning"><MessageBarBody>
+          <MessageBarTitle>Tenant admin needed</MessageBarTitle>
+          {adminOnly}
+        </MessageBarBody></MessageBar>
+      )}
+      {target === 'sql' && !adminOnly && (
         <>
           {sqlGate && (
             <MessageBar intent="warning"><MessageBarBody>
@@ -665,7 +674,10 @@ function DeploySourcePanel({ cfg, mutate, onClose, onDeployed }: {
           <div className={s.field}>
             <Label>Optional admin group object id (Entra group to grant SQL admin)</Label>
             <Input value={adminGroupSid} onChange={(_, d) => setAdminGroupSid(d.value)} placeholder="00000000-0000-0000-0000-000000000000" />
-            <Caption1>Leave blank to grant the deploying user ({caps?.deployer?.upn || 'you'}) as the server Entra admin.</Caption1>
+            <Caption1>
+              Applied only when the server has no Entra admin yet; Loom never replaces an existing one. Leave blank to
+              use the deploying user ({caps?.deployer?.upn || 'you'}) in that case.
+            </Caption1>
           </div>
           <div className={s.pillRow}>
             <Checkbox label={`Register in Purview${purviewConfigured ? '' : ' (gated — not configured)'}`} checked={registerPurview} onChange={(_, d) => setRegisterPurview(d.checked === true)} />
@@ -674,7 +686,7 @@ function DeploySourcePanel({ cfg, mutate, onClose, onDeployed }: {
         </>
       )}
       <div className={s.row}>
-        <Button appearance="primary" icon={<CloudAdd20Regular />} onClick={deploy} disabled={busy || !name.trim()}>
+        <Button appearance="primary" icon={<CloudAdd20Regular />} onClick={deploy} disabled={busy || !name.trim() || !!adminOnly}>
           {busy ? 'Deploying…' : 'Deploy & register'}
         </Button>
         {busy && <Spinner size="tiny" />}
@@ -718,8 +730,8 @@ interface SchemaObjs {
   procedures: { objectId: number; schema: string; name: string }[];
 }
 
-function EntitiesStage({ cfg, mutate, activeEntity, setActiveEntity }: {
-  cfg: DabConfig; mutate: (fn: (c: DabConfig) => DabConfig) => void;
+function EntitiesStage({ itemId, cfg, mutate, activeEntity, setActiveEntity }: {
+  itemId: string; cfg: DabConfig; mutate: (fn: (c: DabConfig) => DabConfig) => void;
   activeEntity: string | null; setActiveEntity: (n: string | null) => void;
 }) {
   const s = useStyles();
@@ -741,7 +753,7 @@ function EntitiesStage({ cfg, mutate, activeEntity, setActiveEntity }: {
     }
     setLoading(true); setSchemaGate(null);
     try {
-      const r = await clientFetch(`/api/dab/sources/${k}/schema?server=${encodeURIComponent(cfg.sourceRef.server)}&database=${encodeURIComponent(cfg.sourceRef.database)}`);
+      const r = await clientFetch(`/api/dab/sources/${k}/schema?itemId=${encodeURIComponent(itemId)}&server=${encodeURIComponent(cfg.sourceRef.server)}&database=${encodeURIComponent(cfg.sourceRef.database)}`);
       const j = await r.json();
       if (!j.ok) setSchemaGate({ error: j.error || `HTTP ${r.status}`, missing: j.gate?.missing, remediation: j.gate?.remediation });
       else setSchema({ tables: j.tables, views: j.views, procedures: j.procedures });
@@ -780,6 +792,10 @@ function EntitiesStage({ cfg, mutate, activeEntity, setActiveEntity }: {
         <Caption1>{cfg.entities.length} entit{cfg.entities.length === 1 ? 'y' : 'ies'} defined</Caption1>
       </div>
 
+      {(cfg.sourceRef.kind === 'mssql' || cfg.sourceRef.kind === 'dwsql') && cfg.sourceRef.database && (
+        <SqlConnectNotice itemType="data-api-builder" itemId={itemId} server={cfg.sourceRef.server}
+          database={cfg.sourceRef.database} onConnected={loadSchema} />
+      )}
       {schemaGate && (
         <MessageBar intent="warning"><MessageBarBody>
           <MessageBarTitle>Schema not introspected</MessageBarTitle>
@@ -838,7 +854,7 @@ function EntitiesStage({ cfg, mutate, activeEntity, setActiveEntity }: {
                     onClick={() => setEntityTab(t)}>{t}</Button>
                 ))}
               </div>
-              <EntityDetail cfg={cfg} entity={active} tab={entityTab} mutate={mutate} />
+              <EntityDetail itemId={itemId} cfg={cfg} entity={active} tab={entityTab} mutate={mutate} />
             </>
           )}
         </div>
@@ -872,8 +888,8 @@ function SchemaPickerGroup({ label, objs, onAdd, existing }: {
   );
 }
 
-function EntityDetail({ cfg, entity, tab, mutate }: {
-  cfg: DabConfig; entity: DabEntity; tab: EntityTab; mutate: (fn: (c: DabConfig) => DabConfig) => void;
+function EntityDetail({ itemId, cfg, entity, tab, mutate }: {
+  itemId: string; cfg: DabConfig; entity: DabEntity; tab: EntityTab; mutate: (fn: (c: DabConfig) => DabConfig) => void;
 }) {
   const s = useStyles();
   const [cols, setCols] = useState<{ name: string; dataType: string; isPrimaryKey: boolean }[] | null>(null);
@@ -886,7 +902,7 @@ function EntityDetail({ cfg, entity, tab, mutate }: {
     // Resolve objectId via schema endpoint is costly; instead re-introspect columns by object name match.
     (async () => {
       try {
-        const sr = await clientFetch(`/api/dab/sources/${k}/schema?server=${encodeURIComponent(cfg.sourceRef.server!)}&database=${encodeURIComponent(cfg.sourceRef.database!)}`);
+        const sr = await clientFetch(`/api/dab/sources/${k}/schema?itemId=${encodeURIComponent(itemId)}&server=${encodeURIComponent(cfg.sourceRef.server!)}&database=${encodeURIComponent(cfg.sourceRef.database!)}`);
         const sj = await sr.json();
         if (!sj.ok) return;
         const all = [...(sj.tables || []), ...(sj.views || [])];
@@ -894,7 +910,7 @@ function EntityDetail({ cfg, entity, tab, mutate }: {
         const [schemaName, objName] = obj.split('.');
         const match = all.find((o: any) => o.schema === schemaName && o.name === objName);
         if (!match) return;
-        const cr = await clientFetch(`/api/dab/sources/${k}/columns?server=${encodeURIComponent(cfg.sourceRef.server!)}&database=${encodeURIComponent(cfg.sourceRef.database!)}&objectId=${match.objectId}`);
+        const cr = await clientFetch(`/api/dab/sources/${k}/columns?itemId=${encodeURIComponent(itemId)}&server=${encodeURIComponent(cfg.sourceRef.server!)}&database=${encodeURIComponent(cfg.sourceRef.database!)}&objectId=${match.objectId}`);
         const cj = await cr.json();
         if (cj.ok) setCols(cj.columns);
       } catch { /* non-fatal */ }

@@ -24,7 +24,7 @@ vi.mock('@/lib/auth/session', () => ({ getSession: () => getSessionMock() }));
 // without Cosmos; the default item is bound to server 's' / database 'd'.
 const OWNED_ITEM = {
   id: 'item1', workspaceId: 'ws1', itemType: 'azure-sql-database',
-  displayName: 'Mine', state: { connection: { family: 'azure-sql', server: 's', database: 'd' } },
+  displayName: 'Mine', state: { connection: { family: 'azure-sql', server: 's', database: 'd' }, sqlBinding: { connected: [{ host: 's.database.windows.net', database: 'd' }] } },
 } as any;
 const loadOwnedItemMock = vi.fn(async () => OWNED_ITEM);
 vi.mock('@/app/api/items/_lib/item-crud', () => ({
@@ -270,7 +270,7 @@ describe('POST /api/items/azure-sql-database/[id]/copilot — authority binding 
     // server that HAPPENS to share the first DNS label so it is not a mismatch —
     // the read must still target the bound coordinates, not the body's.
     loadOwnedItemMock.mockResolvedValueOnce({
-      ...OWNED_ITEM, state: { connection: { server: 'bound-srv', database: 'bound-db' } },
+      ...OWNED_ITEM, state: { connection: { server: 'bound-srv', database: 'bound-db' }, sqlBinding: { connected: [{ host: 'bound-srv.database.windows.net', database: 'bound-db' }] } },
     });
     stubAoaiStream(['ok']);
     const { POST } = await import('@/app/api/items/azure-sql-database/[id]/copilot/route');

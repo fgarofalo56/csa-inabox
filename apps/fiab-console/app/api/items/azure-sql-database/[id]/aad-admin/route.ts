@@ -28,6 +28,9 @@ import {
   AzureSqlError,
 } from '@/lib/azure/azure-sql-client';
 import { withBoundSqlServer } from '@/app/api/items/_lib/sql-server-scope';
+import { apiError } from '@/lib/api/respond';
+import { requireTenantAdmin } from '@/lib/auth/feature-gate';
+import { hostsPlatformDatabase, PLATFORM_DATABASE_REFUSAL } from '@/lib/azure/sql-host-policy';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -38,7 +41,7 @@ function handleErr(e: any) {
 }
 
 export const GET = withBoundSqlServer(
-  { provider: 'sql', allowReadRoles: true },
+  { provider: 'sql', allowReadRoles: true, serverScope: true },
   async (_req, { server }) => {
     try {
       const admin = await getAadAdmin(server);
@@ -48,8 +51,13 @@ export const GET = withBoundSqlServer(
 );
 
 export const PUT = withBoundSqlServer(
-  { provider: 'sql' },
-  async (_req, { server, body }) => {
+  { provider: 'sql', serverScope: true },
+  async (_req, { session, server, body }) => {
+    const denied = requireTenantAdmin(session, {
+      reason: 'The Entra admin controls every database on the server, so changing it needs a tenant admin.',
+    });
+    if (denied) return denied;
+    if (hostsPlatformDatabase(server)) return apiError(PLATFORM_DATABASE_REFUSAL, 403, { code: 'platform_database' });
     const { login, sid, tenantId } = body || {};
     if (!login || !sid) {
       return NextResponse.json({ ok: false, error: 'login (UPN/group), sid (object id) required' }, { status: 400 });

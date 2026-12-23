@@ -1,6 +1,6 @@
 /**
  * POST /api/items/mirrored-database/verify
- *   body: { sourceType, server, database }
+ *   body: { workspaceId, sourceType, server, database }
  *   → { ok, verified, detail }  — pre-create reachability check for the mirror
  *     wizard's Verify step.
  *
@@ -10,10 +10,14 @@
  * catalog. Sources that need their own credential (Postgres/Cosmos/Snowflake/
  * open-mirroring) return an honest 'validated on first sync' note rather than a
  * fake success (no-vaporware).
+ *
+ * It runs before the mirror exists, so it takes the workspace the mirror will
+ * be created in, which the caller must be able to edit.
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth/session';
 import { listSchemas, sqlConfigGate } from '@/lib/azure/sql-objects-client';
+import { denyWorkspaceEdit, sqlPolicyResponse } from '@/lib/api/sql-refusal';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -33,6 +37,8 @@ export async function POST(req: NextRequest) {
   }
 
   if (SQL_FAMILY.has(sourceType)) {
+    const denied = await denyWorkspaceEdit(s, body?.workspaceId);
+    if (denied) return denied;
     const gate = sqlConfigGate(server);
     if (gate) return NextResponse.json({ ok: false, verified: false, error: `Not configured: ${gate.missing}` }, { status: 200 });
     try {
@@ -42,6 +48,8 @@ export async function POST(req: NextRequest) {
         detail: `Reachable — ${schemas.length} schema(s) visible on ${server}/${database}. The Console identity can read the catalog; mirroring can enumerate tables.`,
       });
     } catch (e: any) {
+      const refused = sqlPolicyResponse(e);
+      if (refused) return refused;
       return NextResponse.json({
         ok: false, verified: false,
         error: e?.message || String(e),
