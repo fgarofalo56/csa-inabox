@@ -48,13 +48,29 @@ export const JSON_KEY_RULE = new RegExp(
   'gi',
 );
 
-// HAPI/Spring exception lines echo request content in the message ("Invalid attribute value
-// "X""). The class and the HAPI-NNNN code are kept (they are what an operator needs); the
-// rest of the message is dropped.
+// HAPI, Hibernate and PostgreSQL echo request content in error text. Each rule keeps what an operator
+// needs (exception class, HAPI-NNNN code, SQL verb and table) and drops the REST of the line: there is no
+// list of phrases, so a new message wording is redacted too.
 // Group 1 = prefix through the exception class, group 2 = the optional HAPI code.
 export const REST_FAILURE_RULE = /(Failure during REST processing:\s*\S+:)\s*(?:(HAPI-\d+:)\s*)?.*$/;
-export const HAPI_ECHO_RULE =
-  /(HAPI-\d+:)(?=.*(?:Failed to parse|Invalid (?:attribute|element|content)|Unknown \w+ code|Unrecognized))\s*.*$/;
+// Any package-qualified exception or error class followed by a message, wherever it sits on the line
+// ("Exception thrown by interceptor ...: x.y.UnprocessableEntityException: HAPI-0330: <value>", stack
+// heads, "Caused by:").
+export const EXCEPTION_MESSAGE_RULE =
+  /(\b(?:[a-z][A-Za-z0-9_]*\.)+[A-Z][A-Za-z0-9_$]*(?:Exception|Error):)\s*(?:(HAPI-\d+:)\s*)?.*$/;
+// A HAPI code with a message and no exception class in front of it.
+export const HAPI_ECHO_RULE = /(HAPI-\d+:)\s*.*$/;
+// Hibernate logs a failed batch with every bound value, the resource JSON included.
+export const SQL_BATCH_RULE = /(Batch entry \d+(?: (?:insert into|update|delete from) [A-Za-z0-9_.]+)?).*$/;
+// PostgreSQL error text ("Detail: Key (fhir_id)=(<id>) already exists", "ERROR: invalid input ... <value>").
+export const DB_ERROR_RULE = /(\b(?:Detail|Hint|Where): |(?:jdbc\.error|SqlExceptionHelper)\s*: ERROR: ).*$/;
+export const REDACTED_SQL = '[REDACTED-SQL]';
+
+// The STREAM uses these: after a redacted message, a line that is none of these is the rest of a
+// multi-line message (a value can carry a newline) and is withheld.
+export const RECORD_START = /^(?:\d{4}-\d\d-\d\d[T ]\d\d:\d\d|\[otel\.javaagent )/;
+export const STACK_LINE =
+  /^\s+at [\w$.\/<>-]+\([^()]*\)|^\s+\.\.\. \d+ (?:more|common frames omitted)\s*$|^\s*(?:Caused by|Suppressed): |^(?:[a-z][A-Za-z0-9_]*\.)+[A-Z][A-Za-z0-9_$]*(?:Exception|Error)\b|^\s*(?:Detail|Hint|Where): /;
 
 // Value-shaped identifiers.
 export const SHAPE_RULES = [

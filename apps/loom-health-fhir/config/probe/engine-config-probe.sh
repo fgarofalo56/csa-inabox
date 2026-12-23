@@ -24,6 +24,12 @@
 #                                   it); $BASE/Patient search 200; create 201 with a Location at the bare base (no
 #                                   /DEFAULT); read back 200; a site-a Patient is 404 at the bare base and 200 at site-a,
 #                                   and the bare-base Patient is 404 at site-a (DEFAULT is a distinct partition)
+#   C12 outbox (ADR-007 A1)         listed by class name: taken from the Spring context; create/update/delete each write one
+#                                   row in the resource version's own transaction (same xmin); a refused insert rolls the
+#                                   resource back. Fails on a reflectively built interceptor (500 on every write).
+#   C13 named URLs are not fetched  writes and $validate naming a canary URL (profile, extension, system, XML
+#                                   schemaLocation, DTD) open no connection to it; a control from the engine's own
+#                                   network namespace is recorded on 80 and 443.
 # Controls (each makes a check able to fail): C3b, C4b, C5b, C6-control (50 unconditional creates -> 50),
 # C7-fixture (history really has 40 versions), C7-control (counter sees 35 extra reads), C9-control (file default 20).
 # KNOWN BLIND ARM: conditional_create_duplicate_identifiers_enabled=true does NOT turn C6 red (measured in a
@@ -35,7 +41,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CONF="${LHDS_PROBE_CONFIG_DIR:-$(cd "$HERE/.." && pwd)}"
 IMAGE="${LHDS_HAPI_IMAGE:-hapiproject/hapi@sha256:08afec00897a5813b165ff2e8b03ca075986493518bd7a279b9f7c0b89de152f}"
 PORT="${LHDS_PROBE_PORT:-18931}"
-NET=lhdsprobe; PG=lhds-pg; HAPI=lhds-hapi
+NET=${LHDS_PROBE_PREFIX:-lhds}probe; PG=${LHDS_PROBE_PREFIX:-lhds}-pg; HAPI=${LHDS_PROBE_PREFIX:-lhds}-hapi
 BASE="http://127.0.0.1:$PORT/fhir"
 BOUND="${LHDS_HISTORY_STATEMENT_BOUND:-10}"
 FAILS=0
@@ -47,7 +53,7 @@ fail() { echo "FAIL $1"; FAILS=$((FAILS + 1)); }
 # and a transport failure prints 000, which no check accepts.
 code() { curl -s -o /dev/null -w '%{http_code}' "$@" || true; }
 
-cleanup() { docker rm -f "$HAPI" "$PG" >/dev/null 2>&1 || true; docker network rm "$NET" >/dev/null 2>&1 || true; }
+cleanup() { docker rm -f "$HAPI" "$PG" "${LHDS_PROBE_PREFIX:-lhds}-canary" >/dev/null 2>&1 || true; docker network rm "$NET" >/dev/null 2>&1 || true; }
 if [ "${LHDS_PROBE_KEEP:-}" != yes ]; then trap cleanup EXIT; fi
 cleanup
 docker network create "$NET" >/dev/null
@@ -223,6 +229,60 @@ case "$EXITED" in "false "[1-9]*) pass "C10e a conflicting desired partition sto
 if grep -q 'partitions.conflict' <<<"$(docker logs "$HAPI" 2>&1)"; then pass "C10f named log line partitions.conflict"; else fail "C10f no partitions.conflict line in the engine log"; fi
 ROWS2=$(psql_as 'SELECT part_id || chr(58) || part_name FROM hfj_partition ORDER BY part_id' | tr '\n' ' ')
 [ "$ROWS2" = "$ROWS" ] && pass "C10g the conflict changed nothing (no rename, no delete)" || fail "C10g rows changed after the conflict: [$ROWS2] vs [$ROWS]"
+
+# C12 (W2-4, ADR-007 A1): the outbox interceptor, listed by class name in the REAL starter. The control plane does not
+# list it; this enables it here only.
+OUTBOX=ai.loom.health.fhir.outbox.LoomOutboxInterceptor
+start_hapi -v "$PLUGIN_JAR:/app/extra-classes/loom-health-fhir-plugin.jar:ro" -e HAPI_FHIR_CUSTOM_INTERCEPTOR_CLASSES="$OUTBOX" -e LOOM_HEALTH_TENANT=probe-tenant
+sql() { docker exec "$PG" psql -X -At -U postgres -d lhds_probe -c "$1" 2>&1 || true; }
+if grep -q "registering custom interceptor as bean: $OUTBOX" <<<"$(docker logs "$HAPI" 2>&1)"; then pass "C12a the starter took the outbox interceptor from the Spring context"; else fail "C12a no 'as bean' line: the starter built the class itself, so it has no writer"; fi
+c=$(code -X PUT -H "$JSON" "$A/Patient/ob-1" -d '{"resourceType":"Patient","id":"ob-1","name":[{"family":"One"}]}')
+[ "$c" = 201 ] && pass "C12b create with the outbox enabled -> 201" || fail "C12b create returned $c, expected 201 (500 = outbox writer is not configured)"
+code -X PUT -H "$JSON" "$A/Patient/ob-1" -d '{"resourceType":"Patient","id":"ob-1","name":[{"family":"Two"}]}' >/dev/null
+code -X DELETE "$A/Patient/ob-1" >/dev/null
+# Same PostgreSQL xmin = written by the same database transaction. A row written on its own connection gets another xmin.
+SAME=$(sql "SELECT string_agg(o.op || ':' || o.version_id || ':' || (o.xmin::text = v.xmin::text), ',' ORDER BY o.seq) FROM loom_outbox o JOIN hfj_resource r ON r.fhir_id = o.id AND r.res_type = o.resource_type JOIN hfj_res_ver v ON v.res_id = r.res_id AND v.res_ver::text = o.version_id WHERE o.id = 'ob-1'")
+[ "$SAME" = "create:1:true,update:2:true,delete:3:true" ] && pass "C12c one row per write, each in the resource version's own transaction" || fail "C12c rows were [$SAME], expected create:1:true,update:2:true,delete:3:true"
+sql "ALTER TABLE loom_outbox ADD CONSTRAINT probe_block CHECK (id <> 'ob-blocked') NOT VALID" >/dev/null
+c=$(code -X PUT -H "$JSON" "$A/Patient/ob-blocked" -d '{"resourceType":"Patient","id":"ob-blocked"}')
+c2=$(code "$A/Patient/ob-blocked")
+{ [ "$c" = 500 ] && [ "$c2" = 404 ]; } && pass "C12d a refused outbox insert rolls the resource write back (500, then 404)" || fail "C12d blocked insert returned $c and the read $c2, expected 500 then 404 (the resource committed without its row)"
+sql "ALTER TABLE loom_outbox DROP CONSTRAINT probe_block" >/dev/null
+
+# C13: a tenant write that NAMES a URL must not make the server connect to it. Engine as the file policy configures it.
+CANARY=${LHDS_PROBE_PREFIX:-lhds}-canary
+start_hapi
+docker rm -f "$CANARY" >/dev/null 2>&1 || true
+docker run -d --name "$CANARY" --network "$NET" python:3.12-alpine python -u -c "$(cat "$HERE/canary.py")" >/dev/null
+for _ in $(seq 1 30); do grep -q LISTENING <<<"$(docker logs "$CANARY" 2>&1)" && break; sleep 1; done
+U="http://$CANARY"
+p() { code -X POST -H "$JSON" "$A/$1" -d "$2"; }
+XML='Content-Type: application/fhir+xml'
+STATUSES="$(p Patient '{"resourceType":"Patient","meta":{"profile":["'"$U"'/c-profile"]}}')"
+STATUSES="$STATUSES $(p Patient '{"resourceType":"Patient","meta":{"profile":["https://'"$CANARY"'/c-profile-tls"]}}')"
+STATUSES="$STATUSES $(p 'Patient/$validate' '{"resourceType":"Patient","meta":{"profile":["'"$U"'/c-validate"]}}')"
+STATUSES="$STATUSES $(p "Patient/\$validate?profile=$U/c-validate-param" '{"resourceType":"Patient"}')"
+STATUSES="$STATUSES $(p Patient '{"resourceType":"Patient","extension":[{"url":"'"$U"'/c-extension","valueString":"x"}]}')"
+STATUSES="$STATUSES $(p Observation '{"resourceType":"Observation","status":"final","code":{"coding":[{"system":"'"$U"'/c-system","code":"1"}]}}')"
+STATUSES="$STATUSES $(p QuestionnaireResponse '{"resourceType":"QuestionnaireResponse","status":"completed","questionnaire":"'"$U"'/c-questionnaire"}')"
+STATUSES="$STATUSES $(p DocumentReference '{"resourceType":"DocumentReference","status":"current","content":[{"attachment":{"url":"'"$U"'/c-attachment"}}]}')"
+STATUSES="$STATUSES $(p StructureDefinition '{"resourceType":"StructureDefinition","url":"urn:x:sd","name":"Sd","status":"active","kind":"resource","abstract":false,"type":"Patient","derivation":"constraint","baseDefinition":"'"$U"'/c-base","differential":{"element":[{"id":"Patient","path":"Patient"}]}}')"
+STATUSES="$STATUSES $(p ValueSet '{"resourceType":"ValueSet","url":"urn:x:vs","status":"active","compose":{"include":[{"valueSet":["'"$U"'/c-vs"]}]}}')"
+STATUSES="$STATUSES $(code "$A/ValueSet/\$expand?url=$U/c-expand")"
+STATUSES="$STATUSES $(code -X POST -H "$XML" "$A/Patient" -d '<Patient xmlns="http://hl7.org/fhir" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://hl7.org/fhir '"$U"'/c-schema.xsd"/>')"
+STATUSES="$STATUSES $(code -X POST -H "$XML" "$A/Patient" -d '<?xml version="1.0"?><!DOCTYPE Patient SYSTEM "'"$U"'/c-dtd" [<!ENTITY e SYSTEM "'"$U"'/c-entity">]><Patient xmlns="http://hl7.org/fhir"><id value="&e;"/></Patient>')"
+echo "INFO C13 statuses: $STATUSES"
+# Every payload must have been answered, or "no connection" would be true of a request that never arrived.
+case " $STATUSES " in *" 000 "*) fail "C13a a payload got no HTTP answer";; *) pass "C13a all 13 URL-carrying requests were answered";; esac
+sleep 10
+HITS=$(docker logs "$CANARY" 2>&1 | grep -c '^HIT ' || true)
+[ "$HITS" = 0 ] && pass "C13b the engine opened no connection to any named URL (ports 80 and 443)" || { fail "C13b the canary saw $HITS connection(s)"; docker logs "$CANARY" 2>&1 | grep '^HIT ' | head -20; }
+# Control: from the engine's own network namespace the same name is reachable on both ports and both are recorded.
+docker run --rm --network "container:$HAPI" python:3.12-alpine python -c 'import socket,sys
+for port in (80,443):
+    s=socket.create_connection((sys.argv[1],port),5); s.sendall(b"GET /c-control HTTP/1.1\r\n\r\n"); s.recv(64); s.close()' "$CANARY" >/dev/null 2>&1 || true
+HITS2=$(docker logs "$CANARY" 2>&1 | grep -c '^HIT ' || true)
+[ "$HITS2" = 2 ] && pass "C13-control a connection from the engine's network namespace is recorded on 80 and on 443" || fail "C13-control the canary recorded ${HITS2} of 2 control connections: C13b could not have seen a call"
 
 echo "RESULT failures=$FAILS"
 [ "$FAILS" = 0 ]

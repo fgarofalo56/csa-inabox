@@ -22,7 +22,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   scrubLine, scrubQueryText, scrubAttributes, scrubMetricLabels, scrubOtlp,
-  createScrubTransform, MAX_LINE_BYTES, OVERLONG_MARKER, ERROR_MARKER,
+  createScrubTransform, MAX_LINE_BYTES, OVERLONG_MARKER, ERROR_MARKER, CONTINUATION_MARKER,
 } from '../../apps/loom-health-scrubber/src/scrub.mjs';
 import { SENTINEL, captureHapi } from '../../apps/loom-health-scrubber/scripts/capture-hapi.mjs';
 
@@ -208,6 +208,46 @@ test('line: SSN, e-mail, MRN, DOB and DICOM patient tags', () => {
   assert.equal(scrubLine('SeriesDescription=Chest CT'), 'SeriesDescription=Chest CT', 'non-PHI DICOM keywords must be left alone');
 });
 
+// ---- 2b. error shapes of the 9.0.0 engine (validation on, PostgreSQL); values are synthetic ------
+const EX = 'ca.uhn.fhir.rest.server.exceptions';
+test('line: a rejected value quoted under "Exception thrown by interceptor" is dropped, class and code kept', () => {
+  // BREAKS when: EXCEPTION_MESSAGE_RULE is removed and HAPI_ECHO_RULE goes back to a phrase list (the engine writes
+  // "The value provided ('<x>') was not found" and "Not a valid date format", which the old list did not name).
+  for (const [msg, cls] of [
+    [`The value provided ('${SENTINEL}') was not found in the value set 'AdministrativeGender'`, 'UnprocessableEntityException'],
+    [`Not a valid date format: '${SENTINEL}'`, 'UnprocessableEntityException'],
+    [`Resource Patient/${SENTINEL} not found, specified in path: Observation.subject`, 'InvalidRequestException'],
+  ]) {
+    const head = `2026-01-01T00:00:00.000Z ERROR [t] x : Exception thrown by interceptor for pointcut P: ${EX}.${cls}:`;
+    assert.equal(scrubLine(`${head} HAPI-0330: ${msg}`), `${head} HAPI-0330: [REDACTED-MESSAGE]`);
+    assert.equal(scrubLine(`Caused by: ${EX}.${cls}: ${msg}`), `Caused by: ${EX}.${cls}: [REDACTED-MESSAGE]`);
+  }
+  assert.equal(scrubLine(`x : HAPI-9999: a new wording about ${SENTINEL}`), 'x : HAPI-9999: [REDACTED-MESSAGE]');
+});
+
+test('line: a failed SQL batch loses its bound values and PostgreSQL error text, keeping verb and table', () => {
+  // BREAKS when: SQL_BATCH_RULE is removed (the resource JSON sits in the bound values; "valueString" is not a
+  // listed JSON key, so no other rule would take it) or DB_ERROR_RULE is removed (the Detail line names the id).
+  const sql = `WARN [t] org.hibernate.orm.jdbc.error : Batch entry 0 insert into hfj_res_ver (res_text_vc) values (('{"valueString":"${SENTINEL}"}')) was aborted: ERROR: duplicate key`;
+  assert.equal(scrubLine(sql), 'WARN [t] org.hibernate.orm.jdbc.error : Batch entry 0 insert into hfj_res_ver [REDACTED-SQL]');
+  assert.equal(scrubLine(`  Detail: Key (res_type, fhir_id)=(Patient, ${SENTINEL}) already exists.`), '  Detail: [REDACTED-MESSAGE]');
+  assert.equal(scrubLine(`x org.hibernate.orm.jdbc.error : ERROR: invalid input syntax: "${SENTINEL}"`), 'x org.hibernate.orm.jdbc.error : ERROR: [REDACTED-MESSAGE]');
+  assert.equal(scrubLine('x org.hibernate.orm.jdbc.error : HHH000247: ErrorCode: 0, SQLState: 23505'), 'x org.hibernate.orm.jdbc.error : HHH000247: ErrorCode: 0, SQLState: 23505');
+});
+
+test('stream: the rest of a multi-line rejected value is withheld; stack lines and the next record are kept', async () => {
+  // BREAKS when: the stream scrubs each line alone (the second line has no rule and the sentinel passes), or when it
+  // withholds too much (the stack frame or the following record disappears).
+  const rec = `2026-01-01T00:00:00.000Z WARN [t] x : Failure during REST processing: ${EX}.InvalidRequestException: HAPI-0450: bad 'a`;
+  const frame = '\tat ca.uhn.fhir.parser.JsonParser.doParse(JsonParser.java:10)';
+  const next = '2026-01-01T00:00:01.000Z INFO [t] x : next record';
+  const out = await through(createScrubTransform(), [`${rec}\n${SENTINEL}' tail\n${frame}\n${SENTINEL} again\n${next}\nplain\n`]);
+  assert.equal(out, [
+    `2026-01-01T00:00:00.000Z WARN [t] x : Failure during REST processing: ${EX}.InvalidRequestException: HAPI-0450: [REDACTED-MESSAGE]`,
+    CONTINUATION_MARKER, frame, CONTINUATION_MARKER, next, 'plain', '',
+  ].join('\n'));
+});
+
 // ---- 3. structured telemetry ----------------------------------------------------------------
 test('attributes: body/header/exception-message keys are dropped, url.query scrubbed, route kept', () => {
   // BREAKS when: DROP_KEY stops matching `http.request.body`/`...header.authorization`, the
@@ -362,8 +402,8 @@ test('stream: a line the scrubber throws on is DROPPED, never passed through', a
 test('stream: an over-long line is dropped with a marker and does not poison the next line', async () => {
   // BREAKS when: the cap is removed (unbounded buffer) or the tail of the long line is emitted.
   const big = `${SENTINEL}${'a'.repeat(MAX_LINE_BYTES + 10)}`;
-  const out = await through(createScrubTransform(), [big.slice(0, MAX_LINE_BYTES + 5), `${big.slice(MAX_LINE_BYTES + 5)}\nok\n`]);
-  assert.equal(out, `${OVERLONG_MARKER}\nok\n`);
+  const out = await through(createScrubTransform(), [big.slice(0, MAX_LINE_BYTES + 5), `${big.slice(MAX_LINE_BYTES + 5)}\n2026-01-01T00:00:00 ok\n`]);
+  assert.equal(out, `${OVERLONG_MARKER}\n2026-01-01T00:00:00 ok\n`);
 });
 
 // ---- 5. OTel config (a guard on the config file, not behaviour) ----------------------------------
