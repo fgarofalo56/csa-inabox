@@ -88,7 +88,7 @@ Do W2-4 first so W03b can start. Confirm W02a is merged and the stamp is live (W
 
 | Item | Status | Branch | Model | Evidence | Updated |
 |---|---|---|---|---|---|
-| W2-4 outbox + relay + change feed | partial | feat/lhds-w2b-fhir-ops | sonnet | code + unit tests; engine registration, PG/Event Hubs adapters, feed route NOT done | 2026-11-14 |
+| W2-4 outbox + relay + change feed | partial | feat/lhds-w2b-fhir-ops | sonnet | code + unit tests; engine registration, PG/Event Hubs adapters, feed route NOT done. Q7 PARTIAL (run 51187952657, Commercial dev01): `loom_outbox` does not exist in the demo tenant database, so the interceptor never initialised; the registration lane can start. FHIR CRUD probe run 51214711364 failed before testing: the control plane has no scrubber image setting until a Commercial deploy-health run | 2026-12-23 |
 | W2-6 curated search + reindex gate | partial | feat/lhds-w2b-fhir-ops | sonnet | search-params.json + reindex handler; cohort test, gate, host adapter NOT done | 2026-11-14 |
 | W2-7 health-fhir-service item + editor | todo | | sonnet | | 2026-11-14 |
 | W2-8 conformance (Inferno, validator) | todo | | sonnet | | 2026-11-14 |

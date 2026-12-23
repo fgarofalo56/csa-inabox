@@ -16,6 +16,10 @@
  *   read-only        Q7 SQL opener `SET default_transaction_read_only` removed .... 'SQL Q7 is read-only'
  *   default mode     grantBlobReader default role Reader -> Contributor ........... 'default mode is unchanged'
  * All ten arms were run RED by scratchpad/mutate.mjs (sandbox copy per arm; `git hash-object` of the mutated tracked file unchanged after each).
+ * Added for the second session (thirteen arms, sandbox copy each, unmutated control green): 113039 substituted by the first listed code (lib and runner);
+ * Q5 unfiltered control removed, and the shell looking for study A twice; Q3 every extra row read as the note, the comparison rejecting the level study,
+ * the 403 reason not emitted; the STOW control of the note rows dropped; an UPDATE trigger back on instance; a missed soft delete accepted; notes
+ * counted as stored images; failed rejects timed; the headline ignoring a failed runner.
  *
  * Run: node --test scripts/ci/__tests__/lhds-measure.test.mjs
  */
@@ -26,9 +30,9 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  decideQ1, decideQ2, decideQ3, decideQ4, decideQ5, decideQ6, decideQ7, compareBlobAndRow, mean, parseMeasureLogs, percentile, q6Stats, renderSummary, scrubText, writeResults, unknownResult, overallMeasureCode,
+  decideQ1, decideQ2, decideQ3, decideQ4, decideQ5, decideQ6, decideQ7, decideNoteRows, headline, pickRejectCodes, q6RejectStats, compareBlobAndRow, mean, parseMeasureLogs, percentile, q6Stats, renderSummary, scrubText, writeResults, unknownResult, overallMeasureCode,
 } from '../../measure/health/lhds-measure-lib.mjs';
-import { ARCHIVE_SCHEMA, q1DropSql, q1ReportSql, q1SetupSql, q6DropSql, q6ReportSql, q6RoleDdlSql, q6RoleSql, q6SetupSql, q7Sql, readOnlyViolations, scratchViolations, statements } from '../../measure/health/lhds-measure-sql.mjs';
+import { ARCHIVE_SCHEMA, KOS_CUID, q1DropSql, q1ReportSql, q1SetupSql, q6DropSql, q6ReportSql, q6RoleDdlSql, q6RoleSql, q6SetupSql, q7Sql, readOnlyViolations, scratchViolations, statements } from '../../measure/health/lhds-measure-sql.mjs';
 import { buildMeasureDicom, discoverPg, measureTemplate, muid, parseRejectCodes, phaseMeasure, renderEnv } from '../../measure/health/lhds-measure-run.mjs';
 import { BLOB_CONTRIBUTOR_ROLE, BLOB_READER_ROLE, grantBlobReader, parseArgs, renderBlobListScript, stowBody, validate, parseReceiptLogs } from '../../measure/health/lhds-dicom-probe-run.mjs';
 
@@ -63,21 +67,39 @@ test('percentile: nearest rank over 1..100 gives p50=50 and p95=95; 19 samples g
 const Q1_OK = {
   triggers_created: '95', tables_total: '95', log_total: '40', act_stow1: '200', act_stow3_0: '200', act_stow3_1: '200', act_stow3_2: '200', act_softdel: '204', act_harddel: '204', act_exprej: '204', act_expiry: '200',
   cnt_stow1_instance_insert: '1', cnt_stow1_series_insert: '1', cnt_stow1_study_insert: '1', cnt_stow1_patient_insert: '1', cnt_stow3_instance_insert: '3', cnt_stow3_series_insert: '3',
-  cnt_softdel_instance_update: '1', chg_softdel_instance: 'reject_code_fk|updated_time', cnt_harddel_instance_delete: '1', cnt_harddel_series_delete: '1', cnt_harddel_study_delete: '1', cnt_expiry_instance_delete: '2',
+  cnt_softdel_instance_insert: '1', cnt_softdel_rejected_instance_insert: '1', cnt_softdel_series_insert: '1', cnt_harddel_instance_delete: '1', cnt_harddel_series_delete: '1', cnt_harddel_study_delete: '1', cnt_expiry_instance_delete: '2',
+  row_stow1_instance_insert: `cuid=1.2.840.10008.5.1.4.1.1.7,code=none,n=1`, row_softdel_instance_insert: `cuid=${KOS_CUID},code=113039:DCM,n=1`,
+  row_softdel_series_insert: `cuid=${KOS_CUID},modality=KO,n=1`, row_harddel_instance_delete: `cuid=1.2.840.10008.5.1.4.1.1.7,code=none,n=1|cuid=${KOS_CUID},code=113039:DCM,n=1`,
 };
 
-test('Q1 ANSWERED: the trigger set comes from INSERT/DELETE counts and soft delete is exactly one instance UPDATE that changes reject_code_fk', () => {
-  const r = decideQ1({ ...Q1_OK, cnt_softdel_instance_update: '1', chg_softdel_instance: 'reject_code_fk' });
-  assert.equal(r.status, 'ANSWERED');
+test('Q1 ANSWERED: the trigger set comes from INSERT/DELETE counts and a reject is detected by the rejected_instance INSERT; 0 such rows says the accepted set MISSES the soft delete', () => {
+  const r = decideQ1(Q1_OK);
+  assert.equal(r.status, 'ANSWERED', r.reason);
   assert.deepEqual(r.facts.triggerSet.map((t) => `${t.table}:${t.ops.join('/')}`), ['instance:DELETE/INSERT', 'patient:INSERT', 'series:DELETE/INSERT', 'study:DELETE/INSERT']);
-  assert.equal(r.facts.softDelete.onlyThatUpdate, true); assert.equal(r.facts.softDelete.instanceUpdateChangesRejectCode, true);
-  assert.match(r.decision, /exactly one UPDATE of instance\.reject_code_fk/);
+  assert.equal(r.facts.softDelete.rejectedInstanceInserts, 1); assert.match(r.decision, /inserts 1 rejected_instance row\(s\)/);
+  const g = { ...Q1_OK }; delete g.cnt_softdel_rejected_instance_insert;
+  assert.match(decideQ1(g).decision, /would MISS it/);
 });
 
-test('Q1: soft delete that ALSO updates series counters is NOT "one UPDATE": the decision says A2 :118 does not hold and lists the other write (a check that only looked for the instance UPDATE passes this)', () => {
-  const r = decideQ1({ ...Q1_OK, chg_softdel_instance: 'reject_code_fk', cnt_softdel_series_update: '1', cnt_softdel_study_update: '1' });
-  assert.equal(r.facts.softDelete.onlyThatUpdate, false);
-  assert.match(r.decision, /does not hold as written/); assert.match(r.decision, /series:UPDATEx1/);
+test('note rows: KOS plus a reject concept at INSERT and DELETE is recognised; a reject row that is not KOS, a KOS row with another title, or a STOWed KOS row each say NO; no rows says not established (Q1 then stays PARTIAL)', () => {
+  const ok = decideNoteRows(Q1_OK);
+  assert.deepEqual([ok.instance.atInsert, ok.instance.atDelete, ok.series.kosAtInsert, ok.series.modality], [true, true, true, ['KO']]);
+  assert.equal(decideNoteRows({ ...Q1_OK, row_softdel_instance_insert: 'cuid=1.2.840.10008.5.1.4.1.1.7,code=113039:DCM,n=1' }).instance.atInsert, false, 'not KOS');
+  assert.equal(decideNoteRows({ ...Q1_OK, row_softdel_instance_insert: `cuid=${KOS_CUID},code=none,n=1` }).instance.atInsert, false, 'srcode_fk not set at insert time');
+  assert.equal(decideNoteRows({ ...Q1_OK, row_stow1_instance_insert: `cuid=${KOS_CUID},code=113039:DCM,n=1` }).instance.atInsert, false, 'the STOW control: a stored row must not look like a note');
+  assert.equal(decideNoteRows({ ...Q1_OK, row_harddel_instance_delete: `cuid=${KOS_CUID},code=113000:DCM,n=1` }).instance.atDelete, false);
+  const bare = Object.fromEntries(Object.entries(Q1_OK).filter(([k]) => !k.startsWith('row_')));
+  assert.equal(decideNoteRows(bare).instance.atInsert, undefined);
+  const r = decideQ1(bare); assert.equal(r.status, 'PARTIAL'); assert.match(r.reason, /recognising the rows a reject adds/); assert.match(r.decision, /at INSERT NOT ESTABLISHED/);
+});
+
+test('pickRejectCodes: 113039 is used only when the archive lists it; a list without it, or an unread list, is UNMEASURED and no other code stands in', () => {
+  const P = '113039%5EDCM'; const C = '113038%5EDCM';
+  assert.deepEqual(pickRejectCodes({ status: '200', codes: [C, P] }), { primary: P, compare: C, reason: '' });
+  const none = pickRejectCodes({ status: '200', codes: [C, '113001%5EDCM'] });
+  assert.equal(none.primary, null, 'the first listed code must not be substituted'); assert.match(none.reason, /UNMEASURED: 113039\^DCM is not in the archive's reject list \(listed: 113038\^DCM, 113001\^DCM\)/);
+  assert.match(pickRejectCodes({ status: '500', codes: [] }).reason, /not read \(status 500/);
+  assert.equal(pickRejectCodes({ status: '200', codes: [P] }).compare, null);
 });
 
 test('Q1: a STOW that returned 2xx but counted 0 instance INSERTs makes THAT step unknown (blind instrument); the other steps stay measured and the status is PARTIAL', () => {
@@ -94,7 +116,7 @@ test('Q1: a STOW that returned 2xx but counted 0 instance INSERTs makes THAT ste
 test('Q1: a non-2xx request (expiry 404) makes that step unknown with its status named, never a count', () => {
   const r = decideQ1({ ...Q1_OK, act_expiry: '404' });
   assert.equal(r.facts.steps.expiry.status, 'unknown'); assert.match(r.facts.steps.expiry.note, /404/);
-  assert.equal(r.status, 'PARTIAL'); assert.match(r.decision, /soft delete is exactly one UPDATE|soft delete is/);
+  assert.equal(r.status, 'PARTIAL');
 });
 
 test('Q1: triggers_created=0 (or absent) is UNKNOWN for the whole question and names the pgq error; an ANOMALY (3 sent, 2 counted) is kept as a note on a measured step', () => {
@@ -121,16 +143,39 @@ test('Q2: hidden from QIDO and WADO 404 with the blob kept is the soft-delete ca
   assert.equal(decideQ2({ list_status: '404' }, { codes: [] }).status, 'UNKNOWN');
 });
 
-test('Q3: levels are judged against 2/1/0 of 3 instances; reject KEEPS blobs only when all three are present at +0 AND +5 min; a blob gone at +5 is an auto purge; a hard delete leaving blobs says the adapter must delete them', () => {
-  const lvl = (n, expectAfter, after) => ({ [`lvl_${n}_stow_ok`]: '1', [`lvl_${n}_inst_before`]: '3', [`lvl_${n}_reject`]: '204', [`lvl_${n}_inst_after`]: String(after), [`lvl_${n}_hard`]: '204', [`lvl_${n}_inst_hard`]: '0' });
-  const f = { ...lvl('instance', 2, 2), ...lvl('series', 1, 1), ...lvl('study', 0, 0) };
-  const keep = decideQ3(f, { blobs: { instance: { t0: 3, t5: 3, hard: 0 }, series: { t0: 3, t5: 3, hard: 0 }, study: { t0: 3, t5: 3, hard: 0 } }, storage: { versioning: 'enabled' } });
-  assert.equal(keep.status, 'ANSWERED'); assert.match(keep.decision, /reject KEEPS every blob/); assert.match(keep.decision, /hard delete removes the blobs/);
-  const purge = decideQ3(f, { blobs: { instance: { t0: 3, t5: 2, hard: 3 }, series: { t0: 3, t5: 3, hard: 3 }, study: { t0: 3, t5: 3, hard: 3 } } });
+/** One level's lines: `kos` rows of the `after` listing are Key Object Selection documents. */
+const q3lvl = (n, after, kos, over = {}) => ({
+  [`lvl_${n}_stow_ok`]: '1', [`lvl_${n}_inst_before`]: '3', [`lvl_${n}_cuid_before`]: '3', [`lvl_${n}_kos_before`]: '0', [`lvl_${n}_reject`]: '200',
+  [`lvl_${n}_inst_after`]: String(after), [`lvl_${n}_cuid_after`]: String(after), [`lvl_${n}_kos_after`]: String(kos), [`lvl_${n}_hard`]: '204', [`lvl_${n}_inst_hard`]: '0', ...over,
+});
+const q3all = (hard) => ({ instance: { t0: 3, t5: 3, hard }, series: { t0: 3, t5: 3, hard }, study: { t0: 3, t5: 3, hard } });
+
+test('Q3: an expected+1 listing is the rejection note only when that many rows are KOS; visibility then matches 2/1/0; blobs are KEPT only when all three are present at +0 AND +5 min', () => {
+  const f = { ...q3lvl('instance', 3, 1), ...q3lvl('series', 2, 1), ...q3lvl('study', 1, 1) };
+  const keep = decideQ3(f, { blobs: q3all(0), storage: { versioning: 'enabled' } });
+  assert.equal(keep.status, 'ANSWERED', keep.reason);
+  assert.equal(keep.facts.levels.study.extraRows, 'rejection note (KOS)'); assert.match(keep.decision, /3 of 3 measured levels/);
+  assert.match(keep.decision, /reject KEEPS every blob/); assert.match(keep.decision, /study delete removes the blobs/);
+  const stillThere = decideQ3({ ...f, ...q3lvl('study', 1, 0) }, { blobs: q3all(0) });
+  assert.match(stillThere.facts.levels.study.extraRows, /not explained by KOS rows \(1 listed, 0 expected, 0 KOS\)/, 'a rejected instance still listed is not a note');
+  assert.match(stillThere.decision, /2 of 3 measured levels/);
+  const blind = decideQ3({ ...f, lvl_study_cuid_after: '0' }, { blobs: q3all(0) });
+  assert.match(blind.facts.levels.study.extraRows, /^unknown/, 'a listing with no SOP class cannot count KOS rows'); assert.equal(blind.status, 'PARTIAL');
+  const purge = decideQ3(f, { blobs: { ...q3all(3), instance: { t0: 3, t5: 2, hard: 3 } } });
   assert.match(purge.decision, /anything purging on its own within 5 min: YES/); assert.match(purge.decision, /leaves blobs behind/);
-  const bad = decideQ3({ ...f, lvl_study_inst_before: '2' }, { blobs: {} });
-  assert.equal(bad.facts.levels.study.measured, false, 'a study that did not start with 3 instances is not a valid level');
+  assert.equal(decideQ3({ ...f, lvl_study_inst_before: '2' }, { blobs: {} }).facts.levels.study.measured, false);
   assert.equal(decideQ3({}, {}).status, 'UNKNOWN');
+});
+
+test('Q3: a 403 study delete is reported with the archive reason (in-cluster host removed) and counts as answered; a 403 with no reason stays PARTIAL; the 113038 comparison is reported beside 113039', () => {
+  const refused = { lvl_instance_hard: '403', lvl_instance_hard_body: '{"errorMessage":"Study not rejected, see dcm-x.loom-health.svc.cluster.local"}' };
+  const f = { ...q3lvl('instance', 3, 1, refused), ...q3lvl('series', 2, 1), ...q3lvl('study', 1, 1), ...q3lvl('study', 1, 0, {}) };
+  Object.assign(f, q3lvl('study', 1, 1), Object.fromEntries(Object.entries(q3lvl('study', 1, 0)).map(([k, v]) => [k.replace('lvl_', 'cmp_'), v])));
+  const r = decideQ3(f, { blobs: q3all(0) });
+  assert.equal(r.status, 'ANSWERED', r.reason);
+  assert.match(r.decision, /study delete refused after the instance-level reject: 403 \(\{"errorMessage":"Study not rejected, see <svc-host>"\}\)/);
+  assert.match(r.decision, /113038\^DCM comparison: instance not measured, series not measured, study 1 listed, 0 KOS/);
+  assert.equal(decideQ3({ ...f, lvl_instance_hard_body: '' }, { blobs: q3all(0) }).status, 'PARTIAL', 'a refusal without its reason is not answered');
 });
 
 // ---- Q4 / Q5 ------------------------------------------------------------------------------------------------------------------------------
@@ -159,12 +204,17 @@ test('Q4: WADO 409 or 5xx on an archived blob means the gateway must map to 202 
   assert.match(blocked.limits.join(' '), /Azure Government/, 'the Gov gap stays disclosed');
 });
 
-test('Q5: filter counts 1/1/0/0 over 2 stored studies make the issuer a feasible query filter (still PARTIAL: the private-tag filter is unknown); 2 rows for issuer A says it is NOT a partition key; an unfiltered count of 1 invalidates everything', () => {
-  const ok = { stow_a: '200', stow_b: '200', qido_all: '2', qido_issuer_a: '1', qido_issuer_b: '1', qido_issuer_none: '0', qido_cross: '0' };
-  const a = decideQ5(ok); assert.equal(a.status, 'PARTIAL'); assert.match(a.decision, /feasible as a QUERY filter/); assert.match(a.reason, /private tag/);
-  assert.match(decideQ5({ ...ok, qido_issuer_a: '2' }).decision, /did NOT behave as an exact partition key/);
-  assert.equal(decideQ5({ ...ok, qido_all: '1' }).status, 'UNKNOWN');
-  assert.equal(decideQ5({ ...ok, stow_b: '500' }).status, 'UNKNOWN');
+const q5get = (k, n, a, b) => ({ [k]: String(n), [`${k}_has_a`]: String(a), [`${k}_has_b`]: String(b) });
+const Q5_OK = { stow_a: '200', stow_b: '200', ...q5get('qido_all', 8, 1, 1), ...q5get('qido_issuer_a', 1, 1, 0), ...q5get('qido_issuer_b', 1, 0, 1), ...q5get('qido_issuer_none', 0, 0, 0), ...q5get('qido_cross', 0, 0, 0) };
+
+test('Q5: other studies in the tenant do not break the control; each filter must return exactly its own study; a missing stored UID in the unfiltered answer invalidates everything', () => {
+  const a = decideQ5(Q5_OK); assert.equal(a.status, 'PARTIAL', '8 studies in the tenant, both of ours among them'); assert.match(a.decision, /feasible as a QUERY filter/); assert.match(a.reason, /private tag/);
+  for (const bad of [q5get('qido_issuer_a', 2, 1, 0), q5get('qido_issuer_a', 1, 0, 0), q5get('qido_issuer_b', 1, 1, 0), q5get('qido_issuer_none', 1, 0, 0), q5get('qido_cross', 1, 1, 0)]) {
+    assert.match(decideQ5({ ...Q5_OK, ...bad }).decision, /did NOT behave as an exact partition key/, JSON.stringify(bad));
+  }
+  const lost = decideQ5({ ...Q5_OK, qido_all_has_b: '0' });
+  assert.equal(lost.status, 'UNKNOWN'); assert.match(lost.reason, /positive control failed/);
+  assert.equal(decideQ5({ ...Q5_OK, stow_b: '500' }).status, 'UNKNOWN');
 });
 
 // ---- Q6 -----------------------------------------------------------------------------------------------------------------------------------
@@ -172,7 +222,8 @@ test('Q5: filter counts 1/1/0/0 over 2 stored studies make the issuer a feasible
 const cell = (n, v) => Array.from({ length: n }, () => v);
 const Q6_TIMES = { nt: { 1: [9], 100: cell(100, 10), 1000: cell(1000, 10) }, tr: { 1: [20], 100: cell(100, 25), 1000: cell(1000, 25) } };
 const Q6_DONE = { nt: { 1: 1, 100: 100, 1000: 1000 }, tr: { 1: 1, 100: 100, 1000: 1000 } }; const Q6_FAIL = { nt: { 1: 0, 100: 0, 1000: 0 }, tr: { 1: 0, 100: 0, 1000: 0 } };
-const Q6_F = { triggers_created: '3', role_insert: 'ok', tenant_trigger_created: '0', track_commit_ts: 'off', at_vs_seq_inversions: '2', outbox_instance_inserts: '1121', conc_ok: '20' };
+const Q6_F = { triggers_created: '4', role_insert: 'ok', tenant_trigger_created: '0', track_commit_ts: 'off', at_vs_seq_inversions: '2', outbox_instance_inserts: '1151', outbox_instance_note_inserts: '30', outbox_rejected_instance_inserts: '30', conc_ok: '20', note_lookup_n: '30', note_lookup_avg_us: '40', note_lookup_max_us: '90' };
+const Q6_REJ = q6RejectStats({ nt: cell(30, 40), tr: cell(30, 60) }, { nt: 30, tr: 30 }, { nt: 0, tr: 0 });
 
 test('Q6: one sample has no p95 (the 1-instance cell), 100 and 1000 do; the overhead ratio is trigger p95 over plain p95 and exists only where both exist', () => {
   const s = q6Stats(Q6_TIMES, Q6_DONE, Q6_FAIL);
@@ -182,30 +233,60 @@ test('Q6: one sample has no p95 (the 1-instance cell), 100 and 1000 do; the over
 });
 
 test('Q6 C_FEASIBLE needs privileges, matching rows and a ratio; commit order is UNKNOWN when track_commit_timestamp is off (the at/seq count is only a proxy) and the HL7/DIMSE item is reported as needsOperator, not measured', () => {
-  const r = decideQ6(Q6_F, { stats: q6Stats(Q6_TIMES, Q6_DONE, Q6_FAIL), stowsOkTrigger: 1121, ports: { svc: 'http:8080,hl7:2575,', np: '8080,', hl7: true } });
+  const r = decideQ6(Q6_F, { rejects: Q6_REJ, stats: q6Stats(Q6_TIMES, Q6_DONE, Q6_FAIL), stowsOkTrigger: 1121, ports: { svc: 'http:8080,hl7:2575,', np: '8080,', hl7: true } });
   assert.equal(r.status, 'ANSWERED'); assert.match(r.decision, /^C_FEASIBLE/); assert.match(r.decision, /2\.5x at 100, 2\.5x at 1000/); assert.match(r.decision, /operator's call/);
   assert.equal(r.facts.ordering.commitOrderInversions, null); assert.match(r.facts.ordering.note, /UNKNOWN: track_commit_timestamp=off/);
   assert.equal(r.needsOperator.length, 1); assert.match(r.needsOperator[0], /plan forbids opening/);
-  const on = decideQ6({ ...Q6_F, track_commit_ts: 'on', commit_ts_inversions: '4' }, { stats: q6Stats(Q6_TIMES, Q6_DONE, Q6_FAIL), stowsOkTrigger: 1121 });
+  const on = decideQ6({ ...Q6_F, track_commit_ts: 'on', commit_ts_inversions: '4' }, { rejects: Q6_REJ, stats: q6Stats(Q6_TIMES, Q6_DONE, Q6_FAIL), stowsOkTrigger: 1121 });
   assert.equal(on.facts.ordering.commitOrderInversions, 4);
 });
 
 test('Q6 blockers: 1120 outbox rows for 1121 STOWs is LOST EVENTS (C_BLOCKED), 1122 is extra writers; a missing role INSERT blocks; 3 trigger-on failures with 0 trigger-off failures blocks as "a trigger fault aborts the store"', () => {
   const stats = q6Stats(Q6_TIMES, Q6_DONE, Q6_FAIL);
-  const lost = decideQ6({ ...Q6_F, outbox_instance_inserts: '1120' }, { stats, stowsOkTrigger: 1121 });
+  const lost = decideQ6({ ...Q6_F, outbox_instance_inserts: '1150' }, { rejects: Q6_REJ, stats, stowsOkTrigger: 1121 });
   assert.match(lost.decision, /^C_BLOCKED by eventsMatchStows: .*events lost/);
-  assert.match(decideQ6({ ...Q6_F, outbox_instance_inserts: '1122' }, { stats, stowsOkTrigger: 1121 }).decision, /extra writers or duplicates/);
-  assert.match(decideQ6({ ...Q6_F, role_insert: undefined, pgq_err_role: 'sqlstate_42501' }, { stats, stowsOkTrigger: 1121 }).decision, /^C_BLOCKED by roleInsertSuffices: .*42501/);
+  assert.match(decideQ6({ ...Q6_F, outbox_instance_inserts: '1152' }, { rejects: Q6_REJ, stats, stowsOkTrigger: 1121 }).decision, /extra writers or duplicates/);
+  assert.match(decideQ6({ ...Q6_F, role_insert: undefined, pgq_err_role: 'sqlstate_42501' }, { rejects: Q6_REJ, stats, stowsOkTrigger: 1121 }).decision, /^C_BLOCKED by roleInsertSuffices: .*42501/);
   const failing = q6Stats(Q6_TIMES, Q6_DONE, { ...Q6_FAIL, tr: { 1: 0, 100: 3, 1000: 0 } });
-  assert.match(decideQ6(Q6_F, { stats: failing, stowsOkTrigger: 1118 }).decision, /^C_BLOCKED by triggersDoNotAbortStow: 3 trigger-on STOW\(s\) failed while 0 trigger-off/);
-  const noRatio = decideQ6(Q6_F, { stats: q6Stats({ nt: { 1: [9] }, tr: { 1: [20] } }, {}, {}), stowsOkTrigger: 1121 });
+  assert.match(decideQ6(Q6_F, { rejects: Q6_REJ, stats: failing, stowsOkTrigger: 1118 }).decision, /^C_BLOCKED by triggersDoNotAbortStow: 3 trigger-on STOW\(s\) failed while 0 trigger-off/);
+  const noRatio = decideQ6(Q6_F, { rejects: Q6_REJ, stats: q6Stats({ nt: { 1: [9] }, tr: { 1: [20] } }, {}, {}), stowsOkTrigger: 1121 });
   assert.notEqual(noRatio.status, 'ANSWERED', 'with no cell holding 20 samples there is no overhead ratio and the question is not answered');
   assert.match(noRatio.decision, /^UNKNOWN/);
 });
 
+test('Q6 rejects: latency is its own block with its own ratio; a missed soft delete, a failing trigger-on reject and too few rejects each block or withhold the verdict; a note filter that marks nothing does not read as lost or extra events', () => {
+  const stats = q6Stats(Q6_TIMES, Q6_DONE, Q6_FAIL);
+  const go = (f, rejects = Q6_REJ) => decideQ6(f, { stats, stowsOkTrigger: 1121, rejects });
+  const ok = go(Q6_F);
+  assert.equal(ok.status, 'ANSWERED', ok.reason); assert.equal(ok.facts.rejectLatency.ratioP95, 1.5); assert.match(ok.decision, /reject p95 ratio 1\.5x \(40 ms off, 60 ms on\)/); assert.match(ok.decision, /lookup 40 us average, 90 us max/);
+  assert.match(go({ ...Q6_F, outbox_rejected_instance_inserts: '29' }).decision, /^C_BLOCKED by softDeleteDetected: 29 rejected_instance INSERT rows against 30/);
+  const failing = q6RejectStats({ nt: cell(30, 40), tr: cell(27, 60) }, { nt: 30, tr: 27 }, { nt: 0, tr: 3 });
+  assert.match(go({ ...Q6_F, outbox_instance_inserts: '1148', outbox_instance_note_inserts: '27', outbox_rejected_instance_inserts: '27' }, failing).decision, /^C_BLOCKED by triggersDoNotAbortReject: 3 trigger-on/);
+  const unfiltered = go({ ...Q6_F, outbox_instance_note_inserts: '0' });
+  assert.equal(unfiltered.facts.privileges.eventsMatchStows.ok, undefined); assert.equal(unfiltered.facts.privileges.rejectionNoteFilter.ok, false); assert.doesNotMatch(unfiltered.decision, /extra writers|events lost/); assert.match(unfiltered.decision, /^UNKNOWN/);
+  const short = go(Q6_F, q6RejectStats({ nt: cell(19, 40), tr: cell(19, 60) }, { nt: 19, tr: 19 }, {}));
+  assert.notEqual(short.status, 'ANSWERED'); assert.equal(short.facts.rejectLatency.ratioP95, undefined);
+  const none = decideQ6(Q6_F, { stats, stowsOkTrigger: 1121, rejectsReason: 'UNMEASURED: 113039^DCM is not listed' });
+  assert.equal(none.status, 'PARTIAL'); assert.match(none.reason, /113039\^DCM is not listed/);
+});
+
+test('SQL Q6 installs exactly the accepted trigger set: INSERT and DELETE on study, series, instance; INSERT only on rejected_instance; no UPDATE trigger; all four are dropped again', () => {
+  const made = [...q6SetupSql().matchAll(/CREATE TRIGGER loom_mq6_trg AFTER ([A-Z ]+?) ON dcm4chee\.(\w+) /g)].map((m) => `${m[2]}:${m[1]}`);
+  assert.deepEqual(made, ['study:INSERT OR DELETE', 'series:INSERT OR DELETE', 'instance:INSERT OR DELETE', 'rejected_instance:INSERT']);
+  assert.equal((q6SetupSql().match(/CREATE TRIGGER/g) ?? []).length, 4);
+  for (const t of ['study', 'series', 'instance', 'rejected_instance']) assert.ok(q6DropSql().includes(`DROP TRIGGER IF EXISTS loom_mq6_trg ON dcm4chee.${t};`), t);
+});
+
+test('headline: partial questions read as "measured", not as a defect; a failed runner never does', () => {
+  const rs = [{ status: 'ANSWERED' }, { status: 'PARTIAL' }, { status: 'PARTIAL' }, { status: 'UNKNOWN' }];
+  assert.equal(headline(rs), 'Measured, 2 questions partial, 1 unmeasured, 1 answered (exit 2 means exactly this, not a defect).');
+  assert.match(headline(rs, true), /^RUN FAILED/); assert.doesNotMatch(headline(rs, true), /not a defect/);
+  assert.match(headline([{ status: 'UNKNOWN' }]), /^Nothing measured/);
+});
+
 test('Q6: a tenant role that CAN create a trigger is flagged; blob-before-commit compares whole seconds and calls equal seconds a TIE, not "blob first"', () => {
   const stats = q6Stats(Q6_TIMES, Q6_DONE, Q6_FAIL);
-  assert.equal(decideQ6({ ...Q6_F, tenant_trigger_created: '1' }, { stats, stowsOkTrigger: 1121 }).facts.privileges.roleCannotCreateTrigger.ok, false);
+  assert.equal(decideQ6({ ...Q6_F, tenant_trigger_created: '1' }, { rejects: Q6_REJ, stats, stowsOkTrigger: 1121 }).facts.privileges.roleCannotCreateTrigger.ok, false);
   const base = Date.parse('Mon, 21 Dec 2026 12:00:05 GMT');
   const c = compareBlobAndRow([{ name: 't/2026/s/se/1.1', created: 'Mon, 21 Dec 2026 12:00:05 GMT' }, { name: 't/2026/s/se/1.2', created: 'Mon, 21 Dec 2026 12:00:03 GMT' }, { name: 't/2026/s/se/1.3', created: 'Mon, 21 Dec 2026 12:00:09 GMT' }],
     [{ sop: '1.1', ms: base + 400 }, { sop: '1.2', ms: base }, { sop: '1.3', ms: base }]);
@@ -241,7 +322,7 @@ test('scrubText: a GUID, a JWT, a Bearer value, a PostgreSQL host, a blob host a
 test('writeResults: one JSON file per question + summary.json + summary.md; nothing in them matches a GUID even when a fact carries one; overallMeasureCode is 0 only when every question is ANSWERED', () => {
   const dir = mkdtempSync(join(tmpdir(), 'lhds-ms-res-'));
   try {
-    const rs = [decideQ5({ stow_a: '200', stow_b: '200', qido_all: '2', qido_issuer_a: '1', qido_issuer_b: '1', qido_issuer_none: '0', qido_cross: '0', leak: '11111111-2222-4333-8444-555555555555' }), unknownResult('q1', 'no pg')];
+    const rs = [decideQ5({ ...Q5_OK, leak: '11111111-2222-4333-8444-555555555555' }), unknownResult('q1', 'no pg')];
     writeResults(dir, rs, { stamp: 'dev01' });
     assert.deepEqual(readdirSync(dir).sort(), ['q1.json', 'q5.json', 'summary.json', 'summary.md']);
     for (const f of readdirSync(dir)) assert.equal(GUID_RE.test(readFileSync(join(dir, f), 'utf8')), false, `${f} must hold no GUID`);
@@ -360,7 +441,7 @@ function shellRig(env, stubs) {
   copyFileSync(new URL('lhds-measure.sh', HEALTH), join(dir, 'lhds-measure.sh'));
   for (const f of ['pgq.sh', 'hdrA', 'bloblist.sh']) writeFileSync(join(dir, f), '');
   for (const n of ['t1', 'ta', 'tb']) for (let i = 0; i < 5; i++) writeFileSync(join(dir, `${n}.p${i}`), `p${i}`);
-  writeFileSync(join(dir, 'env.sh'), renderEnv({ T: MS_A, ARC: `dcm-${MS_A}`, GW: 'http://gw.invalid/x', NS: 'loom-health', AET: 'DCM4CHEE', SEL: 'app=x', REF: 'r', PFX: '1.2.826.0.1.3680043.10.5555.', CT: 'multipart/related', BASE: '1700000000000000', YEAR: '2026', CODE_REJECT: '113001%5EDCM', TOMORROW: '2026-12-22', DEMO_DB: 'lhds_demo', PGHOSTV: 'none', PGADMIN: 'none', PGIMG: 'none', PGSCOPE_ENC: 'x', NOPG: '1', ISS_A: 'LOOMFAC-A', ISS_B: 'LOOMFAC-B', PID_A: 'SYN-PA', ...env }));
+  writeFileSync(join(dir, 'env.sh'), renderEnv({ T: MS_A, ARC: `dcm-${MS_A}`, GW: 'http://gw.invalid/x', NS: 'loom-health', AET: 'DCM4CHEE', SEL: 'app=x', REF: 'r', PFX: '1.2.826.0.1.3680043.10.5555.', CT: 'multipart/related', BASE: '1700000000000000', YEAR: '2026', CODE_REJECT: '113039%5EDCM', CODE_COMPARE: '113038%5EDCM', TOMORROW: '2026-12-22', DEMO_DB: 'lhds_demo', PGHOSTV: 'none', PGADMIN: 'none', PGIMG: 'none', PGSCOPE_ENC: 'x', NOPG: '1', ISS_A: 'LOOMFAC-A', ISS_B: 'LOOMFAC-B', PID_A: 'SYN-PA', ...env }));
   for (const [name, body] of Object.entries(stubs)) { writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`); chmodSync(join(bin, name), 0o755); }
   const run = (action) => spawnSync('sh', ['lhds-measure.sh', action], { cwd: dir, encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
   return { dir, run, done: () => rmSync(dir, { recursive: true, force: true }) };
@@ -406,29 +487,62 @@ shTest('lhds-measure.sh cleanup deletes ONLY by this run\'s label: a ConfigMap n
   } finally { rig.done(); }
 });
 
-shTest('lhds-measure.sh q5 against a stub curl: the emitted facts parse and decide to "feasible as a QUERY filter"; with the stub answering 2 rows for issuer A the decision flips (the awk counter is what is under test)', () => {
-  const curl = String.raw`out=''; hdr=''; prev=''; url=''
-for a in "$@"; do case "$prev" in -o) out=$a ;; -D) hdr=$a ;; esac; prev=$a; url=$a; done
-[ -n "$hdr" ] && : > "$hdr"
+/** A curl stub: `body` is a sh `case "$url"` arm list that writes $out; the status line is 200 unless an arm sets $st. */
+const curlStub = (body) => String.raw`out=''; prev=''; url=''; st=200; method=GET; w=0
+for a in "$@"; do case "$prev" in -o) out=$a ;; -D) : > "$a" ;; -X) method=$a ;; -w) w=1 ;; esac; prev=$a; url=$a; done
 case "$url" in
-  *\?PatientID=*) echo '[]' > "$out" ;;
-  *IssuerOfPatientID=LOOMFAC-A) if [ "$TWO" = 1 ]; then echo '[{"0020000D":{}},{"0020000D":{}}]' > "$out"; else echo '[{"0020000D":{}}]' > "$out"; fi ;;
-  *IssuerOfPatientID=LOOMFAC-B) echo '[{"0020000D":{}}]' > "$out" ;;
-  *NOSUCH*) echo '[]' > "$out" ;;
-  */studies) echo '[{"0020000D":{}},{"0020000D":{}}]' > "$out" ;;
-  *StudyInstanceUID=*) echo '[{"00100021":{"Value":["LOOMFAC-A"]}}]' > "$out" ;;
-  *) : > "$out" ;;
+` + body + String.raw`
 esac
-printf '200 0.010'`;
+[ -z "$URLLOG" ] || echo "$method $url" >> "$URLLOG"
+[ "$w" = 0 ] || printf '%s 0.042' "$st"`;
+const KUBE_POD = 'case "$*" in "get pods"*) printf archive-pod ;; "port-forward"*) : ;; esac; exit 0';
+function runShell(action, env, stubs, procEnv = {}) {
+  const rig = shellRig(env, stubs);
+  try {
+    const urlLog = join(rig.dir, 'urls');
+    const r = spawnSync('sh', ['lhds-measure.sh', action], { cwd: rig.dir, encoding: 'utf8', env: { ...process.env, ...procEnv, URLLOG: urlLog, PATH: `${join(rig.dir, 'bin')}:${process.env.PATH}` } });
+    return { ...parseMeasureLogs(r.stdout), out: r.stdout + r.stderr, urls: existsSync(urlLog) ? readFileSync(urlLog, 'utf8') : '' };
+  } finally { rig.done(); }
+}
+
+shTest('lhds-measure.sh q5: the two stored UIDs are looked for in every answer, among other studies; issuer A also returning another study flips the decision', () => {
+  const curl = curlStub(String.raw`  *\?PatientID=*) echo '[]' > "$out" ;;
+  *IssuerOfPatientID=LOOMFAC-A) if [ "$TWO" = 1 ]; then echo "[$A,$X]" > "$out"; else echo "[$A]" > "$out"; fi ;;
+  *IssuerOfPatientID=LOOMFAC-B) echo "[$B]" > "$out" ;;
+  *NOSUCH*) echo '[]' > "$out" ;;
+  *studies\?limit=*) echo "[$X,$A,$B]" > "$out" ;;
+  *) : > "$out" ;;`);
+  const study = (k) => `{"0020000D":{"Value":["1.2.826.0.1.3680043.10.5555.2${String(1700000000000000n + BigInt(k)).padStart(19, '0')}"]}}`;
   for (const [two, want] of [['0', /feasible as a QUERY filter/], ['1', /did NOT behave as an exact partition key/]]) {
-    const rig = shellRig({}, { curl });
-    try {
-      const r = spawnSync('sh', ['lhds-measure.sh', 'q5'], { cwd: rig.dir, encoding: 'utf8', env: { ...process.env, TWO: two, PATH: `${join(rig.dir, 'bin')}:${process.env.PATH}` } });
-      const f = parseMeasureLogs(r.stdout).facts.q5;
-      assert.equal(f.stow_a, '200'); assert.equal(f.qido_all, '2'); assert.equal(f.qido_issuer_a, two === '1' ? '2' : '1'); assert.equal(f.qido_cross, '0'); assert.equal(f.issuer_echo_a, '1');
-      assert.match(decideQ5(f).decision, want, r.stdout + r.stderr);
-    } finally { rig.done(); }
+    const r = runShell('q5', {}, { curl }, { TWO: two, A: study(4000), B: study(4010), X: study(1000) });
+    const f = r.facts.q5;
+    assert.equal(f.qido_all, '3', r.out); assert.equal(f.qido_all_has_a, '1'); assert.equal(f.qido_all_has_b, '1');
+    assert.equal(f.qido_issuer_a_has_b, '0'); assert.equal(f.qido_issuer_b_has_b, '1');
+    assert.match(decideQ5(f).decision, want, r.out);
   }
+});
+
+shTest('lhds-measure.sh q3a/q3b: rejects use CODE_REJECT on the level studies and CODE_COMPARE on their own; KOS rows are counted; a 403 study delete carries the archive reason', () => {
+  const rows = '[{"00080016":{"Value":["1.2.840.10008.5.1.4.1.1.7"]},"00080018":{}},{"00080016":{"Value":["1.2.840.10008.5.1.4.1.1.88.59"]},"00080018":{}}]';
+  const curl = curlStub(String.raw`  */reject/*) : > "$out" ;;
+  */instances) echo "$ROWS" > "$out" ;;
+  *) if [ "$method" = DELETE ]; then st=403; echo '{"errorMessage":"study has not rejected instances"}' > "$out"; fi ;;`);
+  const a = runShell('q3a', {}, { curl, kubectl: KUBE_POD }, { ROWS: rows });
+  assert.equal(a.facts.q3.lvl_instance_inst_after, '2', a.out); assert.equal(a.facts.q3.lvl_instance_cuid_after, '2'); assert.equal(a.facts.q3.lvl_instance_kos_after, '1'); assert.equal(a.facts.q3.cmp_study_kos_after, '1');
+  const rejects = a.urls.split('\n').filter((l) => l.includes('/reject/'));
+  assert.deepEqual(rejects.map((l) => l.split('/reject/')[1]), ['113039%5EDCM', '113038%5EDCM', '113039%5EDCM', '113038%5EDCM', '113039%5EDCM', '113038%5EDCM']);
+  assert.equal(new Set(rejects.map((l) => /studies\/([0-9.]+)/.exec(l)[1])).size, 6, 'the comparison rejects must not touch the level studies');
+  const b = runShell('q3b', {}, { curl, kubectl: KUBE_POD }, { ROWS: rows });
+  assert.equal(b.facts.q3.lvl_series_hard, '403', b.out); assert.match(b.facts.q3.lvl_series_hard_body, /study has not rejected instances/);
+});
+
+shTest('lhds-measure.sh q6rej: N rejects of consecutive studies, timed in ms; a failed one is counted, reported with its status and not timed', () => {
+  const curl = curlStub(String.raw`  *00012062/reject/*) st=409 ;;
+  *) : ;;`);
+  const r = runShell('q6rej', { MODE: 'tr', N: '3', FIRST: '2060' }, { curl, kubectl: KUBE_POD });
+  const ks = r.urls.split('\n').filter((l) => l.startsWith('POST ')).map((l) => /studies\/[0-9.]*?(\d{5})\/reject\/113039%5EDCM$/.exec(l)?.[1]);
+  assert.deepEqual(ks, ['12060', '12061', '12062'], r.urls);
+  assert.equal(r.facts.q6.rej_ok_tr, '2', r.out); assert.equal(r.facts.q6.rej_fail_tr, '1'); assert.equal(r.facts.q6.rejtimes_tr, '42,42,'); assert.equal(r.facts.q6.rej_status_tr, '409');
 });
 
 // ---- the runner ---------------------------------------------------------------------------------------------------------------------------
@@ -436,17 +550,17 @@ printf '200 0.010'`;
 const PGIMG = `acr.example.test/pg@sha256:${'a'.repeat(64)}`;
 const DEFAULT_LOGS = {
   prep: 'MEASURE run tool_curl=yes\nMEASURE run archive_deployment=present\nMEASURE run pg_target=resolved',
-  q2list: 'MEASURE q2 list_status=200\nMEASURE q2 list_body=[{"codeValue":"113001","codingSchemeDesignator":"DCM"}]',
-  q1: Object.entries({ ...Q1_OK, chg_softdel_instance: 'reject_code_fk' }).map(([k, v]) => `MEASURE q1 ${k}=${v}`).join('\n'),
-  q2: 'MEASURE q2 c1_code=113001%5EDCM\nMEASURE q2 c1_stow=200\nMEASURE q2 c1_qido_before=1\nMEASURE q2 c1_reject=204\nMEASURE q2 c1_qido_after=0\nMEASURE q2 c1_wado_after=404\nPROBE blob listed=1',
-  q3a: (env) => [...Object.entries({ instance: 2, series: 1, study: 0 }).flatMap(([l, after]) => [`MEASURE q3 lvl_${l}_stow_ok=1`, `MEASURE q3 lvl_${l}_inst_before=3`, `MEASURE q3 lvl_${l}_reject=204`, `MEASURE q3 lvl_${l}_inst_after=${after}`]), blobLines(env, [2010, 2020, 2030], 3)].join('\n'),
+  q2list: 'MEASURE q2 list_status=200\nMEASURE q2 list_body=[{"codeValue":"113038","codingSchemeDesignator":"DCM"},{"codeValue":"113039","codingSchemeDesignator":"DCM"}]',
+  q1: Object.entries(Q1_OK).map(([k, v]) => `MEASURE q1 ${k}=${v}`).join('\n'),
+  q2: [1, 2].flatMap((i) => ['stow=200', 'qido_before=1', 'reject=204', 'qido_after=0', 'wado_after=404'].map((l) => `MEASURE q2 c${i}_${l}`)).concat('PROBE blob listed=1').join('\n'),
+  q3a: (env) => [...Object.entries(q3all(0)).flatMap(([l], i) => Object.entries(q3lvl(l, 3 - i, 1)).filter(([k]) => !/_hard$|_inst_hard$/.test(k)).map(([k, v]) => `MEASURE q3 ${k}=${v}`)), blobLines(env, [2010, 2020, 2030], 3)].join('\n'),
   q3b: (env) => [...['instance', 'series', 'study'].flatMap((l) => [`MEASURE q3 lvl_${l}_hard=204`, `MEASURE q3 lvl_${l}_inst_hard=0`]), blobLines(env, [2010, 2020, 2030], 3), 'PROBE phase=after_wait', blobLines(env, [], 0)].join('\n'),
   q4a: (env) => ['MEASURE q4 stow=200', `PROBE blob name=${env.T}/2026/s/se/${muid('1', Number(env.BASE), 3000)}`, 'PROBE blob listed=1'].join('\n'),
   q4b: 'MEASURE q4 tier_before=hot\nMEASURE q4 wado_baseline=200\nMEASURE q4 tier_set_status=200\nMEASURE q4 tier_after=archive\nMEASURE q4 wado_status=409\nMEASURE q4 wado_headers=HTTP/1.1 409\nMEASURE q4 wado_body=BlobArchived\nMEASURE q4 rehydrate_status=202\nMEASURE q4 archive_status_after_rehydrate=rehydrate-pending-to-hot',
-  q5: 'MEASURE q5 stow_a=200\nMEASURE q5 stow_b=200\nMEASURE q5 qido_all=2\nMEASURE q5 qido_issuer_a=1\nMEASURE q5 qido_issuer_b=1\nMEASURE q5 qido_issuer_none=0\nMEASURE q5 qido_cross=0',
+  q5: Object.entries(Q5_OK).map(([k, v]) => `MEASURE q5 ${k}=${v}`).join('\n'),
   q6ports: 'MEASURE q6 svc_ports=http:8080,hl7:2575,\nMEASURE q6 np_ingress_ports=8080,',
-  q6setup: 'MEASURE q6 triggers_created=3', q6role: 'MEASURE q6 role_insert=ok', q6conc: 'MEASURE q6 conc_n=20\nMEASURE q6 conc_ok=20',
-  q6report: 'MEASURE q6 track_commit_ts=off\nMEASURE q6 outbox_instance_inserts=1121\nMEASURE q6 at_vs_seq_inversions=0\nPROBE blob listed=0',
+  q6setup: 'MEASURE q6 triggers_created=4', q6role: 'MEASURE q6 role_insert=ok', q6conc: 'MEASURE q6 conc_n=20\nMEASURE q6 conc_ok=20',
+  q6report: 'MEASURE q6 track_commit_ts=off\nMEASURE q6 outbox_instance_inserts=1151\nMEASURE q6 outbox_instance_note_inserts=30\nMEASURE q6 outbox_rejected_instance_inserts=30\nMEASURE q6 at_vs_seq_inversions=0\nPROBE blob listed=0',
   q7: 'MEASURE q7 outbox_table=present\nMEASURE q7 outbox_rows=0',
   cleanup: 'MEASURE run cleanup=ok\nMEASURE q1 drop_remaining=0\nMEASURE q6 drop_remaining=0',
 };
@@ -469,6 +583,10 @@ function world(over = {}) {
         const n = Number(env.N); const t = env.MODE === 'nt' ? 10 : 25;
         const lines = []; for (let i = 0; i < n; i += 150) lines.push(`MEASURE q6 times_${env.MODE}_${env.SIZE}=${Array.from({ length: Math.min(150, n - i) }, () => t).join(',')},`);
         logs = [...lines, `MEASURE q6 done_${env.MODE}_${env.SIZE}=${n}`, `MEASURE q6 fail_${env.MODE}_${env.SIZE}=0`, `MEASURE q6 unauth_${env.MODE}_${env.SIZE}=0`].join('\n');
+      }
+      if (action === 'q6rej') {
+        const m = env.MODE; const n = Number(env.N);
+        logs = `MEASURE q6 rejtimes_${m}=${Array.from({ length: n }, () => (m === 'nt' ? 40 : 60)).join(',')},\nMEASURE q6 rej_ok_${m}=${n}\nMEASURE q6 rej_fail_${m}=0`;
       }
       return { code: 0, stdout: JSON.stringify({ provisioningState: 'Succeeded', exitCode: 0, logs }), stderr: '' };
     }
@@ -511,6 +629,22 @@ test('phaseMeasure end to end (fake az, fake control plane): every question writ
     assert.ok(w.envs.filter((e) => e.action === 'q6load').length >= 6);
     assert.ok(w.envs.every((e) => e.env.T === MS_A), 'every in-cluster invoke targets the synthetic tenant');
     assert.equal(r.q6.facts.latency.cells.tr_1000.p95, 25);
+    assert.equal(r.q6.facts.rejectLatency.ratioP95, 1.5);
+    assert.deepEqual(w.envs.filter((e) => e.action === 'q6rej').map((e) => `${e.env.MODE}:${e.env.FIRST}:${e.env.N}:${e.env.CODE_REJECT}`), ['nt:60:30:113039%5EDCM', 'tr:2060:30:113039%5EDCM']);
+    assert.ok(w.actions.indexOf('q6setup') > w.actions.indexOf('q6rej'), 'the trigger-off rejects run before the triggers exist');
+    for (const a of ['q1', 'q3a']) assert.deepEqual([w.envs.find((e) => e.action === a).env.CODE_REJECT, w.envs.find((e) => e.action === a).env.CODE_COMPARE], ['113039%5EDCM', '113038%5EDCM'], a);
+    assert.match(readFileSync(join(w.dir, 'results', 'summary.md'), 'utf8'), /Measured, \d questions partial, 0 unmeasured/);
+  } finally { w.done(); }
+});
+
+test('phaseMeasure: an archive list without 113039 leaves Q1 and Q3 UNMEASURED without running them, and Q6 runs its STOW load with no reject', async () => {
+  const w = world({ logs: { q2list: 'MEASURE q2 list_status=200\nMEASURE q2 list_body=[{"codeValue":"113038","codingSchemeDesignator":"DCM"}]' }, args: ['--questions', 'q1,q3,q6'] });
+  try {
+    await phaseMeasure(w.c, w.deps);
+    const r = w.results();
+    for (const q of ['q1', 'q3']) { assert.equal(r[q].status, 'UNKNOWN', q); assert.match(r[q].reason, /UNMEASURED: 113039\^DCM is not in the archive's reject list/); }
+    assert.equal(w.actions.some((a) => ['q1', 'q3a', 'q6rej'].includes(a)), false, w.actions.join(','));
+    assert.ok(w.actions.includes('q6load')); assert.equal(r.q6.status, 'PARTIAL');
   } finally { w.done(); }
 });
 

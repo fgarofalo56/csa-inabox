@@ -43,7 +43,7 @@ import {
   ArrowSync20Regular,
 } from '@fluentui/react-icons';
 import { ItemEditorChrome } from './item-editor-chrome';
-import { EmptyState } from '@/lib/components/empty-state';
+import { VectorStoreAdminOnly } from './vector-store-admin-only';
 import type { FabricItemType } from '@/lib/catalog/fabric-item-types';
 import { MonacoTextarea } from '@/lib/components/editor/monaco-textarea';
 import type { RibbonTab } from '@/lib/components/ribbon';
@@ -1202,14 +1202,7 @@ export function VectorStoreEditor({ item, id }: { item: FabricItemType; id: stri
         </div>
       }
       main={adminOnly ? (
-        <div className={s.pad}>
-          <EmptyState
-            icon={<Database24Regular />}
-            title="Tenant admin access required"
-            body={adminOnly}
-            primaryAction={canPersistSpec ? { label: saving ? 'Saving…' : 'Save spec', onClick: () => { void persistSpec(); } } : undefined}
-          />
-        </div>
+        <VectorStoreAdminOnly reason={adminOnly} canSave={canPersistSpec} saving={saving} onSave={() => { void persistSpec(); }} />
       ) : (
         <>
           <div style={{ padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalL} 0`, borderBottom: `1px solid ${tokens.colorNeutralStroke2}` }}>

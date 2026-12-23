@@ -4,12 +4,12 @@
  *
  * ── THE LEAK THIS CLOSES ───────────────────────────────────────────────────
  * The build workflows scale a dedicated pool 0 -> 1 before `az acr build` and
- * back to 0 afterwards (full-app-deploy-commercial.yml `scale_down_pool`,
- * console-bluegreen-roll.yml, build-fiab-images-acr-tasks.yml). The scale-down
- * is a line in the SAME shell as the build, so a run that is CANCELLED, hits
- * `timeout-minutes`, or `exit 1`s before that line never reaches it, and
- * nothing ever comes back for the pool. Allocation is what bills; an idle S3
- * instance bills exactly like a busy one.
+ * back to 0 afterwards. When the scale-down was a line in the SAME shell as the
+ * build, a run that was CANCELLED, hit `timeout-minutes`, or `exit 1`ed before
+ * that line never reached it, and nothing came back for the pool. The `always()`
+ * release jobs and steps can still miss (runner lost, login failed, pool still
+ * busy), so this is the backstop. Allocation is what bills; an idle S3 instance
+ * bills exactly like a busy one.
  *
  * Measured 2026-10-19: `loombuild` and `loombuild2` on acrloomk6mvh5sm6z7do
  * were both S3 at count=1 with nothing queued, at $1,037 EACH over 30 days —
@@ -27,9 +27,14 @@
  *   6. the newest run on this pool FINISHED > idle minutes ago
  * A read that fails yields `unknown`, which is reported and never scales.
  *
+ * A pool kept at count > 0 because it is not Succeeded, or because its queue
+ * count is above 0 with no run listed on it, gets a ::warning::. Once it has
+ * also been unmodified and unused for STUCK_MINUTES it gets an ::error:: and
+ * exit 1 (#5946): no workflow is coming back for it.
+ *
  * Usage: node reap-acr-agent-pools.mjs --acr <name> [--subscription <id>] [--idle-minutes 30] [--dry-run]
  * Exit:  0 every pool decided (reaped / kept / noop)
- *        1 a read or the scale-down itself failed — the pool was left as-is
+ *        1 a pool is stuck above 0, or a read or the scale-down itself failed — the pool was left as-is
  *        2 usage
  */
 import { spawnSync } from 'node:child_process';
@@ -72,6 +77,28 @@ export function decideReap(p, nowMs, idleMinutes) {
     action: 'reap',
     reason: `count=${p.count}, nothing queued or active, idle >= ${idleMinutes} min`,
   };
+}
+
+export const STUCK_MINUTES = 120;
+
+/**
+ * #5946 — a pool this reaper will keep for as long as ARM keeps saying what it
+ * says now: billing, and either not Succeeded or holding a queue count with no
+ * run behind it. `stale` = unmodified and no run finished for STUCK_MINUTES. An
+ * unreadable modification time cannot establish that, so it only warns.
+ *
+ * @returns {null | { stale: boolean, why: string }}
+ */
+export function stuckPool(p, nowMs, stuckMinutes = STUCK_MINUTES) {
+  if (!(p.count > 0)) return null;
+  let why;
+  if (p.provisioningState !== 'Succeeded') why = `provisioningState is '${p.provisioningState ?? 'unreadable'}'`;
+  else if (p.queueCount > 0 && p.activeRuns === 0) why = `queue count is ${p.queueCount} with no run listed on it`;
+  else return null;
+  const old = (t) => nowMs - t >= stuckMinutes * 60_000;
+  const stale = Number.isFinite(p.lastModifiedMs) && old(p.lastModifiedMs)
+    && (!Number.isFinite(p.lastRunFinishMs) || old(p.lastRunFinishMs));
+  return { stale, why };
 }
 
 /**
@@ -216,6 +243,17 @@ function main(argv) {
       console.log(`::error::${acr}/${p.name}: ${d.reason}, so whether it is idle was NOT established. Left as-is.`);
     } else {
       console.log(`${acr}/${p.name}: ${d.action} — ${d.reason}`);
+      const s = d.action === 'keep' ? stuckPool(p, Date.now()) : null;
+      if (s) {
+        const msg = `${acr}/${p.name} is at count=${p.count} and billing; ${s.why}. This reaper will not scale it in that state. Check: az acr agentpool show -r ${acr} -n ${p.name}; then: az acr agentpool update -r ${acr} -n ${p.name} --count 0`;
+        if (s.stale) {
+          outcome = 'STUCK';
+          failed += 1;
+          console.log(`::error::${msg} (unmodified and unused for over ${STUCK_MINUTES} min)`);
+        } else {
+          console.log(`::warning::${msg}`);
+        }
+      }
     }
     summary.push(`| ${p.name} | ${p.count ?? '?'} | ${outcome} | ${d.reason} |`);
   }
