@@ -59,6 +59,16 @@ describe('pgvector table shape', () => {
     await expect(call()).resolves.toBeDefined();
   });
 
+  // Text only: the database is mocked here, so this cannot show the SQL runs.
+  // It pins the one form known to fail (`ANY` over a subquery returning an array).
+  // Running it for real is pgvector-client.integration.test.ts (opt-in).
+  it('reads the primary key through EXISTS over conkey', async () => {
+    await getPgVectorSchema('t');
+    const [{ sql }] = h.run.mock.calls[0][2] as { sql: string }[];
+    expect(sql).toContain('AND a.attnum = ANY(k.conkey)) AS is_key');
+    expect(sql).not.toMatch(/ANY\(\(SELECT/);
+  });
+
   it('creates a table that does not exist yet', async () => {
     h.columns = [];
     await createPgVectorIndex({ table: 't', dim: 3, metric: 'cosine', algorithm: 'hnsw' });

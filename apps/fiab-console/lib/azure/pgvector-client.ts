@@ -102,8 +102,8 @@ export async function getPgVectorSchema(table: string): Promise<PgVectorSchema |
   const res = await executePostgresBatch(pgHost(), pgDatabase(), [{
     sql:
       'SELECT a.attname AS column_name, format_type(a.atttypid, a.atttypmod) AS data_type, ' +
-      "  COALESCE((a.attnum = ANY((SELECT conkey FROM pg_constraint " +
-      "    WHERE conrelid = c.oid AND contype = 'p'))), false) AS is_key " +
+      '  EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conrelid = c.oid ' +
+      "    AND k.contype = 'p' AND a.attnum = ANY(k.conkey)) AS is_key " +
       'FROM pg_attribute a ' +
       'JOIN pg_class c ON c.oid = a.attrelid ' +
       'JOIN pg_namespace n ON n.oid = c.relnamespace ' +
