@@ -7,7 +7,7 @@
  *                                  clamped to [1,4]; junk/empty -> DEFAULT (never 0,
  *                                  never unbounded - a typo must not multiply spend)
  *   release --acr A --pool P [--subscription S] [--wait-seconds N<=900]
- *           [--settle-seconds N<=1800, default 600]
+ *           [--settle-seconds N<=1800, default 600] [--cancelled-dir D]
  *                                  scale pool P to 0 and READ BACK the count.
  *
  * release is the guaranteed scale-down (the `if: always()` job or step). It does
@@ -20,13 +20,22 @@
  * nobody is, so it exits 1. Any read that fails is `unknown`, which exits 1 -
  * it never reports a pool released that it did not read back as 0.
  *
+ * A run the lane itself cancelled can stay listed `Queued` for hours when no
+ * agent processes the cancel (cjat9, 2026-12-23). `--cancelled-dir` (or env
+ * ACR_CANCELLED_DIR) holds the ids acr-build-run.mjs recorded after az accepted
+ * each cancel; only those ids are ignored. No directory or no file = none.
+ *
+ * probeStuck / bouncePool are used by acr-build-run.mjs for a run that stays
+ * Queued on an idle pool.
+ *
  * Exit: 0 pool is 0, absent, or left for runs listed on it (::warning::)
  *       1 a read failed, the read-back count is not 0, or the queue count stayed
  *         above 0 with no run listed (still billing)
  *       2 usage
  */
 import { spawnSync } from 'node:child_process';
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const MIN_COUNT = 1;
@@ -55,7 +64,7 @@ export function decideRelease(p) {
   return { action: 'scale', reason: `count=${p.count}, nothing queued or active` };
 }
 
-function realAz(args, subscription) {
+export function realAz(args, subscription) {
   const a = subscription ? [...args, '--subscription', subscription] : args;
   const r = spawnSync('az', [...a, '-o', 'json'], { encoding: 'utf8', shell: process.platform === 'win32' });
   if (r.status !== 0) return { ok: false, err: (r.stderr || '').trim().split('\n').slice(-3).join(' | ') };
@@ -64,7 +73,7 @@ function realAz(args, subscription) {
 }
 
 /** @param {(args:string[])=>{ok:boolean,value?:any,err?:string}} az */
-export function release(acr, pool, az, { attempts = 3, sleep = () => {}, now = () => 0, waitSeconds = 0, pollSeconds = 15, settleSeconds = 600 } = {}) {
+export function release(acr, pool, az, { attempts = 3, sleep = () => {}, now = () => 0, waitSeconds = 0, pollSeconds = 15, settleSeconds = 600, cancelled = [] } = {}) {
   // ONE budget for every wait in this release (busy pool and unsettled pool), so
   // the waits never multiply. It is measured on the wall clock as well as by the
   // sleeps: each busy re-check is five az reads, and counting sleeps alone would
@@ -76,7 +85,7 @@ export function release(acr, pool, az, { attempts = 3, sleep = () => {}, now = (
     state: 'unread',
     spent: () => Math.max(settle.waited, Math.floor((now() - started) / 1000)),
   };
-  const opts = { attempts, sleep, pollSeconds, settle };
+  const opts = { attempts, sleep, pollSeconds, settle, cancelled };
   let r = releaseOnce(acr, pool, az, opts);
   let wasBusy = false;
   // A failed read AFTER a busy one is re-read too: one transient ARM error must
@@ -103,31 +112,18 @@ export function release(acr, pool, az, { attempts = 3, sleep = () => {}, now = (
 }
 
 /** Measure the pool and its in-flight work. `null` = idle and above 0: scale it. */
-function assessRelease(acr, pool, az) {
+function assessRelease(acr, pool, az, cancelled = []) {
   const list = az(['acr', 'agentpool', 'list', '-r', acr]);
   if (!list.ok) return { code: 1, unread: true, msg: `could not list pools on ${acr}: ${list.err}. Pool left as-is.` };
   const found = (list.value || []).find((x) => x.name === pool);
   if (!found) return { code: 0, msg: `${acr}/${pool} does not exist; nothing to release.` };
   const queue = az(['acr', 'agentpool', 'show', '-r', acr, '-n', pool, '--queue-count']);
-  let activeRuns = 0;
-  const runIds = [];
-  for (const st of ACTIVE_RUN_STATES) {
-    const runs = az(['acr', 'task', 'list-runs', '-r', acr, '--run-status', st, '--top', '100']);
-    if (!runs.ok) { activeRuns = null; break; }
-    const rows = runs.value || [];
-    // FAIL CLOSED on a renamed field: live `az acr task list-runs` rows carry
-    // `agentPoolName` (null for default-agent runs, "loombuild2" for pool runs;
-    // measured 2026-10-21, 60 rows). If rows exist but NONE has the key, the
-    // filter below would count 0 for every pool and scale one down under an
-    // active build, so treat the read as unreadable instead.
-    if (rows.length > 0 && !rows.some((x) => Object.prototype.hasOwnProperty.call(x, 'agentPoolName'))) {
-      activeRuns = null;
-      break;
-    }
-    const mine = rows.filter((x) => x.agentPoolName === pool);
-    activeRuns += mine.length;
-    runIds.push(...mine.map((x) => x.runId ?? '(no runId)'));
-  }
+  const rows = poolRuns(acr, pool, az, ACTIVE_RUN_STATES);
+  // Only ids this lane recorded as cancelled are dropped, never a run by age.
+  const ignored = (rows ?? []).filter((x) => cancelled.includes(x.runId)).map((x) => x.runId);
+  const listed = (rows ?? []).filter((x) => !cancelled.includes(x.runId));
+  const activeRuns = rows === null ? null : listed.length;
+  const runIds = listed.map((x) => x.runId ?? '(no runId)');
   const qn = queue.ok ? Number(queue.value?.count ?? queue.value) : NaN;
   const d = decideRelease({
     exists: true,
@@ -139,11 +135,90 @@ function assessRelease(acr, pool, az) {
   if (d.action !== 'scale') {
     return { code: 0, left: d.action === 'leave', runIds: [...new Set(runIds)], count: found.count, msg: `${acr}/${pool}: ${d.action} - ${d.reason}.` };
   }
+  if (ignored.length > 0) console.log(`Ignoring run(s) ${[...new Set(ignored)].join(', ')} still listed on ${acr}/${pool}: this workflow run cancelled them.`);
   return null;
 }
 
-function releaseOnce(acr, pool, az, { attempts, sleep, pollSeconds, settle }) {
-  const first = assessRelease(acr, pool, az);
+/**
+ * Runs on `pool` in any of `states`, or null when that could not be read.
+ * FAIL CLOSED on a renamed field: live `az acr task list-runs` rows carry
+ * `agentPoolName` (null for default-agent runs, "loombuild2" for pool runs;
+ * measured 2026-10-21, 60 rows). If rows exist but NONE has the key, a filter
+ * on it would count 0 for every pool, so the read counts as unreadable.
+ */
+function poolRuns(acr, pool, az, states) {
+  const out = [];
+  for (const st of states) {
+    const runs = az(['acr', 'task', 'list-runs', '-r', acr, '--run-status', st, '--top', '100']);
+    if (!runs.ok) return null;
+    const rows = runs.value || [];
+    if (rows.length > 0 && !rows.some((x) => Object.prototype.hasOwnProperty.call(x, 'agentPoolName'))) return null;
+    out.push(...rows.filter((x) => x.agentPoolName === pool));
+  }
+  return out;
+}
+
+/**
+ * Is the pool idle while run `runId` waits for it? `stuck` is true only when the
+ * pool reads back settled (`Succeeded`) AND no OTHER run on it is Started or
+ * Running. Anything unreadable is NOT stuck.
+ * @returns {{stuck:boolean, count:number|null, reason:string}}
+ */
+export function probeStuck(acr, pool, runId, az) {
+  const no = (reason) => ({ stuck: false, count: null, reason });
+  const show = az(['acr', 'agentpool', 'show', '-r', acr, '-n', pool]);
+  if (!show.ok || typeof show.value?.count !== 'number') return no(`pool ${pool} could not be read`);
+  if (show.value.provisioningState !== 'Succeeded') return no(`pool ${pool} provisioningState is ${show.value.provisioningState ?? 'unreadable'}, not Succeeded`);
+  const rows = poolRuns(acr, pool, az, ['Started', 'Running']);
+  if (rows === null) return no(`the runs on pool ${pool} could not be read`);
+  const others = rows.filter((x) => x.runId !== runId);
+  if (others.length > 0) return no(`run(s) ${others.map((x) => x.runId).join(', ')} Started/Running on pool ${pool}`);
+  return { stuck: true, count: show.value.count, reason: `pool ${pool} is Succeeded at count=${show.value.count} with no other run Started or Running` };
+}
+
+/**
+ * Scale `pool` to 0, read it back, then restore its count and read that back.
+ * The idle check is repeated immediately before the update to 0; ARM has no
+ * conditional update, so a run that starts between that read and the update is
+ * still exposed. The restore is attempted even when the 0 was not confirmed.
+ * @returns {{ok:boolean, bounced:boolean, msg:string}}
+ */
+export function bouncePool(acr, pool, runId, az, { attempts = 3, sleep = () => {}, waitSeconds = 900 } = {}) {
+  const p = probeStuck(acr, pool, runId, az);
+  if (!p.stuck) return { ok: true, bounced: false, msg: `${acr}/${pool} NOT bounced: ${p.reason}.` };
+  const want = Math.max(MIN_COUNT, p.count);
+  let down = 'no attempt ran';
+  let zero = false;
+  for (let i = 1; i <= attempts && !zero; i += 1) {
+    const up = az(['acr', 'agentpool', 'update', '-r', acr, '-n', pool, '--count', '0']);
+    const back = up.ok ? az(['acr', 'agentpool', 'show', '-r', acr, '-n', pool]) : up;
+    zero = up.ok && back.ok && back.value?.count === 0;
+    if (!zero) {
+      down = !up.ok ? `update: ${up.err}` : !back.ok ? `read-back: ${back.err}` : `read-back count=${back.value?.count}`;
+      if (i < attempts) sleep(i * 15_000);
+    }
+  }
+  const restored = acquire(acr, pool, want, az, { sleep, waitSeconds });
+  if (!zero) return { ok: false, bounced: false, msg: `${acr}/${pool} scale to 0 NOT confirmed after ${attempts} attempts (last: ${down}). Restore: ${restored.msg}` };
+  if (restored.code !== 0) return { ok: false, bounced: false, msg: `${acr}/${pool} read back 0, but did not return to ${want}: ${restored.msg}` };
+  return { ok: true, bounced: true, msg: `${acr}/${pool} bounced: read back 0, then ${restored.msg}` };
+}
+
+/** Run ids recorded as cancelled, one per line, in every file of `dir`. */
+export function readCancelledIds(dir) {
+  if (!dir) return [];
+  try {
+    return readdirSync(dir)
+      .flatMap((f) => readFileSync(join(dir, f), 'utf8').split(/\r?\n/))
+      .filter((x) => /^[A-Za-z0-9_-]+$/.test(x));
+  } catch (e) {
+    if (e.code !== 'ENOENT') console.log(`::warning::could not read the cancelled-run record in ${dir} (${e.message}); no run is ignored.`);
+    return [];
+  }
+}
+
+function releaseOnce(acr, pool, az, { attempts, sleep, pollSeconds, settle, cancelled }) {
+  const first = assessRelease(acr, pool, az, cancelled);
   if (first) return first;
   // Bounded retry (#5082): one transient ARM error must not leave the pool
   // billing. Each round is update + READ BACK; only a read-back of 0 passes.
@@ -163,7 +238,7 @@ function releaseOnce(acr, pool, az, { attempts, sleep, pollSeconds, settle }) {
     if (cur.ok) settle.state = cur.value?.provisioningState ?? settle.state;
     // A build may have started during a wait or a retry backoff: decide again
     // on fresh reads before every update that follows one.
-    const again = waitedNow || i > 1 ? assessRelease(acr, pool, az) : null;
+    const again = waitedNow || i > 1 ? assessRelease(acr, pool, az, cancelled) : null;
     if (again) return again;
     const up = az(['acr', 'agentpool', 'update', '-r', acr, '-n', pool, '--count', '0']);
     const back = up.ok ? az(['acr', 'agentpool', 'show', '-r', acr, '-n', pool]) : up;
@@ -308,6 +383,7 @@ function main(argv) {
     const sub = arg('--subscription') ?? '';
     const r = release(acr, pool, (a) => realAz(a, sub), {
       ...releaseWaits(argv),
+      cancelled: readCancelledIds(arg('--cancelled-dir') ?? process.env.ACR_CANCELLED_DIR),
       sleep: (ms) => spawnSync(process.execPath, ['-e', `setTimeout(()=>{},${ms})`]),
       now: Date.now,
     });

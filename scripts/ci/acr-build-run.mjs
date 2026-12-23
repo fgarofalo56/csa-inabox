@@ -12,6 +12,8 @@
  *       before any ACR run existed, so a retry cannot duplicate a build.
  *
  *   wait --registry R --run-id ID [--max-minutes N] [--poll-seconds N]
+ *        [--cancelled-file F] [--stuck-seconds N] [--confirm-seconds N]
+ *        [-- <the same az acr build args>]
  *       Runs OUTSIDE the retry harness. Once a run id exists the outcome is
  *       final for the job: a terminal non-Succeeded status or a poll-limit is
  *       a failure, never a retry (a second submit would race the first run,
@@ -20,12 +22,25 @@
  *       ACR run is cancelled (`az acr task cancel-run`), best effort and logged,
  *       so an abandoned run cannot push an unscanned image later.
  *
+ * ONE EXCEPTION to "never re-submit": on a dedicated pool (the build args carry
+ * --agent-pool) a run still Queued with no startTime after --stuck-seconds
+ * (600), on a settled pool with no other run Started or Running, on two reads
+ * --confirm-seconds (60) apart, is taken as a run no agent will pick up (cjat9,
+ * 2026-12-23: 65 min). It is cancelled first (no accepted cancel, no
+ * re-submit), the pool is scaled to 0 and back, and it is submitted once more.
+ * At most one bounce per job; --max-minutes covers both runs together.
+ *
+ * Every cancel az accepts is appended to --cancelled-file, so that pool release
+ * can ignore a cancelled run that stays listed.
+ *
  * A non-Succeeded run exits 1 with az's own wording `The run with ID 'X'
  * finished with unsuccessful status 'RunStatus.FAILED'` plus the log tail.
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { bouncePool, probeStuck, realAz } from './acr-build-pool.mjs';
 import { decideRunVerdict } from './acr-run-verdict.mjs';
 
 export function parseRunId(text) {
@@ -56,12 +71,30 @@ export function submitRun(io) {
  * Wait for an already-submitted run. NEVER submits.
  * io: show(id)->{ok,value,err}, startLogs(id)->{stop()}, tailLogs(id)->string,
  *     cancel(id)->{ok,err}, sleep(ms)->Promise|void, now()->ms, log(m), err(m)
+ *     optional: onRun(id), record(id) (a cancel az accepted)
+ *     stuck handling, only when io.pool is set: probe(id), bounce(id), resubmit()
  */
-export async function waitRun(io, id, { registry, maxMs, pollMs, maxReadFailures = 5 }) {
-  io.log(`Waiting on ACR run ${id} on ${registry}. The verdict is the run status, not the log stream.`);
+export async function waitRun(io, firstId, { registry, maxMs, pollMs, maxReadFailures = 5, stuckMs = 600_000, confirmMs = 60_000 }) {
+  let id = firstId;
   let logs = null;
-  try { logs = io.startLogs(id); } catch (e) { io.log(`::warning::log streaming could not start (${e.message}); the verdict does not depend on it.`); }
+  const cancelRun = (runId) => {
+    const c = io.cancel(runId);
+    if (c.ok) {
+      try { io.record?.(runId); } catch (e) { io.log(`::warning::could not record ${runId} as cancelled (${e.message}); pool release will treat it as live.`); }
+    }
+    return c;
+  };
+  const follow = (runId) => {
+    io.onRun?.(runId);
+    io.log(`Waiting on ACR run ${runId} on ${registry}. The verdict is the run status, not the log stream.`);
+    logs = null;
+    try { logs = io.startLogs(runId); } catch (e) { io.log(`::warning::log streaming could not start (${e.message}); the verdict does not depend on it.`); }
+  };
+  follow(id);
   const t0 = io.now();
+  let submittedAt = t0;
+  let idleSince = null;
+  let bounce = null; // {first, note} once the one allowed bounce is used
   let failures = 0;
   let terminal = false;
   let code = 1;
@@ -97,6 +130,49 @@ export async function waitRun(io, id, { registry, maxMs, pollMs, maxReadFailures
           return (code = 1);
         }
       }
+      // STUCK: Queued past the threshold on a pool that stays idle. An
+      // unreadable or started run, or a busy pool, restarts the confirmation.
+      const queued = r.ok && run?.status === 'Queued' && !run?.startTime;
+      const p = io.pool && queued && io.now() - submittedAt > stuckMs ? io.probe(id) : null;
+      if (!p?.stuck) {
+        idleSince = null;
+        if (p) io.log(`ACR run ${id} is still Queued; waiting: ${p.reason}.`);
+      } else {
+        idleSince ??= io.now();
+        if (io.now() - idleSince >= confirmMs) {
+          idleSince = null;
+          const mins = Math.round((io.now() - submittedAt) / 60000);
+          const what = `stayed Queued with no startTime for ${mins} min on agent pool ${io.pool}; ${p.reason}`;
+          if (bounce) {
+            io.err(`ERROR: ACR run ${id}, re-submitted after ${bounce.first}, also ${what}. ${bounce.note} A second bounce is not attempted, and why the agent does not pick runs up was not established. Check 'az acr agentpool show -r ${registry} -n ${io.pool}', then re-run this job.`);
+            return (code = 1);
+          }
+          const c = cancelRun(id);
+          if (!c.ok) {
+            io.log(`::warning::ACR run ${id} ${what}, but it could not be cancelled (${c.err}), so it is not re-submitted. Still waiting on it.`);
+          } else {
+            terminal = true; // cancelled here; the finally block must not repeat it
+            io.log(`::warning::ACR run ${id} ${what}. Cancelled it; bouncing the pool once.`);
+            try { logs?.stop(); } catch { /* best effort */ }
+            const b = io.bounce(id);
+            if (!b.ok) {
+              io.err(`ERROR: ACR run ${id} ${what}. It was cancelled, and the pool bounce failed, so nothing was re-submitted: ${b.msg}`);
+              return (code = 1);
+            }
+            io.log(b.msg);
+            const next = io.resubmit();
+            if (next.code !== 0) {
+              io.err(`ERROR: ACR run ${id} was cancelled and the one re-submit failed (the az output is above). ${b.msg}`);
+              return (code = 1);
+            }
+            bounce = { first: id, note: b.bounced ? 'The pool was bounced once between them.' : `The pool was not bounced between them (${b.msg})` };
+            id = next.runId;
+            terminal = false;
+            submittedAt = io.now();
+            follow(id);
+          }
+        }
+      }
       await io.sleep(pollMs);
     }
   } catch (e) {
@@ -105,7 +181,7 @@ export async function waitRun(io, id, { registry, maxMs, pollMs, maxReadFailures
   } finally {
     try { logs?.stop(); } catch { /* best effort */ }
     if (!terminal) {
-      const c = io.cancel(id);
+      const c = cancelRun(id);
       if (c.ok) io.log(`::notice::cancelled ACR run ${id} (it did not reach a final status), so it cannot push an image after this job has failed.`);
       else io.err(`::warning::could not cancel ACR run ${id} (${c.err}). It may still finish and push; check 'az acr task show-run -r ${registry} --run-id ${id}'.`);
     }
@@ -175,16 +251,46 @@ async function main(argv) {
       return 2;
     }
     const io = realIo(registry);
+    let current = id;
+    const cancelledFile = opt('--cancelled-file');
+    const record = (runId) => {
+      if (!cancelledFile) return;
+      mkdirSync(dirname(cancelledFile), { recursive: true });
+      appendFileSync(cancelledFile, `${runId}\n`);
+    };
+    const onRun = (runId) => {
+      // The Diagnose step reads ACR_RUN_ID: keep it on the run being waited on.
+      if (runId !== id && process.env.GITHUB_ENV) appendFileSync(process.env.GITHUB_ENV, `ACR_RUN_ID=${runId}\n`);
+      current = runId;
+    };
+    // A dedicated pool named in the build args turns stuck handling on.
+    const pi = azArgs.indexOf('--agent-pool');
+    const pool = pi >= 0 ? azArgs[pi + 1] : undefined;
+    const sleepSync = (ms) => spawnSync(process.execPath, ['-e', `setTimeout(()=>{},${ms})`]);
+    const az = (a) => realAz(a, '');
+    const stuckIo = pool ? {
+      pool,
+      probe: (runId) => probeStuck(registry, pool, runId, az),
+      bounce: (runId) => bouncePool(registry, pool, runId, az, { sleep: sleepSync }),
+      resubmit: () => submitRun({ ...io, submit: () => io.submit(azArgs) }),
+    } : {};
     // A job cancel delivers SIGINT/SIGTERM: cancel the ACR run before dying.
     const onSignal = (sig) => {
-      console.error(`ERROR: received ${sig} while waiting on run ${id}; cancelling the ACR run.`);
-      const c = io.cancel(id);
-      console.error(c.ok ? `cancelled ACR run ${id}.` : `::warning::could not cancel ACR run ${id} (${c.err}).`);
+      console.error(`ERROR: received ${sig} while waiting on run ${current}; cancelling the ACR run.`);
+      const c = io.cancel(current);
+      if (c.ok) record(current);
+      console.error(c.ok ? `cancelled ACR run ${current}.` : `::warning::could not cancel ACR run ${current} (${c.err}).`);
       process.exit(sig === 'SIGINT' ? 130 : 143);
     };
     process.on('SIGTERM', () => onSignal('SIGTERM'));
     process.on('SIGINT', () => onSignal('SIGINT'));
-    return waitRun(io, id, { registry, maxMs: Number(opt('--max-minutes', 105)) * 60000, pollMs: Number(opt('--poll-seconds', 30)) * 1000 });
+    return waitRun({ ...io, ...stuckIo, record, onRun }, id, {
+      registry,
+      maxMs: Number(opt('--max-minutes', 105)) * 60000,
+      pollMs: Number(opt('--poll-seconds', 30)) * 1000,
+      stuckMs: Number(opt('--stuck-seconds', 600)) * 1000,
+      confirmMs: Number(opt('--confirm-seconds', 60)) * 1000,
+    });
   }
   console.error('usage: acr-build-run.mjs submit|wait ...');
   return 2;

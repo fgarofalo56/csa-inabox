@@ -572,6 +572,8 @@ jobs:
           # for this job (a re-submit would race the first run, which can still
           # push :v0.1). It polls `az acr task show-run`, streams logs
           # best-effort, and CANCELS the run on a poll limit / cancel / error.
+          # One exception (#5946): a pool run no agent picks up is cancelled, the pool
+          # bounced once and the build submitted again (acr-build-run.mjs).
           # SUBMIT_MODE=legacy: the previous bare `az acr build` (log stream is
           # the verdict) under the same retry harness - the rollback switch.
           BUILD_ARGS=(--registry "$ACR" $POOL_ARGS \
@@ -604,7 +606,9 @@ jobs:
             # failed wait still names the run whose log must be read.
             echo "ACR_RUN_ID=$RUN_ID" >> "$GITHUB_ENV"
             node "$GITHUB_WORKSPACE/scripts/ci/acr-build-run.mjs" wait \
-              --registry "$ACR" --run-id "$RUN_ID" --max-minutes 105 --poll-seconds 30
+              --registry "$ACR" --run-id "$RUN_ID" --max-minutes 105 --poll-seconds 30 \
+              --cancelled-file "${RUNNER_TEMP:-/tmp}/acr-cancelled/${{ matrix.name }}-${GITHUB_RUN_ATTEMPT:-1}.txt" \
+              -- "${BUILD_ARGS[@]}"
           fi
           echo "::notice::Built ${{ matrix.name }}:${TAG} via ACR Tasks (sha=${{ github.sha }})"
           # Export coordinates for the SC1 scan/sign steps below.
@@ -627,6 +631,16 @@ jobs:
       # taxonomy.json entry for `defect.acr-task-run-failed` (#4461) for the
       # precedence fix that keeps a firewall-denial log from being outranked by
       # the generic RunStatus text once both are visible to a human reading it.
+      # The runs this leg cancelled, handed to pool_release (another runner): a
+      # cancelled run can stay listed Queued and would otherwise hold the pool up.
+      - name: Keep the ids of cancelled ACR runs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: acr-cancelled-runs-${{ matrix.name }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/acr-cancelled/
+          if-no-files-found: ignore
+
       - name: Diagnose a failed ACR build — fetch the task run log (#3416, #4461)
         if: failure()
         env:
@@ -1175,9 +1189,19 @@ jobs:
           AZ_TENANT_ID: ${{ secrets.AZURE_GOV_TENANT_ID }}
           AZ_SUBSCRIPTION_ID: ${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}
         run: bash scripts/ci/az-login-retry.sh --cloud AzureUSGovernment
+      - name: Fetch the ids of cancelled ACR runs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: acr-cancelled-runs-*
+          path: ${{ runner.temp }}/acr-cancelled
+          merge-multiple: true
+      # always(): a failed fetch above turns the job red but must not skip the
+      # release; with no record, every listed run still counts.
       - name: Scale the build pool to 0 and read the count back
+        if: always()
         env:
           ACR: ${{ needs.resolve.outputs.acr_name }}
+          ACR_CANCELLED_DIR: ${{ runner.temp }}/acr-cancelled
         run: |
           if [ -z "$ACR" ]; then
             echo "::warning::resolve produced no registry name, so no build job could have scaled a pool. Nothing to release."
