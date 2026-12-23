@@ -411,17 +411,20 @@ class BundlePartitionGuardTest {
       entry(b, Bundle.HTTPVerb.POST, "Patient");
       assertEquals("200", post(g.e(), "/facility-a", b)[0]);
       assertEquals(List.of("facility-a|sub=false"), g.rec().preHandled, "one PRE_HANDLED, for the bundle only");
-      // HAPI 8.12.0 fires it more than once for a create (measured: 6 rows for these 3 entries), so assert "at least
+      // HAPI fires it more than once for a create (measured on 8.12.0: 6 rows for these 3 entries), so assert "at least
       // one per entry" and "every one carries a sub-request", not an exact count.
       assertTrue(g.rec().selected.size() >= 3, "STORAGE_PARTITION_SELECTED rows: " + g.rec().selected);
       assertTrue(g.rec().selected.stream().allMatch("facility-a|sub=true"::equals),
           "every STORAGE_PARTITION_SELECTED carries the entry's own sub-request: " + g.rec().selected);
-      // System-level row: system history and a system op name no resource type, so SELECTED does NOT fire for them.
-      // This is why the primary check is at IDENTIFY_ANY. BREAKS when HAPI starts firing SELECTED for them (count rises).
+      // System-level row: system history and a system op name no resource type. HAPI 9.0.0 (hapi-fhir #8387) fires
+      // SELECTED for them too (8.12.0 did not). BREAKS when HAPI stops doing so (no new rows) or fires it without the
+      // entry's own sub-request (a row without sub=true).
       int before = g.rec().selected.size();
       Bundle sys = bundle(Bundle.BundleType.BATCH, Bundle.HTTPVerb.GET, "facility-a/_history", "facility-a/$export");
       assertEquals("200", post(g.e(), "/facility-a", sys)[0]);
-      assertEquals(before, g.rec().selected.size(), "no SELECTED for typeless entries: " + g.rec().selected);
+      assertTrue(g.rec().selected.size() >= before + 2, "SELECTED for both typeless entries: " + g.rec().selected);
+      assertTrue(g.rec().selected.stream().allMatch("facility-a|sub=true"::equals),
+          "typeless rows carry the entry's own sub-request: " + g.rec().selected);
       assertEquals(2, g.rec().preHandled.size(), "still one PRE_HANDLED per bundle request: " + g.rec().preHandled);
       g.e().drainAndClear();
     }
@@ -475,7 +478,7 @@ class BundlePartitionGuardTest {
 
   @Test
   void entriesWithNoResourceTypeAreRefusedToo_systemHistoryAndSystemOperations() throws Exception {
-    // BREAKS when: the check lives only at STORAGE_PARTITION_SELECTED, which HAPI 8.12.0 fires only when a resource
+    // BREAKS when: the check lives only at STORAGE_PARTITION_SELECTED, which HAPI 8.12.0 fired only when a resource
     // type is named: facility-b's whole history (SecretB) comes back with status 200 and access holds HISTORY|2.
     String[][] cases = {
         {"/facility-a", "facility-b/_history"}, {"/", "facility-b/_history"}, {"/DEFAULT", "facility-b/_history"},
