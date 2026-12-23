@@ -69,11 +69,14 @@ const listServersMock = vi.fn(async (..._a: any[]) => [] as any[]);
  * The default mirrors a COMPLETE walk: rows, `truncatedBy: null`.
  */
 const listServersResultMock = vi.fn(async (..._a: any[]) => ({ servers: [] as any[], truncatedBy: null as any, pagesFetched: 1 }));
+/** The route also asks ARM for this exact server; by default it is absent. */
+const getServerMock = vi.fn(async (..._a: any[]): Promise<any> => { throw new PostgresError('not found', 404); });
 const createServerMock = vi.fn(async (..._a: any[]) => ({ ok: true, id: '/subscriptions/s/…/flexibleServers/pg1', provisioningState: 'Ready' }) as any);
 vi.mock('@/lib/azure/postgres-flex-client', () => ({
   listServers: (...a: any[]) => listServersMock(...a),
   listServersResult: (...a: any[]) => listServersResultMock(...a),
   createServer: (...a: any[]) => createServerMock(...a),
+  getServer: (...a: any[]) => getServerMock(...a),
   PostgresError,
 }));
 
@@ -140,6 +143,7 @@ beforeEach(() => {
   listServersMock.mockResolvedValue([]);
   listServersResultMock.mockResolvedValue({ servers: [], truncatedBy: null, pagesFetched: 1 });
   createServerMock.mockResolvedValue({ ok: true, id: '/subscriptions/s/x/flexibleServers/pg1', provisioningState: 'Ready' });
+  getServerMock.mockImplementation(async () => { throw new PostgresError('not found', 404); });
   putKeyVaultSecretMock.mockImplementation(async (name: string) => ({ name }));
 });
 afterEach(() => { vi.clearAllMocks(); });
@@ -269,6 +273,33 @@ describe('POST — the name is RESOLVED before the password is written (blocking
 });
 
 /**
+ * The listing can miss a server, and a create on an existing one updates it, so
+ * the name is also read by id. Only a 404 licenses the write.
+ */
+describe('POST — the exact server is read before anything is written', () => {
+  it('409s a server the listing missed', async () => {
+    getServerMock.mockImplementation(async (id: string) => ({ id, name: 'pg1' }));
+    const { POST } = await import('../route');
+    const r = await POST(postReq(VALID), NO_PARAMS);
+    expect(r.status).toBe(409);
+    expect((await r.json()).code).toBe('server_exists');
+    expect(getServerMock.mock.calls[0][0]).toMatch(/\/resourceGroups\/rg-loom\/providers\/Microsoft\.DBforPostgreSQL\/flexibleServers\/pg1$/);
+    expect(putKeyVaultSecretMock).not.toHaveBeenCalled();
+    expect(createServerMock).not.toHaveBeenCalled();
+  });
+
+  it.each([403, 429, 500])('refuses when that read fails with %s', async (status) => {
+    getServerMock.mockImplementation(async () => { throw new PostgresError('unavailable', status); });
+    const { POST } = await import('../route');
+    const r = await POST(postReq(VALID), NO_PARAMS);
+    expect(r.status).toBe(503);
+    expect((await r.json()).code).toBe('existence_check_failed');
+    expect(putKeyVaultSecretMock).not.toHaveBeenCalled();
+    expect(createServerMock).not.toHaveBeenCalled();
+  });
+});
+
+/**
  * TRUNCATED IS NOT ABSENT (independent re-review, 2026-09-07, blocking 1).
  *
  * The pre-check called a `listServers()` that read ONE ARM page, so "not in the
@@ -335,7 +366,19 @@ describe('POST — a truncated listing is refused, not read as absence', () => {
 });
 
 describe('POST — the password never leaves the function, and the error text is true', () => {
+  /** Everything written to the console during the call. */
+  const logged = () => {
+    const spies = (['log', 'info', 'warn', 'error', 'debug'] as const)
+      .map((m) => vi.spyOn(console, m).mockImplementation(() => {}));
+    return () => {
+      const text = JSON.stringify(spies.flatMap((s) => s.mock.calls.map((c) => c.map(String))));
+      spies.forEach((s) => s.mockRestore());
+      return text;
+    };
+  };
+
   it('returns the secret NAME on success and never the value', async () => {
+    const logs = logged();
     const { POST } = await import('../route');
     const r = await POST(postReq(VALID), NO_PARAMS);
     expect(r.status).toBe(201);
@@ -343,15 +386,18 @@ describe('POST — the password never leaves the function, and the error text is
     const written = putKeyVaultSecretMock.mock.calls[0][1] as string;
     expect(text).toContain('pg-admin-pg1');
     expect(text).not.toContain(written);
+    expect(logs()).not.toContain(written);
   });
 
   it('never leaks the value on an ARM failure either', async () => {
+    const logs = logged();
     createServerMock.mockResolvedValue({ ok: false, error: 'NameAlreadyInUse', status: 409 });
     const { POST } = await import('../route');
     const r = await POST(postReq(VALID), NO_PARAMS);
     const text = await bodyText(r);
     const written = putKeyVaultSecretMock.mock.calls[0][1] as string;
     expect(text).not.toContain(written);
+    expect(logs()).not.toContain(written);
   });
 
   /**

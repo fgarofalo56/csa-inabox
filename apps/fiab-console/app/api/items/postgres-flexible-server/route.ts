@@ -176,7 +176,7 @@ export const SERVER_NAME_RE = /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/;
  *   - trimming a leading/trailing `-` is a no-op: the string starts `p` and
  *     ends on `n`'s last character, which the rule forces to be alphanumeric;
  *   - `slice(0, 127)` is a no-op: 9 + at most 63 characters.
- * `postgres-flexible-server/__tests__/provision-credentials.test.ts` mocks
+ * `postgres-flexible-server/__tests__/provision-login.test.ts` mocks
  * `@/lib/azure/kv-secrets-client` for the write, and a route that imported the
  * sanitizer from that module would be reaching through the mock for a pure
  * string function. The equality above is not assumed: it is asserted against

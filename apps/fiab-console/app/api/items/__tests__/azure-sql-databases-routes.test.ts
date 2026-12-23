@@ -58,7 +58,7 @@ vi.mock('@/lib/azure/postgres-flex-client', async () => {
 // `kv_not_configured` — the happy path here could never reach 201. Mocked to
 // "configured" so this file keeps testing DELEGATION; the vault contract itself
 // (mint, KV-before-ARM ordering, no secret in any response body) is asserted in
-// `postgres-flexible-server/__tests__/provision-credentials.test.ts`.
+// `postgres-flexible-server/__tests__/provision-login.test.ts`.
 vi.mock('@/lib/azure/kv-secrets-client', async () => {
   const actual: any = await vi.importActual('@/lib/azure/kv-secrets-client');
   return {
@@ -349,7 +349,7 @@ describe('PostgreSQL flexible server routes', () => {
   // and this happy-path case has to arrange "the name is free" — an unmocked
   // lookup is now a 503 `existence_check_failed`, which is the fix working, not
   // a regression. The 409 / 503 / nothing-minted assertions live in
-  // `postgres-flexible-server/__tests__/provision-credentials.test.ts`.
+  // `postgres-flexible-server/__tests__/provision-login.test.ts`.
   //
   // The name is `pg1`, not `pg`: the route validates against the documented
   // flexible-server rule (3-63 chars) BEFORE the vault gate, so a two-character
@@ -359,7 +359,7 @@ describe('PostgreSQL flexible server routes', () => {
     (listPgServers as any).mockResolvedValue([]);
     // A COMPLETE listing that found nothing — the only shape the create path
     // treats as "the name is free". A truncated one is refused with a 503; that
-    // contract is asserted in provision-credentials.test.ts.
+    // contract is asserted in provision-login.test.ts.
     (listPgServersResult as any).mockResolvedValue({ servers: [], truncatedBy: null, pagesFetched: 1 });
     (createPgServer as any).mockResolvedValue({ ok: true, id: '/subs/.../pg1', provisioningState: 'Creating' });
     const res = await pgCreatePOST(bodyReq('http://x/', {
@@ -470,7 +470,7 @@ describe('PostgreSQL flexible server routes', () => {
   /**
    * The route derives the secret slot itself (`adminSecretNameFor` collapses
    * hyphen runs) instead of importing `sanitizeSecretName`, because
-   * `provision-credentials.test.ts` mocks `@/lib/azure/kv-secrets-client` and a
+   * `provision-login.test.ts` mocks `@/lib/azure/kv-secrets-client` and a
    * route that reached through that mock for a pure string function would
    * return `undefined` and 500 on every create. The reduction is only valid
    * over names ARM accepts, so this asserts it against the REAL sanitizer —
