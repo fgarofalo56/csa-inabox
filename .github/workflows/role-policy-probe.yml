@@ -48,6 +48,12 @@ jobs:
         uses: actions/checkout@v7.0.1
         with:
           ref: ${{ inputs.expected_sha || github.sha }}
+          fetch-depth: 0
+
+      # Its scripts run with the session secret, so take only commits of main.
+      - name: Refuse a commit that is not on main
+        if: inputs.expected_sha != ''
+        run: git merge-base --is-ancestor HEAD origin/main
 
       - name: Azure login (OIDC)
         uses: azure/login@v2
@@ -137,6 +143,12 @@ jobs:
         uses: actions/checkout@v7.0.1
         with:
           ref: ${{ inputs.expected_sha || github.sha }}
+          fetch-depth: 0
+
+      # Its scripts run with the session secret, so take only commits of main.
+      - name: Refuse a commit that is not on main
+        if: inputs.expected_sha != ''
+        run: git merge-base --is-ancestor HEAD origin/main
 
       - name: Azure login (Gov sub) — deploy SP
         uses: Azure/login@v2
