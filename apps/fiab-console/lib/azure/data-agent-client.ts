@@ -25,6 +25,7 @@ import { buildAoaiBody, type AoaiChatMessage } from './aoai-model-contract';
 import { cogScope } from './cloud-endpoints';
 import { gatewayFetch, aoaiChatCompletionsUrl, aoaiApimHeaders } from './aoai-apim-gateway';
 import { executeSourceQuery, executionToText, type SourceExecution } from './data-agent-execute';
+import { withSourceNotices } from './data-agent-notices';
 
 const uamiClientId = process.env.LOOM_UAMI_CLIENT_ID || process.env.AZURE_CLIENT_ID;
 const credential: ChainedTokenCredential | DefaultAzureCredential = uamiClientId
@@ -366,6 +367,8 @@ export interface DataAgentTool {
   rows?: unknown[][];
   /** Honest gate when the query was shown but not executed (unreachable source). */
   gate?: string;
+  /** Why the source was skipped, to be said in the answer. */
+  notice?: string;
 }
 
 export interface DataAgentAnswer {
@@ -638,6 +641,7 @@ export async function chatGrounded(cfg: DataAgentConfig, history: ChatTurn[], qu
       tool.columns = exec.columns;
       tool.rows = exec.rows;
       tool.gate = exec.gate;
+      tool.notice = exec.notice;
       groundingBlocks.push(executionToText(tool.source || src.name, exec));
     }
 
@@ -702,7 +706,7 @@ export async function chatGrounded(cfg: DataAgentConfig, history: ChatTurn[], qu
   }
 
   const u = usage || {};
-  return {
+  return withSourceNotices({
     ...parsed,
     answer: finalAnswer,
     usage: (u.total_tokens != null)
@@ -713,7 +717,7 @@ export async function chatGrounded(cfg: DataAgentConfig, history: ChatTurn[], qu
     grounded,
     ...(groundingGate ? { groundingGate } : {}),
     ...(recoveredQuery ? { recoveredQuery: true } : {}),
-  };
+  });
 }
 
 /** Map typed sources to Foundry Agent Service tool entries (for publish). */

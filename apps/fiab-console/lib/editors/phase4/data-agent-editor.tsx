@@ -68,7 +68,7 @@ import { GraphTypeEditor } from '@/lib/components/graph/graph-type-editor';
 import { GraphSourceBinding, type SourceBindable } from '@/lib/components/graph/graph-source-binding';
 import {
   useSourceCandidates, sourceCandidatePlaceholder, SourceCandidateError,
-  sourceTypeBindsLoomItem, DA_SOURCE_TYPES,
+  sourceTypeBindsLoomItem, DA_SOURCE_TYPES, IndexApprovalBadge,
 } from './data-agent-source-candidates';
 // Ontology typed-model (Foundry object/link/action types) — pure logic + types
 // shared with the BFF routes. The typed-modeling surface in OntologyEditor drives
@@ -893,7 +893,7 @@ export function DataAgentEditor({ item, id }: { item: FabricItemType; id: string
                       <SourceSchemaTree id={id} src={src} onChange={(tables) => updateSource(src.id, { tables })} />
                     )}
                     {src.type === 'ai-search' && (
-                      <AiSearchRetrievalConfig cfg={src.aiSearch} onChange={(aiSearch) => updateSource(src.id, { aiSearch })} />
+                      <><IndexApprovalBadge name={src.name} /><AiSearchRetrievalConfig cfg={src.aiSearch} onChange={(aiSearch) => updateSource(src.id, { aiSearch })} /></>
                     )}
                     <Field label="Source instructions">
                       <Textarea value={src.instructions || ''} rows={4} onChange={(_, d) => updateSource(src.id, { instructions: d.value })} />

@@ -520,7 +520,7 @@ export function ChatPlaygroundPanel({ active, nonce, acct = null }: { active: bo
   // ---- On-Your-Data grounding (Add your data) ----
   const [dsAvail, setDsAvail] = useState<{
     loading: boolean; loaded: boolean; configured: boolean;
-    service?: string; indexes: { name: string; vectorEnabled?: boolean }[]; missing?: string; hint?: string;
+    service?: string; indexes: { name: string; vectorEnabled?: boolean }[]; missing?: string; hint?: string; unapprovedHidden?: number;
   }>({ loading: false, loaded: false, configured: false, indexes: [] });
   const [dataSources, setDataSources] = useState<ActiveDataSource[]>([]);
   const [dsDialogOpen, setDsDialogOpen] = useState(false);
@@ -536,7 +536,7 @@ export function ChatPlaygroundPanel({ active, nonce, acct = null }: { active: bo
       if (j.ok) {
         setDsAvail({
           loading: false, loaded: true, configured: !!j.configured, service: j.service,
-          indexes: Array.isArray(j.indexes) ? j.indexes : [], missing: j.missing, hint: j.hint,
+          indexes: Array.isArray(j.indexes) ? j.indexes : [], missing: j.missing, hint: j.hint, unapprovedHidden: j.unapprovedHidden,
         });
       } else {
         setDsAvail({ loading: false, loaded: true, configured: false, indexes: [], missing: j.missing, hint: j.error || j.hint });
@@ -730,7 +730,12 @@ print(response.choices[0].message.content)${grounding ? '\n# response.choices[0]
               disabled={dsAvail.indexes.length === 0} onClick={openDsDialog}>
               {dataSources.length ? 'Add another data source' : 'Add data source'}
             </Button>
-            {dsAvail.indexes.length === 0 && (
+            {!!dsAvail.unapprovedHidden && (
+              <Caption1 style={{ color: tokens.colorNeutralForeground3 }}>
+                {dsAvail.unapprovedHidden} {dsAvail.unapprovedHidden === 1 ? 'index is' : 'indexes are'} not offered because a tenant admin has not approved {dsAvail.unapprovedHidden === 1 ? 'it' : 'them'}.
+              </Caption1>
+            )}
+            {dsAvail.indexes.length === 0 && !dsAvail.unapprovedHidden && (
               <Caption1 style={{ color: tokens.colorNeutralForeground3 }}>
                 No indexes on <strong>{dsAvail.service}</strong> yet. Create one from the AI Search index editor, then it appears here.
               </Caption1>

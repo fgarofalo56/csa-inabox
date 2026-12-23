@@ -115,9 +115,23 @@ export async function isIndexOfOwnSource(
   if (typeof itemId !== 'string' || !itemId) return false;
   const item = await loadOwnedItem(itemId, sourceType, tenantId, { allowReadRoles: true });
   if (!item) return false;
-  const name = item.displayName || sourceType;
-  if (deriveArtifactNames(sourceType, name, item.id).indexName === indexName) return true;
-  return ownUncutNames(sourceType, name, item.id)?.indexName === indexName;
+  return isIndexNameOfSource(indexName, sourceType, item.displayName, item.id);
+}
+
+/**
+ * The name half of {@link isIndexOfOwnSource}: would this item, under its
+ * current name, have `indexName`? The admin page asks this too, so that it never
+ * promises an access the gate refuses.
+ */
+export function isIndexNameOfSource(
+  indexName: string,
+  sourceType: IndexableSourceType,
+  displayName: string | undefined,
+  itemId: string,
+): boolean {
+  const name = displayName || sourceType;
+  if (deriveArtifactNames(sourceType, name, itemId).indexName === indexName) return true;
+  return ownUncutNames(sourceType, name, itemId)?.indexName === indexName;
 }
 
 /**
