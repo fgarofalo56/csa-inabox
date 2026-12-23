@@ -659,7 +659,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `cdc/connectors/[id]/route.ts` | GET DELETE | owner-scoped |  | AI Search, ARM, Cosmos, Microsoft Graph, Purview |
 | `cdc/connectors/[id]/state/route.ts` | POST | owner-scoped |  | ADF, ADLS, ARM, Azure Monitor, Azure SQL, Azure Storage, Cosmos, Key Vault, Managed Identity, Microsoft Graph, PostgreSQL, Resource Graph, Synapse, Synapse SQL |
 | `cdc/connectors/route.ts` | GET POST | owner-scoped |  | ADF, ADLS, ADX, AI Search, ARM, Azure Cache for Redis, Azure SQL, Azure Storage, Compute, Cosmos, Loom service, Microsoft Graph, PostgreSQL, Purview, Resource Graph, Synapse |
-| `cdc/connectors/source-tables/route.ts` | POST | owner-scoped |  | ARM, Azure SQL, Cosmos, Microsoft Graph, PostgreSQL, Synapse, Synapse SQL |
+| `cdc/connectors/source-tables/route.ts` | POST | owner-scoped |  | ARM, Azure SQL, Cosmos, Key Vault, Microsoft Graph, PostgreSQL, Synapse, Synapse SQL |
 
 ## cloud
 
@@ -1627,7 +1627,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `items/mirrored-database/[id]/tables/route.ts` | GET | owner-scoped |  | ADF, ARM, Azure SQL, Cosmos, Key Vault, Microsoft Graph, PostgreSQL, Resource Graph, Synapse, Synapse SQL |
 | `items/mirrored-database/route.ts` | GET POST | owner-scoped |  | ARM, Cosmos, Microsoft Graph |
 | `items/mirrored-database/source-tables/route.ts` | POST | owner-scoped |  | ADF, ARM, Azure SQL, Cosmos, Key Vault, Microsoft Graph, PostgreSQL, Resource Graph, Synapse, Synapse SQL |
-| `items/mirrored-database/verify/route.ts` | POST | owner-scoped | ● | ARM, Azure SQL, Cosmos, Microsoft Graph, Synapse, Synapse SQL |
+| `items/mirrored-database/verify/route.ts` | POST | owner-scoped | ● | ARM, Azure SQL, Cosmos, Key Vault, Microsoft Graph, Synapse, Synapse SQL |
 | `items/mirrored-databricks/[id]/catalog/route.ts` | GET | owner-scoped |  | ARM, Azure Monitor, Cosmos, Databricks, Microsoft Graph |
 | `items/mirrored-databricks/[id]/route.ts` | GET PATCH DELETE | owner-scoped |  | ARM, Cosmos, Loom service, Microsoft Graph |
 | `items/mirrored-databricks/[id]/sql-endpoint/route.ts` | GET | owner-scoped |  | ARM, Azure SQL, Cosmos, Microsoft Graph, Synapse SQL |
@@ -2481,7 +2481,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 
 ## Authorization resolvers (derived)
 
-226 function(s) across 107 module(s) reach an owner / workspace-ACL
+227 function(s) across 108 module(s) reach an owner / workspace-ACL
 decision. Derived by `scripts/ci/_route-auth-scope.mjs` from the seeds above —
 nothing here is hand-maintained. A change to this list in a diff means the
 authorization surface moved.
@@ -2510,6 +2510,7 @@ authorization surface moved.
 | `apps/fiab-console/app/api/items/_lib/pbi-content-fallback.ts` | `listContentBackedItems`, `loadContentBackedItem`, `readContentBackedItem` |
 | `apps/fiab-console/app/api/items/_lib/semantic-model-checkpoints.ts` | `captureCheckpoint`, `listCheckpoints`, `restoreCheckpoint` |
 | `apps/fiab-console/app/api/items/_lib/sql-server-scope.ts` | `loadOwnedSqlItem`, `withBoundSqlServer`, `withOwnedSqlItem` |
+| `apps/fiab-console/app/api/items/_lib/sql-source-access.ts` | `sqlSourceAccess` |
 | `apps/fiab-console/app/api/items/_lib/synapse-item-scope.ts` | `guardSynapseItemRequest` |
 | `apps/fiab-console/app/api/items/_lib/synapse-model.ts` | `DELETE`, `GET`, `POST`, `makeSynapseModelHandlers` |
 | `apps/fiab-console/app/api/items/_lib/warehouse-item-binding.ts` | `authorizeWarehouseTarget`, `healWarehouseLink` |

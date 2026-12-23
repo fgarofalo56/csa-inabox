@@ -298,7 +298,7 @@ describe('routes that run before the item exists', () => {
   });
   // Breaks if an editor of the workspace may name any database there.
   it.each(ROUTES)('%s reads an unrecorded database for a tenant admin only', async (_n, go) => {
-    expect(await go('w1', MINE)).toMatchObject({ status: 403, body: { code: 'admin_only', canConnect: false } });
+    expect(await go('w1', MINE)).toMatchObject({ status: 403, body: { code: 'admin_only' } });
     nothingSent();
     h.oid = 'admin';
     expect((await go('w1', MINE)).body.ok).toBe(true);

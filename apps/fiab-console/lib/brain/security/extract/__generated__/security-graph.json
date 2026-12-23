@@ -16070,6 +16070,25 @@
           }
         },
         {
+          "id": "sec:verdict-call:apps/fiab-console/app/api/items/azure-sql-database/[id]/restore/route.ts#POST:requireTenantAdmin:76",
+          "kind": "verdict-call",
+          "provenance": "declared",
+          "label": "POST /api/items/azure-sql-database/[id]/restore -> requireTenantAdmin",
+          "facet": {
+            "kind": "verdict-call",
+            "callSite": "POST /api/items/azure-sql-database/[id]/restore:76",
+            "symbol": "requireTenantAdmin",
+            "returnsVerdictUnion": true,
+            "pathsToPrivilegedSink": 0,
+            "pathsConsumingAsRefusal": 0,
+            "consumption": "returned",
+            "allowlisted": false,
+            "allowlistPremiseTested": false,
+            "sinkPrivileged": false,
+            "sinkKind": "none"
+          }
+        },
+        {
           "id": "sec:verdict-call:apps/fiab-console/app/api/items/batch-pool/jobs/route.ts#GET:denyIfNoDlzAccess:3",
           "kind": "verdict-call",
           "provenance": "declared",
@@ -53299,6 +53318,13 @@
           "provenance": "declared"
         },
         {
+          "id": "sec-edge:calls:sec:authorizer:apps/fiab-console/app/api/items/azure-sql-database/[id]/restore/route.ts#POST->sec:verdict-call:apps/fiab-console/app/api/items/azure-sql-database/[id]/restore/route.ts#POST:requireTenantAdmin:76",
+          "from": "sec:authorizer:apps/fiab-console/app/api/items/azure-sql-database/[id]/restore/route.ts#POST",
+          "to": "sec:verdict-call:apps/fiab-console/app/api/items/azure-sql-database/[id]/restore/route.ts#POST:requireTenantAdmin:76",
+          "kind": "calls",
+          "provenance": "declared"
+        },
+        {
           "id": "sec-edge:calls:sec:authorizer:apps/fiab-console/app/api/items/cosmos-db/[id]/metrics/route.ts#GET->sec:verdict-call:apps/fiab-console/app/api/items/cosmos-db/[id]/metrics/route.ts#GET:requireTenantAdmin:2",
           "from": "sec:authorizer:apps/fiab-console/app/api/items/cosmos-db/[id]/metrics/route.ts#GET",
           "to": "sec:verdict-call:apps/fiab-console/app/api/items/cosmos-db/[id]/metrics/route.ts#GET:requireTenantAdmin:2",
@@ -56748,6 +56774,11 @@
         },
         {
           "nodeId": "sec:authorizer:apps/fiab-console/app/api/items/azure-sql-database/[id]/restore/route.ts#POST",
+          "codeModuleId": "code:apps/fiab-console/app/api/items/azure-sql-database/[id]/restore/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/items/azure-sql-database/[id]/restore/route.ts#POST:requireTenantAdmin:76",
           "codeModuleId": "code:apps/fiab-console/app/api/items/azure-sql-database/[id]/restore/route.ts",
           "deployedAs": "loom-console"
         },

@@ -4,17 +4,23 @@
  * A stored connection with its own login is used as it is. Otherwise the Console
  * identity reads the source, and the same rule applies as for a saved item: the
  * database is a deployment target, or it is on the record of the item being
- * edited or of the stored connection. A tenant admin may read any other one.
+ * edited or of the stored connection. A tenant admin may read any other one. The
+ * route has already checked that the caller can edit the workspace.
  */
 import type { NextResponse } from 'next/server';
 import { apiNotFound } from '@/lib/api/respond';
 import { sqlTargetRefused } from '@/lib/api/sql-refusal';
-import { isTenantAdmin } from '@/lib/auth/feature-gate';
+import { requireTenantAdmin } from '@/lib/auth/feature-gate';
 import type { SessionPayload } from '@/lib/auth/session';
 import { resolveSqlAuth } from '@/lib/azure/connection-auth';
 import { loadConnection } from '@/lib/azure/connections-store';
 import type { SqlExplicitAuth } from '@/lib/azure/azure-sql-client';
-import { connectionNeedsAdmin, refuseItemSqlTarget, usesConsoleIdentityForSql } from '@/lib/azure/sql-connection-record';
+import {
+  SQL_CONNECT_ADMIN_ONLY,
+  connectionNeedsAdmin,
+  refuseItemSqlTarget,
+  usesConsoleIdentityForSql,
+} from '@/lib/azure/sql-connection-record';
 import { loadOwnedItem } from './item-crud';
 
 export interface SqlSourceRequest {
@@ -44,6 +50,6 @@ export async function sqlSourceAccess(
     const connected = { state: { sqlBinding: { connected: [conn.consoleIdentityTarget] } } };
     refusal = await refuseItemSqlTarget(connected, src.server, src.database);
   }
-  if (!refusal || isTenantAdmin(session)) return {};
-  return { denied: sqlTargetRefused(session, refusal, { server: src.server, database: src.database }) };
+  const denied = refusal ? requireTenantAdmin(session, SQL_CONNECT_ADMIN_ONLY) : null;
+  return denied ? { denied } : {};
 }

@@ -55,8 +55,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { apiOk, apiError, apiHonestError, apiServerError } from '@/lib/api/respond';
-import { sqlTargetRefused } from '@/lib/api/sql-refusal';
-import { isTenantAdmin } from '@/lib/auth/feature-gate';
+import { isTenantAdmin, requireTenantAdmin } from '@/lib/auth/feature-gate';
 import {
   getDatabase,
   getRestorableWindow,
@@ -201,15 +200,14 @@ export const POST = withBoundSqlServer(
       if (isPlatformSqlDatabase(server, targetDatabase)) {
         return apiError(PLATFORM_DATABASE_REFUSAL, 403, { code: 'platform_database' });
       }
-      if (restorableDroppedDatabaseId && !isTenantAdmin(session)) {
+      if (restorableDroppedDatabaseId) {
         const id = restorableDroppedDatabaseId.toLowerCase();
         const dropped = (await listRestorableDroppedDatabases(server)).find((d) => d.id?.toLowerCase() === id);
         if (!dropped || !recordsDroppedDatabase(item, server, dropped)) {
-          return sqlTargetRefused(
-            session,
-            { status: 403, code: 'admin_only', error: `This dropped database is not on this item's record. ${SQL_CONNECT_ADMIN_ONLY.reason}` },
-            { server, ...(dropped ? { database: dropped.databaseName } : {}) },
-          );
+          const denied = requireTenantAdmin(session, {
+            reason: `This dropped database is not on this item's record. ${SQL_CONNECT_ADMIN_ONLY.reason}`,
+          });
+          if (denied) return denied;
         }
       }
       // ARM's create also updates, so an existing name is refused.
