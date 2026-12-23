@@ -390,8 +390,9 @@ jobs:
 
             az acr agentpool show -r "$ACR" -n "$POOL" -o none 2>/dev/null \
               || az acr agentpool create -r "$ACR" -n "$POOL" --tier "$TIER" -o none
-            CNT=$(az acr agentpool show -r "$ACR" -n "$POOL" --query count -o tsv | tr -d '\r')
-            [ "${CNT:-0}" -ge 1 ] || az acr agentpool update -r "$ACR" -n "$POOL" --count 1 -o none
+            # Waits out an unsettled state (up to 600 s + 150 s backoff) before
+            # scaling to 1. Inside the 90 min job limit and the 100 min lease.
+            node scripts/ci/acr-build-pool.mjs acquire --acr "$ACR" --pool "$POOL" --count 1
             # (STAMP is computed above, shared by both builders.)
             # #2706 — report the agent pool BEFORE building. Two consecutive runs
             # sat in `az acr build` for 3.5-4.5h with zero output; if the single S3

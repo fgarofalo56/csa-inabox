@@ -373,15 +373,15 @@ test('release --wait: a queue that drains within the budget IS scaled down (queu
 test('release --wait: a queue that never drains is NOT scaled and the wait is BOUNDED (60s/15s = 4 polls, not more)', () => {
   const d = drainingAz([3]);
   const slept = [];
-  const r = release('acr', 'p', d.az, { waitSeconds: 60, pollSeconds: 15, sleep: (ms) => slept.push(ms) });
+  const r = release('acr', 'p', d.az, { waitSeconds: 60, settleSeconds: 0, pollSeconds: 15, sleep: (ms) => slept.push(ms) });
   assert.equal(updated(d.calls), false, 'queue=3 for the whole budget must never reach an update');
   assert.equal(slept.length, 4, 'an unbounded loop would sleep more than ceil(60/15)=4 times');
-  assert.match(r.msg, /Still busy after waiting 60s/);
+  assert.match(r.msg, /after 60s of a 60s budget/);
 });
-test('release --wait: waitSeconds=0 (default) never sleeps on a busy pool', () => {
+test('release: a zero budget never sleeps on a busy pool', () => {
   const slept = [];
-  release('acr', 'p', drainingAz([3]).az, { sleep: (ms) => slept.push(ms) });
-  assert.equal(slept.length, 0, 'the default must stay the old single-read behaviour');
+  release('acr', 'p', drainingAz([3]).az, { settleSeconds: 0, sleep: (ms) => slept.push(ms) });
+  assert.equal(slept.length, 0, 'waits of 0 must stay a single read');
 });
 test('release --wait: an UNREADABLE run list is not waited on and not scaled (unknown is not busy)', () => {
   const f = fakeAz({ failRuns: true });
@@ -453,26 +453,23 @@ test('release: a build that starts during a retry backoff blocks the next update
   assert.equal(r.code, 0, r.msg);
   assert.equal(updates(f.calls), 1, 'only the pre-build attempt');
 });
-test('release: the settle budget is shared across drain rounds, not reset per round', () => {
-  // Each round sees Queued then Succeeded; a run shows up after every odd sleep (the settle poll) and
-  // clears after the drain poll. Breaking input: a budget reset per round waits a 3rd time (sleeps > 4).
-  const f = stateAz(['Queued', 'Succeeded', 'Queued', 'Succeeded', 'Queued', 'Succeeded'], { count: 1 });
-  const slept = [];
-  let done = false;
+test('release: busy and unsettled waits draw on ONE budget', () => {
+  // Breaking input: busy for 4 reads, then `Queued` for good. 70s / 7s = 10 polls in all.
+  // A separate budget for each kind of wait would poll 14 times.
+  let reads = 0;
   const az = (args) => {
     const j = args.join(' ');
     if (j.startsWith('acr agentpool list')) return { ok: true, value: [{ name: 'p', count: 1 }] };
-    if (j.includes('--queue-count')) return { ok: true, value: { count: 0 } };
-    if (j.startsWith('acr task list-runs')) return { ok: true, value: slept.length % 2 ? [{ agentPoolName: 'p' }] : [] };
-    if (done && j.startsWith('acr agentpool show')) return { ok: true, value: { count: 0, provisioningState: 'Succeeded' } };
-    const r = f.az(args);
-    if (j.startsWith('acr agentpool update') && r.ok) done = true;
-    return r;
+    if (j.includes('--queue-count')) { reads += 1; return { ok: true, value: { count: reads <= 4 ? 1 : 0 } }; }
+    if (j.startsWith('acr task list-runs')) return { ok: true, value: [] };
+    if (j.startsWith('acr agentpool update')) return { ok: false, err: 'RegistryStatusConflict' };
+    return { ok: true, value: { count: 1, provisioningState: 'Queued' } };
   };
-  const r = release('acr', 'p', az, { sleep: (ms) => slept.push(ms), waitSeconds: 70, pollSeconds: 7, settleSeconds: 14 });
-  assert.equal(r.code, 0, r.msg);
-  assert.match(r.msg, /read-back count=0/);
-  assert.equal(slept.length, 4, '2 settle polls (14s budget) + 2 drain polls');
+  const slept = [];
+  const r = release('acr', 'p', az, { sleep: (ms) => slept.push(ms), pollSeconds: 7, settleSeconds: 70 });
+  assert.equal(r.code, 1, r.msg);
+  assert.equal(slept.filter((m) => m === 7000).length, 10);
+  assert.match(r.msg, /waited 70s of a 70s budget/);
 });
 
 // ---- the workflow's settle budget covers the measured incident ------------
@@ -505,4 +502,110 @@ test('releaseWaits: defaults, caps and junk', () => {
   assert.deepEqual(releaseWaits([]), { waitSeconds: 0, settleSeconds: 600 });
   assert.deepEqual(releaseWaits(['--wait-seconds', '9999', '--settle-seconds', '9999']), { waitSeconds: 900, settleSeconds: 1800 });
   assert.deepEqual(releaseWaits(['--wait-seconds', 'x', '--settle-seconds', '-5']), { waitSeconds: 0, settleSeconds: 0 });
+});
+
+// ---- release re-checks a busy pool within its settle budget (#5946) ---------
+/** az fake: `queue(reads)` and `runs(reads)` are functions of the queue-count reads so far. */
+function busyAz({ queue = () => 0, runs = () => [], failListAt = -1 } = {}) {
+  const calls = [];
+  let reads = 0;
+  let lists = 0;
+  let count = 1;
+  const az = (args) => {
+    const j = args.join(' ');
+    calls.push(j);
+    if (j.startsWith('acr agentpool list')) {
+      lists += 1;
+      return lists === failListAt ? { ok: false, err: 'InternalServerError' } : { ok: true, value: [{ name: 'p', count }] };
+    }
+    if (j.includes('--queue-count')) { reads += 1; return { ok: true, value: { count: queue(reads) } }; }
+    if (j.startsWith('acr task list-runs')) return { ok: true, value: j.includes('--run-status Running') ? runs(reads) : [] };
+    if (j.startsWith('acr agentpool update')) { count = 0; return { ok: true, value: {} }; }
+    return { ok: true, value: { count, provisioningState: 'Succeeded' } };
+  };
+  return { az, calls };
+}
+
+test('release: a queue count that reads 1 with no run listed is re-checked, then scaled (run 51206376988)', () => {
+  // Breaking input: the queue reads 1 three times and waitSeconds is 0 (pool_release). Without a re-check
+  // inside the settle budget the job ends green with the pool at 1.
+  const f = busyAz({ queue: (n) => (n <= 3 ? 1 : 0) });
+  const slept = [];
+  const r = release('acr', 'p', f.az, { sleep: (ms) => slept.push(ms) });
+  assert.equal(r.code, 0, r.msg);
+  assert.match(r.msg, /read-back count=0/);
+  assert.equal(slept.length, 3);
+  assert.equal(updates(f.calls), 1);
+});
+test('release: budget spent with a run still listed leaves the pool up and says who releases it', () => {
+  // Breaking input: a run that never finishes. Dropping the run id, the owner or warn turns this red.
+  const f = busyAz({ runs: () => [{ agentPoolName: 'p', runId: 'cj99' }] });
+  const slept = [];
+  const r = release('acr', 'p', f.az, { sleep: (ms) => slept.push(ms), settleSeconds: 45 });
+  assert.equal(r.code, 0, r.msg);
+  assert.equal(r.warn, true, 'a pool left up must be a ::warning::, not a plain line');
+  assert.match(r.msg, /LEFT UP at count=1/);
+  assert.match(r.msg, /run\(s\) cj99 still/);
+  assert.match(r.msg, /release step of the workflow that submitted them/);
+  assert.equal(slept.length, 3, '45s / 15s');
+  assert.equal(updates(f.calls), 0);
+});
+test('release: budget spent on a queue count with no listed run exits 1: nobody will release it', () => {
+  // Breaking input: queue stuck at 1. Exit 0 here is the silent green.
+  const f = busyAz({ queue: () => 1 });
+  const r = release('acr', 'p', f.az, { settleSeconds: 45 });
+  assert.equal(r.code, 1, r.msg);
+  assert.match(r.msg, /NOBODY is expected to release it/);
+  assert.match(r.msg, /az acr agentpool update -r acr -n p --count 0/);
+  assert.equal(updates(f.calls), 0);
+});
+test('release: the budget is wall clock, so slow az reads cannot run past it', () => {
+  // Breaking input: each poll costs 100 s of real time. Counting only the 15 s sleeps would poll 20 times.
+  const f = busyAz({ queue: () => 1 });
+  let clock = 0;
+  const slept = [];
+  const r = release('acr', 'p', f.az, { settleSeconds: 300, now: () => clock, sleep: (ms) => { slept.push(ms); clock += 100_000; } });
+  assert.equal(r.code, 1);
+  assert.equal(slept.length, 3, '300s budget / 100s per round');
+  assert.match(r.msg, /after 300s of a 300s budget/);
+});
+test('release: one failed read during a busy wait is re-read, not fatal', () => {
+  // Breaking input: the 2nd pool list fails. Returning on it exits 1 with the pool still up.
+  const f = busyAz({ queue: (n) => (n <= 1 ? 1 : 0), failListAt: 2 });
+  const r = release('acr', 'p', f.az);
+  assert.equal(r.code, 0, r.msg);
+  assert.match(r.msg, /read-back count=0/);
+});
+test('CLI: release passes the wall clock and annotates a left-up pool', () => {
+  // Breaking input: `now` not passed (budget back to sleeps only) or the warn branch removed.
+  const src = readFileSync(join(ROOT, 'scripts', 'ci', 'acr-build-pool.mjs'), 'utf8');
+  assert.match(src, /^ {6}now: Date\.now,$/m);
+  assert.match(src, /r\.warn \? `::warning::\$\{r\.msg\}`/);
+});
+
+// ---- the other workflows that scale a pool (#5946) --------------------------
+const wf = (name) => readFileSync(join(ROOT, '.github', 'workflows', name), 'utf8').replace(/\r\n/g, '\n');
+for (const [name, call] of [
+  ['full-app-deploy-commercial.yml', 'acquire --acr "$ACR_NAME" --pool loombuild --count 1'],
+  ['gov-build-images.yml', 'acquire --acr "$ACR" --pool "$POOL" --count 1'],
+  ['gov-console-roll.yml', 'acquire --acr "$ACR" --pool "$POOL" --count 1'],
+]) {
+  test(`${name}: scales up through acquire, with no inline pool update`, () => {
+    // Breaking input: the inline `az acr agentpool update` scale-up or scale-down restored.
+    const t = wf(name);
+    assert.ok(t.includes(`node scripts/ci/acr-build-pool.mjs ${call}`), 'acquire call missing');
+    assert.doesNotMatch(t, /^\s*[^#\n]*az acr agentpool update/m);
+  });
+}
+test('full-app: pool_release is an always() job that releases loombuild and is reported by notify', () => {
+  // Breaking input: the job removed, gated on build success, `|| true` added, or dropped from notify.
+  const t = wf('full-app-deploy-commercial.yml');
+  const job = t.slice(t.indexOf('\n  pool_release:\n'), t.indexOf('\n  verify-images:\n'));
+  assert.match(job, /^ {4}if: \$\{\{ always\(\) && !inputs\.skip_build && needs\.resolve\.result == 'success' \}\}$/m);
+  assert.match(job, /^ {8}run: node scripts\/ci\/acr-build-pool\.mjs release --acr "\$ACR" --pool loombuild --settle-seconds 1800$/m);
+  assert.match(job, /^ {4}timeout-minutes: 50$/m);
+  assert.doesNotMatch(job, /continue-on-error|\|\| true/);
+  const notify = t.slice(t.indexOf('\n  notify:\n'));
+  assert.match(notify, /^ {4}needs: \[[^\]]*pool_release[^\]]*\]$/m);
+  assert.match(notify, /\|\| needs\.pool_release\.result == 'failure'/);
 });
