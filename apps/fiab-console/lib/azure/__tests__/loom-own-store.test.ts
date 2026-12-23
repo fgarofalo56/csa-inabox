@@ -245,8 +245,8 @@ describe('the database list cache', () => {
     expect(lists()).toBe(3);
   });
 
-  // Breaks on: caching a failure (the second read is refused), or the old code
-  // `loom_own_store` (which names an owner the lookup never established).
+  // Breaks on: caching a failure (the second read is refused), or the code
+  // `loom_own_store` (which names an owner a failed lookup cannot establish).
   it('refuses an unreadable list, says so, and keeps nothing', async () => {
     listFails = true;
     await expect(read()).rejects.toMatchObject({

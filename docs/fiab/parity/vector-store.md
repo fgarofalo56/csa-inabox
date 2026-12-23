@@ -94,3 +94,7 @@ required for the data-plane `PUT /indexes`, `POST /docs/index`, and
   `searchEndpointBase(svc)` (no hard-coded `search.windows.net`), so a created
   index, an uploaded document, and a k-NN query all resolve the correct host in
   Commercial **and** Gov boundaries.
+
+## Access
+The Cosmos DB vCore backend requires a tenant admin: it is one deployment-wide
+cluster and the collection is named in the request.

@@ -15,8 +15,9 @@ databases, containers, throughput, and server-side scripts."
 and an interactive browser sign-in; other callers see a "Tenant admin access
 required" state. Graph traversals also require a tenant admin, and metrics
 require read access to the item (or a tenant admin). On the account CSA Loom
-stores its own data in, the account settings tabs are read-only, as are the
-Scale & Settings tabs of Loom's own databases, with the reason shown.
+stores its own data in, metrics require a tenant admin, and the account settings
+tabs are read-only, as are the Scale & Settings tabs of Loom's own databases,
+with the reason shown.
 
 **No-Fabric note:** Cosmos DB is a pure Azure service
 (`Microsoft.DocumentDB/databaseAccounts`). No Fabric dependency. Missing-config

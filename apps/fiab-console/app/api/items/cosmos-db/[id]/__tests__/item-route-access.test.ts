@@ -1,5 +1,5 @@
 /**
- * Who may call the Cosmos item routes.
+ * Who may call the Cosmos item, graph query and vector store routes.
  *
  * The session wrapper, the tenant-admin check and the item loader are REAL; only
  * the session, the item store, the workspace role and the two backends are
@@ -13,6 +13,8 @@ const h = vi.hoisted(() => ({
   item: null as any,
   executeGremlin: vi.fn(),
   fetchMetrics: vi.fn(),
+  vcore: vi.fn(),
+  search: vi.fn(),
 }));
 
 vi.mock('@/lib/auth/session', async (importActual) => ({
@@ -42,9 +44,26 @@ vi.mock('@/lib/azure/gremlin-client', async (importActual) => ({
   executeGremlin: h.executeGremlin,
 }));
 vi.mock('@/lib/azure/monitor-client', () => ({ fetchMetrics: h.fetchMetrics }));
+vi.mock('@/lib/azure/rate-limiter', () => ({ enforceRateLimit: async () => null }));
+vi.mock('@/lib/azure/cosmos-vcore-vector-client', async (importActual) => ({
+  ...(await importActual<Record<string, unknown>>()),
+  cosmosVcoreGate: () => null,
+  getVcoreVectorIndex: h.vcore,
+  createVcoreVectorIndex: h.vcore,
+  upsertVcoreDocs: h.vcore,
+  vcoreVectorSearch: h.vcore,
+}));
+vi.mock('@/lib/azure/foundry-client', async (importActual) => ({
+  ...(await importActual<Record<string, unknown>>()),
+  getIndex: h.search,
+  vectorSearch: h.search,
+}));
 
 import { POST as gremlin } from '../gremlin/route';
 import { GET as metrics } from '../metrics/route';
+import { POST as graphQuery } from '../../../cosmos-gremlin-graph/[id]/query/route';
+import * as vectorIndex from '../../../vector-store/[id]/index/route';
+import { POST as vectorSearchRoute } from '../../../vector-store/[id]/search/route';
 
 const USER = { claims: { oid: 'user-oid', groups: [] }, exp: 9_999_999_999 };
 const ADMIN = { claims: { oid: 'admin-oid', groups: [] }, exp: 9_999_999_999 };
@@ -64,6 +83,10 @@ beforeEach(() => {
   h.item = ITEM;
   h.executeGremlin.mockReset().mockResolvedValue({ rows: [], rowCount: 0, executionMs: 1, truncated: false });
   h.fetchMetrics.mockReset().mockResolvedValue([]);
+  h.vcore.mockReset().mockResolvedValue({ fields: [], value: [], uploaded: 1, results: [] });
+  h.search.mockReset().mockResolvedValue({ value: [] });
+  vi.stubEnv('LOOM_COSMOS_ENDPOINT', 'https://loom-store.documents.azure.com:443/');
+  vi.stubEnv('LOOM_COSMOS_ACCOUNT_ENDPOINT', '');
   vi.stubEnv('LOOM_TENANT_ADMIN_OID', 'admin-oid');
   vi.stubEnv('LOOM_TENANT_ADMIN_GROUP_ID', '');
   vi.stubEnv('LOOM_SUBSCRIPTION_ID', 'sub');
@@ -74,8 +97,8 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllEnvs(); });
 
 describe('gremlin', () => {
-  // Breaks on: the session-only check (200, one call), or an item-access check
-  // (this caller may write the item, so it would also answer 200).
+  // Breaks on: a check weaker than tenant admin, such as item write access
+  // (this caller has it, so the call would answer 200).
   it.each(['g.V().limit(1)', "g.addV('x')", 'g.V().drop()'])(
     'refuses %s from a non-admin who may write the item',
     async (query) => {
@@ -101,7 +124,7 @@ describe('gremlin', () => {
 });
 
 describe('metrics', () => {
-  // Breaks on: the session-only check (200 and four metric reads).
+  // Breaks on: dropping the item check (200 and four metric reads).
   it('answers 404 to a caller with no role on the item', async () => {
     expect((await readMetrics()).status).toBe(404);
     expect(h.fetchMetrics).not.toHaveBeenCalled();
@@ -131,5 +154,78 @@ describe('metrics', () => {
   it('answers 401 without a session', async () => {
     h.session = null;
     expect((await readMetrics()).status).toBe(401);
+  });
+});
+
+describe('metrics on the account CSA Loom stores its own data in', () => {
+  beforeEach(() => { vi.stubEnv('LOOM_COSMOS_ENDPOINT', 'https://acct.documents.azure.com:443/'); });
+
+  // Breaks on: applying the item rule to this account (200 for a writer).
+  it('refuses a non-admin who may write the item', async () => {
+    h.access = { canWrite: true };
+    const res = await readMetrics();
+    expect(res.status).toBe(403);
+    expect((await res.json()).code).toBe('admin_only');
+    expect(h.fetchMetrics).not.toHaveBeenCalled();
+  });
+
+  it('serves a tenant admin', async () => {
+    h.session = ADMIN;
+    expect((await readMetrics()).status).toBe(200);
+  });
+});
+
+describe('graph query route', () => {
+  const query = () => graphQuery(
+    new Request('http://localhost/x', { method: 'POST', body: JSON.stringify({ query: 'g.V()' }) }) as any,
+    ctx('item-1') as any,
+  );
+
+  // Breaks on: a check weaker than tenant admin (200, one call).
+  it('refuses a non-admin who may write the item', async () => {
+    h.access = { canWrite: true };
+    expect((await query()).status).toBe(403);
+    expect(h.executeGremlin).not.toHaveBeenCalled();
+  });
+
+  it('runs for a tenant admin', async () => {
+    h.session = ADMIN;
+    expect((await query()).status).toBe(200);
+    expect(h.executeGremlin).toHaveBeenCalledWith('g.V()');
+  });
+
+  it('answers 401 without a session', async () => {
+    h.session = null;
+    expect((await query()).status).toBe(401);
+  });
+});
+
+describe('vector store, Cosmos vCore backend', () => {
+  const send = (body: unknown) => ({ json: async () => body }) as any;
+  const CALLS: [string, (backend: string) => Promise<Response>][] = [
+    ['read schema', (backend) => vectorIndex.GET(
+      { nextUrl: new URL(`http://localhost/x?name=c&backend=${backend}`) } as any, ctx('item-1') as any)],
+    ['create index', (backend) => vectorIndex.POST(send({ indexName: 'c', dim: 3, backend }), ctx('item-1') as any)],
+    ['upsert documents', (backend) => vectorIndex.PUT(send({ indexName: 'c', documents: [{ id: '1' }], backend }), ctx('item-1') as any)],
+    ['search', (backend) => vectorSearchRoute(send({ indexName: 'c', vector: [1, 0, 0], backend }), ctx('item-1') as any)],
+  ];
+
+  // Breaks on: the refusal missing from that one handler (200, one call).
+  it.each(CALLS)('%s refuses a non-admin', async (_label, call) => {
+    const res = await call('cosmos-vcore');
+    expect(res.status).toBe(403);
+    expect(h.vcore).not.toHaveBeenCalled();
+  });
+
+  it.each(CALLS)('%s runs for a tenant admin', async (_label, call) => {
+    h.session = ADMIN;
+    expect((await call('cosmos-vcore')).status).toBe(200);
+    expect(h.vcore).toHaveBeenCalledTimes(1);
+  });
+
+  // Breaks on: refusing every backend (403).
+  it('leaves the AI Search backend as it was', async () => {
+    expect((await CALLS[3][1]('ai-search')).status).toBe(200);
+    expect(h.search).toHaveBeenCalledTimes(1);
   });
 });

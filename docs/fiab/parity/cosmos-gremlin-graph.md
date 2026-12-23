@@ -46,3 +46,7 @@ account name (sovereign suffix `gremlin.cosmos.azure.us` in Gov). A dedicated
 resolves the `wss://` host over Private Link. **Multi-sub** uses
 `scripts/csa-loom/patch-navigator-env.sh` (discovers the account + sets the same vars).
 The 503 honest-gate above only appears when `cosmosGraphVectorEnabled=false`.
+
+## Access
+Running a traversal requires a tenant admin. The traversal runs against one
+deployment-wide database that item access cannot scope.

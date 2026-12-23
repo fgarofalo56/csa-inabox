@@ -14717,6 +14717,37 @@
           }
         },
         {
+          "id": "sec:authorizer:apps/fiab-console/app/api/items/cosmos-gremlin-graph/[id]/query/route.ts#POST",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "POST /api/items/cosmos-gremlin-graph/[id]/query",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "POST /api/items/cosmos-gremlin-graph/[id]/query",
+            "params": [
+              "id"
+            ],
+            "resourceScoped": true,
+            "callerNamedResourceInputs": [
+              "id"
+            ],
+            "allowPaths": [
+              {
+                "id": "post:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
+          }
+        },
+        {
           "id": "sec:verdict-call:apps/fiab-console/app/api/items/dashboard/[id]/embed-token/route.ts#POST:authorizeItemWorkspace:3",
           "kind": "verdict-call",
           "provenance": "declared",
@@ -54532,6 +54563,11 @@
         {
           "nodeId": "sec:verdict-call:apps/fiab-console/app/api/items/cosmos-db/[id]/metrics/route.ts#GET:requireTenantAdmin:2",
           "codeModuleId": "code:apps/fiab-console/app/api/items/cosmos-db/[id]/metrics/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/items/cosmos-gremlin-graph/[id]/query/route.ts#POST",
+          "codeModuleId": "code:apps/fiab-console/app/api/items/cosmos-gremlin-graph/[id]/query/route.ts",
           "deployedAs": "loom-console"
         },
         {

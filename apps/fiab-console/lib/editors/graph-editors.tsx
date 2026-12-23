@@ -140,7 +140,7 @@ function ResultsPreview({ result }: { result: any }) {
   if (!result.ok) {
     return (
       <MessageBar intent="error">
-        <MessageBarBody><MessageBarTitle>Query failed</MessageBarTitle>{result.error || 'Unknown error'}</MessageBarBody>
+        <MessageBarBody><MessageBarTitle>Query failed</MessageBarTitle>{result.reason || result.error || 'Unknown error'}</MessageBarBody>
       </MessageBar>
     );
   }

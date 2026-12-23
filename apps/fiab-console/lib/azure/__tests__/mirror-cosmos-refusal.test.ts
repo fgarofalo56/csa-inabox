@@ -39,7 +39,7 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllEnvs(); });
 
 describe('Cosmos mirror, refused read', () => {
-  // Breaks on: the bare `catch {}` (a second, full read; the run resolves).
+  // Breaks on: the inner catch keeping the refusal (a second read; the run resolves).
   it.each([
     ['a refusal', new LoomOwnStoreError('refused')],
     ['an unreadable database list', new DatabaseListUnreadableError('unreadable')],
