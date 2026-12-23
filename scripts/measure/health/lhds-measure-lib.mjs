@@ -91,7 +91,7 @@ export const COMPARE_REJECT = '113038%5EDCM';
 export function pickRejectCodes({ status, codes = [] } = {}) {
   if (status !== '200' || !codes.length) return { primary: null, compare: null, reason: `UNMEASURED: the archive's reject code list was not read (status ${status ?? 'not run'}, ${codes.length} code(s) parsed), so whether it holds 113039^DCM is not known` };
   const compare = codes.includes(COMPARE_REJECT) ? COMPARE_REJECT : null;
-  if (!codes.includes(PRIMARY_REJECT)) return { primary: null, compare, reason: `UNMEASURED: 113039^DCM is not in the archive's reject list (listed: ${codes.map((c) => c.replace('%5E', '^')).join(', ')})` };
+  if (!codes.includes(PRIMARY_REJECT)) return { primary: null, compare, reason: `UNMEASURED: 113039^DCM is not in the archive's reject list (listed: ${codes.map((c) => c.replaceAll('%5E', '^')).join(', ')})` };
   return { primary: PRIMARY_REJECT, compare, reason: '' };
 }
 
