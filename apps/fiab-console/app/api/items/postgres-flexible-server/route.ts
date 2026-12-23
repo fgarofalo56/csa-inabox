@@ -123,6 +123,7 @@ import { withSession } from '@/lib/api/route-toolkit';
 import { apiNotFound } from '@/lib/api/respond';
 import { SQL_EDITOR_ITEM_TYPES, loadOwnedSqlItem } from '@/app/api/items/_lib/sql-server-scope';
 import { requireTenantAdmin } from '@/lib/auth/feature-gate';
+import { logSafe, logSafeError } from '@/lib/util/log-safe';
 import { PROVISION_TAG, savePostgresBinding } from '@/lib/azure/postgres-connection-record';
 
 export const runtime = 'nodejs';
@@ -347,7 +348,7 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
     // Fail CLOSED. Not finding out is not the same as finding nothing, and the
     // cost of assuming absence here is overwriting a live credential.
     const status = e instanceof PostgresError ? e.status : 502;
-    console.warn('[postgres-provision] server listing failed:', e?.message || e);
+    console.warn('[postgres-provision] server listing failed:', logSafeError(e));
     return NextResponse.json(
       {
         ok: false,
@@ -417,7 +418,7 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
     }
   } catch (e: any) {
     if (e?.status !== 404) {
-      console.warn('[postgres-provision] server read failed:', e?.message || e);
+      console.warn('[postgres-provision] server read failed:', logSafeError(e));
       return NextResponse.json(
         {
           ok: false,
@@ -458,7 +459,7 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
     storageGb: typeof body?.storageGb === 'number' ? body.storageGb : undefined,
   });
   if (!result.ok) {
-    console.warn('[postgres-provision] create refused:', result.error);
+    console.warn('[postgres-provision] create refused:', logSafe(result.error));
     const cause = result.status === 409 || result.status === 503
       ? `Azure refused the create (HTTP ${result.status})`
       : result.error;
