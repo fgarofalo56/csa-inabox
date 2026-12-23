@@ -25,6 +25,131 @@ This file is maintained automatically by
 [Conventional Commits](https://www.conventionalcommits.org/). See
 [RELEASE.md](RELEASE.md) for the release process.
 
+## [0.127.0](https://github.com/fgarofalo56/csa-inabox/compare/csa-inabox-v0.126.0...csa-inabox-v0.127.0) (2026-12-23)
+
+
+### Features
+
+* **apigw:** W1b close W1 gaps (adopt deploy gateway, scoped panes, telemetry, 4-type probe) ([#5822](https://github.com/fgarofalo56/csa-inabox/issues/5822)) ([d04a7e5](https://github.com/fgarofalo56/csa-inabox/commit/d04a7e5e8260f14773325ad967df885b36ef80dc))
+* **apigw:** W2-4 key-authenticated model endpoints ([#5847](https://github.com/fgarofalo56/csa-inabox/issues/5847)) ([d0fa6f1](https://github.com/fgarofalo56/csa-inabox/commit/d0fa6f16dae98389045a67140d96233b27411644))
+* **apigw:** W2a plan/apply/rollback engine, shapes and renderers ([#5834](https://github.com/fgarofalo56/csa-inabox/issues/5834)) ([3e447ef](https://github.com/fgarofalo56/csa-inabox/commit/3e447efd46b52a3eeda9a0db770e564ddf7f420d))
+* **apigw:** W2b endpoint registry, data-action readiness and Endpoints tab ([#5842](https://github.com/fgarofalo56/csa-inabox/issues/5842)) ([02b6d3b](https://github.com/fgarofalo56/csa-inabox/commit/02b6d3b2dde9704eb97d81ea7d4b7109fd0441b2))
+* **apigw:** W4a cost centers auto-bound per workspace and the dated price list ([#5864](https://github.com/fgarofalo56/csa-inabox/issues/5864)) ([cdb463b](https://github.com/fgarofalo56/csa-inabox/commit/cdb463bb10a805ee2b9b088e4d2afa0c2cbb7d53))
+* **apigw:** W7a model pools, circuit breakers, attempt health and suggested pools ([#5901](https://github.com/fgarofalo56/csa-inabox/issues/5901)) ([02e66d0](https://github.com/fgarofalo56/csa-inabox/commit/02e66d0ff9523cdccec36e951e19561797a68591))
+* **apim:** thread capacity through observabilityConfig and document the SKU contract ([#5924](https://github.com/fgarofalo56/csa-inabox/issues/5924)) ([b2ddda9](https://github.com/fgarofalo56/csa-inabox/commit/b2ddda9347c6594235812524bd59158f5ef99563))
+* **brain:** owned/observed split, server-enforced approve ownership, batch execute ([#5910](https://github.com/fgarofalo56/csa-inabox/issues/5910)) ([2fda264](https://github.com/fgarofalo56/csa-inabox/commit/2fda264831f72402e2aa2711c4d534676c50900b))
+* **console:** admin-approved AI Search indexes for data agents and chat ([#5962](https://github.com/fgarofalo56/csa-inabox/issues/5962)) ([d36ad99](https://github.com/fgarofalo56/csa-inabox/commit/d36ad99c83efe3bb9d024b72dfb5c02ba9419bde))
+* **console:** ib-03 no-freeform pickers A ([#4389](https://github.com/fgarofalo56/csa-inabox/issues/4389), [#4444](https://github.com/fgarofalo56/csa-inabox/issues/4444), [#4816](https://github.com/fgarofalo56/csa-inabox/issues/4816)) ([#5833](https://github.com/fgarofalo56/csa-inabox/issues/5833)) ([23d722a](https://github.com/fgarofalo56/csa-inabox/commit/23d722abf2ed2d93741a748636c359f337beaddc))
+* **console:** ib-04 run receipt picker and R4 submit-guard witness ([#3626](https://github.com/fgarofalo56/csa-inabox/issues/3626), [#4039](https://github.com/fgarofalo56/csa-inabox/issues/4039)) ([#5848](https://github.com/fgarofalo56/csa-inabox/issues/5848)) ([8313eb2](https://github.com/fgarofalo56/csa-inabox/commit/8313eb2bfb14bca3c2ca305c22fd5a1219ccc87b))
+* **console:** spark-id W01 single abfss builder and ratchet ([#5862](https://github.com/fgarofalo56/csa-inabox/issues/5862)) ([e250e18](https://github.com/fgarofalo56/csa-inabox/commit/e250e186db17e9a49e87ebc96134fed6f7641ec7))
+* **copilot:** governance read tools for status, coverage and scan results (W7a) ([#5925](https://github.com/fgarofalo56/csa-inabox/issues/5925)) ([6f3b779](https://github.com/fgarofalo56/csa-inabox/commit/6f3b779c053dca10dd890cc6b02cbb07d215193f))
+* **gates:** probe-based gate kind; API gateway gates join GATES ([#5201](https://github.com/fgarofalo56/csa-inabox/issues/5201)) ([#5832](https://github.com/fgarofalo56/csa-inabox/issues/5832)) ([4dfbcbb](https://github.com/fgarofalo56/csa-inabox/commit/4dfbcbb4071d08f5e7d035763f4c68ce0c205a90))
+* **governance:** deploy Purview MSI scan grants and read them back (W3) ([#5900](https://github.com/fgarofalo56/csa-inabox/issues/5900)) ([2294899](https://github.com/fgarofalo56/csa-inabox/commit/22948996649c17abcba75df879a08751ddb79920))
+* **governance:** item triggers, internal reconcile sweep and workspace collection mirror (W5a) ([#5927](https://github.com/fgarofalo56/csa-inabox/issues/5927)) ([3d9168a](https://github.com/fgarofalo56/csa-inabox/commit/3d9168a19308e29acda7af684afb89680c3a6029))
+* **governance:** W2 GES core - binding model, purviewName, enroll/reconcile, backingStore ([#5831](https://github.com/fgarofalo56/csa-inabox/issues/5831)) ([88464bd](https://github.com/fgarofalo56/csa-inabox/commit/88464bd5d3029a21beb84a43f3b45e5a221cbbab))
+* **governance:** W4 scan orchestration (gov-W4) ([#5846](https://github.com/fgarofalo56/csa-inabox/issues/5846)) ([b81a0d9](https://github.com/fgarofalo56/csa-inabox/commit/b81a0d9c2d3129cc8671a3082eae0d3055d230a4))
+* **health:** DICOM change-feed pager and hold-aware purge core (W03b partial) ([#5906](https://github.com/fgarofalo56/csa-inabox/issues/5906)) ([bd86688](https://github.com/fgarofalo56/csa-inabox/commit/bd8668853eeff3a936ebc4764fb72bc191a8083d))
+* **health:** FHIR outbox interceptor, relay core and curated search params (W02b partial) ([#5890](https://github.com/fgarofalo56/csa-inabox/issues/5890)) ([82722de](https://github.com/fgarofalo56/csa-inabox/commit/82722de470834a84b5283739e420eb14b8e40f6b))
+* **lhds:** mode=measure for the DICOM probe workflow, the ADR-007 A2 measurement session ([#5923](https://github.com/fgarofalo56/csa-inabox/issues/5923)) ([4a71b71](https://github.com/fgarofalo56/csa-inabox/commit/4a71b71ff31def1ea8d97eb99543c043ccfcc0ee))
+* **lhds:** W02a remainder - reserved partition names, ensureRole interruption tests, drop SBOM claim ([#5861](https://github.com/fgarofalo56/csa-inabox/issues/5861)) ([deb79d3](https://github.com/fgarofalo56/csa-inabox/commit/deb79d389f0f4342ae340fc27abff669e2ddcd33))
+* **lhds:** W2-5 scrubber sidecar on a memory-backed FIFO ([#5869](https://github.com/fgarofalo56/csa-inabox/issues/5869)) ([3b6f4e7](https://github.com/fgarofalo56/csa-inabox/commit/3b6f4e74e49f4df6bcdb91d2f61b27489213643c))
+* **slate:** text interpolation, input/structure/chart widgets and dependency panel ([#5917](https://github.com/fgarofalo56/csa-inabox/issues/5917)) ([103a5e0](https://github.com/fgarofalo56/csa-inabox/commit/103a5e0d02e30e326c20bb719f44b7452ddab434))
+* **spark-id:** W00 GCC-High probe dispatch workflow (built, not exercised) ([#5867](https://github.com/fgarofalo56/csa-inabox/issues/5867)) ([e97d4b2](https://github.com/fgarofalo56/csa-inabox/commit/e97d4b24f598822e5b2d3ce87f4262445a5d19e2))
+
+
+### Bug Fixes
+
+* **airflow:** keep the metadata DB password stable across deploys and reach Postgres over a private endpoint ([#5909](https://github.com/fgarofalo56/csa-inabox/issues/5909)) ([c64c9c9](https://github.com/fgarofalo56/csa-inabox/commit/c64c9c9dec1362f6740f30f39c15cfffb53e1d96))
+* **apps:** mount the mcp and airflow shares with the environment identity ([#5791](https://github.com/fgarofalo56/csa-inabox/issues/5791)) ([8f0796a](https://github.com/fgarofalo56/csa-inabox/commit/8f0796a3f938f2df239aae56d45b5a1d0e1a83db))
+* **apps:** worker apps have no HTTP ingress; setup-orchestrator listens where its ingress points ([#5786](https://github.com/fgarofalo56/csa-inabox/issues/5786)) ([916c481](https://github.com/fgarofalo56/csa-inabox/commit/916c4812457ecd1617abd001f24ed42e32298226))
+* **bootstrap:** run the Databricks SCIM registration in-VNet ([#5783](https://github.com/fgarofalo56/csa-inabox/issues/5783)) ([28f6eea](https://github.com/fgarofalo56/csa-inabox/commit/28f6eea17986141703ed198e4a1d155a806f2638))
+* **brain:** growth-lane test read the loading bar before history settled ([#5811](https://github.com/fgarofalo56/csa-inabox/issues/5811)) ([#5812](https://github.com/fgarofalo56/csa-inabox/issues/5812)) ([f797dae](https://github.com/fgarofalo56/csa-inabox/commit/f797dae071f11859f5c43d029a63dea337cedcae))
+* **brain:** ib-02 security-graph extractor batch B ([#5845](https://github.com/fgarofalo56/csa-inabox/issues/5845)) ([fdeb0ab](https://github.com/fgarofalo56/csa-inabox/commit/fdeb0ab0b13c2550534dcc9b8e3425ac9542e261))
+* **ci:** anchor gitleaks allowlist, linear JWT redaction, fd-write enumerator ([#5915](https://github.com/fgarofalo56/csa-inabox/issues/5915)) ([6dc1ef5](https://github.com/fgarofalo56/csa-inabox/commit/6dc1ef55d83e950eeab2c9123652234de31a816e))
+* **ci:** eval gate baseline walk-back, honest floor provenance, latency noise floor, changelog remediation (ib-08) ([#5911](https://github.com/fgarofalo56/csa-inabox/issues/5911)) ([003a1b7](https://github.com/fgarofalo56/csa-inabox/commit/003a1b7e474578f6b9de0780dc0dba25c9aaf626))
+* **ci:** gov-build-images resolves loom-console and loom-uat to apps/fiab-console ([#5882](https://github.com/fgarofalo56/csa-inabox/issues/5882)) ([#5883](https://github.com/fgarofalo56/csa-inabox/issues/5883)) ([6fd2d45](https://github.com/fgarofalo56/csa-inabox/commit/6fd2d45e2fcc24ba5790b42dacf9a70701ba236b))
+* **ci:** ib-06 guard strength batch A ([#4614](https://github.com/fgarofalo56/csa-inabox/issues/4614) [#4624](https://github.com/fgarofalo56/csa-inabox/issues/4624) [#4580](https://github.com/fgarofalo56/csa-inabox/issues/4580) [#4581](https://github.com/fgarofalo56/csa-inabox/issues/4581) [#4359](https://github.com/fgarofalo56/csa-inabox/issues/4359) [#4358](https://github.com/fgarofalo56/csa-inabox/issues/4358)) ([#5863](https://github.com/fgarofalo56/csa-inabox/issues/5863)) ([fc655f3](https://github.com/fgarofalo56/csa-inabox/commit/fc655f38a21b3cd39f87d4d2c4cd16a15fc1367b))
+* **ci:** post-roll gate reads worker replica restarts, not revision health ([#5873](https://github.com/fgarofalo56/csa-inabox/issues/5873)) ([#5875](https://github.com/fgarofalo56/csa-inabox/issues/5875)) ([b851d4c](https://github.com/fgarofalo56/csa-inabox/commit/b851d4c4f89ad279b9d15fd39d80b98c9883b87e))
+* **ci:** re-check a busy ACR build pool and report one that nobody will release ([#5954](https://github.com/fgarofalo56/csa-inabox/issues/5954)) ([f48c1e2](https://github.com/fgarofalo56/csa-inabox/commit/f48c1e28f2bf768459d713c8c5815dd4c443abfe))
+* **ci:** retry the Azure login in image-build workflows and say why a roll was skipped ([#5885](https://github.com/fgarofalo56/csa-inabox/issues/5885)) ([#5887](https://github.com/fgarofalo56/csa-inabox/issues/5887)) ([1449d8d](https://github.com/fgarofalo56/csa-inabox/commit/1449d8dba3d730064810f4ca79f82ae3a4500d41))
+* **ci:** run guardrails shards on node 22 and time-box standalone suites ([#5913](https://github.com/fgarofalo56/csa-inabox/issues/5913)) ([573d8f4](https://github.com/fgarofalo56/csa-inabox/commit/573d8f48082a024e91b1636b1d92bfbe70c071db))
+* **ci:** smoke Tests 4-7 read app ingress from ARM, never the console; Gov bootstrap stays off until [#5781](https://github.com/fgarofalo56/csa-inabox/issues/5781) ([#5785](https://github.com/fgarofalo56/csa-inabox/issues/5785)) ([ffe1aed](https://github.com/fgarofalo56/csa-inabox/commit/ffe1aed1766f69377681b8e8d28e6853552d8d50))
+* **ci:** the GCC-High probe uses the console's own Spark pool ([#5773](https://github.com/fgarofalo56/csa-inabox/issues/5773)) ([1acf508](https://github.com/fgarofalo56/csa-inabox/commit/1acf50812f7856276cfe4fbd788bddeab9353c76)), closes [#5614](https://github.com/fgarofalo56/csa-inabox/issues/5614)
+* **ci:** tighten empty-claim guard, bootstrap pin rule and notifier ratchet (ib-07) ([#5891](https://github.com/fgarofalo56/csa-inabox/issues/5891)) ([2a3eb74](https://github.com/fgarofalo56/csa-inabox/commit/2a3eb748c9062dee68b31cc465cae4457d3b1d51))
+* **ci:** wait out a Queued ACR agent pool before scaling it up ([#5937](https://github.com/fgarofalo56/csa-inabox/issues/5937)) ([952a6dc](https://github.com/fgarofalo56/csa-inabox/commit/952a6dc2bacb9a321af5a685217f577175bdd198))
+* **ci:** wait out an unsettled ACR agent pool before scaling it down ([#5945](https://github.com/fgarofalo56/csa-inabox/issues/5945)) ([cc72881](https://github.com/fgarofalo56/csa-inabox/commit/cc728810cb9606dc01fa73b0a4e1fe75b3707155))
+* **console:** align the Cosmos item and vector store routes with the access policy ([#5955](https://github.com/fgarofalo56/csa-inabox/issues/5955)) ([ab0492f](https://github.com/fgarofalo56/csa-inabox/commit/ab0492fa64b54a94f78f60fc84d51c4809bcd873))
+* **console:** align the Cosmos navigator routes with the admin role policy ([#5948](https://github.com/fgarofalo56/csa-inabox/issues/5948)) ([4ae4d52](https://github.com/fgarofalo56/csa-inabox/commit/4ae4d52fdb788ebe18151deb24c1ee909cba7e45))
+* **console:** apply the access policy to PostgreSQL server bindings ([#5958](https://github.com/fgarofalo56/csa-inabox/issues/5958)) ([60e759b](https://github.com/fgarofalo56/csa-inabox/commit/60e759bcb0f6587e326dfe918f7a8be5137ea405))
+* **console:** apply the access policy to the AI Search routes ([#5959](https://github.com/fgarofalo56/csa-inabox/issues/5959)) ([0004050](https://github.com/fgarofalo56/csa-inabox/commit/00040502986c597bedebac111bedcac71d601eb6))
+* **console:** destroy health tenants before deleting their workspace ([#5943](https://github.com/fgarofalo56/csa-inabox/issues/5943)) ([34b1aa1](https://github.com/fgarofalo56/csa-inabox/commit/34b1aa1cf271f9607718f34b5b755bd21336b433))
+* **console:** destroy the health tenant on every item delete route ([#5944](https://github.com/fgarofalo56/csa-inabox/issues/5944)) ([0d2a13a](https://github.com/fgarofalo56/csa-inabox/commit/0d2a13ae8157bfb64452898dfdab73b26fd1a9e1))
+* **console:** lakehouse Files affordance and route-toolkit migration of 15 routes (ib-12) ([#5916](https://github.com/fgarofalo56/csa-inabox/issues/5916)) ([647a685](https://github.com/fgarofalo56/csa-inabox/commit/647a6857ec482ff65d42891a39f57c5dcc37fd59))
+* **console:** mint the workspace git PAT into Key Vault and enforce a git host policy ([#5926](https://github.com/fgarofalo56/csa-inabox/issues/5926)) ([9b12f36](https://github.com/fgarofalo56/csa-inabox/commit/9b12f361ef900d759ee1665eb55274a1bcdd90f5))
+* **console:** size the UAT spark clean-up page budget to its 200-row window ([#5805](https://github.com/fgarofalo56/csa-inabox/issues/5805)) ([ca06655](https://github.com/fgarofalo56/csa-inabox/commit/ca06655ad77510380da4dfe63324920d787ad6f5))
+* **console:** treat the health-tenant binding as server-owned item state ([#5947](https://github.com/fgarofalo56/csa-inabox/issues/5947)) ([ae267de](https://github.com/fgarofalo56/csa-inabox/commit/ae267de8c239955395a5c0c44c30940e1b797661))
+* **deploy:** classify the APIM identity credential Unauthorized as transient ([#5772](https://github.com/fgarofalo56/csa-inabox/issues/5772)) ([#5780](https://github.com/fgarofalo56/csa-inabox/issues/5780)) ([60fe7d8](https://github.com/fgarofalo56/csa-inabox/commit/60fe7d89e2ef61e30e35b57602242955a949e70a))
+* **deploy:** estate-vs-roll compares the template image when no revision takes traffic ([#5815](https://github.com/fgarofalo56/csa-inabox/issues/5815)) ([#5819](https://github.com/fgarofalo56/csa-inabox/issues/5819)) ([1c465dc](https://github.com/fgarofalo56/csa-inabox/commit/1c465dccd39ed1cba4930a8b95d6246026f42670))
+* **deploy:** retry transient reset on job secret set and print the real reason ([#5872](https://github.com/fgarofalo56/csa-inabox/issues/5872)) ([#5874](https://github.com/fgarofalo56/csa-inabox/issues/5874)) ([44accaa](https://github.com/fgarofalo56/csa-inabox/commit/44accaa13eeac405cdda7539f989f8d84c23abf5))
+* **deploy:** run the post-deploy bootstrap after a non-roll-blocking build failure ([#5798](https://github.com/fgarofalo56/csa-inabox/issues/5798)) ([5f0b1fc](https://github.com/fgarofalo56/csa-inabox/commit/5f0b1fc64b0cb5c6edee776a5d6aa74a49cd9a99))
+* **deploy:** serialize managedEnvironments/storages writes on the CAE ([#5809](https://github.com/fgarofalo56/csa-inabox/issues/5809)) ([18e0180](https://github.com/fgarofalo56/csa-inabox/commit/18e01800e7032abe8ae6bd8375215f67ee729c7e)), closes [#5791](https://github.com/fgarofalo56/csa-inabox/issues/5791)
+* **dev:** give the pre-commit mypy hook the deps CI's mypy sees ([#5802](https://github.com/fgarofalo56/csa-inabox/issues/5802)) ([77b8844](https://github.com/fgarofalo56/csa-inabox/commit/77b88441a6043af27aaa9ad09f96893dbe1f7361))
+* **estate-power:** a queued run older than 6 h no longer blocks the idle auto-pause ([#5801](https://github.com/fgarofalo56/csa-inabox/issues/5801)) ([b25f57d](https://github.com/fgarofalo56/csa-inabox/commit/b25f57d3cf109017b403d8d0364d28df16f937ad))
+* **estate-power:** the idle auto-pause waits for in-flight deploys and tells an absent factory from a failed read ([#5784](https://github.com/fgarofalo56/csa-inabox/issues/5784)) ([73d97ee](https://github.com/fgarofalo56/csa-inabox/commit/73d97ee3a9a3c768bd560280b4873a02749a2eb2))
+* **estate:** clear a pinned template.revisionSuffix in the pause and resume scale PATCH ([#5826](https://github.com/fgarofalo56/csa-inabox/issues/5826)) ([2cc9127](https://github.com/fgarofalo56/csa-inabox/commit/2cc91276161b3d8d8115af66799a092a519b9ae1))
+* **estate:** PAUSING that cannot finish becomes retryable PAUSE_FAILED ([#5818](https://github.com/fgarofalo56/csa-inabox/issues/5818)) ([#5820](https://github.com/fgarofalo56/csa-inabox/issues/5820)) ([062fffc](https://github.com/fgarofalo56/csa-inabox/commit/062fffcc471bcfe4c288c274df5a43b4cec33410))
+* **gov:** gov-build-images maps each image to its real build context ([#5787](https://github.com/fgarofalo56/csa-inabox/issues/5787)) ([3a3d603](https://github.com/fgarofalo56/csa-inabox/commit/3a3d60362dbbff35290ccac1e37263dea8a93dde))
+* **gov:** run the deterministic ARM evidence tests, and stop calling a missing pytest a test failure ([#5793](https://github.com/fgarofalo56/csa-inabox/issues/5793)) ([c259127](https://github.com/fgarofalo56/csa-inabox/commit/c25912736b85775e7c3cd7c4dd6b9e47b1aeda40))
+* **health-fhir:** re-pin HAPI to 9.0.0 and remove the spring-webmvc Trivy exception ([#5957](https://github.com/fgarofalo56/csa-inabox/issues/5957)) ([0a9f1e1](https://github.com/fgarofalo56/csa-inabox/commit/0a9f1e191cfd07b24a453654ea4d68532b8f439a))
+* **health-fhir:** wire the outbox writer, extend the CRUD probe, tighten log scrubbing ([#5960](https://github.com/fgarofalo56/csa-inabox/issues/5960)) ([d3d851b](https://github.com/fgarofalo56/csa-inabox/commit/d3d851b1d268174bf7cfe662dd86aff12b21f770))
+* **health:** LHDS snet-pe disables private endpoint network policies ([#5899](https://github.com/fgarofalo56/csa-inabox/issues/5899)) ([5998737](https://github.com/fgarofalo56/csa-inabox/commit/59987372ce6e708cf27bf2af4bfd74d3e97cee5f))
+* **health:** tie each health tenant to its owning item ([#5949](https://github.com/fgarofalo56/csa-inabox/issues/5949)) ([601a6e2](https://github.com/fgarofalo56/csa-inabox/commit/601a6e2f0de085dd066cd9384a12deddb490282e))
+* **images:** clear Trivy CRITICALs blocking the Gov data-plane image lane ([#5865](https://github.com/fgarofalo56/csa-inabox/issues/5865)) ([32e7213](https://github.com/fgarofalo56/csa-inabox/commit/32e72135ce04e18eeb8f50344ae057050eda2486))
+* **images:** patch httpclient5 CVE-2026-71290 in loom-trino and loom-unity ([#5930](https://github.com/fgarofalo56/csa-inabox/issues/5930)) ([976e4ad](https://github.com/fgarofalo56/csa-inabox/commit/976e4adc6769625ea07385927121443a09919fcf))
+* **images:** patch tomcat-embed-core CVE-2026-118028 in loom-health-fhir ([#5936](https://github.com/fgarofalo56/csa-inabox/issues/5936)) ([13857de](https://github.com/fgarofalo56/csa-inabox/commit/13857de56e035620da246a1ccd580a0d5950263d))
+* **lhds:** close the gaps in the measurement session before its next run ([#5953](https://github.com/fgarofalo56/csa-inabox/issues/5953)) ([d508b68](https://github.com/fgarofalo56/csa-inabox/commit/d508b6825946e8aa51bf8c2a333df9ab3d4250fb))
+* **monitor:** gate the warehouse journey only on a recorded estate pause ([#5956](https://github.com/fgarofalo56/csa-inabox/issues/5956)) ([48d9412](https://github.com/fgarofalo56/csa-inabox/commit/48d9412eab46a4d818eb4b557ccfd34d890282fb))
+* **roll:** keep dormant loom-mirroring at zero replicas after every roll ([#5877](https://github.com/fgarofalo56/csa-inabox/issues/5877)) ([41384ee](https://github.com/fgarofalo56/csa-inabox/commit/41384ee332be955b2357e40b12aa7e4dbf1cafb6))
+* **uat:** clean up Spark work from a per-run ledger, not a pool census ([#5806](https://github.com/fgarofalo56/csa-inabox/issues/5806)) ([ea1d76e](https://github.com/fgarofalo56/csa-inabox/commit/ea1d76eefcbcd2ae4906d51adab59c7ffe3c5298))
+* **uat:** clear the two Trivy CRITICALs in the loom-uat image ([#5795](https://github.com/fgarofalo56/csa-inabox/issues/5795)) ([a482e15](https://github.com/fgarofalo56/csa-inabox/commit/a482e153ad26cd78bc2e4382fe7e5d1f063f3afd))
+
+
+### Code Refactoring
+
+* **bicep:** move the single-sub topology into its own deploy unit ([#5914](https://github.com/fgarofalo56/csa-inabox/issues/5914)) ([bf8bb76](https://github.com/fgarofalo56/csa-inabox/commit/bf8bb76e574d74365a141a5b2e6f9bfe3b86ae03))
+
+
+### Documentation
+
+* **estate:** Commercial estate-power receipts (pause, resume, idle auto-pause) ([#5827](https://github.com/fgarofalo56/csa-inabox/issues/5827)) ([1ef66ea](https://github.com/fgarofalo56/csa-inabox/commit/1ef66ea12ebde7e987b00057c01c712391e8b981))
+* **lhds:** accept ADR-007 A2 option C with the measured corrections ([#5951](https://github.com/fgarofalo56/csa-inabox/issues/5951)) ([cab96d7](https://github.com/fgarofalo56/csa-inabox/commit/cab96d7e1a7bd1e08453627ac6f835000b2837ca))
+* **lhds:** ADR-007 A2: who writes DICOM outbox rows; align W02b/W03b with A1 ([#5908](https://github.com/fgarofalo56/csa-inabox/issues/5908)) ([4eb0869](https://github.com/fgarofalo56/csa-inabox/commit/4eb08695d0b318ecfec30197f1d19a599d81c97b))
+* **lhds:** ADR-007 amendment: where the outbox relay runs ([#5897](https://github.com/fgarofalo56/csa-inabox/issues/5897)) ([45dc83b](https://github.com/fgarofalo56/csa-inabox/commit/45dc83ba32042cfa9e9a67feb9b808ee2c70fd16))
+* **prp:** record apigw-W02b W2-3 as merged ([#5842](https://github.com/fgarofalo56/csa-inabox/issues/5842)) ([#5844](https://github.com/fgarofalo56/csa-inabox/issues/5844)) ([f48ec04](https://github.com/fgarofalo56/csa-inabox/commit/f48ec0457288e46a8df32a5cb005a348d3480a6a))
+* **prp:** ship shared-by-default ([#5614](https://github.com/fgarofalo56/csa-inabox/issues/5614)) ([#5778](https://github.com/fgarofalo56/csa-inabox/issues/5778)) ([cad16b0](https://github.com/fgarofalo56/csa-inabox/commit/cad16b097e383807e159f8ce8abd4b0bae31af4d))
+* **spikes:** spark-identity W00 Commercial measurements ([#5850](https://github.com/fgarofalo56/csa-inabox/issues/5850)) ([d104d3e](https://github.com/fgarofalo56/csa-inabox/commit/d104d3edabec3bc3a693abfda014cff70c90ba83))
+
+
+### Tests
+
+* **unity:** drain fire-and-forget audit write so it cannot log after teardown ([#5880](https://github.com/fgarofalo56/csa-inabox/issues/5880)) ([99a087f](https://github.com/fgarofalo56/csa-inabox/commit/99a087f89f4b983fb5ad355d936f992607930569))
+
+
+### Continuous Integration
+
+* **console:** add a dispatch-only role-policy probe ([#5950](https://github.com/fgarofalo56/csa-inabox/issues/5950)) ([d636d62](https://github.com/fgarofalo56/csa-inabox/commit/d636d62a074e05525fa3542931aaa7fd30ec4589))
+* extend the role-policy probe to the AI Search, vector store and graph routes ([#5961](https://github.com/fgarofalo56/csa-inabox/issues/5961)) ([a59f8f3](https://github.com/fgarofalo56/csa-inabox/commit/a59f8f34c3694835a6a8f1b7a58102ef1d13ce4d))
+* **gov:** gate every Gov image lane with Trivy CRITICAL + cosign sign/verify ([#5823](https://github.com/fgarofalo56/csa-inabox/issues/5823)) ([e9a4d74](https://github.com/fgarofalo56/csa-inabox/commit/e9a4d74fdd59c898ebbd589216b89c5517de0c6c))
+
+
+### Miscellaneous
+
+* **ci:** re-date the console-bluegreen-roll lane-states entry after re-read ([#5878](https://github.com/fgarofalo56/csa-inabox/issues/5878)) ([70cd4cf](https://github.com/fgarofalo56/csa-inabox/commit/70cd4cfd12008845ebf5845ec6c9a47457631730))
+* **ci:** retire the disabled console blue-green roll lane ([#5881](https://github.com/fgarofalo56/csa-inabox/issues/5881)) ([b2c14be](https://github.com/fgarofalo56/csa-inabox/commit/b2c14be1ab7f692ad6e3ba24504c604e52a027ae))
+* **prp:** record round 1 results and regenerate the schedule ([#5829](https://github.com/fgarofalo56/csa-inabox/issues/5829)) ([42814a4](https://github.com/fgarofalo56/csa-inabox/commit/42814a4f35b910260d11a2a3a43a53d676cb2a5f))
+* **prp:** record round 2 results and regenerate the schedule ([#5843](https://github.com/fgarofalo56/csa-inabox/issues/5843)) ([6eb7f97](https://github.com/fgarofalo56/csa-inabox/commit/6eb7f978acd51797175bce57a8a5729f6179b546))
+* **prp:** record round 3 results and regenerate the schedule ([#5859](https://github.com/fgarofalo56/csa-inabox/issues/5859)) ([f0cac53](https://github.com/fgarofalo56/csa-inabox/commit/f0cac538f7cf4eb81e6e8035e26011ddf8528339))
+
 ## [0.126.0](https://github.com/fgarofalo56/csa-inabox/compare/csa-inabox-v0.125.1...csa-inabox-v0.126.0) (2026-12-15)
 
 
