@@ -44,22 +44,80 @@ export const PHI_JSON_KEYS = [
   'patientName', 'patientID', 'patientBirthDate', 'telecom', 'ssn', 'mrn', 'email', 'phone',
 ];
 export const JSON_KEY_RULE = new RegExp(
-  `("(?:${PHI_JSON_KEYS.join('|')})"\\s*:\\s*)(\\[[^\\]]*\\]|"(?:[^"\\\\]|\\\\.)*"|[^,}\\s]+)`,
+  // An array or string with no closing mark is taken to the end of the line: it is redacted whole, and the
+  // scan never restarts inside it.
+  `("(?:${PHI_JSON_KEYS.join('|')})"\\s*:\\s*)(\\[[^\\]]*(?:\\]|$)|"(?:[^"\\\\]|\\\\[\\s\\S])*(?:"|\\\\?$)|[^,}\\s]+)`,
   'gi',
 );
 
-// HAPI/Spring exception lines echo request content in the message ("Invalid attribute value
-// "X""). The class and the HAPI-NNNN code are kept (they are what an operator needs); the
-// rest of the message is dropped.
+// HAPI, Hibernate and PostgreSQL echo request content in error text. Each rule keeps what an operator
+// needs (exception class, HAPI-NNNN code, SQL verb and table) and drops the REST of the line: there is no
+// list of phrases, so a new message wording is redacted too.
 // Group 1 = prefix through the exception class, group 2 = the optional HAPI code.
-export const REST_FAILURE_RULE = /(Failure during REST processing:\s*\S+:)\s*(?:(HAPI-\d+:)\s*)?.*$/;
-export const HAPI_ECHO_RULE =
-  /(HAPI-\d+:)(?=.*(?:Failed to parse|Invalid (?:attribute|element|content)|Unknown \w+ code|Unrecognized))\s*.*$/;
+export const REST_FAILURE_RULE = /(Failure during REST processing:\s*\S+:)\s*(?:(HAPI-\d+:)\s*)?[\s\S]*$/;
+// Any package-qualified exception or error class followed by a message, wherever it sits on the line
+// ("Exception thrown by interceptor ...: x.y.UnprocessableEntityException: HAPI-0330: <value>", stack
+// heads, "Caused by:"). Scanned by maximal name runs, so the cost is linear and no name is too long to match.
+const NAME_RUN = /[A-Za-z0-9_$.]+/g;
+const CODE_AFTER = /\s*(?:(HAPI-\d+:))?/y;
+const isExceptionName = (run) => {
+  if (!run.endsWith('Exception') && !run.endsWith('Error')) return false;
+  const dot = run.lastIndexOf('.');
+  return dot > 0 && run[dot - 1] !== '.' && /^[A-Z]/.test(run.slice(dot + 1, dot + 2));
+};
+/** Keep the line up to "x.y.SomeException:" and its HAPI code; replace everything after with `marker`. */
+export function redactExceptionMessage(line, marker) {
+  for (const m of line.matchAll(NAME_RUN)) {
+    const colon = m.index + m[0].length;
+    if (line[colon] !== ':' || !isExceptionName(m[0])) continue;
+    CODE_AFTER.lastIndex = colon + 1;
+    const code = CODE_AFTER.exec(line)[1];
+    return `${line.slice(0, colon + 1)}${code ? ` ${code}` : ''} ${marker}`;
+  }
+  return line;
+}
+// A HAPI code with a message and no exception class in front of it.
+export const HAPI_ECHO_RULE = /(HAPI-\d+:)\s*[\s\S]*$/;
+// Hibernate logs a failed batch with every bound value, the resource JSON included.
+export const SQL_BATCH_RULE = /(Batch entry \d+(?: (?:insert into|update|delete from) [A-Za-z0-9_.]+)?)[\s\S]*$/;
+// PostgreSQL error text ("Detail: Key (fhir_id)=(<id>) already exists", "ERROR: invalid input ... <value>").
+export const DB_ERROR_RULE = /(\b(?:Detail|Hint|Where): |(?:jdbc\.error|SqlExceptionHelper)\s*: ERROR: )[\s\S]*$/;
+export const REDACTED_SQL = '[REDACTED-SQL]';
+
+// The STREAM uses these: after a redacted message, a line that is none of these is the rest of a
+// multi-line message (a value can carry a newline) and is withheld.
+export const RECORD_START = /^(?:\d{4}-\d\d-\d\d[T ]\d\d:\d\d|\[otel\.javaagent )/;
+export const STACK_LINE =
+  /^\s+at [\w$.\/<>-]+\([^()]*\)|^\s+\.\.\. \d+ (?:more|common frames omitted)\s*$|^\s*(?:Caused by|Suppressed): |^(?:[a-z][A-Za-z0-9_]*\.)+[A-Z][A-Za-z0-9_$]*(?:Exception|Error)\b|^\s*(?:Detail|Hint|Where): /;
+
+// E-mail addresses, found outward from each '@' so the cost is linear and no part is too long to match.
+const LOCAL_CHAR = /[A-Za-z0-9._%+-]/;
+const DOMAIN_RUN = /[A-Za-z0-9.-]*/y;
+const isLetter = (c) => c !== undefined && /[A-Za-z]/.test(c);
+export function redactEmails(s) {
+  let out = '';
+  let done = 0;
+  for (let at = s.indexOf('@'); at >= 0; at = s.indexOf('@', at + 1)) {
+    let start = at;
+    while (start > done && LOCAL_CHAR.test(s[start - 1])) start -= 1;
+    if (start === at) continue;
+    DOMAIN_RUN.lastIndex = at + 1;
+    const domain = DOMAIN_RUN.exec(s)[0];
+    // The last '.' that has something before it and two letters after it ends the address.
+    let dot = domain.length - 3;
+    while (dot > 0 && !(domain[dot] === '.' && isLetter(domain[dot + 1]) && isLetter(domain[dot + 2]))) dot -= 1;
+    if (dot <= 0) continue;
+    let end = dot + 1;
+    while (isLetter(domain[end])) end += 1;
+    out += `${s.slice(done, start)}[REDACTED-EMAIL]`;
+    done = at + 1 + end;
+  }
+  return out + s.slice(done);
+}
 
 // Value-shaped identifiers.
 export const SHAPE_RULES = [
   [/\b\d{3}-\d{2}-\d{4}\b/g, '[REDACTED-SSN]'],
-  [/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[REDACTED-EMAIL]'],
   [/\bMRN[ :=#-]*[A-Za-z0-9-]{3,}/gi, '[REDACTED-MRN]'],
   [/\bDOB[ :=]+\S+/gi, '[REDACTED-DOB]'],
   // DICOM: tag form "(0010,0010) PN [DOE^JOHN]" and keyword form PatientName=... / PatientID=...

@@ -22,7 +22,7 @@
 # Optional env:
 #   LHDS_K8S_NAMESPACE (lhds-w0)   LHDS_PG_FQDN (default $LHDS_PG_SERVER.postgres.database.azure.com)
 #   LHDS_HAPI_IMAGE   default hapiproject/hapi@sha256:08afec00897a5813b165ff2e8b03ca075986493518bd7a279b9f7c0b89de152f
-#                     (server 8.12.0, FHIR 4.0.1: the digest the local smoke ran)
+#                     (server 9.0.0, FHIR 4.0.1; the W0 numbers were measured on 8.12.0, ADR-001)
 #   LHDS_MEDPLUM_IMAGE default medplum/medplum-server@sha256:7ccb89e5fcf87e611569fd818d575ad579b2b7de9752f5950ea01b6b328e74cd
 #                     (5.2.7: the digest the local smoke ran)
 #   LHDS_REDIS_IMAGE (redis:7)   LHDS_HAPI_JAVA_OPTS (-Xmx4g: the image default heap is 25% of the node, unrelated to

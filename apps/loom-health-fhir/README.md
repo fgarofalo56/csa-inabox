@@ -175,6 +175,17 @@ reading a non-Patient resource by id is denied (owner unknown before the read).
 
 Test: `mvn -f apps/loom-health-fhir/plugin/pom.xml -q test` (embedded Jetty + real `RestfulServer`).
 
+### Outbox interceptor (not enabled)
+
+`ai.loom.health.fhir.outbox.LoomOutboxInterceptor` writes one `loom_outbox` row per create, update and delete in
+the resource's own database transaction (ADR-007 A1). The control plane does **not** list it, so no stamp runs it.
+When the class is listed, `LoomOutboxConfiguration` makes it a Spring bean on the engine's datasource and creates the
+table; the starter would otherwise build it by reflection, with no writer, and every write failed with "outbox writer
+is not configured". `config/probe/engine-config-probe.sh` check C12 proves the wiring against the pinned image.
+
+Open before it is enabled: the frozen row has no facility partition, and two facilities of one tenant can hold the
+same client-assigned id; rows are written only for requests through the REST server, not by engine batch jobs.
+
 ## Build
 
 Context is **this directory** (not the repo root):
