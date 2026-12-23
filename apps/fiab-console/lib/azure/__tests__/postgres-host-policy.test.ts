@@ -141,7 +141,6 @@ describe('the Console token goes only to an ARM-confirmed server', () => {
 
 describe("Loom's own platform servers", () => {
   const platform = [
-    `deploy-pg${COM}`,
     `weave-byo${COM}`,
     `weave-byo.privatelink${COM}`,
     `lake-byo${COM}`,
@@ -183,6 +182,37 @@ describe("Loom's own platform servers", () => {
   });
 });
 
+describe("the deployment's Lakebase server", () => {
+  const host = `deploy-pg${COM}`;
+  beforeEach(() => { h.arm['sub-admin'] = [server('sub-admin', 'deploy-pg')]; });
+
+  // Breaks if mirrors, CDC or reports (no option) could reach it.
+  it('is refused without an admin-bound lakebase item, with any credential', async () => {
+    await expect(executePostgresQuery(host, 'postgres', 'select 1')).rejects.toMatchObject({ status: 403 });
+    await expect(executePostgresQuery(host, 'postgres', 'select 1', { user: 'u', password: 'p' }))
+      .rejects.toMatchObject({ status: 403 });
+    expect(pgTokenRequests()).toHaveLength(0);
+  });
+
+  // Breaks if the binding is ignored, or if its cached yes carries to other callers.
+  it('is reachable for that item only', async () => {
+    await executePostgresQuery(host, 'postgres', 'select 1', undefined, { lakebaseBinding: true });
+    expect(pgTokenRequests()).toHaveLength(1);
+    await expect(executePostgresQuery(host, 'postgres', 'select 1')).rejects.toMatchObject({ status: 403 });
+  });
+
+  // Breaks if the option opens other platform servers, or this one when it is also the Weave server.
+  it('the option opens no other platform server', async () => {
+    const opts = { lakebaseBinding: true };
+    await expect(executePostgresQuery(`weave-byo${COM}`, 'postgres', 'select 1', undefined, opts))
+      .rejects.toMatchObject({ status: 403 });
+    process.env.LOOM_WEAVE_PG_FQDN = host;
+    await expect(executePostgresQuery(host, 'postgres', 'select 1', undefined, opts))
+      .rejects.toMatchObject({ status: 403 });
+    expect(pgTokenRequests()).toHaveLength(0);
+  });
+});
+
 describe('an explicit stored login', () => {
   it('reaches an external host with its own password and no token', async () => {
     await executePostgresQuery('db.partner.example', 'sales', 'select 1', { user: 'reader', password: 'pw' });
@@ -214,5 +244,17 @@ describe('CDC schema capture', () => {
       pgAuth: { user: 'reader', password: 'pw' },
     } as any);
     expect(h.clients.map((c) => [c.host, c.password])).toEqual([['db.partner.example', 'pw']]);
+  });
+});
+
+describe('a copy of the deployment Lakebase server', () => {
+  // Its own name is not reserved, so only ARM shows the source. Breaks if the
+  // cached confirmation for an admin-bound item answers another caller.
+  it('is confirmed for the bound item and refused to everyone else', async () => {
+    const source = server('sub-admin', 'deploy-pg').id;
+    h.arm['sub-admin'] = [server('sub-admin', 'dr-copy', { sourceServerResourceId: source })];
+    await executePostgresQuery(`dr-copy${COM}`, 'postgres', 'select 1', undefined, { lakebaseBinding: true });
+    await expect(executePostgresQuery(`dr-copy${COM}`, 'postgres', 'select 1')).rejects.toMatchObject({ status: 403 });
+    expect(pgTokenRequests()).toHaveLength(1);
   });
 });

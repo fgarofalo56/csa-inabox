@@ -20,7 +20,8 @@ import {
 } from '@/lib/azure/postgres-flex-client';
 import { lakebaseDatabricksGate } from '@/lib/azure/lakebase-databricks-client';
 import { saveLakebase, type LakebaseBackend } from '@/lib/lakebase/lakebase-store';
-import { admitItemPostgresServer, bindRefusal } from '@/lib/azure/postgres-server-binding';
+import { admitBoundLakebaseServer, admitItemPostgresServer, bindRefusal } from '@/lib/azure/postgres-server-binding';
+import { platformPostgresKind } from '@/lib/azure/postgres-host-policy';
 import { authItem, isError } from './_shared';
 
 export const runtime = 'nodejs';
@@ -36,7 +37,7 @@ export async function GET(_req: NextRequest, props: { params: Promise<{ id: stri
   let live: { server?: unknown; databases?: unknown; serverError?: string } = {};
   if (state.server?.name) {
     try {
-      const server = await admitItemPostgresServer(state.server.id || state.server.name);
+      const { server } = await admitBoundLakebaseServer(state);
       const databases = await listDatabases(server.id).catch(() => []);
       live = { server, databases };
     } catch (e) {
@@ -68,13 +69,16 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
     if (action === 'bind') {
       const name = String(body?.server || '').trim();
       if (!name) return apiError('server name required', 400);
-      const srv = await admitItemPostgresServer(name);
+      const srv = await admitItemPostgresServer(name, { lakebaseItem: true });
       const own = [...(state.provisionedServerIds || []), ...(state.branches || []).map((b) => b.serverId), state.server?.id];
       const refusal = bindRefusal(session, own, srv);
       if (refusal) return apiError(refusal, 403, { code: 'admin_only' });
       const updated = await saveLakebase(item, {
         server: { name: srv.name, id: srv.id, fqdn: srv.fqdn, resourceGroup: srv.resourceGroup, location: srv.location },
         backend: 'postgres',
+        adminBind: platformPostgresKind(srv) === 'lakebase'
+          ? { serverId: srv.id, by: session.claims.oid, at: new Date().toISOString() }
+          : undefined,
       });
       return apiOk({ config: (updated.state as any).lakebase });
     }

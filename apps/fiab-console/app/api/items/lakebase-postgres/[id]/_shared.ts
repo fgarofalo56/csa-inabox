@@ -11,7 +11,7 @@ import { NextResponse } from 'next/server';
 import { getSession, type SessionPayload } from '@/lib/auth/session';
 import { apiUnauthorized, apiError, apiHonestError, apiServerError } from '@/lib/api/respond';
 import { PostgresError, type PostgresFlexServer } from '@/lib/azure/postgres-flex-client';
-import { admitItemPostgresServer } from '@/lib/azure/postgres-server-binding';
+import { admitBoundLakebaseServer } from '@/lib/azure/postgres-server-binding';
 import { resolveItemAccessByOid } from '@/lib/auth/item-access';
 import { LAKEBASE_ITEM_TYPE, readLakebase, type LakebaseState } from '@/lib/lakebase/lakebase-store';
 import type { WorkspaceItem } from '@/lib/types/workspace';
@@ -55,7 +55,9 @@ export function serverError(e: unknown): NextResponse {
  * The bound Flexible Server, re-verified against ARM on every use (the FQDN is
  * ARM's, not the stored one), or an honest 409 if none is bound yet.
  */
-export async function requireBoundServer(state: LakebaseState): Promise<{ server: PostgresFlexServer } | { error: NextResponse }> {
+export async function requireBoundServer(
+  state: LakebaseState,
+): Promise<{ server: PostgresFlexServer; deployed: boolean } | { error: NextResponse }> {
   if (!state.server?.name) {
     return {
       error: apiError(
@@ -66,7 +68,7 @@ export async function requireBoundServer(state: LakebaseState): Promise<{ server
     };
   }
   try {
-    return { server: await admitItemPostgresServer(state.server.id || state.server.name) };
+    return await admitBoundLakebaseServer(state);
   } catch (e) {
     return { error: serverError(e) };
   }

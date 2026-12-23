@@ -435,11 +435,13 @@ export interface PgExplicitAuth { user: string; password: string }
 export interface PgConnectOpts {
   /** A platform path whose host comes from the deployment environment. */
   platform?: boolean;
+  /** A lakebase-postgres item a tenant admin bound to the deployment's Lakebase server. */
+  lakebaseBinding?: boolean;
 }
 
 /** Throw unless this host may be connected to. Precedes every token request. */
 async function admitHost(fqdn: string, opts: PgConnectOpts, explicitAuth: boolean): Promise<void> {
-  const refusal = await refusePostgresHost(fqdn, { platform: opts.platform, explicitAuth }, listServersResult);
+  const refusal = await refusePostgresHost(fqdn, { platform: opts.platform, lakebaseBinding: opts.lakebaseBinding, explicitAuth }, listServersResult);
   if (refusal) throw new PostgresError(refusal.error, refusal.status);
 }
 

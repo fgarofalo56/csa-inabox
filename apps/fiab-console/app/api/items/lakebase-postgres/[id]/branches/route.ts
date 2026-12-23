@@ -14,7 +14,7 @@ import { randomUUID } from 'node:crypto';
 import { apiOk, apiError, apiServerError, apiHonestError } from '@/lib/api/respond';
 import { createBranch, PostgresError } from '@/lib/azure/postgres-flex-client';
 import { recordBranch } from '@/lib/lakebase/lakebase-store';
-import { assertNewPostgresServer } from '@/lib/azure/postgres-server-binding';
+import { assertNewPostgresServer, copyRefusal } from '@/lib/azure/postgres-server-binding';
 import { authItem, isError, requireBoundServer } from '../_shared';
 
 export const runtime = 'nodejs';
@@ -41,6 +41,8 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
 
   const newServerName = String(body?.newServerName || '').trim();
   if (!newServerName) return apiError('newServerName required', 400);
+  const refusal = copyRefusal(session, bound.server);
+  if (refusal) return apiError(refusal, 403, { code: 'admin_only' });
 
   // Resolve the point-in-time: an explicit value, a saved snapshot, or now.
   let pointInTimeUTC = String(body?.pointInTimeUTC || '').trim();

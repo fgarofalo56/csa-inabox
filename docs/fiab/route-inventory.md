@@ -1571,7 +1571,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `items/lakebase-postgres/[id]/query/route.ts` | POST | owner-scoped | ● | ARM, Cosmos, Microsoft Graph, PostgreSQL |
 | `items/lakebase-postgres/[id]/replicas/route.ts` | GET POST | owner-scoped |  | ARM, Cosmos, Microsoft Graph, PostgreSQL |
 | `items/lakebase-postgres/[id]/route.ts` | GET PATCH | owner-scoped |  | ARM, Cosmos, Databricks, Microsoft Graph, PostgreSQL |
-| `items/lakebase-postgres/[id]/snapshot/route.ts` | GET POST | owner-scoped |  | ARM, Cosmos, Microsoft Graph |
+| `items/lakebase-postgres/[id]/snapshot/route.ts` | GET POST | owner-scoped |  | ARM, Cosmos, Microsoft Graph, PostgreSQL |
 | `items/lakehouse-shortcut/route.ts` | GET POST DELETE | owner-scoped | ● | ADLS, ARM, Azure Monitor, Azure SQL, Azure Storage, Cosmos, Key Vault, Managed Identity, Microsoft Graph, Synapse SQL |
 | `items/lakehouse/[id]/abfss/route.ts` | GET | owner-scoped |  | ADLS, ARM, Azure Storage, Cosmos, Managed Identity, Microsoft Graph |
 | `items/lakehouse/[id]/assist/route.ts` | — | public |  | — |
@@ -2610,7 +2610,7 @@ silently downgrading the route.
 
 ## Backend signals (derived)
 
-486 module(s) ORIGINATE a backend label — the derivation read an
+487 module(s) ORIGINATE a backend label — the derivation read an
 Azure identifier out of them. Every other route/module below inherits through the
 call graph. Nothing in this section is a Loom module name someone typed: the
 modules are derived, and only the Microsoft-owned identifier vocabulary is seeded.
@@ -3094,6 +3094,7 @@ caps the NUMBER of cuts at three; it does not bound what one cut can hide.
 | `apps/fiab-console/lib/azure/pe-subresource-groups.ts` | Cosmos, Databricks, Key Vault, PostgreSQL, Synapse |
 | `apps/fiab-console/lib/azure/plan-approval-client.ts` | Logic Apps |
 | `apps/fiab-console/lib/azure/postgres-flex-client.ts` | PostgreSQL |
+| `apps/fiab-console/lib/azure/postgres-server-binding.ts` | PostgreSQL |
 | `apps/fiab-console/lib/azure/powerbi-client.ts` | Fabric |
 | `apps/fiab-console/lib/azure/powerplatform-client.ts` | Dataverse, Logic Apps, Power Automate, Power Platform |
 | `apps/fiab-console/lib/azure/protection-policy-client.ts` | Cosmos |

@@ -43,6 +43,8 @@ vi.mock('@/lib/azure/postgres-flex-client', async (orig) => {
 import { PATCH } from '../[id]/route';
 import { POST as QUERY } from '../[id]/query/route';
 import { POST as PROVISION } from '../[id]/provision/route';
+import { POST as REPLICA } from '../[id]/replicas/route';
+import { POST as BRANCH } from '../[id]/branches/route';
 
 const idOf = (name: string, sub = 'sub-admin') =>
   `/subscriptions/${sub}/resourceGroups/rg/providers/Microsoft.DBforPostgreSQL/flexibleServers/${name}`;
@@ -62,8 +64,10 @@ beforeEach(() => {
   delete process.env.LOOM_TENANT_ADMIN_OID;
   delete process.env.LOOM_TENANT_ADMIN_GROUP_ID;
   process.env.LOOM_POSTGRES_HOST = 'deploy-pg.postgres.database.azure.com';
+  process.env.LOOM_WEAVE_PG_FQDN = 'weave-pg.postgres.database.azure.com';
   h.saved.length = 0;
-  h.servers = { mine: rec('mine'), theirs: rec('theirs'), 'deploy-pg': rec('deploy-pg') };
+  h.servers = { mine: rec('mine'), theirs: rec('theirs'), 'deploy-pg': rec('deploy-pg'), 'weave-pg': rec('weave-pg'),
+    'deploy-copy': { ...rec('deploy-copy'), sourceServerResourceId: idOf('deploy-pg') } };
   h.item = {
     id: 'lb-1', workspaceId: 'ws-1', itemType: 'lakebase-postgres',
     state: { lakebase: { server: rec('mine'), provisionedServerIds: [idOf('mine')], database: 'app' } },
@@ -98,10 +102,64 @@ describe('bind', () => {
   // Breaks if the platform refusal is skipped for admins.
   it('refuses a platform server to a tenant admin too', async () => {
     process.env.LOOM_TENANT_ADMIN_OID = 'writer-1';
-    const res = await bind('deploy-pg');
+    const res = await bind('weave-pg');
     expect(res.status).toBe(403);
     expect((await res.json()).error).toContain('platform PostgreSQL servers');
     expect(h.saved).toHaveLength(0);
+  });
+});
+
+describe("the deployment's own Lakebase server", () => {
+  const bound = (extra: Record<string, unknown> = {}) => {
+    h.item.state.lakebase = { server: rec('deploy-pg'), database: 'app', ...extra };
+  };
+  const record = { serverId: idOf('deploy-pg'), by: 'admin-1', at: '2026-01-01T00:00:00Z' };
+
+  // Breaks if a writer can bind it, including through this item's own server list.
+  it('is not bindable by a writer, even when listed as this item\'s own', async () => {
+    h.item.state.lakebase.provisionedServerIds = [idOf('deploy-pg'), idOf('deploy-copy')];
+    for (const name of ['deploy-pg', 'deploy-copy']) {
+      const res = await bind(name);
+      expect(res.status).toBe(403);
+      expect((await res.json()).error).toContain('tenant admin must bind it');
+    }
+    expect(h.saved).toHaveLength(0);
+  });
+
+  // Breaks if the admin bind is refused or leaves no record.
+  it('is bound by a tenant admin, who is recorded', async () => {
+    process.env.LOOM_TENANT_ADMIN_OID = 'writer-1';
+    expect((await bind('deploy-pg')).status).toBe(200);
+    expect(h.saved[0].state.lakebase.adminBind).toMatchObject({ serverId: idOf('deploy-pg'), by: 'writer-1' });
+  });
+
+  // Breaks if a bound server is used without the record, or with one for another server.
+  it.each([
+    ['no record', {}],
+    ['a record for another server', { adminBind: { ...record, serverId: idOf('mine') } }],
+  ])('asks for an admin to bind it again when there is %s', async (_label, extra) => {
+    bound(extra);
+    const res = await query();
+    expect(res.status).toBe(403);
+    expect((await res.json()).error).toContain('tenant admin must bind it');
+    expect(h.execQuery).not.toHaveBeenCalled();
+  });
+
+  // Breaks if the query no longer tells the client about the admin bind.
+  it('is queried by a writer once an admin has bound it', async () => {
+    bound({ adminBind: record });
+    expect((await query()).status).toBe(200);
+    expect(h.execQuery).toHaveBeenCalledWith(
+      'deploy-pg.postgres.database.azure.com', 'app', 'select 1', undefined, { lakebaseBinding: true },
+    );
+  });
+
+  // Breaks if a writer can copy its data to a new server.
+  it.each([['replica', REPLICA], ['branch', BRANCH]] as const)('needs a tenant admin to make a %s', async (_l, post) => {
+    bound({ adminBind: record });
+    const res = await post(req('POST', { newServerName: 'fresh' }), params);
+    expect(res.status).toBe(403);
+    expect((await res.json()).code).toBe('admin_only');
   });
 });
 
@@ -115,7 +173,7 @@ describe('an existing binding is re-checked on use', () => {
 
   it.each([
     ['an unmanaged subscription', idOf('mine', 'sub-other')],
-    ['a platform server', idOf('deploy-pg')],
+    ['a platform server', idOf('weave-pg')],
     ['a value that is not a server id', '/subscriptions/sub-admin/x'],
   ])('refuses a stored binding that names %s', async (_label, id) => {
     h.item.state.lakebase.server = { ...rec('mine'), id };

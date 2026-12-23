@@ -8,7 +8,10 @@
  *    of Loom's own platform servers, with any credential.
  *  - On those paths the Console identity's token goes only to a host that ARM
  *    returns as the FQDN of a flexible server in an authorized subscription. A
- *    host suffix on its own proves nothing: anyone can create a server under it.
+ *    host suffix on its own is not sufficient.
+ *  - The deployment's own Lakebase server (`LOOM_POSTGRES_HOST`) is the one
+ *    exception to the platform rule: a lakebase-postgres item that a tenant
+ *    admin bound to it may use it.
  *  - An explicit user-supplied login may address an external host.
  */
 import { sqlAuthorizedSubscriptions } from './loom-subscriptions';
@@ -42,12 +45,17 @@ export function deploymentPostgresHosts(): string[] {
   return DEPLOYMENT_HOST_ENV.map((k) => normalizePgHost(process.env[k])).filter(Boolean);
 }
 
-function platformHosts(): string[] {
+/** Hosts of the deployment's platform servers, apart from its Lakebase server. */
+function platformOnlyHosts(): string[] {
+  const lakebase = normalizePgHost(process.env.LOOM_POSTGRES_HOST);
   const fromUrls = DEPLOYMENT_URL_ENV.map((k) => {
     const m = /(?:@|\/\/|host=)([a-z0-9-]+(?:\.[a-z0-9-]+)*\.postgres\.database\.[a-z.]+)/i.exec(process.env[k] || '');
     return normalizePgHost(m?.[1]);
   }).filter(Boolean);
-  return [...deploymentPostgresHosts(), ...fromUrls];
+  // pgvector may share the Lakebase server; the Weave store is always closed.
+  const pgvector = normalizePgHost(process.env.LOOM_PGVECTOR_HOST);
+  const own = [normalizePgHost(process.env.LOOM_WEAVE_PG_FQDN), pgvector === lakebase ? '' : pgvector];
+  return [...own.filter(Boolean), ...fromUrls];
 }
 
 export interface PgServerIdentity {
@@ -58,17 +66,31 @@ export interface PgServerIdentity {
   sourceServerResourceId?: string;
 }
 
-/** Is this one of Loom's own platform servers (or a copy of one)? */
-export function isPlatformPostgres(server: PgServerIdentity): boolean {
-  const hosts = platformHosts();
+/** Does `server` (or the server it was copied from) name one of these hosts? */
+function namesServer(server: PgServerIdentity, hosts: string[], prefixes: readonly string[]): boolean {
   const names = new Set(hosts.map((h) => h.split('.')[0]));
-  const isPlatformName = (ref: string | undefined) => {
+  const isListedName = (ref: string | undefined) => {
     const n = normalizePgHost((ref || '').split('?')[0].split('/').pop()).split('.')[0];
-    return !!n && (names.has(n) || PLATFORM_SERVER_NAME_PREFIXES.some((p) => n.startsWith(p)));
+    return !!n && (names.has(n) || prefixes.some((p) => n.startsWith(p)));
   };
   const fqdn = normalizePgHost(server.fqdn);
-  if (fqdn && (hosts.includes(fqdn) || (isPgSuffixHost(fqdn) && isPlatformName(fqdn)))) return true;
-  return isPlatformName(server.name) || isPlatformName(server.sourceServerResourceId);
+  if (fqdn && (hosts.includes(fqdn) || (isPgSuffixHost(fqdn) && isListedName(fqdn)))) return true;
+  return isListedName(server.name) || isListedName(server.sourceServerResourceId);
+}
+
+/**
+ * `'platform'` for one of Loom's own platform servers, `'lakebase'` for the
+ * deployment's Lakebase server, `null` for any other. A copy counts as its source.
+ */
+export function platformPostgresKind(server: PgServerIdentity): 'platform' | 'lakebase' | null {
+  if (namesServer(server, platformOnlyHosts(), PLATFORM_SERVER_NAME_PREFIXES)) return 'platform';
+  const lakebase = normalizePgHost(process.env.LOOM_POSTGRES_HOST);
+  return lakebase && namesServer(server, [lakebase], []) ? 'lakebase' : null;
+}
+
+/** Is this server closed to items, mirrors, CDC and reports by default? */
+export function isPlatformPostgres(server: PgServerIdentity): boolean {
+  return platformPostgresKind(server) !== null;
 }
 
 export const PLATFORM_SERVER_REFUSAL =
@@ -96,10 +118,20 @@ export function resetPostgresHostCache(): void {
   verified.clear();
 }
 
+/** Whether the platform rule closes this server to the caller. */
+function closedTo(server: PgServerIdentity, lakebaseBinding: boolean | undefined): boolean {
+  const kind = platformPostgresKind(server);
+  return kind === 'platform' || (kind === 'lakebase' && !lakebaseBinding);
+}
+
 /** ARM confirmation for a token-authenticated connection. */
-async function confirmManagedHost(host: string, list: PgServerLister): Promise<PgHostRefusal | null> {
+async function confirmManagedHost(
+  host: string,
+  list: PgServerLister,
+  lakebaseBinding: boolean | undefined,
+): Promise<PgHostRefusal | null> {
   const subs = sqlAuthorizedSubscriptions();
-  const key = `${subs.join(',')}|${host}`;
+  const key = `${subs.join(',')}|${host}|${lakebaseBinding ? 'bound' : ''}`;
   if ((verified.get(key) || 0) > Date.now()) return null;
   let incomplete = '';
   for (const sub of subs) {
@@ -113,7 +145,7 @@ async function confirmManagedHost(host: string, list: PgServerLister): Promise<P
       continue;
     }
     if (!found) continue;
-    if (isPlatformPostgres({ name: found.name, sourceServerResourceId: found.sourceServerResourceId })) {
+    if (closedTo({ name: found.name, sourceServerResourceId: found.sourceServerResourceId }, lakebaseBinding)) {
       return { status: 403, error: PLATFORM_SERVER_REFUSAL };
     }
     verified.set(key, Date.now() + VERIFIED_TTL_MS);
@@ -136,7 +168,7 @@ async function confirmManagedHost(host: string, list: PgServerLister): Promise<P
 /** `null` when the connection may proceed. Run BEFORE any token is requested. */
 export async function refusePostgresHost(
   fqdn: string,
-  opts: { platform?: boolean; explicitAuth?: boolean },
+  opts: { platform?: boolean; explicitAuth?: boolean; lakebaseBinding?: boolean },
   list: PgServerLister,
 ): Promise<PgHostRefusal | null> {
   const host = normalizePgHost(fqdn);
@@ -146,7 +178,7 @@ export async function refusePostgresHost(
       ? null
       : { status: 403, error: `'${host}' is not a PostgreSQL host this deployment configured.` };
   }
-  if (isPlatformPostgres({ fqdn: host })) return { status: 403, error: PLATFORM_SERVER_REFUSAL };
+  if (closedTo({ fqdn: host }, opts.lakebaseBinding)) return { status: 403, error: PLATFORM_SERVER_REFUSAL };
   if (opts.explicitAuth) return null;
-  return confirmManagedHost(host, list);
+  return confirmManagedHost(host, list, opts.lakebaseBinding);
 }

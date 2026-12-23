@@ -77,7 +77,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
           queryGate: gate,
         });
       }
-      const [res] = await executePostgresBatch(server.fqdn, database, [{ sql: buildCreateExtensionSql() }]);
+      const [res] = await executePostgresBatch(server.fqdn, database, [{ sql: buildCreateExtensionSql() }], { lakebaseBinding: bound.deployed });
       const updated = await saveLakebase(item, { pgvectorEnabled: true });
       return apiOk({ allowlist, extensionCreated: true, command: res.command, config: (updated.state as any).lakebase });
     }
@@ -99,7 +99,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
         schema: typeof body?.schema === 'string' && body.schema ? body.schema : undefined,
         table, vectorColumn, distance, limit: clampLimit(Number(body?.limit)), selectColumns,
       });
-      const [result] = await executePostgresBatch(server.fqdn, database, [{ sql: built.sql, params: [literal] }]);
+      const [result] = await executePostgresBatch(server.fqdn, database, [{ sql: built.sql, params: [literal] }], { lakebaseBinding: bound.deployed });
       return apiOk({ result, operator: built.operator });
     }
 

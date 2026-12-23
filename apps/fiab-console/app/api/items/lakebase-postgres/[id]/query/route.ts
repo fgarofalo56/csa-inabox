@@ -37,7 +37,9 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
   const database = String(body?.database || state.database || 'postgres');
 
   try {
-    const result = await executePostgresQuery(bound.server.fqdn, database, sql);
+    const result = await (bound.deployed
+      ? executePostgresQuery(bound.server.fqdn, database, sql, undefined, { lakebaseBinding: true })
+      : executePostgresQuery(bound.server.fqdn, database, sql));
     return apiOk({ result });
   } catch (e) {
     if (e instanceof PostgresError) return apiHonestError(e.message, e.status >= 400 && e.status < 600 ? e.status : 502);

@@ -3,7 +3,7 @@
  * it is used. The host rules are in `postgres-host-policy.ts`.
  */
 import { getServer, PostgresError, type PostgresFlexServer } from './postgres-flex-client';
-import { isPlatformPostgres, PLATFORM_SERVER_REFUSAL } from './postgres-host-policy';
+import { isPlatformPostgres, platformPostgresKind, PLATFORM_SERVER_REFUSAL } from './postgres-host-policy';
 import { sqlAuthorizedSubscriptions } from './loom-subscriptions';
 import { isTenantAdmin } from '@/lib/auth/feature-gate';
 import type { SessionPayload } from '@/lib/auth/session';
@@ -28,8 +28,17 @@ function requireAuthorizedSubscription(sub: string): void {
   }
 }
 
-/** Resolve a server name or ARM id to the ARM record, or throw with the reason. */
-export async function admitItemPostgresServer(ref: string): Promise<PostgresFlexServer> {
+/**
+ * Resolve a server name or ARM id to the ARM record, or throw with the reason.
+ * `lakebaseItem` admits the deployment's Lakebase server; the caller must then
+ * require a tenant admin's bind ({@link admitBoundLakebaseServer}, {@link bindRefusal}).
+ */
+export async function admitItemPostgresServer(
+  ref: string,
+  opts: { lakebaseItem?: boolean } = {},
+): Promise<PostgresFlexServer> {
+  const closed = (server: Parameters<typeof platformPostgresKind>[0]) =>
+    opts.lakebaseItem ? platformPostgresKind(server) === 'platform' : isPlatformPostgres(server);
   const value = (ref || '').split('?')[0].trim();
   if (value.startsWith('/')) {
     const m = SERVER_ID_RE.exec(value);
@@ -38,10 +47,10 @@ export async function admitItemPostgresServer(ref: string): Promise<PostgresFlex
   } else if (!SERVER_NAME_RE.test(value)) {
     refused('The server name is not a valid flexible server name.', 400);
   }
-  if (isPlatformPostgres({ name: value })) refused(PLATFORM_SERVER_REFUSAL, 403);
+  if (closed({ name: value })) refused(PLATFORM_SERVER_REFUSAL, 403);
   const server = await getServer(value);
   requireAuthorizedSubscription(SERVER_ID_RE.exec(server.id || '')?.[1] || '');
-  if (isPlatformPostgres(server)) refused(PLATFORM_SERVER_REFUSAL, 403);
+  if (closed(server)) refused(PLATFORM_SERVER_REFUSAL, 403);
   return server;
 }
 
@@ -73,6 +82,29 @@ export async function assertNewPostgresServer(
   refused(`A PostgreSQL flexible server named '${name}' already exists. Choose another name, or bind it.`, 409);
 }
 
+/** A tenant admin's bind of the deployment's Lakebase server, as recorded on the item. */
+export interface AdminBind { serverId: string; by: string; at: string }
+
+export const ADMIN_REBIND_MESSAGE =
+  "This server is the deployment's own Lakebase server. A tenant admin must bind it to this item " +
+  '(Provision, then Bind an existing server) before it can be used.';
+
+/**
+ * The server a lakebase item is bound to, checked for use. `deployed` marks the
+ * deployment's Lakebase server, which needs a recorded tenant-admin bind.
+ */
+export async function admitBoundLakebaseServer(state: {
+  server?: { id?: string; name: string };
+  adminBind?: AdminBind;
+}): Promise<{ server: PostgresFlexServer; deployed: boolean }> {
+  const server = await admitItemPostgresServer(state.server?.id || state.server?.name || '', { lakebaseItem: true });
+  const deployed = platformPostgresKind(server) === 'lakebase';
+  if (deployed && serverIdKey(state.adminBind?.serverId) !== serverIdKey(server.id)) {
+    refused(ADMIN_REBIND_MESSAGE, 403);
+  }
+  return { server, deployed };
+}
+
 /**
  * Why this session may not bind `server`, or `null` when it may. An item's
  * writers may bind a server in `ownIds` (created by, or already bound to, the
@@ -81,9 +113,20 @@ export async function assertNewPostgresServer(
 export function bindRefusal(
   session: SessionPayload,
   ownIds: ReadonlyArray<string | undefined>,
-  server: Pick<PostgresFlexServer, 'id' | 'name'>,
+  server: PostgresFlexServer,
 ): string | null {
-  if (ownIds.some((o) => o && serverIdKey(o) === serverIdKey(server.id)) || isTenantAdmin(session)) return null;
+  if (isTenantAdmin(session)) return null;
+  if (platformPostgresKind(server) === 'lakebase') return ADMIN_REBIND_MESSAGE;
+  if (ownIds.some((o) => o && serverIdKey(o) === serverIdKey(server.id))) return null;
   return `Binding '${server.name}' needs a tenant admin because this item did not provision it. ` +
     'Ask a tenant admin to bind it, or provision a new server from this item.';
+}
+
+/**
+ * A copy (branch or replica) of the deployment's Lakebase server carries its
+ * data, so creating one is a tenant admin's action.
+ */
+export function copyRefusal(session: SessionPayload, source: PostgresFlexServer): string | null {
+  if (platformPostgresKind(source) !== 'lakebase' || isTenantAdmin(session)) return null;
+  return "Branches and replicas of the deployment's own Lakebase server need a tenant admin.";
 }

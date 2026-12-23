@@ -9,7 +9,7 @@
 import { NextRequest } from 'next/server';
 import { apiOk, apiError, apiServerError, apiHonestError } from '@/lib/api/respond';
 import { listReplicas, createReplica, PostgresError } from '@/lib/azure/postgres-flex-client';
-import { assertNewPostgresServer } from '@/lib/azure/postgres-server-binding';
+import { assertNewPostgresServer, copyRefusal } from '@/lib/azure/postgres-server-binding';
 import { saveLakebase } from '@/lib/lakebase/lakebase-store';
 import { authItem, isError, requireBoundServer } from '../_shared';
 
@@ -42,6 +42,8 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
   try { body = await req.json(); } catch { return apiError('Invalid JSON', 400, { code: 'bad_json' }); }
   const newServerName = String(body?.newServerName || '').trim();
   if (!newServerName) return apiError('newServerName required', 400);
+  const refusal = copyRefusal(r.session, bound.server);
+  if (refusal) return apiError(refusal, 403, { code: 'admin_only' });
 
   try {
     await assertNewPostgresServer(
