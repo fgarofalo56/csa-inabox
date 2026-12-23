@@ -3,13 +3,15 @@
  * nothing here opens a socket. Each test names the answer that turns it red.
  */
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { decodeLoomSessionCookie } from '../../../apps/fiab-console/e2e/auth/mint-cookie.mjs';
 import {
-  PROBE_REQUESTS, adminWriteRequest, listHandlers, mintSessions, navigatorSharesLoomAccount, runProbe, summaryTable,
+  ACCESS_REQUESTS, ACCESS_UNMEASURED, FAMILY_CONTROLS, PROBE_REQUESTS, accessPath, adminWriteRequest,
+  listAccessHandlers, listHandlers, mintSessions, navigatorSharesLoomAccount, runProbe, sourceCommit, summaryTable,
 } from '../role-policy-probe.mjs';
 
 const SHA = 'a1b2c3d4e5f6a7b8c9d0a1b2c3d4e5f6a7b8c9d0';
@@ -19,7 +21,8 @@ const ENV = {
   LOOM_COSMOS_ACCOUNT: 'acct-loom',
   LOOM_COSMOS_DATABASE: 'control-db',
 };
-const sessions = { nonAdmin: 'user-cookie', admin: 'admin-cookie' };
+const sessions = { nonAdmin: 'user-cookie', admin: 'admin-cookie', domainAdmin: 'domain-cookie' };
+const itemGated = (pathname, method) => method === 'GET' && /^\/api\/items\/ai-search-index\/[^/]+$/.test(pathname);
 
 /** A console that applies the policy; `override` may answer any request first. */
 function fakeConsole(override = () => undefined, log = []) {
@@ -27,13 +30,17 @@ function fakeConsole(override = () => undefined, log = []) {
     const { pathname } = new URL(url);
     const method = init.method ?? 'GET';
     const cookie = init.headers?.cookie ?? '';
-    const who = cookie.endsWith('=admin-cookie') ? 'admin' : cookie ? 'user' : 'anon';
+    const who = cookie.endsWith('=admin-cookie') ? 'admin'
+      : cookie.endsWith('=domain-cookie') ? 'domain' : cookie ? 'user' : 'anon';
     const body = init.body ? JSON.parse(init.body) : undefined;
     log.push({ pathname, method, who, body });
     const answer = override({ pathname, method, who, body }) ?? (() => {
       if (pathname === '/build-marker.txt') return [200, `loom-build-marker sha=${SHA} stamp=x`];
       if (pathname === '/api/me') return [200, { authenticated: who !== 'anon', isTenantAdmin: who === 'admin' }];
       if (who === 'anon') return [401, { ok: false, error: 'unauthenticated' }];
+      if (who === 'domain') return [200, { ok: true, adminKeys: { restricted: 'tenant admins only' } }];
+      if (who === 'user' && pathname === '/api/ai-search/service') return [403, { ok: false, error: 'forbidden' }];
+      if (who === 'user' && itemGated(pathname, method)) return [404, { ok: false, code: 'not_found' }];
       if (who === 'user') return [403, { ok: false, code: 'admin_only' }];
       if (body?.db === 'control-db') return [403, { ok: false, code: 'loom_own_store' }];
       return [200, { ok: true, databases: ['body-marker'] }];
@@ -44,7 +51,7 @@ function fakeConsole(override = () => undefined, log = []) {
 }
 
 const run = (override, extra = {}) =>
-  runProbe({ baseUrl: BASE, sessions, env: ENV, fetchImpl: fakeConsole(override), ...extra });
+  runProbe({ baseUrl: BASE, sessions, env: ENV, sourceSha: SHA, fetchImpl: fakeConsole(override), ...extra });
 const verdicts = (result, verdict) => result.rows.filter((r) => r.verdict === verdict)
   .map((r) => `${r.as} ${r.method} ${r.route}`);
 
@@ -57,19 +64,20 @@ test('the request table is the handler list on disk', () => {
 
 test('a console that applies the policy passes, and every handler is sent as the non-admin', async () => {
   const log = [];
-  const result = await runProbe({ baseUrl: BASE, sessions, env: ENV, fetchImpl: fakeConsole(undefined, log) });
+  const result = await runProbe({ baseUrl: BASE, sessions, env: ENV, sourceSha: SHA, fetchImpl: fakeConsole(undefined, log) });
   assert.equal(result.exitCode, 0, summaryTable(result));
   assert.equal(result.sha, SHA);
-  const sent = log.filter((c) => c.who === 'user' && c.pathname !== '/api/me').map((c) => `${c.method} ${c.pathname}`);
+  const cosmos = log.filter((c) => c.pathname.startsWith('/api/cosmos/'));
+  const sent = cosmos.filter((c) => c.who === 'user').map((c) => `${c.method} ${c.pathname}`);
   assert.deepEqual(sent.sort(), PROBE_REQUESTS.map((q) => `${q.method} /api/cosmos/${q.route}`).sort());
   // A body that named anything would not be the harmless request.
-  for (const c of log.filter((x) => x.who === 'user' && x.body)) assert.deepEqual(c.body, {});
+  for (const c of cosmos.filter((x) => x.who === 'user' && x.body)) assert.deepEqual(c.body, {});
 });
 
 test('the admin write is a delete naming the Loom database and a random container', async () => {
   const log = [];
-  await runProbe({ baseUrl: BASE, sessions, env: ENV, fetchImpl: fakeConsole(undefined, log) });
-  const writes = log.filter((c) => c.who === 'admin' && c.method !== 'GET');
+  await runProbe({ baseUrl: BASE, sessions, env: ENV, sourceSha: SHA, fetchImpl: fakeConsole(undefined, log) });
+  const writes = log.filter((c) => c.who === 'admin' && c.method !== 'GET' && c.pathname.startsWith('/api/cosmos/'));
   assert.equal(writes.length, 1);
   assert.equal(writes[0].body.op, 'delete');
   assert.equal(writes[0].body.db, 'control-db');
@@ -109,32 +117,35 @@ test('a non-admin session the console does not accept cannot produce a pass', as
 test('a failing admin control leaves the admin write unsent and unmeasured', async () => {
   const log = [];
   const result = await runProbe({
-    baseUrl: BASE, sessions, env: ENV,
+    baseUrl: BASE, sessions, env: ENV, sourceSha: SHA,
     fetchImpl: fakeConsole(({ who }) => (who === 'admin' ? [403, { ok: false, code: 'admin_only' }] : undefined), log),
   });
   assert.equal(result.exitCode, 2);
-  assert.equal(log.filter((c) => c.who === 'admin' && c.method === 'POST').length, 0);
+  assert.equal(log.filter((c) => c.who === 'admin' && c.pathname === '/api/cosmos/items/action').length, 0);
 });
 
 test('an admin write that is not refused is a defect', async () => {
-  const result = await run(({ who, method }) => (who === 'admin' && method === 'POST' ? [200, { ok: true }] : undefined));
+  const result = await run(({ who, pathname }) =>
+    (who === 'admin' && pathname === '/api/cosmos/items/action' ? [200, { ok: true }] : undefined));
   assert.equal(result.exitCode, 1);
   assert.deepEqual(verdicts(result, 'DEFECT'), ['admin POST /api/cosmos/items/action']);
 });
 
 test('no admin identity reports the admin rows unmeasured', async () => {
-  const result = await run(undefined, { sessions: { nonAdmin: 'user-cookie', admin: null } });
+  const result = await run(undefined, { sessions: { ...sessions, admin: null } });
   assert.equal(result.exitCode, 2);
-  assert.deepEqual(verdicts(result, 'UNMEASURED'), [
-    'admin GET /api/cosmos/databases', 'admin POST /api/cosmos/items/action',
+  const unplanned = result.rows.filter((r) => r.verdict === 'UNMEASURED' && !r.declared).map((r) => `${r.as} ${r.route}`);
+  assert.deepEqual(unplanned, [
+    ...FAMILY_CONTROLS.map((q) => `admin /api/${q.route}`),
+    'admin /api/cosmos/databases', 'admin /api/cosmos/items/action',
   ]);
 });
 
 test('an account that is not shown to be the Loom account leaves the write unsent', async () => {
   const log = [];
-  const result = await runProbe({ baseUrl: BASE, sessions, env: {}, fetchImpl: fakeConsole(undefined, log) });
+  const result = await runProbe({ baseUrl: BASE, sessions, env: {}, sourceSha: SHA, fetchImpl: fakeConsole(undefined, log) });
   assert.equal(result.exitCode, 2);
-  assert.equal(log.filter((c) => c.who === 'admin' && c.method === 'POST').length, 0);
+  assert.equal(log.filter((c) => c.who === 'admin' && c.pathname === '/api/cosmos/items/action').length, 0);
   assert.equal(navigatorSharesLoomAccount(ENV), true);
   assert.equal(navigatorSharesLoomAccount({ ...ENV, LOOM_COSMOS_ACCOUNT: 'other' }), false);
 });
@@ -195,5 +206,138 @@ test('minted sessions: the non-admin is a random oid with no groups; a placehold
   assert.deepEqual(masked.sort(), [a.admin, a.nonAdmin].sort());
   assert.equal(b.admin, null);
   assert.equal(mintSessions({ secret, adminOid: '00000000-0000-0000-0000-000000000001' }).admin, null);
-  assert.deepEqual(mintSessions({ secret: '' }), { nonAdmin: null, admin: null });
+  assert.deepEqual(mintSessions({ secret: '' }), { nonAdmin: null, admin: null, domainAdmin: null });
+  // The domain admin needs both the group and the tenant the domain list is kept under.
+  assert.equal(mintSessions({ secret, domainAdminGroup: 'g1' }).domainAdmin, null);
+  const d = mintSessions({ secret, domainAdminGroup: 'g1', tenantId: 't1' });
+  const domain = decodeLoomSessionCookie(d.domainAdmin, secret).claims;
+  assert.deepEqual([domain.groups, domain.tid], [['g1'], 't1']);
+});
+
+// ── AI Search, vector store and graph handlers ─────────────────────────────
+
+const access = (q) => `${q.method} ${q.route}`;
+
+test('every handler under the access roots has a request or a declared gap', () => {
+  // Red when a handler is added or removed, a root is dropped, or one is listed twice.
+  assert.deepEqual(
+    listAccessHandlers().map(access).sort(),
+    [...ACCESS_REQUESTS, ...ACCESS_UNMEASURED].map(access).sort(),
+  );
+  assert.equal(ACCESS_REQUESTS.length, 46);
+  assert.equal(ACCESS_UNMEASURED.length, 16);
+  for (const g of ACCESS_UNMEASURED) assert.ok(g.reason, access(g));
+});
+
+test('a new route under an access root is a defect', async () => {
+  const added = { route: 'ai-search/newthing', method: 'POST' };
+  const result = await run(undefined, { accessHandlers: [...listAccessHandlers(), added] });
+  assert.equal(result.exitCode, 1);
+  assert.deepEqual(verdicts(result, 'DEFECT'), ['non-admin POST /api/ai-search/newthing']);
+});
+
+test('every access request is sent as the non-admin with random names; no gap is sent', async () => {
+  const log = [];
+  const result = await runProbe({
+    baseUrl: BASE, sessions, env: ENV, sourceSha: SHA, fetchImpl: fakeConsole(undefined, log),
+  });
+  assert.equal(result.exitCode, 0, summaryTable(result));
+  const sent = log.filter((c) => c.who === 'user' && c.pathname !== '/api/me' && !c.pathname.startsWith('/api/cosmos/'));
+  const shape = (c) => `${c.method} ${c.pathname.replace(/role-policy-probe-[0-9a-f]{8}/g, 'X')}`;
+  assert.deepEqual(
+    sent.map(shape).sort(),
+    ACCESS_REQUESTS.map((q) => `${q.method} ${accessPath(q, 'X').split('?')[0]}`).sort(),
+  );
+  // Declared gaps stay visible in the table without failing the run.
+  assert.equal(result.rows.filter((r) => r.declared).length, ACCESS_UNMEASURED.length + 1);
+  assert.match(summaryTable(result), /17 unmeasured \(17 of them declared gaps\)/);
+  assert.equal(accessPath({ route: 'ai-search/indexes', query: { service: 'PROBE' } }, 'n1'), '/api/ai-search/indexes?service=n1');
+});
+
+for (const [label, answer] of [
+  ['200', [200, { ok: true }]],
+  ['404 from the item lookup', [404, { ok: false, code: 'not_found' }]],
+  ['400 from validation', [400, { ok: false }]],
+]) {
+  test(`an admin-only handler answering ${label} to the non-admin is a defect`, async () => {
+    const result = await run(({ pathname, method, who }) =>
+      (who === 'user' && method === 'POST' && pathname.endsWith('/bind') ? answer : undefined));
+    assert.equal(result.exitCode, 1);
+    assert.deepEqual(verdicts(result, 'DEFECT'), ['non-admin POST /api/items/ai-search-index/[id]/bind']);
+  });
+}
+
+test('item access answering first is never counted as the role check', async () => {
+  const route = 'non-admin GET /api/items/ai-search-index/[id]';
+  const gated = await run();
+  assert.ok(verdicts(gated, 'UNMEASURED').includes(route));
+  assert.ok(!verdicts(gated, 'PASS').includes(route));
+  const served = await run(({ pathname, method, who }) =>
+    (who === 'user' && itemGated(pathname, method) ? [200, { ok: true }] : undefined));
+  assert.deepEqual(verdicts(served, 'DEFECT'), [route]);
+});
+
+test('the service action handler must answer the landing-zone refusal', async () => {
+  const result = await run(({ pathname, who }) =>
+    (who === 'user' && pathname === '/api/ai-search/service' ? [403, { ok: false, error: 'other' }] : undefined));
+  assert.deepEqual(verdicts(result, 'DEFECT'), ['non-admin POST /api/ai-search/service']);
+});
+
+test('a family whose admin control is refused cannot pass', async () => {
+  const result = await run(({ who, pathname }) =>
+    (who === 'admin' && pathname.startsWith('/api/items/vector-store/') ? [403, { ok: false }] : undefined));
+  assert.equal(result.exitCode, 2);
+  assert.deepEqual(verdicts(result, 'UNMEASURED').filter((r) => r.startsWith('admin ')),
+    ['admin GET /api/items/vector-store/[id]/index']);
+});
+
+test('domain admin: key fields present is a defect and no key value reaches the table', async () => {
+  for (const adminKeys of [{ primaryKey: 'k-one', secondaryKey: 'k-two' }, { error: 'denied by ARM' }]) {
+    const result = await run(({ who, pathname }) =>
+      (who === 'domain' && pathname === '/api/ai-search/service' ? [200, { ok: true, adminKeys }] : undefined));
+    assert.equal(result.exitCode, 1);
+    assert.deepEqual(verdicts(result, 'DEFECT'), ['domain-admin GET /api/ai-search/service']);
+    assert.doesNotMatch(summaryTable(result), /k-one|k-two|denied by ARM/);
+  }
+});
+
+test('domain admin: an unrecognised session is unmeasured, and no group is a declared gap', async () => {
+  const refused = await run(({ who, pathname }) =>
+    (who === 'domain' && pathname === '/api/ai-search/service' ? [403, { ok: false, error: 'forbidden' }] : undefined));
+  assert.equal(refused.exitCode, 2);
+  const tenant = await run(({ who, pathname }) =>
+    (who === 'domain' && pathname === '/api/me' ? [200, { authenticated: true, isTenantAdmin: true }] : undefined));
+  assert.equal(tenant.exitCode, 2);
+  const none = await run(undefined, { sessions: { ...sessions, domainAdmin: null } });
+  assert.equal(none.exitCode, 0);
+  assert.ok(verdicts(none, 'UNMEASURED').includes('domain-admin GET /api/ai-search/service'));
+});
+
+test('a handler list from another commit sends nothing and fails', async () => {
+  for (const sourceSha of ['f'.repeat(40), null]) {
+    const log = [];
+    const result = await runProbe({ baseUrl: BASE, sessions, env: ENV, sourceSha, fetchImpl: fakeConsole(undefined, log) });
+    assert.equal(result.exitCode, 2);
+    assert.deepEqual(log.map((c) => c.pathname), ['/build-marker.txt']);
+  }
+});
+
+test('sourceCommit is null once a route file differs from HEAD', () => {
+  const root = mkdtempSync(join(tmpdir(), 'role-probe-git-'));
+  try {
+    const git = (...args) => execFileSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@t.invalid',
+      '-c', 'core.hooksPath=', '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8' }).trim();
+    const api = join(root, 'apps/fiab-console/app/api');
+    mkdirSync(api, { recursive: true });
+    writeFileSync(join(api, 'a.ts'), 'a\n');
+    git('init', '-q');
+    git('add', '.');
+    git('commit', '-qm', 'x');
+    assert.equal(sourceCommit(root), git('rev-parse', 'HEAD'));
+    writeFileSync(join(api, 'b.ts'), 'untracked\n');
+    assert.equal(sourceCommit(root), null);
+    assert.equal(sourceCommit(join(root, 'missing')), null);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
