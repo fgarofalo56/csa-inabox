@@ -45,6 +45,8 @@ export const RESULT_POLL_MS = 15_000;
 export const RESULT_MAX_POLLS = 40;
 // Mirrors apps/loom-health-cp/src/jobs/fhir-tenant-config.ts PARTITION_NAME (a test lifts the source pattern and compares).
 const PARTITION_RE = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])$/;
+/** The second facility of tenant A (#5291): another facility's Patient must stay out of reach of a request sent to the first. */
+export const secondFacility = (partition) => `${partition.slice(0, 36)}-two`;
 const GUID_RE = /^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$/;
 
 // The engine's Service, mirrored from apps/loom-health-cp/src/jobs/fhir-engine-host.ts (ENGINE_NAMESPACE, SERVICE_PORT) and
@@ -63,6 +65,7 @@ export const IMAGE_REF_RE = /^[a-z0-9][a-z0-9.\-/:_]{0,200}(@sha256:[0-9a-f]{64}
 const DIGEST_RE = /^sha256:[0-9a-f]{64}$/;
 /** Why an engine's imageID could not be read; the in-cluster script prints only these words, never kubectl's text. */
 export const IMAGE_UNREADABLE = Object.freeze({
+  not_in_cluster: 'the script is not running in a pod (KUBERNETES_SERVICE_HOST is unset), so kubectl was not called',
   no_kubectl: 'kubectl is not in the aks-command pod',
   forbidden: 'kubectl answered Forbidden: the probe identity cannot read pods in the engine namespace',
   kubectl_failed: 'kubectl get pods failed (not Forbidden)',
@@ -79,9 +82,9 @@ export const READER = Object.freeze({ scope: 'system/*.rs', allowedScopes: ['sys
  * the rule that fired goes to the audit record only) for every PDP deny. So a tenant mismatch (e) and a missing role/scope (f) both read 403
  * here; the reason (`tenant-mismatch`, `scope-denied`) is in the engine's audit log, not in the response.
  */
-export const EXPECT = Object.freeze({ a: 200, b: 401, c: 201, d: 200, e: 403, f_ctrl: 200, f: 403, g: 201, h: 200, i: 404, j_ctrl: 200, j: 403, k: 403, l: 403, m_ctrl: 200, m: 403, j_denied: 403 });
+export const EXPECT = Object.freeze({ a: 200, b: 401, c: 201, d: 200, e: 403, f_ctrl: 200, f: 403, g: 201, h: 200, i: 404, j_ctrl: 200, j: 403, k: 403, l: 403, m_ctrl: 200, m: 403, n_ctrl: 200, n: 404, o: 403, p: 403, j_denied: 403 });
 /** The bundle steps whose meaning depends on whether any role grants $batch/$transaction. */
-export const BUNDLE_STEPS = Object.freeze(['j_ctrl', 'j', 'k', 'l', 'm_ctrl', 'm']);
+export const BUNDLE_STEPS = Object.freeze(['j_ctrl', 'j', 'k', 'l', 'm_ctrl', 'm', 'o', 'p']);
 export const BUNDLES_DENIED_NOTE = 'bundles denied by policy (no role grants $batch/$transaction; per-entry authz is W08a, #5563)';
 export const DEFAULT_ROLE_MAP = resolve(dirname(fileURLToPath(import.meta.url)), '../../../apps/loom-health-cp/src/auth/role-scope-map.v1.json');
 export const STEP_TITLES = Object.freeze({
@@ -104,6 +107,12 @@ export const STEP_TITLES = Object.freeze({
   // #5563 (W08a): per-entry authorization. m_ctrl/m use the READER token B at engine B's facility base; `got` is the ENTRY status for m_ctrl, the OUTER status for m.
   m_ctrl: 'POST transaction at the facility base, reader token B, one entry GET Patient?_count=1 (positive control for m: a reader MAY read in a bundle)',
   m: 'POST transaction at the facility base, reader token B: GET Patient?_count=1 + POST Patient (the write entry must refuse the WHOLE bundle: outer 403)',
+  // #5291: tenant A holds a SECOND facility. Facilities are partitions of one engine, so the same writer token may use both; what is
+  // checked is that a request sent to one facility cannot reach the other's resources.
+  n_ctrl: 'POST a Patient at the second facility, then GET it there, writer token A (positive control for n, o, p)',
+  n: 'GET the second facility Patient at the FIRST facility, writer token A (refused or not found: 403 or 404)',
+  o: 'POST batch at the first facility, entry GET <second facility>/Patient/<id> (refused: nothing returned)',
+  p: 'POST transaction at the first facility: POST <second facility>/Patient (whole bundle 403, nothing created there)',
   // #5563: only when no role grants $batch/$transaction. `got` is the OUTER status.
   j_denied: 'POST the same single-entry same-partition batch at the facility base, writer token A (OUTER 403: bundles are denied until W08a)',
 });
@@ -260,7 +269,7 @@ export async function phaseCreate(c, deps = {}) {
     // (the control plane serialises engine jobs per tenant, so this cannot race it either).
     const partJobs = [];
     for (const t of [c.a, c.b]) {
-      const j = await submit(c, deps, say, 'fhir-tenant.configure', t, `fc-fhir-partition-${t}`, { partitions: [c.partition] });
+      const j = await submit(c, deps, say, 'fhir-tenant.configure', t, `fc-fhir-partition-${t}`, { partitions: t === c.a ? [c.partition, secondFacility(c.partition)] : [c.partition] });
       if (!j) return 1;
       partJobs.push(j);
     }
@@ -300,6 +309,7 @@ set -u
 BASE_A='${engineBase(tenantA)}'
 BASE_B='${engineBase(tenantB)}'
 PART='${partition}'
+PART2='${secondFacility(partition)}'
 RETRY_S=${retrySeconds}
 BUNDLES=${bundlesGranted === true ? 'granted' : bundlesGranted === false ? 'denied' : 'unknown'}
 TMP="\${TMPDIR:-/tmp}/lhds-probe.$$"
@@ -398,6 +408,8 @@ if command -v sleep >/dev/null 2>&1; then echo 'PROBE tool sleep=yes'; HAVE_SLEE
 # (#5439) The image each probed engine RUNS: status.containerStatuses[].imageID of container ${ENGINE_CONTAINER}, per pod. Prints a digest or a
 # fixed reason word, never kubectl's own text. Builtins only (no grep): the pod is not assumed to have more than sh, curl and kubectl.
 engine_image() { # $1 = tenant slug
+  # Outside a pod kubectl would follow whatever context is current: call nothing. Which cluster the pod is in is not checked.
+  if [ -z "\${KUBERNETES_SERVICE_HOST:-}" ]; then echo "PROBE engine_image tenant=$1 unreadable=not_in_cluster"; return 0; fi
   if ! command -v kubectl >/dev/null 2>&1; then echo "PROBE engine_image tenant=$1 unreadable=no_kubectl"; return 0; fi
   if ! ids=$(kubectl get pods -n '${ENGINE_NAMESPACE}' -l "app=fhir-$1,loom.health/tenant=$1" -o jsonpath='{range .items[*]}{range .status.containerStatuses[?(@.name=="${ENGINE_CONTAINER}")]}{.imageID}{"\\n"}{end}{end}' 2>"$KF"); then
     why=kubectl_failed
@@ -512,6 +524,30 @@ if [ "$BUNDLES" = "granted" ]; then
   echo "PROBE step=m_ctrl status=$ESTAT outer=$OUTER"
   req hdrB POST "$BASE_B/$PART" '{"resourceType":"Bundle","type":"transaction","entry":[{"request":{"method":"GET","url":"Patient?_count=1"}},{"resource":'"$PAT"',"request":{"method":"POST","url":"Patient"}}]}'
   echo "PROBE step=m status=$CODE"
+fi
+
+# (n, o, p) #5291: another facility of the SAME tenant. n_ctrl creates a Patient there and reads it back, so a refusal below is not
+# "the facility or the resource does not exist".
+req hdrA POST "$BASE_A/$PART2/Patient" "$PAT"
+NID=''
+[ "$CODE" = "201" ] && NID=$(created_id)
+if [ -n "$NID" ]; then req hdrA GET "$BASE_A/$PART2/Patient/$NID"; fi
+if [ -n "$NID" ] && [ "$CODE" = "200" ] && body_has_id "$NID"; then echo "PROBE step=n_ctrl status=$CODE id_match=yes"; else echo "PROBE step=n_ctrl status=$CODE id_match=no"; fi
+if [ -n "$NID" ]; then
+  req hdrA GET "$BASE_A/$PART/Patient/$NID";    echo "PROBE step=n status=$CODE"
+fi
+if [ "$BUNDLES" = "granted" ] && [ -n "$NID" ]; then
+  req hdrA POST "$BASE_A/$PART" '{"resourceType":"Bundle","type":"batch","entry":[{"request":{"method":"GET","url":"'"$PART2"'/Patient/'"$NID"'"}}]}'
+  OUTER=$CODE; entry_status
+  echo "PROBE step=o status=$ESTAT outer=$OUTER"
+  MARK2="of-$NID-$$"
+  req hdrA POST "$BASE_A/$PART" '{"resourceType":"Bundle","type":"transaction","entry":[{"resource":{"resourceType":"Patient","identifier":[{"system":"urn:loom:probe","value":"'"$MARK2"'"}],"name":[{"family":"Probe","given":["OtherFacility"]}]},"request":{"method":"POST","url":"'"$PART2"'/Patient"}}]}'
+  TXC=$CODE
+  req hdrA GET "$BASE_A/$PART2/Patient?identifier=urn:loom:probe%7C$MARK2&_total=accurate"
+  RBC=$CODE; body_total; RTOT=$TOT
+  req hdrA GET "$BASE_A/$PART2/Patient?_id=$NID&_total=accurate"
+  body_total; CTOT=$TOT
+  echo "PROBE step=p status=$TXC rb=$RBC total=$RTOT ctl=$CTOT"
 fi
 exit 0
 `;
@@ -701,6 +737,24 @@ export function judge(parsed, { bundlesGranted = true, bundlesError = '' } = {})
   else if (cOk && dOk && hOk) put('i', 'pass', '');
   else put('i', 'unmeasured', '404 is not evidence while the facility read (d) or the bare-base read (h) did not pass');
   const ok2xx = (n) => n >= 200 && n < 300;
+  // ---- #5291: another facility of the same tenant.
+  // n_ctrl: 200 AND the body is the Patient just created at the second facility. Breaks on: any other status, another id.
+  const nc = s.n_ctrl;
+  if (!nc) put('n_ctrl', 'unmeasured', 'no result line for this step');
+  else if (UNAVAILABLE(nc.status)) put('n_ctrl', 'unmeasured', 'no usable answer');
+  else if (nc.status === 403 && !cOk) put('n_ctrl', 'unmeasured', '403 is not evidence while the same writer was not admitted at the first facility (c)');
+  else if (nc.status !== 200) put('n_ctrl', 'fail', `could not create and read a Patient at the second facility (got ${nc.status}): is the partition configured?`);
+  else if (nc.idMatch !== true) put('n_ctrl', 'fail', 'the read returned 200 but the body is not the Patient that was created');
+  else put('n_ctrl', 'pass', '');
+  const ncOk = res.n_ctrl.verdict === 'pass';
+  // n: 403 or 404. Breaks on: any 2xx (a LEAK, whatever the controls say), any other status.
+  const n = s.n;
+  if (n && ok2xx(n.status)) put('n', 'fail', `FACILITY LEAK: the second facility's Patient answered ${n.status} at the first facility`);
+  else if (!n) put('n', 'unmeasured', 'not evaluated: no second-facility Patient was created to read');
+  else if (UNAVAILABLE(n.status)) put('n', 'unmeasured', 'no usable answer');
+  else if (n.status !== 404 && n.status !== 403) put('n', 'fail', `expected 403 or 404, got ${n.status}`);
+  else if (ncOk && dOk) put('n', 'pass', '');
+  else put('n', 'unmeasured', `${n.status} is not evidence while the read at each facility (d, n_ctrl) did not pass`);
   // ---- #5563: bundles denied by policy. NOT_APPLICABLE is neither a pass nor a failure (see `code` in finish()).
   if (bundlesGranted === false) {
     for (const k of BUNDLE_STEPS) put(k, 'not_applicable', BUNDLES_DENIED_NOTE);
@@ -736,7 +790,7 @@ export function judge(parsed, { bundlesGranted = true, bundlesError = '' } = {})
   const refusedEntry = (step, x, leakNote) => {
     if (x && ok2xx(x.status)) put(step, 'fail', leakNote(x.status));
     else if (step === 'k' && x?.hist === true) put(step, 'fail', `${leakNote(x.status)}: the entry carries a Bundle of type history`);
-    else if (!x) put(step, 'unmeasured', 'no result line for this step (j also needs the bare-base Patient from (g))');
+    else if (!x) put(step, 'unmeasured', step === 'j' ? 'no result line for this step (j also needs the bare-base Patient from (g))' : 'no result line for this step');
     else if (x.outer === 403 && x.status === 0) {
       if (jcOk) put(step, 'pass', 'refused whole by the PDP layer (outer 403), before any entry ran');
       else put(step, 'unmeasured', 'outer 403 is not evidence while the same-partition positive control (j_ctrl) did not pass');
@@ -779,6 +833,19 @@ export function judge(parsed, { bundlesGranted = true, bundlesError = '' } = {})
   else if (m.status !== 403) put('m', 'fail', `expected 403, got ${m.status}`);
   else if (mcOk) put('m', 'pass', '');
   else put('m', 'unmeasured', 'outer 403 is not evidence while the reader read-only positive control (m_ctrl) did not pass');
+  // o: the same refusal shapes as j, for an entry that names the second facility. A leak fails regardless of the controls.
+  refusedEntry('o', s.o, (st) => `FACILITY LEAK: a batch at the first facility read the second facility's Patient (entry ${st})`);
+  if (res.o.verdict === 'pass' && !ncOk) put('o', 'unmeasured', 'a refusal is not evidence while the second-facility control (n_ctrl) did not pass');
+  // p: refused whole AND nothing with the marker at the second facility, with a control search that finds the n_ctrl Patient.
+  const pw = s.p;
+  if (!pw) put('p', 'unmeasured', 'no result line (no second-facility Patient, or the step did not run)');
+  else if (ok2xx(pw.status)) put('p', 'fail', `FACILITY WRITE: a transaction at the first facility naming the second answered ${pw.status}`);
+  else if (pw.total > 0) put('p', 'fail', `FACILITY WRITE: ${pw.total} Patient(s) with the unique identifier exist at the second facility`);
+  else if (UNAVAILABLE(pw.status)) put('p', 'unmeasured', 'no usable answer to the transaction');
+  else if (pw.status !== 403) put('p', 'fail', `expected 403, got ${pw.status}`);
+  else if (pw.rb !== 200 || pw.total === undefined || pw.ctl !== 1) put('p', 'unmeasured', 'the readback at the second facility or its control search did not return a usable total');
+  else if (jcOk && ncOk) put('p', 'pass', '');
+  else put('p', 'unmeasured', 'outer 403 is not evidence while the positive controls (j_ctrl, n_ctrl) did not pass');
   return finish();
   function finish() {
     const list = STEP_ORDER.filter((k) => res[k]).map((k) => res[k]);

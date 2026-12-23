@@ -11,7 +11,6 @@ import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import javax.sql.DataSource;
 import org.hl7.fhir.instance.model.api.IBaseResource;
-import org.springframework.beans.factory.annotation.Autowired;
 
 /**
  * ADR-007 transactional outbox for the FHIR engine (LHDS W2-4). One row per committed create,
@@ -36,8 +35,10 @@ public class LoomOutboxInterceptor {
     this.config = config;
   }
 
-  /** Spring injects the engine's DataSource when the starter builds this bean; the schema is ensured once. */
-  @Autowired(required = false)
+  /**
+   * Binds the writer to the engine's DataSource and ensures the schema once. Called by {@link LoomOutboxConfiguration};
+   * the starter does not inject a class it builds itself.
+   */
   public void setDataSource(DataSource dataSource) {
     if (this.writer == null && dataSource != null) {
       JdbcOutboxWriter w = new JdbcOutboxWriter(dataSource);
