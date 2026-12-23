@@ -269,7 +269,7 @@ c13_class() { # $1 = HTTP status, $2 = response body. A 422 with no body to read
 SENT=0; PROCESSED=0; UNANSWERED=0; SKIPPED=''
 send() { # $1 = payload name, then curl arguments. The body comes back on stdout, ahead of the status line.
   local name=$1 out s kind; shift
-  out=$(curl -s -w '\n%{http_code}' "$@" || true)
+  out=$(curl -s -w '\n%{http_code}' "$@") || true
   s=${out##*$'\n'}
   kind=$(c13_class "$s" "${out%$'\n'*}")
   SENT=$((SENT + 1))
