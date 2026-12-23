@@ -17,7 +17,7 @@ OUT=$(docker run --rm --network none --entrypoint java "$IMG" \
   --class-path /app/main.war \
   "-Dloader.path=main.war!/WEB-INF/classes/,main.war!/WEB-INF/,/app/extra-classes" \
   -Dloader.main=ai.loom.health.fhir.LoomPlugin \
-  org.springframework.boot.loader.PropertiesLauncher)
+  org.springframework.boot.loader.launch.PropertiesLauncher)
 echo "$OUT"
 # Expected count is lifted from the plugin source (one svc.registerInterceptor( per
 # interceptor), never hard-coded; it must be >0 so a plugin registering none fails.
@@ -30,7 +30,7 @@ JOUT=$(docker run --rm --network none --entrypoint java "$IMG" \
   --class-path /app/main.war \
   "-Dloader.path=main.war!/WEB-INF/classes/,main.war!/WEB-INF/,/app/extra-classes" \
   -Dloader.main=ai.loom.health.fhir.JdbcAuthProbe \
-  org.springframework.boot.loader.PropertiesLauncher)
+  org.springframework.boot.loader.launch.PropertiesLauncher)
 echo "$JOUT"
 echo "$JOUT" | grep -q '"loadable":true' || { echo "FAIL JDBC auth plugin probe"; exit 1; }
 

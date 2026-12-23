@@ -40,6 +40,43 @@ evidence):
 - **Not measured, carried forward**: the CVE-process criterion and an Inferno
   US Core run (s1.3 "What was not done"). Both go to W2.
 
+## Re-pin to HAPI 9.0.0 (2026-12-23, #5291)
+The engine image moves from HAPI 8.12.0 to 9.0.0 (`hapiproject/hapi` `v9.0.0-1`,
+`sha256:08afec00897a5813b165ff2e8b03ca075986493518bd7a279b9f7c0b89de152f`: Spring
+Boot 4.0.9, Spring Framework 7.0.10, Hibernate 7.2). The 8.12 line stays on Spring
+Framework 6.2, which has no fix for CVE-2026-47884 / CVE-2026-47890. No upstream
+image exists yet for 9.0.1. The engine choice above does not change.
+
+The W0 numbers in this ADR were measured on 8.12.0 and were **not** re-measured on
+9.0.0. Bytes per resource depends on the schema, which did not change; search p95
+and throughput may differ and stay with W7.
+
+Measured locally (PostgreSQL 16, the control plane's role grants, password auth, a
+stub PDP; not Azure):
+- 9.0.0 started on a database 8.12.0 had created and filled. The only DDL-class
+  statement it issued was the plugin's own `GRANT SELECT ON hfj_partition`; columns,
+  indexes, constraints and sequences were identical before and after. No extra
+  role right is needed.
+- Seeded rows (60 patients, their observations, updated versions, DEFAULT and two
+  facility partitions) read and searched the same on 9.0.0.
+- 8.12.0 then started on the same database, read the rows 9.0.0 had written, and
+  wrote again. Rollback is a digest change.
+- One 8.12.0 and one 9.0.0 engine served the same database at once (create, update,
+  search across them, 200 alternating creates with no id collision, one resource
+  from 40 concurrent conditional creates).
+- Not covered: Entra authentication against Azure PostgreSQL, a large database, and
+  terminology content. A ValueSet pre-expanded on 8.12.0 keeps its old expansion
+  until `$invalidate-expansion` is run on it (HAPI 9.0.0 upgrade notes).
+
+The image config now sets `spring.ai.mcp.server.enabled: false`. The starter turns
+its MCP server on by default, the engine does not use it, and on 9.0.0 one of its
+threads is non-daemon: a startup that failed (a partition conflict) logged the error
+and then never exited. With MCP off it exits 1, as 8.12.0 did.
+
+One behaviour change touches Loom code: 9.0.0 fires `STORAGE_PARTITION_SELECTED`
+for requests with no resource type too (hapi-fhir #8387). The facility guard already
+tolerates that; its evidence test was updated.
+
 ## Context
 Loom owns the platform (auth, tenancy, storage, scale, ops, UI); the FHIR
 engine is proven OSS we run, extend and contribute to. Constraints: permissive

@@ -4,9 +4,18 @@
 # The tenant-VARYING values (datasource, pool, caps, PDP url, tenant id) are rendered per tenant by
 # apps/loom-health-cp/src/jobs/fhir-tenant-config.ts as environment variables, which win over this file.
 #
-# Key names are the ones the pinned image (hapiproject/hapi 8.12.0) reads: taken from the image's own
+# Key names are the ones the pinned image (hapiproject/hapi 9.0.0) reads: taken from the image's own
 # WEB-INF/classes/application.yaml and exercised by config/probe/engine-config-probe.sh.
 #
+# The starter switches its MCP server on by default. The engine does not use it, and on 9.0.0 one of its threads
+# (streamable-http-server-transport-session-sweeper) is non-daemon: a startup that fails (partitions.conflict) then
+# logs the error and never exits. Probe C10e catches that.
+spring:
+  ai:
+    mcp:
+      server:
+        enabled: false
+
 # Not here, on purpose: the interceptor list (custom-interceptor-classes) is rendered per tenant, because the
 # PDP interceptor must be registered BEFORE the audit interceptor and a tenant without a PDP url must not
 # start (the plugin answers 503 to everything when LOOM_HEALTH_PDP_URL is unset).

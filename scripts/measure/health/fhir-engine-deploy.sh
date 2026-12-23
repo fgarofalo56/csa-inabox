@@ -21,7 +21,7 @@
 #   `username` and `password`; nothing is read or printed) KUBECONFIG (sandbox-vars.sh sets it)
 # Optional env:
 #   LHDS_K8S_NAMESPACE (lhds-w0)   LHDS_PG_FQDN (default $LHDS_PG_SERVER.postgres.database.azure.com)
-#   LHDS_HAPI_IMAGE   default hapiproject/hapi@sha256:0ff86aac4c7bd13a1ee226444a70263bb46ed1c28ef543c30a44f865b80ca04e
+#   LHDS_HAPI_IMAGE   default hapiproject/hapi@sha256:08afec00897a5813b165ff2e8b03ca075986493518bd7a279b9f7c0b89de152f
 #                     (server 8.12.0, FHIR 4.0.1: the digest the local smoke ran)
 #   LHDS_MEDPLUM_IMAGE default medplum/medplum-server@sha256:7ccb89e5fcf87e611569fd818d575ad579b2b7de9752f5950ea01b6b328e74cd
 #                     (5.2.7: the digest the local smoke ran)
@@ -63,7 +63,7 @@ SUB="$LHDS_SANDBOX_SUBSCRIPTION"; RG="$LHDS_SANDBOX_RG"
 NS="${LHDS_K8S_NAMESPACE:-lhds-w0}"
 PG_FQDN="${LHDS_PG_FQDN:-$LHDS_PG_SERVER.postgres.database.azure.com}"
 PG_SECRET="$LHDS_PG_K8S_SECRET"
-HAPI_IMAGE="${LHDS_HAPI_IMAGE:-hapiproject/hapi@sha256:0ff86aac4c7bd13a1ee226444a70263bb46ed1c28ef543c30a44f865b80ca04e}"
+HAPI_IMAGE="${LHDS_HAPI_IMAGE:-hapiproject/hapi@sha256:08afec00897a5813b165ff2e8b03ca075986493518bd7a279b9f7c0b89de152f}"
 MEDPLUM_IMAGE="${LHDS_MEDPLUM_IMAGE:-medplum/medplum-server@sha256:7ccb89e5fcf87e611569fd818d575ad579b2b7de9752f5950ea01b6b328e74cd}"
 REDIS_IMAGE="${LHDS_REDIS_IMAGE:-redis:7}"
 CLIENT_IMAGE="${LHDS_CLIENT_IMAGE:-python:3.12-bookworm}"

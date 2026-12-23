@@ -1,3 +1,3 @@
-tomcat-embed-core-10.1.62.jar	cda7ac26ff25345653f2aabcd38a53076fd2f2a305ae30c7fcaf55d38090903e	https://repo1.maven.org/maven2/org/apache/tomcat/embed/tomcat-embed-core/10.1.62/tomcat-embed-core-10.1.62.jar
-tomcat-embed-el-10.1.62.jar	ce5ef174b1767429fa1fa7b0edd18a2382adf012b6832237dbf38a7619c6da34	https://repo1.maven.org/maven2/org/apache/tomcat/embed/tomcat-embed-el/10.1.62/tomcat-embed-el-10.1.62.jar
-tomcat-embed-websocket-10.1.62.jar	332cdf85e4a13be7902e1f4ca5c1f59249ed1a036a217cbca935a21371cd8f9c	https://repo1.maven.org/maven2/org/apache/tomcat/embed/tomcat-embed-websocket/10.1.62/tomcat-embed-websocket-10.1.62.jar
+tomcat-embed-core-11.0.29.jar	45302cad046c8b8c51ba80b34f2a01d1c75a66792587c3ac5e8fda9ff8abf837	https://repo1.maven.org/maven2/org/apache/tomcat/embed/tomcat-embed-core/11.0.29/tomcat-embed-core-11.0.29.jar
+tomcat-embed-el-11.0.29.jar	7d0dcc2b9720333e459209426fb23f135d63dbfc3afc8918801b70549503ee3c	https://repo1.maven.org/maven2/org/apache/tomcat/embed/tomcat-embed-el/11.0.29/tomcat-embed-el-11.0.29.jar
+tomcat-embed-websocket-11.0.29.jar	ed88cd7a77ff5ab5baeee57eb804bb39c433c79ebf636b2e185facd42280d6f0	https://repo1.maven.org/maven2/org/apache/tomcat/embed/tomcat-embed-websocket/11.0.29/tomcat-embed-websocket-11.0.29.jar

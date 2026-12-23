@@ -21,7 +21,7 @@ import java.util.Objects;
  * sub-request has tenant {@code facility-b} whatever base the bundle was posted to. The same holds for a bare entry that
  * {@link LoomTenantIdentificationStrategy} resolves to DEFAULT.
  *
- * <p>Why this hook. Read from the 8.12.0 sources: {@code BaseTransactionProcessor} builds each entry's sub-request with
+ * <p>Why this hook. Read from the 8.12.0 sources (behaviour re-run on 9.0.0 by the tests): {@code BaseTransactionProcessor} builds each entry's sub-request with
  * {@code ServletRequestUtil.getServletSubRequestDetails} and hands it straight to the DAO or to
  * {@code BaseResourceReturningMethodBinding.doInvokeServer}. It never goes through
  * {@code RestfulServer.handleRequest}, so {@code SERVER_INCOMING_REQUEST_PRE_HANDLED} (the PDP interceptor's hook) fires
@@ -54,9 +54,9 @@ public final class BundlePartitionGuardInterceptor {
   }
 
   /**
-   * Defence in depth. STORAGE_PARTITION_SELECTED is fired ONLY when the call names a resource type (8.12.0
-   * {@code validateAndNormalizePartition}), so it never fires for system history or a system-level {@code $op} entry.
-   * The primary check is therefore {@link LoomTenantPartitionInterceptor}, at STORAGE_PARTITION_IDENTIFY_ANY, which
+   * Defence in depth. HAPI 8.12.0 fired STORAGE_PARTITION_SELECTED only when the call named a resource type; 9.0.0
+   * (hapi-fhir #8387) fires it for system history and system-level {@code $op} entries too, with a null resource
+   * definition, which this hook does not read. The primary check remains {@link LoomTenantPartitionInterceptor}, at STORAGE_PARTITION_IDENTIFY_ANY, which
    * fires for read, create and generic calls whatever the resource type.
    */
   @Hook(Pointcut.STORAGE_PARTITION_SELECTED)
