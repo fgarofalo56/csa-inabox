@@ -36,7 +36,7 @@ vi.mock('@/lib/auth/session', () => ({ getSession: () => getSessionMock() }));
 
 const OWNED_ITEM = {
   id: 'item1', workspaceId: 'ws1', itemType: 'azure-sql-database',
-  displayName: 'Mine', state: { connection: { family: 'azure-sql', server: 'srv', database: 'db' } },
+  displayName: 'Mine', state: { connection: { family: 'azure-sql', server: 'srv', database: 'db' }, sqlBinding: { connected: [{ host: 'srv.database.windows.net', database: 'db' }] } },
 } as any;
 const loadOwnedItemMock = vi.fn(async () => OWNED_ITEM);
 vi.mock('@/app/api/items/_lib/item-crud', () => ({
@@ -196,20 +196,20 @@ describe('POST /api/items/azure-sql-database/[id]/mirroring — server authoriza
   // CREDENTIAL EGRESS. `azure-sql-client.getPool` composes
   // `server.includes('.') ? server : <name>.<suffix>` and presents an Entra
   // ACCESS TOKEN to the result, so a bound external FQDN sent a live credential
-  // to an attacker host. `admitGovernedServer` reduces an FQDN to its first DNS
+  // to another host. `admitGovernedServer` reduces an FQDN to its first DNS
   // label, so no reachable value can name a host outside the SQL suffix.
   //   MUTATION: return `scoped(raw)` instead of `scoped(label)` in
   //   admitGovernedServer's bare-name branch.
   it('never lets a bound external FQDN reach TDS whole — the host label only', async () => {
     loadOwnedItemMock.mockResolvedValueOnce({
-      ...OWNED_ITEM, state: { connection: { family: 'azure-sql', server: 'attacker.example.com', database: 'db' } },
+      ...OWNED_ITEM, state: { connection: { family: 'azure-sql', server: 'other.example.com', database: 'db' }, sqlBinding: { connected: [{ host: 'other.database.windows.net', database: 'db' }] } },
     } as any);
     const { POST } = await import('../route');
     const r = await POST(postReq({}), PARAMS);
     expect(r.status).toBe(200);
-    expect(enableMirroringMock).toHaveBeenCalledWith('attacker', 'db');
-    expect(enableMirroringMock).not.toHaveBeenCalledWith('attacker.example.com', 'db');
-    expect(runMirrorSnapshotMock.mock.calls[0][2]).toMatchObject({ server: 'attacker' });
+    expect(enableMirroringMock).toHaveBeenCalledWith('other', 'db');
+    expect(enableMirroringMock).not.toHaveBeenCalledWith('other.example.com', 'db');
+    expect(runMirrorSnapshotMock.mock.calls[0][2]).toMatchObject({ server: 'other' });
   });
 
   it('409s an item with no bound connection rather than mirroring a body-chosen database', async () => {
@@ -224,7 +224,7 @@ describe('POST /api/items/azure-sql-database/[id]/mirroring — server authoriza
 
   it('409s an item bound to a server but no database', async () => {
     loadOwnedItemMock.mockResolvedValueOnce({
-      ...OWNED_ITEM, state: { connection: { family: 'azure-sql', server: 'srv' } },
+      ...OWNED_ITEM, state: { connection: { family: 'azure-sql', server: 'srv' }, sqlBinding: { connected: [{ host: 'srv.database.windows.net' }] } },
     } as any);
     const { POST } = await import('../route');
     const r = await POST(postReq({ database: 'victim-db' }), PARAMS);

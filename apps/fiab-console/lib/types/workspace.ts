@@ -141,6 +141,8 @@ export interface Workspace {
     mappedBy: string;
     /** ISO timestamp the mapping was set. */
     mappedAt: string;
+    /** Set by the server when a tenant admin saved it: the Console's own identity may use it. */
+    consoleAccess?: boolean;
   };
   /**
    * ARM resource id of the storage account explicitly bound to this workspace

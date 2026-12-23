@@ -31,7 +31,7 @@ const h = vi.hoisted(() => ({
   executePostgresQuery: vi.fn(async () => ({ columns: [] as string[], rows: [] as unknown[][], executionMs: 1 })),
 }));
 
-vi.mock('@/lib/azure/azure-sql-client', () => ({ executeParameterized: h.executeParameterized }));
+vi.mock('@/lib/azure/azure-sql-client', () => ({ executeParameterizedWithAuth: h.executeParameterized }));
 vi.mock('@/lib/azure/postgres-flex-client', () => ({ executePostgresQuery: h.executePostgresQuery }));
 
 import { captureSourceSchema } from '../schema-capture';

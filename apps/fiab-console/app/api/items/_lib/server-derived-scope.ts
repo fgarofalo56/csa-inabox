@@ -277,6 +277,9 @@ export const SERVER_DERIVED_SCOPE_KEYS: readonly string[] = [
   // The Lakebase binding (bound server, database, backend, history): written
   // only by the lakebase-postgres routes via `saveLakebase`, a direct replace.
   'lakebase',
+  // The SQL databases this item may use with the Console identity: written only
+  // by `saveSqlBinding` (lib/azure/sql-connection-record.ts), a direct replace.
+  'sqlBinding',
   // Which PostgreSQL servers the item provisioned or a tenant admin connected:
   // written only through `savePostgresBinding`, a direct replace.
   'postgresBinding',
@@ -337,6 +340,10 @@ const SCOPE_REFUSAL_REASON: Record<string, string> = {
     'It records which PostgreSQL server this item is bound to, which queries run against, so it is '
     + 'written only by the item\'s provision and bind actions. If the binding changed while you were '
     + 'editing this item, reload it and reapply your change.',
+  sqlBinding:
+    'It records which SQL databases this item may use, so it is written only when a tenant admin connects '
+    + 'one or Loom creates one for the item. If it changed while you were editing this item, reload it and '
+    + 'reapply your change.',
   postgresBinding:
     'It records which PostgreSQL servers this item may use, so only the item\'s provision action '
     + 'and a tenant admin\'s connect write it.',
@@ -378,6 +385,9 @@ const SCOPE_REFUSAL_ON_CREATE: Record<string, string> = {
   lakebase:
     'It records which PostgreSQL server an item is bound to, and Loom records it when you provision or '
     + 'bind one. Create the item without it.',
+  sqlBinding:
+    'It records which SQL databases an item may use, and Loom records it when a tenant admin connects one '
+    + 'or Loom creates one. Create the item without it.',
   postgresBinding:
     'It records which PostgreSQL servers an item may use, and Loom records it when you provision one '
     + 'or a tenant admin connects one. Create the item without it.',

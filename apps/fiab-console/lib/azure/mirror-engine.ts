@@ -40,6 +40,7 @@ export { runMirrorAdfCopy, planCopyTrigger, type CopyTriggerPlan } from './mirro
 
 
 import { listTables, listTablesWithAuth, sqlConfigGate } from './sql-objects-client';
+import { mirrorSqlGate } from './mirror-sql-gate';
 import { uploadFile, pathToHttpsUrl, getAccountName, listPaths, resolveAbfssRoot, type PathEntry } from './adls-client';
 import { submitSparkBatchJob, type SparkBatchRequest } from './synapse-dev-client';
 import { resolveSparkPoolOrThrow } from './spark-pool-resolver';
@@ -265,7 +266,7 @@ export interface MirrorRunResult {
   basePath?: string;
   note: string;
   error?: string;
-  gate?: { missing: string; message: string };
+  gate?: { missing: string; message: string; code?: string; sqlTarget?: { server: string; database: string } };
 }
 
 /**
@@ -1203,6 +1204,8 @@ export async function runMirrorSnapshot(
     };
   }
 
+  const sqlGate = isSqlFamily && !src.auth ? await mirrorSqlGate(mirrorId, workspaceId, src.server, src.database) : null;
+  if (sqlGate) return { ok: false, status: 'Gated', backend: 'azure-native-cdc', tables: [], gate: sqlGate, note };
   // Opt-in ADF CDC path (continuous CDC → ADLS Bronze **Delta**) — the canonical
   // no-Fabric mirrored-database backend per no-fabric-dependency.md. Selected when
   // LOOM_ADF_NAME + the two linked-service env vars are set and the source is a
@@ -1348,7 +1351,7 @@ export interface OpenMirrorRunResult {
   deltaPath: string;
   filesFound: number;
   note: string;
-  gate?: { missing: string; message: string };
+  gate?: { missing: string; message: string; code?: string; sqlTarget?: { server: string; database: string } };
   error?: string;
 }
 

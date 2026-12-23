@@ -18,6 +18,7 @@ import {
 import { CONNECTION_TYPES, AUTH_METHODS } from '@/lib/azure/connectable-types';
 import { apiError, apiServerError } from '@/lib/api/respond';
 import { withSession } from '@/lib/api/route-toolkit';
+import { sqlPolicyResponse } from '@/lib/api/sql-refusal';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -64,7 +65,8 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
     return NextResponse.json({ ok: true, connection: conn }, { status: 201 });
   } catch (e: any) {
     const status = e?.status || 500;
-    return NextResponse.json({ ok: false, error: e?.message || String(e), missing: e?.missing }, { status });
+    return sqlPolicyResponse(e)
+      ?? NextResponse.json({ ok: false, error: e?.message || String(e), missing: e?.missing }, { status });
   }
 });
 

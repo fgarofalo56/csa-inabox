@@ -48,6 +48,23 @@ beforeEach(() => {
   accessImpl = () => ({ workspace: workspaceDoc, role: 'Owner', via: 'owner', canWrite: true });
 });
 
+describe('who may use the mapping', () => {
+  // Breaks if the flag is taken from the body, or is set for every caller.
+  it.each([['owner-oid', undefined], ['admin-oid', true]])('a mapping saved by %s has consoleAccess %s', async (oid, expected) => {
+    const was = process.env.LOOM_TENANT_ADMIN_OID;
+    process.env.LOOM_TENANT_ADMIN_OID = 'admin-oid';
+    try {
+      getSessionMock.mockReturnValue({ claims: { oid, upn: 'x@loom.test' }, exp: Date.now() / 1000 + 3600 });
+      const { PUT } = await import('../route');
+      const j = await (await PUT(req('PUT', { pbiWorkspaceId: GUID, consoleAccess: true }), params)).json();
+      expect(j.mapping.pbiWorkspaceId).toBe(GUID);
+      expect(j.mapping.consoleAccess).toBe(expected);
+    } finally {
+      if (was === undefined) delete process.env.LOOM_TENANT_ADMIN_OID; else process.env.LOOM_TENANT_ADMIN_OID = was;
+    }
+  });
+});
+
 describe('GET /api/workspaces/[id]/powerbi-mapping', () => {
   it('401s when unauthenticated', async () => {
     getSessionMock.mockReturnValueOnce(null);

@@ -1,6 +1,6 @@
 /**
  * POST /api/items/mirrored-database/source-tables
- *   body: { sourceType, server, database }
+ *   body: { workspaceId, sourceType, server, database, connectionId?, itemId? }
  *   → { ok, tables: [{schema, table}] }   — enumerate the mirror source's
  *     tables/containers so the create/edit wizard can offer a real multi-select
  *     (pick a subset to mirror) instead of always mirroring everything.
@@ -8,9 +8,14 @@
  * Uses the same per-family enumerators the mirror engine uses (SQL catalog /
  * PostgreSQL information_schema / Cosmos containers). Honest gate when the
  * source family isn't directly enumerable.
+ *
+ * It runs before the mirror exists, so it takes the workspace the mirror will
+ * be created in, which the caller must be able to edit. A SQL source is read with
+ * the connection's own login, or with the Console identity when `sqlSourceAccess`
+ * allows it.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { listTables } from '@/lib/azure/sql-objects-client';
+import { listTablesWithAuth } from '@/lib/azure/sql-objects-client';
 import { listPostgresTables } from '@/lib/azure/postgres-flex-client';
 import { listContainers } from '@/lib/azure/cosmos-account-client';
 import { MIRROR_SQL_FAMILY, MIRROR_PG_FAMILY, MIRROR_COSMOS_FAMILY, MIRROR_ADF_COPY_FAMILY } from '@/lib/azure/mirror-engine';
@@ -19,6 +24,8 @@ import { mirrorBindingMismatch } from '@/lib/azure/connection-auth';
 import { apiServerError } from '@/lib/api/respond';
 import { withSession } from '@/lib/api/route-toolkit';
 import { ownStoreResponse } from '@/lib/api/loom-own-store-response';
+import { postgresSourceAccess, sqlSourceAccess } from '@/app/api/items/_lib/sql-source-access';
+import { denyWorkspaceEdit, sqlPolicyResponse } from '@/lib/api/sql-refusal';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -31,6 +38,8 @@ export const POST = withSession(async (req: NextRequest, { session: s }) => {
   const connectionId = body?.connectionId ? String(body.connectionId).trim() : undefined;
 
   if (!database) return NextResponse.json({ ok: false, error: 'database is required' }, { status: 400 });
+  const denied = await denyWorkspaceEdit(s, body?.workspaceId);
+  if (denied) return denied;
 
   try {
     // Refuse a source-type/connection mismatch BEFORE the family dispatch below,
@@ -45,10 +54,14 @@ export const POST = withSession(async (req: NextRequest, { session: s }) => {
     let tables: Array<{ schema: string; table: string; isIceberg?: boolean }> = [];
     if (MIRROR_SQL_FAMILY.has(sourceType)) {
       if (!server) return NextResponse.json({ ok: false, error: 'server is required for SQL sources' }, { status: 400 });
-      tables = (await listTables(server, database)).map((t) => ({ schema: t.schema, table: t.name }));
+      const access = await sqlSourceAccess(s, { server, database, connectionId, itemId: body?.itemId, itemType: 'mirrored-database' });
+      if (access.denied) return access.denied;
+      tables = (await listTablesWithAuth(server, database, access.auth)).map((t) => ({ schema: t.schema, table: t.name }));
     } else if (MIRROR_PG_FAMILY.has(sourceType)) {
       if (!server) return NextResponse.json({ ok: false, error: 'server is required for PostgreSQL' }, { status: 400 });
-      tables = await listPostgresTables(server, database);
+      const access = await postgresSourceAccess(s, connectionId);
+      if (access.denied) return access.denied;
+      tables = await listPostgresTables(server, database, access.auth);
     } else if (MIRROR_COSMOS_FAMILY.has(sourceType)) {
       tables = (await listContainers(database)).map((c: any) => ({ schema: 'cosmos', table: c.name || c.id }));
     } else if (MIRROR_ADF_COPY_FAMILY.has(sourceType)) {
@@ -86,6 +99,6 @@ export const POST = withSession(async (req: NextRequest, { session: s }) => {
     tables.sort((a, b) => `${a.schema}.${a.table}`.localeCompare(`${b.schema}.${b.table}`));
     return NextResponse.json({ ok: true, tables });
   } catch (e: any) {
-    return ownStoreResponse(e) ?? apiServerError(e);
+    return ownStoreResponse(e) ?? sqlPolicyResponse(e) ?? apiServerError(e);
   }
 });

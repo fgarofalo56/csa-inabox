@@ -61,6 +61,13 @@ vi.mock('@/lib/ingest/contract-enforcement', () => ({
   enforceOrPassThrough: vi.fn(async (_c: unknown, rows: unknown[]) => ({ rows, quarantined: 0 })),
 }));
 vi.mock('../connections-store', () => ({ loadConnection: h.loadConnection }));
+// A tenant admin connected these sources to the mirror, so the runs below are
+// decided by the source-type check alone.
+vi.mock('../cosmos-client', () => ({
+  itemsContainer: async () => ({ item: () => ({ read: async () => ({ resource: { state: { sqlBinding: { connected:
+    ['srv', 'fakeorg-fakeacct999'].flatMap((s) => ['sales_db', 'appdb'].map((database) => ({ host: `${s}.database.windows.net`, database }))),
+  } } } }) }) }),
+}));
 vi.mock('../kv-secrets-client', () => ({ getKeyVaultSecretValue: vi.fn(async () => 'unused') }));
 
 import { runMirrorSnapshot, type MirrorSource } from '../mirror-engine';

@@ -31,8 +31,12 @@
  * the missing role.
  */
 
+import { randomUUID } from 'node:crypto';
 import { NextResponse } from 'next/server';
-import { createDatabase } from '@/lib/azure/azure-sql-client';
+import { createDatabase, getDatabase } from '@/lib/azure/azure-sql-client';
+import { isPlatformSqlDatabase, PLATFORM_DATABASE_REFUSAL } from '@/lib/azure/sql-host-policy';
+import { SQL_PROVISION_TAG } from '@/lib/azure/sql-database-identity';
+import { saveSqlBinding, sqlTargetRecord, withTarget } from '@/lib/azure/sql-connection-record';
 import { withOwnedSqlItem, admitPickedServer, scopeRefused } from '@/app/api/items/_lib/sql-server-scope';
 
 export const runtime = 'nodejs';
@@ -63,7 +67,9 @@ export const dynamic = 'force-dynamic';
 const MAINTENANCE_CONFIG_ID_RE =
   /^\/subscriptions\/[^/]+(?:\/resourceGroups\/[^/]+)?\/providers\/Microsoft\.Maintenance\/publicMaintenanceConfigurations\/[A-Za-z0-9_.-]+$/i;
 
-export const POST = withOwnedSqlItem({}, async (_req, { session, body }) => {
+const DATABASE_NAME_RE = /^[A-Za-z0-9_](?:[A-Za-z0-9_. -]{0,126}[A-Za-z0-9_-])?$/;
+
+export const POST = withOwnedSqlItem({}, async (_req, { session, item, body }) => {
   const admitted = admitPickedServer(body?.server, 'sql', {
     code: 'server_required',
     error: 'server is required',
@@ -73,6 +79,17 @@ export const POST = withOwnedSqlItem({}, async (_req, { session, body }) => {
 
   const name = String(body?.name || '').trim();
   if (!name) return NextResponse.json({ ok: false, error: 'name is required' }, { status: 400 });
+
+  // The name goes into an ARM path and into this item's record.
+  if (!DATABASE_NAME_RE.test(name)) {
+    return NextResponse.json(
+      { ok: false, error: 'name may contain letters, digits, spaces, dots, hyphens and underscores (up to 128 characters).' },
+      { status: 400 },
+    );
+  }
+  if (isPlatformSqlDatabase(server, name)) {
+    return NextResponse.json({ ok: false, code: 'platform_database', error: PLATFORM_DATABASE_REFUSAL }, { status: 403 });
+  }
 
   // Collation validation — reject anything that isn't a plausible SQL Server
   // collation name before issuing the ARM PUT (defense-in-depth alongside the
@@ -104,6 +121,24 @@ export const POST = withOwnedSqlItem({}, async (_req, { session, body }) => {
     );
   }
 
+  // ARM's create also updates, so an existing name is refused: the record below
+  // is for a database this item created.
+  try {
+    await getDatabase(server, name);
+    return NextResponse.json(
+      { ok: false, code: 'database_exists', error: `A database named '${name}' already exists on this server.` },
+      { status: 409 },
+    );
+  } catch (e: any) {
+    if (e?.status !== 404) {
+      return NextResponse.json(
+        { ok: false, error: `Could not check whether '${name}' already exists: ${e?.message || String(e)}` },
+        { status: e?.status || 502 },
+      );
+    }
+  }
+
+  const provisionId = randomUUID();
   const result = await createDatabase({
     server,
     name,
@@ -115,7 +150,16 @@ export const POST = withOwnedSqlItem({}, async (_req, { session, body }) => {
     collation,
     requestedBackupStorageRedundancy: backupRedundancy,
     maintenanceConfigurationId,
+    tags: { [SQL_PROVISION_TAG]: provisionId },
   });
   if (!result.ok) return NextResponse.json({ ok: false, error: result.error }, { status: result.status });
+  if (!result.created) {
+    return NextResponse.json(
+      { ok: false, code: 'database_exists', error: `'${name}' was created by another request at the same time, so it is not connected to this item. Azure applied these settings to it; check them.` },
+      { status: 409 },
+    );
+  }
+  const target = sqlTargetRecord(server, name, session.claims, { serverId: result.serverId, provisionId });
+  await saveSqlBinding(item, (b) => ({ ...b, provisioned: withTarget(b.provisioned, target) }));
   return NextResponse.json({ ok: true, id: result.id, status: result.status, provisionedBy: session.claims.upn }, { status: 201 });
 });

@@ -25,6 +25,7 @@ import {
 } from '@fluentui/react-components';
 import { AzureBackedField } from '@/lib/components/azure/azure-backed-field';
 import { KeyVaultSecretPicker } from '@/lib/components/azure/keyvault-secret-picker';
+import { SqlConnectNotice } from '@/lib/components/sqldb/sql-connect-notice';
 import {
   PlugConnected20Regular, Table20Regular, CloudArrowUp20Regular, ArrowSync20Regular,
 } from '@fluentui/react-icons';
@@ -246,6 +247,9 @@ export function DqSourcePanel({
         {busy && <Spinner size="tiny" />}
       </div>
 
+      {sourceType !== 'adx' && server.trim() && (
+        <SqlConnectNotice itemType="semantic-model" itemId={itemId} server={server.trim()} database={database.trim() || 'master'} />
+      )}
       {testMsg && <MessageBar intent={testMsg.ok ? 'success' : 'error'}><MessageBarBody>{testMsg.text}</MessageBarBody></MessageBar>}
 
       {tables.length > 0 && (

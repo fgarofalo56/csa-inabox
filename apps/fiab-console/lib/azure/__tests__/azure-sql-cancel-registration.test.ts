@@ -75,6 +75,13 @@ vi.mock('mssql', () => ({
   },
 }));
 
+// The host policy admits these servers; its own refusals are in sql-host-policy.test.ts.
+vi.mock('../sql-host-inventory', () => ({
+  listSqlHosts: async () => ({
+    hosts: Array.from({ length: 100 }, (_, i) => `srv-cancel-reg-${i}.database.windows.net`), incomplete: '',
+  }),
+}));
+
 import { executeQuery, executeQueryBatch, liveRequests, _setCancelIntentStore } from '../azure-sql-client';
 
 /** Unique per spec so `pools` (keyed `server/database`) never hands back a reuse. */
@@ -92,6 +99,7 @@ async function inFlight(run: () => Promise<unknown>) {
 }
 
 beforeEach(() => {
+  process.env.LOOM_SUBSCRIPTION_ID = 'sub-1';
   issued.length = 0;
   liveRequests.clear();
   _setCancelIntentStore(null); // registration only — no watcher, no Cosmos

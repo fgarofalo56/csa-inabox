@@ -24,7 +24,7 @@ vi.mock('@/lib/auth/session', () => ({ getSession: () => getSessionMock() }));
 // without Cosmos; the default item is bound to server 's' / database 'd'.
 const OWNED_ITEM = {
   id: 'item1', workspaceId: 'ws1', itemType: 'azure-sql-database',
-  displayName: 'Mine', state: { connection: { family: 'azure-sql', server: 's', database: 'd' } },
+  displayName: 'Mine', state: { connection: { family: 'azure-sql', server: 's', database: 'd' }, sqlBinding: { connected: [{ host: 's.database.windows.net', database: 'd' }] } },
 } as any;
 const loadOwnedItemMock = vi.fn(async () => OWNED_ITEM);
 vi.mock('@/app/api/items/_lib/item-crud', () => ({
@@ -248,18 +248,18 @@ describe('POST /api/items/azure-sql-database/[id]/copilot — authority binding 
   it('403s when the body names a server different from the item’s bound connection', async () => {
     stubAoaiStream(['SELECT 1']);
     const { POST } = await import('@/app/api/items/azure-sql-database/[id]/copilot/route');
-    const r = await POST(postReq({ command: 'explain', server: 'attacker-srv', database: 'd', sql: 'SELECT 1' }), PARAMS);
+    const r = await POST(postReq({ command: 'explain', server: 'other-srv', database: 'd', sql: 'SELECT 1' }), PARAMS);
     expect(r.status).toBe(403);
     const j = await r.json();
     expect(j.code).toBe('server_mismatch');
-    // The attacker's DB is never read.
+    // The other DB is never read.
     expect(executeQueryMock).not.toHaveBeenCalled();
   });
 
   it('403s when the body names a different database than the bound one', async () => {
     stubAoaiStream(['SELECT 1']);
     const { POST } = await import('@/app/api/items/azure-sql-database/[id]/copilot/route');
-    const r = await POST(postReq({ command: 'explain', server: 's', database: 'attacker-db', sql: 'SELECT 1' }), PARAMS);
+    const r = await POST(postReq({ command: 'explain', server: 's', database: 'other-db', sql: 'SELECT 1' }), PARAMS);
     expect(r.status).toBe(403);
     expect((await r.json()).code).toBe('database_mismatch');
     expect(executeQueryMock).not.toHaveBeenCalled();
@@ -270,7 +270,7 @@ describe('POST /api/items/azure-sql-database/[id]/copilot — authority binding 
     // server that HAPPENS to share the first DNS label so it is not a mismatch —
     // the read must still target the bound coordinates, not the body's.
     loadOwnedItemMock.mockResolvedValueOnce({
-      ...OWNED_ITEM, state: { connection: { server: 'bound-srv', database: 'bound-db' } },
+      ...OWNED_ITEM, state: { connection: { server: 'bound-srv', database: 'bound-db' }, sqlBinding: { connected: [{ host: 'bound-srv.database.windows.net', database: 'bound-db' }] } },
     });
     stubAoaiStream(['ok']);
     const { POST } = await import('@/app/api/items/azure-sql-database/[id]/copilot/route');

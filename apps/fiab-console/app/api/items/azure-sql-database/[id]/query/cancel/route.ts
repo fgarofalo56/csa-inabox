@@ -98,7 +98,7 @@ export const dynamic = 'force-dynamic';
  *
  * This is a SHAPE bound, not an authenticity one, and the code does not pretend
  * otherwise: a caller can forge either shape just as easily. What it removes is
- * an arbitrary attacker-chosen document id (and unbounded id length); what
+ * an arbitrary caller-chosen document id (and unbounded id length); what
  * bounds the VOLUME is the rate limit immediately after it.
  */
 const REQUEST_ID_RE = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|req-\d{1,20}-[a-z0-9]{1,32})$/i;
@@ -112,7 +112,7 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
   // Shape-check BEFORE any lookup or write. An id outside these shapes can match
   // nothing in `liveRequests` either — every entry there was keyed by an id one
   // of the three editors above minted — so rejecting here costs no reachable
-  // behaviour; it only removes the attacker-chosen Cosmos document id below.
+  // behaviour; it only removes the caller-chosen Cosmos document id below.
   if (!REQUEST_ID_RE.test(requestId)) {
     return NextResponse.json(
       { ok: false, error: 'requestId is not a well-formed Loom request id (the value /query was called with)' },

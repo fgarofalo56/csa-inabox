@@ -32,6 +32,7 @@ import { getItem } from '@/lib/api/workspaces';
 import { ItemEditorChrome } from '../item-editor-chrome';
 import { NotConfiguredBar, type NotConfiguredHint } from '@/lib/components/admin-security/not-configured-bar';
 import { AzureBackedField } from '@/lib/components/azure/azure-backed-field';
+import { SqlConnectNotice } from '@/lib/components/sqldb/sql-connect-notice';
 import type {
   RdlReportDefinition, RdlDataSource, RdlDataset, RdlTablix, RdlParameter,
   RdlField, RdlDataSourceType, RdlExportFormat,
@@ -852,6 +853,8 @@ function DatasetDialog({ open, editing, dataSources, reportId, onClose, onSave, 
     }
   }, [open, editing, dataSources]);
 
+  const previewSource = dataSources.find((d) => d.id === dataSourceId);
+
   const runPreview = useCallback(async () => {
     const ds = dataSources.find((d) => d.id === dataSourceId);
     if (!ds) { setPreviewMsg({ ok: false, text: 'pick a data source first' }); return; }
@@ -892,6 +895,10 @@ function DatasetDialog({ open, editing, dataSources, reportId, onClose, onSave, 
                 <Button appearance="secondary" icon={<Play20Regular />} onClick={runPreview} disabled={previewBusy || !dataSourceId}>
                   {previewBusy ? 'Running…' : 'Run preview'}
                 </Button>
+                {previewSource && (previewSource.type === 'AzureSQL' || previewSource.type === 'Synapse') && (
+                  <SqlConnectNotice itemType="paginated-report" itemId={reportId}
+                    server={previewSource.server} database={previewSource.database} />
+                )}
                 {previewMsg && <Caption1 style={{ color: previewMsg.ok ? tokens.colorPaletteGreenForeground1 : tokens.colorPaletteRedForeground1 }}>{previewMsg.text}</Caption1>}
               </div>
               {fields.length > 0 && (

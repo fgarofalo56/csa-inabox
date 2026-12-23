@@ -15,6 +15,7 @@ import { loadConnection, authNeedsSecret } from '@/lib/azure/connections-store';
 import { getKeyVaultSecretValue } from '@/lib/azure/kv-secrets-client';
 import { probeConnection } from '@/lib/azure/connection-probe';
 import { withSession } from '@/lib/api/route-toolkit';
+import { mayProbeAsConsole } from '@/lib/api/sql-refusal';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -38,6 +39,7 @@ export const POST = withSession<{ id: string }>(async (_req: NextRequest, { sess
       database: conn.database,
       username: conn.username,
       secret,
+      consoleIdentityAllowed: mayProbeAsConsole(session, conn),
     });
 
     if (!result.ok) return apiError(result.error, result.status, result.hint ? { hint: result.hint } : undefined);

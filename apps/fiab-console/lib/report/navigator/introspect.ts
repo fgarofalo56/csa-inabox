@@ -31,6 +31,8 @@ import {
 } from '@/lib/azure/connections-store';
 import { getKeyVaultSecretValue } from '@/lib/azure/kv-secrets-client';
 import type { SqlExplicitAuth } from '@/lib/azure/azure-sql-client';
+import { assertConnectionAllowed } from '@/lib/azure/sql-connection-record';
+import { sqlPolicyResponse } from '@/lib/api/sql-refusal';
 import {
   listSchemas,
   listTables,
@@ -210,6 +212,8 @@ export function bad(error: string) {
 }
 
 export function fail(e: unknown) {
+  const refused = sqlPolicyResponse(e);
+  if (refused) return refused;
   const msg = (e as { message?: string })?.message || String(e);
   return NextResponse.json({ ok: false, error: msg, status: 502 }, { status: 502 });
 }
@@ -343,6 +347,7 @@ export async function introspectSql(
       `The SQL connection "${conn.name}" has no server set. Re-bind it with a server (host) so the Navigator can read its catalog.`,
     ), { gateMissing: 'host' });
   }
+  assertConnectionAllowed(conn);
   const auth = await resolveSqlAuth(conn);
 
   if (level === 'catalog') {

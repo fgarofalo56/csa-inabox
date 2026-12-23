@@ -468,7 +468,7 @@ export function MirrorSourceWizard(props: MirrorSourceWizardProps) {
             // connectionId lets the Snowflake enumerator build (or reuse) the
             // mirror's own ADF linked service, so pre-create "Load tables"
             // reads the source with the SAME credential Start will use.
-            body: JSON.stringify({ sourceType: createSrc, server: effServer, database: effDb, connectionId: connId || undefined }),
+            body: JSON.stringify({ workspaceId, sourceType: createSrc, server: effServer, database: effDb, connectionId: connId || undefined }),
           });
       const j = await r.json();
       if (!j.ok) { setTablesMsg(j.error || 'Could not list tables.'); setAvailTables([]); return; }
@@ -485,14 +485,14 @@ export function MirrorSourceWizard(props: MirrorSourceWizardProps) {
     try {
       const r = await clientFetch('/api/items/mirrored-database/verify', {
         method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ sourceType: createSrc, server: effServer, database: effDb }),
+        body: JSON.stringify({ workspaceId, sourceType: createSrc, server: effServer, database: effDb, connectionId: connId || undefined, itemId: mirrorId || undefined }),
       });
       const j = await r.json();
       if (j.ok && j.verified) setVerify({ status: 'ok', msg: j.detail });
       else if (j.ok) setVerify({ status: 'warn', msg: j.detail });
       else setVerify({ status: 'err', msg: j.hint ? `${j.error} — ${j.hint}` : (j.error || 'verification failed') });
     } catch (e: any) { setVerify({ status: 'err', msg: e?.message || String(e) }); }
-  }, [createSrc, effServer, effDb, isBigQuery, isOracle, isCosmos]);
+  }, [workspaceId, createSrc, effServer, effDb, isBigQuery, isOracle, isCosmos, connId, mirrorId]);
 
   const testConnection = useCallback(async () => {
     if (!pickedConn) return;

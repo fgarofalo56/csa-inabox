@@ -470,7 +470,7 @@ function ConnectorWizard({ workspaceId, onClose, onCreated }: {
     try {
       const r = await clientFetch(`/api/cdc/connectors/source-tables?workspaceId=${encodeURIComponent(workspaceId)}`, {
         method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ kind, server, database }),
+        body: JSON.stringify({ kind, server, database, connectionId: connectionId || undefined }),
       });
       const j = await r.json();
       if (j.gate) { setTablesGate(j.error); setAvailable([]); }
@@ -478,7 +478,7 @@ function ConnectorWizard({ workspaceId, onClose, onCreated }: {
       else setAvailable(j.tables || []);
     } catch (e: any) { setTablesGate(e?.message || String(e)); setAvailable([]); }
     finally { setLoadingTables(false); }
-  }, [workspaceId, kind, server, database]);
+  }, [workspaceId, kind, server, database, connectionId]);
 
   const toggleTable = (t: CdcTableSpec) => {
     setTables((prev) => {

@@ -35,7 +35,7 @@ vi.mock('@/lib/auth/session', () => ({ getSession: () => getSessionMock() }));
 // reason `requireDatabase` must stay false on this route.
 const OWNED_ITEM = {
   id: 'item1', workspaceId: 'ws1', itemType: 'azure-sql-server',
-  displayName: 'Mine', state: { connection: { family: 'azure-sql', server: 'sql1' } },
+  displayName: 'Mine', state: { connection: { family: 'azure-sql', server: 'sql1' }, sqlBinding: { connected: [{ host: 'sql1.database.windows.net' }] } },
 } as any;
 const loadOwnedItemMock = vi.fn(async () => OWNED_ITEM);
 vi.mock('@/app/api/items/_lib/item-crud', () => ({

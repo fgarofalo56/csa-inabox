@@ -19,6 +19,7 @@ import { runMirrorSnapshot, type MirrorSource, type MirrorTableSpec, type Mirror
 // — fixing only one would leave the "collected but never consumed" bug alive on
 // whichever path the UI happens to call.
 import { withSourceAuth } from '@/lib/azure/connection-auth';
+import { updateItemState } from '@/lib/azure/item-state-update';
 import { ownStoreResponse } from '@/lib/api/loom-own-store-response';
 
 export const runtime = 'nodejs';
@@ -65,12 +66,9 @@ export const POST = withSession(async (req, { session: s, params }) => {
     const state = (existing.state || {}) as Record<string, any>;
 
     if (action === 'stop') {
-      const next: WorkspaceItem = {
-        ...existing,
-        state: { ...state, mirroringStatus: 'Stopped', lastStateChange: new Date().toISOString() },
-        updatedAt: new Date().toISOString(),
-      };
-      await items.item(existing.id, workspaceId).replace(next);
+      await updateItemState({ id: existing.id, workspaceId }, (now) => ({
+        ...now, mirroringStatus: 'Stopped', lastStateChange: new Date().toISOString(),
+      }));
       return NextResponse.json({ ok: true, action, status: { mirroringStatus: 'Stopped' }, note: 'Mirror stopped. The change feed and landed snapshots remain; Start to re-sync.' });
     }
 
@@ -87,19 +85,15 @@ export const POST = withSession(async (req, { session: s, params }) => {
     const run = await runMirrorSnapshot(existing.id, workspaceId, src, prevTableStatus, { tenantId: s.claims.oid });
 
     const mirroringStatus = run.status === 'Running' ? 'Running' : run.status === 'Gated' ? 'NotStarted' : 'Error';
-    const next: WorkspaceItem = {
-      ...existing,
-      state: {
-        ...state,
+    // Onto the state as it is now: the item may have changed during the run.
+    await updateItemState({ id: existing.id, workspaceId }, (now) => ({
+        ...now,
         mirroringStatus,
         lastStateChange: new Date().toISOString(),
         tablesStatus: run.tables,
         // `sourceAuth` is the NON-SECRET descriptor — no credential material here.
         lastRun: { at: new Date().toISOString(), status: run.status, engine: run.engine, cdcName: run.cdcName, basePath: run.basePath, note: run.note, error: run.error, gate: run.gate, changeFeed: run.changeFeed, sourceAuth },
-      },
-      updatedAt: new Date().toISOString(),
-    };
-    await items.item(existing.id, workspaceId).replace(next);
+    }));
 
     if (run.status === 'Gated') {
       return NextResponse.json({ ok: false, action, status: { mirroringStatus }, gate: run.gate, note: run.note, sourceAuth }, { status: 200 });

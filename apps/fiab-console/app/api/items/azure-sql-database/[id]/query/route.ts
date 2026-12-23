@@ -65,7 +65,7 @@ export const POST = withSession<{ id: string }>(async (req, { session, params })
 
   // Authority comes from the OWNED item's bound connection — NOT the body. The
   // body's server/database are only used to reject a mismatch (#2723).
-  const target = resolveOwnedSqlTarget(item, { server: body?.server, database: body?.database });
+  const target = await resolveOwnedSqlTarget(item, { server: body?.server, database: body?.database });
   if (!target.ok) {
     return NextResponse.json({ ok: false, error: target.error, code: target.code }, { status: target.status });
   }

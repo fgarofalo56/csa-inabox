@@ -54,7 +54,7 @@
  *     body JSON, no field-level validation (that route line is also the
  *     mechanism behind #3611).
  *
- * So "resolve it from item state" moves the attacker's input one hop; it does
+ * So "resolve it from item state" moves the caller's input one hop; it does
  * not remove it. This is the precise lesson GHSA-v2g8-gp3r-rg4r recorded, where
  * an auto-bind walked a caller-supplied name into the very scope the fix read
  * from. A scope-narrowing fix is only as strong as the write path into the
@@ -85,6 +85,8 @@ import { apiError, apiNotFound } from '@/lib/api/respond';
 import { loadOwnedItem } from '@/app/api/items/_lib/item-crud';
 import { sqlAuthorizedSubscriptions } from '@/lib/azure/loom-subscriptions';
 import { isPlatformPostgres, PLATFORM_SERVER_REFUSAL } from '@/lib/azure/postgres-host-policy';
+import { refuseItemSqlTarget } from '@/lib/azure/sql-connection-record';
+import { denyItemSqlTarget } from '@/lib/api/sql-refusal';
 import { verifyRecordedPostgresServer } from '@/lib/azure/postgres-connection-record';
 
 export { sqlAuthorizedSubscriptions };
@@ -237,14 +239,9 @@ function refuse(status: number, code: string, error: string): ScopeRefusal {
  *      servers in `LOOM_SUBSCRIPTION_ID` ONLY — not the DLZ subscription, not
  *      any extra. So a bare binding cannot address a second subscription at all.
  *
- *      REDUCING AN FQDN TO ITS FIRST LABEL IS LOAD-BEARING, not cosmetic. The
- *      TDS path composes `server.includes('.') ? server : <name>.<suffix>`
- *      (`azure-sql-client.ts` getPool / :600 / :662) and then presents an Entra
- *      ACCESS TOKEN for the SQL scope to whatever host that yields. A binding of
- *      `attacker.example.com` would therefore egress a live credential. Taking
- *      the first label means a bound value can only ever name a HOST IN THE
- *      SQL SUFFIX for this cloud — which is why the routes in this module are
- *      immune to that path even though the shared TDS client is not.
+ *      An FQDN is reduced to its first label, so a bound value names a host in
+ *      this cloud's SQL suffix. The TDS client checks the host again
+ *      (`lib/azure/sql-host-policy.ts`).
  *
  *      MANAGED INSTANCE IS THE KNOWN CASUALTY of that reduction, recorded here
  *      because this is the function that causes it and the function that would
@@ -420,6 +417,12 @@ export interface BoundSqlOpts {
    * and PostgreSQL (whose database is chosen per query on a bound server) do not.
    */
   requireDatabase?: boolean;
+  /**
+   * The handler acts on the whole server (firewall, Entra admin). For Azure SQL
+   * that needs the server connected by a tenant admin; a database Loom created
+   * for the item does not cover it.
+   */
+  serverScope?: boolean;
 }
 
 /**
@@ -549,6 +552,15 @@ export function withBoundSqlServer<P extends { id: string } = { id: string }>(
       );
     }
 
+    // The binding selects a target; the item's record permits it. The check is
+    // on the ADMITTED server, which is the one the handler acts on.
+    if (opts.provider === 'sql') {
+      const denied = await denyItemSqlTarget(
+        ctx.session, ctx.item, admitted.server, opts.serverScope ? undefined : bound.database || undefined,
+      );
+      if (denied) return denied;
+    }
+
     // PostgreSQL also needs a record of the server, and the handler is given the
     // recorded ARM id rather than a name.
     if (opts.provider === 'postgres') {
@@ -635,32 +647,20 @@ export function withOwnedSqlItem<P extends { id: string } = { id: string }>(
  * The admitted server + database for a route that has ALREADY loaded its owned
  * item itself, rather than through {@link withBoundSqlServer}.
  *
- * WHY THIS EXISTS — the gap review found. `azure-sql-database/[id]/query` and
- * `[id]/copilot` were fixed by #2723 and were cited as the precedent for this
- * whole module, so they were assumed done and were NOT in the advisory's 19.
- * They carry Layer 1 (they own their item) and Layer 2 (`resolveOwnedSqlTarget`
- * resolves from `state.connection`) — but they had NO Layer 3, and by this
- * module's own thesis Layer 2 is not a boundary: `PATCH /api/items/[type]/[id]`
- * replaces `state` wholesale, so the caller writes the value Layer 2 reads.
- *
- * Downstream they are WORSE than the ARM routes. `azure-sql-client.getPool`
- * composes `server.includes('.') ? server : `${server}.${sqlHostSuffix()}`` and
- * then presents an Entra ACCESS TOKEN for the SQL scope to that host, so a bound
- * `attacker.example.com` is arbitrary SQL *plus credential egress*. Running the
- * binding through {@link admitGovernedServer} closes it: an FQDN is reduced to
- * its first label, so no bound value can name a host outside the cloud's SQL
- * suffix, and an ARM id must be in {@link sqlAuthorizedSubscriptions}.
+ * The binding is run through {@link admitGovernedServer}: an FQDN is reduced to
+ * its first label, and an ARM id must be in {@link sqlAuthorizedSubscriptions}.
+ * The item's record must then permit the database.
  */
 export type AdmittedSqlTarget =
   | { ok: true; server: ScopedSqlServer; database: string }
   | ScopeRefusal;
 
-export function admitBoundSqlTarget(
-  item: Pick<WorkspaceItem, 'state'> | null | undefined,
+export async function admitBoundSqlTarget(
+  item: (Pick<WorkspaceItem, 'state'> & Partial<Pick<WorkspaceItem, 'id' | 'workspaceId'>>) | null | undefined,
   submitted: { server?: unknown; database?: unknown } | undefined,
   provider: SqlProviderKind,
   opts: { requireDatabase?: boolean } = {},
-): AdmittedSqlTarget {
+): Promise<AdmittedSqlTarget> {
   const bound = boundConnection(item);
   if (!bound.server || (opts.requireDatabase && !bound.database)) {
     return refuse(
@@ -687,6 +687,12 @@ export function admitBoundSqlTarget(
   }
   if (subDatabase && bound.database && subDatabase.toLowerCase() !== bound.database.toLowerCase()) {
     return refuse(403, 'database_mismatch', 'The requested database does not match this item’s bound connection.');
+  }
+  // The binding selects a target; the item's record permits it. The check is on
+  // the ADMITTED server, which is the one the caller connects to.
+  if (provider === 'sql') {
+    const refusal = await refuseItemSqlTarget(item, admitted.server, bound.database || undefined);
+    if (refusal) return refuse(refusal.status, refusal.code, refusal.error);
   }
   return { ok: true, server: admitted.server, database: bound.database };
 }

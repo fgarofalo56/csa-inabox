@@ -33,6 +33,7 @@ import { getServer } from '@/lib/azure/postgres-flex-client';
 import { auditPostgresConnection } from './audit';
 import { updateOwnedItem, jerr } from '../../../_lib/item-crud';
 import { isPlatformPostgres, PLATFORM_SERVER_REFUSAL } from '@/lib/azure/postgres-host-policy';
+import { denyItemSqlTarget } from '@/lib/api/sql-refusal';
 import {
   readPostgresBinding, savePostgresBinding, verifyRecordedPostgresServer, POSTGRES_CONNECT_ADMIN_ONLY,
 } from '@/lib/azure/postgres-connection-record';
@@ -64,6 +65,14 @@ export const POST = withSession<{ id: string }>(async (req, { session, params })
     return jerr(PLATFORM_SERVER_REFUSAL, 403);
   }
 
+  // An Azure SQL database the item has no record of is connected first, by a
+  // tenant admin (`/api/items/[type]/[id]/sql-connection`). Selecting only a
+  // server is saved as before: it permits nothing.
+  if (family !== 'postgres' && database) {
+    const denied = await denyItemSqlTarget(session, item, server, database);
+    if (denied) return denied;
+  }
+
   // An existing PostgreSQL server the item has no record of needs a tenant
   // admin, and the record says who connected which server.
   const previous = boundConnection(item);
@@ -82,7 +91,8 @@ export const POST = withSession<{ id: string }>(async (req, { session, params })
       } catch (e: any) {
         return jerr(`Could not read PostgreSQL server '${server}': ${e?.message || String(e)}`, e?.status || 502);
       }
-      await savePostgresBinding(item, {
+      await savePostgresBinding(item, (b) => ({
+        ...b,
         connected: {
           server,
           id: found.id,
@@ -91,7 +101,7 @@ export const POST = withSession<{ id: string }>(async (req, { session, params })
           setByOid: session.claims.oid,
           at: new Date().toISOString(),
         },
-      });
+      }));
       recordedNow = true;
     }
   }
@@ -101,8 +111,8 @@ export const POST = withSession<{ id: string }>(async (req, { session, params })
   // (#2723), and binding must not wipe sibling state (mirror status, sensitivity
   // label, …). `item` is the owner-scoped item resolved above; its OWN itemType
   // is what the write-back is keyed on.
-  // `postgresBinding` is left out of the body: the update carries the stored one.
-  const { postgresBinding: _stored, ...state } = (item.state ?? {}) as Record<string, unknown>;
+  // The records are left out of the body: the update carries the stored ones.
+  const { postgresBinding: _postgres, sqlBinding: _sql, ...state } = (item.state ?? {}) as Record<string, unknown>;
   const updated = await updateOwnedItem(id, item.itemType, session.claims.oid, {
     state: {
       ...state,

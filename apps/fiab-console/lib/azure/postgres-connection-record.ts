@@ -12,7 +12,7 @@
  * provisioned server carries a tag set by its create; a connected one is
  * matched on `systemData.createdAt` when ARM returns it.
  */
-import { itemsContainer } from '@/lib/azure/cosmos-client';
+import { updateItemState } from '@/lib/azure/item-state-update';
 import { getServer, type PostgresFlexServer } from '@/lib/azure/postgres-flex-client';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 
@@ -48,15 +48,11 @@ export function readPostgresBinding(item: Pick<WorkspaceItem, 'state'>): Postgre
   return raw && typeof raw === 'object' ? (raw as PostgresBinding) : {};
 }
 
-/** Merge into the record, updating `item` too. The caller has authorized the item. */
-export async function savePostgresBinding(item: WorkspaceItem, patch: PostgresBinding): Promise<void> {
-  const next: WorkspaceItem = {
-    ...item,
-    state: { ...(item.state || {}), postgresBinding: { ...readPostgresBinding(item), ...patch } },
-    updatedAt: new Date().toISOString(),
-  };
-  const items = await itemsContainer();
-  await items.item(item.id, item.workspaceId).replace<WorkspaceItem>(next);
+/** Change the record on the item as it is stored now, updating `item` too. The caller has authorized the item. */
+export async function savePostgresBinding(
+  item: WorkspaceItem, change: (binding: PostgresBinding) => PostgresBinding,
+): Promise<void> {
+  const next = await updateItemState(item, (state) => ({ ...state, postgresBinding: change(readPostgresBinding({ state })) }));
   item.state = next.state;
 }
 
@@ -97,7 +93,8 @@ export async function verifyRecordedPostgresServer(item: WorkspaceItem, server: 
       const found = await compare(connected.id, (s) =>
         !connected.createdAt || !s.createdAt || s.createdAt === connected.createdAt);
       if (found === 'same') return { ok: true, id: connected.id };
-      await savePostgresBinding(item, { connected: undefined });
+      await savePostgresBinding(item, (b) => (
+        b.connected?.id === connected.id && b.connected.at === connected.at ? { ...b, connected: undefined } : b));
     }
     const list = Array.isArray(provisioned) ? provisioned : [];
     const entry = [...list].reverse().find((p) => key(p?.name) === want || key(p?.id) === want);
@@ -105,7 +102,11 @@ export async function verifyRecordedPostgresServer(item: WorkspaceItem, server: 
       const found = await compare(entry.id, (s) => !!entry.provisionId && s.tags?.[PROVISION_TAG] === entry.provisionId);
       if (found === 'same') return { ok: true, id: entry.id };
       const stillCreating = found === 'absent' && Date.now() - Date.parse(entry.at) < PROVISION_GRACE_MS;
-      if (!stillCreating) await savePostgresBinding(item, { provisioned: list.filter((p) => p !== entry) });
+      if (!stillCreating) {
+        await savePostgresBinding(item, (b) => ({
+          ...b, provisioned: (b.provisioned || []).filter((p) => p.provisionId !== entry.provisionId || p.id !== entry.id),
+        }));
+      }
     }
   } catch (e: any) {
     return {

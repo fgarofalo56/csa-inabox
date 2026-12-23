@@ -23,6 +23,8 @@ export interface PbiWorkspaceMapping {
   pbiWorkspaceName?: string;
   mappedBy: string;
   mappedAt: string;
+  /** A tenant admin saved it; see lib/auth/fabric-workspace-target.ts. */
+  consoleAccess?: boolean;
 }
 
 /** Power BI workspace (group) ids are GUIDs. */

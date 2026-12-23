@@ -24,6 +24,7 @@ import { MIRROR_SQL_FAMILY, MIRROR_PG_FAMILY } from '@/lib/azure/mirror-engine';
 import { isMirrorConnectionCompatible } from '@/lib/azure/mirror-source-compat';
 import { tsql } from '@/lib/sql/trusted-sql';
 import type { PgExplicitAuth } from '@/lib/azure/postgres-flex-client';
+import type { SqlExplicitAuth } from '@/lib/azure/azure-sql-client';
 
 /** Cap the captured surface so a pathological source can't bloat the fingerprint. */
 const MAX_TABLES = Number(process.env.LOOM_MIRROR_MAX_TABLES || 50);
@@ -81,14 +82,16 @@ export async function captureSourceSchema(source: EngineSourceConfig): Promise<S
 
 /** SQL family — one query over sys.columns/sys.tables/sys.schemas (user tables only). */
 async function captureSql(source: EngineSourceConfig): Promise<SchemaMap> {
-  const { executeParameterized } = await import('@/lib/azure/azure-sql-client');
-  const recordset = await executeParameterized<{ s: string; t: string; c: string }>(
+  const { executeParameterizedWithAuth } = await import('@/lib/azure/azure-sql-client');
+  const recordset = await executeParameterizedWithAuth<{ s: string; t: string; c: string }>(
     source.server, source.database,
     tsql`SELECT sch.name AS s, tbl.name AS t, col.name AS c
        FROM sys.columns col
        JOIN sys.tables tbl ON tbl.object_id = col.object_id
        JOIN sys.schemas sch ON sch.schema_id = tbl.schema_id
       ORDER BY sch.name, tbl.name, col.column_id`,
+    [],
+    source.auth as SqlExplicitAuth | undefined,
   );
   const map: SchemaMap = {};
   for (const r of recordset) {
