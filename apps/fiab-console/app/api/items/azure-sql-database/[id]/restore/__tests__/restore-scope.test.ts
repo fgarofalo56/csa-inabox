@@ -54,7 +54,7 @@ vi.mock('@/lib/azure/azure-sql-client', () => ({
   getRestoreOperationStatus: (...a: any[]) => statusMock(...(a as [])),
   AzureSqlError,
 }));
-vi.mock('@/lib/azure/sql-restore-model', () => ({ validateRestoreRequest: () => ({ ok: true }) }));
+vi.mock('@/lib/azure/sql-restore-model', async () => ({ ...(await vi.importActual<any>('@/lib/azure/sql-restore-model')), validateRestoreRequest: () => ({ ok: true }) }));
 
 const PARAMS = { params: Promise.resolve({ id: 'item1' }) } as any;
 const BASE = 'http://localhost/api/items/azure-sql-database/item1/restore';

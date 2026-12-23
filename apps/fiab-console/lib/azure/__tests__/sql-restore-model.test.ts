@@ -5,6 +5,7 @@ import {
   normalizeRestoreStatus,
   SQL_DB_NAME_MAX,
   type RestorableWindow,
+  restoreTargetNameError,
 } from '../sql-restore-model';
 
 const window: RestorableWindow = {
@@ -115,5 +116,16 @@ describe('normalizeRestoreStatus', () => {
   it('maps unknown to Unknown', () => {
     expect(normalizeRestoreStatus('whatever')).toBe('Unknown');
     expect(normalizeRestoreStatus(undefined)).toBe('Unknown');
+  });
+});
+
+describe('restoreTargetNameError', () => {
+  // Each name is refused by a rule that also catches hyphens.
+  it.each(['db-copy', 'sales_2026-08-15'])('accepts %s', (name) => {
+    expect(restoreTargetNameError(name)).toBe('');
+  });
+  // Each name is accepted by a rule that misses that character.
+  it.each(['a\u0000b', 'a\u001fb', 'a/b', 'a\\b', 'a|b', 'a b', '.', '..', 'a.', ''])('refuses %j', (name) => {
+    expect(restoreTargetNameError(name)).not.toBe('');
   });
 });

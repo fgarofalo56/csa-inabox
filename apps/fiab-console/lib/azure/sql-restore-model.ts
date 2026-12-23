@@ -29,10 +29,10 @@ export interface RestorableWindow {
 
 /** Azure SQL database name rules (Microsoft.Sql/servers/databases). */
 export const SQL_DB_NAME_MAX = 128;
-// Disallowed: control chars, and the set SQL Database rejects in a db name
+// Disallowed: control chars, spaces, and the set SQL Database rejects in a db name
 // (<>*%&:\/? plus trailing period/space). Keep this conservative — ARM will
 // reject anything looser, but we give a precise message up front.
-const INVALID_DB_NAME_CHARS = /[<>*%&:\/?"| -]/;
+const INVALID_DB_NAME_CHARS = /[<>*%&:\/?"|\x00-\x20]/;
 
 export interface RestoreValidationInput {
   /** The restorable window from ARM (undefined until loaded). */
@@ -65,7 +65,7 @@ export function restoreTargetNameError(targetDatabase: string): string {
   if (!target) return 'Enter a name for the restored database.';
   if (target.length > SQL_DB_NAME_MAX) return `Database name must be ${SQL_DB_NAME_MAX} characters or fewer.`;
   if (INVALID_DB_NAME_CHARS.test(target) || target.includes('\\')) {
-    return 'Database name contains characters Azure SQL does not allow (< > * % & : \\ / ? " |).';
+    return 'Database name cannot contain spaces, control characters or any of (< > * % & : \\ / ? " |).';
   }
   // Also refuses `.` and `..`, which a URL path resolves instead of naming.
   return /[ .]$/.test(target) ? 'Database name cannot end with a space or period.' : '';
