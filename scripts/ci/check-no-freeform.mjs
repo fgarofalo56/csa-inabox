@@ -2008,6 +2008,13 @@ const META = {
  * PR may modify a baselined file WITHOUT fixing its sites.
  */
 export const TOUCH_EXEMPT = new Map([
+  // foundry-playground.tsx: touched only to say how many indexes the grounding
+  // picker leaves out for lack of approval. Its one site is the On-Your-Data
+  // API key (a password box), an alternative to the managed-identity default.
+  [
+    'apps/fiab-console/lib/editors/foundry-playground.tsx',
+    'added the unapproved-index count to the grounding picker; the one site is the optional AI Search API key, unchanged here',
+  ],
   // GHSA-v8r7-c2p5-mjf2 — the SQL panels (scale / restore / replication / share
   // / Entra-admin) now derive their ARM target from the item's bound connection,
   // so the editor must persist the server+database selection ON CHANGE rather

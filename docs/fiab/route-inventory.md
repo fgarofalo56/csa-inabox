@@ -13,14 +13,14 @@ verdict is DERIVED, not name-matched — see "How the owner column is decided".
 
 | Metric | Count |
 | --- | ---: |
-| Total routes | 1751 |
+| Total routes | 1753 |
 | Public (no session) | 61 |
-| Session-only | 584 |
+| Session-only | 585 |
 | Owner-scoped | 702 |
-| Admin | 404 |
+| Admin | 405 |
 | Unknown (generator fails) | 0 |
-| Gated (backend config) | 507 |
-| Areas | 122 |
+| Gated (backend config) | 508 |
+| Areas | 123 |
 
 **Auth scope** — `public`: no session check; `session-only`: signed-in but
 no per-resource authz; `owner-scoped`: the route reaches an owner/workspace-ACL
@@ -368,6 +368,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `admin/scaling/foundry-compute/route.ts` | GET POST | admin |  | AML, ARM, Cosmos, Microsoft Graph |
 | `admin/scaling/synapse-dwu/route.ts` | GET POST | admin | ● | ARM, Cosmos, Microsoft Graph, Resource Graph, Synapse |
 | `admin/scaling/utilization/route.ts` | GET | admin | ● | ADX, AI Search, APIM, ARM, Container Apps, Cosmos, Microsoft Graph, Synapse |
+| `admin/search-indexes/route.ts` | GET POST | admin | ● | AI Search, Azure Monitor, Cosmos |
 | `admin/secret-health/route.ts` | GET | admin |  | Cosmos, Key Vault, Microsoft Graph |
 | `admin/security/dlp/alerts/route.ts` | GET | admin |  | Microsoft Graph, Purview |
 | `admin/security/dlp/manage/route.ts` | GET POST PATCH DELETE | admin |  | ADLS, ARM, Cosmos, Microsoft Graph, Purview |
@@ -2254,6 +2255,12 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | Route | Methods | Auth scope | Gated | Backends |
 | --- | --- | --- | :---: | --- |
 | `search/items/route.ts` | POST | session-only |  | AI Search, Cosmos |
+
+## search-indexes
+
+| Route | Methods | Auth scope | Gated | Backends |
+| --- | --- | --- | :---: | --- |
+| `search-indexes/status/route.ts` | GET | session-only |  | AI Search, Cosmos |
 
 ## semantic-model
 

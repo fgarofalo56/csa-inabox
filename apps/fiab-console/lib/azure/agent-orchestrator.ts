@@ -20,6 +20,7 @@
 import {
   chatGrounded, type DataAgentConfig, type DataAgentAnswer, type DataAgentTool, type ChatTurn,
 } from './data-agent-client';
+import { withSourceNotices } from './data-agent-notices';
 
 /** A resolved sub-agent ready to run (config already loaded from its item). */
 export interface SubAgentRuntime {
@@ -73,6 +74,7 @@ export async function orchestrate(
       findings.push(`### ${sa.name}${sa.role ? ` (${sa.role})` : ''}\n${ans}`);
       delegateTools.push({
         source: sa.name, type: 'connected-agent', action: 'delegate', query: clip(ans),
+        notice: r.value.tools?.map((t) => t.notice).filter(Boolean).join(' ') || undefined,
       });
     } else {
       const msg = (r.reason as any)?.message || String(r.reason);
@@ -104,8 +106,8 @@ export async function orchestrate(
     instructions: synthInstructions,
   };
   const synth = await chatGrounded(synthCfg, history, question, ctx);
-  return {
+  return withSourceNotices({
     ...synth,
     tools: [...(synth.tools || []), ...delegateTools],
-  };
+  });
 }

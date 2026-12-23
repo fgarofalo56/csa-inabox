@@ -55,6 +55,13 @@ vi.mock('@/lib/azure/lakehouse-abfss', () => ({
   lakehouseStorageWithheldFields: () => null,
 }));
 
+vi.mock('@/lib/azure/search-index-approvals-store', async (orig) => ({
+  ...(await orig<any>()),
+  // Report only, nothing approved: the state of a deployment before Enforce.
+  readApprovalList: async () => ({ enforced: false, approved: [] }),
+  recordIndexUse: async () => undefined,
+}));
+
 import { getSession } from '@/lib/auth/session';
 import { deriveArtifactNames, uncutArtifactNames } from '@/lib/azure/index-my-data';
 import { isIndexOfOwnSource, resolveIndexPlan } from '@/lib/azure/index-my-data-plan';

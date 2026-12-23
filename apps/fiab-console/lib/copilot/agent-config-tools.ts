@@ -22,8 +22,8 @@ import { aoaiChat } from '../azure/aoai-chat-client';
 import { NoAoaiDeploymentError } from '../azure/copilot-orchestrator';
 import { executeQuery as synapseExecute, dedicatedTarget, serverlessTarget } from '../azure/synapse-sql-client';
 import { listTableDetails, listTables, listFunctions, getTableSchema, kustoConfigGate, defaultDatabase, clusterUri } from '../azure/kusto-client';
-import { getIndex, searchConfigGate } from '../azure/search-index-client';
-import { isLoomInternalIndex, LOOM_INTERNAL_INDEX_REFUSAL } from '../azure/loom-internal-indexes';
+import { searchConfigGate } from '../azure/search-index-client';
+import { checkSearchIndex } from '../azure/search-index-gate';
 import { AGENT_CONFIG_COPILOT } from '../azure/copilot-personas';
 import { mergeSuggestionIntoSources } from '../editors/_da-config-merge';
 import type { DataAgentSource } from '../azure/data-agent-client';
@@ -166,11 +166,11 @@ async function kqlSchema(src: DataAgentSource, sel: string[] | null): Promise<Sc
 async function searchSchema(src: DataAgentSource): Promise<SchemaResult> {
   const gate = searchConfigGate();
   if (gate) return { schemaText: '', gate: `AI Search not configured: set ${gate.missing}.` };
-  const index = src.name || (src.tables ? src.tables.split(',')[0].trim() : '');
-  if (!index) return { schemaText: '', gate: 'No AI Search index name on this source.' };
-  if (isLoomInternalIndex(index)) return { schemaText: '', gate: LOOM_INTERNAL_INDEX_REFUSAL };
-  const def: any = await getIndex(index);
-  if (!def) return { schemaText: '', gate: `AI Search index "${index}" not found.` };
+  const named = src.name || (src.tables ? src.tables.split(',')[0].trim() : '');
+  if (!named) return { schemaText: '', gate: 'No AI Search index name on this source.' };
+  const check = await checkSearchIndex({ name: named, via: 'agent-schema' });
+  if (!check.ok) return { schemaText: '', gate: check.message };
+  const { index, definition: def } = check;
   const fields: any[] = Array.isArray(def.fields) ? def.fields : [];
   if (!fields.length) return { schemaText: '', gate: `AI Search index "${index}" has no fields.` };
   const lines = [`Source: AI Search index "${index}" (search query string)`];
@@ -283,11 +283,11 @@ async function kqlObjects(src: DataAgentSource): Promise<SourceObjectsResult> {
 async function searchObjects(src: DataAgentSource): Promise<SourceObjectsResult> {
   const gate = searchConfigGate();
   if (gate) return { objects: [], gate: `AI Search not configured: set ${gate.missing}.` };
-  const index = src.name || (src.tables ? src.tables.split(',')[0].trim() : '');
-  if (!index) return { objects: [], gate: 'No AI Search index name on this source.' };
-  if (isLoomInternalIndex(index)) return { objects: [], gate: LOOM_INTERNAL_INDEX_REFUSAL };
-  const def: any = await getIndex(index); // real getIndex
-  if (!def) return { objects: [], gate: `AI Search index "${index}" not found.` };
+  const named = src.name || (src.tables ? src.tables.split(',')[0].trim() : '');
+  if (!named) return { objects: [], gate: 'No AI Search index name on this source.' };
+  const check = await checkSearchIndex({ name: named, via: 'agent-objects' });
+  if (!check.ok) return { objects: [], gate: check.message };
+  const { index, definition: def } = check; // the real definition
   const fields: any[] = Array.isArray(def.fields) ? def.fields : [];
   if (!fields.length) return { objects: [], gate: `AI Search index "${index}" has no fields.` };
   return { objects: fields.map((f) => ({ name: String(f.name), kind: 'field' as const })).filter((o) => o.name) };
