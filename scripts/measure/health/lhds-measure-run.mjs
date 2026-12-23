@@ -22,7 +22,7 @@ import {
   refreshCpToken, refresherName, renderBlobListScript, resolvePublicBase, stowBody, us,
 } from './lhds-dicom-probe-run.mjs';
 import {
-  Q3_LEVELS, Q6_SIZES, QUESTION_IDS, compareBlobAndRow, decideQ1, decideQ2, decideQ3, decideQ4, decideQ5, decideQ6, decideQ7, overallMeasureCode, parseMeasureLogs, q6Stats, scrubText,
+  Q3_LEVELS, Q6_REJECTS, Q6_SIZES, QUESTION_IDS, headline, pickRejectCodes, q6RejectStats, compareBlobAndRow, decideQ1, decideQ2, decideQ3, decideQ4, decideQ5, decideQ6, decideQ7, overallMeasureCode, parseMeasureLogs, q6Stats, scrubText,
   unknownResult, valuesOf, writeResults,
 } from './lhds-measure-lib.mjs';
 import { q1DropSql, q1ReportSql, q1SetupSql, q6DropSql, q6ReportSql, q6RoleDdlSql, q6RoleSql, q6SetupSql, q7Sql } from './lhds-measure-sql.mjs';
@@ -38,7 +38,8 @@ export const Q3_WAIT_MS = 300_000;
 /** A load chunk stops after this many seconds: the tenant token lives ~300 s and an invoke needs ~30 s to start. */
 export const Q6_CHUNK_S = 150;
 export const Q6_CHUNK_MAX = 400;
-const DEFAULT_REJECT = '113001%5EDCM';
+/** Position inside the 100-instance cell of the first study Q6 rejects (past the 10 the blob-timing check reads). */
+const Q6_REJECT_FROM = 50;
 const ACTION_RE = /^[a-z0-9]{2,12}$/;
 const ENV_KEY = /^[A-Z][A-Z0-9_]{0,30}$/;
 /** No single quote, backslash, newline, dollar or backtick: env.sh is sourced by sh and every value is single-quoted. */
@@ -102,7 +103,7 @@ const rejectCodeFrom = (e) => (e && CODE_PART.test(String(e.codeValue ?? '')) &&
 export function parseRejectCodes(body) {
   let j; try { j = JSON.parse(String(body ?? '')); } catch { return []; }
   const arr = Array.isArray(j) ? j : Array.isArray(j?.rejectionNotes) ? j.rejectionNotes : [];
-  return [...new Set(arr.map(rejectCodeFrom).filter(Boolean))].slice(0, 6);
+  return [...new Set(arr.map(rejectCodeFrom).filter(Boolean))].slice(0, 32);
 }
 
 async function az(deps, args, secrets = []) {
@@ -157,7 +158,7 @@ export async function phaseMeasure(c, deps = {}) {
   const year = new Date(now()).getUTCFullYear();
   const date = new Date(now()).toISOString().slice(0, 10).replace(/-/g, '');
   const tomorrow = new Date(now() + 86_400_000).toISOString().slice(0, 10);
-  let publicBase; let pg = { ok: false, note: 'not resolved' }; let rejectCodes; let rejectList = { status: undefined, codes: [] };
+  let publicBase; let pg = { ok: false, note: 'not resolved' }; let picked; let rejectList = { status: undefined, codes: [] };
   const budgetMs = c.measureBudgetMin * 60_000;
   const tpl = { t1: measureTemplate({ date }), ta: measureTemplate({ date, patientId: 'SYN-PA', issuer: 'LOOMFAC-A', institution: 'LOOM FACILITY A' }), tb: measureTemplate({ date, patientId: 'SYN-PB', issuer: 'LOOMFAC-B', institution: 'LOOM FACILITY B' }) };
   const sqlFiles = { 'q1_setup.sql': q1SetupSql(), 'q1_report.sql': q1ReportSql(), 'q1_drop.sql': q1DropSql(), 'q6_setup.sql': q6SetupSql(), 'q6_role.sql': q6RoleSql(), 'q6_roleddl.sql': q6RoleDdlSql(), 'q6_drop.sql': q6DropSql(), 'q7.sql': q7Sql() };
@@ -174,7 +175,7 @@ export async function phaseMeasure(c, deps = {}) {
     if (!t.ok) return { ok: false, note: 'the minted tenant token is not what the measurement needs' };
     const env = {
       T: c.a, ARC: archiveName(c.a), GW: gatewayBase(c.a), NS: NAMESPACE, AET: ARCHIVE_AET, SEL: archivePodSelector(c.a), REF: refresherName(c.a), PFX: SOP_PREFIX, CT: STOW_CONTENT_TYPE,
-      BASE: String(base), YEAR: String(year), CODE_REJECT: rejectCodes?.[0] ?? DEFAULT_REJECT, TOMORROW: tomorrow, DEMO_DB: demoDb,
+      BASE: String(base), YEAR: String(year), CODE_REJECT: picked?.primary ?? 'none', CODE_COMPARE: picked?.compare ?? '', TOMORROW: tomorrow, DEMO_DB: demoDb,
       NOPG: pg.ok ? '0' : '1', PGHOSTV: pg.ok ? pg.host : 'none', PGADMIN: pg.ok ? pg.admin : 'none', PGIMG: pg.ok ? pg.image : 'none', PGSCOPE_ENC: encodeURIComponent(PG_SCOPE), ...extra,
     };
     const put = (name, data) => { writeFileSync(join(dir, name), data, { mode: 0o600 }); };
@@ -197,23 +198,25 @@ export async function phaseMeasure(c, deps = {}) {
 
   // ---- the questions ----------------------------------------------------------------------------------------------------------------------
   async function listRejects() {
-    if (rejectCodes) return;
+    if (picked) return;
     const r = await invoke('q2list');
     const f = r.ok ? (r.parsed.facts.q2 ?? {}) : {};
     rejectList = { status: f.list_status, codes: f.list_status === '200' ? parseRejectCodes(f.list_body) : [], note: r.ok ? '' : r.note };
-    rejectCodes = rejectList.codes.length ? rejectList.codes : [DEFAULT_REJECT];
-    say(`reject codes: list status ${rejectList.status ?? 'not read'}, ${rejectList.codes.length} code(s) parsed; ${rejectList.codes.length ? '' : `Q1/Q3 use the default ${DEFAULT_REJECT}`}`);
+    picked = pickRejectCodes(rejectList);
+    say(`reject codes: list status ${rejectList.status ?? 'not read'}, ${rejectList.codes.length} code(s) parsed; ${picked.primary ? `Q1/Q3/Q6 use 113039^DCM${picked.compare ? ', 113038^DCM beside it' : ''}` : picked.reason}`);
   }
   const runners = {
     async q1() {
       const bad = needPg('q1'); if (bad) return bad;
       await listRejects();
+      if (!picked.primary) return unknownResult('q1', picked.reason);
       const r = await invoke('q1'); const e = need('q1', r) ?? refused('q1', r.parsed); if (e) return e;
       return decideQ1(r.parsed.facts.q1 ?? {});
     },
     async q2() {
       await listRejects();
-      const codes = rejectList.codes;
+      // at most 6 codes are walked; 113039 and 113038 are always among them when listed
+      const codes = rejectList.codes.length <= 6 ? rejectList.codes : [...new Set([picked.primary, picked.compare, ...rejectList.codes].filter(Boolean))].slice(0, 6);
       if (!codes.length) return decideQ2({ list_status: rejectList.status }, { codes: [] });
       const r = await invoke('q2', { CODES: codes.join(' ') }); const e = need('q2', r) ?? refused('q2', r.parsed); if (e) return e;
       const f = { ...(r.parsed.facts.q2 ?? {}) };
@@ -223,6 +226,7 @@ export async function phaseMeasure(c, deps = {}) {
     },
     async q3() {
       await listRejects();
+      if (!picked.primary) return unknownResult('q3', picked.reason);
       const a = await invoke('q3a'); const e = need('q3', a) ?? refused('q3', a.parsed); if (e) return e;
       const t0 = a.parsed.blob;
       say(`Q3: waiting ${Math.round((deps.q3WaitMs ?? Q3_WAIT_MS) / 1000)} s for the +5 min listing`);
@@ -234,7 +238,7 @@ export async function phaseMeasure(c, deps = {}) {
       const blobs = {};
       Object.keys(Q3_LEVELS).forEach((lvl, n) => { const k = 2000 + (n + 1) * 10; blobs[lvl] = { t0: count(t0, k), t5: count(t5, k), hard: segHard === undefined ? undefined : count(th, k) }; });
       const storage = { versioning: storageFacts.versioning, deleteRetention: storageFacts.deleteRetention };
-      return decideQ3({ ...(a.parsed.facts.q3 ?? {}), ...(b.parsed.facts.q3 ?? {}) }, { blobs, storage, codeSource: rejectList.codes.length ? 'from GET reject' : `default ${DEFAULT_REJECT}` });
+      return decideQ3({ ...(a.parsed.facts.q3 ?? {}), ...(b.parsed.facts.q3 ?? {}) }, { blobs, storage });
     },
     async q4() {
       const tok = await az(deps, ['account', 'get-access-token', '--resource', STORAGE_RESOURCE, '--query', 'accessToken', '-o', 'tsv']);
@@ -275,10 +279,27 @@ export async function phaseMeasure(c, deps = {}) {
         times[mode][size] = ts; done[mode][size] = d; fail[mode][size] = fl; unauth[mode][size] = ua;
         say(`Q6 ${mode}/${size}: ${d} attempted, ${fl} failed, ${ts.length} timed`);
       };
+      await listRejects();
+      const rejTimes = { nt: [], tr: [] }; const rejOk = { nt: 0, tr: 0 }; const rejFail = { nt: 0, tr: 0 }; let rejReason = picked.primary ? '' : picked.reason;
+      // rejects of studies the 100 cell stored, so no extra STOW enters the outbox counts
+      const runRejects = async (mode) => {
+        if (!picked.primary) return;
+        const first = (mode === 'tr' ? 2000 : 0) + 10 + Q6_REJECT_FROM;
+        if ((done[mode][100] ?? 0) < Q6_REJECT_FROM + Q6_REJECTS) { rejReason = `the ${mode}/100 cell stored ${done[mode][100] ?? 0} studies, too few to reject ${Q6_REJECTS}`; return; }
+        const r = await invoke('q6rej', { MODE: mode, N: String(Q6_REJECTS), FIRST: String(first) });
+        if (!r.ok) { rejReason = `the ${mode} reject step failed: ${redact(r.note, 200)}`; say(`Q6 ${rejReason}`); return; }
+        const q = r.parsed.facts.q6 ?? {};
+        for (const v of valuesOf(r.parsed, 'q6', `rejtimes_${mode}`)) rejTimes[mode].push(...parseTimes(v));
+        rejOk[mode] = Number(q[`rej_ok_${mode}`] ?? 0); rejFail[mode] = Number(q[`rej_fail_${mode}`] ?? 0);
+        if (q[`rej_err_${mode}`]) rejReason = `the ${mode} reject step could not reach the archive: ${q[`rej_err_${mode}`]}`;
+        say(`Q6 rejects ${mode}: ${rejOk[mode]} ok, ${rejFail[mode]} failed${q[`rej_status_${mode}`] ? ` (last status ${q[`rej_status_${mode}`]})` : ''}`);
+      };
       for (const s of Q6_SIZES) await runCell('nt', s);
+      await runRejects('nt');
       merge(await invoke('q6setup'));
       merge(await invoke('q6role'));
       for (const s of Q6_SIZES) await runCell('tr', s);
+      await runRejects('tr');
       merge(await invoke('q6conc'));
       const first10 = muid('1', base, 12010).slice(0, -1);
       const rep = merge(await invoke('q6report', {}, { sqlExtra: { 'q6_report.sql': q6ReportSql(`${first10}%`) }, blobMeta: true, blobPrefix: `${c.a}/${year}/${muid('2', base, 12010).slice(0, -1)}` }));
@@ -289,7 +310,8 @@ export async function phaseMeasure(c, deps = {}) {
       const conc = Number(f.conc_ok ?? 0);
       const stowsOkTrigger = Q6_SIZES.reduce((n, s) => n + (done.tr[s] ?? 0) - (fail.tr[s] ?? 0), 0) + (Number.isFinite(conc) ? conc : 0);
       const portsParsed = ports.ok ? ports.parsed.facts.q6 ?? {} : {};
-      return decideQ6(f, { stats, stowsOkTrigger, blobCommit, ports: { svc: portsParsed.svc_ports, np: portsParsed.np_ingress_ports, hl7: /(^|,)hl7:/.test(portsParsed.svc_ports ?? '') } });
+      const rejects = picked.primary ? q6RejectStats(rejTimes, rejOk, rejFail) : undefined;
+      return decideQ6(f, { stats, stowsOkTrigger, rejects, rejectsReason: rejReason, blobCommit, ports: { svc: portsParsed.svc_ports, np: portsParsed.np_ingress_ports, hl7: /(^|,)hl7:/.test(portsParsed.svc_ports ?? '') } });
     },
     async q7() {
       const f = {};
@@ -352,9 +374,10 @@ export async function phaseMeasure(c, deps = {}) {
     }
     // Results are written even when the run aborted: every selected question that did not run says so.
     const finished = selected.map((q) => results.get(q) ?? unknownResult(q, `the session aborted before this question ran: ${abort || 'not started'}`));
-    try { writeResults(resultsDir, finished, { boundary: 'Commercial', stamp: c.stamp, mode: 'measure', startedAt, finishedAt: new Date(now()).toISOString(), tenants: [c.a, c.b], q6BudgetMin: c.measureBudgetMin }); } catch (e) { say(`could not write the result files: ${redact(e?.message, 200)}`); if (code === 0) code = 1; }
+    try { writeResults(resultsDir, finished, { boundary: 'Commercial', stamp: c.stamp, mode: 'measure', startedAt, finishedAt: new Date(now()).toISOString(), tenants: [c.a, c.b], q6BudgetMin: c.measureBudgetMin, failed: code !== 0 }); } catch (e) { say(`could not write the result files: ${redact(e?.message, 200)}`); if (code === 0) code = 1; }
+    say(headline(finished, code !== 0));
     if (code === 0) code = overallMeasureCode(finished);
   }
-  say(`VERDICT ${code === 0 ? 'ALL ANSWERED' : code === 2 ? 'MEASURED WITH UNKNOWN/PARTIAL/NEEDS_OPERATOR ITEMS (see the per-question files)' : 'RUN FAILED (see lines above)'}`);
+  say(`VERDICT ${code === 0 ? 'ALL ANSWERED' : code === 2 ? 'MEASURED, SOME QUESTIONS PARTIAL OR UNMEASURED (not a defect; see the per-question files)' : 'RUN FAILED (see lines above)'}`);
   return code;
 }

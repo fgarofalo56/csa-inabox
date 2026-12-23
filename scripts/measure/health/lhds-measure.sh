@@ -39,6 +39,8 @@ stow() { # <template> <studyK> <seriesK> <sopK>
   req POST "$GW/studies" 'application/dicom+json' "$TMP.body"
 }
 cnt() { awk -v p="$1" '{ n += gsub(p, "") } END { print n + 0 }' "$TMP.b"; }
+# Rows of an instance QIDO answer that are Key Object Selection documents (the class of a rejection note).
+kos() { cnt '"1[.]2[.]840[.]10008[.]5[.]1[.]4[.]1[.]1[.]88[.]59"'; }
 # flat <file>: one line, a safe charset, at most 3000 chars (evidence only)
 flat() { head -c 3000 "$1" | tr '\r\n' '  ' | tr -c 'A-Za-z0-9 _.,:/=+@()|<>{}[]"-' '_'; }
 
@@ -57,8 +59,10 @@ pf_start() {
 }
 areq() { # <METHOD> <path>
   : > "$TMP.b"
-  o=$(curl -sS --max-time 60 -o "$TMP.b" -w '%{http_code}' -X "$1" -H 'Content-Length: 0' "http://127.0.0.1:18080$2" 2>/dev/null) || o=000
-  case "$o" in [0-9][0-9][0-9]) CODE=$o ;; *) CODE=000 ;; esac
+  o=$(curl -sS --max-time 60 -o "$TMP.b" -w '%{http_code} %{time_total}' -X "$1" -H 'Content-Length: 0' "http://127.0.0.1:18080$2" 2>/dev/null) || o='000 0'
+  CODE=${o%% *}; SECS=${o#* }
+  case "$CODE" in [0-9][0-9][0-9]) ;; *) CODE=000 ;; esac
+  MS=$(awk -v s="$SECS" 'BEGIN { printf "%d", s * 1000 + 0.5 }')
 }
 
 # ---- one PostgreSQL step as a one-shot Job: pgq <admin|tenant> <db> <name> <sqlfile> ----------------------------------------------
@@ -152,6 +156,12 @@ case "$act" in
     areq POST "/dcm4chee-arc/aets/$AET/rs/studies/$(uid 2 110)/reject/$CODE_REJECT"; emit q1 act_exprej "$CODE"
     set_step expiry 6
     areq DELETE "/dcm4chee-arc/reject/$CODE_REJECT?rejectedBefore=$TOMORROW"; emit q1 act_expiry "$CODE"
+    if [ -n "${CODE_COMPARE:-}" ]; then
+      set_step cmpstow 7
+      stow t1 120 120 120; emit q1 act_cmpstow "$CODE"
+      set_step cmprej 8
+      areq POST "/dcm4chee-arc/aets/$AET/rs/studies/$(uid 2 120)/reject/$CODE_COMPARE"; emit q1 act_cmprej "$CODE"
+    fi
     sleep 3
     pgq admin "$DB" q1report q1_report.sql; pgq_note q1 report
     pgq admin "$DB" q1drop q1_drop.sql; pgq_note q1 drop
@@ -180,24 +190,43 @@ case "$act" in
     blobs
     ;;
 
-  q3a)  # three studies (2 series, 3 instances each); reject one level in each; QIDO instance counts; blob listing at +0
+  q3a)  # three studies (2 series, 3 instances each); reject one level in each; QIDO instance, SOP class and KOS counts; blob listing at +0
     need_synth
     pf_start || { emit q3 act_archive_rest port_forward_failed; exit 0; }
+    # stow3 <k>: 3 instances in 2 series of one study; OK3=1 only when all three were accepted
+    stow3() {
+      OK3=1
+      stow t1 "$1" "$1" "$1"; [ "${CODE#2}" != "$CODE" ] || OK3=0
+      stow t1 "$1" "$1" "$(($1 + 1))"; [ "${CODE#2}" != "$CODE" ] || OK3=0
+      stow t1 "$1" "$(($1 + 2))" "$(($1 + 2))"; [ "${CODE#2}" != "$CODE" ] || OK3=0
+    }
+    # lvlpath <level> <k>
+    lvlpath() {
+      case "$1" in
+        instance) echo "/studies/$(uid 2 "$2")/series/$(uid 3 "$2")/instances/$(uid 1 "$2")" ;;
+        series) echo "/studies/$(uid 2 "$2")/series/$(uid 3 "$2")" ;;
+        study) echo "/studies/$(uid 2 "$2")" ;;
+      esac
+    }
+    # count3 <key prefix> <k> <before|after>: instance rows, rows that carry a SOP class (the control for the KOS count), KOS rows
+    count3() {
+      req GET "$GW/studies/$(uid 2 "$2")/instances" 'application/dicom+json'
+      emit q3 "$1inst_$3" "$(cnt '"00080018"')"; emit q3 "$1cuid_$3" "$(cnt '"00080016"')"; emit q3 "$1kos_$3" "$(kos)"
+    }
     n=0
     for lvl in instance series study; do
-      n=$((n + 1)); k=$((2000 + n * 10)); ok=1
-      stow t1 "$k" "$k" "$k"; [ "${CODE#2}" != "$CODE" ] || ok=0
-      stow t1 "$k" "$k" "$((k + 1))"; [ "${CODE#2}" != "$CODE" ] || ok=0
-      stow t1 "$k" "$((k + 2))" "$((k + 2))"; [ "${CODE#2}" != "$CODE" ] || ok=0
-      emit q3 "lvl_${lvl}_stow_ok" "$ok"
-      req GET "$GW/studies/$(uid 2 "$k")/instances" 'application/dicom+json'; emit q3 "lvl_${lvl}_inst_before" "$(cnt '"00080018"')"
-      case "$lvl" in
-        instance) p="/studies/$(uid 2 "$k")/series/$(uid 3 "$k")/instances/$(uid 1 "$k")" ;;
-        series) p="/studies/$(uid 2 "$k")/series/$(uid 3 "$k")" ;;
-        study) p="/studies/$(uid 2 "$k")" ;;
-      esac
-      areq POST "/dcm4chee-arc/aets/$AET/rs${p}/reject/$CODE_REJECT"; emit q3 "lvl_${lvl}_reject" "$CODE"
-      req GET "$GW/studies/$(uid 2 "$k")/instances" 'application/dicom+json'; emit q3 "lvl_${lvl}_inst_after" "$(cnt '"00080018"')"
+      n=$((n + 1)); k=$((2000 + n * 10))
+      stow3 "$k"; emit q3 "lvl_${lvl}_stow_ok" "$OK3"
+      count3 "lvl_${lvl}_" "$k" before
+      areq POST "/dcm4chee-arc/aets/$AET/rs$(lvlpath "$lvl" "$k")/reject/$CODE_REJECT"; emit q3 "lvl_${lvl}_reject" "$CODE"
+      count3 "lvl_${lvl}_" "$k" after
+      if [ -n "${CODE_COMPARE:-}" ]; then
+        c=$((2100 + n * 10))
+        stow3 "$c"; emit q3 "cmp_${lvl}_stow_ok" "$OK3"
+        count3 "cmp_${lvl}_" "$c" before
+        areq POST "/dcm4chee-arc/aets/$AET/rs$(lvlpath "$lvl" "$c")/reject/$CODE_COMPARE"; emit q3 "cmp_${lvl}_reject" "$CODE"
+        count3 "cmp_${lvl}_" "$c" after
+      fi
     done
     blobs
     ;;
@@ -211,6 +240,8 @@ case "$act" in
     for lvl in instance series study; do
       n=$((n + 1)); k=$((2000 + n * 10))
       areq DELETE "/dcm4chee-arc/aets/$AET/rs/studies/$(uid 2 "$k")"; emit q3 "lvl_${lvl}_hard" "$CODE"
+      # a refusal: carry the reason the archive gives (the runner scrubs it before anything is written)
+      case "$CODE" in 2??) ;; *) emit q3 "lvl_${lvl}_hard_body" "$(head -c 400 "$TMP.b" | tr '\r\n' '  ' | tr -c 'A-Za-z0-9 _.,:/=+@()|<>{}[]"-' '_')" ;; esac
       req GET "$GW/studies/$(uid 2 "$k")/instances" 'application/dicom+json'; emit q3 "lvl_${lvl}_inst_hard" "$(cnt '"00080018"')"
     done
     sleep 5
@@ -246,15 +277,20 @@ case "$act" in
     emit q4 archive_status_after_rehydrate "$(tier_of x-ms-archive-status)"
     ;;
 
-  q5)  # two studies, different Issuer of Patient ID; QIDO filters
+  q5)  # two studies, different Issuer of Patient ID; QIDO filters. Other questions leave studies in this tenant, so each answer says which of the two it holds.
     need_synth
     stow ta 4000 4000 4000; emit q5 stow_a "$CODE"
     stow tb 4010 4010 4010; emit q5 stow_b "$CODE"
-    req GET "$GW/studies" 'application/dicom+json'; emit q5 qido_all "$(cnt '"0020000D"')"
-    req GET "$GW/studies?IssuerOfPatientID=$ISS_A" 'application/dicom+json'; emit q5 qido_issuer_a "$(cnt '"0020000D"')"; emit q5 qido_issuer_a_status "$CODE"
-    req GET "$GW/studies?IssuerOfPatientID=$ISS_B" 'application/dicom+json'; emit q5 qido_issuer_b "$(cnt '"0020000D"')"
-    req GET "$GW/studies?IssuerOfPatientID=NOSUCHFACILITY" 'application/dicom+json'; emit q5 qido_issuer_none "$(cnt '"0020000D"')"
-    req GET "$GW/studies?PatientID=$PID_A&IssuerOfPatientID=$ISS_B" 'application/dicom+json'; emit q5 qido_cross "$(cnt '"0020000D"')"
+    # q5get <key> <query>: study rows, and whether study A / study B is among them
+    q5get() {
+      req GET "$GW/studies$2" 'application/dicom+json'
+      emit q5 "$1" "$(cnt '"0020000D"')"; emit q5 "$1_has_a" "$(cnt "\"$(uid 2 4000)\"")"; emit q5 "$1_has_b" "$(cnt "\"$(uid 2 4010)\"")"; emit q5 "$1_status" "$CODE"
+    }
+    q5get qido_all '?limit=1000'
+    q5get qido_issuer_a "?IssuerOfPatientID=$ISS_A"
+    q5get qido_issuer_b "?IssuerOfPatientID=$ISS_B"
+    q5get qido_issuer_none '?IssuerOfPatientID=NOSUCHFACILITY'
+    q5get qido_cross "?PatientID=$PID_A&IssuerOfPatientID=$ISS_B"
     req GET "$GW/studies?StudyInstanceUID=$(uid 2 4000)" 'application/dicom+json'; emit q5 issuer_echo_a "$(cnt "\"$ISS_A\"")"
     ;;
 
@@ -277,6 +313,18 @@ case "$act" in
     done
     [ -z "$line" ] || emit q6 "times_${MODE}_${SIZE}" "$line"
     emit q6 "done_${MODE}_${SIZE}" "$i"; emit q6 "fail_${MODE}_${SIZE}" "$fail"; emit q6 "unauth_${MODE}_${SIZE}" "$ua"
+    ;;
+  q6rej)  # MODE nt|tr: reject N one-instance studies the 100 cell stored, keys FIRST..FIRST+N-1; timed per request, archive-direct
+    need_synth
+    pf_start || { emit q6 "rej_err_${MODE}" port_forward_failed; exit 0; }
+    i=0; ok=0; fail=0; line=''
+    while [ "$i" -lt "$N" ]; do
+      k=$((10000 + FIRST + i))
+      areq POST "/dcm4chee-arc/aets/$AET/rs/studies/$(uid 2 "$k")/reject/$CODE_REJECT"
+      case "$CODE" in 2??) ok=$((ok + 1)); line="$line$MS," ;; *) fail=$((fail + 1)); emit q6 "rej_status_${MODE}" "$CODE" ;; esac
+      i=$((i + 1))
+    done
+    emit q6 "rejtimes_${MODE}" "$line"; emit q6 "rej_ok_${MODE}" "$ok"; emit q6 "rej_fail_${MODE}" "$fail"
     ;;
   q6conc)  # 20 STOWs at once
     need_synth
