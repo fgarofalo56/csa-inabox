@@ -4746,6 +4746,32 @@ const CENSUS_VERDICTS = new Set(['NARROWS', 'ORG-WIDE', 'UNRESOLVED']);
 
 const ADMIN_SHAPE_UNSCOPED = new Map([
   [
+    'lib/azure/postgres-server-binding.ts:bindRefusal',
+    {
+      verdict: 'ORG-WIDE',
+      requires: ['access.canWrite', 'isTenantAdmin(', 'platformPostgresKind(', 'ownIds.some('],
+      why:
+        'ORG-WIDE (the admin branch only). The only caller, the lakebase-postgres PATCH route, runs ' +
+        '`authItem(id, { write: true })` (-> `resolveItemAccessByOid`, which carries the tenant ' +
+        'boundary) first and passes that resolved access in; a caller without write access is ' +
+        'refused before the admin test. `isTenantAdmin` decides which PostgreSQL server, a resource ' +
+        'of the deployment, may be bound to that item. No workspace or item document is read.',
+    },
+  ],
+  [
+    'lib/azure/postgres-server-binding.ts:copyRefusal',
+    {
+      verdict: 'ORG-WIDE',
+      requires: ['access.canWrite', 'isTenantAdmin(', 'platformPostgresKind('],
+      why:
+        'ORG-WIDE (the admin branch only). Both callers, the lakebase-postgres branches and replicas ' +
+        'POST routes, run `authItem(id, { write: true })` (-> `resolveItemAccessByOid`) first and ' +
+        'pass that resolved access in; a caller without write access is refused before the admin ' +
+        'test. `isTenantAdmin` only decides whether the deployment\'s own Lakebase server may be ' +
+        'copied. No workspace or item document is read.',
+    },
+  ],
+  [
     'lib/api-gateway/admin-gate.ts:planeCapabilityUsed',
     {
       verdict: 'ORG-WIDE',

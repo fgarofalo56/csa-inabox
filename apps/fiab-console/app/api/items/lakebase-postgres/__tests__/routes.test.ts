@@ -9,7 +9,7 @@ import { NextRequest } from 'next/server';
 const session = { claims: { oid: 'oid-1', tid: 'tid-1', groups: [] }, exp: Date.now() / 1000 + 3600 };
 vi.mock('@/lib/auth/session', () => ({ getSession: vi.fn(() => session) }));
 
-const item: any = { id: 'lb-1', workspaceId: 'ws-1', itemType: 'lakebase-postgres', displayName: 'LB', state: { lakebase: { server: { name: 'src', id: '/subscriptions/s/rg/src', fqdn: 'src.postgres.database.azure.com' }, database: 'lakebase' } } };
+const item: any = { id: 'lb-1', workspaceId: 'ws-1', itemType: 'lakebase-postgres', displayName: 'LB', state: { lakebase: { server: { name: 'src', id: '/subscriptions/s/resourceGroups/rg/providers/Microsoft.DBforPostgreSQL/flexibleServers/src', fqdn: 'src.postgres.database.azure.com' }, database: 'lakebase' } } };
 const access = { item, role: 'Owner', via: 'owner', canWrite: true };
 const mockAccess = vi.fn(async (..._a: any[]) => access as any);
 vi.mock('@/lib/auth/item-access', () => ({ resolveItemAccessByOid: (...a: any[]) => mockAccess(...a) }));
@@ -33,7 +33,7 @@ vi.mock('@/lib/azure/postgres-flex-client', async (orig) => {
     createBranch: (...a: any[]) => createBranchFn(...a),
     createReplica: (...a: any[]) => createReplicaFn(...a),
     listDatabases: vi.fn(async () => []),
-    getServer: vi.fn(async () => ({ name: 'src', id: '/subscriptions/s/rg/src', fqdn: 'src.postgres.database.azure.com', location: 'eastus' })),
+    getServer: vi.fn(async (ref: string) => (ref.endsWith('/src') ? { resourceGroup: 'rg', name: 'src', id: '/subscriptions/s/resourceGroups/rg/providers/Microsoft.DBforPostgreSQL/flexibleServers/src', fqdn: 'src.postgres.database.azure.com', location: 'eastus' } : Promise.reject(new actual.PostgresError('not found', 404)))),
     listServers: vi.fn(async () => []),
   };
 });
@@ -43,7 +43,7 @@ function post(url: string, body: unknown) {
 }
 const params = (id = 'lb-1') => ({ params: Promise.resolve({ id }) });
 
-beforeEach(() => { access.canWrite = true; item.state.lakebase.server = { name: 'src', id: '/subscriptions/s/rg/src', fqdn: 'src.postgres.database.azure.com' }; gateFn.mockReturnValue(null); vi.clearAllMocks(); gateFn.mockReturnValue(null); });
+beforeEach(() => { process.env.LOOM_SUBSCRIPTION_ID = 's'; access.canWrite = true; item.state.lakebase.server = { name: 'src', id: '/subscriptions/s/resourceGroups/rg/providers/Microsoft.DBforPostgreSQL/flexibleServers/src', fqdn: 'src.postgres.database.azure.com' }; gateFn.mockReturnValue(null); vi.clearAllMocks(); gateFn.mockReturnValue(null); });
 
 describe('query route', () => {
   it('503s an honest gate when the Entra query principal is unset', async () => {

@@ -21,6 +21,7 @@ import {
   PostgresError, type CreatePostgresSpec,
 } from '@/lib/azure/postgres-flex-client';
 import { saveLakebase } from '@/lib/lakebase/lakebase-store';
+import { assertNewPostgresServer } from '@/lib/azure/postgres-server-binding';
 import { authItem, isError } from '../_shared';
 
 export const runtime = 'nodejs';
@@ -53,7 +54,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
   const { id } = await props.params;
   const r = await authItem(id, { write: true });
   if (isError(r)) return r.error;
-  const { item } = r;
+  const { item, state } = r;
 
   let body: any;
   try { body = await req.json(); } catch { return apiError('Invalid JSON', 400, { code: 'bad_json' }); }
@@ -75,6 +76,8 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
   };
 
   try {
+    const owned = state.provisionedServerIds || [];
+    await assertNewPostgresServer(spec.name, spec.resourceGroup, owned);
     const result = await createServer(spec);
     if (!result.ok) return apiHonestError(result.error, result.status >= 400 && result.status < 600 ? result.status : 502);
     // Resolve the freshly-created server so the item binds to a concrete ref.
@@ -85,7 +88,11 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
     } catch {
       bound = { name: spec.name, id: result.id, fqdn: `${spec.name}.${process.env.LOOM_POSTGRES_HOST_SUFFIX || 'postgres.database.azure.com'}`, resourceGroup: spec.resourceGroup, location: spec.location };
     }
-    const updated = await saveLakebase(item, { server: bound, backend: 'postgres' });
+    const updated = await saveLakebase(item, {
+      server: bound,
+      backend: 'postgres',
+      provisionedServerIds: [result.id.split('?')[0], ...owned].slice(0, 50),
+    });
     return apiOk({ provisioned: result, config: (updated.state as any).lakebase }, { status: 202 });
   } catch (e) {
     if (e instanceof PostgresError) return apiHonestError(e.message, e.status >= 400 && e.status < 600 ? e.status : 502);

@@ -35,8 +35,9 @@
 import { NextResponse } from 'next/server';
 import { enforceRateLimit } from '@/lib/azure/rate-limiter';
 import {
-  getServer, executePostgresQuery, postgresQueryGate, PostgresError,
+  executePostgresQuery, postgresQueryGate, PostgresError,
 } from '@/lib/azure/postgres-flex-client';
+import { admitItemPostgresServer } from '@/lib/azure/postgres-server-binding';
 import { withBoundSqlServer } from '@/app/api/items/_lib/sql-server-scope';
 
 export const runtime = 'nodejs';
@@ -69,7 +70,7 @@ export const POST = withBoundSqlServer(
       // Resolve the real FQDN from ARM. `server` is the ITEM's bound, governed
       // reference — a bare name (resolved inside LOOM_SUBSCRIPTION_ID) or an ARM
       // id already admitted against loomSubscriptionScope().
-      const srv = await getServer(server);
+      const srv = await admitItemPostgresServer(server);
       const result = await executePostgresQuery(srv.fqdn, targetDatabase, sqlText);
       return NextResponse.json({ ok: true, server: srv.fqdn, database: targetDatabase, ...result });
     } catch (e: any) {

@@ -159,7 +159,7 @@ async function ensureAgeGraph(fqdn: string, db: string, graph: string): Promise<
     'CREATE EXTENSION IF NOT EXISTS age CASCADE; ' +
     `DO $do$ BEGIN IF NOT EXISTS (SELECT 1 FROM ag_catalog.ag_graph WHERE name = '${graph}') ` +
     `THEN PERFORM ag_catalog.create_graph('${graph}'); END IF; END $do$;`;
-  await executePostgresQuery(fqdn, db, sql);
+  await executePostgresQuery(fqdn, db, sql, undefined, { platform: true });
 }
 
 /** Exported for unit testing the self-heal trigger. */
@@ -186,12 +186,12 @@ export async function runCypher(
     'SET search_path = ag_catalog, "$user", public; ' +
     `SELECT * FROM ag_catalog.cypher('${graph}', $weave$ ${statement} $weave$) AS (${colDefs});`;
   try {
-    return await executePostgresQuery(fqdn, db, sql);
+    return await executePostgresQuery(fqdn, db, sql, undefined, { platform: true });
   } catch (e) {
     // Self-heal a never-bootstrapped server exactly once, then retry.
     if (!isAgeNotBootstrapped(e)) throw e;
     await ensureAgeGraph(fqdn, db, graph);
-    return executePostgresQuery(fqdn, db, sql);
+    return executePostgresQuery(fqdn, db, sql, undefined, { platform: true });
   }
 }
 

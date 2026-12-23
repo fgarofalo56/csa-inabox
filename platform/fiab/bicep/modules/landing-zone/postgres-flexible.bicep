@@ -15,9 +15,14 @@
 // existing one through the editor). Deploy it on its own:
 //     az deployment group create -f postgres-flexible.bicep -g <rg> \
 //        -p location=<region> consolePrincipalId=<uami-oid>
-// then bind the emitted server in the lakebase-postgres editor (Provision →
-// Bind an existing server). The editor + BFF also provision servers directly
-// via ARM, so this module is one of two supported paths, not the only one.
+// then set LOOM_POSTGRES_HOST on the Console to the emitted lakebaseFqdn and have
+// a tenant admin bind the server in the lakebase-postgres editor (Provision →
+// Bind an existing server). As the deployment's own Lakebase server it is closed
+// to other item types, mirrors, CDC and reports, and the Console must be able to
+// list it (its subscription is LOOM_SUBSCRIPTION_ID or LOOM_DLZ_SUBSCRIPTION_ID,
+// or is named in LOOM_SQL_AUTHORIZED_SUBSCRIPTIONS). The editor + BFF also
+// provision servers directly via ARM, so this module is one of two supported
+// paths, not the only one.
 //
 // Entra-only auth (passwordAuth disabled) so there is NO secret to manage — the
 // Loom Console UAMI is the Entra administrator and connects token-only (scope

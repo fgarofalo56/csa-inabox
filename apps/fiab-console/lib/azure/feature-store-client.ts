@@ -501,7 +501,7 @@ export async function runOfflineSql(sql: string, backend = resolveFeatureStoreBa
     const r = await executeStatement(whId, sql);
     return { columns: r.columns, rows: r.rows, rowCount: r.rowCount, executionMs: r.executionMs, backend };
   }
-  const r = await executePostgresQuery(onlineHost(), onlineDatabase(), sql);
+  const r = await executePostgresQuery(onlineHost(), onlineDatabase(), sql, undefined, { platform: true });
   return { columns: r.columns, rows: r.rows, rowCount: r.rowCount, executionMs: r.executionMs, backend };
 }
 
@@ -526,7 +526,7 @@ export async function createFeatureTable(spec: FeatureTableSpec): Promise<Featur
   // 2) online serving table (always Postgres) — best-effort; surfaces gate if unset.
   const og = onlineStoreGate();
   if (!og) {
-    await executePostgresBatch(onlineHost(), onlineDatabase(), [{ sql: buildOnlineTableDdl(resolved) }]);
+    await executePostgresBatch(onlineHost(), onlineDatabase(), [{ sql: buildOnlineTableDdl(resolved) }], { platform: true });
   }
   return resolved;
 }
@@ -561,7 +561,7 @@ export async function publishOnline(spec: FeatureTableSpec): Promise<PublishResu
   const started = Date.now();
 
   // 1) ensure the online table exists.
-  await executePostgresBatch(onlineHost(), onlineDatabase(), [{ sql: buildOnlineTableDdl(spec) }]);
+  await executePostgresBatch(onlineHost(), onlineDatabase(), [{ sql: buildOnlineTableDdl(spec) }], { platform: true });
 
   // 2) read the latest feature row per entity from the offline store.
   const latest = await runOfflineSql(buildLatestOfflineSql(spec, backend), backend);
@@ -590,7 +590,7 @@ export async function publishOnline(spec: FeatureTableSpec): Promise<PublishResu
       params,
     };
   });
-  await executePostgresBatch(onlineHost(), onlineDatabase(), stmts);
+  await executePostgresBatch(onlineHost(), onlineDatabase(), stmts, { platform: true });
   return { published: stmts.length, onlineTable: online, executionMs: Date.now() - started };
 }
 
@@ -611,7 +611,7 @@ export async function lookupOnlineFeatures(
   const online = spec.onlineTable || defaultOnlineTable(spec.fullName);
   const { sql, params } = buildOnlineLookupSql(spec, pkValues);
   const started = Date.now();
-  const res = await executePostgresBatch(onlineHost(), onlineDatabase(), [{ sql, params }]);
+  const res = await executePostgresBatch(onlineHost(), onlineDatabase(), [{ sql, params }], { platform: true });
   const r0 = res[0];
   const cols = r0?.columns || [];
   const row = (r0?.rows || [])[0];
@@ -626,7 +626,7 @@ export async function dropFeatureTable(spec: FeatureTableSpec): Promise<void> {
   const online = spec.onlineTable || defaultOnlineTable(spec.fullName);
   try { await runOfflineSql(`DROP TABLE IF EXISTS ${quoteFull(spec.fullName, backend)}`, backend); } catch { /* best-effort */ }
   if (!onlineStoreGate()) {
-    try { await executePostgresBatch(onlineHost(), onlineDatabase(), [{ sql: `DROP TABLE IF EXISTS ${quoteIdent(online, 'postgres')}` }]); } catch { /* best-effort */ }
+    try { await executePostgresBatch(onlineHost(), onlineDatabase(), [{ sql: `DROP TABLE IF EXISTS ${quoteIdent(online, 'postgres')}` }], { platform: true }); } catch { /* best-effort */ }
   }
 }
 

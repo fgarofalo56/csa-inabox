@@ -24,11 +24,11 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
   if (isError(r)) return r.error;
   const { state } = r;
 
-  const bound = requireBoundServer(state);
-  if ('error' in bound) return bound.error;
-
   const gate = postgresQueryGate();
   if (gate) return apiError(gate.detail, 503, { code: 'not_configured', missing: gate.missing });
+
+  const bound = await requireBoundServer(state);
+  if ('error' in bound) return bound.error;
 
   let body: any;
   try { body = await req.json(); } catch { return apiError('Invalid JSON', 400, { code: 'bad_json' }); }
@@ -37,7 +37,9 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
   const database = String(body?.database || state.database || 'postgres');
 
   try {
-    const result = await executePostgresQuery(bound.server.fqdn, database, sql);
+    const result = await (bound.deployed
+      ? executePostgresQuery(bound.server.fqdn, database, sql, undefined, { lakebaseBinding: true })
+      : executePostgresQuery(bound.server.fqdn, database, sql));
     return apiOk({ result });
   } catch (e) {
     if (e instanceof PostgresError) return apiHonestError(e.message, e.status >= 400 && e.status < 600 ? e.status : 502);

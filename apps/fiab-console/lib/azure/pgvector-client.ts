@@ -111,7 +111,7 @@ export async function getPgVectorSchema(table: string): Promise<PgVectorSchema |
       'WHERE c.oid = to_regclass(quote_ident($1)) AND a.attnum > 0 AND NOT a.attisdropped ' +
       'ORDER BY a.attnum',
     params: [t],
-  }]);
+  }], { platform: true });
   const rows = res[0]?.rows || [];
   if (rows.length === 0) return null;
   const cols = res[0].columns;
@@ -174,7 +174,7 @@ export async function createPgVectorIndex(opts: {
     const idxName = qi(`${assertIdent(opts.table)}_emb_idx`);
     stmts.push({ sql: `CREATE INDEX IF NOT EXISTS ${idxName} ON ${t} USING hnsw (${VEC_FIELD} ${m.opclass})` });
   }
-  await executePostgresBatch(pgHost(), pgDatabase(), stmts);
+  await executePostgresBatch(pgHost(), pgDatabase(), stmts, { platform: true });
   return getPgVectorSchema(opts.table);
 }
 
@@ -203,7 +203,7 @@ export async function upsertPgVectorDocs(opts: {
   });
   if (stmts.length === 0) return { uploaded: 0, results: [] };
   await getPgVectorSchema(opts.table);
-  await executePostgresBatch(pgHost(), pgDatabase(), stmts);
+  await executePostgresBatch(pgHost(), pgDatabase(), stmts, { platform: true });
   return {
     uploaded: stmts.length,
     results: opts.documents.map((d) => ({ key: String(d.id ?? ''), status: true })),
@@ -226,7 +226,7 @@ export async function pgVectorSearch(opts: {
     `SELECT id, content, metadata, (${distExpr}) AS distance, (${m.score(distExpr)}) AS score ` +
     `FROM ${t} ORDER BY ${distExpr} LIMIT ${k}`;
   await getPgVectorSchema(opts.table);
-  const res = await executePostgresBatch(pgHost(), pgDatabase(), [{ sql, params: [vecLit] }]);
+  const res = await executePostgresBatch(pgHost(), pgDatabase(), [{ sql, params: [vecLit] }], { platform: true });
   const r0 = res[0];
   const cols = r0?.columns || [];
   const value = (r0?.rows || []).map((row) => {
