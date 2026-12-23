@@ -1817,8 +1817,8 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `items/sql-analytics-endpoint/[id]/objects/route.ts` | — | public |  | — |
 | `items/sql-analytics-endpoint/[id]/query/route.ts` | — | public |  | — |
 | `items/sql-analytics-endpoint/[id]/schema/route.ts` | — | public |  | — |
-| `items/sql-database/[id]/route.ts` | GET DELETE | owner-scoped |  | ARM, Azure SQL, Cosmos, Fabric, PostgreSQL |
-| `items/sql-database/route.ts` | GET POST | owner-scoped |  | ARM, Azure SQL, Cosmos, Fabric, PostgreSQL |
+| `items/sql-database/[id]/route.ts` | GET DELETE | owner-scoped |  | ARM, Azure SQL, Cosmos, Fabric, Microsoft Graph, PostgreSQL |
+| `items/sql-database/route.ts` | GET POST | owner-scoped |  | ARM, Azure SQL, Cosmos, Fabric, Microsoft Graph, PostgreSQL |
 | `items/sql-databases/route.ts` | GET | session-only |  | ARM, Azure SQL, PostgreSQL |
 | `items/sql-server-2025-vector-index/route.ts` | GET POST | owner-scoped |  | ADF, ADLS, ADX, AI Search, ARM, Azure SQL, Azure Storage, Compute, Cosmos, Loom service, Microsoft Graph, PostgreSQL, Purview, Resource Graph, Synapse |
 | `items/stream-analytics-job/[name]/assist/route.ts` | — | public |  | — |

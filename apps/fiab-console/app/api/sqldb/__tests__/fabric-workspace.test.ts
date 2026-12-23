@@ -69,9 +69,9 @@ const map = async (id: string, pbiWorkspaceId: string, extra = {}) =>
 /** Every route that calls Fabric for a workspace: name, call, and the Fabric client function it reaches. */
 const q = (id: string) => `?workspaceId=${id}&id=db1`;
 const ROUTES: Array<[string, (id: string) => Promise<Response>, ReturnType<typeof vi.fn>]> = [
-  ['sqldb tables', async (id) => (await import('../tables/route')).GET(send('GET', undefined, q(id)), params(id) as any), fabric.getFabricSqlDatabaseConnection],
-  ['sql-database list', async (id) => (await import('@/app/api/items/sql-database/route')).GET(send('GET', undefined, q(id))), fabric.listFabricSqlDatabases],
-  ['sql-database create', async (id) => (await import('@/app/api/items/sql-database/route')).POST(send('POST', { displayName: 'd' }, q(id))), fabric.createFabricSqlDatabase],
+  ['sqldb tables', async (id) => (await import('../tables/route')).GET(send('GET', undefined, q(id))), fabric.getFabricSqlDatabaseConnection],
+  ['sql-database list', async (id) => (await import('@/app/api/items/sql-database/route')).GET(send('GET', undefined, q(id)), params(id) as any), fabric.listFabricSqlDatabases],
+  ['sql-database create', async (id) => (await import('@/app/api/items/sql-database/route')).POST(send('POST', { displayName: 'd' }, q(id)), params(id) as any), fabric.createFabricSqlDatabase],
   ['sql-database read', async (id) => (await import('@/app/api/items/sql-database/[id]/route')).GET(send('GET', undefined, q(id)), params('db1')), fabric.getFabricSqlDatabase],
   ['sql-database delete', async (id) => (await import('@/app/api/items/sql-database/[id]/route')).DELETE(send('DELETE', undefined, q(id)), params('db1')), fabric.deleteFabricSqlDatabase],
 ];

@@ -14,7 +14,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth/session';
-import { fabricWorkspaceTarget } from '@/lib/auth/fabric-workspace-target';
+import { consoleFabricTarget, denyFabricTarget } from '@/lib/auth/fabric-workspace-target';
 import { readWorkspaceById } from '@/lib/auth/workspace-access';
 import { authorizeWorkspace } from '@/lib/auth/workspace-guard';
 import { getFabricSqlDatabaseConnection, FabricError } from '@/lib/azure/fabric-client';
@@ -89,10 +89,11 @@ export async function guardSqlDbRequest(req: NextRequest): Promise<SqlDbGuardRes
       // Fabric workspace is actually bound. When it is not, fall through to the
       // Azure-native env default below (per no-fabric-dependency.md) — never a
       // "bind a Fabric workspace" gate as the default path.
-      const { id: fabricWs, denied: notApproved } = fabricWorkspaceTarget(session, await readWorkspaceById(workspaceId));
+      const fabricTarget = consoleFabricTarget(await readWorkspaceById(workspaceId));
+      const notApproved = denyFabricTarget(session, fabricTarget);
       if (notApproved) return { res: notApproved };
-      if (fabricWs) {
-        const conn = await getFabricSqlDatabaseConnection(fabricWs, itemId);
+      if (fabricTarget.id) {
+        const conn = await getFabricSqlDatabaseConnection(fabricTarget.id, itemId);
         if (conn) { server = admitFabricSqlTarget(conn); database = conn.database; }
       }
     } catch (e: any) {

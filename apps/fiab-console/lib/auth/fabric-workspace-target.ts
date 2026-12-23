@@ -26,15 +26,14 @@ function namedByCapacity(ws: Workspace): string {
   return typeof cap === 'string' ? cap.trim() : '';
 }
 
-/** The Fabric workspace to use, a refusal, or neither when the workspace names none. */
-export function fabricWorkspaceTarget(
-  session: SessionPayload,
-  ws: Workspace | null,
-): { id?: string; denied?: undefined } | { id?: undefined; denied: NextResponse } {
+/** The Fabric workspace a Loom workspace names, and whether a tenant admin approved it. */
+export function consoleFabricTarget(ws: Workspace | null): { id: string; approved: boolean } {
   const mapping = ws?.pbiWorkspaceMapping;
-  if (mapping?.consoleAccess === true && mapping.pbiWorkspaceId) return { id: mapping.pbiWorkspaceId };
-  const named = mapping?.pbiWorkspaceId || (ws ? namedByCapacity(ws) : '');
-  if (!named) return {};
-  const denied = requireTenantAdmin(session, FABRIC_WORKSPACE_ADMIN_ONLY);
-  return denied ? { denied } : { id: named };
+  const id = mapping?.pbiWorkspaceId || (ws ? namedByCapacity(ws) : '');
+  return { id, approved: !!mapping?.pbiWorkspaceId && mapping.consoleAccess === true };
+}
+
+/** `null` when this caller may have the Console identity use the target. Access to the Loom workspace is checked first, by the route. */
+export function denyFabricTarget(session: SessionPayload, target: { id: string; approved: boolean }): NextResponse | null {
+  return target.id && !target.approved ? requireTenantAdmin(session, FABRIC_WORKSPACE_ADMIN_ONLY) : null;
 }
