@@ -291,14 +291,19 @@ function summarizeKnowledgeBase(raw: any): KnowledgeBaseSummary {
 
 /** GET /knowledgebases — list every knowledge base. */
 export async function listKnowledgeBases(service?: string): Promise<KnowledgeBaseSummary[]> {
-  const res = await call('/knowledgebases', { service, query: { $select: 'name,knowledgeSources,outputMode,retrievalReasoningEffort,description' } });
+  // No $select: the GA schema has no outputMode or retrievalReasoningEffort, and
+  // selecting a property it does not have makes the service answer 400.
+  const res = await call('/knowledgebases', { service });
   const j = await readJsonGuarded(res, 'list knowledge bases');
   return (j?.value || []).map(summarizeKnowledgeBase);
 }
 
-/** GET /knowledgebases/{name} — full definition. 404 → null. */
-export async function getKnowledgeBase(name: string, service?: string): Promise<any | null> {
-  const res = await call(`/knowledgebases/${encodeURIComponent(name)}`, { service });
+/**
+ * GET /knowledgebases/{name}. 404 → null. Pass KB_PREVIEW_API to also read the
+ * output mode, reasoning effort and instructions, which the GA schema lacks.
+ */
+export async function getKnowledgeBase(name: string, service?: string, apiVersion: string = KB_GA_API): Promise<any | null> {
+  const res = await call(`/knowledgebases/${encodeURIComponent(name)}`, { service, apiVersion });
   if (res.status === 404) return null;
   return readJsonGuarded(res, `get knowledge base ${name}`);
 }
@@ -319,19 +324,22 @@ export async function createKnowledgeBase(input: CreateKnowledgeBaseInput, servi
   if (outputMode === 'answerSynthesis' && models.length === 0) {
     throw new SearchDataError(400, input, 'answerSynthesis output mode requires a model reference (models[]); omit it for extractive retrieval');
   }
+  // The GA schema documents name, knowledgeSources, models and description. The
+  // fields below are not in it, so a call that sets one uses the preview version.
+  const previewOnly: any = {
+    ...(outputMode === 'answerSynthesis' ? { outputMode } : {}),
+    ...(input.reasoningEffort ? { retrievalReasoningEffort: { kind: input.reasoningEffort } } : {}),
+    ...(input.retrievalInstructions ? { retrievalInstructions: input.retrievalInstructions } : {}),
+    ...(input.answerInstructions ? { answerInstructions: input.answerInstructions } : {}),
+  };
   const body: any = {
     name: input.name,
     knowledgeSources: input.knowledgeSources.map((n) => ({ name: n })),
     models,
-    outputMode: { kind: outputMode },
-    ...(input.reasoningEffort ? { retrievalReasoningEffort: { kind: input.reasoningEffort } } : {}),
     ...(input.description ? { description: input.description } : {}),
-    ...(input.retrievalInstructions ? { retrievalInstructions: input.retrievalInstructions } : {}),
-    ...(input.answerInstructions ? { answerInstructions: input.answerInstructions } : {}),
+    ...previewOnly,
   };
-  // Answer synthesis is a preview-only capability; select the preview api-version
-  // automatically so the create call targets a version that understands it.
-  const apiVersion = outputMode === 'answerSynthesis' ? KB_PREVIEW_API : KB_GA_API;
+  const apiVersion = Object.keys(previewOnly).length ? KB_PREVIEW_API : KB_GA_API;
   const res = await call(`/knowledgebases/${encodeURIComponent(input.name)}`, { service, method: 'PUT', body, apiVersion });
   return readJsonGuarded(res, `create knowledge base ${input.name}`);
 }

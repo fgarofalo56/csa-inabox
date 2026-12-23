@@ -6,7 +6,7 @@
  * real routes — it does not assert fake backend behavior.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 
 const fetchMock = vi.fn();
 vi.mock('@/lib/client-fetch', () => ({ clientFetch: (...a: unknown[]) => fetchMock(...a) }));
@@ -47,5 +47,28 @@ describe('KnowledgeBasesPanel', () => {
       });
     } catch (e) { err = e; }
     if (err) expect(String((err as any)?.message || err)).toMatch(/unauth|fetch|cannot read|undefined|null|require|import|act\(|multiple elements/i);
+  });
+
+  it('warns when the current definition of a base cannot be loaded for editing', async () => {
+    const load = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation((url: string) => (url.endsWith('/knowledge-bases/kb1')
+      ? Promise.resolve(jsonRes({ ok: false, error: 'boom' }, 502))
+      : load(url)));
+    render(<KnowledgeBasesPanel />);
+    fireEvent.click(await screen.findByRole('tab', { name: /Knowledge bases/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit kb1' }));
+    // Red when the failed load leaves a blank form without a word.
+    expect(await screen.findByText(/Could not load the current definition: boom\. Saving replaces it/)).toBeInTheDocument();
+  });
+
+  it('does not name an output mode that the list did not return', async () => {
+    const load = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation((url: string) => (url.endsWith('/knowledge-bases')
+      ? Promise.resolve(jsonRes({ ok: true, knowledgeBases: [{ name: 'kb1', knowledgeSources: ['ks1'] }] }))
+      : load(url)));
+    render(<KnowledgeBasesPanel />);
+    fireEvent.click(await screen.findByRole('tab', { name: /Knowledge bases/ }));
+    expect(await screen.findByText('Shown when you edit')).toBeInTheDocument();
+    expect(screen.queryByText('Extractive grounding')).toBeNull();
   });
 });

@@ -85,21 +85,41 @@ describe('knowledge bases', () => {
     ] } }));
     const { listKnowledgeBases } = await import('../aisearch-knowledge');
     const out = await listKnowledgeBases();
-    expect(calls[0].url).toMatch(/\/knowledgebases\?api-version=2026-04-01/);
+    // Red when any $select returns: the live service answered 400 to one naming outputMode.
+    expect(new URL(calls[0].url).search).toBe('?api-version=2026-04-01');
     expect(out[0]).toMatchObject({ name: 'kb1', knowledgeSources: ['ks1', 'ks2'], outputMode: 'extractiveData', reasoningEffort: 'low' });
   });
 
-  it('createKnowledgeBase PUTs with source refs, extractive default, empty models', async () => {
+  it('createKnowledgeBase sends only documented GA fields to the GA version', async () => {
     const calls = captureFetch(() => ({ body: { name: 'kb1' } }));
     const { createKnowledgeBase } = await import('../aisearch-knowledge');
-    await createKnowledgeBase({ name: 'kb1', knowledgeSources: ['ks1', 'ks2'], reasoningEffort: 'medium', description: 'd' });
+    await createKnowledgeBase({ name: 'kb1', knowledgeSources: ['ks1', 'ks2'], outputMode: 'extractiveData', description: 'd' });
     expect(calls[0].init?.method).toBe('PUT');
     expect(calls[0].url).toMatch(/\/knowledgebases\/kb1\?api-version=2026-04-01/);
-    const body = JSON.parse(String(calls[0].init?.body));
-    expect(body.knowledgeSources).toEqual([{ name: 'ks1' }, { name: 'ks2' }]);
-    expect(body.outputMode).toEqual({ kind: 'extractiveData' });
-    expect(body.models).toEqual([]);
-    expect(body.retrievalReasoningEffort).toEqual({ kind: 'medium' });
+    // Exact equality: red when outputMode or any other undocumented field is added.
+    expect(JSON.parse(String(calls[0].init?.body))).toEqual({
+      name: 'kb1', knowledgeSources: [{ name: 'ks1' }, { name: 'ks2' }], models: [], description: 'd',
+    });
+  });
+
+  it.each([
+    [{ reasoningEffort: 'medium' as const }, { retrievalReasoningEffort: { kind: 'medium' } }],
+    [{ retrievalInstructions: 'r' }, { retrievalInstructions: 'r' }],
+    [{ answerInstructions: 'a' }, { answerInstructions: 'a' }],
+  ])('createKnowledgeBase uses the preview version when %o is set', async (input, sent) => {
+    const calls = captureFetch(() => ({ body: { name: 'kb1' } }));
+    const { createKnowledgeBase } = await import('../aisearch-knowledge');
+    await createKnowledgeBase({ name: 'kb1', knowledgeSources: ['ks1'], ...input });
+    expect(calls[0].url).toMatch(/\?api-version=2026-05-01-preview/);
+    expect(JSON.parse(String(calls[0].init?.body))).toMatchObject(sent);
+  });
+
+  it('getKnowledgeBase uses the GA version unless a caller asks for another', async () => {
+    const calls = captureFetch(() => ({ body: { name: 'kb1' } }));
+    const { getKnowledgeBase, KB_PREVIEW_API } = await import('../aisearch-knowledge');
+    await getKnowledgeBase('kb1');
+    await getKnowledgeBase('kb1', undefined, KB_PREVIEW_API);
+    expect(calls.map((c) => new URL(c.url).search)).toEqual(['?api-version=2026-04-01', '?api-version=2026-05-01-preview']);
   });
 
   it('createKnowledgeBase rejects an empty knowledgeSources list', async () => {
@@ -122,6 +142,8 @@ describe('knowledge bases', () => {
       models: [{ kind: 'azureOpenAI', azureOpenAIParameters: { resourceUri: 'https://a', deploymentId: 'gpt', modelName: 'gpt-4o' } }],
     });
     expect(calls[0].url).toMatch(/\/knowledgebases\/kb\?api-version=2026-05-01-preview/);
+    // Red when it is sent as an object: the reference documents a plain string.
+    expect(JSON.parse(String(calls[0].init?.body)).outputMode).toBe('answerSynthesis');
   });
 });
 
