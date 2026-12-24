@@ -23,7 +23,10 @@
  * A run the lane itself cancelled can stay listed `Queued` for hours when no
  * agent processes the cancel (cjat9, 2026-12-23). `--cancelled-dir` (or env
  * ACR_CANCELLED_DIR) holds the ids acr-build-run.mjs recorded after az accepted
- * each cancel; only those ids are ignored. No directory or no file = none.
+ * each cancel; those ids are ignored. No directory or no file = none.
+ * A later workflow run has no such record, so a `Queued` run is also ignored
+ * when the pool passed it over: nothing on the pool is Started or Running, and a
+ * run created after it has already succeeded there.
  *
  * probeStuck / bouncePool are used by acr-build-run.mjs for a run that stays
  * Queued on an idle pool.
@@ -119,9 +122,11 @@ function assessRelease(acr, pool, az, cancelled = []) {
   if (!found) return { code: 0, msg: `${acr}/${pool} does not exist; nothing to release.` };
   const queue = az(['acr', 'agentpool', 'show', '-r', acr, '-n', pool, '--queue-count']);
   const rows = poolRuns(acr, pool, az, ACTIVE_RUN_STATES);
-  // Only ids this lane recorded as cancelled are dropped, never a run by age.
-  const ignored = (rows ?? []).filter((x) => cancelled.includes(x.runId)).map((x) => x.runId);
-  const listed = (rows ?? []).filter((x) => !cancelled.includes(x.runId));
+  // Dropped: ids this lane recorded as cancelled, and runs the pool passed over. Never a run by age alone.
+  const byLane = (rows ?? []).filter((x) => cancelled.includes(x.runId)).map((x) => x.runId);
+  const rest = (rows ?? []).filter((x) => !cancelled.includes(x.runId));
+  const passed = passedOver(acr, pool, az, rest);
+  const listed = rest.filter((x) => !passed.includes(x.runId));
   const activeRuns = rows === null ? null : listed.length;
   const runIds = listed.map((x) => x.runId ?? '(no runId)');
   const qn = queue.ok ? Number(queue.value?.count ?? queue.value) : NaN;
@@ -135,7 +140,8 @@ function assessRelease(acr, pool, az, cancelled = []) {
   if (d.action !== 'scale') {
     return { code: 0, left: d.action === 'leave', runIds: [...new Set(runIds)], count: found.count, msg: `${acr}/${pool}: ${d.action} - ${d.reason}.` };
   }
-  if (ignored.length > 0) console.log(`Ignoring run(s) ${[...new Set(ignored)].join(', ')} still listed on ${acr}/${pool}: this workflow run cancelled them.`);
+  if (byLane.length > 0) console.log(`Ignoring run(s) ${[...new Set(byLane)].join(', ')} still listed on ${acr}/${pool}: this workflow run cancelled them.`);
+  if (passed.length > 0) console.log(`Ignoring run(s) ${[...new Set(passed)].join(', ')} still listed Queued on ${acr}/${pool}: a run created later has already succeeded on it and none is Started or Running.`);
   return null;
 }
 
@@ -156,6 +162,18 @@ function poolRuns(acr, pool, az, states) {
     out.push(...rows.filter((x) => x.agentPoolName === pool));
   }
   return out;
+}
+
+/**
+ * Ids of the `Queued` runs in `rows` that the pool passed over: no run in `rows`
+ * is Started or Running, and a run created after them has succeeded on the pool.
+ * An unreadable list or time passes nothing over, so the pool stays up.
+ */
+function passedOver(acr, pool, az, rows) {
+  if (rows.length === 0 || rows.some((x) => x.status !== 'Queued')) return [];
+  const done = poolRuns(acr, pool, az, ['Succeeded']);
+  const newest = Math.max(...(done ?? []).map((x) => Date.parse(x.createTime)).filter(Number.isFinite));
+  return rows.filter((x) => x.runId && Date.parse(x.createTime) < newest).map((x) => x.runId);
 }
 
 /**
