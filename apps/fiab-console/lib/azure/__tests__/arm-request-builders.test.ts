@@ -124,7 +124,7 @@ describe('the ordinary call still reaches its exact URL', () => {
   });
   it('action group test: reads the group, then posts to it (a name with a space)', async () => {
     await mon.sendActionGroupTestNotification(AG);
-    const g = `${ARM}${AG.replace(' ', '%20')}`;
+    const g = `${ARM}${AG.replaceAll(' ', '%20')}`;
     expect(urls()).toEqual([`GET ${g}`, `POST ${g}/createNotifications`]);
   });
 });
