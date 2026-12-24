@@ -8,19 +8,23 @@
  * Shape: { ok, ...RemediateResult } | { ok:false, gate } | { ok:false, error }
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
-import { remediateRecommendation } from '@/lib/azure/defender-client';
+import { withTenantAdmin } from '@/lib/api/route-toolkit';
+import { denyUnlessDeploymentResource } from '@/lib/api/deployment-resource';
+import { ArmScopeSegmentError } from '@/lib/azure/arm-scope-segment';
+import { isDeploymentSubscription, remediateRecommendation } from '@/lib/azure/defender-client';
 import { MonitorNotConfiguredError, MonitorError } from '@/lib/azure/monitor-client';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 120;
 
-export async function POST(req: NextRequest) {
-  const s = getSession();
-  if (!s) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withTenantAdmin(async (req: NextRequest) => {
   const body = await req.json().catch(() => ({}));
   try {
+    if (body?.policyDefinitionId && body?.resourceId && !isDeploymentSubscription(String(body.resourceId))) {
+      const foreign = await denyUnlessDeploymentResource(String(body.resourceId));
+      if (foreign) return foreign;
+    }
     const result = await remediateRecommendation({
       policyDefinitionId: body?.policyDefinitionId ? String(body.policyDefinitionId) : undefined,
       resourceId: body?.resourceId ? String(body.resourceId) : undefined,
@@ -44,7 +48,7 @@ export async function POST(req: NextRequest) {
         },
       });
     }
-    const status = e instanceof MonitorError ? e.status : 500;
+    const status = e instanceof MonitorError || e instanceof ArmScopeSegmentError ? e.status : 500;
     return NextResponse.json({ ok: false, error: (e as Error).message }, { status });
   }
-}
+}, { reason: 'Starting a policy remediation is restricted to tenant admins.' });

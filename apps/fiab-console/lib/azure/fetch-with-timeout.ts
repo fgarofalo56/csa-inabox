@@ -25,8 +25,8 @@
  * No mocks. This only adds a deadline around the real `fetch`.
  */
 
-// RELATIVE, NOT `@/` — DELIBERATE (#4040). This is the ONLY static import in
-// this module, and it is the single edge that drags the resilience layer into
+// RELATIVE, NOT `@/` — DELIBERATE (#4040). This is the static import in
+// this module that is the single edge that drags the resilience layer into
 // every emit closure that reaches `fetchWithTimeout`. The Brain scan CLI
 // (`lib/brain/run/tsconfig.cli.json`) declares no `paths` mapping on purpose,
 // so an alias here compiles green and dies at runtime with
@@ -34,6 +34,7 @@
 // same file — this is behaviour-neutral for the console and for every test that
 // mocks `@/lib/azure/fetch-with-timeout` (vitest keys mocks on the RESOLVED id).
 import { fetchFaultForUrl, type FetchFaultDirective } from '../resilience/fault-injection';
+import { assertArmRequestUrl } from './arm-request-guard';
 
 /** Extract a URL string from any `fetch` input shape. */
 function urlString(input: string | URL | Request): string {
@@ -111,6 +112,8 @@ export async function fetchWithTimeout(
   init?: RequestInit,
   timeoutMs: number = DEFAULT_SERVER_FETCH_TIMEOUT_MS,
 ): Promise<Response> {
+  // Every ARM URL is shape-checked before anything is sent; other origins pass.
+  assertArmRequestUrl(urlString(input));
   // CH1 dependency-chaos chokepoint — the single bounded-transport wrapper every
   // real Azure client (AOAI, ADX, Key Vault, ARM, …) flows through, so injecting
   // here exercises each client's REAL 429/503/timeout handling end-to-end. Inert

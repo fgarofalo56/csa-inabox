@@ -76,7 +76,9 @@ describe('POST /api/admin/scaling/capacity', () => {
   });
 
   it('forwards to updateCapacitySku', async () => {
-    stubFetch(() => ({ body: { sku: { name: 'F16', tier: 'Fabric' } } }));
+    stubFetch((url) => (/\/resources\?/.test(url)
+      ? { body: { value: [{ id: '/subscriptions/sub-1/resourceGroups/rg-admin/providers/Microsoft.Fabric/capacities/cap1', name: 'cap1', type: 'Microsoft.Fabric/capacities' }] } }
+      : { body: { sku: { name: 'F16', tier: 'Fabric' } } }));
     const { POST } = await import('@/app/api/admin/scaling/capacity/route');
     const r = await POST(makeReq('POST', {
       resourceId: '/subscriptions/sub-1/resourceGroups/rg-admin/providers/Microsoft.Fabric/capacities/cap1',

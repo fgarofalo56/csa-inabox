@@ -2,6 +2,7 @@
  * Fine-tuning job — deploy sub-route (WS-1.3).
  *   POST /api/items/fine-tuning-job/[id]/deploy
  *   body: { fineTunedModel, deploymentName, raiPolicyName?, skuName?, capacity? }
+ * Tenant admin: the deployment is created on the shared account.
  *
  * Deploys the resulting fine-tuned model as a REAL Azure OpenAI deployment (the
  * canonical register+serve path for an AOAI fine-tuned model — invocable at the
@@ -11,17 +12,15 @@
  * only after that eval PASSES (see the safety-eval sub-route).
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { withTenantAdmin } from '@/lib/api/route-toolkit';
 import { deployFineTunedModel, fineTuneConfigGate, CsError } from '@/lib/azure/fine-tuning-client';
 import { resolveFineTuningItem, persistFineTuningItem, fineTuningItemErrorResponse } from '@/lib/azure/fine-tuning-item';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const { id } = await ctx.params;
+export const POST = withTenantAdmin<{ id: string }>(async (req: NextRequest, { session, params }) => {
+  const { id } = params;
   try {
     await resolveFineTuningItem(id, session.claims.oid);
   } catch (e) {
@@ -52,4 +51,4 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     const status = e instanceof CsError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e), body: e?.body }, { status });
   }
-}
+}, { reason: 'Model deployments on the shared AI Foundry account are restricted to tenant admins.' });

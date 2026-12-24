@@ -31,7 +31,7 @@
  */
 
 import { NextResponse } from 'next/server';
-import { withSession } from '@/lib/api/route-toolkit';
+import { withAdfAccess } from '@/lib/api/adf-access';
 import { apiHonestGateError } from '@/lib/api/gate-envelope';
 import {
   dataFlowDebugConfigGate,
@@ -46,7 +46,7 @@ export const dynamic = 'force-dynamic';
 
 const DEFAULT_TTL_MIN = 60;
 
-export const POST = withSession<{ id: string }>(async (req, { params }) => {
+export const POST = withAdfAccess<{ id: string }>('write', async (req, { params }) => {
   const gate = dataFlowDebugConfigGate();
   if (gate) {
     return apiHonestGateError('svc-adf', {

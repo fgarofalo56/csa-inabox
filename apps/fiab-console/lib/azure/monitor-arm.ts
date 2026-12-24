@@ -32,9 +32,10 @@ import {
 } from '@azure/identity';
 import { AcaManagedIdentityCredential } from '@/lib/azure/aca-managed-identity';
 import { armBase, armScope } from './cloud-endpoints';
-import { walkPagedList } from './paging-budget';
+import { walkPagedList, walkPagedListResult } from './paging-budget';
 import { beginArmRead } from './arm-read-gate';
 import { resolveSameOriginUrl } from '@/lib/util/same-origin-url';
+import { assertArmRequestUrl } from './arm-request-guard';
 
 // Sovereign-cloud ARM host + scope (Commercial / GCC-High / IL5).
 const ARM = armBase();
@@ -148,9 +149,16 @@ export async function token(scope: string): Promise<string> {
  */
 const ARM_TOKEN_LABEL = 'the ARM token';
 
-export async function armGet(path: string, timeoutMs?: number, authToken?: string): Promise<any> {
-  const tk = authToken || await token(ARM_SCOPE);
+/** Resolve + check a target URL. Runs before the token is acquired. */
+function armUrl(path: string): string {
   const url = resolveSameOriginUrl(path, ARM, ARM_TOKEN_LABEL);
+  assertArmRequestUrl(url);
+  return url;
+}
+
+export async function armGet(path: string, timeoutMs?: number, authToken?: string): Promise<any> {
+  const url = armUrl(path);
+  const tk = authToken || await token(ARM_SCOPE);
   // Per-caller read counter + (inside a warmer cycle only) the shared read gate.
   // Observation/pacing only: the request below is unchanged.
   const ticket = await beginArmRead();
@@ -199,9 +207,22 @@ export async function armPagedList<T = any>(
   });
 }
 
+/** {@link armPagedList} that also says whether the last page was reached. */
+export async function armPagedListResult<T = any>(
+  label: string, firstPath: string, maxPages?: number,
+): Promise<{ rows: T[]; complete: boolean }> {
+  let more = true;
+  const { rows, truncatedBy } = await walkPagedListResult<T>(label, async (next, timeoutMs) => {
+    const page = await armGet(next ?? firstPath, timeoutMs);
+    more = !!page?.nextLink;
+    return page;
+  }, { maxPages, sameOriginAs: ARM });
+  return { rows, complete: !more && !truncatedBy };
+}
+
 export async function armPut(path: string, body: unknown): Promise<any> {
+  const url = armUrl(path);
   const tk = await token(ARM_SCOPE);
-  const url = resolveSameOriginUrl(path, ARM, ARM_TOKEN_LABEL);
   const res = await fetchWithTimeout(url, {
     method: 'PUT',
     headers: { authorization: `Bearer ${tk}`, accept: 'application/json', 'content-type': 'application/json' },
@@ -218,8 +239,8 @@ export async function armPut(path: string, body: unknown): Promise<any> {
 }
 
 export async function armPost(path: string, body: unknown, timeoutMs?: number, authToken?: string): Promise<{ status: number; json: any; operationLocation?: string }> {
+  const url = armUrl(path);
   const tk = authToken || await token(ARM_SCOPE);
-  const url = resolveSameOriginUrl(path, ARM, ARM_TOKEN_LABEL);
   const res = await fetchWithTimeout(url, {
     method: 'POST',
     headers: { authorization: `Bearer ${tk}`, accept: 'application/json', 'content-type': 'application/json' },
@@ -238,8 +259,8 @@ export async function armPost(path: string, body: unknown, timeoutMs?: number, a
 }
 
 export async function armPatch(path: string, body: unknown): Promise<any> {
+  const url = armUrl(path);
   const tk = await token(ARM_SCOPE);
-  const url = resolveSameOriginUrl(path, ARM, ARM_TOKEN_LABEL);
   const res = await fetchWithTimeout(url, {
     method: 'PATCH',
     headers: { authorization: `Bearer ${tk}`, accept: 'application/json', 'content-type': 'application/json' },
@@ -256,8 +277,8 @@ export async function armPatch(path: string, body: unknown): Promise<any> {
 }
 
 export async function armDelete(path: string): Promise<void> {
+  const url = armUrl(path);
   const tk = await token(ARM_SCOPE);
-  const url = resolveSameOriginUrl(path, ARM, ARM_TOKEN_LABEL);
   const res = await fetchWithTimeout(url, {
     method: 'DELETE',
     headers: { authorization: `Bearer ${tk}`, accept: 'application/json' },

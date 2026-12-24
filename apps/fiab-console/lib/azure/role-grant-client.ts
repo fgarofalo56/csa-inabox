@@ -30,6 +30,7 @@ import { uamiArmCredential } from './arm-credential';
 import { armBase, armScope } from './cloud-endpoints';
 import { getKindDef, type AttachedServiceKind } from './attached-service-kinds';
 import { resolveUamiPrincipalId } from '@/lib/clients/azure-connections-client';
+import { armCountedFetch } from './arm-counted-fetch';
 
 /** ARM role-assignment API version (matches adls-client's grant primitive). */
 const ROLE_ASSIGNMENTS_API = '2022-04-01';
@@ -112,7 +113,7 @@ export interface GrantNavigatorRoleInput {
  */
 export async function grantNavigatorRole(
   input: GrantNavigatorRoleInput,
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl: typeof fetch = (url, init) => armCountedFetch(url, init),
 ): Promise<RoleGrantResult> {
   const def = getKindDef(input.kind);
   const scope = (input.armResourceId || '').trim();

@@ -55,7 +55,7 @@ declarations.
 | 17 | adx_query | ADX | `kusto-client.executeQuery` (`/v1/rest/query`) | REAL |
 | 18 | adx_list_databases | ADX | `kusto-client.listDatabases` (`.show databases`) | REAL |
 | 19 | adx_list_tables | ADX | `kusto-client.listTables` (`.show tables`) | REAL |
-| 20 | adf_run_pipeline | ADF | `adf-client.runPipeline` (ARM createRun) | REAL |
+| 20 | adf_run_pipeline | ADF | `adf-client.runPipeline` (ARM createRun); needs edit access to an item bound to the pipeline, or tenant admin | REAL |
 | 21 | adf_list_pipelines | ADF | `adf-client.listPipelines` (ARM) | REAL |
 | 22 | powerbi_list_workspaces | Power BI | `powerbi-client.listWorkspaces` | REAL + Gov gate |
 | 23 | powerbi_list_reports | Power BI | `powerbi-client.listReports` | REAL + Gov gate |
@@ -75,7 +75,7 @@ declarations.
 | 36a | governance_inventory | Loom | `lib/governance/inventory.governanceInventoryTool`: one row per item with its backing service and backing id (URLs are returned without userinfo, query or fragment; connection-string-like values are dropped), `resolverStatus`, and `governance.{registered,scanned}` = null (not yet measured). Same envelope and `scope:'tenant'` rules; audit action `governance.inventory`. Read-only | REAL |
 | 36b | governance_status / governance_coverage / governance_scan_results | Loom | `lib/copilot/governance-tools`: read-only views over the `governance-bindings` container for the session tenant (tid from the session). Default scope is your workspaces; asset counts are withheld when a source is shared outside them; `scope:'tenant'` is tenant-admin only and audited (`copilot.<tool>.tenant`). 10 calls/min/caller. Paged envelope. Merged, not deployed; live Copilot turn owed | REAL |
 | 37 | loom_self_audit | Loom | `admin/self-audit.runSelfAudit` (live env + Cosmos + AOAI probes) | REAL |
-| 38 | loom_heal | Loom | `admin/self-audit.applyFix` (Cosmos createIfNotExists; honest gate otherwise) | REAL |
+| 38 | loom_heal | Loom | `admin/self-audit.applyFix` (Cosmos createIfNotExists; honest gate otherwise); tenant admin | REAL |
 
 ## Changes in this PR
 

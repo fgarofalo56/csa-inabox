@@ -182,7 +182,7 @@ export function ManagePanel({ open, onOpenChange, backend = 'adf' }: { open: boo
   const loadLs = useCallback(async () => {
     setLsLoading(true); setLsError(null);
     try {
-      const res = await fetch(LS_ROUTE);
+      const res = await clientFetch(LS_ROUTE);
       const body = await readJson(res);
       if (applyGate(body)) { setLsList([]); return; }
       if (!body.ok) { setLsError(body.error || 'failed to list linked services'); setLsList([]); return; }
@@ -195,7 +195,7 @@ export function ManagePanel({ open, onOpenChange, backend = 'adf' }: { open: boo
   const loadDs = useCallback(async () => {
     setDsLoading(true); setDsError(null);
     try {
-      const res = await fetch(DS_ROUTE);
+      const res = await clientFetch(DS_ROUTE);
       const body = await readJson(res);
       if (applyGate(body)) { setDsList([]); return; }
       if (!body.ok) { setDsError(body.error || 'failed to list datasets'); setDsList([]); return; }
@@ -208,7 +208,7 @@ export function ManagePanel({ open, onOpenChange, backend = 'adf' }: { open: boo
   const loadIr = useCallback(async () => {
     setIrLoading(true); setIrError(null);
     try {
-      const res = await fetch(IR_ROUTE);
+      const res = await clientFetch(IR_ROUTE);
       const body = await readJson(res);
       if (applyGate(body)) { setIrList([]); return; }
       if (!body.ok) { setIrError(body.error || 'failed to list integration runtimes'); setIrList([]); return; }
@@ -260,7 +260,7 @@ export function ManagePanel({ open, onOpenChange, backend = 'adf' }: { open: boo
         }
       }
       const properties = { type, typeProperties };
-      const res = await fetch(LS_ROUTE, {
+      const res = await clientFetch(LS_ROUTE, {
         method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ name: lsName.trim(), properties }),
       });
@@ -276,7 +276,7 @@ export function ManagePanel({ open, onOpenChange, backend = 'adf' }: { open: boo
   const deleteLs = useCallback(async (name: string) => {
     setLsBusy(true); setLsError(null);
     try {
-      const res = await fetch(`${LS_ROUTE}?name=${encodeURIComponent(name)}`, { method: 'DELETE' });
+      const res = await clientFetch(`${LS_ROUTE}?name=${encodeURIComponent(name)}`, { method: 'DELETE' });
       const body = await readJson(res);
       if (applyGate(body)) return;
       if (!body.ok) { setLsError(body.error || 'delete failed'); return; }
@@ -310,7 +310,7 @@ export function ManagePanel({ open, onOpenChange, backend = 'adf' }: { open: boo
         linkedServiceName: { referenceName: dsLinkedService, type: 'LinkedServiceReference' as const },
         typeProperties,
       };
-      const res = await fetch(DS_ROUTE, {
+      const res = await clientFetch(DS_ROUTE, {
         method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ name: dsName.trim(), properties }),
       });
@@ -327,7 +327,7 @@ export function ManagePanel({ open, onOpenChange, backend = 'adf' }: { open: boo
   const deleteDs = useCallback(async (name: string) => {
     setDsBusy(true); setDsError(null);
     try {
-      const res = await fetch(`${DS_ROUTE}?name=${encodeURIComponent(name)}`, { method: 'DELETE' });
+      const res = await clientFetch(`${DS_ROUTE}?name=${encodeURIComponent(name)}`, { method: 'DELETE' });
       const body = await readJson(res);
       if (applyGate(body)) return;
       if (!body.ok) { setDsError(body.error || 'delete failed'); return; }
@@ -344,7 +344,7 @@ export function ManagePanel({ open, onOpenChange, backend = 'adf' }: { open: boo
       const properties = irType === 'Managed'
         ? { type: 'Managed' as const, typeProperties: { computeProperties: { location: 'AutoResolve' } } }
         : { type: 'SelfHosted' as const, typeProperties: {} };
-      const res = await fetch(IR_ROUTE, {
+      const res = await clientFetch(IR_ROUTE, {
         method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ name: irName.trim(), properties }),
       });
@@ -360,7 +360,7 @@ export function ManagePanel({ open, onOpenChange, backend = 'adf' }: { open: boo
   const irLifecycle = useCallback(async (name: string, action: 'start' | 'stop') => {
     setIrBusy(true); setIrError(null);
     try {
-      const res = await fetch(IR_ROUTE, {
+      const res = await clientFetch(IR_ROUTE, {
         method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ name, action }),
       });
@@ -375,7 +375,7 @@ export function ManagePanel({ open, onOpenChange, backend = 'adf' }: { open: boo
   const deleteIr = useCallback(async (name: string) => {
     setIrBusy(true); setIrError(null);
     try {
-      const res = await fetch(`${IR_ROUTE}?name=${encodeURIComponent(name)}`, { method: 'DELETE' });
+      const res = await clientFetch(`${IR_ROUTE}?name=${encodeURIComponent(name)}`, { method: 'DELETE' });
       const body = await readJson(res);
       if (applyGate(body)) return;
       if (!body.ok) { setIrError(body.error || 'delete failed'); return; }

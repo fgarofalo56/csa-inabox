@@ -28,7 +28,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { listPipelineRuns, listActivityRuns, getPipelineRun } from '@/lib/azure/adf-client';
 import { withFactoryOverride } from '@/lib/azure/adf-factory-context';
-import { resolveBinding, UnboundPipelineError, ItemNotFoundError, bindingFactoryOverride } from '@/lib/azure/pipeline-binding';
+import { resolveBinding, UnboundPipelineError, ItemNotFoundError, bindingErrorResponse, bindingFactoryOverride } from '@/lib/azure/pipeline-binding';
 import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
@@ -65,7 +65,8 @@ export const GET = withSession<{ id: string }>(async (req: NextRequest, { sessio
       if (runId) return NextResponse.json({ ok: true, runId, activities: [] });
       return emptyRuns(after, before, status);
     }
-    return NextResponse.json({ ok: false, error: (e as any)?.message || String(e) }, { status: 502 });
+    const { status: code, body } = bindingErrorResponse(e);
+    return NextResponse.json(body, { status: code });
   }
   const { pipelineName } = binding;
 

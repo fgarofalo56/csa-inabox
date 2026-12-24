@@ -61,7 +61,7 @@ export interface GateResult {
   reason?: string;
 }
 
-function tenantAdminGroupIds(): string[] {
+export function tenantAdminGroupIds(): string[] {
   const raw = process.env.LOOM_TENANT_ADMIN_GROUP_ID || '';
   return raw.split(',').map((s) => s.trim()).filter(Boolean);
 }

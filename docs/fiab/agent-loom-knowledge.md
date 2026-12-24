@@ -13,7 +13,7 @@ Two tools are registered in the cross-item Copilot tool registry
   (`apps/fiab-console/lib/admin/self-audit.ts`) and returns a scored report:
   identity, data plane, Azure services, permissions, security posture, with the
   exact remediation per warning/failure. Same engine as **Admin → Health & self-audit**.
-- **`loom_heal`** — applies a runtime-safe fix by `fixId` (e.g. `ensure-cosmos`).
+- **`loom_heal`** — (tenant admins) applies a runtime-safe fix by `fixId` (e.g. `ensure-cosmos`).
   Only fixes the Console managed identity can safely apply at runtime run;
   deploy-time issues return guidance instead of a fake "fixed". Admin-approved at the UI.
 

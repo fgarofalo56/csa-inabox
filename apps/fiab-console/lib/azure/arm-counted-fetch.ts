@@ -21,6 +21,7 @@
 import { armBase } from './cloud-endpoints';
 import { fetchWithTimeout } from './fetch-with-timeout';
 import { beginArmRead } from './arm-read-gate';
+import { assertArmRequestUrl } from './arm-request-guard';
 
 function urlOf(input: string | URL | Request): string {
   if (typeof input === 'string') return input;
@@ -48,6 +49,7 @@ export async function counted(
   init: RequestInit | undefined,
   call: () => Promise<Response>,
 ): Promise<Response> {
+  assertArmRequestUrl(urlOf(input)); // before a read ticket is booked
   if (methodOf(input, init) !== 'GET' || !isArmOrigin(urlOf(input))) return call();
   const ticket = await beginArmRead();
   let res: Response;

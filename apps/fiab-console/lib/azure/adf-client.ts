@@ -25,17 +25,16 @@ import { pathToHttpsUrl, KNOWN_CONTAINERS } from './adls-client';
 import { executeQuery, serverlessTarget } from './synapse-sql-client';
 import { discoverResourceCoordsByName } from './resource-graph-coords';
 import { currentFactoryOverride } from './adf-factory-context';
+import { assertArmRequestUrl } from './arm-request-guard';
+import { armScopeSegment } from './arm-scope-segment';
 import { escapeKqlLiteral, escapeSqlLiteral } from '@/lib/sql/quoting';
 import { trimSlashes } from '@/lib/util/trim';
 
 const API = '2018-06-01';
 
-// ARM endpoint + scope + bare host come from cloud-endpoints (the single
-// sovereign-cloud source of truth — Commercial / GCC-High / IL5, honoring
-// LOOM_ARM_ENDPOINT and AZURE_CLOUD).
+// ARM endpoint, scope and bare host come from cloud-endpoints (sovereign-aware).
 const ARM_BASE = armBase();
 const ARM_SCOPE = armScope();
-// Bare ARM host (no scheme) for the few call sites that build their own URL.
 const ARM_HOST = armHost();
 
 const uamiClientId = process.env.LOOM_UAMI_CLIENT_ID || process.env.AZURE_CLIENT_ID;
@@ -88,7 +87,7 @@ function effectiveTarget(t?: AdfArmTarget): AdfArmTarget | undefined {
 
 function base(t?: AdfArmTarget): string {
   const eff = effectiveTarget(t);
-  return `${ARM_BASE}/subscriptions/${sub(eff)}/resourceGroups/${rg(eff)}/providers/Microsoft.DataFactory/factories/${adfName(eff)}`;
+  return `${ARM_BASE}/subscriptions/${armScopeSegment(sub(eff), 'subscription id')}/resourceGroups/${armScopeSegment(rg(eff), 'resource group')}/providers/Microsoft.DataFactory/factories/${armScopeSegment(adfName(eff), 'factory name')}`;
 }
 
 /** The EFFECTIVE factory coordinates {@link base} would build from — explicit
@@ -190,7 +189,7 @@ async function callRaw(url: string, init?: RequestInit): Promise<Response> {
 let resolvedDefaultCoords: { subscriptionId: string; resourceGroup: string } | null = null;
 
 function defaultFactorySegment(coords: { subscriptionId: string; resourceGroup: string }): string {
-  return `/subscriptions/${coords.subscriptionId}/resourceGroups/${coords.resourceGroup}/providers/Microsoft.DataFactory/factories/${adfName()}`;
+  return `/subscriptions/${coords.subscriptionId}/resourceGroups/${encodeURIComponent(coords.resourceGroup)}/providers/Microsoft.DataFactory/factories/${encodeURIComponent(adfName())}`;
 }
 
 /** True when `url` targets the env-configured DEFAULT factory (so self-heal is safe). */
@@ -203,6 +202,7 @@ function isDefaultFactoryUrl(url: string): boolean {
 }
 
 async function call(url: string, init?: RequestInit): Promise<Response> {
+  assertArmRequestUrl(url); // before the token and the self-heal lookup
   // Already self-healed this process: rewrite default-factory URLs up front.
   if (resolvedDefaultCoords && isDefaultFactoryUrl(url)) {
     const healed = url.replace(
@@ -1872,7 +1872,7 @@ export async function deleteManagedPrivateEndpoint(
 // ============================================================
 
 function externalBase(subscriptionId: string, resourceGroup: string, factoryName: string): string {
-  return `https://${ARM_HOST}/subscriptions/${encodeURIComponent(subscriptionId)}/resourceGroups/${encodeURIComponent(resourceGroup)}/providers/Microsoft.DataFactory/factories/${encodeURIComponent(factoryName)}`;
+  return `https://${ARM_HOST}/subscriptions/${armScopeSegment(subscriptionId, 'subscription')}/resourceGroups/${armScopeSegment(resourceGroup, 'resource group')}/providers/Microsoft.DataFactory/factories/${armScopeSegment(factoryName, 'factory name')}`;
 }
 
 export interface MountedFactoryRef {

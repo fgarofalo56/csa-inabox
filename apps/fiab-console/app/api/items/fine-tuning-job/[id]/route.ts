@@ -6,14 +6,18 @@
  *   PATCH  /api/items/fine-tuning-job/[id]        → bind an EXISTING job id to this item
  *   DELETE /api/items/fine-tuning-job/[id]?job=   → cancel a fine-tuning job
  *
- * `[id]` is the Loom Cosmos GUID (tenant-scoped by session.claims.oid), NEVER an
+ * POST and PATCH need a tenant admin. So does DELETE, except for the job Loom
+ * recorded on the item, which anyone who can edit the item may cancel.
+ *
+ * `[id]` is the Loom Cosmos GUID (workspace-scoped), NEVER an
  * AOAI fine-tuning job id. Real backend: Azure OpenAI in Azure AI Foundry
  * fine-tuning (Azure-native DEFAULT, Gov-correct `*.openai.azure.us`); Databricks
  * Mosaic AI is an opt-in alternative. Honest gate via fineTuneConfigGate /
  * fineTuneGateFromError when no backend is addressable (no-vaporware.md). No Fabric.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { requireTenantAdmin } from '@/lib/auth/feature-gate';
+import { withSession, withTenantAdmin } from '@/lib/api/route-toolkit';
 import {
   resolveFineTuneBackend, fineTuneConfigGate, fineTuneGateFromError,
   submitFineTuningJob, listJobs, cancelJob, shapeFineTuningJobView, listDeployments,
@@ -27,6 +31,8 @@ import { listCatalogModels } from '@/lib/azure/foundry-cs-client';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
+const FINE_TUNING_ADMIN = { reason: 'Fine-tuning jobs on the shared AI Foundry account are restricted to tenant admins.' };
+
 /** Base models that support chat fine-tuning (chat-completion capable, in-catalog). */
 async function fineTunableBaseModels(): Promise<Array<{ name: string; version?: string }>> {
   try {
@@ -39,10 +45,8 @@ async function fineTunableBaseModels(): Promise<Array<{ name: string; version?: 
   }
 }
 
-export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const { id } = await ctx.params;
+export const GET = withSession<{ id: string }>(async (_req: NextRequest, { session, params }) => {
+  const { id } = params;
   let binding;
   try {
     binding = await resolveFineTuningItem(id, session.claims.oid);
@@ -80,12 +84,10 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string
     const status = e instanceof CsError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status });
   }
-}
+});
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const { id } = await ctx.params;
+export const POST = withTenantAdmin<{ id: string }>(async (req: NextRequest, { session, params }) => {
+  const { id } = params;
   try {
     await resolveFineTuningItem(id, session.claims.oid);
   } catch (e) {
@@ -125,12 +127,10 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     const status = e instanceof CsError ? e.status : 502;
     return NextResponse.json({ ok: false, error: msg, body: e?.body }, { status });
   }
-}
+}, FINE_TUNING_ADMIN);
 
-export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const { id } = await ctx.params;
+export const PATCH = withTenantAdmin<{ id: string }>(async (req: NextRequest, { session, params }) => {
+  const { id } = params;
   try {
     await resolveFineTuningItem(id, session.claims.oid);
   } catch (e) {
@@ -150,12 +150,10 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
-}
+}, FINE_TUNING_ADMIN);
 
-export async function DELETE(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const { id } = await ctx.params;
+export const DELETE = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
+  const { id } = params;
   let binding;
   try {
     binding = await resolveFineTuningItem(id, session.claims.oid);
@@ -165,12 +163,16 @@ export async function DELETE(req: NextRequest, ctx: { params: Promise<{ id: stri
   }
   const jobId = req.nextUrl.searchParams.get('job')?.trim();
   if (!jobId) return NextResponse.json({ ok: false, error: 'job query param is required' }, { status: 400 });
+  if (jobId !== binding.recordedJobId) {
+    const denied = requireTenantAdmin(session, FINE_TUNING_ADMIN);
+    if (denied) return denied;
+  }
   try {
     const job = await cancelJob(jobId);
-    if (binding.jobId === jobId) await persistFineTuningItem(id, session.claims.oid, { jobId: '' });
+    if (jobId === binding.jobId || jobId === binding.recordedJobId) await persistFineTuningItem(id, session.claims.oid, { jobId: '' });
     return NextResponse.json({ ok: true, job: shapeFineTuningJobView(job), message: `Fine-tuning job "${jobId}" cancellation requested.` });
   } catch (e: any) {
     const status = e instanceof CsError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status });
   }
-}
+});

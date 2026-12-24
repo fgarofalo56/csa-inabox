@@ -11,7 +11,7 @@
  * is the missing non-[id] handler, backed by the real apim-client policy REST.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { withSession } from '@/lib/api/route-toolkit';
+import { withSession, withTenantAdmin } from '@/lib/api/route-toolkit';
 import { getPolicy, upsertPolicy, apimConfigGate, ApimError } from '@/lib/azure/apim-client';
 import { scopeRoute } from '@/lib/api-gateway/registry/resolve-gateway';
 
@@ -48,7 +48,7 @@ const GET_h = withSession(async (req: NextRequest) => {
   }
 });
 
-const PUT_h = withSession(async (req: NextRequest) => {
+const PUT_h = withTenantAdmin(async (req: NextRequest) => {
   const g = gate();
   if (g) return g;
   const body = await req.json().catch(() => ({} as any));
@@ -62,7 +62,7 @@ const PUT_h = withSession(async (req: NextRequest) => {
     const status = e instanceof ApimError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e), body: e?.body }, { status });
   }
-});
+}, { reason: 'Changing an API Management policy is restricted to tenant admins.' });
 
 // `?gateway=<id>` retargets the handler at a registered gateway; absent = unchanged (#5200).
 export const GET = scopeRoute(GET_h);

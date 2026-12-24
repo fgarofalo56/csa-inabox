@@ -413,7 +413,7 @@ describe('fetchMetrics', () => {
     }));
     const { fetchMetrics } = await import('../monitor-client');
     const out = await fetchMetrics({
-      resourceId: '/x',
+      resourceId: '/subscriptions/s/resourceGroups/rg/providers/Microsoft.DocumentDB/databaseAccounts/x',
       metricNames: ['TotalRequestUnits'],
       aggregation: 'Total',
       filter: "DatabaseName eq 'db1'",

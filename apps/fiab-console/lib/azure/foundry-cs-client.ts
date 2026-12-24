@@ -29,6 +29,7 @@ import { AcaManagedIdentityCredential } from '@/lib/azure/aca-managed-identity';
 import { armBase, armScope, cogScope } from './cloud-endpoints';
 import { buildAoaiBody } from './aoai-model-contract';
 import { sameOriginUrlOrNull } from '@/lib/util/same-origin-url';
+import { selectAccount } from './foundry-account-selection';
 
 const ARM_SCOPE = armScope();
 const CS_API = '2024-10-01';
@@ -329,7 +330,7 @@ export async function listAccountsDetailed(): Promise<{
  * Resolve the model-hosting Cognitive Services account.
  *
  * Resolution order:
- *   1. `selector` (from the UI account picker) — explicit name (+ optional rg)
+ *   1. `selector` (from the UI account picker) — explicit name (+ optional rg), see selectAccount
  *   2. LOOM_AOAI_ACCOUNT (+ optional LOOM_AOAI_RG) — env default
  *   3. Discover the first AIServices/OpenAI account in LOOM_FOUNDRY_RG
  *
@@ -339,11 +340,9 @@ export async function listAccountsDetailed(): Promise<{
  */
 export async function resolveAccount(force = false, selector?: AccountSelector): Promise<CsAccount> {
   if (selector?.name) {
-    const accountRg = selector.rg || rg();
-    const accountSub = selector.sub || sub();
-    const res = await armFetch(
-      `/subscriptions/${accountSub}/resourceGroups/${encodeURIComponent(accountRg)}/providers/Microsoft.CognitiveServices/accounts/${encodeURIComponent(selector.name)}`,
-    );
+    const { path, accountRg, refusal } = await selectAccount(selector, sub(), rg());
+    if (refusal) throw new CsError(refusal.status, null, refusal.message);
+    const res = await armFetch(path);
     const j = await readJson<any>(res);
     if (!j) {
       throw new CsNotConfiguredError(

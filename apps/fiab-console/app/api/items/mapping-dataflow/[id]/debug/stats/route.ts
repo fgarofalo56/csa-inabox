@@ -23,7 +23,7 @@
  */
 
 import { NextResponse } from 'next/server';
-import { withSession } from '@/lib/api/route-toolkit';
+import { withAdfAccess } from '@/lib/api/adf-access';
 import { apiHonestGateError } from '@/lib/api/gate-envelope';
 import {
   dataFlowDebugConfigGate,
@@ -48,7 +48,7 @@ function isSessionGone(msg: string): boolean {
   return /\b404\b|not\s*found|session.*(expired|not\s*exist)|expired/i.test(msg);
 }
 
-export const POST = withSession<{ id: string }>(async (req, { params }) => {
+export const POST = withAdfAccess<{ id: string }>('write', async (req, { params }) => {
   const gate = dataFlowDebugConfigGate();
   if (gate) {
     return apiHonestGateError('svc-adf', {

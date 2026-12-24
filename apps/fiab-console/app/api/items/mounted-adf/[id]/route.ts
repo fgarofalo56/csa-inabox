@@ -17,6 +17,7 @@ import {
   listMountedFactoryPipelines, listMountedFactoryTriggers, listMountedFactoryRuns,
   type MountedFactoryRef,
 } from '@/lib/azure/adf-client';
+import { FACTORY_NOT_CONNECTED_MOUNT, isConnectedFactory } from '@/lib/azure/adf-factory-context';
 import { apiServerError, apiError } from '@/lib/api/respond';
 import { healthTenantDeleteGateById } from '@/app/api/items/_lib/health-tenant-delete';
 
@@ -55,6 +56,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
     if (!ref.subscriptionId || !ref.resourceGroup || !ref.factoryName) {
       return err('factory reference incomplete', 400, { code: 'NO_REF' });
     }
+    if (!isConnectedFactory(ref, state)) return err(FACTORY_NOT_CONNECTED_MOUNT, 403, { code: 'factory_not_connected' });
 
     const errors: Record<string, string> = {};
     const pipelines = await listMountedFactoryPipelines(ref).catch(e => { errors.pipelines = e?.message || String(e); return []; });

@@ -18,6 +18,8 @@
 import { stampSparkName } from '@/lib/azure/spark-run-marker';
 import { withSparkLedger, statusError, ensureSessionDeleted } from '@/lib/azure/spark-run-ledger';
 import { armCountedFetch } from '@/lib/azure/arm-counted-fetch';
+import { armScopeSegment } from './arm-scope-segment';
+import { assertArmRequestUrl } from './arm-request-guard';
 import { assertEstateAllowsWake } from '@/lib/estate/estate-wake-guard';
 import {
   DefaultAzureCredential,
@@ -55,10 +57,8 @@ import {
 // `dev.azuresynapse.usgovcloudapi.net`. Without this split a Gov deployment's
 // Livy submit silently hits the Commercial host and 401s on the wrong token
 // audience. An explicit env override (AZURE_SYNAPSE_DEV_HOST_SUFFIX) still wins
-// for clouds we don't enumerate (e.g. China: `dev.azuresynapse.azure.cn`). The
-// Livy/ARM API versions + paths are identical across clouds — only the host
-// (and therefore the token audience, handled automatically by the credential)
-// changes.
+// for clouds we don't enumerate (e.g. China: `dev.azuresynapse.azure.cn`). Only
+// the host (and so the token audience) changes across clouds.
 function synapseDevHostSuffix(): string {
   const override = process.env.AZURE_SYNAPSE_DEV_HOST_SUFFIX;
   if (override) return override.replace(/^\.+/, '').replace(/\/+$/, '');
@@ -185,6 +185,7 @@ function isDefaultWorkspaceUrl(url: string): boolean {
 }
 
 async function callArm(url: string, init?: RequestInit): Promise<Response> {
+  assertArmRequestUrl(url); // before the token and the self-heal lookup
   if (resolvedDefaultCoords && isDefaultWorkspaceUrl(url)) {
     const healed = url.replace(
       defaultWorkspaceSegment({ subscriptionId: sub(), resourceGroup: rg() }),
@@ -348,7 +349,7 @@ export async function listSparkPools(): Promise<SparkPool[]> {
 }
 
 export async function getSparkPool(name: string): Promise<SparkPool> {
-  const r = await callArm(`${armBase()}/bigDataPools/${name}?api-version=${ARM_API}`);
+  const r = await callArm(`${armBase()}/bigDataPools/${armScopeSegment(name, 'Spark pool name')}?api-version=${ARM_API}`);
   return jsonOrThrow<SparkPool>(r, `getSparkPool(${name})`);
 }
 
@@ -360,7 +361,7 @@ export async function upsertSparkPool(name: string, spec: Partial<SparkPool>): P
   // A PUT replaces the resource, tags included: send them whenever the caller
   // has them, or an update would silently strip the pool's tags.
   if (spec.tags && Object.keys(spec.tags).length) body.tags = spec.tags;
-  const r = await callArm(`${armBase()}/bigDataPools/${name}?api-version=${ARM_API}`, {
+  const r = await callArm(`${armBase()}/bigDataPools/${armScopeSegment(name, 'Spark pool name')}?api-version=${ARM_API}`, {
     method: 'PUT',
     body: JSON.stringify(body),
   });
@@ -368,7 +369,7 @@ export async function upsertSparkPool(name: string, spec: Partial<SparkPool>): P
 }
 
 export async function deleteSparkPool(name: string): Promise<void> {
-  const r = await callArm(`${armBase()}/bigDataPools/${name}?api-version=${ARM_API}`, { method: 'DELETE' });
+  const r = await callArm(`${armBase()}/bigDataPools/${armScopeSegment(name, 'Spark pool name')}?api-version=${ARM_API}`, { method: 'DELETE' });
   if (!r.ok && r.status !== 202 && r.status !== 204) {
     throw new Error(`deleteSparkPool failed ${r.status}: ${await r.text()}`);
   }
@@ -399,7 +400,7 @@ export async function scaleSparkPool(
   }
   const body: Record<string, unknown> = { properties };
   if (spec.location) body.location = spec.location;
-  const r = await callArm(`${armBase()}/bigDataPools/${name}?api-version=${ARM_API}`, {
+  const r = await callArm(`${armBase()}/bigDataPools/${armScopeSegment(name, 'Spark pool name')}?api-version=${ARM_API}`, {
     method: 'PATCH',
     body: JSON.stringify(body),
   });
@@ -428,7 +429,7 @@ export async function setSparkPoolAutoPause(
   };
   const body: Record<string, unknown> = { properties };
   if (spec.location) body.location = spec.location;
-  const r = await callArm(`${armBase()}/bigDataPools/${name}?api-version=${ARM_API}`, {
+  const r = await callArm(`${armBase()}/bigDataPools/${armScopeSegment(name, 'Spark pool name')}?api-version=${ARM_API}`, {
     method: 'PATCH',
     body: JSON.stringify(body),
   });
@@ -494,7 +495,7 @@ export async function updateBigDataPool(
   }
   const body: Record<string, unknown> = { properties };
   if (spec.location) body.location = spec.location;
-  const r = await callArm(`${armBase()}/bigDataPools/${name}?api-version=${ARM_API}`, {
+  const r = await callArm(`${armBase()}/bigDataPools/${armScopeSegment(name, 'Spark pool name')}?api-version=${ARM_API}`, {
     method: 'PATCH',
     body: JSON.stringify(body),
   });

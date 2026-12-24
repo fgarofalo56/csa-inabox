@@ -2008,6 +2008,13 @@ const META = {
  * PR may modify a baselined file WITHOUT fixing its sites.
  */
 export const TOUCH_EXEMPT = new Map([
+  // manage-panel.tsx: touched only to send its requests through `clientFetch`,
+  // which adds the item id the Data Factory routes read. Its 14 sites describe
+  // the linked service the user is authoring and are unchanged.
+  [
+    'apps/fiab-console/lib/components/pipeline/manage-panel.tsx',
+    'switched fetch to clientFetch so requests carry the item id; the 14 linked-service fields are unchanged here',
+  ],
   // foundry-playground.tsx: touched only to say how many indexes the grounding
   // picker leaves out for lack of approval. Its one site is the On-Your-Data
   // API key (a password box), an alternative to the managed-identity default.

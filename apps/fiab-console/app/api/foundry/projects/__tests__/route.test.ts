@@ -14,6 +14,8 @@
  *    fails the status / ok assertions.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+// Which accounts may be selected: lib/api/__tests__/arm-access-rules.test.ts.
+vi.mock('@/lib/api/foundry-account-access', () => ({ foundryAccountRefusal: async () => null }));
 
 const getSessionMock = vi.fn(() => ({ claims: { oid: 'oid-test', upn: 'u@t.com' }, exp: Date.now() / 1000 + 3600 }) as any);
 vi.mock('@/lib/auth/session', () => ({ getSession: () => getSessionMock() }));

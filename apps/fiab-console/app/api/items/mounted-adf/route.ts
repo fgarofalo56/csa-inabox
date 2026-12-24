@@ -8,31 +8,22 @@
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { apiError, apiServerError } from '@/lib/api/respond';
-import { getSession } from '@/lib/auth/session';
-import { itemsContainer, workspacesContainer } from '@/lib/azure/cosmos-client';
-import type { Workspace, WorkspaceItem } from '@/lib/types/workspace';
+import { withSession } from '@/lib/api/route-toolkit';
+import { authorizeWorkspace } from '@/lib/auth/workspace-guard';
+import { requireTenantAdmin } from '@/lib/auth/feature-gate';
+import { ADF_FACTORY_BINDING_KEY, factoryKey, isDeploymentFactory } from '@/lib/azure/adf-factory-context';
+import { itemsContainer } from '@/lib/azure/cosmos-client';
+import type { WorkspaceItem } from '@/lib/types/workspace';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-
-
-async function loadWs(id: string, tenantId: string): Promise<Workspace | null> {
-  const c = await workspacesContainer();
-  try {
-    const { resource } = await c.item(id, tenantId).read<Workspace>();
-    return resource?.tenantId === tenantId ? resource : null;
-  } catch (e: any) { if (e?.code === 404) return null; throw e; }
-}
-
-export async function GET(req: NextRequest) {
-  const s = getSession();
-  if (!s) return apiError('unauthenticated', 401);
+export const GET = withSession(async (req: NextRequest, { session: s }) => {
   const workspaceId = req.nextUrl.searchParams.get('workspaceId');
   if (!workspaceId) return apiError('workspaceId required', 400);
   try {
-    const ws = await loadWs(workspaceId, s.claims.oid);
-    if (!ws) return apiError('workspace not found', 404);
+    const denied = await authorizeWorkspace(s, workspaceId, { allowReadRoles: true });
+    if (denied) return denied;
     const items = await itemsContainer();
     const { resources } = await items.items.query<WorkspaceItem>({
       query: 'SELECT * FROM c WHERE c.workspaceId = @w AND c.itemType = @t ORDER BY c.updatedAt DESC',
@@ -49,11 +40,9 @@ export async function GET(req: NextRequest) {
       })),
     });
   } catch (e: any) { return apiServerError(e); }
-}
+});
 
-export async function POST(req: NextRequest) {
-  const s = getSession();
-  if (!s) return apiError('unauthenticated', 401);
+export const POST = withSession(async (req: NextRequest, { session: s }) => {
   const workspaceId = req.nextUrl.searchParams.get('workspaceId');
   if (!workspaceId) return apiError('workspaceId required', 400);
   const body = await req.json().catch(() => ({}));
@@ -65,19 +54,27 @@ export async function POST(req: NextRequest) {
   if (!subscriptionId) return apiError('subscriptionId required', 400);
   if (!resourceGroup) return apiError('resourceGroup required', 400);
   if (!factoryName) return apiError('factoryName required', 400);
+  const ref = { subscriptionId, resourceGroup, factoryName };
+  const ownFactory = isDeploymentFactory(ref);
+  if (!ownFactory) {
+    const denied = requireTenantAdmin(s, {
+      reason: 'Mounting a Data Factory other than the one this deployment uses is restricted to tenant admins.',
+    });
+    if (denied) return denied;
+  }
   try {
-    const ws = await loadWs(workspaceId, s.claims.oid);
-    if (!ws) return apiError('workspace not found', 404);
+    const denied = await authorizeWorkspace(s, workspaceId);
+    if (denied) return denied;
     const items = await itemsContainer();
     const now = new Date().toISOString();
     const item: WorkspaceItem = {
       id: crypto.randomUUID(), workspaceId, itemType: 'mounted-adf',
       displayName, description: body?.description,
-      state: { subscriptionId, resourceGroup, factoryName },
+      state: { ...ref, ...(ownFactory ? {} : { [ADF_FACTORY_BINDING_KEY]: factoryKey(ref) }) },
       createdBy: s.claims.upn || s.claims.email || s.claims.oid,
       createdAt: now, updatedAt: now,
     };
     const { resource } = await items.items.create(item);
     return NextResponse.json({ ok: true, mount: resource });
   } catch (e: any) { return apiServerError(e); }
-}
+});

@@ -8,7 +8,7 @@
  *   cancel = POST {endpoint}/openai/v1/fine_tuning/jobs/{id}/cancel
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { withSession, withTenantAdmin } from '@/lib/api/route-toolkit';
 import {
   getFineTuningJob,
   listFineTuningEvents,
@@ -27,9 +27,7 @@ function fail(e: any) {
   return NextResponse.json({ ok: false, error: e?.message || String(e), body: e?.body, notDeployed: status === 404 }, { status });
 }
 
-export async function GET(req: NextRequest, { params }: { params: { jobId: string } }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession<{ jobId: string }>(async (req: NextRequest, { params }) => {
   const jobId = decodeURIComponent(params.jobId);
   try {
     const selector = selectorFromQuery(req);
@@ -41,11 +39,9 @@ export async function GET(req: NextRequest, { params }: { params: { jobId: strin
   } catch (e: any) {
     return fail(e);
   }
-}
+});
 
-export async function POST(req: NextRequest, { params }: { params: { jobId: string } }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withTenantAdmin<{ jobId: string }>(async (req: NextRequest, { params }) => {
   const jobId = decodeURIComponent(params.jobId);
   try {
     const body = await req.json().catch(() => ({}));
@@ -57,4 +53,4 @@ export async function POST(req: NextRequest, { params }: { params: { jobId: stri
   } catch (e: any) {
     return fail(e);
   }
-}
+}, { reason: 'Changing fine-tuning jobs and files on the shared account is restricted to tenant admins.' });

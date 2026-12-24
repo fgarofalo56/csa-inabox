@@ -39,7 +39,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { apiHonestGateError } from '@/lib/api/gate-envelope';
-import { withSession } from '@/lib/api/route-toolkit';
+import { withAdfAccess } from '@/lib/api/adf-access';
 import {
   dataFlowDebugConfigGate,
   listIntegrationRuntimes,
@@ -64,7 +64,7 @@ export const dynamic = 'force-dynamic';
  * error the editor should throw on); when configured it best-effort surfaces a
  * data-flow-capable (Managed) Azure Integration Runtime name as advisory info.
  */
-export const GET = withSession<{ name: string }>(async () => {
+export const GET = withAdfAccess<{ name: string }>('read', async () => {
   const gate = dataFlowDebugConfigGate();
   if (gate) {
     return NextResponse.json(
@@ -97,7 +97,7 @@ export const GET = withSession<{ name: string }>(async () => {
  * { ok, streamName, schema, rows, rowCount } with rows straight from the Spark
  * debug cluster, or an honest 503 gate when the factory env isn't configured.
  */
-export const POST = withSession<{ name: string }>(async (req, { params }) => {
+export const POST = withAdfAccess<{ name: string }>('write', async (req, { params }) => {
   const gate = dataFlowDebugConfigGate();
   if (gate) {
     return apiHonestGateError('svc-adf', {

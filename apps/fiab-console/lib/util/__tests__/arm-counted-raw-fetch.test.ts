@@ -82,7 +82,8 @@ describe('positive controls: a real ARM URL still fetches and counts', () => {
     expect(getArmReadCounts().reads).toEqual({});
   });
 
-  it('the fetched host comes from armBase(), the argument only supplies path+query (fragment dropped)', () => {
-    expect(pinToArmOrigin(`${ARM}/a/b?x=1#frag`)).toBe(`${ARM}/a/b?x=1`);
+  it('the fetched host comes from armBase(), the argument only supplies path+query (a fragment is refused)', () => {
+    expect(pinToArmOrigin(`${ARM}/a/b?x=1`)).toBe(`${ARM}/a/b?x=1`);
+    expect(() => pinToArmOrigin(`${ARM}/a/b?x=1#frag`)).toThrow(/fragment/);
   });
 });

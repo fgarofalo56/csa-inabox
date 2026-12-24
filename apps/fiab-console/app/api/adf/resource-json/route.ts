@@ -19,7 +19,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { apiHonestGateError } from '@/lib/api/gate-envelope';
-import { withSession } from '@/lib/api/route-toolkit';
+import { withAdfAccess } from '@/lib/api/adf-access';
 import {
   adfConfigGate,
   getPipeline, getDataset, getDataFlow, getTrigger,
@@ -39,7 +39,7 @@ const GETTERS: Record<string, (name: string) => Promise<unknown>> = {
   cdc: getAdfCdc,
 };
 
-export const GET = withSession(async (req: NextRequest) => {
+export const GET = withAdfAccess('read', async (req: NextRequest) => {
   const g = adfConfigGate();
   if (g) {
     return apiHonestGateError('svc-adf', {

@@ -11,7 +11,9 @@
  * resource.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { withSession } from '@/lib/api/route-toolkit';
+import { denyUnlessDeploymentResource } from '@/lib/api/deployment-resource';
+import { ArmScopeSegmentError } from '@/lib/azure/arm-scope-segment';
 import {
   fetchMetrics, MonitorNotConfiguredError, MonitorError,
 } from '@/lib/azure/monitor-client';
@@ -20,9 +22,7 @@ import { buildScopedCacheKey, getOrComputeCached, resolveBackendTtl } from '@/li
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function POST(req: NextRequest) {
-  const s = getSession();
-  if (!s) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withSession(async (req: NextRequest) => {
 
   let body: any;
   try { body = await req.json(); } catch { body = {}; }
@@ -39,6 +39,8 @@ export async function POST(req: NextRequest) {
   const refresh = body?.refresh === true || body?.refresh === '1';
 
   try {
+    const foreign = await denyUnlessDeploymentResource(resourceId);
+    if (foreign) return foreign;
     // Multi-metric Azure Monitor time-series fetch — idempotent + re-requested on
     // tab/timespan flips. Served stale-while-revalidate on a short 90s window
     // (LOOM_QUERY_CACHE_TTL_MS_MONITOR), keyed by the full metric request body.
@@ -53,7 +55,7 @@ export async function POST(req: NextRequest) {
     if (e instanceof MonitorNotConfiguredError) {
       return NextResponse.json({ ok: false, gate: { missing: e.missing, message: e.message } });
     }
-    const status = e instanceof MonitorError ? e.status : 500;
+    const status = e instanceof MonitorError || e instanceof ArmScopeSegmentError ? e.status : 500;
     return NextResponse.json({ ok: false, error: (e as Error).message }, { status });
   }
-}
+});

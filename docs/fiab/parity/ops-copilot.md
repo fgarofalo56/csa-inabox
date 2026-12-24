@@ -34,6 +34,7 @@ Zero ❌, zero stub banners.
 ## RBAC model
 
 - **Caller gate:** when `LOOM_OPS_ADMIN_ENTRA_GROUP` is set, the signed-in admin must be a transitive member of that Entra group. Unset → any signed-in admin (matches the rest of the admin pane). Graph outage is fail-closed for a configured group.
+- **Role per action:** execute applies the role of the matching page. Pool and ADX size need a tenant admin or a domain admin; workspace network access needs a tenant admin; any signed-in user can create a workspace.
 - **Executor gate:** the Console UAMI needs Azure RBAC `Microsoft.Synapse/workspaces/write`, `Microsoft.Synapse/workspaces/sqlPools/write`, `Microsoft.Kusto/clusters/write` on the target — already provided by the Contributor-at-RG grant in `scaling-rbac.bicep`. If missing, ARM 403 → honest `roleGate` MessageBar.
 
 ## Per-cloud matrix

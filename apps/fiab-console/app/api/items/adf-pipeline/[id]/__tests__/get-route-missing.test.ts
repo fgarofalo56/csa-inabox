@@ -38,6 +38,7 @@ vi.mock('@/lib/azure/adf-factory-context', () => ({
   resolveFactoryOverride: () => undefined,
   factoryOverrideFromSearchParams: () => undefined,
   currentFactoryOverride: () => undefined,
+  isConnectedFactory: () => true, // refusals: lib/azure/__tests__/adf-factory-connection.test.ts
   withFactoryFromRequest: async (_r: unknown, fn: () => Promise<any>) => fn(),
 }));
 

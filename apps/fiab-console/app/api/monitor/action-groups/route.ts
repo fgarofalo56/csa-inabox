@@ -14,9 +14,10 @@
  *        → { ok, result }                              (fire a real test notification)
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { withSession, withTenantAdmin } from '@/lib/api/route-toolkit';
 import { buildScopedCacheKey, getOrComputeCached } from '@/lib/azure/query-result-cache';
 import {
+  assertDeploymentActionGroup,
   listActionGroups,
   upsertActionGroup,
   sendActionGroupTestNotification,
@@ -55,9 +56,7 @@ function gate(e: unknown): NextResponse | null {
   return null;
 }
 
-export async function GET() {
-  const s = getSession();
-  if (!s) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(async () => {
   try {
     // Cached 5 min + SWR — action groups change rarely; the list is an ARM crawl.
     const { value: actionGroups } = await getOrComputeCached(
@@ -70,11 +69,9 @@ export async function GET() {
   } catch (e) {
     return gate(e) || NextResponse.json({ ok: false, error: (e as Error).message }, { status: e instanceof MonitorError ? e.status : 500 });
   }
-}
+});
 
-export async function POST(req: NextRequest) {
-  const s = getSession();
-  if (!s) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withTenantAdmin(async (req: NextRequest) => {
   const body = await req.json().catch(() => ({} as Record<string, unknown>));
 
   // Test notification = fire a real notification through an existing group.
@@ -101,9 +98,10 @@ export async function POST(req: NextRequest) {
   const webhookReceivers = Array.isArray(body?.webhookReceivers) ? (body.webhookReceivers as WebhookReceiverInput[]) : undefined;
   const logicAppReceivers = Array.isArray(body?.logicAppReceivers) ? (body.logicAppReceivers as LogicAppReceiverInput[]) : undefined;
   try {
+    assertDeploymentActionGroup(name);
     const id = await upsertActionGroup({ name, shortName, emails, smsReceivers, webhookReceivers, logicAppReceivers });
     return NextResponse.json({ ok: true, id });
   } catch (e) {
     return gate(e) || NextResponse.json({ ok: false, error: (e as Error).message }, { status: e instanceof MonitorError ? e.status : 502 });
   }
-}
+}, { reason: 'Creating, changing and testing shared action groups is restricted to tenant admins.' });

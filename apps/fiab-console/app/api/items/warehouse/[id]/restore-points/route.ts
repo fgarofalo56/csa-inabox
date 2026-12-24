@@ -17,8 +17,8 @@
  */
 
 import { NextRequest } from 'next/server';
-import { getSession } from '@/lib/auth/session';
-import { apiOk, apiError, apiServerError, apiUnauthorized } from '@/lib/api/respond';
+import { withDlzAccess, withSession } from '@/lib/api/route-toolkit';
+import { apiOk, apiError, apiServerError } from '@/lib/api/respond';
 import {
   getPoolState,
   listRestorePoints,
@@ -34,9 +34,7 @@ function poolConfigured(): boolean {
   return !!(process.env.LOOM_SYNAPSE_WORKSPACE && process.env.LOOM_SYNAPSE_DEDICATED_POOL);
 }
 
-export async function GET() {
-  const session = getSession();
-  if (!session) return apiUnauthorized();
+export const GET = withSession(async () => {
   if (!poolConfigured()) {
     return apiError(
       'Warehouse compute is not configured. Set LOOM_SYNAPSE_WORKSPACE and LOOM_SYNAPSE_DEDICATED_POOL to the backing Synapse Dedicated SQL pool.',
@@ -56,11 +54,10 @@ export async function GET() {
   } catch (e) {
     return apiServerError(e, 'Failed to list restore points', 'list_failed');
   }
-}
+});
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) return apiUnauthorized();
+// The pool is shared by every warehouse item, so its restore points follow the Scale pane's role.
+export const POST = withDlzAccess('scaling', async (req: NextRequest) => {
   if (!poolConfigured()) {
     return apiError(
       'Warehouse compute is not configured. Set LOOM_SYNAPSE_WORKSPACE and LOOM_SYNAPSE_DEDICATED_POOL to the backing Synapse Dedicated SQL pool.',
@@ -121,4 +118,4 @@ export async function POST(req: NextRequest) {
   }
 
   return apiError("action must be 'create', 'delete', or 'restore'", 400);
-}
+});

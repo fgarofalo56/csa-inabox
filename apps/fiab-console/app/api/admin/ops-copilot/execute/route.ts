@@ -7,15 +7,20 @@
  * 2. Loads the staged intention from Cosmos; verifies it belongs to THIS caller
  *    and is still pending (403 / 409 otherwise) — an intention can only be
  *    executed by the admin who classified it, and only once.
- * 3. Performs the REAL ARM / Cosmos write via executeOpsIntention. An ARM 403
+ * 3. Applies the role of the matching page (403 with `roleGate`; the intention
+ *    stays pending).
+ * 4. Performs the REAL ARM / Cosmos write via executeOpsIntention. An ARM 403
  *    (the executing UAMI lacks the role) is surfaced verbatim as `roleGate` so
  *    the pane shows an honest remediation MessageBar — never a fake success.
- * 4. Marks the intention executed/failed in Cosmos.
+ * 5. Marks the intention executed/failed in Cosmos.
  *
  * No mocks, no silent no-op.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import type { SessionPayload } from '@/lib/auth/session';
+import { requireTenantAdmin } from '@/lib/auth/feature-gate';
+import { denyIfNoDlzAccess } from '@/lib/auth/dlz-gate';
+import { withSession } from '@/lib/api/route-toolkit';
 import { executeOpsIntention, OpsUnconfiguredError, type OpsIntention } from '@/lib/copilot/ops-tools';
 import { copilotSessionsContainer } from '@/lib/azure/cosmos-client';
 import { OPS_COPILOT_PERSONAS, OPS_PERSONA_ID } from '@/lib/azure/copilot-personas';
@@ -27,11 +32,23 @@ function looksLikeAuthFailure(msg: string): boolean {
   return /\b(403|401|AuthorizationFailed|does not have authorization|Forbidden|insufficient privileges)\b/i.test(msg);
 }
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) {
-    return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+/** The role of the matching page: Scale for sizes, any signed-in user for a new workspace, else tenant admin. */
+async function roleRefusal(session: SessionPayload, action: OpsIntention['action']): Promise<NextResponse | null> {
+  if (action === 'workspace_create' || action === 'clarify') return null;
+  if (action === 'scale_sql_pool' || action === 'scale_adx') {
+    const denied = await denyIfNoDlzAccess(session, 'scaling');
+    return denied ? withRoleGate(denied, 'Changing the size of a shared service needs a tenant admin or a domain admin.') : null;
   }
+  const denied = requireTenantAdmin(session, { reason: 'Changing workspace network access is restricted to tenant admins.' });
+  return denied ? withRoleGate(denied, 'Changing workspace network access needs a tenant admin.') : null;
+}
+
+/** `denied` with the text the pane shows for a missing role. */
+async function withRoleGate(denied: NextResponse, roleGate: string): Promise<NextResponse> {
+  return NextResponse.json({ ...(await denied.json()), roleGate }, { status: denied.status });
+}
+
+export const POST = withSession(async (req: NextRequest, { session }) => {
   const callerOid = session.claims.oid || session.claims.upn || session.claims.email || '';
 
   let body: { intentionId?: string } = {};
@@ -55,6 +72,8 @@ export async function POST(req: NextRequest) {
   }
 
   const intention = doc.intention as OpsIntention;
+  const refused = await roleRefusal(session, intention?.action);
+  if (refused) return refused;
   try {
     const result = await executeOpsIntention(intention, callerOid);
     doc.status = result.ok ? 'executed' : 'failed';
@@ -87,4 +106,4 @@ export async function POST(req: NextRequest) {
     }
     return NextResponse.json({ ok: false, error: msg }, { status: 502 });
   }
-}
+});

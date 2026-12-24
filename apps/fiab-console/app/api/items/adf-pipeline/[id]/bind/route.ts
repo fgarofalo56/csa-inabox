@@ -40,12 +40,13 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { listPipelines, upsertPipeline } from '@/lib/azure/adf-client';
-import { factoryOverrideFromSearchParams, withFactoryOverride } from '@/lib/azure/adf-factory-context';
+import { factoryOverrideFromSearchParams, isConnectedFactory, withFactoryOverride } from '@/lib/azure/adf-factory-context';
 import {
   loadPipelineItem, persistBinding, bindingErrorResponse, ItemNotFoundError,
   pipelineDefinitionFromContent,
 } from '@/lib/azure/pipeline-binding';
 import { autoBindOnOpen, autoBindWireStatus } from '@/lib/azure/auto-bind';
+import { requireTenantAdmin } from '@/lib/auth/feature-gate';
 import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
@@ -58,6 +59,11 @@ const ITEM_TYPE = 'adf-pipeline';
 const ACCEPTED_TYPES = [ITEM_TYPE, 'data-pipeline'];
 const NAME_RE = /^[A-Za-z0-9_-]{1,140}$/;
 
+/** Selecting a factory the item is not connected to is a tenant-admin action. */
+const CONNECT_FACTORY_ADMIN_ONLY = {
+  reason: 'Connecting an item to a Data Factory other than the one this deployment uses is restricted to tenant admins.',
+};
+
 export const GET = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
   const { id } = params;
   // The editor appends the SELECTED factory's coords (factorySubscriptionId /
@@ -69,6 +75,11 @@ export const GET = withSession<{ id: string }>(async (req: NextRequest, { sessio
   try {
     const item = await loadPipelineItem(id, ACCEPTED_TYPES, session.claims.oid);
     if (!item) throw new ItemNotFoundError(ITEM_TYPE, id);
+    const connected = isConnectedFactory(override, item.state);
+    if (!connected) {
+      const denied = requireTenantAdmin(session, CONNECT_FACTORY_ADMIN_ONLY);
+      if (denied) return denied;
+    }
 
     // AUTO-BIND (auto-bind-by-default). Create-or-attach the ADF pipeline named
     // after this item and persist the binding, so the editor's very first read
@@ -77,7 +88,8 @@ export const GET = withSession<{ id: string }>(async (req: NextRequest, { sessio
     //
     // `?autoBind=0` is the explicit re-bind escape hatch — the power-user flow
     // that wants to SEE the unbound state and pick a different factory.
-    const autoBindRequested = req.nextUrl.searchParams.get('autoBind') !== '0';
+    // A read never connects the item to another factory: that is the POST.
+    const autoBindRequested = connected && req.nextUrl.searchParams.get('autoBind') !== '0';
     let autoBind: ReturnType<typeof autoBindWireStatus> | undefined;
     if (autoBindRequested) {
       // Run inside the SELECTED factory override so a user who has picked a
@@ -154,6 +166,14 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
   // run/save/validate targets the same factory the item was bound against.
   const override = factoryOverrideFromSearchParams(req.nextUrl.searchParams);
   try {
+    // Edit access to the item first, then the factory: nothing is created for a
+    // request that will not be able to bind.
+    const target = await loadPipelineItem(id, ACCEPTED_TYPES, session.claims.oid);
+    if (!target) throw new ItemNotFoundError(ITEM_TYPE, id);
+    if (!isConnectedFactory(override, target.state)) {
+      const denied = requireTenantAdmin(session, CONNECT_FACTORY_ADMIN_ONLY);
+      if (denied) return denied;
+    }
     if (create) {
       // Create a new empty pipeline in the SELECTED (or env-default) factory via
       // the real upsert REST, then bind the Loom item to it.
@@ -166,7 +186,7 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
       factory: override?.factoryName ?? '',
       factorySubscriptionId: override?.subscriptionId ?? '',
       factoryResourceGroup: override?.resourceGroup ?? '',
-    });
+    }, { connectFactory: true });
     return NextResponse.json({ ok: true, bound: pipelineName, created: create, item });
   } catch (e) {
     const { status, body: errBody } = bindingErrorResponse(e);

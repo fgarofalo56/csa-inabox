@@ -35,7 +35,7 @@ import {
   ManagedIdentityCredential,
   ChainedTokenCredential,
 } from '@azure/identity';
-import { withSession } from '@/lib/api/route-toolkit';
+import { withAdfAccess } from '@/lib/api/adf-access';
 import { AcaManagedIdentityCredential } from '@/lib/azure/aca-managed-identity';
 import { armCountedFetch } from '@/lib/azure/arm-counted-fetch';
 import { armBase, armScope } from '@/lib/azure/cloud-endpoints';
@@ -76,7 +76,7 @@ interface CreateFactoryBody {
   resourceGroup?: unknown;
 }
 
-export const POST = withSession(async (req: NextRequest) => {
+export const POST = withAdfAccess('admin', async (req: NextRequest) => {
   const body = (await req.json().catch(() => ({}))) as CreateFactoryBody;
   const name = typeof body?.name === 'string' ? body.name.trim() : '';
   const location = typeof body?.location === 'string' ? body.location.trim() : '';

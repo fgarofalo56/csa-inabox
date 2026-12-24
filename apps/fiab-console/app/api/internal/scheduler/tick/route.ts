@@ -10,6 +10,8 @@
  *      evaluated in the schedule's timezone,
  *   3. triggers the REAL backend run (same run-adapter the run-now route uses),
  *      records the run, fires failure notifications, and advances the watermark.
+ * A pipeline job runs as the person who last saved the schedule. Without their
+ * run right nothing starts, and the run is recorded and notified as failed.
  *
  * Auth: the shared, bicep-wired internal trust token (LOOM_INTERNAL_TOKEN),
  * accepted as `Authorization: Bearer <token>` or `x-loom-internal-token`. NOT
@@ -34,6 +36,7 @@ import {
 import { firedInWindow } from '@/lib/scheduler/cron';
 import { gateFor, triggerRun } from '@/lib/scheduler/run-adapters';
 import { notifyFailure } from '@/lib/scheduler/notify';
+import { scheduleOwner } from '@/lib/scheduler/schedule-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -60,7 +63,7 @@ async function runDueSchedule(schedule: ScheduleDoc, now: Date): Promise<'ran' |
   }
   const startedAt = new Date().toISOString();
   const t0 = Date.now();
-  const result = await triggerRun(schedule);
+  const result = await triggerRun(schedule, await scheduleOwner(schedule));
   const finishedAt = new Date().toISOString();
   const run: RunDoc = {
     id: crypto.randomUUID(),

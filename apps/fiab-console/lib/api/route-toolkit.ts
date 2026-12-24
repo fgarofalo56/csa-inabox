@@ -65,7 +65,7 @@ export interface OwnerContext<P> extends SessionContext<P> {
   item: WorkspaceItem;
 }
 
-type SessionHandler<P> = (
+export type SessionHandler<P> = (
   req: NextRequest,
   ctx: SessionContext<P>,
 ) => Promise<Response> | Response;
