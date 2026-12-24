@@ -25,6 +25,13 @@ This file is maintained automatically by
 [Conventional Commits](https://www.conventionalcommits.org/). See
 [RELEASE.md](RELEASE.md) for the release process.
 
+## [0.129.1](https://github.com/fgarofalo56/csa-inabox/compare/csa-inabox-v0.129.0...csa-inabox-v0.129.1) (2026-12-24)
+
+
+### Bug Fixes
+
+* **console:** apply the access policy to Databricks, Stream Analytics, Spark job and business event routes ([#5989](https://github.com/fgarofalo56/csa-inabox/issues/5989)) ([56f72a1](https://github.com/fgarofalo56/csa-inabox/commit/56f72a11737368dc087a6c80e854c38e3dfc7243))
+
 ## [0.129.0](https://github.com/fgarofalo56/csa-inabox/compare/csa-inabox-v0.128.0...csa-inabox-v0.129.0) (2026-12-24)
 
 
