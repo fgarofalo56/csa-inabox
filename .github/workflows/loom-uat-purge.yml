@@ -140,10 +140,8 @@ jobs:
           CONSOLE_RG: ${{ vars.LOOM_ADMIN_RG }}
         run: node scripts/ci/resolve-automation-oid.mjs
 
-      - name: Install Cosmos client
-        if: steps.pause.outputs.declared_paused != 'true'
-        run: python3 -m pip install --quiet azure-cosmos azure-identity
-
+      # No package install: this runner's python3 has no pip. Cosmos is read by
+      # node with a token from the az login above (purge-inventory.mjs).
       - name: Purge
         if: steps.pause.outputs.declared_paused != 'true'
         env:
@@ -170,3 +168,9 @@ jobs:
             # grep exit 1 = no selected workspaces (a valid, empty list); >1 is a real error.
             { grep -E '^  .+  id=' "$LOG" || test $? -eq 1; } | head -n 50
           } >> "$GITHUB_STEP_SUMMARY"
+
+      # A separate step, after the purge, so that nothing it reads or prints can
+      # reach the delete list. It runs when the purge failed too.
+      - name: Report backends without a live item (read-only)
+        if: ${{ !cancelled() && steps.pause.outputs.declared_paused != 'true' }}
+        run: node scripts/csa-loom/purge-inventory.mjs orphans --account "$COSMOS_ACCOUNT" --resource-group "$RG_NAME"
