@@ -454,7 +454,7 @@ export function aasConfigGate(): { missing: string; reason?: string } | null {
       reason:
         'Azure Analysis Services is not available in Azure Government (GCC-High / DoD). ' +
         'Query the Delta table directly via Synapse Serverless SQL ' +
-        "(OPENROWSET(BULK '<deltaPath>', FORMAT='DELTA')) — set LOOM_SYNAPSE_WORKSPACE to enable it.",
+        "(OPENROWSET(BULK N'<deltaPath>', FORMAT='DELTA')) — set LOOM_SYNAPSE_WORKSPACE to enable it.",
     };
   }
   if (!process.env.LOOM_AAS_SERVER) {

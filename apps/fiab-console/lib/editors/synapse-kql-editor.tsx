@@ -37,6 +37,7 @@ import {
 } from '@fluentui/react-icons';
 import { useCallback, useEffect, useState } from 'react';
 import { EmptyState } from '../components/empty-state';
+import { refusalText } from '@/lib/util/admin-refusal';
 
 const useStyles = makeStyles({
   // Header title leads with a section icon (matches sibling editors / polished surfaces).
@@ -169,7 +170,7 @@ export function SynapseKqlEditor({ name, onClose }: SynapseKqlEditorProps) {
       }, 60_000).then(readJson);
       if (!body.ok) {
         if (body.code === 'no_pool' || body.code === 'no_database') setRunGate(body.error);
-        else setRunError(body?.reason || body?.error || 'run failed');
+        else setRunError(refusalText(body) || 'run failed');
         setRunning(false);
         return;
       }

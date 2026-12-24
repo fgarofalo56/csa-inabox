@@ -12,7 +12,7 @@
  * the pin-only case TRUE.
  */
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { reportAccelConfigured, reportAccelGate } from '../report-accel-client';
+import { extractDeltaUrl, reportAccelConfigured, reportAccelGate } from '../report-accel-client';
 
 afterEach(() => { vi.unstubAllEnvs(); });
 
@@ -45,5 +45,14 @@ describe('reportAccelConfigured — opt-in on an explicit warehouse pin', () => 
     const g = reportAccelGate();
     expect(g).toMatch(/LOOM_DATABRICKS_HOSTNAME/);
     expect(g).toMatch(/LOOM_DATABRICKS_SQL_WAREHOUSE_ID/);
+  });
+});
+
+describe('extractDeltaUrl', () => {
+  // Breaks if the statement that Loom writes for a Delta source is not recognised, which turns the acceleration off.
+  it.each(["N'", "'"])('reads the URL of a source written BULK %s', (q) => {
+    const sql = `SELECT * FROM OPENROWSET(BULK ${q}https://a.dfs.core.windows.net/c/o''k', FORMAT='DELTA') AS r`;
+    expect(extractDeltaUrl({ kind: 'derived', sql })).toBe("https://a.dfs.core.windows.net/c/o'k");
+    expect(extractDeltaUrl({ kind: 'derived', sql: sql.replace('DELTA', 'PARQUET') })).toBeNull();
   });
 });

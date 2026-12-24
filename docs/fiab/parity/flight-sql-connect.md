@@ -60,8 +60,8 @@ the same dialect SQL Lab already exposes — so it is one surface for a user to 
 | B3 | Short expiry, clamped | ✅ default 300 s, hard-capped at 3600 s, floor 30 s | `mintFlightTicket` |
 | B4 | Scoped | ✅ the caller's requested scope is recorded in the ticket and in the audit row | claims `scope` |
 | B5 | Single audience | ✅ `aud: loom-flightsql`; a ticket cannot be replayed elsewhere | verifier refuses another audience |
-| B6 | Cryptographically verified | ✅ HMAC-SHA256 with a Key-Vault-injected key, verified server-side | `tickets.verify_ticket` |
-| B7 | Honest when unsigned | ✅ `signed:false` + a note naming `LOOM_FLIGHT_TICKET_SECRET`; the serving tier marks the access row `ticketVerified:false` | never presented as verified |
+| B6 | Cryptographically verified | ✅ HMAC-SHA256 with a key the deployment sets on both apps, verified server-side | `tickets.verify_ticket` |
+| B7 | Refuses without a key | ✅ no ticket is created (503 naming `LOOM_FLIGHT_TICKET_SECRET`), and the serving tier accepts none | `tickets.TicketKeyMissingError` |
 | B8 | Issuance audited | ✅ `_auditLog` row + SIEM fan-out with the ticket id, scope, TTL, signing posture | `logFlightAccess` |
 | B9 | Redemption audited | ✅ one structured line per `DoGet`/`GetFlightInfo`, carrying the SAME `ticketId` | `flightsql._log` |
 | B10 | Revocation | ⚠️ honest gap — there is no revocation list; tickets expire in minutes instead. Flipping the FLAG0 `n3-connect-tab` switch withdraws the self-service mint path immediately. | documented, bounded |

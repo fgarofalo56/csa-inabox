@@ -137,7 +137,7 @@ describe('report file sources', () => {
       for (const [, build] of fileSources(path)) {
         const built = await build();
         await built.executor.preview(5);
-        expect(h.synapse.mock.calls.at(-1)![1]).toContain(`BULK 'https://lake.dfs.core.windows.net/bronze/${REL}'`);
+        expect(h.synapse.mock.calls.at(-1)![1]).toContain(`BULK N'https://lake.dfs.core.windows.net/bronze/${REL}'`);
       }
     });
 });

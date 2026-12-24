@@ -4,7 +4,8 @@
  *   1. validates the session cookie and the caller's access to the item
  *      (`?id=`): read access to list, write access to change,
  *   2. resolves the target TDS connection from the request, the item's
- *      connection or the env defaults, and checks the item may use it,
+ *      connection or the env defaults, and checks the item may use it. An id
+ *      that names no item is 404,
  *   3. applies the honest config gate ({@link sqlConfigGate}) when no
  *      connection can be resolved,
  *   4. runs real `sys.*` catalog queries over TDS and returns `{ ok, ... }`.
@@ -44,8 +45,8 @@ export type SqlDbGuardResult =
  *
  * `?id=` is a Fabric SQL database of `?workspaceId=` (opt-in, no Loom item):
  * the caller has the same access to the workspace, a tenant admin approved its
- * Fabric workspace, and the target is what Fabric returns for that id, else the
- * env defaults. A server in the request is not used here.
+ * Fabric workspace, and the target is what Fabric returns for that id, else 404.
+ * A server in the request and the env defaults are not used here.
  *
  * If neither yields a server the honest gate fires.
  */
@@ -86,9 +87,8 @@ export async function guardSqlDbRequest(req: NextRequest): Promise<SqlDbGuardRes
       const denied = await authorizeWorkspace(session, workspaceId, { allowReadRoles: req.method === 'GET' });
       if (denied) return { res: denied };
       // Fabric is strictly opt-in: only resolve a Fabric SQL connection when a
-      // Fabric workspace is actually bound. When it is not, fall through to the
-      // Azure-native env default below (per no-fabric-dependency.md) — never a
-      // "bind a Fabric workspace" gate as the default path.
+      // Fabric workspace is actually bound. When it is not, the id names nothing
+      // here and the answer is 404, never a "bind a Fabric workspace" gate.
       const fabricTarget = consoleFabricTarget(await readWorkspaceById(workspaceId));
       const notApproved = denyFabricTarget(session, fabricTarget);
       if (notApproved) return { res: notApproved };
@@ -100,9 +100,11 @@ export async function guardSqlDbRequest(req: NextRequest): Promise<SqlDbGuardRes
       const status = e instanceof FabricError || e instanceof SqlHostRefusedError ? e.status : 502;
       return { res: NextResponse.json({ ok: false, error: e?.message || String(e), hint: e?.hint }, { status }) };
     }
+    // Neither a Loom item nor a database of the bound Fabric workspace.
+    if (!server) return { res: NextResponse.json({ ok: false, error: 'item not found' }, { status: 404 }) };
   }
 
-  // Standalone / fallback: env defaults (same vars the SQL editors read).
+  // A saved item without a connection uses the env defaults (same vars the SQL editors read).
   if (!server) {
     server = (process.env.NEXT_PUBLIC_LOOM_AZURE_SQL_DEFAULT_SERVER || process.env.LOOM_AZURE_SQL_DEFAULT_SERVER || '').trim();
     database = database || (process.env.NEXT_PUBLIC_LOOM_AZURE_SQL_DEFAULT_DB || process.env.LOOM_AZURE_SQL_DEFAULT_DB || '').trim();

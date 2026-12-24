@@ -45,7 +45,7 @@ exist:
 | A6 | Truncation disclosure | ✅ `truncated` badge + the applied `maxRows` | engine-reported, capped at `LOOM_DUCKDB_MAX_ROWS` |
 | A7 | Read Delta in place | ✅ `delta_scan('abfss://…')` | DuckDB `delta` + `azure` extensions, managed identity |
 | A8 | Read Parquet in place | ✅ `read_parquet('abfss://…/*.parquet')` | DuckDB `httpfs` + `azure` |
-| A9 | Read Iceberg in place | ✅ `iceberg_scan('abfss://…')` — the tables N1's Interop tab publishes | DuckDB `iceberg` |
+| A9 | Read Iceberg in place | ✅ `iceberg_scan('abfss://…')` for tenant admins; everyone else picks a table and DuckDB reads the Parquet files Loom found in its metadata | DuckDB `iceberg`; `icebergTableFiles` + `read_parquet` |
 | A10 | EXPLAIN / physical plan | ✅ `POST /explain` on the serving tier | DuckDB `EXPLAIN` |
 | A11 | Engine capability disclosure | ✅ version + loaded extensions badged from `GET /api/duckdb/capabilities` | real read; an unreachable tier says so |
 | A12 | Refuse writes | ✅ default-deny read-only guard (`app/sqlguard.py`) **and** a Storage Blob Data **Reader** identity | structural, not advisory |
@@ -80,7 +80,7 @@ No comparator ships this: Databricks SQL, Fabric and Athena all re-query the ser
 
 | # | Capability | Loom coverage | Backend per control |
 | --- | --- | --- | --- |
-| D0 | Who can run what | ✅ free SQL and Iceberg reads: tenant admins. Everyone else picks a Delta or Parquet table of a lakehouse they can open, and Loom writes the statement. The engine reads the lake with one identity and SQL text can name files in many ways, so the text is not used to decide access | `isTenantAdmin`, `admitStorageRead` in `POST /api/duckdb/query` |
+| D0 | Who can run what | ✅ free SQL: tenant admins. Everyone else picks a Delta, Iceberg or Parquet table of a lakehouse they can open, and Loom writes the statement. The engine reads the lake with one identity and SQL text can name files in many ways, so the text is not used to decide access | `isTenantAdmin`, `admitStorageRead` in `POST /api/duckdb/query` |
 | D1 | No anonymous path | ✅ `withSession` on every route (401 before anything else) | route toolkit |
 | D2 | Every execution audited | ✅ `_auditLog` row + SIEM fan-out on success AND failure, awaited before the response | `logDuckDbAccess` |
 | D3 | No keys / secrets | ✅ `CREDENTIAL_CHAIN` managed-identity Azure secret; nothing else configured | `duckdb-aca.bicep` |

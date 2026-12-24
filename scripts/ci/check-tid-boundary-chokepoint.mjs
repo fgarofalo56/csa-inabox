@@ -4765,10 +4765,32 @@ const ADMIN_SHAPE_UNSCOPED = new Map([
       verdict: 'ORG-WIDE',
       requires: ['isTenantAdmin(', 'admitStorageRead('],
       why:
-        'ORG-WIDE. `isTenantAdmin` decides whether the caller may send free SQL, or read an Iceberg ' +
-        'table, on the deployment\'s own query engine. The handler opens no workspace or item document ' +
-        'itself. The source form goes through `admitStorageRead`, which asks `resolveItemAccessByOid` ' +
-        '(the tenant boundary) for the lakehouse that holds the path.',
+        'ORG-WIDE. `isTenantAdmin` decides whether the caller may send free SQL, or have the ' +
+        'engine open an Iceberg table, on the deployment\'s own query engine. The handler opens no ' +
+        'workspace or item document itself. The source form goes through `admitStorageRead`, which asks ' +
+        '`resolveItemAccessByOid` (the tenant boundary) for the lakehouse that holds the path.',
+    },
+  ],
+  [
+    'app/api/warehouse/query/route.ts:POST',
+    {
+      verdict: 'ORG-WIDE',
+      requires: ['isTenantAdmin('],
+      why:
+        'ORG-WIDE. `isTenantAdmin` decides whether the caller may run SQL on the shared dedicated SQL pool. ' +
+        'The request names no item or workspace, and the handler reads no such document.',
+    },
+  ],
+  [
+    'app/api/items/slate-app/[id]/query/run/route.ts:POST',
+    {
+      verdict: 'NARROWS',
+      requires: ['loadOwnedItem(', 'isTenantAdmin(', 'runOverWorkspaceLakehouses('],
+      why:
+        'NARROWS (as to item and workspace). `loadOwnedItem` runs first and answers 404 for an app the ' +
+        'caller has no access to. The isTenantAdmin read then only picks how a SQL query runs: as written ' +
+        'for a tenant admin, or through `runOverWorkspaceLakehouses`, which confines the text to the ' +
+        'lakehouses in the workspace of that app.',
     },
   ],
   [

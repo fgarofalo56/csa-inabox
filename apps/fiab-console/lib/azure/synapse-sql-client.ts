@@ -267,8 +267,15 @@ function bindParams(req: sql.Request, parameters?: SynapseQueryParam[]): void {
 }
 
 export async function executeQuery(target: SynapseTarget, sqlText: string, timeoutMs = 60_000, parameters?: SynapseQueryParam[], cancelKey?: SqlCancelKey): Promise<QueryResult> {
+  const serverless = target.server.split('.')[0].toLowerCase().endsWith('-ondemand');
+  // The check's own queries read the catalog and Parquet checkpoints, so they are run as they are.
+  await assertDeltaTables(sqlText, async (q) => (await runBatch(target, q, timeoutMs)).rows, serverless ? target.database : undefined);
+  return runBatch(target, sqlText, timeoutMs, parameters, cancelKey);
+}
+
+/** Run a batch whose Delta tables `executeQuery` has checked. */
+async function runBatch(target: SynapseTarget, sqlText: string, timeoutMs: number, parameters?: SynapseQueryParam[], cancelKey?: SqlCancelKey): Promise<QueryResult> {
   const started = Date.now();
-  await assertDeltaTables(sqlText, async (q) => (await executeQuery(target, q, timeoutMs)).rows);
   const pool = await getPool(target);
   const req = pool.request();
   const registered = cancelKey ? cancelRegistryKey(cancelKey) : undefined;
@@ -472,7 +479,7 @@ export function buildDeltaOpenRowsetSql(deltaBulkUrl: string, maxRows = 5_000): 
   // them per T-SQL escaping. URLs never legitimately contain a quote, so this is
   // purely defensive against a malformed table name reaching here.
   const safeUrl = escapeSqlLiteral(deltaBulkUrl);
-  return `SELECT TOP ${safeMax} *\nFROM OPENROWSET(\n  BULK '${safeUrl}',\n  FORMAT = 'DELTA'\n) AS r;`;
+  return `SELECT TOP ${safeMax} *\nFROM OPENROWSET(\n  BULK N'${safeUrl}',\n  FORMAT = 'DELTA'\n) AS r;`;
 }
 
 /**

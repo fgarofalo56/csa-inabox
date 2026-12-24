@@ -111,7 +111,7 @@ const CONFIGURED = {
   LOOM_EVENTHUB_NAMESPACE: 'ehown', LOOM_EVENTHUB_RG: 'rg-dlz', LOOM_EVENTHUB_SUB: SUB,
   LOOM_KUSTO_CLUSTER_URI: 'https://adxown.eastus2.kusto.windows.net',
   LOOM_BRONZE_URL: 'https://lakeown.dfs.core.windows.net/bronze',
-  LOOM_LOG_ANALYTICS_WORKSPACE_ID: SUB, LOOM_FLIGHTSQL_URL: 'https://flight.internal',
+  LOOM_LOG_ANALYTICS_WORKSPACE_ID: SUB, LOOM_FLIGHTSQL_URL: 'https://flight.internal', LOOM_FLIGHT_TICKET_SECRET: 'unit',
   LOOM_DUCKDB_URL: 'http://duckdb.internal', LOOM_COSMOS_ENDPOINT: 'https://cosmosown.documents.azure.com',
 };
 
@@ -221,7 +221,7 @@ describe.each(cases)('%s', (_name, q) => {
     expect([r.status, r.body.code ?? r.body.error]).toEqual([403, q.refusal ?? 'admin_only']);
   }, 120_000);
 
-  // The admin-only Iceberg rule has the storage rule behind it; see the next block.
+  // The storage rule is not one that `open` removes; see the next block.
   it.runIf(q.route !== 'duckdb/query')('with the check removed makes no changing call and reads only the random name', async () => {
     h.open = true;
     const r = await invoke(q);
@@ -232,10 +232,10 @@ describe.each(cases)('%s', (_name, q) => {
 });
 
 describe('duckdb/query', () => {
-  it('without the Iceberg rule is refused by the storage rule before any call', async () => {
+  it('is refused by the storage rule before any call in another format too', async () => {
     h.oid = 'someone-else';
     const q = probe.RESOURCE_REQUESTS.find((x) => x.route === 'duckdb/query')!;
-    // The same source in a format that rule lets through.
+    // Red when the storage rule covers only Iceberg.
     const body = JSON.parse(JSON.stringify(q.body).replace('iceberg', 'delta'));
     const r = await invoke({ ...q, body });
     expect([r.status, r.body.code, h.calls]).toEqual([403, 'endpoint_refused', []]);

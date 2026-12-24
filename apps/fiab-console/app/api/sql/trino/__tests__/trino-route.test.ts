@@ -25,6 +25,8 @@ vi.mock('@/lib/azure/cosmos-client', () => ({
 }));
 vi.mock('@/lib/admin/audit-stream', () => ({ emitAuditEvent: () => {} }));
 vi.mock('@/lib/azure/arm-credential', () => ({ uamiArmCredential: () => ({ getToken: async () => null }) }));
+const runs: any[] = [];
+vi.mock('@/lib/finops/query-run', () => ({ recordQueryRun: async (r: any) => { runs.push(r); } }));
 
 const upstream: Array<{ url: string; init: any }> = [];
 let respond: (url: string) => Response = () => new Response('{}', { status: 200 });
@@ -51,10 +53,12 @@ beforeEach(() => {
   sessionValue = { claims: { oid: 'oid-1', upn: 'analyst@contoso.com', tid: 'tid-1' }, exp: Date.now() / 1000 + 3600 };
   delete process.env.LOOM_TRINO_URL;
   delete process.env.LOOM_TRINO_CATALOG_POLICY;
+  process.env.LOOM_TENANT_ADMIN_OID = 'someone-else';
   respond = () => new Response('{}', { status: 200 });
 });
 
 afterEach(() => {
+  delete process.env.LOOM_TENANT_ADMIN_OID;
   delete process.env.LOOM_TRINO_URL;
   delete process.env.LOOM_TRINO_CATALOG_POLICY;
   vi.resetModules();
@@ -90,7 +94,8 @@ describe('POST /api/sql/trino — honest gate (LOOM_TRINO_URL unset)', () => {
   });
 });
 
-describe('POST /api/sql/trino — configured cluster', () => {
+describe('POST /api/sql/trino — configured cluster, as a tenant admin', () => {
+  beforeEach(() => { process.env.LOOM_TENANT_ADMIN_OID = 'oid-1'; });
   it('runs the federated statement and reports the trino engine, audited', async () => {
     process.env.LOOM_TRINO_URL = BASE;
     // #2678 — an external federation catalog is deny-by-default; grant `postgres`
@@ -176,7 +181,7 @@ describe('POST /api/sql/trino — catalog authorization (#2678, deny-by-default)
     // The analyst session carries no matching group (claims.groups absent).
     const { POST } = await import('../route');
     const res = await POST(req('https://loom.test/api/sql/trino', {
-      method: 'POST', body: JSON.stringify({ sql: 'SELECT * FROM hr.public.salaries' }),
+      method: 'POST', body: JSON.stringify({ table: { catalog: 'hr', schema: 'public', table: 'salaries' } }),
     }), {} as any);
 
     expect(res.status).toBe(403);
@@ -191,14 +196,112 @@ describe('POST /api/sql/trino — catalog authorization (#2678, deny-by-default)
     expect(auditRows[0].summary).toContain('FAILED');
   });
 
-  it('ALLOWS the built-in Loom lake catalog to a plain signed-in caller (no grant needed)', async () => {
-    process.env.LOOM_TRINO_URL = BASE;
-    respond = () => new Response(JSON.stringify({ columns: [{ name: 'n', type: 'bigint' }], data: [[1]] }), { status: 200 });
+  const call = async (body: unknown) => {
     const { POST } = await import('../route');
-    const res = await POST(req('https://loom.test/api/sql/trino', {
-      method: 'POST', body: JSON.stringify({ sql: 'SELECT * FROM iceberg.gold.orders' }),
-    }), {} as any);
-    expect(res.status).toBe(200);
-    expect(upstream[0].url).toBe(`${BASE}/v1/statement`);
+    return POST(req('https://loom.test/api/sql/trino', { method: 'POST', body: JSON.stringify(body) }), {} as any);
+  };
+  const ONE = { catalog: 'sales', schema: 'public', table: 'leads' };
+  const ROWS = () => new Response(JSON.stringify({ columns: [{ name: 'n', type: 'bigint' }], data: [[1]] }), { status: 200 });
+
+  // Breaks if the admin check is dropped, or reads `sql` only when no table comes with it.
+  it('runs no free SQL for a caller who is not a tenant admin, granted or not', async () => {
+    process.env.LOOM_TRINO_URL = BASE;
+    process.env.LOOM_TRINO_CATALOG_POLICY = JSON.stringify({ sales: 'signed-in' });
+    for (const body of [{ sql: 'SELECT * FROM sales.public.leads' }, { sql: 'SELECT 1', table: ONE }]) {
+      const res = await call(body);
+      expect(res.status).toBe(403);
+      expect((await res.json()).code).toBe('free_sql_admin_only');
+    }
+    expect(upstream).toHaveLength(0);
+  });
+
+  it('reads a picked table of a granted catalog, and joins two', async () => {
+    process.env.LOOM_TRINO_URL = BASE;
+    process.env.LOOM_TRINO_CATALOG_POLICY = JSON.stringify({ sales: 'signed-in' });
+    respond = ROWS;
+    expect((await call({ table: { ...ONE, limit: 5 }, catalog: 'hr', schema: 'x' })).status).toBe(200);
+    expect(String(upstream[0].init.body)).toBe('SELECT * FROM "sales"."public"."leads" LIMIT 5');
+    expect(Object.values(upstream[0].init.headers)).not.toContain('hr');
+    expect((await call({ join: { left: ONE, right: { ...ONE, table: 'x' }, on: [['id', 'id']] } })).status).toBe(200);
+    expect(String(upstream[1].init.body)).toContain('JOIN "sales"."public"."x" AS r');
+    expect(auditRows.map((r) => r.outcome)).toEqual(['success', 'success']);
+  });
+
+  // Breaks if a built-in catalog is open to everyone, if the policy can open one, or if only one side of a join is checked.
+  it('reads no built-in catalog, whatever the policy says', async () => {
+    process.env.LOOM_TRINO_URL = BASE;
+    process.env.LOOM_TRINO_CATALOG_POLICY = JSON.stringify({ sales: 'signed-in', iceberg: 'signed-in', system: 'signed-in' });
+    respond = ROWS;
+    const lake = { catalog: 'Iceberg', schema: 'gold', table: 'orders' };
+    for (const body of [
+      { table: lake }, { table: { catalog: 'system', schema: 'metadata', table: 'catalogs' } }, { table: { ...ONE, catalog: 'jmx' } },
+      { join: { left: lake, right: ONE, on: [['id', 'id']] } }, { join: { left: ONE, right: lake, on: [['id', 'id']] } },
+      { join: { left: { schema: 'gold', table: 'orders' }, right: ONE, on: [['id', 'id']] } },
+    ]) {
+      const res = await call(body);
+      expect(res.status).toBe(403);
+      expect(await res.json()).toMatchObject({ code: 'catalog_forbidden', error: expect.stringContaining('DuckDB engine') });
+    }
+    expect(upstream).toHaveLength(0);
+  });
+
+  it.each([
+    [{ table: { ...ONE, table: 'a" UNION SELECT 1 --' } }], [{ table: { ...ONE, catalog: 'sales.x' } }], [{ table: {} }],
+    [{ join: { left: ONE, right: ONE, on: [['id', 'id']], columns: ['(SELECT max(x) FROM hr.public.s)'] } }], [{}],
+  ])('refuses text that is not a name: %j', async (body) => {
+    process.env.LOOM_TRINO_URL = BASE;
+    process.env.LOOM_TRINO_CATALOG_POLICY = JSON.stringify({ sales: 'signed-in' });
+    expect((await call(body)).status).toBe(400);
+    expect(upstream).toHaveLength(0);
+  });
+});
+
+describe('GET /api/sql/trino', () => {
+  const get = async (qs = '') => {
+    const { GET } = await import('../route');
+    return GET(req(`https://loom.test/api/sql/trino${qs}`), {} as any);
+  };
+  beforeEach(() => { process.env.LOOM_TRINO_CATALOG_POLICY = JSON.stringify({ sales: 'signed-in', hr: { groups: ['g'] } }); });
+
+  it('lists the catalogs the caller may read, without the engine', async () => {
+    expect(await (await get()).json()).toMatchObject({ freeSql: false, catalogs: ['sales'] });
+    process.env.LOOM_TENANT_ADMIN_OID = 'oid-1';
+    expect(await (await get()).json()).toMatchObject({ freeSql: true, catalogs: ['hr', 'iceberg', 'jmx', 'memory', 'sales', 'system'] });
+    expect(upstream).toHaveLength(0);
+  });
+
+  it('lists the tables of a granted catalog, and of no other', async () => {
+    process.env.LOOM_TRINO_URL = BASE;
+    respond = () => new Response(JSON.stringify({ columns: [{ name: 'a', type: 'varchar' }, { name: 'b', type: 'varchar' }], data: [['public', 'leads']] }), { status: 200 });
+    for (const c of ['hr', 'iceberg', 'system', 'mongo']) expect((await get(`?catalog=${c}`)).status).toBe(403);
+    expect(upstream).toHaveLength(0);
+    expect(await (await get('?catalog=Sales')).json()).toMatchObject({ tables: [{ schema: 'public', table: 'leads' }] });
+    expect(String(upstream[0].init.body)).toContain('FROM "sales".information_schema.tables');
+  });
+
+  // Breaks if a table list, a refused one or a failed one leaves no audit row.
+  it('writes one audit row per table list, as a query does', async () => {
+    process.env.LOOM_TRINO_URL = BASE;
+    respond = () => new Response(JSON.stringify({ columns: [{ name: 'a', type: 'varchar' }, { name: 'b', type: 'varchar' }], data: [['public', 'leads']] }), { status: 200 });
+    await get('?catalog=sales');
+    await get('?catalog=hr');
+    respond = () => new Response(JSON.stringify({ error: { message: 'catalog is offline' } }), { status: 200 });
+    await get('?catalog=sales').catch(() => undefined);
+    expect(auditRows.map((r) => [r.action, r.actorOid, r.catalogs, r.outcome, r.rowCount])).toEqual([
+      ['trino.sql.query', 'oid-1', ['sales'], 'success', 1],
+      ['trino.sql.query', 'oid-1', ['hr'], 'failure', null],
+      ['trino.sql.query', 'oid-1', ['sales'], 'failure', null],
+    ]);
+    expect(auditRows[0].statement).toContain('FROM "sales".information_schema.tables');
+    expect(auditRows[1].summary).toContain('authorization denied');
+    // The catalogs a caller may read are not data, so asking for them leaves none.
+    await get();
+    expect(auditRows).toHaveLength(3);
+  });
+
+  it('needs a signed-in user, and names the gate when the engine is not there', async () => {
+    expect((await get('?catalog=sales')).status).toBe(503);
+    sessionValue = null;
+    expect((await get()).status).toBe(401);
   });
 });

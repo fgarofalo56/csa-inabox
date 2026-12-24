@@ -122,7 +122,7 @@ const TEMPLATE_VIEW =
   `CREATE OR ALTER VIEW [reports].[vw_new] AS\n`
   + `SELECT TOP 100 *\n`
   + `FROM OPENROWSET(\n`
-  + `  BULK 'https://<account>.dfs.core.windows.net/<container>/<path>/**',\n`
+  + `  BULK N'https://<account>.dfs.core.windows.net/<container>/<path>/**',\n`
   + `  FORMAT = 'PARQUET'\n`
   + `) AS rows;`;
 
@@ -134,7 +134,7 @@ const TEMPLATE_PROC =
   + `  SET NOCOUNT ON;\n`
   + `  SELECT TOP (@top) *\n`
   + `  FROM OPENROWSET(\n`
-  + `    BULK 'https://<account>.dfs.core.windows.net/<container>/<path>/**',\n`
+  + `    BULK N'https://<account>.dfs.core.windows.net/<container>/<path>/**',\n`
   + `    FORMAT = 'PARQUET'\n`
   + `  ) AS rows;\n`
   + `END;`;
@@ -147,7 +147,7 @@ const TEMPLATE_FUNC =
   + `AS RETURN (\n`
   + `  SELECT *\n`
   + `  FROM OPENROWSET(\n`
-  + `    BULK 'https://<account>.dfs.core.windows.net/<container>/<path>/**',\n`
+  + `    BULK N'https://<account>.dfs.core.windows.net/<container>/<path>/**',\n`
   + `    FORMAT = 'PARQUET'\n`
   + `  ) AS rows\n`
   + `  WHERE rows.value >= @minValue\n`

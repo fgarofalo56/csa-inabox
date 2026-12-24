@@ -76,22 +76,17 @@ export interface DataAgentAgentConfig {
   url?: string;
 }
 
-// Container-Apps host suffixes an agent `/invoke` URL is allowed to target. A
-// hosted Loom App always lives on the Azure Container Apps managed domain
-// (Commercial `.azurecontainerapps.io`, Gov `.azurecontainerapps.us`), so this
-// is a tight SSRF allowlist: the grounding executor will only POST to a URL
-// whose parsed hostname ends with one of these — never an arbitrary host.
-const AGENT_INVOKE_HOST_SUFFIXES = ['.azurecontainerapps.io', '.azurecontainerapps.us'];
-
 /**
- * Resolve + validate a hosted-agent `/invoke` URL from a stored app URL. Returns
- * the fully-qualified invoke URL when the input is an https URL on an Azure
- * Container Apps managed host, else null (SSRF guard — parses the hostname, does
- * NOT substring-match). Pure + unit-tested.
+ * Resolve + validate a hosted-agent `/invoke` URL from a stored app URL. A
+ * hosted Loom App runs in this deployment's own Container Apps environment, so
+ * the host must be directly under that environment's domain
+ * (`LOOM_ACA_ENV_DOMAIN`, set by the deploy). Returns null for any other host,
+ * and when the domain is not known.
  */
 export function resolveAgentInvokeUrl(rawUrl?: string | null): string | null {
   const raw = String(rawUrl ?? '').trim();
-  if (!raw) return null;
+  const domain = (process.env.LOOM_ACA_ENV_DOMAIN || '').trim().toLowerCase();
+  if (!raw || !domain) return null;
   let u: URL;
   try {
     u = new URL(raw);
@@ -100,9 +95,9 @@ export function resolveAgentInvokeUrl(rawUrl?: string | null): string | null {
   }
   if (u.protocol !== 'https:') return null;
   const host = u.hostname.toLowerCase();
-  if (!AGENT_INVOKE_HOST_SUFFIXES.some((suf) => host.endsWith(suf))) return null;
-  // Normalise to origin + /invoke (ignore any path/query the stored URL carried).
-  return `https://${u.host}/invoke`;
+  if (!host.endsWith(`.${domain}`)) return null;
+  // Normalise to origin + /invoke (ignore any port/path/query the stored URL carried).
+  return `https://${host}/invoke`;
 }
 
 export interface DataAgentSource {

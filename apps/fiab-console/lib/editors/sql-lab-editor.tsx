@@ -45,6 +45,7 @@ import { MonacoTextarea } from '@/lib/components/editor/monaco-textarea';
 import { PreviewTable, type PreviewData } from '@/lib/components/shared/preview-table';
 import { LocalAnalysisPanel, type LocalArrowSource } from '@/lib/components/shared/local-analysis-panel';
 import { LakeTableSourcePicker, type LakeTableSource } from '@/lib/components/shared/lake-table-source';
+import { TrinoTablePicker, type TrinoTable } from '@/lib/components/shared/trino-table-picker';
 import { ConnectTab } from '@/lib/components/shared/connect-tab';
 import { HonestGate } from '@/lib/components/shared/honest-gate';
 import { EmptyState } from '@/lib/components/empty-state';
@@ -231,6 +232,7 @@ export function SqlLabEditor({ item, id }: { item: FabricItemType; id: string })
   const [engine, setEngine] = useState<SqlEngine>('default');
   const [lakehouse, setLakehouse] = useState<{ id: string; displayName: string; workspaceId: string } | null>(null);
   const [table, setTable] = useState<LakeTableSource | null>(null);
+  const [trinoTable, setTrinoTable] = useState<TrinoTable | null>(null);
   // #3571 — set by `onTimeoutRetry` right before the single transparent retry
   // fires, cleared once the read settles either way. Drives the "warming up"
   // copy below instead of leaving the first-request cold-start retry silent.
@@ -254,12 +256,13 @@ export function SqlLabEditor({ item, id }: { item: FabricItemType; id: string })
     staleTime: 60_000,
   });
 
-  // Free SQL on the default engine is for tenant admins; everyone else picks a table.
+  // Free SQL is for tenant admins; everyone else picks a table.
   const useTrino = engine === 'trino' && trinoEnabled;
-  const pickTable = !useTrino && capsQ.data?.freeSql === false;
+  const pickTable = capsQ.data?.freeSql === false;
+  const picked = useTrino ? trinoTable : table;
 
   const run = useCallback(async () => {
-    if (pickTable && !table) return;
+    if (pickTable && !picked) return;
     setRunning(true);
     setResult(null);
     setTranspileError(null);
@@ -291,7 +294,9 @@ export function SqlLabEditor({ item, id }: { item: FabricItemType; id: string })
       const res = await clientFetch(endpoint, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ ...(pickTable ? { source: table } : { sql: runnableSql }), maxRows: 5000, itemId: id }),
+        body: JSON.stringify({
+          ...(!pickTable ? { sql: runnableSql } : useTrino ? { table: trinoTable } : { source: table }), maxRows: 5000, itemId: id,
+        }),
       }, {
         timeoutMs: SQL_LAB_TIMEOUT_MS, timeoutHint: SQL_LAB_TIMEOUT_HINT,
         // #3571 — scoped to the duckdb/Serverless path. Trino is a separate
@@ -316,7 +321,7 @@ export function SqlLabEditor({ item, id }: { item: FabricItemType; id: string })
       setRunning(false);
       setQueryWarming(false);
     }
-  }, [useTrino, pickTable, table, activeLang, id, prql, sql]);
+  }, [useTrino, pickTable, picked, table, trinoTable, activeLang, id, prql, sql]);
 
   const preview: PreviewData | null = useMemo(() => {
     if (!result?.ok) return null;
@@ -367,7 +372,7 @@ export function SqlLabEditor({ item, id }: { item: FabricItemType; id: string })
       label: 'Home',
       groups: [
         { label: 'Query', actions: [
-          { label: 'Run', icon: <Play20Regular />, onClick: () => void run(), disabled: running || (pickTable && !table) },
+          { label: 'Run', icon: <Play20Regular />, onClick: () => void run(), disabled: running || (pickTable && !picked) },
         ] },
         { label: 'Tiers', actions: [
           { label: 'Local analysis', icon: <Flash20Regular />, onClick: () => setTab('local'), title: 'Slice the fetched Arrow result in your browser — zero server cost' },
@@ -375,7 +380,7 @@ export function SqlLabEditor({ item, id }: { item: FabricItemType; id: string })
         ] },
       ],
     },
-  ], [run, running, pickTable, table]);
+  ], [run, running, pickTable, picked]);
 
   if (!enabled) {
     return (
@@ -498,7 +503,7 @@ export function SqlLabEditor({ item, id }: { item: FabricItemType; id: string })
             <>
               <div className={s.toolbar}>
                 <Body1>
-                  {pickTable ? 'Read a table of your lake'
+                  {pickTable ? (useTrino ? 'Read a table of an external source' : 'Read a table of your lake')
                     : activeLang === 'prql' ? 'Read-only PRQL over your lake' : 'Read-only SQL over your lake'}
                 </Body1>
                 {/* N8 — PRQL modern-query language toggle (Preview, default-ON). */}
@@ -554,7 +559,7 @@ export function SqlLabEditor({ item, id }: { item: FabricItemType; id: string })
                 <Button
                   appearance="primary"
                   icon={running ? <Spinner size="tiny" /> : <Play20Regular />}
-                  disabled={running || (pickTable && !table)}
+                  disabled={running || (pickTable && !picked)}
                   onClick={() => void run()}
                   style={{ marginLeft: 'auto' }}
                 >
@@ -564,7 +569,9 @@ export function SqlLabEditor({ item, id }: { item: FabricItemType; id: string })
               <EditorResultsSplit
                 editorKey="sql-lab"
                 active={running || !!result || !!transpileError}
-                query={pickTable ? (
+                query={pickTable && useTrino ? (
+                  <TrinoTablePicker value={trinoTable} onChange={setTrinoTable} />
+                ) : pickTable ? (
                   <LakeTableSourcePicker lakehouse={lakehouse} onLakehouse={setLakehouse} value={table} onChange={setTable} />
                 ) : (
                   <MonacoTextarea
@@ -645,7 +652,7 @@ export function SqlLabEditor({ item, id }: { item: FabricItemType; id: string })
                       <EmptyState
                         icon={<Play20Regular />}
                         title={pickTable ? 'Run to see the rows' : 'Run a query to see results'}
-                        body={pickTable ? 'Choose a lakehouse and a table above, then run. Loom reads the table in place.'
+                        body={pickTable ? `Choose a ${useTrino ? 'catalog' : 'lakehouse'} and a table above, then run. Loom reads the table in place.`
                           : activeLang === 'prql'
                             ? 'Write a PRQL pipeline (from … | filter … | derive … | group … | sort … | take …). Loom transpiles the supported subset to SQL and runs it on the same DuckDB engine — the generated SQL is shown above the results.'
                             : 'Point DuckDB at a Delta table with delta_scan(), a Parquet folder with read_parquet(), or an Iceberg table with iceberg_scan() — all read in place on your own lake.'

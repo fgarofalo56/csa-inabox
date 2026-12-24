@@ -288,18 +288,19 @@ export async function executeSourceQuery(source: DataAgentSource, query: string,
       }
       case 'agent': {
         // Compose-back (DBX-2): route the sub-question to a hosted Loom App
-        // (Agent/FastAPI template) via its /invoke endpoint. The URL is
-        // SSRF-validated (https on an Azure Container Apps managed host) before
-        // any request is made — never an arbitrary host from persisted config.
+        // (Agent/FastAPI template) via its /invoke endpoint. The question goes
+        // only to an app in this deployment's own Container Apps environment,
+        // and a redirect is not followed.
         const invokeUrl = resolveAgentInvokeUrl(source.agent?.url);
         if (!invokeUrl) {
-          return { executed: false, gate: `No hosted agent is bound to source "${source.name}" — deploy an Agent app (Loom App Runtime) and re-add it. The agent must be a deployed Azure Container App.` };
+          return { executed: false, gate: `No hosted agent is bound to source "${source.name}" — deploy an Agent app (Loom App Runtime) and re-add it. The agent must run in this deployment's own Container Apps environment.` };
         }
         const res = await fetchWithTimeout(invokeUrl, {
           method: 'POST',
           headers: { 'content-type': 'application/json', accept: 'application/json' },
           body: JSON.stringify({ input: query }),
           cache: 'no-store',
+          redirect: 'manual',
         }, 60_000);
         const text = await res.text();
         if (!res.ok) {

@@ -208,6 +208,14 @@ describe('buildFederatedJoinSql — the canonical cross-source join, quoting-saf
     );
   });
 
+  it('takes column names only in the projection', () => {
+    const join = (columns: string[]) => buildFederatedJoinSql({
+      left: { catalog: 'a', schema: 'b', table: 'c' }, right: { catalog: 'd', schema: 'e', table: 'f' }, on: [['x', 'y']], columns,
+    });
+    expect(join(['l.id', ' "n" '])).toContain('SELECT l."id", "n" FROM');
+    for (const bad of ['*', 'max(x)', 'x.id', 'l.a, r.b', '(SELECT 1)', '"a" FROM s.t.u --']) expect(() => join([bad])).toThrow(TrinoError);
+  });
+
   it('builds an ANSI double-quoted, injection-safe table reference', () => {
     expect(trinoTableRef({ catalog: 'iceberg', schema: 'gold', table: 'sales' }))
       .toBe('"iceberg"."gold"."sales"');

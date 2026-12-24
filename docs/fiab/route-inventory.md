@@ -15,9 +15,9 @@ verdict is DERIVED, not name-matched — see "How the owner column is decided".
 | --- | ---: |
 | Total routes | 1755 |
 | Public (no session) | 57 |
-| Session-only | 439 |
-| Owner-scoped | 753 |
-| Admin | 506 |
+| Session-only | 436 |
+| Owner-scoped | 751 |
+| Admin | 511 |
 | Unknown (generator fails) | 0 |
 | Gated (backend config) | 509 |
 | Areas | 123 |
@@ -124,7 +124,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `a2a/agent-cards/[kind]/[id]/route.ts` | GET | owner-scoped |  | ARM, Cosmos, Microsoft Graph |
 | `a2a/agent-cards/route.ts` | GET | owner-scoped |  | ARM, Cosmos, Microsoft Graph |
 | `a2a/delegate/route.ts` | POST | session-only |  | Azure Monitor, Cosmos |
-| `a2a/route.ts` | GET POST | owner-scoped |  | AAS, ADLS, ADX, AI Foundry, AI Search, AML, ARM, Azure AI Services, Azure Cache for Redis, Azure Monitor, Azure OpenAI, Azure SQL, Azure Storage, Container Apps, Cosmos, Databricks, Dataverse, Event Grid, Event Hubs, Event Hubs / Service Bus, Fabric, Key Vault, Managed Identity, Microsoft Graph, Microsoft Sentinel, PostgreSQL, Power BI, Service Bus, Synapse, Synapse SQL |
+| `a2a/route.ts` | GET POST | owner-scoped |  | AAS, ADLS, ADX, AI Foundry, AI Search, AML, ARM, Azure AI Services, Azure Cache for Redis, Azure Monitor, Azure OpenAI, Azure SQL, Azure Storage, Cosmos, Databricks, Dataverse, Event Grid, Event Hubs, Event Hubs / Service Bus, Fabric, Key Vault, Managed Identity, Microsoft Graph, Microsoft Sentinel, PostgreSQL, Power BI, Service Bus, Synapse, Synapse SQL |
 
 ## access-governance
 
@@ -564,7 +564,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 
 | Route | Methods | Auth scope | Gated | Backends |
 | --- | --- | --- | :---: | --- |
-| `ask/route.ts` | POST | session-only | ● | AAS, ADLS, ADX, AI Search, AML, ARM, Azure AI Services, Azure Cache for Redis, Azure OpenAI, Azure SQL, Azure Storage, Container Apps, Cosmos, Databricks, Event Grid, Event Hubs, Event Hubs / Service Bus, Managed Identity, Microsoft Graph, Service Bus, Synapse, Synapse SQL |
+| `ask/route.ts` | POST | session-only | ● | AAS, ADLS, ADX, AI Search, AML, ARM, Azure AI Services, Azure Cache for Redis, Azure OpenAI, Azure SQL, Azure Storage, Cosmos, Databricks, Event Grid, Event Hubs, Event Hubs / Service Bus, Managed Identity, Microsoft Graph, Service Bus, Synapse, Synapse SQL |
 
 ## assets
 
@@ -756,7 +756,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 
 | Route | Methods | Auth scope | Gated | Backends |
 | --- | --- | --- | :---: | --- |
-| `data-agent/run-steps/route.ts` | POST | owner-scoped | ● | AAS, ADLS, ADX, AI Foundry, AI Search, AML, ARM, Azure AI Services, Azure Cache for Redis, Azure OpenAI, Azure SQL, Azure Storage, Container Apps, Cosmos, Databricks, Event Grid, Event Hubs, Event Hubs / Service Bus, Managed Identity, Microsoft Graph, Service Bus, Synapse, Synapse SQL |
+| `data-agent/run-steps/route.ts` | POST | owner-scoped | ● | AAS, ADLS, ADX, AI Foundry, AI Search, AML, ARM, Azure AI Services, Azure Cache for Redis, Azure OpenAI, Azure SQL, Azure Storage, Cosmos, Databricks, Event Grid, Event Hubs, Event Hubs / Service Bus, Managed Identity, Microsoft Graph, Service Bus, Synapse, Synapse SQL |
 
 ## data-products
 
@@ -1227,11 +1227,11 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `items/adf-trigger/[id]/route.ts` | GET PUT DELETE | owner-scoped |  | ADF, ARM, Cosmos, Microsoft Graph, Resource Graph |
 | `items/adf-trigger/[id]/state/route.ts` | POST | owner-scoped |  | ADF, ARM, Cosmos, Microsoft Graph, Resource Graph |
 | `items/adf-trigger/route.ts` | GET POST | owner-scoped |  | ADF, ARM, Cosmos, Microsoft Graph, Resource Graph |
-| `items/agent-flow/[id]/a2a/route.ts` | GET POST | owner-scoped |  | AAS, ADLS, ADX, AI Foundry, AI Search, AML, ARM, Azure AI Services, Azure Cache for Redis, Azure Monitor, Azure OpenAI, Azure SQL, Azure Storage, Container Apps, Cosmos, Databricks, Dataverse, Event Grid, Event Hubs, Event Hubs / Service Bus, Fabric, Key Vault, Managed Identity, Microsoft Graph, Microsoft Sentinel, Power BI, Service Bus, Synapse, Synapse SQL |
-| `items/agent-flow/[id]/mcp/route.ts` | GET POST | owner-scoped |  | AAS, ADLS, ADX, AI Foundry, AI Search, AML, ARM, Azure AI Services, Azure Cache for Redis, Azure Monitor, Azure OpenAI, Azure SQL, Azure Storage, Container Apps, Cosmos, Databricks, Dataverse, Event Grid, Event Hubs, Event Hubs / Service Bus, Fabric, Key Vault, Managed Identity, Microsoft Graph, Microsoft Sentinel, Power BI, Service Bus, Synapse, Synapse SQL |
+| `items/agent-flow/[id]/a2a/route.ts` | GET POST | owner-scoped |  | AAS, ADLS, ADX, AI Foundry, AI Search, AML, ARM, Azure AI Services, Azure Cache for Redis, Azure Monitor, Azure OpenAI, Azure SQL, Azure Storage, Cosmos, Databricks, Dataverse, Event Grid, Event Hubs, Event Hubs / Service Bus, Fabric, Key Vault, Managed Identity, Microsoft Graph, Microsoft Sentinel, Power BI, Service Bus, Synapse, Synapse SQL |
+| `items/agent-flow/[id]/mcp/route.ts` | GET POST | owner-scoped |  | AAS, ADLS, ADX, AI Foundry, AI Search, AML, ARM, Azure AI Services, Azure Cache for Redis, Azure Monitor, Azure OpenAI, Azure SQL, Azure Storage, Cosmos, Databricks, Dataverse, Event Grid, Event Hubs, Event Hubs / Service Bus, Fabric, Key Vault, Managed Identity, Microsoft Graph, Microsoft Sentinel, Power BI, Service Bus, Synapse, Synapse SQL |
 | `items/agent-flow/[id]/publish-mcp/route.ts` | POST DELETE | owner-scoped |  | ARM, Cosmos, Microsoft Graph |
 | `items/agent-flow/[id]/route.ts` | GET PATCH DELETE | owner-scoped |  | AI Search, ARM, Cosmos, Microsoft Graph, Purview |
-| `items/agent-flow/[id]/run/route.ts` | POST | owner-scoped |  | AAS, ADLS, ADX, AI Foundry, AI Search, AML, ARM, Azure AI Services, Azure Cache for Redis, Azure OpenAI, Azure SQL, Azure Storage, Container Apps, Cosmos, Databricks, Dataverse, Event Grid, Event Hubs, Event Hubs / Service Bus, Fabric, Key Vault, Managed Identity, Microsoft Graph, Microsoft Sentinel, Power BI, Service Bus, Synapse, Synapse SQL |
+| `items/agent-flow/[id]/run/route.ts` | POST | owner-scoped |  | AAS, ADLS, ADX, AI Foundry, AI Search, AML, ARM, Azure AI Services, Azure Cache for Redis, Azure OpenAI, Azure SQL, Azure Storage, Cosmos, Databricks, Dataverse, Event Grid, Event Hubs, Event Hubs / Service Bus, Fabric, Key Vault, Managed Identity, Microsoft Graph, Microsoft Sentinel, Power BI, Service Bus, Synapse, Synapse SQL |
 | `items/agent-flow/[id]/runs/route.ts` | GET | owner-scoped |  | ARM, Cosmos, Microsoft Graph |
 | `items/ai-builder-model/[id]/predict/route.ts` | POST | session-only |  | ARM, Dataverse, Power Automate, Power Platform |
 | `items/ai-builder-model/[id]/publish/route.ts` | POST | session-only |  | ARM, Dataverse, Power Automate, Power Platform |
@@ -1257,9 +1257,9 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `items/ai-search-index/route.ts` | GET POST | admin |  | AI Search, ARM, Cosmos |
 | `items/aip-logic/[id]/bind-ontology/route.ts` | GET POST | owner-scoped |  | AI Search, ARM, Cosmos, Microsoft Graph, Purview |
 | `items/aip-logic/[id]/deploy/route.ts` | POST | owner-scoped | ● | ADLS, ADX, AI Foundry, AML, ARM, Azure AI Services, Azure OpenAI, Azure Storage, Cosmos, Databricks, Event Grid, Event Hubs, Event Hubs / Service Bus, Microsoft Graph, Service Bus |
-| `items/aip-logic/[id]/eval/route.ts` | GET POST | owner-scoped |  | AAS, ADLS, ADX, AI Search, AML, ARM, Azure AI Services, Azure Cache for Redis, Azure OpenAI, Azure SQL, Azure Storage, Container Apps, Cosmos, Databricks, Event Grid, Event Hubs, Event Hubs / Service Bus, Managed Identity, Microsoft Graph, Service Bus, Synapse, Synapse SQL |
+| `items/aip-logic/[id]/eval/route.ts` | GET POST | owner-scoped |  | AAS, ADLS, ADX, AI Search, AML, ARM, Azure AI Services, Azure Cache for Redis, Azure OpenAI, Azure SQL, Azure Storage, Cosmos, Databricks, Event Grid, Event Hubs, Event Hubs / Service Bus, Managed Identity, Microsoft Graph, Service Bus, Synapse, Synapse SQL |
 | `items/aip-logic/[id]/invoke/route.ts` | POST | owner-scoped |  | AAS, ADF, ADLS, ADX, AI Foundry, AI Search, AKS, AML, APIM, ARM, Azure AI Services, Azure Cache for Redis, Azure Monitor, Azure Networking, Azure OpenAI, Azure RBAC, Azure SQL, Azure Storage, Batch, Compute, Container Apps, Cosmos, Cost Management, Databricks, Dataverse, Event Grid, Event Hubs, Event Hubs / Service Bus, Fabric, IoT Hub, Key Vault, Log Analytics, Loom service, Managed Identity, Microsoft Graph, Microsoft Sentinel, PostgreSQL, Power Automate, Power BI, Power Platform, Purview, Resource Graph, Service Bus, Stream Analytics, Synapse, Synapse SQL |
-| `items/aip-logic/[id]/publish/route.ts` | POST | owner-scoped | ● | AAS, ADLS, ADX, AI Search, AML, APIM, ARM, Azure AI Services, Azure Cache for Redis, Azure OpenAI, Azure SQL, Azure Storage, Container Apps, Cosmos, Databricks, Event Grid, Event Hubs, Event Hubs / Service Bus, Managed Identity, Microsoft Graph, Purview, Service Bus, Synapse, Synapse SQL |
+| `items/aip-logic/[id]/publish/route.ts` | POST | owner-scoped | ● | AAS, ADLS, ADX, AI Search, AML, APIM, ARM, Azure AI Services, Azure Cache for Redis, Azure OpenAI, Azure SQL, Azure Storage, Cosmos, Databricks, Event Grid, Event Hubs, Event Hubs / Service Bus, Managed Identity, Microsoft Graph, Purview, Service Bus, Synapse, Synapse SQL |
 | `items/aip-logic/[id]/route.ts` | — | public |  | — |
 | `items/aip-logic/[id]/run-agent/route.ts` | POST | owner-scoped | ● | ADLS, ADX, AI Foundry, ARM, Azure AI Services, Azure Storage, Cosmos, Databricks, Event Grid, Event Hubs, Event Hubs / Service Bus, Microsoft Graph, Service Bus |
 | `items/aip-logic/[id]/versions/route.ts` | GET POST | owner-scoped |  | AI Search, ARM, Cosmos, Microsoft Graph |
@@ -1360,14 +1360,14 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `items/dashboard/[id]/tile-embed-token/route.ts` | POST | owner-scoped |  | ARM, Cosmos, Fabric, Microsoft Graph, Power BI |
 | `items/dashboard/[id]/tile-query/route.ts` | POST | owner-scoped | ● | AAS, ADLS, ADX, AML, ARM, Azure AI Services, Azure Cache for Redis, Azure OpenAI, Azure Storage, Cosmos, Databricks, Event Grid, Event Hubs, Event Hubs / Service Bus, Fabric, Managed Identity, Microsoft Graph, Power BI, Service Bus |
 | `items/dashboard/route.ts` | GET | session-only |  | ARM, Cosmos, Fabric, Power BI |
-| `items/data-agent/[id]/a2a/route.ts` | GET POST | owner-scoped |  | AAS, ADLS, ADX, AI Search, AML, ARM, Azure AI Services, Azure Cache for Redis, Azure Monitor, Azure OpenAI, Azure SQL, Azure Storage, Container Apps, Cosmos, Databricks, Event Grid, Event Hubs, Event Hubs / Service Bus, Managed Identity, Microsoft Graph, Service Bus, Synapse, Synapse SQL |
-| `items/data-agent/[id]/chat/route.ts` | POST | owner-scoped |  | AAS, ADLS, ADX, AI Search, AML, ARM, Azure AI Services, Azure Cache for Redis, Azure Monitor, Azure OpenAI, Azure SQL, Azure Storage, Container Apps, Cosmos, Databricks, Event Grid, Event Hubs, Event Hubs / Service Bus, Managed Identity, Microsoft Graph, Service Bus, Synapse, Synapse SQL |
+| `items/data-agent/[id]/a2a/route.ts` | GET POST | owner-scoped |  | AAS, ADLS, ADX, AI Search, AML, ARM, Azure AI Services, Azure Cache for Redis, Azure Monitor, Azure OpenAI, Azure SQL, Azure Storage, Cosmos, Databricks, Event Grid, Event Hubs, Event Hubs / Service Bus, Managed Identity, Microsoft Graph, Service Bus, Synapse, Synapse SQL |
+| `items/data-agent/[id]/chat/route.ts` | POST | owner-scoped |  | AAS, ADLS, ADX, AI Search, AML, ARM, Azure AI Services, Azure Cache for Redis, Azure Monitor, Azure OpenAI, Azure SQL, Azure Storage, Cosmos, Databricks, Event Grid, Event Hubs, Event Hubs / Service Bus, Managed Identity, Microsoft Graph, Service Bus, Synapse, Synapse SQL |
 | `items/data-agent/[id]/conversations/route.ts` | GET POST DELETE | session-only |  | Cosmos |
 | `items/data-agent/[id]/copilot/route.ts` | POST | owner-scoped |  | ADLS, ADX, AI Search, AML, ARM, Azure AI Services, Azure Cache for Redis, Azure OpenAI, Azure SQL, Azure Storage, Cosmos, Databricks, Event Grid, Event Hubs, Event Hubs / Service Bus, Managed Identity, Microsoft Graph, Service Bus, Synapse, Synapse SQL |
 | `items/data-agent/[id]/deploy/route.ts` | POST | owner-scoped |  | ADLS, ADX, AI Foundry, ARM, Azure AI Services, Azure Storage, Cosmos, Databricks, Event Grid, Event Hubs, Event Hubs / Service Bus, Microsoft Graph, Service Bus |
-| `items/data-agent/[id]/evaluate/route.ts` | POST | owner-scoped |  | AAS, ADLS, ADX, AI Search, AML, ARM, Azure AI Services, Azure Cache for Redis, Azure OpenAI, Azure SQL, Azure Storage, Container Apps, Cosmos, Databricks, Event Grid, Event Hubs, Event Hubs / Service Bus, Managed Identity, Microsoft Graph, Service Bus, Synapse, Synapse SQL |
+| `items/data-agent/[id]/evaluate/route.ts` | POST | owner-scoped |  | AAS, ADLS, ADX, AI Search, AML, ARM, Azure AI Services, Azure Cache for Redis, Azure OpenAI, Azure SQL, Azure Storage, Cosmos, Databricks, Event Grid, Event Hubs, Event Hubs / Service Bus, Managed Identity, Microsoft Graph, Service Bus, Synapse, Synapse SQL |
 | `items/data-agent/[id]/m365-copilot/route.ts` | GET POST | owner-scoped |  | ARM, Bot Service, Copilot Studio, Cosmos, Dataverse, Microsoft Graph, Power Automate, Power Platform |
-| `items/data-agent/[id]/mcp/route.ts` | GET POST | owner-scoped |  | AAS, ADLS, ADX, AI Search, AML, ARM, Azure AI Services, Azure Cache for Redis, Azure Monitor, Azure OpenAI, Azure SQL, Azure Storage, Container Apps, Cosmos, Databricks, Event Grid, Event Hubs, Event Hubs / Service Bus, Managed Identity, Microsoft Graph, Service Bus, Synapse, Synapse SQL |
+| `items/data-agent/[id]/mcp/route.ts` | GET POST | owner-scoped |  | AAS, ADLS, ADX, AI Search, AML, ARM, Azure AI Services, Azure Cache for Redis, Azure Monitor, Azure OpenAI, Azure SQL, Azure Storage, Cosmos, Databricks, Event Grid, Event Hubs, Event Hubs / Service Bus, Managed Identity, Microsoft Graph, Service Bus, Synapse, Synapse SQL |
 | `items/data-agent/[id]/publish-mcp/route.ts` | POST DELETE | owner-scoped |  | ARM, Cosmos, Microsoft Graph |
 | `items/data-agent/[id]/publish/route.ts` | POST | owner-scoped |  | ADLS, ADX, AI Foundry, ARM, Azure AI Services, Azure Storage, Cosmos, Databricks, Event Grid, Event Hubs, Event Hubs / Service Bus, Microsoft Graph, Service Bus |
 | `items/data-agent/[id]/route.ts` | GET PATCH DELETE | owner-scoped |  | ADLS, ADX, AI Foundry, AI Search, ARM, Azure AI Services, Azure Storage, Cosmos, Databricks, Event Grid, Event Hubs, Event Hubs / Service Bus, Microsoft Graph, Power Automate, Power Platform, Purview, Service Bus |
@@ -1691,7 +1691,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `items/operations-agent/[id]/deploy/route.ts` | POST | owner-scoped | ● | ADLS, ADX, AI Foundry, ARM, Azure AI Services, Azure Monitor, Azure Storage, Cosmos, Databricks, Event Grid, Event Hubs, Event Hubs / Service Bus, Microsoft Graph, Service Bus |
 | `items/operations-agent/[id]/route.ts` | GET PATCH DELETE | owner-scoped |  | AI Search, ARM, Cosmos, Microsoft Graph, Purview |
 | `items/operations-agent/[id]/rules/route.ts` | GET POST DELETE | owner-scoped | ● | ADLS, ADX, ARM, Azure AI Services, Azure Monitor, Azure Storage, Cosmos, Databricks, Event Grid, Event Hubs, Event Hubs / Service Bus, Fabric, Log Analytics, Managed Identity, Microsoft Graph, Service Bus |
-| `items/operations-agent/[id]/run/route.ts` | POST | owner-scoped |  | AAS, ADF, ADLS, ADX, AI Foundry, AI Search, AML, ARM, Azure AI Services, Azure Cache for Redis, Azure OpenAI, Azure SQL, Azure Storage, Container Apps, Cosmos, Databricks, Event Grid, Event Hubs, Event Hubs / Service Bus, Managed Identity, Microsoft Graph, Service Bus, Synapse, Synapse SQL |
+| `items/operations-agent/[id]/run/route.ts` | POST | owner-scoped |  | AAS, ADF, ADLS, ADX, AI Foundry, AI Search, AML, ARM, Azure AI Services, Azure Cache for Redis, Azure OpenAI, Azure SQL, Azure Storage, Cosmos, Databricks, Event Grid, Event Hubs, Event Hubs / Service Bus, Managed Identity, Microsoft Graph, Service Bus, Synapse, Synapse SQL |
 | `items/paginated-report/[id]/definition/route.ts` | GET PUT | owner-scoped |  | Cosmos |
 | `items/paginated-report/[id]/export/route.ts` | POST | owner-scoped |  | ARM, Cosmos, Microsoft Graph |
 | `items/paginated-report/[id]/preview/route.ts` | POST | owner-scoped |  | ADLS, ARM, Azure SQL, Azure Storage, Cosmos, Managed Identity, Microsoft Graph, Synapse, Synapse SQL |
@@ -1768,7 +1768,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `items/route.ts` | GET | owner-scoped |  | ARM, Cosmos, Microsoft Graph |
 | `items/scorecard/[id]/config/route.ts` | GET PATCH | owner-scoped |  | Cosmos |
 | `items/scorecard/[id]/goals/route.ts` | GET POST DELETE | owner-scoped |  | AI Search, ARM, Cosmos, Microsoft Graph |
-| `items/scorecard/[id]/metric-value/route.ts` | GET | session-only |  | AAS, ADLS, ARM, Azure SQL, Azure Storage, Cosmos, Fabric, Managed Identity, Power BI, Synapse, Synapse SQL |
+| `items/scorecard/[id]/metric-value/route.ts` | GET | admin |  | AAS, ADLS, ARM, Azure SQL, Azure Storage, Cosmos, Fabric, Managed Identity, Microsoft Graph, Power BI, Synapse, Synapse SQL |
 | `items/scorecard/[id]/route.ts` | GET POST PUT | owner-scoped |  | ARM, Cosmos, Fabric, Power BI |
 | `items/scorecard/route.ts` | GET | owner-scoped |  | ARM, Cosmos, Fabric, Power BI |
 | `items/semantic-model/[id]/content/route.ts` | GET PUT | owner-scoped |  | AI Search, ARM, Cosmos, Microsoft Graph |
@@ -1802,7 +1802,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `items/service-bus-namespace/route.ts` | GET POST DELETE | admin | ● | ARM, Cosmos, Microsoft Graph, Service Bus |
 | `items/slate-app/[id]/generate/route.ts` | POST | owner-scoped |  | AI Search, ARM, Cosmos, Microsoft Graph |
 | `items/slate-app/[id]/publish/route.ts` | POST | owner-scoped |  | AI Search, ARM, App Service, Cosmos, Microsoft Graph |
-| `items/slate-app/[id]/query/run/route.ts` | POST | owner-scoped | ● | ADLS, ADX, ARM, Azure AI Services, Azure SQL, Azure Storage, Cosmos, Databricks, Event Grid, Event Hubs, Event Hubs / Service Bus, Managed Identity, Microsoft Graph, Service Bus, Synapse, Synapse SQL |
+| `items/slate-app/[id]/query/run/route.ts` | POST | admin | ● | ADLS, ADX, ARM, Azure AI Services, Azure SQL, Azure Storage, Cosmos, Databricks, Event Grid, Event Hubs, Event Hubs / Service Bus, Managed Identity, Microsoft Graph, Service Bus, Synapse, Synapse SQL |
 | `items/slate-app/[id]/route.ts` | — | public |  | — |
 | `items/slate-app/route.ts` | — | public |  | — |
 | `items/spark-environment/[id]/route.ts` | GET PUT DELETE | owner-scoped |  | AI Search, ARM, Cosmos, Microsoft Graph, Purview |
@@ -1856,7 +1856,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `items/synapse-serverless-sql-pool/[id]/iqy/route.ts` | POST | session-only |  | — |
 | `items/synapse-serverless-sql-pool/[id]/objects/route.ts` | GET | session-only | ● | ADLS, ARM, Azure SQL, Azure Storage, Managed Identity, Synapse, Synapse SQL |
 | `items/synapse-serverless-sql-pool/[id]/query/route.ts` | POST | admin |  | ADLS, ARM, Azure SQL, Azure Storage, Cosmos, Managed Identity, Microsoft Graph, Synapse, Synapse SQL |
-| `items/synapse-serverless-sql-pool/[id]/schema/route.ts` | GET | session-only |  | ADLS, ARM, Azure SQL, Azure Storage, Managed Identity, Synapse, Synapse SQL |
+| `items/synapse-serverless-sql-pool/[id]/schema/route.ts` | GET | session-only |  | ADLS, ARM, Azure SQL, Azure Storage, Cosmos, Managed Identity, Synapse, Synapse SQL |
 | `items/synapse-spark-pool/[id]/auto-pause/route.ts` | POST | admin |  | ARM, Cosmos, Microsoft Graph, Resource Graph, Synapse |
 | `items/synapse-spark-pool/[id]/config/route.ts` | POST | admin |  | ARM, Cosmos, Microsoft Graph, Resource Graph, Synapse |
 | `items/synapse-spark-pool/[id]/route.ts` | GET PUT | admin |  | ARM, Cosmos, Microsoft Graph, Resource Graph, Synapse |
@@ -2038,11 +2038,11 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | Route | Methods | Auth scope | Gated | Backends |
 | --- | --- | --- | :---: | --- |
 | `mesh/a2a/[id]/card/route.ts` | GET | session-only |  | Cosmos |
-| `mesh/a2a/delegate/route.ts` | POST | session-only |  | AAS, ADLS, ADX, AI Foundry, AI Search, AML, ARM, Azure AI Services, Azure Cache for Redis, Azure DevOps, Azure OpenAI, Azure SQL, Azure Storage, Container Apps, Cosmos, Databricks, Dataverse, Event Grid, Event Hubs, Event Hubs / Service Bus, Fabric, Managed Identity, Microsoft Graph, Microsoft Sentinel, Power BI, Service Bus, Synapse, Synapse SQL |
+| `mesh/a2a/delegate/route.ts` | POST | session-only |  | AAS, ADLS, ADX, AI Foundry, AI Search, AML, ARM, Azure AI Services, Azure Cache for Redis, Azure DevOps, Azure OpenAI, Azure SQL, Azure Storage, Cosmos, Databricks, Dataverse, Event Grid, Event Hubs, Event Hubs / Service Bus, Fabric, Managed Identity, Microsoft Graph, Microsoft Sentinel, Power BI, Service Bus, Synapse, Synapse SQL |
 | `mesh/agents/[id]/route.ts` | GET PUT DELETE | session-only |  | Cosmos |
 | `mesh/agents/route.ts` | GET POST | session-only |  | Cosmos |
 | `mesh/catalog/route.ts` | GET | session-only |  | Azure DevOps |
-| `mesh/run/route.ts` | POST | session-only |  | AAS, ADLS, ADX, AI Foundry, AI Search, AML, ARM, Azure AI Services, Azure Cache for Redis, Azure DevOps, Azure OpenAI, Azure SQL, Azure Storage, Container Apps, Cosmos, Databricks, Dataverse, Event Grid, Event Hubs, Event Hubs / Service Bus, Fabric, Managed Identity, Microsoft Graph, Microsoft Sentinel, Power BI, Service Bus, Synapse, Synapse SQL |
+| `mesh/run/route.ts` | POST | session-only |  | AAS, ADLS, ADX, AI Foundry, AI Search, AML, ARM, Azure AI Services, Azure Cache for Redis, Azure DevOps, Azure OpenAI, Azure SQL, Azure Storage, Cosmos, Databricks, Dataverse, Event Grid, Event Hubs, Event Hubs / Service Bus, Fabric, Managed Identity, Microsoft Graph, Microsoft Sentinel, Power BI, Service Bus, Synapse, Synapse SQL |
 
 ## messaging
 
@@ -2316,7 +2316,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 
 | Route | Methods | Auth scope | Gated | Backends |
 | --- | --- | --- | :---: | --- |
-| `sql/trino/route.ts` | POST | admin | ● | ADX, ARM, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics |
+| `sql/trino/route.ts` | GET POST | admin | ● | ADX, ARM, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics |
 
 ## sqldb
 
@@ -2361,7 +2361,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `synapse/environments/route.ts` | GET | session-only |  | ARM, Synapse |
 | `synapse/integration-runtimes/route.ts` | GET POST DELETE | admin | ● | ARM, Cosmos, Microsoft Graph, Resource Graph, Synapse |
 | `synapse/kqlscripts/[name]/route.ts` | GET PUT DELETE | owner-scoped | ● | ARM, Cosmos, Microsoft Graph, Resource Graph, Synapse |
-| `synapse/kqlscripts/[name]/run/route.ts` | POST | owner-scoped | ● | ADLS, ADX, ARM, Azure AI Services, Azure Storage, Cosmos, Databricks, Event Grid, Event Hubs, Event Hubs / Service Bus, Managed Identity, Microsoft Graph, Service Bus, Synapse |
+| `synapse/kqlscripts/[name]/run/route.ts` | POST | admin | ● | ADLS, ADX, ARM, Azure AI Services, Azure Storage, Cosmos, Databricks, Event Grid, Event Hubs, Event Hubs / Service Bus, Managed Identity, Microsoft Graph, Service Bus, Synapse |
 | `synapse/kqlscripts/route.ts` | GET POST DELETE | owner-scoped | ● | ARM, Cosmos, Microsoft Graph, Resource Graph, Synapse |
 | `synapse/linkedservices/[name]/route.ts` | GET | session-only | ● | ARM, Synapse |
 | `synapse/linkedservices/route.ts` | GET POST DELETE | owner-scoped | ● | ARM, Cosmos, Microsoft Graph, Resource Graph, Synapse |
@@ -2451,9 +2451,9 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 
 | Route | Methods | Auth scope | Gated | Backends |
 | --- | --- | --- | :---: | --- |
-| `warehouse/explain/route.ts` | POST | session-only | ● | ADLS, ARM, Azure SQL, Azure Storage, Managed Identity, Resource Graph, Synapse, Synapse SQL |
+| `warehouse/explain/route.ts` | POST | admin | ● | ADLS, ARM, Azure SQL, Azure Storage, Cosmos, Managed Identity, Resource Graph, Synapse, Synapse SQL |
 | `warehouse/history/route.ts` | GET | session-only | ● | ADLS, ARM, Azure SQL, Azure Storage, Managed Identity, Resource Graph, Synapse, Synapse SQL |
-| `warehouse/query/route.ts` | POST | session-only | ● | ADLS, ARM, Azure SQL, Azure Storage, Cosmos, Managed Identity, Resource Graph, Synapse, Synapse SQL |
+| `warehouse/query/route.ts` | POST | admin | ● | ADLS, ARM, Azure SQL, Azure Storage, Cosmos, Managed Identity, Resource Graph, Synapse, Synapse SQL |
 
 ## workloads-catalog
 
@@ -2640,7 +2640,7 @@ silently downgrading the route.
 
 ## Backend signals (derived)
 
-495 module(s) ORIGINATE a backend label — the derivation read an
+494 module(s) ORIGINATE a backend label — the derivation read an
 Azure identifier out of them. Every other route/module below inherits through the
 call graph. Nothing in this section is a Loom module name someone typed: the
 modules are derived, and only the Microsoft-owned identifier vocabulary is seeded.
@@ -2712,8 +2712,6 @@ modules are derived, and only the Microsoft-owned identifier vocabulary is seede
 | `*.atlas.microsoft.com` (host) | Azure Maps |
 | `*.azconfig.azure.us` (host) | App Configuration |
 | `*.azconfig.io` (host) | App Configuration |
-| `*.azurecontainerapps.io` (host) | Container Apps |
-| `*.azurecontainerapps.us` (host) | Container Apps |
 | `*.azurecr.io` (host) | ACR |
 | `*.azuredatabricks.net` (host) | Databricks |
 | `*.bap.microsoft.com` (host) | Power Platform |
@@ -3073,7 +3071,6 @@ caps the NUMBER of cuts at three; it does not bound what one cut can hide.
 | `apps/fiab-console/lib/azure/cosmos-ttl.ts` | Cosmos |
 | `apps/fiab-console/lib/azure/cost-client.ts` | Cost Management |
 | `apps/fiab-console/lib/azure/cost-forecast.ts` | Cost Management |
-| `apps/fiab-console/lib/azure/data-agent-client.ts` | Container Apps |
 | `apps/fiab-console/lib/azure/databricks-discovery.ts` | Databricks |
 | `apps/fiab-console/lib/azure/databricks-estate-client.ts` | Databricks |
 | `apps/fiab-console/lib/azure/databricks-scale-client.ts` | Databricks |

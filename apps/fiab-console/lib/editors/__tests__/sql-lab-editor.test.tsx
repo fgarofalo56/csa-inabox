@@ -123,6 +123,7 @@ describe('SqlLabEditor — a user who does not write SQL', () => {
       '/api/lakehouse/tables': () => ({ ok: true, tables: [
         { name: 'orders', adlsPath: 'gold/lh/Sales/Tables/orders', format: 'delta' },
         { name: 'raw', adlsPath: 'gold/lh/Sales/Tables/raw', format: 'parquet' },
+        { name: 'ice', adlsPath: 'gold/lh/Sales/Tables/ice', format: 'iceberg' },
         { name: 'odd', adlsPath: 'gold/lh/Sales/Tables/odd', format: 'unknown' },
       ] }),
       '/api/duckdb/query': () => DUCKDB_RESULT,
@@ -136,13 +137,42 @@ describe('SqlLabEditor — a user who does not write SQL', () => {
     fireEvent.click(await screen.findByRole('option', { name: 'Sales' }));
     await waitFor(() => expect(screen.getByRole('combobox', { name: 'Table' })).toBeEnabled());
     fireEvent.click(screen.getByRole('combobox', { name: 'Table' }));
-    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['orders', 'raw']);
+    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['orders', 'raw', 'ice']);
     fireEvent.click(screen.getByRole('option', { name: 'raw' }));
     fireEvent.click(screen.getByRole('button', { name: 'Run' }));
 
     await waitFor(() => expect(screen.getByText('2 rows · 12 ms engine · 48 ms round-trip · duckdb')).toBeInTheDocument());
     const body = JSON.parse(String(calls.find((c) => c.url.includes('/api/duckdb/query'))!.init!.body));
     expect(body.source).toMatchObject({ container: 'gold', path: 'lh/Sales/Tables/raw/*.parquet', format: 'parquet' });
+    expect(body).not.toHaveProperty('sql');
+  });
+
+  it('picks a table of an external catalog on the Trino engine', async () => {
+    const { calls } = installFetchMock({
+      '/api/duckdb/capabilities': () => ({ ...CONFIGURED_CAPS, freeSql: false }),
+      '/api/items/by-type': () => ({ ok: true, items: [] }),
+      '/api/sql/trino': (url: string) => (url.includes('catalog=')
+        ? { ok: true, tables: [{ schema: 'public', table: 'leads' }] } : { ok: true, freeSql: false, catalogs: ['sales'] }),
+    });
+    renderWithProviders(<SqlLabEditor item={ITEM} id="lab-1" />);
+
+    await screen.findByRole('combobox', { name: 'Lakehouse' });
+    fireEvent.click(screen.getByRole('combobox', { name: 'SQL Lab engine' }));
+    fireEvent.click(await screen.findByRole('option', { name: /Trino/ }));
+    expect(screen.queryByLabelText('SQL Lab query editor')).toBeNull();
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Catalog' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('combobox', { name: 'Catalog' }));
+    fireEvent.click(await screen.findByRole('option', { name: 'sales' }));
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Table' })).toBeEnabled());
+    expect(screen.getByRole('button', { name: 'Run' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('combobox', { name: 'Table' }));
+    fireEvent.click(await screen.findByRole('option', { name: 'public.leads' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Run' }));
+    await waitFor(() => expect(calls.some((c) => c.init?.method === 'POST')).toBe(true));
+    const sent = calls.find((c) => c.init?.method === 'POST')!;
+    expect(sent.url).toContain('/api/sql/trino');
+    const body = JSON.parse(String(sent.init!.body));
+    expect(body.table).toEqual({ catalog: 'sales', schema: 'public', table: 'leads' });
     expect(body).not.toHaveProperty('sql');
   });
 });

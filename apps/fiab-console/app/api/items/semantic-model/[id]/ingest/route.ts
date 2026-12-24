@@ -289,7 +289,7 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
     if (aasGate?.missing === 'AAS_NOT_IN_GOV') {
       warnings.push(
         `Azure Analysis Services is unavailable in this cloud — query the Delta table at ${deltaPath} via Synapse Serverless SQL: ` +
-        `SELECT * FROM OPENROWSET(BULK '${deltaPath}', FORMAT='DELTA') AS r. ${process.env.LOOM_SYNAPSE_WORKSPACE ? '' : 'Set LOOM_SYNAPSE_WORKSPACE to enable the Serverless path.'}`.trim(),
+        `SELECT * FROM OPENROWSET(BULK N'${deltaPath}', FORMAT='DELTA') AS r. ${process.env.LOOM_SYNAPSE_WORKSPACE ? '' : 'Set LOOM_SYNAPSE_WORKSPACE to enable the Serverless path.'}`.trim(),
       );
     } else if (aasGate) {
       warnings.push(`AAS refresh skipped — set ${aasGate.missing} to enable it.${aasGate.reason ? ` ${aasGate.reason}` : ''}`);

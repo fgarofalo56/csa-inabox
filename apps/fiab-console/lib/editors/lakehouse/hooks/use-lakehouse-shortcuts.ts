@@ -271,7 +271,7 @@ export function useLakehouseShortcuts({
     else if (fmt === 'parquet') { bulk = `${base}/*.parquet`; clause = "FORMAT='PARQUET'"; }
     else { bulk = `${base}/*.csv`; clause = "FORMAT='CSV', PARSER_VERSION='2.0', HEADER_ROW=TRUE"; }
     setSqlText(
-      `-- Query THROUGH shortcut '${sc.name}' (${sc.fullPath}) — zero-copy.\n-- Resolves the shortcut target ${sc.targetUri} to its physical path.\n-- Adjust FORMAT (CSV / PARQUET / DELTA) if the source data differs.\nSELECT TOP 100 *\nFROM OPENROWSET(BULK '${bulk}', ${clause}) AS r;`,
+      `-- Query THROUGH shortcut '${sc.name}' (${sc.fullPath}) — zero-copy.\n-- Resolves the shortcut target ${sc.targetUri} to its physical path.\n-- Adjust FORMAT (CSV / PARQUET / DELTA) if the source data differs.\nSELECT TOP 100 *\nFROM OPENROWSET(BULK N'${bulk}', ${clause}) AS r;`,
     );
     setTab('sql');
   }, [setSqlText, setTab]);

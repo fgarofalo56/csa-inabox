@@ -121,14 +121,16 @@ describe('POST /api/flightsql/session', () => {
     expect(auditRows).toHaveLength(0);
   });
 
-  it('discloses when tickets are accepted on in-VNet trust rather than verified', async () => {
+  it('creates no ticket without the key, and names what sets it', async () => {
     delete process.env.LOOM_FLIGHT_TICKET_SECRET;
     const { POST } = await import('../session/route');
     const res = await POST(req('https://loom.test/api/flightsql/session', { method: 'POST' }), {} as any);
     const body = await res.json();
-    expect(body.signed).toBe(false);
-    expect(body.signingNote).toContain('LOOM_FLIGHT_TICKET_SECRET');
-    expect(auditRows[0].signed).toBe(false);
+    expect(res.status).toBe(503);
+    expect(body).toMatchObject({ ok: false, code: 'flight_key_missing' });
+    expect(body.error).toContain('LOOM_FLIGHT_TICKET_SECRET');
+    expect(body.ticket).toBeUndefined();
+    expect(auditRows).toHaveLength(0);
   });
 
   it('still mints (and audits) when the Flight wire is not deployed — a ticket is a Loom credential', async () => {

@@ -60,7 +60,7 @@ export const synapseAnalyticsItems: FabricItemType[] = [
         },
         {
           "title": "Query files with OPENROWSET",
-          "body": "Read Parquet with OPENROWSET(BULK '...', FORMAT='PARQUET'); for Delta use FORMAT='DELTA'."
+          "body": "Read Parquet with OPENROWSET(BULK N'...', FORMAT='PARQUET'); for Delta use FORMAT='DELTA'."
         },
         {
           "title": "Save shared views",

@@ -127,7 +127,7 @@ export function TablesPane() {
                             <TableCell>
                               <Button appearance="subtle" size="small" icon={<Play20Regular />}
                                 onClick={() => {
-                                  setSqlText(`-- Read the app-seeded CSV for ${t.name}\nSELECT TOP 100 *\nFROM OPENROWSET(BULK 'https://__account__.${dfsHostSuffix}/${t.container}/${t.csvPath}', FORMAT='CSV', PARSER_VERSION='2.0', HEADER_ROW=TRUE) AS r;`);
+                                  setSqlText(`-- Read the app-seeded CSV for ${t.name}\nSELECT TOP 100 *\nFROM OPENROWSET(BULK N'https://__account__.${dfsHostSuffix}/${t.container}/${t.csvPath}', FORMAT='CSV', PARSER_VERSION='2.0', HEADER_ROW=TRUE) AS r;`);
                                   setTab('sql');
                                 }}>
                                 Query CSV
@@ -193,7 +193,7 @@ export function TablesPane() {
                                   <MenuList>
                                     <MenuItem icon={<Play20Regular />}
                                       onClick={() => {
-                                        setSqlText(`-- Read Delta table (once materialized under ${tablesPrefix}/${t.name})\nSELECT TOP 100 *\nFROM OPENROWSET(BULK 'https://__account__.${dfsHostSuffix}/${activeContainer || '<container>'}/${tablesPrefix}/${t.name}', FORMAT='DELTA') AS r;`);
+                                        setSqlText(`-- Read Delta table (once materialized under ${tablesPrefix}/${t.name})\nSELECT TOP 100 *\nFROM OPENROWSET(BULK N'https://__account__.${dfsHostSuffix}/${activeContainer || '<container>'}/${tablesPrefix}/${t.name}', FORMAT='DELTA') AS r;`);
                                         setTab('sql');
                                       }}>
                                       Query template
@@ -283,7 +283,7 @@ export function TablesPane() {
                                         </Button>
                                         <Button size="small" appearance="outline"
                                           onClick={() => {
-                                            setSqlText(`-- 4-part name: ${sqlCommentSafe(lakehouseName)}.${schemaName}.${tableName}\n-- Serverless view (if registered): SELECT TOP 100 * FROM loom_lakehouse.${schemaName}.${tableName};\nSELECT TOP 100 *\nFROM OPENROWSET(BULK 'https://__account__.${dfsHostSuffix}/${activeContainer}/${t.name}', FORMAT='DELTA') AS r;`);
+                                            setSqlText(`-- 4-part name: ${sqlCommentSafe(lakehouseName)}.${schemaName}.${tableName}\n-- Serverless view (if registered): SELECT TOP 100 * FROM loom_lakehouse.${schemaName}.${tableName};\nSELECT TOP 100 *\nFROM OPENROWSET(BULK N'https://__account__.${dfsHostSuffix}/${activeContainer}/${t.name}', FORMAT='DELTA') AS r;`);
                                             setTab('sql');
                                           }}>
                                           Query
@@ -398,7 +398,7 @@ export function TablesPane() {
                                 disabled={t.format !== 'delta'}
                                 title={t.format !== 'delta' ? 'OPENROWSET DELTA query available for Delta tables' : undefined}
                                 onClick={() => {
-                                  setSqlText(`-- Read Delta table ${t.schema}.${t.name}\nSELECT TOP 100 *\nFROM OPENROWSET(BULK '${t.bulkUrl}', FORMAT='DELTA') AS r;`);
+                                  setSqlText(`-- Read Delta table ${t.schema}.${t.name}\nSELECT TOP 100 *\nFROM OPENROWSET(BULK N'${t.bulkUrl}', FORMAT='DELTA') AS r;`);
                                   setTab('sql');
                                 }}>
                                 Query

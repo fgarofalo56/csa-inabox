@@ -226,6 +226,6 @@ describe('logFlightAccess', () => {
     });
     expect(auditRows[0].outcome).toBe('failure');
     expect(auditRows[0].summary).toContain('endpoint unreachable');
-    expect(auditRows[0].summary).toContain('in-VNet trust');
+    expect(auditRows[0].summary).toContain('not signed');
   });
 });

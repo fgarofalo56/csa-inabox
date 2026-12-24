@@ -95,7 +95,7 @@ describe('buildDeltaSelectSql', () => {
     expect(sql).toContain('r.[title]');
     expect(sql).toContain('r.[description]');
     expect(sql).toContain('SELECT TOP 100');
-    expect(sql).toContain(`BULK '${url}'`);
+    expect(sql).toContain(`BULK N'${url}'`);
   });
   it('de-dupes when the key is also a content column', () => {
     const sql = buildDeltaSelectSql(url, 'id', ['id', 'title'], 10);
@@ -110,6 +110,6 @@ describe('buildDeltaSelectSql', () => {
   });
   it('doubles single quotes in the BULK url (injection-safe)', () => {
     const sql = buildDeltaSelectSql("https://a/b'c", 'id', ['t'], 10);
-    expect(sql).toContain("BULK 'https://a/b''c'");
+    expect(sql).toContain("BULK N'https://a/b''c'");
   });
 });

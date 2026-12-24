@@ -18,6 +18,11 @@
  * Either resolve a saved query from state.queries[] by `queryId`, or run an
  * ad-hoc `query` object (so the editor can Run/Preview before saving).
  *
+ * SQL: a tenant admin runs it as written, in the requested database. Anyone else
+ * with access to the app runs one read-only SELECT over the files of the
+ * lakehouses in the app's workspace, in `master` and without parameters: the rule
+ * of the serverless SQL pool editor (`runOverWorkspaceLakehouses`).
+ *
  * Success → { ok:true, type, columns:string[], rows:unknown[][], rowCount,
  *             executionMs, mode? }
  * Failure → { ok:false, error, code?, gate?:{reason,remediation} }  (honest
@@ -25,8 +30,11 @@
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { withSession } from '@/lib/api/route-toolkit';
+import { isTenantAdmin } from '@/lib/auth/feature-gate';
+import { itemSqlSurface, runOverWorkspaceLakehouses } from '@/app/api/items/synapse-serverless-sql-pool/_lib/reader-run';
 import { isKqlCommand } from '@/lib/azure/kql-external-sources';
 import { externalOrigin } from '@/lib/auth/auth-breaker';
+import { EndpointRefusedError } from '@/lib/azure/endpoint-host-policy';
 import { loadOwnedItem } from '../../../../_lib/item-crud';
 import { guardAdxItemRequest, resolveItemDatabase } from '../../../../_lib/adx-item-scope';
 import { refuseCallerCommand, refuseOtherDatabaseKql } from '../../../../_lib/adx-item-db';
@@ -220,9 +228,10 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
     const sqlText = String(q.sql || '').trim();
     if (!sqlText) return err('sql is required for a SQL query', 400, 'no_sql');
     if (sqlText.length > 65_536) return err('sql too large (>64KB)', 413, 'too_large');
+    const database = isTenantAdmin(session) ? String(q.database || 'master') : null;
     let target;
     try {
-      target = serverlessTarget(String(q.database || 'master'));
+      target = serverlessTarget(database ?? 'master');
     } catch (e: unknown) {
       return err(
         'Azure Synapse serverless SQL is not configured for this deployment.',
@@ -231,13 +240,21 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
       );
     }
     try {
-      const result = await synapseQuery(target, sqlText, 60_000, parameters);
+      let result: Awaited<ReturnType<typeof synapseQuery>>;
+      if (database === null) {
+        const run = await runOverWorkspaceLakehouses(sqlText, app, itemSqlSurface('this Slate app'), 60_000);
+        if ('refused' in run) return err(run.refused.error, run.refused.status, run.refused.code);
+        result = run.result;
+      } else {
+        result = await synapseQuery(target, sqlText, 60_000, parameters);
+      }
       return NextResponse.json({
-        ok: true, type, endpoint: serverlessEndpoint(), database: String(q.database || 'master'),
+        ok: true, type, endpoint: serverlessEndpoint(), database: database ?? 'master',
         columns: result.columns, rows: result.rows, rowCount: result.rowCount,
         executionMs: result.executionMs, messages: result.messages,
       });
     } catch (e: unknown) {
+      if (e instanceof EndpointRefusedError) return err(e.message, e.status, e.code);
       return err(`SQL query failed: ${e instanceof Error ? e.message : String(e)}`, 502, 'sql_failed');
     }
   }

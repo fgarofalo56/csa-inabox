@@ -69,7 +69,7 @@ architecture doc does not satisfy the per-slug requirement on its own.
 | Capability probe (engine, version, extensions, gate) | `GET /api/duckdb/capabilities` | `loom-duckdb` serving tier (internal-ingress ACA) |
 | **Run** (SQL or PRQL) | `POST /api/duckdb/query?format=arrow` | Embedded **DuckDB** reading Delta / Iceberg / Parquet **in place** on ADLS Gen2 |
 | Fallback engine | Synapse serverless path | **Azure Synapse serverless SQL** |
-| Trino federation | `/api/sql/trino` | Trino (opt-in) |
+| Trino federation: free SQL for tenant admins, a picked table of a granted external catalog for everyone else | `/api/sql/trino` | Trino (opt-in) |
 | Local analysis | duckdb-wasm, in-browser | none (by design) |
 | Connect snippets + ticket | connect route | Short-lived access ticket |
 

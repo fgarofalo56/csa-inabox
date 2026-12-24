@@ -771,7 +771,7 @@ function buildTableCacheRelation(
   }
   const url = escapeSqlLiteral(deltaUrl);
   return {
-    from: { kind: 'derived', sql: `SELECT * FROM OPENROWSET(BULK '${url}', FORMAT='DELTA') AS r` },
+    from: { kind: 'derived', sql: `SELECT * FROM OPENROWSET(BULK N'${url}', FORMAT='DELTA') AS r` },
     target,
     deltaUrl,
   };
@@ -1512,9 +1512,9 @@ async function resolveFileTarget(
 function openRowsetClause(url: string, format: string): string {
   const u = escapeSqlLiteral(url);
   const f = (format || 'parquet').toLowerCase();
-  if (f === 'delta') return `OPENROWSET(BULK '${u}', FORMAT = 'DELTA') AS r`;
-  if (f === 'csv') return `OPENROWSET(BULK '${u}', FORMAT = 'CSV', PARSER_VERSION = '2.0', HEADER_ROW = TRUE) AS r`;
-  return `OPENROWSET(BULK '${u}', FORMAT = 'PARQUET') AS r`; // parquet default
+  if (f === 'delta') return `OPENROWSET(BULK N'${u}', FORMAT = 'DELTA') AS r`;
+  if (f === 'csv') return `OPENROWSET(BULK N'${u}', FORMAT = 'CSV', PARSER_VERSION = '2.0', HEADER_ROW = TRUE) AS r`;
+  return `OPENROWSET(BULK N'${u}', FORMAT = 'PARQUET') AS r`; // parquet default
 }
 
 /** Best-effort Delta `_delta_log` schema read (typed columns) for a primary-

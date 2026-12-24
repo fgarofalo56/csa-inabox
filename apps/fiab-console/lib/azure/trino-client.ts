@@ -556,12 +556,23 @@ export function trinoTableRef(ref: TrinoTableRef): string {
   return [catalog, schema, table].map((p) => quoteIdent(p, 'trino')).join('.');
 }
 
+/** Read one table, for a caller who picks it. */
+export function buildTrinoTableSql(ref: TrinoTableRef, limit = 100_000): string {
+  return `SELECT * FROM ${trinoTableRef(ref)} LIMIT ${Math.max(1, Math.min(Math.floor(limit), 200_000))}`;
+}
+
+/** The tables of one catalog. */
+export function buildTrinoTableListSql(catalog: string): string {
+  return `SELECT table_schema, table_name FROM ${quoteIdent(assertTrinoIdent(catalog, 'catalog'), 'trino')}.information_schema.tables `
+    + "WHERE table_schema <> 'information_schema' ORDER BY table_schema, table_name LIMIT 5000";
+}
+
 /**
  * Build a well-formed cross-source join statement: the canonical N7e federation
  * example — a Loom Iceberg table joined to an external source (e.g. Postgres) in
  * ONE statement. Identifiers are all resolved through {@link trinoTableRef} /
- * {@link quoteIdent}. `columns` is a whitelist of already-validated projection
- * expressions (caller-controlled, defaulting to `*`).
+ * {@link quoteIdent}. Each of `columns` is a column name, alone or after `l.` or
+ * `r.`; without them the statement selects `*`.
  */
 export function buildFederatedJoinSql(args: {
   left: TrinoTableRef;
@@ -580,7 +591,14 @@ export function buildFederatedJoinSql(args: {
     .map(([l, r]) => `l.${quoteIdent(assertTrinoIdent(l, 'column'), 'trino')} `
       + `= r.${quoteIdent(assertTrinoIdent(r, 'column'), 'trino')}`)
     .join(' AND ');
-  const projection = args.columns && args.columns.length ? args.columns.join(', ') : '*';
+  const column = (raw: string) => {
+    const c = raw.trim();
+    const side = c.startsWith('l.') || c.startsWith('r.') ? c.slice(0, 2) : '';
+    const name = c.slice(side.length);
+    const bare = name.length > 1 && name.startsWith('"') && name.endsWith('"') ? name.slice(1, -1) : name;
+    return `${side}${quoteIdent(assertTrinoIdent(bare, 'column'), 'trino')}`;
+  };
+  const projection = args.columns && args.columns.length ? args.columns.map(column).join(', ') : '*';
   const limit = Math.max(1, Math.min(Math.floor(args.limit ?? 100), 200_000));
   return `SELECT ${projection} FROM ${left} AS l JOIN ${right} AS r ON ${onClause} LIMIT ${limit}`;
 }

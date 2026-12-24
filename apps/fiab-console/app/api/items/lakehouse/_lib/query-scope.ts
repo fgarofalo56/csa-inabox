@@ -23,7 +23,9 @@
  *     that name's letters, and each other character stands for its ASCII fold
  *     or for nothing, whichever spells the name.
  *   - `OPENROWSET` is allow-list only: `BULK` is required, each location is a
- *     literal string, and each option is on the read-only list below.
+ *     literal string, written N'...' when it has characters outside ASCII (the
+ *     server may change them in a literal without N), and each option is on the
+ *     read-only list below.
  *   - LOCATIONS are confined by `confineQueryLocation`: a literal `https://` or
  *     `abfss://` URL on the item's own storage account, in its container,
  *     strictly under its root.
@@ -57,9 +59,10 @@
  * says so.
  *
  * WHAT THIS DOES NOT COVER, stated rather than implied: objects already defined
- * in the database the query runs in (views, external tables) run as whatever
- * they were defined to read, and built-in functions outside the four lists
- * above are not restricted. The
+ * in the database the query runs in (views, external tables) read what they
+ * were defined to read, although the files of a Delta table behind one are
+ * checked (`lib/azure/delta-log-check.ts`), and built-in functions outside the
+ * four lists above are not restricted. The
  * durable form of this boundary is a per-item serverless database whose external
  * data source is rooted at the item root, with relative `BULK` paths only; that
  * is tracked separately.
@@ -136,7 +139,7 @@ export const LAKEHOUSE_SQL_TAB: QueryScopeSurface = {
   files: 'this lakehouse\'s files',
   selectRemediation:
     'Write a SELECT (optionally with a WITH clause) that reads this lakehouse through '
-    + "OPENROWSET(BULK 'https://<account>.dfs.<suffix>/<container>/<lakehouse root>/…'). "
+    + "OPENROWSET(BULK N'https://<account>.dfs.<suffix>/<container>/<lakehouse root>/…'). "
     + 'A tenant admin can run other statements.',
   dataSource:
     'this lakehouse has no external data source of its own; name each file by its full URL under the lakehouse root',
@@ -701,6 +704,11 @@ function readOpenrowset(
   j += 1;
   const readLocation = (t: TsqlToken | undefined): string | null =>
     t && t.kind === 'string' ? t.value : null;
+  const needsN = (t: TsqlToken) => t.text.startsWith("'") && /[^\x00-\x7f]/.test(t.value);
+  const refuseWithoutN = () => refuse(c,
+    'an OPENROWSET(BULK …) location with characters outside ASCII and no N',
+    'the server may change those characters',
+    "Write N before the quote: BULK N'...'.");
   if (isPunct(tokens[j], '(')) {
     j += 1;
     for (;;) {
@@ -708,6 +716,7 @@ function readOpenrowset(
       if (loc === null) {
         return refuse(c, 'an OPENROWSET(BULK …) location that is not a literal string', 'each file location must be written out as a quoted URL');
       }
+      if (needsN(tokens[j])) return refuseWithoutN();
       locations.push(loc);
       j += 1;
       if (isPunct(tokens[j], ',')) { j += 1; continue; }
@@ -719,6 +728,7 @@ function readOpenrowset(
     if (loc === null) {
       return refuse(c, 'an OPENROWSET(BULK …) location that is not a literal string', 'each file location must be written out as a quoted URL');
     }
+    if (needsN(tokens[j])) return refuseWithoutN();
     locations.push(loc);
     j += 1;
   }
@@ -734,7 +744,7 @@ function readOpenrowset(
       return refuse(c, `'${tokens[j]?.text ?? 'end of input'}' inside OPENROWSET(BULK …)`, 'options are written as name = value');
     }
     if (!OPENROWSET_OPTIONS.has(name)) {
-      return refuse(c, 
+      return refuse(c,
         `the OPENROWSET option ${tokens[j].text}`,
         name === 'DATA_SOURCE'
           ? c.s.dataSource
@@ -785,7 +795,7 @@ function checkName(
     }
     const part = normalizeNamePart(raw);
     if (part === null) {
-      return refuse(c, 
+      return refuse(c,
         `the name part [${shownNamePart(raw)}]`,
         'a name part may contain a space only between other characters, and no other whitespace or control character',
         'Write the name without leading spaces, tabs, line breaks, non-breaking spaces or control characters. '
@@ -810,7 +820,7 @@ function checkName(
   }
   // `sys` as a schema: `sys.x`, or `db.sys.x`. The last part is never a schema.
   if (parts.slice(0, -1).some((p) => p.toLowerCase() === 'sys')) {
-    return refuse(c, 
+    return refuse(c,
       `the sys schema object ${shown}`,
       c.why.catalog,
       'For table and column metadata, query INFORMATION_SCHEMA.TABLES or INFORMATION_SCHEMA.COLUMNS. '
@@ -861,7 +871,7 @@ function checkName(
         readAsHint(position) + FUNCTION_REMEDIATION);
   }
   if (parts.length === 3 && parts[0].toLowerCase() !== database) {
-    return refuse(c, 
+    return refuse(c,
       `the three-part name ${shown}`,
       `a three-part name must start with the database this query runs in (${databaseLabel})`,
       `Name a table as schema.table, and a column as table.column (for example t.col, not dbo.t.col). `
@@ -947,7 +957,7 @@ export function analyzeLakehouseQuery(
     }
 
     if ((t.kind === 'string' || t.kind === 'quoted-ident') && looksLikeStorage(t.value)) {
-      return refuse(c, 
+      return refuse(c,
         `the storage location ${t.text}`,
         'a storage location is accepted only as the literal BULK argument of OPENROWSET',
       );
@@ -1146,7 +1156,7 @@ export function confineQueryLocation(raw: string, bound: ItemStorageLocation): {
     raw,
     v.why,
     `Read files under ${bound.abfss} (or its https://<account>.dfs.<suffix>/${bound.container}/${bound.root}/ form). `
-    + 'A space or a non-ASCII letter in a file name can be written as itself. '
+    + 'A space in a file name can be written as itself, and so can a non-ASCII letter when N is before the quote: BULK N\'...\'. '
     + 'To read another lakehouse, open that lakehouse and query it there.',
   );
 }
@@ -1179,4 +1189,3 @@ export function confineQueryLocationToRoots(
   }
   return locationRefusal(opts.surface, raw, opts.outside, opts.remediation);
 }
-

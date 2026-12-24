@@ -1100,6 +1100,9 @@ export const WATCHED = [
       // leaves an artifact in ACR. check-deploy-paths-coverage flagged its
       // absence the moment the four bare `cosign sign` sites adopted it.
       'scripts/ci/cosign-sign-retry.sh',
+      // Sets the key the Console and loom-duckdb share before the apps roll. If
+      // it fails, nothing rolls.
+      'scripts/csa-loom/ensure-flight-ticket-secret.mjs',
       // #5524 — the roll names an immutable commit-SHA tag and refuses a mutable
       // one (--assert-tag), resolves the per-app digest, and the BLOCKING
       // post-roll health gate fails the roll when a newly-rolled app is

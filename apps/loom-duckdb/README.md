@@ -69,7 +69,8 @@ unmodified.
 | `LOOM_DUCKDB_THREADS` / `LOOM_DUCKDB_MEMORY_LIMIT` | engine sizing |
 | `LOOM_FLIGHT_ENABLED` | `0` disables the Flight wire (HTTP tier keeps working) |
 | `LOOM_FLIGHT_PORT` | Flight gRPC port (default 8815) |
-| `LOOM_FLIGHT_TICKET_SECRET` | Key-Vault-injected HMAC key for ticket verification |
+| `LOOM_FLIGHT_TICKET_SECRET` | the key this app shares with the Console. `/query` and `/explain` run only a request the Console signed with it (`x-loom-caller`), and Flight accepts only tickets signed with it. Unset, both refuse everything |
+| `LOOM_FLIGHT_TICKET_KEY_ID` | changes with the key, so that a new key starts a new revision |
 | `LOOM_FLIGHT_ALLOW_BARE_SQL` | default **on**. `0` serves ONLY the `GetFlightInfo` → handle → `DoGet` handshake, which makes the statement-handle lifecycle a real replay boundary (see below). Conformant Flight SQL / ADBC / JDBC clients are unaffected either way |
 
 ### Flight statement handles — what they bound
@@ -97,6 +98,11 @@ whether the serving thread is alive right now, `flight.enabled` is both, and
 `platform/fiab/bicep/modules/data-plane/duckdb-aca.bicep` (standalone
 entrypoint — `admin-plane/main.bicep` is at the ARM 256-parameter ceiling), then
 set `LOOM_DUCKDB_URL` (and optionally `LOOM_FLIGHTSQL_URL`) on the console app.
+
+The deployment sets `LOOM_FLIGHT_TICKET_SECRET` on both apps. Bicep derives it from
+the estate's internal token. An image roll applies no template, so
+`full-app-deploy-commercial.yml` and `gov-provision-dataplane-images.yml` run
+`scripts/csa-loom/ensure-flight-ticket-secret.mjs`, which computes the same value.
 
 ## Tests
 

@@ -1672,7 +1672,7 @@ export async function previewAdfCdcTarget(
   const deltaUrl = pathToHttpsUrl(target.container, target.folderPath);
   const safeUrl = escapeSqlSingleQuotes(deltaUrl);
   // limit is an integer 1..1000 (clamped above) — safe to inline.
-  const sqlText = `SELECT TOP ${limit} * FROM OPENROWSET(BULK '${safeUrl}', FORMAT = 'DELTA') AS r;`;
+  const sqlText = `SELECT TOP ${limit} * FROM OPENROWSET(BULK N'${safeUrl}', FORMAT = 'DELTA') AS r;`;
 
   const result = await executeQuery(serverlessTarget('master'), sqlText);
   return {

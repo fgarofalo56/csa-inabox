@@ -397,9 +397,9 @@ describe('nested dynamic SQL: values are escaped for each literal level', () => 
 
   /** Decode EXEC('…') in `ddl`, then the literal after each `marker` in the result. */
   function decodeView(ddl: string) {
-    const at = ddl.indexOf("EXEC('CREATE VIEW");
+    const at = ddl.indexOf("EXEC(N'CREATE VIEW");
     expect(at).toBeGreaterThanOrEqual(0);
-    const outer = readLiteral(ddl, at + 'EXEC('.length);
+    const outer = readLiteral(ddl, at + 'EXEC(N'.length);
     // The EXEC literal must close exactly at the end of the statement.
     expect(ddl.slice(outer.end)).toBe(');');
     const inner = outer.value;
@@ -412,7 +412,7 @@ describe('nested dynamic SQL: values are escaped for each literal level', () => 
   }
 
   const viewDdl = () => ((executeQuery as any).mock.calls as any[][]).map((c) => c[1] as string)
-    .find((s) => s.includes("EXEC('CREATE VIEW"))!;
+    .find((s) => s.includes("EXEC(N'CREATE VIEW"))!;
 
   beforeEach(() => { process.env.LOOM_SYNAPSE_WORKSPACE = 'ws1'; });
 
@@ -429,9 +429,9 @@ describe('nested dynamic SQL: values are escaped for each literal level', () => 
       external: { objectUri: '', adlsSas: { sas: 'sv=2024&sig=x', account: 'acct', container: 'data', path: "exports/o'neil.parquet" } } as any,
     });
     const ddl = viewDdl();
-    expect(ddl).toContain("BULK ''exports/o''''neil.parquet''");
+    expect(ddl).toContain("BULK N''exports/o''''neil.parquet''");
     const { lit } = decodeView(ddl);
-    expect(lit('BULK ')).toBe("exports/o'neil.parquet");
+    expect(lit('BULK N')).toBe("exports/o'neil.parquet");
     expect(lit('DATA_SOURCE = ')).toBe('loom_adls_sas_sasv_ds');
     expect(lit('FORMAT = ')).toBe('PARQUET');
   });
@@ -442,9 +442,9 @@ describe('nested dynamic SQL: values are escaped for each literal level', () => 
       external: { objectUri: 's3://b/k', synapseDataSource: 'loom_s3_x_ds', objectKey: "in/o'k.parquet" } as any,
     });
     const ddl = viewDdl();
-    expect(ddl).toContain("BULK ''in/o''''k.parquet''");
+    expect(ddl).toContain("BULK N''in/o''''k.parquet''");
     const { lit } = decodeView(ddl);
-    expect(lit('BULK ')).toBe("in/o'k.parquet");
+    expect(lit('BULK N')).toBe("in/o'k.parquet");
     expect(lit('FORMAT = ')).toBe('PARQUET');
   });
 
@@ -457,7 +457,7 @@ describe('nested dynamic SQL: values are escaped for each literal level', () => 
     expect(ddl).toContain("DATA_SOURCE = ''ds''''x''");
     const { lit } = decodeView(ddl);
     expect(lit('DATA_SOURCE = ')).toBe("ds'x");
-    expect(lit('BULK ')).toBe('in/k.parquet');
+    expect(lit('BULK N')).toBe('in/k.parquet');
   });
 
   it('in-tenant ADLS: the https URL inside BULK', async () => {
@@ -465,9 +465,9 @@ describe('nested dynamic SQL: values are escaped for each literal level', () => 
       lakehouseId: 'lh1', name: 'adlsv', abfssUri: "abfss://c@acct.dfs.core.windows.net/dir/o'neil", format: 'delta',
     } as any);
     const ddl = viewDdl();
-    expect(ddl).toContain("BULK ''https://acct.dfs.core.windows.net/c/dir/o''''neil''");
+    expect(ddl).toContain("BULK N''https://acct.dfs.core.windows.net/c/dir/o''''neil''");
     const { lit } = decodeView(ddl);
-    expect(lit('BULK ')).toBe("https://acct.dfs.core.windows.net/c/dir/o'neil");
+    expect(lit('BULK N')).toBe("https://acct.dfs.core.windows.net/c/dir/o'neil");
     expect(lit('FORMAT = ')).toBe('DELTA');
   });
 });

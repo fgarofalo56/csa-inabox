@@ -16,7 +16,7 @@ import { clientFetch } from '@/lib/client-fetch';
 export interface LakeTableSource {
   container: string;
   path: string;
-  format: 'delta' | 'parquet';
+  format: 'delta' | 'iceberg' | 'parquet';
   /** The table's name, for labels. */
   name: string;
 }
@@ -38,10 +38,10 @@ async function getJson(url: string): Promise<any> {
   return json;
 }
 
-/** The scan source of a table, or null for a folder that is neither Delta nor Parquet. */
+/** The scan source of a table, or null for a folder that is neither Delta, Iceberg nor Parquet. */
 export function sourceOf(t: LakeTable): LakeTableSource | null {
   const slash = t.adlsPath.indexOf('/');
-  if (slash <= 0 || (t.format !== 'delta' && t.format !== 'parquet')) return null;
+  if (slash <= 0 || (t.format !== 'delta' && t.format !== 'iceberg' && t.format !== 'parquet')) return null;
   const folder = t.adlsPath.slice(slash + 1);
   return {
     container: t.adlsPath.slice(0, slash),
@@ -114,7 +114,7 @@ export function LakeTableSourcePicker({ lakehouse, onLakehouse, value, onChange 
       {tablesQ.isFetching && <Spinner size="tiny" label="Loading tables…" labelPosition="after" />}
       {lakehousesQ.data?.length === 0 && <Caption1>You have no lakehouse to read yet.</Caption1>}
       {tablesQ.data && sources.length === 0 && (
-        <Caption1>{tablesQ.data.gate || 'This lakehouse has no Delta or Parquet table yet.'}</Caption1>
+        <Caption1>{tablesQ.data.gate || 'This lakehouse has no Delta, Iceberg or Parquet table yet.'}</Caption1>
       )}
       {failed && (
         <MessageBar intent="error" layout="multiline">

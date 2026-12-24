@@ -34,6 +34,7 @@ const getPoolStateMock = vi.fn();
 vi.mock('@/lib/azure/synapse-pool-arm', () => ({ getPoolState: () => getPoolStateMock() }));
 
 beforeEach(() => {
+  process.env.LOOM_TENANT_ADMIN_OID = 'oid-test';
   recordQueryRunMock.mockClear();
   getSessionMock.mockReturnValue({ claims: { oid: 'oid-test', upn: 'u@t.com' }, exp: Date.now() / 1000 + 3600 } as any);
   dedicatedTargetMock.mockReturnValue({ server: 'syn.sql', database: 'loompool' });
@@ -45,11 +46,22 @@ beforeEach(() => {
   });
 });
 
-afterEach(() => { vi.restoreAllMocks(); vi.resetModules(); });
+afterEach(() => { vi.clearAllMocks(); vi.restoreAllMocks(); vi.resetModules(); });
 
 const reqWith = (body: unknown) => ({ json: async () => body } as any);
 
 describe('POST /api/warehouse/query', () => {
+  // Breaks if a signed-in caller who is not a tenant admin reaches the shared pool.
+  it('403 for a caller who is not a tenant admin', async () => {
+    getSessionMock.mockReturnValue({ claims: { oid: 'member', upn: 'm@t.com' }, exp: Date.now() / 1000 + 3600 } as any);
+    const { POST } = await import('@/app/api/warehouse/query/route');
+    const r = await POST(reqWith({ sql: 'SELECT 1' }));
+    expect(r.status).toBe(403);
+    expect((await r.json()).code).toBe('tenant_admin_only');
+    expect(dedicatedTargetMock).not.toHaveBeenCalled();
+    expect(executeQueryMock).not.toHaveBeenCalled();
+  });
+
   it('401 when unauthenticated', async () => {
     getSessionMock.mockReturnValue(null as any);
     const { POST } = await import('@/app/api/warehouse/query/route');

@@ -144,7 +144,7 @@ export function buildDeltaSelectSql(httpsUrl: string, keyColumn: string, content
     .join(', ');
   const safeUrl = escapeSqlLiteral(httpsUrl);
   const n = Math.min(Math.max(1, Math.floor(maxRows) || 1), 50_000);
-  return `SELECT TOP ${n} ${selectList}\nFROM OPENROWSET(\n  BULK '${safeUrl}',\n  FORMAT = 'DELTA'\n) AS r;`;
+  return `SELECT TOP ${n} ${selectList}\nFROM OPENROWSET(\n  BULK N'${safeUrl}',\n  FORMAT = 'DELTA'\n) AS r;`;
 }
 
 /**

@@ -289,7 +289,7 @@ SELECT TOP 25
   H3_LATLON_TO_CELL(lat, lon, 7) AS h3,
   COUNT(*) AS hits
 FROM OPENROWSET(
-    BULK 'https://<storage>.dfs.core.windows.net/geo/events/*.parquet',
+    BULK N'https://<storage>.dfs.core.windows.net/geo/events/*.parquet',
     FORMAT = 'PARQUET'
 ) AS r
 WHERE GEOGRAPHY::STGeomFromText(CONCAT('POINT(', lon, ' ', lat, ')'), 4326)
@@ -651,7 +651,7 @@ function GeoDatasetEditorBody({ item, id }: { item: FabricItemType; id: string }
     } else {
       fmt = "FORMAT = 'PARQUET'";
     }
-    const sql = `SELECT TOP 1 * FROM OPENROWSET(BULK '${state.adlsPath.replace(/'/g, "''")}', ${fmt}) AS r;`;
+    const sql = `SELECT TOP 1 * FROM OPENROWSET(BULK N'${state.adlsPath.replace(/'/g, "''")}', ${fmt}) AS r;`;
     try {
       const r = await clientFetch(`/api/items/synapse-serverless-sql-pool/${encodeURIComponent(id)}/query`, {
         method: 'POST', headers: { 'content-type': 'application/json' },

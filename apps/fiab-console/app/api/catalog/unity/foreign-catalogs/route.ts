@@ -114,7 +114,9 @@ export const GET = withSession(async (_req, { session }) => {
         ...(isAllowed
           ? {}
           : {
-            deniedReason: configured.has(name)
+            deniedReason: builtins.has(name)
+              ? 'The built-in catalogs are for tenant admins. To read an Iceberg table, choose it from its lakehouse in SQL Lab with the DuckDB engine.'
+              : configured.has(name)
               ? `You are not granted this catalog. External federation catalogs are deny-by-default; access is `
                 + `granted per catalog in ${CATALOG_POLICY_ENV} ("signed-in", or a groups/oids/upns principal set).`
               : `This catalog is mounted on the engine but has NO grant in ${CATALOG_POLICY_ENV}, so it is `

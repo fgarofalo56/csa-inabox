@@ -360,7 +360,7 @@ export function LakehouseEditor({ item, id }: Props) {
     if (!activeContainer) return;
     const bulkUrl = `https://__account__.${templateDfsSuffix(containers)}/${activeContainer}/${entry.name}`;
     setSqlText(
-      `SELECT TOP 100 *\nFROM OPENROWSET(BULK '${bulkUrl}', FORMAT = 'PARQUET') AS r;\n-- Note: the BFF rewrites the host. Use the Preview tab for an authenticated run.`,
+      `SELECT TOP 100 *\nFROM OPENROWSET(BULK N'${bulkUrl}', FORMAT = 'PARQUET') AS r;\n-- Note: the BFF rewrites the host. Use the Preview tab for an authenticated run.`,
     );
     setPreview(null); setPreviewLoading(true); setColumnStats(null);
     setStatsError(null); setStatsLoading(false); setStatsJobId(null);

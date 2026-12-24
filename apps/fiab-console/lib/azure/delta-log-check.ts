@@ -3,18 +3,24 @@
  * `OPENROWSET(BULK '<table>', FORMAT = 'DELTA')`: every data file that the
  * table's log names is inside the table's folder.
  *
- * `assertDeltaTables` finds the tables in a statement (also inside the text of an
- * `EXEC('...')`) and reads each `_delta_log`: the JSON commits here, and the
- * Parquet checkpoints with a query on the same Serverless connection. A log that
- * cannot be read or names a file elsewhere refuses the statement. Log files do
- * not change once written, so a file that passed is not read again while its etag
- * is the same.
+ * `assertDeltaTables` finds the tables in a statement (`delta-sql-scan.ts`) and
+ * reads each `_delta_log`: the JSON commits here, and the Parquet checkpoints with
+ * a query on the same Serverless connection. A log that cannot be read or names a
+ * file elsewhere refuses the statement. Log files do not change once written, so
+ * a file that passed is not read again while its etag is the same.
  *
- * A location given relative to an external `DATA_SOURCE` is not resolved here.
+ * With the database of the connection it also follows the names in the statement:
+ * views, functions and procedures by their definition, external tables by their
+ * location, and an external `DATA_SOURCE` by its address. The Console reads the
+ * log with its own identity, so a table behind another credential is refused
+ * unless that identity can read the account too. A statement that cannot be
+ * followed is refused: dynamic SQL that is not one literal, a name the catalog
+ * does not have, a synonym, or an object the same batch creates.
  */
+import { deltaLocations, maybeDelta, scanSql, type NamedObject, type SqlScan } from './delta-sql-scan';
 import { downloadFile, KNOWN_CONTAINERS, listPaths, pathToHttpsUrlFor } from './adls-client';
 import { EndpointRefusedError, storageAccountOf } from './endpoint-host-policy';
-import { escapeSqlLiteral } from '@/lib/sql/quoting';
+import { bracket, escapeSqlLiteral } from '@/lib/sql/quoting';
 
 /** The folder of a Delta table that holds its log. */
 export const DELTA_LOG_FOLDER = '_delta_log';
@@ -83,89 +89,6 @@ export function commitStaysInside(text: string): boolean {
   return true;
 }
 
-interface SqlPart { kind: 'word' | 'string' | 'mark'; value: string }
-
-/** Words, strings and punctuation of T-SQL, without comments. */
-function partsOf(sql: string): SqlPart[] {
-  const out: SqlPart[] = [];
-  const quoted = (start: number, close: string): [string, number] => {
-    let value = '';
-    let i = start + 1;
-    while (i < sql.length) {
-      if (sql[i] === close) {
-        if (sql[i + 1] !== close) return [value, i + 1];
-        i += 1;
-      }
-      value += sql[i];
-      i += 1;
-    }
-    return [value, i];
-  };
-  let i = 0;
-  while (i < sql.length) {
-    const c = sql[i];
-    if (c === '-' && sql[i + 1] === '-') {
-      while (i < sql.length && sql[i] !== '\n') i += 1;
-    } else if (c === '/' && sql[i + 1] === '*') {
-      let depth = 1;
-      i += 2;
-      while (i < sql.length && depth > 0) {
-        if (sql[i] === '/' && sql[i + 1] === '*') { depth += 1; i += 2; }
-        else if (sql[i] === '*' && sql[i + 1] === '/') { depth -= 1; i += 2; }
-        else i += 1;
-      }
-    } else if (c === "'") {
-      const [value, end] = quoted(i, "'");
-      out.push({ kind: 'string', value });
-      i = end;
-    } else if (c === '[' || c === '"') {
-      i = quoted(i, c === '[' ? ']' : '"')[1];
-      out.push({ kind: 'mark', value: 'name' });
-    } else if (/[A-Za-z0-9_@#$]/.test(c)) {
-      const start = i;
-      while (i < sql.length && /[A-Za-z0-9_@#$]/.test(sql[i])) i += 1;
-      // N'...' is a string too.
-      if (!(i - start === 1 && /n/i.test(c) && sql[i] === "'")) out.push({ kind: 'word', value: sql.slice(start, i).toUpperCase() });
-    } else {
-      if (!/\s/.test(c)) out.push({ kind: 'mark', value: c });
-      i += 1;
-    }
-  }
-  return out;
-}
-
-/** `DELTA`, or a value with other letters, which the server may compare as equal to it. */
-const maybeDelta = (format: string | undefined) => format !== undefined && (format.trim().toUpperCase() === 'DELTA' || /[^\x20-\x7e]/.test(format));
-
-/** The locations that a statement reads with `FORMAT = 'DELTA'`. */
-export function deltaLocations(sql: string, depth = 0): string[] {
-  if (!/openrowset/i.test(sql) || !/delta|[^\x00-\x7f]/i.test(sql)) return [];
-  const parts = partsOf(sql);
-  const out: string[] = [];
-  for (let i = 0; i < parts.length; i += 1) {
-    const p = parts[i];
-    if (p.kind === 'string' && depth < 4) out.push(...deltaLocations(p.value, depth + 1));
-    if (p.kind !== 'word' || p.value !== 'OPENROWSET') continue;
-    const args: SqlPart[] = [];
-    let open = 0;
-    for (let j = i + 1; j < parts.length; j += 1) {
-      if (parts[j].kind === 'mark' && parts[j].value === '(') open += 1;
-      if (parts[j].kind === 'mark' && parts[j].value === ')') open -= 1;
-      if (open <= 0) break;
-      args.push(parts[j]);
-    }
-    const option = (name: string) => args.findIndex((a, k) => a.kind === 'word' && a.value === name && args[k + 1]?.value === '=');
-    const format = option('FORMAT');
-    if (format < 0 || !maybeDelta(args[format + 2]?.value) || option('DATA_SOURCE') >= 0) continue;
-    // `( BULK 'a'` or `( BULK ( 'a', 'b' )`: the strings before the first option.
-    for (const a of args.slice(args[2]?.value === '(' ? 3 : 2)) {
-      if (a.kind === 'string') out.push(a.value);
-      else if (a.value !== ',') break;
-    }
-  }
-  return out;
-}
-
 export interface DeltaFolder { account: string; container: string; path: string }
 
 /** The storage folders a location may mean: as written and percent-decoded. */
@@ -208,7 +131,7 @@ const MAX_CANDIDATES = 1000;
 export function checkpointSql(url: string): string {
   // The characters as written, percent-encoded once, or twice (`%252E`).
   const odd = ['%..%', '/%', '[%]%', '%\\%', '%:%', '%[%]2[eE]%', '%[%]252[eE]%', '%[%]5[cC]%', '%[%]255[cC]%', '%[%]2525%', '%[%]3[aA]/%'];
-  return `SELECT TOP ${MAX_CANDIDATES + 1} r.p FROM OPENROWSET(BULK '${escapeSqlLiteral(url)}', FORMAT = 'PARQUET') `
+  return `SELECT TOP ${MAX_CANDIDATES + 1} r.p FROM OPENROWSET(BULK N'${escapeSqlLiteral(url)}', FORMAT = 'PARQUET') `
     + `WITH (p VARCHAR(MAX) '$.add.path') AS r WHERE ${odd.map((o) => `r.p LIKE '${o}'`).join(' OR ')}`;
 }
 
@@ -252,9 +175,148 @@ async function checkFolder(folder: DeltaFolder, read: CheckpointReader): Promise
   for (let i = 0; i < files.length; i += PARALLEL) await Promise.all(files.slice(i, i + PARALLEL).map(checkOne));
 }
 
-/** Refuse a statement that reads a Delta table whose log names a file outside it. */
-export async function assertDeltaTables(sql: string, read: CheckpointReader): Promise<void> {
-  for (const location of new Set(deltaLocations(sql))) {
+const MAX_ROUNDS = 12;
+const inList = (names: Iterable<string>) => [...names].map((n) => `N'${escapeSqlLiteral(n)}'`).join(', ');
+
+type Cell = string | null;
+
+/** Rows of a catalog query, or a refusal when they cannot be read in full. */
+async function catalogRows(read: CheckpointReader, sql: string): Promise<Cell[][]> {
+  let rows: unknown[][];
+  try {
+    rows = await read(sql);
+  } catch (e) {
+    throw new EndpointRefusedError(`Loom could not check which files this statement reads (${e instanceof Error ? e.message : String(e)}), so it was not run.`, 503);
+  }
+  if (rows.length >= 5000) throw new EndpointRefusedError('This statement names too many tables to check, so it was not run.', 400);
+  return rows.map((r) => r.map((v) => (v === null || v === undefined ? null : String(v))));
+}
+
+/** `path` under the address `base` of an external data source. */
+function under(base: Cell | undefined, path: Cell | undefined, what: string): string {
+  if (!base || typeof path !== 'string' || path.includes('://')) {
+    throw new EndpointRefusedError(`Loom could not find the folder that ${what} reads, so the statement was not run.`, 400);
+  }
+  let end = base.length;
+  while (end > 0 && base[end - 1] === '/') end -= 1;
+  return `${base.slice(0, end)}/${path}`;
+}
+
+/** Object types whose files are known: by their definition, and by the external table's location. */
+const MODULE_TYPES = new Set(['V', 'P', 'FN', 'IF', 'TF']);
+const TABLE_TYPES = new Set(['U', 'ET']);
+
+/** A name as the server may compare it: without case, accents, width and trailing spaces. */
+const comparable = (name: string) => name.normalize('NFKD').replace(/\p{M}/gu, '').trimEnd().toLowerCase();
+
+const notFollowed = (why: string) => new EndpointRefusedError(`Loom could not follow what this statement reads, so it was not run. ${why}`, 400);
+
+/** Does the batch create or change something that it also reads? */
+function readsWhatItCreates(creates: string[], used: Set<string>): string | undefined {
+  const names = new Set([...used].map(comparable));
+  return creates.find((c) => names.has(comparable(c)) || (names.size > 0 && /[^\x20-\x7e]/.test(comparable(c))));
+}
+
+/** The Delta locations that a statement reads through a data source, a view, or an external table, however deep. */
+async function namedLocations(first: SqlScan, database: string, read: CheckpointReader): Promise<string[]> {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  /** What the statement creates, and the names it uses. */
+  const creates: string[] = [];
+  const used = new Set<string>();
+  /** What to look at next: a scan, and the database its names belong to. */
+  let todo: { scan: SqlScan; home: string }[] = [{ scan: first, home: database }];
+  /** `[database, name]` of what the catalog lists. */
+  const found = new Set<string>();
+  for (let round = 0; todo.length; round += 1) {
+    if (round >= MAX_ROUNDS) throw new EndpointRefusedError('This statement goes through too many views to check, so it was not run.', 400);
+    const names = new Map<string, Set<string>>();
+    /** Names the catalog has to know, each with the databases it may be in. */
+    const needed: { name: string; in: string[] }[] = [];
+    for (const { scan, home } of todo) {
+      if (scan.refusals.length) throw notFollowed(scan.refusals[0]);
+      creates.push(...scan.creates);
+      const homes = [home, ...scan.databases];
+      const want = (o: NamedObject) => {
+        const dbs = o.database ? [o.database] : homes;
+        if (o.mustExist) {
+          used.add(o.name);
+          needed.push({ name: o.name, in: dbs });
+        }
+        for (const db of dbs) {
+          const key = JSON.stringify([db, o.name]);
+          if (seen.has(key)) continue;
+          seen.add(key);
+          names.set(db, (names.get(db) ?? new Set<string>()).add(o.name));
+        }
+      };
+      scan.objects.forEach(want);
+      for (const r of scan.reads) {
+        if (r.source === undefined) {
+          out.push(r.location);
+          continue;
+        }
+        used.add(r.source);
+        const what = `the external data source '${r.source}'`;
+        const found = (await Promise.all(homes.map((db) => catalogRows(
+          read, `SELECT ds.name AS n, ds.location AS l FROM ${bracket(db)}.sys.external_data_sources ds WHERE ds.name = N'${escapeSqlLiteral(r.source!)}'`,
+        )))).flat();
+        if (!found.length) under(null, null, what);
+        for (const [, location] of found) out.push(under(location, r.location, what));
+      }
+    }
+    const next: typeof todo = [];
+    await Promise.all([...names].map(async ([db, set]) => {
+      const from = `${bracket(db)}.sys`;
+      const [objects, tables] = await Promise.all([
+        catalogRows(read, `SELECT o.name AS n, m.definition AS d, RTRIM(o.type) AS t FROM ${from}.objects o `
+          + `LEFT JOIN ${from}.sql_modules m ON m.object_id = o.object_id WHERE o.name IN (${inList(set)})`),
+        catalogRows(read, `SELECT t.name AS n, t.location AS p, s.location AS b, f.format_type AS f, s.name AS s FROM ${from}.external_tables t `
+          + `LEFT JOIN ${from}.external_data_sources s ON s.data_source_id = t.data_source_id `
+          + `LEFT JOIN ${from}.external_file_formats f ON f.file_format_id = t.file_format_id WHERE t.name IN (${inList(set)})`),
+      ]);
+      const located = new Set(tables.map(([name]) => String(name).toLowerCase()));
+      for (const [name, definition, type] of objects) {
+        // A synonym, a table that is not external, or a module without text.
+        if (MODULE_TYPES.has(type ?? '') ? !definition : !TABLE_TYPES.has(type ?? '') || !located.has(String(name).toLowerCase())) under(null, null, `'${name}'`);
+        found.add(JSON.stringify([db, String(name).toLowerCase()]));
+        if (definition) next.push({ scan: scanSql(definition, true), home: db });
+      }
+      for (const [name, path, base, format, source] of tables) {
+        found.add(JSON.stringify([db, String(name).toLowerCase()]));
+        if (source) used.add(source);
+        // Without a format it may be Delta, which takes no wildcard.
+        const delta = format === null ? !/[*?]/.test(path ?? '') : maybeDelta(format);
+        if (delta) out.push(under(base, path, `the external table '${name}'`));
+      }
+    }));
+    const missing = needed.find((n) => !n.in.some((db) => found.has(JSON.stringify([db, n.name.toLowerCase()]))));
+    if (missing) {
+      const system = /^(?:sys|sp_|xp_|fn_|dm_)/i.test(missing.name);
+      throw new EndpointRefusedError(
+        system ? `'${missing.name}' is not listed by database ${missing.in.map((d) => `'${d}'`).join(' or ')}, or is a system object that is not followed here. The statement was not run.`
+          : `Invalid object name '${missing.name}': database ${missing.in.map((d) => `'${d}'`).join(' or ')} does not list it, so the statement was not run.`, 400,
+      );
+    }
+    todo = next;
+  }
+  const own = readsWhatItCreates(creates, used);
+  if (own) {
+    throw new EndpointRefusedError(`This statement creates '${own}' and reads in the same batch, so it was not run. Create it first, then read it in a second statement.`, 400);
+  }
+  return out;
+}
+
+/**
+ * Refuse a statement that reads a Delta table whose log names a file outside it.
+ * `database` is the Serverless database the statement runs in; without it only
+ * the locations written in the statement are checked.
+ */
+export async function assertDeltaTables(sql: string, read: CheckpointReader, database?: string): Promise<void> {
+  const scan = scanSql(sql);
+  if (database === undefined && (scan.locationRefused || (scan.unreadable && /openrowset/i.test(sql)))) throw notFollowed(scan.refusals[0]);
+  const locations = database === undefined ? deltaLocations(sql) : await namedLocations(scan, database, read);
+  for (const location of new Set(locations)) {
     const folders = foldersOf(location);
     if (!folders) {
       throw new EndpointRefusedError(

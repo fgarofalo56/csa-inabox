@@ -74,12 +74,11 @@ describe('policy parsing + principal matching', () => {
 });
 
 describe('resolveAllowedCatalogs — deny-by-default + explicit grant', () => {
-  it('a signed-in caller gets the built-ins + only the catalogs they are granted', () => {
-    const a = resolveAllowedCatalogs(analyst, POLICY, BUILTINS);
-    expect(a.has('iceberg')).toBe(true);       // built-in lake
-    expect(a.has('memory')).toBe(true);        // built-in
-    expect(a.has('sales')).toBe(true);         // signed-in grant
-    expect(a.has('hr')).toBe(false);           // NOT granted -> denied
+  it('a signed-in caller gets only the external catalogs they are granted', () => {
+    expect([...resolveAllowedCatalogs(analyst, POLICY, BUILTINS)]).toEqual(['sales']);
+    // A rule does not open a built-in catalog.
+    const wide = parseCatalogPolicy(JSON.stringify({ iceberg: 'signed-in', memory: 'signed-in', sales: 'signed-in' }));
+    expect([...resolveAllowedCatalogs(analyst, wide, BUILTINS)]).toEqual(['sales']);
   });
   it('the HR group additionally reaches the hr catalog', () => {
     expect(resolveAllowedCatalogs(hrUser, POLICY, BUILTINS).has('hr')).toBe(true);
@@ -116,8 +115,9 @@ describe('extractReferencedCatalogs — conservative, deny-safe', () => {
 });
 
 describe('authorizeTrinoCatalogs — the DENY path (security-load-bearing)', () => {
-  it('allows a signed-in caller to query the built-in lake', () => {
-    expect(decide(analyst, 'SELECT * FROM iceberg.gold.orders').effect).toBe('allow');
+  it('leaves the built-in lake catalog to a tenant admin', () => {
+    expect(decide(analyst, 'SELECT * FROM iceberg.gold.orders')).toMatchObject({ effect: 'deny', catalog: 'iceberg' });
+    expect(decide(admin, 'SELECT * FROM iceberg.gold.orders').effect).toBe('allow');
   });
 
   it('allows a granted (signed-in) external catalog', () => {
@@ -137,8 +137,8 @@ describe('authorizeTrinoCatalogs — the DENY path (security-load-bearing)', () 
   });
 
   it('DENIES a federated join whose OTHER side is a forbidden catalog', () => {
-    // The lake side is allowed, the hr side is not — the whole statement is refused.
-    const d = decide(analyst, 'SELECT * FROM iceberg.gold.o JOIN hr.public.s ON o.p = s.p');
+    // The sales side is allowed, the hr side is not — the whole statement is refused.
+    const d = decide(analyst, 'SELECT * FROM sales.gold.o JOIN hr.public.s ON o.p = s.p');
     expect(d.effect).toBe('deny');
     if (d.effect === 'deny') expect(d.catalog).toBe('hr');
   });
@@ -168,13 +168,12 @@ describe('authorizeTrinoCatalogs — the DENY path (security-load-bearing)', () 
     expect(decide(admin, 'SELECT * FROM public.orders').effect).toBe('allow');
   });
 
-  it('a caller with no restrictions (default deployment, no external catalogs) runs freely', () => {
-    // No policy => only built-ins configured => every signed-in caller is unrestricted.
+  it('without a policy, only a tenant admin runs an unqualified statement', () => {
     const emptyPolicy = parseCatalogPolicy('');
     const builtins = builtinOpenCatalogs('iceberg');
     const configured = configuredCatalogs(emptyPolicy, builtins);
-    const allowed = resolveAllowedCatalogs(analyst, emptyPolicy, builtins);
     const referenced = extractReferencedCatalogs('SELECT * FROM gold.orders'); // unqualified
-    expect(authorizeTrinoCatalogs({ referenced, allowed, configured }).effect).toBe('allow');
+    const effect = (p: TrinoPrincipal) => authorizeTrinoCatalogs({ referenced, allowed: resolveAllowedCatalogs(p, emptyPolicy, builtins), configured }).effect;
+    expect([effect(admin), effect(analyst)]).toEqual(['allow', 'deny']);
   });
 });
