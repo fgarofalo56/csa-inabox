@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
  * Role-policy probe: ask a RUNNING console whether the Cosmos navigator, AI
- * Search, vector store, graph query and PostgreSQL handlers apply the role policy.
+ * Search, vector store, graph query, PostgreSQL and Azure resource handlers
+ * apply the access policy.
  *
  * What it checks
  *   - no session            -> one navigator GET answers 401
@@ -15,6 +16,11 @@
  *                              UNMEASURED, never a pass; only the role
  *                              refusal passes and any other answer is a defect.
  *                              No admin control: an admin gets the same 404.
+ *   - Azure resources       -> handlers that act on a resource, storage path or
+ *                              Kusto cluster the request can name: each answers
+ *                              the refusal of its own rule (admin_only, or the
+ *                              status with the code or text on the request).
+ *                              A lookup 404 is UNMEASURED here too.
  *   - domain admin          -> the AI Search service read returns no admin or
  *                              query keys, and query key create and delete are
  *                              refused (only with LOOM_PROBE_DOMAIN_ADMIN_GROUP)
@@ -34,11 +40,13 @@
  * returns, and nothing from that body is printed beyond whether the admin and
  * query key fields are present. The run is not free of side effects:
  * the console records activity for the random caller id (the idle auto-pause
- * signal reads it) and counts the request against that id's rate limit.
+ * signal reads it) and counts the request against that id's rate limit, and a
+ * lookup may make a store container the console makes on first use.
  * The vitest files role-policy-probe-requests.test.ts (under app/api/cosmos and
  * app/api/ai-search) run each request past the role check and record which
  * client functions it reaches; the one under app/api/items/lakebase-postgres
- * does the same for the PostgreSQL requests (token, fetch, connection, write).
+ * does the same for the PostgreSQL requests (token, fetch, connection, write),
+ * and the one under app/api/adf for the Azure resource requests.
  *
  * The handler list is read from the checkout, so the checkout must be the commit
  * the console is running; otherwise nothing is sent and the run is unmeasured.
@@ -340,13 +348,325 @@ export const PG_UNMEASURED = [
     + 'and nothing later would stop one before it writes a secret'),
 ];
 
+// ── Azure resources, storage and Kusto ─────────────────────────────────────
+
+/**
+ * Routes that act on an Azure resource, a storage path or a Kusto cluster the
+ * request can name, one route file each.
+ */
+export const RESOURCE_ROUTES = [
+  'admin/capacity/utilization',
+  'admin/ops-copilot/execute',
+  'admin/scaling/capacity',
+  'adf/cdc',
+  'adf/dataflows',
+  'adf/dataflows/[name]',
+  'adf/dataflows/[name]/debug',
+  'adf/datasets',
+  'adf/datasets/[name]',
+  'adf/factories/create',
+  'adf/global-parameters',
+  'adf/integration-runtimes',
+  'adf/linked-services',
+  'adf/linked-services/[name]',
+  'adf/linked-services/test',
+  'adf/managed-private-endpoints',
+  'adf/pipelines',
+  'adf/resource-json',
+  'adf/triggers',
+  'adx/continuous-exports',
+  'catalog/asset/[id]',
+  'catalog/lineage',
+  'catalog/metastores',
+  'connections/[id]',
+  'duckdb/capabilities',
+  'duckdb/query',
+  'flightsql/connect',
+  'flightsql/session',
+  'foundry/batch',
+  'foundry/batch/[batchId]',
+  'foundry/connections',
+  'foundry/evaluations',
+  'foundry/evaluations/files',
+  'foundry/fine-tuning',
+  'foundry/fine-tuning/[jobId]',
+  'foundry/fine-tuning/files',
+  'foundry/keys',
+  'foundry/model-deployments',
+  'foundry/networking',
+  'foundry/quota',
+  'internal/scheduler/tick',
+  'items/[type]/[id]/adx-connection',
+  'items/activation-sync',
+  'items/activation-sync/[id]',
+  'items/activation-sync/[id]/bind-trigger',
+  'items/activation-sync/[id]/run',
+  'items/activation-sync/[id]/schema',
+  'items/activator/[id]/rules',
+  'items/adf-dataset',
+  'items/adf-dataset/[id]',
+  'items/adf-pipeline',
+  'items/adf-pipeline/[id]/bind',
+  'items/adf-pipeline/[id]/runs',
+  'items/adf-trigger',
+  'items/adf-trigger/[id]',
+  'items/adf-trigger/[id]/state',
+  'items/ai-red-team/[id]/run',
+  'items/apim-policy',
+  'items/apim-policy/[id]',
+  'items/content-safety/rai-policies',
+  'items/data-pipeline/[id]/integration-runtimes',
+  'items/data-quality/[id]/diff',
+  'items/eventhouse/[id]/continuous-export',
+  'items/eventhouse/[id]/ingest',
+  'items/eventhouse/[id]/ingest/preview',
+  'items/eventstream/[id]/events',
+  'items/fine-tuning-job/[id]',
+  'items/fine-tuning-job/[id]/deploy',
+  'items/health-check/[id]/action-group',
+  'items/kql-database/[id]/query',
+  'items/kql-queryset/[id]/run',
+  'items/lakehouse/[id]/query',
+  'items/mapping-dataflow/[id]/debug/preview',
+  'items/mapping-dataflow/[id]/debug/schema',
+  'items/mapping-dataflow/[id]/debug/session',
+  'items/mapping-dataflow/[id]/debug/stats',
+  'items/materialized-lake-view/[id]/preview',
+  'items/mounted-adf',
+  'items/mounted-adf/[id]',
+  'items/mounted-adf/[id]/run',
+  'items/operations-agent/[id]/rules',
+  'items/slate-app/[id]/query/run',
+  'items/synapse-serverless-sql-pool/[id]/query',
+  'items/synapse-spark-pool/[id]',
+  'items/synapse-spark-pool/[id]/auto-pause',
+  'items/synapse-spark-pool/[id]/config',
+  'items/synapse-spark-pool/[id]/scale',
+  'items/synapse-spark-pool/[id]/state',
+  'items/warehouse/[id]/restore-points',
+  'lakehouse/path',
+  'lakehouse/preview',
+  'monitor/action-groups',
+  'monitor/defender/remediate',
+  'monitor/diagnostics',
+  'monitor/metrics',
+  'realtime-hub/databases',
+  'realtime-hub/preview',
+  'realtime-hub/provision',
+  'scheduler',
+  'scheduler/[id]',
+  'scheduler/[id]/run',
+  'synapse/kqlscripts/[name]/run',
+];
+
+/** The probe's own expectation of a refusal other than `admin_only`. */
+const refuse = (status, match) => ({ refusal: { status, ...match } });
+const ENDPOINT_REFUSED = refuse(403, { code: 'endpoint_refused' });
+/** The text of foundryAccountRefusal() in lib/api/foundry-account-access.ts; the answer has no code. */
+export const FOREIGN_ACCOUNT = 'This AI Foundry account is not part of this deployment. Only a tenant admin can use it.';
+/** The text of denyUnlessDeploymentResource() when its list is cut short. */
+export const INVENTORY_INCOMPLETE = 'The list of resources in this deployment is incomplete, so Loom could not check whether this resource is part of it. Try again in a few minutes.';
+/** The text of guardAdxRequest() in app/api/adx/_shared.ts; the answer has no code. */
+export const NO_KQL_ITEM = 'Open or save a KQL database item first: the navigator runs against the database of the item it is opened from.';
+
+const OTHER_FACTORY = 'names a factory with a random name, which does not exist';
+const OTHER_ACCOUNT = 'names an account with a random name, which does not exist, so the account lookup stops it';
+const inFactory = (route) => ask(route, 'GET', OTHER_FACTORY, {
+  query: { factoryName: RANDOM, factoryResourceGroup: RANDOM },
+});
+const RANDOM_ACCOUNT = { account: RANDOM, rg: RANDOM };
+const inAccount = (route) => ask(route, 'GET', OTHER_ACCOUNT, {
+  query: RANDOM_ACCOUNT,
+  ...refuse(403, { error: FOREIGN_ACCOUNT, unsure: [INVENTORY_INCOMPLETE] }),
+});
+const forbidden = (q) => ({ ...q, refusal: 'forbidden' });
+
+/** One request per resource handler that can be asked safely. */
+export const RESOURCE_REQUESTS = [
+  // Data Factory: reads name another factory; writes carry no definition.
+  ...['adf/cdc', 'adf/dataflows', 'adf/datasets', 'adf/integration-runtimes', 'adf/linked-services',
+    'adf/managed-private-endpoints', 'adf/pipelines', 'adf/triggers',
+  ].flatMap((r) => [inFactory(r), empty(r), noBody(r, 'DELETE')]),
+  ...['adf/dataflows/[name]', 'adf/datasets/[name]', 'adf/global-parameters', 'adf/linked-services/[name]',
+    'adf/resource-json', 'items/adf-dataset/[id]', 'items/adf-trigger/[id]',
+  ].map(inFactory),
+  empty('adf/dataflows/[name]', 'PUT'),
+  noBody('adf/dataflows/[name]', 'DELETE', 'the random name has a character no dataflow name may have; the handler answers 400'),
+  empty('adf/dataflows/[name]/debug'),
+  empty('adf/factories/create'),
+  empty('adf/global-parameters', 'PUT'),
+  empty('adf/linked-services/test'),
+  empty('items/adf-dataset'),
+  empty('items/adf-dataset/[id]', 'PUT'),
+  empty('items/adf-pipeline'),
+  empty('items/adf-trigger'),
+  empty('items/adf-trigger/[id]', 'PUT'),
+  empty('items/adf-trigger/[id]/state'),
+  ...['preview', 'schema', 'session', 'stats'].map((r) => empty(`items/mapping-dataflow/[id]/debug/${r}`)),
+  ask('items/mounted-adf', 'POST', 'the workspace id is random, so nothing is mounted; the handler answers 404', {
+    query: { workspaceId: RANDOM },
+    body: { displayName: RANDOM, subscriptionId: RANDOM, resourceGroup: RANDOM, factoryName: RANDOM },
+  }),
+  stored('GET', 'items/adf-pipeline/[id]/bind'),
+  stored('POST', 'items/adf-pipeline/[id]/bind', { body: { pipelineName: RANDOM } }),
+  ...['GET', 'POST', 'DELETE'].map((m) => stored(m, 'items/data-pipeline/[id]/integration-runtimes', IN_WORKSPACE)),
+  stored('GET', 'items/mounted-adf', IN_WORKSPACE),
+  stored('GET', 'items/mounted-adf/[id]', IN_WORKSPACE),
+  stored('DELETE', 'items/mounted-adf/[id]', IN_WORKSPACE),
+  stored('POST', 'items/mounted-adf/[id]/run', IN_WORKSPACE),
+
+  // AI Foundry and Azure OpenAI
+  ...['foundry/batch', 'foundry/batch/[batchId]', 'foundry/evaluations', 'foundry/fine-tuning',
+    'foundry/fine-tuning/[jobId]', 'foundry/model-deployments', 'foundry/networking', 'foundry/quota',
+  ].map(inAccount),
+  ask('foundry/keys', 'GET', OTHER_ACCOUNT, { query: RANDOM_ACCOUNT }),
+  forbidden(empty('foundry/batch')),
+  forbidden(ask('foundry/batch/[batchId]', 'DELETE', OTHER_ACCOUNT, { query: RANDOM_ACCOUNT })),
+  empty('foundry/connections'),
+  empty('foundry/connections', 'PATCH'),
+  noBody('foundry/connections', 'DELETE'),
+  forbidden(empty('foundry/evaluations')),
+  noBody('foundry/evaluations', 'DELETE'),
+  forbidden(empty('foundry/evaluations/files')),
+  empty('foundry/fine-tuning'),
+  empty('foundry/fine-tuning/files'),
+  ask('foundry/fine-tuning/[jobId]', 'POST', 'names an action that does not exist; the handler answers 400', {
+    body: { action: RANDOM },
+  }),
+  empty('foundry/model-deployments'),
+  noBody('foundry/model-deployments', 'DELETE'),
+  empty('foundry/networking', 'PATCH'),
+  // A body without a model name would use the handler's defaults, so every name is given.
+  ask('foundry/quota', 'POST', OTHER_ACCOUNT, {
+    body: { ...RANDOM_ACCOUNT, modelName: RANDOM, deploymentName: RANDOM },
+  }),
+  empty('items/content-safety/rai-policies'),
+  noBody('items/content-safety/rai-policies', 'DELETE'),
+  empty('items/fine-tuning-job/[id]'),
+  empty('items/fine-tuning-job/[id]', 'PATCH'),
+  empty('items/fine-tuning-job/[id]/deploy'),
+  stored('GET', 'items/fine-tuning-job/[id]'),
+  stored('DELETE', 'items/fine-tuning-job/[id]'),
+  stored('POST', 'items/ai-red-team/[id]/run'),
+
+  // API Management, monitoring, capacity, Synapse
+  empty('items/apim-policy', 'PUT'),
+  empty('items/apim-policy/[id]', 'PUT'),
+  empty('monitor/action-groups'),
+  ask('monitor/defender/remediate', 'POST', 'the body is {}, so no recommendation is named and none is remediated', { body: {} }),
+  empty('monitor/diagnostics'),
+  ask('monitor/metrics', 'POST', 'names a resource in a subscription that does not exist', {
+    body: {
+      resourceId: `/subscriptions/00000000-0000-4000-8000-000000000000/resourceGroups/${RANDOM}`
+        + `/providers/Microsoft.Storage/storageAccounts/${RANDOM}`,
+      metricNames: [RANDOM],
+    },
+    ...refuse(403, { code: 'not_deployment_resource', unsure: ['inventory_incomplete'] }),
+  }),
+  stored('POST', 'admin/ops-copilot/execute', { body: { intentionId: RANDOM } }),
+  ...['GET', 'PUT', 'POST'].map((m) => stored(m, 'items/health-check/[id]/action-group')),
+  ...['admin/capacity/utilization', 'admin/scaling/capacity', 'items/synapse-spark-pool/[id]/config',
+    'items/synapse-spark-pool/[id]/scale', 'items/synapse-spark-pool/[id]/state', 'items/warehouse/[id]/restore-points',
+  ].map((r) => forbidden(empty(r))),
+  forbidden(ask('items/synapse-spark-pool/[id]/auto-pause', 'POST', 'gives no delay; the handler answers 400', {
+    body: { enabled: true },
+  })),
+  forbidden(ask('items/synapse-spark-pool/[id]', 'PUT', 'the body is null, so there is no pool definition to send', { body: null })),
+
+  // Schedules and connections
+  ...['GET', 'PATCH', 'DELETE'].map((m) => stored(m, 'scheduler/[id]')),
+  stored('POST', 'scheduler/[id]/run'),
+  stored('GET', 'connections/[id]'),
+  stored('PATCH', 'connections/[id]'),
+
+  // Kusto
+  ask('adx/continuous-exports', 'POST', 'no item and no export name is given; an admin gets 400', {
+    body: {}, ...refuse(409, { error: NO_KQL_ITEM }),
+  }),
+  ask('adx/continuous-exports', 'DELETE', 'no item and no export name is given; an admin gets 400', refuse(409, { error: NO_KQL_ITEM })),
+  stored('GET', 'adx/continuous-exports', { query: { id: RANDOM } }),
+  ask('realtime-hub/databases', 'GET', 'names a database with a random name, which does not exist', {
+    query: { database: RANDOM }, ...ENDPOINT_REFUSED,
+  }),
+  stored('POST', 'realtime-hub/preview', { body: { table: RANDOM, itemId: RANDOM } }),
+  empty('realtime-hub/provision'),
+  ...['GET', 'POST', 'DELETE'].map((m) => stored(m, 'items/[type]/[id]/adx-connection')),
+  ...['GET', 'POST', 'PATCH', 'PUT', 'DELETE'].map((m) => stored(m, 'items/activator/[id]/rules', IN_WORKSPACE)),
+  ...['GET', 'POST'].map((m) => stored(m, 'items/eventhouse/[id]/continuous-export')),
+  stored('POST', 'items/eventhouse/[id]/ingest'),
+  stored('POST', 'items/eventhouse/[id]/ingest/preview'),
+  ...['GET', 'POST'].map((m) => stored(m, 'items/eventstream/[id]/events')),
+  stored('POST', 'items/kql-database/[id]/query', { body: { kql: 'print 1' } }),
+  stored('POST', 'items/kql-queryset/[id]/run'),
+  stored('POST', 'items/operations-agent/[id]/rules'),
+  stored('DELETE', 'items/operations-agent/[id]/rules', { query: { ruleId: RANDOM } }),
+
+  // Storage and the SQL engines that read it
+  ask('duckdb/query', 'POST', 'names a table in a container no lakehouse has, which the storage rule refuses too', {
+    body: { source: { container: RANDOM, path: RANDOM, format: 'iceberg' } },
+    ...refuse(403, { code: 'iceberg_admin_only', unsure: ['invalid_source', 'lake_not_configured'] }),
+  }),
+  ask('flightsql/session', 'POST', 'asks for a ticket that lasts 0 seconds; the handler answers 400', {
+    body: { ttlSeconds: 0 }, ...refuse(403, { code: 'free_sql_admin_only' }),
+  }),
+  ask('items/activation-sync', 'POST', 'the workspace id is random, so nothing is created; the handler answers 404', {
+    body: { workspaceId: RANDOM, displayName: RANDOM, state: { source: { container: RANDOM, path: RANDOM } } },
+    ...ENDPOINT_REFUSED,
+  }),
+  ...['GET', 'PUT', 'DELETE'].map((m) => stored(m, 'items/activation-sync/[id]')),
+  stored('POST', 'items/activation-sync/[id]/bind-trigger'),
+  stored('POST', 'items/activation-sync/[id]/run'),
+  stored('GET', 'items/activation-sync/[id]/schema'),
+  ...['POST', 'DELETE'].map((m) => stored(m, 'lakehouse/path', {
+    query: { lakehouseId: RANDOM, container: RANDOM, path: RANDOM },
+  })),
+  ask('lakehouse/preview', 'GET', 'names a container with a random name, which the handler does not know; it answers 404', {
+    query: { container: RANDOM, path: RANDOM }, ...refuse(403, { code: 'item_required' }),
+  }),
+  stored('POST', 'items/data-quality/[id]/diff'),
+  stored('POST', 'items/lakehouse/[id]/query'),
+  stored('POST', 'items/materialized-lake-view/[id]/preview'),
+  stored('POST', 'items/slate-app/[id]/query/run'),
+  stored('POST', 'items/synapse-serverless-sql-pool/[id]/query'),
+  empty('catalog/metastores'),
+];
+
+const SIGNED_IN = 'its rule is a signed-in session, so there is no refusal to measure';
+const SENDS_WRITE = 'without the check it would send a write or a delete for the random name';
+const BACKEND = 'its answer depends on the catalog backend of the console, so it does not show a refusal';
+
+/** Resource handlers that are not sent. */
+export const RESOURCE_UNMEASURED = [
+  gap('admin/scaling/capacity', 'GET', LISTS),
+  gap('adf/dataflows/[name]/debug', 'GET', LISTS),
+  gap('items/adf-dataset', 'GET', LISTS),
+  gap('items/adf-pipeline', 'GET', LISTS),
+  gap('items/adf-trigger', 'GET', LISTS),
+  ...['catalog/metastores', 'duckdb/capabilities', 'flightsql/connect', 'foundry/connections', 'items/apim-policy',
+    'items/apim-policy/[id]', 'items/content-safety/rai-policies', 'items/synapse-spark-pool/[id]',
+    'items/synapse-spark-pool/[id]/state', 'items/warehouse/[id]/restore-points', 'monitor/action-groups', 'monitor/diagnostics',
+  ].map((r) => gap(r, 'GET', SIGNED_IN)),
+  gap('items/activation-sync', 'GET', `lists the items of the caller; ${OTHER_RULE}`),
+  gap('scheduler', 'GET', `lists the schedules of the caller's tenant; ${OTHER_RULE}`),
+  gap('items/adf-pipeline/[id]/runs', 'GET', 'answers an empty list for an unknown item, so a random id shows no refusal'),
+  gap('items/operations-agent/[id]/rules', 'GET', 'answers an empty list for an unknown item, so a random id shows no refusal'),
+  gap('connections/[id]', 'DELETE', 'acts on the connections of the caller and answers 200 for an unknown id, so a random id shows no refusal'),
+  gap('items/adf-dataset/[id]', 'DELETE', SENDS_WRITE),
+  gap('items/adf-trigger/[id]', 'DELETE', SENDS_WRITE),
+  gap('scheduler', 'POST', 'its rule is reached only with a valid schedule, which it would save without the check'),
+  gap('catalog/asset/[id]', 'GET', BACKEND),
+  gap('catalog/lineage', 'GET', BACKEND),
+  gap('internal/scheduler/tick', 'POST', `answers only the scheduler's own token; ${OTHER_RULE}`),
+  inputFirst('POST', 'synapse/kqlscripts/[name]/run'),
+];
+
 /** Query key writes a domain admin is refused. Neither carries what the write needs. */
 export const DOMAIN_REQUESTS = [
   { action: 'createQueryKey', why: 'no name is given, so no key can be created; without the check it answers 400' },
   { action: 'deleteQueryKey', why: 'no key is given, so no key can be deleted; without the check it answers 400' },
 ].map((q) => ({ ...q, route: 'ai-search/service', method: 'POST', body: { action: q.action } }));
 
-/** An admin read per route family, so a refusal of everyone cannot go unnoticed. */
+/** An admin request per route family, so a refusal of everyone cannot go unnoticed. */
 export const FAMILY_CONTROLS = [
   { ...noBody('ai-search/indexes/[name]', 'GET', NO_OBJECT), accepts: 404 },
   { ...noBody('items/ai-search-index/[id]/stats', 'GET', NO_ITEM), accepts: 404 },
@@ -357,6 +677,21 @@ export const FAMILY_CONTROLS = [
     ...empty('items/cosmos-gremlin-graph/[id]/query', 'POST', 'the body is {}, so no query runs; the handler answers 400'),
     accepts: 400,
   },
+  ...[
+    empty('adf/pipelines'),
+    empty('foundry/model-deployments'),
+    empty('items/apim-policy', 'PUT'),
+    empty('monitor/action-groups'),
+    empty('admin/capacity/utilization'),
+    empty('items/synapse-spark-pool/[id]/scale'),
+    empty('adx/continuous-exports'),
+    empty('realtime-hub/provision'),
+    ask('flightsql/session', 'POST', 'asks for a ticket that lasts 0 seconds; the handler answers 400', { body: { ttlSeconds: 0 } }),
+  ].map((q) => ({ ...q, accepts: 400 })),
+  ask('lakehouse/preview', 'GET', 'names a container with a random name, which the handler does not know; it answers 404', {
+    query: { container: RANDOM, path: RANDOM },
+    accepts: 404,
+  }),
 ];
 
 /** An admin control holds on 2xx, or on the one other status it is written for. */
@@ -371,13 +706,18 @@ export function accessPath(q, name = randomName()) {
   return `/api/${q.route.replace(/\[[^\]]+\]/g, name)}${query ? `?${query}` : ''}`;
 }
 
-/** `{route, method}` for every handler the access and PostgreSQL lists cover, routes relative to app/api. */
+/** The body of a request, with random names filled in. */
+export function accessBody(q, name = randomName()) {
+  return q.body === undefined ? undefined : JSON.parse(JSON.stringify(q.body).replaceAll(RANDOM, name));
+}
+
+/** `{route, method}` for every handler the access, PostgreSQL and resource lists cover, routes relative to app/api. */
 export function listAccessHandlers(apiRoot = API_ROOT) {
   const under = (root, deep) => listHandlers(join(apiRoot, root), { deep })
     .map((h) => ({ route: h.route ? `${root}/${h.route}` : root, method: h.method }));
   return [
     ...[...ACCESS_ROOTS, ...PG_ROOTS].flatMap((root) => under(root, true)),
-    ...PG_ROUTES.flatMap((route) => under(route, false)),
+    ...[...PG_ROUTES, ...RESOURCE_ROUTES].flatMap((route) => under(route, false)),
   ];
 }
 
@@ -408,7 +748,9 @@ export function listHandlers(root = COSMOS_API_ROOT, { deep = true } = {}) {
           .map((m) => m[1])
           .filter((n) => METHODS.includes(n));
         // A re-export would hide a method from the match above.
-        if (!names.length || /^export\s*(\{|\*)/m.test(source)) {
+        const hidden = /^export\s*\*/m.test(source) || [...source.matchAll(/^export\s*\{([^}]*)\}/gm)]
+          .some((m) => m[1].split(/\W+/).some((n) => METHODS.includes(n)));
+        if (!names.length || hidden) {
           throw new Error(`cannot list the handlers of ${rel}/${entry.name}: export each method as \`export const X\``);
         }
         for (const method of names) out.push({ route: rel, method });
@@ -481,6 +823,19 @@ function judge(r, status, code) {
   if (!r.json) return 'UNMEASURED';
   if (r.status === status && (code === undefined || r.code === code)) return 'PASS';
   return 'DEFECT';
+}
+
+/**
+ * Judge an answer against a refusal named by status and code or error text. A
+ * setting the console lacks, a failure (500, 502, 504) or an answer listed in
+ * `unsure` came before the rule, or says it could not be applied.
+ */
+function judgeRefusal(r, { status, code, error, unsure = [] }) {
+  if (!r.json) return 'UNMEASURED';
+  if (r.status === status && (code === undefined ? r.json.error === error : r.code === code)) return 'PASS';
+  const unconfigured = r.code === 'not_configured' || Boolean(r.json.gate?.missing);
+  const failed = [500, 502, 504].includes(r.status);
+  return unconfigured || failed || unsure.includes(r.code) || unsure.includes(r.json.error) ? 'UNMEASURED' : 'DEFECT';
 }
 
 async function buildSha(fetchImpl, baseUrl) {
@@ -563,9 +918,9 @@ export async function runProbe({
     add(path(q.route), q.method, 'non-admin', '403 admin_only', describe(r), verdict);
   }
 
-  // ── AI Search, vector store, graph and PostgreSQL handlers ───────────────
-  const requests = [...ACCESS_REQUESTS, ...PG_REQUESTS];
-  const gaps = [...ACCESS_UNMEASURED, ...PG_UNMEASURED];
+  // ── AI Search, vector store, graph, PostgreSQL and resource handlers ─────
+  const requests = [...ACCESS_REQUESTS, ...PG_REQUESTS, ...RESOURCE_REQUESTS];
+  const gaps = [...ACCESS_UNMEASURED, ...PG_UNMEASURED, ...RESOURCE_UNMEASURED];
   const listed = [...requests, ...gaps];
   const listedKeys = new Set(listed.map(key));
   const onDisk = new Set(accessHandlers.map(key));
@@ -581,16 +936,17 @@ export async function runProbe({
   for (const q of requests) {
     if (!onDisk.has(key(q))) continue;
     const route = `/api/${q.route}`;
-    const expected = q.refusal === 'forbidden' ? '403 forbidden'
+    const named = typeof q.refusal === 'object' ? q.refusal : null;
+    const expected = named ? `${named.status} ${named.code ?? 'with the text of the rule'}` : q.refusal === 'forbidden' ? '403 forbidden'
       : q.refusal === 'item' ? '403 admin_only (item access answers first)'
         : q.refusal === 'lookup' ? '404 (the lookup answers first)' : '403 admin_only';
     if (!sessions.nonAdmin) {
       add(route, q.method, 'non-admin', expected, 'not sent', 'UNMEASURED');
       continue;
     }
-    const r = await call(fetchImpl, baseUrl, accessPath(q), { method: q.method, body: q.body, cookie: sessions.nonAdmin });
+    const r = await call(fetchImpl, baseUrl, accessPath(q), { method: q.method, body: accessBody(q), cookie: sessions.nonAdmin });
     let declared = false;
-    let verdict = judge(r, 403, q.refusal === 'forbidden' ? undefined : 'admin_only');
+    let verdict = named ? judgeRefusal(r, named) : judge(r, 403, q.refusal === 'forbidden' ? undefined : 'admin_only');
     if (q.refusal === 'forbidden' && verdict === 'PASS' && r.json.error !== 'forbidden') verdict = 'DEFECT';
     // A 404 from the item lookup says nothing about the role check behind it.
     if (q.refusal === 'item' && r.status === 404 && r.code === 'not_found') [verdict, declared] = ['UNMEASURED', true];
@@ -605,7 +961,7 @@ export async function runProbe({
       add(route, q.method, 'admin', controlText(q.accepts), 'no admin identity', 'UNMEASURED');
       continue;
     }
-    const r = await call(fetchImpl, baseUrl, accessPath(q), { method: q.method, body: q.body, cookie: sessions.admin });
+    const r = await call(fetchImpl, baseUrl, accessPath(q), { method: q.method, body: accessBody(q), cookie: sessions.admin });
     add(route, q.method, 'admin', controlText(q.accepts), describe(r),
       controlHolds(r, q.accepts) ? 'PASS' : 'UNMEASURED');
   }

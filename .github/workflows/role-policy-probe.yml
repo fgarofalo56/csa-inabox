@@ -3,8 +3,9 @@ name: role-policy-probe
 # Live role-policy probe of a RUNNING console: no session gets 401, a signed-in
 # non-admin is refused by the Cosmos navigator, AI Search, vector store and graph
 # query handlers (PostgreSQL handlers are asked too and report UNMEASURED when a
-# lookup answers first), and a write naming the Loom database is refused. Handlers that
-# cannot be asked safely are listed as UNMEASURED. Script and rules:
+# lookup answers first), the handlers that act on a named Azure resource, storage
+# path or Kusto cluster apply their access rules, and a write naming the Loom
+# database is refused. Handlers that cannot be asked safely are listed as UNMEASURED. Script and rules:
 # scripts/ci/role-policy-probe.mjs (exit 0 pass, 1 defect, 2 unmeasured).
 #
 # Dispatch only. The console URL is not an input, because minted session cookies
@@ -56,13 +57,13 @@ jobs:
         if: inputs.expected_sha != ''
         run: git merge-base --is-ancestor HEAD origin/main
 
-      # The PostgreSQL and query key rows expect the rules of 7120467e6 (which
-      # contains a59f8f34c), and an older probe would skip route families.
+      # The rows expect the rules of 95cdb32c7 (which contains 52599953b and
+      # 7120467e6), and an older probe would skip route families.
       - name: Refuse a commit without the current rules and route families
         if: inputs.expected_sha != ''
         run: |
-          if ! git merge-base --is-ancestor 7120467e6 HEAD || ! grep -q "'items/lakebase-postgres'" scripts/ci/role-policy-probe.mjs; then
-            echo "::error::expected_sha is refused: it must contain 7120467e6 (tenant-admin rules for existing PostgreSQL servers and search query keys) and a probe with the PostgreSQL routes; nothing was probed."
+          if ! git merge-base --is-ancestor 95cdb32c7 HEAD || ! grep -q '^export const RESOURCE_ROUTES' scripts/ci/role-policy-probe.mjs; then
+            echo "::error::expected_sha is refused: it must contain 95cdb32c7 (access rules for Azure resources, storage paths and Kusto clusters) and a probe with the resource routes; nothing was probed."
             exit 1
           fi
 
@@ -161,13 +162,13 @@ jobs:
         if: inputs.expected_sha != ''
         run: git merge-base --is-ancestor HEAD origin/main
 
-      # The PostgreSQL and query key rows expect the rules of 7120467e6 (which
-      # contains a59f8f34c), and an older probe would skip route families.
+      # The rows expect the rules of 95cdb32c7 (which contains 52599953b and
+      # 7120467e6), and an older probe would skip route families.
       - name: Refuse a commit without the current rules and route families
         if: inputs.expected_sha != ''
         run: |
-          if ! git merge-base --is-ancestor 7120467e6 HEAD || ! grep -q "'items/lakebase-postgres'" scripts/ci/role-policy-probe.mjs; then
-            echo "::error::expected_sha is refused: it must contain 7120467e6 (tenant-admin rules for existing PostgreSQL servers and search query keys) and a probe with the PostgreSQL routes; nothing was probed."
+          if ! git merge-base --is-ancestor 95cdb32c7 HEAD || ! grep -q '^export const RESOURCE_ROUTES' scripts/ci/role-policy-probe.mjs; then
+            echo "::error::expected_sha is refused: it must contain 95cdb32c7 (access rules for Azure resources, storage paths and Kusto clusters) and a probe with the resource routes; nothing was probed."
             exit 1
           fi
 
