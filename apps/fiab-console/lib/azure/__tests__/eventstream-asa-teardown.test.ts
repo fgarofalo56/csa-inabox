@@ -27,6 +27,7 @@ vi.mock('@/lib/azure/stream-analytics-client', () => ({
   deleteStreamingJob: (n: string) => deleteStreamingJob(n),
   readAsaConfig: () => readAsaConfig(),
 }));
+vi.mock('@/lib/azure/cosmos-client', () => ({ itemsContainer: async () => ({ items: { query: () => ({ fetchAll: async () => ({ resources: [] }) }) } }) }));
 vi.mock('@/lib/azure/eventhubs-client', () => ({ deleteEventHub: (n: string) => deleteEventHub(n) }));
 vi.mock('@/lib/azure/adls-client', () => ({ deletePath: vi.fn() }));
 vi.mock('@/lib/azure/synapse-dev-client', () => ({ deleteDedicatedSqlPool: vi.fn(), deletePipeline: vi.fn() }));
@@ -87,7 +88,7 @@ describe('teardownItemBackend(eventstream) ASA job', () => {
   it('does not derive when ASA is unconfigured (no error row for a deploy without ASA)', async () => {
     readAsaConfig.mockImplementation(() => { throw new Error('not configured'); });
     const out = await teardownItemBackend(
-      { id: ITEM_ID, workspaceId: 'w', itemType: 'eventstream', state: { provisioning: { status: 'created', secondaryIds: { eventHub: 'h' } } } },
+      { id: ITEM_ID, workspaceId: 'w', itemType: 'eventstream', state: { sharedObjectsCreated: ['hub:h'], provisioning: { status: 'created', secondaryIds: { eventHub: 'h' } } } },
       't',
     );
     expect(deleteStreamingJob).not.toHaveBeenCalled();

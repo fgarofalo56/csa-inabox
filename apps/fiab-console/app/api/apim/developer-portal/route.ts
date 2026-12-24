@@ -21,7 +21,8 @@ import {
   apimConfigGate, getServiceInfo, listPortalRevisions, publishPortalRevision, ApimError,
 } from '@/lib/azure/apim-client';
 import { apiHonestGateError } from '@/lib/api/gate-envelope';
-import { withSession } from '@/lib/api/route-toolkit';
+import { GATEWAY_ADMIN_ONLY } from '@/lib/api/apim-access';
+import { withSession, withTenantAdmin } from '@/lib/api/route-toolkit';
 import { scopeRoute } from '@/lib/api-gateway/registry/resolve-gateway';
 
 export const runtime = 'nodejs';
@@ -76,7 +77,7 @@ const GET_h = withSession(async () => {
   } catch (e: any) { return fail(e); }
 });
 
-const POST_h = withSession(async (req: NextRequest) => {
+const POST_h = withTenantAdmin(async (req: NextRequest) => {
   const g = gate(); if (g) return g;
   const body = await req.json().catch(() => ({} as any));
   const description = typeof body?.description === 'string' && body.description.trim() ? body.description.trim() : undefined;
@@ -85,7 +86,7 @@ const POST_h = withSession(async (req: NextRequest) => {
     const revision = await publishPortalRevision({ description, isCurrent });
     return NextResponse.json({ ok: true, revision });
   } catch (e: any) { return fail(e); }
-});
+}, GATEWAY_ADMIN_ONLY);
 
 // `?gateway=<id>` retargets the handler at a registered gateway; absent = unchanged.
 export const GET = scopeRoute(GET_h);

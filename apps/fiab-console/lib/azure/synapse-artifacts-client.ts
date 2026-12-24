@@ -160,6 +160,14 @@ async function listAll<T>(collection: string, label: string): Promise<T[]> {
   return out;
 }
 
+/** Whether an artifact exists. Any answer but found or 404 throws. */
+export async function synapseArtifactExists(collection: string, name: string): Promise<boolean> {
+  const r = await callDev(`/${collection}/${encodeURIComponent(name)}?api-version=${DEV_API}`);
+  if (r.status === 404) return false;
+  await jsonOrThrow(r, `Looking up ${collection}/${name}`);
+  return true;
+}
+
 // ============================================================
 // Shared artifact shape
 // ============================================================

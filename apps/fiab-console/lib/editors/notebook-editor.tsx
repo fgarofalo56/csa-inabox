@@ -469,7 +469,7 @@ export function NotebookEditor({ item, id }: Props) {
       const r = await fetch(startUrl, { method: 'POST' });
       const j = await r.json().catch(() => ({}));
       if (!r.ok || j?.ok === false) {
-        setRunMsg(`Could not start compute: ${j?.error || j?.hint || `HTTP ${r.status}`}`);
+        setRunMsg(`Could not start compute: ${j?.reason || j?.error || j?.hint || `HTTP ${r.status}`}`);
         return;
       }
       // Poll state until it reports running (cluster/CI start is ~60-90s+).

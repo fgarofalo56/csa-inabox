@@ -237,8 +237,11 @@ describe('shared services', () => {
     h.dlz = true;
     await reaches(c);
   });
-  it('an event hub in the deployment namespace stays open to signed-in users', async () => {
-    await reaches({ mod: prov, verb: 'POST', body: { kind: 'eventhub', ...EH } });
+  it('an event hub in the deployment namespace needs a tenant admin when no item is open', async () => {
+    const hub = { mod: prov, verb: 'POST', body: { kind: 'eventhub', ...EH } };
+    await refused(hub);
+    h.oid = 'admin';
+    await reaches(hub);
   });
   it('reading an APIM policy stays open to signed-in users', async () => {
     await reaches({ mod: () => import('@/app/api/items/apim-policy/route'), verb: 'GET', query: 'scope=apis/a1' });

@@ -6,6 +6,7 @@
 import { slugify } from '@/lib/util/trim';
 import { NextRequest, NextResponse } from 'next/server';
 import { listApis, upsertApi, apimConfigGate, ApimError } from '@/lib/azure/apim-client';
+import { denyApimObjectAccess } from '@/lib/api/apim-access';
 import { withSession } from '@/lib/api/route-toolkit';
 import { scopeRoute } from '@/lib/api-gateway/registry/resolve-gateway';
 
@@ -44,13 +45,14 @@ const GET_h = withSession(async (_req, { session }) => {
   }
 });
 
-const POST_h = withSession(async (req: NextRequest) => {
+const POST_h = withSession(async (req: NextRequest, { session }) => {
   const g = gate();
   if (g) return g;
   const body = await req.json().catch(() => ({}));
   if (!body?.displayName) return NextResponse.json({ ok: false, error: 'displayName is required' }, { status: 400 });
   if (!body?.path) return NextResponse.json({ ok: false, error: 'path is required' }, { status: 400 });
   const id = (body.id && String(body.id)) || slug(body.displayName);
+  const denied = await denyApimObjectAccess(req, session, 'api', id); if (denied) return denied;
   try {
     const api = await upsertApi(id, {
       displayName: String(body.displayName),

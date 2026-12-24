@@ -20,7 +20,8 @@ import {
   regenerateNamespaceAuthRuleKeys, getNamespaceProperties,
   type RegenerateKeyType,
 } from '@/lib/azure/eventhubs-client';
-import { withDlzAccess } from '@/lib/api/route-toolkit';
+import { NAMESPACE_ADMIN_ONLY } from '@/lib/api/messaging-entity-access';
+import { withTenantAdmin } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -36,10 +37,8 @@ function gate() {
   return null;
 }
 
-export const POST = withDlzAccess<{ rule: string }>('scaling', async (req: NextRequest, { params }) => {
-  // Rotating a SAS key on the SHARED namespace is DESTRUCTIVE — it invalidates
-  // every client still using the old key, tenant-wide. Tenant-admin /
-  // domain-admin only, matching /api/ai-search/service.
+// Rotating a key invalidates every client that still uses the old one.
+export const POST = withTenantAdmin<{ rule: string }>(async (req: NextRequest, { params }) => {
   const g = gate(); if (g) return g;
   const { rule } = params;
   const ruleName = decodeURIComponent(rule || '').trim();
@@ -65,4 +64,4 @@ export const POST = withDlzAccess<{ rule: string }>('scaling', async (req: NextR
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
-});
+}, NAMESPACE_ADMIN_ONLY);

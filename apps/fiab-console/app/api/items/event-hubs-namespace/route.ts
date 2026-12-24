@@ -14,12 +14,14 @@
  * UAMI must hold Contributor on the namespace. Azure-native — no Fabric.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { withSession } from '@/lib/api/route-toolkit';
+import { createEntityForItem, deleteEntityAndRecord, denyEntityAccess } from '@/lib/api/messaging-entity-access';
 import {
   eventhubsConfigGate,
   getNamespaceProperties,
   listEventHubs,
   createEventHub,
+  eventHubExists,
   deleteEventHub,
   listConsumerGroups,
   createConsumerGroup,
@@ -29,7 +31,6 @@ import {
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-function unauth() { return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 }); }
 
 function gate() {
   const g = eventhubsConfigGate();
@@ -48,8 +49,7 @@ function gate() {
   return null;
 }
 
-export async function GET(req: NextRequest) {
-  if (!getSession()) return unauth();
+export const GET = withSession(async (req: NextRequest) => {
   const g = gate(); if (g) return g;
   const hub = req.nextUrl.searchParams.get('hub')?.trim();
   const wantCGs = req.nextUrl.searchParams.get('consumerGroups');
@@ -66,10 +66,9 @@ export async function GET(req: NextRequest) {
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
-}
+});
 
-export async function POST(req: NextRequest) {
-  if (!getSession()) return unauth();
+export const POST = withSession(async (req: NextRequest, { session }) => {
   const g = gate(); if (g) return g;
   const body = await req.json().catch(() => ({}));
   const action = String(body?.action || '');
@@ -79,13 +78,14 @@ export async function POST(req: NextRequest) {
       if (!name) return NextResponse.json({ ok: false, error: 'name is required' }, { status: 400 });
       const partitionCount = Number.isFinite(body?.partitionCount) ? Number(body.partitionCount) : undefined;
       const messageRetentionInDays = Number.isFinite(body?.messageRetentionInDays) ? Number(body.messageRetentionInDays) : undefined;
-      const hub = await createEventHub({ name, partitionCount, messageRetentionInDays });
-      return NextResponse.json({ ok: true, hub });
+      const made = await createEntityForItem(req, session, 'hub', name, () => eventHubExists(name), () => createEventHub({ name, partitionCount, messageRetentionInDays }));
+      return 'denied' in made ? made.denied : NextResponse.json({ ok: true, hub: made.created });
     }
     if (action === 'create-consumer-group') {
       const hub = String(body?.hub || '').trim();
       const name = String(body?.name || '').trim();
       if (!hub || !name) return NextResponse.json({ ok: false, error: 'hub and name are required' }, { status: 400 });
+      const denied = await denyEntityAccess(req, session, 'hub', hub, 'addReader'); if (denied) return denied;
       const cg = await createConsumerGroup(hub, name);
       return NextResponse.json({ ok: true, consumerGroup: cg });
     }
@@ -93,22 +93,22 @@ export async function POST(req: NextRequest) {
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
-}
+});
 
-export async function DELETE(req: NextRequest) {
-  if (!getSession()) return unauth();
+export const DELETE = withSession(async (req: NextRequest, { session }) => {
   const g = gate(); if (g) return g;
   const hub = req.nextUrl.searchParams.get('hub')?.trim();
   const consumerGroup = req.nextUrl.searchParams.get('consumerGroup')?.trim();
   if (!hub) return NextResponse.json({ ok: false, error: 'hub query param is required' }, { status: 400 });
+  const denied = await denyEntityAccess(req, session, 'hub', hub, 'write'); if (denied) return denied;
   try {
     if (consumerGroup) {
       await deleteConsumerGroup(hub, consumerGroup);
     } else {
-      await deleteEventHub(hub);
+      await deleteEntityAndRecord('hub', hub, () => deleteEventHub(hub));
     }
     return NextResponse.json({ ok: true });
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
-}
+});

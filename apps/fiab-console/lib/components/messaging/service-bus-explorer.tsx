@@ -116,7 +116,7 @@ export function ServiceBusExplorer({ queues, topics }: Props) {
         body: JSON.stringify({ op: 'send', entity: target, body: payload, label: label.trim() || undefined, sessionId: sessionId.trim() || undefined }),
       });
       const j = await r.json();
-      if (!j.ok) { setSendMsg({ intent: 'error', text: j.error || `send failed (${r.status})` }); return; }
+      if (!j.ok) { setSendMsg({ intent: 'error', text: j?.reason || j?.error || `send failed (${r.status})` }); return; }
       setSendMsg({ intent: 'success', text: `Sent message to ${sendKind} "${target}" (HTTP ${j.status}).` });
     } catch (e: any) { setSendMsg({ intent: 'error', text: e?.message || String(e) }); }
     finally { setSending(false); }
@@ -137,7 +137,7 @@ export function ServiceBusExplorer({ queues, topics }: Props) {
         method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload),
       });
       const j = await r.json();
-      if (!j.ok) { setPeekError(j.error || `peek failed (${r.status})`); return; }
+      if (!j.ok) { setPeekError(j?.reason || j?.error || `peek failed (${r.status})`); return; }
       setMessages(Array.isArray(j.messages) ? j.messages : []);
     } catch (e: any) { setPeekError(e?.message || String(e)); }
     finally { setPeeking(false); }

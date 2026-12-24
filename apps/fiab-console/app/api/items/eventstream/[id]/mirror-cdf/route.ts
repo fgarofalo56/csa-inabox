@@ -17,12 +17,13 @@
  * eventstream's workspace; mirrors are listed only from that same workspace.
  */
 import { NextRequest } from 'next/server';
-import { apiOk, apiError, apiUnauthorized, apiNotFound, apiServerError } from '@/lib/api/respond';
-import { getSession } from '@/lib/auth/session';
+import { apiOk, apiError, apiNotFound, apiServerError } from '@/lib/api/respond';
 import { loadKustoItem } from '@/lib/azure/kusto-client';
 import { itemsContainer } from '@/lib/azure/cosmos-client';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 import { drainMirrorCdf } from '@/lib/azure/mirror-cdf-producer';
+import { denyMirrorSource } from '@/lib/api/messaging-entity-access';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -46,11 +47,9 @@ function mirrorTables(state: Record<string, any> | undefined): string[] {
   return Array.from(out).sort((a, b) => a.localeCompare(b));
 }
 
-export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return apiUnauthorized();
+export const GET = withSession<{ id: string }>(async (_req: NextRequest, { session, params }) => {
   try {
-    const id = (await ctx.params).id;
+    const id = params.id;
     const item = await loadKustoItem(id, 'eventstream', session.claims.oid);
     if (!item) return apiNotFound();
     const items = await itemsContainer();
@@ -73,16 +72,14 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string
   } catch (e) {
     return apiServerError(e, 'could not list mirrored databases');
   }
-}
+});
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return apiUnauthorized();
+export const POST = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
   const body = await req.json().catch(() => ({} as any));
   const action = String(body?.action || 'drain');
   const nodeIdx = Number.isInteger(body?.nodeIdx) ? body.nodeIdx : 0;
   try {
-    const id = (await ctx.params).id;
+    const id = params.id;
     const item = await loadKustoItem(id, 'eventstream', session.claims.oid);
     if (!item) return apiNotFound();
 
@@ -99,6 +96,8 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
 
     if (action !== 'drain') return apiError(`unsupported action: ${action}`, 400);
 
+    const denied = await denyMirrorSource(session, String(node.mirrorItemId), String(node.mirrorWorkspaceId));
+    if (denied) return denied;
     const result = await drainMirrorCdf({
       eventstreamId: id,
       nodeIdx,
@@ -116,4 +115,4 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   } catch (e) {
     return apiServerError(e, 'mirror change-feed drain failed');
   }
-}
+});

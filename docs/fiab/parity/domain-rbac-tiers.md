@@ -68,6 +68,7 @@ may use them. "Scale role" is the DLZ pane rule above (tenant admin or domain ad
 | Use the default AI Foundry account, or another one in the deployment inventory | any signed-in user |
 | Use any other AI Foundry account | tenant admin |
 | Run a Data Factory pipeline from a schedule or a Copilot tool | edit access to an item bound to that pipeline, or tenant admin |
+| Schedule Spark code or an ADX command | edit access to the schedule's item (for ADX: on a database of that item), or tenant admin; checked on save, on enable and on each run, for the person who last saved it |
 | Delete a Data Factory object with a Copilot tool | edit access to the item named in the request; managed private endpoints need a tenant admin |
 | AI Foundry keys, network access, connections, model deployments, fine-tuning jobs, content filter policies, deleting an evaluation | tenant admin |
 | Cancel the fine-tuning job Loom recorded on an item | edit access to that item |
@@ -80,10 +81,46 @@ may use them. "Scale role" is the DLZ pane rule above (tenant admin or domain ad
 | Change diagnostic settings; create, change or test action groups on `/api/monitor/*` | tenant admin |
 | Create an Event Hubs namespace, or add to one outside the deployment | tenant admin |
 | Change a Spark pool; create, delete or restore a dedicated pool restore point; resize a capacity | Scale role |
+| Pause or resume the dedicated SQL pool; start, stop or restart a compute target | Scale role |
+| Create a Synapse object (pipeline, dataset, data flow, linked service, trigger, integration runtime, script, Spark job) | edit access to the item open in the page, which then owns it |
+| Change, run or delete a Synapse object, or start it from a trigger or another pipeline | edit access to the item that owns it, otherwise tenant admin |
+| Test a linked service or run a notebook cell in Synapse | edit access to the item open in the page |
+| Synapse integration runtime keys | tenant admin |
+| Event Hubs network rules, private endpoints, geo-DR, Capture and schema groups; Event Hubs and Service Bus access policies and keys | tenant admin |
+| Create an event hub, queue or topic | edit access to the item open in the page, which then owns it |
+| Change, send to or peek an event hub, queue or topic | access to the item that owns it (edit to change or send, read to peek), otherwise tenant admin |
+| Use an event hub as an eventstream source or destination, or as the source of a KQL data connection | the item's own hub, its workspace's shared hub, or a hub of another item you can use; otherwise tenant admin |
+| Read a mirrored database's change feed in an eventstream | access to the mirrored database |
+| Copilot tools for Synapse, API Management, the lake, warehouses and Databricks | the same as the page that does the same work, in the open item or the item named to the tool; the general healer: tenant admin |
+| Change an API or product in API Management | edit access to the item that published it, otherwise tenant admin |
+| API Management tier, backends, subscriptions and developer portal on `/api/apim/*` | tenant admin |
+| Use, change or delete a marketplace subscription and its keys | the subscriber, otherwise tenant admin |
+| Subscribe to every API, or choose the id or state of a new subscription | tenant admin |
+| Set your own marketplace subscription active again | the subscriber when they suspended it themselves and the product needs no approval, otherwise tenant admin |
+| Materialize an asset with a Databricks job | edit access to the job item named in the job's owner tag, otherwise tenant admin |
+| Publish a Data API builder API (`dab-<item id>`, at the path `dab/<item id>` or below it) | edit access to the item; adding it to a product also needs edit access to that product |
+| Submit a Spark batch job | edit access to the open Synapse item, otherwise tenant admin |
+| The Send connection string of an eventstream's custom-app source | edit access to the eventstream, also for its workspace's shared hub |
+| Name an IoT hub, event hub, Service Bus namespace or resource group in a request | resources in the deployment inventory; any other: tenant admin |
 | Metrics, utilization, diagnostics and capacity size | only resources in the deployment inventory |
 
 An item connected to a different factory before this rule applied opens again
 after a tenant admin selects the factory and binds it, or mounts it again.
+
+Loom records on an item each event hub, queue, topic, Synapse object and
+installed notebook that the item creates. That record is what "owns" means
+above. Creating one under a name that is in use is refused with a 409, except
+for a tenant admin; an installed pipeline or notebook then gets a name of its
+own. Deleting an item deletes the objects it recorded and keeps the others.
+
+Objects from before Loom kept this record belong to no item:
+
+- An eventstream's dedicated hub keeps streaming, and its editors can still use
+  it when the provisioning receipt names it. A tenant admin deletes it.
+- A Synapse pipeline or notebook named by the item's provisioning receipt stays
+  with that item. A tenant admin changes, runs or deletes every other Synapse
+  object. When a tenant admin binds a pipeline to an item, the item owns it.
+- A tenant admin manages the other event hubs, queues and topics.
 
 ## Honest gates (⚠, never ❌)
 

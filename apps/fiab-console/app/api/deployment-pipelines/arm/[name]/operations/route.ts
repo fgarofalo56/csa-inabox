@@ -11,19 +11,19 @@
  * aren't configured.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { denyForeignResourceGroup } from '@/lib/api/deployment-scope';
 import {
   listArmDeploymentOperations,
+  readDeploymentsConfig,
   DeploymentsNotConfiguredError,
   ArmDeploymentsError,
 } from '@/lib/azure/arm-deployments-client';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function GET(req: NextRequest, { params }: { params: Promise<{ name: string }> }) {
-  const s = getSession();
-  if (!s) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession<{ name: string }>(async (req: NextRequest, { session: s, params }) => {
 
   const { name } = await params;
   const rg = req.nextUrl.searchParams.get('rg');
@@ -35,6 +35,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ name
   }
 
   try {
+    const denied = denyForeignResourceGroup(s, rg, readDeploymentsConfig().resourceGroups); if (denied) return denied;
     const operations = await listArmDeploymentOperations(rg, name);
     return NextResponse.json({ ok: true, data: { operations } });
   } catch (e) {
@@ -44,4 +45,4 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ name
     const status = e instanceof ArmDeploymentsError ? e.status : 500;
     return NextResponse.json({ ok: false, error: (e as Error).message }, { status });
   }
-}
+});

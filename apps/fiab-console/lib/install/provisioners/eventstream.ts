@@ -19,6 +19,7 @@ import { AcaManagedIdentityCredential } from '@/lib/azure/aca-managed-identity';
 import { FabricError, fabricHint } from '@/lib/azure/fabric-client';
 import { EventHubsArmError, EventHubConsumerGroupCapError } from '@/lib/azure/eventhubs-client';
 import { encodeIdList } from '@/lib/install/secondary-id-list';
+import { NameInUseError } from '@/lib/azure/created-objects';
 import {
   standUpEventstreamAzure,
   bundleContentToTopology,
@@ -250,6 +251,17 @@ async function provisionEventHubs(input: any, steps: string[]): Promise<Provisio
           gateId: 'svc-eventhubs',
           reason: 'Azure Event Hubs namespace is not configured for this deployment.',
           remediation: `Set ${e.missing} (and LOOM_EVENTHUB_SUB / LOOM_EVENTHUB_RG, or LOOM_SUBSCRIPTION_ID / LOOM_DLZ_RG) so the eventstream can create its Event Hub. No Microsoft Fabric required.`,
+          link: 'https://learn.microsoft.com/azure/event-hubs/event-hubs-create',
+        },
+        steps,
+      };
+    }
+    if (e instanceof NameInUseError) {
+      return {
+        status: 'remediation',
+        gate: {
+          reason: e.message,
+          remediation: 'Rename the eventstream and run the install step again, or ask a tenant admin.',
           link: 'https://learn.microsoft.com/azure/event-hubs/event-hubs-create',
         },
         steps,

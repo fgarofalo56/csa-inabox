@@ -27,8 +27,12 @@ vi.mock('@/lib/azure/kusto-client', () => ({
 }));
 const ITEM = { id: 'eh-1', itemType: 'eventhouse', workspaceId: 'ws-1', displayName: 'T', state: {} };
 vi.mock('../../../_lib/adx-item-scope', () => ({
-  guardAdxItemRequest: vi.fn(async () => ({ ctx: { item: ITEM } })),
+  guardAdxItemRequest: vi.fn(async () => ({ ctx: { item: ITEM, session: { claims: { oid: 'o' } } } })),
   scopeAdxDatabase: vi.fn(async (_i: unknown, db: string) => ({ ok: true, database: db })),
+}));
+
+vi.mock('@/lib/azure/cosmos-client', () => ({
+  itemsContainer: async () => ({ items: { query: () => ({ fetchAll: async () => ({ resources: [] }) }) } }),
 }));
 
 import { POST as ingestPOST } from '../ingest/route';
@@ -38,6 +42,7 @@ const req = (body: unknown) => ({ headers: { get: () => 'application/json' }, js
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.unstubAllEnvs();
   process.env.LOOM_EVENTHUB_NAMESPACE_RESOURCE_ID = '/subscriptions/s/resourceGroups/r/providers/Microsoft.EventHub/namespaces/ns1';
   process.env.LOOM_SUBSCRIPTION_ID = 's';
 });
@@ -63,7 +68,15 @@ describe('eventhouse ingest - data connection from a shared hub (#5614 B3)', () 
     expect(arm.put).not.toHaveBeenCalled();
   });
 
-  it('positive control: a dedicated hub name proceeds to the ARM PUT with that hub', async () => {
+  it('refuses a hub that no item the caller can open recorded', async () => {
+    // Breaking input: drop the denyItemHub call in handleEventHub.
+    const res = await ingestPOST(req({ kind: 'eventhub', database: 'ehdb', table: 'Events', eventHubName: 'es-orders' }), ctx);
+    expect(res.status).toBe(403);
+    expect(arm.put).not.toHaveBeenCalled();
+  });
+
+  it('positive control: a tenant admin gets the ARM PUT with that hub', async () => {
+    vi.stubEnv('LOOM_TENANT_ADMIN_OID', 'o');
     const res = await ingestPOST(req({ kind: 'eventhub', database: 'ehdb', table: 'Events', eventHubName: 'es-orders' }), ctx);
     expect(res.status).toBe(200);
     expect(arm.put).toHaveBeenCalledTimes(1);

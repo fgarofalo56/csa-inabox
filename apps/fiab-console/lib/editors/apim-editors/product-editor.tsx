@@ -89,7 +89,7 @@ export function ApimProductEditor({ item, id }: { item: FabricItemType; id: stri
     try {
       const r = await clientFetch(`/api/marketplace/subscriptions/${encodeURIComponent(sid)}/keys`, { method: 'POST' });
       const j = await r.json();
-      if (!j.ok) { setSubKeyErr({ sid, msg: j.error || `HTTP ${r.status}` }); return; }
+      if (!j.ok) { setSubKeyErr({ sid, msg: j?.reason || j?.error || `HTTP ${r.status}` }); return; }
       setSubKeys((cur) => ({ ...cur, [sid]: { primaryKey: j.primaryKey, secondaryKey: j.secondaryKey } }));
     } catch (e: any) { setSubKeyErr({ sid, msg: e?.message || String(e) }); }
     finally { setSubKeyBusy(null); }
@@ -106,7 +106,7 @@ export function ApimProductEditor({ item, id }: { item: FabricItemType; id: stri
         body: JSON.stringify({ state: newState }),
       });
       const j = await r.json();
-      if (!j.ok) { setSubStateErr({ sid, msg: j.error || `HTTP ${r.status}` }); return; }
+      if (!j.ok) { setSubStateErr({ sid, msg: j?.reason || j?.error || `HTTP ${r.status}` }); return; }
       const resolved = j.subscription?.state ?? newState;
       setSubs((cur) => ({
         ...cur,
@@ -126,7 +126,7 @@ export function ApimProductEditor({ item, id }: { item: FabricItemType; id: stri
         { method: 'POST' },
       );
       const j = await r.json();
-      if (!j.ok) { setSubKeyErr({ sid, msg: j.error || `HTTP ${r.status}` }); return; }
+      if (!j.ok) { setSubKeyErr({ sid, msg: j?.reason || j?.error || `HTTP ${r.status}` }); return; }
       // Reveal-in-place: update both keys (listSecrets returns the full pair).
       setSubKeys((cur) => ({ ...cur, [sid]: { primaryKey: j.primaryKey, secondaryKey: j.secondaryKey } }));
     } catch (e: any) { setSubKeyErr({ sid, msg: e?.message || String(e) }); }
@@ -166,7 +166,7 @@ export function ApimProductEditor({ item, id }: { item: FabricItemType; id: stri
         method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ apiId: addApiId }),
       });
       const j = await r.json();
-      if (!j.ok) { setApiMsg({ intent: 'error', text: j.error || `HTTP ${r.status}` }); return; }
+      if (!j.ok) { setApiMsg({ intent: 'error', text: j?.reason || j?.error || `HTTP ${r.status}` }); return; }
       setApis((cur) => ({ loading: false, data: { productApis: j.productApis || [], allApis: cur.data?.allApis || [] } }));
       setApiMsg({ intent: 'success', text: `Added ${addApiId} to the product.` });
       setAddApiId('');
@@ -179,7 +179,7 @@ export function ApimProductEditor({ item, id }: { item: FabricItemType; id: stri
     try {
       const r = await clientFetch(`/api/items/apim-product/${encodeURIComponent(id)}/apis?apiId=${encodeURIComponent(apiName)}`, { method: 'DELETE' });
       const j = await r.json();
-      if (!j.ok) { setApiMsg({ intent: 'error', text: j.error || `HTTP ${r.status}` }); return; }
+      if (!j.ok) { setApiMsg({ intent: 'error', text: j?.reason || j?.error || `HTTP ${r.status}` }); return; }
       setApis((cur) => ({ loading: false, data: { productApis: j.productApis || [], allApis: cur.data?.allApis || [] } }));
       setApiMsg({ intent: 'success', text: `Removed ${apiName}.` });
     } catch (e: any) { setApiMsg({ intent: 'error', text: e?.message || String(e) }); }
@@ -192,7 +192,7 @@ export function ApimProductEditor({ item, id }: { item: FabricItemType; id: stri
     try {
       const r = await clientFetch(`/api/items/apim-product/${encodeURIComponent(id)}`);
       const j = await r.json();
-      if (!j.ok) { setProduct({ loading: false, data: null, error: j.error || 'Failed to load' }); return; }
+      if (!j.ok) { setProduct({ loading: false, data: null, error: j?.reason || j?.error || 'Failed to load' }); return; }
       setProduct({ loading: false, data: j.product });
       setDisplayName(j.product.displayName || '');
       setDescription(j.product.description || '');
@@ -220,7 +220,7 @@ export function ApimProductEditor({ item, id }: { item: FabricItemType; id: stri
         body: JSON.stringify(body),
       });
       const j = await r.json();
-      if (!j.ok) { setStatus({ kind: 'err', msg: j.error || `HTTP ${r.status}` }); return; }
+      if (!j.ok) { setStatus({ kind: 'err', msg: j?.reason || j?.error || `HTTP ${r.status}` }); return; }
       setStatus({ kind: 'ok', msg: `${j.product.displayName} (${j.product.state}) at ${new Date().toLocaleTimeString()}` });
       setProduct({ loading: false, data: j.product });
       setDirty(false);
@@ -258,7 +258,7 @@ export function ApimProductEditor({ item, id }: { item: FabricItemType; id: stri
         body: JSON.stringify({ displayName, description, state: next, subscriptionRequired, approvalRequired }),
       });
       const j = await r.json();
-      if (!j.ok) { setStatus({ kind: 'err', msg: j.error || `HTTP ${r.status}` }); return; }
+      if (!j.ok) { setStatus({ kind: 'err', msg: j?.reason || j?.error || `HTTP ${r.status}` }); return; }
       setStatus({ kind: 'ok', msg: `${j.product.displayName} (${j.product.state}) at ${new Date().toLocaleTimeString()}` });
       setProduct({ loading: false, data: j.product });
       setDirty(false);

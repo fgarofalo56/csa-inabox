@@ -226,7 +226,7 @@ export function ApimTree({
       });
       const body = await readJson(res);
       if (applyGate(body)) { setBusy(false); return; }
-      if (!body.ok) { setCreateError(body.error || 'create failed'); setBusy(false); return; }
+      if (!body.ok) { setCreateError(body?.reason || body?.error || 'create failed'); setBusy(false); return; }
       setCreateGroup(null);
       await loadAll();
     } catch (e: any) {
@@ -242,7 +242,7 @@ export function ApimTree({
       const res = await fetch(`${route}?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
       const body = await readJson(res);
       if (applyGate(body)) { setBusy(false); return; }
-      if (!body.ok) { setError(body.error || 'delete failed'); setBusy(false); return; }
+      if (!body.ok) { setError(body?.reason || body?.error || 'delete failed'); setBusy(false); return; }
       await loadAll();
     } catch (e: any) { setError(e?.message || String(e)); }
     finally { setBusy(false); }

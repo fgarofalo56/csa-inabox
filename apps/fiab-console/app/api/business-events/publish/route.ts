@@ -10,6 +10,9 @@
  *   }
  *   → { ok, results: { eventgrid?: PublishResult, eventhub?: SendResult }, eventType, validated: true }
  *
+ * A channel is the deployment's business topic or hub, or a hub the item named
+ * in the request created. Any other topic or hub needs a tenant admin.
+ *
  * Flow:
  *   1. Resolve the governed event type from the Cosmos registry.
  *   2. Validate `data` against its field schema — reject on any governance error.
@@ -22,7 +25,9 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { withSession } from '@/lib/api/route-toolkit';
+import { requireTenantAdmin } from '@/lib/auth/feature-gate';
+import { denyEntityAccess } from '@/lib/api/messaging-entity-access';
 import {
   businessEventsConfigGate,
   getEventType,
@@ -40,10 +45,9 @@ import { eventhubsConfigGate } from '@/lib/azure/eventhubs-client';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+const same = (a: string, b: string) => a.toLowerCase() === b.trim().toLowerCase();
 
+export const POST = withSession(async (req: NextRequest, { session }) => {
   const regGate = businessEventsConfigGate();
   if (regGate) {
     return NextResponse.json(
@@ -84,15 +88,28 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  // Resolve each channel from the UI selection, then the type, then the
+  // env-derived default. No hard-coded literal (audit B5).
+  const topic = reqEventGridTopic || type.eventGridTopic || defaultBusinessTopicName();
+  const hub = reqEventHubName || type.eventHubName || process.env.LOOM_EVENTHUB_BUSINESS_HUB || '';
+  if (type.channels.includes('eventgrid') && !same(topic, defaultBusinessTopicName())) {
+    const denied = requireTenantAdmin(session, {
+      reason: `This event type publishes to the Event Grid topic "${topic}", which is not the deployment's business topic, so only a tenant admin can publish it.`,
+      remediation: 'Ask a tenant admin to publish it, or use an event type on the default topic.',
+    });
+    if (denied) return denied;
+  }
+  if (type.channels.includes('eventhub') && hub && !same(hub, process.env.LOOM_EVENTHUB_BUSINESS_HUB || '')) {
+    const denied = await denyEntityAccess(req, session, 'hub', hub, 'write'); if (denied) return denied;
+  }
+
   const results: Record<string, unknown> = {};
   const channelErrors: Record<string, string> = {};
 
   // 3a. Event Grid channel.
   if (type.channels.includes('eventgrid')) {
     const egGate = eventgridTopicsConfigGate();
-    // Resolve the topic from the UI selection → the type → the env-derived default
-    // (LOOM_EVENTGRID_BUSINESS_TOPIC). No hard-coded literal (audit B5).
-    const topic = reqEventGridTopic || type.eventGridTopic || defaultBusinessTopicName();
+
     if (egGate) {
       channelErrors.eventgrid = `Event Grid not configured: set ${egGate.missing}.`;
     } else {
@@ -122,9 +139,7 @@ export async function POST(req: NextRequest) {
   // 3b. Event Hubs channel.
   if (type.channels.includes('eventhub')) {
     const ehGate = eventhubsConfigGate();
-    // Resolve the hub from the UI selection → the type → the env default. Do NOT
-    // hard-code "loom-telemetry" (audit B5) — if none resolves, gate honestly.
-    const hub = reqEventHubName || type.eventHubName || process.env.LOOM_EVENTHUB_BUSINESS_HUB || '';
+
     if (ehGate) {
       channelErrors.eventhub = `Event Hubs not configured: set ${ehGate.missing}.`;
     } else if (!hub) {
@@ -177,4 +192,4 @@ export async function POST(req: NextRequest) {
     },
     { status },
   );
-}
+});

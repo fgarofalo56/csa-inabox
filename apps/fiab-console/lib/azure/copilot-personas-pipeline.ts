@@ -20,8 +20,13 @@ import { managedEndpointRefusal } from '@/lib/copilot/shared-service-tool-access
 import type { PipelineBackend } from '../copilot/pipeline-tools';
 import * as adf from './adf-client';
 import * as synapseDev from './synapse-dev-client';
-import { FACTORY_OBJECT_KINDS } from './adf-resource-ops';
+import { FACTORY_OBJECT_KINDS, normalizeFactoryObjectKind } from './adf-resource-ops';
 import type { PipelineSpec } from '../components/pipeline/types';
+import { withSynapseObject } from '../copilot/data-service-tools';
+import { askerSession, refuseTool, toolRefusal } from '../copilot/asker-session';
+import type { SynapseKind } from '@/lib/api/synapse-access';
+import { forgetObject, objectRef, type OwnerItem } from './created-objects';
+import type { ToolContext } from './copilot-orchestrator';
 
 export const PIPELINE_COPILOT_SYSTEM_PROMPT = `You are CSA Loom Pipeline Copilot — the AI assistant embedded in the CSA Loom data-pipeline canvas editor. You generate, run, summarize, and debug Azure-native data pipelines (Azure Data Factory / Synapse Integrate). CSA Loom is its OWN product and runs entirely on Azure — never say "Microsoft Fabric"; you may name ADF / Synapse as the real backend.
 
@@ -45,6 +50,11 @@ DESTRUCTIVE OPS (delete/remove) are IRREVERSIBLE. Always call the delete tool wi
 
 Use tools immediately — never say "I would" or "I will". Keep your final summary short; the user already sees the step trace.`;
 
+/** The object kinds Loom can remove from a Synapse workspace; the others are refused by the tool itself. */
+const SYNAPSE_REMOVABLE: Record<string, SynapseKind | undefined> = {
+  pipeline: 'pipeline', trigger: 'trigger', 'integration-runtime': 'runtime',
+};
+
 export function buildPipelineRegistry(
   backend: PipelineBackend,
   pipelineName: string,
@@ -56,9 +66,20 @@ export function buildPipelineRegistry(
    * existing caller (and the delete-flow unit test) compiles unchanged.
    */
   tenantId?: string,
+  /** The item the editor is on: it owns a Synapse pipeline first created here. */
+  item?: OwnerItem,
 ): LoomToolRegistry {
   const r = new LoomToolRegistry();
   const backendLabel = backend === 'adf' ? 'Azure Data Factory' : 'Synapse';
+  /** A Synapse object follows the rule of its route; Data Factory tools have their own. */
+  const ifMine = <T>(ctx: ToolContext, kind: SynapseKind, name: string, run: () => Promise<T>) =>
+    (backend === 'synapse' ? withSynapseObject(ctx, kind, name, run) : run());
+  /** Drops the record of a Synapse object that `remove` deleted. */
+  const andForget = async (kind: SynapseKind, name: string, remove: () => Promise<tools.FactoryDeleteResult>) => {
+    const r = await remove();
+    if (backend === 'synapse' && r?.deleted) await forgetObject(objectRef(`synapse-${kind}`, name));
+    return r;
+  };
 
   r.register({
     name: 'pipeline_list_connections',
@@ -128,7 +149,7 @@ export function buildPipelineRegistry(
       required: ['spec'],
       additionalProperties: false,
     },
-    handler: async (args) => {
+    handler: async (args, ctx) => {
       const incoming = (args.spec || {}) as PipelineSpec;
       const properties = incoming.properties && typeof incoming.properties === 'object'
         ? incoming.properties
@@ -140,7 +161,12 @@ export function buildPipelineRegistry(
       if (backend === 'adf') {
         await adf.upsertPipeline(pipelineName, upsertSpec as any);
       } else {
-        await synapseDev.upsertPipeline(pipelineName, upsertSpec as any);
+        const asker = askerSession(ctx);
+        if (!asker) return refuseTool('Sign in to use this tool.', 'unauthenticated');
+        const { saveSynapseObjectFor } = await import('@/lib/api/synapse-access');
+        const r = await saveSynapseObjectFor(asker, item ?? null, 'pipeline', pipelineName, properties,
+          () => synapseDev.upsertPipeline(pipelineName, upsertSpec as any));
+        if ('denied' in r) return toolRefusal(r.denied);
       }
       // _action marks this for the BFF route to emit a 'canvas_apply' SSE event.
       return { _action: 'apply_canvas', pipelineName, spec: upsertSpec, activityCount: (properties as any).activities.length };
@@ -157,7 +183,8 @@ export function buildPipelineRegistry(
       required: [],
       additionalProperties: false,
     },
-    handler: async (args) => tools.handlePipelineRun({ pipelineName, backend, params: args.params }),
+    handler: async (args, ctx) => ifMine(ctx, 'pipeline', pipelineName,
+      () => tools.handlePipelineRun({ pipelineName, backend, params: args.params })),
   });
 
   r.register({
@@ -221,13 +248,15 @@ export function buildPipelineRegistry(
       required: ['name'],
       additionalProperties: false,
     },
-    handler: async (args) =>
-      tools.handlePipelineDeletePipeline({
+    handler: async (args, ctx) => {
+      const del = () => tools.handlePipelineDeletePipeline({
         name: args.name,
         backend,
         confirm: args.confirm === true,
         boundPipeline: pipelineName,
-      }),
+      });
+      return args.confirm === true ? ifMine(ctx, 'pipeline', args.name, () => andForget('pipeline', args.name, del)) : del();
+    },
   });
 
   r.register({
@@ -255,13 +284,18 @@ export function buildPipelineRegistry(
       required: ['objectType', 'name'],
       additionalProperties: false,
     },
-    handler: async (args, ctx) =>
-      managedEndpointRefusal(ctx, args.objectType) ?? tools.handlePipelineRemoveFactoryObject({
+    handler: async (args, ctx) => {
+      const refused = managedEndpointRefusal(ctx, args.objectType);
+      if (refused) return refused;
+      const remove = () => tools.handlePipelineRemoveFactoryObject({
         objectType: args.objectType,
         name: args.name,
         backend,
         confirm: args.confirm === true,
-      }),
+      });
+      const kind = SYNAPSE_REMOVABLE[normalizeFactoryObjectKind(args.objectType) ?? ''];
+      return args.confirm === true && kind ? ifMine(ctx, kind, args.name, () => andForget(kind, args.name, remove)) : remove();
+    },
   });
 
   return r;

@@ -1179,8 +1179,8 @@ function PreviewStage({ cfg, id, mutate }: { cfg: DabConfig; id: string; mutate:
   const [gqlQuery, setGqlQuery] = useState('{\n  # write a query\n}');
   const [gqlResult, setGqlResult] = useState<string | null>(null);
   // Publish state.
-  const [apiId, setApiId] = useState(`dab-${id.substring(0, 8)}`);
-  const [apiPath, setApiPath] = useState(`dab/${id.substring(0, 8)}`);
+  const apiId = `dab-${id}`; // fixed by the publish route
+  const [apiPath, setApiPath] = useState(''); // empty: the API's own path
   const [publishResult, setPublishResult] = useState<string | null>(null);
   // Apply-to-runtime state (tenant-admin action on the SHARED preview runtime).
   const [applying, setApplying] = useState(false);
@@ -1250,7 +1250,7 @@ function PreviewStage({ cfg, id, mutate }: { cfg: DabConfig; id: string; mutate:
         // can branch on a native GraphQL import when that path lands (unknown
         // fields are ignored by the current handler — no faked success).
         body: JSON.stringify({
-          apiId, path: apiPath, restBasePath: cfg.runtime.rest.path,
+          ...(apiPath.trim() ? { path: apiPath.trim() } : {}), restBasePath: cfg.runtime.rest.path,
           ...(apiType === 'graphql'
             ? { graphql: true, graphqlPath: cfg.runtime.graphql.path }
             : {}),
@@ -1259,7 +1259,7 @@ function PreviewStage({ cfg, id, mutate }: { cfg: DabConfig; id: string; mutate:
       const j = await r.json();
       setPublishResult(JSON.stringify(j, null, 2));
     } catch (e: any) { setPublishResult(`Error: ${e?.message || e}`); }
-  }, [apiId, apiPath, cfg.runtime.rest.path, cfg.runtime.graphql.path, apiType, id]);
+  }, [apiPath, cfg.runtime.rest.path, cfg.runtime.graphql.path, apiType, id]);
 
   const applyToRuntime = useCallback(async () => {
     setApplying(true);
@@ -1434,12 +1434,18 @@ function PreviewStage({ cfg, id, mutate }: { cfg: DabConfig; id: string; mutate:
         )}
 
         <div className={s.row}>
-          <div className={s.field}><Label>API id</Label><Input value={apiId} onChange={(_, d) => setApiId(d.value)} /></div>
-          <div className={s.field}><Label>API path</Label><Input value={apiPath} onChange={(_, d) => setApiPath(d.value)} /></div>
+          <div className={s.field}><Label>API id</Label><Input value={apiId} readOnly /></div>
+          <div className={s.field}><Label>API path</Label><Input value={apiPath} placeholder={`dab/${id}`} onChange={(_, d) => setApiPath(d.value)} /></div>
           <Button appearance="primary" icon={<CloudArrowUp20Regular />} onClick={publish} disabled={!probe?.ok}>
             {apiType === 'graphql' ? 'Publish GraphQL endpoint' : 'Publish'}
           </Button>
         </div>
+        <Caption1>
+          The API is published at <code>dab/{id}</code>, or at a path below it that you enter. Leave the path empty to
+          keep the one it has. If you published this item with an earlier version, that API (<code>dab-{id.substring(0, 8)}</code>)
+          stays at its old path with its own subscriptions and is not updated: move its callers to the new path, then ask a
+          tenant admin to delete it.
+        </Caption1>
         {publishResult && <pre className={s.mono}>{publishResult}</pre>}
       </div>
     </>

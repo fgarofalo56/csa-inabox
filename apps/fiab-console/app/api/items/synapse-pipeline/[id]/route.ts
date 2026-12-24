@@ -13,6 +13,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getPipeline, upsertPipeline, deletePipeline, type SynapsePipeline } from '@/lib/azure/synapse-dev-client';
 import { resolveBinding, bindingErrorResponse, pipelineDefinitionFromContent, loadPipelineItem } from '@/lib/azure/pipeline-binding';
 import { withSession } from '@/lib/api/route-toolkit';
+import { deleteSynapseObject, denySynapseObject, saveSynapseObjectFor } from '@/lib/api/synapse-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -86,16 +87,19 @@ export const PUT = withSession<{ id: string }>(async (req: NextRequest, { sessio
   if (!body || !body.properties) {
     return NextResponse.json({ ok: false, error: 'body must be { name?, properties: {...} }' }, { status: 400 });
   }
-  let pipelineName: string;
+  let binding: Awaited<ReturnType<typeof resolveBinding>>;
   try {
-    ({ pipelineName } = await resolveBinding(id, ACCEPTED_TYPES, session.claims.oid));
+    binding = await resolveBinding(id, ACCEPTED_TYPES, session.claims.oid);
   } catch (e) {
     const { status, body: errBody } = bindingErrorResponse(e);
     return NextResponse.json(errBody, { status });
   }
+  const { pipelineName, item } = binding;
   try {
-    const pipeline = await upsertPipeline(pipelineName, { ...body, name: pipelineName });
-    return NextResponse.json({ ok: true, pipeline, boundTo: pipelineName });
+    const r = await saveSynapseObjectFor(session, item, 'pipeline', pipelineName, body.properties,
+      () => upsertPipeline(pipelineName, { ...body, name: pipelineName }));
+    if ('denied' in r) return r.denied;
+    return NextResponse.json({ ok: true, pipeline: r.saved, boundTo: pipelineName });
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
@@ -110,8 +114,10 @@ export const DELETE = withSession<{ id: string }>(async (_req: NextRequest, { se
     const { status, body } = bindingErrorResponse(e);
     return NextResponse.json(body, { status });
   }
+  const denied = await denySynapseObject(session, 'pipeline', pipelineName);
+  if (denied) return denied;
   try {
-    await deletePipeline(pipelineName);
+    await deleteSynapseObject('pipeline', pipelineName, () => deletePipeline(pipelineName));
     return NextResponse.json({ ok: true });
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });

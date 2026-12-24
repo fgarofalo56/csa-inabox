@@ -23,6 +23,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth/session';
+import { denyEntityAccess } from '@/lib/api/messaging-entity-access';
 import { safeRecord } from '@/lib/security/safe-object';
 import {
   eventhubsConfigGate,
@@ -127,18 +128,19 @@ export async function POST(req: NextRequest) {
   const hub: string = typeof body?.hub === 'string' ? body.hub.trim() : '';
   if (!hub) return NextResponse.json({ ok: false, error: 'hub is required' }, { status: 400 });
 
-  if (op === 'send') return handleSend(hub, body);
-  if (op === 'peek') {
-    const opts: PeekOptions = {
-      partition: typeof body?.partition === 'string' ? body.partition : undefined,
-      maxEvents: Number.isFinite(body?.maxEvents) ? Number(body.maxEvents) : undefined,
-      fromLatest: typeof body?.fromLatest === 'boolean' ? body.fromLatest : undefined,
-      consumerGroup: typeof body?.consumerGroup === 'string' ? body.consumerGroup : undefined,
-      maxWaitMs: Number.isFinite(body?.maxWaitMs) ? Number(body.maxWaitMs) : undefined,
-    };
-    return handlePeek(hub, opts);
+  if (op !== 'send' && op !== 'peek') {
+    return NextResponse.json({ ok: false, error: `unknown op '${op}' (expected 'send' or 'peek')` }, { status: 400 });
   }
-  return NextResponse.json({ ok: false, error: `unknown op '${op}' (expected 'send' or 'peek')` }, { status: 400 });
+  const denied = await denyEntityAccess(req, session, 'hub', hub, op === 'send' ? 'write' : 'read'); if (denied) return denied;
+  if (op === 'send') return handleSend(hub, body);
+  const opts: PeekOptions = {
+    partition: typeof body?.partition === 'string' ? body.partition : undefined,
+    maxEvents: Number.isFinite(body?.maxEvents) ? Number(body.maxEvents) : undefined,
+    fromLatest: typeof body?.fromLatest === 'boolean' ? body.fromLatest : undefined,
+    consumerGroup: typeof body?.consumerGroup === 'string' ? body.consumerGroup : undefined,
+    maxWaitMs: Number.isFinite(body?.maxWaitMs) ? Number(body.maxWaitMs) : undefined,
+  };
+  return handlePeek(hub, opts);
 }
 
 export async function GET(req: NextRequest) {
@@ -153,6 +155,7 @@ export async function GET(req: NextRequest) {
   }
   const hub = sp.get('hub')?.trim();
   if (!hub) return NextResponse.json({ ok: false, error: 'hub query param is required' }, { status: 400 });
+  const denied = await denyEntityAccess(req, session, 'hub', hub, 'read'); if (denied) return denied;
   const maxEventsRaw = sp.get('maxEvents');
   const opts: PeekOptions = {
     partition: sp.get('partition') || undefined,

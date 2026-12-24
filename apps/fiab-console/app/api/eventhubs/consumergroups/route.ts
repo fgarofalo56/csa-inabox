@@ -11,10 +11,11 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { denyEntityAccess } from '@/lib/api/messaging-entity-access';
 import {
   eventhubsConfigGate, listConsumerGroups, createConsumerGroup, deleteConsumerGroup,
 } from '@/lib/azure/eventhubs-client';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -30,9 +31,7 @@ function gate() {
   return null;
 }
 
-export async function GET(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(async (req: NextRequest, { session }) => {
   const g = gate(); if (g) return g;
   const eventHub = req.nextUrl.searchParams.get('eventHub')?.trim();
   if (!eventHub) return NextResponse.json({ ok: false, error: 'eventHub query param is required' }, { status: 400 });
@@ -42,17 +41,16 @@ export async function GET(req: NextRequest) {
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
-}
+});
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withSession(async (req: NextRequest, { session }) => {
   const g = gate(); if (g) return g;
   const body = await req.json().catch(() => ({}));
   const eventHub: string = typeof body?.eventHub === 'string' ? body.eventHub.trim() : '';
   const name: string = typeof body?.name === 'string' ? body.name.trim() : '';
   if (!eventHub) return NextResponse.json({ ok: false, error: 'eventHub is required' }, { status: 400 });
   if (!name) return NextResponse.json({ ok: false, error: 'name is required' }, { status: 400 });
+  const denied = await denyEntityAccess(req, session, 'hub', eventHub, 'addReader'); if (denied) return denied;
   const userMetadata = typeof body?.userMetadata === 'string' ? body.userMetadata : undefined;
   try {
     const consumerGroup = await createConsumerGroup(eventHub, name, userMetadata);
@@ -60,20 +58,19 @@ export async function POST(req: NextRequest) {
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
-}
+});
 
-export async function DELETE(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const DELETE = withSession(async (req: NextRequest, { session }) => {
   const g = gate(); if (g) return g;
   const eventHub = req.nextUrl.searchParams.get('eventHub')?.trim();
   const name = req.nextUrl.searchParams.get('name')?.trim();
   if (!eventHub) return NextResponse.json({ ok: false, error: 'eventHub query param is required' }, { status: 400 });
   if (!name) return NextResponse.json({ ok: false, error: 'name query param is required' }, { status: 400 });
+  const denied = await denyEntityAccess(req, session, 'hub', eventHub, 'write'); if (denied) return denied;
   try {
     await deleteConsumerGroup(eventHub, name);
     return NextResponse.json({ ok: true });
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
-}
+});

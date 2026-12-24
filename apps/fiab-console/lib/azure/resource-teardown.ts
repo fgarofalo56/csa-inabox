@@ -29,6 +29,7 @@
  */
 
 import { deletePath } from '@/lib/azure/adls-client';
+import { forgetObject, itemOwnsSynapseArtifact, itemRecords, objectRef } from '@/lib/azure/created-objects';
 import {
   deleteDedicatedSqlPool,
   deletePipeline as synapseDeletePipeline,
@@ -563,6 +564,15 @@ export async function teardownItemBackend(
     }
     return attemptDelete(kind, ref, fn);
   };
+  const removeSynapseArtifact = async (
+    kind: 'synapse-pipeline' | 'synapse-notebook', name: string, remove: (name: string) => Promise<unknown>,
+  ): Promise<TeardownResourceResult> =>
+    (await itemOwnsSynapseArtifact(item, kind, name)
+      ? attempt(kind, name, async () => {
+        await remove(name);
+        await forgetObject(objectRef(kind, name));
+      })
+      : skip(kind, name, 'Loom has no record that this item created it, so it is retained.'));
   const be = backendOf(item);
   const routeBe = sid(item, 'backend'); // receipt-only: top-level state.backend is user-editable
   const sids = provRecord(item).secondaryIds || {};
@@ -699,8 +709,10 @@ export async function teardownItemBackend(
           // #5614 - one hub per workspace: retain it, delete only this item's consumer groups.
           push(skip('event-hub', hubName, "The recorded Event Hub is SHARED (receipt shared: true, or a loom-ws-* shared workspace hub name) by other items in the workspace; hub retained, only this item's consumer groups are deleted."));
           for (const r of await teardownSharedHubSlice(item, hubName, attempt)) push(r);
+        } else if (hubName && !itemRecords(item, objectRef('hub', hubName))) {
+          push(skip('event-hub', hubName, 'Loom has no record that this item created the Event Hub, so it is retained. A tenant admin can delete it from the Event Hubs editor.'));
         } else if (hubName) {
-          push(await attempt('event-hub', hubName, () => deleteEventHub(hubName)));
+          push(await attempt('event-hub', hubName, async () => { await deleteEventHub(hubName); await forgetObject(objectRef('hub', hubName)); }));
         } else {
           push(skip('event-hub', hub, 'The recorded Event Hub reference has an empty name segment; nothing was deleted.'));
         }
@@ -764,7 +776,7 @@ export async function teardownItemBackend(
     // --- Pipelines → Synapse / ADF pipeline -----------------------------------
     case 'synapse-pipeline': {
       const name = sid(item, 'pipelineName') || resourceId(item);
-      if (name) push(await attempt('synapse-pipeline', name, () => synapseDeletePipeline(name)));
+      if (name) push(await removeSynapseArtifact('synapse-pipeline', name, synapseDeletePipeline));
       else push(skip('synapse-pipeline', '(unknown)', 'No pipeline name recorded on the item state.'));
       break;
     }
@@ -781,7 +793,7 @@ export async function teardownItemBackend(
       } else if (routeBe === 'adf') {
         push(await attempt('adf-pipeline', name, () => adfDeleteRecorded(item, name)));
       } else {
-        push(await attempt('synapse-pipeline', name, () => synapseDeletePipeline(name)));
+        push(await removeSynapseArtifact('synapse-pipeline', name, synapseDeletePipeline));
       }
       break;
     }
@@ -864,7 +876,7 @@ export async function teardownItemBackend(
     case 'notebook': {
       if (routeBe === 'synapse') {
         const name = sid(item, 'synapseNotebook');
-        if (name) push(await attempt('synapse-notebook', name, () => synapseDeleteNotebook(name)));
+        if (name) push(await removeSynapseArtifact('synapse-notebook', name, synapseDeleteNotebook));
         else push(skip('synapse-notebook', '(unknown)', 'No Synapse notebook name recorded on the item state.'));
       } else if (routeBe === 'databricks') {
         const path = sid(item, 'databricksPath');

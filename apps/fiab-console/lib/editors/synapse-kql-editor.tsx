@@ -23,6 +23,7 @@
  * pipeline editor.
  */
 
+import { clientFetch } from '@/lib/client-fetch';
 import {
   Drawer, DrawerHeader, DrawerHeaderTitle, DrawerBody,
   Button, Dropdown, Option, Textarea, Field, Caption1, Badge, Spinner,
@@ -111,7 +112,7 @@ export function SynapseKqlEditor({ name, onClose }: SynapseKqlEditorProps) {
     setLoading(true); setError(null);
     try {
       const body = await fetch(base).then(readJson);
-      if (!body.ok) { setError(body.error || 'failed to load KQL script'); setLoading(false); return; }
+      if (!body.ok) { setError(body?.reason || body?.error || 'failed to load KQL script'); setLoading(false); return; }
       const props = body.kqlScript?.properties as KqlScriptProps | undefined;
       setQuery(props?.content?.query || '');
       setPool(props?.content?.currentConnection?.poolName || '');
@@ -148,10 +149,10 @@ export function SynapseKqlEditor({ name, onClose }: SynapseKqlEditorProps) {
           metadata: { language: 'kql' },
         },
       };
-      const body = await fetch(base, {
+      const body = await clientFetch(base, {
         method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ properties }),
-      }).then(readJson);
-      if (!body.ok) { setError(body.error || 'save failed'); setSaving(false); return; }
+      }, 60_000).then(readJson);
+      if (!body.ok) { setError(body?.reason || body?.error || 'save failed'); setSaving(false); return; }
       setDirty(false);
       setSavedNote('Saved');
       setTimeout(() => setSavedNote(null), 2500);
@@ -162,13 +163,13 @@ export function SynapseKqlEditor({ name, onClose }: SynapseKqlEditorProps) {
   const run = useCallback(async () => {
     setRunning(true); setRunError(null); setRunGate(null); setResult(null);
     try {
-      const body = await fetch(`${base}/run`, {
+      const body = await clientFetch(`${base}/run`, {
         method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ query, pool, database }),
-      }).then(readJson);
+      }, 60_000).then(readJson);
       if (!body.ok) {
         if (body.code === 'no_pool' || body.code === 'no_database') setRunGate(body.error);
-        else setRunError(body.error || 'run failed');
+        else setRunError(body?.reason || body?.error || 'run failed');
         setRunning(false);
         return;
       }

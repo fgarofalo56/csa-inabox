@@ -38,6 +38,7 @@ vi.mock('@/lib/azure/eventhubs-client', () => {
     isConsumerGroupQuotaFailure: vi.fn(() => false),
     listEventHubsIn: vi.fn(async () => []),
     createEventHubIn: vi.fn(async () => ({ name: 'x' })),
+    ensureEventHubReport: vi.fn(),
     listConsumerGroupsIn: vi.fn(async () => []),
     createConsumerGroupIn: vi.fn(async () => ({ name: 'cg' })),
     eventhubsConfigGate: vi.fn(() => null),
@@ -52,6 +53,12 @@ vi.mock('@/lib/azure/eventhubs-client', () => {
     })),
   };
 });
+vi.mock('@/lib/azure/cosmos-client', () => ({
+  itemsContainer: async () => ({
+    items: { query: () => ({ fetchAll: async () => ({ resources: [] }) }) },
+    item: () => ({ read: async () => ({ resource: undefined }) }),
+  }),
+}));
 vi.mock('@/lib/azure/stream-analytics-client', () => {
   class AsaNotConfiguredError extends Error { missing: string[]; constructor(m: string[]) { super(`missing ${m.join(',')}`); this.missing = m; } }
   return {
@@ -68,7 +75,7 @@ import { getSession } from '@/lib/auth/session';
 import { loadKustoItem } from '@/lib/azure/kusto-client';
 import {
   eventhubsConfigGate, createEventHub, createConsumerGroup, listNamespaceKeys, listEventHubs, listConsumerGroups, readEventHubsConfig,
-  listEventHubsIn, createEventHubIn, listConsumerGroupsIn, createConsumerGroupIn,
+  listEventHubsIn, createEventHubIn, ensureEventHubReport, listConsumerGroupsIn, createConsumerGroupIn,
 } from '@/lib/azure/eventhubs-client';
 import { saveItemState, clusterUri, defaultDatabase } from '@/lib/azure/kusto-client';
 import {
@@ -86,6 +93,7 @@ function item(state: any) {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  vi.unstubAllEnvs();
   (eventhubsConfigGate as any).mockReturnValue(null);
   (readEventHubsConfig as any).mockReturnValue({ subscriptionId: 'sub1', resourceGroup: 'rg1', namespace: 'ns1' });
   (listEventHubs as any).mockResolvedValue([]);
@@ -94,6 +102,11 @@ beforeEach(() => {
   (createConsumerGroup as any).mockResolvedValue({ name: 'cg' });
   (listEventHubsIn as any).mockResolvedValue([]);
   (createEventHubIn as any).mockResolvedValue({ name: 'x' });
+  (ensureEventHubReport as any).mockImplementation(async (cfg: any, spec: any) => {
+    const created = !(await listEventHubsIn(cfg)).some((h) => h.name === spec.name);
+    if (created) await createEventHubIn(cfg, spec);
+    return { hub: { name: spec.name }, created };
+  });
   (listConsumerGroupsIn as any).mockResolvedValue([]);
   (createConsumerGroupIn as any).mockResolvedValue({ name: 'cg' });
   (saveItemState as any).mockResolvedValue({ state: {} });
@@ -189,8 +202,23 @@ describe('POST /api/items/eventstream/[id]/provision', () => {
     expect(listed).toHaveLength(3); // OLD_CG + <slice>asa + <slice>to-renamed-dst
   });
 
-  it('legacy item already on its own hub keeps it: no shared hub, historical names (#5614)', async () => {
+  it('refuses a hub that nothing ties to the item, and writes nothing', async () => {
+    // Breaking input: skip the ownership check in ensureItemHub.
     (getSession as any).mockReturnValue({ claims: { oid: 'o' } });
+    (listEventHubsIn as any).mockResolvedValue([{ name: 'orders-stream' }]);
+    (loadKustoItem as any).mockResolvedValue(item({
+      transportHub: 'orders-stream', source: { kind: 'eventhub', name: 'src' }, sink: { kind: 'eventhub', name: 'dst' }, transforms: [],
+    }));
+    const res = await POST(req, ctx);
+    expect(res.status).toBe(409);
+    expect((await res.json()).code).toBe('name_in_use');
+    expect(createConsumerGroupIn).not.toHaveBeenCalled();
+    expect(saveItemState).not.toHaveBeenCalled();
+  });
+
+  it('legacy item already on its own hub keeps it: no shared hub, historical names (#5614)', async () => {
+    vi.stubEnv('LOOM_TENANT_ADMIN_OID', 'admin');
+    (getSession as any).mockReturnValue({ claims: { oid: 'admin' } });
     (listEventHubsIn as any).mockResolvedValue([{ name: 'orders-stream' }]);
     (loadKustoItem as any).mockResolvedValue(item({
       transportHub: 'orders-stream',

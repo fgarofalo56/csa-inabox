@@ -11,10 +11,12 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { requireTenantAdmin } from '@/lib/auth/feature-gate';
+import { NAMESPACE_ADMIN_ONLY } from '@/lib/api/messaging-entity-access';
 import {
   eventhubsConfigGate, listSchemaGroups, createSchemaGroup, deleteSchemaGroup,
 } from '@/lib/azure/eventhubs-client';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -30,9 +32,7 @@ function gate() {
   return null;
 }
 
-export async function GET() {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(async (_req, { session }) => {
   const g = gate(); if (g) return g;
   try {
     const schemaGroups = await listSchemaGroups();
@@ -40,11 +40,10 @@ export async function GET() {
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
-}
+});
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withSession(async (req: NextRequest, { session }) => {
+  const denied = requireTenantAdmin(session, NAMESPACE_ADMIN_ONLY); if (denied) return denied;
   const g = gate(); if (g) return g;
   const body = await req.json().catch(() => ({}));
   const name: string = typeof body?.name === 'string' ? body.name.trim() : '';
@@ -58,11 +57,10 @@ export async function POST(req: NextRequest) {
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
-}
+});
 
-export async function DELETE(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const DELETE = withSession(async (req: NextRequest, { session }) => {
+  const denied = requireTenantAdmin(session, NAMESPACE_ADMIN_ONLY); if (denied) return denied;
   const g = gate(); if (g) return g;
   const name = req.nextUrl.searchParams.get('name')?.trim();
   if (!name) return NextResponse.json({ ok: false, error: 'name query param is required' }, { status: 400 });
@@ -72,4 +70,4 @@ export async function DELETE(req: NextRequest) {
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
-}
+});

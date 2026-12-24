@@ -90,6 +90,7 @@ vi.mock('@/lib/azure/eventhubs-client', () => ({
   },
   rtiSubscriptionScope: vi.fn(),
   listStreamingResourcesViaGraph: vi.fn(),
+  eventHubExists: vi.fn(),
   listEventHubsIn: vi.fn(),
   listConsumerGroupsIn: vi.fn(),
   listEventHubAuthRulesIn: vi.fn(),
@@ -645,7 +646,7 @@ describe('POST /api/realtime-hub/provision', () => {
   });
 
   it('creates an event hub (idempotent) and returns it', async () => {
-    (getSession as any).mockReturnValue(AUTH);
+    (getSession as any).mockReturnValue(ADMIN);
     (ensureEventHub as any).mockResolvedValue({ name: 'telemetry', partitionCount: 2, messageRetentionInDays: 1 });
     const res = await PROVISION(jsonReq({
       kind: 'eventhub', subscriptionId: 's', resourceGroup: 'rg', namespace: 'ns', eventHub: 'telemetry', partitionCount: 2, retentionDays: 1,
@@ -659,7 +660,7 @@ describe('POST /api/realtime-hub/provision', () => {
   });
 
   it('creates a consumer group on an event hub', async () => {
-    (getSession as any).mockReturnValue(AUTH);
+    (getSession as any).mockReturnValue(ADMIN);
     (ensureConsumerGroup as any).mockResolvedValue({ name: 'loom-receiver', eventHub: 'telemetry' });
     const res = await PROVISION(jsonReq({
       kind: 'consumerGroup', subscriptionId: 's', resourceGroup: 'rg', namespace: 'ns', eventHub: 'telemetry', consumerGroup: 'loom-receiver',
@@ -670,7 +671,7 @@ describe('POST /api/realtime-hub/provision', () => {
   });
 
   it('creates an IoT Hub consumer group', async () => {
-    (getSession as any).mockReturnValue(AUTH);
+    (getSession as any).mockReturnValue(ADMIN);
     (ensureIoTHubConsumerGroup as any).mockResolvedValue({ name: 'loom-iot', hubName: 'iot-x' });
     const res = await PROVISION(jsonReq({ kind: 'iotConsumerGroup', hubName: 'iot-x', consumerGroup: 'loom-iot' }));
     const j = await res.json();
@@ -679,7 +680,7 @@ describe('POST /api/realtime-hub/provision', () => {
   });
 
   it('surfaces an ARM create error verbatim (status + body)', async () => {
-    (getSession as any).mockReturnValue(AUTH);
+    (getSession as any).mockReturnValue(ADMIN);
     (ensureEventHub as any).mockRejectedValue(new EventHubsArmError(403, { error: 'AuthorizationFailed' }, 'forbidden'));
     const res = await PROVISION(jsonReq({ kind: 'eventhub', subscriptionId: 's', resourceGroup: 'rg', namespace: 'ns', eventHub: 'eh' }));
     expect(res.status).toBe(403);

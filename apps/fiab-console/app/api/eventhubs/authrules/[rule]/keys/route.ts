@@ -18,7 +18,8 @@ import {
   eventhubsConfigGate, listEventHubKeys, listNamespaceKeys,
   getNamespaceProperties,
 } from '@/lib/azure/eventhubs-client';
-import { withDlzAccess } from '@/lib/api/route-toolkit';
+import { NAMESPACE_ADMIN_ONLY } from '@/lib/api/messaging-entity-access';
+import { withTenantAdmin } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -34,11 +35,7 @@ function gate() {
   return null;
 }
 
-export const POST = withDlzAccess<{ rule: string }>('scaling', async (req: NextRequest, { params }) => {
-  // SAS keys for the SHARED, env-pinned Event Hubs namespace are tenant-admin /
-  // domain-admin only — the same gate /api/ai-search/service uses, and for the
-  // same stated reason: a getSession-only check lets ANY authenticated user read
-  // live credentials for infrastructure the whole tenant sits on.
+export const POST = withTenantAdmin<{ rule: string }>(async (req: NextRequest, { params }) => {
   const g = gate(); if (g) return g;
   const { rule } = params;
   const ruleName = decodeURIComponent(rule || '').trim();
@@ -58,4 +55,4 @@ export const POST = withDlzAccess<{ rule: string }>('scaling', async (req: NextR
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
-});
+}, NAMESPACE_ADMIN_ONLY);

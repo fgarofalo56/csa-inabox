@@ -50,6 +50,8 @@
  */
 import { NextResponse } from 'next/server';
 import { getSession, type SessionPayload } from '@/lib/auth/session';
+import { requireTenantAdmin } from '@/lib/auth/feature-gate';
+import { resolveItemAccessByOid } from '@/lib/auth/item-access';
 import { authorizeItemWorkspace } from '@/lib/auth/workspace-guard';
 import { itemsContainer } from '@/lib/azure/cosmos-client';
 import { cosmosIdFromLoomId } from '@/app/api/items/_lib/loom-content-id';
@@ -168,6 +170,22 @@ export function jobOwnerMarker(settings: JobSpec | undefined): string | undefine
   if (!tags || typeof tags !== 'object') return undefined;
   const v = (tags as Record<string, unknown>)[LOOM_OWNER_KEY];
   return typeof v === 'string' ? v : undefined;
+}
+
+/**
+ * May `session` run a job it names without opening the job's item (an asset's
+ * materializer)? Yes with write access to the item in the job's owner tag; a
+ * tenant admin runs any job.
+ */
+export async function mayRunTaggedJob(session: SessionPayload, jobId: number): Promise<boolean> {
+  if (requireTenantAdmin(session) === null) return true;
+  let owner: string | undefined;
+  try {
+    owner = jobOwnerMarker((await getJob(jobId)).settings);
+  } catch (e) {
+    if ((e as { status?: number })?.status !== 404) throw e;
+  }
+  return !!owner && !!(await resolveItemAccessByOid(session, owner, DBX_JOB_ITEM_TYPE))?.canWrite;
 }
 
 /**

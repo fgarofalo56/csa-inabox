@@ -7,9 +7,10 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { denySynapseObject } from '@/lib/api/synapse-access';
 import { runPipeline } from '@/lib/azure/synapse-dev-client';
 import { resolveBinding, bindingErrorResponse } from '@/lib/azure/pipeline-binding';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -18,10 +19,8 @@ export const dynamic = 'force-dynamic';
 // see pipeline-binding.ts loadPipelineItem for why.
 const ACCEPTED_TYPES = ['synapse-pipeline', 'data-pipeline'];
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const { id } = await ctx.params;
+export const POST = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
+  const { id } = params;
   const body = await req.json().catch(() => ({}));
   let pipelineName: string;
   try {
@@ -30,10 +29,12 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     const { status, body: errBody } = bindingErrorResponse(e);
     return NextResponse.json(errBody, { status });
   }
+  const denied = await denySynapseObject(session, 'pipeline', pipelineName);
+  if (denied) return denied;
   try {
     const res = await runPipeline(pipelineName, body?.params || {});
     return NextResponse.json({ ok: true, boundTo: pipelineName, ...res });
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
-}
+});

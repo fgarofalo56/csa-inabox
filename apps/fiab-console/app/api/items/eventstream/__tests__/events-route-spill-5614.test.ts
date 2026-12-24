@@ -28,6 +28,10 @@ vi.mock('@/lib/ingest/contract-enforcement', () => ({
   enforceBeforeLanding: vi.fn(async () => ({ blocked: false, enforced: false, rows: [] })),
 }));
 
+vi.mock('@/lib/azure/cosmos-client', () => ({
+  itemsContainer: async () => ({ items: { query: () => ({ fetchAll: async () => ({ resources: [] }) }) } }),
+}));
+
 import { loadKustoItem } from '@/lib/azure/kusto-client';
 import { sendEvents, peekEvents } from '@/lib/azure/eventhubs-data-client';
 import { GET, POST } from '../[id]/events/route';
@@ -71,7 +75,7 @@ describe('events route uses the item RECORDED namespace', () => {
   });
 
   it('a legacy item with no recorded namespace passes none (today\'s env-default behaviour is kept)', async () => {
-    itemWith({ transportHub: 'orders-stream' });
+    itemWith({ transportHub: 'orders-stream', provisioning: { secondaryIds: { eventHub: 'orders-stream' } } });
     await POST(req({ events: [{ body: 1 }] }), { params: { id: 'item-A' } });
     expect((sendEvents as any).mock.calls[0][2].namespace).toBeUndefined();
   });

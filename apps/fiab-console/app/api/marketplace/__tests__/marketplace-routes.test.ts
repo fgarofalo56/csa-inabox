@@ -19,10 +19,12 @@ vi.mock('@/lib/azure/apim-client', async () => {
   return {
     ...actual,
     listProducts: vi.fn(),
+    getProduct: vi.fn(),
     listProductApis: vi.fn(),
     listApis: vi.fn(),
     getServiceInfo: vi.fn(),
     listSubscriptions: vi.fn(),
+    getSubscription: vi.fn(),
     createSubscription: vi.fn(),
     getSubscriptionKeys: vi.fn(),
     getApi: vi.fn(),
@@ -34,6 +36,7 @@ import { GET as catalogGET } from '../catalog/route';
 import { GET as subsGET, POST as subsPOST } from '../subscriptions/route';
 import { POST as keysPOST } from '../subscriptions/[sid]/keys/route';
 import { POST as testCallPOST } from '../../items/apim-api/[id]/test-call/route';
+import { ownSubscriptionId } from '@/lib/api/marketplace-access';
 import { getSession } from '@/lib/auth/session';
 import {
   listProducts, listProductApis, listApis, getServiceInfo,
@@ -51,6 +54,9 @@ function bodyReq(body: any, url = 'http://x/') {
 }
 const ctx = (sid: string) => ({ params: Promise.resolve({ sid }) });
 const idCtx = (id: string) => ({ params: Promise.resolve({ id }) });
+
+/** The id of the subscriber's own subscription. */
+const OWN = ownSubscriptionId({ claims: { oid: 'u' } } as any, 'sub1');
 
 const ORIG = { name: process.env.LOOM_APIM_NAME, sub: process.env.LOOM_SUBSCRIPTION_ID };
 
@@ -130,14 +136,14 @@ describe('GET /api/marketplace/catalog', () => {
 describe('GET /api/marketplace/subscriptions', () => {
   it('401 without a session', async () => {
     (getSession as any).mockReturnValue(null);
-    const res = await subsGET();
+    const res = await subsGET(getReq());
     expect(res.status).toBe(401);
   });
 
   it('503 gated when APIM is not provisioned', async () => {
     (getSession as any).mockReturnValue({ claims: { oid: 'u' } });
     notProvisioned();
-    const res = await subsGET();
+    const res = await subsGET(getReq());
     expect(res.status).toBe(503);
     const j = await res.json();
     expect(j.gated).toBe(true);
@@ -145,12 +151,12 @@ describe('GET /api/marketplace/subscriptions', () => {
 
   it('lists subscriptions on the happy path', async () => {
     (getSession as any).mockReturnValue({ claims: { oid: 'u' } });
-    (listSubscriptions as any).mockResolvedValue([{ id: '/s/sub1', name: 'sub1', state: 'active' }]);
-    const res = await subsGET();
+    (listSubscriptions as any).mockResolvedValue([{ id: `/s/${OWN}`, name: OWN, state: 'active' }]);
+    const res = await subsGET(getReq());
     expect(res.status).toBe(200);
     const j = await res.json();
     expect(j.ok).toBe(true);
-    expect(j.subscriptions[0].name).toBe('sub1');
+    expect(j.subscriptions[0].name).toBe(OWN);
   });
 });
 
@@ -190,13 +196,16 @@ describe('POST /api/marketplace/subscriptions (subscribe)', () => {
   });
 
   it('delegates an api subscribe to createSubscription', async () => {
+    (listProducts as any).mockResolvedValue([]);
     (createSubscription as any).mockResolvedValue({ id: '/s/sub-orders', name: 'sub-orders', state: 'active' });
     const res = await subsPOST(bodyReq({ api: 'orders' }));
     expect(res.status).toBe(201);
     expect(createSubscription).toHaveBeenCalledWith(expect.objectContaining({ api: 'orders', allApis: false }));
   });
 
-  it('passes state:active through to createSubscription for an auto-approved subscribe', async () => {
+  it('activates at once when a published product with the API needs no approval', async () => {
+    (listProducts as any).mockResolvedValue([{ name: 'open', state: 'published', approvalRequired: false }]);
+    (listProductApis as any).mockResolvedValue([{ name: 'orders' }]);
     (createSubscription as any).mockResolvedValue({ id: '/s/sub-orders', name: 'sub-orders', state: 'active' });
     const res = await subsPOST(bodyReq({ api: 'orders', state: 'active' }));
     expect(res.status).toBe(201);
@@ -205,9 +214,11 @@ describe('POST /api/marketplace/subscriptions (subscribe)', () => {
     expect(createSubscription).toHaveBeenCalledWith(expect.objectContaining({ state: 'active' }));
   });
 
-  it('ignores a non-active state (defaults to submitted)', async () => {
+  it('stays submitted when the only product with the API needs approval, whatever state is asked for', async () => {
+    (listProducts as any).mockResolvedValue([{ name: 'closed', state: 'published', approvalRequired: true }]);
+    (listProductApis as any).mockResolvedValue([{ name: 'orders' }]);
     (createSubscription as any).mockResolvedValue({ id: '/s/sub-orders', name: 'sub-orders', state: 'submitted' });
-    await subsPOST(bodyReq({ api: 'orders', state: 'bogus' }));
+    await subsPOST(bodyReq({ api: 'orders', state: 'active' }));
     expect(createSubscription).toHaveBeenCalledWith(expect.objectContaining({ state: undefined }));
   });
 });
@@ -229,12 +240,12 @@ describe('POST /api/marketplace/subscriptions/[sid]/keys', () => {
 
   it('returns the resolved keys on the happy path (server-side listSecrets)', async () => {
     (getSubscriptionKeys as any).mockResolvedValue({ primaryKey: 'PRIMARY', secondaryKey: 'SECONDARY' });
-    const res = await keysPOST(getReq(), ctx('sub1'));
+    const res = await keysPOST(getReq(), ctx(OWN));
     expect(res.status).toBe(200);
     const j = await res.json();
     expect(j.ok).toBe(true);
     expect(j.primaryKey).toBe('PRIMARY');
-    expect(getSubscriptionKeys).toHaveBeenCalledWith('sub1');
+    expect(getSubscriptionKeys).toHaveBeenCalledWith(OWN);
   });
 });
 
@@ -258,14 +269,14 @@ describe('POST /api/items/apim-api/[id]/test-call (Try console)', () => {
 
   it('forwards subscriptionId + subscriptionKey to testApiCall and echoes status/keySource', async () => {
     (testApiCall as any).mockResolvedValue({ status: 200, statusText: 'OK', headers: { 'content-type': 'application/json' }, body: '{}', gatewayUrl: 'https://gw', keySource: 'subscription' });
-    const res = await testCallPOST(bodyReq({ method: 'GET', urlTemplate: '/status', subscriptionId: 'loom-sample-sub' }), idCtx('orders'));
+    const res = await testCallPOST(bodyReq({ method: 'GET', urlTemplate: '/status', subscriptionId: OWN }), idCtx('orders'));
     expect(res.status).toBe(200);
     const j = await res.json();
     expect(j.ok).toBe(true);
     expect(j.status).toBe(200);
     expect(j.keySource).toBe('subscription');
     expect(testApiCall).toHaveBeenCalledWith(expect.objectContaining({
-      apiPath: 'orders', urlTemplate: '/status', subscriptionId: 'loom-sample-sub',
+      apiPath: 'orders', urlTemplate: '/status', subscriptionId: OWN,
     }));
   });
 

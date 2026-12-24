@@ -90,7 +90,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     const state = await getPoolState().catch(() => null);
     if (state && state.state !== 'Online') {
       return NextResponse.json(
-        { ok: false, error: `Pool is ${state.state}. Call /resume first.`, state: state.state, sku: state.sku },
+        { ok: false, error: `The dedicated SQL pool is ${state.state}. A tenant or domain admin can resume it with Resume in the editor; run the query again when it is Online.`, state: state.state, sku: state.sku },
         { status: 409 },
       );
     }

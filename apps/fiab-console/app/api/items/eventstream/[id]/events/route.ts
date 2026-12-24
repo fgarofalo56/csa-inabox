@@ -29,7 +29,9 @@ function ownWorkspaceDb(workspaceId: string): string {
   try { return workspaceDatabaseName(workspaceId); } catch { return ''; }
 }
 import { NextResponse } from 'next/server';
+import { denyItemHub } from '@/lib/api/messaging-entity-access';
 import { withSession } from '@/lib/api/route-toolkit';
+import type { SessionPayload } from '@/lib/auth/session';
 import {
   loadKustoItem, executeQuery, normalizeClusterUri, qName,
   KustoError, type KustoItem,
@@ -59,11 +61,12 @@ interface SourceNodeState {
   provisionedEndpoint?: { entityPath?: string; fqdn?: string };
 }
 
-async function resolveSource(id: string, oid: string, nodeIdx: number): Promise<
+async function resolveSource(id: string, session: SessionPayload, nodeIdx: number, mode: 'read' | 'write'): Promise<
   | { ok: true; node: SourceNodeState; item: KustoItem; hub: string }
   | { ok: false; status: number; code?: string; error: string }
+  | { ok: false; denied: NextResponse }
 > {
-  const item = await loadKustoItem(id, 'eventstream', oid);
+  const item = await loadKustoItem(id, 'eventstream', session.claims.oid);
   if (!item) return { ok: false, status: 404, error: 'not found' };
   const sources: any[] = Array.isArray(item.state?.sources)
     ? (item.state!.sources as any[])
@@ -89,7 +92,9 @@ async function resolveSource(id: string, oid: string, nodeIdx: number): Promise<
       error: 'Source has no provisioned ingest endpoint yet. Configure the source, then click "Provision endpoint".',
     };
   }
-  return { ok: true, node, item, hub };
+  // The saved topology names the hub, so its ownership is checked on every use.
+  const denied = await denyItemHub(session, item, hub, mode, eventHubsNamespaceForItem(item.state));
+  return denied ? { ok: false, denied } : { ok: true, node, item, hub };
 }
 
 /**
@@ -164,7 +169,8 @@ export const GET = withSession(async (req, { session, params }) => {
   const maxEvents = Math.min(100, Math.max(1, Number(req.nextUrl.searchParams.get('maxEvents') ?? '20') || 20));
   try {
     const id = params.id;
-    const r = await resolveSource(id, session.claims.oid, nodeIdx);
+    const r = await resolveSource(id, session, nodeIdx, 'read');
+    if ('denied' in r) return r.denied;
     if (!r.ok) return NextResponse.json({ ok: false, code: r.code, error: r.error }, { status: r.status });
     try {
       const hub = r.hub;
@@ -256,7 +262,8 @@ export const POST = withSession(async (req, { session, params }) => {
     : [{ body: { hello: 'loom', ts: new Date().toISOString(), test: true } }];
   try {
     const id = params.id;
-    const r = await resolveSource(id, session.claims.oid, nodeIdx);
+    const r = await resolveSource(id, session, nodeIdx, 'write');
+    if ('denied' in r) return r.denied;
     if (!r.ok) return NextResponse.json({ ok: false, code: r.code, error: r.error }, { status: r.status });
 
     // ── N6 — ODCS data contracts ENFORCED at ingestion (eventstream path) ──

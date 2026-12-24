@@ -114,7 +114,7 @@ export function EventTestDrawer({ open, onClose, title, target }: EventTestDrawe
   function handle409(status: number, j: any): boolean {
     if (status !== 409 || !target || target.kind !== 'eventstream') return false;
     setNeedsProvision({
-      detail: j?.error || 'This source has no provisioned ingest endpoint yet.',
+      detail: j?.reason || j?.error || 'This source has no provisioned ingest endpoint yet.',
       canProvision: true,
     });
     return true;
@@ -130,14 +130,14 @@ export function EventTestDrawer({ open, onClose, title, target }: EventTestDrawe
       });
       const j = await res.json().catch(() => ({}));
       if (res.status === 422 && j?.code === 'needs_editor') {
-        setNeedsProvision({ detail: j.error || 'This source must be configured in the eventstream editor first.', canProvision: false, link: j.link });
+        setNeedsProvision({ detail: j?.reason || j?.error || 'This source must be configured in the eventstream editor first.', canProvision: false, link: j.link });
         return;
       }
       if (res.status === 503 && j?.code === 'not_configured') {
-        setError(`${j.error || 'Azure infrastructure is not configured.'}${j.hint ? ` ${j.hint}` : ''}`);
+        setError(`${j?.reason || j?.error || 'Azure infrastructure is not configured.'}${j.hint ? ` ${j.hint}` : ''}`);
         return;
       }
-      if (!res.ok || !j.ok) { setError(j.error || `Provisioning failed (HTTP ${res.status}).`); return; }
+      if (!res.ok || !j.ok) { setError(j?.reason || j?.error || `Provisioning failed (HTTP ${res.status}).`); return; }
       setNeedsProvision(null);
       const ep = j.endpoint?.entityPath ? ` Ingest endpoint: ${j.endpoint.entityPath}.` : '';
       setProvisioned(`Ingest endpoint provisioned.${ep}${j.hint ? ` ${j.hint}` : ''} You can now send a test event, then peek.`);
@@ -149,17 +149,17 @@ export function EventTestDrawer({ open, onClose, title, target }: EventTestDrawe
     if (!target) return;
     setPeekBusy(true); setEvents(null); setGate(null); setError(null); setNeedsProvision(null); setAdxNote(null);
     try {
-      const res = await fetch(peekUrl());
+      const res = await clientFetch(peekUrl());
       const j = await res.json().catch(() => ({}));
       if (res.status === 501 || j?.code === 'receive_unavailable') {
         setGate({
           title: 'Live event receive is not enabled in this runtime',
-          detail: `${j.hint || j.error || 'Event Hubs has no HTTPS receive path.'}${j.missing ? ` Set ${j.missing}.` : ''} You can still Send a test event now over the HTTPS data-plane.`,
+          detail: `${j.hint || j?.reason || j?.error || 'Event Hubs has no HTTPS receive path.'}${j.missing ? ` Set ${j.missing}.` : ''} You can still Send a test event now over the HTTPS data-plane.`,
         });
         return;
       }
       if (handle409(res.status, j)) return;
-      if (!res.ok || !j.ok) { setError(j.error || `Peek failed (HTTP ${res.status}).`); return; }
+      if (!res.ok || !j.ok) { setError(j?.reason || j?.error || `Peek failed (HTTP ${res.status}).`); return; }
       // ADX-sink fallback: the route read real rows from the stream's KQL
       // Database destination because AMQP receive isn't enabled — flag it.
       if (j.source === 'adx-sink') {
@@ -177,7 +177,7 @@ export function EventTestDrawer({ open, onClose, title, target }: EventTestDrawe
       const res = await sendFetch();
       const j = await res.json().catch(() => ({}));
       if (handle409(res.status, j)) return;
-      if (!res.ok || !j.ok) { setError(j.error || `Send failed (HTTP ${res.status}).`); return; }
+      if (!res.ok || !j.ok) { setError(j?.reason || j?.error || `Send failed (HTTP ${res.status}).`); return; }
       setSent(`Sent ${j.sent ?? 1} test event${(j.sent ?? 1) === 1 ? '' : 's'} (HTTP ${j.status ?? 201}).`);
     } catch (e: any) { setError(e?.message || String(e)); }
     finally { setSendBusy(false); }

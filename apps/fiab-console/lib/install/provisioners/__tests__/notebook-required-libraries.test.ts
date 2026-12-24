@@ -45,6 +45,12 @@ const h = {
   databricksConfigGate: vi.fn(() => ({ missing: 'LOOM_DATABRICKS_HOSTNAME' } as any)),
 };
 
+// No item records an object, so every free name is new.
+vi.mock('@/lib/azure/created-objects', async (orig) => ({
+  ...(await orig<object>()), loadOwner: async (id: string, workspaceId: string) => ({ id, workspaceId }), recordCreatedObject: async () => undefined,
+  ownSynapseArtifactName: async (_i: unknown, _k: string, name: string) => ({ name, isNew: true }),
+}));
+
 /** What `databricks-notebook.ts` actually hands the Databricks importer. */
 const dbx = { lastContent: undefined as any };
 

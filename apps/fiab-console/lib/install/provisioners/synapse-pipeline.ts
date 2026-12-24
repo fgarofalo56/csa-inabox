@@ -24,7 +24,9 @@
  *   https://learn.microsoft.com/cli/azure/synapse/pipeline#az-synapse-pipeline-create-run
  *   https://learn.microsoft.com/azure/synapse-analytics/monitoring/how-to-monitor-pipeline-runs
  */
+import { loadOwner, objectRef, ownSynapseArtifactName, recordCreatedObject } from '@/lib/azure/created-objects';
 import {
+  getPipeline,
   upsertPipeline,
   runPipeline,
   getPipelineRun,
@@ -85,6 +87,14 @@ const adapter: DevPipelineAdapter = {
   },
 };
 
+const authorGate = (denied: { status: number; message: string }) => ({
+  reason: `Synapse dev REST ${denied.status}: cannot author the pipeline.`,
+  remediation:
+    'Grant the Console UAMI (LOOM_UAMI_CLIENT_ID) the Synapse Artifact Publisher + Synapse Compute Operator roles on the workspace (Synapse Studio > Manage > Access control) so it can PUT and run pipelines: ' +
+    denied.message,
+  link: 'https://learn.microsoft.com/azure/synapse-analytics/security/how-to-set-up-access-control',
+});
+
 export const synapsePipelineProvisioner: Provisioner = async (input): Promise<ProvisionResult> => {
   const steps: string[] = [];
 
@@ -104,9 +114,24 @@ export const synapsePipelineProvisioner: Provisioner = async (input): Promise<Pr
     };
   }
 
-  const pipelineName = safePipelineName(input.displayName, SYNAPSE_PIPELINE_FALLBACK);
+  // The PUT replaces a pipeline of the same name, so take a name that is free or
+  // already this item's.
+  const base = safePipelineName(input.displayName, SYNAPSE_PIPELINE_FALLBACK);
+  let own: { name: string; isNew: boolean };
+  const owner = await loadOwner(input.cosmosItemId, input.workspaceId);
+  try {
+    own = await ownSynapseArtifactName(owner, 'synapse-pipeline', base, async (n) => (await nullOn404(() => getPipeline(n))) !== null);
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e);
+    const status = (e as { status?: number })?.status;
+    if (status === 401 || status === 403) return { status: 'remediation', gate: authorGate({ status, message }), steps };
+    return { status: 'failed', error: `Loom could not settle a Synapse pipeline name: ${message}`, steps };
+  }
+  const pipelineName = own.name;
+  if (pipelineName !== base) steps.push(`Synapse: '${base}' is another object's name, so this pipeline is '${pipelineName}'.`);
   const seed = await upsertAndRunDevPipeline(adapter, pipelineName, input.content);
   steps.push(...seed.steps);
+  if (seed.upserted && own.isNew) await recordCreatedObject(owner, objectRef('synapse-pipeline', pipelineName));
 
   // Could not even author the pipeline — RBAC gate, missing-reference gate, or
   // hard failure.
@@ -126,13 +151,7 @@ export const synapsePipelineProvisioner: Provisioner = async (input): Promise<Pr
     if (seed.authGate) {
       return {
         status: 'remediation',
-        gate: {
-          reason: `Synapse dev REST ${seed.authGate.status}: cannot author the pipeline.`,
-          remediation:
-            'Grant the Console UAMI (LOOM_UAMI_CLIENT_ID) the Synapse Artifact Publisher + Synapse Compute Operator roles on the workspace (Synapse Studio > Manage > Access control) so it can PUT and run pipelines: ' +
-            seed.authGate.message,
-          link: 'https://learn.microsoft.com/azure/synapse-analytics/security/how-to-set-up-access-control',
-        },
+        gate: authorGate(seed.authGate),
         steps,
       };
     }

@@ -43,6 +43,9 @@ vi.mock('@/lib/azure/eventhubs-client', () => {
     createEventHubIn,
     ensureEventHub: vi.fn(async (cfg: unknown, spec: { name: string }) =>
       ns.hubs.has(key(spec.name)) ? { name: spec.name } : createEventHubIn(cfg, spec)),
+    ensureEventHubReport: vi.fn(async (cfg: unknown, spec: { name: string }) => (ns.hubs.has(key(spec.name))
+      ? { hub: { name: spec.name }, created: false }
+      : { hub: await createEventHubIn(cfg, spec), created: true })),
     listConsumerGroupsIn: vi.fn(async (_cfg: unknown, hub: string) =>
       [...(ns.hubs.get(key(hub)) ?? [])].map((name) => ({ name, eventHub: hub }))),
     createConsumerGroupIn: vi.fn(async (_cfg: unknown, hub: string, name: string) => {
@@ -65,6 +68,14 @@ vi.mock('@/lib/azure/eventhubs-client', () => {
 process.env.SESSION_SECRET = 'test-secret-test-secret-test-secret-0123456789';
 const srcItem = vi.hoisted(() => ({ id: 'es-ac2', workspaceId: 'ws-1', itemType: 'eventstream', displayName: 'AC2 stream', state: {} as Record<string, unknown> }));
 const session = vi.hoisted(() => ({ cookie: undefined as string | undefined }));
+// No item records an object.
+vi.mock('@/lib/azure/cosmos-client', async (orig) => ({
+  ...(await orig<object>()),
+  itemsContainer: async () => ({
+    items: { query: () => ({ fetchAll: async () => ({ resources: [] }) }) },
+    item: () => ({ read: async () => ({ resource: undefined }) }),
+  }),
+}));
 vi.mock('@/lib/azure/kusto-client', async (orig) => ({
   ...(await orig<typeof import('@/lib/azure/kusto-client')>()),
   loadKustoItem: async () => srcItem,

@@ -253,6 +253,8 @@ export interface AutoBindProvider {
   claims?(ctx: AutoBindContext): boolean;
   /** The deterministic Azure name for this item. Must be pure. */
   backingNameFor(ctx: AutoBindContext): { name: string; sanitized: boolean };
+  /** The name to use when an object of another item has the first one. Must be pure. */
+  alternateNameFor?(ctx: AutoBindContext): { name: string; sanitized: boolean };
   /** Config/estate readiness + the coordinates probe/create will target. */
   preflight(ctx: AutoBindContext): Promise<AutoBindPreflight>;
   /** Does an object of this name exist at `coords`? Must not create. */
@@ -462,7 +464,8 @@ function classifyThrow(e: unknown): { kind: 'unavailable' | 'retry'; reason: str
   // for a recorded namespace that is no longer configured. Matched on the stable
   // `code`, never on the message text.
   const code = (e as { code?: unknown })?.code;
-  if (code === 'eventhubs_capacity_exhausted' || code === 'eventhubs_namespace_not_configured' || code === 'kql_database_name_taken') {
+  if (code === 'eventhubs_capacity_exhausted' || code === 'eventhubs_namespace_not_configured' || code === 'kql_database_name_taken'
+    || code === 'name_in_use') {
     return { kind: 'unavailable', reason: msg };
   }
   // Everything else — 429, 5xx, timeouts, transport, in-flight provisioning —
@@ -597,7 +600,7 @@ export async function ensureAutoBinding(
   const coords = pre.coords;
 
   // ---- 3. Target + candidate names ---------------------------------------
-  const target = provider.backingNameFor(ctx);
+  let target = provider.backingNameFor(ctx);
   const record = readAutoBindRecord(ctx.state);
   const legacy = provider.existingBinding?.(ctx) || null;
   const rawCandidate =
@@ -709,7 +712,15 @@ export async function ensureAutoBinding(
 
   // ---- 5. Probe the target, then create ----------------------------------
   try {
-    if (await provider.probe(target.name, coords, ctx)) {
+    let exists: boolean;
+    try {
+      exists = await provider.probe(target.name, coords, ctx);
+    } catch (e) {
+      if ((e as { code?: unknown })?.code !== 'name_in_use' || !provider.alternateNameFor) throw e;
+      target = provider.alternateNameFor(ctx);
+      exists = await provider.probe(target.name, coords, ctx);
+    }
+    if (exists) {
       // Same repair as the candidate path: an object we ATTACH to can equally
       // be an empty twin an earlier gated install left behind.
       const repair = await maybeRepairSeed(provider, target.name, coords, ctx, record);
@@ -1038,9 +1049,10 @@ export function stripLakehouseCreateState(state: Record<string, unknown> | null 
  * `adxBinding`, the SQL and Azure Data Explorer databases it may use,
  * `sourceAuthorization`, who authorized an activation sync,
  * `adfFactoryBinding`, the Data Factory a tenant admin connected the item to,
+ * `sharedObjectsCreated`, the event hubs, queues and topics the item created,
  * and `fineTuningJob`, the job Loom started for it.
  */
-export const CREATE_CLEARED_STATE_KEYS = ['provisioning', 'storageAccount', 'adxCreatedDatabases', 'adxBinding', 'healthTenant', 'lakebase', 'sqlBinding', 'postgresBinding', 'sourceAuthorization', 'adfFactoryBinding', 'fineTuningJob'] as const;
+export const CREATE_CLEARED_STATE_KEYS = ['provisioning', 'storageAccount', 'adxCreatedDatabases', 'adxBinding', 'healthTenant', 'lakebase', 'sqlBinding', 'postgresBinding', 'sourceAuthorization', 'adfFactoryBinding', 'sharedObjectsCreated', 'fineTuningJob'] as const;
 
 /**
  * `state` as a NEW item of `itemType` may start with: a lakehouse loses every

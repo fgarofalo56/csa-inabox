@@ -42,6 +42,9 @@ function bodyReq(body: any, url = 'http://x/') {
 }
 const ctx = (sid: string) => ({ params: Promise.resolve({ sid }) });
 
+/** A tenant admin: these cases are about validation and delegation, not the role. */
+const ADMIN = { claims: { oid: 'admin-oid' } };
+
 const ORIG = { name: process.env.LOOM_APIM_NAME, sub: process.env.LOOM_SUBSCRIPTION_ID };
 function provisioned() {
   process.env.LOOM_APIM_NAME = 'apim-csa-loom-eastus2';
@@ -52,7 +55,7 @@ function notProvisioned() {
   delete process.env.LOOM_SUBSCRIPTION_ID;
 }
 
-beforeEach(() => { vi.resetAllMocks(); provisioned(); });
+beforeEach(() => { vi.resetAllMocks(); provisioned(); vi.stubEnv('LOOM_TENANT_ADMIN_OID', 'admin-oid'); });
 afterEach(() => {
   if (ORIG.name) process.env.LOOM_APIM_NAME = ORIG.name; else delete process.env.LOOM_APIM_NAME;
   if (ORIG.sub) process.env.LOOM_SUBSCRIPTION_ID = ORIG.sub; else delete process.env.LOOM_SUBSCRIPTION_ID;
@@ -66,7 +69,7 @@ describe('GET /api/apim/service', () => {
   });
 
   it('503 not_configured (naming the missing env var) when APIM is unset', async () => {
-    (getSession as any).mockReturnValue({ claims: { oid: 'u' } });
+    (getSession as any).mockReturnValue(ADMIN);
     notProvisioned();
     const res = await serviceGET();
     expect(res.status).toBe(503);
@@ -83,7 +86,7 @@ describe('GET /api/apim/service', () => {
   });
 
   it('404 when the service is not found at the configured scope', async () => {
-    (getSession as any).mockReturnValue({ claims: { oid: 'u' } });
+    (getSession as any).mockReturnValue(ADMIN);
     (getApimService as any).mockResolvedValue(null);
     const res = await serviceGET();
     expect(res.status).toBe(404);
@@ -92,7 +95,7 @@ describe('GET /api/apim/service', () => {
   });
 
   it('returns the shaped service on the happy path', async () => {
-    (getSession as any).mockReturnValue({ claims: { oid: 'u' } });
+    (getSession as any).mockReturnValue(ADMIN);
     (getApimService as any).mockResolvedValue({
       name: 'apim1', location: 'eastus2', sku: { name: 'Developer', capacity: 1 }, provisioningState: 'Succeeded',
     });
@@ -106,21 +109,21 @@ describe('GET /api/apim/service', () => {
 
 describe('PATCH /api/apim/service', () => {
   it('400 when sku is missing', async () => {
-    (getSession as any).mockReturnValue({ claims: { oid: 'u' } });
+    (getSession as any).mockReturnValue(ADMIN);
     const res = await servicePATCH(bodyReq({ capacity: 2 }));
     expect(res.status).toBe(400);
     expect(updateApimSku).not.toHaveBeenCalled();
   });
 
   it('400 when sku is not in the allowed set', async () => {
-    (getSession as any).mockReturnValue({ claims: { oid: 'u' } });
+    (getSession as any).mockReturnValue(ADMIN);
     const res = await servicePATCH(bodyReq({ sku: 'PremiumV2', capacity: 1 }));
     expect(res.status).toBe(400);
     expect(updateApimSku).not.toHaveBeenCalled();
   });
 
   it('scales the SKU + clamps capacity to 1..10 on the happy path', async () => {
-    (getSession as any).mockReturnValue({ claims: { oid: 'u' } });
+    (getSession as any).mockReturnValue(ADMIN);
     (updateApimSku as any).mockResolvedValue({ sku: { name: 'Standard', capacity: 10 }, provisioningState: 'Updating' });
     const res = await servicePATCH(bodyReq({ sku: 'Standard', capacity: 99 }));
     expect(res.status).toBe(200);
@@ -132,14 +135,14 @@ describe('PATCH /api/apim/service', () => {
 
 describe('PATCH /api/apim/subscriptions/[sid]', () => {
   it('400 on an invalid state', async () => {
-    (getSession as any).mockReturnValue({ claims: { oid: 'u' } });
+    (getSession as any).mockReturnValue(ADMIN);
     const res = await subPATCH(bodyReq({ state: 'bogus' }), ctx('sub-1'));
     expect(res.status).toBe(400);
     expect(updateSubscription).not.toHaveBeenCalled();
   });
 
   it('approves (active) on the happy path', async () => {
-    (getSession as any).mockReturnValue({ claims: { oid: 'u' } });
+    (getSession as any).mockReturnValue(ADMIN);
     (updateSubscription as any).mockResolvedValue({ name: 'sub-1', state: 'active' });
     const res = await subPATCH(bodyReq({ state: 'active' }), ctx('sub-1'));
     expect(res.status).toBe(200);
@@ -157,7 +160,7 @@ describe('GET /api/apim/subscriptions/[sid]/keys', () => {
   });
 
   it('returns primary + secondary keys on the happy path', async () => {
-    (getSession as any).mockReturnValue({ claims: { oid: 'u' } });
+    (getSession as any).mockReturnValue(ADMIN);
     (getSubscriptionKeys as any).mockResolvedValue({ primaryKey: 'pk', secondaryKey: 'sk' });
     const res = await keysGET({} as any, ctx('sub-1'));
     expect(res.status).toBe(200);

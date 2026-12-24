@@ -20,13 +20,14 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { denyEntityAccess } from '@/lib/api/messaging-entity-access';
 import {
   servicebusConfigGate,
   sendMessage,
   peekMessages,
   ServiceBusDataError,
 } from '@/lib/azure/servicebus-data-client';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -50,8 +51,7 @@ function errorResponse(e: unknown): NextResponse {
   return NextResponse.json({ ok: false, error: (e as any)?.message || String(e) }, { status: 502 });
 }
 
-export async function POST(req: NextRequest) {
-  if (!getSession()) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withSession(async (req: NextRequest, { session }) => {
   const g = gate(); if (g) return g;
 
   const body = await req.json().catch(() => ({}));
@@ -60,6 +60,7 @@ export async function POST(req: NextRequest) {
   if (op === 'send') {
     const entity = typeof body?.entity === 'string' ? body.entity.trim() : '';
     if (!entity) return NextResponse.json({ ok: false, error: 'entity (queue or topic) is required' }, { status: 400 });
+    const denied = await denyEntityAccess(req, session, 'bus', entity, 'write'); if (denied) return denied;
     try {
       const result = await sendMessage(entity, {
         body: body?.body,
@@ -76,10 +77,14 @@ export async function POST(req: NextRequest) {
     const queue = typeof body?.queue === 'string' ? body.queue.trim() : '';
     const topic = typeof body?.topic === 'string' ? body.topic.trim() : '';
     const subscription = typeof body?.subscription === 'string' ? body.subscription.trim() : '';
+    if (subscription && !/^[A-Za-z0-9._-]{1,50}$/.test(subscription)) {
+      return NextResponse.json({ ok: false, error: 'subscription may contain letters, digits, dots, dashes and underscores only' }, { status: 400 });
+    }
     let entityPath = '';
     if (queue) entityPath = queue;
     else if (topic && subscription) entityPath = `${topic}/subscriptions/${subscription}`;
     else return NextResponse.json({ ok: false, error: 'peek requires a queue, or a topic + subscription' }, { status: 400 });
+    const denied = await denyEntityAccess(req, session, 'bus', queue || topic, 'read'); if (denied) return denied;
     const max = Number.isFinite(body?.max) ? Number(body.max) : undefined;
     try {
       const result = await peekMessages(entityPath, { max });
@@ -88,4 +93,4 @@ export async function POST(req: NextRequest) {
   }
 
   return NextResponse.json({ ok: false, error: `unknown op '${op}' (expected 'send' or 'peek')` }, { status: 400 });
-}
+});

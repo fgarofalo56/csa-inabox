@@ -30,6 +30,7 @@ import {
   type AsaOutputCreateSpec,
 } from '@/lib/azure/stream-analytics-client';
 import { withSession } from '@/lib/api/route-toolkit';
+import { denySinkHubs } from '@/lib/api/messaging-entity-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -171,7 +172,7 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
       }, { status: 400 });
     }
 
-    const created: Array<{ name: string; type: string; id: string }> = [];
+    const specs: AsaOutputCreateSpec[] = [];
     const skipped: Array<{ name: string; reason: string }> = [];
 
     for (let i = 0; i < sinks.length; i++) {
@@ -183,8 +184,13 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
       if ('error' in mapped) {
         return NextResponse.json({ ok: false, error: mapped.error }, { status: 400 });
       }
-      const out = await createOrUpdateOutput(asaJobName, mapped.spec);
-      created.push({ name: mapped.spec.name, type: mapped.spec.datasourceType, id: out.id });
+      specs.push(mapped.spec);
+    }
+    const denied = await denySinkHubs(session, item, specs); if (denied) return denied;
+    const created: Array<{ name: string; type: string; id: string }> = [];
+    for (const spec of specs) {
+      const out = await createOrUpdateOutput(asaJobName, spec);
+      created.push({ name: spec.name, type: spec.datasourceType, id: out.id });
     }
 
     // Persist the chosen ASA job name so the editor pre-fills it on reload.

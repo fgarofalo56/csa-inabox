@@ -56,6 +56,13 @@ vi.mock('@azure/identity', async () => {
   };
 });
 
+// No item records an object, so a free name is new. The name lookup is real.
+vi.mock('@/lib/azure/created-objects', async (orig) => ({
+  ...(await orig<object>()),
+  loadOwner: async (id: string, workspaceId: string) => ({ id, workspaceId }),
+  recordCreatedObject: async () => undefined,
+}));
+
 beforeEach(() => {
   for (const [k, v] of Object.entries(ENV_SHARED)) {
     process.env[k] = v;
@@ -175,6 +182,7 @@ describe('notebookProvisioner', () => {
     // LOOM_SYNAPSE_WORKSPACE is set by ENV_SHARED, so a shared-mode target with
     // no Fabric workspace must import into Synapse (real dev-plane PUT), not gate.
     const { calls } = captureFetch([
+      { status: 404, body: {} }, // GET /notebooks/X: the name is free
       { status: 200, body: { name: 'X', id: 'syn:nb/X' } }, // PUT /notebooks
     ]);
     const { notebookProvisioner } = await import('../provisioners/notebook');

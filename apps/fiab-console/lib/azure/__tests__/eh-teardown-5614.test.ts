@@ -22,6 +22,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 const deleteEventHub = vi.fn(async (..._a: any[]) => undefined);
 const deleteConsumerGroup = vi.fn(async (..._a: any[]) => undefined);
 
+vi.mock('@/lib/azure/cosmos-client', () => ({ itemsContainer: async () => ({ items: { query: () => ({ fetchAll: async () => ({ resources: [] }) }) } }) }));
 vi.mock('@/lib/azure/eventhubs-client', async (orig) => ({
   ...(await orig<typeof import('@/lib/azure/eventhubs-client')>()),
   readEventHubsConfig: () => ({ namespace: 'main-ns', subscriptionId: 'sub', resourceGroup: 'rg' }),
@@ -133,8 +134,8 @@ describe('(c) name fail-safe: a loom-ws-* hub is never deleted on item delete', 
     expect(rows(o, 'event-hub').map((r) => r.result)).toEqual(['skipped']);
   });
 
-  it('positive control: a dedicated hub named from the display name IS deleted', async () => {
-    const o = await cascade(mk(prov({ eventHub: 'es-my-stream' })));
+  it('positive control: a dedicated hub the item created IS deleted', async () => {
+    const o = await cascade(mk({ ...prov({ eventHub: 'es-my-stream' }), sharedObjectsCreated: ['hub:es-my-stream'] }));
     expect(deleteEventHub.mock.calls).toEqual([['es-my-stream']]);
     expect(rows(o, 'event-hub').map((r) => r.result)).toEqual(['deleted']);
   });

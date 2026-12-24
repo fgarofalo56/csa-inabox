@@ -20,6 +20,7 @@ import {
   ApimError,
   type ApimOperationBody,
 } from '@/lib/azure/apim-client';
+import { denyApimObjectAccess } from '@/lib/api/apim-access';
 import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
@@ -76,6 +77,7 @@ export const GET = withSession<{ id: string }>(async (req: NextRequest, { sessio
 export const POST = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
   const g = gate(); if (g) return g;
   const apiId = params.id;
+  const denied = await denyApimObjectAccess(req, session, 'api', apiId); if (denied) return denied;
   const body = await req.json().catch(() => ({}));
   if (!body?.displayName) return NextResponse.json({ ok: false, error: 'displayName is required' }, { status: 400 });
   if (!body?.urlTemplate) return NextResponse.json({ ok: false, error: 'urlTemplate is required' }, { status: 400 });
@@ -89,6 +91,7 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
 export const PUT = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
   const g = gate(); if (g) return g;
   const apiId = params.id;
+  const denied = await denyApimObjectAccess(req, session, 'api', apiId); if (denied) return denied;
   const body = await req.json().catch(() => ({}));
   const operationId = body?.operationId ? String(body.operationId) : '';
   if (!operationId) return NextResponse.json({ ok: false, error: 'operationId is required' }, { status: 400 });
@@ -100,9 +103,10 @@ export const PUT = withSession<{ id: string }>(async (req: NextRequest, { sessio
   } catch (e: any) { return fail(e); }
 });
 
-export const DELETE = withSession<{ id: string }>(async (req: NextRequest, { params }) => {
+export const DELETE = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
   const g = gate(); if (g) return g;
   const apiId = params.id;
+  const denied = await denyApimObjectAccess(req, session, 'api', apiId); if (denied) return denied;
   const operationId = req.nextUrl.searchParams.get('operationId')?.trim();
   if (!operationId) return NextResponse.json({ ok: false, error: 'operationId is required' }, { status: 400 });
   try {

@@ -33,7 +33,11 @@ describe('the committed artifact publishes NOTHING about an estate', () => {
   });
 
   it('contains no ARM resource path', () => {
-    expect(/\/subscriptions\//i.test(serialized)).toBe(false);
+    // `/subscriptions/[sid]` and `/subscriptions/route.ts` are route files; an
+    // ARM path carries an id there.
+    const arm = /\/subscriptions\/(?!\[|route\.ts)/i;
+    expect(arm.test('/subscriptions/00000000-0000-0000-0000-000000000000/x')).toBe(true);
+    expect(arm.test(serialized)).toBe(false);
     expect(/\/resourceGroups\//i.test(serialized)).toBe(false);
   });
 

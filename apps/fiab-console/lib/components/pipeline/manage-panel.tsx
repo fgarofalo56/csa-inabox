@@ -185,7 +185,7 @@ export function ManagePanel({ open, onOpenChange, backend = 'adf' }: { open: boo
       const res = await clientFetch(LS_ROUTE);
       const body = await readJson(res);
       if (applyGate(body)) { setLsList([]); return; }
-      if (!body.ok) { setLsError(body.error || 'failed to list linked services'); setLsList([]); return; }
+      if (!body.ok) { setLsError(body?.reason || body?.error || 'failed to list linked services'); setLsList([]); return; }
       setGate(null);
       setLsList(Array.isArray(body.linkedServices) ? body.linkedServices : []);
     } catch (e: any) { setLsError(e?.message || String(e)); }
@@ -198,7 +198,7 @@ export function ManagePanel({ open, onOpenChange, backend = 'adf' }: { open: boo
       const res = await clientFetch(DS_ROUTE);
       const body = await readJson(res);
       if (applyGate(body)) { setDsList([]); return; }
-      if (!body.ok) { setDsError(body.error || 'failed to list datasets'); setDsList([]); return; }
+      if (!body.ok) { setDsError(body?.reason || body?.error || 'failed to list datasets'); setDsList([]); return; }
       setGate(null);
       setDsList(Array.isArray(body.datasets) ? body.datasets : []);
     } catch (e: any) { setDsError(e?.message || String(e)); }
@@ -211,7 +211,7 @@ export function ManagePanel({ open, onOpenChange, backend = 'adf' }: { open: boo
       const res = await clientFetch(IR_ROUTE);
       const body = await readJson(res);
       if (applyGate(body)) { setIrList([]); return; }
-      if (!body.ok) { setIrError(body.error || 'failed to list integration runtimes'); setIrList([]); return; }
+      if (!body.ok) { setIrError(body?.reason || body?.error || 'failed to list integration runtimes'); setIrList([]); return; }
       setGate(null);
       setIrList(Array.isArray(body.runtimes) ? body.runtimes : []);
     } catch (e: any) { setIrError(e?.message || String(e)); }
@@ -266,7 +266,7 @@ export function ManagePanel({ open, onOpenChange, backend = 'adf' }: { open: boo
       });
       const body = await readJson(res);
       if (applyGate(body)) return;
-      if (!body.ok) { setLsError(body.error || 'create failed'); return; }
+      if (!body.ok) { setLsError(body?.reason || body?.error || 'create failed'); return; }
       setLsName(''); setLsFields({}); setLsCustomType(''); setLsKv([{ key: '', value: '' }]);
       await loadLs();
     } catch (e: any) { setLsError(e?.message || String(e)); }
@@ -279,7 +279,7 @@ export function ManagePanel({ open, onOpenChange, backend = 'adf' }: { open: boo
       const res = await clientFetch(`${LS_ROUTE}?name=${encodeURIComponent(name)}`, { method: 'DELETE' });
       const body = await readJson(res);
       if (applyGate(body)) return;
-      if (!body.ok) { setLsError(body.error || 'delete failed'); return; }
+      if (!body.ok) { setLsError(body?.reason || body?.error || 'delete failed'); return; }
       await loadLs();
     } catch (e: any) { setLsError(e?.message || String(e)); }
     finally { setLsBusy(false); }
@@ -316,7 +316,7 @@ export function ManagePanel({ open, onOpenChange, backend = 'adf' }: { open: boo
       });
       const body = await readJson(res);
       if (applyGate(body)) return;
-      if (!body.ok) { setDsError(body.error || 'create failed'); return; }
+      if (!body.ok) { setDsError(body?.reason || body?.error || 'create failed'); return; }
       setDsName(''); setDsContainer(''); setDsFolder(''); setDsFile('');
       await loadDs();
     } catch (e: any) { setDsError(e?.message || String(e)); }
@@ -330,7 +330,7 @@ export function ManagePanel({ open, onOpenChange, backend = 'adf' }: { open: boo
       const res = await clientFetch(`${DS_ROUTE}?name=${encodeURIComponent(name)}`, { method: 'DELETE' });
       const body = await readJson(res);
       if (applyGate(body)) return;
-      if (!body.ok) { setDsError(body.error || 'delete failed'); return; }
+      if (!body.ok) { setDsError(body?.reason || body?.error || 'delete failed'); return; }
       await loadDs();
     } catch (e: any) { setDsError(e?.message || String(e)); }
     finally { setDsBusy(false); }
@@ -350,7 +350,7 @@ export function ManagePanel({ open, onOpenChange, backend = 'adf' }: { open: boo
       });
       const body = await readJson(res);
       if (applyGate(body)) return;
-      if (!body.ok) { setIrError(body.error || 'create failed'); return; }
+      if (!body.ok) { setIrError(body?.reason || body?.error || 'create failed'); return; }
       setIrName('');
       await loadIr();
     } catch (e: any) { setIrError(e?.message || String(e)); }
@@ -366,7 +366,7 @@ export function ManagePanel({ open, onOpenChange, backend = 'adf' }: { open: boo
       });
       const body = await readJson(res);
       if (applyGate(body)) return;
-      if (!body.ok) { setIrError(body.error || `${action} failed`); return; }
+      if (!body.ok) { setIrError(body?.reason || body?.error || `${action} failed`); return; }
       await loadIr();
     } catch (e: any) { setIrError(e?.message || String(e)); }
     finally { setIrBusy(false); }
@@ -378,7 +378,7 @@ export function ManagePanel({ open, onOpenChange, backend = 'adf' }: { open: boo
       const res = await clientFetch(`${IR_ROUTE}?name=${encodeURIComponent(name)}`, { method: 'DELETE' });
       const body = await readJson(res);
       if (applyGate(body)) return;
-      if (!body.ok) { setIrError(body.error || 'delete failed'); return; }
+      if (!body.ok) { setIrError(body?.reason || body?.error || 'delete failed'); return; }
       await loadIr();
     } catch (e: any) { setIrError(e?.message || String(e)); }
     finally { setIrBusy(false); }
@@ -390,8 +390,8 @@ export function ManagePanel({ open, onOpenChange, backend = 'adf' }: { open: boo
     try {
       const res = await clientFetch('/api/loom/shir');
       const body = await readJson(res);
-      if (body?.code === 'not_configured') { setShirGate(body.error || 'SHIR not deployed'); setShir(null); return; }
-      if (!body.ok) { setShirError(body.error || 'failed to read SHIR'); setShir(null); return; }
+      if (body?.code === 'not_configured') { setShirGate(body?.reason || body?.error || 'SHIR not deployed'); setShir(null); return; }
+      if (!body.ok) { setShirError(body?.reason || body?.error || 'failed to read SHIR'); setShir(null); return; }
       setShirGate(null);
       setShir(body as ShirStatus);
     } catch (e: any) { setShirError(e?.message || String(e)); }
@@ -405,7 +405,7 @@ export function ManagePanel({ open, onOpenChange, backend = 'adf' }: { open: boo
         body: JSON.stringify({ capacity }),
       });
       const body = await readJson(res);
-      if (!body.ok) { setShirError(body.error || 'scale failed'); return; }
+      if (!body.ok) { setShirError(body?.reason || body?.error || 'scale failed'); return; }
       // Capacity change takes a moment to reflect; re-read after a short beat.
       setTimeout(() => { void loadShir(); }, 1500);
       await loadShir();

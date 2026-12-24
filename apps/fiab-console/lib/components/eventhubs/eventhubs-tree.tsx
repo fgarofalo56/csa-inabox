@@ -1,5 +1,7 @@
 'use client';
 
+import { refusalText } from '@/lib/util/admin-refusal';
+import { clientFetch } from '@/lib/client-fetch';
 import { HonestGate } from '@/lib/components/shared/honest-gate';
 
 /**
@@ -216,13 +218,13 @@ export function EventHubsDataExplorerDialog({ open, hub, onClose }: EventHubsDat
     }));
     setSending(true);
     try {
-      const res = await fetch(DATA_ROUTE, {
+      const res = await clientFetch(DATA_ROUTE, {
         method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ op: 'send', hub, events, partitionKey: partitionKey.trim() || undefined }),
-      });
+      }, 60_000);
       const j = await readJson(res);
       if (!j.ok) {
-        setSendErr(j.code === 'not_configured' ? `Namespace not configured: set ${j.missing}.` : (j.error || `send failed (HTTP ${res.status})`));
+        setSendErr(j.code === 'not_configured' ? `Namespace not configured: set ${j.missing}.` : (j?.reason || j?.error || `send failed (HTTP ${res.status})`));
         return;
       }
       setSendMsg(`Sent ${j.sent} event${j.sent === 1 ? '' : 's'} to ${hub}${partitionKey.trim() ? ` (partition key "${partitionKey.trim()}")` : ''} — HTTP ${j.status}.`);
@@ -242,7 +244,7 @@ export function EventHubsDataExplorerDialog({ open, hub, onClose }: EventHubsDat
         maxEvents: String(Math.max(1, Math.min(100, maxEvents))),
         fromLatest: String(fromLatest),
       });
-      const res = await fetch(`${DATA_ROUTE}?${qs.toString()}`);
+      const res = await clientFetch(`${DATA_ROUTE}?${qs.toString()}`, undefined, 60_000);
       const j = await readJson(res);
       if (!j.ok) {
         if (j.code === 'receive_unavailable') {
@@ -250,7 +252,7 @@ export function EventHubsDataExplorerDialog({ open, hub, onClose }: EventHubsDat
         } else if (j.code === 'not_configured') {
           setPeekGate({ message: `Event Hubs namespace not configured: set ${j.missing}.`, missing: j.missing });
         } else {
-          setPeekErr(j.error || `peek failed (HTTP ${res.status})`);
+          setPeekErr(j?.reason || j?.error || `peek failed (HTTP ${res.status})`);
         }
         return;
       }
@@ -435,6 +437,7 @@ export function EventHubsNamespaceTree({ refreshKey = 0, onSelectEventHub }: Eve
   const [totalInNamespace, setTotalInNamespace] = useState<number | null>(null);
   const [schemaGroups, setSchemaGroups] = useState<SgRow[]>([]);
   const [authRules, setAuthRules] = useState<AuthRow[]>([]);
+  const [authNote, setAuthNote] = useState<string | null>(null);
   const [network, setNetwork] = useState<NetSummary | null>(null);
   const [geodr, setGeodr] = useState<GeoRow[]>([]);
   const [peConnections, setPeConnections] = useState<PeRow[]>([]);
@@ -485,7 +488,8 @@ export function EventHubsNamespaceTree({ refreshKey = 0, onSelectEventHub }: Eve
         setTotalInNamespace(typeof hr.totalInNamespace === 'number' ? hr.totalInNamespace : null);
       } else setError(hr.error || 'failed to list event hubs');
       if (sr.ok) setSchemaGroups(sr.schemaGroups || []);
-      if (ar.ok) setAuthRules(ar.rules || []);
+      setAuthRules(ar.ok ? ar.rules || [] : []);
+      setAuthNote(ar.ok ? null : refusalText(ar, 403));
       if (nr.ok) setNetwork(nr.network || null);
       if (gr.ok) setGeodr(gr.configs || []);
       if (pr.ok) setPeConnections(pr.connections || []);
@@ -511,7 +515,7 @@ export function EventHubsNamespaceTree({ refreshKey = 0, onSelectEventHub }: Eve
       const body = await fetch(`${CG_ROUTE}?eventHub=${encodeURIComponent(eventHub)}`).then(readJson);
       if (applyGate(body)) return;
       if (body.ok) setCgByHub((m) => ({ ...m, [eventHub]: body.consumerGroups || [] }));
-      else setError(body.error || `failed to list consumer groups for ${eventHub}`);
+      else setError(body?.reason || body?.error || `failed to list consumer groups for ${eventHub}`);
     } catch (e: any) {
       setError(e?.message || String(e));
     } finally {
@@ -546,12 +550,12 @@ export function EventHubsNamespaceTree({ refreshKey = 0, onSelectEventHub }: Eve
         route = SG_ROUTE;
         payload = { name: createName.trim(), schemaType: sgSchemaType, schemaCompatibility: sgCompat };
       }
-      const res = await fetch(route, {
+      const res = await clientFetch(route, {
         method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload),
-      });
+      }, 60_000);
       const body = await readJson(res);
       if (applyGate(body)) { setBusy(false); return; }
-      if (!body.ok) { setCreateError(body.error || 'create failed'); setBusy(false); return; }
+      if (!body.ok) { setCreateError(body?.reason || body?.error || 'create failed'); setBusy(false); return; }
       const cgHub = cgParentHub;
       const wasCg = createGroup === 'cg';
       setCreateGroup(null);
@@ -567,10 +571,10 @@ export function EventHubsNamespaceTree({ refreshKey = 0, onSelectEventHub }: Eve
   const del = useCallback(async (route: string, query: string, reloadHub?: string) => {
     setBusy(true); setError(null);
     try {
-      const res = await fetch(`${route}?${query}`, { method: 'DELETE' });
+      const res = await clientFetch(`${route}?${query}`, { method: 'DELETE' }, 60_000);
       const body = await readJson(res);
       if (applyGate(body)) { setBusy(false); return; }
-      if (!body.ok) { setError(body.error || 'delete failed'); setBusy(false); return; }
+      if (!body.ok) { setError(body?.reason || body?.error || 'delete failed'); setBusy(false); return; }
       await loadAll();
       if (reloadHub) await loadConsumerGroups(reloadHub);
     } catch (e: any) { setError(e?.message || String(e)); }
@@ -788,7 +792,7 @@ export function EventHubsNamespaceTree({ refreshKey = 0, onSelectEventHub }: Eve
           <TreeItem itemType="branch" value="g-auth">
             <TreeItemLayout iconBefore={<Key20Regular />}>
               <span className={s.groupLayout}>
-                <span>Authorization rules ({authRules.length})</span>
+                <span>Authorization rules{authNote ? '' : ` (${authRules.length})`}</span>
                 <span className={s.groupActions} onClick={(e) => e.stopPropagation()}>
                   <Tooltip content="Manage SAS keys (reveal / rotate)" relationship="label">
                     <Button size="small" appearance="subtle" icon={<Settings20Regular />} onClick={() => openEditor('', 'sas')} aria-label="Manage SAS keys" />
@@ -797,7 +801,7 @@ export function EventHubsNamespaceTree({ refreshKey = 0, onSelectEventHub }: Eve
               </span>
             </TreeItemLayout>
             <Tree>
-              {fAuthRules.length === 0 && <TreeItem itemType="leaf" value="auth-empty"><TreeItemLayout><Caption1>{f ? 'No matches' : 'No namespace SAS policies'}</Caption1></TreeItemLayout></TreeItem>}
+              {fAuthRules.length === 0 && <TreeItem itemType="leaf" value="auth-empty"><TreeItemLayout><Caption1>{authNote ?? (f ? 'No matches' : 'No namespace SAS policies')}</Caption1></TreeItemLayout></TreeItem>}
               {fAuthRules.map((a) => (
                 <TreeItem key={a.name} itemType="leaf" value={`auth-${a.name}`}>
                   <TreeItemLayout iconBefore={<Key20Regular />}>

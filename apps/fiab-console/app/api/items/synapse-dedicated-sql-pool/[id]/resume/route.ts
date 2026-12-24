@@ -5,16 +5,13 @@
  */
 
 import { NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { withDlzAccess } from '@/lib/api/route-toolkit';
 import { getPoolState, resumePool } from '@/lib/azure/synapse-pool-arm';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function POST() {
-  const session = getSession();
-  if (!session) return NextResponse.json({ error: 'unauthenticated' }, { status: 401 });
-
+export const POST = withDlzAccess('scaling', async () => {
   try {
     const current = await getPoolState();
     if (current.state === 'Online') {
@@ -28,4 +25,4 @@ export async function POST() {
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
-}
+});

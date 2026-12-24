@@ -12,12 +12,13 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { createEntityForItem, deleteEntityAndRecord, denyEntityAccess } from '@/lib/api/messaging-entity-access';
 import { isTenantAdmin } from '@/lib/auth/feature-gate';
 import { listCallerScopedHubNames } from '@/lib/azure/eventstream-hub-scope';
 import {
-  eventhubsConfigGate, listEventHubs, createEventHub, deleteEventHub,
+  eventhubsConfigGate, listEventHubs, createEventHub, deleteEventHub, eventHubExists,
 } from '@/lib/azure/eventhubs-client';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -39,9 +40,7 @@ function gate() {
  * Tenant admins may pass ?scope=all for the full namespace listing (the tree's
  * admin-only "Show all hubs" toggle). Non-admin ?scope=all is ignored.
  */
-export async function GET(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(async (req: NextRequest, { session }) => {
   const g = gate(); if (g) return g;
   const admin = isTenantAdmin(session);
   const showAll = admin && req.nextUrl.searchParams.get('scope') === 'all';
@@ -62,11 +61,9 @@ export async function GET(req: NextRequest) {
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
-}
+});
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withSession(async (req: NextRequest, { session }) => {
   const g = gate(); if (g) return g;
   const body = await req.json().catch(() => ({}));
   const name: string = typeof body?.name === 'string' ? body.name.trim() : '';
@@ -74,34 +71,22 @@ export async function POST(req: NextRequest) {
   const partitionCount = Number.isFinite(body?.partitionCount) ? Number(body.partitionCount) : undefined;
   const messageRetentionInDays = Number.isFinite(body?.messageRetentionInDays) ? Number(body.messageRetentionInDays) : undefined;
   try {
-    const hub = await createEventHub({ name, partitionCount, messageRetentionInDays });
-    return NextResponse.json({ ok: true, hub });
+    const made = await createEntityForItem(req, session, 'hub', name, () => eventHubExists(name), () => createEventHub({ name, partitionCount, messageRetentionInDays }));
+    return 'denied' in made ? made.denied : NextResponse.json({ ok: true, hub: made.created });
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
-}
+});
 
-export async function DELETE(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const DELETE = withSession(async (req: NextRequest, { session }) => {
   const g = gate(); if (g) return g;
   const name = req.nextUrl.searchParams.get('name')?.trim();
   if (!name) return NextResponse.json({ ok: false, error: 'name query param is required' }, { status: 400 });
-  // Least-privilege: non-admins may only delete hubs their accessible
-  // workspaces' eventstreams reference (the only hubs the tree shows them).
-  if (!isTenantAdmin(session)) {
-    const allowed = await listCallerScopedHubNames(session.claims.oid, session.claims.tid);
-    if (!allowed.has(name.toLowerCase())) {
-      return NextResponse.json(
-        { ok: false, error: 'forbidden — this event hub is not referenced by any eventstream in your workspaces' },
-        { status: 403 },
-      );
-    }
-  }
+  const denied = await denyEntityAccess(req, session, 'hub', name, 'write'); if (denied) return denied;
   try {
-    await deleteEventHub(name);
+    await deleteEntityAndRecord('hub', name, () => deleteEventHub(name));
     return NextResponse.json({ ok: true });
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
-}
+});

@@ -14,6 +14,7 @@ const h = vi.hoisted(() => {
     LOOM_SUBSCRIPTION_ID: '00000000-0000-0000-0000-000000000001', LOOM_DLZ_RG: 'rg-dlz', LOOM_ADMIN_RG: 'rg-admin',
     LOOM_ADF_NAME: 'adf-default', LOOM_SYNAPSE_WORKSPACE: 'syn-a', LOOM_SYNAPSE_DEDICATED_POOL: 'pool1',
     LOOM_KUSTO_CLUSTER_NAME: 'adx1', LOOM_AOAI_ACCOUNT: 'aoai-env', LOOM_FOUNDRY_RG: 'rg-foundry',
+    LOOM_KUSTO_CLUSTER_URI: 'https://adx.test', LOOM_SYNAPSE_SPARK_POOL: 'sp1', LOOM_AML_SPARK: 'aml-a', LOOM_AML_REGION: 'eastus',
     LOOM_COSMOS_ENDPOINT: 'https://cosmos.test', LOOM_INTERNAL_TOKEN: 'fixture-not-a-token',
     LOOM_TENANT_ADMIN_OID: 'aaaaaaaa-0000-0000-0000-000000000001', LOOM_TENANT_ADMIN_GROUP_ID: 'g-admins',
   });
@@ -49,6 +50,10 @@ vi.mock('@/lib/azure/workspace-roles-client', async (orig) => ({ ...(await orig<
 vi.mock('@/lib/auth/dlz-gate', () => ({ denyIfNoDlzAccess: async () => (h.dlz ? null : NextResponse.json({ ok: false, error: 'forbidden' }, { status: 403 })) }));
 vi.mock('@/lib/azure/rate-limiter', () => ({ enforceRateLimit: async () => null }));
 vi.mock('@/lib/admin/self-audit', async (orig) => ({ ...(await orig<object>()), applyFix: async (id: string) => { h.fixes.push(id); return { ok: true }; } }));
+vi.mock('@/lib/azure/aml-spark-client', async (orig) => ({
+  ...(await orig<object>()),
+  submitAmlSparkCell: async () => { sent.push('POST aml-job'); throw new Error('stop here'); },
+}));
 vi.mock('@/lib/scheduler/notify', () => ({ notifyFailure: async () => { h.notified++; return {}; } }));
 vi.mock('@/lib/azure/scheduler-store', async (orig) => ({
   ...(await orig<object>()),
@@ -95,7 +100,10 @@ beforeEach(() => {
     'data-pipeline/unbound': { editors: [EDITOR] },
     'data-pipeline/claims': { editors: [EDITOR], state: { ...BOUND, ...REMOTE } },
     'data-pipeline/joined': { editors: [EDITOR], state: { ...BOUND, ...REMOTE, adfFactoryBinding: `${SUB}/rg-far/adf-far` } },
-    'report/r1': { editors: [EDITOR], state: { ...BOUND } },
+    'notebook/nb': { editors: [EDITOR], viewers: [OTHER] },
+    'kql-database/kql': { editors: [EDITOR], viewers: [OTHER], state: { provisioning: { status: 'created', secondaryIds: { database: 'sales' } } } },
+    // Holds the same names as the items above, so only its type can refuse it.
+    'report/r1': { editors: [EDITOR], state: { ...BOUND, provisioning: { status: 'created', secondaryIds: { database: 'sales' } } } },
   };
   h.ft = { id: 'i1', itemType: 'fine-tuning-job', workspaceId: 'w', state: {} };
 });
@@ -242,6 +250,45 @@ describe('schedules', () => {
     expect(h.runs).toMatchObject([{ status: 'failed', trigger: 'scheduled', error: expect.stringContaining('was not started') }]);
     expect(h.schedules.s1).toMatchObject({ enabled: true, lastStatus: 'failed' });
     expect(h.notified).toBe(1);
+  });
+
+  // Breaking inputs: check pipelines only; check on save but not on a run; judge the item by its id alone.
+  const SPARK = (jobKind: string, item = 'notebook/nb') => ({ ...input(item), jobKind, jobConfig: { code: 'print(1)' } });
+  const ADX = (database = 'sales', item = 'kql-database/kql') => ({ ...input(item), jobKind: 'adx-command', jobConfig: { database, command: 'T | count' } });
+  const OTHER_JOBS: [string, object, object[]][] = [
+    ['Synapse Spark code', SPARK('synapse-livy'), [SPARK('synapse-livy', 'notebook/missing'), SPARK('synapse-livy', 'report/r1')]],
+    ['Azure ML Spark code', SPARK('aml-spark'), [SPARK('aml-spark', 'notebook/missing'), SPARK('aml-spark', 'report/r1')]],
+    ['an ADX command', ADX(), [ADX('payroll'), ADX('sales', 'kql-database/missing'), ADX('sales', 'report/r1')]],
+  ];
+  it.each(OTHER_JOBS)('%s needs edit access to its item to save, enable and run', async (_n, job, refused) => {
+    for (const b of refused) expect((await save(b)).status).toBe(403);
+    h.oid = OTHER; // a viewer of the item
+    expect((await save(job)).status).toBe(403);
+    stored({ ...job, enabled: false });
+    expect((await patch({ enabled: true })).status).toBe(403);
+    expect({ status: (await runNow()).status, sent, runs: h.runs }).toEqual({ status: 403, sent: [], runs: [] });
+    expect((await patch({ enabled: false })).status).toBe(200);
+    h.oid = EDITOR;
+    expect((await patch({ enabled: true })).status).toBe(200);
+    expect((await save(job)).status).toBe(200);
+  });
+  it.each(OTHER_JOBS)('a tick does not start %s for someone who may no longer run it', async (_n, job) => {
+    h.oid = null;
+    for (const createdBy of [OTHER, undefined]) {
+      Object.assign(h, { runs: [], notified: 0 });
+      stored({ ...job, createdBy });
+      expect((await tick()).status).toBe(200);
+      expect({ sent, notified: h.notified }).toEqual({ sent: [], notified: 1 });
+      expect(h.runs).toMatchObject([{ status: 'failed', trigger: 'scheduled', error: expect.stringContaining('was not started') }]);
+    }
+  });
+  it.each(OTHER_JOBS)('a tick sends %s for an editor of its item', async (_n, job) => {
+    h.oid = null;
+    stored(job);
+    await tick();
+    expect(sent.length).toBeGreaterThan(0); // breaks when the job is refused
+    expect(h.runs).toHaveLength(1);
+    expect(h.runs[0].error ?? '').not.toContain('was not started');
   });
 
   it('a tick acts for the last person who saved the job', async () => {

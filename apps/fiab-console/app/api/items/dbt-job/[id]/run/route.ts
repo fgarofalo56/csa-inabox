@@ -22,10 +22,10 @@ import { isEstatePausedError } from '@/lib/estate/estate-wake-guard';
 import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth/session';
 import {
-  createJob, getJob, runJob, updateJob, type JobSpec,
+  createJob, runJob, updateJob, type JobSpec,
 } from '@/lib/azure/databricks-client';
 import {
-  pushProjectToDatabricks, runDbtOnDatabricks, runDbtOnRunner, dbtRunnerConfigGate,
+  ownDbtJobId, pushProjectToDatabricks, runDbtOnDatabricks, runDbtOnRunner, dbtRunnerConfigGate,
 } from '@/lib/dbt/dbt-runner';
 import { generateProject, defaultDbtCommands, findDanglingRefs } from '@/lib/dbt/dbt-codegen';
 import { type DbtProjectGraph, validateDbtProjectGraph } from '@/lib/dbt/dbt-project-model';
@@ -183,22 +183,14 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       return jerr('Build a model graph in the visual builder, or set a git repo URL for the BYO-repo path.', 400);
     }
     const jobSpec = buildLegacyJobSpec(id, spec);
-    let jobId = spec.databricksJobId;
+    let jobId = await ownDbtJobId(id, spec.databricksJobId);
     if (jobId) {
-      try {
-        await getJob(jobId);
-        await updateJob(jobId, jobSpec);
-      } catch (e: any) {
-        if (e?.status === 404) {
-          jobId = (await createJob(jobSpec)).job_id;
-          await updateOwnedItem(id, ITEM_TYPE, session.claims.oid, { state: { ...spec, databricksJobId: jobId } });
-        } else { throw e; }
-      }
+      await updateJob(jobId, jobSpec);
     } else {
       jobId = (await createJob(jobSpec)).job_id;
       await updateOwnedItem(id, ITEM_TYPE, session.claims.oid, { state: { ...spec, databricksJobId: jobId } });
     }
-    const run = await runJob(jobId!);
+    const run = await runJob(jobId);
     return NextResponse.json({ ok: true, backend: 'databricks', databricksJobId: jobId, ...run });
   } catch (e: any) {
     if (isEstatePausedError(e)) return jerr(e.message, 409);

@@ -489,7 +489,7 @@ function ConnectorConfigForm({
         body: JSON.stringify({ properties }),
       }, 30000);
       const j = await r.json().catch(() => ({}));
-      if (!r.ok || !j?.ok) { setTestErr(j?.error || `HTTP ${r.status}`); return; }
+      if (!r.ok || !j?.ok) { setTestErr(j?.reason || j?.error || `HTTP ${r.status}`); return; }
       setTested('ok');
     } catch (e: any) { setTestErr(e?.message || String(e)); }
     finally { setTesting(false); }
@@ -511,7 +511,7 @@ function ConnectorConfigForm({
         body: JSON.stringify({ name: nm, properties }),
       }, 30000);
       const j = await r.json().catch(() => ({}));
-      if (!r.ok || !j?.ok) { setSubmitErr(j?.error || `HTTP ${r.status}`); return; }
+      if (!r.ok || !j?.ok) { setSubmitErr(j?.reason || j?.error || `HTTP ${r.status}`); return; }
       onCreated(nm);
     } catch (e: any) { setSubmitErr(e?.message || String(e)); }
     finally { setSubmitting(false); }
@@ -700,7 +700,7 @@ function ExistingLinkedServices({
       const r = await clientFetch(routeBase(engine), { cache: 'no-store' });
       const j = await r.json().catch(() => ({}));
       if (r.status === 503 && j?.missing) { setGate({ missing: j.missing }); setRows([]); return; }
-      if (!r.ok || !j?.ok) { setErr(j?.error || `HTTP ${r.status}`); setRows([]); return; }
+      if (!r.ok || !j?.ok) { setErr(j?.reason || j?.error || `HTTP ${r.status}`); setRows([]); return; }
       setRows(Array.isArray(j.linkedServices) ? j.linkedServices : []);
     } catch (e: any) { setErr(e?.message || String(e)); setRows([]); }
   }, [engine]);
@@ -713,7 +713,7 @@ function ExistingLinkedServices({
     try {
       const r = await clientFetch(`${routeBase(engine)}?name=${encodeURIComponent(name)}`, { method: 'DELETE' }, 30000);
       const j = await r.json().catch(() => ({}));
-      if (!r.ok || !j?.ok) { setErr(j?.error || `HTTP ${r.status}`); return; }
+      if (!r.ok || !j?.ok) { setErr(j?.reason || j?.error || `HTTP ${r.status}`); return; }
       await load();
     } catch (e: any) { setErr(e?.message || String(e)); }
     finally { setBusyName(null); }
@@ -842,7 +842,7 @@ export function LinkedServiceGallery({
     try {
       const r = await clientFetch(`${routeBase(engine)}/${encodeURIComponent(name)}`, { cache: 'no-store' });
       const j = await r.json().catch(() => ({}));
-      if (!r.ok || !j?.ok) { setEditErr(j?.error || `HTTP ${r.status}`); return; }
+      if (!r.ok || !j?.ok) { setEditErr(j?.reason || j?.error || `HTTP ${r.status}`); return; }
       const properties = j.linkedService?.properties as { typeProperties?: Record<string, unknown>; description?: string } | undefined;
       setEditing({ name, def, initial: prefillFromProperties(def, properties) });
     } catch (e: any) { setEditErr(e?.message || String(e)); }
@@ -943,7 +943,7 @@ export function LinkedServicePicker({
       const r = await clientFetch(routeBase(engine));
       const j = await r.json().catch(() => ({}));
       if (r.status === 503 && j?.missing) { setGate({ missing: j.missing }); setRows([]); return; }
-      if (!r.ok || !j?.ok) { setErr(j?.error || `HTTP ${r.status}`); setRows([]); return; }
+      if (!r.ok || !j?.ok) { setErr(j?.reason || j?.error || `HTTP ${r.status}`); setRows([]); return; }
       setRows(Array.isArray(j.linkedServices) ? j.linkedServices : []);
     } catch (e: any) { setErr(e?.message || String(e)); setRows([]); }
   }, [engine]);

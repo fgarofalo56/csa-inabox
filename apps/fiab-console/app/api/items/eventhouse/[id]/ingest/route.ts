@@ -57,6 +57,7 @@ import { ownStoreResponse } from '@/lib/api/loom-own-store-response';
 import { admitKustoAddress } from '@/app/api/lakehouse/_lib/storage-read';
 import { armCountedRawFetch } from '@/lib/util/arm-counted-raw-fetch';
 import { sharedHubDataConnectionRefusal } from '@/lib/azure/eventstream-shared-hub';
+import { denyItemHub } from '@/lib/api/messaging-entity-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -197,7 +198,7 @@ async function handleFile(item: WorkspaceItem, req: NextRequest): Promise<NextRe
   }
 }
 
-async function handleEventHub(item: WorkspaceItem, body: any): Promise<NextResponse> {
+async function handleEventHub(session: SessionPayload, item: WorkspaceItem, body: any): Promise<NextResponse> {
   const requested = sanitizeId(body?.database);
   const table = sanitizeId(body?.table);
   const eventHubName = sanitizeId(body?.eventHubName);
@@ -224,6 +225,7 @@ async function handleEventHub(item: WorkspaceItem, body: any): Promise<NextRespo
   const scoped = await scopeAdxDatabase(item, requested);
   if (!scoped.ok) return NextResponse.json({ ok: false, error: scoped.error }, { status: scoped.status });
   const database = scoped.database;
+  const hubDenied = await denyItemHub(session, item, eventHubName, 'read'); if (hubDenied) return hubDenied;
 
   // The Event Hub resource ID needs to be supplied or resolved. We require
   // the operator to set LOOM_EVENTHUB_NAMESPACE_RESOURCE_ID (full ARM id) and
@@ -344,7 +346,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     notFound: 'eventhouse not found',
   });
   if (guard.res) return guard.res;
-  const { item } = guard.ctx;
+  const { item, session } = guard.ctx;
 
   const ct = (req.headers.get('content-type') || '').toLowerCase();
   if (ct.includes('multipart/form-data')) {
@@ -352,7 +354,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   }
   const body = await req.json().catch(() => ({}));
   const kind = String(body?.kind || '').toLowerCase();
-  if (kind === 'eventhub') return handleEventHub(item, body);
-  if (kind === 'onelake') return handleOneLake(guard.ctx.session, item, body);
+  if (kind === 'eventhub') return handleEventHub(session, item, body);
+  if (kind === 'onelake') return handleOneLake(session, item, body);
   return NextResponse.json({ ok: false, error: 'unknown ingest kind; expected file / eventhub / onelake' }, { status: 400 });
 }

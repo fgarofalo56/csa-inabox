@@ -8,7 +8,7 @@
  *   data-pipeline    → adf-client.runPipeline           (state.adfPipelineName)
  *   adf-pipeline     → adf-client.runPipeline           (pipeline-binding + factory override)
  *   synapse-pipeline → synapse-dev-client.runPipeline   (pipeline-binding)
- *   databricks-job   → databricks-client.runJob         (state.jobId)
+ *   databricks-job   → databricks-client.runJob         (the job its owner tag ties to the item)
  *   notebook         → databricks one-time run / Synapse Livy statement (attached compute)
  *
  * Each launch returns an opaque `poll()` closure that captures whatever context
@@ -21,6 +21,7 @@
  * records it as that item's `failed` reason (per no-vaporware.md honest gates).
  */
 import type { WorkspaceItem } from '@/lib/types/workspace';
+import type { SessionPayload } from '@/lib/auth/session';
 
 export interface PollOutcome {
   terminal: boolean;
@@ -70,7 +71,7 @@ function assembleNotebookCode(state: Record<string, any>): string {
 
 // --- per-type launchers ---------------------------------------------------
 
-async function launchDataPipeline(item: WorkspaceItem): Promise<LaunchedRun> {
+async function launchDataPipeline(item: WorkspaceItem, session: SessionPayload): Promise<LaunchedRun> {
   const state = (item.state || {}) as Record<string, any>;
   const adfName =
     (typeof state.adfPipelineName === 'string' && state.adfPipelineName.trim()) ||
@@ -83,21 +84,29 @@ async function launchDataPipeline(item: WorkspaceItem): Promise<LaunchedRun> {
   }
   const { runPipeline, listPipelineRuns } = await import('@/lib/azure/adf-client');
   const { prewarmShirForPipeline } = await import('@/lib/azure/shir-autoscale');
-  await prewarmShirForPipeline(adfName).catch(() => undefined);
-  const res = await runPipeline(adfName, {});
-  const runId = res.runId;
-  return {
-    runId: `adf:${runId}`,
-    detail: adfName,
-    poll: async () => {
-      const runs = await listPipelineRuns(adfName);
-      const r = runs.find((x) => x.runId === runId);
-      return pipelineOutcome(r?.status);
-    },
-  };
+  const { pipelineRunAccess } = await import('@/lib/auth/pipeline-access');
+  const { withFactoryOverride } = await import('@/lib/azure/adf-factory-context');
+  const right = await pipelineRunAccess(session, { type: 'data-pipeline', id: item.id }, adfName);
+  if (!right.allowed) {
+    throw new Error(`The flow did not run pipeline "${adfName}": you need edit access to this item, and its data factory must be connected by a tenant admin.`);
+  }
+  return withFactoryOverride(right.factory, async () => {
+    await prewarmShirForPipeline(adfName).catch(() => undefined);
+    const res = await runPipeline(adfName, {});
+    const runId = res.runId;
+    return {
+      runId: `adf:${runId}`,
+      detail: adfName,
+      poll: () => withFactoryOverride(right.factory, async () => {
+        const runs = await listPipelineRuns(adfName);
+        const r = runs.find((x) => x.runId === runId);
+        return pipelineOutcome(r?.status);
+      }),
+    };
+  });
 }
 
-async function launchAdfPipeline(item: WorkspaceItem, oid: string): Promise<LaunchedRun> {
+async function launchAdfPipeline(item: WorkspaceItem, { claims: { oid } }: SessionPayload): Promise<LaunchedRun> {
   const { resolveBinding, bindingFactoryOverride } = await import('@/lib/azure/pipeline-binding');
   const { withFactoryOverride } = await import('@/lib/azure/adf-factory-context');
   const { runPipeline, listPipelineRuns } = await import('@/lib/azure/adf-client');
@@ -122,11 +131,16 @@ async function launchAdfPipeline(item: WorkspaceItem, oid: string): Promise<Laun
   });
 }
 
-async function launchSynapsePipeline(item: WorkspaceItem, oid: string): Promise<LaunchedRun> {
+async function launchSynapsePipeline(item: WorkspaceItem, session: SessionPayload): Promise<LaunchedRun> {
   const { resolveBinding } = await import('@/lib/azure/pipeline-binding');
   const { runPipeline, getPipelineRun } = await import('@/lib/azure/synapse-dev-client');
-  const binding = await resolveBinding(item.id, ['synapse-pipeline', 'data-pipeline'], oid);
+  const binding = await resolveBinding(item.id, ['synapse-pipeline', 'data-pipeline'], session.claims.oid);
   const name = binding.pipelineName;
+  const { denySynapseObject } = await import('@/lib/api/synapse-access');
+  const denied = await denySynapseObject(session, 'pipeline', name);
+  if (denied) {
+    throw new Error(`Pipeline "${name}" does not belong to an item you can edit, so the flow did not run it. Ask a tenant admin to bind it to this item.`);
+  }
   const res = await runPipeline(name, {});
   const runId = res.runId;
   return {
@@ -147,8 +161,12 @@ async function launchDatabricksJob(item: WorkspaceItem): Promise<LaunchedRun> {
       'This Databricks job is not bound to a real job id yet — open it in the editor and Save the job, then run the flow.',
     );
   }
+  // `state.jobId` is a claim; the job's own owner tag decides, as on the item's run route.
+  const { resolveAuthorizedJobId } = await import('@/app/api/items/databricks-job/_lib/job-scope');
+  const bound = await resolveAuthorizedJobId(item, item.id, state.jobId);
+  if (!bound.ok) throw new Error(`The flow did not run Databricks job ${jobId}: ${bound.error}`);
   const { runJob, getJobRun } = await import('@/lib/azure/databricks-client');
-  const r = await runJob(jobId);
+  const r = await runJob(bound.jobId);
   const runId = r.run_id;
   return {
     runId: `databricks:${runId}`,
@@ -177,9 +195,12 @@ async function launchNotebook(item: WorkspaceItem): Promise<LaunchedRun> {
     '';
 
   if (dbxCluster) {
+    const { resolveAuthorizedClusterId } = await import('@/app/api/items/databricks-notebook/_lib/notebook-exec-scope');
+    const cluster = await resolveAuthorizedClusterId(dbxCluster);
+    if (!cluster.ok) throw new Error(`The flow did not run the notebook on cluster ${dbxCluster}: ${cluster.error}`);
     const { runOneTimeNotebook, getJobRun } = await import('@/lib/azure/databricks-client');
     const r = await runOneTimeNotebook({
-      clusterId: dbxCluster,
+      clusterId: cluster.clusterId,
       code,
       lang: 'PYTHON',
       jobName: `flow-${item.id.slice(0, 8)}`,
@@ -248,14 +269,14 @@ async function launchNotebook(item: WorkspaceItem): Promise<LaunchedRun> {
  * message when the item has no live backing. The caller (driver) must already
  * have owner-authorized the workspace + resolved the item.
  */
-export async function launchItemRun(item: WorkspaceItem, oid: string): Promise<LaunchedRun> {
+export async function launchItemRun(item: WorkspaceItem, session: SessionPayload): Promise<LaunchedRun> {
   switch (item.itemType) {
     case 'data-pipeline':
-      return launchDataPipeline(item);
+      return launchDataPipeline(item, session);
     case 'adf-pipeline':
-      return launchAdfPipeline(item, oid);
+      return launchAdfPipeline(item, session);
     case 'synapse-pipeline':
-      return launchSynapsePipeline(item, oid);
+      return launchSynapsePipeline(item, session);
     case 'databricks-job':
       return launchDatabricksJob(item);
     case 'notebook':

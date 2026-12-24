@@ -303,6 +303,7 @@ describe('blocker 2: only the server-owned provisioning receipt is trusted', () 
     const it = item('eventstream', {
       transportHub: 'victim-hub',
       asaJobName: 'victim-job',
+      sharedObjectsCreated: ['hub:own-hub'],
       ...prov({ eventHub: 'own-hub' }, 'own-hub'), // receipt records NO asaJobName
     });
     const r = await teardownForItemDelete(it, 't');
@@ -330,8 +331,8 @@ describe('blocker 2: only the server-owned provisioning receipt is trusted', () 
 
   it('pipeline / index / notebook / activator top-level keys are ignored in the same way', async () => {
     // Receipts are shaped so the top-level key would win under the defect
-    // (pipeline: st before resourceId; index: st before sid('index')).
-    const pf = item('synapse-pipeline', { pipelineName: 'victim-p', ...prov({ backend: 'synapse' }, 'own-p') });
+    // (index: st before sid('index')).
+    const pf = item('synapse-pipeline', { pipelineName: 'victim-p', ...prov({ backend: 'synapse', pipelineName: 'own-p' }, 'own-p') });
     const ix = item('ai-search-index', { indexName: 'victim-ix', ...prov({ service: 's', index: 'own-ix' }) });
     const ac = item('activator', { rules: [{ azureRuleName: 'victim-rule' }], ...prov({ backend: 'azure-monitor' }, 'own-rule') });
     const reports = [await teardownForItemDelete(pf, 't'), await teardownForItemDelete(ix, 't'), await teardownForItemDelete(ac, 't')];

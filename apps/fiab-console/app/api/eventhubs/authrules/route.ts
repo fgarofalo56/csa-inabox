@@ -12,7 +12,8 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { NAMESPACE_ADMIN_ONLY } from '@/lib/api/messaging-entity-access';
+import { withTenantAdmin } from '@/lib/api/route-toolkit';
 import {
   eventhubsConfigGate, listNamespaceAuthRules, listEventHubAuthRules,
 } from '@/lib/azure/eventhubs-client';
@@ -31,9 +32,7 @@ function gate() {
   return null;
 }
 
-export async function GET(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withTenantAdmin(async (req: NextRequest) => {
   const g = gate(); if (g) return g;
   const eventHub = req.nextUrl.searchParams.get('eventHub')?.trim();
   try {
@@ -44,4 +43,4 @@ export async function GET(req: NextRequest) {
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
-}
+}, NAMESPACE_ADMIN_ONLY);

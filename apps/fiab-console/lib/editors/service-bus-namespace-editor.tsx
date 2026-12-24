@@ -137,7 +137,7 @@ export function ServiceBusNamespaceEditor({ item, id }: Props) {
     try {
       const r = await clientFetch('/api/items/service-bus-namespace');
       const j = await r.json();
-      if (!j.ok) { setGate({ error: j.error || 'not available', hint: j.hint }); setNs(null); setQueues([]); setTopics([]); return; }
+      if (!j.ok) { setGate({ error: j?.reason || j?.error || 'not available', hint: j.hint }); setNs(null); setQueues([]); setTopics([]); return; }
       setNs(j.namespace || null);
       setQueues(Array.isArray(j.queues) ? j.queues : []);
       setTopics(Array.isArray(j.topics) ? j.topics : []);
@@ -172,7 +172,7 @@ export function ServiceBusNamespaceEditor({ item, id }: Props) {
         method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload),
       });
       const j = await r.json();
-      if (!j.ok) { setMsg({ intent: 'error', text: j.error || 'create failed' }); return; }
+      if (!j.ok) { setMsg({ intent: 'error', text: j?.reason || j?.error || 'create failed' }); return; }
       setMsg({ intent: 'success', text: `Created ${kind} "${cName.trim()}".` });
       setCreateOpen(false);
       await load();
@@ -184,7 +184,7 @@ export function ServiceBusNamespaceEditor({ item, id }: Props) {
     try {
       const r = await clientFetch(`/api/items/service-bus-namespace?${k}=${encodeURIComponent(name)}`, { method: 'DELETE' });
       const j = await r.json();
-      if (!j.ok) { setMsg({ intent: 'error', text: j.error || 'delete failed' }); return; }
+      if (!j.ok) { setMsg({ intent: 'error', text: j?.reason || j?.error || 'delete failed' }); return; }
       setMsg({ intent: 'success', text: `Deleted ${k} "${name}".` });
       if (k === 'topic' && subsTopic === name) { setSubsTopic(null); setSubs(null); setRulesFor(null); setRules(null); }
       await load();
@@ -198,7 +198,7 @@ export function ServiceBusNamespaceEditor({ item, id }: Props) {
       const r = await clientFetch(`/api/items/service-bus-namespace?topic=${encodeURIComponent(topic)}&subscriptions=1`);
       const j = await r.json();
       setSubs(j.ok ? (j.subscriptions || []) : []);
-      if (!j.ok) setMsg({ intent: 'error', text: j.error || 'failed to list subscriptions' });
+      if (!j.ok) setMsg({ intent: 'error', text: j?.reason || j?.error || 'failed to list subscriptions' });
     } catch { setSubs([]); }
   }, []);
 
@@ -216,7 +216,7 @@ export function ServiceBusNamespaceEditor({ item, id }: Props) {
         }),
       });
       const j = await r.json();
-      if (!j.ok) { setMsg({ intent: 'error', text: j.error || 'create failed' }); return; }
+      if (!j.ok) { setMsg({ intent: 'error', text: j?.reason || j?.error || 'create failed' }); return; }
       setMsg({ intent: 'success', text: `Created subscription "${sName.trim()}".` });
       setCreateSubOpen(false); setSName('');
       await loadSubs(subsTopic);
@@ -229,7 +229,7 @@ export function ServiceBusNamespaceEditor({ item, id }: Props) {
     try {
       const r = await clientFetch(`/api/items/service-bus-namespace?topic=${encodeURIComponent(topic)}&subscription=${encodeURIComponent(name)}`, { method: 'DELETE' });
       const j = await r.json();
-      if (!j.ok) { setMsg({ intent: 'error', text: j.error || 'delete failed' }); return; }
+      if (!j.ok) { setMsg({ intent: 'error', text: j?.reason || j?.error || 'delete failed' }); return; }
       setMsg({ intent: 'success', text: `Deleted subscription "${name}".` });
       if (rulesFor?.topic === topic && rulesFor?.sub === name) { setRulesFor(null); setRules(null); }
       await loadSubs(topic);
@@ -244,7 +244,7 @@ export function ServiceBusNamespaceEditor({ item, id }: Props) {
       const r = await clientFetch(`/api/items/service-bus-namespace?topic=${encodeURIComponent(topic)}&subscription=${encodeURIComponent(sub)}&rules=1`);
       const j = await r.json();
       setRules(j.ok ? (j.rules || []) : []);
-      if (!j.ok) setMsg({ intent: 'error', text: j.error || 'failed to list rules' });
+      if (!j.ok) setMsg({ intent: 'error', text: j?.reason || j?.error || 'failed to list rules' });
     } catch { setRules([]); }
   }, []);
 
@@ -271,7 +271,7 @@ export function ServiceBusNamespaceEditor({ item, id }: Props) {
         method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload),
       });
       const j = await r.json();
-      if (!j.ok) { setMsg({ intent: 'error', text: j.error || 'create failed' }); return; }
+      if (!j.ok) { setMsg({ intent: 'error', text: j?.reason || j?.error || 'create failed' }); return; }
       setMsg({ intent: 'success', text: `Created rule "${rName.trim()}".` });
       setCreateRuleOpen(false);
       await loadRules(rulesFor.topic, rulesFor.sub);
@@ -284,7 +284,7 @@ export function ServiceBusNamespaceEditor({ item, id }: Props) {
     try {
       const r = await clientFetch(`/api/items/service-bus-namespace?topic=${encodeURIComponent(rulesFor.topic)}&subscription=${encodeURIComponent(rulesFor.sub)}&rule=${encodeURIComponent(name)}`, { method: 'DELETE' });
       const j = await r.json();
-      if (!j.ok) { setMsg({ intent: 'error', text: j.error || 'delete failed' }); return; }
+      if (!j.ok) { setMsg({ intent: 'error', text: j?.reason || j?.error || 'delete failed' }); return; }
       await loadRules(rulesFor.topic, rulesFor.sub);
     } catch (e: any) { setMsg({ intent: 'error', text: e?.message || String(e) }); }
   }, [rulesFor, loadRules]);
@@ -296,7 +296,7 @@ export function ServiceBusNamespaceEditor({ item, id }: Props) {
       const r = await clientFetch('/api/items/service-bus-namespace?authRules=1');
       const j = await r.json();
       setAuthRules(j.ok ? (j.authorizationRules || []) : []);
-      if (!j.ok) setMsg({ intent: 'error', text: j.error || 'failed to list policies' });
+      if (!j.ok) setMsg({ intent: 'error', text: j?.reason || j?.error || 'failed to list policies' });
     } catch { setAuthRules([]); }
   }, []);
 
@@ -311,7 +311,7 @@ export function ServiceBusNamespaceEditor({ item, id }: Props) {
         body: JSON.stringify({ action: 'create-auth-rule', name: aName.trim(), rights }),
       });
       const j = await r.json();
-      if (!j.ok) { setMsg({ intent: 'error', text: j.error || 'create failed' }); return; }
+      if (!j.ok) { setMsg({ intent: 'error', text: j?.reason || j?.error || 'create failed' }); return; }
       setMsg({ intent: 'success', text: `Created policy "${aName.trim()}".` });
       setCreateAuthOpen(false); setAName('');
       await loadAuthRules();
@@ -323,7 +323,7 @@ export function ServiceBusNamespaceEditor({ item, id }: Props) {
     try {
       const r = await clientFetch(`/api/items/service-bus-namespace?authRule=${encodeURIComponent(name)}`, { method: 'DELETE' });
       const j = await r.json();
-      if (!j.ok) { setMsg({ intent: 'error', text: j.error || 'delete failed' }); return; }
+      if (!j.ok) { setMsg({ intent: 'error', text: j?.reason || j?.error || 'delete failed' }); return; }
       if (keysFor === name) { setKeysFor(null); setKeys(null); }
       await loadAuthRules();
     } catch (e: any) { setMsg({ intent: 'error', text: e?.message || String(e) }); }
@@ -337,7 +337,7 @@ export function ServiceBusNamespaceEditor({ item, id }: Props) {
         body: JSON.stringify({ action: 'list-keys', rule }),
       });
       const j = await r.json();
-      if (!j.ok) { setMsg({ intent: 'error', text: j.error || 'failed to list keys' }); setKeysFor(null); return; }
+      if (!j.ok) { setMsg({ intent: 'error', text: j?.reason || j?.error || 'failed to list keys' }); setKeysFor(null); return; }
       setKeys(j.keys);
     } finally { setKeysBusy(false); }
   }, []);
@@ -350,7 +350,7 @@ export function ServiceBusNamespaceEditor({ item, id }: Props) {
         body: JSON.stringify({ action: 'regenerate-keys', rule, keyType }),
       });
       const j = await r.json();
-      if (!j.ok) { setMsg({ intent: 'error', text: j.error || 'regenerate failed' }); return; }
+      if (!j.ok) { setMsg({ intent: 'error', text: j?.reason || j?.error || 'regenerate failed' }); return; }
       setKeys(j.keys);
       setMsg({ intent: 'success', text: `Regenerated ${keyType === 'PrimaryKey' ? 'primary' : 'secondary'} key for "${rule}".` });
     } finally { setKeysBusy(false); }
@@ -363,7 +363,7 @@ export function ServiceBusNamespaceEditor({ item, id }: Props) {
       const r = await clientFetch('/api/items/service-bus-namespace?network=1');
       const j = await r.json();
       if (j.ok) { setNetwork(j.network || null); setPrivateEndpoints(Array.isArray(j.privateEndpoints) ? j.privateEndpoints : []); }
-      else setMsg({ intent: 'error', text: j.error || 'failed to load networking' });
+      else setMsg({ intent: 'error', text: j?.reason || j?.error || 'failed to load networking' });
     } catch (e: any) { setMsg({ intent: 'error', text: e?.message || String(e) }); }
     finally { setNetLoading(false); }
   }, []);

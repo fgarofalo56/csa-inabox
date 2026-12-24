@@ -187,7 +187,7 @@ export function IntegrationRuntimeManager({
       const r = await clientFetch(base);
       const j = await r.json().catch(() => ({}));
       if (r.status === 503 && j?.missing) { setGate({ missing: j.missing }); setRows([]); return; }
-      if (!r.ok || !j?.ok) { setLoadErr(j?.error || `HTTP ${r.status}`); setRows([]); return; }
+      if (!r.ok || !j?.ok) { setLoadErr(j?.reason || j?.error || `HTTP ${r.status}`); setRows([]); return; }
       setRows(Array.isArray(j.runtimes) ? j.runtimes : []);
     } catch (e: any) { setLoadErr(e?.message || String(e)); setRows([]); }
   }, [base]);
@@ -235,7 +235,7 @@ export function IntegrationRuntimeManager({
         body: JSON.stringify({ name: nm, properties: spec.properties }),
       }, 30000);
       const j = await r.json().catch(() => ({}));
-      if (!r.ok || !j?.ok) { setSubmitErr(j?.error || `HTTP ${r.status}`); return; }
+      if (!r.ok || !j?.ok) { setSubmitErr(j?.reason || j?.error || `HTTP ${r.status}`); return; }
       cancelWizard();
       await load();
       onSelect?.(nm);
@@ -255,7 +255,7 @@ export function IntegrationRuntimeManager({
             body: JSON.stringify({ name: irName, action }),
           }, 30000);
       const j = await r.json().catch(() => ({}));
-      if (!r.ok || !j?.ok) { setLoadErr(j?.error || `HTTP ${r.status}`); return; }
+      if (!r.ok || !j?.ok) { setLoadErr(j?.reason || j?.error || `HTTP ${r.status}`); return; }
       await load();
     } catch (e: any) { setLoadErr(e?.message || String(e)); }
     finally { setBusyName(null); }
@@ -269,7 +269,7 @@ export function IntegrationRuntimeManager({
         body: JSON.stringify({ name: irName, action: 'authKeys' }),
       }, 30000);
       const j = await r.json().catch(() => ({}));
-      if (!r.ok || !j?.ok) { setKeysErr(j?.error || `HTTP ${r.status}`); return; }
+      if (!r.ok || !j?.ok) { setKeysErr(j?.reason || j?.error || `HTTP ${r.status}`); return; }
       setKeys(j.authKeys || {});
     } catch (e: any) { setKeysErr(e?.message || String(e)); }
     finally { setKeysBusy(false); }

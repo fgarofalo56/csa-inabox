@@ -9,7 +9,8 @@
 import { NextResponse } from 'next/server';
 import { apimConfigGate, getSubscriptionKeys, ApimError } from '@/lib/azure/apim-client';
 import { apiHonestGateError } from '@/lib/api/gate-envelope';
-import { withSession } from '@/lib/api/route-toolkit';
+import { GATEWAY_ADMIN_ONLY } from '@/lib/api/apim-access';
+import { withTenantAdmin } from '@/lib/api/route-toolkit';
 import { scopeRoute } from '@/lib/api-gateway/registry/resolve-gateway';
 
 export const runtime = 'nodejs';
@@ -20,7 +21,7 @@ export const dynamic = 'force-dynamic';
 // `?gateway=<id>` retargets the handler at a registered gateway; absent = unchanged.
 // The handler stays inline under the export: durable-access-routes.test.ts reads the
 // credential-minting call from the exported method's own text.
-export const GET = scopeRoute(withSession<{ sid: string }>(async (_req, { params }) => {
+export const GET = scopeRoute(withTenantAdmin<{ sid: string }>(async (_req, { params }) => {
   const g = apimConfigGate();
   if (g) {
     return apiHonestGateError('svc-apim', {
@@ -35,4 +36,4 @@ export const GET = scopeRoute(withSession<{ sid: string }>(async (_req, { params
     const status = e instanceof ApimError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e), body: e?.body }, { status });
   }
-}));
+}, GATEWAY_ADMIN_ONLY));

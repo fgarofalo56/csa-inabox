@@ -27,7 +27,7 @@ import {
 } from '@/lib/azure/scheduler-store';
 import { gateFor, triggerRun } from '@/lib/scheduler/run-adapters';
 import { notifyFailure } from '@/lib/scheduler/notify';
-import { pipelineNotAllowed } from '@/lib/scheduler/schedule-access';
+import { runNotAllowed } from '@/lib/scheduler/schedule-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -62,7 +62,7 @@ export const POST = withSession<{ id: string }>(async (_req: NextRequest, { sess
     const startedAt = new Date().toISOString();
     const t0 = Date.now();
     const result = await triggerRun(schedule, session);
-    if (result.denied) return pipelineNotAllowed();
+    if (result.denied) return runNotAllowed(schedule);
     const finishedAt = new Date().toISOString();
 
     const run: RunDoc = {

@@ -40,6 +40,7 @@
  * infra-gate MessageBar.
  */
 
+import { clientFetch } from '@/lib/client-fetch';
 import { useCallback, useEffect, useMemo, useState, type ReactElement } from 'react';
 import {
   Button, Input, Field, Caption1, Dropdown, Option,
@@ -259,9 +260,9 @@ export function SynapseWorkspaceTree({
           },
         };
       }
-      const res = await fetch(route, {
+      const res = await clientFetch(route, {
         method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload),
-      });
+      }, 60_000);
       const body = await readJson(res);
       if (applyGate(body)) { setBusy(false); return; }
       if (!body.ok) { setCreateError(refusalText(body, res.status)); setBusy(false); return; }
@@ -283,7 +284,7 @@ export function SynapseWorkspaceTree({
   const del = useCallback(async (route: string, name: string) => {
     setBusy(true); setError(null);
     try {
-      const res = await fetch(`${route}?name=${encodeURIComponent(name)}`, { method: 'DELETE' });
+      const res = await clientFetch(`${route}?name=${encodeURIComponent(name)}`, { method: 'DELETE' }, 60_000);
       const body = await readJson(res);
       if (applyGate(body)) { setBusy(false); return; }
       if (!body.ok) { setError(refusalText(body, res.status)); setBusy(false); return; }
@@ -295,12 +296,12 @@ export function SynapseWorkspaceTree({
   const triggerLifecycle = useCallback(async (name: string, action: 'start' | 'stop') => {
     setBusy(true); setError(null);
     try {
-      const res = await fetch(TRG_ROUTE, {
+      const res = await clientFetch(TRG_ROUTE, {
         method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, action }),
-      });
+      }, 60_000);
       const body = await readJson(res);
       if (applyGate(body)) { setBusy(false); return; }
-      if (!body.ok) { setError(body.error || `${action} failed`); setBusy(false); return; }
+      if (!body.ok) { setError(body?.reason || body?.error || `${action} failed`); setBusy(false); return; }
       await loadAll();
     } catch (e: any) { setError(e?.message || String(e)); }
     finally { setBusy(false); }

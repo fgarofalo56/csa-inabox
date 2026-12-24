@@ -29,6 +29,7 @@ const executeMgmtCommand = vi.fn(async (..._a: any[]) => ({ columns: [], rows: [
 const listTables = vi.fn(async (..._a: any[]) => [] as Array<{ name: string }>);
 const liveHubs = new Set<string>();
 
+vi.mock('@/lib/azure/cosmos-client', () => ({ itemsContainer: async () => ({ items: { query: () => ({ fetchAll: async () => ({ resources: [] }) }) } }) }));
 vi.mock('@/lib/azure/eventhubs-client', () => ({
   eventhubsConfigGate: () => null,
   readEventHubsConfig: () => ({ namespace: 'ns', subscriptionId: 's', resourceGroup: 'rg' }),
@@ -147,15 +148,22 @@ describe('(b) known shared ADX databases are retained on a legacy receipt', () =
   });
 });
 
-describe('(c) dedicated receipts keep today\'s delete (positive controls)', () => {
+describe('(c) dedicated receipts: what the item created is deleted', () => {
+  const CREATED = { sharedObjectsCreated: ['hub:es-my-stream'] };
   it('{shared:false, eventHub:es-my-stream} -> deleteEventHub once, no consumer-group deletes', async () => {
-    await cascade(mk('eventstream', prov({ shared: false, eventHub: 'es-my-stream' })));
+    await cascade(mk('eventstream', { ...CREATED, ...prov({ shared: false, eventHub: 'es-my-stream' }) }));
     expect(deleteEventHub.mock.calls).toEqual([['es-my-stream']]);
     expect(deleteConsumerGroup).not.toHaveBeenCalled();
   });
   it('legacy {eventHub:es-my-stream} (no shared key) -> deleteEventHub once', async () => {
-    await cascade(mk('eventstream', prov({ eventHub: 'es-my-stream' })));
+    await cascade(mk('eventstream', { ...CREATED, ...prov({ eventHub: 'es-my-stream' }) }));
     expect(deleteEventHub.mock.calls).toEqual([['es-my-stream']]);
+  });
+  it('a hub in the receipt that the item does not record creating is retained, and says so', async () => {
+    // Breaking input: delete on the receipt alone.
+    const o = await cascade(mk('eventstream', prov({ shared: false, eventHub: 'es-my-stream' })));
+    expect(deleteEventHub).not.toHaveBeenCalled();
+    expect(rows(o, 'event-hub').map((r) => r.result)).toEqual(['skipped']);
   });
   it('{shared:false, database:orders_db} -> deleteKustoDatabase once, no table drops', async () => {
     await cascade(mk('kql-database', prov({ shared: false, database: 'orders_db' })));

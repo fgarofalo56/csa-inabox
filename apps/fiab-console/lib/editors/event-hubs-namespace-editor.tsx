@@ -74,7 +74,7 @@ export function EventHubsNamespaceEditor({ item, id }: Props) {
     try {
       const r = await clientFetch('/api/items/event-hubs-namespace');
       const j = await r.json();
-      if (!j.ok) { setGate({ error: j.error || 'not available', hint: j.hint, missing: j.missing }); setNs(null); setHubs([]); return; }
+      if (!j.ok) { setGate({ error: j?.reason || j?.error || 'not available', hint: j.hint, missing: j.missing }); setNs(null); setHubs([]); return; }
       setNs(j.namespace || null);
       setHubs(Array.isArray(j.hubs) ? j.hubs : []);
     } catch (e: any) { setGate({ error: e?.message || String(e) }); }
@@ -101,7 +101,7 @@ export function EventHubsNamespaceEditor({ item, id }: Props) {
         body: JSON.stringify({ action: 'create-hub', name: cName.trim(), partitionCount: Number(cParts) || 4, messageRetentionInDays: Number(cRetention) || 1 }),
       });
       const j = await r.json();
-      if (!j.ok) { setMsg({ intent: 'error', text: j.error || 'create failed' }); return; }
+      if (!j.ok) { setMsg({ intent: 'error', text: j?.reason || j?.error || 'create failed' }); return; }
       setMsg({ intent: 'success', text: `Created event hub "${cName.trim()}".` });
       setCreateOpen(false); setCName('');
       await load();
@@ -113,7 +113,7 @@ export function EventHubsNamespaceEditor({ item, id }: Props) {
     try {
       const r = await clientFetch(`/api/items/event-hubs-namespace?hub=${encodeURIComponent(name)}`, { method: 'DELETE' });
       const j = await r.json();
-      if (!j.ok) { setMsg({ intent: 'error', text: j.error || 'delete failed' }); return; }
+      if (!j.ok) { setMsg({ intent: 'error', text: j?.reason || j?.error || 'delete failed' }); return; }
       setMsg({ intent: 'success', text: `Deleted "${name}".` });
       if (cgHub === name) { setCgHub(null); setCgs(null); }
       await load();
@@ -129,7 +129,7 @@ export function EventHubsNamespaceEditor({ item, id }: Props) {
         body: JSON.stringify({ action: 'create-consumer-group', hub: cgHub, name: cgName.trim() }),
       });
       const j = await r.json();
-      if (!j.ok) { setMsg({ intent: 'error', text: j.error || 'create failed' }); return; }
+      if (!j.ok) { setMsg({ intent: 'error', text: j?.reason || j?.error || 'create failed' }); return; }
       setCgName('');
       await loadCgs(cgHub);
     } finally { setCgBusy(false); }

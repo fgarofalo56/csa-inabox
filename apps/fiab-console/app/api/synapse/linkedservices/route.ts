@@ -12,11 +12,12 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { deleteSynapseObject, denySynapseObject, saveSynapseObject } from '@/lib/api/synapse-access';
 import {
   synapseConfigGate, listLinkedServices, upsertLinkedService, deleteLinkedService,
   type SynapseLinkedService,
 } from '@/lib/azure/synapse-artifacts-client';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -34,9 +35,7 @@ function gate() {
   return null;
 }
 
-export async function GET() {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(async (_req, { session }) => {
   const g = gate(); if (g) return g;
   try {
     const linkedServices = (await listLinkedServices()).map((l) => ({ name: l.name, type: l.properties?.type }));
@@ -44,11 +43,9 @@ export async function GET() {
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
-}
+});
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withSession(async (req: NextRequest, { session }) => {
   const g = gate(); if (g) return g;
   const body = await req.json().catch(() => ({}));
   const name: string = typeof body?.name === 'string' ? body.name.trim() : '';
@@ -59,23 +56,24 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: false, error: 'properties.type is required' }, { status: 400 });
   }
   try {
-    const saved = await upsertLinkedService(name, { name, properties });
+    const r = await saveSynapseObject(req, session, 'linkedservice', name, properties, () => upsertLinkedService(name, { name, properties }));
+    if ('denied' in r) return r.denied;
+    const { saved } = r;
     return NextResponse.json({ ok: true, linkedService: { name: saved.name, type: saved.properties?.type } });
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
-}
+});
 
-export async function DELETE(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const DELETE = withSession(async (req: NextRequest, { session }) => {
   const g = gate(); if (g) return g;
   const name = req.nextUrl.searchParams.get('name')?.trim();
   if (!name) return NextResponse.json({ ok: false, error: 'name query param is required' }, { status: 400 });
+  const denied = await denySynapseObject(session, 'linkedservice', name); if (denied) return denied;
   try {
-    await deleteLinkedService(name);
+    await deleteSynapseObject('linkedservice', name, () => deleteLinkedService(name));
     return NextResponse.json({ ok: true });
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
-}
+});

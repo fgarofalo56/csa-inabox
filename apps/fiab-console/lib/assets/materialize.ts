@@ -33,6 +33,8 @@ import {
   resolveTransformBackend, validateTransformProject, type TransformProject,
 } from '@/lib/transform/transform-project-model';
 import { runPipeline, synapseConfigGate } from '@/lib/azure/synapse-dev-client';
+import { denySynapseObject } from '@/lib/api/synapse-access';
+import { mayRunTaggedJob } from '@/app/api/items/databricks-job/_lib/job-scope';
 import { runJob, databricksConfigGate } from '@/lib/azure/databricks-client';
 import type { SessionPayload } from '@/lib/auth/session';
 import type { AssetMaterializerBinding } from '@/lib/azure/asset-registry-model';
@@ -72,9 +74,9 @@ export async function materializeAsset(
     case 'dbt':
       return materializeTransform(session, binding, opts);
     case 'synapse-pipeline':
-      return materializeSynapsePipeline(binding, opts);
+      return materializeSynapsePipeline(session, binding, opts);
     case 'databricks-job':
-      return materializeDatabricksJob(binding, opts);
+      return materializeDatabricksJob(session, binding, opts);
     case 'activation-sync':
       return materializeActivationSync(session, binding, opts);
     default:
@@ -138,6 +140,7 @@ async function materializeTransform(
 }
 
 async function materializeSynapsePipeline(
+  session: SessionPayload,
   binding: AssetMaterializerBinding,
   opts: { assetKey: string; dryRun?: boolean },
 ): Promise<MaterializeResult> {
@@ -159,6 +162,14 @@ async function materializeSynapsePipeline(
       detail: 'A Synapse pipeline has no no-write preview — use the pipeline editor\'s Debug run for a dry pass. Materialize triggers the real run.',
     };
   }
+  // As the pipeline run route: an item the caller can edit owns the pipeline.
+  if (await denySynapseObject(session, 'pipeline', binding.pipelineName)) {
+    return gate(
+      'synapse-pipeline',
+      'materializer.pipelineName',
+      `The bound pipeline "${binding.pipelineName}" does not belong to an item you can edit. Bind a pipeline of your own, or ask a tenant admin to bind this one to your pipeline item.`,
+    );
+  }
   const run = await runPipeline(binding.pipelineName, {});
   return {
     ok: true,
@@ -169,6 +180,7 @@ async function materializeSynapsePipeline(
 }
 
 async function materializeDatabricksJob(
+  session: SessionPayload,
   binding: AssetMaterializerBinding,
   opts: { assetKey: string; dryRun?: boolean },
 ): Promise<MaterializeResult> {
@@ -189,6 +201,14 @@ async function materializeDatabricksJob(
       engine: 'databricks-job',
       detail: 'A Databricks job has no no-write preview. Materialize triggers the real run-now.',
     };
+  }
+  // As the job run route: the item named in the job's owner tag decides.
+  if (!(await mayRunTaggedJob(session, binding.jobId))) {
+    return gate(
+      'databricks-job',
+      'materializer.jobId',
+      `Databricks job ${binding.jobId} does not belong to a job item you can edit. Bind the job of your own item (save that item once if its job has no owner tag yet), or ask a tenant admin to materialize this asset.`,
+    );
   }
   const run = await runJob(binding.jobId, {
     // Idempotency token bounds a retry storm at the Databricks side too: the

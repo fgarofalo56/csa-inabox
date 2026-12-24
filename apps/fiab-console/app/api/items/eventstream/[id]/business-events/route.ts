@@ -33,8 +33,8 @@
  */
 
 import { NextRequest } from 'next/server';
-import { getSession } from '@/lib/auth/session';
-import { apiOk, apiError, apiUnauthorized, apiServerError } from '@/lib/api/respond';
+import { apiOk, apiError, apiServerError } from '@/lib/api/respond';
+import { denyItemHub } from '@/lib/api/messaging-entity-access';
 import { loadKustoItem, KustoError } from '@/lib/azure/kusto-client';
 import {
   listEventTypes,
@@ -50,6 +50,7 @@ import {
 } from '@/lib/azure/business-events-store';
 import { sendEvents, EventHubsDataError } from '@/lib/azure/eventhubs-data-client';
 import { eventhubsConfigGate } from '@/lib/azure/eventhubs-client';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -63,6 +64,9 @@ const EVENTHUB_GATE_HINT =
 const COSMOS_GATE_HINT =
   'Set LOOM_COSMOS_ENDPOINT so Loom can reach the business-event-type registry. ' +
   'Grant the Console UAMI "Cosmos DB Built-in Data Contributor" at account scope.';
+
+/** The hub this deployment sets aside for business events. */
+const DEFAULT_HUB = () => (process.env.LOOM_EVENTHUB_DEFAULT_HUB || 'loom-eventstream').trim();
 
 /**
  * Resolve the backing Event Hub entity for publishing. Priority:
@@ -78,7 +82,7 @@ function resolveHub(eventType: BusinessEventType, itemState: Record<string, unkn
     (itemState?.ehName as string | undefined) ||
     (itemState?.eventHubName as string | undefined);
   if (stateHub && stateHub.trim()) return stateHub.trim();
-  return (process.env.LOOM_EVENTHUB_DEFAULT_HUB || 'loom-eventstream').trim();
+  return DEFAULT_HUB();
 }
 
 /** Sanitize one field spec from untrusted input. */
@@ -99,9 +103,7 @@ function cleanField(raw: unknown): BusinessEventField | null {
   };
 }
 
-export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return apiUnauthorized();
+export const GET = withSession<{ id: string }>(async (_req: NextRequest, { session, params }) => {
 
   const cosmosGate = businessEventsConfigGate();
   if (cosmosGate) {
@@ -113,7 +115,7 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string
   }
 
   try {
-    const id = (await ctx.params).id;
+    const id = params.id;
     let eventHub: string | null = null;
     try {
       const item = await loadKustoItem(id, 'eventstream', session.claims.oid);
@@ -137,11 +139,9 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string
     if (status !== 500) return apiError(e?.message || String(e), status);
     return apiServerError(e, 'Failed to load eventstream business events');
   }
-}
+});
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return apiUnauthorized();
+export const POST = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
 
   const body = await req.json().catch(() => ({}));
   const action = typeof body?.action === 'string' ? body.action : '';
@@ -252,7 +252,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     const partitionKey = typeof body?.partitionKey === 'string' ? body.partitionKey.trim() || undefined : undefined;
 
     try {
-      const id = (await ctx.params).id;
+      const id = params.id;
 
       // 1. Load the registered governed event type.
       const et = await getEventType(typeId);
@@ -271,13 +271,11 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       }
 
       // 3. Resolve backing Event Hub entity.
-      let eventHub: string;
-      try {
-        const item = await loadKustoItem(id, 'eventstream', session.claims.oid);
-        eventHub = resolveHub(et, (item?.state as Record<string, unknown>) ?? {});
-      } catch {
-        // Fallback: resolve without item state.
-        eventHub = resolveHub(et, {});
+      const item = await loadKustoItem(id, 'eventstream', session.claims.oid);
+      if (!item) return apiError('not found', 404);
+      const eventHub = resolveHub(et, (item.state as Record<string, unknown>) ?? {});
+      if (eventHub !== DEFAULT_HUB()) {
+        const denied = await denyItemHub(session, item, eventHub, 'write'); if (denied) return denied;
       }
 
       // 4. Build a CloudEvents 1.0 envelope.
@@ -316,4 +314,4 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   }
 
   return apiError(`unknown action "${action}"`, 400);
-}
+});

@@ -5,9 +5,10 @@
  *                                    job delete (when previously materialised).
  */
 
-import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { NextResponse } from 'next/server';
+import { withSession } from '@/lib/api/route-toolkit';
 import { deleteJob } from '@/lib/azure/databricks-client';
+import { ownDbtJobId } from '@/lib/dbt/dbt-runner';
 import {
   deleteOwnedItem, jerr, loadOwnedItem, updateOwnedItem,
 } from '../../_lib/item-crud';
@@ -18,45 +19,39 @@ export const dynamic = 'force-dynamic';
 
 const ITEM_TYPE = 'dbt-job';
 
-export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return jerr('unauthenticated', 401);
+export const GET = withSession(async (_req, { session, params }) => {
   try {
-    const item = await loadOwnedItem((await ctx.params).id, ITEM_TYPE, session.claims.oid);
+    const item = await loadOwnedItem(params.id, ITEM_TYPE, session.claims.oid);
     if (!item) return jerr('not found', 404);
     return NextResponse.json({ ok: true, item });
   } catch (e: any) {
     return apiServerError(e);
   }
-}
+});
 
-export async function PUT(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return jerr('unauthenticated', 401);
+export const PUT = withSession(async (req, { session, params }) => {
   const body = await req.json().catch(() => ({}));
   try {
-    const updated = await updateOwnedItem((await ctx.params).id, ITEM_TYPE, session.claims.oid, body);
+    const updated = await updateOwnedItem(params.id, ITEM_TYPE, session.claims.oid, body);
     if (!updated) return jerr('not found', 404);
     return NextResponse.json({ ok: true, item: updated });
   } catch (e: any) {
     return apiServerError(e);
   }
-}
+});
 
-export async function DELETE(_req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return jerr('unauthenticated', 401);
+export const DELETE = withSession(async (_req, { session, params }) => {
   try {
-    const current = await loadOwnedItem((await ctx.params).id, ITEM_TYPE, session.claims.oid);
+    const current = await loadOwnedItem(params.id, ITEM_TYPE, session.claims.oid);
     if (!current) return jerr('not found', 404);
-    const jobId = (current.state as any)?.databricksJobId;
-    const ok = await deleteOwnedItem((await ctx.params).id, ITEM_TYPE, session.claims.oid);
+    const ok = await deleteOwnedItem(params.id, ITEM_TYPE, session.claims.oid);
     if (!ok) return jerr('not found', 404);
-    if (typeof jobId === 'number') {
-      try { await deleteJob(jobId); } catch { /* ignore — job may already be gone */ }
-    }
+    try {
+      const jobId = await ownDbtJobId(params.id, (current.state as any)?.databricksJobId);
+      if (jobId) await deleteJob(jobId);
+    } catch { /* ignore — job may already be gone */ }
     return NextResponse.json({ ok: true });
   } catch (e: any) {
     return apiServerError(e);
   }
-}
+});

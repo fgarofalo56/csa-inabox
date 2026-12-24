@@ -33,7 +33,7 @@ import { resolveSparkPoolOrThrow } from './spark-pool-resolver';
 import {
   uploadFile, listPaths, downloadFile, resolveAbfssRoot, type PathEntry,
 } from './adls-client';
-import { eventhubsConfigGate, createEventHub } from './eventhubs-client';
+import { ensureEventHub, eventhubsConfigGate, readEventHubsConfig } from './eventhubs-client';
 import { readEventHubsDataConfig, sendEvents, type SendEvent } from './eventhubs-data-client';
 import { trimEdges } from '@/lib/util/trim';
 
@@ -234,8 +234,8 @@ export async function provisionMirrorCdf(args: {
 
   const fqdn = readEventHubsDataConfig().fullyQualifiedNamespace;
 
-  // 1) Ensure the sink Event Hub (idempotent PUT) — this IS the ingest endpoint.
-  await createEventHub({ name: hub, partitionCount: 4, messageRetentionInDays: 1 });
+  // 1) Get or create the sink Event Hub — this IS the ingest endpoint.
+  await ensureEventHub(readEventHubsConfig(), { name: hub, partitionCount: 4, messageRetentionInDays: 1 });
 
   // 2) Upload the CDF-reader script (idempotent) + submit the Spark batch.
   await uploadFile(BRONZE, CDF_SCRIPT_PATH, Buffer.from(CDF_READER_SCRIPT, 'utf-8'), 'text/x-python');

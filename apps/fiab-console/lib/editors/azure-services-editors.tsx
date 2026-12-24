@@ -1,6 +1,7 @@
 'use client';
 
 import { clientFetch } from '@/lib/client-fetch';
+import { refusalText } from '@/lib/util/admin-refusal';
 /**
  * Native Azure-service editors — Synapse, Databricks, ADF, U-SQL.
  *
@@ -251,7 +252,7 @@ export function SynapseSparkPoolEditor({ item, id }: { item: FabricItemType; id:
         }),
       });
       const j = await r.json();
-      if (!j.ok) throw new Error(j.error || 'submit failed');
+      if (!j.ok) throw new Error(refusalText(j, r.status));
       await loadBatches(selected);
       setTab('runs');
     } catch (e: any) { setError(e?.message || String(e)); }
