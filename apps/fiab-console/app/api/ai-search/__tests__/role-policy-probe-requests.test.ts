@@ -78,6 +78,7 @@ interface ProbeRequest {
 const probe: {
   ACCESS_REQUESTS: ProbeRequest[];
   FAMILY_CONTROLS: ProbeRequest[];
+  RESOURCE_ROUTES: string[];
   DOMAIN_REQUESTS: ProbeRequest[];
   accessPath: (q: ProbeRequest, name: string) => string;
 } = await import(/* @vite-ignore */ pathToFileURL(
@@ -166,7 +167,8 @@ describe('the admin family controls', () => {
     'POST items/cosmos-gremlin-graph/[id]/query': [],
   };
 
-  it.each(table(probe.FAMILY_CONTROLS))('%s gets past the role check on a read', async (name, q) => {
+  // The controls of the resource routes run in app/api/adf/__tests__.
+  it.each(table(probe.FAMILY_CONTROLS.filter((q) => !probe.RESOURCE_ROUTES.includes(q.route))))('%s gets past the role check on a read', async (name, q) => {
     const r = await invoke(q);
     expect([401, 403]).not.toContain(r.status);
     expect(h.calls).toEqual(CONTROL_REACHES[name]);
