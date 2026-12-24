@@ -25,6 +25,32 @@ This file is maintained automatically by
 [Conventional Commits](https://www.conventionalcommits.org/). See
 [RELEASE.md](RELEASE.md) for the release process.
 
+## [0.129.0](https://github.com/fgarofalo56/csa-inabox/compare/csa-inabox-v0.128.0...csa-inabox-v0.129.0) (2026-12-24)
+
+
+### Features
+
+* **console:** apply an endpoint policy to Databricks, storage, Kusto and activation targets ([#5977](https://github.com/fgarofalo56/csa-inabox/issues/5977)) ([95cdb32](https://github.com/fgarofalo56/csa-inabox/commit/95cdb32c71a8fcb35c2c87011cf0f44e83ea8b06))
+
+
+### Bug Fixes
+
+* **ci:** release the ACR build pool when it passed a queued run over ([#5980](https://github.com/fgarofalo56/csa-inabox/issues/5980)) ([0424138](https://github.com/fgarofalo56/csa-inabox/commit/04241387b54e0336c30633c944ad429798b1e7ac))
+* **console:** apply the access policy to Azure Resource Manager requests ([#5974](https://github.com/fgarofalo56/csa-inabox/issues/5974)) ([5259995](https://github.com/fgarofalo56/csa-inabox/commit/52599953b43b587177eaab9c5ba34dc566fef71f))
+* **console:** apply the access policy to messaging, gateway and Synapse routes ([#5984](https://github.com/fgarofalo56/csa-inabox/issues/5984)) ([079f8d8](https://github.com/fgarofalo56/csa-inabox/commit/079f8d86f07acdae4a45b68bf2c9d5ec4d921e03))
+* **console:** count each deployed Azure resource once on the capacity page ([#5976](https://github.com/fgarofalo56/csa-inabox/issues/5976)) ([50fefec](https://github.com/fgarofalo56/csa-inabox/commit/50fefece5b8fed48c82e007c2afbf457661d82da))
+* **console:** name the open item in Copilot requests ([#5988](https://github.com/fgarofalo56/csa-inabox/issues/5988)) ([6ea74d2](https://github.com/fgarofalo56/csa-inabox/commit/6ea74d222ad9ada00a113e9d87241533825366f1))
+* **console:** show the live state of paused services ([#5972](https://github.com/fgarofalo56/csa-inabox/issues/5972)) ([fe098af](https://github.com/fgarofalo56/csa-inabox/commit/fe098af6d4f792847cc2bcac978e2db1a1774b37))
+* **ops:** list the first 50 purge candidates without breaking the pipe ([#5979](https://github.com/fgarofalo56/csa-inabox/issues/5979)) ([827be0c](https://github.com/fgarofalo56/csa-inabox/commit/827be0c24fa44e6d8e8ae6e57af41070fcc20371))
+* **ops:** run the UAT purge without pip and report leftover backends ([#5975](https://github.com/fgarofalo56/csa-inabox/issues/5975)) ([ac88eeb](https://github.com/fgarofalo56/csa-inabox/commit/ac88eeb305f88801cc1f7a382a74fb1bd47dab01))
+
+
+### Continuous Integration
+
+* extend the role-policy probe to the PostgreSQL routes ([#5971](https://github.com/fgarofalo56/csa-inabox/issues/5971)) ([8525bd0](https://github.com/fgarofalo56/csa-inabox/commit/8525bd078f09f086ea68350d8c2fb1d773342ced))
+* **probe:** measure the Azure resource, storage and Kusto access rules ([#5985](https://github.com/fgarofalo56/csa-inabox/issues/5985)) ([6a4e0f6](https://github.com/fgarofalo56/csa-inabox/commit/6a4e0f6f322d8c2eb3677ee6bd9f7a6fa52b644e))
+* **probe:** measure the messaging, gateway and Synapse access rules ([#5987](https://github.com/fgarofalo56/csa-inabox/issues/5987)) ([06d935e](https://github.com/fgarofalo56/csa-inabox/commit/06d935e53deff2aa16105b95dd923f81666760bb))
+
 ## [0.128.0](https://github.com/fgarofalo56/csa-inabox/compare/csa-inabox-v0.127.1...csa-inabox-v0.128.0) (2026-12-23)
 
 
