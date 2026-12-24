@@ -99,7 +99,7 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
       return NextResponse.json({ ok: false, error: `rule '${triggerId}' has no query to run` }, { status: 400 });
     }
     try {
-      const out = await triggerMonitorActivatorRule(rule, { workspaceId: item.workspaceId });
+      const out = await triggerMonitorActivatorRule(rule, item);
       return NextResponse.json({ ok: true, ...out });
     } catch (e: any) {
       return kustoGate(e) || monitorGate(e, monitorGateBodies) || NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });

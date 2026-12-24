@@ -212,7 +212,7 @@ export async function duckdbCapabilities(): Promise<Record<string, unknown>> {
  */
 export async function runSqlLabQuery(
   sql: string,
-  opts: { maxRows?: number; tenantId: string } ,
+  opts: { maxRows?: number; tenantId: string },
 ): Promise<SqlLabResult> {
   const started = Date.now();
   const maxRows = Math.max(1, Math.min(opts.maxRows ?? 5_000, 200_000));
@@ -267,9 +267,20 @@ export interface LakeSource {
   limit?: number;
 }
 
+/**
+ * Scan the Delta table at `uri`, whose literal the caller has made safe. Every
+ * file that is read has a path under the table's folder, or the statement fails.
+ */
+export function confinedDeltaScan(uri: string): string {
+  const file = '__loom_source_file';
+  return `(SELECT * EXCLUDE (${file}) FROM delta_scan('${uri}', filename='${file}') WHERE CASE `
+    + `WHEN starts_with(${file}, '${uri}/') AND NOT regexp_matches(${file}, '/([.]|%2e){1,2}/', 'i') THEN true `
+    + "ELSE error('This Delta table has an entry that is not a file inside its folder, so Loom did not read it.') END)";
+}
+
 /** DuckDB reader per format. Delta/Iceberg read the TABLE, not the files. */
 const READER: Record<LakeSourceFormat, (uri: string) => string> = {
-  delta: (uri) => `delta_scan('${uri}')`,
+  delta: confinedDeltaScan,
   iceberg: (uri) => `iceberg_scan('${uri}')`,
   parquet: (uri) => `read_parquet('${uri}')`,
   csv: (uri) => `read_csv_auto('${uri}')`,
@@ -294,6 +305,25 @@ export function inferLakeFormat(path: string): LakeSourceFormat {
  * outright, so the literal can never break out of the string.
  */
 export function buildLakeScanSql(account: string, source: LakeSource): string {
+  const { container, path, format, limit } = checkedSource(account, source);
+  // dfsSuffix(): the DFS host differs per sovereign cloud (Gov is
+  // .dfs.core.usgovcloudapi.net) — a hardcoded Commercial host silently breaks Gov.
+  const uri = `abfss://${container}@${account}.${dfsSuffix()}/${path}`;
+  return `SELECT * FROM ${READER[format](uri)} LIMIT ${limit}`;
+}
+
+/** The same scan for Synapse Serverless, which answers when the DuckDB tier is not deployed. */
+export function buildServerlessScanSql(account: string, source: LakeSource): string {
+  const { container, path, format, limit } = checkedSource(account, source);
+  if (format === 'iceberg') {
+    throw new DuckDbError('Synapse Serverless does not read Iceberg tables. Deploy the loom-duckdb tier (LOOM_DUCKDB_URL) to read one here.', 400, 'invalid_source');
+  }
+  const options = format === 'csv' ? "FORMAT = 'CSV', PARSER_VERSION = '2.0', HEADER_ROW = TRUE" : `FORMAT = '${format.toUpperCase()}'`;
+  return `SELECT TOP ${limit} * FROM OPENROWSET(BULK 'https://${account}.${dfsSuffix()}/${container}/${path}', ${options}) AS r`;
+}
+
+/** The checked parts of a lake source. */
+function checkedSource(account: string, source: LakeSource): Required<LakeSource> {
   const container = String(source.container || '').trim();
   const path = String(source.path || '').trim().replace(/^\/+/, '');
   if (!/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(container)) {
@@ -314,11 +344,11 @@ export function buildLakeScanSql(account: string, source: LakeSource): string {
     );
   }
   const format = source.format || inferLakeFormat(path);
-  // dfsSuffix(): the DFS host differs per sovereign cloud (Gov is
-  // .dfs.core.usgovcloudapi.net) — a hardcoded Commercial host silently breaks Gov.
-  const uri = `abfss://${container}@${account}.${dfsSuffix()}/${path}`;
+  if (!Object.hasOwn(READER, format)) {
+    throw new DuckDbError('format is delta, parquet, csv or iceberg.', 400, 'invalid_source');
+  }
   const limit = Math.max(1, Math.min(Math.floor(source.limit ?? 100_000), 200_000));
-  return `SELECT * FROM ${READER[format](uri)} LIMIT ${limit}`;
+  return { container, path, format, limit };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

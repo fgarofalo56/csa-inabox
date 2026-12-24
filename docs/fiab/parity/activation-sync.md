@@ -46,9 +46,25 @@ Zero ❌.
 | Full read | DuckDB `delta_scan` over the source Delta table. |
 | Incremental read | Delta `_delta_log` CDF plan (`cdf-planner`) → DuckDB `read_parquet` of the change files. |
 | Dataverse write | `PATCH`/`DELETE` `…/api/data/v9.2/<set>(<key>='v')` (idempotent upsert). |
-| Webhook / Event Grid / Service Bus | HTTPS POST / CloudEvents publish / SB data-plane send (UAMI Entra auth, keyless). |
+| Webhook / Event Grid / Service Bus | HTTPS POST / CloudEvents publish / SB data-plane send (UAMI Entra auth, keyless). See [Where a sync may read and send](#where-a-sync-may-read-and-send). |
 | Trigger bind | `saveAssetPolicy` (asset sidecar, `mode:auto` + activation-sync materializer). |
 | Alert | `lib/azure/alert-dispatch.dispatchAlert`. |
+
+## Where a sync may read and send
+
+Source: someone who can open the lakehouse that holds the table saves the sync or binds its trigger (a tenant admin can use any path on the deployment's accounts). Loom records that person with the source, destination, field mapping and key column they saved. Changing any of those needs the editor's own access to the source, and records that editor. A run whose configuration has no record does not start, and says to open the sync and save it.
+
+Each run then checks access again: for the person who presses Run, or for the recorded person when a data change starts it. The column picker checks the person who uses it. Every data file that the table's Delta log or checkpoint names must be inside the table's folder, or the read fails. The recorded person needs a role on the lakehouse or its workspace; a tenant-admin role or an item share held only through a group does not count there.
+
+Destination: Loom requests a token for a confirmed resource only.
+
+| Destination | Confirmed by |
+|---|---|
+| Service Bus | `LOOM_SERVICEBUS_NAMESPACE`, or a `Microsoft.ServiceBus/namespaces` resource in the admin or data landing zone subscription (or `LOOM_SERVICEBUS_SUB`) |
+| Event Grid | `LOOM_EVENTGRID_TOPIC_ENDPOINT`, or a topic or domain in the same subscriptions (or `LOOM_EVENTGRID_SUB`) |
+| Dataverse | the organization address that the Power Platform admin API returns for the selected environment |
+
+A webhook receives no token.
 
 ## No-Fabric-dependency
 

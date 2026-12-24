@@ -9,7 +9,7 @@
  *     - registrations: the persisted Databricks workspace registrations
  *       (Cosmos), with UC-attach + Purview source/scan status badges
  *
- * POST /api/catalog/metastores
+ * POST /api/catalog/metastores  (tenant admin)
  *   Body: {
  *     source: 'unity-catalog', hostname,
  *     workspaceNumericId?, metastoreId?, defaultCatalog?,
@@ -17,6 +17,9 @@
  *     purviewCollection?, scan?: { httpPath, credentialName, integrationRuntimeName? }
  *   }
  *   Orchestrates a REAL, PERSISTENT registration:
+ *     0. The caller is a tenant admin and the host is an Azure Databricks
+ *        workspace host in this cloud. The row records the admin, and only a
+ *        row with that record is federated (`metastore-registrations.ts`).
  *     1. Probe the workspace's UC catalogs (no account-admin needed).
  *     2. Persist the registration to Cosmos (this alone makes it survive reloads).
  *     3. If metastoreId given + account API configured → attach the workspace to
@@ -51,6 +54,12 @@ import {
   PurviewNotConfiguredError, PurviewError,
 } from '@/lib/azure/purview-client';
 import { withSession } from '@/lib/api/route-toolkit';
+import { ownStoreResponse } from '@/lib/api/loom-own-store-response';
+import { requireTenantAdmin } from '@/lib/auth/feature-gate';
+import { tenantScopeId } from '@/lib/auth/session';
+import { admitDatabricksHost } from '@/lib/azure/endpoint-host-policy';
+import { isAdminRegistration, metastoreAdminRecord } from '@/lib/azure/metastore-registrations';
+import { METASTORE_REGISTER_ADMIN_ONLY } from '@/lib/util/admin-only-copy';
 import { logSafe } from '@/lib/util/log-safe';
 
 /** Detect the "calling identity is not a Databricks account admin" 403 that
@@ -80,26 +89,30 @@ const ACCOUNT_ADMIN_GATE = {
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-function normalizeHost(h: string): string {
-  return String(h).replace(/^https?:\/\//, '').replace(/\/$/, '');
-}
-
 /**
- * Best-effort read of every persisted registration for a tenant. Returns
+ * Best-effort read of the registrations a caller sees: the tenant's rows, plus
+ * rows kept under the caller's own id by an earlier version. Each row says
+ * whether it is in use (`adminRegistered`); one that is not needs a tenant admin
+ * to register the workspace again. Returns
  * `null` (NOT an empty list) when the Cosmos read fails so the caller can
  * surface an honest degraded envelope instead of silently rendering an empty
  * registrations list during an outage (no-vaporware.md).
  */
-async function listRegistrations(tenantId: string): Promise<MetastoreRegistration[] | null> {
+async function listRegistrations(
+  tenantId: string,
+  oid: string,
+): Promise<Array<MetastoreRegistration & { adminRegistered: boolean }> | null> {
   try {
     const c = await metastoreRegistrationsContainer();
     const { resources } = await c.items
       .query<MetastoreRegistration>({
-        query: 'SELECT * FROM c WHERE c.tenantId = @t',
-        parameters: [{ name: '@t', value: tenantId }],
+        query: 'SELECT * FROM c WHERE c.tenantId = @t OR c.tenantId = @o',
+        parameters: [{ name: '@t', value: tenantId }, { name: '@o', value: oid }],
       })
       .fetchAll();
-    return resources;
+    const rows = resources.map((r) => ({ ...r, adminRegistered: isAdminRegistration(r, tenantId) }));
+    const inUse = new Set(rows.filter((r) => r.adminRegistered).map((r) => r.workspaceUrl));
+    return rows.filter((r) => r.adminRegistered || !inUse.has(r.workspaceUrl));
   } catch (e: any) {
     // Log the underlying Cosmos error so an outage is diagnosable in the
     // Console logs (not swallowed); the caller turns the null into an honest
@@ -110,7 +123,7 @@ async function listRegistrations(tenantId: string): Promise<MetastoreRegistratio
 }
 
 export const GET = withSession(async (_req, { session: s }) => {
-  const tenantId = s.claims.oid;
+  const tenantId = tenantScopeId(s);
 
   // `unityOk` (#4656): an honest, top-level SIBLING of `ok` scoped to the Unity
   // listing specifically. `ok` means "the envelope executed" and must stay true
@@ -173,7 +186,7 @@ export const GET = withSession(async (_req, { session: s }) => {
   // Persisted registrations (Cosmos) — what makes registration survive reloads.
   // A Cosmos failure degrades honestly (empty list + warning) rather than
   // silently rendering "no registrations".
-  const registrations = await listRegistrations(tenantId);
+  const registrations = await listRegistrations(tenantId, s.claims.oid);
   if (registrations === null) {
     result.registrations = [];
     result.degraded = true;
@@ -247,7 +260,9 @@ function safeEnvHosts(): string[] {
 }
 
 export const POST = withSession(async (req: NextRequest, { session: s }) => {
-  const tenantId = s.claims.oid;
+  const gate = requireTenantAdmin(s, METASTORE_REGISTER_ADMIN_ONLY);
+  if (gate) return gate;
+  const tenantId = tenantScopeId(s);
   const who = s.claims.upn || s.claims.email || s.claims.oid;
 
   let body: any = {};
@@ -255,7 +270,14 @@ export const POST = withSession(async (req: NextRequest, { session: s }) => {
   if (body.source !== 'unity-catalog' || !body.hostname) {
     return NextResponse.json({ ok: false, error: 'source=unity-catalog and hostname required' }, { status: 400 });
   }
-  const host = normalizeHost(body.hostname);
+  let host: string;
+  try {
+    host = await admitDatabricksHost(String(body.hostname), { registering: true });
+  } catch (e) {
+    const refused = ownStoreResponse(e);
+    if (refused) return refused;
+    throw e;
+  }
   const workspaceNumericId: string | undefined = body.workspaceNumericId ? String(body.workspaceNumericId) : undefined;
   const workspaceName: string | undefined = body.workspaceName;
   const workspaceArmId: string | undefined = body.workspaceArmId;
@@ -272,7 +294,7 @@ export const POST = withSession(async (req: NextRequest, { session: s }) => {
   // registration we can't even read).
   let catalogs: Awaited<ReturnType<typeof listCatalogs>> = [];
   try {
-    catalogs = await listCatalogs(host);
+    catalogs = await listCatalogs(host, { registering: true });
   } catch (e: any) {
     const status = e instanceof UnityCatalogError ? e.status : 500;
     return NextResponse.json({
@@ -290,13 +312,16 @@ export const POST = withSession(async (req: NextRequest, { session: s }) => {
   try {
     const c = await metastoreRegistrationsContainer();
     let existing: MetastoreRegistration | undefined;
-    try {
-      const r = await c.item(host, tenantId).read<MetastoreRegistration>();
-      existing = r.resource || undefined;
-    } catch { /* not found */ }
+    // An earlier row for the same workspace may be kept under the caller's own id.
+    for (const partition of new Set([tenantId, s.claims.oid])) {
+      try {
+        existing ??= (await c.item(host, partition).read<MetastoreRegistration>()).resource || undefined;
+      } catch { /* not found */ }
+    }
     registration = {
       id: host,
       tenantId,
+      adminRecord: metastoreAdminRecord(s, host),
       workspaceUrl: host,
       workspaceName: workspaceName ?? existing?.workspaceName,
       workspaceArmId: workspaceArmId ?? existing?.workspaceArmId,

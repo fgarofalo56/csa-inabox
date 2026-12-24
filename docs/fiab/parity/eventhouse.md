@@ -134,6 +134,24 @@ and attached to by the rest (no database per item).
 | Teardown | Item delete drops only the item's prefixed tables; the workspace database is retained; deleting the WORKSPACE (single or bulk, cascade) drops its own `loomws_<workspaceId>` database, and keeps it (reported) if a KQL item failed to tear down or the existence read failed |
 | Cloud parity | Same code path in every boundary. ADX is off in GCC-High (`gcc-high.bicepparam`, a pre-existing cloud-parity defect), so this is NOT exercisable there. IL5 and DoD: supported-in-code, never exercised. Commercial: pending the live receipt (merged, not deployed) |
 
+### What KQL text may use
+
+These rules apply wherever Loom sends KQL with its own identity: Synapse KQL scripts, KQL databases, querysets, dashboards, reports, Slate apps, schedules, item installs and Copilot tools.
+
+- Outside strings, KQL is sent with plain spaces. A control or format character other than tab and line break is refused, and the message names it.
+- In a string, the escapes `\\`, `\'`, `\"`, `\n`, `\r`, `\t`, `\xHH` and `\uHHHH` are accepted, and a string ends on its own line unless it is a ``` string. For another escape, use a verbatim string such as `@'\d+'`.
+- A line that starts with `#` and a quote or a comment inside a literal such as `datetime(...)` are refused. Use `todatetime('...')` for a quoted date.
+- `externaldata` accepts plain-string addresses of storage the user can read, or SAS addresses on a storage host of the cloud.
+- `evaluate` accepts the plugins that work on the rows they are given, such as `pivot`, `bag_unpack` and `autocluster`. Plugins that call another service, run code or read storage are refused.
+- Management commands: editors can manage the tables, functions, materialized views, mappings and table policies of the item's own database, and ingest inline, from a query, or from storage they can read. Any other command needs a tenant admin. That includes external tables, exports, principals, cluster settings and `.show queries`.
+- External tables and Delta binding need a path in a lakehouse the user can open. A continuous export needs a path in a lakehouse the user can edit.
+
+A schedule has no signed-in user, so its commands follow the editor list and it can ingest from a SAS address only.
+
+### Get data from a storage path
+
+Preview and ingest need edit access to the eventhouse. The path follows the storage rule in [connections](connections.md). A SAS URL is read with its own signature on a storage host of the cloud, without a Console token. Redirects are not followed. The only options accepted after the path are `;managed_identity=system` and `;impersonate`. OneLake addresses are not accepted here.
+
 Known limits, stated rather than implied: the schema-designer / `/api/adx/tables`
 create-table path is not yet prefix-aware (a table made there is unprefixed and
 listed for the item that made it), and a table-picker fed by `/api/adx/*` is

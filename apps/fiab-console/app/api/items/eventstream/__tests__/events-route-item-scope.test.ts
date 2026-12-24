@@ -9,6 +9,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 vi.mock('@/lib/api/route-toolkit', () => ({
   withSession: (h: any) => (req: any, c: any) => h(req, { session: { claims: { oid: 'o' } }, params: c.params }),
 }));
+vi.mock('@/lib/auth/session', async (orig) => ({ ...(await orig<any>()), getSession: () => null }));
 vi.mock('@/lib/azure/kusto-client', () => {
   class KustoError extends Error { status = 500; }
   return {
@@ -34,8 +35,8 @@ vi.mock('@/lib/ingest/contract-enforcement', () => ({
   enforceBeforeLanding: vi.fn(async () => ({ blocked: false, enforced: false, rows: [] })),
 }));
 
-import { loadKustoItem } from '@/lib/azure/kusto-client';
-import { sendEvents, peekEvents } from '@/lib/azure/eventhubs-data-client';
+import { executeQuery, loadKustoItem, normalizeClusterUri } from '@/lib/azure/kusto-client';
+import { EventHubsReceiveUnavailableError, sendEvents, peekEvents } from '@/lib/azure/eventhubs-data-client';
 import { GET, POST } from '../[id]/events/route';
 
 const ITEM = 'item-A';
@@ -75,5 +76,28 @@ describe('events route - item-scoped events (#5614)', () => {
     const j = await res.json();
     // Breaks if the filter is dropped ('theirs' would be listed).
     expect(j.events.map((e: any) => e.body)).toEqual(['mine']);
+  });
+
+  // Breaks if the item is not passed to the check: the connected database would be refused too.
+  it('previews a sink on another cluster only when it is connected to this eventstream', async () => {
+    const CLUSTER = 'https://two.eastus2.kusto.windows.net';
+    (peekEvents as any).mockRejectedValue(new (EventHubsReceiveUnavailableError as any)('off'));
+    (normalizeClusterUri as any).mockImplementation((u?: string) => u || null);
+    (executeQuery as any).mockResolvedValue({ columns: ['a'], rows: [[1]] });
+    const load = (adxBinding?: unknown) => (loadKustoItem as any).mockResolvedValue({
+      id: ITEM, workspaceId: 'ws-1', displayName: 'A',
+      state: {
+        transportHub: 'loom-ws-ws-1', sources: [{ kind: 'custom-app' }], adxBinding,
+        sinks: [{ kind: 'kusto', table: 'T', database: 'Sales', kustoClusterUrl: CLUSTER }],
+      },
+    });
+    load();
+    const refused = await GET(req(undefined), { params: { id: ITEM } });
+    expect(refused.status).toBe(403);
+    expect((await refused.json()).code).toBe('endpoint_refused');
+    expect(executeQuery).not.toHaveBeenCalled();
+    load({ connected: [{ host: 'two.eastus2.kusto.windows.net', database: 'Sales' }] });
+    expect((await (await GET(req(undefined), { params: { id: ITEM } })).json()).source).toBe('adx-sink');
+    expect(executeQuery).toHaveBeenCalledWith('Sales', expect.any(String), { clusterUri: CLUSTER });
   });
 });

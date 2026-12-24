@@ -15,6 +15,7 @@
  * stable) so the runtime path has zero coupling to install code.
  */
 import { isForeignWorkspaceDatabase, isMonitorDatabase } from '@/lib/azure/kql-workspace-db';
+import { EndpointRefusedError, isLoomKustoCluster } from './endpoint-host-policy';
 import { otherDatabaseReference } from '@/lib/azure/kql-database-reference';
 import {
   upsertActionGroup,
@@ -951,8 +952,11 @@ export async function triggerMonitorActivatorRule(
     adxDatabase?: string;
     adxClusterUri?: string;
   } | string,
-  /** The workspace the rule's item belongs to. Without it, workspace databases are refused. */
-  opts?: { workspaceId?: string },
+  /**
+   * The item the rule belongs to, already authorized for the caller. Without its
+   * workspace, workspace databases are refused; its records permit other clusters.
+   */
+  opts?: { workspaceId?: string; state?: Record<string, unknown> },
 ): Promise<{ columns: string[]; rows: unknown[][]; count: number; fired: boolean; backend: 'adx' | 'log-analytics'; query: string }> {
   // Back-compat: a bare query string routes to the Log Analytics path.
   const r = typeof rule === 'string' ? { query: rule } : (rule || {});
@@ -969,6 +973,15 @@ export async function triggerMonitorActivatorRule(
     }
     const otherRef = otherDatabaseReference(built.query, database);
     if (otherRef) throw new KustoError(`The rule's query refers to ${otherRef}, which is not its database ("${database}").`, 403);
+    if (clusterUri && !isLoomKustoCluster(clusterUri)) {
+      const { admitCallerDatabase } = await import('@/app/api/items/_lib/adx-caller-databases');
+      try {
+        await admitCallerDatabase({ database, clusterUri, item: opts?.state ? { state: opts.state } : undefined });
+      } catch (e) {
+        if (e instanceof EndpointRefusedError) throw new KustoError(e.message, e.status, { code: e.code });
+        throw e;
+      }
+    }
     const res = await executeQuery(database, built.query, clusterUri ? { clusterUri } : undefined);
     return {
       columns: res.columns,

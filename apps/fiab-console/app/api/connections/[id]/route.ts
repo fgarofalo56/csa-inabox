@@ -14,6 +14,7 @@ import { connectionsContainer } from '@/lib/azure/cosmos-client';
 import type { LoomConnection } from '@/lib/azure/connections-store';
 import { apiServerError, apiError } from '@/lib/api/respond';
 import { withSession } from '@/lib/api/route-toolkit';
+import { adxTargetRecord, recordsAdxTarget } from '@/lib/azure/adx-target-record';
 import { sqlPolicyResponse } from '@/lib/api/sql-refusal';
 
 export const runtime = 'nodejs';
@@ -124,6 +125,10 @@ export const PATCH = withSession<{ id: string }>(async (req: NextRequest, { sess
       description,
 
       secretRef,
+      // A tenant admin's save records the target; another change to it drops the record.
+      adxTarget: existing.type !== 'adx' ? undefined
+        : adxTargetRecord(session, host, database)
+          ?? (recordsAdxTarget(existing.adxTarget, host, database) ? existing.adxTarget : undefined),
       updatedAt: now,
     };
 

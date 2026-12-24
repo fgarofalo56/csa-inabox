@@ -25,10 +25,11 @@
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { withSession } from '@/lib/api/route-toolkit';
+import { isKqlCommand } from '@/lib/azure/kql-external-sources';
 import { externalOrigin } from '@/lib/auth/auth-breaker';
 import { loadOwnedItem } from '../../../../_lib/item-crud';
 import { guardAdxItemRequest, resolveItemDatabase } from '../../../../_lib/adx-item-scope';
-import { refuseOtherDatabaseKql } from '../../../../_lib/adx-item-db';
+import { refuseCallerCommand, refuseOtherDatabaseKql } from '../../../../_lib/adx-item-db';
 import {
   executeQuery as kustoQuery, executeMgmtCommand as kustoMgmt,
   kustoConfigGate, KustoError,
@@ -197,11 +198,14 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
     }
     const refusedText = refuseOtherDatabaseKql(kql, database);
     if (refusedText) return refusedText;
+    const refusedCommand = await refuseCallerCommand(kql, session);
+    if (refusedCommand) return refusedCommand;
     try {
       const started = Date.now();
-      const result = kql.startsWith('.') ? await kustoMgmt(database, kql) : await kustoQuery(database, kql);
+      const isMgmt = isKqlCommand(kql);
+      const result = isMgmt ? await kustoMgmt(database, kql) : await kustoQuery(database, kql);
       return NextResponse.json({
-        ok: true, type, mode: kql.startsWith('.') ? 'mgmt' : 'query', database,
+        ok: true, type, mode: isMgmt ? 'mgmt' : 'query', database,
         columns: result.columns, rows: result.rows, rowCount: result.rowCount,
         executionMs: result.executionMs ?? (Date.now() - started),
       });

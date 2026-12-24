@@ -7,9 +7,10 @@
  *
  *   1. multipart/form-data:  field `file` → parse first bytes, return schema.
  *   2. application/json { url, format? }: peek the first ~16 KB of an ADLS Gen2
- *        / Blob object. SAS URLs (sig=) fetch directly; otherwise the Console
- *        UAMI mints a storage bearer token (managed identity). abfss:// is
- *        rewritten to the https:// DFS form.
+ *        / Blob object. The host is a storage host of this cloud. A SAS URL
+ *        (sig=) is fetched with its own grant and no token; any other path must
+ *        be one the caller may read (`admitStorageRead`), and is then read with
+ *        the Console identity. Redirects are not followed.
  *   3. application/json { kind:'eventhub', eventHubName, consumerGroup }: streams
  *        have no static schema, so we return an honest summary instead of rows.
  *
@@ -19,9 +20,12 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import type { SessionPayload } from '@/lib/auth/session';
 import { uamiArmCredential } from '@/lib/azure/arm-credential';
-import { detectSchema, abfssToHttps, isSasUrl } from '@/lib/ingest/schema-detect';
+import { ownStoreResponse } from '@/lib/api/loom-own-store-response';
+import { admitSasUrl, admitStorageRead } from '@/app/api/lakehouse/_lib/storage-read';
+import { detectSchema } from '@/lib/ingest/schema-detect';
+import { guardAdxItemRequest } from '../../../../_lib/adx-item-scope';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -45,17 +49,18 @@ async function handleFile(req: NextRequest): Promise<NextResponse> {
   return NextResponse.json({ ok: true, ...preview });
 }
 
-async function handleUrl(body: any): Promise<NextResponse> {
+async function handleUrl(session: SessionPayload, body: any): Promise<NextResponse> {
   const rawUrl = String(body?.url || '').trim();
   if (!rawUrl) return NextResponse.json({ ok: false, error: 'url is required' }, { status: 400 });
   if (!/^(abfss|https):\/\//i.test(rawUrl)) {
     return NextResponse.json({ ok: false, error: 'url must be an abfss:// or https:// path' }, { status: 400 });
   }
   const nameHint = String(body?.format || '') === 'json' ? 'x.json' : rawUrl;
-  const httpsUrl = abfssToHttps(rawUrl);
+  const sasUrl = admitSasUrl(rawUrl);
+  const target = sasUrl ?? (await admitStorageRead(rawUrl, session)).url;
 
   const headers: Record<string, string> = { Range: `bytes=0-${PREVIEW_BYTES - 1}` };
-  if (!isSasUrl(httpsUrl)) {
+  if (!sasUrl) {
     // Managed-identity auth against the DFS / Blob endpoint.
     const tok = await credential.getToken(STORAGE_SCOPE);
     if (!tok?.token) {
@@ -67,9 +72,12 @@ async function handleUrl(body: any): Promise<NextResponse> {
 
   let res: Response;
   try {
-    res = await fetch(httpsUrl, { headers, cache: 'no-store' });
+    res = await fetch(target, { headers, cache: 'no-store', redirect: 'manual' });
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: `fetch failed: ${e?.message || String(e)}` }, { status: 502 });
+  }
+  if (res.status >= 300 && res.status < 400) {
+    return NextResponse.json({ ok: false, error: 'The storage host answered with a redirect, which Loom does not follow.' }, { status: 502 });
   }
   if (!res.ok && res.status !== 206) {
     const detail = (await res.text().catch(() => '')).slice(0, 400);
@@ -105,9 +113,11 @@ function handleEventHub(body: any): NextResponse {
   });
 }
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
+  const { id } = await ctx.params;
+  // The preview is the first step of the item's ingest, so it asks for the same access.
+  const guard = await guardAdxItemRequest({ itemId: id, itemType: 'eventhouse', notFound: 'eventhouse not found' });
+  if (guard.res) return guard.res;
 
   const ct = (req.headers.get('content-type') || '').toLowerCase();
   if (ct.includes('multipart/form-data')) {
@@ -118,6 +128,6 @@ export async function POST(req: NextRequest) {
   const kind = String(body?.kind || '').toLowerCase();
   if (kind === 'eventhub') return handleEventHub(body);
   // default: URL (onelake / blob) preview
-  try { return await handleUrl(body); }
-  catch (e: any) { return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 }); }
+  try { return await handleUrl(guard.ctx.session, body); }
+  catch (e: any) { return ownStoreResponse(e) ?? NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 }); }
 }

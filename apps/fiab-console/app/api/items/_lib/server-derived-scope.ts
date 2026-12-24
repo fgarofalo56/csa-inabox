@@ -269,6 +269,9 @@ export const SERVER_DERIVED_SCOPE_KEYS: readonly string[] = [
   'ownedContainers',
   'adxCreatedDatabases',
   'followerAttach',
+  // The databases on other Azure Data Explorer clusters that a tenant admin
+  // connected: written only by `saveAdxBinding` (lib/azure/adx-target-record.ts).
+  'adxBinding',
   // The health-tenant binding: server-owned item state. Written only by
   // `cosmosPersist` (lib/install/provisioners/health-tenant.ts), a direct
   // replace that does not pass through this rule, and read by that module to
@@ -283,6 +286,9 @@ export const SERVER_DERIVED_SCOPE_KEYS: readonly string[] = [
   // Which PostgreSQL servers the item provisioned or a tenant admin connected:
   // written only through `savePostgresBinding`, a direct replace.
   'postgresBinding',
+  // Who authorized an activation sync's source, for the runs that have no
+  // signed-in user. Written only by `lib/activation/source-authorization.ts`.
+  'sourceAuthorization',
   // The Data Factory a tenant admin connected the item to (or auto-bind found):
   // written only by the bind and mount routes and auto-bind, direct replaces.
   'adfFactoryBinding',
@@ -342,6 +348,10 @@ const SCOPE_REFUSAL_REASON: Record<string, string> = {
     'It records the follower attach this item started (the configuration, the requested database and '
     + 'the leader), which detaching and confirming the attach act on, so it is recorded by the server '
     + 'and cannot be set from a request body.',
+  adxBinding:
+    'It records which databases on other Azure Data Explorer clusters this item may query, so it is written '
+    + 'only when a tenant admin connects one or an editor disconnects one. If it changed while you were '
+    + 'editing this item, reload it and reapply your change.',
   lakebase:
     'It records which PostgreSQL server this item is bound to, which queries run against, so it is '
     + 'written only by the item\'s provision and bind actions. If the binding changed while you were '
@@ -353,6 +363,10 @@ const SCOPE_REFUSAL_REASON: Record<string, string> = {
   postgresBinding:
     'It records which PostgreSQL servers this item may use, so only the item\'s provision action '
     + 'and a tenant admin\'s connect write it.',
+  sourceAuthorization:
+    'It records who authorized this sync to read its source, which scheduled runs check, so it is '
+    + 'recorded by the server when the source is saved and cannot be set from a request body. If the '
+    + 'source was saved while you were editing this item, reload it and reapply your change.',
   adfFactoryBinding:
     'It records which Data Factory a tenant admin connected this item to, so it is written only by the '
     + 'item\'s bind action. If the binding changed while you were editing this item, reload it and reapply '
@@ -395,6 +409,9 @@ const SCOPE_REFUSAL_ON_CREATE: Record<string, string> = {
     + 'server records it when one is created. Create the item without it.',
   followerAttach:
     'It records a follower attach the server started, so a create cannot supply one. Create the item without it.',
+  adxBinding:
+    'It records which databases on other Azure Data Explorer clusters an item may query, and Loom records '
+    + 'it when a tenant admin connects one. Create the item without it.',
   lakebase:
     'It records which PostgreSQL server an item is bound to, and Loom records it when you provision or '
     + 'bind one. Create the item without it.',
@@ -404,6 +421,9 @@ const SCOPE_REFUSAL_ON_CREATE: Record<string, string> = {
   postgresBinding:
     'It records which PostgreSQL servers an item may use, and Loom records it when you provision one '
     + 'or a tenant admin connects one. Create the item without it.',
+  sourceAuthorization:
+    'It records who authorized a sync to read its source, and Loom records it when the source is '
+    + 'saved. Create the item without it.',
   adfFactoryBinding:
     'It records which Data Factory a tenant admin connected an item to, and Loom records it when that '
     + 'happens. Create the item without it.',

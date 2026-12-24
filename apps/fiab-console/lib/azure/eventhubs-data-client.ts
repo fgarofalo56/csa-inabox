@@ -48,6 +48,7 @@
  * No mocks. Send hits the real runtime endpoint. Peek tells the truth.
  */
 
+import { admitServiceEndpoint, endpointHost, EndpointRefusedError } from './endpoint-host-policy';
 import { fetchWithTimeout } from '@/lib/azure/fetch-with-timeout';
 import {
   DefaultAzureCredential,
@@ -136,7 +137,29 @@ export function readEventHubsDataConfig(namespace?: string): EventHubsDataConfig
   if (!raw) throw new EventHubsDataError(503, undefined, 'Event Hubs namespace not configured');
   const suffix = (process.env.LOOM_EVENTHUB_DATA_SUFFIX || serviceBusSuffix()).replace(/^\.+|\.+$/g, '');
   const fqdn = raw.includes('.') ? raw.replace(/\/+$/, '') : `${raw}.${suffix}`;
+  // An item's recorded namespace: a namespace host of this cloud and nothing else.
+  if (namespace?.trim() && raw !== (process.env.LOOM_EVENTHUB_NAMESPACE || '').trim()) {
+    const host = endpointHost(fqdn);
+    if (!host || host !== fqdn.toLowerCase() || !host.endsWith(`.${suffix.toLowerCase()}`)) {
+      throw new EventHubsDataError(400, undefined, `The recorded namespace is not an Event Hubs namespace in this cloud (*.${suffix}), so Loom does not sign in to it.`);
+    }
+  }
   return { fullyQualifiedNamespace: fqdn };
+}
+
+/** {@link readEventHubsDataConfig}, with an item's recorded namespace confirmed before a token is requested. */
+async function admittedConfig(namespace?: string): Promise<EventHubsDataConfig> {
+  const cfg = readEventHubsDataConfig(namespace);
+  const main = process.env.LOOM_EVENTHUB_NAMESPACE?.trim();
+  if (namespace?.trim() && (!main || cfg.fullyQualifiedNamespace !== readEventHubsDataConfig().fullyQualifiedNamespace)) {
+    try {
+      await admitServiceEndpoint('eventhubs', cfg.fullyQualifiedNamespace);
+    } catch (e) {
+      if (e instanceof EndpointRefusedError) throw new EventHubsDataError(e.status, { code: e.code }, e.message);
+      throw e;
+    }
+  }
+  return cfg;
 }
 
 function dataEndpoint(cfg: EventHubsDataConfig): string {
@@ -198,7 +221,7 @@ export async function sendEvents(
   if (!Array.isArray(events) || events.length === 0) {
     throw new EventHubsDataError(400, undefined, 'at least one event is required');
   }
-  const cfg = readEventHubsDataConfig(opts.namespace);
+  const cfg = await admittedConfig(opts.namespace);
   const token = await bearer();
   const url = `${dataEndpoint(cfg)}/${encodeURIComponent(hub)}/messages`;
   const partitionKey = opts.partitionKey?.trim() || undefined;
@@ -329,7 +352,7 @@ export async function peekEvents(
   if (!hub) throw new EventHubsDataError(400, undefined, 'eventHub is required');
   // Validate the namespace is configured so a misconfig reads as a config gate
   // (503) rather than the dependency gate.
-  const cfg = readEventHubsDataConfig(opts.namespace);
+  const cfg = await admittedConfig(opts.namespace);
 
   // Honest dependency-gate: receive not opted in for this deployment.
   if (!eventHubReceiveEnabled()) throw new EventHubsReceiveUnavailableError();

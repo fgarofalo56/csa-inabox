@@ -911,8 +911,8 @@ export function KqlDatabaseEditor({ item, id }: { item: FabricItemType; id: stri
         if (['parquet', 'avro', 'orc'].includes(fmt)) {
           const blobCmd = [
             `// ${fmt.toUpperCase()} is a binary format — inline ingest is not supported.`,
-            `// Ingest from blob storage using the mapping you created:`,
-            `.ingest into table ["${wizSource}"] from @'https://<account>.blob.core.windows.net/<container>/<file>.${fmt}'`,
+            `// Ingest a file from a lakehouse you can open, or from a SAS URL:`,
+            `.ingest into table ["${wizSource}"] (h@'https://<account>.blob.core.windows.net/<container>/<file>.${fmt}')`,
             mapRef
               ? `  with (format='${fmt}', ingestionMappingReference='${mapRef}')`
               : `  with (format='${fmt}')`,

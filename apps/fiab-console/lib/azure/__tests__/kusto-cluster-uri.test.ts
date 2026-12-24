@@ -28,8 +28,20 @@ describe('normalizeClusterUri', () => {
     expect(normalizeClusterUri('https://adx1.eastus.kusto.windows.net/v1/rest/query?x=1')).toBe('https://adx1.eastus.kusto.windows.net');
   });
 
-  it('accepts sovereign + Fabric Eventhouse + Azure Monitor ADX proxy hosts', () => {
-    expect(normalizeClusterUri('https://adx1.usgovvirginia.kusto.usgovcloudapi.net')).toBe('https://adx1.usgovvirginia.kusto.usgovcloudapi.net');
+  // Breaks if the cloud is not read, or if one cloud's suffix is accepted in the other.
+  it('accepts the Azure Government suffix in Azure Government only', () => {
+    const gov = 'https://adx1.usgovvirginia.kusto.usgovcloudapi.net';
+    expect(normalizeClusterUri(gov)).toBeNull();
+    vi.stubEnv('LOOM_CLOUD', 'GCC-High');
+    try {
+      expect(normalizeClusterUri(gov)).toBe(gov);
+      expect(normalizeClusterUri('https://adx1.eastus.kusto.windows.net')).toBeNull();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('accepts Fabric Eventhouse + Azure Monitor ADX proxy hosts', () => {
     expect(normalizeClusterUri('https://abc.z9.kusto.fabric.microsoft.com')).toBe('https://abc.z9.kusto.fabric.microsoft.com');
     expect(normalizeClusterUri('https://adx.monitor.azure.com')).toBe('https://adx.monitor.azure.com');
   });
@@ -42,5 +54,10 @@ describe('normalizeClusterUri', () => {
     expect(normalizeClusterUri('not a url')).toBeNull();
     expect(normalizeClusterUri('https://evil.example.com')).toBeNull();
     expect(normalizeClusterUri('https://api.fabric.microsoft.com')).toBeNull();
+    // A label that says "kusto" is not a suffix.
+    expect(normalizeClusterUri('https://kusto.example.com')).toBeNull();
+    expect(normalizeClusterUri('https://a.kusto.example.com')).toBeNull();
+    expect(normalizeClusterUri('https://a.kusto.windows.net.example.com')).toBeNull();
+    expect(normalizeClusterUri('https://a.kusto.windows.net@example.com')).toBeNull();
   });
 });

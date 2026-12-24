@@ -18,6 +18,7 @@
  *   directly. Only a tenant admin may use it.
  */
 
+import { ownStoreResponse } from '@/lib/api/loom-own-store-response';
 import { NextRequest, NextResponse } from 'next/server';
 import { KNOWN_CONTAINERS, pathToHttpsUrl, pathToHttpsUrlFor } from '@/lib/azure/adls-client';
 import { executeQuery, serverlessTarget } from '@/lib/azure/synapse-sql-client';
@@ -184,6 +185,8 @@ FROM OPENROWSET(BULK '${safeUrl}', FORMAT = '${fmt}') AS r;`;
       ...result,
     });
   } catch (e: any) {
+    const refused = ownStoreResponse(e);
+    if (refused) return refused;
     // Right after an upload two warm-up windows stack (serverless cold start +
     // storage RBAC/visibility propagation). Classify them so the editor shows
     // an honest "warming up — retrying" state instead of a raw SQL error.

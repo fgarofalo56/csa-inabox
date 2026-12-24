@@ -6,9 +6,13 @@
  * preview no longer assumes stream-name == table-name.
  *
  *  - No query params           → lists Eventhouse / KQL databases on the
- *                                cluster (`.show databases`).
+ *                                cluster (`.show databases`). On Loom's own
+ *                                cluster, only the databases of KQL items the
+ *                                caller can open. Another cluster needs a
+ *                                tenant admin.
  *  - ?database=<name>          → lists the tables in that database
- *                                (`.show tables`).
+ *                                (`.show tables`), under the same rule
+ *                                (`admitCallerDatabase`).
  *  - ?clusterUri=<https host>  → optional: target a *discovered* ADX cluster
  *                                (RTI hub catalog rows) instead of the
  *                                env-configured default. Validated to a bare
@@ -21,17 +25,20 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import {
   listDatabases, listTables, normalizeClusterUri, kustoConfigGate, KustoError,
 } from '@/lib/azure/kusto-client';
+import { ownStoreResponse } from '@/lib/api/loom-own-store-response';
+import { isTenantAdmin } from '@/lib/auth/feature-gate';
+import { EndpointRefusedError, isLoomKustoCluster } from '@/lib/azure/endpoint-host-policy';
+import { contextlessDatabaseRefusal } from '@/lib/azure/kql-workspace-db';
+import { admitCallerDatabase, readableKqlDatabases } from '@/app/api/items/_lib/adx-caller-databases';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function GET(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(async (req: NextRequest, { session }) => {
 
   const sp = req.nextUrl.searchParams;
   const database = (sp.get('database') || '').trim();
@@ -60,13 +67,28 @@ export async function GET(req: NextRequest) {
 
   try {
     if (database) {
+      await admitCallerDatabase({ database, clusterUri }, session);
       const tables = await listTables(database, opts);
       return NextResponse.json({ ok: true, configured: true, database, tables });
     }
-    const databases = await listDatabases(opts);
+    const ownCluster = !clusterUri || isLoomKustoCluster(clusterUri);
+    if (!ownCluster && !isTenantAdmin(session)) {
+      throw new EndpointRefusedError(
+        "Listing the databases of a cluster other than Loom's own needs a tenant admin, because Loom signs in to it with its own identity.",
+      );
+    }
+    let databases = await listDatabases(opts);
+    if (ownCluster) {
+      const readable = await readableKqlDatabases(session);
+      databases = databases.filter((d) => readable.has(d.name));
+    } else {
+      databases = databases.filter((d) => !contextlessDatabaseRefusal(d.name));
+    }
     return NextResponse.json({ ok: true, configured: true, databases });
   } catch (e: any) {
+    const refused = ownStoreResponse(e);
+    if (refused) return refused;
     const status = e instanceof KustoError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status });
   }
-}
+});

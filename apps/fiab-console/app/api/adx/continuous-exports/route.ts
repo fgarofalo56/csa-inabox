@@ -31,8 +31,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
   listContinuousExports, createOrAlterContinuousExport,
-  showContinuousExport, dropContinuousExport,
+  showContinuousExport, dropContinuousExport, listExternalTables,
 } from '@/lib/azure/kusto-client';
+import { ownStoreResponse } from '@/lib/api/loom-own-store-response';
+import { admitStorageRead } from '@/app/api/lakehouse/_lib/storage-read';
 import { guardAdxRequest, adxError, validName } from '../_shared';
 
 export const runtime = 'nodejs';
@@ -73,11 +75,21 @@ export async function POST(req: NextRequest) {
   }
 
   try {
+    // The export writes to the external table's storage, so the caller must be able to edit it.
+    const target = (await listExternalTables(g.ctx.database)).find((t) => t.name === externalTable);
+    const locations = target?.connectionStrings ?? [];
+    if (!locations.length) {
+      return NextResponse.json(
+        { ok: false, error: `Kusto returned no storage location for the external table "${externalTable}", so no export was created. Create the table first, under External tables.` },
+        { status: 400 },
+      );
+    }
+    for (const location of locations) await admitStorageRead(location.split(';')[0], undefined, { write: true });
     await createOrAlterContinuousExport(g.ctx.database, name, sourceTable, externalTable, interval, { query });
     const continuousExport = await showContinuousExport(g.ctx.database, name).catch(() => null);
     return NextResponse.json({ ok: true, database: g.ctx.database, name, continuousExport });
   } catch (e: any) {
-    return adxError(e);
+    return ownStoreResponse(e) ?? adxError(e);
   }
 }
 

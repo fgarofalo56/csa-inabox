@@ -30,6 +30,7 @@ import {
   type LoomConnection,
 } from '@/lib/azure/connections-store';
 import { getKeyVaultSecretValue } from '@/lib/azure/kv-secrets-client';
+import type { WorkspaceItem } from '@/lib/types/workspace';
 import type { SqlExplicitAuth } from '@/lib/azure/azure-sql-client';
 import { postgresSignIn } from '@/lib/azure/postgres-sign-in';
 import { assertConnectionAllowed } from '@/lib/azure/sql-connection-record';
@@ -46,6 +47,7 @@ import {
   listTables as listKustoTables,
   listExternalTables as listKustoExternalTables,
   kustoConfigGate,
+  normalizeClusterUri,
   defaultDatabase as kustoDefaultDatabase,
 } from '@/lib/azure/kusto-client';
 import {
@@ -72,6 +74,7 @@ import {
 import { executePostgresQuery, postgresQueryGate } from '@/lib/azure/postgres-flex-client';
 import { escapeSqlLiteral } from '@/lib/sql/quoting';
 import { ownStoreResponse } from '@/lib/api/loom-own-store-response';
+import { admitCallerDatabase } from '@/app/api/items/_lib/adx-caller-databases';
 import { assertCosmosReadTarget } from '@/lib/azure/cosmos-data-client';
 
 // ── Contract ────────────────────────────────────────────────────────────────
@@ -213,6 +216,8 @@ export function bad(error: string) {
 }
 
 export function fail(e: unknown) {
+  const own = ownStoreResponse(e);
+  if (own) return own;
   const refused = sqlPolicyResponse(e);
   if (refused) return refused;
   const msg = (e as { message?: string })?.message || String(e);
@@ -561,6 +566,7 @@ export async function introspectCosmos(
 export async function introspectAdx(
   conn: LoomConnection | null,
   level: NavLevel,
+  item?: Pick<WorkspaceItem, 'state'>,
 ): Promise<NavigatorObject[] | NextResponse> {
   const cfg = kustoConfigGate();
   if (cfg) {
@@ -570,10 +576,11 @@ export async function introspectAdx(
       cfg.missing,
     );
   }
-  const db = (conn?.database || '').trim() || kustoDefaultDatabase();
-  if (!db) {
-    return gate('No ADX database is set. Bind the connection to a database, or set the cluster default database.', 'database');
-  }
+  const host = (conn?.host || '').trim();
+  const clusterUri = host ? normalizeClusterUri(host) || normalizeClusterUri(`https://${host}`) : undefined;
+  if (clusterUri === null) return gate(`The ADX connection host "${host}" is not a valid Kusto cluster URI.`, 'host');
+  const db = await admitCallerDatabase({ database: (conn?.database || '').trim() || kustoDefaultDatabase(), clusterUri, record: conn?.adxTarget, item });
+  const opts = clusterUri ? { clusterUri } : undefined;
   if (level === 'catalog') {
     return [{ name: db, kind: 'catalog', hasChildren: true, selectable: false }];
   }
@@ -584,8 +591,8 @@ export async function introspectAdx(
   // external list (an ADX cluster with none, or lacking the show grant, still
   // returns the regular tables).
   const [tables, externalTables] = await Promise.all([
-    listKustoTables(db),
-    listKustoExternalTables(db).catch(() => [] as Awaited<ReturnType<typeof listKustoExternalTables>>),
+    listKustoTables(db, opts),
+    listKustoExternalTables(db, opts).catch(() => [] as Awaited<ReturnType<typeof listKustoExternalTables>>),
   ]);
   const regular = tables.map((t) => ({
     name: t.name,

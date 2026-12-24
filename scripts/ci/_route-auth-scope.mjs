@@ -943,6 +943,17 @@ export const AUTH_SHAPED_EXEMPT = new Map([
       'bounds a TARGET rather than a caller and is likewise not an owner check.',
   ],
   [
+    'admitStorageRead',
+    'app/api/lakehouse/_lib/storage-read.ts — checks a storage PATH, not the route item: a tenant admin may read any ' +
+      'path, and everyone else needs `resolveItemAccessByOid` on the lakehouse, report or model that holds it. It ' +
+      'throws a 401/403 and returns the path, so a route that uses it alone is published as session-only.',
+  ],
+  [
+    'admitDatabricksHost',
+    'lib/azure/endpoint-host-policy.ts — checks that a host is an Azure Databricks workspace Loom signs in to. ' +
+      'It bounds a TARGET and reads no item; who may register one is decided by `requireTenantAdmin` in the route.',
+  ],
+  [
     'authorizeTrinoCatalogs',
     'lib/azure/trino-authz.ts — a pure decision over (referenced, allowed, configured) catalog sets. It ' +
       'authorizes WHICH FEDERATION CATALOGS a statement may touch, a different axis from item ownership; ' +

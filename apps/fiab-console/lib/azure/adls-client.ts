@@ -31,6 +31,7 @@ import {
   type BlobClient as AzureBlobClient,
 } from '@azure/storage-blob';
 import { getBlobSuffix } from './cloud-endpoints';
+import { isStorageAccountName } from './endpoint-host-policy';
 
 // I5 pilot migration: credentials resolve through the per-workspace credential
 // FACTORY (lazy adapter — the underlying identity is decided per getToken call
@@ -67,6 +68,11 @@ function resolveAccountName(): string {
 
 const serviceClients = new Map<string, DataLakeServiceClient>();
 
+/** An account name becomes the first label of the host, so it can hold nothing else. */
+function assertAccountName(account: string): void {
+  if (!isStorageAccountName(account.toLowerCase())) throw new Error('The storage account name is not valid.');
+}
+
 /**
  * Service client for a SPECIFIC storage account (used by Lakehouse shortcuts to
  * reach EXTERNAL accounts — any account the Console UAMI has Storage Blob Data
@@ -74,6 +80,7 @@ const serviceClients = new Map<string, DataLakeServiceClient>();
  * alike — the .dfs endpoint serves both via multi-protocol access.
  */
 export function getServiceClientFor(account: string): DataLakeServiceClient {
+  assertAccountName(account);
   const key = account.toLowerCase();
   let c = serviceClients.get(key);
   if (!c) {
@@ -184,6 +191,7 @@ const blobServiceClients = new Map<string, BlobServiceClient>();
 
 function getBlobServiceClient(account?: string): BlobServiceClient {
   const acct = account ?? resolveAccountName();
+  assertAccountName(acct);
   const key = acct.toLowerCase();
   let c = blobServiceClients.get(key);
   if (!c) {

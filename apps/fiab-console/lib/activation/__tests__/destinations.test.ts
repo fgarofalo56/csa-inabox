@@ -1,4 +1,9 @@
 import { describe, it, expect, vi } from 'vitest';
+
+vi.hoisted(() => {
+  process.env.LOOM_EVENTGRID_TOPIC_ENDPOINT = 'https://t.eventgrid.azure.net/api/events';
+  process.env.LOOM_SERVICEBUS_NAMESPACE = 'ns';
+});
 import { sendWebhook, sendEventGrid, sendServiceBus, type ActivationOutRow } from '../destinations';
 
 const rows: ActivationOutRow[] = [

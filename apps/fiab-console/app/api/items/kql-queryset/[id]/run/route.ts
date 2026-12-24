@@ -6,6 +6,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { withSession } from '@/lib/api/route-toolkit';
+import { isKqlCommand } from '@/lib/azure/kql-external-sources';
 import { enforceRateLimit } from '@/lib/azure/rate-limiter';
 import {
   executeQueryCached, executeMgmtCommand, KustoError,
@@ -13,7 +14,7 @@ import {
 } from '@/lib/azure/kusto-client';
 import { jsonWithQueryCache } from '@/lib/api/query-cache-headers';
 import { guardAdxItemRequest } from '../../../_lib/adx-item-scope';
-import { scopeRequestedDatabase, refuseOtherDatabaseKql } from '../../../_lib/adx-item-db';
+import { refuseCallerCommand, scopeRequestedDatabase, refuseOtherDatabaseKql } from '../../../_lib/adx-item-db';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -68,8 +69,10 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
     const database: string = scoped.database;
     const other = refuseOtherDatabaseKql(kql, database);
     if (other) return other;
+    const refusedCommand = await refuseCallerCommand(kql, session);
+    if (refusedCommand) return refusedCommand;
 
-    const isMgmt = kql.startsWith('.');
+    const isMgmt = isKqlCommand(kql);
     // PSR-6 — real row-cap paging (over-fetch take+1 → hasMore/nextPage).
     const page: KqlPage | undefined = isMgmt ? undefined : parseKqlPage((body as { page?: unknown })?.page);
     const result = isMgmt

@@ -56,7 +56,8 @@ import { withSession } from '@/lib/api/route-toolkit';
 import { apiBadRequest, apiConflict, apiForbidden, apiNotFound, apiOk } from '@/lib/api/respond';
 import { resolveItemAccessByOid } from '@/lib/auth/item-access';
 import { resolveLakehouseStorage } from '@/lib/azure/lakehouse-abfss';
-import { lakehouseStorageWithheldResponse, pathSegments, segmentsWithin } from '../_lib/item-scope';
+import { isDeltaLogPath } from '@/lib/azure/delta-log-check';
+import { DELTA_LOG_READ_ONLY, lakehouseStorageWithheldResponse, pathSegments, segmentsWithin } from '../_lib/item-scope';
 import type { SessionPayload } from '@/lib/auth/session';
 import {
   KNOWN_CONTAINERS,
@@ -130,6 +131,8 @@ async function resolveTarget(
       'invalid path: expected a relative path inside the container, with no leading "/" and no "." or ".." segments',
     );
   }
+
+  if (isDeltaLogPath(rawPath)) return apiBadRequest(DELTA_LOG_READ_ONLY);
 
   // 404, not 403: never confirm an id the caller may not see.
   const access = await resolveItemAccessByOid(session, lakehouseId, 'lakehouse');

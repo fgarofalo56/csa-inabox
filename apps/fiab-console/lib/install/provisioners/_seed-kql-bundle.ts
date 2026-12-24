@@ -30,6 +30,7 @@
 import { executeMgmtCommand, executeQuery, ingestInline, KustoError } from '@/lib/azure/kusto-client';
 import { kqlEscapeDouble, kqlVerbatimSingle } from '@/lib/azure/kql-escape';
 import { otherDatabaseReference } from '@/lib/azure/kql-database-reference';
+import { admitCallerCommand } from '@/lib/azure/kql-source-guard';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -429,7 +430,9 @@ export async function applyKqlBundle(
     criticalPolicyFailures: 0,
   };
 
-  const isAuth = (e: any) => e instanceof KustoError && (e.status === 401 || e.status === 403);
+  // A refusal by Loom's own endpoint rules is not a missing role on the cluster.
+  const isAuth = (e: any) => e instanceof KustoError && (e.status === 401 || e.status === 403)
+    && (e.body as { code?: string } | undefined)?.code !== 'endpoint_refused';
 
   // ── Tables + sample rows ────────────────────────────────────────────────
   const tables: Array<{ name: string; columns: { name: string; type: string }[]; sample?: any[][] }> =
@@ -542,6 +545,7 @@ export async function applyKqlBundle(
       }
     }
     try {
+      await admitCallerCommand(cmd);
       await executeMgmtCommand(dbName, cmd);
       steps.push(`.create-or-alter function ${realFn} OK.`);
     } catch (e: any) {
@@ -599,6 +603,7 @@ export async function applyKqlBundle(
         }
         const isUpdatePolicy = /\bpolicy\s+update\b/i.test(cmd);
         try {
+          await admitCallerCommand(cmd);
           await executeMgmtCommand(dbName, cmd);
           steps.push(`Policy command on ${realPolicyTable} OK: ${cmd.slice(0, 60)}${cmd.length > 60 ? '…' : ''}`);
         } catch (e: any) {

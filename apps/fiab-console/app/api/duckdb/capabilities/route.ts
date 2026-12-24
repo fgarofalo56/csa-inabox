@@ -16,6 +16,7 @@
  */
 import { apiOk } from '@/lib/api/respond';
 import { withSession } from '@/lib/api/route-toolkit';
+import { isTenantAdmin } from '@/lib/auth/feature-gate';
 import { buildGateEnvelope } from '@/lib/api/gate-envelope';
 import {
   DUCKDB_GATE_ID,
@@ -30,10 +31,13 @@ export const dynamic = 'force-dynamic';
 
 export const GET = withSession(async (_req, { session }) => {
   const flight = resolveFlightEndpoint();
+  /** Whether this caller may send free SQL to /api/duckdb/query; others send a `source`. */
+  const freeSql = isTenantAdmin(session);
 
   if (!isDuckDbConfigured()) {
     return apiOk({
       configured: false,
+      freeSql,
       engine: 'synapse-serverless' as const,
       gate: buildGateEnvelope(DUCKDB_GATE_ID, { missing: ['LOOM_DUCKDB_URL'] }).gate,
       fallback: {
@@ -61,6 +65,7 @@ export const GET = withSession(async (_req, { session }) => {
     });
     return apiOk({
       configured: true,
+      freeSql,
       engine: 'duckdb' as const,
       capabilities,
       flight: { configured: isFlightSqlConfigured(), exposure: flight.exposure, note: flight.note },
@@ -79,6 +84,7 @@ export const GET = withSession(async (_req, { session }) => {
     });
     return apiOk({
       configured: true,
+      freeSql,
       engine: 'duckdb' as const,
       unreachable: detail.slice(0, 400),
       flight: { configured: isFlightSqlConfigured(), exposure: flight.exposure, note: flight.note },

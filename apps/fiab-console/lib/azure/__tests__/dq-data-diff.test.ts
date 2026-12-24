@@ -25,6 +25,10 @@ describe('fileUri', () => {
     expect(uri).toContain('abfss://gold@acct.');
     expect(uri).toContain('/sales/orders/part-0.parquet');
   });
+  // Breaks if the file name is joined without the inside-the-table check.
+  it.each(['../x.parquet', '%2e%2e/x.parquet', '/x.parquet', 'abfss://c@a/x.parquet'])('refuses the file %s', (f) => {
+    expect(() => fileUri('acct', 'gold', 'Tables/t', f)).toThrow(/not a file inside its folder/);
+  });
   it('rejects a bad container', () => {
     expect(() => fileUri('acct', 'BAD_CONTAINER', 'p', 'f.parquet')).toThrow(DataDiffError);
   });

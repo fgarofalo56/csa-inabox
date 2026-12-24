@@ -17,8 +17,9 @@
  * LOOM_SYNAPSE_WORKSPACE unset. No mocks.
  */
 
-import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { NextResponse } from 'next/server';
+import { withSession } from '@/lib/api/route-toolkit';
+import { EndpointRefusedError } from '@/lib/azure/endpoint-host-policy';
 import {
   synapseConfigGate, getKqlScript, runKqlOnPool,
 } from '@/lib/azure/synapse-artifacts-client';
@@ -39,11 +40,9 @@ function gate() {
   return null;
 }
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ name: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withSession<{ name: string }>(async (req, { params }) => {
   const g = gate(); if (g) return g;
-  const name = decodeURIComponent((await ctx.params).name).trim();
+  const name = decodeURIComponent(params.name).trim();
   if (!NAME_RE.test(name)) return NextResponse.json({ ok: false, error: 'invalid KQL script name' }, { status: 400 });
 
   const body = await req.json().catch(() => ({}));
@@ -84,6 +83,9 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ name: stri
     const result = await runKqlOnPool(pool, database, query);
     return NextResponse.json({ ok: true, ...result });
   } catch (e: any) {
+    if (e instanceof EndpointRefusedError) {
+      return NextResponse.json({ ok: false, code: e.code, error: e.message }, { status: e.status });
+    }
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
-}
+});

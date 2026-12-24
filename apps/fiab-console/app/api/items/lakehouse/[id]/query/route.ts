@@ -43,6 +43,7 @@
  *    https://learn.microsoft.com/azure/synapse-analytics/sql/develop-openrowset
  */
 
+import { ownStoreResponse } from '@/lib/api/loom-own-store-response';
 import { NextRequest, NextResponse } from 'next/server';
 import { enforceRateLimit } from '@/lib/azure/rate-limiter';
 import { serverlessTarget, executeQuery, getSynapseSqlSuffix } from '@/lib/azure/synapse-sql-client';
@@ -180,10 +181,12 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       executedBy: session.claims.upn,
     });
   } catch (e: any) {
+    const refused = ownStoreResponse(e);
+    if (refused) return refused;
     // Sanitize: never surface a raw HTML error body to the UI (a firewall /
     // gateway 403 returns an XHTML page). Strip tags + collapse whitespace.
     const raw = (e?.message || String(e)).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-    
+
     // Cold-start timeout: Synapse serverless OPENROWSET on CSV can take 30-60s on first run.
     // Surface a user-friendly message with honest remediation instead of a raw 502.
     const isColdTimeout = /timeout|cold/.test(raw);
@@ -203,7 +206,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
         { status: 504 },
       );
     }
-    
+
     const is403 = /\b403\b|forbidden|not allowed|denied/i.test(raw);
     if (is403) {
       // Auth-or-firewall denial: the endpoint is provisioned but the Console

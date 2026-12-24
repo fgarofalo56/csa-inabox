@@ -2351,6 +2351,14 @@ export const TOUCH_EXEMPT = new Map([
     'apps/fiab-console/lib/editors/databricks/pipeline-editor.tsx',
     '#3699 Phase 1 touched this file for minimap wiring only (1 site untouched) — tracked in the no-freeform ratchet',
   ],
+  // app/catalog/metastores/page.tsx — touched for the tenant-admin state of the
+  // Register step and the row badge. The typed host stays: a registration is how
+  // an admin adds a workspace that discovery does not list. The scan fields are
+  // untouched and the file's baselined count (3) is unchanged.
+  [
+    'apps/fiab-console/app/catalog/metastores/page.tsx',
+    'touched for the tenant-admin state of the Register step only; the typed workspace host is for a workspace that discovery does not list, and the scan fields are untouched — tracked in the no-freeform ratchet',
+  ],
 ]);
 
 // ═══════════════════════════════════════════════════════════════════════════

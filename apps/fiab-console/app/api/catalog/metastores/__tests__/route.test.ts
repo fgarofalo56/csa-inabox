@@ -17,7 +17,7 @@
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
-vi.mock('@/lib/auth/session', () => ({ getSession: vi.fn() }));
+vi.mock('@/lib/auth/session', () => ({ getSession: vi.fn(), tenantScopeId: (s: any) => s.claims.tid || s.claims.oid }));
 
 vi.mock('@/lib/azure/purview-endpoints', () => ({
   normalizePurviewAccountName: vi.fn((a: string) => a),

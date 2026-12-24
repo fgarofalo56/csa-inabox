@@ -271,8 +271,13 @@ describe('(c) realtime-hub preview resolves the database from the authorized ite
     expect(usedDatabases()).toEqual([]);
   });
 
-  it('a discovered external cluster still previews its named database (positive control)', async () => {
-    const res = await PREVIEW(req({ database: 'ext_db', table: 'Events', clusterUri: 'https://other.westus2.kusto.windows.net' }));
+  it('a discovered external cluster previews its named database for a tenant admin only', async () => {
+    const preview = () => PREVIEW(req({ database: 'ext_db', table: 'Events', clusterUri: 'https://other.westus2.kusto.windows.net' }));
+    expect((await preview()).status).toBe(403);
+    expect(usedDatabases()).toEqual([]);
+    vi.stubEnv('LOOM_TENANT_ADMIN_OID', SESSION.claims.oid);
+    const res = await preview();
+    vi.unstubAllEnvs();
     expect(res.status).toBe(200);
     expect(kusto.spies.executeQuery.mock.calls[0][0]).toBe('ext_db');
   });

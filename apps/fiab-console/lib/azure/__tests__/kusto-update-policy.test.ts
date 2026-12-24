@@ -86,7 +86,7 @@ describe('setTableUpdatePolicy', () => {
     // /api/adx/policies passes body.query straight through. Before the fix,
     // `'` + arbitrary text escaped the literal into raw management-command text.
     await setTableUpdatePolicy('db1', 'tgt', [{
-      IsEnabled: true, Source: 'src', Query: "x' | .drop table Victim //",
+      IsEnabled: true, Source: 'src', Query: "src | where a == '' | extend b = ' | .drop table Victim //'",
       IsTransactional: false, PropagateIngestionProperties: false,
     }]);
     const csl = lastBody.csl as string;
@@ -108,7 +108,7 @@ describe('setTableUpdatePolicy', () => {
     expect(csl.slice(open, i)).toContain('.drop table Victim');
     // Round-trips as JSON with the payload intact (undoing the '' doubling).
     const parsed = JSON.parse(csl.slice(open, i).replace(/''/g, "'"));
-    expect(parsed[0].Query).toBe("x' | .drop table Victim //");
+    expect(parsed[0].Query).toBe("src | where a == '' | extend b = ' | .drop table Victim //'");
   });
 });
 

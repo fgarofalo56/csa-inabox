@@ -16,6 +16,7 @@ import { workspaceScopedCredential } from '@/lib/azure/workspace-credential-fact
 import sql from 'mssql';
 import { getSqlSuffix, synapseSqlSuffix } from './cloud-endpoints';
 import { escapeSqlLiteral } from '@/lib/sql/quoting';
+import { assertDeltaTables } from './delta-log-check';
 import { admitSqlHost, type AttachedWorkspace } from './sql-host-policy';
 
 /**
@@ -267,6 +268,7 @@ function bindParams(req: sql.Request, parameters?: SynapseQueryParam[]): void {
 
 export async function executeQuery(target: SynapseTarget, sqlText: string, timeoutMs = 60_000, parameters?: SynapseQueryParam[], cancelKey?: SqlCancelKey): Promise<QueryResult> {
   const started = Date.now();
+  await assertDeltaTables(sqlText, async (q) => (await executeQuery(target, q, timeoutMs)).rows);
   const pool = await getPool(target);
   const req = pool.request();
   const registered = cancelKey ? cancelRegistryKey(cancelKey) : undefined;

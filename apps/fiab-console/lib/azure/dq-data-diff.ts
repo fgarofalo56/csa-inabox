@@ -22,6 +22,7 @@ import { getAccountName } from './adls-client';
 import { dfsSuffix } from './cloud-endpoints';
 import { duckdbQueryJson, isDuckDbConfigured } from './duckdb-client';
 import { activeFilesAtVersion, readCommitActions, maxVersion, replayActiveFiles } from './delta-version-files';
+import { isInsideTable } from './delta-log-check';
 import { trimSlashes } from '@/lib/util/trim';
 
 /** One side of a diff: a table at a container/path, optionally pinned to a version. */
@@ -99,7 +100,8 @@ export class DataDiffError extends Error {
  */
 export function fileUri(account: string, container: string, tablePath: string, relFile: string): string {
   if (!CONTAINER_RE.test(container)) throw new DataDiffError(`"${container}" is not a valid container name.`, 400);
-  const path = `${tablePath.replace(/\/+$/, '')}/${relFile.replace(/^\/+/, '')}`;
+  if (!isInsideTable(relFile)) throw new DataDiffError('This table has an entry that is not a file inside its folder, so Loom did not read it.', 400);
+  const path = `${tablePath.replace(/\/+$/, '')}/${relFile}`;
   if (!PATH_RE.test(path)) throw new DataDiffError(`"${relFile}" is not a readable lake path.`, 400);
   // dfsSuffix(): Gov is .dfs.core.usgovcloudapi.net — a hardcoded Commercial host breaks Gov.
   return `abfss://${container}@${account}.${dfsSuffix()}/${path}`;

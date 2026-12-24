@@ -7,6 +7,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { withSession } from '@/lib/api/route-toolkit';
+import { isKqlCommand } from '@/lib/azure/kql-external-sources';
 import { enforceRateLimit } from '@/lib/azure/rate-limiter';
 import { enforceAdmissionControl } from '@/lib/azure/capacity-guardrails';
 import { recordQueryRun } from '@/lib/finops/query-run';
@@ -18,7 +19,7 @@ import {
 import { normalizeAccessMode } from '@/lib/azure/sql-access-mode';
 import { resolveUserRead } from '@/lib/azure/user-pool-registry';
 import { jsonWithQueryCache } from '@/lib/api/query-cache-headers';
-import { scopeRequestedDatabase, refuseOtherDatabaseKql } from '../../../_lib/adx-item-db';
+import { refuseCallerCommand, scopeRequestedDatabase, refuseOtherDatabaseKql } from '../../../_lib/adx-item-db';
 import { guardAdxItemRequest } from '../../../_lib/adx-item-scope';
 
 export const runtime = 'nodejs';
@@ -38,7 +39,7 @@ export const POST = withSession(async (req: NextRequest, { session, params }) =>
     // #5614: authorize the caller on THIS item and resolve the database from it.
     // A caller-named database is admitted only if it is bound to an item in this
     // item's workspace; a read role may run queries, not management commands.
-    const isMgmt = kql.startsWith('.');
+    const isMgmt = isKqlCommand(kql);
     const guardGuard = await guardAdxItemRequest({
       itemId: params.id, itemType: 'kql-database', notFound: 'KQL database not found',
       allowReadRoles: !isMgmt
@@ -72,6 +73,8 @@ export const POST = withSession(async (req: NextRequest, { session, params }) =>
     // (query-text `database()`/`cluster()` and management `database X` forms).
     const other = refuseOtherDatabaseKql(kql, database);
     if (other) return other;
+    const refusedCommand = await refuseCallerCommand(kql, session);
+    if (refusedCommand) return refusedCommand;
 
     // FGC-25 — capacity surge protection. A KQL query is an ADX compute job; when
     // the cluster is over its rejection threshold, admit-control rejects it early

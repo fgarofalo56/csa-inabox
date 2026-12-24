@@ -11,7 +11,7 @@
 import { NextResponse } from 'next/server';
 import { withWorkspaceOwner } from '@/lib/api/route-toolkit';
 import { duckdbQueryJson, isDuckDbConfigured, buildLakeScanSql } from '@/lib/azure/duckdb-client';
-import { getAccountName } from '@/lib/azure/adls-client';
+import { admitStorageRead } from '@/app/api/lakehouse/_lib/storage-read';
 import { getTableSchema, dataverseConfigGate } from '@/lib/azure/powerplatform-client';
 
 export const runtime = 'nodejs';
@@ -19,7 +19,7 @@ export const dynamic = 'force-dynamic';
 
 // Read-only schema fetch for the mapping dropdowns → allowReadRoles so a shared
 // Viewer can populate the pickers; withWorkspaceOwner 404s a non-member.
-export const GET = withWorkspaceOwner('activation-sync', { allowReadRoles: true }, async (req) => {
+export const GET = withWorkspaceOwner('activation-sync', { allowReadRoles: true }, async (req, { session }) => {
   const url = new URL(req.url);
   const container = url.searchParams.get('container')?.trim();
   const path = url.searchParams.get('path')?.trim();
@@ -35,7 +35,8 @@ export const GET = withWorkspaceOwner('activation-sync', { allowReadRoles: true 
       out.sourceMissing = 'LOOM_DUCKDB_URL';
     } else {
       try {
-        const sql = buildLakeScanSql(getAccountName(), { container, path, format: 'delta', limit: 1 });
+        const source = await admitStorageRead(`${container}/${path}`, session);
+        const sql = buildLakeScanSql(source.account, { container: source.container, path: source.path, format: 'delta', limit: 1 });
         const body = await duckdbQueryJson(sql, 1);
         out.sourceColumns = (body.columns || []).map((c) => ({ name: c.name, type: c.type || '' }));
       } catch (e: any) {

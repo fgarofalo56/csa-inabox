@@ -83,6 +83,7 @@ import {
   ArrowSwap20Regular, DatabaseArrowRight20Regular, Sparkle20Regular,
 } from '@fluentui/react-icons';
 import { MonacoTextarea } from '@/lib/components/editor/monaco-textarea';
+import { AdxConnectNotice } from '@/lib/components/shared/adx-connect-notice';
 import { isGeoTransformKind, geoDefaultOperator, geoNodeSubtitle, type GeoTransformKind } from '@/lib/editors/eventstream/geo-sql';
 import { GeoOperatorConfig } from './geo-operator-config';
 import type { GeoAlertPreset } from '@/lib/editors/eventstream/geo-sql';
@@ -437,6 +438,7 @@ export function VisualDesigner({ config, onChange, itemId, onCreateGeoAlert, onP
 
         {selected?.type === 'sink' && sinks[selected.idx] && (
           <SinkInspector
+            itemId={itemId}
             value={sinks[selected.idx]}
             onChange={(patch) => updateSink(selected.idx, patch)}
             onDelete={deleteSelected}
@@ -1791,10 +1793,12 @@ export function AsaTransformInspector({
 }
 
 function SinkInspector({
+  itemId,
   value,
   onChange,
   onDelete,
 }: {
+  itemId?: string;
   value: SinkNode;
   onChange: (p: Partial<SinkNode>) => void;
   onDelete: () => void;
@@ -1848,6 +1852,7 @@ function SinkInspector({
               onChange={(_: unknown, d: any) => onChange({ database: d.value })}
             />
           </Field>
+          <AdxConnectNotice itemType="eventstream" itemId={itemId} cluster={value.kustoClusterUrl} database={value.database} ask="open this destination and connect it" />
           <Field label="Table" hint="Table must already exist; its schema must match the query output columns.">
             <Input
               value={value.table || ''}

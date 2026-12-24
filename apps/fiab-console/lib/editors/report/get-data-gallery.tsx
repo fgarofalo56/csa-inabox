@@ -77,6 +77,7 @@ import { clientFetch } from '@/lib/client-fetch';
 import { CONNECTORS, connectorByType, type ConnectorDef } from '@/lib/pipeline/connector-catalog';
 import { AddExistingConnectionWizard } from '@/lib/components/connections/add-existing-wizard';
 import { EmptyState } from '@/lib/components/empty-state';
+import { AdxConnectNotice } from '@/lib/components/shared/adx-connect-notice';
 import { AdlsPathPicker } from '@/lib/components/storage/adls-path-picker';
 import { itemVisual, readableAccent } from '@/lib/components/ui/item-type-visual';
 import { useTheme } from '@/lib/theme/theme-context';
@@ -949,6 +950,12 @@ function BindStep({
                 </Field>
                 <Button appearance="secondary" icon={<Add20Regular />} onClick={onOpenWizard}>Add existing</Button>
               </div>
+              {isAdx && hostItemType === 'report' && (
+                <AdxConnectNotice
+                  itemType="report" itemId={reportId} cluster={selectedConn?.host} database={selectedConn?.database}
+                  ask="open Get data in this report, pick a connection to the same database, and connect it"
+                />
+              )}
               {!connsLoading && eligible.length === 0 && (
                 <MessageBar intent="info">
                   <MessageBarBody>

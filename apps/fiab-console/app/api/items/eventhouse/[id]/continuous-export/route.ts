@@ -76,34 +76,12 @@
  *     be a worse answer than saying no. The editor sends this field empty (its
  *     placeholder is the deployment default), so the shipped flow is unchanged.
  *
- * KNOWN RESIDUAL — A CROSS-TENANT LAKE READ THAT IS NOT CLOSED HERE. An earlier
- * revision of this comment named only BIND mode's `abfssUri` and rated it a
- * note. That understated it, and in a change whose value is an honest ledger
- * the understatement is the part that matters, so it is written out in full:
- *
- * BOTH modes end in `.create-or-alter external table … kind=delta` over a
- * CALLER-CHOSEN abfss:// location, and the route hands back
- * `sampleQuery: external_table("…") | take 5`. The table is READABLE, and it is
- * read by the cluster's managed identity — which holds Storage Blob Data Reader
- * on the deployment lake, as this file's own 403 hint states. So:
- *
- *   - EXPORT mode: the ACCOUNT is now pinned to LOOM_RTI_EXPORT_ADLS, but
- *     `container` and `path` remain caller-supplied behind a syntax check only
- *     (`validContainer` / `trimSlashes`). Any container and prefix in the
- *     deployment's own export account is therefore addressable.
- *   - BIND mode: `abfssUri` is not account-bounded at all.
- *
- * Net effect: a caller authorized for ANY eventhouse can mount a lake path they
- * do not own as an external table in a database they DO own, and query it. The
- * database binding above stops them choosing someone else's database; it does
- * not stop them choosing someone else's data.
- *
- * This is strictly BETTER than the shipped behaviour (which additionally let
- * them pick the database, and let EXPORT mode nominate the destination account),
- * so it is a narrowing, not a regression — but it is NOT closed. Closing it
- * needs an allowlist of the container/prefix roots a workspace owns, which does
- * not exist and is the same missing primitive `[id]/ingest`'s onelake handler
- * already records. Named in the PR ledger as unfixed.
+ * BOTH modes end in `.create-or-alter external table ... kind=delta` over a
+ * location from the request, read by the cluster's managed identity. The
+ * location is checked in `kusto-client.ts` with the caller's own access
+ * (`admitStorageRead`): BIND needs a path in a lakehouse they can open, EXPORT
+ * a path in one they can edit. A tenant admin may use any path on an account
+ * the deployment owns.
  */
 
 import { NextRequest, NextResponse } from 'next/server';

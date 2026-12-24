@@ -37,7 +37,7 @@ export const POST = withWorkspaceOwner('activation-sync', async (req, { session,
     const res = await executeActivationRun(session, id, mode);
     if (!res.run) {
       return NextResponse.json(
-        { ok: false, error: res.error, ...(res.missing ? { missing: res.missing, code: 'not_configured' } : {}) },
+        { ok: false, error: res.error, ...(res.code ? { code: res.code } : {}), ...(res.missing ? { missing: res.missing, code: 'not_configured' } : {}) },
         { status: res.status },
       );
     }

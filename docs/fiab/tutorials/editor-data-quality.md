@@ -20,7 +20,7 @@ Four tabs — the last two appear when the N7d depth flag is on:
 | **Run** | Backend + target configuration, and the live scorecard |
 | **History** | Every run persisted with the item (newest first, up to 50) |
 | **Runner checks** | Rule-builder checks executed on the transform runner with anomaly baselines |
-| **Data diff** | Exact changed cells / added rows / removed rows between two Delta versions |
+| **Data diff** | Exact changed cells / added rows / removed rows between two Delta versions, for tables in lakehouses you can open |
 
 ## When to use it
 

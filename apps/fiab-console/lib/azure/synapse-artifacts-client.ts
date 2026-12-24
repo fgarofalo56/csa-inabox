@@ -32,6 +32,8 @@
  */
 
 import { fetchWithTimeout } from '@/lib/azure/fetch-with-timeout';
+import { EndpointRefusedError } from '@/lib/azure/endpoint-host-policy';
+import { assertKqlSources } from '@/lib/azure/kql-source-guard';
 import {
   DefaultAzureCredential,
   ManagedIdentityCredential,
@@ -739,8 +741,14 @@ function kustoPoolSuffix(): string {
     : 'kusto.azuresynapse.net';
 }
 
+/** A Data Explorer pool name: letters and digits. It is the first label of the cluster's host. */
+const KUSTO_POOL_NAME = /^[a-z][a-z0-9]{0,62}$/i;
+
 /** The data-plane cluster URI for a Synapse Kusto pool. */
 export function synapseKustoPoolUri(poolName: string): string {
+  if (!KUSTO_POOL_NAME.test(poolName)) {
+    throw new EndpointRefusedError('The Data Explorer pool name is not valid. It has letters and digits only and starts with a letter.', 400);
+  }
   return `https://${poolName}.${ws()}.${kustoPoolSuffix()}`;
 }
 
@@ -762,6 +770,7 @@ const KQL_MAX_ROWS = 5000;
  */
 export async function runKqlOnPool(poolName: string, databaseName: string, query: string): Promise<KqlRunResult> {
   const clusterUri = synapseKustoPoolUri(poolName);
+  const csl = await assertKqlSources(query, 'query');
   const tok = await credential.getToken(`${clusterUri}/.default`);
   if (!tok?.token) throw new Error(`Failed to acquire token for Kusto pool ${poolName}`);
   const started = Date.now();
@@ -773,7 +782,7 @@ export async function runKqlOnPool(poolName: string, databaseName: string, query
       accept: 'application/json',
       'x-ms-client-request-id': `loom-synapse-kql.${Math.random().toString(36).slice(2)}`,
     },
-    body: JSON.stringify({ db: databaseName, csl: query }),
+    body: JSON.stringify({ db: databaseName, csl }),
     cache: 'no-store',
   });
   const text = await res.text();

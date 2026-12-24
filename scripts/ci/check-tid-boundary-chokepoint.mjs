@@ -4760,6 +4760,54 @@ const CENSUS_VERDICTS = new Set(['NARROWS', 'ORG-WIDE', 'UNRESOLVED']);
 
 const ADMIN_SHAPE_UNSCOPED = new Map([
   [
+    'app/api/duckdb/query/route.ts:POST',
+    {
+      verdict: 'ORG-WIDE',
+      requires: ['isTenantAdmin(', 'admitStorageRead('],
+      why:
+        'ORG-WIDE. `isTenantAdmin` decides whether the caller may send free SQL, or read an Iceberg ' +
+        'table, on the deployment\'s own query engine. The handler opens no workspace or item document ' +
+        'itself. The source form goes through `admitStorageRead`, which asks `resolveItemAccessByOid` ' +
+        '(the tenant boundary) for the lakehouse that holds the path.',
+    },
+  ],
+  [
+    'app/api/flightsql/session/route.ts:POST',
+    {
+      verdict: 'ORG-WIDE',
+      requires: ['isTenantAdmin(', 'mintFlightTicket('],
+      why:
+        'ORG-WIDE. `isTenantAdmin` decides whether the caller may create a ticket for the ' +
+        'deployment\'s own query engine. The handler refuses everyone else first, and opens no ' +
+        'workspace or item document.',
+    },
+  ],
+  [
+    'lib/azure/adx-target-record.ts:adxTargetRecord',
+    {
+      verdict: 'ORG-WIDE',
+      requires: ['isTenantAdmin(', 'endpointHost('],
+      why:
+        'ORG-WIDE. `isTenantAdmin` decides whether the save of an Azure Data Explorer connection ' +
+        'records the cluster and database it may use with the Console identity. The function reads ' +
+        'and opens no workspace or item document. Its callers have already loaded the caller\'s own ' +
+        'connection, and the cluster is confirmed separately by `admitKustoCluster` at use.',
+    },
+  ],
+  [
+    'app/api/lakehouse/_lib/storage-read.ts:callerCanRead',
+    {
+      verdict: 'ORG-WIDE',
+      requires: ['isTenantAdmin(', 'resolveItemAccessByOid(', 'scopePathToRoot('],
+      why:
+        'ORG-WIDE (the admin branch only). `isTenantAdmin` decides whether any path may be read on a ' +
+        'storage account that `admitStorageAccount` has already matched to the deployment, or to a ' +
+        'landing zone of the caller\'s tenant. It opens no workspace or item document. Every other ' +
+        'caller goes through `resolveItemAccessByOid` (the tenant boundary) for the lakehouse, report ' +
+        'or semantic model that holds the path, and `scopePathToRoot` for the lakehouse root.',
+    },
+  ],
+  [
     'lib/api/adf-access.ts:denyAdfAccess',
     {
       verdict: 'ORG-WIDE',

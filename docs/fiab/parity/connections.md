@@ -59,6 +59,15 @@ Zero ❌ — no stub banners, no empty tabs.
 `microsoft.eventhub/namespaces`→event-hub · `microsoft.servicebus/namespaces`→service-bus ·
 `microsoft.keyvault/vaults`→key-vault.
 
+## Which clusters, accounts and paths a connection may use
+
+A connection that signs in with the Console identity is checked when it is tested and when a report reads it:
+
+- Azure Data Explorer: Loom's own cluster, a cluster in the admin or data landing zone subscription (or `LOOM_KUSTO_SUB`), or one attached to a landing zone. A blank host means Loom's own cluster. There the database must belong to a KQL item the user can open. On any other cluster a tenant admin connects the database to the item that queries it: the report (**Get data**, with a connection to that database selected), the activator rule or the eventstream destination shows a **Connect** button. The item can then use that database, and an editor can disconnect it with `DELETE /api/items/{type}/{id}/adx-connection`. A connection that a tenant admin saves also works for that admin, who is the only person who can load it.
+- ADLS Gen2: an account under the same subscriptions or attached to a landing zone. Tenant admins may read any path on it. Other users may read files in a lakehouse they can open, and files uploaded to a report, paginated report or semantic model they can open.
+
+A refused endpoint returns 403 with the reason. A failed lookup returns 503.
+
 ## Access
 
 An Azure SQL or Synapse connection that signs in as the Loom identity

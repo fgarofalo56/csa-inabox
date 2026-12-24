@@ -31,6 +31,7 @@ vi.mock('@/lib/azure/synapse-sql-client', () => ({
 import {
   DuckDbError,
   buildLakeScanSql,
+  confinedDeltaScan,
   duckdbBase,
   duckdbConfigGate,
   inferLakeFormat,
@@ -91,13 +92,27 @@ describe('runSqlLabQuery', () => {
   });
 });
 
+describe('confinedDeltaScan', () => {
+  // The statement that was run against DuckDB's delta extension with tables whose
+  // log or checkpoint names `../x`, `%2e%2e/x` and an absolute path: each fails.
+  // Breaks if the file name, the prefix, the step check or the failure is dropped.
+  it('fails on a data file outside the table folder', () => {
+    expect(confinedDeltaScan('abfss://c@a/t')).toBe(
+      "(SELECT * EXCLUDE (__loom_source_file) FROM delta_scan('abfss://c@a/t', filename='__loom_source_file') "
+      + "WHERE CASE WHEN starts_with(__loom_source_file, 'abfss://c@a/t/') "
+      + "AND NOT regexp_matches(__loom_source_file, '/([.]|%2e){1,2}/', 'i') THEN true "
+      + "ELSE error('This Delta table has an entry that is not a file inside its folder, so Loom did not read it.') END)",
+    );
+  });
+});
+
 describe('buildLakeScanSql', () => {
   const ACCOUNT = 'stloom';
 
   it('builds a real delta_scan over the deployment\'s own lake', () => {
     const sql = buildLakeScanSql(ACCOUNT, { container: 'gold', path: 'Tables/sales', limit: 1000 });
     expect(sql).toBe(
-      "SELECT * FROM delta_scan('abfss://gold@stloom.dfs.core.windows.net/Tables/sales') LIMIT 1000",
+      `SELECT * FROM ${confinedDeltaScan('abfss://gold@stloom.dfs.core.windows.net/Tables/sales')} LIMIT 1000`,
     );
   });
 

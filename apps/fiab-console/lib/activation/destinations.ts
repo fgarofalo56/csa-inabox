@@ -26,6 +26,7 @@ import { fetchWithTimeout } from '@/lib/azure/fetch-with-timeout';
 import { EVENTGRID_DATA_SCOPE } from '@/lib/azure/eventgrid-topics-client';
 import { SERVICEBUS_DATA_SCOPE } from '@/lib/azure/servicebus-data-client';
 import { serviceBusFqdn } from '@/lib/azure/cloud-endpoints';
+import { admitServiceEndpoint } from '@/lib/azure/endpoint-host-policy';
 import type {
   ActivationWebhookDest, ActivationEventGridDest, ActivationServiceBusDest,
 } from './types';
@@ -117,6 +118,11 @@ export async function sendEventGrid(
   const fetchImpl = deps.fetchImpl ?? ((url: any, init?: any) => fetchWithTimeout(url, init));
   const getToken = deps.getToken ?? defaultToken;
   const eventType = dest.eventType || 'Loom.Activation.Row';
+  try {
+    await admitServiceEndpoint('eventgrid', dest.topicEndpoint);
+  } catch (e) {
+    return tally(rows, rows.length, (e as Error).message);
+  }
   const token = await getToken(EVENTGRID_DATA_SCOPE);
   const nowIso = new Date().toISOString();
 
@@ -156,8 +162,13 @@ export async function sendServiceBus(
   if (rows.length === 0) return tally(rows);
   const fetchImpl = deps.fetchImpl ?? ((url: any, init?: any) => fetchWithTimeout(url, init));
   const getToken = deps.getToken ?? defaultToken;
+  let host: string;
+  try {
+    host = await admitServiceEndpoint('servicebus', serviceBusFqdn(dest.namespace));
+  } catch (e) {
+    return tally(rows, rows.length, (e as Error).message);
+  }
   const token = await getToken(SERVICEBUS_DATA_SCOPE);
-  const host = serviceBusFqdn(dest.namespace);
   const base = `https://${host}/${encodeURIComponent(dest.entity)}/messages`;
 
   let errors = 0; let firstError: string | undefined;

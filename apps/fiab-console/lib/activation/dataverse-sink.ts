@@ -23,6 +23,8 @@
  * run air-gapped.
  */
 
+import { dataverseSuffixes } from '@/lib/azure/cloud-endpoints';
+import { requireServiceHost } from '@/lib/azure/endpoint-host-policy';
 import { ClientSecretCredential, type TokenCredential } from '@azure/identity';
 import { fetchWithTimeout } from '@/lib/azure/fetch-with-timeout';
 import { getEnvironment, dataverseConfigGate } from '@/lib/azure/powerplatform-client';
@@ -78,7 +80,7 @@ export interface DataverseSinkConfig {
   environmentId: string;
   entitySetName: string;
   keyAttribute: string;
-  /** Optional pre-resolved org URL to skip the BAP round-trip. */
+  /** The address an item saved. Not used: the sink reads the environment's own address. */
   instanceUrl?: string;
 }
 
@@ -141,7 +143,12 @@ export async function writeToDataverse(
   const resolveInstanceUrl = deps.resolveInstanceUrl ?? defaultInstanceUrl;
   const getToken = deps.getToken ?? defaultToken;
 
-  const instanceUrl = (config.instanceUrl?.replace(/\/$/, '')) || (await resolveInstanceUrl(config.environmentId));
+  const instanceUrl = await resolveInstanceUrl(config.environmentId);
+  try {
+    requireServiceHost(dataverseSuffixes(), instanceUrl);
+  } catch (e) {
+    throw new DataverseSinkError((e as Error).message, 400, 'Pick an environment in the cloud this deployment runs in.');
+  }
   const scope = `${instanceUrl}/.default`;
   const token = await getToken(scope); // throws on hard auth/config failure
 

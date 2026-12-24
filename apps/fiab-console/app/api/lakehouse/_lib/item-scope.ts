@@ -31,6 +31,7 @@ import {
   resolveLakehouseStorage,
   type LakehouseStorageWithheld,
 } from '@/lib/azure/lakehouse-abfss';
+import { isDeltaLogPath } from '@/lib/azure/delta-log-check';
 import type { SessionPayload } from '@/lib/auth/session';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 
@@ -78,6 +79,11 @@ export function invalidPathMessage(raw: string): string {
   }
   return 'invalid path: expected a relative path inside the container, with no leading "/" and no "." or ".." segments';
 }
+
+/** Loom's file routes do not write in a Delta log folder; the engines that write the table do. */
+export const DELTA_LOG_READ_ONLY =
+  'Files in a _delta_log folder describe a Delta table and are written by the engine that writes the table, so Loom '
+  + 'does not add, change or delete them. Upload the data files and create the table from them, or delete the whole table.';
 
 /**
  * Split a container-relative path into its segments, or null when the input is
@@ -270,6 +276,7 @@ export async function scopeItemPath(
   const lakehouseId = params.lakehouseId.trim();
   const container = params.container.trim();
   if (!params.rawPath) return apiBadRequest('path is required');
+  if (opts.write && isDeltaLogPath(params.rawPath)) return apiBadRequest(DELTA_LOG_READ_ONLY);
 
   if (!lakehouseId) {
     if (!isTenantAdmin(session)) {

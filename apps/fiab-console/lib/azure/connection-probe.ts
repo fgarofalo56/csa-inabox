@@ -27,6 +27,8 @@ import {
   normalizeClusterUri,
 } from './kusto-client';
 import { getServiceClientFor } from './adls-client';
+import { admitStorageAccount, endpointHost, EndpointRefusedError, storageAccountOf } from './endpoint-host-policy';
+import { admitCallerDatabase } from '@/app/api/items/_lib/adx-caller-databases';
 import { fetchWithTimeout } from './fetch-with-timeout';
 import { statusToken } from './status-token';
 import type { SqlExplicitAuth } from './azure-sql-client';
@@ -72,9 +74,15 @@ function stripScheme(host: string): string {
 function toHttpsUrl(host: string): string {
   return /^https?:\/\//i.test(host) ? host : `https://${stripScheme(host)}`;
 }
-/** Storage account name from a bare account or an FQDN (`acct` | `acct.dfs.core.windows.net`). */
+/** Storage account name from a bare account or its blob / dfs host in this cloud; `''` for anything else. */
 function adlsAccountFromHost(host: string): string {
-  return stripScheme(host).split('.')[0];
+  const h = endpointHost(host);
+  return h.includes('.') ? storageAccountOf(h) : h;
+}
+/** The answer for a target the endpoint policy refused, or null for any other error. */
+function endpointRefusal(e: unknown): ProbeErr | null {
+  const refused = e instanceof EndpointRefusedError || (e as { body?: { code?: unknown } } | null)?.body?.code === 'endpoint_refused';
+  return refused ? { ok: false, status: (e as { status: number }).status, error: (e as Error).message } : null;
 }
 
 export async function probeConnection(input: ProbeInput): Promise<ProbeResult> {
@@ -103,21 +111,23 @@ export async function probeConnection(input: ProbeInput): Promise<ProbeResult> {
         hint: 'Use the full cluster URI, e.g. https://mycluster.eastus.kusto.windows.net.',
       };
     }
-    const adxDb = input.database || kustoDefaultDatabase();
     try {
+      const adxDb = await admitCallerDatabase({
+        database: input.database || kustoDefaultDatabase(), clusterUri: cluster ?? undefined,
+      });
       const r = await kustoExecuteQuery(adxDb, 'print ping = 1', cluster ? { clusterUri: cluster } : undefined);
       return {
         ok: true, reachable: r.rowCount >= 1,
         detail: `Connected to the ADX cluster. Database "${adxDb}" is reachable (${r.executionMs} ms).`,
       };
-    } catch (e) { return classifySqlError(e, redact); }
+    } catch (e) { return endpointRefusal(e) ?? classifySqlError(e, redact); }
   }
 
   // ── ADLS Gen2 / Storage ────────────────────────────────────────────────────
   if (type === 'storage-adls') {
     if (!host) return needHost();
-    const account = adlsAccountFromHost(host);
     try {
+      const account = await admitStorageAccount(adlsAccountFromHost(host));
       // Real data-plane round-trip: enumerate one filesystem. Proves the account
       // resolves AND the Console identity can read it; a 403 is an honest,
       // actionable "grant Storage Blob Data Reader" gate.
@@ -127,7 +137,7 @@ export async function probeConnection(input: ProbeInput): Promise<ProbeResult> {
         ok: true, reachable: true,
         detail: `Reached storage account "${account}". The Console identity can list its filesystems.`,
       };
-    } catch (e) { return classifyReachError(e, redact, 'storage account'); }
+    } catch (e) { return endpointRefusal(e) ?? classifyReachError(e, redact, 'storage account'); }
   }
 
   // ── SQL family (real TDS probe) ─────────────────────────────────────────────

@@ -23,12 +23,14 @@ import { duckdbQueryJson, isDuckDbConfigured } from '@/lib/azure/duckdb-client';
 import { listDeltaVersions } from '@/lib/azure/delta-history';
 import { downloadFile, getAccountName } from '@/lib/azure/adls-client';
 import { dfsSuffix } from '@/lib/azure/cloud-endpoints';
+import { EndpointRefusedError, requestSession } from '@/lib/azure/endpoint-host-policy';
 import { dispatchAlert } from '@/lib/azure/alert-dispatch';
 import { auditLogContainer } from '@/lib/azure/cosmos-client';
 import { writeToDataverse } from './dataverse-sink';
 import { sendWebhook, sendEventGrid, sendServiceBus } from './destinations';
 import { runActivationSync, type SyncEngineDeps } from './sync-engine';
 import { commitFileName } from './cdf-planner';
+import { admitActivationSource } from './source-authorization';
 import {
   coerceSpec, validateForRun, MAX_RUN_HISTORY,
   type ActivationMode, type ActivationRun, type ActivationSyncSpec,
@@ -46,6 +48,8 @@ export interface RunServiceResult {
   error?: string;
   /** The env var an operator must set to clear a config gate. */
   missing?: string;
+  /** Why the run did not start, when the source may not be read. */
+  code?: string;
   /** The persisted spec after the run (for the caller to echo). */
   spec?: ActivationSyncSpec;
 }
@@ -102,6 +106,15 @@ export async function executeActivationRun(
       ok: false, status: 503, missing: 'LOOM_DUCKDB_URL',
       error: 'The DuckDB serving tier that reads the lake in place is not deployed. Set LOOM_DUCKDB_URL on the console app (deploy the loom-duckdb Container App) to run activation syncs.',
     };
+  }
+
+  // The Console reads the source, so the configuration needs its record, and the
+  // source is checked for the person who pressed Run or, with none, the recorded one.
+  try {
+    spec.source = { ...spec.source!, ...(await admitActivationSource(item, spec.source!, requestSession())) };
+  } catch (e) {
+    if (e instanceof EndpointRefusedError) return { ok: false, status: e.status, code: e.code, error: e.message };
+    throw e;
   }
 
   const outcome = await runActivationSync(deps, { itemId, spec, mode });

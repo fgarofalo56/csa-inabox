@@ -30,7 +30,6 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import { loadModelItem } from '@/lib/azure/model-binding';
 import {
   parseDataSource,
@@ -65,14 +64,12 @@ import {
   type ObjectsRequest,
 } from '@/lib/report/navigator/introspect';
 import { resolveCoords, respond } from '@/lib/report/navigator/wire';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-
+export const POST = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
   const body = (await req.json().catch(() => ({}))) as ObjectsRequest;
   // Decode the tree position: the dialog echoes a branch's opaque `parent`
   // childToken (null at root); a non-dialog caller may pass explicit coords.
@@ -81,7 +78,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
 
   // Load the report item (loom: content id OR plain Cosmos id), owner-checked —
   // identical pattern to /connector-preview + /fields + /query.
-  const id = (await ctx.params).id;
+  const id = params.id;
   let item: WorkspaceItem | null;
   if (isLoomContentId(id)) {
     item = await loadContentBackedItem(cosmosIdFromLoomId(id), 'report', session.claims.oid);
@@ -200,7 +197,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
         objects = await introspectCosmos(conn, level);
         break;
       case 'adx':
-        objects = await introspectAdx(conn, level);
+        objects = await introspectAdx(conn, level, item);
         break;
       default:
         // event-hub / service-bus / key-vault — not a tabular report source.
@@ -215,4 +212,4 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   } catch (e: any) {
     return fail(e);
   }
-}
+});

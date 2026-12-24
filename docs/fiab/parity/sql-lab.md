@@ -22,7 +22,7 @@ architecture doc does not satisfy the per-slug requirement on its own.
 
 | # | Capability | Loom | Evidence / gap |
 |---|---|---|---|
-| Q1 | SQL editor with a run action | built | **Query** tab; ribbon Run action plus in-tab run. |
+| Q1 | SQL editor with a run action | built | **Query** tab; ribbon Run action plus in-tab run. Free SQL on DuckDB and Synapse Serverless is for tenant admins; other users pick a lakehouse and a table they can open, and run any SQL on the rows in **Local analysis** (DuckDB tier). |
 | Q2 | Read-only posture over the lake | built (deliberate) | The tier's identity holds **Storage Blob Data READER** — it "can query everything and change nothing" (stated in the surface's own `LearnPopover`). A genuine safety property, not a limitation to apologise for. |
 | Q3 | Multiple query languages | built (exceeds) | SQL **and PRQL** (N8, Preview, default-ON) via a language `Dropdown`. Neither Databricks SQL nor the Fabric endpoint offers a second query language. |
 | Q4 | Result grid with typed columns + timing | built | Renders through the shared **`PreviewTable`** — type badges and a timing status bar. One of only two surfaces in this batch that uses the shared primitive. |
