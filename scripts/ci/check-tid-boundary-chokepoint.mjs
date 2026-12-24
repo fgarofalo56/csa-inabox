@@ -4760,6 +4760,18 @@ const CENSUS_VERDICTS = new Set(['NARROWS', 'ORG-WIDE', 'UNRESOLVED']);
 
 const ADMIN_SHAPE_UNSCOPED = new Map([
   [
+    'lib/api/adf-access.ts:denyAdfAccess',
+    {
+      verdict: 'ORG-WIDE',
+      requires: ['isTenantAdmin(', 'isDeploymentFactory(', 'adfItemAccess(', 'isConnectedFactory(', 'access?.canWrite'],
+      why:
+        'ORG-WIDE (the admin branch only). `isTenantAdmin` decides who may use a Data Factory, a ' +
+        'resource of the deployment; it returns before any workspace or item document is read. ' +
+        'Every other caller is judged on `adfItemAccess` (-> `resolveItemAccessByOid`, which carries ' +
+        'the tenant boundary).',
+    },
+  ],
+  [
     'lib/azure/connections-store.ts:consoleIdentityTargetFor',
     {
       verdict: 'ORG-WIDE',

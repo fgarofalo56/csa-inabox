@@ -21,7 +21,7 @@
  * Account is selected by the AI Foundry account picker (?account=&rg= or body).
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { withDlzAccess, withSession, withTenantAdmin } from '@/lib/api/route-toolkit';
 import {
   listEvals,
   createEval,
@@ -48,9 +48,7 @@ function fail(e: any) {
   return NextResponse.json({ ok: false, error: e?.message || String(e), hint, body: e?.body, notDeployed: status === 404 }, { status });
 }
 
-export async function GET(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(async (req: NextRequest) => {
   const evalId = req.nextUrl.searchParams.get('evalId')?.trim();
   const runId = req.nextUrl.searchParams.get('runId')?.trim();
   const items = req.nextUrl.searchParams.get('items');
@@ -68,11 +66,9 @@ export async function GET(req: NextRequest) {
   } catch (e: any) {
     return fail(e);
   }
-}
+});
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withDlzAccess('scaling', async (req: NextRequest) => {
   try {
     const body = await req.json();
 
@@ -109,11 +105,9 @@ export async function POST(req: NextRequest) {
   } catch (e: any) {
     return fail(e);
   }
-}
+});
 
-export async function DELETE(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const DELETE = withTenantAdmin(async (req: NextRequest) => {
   const evalId = req.nextUrl.searchParams.get('evalId')?.trim();
   const runId = req.nextUrl.searchParams.get('runId')?.trim();
   if (!evalId) return NextResponse.json({ ok: false, error: 'evalId required' }, { status: 400 });
@@ -127,4 +121,4 @@ export async function DELETE(req: NextRequest) {
   } catch (e: any) {
     return fail(e);
   }
-}
+}, { reason: 'Changing evaluations on the shared account is restricted to tenant admins.' });

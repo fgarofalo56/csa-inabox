@@ -31,6 +31,7 @@
 
 import { reauthDestination, isPreAuthSurface } from '@/lib/auth/returning-user';
 import type { ValidateApiPath } from '@/lib/api-routes.generated';
+import { withItemHeader } from '@/lib/api/loom-item-header';
 
 /** Default client-side per-request timeout (ms). Raised from the original 6s to
  * 20s: the 6s budget was too aggressive for admin surfaces whose BFF routes hit
@@ -236,6 +237,7 @@ export async function clientFetch<S extends string>(
   // unreachable here because such a call does not compile). Widen once, at the
   // boundary, so the rest of the body keeps its plain `string | URL` typing.
   const target = input as string | URL;
+  init = withItemHeader(target, init, globalThis.window?.location?.pathname);
   let res: Response;
   try {
     res = await rawFetch(target, init, timeoutMs, timeoutHint);

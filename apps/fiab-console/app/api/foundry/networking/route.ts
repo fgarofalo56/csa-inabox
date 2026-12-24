@@ -3,7 +3,7 @@
  * PATCH /api/foundry/networking — toggle public network access. body: { publicAccess: boolean }
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { withSession, withTenantAdmin } from '@/lib/api/route-toolkit';
 import {
   getNetworking,
   setPublicNetworkAccess,
@@ -15,9 +15,7 @@ import { selectorFromQuery, selectorFromBody } from '../_selector';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function GET(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(async (req: NextRequest) => {
   try {
     const { account, networking } = await getNetworking(selectorFromQuery(req));
     return NextResponse.json({ ok: true, account: { name: account.name, location: account.location }, networking });
@@ -26,11 +24,9 @@ export async function GET(req: NextRequest) {
     const status = e instanceof CsError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e), body: e?.body }, { status });
   }
-}
+});
 
-export async function PATCH(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const PATCH = withTenantAdmin(async (req: NextRequest) => {
   try {
     const body = await req.json();
     if (typeof body?.publicAccess !== 'boolean') {
@@ -43,4 +39,4 @@ export async function PATCH(req: NextRequest) {
     const status = e instanceof CsError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e), body: e?.body }, { status });
   }
-}
+}, { reason: 'Changing AI Foundry network access is restricted to tenant admins.' });

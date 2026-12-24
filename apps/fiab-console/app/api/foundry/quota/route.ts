@@ -6,7 +6,7 @@
  *   { modelName?, deploymentName?, capacity? }.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { withSession, withTenantAdmin } from '@/lib/api/route-toolkit';
 import {
   listUsages,
   createModelDeployment,
@@ -18,9 +18,7 @@ import { selectorFromQuery, selectorFromBody } from '../_selector';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function GET(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(async (req: NextRequest) => {
   try {
     const location = req.nextUrl.searchParams.get('location') || undefined;
     const { account, location: loc, usages } = await listUsages(location, selectorFromQuery(req));
@@ -30,11 +28,9 @@ export async function GET(req: NextRequest) {
     const status = e instanceof CsError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e), body: e?.body }, { status });
   }
-}
+});
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withTenantAdmin(async (req: NextRequest) => {
   try {
     const body = await req.json().catch(() => ({}));
     const modelName = String(body?.modelName || 'gpt-4o-mini');
@@ -47,4 +43,4 @@ export async function POST(req: NextRequest) {
     const status = e instanceof CsError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e), body: e?.body }, { status });
   }
-}
+}, { reason: 'Creating and deleting model deployments is restricted to tenant admins.' });

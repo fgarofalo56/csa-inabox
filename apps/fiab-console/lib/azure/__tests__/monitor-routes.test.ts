@@ -94,7 +94,7 @@ describe('POST /api/monitor/metrics', () => {
   });
 
   it('returns metric results on happy path', async () => {
-    stubFetch(() => ({ body: { value: [{ name: { value: 'Requests' }, unit: 'Count', timeseries: [{ data: [{ timeStamp: 't', total: 1 }] }] }] } }));
+    stubFetch((url) => (/\/resources\?/.test(url) ? { body: { value: [{ id: '/subscriptions/sub-1/resourceGroups/rg-admin/providers/Microsoft.App/containerApps/aca1' }] } } : { body: { value: [{ name: { value: 'Requests' }, unit: 'Count', timeseries: [{ data: [{ timeStamp: 't', total: 1 }] }] }] } }));
     const { POST } = await import('@/app/api/monitor/metrics/route');
     const r = await POST(req('POST', 'https://loom.test/api/monitor/metrics', {
       resourceId: '/subscriptions/sub-1/resourceGroups/rg-admin/providers/Microsoft.App/containerApps/aca1',

@@ -19,6 +19,7 @@
  * still showing its full control surface (per no-vaporware.md / ui-parity.md).
  */
 
+import { clientFetch } from '@/lib/client-fetch';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AdfDataset, AdfLinkedService } from '@/lib/azure/adf-client';
 
@@ -48,8 +49,8 @@ export function useCopyResources(): CopyResources {
     setLoading(true);
     try {
       const [dsRes, lsRes] = await Promise.all([
-        fetch('/api/adf/datasets').then((r) => r.json()).catch(() => ({ ok: false })),
-        fetch('/api/adf/linked-services').then((r) => r.json()).catch(() => ({ ok: false })),
+        clientFetch('/api/adf/datasets').then((r) => r.json()).catch(() => ({ ok: false })),
+        clientFetch('/api/adf/linked-services').then((r) => r.json()).catch(() => ({ ok: false })),
       ]);
       if (!aliveRef.current) return;
       let nextGate: string | null = null;

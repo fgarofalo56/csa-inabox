@@ -1326,8 +1326,14 @@ describe('the two resolver copies cannot silently diverge', () => {
     const consoleSrc = readFileSync(path.join(REPO_ROOT, CONSOLE_RESOLVER), 'utf8');
     const copySrc = readFileSync(path.join(REPO_ROOT, COPY_RESOLVER), 'utf8');
     const differing: string[] = [];
+    // The one intended difference: the console also shape-checks ARM URLs.
+    // Removing that statement from the console is a failure here, and so is any
+    // other difference between the bodies.
+    const ARM_CHECK = ' assertArmRequestUrl(raw);';
+    expect(bodyOf(consoleSrc, 'resolveSameOriginUrl')?.split(ARM_CHECK)).toHaveLength(2);
     for (const fn of SHARED) {
-      const a = bodyOf(consoleSrc, fn);
+      const full = bodyOf(consoleSrc, fn);
+      const a = full && fn === 'resolveSameOriginUrl' ? full.replace(ARM_CHECK, '') : full;
       const b = bodyOf(copySrc, fn);
       // A function that cannot be FOUND is a divergence too, not a skip — that
       // is how an equivalence check quietly stops checking.

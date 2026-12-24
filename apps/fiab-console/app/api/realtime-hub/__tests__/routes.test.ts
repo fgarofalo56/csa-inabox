@@ -86,6 +86,7 @@ vi.mock('@/lib/azure/eventhubs-client', () => ({
   listEventHubsIn: vi.fn(),
   listConsumerGroupsIn: vi.fn(),
   listEventHubAuthRulesIn: vi.fn(),
+  readEventHubsConfig: () => ({ subscriptionId: 's', resourceGroup: 'rg', namespace: 'ns' }),
   ensureEventHub: vi.fn(),
   ensureConsumerGroup: vi.fn(),
   ensureNamespace: vi.fn(),
@@ -134,6 +135,9 @@ import { POST as PROVISION } from '../provision/route';
 import { isSecretPropName, propNameWords } from '@/lib/util/secret-prop-name';
 
 const AUTH = { claims: { oid: 'tenant-1', upn: 'u@x' } };
+/** Creating a namespace is a tenant-admin action. */
+const ADMIN = { claims: { oid: 'tenant-1', upn: 'u@x', groups: ['admins'] } };
+process.env.LOOM_TENANT_ADMIN_GROUP_ID = 'admins';
 
 function jsonReq(body: any, ct = 'application/json') {
   return { headers: { get: (k: string) => (k.toLowerCase() === 'content-type' ? ct : null) }, json: async () => body } as any;
@@ -613,14 +617,14 @@ describe('POST /api/realtime-hub/provision', () => {
   });
 
   it('400 when location is missing for a namespace create', async () => {
-    (getSession as any).mockReturnValue(AUTH);
+    (getSession as any).mockReturnValue(ADMIN);
     const res = await PROVISION(jsonReq({ kind: 'namespace', subscriptionId: 's', resourceGroup: 'rg', namespace: 'ns' }));
     expect(res.status).toBe(400);
     expect(ensureNamespace).not.toHaveBeenCalled();
   });
 
   it('creates an Event Hubs namespace (idempotent) and returns it', async () => {
-    (getSession as any).mockReturnValue(AUTH);
+    (getSession as any).mockReturnValue(ADMIN);
     (ensureNamespace as any).mockResolvedValue({ name: 'loom-ns', location: 'eastus', sku: 'Standard' });
     const res = await PROVISION(jsonReq({
       kind: 'namespace', subscriptionId: 's', resourceGroup: 'rg', namespace: 'loom-ns', location: 'eastus', sku: 'Standard',

@@ -63,6 +63,17 @@ relay is unset. That is an honest infra gate per `no-vaporware.md`, not a stub.
 - **No Fabric dependency:** every job kind maps to an Azure-native backend; there
   is no `fabricWorkspaceId` read and no `api.fabric.microsoft.com` call.
 
+## Who may run a pipeline job
+
+An `adf-pipeline` job needs edit access to a pipeline item that is bound to
+that pipeline (set as the schedule's item), or a tenant admin. Loom checks it
+when the schedule is saved or enabled, for the person who clicks **Run now**,
+and at each timed run for the person who last saved the job. When that person
+no longer has the right, the pipeline does not start: the run is recorded as
+failed with the reason, the failure notification is sent, and the schedule
+stays enabled. Someone who has the right can save it again to take it over.
+The pipeline runs in the factory the item is connected to.
+
 ## Env / bicep
 
 - No new bicep param (256-param ceiling respected). No new **emitted** env var —

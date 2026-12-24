@@ -44,6 +44,7 @@ import {
   MonitorNotConfiguredError,
   token,
   armGet,
+  armPagedListResult,
   armPagedList,
   armPut,
   armPost,
@@ -52,6 +53,7 @@ import {
   cached,
   clearMonitorCache,
 } from './monitor-arm';
+import { armNameSegment, armScopeSegment, parseArmResourceId } from './arm-scope-segment';
 import { runWithArmCallerUnlessGuarded } from './arm-read-gate';
 import { mapWithConcurrency } from '@/lib/util/concurrency';
 import {
@@ -226,6 +228,11 @@ function rgFromId(id: string): string {
 
 /** List every Azure resource the Loom platform deployed across its RGs. */
 export async function listResources(): Promise<LoomResource[]> {
+  return (await readResourceInventory()).resources;
+}
+
+/** {@link listResources}, plus `complete: false` when the paging limit cut the list short. */
+export async function readResourceInventory(): Promise<{ resources: LoomResource[]; complete: boolean }> {
   const cfg = readMonitorConfig();
   // TTL-memoized: the inventory only shifts when resources are created/deleted,
   // so a tab revisit / Refresh inside the window is served from memory.
@@ -235,14 +242,17 @@ export async function listResources(): Promise<LoomResource[]> {
     INVENTORY_TTL_MS,
     async () => {
       const all: LoomResource[] = [];
+      let complete = true;
       await Promise.all(
         // Pair each RG with the subscription it actually lives in (DLZ RG → DLZ
         // sub) so the DLZ RG doesn't 404 under the admin sub.
         cfg.resourceGroupScopes.map(async ({ rg, sub }) => {
-          const j = await armGet(
+          const page = await armPagedListResult(
+            `resources in ${rg}`,
             `/subscriptions/${sub}/resourceGroups/${rg}/resources?api-version=${ARM_RESOURCES_API}`,
           );
-          for (const r of j?.value || []) {
+          if (!page.complete) complete = false;
+          for (const r of page.rows) {
             all.push({
               id: r.id,
               name: r.name,
@@ -257,7 +267,7 @@ export async function listResources(): Promise<LoomResource[]> {
       );
       // Stable sort by type then name for a predictable inventory grid.
       all.sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type.localeCompare(b.type)));
-      return all;
+      return { resources: all, complete };
     },
   );
 }
@@ -444,6 +454,7 @@ export interface FetchMetricsOpts {
 export async function fetchMetrics(opts: FetchMetricsOpts): Promise<MetricResult[]> {
   if (!opts.resourceId) throw new MonitorError('resourceId required', 400);
   if (!opts.metricNames?.length) throw new MonitorError('metricNames required', 400);
+  parseArmResourceId(opts.resourceId, 'resource id');
   const aggregation = opts.aggregation || 'Average';
   const timespanIso = opts.timespan || 'PT6H';
   const interval = opts.interval || 'PT15M';
@@ -1371,6 +1382,7 @@ async function _getDiagnosticsCoverage(loomLaw: string): Promise<DiagCoverage[]>
  * succeeds. Idempotent (PUT to the fixed setting name).
  */
 export async function enableDiagnostics(resourceId: string): Promise<{ settingName: string; mode: string }> {
+  parseArmResourceId(resourceId, 'resource id');
   const loomLaw = logAnalyticsResourceId();
   if (!loomLaw) throw new MonitorNotConfiguredError(['LOOM_LOG_ANALYTICS_RESOURCE_ID']);
   const path = `${resourceId}/providers/microsoft.insights/diagnosticSettings/${DIAG_SETTING_NAME}?api-version=${DIAG_API}`;
@@ -1417,17 +1429,33 @@ export type {
 export { ACTION_GROUP_RECEIVER_KINDS, LOOM_MANAGED_RECEIVER_KINDS, emptyReceiverMap } from './action-group-receivers';
 export type { ActionGroupReceiverKind, ActionGroupReceiverRead } from './action-group-receivers';
 
+const ACTION_GROUP_ID = /^\/subscriptions\/([^/]+)\/resourceGroups\/([^/]+)\/providers\/microsoft\.insights\/actionGroups\/([^/?]+)$/i;
+
 /** `name` or a full ARM id → { sub, rg, name }. */
 function actionGroupCoordinates(nameOrId: string): { sub: string; rg: string; name: string } {
-  const m = /\/subscriptions\/([^/]+)\/resourceGroups\/([^/]+)\/providers\/[Mm]icrosoft\.[Ii]nsights\/actionGroups\/([^/?]+)/.exec(nameOrId || '');
+  const m = ACTION_GROUP_ID.exec(nameOrId || '');
   if (m) return { sub: m[1], rg: m[2], name: decodeURIComponent(m[3]) };
   const subscriptionId = process.env.LOOM_SUBSCRIPTION_ID || '';
   if (!subscriptionId) throw new MonitorNotConfiguredError(['LOOM_SUBSCRIPTION_ID']);
   return { sub: subscriptionId, rg: alertResourceGroup(), name: nameOrId };
 }
 
+/** Throws a 400 unless a name or id supplied by a request is in a resource group of this deployment. */
+export function assertDeploymentActionGroup(nameOrId: string): void {
+  const c = actionGroupCoordinates(nameOrId);
+  const admin = process.env.LOOM_SUBSCRIPTION_ID || '';
+  const own = [...loomResourceGroupScopes(admin), { sub: admin, rg: alertResourceGroup() }];
+  if (!own.some((s) => s.sub.toLowerCase() === c.sub.toLowerCase() && s.rg.toLowerCase() === c.rg.toLowerCase())) {
+    throw new MonitorError('This action group is not in a resource group of this deployment.', 400);
+  }
+}
+
+function actionGroupId(c: { sub: string; rg: string; name: string }): string {
+  return `/subscriptions/${armScopeSegment(c.sub, 'subscription id')}/resourceGroups/${armScopeSegment(c.rg, 'resource group')}/providers/Microsoft.Insights/actionGroups/${armNameSegment(c.name, 'action group name')}`;
+}
+
 function actionGroupPath(c: { sub: string; rg: string; name: string }): string {
-  return `/subscriptions/${c.sub}/resourceGroups/${c.rg}/providers/Microsoft.Insights/actionGroups/${encodeURIComponent(c.name)}?api-version=${ACTION_GROUPS_API}`;
+  return `${actionGroupId(c)}?api-version=${ACTION_GROUPS_API}`;
 }
 
 /**
@@ -1598,23 +1626,20 @@ export interface TestNotificationResult {
  *   POST .../actionGroups/{name}/createNotifications?api-version=2023-01-01
  */
 export async function sendActionGroupTestNotification(
-  actionGroupId: string,
+  groupId: string,
   alertType = 'logalertv2',
 ): Promise<TestNotificationResult> {
-  const m = /\/subscriptions\/([^/]+)\/resourceGroups\/([^/]+)\/providers\/[Mm]icrosoft\.[Ii]nsights\/actionGroups\/([^/?]+)/.exec(actionGroupId || '');
-  if (!m) throw new MonitorError('A valid action group ARM id is required', 400);
-  const [, sub, rg, name] = m;
+  if (!ACTION_GROUP_ID.test(groupId || '')) throw new MonitorError('A valid action group ARM id is required', 400);
+  assertDeploymentActionGroup(groupId);
+  const coords = actionGroupCoordinates(groupId);
   // Mirror the group's current receivers into the test request.
-  const ag = await armGet(
-    `/subscriptions/${sub}/resourceGroups/${rg}/providers/Microsoft.Insights/actionGroups/${name}?api-version=${ACTION_GROUPS_API}`,
-  );
+  const ag = await armGet(actionGroupPath(coords));
   const p = ag?.properties || {};
   const emailReceivers = p.emailReceivers || [];
   const smsReceivers = p.smsReceivers || [];
   const webhookReceivers = p.webhookReceivers || [];
   const logicAppReceivers = p.logicAppReceivers || [];
-  const path =
-    `/subscriptions/${sub}/resourceGroups/${rg}/providers/Microsoft.Insights/actionGroups/${name}/createNotifications?api-version=${ACTION_GROUPS_API}`;
+  const path = `${actionGroupId(coords)}/createNotifications?api-version=${ACTION_GROUPS_API}`;
   const { status, operationLocation } = await armPost(path, {
     alertType,
     emailReceivers,

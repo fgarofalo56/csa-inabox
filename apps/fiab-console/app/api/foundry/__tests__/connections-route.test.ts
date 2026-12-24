@@ -48,6 +48,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   vi.resetModules();
 });
 
@@ -120,6 +121,7 @@ describe('GET /api/foundry/connections', () => {
   });
 
   it('DELETE requires a name', async () => {
+    vi.stubEnv('LOOM_TENANT_ADMIN_OID', 'oid-test');
     const { DELETE } = await import('@/app/api/foundry/connections/route');
     const res = await (DELETE as any)(new Request('https://x/api/foundry/connections', { method: 'DELETE' }), {});
     expect(res.status).toBe(400);

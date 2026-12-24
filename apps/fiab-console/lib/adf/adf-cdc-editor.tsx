@@ -18,6 +18,7 @@
  * Factory and works with LOOM_DEFAULT_FABRIC_WORKSPACE unset.
  */
 
+import { clientFetch } from '@/lib/client-fetch';
 import { useCallback, useEffect, useMemo, useState, type KeyboardEvent } from 'react';
 import {
   Dialog, DialogSurface, DialogTitle, DialogBody, DialogContent, DialogActions,
@@ -213,7 +214,7 @@ export function AdfCdcEditor({ name, onClose }: AdfCdcEditorProps) {
   const load = useCallback(async (n: string) => {
     setLoading(true); setError(null);
     try {
-      const res = await fetch(`${ROUTE}?name=${encodeURIComponent(n)}`);
+      const res = await clientFetch(`${ROUTE}?name=${encodeURIComponent(n)}`);
       const body = await readJson(res);
       if (body?.code === 'not_configured' && body?.missing) { setGate({ missing: body.missing }); setLoading(false); return; }
       setGate(null);
@@ -241,7 +242,7 @@ export function AdfCdcEditor({ name, onClose }: AdfCdcEditorProps) {
     if (v !== 'running' && v !== 'starting' && v !== 'stopping') return;
     const id = setInterval(async () => {
       try {
-        const res = await fetch(`${ROUTE}?name=${encodeURIComponent(name)}&status=1`);
+        const res = await clientFetch(`${ROUTE}?name=${encodeURIComponent(name)}&status=1`);
         const body = await readJson(res);
         if (body.ok && typeof body.status === 'string') {
           setDetail((d) => (d ? { ...d, status: body.status } : d));
@@ -255,7 +256,7 @@ export function AdfCdcEditor({ name, onClose }: AdfCdcEditorProps) {
     if (!name) return;
     setBusy(true); setError(null);
     try {
-      const res = await fetch(ROUTE, {
+      const res = await clientFetch(ROUTE, {
         method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ name, action }),
       });
@@ -281,7 +282,7 @@ export function AdfCdcEditor({ name, onClose }: AdfCdcEditorProps) {
     try {
       const qs = new URLSearchParams({ name, preview: '1', rows: String(PREVIEW_ROW_LIMIT) });
       if (entity) qs.set('entity', entity);
-      const res = await fetch(`${ROUTE}?${qs.toString()}`);
+      const res = await clientFetch(`${ROUTE}?${qs.toString()}`);
       const body = await readJson(res);
       if (body?.code === 'not_configured' && body?.missing) { setGate({ missing: body.missing }); setPreviewLoading(false); return; }
       if (!body.ok || !body.preview) { setPreviewError(body.error || 'failed to read change-data preview'); setPreviewLoading(false); return; }

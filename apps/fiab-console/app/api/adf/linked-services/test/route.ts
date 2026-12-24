@@ -17,12 +17,12 @@ import { NextRequest } from 'next/server';
 import { adfConfigGate, testLinkedService, type AdfLinkedService } from '@/lib/azure/adf-client';
 import { apiOk, apiError, apiBadRequest } from '@/lib/api/respond';
 import { apiHonestGateError } from '@/lib/api/gate-envelope';
-import { withSession } from '@/lib/api/route-toolkit';
+import { withAdfAccess } from '@/lib/api/adf-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export const POST = withSession(async (req: NextRequest) => {
+export const POST = withAdfAccess('write', async (req: NextRequest) => {
   const g = adfConfigGate();
   if (g) {
     return apiHonestGateError('svc-adf', {

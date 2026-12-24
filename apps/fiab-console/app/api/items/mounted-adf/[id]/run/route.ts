@@ -10,6 +10,7 @@ import { getSession } from '@/lib/auth/session';
 import { authorizeItemWorkspace } from '@/lib/auth/workspace-guard';
 import { itemsContainer } from '@/lib/azure/cosmos-client';
 import type { WorkspaceItem } from '@/lib/types/workspace';
+import { FACTORY_NOT_CONNECTED_MOUNT, isConnectedFactory } from '@/lib/azure/adf-factory-context';
 import { runMountedFactoryPipeline, type MountedFactoryRef } from '@/lib/azure/adf-client';
 
 export const runtime = 'nodejs';
@@ -47,6 +48,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     if (!ref.subscriptionId || !ref.resourceGroup || !ref.factoryName) {
       return apiError('factory reference incomplete', 400);
     }
+    if (!isConnectedFactory(ref, state)) return apiError(FACTORY_NOT_CONNECTED_MOUNT, 403, { code: 'factory_not_connected' });
     const out = await runMountedFactoryPipeline(ref, pipelineName, body?.parameters);
     return NextResponse.json({ ok: true, runId: out.runId });
   } catch (e: any) {

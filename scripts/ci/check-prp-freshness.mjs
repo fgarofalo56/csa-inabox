@@ -165,7 +165,8 @@ export const FACTS = [
     id: 'route-toolkit-gap',
     where: 'PRP.md ground-truth #4 / ws-ratchets.md §0',
     statement: 'hand-rolled session routes not on the route-toolkit',
-    stated: 966, // re-baselined 2026-12-12 (was 1076): ratchet shrank as routes moved to the toolkit, #5614.
+    stated: 862, // re-baselined 2026-12-23 (was 966): the shared-service routes moved to the toolkit.
+                  // Earlier: re-baselined 2026-12-12 (was 1076), #5614.
                   // Earlier: re-baselined 2026-08-30 (was 1197 at the loom-apex Phase-E
                   // boundary, 1338 before that). The ratchet moves DOWN only —
                   // route-toolkit adoption keeps growing, and this is that

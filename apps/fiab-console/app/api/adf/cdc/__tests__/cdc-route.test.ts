@@ -15,6 +15,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 
 const getSessionMock = vi.fn(() => ({ claims: { oid: 'o', upn: 'a@b.com' }, exp: Date.now() / 1000 + 3600 }) as any);
+process.env.LOOM_TENANT_ADMIN_OID = 'o'; // access is covered in lib/api/__tests__/arm-access-rules.test.ts
 vi.mock('@/lib/auth/session', () => ({ getSession: () => getSessionMock() }));
 
 let gateValue: { missing: string } | null = null;

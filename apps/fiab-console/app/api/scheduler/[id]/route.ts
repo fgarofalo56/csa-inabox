@@ -6,6 +6,7 @@
  *   PATCH  → update a schedule. Two shapes:
  *              • { enabled: boolean }            — quick enable/disable toggle
  *              • a full validated schedule body  — edit cron/job/notify/etc.
+ *            Enabling or editing a pipeline job needs the caller's right to run it.
  *   DELETE → remove the schedule.
  *
  * Tenant isolation: the schedule's partition key IS its tenantId, so a point
@@ -13,8 +14,8 @@
  * own tenant's schedule — a wrong-tenant id simply 404s (no cross-tenant hole).
  */
 import { NextRequest } from 'next/server';
-import { getSession } from '@/lib/auth/session';
-import { apiOk, apiError, apiUnauthorized, apiNotFound, apiServerError } from '@/lib/api/respond';
+import { withSession } from '@/lib/api/route-toolkit';
+import { apiOk, apiError, apiNotFound, apiServerError } from '@/lib/api/respond';
 import {
   getSchedule,
   upsertSchedule,
@@ -23,6 +24,7 @@ import {
   type ScheduleDoc,
 } from '@/lib/azure/scheduler-store';
 import { validateScheduleInput } from '@/lib/scheduler/schedule-input';
+import { scheduleSaveRefusal } from '@/lib/scheduler/schedule-access';
 import { nextFireTimes } from '@/lib/scheduler/cron';
 
 export const runtime = 'nodejs';
@@ -35,13 +37,11 @@ function callerTenant(session: { claims: { tid?: string; oid: string } }): strin
   return session.claims.tid || session.claims.oid;
 }
 
-export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return apiUnauthorized();
+export const GET = withSession<{ id: string }>(async (_req: NextRequest, { session, params }) => {
   const gate = schedulerConfigGate();
   if (gate) return apiError(`Scheduler store not configured: ${gate.missing}`, 503, { gate });
 
-  const { id } = await ctx.params;
+  const { id } = params;
   try {
     const schedule = await getSchedule(callerTenant(session), id);
     if (!schedule) return apiNotFound('schedule not found');
@@ -50,15 +50,13 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string
   } catch (e) {
     return apiServerError(e, 'failed to read schedule');
   }
-}
+});
 
-export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return apiUnauthorized();
+export const PATCH = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
   const gate = schedulerConfigGate();
   if (gate) return apiError(`Scheduler store not configured: ${gate.missing}`, 503, { gate });
 
-  const { id } = await ctx.params;
+  const { id } = params;
   const tenantId = callerTenant(session);
   const body = await req.json().catch(() => ({}));
 
@@ -69,6 +67,8 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
     // Quick enable/disable toggle — the ONLY key in the body is `enabled`.
     const keys = Object.keys(body);
     if (keys.length === 1 && typeof body.enabled === 'boolean') {
+      const refused = body.enabled ? await scheduleSaveRefusal(session, existing) : null;
+      if (refused) return refused;
       const updated: ScheduleDoc = { ...existing, enabled: body.enabled, updatedAt: new Date().toISOString() };
       const saved = await upsertSchedule(updated);
       return apiOk({ schedule: saved });
@@ -77,8 +77,11 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
     // Full edit — validate the whole body.
     const parsed = validateScheduleInput(body);
     if ('errors' in parsed) return apiError(parsed.errors.join('; '), 400, { errors: parsed.errors });
+    const refused = await scheduleSaveRefusal(session, parsed.value);
+    if (refused) return refused;
     const updated: ScheduleDoc = {
       ...existing,
+      savedBy: session.claims.oid,
       displayName: parsed.value.displayName,
       itemRef: parsed.value.itemRef,
       jobKind: parsed.value.jobKind,
@@ -94,15 +97,13 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
   } catch (e) {
     return apiServerError(e, 'failed to update schedule');
   }
-}
+});
 
-export async function DELETE(_req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return apiUnauthorized();
+export const DELETE = withSession<{ id: string }>(async (_req: NextRequest, { session, params }) => {
   const gate = schedulerConfigGate();
   if (gate) return apiError(`Scheduler store not configured: ${gate.missing}`, 503, { gate });
 
-  const { id } = await ctx.params;
+  const { id } = params;
   const tenantId = callerTenant(session);
   try {
     const existing = await getSchedule(tenantId, id);
@@ -112,4 +113,4 @@ export async function DELETE(_req: NextRequest, ctx: { params: Promise<{ id: str
   } catch (e) {
     return apiServerError(e, 'failed to delete schedule');
   }
-}
+});

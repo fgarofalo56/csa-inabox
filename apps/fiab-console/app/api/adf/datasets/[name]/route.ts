@@ -13,7 +13,7 @@
 import { adfConfigGate, getDataset } from '@/lib/azure/adf-client';
 import { apiOk, apiError } from '@/lib/api/respond';
 import { apiHonestGateError } from '@/lib/api/gate-envelope';
-import { withSession } from '@/lib/api/route-toolkit';
+import { withAdfAccess } from '@/lib/api/adf-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -30,7 +30,7 @@ function gate() {
   return null;
 }
 
-export const GET = withSession<{ name: string }>(async (_req, { params }) => {
+export const GET = withAdfAccess<{ name: string }>('read', async (_req, { params }) => {
   const g = gate(); if (g) return g;
   const { name } = params;
   if (!name) return apiError('name is required', 400);

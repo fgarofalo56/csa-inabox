@@ -11,7 +11,7 @@
  * Account is selected by the AI Foundry account picker (?account=&rg= or body).
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { withSession, withTenantAdmin } from '@/lib/api/route-toolkit';
 import {
   listModelDeployments,
   createModelDeployment,
@@ -24,9 +24,7 @@ import { selectorFromQuery, selectorFromBody } from '../_selector';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function GET(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(async (req: NextRequest) => {
   try {
     const { account, deployments } = await listModelDeployments(selectorFromQuery(req));
     return NextResponse.json({ ok: true, account: { name: account.name, location: account.location, kind: account.kind, endpoint: account.endpoint }, deployments });
@@ -35,11 +33,9 @@ export async function GET(req: NextRequest) {
     const status = e instanceof CsError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e), body: e?.body }, { status });
   }
-}
+});
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withTenantAdmin(async (req: NextRequest) => {
   try {
     const body = await req.json();
     if (!body?.modelName) return NextResponse.json({ ok: false, error: 'modelName required' }, { status: 400 });
@@ -60,11 +56,9 @@ export async function POST(req: NextRequest) {
     const status = e instanceof CsError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e), body: e?.body }, { status });
   }
-}
+}, { reason: 'Creating and deleting model deployments is restricted to tenant admins.' });
 
-export async function DELETE(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const DELETE = withTenantAdmin(async (req: NextRequest) => {
   try {
     const name = req.nextUrl.searchParams.get('name')?.trim();
     if (!name) return NextResponse.json({ ok: false, error: 'name required' }, { status: 400 });
@@ -75,4 +69,4 @@ export async function DELETE(req: NextRequest) {
     const status = e instanceof CsError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e), body: e?.body }, { status });
   }
-}
+}, { reason: 'Creating and deleting model deployments is restricted to tenant admins.' });

@@ -136,7 +136,9 @@ describe('resolveBinding', () => {
   });
 
   it('carries optional factory/workspace overrides from state', async () => {
-    state.itemDoc = makeItem({ state: { pipelineName: 'p1', factory: 'adf-other', workspace: 'syn-other' } });
+    state.itemDoc = makeItem({
+      state: { pipelineName: 'p1', factory: 'adf-other', factorySubscriptionId: 's', factoryResourceGroup: 'rg', workspace: 'syn-other', adfFactoryBinding: 's/rg/adf-other' },
+    });
     const { resolveBinding } = await import('../pipeline-binding');
     const b = await resolveBinding('guid-aaaa-bbbb', 'adf-pipeline', TENANT);
     expect(b.factory).toBe('adf-other');

@@ -84,6 +84,7 @@ import * as databricks from './databricks-client';
 import * as apim from './apim-client';
 import * as adf from './adf-client';
 import { FACTORY_OBJECT_KINDS } from './adf-resource-ops';
+import { adminToolRefusal, factoryChangeRefusal, runPipelineTool } from '../copilot/shared-service-tool-access';
 import * as pipelineTools from '../copilot/pipeline-tools';
 import * as kusto from './kusto-client';
 import * as adls from './adls-client';
@@ -684,9 +685,9 @@ export function buildDefaultRegistry(): LoomToolRegistry {
   r.register({
     name: 'adf_run_pipeline',
     service: 'ADF',
-    description: 'Trigger an Azure Data Factory pipeline run.',
-    parameters: obj({ name: S_STRING, parameters: S_OBJECT }, ['name']),
-    handler: async ({ name, parameters }) => adf.runPipeline(name, parameters),
+    description: 'Trigger an Azure Data Factory pipeline run. item is the Loom item bound to it, as "<type>/<id>".',
+    parameters: obj({ name: S_STRING, parameters: S_OBJECT, item: S_STRING }, ['name']),
+    handler: async (args, ctx) => runPipelineTool(args, ctx),
   });
   r.register({
     name: 'adf_list_pipelines',
@@ -701,10 +702,10 @@ export function buildDefaultRegistry(): LoomToolRegistry {
     description:
       'Permanently delete a named Azure Data Factory pipeline. DESTRUCTIVE and irreversible. Call with confirm:false ' +
       '(default) FIRST — it returns a confirmation prompt WITHOUT deleting; only call again with confirm:true after the ' +
-      'user explicitly confirms.',
-    parameters: obj({ name: S_STRING, confirm: { type: 'boolean' } }, ['name']),
-    handler: async ({ name, confirm }) =>
-      pipelineTools.handlePipelineDeletePipeline({ name, backend: 'adf', confirm: confirm === true }),
+      'user explicitly confirms. item is the Loom item you are working in, as "<type>/<id>".',
+    parameters: obj({ name: S_STRING, item: S_STRING, confirm: { type: 'boolean' } }, ['name']),
+    handler: async ({ name, item, confirm }, ctx) =>
+      (await factoryChangeRefusal(ctx, item)) ?? pipelineTools.handlePipelineDeletePipeline({ name, backend: 'adf', confirm: confirm === true }),
   });
   r.register({
     name: 'adf_remove_factory_object',
@@ -712,13 +713,14 @@ export function buildDefaultRegistry(): LoomToolRegistry {
     description:
       'Permanently remove an Azure Data Factory object by type + name — dataset, linked-service, trigger, ' +
       'integration-runtime, dataflow, cdc, or managed-private-endpoint. DESTRUCTIVE and irreversible. Call with ' +
-      'confirm:false (default) FIRST to get the confirmation prompt; only call confirm:true after the user confirms.',
+      'confirm:false (default) FIRST to get the confirmation prompt; only call confirm:true after the user confirms. ' +
+      'item is the Loom item you are working in, as "<type>/<id>".',
     parameters: obj(
-      { objectType: { type: 'string', enum: [...FACTORY_OBJECT_KINDS] }, name: S_STRING, confirm: { type: 'boolean' } },
+      { objectType: { type: 'string', enum: [...FACTORY_OBJECT_KINDS] }, name: S_STRING, item: S_STRING, confirm: { type: 'boolean' } },
       ['objectType', 'name'],
     ),
-    handler: async ({ objectType, name, confirm }) =>
-      pipelineTools.handlePipelineRemoveFactoryObject({ objectType, name, backend: 'adf', confirm: confirm === true }),
+    handler: async ({ objectType, name, item, confirm }, ctx) =>
+      (await factoryChangeRefusal(ctx, item, objectType)) ?? pipelineTools.handlePipelineRemoveFactoryObject({ objectType, name, backend: 'adf', confirm: confirm === true }),
   });
 
   // -------- Power BI --------
@@ -995,9 +997,9 @@ export function buildDefaultRegistry(): LoomToolRegistry {
   r.register({
     name: 'loom_heal',
     service: 'Loom',
-    description: "Apply a runtime-safe healer fix by its fixId (from loom_self_audit results, e.g. 'ensure-cosmos'). Only fixes the Console identity can safely apply at runtime are executed; deploy-time issues (env vars / RBAC grants) return guidance to apply + redeploy instead of pretending to fix. Requires tenant-admin approval at the UI layer.",
+    description: "Apply a runtime-safe healer fix by its fixId (from loom_self_audit results, e.g. 'ensure-cosmos'). Only fixes the Console identity can safely apply at runtime are executed; deploy-time issues (env vars / RBAC grants) return guidance to apply + redeploy instead of pretending to fix. Restricted to tenant admins.",
     parameters: obj({ fixId: S_STRING }, ['fixId']),
-    handler: async ({ fixId }) => applyFix(String(fixId)),
+    handler: async ({ fixId }, ctx) => adminToolRefusal(ctx, 'Applying a fix') ?? applyFix(String(fixId)),
   });
 
   // -------- Gate registry (G2) — discover / explain / resolve config gates ----

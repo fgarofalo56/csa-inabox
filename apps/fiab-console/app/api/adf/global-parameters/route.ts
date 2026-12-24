@@ -21,7 +21,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { withFactoryFromRequest } from '@/lib/azure/adf-factory-context';
 import { apiHonestGateError } from '@/lib/api/gate-envelope';
-import { withSession } from '@/lib/api/route-toolkit';
+import { withAdfAccess } from '@/lib/api/adf-access';
 import { safeRecord } from '@/lib/security/safe-object';
 import {
   adfConfigGate, getGlobalParameters, updateGlobalParameters,
@@ -93,7 +93,7 @@ function validateParams(input: unknown): { params?: Record<string, AdfGlobalPara
   return { params: out };
 }
 
-export const GET = withSession((req: NextRequest) => withFactoryFromRequest(req, async () => {
+export const GET = withAdfAccess('read', (req: NextRequest) => withFactoryFromRequest(req, async () => {
   const g = gate(); if (g) return g;
   try {
     const parameters = await getGlobalParameters();
@@ -103,7 +103,7 @@ export const GET = withSession((req: NextRequest) => withFactoryFromRequest(req,
   }
 }));
 
-export const PUT = withSession(async (req: NextRequest) => {
+export const PUT = withAdfAccess('admin', async (req: NextRequest) => {
   const body = await req.json().catch(() => ({}));
   return withFactoryFromRequest(req, async () => {
     const g = gate(); if (g) return g;

@@ -25,7 +25,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { withFactoryFromRequest } from '@/lib/azure/adf-factory-context';
 import { apiHonestGateError } from '@/lib/api/gate-envelope';
-import { withSession } from '@/lib/api/route-toolkit';
+import { denyAdfAccess, withAdfAccess } from '@/lib/api/adf-access';
 import {
   adfCdcConfigGate, listAdfCdcs, getAdfCdc, upsertAdfCdc,
   startAdfCdc, stopAdfCdc, deleteAdfCdc, statusAdfCdc, previewAdfCdcTarget,
@@ -88,7 +88,7 @@ function detail(c: AdfCdc) {
 
 // WS-D1: session-only routes adopted onto `withSession`. The factory scope +
 // the (normalized) gate stay inside the wrapped body exactly as before.
-export const GET = withSession((req: NextRequest) => withFactoryFromRequest(req, async () => {
+export const GET = withAdfAccess('read', (req: NextRequest, { session }) => withFactoryFromRequest(req, async () => {
   const g = gate(); if (g) return g;
 
   const name = req.nextUrl.searchParams.get('name')?.trim();
@@ -106,6 +106,8 @@ export const GET = withSession((req: NextRequest) => withFactoryFromRequest(req,
       // Change-data preview — read the rows the CDC resource landed in its
       // Delta target via Synapse Serverless OPENROWSET FORMAT='DELTA'.
       if (wantPreview) {
+        const denied = await denyAdfAccess(req, session, 'write'); // rows, not metadata
+        if (denied) return denied;
         const entity = req.nextUrl.searchParams.get('entity')?.trim() || undefined;
         if (entity && entity.length > 260) {
           return NextResponse.json({ ok: false, error: 'invalid entity' }, { status: 400 });
@@ -125,7 +127,7 @@ export const GET = withSession((req: NextRequest) => withFactoryFromRequest(req,
   }
 }));
 
-export const POST = withSession(async (req: NextRequest) => {
+export const POST = withAdfAccess('write', async (req: NextRequest) => {
   const body = await req.json().catch(() => ({}));
   return withFactoryFromRequest(req, async () => {
     const g = gate(); if (g) return g;
@@ -154,7 +156,7 @@ export const POST = withSession(async (req: NextRequest) => {
   });
 });
 
-export const DELETE = withSession((req: NextRequest) => withFactoryFromRequest(req, async () => {
+export const DELETE = withAdfAccess('write', (req: NextRequest) => withFactoryFromRequest(req, async () => {
   const g = gate(); if (g) return g;
   const name = req.nextUrl.searchParams.get('name')?.trim();
   if (!name) return NextResponse.json({ ok: false, error: 'name query param is required' }, { status: 400 });

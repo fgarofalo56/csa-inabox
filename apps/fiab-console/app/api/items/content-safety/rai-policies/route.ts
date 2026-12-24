@@ -17,7 +17,7 @@
  * the data plane, but the failure mode and the honesty requirement are identical.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { withSession } from '@/lib/api/route-toolkit';
+import { withSession, withTenantAdmin } from '@/lib/api/route-toolkit';
 import {
   listRaiPolicies,
   upsertRaiPolicy,
@@ -47,7 +47,7 @@ export const GET = withSession(async () => {
   } catch (e: any) { return err(e); }
 });
 
-export const POST = withSession(async (req: NextRequest) => {
+export const POST = withTenantAdmin(async (req: NextRequest) => {
   try {
     const body = await req.json();
     const name = String(body?.name || '').trim();
@@ -78,13 +78,13 @@ export const POST = withSession(async (req: NextRequest) => {
     });
     return NextResponse.json({ ok: true, policy });
   } catch (e: any) { return err(e); }
-});
+}, { reason: 'Changing content filter policies on the shared account is restricted to tenant admins.' });
 
-export const DELETE = withSession(async (req: NextRequest) => {
+export const DELETE = withTenantAdmin(async (req: NextRequest) => {
   try {
     const name = req.nextUrl.searchParams.get('name')?.trim();
     if (!name) return NextResponse.json({ ok: false, error: 'name required' }, { status: 400 });
     await deleteRaiPolicy(name);
     return NextResponse.json({ ok: true, deleted: name });
   } catch (e: any) { return err(e); }
-});
+}, { reason: 'Changing content filter policies on the shared account is restricted to tenant admins.' });

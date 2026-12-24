@@ -27,6 +27,8 @@
  * established (deploy-integrity.md R7).
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+// Which accounts may be selected: lib/api/__tests__/arm-access-rules.test.ts.
+vi.mock('@/lib/api/foundry-account-access', () => ({ foundryAccountRefusal: async () => null }));
 
 vi.mock('@azure/identity', () => {
   class Cred { async getToken() { return { token: 'tk', expiresOnTimestamp: Date.now() + 3600_000 }; } }

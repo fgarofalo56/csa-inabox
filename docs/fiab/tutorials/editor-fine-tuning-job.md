@@ -29,6 +29,11 @@ serving**:
 
 ## Step-by-step in Loom
 
+A tenant admin submits, binds and deploys (steps 3 and 6), because jobs and
+deployments are created on the shared account. Anyone who can edit the item
+prepares data, follows progress, runs the safety evaluation and cancels the job
+Loom recorded on the item.
+
 1. **Create the item.** **+ New item → Fine-tuning job**. The header badge names
    the active backend, and **Overview** lists live jobs with their status read
    from the real backend.

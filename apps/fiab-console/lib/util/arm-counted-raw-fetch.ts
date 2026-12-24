@@ -23,6 +23,7 @@
 
 import { armBase } from '@/lib/azure/cloud-endpoints';
 import { counted } from '@/lib/azure/arm-counted-fetch';
+import { armRequestUrlProblem } from '@/lib/azure/arm-request-guard';
 
 export class ArmFetchRefusedError extends Error {
   constructor(public readonly reason: string) {
@@ -53,6 +54,9 @@ export function pinToArmOrigin(input: string | URL): string {
   if (parsed.origin !== base.origin) {
     throw new ArmFetchRefusedError(`origin ${parsed.origin} is not the ARM origin ${base.origin}`);
   }
+  // Checked on the string as given: the rebuilt URL below is already normalized.
+  const problem = armRequestUrlProblem(raw);
+  if (problem) throw new ArmFetchRefusedError(problem);
   return `${base.origin}${parsed.pathname}${parsed.search}`;
 }
 

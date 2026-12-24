@@ -1,0 +1,350 @@
+/**
+ * Copilot tools, schedules, the operations copilot and fine-tuning items apply
+ * the same roles as the pages that make the same change. The real routes and
+ * clients run; the session, item lookup, stores and network are stubs.
+ *
+ * What breaks a refused row: removing that caller's check, so the request is in `sent`.
+ * What breaks an allowed row: a check that refuses the role the rule names.
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { NextRequest, NextResponse } from 'next/server';
+
+const h = vi.hoisted(() => {
+  Object.assign(process.env, {
+    LOOM_SUBSCRIPTION_ID: '00000000-0000-0000-0000-000000000001', LOOM_DLZ_RG: 'rg-dlz', LOOM_ADMIN_RG: 'rg-admin',
+    LOOM_ADF_NAME: 'adf-default', LOOM_SYNAPSE_WORKSPACE: 'syn-a', LOOM_SYNAPSE_DEDICATED_POOL: 'pool1',
+    LOOM_KUSTO_CLUSTER_NAME: 'adx1', LOOM_AOAI_ACCOUNT: 'aoai-env', LOOM_FOUNDRY_RG: 'rg-foundry',
+    LOOM_COSMOS_ENDPOINT: 'https://cosmos.test', LOOM_INTERNAL_TOKEN: 'fixture-not-a-token',
+    LOOM_TENANT_ADMIN_OID: 'aaaaaaaa-0000-0000-0000-000000000001', LOOM_TENANT_ADMIN_GROUP_ID: 'g-admins',
+  });
+  for (const k of ['LOOM_ARM_ENDPOINT', 'AZURE_CLOUD', 'AZURE_ARM_HOST', 'LOOM_ADF_SUB', 'LOOM_ADF_RG', 'LOOM_ADF_FACTORY', 'LOOM_DLZ_SUB',
+    'LOOM_AOAI_RG', 'LOOM_AOAI_SUB', 'LOOM_FOUNDRY_SUB', 'LOOM_KUSTO_SUB', 'LOOM_KUSTO_RG', 'LOOM_SYNAPSE_SUB', 'LOOM_SYNAPSE_RG',
+    'LOOM_INTERNAL_ALLOWED_OIDS', 'LOOM_FINE_TUNE_BACKEND']) delete process.env[k];
+  return {
+    oid: '' as string | null, dlz: false, groupAdmins: [] as string[], fixes: [] as string[], notified: 0,
+    items: {} as Record<string, { editors: string[]; viewers?: string[]; state?: Record<string, unknown> }>,
+    schedules: {} as Record<string, any>, runs: [] as any[], intentions: {} as Record<string, any>, ft: {} as any,
+  };
+});
+const ADMIN = 'aaaaaaaa-0000-0000-0000-000000000001';
+const EDITOR = 'bbbbbbbb-0000-0000-0000-000000000002';
+const OTHER = 'cccccccc-0000-0000-0000-000000000003';
+const SUB = process.env.LOOM_SUBSCRIPTION_ID!;
+
+vi.mock('@azure/identity', () => {
+  class C { getToken = async () => ({ token: 't', expiresOnTimestamp: Date.now() + 3_600_000 }); }
+  return { ChainedTokenCredential: C, DefaultAzureCredential: C, ManagedIdentityCredential: C };
+});
+vi.mock('@/lib/azure/aca-managed-identity', () => ({ AcaManagedIdentityCredential: class { getToken = async () => ({ token: 't' }); } }));
+vi.mock('@/lib/auth/session', async (orig) => ({ ...(await orig<object>()), getSession: () => (h.oid ? { claims: { oid: h.oid, tid: 't', upn: 'u@t.com' }, exp: 9e9 } : null) }));
+vi.mock('@/lib/auth/item-access', () => ({
+  resolveItemAccessByOid: async (s: any, id: string, type: string) => {
+    const it = h.items[`${type}/${id}`];
+    const canWrite = !!it?.editors.includes(s.claims.oid);
+    return it && (canWrite || it.viewers?.includes(s.claims.oid)) ? { item: { id, itemType: type, state: it.state ?? {} }, canWrite } : null;
+  },
+}));
+vi.mock('@/lib/auth/workspace-access', async (orig) => ({ ...(await orig<object>()), resolveWorkspaceAccessByOid: async () => ({ canWrite: true }) }));
+vi.mock('@/lib/azure/workspace-roles-client', async (orig) => ({ ...(await orig<object>()), userIsTransitiveGroupMember: async (oid: string) => h.groupAdmins.includes(oid) }));
+vi.mock('@/lib/auth/dlz-gate', () => ({ denyIfNoDlzAccess: async () => (h.dlz ? null : NextResponse.json({ ok: false, error: 'forbidden' }, { status: 403 })) }));
+vi.mock('@/lib/azure/rate-limiter', () => ({ enforceRateLimit: async () => null }));
+vi.mock('@/lib/admin/self-audit', async (orig) => ({ ...(await orig<object>()), applyFix: async (id: string) => { h.fixes.push(id); return { ok: true }; } }));
+vi.mock('@/lib/scheduler/notify', () => ({ notifyFailure: async () => { h.notified++; return {}; } }));
+vi.mock('@/lib/azure/scheduler-store', async (orig) => ({
+  ...(await orig<object>()),
+  getSchedule: async (_t: string, id: string) => h.schedules[id] ?? null,
+  upsertSchedule: async (d: any) => { h.schedules[d.id] = d; return d; },
+  recordRun: async (r: any) => { h.runs.push(r); return r; },
+  listAllEnabledSchedules: async () => Object.values(h.schedules).filter((s) => s.enabled),
+}));
+vi.mock('@/lib/azure/cosmos-client', async (orig) => ({
+  ...(await orig<object>()),
+  copilotSessionsContainer: async () => ({ item: (id: string) => ({ read: async () => ({ resource: h.intentions[id] }), replace: async (d: any) => { h.intentions[id] = d; return {}; } }) }),
+  workspacesContainer: async () => ({
+    item: (_w: string, t: string) => ({ read: async () => ({ resource: { tenantId: t } }) }),
+    items: { create: async (d: any) => { sent.push('COSMOS workspace'); return { resource: d }; } },
+  }),
+  itemsContainer: async () => ({
+    items: { query: () => ({ fetchAll: async () => ({ resources: [h.ft] }) }) },
+    item: () => ({ replace: async (d: any) => { h.ft = d; return { resource: d }; } }),
+  }),
+}));
+
+let sent: string[] = [];
+const fetchMock = vi.fn(async (url: unknown, init?: RequestInit) => {
+  const u = new URL(String(url));
+  const method = init?.method ?? 'GET';
+  sent.push(`${method} ${u.pathname}`);
+  const account = { id: `/subscriptions/${SUB}/resourceGroups/rg-foundry/providers/Microsoft.CognitiveServices/accounts/aoai-env`, name: 'aoai-env', kind: 'OpenAI', location: 'eastus', properties: { endpoint: 'https://aoai.test' } };
+  if (/\/accounts\/?$/.test(u.pathname)) return Response.json({ value: [account] });
+  if (/\/accounts\/aoai-env$/.test(u.pathname)) return Response.json(account);
+  return Response.json({ value: [], properties: {}, id: 'x', name: 'n', runId: 'r1', status: 'cancelled' });
+});
+/** Requests that change something: not a read, nor the run-status query. */
+const changes = () => sent.filter((s) => !s.startsWith('GET ') && !s.endsWith('/queryPipelineRuns'));
+
+const BOUND = { pipelineName: 'nightly' };
+const REMOTE = { factory: 'adf-far', factoryResourceGroup: 'rg-far', factorySubscriptionId: SUB };
+beforeEach(() => {
+  vi.stubGlobal('fetch', fetchMock);
+  sent = [];
+  Object.assign(h, { oid: EDITOR, dlz: false, groupAdmins: [], fixes: [], notified: 0, schedules: {}, runs: [], intentions: {} });
+  h.items = {
+    'data-pipeline/mine': { editors: [EDITOR], viewers: [OTHER], state: { ...BOUND } },
+    'data-pipeline/legacy': { editors: [EDITOR], state: { adfPipelineName: 'nightly' } },
+    'data-pipeline/unbound': { editors: [EDITOR] },
+    'data-pipeline/claims': { editors: [EDITOR], state: { ...BOUND, ...REMOTE } },
+    'data-pipeline/joined': { editors: [EDITOR], state: { ...BOUND, ...REMOTE, adfFactoryBinding: `${SUB}/rg-far/adf-far` } },
+    'report/r1': { editors: [EDITOR], state: { ...BOUND } },
+  };
+  h.ft = { id: 'i1', itemType: 'fine-tuning-job', workspaceId: 'w', state: {} };
+});
+afterEach(() => { vi.unstubAllGlobals(); });
+
+const params = (p: Record<string, string>) => ({ params: Object.assign(Promise.resolve(p), p) }) as any;
+const request = (method: string, body?: unknown, headers: Record<string, string> = {}, query = '') => new NextRequest(`https://loom.test/api/x${query}`, {
+  method, headers: { 'content-type': 'application/json', ...headers }, body: body === undefined ? undefined : JSON.stringify(body),
+});
+
+describe('Copilot tools', () => {
+  const invoke = async (name: string, args: Record<string, unknown>) => (await import('@/app/api/copilot/tools/[name]/invoke/route')).POST(request('POST', { args }), params({ name }));
+  /** The path of the agent runtime: a trust token and an oid, no session. */
+  const invokeInternal = async (name: string, args: Record<string, unknown>, oid: string) => {
+    h.oid = null;
+    return (await import('@/app/api/internal/copilot/tools/[name]/invoke/route')).POST(
+      request('POST', { args }, { 'x-loom-internal-token': 'fixture-not-a-token', 'x-user-oid': oid }), params({ name }));
+  };
+  const code = async (r: Response) => (await r.json()).result?.code;
+
+  const TOOLS: [string, Record<string, unknown>, RegExp][] = [
+    ['adf_run_pipeline', { name: 'nightly' }, /^POST .*\/factories\/adf-default\/pipelines\/nightly\/createRun$/],
+    ['adf_delete_pipeline', { name: 'nightly', confirm: true }, /^DELETE .*\/factories\/adf-default\/pipelines\/nightly$/],
+    ['adf_remove_factory_object', { objectType: 'dataset', name: 'd1', confirm: true }, /^DELETE .*\/factories\/adf-default\/datasets\/d1$/],
+  ];
+  it.each(TOOLS)('%s needs edit access to the item', async (name, args, call) => {
+    for (const item of [undefined, 'data-pipeline/missing', 'report/r1', 'data-pipeline/../mine']) {
+      expect({ code: await code(await invoke(name, { ...args, item })), sent }).toEqual({ code: 'forbidden', sent: [] });
+    }
+    h.oid = OTHER; // a viewer of `mine`
+    expect({ code: await code(await invoke(name, { ...args, item: 'data-pipeline/mine' })), sent }).toEqual({ code: 'forbidden', sent: [] });
+    expect({ code: await code(await invokeInternal(name, { ...args, item: 'data-pipeline/mine' }, OTHER)), sent }).toEqual({ code: 'forbidden', sent: [] });
+
+    await invokeInternal(name, { ...args, item: 'data-pipeline/mine' }, EDITOR);
+    expect(changes()).toEqual([expect.stringMatching(call)]);
+    sent = []; h.oid = EDITOR;
+    await invoke(name, { ...args, item: 'adf-pipeline/mine' });
+    expect(changes()).toEqual([expect.stringMatching(call)]);
+    sent = []; h.oid = ADMIN;
+    await invoke(name, args);
+    expect(changes()).toEqual([expect.stringMatching(call)]);
+  });
+
+  it('a run needs the item bound to that pipeline, in a factory it is connected to', async () => {
+    for (const args of [{ name: 'other', item: 'data-pipeline/mine' }, { name: 'nightly', item: 'data-pipeline/unbound' }, { name: 'nightly', item: 'data-pipeline/claims' }]) {
+      expect({ code: await code(await invoke('adf_run_pipeline', args)), sent }).toEqual({ code: 'forbidden', sent: [] });
+    }
+    await invoke('adf_run_pipeline', { name: 'nightly', item: 'data-pipeline/joined' });
+    expect(changes()).toEqual([expect.stringMatching(/\/resourceGroups\/rg-far\/.*\/factories\/adf-far\/pipelines\/nightly\/createRun$/)]);
+  });
+
+  const ENDPOINT = { objectType: 'managed-private-endpoint', name: 'pe1', confirm: true };
+  it('removing a managed private endpoint needs a tenant admin, in the console and the pipeline copilot', async () => {
+    const { buildPipelineRegistry } = await import('@/lib/azure/copilot-personas-pipeline');
+    const pane = (oid: string, args: Record<string, unknown>) => buildPipelineRegistry('adf', 'nightly', {} as never)
+      .get('pipeline_remove_factory_object')!.handler(args, { userOid: oid, session: { claims: { oid } } });
+    for (const objectType of ['managed-private-endpoint', 'Managed Private Endpoint']) {
+      expect(await code(await invoke('adf_remove_factory_object', { ...ENDPOINT, objectType, item: 'data-pipeline/mine' }))).toBe('forbidden');
+      expect(await pane(EDITOR, { ...ENDPOINT, objectType })).toMatchObject({ code: 'forbidden' });
+    }
+    expect(sent).toEqual([]);
+    await pane(EDITOR, { objectType: 'dataset', name: 'd1', confirm: true });
+    expect(changes()).toHaveLength(1);
+    sent = []; h.oid = ADMIN;
+    await invoke('adf_remove_factory_object', ENDPOINT);
+    await pane(ADMIN, ENDPOINT);
+    expect(changes()).toEqual([1, 2].map(() => expect.stringMatching(/^DELETE .*\/managedPrivateEndpoints\/pe1$/)));
+  });
+
+  it('loom_heal needs a tenant admin', async () => {
+    expect(await code(await invoke('loom_heal', { fixId: 'f' }))).toBe('forbidden');
+    expect(await code(await invokeInternal('loom_heal', { fixId: 'f' }, EDITOR))).toBe('forbidden');
+    expect(h.fixes).toEqual([]);
+    h.oid = ADMIN;
+    await invoke('loom_heal', { fixId: 'f' });
+    expect(h.fixes).toEqual(['f']);
+  });
+
+  it('listing pipelines stays open to signed-in users', async () => {
+    await invoke('adf_list_pipelines', {});
+    expect(sent).toEqual([expect.stringMatching(/^GET .*\/factories\/adf-default\/pipelines$/)]);
+  });
+});
+
+describe('schedules', () => {
+  const input = (item = 'data-pipeline/mine', pipelineName = 'nightly') => ({
+    displayName: 'n', itemRef: { type: item.split('/')[0], id: item.split('/')[1] }, jobKind: 'adf-pipeline', jobConfig: { pipelineName },
+    cron: '* * * * *', timezone: 'UTC', enabled: true, notify: { onFailure: true },
+  });
+  const stored = (over: Record<string, unknown> = {}) => { h.schedules.s1 = { ...input(), id: 's1', tenantId: 't', createdBy: EDITOR, createdAt: 'x', updatedAt: 'x', ...over }; };
+  const save = async (b: unknown) => (await import('@/app/api/scheduler/route')).POST(request('POST', b), params({}));
+  const patch = async (b: unknown) => (await import('@/app/api/scheduler/[id]/route')).PATCH(request('PATCH', b), params({ id: 's1' }));
+  const runNow = async () => (await import('@/app/api/scheduler/[id]/run/route')).POST(request('POST'), params({ id: 's1' }));
+  const tick = async () => (await import('@/app/api/internal/scheduler/tick/route')).POST(request('POST', {}, { 'x-loom-internal-token': 'fixture-not-a-token' }));
+  const RUN = [expect.stringMatching(/\/factories\/adf-default\/pipelines\/nightly\/createRun$/)];
+
+  it('is saved only for a pipeline the caller may run', async () => {
+    for (const b of [input('data-pipeline/missing'), input('data-pipeline/unbound'), input('data-pipeline/mine', 'other'), input('data-pipeline/claims'), input('report/r1')]) {
+      expect((await save(b)).status).toBe(403);
+    }
+    h.oid = OTHER;
+    expect((await save(input())).status).toBe(403);
+    expect(Object.keys(h.schedules)).toEqual([]);
+    h.oid = EDITOR;
+    for (const item of ['data-pipeline/mine', 'adf-pipeline/mine', 'data-pipeline/legacy']) expect((await save(input(item))).status).toBe(200);
+    h.oid = ADMIN;
+    expect((await save(input('data-pipeline/missing', 'other'))).status).toBe(200);
+    expect(Object.keys(h.schedules)).toHaveLength(4);
+  });
+
+  it('is edited or enabled only by someone who may run the pipeline; anyone may disable it', async () => {
+    stored({ enabled: false });
+    h.oid = OTHER;
+    expect((await patch({ enabled: true })).status).toBe(403);
+    expect((await patch(input())).status).toBe(403);
+    expect(h.schedules.s1).toMatchObject({ enabled: false, updatedAt: 'x' });
+    expect((await patch({ enabled: false })).status).toBe(200);
+    h.oid = EDITOR;
+    expect((await patch({ enabled: true })).status).toBe(200);
+    expect(h.schedules.s1.savedBy).toBeUndefined();
+  });
+
+  it('Run now needs the caller\'s right, whoever saved the schedule', async () => {
+    stored();
+    h.oid = OTHER;
+    expect({ status: (await runNow()).status, sent, runs: h.runs }).toEqual({ status: 403, sent: [], runs: [] });
+    h.oid = EDITOR;
+    expect((await runNow()).status).toBe(200);
+    expect(changes()).toEqual(RUN);
+  });
+
+  it('a tick starts it while the owner may run it, and records a failed run after that', async () => {
+    h.oid = null;
+    stored();
+    await tick();
+    expect(changes()).toEqual(RUN);
+    expect(h.runs.map((r) => r.status)).toEqual(['running']);
+
+    sent = []; h.runs = [];
+    h.items['data-pipeline/mine'].editors = [];
+    stored();
+    expect((await tick()).status).toBe(200);
+    expect(sent).toEqual([]);
+    expect(h.runs).toMatchObject([{ status: 'failed', trigger: 'scheduled', error: expect.stringContaining('was not started') }]);
+    expect(h.schedules.s1).toMatchObject({ enabled: true, lastStatus: 'failed' });
+    expect(h.notified).toBe(1);
+  });
+
+  it('a tick acts for the last person who saved the job', async () => {
+    stored({ createdBy: OTHER });
+    await patch(input());
+    expect(h.schedules.s1.savedBy).toBe(EDITOR);
+    h.oid = null;
+    await tick();
+    expect(changes()).toEqual(RUN); // breaks when the tick uses createdBy
+  });
+
+  it('a tick recognizes a tenant admin by oid or by group, and nobody without an owner', async () => {
+    h.oid = null;
+    for (const [owner, starts] of [[ADMIN, 1], [OTHER, 1], [EDITOR, 0], [undefined, 0]] as const) {
+      sent = [];
+      h.groupAdmins = [OTHER];
+      stored({ createdBy: owner, itemRef: { type: 'data-pipeline', id: 'missing' } });
+      await tick();
+      expect({ owner, starts: changes().length }).toEqual({ owner, starts });
+    }
+  });
+
+  it('runs in the factory the item is connected to', async () => {
+    stored({ itemRef: { type: 'data-pipeline', id: 'joined' } });
+    await runNow();
+    expect(changes()).toEqual([expect.stringContaining('/resourceGroups/rg-far/')]);
+  });
+});
+
+describe('operations copilot', () => {
+  const execute = async () => (await import('@/app/api/admin/ops-copilot/execute/route')).POST(request('POST', { intentionId: 'o1' }), params({}));
+  const stage = (intention: unknown) => { h.intentions.o1 = { id: 'o1', kind: 'ops-intention', userOid: h.oid, status: 'pending', intention }; };
+
+  it.each([
+    ['pool size', { action: 'scale_sql_pool', pool: 'pool1', targetSku: 'DW200c' }],
+    ['ADX size', { action: 'scale_adx', targetSku: 'Standard_E2a_v4' }],
+  ])('%s needs the Scale role', async (_n, intention) => {
+    stage(intention);
+    const r = await execute();
+    expect({ status: r.status, gate: typeof (await r.json()).roleGate, sent, state: h.intentions.o1.status }).toEqual({ status: 403, gate: 'string', sent: [], state: 'pending' });
+    h.dlz = true;
+    await execute();
+    expect(changes().length).toBeGreaterThan(0);
+  });
+
+  it('workspace network access needs a tenant admin', async () => {
+    h.dlz = true;
+    stage({ action: 'toggle_oap', workspace: 'syn-a', enable: true });
+    expect({ status: (await execute()).status, sent }).toEqual({ status: 403, sent: [] });
+    h.oid = ADMIN;
+    stage({ action: 'toggle_oap', workspace: 'syn-a', enable: true });
+    await execute();
+    expect(changes()).toEqual([expect.stringMatching(/^PATCH .*\/workspaces\/syn-a$/)]);
+  });
+
+  it('a new workspace stays open to signed-in users', async () => {
+    stage({ action: 'workspace_create', name: 'w' });
+    expect((await execute()).status).toBe(200);
+    expect(sent).toEqual(['COSMOS workspace']);
+  });
+});
+
+describe('fine-tuning items', () => {
+  const item = () => import('@/app/api/items/fine-tuning-job/[id]/route');
+  const deploy = async () => (await import('@/app/api/items/fine-tuning-job/[id]/deploy/route')).POST(
+    request('POST', { fineTunedModel: 'ft:m', deploymentName: 'd1' }), params({ id: 'i1' }));
+  const cancel = async (job: string) => (await item()).DELETE(request('DELETE', undefined, {}, `?job=${job}`), params({ id: 'i1' }));
+  const submit = async () => (await item()).POST(request('POST', { baseModel: 'm', trainingFileId: 'f1' }), params({ id: 'i1' }));
+  const bind = async () => (await item()).PATCH(request('PATCH', { jobId: 'j-any' }), params({ id: 'i1' }));
+
+  it('a deployment on the shared account needs a tenant admin', async () => {
+    expect({ status: (await deploy()).status, sent }).toEqual({ status: 403, sent: [] });
+    h.oid = ADMIN;
+    expect((await deploy()).status).toBe(200);
+    expect(changes()).toEqual([expect.stringMatching(/^PUT .*\/accounts\/aoai-env\/deployments\/d1$/)]);
+  });
+
+  it('starting or binding a job needs a tenant admin, who records it on the item', async () => {
+    expect((await submit()).status).toBe(403);
+    expect((await bind()).status).toBe(403);
+    expect({ sent, state: h.ft.state }).toEqual({ sent: [], state: {} });
+    h.oid = ADMIN;
+    expect((await submit()).status).toBe(200);
+    expect(changes()).toEqual([expect.stringMatching(/^POST .*\/fine_tuning\/jobs$/)]);
+    expect(h.ft.state.fineTuningJob).toBe('x');
+    expect((await bind()).status).toBe(200);
+    expect(h.ft.state.fineTuningJob).toBe('j-any');
+  });
+
+  it('a new item never starts with a recorded job', async () => {
+    const { stripCreateState } = await import('@/lib/azure/auto-bind');
+    expect(stripCreateState('fine-tuning-job', { fineTuningJob: 'j-other', baseModel: 'm' })).toEqual({ baseModel: 'm' });
+  });
+
+  it('an editor cancels the recorded job; any other job needs a tenant admin', async () => {
+    h.ft.state = { jobId: 'j-other', fineTuningJob: 'j-own' }; // `jobId` came from a saved item body
+    expect({ status: (await cancel('j-other')).status, sent }).toEqual({ status: 403, sent: [] });
+    expect((await cancel('j-own')).status).toBe(200);
+    expect(changes()).toEqual([expect.stringMatching(/\/fine_tuning\/jobs\/j-own\/cancel$/)]);
+    expect(h.ft.state).not.toHaveProperty('fineTuningJob');
+    expect((await cancel('j-own')).status).toBe(403);
+    sent = []; h.oid = ADMIN;
+    expect((await cancel('j-other')).status).toBe(200);
+    expect(changes()).toEqual([expect.stringMatching(/\/j-other\/cancel$/)]);
+  });
+});

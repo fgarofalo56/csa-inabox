@@ -10,12 +10,14 @@
  * backend isn't configured in this deployment, returns an honest 503 naming the
  * missing env var (the UI renders a MessageBar). No mock runs.
  *
+ * A pipeline job needs the caller's right to run that pipeline (403 otherwise).
+ *
  * Tenant isolation: point-read scoped to the caller's tenantScopeId.
  */
 import { NextRequest } from 'next/server';
 import crypto from 'node:crypto';
-import { getSession } from '@/lib/auth/session';
-import { apiOk, apiError, apiUnauthorized, apiNotFound, apiServerError } from '@/lib/api/respond';
+import { withSession } from '@/lib/api/route-toolkit';
+import { apiOk, apiError, apiNotFound, apiServerError } from '@/lib/api/respond';
 import {
   getSchedule,
   upsertSchedule,
@@ -25,6 +27,7 @@ import {
 } from '@/lib/azure/scheduler-store';
 import { gateFor, triggerRun } from '@/lib/scheduler/run-adapters';
 import { notifyFailure } from '@/lib/scheduler/notify';
+import { pipelineNotAllowed } from '@/lib/scheduler/schedule-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -36,13 +39,11 @@ function callerTenant(session: { claims: { tid?: string; oid: string } }): strin
   return session.claims.tid || session.claims.oid;
 }
 
-export async function POST(_req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return apiUnauthorized();
+export const POST = withSession<{ id: string }>(async (_req: NextRequest, { session, params }) => {
   const gate = schedulerConfigGate();
   if (gate) return apiError(`Scheduler store not configured: ${gate.missing}`, 503, { gate });
 
-  const { id } = await ctx.params;
+  const { id } = params;
   const tenantId = callerTenant(session);
   try {
     const schedule = await getSchedule(tenantId, id);
@@ -60,7 +61,8 @@ export async function POST(_req: NextRequest, ctx: { params: Promise<{ id: strin
 
     const startedAt = new Date().toISOString();
     const t0 = Date.now();
-    const result = await triggerRun(schedule);
+    const result = await triggerRun(schedule, session);
+    if (result.denied) return pipelineNotAllowed();
     const finishedAt = new Date().toISOString();
 
     const run: RunDoc = {
@@ -90,4 +92,4 @@ export async function POST(_req: NextRequest, ctx: { params: Promise<{ id: strin
   } catch (e) {
     return apiServerError(e, 'failed to run schedule');
   }
-}
+});

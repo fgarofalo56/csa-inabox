@@ -283,6 +283,12 @@ export const SERVER_DERIVED_SCOPE_KEYS: readonly string[] = [
   // Which PostgreSQL servers the item provisioned or a tenant admin connected:
   // written only through `savePostgresBinding`, a direct replace.
   'postgresBinding',
+  // The Data Factory a tenant admin connected the item to (or auto-bind found):
+  // written only by the bind and mount routes and auto-bind, direct replaces.
+  'adfFactoryBinding',
+  // The fine-tuning job started or bound for the item: written only by the
+  // fine-tuning routes through `persistFineTuningItem`, a direct replace.
+  'fineTuningJob',
 ];
 
 /** Own-property probe that refuses arrays and non-objects — never walks a proto chain. */
@@ -347,6 +353,13 @@ const SCOPE_REFUSAL_REASON: Record<string, string> = {
   postgresBinding:
     'It records which PostgreSQL servers this item may use, so only the item\'s provision action '
     + 'and a tenant admin\'s connect write it.',
+  adfFactoryBinding:
+    'It records which Data Factory a tenant admin connected this item to, so it is written only by the '
+    + 'item\'s bind action. If the binding changed while you were editing this item, reload it and reapply '
+    + 'your change.',
+  fineTuningJob:
+    'It records which fine-tuning job Loom started for this item, so only the item\'s fine-tuning actions '
+    + 'write it. If it changed while you were editing this item, reload it and reapply your change.',
   healthTenant:
     'It records which health tenant this item is bound to, which editing and deleting the item act on, '
     + 'so it is recorded by the server and cannot be set from a request body. If the binding was updated '
@@ -391,6 +404,12 @@ const SCOPE_REFUSAL_ON_CREATE: Record<string, string> = {
   postgresBinding:
     'It records which PostgreSQL servers an item may use, and Loom records it when you provision one '
     + 'or a tenant admin connects one. Create the item without it.',
+  adfFactoryBinding:
+    'It records which Data Factory a tenant admin connected an item to, and Loom records it when that '
+    + 'happens. Create the item without it.',
+  fineTuningJob:
+    'It records which fine-tuning job Loom started for an item, and Loom records it when that happens. '
+    + 'Create the item without it.',
   healthTenant:
     'It records which health tenant an item is bound to, and Loom records it when it provisions the '
     + 'tenant. Create the item without it.',

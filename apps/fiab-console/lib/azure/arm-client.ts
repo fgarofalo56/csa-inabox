@@ -25,6 +25,7 @@ import { armBase, armScope } from './cloud-endpoints';
 import { fetchWithTimeout } from './fetch-with-timeout';
 import { beginArmRead } from './arm-read-gate';
 import { isAbsoluteHttpUrl, resolveSameOriginUrl } from '@/lib/util/same-origin-url';
+import { assertArmRequestUrl } from './arm-request-guard';
 
 const ARM_SCOPE = armScope();
 
@@ -62,13 +63,15 @@ function armUrl(path: string): string {
 }
 
 async function armFetch(path: string, init?: RequestInit, timeoutMs?: number): Promise<Response> {
+  const url = armUrl(path);
+  assertArmRequestUrl(url); // before a token is acquired
   const token = await credential.getToken(ARM_SCOPE);
   if (!token?.token) throw new Error('Failed to acquire ARM token');
   // Per-request timeout so a hung ARM call can't make the BFF route (and the
   // page) spin forever. 202 LROs are polled by the caller; each poll round-trip
   // inherits this same per-request ceiling. `timeoutMs` lets a PagingBudget hand
   // a nextLink walk's REMAINING wall clock down to one page (#2557/#2582).
-  const doFetch = () => fetchWithTimeout(armUrl(path), {
+  const doFetch = () => fetchWithTimeout(url, {
     ...init,
     headers: {
       ...(init?.headers || {}),

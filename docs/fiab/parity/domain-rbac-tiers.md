@@ -54,6 +54,37 @@ domain-targeted surfaces; the shared-infra DLZ panes are admin-tier-gated.
   `LOOM_DOMAIN_GROUP_PROVISIONING` env + Group.ReadWrite.All AppRole in
   identity-graph-rbac.bicep). Bootstrap: `grant-identity-graph-approles.sh`.
 
+## Shared Azure services
+
+The Console calls these services with its own identity, so each route decides who
+may use them. "Scale role" is the DLZ pane rule above (tenant admin or domain admin).
+
+| Action | Who |
+|---|---|
+| Read the deployment's Data Factory (`/api/adf/*`, `/api/items/adf-*` lists and definitions) | any signed-in user |
+| Save, start, stop or delete a Data Factory object; preview change data; data flow debug | edit access to the pipeline or data integration item open in the editor |
+| Integration runtime keys, managed private endpoints, global parameters, new factory | tenant admin |
+| Use or mount a different Data Factory | tenant admin, who connects the item to it once; after that the item's own access applies |
+| Use the default AI Foundry account, or another one in the deployment inventory | any signed-in user |
+| Use any other AI Foundry account | tenant admin |
+| Run a Data Factory pipeline from a schedule or a Copilot tool | edit access to an item bound to that pipeline, or tenant admin |
+| Delete a Data Factory object with a Copilot tool | edit access to the item named in the request; managed private endpoints need a tenant admin |
+| AI Foundry keys, network access, connections, model deployments, fine-tuning jobs, content filter policies, deleting an evaluation | tenant admin |
+| Cancel the fine-tuning job Loom recorded on an item | edit access to that item |
+| Upload, create, run or cancel AI Foundry batch jobs; upload, create or run evaluations | Scale role |
+| Apply a self-audit fix (`/admin` or the `loom_heal` Copilot tool) | tenant admin |
+| Operations copilot: pool and ADX size | Scale role |
+| Operations copilot: workspace network access | tenant admin |
+| Start a Defender for Cloud policy remediation | tenant admin, on this subscription or a resource in the inventory |
+| Change an API Management policy (service, API, product or operation scope) | tenant admin |
+| Change diagnostic settings; create, change or test action groups on `/api/monitor/*` | tenant admin |
+| Create an Event Hubs namespace, or add to one outside the deployment | tenant admin |
+| Change a Spark pool; create, delete or restore a dedicated pool restore point; resize a capacity | Scale role |
+| Metrics, utilization, diagnostics and capacity size | only resources in the deployment inventory |
+
+An item connected to a different factory before this rule applied opens again
+after a tenant admin selects the factory and binds it, or mounts it again.
+
 ## Honest gates (⚠, never ❌)
 
 - Group provisioning disabled / un-consented → 503 with the exact remediation
