@@ -24,6 +24,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { clientFetch } from '@/lib/client-fetch';
 import type { JSX } from 'react';
 import { usePathname } from 'next/navigation';
 import {
@@ -435,7 +436,8 @@ export function CopilotPane() {
     setMsgs((m) => [...m, { who: 'you', text }, { who: 'copilot', text: '', steps: [], streaming: true }]);
 
     try {
-      const res = await fetch('/api/copilot/orchestrate', {
+      // `clientFetch` names the open item; its limit covers the wait for the first byte, not the stream.
+      const res = await clientFetch('/api/copilot/orchestrate', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
@@ -474,7 +476,7 @@ export function CopilotPane() {
           // server classifies intent for the global launcher.
           forceAgent: tut ? 'docs' : undefined,
         }),
-      });
+      }, 240_000);
 
       if (res.status === 503) {
         const j = await res.json().catch(() => ({ error: 'Copilot AOAI not wired' }));
