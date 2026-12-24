@@ -3,7 +3,7 @@
  * POST /api/items/databricks-cluster body { spec }   → { ok, cluster_id }
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { withSession } from '@/lib/api/route-toolkit';
+import { withDlzAccess, withSession } from '@/lib/api/route-toolkit';
 import { listClusters, createCluster, isAllPurposeCluster } from '@/lib/azure/databricks-client';
 import { clampAutotermination } from '@/lib/databricks/autotermination';
 import { databricksClusterLogConf } from '@/lib/spark/config-presets';
@@ -23,7 +23,7 @@ export const GET = withSession(async () => {
   }
 });
 
-export const POST = withSession(async (req: NextRequest) => {
+export const POST = withDlzAccess('scaling', async (req: NextRequest) => {
   const body = await req.json().catch(() => ({}));
   const spec = body?.spec ?? body;
   if (!spec?.cluster_name || !spec?.node_type_id || !spec?.spark_version) {

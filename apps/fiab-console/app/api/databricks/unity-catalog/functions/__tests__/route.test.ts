@@ -26,6 +26,8 @@ function getReq(qs = '') { return { nextUrl: new URL(`http://x/api/databricks/un
 
 beforeEach(() => {
   vi.resetAllMocks();
+  // A tenant admin: these cases are about the request, not the role.
+  vi.stubEnv('LOOM_TENANT_ADMIN_OID', 'oid-1');
   (getSession as any).mockReturnValue(SESSION);
   (databricksConfigGate as any).mockReturnValue(null);
   (isOssUc as any).mockReturnValue(false);

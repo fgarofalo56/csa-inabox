@@ -10,7 +10,6 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import {
   eventgridTopicsConfigGate,
   listEventGridTopics,
@@ -19,6 +18,8 @@ import {
   listTopicEventSubscriptions,
   EventGridTopicsError,
 } from '@/lib/azure/eventgrid-topics-client';
+import { withSession, withTenantAdmin } from '@/lib/api/route-toolkit';
+import { BUSINESS_EVENTS_ADMIN_ONLY } from '@/lib/api/messaging-entity-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -40,9 +41,7 @@ function gate() {
   return null;
 }
 
-export async function GET(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(async (req: NextRequest, { session }) => {
   const g = gate(); if (g) return g;
   const topicForSubs = req.nextUrl.searchParams.get('subscriptionsFor')?.trim();
   try {
@@ -56,11 +55,9 @@ export async function GET(req: NextRequest) {
     const status = e instanceof EventGridTopicsError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status });
   }
-}
+});
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withTenantAdmin(async (req: NextRequest, { session }) => {
   const g = gate(); if (g) return g;
   const body = await req.json().catch(() => ({}));
   const name = typeof body?.name === 'string' ? body.name.trim() : '';
@@ -73,11 +70,9 @@ export async function POST(req: NextRequest) {
     const status = e instanceof EventGridTopicsError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status });
   }
-}
+}, BUSINESS_EVENTS_ADMIN_ONLY);
 
-export async function DELETE(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const DELETE = withTenantAdmin(async (req: NextRequest) => {
   const g = gate(); if (g) return g;
   const name = req.nextUrl.searchParams.get('name')?.trim();
   if (!name) return NextResponse.json({ ok: false, error: 'name query parameter is required' }, { status: 400 });
@@ -88,4 +83,4 @@ export async function DELETE(req: NextRequest) {
     const status = e instanceof EventGridTopicsError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status });
   }
-}
+}, BUSINESS_EVENTS_ADMIN_ONLY);

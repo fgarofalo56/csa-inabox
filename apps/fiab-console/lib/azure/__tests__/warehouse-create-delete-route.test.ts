@@ -41,7 +41,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 
-vi.mock('@/lib/auth/session', () => ({
+vi.mock('@/lib/auth/load-domains', () => ({ loadTenantDomains: async () => [] }));
+vi.mock('@/lib/auth/session', async (orig) => ({ ...(await orig<object>()),
   getSession: vi.fn(() => ({ claims: { oid: 'oid', upn: 'u@t.com' }, exp: Date.now() / 1000 + 3600 })),
 }));
 vi.mock('@azure/identity', () => {
@@ -90,6 +91,7 @@ vi.mock('@/lib/azure/cosmos-client', () => ({
 }));
 
 beforeEach(() => {
+  process.env.LOOM_TENANT_ADMIN_OID = 'oid';
   process.env.LOOM_SUBSCRIPTION_ID = 'sub-1';
   process.env.LOOM_DLZ_RG = 'rg-dlz';
   process.env.LOOM_SYNAPSE_WORKSPACE = 'syn-ws';

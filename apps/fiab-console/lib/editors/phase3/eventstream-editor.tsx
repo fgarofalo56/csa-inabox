@@ -59,6 +59,7 @@ import type { FabricItemType } from '@/lib/catalog/fabric-item-types';
 import type { RibbonTab } from '@/lib/components/ribbon';
 import { useWorkspaces, WorkspacePicker } from './workspace-picker';
 import { useStyles } from './styles';
+import { refusalText } from '@/lib/util/admin-refusal';
 
 interface StreamCfg {
   source?: Record<string, any>;
@@ -616,8 +617,7 @@ export function EventstreamEditor({ item, id }: { item: FabricItemType; id: stri
       });
       const j = await r.json();
       if (!j.ok) {
-        setAsaSyncErr(j.error || `HTTP ${r.status}`);
-        setAsaSyncHint(j.hint || null);
+        setAsaSyncErr(refusalText(j, r.status)); setAsaSyncHint(j.hint || null);
         setAsaOutputs([]);
         return;
       }

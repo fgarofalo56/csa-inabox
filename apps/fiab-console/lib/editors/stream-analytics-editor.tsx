@@ -23,6 +23,8 @@
  *   - Query persists to ARM via PUT /streamingjobs/{name}/transformations.
  */
 
+import { clientFetch } from '@/lib/client-fetch';
+import { refusalText } from '@/lib/util/admin-refusal';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Subtitle2, Caption1, Badge, Button, Spinner, Field, Input, Divider,
@@ -158,7 +160,7 @@ export function StreamAnalyticsJobEditor({ item, id }: { item: FabricItemType; i
   const loadCopilotDraft = useCallback(async () => {
     if (!selected) return;
     try {
-      const r = await fetch(`/api/items/stream-analytics-job/${encodeURIComponent(selected)}/assist?action=doc`);
+      const r = await clientFetch(`/api/items/stream-analytics-job/${encodeURIComponent(selected)}/assist?action=doc`);
       const j = await r.json().catch(() => ({}));
       const draft = typeof j?.doc?.query === 'string' ? j.doc.query : '';
       if (draft) { setQuery(draft); setTab('query'); }
@@ -203,9 +205,9 @@ export function StreamAnalyticsJobEditor({ item, id }: { item: FabricItemType; i
   const loadList = useCallback(async () => {
     setError(null); setHint(null); setErrStatus(null); setFixIt(null);
     try {
-      const r = await fetch('/api/items/stream-analytics-job');
+      const r = await clientFetch('/api/items/stream-analytics-job');
       const j = await r.json();
-      if (!j.ok) { setError(j.error || 'Failed to list'); setHint(j.hint); setErrStatus(r.status); setJobs([]); return; }
+      if (!j.ok) { setError(refusalText(j, r.status) || 'Failed to list'); setHint(j.hint); setErrStatus(r.status); setJobs([]); return; }
       setJobs(j.jobs || []);
       if ((j.jobs || []).length && !selected) setSelected(j.jobs[0].name);
     } catch (e: any) { setError(e?.message || String(e)); setJobs([]); }
@@ -215,9 +217,9 @@ export function StreamAnalyticsJobEditor({ item, id }: { item: FabricItemType; i
     if (!name) return;
     setError(null); setErrStatus(null); setFixIt(null);
     try {
-      const r = await fetch(`/api/items/stream-analytics-job/${encodeURIComponent(name)}`);
+      const r = await clientFetch(`/api/items/stream-analytics-job/${encodeURIComponent(name)}`);
       const j = await r.json();
-      if (!j.ok) { setError(j.error); setHint(j.hint); setErrStatus(r.status); setFixIt(j.fixIt || null); return; }
+      if (!j.ok) { setError(refusalText(j, r.status)); setHint(j.hint); setErrStatus(r.status); setFixIt(j.fixIt || null); return; }
       setJob(j.job);
       const q = j.job?.query || STARTER_QUERY;
       // Only overwrite the editor buffer when the user has no unsaved
@@ -248,10 +250,10 @@ export function StreamAnalyticsJobEditor({ item, id }: { item: FabricItemType; i
     if (!fixIt) return;
     setFixItBusy(true); setStatus(null);
     try {
-      const r = await fetch(fixIt.href, { method: fixIt.method || 'POST' });
+      const r = await clientFetch(fixIt.href, { method: fixIt.method || 'POST' });
       const j = await r.json();
       if (!j.ok) {
-        setError(j.error || 'Could not create the streaming job');
+        setError(refusalText(j, r.status) || 'Could not create the streaming job');
         setHint(j.hint || null);
         setErrStatus(r.status);
         return;
@@ -277,12 +279,12 @@ export function StreamAnalyticsJobEditor({ item, id }: { item: FabricItemType; i
     let snapshot = query;
     setQuery((prev) => { snapshot = prev; return prev; });
     try {
-      const r = await fetch(`/api/items/stream-analytics-job/${encodeURIComponent(selected)}/query`, {
+      const r = await clientFetch(`/api/items/stream-analytics-job/${encodeURIComponent(selected)}/query`, {
         method: 'PUT', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ query: snapshot }),
       });
       const j = await r.json();
-      if (!j.ok) { setError(j.error || 'Save failed'); return; }
+      if (!j.ok) { setError(refusalText(j, r.status) || 'Save failed'); return; }
       setStatus(`Query saved at ${new Date().toLocaleTimeString()}`);
       setOrigQuery(snapshot);
     } finally { setBusy(false); }
@@ -292,9 +294,9 @@ export function StreamAnalyticsJobEditor({ item, id }: { item: FabricItemType; i
     if (!name) return;
     setMetricsLoading(true); setMetricsError(null);
     try {
-      const r = await fetch(`/api/items/stream-analytics-job/${encodeURIComponent(name)}/metrics`);
+      const r = await clientFetch(`/api/items/stream-analytics-job/${encodeURIComponent(name)}/metrics`);
       const j = await r.json();
-      if (!j.ok) { setMetricsError(j.hint ? `${j.error} — ${j.hint}` : (j.error || 'Failed to load metrics')); setMetrics(null); return; }
+      if (!j.ok) { setMetricsError(j.hint ? `${refusalText(j, r.status)} — ${j.hint}` : (refusalText(j, r.status) || 'Failed to load metrics')); setMetrics(null); return; }
       setMetrics(j.metrics || []);
     } catch (e: any) { setMetricsError(e?.message || String(e)); setMetrics(null); }
     finally { setMetricsLoading(false); }
@@ -313,7 +315,7 @@ export function StreamAnalyticsJobEditor({ item, id }: { item: FabricItemType; i
     for (let i = 0; i < maxAttempts; i++) {
       await new Promise((res) => setTimeout(res, 8000)); // 8s between polls
       try {
-        const r = await fetch(`/api/items/stream-analytics-job/${encodeURIComponent(name)}`);
+        const r = await clientFetch(`/api/items/stream-analytics-job/${encodeURIComponent(name)}`);
         const j = await r.json();
         if (!j.ok) return;
         setJob(j.job);
@@ -332,12 +334,12 @@ export function StreamAnalyticsJobEditor({ item, id }: { item: FabricItemType; i
     if (!selected) return;
     setBusy(true); setStatus(null); setError(null);
     try {
-      const r = await fetch(`/api/items/stream-analytics-job/${encodeURIComponent(selected)}/state`, {
+      const r = await clientFetch(`/api/items/stream-analytics-job/${encodeURIComponent(selected)}/state`, {
         method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ action }),
       });
       const j = await r.json();
-      if (!j.ok) { setError(j.error || `${action} failed`); setHint(j.hint || null); return; }
+      if (!j.ok) { setError(refusalText(j, r.status) || `${action} failed`); setHint(j.hint || null); return; }
       setStatus(`${action === 'start' ? 'Starting' : 'Stopping'}… (ARM accepted; polling for state)`);
       // Reflect the transitional state immediately, then poll to the target.
       await loadDetail(selected);
@@ -359,12 +361,12 @@ export function StreamAnalyticsJobEditor({ item, id }: { item: FabricItemType; i
     if (!selected) { setError('Select a job first'); return; }
     setBusy(true); setStatus(null); setError(null);
     try {
-      const r = await fetch(`/api/items/stream-analytics-job/${encodeURIComponent(selected)}/query`, {
+      const r = await clientFetch(`/api/items/stream-analytics-job/${encodeURIComponent(selected)}/query`, {
         method: 'PUT', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ query: q }),
       });
       const j = await r.json();
-      if (!j.ok) { setError(j.error || 'Apply failed'); setHint(j.hint || null); return; }
+      if (!j.ok) { setError(refusalText(j, r.status) || 'Apply failed'); setHint(j.hint || null); return; }
       setQuery(q); setOrigQuery(q);
       setStatus(`Transform applied to ${selected} at ${new Date().toLocaleTimeString()}`);
     } finally { setBusy(false); }
@@ -390,12 +392,12 @@ export function StreamAnalyticsJobEditor({ item, id }: { item: FabricItemType; i
     }
     const inputNames = (job?.inputs || []).map((i) => i.name);
     try {
-      const r = await fetch(`/api/items/stream-analytics-job/${encodeURIComponent(selected)}/test`, {
+      const r = await clientFetch(`/api/items/stream-analytics-job/${encodeURIComponent(selected)}/test`, {
         method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ query: q, mode, sampleInput, inputNames }),
       });
       const j = await r.json();
-      if (!j.ok) { setTestError(j.error || 'Test failed'); setTestHint(j.hint || null); return; }
+      if (!j.ok) { setTestError(refusalText(j, r.status) || 'Test failed'); setTestHint(j.hint || null); return; }
       setTestResult(j);
     } catch (e: any) {
       setTestError(e?.message || String(e));
@@ -469,11 +471,11 @@ export function StreamAnalyticsJobEditor({ item, id }: { item: FabricItemType; i
     }
     setOutBusy(true); setOutErr(null);
     try {
-      const r = await fetch(`/api/items/stream-analytics-job/${encodeURIComponent(selected)}/outputs`, {
+      const r = await clientFetch(`/api/items/stream-analytics-job/${encodeURIComponent(selected)}/outputs`, {
         method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(spec),
       });
       const j = await r.json();
-      if (!j.ok) { setOutErr(j.hint ? `${j.error} — ${j.hint}` : (j.error || 'Create failed')); return; }
+      if (!j.ok) { setOutErr(j.hint ? `${refusalText(j, r.status)} — ${j.hint}` : (refusalText(j, r.status) || 'Create failed')); return; }
       setOutOpen(false);
       setStatus(`Output "${spec.name}" created at ${new Date().toLocaleTimeString()}`);
       loadDetail(selected, { force: false });
@@ -485,9 +487,9 @@ export function StreamAnalyticsJobEditor({ item, id }: { item: FabricItemType; i
     if (!selected) return;
     setBusy(true); setError(null);
     try {
-      const r = await fetch(`/api/items/stream-analytics-job/${encodeURIComponent(selected)}/outputs?outputName=${encodeURIComponent(outputName)}`, { method: 'DELETE' });
+      const r = await clientFetch(`/api/items/stream-analytics-job/${encodeURIComponent(selected)}/outputs?outputName=${encodeURIComponent(outputName)}`, { method: 'DELETE' });
       const j = await r.json();
-      if (!j.ok) { setError(j.hint ? `${j.error} — ${j.hint}` : (j.error || 'Delete failed')); return; }
+      if (!j.ok) { setError(j.hint ? `${refusalText(j, r.status)} — ${j.hint}` : (refusalText(j, r.status) || 'Delete failed')); return; }
       setStatus(`Output "${outputName}" deleted.`);
       loadDetail(selected, { force: false });
     } finally { setBusy(false); }

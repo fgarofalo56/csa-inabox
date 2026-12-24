@@ -33,6 +33,7 @@ import {
   ensureRunnableCluster,
   type ClusterResolution as SharedClusterResolution,
 } from '@/lib/azure/databricks-default-cluster';
+import { defaultNotebookRoot } from '@/app/api/items/databricks-notebook/_lib/notebook-path-scope';
 
 // ── Notebook source conversion ──────────────────────────────────────────────
 
@@ -128,7 +129,7 @@ const RUN_SETTLE_POLLS = (() => {
 const RUN_TERMINAL = new Set(['TERMINATED', 'SKIPPED', 'INTERNAL_ERROR']);
 
 /**
- * Import the notebook source into /Shared/loom-installs/<app>/<name> and run
+ * Import the notebook source into the item's own folder and run
  * it on a resolved cluster, polling to terminal. Never throws — folds errors
  * into the result so the provisioner can decide remediation vs failure.
  */
@@ -136,6 +137,7 @@ export async function importAndRunNotebook(
   appId: string,
   displayName: string,
   content: any,
+  itemId: string,
 ): Promise<NotebookRunResult> {
   const steps: string[] = [];
 
@@ -159,7 +161,7 @@ export async function importAndRunNotebook(
 
   const source = buildDatabricksSource(content);
   const safeName = displayName.replace(/[^A-Za-z0-9 _-]/g, '').trim().replace(/\s+/g, '-') || 'notebook';
-  const dir = `/Shared/loom-installs/${appId}`;
+  const dir = defaultNotebookRoot(itemId);
   const nbPath = `${dir}/${safeName}`;
 
   try {

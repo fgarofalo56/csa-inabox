@@ -10,6 +10,24 @@ import type { NextRequest, NextResponse } from 'next/server';
 import type { SessionPayload } from '@/lib/auth/session';
 import { isTenantAdmin, requireTenantAdmin } from '@/lib/auth/feature-gate';
 import { resolveItemAccessByOid } from '@/lib/auth/item-access';
+import { getApi } from '@/lib/azure/apim-client';
+import { itemsRecording, objectRef, ownArtifactName, recordCreatedObject, type OwnerItem } from '@/lib/azure/created-objects';
+
+/**
+ * Publish an item's API under `name` when that id is free or already the item's
+ * own, else under the item's own suffixed id. A new API is recorded on the item.
+ * A tenant admin who publishes an item again keeps `current`, the id it was
+ * published under, when no item records that API.
+ */
+export async function publishItemApi<T>(
+  session: SessionPayload, item: OwnerItem, name: string, current: unknown, put: (apiId: string) => Promise<T>,
+): Promise<T> {
+  const adopt = current === name && requireTenantAdmin(session) === null && !(await itemsRecording(objectRef('api', name))).length;
+  const own = adopt ? { name, isNew: true } : await ownArtifactName(item, 'api', name, async (id) => !!(await getApi(id)));
+  const api = await put(own.name);
+  if (own.isNew) await recordCreatedObject(item, objectRef('api', own.name));
+  return api;
+}
 
 /** Item types that publish an object named after their own id. */
 const OWNER_TYPES = { api: ['apim-api'], product: ['apim-product', 'data-product'] } as const;

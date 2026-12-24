@@ -10,8 +10,9 @@
  *   state.fineTuningJob   — the same id as Loom recorded it (server-owned).
  *   state.baseModel       — the base model the job fine-tunes.
  *   state.fineTunedModel  — the resulting model id once the job succeeds.
- *   state.deploymentName  — the AOAI deployment serving the fine-tuned model.
- *   state.deployable      — true only after the safety-eval gate PASSED.
+ *   state.fineTuningDeployment — server-owned: `{ name, deployable }`, the AOAI
+ *                           deployment serving the fine-tuned model, and whether
+ *                           its last safety evaluation passed.
  *   state.safetyEval      — the last safety-eval decision (JSON snapshot).
  *
  * No mocks — a real Cosmos query bound to the caller's tenant.
@@ -61,20 +62,27 @@ export async function loadFineTuningItem(itemId: string, tenantId: string): Prom
   return access?.canWrite ? item : null;
 }
 
+/** The deployment Loom recorded on the item. */
+function recordedDeployment(state: Record<string, unknown>): { name: string; deployable: boolean } | undefined {
+  const d = state.fineTuningDeployment as { name?: unknown; deployable?: unknown } | null | undefined;
+  return typeof d?.name === 'string' && d.name ? { name: d.name, deployable: d.deployable === true } : undefined;
+}
+
 /** Resolve the binding for a fine-tuning-job item (throws not-found). */
 export async function resolveFineTuningItem(itemId: string, tenantId: string): Promise<FineTuningItemBinding> {
   const item = await loadFineTuningItem(itemId, tenantId);
   if (!item) throw new FineTuningItemNotFoundError(itemId);
   const state = (item.state || {}) as Record<string, unknown>;
   const str = (k: string) => (typeof state[k] === 'string' ? (state[k] as string).trim() || undefined : undefined);
+  const deployment = recordedDeployment(state);
   return {
     backend: str('backend'),
     jobId: str('jobId'),
     recordedJobId: str('fineTuningJob'),
     baseModel: str('baseModel'),
     fineTunedModel: str('fineTunedModel'),
-    deploymentName: str('deploymentName'),
-    deployable: state.deployable === true,
+    deploymentName: deployment?.name,
+    deployable: deployment?.deployable === true,
     safetyEval: (state.safetyEval && typeof state.safetyEval === 'object') ? (state.safetyEval as Record<string, unknown>) : undefined,
     item,
   };
@@ -98,8 +106,10 @@ export async function persistFineTuningItem(
 ): Promise<WorkspaceItem> {
   const item = await loadFineTuningItem(itemId, tenantId);
   if (!item) throw new FineTuningItemNotFoundError(itemId);
+  // A new deployment has no safety result yet.
+  if (patch.deploymentName) patch = { ...patch, deployable: false, safetyEval: null };
   const nextState: Record<string, unknown> = { ...(item.state || {}) };
-  for (const k of ['backend', 'jobId', 'baseModel', 'fineTunedModel', 'deploymentName'] as const) {
+  for (const k of ['backend', 'jobId', 'baseModel', 'fineTunedModel'] as const) {
     const v = patch[k];
     if (v === undefined) continue;
     if (v === '') delete nextState[k];
@@ -107,7 +117,13 @@ export async function persistFineTuningItem(
   }
   if (patch.jobId === '') delete nextState.fineTuningJob;
   else if (patch.jobId) nextState.fineTuningJob = patch.jobId;
-  if (patch.deployable !== undefined) nextState.deployable = patch.deployable;
+  const before = recordedDeployment(nextState);
+  const name = patch.deploymentName ?? before?.name;
+  if (name) nextState.fineTuningDeployment = { name, deployable: patch.deployable ?? before?.deployable ?? false };
+  else delete nextState.fineTuningDeployment;
+  // Replaced by the record above.
+  delete nextState.deploymentName;
+  delete nextState.deployable;
   if (patch.safetyEval !== undefined) {
     if (patch.safetyEval === null) delete nextState.safetyEval;
     else nextState.safetyEval = patch.safetyEval;

@@ -69,9 +69,9 @@ may use them. "Scale role" is the DLZ pane rule above (tenant admin or domain ad
 | Use any other AI Foundry account | tenant admin |
 | Run a Data Factory pipeline from a schedule or a Copilot tool | edit access to an item bound to that pipeline, or tenant admin |
 | Schedule Spark code or an ADX command | edit access to the schedule's item (for ADX: on a database of that item), or tenant admin; checked on save, on enable and on each run, for the person who last saved it |
-| Delete a Data Factory object with a Copilot tool | edit access to the item named in the request; managed private endpoints need a tenant admin |
+| Delete a Data Factory object with a Copilot tool | edit access to the item named in the request, or else the open item; managed private endpoints need a tenant admin |
 | AI Foundry keys, network access, connections, model deployments, fine-tuning jobs, content filter policies, deleting an evaluation | tenant admin |
-| Cancel the fine-tuning job Loom recorded on an item | edit access to that item |
+| Cancel the fine-tuning job, or run the safety check of the deployment, that Loom recorded on an item | edit access to that item |
 | Upload, create, run or cancel AI Foundry batch jobs; upload, create or run evaluations | Scale role |
 | Apply a self-audit fix (`/admin` or the `loom_heal` Copilot tool) | tenant admin |
 | Operations copilot: pool and ADX size | Scale role |
@@ -100,7 +100,26 @@ may use them. "Scale role" is the DLZ pane rule above (tenant admin or domain ad
 | Materialize an asset with a Databricks job | edit access to the job item named in the job's owner tag, otherwise tenant admin |
 | Publish a Data API builder API (`dab-<item id>`, at the path `dab/<item id>` or below it) | edit access to the item; adding it to a product also needs edit access to that product |
 | Submit a Spark batch job | edit access to the open Synapse item, otherwise tenant admin |
+| See the runs of a Spark job definition | edit access to the item that owns it, for the runs of that definition; tenant admin for every recent run on the pool |
 | The Send connection string of an eventstream's custom-app source | edit access to the eventstream, also for its workspace's shared hub |
+| Create a Databricks job, pipeline, notebook, experiment, model, schema, table, view or volume | edit access to the open Databricks item, which then owns it; a metric view can also be created from a semantic model |
+| Run, change, tag or delete one | edit access to the item that owns it, or tenant admin |
+| Create a pipeline over an existing notebook or file, or load a file through a volume | edit access to the item that owns that notebook, file or volume, or tenant admin |
+| Clusters, cluster libraries and serving endpoints; create or delete a SQL warehouse from the workspace navigator | Scale role (tenant or domain admin) |
+| Edit, start, stop or delete a SQL warehouse from its item | edit access to the item linked to that warehouse, or the Scale role |
+| Catalogs, bindings, connections, clean rooms, external locations, storage credentials and tokens, policies, governed tags, functions, Git folders | tenant admin |
+| Choose a storage location; change the owner or name of a schema or table; delete a schema or folder with its contents | tenant admin |
+| Change the inputs, outputs or query of a Stream Analytics job, or test a query on it | edit access to the item that created it, or tenant admin |
+| Start or stop a Stream Analytics job | the same, or the Scale role |
+| Read or write an event hub from a Stream Analytics job | the hubs the open item may use, or tenant admin; an input or output with its own access key uses that key |
+| Create or delete a business event type or topic | tenant admin |
+| Run Copilot code | edit access to the data agent, or tenant admin |
+| Warm a Spark session | edit access to the open Synapse item, or tenant admin |
+| Poll or reuse a notebook cell's Spark session | the user who started it, or tenant admin |
+| Copilot: run KQL | read access to a KQL item, on its own database, or tenant admin |
+| Copilot: create or run a Fabric notebook, poll a Fabric job, trigger an Activator rule, refresh a Power BI dataset | tenant admin |
+| API Management tier | tenant admin |
+| Subscribe again to a product or API after a tenant admin suspended, cancelled or rejected a subscription of yours to it | tenant admin approval |
 | Name an IoT hub, event hub, Service Bus namespace or resource group in a request | resources in the deployment inventory; any other: tenant admin |
 | Metrics, utilization, diagnostics and capacity size | only resources in the deployment inventory |
 

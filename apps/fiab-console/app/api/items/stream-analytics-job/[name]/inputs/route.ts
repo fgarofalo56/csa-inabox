@@ -10,6 +10,7 @@
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { withSession } from '@/lib/api/route-toolkit';
+import { denyAsaHub, denyAsaJob } from '@/lib/api/stream-analytics-access';
 import {
   createOrUpdateInput,
   deleteInput,
@@ -39,7 +40,7 @@ function bad(status: number, error: string, hint?: string) {
   return NextResponse.json({ ok: false, error, hint }, { status });
 }
 
-export const PUT = withSession<{ name: string }>(async (req: NextRequest, { params }) => {
+export const PUT = withSession<{ name: string }>(async (req: NextRequest, { session, params }) => {
   const jobName = params?.name;
   if (!jobName) return bad(400, 'job name required');
 
@@ -59,6 +60,8 @@ export const PUT = withSession<{ name: string }>(async (req: NextRequest, { para
   if (refusal) return NextResponse.json({ ok: false, ...refusal }, { status: 409 });
 
   try {
+    const denied = (await denyAsaJob(session, jobName)) ?? (await denyAsaHub(req, session, { ...spec, namespace: spec.serviceBusNamespace }, 'read'));
+    if (denied) return denied;
     const created = await createOrUpdateInput(jobName, spec);
     return NextResponse.json({ ok: true, input: created });
   } catch (e: any) {
@@ -69,13 +72,15 @@ export const PUT = withSession<{ name: string }>(async (req: NextRequest, { para
   }
 });
 
-export const DELETE = withSession<{ name: string }>(async (req: NextRequest, { params }) => {
+export const DELETE = withSession<{ name: string }>(async (req: NextRequest, { session, params }) => {
   const jobName = params?.name;
   const inputName = new URL(req.url).searchParams.get('inputName');
   if (!jobName) return bad(400, 'job name required');
   if (!inputName) return bad(400, 'inputName query param required');
 
   try {
+    const denied = await denyAsaJob(session, jobName);
+    if (denied) return denied;
     await deleteInput(jobName, inputName);
     return NextResponse.json({ ok: true });
   } catch (e: any) {

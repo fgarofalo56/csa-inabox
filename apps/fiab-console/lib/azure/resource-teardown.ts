@@ -29,7 +29,7 @@
  */
 
 import { deletePath } from '@/lib/azure/adls-client';
-import { forgetObject, itemOwnsSynapseArtifact, itemRecords, objectRef } from '@/lib/azure/created-objects';
+import { forgetObject, itemOwnsArtifact, itemRecords, objectRef } from '@/lib/azure/created-objects';
 import {
   deleteDedicatedSqlPool,
   deletePipeline as synapseDeletePipeline,
@@ -567,7 +567,7 @@ export async function teardownItemBackend(
   const removeSynapseArtifact = async (
     kind: 'synapse-pipeline' | 'synapse-notebook', name: string, remove: (name: string) => Promise<unknown>,
   ): Promise<TeardownResourceResult> =>
-    (await itemOwnsSynapseArtifact(item, kind, name)
+    (await itemOwnsArtifact(item, kind, name)
       ? attempt(kind, name, async () => {
         await remove(name);
         await forgetObject(objectRef(kind, name));

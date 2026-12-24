@@ -72,8 +72,8 @@ vi.mock('@/lib/auth/workspace-guard', () => guard);
 
 /**
  * The notebook under test is a bundle-installed notebook at
- * `/Shared/loom-installs/app-a/Silver`, so its authorized scope is the app's own
- * folder `/Shared/loom-installs/app-a`. `app-b` is another tenant's app.
+ * `/Shared/loom-installs/app-a/Silver`, so its authorized scope is that path and
+ * its own folder `/Shared/loom-notebooks/nb-1`. `app-b` is another tenant's app.
  */
 const OWN_PATH = '/Shared/loom-installs/app-a/Silver';
 const SIBLING_PATH = '/Shared/loom-installs/app-a/Gold';
@@ -174,7 +174,7 @@ describe('layer 2 — run scoping', () => {
     const res = await GET(req(), ctx);
     expect(res.status).toBe(200);
     const j = await res.json();
-    expect(j.runs.map((r: any) => r.run_id)).toEqual([1, 3]);
+    expect(j.runs.map((r: any) => r.run_id)).toEqual([1]);
   });
 
   it('asks Databricks to expand tasks — without them nothing is attributable', async () => {
@@ -260,9 +260,15 @@ describe('a legitimate owner still succeeds', () => {
     expect(dbx.getRunOutput).toHaveBeenCalledWith(1);
   });
 
-  it('returns a run in a SIBLING path of the same app install', async () => {
-    dbx.getJobRun.mockResolvedValue(nbRun(3, SIBLING_PATH) as any);
+  it("returns a run of a notebook in the item's own folder", async () => {
+    dbx.getJobRun.mockResolvedValue(nbRun(3, `/Shared/loom-notebooks/nb-1/helper`) as any);
     expect((await GET(req({ runId: '3' }), ctx)).status).toBe(200);
+  });
+
+  it('refuses a run of another notebook in the shared install folder', async () => {
+    dbx.getJobRun.mockResolvedValue(nbRun(3, SIBLING_PATH) as any);
+    expect((await GET(req({ runId: '3' }), ctx)).status).toBe(404);
+    expect(dbx.getRunOutput).not.toHaveBeenCalled();
   });
 
   it('still returns a run when its output cannot be fetched', async () => {

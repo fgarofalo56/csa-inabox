@@ -172,7 +172,7 @@ describe('#2977 databricks-notebook/[id] — authorization runs and the path is 
     const body = await res.json();
     expect(body.source).toBe('cosmos');
     // The editor is handed the scope it must stay inside.
-    expect(body.root).toBe('/Shared/loom-installs/app-a');
+    expect(body.root).toBe('/Shared/loom-installs/app-a/Silver');
   });
 
   // ── Scope shape: read vs write, boundary, fail-closed ────────────────────
@@ -251,6 +251,18 @@ describe('#2977 databricks-notebook/[id] — authorization runs and the path is 
       const res = await call();
       expect(res.status).toBe(404);
       expect(await res.json()).toEqual({ ok: false, error: 'notebook not found' });
+    }
+    expect(dbxCalls()).toBe(0);
+  });
+
+  it('an installed notebook reaches its own path and its own folder, not the other notebooks beside it', async () => {
+    // Breaking input: use the parent folder of the installed path as the scope.
+    for (const path of ['/Shared/loom-installs/app-a/Silver', '/Shared/loom-notebooks/nb-1/helper']) {
+      expect((await GET(req({ path }), ctx)).status, path).toBe(200);
+    }
+    dbx.getNotebook.mockClear();
+    for (const path of ['/Shared/loom-installs/app-a/Gold', '/Shared/loom-installs/app-a', '/Shared/loom-installs/app-a/Silver2', '/Shared/loom-installs/app-a/Silver/below']) {
+      expect((await GET(req({ path }), ctx)).status, path).toBe(403);
     }
     expect(dbxCalls()).toBe(0);
   });

@@ -89,6 +89,7 @@ import {
   ErrorCircle16Regular,
 } from '@fluentui/react-icons';
 import { normalizeDaSources } from '@/lib/editors/_family-utils';
+import { refusalText } from '@/lib/util/admin-refusal';
 import { EmptyState } from '@/lib/components/empty-state';
 import {
   extractPythonProposals,
@@ -754,7 +755,7 @@ export function DataAgentPane() {
         const res = await clientFetch('/api/copilot/code-interpret', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ code: ci.code }),
+          body: JSON.stringify({ code: ci.code, agentId: selectedId }),
         });
         const data = await res.json().catch(() => ({}));
 
@@ -799,7 +800,7 @@ export function DataAgentPane() {
                           evalue: data?.evalue,
                           traceback: data?.traceback,
                           elapsedMs: data?.elapsedMs,
-                          error: !data?.ok ? data?.error : undefined,
+                          error: !data?.ok ? refusalText(data, res.status) : undefined,
                         }
                       : slot,
                   ),
@@ -827,7 +828,7 @@ export function DataAgentPane() {
         );
       }
     },
-    [messages],
+    [messages, selectedId],
   );
 
   // --- load workspaces (for the create dialog picker) -------------------

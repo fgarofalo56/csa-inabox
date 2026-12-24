@@ -8,17 +8,15 @@
  * Uninstall takes effect after the next cluster restart.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import {
   listClusterLibraries, installClusterLibraries, uninstallClusterLibraries, type LibrarySpec,
 } from '@/lib/azure/databricks-client';
+import { withDlzAccess, withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function GET(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(async (req: NextRequest, { session }) => {
   const cid = req.nextUrl.searchParams.get('clusterId');
   if (!cid) return NextResponse.json({ ok: false, error: 'clusterId is required' }, { status: 400 });
   try {
@@ -28,11 +26,9 @@ export async function GET(req: NextRequest) {
     const status = e?.status === 403 ? 403 : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status });
   }
-}
+});
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withDlzAccess('scaling', async (req: NextRequest, { session }) => {
   const body = await req.json().catch(() => ({}));
   const cid: string = body?.clusterId || req.nextUrl.searchParams.get('clusterId') || '';
   const libraries: LibrarySpec[] = Array.isArray(body?.libraries) ? body.libraries : [];
@@ -44,11 +40,9 @@ export async function POST(req: NextRequest) {
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
-}
+});
 
-export async function DELETE(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const DELETE = withDlzAccess('scaling', async (req: NextRequest) => {
   const body = await req.json().catch(() => ({}));
   const cid: string = body?.clusterId || req.nextUrl.searchParams.get('clusterId') || '';
   const libraries: LibrarySpec[] = Array.isArray(body?.libraries) ? body.libraries : [];
@@ -60,4 +54,4 @@ export async function DELETE(req: NextRequest) {
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
-}
+});

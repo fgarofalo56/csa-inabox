@@ -32,10 +32,14 @@ const ADMIN_ONLY = new Set([
 const ADMIN_CHECK = /^(withTenantAdmin|requireTenantAdmin)\(|^(withAdfAccess|denyAdfAccess)\((?:[^()]*, *)?'admin'/;
 /** Checks that need write access to an item or workspace (each defaults to write). */
 const WRITE_CHECK = /^(withWorkspaceOwner|withDlzAccess|withCapability|withBoundSqlServer|authorizeItemWorkspace|authorizeWorkspace|loadPipelineItem|resolveBinding|loadOwnedItem|loadKustoItem|loadMlvItem)\(|^(withAdfAccess|denyAdfAccess)\((?:[^()]*, *)?'write'/;
-/** Create routes: they read the caller's OWN workspace by its partition key. The text must stay. */
-const OWN_WORKSPACE: Record<string, RegExp> = {
+/**
+ * Routes with the check in their own text, which must stay: two create routes read
+ * the caller's OWN workspace by its partition key, one refuses a read-only item role.
+ */
+const OWN_CHECK: Record<string, RegExp> = {
   'app/api/items/data-pipeline/route.ts': /resource\?\.tenantId === tenantId \? resource : null/,
   'app/api/items/data-pipeline/import/route.ts': /ws\.tenantId !== s\.claims\.oid\) return err\(/,
+  'app/api/items/semantic-model/[id]/ingest/route.ts': /if \(!access\.canWrite\) return /,
 };
 const VERBS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']);
 const clientOf = (spec: string) => { const n = spec.split('/').pop()!; return n in CLIENTS ? n : null; };
@@ -96,7 +100,7 @@ function unguarded(path: string, source: string): string[] {
     };
     reach(root);
     const admin = calls.some((c) => ADMIN_CHECK.test(c));
-    const write = admin || calls.some((c) => WRITE_CHECK.test(c) && !/^(authorize|load|resolve)[^]*?allowReadRoles: *true/.test(c)) || OWN_WORKSPACE[path]?.test(source);
+    const write = admin || calls.some((c) => WRITE_CHECK.test(c) && !/^(authorize|load|resolve)[^]*?allowReadRoles: *true/.test(c)) || OWN_CHECK[path]?.test(source);
     for (const m of hits) if (!(ADMIN_ONLY.has(m) ? admin : write)) problems.push(`${verb}: ${m}`);
   }
   return problems.map((p) => `${path} ${p}`);

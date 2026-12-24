@@ -32,6 +32,7 @@ import {
 } from '@/lib/azure/stream-analytics-client';
 import { sanitizeBackingName, type BackingNameRules } from '@/lib/azure/backing-name';
 import { itemsContainer } from '@/lib/azure/cosmos-client';
+import { forgetObject, loadOwner, objectRef, ownArtifactName, withRecord } from '@/lib/azure/created-objects';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 import type { Provisioner, ProvisionResult, ProvisionerInput } from './types';
 import { resolveInfraResidual } from './types';
@@ -131,6 +132,7 @@ async function persistJobRef(
           ...cur,
           state: {
             ...(cur.state || {}),
+            ...withRecord(cur, objectRef('asa', refs.jobName)),
             jobName: refs.jobName,
             asaJobId: refs.asaJobId,
             // Recorded so a reader can tell a sanitized name from an exact one
@@ -167,7 +169,7 @@ async function persistJobRef(
 
 export const streamAnalyticsJobProvisioner: Provisioner = async (input): Promise<ProvisionResult> => {
   const steps: string[] = [];
-  const { name: jobName, sanitized } = asaJobNameFor(input.displayName);
+  let { name: jobName, sanitized } = asaJobNameFor(input.displayName);
   const location = asaLocation();
 
   // Honest AZURE infra gate (not a Fabric one) — ASA has no cross-cloud
@@ -208,14 +210,29 @@ export const streamAnalyticsJobProvisioner: Provisioner = async (input): Promise
     // A 404 is the only outcome that authorises the PUT. Any other failure
     // (403, throttle, DNS) falls to the outer catch and is classified there —
     // it is NOT treated as absence, because absence was not established (R7).
+    // A job of this name that another item created is left alone: this item then
+    // gets a job of its own under a suffixed name.
     let existing: { id: string; name: string; location: string } | null = null;
-    try {
-      const found = await getJob(jobName);
-      existing = { id: found.id || '', name: found.name || jobName, location: (found as any)?.location || '' };
-    } catch (e) {
-      if (!(e instanceof AsaJobNotFoundError)) throw e;
+    const owner = await loadOwner(input.cosmosItemId, input.workspaceId);
+    const { name: ownName } = await ownArtifactName(owner, 'asa', jobName, async (name) => {
+      existing = null;
+      try {
+        const found = await getJob(name);
+        existing = { id: found.id || '', name: found.name || name, location: (found as any)?.location || '' };
+        return true;
+      } catch (e) {
+        if (!(e instanceof AsaJobNotFoundError)) throw e;
+        return false;
+      }
+    });
+    if (ownName !== jobName) {
+      steps.push(`A Stream Analytics job named '${jobName}' already exists and was not created by this item, so this item uses '${ownName}'.`);
+      jobName = ownName;
+      sanitized = true;
     }
 
+    // The name is free, so an older record of it is out of date.
+    if (!existing) await forgetObject(objectRef('asa', jobName));
     const job = existing ?? (await createOrUpdateJob({ name: jobName, location }));
     steps.push(
       existing
@@ -231,7 +248,7 @@ export const streamAnalyticsJobProvisioner: Provisioner = async (input): Promise
     // path that is the region we sent; on the exists path it is whatever ARM
     // reported, and if ARM reported none we record none rather than writing the
     // default as though it had been observed (R7).
-    const recordedLocation = existing ? existing.location : location;
+    const recordedLocation = existing ? (existing as { location: string }).location : location;
     const persisted = await persistJobRef(
       input,
       { jobName, asaJobId: job.id || '', sanitized, provisionedAt, location: recordedLocation },

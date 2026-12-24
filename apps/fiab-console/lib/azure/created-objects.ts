@@ -1,6 +1,7 @@
 /**
  * Which Loom item created an object on a service the deployment shares: event
- * hubs, queues, topics, published APIs and the objects of the Synapse workspace.
+ * hubs, queues, topics, published APIs, Stream Analytics jobs and the objects of
+ * the Synapse and Databricks workspaces.
  *
  * The record is server-owned item state: one `<kind>:<name>` entry for each
  * object the item created. An item uses the objects it created. A hub or
@@ -17,7 +18,13 @@ import type { WorkspaceItem } from '@/lib/types/workspace';
 export type ObjectKind =
   | 'hub' | 'bus' | 'api'
   | 'synapse-pipeline' | 'synapse-dataset' | 'synapse-dataflow' | 'synapse-linkedservice' | 'synapse-trigger'
-  | 'synapse-notebook' | 'synapse-runtime' | 'synapse-sqlscript' | 'synapse-kqlscript' | 'synapse-sparkjob';
+  | 'synapse-notebook' | 'synapse-runtime' | 'synapse-sqlscript' | 'synapse-kqlscript' | 'synapse-sparkjob'
+  | 'asa'
+  | 'dbx-job' | 'dbx-pipeline' | 'dbx-path' | 'dbx-experiment' | 'dbx-model' | 'dbx-schema' | 'dbx-table' | 'dbx-volume';
+
+/** Names that differ only in case are different objects for these kinds. */
+const CASE_SENSITIVE: ReadonlySet<ObjectKind> = new Set(['dbx-path', 'dbx-experiment', 'dbx-model']);
+const nameKey = (kind: ObjectKind, name: string) => (CASE_SENSITIVE.has(kind) ? name.trim() : name.trim().toLowerCase());
 
 /** Server-owned item state holding the record. */
 export const CREATED_OBJECTS_KEY = 'sharedObjectsCreated';
@@ -29,7 +36,7 @@ const mainNamespace = () => (eventhubsConfigGate() ? '' : readEventHubsConfig().
 
 /** A hub on a spill namespace is recorded with its namespace; every other object by name alone. */
 export function objectRef(kind: ObjectKind, name: string, namespace?: string): string {
-  const n = name.trim().toLowerCase();
+  const n = nameKey(kind, name);
   const spill = kind === 'hub' && namespace && namespace.toLowerCase() !== mainNamespace();
   return spill ? `${kind}:${namespace.toLowerCase()}/${n}` : `${kind}:${n}`;
 }
@@ -67,13 +74,20 @@ export async function forgetObject(ref: string): Promise<void> {
   }
 }
 
+/** The state change that adds `ref` to the item's record. */
+export const withRecord = (item: OwnerItem, ref: string): Record<string, string[]> => ({
+  [CREATED_OBJECTS_KEY]: [...new Set([...recordOf(item), ref])],
+});
+
 /** Record that `item` created the object. Older records of the name are dropped first. */
 export async function recordCreatedObject(item: OwnerItem, ref: string): Promise<void> {
   await forgetObject(ref);
   const items = await itemsContainer();
   const { resource } = await items.item(item.id, item.workspaceId).read<WorkspaceItem>();
-  const current = recordOf((resource ?? item) as OwnerItem);
-  await saveItemState(item as any, { [CREATED_OBJECTS_KEY]: [...new Set([...current, ref])] });
+  const next = withRecord((resource ?? item) as OwnerItem, ref);
+  await saveItemState(item as any, next);
+  // In place: the caller may still save the state object it holds.
+  Object.assign((item.state ??= {}), next);
 }
 
 /** Hub names Loom derives from the whole item id, so they can only be this item's. */
@@ -132,39 +146,44 @@ export async function ensureItemHub(
   return { created };
 }
 
-/** Synapse artifacts that provisioning also names in its receipt: message label and receipt key. */
+/** Objects that provisioning also names in its receipt: message label, receipt key and receipt backend. */
 const RECEIPT_ARTIFACTS = {
-  'synapse-pipeline': ['Synapse pipeline', 'pipelineName'],
-  'synapse-notebook': ['Synapse notebook', 'synapseNotebook'],
+  'synapse-pipeline': ['Synapse pipeline', 'pipelineName', 'synapse'],
+  'synapse-notebook': ['Synapse notebook', 'synapseNotebook', 'synapse'],
+  asa: ['Stream Analytics job', 'jobName', 'stream-analytics'],
 } as const;
 type ReceiptArtifact = keyof typeof RECEIPT_ARTIFACTS;
+/** An API is only in the record, never in a receipt. */
+type NamedArtifact = ReceiptArtifact | 'api';
+const MAX_NAME: Partial<Record<NamedArtifact, number>> = { asa: 63, api: 80 };
 
-/** True when the pipeline or notebook in the Synapse workspace is the item's own. */
-export async function itemOwnsSynapseArtifact(item: OwnerItem, kind: ReceiptArtifact, name: string): Promise<boolean> {
+/** True when the object is the item's own. */
+export async function itemOwnsArtifact(item: OwnerItem, kind: NamedArtifact, name: string): Promise<boolean> {
   const owners = await itemsRecording(objectRef(kind, name));
   if (owners.length) return owners.some((o) => o.id === item.id);
-  return receiptNamesArtifact(item, kind, name);
+  return kind !== 'api' && receiptNamesArtifact(item, kind, name);
 }
 
 /**
- * The name an item's pipeline or notebook is authored under, and whether it is new: `name`
+ * The name an item's object is authored under, and whether it is new: `name`
  * when it is free or already the item's, else the item's own suffixed name.
  */
-export async function ownSynapseArtifactName(
-  item: OwnerItem, kind: ReceiptArtifact, name: string, exists: (name: string) => Promise<boolean>,
+export async function ownArtifactName(
+  item: OwnerItem, kind: NamedArtifact, name: string, exists: (name: string) => Promise<boolean>,
 ): Promise<{ name: string; isNew: boolean }> {
-  for (const candidate of [name, suffixedArtifactName(name, item.id)]) {
+  for (const candidate of [name, suffixedArtifactName(name, item.id, MAX_NAME[kind])]) {
     if (!(await exists(candidate))) return { name: candidate, isNew: true };
-    if (await itemOwnsSynapseArtifact(item, kind, candidate)) return { name: candidate, isNew: false };
+    if (await itemOwnsArtifact(item, kind, candidate)) return { name: candidate, isNew: false };
   }
-  throw new NameInUseError(RECEIPT_ARTIFACTS[kind][0], name);
+  throw new NameInUseError(kind === 'api' ? 'API' : RECEIPT_ARTIFACTS[kind][0], name);
 }
 
 function receiptNamesArtifact(item: OwnerItem, kind: ReceiptArtifact, name: string): boolean {
   const ids = item.state?.provisioning?.secondaryIds;
-  const recorded = ids?.[RECEIPT_ARTIFACTS[kind][1]];
-  return ids?.backend === 'synapse' && typeof recorded === 'string'
-    && recorded.trim().toLowerCase() === name.trim().toLowerCase();
+  const [, key, backend] = RECEIPT_ARTIFACTS[kind];
+  // This receipt also names a job that existed before the item: `exists`.
+  if (kind === 'asa' && item.state?.provisioning?.status !== 'created') return false;
+  return ids?.backend === backend && typeof ids[key] === 'string' && nameKey(kind, ids[key]) === nameKey(kind, name);
 }
 
 /** Items whose provisioning receipt names the Synapse pipeline. */

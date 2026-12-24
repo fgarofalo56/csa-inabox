@@ -7,7 +7,7 @@
  *   → { ok }
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { withSession } from '@/lib/api/route-toolkit';
+import { withDlzAccess, withSession } from '@/lib/api/route-toolkit';
 import {
   getCluster,
   editCluster,
@@ -35,7 +35,7 @@ export const GET = withSession(async (req: NextRequest) => {
   }
 });
 
-export const PATCH = withSession(async (req: NextRequest) => {
+export const PATCH = withDlzAccess('scaling', async (req: NextRequest) => {
   const cid = clusterIdFrom(req);
   if (!cid) return NextResponse.json({ ok: false, error: 'clusterId is required' }, { status: 400 });
   const body = await req.json().catch(() => ({}));
@@ -78,7 +78,7 @@ export const PATCH = withSession(async (req: NextRequest) => {
   }
 });
 
-export const DELETE = withSession(async (req: NextRequest) => {
+export const DELETE = withDlzAccess('scaling', async (req: NextRequest) => {
   const cid = clusterIdFrom(req);
   if (!cid) return NextResponse.json({ ok: false, error: 'clusterId is required' }, { status: 400 });
   const permanent = req.nextUrl.searchParams.get('permanent') === 'true';

@@ -134,7 +134,10 @@ export async function saveSynapseObjectFor<T>(
     };
   }
   const saved = await put();
+  // A record left by an object that was deleted outside Loom does not cover a tenant admin's new one.
+  // For anyone else that record is what allowed the save, so it stays.
   if (!taken && item) await recordCreatedObject(item, refOf(kind, name));
+  else if (!taken && isTenantAdmin(session)) await forgetObject(refOf(kind, name));
   return { saved };
 }
 

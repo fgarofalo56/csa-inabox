@@ -1130,7 +1130,7 @@ export async function createLivySessionAsync(
 export async function getLivySession(
   poolName: string,
   sessionId: number,
-): Promise<{ id: number; state: string; appInfo?: any; errorInfo?: Array<{ message?: string; errorCode?: string; source?: string }> | null }> {
+): Promise<{ id: number; name?: string; state: string; appInfo?: any; errorInfo?: Array<{ message?: string; errorCode?: string; source?: string }> | null }> {
   // detailed=true adds `errorInfo` — the REAL reason a session died (e.g. the
   // MAX_QUEUED_JOBS_PER_COMPUTE_EXCEEDED queue-jam rejection), surfaced to the
   // notebook editor instead of an opaque "entered terminal state 'error'".

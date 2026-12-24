@@ -17,7 +17,8 @@ const base: string = \`/api/synapse/kqlscripts/\${name}\`;
 
 test('the routes come from the access helpers that app/api uses', () => {
   const has = (p) => routes.some((r) => r.test(p));
-  for (const p of ['/api/synapse/pipelines', '/api/eventhubs/hubs', '/api/adf/triggers', '/api/items/synapse-spark-pool/p1/submit', '/api/copilot/tools/t/invoke']) {
+  for (const p of ['/api/synapse/pipelines', '/api/eventhubs/hubs', '/api/adf/triggers', '/api/items/synapse-spark-pool/p1/submit', '/api/copilot/tools/t/invoke',
+    '/api/databricks/notebooks', '/api/databricks/unity-catalog/metric-views', '/api/items/stream-analytics-job/j1/inputs', '/api/copilot/code-interpret']) {
     assert.equal(has(p), true, p);
   }
   for (const p of ['/api/me', '/api/copilot/sessions', '/api/synapse/pipelines/x/y']) assert.equal(has(p), false, p);

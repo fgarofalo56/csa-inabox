@@ -148,7 +148,7 @@ describe('PATCH /api/apim/subscriptions/[sid]', () => {
     expect(res.status).toBe(200);
     const j = await res.json();
     expect(j.ok).toBe(true);
-    expect(updateSubscription).toHaveBeenCalledWith('sub-1', { state: 'active', displayName: undefined });
+    expect(updateSubscription).toHaveBeenCalledWith('sub-1', { state: 'active', displayName: undefined, stateComment: 'Set to active in Loom' });
   });
 });
 

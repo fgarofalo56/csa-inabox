@@ -837,7 +837,7 @@ export interface ApimSubscriptionSummary {
   createdDate?: string;
 }
 
-function shapeSubscription(raw: any): ApimSubscriptionSummary {
+export function shapeSubscription(raw: any): ApimSubscriptionSummary {
   const p = raw?.properties || {};
   return {
     id: raw?.id,

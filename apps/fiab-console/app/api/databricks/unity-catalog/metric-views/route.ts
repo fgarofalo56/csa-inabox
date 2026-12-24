@@ -24,7 +24,6 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import { databricksConfigGate, listWarehouses } from '@/lib/azure/databricks-client';
 import { isGovCloud, cloudBoundaryLabel } from '@/lib/azure/cloud-endpoints';
 import {
@@ -34,6 +33,11 @@ import {
   MetricBuildError, type MetricViewSpec, type MetricDimension, type MetricMeasure,
   type MetricAggregation, METRIC_AGGREGATIONS,
 } from '@/lib/sql/metric-view-builders';
+import { withSession } from '@/lib/api/route-toolkit';
+import {
+  METRIC_VIEW_ITEM_TYPES,
+  createDatabricksObject, deleteDatabricksObject, denyDatabricksObject, denyDatabricksWork, mayChangeDatabricksObject,
+} from '@/lib/api/databricks-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -95,9 +99,7 @@ function errStatus(e: any): number {
   return e instanceof MetricBuildError ? 400 : (e?.status || 502);
 }
 
-export async function GET(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(async (req: NextRequest, { session }) => {
   const gate = resolveGate();
   if (gate) return NextResponse.json({ ok: false, gated: true, error: gate.error }, { status: 200 });
 
@@ -118,17 +120,20 @@ export async function GET(req: NextRequest) {
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e), code: e?.code }, { status: errStatus(e) });
   }
-}
+});
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withSession(async (req: NextRequest, { session }) => {
   const gate = resolveGate();
   if (gate) return NextResponse.json({ ok: false, gated: true, error: gate.error }, { status: 200 });
 
   let body: any;
   try { body = await req.json(); } catch { return NextResponse.json({ ok: false, error: 'invalid JSON body' }, { status: 400 }); }
   const action = String(body?.action || 'create');
+  const refused = await denyDatabricksWork(req, session, METRIC_VIEW_ITEM_TYPES); if (refused) return refused;
+  const view = ['catalog', 'schema', 'name'].map((k) => String(body?.[k] || '').trim());
+  if (action === 'drop' && view.every(Boolean)) {
+    const denied = await denyDatabricksObject(session, 'table', view.join('.')); if (denied) return denied;
+  }
 
   let warehouseId: string;
   try {
@@ -143,7 +148,7 @@ export async function POST(req: NextRequest) {
       const schema = String(body?.schema || '').trim();
       const name = String(body?.name || '').trim();
       if (!catalog || !schema || !name) return NextResponse.json({ ok: false, error: 'drop requires catalog, schema and name' }, { status: 400 });
-      const r = await dropUcMetricView(warehouseId, { catalog, schema, name });
+      const r = await deleteDatabricksObject('table', `${catalog}.${schema}.${name}`, () => dropUcMetricView(warehouseId, { catalog, schema, name }));
       return NextResponse.json({ ok: true, sql: r.sql, executionMs: r.executionMs, executedBy: session.claims.upn });
     }
 
@@ -166,9 +171,16 @@ export async function POST(req: NextRequest) {
     const name = String(raw?.name || '').trim();
     if (!catalog || !schema || !name) return NextResponse.json({ ok: false, error: 'params.catalog, params.schema and params.name are required' }, { status: 400 });
     const spec = parseSpec(raw?.spec ?? {});
-    const r = await createUcMetricView(warehouseId, { catalog, schema, name, orReplace: raw?.orReplace === true, spec }, body?.preview === true);
+    const full = `${catalog}.${schema}.${name}`;
+    const preview = body?.preview === true;
+    // An existing view is replaced only by those who may change it; for others the create fails on a name in use.
+    const orReplace = raw?.orReplace === true && (preview || (await mayChangeDatabricksObject(session, 'table', full)));
+    const run = () => createUcMetricView(warehouseId, { catalog, schema, name, orReplace, spec }, preview);
+    const made = preview ? { made: await run() } : await createDatabricksObject(req, session, 'table', full, run, { types: METRIC_VIEW_ITEM_TYPES, replaces: orReplace });
+    if ('denied' in made) return made.denied;
+    const r = made.made;
     return NextResponse.json({ ok: true, preview: body?.preview === true, sql: r.sql, executionMs: r.executionMs, executedBy: session.claims.upn });
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e), code: e?.code }, { status: errStatus(e) });
   }
-}
+});

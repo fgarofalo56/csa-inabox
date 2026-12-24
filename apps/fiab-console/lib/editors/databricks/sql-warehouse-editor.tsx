@@ -84,6 +84,7 @@ import {
 } from './uc-dialogs';
 import type { UcSecurable } from './uc-dialogs';
 import { stripTrailingSemicolons } from '@/lib/util/trim';
+import { refusalText } from '@/lib/util/admin-refusal';
 
 export function DatabricksSqlWarehouseEditor({ item, id }: { item: FabricItemType; id: string }) {
   const s = useStyles();
@@ -249,7 +250,7 @@ export function DatabricksSqlWarehouseEditor({ item, id }: { item: FabricItemTyp
         if (cancelled) return;
         if (typeof j.gov === 'boolean') setGov(j.gov);
         if (!j.ok) {
-          setWarehousesError(j.error || `HTTP ${r.status}`);
+          setWarehousesError(refusalText(j, r.status));
           return;
         }
         const list = (j.warehouses || []) as Warehouse[];
@@ -388,7 +389,7 @@ export function DatabricksSqlWarehouseEditor({ item, id }: { item: FabricItemTyp
       const r = await clientFetch(`/api/items/databricks-sql-warehouse/${id}/script-out?${params.toString()}`);
       const j = await r.json();
       if (j.ok && typeof j.script === 'string') { setSqlText(j.script); setResult(null); }
-      else setResult({ ok: false, error: j.error || `HTTP ${r.status}` });
+      else setResult({ ok: false, error: refusalText(j, r.status) });
     } catch (e: any) {
       setResult({ ok: false, error: e?.message || String(e) });
     }
@@ -485,7 +486,7 @@ export function DatabricksSqlWarehouseEditor({ item, id }: { item: FabricItemTyp
         }),
       });
       const j = await r.json();
-      if (!j.ok) { setEditError(j.error || `HTTP ${r.status}`); return; }
+      if (!j.ok) { setEditError(refusalText(j, r.status)); return; }
       setEditOpen(false);
       await refreshState();
     } catch (e: any) {
@@ -534,7 +535,7 @@ export function DatabricksSqlWarehouseEditor({ item, id }: { item: FabricItemTyp
         body: JSON.stringify(payload),
       });
       const j = await r.json();
-      if (!j.ok) { setCreateError(j.error || `HTTP ${r.status}`); return; }
+      if (!j.ok) { setCreateError(refusalText(j, r.status)); return; }
       const newId = j.id as string;
       setWarehouses((prev) => [
         ...prev,
@@ -567,7 +568,7 @@ export function DatabricksSqlWarehouseEditor({ item, id }: { item: FabricItemTyp
         if (j.code === 'warehouse_running') {
           setDeleteError(`${j.error} Stop it first, or use "Force delete".`);
         } else {
-          setDeleteError(j.error || `HTTP ${r.status}`);
+          setDeleteError(refusalText(j, r.status));
         }
         return;
       }
@@ -660,7 +661,7 @@ export function DatabricksSqlWarehouseEditor({ item, id }: { item: FabricItemTyp
       });
       if (!r.ok) {
         const j = await r.json().catch(() => ({}));
-        throw new Error(j.error || `HTTP ${r.status}`);
+        throw new Error(refusalText(j, r.status));
       }
       const blob = await r.blob();
       const url = URL.createObjectURL(blob);
@@ -756,7 +757,7 @@ export function DatabricksSqlWarehouseEditor({ item, id }: { item: FabricItemTyp
         `/api/items/databricks-sql-warehouse/${id}/query-profile?queryId=${encodeURIComponent(queryId)}`,
       );
       const j = await r.json();
-      if (!j.ok) throw new Error(j.error || `HTTP ${r.status}`);
+      if (!j.ok) throw new Error(refusalText(j, r.status));
       setProfileData(j as QueryProfile);
     } catch (e: any) { setProfileError(e?.message || String(e)); }
     finally { setProfileBusy(false); }
@@ -771,7 +772,7 @@ export function DatabricksSqlWarehouseEditor({ item, id }: { item: FabricItemTyp
       if (pageToken) params.set('pageToken', pageToken);
       const r = await clientFetch(`/api/items/databricks-sql-warehouse/${id}/query-history?${params.toString()}`);
       const j = await r.json();
-      if (!j.ok) throw new Error(j.error || `HTTP ${r.status}`);
+      if (!j.ok) throw new Error(refusalText(j, r.status));
       setQhEntries((prev) => append ? [...prev, ...(j.entries || [])] : (j.entries || []));
       setQhNext(j.nextPageToken || null);
     } catch (e: any) { setQhError(e?.message || String(e)); }
@@ -845,7 +846,7 @@ export function DatabricksSqlWarehouseEditor({ item, id }: { item: FabricItemTyp
         body: JSON.stringify({ warehouseId, sql: cleaned, catalog: ctasCatalog.trim(), schema: ctasSchema.trim(), tableName: ctasName.trim() }),
       });
       const j = await r.json();
-      if (!j.ok) { setCtasError(j.error || `HTTP ${r.status}`); return; }
+      if (!j.ok) { setCtasError(refusalText(j, r.status)); return; }
       setCtasOpen(false);
       setCtasReceipt(`Delta table created: ${j.table} (${j.executionMs}ms). Queryable in Unity Catalog.`);
       ucChanged();
@@ -874,7 +875,7 @@ export function DatabricksSqlWarehouseEditor({ item, id }: { item: FabricItemTyp
         body: JSON.stringify({ warehouseId, source: cloneSource.trim(), target: cloneTarget.trim(), cloneType: cloneKind, replace: cloneReplace }),
       });
       const j = await r.json();
-      if (!j.ok) { setCloneError(j.error || `HTTP ${r.status}`); return; }
+      if (!j.ok) { setCloneError(refusalText(j, r.status)); return; }
       setCloneOpen(false);
       setCloneReceipt(
         cloneKind === 'SHALLOW'
@@ -2197,4 +2198,3 @@ export function DatabricksSqlWarehouseEditor({ item, id }: { item: FabricItemTyp
 // ============================================================
 // Shared helpers
 // ============================================================
-

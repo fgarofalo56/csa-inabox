@@ -45,6 +45,7 @@ import {
   CheckmarkCircle24Filled, DismissCircle24Regular, Warning24Regular, Wrench16Regular,
   ShieldCheckmark24Regular, Link24Regular,
 } from '@fluentui/react-icons';
+import { refusalText } from '@/lib/util/admin-refusal';
 
 // ============================================================
 // Types (BFF payload shapes)
@@ -161,7 +162,7 @@ function useJson<T = any>() {
       const j = await r.json();
       if (!j.ok) {
         if (j.gated || j.code === 'not_configured') setGated(j.error || 'Not configured');
-        else setError(j.error || `HTTP ${r.status}`);
+        else setError(refusalText(j, r.status));
         setData(null);
         return null;
       }
@@ -194,7 +195,7 @@ export default function UnityCatalogPage() {
       try {
         const r = await clientFetch('/api/catalog/unity/capabilities');
         const j = await r.json();
-        if (j.ok) setCap(j); else setCapError(j.error || 'failed');
+        if (j.ok) setCap(j); else setCapError(j?.error ? refusalText(j) : 'failed');
       } catch (e: any) { setCapError(e?.message || String(e)); }
     })();
   }, []);
@@ -330,7 +331,7 @@ function ExplorePane({ oss, onGrant }: { oss: boolean; onGrant: (securable: stri
     try {
       const r = await clientFetch(url, init);
       const j = await r.json();
-      if (!j.ok) { setActionErr(j.error || `HTTP ${r.status}`); return; }
+      if (!j.ok) { setActionErr(refusalText(j, r.status)); return; }
       setActionOk(desc);
       after?.();
     } catch (e: any) { setActionErr(e?.message || String(e)); }
@@ -527,7 +528,7 @@ function CreateCatalogDialog({ oss, onCreated }: { oss: boolean; onCreated: () =
         body: JSON.stringify({ name: name.trim(), comment: comment.trim() || undefined, storage_root: storageRoot.trim() || undefined }),
       });
       const j = await r.json();
-      if (!j.ok) { setErr(j.error || `HTTP ${r.status}`); return; }
+      if (!j.ok) { setErr(refusalText(j, r.status)); return; }
       setOpen(false); setName(''); setComment(''); setStorageRoot('');
       onCreated();
     } catch (e: any) { setErr(e?.message || String(e)); }
@@ -574,7 +575,7 @@ function CreateSchemaDialog({ catalog, onCreated }: { catalog: string; onCreated
         body: JSON.stringify({ name: name.trim(), catalog_name: catalog, comment: comment.trim() || undefined }),
       });
       const j = await r.json();
-      if (!j.ok) { setErr(j.error || `HTTP ${r.status}`); return; }
+      if (!j.ok) { setErr(refusalText(j, r.status)); return; }
       setOpen(false); setName(''); setComment('');
       onCreated();
     } catch (e: any) { setErr(e?.message || String(e)); }
@@ -622,7 +623,7 @@ function CreateVolumeDialog({ catalog, schema, onCreated }: { catalog: string; s
         }),
       });
       const j = await r.json();
-      if (!j.ok) { setErr(j.error || `HTTP ${r.status}`); return; }
+      if (!j.ok) { setErr(refusalText(j, r.status)); return; }
       setOpen(false); setName(''); setStorage('');
       onCreated();
     } catch (e: any) { setErr(e?.message || String(e)); }
@@ -759,7 +760,7 @@ function GrantsPane({ oss }: { oss: boolean }) {
         // The directory-enumeration guard: honest 403 with its remediation,
         // not a bare "forbidden".
         else if (j.code === 'principal_probe_forbidden') setErr(`${j.reason} ${j.remediation}`);
-        else setErr(j.error || `HTTP ${r.status}`);
+        else setErr(refusalText(j, r.status));
         setGrants(null); return;
       }
       setGrants(j.grants || []);
@@ -791,7 +792,7 @@ function GrantsPane({ oss }: { oss: boolean }) {
         // A grant mutation is tenant-admin only (#2692). Render the honest gate
         // — the reason AND the exact remediation — not a bare "forbidden".
         if (j.code === 'admin_only') setErr(`${j.reason} ${j.remediation}`);
-        else setErr(j.error || `HTTP ${r.status}`);
+        else setErr(refusalText(j, r.status));
         return;
       }
       setGrants(j.grants || []);
@@ -984,7 +985,7 @@ function StoragePane({ oss }: { oss: boolean }) {
     try {
       const r = await clientFetch(url, { method: 'DELETE' });
       const j = await r.json();
-      if (!j.ok) { setActionErr(j.error || `HTTP ${r.status}`); return; }
+      if (!j.ok) { setActionErr(refusalText(j, r.status)); return; }
       loadAll();
     } catch (e: any) { setActionErr(e?.message || String(e)); }
   }
@@ -1086,7 +1087,7 @@ function CreateExternalLocationDialog({ credentials, onCreated }: { credentials:
         body: JSON.stringify({ name: name.trim(), url: url.trim(), credential_name: credential.trim(), read_only: readOnly, skip_validation: true }),
       });
       const j = await r.json();
-      if (!j.ok) { setErr(j.error || `HTTP ${r.status}`); return; }
+      if (!j.ok) { setErr(refusalText(j, r.status)); return; }
       setOpen(false); setName(''); setUrl(''); setCredential('');
       onCreated();
     } catch (e: any) { setErr(e?.message || String(e)); }
@@ -1148,7 +1149,7 @@ function CreateStorageCredentialDialog({ oss, onCreated }: { oss: boolean; onCre
         }),
       });
       const j = await r.json();
-      if (!j.ok) { setErr(j.error || `HTTP ${r.status}`); return; }
+      if (!j.ok) { setErr(refusalText(j, r.status)); return; }
       setOpen(false); setName(''); setConnector(''); setMi(''); setComment('');
       onCreated();
     } catch (e: any) { setErr(e?.message || String(e)); }

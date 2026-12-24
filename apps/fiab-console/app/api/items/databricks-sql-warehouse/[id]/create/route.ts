@@ -88,6 +88,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { withSession } from '@/lib/api/route-toolkit';
+import { denyIfNoDlzAccess } from '@/lib/auth/dlz-gate';
 import { guardSynapseItemRequest, UNSAVED_ITEM_ID } from '../../../_lib/synapse-item-scope';
 import { createWarehouse, databricksConfigGate, type WarehouseCreateSpec } from '@/lib/azure/databricks-client';
 import { createDedicatedSqlPool } from '@/lib/azure/synapse-dev-client';
@@ -158,6 +159,9 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { param
 
   // --- Gov boundary: Azure-native Synapse Dedicated SQL pool ---------------
   if (isGovCloud()) {
+    // The pool belongs to the shared Synapse workspace.
+    const denied = await denyIfNoDlzAccess(guard.ctx.session, 'scaling');
+    if (denied) return denied;
     const govSku = typeof body?.gov_sku === 'string' ? body.gov_sku.trim() : '';
     if (!/^DW\d+c$/i.test(govSku)) {
       return NextResponse.json(

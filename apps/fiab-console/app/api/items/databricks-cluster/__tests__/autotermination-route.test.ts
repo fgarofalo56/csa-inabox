@@ -16,6 +16,8 @@ const h = vi.hoisted(() => ({
 vi.mock('@/lib/auth/session', () => ({
   getSession: () => ({ claims: { oid: 'o' }, exp: Date.now() / 1000 + 3600 } as any),
 }));
+// The Scale role: these cases are about the request.
+vi.mock('@/lib/auth/dlz-gate', () => ({ denyIfNoDlzAccess: vi.fn(async () => null) }));
 vi.mock('@/lib/spark/config-presets', () => ({ databricksClusterLogConf: () => undefined }));
 vi.mock('@/lib/azure/databricks-client', () => ({
   listClusters: async () => [],

@@ -18,6 +18,7 @@ import {
   databricksConfigGate, listJobs, createJob, deleteJob, runJob,
 } from '@/lib/azure/databricks-client';
 import { withSession } from '@/lib/api/route-toolkit';
+import { createDatabricksObject, deleteDatabricksObject, denyDatabricksObject } from '@/lib/api/databricks-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -56,6 +57,7 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
   if (body?.action === 'run') {
     const jobId = Number(body?.jobId);
     if (!Number.isFinite(jobId)) return NextResponse.json({ ok: false, error: 'jobId is required' }, { status: 400 });
+    const denied = await denyDatabricksObject(session, 'job', String(jobId)); if (denied) return denied;
     try {
       const run = await runJob(jobId);
       return NextResponse.json({ ok: true, run });
@@ -71,23 +73,25 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
     // Create an empty single-task notebook job placeholder. The full task graph
     // is authored in the Databricks Job editor; this just registers the job so
     // it shows in the navigator and can be opened/edited.
-    const created = await createJob({
+    const r = await createDatabricksObject(req, session, 'job', (j) => String(j.job_id), () => createJob({
       name,
       max_concurrent_runs: 1,
       tasks: [],
-    });
-    return NextResponse.json({ ok: true, job: { job_id: created.job_id, name } });
+    }));
+    if ('denied' in r) return r.denied;
+    return NextResponse.json({ ok: true, job: { job_id: r.made.job_id, name } });
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
 });
 
-export const DELETE = withSession(async (req: NextRequest) => {
+export const DELETE = withSession(async (req: NextRequest, { session }) => {
   const g = gate(); if (g) return g;
   const jobId = Number(req.nextUrl.searchParams.get('jobId'));
   if (!Number.isFinite(jobId)) return NextResponse.json({ ok: false, error: 'jobId query param is required' }, { status: 400 });
+  const denied = await denyDatabricksObject(session, 'job', String(jobId)); if (denied) return denied;
   try {
-    await deleteJob(jobId);
+    await deleteDatabricksObject('job', String(jobId), () => deleteJob(jobId));
     return NextResponse.json({ ok: true });
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });

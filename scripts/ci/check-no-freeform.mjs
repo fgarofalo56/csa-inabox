@@ -2018,6 +2018,11 @@ export const TOUCH_EXEMPT = new Map([
     'apps/fiab-console/lib/editors/synapse-spark-editor.tsx',
     'sends the open item with each request; the four abfss:// file fields need the lake picker and are unchanged here',
   ],
+  // job-editor.tsx: touched only to show the reason of a refusal.
+  [
+    'apps/fiab-console/lib/editors/databricks/job-editor.tsx',
+    'shows the reason when a request is refused; the Python file and file-arrival fields are unchanged here',
+  ],
   // connect-source-dialog.tsx: touched only to show the reason of a refusal.
   [
     'apps/fiab-console/lib/components/realtime-hub/connect-source-dialog.tsx',

@@ -27,6 +27,7 @@ import {
 import { Flash20Regular, Fire20Regular, People20Regular, CloudSync20Regular } from '@fluentui/react-icons';
 import { Section } from '@/lib/components/ui/section';
 import { LearnPopover } from '@/lib/components/ui/learn-popover';
+import { refusalText } from '@/lib/util/admin-refusal';
 
 interface StoreStatus {
   mode: 'cosmos' | 'memory';
@@ -114,7 +115,7 @@ export function SparkPoolCard() {
       .then((r) => r.json())
       .then((j: any) => {
         if (j?.ok && j.status) setStatus(j.status as PoolStatus);
-        else if (j?.error) setErr(j.error);
+        else if (j?.error) setErr(refusalText(j));
       })
       .catch((e) => setErr(String(e)))
       .finally(() => setLoading(false));
@@ -139,7 +140,7 @@ export function SparkPoolCard() {
             return;
           }
           if (j?.ok && j.status) setStatus(j.status as PoolStatus);
-          else if (j?.error) setErr(j.error);
+          else if (j?.error) setErr(refusalText(j));
         })
         .catch((e) => setErr(String(e)))
         .finally(() => setBusy(false));
@@ -162,9 +163,9 @@ export function SparkPoolCard() {
           if (j.status) setStatus(j.status as PoolStatus);
           setNote('Warm-up requested — sessions are cold-starting toward the target on the real backend.');
         } else if (j?.data?.configured === false) {
-          setErr(j.error || 'Spark backend not configured.');
+          setErr(j?.error ? refusalText(j) : 'Spark backend not configured.');
         } else if (j?.error) {
-          setErr(j.error);
+          setErr(refusalText(j));
         }
       })
       .catch((e) => setErr(String(e)))

@@ -46,7 +46,9 @@ import { apiError, apiOk, apiServerError } from '@/lib/api/respond';
 import { isValidInternalToken, INTERNAL_TOKEN_HEADER } from '@/lib/auth/internal-token';
 import { runtimeFlag } from '@/lib/admin/runtime-flags';
 import { dispatchAlert, type AlertSeverity } from '@/lib/azure/alert-dispatch';
+import { storedUserSession } from '@/lib/auth/pipeline-access';
 import type { SessionPayload } from '@/lib/auth/session';
+import { resolveTenantPartition } from '@/lib/setup/tenant-topology';
 import { getAssetRegistry, invalidateAssetRegistry, type RegisteredAsset } from '@/lib/assets/asset-registry';
 import { observeAssetSignals } from '@/lib/assets/asset-signals';
 import {
@@ -77,11 +79,13 @@ function authed(req: NextRequest): boolean {
  * outside a user request, so it reconstructs the owner principal from the
  * sidecar's partition key — the same shape /api/internal/copilot/tools uses so
  * every downstream ownership check (loadOwnedItem, listThreadEdges) still runs
- * for real. A tenant with no asset policy is never touched.
+ * for real. A tenant with no asset policy is never touched. The partition key is
+ * the owner's oid; the Entra tenant is the deployment's.
  */
-function tenantSession(tenantId: string): SessionPayload {
+async function tenantSession(tenantId: string): Promise<SessionPayload> {
+  const owner = await storedUserSession(tenantId, resolveTenantPartition());
   return {
-    claims: { oid: tenantId, upn: tenantId, name: 'asset-reconciler' },
+    claims: { ...owner.claims, upn: tenantId, name: 'asset-reconciler' },
     exp: Math.floor(Date.now() / 1000) + 300,
   };
 }
@@ -153,7 +157,7 @@ export async function POST(req: NextRequest) {
         tenantId, assets: 0, observed: 0, changed: 0, dispatched: 0, deferred: 0,
         alerted: 0, failures: 0, notes: [],
       };
-      const session = tenantSession(tenantId);
+      const session = await tenantSession(tenantId);
 
       let snapshot;
       try {

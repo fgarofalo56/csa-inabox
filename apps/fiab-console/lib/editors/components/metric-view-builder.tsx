@@ -29,6 +29,7 @@ import {
 } from '@fluentui/react-components';
 import { Add20Regular, Delete20Regular, Play20Regular, Eye20Regular, Save20Regular, DatabaseArrowUp20Regular } from '@fluentui/react-icons';
 import { METRIC_AGGREGATIONS, type MetricAggregation } from '@/lib/sql/metric-view-builders';
+import { refusalText } from '@/lib/util/admin-refusal';
 
 const useStyles = makeStyles({
   col: { display: 'flex', flexDirection: 'column', rowGap: tokens.spacingVerticalM },
@@ -104,7 +105,7 @@ export function MetricViewBuilder({ defaultSource, tableRef }: MetricViewBuilder
         body: JSON.stringify({ action: 'compile', spec: buildSpec(), tableRef }),
       });
       const j = await r.json();
-      if (!j.ok) { setErr(j.error || `HTTP ${r.status}`); return; }
+      if (!j.ok) { setErr(refusalText(j, r.status)); return; }
       setSql(j.select); setDax(j.dax || null);
     } catch (e: any) { setErr(e?.message || String(e)); }
     finally { setBusy(null); }
@@ -119,7 +120,7 @@ export function MetricViewBuilder({ defaultSource, tableRef }: MetricViewBuilder
       });
       const j = await r.json();
       if (j.gated) { setGate(j.error); setSql(j.sql || null); return; }
-      if (!j.ok) { setErr(j.error || `HTTP ${r.status}`); return; }
+      if (!j.ok) { setErr(refusalText(j, r.status)); return; }
       setSql(j.sql); setResult({ columns: j.columns || [], rows: j.rows || [] });
       setOkMsg(`Executed against Synapse — ${j.rowCount} row(s) in ${j.executionMs} ms.`);
     } catch (e: any) { setErr(e?.message || String(e)); }
@@ -136,7 +137,7 @@ export function MetricViewBuilder({ defaultSource, tableRef }: MetricViewBuilder
       });
       const j = await r.json();
       if (j.gated) { setGate(j.error); return; }
-      if (!j.ok) { setErr(j.error || `HTTP ${r.status}`); return; }
+      if (!j.ok) { setErr(refusalText(j, r.status)); return; }
       setSql(j.sql);
     } catch (e: any) { setErr(e?.message || String(e)); }
     finally { setBusy(null); }
@@ -151,7 +152,7 @@ export function MetricViewBuilder({ defaultSource, tableRef }: MetricViewBuilder
       });
       const j = await r.json();
       if (j.gated) { setGate(j.error); return; }
-      if (!j.ok) { setErr(j.error || `HTTP ${r.status}`); return; }
+      if (!j.ok) { setErr(refusalText(j, r.status)); return; }
       setSql(j.sql);
       setOkMsg(`Metric view ${catalog}.${schema}.${viewName} created (${j.executionMs} ms).`);
     } catch (e: any) { setErr(e?.message || String(e)); }
@@ -171,7 +172,7 @@ export function MetricViewBuilder({ defaultSource, tableRef }: MetricViewBuilder
       });
       const j = await r.json();
       if (j.gated) { setGate(j.error); return; }
-      if (!j.ok) { setErr(j.error || `HTTP ${r.status}`); return; }
+      if (!j.ok) { setErr(refusalText(j, r.status)); return; }
       setSql(j.sql); setResult({ columns: j.columns || [], rows: j.rows || [] });
       setOkMsg(`Queried metric view — ${j.rowCount} row(s) in ${j.executionMs} ms.`);
     } catch (e: any) { setErr(e?.message || String(e)); }

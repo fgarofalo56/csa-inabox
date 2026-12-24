@@ -8,7 +8,8 @@ import { NextRequest } from 'next/server';
 import { EstatePausedError } from '@/lib/estate/estate-wake-guard';
 
 const MSG = 'The estate is PAUSED (paused by op, 2026-12-14); resume it at Admin > Scale by SKU > Estate power.';
-vi.mock('@/lib/auth/session', () => ({
+vi.stubEnv('LOOM_TENANT_ADMIN_OID', 'oid-test');
+vi.mock('@/lib/auth/session', async (orig) => ({ ...(await orig<object>()),
   getSession: vi.fn(() => ({ claims: { oid: 'oid-test', upn: 'u@t.com' }, exp: Date.now() / 1000 + 3600 })),
 }));
 vi.mock('@/lib/azure/databricks-client', () => ({

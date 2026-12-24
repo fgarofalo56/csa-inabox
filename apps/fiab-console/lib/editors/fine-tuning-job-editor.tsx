@@ -220,10 +220,7 @@ function FineTuningBody({ item, id }: { item: FabricItemType; id: string }) {
     if (!deployName.trim()) return;
     setSafetyBusy(true); setDeployMsg(null);
     try {
-      const res = await fetch(`${apiBase}/safety-eval`, {
-        method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ deploymentName: deployName.trim() }),
-      });
+      const res = await fetch(`${apiBase}/safety-eval`, { method: 'POST' });
       const j = await res.json();
       if (!j.ok) { setDeployMsg({ intent: 'error', text: j.error || `HTTP ${res.status}` }); return; }
       setSafety({ ...j.decision, ranAt: j.ranAt });

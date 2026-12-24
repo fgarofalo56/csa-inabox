@@ -2,14 +2,15 @@
  * GET  /api/admin/scaling/apim — current APIM service SKU + capacity.
  * POST /api/admin/scaling/apim — { sku, capacity? }
  *
+ * Tenant admins only: the service is shared by every published API.
  * Real ARM PATCH against Microsoft.ApiManagement/service/{name}.
  *
  * Note: SKU transitions Developer → Premium are blocked by Azure;
  * the BFF surfaces the precise APIM error verbatim when that happens.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
-import { denyIfNoDlzAccess } from '@/lib/auth/dlz-gate';
+import { withTenantAdmin } from '@/lib/api/route-toolkit';
+import { GATEWAY_ADMIN_ONLY } from '@/lib/api/apim-access';
 import { getApimService, updateApimSku, ApimError } from '@/lib/azure/apim-client';
 
 export const runtime = 'nodejs';
@@ -21,11 +22,7 @@ const VALID_SKUS = new Set([
   'Consumption',
 ]);
 
-export async function GET(_req: NextRequest) {
-  const s = getSession();
-  if (!s) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const denied = await denyIfNoDlzAccess(s, 'scaling');
-  if (denied) return denied;
+export const GET = withTenantAdmin(async () => {
   if (!process.env.LOOM_APIM_NAME) {
     return NextResponse.json({
       ok: false, error: 'APIM service not configured',
@@ -39,13 +36,9 @@ export async function GET(_req: NextRequest) {
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: e?.status || 502 });
   }
-}
+}, GATEWAY_ADMIN_ONLY);
 
-export async function POST(req: NextRequest) {
-  const s = getSession();
-  if (!s) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const denied = await denyIfNoDlzAccess(s, 'scaling');
-  if (denied) return denied;
+export const POST = withTenantAdmin(async (req: NextRequest) => {
   const body = await req.json().catch(() => ({})) as { sku?: string; capacity?: number };
   if (!body?.sku) return NextResponse.json({ ok: false, error: 'sku required' }, { status: 400 });
   if (!VALID_SKUS.has(body.sku)) {
@@ -73,4 +66,4 @@ export async function POST(req: NextRequest) {
     }
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
-}
+}, GATEWAY_ADMIN_ONLY);

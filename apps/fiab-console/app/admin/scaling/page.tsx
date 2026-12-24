@@ -17,6 +17,7 @@ import { LoomDataTable, type LoomColumn } from '@/lib/components/ui/loom-data-ta
 import { SectionExplainer, LearnPopover } from '@/lib/components/ui/learn-popover';
 import { EstatePowerPanel } from '@/lib/components/admin-scaling/estate-power-panel';
 import { jsonGet } from '@/lib/components/admin-scaling/json-get';
+import { refusalText } from '@/lib/util/admin-refusal';
 
 /**
  * /admin/scaling — Scale-by-SKU dropdowns for every scalable Loom backing
@@ -206,7 +207,7 @@ const useStyles = makeStyles({
 async function jsonPost(url: string, body: unknown): Promise<any> {
   const r = await clientFetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
   const j = await r.json().catch(() => ({}));
-  if (!r.ok || j?.ok === false) throw new Error(j?.error || `${r.status}`);
+  if (!r.ok || j?.ok === false) throw new Error(refusalText(j, r.status));
   return j;
 }
 

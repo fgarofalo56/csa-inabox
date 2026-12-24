@@ -30,6 +30,8 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 vi.mock('@/lib/auth/session', () => ({ getSession: vi.fn() }));
+// The Scale role: these cases are about the item and the request.
+vi.mock('@/lib/auth/dlz-gate', () => ({ denyIfNoDlzAccess: vi.fn(async () => null) }));
 vi.mock('@/lib/auth/workspace-guard', () => ({ authorizeItemWorkspace: vi.fn(async () => null) }));
 
 /**

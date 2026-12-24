@@ -13,11 +13,12 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import {
   databricksConfigGate,
   listRegisteredModels, createRegisteredModel, deleteRegisteredModel,
 } from '@/lib/azure/databricks-client';
+import { withSession } from '@/lib/api/route-toolkit';
+import { createDatabricksObject, deleteDatabricksObject, denyDatabricksObject } from '@/lib/api/databricks-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -33,9 +34,7 @@ function gate() {
   return null;
 }
 
-export async function GET() {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(async (_req, { session }) => {
   const g = gate(); if (g) return g;
   try {
     const models = await listRegisteredModels();
@@ -43,34 +42,32 @@ export async function GET() {
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: e?.status || 502 });
   }
-}
+});
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withSession(async (req: NextRequest, { session }) => {
   const g = gate(); if (g) return g;
   let body: any;
   try { body = await req.json(); } catch { return NextResponse.json({ ok: false, error: 'invalid JSON body' }, { status: 400 }); }
   const name = String(body?.name || '').trim();
   if (!name) return NextResponse.json({ ok: false, error: 'name is required (workspace name or catalog.schema.model for UC)' }, { status: 400 });
   try {
-    const model = await createRegisteredModel(name);
-    return NextResponse.json({ ok: true, model });
+    const r = await createDatabricksObject(req, session, 'model', name, () => createRegisteredModel(name));
+    if ('denied' in r) return r.denied;
+    return NextResponse.json({ ok: true, model: r.made });
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: e?.status || 502 });
   }
-}
+});
 
-export async function DELETE(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const DELETE = withSession(async (req: NextRequest, { session }) => {
   const g = gate(); if (g) return g;
   const name = req.nextUrl.searchParams.get('name')?.trim();
   if (!name) return NextResponse.json({ ok: false, error: 'name is required' }, { status: 400 });
+  const denied = await denyDatabricksObject(session, 'model', name); if (denied) return denied;
   try {
-    await deleteRegisteredModel(name);
+    await deleteDatabricksObject('model', name, () => deleteRegisteredModel(name));
     return NextResponse.json({ ok: true });
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: e?.status || 502 });
   }
-}
+});

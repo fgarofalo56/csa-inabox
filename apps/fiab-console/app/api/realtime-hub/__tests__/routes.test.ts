@@ -13,6 +13,8 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 vi.mock('@/lib/auth/session', () => ({ getSession: vi.fn() }));
+// The item store. Records are tested in lib/api/__tests__/shared-service-access.test.ts.
+vi.mock('@/lib/azure/created-objects', async (orig) => ({ ...(await orig<object>()), forgetObject: async () => {} }));
 
 // #5614: the preview resolves its database from the caller's authorized KQL item.
 // The REAL guard + scoping are covered in items/_lib/__tests__/adx-db-from-item-5614c.test.ts.

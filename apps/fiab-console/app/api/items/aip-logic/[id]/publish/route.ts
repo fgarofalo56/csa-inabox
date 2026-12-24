@@ -19,7 +19,10 @@
  * Synapse) — no Fabric / Power BI.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { withSession } from '@/lib/api/route-toolkit';
+import { externalOrigin } from '@/lib/auth/auth-breaker';
+import { publishItemApi } from '@/lib/api/apim-access';
+import { NameInUseError } from '@/lib/azure/created-objects';
 import { loadOwnedItem, updateOwnedItem } from '../../../_lib/item-crud';
 import { importApiFromOpenApi, apimConfigGate, getServiceInfo, ApimError } from '@/lib/azure/apim-client';
 import { recordThreadEdge } from '@/lib/thread/thread-edges';
@@ -34,10 +37,8 @@ export const dynamic = 'force-dynamic';
 export const maxDuration = 120;
 const ITEM_TYPE = 'aip-logic';
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const s = getSession();
-  if (!s) return apiError('unauthenticated', 401, { code: 'unauthenticated' });
-  const { id } = await ctx.params;
+export const POST = withSession<{ id: string }>(async (req: NextRequest, { session: s, params }) => {
+  const { id } = params;
   if (!id || id === 'new') return apiError('save the function before publishing', 400, { code: 'no_id' });
   const body = await req.json().catch(() => ({} as { serviceUrl?: string; path?: string }));
 
@@ -94,10 +95,10 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   }
 
   // ── Real APIM import ──
-  const apiPath = slugifyApi(String(body?.path || item.displayName || 'spindle')) + '-spindle';
+  const wantedId = slugifyApi(String(body?.path || item.displayName || 'spindle')) + '-spindle';
   const displayName = `${item.displayName || 'Spindle logic'} (Spindle REST)`;
   // Backend origin: the console's own invoke route runs the REAL block graph.
-  const origin = req.nextUrl.origin;
+  const origin = externalOrigin(req.headers);
   const serviceUrl = String(body?.serviceUrl || state.publishServiceUrl || '').trim() || `${origin}/api/items/${ITEM_TYPE}/${encodeURIComponent(id)}`;
   const openApi = buildLogicOpenApi({
     displayName,
@@ -107,9 +108,13 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   });
 
   try {
-    const api = await importApiFromOpenApi({
-      apiId: apiPath, displayName, path: apiPath,
-      format: 'openapi+json', value: JSON.stringify(openApi), serviceUrl,
+    let apiPath = wantedId;
+    const api = await publishItemApi(s, item, wantedId, state.publishedApiId, (apiId) => {
+      apiPath = apiId;
+      return importApiFromOpenApi({
+        apiId, displayName, path: apiId,
+        format: 'openapi+json', value: JSON.stringify(openApi), serviceUrl,
+      });
     });
     const svc = await getServiceInfo().catch(() => null);
     const gatewayUrl = svc?.gatewayUrl?.replace(/\/+$/, '');
@@ -139,10 +144,11 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       callableUrl, curl, eval: lastEval,
     });
   } catch (e: unknown) {
+    if (e instanceof NameInUseError) return apiError(e.message, e.status, { code: e.code });
     const status = e instanceof ApimError ? (e.status || 502) : 502;
     return apiError(`APIM publish failed: ${e instanceof Error ? e.message : String(e)}`, status, { code: 'publish_failed' });
   }
-}
+});
 
 /** A representative inputs object for the generated curl (typed defaults). */
 function sampleInputs(state: Record<string, unknown>): Record<string, unknown> {

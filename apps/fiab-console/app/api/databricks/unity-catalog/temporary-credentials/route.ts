@@ -20,12 +20,13 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import { databricksConfigGate } from '@/lib/azure/databricks-client';
 import { isOssUc } from '@/lib/azure/uc-backend';
 import {
   primaryWorkspaceHost, vendTableCredentials, vendVolumeCredentials, vendPathCredentials,
 } from '@/lib/azure/unity-catalog-client';
+import { withTenantAdmin } from '@/lib/api/route-toolkit';
+import { STORAGE_TOKENS_ADMIN_ONLY } from '@/lib/api/databricks-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -34,9 +35,7 @@ const TABLE_OPS = new Set(['READ', 'READ_WRITE']);
 const VOLUME_OPS = new Set(['READ_VOLUME', 'WRITE_VOLUME']);
 const PATH_OPS = new Set(['PATH_READ', 'PATH_READ_WRITE', 'PATH_CREATE_TABLE']);
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withTenantAdmin(async (req: NextRequest) => {
   if (!isOssUc()) {
     const g = databricksConfigGate();
     if (g) {
@@ -82,4 +81,4 @@ export async function POST(req: NextRequest) {
       : ' If external data access is disabled, enable "External data access" on the Unity Catalog metastore (Databricks account console).';
     return NextResponse.json({ ok: false, error: msg + hint }, { status: e?.status || 502 });
   }
-}
+}, STORAGE_TOKENS_ADMIN_ONLY);

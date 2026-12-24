@@ -27,6 +27,7 @@
  */
 
 import { clientFetch } from '@/lib/client-fetch';
+import { refusalText } from '@/lib/util/admin-refusal';
 import {
   Drawer, DrawerHeader, DrawerHeaderTitle, DrawerBody,
   Button, Dropdown, Option, Input, Textarea, Field, Caption1, Badge, Spinner,
@@ -171,6 +172,7 @@ export function SynapseSparkEditor({ name, onClose }: SynapseSparkEditorProps) {
     try {
       const body = await fetch(`${base}/run`).then(readJson);
       if (body.ok) setRuns(body.runs || []);
+      else setSubmitMsg(body?.error ? refusalText(body) : 'Loom could not read the runs.');
     } catch { /* leave runs as-is */ }
     finally { setRunsLoading(false); }
   }, [base]);

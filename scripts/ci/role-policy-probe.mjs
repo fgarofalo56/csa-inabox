@@ -671,6 +671,7 @@ export const RESOURCE_UNMEASURED = [
  * Service Bus, API Management, Synapse), or run one, one route file each.
  */
 export const SHARED_ROUTES = [
+  'admin/scaling/apim',
   'apim/apis',
   'apim/backends',
   'apim/developer-portal',
@@ -682,6 +683,9 @@ export const SHARED_ROUTES = [
   'apim/subscriptions/[sid]/keys',
   'azure/servicebus-entities',
   'business-events/publish',
+  'business-events/topics',
+  'business-events/types',
+  'copilot/code-interpret',
   'dab/[id]/publish',
   'deployment-pipelines/arm/[name]/operations',
   'eventhubs/authrules',
@@ -695,6 +699,7 @@ export const SHARED_ROUTES = [
   'eventhubs/network',
   'eventhubs/private-endpoints',
   'eventhubs/schemagroups',
+  'items/aip-logic/[id]/publish',
   'items/apim-api',
   'items/apim-api/[id]',
   'items/apim-api/[id]/operations',
@@ -715,6 +720,8 @@ export const SHARED_ROUTES = [
   'items/eventstream/[id]/sql-operator',
   'items/graphql-api/[id]/query',
   'items/kql-database/[id]/data-connections',
+  'items/loom-app-runtime/[id]/publish-api',
+  'items/ontology-sdk/[id]/publish',
   'items/service-bus-namespace',
   'items/service-bus-namespace/data-explorer',
   'items/synapse-dedicated-sql-pool/[id]/query',
@@ -733,6 +740,7 @@ export const SHARED_ROUTES = [
   'marketplace/subscriptions/[sid]/keys',
   'marketplace/subscriptions/[sid]/keys/regenerate',
   'realtime-hub/http-source',
+  'spark/session-pool',
   'synapse/dataflows',
   'synapse/datasets',
   'synapse/integration-runtimes',
@@ -763,6 +771,7 @@ const KEYS_OF_RANDOM = 'asks for the keys of an object with a random name, which
 /** One request per shared-service handler that can be asked safely. */
 export const SHARED_REQUESTS = [
   // API Management
+  empty('admin/scaling/apim'),
   empty('apim/backends'),
   noBody('apim/backends', 'DELETE'),
   empty('apim/service', 'PATCH'),
@@ -783,9 +792,13 @@ export const SHARED_REQUESTS = [
   empty('items/apim-product/[id]', 'PUT'),
   gated(noBody('marketplace/subscriptions/[sid]/keys', 'POST', KEYS_OF_RANDOM)),
   stored('POST', 'dab/[id]/publish'),
+  stored('POST', 'items/aip-logic/[id]/publish'),
+  stored('POST', 'items/loom-app-runtime/[id]/publish-api'),
+  stored('POST', 'items/ontology-sdk/[id]/publish'),
   stored('POST', 'items/graphql-api/[id]/query', { body: { query: '{ __typename }' } }),
 
-  // Event Hubs and Service Bus
+  // Business events, Event Hubs and Service Bus
+  ...['business-events/topics', 'business-events/types'].flatMap((r) => [empty(r), noBody(r, 'DELETE')]),
   ask('azure/servicebus-entities', 'GET', 'names a namespace in a subscription that does not exist', {
     query: {
       namespaceId: `/subscriptions/00000000-0000-4000-8000-000000000000/resourceGroups/${RANDOM}`
@@ -839,6 +852,7 @@ export const SHARED_REQUESTS = [
   underscored(gated(ask('synapse/integration-runtimes', 'POST', KEYS_OF_RANDOM, { body: { name: RANDOM, action: 'authKeys' } }))),
   underscored(gated(empty('synapse/kqlscripts/[name]/run', 'POST', NO_SCRIPT))),
   underscored(gated(empty('synapse/sparkjobdefinitions/[name]/run', 'POST', NO_SCRIPT))),
+  underscored(gated(noBody('synapse/sparkjobdefinitions/[name]/run', 'GET', 'the name is random, so there is no definition with runs to list'))),
   fromItem('linked-service', empty('synapse/linkedservices/test')),
   fromItem('notebook', empty('synapse/notebooks/[name]/run-cell')),
   fromItem('synapse-spark-pool', empty('items/synapse-spark-pool/[id]/submit')),
@@ -870,9 +884,14 @@ export const SHARED_UNMEASURED = [
     'items/apim-product', 'items/apim-product/[id]', 'items/apim-product/[id]/apis',
     'items/event-hubs-namespace', 'items/eventstream/[id]/business-events', 'items/synapse-dedicated-sql-pool/[id]/state',
     'synapse/dataflows', 'synapse/datasets', 'synapse/integration-runtimes', 'synapse/kqlscripts', 'synapse/kqlscripts/[name]',
-    'synapse/linkedservices', 'synapse/notebooks/[name]/run-cell', 'synapse/pipelines', 'synapse/sparkjobdefinitions',
-    'synapse/sparkjobdefinitions/[name]', 'synapse/sparkjobdefinitions/[name]/run', 'synapse/sqlscripts', 'synapse/triggers',
+    'synapse/linkedservices', 'synapse/pipelines', 'synapse/sparkjobdefinitions',
+    'synapse/sparkjobdefinitions/[name]', 'synapse/sqlscripts', 'synapse/triggers',
+    'business-events/topics', 'business-events/types', 'spark/session-pool',
   ].map((r) => gap(r, 'GET', SIGNED_IN)),
+  gap('admin/scaling/apim', 'GET', 'without the check it would read the real service'),
+  gap('synapse/notebooks/[name]/run-cell', 'GET', `reads a Spark session its caller started; ${OTHER_RULE}`),
+  gap('copilot/code-interpret', 'POST', 'without the check it would run the code it is given'),
+  gap('spark/session-pool', 'POST', 'without the check it would start a Spark session'),
   gap('items/service-bus-namespace', 'GET', 'its one admin-only read takes no name, so without the check it would list real policies'),
   gap('eventhubs/hubs', 'GET', OWN_LIST),
   gap('marketplace/subscriptions', 'GET', OWN_LIST),

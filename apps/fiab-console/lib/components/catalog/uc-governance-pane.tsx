@@ -35,6 +35,7 @@ import type { AttributeDef, AttributeGroup } from '@/lib/types/attribute-groups'
 import type {
   EndorsementRung, UcGovernanceOverlay, UcGovernedTagDef,
 } from '@/lib/governance/uc-overlay/model';
+import { refusalText } from '@/lib/util/admin-refusal';
 
 const RUNGS: { value: EndorsementRung; label: string; hint: string }[] = [
   { value: 'none', label: 'Not endorsed', hint: 'No endorsement signal at the point of discovery.' },
@@ -130,7 +131,7 @@ function VocabularyEditor({ vocabulary, onSaved }: {
         body: JSON.stringify({ tags: next }),
       });
       const j = await r.json();
-      if (!j.ok) { setErr(j.error || `HTTP ${r.status}`); return; }
+      if (!j.ok) { setErr(refusalText(j, r.status)); return; }
       setKey(''); setValues('');
       onSaved();
     } catch (e: unknown) {
@@ -346,7 +347,7 @@ export function UcGovernancePane({ oss }: { oss: boolean }) {
   const loadJson = useCallback(async (url: string): Promise<any | null> => {
     const r = await clientFetch(url);
     const j = await r.json();
-    if (!j.ok) { setPickerError(j.error || `HTTP ${r.status}`); return null; }
+    if (!j.ok) { setPickerError(refusalText(j, r.status)); return null; }
     setPickerError(null);
     return j;
   }, []);
@@ -396,7 +397,7 @@ export function UcGovernancePane({ oss }: { oss: boolean }) {
         `/api/catalog/unity/governance?fullName=${encodeURIComponent(fullName)}&securableType=${securableType}`,
       );
       const j = (await r.json()) as GovernancePayload;
-      if (!j.ok) { setError(j.error || `HTTP ${r.status}`); setPayload(null); return; }
+      if (!j.ok) { setError(refusalText(j, r.status)); setPayload(null); return; }
       setPayload(j);
       setAttrDraft({ ...(j.overlay?.attributes || {}) });
       setNote(j.overlay?.certification?.note || '');
@@ -419,7 +420,7 @@ export function UcGovernancePane({ oss }: { oss: boolean }) {
         body: JSON.stringify({ fullName, securableType, ...body }),
       });
       const j = await r.json();
-      if (!j.ok) { setError(j.error || `HTTP ${r.status}`); return false; }
+      if (!j.ok) { setError(refusalText(j, r.status)); return false; }
       if (j.purview) setPurview(j.purview as PurviewResult);
       await reload();
       return true;

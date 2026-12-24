@@ -28,6 +28,10 @@ import {
 } from '@/lib/azure/unity-catalog-client';
 import { toSafeStringMap } from '@/lib/security/safe-object';
 import { withSession } from '@/lib/api/route-toolkit';
+import { requireTenantAdmin } from '@/lib/auth/feature-gate';
+import {
+  FORCE_DELETE_ADMIN_ONLY, OWNER_AND_NAME_ADMIN_ONLY, OWN_STORAGE_ADMIN_ONLY, createDatabricksObject, deleteDatabricksObject, denyDatabricksObject,
+} from '@/lib/api/databricks-access';
 
 // Coerce a free-form object into a Record<string,string> (drops empty keys).
 // NULL-PROTOTYPE record via the audited `toSafeStringMap` — see the sibling in
@@ -76,21 +80,24 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
   if (!name || !catalog_name) {
     return NextResponse.json({ ok: false, error: 'name and catalog_name are required' }, { status: 400 });
   }
+  const denied = body?.storage_root ? requireTenantAdmin(session, OWN_STORAGE_ADMIN_ONLY) : null;
+  if (denied) return denied;
   try {
-    const schema = isOssUc()
-      ? await createSchemaUc(await primaryWorkspaceHost(), {
+    const r = await createDatabricksObject(req, session, 'schema', `${catalog_name}.${name}`, async () => (isOssUc()
+      ? createSchemaUc(await primaryWorkspaceHost(), {
           name, catalog_name,
           comment: body?.comment ? String(body.comment) : undefined,
           storage_root: body?.storage_root ? String(body.storage_root) : undefined,
         })
-      : await createUcSchema({
+      : createUcSchema({
           name,
           catalog_name,
           comment: body?.comment ? String(body.comment) : undefined,
           storage_root: body?.storage_root ? String(body.storage_root) : undefined,
           properties: toStringMap(body?.properties),
-        });
-    return NextResponse.json({ ok: true, schema });
+        })));
+    if ('denied' in r) return r.denied;
+    return NextResponse.json({ ok: true, schema: r.made });
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: e?.status || 502 });
   }
@@ -112,6 +119,10 @@ export const PATCH = withSession(async (req: NextRequest, { session }) => {
   if (owner === undefined && comment === undefined && !newName) {
     return NextResponse.json({ ok: false, error: 'provide owner, comment, and/or new_name to update' }, { status: 400 });
   }
+  const denied = owner !== undefined || newName
+    ? requireTenantAdmin(session, OWNER_AND_NAME_ADMIN_ONLY)
+    : await denyDatabricksObject(session, 'schema', fullName);
+  if (denied) return denied;
   try {
     const schema = isOssUc()
       ? await updateSchemaUc(await primaryWorkspaceHost(), fullName, { owner, comment, new_name: newName })
@@ -122,16 +133,21 @@ export const PATCH = withSession(async (req: NextRequest, { session }) => {
   }
 });
 
-export const DELETE = withSession(async (req: NextRequest) => {
+export const DELETE = withSession(async (req: NextRequest, { session }) => {
   const g = gate(); if (g) return g;
   const fullName = req.nextUrl.searchParams.get('full_name')?.trim();
   const force = req.nextUrl.searchParams.get('force') === 'true';
   if (!fullName || fullName.split('.').length !== 2) {
     return NextResponse.json({ ok: false, error: 'full_name (catalog.schema) is required' }, { status: 400 });
   }
+  const denied = force
+    ? requireTenantAdmin(session, FORCE_DELETE_ADMIN_ONLY)
+    : await denyDatabricksObject(session, 'schema', fullName);
+  if (denied) return denied;
   try {
-    if (isOssUc()) await deleteSchemaUc(await primaryWorkspaceHost(), fullName, force);
-    else await deleteUcSchema(fullName, force);
+    await deleteDatabricksObject('schema', fullName, async () => (isOssUc()
+      ? deleteSchemaUc(await primaryWorkspaceHost(), fullName, force)
+      : deleteUcSchema(fullName, force)));
     return NextResponse.json({ ok: true });
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: e?.status || 502 });

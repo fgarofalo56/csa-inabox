@@ -54,6 +54,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { withSession } from '@/lib/api/route-toolkit';
+import { denyWarehouseChange } from '@/lib/api/databricks-access';
 import { guardSynapseItemRequest, UNSAVED_ITEM_ID } from '../../../_lib/synapse-item-scope';
 import { getWarehouse, startWarehouse } from '@/lib/azure/databricks-client';
 
@@ -108,6 +109,8 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { param
 
   const id = req.nextUrl.searchParams.get('warehouseId');
   if (!id) return NextResponse.json({ ok: false, error: 'warehouseId is required' }, { status: 400 });
+  const denied = await denyWarehouseChange(guard.ctx.session, id);
+  if (denied) return denied;
 
   try {
     const current = await getWarehouse(id);

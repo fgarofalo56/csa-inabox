@@ -72,7 +72,7 @@ import {
 } from '../databricks-notebook-source';
 import { QueryParamsBar, substituteDbx, type QueryParam } from '../components/query-params';
 import { ResultVisualize } from '../components/result-visualize';
-import { useStyles, fmtTime } from './shared';
+import { useStyles, fmtTime, refusalText } from './shared';
 import { UC_TABLE_FORMATS, requiresDdlPath, type UcTableFormat } from '@/lib/sql/uc-table-format-builders';
 
 // Human labels for the DBX-11 table-format dropdown (no freeform — dropdown +
@@ -247,7 +247,7 @@ function UnityCatalogWriteDialogs(props: UcWriteDialogsProps) {
         body: JSON.stringify(payload),
       });
       const j = await r.json();
-      if (!j.ok) { setCatErr(j.error || `HTTP ${r.status}`); return; }
+      if (!j.ok) { setCatErr(refusalText(j, r.status)); return; }
       setCreateCatalogOpen(false);
       setCatName(''); setCatComment(''); setCatStorage('');
       setCatType('STANDARD'); setCatConnection(''); setCatForeignDb(''); setCatProvider(''); setCatShare(''); setCatTags([]);
@@ -274,7 +274,7 @@ function UnityCatalogWriteDialogs(props: UcWriteDialogsProps) {
         body: JSON.stringify({ name: schName.trim(), catalog_name: schCatalog, comment: schComment.trim() || undefined, properties: kvToMap(schTags) }),
       });
       const j = await r.json();
-      if (!j.ok) { setSchErr(j.error || `HTTP ${r.status}`); return; }
+      if (!j.ok) { setSchErr(refusalText(j, r.status)); return; }
       setCreateSchemaOpen(false); setSchName(''); setSchComment(''); setSchTags([]);
       onChanged();
     } catch (e: any) { setSchErr(e?.message || String(e)); }
@@ -369,7 +369,7 @@ function UnityCatalogWriteDialogs(props: UcWriteDialogsProps) {
         }),
       });
       const j = await r.json();
-      if (!j.ok) { setTblErr(j.error || `HTTP ${r.status}`); return; }
+      if (!j.ok) { setTblErr(refusalText(j, r.status)); return; }
       const res = j.result || {};
       setTblFileMsg(`Created ${res.full_name} — ${res.columns?.length ?? 0} columns${res.row_count != null ? `, ${res.row_count} rows` : ''}.`);
       setTblName(''); setTblFileName(''); setTblFileContent('');
@@ -415,7 +415,7 @@ function UnityCatalogWriteDialogs(props: UcWriteDialogsProps) {
           }),
         });
         const j = await r.json();
-        if (!j.ok) { setTblErr(j.error || `HTTP ${r.status}`); return; }
+        if (!j.ok) { setTblErr(refusalText(j, r.status)); return; }
         setCreateTableOpen(false); resetCreateTable();
         onChanged();
         return;
@@ -431,7 +431,7 @@ function UnityCatalogWriteDialogs(props: UcWriteDialogsProps) {
         }),
       });
       const j = await r.json();
-      if (!j.ok) { setTblErr(j.error || `HTTP ${r.status}`); return; }
+      if (!j.ok) { setTblErr(refusalText(j, r.status)); return; }
       setCreateTableOpen(false); resetCreateTable();
       onChanged();
     } catch (e: any) { setTblErr(e?.message || String(e)); }
@@ -463,7 +463,7 @@ function UnityCatalogWriteDialogs(props: UcWriteDialogsProps) {
         const j = await r.json();
         if (cancelled) return;
         if (j.ok) setGrPrincOpts((j.principals || []).map((p: any) => ({ value: p.value, label: p.label || p.value })));
-        else { setGrPrincOpts([]); setGrPrincNote(j.error || `HTTP ${r.status}`); }
+        else { setGrPrincOpts([]); setGrPrincNote(refusalText(j, r.status)); }
       } catch (e: any) { if (!cancelled) { setGrPrincOpts([]); setGrPrincNote(e?.message || String(e)); } }
       finally { if (!cancelled) setGrPrincBusy(false); }
     }, 300);
@@ -489,7 +489,7 @@ function UnityCatalogWriteDialogs(props: UcWriteDialogsProps) {
         body: JSON.stringify(body),
       });
       const j = await r.json();
-      if (!j.ok) { setGrErr(j.error || `HTTP ${r.status}`); return; }
+      if (!j.ok) { setGrErr(refusalText(j, r.status)); return; }
       const newOwner = j.catalog?.owner || j.schema?.owner || j.table?.owner || grOwner.trim();
       setGrOwnerMsg(`Owner of ${grFullName.trim()} is now ${newOwner}.`);
       onChanged();
@@ -520,7 +520,7 @@ function UnityCatalogWriteDialogs(props: UcWriteDialogsProps) {
       if (grEffective) params.set('effective', 'true');
       const r = await clientFetch(`/api/databricks/unity-catalog/grants?${params.toString()}`);
       const j = await r.json();
-      if (!j.ok) { setGrErr(j.error || `HTTP ${r.status}`); return; }
+      if (!j.ok) { setGrErr(refusalText(j, r.status)); return; }
       // The BFF already renders provenance into the privilege string
       // ("SELECT (inherited from CATALOG main)") for BOTH backends — see
       // formatUcPrivilege in lib/azure/uc-effective-permissions.ts.
@@ -548,7 +548,7 @@ function UnityCatalogWriteDialogs(props: UcWriteDialogsProps) {
       if (!j.ok) {
         // Tenant-admin-only mutation (#2692) — surface the honest gate text.
         if (j.code === 'admin_only') setGrErr(`${j.reason} ${j.remediation}`);
-        else setGrErr(j.error || `HTTP ${r.status}`);
+        else setGrErr(refusalText(j, r.status));
         return;
       }
       setGrGrants((j.grants || []).map((g: any) => ({ principal: g.principal, privileges: g.privileges || [] })));
@@ -588,7 +588,7 @@ function UnityCatalogWriteDialogs(props: UcWriteDialogsProps) {
         }),
       });
       const j = await r.json();
-      if (!j.ok) { setVolErr(j.error || `HTTP ${r.status}`); return; }
+      if (!j.ok) { setVolErr(refusalText(j, r.status)); return; }
       setCreateVolumeOpen(false); setVolName(''); setVolStorage(''); setVolComment('');
       onChanged();
     } catch (e: any) { setVolErr(e?.message || String(e)); }
@@ -626,7 +626,7 @@ function UnityCatalogWriteDialogs(props: UcWriteDialogsProps) {
       if ((dropKind === 'CATALOG' || dropKind === 'SCHEMA') && dropForce) qs.set('force', 'true');
       const r = await clientFetch(`/api/databricks/unity-catalog/${route}?${qs.toString()}`, { method: 'DELETE' });
       const j = await r.json();
-      if (!j.ok) { setDropErr(j.error || `HTTP ${r.status}`); return; }
+      if (!j.ok) { setDropErr(refusalText(j, r.status)); return; }
       setDropOpen(false); setDropName('');
       onChanged();
     } catch (e: any) { setDropErr(e?.message || String(e)); }
@@ -1190,7 +1190,7 @@ function OnlineTableDialog({
         }),
       });
       const j = await r.json();
-      if (!j.ok) { setErr(j.error || 'Failed to create online table.'); return; }
+      if (!j.ok) { setErr(j?.error ? refusalText(j) : 'Failed to create online table.'); return; }
       setOk(`Online table "${j.onlineTable?.name || targetName}" is provisioning.`);
       onChanged();
     } catch (e: any) {
@@ -1321,7 +1321,7 @@ function UcTagsDialog({ open, onOpenChange, target, warehouseId, onChanged }: {
       const r = await fetch(`${base}?${p.toString()}`);
       const j = await r.json();
       if (j.gated) { setGate(j.error); return; }
-      if (!j.ok) { setErr(j.error || 'failed to read tags'); return; }
+      if (!j.ok) { setErr(j?.error ? refusalText(j) : 'failed to read tags'); return; }
       setTableTags((j.tableTags || []).map((t: any) => ({ key: String(t.tag_name), value: String(t.tag_value ?? '') })));
       const byCol: Record<string, TagPair[]> = {};
       for (const t of (j.columnTags || [])) {
@@ -1355,7 +1355,7 @@ function UcTagsDialog({ open, onOpenChange, target, warehouseId, onChanged }: {
       const r = await fetch(base, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...payload, warehouseId }) });
       const j = await r.json();
       if (j.gated) { setGate(j.error); return false; }
-      if (!j.ok) { setErr(j.error || 'tag operation failed'); return false; }
+      if (!j.ok) { setErr(j?.error ? refusalText(j) : 'tag operation failed'); return false; }
       await reload(); onChanged(); return true;
     } catch (e: any) { setErr(e?.message || String(e)); return false; }
     finally { setBusy(false); }
@@ -1442,7 +1442,7 @@ function GovernedTagsDialog({ open, onOpenChange, warehouseId }: {
       const r = await fetch(`${base}?${p.toString()}`);
       const j = await r.json();
       if (j.gated) { setGate(j.error); setRows([]); return; }
-      if (!j.ok) { setErr(j.error || 'failed to list governed tags'); setRows([]); return; }
+      if (!j.ok) { setErr(j?.error ? refusalText(j) : 'failed to list governed tags'); setRows([]); return; }
       const gt: Record<string, unknown>[] = j.governedTags || [];
       setRows(gt);
       if (gt.length) setCols(Object.keys(gt[0]));
@@ -1459,7 +1459,7 @@ function GovernedTagsDialog({ open, onOpenChange, warehouseId }: {
       const r = await fetch(base, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...payload, warehouseId }) });
       const j = await r.json();
       if (j.gated) { setGate(j.error); return false; }
-      if (!j.ok) { setErr(j.error || 'governed-tag operation failed'); return false; }
+      if (!j.ok) { setErr(j?.error ? refusalText(j) : 'governed-tag operation failed'); return false; }
       await reload(); return true;
     } catch (e: any) { setErr(e?.message || String(e)); return false; }
     finally { setBusy(false); }
@@ -1579,7 +1579,7 @@ function ExternalLocationsDialog({ open, onOpenChange }: {
       const lj = await lr.json(); const cj = await cr.json();
       if (lj.gated) { setGate(lj.error); setLocs([]); }
       else if (lj.ok) setLocs(lj.externalLocations || []);
-      else setErr(lj.error || 'failed to list external locations');
+      else setErr(lj?.error ? refusalText(lj) : 'failed to list external locations');
       if (cj.gated) { if (!lj.gated) setGate(cj.error); setCreds([]); }
       else if (cj.ok) setCreds(cj.storageCredentials || []);
     } catch (e: any) { setErr(e?.message || String(e)); }
@@ -1603,7 +1603,7 @@ function ExternalLocationsDialog({ open, onOpenChange }: {
       });
       const j = await r.json();
       if (j.gated) { setGate(j.error); return; }
-      if (!j.ok) { setErr(j.error || 'external-location operation failed'); return; }
+      if (!j.ok) { setErr(j?.error ? refusalText(j) : 'external-location operation failed'); return; }
       resetLoc(); await reload();
     } catch (e: any) { setErr(e?.message || String(e)); }
     finally { setBusy(false); }
@@ -1613,7 +1613,7 @@ function ExternalLocationsDialog({ open, onOpenChange }: {
     try {
       const r = await fetch(`${LOC}?name=${encodeURIComponent(name)}`, { method: 'DELETE' });
       const j = await r.json();
-      if (!j.ok && !j.gated) { setErr(j.error || 'delete failed'); return; }
+      if (!j.ok && !j.gated) { setErr(j?.error ? refusalText(j) : 'delete failed'); return; }
       if (j.gated) { setGate(j.error); return; }
       await reload();
     } catch (e: any) { setErr(e?.message || String(e)); } finally { setBusy(false); }
@@ -1629,7 +1629,7 @@ function ExternalLocationsDialog({ open, onOpenChange }: {
       });
       const j = await r.json();
       if (j.gated) { setGate(j.error); return; }
-      if (!j.ok) { setErr(j.error || 'storage-credential create failed'); return; }
+      if (!j.ok) { setErr(j?.error ? refusalText(j) : 'storage-credential create failed'); return; }
       resetCred(); await reload();
     } catch (e: any) { setErr(e?.message || String(e)); } finally { setBusy(false); }
   };
@@ -1639,7 +1639,7 @@ function ExternalLocationsDialog({ open, onOpenChange }: {
       const r = await fetch(`${CRED}?name=${encodeURIComponent(name)}`, { method: 'DELETE' });
       const j = await r.json();
       if (j.gated) { setGate(j.error); return; }
-      if (!j.ok) { setErr(j.error || 'delete failed'); return; }
+      if (!j.ok) { setErr(j?.error ? refusalText(j) : 'delete failed'); return; }
       await reload();
     } catch (e: any) { setErr(e?.message || String(e)); } finally { setBusy(false); }
   };
@@ -1829,7 +1829,7 @@ function ConnectionsDialog({ open, onOpenChange, warehouseId }: {
       const r = await fetch(BASE);
       const j = await r.json();
       if (j.gated) { setGate(j.error); setConns([]); return; }
-      if (!j.ok) { setErr(j.error || 'failed to list connections'); setConns([]); return; }
+      if (!j.ok) { setErr(j?.error ? refusalText(j) : 'failed to list connections'); setConns([]); return; }
       setConns(j.connections || []);
     } catch (e: any) { setErr(e?.message || String(e)); }
     finally { setLoading(false); }
@@ -1881,7 +1881,7 @@ function ConnectionsDialog({ open, onOpenChange, warehouseId }: {
       });
       const j = await r.json();
       if (j.gated) { setGate(j.error); return; }
-      if (!j.ok) { setErr(j.error || 'connection create failed'); return; }
+      if (!j.ok) { setErr(j?.error ? refusalText(j) : 'connection create failed'); return; }
       setOk(`Connection ${cName.trim()} created (${j.executionMs ?? 0} ms).`);
       setCPassword(''); resetConn(); await reload();
     } catch (e: any) { setErr(e?.message || String(e)); }
@@ -1894,7 +1894,7 @@ function ConnectionsDialog({ open, onOpenChange, warehouseId }: {
       const r = await fetch(`${BASE}?name=${encodeURIComponent(name)}`, { method: 'DELETE' });
       const j = await r.json();
       if (j.gated) { setGate(j.error); return; }
-      if (!j.ok) { setErr(j.error || 'delete failed'); return; }
+      if (!j.ok) { setErr(j?.error ? refusalText(j) : 'delete failed'); return; }
       await reload();
     } catch (e: any) { setErr(e?.message || String(e)); } finally { setBusy(false); }
   };
@@ -1908,7 +1908,7 @@ function ConnectionsDialog({ open, onOpenChange, warehouseId }: {
       });
       const j = await r.json();
       if (j.gated) { setGate(j.error); return; }
-      if (!j.ok) { setErr(j.error || 'foreign-catalog create failed'); return; }
+      if (!j.ok) { setErr(j?.error ? refusalText(j) : 'foreign-catalog create failed'); return; }
       setOk(`Foreign catalog ${fcName.trim()} created — it now appears in the Catalogs tree.`);
       setFcName(''); setFcDb('');
     } catch (e: any) { setErr(e?.message || String(e)); }
@@ -2063,7 +2063,7 @@ function WorkspaceBindingsDialog({ open, onOpenChange, catalog, catalogs }: {
       const r = await fetch(`${BASE}?securable_type=catalog&securable_name=${encodeURIComponent(sel)}`);
       const j = await r.json();
       if (j.gated) { setGate(j.error); setBindings([]); return; }
-      if (!j.ok) { setErr(j.error || 'failed to load bindings'); setBindings([]); return; }
+      if (!j.ok) { setErr(j?.error ? refusalText(j) : 'failed to load bindings'); setBindings([]); return; }
       setBindings(j.bindings || []);
       setIsolationMode(j.isolationMode);
     } catch (e: any) { setErr(e?.message || String(e)); }
@@ -2080,7 +2080,7 @@ function WorkspaceBindingsDialog({ open, onOpenChange, catalog, catalogs }: {
       });
       const j = await r.json();
       if (j.gated) { setGate(j.error); return; }
-      if (!j.ok) { setErr(j.error || 'binding update failed'); return; }
+      if (!j.ok) { setErr(j?.error ? refusalText(j) : 'binding update failed'); return; }
       setBindings(j.bindings || []);
       if (change === 'add') setWsId('');
     } catch (e: any) { setErr(e?.message || String(e)); } finally { setBusy(false); }
@@ -2094,7 +2094,7 @@ function WorkspaceBindingsDialog({ open, onOpenChange, catalog, catalogs }: {
       });
       const j = await r.json();
       if (j.gated) { setGate(j.error); return; }
-      if (!j.ok) { setErr(j.error || 'isolation update failed'); return; }
+      if (!j.ok) { setErr(j?.error ? refusalText(j) : 'isolation update failed'); return; }
       setIsolationMode(j.catalog?.isolation_mode || mode);
     } catch (e: any) { setErr(e?.message || String(e)); } finally { setBusy(false); }
   };
@@ -2288,7 +2288,7 @@ function AuditSystemDialog({ open, onOpenChange, warehouseId, catalog, schema }:
       const r = await fetch(url);
       const j = await r.json();
       if (j.gated) { setGate(j.error); setGateEnv(j.gate ?? null); setGateCode(j.code ?? null); return; }
-      if (!j.ok) { setErr(j.error || 'failed to read system table'); return; }
+      if (!j.ok) { setErr(j?.error ? refusalText(j) : 'failed to read system table'); return; }
       setColumns(j.columns || []);
       setRows(j.rows || []);
       setExecMs(typeof j.executionMs === 'number' ? j.executionMs : null);
@@ -2306,7 +2306,7 @@ function AuditSystemDialog({ open, onOpenChange, warehouseId, catalog, schema }:
       });
       const j = await r.json();
       if (j.gated) { setGate(j.error); setGateEnv(j.gate ?? null); setGateCode(j.code ?? null); return; }
-      if (!j.ok) { setErr(j.error || 'enable failed'); return; }
+      if (!j.ok) { setErr(j?.error ? refusalText(j) : 'enable failed'); return; }
       await load();
     } catch (e: any) { setErr(e?.message || String(e)); } finally { setBusy(false); }
   };
@@ -2464,7 +2464,7 @@ function ModelVersionsDialog({ open, onOpenChange, fullName, onGrants }: {
       const r = await clientFetch(`/api/databricks/unity-catalog/models?full_name=${encodeURIComponent(fullName)}&versions=true`);
       const j = await r.json();
       if (j.gated) { setGate(j.error); return; }
-      if (!j.ok) { setErr(j.error || 'failed to load model'); return; }
+      if (!j.ok) { setErr(j?.error ? refusalText(j) : 'failed to load model'); return; }
       setModel(j.model || null);
       setVersions(Array.isArray(j.versions) ? j.versions : []);
     } catch (e: any) { setErr(e?.message || String(e)); }
@@ -2592,7 +2592,7 @@ function MarketplaceDialog({ open, onOpenChange }: { open: boolean; onOpenChange
         const r = await clientFetch('/api/databricks/unity-catalog/marketplace?installations=true');
         const j = await r.json();
         if (j.gated) { setGate(j.error); return; }
-        if (!j.ok) { setErr(j.error || 'failed to list installations'); return; }
+        if (!j.ok) { setErr(j?.error ? refusalText(j) : 'failed to list installations'); return; }
         setInstallations(Array.isArray(j.installations) ? j.installations : []);
       } else {
         const p = new URLSearchParams();
@@ -2602,7 +2602,7 @@ function MarketplaceDialog({ open, onOpenChange }: { open: boolean; onOpenChange
         const r = await clientFetch(`/api/databricks/unity-catalog/marketplace?${p.toString()}`);
         const j = await r.json();
         if (j.gated) { setGate(j.error); return; }
-        if (!j.ok) { setErr(j.error || 'failed to list listings'); return; }
+        if (!j.ok) { setErr(j?.error ? refusalText(j) : 'failed to list listings'); return; }
         setListings(Array.isArray(j.listings) ? j.listings : []);
       }
     } catch (e: any) { setErr(e?.message || String(e)); }
@@ -2776,7 +2776,7 @@ function CleanRoomsDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
       const r = await clientFetch('/api/databricks/unity-catalog/clean-rooms');
       const j = await r.json();
       if (j.gated) { setGate(j.error); return; }
-      if (!j.ok) { setErr(j.error || 'failed to list clean rooms'); return; }
+      if (!j.ok) { setErr(j?.error ? refusalText(j) : 'failed to list clean rooms'); return; }
       setRooms(Array.isArray(j.cleanRooms) ? j.cleanRooms : []);
     } catch (e: any) { setErr(e?.message || String(e)); }
     finally { setLoading(false); }
@@ -2789,7 +2789,7 @@ function CleanRoomsDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
       const r = await clientFetch(`/api/databricks/unity-catalog/clean-rooms?name=${encodeURIComponent(name)}&assets=true`);
       const j = await r.json();
       if (j.gated) { setGate(j.error); return; }
-      if (!j.ok) { setErr(j.error || 'failed to load clean room'); return; }
+      if (!j.ok) { setErr(j?.error ? refusalText(j) : 'failed to load clean room'); return; }
       setDetail(j.cleanRoom || null);
       setAssets(Array.isArray(j.assets) ? j.assets : []);
     } catch (e: any) { setErr(e?.message || String(e)); }
@@ -2823,7 +2823,7 @@ function CleanRoomsDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
         body: JSON.stringify({ action: 'run-task', cleanRoomName: selected, notebookName: selNotebook, etag }),
       });
       const j = await r.json();
-      if (!j.ok) { setErr(j.error || 'failed to run clean room task'); return; }
+      if (!j.ok) { setErr(j?.error ? refusalText(j) : 'failed to run clean room task'); return; }
       setOk(`Task submitted — run id ${j.run_id ?? '(pending)'}.`);
       void loadTasks(selected);
     } catch (e: any) { setErr(e?.message || String(e)); }
@@ -2843,7 +2843,7 @@ function CleanRoomsDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
       });
       const j = await r.json();
       if (j.gated) { setErr(j.error); return; }
-      if (!j.ok) { setErr(j.error || 'failed to create clean room'); return; }
+      if (!j.ok) { setErr(j?.error ? refusalText(j) : 'failed to create clean room'); return; }
       setOk(`Clean room "${j.cleanRoom?.name || cName}" created.`);
       setCreating(false);
       setCName(''); setCComment(''); setCRegion('');

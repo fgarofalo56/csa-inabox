@@ -16,11 +16,16 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import {
   databricksConfigGate, listWorkspace, importNotebook, mkdirsWorkspace,
   deleteWorkspaceObject,
 } from '@/lib/azure/databricks-client';
+import { withSession } from '@/lib/api/route-toolkit';
+import { requireTenantAdmin } from '@/lib/auth/feature-gate';
+import {
+  FORCE_DELETE_ADMIN_ONLY, createDatabricksObject, deleteDatabricksObject, denyDatabricksObject, denyDatabricksWork,
+} from '@/lib/api/databricks-access';
+import { normalizeDbxPath } from '@/app/api/items/databricks-notebook/_lib/notebook-path-scope';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -44,9 +49,7 @@ const STARTER: Record<string, string> = {
   R: '# Databricks notebook source\n',
 };
 
-export async function GET(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(async (req: NextRequest, { session }) => {
   const g = gate(); if (g) return g;
   const path = req.nextUrl.searchParams.get('path') || '/Workspace';
   try {
@@ -62,18 +65,17 @@ export async function GET(req: NextRequest) {
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
-}
+});
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withSession(async (req: NextRequest, { session }) => {
   const g = gate(); if (g) return g;
   const body = await req.json().catch(() => ({}));
 
   // Folder create
   if (body?.mkdirs === true) {
-    const path: string = typeof body?.path === 'string' ? body.path.trim() : '';
-    if (!path) return NextResponse.json({ ok: false, error: 'path is required for mkdirs' }, { status: 400 });
+    const path = normalizeDbxPath(body?.path);
+    if (!path) return NextResponse.json({ ok: false, error: 'an absolute path is required for mkdirs' }, { status: 400 });
+    const denied = await denyDatabricksWork(req, session); if (denied) return denied;
     try {
       await mkdirsWorkspace(path);
       return NextResponse.json({ ok: true, path });
@@ -88,26 +90,30 @@ export async function POST(req: NextRequest) {
   const language = (typeof body?.language === 'string' ? body.language.toUpperCase() : 'PYTHON');
   if (!name) return NextResponse.json({ ok: false, error: 'name is required' }, { status: 400 });
   if (!LANGS.has(language)) return NextResponse.json({ ok: false, error: 'language must be PYTHON|SQL|SCALA|R' }, { status: 400 });
-  const nbPath = `${parent.replace(/\/$/, '')}/${name}`;
+  const nbPath = normalizeDbxPath(`${parent}/${name}`);
+  if (!nbPath) return NextResponse.json({ ok: false, error: 'path must be absolute, without ".."' }, { status: 400 });
   try {
-    await importNotebook(nbPath, language as any, STARTER[language], false);
+    const r = await createDatabricksObject(req, session, 'path', nbPath, () => importNotebook(nbPath, language as any, STARTER[language], false));
+    if ('denied' in r) return r.denied;
     return NextResponse.json({ ok: true, notebook: { path: nbPath, language } });
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
-}
+});
 
-export async function DELETE(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const DELETE = withSession(async (req: NextRequest, { session }) => {
   const g = gate(); if (g) return g;
-  const path = req.nextUrl.searchParams.get('path')?.trim();
+  const path = normalizeDbxPath(req.nextUrl.searchParams.get('path'));
   const recursive = req.nextUrl.searchParams.get('recursive') === 'true';
-  if (!path) return NextResponse.json({ ok: false, error: 'path query param is required' }, { status: 400 });
+  if (!path) return NextResponse.json({ ok: false, error: 'an absolute path query param is required' }, { status: 400 });
+  const denied = recursive
+    ? requireTenantAdmin(session, FORCE_DELETE_ADMIN_ONLY)
+    : await denyDatabricksObject(session, 'path', path);
+  if (denied) return denied;
   try {
-    await deleteWorkspaceObject(path, recursive);
+    await deleteDatabricksObject('path', path, () => deleteWorkspaceObject(path, recursive));
     return NextResponse.json({ ok: true });
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
-}
+});

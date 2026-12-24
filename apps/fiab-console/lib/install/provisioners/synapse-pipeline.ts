@@ -24,7 +24,7 @@
  *   https://learn.microsoft.com/cli/azure/synapse/pipeline#az-synapse-pipeline-create-run
  *   https://learn.microsoft.com/azure/synapse-analytics/monitoring/how-to-monitor-pipeline-runs
  */
-import { loadOwner, objectRef, ownSynapseArtifactName, recordCreatedObject } from '@/lib/azure/created-objects';
+import { loadOwner, objectRef, ownArtifactName, recordCreatedObject } from '@/lib/azure/created-objects';
 import {
   getPipeline,
   upsertPipeline,
@@ -120,7 +120,7 @@ export const synapsePipelineProvisioner: Provisioner = async (input): Promise<Pr
   let own: { name: string; isNew: boolean };
   const owner = await loadOwner(input.cosmosItemId, input.workspaceId);
   try {
-    own = await ownSynapseArtifactName(owner, 'synapse-pipeline', base, async (n) => (await nullOn404(() => getPipeline(n))) !== null);
+    own = await ownArtifactName(owner, 'synapse-pipeline', base, async (n) => (await nullOn404(() => getPipeline(n))) !== null);
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
     const status = (e as { status?: number })?.status;

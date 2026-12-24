@@ -10,6 +10,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({ oid: 'member', token: vi.fn(), net: vi.fn() }));
 vi.mock('@/lib/auth/session', async (orig) => ({ ...(await orig<any>()), getSession: () => ({ claims: { oid: h.oid, tid: 't1', upn: 'u' } }) }));
+// Every caller here may edit the script; who may is covered by shared-service-access.test.ts.
+vi.mock('@/lib/api/synapse-access', async (orig) => ({ ...(await orig<any>()), denySynapseObject: async () => null }));
 vi.mock('@azure/identity', async (orig) => {
   class Fake { getToken = h.token; }
   return { ...(await orig<any>()), DefaultAzureCredential: Fake, ManagedIdentityCredential: Fake, ChainedTokenCredential: Fake };

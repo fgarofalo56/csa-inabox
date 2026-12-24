@@ -26,6 +26,7 @@ import { clientFetch } from '@/lib/client-fetch';
 import { useConfirm } from '@/lib/components/confirm-dialog';
 import { LearnPopover } from '@/lib/components/ui/learn-popover';
 import type { ClusterHygieneRow } from '@/lib/databricks/cluster-presets';
+import { refusalText } from '@/lib/util/admin-refusal';
 
 const useStyles = makeStyles({
   root: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalM, minHeight: 0 },
@@ -65,7 +66,7 @@ export function ClusterHygienePanel({ onChanged }: { onChanged?: () => void }) {
     try {
       const r = await clientFetch('/api/items/databricks-cluster/hygiene');
       const j = await r.json();
-      if (!j.ok) { setError(j.error || `HTTP ${r.status}`); return; }
+      if (!j.ok) { setError(refusalText(j, r.status)); return; }
       if (j.gate) { setGate(j.gate); setRows([]); setStaleCount(0); return; }
       setRows(j.rows || []);
       setStaleCount(j.staleCount || 0);

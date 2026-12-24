@@ -14,6 +14,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 vi.mock('@/lib/auth/session', () => ({ getSession: vi.fn() }));
+vi.mock('@/lib/azure/apim-subscription-list', () => ({ listSubscriptionsWithPrefix: vi.fn() }));
 vi.mock('@/lib/azure/apim-client', async () => {
   const actual: any = await vi.importActual('@/lib/azure/apim-client');
   return {
@@ -43,6 +44,7 @@ import {
   listSubscriptions, createSubscription, getSubscriptionKeys,
   getApi, testApiCall,
 } from '@/lib/azure/apim-client';
+import { listSubscriptionsWithPrefix } from '@/lib/azure/apim-subscription-list';
 
 function getReq(url = 'http://x/') {
   const u = new URL(url);
@@ -69,7 +71,7 @@ function notProvisioned() {
   delete process.env.LOOM_SUBSCRIPTION_ID;
 }
 
-beforeEach(() => { vi.resetAllMocks(); provisioned(); });
+beforeEach(() => { vi.resetAllMocks(); provisioned(); (listSubscriptionsWithPrefix as any).mockResolvedValue([]); });
 afterEach(() => {
   if (ORIG.name) process.env.LOOM_APIM_NAME = ORIG.name; else delete process.env.LOOM_APIM_NAME;
   if (ORIG.sub) process.env.LOOM_SUBSCRIPTION_ID = ORIG.sub; else delete process.env.LOOM_SUBSCRIPTION_ID;
@@ -205,6 +207,7 @@ describe('POST /api/marketplace/subscriptions (subscribe)', () => {
 
   it('activates at once when a published product with the API needs no approval', async () => {
     (listProducts as any).mockResolvedValue([{ name: 'open', state: 'published', approvalRequired: false }]);
+    (getApi as any).mockResolvedValue({ id: '/a/orders', name: 'orders' });
     (listProductApis as any).mockResolvedValue([{ name: 'orders' }]);
     (createSubscription as any).mockResolvedValue({ id: '/s/sub-orders', name: 'sub-orders', state: 'active' });
     const res = await subsPOST(bodyReq({ api: 'orders', state: 'active' }));
@@ -216,6 +219,7 @@ describe('POST /api/marketplace/subscriptions (subscribe)', () => {
 
   it('stays submitted when the only product with the API needs approval, whatever state is asked for', async () => {
     (listProducts as any).mockResolvedValue([{ name: 'closed', state: 'published', approvalRequired: true }]);
+    (getApi as any).mockResolvedValue({ id: '/a/orders', name: 'orders' });
     (listProductApis as any).mockResolvedValue([{ name: 'orders' }]);
     (createSubscription as any).mockResolvedValue({ id: '/s/sub-orders', name: 'sub-orders', state: 'submitted' });
     await subsPOST(bodyReq({ api: 'orders', state: 'active' }));

@@ -36,12 +36,13 @@
  *   container?: 'bronze'|'silver'|'gold'|'landing';  // ADLS zone (default silver)
  *   aasTable?: string;    // AAS table to refresh after Delta lands (default: query name)
  * }
- * Optional ?workspaceId= — when present, the run id + deltaPath are persisted to
- * the Cosmos item's state (best-effort) for the editor's status pane.
+ * Needs write access to the semantic model; checked before anything is changed.
+ * The run id + deltaPath are persisted to the item's state (best-effort) for the
+ * editor's status pane.
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { authorizeItemWorkspace } from '@/lib/auth/workspace-guard';
+import { resolveItemAccessByOid } from '@/lib/auth/item-access';
 import {
   adfConfigGate,
   upsertLinkedService as adfUpsertLinkedService,
@@ -160,8 +161,12 @@ function executeDataFlowActivity(dataFlowName: string) {
 
 export const POST = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
 
-  const { id } = params;
+  // #2830: the editor may send `loom:<cosmosItemId>`; this is the identity for a plain id.
+  const id = cosmosIdFromLoomId(params.id);
   const short = id.slice(0, 8);
+  const access = await resolveItemAccessByOid(session, id, 'semantic-model');
+  if (!access) return NextResponse.json({ ok: false, error: 'semantic model not found' }, { status: 404 });
+  if (!access.canWrite) return NextResponse.json({ ok: false, error: 'You need write access to this semantic model.' }, { status: 403 });
 
   // ----- ADF gate (Phase A always runs on ADF) -----
   const adfGate = adfConfigGate();
@@ -297,45 +302,24 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
     }
 
     // ----- Best-effort: persist run state to the Cosmos item -----
-    const workspaceId = req.nextUrl.searchParams.get('workspaceId');
-    // #2941 — was `workspaceId && assertOwner(...)`: owner-only (404'd a tenant
-    // admin / shared member) AND skippable by dropping the param. Now the
-    // canonical ladder, write-scoped (this guards a Cosmos state WRITE), with
-    // the workspace resolved from the item when the param is absent.
-    {
-      const denied = await authorizeItemWorkspace(session, {
-        workspaceId, itemId: id, itemType: 'semantic-model',
-        notFound: 'semantic model not found',
-      });
-      if (denied) return denied;
-    }
-    if (workspaceId) {
-      try {
-        const items = await itemsContainer();
-        // #2830 — the point read is `.item(<id>, <partition>)`, an exact-id
-        // lookup. A `loom:<cosmosItemId>` id would miss, `resource` would be
-        // undefined, and the run state would be dropped SILENTLY (the catch and
-        // the `if (resource)` both swallow it). `cosmosIdFromLoomId` is the
-        // identity for a plain id, so this is a no-op for today's caller and
-        // correct for any caller that threads the list form.
-        const cosmosId = cosmosIdFromLoomId(id);
-        const { resource } = await items.item(cosmosId, workspaceId).read<WorkspaceItem>();
-        if (resource) {
-          await items.item(cosmosId, workspaceId).replace({
-            ...resource,
-            state: {
-              ...(resource.state || {}),
-              lastIngestAt: new Date().toISOString(),
-              lastIngestRunId: phaseA.runId,
-              deltaRunId,
-              deltaPath,
-              aasRefreshId,
-            },
-            updatedAt: new Date().toISOString(),
-          } as WorkspaceItem);
-        }
-      } catch { /* non-fatal — the run is already dispatched */ }
-    }
+    try {
+      const own = (await itemsContainer()).item(id, access.item.workspaceId);
+      const { resource } = await own.read<WorkspaceItem>();
+      if (resource) {
+        await own.replace({
+          ...resource,
+          state: {
+            ...(resource.state || {}),
+            lastIngestAt: new Date().toISOString(),
+            lastIngestRunId: phaseA.runId,
+            deltaRunId,
+            deltaPath,
+            aasRefreshId,
+          },
+          updatedAt: new Date().toISOString(),
+        } as WorkspaceItem);
+      }
+    } catch { /* non-fatal — the run is already dispatched */ }
 
     return NextResponse.json({
       ok: true,

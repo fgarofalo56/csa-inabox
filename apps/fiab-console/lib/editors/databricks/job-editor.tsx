@@ -68,6 +68,7 @@ import { QueryParamsBar, substituteDbx, type QueryParam } from '../components/qu
 import { ResultVisualize } from '../components/result-visualize';
 import { useStyles, runStateColor, fmtTime, fmtDuration } from './shared';
 import type { Cluster, Warehouse, RunRow } from './shared';
+import { refusalText } from '@/lib/util/admin-refusal';
 
 
 
@@ -427,7 +428,7 @@ export function DatabricksJobEditor({ item, id }: { item: FabricItemType; id: st
     try {
       const r = await clientFetch('/api/items/databricks-job');
       const j = await r.json();
-      if (!j.ok) { setListError(j.error || `HTTP ${r.status}`); return; }
+      if (!j.ok) { setListError(refusalText(j, r.status)); return; }
       setListError(null);
       setJobs(j.jobs || []);
       const cmap: Record<number, string> = {};
@@ -446,7 +447,7 @@ export function DatabricksJobEditor({ item, id }: { item: FabricItemType; id: st
         const r = await clientFetch('/api/databricks/workspace');
         const j = await r.json();
         if (j.ok) { setWorkspaceHost(j.workspace?.hostname || null); setGateError(null); }
-        else { setGateError(j.error || `HTTP ${r.status}`); setGateHint(j.hint || null); }
+        else { setGateError(refusalText(j, r.status)); setGateHint(j.hint || null); }
       } catch (e: any) { setGateError(e?.message || String(e)); }
     })();
     // clusters
@@ -529,7 +530,7 @@ export function DatabricksJobEditor({ item, id }: { item: FabricItemType; id: st
     try {
       const r = await clientFetch(`/api/items/databricks-job/${id}?jobId=${jid}`);
       const j = await r.json();
-      if (!j.ok) { setSaveError(j.error || `HTTP ${r.status}`); return; }
+      if (!j.ok) { setSaveError(refusalText(j, r.status)); return; }
       const job = j.job as JobRow;
       setName(job.settings?.name || '');
       const ts = (job.settings?.tasks || []).map(specToTask);
@@ -615,7 +616,7 @@ export function DatabricksJobEditor({ item, id }: { item: FabricItemType; id: st
           body: JSON.stringify({ itemId: id, spec }),
         });
         const j = await r.json();
-        if (!j.ok) { setSaveError(j.error || `HTTP ${r.status}`); return; }
+        if (!j.ok) { setSaveError(refusalText(j, r.status)); return; }
         setJobId(j.job_id);
         setSaveMessage(`Created job ${j.job_id} at ${new Date().toLocaleTimeString()}`);
         await loadJobs();
@@ -627,7 +628,7 @@ export function DatabricksJobEditor({ item, id }: { item: FabricItemType; id: st
           body: JSON.stringify({ spec }),
         });
         const j = await r.json();
-        if (!j.ok) { setSaveError(j.error || `HTTP ${r.status}`); return; }
+        if (!j.ok) { setSaveError(refusalText(j, r.status)); return; }
         setSaveMessage(`Saved job ${jobId} at ${new Date().toLocaleTimeString()}`);
         setNavRefresh((n) => n + 1);
         setDirty(false);
@@ -668,7 +669,7 @@ export function DatabricksJobEditor({ item, id }: { item: FabricItemType; id: st
         body: JSON.stringify(body),
       });
       const j = await r.json();
-      if (!j.ok) { setRunError(j.error || `HTTP ${r.status}`); return; }
+      if (!j.ok) { setRunError(refusalText(j, r.status)); return; }
       setActiveTab('runs');
       await refreshRuns();
     } catch (e: any) {
@@ -684,7 +685,7 @@ export function DatabricksJobEditor({ item, id }: { item: FabricItemType; id: st
     try {
       const r = await clientFetch(`/api/items/databricks-job/${id}/run-output?runId=${runId}`);
       const j = await r.json();
-      if (!j.ok) { setOutError(j.error || `HTTP ${r.status}`); return; }
+      if (!j.ok) { setOutError(refusalText(j, r.status)); return; }
       setOutData(j); setOutNote(j.outputNote || null);
     } catch (e: any) {
       setOutError(e?.message || String(e));
@@ -1407,4 +1408,3 @@ export function DatabricksJobEditor({ item, id }: { item: FabricItemType; id: st
     />
   );
 }
-

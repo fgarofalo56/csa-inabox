@@ -16,7 +16,6 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import { databricksConfigGate } from '@/lib/azure/databricks-client';
 import { isGovCloud, cloudBoundaryLabel } from '@/lib/azure/cloud-endpoints';
 import {
@@ -28,6 +27,8 @@ import {
   UnityCatalogError,
   type OnlineTableRunMode,
 } from '@/lib/azure/unity-catalog-client';
+import { withSession } from '@/lib/api/route-toolkit';
+import { createDatabricksObject, deleteDatabricksObject, denyDatabricksObject } from '@/lib/api/databricks-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -56,9 +57,7 @@ function fail(e: any) {
   return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status });
 }
 
-export async function GET(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(async (req: NextRequest, { session }) => {
   const gate = resolveGate();
   if (gate) return NextResponse.json({ ok: false, gated: true, error: gate.error }, { status: 200 });
 
@@ -90,11 +89,9 @@ export async function GET(req: NextRequest) {
   } catch (e: any) {
     return fail(e);
   }
-}
+});
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withSession(async (req: NextRequest, { session }) => {
   const gate = resolveGate();
   if (gate) return NextResponse.json({ ok: false, gated: true, error: gate.error }, { status: 200 });
 
@@ -115,28 +112,29 @@ export async function POST(req: NextRequest) {
     : [];
 
   try {
-    const onlineTable = await createOnlineTable(host, {
-      name: String(body?.name || '').trim(),
+    const name = String(body?.name || '').trim();
+    const r = await createDatabricksObject(req, session, 'table', name, () => createOnlineTable(host, {
+      name,
       sourceTableFullName: String(body?.sourceTableFullName || '').trim(),
       primaryKeyColumns,
       timeseriesKey: body?.timeseriesKey ? String(body.timeseriesKey).trim() : undefined,
       runMode,
       performFullCopy: body?.performFullCopy === true,
-    });
-    return NextResponse.json({ ok: true, onlineTable, createdBy: session.claims.upn });
+    }));
+    if ('denied' in r) return r.denied;
+    return NextResponse.json({ ok: true, onlineTable: r.made, createdBy: session.claims.upn });
   } catch (e: any) {
     return fail(e);
   }
-}
+});
 
-export async function DELETE(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const DELETE = withSession(async (req: NextRequest, { session }) => {
   const gate = resolveGate();
   if (gate) return NextResponse.json({ ok: false, gated: true, error: gate.error }, { status: 200 });
 
   const name = req.nextUrl.searchParams.get('name')?.trim();
   if (!name) return NextResponse.json({ ok: false, error: 'name is required' }, { status: 400 });
+  const denied = await denyDatabricksObject(session, 'table', name); if (denied) return denied;
 
   let host: string;
   try {
@@ -146,9 +144,9 @@ export async function DELETE(req: NextRequest) {
   }
 
   try {
-    await deleteOnlineTable(host, name);
+    await deleteDatabricksObject('table', name, () => deleteOnlineTable(host, name));
     return NextResponse.json({ ok: true });
   } catch (e: any) {
     return fail(e);
   }
-}
+});

@@ -6,7 +6,7 @@
  *     → reads the saved definition, submits a Livy batch from its jobProperties
  *       (file, className, args, sizing) and returns { ok, batchId, state, appId }.
  *
- *   GET  /api/synapse/sparkjobdefinitions/[name]/run            → list recent batches on the pool
+ *   GET  /api/synapse/sparkjobdefinitions/[name]/run            → list this definition's recent batches (tenant admin: every recent batch on the pool)
  *   GET  /api/synapse/sparkjobdefinitions/[name]/run?batch=ID   → poll a single batch's status
  *
  * The batch runs against the definition's targetBigDataPool — a real Synapse
@@ -26,12 +26,21 @@ import {
   type SparkBatchRequest,
 } from '@/lib/azure/synapse-dev-client';
 import { withSession } from '@/lib/api/route-toolkit';
+import { isTenantAdmin } from '@/lib/auth/feature-gate';
+import type { SessionPayload } from '@/lib/auth/session';
 import { denySynapseObject } from '@/lib/api/synapse-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const NAME_RE = /^[A-Za-z0-9_]{1,260}$/;
+
+/** The start of the name of every batch a definition starts. A definition name has no dash. */
+const batchPrefix = (name: string) => `loom-sjd-${name}-`;
+
+/** May the user see the batch? Their own access to the definition is already checked. */
+const maySeeBatch = (session: SessionPayload, name: string, batch: { name?: string }): boolean =>
+  isTenantAdmin(session) || !!batch.name?.toLowerCase().startsWith(batchPrefix(name).toLowerCase());
 
 function gate() {
   const g = synapseConfigGate();
@@ -65,7 +74,7 @@ export const POST = withSession<{ name: string }>(async (req: NextRequest, { ses
       );
     }
     const job: SparkBatchRequest = {
-      name: `loom-sjd-${name}-${Date.now()}`,
+      name: `${batchPrefix(name)}${Date.now()}`,
       file: jp.file,
       className: jp.className,
       args: jp.args,
@@ -86,10 +95,11 @@ export const POST = withSession<{ name: string }>(async (req: NextRequest, { ses
   }
 });
 
-export const GET = withSession<{ name: string }>(async (req: NextRequest, { params }) => {
+export const GET = withSession<{ name: string }>(async (req: NextRequest, { session, params }) => {
   const g = gate(); if (g) return g;
   const name = decodeURIComponent(params.name).trim();
   if (!NAME_RE.test(name)) return NextResponse.json({ ok: false, error: 'invalid Spark job definition name' }, { status: 400 });
+  const denied = await denySynapseObject(session, 'sparkjob', name); if (denied) return denied;
 
   try {
     const def = await getSparkJobDefinition(name);
@@ -102,6 +112,9 @@ export const GET = withSession<{ name: string }>(async (req: NextRequest, { para
       const batchId = Number(batchParam);
       if (!Number.isFinite(batchId)) return NextResponse.json({ ok: false, error: 'batch must be a number' }, { status: 400 });
       const b = await getSparkBatchJob(pool, batchId);
+      if (!maySeeBatch(session, name, b)) {
+        return NextResponse.json({ ok: false, error: `Batch ${batchId} was not started from the Spark job definition "${name}".` }, { status: 404 });
+      }
       return NextResponse.json({ ok: true, run: { id: b.id, state: b.state, appId: b.appId, result: b.result, submittedAt: b.submittedAt } });
     }
 
@@ -110,8 +123,9 @@ export const GET = withSession<{ name: string }>(async (req: NextRequest, { para
     // index into that list) under a "list recent batches" contract. `truncatedBy`
     // is forwarded rather than dropped so the caller can tell a complete window
     // from one a paging ceiling cut short.
-    const list = await listRecentSparkBatchJobs(pool, 25);
-    const runs = (list.sessions || []).map((b) => ({ id: b.id, state: b.state, appId: b.appId, result: b.result, submittedAt: b.submittedAt }));
+    // The pool is shared, so an editor's own batches are picked from a wider window.
+    const list = await listRecentSparkBatchJobs(pool, isTenantAdmin(session) ? 25 : 100);
+    const runs = (list.sessions || []).filter((b) => maySeeBatch(session, name, b)).slice(0, 25).map((b) => ({ id: b.id, state: b.state, appId: b.appId, result: b.result, submittedAt: b.submittedAt }));
     return NextResponse.json({
       ok: true,
       runs,

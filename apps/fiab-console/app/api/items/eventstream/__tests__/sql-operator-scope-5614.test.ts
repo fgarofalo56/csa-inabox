@@ -26,6 +26,8 @@ vi.mock('@/lib/azure/kusto-client', () => {
     saveItemState: vi.fn(async (_i: any, p: any) => ({ state: p })),
   };
 });
+// Which hubs an item may use is pinned in lib/api/__tests__/shared-service-access.test.ts.
+vi.mock('@/lib/api/messaging-entity-access', async (orig) => ({ ...(await orig<object>()), denyItemHub: vi.fn(async () => null) }));
 vi.mock('@/lib/azure/stream-analytics-client', () => {
   class AsaNotConfiguredError extends Error { missing: string[] = []; }
   class AsaTestNotAvailableError extends Error { hint = ''; }
@@ -59,13 +61,15 @@ import { PUT as inputsPUT } from '../../stream-analytics-job/[name]/inputs/route
 const ID = 'es0a1b2c-0000-4000-8000-000000000001';
 const JOB = 'asa-loom-es0a1b2c';
 const ctx = { params: Promise.resolve({ id: ID }) } as any;
-const req = (body: unknown) => ({ json: async () => body }) as any;
+const req = (body: unknown) => ({ json: async () => body, headers: new Headers() }) as any;
 const ehInput = (name: string, hub: string) => ({ name, properties: { type: 'Stream', datasource: { type: 'Microsoft.EventHub/EventHub', properties: { eventHubName: hub } } } });
 
 const save = saveTransformation as unknown as ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // A tenant admin: the job's hubs are checked for everyone.
+  vi.stubEnv('LOOM_TENANT_ADMIN_OID', 'o');
   arm.fail = false;
   arm.inputs = [ehInput('input-eh', 'loom-ws-w')];
   // A SHARED item (no recorded own hub, no dedicated opt-in) with a provisioned job.

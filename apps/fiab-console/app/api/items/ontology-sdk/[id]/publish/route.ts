@@ -16,7 +16,9 @@
  */
 import { slugify } from '@/lib/util/trim';
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { withSession } from '@/lib/api/route-toolkit';
+import { publishItemApi } from '@/lib/api/apim-access';
+import { NameInUseError } from '@/lib/azure/created-objects';
 import { loadOwnedItem, updateOwnedItem } from '../../../_lib/item-crud';
 import { ontologyEntityTypes } from '../../../_lib/ontology-binding';
 import { importApiFromOpenApi, apimConfigGate, ApimError } from '@/lib/azure/apim-client';
@@ -35,10 +37,8 @@ function slug(s: string): string {
   return slugify(s || 'ontology', { allow: /[^a-z0-9]+/g, max: 60, fallback: 'ontology' });
 }
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const s = getSession();
-  if (!s) return err('unauthenticated', 401, 'unauthenticated');
-  const { id } = await ctx.params;
+export const POST = withSession<{ id: string }>(async (req: NextRequest, { session: s, params }) => {
+  const { id } = params;
   if (!id || id === 'new') return err('save the Ontology SDK item first', 400, 'no_id');
   const body = await req.json().catch(() => ({} as { serviceUrl?: string; path?: string }));
 
@@ -67,7 +67,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     );
   }
 
-  const apiPath = slug(String((body as { path?: string })?.path || item.displayName || 'ontology')) + '-osdk';
+  const wantedId = slug(String((body as { path?: string })?.path || item.displayName || 'ontology')) + '-osdk';
   const serviceUrl = String((body as { serviceUrl?: string })?.serviceUrl || state.serviceUrl || '').trim() || undefined;
   const displayName = `${item.displayName || 'Ontology'} (OSDK)`;
 
@@ -92,12 +92,16 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   };
 
   try {
-    const api = await importApiFromOpenApi({
-      apiId: apiPath,
-      displayName,
-      path: apiPath,
-      format: 'openapi+json',
-      value: JSON.stringify(openApi),
+    let apiPath = wantedId;
+    const api = await publishItemApi(s, item, wantedId, state.publishedApiId, (apiId) => {
+      apiPath = apiId;
+      return importApiFromOpenApi({
+        apiId,
+        displayName,
+        path: apiId,
+        format: 'openapi+json',
+        value: JSON.stringify(openApi),
+      });
     });
     // importApiFromOpenApi materialises the operations; the serviceUrl (the DAB
     // runtime origin) is persisted on the item and editable from the APIM editor.
@@ -111,7 +115,8 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     });
     return NextResponse.json({ ok: true, api: { id: api.id, name: api.name, path: api.path, displayName: api.displayName } });
   } catch (e: unknown) {
+    if (e instanceof NameInUseError) return err(e.message, e.status, e.code);
     const status = e instanceof ApimError ? (e.status || 502) : 502;
     return err(`APIM publish failed: ${e instanceof Error ? e.message : String(e)}`, status, 'publish_failed');
   }
-}
+});

@@ -10,14 +10,12 @@
  */
 
 import { NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function GET() {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(async () => {
 
   const hostname = process.env.LOOM_DATABRICKS_HOSTNAME;
   if (!hostname) {
@@ -36,4 +34,4 @@ export async function GET() {
       url: `https://${clean}`,
     },
   });
-}
+});

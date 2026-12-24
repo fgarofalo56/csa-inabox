@@ -16,7 +16,10 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 const listRecent = vi.fn();
 const getDef = vi.fn();
 
-vi.mock('@/lib/auth/session', () => ({
+// A tenant admin, who sees every batch of the pool. The access rule is tested in
+// lib/api/__tests__/shared-service-access.test.ts.
+vi.mock('@/lib/auth/session', async (orig) => ({
+  ...(await orig<object>()),
   getSession: () => ({ claims: { oid: 'tenant-1', upn: 'alice@contoso.com' } }),
 }));
 
@@ -43,6 +46,7 @@ beforeEach(() => {
   listRecent.mockReset();
   getDef.mockReset();
   process.env.LOOM_SYNAPSE_WORKSPACE = 'ws1';
+  process.env.LOOM_TENANT_ADMIN_OID = 'tenant-1';
   getDef.mockResolvedValue({ properties: { targetBigDataPool: { referenceName: 'loompool' } } });
   listRecent.mockResolvedValue({ sessions: [], total: 0, scanned: 0, truncatedBy: null });
 });

@@ -17,6 +17,8 @@ import { apiOk, apiError, apiServerError } from '@/lib/api/respond';
 import { resolveItemAccessByOid } from '@/lib/auth/item-access';
 import { readAppRuntime, saveAppRuntime, LOOM_APP_RUNTIME_TYPE } from '@/lib/apps/runtime-store';
 import { importApiFromOpenApi, apimConfigGate, ApimError } from '@/lib/azure/apim-client';
+import { publishItemApi } from '@/lib/api/apim-access';
+import { NameInUseError } from '@/lib/azure/created-objects';
 import { recordThreadEdge } from '@/lib/thread/thread-edges';
 import { withSession } from '@/lib/api/route-toolkit';
 
@@ -55,7 +57,7 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
     }
 
     const body = (await req.json().catch(() => ({}))) as { path?: string };
-    const apiPath = slug(body.path || access.item.displayName || 'app') + '-app';
+    const wantedId = slug(body.path || access.item.displayName || 'app') + '-app';
     const displayName = `${access.item.displayName || 'App'} (API)`;
 
     // Contract: agent-fastapi ships POST /invoke; anything else = root passthrough.
@@ -84,9 +86,13 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
     };
 
     try {
-      const api = await importApiFromOpenApi({
-        apiId: apiPath, displayName, path: apiPath, format: 'openapi+json', value: JSON.stringify(openApi),
-        serviceUrl,
+      let apiPath = wantedId;
+      const api = await publishItemApi(session, access.item, wantedId, rt.publishedApiId, (apiId) => {
+        apiPath = apiId;
+        return importApiFromOpenApi({
+          apiId, displayName, path: apiId, format: 'openapi+json', value: JSON.stringify(openApi),
+          serviceUrl,
+        });
       });
       // APIM's import PUT response can omit properties.path/displayName — fall
       // back to the values we SENT (apiPath/displayName) so the receipt never
@@ -100,6 +106,7 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
       });
       return apiOk({ api: { id: api.id, name: resolvedName, path: resolvedPath, displayName: api.displayName || displayName }, serviceUrl, note: 'Published to Azure API Management — find it in the Marketplace → APIs tab.' });
     } catch (e: unknown) {
+      if (e instanceof NameInUseError) return apiError(e.message, e.status, { code: e.code });
       const status = e instanceof ApimError ? (e.status || 502) : 502;
       return apiError(`APIM publish failed: ${e instanceof Error ? e.message : String(e)}`, status, { code: 'publish_failed' });
     }

@@ -17,13 +17,13 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import { databricksConfigGate } from '@/lib/azure/databricks-client';
 import {
   getTableLineage,
   UnityCatalogNotConfiguredError,
   UnityCatalogError,
 } from '@/lib/azure/unity-catalog-client';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -31,9 +31,7 @@ export const dynamic = 'force-dynamic';
 interface CanvasLineageNode { id: string; label: string; type?: string; source: 'unity-catalog'; focus?: boolean; }
 interface CanvasLineageEdge { from: string; to: string; }
 
-export async function GET(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(async (req: NextRequest) => {
 
   const g = databricksConfigGate();
   if (g) {
@@ -69,4 +67,4 @@ export async function GET(req: NextRequest) {
     const status = e instanceof UnityCatalogError ? e.status : (e?.status || 502);
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: status || 502 });
   }
-}
+});

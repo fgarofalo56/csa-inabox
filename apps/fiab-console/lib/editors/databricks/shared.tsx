@@ -501,3 +501,5 @@ export type {
   QueryResponse, Warehouse, WarehouseState, SchemaResponse, Cluster, ClusterLibrary,
   WorkspaceObject, RunRow, CellResult,
 };
+
+export { refusalText } from '@/lib/util/admin-refusal';

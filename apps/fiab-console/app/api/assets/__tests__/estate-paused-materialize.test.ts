@@ -60,6 +60,22 @@ describe('asset materialize while the estate is paused', () => {
   });
 });
 
+describe('the identity of a reconciler pass', () => {
+  it('is the owner of the assets in the deployment\'s Entra tenant', async () => {
+    // Value that breaks it: a session with only the oid (no tid), which no tenant-bound access check confirms.
+    vi.stubEnv('LOOM_TENANT_ID', 'entra-tenant');
+    vi.stubEnv('LOOM_TENANT_ADMIN_GROUP_ID', '');
+    const { POST } = await import('@/app/api/internal/assets/reconcile/route');
+    await POST(new NextRequest('https://loom.test/api/internal/assets/reconcile', {
+      method: 'POST', headers: { 'x-loom-internal-token': 't' }, body: '{}',
+    }));
+    vi.unstubAllEnvs();
+    expect(materializeAsset.mock.calls.map((c) => (c[0] as { claims: object }).claims)).toEqual([
+      { oid: 't1', tid: 'entra-tenant', upn: 't1', name: 'asset-reconciler' },
+    ]);
+  });
+});
+
 describe('asset reconciler while the estate is paused', () => {
   it('counts the refusal as deferred, not a failure, and never writes a failed outcome', async () => {
     const { POST } = await import('@/app/api/internal/assets/reconcile/route');
