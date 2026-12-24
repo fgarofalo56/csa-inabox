@@ -29,6 +29,9 @@ import {
   CostCell, UtilizationSparkCell, detailCache, fmtCurrency,
   type AzureRes, type MetricSeries,
 } from '@/lib/components/admin/capacity-cells';
+import {
+  CapacityGroupsCounted, deployedLabel, type CountedGroup,
+} from '@/lib/components/admin/capacity-groups-counted';
 
 function portalUrl(id: string): string {
   // Azure portal deep-link to the resource Overview blade.
@@ -60,6 +63,8 @@ interface Response {
   ok: boolean;
   subscription?: string;
   resourceGroups?: string[];
+  groups?: CountedGroup[];
+  complete?: boolean;
   totalResources?: number;
   byProvider?: Record<string, number>;
   resources?: AzureRes[];
@@ -483,7 +488,7 @@ export default function CapacityPage() {
               <div className={styles.stat}>
                 <span className={styles.statIcon} aria-hidden><Server20Regular /></span>
                 <div className={styles.statBody}>
-                  <div className={styles.statLabel}>Total resources</div>
+                  <div className={styles.statLabel}>{deployedLabel(data.complete)}</div>
                   <div className={styles.statValue}>{data.totalResources}</div>
                 </div>
               </div>
@@ -499,13 +504,7 @@ export default function CapacityPage() {
             </div>
           </Section>
 
-          {data.errors && data.errors.length > 0 && (
-            <MessageBar intent="warning" className={a.messageBar}>
-              <MessageBarBody>
-                Partial result — could not list some RGs: {data.errors.join(' · ')}
-              </MessageBarBody>
-            </MessageBar>
-          )}
+          <CapacityGroupsCounted groups={data.groups || []} errors={data.errors || []} />
 
           <Section
             title="Scale & manage"

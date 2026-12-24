@@ -19,7 +19,8 @@
  * No Fabric handles anywhere (no-fabric-dependency) — coordinates are Azure ids.
  */
 import { NextResponse } from 'next/server';
-import { armBase, armScope } from '@/lib/azure/cloud-endpoints';
+import { armScope } from '@/lib/azure/cloud-endpoints';
+import { queryDlzResourceGroups, ResourceGraphHttpError } from '@/lib/azure/dlz-resource-groups';
 import { uamiArmCredential } from '@/lib/azure/arm-credential';
 import { getTenantTopologySafe } from '@/lib/setup/tenant-topology';
 import {
@@ -35,7 +36,6 @@ import {
 } from '@/lib/setup/landing-zones-model';
 import { listLandingZones } from '@/lib/azure/landing-zones-store';
 import { withSession } from '@/lib/api/route-toolkit';
-import { armCountedRawFetch } from '@/lib/util/arm-counted-raw-fetch';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -89,38 +89,12 @@ export const GET = withSession(async (_req, { session }) => {
 
   let dlzRows: DlzRgRow[] = [];
   try {
-    const res = await armCountedRawFetch(
-      `${armBase()}/providers/Microsoft.ResourceGraph/resources?api-version=2022-10-01`,
-      {
-        method: 'POST',
-        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-        body: JSON.stringify({
-          query:
-            "ResourceContainers | where type == 'microsoft.resources/subscriptions/resourcegroups' " +
-            "| where name startswith 'rg-csa-loom-dlz-' " +
-            '| project name, subscriptionId, location | order by name asc',
-        }),
-        cache: 'no-store',
-      },
-    );
-    if (!res.ok) {
-      const t = await res.text().catch(() => '');
-      return NextResponse.json(
-        { ok: false, error: `Resource Graph ${res.status}: ${t.slice(0, 200)}` },
-        { status: 502 },
-      );
-    }
-    const j: any = await res.json();
-    dlzRows = ((j?.data || []) as any[]).map((r) => ({
-      name: r.name,
-      subscriptionId: r.subscriptionId,
-      location: r.location,
-    }));
+    dlzRows = await queryDlzResourceGroups(token);
   } catch (e: any) {
-    return NextResponse.json(
-      { ok: false, error: `Resource Graph request failed: ${e?.message ?? String(e)}` },
-      { status: 502 },
-    );
+    const error = e instanceof ResourceGraphHttpError
+      ? e.message
+      : `Resource Graph request failed: ${e?.message ?? String(e)}`;
+    return NextResponse.json({ ok: false, error }, { status: 502 });
   }
 
   // ── Attach state: probe write permission for each cross-sub DLZ ─────────────

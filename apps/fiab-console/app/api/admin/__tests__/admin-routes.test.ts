@@ -637,8 +637,9 @@ describe('/api/admin/azure-resources', () => {
     expect(j.ok).toBe(true);
     expect(j.totalResources).toBeGreaterThanOrEqual(1);
     expect(Object.keys(j.byProvider)).toContain('DocumentDB');
-    expect(calls[0]).toMatch(/management\.azure\.com\/subscriptions\/11111111/);
-    expect(calls[0]).toMatch(/api-version=2024-03-01/);
+    const list = calls.find((u) => u.includes('/resourceGroups/'))!;
+    expect(list).toMatch(/management\.azure\.com\/subscriptions\/11111111/);
+    expect(list).toMatch(/api-version=2024-03-01/);
   });
 });
 

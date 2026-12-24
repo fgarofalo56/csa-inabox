@@ -56,8 +56,13 @@ every scale control fully functional; only the cost overlay is gated, per
 ## Backend per control
 
 - **Inventory** — `azure-resources/route.ts` calls ARM resource list with the
-  console UAMI (`ChainedTokenCredential`), filtered to the deployment's
-  resource groups; 503-style JSON when `LOOM_SUBSCRIPTION_ID` is unset.
+  console UAMI (`ChainedTokenCredential`) for the admin group, the wired landing
+  zone, every `rg-csa-loom-dlz-*` group Resource Graph returns and the groups of
+  the registered landing zones; 503-style JSON when `LOOM_SUBSCRIPTION_ID` is
+  unset. Each group and resource id is counted once and every `nextLink` page is
+  read. The page shows "Resources deployed" (existing, not necessarily running)
+  with the groups counted; a group that cannot be read is named and the total is
+  labelled incomplete.
 - **Scale** — each `scaling/*` route reads the target resource via ARM GET,
   applies a PATCH with the new SKU/throughput/replica shape, and returns the new
   provisioning state. `ScalePicker` enumerates allowed SKUs per service;
