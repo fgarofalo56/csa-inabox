@@ -388,8 +388,8 @@ export const synapsePipelineAutoBind: AutoBindProvider = {
     // the routes decide whether it may be changed.
     if (stateString(ctx, 'pipelineName') === name) return true;
     // A pipeline this item did not create is neither attached nor seeded.
-    const { itemOwnsSynapseArtifact, NameInUseError } = await import('./created-objects');
-    if (!(await itemOwnsSynapseArtifact(ownerOf(ctx), 'synapse-pipeline', name))) throw new NameInUseError('Synapse pipeline', name);
+    const { itemOwnsArtifact, NameInUseError } = await import('./created-objects');
+    if (!(await itemOwnsArtifact(ownerOf(ctx), 'synapse-pipeline', name))) throw new NameInUseError('Synapse pipeline', name);
     return true;
   },
 
@@ -409,9 +409,9 @@ export const synapsePipelineAutoBind: AutoBindProvider = {
   /** #3549 (review BLOCKER 3) — see the ADF twin. Fails CLOSED, also for a pipeline that is not the item's. */
   isEmpty: async (name, _coords, ctx) => {
     const { getPipeline } = await import('./synapse-dev-client');
-    const { itemOwnsSynapseArtifact } = await import('./created-objects');
+    const { itemOwnsArtifact } = await import('./created-objects');
     try {
-      if (!(await itemOwnsSynapseArtifact(ownerOf(ctx), 'synapse-pipeline', name))) return false;
+      if (!(await itemOwnsArtifact(ownerOf(ctx), 'synapse-pipeline', name))) return false;
       const p: any = await getPipeline(name);
       const activities = p?.properties?.activities;
       return Array.isArray(activities) && activities.length === 0;

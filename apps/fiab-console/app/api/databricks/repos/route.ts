@@ -11,10 +11,11 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import {
   databricksConfigGate, listRepos, createRepo, deleteRepo,
 } from '@/lib/azure/databricks-client';
+import { withSession, withTenantAdmin } from '@/lib/api/route-toolkit';
+import { GIT_FOLDERS_ADMIN_ONLY } from '@/lib/api/databricks-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -30,9 +31,7 @@ function gate() {
   return null;
 }
 
-export async function GET() {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(async (_req, { session }) => {
   const g = gate(); if (g) return g;
   try {
     const repos = (await listRepos()).map((r) => ({
@@ -48,11 +47,9 @@ export async function GET() {
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
-}
+});
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withTenantAdmin(async (req: NextRequest, { session }) => {
   const g = gate(); if (g) return g;
   const body = await req.json().catch(() => ({}));
   const url: string = typeof body?.url === 'string' ? body.url.trim() : '';
@@ -69,11 +66,9 @@ export async function POST(req: NextRequest) {
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
-}
+}, GIT_FOLDERS_ADMIN_ONLY);
 
-export async function DELETE(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const DELETE = withTenantAdmin(async (req: NextRequest) => {
   const g = gate(); if (g) return g;
   const id = Number(req.nextUrl.searchParams.get('id'));
   if (!Number.isFinite(id)) return NextResponse.json({ ok: false, error: 'id query param is required' }, { status: 400 });
@@ -83,4 +78,4 @@ export async function DELETE(req: NextRequest) {
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
-}
+}, GIT_FOLDERS_ADMIN_ONLY);

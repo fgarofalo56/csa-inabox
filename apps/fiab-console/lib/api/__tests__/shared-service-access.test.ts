@@ -9,6 +9,7 @@
  * What breaks an allowed row: a check that refuses the role that owns the page.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { join } from 'node:path';
 import { NextRequest, NextResponse } from 'next/server';
 
 const h = vi.hoisted(() => {
@@ -27,6 +28,8 @@ const h = vi.hoisted(() => {
     oid: 'user', dlz: false, tokens: 0, jobs: 1, sub: {} as Record<string, string>, apiPath: 'dab/d1',
     items: {} as Record<string, { canWrite: boolean; state: Record<string, any> }>,
     exists: new Set<string>(),
+    /** An answer for one test: JSON, a response, or undefined for the default one. */
+    reply: undefined as undefined | ((method: string, path: string, url: URL) => object | undefined),
   };
 });
 
@@ -38,7 +41,7 @@ vi.mock('@/lib/azure/aca-managed-identity', () => ({ AcaManagedIdentityCredentia
 vi.mock('@/lib/auth/session', async (orig) => ({ ...(await orig<object>()), getSession: () => (h.oid ? { claims: { oid: h.oid, tid: 't', upn: 'u@t.com' }, exp: 9e9 } : null) }));
 const doc = (key: string) => {
   const [itemType, id] = key.split('/');
-  return { id, itemType, workspaceId: 'ws', displayName: id, state: h.items[key].state };
+  return { id, itemType, workspaceId: 'ws', displayName: id, state: structuredClone(h.items[key].state) };
 };
 vi.mock('@/lib/auth/item-access', () => ({
   // `user` holds every item, `viewer` may read them, `admin` may edit them, nobody else can open one.
@@ -98,6 +101,8 @@ const answer = async (url: unknown, init?: RequestInit) => {
   sent.push(`${init?.method ?? 'GET'} ${u.pathname}`);
   if (init?.method === 'PUT' || init?.method === 'PATCH') bodies[u.pathname.split('/').pop()!] = JSON.parse(String(init.body));
   const isGet = (init?.method ?? 'GET') === 'GET';
+  const own = h.reply?.(init?.method ?? 'GET', u.pathname, u);
+  if (own) return own instanceof Response ? own : Response.json(own);
   // A product named `open-…` asks for no approval; a subscription is for the product its name ends with.
   const apim = /\/service\/[^/]+\/(products|subscriptions|apis)\/([^/]+)$/.exec(u.pathname);
   if (isGet && apim?.[1] === 'products') return Response.json({ name: apim[2], properties: { state: 'published', approvalRequired: !apim[2].startsWith('open-') } });
@@ -124,6 +129,7 @@ const fetchMock = vi.fn(answer);
 
 beforeEach(() => {
   vi.stubGlobal('fetch', fetchMock);
+  h.reply = undefined;
   sent = []; bodies = {}; h.sub = {}; h.apiPath = 'dab/d1'; h.oid = 'user'; h.dlz = false; h.tokens = 0; listed = 0;
   h.exists = new Set(['taken', 'orders', 'es-own', 'theirs', 'j1', 'p1', 'ls1']);
   const synapse = ['pipeline:p1', 'dataset:d1', 'dataflow:f1', 'linkedservice:ls1', 'trigger:t1', 'sqlscript:s1', 'kqlscript:k1', 'sparkjob:j1', 'runtime:ir'];
@@ -136,7 +142,7 @@ beforeEach(() => {
     // Names a hub in editable state only: that is not ownership.
     'eventstream/claims': { canWrite: true, state: { transportHub: 'orders', sources: [{ eventHubName: 'orders' }] } },
     'service-bus-namespace/bus': { canWrite: true, state: { sharedObjectsCreated: ['bus:jobs', 'bus:news'] } },
-    'data-pipeline/mine': { canWrite: true, state: { sharedObjectsCreated: synapse.map((s) => `synapse-${s}`) } },
+    'data-pipeline/etl': { canWrite: true, state: { sharedObjectsCreated: synapse.map((s) => `synapse-${s}`) } },
     'data-pipeline/installed': { canWrite: true, state: { pipelineName: 'p0', provisioning: { secondaryIds: { backend: 'synapse', pipelineName: 'p0' } } } },
     // Names a pipeline in editable state only: that is not ownership.
     'data-pipeline/claims': { canWrite: true, state: { pipelineName: 'theirs' } },
@@ -196,7 +202,7 @@ describe('settings of a whole shared service', () => {
   ];
   it.each(ADMIN_ONLY)('%s needs a tenant admin, whatever item is open', async (_n, c) => {
     await refused({ ...c, item: 'event-hubs-namespace/mine' });
-    await refused({ ...c, item: 'data-pipeline/mine' });
+    await refused({ ...c, item: 'data-pipeline/etl' });
     h.oid = 'admin';
     await reaches(c);
   });
@@ -239,7 +245,7 @@ describe('Synapse workspace objects', () => {
     for (const oid of ['other', 'viewer']) {
       h.oid = oid;
       await refused(c);
-      await refused({ ...c, item: 'data-pipeline/mine' });
+      await refused({ ...c, item: 'data-pipeline/etl' });
     }
     h.oid = 'user';
     await reaches(c);
@@ -249,7 +255,7 @@ describe('Synapse workspace objects', () => {
   // input: decide by the item in the request (`?item=` or the header) alone.
   it.each(WRITES.filter(([, c]) => !(c.body as any)?.properties))('%s: an item of the caller does not reach an unrecorded object', async (_n, c) => {
     const theirs = onTheirs(c);
-    for (const item of ['synapse-notebook/nb', 'data-pipeline/mine', 'data-pipeline/claims']) {
+    for (const item of ['synapse-notebook/nb', 'data-pipeline/etl', 'data-pipeline/claims']) {
       await refused({ ...theirs, item, query: `${theirs.query ?? ''}&item=${item}` });
     }
     h.oid = 'admin';
@@ -270,6 +276,21 @@ describe('Synapse workspace objects', () => {
     await reaches({ mod: PIPELINES, verb: 'DELETE', query: 'name=fresh' }, 'DELETE /pipelines/fresh');
     expect(h.items['data-pipeline/installed'].state.sharedObjectsCreated).toEqual([]);
   });
+  it('an editor who saves without naming the item keeps its record', async () => {
+    // Breaking input: drop the record for everyone, so the item loses what it has just written.
+    h.items['data-pipeline/etl'].state.sharedObjectsCreated.push('synapse-pipeline:fresh');
+    await reaches({ mod: PIPELINES, verb: 'POST', body: { name: 'fresh', properties: { activities: [] } } }, 'PUT /pipelines/fresh');
+    expect(h.items['data-pipeline/etl'].state.sharedObjectsCreated).toContain('synapse-pipeline:fresh');
+  });
+  it('an object a tenant admin creates without an item belongs to no item', async () => {
+    // Breaking inputs: keep an older record of the name; drop the record of an object that exists.
+    const state = h.items['data-pipeline/etl'].state;
+    state.sharedObjectsCreated.push('synapse-pipeline:fresh');
+    h.oid = 'admin';
+    for (const name of ['fresh', 'p1']) await reaches({ mod: PIPELINES, verb: 'POST', body: { name, properties: { activities: [] } } }, `PUT /pipelines/${name}`);
+    expect(h.items['data-pipeline/etl'].state.sharedObjectsCreated).not.toContain('synapse-pipeline:fresh');
+    expect(h.items['data-pipeline/etl'].state.sharedObjectsCreated).toContain('synapse-pipeline:p1');
+  });
 
   it('an integration runtime that exists is not replaced; a new one is recorded', async () => {
     const IR = /\/integrationRuntimes\//;
@@ -286,7 +307,7 @@ describe('Synapse workspace objects', () => {
   it('nothing is written when the name lookup fails', async () => {
     // Breaking input: treat a failed lookup as a free name.
     h.exists.add('*error*');
-    const r = await run({ mod: PIPELINES, verb: 'POST', item: 'data-pipeline/mine', body: { name: 'fresh', properties: { activities: [] } } });
+    const r = await run({ mod: PIPELINES, verb: 'POST', item: 'data-pipeline/etl', body: { name: 'fresh', properties: { activities: [] } } });
     expect(r.status).toBe(502);
     expect(sent).toEqual(['GET /pipelines/fresh']);
   });
@@ -294,11 +315,11 @@ describe('Synapse workspace objects', () => {
   it('a trigger or pipeline cannot start a pipeline the caller may not run', async () => {
     const ref = (name: string) => ({ pipelineReference: { referenceName: name, type: 'PipelineReference' } });
     const trigger = (name: string): Call => ({
-      mod: () => import('@/app/api/synapse/triggers/route'), verb: 'POST', item: 'data-pipeline/mine',
+      mod: () => import('@/app/api/synapse/triggers/route'), verb: 'POST', item: 'data-pipeline/etl',
       body: { name: 't9', properties: { type: 'ScheduleTrigger', pipelines: [ref(name)], typeProperties: {} } },
     });
     const parent = (name: string): Call => ({
-      mod: PIPELINES, verb: 'POST', item: 'data-pipeline/mine',
+      mod: PIPELINES, verb: 'POST', item: 'data-pipeline/etl',
       body: { name: 'p9', properties: { activities: [{ name: 'a', type: 'ExecutePipeline', typeProperties: { pipeline: { referenceName: name, type: 'PipelineReference' } } }] } },
     });
     await refused(trigger('theirs'));
@@ -367,9 +388,9 @@ describe('Synapse workspace objects', () => {
     await refused({ ...c, item: 'data-pipeline/shared' });
     await refused({ ...c, item: 'data-pipeline/unknown' });
     await refused({ ...c, item: 'report/r1' });
-    await reaches({ ...c, item: 'data-pipeline/mine' });
+    await reaches({ ...c, item: 'data-pipeline/etl' });
     // The catalog tile of a stored data pipeline.
-    await reaches({ ...c, item: 'synapse-pipeline/mine' });
+    await reaches({ ...c, item: 'synapse-pipeline/etl' });
   });
   it('a tenant admin needs no item, and lists stay open', async () => {
     await reaches({ mod: () => import('@/app/api/synapse/pipelines/route'), verb: 'GET' });
@@ -605,6 +626,15 @@ describe('Spark batch jobs and task flows', () => {
     expect(runs()).toEqual([]);
     await launch(7);
     expect(runs()).toEqual(['POST /api/2.1/jobs/run-now']);
+    // Without a `state.jobId`, the provisioning receipt names the job; its owner tag still decides.
+    // Breaking inputs: refuse an item that has only a receipt; run the receipt's job unchecked.
+    const receipt = (jobId: string) => { h.items['databricks-job/dj'] = { canWrite: true, state: { provisioning: { secondaryIds: { jobId } } } }; return launchItemRun(doc('databricks-job/dj') as any, session); };
+    await expect(receipt('8')).rejects.toThrow(/did not run Databricks job 8/);
+    await expect(receipt('')).rejects.toThrow(/not bound to a real job id/);
+    expect(runs()).toHaveLength(1);
+    await receipt('7');
+    expect(runs()).toHaveLength(2);
+    expect(bodies['run-now'].job_id).toBe(7);
   });
   it('a task flow runs a notebook only on a cluster the workspace may use', async () => {
     // Breaking input: run on the cluster id in editable state.
@@ -615,6 +645,19 @@ describe('Spark batch jobs and task flows', () => {
     expect(sent.filter((s) => s.startsWith('POST'))).toEqual([]);
     await launch('c-1');
     expect(sent.some((s) => s.startsWith('POST'))).toBe(true);
+  });
+  it('a state set on the gateway page carries the comment that tells it from the subscriber\'s own', async () => {
+    // Breaking input: send the state alone, which leaves an earlier comment of the subscriber in place.
+    h.oid = 'admin';
+    const { PATCH } = await import('@/app/api/apim/subscriptions/[sid]/route');
+    const set = async (body: object) => {
+      bodies = {};
+      const res = await PATCH(new NextRequest('https://loom.test/x', { method: 'PATCH', body: JSON.stringify(body) }), { params: Promise.resolve({ sid: 'mkt-someone' }) } as any);
+      expect(res.status).toBe(200);
+      return bodies['mkt-someone'].properties;
+    };
+    expect(await set({ state: 'suspended' })).toEqual({ state: 'suspended', stateComment: 'Set to suspended in Loom' });
+    expect(await set({ displayName: 'n' })).toEqual({ displayName: 'n' });
   });
   it('an asset materializes with a Databricks job of an item the caller can edit', async () => {
     // Breaking input: run the bound id without reading the job's owner tag.
@@ -829,6 +872,14 @@ describe('event hubs, queues and topics', () => {
     await reaches({ mod: hubs, verb: 'DELETE', query: 'name=Fresh', item: 'event-hubs-namespace/mine' });
     expect(h.items['event-hubs-namespace/mine'].state.sharedObjectsCreated).toEqual(['hub:orders']);
   });
+  it('a hub a tenant admin creates without an item belongs to no item', async () => {
+    // Breaking inputs: keep an older record of the name; drop the record of a hub that exists.
+    h.items['eventstream/claims'].state.sharedObjectsCreated = ['hub:fresh'];
+    h.oid = 'admin';
+    for (const name of ['fresh', 'orders']) await reaches({ mod: hubs, verb: 'POST', body: { name } }, `PUT ${EH}/eventhubs/${name}`);
+    expect(h.items['eventstream/claims'].state.sharedObjectsCreated).toEqual([]);
+    expect(h.items['event-hubs-namespace/mine'].state.sharedObjectsCreated).toEqual(['hub:orders']);
+  });
   it('a name in use is a 409 for an editor, and is not recorded', async () => {
     const r = await run({ mod: hubs, verb: 'POST', body: { name: 'TAKEN' }, item: 'event-hubs-namespace/mine' });
     expect(r.status).toBe(409);
@@ -886,7 +937,7 @@ describe('compute state', () => {
     ['compute target start', { mod: () => import('@/app/api/loom/compute-targets/[id]/[verb]/route'), verb: 'POST', params: { id: 'dedicated-sql:pool1', verb: 'start' } }],
   ];
   it.each(POOL)('%s needs the Scale role', async (_n, c) => {
-    await refused({ ...c, item: 'data-pipeline/mine' });
+    await refused({ ...c, item: 'data-pipeline/etl' });
     h.dlz = true;
     await reaches(c);
   });
@@ -927,5 +978,669 @@ describe('resources named by a request', () => {
     // A name that only starts like the configured one is another resource.
     expect((await denyForeignResource(s('user'), `${EH}-two/eventhubs/x`, EH))?.status).toBe(403);
     expect(await denyForeignResource(s('admin'), iot('rg-other', 'iot-two'))).toBeNull();
+  });
+});
+
+/** Read-only calls that find out who owns a named object. */
+const OWNER_READS = /^GET \/(api\/2\.1\/jobs\/get|api\/2\.0\/pipelines\/[^/]+|api\/2\.0\/sql\/warehouses\/[^/]+|subscriptions\/.*\/streamingjobs\/[^/]+)$/;
+const routeAt = (path: string) => () => import(/* @vite-ignore */ join(__dirname, '../../../app/api', path, 'route.ts'));
+/** Refused, and nothing was sent but the owner lookup. */
+async function denied(c: Call, status = 403) {
+  sent = [];
+  const r = await run(c);
+  expect({ status: r.status, sent: sent.filter((s) => !OWNER_READS.test(s)) }).toEqual({ status, sent: [] });
+  const b = await r.json();
+  expect(`${b.reason ?? b.error}`.length).toBeGreaterThan(20);
+}
+/** Allowed, and something was sent. */
+async function works(c: Call) {
+  sent = [];
+  const r = await reaches(c);
+  expect({ status: r.status, body: r.status === 200 || r.status === 202 ? '' : await r.clone().text() }).toMatchObject({ body: '' });
+  return r;
+}
+
+describe('objects in the shared Databricks workspace', () => {
+  const DBX = (path: string) => routeAt(`databricks/${path}`);
+  const UC = (path: string) => DBX(`unity-catalog/${path}`);
+  const OWN = ['dbx-job:5', 'dbx-pipeline:pl5', 'dbx-path:/Shared/own', 'dbx-model:own', 'dbx-schema:main.own', 'dbx-table:main.s.own', 'dbx-volume:main.s.own'];
+  beforeEach(() => {
+    vi.stubEnv('LOOM_DATABRICKS_HOSTNAME', 'adb-1.azuredatabricks.net');
+    h.items['databricks-notebook/work'] = { canWrite: true, state: { sharedObjectsCreated: OWN } };
+    h.items['databricks-notebook/readonly'] = { canWrite: false, state: {} };
+    h.reply = (method, path) => {
+      if (path === '/api/2.0/sql/statements') return { statement_id: 's', status: { state: 'SUCCEEDED' }, manifest: { schema: { columns: [] } }, result: { data_array: [] } };
+      if (path === '/api/2.0/sql/warehouses') return { warehouses: [{ id: 'w1', state: 'RUNNING' }] };
+      if (path === '/api/2.0/workspace/get-status') return { path: 'x', object_type: 'NOTEBOOK' };
+      if (method === 'GET' && /^\/api\/2\.0\/pipelines\//.test(path)) return { pipeline_id: 'p', spec: { name: 'x' } };
+      if (method === 'POST' && path === '/api/2.0/pipelines') return { pipeline_id: 'pl9' };
+      if (path.startsWith('/api/2.0/fs/files/')) return new Response(null, { status: 204 });
+      return undefined;
+    };
+  });
+
+  const CHANGES: [string, (own: boolean) => Call][] = [
+    ['job run', (o) => ({ mod: DBX('jobs'), verb: 'POST', body: { action: 'run', jobId: o ? 5 : 8 } })],
+    ['job delete', (o) => ({ mod: DBX('jobs'), verb: 'DELETE', query: `jobId=${o ? 5 : 8}` })],
+    ['pipeline start', (o) => ({ mod: DBX('pipelines'), verb: 'POST', body: { action: 'start', pipelineId: o ? 'pl5' : 'pl8' } })],
+    ['pipeline delete', (o) => ({ mod: DBX('pipelines'), verb: 'DELETE', query: `pipelineId=${o ? 'pl5' : 'pl8'}` })],
+    ['notebook delete', (o) => ({ mod: DBX('notebooks'), verb: 'DELETE', query: `path=/Shared/${o ? 'own' : 'OWN'}` })],
+    ['model delete', (o) => ({ mod: DBX('mlflow/models'), verb: 'DELETE', query: `name=${o ? 'own' : 'x'}` })],
+    ['schema edit', (o) => ({ mod: UC('schemas'), verb: 'PATCH', body: { full_name: o ? 'main.own' : 'main.x', comment: 'c' } })],
+    ['schema delete', (o) => ({ mod: UC('schemas'), verb: 'DELETE', query: `full_name=${o ? 'main.own' : 'main.x'}` })],
+    ['table edit', (o) => ({ mod: UC('tables'), verb: 'PATCH', body: { full_name: o ? 'main.s.own' : 'main.s.x', comment: 'c' } })],
+    ['table delete', (o) => ({ mod: UC('tables'), verb: 'DELETE', query: `full_name=${o ? 'main.s.own' : 'main.s.x'}` })],
+    ['online table delete', (o) => ({ mod: UC('online-tables'), verb: 'DELETE', query: `name=${o ? 'main.s.own' : 'main.s.x'}` })],
+    ['metric view delete', (o) => ({ mod: UC('metric-views'), verb: 'POST', body: { action: 'drop', catalog: 'main', schema: 's', name: o ? 'own' : 'x' } })],
+    ['table tags', (o) => ({ mod: UC('tags'), verb: 'POST', body: { catalog: 'main', schema: 's', name: o ? 'own' : 'x', kind: 'TABLE', tags: [{ key: 'k', value: 'v' }] } })],
+    ['volume tags', (o) => ({ mod: UC('tags'), verb: 'POST', body: { catalog: 'main', schema: 's', name: o ? 'own' : 'x', kind: 'VOLUME', tags: [{ key: 'k', value: 'v' }] } })],
+    ['volume delete', (o) => ({ mod: UC('volumes'), verb: 'DELETE', query: `full_name=${o ? 'main.s.own' : 'main.s.x'}` })],
+  ];
+  it.each(CHANGES)('%s needs write access to the item that created the object', async (_n, call) => {
+    // Breaking inputs: check only that an item is open; take the name from the request as proof.
+    const item = 'databricks-notebook/work';
+    h.dlz = true;
+    await denied({ ...call(false), item });
+    h.oid = 'viewer';
+    await denied({ ...call(true), item });
+    h.oid = 'user';
+    await works({ ...call(true), item });
+    h.items['databricks-notebook/work'].state.sharedObjectsCreated = OWN;
+    h.oid = 'admin';
+    await works(call(false));
+  });
+
+  const COLS = [{ name: 'id', type_name: 'INT' }];
+  const CREATES: [string, Call, string][] = [
+    ['job', { mod: DBX('jobs'), verb: 'POST', body: { name: 'J', notebookPath: '/Shared/own', tasks: [{ task_key: 't', notebook_task: { notebook_path: '/Shared/own' } }] } }, 'dbx-job:70'],
+    ['pipeline', { mod: DBX('pipelines'), verb: 'POST', body: { name: 'P', notebookPath: '/Shared/own' } }, 'dbx-pipeline:pl9'],
+    ['notebook', { mod: DBX('notebooks'), verb: 'POST', body: { name: 'New', path: '/Shared' } }, 'dbx-path:/Shared/New'],
+    ['experiment', { mod: DBX('mlflow/experiments'), verb: 'POST', body: { name: '/Shared/E' } }, 'dbx-experiment:/Shared/E'],
+    ['model', { mod: DBX('mlflow/models'), verb: 'POST', body: { name: 'M' } }, 'dbx-model:M'],
+    ['schema', { mod: UC('schemas'), verb: 'POST', body: { name: 'N', catalog_name: 'main' } }, 'dbx-schema:main.n'],
+    ['table', { mod: UC('tables'), verb: 'POST', body: { name: 'n', catalog_name: 'main', schema_name: 's', columns: COLS } }, 'dbx-table:main.s.n'],
+    ['table by DDL', { mod: UC('tables'), verb: 'POST', body: { mode: 'ddl', warehouse_id: 'w1', name: 'n', catalog_name: 'main', schema_name: 's', columns: COLS } }, 'dbx-table:main.s.n'],
+    ['volume', { mod: UC('volumes'), verb: 'POST', body: { name: 'n', catalog_name: 'main', schema_name: 's' } }, 'dbx-volume:main.s.n'],
+    ['metric view', { mod: UC('metric-views'), verb: 'POST', body: { action: 'create', params: { catalog: 'main', schema: 's', name: 'mv', spec: { source: 'main.s.own', dimensions: [], measures: [{ name: 'n', aggregation: 'COUNT' }] } } } }, 'dbx-table:main.s.mv'],
+  ];
+  it.each(CREATES)('a new %s needs a Databricks item, which then owns it', async (_n, call, ref) => {
+    h.dlz = true;
+    await denied(call);
+    for (const item of ['databricks-notebook/readonly', 'databricks-notebook/unknown', 'report/r1']) await denied({ ...call, item });
+    await works({ ...call, item: 'databricks-notebook/work' });
+    expect(h.items['databricks-notebook/work'].state.sharedObjectsCreated).toEqual([...OWN, ref]);
+    // Breaking input: keep the older record, so its item owns what the admin creates now.
+    h.oid = 'admin';
+    await works(call);
+    expect(h.items['databricks-notebook/work'].state.sharedObjectsCreated).toEqual(OWN);
+  });
+  it('a metric view is also built, previewed and queried from a semantic model', async () => {
+    // Breaking inputs: leave the type out; accept it on every Databricks route.
+    h.items['semantic-model/sm'] = { canWrite: true, state: {} };
+    h.items['semantic-model/shown'] = { canWrite: false, state: {} };
+    const params = (CREATES[9][1].body as any).params;
+    const call = (body: object, item = 'semantic-model/sm'): Call => ({ mod: UC('metric-views'), verb: 'POST', body, item });
+    const query = { action: 'query', catalog: 'main', schema: 's', name: 'mv', measures: ['n'] };
+    for (const body of [{ action: 'create', params }, query]) await denied(call(body, 'semantic-model/shown'));
+    expect((await run(call({ action: 'create', preview: true, params }))).status).toBe(200);
+    await works(call({ action: 'create', params }));
+    expect(h.items['semantic-model/sm'].state.sharedObjectsCreated).toEqual(['dbx-table:main.s.mv']);
+    await works(call(query));
+    for (const [name, c] of CREATES) if (name !== 'metric view') await denied({ ...c, item: 'semantic-model/sm' });
+  });
+  it('a job without a record belongs to the item in its owner tag', async () => {
+    // Breaking inputs: ignore the tag; accept read access to the item it names.
+    h.items['databricks-job/dj'] = { canWrite: true, state: {} };
+    const start: Call = { mod: DBX('jobs'), verb: 'POST', body: { action: 'run', jobId: 7 } };
+    h.oid = 'viewer';
+    await denied(start);
+    h.oid = 'user';
+    await works(start);
+  });
+  it('a deleted object leaves the item\'s record', async () => {
+    // Breaking input: keep the record, so the item owns the next object of that name.
+    await works({ mod: UC('volumes'), verb: 'DELETE', query: 'full_name=main.s.own' });
+    expect(h.items['databricks-notebook/work'].state.sharedObjectsCreated).toEqual(OWN.filter((r) => r !== 'dbx-volume:main.s.own'));
+  });
+  it('a pipeline does not run a notebook of another owner', async () => {
+    const create = (notebookPath: string): Call => ({ mod: DBX('pipelines'), verb: 'POST', item: 'databricks-notebook/work', body: { name: 'P', notebookPath } });
+    expect((await run(create('/Shared/theirs'))).status).toBe(403);
+    expect(sent.some((s) => s === 'POST /api/2.0/pipelines')).toBe(false);
+    await works(create('/Shared/own'));
+    // Breaking input: check the clean path and send the one in the request.
+    h.items['databricks-notebook/work'].state.sharedObjectsCreated = OWN;
+    await works(create('/Shared/./own'));
+    const create2 = fetchMock.mock.calls.filter(([u, i]) => i?.method === 'POST' && new URL(String(u)).pathname === '/api/2.0/pipelines').at(-1)!;
+    expect(JSON.parse(String(create2[1]!.body)).libraries).toEqual([{ notebook: { path: '/Shared/own' } }]);
+  });
+  it('a new folder needs a Databricks item', async () => {
+    // Breaking input: any signed-in user.
+    const mkdirs: Call = { mod: DBX('notebooks'), verb: 'POST', body: { mkdirs: true, path: '/Shared/f' } };
+    await denied(mkdirs);
+    await works({ ...mkdirs, item: 'databricks-notebook/work' });
+  });
+  it('a file is staged only in a volume of the item', async () => {
+    const load = (volume: string): Call => ({
+      mod: UC('tables'), verb: 'POST', item: 'databricks-notebook/work',
+      body: { mode: 'from_file', name: 'n', catalog_name: 'main', schema_name: 's', volume, file_name: 'a.csv', content: '1', warehouse_id: 'w1' },
+    });
+    await denied(load('main.s.x'));
+    await works(load('main.s.own'));
+  });
+  it('replacing a metric view needs access to the one that exists', async () => {
+    const statements: string[] = [];
+    fetchMock.mockImplementation(async (url, init) => { if (init?.body && String(init.body).includes('VIEW')) statements.push(JSON.parse(String(init.body)).statement); return answer(url, init); });
+    try {
+      const create = (name: string): Call => ({ ...CREATES[9][1], item: 'databricks-notebook/work', body: { action: 'create', params: { ...(CREATES[9][1].body as any).params, name, orReplace: true } } });
+      await run(create('x'));
+      await run(create('own'));
+    } finally { fetchMock.mockImplementation(answer); }
+    expect(statements.map((s) => s.startsWith('CREATE OR REPLACE'))).toEqual([false, true]);
+    // Breaking input: drop the owner's record when a tenant admin replaces the view.
+    h.items['databricks-notebook/work'].state.sharedObjectsCreated = OWN;
+    h.oid = 'admin';
+    await works({ ...CREATES[9][1], body: { action: 'create', params: { ...(CREATES[9][1].body as any).params, name: 'own', orReplace: true } } });
+    expect(h.items['databricks-notebook/work'].state.sharedObjectsCreated).toEqual(OWN);
+  });
+
+  const item = 'databricks-notebook/work';
+  const ADMIN_CALLS: [string, Call][] = [
+    ['schema storage', { mod: UC('schemas'), verb: 'POST', body: { name: 'n', catalog_name: 'main', storage_root: 'abfss://c@a/x' } }],
+    ['schema owner', { mod: UC('schemas'), verb: 'PATCH', body: { full_name: 'main.own', owner: 'me' } }],
+    ['schema rename', { mod: UC('schemas'), verb: 'PATCH', body: { full_name: 'main.own', new_name: 'b' } }],
+    ['schema delete with its contents', { mod: UC('schemas'), verb: 'DELETE', query: 'full_name=main.own&force=true' }],
+    ['folder delete with its contents', { mod: DBX('notebooks'), verb: 'DELETE', query: 'path=/Shared/own&recursive=true' }],
+    ['external table', { mod: UC('tables'), verb: 'POST', body: { name: 'n', catalog_name: 'main', schema_name: 's', columns: COLS, table_type: 'EXTERNAL', storage_location: 'abfss://c@a/x' } }],
+    ['table owner', { mod: UC('tables'), verb: 'PATCH', body: { full_name: 'main.s.own', owner: 'me' } }],
+    ['external volume', { mod: UC('volumes'), verb: 'POST', body: { name: 'n', catalog_name: 'main', schema_name: 's', volume_type: 'EXTERNAL', storage_location: 'abfss://c@a/x' } }],
+    ['experiment storage', { mod: DBX('mlflow/experiments'), verb: 'POST', body: { name: '/Shared/E', artifact_location: 'abfss://c@a/x' } }],
+    ['catalog tags', { mod: UC('tags'), verb: 'POST', body: { catalog: 'main', name: 'main', kind: 'CATALOG', tags: [{ key: 'k', value: 'v' }] } }],
+    ['Git folder create', { mod: DBX('repos'), verb: 'POST', body: { url: 'https://git.example/r', provider: 'gitHub' } }],
+    ['Git folder delete', { mod: DBX('repos'), verb: 'DELETE', query: 'id=5' }],
+    ['catalog create', { mod: UC('catalogs'), verb: 'POST', body: { name: 'c' } }],
+    ['catalog edit', { mod: UC('catalogs'), verb: 'PATCH', body: { name: 'c', comment: 'x' } }],
+    ['catalog delete', { mod: UC('catalogs'), verb: 'DELETE', query: 'name=c' }],
+    ['workspace bindings', { mod: UC('bindings'), verb: 'PATCH', body: { securable_type: 'catalog', securable_name: 'c', add: [{ workspace_id: 5 }] } }],
+    ['isolation mode', { mod: UC('bindings'), verb: 'POST', body: { securable_name: 'c', isolation_mode: 'OPEN' } }],
+    ['external location create', { mod: UC('external-locations'), verb: 'POST', body: { name: 'l', url: 'abfss://c@a/x', credential_name: 'c' } }],
+    ['external location edit', { mod: UC('external-locations'), verb: 'PATCH', body: { name: 'l', comment: 'x' } }],
+    ['external location delete', { mod: UC('external-locations'), verb: 'DELETE', query: 'name=l' }],
+    ['function delete', { mod: UC('functions'), verb: 'DELETE', query: 'full_name=main.s.f' }],
+    ['connection delete', { mod: UC('connections'), verb: 'DELETE', query: 'name=c' }],
+    ['connection create', { mod: UC('connections'), verb: 'POST', body: { action: 'create-foreign-catalog', name: 'n', connection: 'c', database: 'd' } }],
+    ['governed tags', { mod: UC('governed-tags'), verb: 'POST', body: { action: 'create', key: 'k' } }],
+  ];
+  it.each(ADMIN_CALLS)('%s needs a tenant admin, whatever item is open', async (_n, call) => {
+    h.dlz = true;
+    await denied({ ...call, item });
+    h.oid = 'admin';
+    await works(call);
+  });
+  // These answer before the client is reached without a full body: the role is what is checked.
+  it.each([
+    ['clean rooms', UC('clean-rooms'), 'POST'], ['access policies', UC('policies'), 'POST'],
+    ['storage tokens', UC('temporary-credentials'), 'POST'],
+    ['storage credential create', UC('storage-credentials'), 'POST'], ['storage credential edit', UC('storage-credentials'), 'PATCH'],
+    ['storage credential delete', UC('storage-credentials'), 'DELETE'],
+  ])('%s need a tenant admin', async (_n, mod, verb) => {
+    h.dlz = true;
+    await denied({ mod, verb, item });
+    h.oid = 'admin';
+    expect((await run({ mod, verb })).status).not.toBe(403);
+  });
+
+  const CLUSTER = { cluster_name: 'c', name: 'c', node_type_id: 'n', spark_version: 's' };
+  const ITEM = (path: string) => routeAt(`items/${path}`);
+  const SCALE: [string, Call][] = [
+    ['cluster start', { mod: DBX('clusters'), verb: 'POST', body: { action: 'start', clusterId: 'c-1' } }],
+    ['cluster create', { mod: DBX('clusters'), verb: 'POST', body: CLUSTER }],
+    ['cluster delete', { mod: DBX('clusters'), verb: 'DELETE', query: 'clusterId=c-1' }],
+    ['cluster item create', { mod: ITEM('databricks-cluster'), verb: 'POST', body: { spec: CLUSTER } }],
+    ['cluster item edit', { mod: ITEM('databricks-cluster/[id]'), verb: 'PATCH', query: 'clusterId=c-1', body: { spec: CLUSTER } }],
+    ['cluster item delete', { mod: ITEM('databricks-cluster/[id]'), verb: 'DELETE', query: 'clusterId=c-1' }],
+    ['cluster item state', { mod: ITEM('databricks-cluster/[id]/state'), verb: 'POST', query: 'clusterId=c-1', body: { action: 'stop' } }],
+    ['cluster libraries', { mod: ITEM('databricks-cluster/[id]/libraries'), verb: 'POST', body: { clusterId: 'c-1', libraries: [{ pypi: { package: 'x' } }] } }],
+    ['warehouse stop', { mod: DBX('warehouses'), verb: 'POST', body: { action: 'stop', id: 'w1', warehouseId: 'w1' } }],
+    ['warehouse create', { mod: DBX('warehouses'), verb: 'POST', body: { name: 'w', cluster_size: 'Small' } }],
+    ['warehouse delete', { mod: DBX('warehouses'), verb: 'DELETE', query: 'id=w1&warehouseId=w1' }],
+    ['serving endpoint create', { mod: DBX('serving-endpoints'), verb: 'POST', body: { name: 'e', model_name: 'own', model_version: '1' } }],
+    ['serving endpoint delete', { mod: DBX('serving-endpoints'), verb: 'DELETE', query: 'name=e' }],
+  ];
+  it.each(SCALE)('%s needs the Scale role', async (_n, call) => {
+    await denied({ ...call, item });
+    h.dlz = true;
+    await works(call);
+  });
+  it.each(['edit', 'start', 'state', 'delete'])('warehouse %s from an item: the linked item or the Scale role', async (action) => {
+    // Breaking input: change whichever warehouse id the request names.
+    h.items['databricks-sql-warehouse/wh'] = { canWrite: true, state: {} };
+    h.items['databricks-sql-warehouse/other'] = { canWrite: false, state: {} };
+    let owner = 'other';
+    let name = 'x';
+    const before = h.reply!;
+    h.reply = (m, p, u) => (m === 'GET' && p === '/api/2.0/sql/warehouses/w9'
+      ? { id: 'w9', name, state: 'STOPPED', tags: { custom_tags: [{ key: 'loom_item_id', value: owner }] } } : before(m, p, u));
+    const call: Call = { mod: ITEM(`databricks-sql-warehouse/[id]/${action}`), verb: 'POST', params: { id: 'wh' }, query: 'warehouseId=w9', body: { action: 'stop', warehouseId: 'w9', cluster_size: 'Small' } };
+    await denied(call);
+    owner = 'wh';
+    await works(call);
+    // The deployment's own shared warehouse is nobody's, whatever its tag says.
+    name = 'loom-default';
+    await denied(call);
+    h.dlz = true;
+    await works(call);
+  });
+  it('a new dedicated pool from a warehouse item in Government takes the Scale role', async () => {
+    // Breaking input: write access to the item alone.
+    vi.stubEnv('LOOM_CLOUD', 'GCC-High');
+    h.items['databricks-sql-warehouse/wh'] = { canWrite: true, state: {} };
+    const create: Call = { mod: ITEM('databricks-sql-warehouse/[id]/create'), verb: 'POST', params: { id: 'wh' }, body: { name: 'pool_x', gov_sku: 'DW100c' } };
+    await denied(create);
+    h.dlz = true;
+    await run(create);
+    expect(sent.some((s) => s.startsWith('PUT') && s.endsWith('/sqlPools/pool_x'))).toBe(true);
+  });
+  it('a new cluster on the compute page takes the Scale role', async () => {
+    // Breaking input: any signed-in user.
+    const create: Call = { mod: routeAt('loom/compute-targets'), verb: 'POST', body: { kind: 'databricks-cluster', cluster_name: 'c', spark_version: '15.4.x-scala2.12', node_type_id: 'n', num_workers: 1 } };
+    await denied(create);
+    h.dlz = true;
+    await works(create);
+    expect(sent.some((s) => s.startsWith('POST') && s.endsWith('/clusters/create'))).toBe(true);
+  });
+  it('installing a notebook imports it into the item\'s own folder', async () => {
+    // Breaking input: a folder that items share.
+    vi.stubEnv('LOOM_SYNAPSE_WORKSPACE', '');
+    const { notebookProvisioner } = await import('@/lib/install/provisioners/notebook');
+    const imported: string[] = [];
+    fetchMock.mockImplementation(async (url, init) => {
+      if (/\/workspace\/import$/.test(new URL(String(url)).pathname)) imported.push(JSON.parse(String(init?.body)).path);
+      return answer(url, init);
+    });
+    try {
+      for (const cosmosItemId of ['work', 'readonly']) {
+        await notebookProvisioner({
+          session: {}, target: { mode: 'shared' }, cosmosItemId, workspaceId: 'ws', displayName: 'Payroll', appId: 'a',
+          content: { cells: [{ type: 'code', lang: 'pyspark', source: '1' }] },
+        } as any);
+      }
+    } finally { fetchMock.mockImplementation(answer); }
+    expect(imported).toEqual(['/Shared/loom-notebooks/work/Payroll', '/Shared/loom-notebooks/readonly/Payroll']);
+  });
+  it('lists stay open to a signed-in user', async () => {
+    h.oid = 'other';
+    for (const mod of ['jobs', 'pipelines', 'mlflow/models', 'repos', 'warehouses', 'serving-endpoints']) await works({ mod: DBX(mod), verb: 'GET' });
+  });
+});
+
+describe('Stream Analytics jobs', () => {
+  const JOB = (path: string) => routeAt(`items/stream-analytics-job/[name]/${path}`);
+  const hub = (eventHubName: string) => ({ name: 'n', inputType: 'Stream', datasourceType: 'Microsoft.EventHub/EventHub', serialization: 'Json', eventHubName });
+  const ASA: [string, (name: string) => Call][] = [
+    ['input save', (name) => ({ mod: JOB('inputs'), verb: 'PUT', params: { name }, body: { ...hub('es-own'), sharedAccessPolicyKey: 'own-key' } })],
+    ['input delete', (name) => ({ mod: JOB('inputs'), verb: 'DELETE', params: { name }, query: 'inputName=i' })],
+    ['output save', (name) => ({ mod: JOB('outputs'), verb: 'PUT', params: { name }, body: { name: 'o', datasourceType: 'Microsoft.Storage/Blob', storageAccount: 'a', container: 'c' } })],
+    ['output delete', (name) => ({ mod: JOB('outputs'), verb: 'DELETE', params: { name }, query: 'outputName=o' })],
+    ['query save', (name) => ({ mod: JOB('query'), verb: 'PUT', params: { name }, body: { query: 'SELECT 1' } })],
+    ['query test', (name) => ({ mod: JOB('test'), verb: 'POST', params: { name }, body: { mode: 'run', query: 'SELECT 1', sampleInput: [] } })],
+  ];
+  let tag: string | undefined;
+  beforeEach(() => {
+    vi.stubEnv('LOOM_ASA_RG', 'rg-dlz');
+    vi.stubEnv('LOOM_ASA_TEST_WRITE_URI', 'https://test.blob.example/c');
+    tag = undefined;
+    h.items['stream-analytics-job/sj'] = { canWrite: true, state: { sharedObjectsCreated: ['asa:mine'] } };
+    // The name in editable state is not a record.
+    h.items['stream-analytics-job/claims'] = { canWrite: true, state: { jobName: 'theirs' } };
+    h.items['eventstream/es1'] = { canWrite: true, state: {} };
+    h.reply = (m, p) => (m === 'GET' && /\/streamingjobs\/[^/]+$/.test(p) ? { id: p, name: 'j', location: 'l', tags: tag ? { loomItemId: tag } : {}, properties: { jobState: 'Stopped', sku: { name: 'Standard' } } } : undefined);
+  });
+  const changed = () => sent.filter((s) => !s.startsWith('GET')).length;
+  it.each(ASA)('%s needs write access to the item that created the job', async (_n, call) => {
+    // Breaking inputs: any signed-in user; the job name in editable state.
+    h.dlz = true;
+    await denied({ ...call('theirs'), item: 'stream-analytics-job/claims' });
+    h.oid = 'viewer';
+    await denied(call('mine'));
+    h.oid = 'user';
+    await reaches(call('mine'));
+    expect(changed()).toBeGreaterThan(0);
+    sent = []; h.oid = 'admin';
+    await reaches(call('theirs'));
+    expect(changed()).toBeGreaterThan(0);
+  });
+  it('the owner tag of an eventstream\'s job counts; start and stop also take the Scale role', async () => {
+    const state = (name: string): Call => ({ mod: JOB('state'), verb: 'POST', params: { name }, body: { action: 'stop' } });
+    await denied(state('theirs'));
+    tag = 'shared-hub-of-someone';
+    await denied(state('theirs'));
+    tag = 'es1';
+    // Breaking input: accept read access to the eventstream.
+    h.oid = 'viewer';
+    await denied(state('theirs'));
+    h.oid = 'user';
+    await works(state('theirs'));
+    tag = undefined; h.dlz = true;
+    await works(state('theirs'));
+  });
+  it('an input reads only an event hub its item may use', async () => {
+    const put = (name: string, item?: string): Call => ({ mod: JOB('inputs'), verb: 'PUT', params: { name: 'mine' }, body: hub(name), item });
+    expect((await run(put('hub-of-others', 'stream-analytics-job/sj'))).status).toBe(403);
+    expect(changed()).toBe(0);
+    h.items['stream-analytics-job/sj'].state.sharedObjectsCreated.push('hub:orders2');
+    await reaches(put('orders2', 'stream-analytics-job/sj'));
+    expect(changed()).toBe(1);
+    // Breaking input: look at the name only, or at a field the input does not use.
+    sent = [];
+    const far = { ...hub('orders2'), serviceBusNamespace: 'eh-far', namespace: 'eh-a' };
+    expect((await run({ ...put('orders2', 'stream-analytics-job/sj'), body: far })).status).toBe(403);
+    expect(changed()).toBe(0);
+    await reaches({ ...put('orders2', 'stream-analytics-job/sj'), body: { ...far, serviceBusNamespace: 'EH-A' } });
+    expect(changed()).toBe(1);
+  });
+  it('destinations of an eventstream go only to a job it may change', async () => {
+    h.items['eventstream/es1'].state = { sinks: [{ kind: 'adls', name: 's', storageAccount: 'a', container: 'c', config: {} , account: 'a' }] };
+    const sync = (asaJobName: string): Call => ({ mod: () => import('@/app/api/items/eventstream/[id]/asa-sync/route'), verb: 'POST', params: { id: 'es1' }, body: { asaJobName } });
+    await denied(sync('theirs'));
+    expect(h.items['eventstream/es1'].state.asaJobName).toBeUndefined();
+  });
+});
+
+describe('deployment-wide work', () => {
+  const GRID = () => import('@/app/api/business-events/topics/route');
+  const TYPES = () => import('@/app/api/business-events/types/route');
+  const APIM = () => import('@/app/api/admin/scaling/apim/route');
+  const CALLS: [string, Call][] = [
+    ['business event topic create', { mod: GRID, verb: 'POST', body: { name: 't' } }],
+    ['business event topic delete', { mod: GRID, verb: 'DELETE', query: 'name=t' }],
+    ['gateway tier read', { mod: APIM, verb: 'GET' }],
+    ['gateway tier change', { mod: APIM, verb: 'POST', body: { sku: 'Standard', capacity: 1 } }],
+  ];
+  beforeEach(() => { vi.stubEnv('LOOM_EVENTGRID_TOPICS_RG', 'rg-dlz'); vi.stubEnv('LOOM_EVENTGRID_RG', 'rg-dlz'); vi.stubEnv('LOOM_EVENTGRID_SUB', SUB); });
+  it.each(CALLS)('%s needs a tenant admin', async (_n, call) => {
+    h.dlz = true;
+    await denied({ ...call, item: 'apim-api/api1' });
+    h.oid = 'admin';
+    await reaches(call);
+  });
+  it('business event types are changed by a tenant admin', async () => {
+    h.dlz = true;
+    await denied({ mod: TYPES, verb: 'POST', body: { eventType: 'a', displayName: 'a', category: 'c', fields: [], channels: ['eventgrid'] } });
+    await denied({ mod: TYPES, verb: 'DELETE', query: 'id=a' });
+    h.oid = 'admin';
+    expect((await run({ mod: TYPES, verb: 'DELETE' })).status).not.toBe(403);
+  });
+  it('code runs for an editor of the data agent it names', async () => {
+    // Breaking input: any signed-in user.
+    h.items['data-agent/ag'] = { canWrite: true, state: {} };
+    const code = (agentId?: string, item?: string): Call => ({ mod: () => import('@/app/api/copilot/code-interpret/route'), verb: 'POST', body: { code: 'print(1)', agentId }, item });
+    await denied(code());
+    await denied(code(undefined, 'data-pipeline/etl'));
+    h.oid = 'viewer';
+    await denied(code('ag'));
+    h.oid = 'user';
+    vi.stubEnv('LOOM_SYNAPSE_WORKSPACE', '');
+    // Past the check: the next answer is about the configuration.
+    for (const c of [code('ag'), code(undefined, 'data-agent/ag')]) expect((await run(c)).status).toBe(503);
+  });
+  it('warming a Spark session needs an item with Spark work, and a pool that exists', async () => {
+    const warm = (poolName?: string, item?: string): Call => ({ mod: () => import('@/app/api/spark/session-pool/route'), verb: 'POST', body: { action: 'warm', backend: 'synapse', poolName }, item });
+    await denied(warm());
+    await denied(warm(undefined, 'report/r1'));
+    await denied(warm(undefined, 'data-pipeline/shared'));
+    h.reply = (m, p) => (p.endsWith('/bigDataPools') ? { value: [{ name: 'spark1', properties: { provisioningState: 'Succeeded' } }] } : undefined);
+    sent = [];
+    const r = await run(warm('not-a-pool', 'data-pipeline/etl'));
+    expect(sent.filter((s) => s.startsWith('POST'))).toEqual([]);
+    expect(r.status).toBeGreaterThanOrEqual(400);
+    // Breaking input: warm another pool in place of the one that does not exist.
+    expect((await r.json()).error).toContain('not-a-pool');
+  });
+  it('the runs of a Spark job definition are read from its item, and only its own', async () => {
+    // Breaking inputs: any signed-in user; every batch of the pool; a batch of a definition whose name starts the same.
+    const batches = [{ id: 1, name: 'loom-sjd-j1-17' }, { id: 2, name: 'loom-sjd-j10-17' }, { id: 3, name: 'other' }, { id: 4 }];
+    h.reply = (_m, p) => {
+      if (/\/sparkJobDefinitions\/j1$/i.test(p)) return { name: 'j1', properties: { targetBigDataPool: { referenceName: 'spark1' } } };
+      const one = /\/batches\/(\d+)$/.exec(p);
+      if (one) return batches[Number(one[1]) - 1];
+      return p.endsWith('/batches') ? { from: 0, total: batches.length, sessions: batches } : undefined;
+    };
+    const runs = (query = ''): Call => ({ mod: () => import('@/app/api/synapse/sparkjobdefinitions/[name]/run/route'), verb: 'GET', params: { name: 'j1' }, query });
+    const ids = async () => (await (await works(runs())).json()).runs.map((r: { id: number }) => r.id);
+    for (const oid of ['other', 'viewer']) { h.oid = oid; await denied(runs()); await denied(runs('batch=1')); }
+    h.oid = 'user';
+    expect(await ids()).toEqual([1]);
+    await works(runs('batch=1'));
+    for (const n of [2, 3, 4]) expect((await run(runs(`batch=${n}`))).status).toBe(404);
+    h.oid = 'admin';
+    expect(await ids()).toEqual([4, 3, 2, 1]);
+    await works(runs('batch=3'));
+  });
+  it('a notebook cell uses only a Spark session of the same user', async () => {
+    // Breaking input: poll or reuse any session number.
+    vi.resetModules(); // the Spark pool list is cached per module instance
+    const RUN = () => import('@/app/api/synapse/notebooks/[name]/run-cell/route');
+    const names: string[] = [];
+    let livy = 'someone-else';
+    h.reply = (m, p) => {
+      if (p.endsWith('/bigDataPools')) return { value: [{ name: 'spark1', properties: { provisioningState: 'Succeeded' } }] };
+      if (/\/sessions\/\d+$/.test(p)) return { id: 4, name: livy, state: 'idle' };
+      if (/\/statements(\/\d+)?$/.test(p)) return { id: 1, state: 'available' };
+      if (m === 'POST' && p.endsWith('/sessions')) return { id: 9, state: 'idle' };
+      return undefined;
+    };
+    fetchMock.mockImplementation(async (url, init) => { if (init?.method === 'POST' && /\/sessions(\?|$)/.test(String(url))) names.push(JSON.parse(String(init.body)).name); return answer(url, init); });
+    try {
+      const poll = (stmt = ''): Call => ({ mod: RUN, verb: 'GET', params: { name: 'n' }, query: `pool=spark1&session=4${stmt}` });
+      const cell = { mod: RUN, verb: 'POST', params: { name: 'n' }, body: { code: '1', pool: 'spark1', sessionId: 4 }, item: 'data-pipeline/etl' };
+      for (const c of [poll(), poll('&stmt=1')]) expect((await run(c)).status).toBe(403);
+      expect(sent.some((s) => s.includes('/statements'))).toBe(false);
+      expect((await (await run(cell)).json()).sessionId).toBe(9);
+      expect(names).toHaveLength(1);
+      livy = names[0];
+      expect((await run(poll('&stmt=1'))).status).toBe(200);
+      expect((await (await run(cell)).json()).sessionId).toBe(4);
+      h.oid = 'other';
+      expect((await run(poll())).status).toBe(403);
+      h.oid = 'admin';
+      expect((await run(poll())).status).toBe(200);
+    } finally { fetchMock.mockImplementation(answer); }
+  });
+  it('the safety check runs on the deployment recorded on the item', async () => {
+    // Breaking input: evaluate the deployment the request names, and record its result.
+    const ft = await import('@/lib/azure/fine-tuning-item');
+    const evaluate: Call = { mod: () => import('@/app/api/items/fine-tuning-job/[id]/safety-eval/route'), verb: 'POST', params: { id: 'ft' }, body: { deploymentName: 'gpt-safe' } };
+    const client = await import('@/lib/azure/fine-tuning-client');
+    vi.spyOn(client, 'fineTuneConfigGate').mockReturnValue(null);
+    const evalSpy = vi.spyOn(client, 'runSafetyEval').mockRejectedValue(new Error('stop'));
+    const item = vi.spyOn(ft, 'resolveFineTuningItem').mockResolvedValue({ deploymentName: 'ft-own' } as any);
+    try {
+      await run(evaluate);
+      expect(evalSpy.mock.calls.map((c) => c[0])).toEqual(['ft-own']);
+      item.mockResolvedValue({} as any);
+      expect((await run(evaluate)).status).toBe(409);
+      expect(evalSpy).toHaveBeenCalledTimes(1);
+    } finally { vi.restoreAllMocks(); fetchMock.mockImplementation(answer); }
+  });
+  it('a semantic model ingest checks the model before it writes', async () => {
+    const ingest = (id: string): Call => ({ mod: () => import('@/app/api/items/semantic-model/[id]/ingest/route'), verb: 'POST', params: { id }, body: { mScript: 'let a = 1 in a', container: 'bronze' } });
+    vi.stubEnv('LOOM_ADF_NAME', 'adf-a');
+    h.items['semantic-model/sm'] = { canWrite: true, state: {} };
+    h.oid = 'viewer';
+    await denied(ingest('sm'));
+    h.oid = 'other';
+    await denied(ingest('sm'), 404);
+    h.oid = 'user';
+    expect([403, 404]).not.toContain((await run(ingest('sm'))).status);
+  });
+});
+
+describe('the Data API runtime', () => {
+  it('a path stays on the runtime and below its endpoints', async () => {
+    // Breaking input: append the path to the base address as it is.
+    vi.stubEnv('LOOM_DAB_PREVIEW_URL', 'https://dab.internal.example');
+    const { fetchOpenApi, proxyRest, proxyGraphql } = await import('@/app/api/dab/_lib/dab-runtime');
+    const bad = [
+      '@elsewhere.example', '.elsewhere.example/api', '//elsewhere.example', '/api/../configuration', '/api/%2e%2e/configuration', '/configuration',
+      '/Configuration', '/conf\niguration', '/api\\..\\configuration', '/%zz/%2e%2e/configuration', '/api#',
+    ];
+    for (const base of bad) await expect(proxyRest(base, { entityPath: '/Book' }), base).rejects.toThrow(/path must/);
+    for (const base of bad) await expect(proxyGraphql(base, '{a}'), base).rejects.toThrow(/path must/);
+    await expect(fetchOpenApi('/..')).rejects.toThrow(/path must/);
+    expect(sent).toEqual([]);
+    await proxyRest('/api', { entityPath: '/Book', pkSegment: '/id/A%231', filter: "name eq 'a#b'" });
+    await proxyGraphql('/graphql', '{a}');
+    expect(sent).toEqual(['GET /api/Book/id/A%231', 'POST /graphql']);
+    expect(fetchMock.mock.calls.at(-1)?.[1]).toMatchObject({ redirect: 'manual' });
+  });
+});
+
+describe('APIs published under a name of the item', () => {
+  const publish = async (oid: string, item: string, current?: string) => {
+    const { publishItemApi } = await import('@/lib/api/apim-access');
+    const puts: string[] = [];
+    const [type, id] = item.split('/');
+    await publishItemApi({ claims: { oid } } as any, doc(`${type}/${id}`) as any, 'orders-osdk', current, async (apiId) => { puts.push(apiId); return {}; });
+    return puts;
+  };
+  const records = (key: string) => h.items[key].state.sharedObjectsCreated;
+  beforeEach(() => { for (const id of ['a', 'b']) h.items[`ontology-sdk/${id}`] = { canWrite: true, state: {} }; });
+  it('a free name is taken and recorded; another item gets a name of its own', async () => {
+    // Breaking input: import under the wanted id whatever exists there.
+    expect(await publish('user', 'ontology-sdk/a')).toEqual(['orders-osdk']);
+    expect(records('ontology-sdk/a')).toEqual(['api:orders-osdk']);
+    h.exists.add('orders-osdk');
+    expect(await publish('user', 'ontology-sdk/a')).toEqual(['orders-osdk']);
+    expect(await publish('user', 'ontology-sdk/b', 'orders-osdk')).toEqual(['orders-osdk-b']);
+    expect(records('ontology-sdk/a')).toEqual(['api:orders-osdk']);
+    h.exists.add('orders-osdk-b'); h.items['ontology-sdk/b'].state = {};
+    await expect(publish('user', 'ontology-sdk/b')).rejects.toMatchObject({ status: 409 });
+  });
+  it('a tenant admin keeps the id of an API published before the record, unless an item records it', async () => {
+    h.exists.add('orders-osdk');
+    // Breaking input: let anyone who names the id keep it.
+    expect(await publish('user', 'ontology-sdk/a', 'orders-osdk')).toEqual(['orders-osdk-a']);
+    h.items['ontology-sdk/a'].state = {};
+    expect(await publish('admin', 'ontology-sdk/b', 'orders-osdk')).toEqual(['orders-osdk']);
+    expect(records('ontology-sdk/b')).toEqual(['api:orders-osdk']);
+    expect(await publish('admin', 'ontology-sdk/a', 'orders-osdk')).toEqual(['orders-osdk-a']);
+    expect(await publish('admin', 'ontology-sdk/a', 'something-else')).toEqual(['orders-osdk-a']);
+  });
+  it('the item a caller holds shows the new record', async () => {
+    // Breaking input: write the record to the store only; a caller that saves its item then drops it.
+    const { recordCreatedObject } = await import('@/lib/azure/created-objects');
+    const held = doc('ontology-sdk/a') as any;
+    const { state } = held;
+    await recordCreatedObject(held, 'api:x');
+    expect(state.sharedObjectsCreated).toEqual(['api:x']);
+  });
+  it('publishing from the editor keeps the record', async () => {
+    // Breaking input: save the item state read before the record was written.
+    h.items['ontology/on'] = { canWrite: true, state: { source: 'Order:' } };
+    h.items['ontology-sdk/a'].state = { boundOntologyId: 'on' };
+    h.exists.add('orders-osdk');
+    const r = await run({ mod: () => import('@/app/api/items/ontology-sdk/[id]/publish/route'), verb: 'POST', params: { id: 'a' }, body: { path: 'orders' } });
+    expect(sent.filter((s) => s.startsWith('PUT')).map((s) => s.split('/').pop())).toEqual(['orders-osdk-a']);
+    expect(r.status).toBe(200);
+    expect(records('ontology-sdk/a')).toEqual(['api:orders-osdk-a']);
+  });
+});
+
+describe('a marketplace subscription that a tenant admin suspended or ended', () => {
+  const LIST = () => import('@/app/api/marketplace/subscriptions/route');
+  const ONE = () => import('@/app/api/marketplace/subscriptions/[sid]/route');
+  let own = '';
+  let list: object[] = [];
+  let unnamed = false;
+  beforeEach(async () => {
+    unnamed = false;
+    own = (await import('@/lib/api/marketplace-access')).ownSubscriptionId({ claims: { oid: 'user' } } as any, 'open-x');
+    h.exists.add(own);
+    h.reply = (m, p) => {
+      if (m !== 'GET') return undefined;
+      if (/\/service\/[^/]+\/subscriptions$/.test(p)) return { value: list };
+      if (/\/products$/.test(p)) return { value: [{ name: 'open-x', properties: { state: 'published', approvalRequired: false } }, { name: 'open-y', properties: { state: 'published', approvalRequired: false } }] };
+      if (/\/products\/open-x\/apis$/.test(p)) return { value: [{ name: 'orders', properties: {} }] };
+      if (/\/products\/open-y\/apis$/.test(p)) return { value: [{ name: 'other', properties: {} }] };
+      // Finds an object also by a spelling that is not its name, and answers with the name.
+      const one = /\/service\/[^/]+\/(products|apis)\/([^/]+)$/.exec(p);
+      const name = one && decodeURIComponent(decodeURIComponent(one[2])).trim().toLowerCase();
+      if (name) return { ...(unnamed ? {} : { name }), properties: { state: 'published', approvalRequired: false } };
+      return undefined;
+    };
+  });
+  const held = (scope: string, props: object = { state: 'suspended', stateComment: 'Set to suspended in Loom' }) => { list = [{ name: own, properties: { scope: `/${scope}`, ...props } }]; };
+  const subscribe = async (body: object) => {
+    bodies = {};
+    expect((await run({ mod: LIST, verb: 'POST', body: { displayName: `n${Math.random()}`, ...body } })).status).toBe(201);
+    return (Object.values(bodies)[0] as any).properties.state;
+  };
+  it('a new one to the same product or API waits for approval', async () => {
+    // Breaking input: look only at the product's approval setting.
+    list = [];
+    expect(await subscribe({ product: 'open-x' })).toBe('active');
+    for (const state of ['suspended', 'cancelled', 'rejected']) {
+      held('products/open-x', { state });
+      expect(await subscribe({ product: 'open-x' })).toBeUndefined();
+      expect(await subscribe({ api: 'orders' })).toBeUndefined();
+      expect(await subscribe({ product: 'open-y' })).toBe('active');
+    }
+    held('apis/orders');
+    expect(await subscribe({ product: 'open-x' })).toBeUndefined();
+    expect(await subscribe({ api: 'other' })).toBe('active');
+    // Azure compares these names without regard to case. Breaking input: compare them exactly.
+    held('products/open-x');
+    for (const body of [{ product: 'open-X' }, { api: 'ORDERS' }]) expect(await subscribe(body)).toBeUndefined();
+    held('Products/Open-X');
+    expect(await subscribe({ product: 'open-x' })).toBeUndefined();
+    held('apis/Orders');
+    for (const body of [{ product: 'open-x' }, { api: 'orders' }]) expect(await subscribe(body)).toBeUndefined();
+    held('products/other');
+    expect(await subscribe({ api: 'ORDERS' })).toBe('active');
+    // Breaking inputs: compare the text of the request; go on without a name.
+    held('products/open-x');
+    for (const product of ['open-x ', 'open%2Dx', 'op%65n-x']) expect(await subscribe({ product })).toBeUndefined();
+    held('apis/orders');
+    for (const api of ['orders ', 'ord%65rs']) expect(await subscribe({ api })).toBeUndefined();
+    list = [];
+    expect(await subscribe({ product: 'open-x ' })).toBe('active');
+    unnamed = true;
+    for (const body of [{ product: 'open-x' }, { api: 'orders' }]) expect(await subscribe(body)).toBeUndefined();
+    unnamed = false;
+    h.oid = 'admin';
+    expect(await subscribe({ product: 'open-x', state: 'active' })).toBe('active');
+  });
+  it('one the subscriber paused or ended does not count', async () => {
+    for (const p of [{ state: 'suspended', stateComment: 'Suspended by the subscriber' }, { state: 'cancelled', stateComment: 'Cancelled by the subscriber' }]) {
+      held('products/open-x', p);
+      expect(await subscribe({ product: 'open-x' })).toBe('active');
+    }
+  });
+  it('is not deleted or cancelled by the subscriber, who ends their own active one', async () => {
+    // Breaking input: delete it and subscribe again.
+    const remove: Call = { mod: ONE, verb: 'DELETE', params: { sid: own } };
+    const cancel: Call = { mod: ONE, verb: 'PATCH', params: { sid: own }, body: { state: 'cancelled' } };
+    h.sub = { state: 'suspended', stateComment: 'Set to suspended in Loom' };
+    for (const c of [remove, cancel]) expect((await run(c)).status).toBe(403);
+    expect(sent.filter((s) => !s.startsWith('GET'))).toEqual([]);
+    h.sub = { state: 'active' };
+    await reaches(cancel);
+    expect(bodies[own].properties).toMatchObject({ state: 'cancelled', stateComment: 'Cancelled by the subscriber' });
+    await reaches(remove);
+    h.oid = 'admin'; h.sub = { state: 'suspended' };
+    await reaches(remove);
+  });
+  it('an incomplete list means no access without approval', async () => {
+    // Breaking input: treat a failed page as the end of the list.
+    const before = h.reply!;
+    h.reply = (m, p, u) => {
+      if (m === 'GET' && /\/service\/[^/]+\/subscriptions$/.test(p)) {
+        return u.searchParams.get('$skip') ? new Response('{}', { status: 500 }) : { value: [], nextLink: `${u.origin}${p}?$skip=1&api-version=x` };
+      }
+      return before(m, p, u);
+    };
+    const r = await run({ mod: LIST, verb: 'POST', body: { product: 'open-x', displayName: 'z' } });
+    expect(r.status).toBeGreaterThanOrEqual(500);
+    expect(bodies).toEqual({});
   });
 });

@@ -29,7 +29,8 @@ import {
   updateCatalog as updateCatalogUc, deleteCatalog as deleteCatalogUc,
 } from '@/lib/azure/unity-catalog-client';
 import { toSafeStringMap } from '@/lib/security/safe-object';
-import { withSession } from '@/lib/api/route-toolkit';
+import { withSession, withTenantAdmin } from '@/lib/api/route-toolkit';
+import { CATALOGS_ADMIN_ONLY } from '@/lib/api/databricks-access';
 
 const CATALOG_TYPES = new Set(['MANAGED_CATALOG', 'FOREIGN_CATALOG', 'DELTASHARING_CATALOG']);
 
@@ -74,7 +75,7 @@ export const GET = withSession(async (_req, { session }) => {
   }
 });
 
-export const POST = withSession(async (req: NextRequest, { session }) => {
+export const POST = withTenantAdmin(async (req: NextRequest, { session }) => {
   const g = gate(); if (g) return g;
   let body: any;
   try { body = await req.json(); } catch { return NextResponse.json({ ok: false, error: 'invalid JSON body' }, { status: 400 }); }
@@ -120,9 +121,9 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: e?.status || 502 });
   }
-});
+}, CATALOGS_ADMIN_ONLY);
 
-export const PATCH = withSession(async (req: NextRequest, { session }) => {
+export const PATCH = withTenantAdmin(async (req: NextRequest, { session }) => {
   const g = gate(); if (g) return g;
   let body: any;
   try { body = await req.json(); } catch { return NextResponse.json({ ok: false, error: 'invalid JSON body' }, { status: 400 }); }
@@ -145,9 +146,9 @@ export const PATCH = withSession(async (req: NextRequest, { session }) => {
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: e?.status || 502 });
   }
-});
+}, CATALOGS_ADMIN_ONLY);
 
-export const DELETE = withSession(async (req: NextRequest) => {
+export const DELETE = withTenantAdmin(async (req: NextRequest) => {
   const g = gate(); if (g) return g;
   const name = req.nextUrl.searchParams.get('name')?.trim();
   const force = req.nextUrl.searchParams.get('force') === 'true';
@@ -159,4 +160,4 @@ export const DELETE = withSession(async (req: NextRequest) => {
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: e?.status || 502 });
   }
-});
+}, CATALOGS_ADMIN_ONLY);

@@ -337,7 +337,7 @@ function RegisterTypeDialog({
         }),
       });
       const j = await res.json().catch(() => ({}));
-      if (!res.ok || !j?.ok) { setErr(j?.error || `Save failed (${res.status})`); return; }
+      if (!res.ok || !j?.ok) { setErr(refusalText(j, res.status)); return; }
       setOpen(false); reset(); onSaved();
     } catch (e: any) { setErr(e?.message || String(e)); }
     finally { setSaving(false); }
@@ -638,7 +638,7 @@ function DeleteTopicButton({ name, onDeleted }: { name: string; onDeleted: () =>
     try {
       const res = await clientFetch(`/api/business-events/topics?name=${encodeURIComponent(name)}`, { method: 'DELETE' });
       const j = await res.json().catch(() => ({}));
-      if (!res.ok || !j?.ok) alert(j?.error || `Delete failed (${res.status})`);
+      if (!res.ok || !j?.ok) alert(refusalText(j, res.status));
       onDeleted();
     } finally {
       setBusy(false);
@@ -673,7 +673,7 @@ function CreateTopicDialog({ onCreated, disabled }: { onCreated: () => void; dis
         body: JSON.stringify({ name, inputSchema: schema }),
       });
       const j = await res.json().catch(() => ({}));
-      if (!res.ok || !j?.ok) { setErr(j?.error || `Create failed (${res.status})`); return; }
+      if (!res.ok || !j?.ok) { setErr(refusalText(j, res.status)); return; }
       setOpen(false); setName(''); onCreated();
     } catch (e: any) { setErr(e?.message || String(e)); }
     finally { setCreating(false); }

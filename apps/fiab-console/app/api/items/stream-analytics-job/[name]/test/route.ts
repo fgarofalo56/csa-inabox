@@ -28,6 +28,7 @@ import {
   AsaTestNotAvailableError,
 } from '@/lib/azure/stream-analytics-client';
 import { withSession } from '@/lib/api/route-toolkit';
+import { denyAsaJob } from '@/lib/api/stream-analytics-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -58,7 +59,7 @@ interface TestBody {
   inputNames?: string[];
 }
 
-export const POST = withSession<{ name: string }>(async (req: NextRequest, { params }) => {
+export const POST = withSession<{ name: string }>(async (req: NextRequest, { session, params }) => {
   const name = params?.name;
   if (!name) return NextResponse.json({ ok: false, error: 'name required' }, { status: 400 });
 
@@ -70,6 +71,8 @@ export const POST = withSession<{ name: string }>(async (req: NextRequest, { par
 
   try {
     if (mode === 'run') {
+      const denied = await denyAsaJob(session, name);
+      if (denied) return denied;
       const sampleInputs = Array.isArray(body.sampleInput) ? body.sampleInput : [];
       const res = await testTransformation(name, body.query, sampleInputs);
       return NextResponse.json({

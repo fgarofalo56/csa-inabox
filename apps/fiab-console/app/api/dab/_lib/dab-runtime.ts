@@ -34,15 +34,30 @@ export function dabRuntimeTarget(): DabRuntimeTarget | null {
   return { baseUrl: url.replace(/\/+$/, '') };
 }
 
+/** Throws unless `path` is a plain path on the runtime itself. */
+function assertRuntimePath(baseUrl: string, path: string): void {
+  const [route] = path.split('?', 1);
+  let decoded = '/..'; // a route that cannot be decoded is refused below
+  try { decoded = decodeURIComponent(route); } catch { /* keep the refused value */ }
+  if (!/^\/(?!\/)/.test(path) || /[\\#\x00-\x1f]/.test(route) || /[/\\]\.{1,2}([/\\]|$)/.test(decoded) || /^\/configuration([/\\]|$)/i.test(decoded)) {
+    throw new Error('The path must start with a single "/" and name an endpoint of the Data API runtime.');
+  }
+  if (new URL(`${baseUrl}${path}`).origin !== new URL(baseUrl).origin) {
+    throw new Error('The path must stay on the Data API runtime.');
+  }
+}
+
 async function dabFetch(path: string, init: RequestInit & { role?: string } = {}): Promise<Response> {
   const target = dabRuntimeTarget();
   if (!target) throw new Error(`DAB runtime not configured: set ${DAB_RUNTIME_ENV}.`);
+  assertRuntimePath(target.baseUrl, path);
   const headers: Record<string, string> = {
     accept: 'application/json',
     ...(init.headers as Record<string, string> | undefined),
   };
   if (init.role) headers['X-MS-API-ROLE'] = init.role;
   const res = await fetch(`${target.baseUrl}${path}`, {
+    redirect: 'manual',
     ...init,
     headers,
     // Server-side fetch: no CORS, secrets stay off the browser.

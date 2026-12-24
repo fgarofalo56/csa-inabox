@@ -18,12 +18,13 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import { databricksConfigGate } from '@/lib/azure/databricks-client';
 import { isOssUc } from '@/lib/azure/uc-backend';
 import {
   primaryWorkspaceHost, listFunctionsUc, getFunctionUc, deleteFunctionUc,
 } from '@/lib/azure/unity-catalog-client';
+import { withSession, withTenantAdmin } from '@/lib/api/route-toolkit';
+import { FUNCTIONS_ADMIN_ONLY } from '@/lib/api/databricks-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -40,9 +41,7 @@ function gate() {
   return null;
 }
 
-export async function GET(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(async (req: NextRequest, { session }) => {
   const g = gate(); if (g) return g;
   const sp = req.nextUrl.searchParams;
   const fullName = sp.get('full_name')?.trim();
@@ -65,11 +64,9 @@ export async function GET(req: NextRequest) {
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: e?.status || 502 });
   }
-}
+});
 
-export async function DELETE(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const DELETE = withTenantAdmin(async (req: NextRequest) => {
   const g = gate(); if (g) return g;
   const fullName = req.nextUrl.searchParams.get('full_name')?.trim();
   const force = req.nextUrl.searchParams.get('force') === 'true';
@@ -83,4 +80,4 @@ export async function DELETE(req: NextRequest) {
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: e?.status || 502 });
   }
-}
+}, FUNCTIONS_ADMIN_ONLY);

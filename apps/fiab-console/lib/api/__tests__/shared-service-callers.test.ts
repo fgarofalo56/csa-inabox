@@ -24,7 +24,7 @@ const h = vi.hoisted(() => {
   return {
     oid: '' as string | null, dlz: false, groupAdmins: [] as string[], fixes: [] as string[], notified: 0,
     items: {} as Record<string, { editors: string[]; viewers?: string[]; state?: Record<string, unknown> }>,
-    schedules: {} as Record<string, any>, runs: [] as any[], intentions: {} as Record<string, any>, ft: {} as any,
+    schedules: {} as Record<string, any>, runs: [] as any[], intentions: {} as Record<string, any>, ft: {} as any, open: '',
   };
 });
 const ADMIN = 'aaaaaaaa-0000-0000-0000-000000000001';
@@ -32,6 +32,7 @@ const EDITOR = 'bbbbbbbb-0000-0000-0000-000000000002';
 const OTHER = 'cccccccc-0000-0000-0000-000000000003';
 const SUB = process.env.LOOM_SUBSCRIPTION_ID!;
 
+vi.mock('next/headers', () => ({ cookies: () => ({ get: () => undefined }), headers: () => new Headers(h.open ? { 'x-loom-item': h.open } : {}) }));
 vi.mock('@azure/identity', () => {
   class C { getToken = async () => ({ token: 't', expiresOnTimestamp: Date.now() + 3_600_000 }); }
   return { ChainedTokenCredential: C, DefaultAzureCredential: C, ManagedIdentityCredential: C };
@@ -93,7 +94,7 @@ const REMOTE = { factory: 'adf-far', factoryResourceGroup: 'rg-far', factorySubs
 beforeEach(() => {
   vi.stubGlobal('fetch', fetchMock);
   sent = [];
-  Object.assign(h, { oid: EDITOR, dlz: false, groupAdmins: [], fixes: [], notified: 0, schedules: {}, runs: [], intentions: {} });
+  Object.assign(h, { oid: EDITOR, dlz: false, groupAdmins: [], fixes: [], notified: 0, schedules: {}, runs: [], intentions: {}, open: '' });
   h.items = {
     'data-pipeline/mine': { editors: [EDITOR], viewers: [OTHER], state: { ...BOUND } },
     'data-pipeline/legacy': { editors: [EDITOR], state: { adfPipelineName: 'nightly' } },
@@ -144,6 +145,18 @@ describe('Copilot tools', () => {
     expect(changes()).toEqual([expect.stringMatching(call)]);
     sent = []; h.oid = ADMIN;
     await invoke(name, args);
+    expect(changes()).toEqual([expect.stringMatching(call)]);
+  });
+
+  it.each(TOOLS)('%s works in the open item when no item is named', async (name, args, call) => {
+    // Breaking inputs: read only the argument; skip the access check for the open item.
+    const from = async (item: string) => (await import('@/app/api/copilot/tools/[name]/invoke/route')).POST(request('POST', { args }, { 'x-loom-item': item }), params({ name }));
+    const open = async (item: string) => { h.open = item; return code(await from(item)); };
+    expect({ code: await open('report/r1'), sent }).toEqual({ code: 'forbidden', sent: [] });
+    h.oid = OTHER;
+    expect({ code: await open('data-pipeline/mine'), sent }).toEqual({ code: 'forbidden', sent: [] });
+    h.oid = EDITOR;
+    await open('data-pipeline/mine');
     expect(changes()).toEqual([expect.stringMatching(call)]);
   });
 
@@ -255,7 +268,7 @@ describe('schedules', () => {
   // Breaking inputs: check pipelines only; check on save but not on a run; judge the item by its id alone.
   const SPARK = (jobKind: string, item = 'notebook/nb') => ({ ...input(item), jobKind, jobConfig: { code: 'print(1)' } });
   const ADX = (database = 'sales', item = 'kql-database/kql') => ({ ...input(item), jobKind: 'adx-command', jobConfig: { database, command: 'T | count' } });
-  const OTHER_JOBS: [string, object, object[]][] = [
+  const OTHER_JOBS: [string, Record<string, unknown>, object[]][] = [
     ['Synapse Spark code', SPARK('synapse-livy'), [SPARK('synapse-livy', 'notebook/missing'), SPARK('synapse-livy', 'report/r1')]],
     ['Azure ML Spark code', SPARK('aml-spark'), [SPARK('aml-spark', 'notebook/missing'), SPARK('aml-spark', 'report/r1')]],
     ['an ADX command', ADX(), [ADX('payroll'), ADX('sales', 'kql-database/missing'), ADX('sales', 'report/r1')]],
@@ -364,6 +377,31 @@ describe('fine-tuning items', () => {
     h.oid = ADMIN;
     expect((await deploy()).status).toBe(200);
     expect(changes()).toEqual([expect.stringMatching(/^PUT .*\/accounts\/aoai-env\/deployments\/d1$/)]);
+    expect(h.ft.state.fineTuningDeployment).toEqual({ name: 'd1', deployable: false });
+  });
+
+  it('the deployment of an item is the one Loom recorded', async () => {
+    // Breaking input: take the deployment, or its safety result, from a saved item body.
+    const read = async () => (await (await item()).GET(request('GET'), params({ id: 'i1' }))).json();
+    const check = async () => (await import('@/app/api/items/fine-tuning-job/[id]/safety-eval/route')).POST(request('POST', {}), params({ id: 'i1' }));
+    h.ft.state = { deploymentName: 'theirs', deployable: true };
+    expect((await read()).binding).toMatchObject({ deployable: false });
+    expect({ status: (await check()).status, sent: changes() }).toEqual({ status: 409, sent: [] });
+    h.ft.state = { fineTuningDeployment: { name: 'd1', deployable: true } };
+    expect((await read()).binding).toMatchObject({ deploymentName: 'd1', deployable: true });
+    const { persistFineTuningItem } = await import('@/lib/azure/fine-tuning-item');
+    await persistFineTuningItem('i1', EDITOR, { deployable: false });
+    expect(h.ft.state).toEqual({ fineTuningDeployment: { name: 'd1', deployable: false } });
+    await persistFineTuningItem('i1', EDITOR, { deploymentName: '', deployable: false });
+    expect(h.ft.state).toEqual({});
+  });
+
+  it('deploying again clears the safety result of the deployment before', async () => {
+    // Breaking inputs: keep `deployable`; keep the stored evaluation.
+    h.ft.state = { baseModel: 'm', fineTuningDeployment: { name: 'd1', deployable: true }, safetyEval: { passed: true } };
+    h.oid = ADMIN;
+    expect((await deploy()).status).toBe(200);
+    expect(h.ft.state).toEqual({ baseModel: 'm', fineTunedModel: 'ft:m', fineTuningDeployment: { name: 'd1', deployable: false } });
   });
 
   it('starting or binding a job needs a tenant admin, who records it on the item', async () => {
@@ -378,9 +416,9 @@ describe('fine-tuning items', () => {
     expect(h.ft.state.fineTuningJob).toBe('j-any');
   });
 
-  it('a new item never starts with a recorded job', async () => {
+  it('a new item never starts with a recorded job or deployment', async () => {
     const { stripCreateState } = await import('@/lib/azure/auto-bind');
-    expect(stripCreateState('fine-tuning-job', { fineTuningJob: 'j-other', baseModel: 'm' })).toEqual({ baseModel: 'm' });
+    expect(stripCreateState('fine-tuning-job', { fineTuningJob: 'j-other', fineTuningDeployment: { name: 'd', deployable: true }, baseModel: 'm' })).toEqual({ baseModel: 'm' });
   });
 
   it('an editor cancels the recorded job; any other job needs a tenant admin', async () => {

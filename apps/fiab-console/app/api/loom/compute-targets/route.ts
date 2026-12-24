@@ -24,7 +24,7 @@ import { listSparkPools } from '@/lib/azure/synapse-dev-client';
 import { listClusters, createCluster, isAllPurposeCluster, type ClusterSpec } from '@/lib/azure/databricks-client';
 import { clampAutotermination } from '@/lib/databricks/autotermination';
 import { findPreset, databricksConfFor, databricksClusterLogConf } from '@/lib/spark/config-presets';
-import { withSession } from '@/lib/api/route-toolkit';
+import { withDlzAccess, withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -180,10 +180,12 @@ export const GET = withSession(async (_req, { session: s }) => {
  *   { kind: 'databricks-cluster', cluster_name, spark_version, node_type_id,
  *     num_workers?, autotermination_minutes? }
  *
+ * Needs the Scale role, like every other start or resize of shared compute.
+ *
  * Returns the new cluster id so the caller can select + start it. Failures
  * (insufficient permission, bad node type, quota) surface verbatim — no mocks.
  */
-export const POST = withSession(async (req: NextRequest) => {
+export const POST = withDlzAccess('scaling', async (req: NextRequest) => {
 
   const body = (await req.json().catch(() => ({}))) as {
     kind?: string;

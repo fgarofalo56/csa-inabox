@@ -73,6 +73,7 @@ import type { Cluster, ClusterLibrary } from './shared';
 import { ClusterPresetPicker } from './cluster-preset-picker';
 import { ClusterHygienePanel } from './cluster-hygiene';
 import { clusterSpecFromTier, type ClusterTier, type WorkloadFlavor } from '@/lib/databricks/cluster-presets';
+import { refusalText } from '@/lib/util/admin-refusal';
 
 // ============================================================
 // Databricks Cluster editor
@@ -190,7 +191,7 @@ export function DatabricksClusterEditor({ item, id }: { item: FabricItemType; id
     try {
       const r = await clientFetch('/api/items/databricks-cluster');
       const j = await r.json();
-      if (!j.ok) { setListError(j.error || `HTTP ${r.status}`); return; }
+      if (!j.ok) { setListError(refusalText(j, r.status)); return; }
       setClusters(j.clusters || []);
     } catch (e: any) { setListError(e?.message || String(e)); }
   }, []);
@@ -218,7 +219,7 @@ export function DatabricksClusterEditor({ item, id }: { item: FabricItemType; id
     try {
       const r = await clientFetch(`/api/items/databricks-cluster/${id}?clusterId=${encodeURIComponent(cid)}`);
       const j = await r.json();
-      if (!j.ok) { setSaveError(j.error || `HTTP ${r.status}`); return; }
+      if (!j.ok) { setSaveError(refusalText(j, r.status)); return; }
       const c = j.cluster as Cluster;
       setCluster(c);
       setName(c.cluster_name || '');
@@ -255,7 +256,7 @@ export function DatabricksClusterEditor({ item, id }: { item: FabricItemType; id
         const lr = await clientFetch(`/api/items/databricks-cluster/${id}/libraries?clusterId=${encodeURIComponent(cid)}`);
         const lj = await lr.json();
         if (lj.ok) setLibraries(lj.libraries || []);
-        else { setLibraries([]); setLibrariesErr(lj.error || `HTTP ${lr.status}`); }
+        else { setLibraries([]); setLibrariesErr(refusalText(lj, lr.status)); }
       } catch (le: any) { setLibrariesErr(le?.message || String(le)); }
     } catch (e: any) {
       setSaveError(e?.message || String(e));
@@ -376,7 +377,7 @@ export function DatabricksClusterEditor({ item, id }: { item: FabricItemType; id
       const lr = await clientFetch(`/api/items/databricks-cluster/${id}/libraries?clusterId=${encodeURIComponent(cid)}`);
       const lj = await lr.json();
       if (lj.ok) { setLibraries(lj.libraries || []); setLibrariesErr(null); }
-      else setLibrariesErr(lj.error || `HTTP ${lr.status}`);
+      else setLibrariesErr(refusalText(lj, lr.status));
     } catch (le: any) { setLibrariesErr(le?.message || String(le)); }
   }, [id]);
 
@@ -401,7 +402,7 @@ export function DatabricksClusterEditor({ item, id }: { item: FabricItemType; id
         body: JSON.stringify({ clusterId, libraries: [lib] }),
       });
       const j = await r.json();
-      if (!j.ok) { setLibErr(j.error || `HTTP ${r.status}`); return; }
+      if (!j.ok) { setLibErr(refusalText(j, r.status)); return; }
       setLibCoord('');
       await refreshLibraries(clusterId);
     } catch (e: any) { setLibErr(e?.message || String(e)); } finally { setLibBusy(false); }
@@ -416,7 +417,7 @@ export function DatabricksClusterEditor({ item, id }: { item: FabricItemType; id
         body: JSON.stringify({ clusterId, libraries: [lib] }),
       });
       const j = await r.json();
-      if (!j.ok) { setLibErr(j.error || `HTTP ${r.status}`); return; }
+      if (!j.ok) { setLibErr(refusalText(j, r.status)); return; }
       await refreshLibraries(clusterId);
     } catch (e: any) { setLibErr(e?.message || String(e)); } finally { setLibBusy(false); }
   }, [id, clusterId, refreshLibraries]);
@@ -431,7 +432,7 @@ export function DatabricksClusterEditor({ item, id }: { item: FabricItemType; id
         body: JSON.stringify({ action }),
       });
       const j = await r.json();
-      if (!j.ok) setStateError(j.error || `HTTP ${r.status}`);
+      if (!j.ok) setStateError(refusalText(j, r.status));
       else {
         // refresh
         await selectCluster(clusterId);

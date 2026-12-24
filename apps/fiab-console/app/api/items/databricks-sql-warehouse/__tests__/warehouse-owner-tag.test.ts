@@ -12,6 +12,8 @@ vi.mock('@/lib/auth/session', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/auth/session')>()),
   getSession: vi.fn(),
 }));
+// The Scale role: these cases are about the item and the request.
+vi.mock('@/lib/auth/dlz-gate', () => ({ denyIfNoDlzAccess: vi.fn(async () => null) }));
 vi.mock('@/lib/auth/workspace-guard', () => ({ authorizeItemWorkspace: vi.fn(async () => null) }));
 const ITEMS = [{ id: 'sw-1', itemType: 'databricks-sql-warehouse', workspaceId: 'ws-1', state: {} }];
 // Evaluates the query TEXT and supports item().read/replace, so the receipt

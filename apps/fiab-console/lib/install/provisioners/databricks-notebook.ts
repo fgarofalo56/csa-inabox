@@ -62,7 +62,7 @@ export const databricksNotebookProvisioner: Provisioner = async (input): Promise
       steps: ['Notebook import and run SKIPPED on request (skipRuns): no cluster was started, so this notebook is NOT proven by a run.'],
     };
   }
-  const run = await importAndRunNotebook(input.appId, input.displayName, content);
+  const run = await importAndRunNotebook(input.appId, input.displayName, content, input.cosmosItemId);
   const steps = run.steps;
   const pkgs = pipPackagesFor(input.content);
   if (pkgs.length) {

@@ -54,6 +54,7 @@ import {
   type JobRun,
 } from '@/lib/azure/databricks-client';
 import { resolveRunCluster } from './_seed-databricks';
+import { defaultNotebookRoot } from '@/app/api/items/databricks-notebook/_lib/notebook-path-scope';
 import type { Provisioner, ProvisionResult } from './types';
 import { resolveInfraResidual } from './types';
 
@@ -234,7 +235,7 @@ export const mlModelProvisioner: Provisioner = async (input): Promise<ProvisionR
   );
 
   const safeName = input.displayName.replace(/[^A-Za-z0-9 _-]/g, '').trim().replace(/\s+/g, '-') || 'model';
-  const dir = `/Shared/loom-installs/${input.appId}`;
+  const dir = defaultNotebookRoot(input.cosmosItemId);
   const nbPath = `${dir}/train-${safeName}`;
 
   // 1. Import the training notebook (real Databricks REST).

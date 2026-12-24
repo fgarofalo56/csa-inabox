@@ -25,7 +25,6 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import { databricksConfigGate } from '@/lib/azure/databricks-client';
 import { isGovCloud, cloudBoundaryLabel } from '@/lib/azure/cloud-endpoints';
 import {
@@ -33,6 +32,8 @@ import {
   listWorkspaceBindings, updateWorkspaceBindings, getCatalog, setCatalogIsolationMode,
   type UCBindingSecurableType, type UCWorkspaceBinding,
 } from '@/lib/azure/unity-catalog-client';
+import { withSession, withTenantAdmin } from '@/lib/api/route-toolkit';
+import { CATALOGS_ADMIN_ONLY } from '@/lib/api/databricks-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -75,9 +76,7 @@ function asBindings(v: unknown): UCWorkspaceBinding[] {
     .filter((b): b is UCWorkspaceBinding => !!b);
 }
 
-export async function GET(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(async (req: NextRequest, { session }) => {
   const gate = resolveGate();
   if (gate) return NextResponse.json({ ok: false, gated: true, error: gate.error }, { status: 200 });
 
@@ -97,11 +96,9 @@ export async function GET(req: NextRequest) {
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: e?.status || 502 });
   }
-}
+});
 
-export async function PATCH(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const PATCH = withTenantAdmin(async (req: NextRequest, { session }) => {
   const gate = resolveGate();
   if (gate) return NextResponse.json({ ok: false, gated: true, error: gate.error }, { status: 200 });
 
@@ -122,11 +119,9 @@ export async function PATCH(req: NextRequest) {
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: e?.status || 502 });
   }
-}
+}, CATALOGS_ADMIN_ONLY);
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withTenantAdmin(async (req: NextRequest, { session }) => {
   const gate = resolveGate();
   if (gate) return NextResponse.json({ ok: false, gated: true, error: gate.error }, { status: 200 });
 
@@ -145,4 +140,4 @@ export async function POST(req: NextRequest) {
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: e?.status || 502 });
   }
-}
+}, CATALOGS_ADMIN_ONLY);

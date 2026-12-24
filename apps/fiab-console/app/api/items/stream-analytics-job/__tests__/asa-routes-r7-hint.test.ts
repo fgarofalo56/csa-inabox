@@ -199,13 +199,15 @@ const noParams = { params: Promise.resolve({}) } as any;
 const ARM_403 = () => new Error('ASA get failed 403: AuthorizationFailed');
 
 function jsonReq(body: unknown, url = 'https://loom.test/x') {
-  return { url, json: async () => body, nextUrl: new URL(url) } as any;
+  return { url, headers: new Headers(), json: async () => body, nextUrl: new URL(url) } as any;
 }
 
 beforeEach(() => {
   vi.clearAllMocks();
   (getSession as any).mockReturnValue(SESSION);
   loadOwnedItem.mockResolvedValue(null);
+  // A tenant admin: these cases are about the client's error, not the role.
+  vi.stubEnv('LOOM_TENANT_ADMIN_OID', 'oid-1');
 });
 
 // ─────────────────────────────────────────────────────────────────────────────

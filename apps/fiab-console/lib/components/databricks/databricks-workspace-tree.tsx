@@ -46,6 +46,8 @@ import {
   Search20Regular, Warning20Regular, FolderOpen20Regular,
   Pipeline20Regular, Beaker20Regular, BrainCircuit20Regular, Rocket20Regular,
 } from '@fluentui/react-icons';
+import { clientFetch } from '@/lib/client-fetch';
+import { refusalText } from '@/lib/util/admin-refusal';
 
 const useStyles = makeStyles({
   root: { display: 'flex', flexDirection: 'column', rowGap: tokens.spacingVerticalS, padding: tokens.spacingHorizontalS, height: '100%', minWidth: '240px' },
@@ -71,6 +73,8 @@ const DLT_ROUTE = '/api/databricks/pipelines';
 const MLFLOW_EXP_ROUTE = '/api/databricks/mlflow/experiments';
 const MLFLOW_MODEL_ROUTE = '/api/databricks/mlflow/models';
 const SERVING_ROUTE = '/api/databricks/serving-endpoints';
+/** Databricks can take longer than the default limit of `clientFetch`. */
+const LIMIT_MS = 60_000;
 
 async function readJson(res: Response): Promise<any> {
   const text = await res.text();
@@ -171,22 +175,22 @@ export function DatabricksWorkspaceTree({
     setLoading(true); setError(null);
     try {
       const [jr, nr, cr, wr, rr, kr, dr, er, mr, sr] = await Promise.all([
-        fetch(JOBS_ROUTE).then(readJson),
-        fetch(`${NB_ROUTE}?path=${encodeURIComponent(nbPath)}`).then(readJson),
-        fetch(CL_ROUTE).then(readJson),
-        fetch(WH_ROUTE).then(readJson),
-        fetch(REPO_ROUTE).then(readJson),
-        fetch(CAT_ROUTE).then(readJson),
-        fetch(DLT_ROUTE).then(readJson),
-        fetch(MLFLOW_EXP_ROUTE).then(readJson),
-        fetch(MLFLOW_MODEL_ROUTE).then(readJson),
-        fetch(SERVING_ROUTE).then(readJson),
+        clientFetch(JOBS_ROUTE, undefined, LIMIT_MS).then(readJson),
+        clientFetch(`${NB_ROUTE}?path=${encodeURIComponent(nbPath)}`, undefined, LIMIT_MS).then(readJson),
+        clientFetch(CL_ROUTE, undefined, LIMIT_MS).then(readJson),
+        clientFetch(WH_ROUTE, undefined, LIMIT_MS).then(readJson),
+        clientFetch(REPO_ROUTE, undefined, LIMIT_MS).then(readJson),
+        clientFetch(CAT_ROUTE, undefined, LIMIT_MS).then(readJson),
+        clientFetch(DLT_ROUTE, undefined, LIMIT_MS).then(readJson),
+        clientFetch(MLFLOW_EXP_ROUTE, undefined, LIMIT_MS).then(readJson),
+        clientFetch(MLFLOW_MODEL_ROUTE, undefined, LIMIT_MS).then(readJson),
+        clientFetch(SERVING_ROUTE, undefined, LIMIT_MS).then(readJson),
       ]);
       // The not_configured gate is driven only by the core routes; the four
       // optional surfaces (DLT/MLflow/serving) are best-effort and never gate.
       for (const b of [jr, nr, cr, wr, rr, kr]) { if (applyGate(b)) { setLoading(false); return; } }
       setGate(null);
-      if (jr.ok) setJobs(jr.jobs || []); else setError(jr.error || 'failed to list jobs');
+      if (jr.ok) setJobs(jr.jobs || []); else setError(jr?.error ? refusalText(jr) : 'failed to list jobs');
       if (nr.ok) setNotebooks(nr.objects || []);
       if (cr.ok) setClusters(cr.clusters || []);
       if (wr.ok) setWarehouses(wr.warehouses || []);
@@ -248,12 +252,12 @@ export function DatabricksWorkspaceTree({
         if (!servingModel.trim() || !servingVersion.trim()) { setCreateError('Model name and version are required.'); setBusy(false); return; }
         route = SERVING_ROUTE; payload = { name: createName.trim(), model_name: servingModel.trim(), model_version: servingVersion.trim() };
       }
-      const res = await fetch(route, {
+      const res = await clientFetch(route, {
         method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload),
-      });
+      }, LIMIT_MS);
       const body = await readJson(res);
       if (applyGate(body)) { setBusy(false); return; }
-      if (!body.ok) { setCreateError(body.error || 'create failed'); setBusy(false); return; }
+      if (!body.ok) { setCreateError(body?.error ? refusalText(body) : 'create failed'); setBusy(false); return; }
       setCreateGroup(null);
       await loadAll();
     } catch (e: any) {
@@ -266,10 +270,10 @@ export function DatabricksWorkspaceTree({
   const del = useCallback(async (route: string, query: string) => {
     setBusy(true); setError(null);
     try {
-      const res = await fetch(`${route}?${query}`, { method: 'DELETE' });
+      const res = await clientFetch(`${route}?${query}`, { method: 'DELETE' }, LIMIT_MS);
       const body = await readJson(res);
       if (applyGate(body)) { setBusy(false); return; }
-      if (!body.ok) { setError(body.error || 'delete failed'); setBusy(false); return; }
+      if (!body.ok) { setError(body?.error ? refusalText(body) : 'delete failed'); setBusy(false); return; }
       await loadAll();
     } catch (e: any) { setError(e?.message || String(e)); }
     finally { setBusy(false); }
@@ -278,12 +282,12 @@ export function DatabricksWorkspaceTree({
   const post = useCallback(async (route: string, payload: any) => {
     setBusy(true); setError(null);
     try {
-      const res = await fetch(route, {
+      const res = await clientFetch(route, {
         method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload),
-      });
+      }, LIMIT_MS);
       const body = await readJson(res);
       if (applyGate(body)) { setBusy(false); return; }
-      if (!body.ok) { setError(body.error || 'action failed'); setBusy(false); return; }
+      if (!body.ok) { setError(body?.error ? refusalText(body) : 'action failed'); setBusy(false); return; }
       await loadAll();
     } catch (e: any) { setError(e?.message || String(e)); }
     finally { setBusy(false); }

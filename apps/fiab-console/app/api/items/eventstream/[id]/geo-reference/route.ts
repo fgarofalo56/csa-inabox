@@ -22,11 +22,13 @@
  * faked.
  */
 import { NextRequest } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { withSession } from '@/lib/api/route-toolkit';
 import { enforceRateLimit } from '@/lib/azure/rate-limiter';
 import { loadKustoItem, KustoError } from '@/lib/azure/kusto-client';
+import { asaJobNameForItem } from '@/lib/azure/asa-job-name';
+import { eventstreamAsaProvisioned } from '@/lib/azure/eventstream-asa-query';
 import {
-  apiOk, apiError, apiUnauthorized, apiNotFound, apiServerError, apiHonestError,
+  apiOk, apiError, apiNotFound, apiServerError, apiHonestError,
 } from '@/lib/api/respond';
 import {
   configuredContainerNames, getAccountName, uploadBlob,
@@ -64,10 +66,8 @@ function resolveReferenceContainer(): string | null {
   return configured[0] || null;
 }
 
-export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return apiUnauthorized();
-  const { id } = await ctx.params;
+export const GET = withSession<{ id: string }>(async (_req: NextRequest, { session, params }) => {
+  const { id } = params;
   if (!id || id === 'new') return apiOk({ asaJobName: null, nodes: [] });
 
   try {
@@ -95,15 +95,13 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string
     if (e instanceof KustoError) return apiHonestError(e, e.status);
     return apiServerError(e, 'failed to read geofence reference status');
   }
-}
+});
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return apiUnauthorized();
+export const POST = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
   const limited = await enforceRateLimit(session, 'provision');
   if (limited) return limited;
 
-  const { id } = await ctx.params;
+  const { id } = params;
   if (!id || id === 'new') return apiError('save the eventstream before publishing a fence reference table', 400, { code: 'no_id' });
 
   const body = await req.json().catch(() => ({} as any));
@@ -115,7 +113,8 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     const state = (item.state || {}) as Record<string, any>;
 
     // Gate 1 — the ASA job must already exist (provision the stream first).
-    const asaJobName = (state.asaJobName as string) || '';
+    // The item's own job; `state.asaJobName` can be edited.
+    const asaJobName = eventstreamAsaProvisioned(state) ? asaJobNameForItem(id) : '';
     if (!asaJobName) {
       return apiError('Stream Analytics job not provisioned yet.', 409, { code: 'asa_not_provisioned', hint: ASA_JOB_GATE });
     }
@@ -177,4 +176,4 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     }
     return apiServerError(e, 'failed to publish the fence reference table');
   }
-}
+});

@@ -155,15 +155,17 @@ async function launchSynapsePipeline(item: WorkspaceItem, session: SessionPayloa
 
 async function launchDatabricksJob(item: WorkspaceItem): Promise<LaunchedRun> {
   const state = (item.state || {}) as Record<string, any>;
-  const jobId = Number(state.jobId);
-  if (!Number.isFinite(jobId) || jobId <= 0) {
+  const { claimedJobId, resolveAuthorizedJobId } = await import('@/app/api/items/databricks-job/_lib/job-scope');
+  // `state.jobId`, else the job in the item's provisioning receipt.
+  const asked = Number(state.jobId);
+  const jobId = Number.isFinite(asked) && asked > 0 ? asked : claimedJobId(item);
+  if (!jobId) {
     throw new Error(
       'This Databricks job is not bound to a real job id yet — open it in the editor and Save the job, then run the flow.',
     );
   }
-  // `state.jobId` is a claim; the job's own owner tag decides, as on the item's run route.
-  const { resolveAuthorizedJobId } = await import('@/app/api/items/databricks-job/_lib/job-scope');
-  const bound = await resolveAuthorizedJobId(item, item.id, state.jobId);
+  // Either is a claim; the job's own owner tag decides, as on the item's run route.
+  const bound = await resolveAuthorizedJobId(item, item.id, jobId);
   if (!bound.ok) throw new Error(`The flow did not run Databricks job ${jobId}: ${bound.error}`);
   const { runJob, getJobRun } = await import('@/lib/azure/databricks-client');
   const r = await runJob(bound.jobId);

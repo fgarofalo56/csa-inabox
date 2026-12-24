@@ -15,6 +15,7 @@ import {
 } from '@/lib/azure/apim-client';
 import { apiHonestGateError } from '@/lib/api/gate-envelope';
 import { GATEWAY_ADMIN_ONLY } from '@/lib/api/apim-access';
+import { stateCommentFor } from '@/lib/api/marketplace-access';
 import { withTenantAdmin } from '@/lib/api/route-toolkit';
 import { scopeRoute } from '@/lib/api-gateway/registry/resolve-gateway';
 
@@ -42,7 +43,7 @@ function fail(e: any) {
 }
 
 // WS-D1: session-only routes adopted onto `withSession` (params resolved by the wrapper).
-const PATCH_h = withTenantAdmin<{ sid: string }>(async (req, { params }) => {
+const PATCH_h = withTenantAdmin<{ sid: string }>(async (req, { session, params }) => {
   const g = gate(); if (g) return g;
   const sid = params.sid;
   const body = await req.json().catch(() => ({}));
@@ -58,7 +59,9 @@ const PATCH_h = withTenantAdmin<{ sid: string }>(async (req, { params }) => {
     return NextResponse.json({ ok: false, error: 'state or displayName is required' }, { status: 400 });
   }
   try {
-    const subscription = await updateSubscription(sid, { state: state as SubState | undefined, displayName });
+    const subscription = await updateSubscription(sid, {
+      state: state as SubState | undefined, displayName, ...(state ? { stateComment: stateCommentFor(session, sid, state) } : {}),
+    });
     return NextResponse.json({ ok: true, subscription });
   } catch (e: any) { return fail(e); }
 }, GATEWAY_ADMIN_ONLY);

@@ -41,6 +41,7 @@ import {
   type JobRun,
 } from '@/lib/azure/databricks-client';
 import { buildDatabricksSource } from './_seed-databricks';
+import { defaultNotebookRoot } from '@/app/api/items/databricks-notebook/_lib/notebook-path-scope';
 import { jobOwnerMarker, withOwnerTag } from '@/app/api/items/databricks-job/_lib/job-scope';
 import type { Provisioner, ProvisionResult } from './types';
 import { resolveInfraResidual } from './types';
@@ -254,7 +255,7 @@ export const databricksJobProvisioner: Provisioner = async (input): Promise<Prov
   // inaccessible" first-run failure: the bundle's tasks ship only a notebookPath
   // reference (/Workspace/Repos/csa-loom/medallion/*) that was never imported.
   const notebookPaths: Record<string, string> = {};
-  const dir = `/Shared/loom-installs/${input.appId}/${slug(jobName)}`;
+  const dir = `${defaultNotebookRoot(input.cosmosItemId)}/${slug(jobName)}`;
   try {
     await mkdirsWorkspace(dir);
     let generatedCount = 0;

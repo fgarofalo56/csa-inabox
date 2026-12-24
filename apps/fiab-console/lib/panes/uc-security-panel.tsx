@@ -34,6 +34,7 @@ import {
   Filter20Regular, Add20Regular, Delete20Regular,
 } from '@fluentui/react-icons';
 import { MonacoTextarea } from '@/lib/components/editor/monaco-textarea';
+import { refusalText } from '@/lib/util/admin-refusal';
 
 const useStyles = makeStyles({
   root: { display: 'flex', flexDirection: 'column', gap: tokens.spacingHorizontalM, padding: tokens.spacingHorizontalXS, minHeight: 0 },
@@ -125,7 +126,7 @@ export function UcSecurityPanel({ itemType, itemId, warehouseId, catalog: catalo
       const r = await fetch(`${base}${qs}`);
       const j = await r.json();
       if (j.gated) { setGate(j.error); setGateCode(j.code || null); setSec(null); }
-      else if (!j.ok) { setLoadError(j.error || 'failed to load UC security state'); setSec(null); }
+      else if (!j.ok) { setLoadError(j?.error ? refusalText(j) : 'failed to load UC security state'); setSec(null); }
       else setSec(j as UcState);
     } catch (e: any) {
       setLoadError(e?.message || String(e));
@@ -582,7 +583,7 @@ function AbacPolicyPanel({ ctx }: { ctx: WizardCtx }) {
       const r = await fetch(`${POL_BASE}?${p.toString()}`);
       const j = await r.json();
       if (j.gated) { setGate(j.error); setPolicies([]); }
-      else if (!j.ok) { setErr(j.error || 'failed to list policies'); setPolicies([]); }
+      else if (!j.ok) { setErr(j?.error ? refusalText(j) : 'failed to list policies'); setPolicies([]); }
       else {
         const rows: PolicyRow[] = j.policies || [];
         setPolicies(rows);

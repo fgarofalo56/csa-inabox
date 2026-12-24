@@ -10,7 +10,8 @@ const h = vi.hoisted(() => ({
   createCluster: vi.fn(async (_spec: any) => ({ cluster_id: 'c-1' })),
 }));
 
-vi.mock('@/lib/auth/session', () => ({
+vi.mock('@/lib/auth/load-domains', () => ({ loadTenantDomains: async () => [] }));
+vi.mock('@/lib/auth/session', async (orig) => ({ ...(await orig<object>()),
   getSession: () => ({ claims: { oid: 'o' }, exp: Date.now() / 1000 + 3600 } as any),
 }));
 vi.mock('@/lib/azure/synapse-dev-client', () => ({ listSparkPools: async () => [] }));
@@ -25,7 +26,7 @@ const base = { cluster_name: 'x', node_type_id: 'Standard_DS3_v2', spark_version
 const post = (b: any) =>
   POST(new NextRequest('http://t/api/loom/compute-targets', { method: 'POST', body: JSON.stringify(b) }), { params: Promise.resolve({}) });
 
-beforeEach(() => vi.clearAllMocks());
+beforeEach(() => { vi.clearAllMocks(); vi.stubEnv('LOOM_TENANT_ADMIN_OID', 'o'); });
 
 describe('POST /api/loom/compute-targets autotermination', () => {
   it.each([

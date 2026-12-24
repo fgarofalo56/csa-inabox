@@ -43,7 +43,8 @@ import {
   importNotebook as importDatabricksNotebook,
   mkdirsWorkspace as mkdirsDatabricksWorkspace,
 } from '@/lib/azure/databricks-client';
-import { loadOwner, objectRef, ownSynapseArtifactName, recordCreatedObject } from '@/lib/azure/created-objects';
+import { defaultNotebookRoot } from '@/app/api/items/databricks-notebook/_lib/notebook-path-scope';
+import { loadOwner, objectRef, ownArtifactName, recordCreatedObject } from '@/lib/azure/created-objects';
 import type { Provisioner, ProvisionerInput, ProvisionResult } from './types';
 import { resolveInfraResidual } from './types';
 import { trimEdges } from '@/lib/util/trim';
@@ -361,7 +362,7 @@ async function provisionAzureNative(
       // The PUT replaces a notebook of the same name, so take a name that is
       // free or already this item's.
       const owner = await loadOwner(input.cosmosItemId, input.workspaceId);
-      const own = await ownSynapseArtifactName(owner, 'synapse-notebook', base, (n) => synapseArtifactExists('notebooks', n));
+      const own = await ownArtifactName(owner, 'synapse-notebook', base, (n) => synapseArtifactExists('notebooks', n));
       const safeName = own.name;
       if (safeName !== base) steps.push(`'${base}' is another notebook's name, so this notebook is '${safeName}'.`);
       const artifact = buildSynapseNotebook(content, safeName, input.appId);
@@ -422,7 +423,8 @@ async function provisionAzureNative(
     steps.push(`No Fabric workspace or Synapse configured — importing into Databricks '${host}'.`);
     const { source, language } = buildDatabricksSource(content, input.displayName);
     const safeName = input.displayName.replace(/[\/]+/g, '_').trim() || 'loom-notebook';
-    const dir = '/Shared/loom-installs';
+    // The item's own folder, so an item of the same name keeps its notebook.
+    const dir = defaultNotebookRoot(input.cosmosItemId);
     const path = `${dir}/${safeName}`;
     steps.push(`Built Databricks SOURCE notebook (${language}) with ${cellCount} cells → ${path}.`);
     try {

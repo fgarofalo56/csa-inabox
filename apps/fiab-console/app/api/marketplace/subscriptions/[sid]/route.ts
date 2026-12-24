@@ -57,6 +57,10 @@ export const DELETE = withSession<{ sid: string }>(async (_req: NextRequest, { s
   if (!sid) return NextResponse.json({ ok: false, error: 'sid is required' }, { status: 400 });
   try {
     const denied = denySubscriptionAccess(session, sid); if (denied) return denied;
+    if (!(await subscriberMaySet(sid, 'deleted'))) {
+      const adminNeeded = requireTenantAdmin(session, APPROVAL_ADMIN_ONLY);
+      if (adminNeeded) return adminNeeded;
+    }
     await deleteSubscription(sid);
     return NextResponse.json({ ok: true });
   } catch (e: any) { return handleErr(e); }

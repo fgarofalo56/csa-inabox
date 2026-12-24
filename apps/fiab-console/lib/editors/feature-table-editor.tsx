@@ -54,6 +54,7 @@ import { LoomObjectPicker, useLoomObjects, type LoomObjectLoad } from '@/lib/com
 import { useSharedEditorStyles } from './shared-styles';
 import type { FabricItemType } from '@/lib/catalog/fabric-item-types';
 import type { RibbonTab } from '@/lib/components/ribbon';
+import { refusalText } from '@/lib/util/admin-refusal';
 
 const FEATURE_TYPES = ['DOUBLE', 'FLOAT', 'BIGINT', 'INT', 'STRING', 'BOOLEAN', 'TIMESTAMP', 'DATE'] as const;
 
@@ -242,7 +243,7 @@ function FeatureBody({ item, id }: { item: FabricItemType; id: string }) {
     try {
       const res = await fetch(apiBase);
       const j = await res.json();
-      if (!j.ok) { setError(j.error || `HTTP ${res.status}`); return; }
+      if (!j.ok) { setError(refusalText(j, res.status)); return; }
       setBackend(j.backend || 'databricks');
       setGate(j.gate || null);
       setOnlineGate(j.onlineGate || null);
@@ -285,7 +286,7 @@ function FeatureBody({ item, id }: { item: FabricItemType; id: string }) {
         }),
       });
       const j = await res.json();
-      if (!j.ok) { setSaveMsg({ intent: 'error', text: j.error || `HTTP ${res.status}` }); return; }
+      if (!j.ok) { setSaveMsg({ intent: 'error', text: refusalText(j, res.status) }); return; }
       setSaveMsg({ intent: 'success', text: j.message || 'Feature table created.' });
       setSpec(j.spec); setOnlineTable(j.spec?.onlineTable || null);
       setPKeys(parsedKeys.join(', '));
@@ -311,7 +312,7 @@ function FeatureBody({ item, id }: { item: FabricItemType; id: string }) {
         }),
       });
       const j = await res.json();
-      if (!j.ok) { setPitError(j.error || `HTTP ${res.status}`); return; }
+      if (!j.ok) { setPitError(refusalText(j, res.status)); return; }
       setPitSql(j.sql || null);
       if (!preview) setPitResult({ columns: j.columns, rows: j.rows, rowCount: j.rowCount, executionMs: j.executionMs });
     } catch (e: any) { setPitError(e?.message || String(e)); }
@@ -323,7 +324,7 @@ function FeatureBody({ item, id }: { item: FabricItemType; id: string }) {
     try {
       const res = await fetch(`${apiBase}/online`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
       const j = await res.json();
-      if (!j.ok) { setPublishMsg({ intent: 'error', text: j.error || `HTTP ${res.status}` }); return; }
+      if (!j.ok) { setPublishMsg({ intent: 'error', text: refusalText(j, res.status) }); return; }
       setPublishMsg({ intent: j.published ? 'success' : 'info', text: j.published ? `Published ${j.published} entity row(s) to ${j.onlineTable}.` : `No offline rows to publish yet (${j.onlineTable} is ready).` });
     } catch (e: any) { setPublishMsg({ intent: 'error', text: e?.message || String(e) }); }
     finally { setPublishBusy(false); }
@@ -337,7 +338,7 @@ function FeatureBody({ item, id }: { item: FabricItemType; id: string }) {
         body: JSON.stringify({ endpoint: svEndpoint.trim(), entityKeys: svKeys, payload: svPayload }),
       });
       const j = await res.json();
-      if (!j.ok) { setSvError(j.error || `HTTP ${res.status}`); return; }
+      if (!j.ok) { setSvError(refusalText(j, res.status)); return; }
       setSvResult({ features: j.features || {}, status: j.status, latencyMs: j.latencyMs, body: j.result });
     } catch (e: any) { setSvError(e?.message || String(e)); }
     finally { setSvBusy(false); }

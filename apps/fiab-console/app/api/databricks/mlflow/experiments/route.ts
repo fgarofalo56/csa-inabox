@@ -11,11 +11,13 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import {
   databricksConfigGate,
   listMlflowExperiments, createMlflowExperiment,
 } from '@/lib/azure/databricks-client';
+import { withSession } from '@/lib/api/route-toolkit';
+import { requireTenantAdmin } from '@/lib/auth/feature-gate';
+import { OWN_STORAGE_ADMIN_ONLY, createDatabricksObject } from '@/lib/api/databricks-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -31,9 +33,7 @@ function gate() {
   return null;
 }
 
-export async function GET() {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(async (_req, { session }) => {
   const g = gate(); if (g) return g;
   try {
     const experiments = await listMlflowExperiments();
@@ -41,20 +41,22 @@ export async function GET() {
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: e?.status || 502 });
   }
-}
+});
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withSession(async (req: NextRequest, { session }) => {
   const g = gate(); if (g) return g;
   let body: any;
   try { body = await req.json(); } catch { return NextResponse.json({ ok: false, error: 'invalid JSON body' }, { status: 400 }); }
   const name = String(body?.name || '').trim();
   if (!name) return NextResponse.json({ ok: false, error: 'name is required (e.g. /Users/me/my-experiment)' }, { status: 400 });
   try {
-    const created = await createMlflowExperiment(name, body?.artifact_location ? String(body.artifact_location) : undefined);
-    return NextResponse.json({ ok: true, experiment_id: created.experiment_id });
+    const location = body?.artifact_location ? String(body.artifact_location) : undefined;
+    const denied = location ? requireTenantAdmin(session, OWN_STORAGE_ADMIN_ONLY) : null;
+    if (denied) return denied;
+    const r = await createDatabricksObject(req, session, 'experiment', name, () => createMlflowExperiment(name, location));
+    if ('denied' in r) return r.denied;
+    return NextResponse.json({ ok: true, experiment_id: r.made.experiment_id });
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: e?.status || 502 });
   }
-}
+});

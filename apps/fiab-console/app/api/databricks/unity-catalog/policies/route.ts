@@ -23,7 +23,6 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import { databricksConfigGate, listWarehouses } from '@/lib/azure/databricks-client';
 import { isGovCloud, cloudBoundaryLabel } from '@/lib/azure/cloud-endpoints';
 import { listUcPolicies, describeUcPolicy, createUcPolicy, dropUcPolicy } from '@/lib/azure/unity-catalog-client';
@@ -32,6 +31,8 @@ import {
   type UcPolicyParams, type UcPolicySecurableType, type UcPolicyType,
   type UcTagCondition, type UcUsingArg,
 } from '@/lib/sql/uc-security-builders';
+import { withSession, withTenantAdmin } from '@/lib/api/route-toolkit';
+import { POLICIES_ADMIN_ONLY } from '@/lib/api/databricks-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -69,9 +70,7 @@ function asSecurableType(v: string): UcPolicySecurableType | null {
   return SECURABLES.has(t) ? t : null;
 }
 
-export async function GET(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(async (req: NextRequest, { session }) => {
   const gate = resolveGate();
   if (gate) return NextResponse.json({ ok: false, gated: true, error: gate.error }, { status: 200 });
 
@@ -100,11 +99,9 @@ export async function GET(req: NextRequest) {
     const status = e instanceof UcBuildError ? 400 : (e?.status || 502);
     return NextResponse.json({ ok: false, error: e?.message || String(e), code: e?.code }, { status });
   }
-}
+});
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withTenantAdmin(async (req: NextRequest, { session }) => {
   const gate = resolveGate();
   if (gate) return NextResponse.json({ ok: false, gated: true, error: gate.error }, { status: 200 });
 
@@ -180,4 +177,4 @@ export async function POST(req: NextRequest) {
     const status = e instanceof UcBuildError ? 400 : (e?.status || 502);
     return NextResponse.json({ ok: false, error: e?.message || String(e), code: e?.code }, { status });
   }
-}
+}, POLICIES_ADMIN_ONLY);

@@ -20,6 +20,9 @@ const h = vi.hoisted(() => {
     clients: {
       runPipeline: spy({ runId: 'r1' }), resumePool: spy(), upsertApi: spy(), executeQuery: spy({ columns: [], rows: [], rowCount: 0 }),
       explainQuery: spy('<x/>'), listPaths: spy([]), getMetadata: spy(), uploadFile: spy(), executeStatement: spy({ columns: [], rows: [] }), runNotebook: spy({ run_id: 1 }),
+      executeKql: spy({ columns: [], rows: [], rowCount: 0 }), listWarehouses: spy([]), listJobs: spy([]),
+      createNotebook: spy({ id: 'n' }), runFabricNotebook: spy({}), getOperationState: spy({}), listFabricWorkspaces: spy([]),
+      triggerRule: spy({}), refreshDataset: spy({}), listWorkspaces: spy([]), listReports: spy([]),
       applyFix: spy({ ok: true }), upsertPipeline: spy(), deletePipeline: spy(), deleteTrigger: spy(),
     } as Record<string, ReturnType<typeof vi.fn>>,
     items: {} as Record<string, any>,
@@ -32,7 +35,11 @@ vi.mock('@/lib/azure/synapse-pool-arm', async (o) => mix(o as any, 'resumePool')
 vi.mock('@/lib/azure/apim-client', async (o) => mix(o as any, 'upsertApi'));
 vi.mock('@/lib/azure/synapse-sql-client', async (o) => mix(o as any, 'executeQuery', 'explainQuery'));
 vi.mock('@/lib/azure/adls-client', async (o) => mix(o as any, 'listPaths', 'getMetadata', 'uploadFile'));
-vi.mock('@/lib/azure/databricks-client', async (o) => mix(o as any, 'executeStatement', 'runNotebook'));
+vi.mock('@/lib/azure/databricks-client', async (o) => mix(o as any, 'executeStatement', 'runNotebook', 'listWarehouses', 'listJobs'));
+vi.mock('@/lib/azure/kusto-client', async (o) => ({ ...(await o<object>()), executeQuery: h.clients.executeKql }));
+vi.mock('@/lib/azure/fabric-client', async (o) => ({ ...(await mix(o as any, 'createNotebook', 'getOperationState', 'listFabricWorkspaces')), runNotebook: h.clients.runFabricNotebook }));
+vi.mock('@/lib/azure/activator-client', async (o) => mix(o as any, 'triggerRule'));
+vi.mock('@/lib/azure/powerbi-client', async (o) => mix(o as any, 'refreshDataset', 'listWorkspaces', 'listReports'));
 vi.mock('@/lib/azure/synapse-artifacts-client', async (o) => ({ ...(await o<object>()), synapseArtifactExists: async () => true }));
 vi.mock('@/lib/azure/sql-access-mode', async (o) => ({ ...(await o<object>()), resolveAccessMode: async () => h.mode }));
 vi.mock('next/headers', () => ({ cookies: () => ({ get: () => undefined }), headers: () => new Headers(h.item ? { 'x-loom-item': h.item } : {}) }));
@@ -107,6 +114,12 @@ const TOOLS: [string, Record<string, unknown>, string][] = [
   ['databricks_run_warehouse_query', { warehouseId: 'w', sql: 'DROP TABLE t' }, 'executeStatement'],
   ['databricks_run_notebook', { path: '/Shared/x', clusterId: 'c' }, 'runNotebook'],
   ['apim_publish_api', { apiId: 'petstore', displayName: 'x', path: 'x' }, 'upsertApi'],
+  ['adx_query', { database: 'loomdb', kql: 'T | take 1' }, 'executeKql'],
+  ['fabric_create_notebook', { workspaceId: 'w', displayName: 'n', code: 'x' }, 'createNotebook'],
+  ['fabric_run_notebook', { workspaceId: 'w', notebookId: 'n' }, 'runFabricNotebook'],
+  ['fabric_poll_job', { location: 'https://x.example/operations/1' }, 'getOperationState'],
+  ['activator_trigger_rule', { workspaceId: 'w', activatorId: 'a', ruleId: 'r' }, 'triggerRule'],
+  ['powerbi_refresh_dataset', { workspaceId: 'w', datasetId: 'd' }, 'refreshDataset'],
 ];
 
 describe('tools that run or change something in a shared service', () => {
@@ -156,6 +169,30 @@ describe('the caller\'s own work', () => {
   it('an item that runs queries as its user is left to the editor', async () => {
     h.mode = 'user';
     expect(await invoke('warehouse_run_query', { sql: 'SELECT 1', item: 'warehouse/wh' })).toMatchObject({ code: 'user_identity_mode' });
+    expect(called()).toEqual([]);
+  });
+  it('KQL runs in the database of the caller\'s item only', async () => {
+    // Breaking inputs: run on the database the arguments name; let the text name another one.
+    vi.stubEnv('LOOM_KUSTO_CLUSTER_URI', 'https://adx.example');
+    h.items['kql-database/kq'] = {};
+    const item = 'kql-database/kq';
+    for (const args of [{ database: 'payroll', kql: 'T | take 1', item }, { database: '', kql: "database('payroll').T | take 1", item }]) {
+      expect(await invoke('adx_query', args)).toMatchObject({ ok: false });
+    }
+    expect(called()).toEqual([]);
+    await invoke('adx_query', { database: '', kql: 'T | take 1', item });
+    expect(called()).toEqual(['executeKql']);
+  });
+  it.each([
+    ['databricks_list_warehouses', {}, 'listWarehouses'], ['databricks_list_jobs', {}, 'listJobs'], ['fabric_list_workspaces', {}, 'listFabricWorkspaces'],
+    ['powerbi_list_workspaces', {}, 'listWorkspaces'], ['powerbi_list_reports', { workspaceId: 'w' }, 'listReports'],
+  ])('%s lists for a signed-in user, and not without a session', async (name, args, client) => {
+    h.oid = 'other';
+    await invoke(name, args);
+    expect(called()).toEqual([client]);
+    h.clients[client].mockClear();
+    const { buildDefaultRegistry } = await import('@/lib/azure/copilot-orchestrator');
+    expect(await buildDefaultRegistry().get(name)!.handler(args, undefined as any).catch((e: Error) => ({ ok: false, error: e.message }))).toMatchObject({ ok: false });
     expect(called()).toEqual([]);
   });
   it('Databricks SQL runs from a SQL warehouse item', async () => {

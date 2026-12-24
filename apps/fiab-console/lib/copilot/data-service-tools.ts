@@ -20,7 +20,9 @@ import { lakeWriteRefusal } from '@/lib/azure/delta-log-check';
 import * as apim from '@/lib/azure/apim-client';
 import * as databricks from '@/lib/azure/databricks-client';
 import { dedicatedTarget, executeQuery, serverlessTarget, type SynapseTarget } from '@/lib/azure/synapse-sql-client';
-import { resolveAccessMode } from '@/lib/azure/sql-access-mode';
+import { normalizeAccessMode, resolveAccessMode } from '@/lib/azure/sql-access-mode';
+import * as kusto from '@/lib/azure/kusto-client';
+import { contextlessKqlError } from '@/lib/azure/kql-database-reference';
 
 export const ITEM_PARAM = {
   type: 'string',
@@ -62,6 +64,34 @@ export const withScaleRole = <T>(ctx: ToolContext | undefined, run: () => Promis
 /** A change to the deployment itself: a tenant admin. */
 export const withAdminRole = <T>(ctx: ToolContext | undefined, reason: string, run: () => Promise<T>) =>
   gated(ctx, async (asker) => requireTenantAdmin(asker, { reason, remediation: 'Ask a tenant admin to do this.' }), run);
+
+/** A plain listing, as its route: any signed-in user. */
+export const withUser = <T>(ctx: ToolContext | undefined, run: () => Promise<T>) => gated(ctx, async () => null, run);
+
+const FABRIC_ADMIN_ONLY = 'Copilot changes and runs Microsoft Fabric and Power BI objects for tenant admins only.';
+/** Fabric and Power BI objects have no Loom item that owns them. */
+export const withFabricObject = <T>(ctx: ToolContext | undefined, run: () => Promise<T>) => withAdminRole(ctx, FABRIC_ADMIN_ONLY, run);
+
+const KQL_ITEM_TYPES: ReadonlySet<string> = new Set(['kql-database', 'kql-queryset', 'kql-dashboard', 'eventhouse']);
+
+/** KQL, as the KQL query route: the databases of the caller's item, except for a tenant admin. */
+export const adxQueryTool = ({ database, kql, item }: { database: string; kql: string; item?: string }, ctx: ToolContext | undefined) =>
+  byRole<Awaited<ReturnType<typeof kusto.executeQuery>> | { ok: false; error: string }>(
+    ctx, async () => contextlessKqlError(database, kql) ?? kusto.executeQuery(database, kql), async () => {
+      const ref = toolItem(item);
+      if (!ref || !KQL_ITEM_TYPES.has(ref.type)) return needItem('Running KQL', 'KQL database');
+      const { guardAdxItemRequest } = await import('@/app/api/items/_lib/adx-item-scope');
+      const { scopeRequestedDatabase, refuseOtherDatabaseKql } = await import('@/app/api/items/_lib/adx-item-db');
+      const guard = await guardAdxItemRequest({
+        itemId: ref.id, itemType: ref.type, notFound: 'item not found', allowReadRoles: !String(kql).trimStart().startsWith('.'),
+      });
+      if (guard.res) return toolRefusal(guard.res);
+      if (normalizeAccessMode((guard.ctx.item.state as Record<string, unknown> | undefined)?.accessMode) === 'user') return OWN_IDENTITY;
+      const scoped = await scopeRequestedDatabase(guard.ctx, database);
+      if (scoped.res) return toolRefusal(scoped.res);
+      const other = refuseOtherDatabaseKql(kql, scoped.database);
+      return other ? toolRefusal(other) : kusto.executeQuery(scoped.database, kql);
+    });
 
 /** Changing or running a Synapse object, as its route. */
 export const withSynapseObject = <T>(ctx: ToolContext | undefined, kind: SynapseKind, name: unknown, run: () => Promise<T>) =>

@@ -206,7 +206,7 @@ this one; these are now the binding decision rules:**
    `platform/fiab/bicep/modules/landing-zone/workspace-identity.bicep` exist dormant.
 3. **`lib/azure/cloud-endpoints.ts` already centralizes cloud detection/suffixes**
    (Commercial/GCC/GCC-High/DoD) — X1 is an adoption ratchet, not a build.
-4. **The real route-toolkit gap is 1,356 hand-rolled routes** (of 1,541), not ~310. (Original measurement 2026-08-22; re-baselined 2026-12-23 to 859 live - the ratchet shrank as routes moved to the toolkit - see `scripts/ci/check-prp-freshness.mjs`.)
+4. **The real route-toolkit gap is 1,356 hand-rolled routes** (of 1,541), not ~310. (Original measurement 2026-08-22; re-baselined 2026-12-23 to 766 live - the ratchet shrank as routes moved to the toolkit - see `scripts/ci/check-prp-freshness.mjs`.)
 5. **ADLS `isVersioningEnabled: false` in storage.bicep** — **CORRECTED at the
    0→1 boundary (DR0 #2414, Learn-grounded): blob versioning is NOT SUPPORTED
    on HNS (ADLS Gen2) accounts — the premise was wrong.** DR0 instead shipped

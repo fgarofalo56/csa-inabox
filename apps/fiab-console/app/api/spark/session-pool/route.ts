@@ -8,7 +8,8 @@
  *          cross-replica lease-store mode (cosmos = shared / memory = per-replica).
  *
  *   POST /api/spark/session-pool   body: { action, ... }
- *        action:'warm'   → pre-provision (any authed user). Optional
+ *        action:'warm'   → pre-provision (a tenant admin, or from an item the
+ *                          caller can edit). Optional
  *                          { backend, poolName, kind } targets a specific pool;
  *                          defaults to the active backend's default Spark pool.
  *        action:'config' → set min / max / idleTtlMs / concurrent /
@@ -20,9 +21,13 @@
  * reflects REAL Livy/Databricks session state; warm provisions REAL sessions.
  */
 import { NextRequest } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { withSession } from '@/lib/api/route-toolkit';
+import { denySynapseWork } from '@/lib/api/synapse-access';
+import { requireTenantAdmin } from '@/lib/auth/feature-gate';
+import { resolveSparkPool } from '@/lib/azure/spark-pool-resolver';
+import { resolveAuthorizedClusterId } from '@/app/api/items/databricks-notebook/_lib/notebook-exec-scope';
 import { isTenantAdminTier, TENANT_ADMIN_TIER_REMEDIATION, TENANT_ADMIN_BOOTSTRAP_ENV } from '@/lib/auth/domain-role';
-import { apiOk, apiError, apiUnauthorized, apiServerError } from '@/lib/api/respond';
+import { apiOk, apiError, apiServerError } from '@/lib/api/respond';
 import {
   getPoolStatus,
   warmPool,
@@ -35,24 +40,22 @@ import {
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function GET() {
-  const s = getSession();
-  if (!s) return apiUnauthorized();
+export const GET = withSession(async () => {
   try {
     const status = getPoolStatus();
     return apiOk({ status });
   } catch (e) {
     return apiServerError(e);
   }
-}
+});
 
-export async function POST(req: NextRequest) {
-  const s = getSession();
-  if (!s) return apiUnauthorized();
+export const POST = withSession(async (req: NextRequest, { session: s }) => {
   const body = await req.json().catch(() => ({} as Record<string, unknown>));
   const action = typeof body?.action === 'string' ? body.action : '';
 
   if (action === 'warm') {
+    const denied = await denySynapseWork(req, s);
+    if (denied) return denied;
     // Honest gate: no Spark backend configured → nothing to warm against.
     const gate = sparkPoolBackendStatus();
     if (!gate.configured) {
@@ -68,6 +71,14 @@ export async function POST(req: NextRequest) {
         poolName: typeof body?.poolName === 'string' ? body.poolName : undefined,
         kind: typeof body?.kind === 'string' ? (body.kind as WarmTarget['kind']) : undefined,
       };
+      // An editor warms only compute that exists and that Loom may use.
+      if (target.poolName && requireTenantAdmin(s)) {
+        const known = (target.backend ?? gate.backend) === 'databricks'
+          ? await resolveAuthorizedClusterId(target.poolName, { autoStart: false })
+          : await resolveSparkPool(target.poolName, { verifyRequested: true });
+        if (!known.ok) return apiError(known.error, known.status);
+        target.poolName = 'pool' in known ? known.pool : known.clusterId;
+      }
       const res = await warmPool(target);
       return apiOk({ warmed: res.group, group: res.status, status: getPoolStatus() });
     } catch (e) {
@@ -110,4 +121,4 @@ export async function POST(req: NextRequest) {
   }
 
   return apiError('unsupported action — use "warm" or "config"', 400);
-}
+});

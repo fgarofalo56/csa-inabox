@@ -4831,6 +4831,42 @@ const ADMIN_SHAPE_UNSCOPED = new Map([
     },
   ],
   [
+    'lib/api/databricks-access.ts:mayChangeDatabricksObject',
+    {
+      verdict: 'ORG-WIDE',
+      requires: ['isTenantAdmin(', 'mayUseRecordedObject(', 'resolveItemAccessByOid('],
+      why:
+        'ORG-WIDE (the admin branch only). `isTenantAdmin` decides who may change an object in the Databricks workspace, ' +
+        'a resource of the deployment; no item document is read for it. Every other ' +
+        'caller is judged on the item that records the object or is named in its owner mark, ' +
+        'through `resolveItemAccessByOid`, which carries the tenant boundary.',
+    },
+  ],
+  [
+    'lib/api/databricks-access.ts:denyDatabricksWork',
+    {
+      verdict: 'ORG-WIDE',
+      requires: ['isTenantAdmin(', 'pageItemAccess(', '?.canWrite'],
+      why:
+        'ORG-WIDE (the admin branch only). `isTenantAdmin` decides who may change the Databricks workspace, ' +
+        'a resource of the deployment; no item document is read for it. Every other ' +
+        'caller is judged on `pageItemAccess`, ' +
+        'through `resolveItemAccessByOid`, which carries the tenant boundary.',
+    },
+  ],
+  [
+    'lib/api/stream-analytics-access.ts:mayChangeJob',
+    {
+      verdict: 'ORG-WIDE',
+      requires: ['isTenantAdmin(', 'mayUseRecordedObject(', 'resolveItemAccessByOid('],
+      why:
+        'ORG-WIDE (the admin branch only). `isTenantAdmin` decides who may change a Stream Analytics job, ' +
+        'a resource of the deployment; no item document is read for it. Every other ' +
+        'caller is judged on the item that records the job or is named in its owner tag, ' +
+        'through `resolveItemAccessByOid`, which carries the tenant boundary.',
+    },
+  ],
+  [
     'lib/api/synapse-access.ts:mayChange',
     {
       verdict: 'ORG-WIDE',

@@ -21,7 +21,6 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import { databricksConfigGate } from '@/lib/azure/databricks-client';
 import { isGovCloud, cloudBoundaryLabel } from '@/lib/azure/cloud-endpoints';
 import { isOssUc } from '@/lib/azure/uc-backend';
@@ -29,6 +28,8 @@ import {
   primaryWorkspaceHost,
   listStorageCredentials, createStorageCredential, updateStorageCredential, deleteStorageCredential,
 } from '@/lib/azure/unity-catalog-client';
+import { withSession, withTenantAdmin } from '@/lib/api/route-toolkit';
+import { STORAGE_ADMIN_ONLY } from '@/lib/api/databricks-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -55,9 +56,7 @@ function resolveGate(): Gate | null {
   return null;
 }
 
-export async function GET() {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(async (_req, { session }) => {
   const gate = resolveGate();
   if (gate) return NextResponse.json({ ok: false, gated: true, error: gate.error }, { status: 200 });
   try {
@@ -67,11 +66,9 @@ export async function GET() {
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: e?.status || 502 });
   }
-}
+});
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withTenantAdmin(async (req: NextRequest, { session }) => {
   const gate = resolveGate();
   if (gate) return NextResponse.json({ ok: false, gated: true, error: gate.error }, { status: 200 });
   let body: any;
@@ -99,11 +96,9 @@ export async function POST(req: NextRequest) {
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: e?.status || 502 });
   }
-}
+}, STORAGE_ADMIN_ONLY);
 
-export async function PATCH(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const PATCH = withTenantAdmin(async (req: NextRequest, { session }) => {
   const gate = resolveGate();
   if (gate) return NextResponse.json({ ok: false, gated: true, error: gate.error }, { status: 200 });
   let body: any;
@@ -122,11 +117,9 @@ export async function PATCH(req: NextRequest) {
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: e?.status || 502 });
   }
-}
+}, STORAGE_ADMIN_ONLY);
 
-export async function DELETE(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const DELETE = withTenantAdmin(async (req: NextRequest) => {
   const gate = resolveGate();
   if (gate) return NextResponse.json({ ok: false, gated: true, error: gate.error }, { status: 200 });
   const name = req.nextUrl.searchParams.get('name')?.trim();
@@ -139,4 +132,4 @@ export async function DELETE(req: NextRequest) {
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: e?.status || 502 });
   }
-}
+}, STORAGE_ADMIN_ONLY);

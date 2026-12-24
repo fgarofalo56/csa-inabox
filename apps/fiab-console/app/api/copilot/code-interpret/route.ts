@@ -7,8 +7,9 @@
  * any generated chart images (base64 PNG) from the run.
  *
  * ## Data-access governance
- * The BFF verifies a valid Loom session (getSession()) before ANY code
- * executes.  The Spark session runs under the CONSOLE UAMI — the same managed
+ * Code runs for a tenant admin, or for a user with write access to the data
+ * agent named by `agentId` (or by the item page the request comes from).
+ * The Spark session runs under the CONSOLE UAMI — the same managed
  * identity that all other Synapse data-plane calls use, scoped by the Synapse
  * RBAC grants wired at deploy time.  The caller's OID is stamped on every
  * audit event so the run is attributable to the exact user that triggered it.
@@ -61,6 +62,9 @@ import {
 } from '@/lib/copilot/code-interpreter';
 import { apiError, apiServerError } from '@/lib/api/respond';
 import { withSession } from '@/lib/api/route-toolkit';
+import { requireTenantAdmin } from '@/lib/auth/feature-gate';
+import { itemOfRequest } from '@/lib/api/loom-item-header';
+import { refItemAccess } from '@/lib/api/page-item-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -72,6 +76,12 @@ const POLL_INTERVAL_MS = 2_000;
 /** Number of polls before we give up (60 s at 2 s/poll = 30 polls). */
 const MAX_POLLS = Math.ceil((SANDBOX_TIMEOUT_S * 1000) / POLL_INTERVAL_MS) + 5;
 
+const AGENT_TYPES: ReadonlySet<string> = new Set(['data-agent']);
+const RUN_NEEDS_AGENT = {
+  reason: 'Running code uses the shared Spark pool, so it needs a data agent you can edit, or a tenant admin.',
+  remediation: 'Ask the owner of the data agent for write access, or ask a tenant admin.',
+};
+
 function sleep(ms: number) {
   return new Promise<void>((r) => setTimeout(r, ms));
 }
@@ -81,7 +91,7 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
   // ------------------------------------------------------------------
   // Parse + validate body
   // ------------------------------------------------------------------
-  let body: { code?: string; workspaceId?: string } = {};
+  let body: { code?: string; workspaceId?: string; agentId?: string } = {};
   try {
     body = await req.json();
   } catch {
@@ -90,6 +100,13 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
   const code = (body.code ?? '').trim();
   if (!code) return apiError('code is required', 400);
   if (code.length > 512 * 1024) return apiError('code too large (max 512 KB)', 400);
+
+  const agentId = typeof body.agentId === 'string' ? body.agentId.trim() : '';
+  const ref = agentId ? { type: 'data-agent', id: agentId } : itemOfRequest(req.headers);
+  if (!(await refItemAccess(session, ref, AGENT_TYPES))?.canWrite) {
+    const denied = requireTenantAdmin(session, RUN_NEEDS_AGENT);
+    if (denied) return denied;
+  }
 
   // ------------------------------------------------------------------
   // Synapse gate — honest MessageBar gate when backend not configured

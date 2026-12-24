@@ -60,6 +60,7 @@ import {
 } from './dlt-spec';
 import { ResizableCanvasRegion } from '@/lib/components/canvas/resizable-canvas';
 import { SplitPane } from '@/lib/components/shared/split-pane';
+import { refusalText } from '@/lib/util/admin-refusal';
 
 const NODE_WIDTH = CANVAS_NODE_WIDTH;
 
@@ -389,7 +390,7 @@ export function DatabricksPipelineEditor({ item, id }: { item: FabricItemType; i
       } else if (j.code === 'not_configured') {
         setNotConfigured({ missing: (j.data as any)?.missing || 'LOOM_DATABRICKS_HOSTNAME' });
       } else {
-        setNotice({ intent: 'error', text: j.error || 'Failed to create the pipeline.' });
+        setNotice({ intent: 'error', text: j?.error ? refusalText(j) : 'Failed to create the pipeline.' });
       }
     } finally {
       setBusy(null);
@@ -410,7 +411,7 @@ export function DatabricksPipelineEditor({ item, id }: { item: FabricItemType; i
         setNotice({ intent: 'success', text: `Update started: ${(j.data as any).update_id}` });
         void loadUpdates();
       } else {
-        setNotice({ intent: 'error', text: j.error || 'Failed to start the pipeline.' });
+        setNotice({ intent: 'error', text: j?.error ? refusalText(j) : 'Failed to start the pipeline.' });
       }
     } finally { setBusy(null); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -426,7 +427,7 @@ export function DatabricksPipelineEditor({ item, id }: { item: FabricItemType; i
         body: JSON.stringify({ pipelineId: boundPipelineId }),
       });
       const j = await safeModelJson(r);
-      setNotice(j.ok ? { intent: 'info', text: 'Stop requested.' } : { intent: 'error', text: j.error || 'Failed to stop.' });
+      setNotice(j.ok ? { intent: 'info', text: 'Stop requested.' } : { intent: 'error', text: j?.error ? refusalText(j) : 'Failed to stop.' });
     } finally { setBusy(null); }
   }, [boundPipelineId, id]);
 

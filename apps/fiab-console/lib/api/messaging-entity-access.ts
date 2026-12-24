@@ -31,6 +31,11 @@ export const NAMESPACE_ADMIN_ONLY = {
   reason: 'SAS policies and keys, networking, private endpoints, geo-disaster recovery, schema groups and Capture use the shared namespace or storage, so they are restricted to tenant admins.',
   remediation: 'Ask a tenant admin to do this.',
 };
+/** Event types and topics are read by every workspace. */
+export const BUSINESS_EVENTS_ADMIN_ONLY = {
+  reason: 'Business event types and topics are shared by the whole deployment, so only a tenant admin can add or delete them.',
+  remediation: 'Ask a tenant admin to do this.',
+};
 const CREATE_NEEDS_ITEM = {
   reason: 'Creating an event hub, queue or topic needs edit access to the item you are working in.',
   remediation: 'Open a saved item you can edit and try again, or ask a tenant admin.',
@@ -126,7 +131,9 @@ export async function createEntityForItem<T>(
     };
   }
   const created = await create();
+  // A record left by an entity that was deleted outside Loom does not cover a tenant admin's new one.
   if (!taken && access?.canWrite) await recordCreatedObject(access.item, objectRef(kind, name));
+  else if (!taken) await forgetObject(objectRef(kind, name));
   return { created };
 }
 

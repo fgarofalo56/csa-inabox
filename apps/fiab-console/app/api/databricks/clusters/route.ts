@@ -16,7 +16,7 @@ import {
   databricksConfigGate, listClusters, createCluster, startCluster, isAllPurposeCluster,
   restartCluster, terminateCluster, listNodeTypes, listSparkVersions,
 } from '@/lib/azure/databricks-client';
-import { withSession } from '@/lib/api/route-toolkit';
+import { withDlzAccess, withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -50,7 +50,7 @@ export const GET = withSession(async (_req, { session }) => {
   }
 });
 
-export const POST = withSession(async (req: NextRequest, { session }) => {
+export const POST = withDlzAccess('scaling', async (req: NextRequest, { session }) => {
   const g = gate(); if (g) return g;
   const body = await req.json().catch(() => ({}));
 
@@ -96,7 +96,7 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
   }
 });
 
-export const DELETE = withSession(async (req: NextRequest) => {
+export const DELETE = withDlzAccess('scaling', async (req: NextRequest) => {
   const g = gate(); if (g) return g;
   const clusterId = req.nextUrl.searchParams.get('clusterId')?.trim();
   if (!clusterId) return NextResponse.json({ ok: false, error: 'clusterId query param is required' }, { status: 400 });

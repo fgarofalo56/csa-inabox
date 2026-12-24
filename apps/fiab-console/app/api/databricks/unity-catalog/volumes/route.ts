@@ -15,7 +15,6 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import {
   databricksConfigGate,
   listUcVolumes, createUcVolume, deleteUcVolume,
@@ -25,6 +24,9 @@ import {
   primaryWorkspaceHost,
   listVolumes as listVolumesUc, createVolume as createVolumeUc, deleteVolume as deleteVolumeUc,
 } from '@/lib/azure/unity-catalog-client';
+import { withSession } from '@/lib/api/route-toolkit';
+import { requireTenantAdmin } from '@/lib/auth/feature-gate';
+import { OWN_STORAGE_ADMIN_ONLY, createDatabricksObject, deleteDatabricksObject, denyDatabricksObject } from '@/lib/api/databricks-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -43,9 +45,7 @@ function gate() {
   return null;
 }
 
-export async function GET(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(async (req: NextRequest, { session }) => {
   const g = gate(); if (g) return g;
   const catalog = req.nextUrl.searchParams.get('catalog')?.trim();
   const schema = req.nextUrl.searchParams.get('schema')?.trim();
@@ -60,11 +60,9 @@ export async function GET(req: NextRequest) {
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: e?.status || 502 });
   }
-}
+});
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withSession(async (req: NextRequest, { session }) => {
   const g = gate(); if (g) return g;
   let body: any;
   try { body = await req.json(); } catch { return NextResponse.json({ ok: false, error: 'invalid JSON body' }, { status: 400 }); }
@@ -78,37 +76,40 @@ export async function POST(req: NextRequest) {
   if (volume_type === 'EXTERNAL' && !String(body?.storage_location || '').trim()) {
     return NextResponse.json({ ok: false, error: 'EXTERNAL volumes require storage_location (abfss://…)' }, { status: 400 });
   }
+  const denied = volume_type === 'EXTERNAL' || body?.storage_location ? requireTenantAdmin(session, OWN_STORAGE_ADMIN_ONLY) : null;
+  if (denied) return denied;
   try {
-    const volume = isOssUc()
-      ? await createVolumeUc(await primaryWorkspaceHost(), {
+    const r = await createDatabricksObject(req, session, 'volume', `${catalog_name}.${schema_name}.${name}`, async () => (isOssUc()
+      ? createVolumeUc(await primaryWorkspaceHost(), {
           name, catalog_name, schema_name, volume_type,
           storage_location: body?.storage_location ? String(body.storage_location).trim() : undefined,
           comment: body?.comment ? String(body.comment) : undefined,
         })
-      : await createUcVolume({
+      : createUcVolume({
           name, catalog_name, schema_name, volume_type,
           storage_location: body?.storage_location ? String(body.storage_location).trim() : undefined,
           comment: body?.comment ? String(body.comment) : undefined,
-        });
-    return NextResponse.json({ ok: true, volume });
+        })));
+    if ('denied' in r) return r.denied;
+    return NextResponse.json({ ok: true, volume: r.made });
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: e?.status || 502 });
   }
-}
+});
 
-export async function DELETE(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const DELETE = withSession(async (req: NextRequest, { session }) => {
   const g = gate(); if (g) return g;
   const fullName = req.nextUrl.searchParams.get('full_name')?.trim();
   if (!fullName || fullName.split('.').length !== 3) {
     return NextResponse.json({ ok: false, error: 'full_name (catalog.schema.volume) is required' }, { status: 400 });
   }
+  const denied = await denyDatabricksObject(session, 'volume', fullName); if (denied) return denied;
   try {
-    if (isOssUc()) await deleteVolumeUc(await primaryWorkspaceHost(), fullName);
-    else await deleteUcVolume(fullName);
+    await deleteDatabricksObject('volume', fullName, async () => (isOssUc()
+      ? deleteVolumeUc(await primaryWorkspaceHost(), fullName)
+      : deleteUcVolume(fullName)));
     return NextResponse.json({ ok: true });
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: e?.status || 502 });
   }
-}
+});

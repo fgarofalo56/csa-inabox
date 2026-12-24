@@ -609,14 +609,14 @@ export function buildDefaultRegistry(): LoomToolRegistry {
     service: 'Databricks',
     description: 'List all SQL warehouses in the workspace.',
     parameters: obj({}),
-    handler: async () => databricks.listWarehouses(),
+    handler: async (_args, ctx) => dataTools.withUser(ctx, () => databricks.listWarehouses()),
   });
   r.register({
     name: 'databricks_list_jobs',
     service: 'Databricks',
     description: 'List Databricks jobs.',
     parameters: obj({ limit: S_NUMBER }),
-    handler: async ({ limit }) => databricks.listJobs(limit || 50),
+    handler: async ({ limit }, ctx) => dataTools.withUser(ctx, () => databricks.listJobs(limit || 50)),
   });
 
   // -------- APIM --------
@@ -650,8 +650,8 @@ export function buildDefaultRegistry(): LoomToolRegistry {
     name: 'adx_query',
     service: 'ADX',
     description: 'Run a KQL query against an ADX database.',
-    parameters: obj({ database: S_STRING, kql: S_STRING }, ['database', 'kql']),
-    handler: async ({ database, kql }) => contextlessKqlError(database, kql) ?? asTable(await kusto.executeQuery(database, kql), 'adx'),
+    parameters: obj({ database: S_STRING, kql: S_STRING, item: ITEM_PARAM }, ['database', 'kql']),
+    handler: async (args, ctx) => tableOf(await dataTools.adxQueryTool(args, ctx), 'adx'),
   });
   r.register({
     name: 'adx_list_databases',
@@ -679,8 +679,8 @@ export function buildDefaultRegistry(): LoomToolRegistry {
   r.register({
     name: 'adf_run_pipeline',
     service: 'ADF',
-    description: 'Trigger an Azure Data Factory pipeline run. item is the Loom item bound to it, as "<type>/<id>".',
-    parameters: obj({ name: S_STRING, parameters: S_OBJECT, item: S_STRING }, ['name']),
+    description: 'Trigger an Azure Data Factory pipeline run. The item is the one bound to the pipeline.',
+    parameters: obj({ name: S_STRING, parameters: S_OBJECT, item: ITEM_PARAM }, ['name']),
     handler: async (args, ctx) => runPipelineTool(args, ctx),
   });
   r.register({
@@ -696,8 +696,8 @@ export function buildDefaultRegistry(): LoomToolRegistry {
     description:
       'Permanently delete a named Azure Data Factory pipeline. DESTRUCTIVE and irreversible. Call with confirm:false ' +
       '(default) FIRST — it returns a confirmation prompt WITHOUT deleting; only call again with confirm:true after the ' +
-      'user explicitly confirms. item is the Loom item you are working in, as "<type>/<id>".',
-    parameters: obj({ name: S_STRING, item: S_STRING, confirm: { type: 'boolean' } }, ['name']),
+      'user explicitly confirms.',
+    parameters: obj({ name: S_STRING, item: ITEM_PARAM, confirm: { type: 'boolean' } }, ['name']),
     handler: async ({ name, item, confirm }, ctx) =>
       (await factoryChangeRefusal(ctx, item)) ?? pipelineTools.handlePipelineDeletePipeline({ name, backend: 'adf', confirm: confirm === true }),
   });
@@ -707,10 +707,9 @@ export function buildDefaultRegistry(): LoomToolRegistry {
     description:
       'Permanently remove an Azure Data Factory object by type + name — dataset, linked-service, trigger, ' +
       'integration-runtime, dataflow, cdc, or managed-private-endpoint. DESTRUCTIVE and irreversible. Call with ' +
-      'confirm:false (default) FIRST to get the confirmation prompt; only call confirm:true after the user confirms. ' +
-      'item is the Loom item you are working in, as "<type>/<id>".',
+      'confirm:false (default) FIRST to get the confirmation prompt; only call confirm:true after the user confirms.',
     parameters: obj(
-      { objectType: { type: 'string', enum: [...FACTORY_OBJECT_KINDS] }, name: S_STRING, item: S_STRING, confirm: { type: 'boolean' } },
+      { objectType: { type: 'string', enum: [...FACTORY_OBJECT_KINDS] }, name: S_STRING, item: ITEM_PARAM, confirm: { type: 'boolean' } },
       ['objectType', 'name'],
     ),
     handler: async ({ objectType, name, item, confirm }, ctx) =>
@@ -723,14 +722,14 @@ export function buildDefaultRegistry(): LoomToolRegistry {
     service: 'Power BI',
     description: 'List Power BI workspaces visible to the Loom UAMI.',
     parameters: obj({}),
-    handler: async () => { assertFabricFamilyAvailable('powerbi'); return powerbi.listWorkspaces(); },
+    handler: async (_args, ctx) => { assertFabricFamilyAvailable('powerbi'); return dataTools.withUser(ctx, () => powerbi.listWorkspaces()); },
   });
   r.register({
     name: 'powerbi_list_reports',
     service: 'Power BI',
     description: 'List reports in a Power BI workspace.',
     parameters: obj({ workspaceId: S_STRING }, ['workspaceId']),
-    handler: async ({ workspaceId }) => { assertFabricFamilyAvailable('powerbi'); return powerbi.listReports(workspaceId); },
+    handler: async ({ workspaceId }, ctx) => { assertFabricFamilyAvailable('powerbi'); return dataTools.withUser(ctx, () => powerbi.listReports(workspaceId)); },
   });
   r.register({
     name: 'powerbi_refresh_dataset',
@@ -740,9 +739,9 @@ export function buildDefaultRegistry(): LoomToolRegistry {
       { workspaceId: S_STRING, datasetId: S_STRING, notifyOption: S_STRING },
       ['workspaceId', 'datasetId'],
     ),
-    handler: async ({ workspaceId, datasetId, notifyOption }) => {
+    handler: async ({ workspaceId, datasetId, notifyOption }, ctx) => {
       assertFabricFamilyAvailable('powerbi');
-      return powerbi.refreshDataset(workspaceId, datasetId, { notifyOption: notifyOption || 'NoNotification' });
+      return dataTools.withFabricObject(ctx, () => powerbi.refreshDataset(workspaceId, datasetId, { notifyOption: notifyOption || 'NoNotification' }));
     },
   });
   // powerbi_mcp_status — connection-state reporter for the OPT-IN Power BI remote
@@ -802,7 +801,7 @@ export function buildDefaultRegistry(): LoomToolRegistry {
     service: 'Fabric',
     description: 'List Microsoft Fabric workspaces.',
     parameters: obj({}),
-    handler: async () => { assertFabricFamilyAvailable('fabric'); return fabric.listFabricWorkspaces(); },
+    handler: async (_args, ctx) => { assertFabricFamilyAvailable('fabric'); return dataTools.withUser(ctx, () => fabric.listFabricWorkspaces()); },
   });
   r.register({
     name: 'fabric_create_notebook',
@@ -812,9 +811,9 @@ export function buildDefaultRegistry(): LoomToolRegistry {
       { workspaceId: S_STRING, displayName: S_STRING, description: S_STRING, code: S_STRING },
       ['workspaceId', 'displayName', 'code'],
     ),
-    handler: async ({ workspaceId, displayName, description, code }) => {
+    handler: async ({ workspaceId, displayName, description, code }, ctx) => {
       assertFabricFamilyAvailable('fabric');
-      return fabric.createNotebook(workspaceId, {
+      return dataTools.withFabricObject(ctx, () => fabric.createNotebook(workspaceId, {
         displayName,
         description: description || '',
         definition: {
@@ -823,7 +822,7 @@ export function buildDefaultRegistry(): LoomToolRegistry {
             { path: 'notebook-content.py', payload: Buffer.from(code, 'utf-8').toString('base64'), payloadType: 'InlineBase64' },
           ],
         },
-      });
+      }));
     },
   });
   r.register({
@@ -831,7 +830,7 @@ export function buildDefaultRegistry(): LoomToolRegistry {
     service: 'Fabric',
     description: 'Submit a Fabric notebook run. Returns { _accepted, location } — the run is async; poll with fabric_poll_job using the returned location to get the terminal status.',
     parameters: obj({ workspaceId: S_STRING, notebookId: S_STRING }, ['workspaceId', 'notebookId']),
-    handler: async ({ workspaceId, notebookId }) => { assertFabricFamilyAvailable('fabric'); return fabric.runNotebook(workspaceId, notebookId); },
+    handler: async ({ workspaceId, notebookId }, ctx) => { assertFabricFamilyAvailable('fabric'); return dataTools.withFabricObject(ctx, () => fabric.runNotebook(workspaceId, notebookId)); },
   });
   r.register({
     name: 'fabric_poll_job',
@@ -842,7 +841,7 @@ export function buildDefaultRegistry(): LoomToolRegistry {
       'Returns { status: NotStarted|Running|Succeeded|Failed, percentComplete, error, result }. ' +
       'Call repeatedly (respecting retryAfter) until status is Succeeded or Failed to close the async loop.',
     parameters: obj({ location: S_STRING }, ['location']),
-    handler: async ({ location }) => { assertFabricFamilyAvailable('fabric'); return fabric.getOperationState(String(location)); },
+    handler: async ({ location }, ctx) => { assertFabricFamilyAvailable('fabric'); return dataTools.withFabricObject(ctx, () => fabric.getOperationState(String(location))); },
   });
 
   // -------- Foundry --------
@@ -867,9 +866,9 @@ export function buildDefaultRegistry(): LoomToolRegistry {
     service: 'Activator',
     description: 'Manually trigger an Activator rule.',
     parameters: obj({ workspaceId: S_STRING, activatorId: S_STRING, ruleId: S_STRING }, ['workspaceId', 'activatorId', 'ruleId']),
-    handler: async ({ workspaceId, activatorId, ruleId }) => {
+    handler: async ({ workspaceId, activatorId, ruleId }, ctx) => {
       assertFabricFamilyAvailable('activator');
-      return activator.triggerRule(workspaceId, activatorId, ruleId);
+      return dataTools.withFabricObject(ctx, () => activator.triggerRule(workspaceId, activatorId, ruleId));
     },
   });
 

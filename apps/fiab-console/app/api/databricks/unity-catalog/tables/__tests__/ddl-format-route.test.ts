@@ -6,6 +6,8 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 vi.mock('@/lib/auth/session', () => ({ getSession: vi.fn() }));
+// The item store. Records are tested in lib/api/__tests__/shared-service-access.test.ts.
+vi.mock('@/lib/azure/created-objects', async (orig) => ({ ...(await orig<object>()), forgetObject: async () => {} }));
 vi.mock('@/lib/azure/databricks-client', () => ({
   databricksConfigGate: vi.fn(),
   listUcTables: vi.fn(),
@@ -27,11 +29,13 @@ import { databricksConfigGate } from '@/lib/azure/databricks-client';
 import { createUcTableWithFormat } from '@/lib/azure/unity-catalog-client';
 
 const SESSION = { claims: { upn: 'u@contoso.com', oid: 'oid-1' }, exp: 9_999_999_999 };
-function postReq(body: any) { return { json: async () => body } as any; }
+function postReq(body: any) { return { headers: new Headers(), json: async () => body } as any; }
 const COLS = [{ name: 'id', type_name: 'BIGINT', nullable: false }];
 
 beforeEach(() => {
   vi.resetAllMocks();
+  // A tenant admin: these cases are about the request, not the role.
+  vi.stubEnv('LOOM_TENANT_ADMIN_OID', 'oid-1');
   (databricksConfigGate as any).mockReturnValue(null);
 });
 

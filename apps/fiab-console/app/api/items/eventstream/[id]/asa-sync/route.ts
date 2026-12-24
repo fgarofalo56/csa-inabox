@@ -12,6 +12,8 @@
  *   eventhub   → Microsoft.EventHub/EventHub
  *   reflex     → Microsoft.EventHub/EventHub          (Activator connects to it)
  *
+ * The job must be the item's own, or the caller a tenant admin.
+ *
  * After the job is started in the Stream Analytics editor, transformed events
  * land in ADX (rows) / ADLS (files) / the Event Hub. The route stores the
  * chosen ASA job name on state.asaJobName so the editor pre-fills it on reload.
@@ -31,6 +33,7 @@ import {
 } from '@/lib/azure/stream-analytics-client';
 import { withSession } from '@/lib/api/route-toolkit';
 import { denySinkHubs } from '@/lib/api/messaging-entity-access';
+import { denyAsaJob } from '@/lib/api/stream-analytics-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -186,7 +189,8 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
       }
       specs.push(mapped.spec);
     }
-    const denied = await denySinkHubs(session, item, specs); if (denied) return denied;
+    const denied = (await denyAsaJob(session, asaJobName)) ?? (await denySinkHubs(session, item, specs));
+    if (denied) return denied;
     const created: Array<{ name: string; type: string; id: string }> = [];
     for (const spec of specs) {
       const out = await createOrUpdateOutput(asaJobName, spec);

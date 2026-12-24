@@ -57,7 +57,7 @@ vi.mock('@azure/identity', async () => {
 // No item records an object, so every free name is new.
 vi.mock('@/lib/azure/created-objects', async (orig) => ({
   ...(await orig<object>()), loadOwner: async (id: string, workspaceId: string) => ({ id, workspaceId }), recordCreatedObject: async () => undefined,
-  ownSynapseArtifactName: async (_i: unknown, _k: string, name: string, exists: (n: string) => Promise<boolean>) => { await exists(name); return { name, isNew: true }; },
+  ownArtifactName: async (_i: unknown, _k: string, name: string, exists: (n: string) => Promise<boolean>) => { await exists(name); return { name, isNew: true }; },
 }));
 
 const SYN_ENV = { LOOM_SUBSCRIPTION_ID: 'sub-x', LOOM_DLZ_RG: 'rg-x', LOOM_SYNAPSE_WORKSPACE: 'syn-x' };

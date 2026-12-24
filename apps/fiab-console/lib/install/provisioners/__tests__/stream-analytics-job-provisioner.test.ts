@@ -70,10 +70,15 @@ vi.mock('@/lib/azure/stream-analytics-client', () => {
   };
 });
 
+/** The items that record creating the job. */
+let recording: Array<{ id: string; workspaceId: string; state: Record<string, unknown> }> = [];
 const replace = vi.fn(async (_doc?: any) => ({}));
 const read = vi.fn(async () => ({ resource: { id: 'item-1', workspaceId: 'ws-1', state: {} } }));
 vi.mock('@/lib/azure/cosmos-client', () => ({
-  itemsContainer: vi.fn(async () => ({ item: vi.fn(() => ({ read, replace })) })),
+  itemsContainer: vi.fn(async () => ({
+    item: vi.fn(() => ({ read, replace })),
+    items: { query: vi.fn(() => ({ fetchAll: async () => ({ resources: recording }) })) },
+  })),
 }));
 
 import { streamAnalyticsJobProvisioner, asaJobNameFor } from '../stream-analytics-job';
@@ -89,8 +94,12 @@ const input = (displayName: string) => ({
   appId: 'app-iot-realtime',
 });
 
+/** The stored item already records creating the job `rides`. */
+const ownsRides = () => read.mockResolvedValue({ resource: { id: 'item-1', workspaceId: 'ws-1', state: { sharedObjectsCreated: ['asa:rides'] } } } as any);
+
 beforeEach(() => {
   vi.clearAllMocks();
+  recording = [];
   read.mockResolvedValue({ resource: { id: 'item-1', workspaceId: 'ws-1', state: {} } } as any);
   replace.mockResolvedValue({} as any);
   readAsaConfig.mockReturnValue({ subscriptionId: 'sub1', resourceGroup: 'rgAsa' });
@@ -138,6 +147,7 @@ describe('#3573 — the backing ASA job is created and named after the item', ()
     await streamAnalyticsJobProvisioner(input('Rides Telemetry (prod)'));
     expect(replace).toHaveBeenCalledTimes(1);
     const written = replace.mock.calls[0][0] as any;
+    expect(written.state.sharedObjectsCreated).toEqual(['asa:rides-telemetry-prod']);
     expect(written.state.jobName).toBe('Rides-Telemetry-prod');
     expect(written.state.jobNameSanitized).toBe(true);
     expect(written.state.asaJobId).toContain('/streamingjobs/Rides-Telemetry-prod');
@@ -179,7 +189,22 @@ describe('#3573 — honest outcomes, never an unverified success', () => {
 });
 
 describe('#4354 review finding 7 — the provisioner READS before it writes', () => {
+  it('leaves a job of another item alone and creates one under its own suffixed name', async () => {
+    // Breaking input: author under the display name whenever the read finds it.
+    getJob.mockImplementation(async (name: string) => {
+      if (name === 'rides') return { id: '/x/rides', name: 'rides' };
+      throw await asaNotFound(name);
+    });
+    const res = await streamAnalyticsJobProvisioner(input('rides'));
+    expect(createOrUpdateJob).toHaveBeenCalledTimes(1);
+    expect(createOrUpdateJob.mock.calls[0][0].name).toBe('rides-item1');
+    expect(res.secondaryIds?.jobName).toBe('rides-item1');
+    expect((replace.mock.calls.at(-1)?.[0] as any).state.sharedObjectsCreated).toEqual(['asa:rides-item1']);
+  });
+
   it('does NOT re-PUT a job that already exists, and reports `exists`', async () => {
+    ownsRides();
+    recording = [{ id: 'item-1', workspaceId: 'ws-1', state: {} }];
     // `PUT …/streamingjobs/{name}` is create-OR-REPLACE on `properties`, and
     // the body this provisioner sends carries no inputs, outputs or
     // transformation — the same "idempotent upsert that silently replaces
@@ -268,13 +293,15 @@ describe('#4354 review should-fix 3 — the region default is Gov-aware, not a C
     // An EXISTING job: the recorded region is what ARM said, not the default we
     // would have used. ARM silent => the field is absent, never guessed (R7).
     vi.clearAllMocks();
-    read.mockResolvedValue({ resource: { id: 'item-1', workspaceId: 'ws-1', state: {} } } as any);
+    ownsRides();
+    recording = [{ id: 'item-1', workspaceId: 'ws-1', state: {} }];
     getJob.mockResolvedValue({ id: '/x/rides', name: 'rides' } as any);
     await streamAnalyticsJobProvisioner(input('rides'));
     expect((replace.mock.calls.at(-1)?.[0] as any).state).not.toHaveProperty('jobLocation');
 
     vi.clearAllMocks();
-    read.mockResolvedValue({ resource: { id: 'item-1', workspaceId: 'ws-1', state: {} } } as any);
+    ownsRides();
+    recording = [{ id: 'item-1', workspaceId: 'ws-1', state: {} }];
     getJob.mockResolvedValue({ id: '/x/rides', name: 'rides', location: 'usgovarizona' } as any);
     await streamAnalyticsJobProvisioner(input('rides'));
     expect((replace.mock.calls.at(-1)?.[0] as any).state.jobLocation).toBe('usgovarizona');

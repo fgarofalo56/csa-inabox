@@ -41,7 +41,8 @@ import { cosmosIdFromLoomId } from '@/app/api/items/_lib/loom-content-id';
 export const DBX_NOTEBOOK_ITEM_TYPE = 'databricks-notebook';
 
 /**
- * Deterministic per-item Databricks folder used when an item declares no path
+ * Deterministic per-item Databricks folder. Installs import an item's notebooks
+ * here, and it is the scope of an item that declares no path
  * of its own (a hand-created notebook that has never been provisioned). Giving
  * such an item a real, private, predictable home is what lets the editor stay
  * fully functional under the new binding — per `.claude/rules/
@@ -107,8 +108,9 @@ function strField(bag: unknown, key: string): string | undefined {
 /**
  * Resolve the Databricks workspace path this item is bound to.
  *
- * Resolution order is deliberately IDENTICAL to `lib/azure/resource-teardown.ts`
- * (`sid('notebookPath') || st('notebookPath') || provisioning.resourceId`) so the
+ * Only the server-owned provisioning receipt counts: `state.notebookPath` can be
+ * edited. Resolution order is IDENTICAL to `lib/azure/resource-teardown.ts`
+ * (`sid('notebookPath') || provisioning.resourceId`) so the
  * path this module authorizes is the same path teardown deletes — a divergence
  * between the two would mean we are gating a location the platform does not
  * actually use. The numeric-`resourceId` exclusion mirrors it too: the notebook
@@ -121,32 +123,21 @@ export function declaredNotebookPath(item: WorkspaceItem): string | null {
     | undefined;
   const raw =
     strField(prov?.secondaryIds, 'notebookPath') ??
-    strField(item.state, 'notebookPath') ??
     strField(prov, 'resourceId');
   if (!raw || /^\d+$/.test(raw)) return null;
   return normalizeDbxPath(raw);
 }
 
 /**
- * The absolute path prefix a caller authorized for `item` may address.
- *
- * When the item declares a path, the scope is that notebook's own FOLDER — for
- * a bundle-installed notebook at `/Shared/loom-installs/<appId>/<name>` that is
- * `/Shared/loom-installs/<appId>`, i.e. exactly the app's own install folder,
- * so the sibling medallion notebooks of the same app stay reachable and another
- * app's folder does not. This matches `scopeNotebookPath`'s "declared file and
- * its directory" semantics for the Jupyter family.
- *
- * A single-segment declared path (`/Foo`) has no folder above it other than the
- * workspace root, so its scope collapses to that one file — widening to `/`
- * would re-open the hole in full.
+ * Where the item's notebooks live: its own folder, or exactly the one notebook
+ * its receipt names when that is somewhere else. Several items share the other
+ * folders, so the scope there is the notebook and not its folder.
  */
 export function notebookScopeRoot(item: WorkspaceItem, itemId: string): { root: string; exact: boolean } {
   const declared = declaredNotebookPath(item);
-  if (!declared) return { root: defaultNotebookRoot(itemId), exact: false };
-  const slash = declared.lastIndexOf('/');
-  if (slash <= 0) return { root: declared, exact: true }; // '/Foo' → that file only
-  return { root: declared.slice(0, slash), exact: false };
+  const own = defaultNotebookRoot(itemId);
+  if (!declared || declared.startsWith(`${own}/`)) return { root: own, exact: false };
+  return { root: declared, exact: true };
 }
 
 export type ScopeResult =
@@ -158,7 +149,8 @@ export type ScopeResult =
  * Returns the safe path to hand the Databricks REST API, or a `{ status, error }`
  * the route returns verbatim.
  *
- * `exact` scopes compare by equality; folder scopes compare against
+ * The item's own folder is always in scope. `exact` scopes compare by equality;
+ * folder scopes compare against
  * `` `${root}/` `` — a PREFIX check at a path-segment boundary, never a
  * substring one, so `/Shared/loom-installs/app1` does not admit
  * `/Shared/loom-installs/app10/steal`.
@@ -177,7 +169,7 @@ export function scopeDbxNotebookPath(
     };
   }
   const { root, exact } = notebookScopeRoot(item, itemId);
-  if (clean === root || (!exact && clean.startsWith(`${root}/`))) {
+  if (clean === root || (!exact && clean.startsWith(`${root}/`)) || clean.startsWith(`${defaultNotebookRoot(itemId)}/`)) {
     return { ok: true, path: clean, root };
   }
   return { ok: false, status: 403, error: "path is outside this notebook's workspace scope." };

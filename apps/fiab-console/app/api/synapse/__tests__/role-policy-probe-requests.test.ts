@@ -114,6 +114,7 @@ const CONFIGURED = {
   LOOM_EVENTHUB_NAMESPACE: 'ehown', LOOM_EVENTHUB_RG: 'rg-dlz', LOOM_EVENTHUB_SUB: SUB,
   LOOM_KUSTO_CLUSTER_URI: 'https://adxown.eastus2.kusto.windows.net',
   LOOM_KUSTO_CLUSTER_NAME: 'adxown', LOOM_SERVICEBUS_NAMESPACE: 'sbown', LOOM_SERVICEBUS_RG: 'rg-dlz', LOOM_SERVICEBUS_SUB: SUB,
+  LOOM_EVENTGRID_SUB: SUB, LOOM_EVENTGRID_RG: 'rg-dlz', LOOM_EVENTGRID_TOPICS_RG: 'rg-dlz',
   LOOM_DATABRICKS_HOSTNAME: 'adb-1.1.azuredatabricks.net', LOOM_DAB_RUNTIME_URL: 'http://dab.internal',
   LOOM_COSMOS_ENDPOINT: 'https://cosmosown.documents.azure.com',
 };

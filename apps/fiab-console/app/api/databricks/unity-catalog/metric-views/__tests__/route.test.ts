@@ -11,7 +11,8 @@ vi.mock('@/lib/azure/databricks-client', () => ({
   databricksConfigGate: vi.fn(),
   listWarehouses: vi.fn(),
 }));
-vi.mock('@/lib/azure/cloud-endpoints', () => ({
+vi.mock('@/lib/azure/cloud-endpoints', async (orig) => ({
+  ...(await orig<object>()),
   isGovCloud: vi.fn(() => false),
   cloudBoundaryLabel: vi.fn(() => 'GCC-High'),
 }));
@@ -30,10 +31,12 @@ import { listUcViews, createUcMetricView, queryUcMetricView } from '@/lib/azure/
 
 const SESSION = { claims: { upn: 'u@contoso.com', oid: 'oid-1' }, exp: 9_999_999_999 };
 function getReq(qs = '') { return { nextUrl: new URL(`http://x/api/databricks/unity-catalog/metric-views${qs}`) } as any; }
-function postReq(body: any) { return { json: async () => body } as any; }
+function postReq(body: any) { return { headers: new Headers(), json: async () => body } as any; }
 
 beforeEach(() => {
   vi.resetAllMocks();
+  // A tenant admin: these cases are about the request, not the role.
+  vi.stubEnv('LOOM_TENANT_ADMIN_OID', 'oid-1');
   (databricksConfigGate as any).mockReturnValue(null);
   (isGovCloud as any).mockReturnValue(false);
   (listWarehouses as any).mockResolvedValue([{ id: 'wh-1', state: 'RUNNING' }]);

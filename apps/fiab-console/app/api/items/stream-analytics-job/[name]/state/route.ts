@@ -7,6 +7,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { startJob, stopJob, AsaNotConfiguredError } from '@/lib/azure/stream-analytics-client';
 import { withSession } from '@/lib/api/route-toolkit';
+import { denyAsaJob } from '@/lib/api/stream-analytics-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -25,7 +26,7 @@ const HINT =
   'Provision an ASA job (bicep: platform/fiab/bicep/modules/landing-zone/stream-analytics.bicep, ' +
   'flag enableStreamAnalytics=true) and set LOOM_ASA_RG (and LOOM_ASA_SUB if different).';
 
-export const POST = withSession<{ name: string }>(async (req: NextRequest, { params }) => {
+export const POST = withSession<{ name: string }>(async (req: NextRequest, { session, params }) => {
   const name = params?.name;
   if (!name) return NextResponse.json({ ok: false, error: 'name required' }, { status: 400 });
   const body = await req.json().catch(() => null) as { action?: string } | null;
@@ -36,6 +37,8 @@ export const POST = withSession<{ name: string }>(async (req: NextRequest, { par
     );
   }
   try {
+    const denied = await denyAsaJob(session, name, 'run');
+    if (denied) return denied;
     if (body.action === 'start') await startJob(name);
     else await stopJob(name);
     return NextResponse.json({ ok: true, action: body.action });

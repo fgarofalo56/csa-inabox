@@ -25,6 +25,7 @@ vi.mock('@azure/identity', () => {
 });
 
 beforeEach(() => {
+  process.env.LOOM_TENANT_ADMIN_OID = 'oid-test';
   process.env.LOOM_SUBSCRIPTION_ID = 'sub-1';
   process.env.LOOM_DLZ_RG = 'rg-dlz';
   process.env.LOOM_ADMIN_RG = 'rg-admin';

@@ -18,7 +18,6 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import {
   databricksConfigGate,
   listUcTables, listUcVolumes, listUcFunctions,
@@ -35,6 +34,11 @@ import {
   TableFormatBuildError, UC_TABLE_FORMATS,
   type UcTableFormat, type UcTableFormatColumn,
 } from '@/lib/sql/uc-table-format-builders';
+import { withSession } from '@/lib/api/route-toolkit';
+import { requireTenantAdmin } from '@/lib/auth/feature-gate';
+import {
+  OWNER_AND_NAME_ADMIN_ONLY, OWN_STORAGE_ADMIN_ONLY, createDatabricksObject, deleteDatabricksObject, denyDatabricksObject, denyDatabricksWork,
+} from '@/lib/api/databricks-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -53,9 +57,7 @@ function gate() {
   return null;
 }
 
-export async function GET(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(async (req: NextRequest, { session }) => {
   const g = gate(); if (g) return g;
   const fullName = req.nextUrl.searchParams.get('full_name')?.trim();
   if (fullName) {
@@ -96,17 +98,21 @@ export async function GET(req: NextRequest) {
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: e?.status || 502 });
   }
-}
+});
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withSession(async (req: NextRequest, { session }) => {
   const g = gate(); if (g) return g;
   let body: any;
   try { body = await req.json(); } catch { return NextResponse.json({ ok: false, error: 'invalid JSON body' }, { status: 400 }); }
   const name = String(body?.name || '').trim();
   const catalog_name = String(body?.catalog_name || '').trim();
   const schema_name = String(body?.schema_name || '').trim();
+  const denied = body?.table_type === 'EXTERNAL' || body?.storage_location
+    ? requireTenantAdmin(session, OWN_STORAGE_ADMIN_ONLY)
+    : await denyDatabricksWork(req, session);
+  if (denied) return denied;
+  const make = <T>(create: () => Promise<T>) =>
+    createDatabricksObject(req, session, 'table', `${catalog_name}.${schema_name}.${name}`, create);
 
   // ---- Create table FROM a file (Catalog Explorer "Create table from file") ----
   // Upload the file to a UC Volume, then CREATE TABLE … AS read_files(…) with
@@ -139,14 +145,17 @@ export async function POST(req: NextRequest) {
     if (!allowedFmt.includes(format)) {
       return NextResponse.json({ ok: false, error: `format must be one of ${allowedFmt.join(', ')}` }, { status: 400 });
     }
+    // The file is staged in the volume first.
+    const volumeDenied = await denyDatabricksObject(session, 'volume', volume); if (volumeDenied) return volumeDenied;
     try {
-      const result = await createUcTableFromFile({
+      const r = await make(() => createUcTableFromFile({
         catalog_name, schema_name, table_name: name, volume, file_name, content,
         format: format as 'csv' | 'json' | 'parquet' | 'orc' | 'avro' | 'text',
         warehouse_id,
         header: body?.header !== false,
-      });
-      return NextResponse.json({ ok: true, result });
+      }));
+      if ('denied' in r) return r.denied;
+      return NextResponse.json({ ok: true, result: r.made });
     } catch (e: any) {
       return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: e?.status || 502 });
     }
@@ -176,13 +185,16 @@ export async function POST(req: NextRequest) {
     }));
     if (!columns.length) return NextResponse.json({ ok: false, error: 'at least one column is required' }, { status: 400 });
     try {
-      const r = await createUcTableWithFormat(warehouse_id, {
+      const run = () => createUcTableWithFormat(warehouse_id, {
         catalog: catalog_name, schema: schema_name, name, columns,
         format: rawFmt,
         deletionVectors: body?.deletion_vectors === true,
         rowLineage: body?.row_lineage === true,
         comment: body?.comment ? String(body.comment) : undefined,
       }, body?.preview === true);
+      const made = body?.preview === true ? { made: await run() } : await make(run);
+      if ('denied' in made) return made.denied;
+      const r = made.made;
       return NextResponse.json({ ok: true, preview: body?.preview === true, sql: r.sql, executionMs: r.executionMs });
     } catch (e: any) {
       const status = e instanceof TableFormatBuildError ? 400 : (e?.status || 502);
@@ -209,32 +221,32 @@ export async function POST(req: NextRequest) {
   }
   try {
     if (isOssUc()) {
-      const table = await createTableUc(await primaryWorkspaceHost(), {
+      const r = await make(async () => createTableUc(await primaryWorkspaceHost(), {
         name, catalog_name, schema_name,
         table_type: body?.table_type === 'EXTERNAL' ? 'EXTERNAL' : 'MANAGED',
         data_source_format: body?.data_source_format ? String(body.data_source_format) : 'DELTA',
         storage_location: body?.storage_location ? String(body.storage_location) : undefined,
         comment: body?.comment ? String(body.comment) : undefined,
         columns,
-      });
-      return NextResponse.json({ ok: true, table });
+      }));
+      if ('denied' in r) return r.denied;
+      return NextResponse.json({ ok: true, table: r.made });
     }
-    const table = await createUcTable({
+    const r = await make(() => createUcTable({
       name, catalog_name, schema_name, columns,
       table_type: body?.table_type === 'EXTERNAL' ? 'EXTERNAL' : 'MANAGED',
       data_source_format: body?.data_source_format ? String(body.data_source_format) : 'DELTA',
       storage_location: body?.storage_location ? String(body.storage_location) : undefined,
       comment: body?.comment ? String(body.comment) : undefined,
-    });
-    return NextResponse.json({ ok: true, table });
+    }));
+    if ('denied' in r) return r.denied;
+    return NextResponse.json({ ok: true, table: r.made });
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: e?.status || 502 });
   }
-}
+});
 
-export async function PATCH(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const PATCH = withSession(async (req: NextRequest, { session }) => {
   const g = gate(); if (g) return g;
   let body: any;
   try { body = await req.json(); } catch { return NextResponse.json({ ok: false, error: 'invalid JSON body' }, { status: 400 }); }
@@ -255,27 +267,31 @@ export async function PATCH(req: NextRequest) {
       error: 'Table owner/comment updates are a Databricks Unity Catalog feature — the OSS Unity Catalog server does not implement PATCH /tables. Recreate the table with the new comment, or manage ownership through grants.',
     }, { status: 501 });
   }
+  const denied = owner !== undefined
+    ? requireTenantAdmin(session, OWNER_AND_NAME_ADMIN_ONLY)
+    : await denyDatabricksObject(session, 'table', fullName);
+  if (denied) return denied;
   try {
     const table = await patchUcTable(fullName, { owner, comment });
     return NextResponse.json({ ok: true, table });
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: e?.status || 502 });
   }
-}
+});
 
-export async function DELETE(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const DELETE = withSession(async (req: NextRequest, { session }) => {
   const g = gate(); if (g) return g;
   const fullName = req.nextUrl.searchParams.get('full_name')?.trim();
   if (!fullName || fullName.split('.').length !== 3) {
     return NextResponse.json({ ok: false, error: 'full_name (catalog.schema.table) is required' }, { status: 400 });
   }
+  const denied = await denyDatabricksObject(session, 'table', fullName); if (denied) return denied;
   try {
-    if (isOssUc()) await deleteTableUc(await primaryWorkspaceHost(), fullName);
-    else await deleteUcTable(fullName);
+    await deleteDatabricksObject('table', fullName, async () => (isOssUc()
+      ? deleteTableUc(await primaryWorkspaceHost(), fullName)
+      : deleteUcTable(fullName)));
     return NextResponse.json({ ok: true });
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: e?.status || 502 });
   }
-}
+});

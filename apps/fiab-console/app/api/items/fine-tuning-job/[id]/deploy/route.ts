@@ -43,8 +43,8 @@ export const POST = withTenantAdmin<{ id: string }>(async (req: NextRequest, { s
       skuName: typeof body?.skuName === 'string' && body.skuName.trim() ? body.skuName.trim() : undefined,
       capacity: Number.isFinite(Number(body?.capacity)) && Number(body.capacity) > 0 ? Number(body.capacity) : undefined,
     });
-    // Record the deployment + registered model. `deployable` stays false until
-    // the safety-eval gate passes (the model is not yet approved for serving).
+    // Record the deployment + registered model. This sets `deployable` to false
+    // and clears the last evaluation; only a passed safety evaluation sets it to true.
     await persistFineTuningItem(id, session.claims.oid, { fineTunedModel, deploymentName });
     return NextResponse.json({ ok: true, deployment, message: `Fine-tuned model "${fineTunedModel}" deploying as "${deploymentName}". Run the safety evaluation to approve it for serving.` });
   } catch (e: any) {

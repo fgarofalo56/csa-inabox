@@ -93,7 +93,7 @@ function listFiles() {
 const rel = (f) => path.relative(REPO_ROOT, f).split(path.sep).join('/');
 
 /** Calls in a route file that make its rule read the open item. */
-const ITEM_RULE_RE = /\b(pageItemAccess|itemOfRequest|denyAdfAccess|withAdfAccess|denySynapseWork|saveSynapseObject|createEntityForItem)\b|'addReader'/;
+const ITEM_RULE_RE = /\b(pageItemAccess|itemOfRequest|denyAdfAccess|withAdfAccess|denySynapseWork|saveSynapseObject|createEntityForItem|denyDatabricksWork|createDatabricksObject|denyAsaHub|refItemAccess)\b|'addReader'/;
 /** Routes whose Copilot tools fall back to the open item. */
 const COPILOT_ITEM_ROUTES = ['/api/copilot/orchestrate', '/api/copilot/tools/[name]/invoke'];
 

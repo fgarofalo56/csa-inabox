@@ -8,7 +8,8 @@
  *     decided here.
  *
  * Mirrors the APIM developer-portal "Subscribe" button. A target that needs
- * approval yields a subscription in 'submitted' (pending) state until an
+ * approval, or on which someone else suspended or ended the caller's
+ * subscription, yields a subscription in 'submitted' (pending) state until an
  * administrator approves it, whatever state the request asks for; the route
  * surfaces that state verbatim. See lib/api/marketplace-access.
  *
@@ -19,7 +20,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { withSession } from '@/lib/api/route-toolkit';
 import { isTenantAdmin, requireTenantAdmin } from '@/lib/auth/feature-gate';
-import { ALL_APIS_ADMIN_ONLY, isOwnSubscription, needsNoApproval, ownSubscriptionId } from '@/lib/api/marketplace-access';
+import { ALL_APIS_ADMIN_ONLY, isOwnSubscription, mayActivate, ownSubscriptionId } from '@/lib/api/marketplace-access';
 import {
   listSubscriptions, createSubscription, getSubscription, ApimError,
 } from '@/lib/azure/apim-client';
@@ -88,7 +89,7 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
       }, { status: 409 });
     }
     // Default → submitted.
-    const active = admin ? body?.state === 'active' : await needsNoApproval({ product, api });
+    const active = admin ? body?.state === 'active' : await mayActivate(sid, { product, api });
     const state = active ? 'active' : undefined;
     const subscription = await createSubscription({
       sid,

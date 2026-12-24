@@ -24,6 +24,8 @@ import {
   type DltPipelineLibrary,
 } from '@/lib/azure/databricks-client';
 import { withSession } from '@/lib/api/route-toolkit';
+import { createDatabricksObject, deleteDatabricksObject, denyDatabricksObject, denyDatabricksWork, denyExistingPath } from '@/lib/api/databricks-access';
+import { normalizeDbxPath } from '@/app/api/items/databricks-notebook/_lib/notebook-path-scope';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -59,6 +61,7 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
   const pipelineId = String(body?.pipelineId || '').trim();
   if (action) {
     if (!pipelineId) return NextResponse.json({ ok: false, error: 'pipelineId is required for an action' }, { status: 400 });
+    const denied = await denyDatabricksObject(session, 'pipeline', pipelineId); if (denied) return denied;
     try {
       if (action === 'start') {
         const update = await startDltUpdate(pipelineId, body?.fullRefresh === true);
@@ -90,27 +93,38 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
     // A pipeline must have at least one source library; default to a notebook path under the name.
     libraries.push({ notebook: { path: String(body?.notebookPath || `/Workspace/${name}`) } });
   }
+  // A pipeline runs its source files, so each one that exists must be the caller's to run.
+  const refused = await denyDatabricksWork(req, session); if (refused) return refused;
+  for (const lib of libraries) {
+    const source = (lib.notebook ?? lib.file)!;
+    const path = normalizeDbxPath(source.path);
+    if (!path) return NextResponse.json({ ok: false, error: 'Each source must be an absolute Databricks workspace path.' }, { status: 400 });
+    source.path = path;
+    const denied = await denyExistingPath(session, path); if (denied) return denied;
+  }
   try {
-    const created = await createDltPipeline({
+    const r = await createDatabricksObject(req, session, 'pipeline', (p) => p.pipeline_id, () => createDltPipeline({
       name,
       libraries,
       continuous: body?.continuous === true,
       development: body?.development !== false,
       catalog: body?.catalog ? String(body.catalog) : undefined,
       target: body?.target ? String(body.target) : undefined,
-    });
-    return NextResponse.json({ ok: true, pipeline_id: created.pipeline_id });
+    }));
+    if ('denied' in r) return r.denied;
+    return NextResponse.json({ ok: true, pipeline_id: r.made.pipeline_id });
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: e?.status || 502 });
   }
 });
 
-export const DELETE = withSession(async (req: NextRequest) => {
+export const DELETE = withSession(async (req: NextRequest, { session }) => {
   const g = gate(); if (g) return g;
   const pipelineId = req.nextUrl.searchParams.get('pipelineId')?.trim();
   if (!pipelineId) return NextResponse.json({ ok: false, error: 'pipelineId is required' }, { status: 400 });
+  const denied = await denyDatabricksObject(session, 'pipeline', pipelineId); if (denied) return denied;
   try {
-    await deleteDltPipeline(pipelineId);
+    await deleteDatabricksObject('pipeline', pipelineId, () => deleteDltPipeline(pipelineId));
     return NextResponse.json({ ok: true });
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: e?.status || 502 });

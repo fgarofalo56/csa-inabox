@@ -84,6 +84,8 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { withSession } from '@/lib/api/route-toolkit';
+import { denyWarehouseChange } from '@/lib/api/databricks-access';
+import { denyIfNoDlzAccess } from '@/lib/auth/dlz-gate';
 import { guardSynapseItemRequest, UNSAVED_ITEM_ID } from '../../../_lib/synapse-item-scope';
 import { deleteWarehouse, getWarehouse, databricksConfigGate } from '@/lib/azure/databricks-client';
 import { deleteDedicatedSqlPool } from '@/lib/azure/synapse-dev-client';
@@ -148,6 +150,10 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { param
     '';
   if (!warehouseId) return NextResponse.json({ ok: false, error: 'warehouseId is required' }, { status: 400 });
   const force = body?.force === true;
+
+  // In Gov the id names a Synapse dedicated pool, which has no item of its own.
+  const denied = isGovCloud() ? await denyIfNoDlzAccess(guard.ctx.session, 'scaling') : await denyWarehouseChange(guard.ctx.session, warehouseId);
+  if (denied) return denied;
 
   // --- Gov boundary: delete the Synapse Dedicated SQL pool by name ---------
   if (isGovCloud()) {

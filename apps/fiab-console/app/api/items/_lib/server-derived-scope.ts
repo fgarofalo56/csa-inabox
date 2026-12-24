@@ -296,6 +296,9 @@ export const SERVER_DERIVED_SCOPE_KEYS: readonly string[] = [
   // The fine-tuning job started or bound for the item: written only by the
   // fine-tuning routes through `persistFineTuningItem`, a direct replace.
   'fineTuningJob',
+  // The deployment of the fine-tuned model and whether it passed its safety
+  // evaluation: written by the same helper.
+  'fineTuningDeployment',
 ];
 
 /** Own-property probe that refuses arrays and non-objects — never walks a proto chain. */
@@ -379,6 +382,9 @@ const SCOPE_REFUSAL_REASON: Record<string, string> = {
   fineTuningJob:
     'It records which fine-tuning job Loom started for this item, so only the item\'s fine-tuning actions '
     + 'write it. If it changed while you were editing this item, reload it and reapply your change.',
+  fineTuningDeployment:
+    'It records the deployment of this item\'s fine-tuned model and its safety result, so only the item\'s deploy '
+    + 'and safety evaluation actions write it. If it changed while you were editing this item, reload it and reapply your change.',
   healthTenant:
     'It records which health tenant this item is bound to, which editing and deleting the item act on, '
     + 'so it is recorded by the server and cannot be set from a request body. If the binding was updated '
@@ -437,6 +443,9 @@ const SCOPE_REFUSAL_ON_CREATE: Record<string, string> = {
     + 'Create the item without it.',
   fineTuningJob:
     'It records which fine-tuning job Loom started for an item, and Loom records it when that happens. '
+    + 'Create the item without it.',
+  fineTuningDeployment:
+    'It records the deployment of an item\'s fine-tuned model and its safety result, and Loom records it when that happens. '
     + 'Create the item without it.',
   healthTenant:
     'It records which health tenant an item is bound to, and Loom records it when it provisions the '
