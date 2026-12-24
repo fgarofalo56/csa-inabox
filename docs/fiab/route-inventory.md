@@ -234,7 +234,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `admin/autopilot/apply/route.ts` | POST | admin |  | ADX, AKS, ARM, Azure Cache for Redis, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics, Resource Graph, Synapse |
 | `admin/autopilot/route.ts` | GET PUT | admin |  | ADX, AKS, ARM, Azure Cache for Redis, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics, Resource Graph, Synapse |
 | `admin/autopilot/run/route.ts` | POST | admin |  | ADX, AKS, ARM, Azure Cache for Redis, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics, Resource Graph, Synapse |
-| `admin/azure-resources/route.ts` | GET | admin | ● | ARM, Cosmos |
+| `admin/azure-resources/route.ts` | GET | admin | ● | ARM, Cosmos, Resource Graph |
 | `admin/batch-labeling/route.ts` | GET POST | admin |  | ARM, Cosmos, Fabric, Microsoft Graph, Power BI, Purview |
 | `admin/bootstrap-catalogs/route.ts` | POST | admin |  | AI Search, ARM, Cosmos |
 | `admin/brain/graph/route.ts` | GET | admin |  | ARM, Container Apps, Cosmos, Resource Graph, Retail Prices API |
@@ -2965,7 +2965,6 @@ caps the NUMBER of cuts at three; it does not bound what one cut can hide.
 | `apps/fiab-console/app/api/setup/existing-aoai/route.ts` | Azure AI Services, Resource Graph |
 | `apps/fiab-console/app/api/setup/existing-storage/route.ts` | Resource Graph |
 | `apps/fiab-console/app/api/setup/landing-zones/grant/route.ts` | Azure RBAC |
-| `apps/fiab-console/app/api/setup/landing-zones/route.ts` | Resource Graph |
 | `apps/fiab-console/app/api/setup/quota-preflight/route.ts` | Compute |
 | `apps/fiab-console/app/api/setup/scan-cosmos/route.ts` | Cosmos |
 | `apps/fiab-console/app/api/setup/scan-purview/route.ts` | Purview, Resource Graph |
@@ -3070,6 +3069,7 @@ caps the NUMBER of cuts at three; it does not bound what one cut can hide.
 | `apps/fiab-console/lib/azure/devcenter-client.ts` | Dev Center |
 | `apps/fiab-console/lib/azure/direct-lake-config-store.ts` | Cosmos |
 | `apps/fiab-console/lib/azure/dlp-graph-client.ts` | Purview |
+| `apps/fiab-console/lib/azure/dlz-resource-groups.ts` | Resource Graph |
 | `apps/fiab-console/lib/azure/domain-chargeback.ts` | Cost Management |
 | `apps/fiab-console/lib/azure/domains-client.ts` | Fabric |
 | `apps/fiab-console/lib/azure/endpoint-host-inventory.ts` | ADX, Azure AI Services, Azure Storage, Databricks, Event Grid, Event Hubs, Service Bus |
