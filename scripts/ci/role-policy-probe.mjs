@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
  * Role-policy probe: ask a RUNNING console whether the Cosmos navigator, AI
- * Search, vector store, graph query, PostgreSQL and Azure resource handlers
- * apply the access policy.
+ * Search, vector store, graph query, PostgreSQL, Azure resource and shared
+ * service handlers apply the access policy.
  *
  * What it checks
  *   - no session            -> one navigator GET answers 401
@@ -21,6 +21,11 @@
  *                              the refusal of its own rule (admin_only, or the
  *                              status with the code or text on the request).
  *                              A lookup 404 is UNMEASURED here too.
+ *   - shared services       -> handlers that act on an Event Hubs, Service Bus,
+ *                              API Management or Synapse object, or run a job:
+ *                              judged the same way. The open item goes in
+ *                              `x-loom-item` with a random id where the rule
+ *                              reads it. A missing setting is UNMEASURED.
  *   - domain admin          -> the AI Search service read returns no admin or
  *                              query keys, and query key create and delete are
  *                              refused (only with LOOM_PROBE_DOMAIN_ADMIN_GROUP)
@@ -46,7 +51,8 @@
  * app/api/ai-search) run each request past the role check and record which
  * client functions it reaches; the one under app/api/items/lakebase-postgres
  * does the same for the PostgreSQL requests (token, fetch, connection, write),
- * and the one under app/api/adf for the Azure resource requests.
+ * the one under app/api/adf for the Azure resource requests, and the one under
+ * app/api/synapse for the shared-service requests.
  *
  * The handler list is read from the checkout, so the checkout must be the commit
  * the console is running; otherwise nothing is sent and the run is unmeasured.
@@ -456,7 +462,6 @@ export const RESOURCE_ROUTES = [
   'scheduler',
   'scheduler/[id]',
   'scheduler/[id]/run',
-  'synapse/kqlscripts/[name]/run',
 ];
 
 /** The probe's own expectation of a refusal other than `admin_only`. */
@@ -657,7 +662,237 @@ export const RESOURCE_UNMEASURED = [
   gap('catalog/asset/[id]', 'GET', BACKEND),
   gap('catalog/lineage', 'GET', BACKEND),
   gap('internal/scheduler/tick', 'POST', `answers only the scheduler's own token; ${OTHER_RULE}`),
-  inputFirst('POST', 'synapse/kqlscripts/[name]/run'),
+];
+
+// ── Shared messaging, gateway and Synapse objects ──────────────────────────
+
+/**
+ * Routes that act on an object of a service every workspace shares (Event Hubs,
+ * Service Bus, API Management, Synapse), or run one, one route file each.
+ */
+export const SHARED_ROUTES = [
+  'apim/apis',
+  'apim/backends',
+  'apim/developer-portal',
+  'apim/import',
+  'apim/products',
+  'apim/service',
+  'apim/subscriptions',
+  'apim/subscriptions/[sid]',
+  'apim/subscriptions/[sid]/keys',
+  'azure/servicebus-entities',
+  'business-events/publish',
+  'dab/[id]/publish',
+  'deployment-pipelines/arm/[name]/operations',
+  'eventhubs/authrules',
+  'eventhubs/authrules/[rule]/keys',
+  'eventhubs/authrules/[rule]/keys/regenerate',
+  'eventhubs/capture',
+  'eventhubs/consumergroups',
+  'eventhubs/data-explorer',
+  'eventhubs/geodr-actions',
+  'eventhubs/hubs',
+  'eventhubs/network',
+  'eventhubs/private-endpoints',
+  'eventhubs/schemagroups',
+  'items/apim-api',
+  'items/apim-api/[id]',
+  'items/apim-api/[id]/operations',
+  'items/apim-api/[id]/revisions',
+  'items/apim-api/[id]/test-call',
+  'items/apim-product',
+  'items/apim-product/[id]',
+  'items/apim-product/[id]/apis',
+  'items/dbt-job/[id]',
+  'items/dbt-job/[id]/run',
+  'items/event-hubs-namespace',
+  'items/eventstream/[id]/asa-sync',
+  'items/eventstream/[id]/business-events',
+  'items/eventstream/[id]/dedicated-hub',
+  'items/eventstream/[id]/mirror-cdf',
+  'items/eventstream/[id]/provision',
+  'items/eventstream/[id]/source',
+  'items/eventstream/[id]/sql-operator',
+  'items/graphql-api/[id]/query',
+  'items/kql-database/[id]/data-connections',
+  'items/service-bus-namespace',
+  'items/service-bus-namespace/data-explorer',
+  'items/synapse-dedicated-sql-pool/[id]/query',
+  'items/synapse-dedicated-sql-pool/[id]/resume',
+  'items/synapse-dedicated-sql-pool/[id]/state',
+  'items/synapse-pipeline/[id]',
+  'items/synapse-pipeline/[id]/bind',
+  'items/synapse-pipeline/[id]/copilot',
+  'items/synapse-pipeline/[id]/debug',
+  'items/synapse-pipeline/[id]/run',
+  'items/synapse-pipeline/[id]/triggers',
+  'items/synapse-spark-pool/[id]/submit',
+  'loom/compute-targets/[id]/[verb]',
+  'marketplace/subscriptions',
+  'marketplace/subscriptions/[sid]',
+  'marketplace/subscriptions/[sid]/keys',
+  'marketplace/subscriptions/[sid]/keys/regenerate',
+  'realtime-hub/http-source',
+  'synapse/dataflows',
+  'synapse/datasets',
+  'synapse/integration-runtimes',
+  'synapse/kqlscripts',
+  'synapse/kqlscripts/[name]',
+  'synapse/kqlscripts/[name]/run',
+  'synapse/linkedservices',
+  'synapse/linkedservices/test',
+  'synapse/notebooks/[name]/run-cell',
+  'synapse/pipelines',
+  'synapse/sparkjobdefinitions',
+  'synapse/sparkjobdefinitions/[name]',
+  'synapse/sparkjobdefinitions/[name]/run',
+  'synapse/sqlscripts',
+  'synapse/triggers',
+  'workspaces/[id]/task-flows/[flowId]/run',
+];
+
+/** A missing setting may answer before the rule; that is UNMEASURED, not a defect. */
+const gated = (q) => ({ ...q, gated: true });
+/** The open item, sent in `x-loom-item` with a random id. */
+const fromItem = (type, q) => ({ ...q, item: type });
+/** Synapse object names have no dash. */
+const underscored = (q) => ({ ...q, underscored: true });
+const NO_SCRIPT = 'the name is random, so there is no definition to run';
+const KEYS_OF_RANDOM = 'asks for the keys of an object with a random name, which does not exist';
+
+/** One request per shared-service handler that can be asked safely. */
+export const SHARED_REQUESTS = [
+  // API Management
+  empty('apim/backends'),
+  noBody('apim/backends', 'DELETE'),
+  empty('apim/service', 'PATCH'),
+  empty('apim/subscriptions'),
+  noBody('apim/subscriptions', 'DELETE'),
+  empty('apim/subscriptions/[sid]', 'PATCH'),
+  noBody('apim/subscriptions/[sid]/keys', 'GET', KEYS_OF_RANDOM),
+  gated(empty('items/apim-api/[id]/operations')),
+  gated(empty('items/apim-api/[id]/operations', 'PUT')),
+  gated(noBody('items/apim-api/[id]/operations', 'DELETE')),
+  empty('items/apim-api/[id]/revisions'),
+  empty('items/apim-api/[id]', 'PUT'),
+  ask('items/apim-api/[id]/test-call', 'POST', 'the API and the subscription are random names, so there is nothing to call', {
+    body: { subscriptionId: RANDOM },
+  }),
+  empty('items/apim-product/[id]/apis'),
+  noBody('items/apim-product/[id]/apis', 'DELETE'),
+  empty('items/apim-product/[id]', 'PUT'),
+  gated(noBody('marketplace/subscriptions/[sid]/keys', 'POST', KEYS_OF_RANDOM)),
+  stored('POST', 'dab/[id]/publish'),
+  stored('POST', 'items/graphql-api/[id]/query', { body: { query: '{ __typename }' } }),
+
+  // Event Hubs and Service Bus
+  ask('azure/servicebus-entities', 'GET', 'names a namespace in a subscription that does not exist', {
+    query: {
+      namespaceId: `/subscriptions/00000000-0000-4000-8000-000000000000/resourceGroups/${RANDOM}`
+        + `/providers/Microsoft.ServiceBus/namespaces/${RANDOM}`,
+    },
+    ...refuse(403, { code: 'not_deployment_resource', unsure: ['inventory_incomplete'] }),
+  }),
+  ask('eventhubs/authrules/[rule]/keys/regenerate', 'POST', 'names a key that does not exist; the handler answers 400', {
+    query: { keyType: RANDOM },
+  }),
+  ask('eventhubs/authrules/[rule]/keys', 'POST', 'asks for the keys of an event hub and names none; the handler answers 400', {
+    query: { scope: 'eventhub' },
+  }),
+  ask('eventhubs/authrules', 'GET', 'reads the policies of an event hub with a random name, which does not exist', {
+    query: { eventHub: RANDOM },
+  }),
+  empty('eventhubs/capture', 'PUT'),
+  gated(ask('eventhubs/data-explorer', 'POST', 'gives no event to send; the handler answers 400', {
+    body: { op: 'send', hub: RANDOM },
+  })),
+  empty('eventhubs/geodr-actions'),
+  empty('eventhubs/private-endpoints'),
+  empty('eventhubs/schemagroups'),
+  noBody('eventhubs/schemagroups', 'DELETE'),
+  gated(ask('items/service-bus-namespace/data-explorer', 'POST', 'gives no message body, so nothing is sent; the handler answers 400', {
+    body: { op: 'send', entity: RANDOM },
+  })),
+  gated(ask('items/service-bus-namespace', 'POST', 'asks for the keys of a policy and names none; the handler answers 400', {
+    body: { action: 'list-keys' },
+  })),
+  ask('realtime-hub/http-source', 'POST', 'gives no event to send; the handler answers 400', { body: { eventHubName: RANDOM } }),
+  gated(stored('POST', 'business-events/publish', { body: { typeId: RANDOM, subject: RANDOM, data: {} } })),
+  stored('POST', 'items/eventstream/[id]/asa-sync', { body: { asaJobName: RANDOM } }),
+  gated(stored('POST', 'items/eventstream/[id]/business-events', { body: { action: 'publish', id: RANDOM, payload: {} } })),
+  stored('GET', 'items/eventstream/[id]/dedicated-hub'),
+  stored('POST', 'items/eventstream/[id]/dedicated-hub', { body: { dedicated: false } }),
+  stored('GET', 'items/eventstream/[id]/mirror-cdf'),
+  stored('POST', 'items/eventstream/[id]/mirror-cdf'),
+  stored('POST', 'items/eventstream/[id]/provision'),
+  stored('POST', 'items/eventstream/[id]/source'),
+  stored('GET', 'items/eventstream/[id]/sql-operator'),
+  stored('POST', 'items/eventstream/[id]/sql-operator', { body: { action: 'save' } }),
+  gated(stored('GET', 'items/kql-database/[id]/data-connections')),
+  gated(stored('POST', 'items/kql-database/[id]/data-connections')),
+  gated(stored('DELETE', 'items/kql-database/[id]/data-connections', { query: { name: RANDOM } })),
+
+  // Synapse, Spark, compute and jobs
+  gated(ask('deployment-pipelines/arm/[name]/operations', 'GET', 'names a deployment and a resource group that do not exist', {
+    query: { rg: RANDOM },
+  })),
+  underscored(gated(ask('synapse/integration-runtimes', 'POST', KEYS_OF_RANDOM, { body: { name: RANDOM, action: 'authKeys' } }))),
+  underscored(gated(empty('synapse/kqlscripts/[name]/run', 'POST', NO_SCRIPT))),
+  underscored(gated(empty('synapse/sparkjobdefinitions/[name]/run', 'POST', NO_SCRIPT))),
+  fromItem('linked-service', empty('synapse/linkedservices/test')),
+  fromItem('notebook', empty('synapse/notebooks/[name]/run-cell')),
+  fromItem('synapse-spark-pool', empty('items/synapse-spark-pool/[id]/submit')),
+  forbidden(empty('items/synapse-dedicated-sql-pool/[id]/state')),
+  forbidden(ask('loom/compute-targets/[id]/[verb]', 'POST', 'the action is a random word; the handler answers 400')),
+  stored('POST', 'items/synapse-dedicated-sql-pool/[id]/query', { body: { sql: 'SELECT 1' } }),
+  stored('GET', 'items/synapse-pipeline/[id]/bind'),
+  stored('POST', 'items/synapse-pipeline/[id]/bind', { body: { pipelineName: RANDOM } }),
+  stored('POST', 'items/synapse-pipeline/[id]/copilot'),
+  stored('POST', 'items/synapse-pipeline/[id]/debug'),
+  stored('GET', 'items/synapse-pipeline/[id]'),
+  stored('PUT', 'items/synapse-pipeline/[id]', { body: { properties: {} } }),
+  stored('DELETE', 'items/synapse-pipeline/[id]'),
+  stored('POST', 'items/synapse-pipeline/[id]/run'),
+  stored('GET', 'items/synapse-pipeline/[id]/triggers'),
+  stored('POST', 'items/synapse-pipeline/[id]/triggers'),
+  ...['GET', 'PUT', 'DELETE'].map((m) => stored(m, 'items/dbt-job/[id]')),
+  stored('POST', 'items/dbt-job/[id]/run'),
+  ...['GET', 'POST'].map((m) => stored(m, 'workspaces/[id]/task-flows/[flowId]/run')),
+];
+
+const OWN_LIST = `lists what the caller may use; ${OTHER_RULE}`;
+
+/** Shared-service handlers that are not sent. */
+export const SHARED_UNMEASURED = [
+  ...['apim/apis', 'apim/backends', 'apim/developer-portal', 'apim/products', 'apim/service', 'apim/subscriptions',
+    'eventhubs/capture', 'eventhubs/consumergroups', 'eventhubs/network', 'eventhubs/private-endpoints', 'eventhubs/schemagroups',
+    'items/apim-api', 'items/apim-api/[id]', 'items/apim-api/[id]/operations', 'items/apim-api/[id]/revisions',
+    'items/apim-product', 'items/apim-product/[id]', 'items/apim-product/[id]/apis',
+    'items/event-hubs-namespace', 'items/eventstream/[id]/business-events', 'items/synapse-dedicated-sql-pool/[id]/state',
+    'synapse/dataflows', 'synapse/datasets', 'synapse/integration-runtimes', 'synapse/kqlscripts', 'synapse/kqlscripts/[name]',
+    'synapse/linkedservices', 'synapse/notebooks/[name]/run-cell', 'synapse/pipelines', 'synapse/sparkjobdefinitions',
+    'synapse/sparkjobdefinitions/[name]', 'synapse/sparkjobdefinitions/[name]/run', 'synapse/sqlscripts', 'synapse/triggers',
+  ].map((r) => gap(r, 'GET', SIGNED_IN)),
+  gap('items/service-bus-namespace', 'GET', 'its one admin-only read takes no name, so without the check it would list real policies'),
+  gap('eventhubs/hubs', 'GET', OWN_LIST),
+  gap('marketplace/subscriptions', 'GET', OWN_LIST),
+  gap('eventhubs/data-explorer', 'GET', 'without the check it would open a connection to receive from the event hub it names'),
+  ...['apim/apis', 'apim/products', 'eventhubs/consumergroups', 'eventhubs/hubs', 'items/event-hubs-namespace',
+    'synapse/dataflows', 'synapse/datasets', 'synapse/kqlscripts', 'synapse/linkedservices', 'synapse/pipelines',
+    'synapse/sparkjobdefinitions', 'synapse/sqlscripts', 'synapse/triggers',
+  ].flatMap((r) => ['POST', 'DELETE'].map((m) => gap(r, m, SENDS_WRITE))),
+  ...['apim/import', 'items/apim-api', 'items/apim-product'].map((r) => gap(r, 'POST', SENDS_WRITE)),
+  ...['synapse/kqlscripts/[name]', 'synapse/sparkjobdefinitions/[name]',
+  ].flatMap((r) => ['PUT', 'DELETE'].map((m) => gap(r, m, SENDS_WRITE))),
+  ...['apim/subscriptions/[sid]', 'items/apim-api/[id]', 'items/apim-product/[id]', 'items/service-bus-namespace',
+    'marketplace/subscriptions/[sid]', 'synapse/integration-runtimes',
+  ].map((r) => gap(r, 'DELETE', SENDS_WRITE)),
+  gap('marketplace/subscriptions/[sid]', 'PATCH', SENDS_WRITE),
+  gap('marketplace/subscriptions/[sid]/keys/regenerate', 'POST', 'without the check it would send a key rotation for the random name'),
+  gap('marketplace/subscriptions', 'POST', 'without the check it would create a subscription'),
+  gap('apim/developer-portal', 'POST', 'without the check it would publish the developer portal'),
+  gap('eventhubs/network', 'PUT', 'an empty body is a valid change, so without the check it would write the network rules'),
+  gap('items/synapse-dedicated-sql-pool/[id]/resume', 'POST', 'takes no input, so without the check it would resume the pool'),
 ];
 
 /** Query key writes a domain admin is refused. Neither carries what the write needs. */
@@ -687,6 +922,15 @@ export const FAMILY_CONTROLS = [
     empty('adx/continuous-exports'),
     empty('realtime-hub/provision'),
     ask('flightsql/session', 'POST', 'asks for a ticket that lasts 0 seconds; the handler answers 400', { body: { ttlSeconds: 0 } }),
+    empty('eventhubs/schemagroups'),
+    ask('items/service-bus-namespace', 'POST', 'asks for the keys of a policy and names none; the handler answers 400', {
+      body: { action: 'list-keys' },
+    }),
+    empty('apim/backends'),
+    empty('synapse/linkedservices/test'),
+    empty('items/synapse-spark-pool/[id]/submit'),
+    empty('items/synapse-dedicated-sql-pool/[id]/state'),
+    ask('loom/compute-targets/[id]/[verb]', 'POST', 'the action is a random word; the handler answers 400'),
   ].map((q) => ({ ...q, accepts: 400 })),
   ask('lakehouse/preview', 'GET', 'names a container with a random name, which the handler does not know; it answers 404', {
     query: { container: RANDOM, path: RANDOM },
@@ -700,24 +944,32 @@ const controlText = (accepts) => (accepts ? `2xx or ${accepts}` : '2xx');
 
 const randomName = () => `role-policy-probe-${randomUUID().slice(0, 8)}`;
 
+const nameFor = (q, name) => (q.underscored ? name.replaceAll('-', '_') : name);
+
+/** The `x-loom-item` header of a request that names the open item: a type and a random id. */
+export function accessItem(q, name = randomName()) {
+  return q.item && `${q.item}/${name}`;
+}
+
 /** The URL path of a request, with random names filled in. */
-export function accessPath(q, name = randomName()) {
-  const query = Object.entries(q.query ?? {}).map(([k, v]) => `${k}=${v === RANDOM ? name : v}`).join('&');
+export function accessPath(q, random = randomName()) {
+  const name = nameFor(q, random);
+  const query = Object.entries(q.query ?? {}).map(([k, v]) => `${k}=${v.replaceAll(RANDOM, name)}`).join('&');
   return `/api/${q.route.replace(/\[[^\]]+\]/g, name)}${query ? `?${query}` : ''}`;
 }
 
 /** The body of a request, with random names filled in. */
 export function accessBody(q, name = randomName()) {
-  return q.body === undefined ? undefined : JSON.parse(JSON.stringify(q.body).replaceAll(RANDOM, name));
+  return q.body === undefined ? undefined : JSON.parse(JSON.stringify(q.body).replaceAll(RANDOM, nameFor(q, name)));
 }
 
-/** `{route, method}` for every handler the access, PostgreSQL and resource lists cover, routes relative to app/api. */
+/** `{route, method}` for every handler the access, PostgreSQL, resource and shared-service lists cover, routes relative to app/api. */
 export function listAccessHandlers(apiRoot = API_ROOT) {
   const under = (root, deep) => listHandlers(join(apiRoot, root), { deep })
     .map((h) => ({ route: h.route ? `${root}/${h.route}` : root, method: h.method }));
   return [
     ...[...ACCESS_ROOTS, ...PG_ROOTS].flatMap((root) => under(root, true)),
-    ...[...PG_ROUTES, ...RESOURCE_ROUTES].flatMap((route) => under(route, false)),
+    ...[...PG_ROUTES, ...RESOURCE_ROUTES, ...SHARED_ROUTES].flatMap((route) => under(route, false)),
   ];
 }
 
@@ -794,10 +1046,11 @@ export function adminWriteRequest(database, token = randomUUID()) {
 const safeCode = (value) => (typeof value === 'string' && /^[A-Za-z0-9_]{1,48}$/.test(value) ? value : undefined);
 const describe = (r) => (r.status === 0 ? 'no response' : `${r.status}${r.code ? ` ${r.code}` : r.json ? '' : ' (not JSON)'}`);
 
-async function call(fetchImpl, baseUrl, path, { method = 'GET', body, cookie } = {}) {
+async function call(fetchImpl, baseUrl, path, { method = 'GET', body, cookie, item } = {}) {
   const headers = {};
   if (cookie) headers.cookie = `${COOKIE_NAME}=${cookie}`;
   if (body !== undefined) headers['content-type'] = 'application/json';
+  if (item) headers['x-loom-item'] = item;
   try {
     const res = await fetchImpl(new URL(path, baseUrl).toString(), {
       method,
@@ -825,6 +1078,10 @@ function judge(r, status, code) {
   return 'DEFECT';
 }
 
+/** The console has no value for a setting this handler needs. */
+const unconfigured = (r) => r.code === 'not_configured' || Boolean(r.json?.gate?.missing)
+  || (r.status === 503 && r.json?.gated === true);
+
 /**
  * Judge an answer against a refusal named by status and code or error text. A
  * setting the console lacks, a failure (500, 502, 504) or an answer listed in
@@ -833,9 +1090,8 @@ function judge(r, status, code) {
 function judgeRefusal(r, { status, code, error, unsure = [] }) {
   if (!r.json) return 'UNMEASURED';
   if (r.status === status && (code === undefined ? r.json.error === error : r.code === code)) return 'PASS';
-  const unconfigured = r.code === 'not_configured' || Boolean(r.json.gate?.missing);
   const failed = [500, 502, 504].includes(r.status);
-  return unconfigured || failed || unsure.includes(r.code) || unsure.includes(r.json.error) ? 'UNMEASURED' : 'DEFECT';
+  return unconfigured(r) || failed || unsure.includes(r.code) || unsure.includes(r.json.error) ? 'UNMEASURED' : 'DEFECT';
 }
 
 async function buildSha(fetchImpl, baseUrl) {
@@ -918,9 +1174,9 @@ export async function runProbe({
     add(path(q.route), q.method, 'non-admin', '403 admin_only', describe(r), verdict);
   }
 
-  // ── AI Search, vector store, graph, PostgreSQL and resource handlers ─────
-  const requests = [...ACCESS_REQUESTS, ...PG_REQUESTS, ...RESOURCE_REQUESTS];
-  const gaps = [...ACCESS_UNMEASURED, ...PG_UNMEASURED, ...RESOURCE_UNMEASURED];
+  // ── AI Search, vector store, graph, PostgreSQL, resource, shared ─────────
+  const requests = [...ACCESS_REQUESTS, ...PG_REQUESTS, ...RESOURCE_REQUESTS, ...SHARED_REQUESTS];
+  const gaps = [...ACCESS_UNMEASURED, ...PG_UNMEASURED, ...RESOURCE_UNMEASURED, ...SHARED_UNMEASURED];
   const listed = [...requests, ...gaps];
   const listedKeys = new Set(listed.map(key));
   const onDisk = new Set(accessHandlers.map(key));
@@ -944,14 +1200,16 @@ export async function runProbe({
       add(route, q.method, 'non-admin', expected, 'not sent', 'UNMEASURED');
       continue;
     }
-    const r = await call(fetchImpl, baseUrl, accessPath(q), { method: q.method, body: accessBody(q), cookie: sessions.nonAdmin });
+    const r = await call(fetchImpl, baseUrl, accessPath(q), {
+      method: q.method, body: accessBody(q), cookie: sessions.nonAdmin, item: accessItem(q),
+    });
     let declared = false;
     let verdict = named ? judgeRefusal(r, named) : judge(r, 403, q.refusal === 'forbidden' ? undefined : 'admin_only');
     if (q.refusal === 'forbidden' && verdict === 'PASS' && r.json.error !== 'forbidden') verdict = 'DEFECT';
     // A 404 from the item lookup says nothing about the role check behind it.
     if (q.refusal === 'item' && r.status === 404 && r.code === 'not_found') [verdict, declared] = ['UNMEASURED', true];
     if (q.refusal === 'lookup' && r.status === 404 && r.json?.ok === false) [verdict, declared] = ['UNMEASURED', true];
-    if (r.status === 401) verdict = 'UNMEASURED';
+    if (r.status === 401 || (q.gated && unconfigured(r))) verdict = 'UNMEASURED';
     if (verdict === 'PASS' && !nonAdminOk) verdict = 'UNMEASURED';
     add(route, q.method, 'non-admin', expected, describe(r), verdict, declared);
   }
