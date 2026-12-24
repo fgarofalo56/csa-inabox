@@ -18,44 +18,32 @@ Two layers keep a tenant clean:
 
 ## Why a script (and not the in-app bulk-delete)
 
-The in-app **Workspaces → Select → Delete** bulk action is **owner-scoped**: the
-`workspaces` container is partitioned by `/tenantId` where `tenantId` is the
-*creator's* object id, and the bulk-delete route only reads the caller's own
-partition. UAT creates workspaces under a **synthetic automation OID**, so that
-debris lands in a partition the real operator's owner-scoped views cannot even
-enumerate, let alone delete. The script talks to the Cosmos **data plane**
-directly and sweeps **cross-partition**, so it removes debris regardless of
-which owner it was created under.
+The in-app **Workspaces** bulk action starts from the workspaces the signed-in
+user can see. The script reads the Cosmos `workspaces` container across every
+partition, so it also finds the debris UAT created under its automation
+identity. The delete itself still goes through the console API
+(`POST /api/workspaces/bulk-delete` with `cascade: true`), so the route's access
+checks apply: a workspace the automation identity does not own is refused
+unless that identity holds the Admin role on it. The dry-run prints
+`owned-by-purge-identity` for each workspace.
 
 ## What it deletes
 
-Per matched workspace, mirroring the in-app cascade plus the per-workspace
-satellite documents the app leaves behind:
-
-| Cosmos container | Partition key | What |
-| --- | --- | --- |
-| `workspaces` | `/tenantId` | the workspace document |
-| `items` | `/workspaceId` | every item in the workspace |
-| `loom-workspaces` | `/tenantId` | the admin Workspace-Catalog row (matched by name) |
-| `folders`, `workspace-folders`, `workspace-permissions`, `workspace-roles`, `workspace-git`, `task-flows`, `azure-connections`, `networking-config`, `workspace-spark-config` | `/workspaceId` | per-workspace satellites |
-| `item-permissions`, `saved-queries`, `onelake-security-roles`, `audit-log`, `comments`, `shares` | `/itemId` | item-scoped satellites (**only with `--deep`**) |
-
-It does **not** touch the AI Search `loom-search` index (`ws:<id>` / `it:<id>`
-docs) — that is a separate Azure Cognitive Search resource and self-heals on the
-next reindex. This is a harmless residual, not a blocker.
+Each selected workspace, its items, and the Azure backends the cascade tears
+down from each item's provisioning receipt (see
+`apps/fiab-console/lib/azure/resource-teardown.ts`). Logic apps have no teardown
+client and are left in place.
 
 ## Prerequisites
 
-- `az login` as a principal (your user, or the deploy service principal) holding
-  **Cosmos DB Built-in Data Contributor** at the Cosmos account scope — the same
-  data-plane auth model as `write-tenant-topology.sh`.
-- Python 3 with `azure-cosmos` and `azure-identity`
-  (`pip install azure-cosmos azure-identity`).
+- `az login` as a principal holding **Cosmos DB Built-in Data Reader** on the
+  Cosmos account and **Reader** on the subscriptions that hold the backends.
+- `az`, Node 20+, and any Python 3 (standard library only).
+- For `--apply`: `LOOM_URL`, `SESSION_SECRET` and `LOOM_AUTOMATION_OID`.
 
 ## Dry-run (default)
 
-Nothing is deleted without `--apply`. Point it at the Cosmos account (the
-endpoint is resolved for you) and review what it *would* remove:
+Nothing is deleted without `--apply`:
 
 ```bash
 ./scripts/csa-loom/purge-test-workspaces.sh --account <cosmos-acct>
@@ -64,40 +52,42 @@ LOOM_COSMOS_ENDPOINT=https://<acct>.documents.azure.com:443/ \
   ./scripts/csa-loom/purge-test-workspaces.sh
 ```
 
-The dry-run prints, per matched workspace, its `items` / `satellites` /
-`admin-rows` counts, and a total. The script **refuses to run** without an
-endpoint or a resolvable `--account` — there is no hidden default.
+It prints the counts, then one line per selected workspace: name, id, age, the
+event hubs and Stream Analytics jobs a cascade would remove, and the logic apps
+that would be left behind. A kind that could not be listed shows `UNKNOWN` and
+the run exits non-zero.
+
+To list backends whose workspace or item no longer exists (report only, nothing
+is deleted from it):
+
+```bash
+node scripts/csa-loom/purge-inventory.mjs orphans --account <cosmos-acct> --resource-group <rg>
+```
+
+The scheduled workflow `loom-uat-purge` runs both, dry-run only, on Commercial.
+Government clouds are not covered by the workflow.
 
 ## Apply
 
 ```bash
-# Delete workspaces + items + per-workspace satellites (interactive confirm):
-./scripts/csa-loom/purge-test-workspaces.sh --account <cosmos-acct> --apply
-
-# Also sweep item-scoped satellites, and skip the prompt (for CI/automation):
-./scripts/csa-loom/purge-test-workspaces.sh --account <cosmos-acct> --apply --deep --yes
+./scripts/csa-loom/purge-test-workspaces.sh --account <cosmos-acct> --apply        # interactive confirm
+./scripts/csa-loom/purge-test-workspaces.sh --account <cosmos-acct> --apply --yes  # CI
 ```
 
-`--apply` logs each deleted document and prints a **receipt** (workspaces, items,
-admin rows, satellites, failures). A non-zero exit means at least one delete
-failed — re-run to converge.
+A non-zero exit means at least one workspace was not deleted; each is named with
+the route's reason.
 
 ## The match pattern
 
 The default is deliberately narrow and anchored at the start of the name:
 
 ```
-^(uat-app-|tut-|supercharge-)
+^(uat-|tut-|supercharge-)
 ```
 
-Override it to broaden the sweep — for example to also remove the per-suite
-`uat-<suite>-` workspaces (`uat-copilot-…`, `uat-editors-…`, …):
-
-```bash
-PURGE_PATTERN='^(uat-|tut-|supercharge-)' \
-  ./scripts/csa-loom/purge-test-workspaces.sh --account <cosmos-acct>
-# equivalently: --pattern '^(uat-|tut-|supercharge-)'
-```
+Override it with `--pattern` (or `PURGE_PATTERN`), for example
+`--pattern '^uat-app-'`. Only workspaces at least `--min-age-hours` old
+(default 6) are selected.
 
 Keep the pattern anchored (`^`) so it never matches a real workspace whose name
 merely *contains* one of these words.

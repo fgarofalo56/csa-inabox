@@ -11,7 +11,9 @@
 #      --pattern AND that are at least --min-age-hours old (selection logic
 #      lives in purge_select.py). A matching workspace with no readable
 #      createdAt is NOT selected: its age is unknown, so it could belong to a
-#      running suite.
+#      running suite. Each selected workspace is listed with its age and the
+#      event hubs / Stream Analytics jobs a cascade would remove
+#      (purge-inventory.mjs, read-only).
 #   2. DELETE (--apply only): POSTs the selected ids to
 #      /api/workspaces/bulk-delete with cascade=true through the console API
 #      (purge-bulk-delete.mjs), so each item's Azure backend is torn down. The
@@ -25,7 +27,9 @@
 #   - Refuses to run without explicit Cosmos coordinates.
 #
 # AUTH
-#   Cosmos read: DefaultAzureCredential (needs a Cosmos data-plane READ role).
+#   Reads: the current az login (needs a Cosmos data-plane READ role and Reader
+#   on the subscriptions whose backends are listed). Needs az, node and a
+#   python with the standard library only.
 #   API delete (--apply): LOOM_URL, SESSION_SECRET and LOOM_AUTOMATION_OID,
 #   where the OID is the console's LOOM_TENANT_ADMIN_OID (see
 #   scripts/ci/resolve-automation-oid.mjs).
@@ -147,32 +151,24 @@ fi
 
 if command -v python3 >/dev/null; then PY=python3; else PY=python; fi
 IDS_FILE="$(mktemp)"
-export COSMOS_ENDPOINT DATABASE PATTERN MIN_AGE_HOURS IDS_FILE HERE
+WS_FILE="$(mktemp)"
+export LOOM_COSMOS_DATABASE="$DATABASE"
+node "$HERE/purge-inventory.mjs" snapshot --cosmos-endpoint "$COSMOS_ENDPOINT" --out "$WS_FILE"
+export PATTERN MIN_AGE_HOURS IDS_FILE WS_FILE HERE
 "$PY" - <<'PY'
-import os, sys
+import json, os, sys
 sys.path.insert(0, os.environ["HERE"])
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
-try:
-    from azure.cosmos import CosmosClient
-    from azure.identity import DefaultAzureCredential
-except ImportError:
-    sys.stderr.write("ERROR: azure-cosmos + azure-identity are required (pip install azure-cosmos azure-identity).\n")
-    sys.exit(3)
 from purge_select import select
 
-client = CosmosClient(os.environ["COSMOS_ENDPOINT"], credential=DefaultAzureCredential())
-db = client.get_database_client(os.environ["DATABASE"])
-all_ws = list(db.get_container_client("workspaces").query_items(
-    query="SELECT c.id, c.tenantId, c.name, c.createdAt FROM c",
-    enable_cross_partition_query=True))
+with open(os.environ["WS_FILE"], encoding="utf-8") as f:
+    all_ws = json.load(f)
 matched, young, no_ts = select(all_ws, os.environ["PATTERN"], int(os.environ["MIN_AGE_HOURS"]))
 print(f"Workspaces total (all partitions): {len(all_ws)}")
 print(f"Selected for purge               : {len(matched)}")
 print(f"Matched but younger than the bound: {len(young)} (kept)")
 print(f"Matched but no readable createdAt : {len(no_ts)} (kept, age unknown)")
-for w in matched:
-    print(f"  {w.get('name')}  id={w['id']}  created={w.get('createdAt')}")
 with open(os.environ["IDS_FILE"], "w", encoding="utf-8") as f:
     f.write("".join(w["id"] + "\n" for w in matched))
 PY
@@ -180,9 +176,15 @@ PY
 COUNT=$(wc -l < "$IDS_FILE" | tr -d ' ')
 if [[ "$COUNT" == "0" ]]; then echo "Nothing to purge. Done."; exit 0; fi
 
+# The preview is for the reader only: the ids deleted below come from IDS_FILE,
+# which it never writes. An incomplete preview fails a dry-run; on --apply it is
+# reported and the delete still follows the selection.
+PREVIEW_RC=0
+node "$HERE/purge-inventory.mjs" preview --cosmos-endpoint "$COSMOS_ENDPOINT" --ids-file "$IDS_FILE" || PREVIEW_RC=$?
+
 if [[ "$APPLY" != "true" ]]; then
   echo "DRY-RUN complete - $COUNT workspace(s) would be cascade-deleted. Re-run with --apply to delete."
-  exit 0
+  exit "$PREVIEW_RC"
 fi
 
 node "$HERE/purge-bulk-delete.mjs" --ids-file "$IDS_FILE"

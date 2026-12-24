@@ -272,6 +272,43 @@ export function resolveCosmosPick(az, subs, explicit) {
   return values[0];
 }
 
+/** SELECT-only query function for one account: `acct` = {name, id, endpoint}. Follows continuation; any non-200 aborts. */
+export function cosmosSelect(az, acct, db) {
+  const host = new URL(acct.endpoint);
+  const token = () => az(['account', 'get-access-token', '--resource', `${host.protocol}//${host.host}`, '--query', 'accessToken', '-o', 'tsv']).trim();
+  return async (container, sql) => {
+    const docs = [];
+    let cont;
+    do {
+      const res = await fetch(`${host.protocol}//${host.host}/dbs/${encodeURIComponent(db)}/colls/${container}/docs`, {
+        method: 'POST',
+        headers: {
+          authorization: encodeURIComponent(`type=aad&ver=1.0&sig=${token()}`),
+          'x-ms-date': new Date().toUTCString(),
+          'x-ms-version': '2018-12-31',
+          'content-type': 'application/query+json',
+          'x-ms-documentdb-isquery': 'True',
+          'x-ms-documentdb-query-enablecrosspartition': 'True',
+          'x-ms-max-item-count': '1000',
+          ...(cont ? { 'x-ms-continuation': cont } : {}),
+        },
+        body: JSON.stringify({ query: sql, parameters: [] }),
+      });
+      const text = await res.text();
+      if (res.status === 401 || res.status === 403) {
+        throw new Abort(`Cosmos query on ${acct.name}/${db}/${container} returned HTTP ${res.status}. The run identity lacks data-plane read. Needs role "Cosmos DB Built-in Data Reader" (role definition id ${COSMOS_DATA_READER_ROLE_ID}) at scope ${acct.id} (assigned with: az cosmosdb sql role assignment create --account-name ${acct.name} --resource-group <rg> --role-definition-id ${COSMOS_DATA_READER_ROLE_ID} --principal-id <run identity object id> --scope /). This run grants nothing. Detail: ${text.slice(0, 200)}`);
+      }
+      if (res.status !== 200) throw new Abort(`population query FAILED [cosmos ${container}]: HTTP ${res.status}: ${text.slice(0, 300)}. The population is UNKNOWN, so nothing was classified.`);
+      let body;
+      try { body = JSON.parse(text); } catch { throw new Abort(`population query FAILED [cosmos ${container}]: non-JSON body.`); }
+      if (!Array.isArray(body.Documents)) throw new Abort(`population query FAILED [cosmos ${container}]: response has no Documents array.`);
+      docs.push(...body.Documents);
+      cont = res.headers.get('x-ms-continuation') || undefined;
+    } while (cont);
+    return docs;
+  };
+}
+
 /** Cosmos AAD data-plane SELECTs (read-only), same transport as seed-automation-feature-grant.mjs. */
 export function realCosmosQuery(az, db) {
   return async (subs, explicitPick) => {
@@ -287,39 +324,7 @@ export function realCosmosQuery(az, db) {
       throw new Abort(`cannot resolve the Loom Cosmos account: found ${accounts.length} cosmos-loom* account(s) [${accounts.map((a) => a.name).join(', ')}]${pick ? ` and none is named "${pick}"` : ''}. Pass the cosmos_account input to choose one. The live item set is UNKNOWN, so nothing was classified.`);
     }
     const acct = chosen[0];
-    const host = new URL(acct.endpoint);
-    const token = () => az(['account', 'get-access-token', '--resource', `${host.protocol}//${host.host}`, '--query', 'accessToken', '-o', 'tsv']).trim();
-    const query = async (container, sql) => {
-      const docs = [];
-      let cont;
-      do {
-        const res = await fetch(`${host.protocol}//${host.host}/dbs/${encodeURIComponent(db)}/colls/${container}/docs`, {
-          method: 'POST',
-          headers: {
-            authorization: encodeURIComponent(`type=aad&ver=1.0&sig=${token()}`),
-            'x-ms-date': new Date().toUTCString(),
-            'x-ms-version': '2018-12-31',
-            'content-type': 'application/query+json',
-            'x-ms-documentdb-isquery': 'True',
-            'x-ms-documentdb-query-enablecrosspartition': 'True',
-            'x-ms-max-item-count': '1000',
-            ...(cont ? { 'x-ms-continuation': cont } : {}),
-          },
-          body: JSON.stringify({ query: sql, parameters: [] }),
-        });
-        const text = await res.text();
-        if (res.status === 401 || res.status === 403) {
-          throw new Abort(`Cosmos query on ${acct.name}/${db}/${container} returned HTTP ${res.status}. The run identity lacks data-plane read. Needs role "Cosmos DB Built-in Data Reader" (role definition id ${COSMOS_DATA_READER_ROLE_ID}) at scope ${acct.id} (assigned with: az cosmosdb sql role assignment create --account-name ${acct.name} --resource-group <rg> --role-definition-id ${COSMOS_DATA_READER_ROLE_ID} --principal-id <run identity object id> --scope /). This run grants nothing. Detail: ${text.slice(0, 200)}`);
-        }
-        if (res.status !== 200) throw new Abort(`population query FAILED [cosmos ${container}]: HTTP ${res.status}: ${text.slice(0, 300)}. The population is UNKNOWN, so nothing was classified.`);
-        let body;
-        try { body = JSON.parse(text); } catch { throw new Abort(`population query FAILED [cosmos ${container}]: non-JSON body.`); }
-        if (!Array.isArray(body.Documents)) throw new Abort(`population query FAILED [cosmos ${container}]: response has no Documents array.`);
-        docs.push(...body.Documents);
-        cont = res.headers.get('x-ms-continuation') || undefined;
-      } while (cont);
-      return docs;
-    };
+    const query = cosmosSelect(az, acct, db);
     const items = await query('items', 'SELECT c.id, c.workspaceId, c.itemType, c.state.asaJobName AS asaJobName, c.state FROM c');
     const workspaces = await query('workspaces', 'SELECT c.id, c.name, c.createdAt FROM c');
     return { items, workspaces, cosmosAccount: acct.name };
