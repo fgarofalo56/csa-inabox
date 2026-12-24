@@ -940,7 +940,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | Route | Methods | Auth scope | Gated | Backends |
 | --- | --- | --- | :---: | --- |
 | `estate/execute/route.ts` | POST | owner-scoped |  | ADF, ADLS, ADX, AI Search, ARM, Azure SQL, Azure Storage, Compute, Cosmos, Loom service, Microsoft Graph, PostgreSQL, Purview, Resource Graph, Stream Analytics, Synapse |
-| `estate/paused/route.ts` | GET | session-only |  | Cosmos |
+| `estate/paused/route.ts` | GET | session-only |  | AAS, ARM, Azure SQL, Cosmos, Databricks, Managed Identity, Synapse, Synapse SQL |
 | `estate/plan/route.ts` | POST | session-only |  | AML, ARM, Azure AI Services, Azure Cache for Redis, Azure OpenAI, Cosmos, Stream Analytics |
 | `estate/power/route.ts` | GET POST | public |  | AAS, ADX, ARM, Azure Monitor, Azure SQL, Compute, Container Apps, Cosmos, Databricks, Managed Identity, Resource Graph, Synapse, Synapse SQL |
 

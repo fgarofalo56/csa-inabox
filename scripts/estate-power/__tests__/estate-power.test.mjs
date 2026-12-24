@@ -395,3 +395,43 @@ test('progressRows fixture sanity: atExpected=false rows are the failing ones (g
   assert.ok(progressRows(false).every((r) => r.atExpectedState === false));
   assert.ok(progressRows(true).every((r) => r.atExpectedState === true));
 });
+
+// The console answers only after dispatching every resource, so the request can time out mid-pause.
+const timeout = () => { const e = new Error('aborted'); e.name = 'TimeoutError'; throw e; };
+function silentConsole(mutation, reply, after, pre) {
+  let sent = false;
+  return fakeFetch((b) => {
+    if (b.action === 'preview') return ok(previewBody());
+    if (b.action === mutation) { sent = true; return reply(); }
+    return ok(sent ? after() : pre());
+  });
+}
+
+test('pause POST times out but the console reaches PAUSED: exit 0, pause sent once', async () => {
+  // Input that breaks it: returning on the failed POST (exit 1, "request timed out"), or re-sending it (2 pauses).
+  for (const reply of [timeout, () => bad(504, 'gateway timeout')]) {
+    const fetchFn = silentConsole('pause', reply, () => pausedBody('PAUSED', true), runningBody);
+    const { code, c } = await run(base({ action: 'pause', confirm: ESTATE_ID }), fetchFn);
+    assert.equal(code, EXIT.OK, c.err.join('\n'));
+    assert.equal(actions(fetchFn).filter((a) => a === 'pause').length, 1);
+    assert.match(c.out.join('\n'), /got no reply .* NOT re-sent/);
+  }
+});
+
+test('pause POST times out and nothing ever changes: still exit 1', async () => {
+  // Input that breaks it: treating a timed-out send as success.
+  const fetchFn = silentConsole('pause', timeout, runningBody, runningBody);
+  const { code, c } = await run(base({ action: 'pause', confirm: ESTATE_ID }), fetchFn);
+  assert.equal(code, EXIT.FAILED);
+  assert.match(c.err.join('\n'), /sent with no reply but is unverified/);
+});
+
+test('resume POST times out while the OLD RESUME_FAILED still shows: keeps polling to the real verdict', async () => {
+  // Input that breaks it: taking the pre-action RESUME_FAILED as this run's terminal verdict (exit 1).
+  let reads = 0;
+  const failedBody = () => resumeBody('RESUME_FAILED', []);
+  const fetchFn = silentConsole('resume', timeout, () => (++reads < 2 ? failedBody() : runningBody()), failedBody);
+  const { code, c } = await run(base({ action: 'resume' }), fetchFn);
+  assert.equal(code, EXIT.OK, c.err.join('\n'));
+  assert.equal(reads, 2);
+});

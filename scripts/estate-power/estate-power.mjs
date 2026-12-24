@@ -179,6 +179,7 @@ export async function callConsole({ url, token, body, mutating, fetchFn, sleep, 
   for (let attempt = 1; ; attempt += 1) {
     let status = null;
     let networkError = false;
+    let timedOut = false;
     let message = '';
     try {
       const res = await fetchFn(url, {
@@ -205,6 +206,7 @@ export async function callConsole({ url, token, body, mutating, fetchFn, sleep, 
       if (res.ok && !env.ok) status = 200;
     } catch (e) {
       networkError = true;
+      timedOut = e?.name === 'TimeoutError';
       message = `network error: ${e?.name === 'TimeoutError' ? 'request timed out' : e?.message ?? 'unknown'}`;
     }
     const kind = classifyFailure({ status, networkError, message });
@@ -212,7 +214,10 @@ export async function callConsole({ url, token, body, mutating, fetchFn, sleep, 
       await sleep(BACKOFF_BASE_MS * 2 ** (attempt - 1));
       continue;
     }
-    return { ok: false, kind, status, message, attempts: attempt, remediation: remediationFor(kind, boundary), outcomeUnknown: mutating && kind === 'transient' };
+    // The console answers a pause/resume only after it has dispatched EVERY resource, so a long
+    // run can outlive the request (our own timeout, or a gateway's 504) while the work continues.
+    const stillRunning = mutating && (timedOut || status === 504);
+    return { ok: false, kind, status, message, attempts: attempt, remediation: remediationFor(kind, boundary), outcomeUnknown: mutating && kind === 'transient', stillRunning };
   }
 }
 
@@ -344,10 +349,19 @@ export async function runPower(args, deps = {}) {
     body.confirm = args.confirm;
     body.confirmToken = token;
   }
-  const sent = await callOrFail(body, true, `action=${args.action}`);
-  if (!sent) return EXIT.FAILED;
+  const sent = await call(body, true);
   const goal = isPause ? 'PAUSED (every resource at its expected state)' : 'RUNNING';
-  out(`${args.action} accepted by the console (202 is a dispatch, not a result); polling until the console reports ${goal}.`);
+  if (sent.ok) {
+    out(`${args.action} accepted by the console (202 is a dispatch, not a result); polling until the console reports ${goal}.`);
+  } else if (sent.stillRunning) {
+    // Never re-sent. Only a read-back of the goal state can make this run pass.
+    out(`action=${args.action} got no reply (${sent.message}); it may still be running, so it is NOT re-sent. Polling until the console reports ${goal}.`);
+  } else {
+    err(`ERROR: action=${args.action} failed [${sent.kind}] after ${sent.attempts} attempt(s): ${sent.message}`);
+    err(`REMEDIATION: ${sent.remediation}`);
+    if (sent.outcomeUnknown) err('The request may or may not have been applied; this run did not verify it. Run action=state before re-running.');
+    return EXIT.FAILED;
+  }
 
   const expectedIds = rows.map((r) => r.id).filter(Boolean);
   const deadline = now() + args.timeoutMin * 60000;
@@ -363,6 +377,8 @@ export async function runPower(args, deps = {}) {
       if (lastProgress) for (const p of lastProgress) out(`  - ${p?.[FIELD.rowName]} | ${p?.[FIELD.rowType]} | ${p?.[FIELD.progressPowerState]}`);
       return hourly(args.action, [pre.data, s.data], isPause ? ESTATE_STATE.paused : ESTATE_STATE.running);
     }
+    // With no reply, the pre-action failed state may still be showing: it is not this run's verdict.
+    if (!sent.ok && s.data[FIELD.state] === curState) last = { ...last, terminal: false };
     if (last.terminal || now() >= deadline) break;
     await sleep(POLL_INTERVAL_MS);
   }
@@ -372,7 +388,7 @@ export async function runPower(args, deps = {}) {
     ? (isPause
       ? 'REMEDIATION: the console reported PAUSE_FAILED. The resources above missed their pause target (the ARM error is shown when one was recorded). Fix the named cause if there is one, then re-run action=pause: PAUSE_FAILED is retryable and is not in flight.'
       : 'REMEDIATION: the console reported RESUME_FAILED. Read the per-resource reasons above (they come from the console), fix the named cause, then re-run action=resume.')
-    : `REMEDIATION: the ${args.action} was accepted but is unverified. Run action=state, and if a resource stays stuck read its ARM activity log; re-run action=${args.action} once the console reports no pause/resume in flight.`);
+    : `REMEDIATION: the ${args.action} was ${sent.ok ? 'accepted' : 'sent with no reply'} but is unverified. Run action=state, and if a resource stays stuck read its ARM activity log; re-run action=${args.action} once the console reports no pause/resume in flight.`);
   return EXIT.FAILED;
 }
 
