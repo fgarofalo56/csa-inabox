@@ -5,7 +5,7 @@
  * Account is selected by the AI Foundry account picker (?account=&rg=).
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { withDlzAccess, withSession } from '@/lib/api/route-toolkit';
 import {
   getBatchJob,
   cancelBatchJob,
@@ -23,26 +23,22 @@ function fail(e: any) {
   return NextResponse.json({ ok: false, error: e?.message || String(e), body: e?.body }, { status });
 }
 
-export async function GET(req: NextRequest, { params }: { params: Promise<{ batchId: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const { batchId } = await params;
+export const GET = withSession<{ batchId: string }>(async (req: NextRequest, { params }) => {
+  const { batchId } = params;
   try {
     const job = await getBatchJob(batchId, selectorFromQuery(req));
     return NextResponse.json({ ok: true, job });
   } catch (e: any) {
     return fail(e);
   }
-}
+});
 
-export async function DELETE(req: NextRequest, { params }: { params: Promise<{ batchId: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const { batchId } = await params;
+export const DELETE = withDlzAccess<{ batchId: string }>('scaling', async (req: NextRequest, { params }) => {
+  const { batchId } = params;
   try {
     const job = await cancelBatchJob(batchId, selectorFromQuery(req));
     return NextResponse.json({ ok: true, job });
   } catch (e: any) {
     return fail(e);
   }
-}
+});

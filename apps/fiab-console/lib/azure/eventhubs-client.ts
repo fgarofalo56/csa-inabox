@@ -33,6 +33,8 @@ import { AcaManagedIdentityCredential } from '@/lib/azure/aca-managed-identity';
 import { armBase, armScope, serviceBusSuffix } from './cloud-endpoints';
 import { PagingBudget, PAGE_DEADLINE, isContinuationAllowed } from './paging-budget';
 import { resolveSameOriginUrl } from '@/lib/util/same-origin-url';
+import { assertArmRequestUrl } from './arm-request-guard';
+import { armScopeSegment } from './arm-scope-segment';
 
 const ARM_SCOPE = armScope();
 // Stable GA api-version covering eventhubs, consumergroups, schemagroups,
@@ -93,7 +95,7 @@ export function readEventHubsConfig(): EventHubsConfig {
 }
 
 function nsUrl(cfg: EventHubsConfig): string {
-  return `${armBase()}/subscriptions/${cfg.subscriptionId}/resourceGroups/${encodeURIComponent(cfg.resourceGroup)}/providers/Microsoft.EventHub/namespaces/${encodeURIComponent(cfg.namespace)}`;
+  return `${armBase()}/subscriptions/${armScopeSegment(cfg.subscriptionId, 'subscription id')}/resourceGroups/${armScopeSegment(cfg.resourceGroup, 'resource group')}/providers/Microsoft.EventHub/namespaces/${armScopeSegment(cfg.namespace, 'namespace')}`;
 }
 
 /**
@@ -104,7 +106,7 @@ function nsUrl(cfg: EventHubsConfig): string {
  */
 export function eventHubsNamespaceResourceId(): string {
   const cfg = readEventHubsConfig();
-  return `/subscriptions/${cfg.subscriptionId}/resourceGroups/${encodeURIComponent(cfg.resourceGroup)}/providers/Microsoft.EventHub/namespaces/${encodeURIComponent(cfg.namespace)}`;
+  return `/subscriptions/${armScopeSegment(cfg.subscriptionId, 'subscription id')}/resourceGroups/${armScopeSegment(cfg.resourceGroup, 'resource group')}/providers/Microsoft.EventHub/namespaces/${armScopeSegment(cfg.namespace, 'namespace')}`;
 }
 
 /**
@@ -113,6 +115,7 @@ export function eventHubsNamespaceResourceId(): string {
  * Pin the target to `armBase()` and fail closed rather than fetching.
  */
 async function callArm(url: string, init?: RequestInit, timeoutMs?: number): Promise<Response> {
+  assertArmRequestUrl(url); // before a token is acquired
   const t = await credential.getToken(ARM_SCOPE);
   if (!t?.token) throw new EventHubsArmError(401, undefined, 'Failed to acquire ARM token');
   return armCountedFetch(resolveSameOriginUrl(url, armBase(), 'the ARM token'), {

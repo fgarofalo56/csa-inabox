@@ -37,6 +37,8 @@ import { AcaManagedIdentityCredential } from '@/lib/azure/aca-managed-identity';
 import { armBase } from './cloud-endpoints';
 import { PagingBudget, PAGE_DEADLINE, isContinuationAllowed } from './paging-budget';
 import { resolveSameOriginUrl } from '@/lib/util/same-origin-url';
+import { assertArmRequestUrl } from './arm-request-guard';
+import { armScopeSegment } from './arm-scope-segment';
 
 // Stable GA api-version for Microsoft.Devices/IotHubs.
 const IOTHUB_API = '2023-06-30';
@@ -91,6 +93,7 @@ function resolveScope(opts?: { subscriptionId?: string; resourceGroup?: string }
  * token. Pin the target to `armBase()` and fail closed rather than fetching.
  */
 async function callArm(url: string, init?: RequestInit, timeoutMs?: number): Promise<Response> {
+  assertArmRequestUrl(url); // before a token is acquired
   const scope = `${armBase()}/.default`;
   const t = await credential.getToken(scope);
   if (!t?.token) throw new IoTHubArmError(401, undefined, 'Failed to acquire ARM token');
@@ -127,7 +130,7 @@ export async function getIoTHubEhEndpoint(
   const name = (hubName || '').trim();
   if (!name) throw new IoTHubArmError(400, undefined, 'IoT Hub name is required');
   const { subscriptionId, resourceGroup } = resolveScope(opts);
-  const url = `${armBase()}/subscriptions/${subscriptionId}/resourceGroups/${encodeURIComponent(resourceGroup)}/providers/Microsoft.Devices/IotHubs/${encodeURIComponent(name)}?api-version=${IOTHUB_API}`;
+  const url = `${armBase()}/subscriptions/${armScopeSegment(subscriptionId, 'subscription id')}/resourceGroups/${armScopeSegment(resourceGroup, 'resource group')}/providers/Microsoft.Devices/IotHubs/${armScopeSegment(name, 'IoT hub name')}?api-version=${IOTHUB_API}`;
   const r = await callArm(url);
   if (!r.ok) throw new IoTHubArmError(r.status, await r.text(), `getIoTHub(${name}) failed ${r.status}`);
   const body: any = await r.json();
@@ -184,7 +187,7 @@ export async function listIoTHubConsumerGroups(
   const name = (hubName || '').trim();
   if (!name) throw new IoTHubArmError(400, undefined, 'IoT Hub name is required');
   const scope = resolveScope(opts);
-  const base = `${armBase()}/subscriptions/${scope.subscriptionId}/resourceGroups/${encodeURIComponent(scope.resourceGroup)}/providers/Microsoft.Devices/IotHubs/${encodeURIComponent(name)}/eventHubEndpoints/events/ConsumerGroups?api-version=${IOTHUB_API}`;
+  const base = `${armBase()}/subscriptions/${armScopeSegment(scope.subscriptionId, 'subscription id')}/resourceGroups/${armScopeSegment(scope.resourceGroup, 'resource group')}/providers/Microsoft.Devices/IotHubs/${armScopeSegment(name, 'IoT hub name')}/eventHubEndpoints/events/ConsumerGroups?api-version=${IOTHUB_API}`;
   const out: IoTHubConsumerGroup[] = [];
   const budget = new PagingBudget(`iothub consumer-groups ${name}`, { maxPages: 20 });
   let next: string = base;
@@ -222,7 +225,7 @@ export async function ensureIoTHubConsumerGroup(
   const cg = (name || '').trim();
   if (!cg || cg === '$Default') return { name: '$Default', hubName: hub };
   const scope = resolveScope(opts);
-  const url = `${armBase()}/subscriptions/${scope.subscriptionId}/resourceGroups/${encodeURIComponent(scope.resourceGroup)}/providers/Microsoft.Devices/IotHubs/${encodeURIComponent(hub)}/eventHubEndpoints/events/ConsumerGroups/${encodeURIComponent(cg)}?api-version=${IOTHUB_API}`;
+  const url = `${armBase()}/subscriptions/${armScopeSegment(scope.subscriptionId, 'subscription id')}/resourceGroups/${armScopeSegment(scope.resourceGroup, 'resource group')}/providers/Microsoft.Devices/IotHubs/${armScopeSegment(hub, 'IoT hub name')}/eventHubEndpoints/events/ConsumerGroups/${armScopeSegment(cg, 'consumer group')}?api-version=${IOTHUB_API}`;
   const r = await callArm(url, { method: 'PUT', body: JSON.stringify({ properties: { name: cg } }) });
   if (!r.ok) throw new IoTHubArmError(r.status, await r.text(), `ensureIoTHubConsumerGroup(${cg}) failed ${r.status}`);
   return { name: cg, hubName: hub };

@@ -53,6 +53,8 @@
  * any client, including ones inside the auth stack, with no cycle risk.
  */
 
+import { assertArmRequestUrl } from '../azure/arm-request-guard';
+
 /** Why a candidate URL was refused. */
 export type OffOriginReason = 'unparseable' | 'off-origin';
 
@@ -156,6 +158,8 @@ export function resolveSameOriginUrl(
     throw new OffOriginUrlError('unparseable', credentialLabel);
   }
   if (target.origin !== baseOrigin) throw new OffOriginUrlError('off-origin', credentialLabel);
+  // `toString()` normalizes, so an ARM URL is shape-checked while it is still raw.
+  assertArmRequestUrl(raw);
   return target.toString();
 }
 
@@ -209,6 +213,7 @@ export function assertSameOrigin(
   if (!isSameOrigin(trimmed, base)) {
     throw new OffOriginUrlError(originOf(trimmed) ? 'off-origin' : 'unparseable', credentialLabel);
   }
+  assertArmRequestUrl(trimmed);
   // `isSameOrigin` already parsed it, so this cannot throw; the second parse is
   // what makes the RETURNED string the one whose origin was established.
   return new URL(trimmed).toString();

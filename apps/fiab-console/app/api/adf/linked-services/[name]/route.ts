@@ -12,7 +12,7 @@
 
 import { NextResponse } from 'next/server';
 import { apiHonestGateError } from '@/lib/api/gate-envelope';
-import { withSession } from '@/lib/api/route-toolkit';
+import { withAdfAccess } from '@/lib/api/adf-access';
 import { adfConfigGate, getLinkedService } from '@/lib/azure/adf-client';
 
 export const runtime = 'nodejs';
@@ -30,7 +30,7 @@ function gate() {
   return null;
 }
 
-export const GET = withSession<{ name: string }>(async (_req, { params }) => {
+export const GET = withAdfAccess<{ name: string }>('read', async (_req, { params }) => {
   const g = gate(); if (g) return g;
   const { name } = params;
   if (!name) return NextResponse.json({ ok: false, error: 'name is required' }, { status: 400 });

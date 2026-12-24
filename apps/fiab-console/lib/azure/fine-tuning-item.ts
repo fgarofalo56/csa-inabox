@@ -6,7 +6,8 @@
  * The item's `state` holds:
  *   state.backend         — 'aoai' | 'databricks' display hint (active backend is
  *                           resolved from env, never persisted authoritatively).
- *   state.jobId           — the bound AOAI fine-tuning job id.
+ *   state.jobId           — the bound AOAI fine-tuning job id, for display.
+ *   state.fineTuningJob   — the same id as Loom recorded it (server-owned).
  *   state.baseModel       — the base model the job fine-tunes.
  *   state.fineTunedModel  — the resulting model id once the job succeeds.
  *   state.deploymentName  — the AOAI deployment serving the fine-tuned model.
@@ -15,8 +16,9 @@
  *
  * No mocks — a real Cosmos query bound to the caller's tenant.
  */
-import { itemsContainer, workspacesContainer } from '@/lib/azure/cosmos-client';
-import type { Workspace, WorkspaceItem } from '@/lib/types/workspace';
+import { itemsContainer } from '@/lib/azure/cosmos-client';
+import { ambientAccessOptsFor, resolveWorkspaceAccessByOid } from '@/lib/auth/workspace-access';
+import type { WorkspaceItem } from '@/lib/types/workspace';
 
 export const FINE_TUNING_ITEM_TYPE = 'fine-tuning-job';
 
@@ -31,6 +33,8 @@ export class FineTuningItemNotFoundError extends Error {
 export interface FineTuningItemBinding {
   backend?: string;
   jobId?: string;
+  /** The job Loom recorded; `jobId` can come from a saved item body. */
+  recordedJobId?: string;
   baseModel?: string;
   fineTunedModel?: string;
   deploymentName?: string;
@@ -39,7 +43,7 @@ export interface FineTuningItemBinding {
   item: WorkspaceItem;
 }
 
-/** Load a fine-tuning-job item by id, tenant-scoped via the caller's oid. */
+/** Load a fine-tuning-job item the caller (by oid) can edit, as `loadPipelineItem` does. */
 export async function loadFineTuningItem(itemId: string, tenantId: string): Promise<WorkspaceItem | null> {
   const items = await itemsContainer();
   const { resources } = await items.items
@@ -53,15 +57,8 @@ export async function loadFineTuningItem(itemId: string, tenantId: string): Prom
     .fetchAll();
   const item = resources[0];
   if (!item) return null;
-  const ws = await workspacesContainer();
-  try {
-    const { resource } = await ws.item(item.workspaceId, tenantId).read<Workspace>();
-    if (!resource || resource.tenantId !== tenantId) return null;
-  } catch (e: any) {
-    if (e?.code === 404) return null;
-    throw e;
-  }
-  return item;
+  const access = await resolveWorkspaceAccessByOid(tenantId, item.workspaceId, await ambientAccessOptsFor(tenantId));
+  return access?.canWrite ? item : null;
 }
 
 /** Resolve the binding for a fine-tuning-job item (throws not-found). */
@@ -73,6 +70,7 @@ export async function resolveFineTuningItem(itemId: string, tenantId: string): P
   return {
     backend: str('backend'),
     jobId: str('jobId'),
+    recordedJobId: str('fineTuningJob'),
     baseModel: str('baseModel'),
     fineTunedModel: str('fineTunedModel'),
     deploymentName: str('deploymentName'),
@@ -107,6 +105,8 @@ export async function persistFineTuningItem(
     if (v === '') delete nextState[k];
     else nextState[k] = v;
   }
+  if (patch.jobId === '') delete nextState.fineTuningJob;
+  else if (patch.jobId) nextState.fineTuningJob = patch.jobId;
   if (patch.deployable !== undefined) nextState.deployable = patch.deployable;
   if (patch.safetyEval !== undefined) {
     if (patch.safetyEval === null) delete nextState.safetyEval;

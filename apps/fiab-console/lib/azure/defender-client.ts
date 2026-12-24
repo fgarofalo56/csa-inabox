@@ -23,6 +23,7 @@ import {
 import { AcaManagedIdentityCredential } from '@/lib/azure/aca-managed-identity';
 import { readMonitorConfig, MonitorError, MonitorNotConfiguredError } from './monitor-client';
 import { armBase, armScope } from './cloud-endpoints';
+import { parseArmResourceId } from './arm-scope-segment';
 
 // Sovereign-cloud ARM host + scope (Commercial / GCC-High / IL5).
 const ARM = armBase();
@@ -194,6 +195,11 @@ export interface RemediateResult {
   gate?: boolean;
 }
 
+/** True when `id` is the id of the subscription this deployment runs in. */
+export function isDeploymentSubscription(id: string): boolean {
+  return id.toLowerCase() === `/subscriptions/${readMonitorConfig().subscriptionId}`.toLowerCase();
+}
+
 /**
  * "Fix via Loom" — trigger a REAL Azure Policy remediation task for a
  * policy-backed Defender recommendation. Resolves a policy assignment whose
@@ -214,6 +220,10 @@ export async function remediateRecommendation(input: {
     return { ok: false, gate: true, message: 'This recommendation has no auto-remediation policy. Use the Portal steps or run the PowerShell script.' };
   }
 
+  // Scope the remediation to the affected resource when known, else the sub.
+  const scope = !input.resourceId || isDeploymentSubscription(input.resourceId)
+    ? `/subscriptions/${sub}` : parseArmResourceId(input.resourceId, 'affected resource').id;
+
   // Find a policy assignment in the subscription backing this definition.
   const assignments = await armReq('GET', `/subscriptions/${sub}/providers/Microsoft.Authorization/policyAssignments?api-version=${POLICY_ASSIGN_API}`);
   const want = input.policyDefinitionId.toLowerCase();
@@ -225,8 +235,6 @@ export async function remediateRecommendation(input: {
     return { ok: false, gate: true, message: 'No matching policy assignment found for this recommendation in the subscription. Use the Portal steps or PowerShell.' };
   }
 
-  // Scope the remediation to the affected resource when known, else the sub.
-  const scope = (input.resourceId && input.resourceId.includes('/subscriptions/')) ? input.resourceId : `/subscriptions/${sub}`;
   const remName = `loom-remediate-${Math.abs(hashCode(input.name || want)).toString(36)}-${Date.now().toString(36)}`;
   const url = `${scope}/providers/Microsoft.PolicyInsights/remediations/${remName}?api-version=${POLICY_API}`;
   const result = await armReq('PUT', url, {

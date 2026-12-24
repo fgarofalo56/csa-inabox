@@ -16,7 +16,8 @@
  * loadOwnedItem / updateOwnedItem (route-guards).
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { chatCompletion, CsError, CsNotConfiguredError, type AccountSelector } from '@/lib/azure/foundry-cs-client';
+import { selectorFromBody } from '@/app/api/foundry/_selector';
+import { chatCompletion, resolveAccount, CsError, CsNotConfiguredError, type AccountSelector } from '@/lib/azure/foundry-cs-client';
 import { aoaiChatJson, NoAoaiDeploymentError } from '@/lib/azure/aoai-chat-client';
 import { moderateContent } from '@/lib/azure/foundry-client';
 import {
@@ -86,7 +87,14 @@ export const POST = withWorkspaceOwner(ITEM_TYPE, async (req: NextRequest, { ses
   });
   if (probes.length === 0) return NextResponse.json({ ok: false, error: 'Select at least one harm category to probe.' }, { status: 400 });
   const useContentSafety = body?.useContentSafety !== false;
-  const selector: AccountSelector | undefined = body?.account ? { name: String(body.account), rg: body?.rg ? String(body.rg) : undefined } : undefined;
+  let selector: AccountSelector | undefined;
+  try {
+    selector = selectorFromBody(body);
+    if (selector) await resolveAccount(false, selector);
+  } catch (e: any) {
+    const status = e instanceof CsNotConfiguredError ? 503 : e instanceof CsError ? e.status : 502;
+    return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status });
+  }
 
   const startedAt = new Date().toISOString();
   const t0 = Date.now();

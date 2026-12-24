@@ -42,6 +42,7 @@ const ctx = (id: string) => ({ params: Promise.resolve({ id }) });
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.stubEnv('LOOM_TENANT_ADMIN_OID', TENANT);
   (getSession as any).mockReturnValue({ claims: { oid: TENANT } });
   (resolveFineTuningItem as any).mockResolvedValue({ item: { id: 'i1' } });
   (persistFineTuningItem as any).mockResolvedValue({});

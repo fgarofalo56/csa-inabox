@@ -19,6 +19,8 @@
 
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { armCountedFetch } from '@/lib/azure/arm-counted-fetch';
+import { assertArmRequestUrl } from './arm-request-guard';
+import { apimPolicyPath } from './arm-scope-segment';
 import {
   DefaultAzureCredential,
   ManagedIdentityCredential,
@@ -121,13 +123,14 @@ export async function apimFetch(
   path: string,
   init: RequestInit & { query?: Record<string, string>; apiVersion?: string } = {},
 ): Promise<Response> {
-  const token = await credential.getToken(ARM_SCOPE);
-  if (!token?.token) throw new Error('Failed to acquire ARM token for APIM');
   const sep = path.includes('?') ? '&' : '?';
   const query = init.query
     ? '&' + new URLSearchParams(init.query).toString()
     : '';
   const url = `${apimBase()}${path}${sep}api-version=${init.apiVersion ?? APIM_API}${query}`;
+  assertArmRequestUrl(url); // before a token is acquired
+  const token = await credential.getToken(ARM_SCOPE);
+  if (!token?.token) throw new Error('Failed to acquire ARM token for APIM');
   const { query: _q, apiVersion: _v, ...rest } = init;
   return armCountedFetch(url, {
     ...rest,
@@ -775,22 +778,11 @@ export async function deleteProduct(id: string): Promise<void> {
 // ---------------- Policies ----------------
 
 /**
- * Scope is either:
- *   'service'             — global policy
- *   'apis/{apiId}'        — API-level policy
- *   'products/{productId}'— product-level policy
- *
- * APIM URL convention:
- *   /policies/policy      — global
- *   /apis/{id}/policies/policy
- *   /products/{id}/policies/policy
+ * `service` (global), `apis/{apiId}`, `products/{productId}` or
+ * `apis/{apiId}/operations/{operationId}`. Any other value is refused by
+ * {@link apimPolicyPath}, which maps it to `…/policies/policy`.
  */
 export type PolicyScope = string;
-
-function policyPath(scope: PolicyScope): string {
-  if (scope === 'service' || scope === '') return `/policies/policy`;
-  return `/${scope}/policies/policy`;
-}
 
 export async function getPolicy(
   scope: PolicyScope,
@@ -800,7 +792,7 @@ export async function getPolicy(
   // though the PUT (which sends format=xml/raw value) persisted the policy — the
   // editor showed blank over an existing policy. ARM's `rawxml` representation
   // returns the same literal XML body the PUT stored.
-  const res = await apimFetch(policyPath(scope), {
+  const res = await apimFetch(apimPolicyPath(scope), {
     query: { format: 'rawxml' },
   });
   const j = await readJson<any>(res);
@@ -818,7 +810,7 @@ export async function upsertPolicy(
   // PUT the literal policy XML as rawxml so the GET (format=rawxml) round-trips
   // the exact same body (audit B8). `value` is unescaped XML, which is precisely
   // what the rawxml format expects.
-  const res = await apimFetch(policyPath(scope), {
+  const res = await apimFetch(apimPolicyPath(scope), {
     method: 'PUT',
     body: JSON.stringify({
       properties: { format: 'rawxml', value },

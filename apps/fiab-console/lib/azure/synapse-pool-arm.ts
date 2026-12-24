@@ -10,6 +10,7 @@ import { armBase, armScope } from './cloud-endpoints';
 import { armCountedFetch } from './arm-counted-fetch';
 import { assertEstateAllowsWake } from '@/lib/estate/estate-wake-guard';
 import { discoverResourceCoordsByName } from './resource-graph-coords';
+import { armScopeSegment } from './arm-scope-segment';
 
 const ARM_SCOPE = armScope();
 const ARM_API = '2021-06-01';
@@ -230,12 +231,12 @@ function restorePointsUrlFor(coords: WorkspaceCoords): string {
 function restorePointUrlFor(coords: WorkspaceCoords, name: string): string {
   const ws = required('LOOM_SYNAPSE_WORKSPACE');
   const pool = required('LOOM_SYNAPSE_DEDICATED_POOL');
-  return `${armBase()}/subscriptions/${coords.sub}/resourceGroups/${coords.rg}/providers/Microsoft.Synapse/workspaces/${ws}/sqlPools/${pool}/restorePoints/${encodeURIComponent(name)}?api-version=${ARM_API}`;
+  return `${armBase()}/subscriptions/${coords.sub}/resourceGroups/${coords.rg}/providers/Microsoft.Synapse/workspaces/${ws}/sqlPools/${pool}/restorePoints/${armScopeSegment(name, 'restore point name')}?api-version=${ARM_API}`;
 }
 
 function newPoolUrlFor(coords: WorkspaceCoords, newPoolName: string): string {
   const ws = required('LOOM_SYNAPSE_WORKSPACE');
-  return `${armBase()}/subscriptions/${coords.sub}/resourceGroups/${coords.rg}/providers/Microsoft.Synapse/workspaces/${ws}/sqlPools/${encodeURIComponent(newPoolName)}?api-version=${ARM_API}`;
+  return `${armBase()}/subscriptions/${coords.sub}/resourceGroups/${coords.rg}/providers/Microsoft.Synapse/workspaces/${ws}/sqlPools/${armScopeSegment(newPoolName, 'SQL pool name')}?api-version=${ARM_API}`;
 }
 
 export interface RestorePoint {
@@ -276,6 +277,7 @@ export async function createRestorePoint(label: string): Promise<void> {
 
 /** Delete a user-defined restore point by its name. */
 export async function deleteRestorePoint(name: string): Promise<void> {
+  armScopeSegment(name, 'restore point name'); // before the coordinate lookup
   const coords = await resolvedCoordsOrConfigured();
   const res = await armFetch(restorePointUrlFor(coords, name), { method: 'DELETE' });
   if (!res.ok && res.status !== 202 && res.status !== 204) {
@@ -291,6 +293,7 @@ export async function deleteRestorePoint(name: string): Promise<void> {
  * Returns the ARM resource id of the new pool (long-running provision).
  */
 export async function restoreToNewPool(targetPoolName: string, restorePointInTime: string): Promise<{ newPoolId: string }> {
+  armScopeSegment(targetPoolName, 'SQL pool name');
   const coords = await resolvedCoordsOrConfigured();
   // Read the source pool for its location, SKU, and resource id (restore source).
   const srcRes = await fetchPool();

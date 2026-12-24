@@ -38,6 +38,7 @@ import {
   sendActionGroupTestNotification,
   MonitorNotConfiguredError,
   MonitorError,
+  assertDeploymentActionGroup,
 } from '@/lib/azure/monitor-client';
 import { resolveLogicAppCallback, type TriggerChoice } from '@/lib/azure/logic-app-trigger';
 import { callerArmToken, userArmGateBody } from '@/lib/azure/caller-arm-token';
@@ -161,6 +162,7 @@ export const PUT = withSession<{ id: string }>(async (req: NextRequest, { sessio
 
   const name = String(body?.name || '').trim();
   if (!name) return apiError('an action-group name is required', 400);
+  try { assertDeploymentActionGroup(name); } catch (e: any) { return monitorGate(e) || apiError(e?.message || String(e), 400); }
   const shortName = (String(body?.shortName || name).replace(/[^A-Za-z0-9]/g, '') || 'loom').slice(0, 12);
 
   const emails: string[] = Array.isArray(body?.emails)

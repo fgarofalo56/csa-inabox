@@ -94,6 +94,8 @@ export interface ScheduleDoc {
   enabled: boolean;
   notify: ScheduleNotify;
   createdBy?: string;
+  /** Who last saved the job, when edited. A timed run needs this person's run right. */
+  savedBy?: string;
   createdAt: string;
   updatedAt: string;
   /** Denormalized last-run summary for fast list rendering. */

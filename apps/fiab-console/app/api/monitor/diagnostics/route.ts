@@ -16,7 +16,9 @@
  * Real ARM REST only — no mocks (see .claude/rules/no-vaporware.md).
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { withSession, withTenantAdmin } from '@/lib/api/route-toolkit';
+import { denyUnlessDeploymentResource } from '@/lib/api/deployment-resource';
+import { ArmScopeSegmentError } from '@/lib/azure/arm-scope-segment';
 import { buildScopedCacheKey, getOrComputeCached } from '@/lib/azure/query-result-cache';
 import {
   getDiagnosticsCoverage, enableDiagnostics, logAnalyticsResourceId,
@@ -30,13 +32,11 @@ function gateOrError(e: unknown) {
   if (e instanceof MonitorNotConfiguredError) {
     return NextResponse.json({ ok: false, gate: { missing: e.missing, message: e.message } });
   }
-  const status = e instanceof MonitorError ? e.status : 500;
+  const status = e instanceof MonitorError || e instanceof ArmScopeSegmentError ? e.status : 500;
   return NextResponse.json({ ok: false, error: (e as Error).message }, { status });
 }
 
-export async function GET(req?: NextRequest) {
-  const s = getSession();
-  if (!s) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(async (req: NextRequest) => {
   try {
     // Cached 5 min + SWR: coverage enumerates diagnostic settings across the
     // estate (per-resource ARM reads) — cache one crawl for all users.
@@ -57,11 +57,9 @@ export async function GET(req?: NextRequest) {
     };
     return NextResponse.json({ ok: true, data: { law: logAnalyticsResourceId(), items, summary } });
   } catch (e) { return gateOrError(e); }
-}
+});
 
-export async function POST(req: NextRequest) {
-  const s = getSession();
-  if (!s) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withTenantAdmin(async (req: NextRequest) => {
 
   let body: any = {};
   try { body = await req.json(); } catch { /* empty */ }
@@ -102,7 +100,9 @@ export async function POST(req: NextRequest) {
     if (!resourceId) {
       return NextResponse.json({ ok: false, error: 'resourceId or all:true required' }, { status: 400 });
     }
+    const foreign = await denyUnlessDeploymentResource(resourceId);
+    if (foreign) return foreign;
     const r = await enableDiagnostics(resourceId);
     return NextResponse.json({ ok: true, data: { resourceId, ...r } });
   } catch (e) { return gateOrError(e); }
-}
+}, { reason: 'Changing diagnostic settings is restricted to tenant admins.' });

@@ -16,6 +16,7 @@
 
 import { LoomToolRegistry, type AoaiTarget } from './copilot-orchestrator';
 import * as tools from '../copilot/pipeline-tools';
+import { managedEndpointRefusal } from '@/lib/copilot/shared-service-tool-access';
 import type { PipelineBackend } from '../copilot/pipeline-tools';
 import * as adf from './adf-client';
 import * as synapseDev from './synapse-dev-client';
@@ -254,8 +255,8 @@ export function buildPipelineRegistry(
       required: ['objectType', 'name'],
       additionalProperties: false,
     },
-    handler: async (args) =>
-      tools.handlePipelineRemoveFactoryObject({
+    handler: async (args, ctx) =>
+      managedEndpointRefusal(ctx, args.objectType) ?? tools.handlePipelineRemoveFactoryObject({
         objectType: args.objectType,
         name: args.name,
         backend,

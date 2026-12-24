@@ -5,14 +5,16 @@
  *          the caller's tenant (tenant-scoped by tenantScopeId). When Cosmos is
  *          unconfigured, { ok:true, configured:false, gate } so the page renders
  *          an honest MessageBar instead of erroring.
- *   POST → create a schedule (validated). { ok, schedule }.
+ *   POST → create a schedule (validated). { ok, schedule }. A pipeline job
+ *          needs the caller's right to run that pipeline.
  *
  * Tenant isolation: schedules are partitioned by the caller's Entra tenant id.
  * A read/write never crosses tenants. Real Cosmos data plane — no mocks.
  */
 import { NextRequest } from 'next/server';
-import { getSession, tenantScopeId } from '@/lib/auth/session';
-import { apiOk, apiError, apiUnauthorized, apiServerError } from '@/lib/api/respond';
+import { tenantScopeId } from '@/lib/auth/session';
+import { withSession } from '@/lib/api/route-toolkit';
+import { apiOk, apiError, apiServerError } from '@/lib/api/respond';
 import {
   listSchedules,
   upsertSchedule,
@@ -22,14 +24,12 @@ import {
   type ScheduleDoc,
 } from '@/lib/azure/scheduler-store';
 import { validateScheduleInput } from '@/lib/scheduler/schedule-input';
+import { scheduleSaveRefusal } from '@/lib/scheduler/schedule-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function GET() {
-  const session = getSession();
-  if (!session) return apiUnauthorized();
-
+export const GET = withSession(async (_req, { session }) => {
   const gate = schedulerConfigGate();
   if (gate) return apiOk({ configured: false, gate, schedules: [], jobKinds: JOB_KINDS });
 
@@ -40,12 +40,9 @@ export async function GET() {
   } catch (e) {
     return apiServerError(e, 'failed to list schedules');
   }
-}
+});
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) return apiUnauthorized();
-
+export const POST = withSession(async (req: NextRequest, { session }) => {
   const gate = schedulerConfigGate();
   if (gate) return apiError(`Scheduler store not configured: ${gate.missing}`, 503, { gate });
 
@@ -54,6 +51,8 @@ export async function POST(req: NextRequest) {
   if ('errors' in parsed) return apiError(parsed.errors.join('; '), 400, { errors: parsed.errors });
 
   try {
+    const refused = await scheduleSaveRefusal(session, parsed.value);
+    if (refused) return refused;
     const tenantId = tenantScopeId(session);
     const now = new Date().toISOString();
     const doc: ScheduleDoc = {
@@ -77,4 +76,4 @@ export async function POST(req: NextRequest) {
   } catch (e) {
     return apiServerError(e, 'failed to create schedule');
   }
-}
+});

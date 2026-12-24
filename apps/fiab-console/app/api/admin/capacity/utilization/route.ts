@@ -33,6 +33,8 @@ import {
 import { canAccessDlzPanes, TENANT_ADMIN_TIER_REMEDIATION, TENANT_ADMIN_BOOTSTRAP_ENV } from '@/lib/auth/domain-role';
 import { loadTenantDomains } from '@/lib/auth/load-domains';
 import { withSession } from '@/lib/api/route-toolkit';
+import { denyUnlessDeploymentResource } from '@/lib/api/deployment-resource';
+import { ArmScopeSegmentError } from '@/lib/azure/arm-scope-segment';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -77,6 +79,8 @@ export const POST = withSession(async (req: NextRequest, { session: s }) => {
   const wanted = allMetrics ? catalog : [catalog[0]];
 
   try {
+    const foreign = await denyUnlessDeploymentResource(resourceId);
+    if (foreign) return foreign;
     // Group requested metrics by aggregation (Azure Monitor takes one aggregation
     // per call), so a mixed catalog still returns each metric on its native agg.
     const byAgg = new Map<string, { metric: string; aggregation: string; label: string }[]>();
@@ -128,7 +132,7 @@ export const POST = withSession(async (req: NextRequest, { session: s }) => {
         },
       });
     }
-    const status = e instanceof MonitorError ? e.status : 500;
+    const status = e instanceof MonitorError || e instanceof ArmScopeSegmentError ? e.status : 500;
     return NextResponse.json({ ok: false, error: (e as Error).message }, { status });
   }
 });

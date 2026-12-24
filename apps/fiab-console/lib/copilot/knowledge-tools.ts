@@ -49,8 +49,7 @@ import type { LoomToolRegistry, ToolContext } from '../azure/copilot-orchestrato
 import { isLoomInternalIndex, LOOM_INTERNAL_INDEX_REFUSAL } from '../azure/loom-internal-indexes';
 import { knowledgeBaseReachesInternalIndex } from '../azure/search-internal-reach';
 import { checkKnowledgeBase } from '../azure/search-index-gate';
-import { getSession, type SessionPayload } from '../auth/session';
-import { requireTenantAdmin } from '../auth/feature-gate';
+import { askerIsTenantAdmin } from './shared-service-tool-access';
 import {
   listKnowledgeBases,
   retrieveKnowledge,
@@ -58,20 +57,6 @@ import {
   isSearchConfigured,
 } from '../azure/aisearch-knowledge';
 import { cosmosVcoreGate, CosmosVcoreDriverError } from '../azure/cosmos-vcore-vector-client';
-
-/**
- * The request session when it is this user's (it carries the group claims);
- * otherwise only the oid the tool context names.
- */
-function askerIsTenantAdmin(ctx: ToolContext | undefined): boolean {
-  if (!ctx?.userOid) return false;
-  let session: SessionPayload | null = null;
-  try { session = getSession(); } catch { /* no request scope */ }
-  const asker = session?.claims.oid === ctx.userOid
-    ? session
-    : ({ claims: { oid: ctx.userOid }, exp: 0 } as unknown as SessionPayload);
-  return requireTenantAdmin(asker) === null;
-}
 
 const KNOWLEDGE_ADMIN_ONLY = 'Azure AI Search knowledge bases are restricted to tenant admins.';
 

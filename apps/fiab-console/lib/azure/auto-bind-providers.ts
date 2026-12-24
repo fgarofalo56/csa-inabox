@@ -102,6 +102,9 @@ import {
   sharedKqlReceipt,
   workspaceDatabaseName,
 } from './kql-workspace-db';
+import {
+  ADF_FACTORY_BINDING_KEY, FACTORY_NOT_CONNECTED, factoryKey, isConnectedFactory, isDeploymentFactory,
+} from './adf-factory-context';
 import { DEFAULT_PIPELINE_RUNTIME } from '@/lib/components/pipeline/types';
 import type { AutoBindContext, AutoBindPreflight, AutoBindProvider } from './auto-bind';
 
@@ -178,6 +181,9 @@ export const adfPipelineAutoBind: AutoBindProvider = {
    *
    *   1. A factory the item is ALREADY pinned to (`state.factory*`) — a
    *      previously bound item keeps its factory across renames and redeploys.
+   *      It must be the deployment's factory, the one the server recorded on
+   *      the item, or the one discovery (step 3) returns; otherwise this is
+   *      `unavailable` until a tenant admin connects the item to it.
    *   2. The env-pinned default (`LOOM_ADF_NAME` + sub + rg) when configured.
    *   3. DISCOVERY — the first factory Resource Graph can see for this
    *      identity. Bicep deploys one; this finds it when the env plumbing is
@@ -191,12 +197,16 @@ export const adfPipelineAutoBind: AutoBindProvider = {
     const pinnedName = stateString(ctx, 'factory');
     const pinnedSub = stateString(ctx, 'factorySubscriptionId');
     const pinnedRg = stateString(ctx, 'factoryResourceGroup');
-    if (pinnedName && pinnedSub && pinnedRg) {
+    const pinned = { factoryName: pinnedName, subscriptionId: pinnedSub, resourceGroup: pinnedRg };
+    const notConnected: AutoBindPreflight = { ok: false, kind: 'unavailable', reason: FACTORY_NOT_CONNECTED };
+    const connected = isConnectedFactory(pinned, ctx.state);
+    if (connected && pinnedName && pinnedSub && pinnedRg) {
       return { ok: true, coords: { factoryName: pinnedName, subscriptionId: pinnedSub, resourceGroup: pinnedRg } };
     }
 
     const { adfConfigGate, resolveFactoryCoords } = await import('./adf-client');
     if (!adfConfigGate()) {
+      if (!connected) return notConnected;
       const c = resolveFactoryCoords();
       return {
         ok: true,
@@ -207,10 +217,8 @@ export const adfPipelineAutoBind: AutoBindProvider = {
     const { discoverFirstResourceOfType } = await import('./resource-graph-coords');
     const found = await discoverFirstResourceOfType({ resourceType: 'Microsoft.DataFactory/factories' });
     if (found) {
-      return {
-        ok: true,
-        coords: { factoryName: found.name, subscriptionId: found.subscriptionId, resourceGroup: found.resourceGroup },
-      };
+      const coords = { factoryName: found.name, subscriptionId: found.subscriptionId, resourceGroup: found.resourceGroup };
+      return connected || factoryKey(pinned) === factoryKey(coords) ? { ok: true, coords } : notConnected;
     }
     return {
       ok: false,
@@ -304,6 +312,8 @@ export const adfPipelineAutoBind: AutoBindProvider = {
     factory: coords.factoryName,
     factorySubscriptionId: coords.subscriptionId,
     factoryResourceGroup: coords.resourceGroup,
+    // A discovered factory is not the env-pinned one, so the server records it.
+    ...(isDeploymentFactory(coords) ? {} : { [ADF_FACTORY_BINDING_KEY]: factoryKey(coords) }),
   }),
 
   /** Adopt a pre-existing hand-bound / installer-provisioned pipeline. */

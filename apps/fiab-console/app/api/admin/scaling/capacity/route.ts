@@ -11,8 +11,10 @@
  * sees the precise remediation.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
-import { denyIfNoDlzAccess } from '@/lib/auth/dlz-gate';
+import { withDlzAccess } from '@/lib/api/route-toolkit';
+import { denyUnlessDeploymentResource } from '@/lib/api/deployment-resource';
+import { requireTenantAdmin } from '@/lib/auth/feature-gate';
+import { readMonitorConfig } from '@/lib/azure/monitor-client';
 import {
   listFabricCapacities,
   updateCapacitySku,
@@ -23,11 +25,7 @@ import {
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function GET(_req: NextRequest) {
-  const s = getSession();
-  if (!s) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const denied = await denyIfNoDlzAccess(s, 'scaling');
-  if (denied) return denied;
+export const GET = withDlzAccess('scaling', async () => {
   // Azure-native DEFAULT (no-fabric-dependency.md): the workspace-settings
   // Capacity dropdown and this Scale-by-SKU surface must NOT hard-call Fabric
   // nor surface an "enable Service principals can use Fabric APIs" error. Only
@@ -44,13 +42,9 @@ export async function GET(_req: NextRequest) {
       { status: e?.status === 401 || e?.status === 403 ? e.status : 502 },
     );
   }
-}
+});
 
-export async function POST(req: NextRequest) {
-  const s = getSession();
-  if (!s) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const denied = await denyIfNoDlzAccess(s, 'scaling');
-  if (denied) return denied;
+export const POST = withDlzAccess('scaling', async (req: NextRequest, { session }) => {
   const body = await req.json().catch(() => ({})) as { resourceId?: string; sku?: string };
   if (!body?.resourceId) {
     return NextResponse.json({ ok: false, error: 'resourceId required (ARM id of the capacity)' }, { status: 400 });
@@ -59,6 +53,16 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: false, error: 'sku required (e.g. F8, F64, P1)' }, { status: 400 });
   }
   try {
+    const foreign = await denyUnlessDeploymentResource(body.resourceId);
+    if (foreign?.status === 403 && !requireTenantAdmin(session)) {
+      const groups = readMonitorConfig().resourceGroups.join(', ');
+      return NextResponse.json({
+        ok: false,
+        code: 'not_deployment_resource',
+        error: `Loom resizes only capacities in its own resource groups (${groups}). This one is in ${body.resourceId.split('/')[4]}. Resize it in the Azure portal.`,
+      }, { status: 403 });
+    }
+    if (foreign) return foreign;
     const result = await updateCapacitySku(body.resourceId, body.sku);
     return NextResponse.json({ ok: true, ...result });
   } catch (e: any) {
@@ -67,4 +71,4 @@ export async function POST(req: NextRequest) {
       { status: e?.status || 502 },
     );
   }
-}
+});

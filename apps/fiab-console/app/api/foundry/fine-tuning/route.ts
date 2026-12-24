@@ -11,7 +11,7 @@
  * Ref: https://learn.microsoft.com/azure/ai-foundry/openai/how-to/fine-tuning
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { withSession, withTenantAdmin } from '@/lib/api/route-toolkit';
 import {
   listFineTuningJobs,
   listFineTuningFiles,
@@ -33,9 +33,7 @@ function fail(e: any) {
   return NextResponse.json({ ok: false, error: e?.message || String(e), hint, body: e?.body, notDeployed: status === 404 }, { status });
 }
 
-export async function GET(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(async (req: NextRequest) => {
   try {
     if (req.nextUrl.searchParams.get('files')) {
       const { account, files } = await listFineTuningFiles(selectorFromQuery(req));
@@ -46,11 +44,9 @@ export async function GET(req: NextRequest) {
   } catch (e: any) {
     return fail(e);
   }
-}
+});
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withTenantAdmin(async (req: NextRequest) => {
   try {
     const body = await req.json();
     const model = String(body?.model || '').trim();
@@ -70,4 +66,4 @@ export async function POST(req: NextRequest) {
   } catch (e: any) {
     return fail(e);
   }
-}
+}, { reason: 'Changing fine-tuning jobs and files on the shared account is restricted to tenant admins.' });

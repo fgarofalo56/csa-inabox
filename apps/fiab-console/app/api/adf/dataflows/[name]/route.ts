@@ -25,7 +25,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { apiHonestGateError } from '@/lib/api/gate-envelope';
-import { withSession } from '@/lib/api/route-toolkit';
+import { withAdfAccess } from '@/lib/api/adf-access';
 import {
   adfConfigGate, getDataFlow, upsertDataFlow, deleteDataFlow,
   type AdfDataFlow,
@@ -48,7 +48,7 @@ function gate() {
   return null;
 }
 
-export const GET = withSession<{ name: string }>(async (_req, { params }) => {
+export const GET = withAdfAccess<{ name: string }>('read', async (_req, { params }) => {
   const g = gate(); if (g) return g;
   const { name } = params;
   if (!name || !NAME_RE.test(name)) return NextResponse.json({ ok: false, error: 'invalid data flow name' }, { status: 400 });
@@ -60,7 +60,7 @@ export const GET = withSession<{ name: string }>(async (_req, { params }) => {
   }
 });
 
-export const PUT = withSession<{ name: string }>(async (req, { params }) => {
+export const PUT = withAdfAccess<{ name: string }>('write', async (req, { params }) => {
   const g = gate(); if (g) return g;
   const { name } = params;
   if (!name || !NAME_RE.test(name)) return NextResponse.json({ ok: false, error: 'invalid data flow name' }, { status: 400 });
@@ -87,7 +87,7 @@ export const PUT = withSession<{ name: string }>(async (req, { params }) => {
   }
 });
 
-export const DELETE = withSession<{ name: string }>(async (_req, { params }) => {
+export const DELETE = withAdfAccess<{ name: string }>('write', async (_req, { params }) => {
   const g = gate(); if (g) return g;
   const { name } = params;
   if (!name || !NAME_RE.test(name)) return NextResponse.json({ ok: false, error: 'invalid data flow name' }, { status: 400 });

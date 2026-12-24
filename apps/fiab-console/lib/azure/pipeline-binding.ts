@@ -24,7 +24,10 @@
 
 import { itemsContainer } from '@/lib/azure/cosmos-client';
 import { resolveWorkspaceAccessByOid, ambientAccessOptsFor } from '@/lib/auth/workspace-access';
-import { resolveFactoryOverride, type FactoryOverride } from '@/lib/azure/adf-factory-context';
+import {
+  ADF_FACTORY_BINDING_KEY, FACTORY_NOT_CONNECTED, factoryKey, isConnectedFactory, isDeploymentFactory,
+  resolveFactoryOverride, type FactoryOverride,
+} from '@/lib/azure/adf-factory-context';
 // The ADF/Synapse WIRE translator. Imported rather than duplicated so the
 // publish path and the install path cannot disagree about the shape (#3700).
 // `_seed-dev-pipeline` imports only `cloud-endpoints`, so this adds no cycle.
@@ -69,6 +72,15 @@ export class UnboundPipelineError extends Error {
         `Pick or create a pipeline in the editor to bind it.`,
     );
     this.name = 'UnboundPipelineError';
+  }
+}
+
+/** The item names a factory that is neither the deployment's nor recorded by the server. */
+export class FactoryNotConnectedError extends Error {
+  readonly code = 'factory_not_connected';
+  constructor() {
+    super(FACTORY_NOT_CONNECTED);
+    this.name = 'FactoryNotConnectedError';
   }
 }
 
@@ -173,8 +185,10 @@ function readBindingFromState(item: WorkspaceItem): {
  * Throws:
  *   - ItemNotFoundError      when the item doesn't exist in the tenant
  *   - UnboundPipelineError   when the item exists but has no state.pipelineName
+ *   - FactoryNotConnectedError when an ADF caller's item names another factory
+ *                              that no tenant admin connected it to
  *
- * Callers map those to 404 / 412 respectively.
+ * Callers map those to 404 / 412 / 403 respectively.
  *
  * `opts.allowReadRoles` is for a STRICTLY read-only caller (e.g. rendering the
  * editor's bind picker). It is deliberately NOT the default: `resolveBinding`
@@ -194,7 +208,13 @@ export async function resolveBinding(
   if (!item) throw new ItemNotFoundError(primaryType, itemId);
   const { pipelineName, factory, factorySubscriptionId, factoryResourceGroup, workspace } = readBindingFromState(item);
   if (!pipelineName) throw new UnboundPipelineError(item.itemType || primaryType, itemId);
-  return { pipelineName, factory, factorySubscriptionId, factoryResourceGroup, workspace, item };
+  const binding = { pipelineName, factory, factorySubscriptionId, factoryResourceGroup, workspace, item };
+  // `state.factory*` is item state, so it is a claim until the server recorded it.
+  if (
+    (Array.isArray(itemType) ? itemType : [itemType]).includes('adf-pipeline')
+    && !isConnectedFactory(bindingFactoryOverride(binding), item.state)
+  ) throw new FactoryNotConnectedError();
+  return binding;
 }
 
 /**
@@ -204,6 +224,9 @@ export async function resolveBinding(
  * WRITE — intentionally uses `loadPipelineItem`'s write-scoped default (no
  * `allowReadRoles`): a shared read-only Viewer must never be able to re-bind an
  * item, even though #2942 loosened the READ path for admins/members.
+ *
+ * `opts.connectFactory` records a factory other than the deployment's as this
+ * item's. Pass it only after a tenant-admin check.
  */
 export async function persistBinding(
   itemId: string,
@@ -216,6 +239,7 @@ export async function persistBinding(
     factoryResourceGroup?: string;
     workspace?: string;
   },
+  opts: { connectFactory?: boolean } = {},
 ): Promise<WorkspaceItem> {
   const item = await loadPipelineItem(itemId, itemType, tenantId);
   const primaryType = Array.isArray(itemType) ? itemType[0] : itemType;
@@ -245,6 +269,13 @@ export async function persistBinding(
     else delete nextState.factoryResourceGroup;
   }
   if (binding.workspace) nextState.workspace = binding.workspace.trim();
+  if (opts.connectFactory) {
+    const coords = {
+      subscriptionId: binding.factorySubscriptionId, resourceGroup: binding.factoryResourceGroup, factoryName: binding.factory,
+    };
+    if (isDeploymentFactory(coords)) delete nextState[ADF_FACTORY_BINDING_KEY];
+    else nextState[ADF_FACTORY_BINDING_KEY] = factoryKey(coords);
+  }
   const next: WorkspaceItem = {
     ...item,
     state: nextState,
@@ -593,6 +624,9 @@ export function bindingErrorResponse(e: unknown): {
 } {
   if (e instanceof UnboundPipelineError) {
     return { status: 412, body: { ok: false, code: 'unbound', error: e.message, itemType: e.itemType, itemId: e.itemId } };
+  }
+  if (e instanceof FactoryNotConnectedError) {
+    return { status: 403, body: { ok: false, code: e.code, error: e.message } };
   }
   if (e instanceof ItemNotFoundError) {
     return { status: 404, body: { ok: false, code: 'not_found', error: e.message, itemType: e.itemType, itemId: e.itemId } };

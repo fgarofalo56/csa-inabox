@@ -98,6 +98,50 @@ export function withFactoryOverride<T>(override: FactoryOverride | undefined, fn
   return store.run(override, fn);
 }
 
+/**
+ * The item-state key that records which other factory a tenant admin connected
+ * the item to, as {@link factoryKey}. Server-owned: request bodies cannot set it
+ * (`SERVER_DERIVED_SCOPE_KEYS`) and a new item never starts with it.
+ */
+export const ADF_FACTORY_BINDING_KEY = 'adfFactoryBinding';
+
+/** What to tell a caller whose item names a factory nobody connected it to. */
+export const FACTORY_NOT_CONNECTED =
+  'This item names a Data Factory other than the one this deployment uses. A tenant admin must '
+  + 'connect the item to that factory once: open the item, select the factory and bind it.';
+
+/** The same rule for a mounted factory. */
+export const FACTORY_NOT_CONNECTED_MOUNT =
+  'This item points to a Data Factory other than the one this deployment uses, and no tenant admin has '
+  + 'mounted it. Ask a tenant admin to mount the factory in this workspace.';
+
+const env = (...names: string[]): string => names.map((n) => (process.env[n] || '').trim()).find(Boolean) || '';
+
+/** `sub/rg/name` in lower case, with absent coordinates taken from the deployment; '' when still incomplete. */
+export function factoryKey(o?: FactoryCoordsInput | null): string {
+  const parts = [
+    (o?.subscriptionId || '').trim() || env('LOOM_ADF_SUB', 'LOOM_SUBSCRIPTION_ID'),
+    (o?.resourceGroup || '').trim() || env('LOOM_ADF_RG', 'LOOM_DLZ_RG'),
+    (o?.factoryName || '').trim() || env('LOOM_ADF_NAME', 'LOOM_ADF_FACTORY'),
+  ];
+  return parts.every(Boolean) ? parts.join('/').toLowerCase() : '';
+}
+
+/** True when nothing is selected, or the selection is the deployment's own factory. */
+export function isDeploymentFactory(o?: FactoryCoordsInput | null): boolean {
+  if (!resolveFactoryOverride(o)) return true;
+  const key = factoryKey(o);
+  return key !== '' && key === factoryKey();
+}
+
+/** True when `o` is the deployment's factory, or the one recorded on the item by the server. */
+export function isConnectedFactory(o: FactoryCoordsInput | null | undefined, state: unknown): boolean {
+  if (isDeploymentFactory(o)) return true;
+  const recorded = (state as Record<string, unknown> | null | undefined)?.[ADF_FACTORY_BINDING_KEY];
+  const key = factoryKey(o);
+  return key !== '' && recorded === key;
+}
+
 /** Convenience: derive the override from a request and run `fn` inside it. */
 export function withFactoryFromRequest<T>(
   req: { nextUrl: { searchParams: URLSearchParams } },

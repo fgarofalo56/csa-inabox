@@ -22,12 +22,14 @@
  * reason (e.g. 403 AuthorizationFailed) rather than a generic failure.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { withSession } from '@/lib/api/route-toolkit';
+import { requireTenantAdmin } from '@/lib/auth/feature-gate';
 import { enforceRateLimit } from '@/lib/azure/rate-limiter';
 import {
   ensureEventHub,
   ensureConsumerGroup,
   ensureNamespace,
+  readEventHubsConfig,
   EventHubsArmError,
   type EventHubsConfig,
 } from '@/lib/azure/eventhubs-client';
@@ -55,9 +57,28 @@ function readScope(body: any): EventHubsConfig | null {
   return { subscriptionId, resourceGroup, namespace };
 }
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+/**
+ * True for an event hub or consumer group in the deployment's own Event Hubs
+ * namespace, or a consumer group on an IoT hub in its own resource group.
+ * Anything else, and creating a namespace, is a tenant-admin action.
+ */
+function isDeploymentTarget(kind: string, body: any): boolean {
+  const same = (a: unknown, b: string | undefined) => String(a || '').trim().toLowerCase() === (b || '').trim().toLowerCase();
+  if (kind === 'eventhub' || kind === 'consumerGroup') {
+    if (!readScope(body)) return true; // the handler answers 400
+    let own: EventHubsConfig;
+    try { own = readEventHubsConfig(); } catch { return false; }
+    return same(body.subscriptionId, own.subscriptionId) && same(body.resourceGroup, own.resourceGroup) && same(body.namespace, own.namespace);
+  }
+  if (kind === 'iotConsumerGroup') {
+    const env = process.env;
+    return (!body.subscriptionId || same(body.subscriptionId, env.LOOM_IOTHUB_SUB || env.LOOM_SUBSCRIPTION_ID))
+      && (!body.resourceGroup || same(body.resourceGroup, env.LOOM_IOTHUB_RG || env.LOOM_DLZ_RG));
+  }
+  return false;
+}
+
+export const POST = withSession(async (req: NextRequest, { session }) => {
   const limited = await enforceRateLimit(session, 'provision');
   if (limited) return limited;
 
@@ -71,6 +92,12 @@ export async function POST(req: NextRequest) {
   }
 
   const kind = String(body.kind || '').trim();
+  if (!isDeploymentTarget(kind, body)) {
+    const denied = requireTenantAdmin(session, {
+      reason: 'Creating a namespace, or adding to one this deployment does not own, is restricted to tenant admins.',
+    });
+    if (denied) return denied;
+  }
 
   try {
     if (kind === 'namespace') {
@@ -121,4 +148,4 @@ export async function POST(req: NextRequest) {
   } catch (e) {
     return passThrough(e);
   }
-}
+});

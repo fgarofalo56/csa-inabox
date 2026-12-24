@@ -21,7 +21,7 @@ import {
   type ConnectionCategory,
   type ConnectionAuthMode,
 } from '@/lib/azure/foundry-connections-client';
-import { withSession } from '@/lib/api/route-toolkit';
+import { withSession, withTenantAdmin } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -55,7 +55,9 @@ export const GET = withSession(async (req: Request) => {
   }
 });
 
-export const POST = withSession(async (req: Request) => {
+const CONNECTION_ADMIN = { reason: 'Changing connections on the shared AI Foundry hub is restricted to tenant admins.' };
+
+export const POST = withTenantAdmin(async (req: Request) => {
   let payload: any;
   try {
     payload = await req.json();
@@ -91,9 +93,9 @@ export const POST = withSession(async (req: Request) => {
     const status = e instanceof FoundryError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e), body: e?.body }, { status });
   }
-});
+}, CONNECTION_ADMIN);
 
-export const PATCH = withSession(async (req: Request) => {
+export const PATCH = withTenantAdmin(async (req: Request) => {
   let payload: any;
   try {
     payload = await req.json();
@@ -129,9 +131,9 @@ export const PATCH = withSession(async (req: Request) => {
     const status = e instanceof FoundryError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e), body: e?.body }, { status });
   }
-});
+}, CONNECTION_ADMIN);
 
-export const DELETE = withSession(async (req: Request) => {
+export const DELETE = withTenantAdmin(async (req: Request) => {
   const name = new URL(req.url).searchParams.get('name')?.trim();
   if (!name) return NextResponse.json({ ok: false, error: 'name query param is required' }, { status: 400 });
   try {
@@ -141,4 +143,4 @@ export const DELETE = withSession(async (req: Request) => {
     const status = e instanceof FoundryError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e), body: e?.body }, { status });
   }
-});
+}, CONNECTION_ADMIN);

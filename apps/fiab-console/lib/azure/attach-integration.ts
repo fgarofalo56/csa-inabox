@@ -34,6 +34,7 @@ import type {
 } from './attached-services-store';
 import type { ConnectionType } from './connections-store';
 import { trimEdges } from '@/lib/util/trim';
+import { armCountedFetch } from './arm-counted-fetch';
 
 /** Diagnostic-settings profile name — stable so bicep + console reference one. */
 const DIAG_SETTING_NAME = 'loom-attached';
@@ -70,7 +71,7 @@ export interface AttachIntegrationInput {
   location?: string;
   /** Console UAMI principal id (resolved by the caller when known). */
   principalId?: string | null;
-  /** Injectable for tests — defaults to global fetch. */
+  /** Injectable for tests; defaults to the counted ARM transport. */
   fetchImpl?: typeof fetch;
 }
 
@@ -80,7 +81,7 @@ export interface AttachIntegrationInput {
 async function stepRbac(input: AttachIntegrationInput): Promise<IntegrationStepResult> {
   const r = await grantNavigatorRole(
     { armResourceId: input.armResourceId, kind: input.kind, principalId: input.principalId },
-    input.fetchImpl || fetch,
+    input.fetchImpl,
   );
   const status =
     r.outcome === 'granted' || r.outcome === 'already-exists'
@@ -170,7 +171,7 @@ async function stepTelemetry(input: AttachIntegrationInput): Promise<Integration
   }
   const scope = (input.armResourceId || '').trim();
   const url = `${armBase()}${scope}/providers/Microsoft.Insights/diagnosticSettings/${DIAG_SETTING_NAME}?api-version=${DIAG_API}`;
-  const fetchImpl = input.fetchImpl || fetch;
+  const fetchImpl: typeof fetch = input.fetchImpl || ((u, init) => armCountedFetch(u, init));
 
   let token: string | undefined;
   try {

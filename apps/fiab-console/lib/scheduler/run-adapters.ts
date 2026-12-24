@@ -25,13 +25,17 @@
 
 import { isForeignWorkspaceDatabase, isMonitorDatabase } from '@/lib/azure/kql-workspace-db';
 import { otherDatabaseReference } from '@/lib/azure/kql-database-reference';
+import type { SessionPayload } from '@/lib/auth/session';
 import type { JobKind, ScheduleDoc } from '@/lib/azure/scheduler-store';
+import { OWNER_NOT_CONFIRMED } from '@/lib/scheduler/schedule-access';
 
 export interface TriggerResult {
   status: 'running' | 'succeeded' | 'failed';
   runId?: string;
   exitValue?: string;
   error?: string;
+  /** The runner may not start this pipeline; nothing was sent. */
+  denied?: true;
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -92,10 +96,22 @@ async function runGovernanceScan(s: ScheduleDoc): Promise<TriggerResult> {
 }
 
 // ── ADF pipeline ─────────────────────────────────────────────────────────────
-async function runAdf(s: ScheduleDoc): Promise<TriggerResult> {
-  const { runPipeline, listPipelineRuns } = await import('@/lib/azure/adf-client');
+async function runAdf(s: ScheduleDoc, runner: SessionPayload | null): Promise<TriggerResult> {
   const name = s.jobConfig.pipelineName?.trim();
   if (!name) return { status: 'failed', error: 'pipelineName is required for an ADF pipeline job' };
+  try {
+    const { pipelineRunAccess } = await import('@/lib/auth/pipeline-access');
+    const right = runner ? await pipelineRunAccess(runner, s.itemRef, name) : null;
+    if (!right?.allowed) return { status: 'failed', denied: true, error: OWNER_NOT_CONFIRMED };
+    const { withFactoryOverride } = await import('@/lib/azure/adf-factory-context');
+    return await withFactoryOverride(right.factory, () => startAdfRun(s, name));
+  } catch (e) {
+    return { status: 'failed', error: safeMessage(e, 'ADF pipeline run failed') };
+  }
+}
+
+async function startAdfRun(s: ScheduleDoc, name: string): Promise<TriggerResult> {
+  const { runPipeline, listPipelineRuns } = await import('@/lib/azure/adf-client');
   try {
     const { runId } = await runPipeline(name, s.jobConfig.pipelineParameters || {});
     // ONE status lookup so the run history shows an immediate state, not just
@@ -224,15 +240,16 @@ async function runSynapseLivy(s: ScheduleDoc): Promise<TriggerResult> {
 /**
  * Trigger the REAL backend run for a schedule. The caller (run-now route or the
  * tick evaluator) records the returned {@link TriggerResult} as a run history
- * doc — no mock arrays, no placeholder returns.
+ * doc — no mock arrays, no placeholder returns. `runner` is who the run acts for:
+ * the caller, or the schedule's owner on a tick. A pipeline needs their run right.
  */
-export async function triggerRun(schedule: ScheduleDoc): Promise<TriggerResult> {
+export async function triggerRun(schedule: ScheduleDoc, runner: SessionPayload | null = null): Promise<TriggerResult> {
   // `governance-scan` (GES W4). The JobKind union lives in scheduler-store.ts (outside this
   // PRP's Owns), so it is matched as a string until that union is widened by its owner.
   if ((schedule.jobKind as string) === GOVERNANCE_SCAN_KIND) return runGovernanceScan(schedule);
   switch (schedule.jobKind) {
     case 'adf-pipeline':
-      return runAdf(schedule);
+      return runAdf(schedule, runner);
     case 'adx-command':
       return runAdx(schedule);
     case 'aml-spark':

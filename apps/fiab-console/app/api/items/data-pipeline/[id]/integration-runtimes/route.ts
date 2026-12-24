@@ -24,8 +24,9 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { withSession } from '@/lib/api/route-toolkit';
 import { authorizeItemWorkspace } from '@/lib/auth/workspace-guard';
+import { requireTenantAdmin } from '@/lib/auth/feature-gate';
 import { itemsContainer } from '@/lib/azure/cosmos-client';
 import {
   adfConfigGate,
@@ -61,16 +62,14 @@ async function assertPipeline(id: string, workspaceId: string): Promise<boolean>
   return !!resource && resource.itemType === 'data-pipeline';
 }
 
-export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const s = getSession();
-  if (!s) return err('unauthenticated', 401);
+export const GET = withSession<{ id: string }>(async (req: NextRequest, { session: s, params }) => {
   const workspaceId = req.nextUrl.searchParams.get('workspaceId');
   if (!workspaceId) return err('workspaceId required', 400);
   // #2947 — was owner-only `assertOwner` ("did you CREATE this workspace"),
   // which 404'd a tenant admin / shared member. Canonical ladder, read-scoped.
   {
     const denied = await authorizeItemWorkspace(s, {
-      workspaceId, itemId: (await ctx.params).id, itemType: 'data-pipeline',
+      workspaceId, itemId: params.id, itemType: 'data-pipeline',
       allowReadRoles: true,
       notFound: 'pipeline not found',
     });
@@ -78,7 +77,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
   }
   const g = gate(); if (g) return g;
   try {
-    if (!(await assertPipeline((await ctx.params).id, workspaceId))) return err('pipeline not found', 404);
+    if (!(await assertPipeline(params.id, workspaceId))) return err('pipeline not found', 404);
     const irs = await listIntegrationRuntimes();
     // Enrich with live state. A failing per-IR status probe must not blank the
     // whole list — leave state undefined and continue.
@@ -96,18 +95,16 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
   } catch (e: any) {
     return err(e?.message || String(e), e?.status || 502);
   }
-}
+});
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const s = getSession();
-  if (!s) return err('unauthenticated', 401);
+export const POST = withSession<{ id: string }>(async (req: NextRequest, { session: s, params }) => {
   const workspaceId = req.nextUrl.searchParams.get('workspaceId');
   if (!workspaceId) return err('workspaceId required', 400);
   // #2947 — was owner-only `assertOwner` ("did you CREATE this workspace"),
   // which 404'd a tenant admin / shared member. Canonical ladder, write-scoped.
   {
     const denied = await authorizeItemWorkspace(s, {
-      workspaceId, itemId: (await ctx.params).id, itemType: 'data-pipeline',
+      workspaceId, itemId: params.id, itemType: 'data-pipeline',
       notFound: 'pipeline not found',
     });
     if (denied) return denied;
@@ -120,11 +117,13 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   if (!NAME_RE.test(name)) return err('name must be 1-260 chars: letters, digits, _', 400);
 
   try {
-    if (!(await assertPipeline((await ctx.params).id, workspaceId))) return err('pipeline not found', 404);
+    if (!(await assertPipeline(params.id, workspaceId))) return err('pipeline not found', 404);
 
     if (body.action === 'start') { await startIntegrationRuntime(name); return NextResponse.json({ ok: true, action: 'start' }); }
     if (body.action === 'stop')  { await stopIntegrationRuntime(name);  return NextResponse.json({ ok: true, action: 'stop' }); }
     if (body.action === 'authKeys') {
+      const keysDenied = requireTenantAdmin(s, { reason: 'Integration runtime keys are restricted to tenant admins.' });
+      if (keysDenied) return keysDenied;
       const keys = await listIntegrationRuntimeAuthKeys(name);
       return NextResponse.json({ ok: true, authKeys: keys });
     }
@@ -141,18 +140,16 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   } catch (e: any) {
     return err(e?.message || String(e), e?.status || 502);
   }
-}
+});
 
-export async function DELETE(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const s = getSession();
-  if (!s) return err('unauthenticated', 401);
+export const DELETE = withSession<{ id: string }>(async (req: NextRequest, { session: s, params }) => {
   const workspaceId = req.nextUrl.searchParams.get('workspaceId');
   if (!workspaceId) return err('workspaceId required', 400);
   // #2947 — was owner-only `assertOwner` ("did you CREATE this workspace"),
   // which 404'd a tenant admin / shared member. Canonical ladder, write-scoped.
   {
     const denied = await authorizeItemWorkspace(s, {
-      workspaceId, itemId: (await ctx.params).id, itemType: 'data-pipeline',
+      workspaceId, itemId: params.id, itemType: 'data-pipeline',
       notFound: 'pipeline not found',
     });
     if (denied) return denied;
@@ -161,10 +158,10 @@ export async function DELETE(req: NextRequest, ctx: { params: Promise<{ id: stri
   const name = req.nextUrl.searchParams.get('name')?.trim();
   if (!name) return err('name query param is required', 400);
   try {
-    if (!(await assertPipeline((await ctx.params).id, workspaceId))) return err('pipeline not found', 404);
+    if (!(await assertPipeline(params.id, workspaceId))) return err('pipeline not found', 404);
     await deleteIntegrationRuntime(name);
     return NextResponse.json({ ok: true });
   } catch (e: any) {
     return err(e?.message || String(e), e?.status || 502);
   }
-}
+});

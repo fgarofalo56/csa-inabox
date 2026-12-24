@@ -4,26 +4,22 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { withAdfAccess } from '@/lib/api/adf-access';
 import { listTriggers, upsertTrigger, type AdfTrigger } from '@/lib/azure/adf-client';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function GET() {
-  const session = getSession();
-  if (!session) return NextResponse.json({ error: 'unauthenticated' }, { status: 401 });
+export const GET = withAdfAccess('read', async () => {
   try {
     const triggers = await listTriggers();
     return NextResponse.json({ ok: true, triggers });
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
-}
+});
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ error: 'unauthenticated' }, { status: 401 });
+export const POST = withAdfAccess('write', async (req: NextRequest) => {
   const body = (await req.json().catch(() => null)) as AdfTrigger | null;
   if (!body || !body.name || !body.properties) {
     return NextResponse.json({ error: 'body must be { name, properties: {...} }' }, { status: 400 });
@@ -34,4 +30,4 @@ export async function POST(req: NextRequest) {
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
-}
+});

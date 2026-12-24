@@ -59,6 +59,9 @@ vi.mock('@/lib/azure/monitor-client', async () => {
   const arm = await vi.importActual<any>('@/lib/azure/monitor-arm');
   return {
     MonitorError: arm.MonitorError,
+    assertDeploymentActionGroup: (name: string) => {
+      if (name.startsWith('/')) throw new arm.MonitorError('not in this deployment', 400);
+    },
     MonitorNotConfiguredError: arm.MonitorNotConfiguredError,
     upsertActionGroup: (input: any) => upsertMock(input),
     listActionGroups: vi.fn(async () => []),
@@ -130,6 +133,13 @@ describe('health-check action-group — Azure Function receiver (#4740)', () => 
     // S2: the privileged listkeys ran under the CALLER's ARM token, not the UAMI.
     // Passing `undefined` (UAMI fallback) would make this Bearer UAMI-tk → RED.
     expect(authHeaders).toEqual(['Bearer USER-ARM-7z']);
+  });
+
+  // Breaks if the PUT stops calling assertDeploymentActionGroup (rule: monitor-client).
+  it('answers 400 and upserts nothing for a group the deployment does not own', async () => {
+    const res = await PUT(put({ name: '/subscriptions/s/resourceGroups/rg-other/providers/microsoft.insights/actionGroups/ops', emails: ['a@b.c'] }), CTX);
+    expect(res.status).toBe(400);
+    expect(upsertMock).not.toHaveBeenCalled();
   });
 
   it('refuses a NEW hand-typed trigger URL (the key-in-a-field shape) with 400 and upserts nothing', async () => {

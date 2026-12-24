@@ -7,15 +7,13 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { withDlzAccess } from '@/lib/api/route-toolkit';
 import { setSparkPoolAutoPause } from '@/lib/azure/synapse-dev-client';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function POST(req: NextRequest, ctx: { params: { id: string } }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withDlzAccess<{ id: string }>('scaling', async (req: NextRequest, { params }) => {
 
   const body = await req.json().catch(() => ({}));
   const enabled = !!body?.enabled;
@@ -25,7 +23,7 @@ export async function POST(req: NextRequest, ctx: { params: { id: string } }) {
   }
 
   try {
-    const pool = await setSparkPoolAutoPause(ctx.params.id, {
+    const pool = await setSparkPoolAutoPause(params.id, {
       enabled,
       delayInMinutes,
       location: typeof body?.location === 'string' ? body.location : undefined,
@@ -34,4 +32,4 @@ export async function POST(req: NextRequest, ctx: { params: { id: string } }) {
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
-}
+});

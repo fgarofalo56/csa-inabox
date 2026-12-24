@@ -32,6 +32,7 @@ import { ChainedTokenCredential, DefaultAzureCredential, ManagedIdentityCredenti
 import { AcaManagedIdentityCredential } from '@/lib/azure/aca-managed-identity';
 import { armBase, armScope } from './cloud-endpoints';
 import { armCountedFetch } from './arm-counted-fetch';
+import { parseArmResourceId } from './arm-scope-segment';
 import { fabricPathProblem } from './fabric-path';
 import { assertSameOrigin, isAbsoluteHttpUrl } from '@/lib/util/same-origin-url';
 
@@ -238,6 +239,7 @@ export async function listFabricCapacities(): Promise<FabricCapacity[]> {
 
 const ARM_SCOPE = armScope();
 const FABRIC_CAPACITY_API = '2023-11-01';
+const CAPACITY_TYPES = ['microsoft.fabric/capacities', 'microsoft.powerbidedicated/capacities'] as const;
 const POWERBI_CAPACITY_API = '2021-01-01';
 
 async function getArmToken(): Promise<string> {
@@ -258,7 +260,7 @@ export async function updateCapacitySku(
   resourceId: string,
   newSku: string,
 ): Promise<{ provisioningState?: string; sku?: { name?: string; tier?: string } }> {
-  const isPowerBI = resourceId.toLowerCase().includes('/microsoft.powerbidedicated/');
+  const isPowerBI = parseArmResourceId(resourceId, 'capacity id', CAPACITY_TYPES).type === CAPACITY_TYPES[1];
   const apiVersion = isPowerBI ? POWERBI_CAPACITY_API : FABRIC_CAPACITY_API;
   const tier = isPowerBI ? 'PBIE_Azure' : 'Fabric';
   const url = `${armBase()}${resourceId}?api-version=${apiVersion}`;

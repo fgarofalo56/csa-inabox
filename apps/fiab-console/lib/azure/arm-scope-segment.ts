@@ -1,15 +1,15 @@
 /**
- * ARM resource-id segment handling for role-assignment scopes.
+ * ARM resource-id segment handling.
  *
- * A role-assignment scope is an ARM resource id assembled from caller-supplied
- * names (a container, a resource group, an account). Each name must be exactly
+ * An ARM resource id is assembled from caller-supplied names (a container, a
+ * resource group, an account). Each name must be exactly
  * ONE path segment of that id, so every segment is validated and then
  * percent-encoded before it is placed in the id:
  *
  *   - empty, `.` and `..` are refused (they would collapse or climb the path);
  *   - a literal `/` or `\` is refused (it would add a segment);
- *   - a percent-encoded `/`, `\` or `.` (`%2f`, `%5c`, `%2e`, any case) is
- *     refused, because ARM decodes the path before routing it;
+ *   - a percent-encoded `/`, `\` or `.` (`%2f`, `%5c`, `%2e`, any case, any
+ *     depth of encoding) is refused, because ARM decodes the path before routing it;
  *   - `?`, `#`, whitespace and control characters are refused (they would end
  *     the path or change how it is parsed).
  *
@@ -17,13 +17,31 @@
  */
 
 export class ArmScopeSegmentError extends Error {
+  readonly status = 400 as const;
   constructor(label: string, value: string, reason: string) {
-    super(`Invalid ${label} ${JSON.stringify(value)} for a role-assignment scope: ${reason}.`);
+    super(`Invalid ${label} ${JSON.stringify(value)} for an ARM resource id: ${reason}.`);
     this.name = 'ArmScopeSegmentError';
   }
 }
 
-const ENCODED_SEPARATOR = /%(2f|5c|2e)/i;
+const ENCODED_SEPARATOR = /%(?:2f|5c|2e)/i;
+const MAX_DECODE_ROUNDS = 8;
+
+/**
+ * True when `s` holds a percent-encoded `/`, `\` or `.` at any depth of
+ * encoding (`%2e`, `%252e`, `%25%32%65`). Each round decodes one level of ASCII
+ * escapes; text that still changes after the last round counts as encoded.
+ */
+export function hasEncodedSeparator(s: string): boolean {
+  let cur = s;
+  for (let i = 0; i < MAX_DECODE_ROUNDS; i++) {
+    if (ENCODED_SEPARATOR.test(cur)) return true;
+    const next = cur.replace(/%([0-7][0-9a-f])/gi, (_m, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+    if (next === cur) return false;
+    cur = next;
+  }
+  return true;
+}
 // eslint-disable-next-line no-control-regex
 const FORBIDDEN_CHARS = /[/\\?#\s\u0000-\u001f\u007f]/;
 
@@ -35,13 +53,74 @@ export function armScopeSegment(value: unknown, label: string): string {
   const s = typeof value === 'string' ? value : '';
   if (!s) throw new ArmScopeSegmentError(label, s, 'it is empty');
   if (s === '.' || s === '..') throw new ArmScopeSegmentError(label, s, 'it is a relative path segment');
-  if (ENCODED_SEPARATOR.test(s)) {
+  if (hasEncodedSeparator(s)) {
     throw new ArmScopeSegmentError(label, s, 'it contains an encoded path separator or dot');
   }
   if (FORBIDDEN_CHARS.test(s)) {
     throw new ArmScopeSegmentError(label, s, 'it must be a single path segment');
   }
   return encodeURIComponent(s);
+}
+
+/** {@link armScopeSegment} for a name that may contain spaces (action groups, alert rules). */
+export function armNameSegment(value: unknown, label: string): string {
+  armScopeSegment(typeof value === 'string' ? value.replaceAll(' ', '_') : value, label);
+  return encodeURIComponent(value as string);
+}
+
+/** The segments of a validated ARM resource id (no leading empty segment). */
+export interface ArmResourceIdParts {
+  id: string;
+  subscriptionId: string;
+  resourceGroup: string;
+  /** `Provider.Namespace/type[/childType…]`, lower-cased. */
+  type: string;
+}
+
+/**
+ * Validate a WHOLE resource id supplied as one value:
+ * `/subscriptions/{sub}/resourceGroups/{rg}/providers/{ns}/{type}/{name}[/{type}/{name}…]`.
+ * Every segment must pass the {@link armScopeSegment} rules, except that a
+ * name may contain a space (ARM returns such names). When `types` is given the
+ * id's type must be one of them. The id is returned as it was supplied.
+ */
+export function parseArmResourceId(value: unknown, label: string, types?: readonly string[]): ArmResourceIdParts {
+  const id = typeof value === 'string' ? value : '';
+  const [lead, ...seg] = id.split('/');
+  if (
+    lead !== '' || seg.length < 8 || seg.length % 2 !== 0
+    || seg[0].toLowerCase() !== 'subscriptions'
+    || seg[2].toLowerCase() !== 'resourcegroups'
+    || seg[4].toLowerCase() !== 'providers'
+  ) {
+    throw new ArmScopeSegmentError(label, id, 'it is not a resource id');
+  }
+  for (const s of seg) armNameSegment(s, label);
+  const type = [seg[5], ...seg.slice(6).filter((_, i) => i % 2 === 0)].join('/').toLowerCase();
+  if (types && !types.some((t) => t.toLowerCase() === type)) {
+    throw new ArmScopeSegmentError(label, id, `its type is not one of ${types.join(', ')}`);
+  }
+  return { id, subscriptionId: seg[1], resourceGroup: seg[3], type };
+}
+
+/**
+ * The path of an API Management policy document. `scope` is exactly one of
+ * `service` (or empty), `apis/{id}`, `products/{id}` or
+ * `apis/{id}/operations/{id}`; an id may already be percent-encoded.
+ */
+export function apimPolicyPath(scope: unknown): string {
+  const s = typeof scope === 'string' ? scope : '-';
+  if (s === '' || s === 'service') return '/policies/policy';
+  const m = /^(?:(apis|products)\/([^/]+)|apis\/([^/]+)\/operations\/([^/]+))$/.exec(s);
+  if (!m) throw new ArmScopeSegmentError('policy scope', s, 'it is not service, apis/{id}, products/{id} or apis/{id}/operations/{id}');
+  const name = (v: string) => {
+    let raw: string;
+    try { raw = decodeURIComponent(v); } catch { throw new ArmScopeSegmentError('policy scope', s, 'it is not valid percent-encoding'); }
+    return armScopeSegment(raw, 'policy scope');
+  };
+  return m[1]
+    ? `/${m[1]}/${name(m[2])}/policies/policy`
+    : `/apis/${name(m[3])}/operations/${name(m[4])}/policies/policy`;
 }
 
 /**

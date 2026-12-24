@@ -17,7 +17,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { withDlzAccess } from '@/lib/api/route-toolkit';
 import { updateBigDataPool } from '@/lib/azure/synapse-dev-client';
 
 export const runtime = 'nodejs';
@@ -26,9 +26,7 @@ export const dynamic = 'force-dynamic';
 const VALID_NODE_SIZES = ['Small', 'Medium', 'Large', 'XLarge', 'XXLarge'] as const;
 type NodeSize = (typeof VALID_NODE_SIZES)[number];
 
-export async function POST(req: NextRequest, ctx: { params: { id: string } }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withDlzAccess<{ id: string }>('scaling', async (req: NextRequest, { params }) => {
 
   const body = await req.json().catch(() => ({}));
 
@@ -73,7 +71,7 @@ export async function POST(req: NextRequest, ctx: { params: { id: string } }) {
   }
 
   try {
-    const pool = await updateBigDataPool(ctx.params.id, {
+    const pool = await updateBigDataPool(params.id, {
       nodeSize: nodeSize as NodeSize | undefined,
       sparkVersion,
       autoPause,
@@ -87,4 +85,4 @@ export async function POST(req: NextRequest, ctx: { params: { id: string } }) {
     const forbidden = /\b403\b|AuthorizationFailed|does not have authorization|Forbidden/i.test(msg);
     return NextResponse.json({ ok: false, error: msg, forbidden }, { status: forbidden ? 403 : 502 });
   }
-}
+});

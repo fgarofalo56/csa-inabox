@@ -14,10 +14,10 @@ verdict is DERIVED, not name-matched — see "How the owner column is decided".
 | Metric | Count |
 | --- | ---: |
 | Total routes | 1754 |
-| Public (no session) | 61 |
-| Session-only | 578 |
-| Owner-scoped | 701 |
-| Admin | 414 |
+| Public (no session) | 58 |
+| Session-only | 526 |
+| Owner-scoped | 726 |
+| Admin | 444 |
 | Unknown (generator fails) | 0 |
 | Gated (backend config) | 508 |
 | Areas | 123 |
@@ -134,7 +134,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `access-governance/backfill/route.ts` | POST | admin |  | Cosmos |
 | `access-governance/group-sync/route.ts` | POST | admin | ● | ADLS, ADX, ARM, Azure RBAC, Azure SQL, Azure Storage, Cosmos, Fabric, Managed Identity, Microsoft Graph, Resource Graph, Synapse, Synapse SQL |
 | `access-governance/repartition/route.ts` | POST | admin |  | Cosmos |
-| `access-governance/report/route.ts` | GET | admin |  | Cosmos, Microsoft Graph |
+| `access-governance/report/route.ts` | GET | admin |  | ARM, Cosmos, Microsoft Graph |
 | `access-governance/reviews/[id]/decision/route.ts` | POST | admin |  | ADLS, ADX, ARM, Azure SQL, Azure Storage, Cosmos, Managed Identity, Synapse, Synapse SQL |
 | `access-governance/reviews/[id]/evidence/route.ts` | GET | admin |  | Cosmos |
 | `access-governance/reviews/[id]/route.ts` | GET PATCH DELETE | admin |  | ADLS, ADX, ARM, Azure Monitor, Azure SQL, Azure Storage, Cosmos, Managed Identity, Synapse, Synapse SQL |
@@ -170,44 +170,44 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 
 | Route | Methods | Auth scope | Gated | Backends |
 | --- | --- | --- | :---: | --- |
-| `adf/cdc/route.ts` | GET POST DELETE | session-only | ● | ADF, ADLS, ADX, ARM, Azure Monitor, Azure Networking, Azure SQL, Azure Storage, Container Apps, Cosmos, Cost Management, Log Analytics, Managed Identity, Resource Graph, Synapse, Synapse SQL |
-| `adf/dataflows/[name]/debug/route.ts` | GET POST | session-only | ● | ADF, ADX, ARM, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics, Resource Graph |
-| `adf/dataflows/[name]/route.ts` | GET PUT DELETE | session-only | ● | ADF, ADX, ARM, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics, Resource Graph |
-| `adf/dataflows/route.ts` | GET POST DELETE | session-only | ● | ADF, ADX, ARM, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics, Resource Graph |
-| `adf/datasets/[name]/route.ts` | GET | session-only | ● | ADF, ADX, ARM, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics, Resource Graph |
-| `adf/datasets/route.ts` | GET POST DELETE | session-only | ● | ADF, ADX, ARM, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics, Resource Graph |
-| `adf/factories/create/route.ts` | POST | session-only |  | ADF, ARM, Cosmos |
-| `adf/global-parameters/route.ts` | GET PUT | session-only | ● | ADF, ADX, ARM, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics, Resource Graph |
-| `adf/integration-runtimes/route.ts` | GET POST DELETE | session-only | ● | ADF, ADX, ARM, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics, Resource Graph |
-| `adf/linked-services/[name]/route.ts` | GET | session-only | ● | ADF, ADX, ARM, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics, Resource Graph |
-| `adf/linked-services/route.ts` | GET POST DELETE | session-only | ● | ADF, ADX, ARM, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics, Resource Graph |
-| `adf/linked-services/test/route.ts` | POST | session-only | ● | ADF, ADX, ARM, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics, Resource Graph |
-| `adf/managed-private-endpoints/route.ts` | GET POST DELETE | session-only | ● | ADF, ADX, ARM, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics, Resource Graph |
-| `adf/pipelines/route.ts` | GET POST DELETE | session-only | ● | ADF, ADX, ARM, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics, Resource Graph |
-| `adf/resource-json/route.ts` | GET | session-only | ● | ADF, ADX, ARM, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics, Resource Graph |
-| `adf/triggers/route.ts` | GET POST DELETE | session-only | ● | ADF, ADX, ARM, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics, Resource Graph |
+| `adf/cdc/route.ts` | GET POST DELETE | owner-scoped | ● | ADF, ADLS, ADX, ARM, Azure Monitor, Azure Networking, Azure SQL, Azure Storage, Container Apps, Cosmos, Cost Management, Log Analytics, Managed Identity, Microsoft Graph, Resource Graph, Synapse, Synapse SQL |
+| `adf/dataflows/[name]/debug/route.ts` | GET POST | owner-scoped | ● | ADF, ADX, ARM, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics, Microsoft Graph, Resource Graph |
+| `adf/dataflows/[name]/route.ts` | GET PUT DELETE | owner-scoped | ● | ADF, ADX, ARM, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics, Microsoft Graph, Resource Graph |
+| `adf/dataflows/route.ts` | GET POST DELETE | owner-scoped | ● | ADF, ADX, ARM, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics, Microsoft Graph, Resource Graph |
+| `adf/datasets/[name]/route.ts` | GET | owner-scoped | ● | ADF, ADX, ARM, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics, Microsoft Graph, Resource Graph |
+| `adf/datasets/route.ts` | GET POST DELETE | owner-scoped | ● | ADF, ADX, ARM, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics, Microsoft Graph, Resource Graph |
+| `adf/factories/create/route.ts` | POST | owner-scoped |  | ADF, ARM, Cosmos, Microsoft Graph |
+| `adf/global-parameters/route.ts` | GET PUT | owner-scoped | ● | ADF, ADX, ARM, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics, Microsoft Graph, Resource Graph |
+| `adf/integration-runtimes/route.ts` | GET POST DELETE | owner-scoped | ● | ADF, ADX, ARM, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics, Microsoft Graph, Resource Graph |
+| `adf/linked-services/[name]/route.ts` | GET | owner-scoped | ● | ADF, ADX, ARM, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics, Microsoft Graph, Resource Graph |
+| `adf/linked-services/route.ts` | GET POST DELETE | owner-scoped | ● | ADF, ADX, ARM, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics, Microsoft Graph, Resource Graph |
+| `adf/linked-services/test/route.ts` | POST | owner-scoped | ● | ADF, ADX, ARM, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics, Microsoft Graph, Resource Graph |
+| `adf/managed-private-endpoints/route.ts` | GET POST DELETE | owner-scoped | ● | ADF, ADX, ARM, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics, Microsoft Graph, Resource Graph |
+| `adf/pipelines/route.ts` | GET POST DELETE | owner-scoped | ● | ADF, ADX, ARM, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics, Microsoft Graph, Resource Graph |
+| `adf/resource-json/route.ts` | GET | owner-scoped | ● | ADF, ADX, ARM, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics, Microsoft Graph, Resource Graph |
+| `adf/triggers/route.ts` | GET POST DELETE | owner-scoped | ● | ADF, ADX, ARM, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics, Microsoft Graph, Resource Graph |
 
 ## admin
 
 | Route | Methods | Auth scope | Gated | Backends |
 | --- | --- | --- | :---: | --- |
-| `admin/access-requests/[id]/create-user/route.ts` | POST | admin |  | Cosmos, Microsoft Graph |
-| `admin/access-requests/[id]/invite-guest/route.ts` | POST | admin |  | Cosmos, Microsoft Graph |
+| `admin/access-requests/[id]/create-user/route.ts` | POST | admin |  | ARM, Cosmos, Microsoft Graph |
+| `admin/access-requests/[id]/invite-guest/route.ts` | POST | admin |  | ARM, Cosmos, Microsoft Graph |
 | `admin/access-requests/[id]/route.ts` | PATCH | admin |  | Cosmos |
 | `admin/access-requests/route.ts` | GET | admin |  | Cosmos |
 | `admin/agent-quality/eval-alert/route.ts` | GET POST DELETE | admin | ● | ARM, Azure Monitor |
-| `admin/agent-quality/route.ts` | GET | admin | ● | AI Foundry, Cosmos |
+| `admin/agent-quality/route.ts` | GET | admin | ● | AI Foundry, ARM, Cosmos |
 | `admin/api-gateway/cost-centers/[id]/members/route.ts` | POST DELETE | admin |  | Cosmos |
 | `admin/api-gateway/cost-centers/[id]/recheck/route.ts` | POST | admin |  | Cosmos |
 | `admin/api-gateway/cost-centers/[id]/route.ts` | GET PUT DELETE | admin |  | Cosmos |
 | `admin/api-gateway/cost-centers/backfill/route.ts` | POST | admin |  | Cosmos |
 | `admin/api-gateway/cost-centers/route.ts` | GET POST PUT | admin |  | Cosmos |
-| `admin/api-gateway/endpoints/[id]/key/route.ts` | GET POST | admin |  | Azure RBAC, Cosmos, Key Vault |
+| `admin/api-gateway/endpoints/[id]/key/route.ts` | GET POST | admin |  | ARM, Azure RBAC, Cosmos, Key Vault |
 | `admin/api-gateway/endpoints/[id]/readiness/route.ts` | GET | admin |  | ARM, Azure AI Services, Azure RBAC, Cosmos |
 | `admin/api-gateway/endpoints/[id]/route.ts` | GET DELETE | admin |  | ARM, Cosmos, Key Vault |
 | `admin/api-gateway/endpoints/[id]/sync/route.ts` | POST | admin |  | ARM, Cosmos |
 | `admin/api-gateway/endpoints/candidates/route.ts` | GET | admin |  | AI Foundry, ARM, Azure AI Services, Azure OpenAI, Cosmos |
-| `admin/api-gateway/endpoints/key/route.ts` | POST | admin |  | AI Foundry, Azure AI Services, Azure OpenAI, Cosmos, Key Vault |
+| `admin/api-gateway/endpoints/key/route.ts` | POST | admin |  | AI Foundry, ARM, Azure AI Services, Azure OpenAI, Cosmos, Key Vault |
 | `admin/api-gateway/endpoints/route.ts` | GET POST | admin |  | AI Foundry, ARM, Azure AI Services, Azure OpenAI, Cosmos |
 | `admin/api-gateway/environments/[key]/route.ts` | PUT DELETE | admin |  | Cosmos |
 | `admin/api-gateway/environments/findings/route.ts` | GET | admin |  | Cosmos |
@@ -235,8 +235,8 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `admin/autopilot/route.ts` | GET PUT | admin |  | ADX, AKS, ARM, Azure Cache for Redis, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics, Resource Graph, Synapse |
 | `admin/autopilot/run/route.ts` | POST | admin |  | ADX, AKS, ARM, Azure Cache for Redis, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics, Resource Graph, Synapse |
 | `admin/azure-resources/route.ts` | GET | admin | ● | ARM, Cosmos |
-| `admin/batch-labeling/route.ts` | GET POST | admin |  | Cosmos, Fabric, Microsoft Graph, Power BI, Purview |
-| `admin/bootstrap-catalogs/route.ts` | POST | admin |  | AI Search, Cosmos |
+| `admin/batch-labeling/route.ts` | GET POST | admin |  | ARM, Cosmos, Fabric, Microsoft Graph, Power BI, Purview |
+| `admin/bootstrap-catalogs/route.ts` | POST | admin |  | AI Search, ARM, Cosmos |
 | `admin/brain/graph/route.ts` | GET | admin |  | ARM, Container Apps, Cosmos, Resource Graph, Retail Prices API |
 | `admin/brain/history/route.ts` | GET POST | admin |  | ARM, Container Apps, Cosmos, Resource Graph |
 | `admin/brain/ownership-backfill/route.ts` | GET POST | admin |  | AAS, ADX, ARM, Azure Monitor, Compute, Cosmos, Synapse |
@@ -252,7 +252,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `admin/chargeback/attribution/route.ts` | GET | admin |  | Azure Cache for Redis, Cosmos |
 | `admin/chargeback/route.ts` | GET | admin |  | ARM, Azure Cache for Redis, Cosmos, Cost Management |
 | `admin/chargeback/workspaces/route.ts` | GET | admin |  | ARM, Azure Cache for Redis, Cosmos, Cost Management |
-| `admin/classifications/route.ts` | GET POST DELETE | admin |  | Cosmos, Purview |
+| `admin/classifications/route.ts` | GET POST DELETE | admin |  | ARM, Cosmos, Purview |
 | `admin/coe-library/render/route.ts` | GET POST | admin |  | ARM, Azure Cache for Redis, Cosmos, Cost Management, Defender for Cloud, Log Analytics, Microsoft Graph, Purview, Resource Graph |
 | `admin/coe-library/route.ts` | GET POST DELETE | admin |  | ADLS, ARM, Azure Storage, Cosmos, Cost Management, Managed Identity, Microsoft Graph, Purview, Resource Graph |
 | `admin/copilot-config/route.ts` | GET PUT | admin |  | ARM, Azure AI Services, Cosmos |
@@ -265,9 +265,9 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `admin/copilot-quality/search/route.ts` | GET | admin |  | Azure Cache for Redis, Cosmos |
 | `admin/copilot-quality/tier/route.ts` | GET | admin |  | Azure Cache for Redis, Cosmos |
 | `admin/copilot-usage/route.ts` | GET | admin |  | ARM, Azure Cache for Redis, Cosmos, Log Analytics |
-| `admin/copilot/memory/[id]/route.ts` | DELETE | admin |  | AI Search, Cosmos |
+| `admin/copilot/memory/[id]/route.ts` | DELETE | admin |  | AI Search, ARM, Cosmos |
 | `admin/copilot/memory/audit/route.ts` | GET | admin |  | Cosmos |
-| `admin/copilot/memory/route.ts` | GET POST | admin |  | AI Search, Cosmos |
+| `admin/copilot/memory/route.ts` | GET POST | admin |  | AI Search, ARM, Cosmos |
 | `admin/data-products-backend/route.ts` | GET | admin |  | — |
 | `admin/data-quality-rules/route.ts` | GET POST PUT DELETE | admin |  | Cosmos |
 | `admin/databricks-warehouses/adopt/route.ts` | GET POST | admin | ● | ARM, Azure Monitor, Cosmos, Microsoft Graph |
@@ -281,10 +281,10 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `admin/domains/[id]/inventory/route.ts` | GET | admin |  | ARM, Cosmos, Resource Graph |
 | `admin/domains/assign-workspaces/route.ts` | POST | admin |  | ARM, Cosmos, Microsoft Graph |
 | `admin/domains/images/route.ts` | GET | admin |  | ADLS, ARM, Azure Storage, Managed Identity |
-| `admin/domains/mesh/route.ts` | GET | admin |  | Azure Monitor, Cosmos |
-| `admin/domains/purview-status/route.ts` | GET | admin |  | Purview |
+| `admin/domains/mesh/route.ts` | GET | admin |  | ARM, Azure Monitor, Cosmos |
+| `admin/domains/purview-status/route.ts` | GET | admin |  | ARM, Purview |
 | `admin/domains/route.ts` | GET POST PATCH DELETE | admin |  | ADLS, ARM, Azure Monitor, Cosmos, Microsoft Graph, Purview |
-| `admin/domains/sync/route.ts` | GET POST | admin |  | Azure Monitor, Cosmos, Purview |
+| `admin/domains/sync/route.ts` | GET POST | admin |  | ARM, Azure Monitor, Cosmos, Purview |
 | `admin/dspm-ai/route.ts` | GET | admin | ● | ARM, Cosmos, Log Analytics, Microsoft Graph |
 | `admin/embed-codes/route.ts` | GET POST DELETE | admin | ● | ADLS, ARM, Azure Storage, Cosmos, Managed Identity |
 | `admin/env-config/route.ts` | GET PUT | admin |  | ADLS, AKS, ARM, Azure Monitor, Container Apps, Cosmos, Microsoft Graph |
@@ -302,10 +302,10 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `admin/gates/[id]/options/route.ts` | GET | admin | ● | ARM, Azure AI Services, Cosmos |
 | `admin/gates/[id]/resolve/route.ts` | POST | admin | ● | ADLS, ADX, AKS, ARM, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics, Microsoft Graph |
 | `admin/gates/route.ts` | GET | admin |  | AI Foundry, APIM, Azure Monitor, Azure RBAC, Cosmos |
-| `admin/governance-catalog/reindex/route.ts` | POST | admin | ● | AI Search, Cosmos |
-| `admin/health/exercise/route.ts` | GET POST | admin |  | ADLS, Azure Monitor, Azure SQL, Azure Storage, Cosmos, Databricks, Event Hubs / Service Bus, Key Vault, PostgreSQL, Power Platform, Synapse, Synapse SQL |
+| `admin/governance-catalog/reindex/route.ts` | POST | admin | ● | AI Search, ARM, Cosmos |
+| `admin/health/exercise/route.ts` | GET POST | admin |  | ADLS, ARM, Azure Monitor, Azure SQL, Azure Storage, Cosmos, Databricks, Event Hubs / Service Bus, Key Vault, PostgreSQL, Power Platform, Synapse, Synapse SQL |
 | `admin/lakehouse-roots/keep/route.ts` | POST | admin |  | ADLS, ARM, Azure Monitor, Azure Storage, Cosmos, Managed Identity |
-| `admin/lineage/reconcile/route.ts` | GET POST | admin |  | Cosmos, Purview |
+| `admin/lineage/reconcile/route.ts` | GET POST | admin |  | ARM, Cosmos, Purview |
 | `admin/load-sample-data/route.ts` | POST | admin |  | ADX, ARM, Cosmos, Managed Identity |
 | `admin/mcp-servers/bridge/route.ts` | GET | admin |  | Cosmos |
 | `admin/mcp-servers/builtin/route.ts` | GET | admin |  | — |
@@ -314,13 +314,13 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `admin/mcp-servers/deployed/teardown/route.ts` | DELETE | admin |  | ARM, Azure Monitor, Container Apps, Cosmos, Key Vault |
 | `admin/mcp-servers/ms-remote/config/route.ts` | GET PUT | admin |  | AI Foundry, ARM, Cosmos, Dataverse, Fabric, Microsoft Graph, Microsoft Sentinel, Power BI |
 | `admin/mcp-servers/ms-remote/route.ts` | GET POST | admin |  | AI Foundry, ARM, Cosmos, Dataverse, Fabric, Key Vault, Microsoft Graph, Microsoft Sentinel, Power BI |
-| `admin/mcp-servers/powerbi/route.ts` | GET POST | admin | ● | Cosmos, Fabric, Key Vault, Power BI |
+| `admin/mcp-servers/powerbi/route.ts` | GET POST | admin | ● | ARM, Cosmos, Fabric, Key Vault, Power BI |
 | `admin/mcp-servers/route.ts` | GET POST PUT DELETE | admin |  | AI Foundry, ARM, Azure Monitor, Cosmos, Dataverse, Fabric, Key Vault, Microsoft Graph, Microsoft Sentinel, Power BI |
-| `admin/mcp-servers/test-connection/route.ts` | POST | admin |  | Cosmos, Key Vault |
+| `admin/mcp-servers/test-connection/route.ts` | POST | admin |  | ARM, Cosmos, Key Vault |
 | `admin/model-fabric/route.ts` | GET PUT | admin |  | AKS, AML, ARM, Azure Monitor, Container Apps, Cosmos |
 | `admin/model-fabric/run/route.ts` | POST | admin |  | AKS, AML, ARM, Azure Monitor, Container Apps, Cosmos |
 | `admin/network/topology/route.ts` | GET | admin |  | ARM, Azure Networking, Resource Graph |
-| `admin/ops-copilot/execute/route.ts` | POST | admin |  | ADX, ARM, Cosmos, Resource Graph, Synapse |
+| `admin/ops-copilot/execute/route.ts` | POST | admin |  | ADX, ARM, Cosmos, Microsoft Graph, Resource Graph, Synapse |
 | `admin/ops-copilot/route.ts` | POST | admin |  | ADX, AML, ARM, Azure AI Services, Azure OpenAI, Cosmos, Microsoft Graph, Resource Graph, Synapse |
 | `admin/org-visuals/dashboards/render/route.ts` | GET POST | admin |  | ARM, Azure Cache for Redis, Cosmos, Cost Management, Defender for Cloud, Log Analytics, Resource Graph |
 | `admin/org-visuals/dashboards/route.ts` | GET POST PUT DELETE | admin |  | ADLS, ARM, Azure Cache for Redis, Azure Storage, Cosmos, Cost Management, Defender for Cloud, Log Analytics, Managed Identity, Resource Graph |
@@ -334,7 +334,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `admin/performance/prove-warm/route.ts` | POST | admin | ● | ARM, Azure Monitor, Cosmos, Resource Graph, Synapse |
 | `admin/performance/recommendations/apply/route.ts` | POST | admin |  | ADX, ARM, Azure Monitor, Cosmos, Resource Graph, Synapse |
 | `admin/performance/recommendations/route.ts` | GET | admin |  | ADX, ARM, Cosmos, Resource Graph, Synapse |
-| `admin/performance/retrieval-stats/route.ts` | GET | admin |  | AI Search, Cosmos |
+| `admin/performance/retrieval-stats/route.ts` | GET | admin |  | AI Search, ARM, Cosmos |
 | `admin/performance/route.ts` | GET | admin |  | Cosmos |
 | `admin/performance/run/route.ts` | GET POST | admin |  | AML, ARM, Azure AI Services, Azure Cache for Redis, Azure Monitor, Azure OpenAI, Azure SQL, Cosmos, Managed Identity, Synapse, Synapse SQL |
 | `admin/performance/tunables/route.ts` | GET POST | admin |  | Cosmos |
@@ -349,7 +349,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `admin/readiness/export/route.ts` | GET | admin |  | AAS, ADF, ADLS, ADX, AI Search, AML, APIM, ARM, Azure AI Services, Azure Monitor, Azure Networking, Azure OpenAI, Azure SQL, Azure Storage, Batch, Container Apps, Cosmos, Cost Management, Databricks, Event Grid, Event Hubs, Event Hubs / Service Bus, IoT Hub, Key Vault, Log Analytics, Managed Identity, Microsoft Graph, PostgreSQL, Power Automate, Power Platform, Purview, Resource Graph, Service Bus, Stream Analytics, Synapse, Synapse SQL |
 | `admin/readiness/route.ts` | GET | admin |  | AAS, ADF, ADLS, ADX, AI Search, AML, APIM, ARM, Azure AI Services, Azure Cache for Redis, Azure Monitor, Azure Networking, Azure OpenAI, Azure SQL, Azure Storage, Batch, Container Apps, Cosmos, Cost Management, Databricks, Event Grid, Event Hubs, Event Hubs / Service Bus, IoT Hub, Key Vault, Log Analytics, Managed Identity, Microsoft Graph, PostgreSQL, Power Automate, Power Platform, Purview, Resource Graph, Service Bus, Stream Analytics, Synapse, Synapse SQL |
 | `admin/refresh-summary/route.ts` | GET | admin | ● | ADF, ARM, Cosmos, Log Analytics, Resource Graph |
-| `admin/reindex-items/route.ts` | POST | admin |  | AI Search, Cosmos |
+| `admin/reindex-items/route.ts` | POST | admin |  | AI Search, ARM, Cosmos |
 | `admin/rum/route.ts` | GET | admin |  | ARM, Azure Cache for Redis, Cosmos, Log Analytics |
 | `admin/runtime-flags/[id]/route.ts` | PUT | admin |  | Azure Monitor, Cosmos |
 | `admin/runtime-flags/route.ts` | GET | admin |  | Cosmos |
@@ -368,24 +368,24 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `admin/scaling/foundry-compute/route.ts` | GET POST | admin |  | AML, ARM, Cosmos, Microsoft Graph |
 | `admin/scaling/synapse-dwu/route.ts` | GET POST | admin | ● | ARM, Cosmos, Microsoft Graph, Resource Graph, Synapse |
 | `admin/scaling/utilization/route.ts` | GET | admin | ● | ADX, AI Search, APIM, ARM, Container Apps, Cosmos, Microsoft Graph, Synapse |
-| `admin/search-indexes/route.ts` | GET POST | admin | ● | AI Search, Azure Monitor, Cosmos |
-| `admin/secret-health/route.ts` | GET | admin |  | Cosmos, Key Vault, Microsoft Graph |
-| `admin/security/dlp/alerts/route.ts` | GET | admin |  | Microsoft Graph, Purview |
+| `admin/search-indexes/route.ts` | GET POST | admin | ● | AI Search, ARM, Azure Monitor, Cosmos |
+| `admin/secret-health/route.ts` | GET | admin |  | ARM, Cosmos, Key Vault, Microsoft Graph |
+| `admin/security/dlp/alerts/route.ts` | GET | admin |  | ARM, Microsoft Graph, Purview |
 | `admin/security/dlp/manage/route.ts` | GET POST PATCH DELETE | admin |  | ADLS, ARM, Cosmos, Microsoft Graph, Purview |
-| `admin/security/dlp/policies/route.ts` | GET | admin |  | Microsoft Graph, Purview |
+| `admin/security/dlp/policies/route.ts` | GET | admin |  | ARM, Microsoft Graph, Purview |
 | `admin/security/dlp/simulate/route.ts` | POST | admin |  | Purview |
-| `admin/security/dlp/violations/route.ts` | GET | admin |  | Microsoft Graph, Purview |
+| `admin/security/dlp/violations/route.ts` | GET | admin |  | ARM, Microsoft Graph, Purview |
 | `admin/security/mip/applicable-items/route.ts` | GET | admin |  | Cosmos |
-| `admin/security/mip/evaluate/route.ts` | POST | admin |  | Microsoft Graph, Purview |
-| `admin/security/mip/labels/[id]/route.ts` | PATCH DELETE | admin |  | Loom service, Purview |
+| `admin/security/mip/evaluate/route.ts` | POST | admin |  | ARM, Microsoft Graph, Purview |
+| `admin/security/mip/labels/[id]/route.ts` | PATCH DELETE | admin |  | ARM, Loom service, Purview |
 | `admin/security/mip/labels/route.ts` | GET POST | admin |  | ADLS, ARM, Cosmos, Loom service, Microsoft Graph, Purview |
-| `admin/security/mip/policies/[id]/route.ts` | PATCH DELETE | admin |  | Loom service, Purview |
-| `admin/security/mip/policies/route.ts` | GET POST | admin |  | Loom service, Purview |
-| `admin/security/purview/collections/route.ts` | GET | admin |  | Purview |
+| `admin/security/mip/policies/[id]/route.ts` | PATCH DELETE | admin |  | ARM, Loom service, Purview |
+| `admin/security/mip/policies/route.ts` | GET POST | admin |  | ARM, Loom service, Purview |
+| `admin/security/purview/collections/route.ts` | GET | admin |  | ARM, Purview |
 | `admin/security/purview/dataquality/route.ts` | GET | admin |  | Cosmos, Purview |
 | `admin/security/purview/discover/route.ts` | GET | admin |  | ADLS, ADX, ARM, Azure SQL, Azure Storage, Cosmos, Resource Graph, Synapse SQL |
-| `admin/security/purview/domains/route.ts` | GET POST | admin |  | Purview |
-| `admin/security/purview/glossary/route.ts` | GET POST | admin |  | Purview |
+| `admin/security/purview/domains/route.ts` | GET POST | admin |  | ARM, Purview |
+| `admin/security/purview/glossary/route.ts` | GET POST | admin |  | ARM, Purview |
 | `admin/security/purview/scans/route.ts` | GET POST | admin |  | ARM, Compute, Purview |
 | `admin/security/purview/sources/route.ts` | GET POST DELETE | admin |  | ADLS, ADX, ARM, Azure SQL, Azure Storage, Cosmos, PostgreSQL, Purview, Resource Graph, Synapse |
 | `admin/self-audit/route.ts` | GET POST | admin |  | AAS, ADF, ADLS, ADX, AI Search, AML, APIM, ARM, Azure AI Services, Azure Monitor, Azure Networking, Azure OpenAI, Azure SQL, Azure Storage, Batch, Container Apps, Cosmos, Cost Management, Databricks, Event Grid, Event Hubs, Event Hubs / Service Bus, IoT Hub, Key Vault, Log Analytics, Managed Identity, Microsoft Graph, PostgreSQL, Power Automate, Power Platform, Purview, Resource Graph, Service Bus, Stream Analytics, Synapse, Synapse SQL |
@@ -397,13 +397,13 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `admin/spark/recover/route.ts` | GET POST | admin | ● | ADX, ARM, Azure Cache for Redis, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics, Resource Graph, Synapse |
 | `admin/spark/uat-cleanup/route.ts` | POST | admin |  | ARM, Cosmos, Synapse |
 | `admin/synthetic-runs/route.ts` | GET | admin | ● | Azure Storage, Cosmos |
-| `admin/tenant-settings/groups/route.ts` | GET | admin | ● | Microsoft Graph |
+| `admin/tenant-settings/groups/route.ts` | GET | admin | ● | ARM, Microsoft Graph |
 | `admin/tenant-settings/route.ts` | GET PUT | admin |  | ADLS, ARM, Azure Monitor, Cosmos, Microsoft Graph |
 | `admin/updates/apply/route.ts` | GET POST | admin |  | ACR, ARM, Azure Monitor, Container Apps, Cosmos, Microsoft Graph |
 | `admin/updates/status/route.ts` | GET | admin | ● | ARM, Container Apps, Cosmos, Microsoft Graph |
-| `admin/usage/embed/route.ts` | GET | admin | ● | Fabric, Power BI |
+| `admin/usage/embed/route.ts` | GET | admin | ● | ARM, Fabric, Power BI |
 | `admin/usage/route.ts` | GET | admin |  | ARM, Azure Cache for Redis, Cosmos, Log Analytics |
-| `admin/users/route.ts` | GET | admin |  | Cosmos, Microsoft Graph |
+| `admin/users/route.ts` | GET | admin |  | ARM, Cosmos, Microsoft Graph |
 | `admin/webhooks/[id]/route.ts` | GET PATCH DELETE | admin |  | Azure Monitor, Cosmos |
 | `admin/webhooks/[id]/test/route.ts` | POST | admin |  | Cosmos |
 | `admin/webhooks/route.ts` | GET POST | admin |  | Azure Monitor, Cosmos |
@@ -470,25 +470,25 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 
 | Route | Methods | Auth scope | Gated | Backends |
 | --- | --- | --- | :---: | --- |
-| `ai-search/aliases/route.ts` | GET POST DELETE | admin | ● | AI Search, Cosmos |
-| `ai-search/datasources/route.ts` | GET POST DELETE | admin | ● | AI Search, Cosmos |
+| `ai-search/aliases/route.ts` | GET POST DELETE | admin | ● | AI Search, ARM, Cosmos |
+| `ai-search/datasources/route.ts` | GET POST DELETE | admin | ● | AI Search, ARM, Cosmos |
 | `ai-search/debug-sessions/route.ts` | GET POST DELETE | admin | ● | AI Search, ARM, Cosmos |
 | `ai-search/index-my-data/prepare/route.ts` | GET | owner-scoped |  | ADLS, AI Search, AML, ARM, Azure AI Services, Azure OpenAI, Azure SQL, Azure Storage, Cosmos, Managed Identity, Microsoft Graph, Resource Graph, Synapse |
 | `ai-search/index-my-data/run/route.ts` | POST | owner-scoped | ● | ADLS, AI Search, AML, ARM, Azure AI Services, Azure OpenAI, Azure SQL, Azure Storage, Cosmos, Managed Identity, Microsoft Graph, Resource Graph, Synapse |
 | `ai-search/index-my-data/sources/route.ts` | GET | owner-scoped |  | ARM, Azure SQL, Cosmos, Microsoft Graph, Synapse |
-| `ai-search/indexers/route.ts` | GET POST DELETE | admin | ● | AI Search, Cosmos |
-| `ai-search/indexes/[name]/analyze/route.ts` | POST | admin | ● | AI Search, Cosmos |
-| `ai-search/indexes/[name]/route.ts` | GET PUT | admin | ● | AI Search, Cosmos |
+| `ai-search/indexers/route.ts` | GET POST DELETE | admin | ● | AI Search, ARM, Cosmos |
+| `ai-search/indexes/[name]/analyze/route.ts` | POST | admin | ● | AI Search, ARM, Cosmos |
+| `ai-search/indexes/[name]/route.ts` | GET PUT | admin | ● | AI Search, ARM, Cosmos |
 | `ai-search/indexes/[name]/search/route.ts` | POST | admin | ● | AI Search, ARM, Cosmos, Microsoft Graph |
-| `ai-search/indexes/route.ts` | GET POST DELETE | admin | ● | AI Search, Cosmos |
-| `ai-search/knowledge-bases/[name]/retrieve/route.ts` | POST | admin | ● | AI Search, Cosmos |
-| `ai-search/knowledge-bases/[name]/route.ts` | GET | admin | ● | AI Search, Cosmos |
-| `ai-search/knowledge-bases/route.ts` | GET POST DELETE | admin | ● | AI Search, Cosmos |
-| `ai-search/knowledge-sources/route.ts` | GET POST DELETE | admin | ● | AI Search, Cosmos |
+| `ai-search/indexes/route.ts` | GET POST DELETE | admin | ● | AI Search, ARM, Cosmos |
+| `ai-search/knowledge-bases/[name]/retrieve/route.ts` | POST | admin | ● | AI Search, ARM, Cosmos |
+| `ai-search/knowledge-bases/[name]/route.ts` | GET | admin | ● | AI Search, ARM, Cosmos |
+| `ai-search/knowledge-bases/route.ts` | GET POST DELETE | admin | ● | AI Search, ARM, Cosmos |
+| `ai-search/knowledge-sources/route.ts` | GET POST DELETE | admin | ● | AI Search, ARM, Cosmos |
 | `ai-search/service/metrics/route.ts` | GET | session-only | ● | AI Search, ARM, Cosmos, Microsoft Graph |
 | `ai-search/service/route.ts` | GET POST | admin | ● | AI Search, ARM, Cosmos, Microsoft Graph |
-| `ai-search/skillsets/route.ts` | GET POST DELETE | admin | ● | AI Search, Cosmos |
-| `ai-search/synonymmaps/route.ts` | GET POST DELETE | admin | ● | AI Search, Cosmos |
+| `ai-search/skillsets/route.ts` | GET POST DELETE | admin | ● | AI Search, ARM, Cosmos |
+| `ai-search/synonymmaps/route.ts` | GET POST DELETE | admin | ● | AI Search, ARM, Cosmos |
 
 ## aml
 
@@ -620,7 +620,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 
 | Route | Methods | Auth scope | Gated | Backends |
 | --- | --- | --- | :---: | --- |
-| `capacity/admit/route.ts` | POST | admin |  | Loom service |
+| `capacity/admit/route.ts` | POST | admin |  | ARM, Loom service |
 
 ## catalog
 
@@ -628,28 +628,28 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | --- | --- | --- | :---: | --- |
 | `catalog/asset/[id]/route.ts` | GET | session-only |  | ARM, Azure Monitor, Cosmos, Fabric, Purview |
 | `catalog/browse/route.ts` | GET | owner-scoped |  | ARM, Azure Monitor, Cosmos, Fabric, Microsoft Graph, Purview |
-| `catalog/domains/route.ts` | GET POST DELETE | session-only |  | Purview |
-| `catalog/find/route.ts` | GET | session-only |  | AI Search, Cosmos |
-| `catalog/glossary/route.ts` | GET POST | session-only |  | Purview |
-| `catalog/iceberg/config/route.ts` | GET | session-only |  | ADX, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics |
+| `catalog/domains/route.ts` | GET POST DELETE | session-only |  | ARM, Purview |
+| `catalog/find/route.ts` | GET | session-only |  | AI Search, ARM, Cosmos |
+| `catalog/glossary/route.ts` | GET POST | session-only |  | ARM, Purview |
+| `catalog/iceberg/config/route.ts` | GET | session-only |  | ADX, ARM, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics |
 | `catalog/iceberg/connect/route.ts` | GET | session-only | ● | ADX, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics |
-| `catalog/iceberg/namespaces/route.ts` | GET POST | session-only |  | ADX, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics |
-| `catalog/iceberg/overview/route.ts` | GET | admin | ● | ADX, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics |
-| `catalog/iceberg/table/route.ts` | GET | session-only |  | ADX, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics |
-| `catalog/iceberg/tables/route.ts` | GET POST DELETE | session-only |  | ADX, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics |
+| `catalog/iceberg/namespaces/route.ts` | GET POST | session-only |  | ADX, ARM, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics |
+| `catalog/iceberg/overview/route.ts` | GET | admin | ● | ADX, ARM, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics |
+| `catalog/iceberg/table/route.ts` | GET | session-only |  | ADX, ARM, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics |
+| `catalog/iceberg/tables/route.ts` | GET POST DELETE | session-only |  | ADX, ARM, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics |
 | `catalog/interop/export/route.ts` | GET | session-only |  | Azure Monitor, Cosmos |
-| `catalog/interop/ingest/route.ts` | POST | session-only |  | Azure Monitor, Cosmos, Purview |
+| `catalog/interop/ingest/route.ts` | POST | session-only |  | ARM, Azure Monitor, Cosmos, Purview |
 | `catalog/lineage/item/route.ts` | GET | session-only |  | ARM, Azure Monitor, Cosmos, Fabric, Purview |
-| `catalog/lineage/route.ts` | GET | session-only |  | Azure Monitor, Cosmos, Fabric, Purview |
+| `catalog/lineage/route.ts` | GET | session-only |  | ARM, Azure Monitor, Cosmos, Fabric, Purview |
 | `catalog/metastores/route.ts` | GET POST | session-only | ● | ADLS, ADX, ARM, Azure Monitor, Azure SQL, Azure Storage, Cosmos, Databricks, Fabric, PostgreSQL, Purview, Resource Graph, Synapse |
-| `catalog/permissions/route.ts` | GET POST DELETE | session-only |  | Azure Monitor, Cosmos, Fabric |
+| `catalog/permissions/route.ts` | GET POST DELETE | session-only |  | ARM, Azure Monitor, Cosmos, Fabric |
 | `catalog/register/route.ts` | POST | owner-scoped |  | ARM, Azure Monitor, Cosmos, Fabric, Microsoft Graph, Purview |
 | `catalog/request-access/route.ts` | POST | owner-scoped |  | ADLS, ADX, ARM, Azure RBAC, Azure SQL, Azure Storage, Cosmos, Fabric, Managed Identity, Microsoft Graph, Resource Graph, Synapse, Synapse SQL |
 | `catalog/search/route.ts` | GET | owner-scoped |  | ARM, Azure Monitor, Cosmos, Fabric, Microsoft Graph, Purview |
 | `catalog/shortcut/route.ts` | GET POST DELETE | session-only | ● | ARM, Fabric, Purview |
 | `catalog/unity/capabilities/route.ts` | GET | session-only | ● | Cosmos |
-| `catalog/unity/foreign-catalogs/route.ts` | GET | admin | ● | Cosmos |
-| `catalog/unity/governance/route.ts` | GET POST | admin |  | Azure Monitor, Cosmos, Purview |
+| `catalog/unity/foreign-catalogs/route.ts` | GET | admin | ● | ARM, Cosmos |
+| `catalog/unity/governance/route.ts` | GET POST | admin |  | ARM, Azure Monitor, Cosmos, Purview |
 | `catalog/unity/governed-tags/route.ts` | GET POST | admin |  | Cosmos |
 
 ## cdc
@@ -789,46 +789,46 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `data-products/jobs/[jobId]/route.ts` | GET | owner-scoped |  | Cosmos |
 | `data-products/my-access-requests/route.ts` | GET | session-only |  | Cosmos |
 | `data-products/route.ts` | GET POST | owner-scoped |  | ADF, ADLS, ADX, AI Search, ARM, Azure SQL, Azure Storage, Compute, Cosmos, Loom service, Microsoft Graph, PostgreSQL, Purview, Resource Graph, Synapse |
-| `data-products/search/route.ts` | POST | session-only | ● | AI Search |
+| `data-products/search/route.ts` | POST | session-only | ● | AI Search, ARM |
 
 ## databricks
 
 | Route | Methods | Auth scope | Gated | Backends |
 | --- | --- | --- | :---: | --- |
-| `databricks/catalogs/route.ts` | GET | session-only | ● | Azure Monitor, Cosmos |
-| `databricks/clusters/route.ts` | GET POST DELETE | session-only | ● | Azure Monitor, Cosmos |
-| `databricks/jobs/route.ts` | GET POST DELETE | session-only | ● | Azure Monitor, Cosmos |
-| `databricks/mlflow/experiments/route.ts` | GET POST | session-only | ● | Azure Monitor, Cosmos |
-| `databricks/mlflow/models/route.ts` | GET POST DELETE | session-only | ● | Azure Monitor, Cosmos |
-| `databricks/notebooks/route.ts` | GET POST DELETE | session-only | ● | Azure Monitor, Cosmos |
-| `databricks/pipelines/route.ts` | GET POST DELETE | session-only | ● | Azure Monitor, Cosmos |
-| `databricks/repos/route.ts` | GET POST DELETE | session-only | ● | Azure Monitor, Cosmos |
-| `databricks/serving-endpoints/route.ts` | GET POST DELETE | session-only | ● | Azure Monitor, Cosmos |
-| `databricks/unity-catalog/bindings/route.ts` | GET POST PATCH | session-only | ● | Azure Monitor, Cosmos |
-| `databricks/unity-catalog/catalogs/route.ts` | GET POST PATCH DELETE | session-only | ● | Azure Monitor, Cosmos |
-| `databricks/unity-catalog/clean-rooms/route.ts` | GET POST | session-only | ● | Azure Monitor, Cosmos |
-| `databricks/unity-catalog/connections/route.ts` | GET POST DELETE | session-only | ● | Azure Monitor, Cosmos |
-| `databricks/unity-catalog/data-classification/route.ts` | GET | session-only | ● | Azure Monitor, Cosmos |
-| `databricks/unity-catalog/external-locations/route.ts` | GET POST PATCH DELETE | session-only | ● | Azure Monitor, Cosmos |
-| `databricks/unity-catalog/functions/route.ts` | GET DELETE | session-only | ● | Azure Monitor, Cosmos |
-| `databricks/unity-catalog/governed-tags/route.ts` | GET POST | session-only | ● | Azure Monitor, Cosmos |
-| `databricks/unity-catalog/grants/route.ts` | GET PATCH | admin | ● | Azure Monitor, Cosmos |
-| `databricks/unity-catalog/lineage/route.ts` | GET | session-only | ● | Azure Monitor, Cosmos |
-| `databricks/unity-catalog/marketplace/route.ts` | GET | session-only | ● | Azure Monitor, Cosmos |
-| `databricks/unity-catalog/metric-views/route.ts` | GET POST | session-only | ● | Azure Monitor, Cosmos |
-| `databricks/unity-catalog/models/route.ts` | GET | session-only | ● | Azure Monitor, Cosmos |
-| `databricks/unity-catalog/online-tables/route.ts` | GET POST DELETE | session-only | ● | Azure Monitor, Cosmos |
-| `databricks/unity-catalog/policies/route.ts` | GET POST | session-only | ● | Azure Monitor, Cosmos |
-| `databricks/unity-catalog/principals/route.ts` | GET | session-only | ● | Azure Monitor, Cosmos |
-| `databricks/unity-catalog/quality-monitors/route.ts` | GET | session-only | ● | Azure Monitor, Cosmos |
-| `databricks/unity-catalog/schemas/route.ts` | GET POST PATCH DELETE | session-only | ● | Azure Monitor, Cosmos |
-| `databricks/unity-catalog/storage-credentials/route.ts` | GET POST PATCH DELETE | session-only | ● | Azure Monitor, Cosmos |
-| `databricks/unity-catalog/system-tables/route.ts` | GET POST | admin | ● | ADX, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics |
-| `databricks/unity-catalog/tables/route.ts` | GET POST PATCH DELETE | session-only | ● | Azure Monitor, Cosmos |
-| `databricks/unity-catalog/tags/route.ts` | GET POST | session-only | ● | Azure Monitor, Cosmos |
-| `databricks/unity-catalog/temporary-credentials/route.ts` | POST | session-only | ● | Azure Monitor, Cosmos |
-| `databricks/unity-catalog/volumes/route.ts` | GET POST DELETE | session-only | ● | Azure Monitor, Cosmos |
-| `databricks/warehouses/route.ts` | GET POST DELETE | session-only | ● | Azure Monitor, Cosmos |
+| `databricks/catalogs/route.ts` | GET | session-only | ● | ARM, Azure Monitor, Cosmos |
+| `databricks/clusters/route.ts` | GET POST DELETE | session-only | ● | ARM, Azure Monitor, Cosmos |
+| `databricks/jobs/route.ts` | GET POST DELETE | session-only | ● | ARM, Azure Monitor, Cosmos |
+| `databricks/mlflow/experiments/route.ts` | GET POST | session-only | ● | ARM, Azure Monitor, Cosmos |
+| `databricks/mlflow/models/route.ts` | GET POST DELETE | session-only | ● | ARM, Azure Monitor, Cosmos |
+| `databricks/notebooks/route.ts` | GET POST DELETE | session-only | ● | ARM, Azure Monitor, Cosmos |
+| `databricks/pipelines/route.ts` | GET POST DELETE | session-only | ● | ARM, Azure Monitor, Cosmos |
+| `databricks/repos/route.ts` | GET POST DELETE | session-only | ● | ARM, Azure Monitor, Cosmos |
+| `databricks/serving-endpoints/route.ts` | GET POST DELETE | session-only | ● | ARM, Azure Monitor, Cosmos |
+| `databricks/unity-catalog/bindings/route.ts` | GET POST PATCH | session-only | ● | ARM, Azure Monitor, Cosmos |
+| `databricks/unity-catalog/catalogs/route.ts` | GET POST PATCH DELETE | session-only | ● | ARM, Azure Monitor, Cosmos |
+| `databricks/unity-catalog/clean-rooms/route.ts` | GET POST | session-only | ● | ARM, Azure Monitor, Cosmos |
+| `databricks/unity-catalog/connections/route.ts` | GET POST DELETE | session-only | ● | ARM, Azure Monitor, Cosmos |
+| `databricks/unity-catalog/data-classification/route.ts` | GET | session-only | ● | ARM, Azure Monitor, Cosmos |
+| `databricks/unity-catalog/external-locations/route.ts` | GET POST PATCH DELETE | session-only | ● | ARM, Azure Monitor, Cosmos |
+| `databricks/unity-catalog/functions/route.ts` | GET DELETE | session-only | ● | ARM, Azure Monitor, Cosmos |
+| `databricks/unity-catalog/governed-tags/route.ts` | GET POST | session-only | ● | ARM, Azure Monitor, Cosmos |
+| `databricks/unity-catalog/grants/route.ts` | GET PATCH | admin | ● | ARM, Azure Monitor, Cosmos |
+| `databricks/unity-catalog/lineage/route.ts` | GET | session-only | ● | ARM, Azure Monitor, Cosmos |
+| `databricks/unity-catalog/marketplace/route.ts` | GET | session-only | ● | ARM, Azure Monitor, Cosmos |
+| `databricks/unity-catalog/metric-views/route.ts` | GET POST | session-only | ● | ARM, Azure Monitor, Cosmos |
+| `databricks/unity-catalog/models/route.ts` | GET | session-only | ● | ARM, Azure Monitor, Cosmos |
+| `databricks/unity-catalog/online-tables/route.ts` | GET POST DELETE | session-only | ● | ARM, Azure Monitor, Cosmos |
+| `databricks/unity-catalog/policies/route.ts` | GET POST | session-only | ● | ARM, Azure Monitor, Cosmos |
+| `databricks/unity-catalog/principals/route.ts` | GET | session-only | ● | ARM, Azure Monitor, Cosmos |
+| `databricks/unity-catalog/quality-monitors/route.ts` | GET | session-only | ● | ARM, Azure Monitor, Cosmos |
+| `databricks/unity-catalog/schemas/route.ts` | GET POST PATCH DELETE | session-only | ● | ARM, Azure Monitor, Cosmos |
+| `databricks/unity-catalog/storage-credentials/route.ts` | GET POST PATCH DELETE | session-only | ● | ARM, Azure Monitor, Cosmos |
+| `databricks/unity-catalog/system-tables/route.ts` | GET POST | admin | ● | ADX, ARM, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics |
+| `databricks/unity-catalog/tables/route.ts` | GET POST PATCH DELETE | session-only | ● | ARM, Azure Monitor, Cosmos |
+| `databricks/unity-catalog/tags/route.ts` | GET POST | session-only | ● | ARM, Azure Monitor, Cosmos |
+| `databricks/unity-catalog/temporary-credentials/route.ts` | POST | session-only | ● | ARM, Azure Monitor, Cosmos |
+| `databricks/unity-catalog/volumes/route.ts` | GET POST DELETE | session-only | ● | ARM, Azure Monitor, Cosmos |
+| `databricks/warehouses/route.ts` | GET POST DELETE | session-only | ● | ARM, Azure Monitor, Cosmos |
 | `databricks/workspace/route.ts` | GET | session-only | ● | — |
 
 ## debug
@@ -841,7 +841,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 
 | Route | Methods | Auth scope | Gated | Backends |
 | --- | --- | --- | :---: | --- |
-| `delta-sharing/[...path]/route.ts` | GET POST | public | ● | Cosmos |
+| `delta-sharing/[...path]/route.ts` | GET POST | public | ● | ARM, Cosmos |
 
 ## demo
 
@@ -910,7 +910,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 
 | Route | Methods | Auth scope | Gated | Backends |
 | --- | --- | --- | :---: | --- |
-| `dq/monitors/route.ts` | GET POST DELETE | session-only | ● | ADLS, Azure Monitor, Azure SQL, Azure Storage, Cosmos, Databricks, Event Hubs / Service Bus, Key Vault, PostgreSQL, Synapse, Synapse SQL |
+| `dq/monitors/route.ts` | GET POST DELETE | session-only | ● | ADLS, ARM, Azure Monitor, Azure SQL, Azure Storage, Cosmos, Databricks, Event Hubs / Service Bus, Key Vault, PostgreSQL, Synapse, Synapse SQL |
 | `dq/results/route.ts` | GET | session-only |  | Cosmos |
 | `dq/rules/route.ts` | — | public |  | — |
 | `dq/run/route.ts` | POST | session-only | ● | ADLS, ADX, ARM, Azure Monitor, Azure SQL, Azure Storage, Cosmos, Databricks, Event Hubs / Service Bus, Key Vault, Managed Identity, PostgreSQL, Synapse, Synapse SQL |
@@ -919,14 +919,14 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 
 | Route | Methods | Auth scope | Gated | Backends |
 | --- | --- | --- | :---: | --- |
-| `duckdb/capabilities/route.ts` | GET | session-only |  | ADX, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics |
+| `duckdb/capabilities/route.ts` | GET | session-only |  | ADX, ARM, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics |
 | `duckdb/query/route.ts` | POST | session-only |  | ADLS, ARM, Azure Monitor, Azure SQL, Azure Storage, Cosmos, Managed Identity, Synapse, Synapse SQL |
 
 ## ducklake
 
 | Route | Methods | Auth scope | Gated | Backends |
 | --- | --- | --- | :---: | --- |
-| `ducklake/catalog/route.ts` | GET | session-only |  | ADX, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics |
+| `ducklake/catalog/route.ts` | GET | session-only |  | ADX, ARM, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics |
 
 ## embed
 
@@ -953,7 +953,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `eventhubs/authrules/route.ts` | GET | session-only | ● | ARM, Event Hubs |
 | `eventhubs/capture/route.ts` | GET PUT | session-only | ● | ARM, Event Hubs |
 | `eventhubs/consumergroups/route.ts` | GET POST DELETE | session-only | ● | ARM, Event Hubs |
-| `eventhubs/data-explorer/route.ts` | GET POST | session-only | ● | Event Hubs, Event Hubs / Service Bus |
+| `eventhubs/data-explorer/route.ts` | GET POST | session-only | ● | ARM, Event Hubs, Event Hubs / Service Bus |
 | `eventhubs/geodr-actions/route.ts` | POST | session-only | ● | ARM, Event Hubs |
 | `eventhubs/geodr/route.ts` | GET | session-only | ● | ARM, Event Hubs |
 | `eventhubs/hubs/route.ts` | GET POST DELETE | admin | ● | ARM, Cosmos, Event Hubs |
@@ -1002,39 +1002,39 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | --- | --- | --- | :---: | --- |
 | `foundry/accounts/route.ts` | GET | session-only |  | ARM, Azure AI Services |
 | `foundry/activity/route.ts` | GET | session-only |  | ARM, Azure AI Services, Azure Monitor |
-| `foundry/agents/[name]/route.ts` | GET DELETE | session-only | ● | AI Foundry |
+| `foundry/agents/[name]/route.ts` | GET DELETE | session-only | ● | AI Foundry, ARM |
 | `foundry/agents/eval/judge/route.ts` | POST | session-only | ● | AML, ARM, Azure AI Services, Azure Cache for Redis, Azure OpenAI, Cosmos |
 | `foundry/agents/eval/route.ts` | GET POST | session-only | ● | AI Foundry, AML, ARM, Azure AI Services, Azure Cache for Redis, Azure OpenAI, Cosmos |
 | `foundry/agents/rollup/route.ts` | GET | session-only |  | Cosmos |
-| `foundry/agents/route.ts` | GET POST | session-only | ● | AI Foundry, Cosmos |
+| `foundry/agents/route.ts` | GET POST | session-only | ● | AI Foundry, ARM, Cosmos |
 | `foundry/agents/run/route.ts` | POST | session-only | ● | AI Foundry, AML, ARM, Azure AI Services, Azure Cache for Redis, Azure Monitor, Azure OpenAI, Cosmos |
 | `foundry/agents/spans/route.ts` | GET | session-only | ● | Cosmos |
 | `foundry/agents/threads/route.ts` | GET DELETE | owner-scoped |  | Cosmos |
 | `foundry/audio/route.ts` | POST | session-only |  | ARM, Azure AI Services |
-| `foundry/batch/[batchId]/route.ts` | GET DELETE | session-only |  | ARM, Azure AI Services |
-| `foundry/batch/route.ts` | GET POST | session-only |  | ARM, Azure AI Services |
+| `foundry/batch/[batchId]/route.ts` | GET DELETE | admin |  | ARM, Azure AI Services, Cosmos, Microsoft Graph |
+| `foundry/batch/route.ts` | GET POST | admin |  | ARM, Azure AI Services, Cosmos, Microsoft Graph |
 | `foundry/browser-tool/status/route.ts` | GET | session-only |  | — |
 | `foundry/chat/route.ts` | POST | session-only | ● | AI Search, ARM, Azure AI Services, Cosmos |
 | `foundry/computes/[id]/start/route.ts` | POST | session-only |  | AML, ARM |
 | `foundry/computes/[id]/status/route.ts` | GET | session-only |  | AML, ARM |
 | `foundry/computes/route.ts` | GET | session-only |  | AML, ARM |
-| `foundry/connections/route.ts` | GET POST PATCH DELETE | session-only |  | AML, ARM, Cosmos |
-| `foundry/data-sources/route.ts` | GET | session-only | ● | AI Search, Cosmos |
+| `foundry/connections/route.ts` | GET POST PATCH DELETE | admin |  | AML, ARM, Cosmos |
+| `foundry/data-sources/route.ts` | GET | session-only | ● | AI Search, ARM, Cosmos |
 | `foundry/datastores/route.ts` | GET | session-only |  | AML, ARM |
 | `foundry/deployments/route.ts` | GET | session-only |  | AML, ARM |
-| `foundry/evaluations/files/route.ts` | POST | session-only |  | ARM, Azure AI Services |
-| `foundry/evaluations/route.ts` | GET POST DELETE | session-only |  | ARM, Azure AI Services |
-| `foundry/fine-tuning/[jobId]/route.ts` | GET POST | session-only |  | ARM, Azure AI Services |
-| `foundry/fine-tuning/files/route.ts` | POST | session-only |  | ARM, Azure AI Services |
-| `foundry/fine-tuning/route.ts` | GET POST | session-only |  | ARM, Azure AI Services |
+| `foundry/evaluations/files/route.ts` | POST | admin |  | ARM, Azure AI Services, Cosmos, Microsoft Graph |
+| `foundry/evaluations/route.ts` | GET POST DELETE | admin |  | ARM, Azure AI Services, Cosmos, Microsoft Graph |
+| `foundry/fine-tuning/[jobId]/route.ts` | GET POST | admin |  | ARM, Azure AI Services, Cosmos |
+| `foundry/fine-tuning/files/route.ts` | POST | admin |  | ARM, Azure AI Services, Cosmos |
+| `foundry/fine-tuning/route.ts` | GET POST | admin |  | ARM, Azure AI Services, Cosmos |
 | `foundry/images/route.ts` | POST | session-only |  | ARM, Azure AI Services |
-| `foundry/keys/route.ts` | GET | session-only |  | ARM, Azure AI Services |
-| `foundry/model-deployments/route.ts` | GET POST DELETE | session-only |  | ARM, Azure AI Services |
+| `foundry/keys/route.ts` | GET | admin |  | ARM, Azure AI Services, Cosmos |
+| `foundry/model-deployments/route.ts` | GET POST DELETE | admin |  | ARM, Azure AI Services, Cosmos |
 | `foundry/models-catalog/route.ts` | GET | session-only |  | ARM, Azure AI Services |
-| `foundry/networking/route.ts` | GET PATCH | session-only |  | ARM, Azure AI Services |
+| `foundry/networking/route.ts` | GET PATCH | admin |  | ARM, Azure AI Services, Cosmos |
 | `foundry/observability/route.ts` | GET | session-only |  | AML, ARM |
 | `foundry/projects/route.ts` | GET | session-only |  | AI Foundry, ARM, Azure AI Services, Cosmos |
-| `foundry/quota/route.ts` | GET POST | session-only |  | ARM, Azure AI Services |
+| `foundry/quota/route.ts` | GET POST | admin |  | ARM, Azure AI Services, Cosmos |
 | `foundry/rbac/route.ts` | GET | session-only |  | ARM, Azure AI Services, Azure RBAC |
 | `foundry/workspace/route.ts` | GET | session-only |  | AML, ARM |
 
@@ -1051,7 +1051,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 
 | Route | Methods | Auth scope | Gated | Backends |
 | --- | --- | --- | :---: | --- |
-| `governance/catalog/route.ts` | GET | session-only |  | AI Search, Cosmos |
+| `governance/catalog/route.ts` | GET | session-only |  | AI Search, ARM, Cosmos |
 | `governance/classification-types/route.ts` | GET POST DELETE | session-only |  | Cosmos |
 | `governance/classifications/route.ts` | GET | session-only |  | Cosmos |
 | `governance/classifications/system/route.ts` | GET | session-only |  | Purview |
@@ -1063,17 +1063,17 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `governance/dlp/restrict/route.ts` | POST | admin | ● | ADLS, ADX, ARM, Azure RBAC, Azure SQL, Azure Storage, Cosmos, Managed Identity, Resource Graph, Synapse, Synapse SQL |
 | `governance/dlp/scan/route.ts` | GET POST | session-only |  | Cosmos, Purview |
 | `governance/dlp/schemas/route.ts` | GET | session-only | ● | ARM, Azure SQL, Managed Identity, Synapse, Synapse SQL |
-| `governance/dlp/violations/route.ts` | GET | session-only |  | Cosmos, Microsoft Graph, Purview |
-| `governance/domains/route.ts` | GET POST | session-only |  | Cosmos, Fabric |
+| `governance/dlp/violations/route.ts` | GET | session-only |  | ARM, Cosmos, Microsoft Graph, Purview |
+| `governance/domains/route.ts` | GET POST | session-only |  | ARM, Cosmos, Fabric |
 | `governance/dq-findings/route.ts` | GET | session-only |  | Cosmos |
 | `governance/govern/actions/route.ts` | GET | admin |  | Cosmos |
 | `governance/govern/copilot/route.ts` | POST | admin |  | AML, ARM, Azure AI Services, Azure Cache for Redis, Azure OpenAI, Cosmos |
-| `governance/govern/embed/route.ts` | GET | admin | ● | Fabric, Power BI |
+| `governance/govern/embed/route.ts` | GET | admin | ● | ARM, Fabric, Power BI |
 | `governance/govern/owner/route.ts` | GET | session-only |  | Cosmos |
 | `governance/govern/posture/route.ts` | GET | admin | ● | ARM, Cosmos, Log Analytics, Microsoft Graph, Purview |
 | `governance/govern/refresh/route.ts` | POST | session-only | ● | Cosmos |
 | `governance/govern/trigger-scan/route.ts` | GET POST | admin |  | ARM, Compute, Purview |
-| `governance/identities/search/route.ts` | GET | admin | ● | Cosmos, Microsoft Graph |
+| `governance/identities/search/route.ts` | GET | admin | ● | ARM, Cosmos, Microsoft Graph |
 | `governance/insights/route.ts` | GET | session-only |  | Azure Cache for Redis, Cosmos |
 | `governance/irm/route.ts` | GET POST | session-only |  | ARM, Azure Monitor, Cosmos, Log Analytics |
 | `governance/label-propagation/[itemId]/route.ts` | GET | session-only |  | Cosmos |
@@ -1114,7 +1114,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | Route | Methods | Auth scope | Gated | Backends |
 | --- | --- | --- | :---: | --- |
 | `help-copilot/chat/route.ts` | POST | session-only |  | ADF, AI Search, AML, ARM, Azure AI Services, Azure Cache for Redis, Azure OpenAI, Cosmos, Resource Graph |
-| `help-copilot/reindex/route.ts` | GET POST | session-only | ● | AI Search, Cosmos |
+| `help-copilot/reindex/route.ts` | GET POST | session-only | ● | AI Search, ARM, Cosmos |
 | `help-copilot/sessions/route.ts` | GET | session-only |  | Cosmos |
 
 ## insights
@@ -1131,18 +1131,18 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | Route | Methods | Auth scope | Gated | Backends |
 | --- | --- | --- | :---: | --- |
 | `internal/assets/reconcile/route.ts` | POST | owner-scoped |  | ADLS, AI Search, ARM, Azure Cache for Redis, Azure Monitor, Azure Storage, Cosmos, Event Grid, Event Hubs / Service Bus, Managed Identity, Microsoft Graph, Power Automate, Power Platform, Purview, Service Bus, Synapse |
-| `internal/copilot/eval-probe/route.ts` | GET POST | public |  | AI Search, AML, ARM, Azure AI Services, Azure Cache for Redis, Azure OpenAI, Cosmos |
-| `internal/copilot/memory/consolidate/route.ts` | GET POST | public |  | AI Search, Cosmos |
-| `internal/copilot/search-probe/route.ts` | POST | session-only | ● | AI Search, Cosmos |
-| `internal/copilot/skills/learn/route.ts` | GET POST | public |  | AML, ARM, Azure AI Services, Azure Cache for Redis, Azure OpenAI, Cosmos |
+| `internal/copilot/eval-probe/route.ts` | GET POST | session-only |  | AI Search, AML, ARM, Azure AI Services, Azure Cache for Redis, Azure OpenAI, Cosmos |
+| `internal/copilot/memory/consolidate/route.ts` | GET POST | public |  | AI Search, ARM, Cosmos |
+| `internal/copilot/search-probe/route.ts` | POST | session-only | ● | AI Search, ARM, Cosmos |
+| `internal/copilot/skills/learn/route.ts` | GET POST | session-only |  | AML, ARM, Azure AI Services, Azure Cache for Redis, Azure OpenAI, Cosmos |
 | `internal/copilot/tools/[name]/invoke/route.ts` | POST | session-only |  | AAS, ADF, ADLS, ADX, AI Foundry, AI Search, AKS, AML, APIM, ARM, Azure AI Services, Azure Cache for Redis, Azure Monitor, Azure Networking, Azure OpenAI, Azure RBAC, Azure SQL, Azure Storage, Batch, Compute, Container Apps, Cosmos, Cost Management, Databricks, Event Grid, Event Hubs, Event Hubs / Service Bus, Fabric, IoT Hub, Key Vault, Log Analytics, Loom service, Managed Identity, Microsoft Graph, PostgreSQL, Power Automate, Power BI, Power Platform, Purview, Resource Graph, Service Bus, Stream Analytics, Synapse, Synapse SQL |
 | `internal/copilot/tools/route.ts` | GET | session-only |  | AAS, ADF, ADLS, ADX, AI Foundry, AI Search, AKS, AML, APIM, ARM, Azure AI Services, Azure Cache for Redis, Azure Monitor, Azure Networking, Azure OpenAI, Azure RBAC, Azure SQL, Azure Storage, Batch, Compute, Container Apps, Cosmos, Cost Management, Databricks, Event Grid, Event Hubs, Event Hubs / Service Bus, Fabric, IoT Hub, Key Vault, Log Analytics, Loom service, Managed Identity, Microsoft Graph, PostgreSQL, Power Automate, Power BI, Power Platform, Purview, Resource Graph, Service Bus, Stream Analytics, Synapse, Synapse SQL |
 | `internal/cost-anomaly/run/route.ts` | POST | public | ● | ARM, Azure Cache for Redis, Azure Monitor, Cosmos, Cost Management |
 | `internal/governance/reconcile/route.ts` | POST | public |  | ADLS, ADX, ARM, Azure SQL, Azure Storage, Cosmos, PostgreSQL, Purview, Resource Graph, Synapse |
-| `internal/lineage/reconcile/route.ts` | POST | public |  | Cosmos, Purview |
-| `internal/scheduler/tick/route.ts` | POST | public | ● | ADF, ADLS, ADX, AML, ARM, Azure SQL, Azure Storage, Cosmos, Managed Identity, PostgreSQL, Purview, Resource Graph, Synapse |
+| `internal/lineage/reconcile/route.ts` | POST | public |  | ARM, Cosmos, Purview |
+| `internal/scheduler/tick/route.ts` | POST | owner-scoped | ● | ADF, ADLS, ADX, AML, ARM, Azure SQL, Azure Storage, Cosmos, Managed Identity, Microsoft Graph, PostgreSQL, Purview, Resource Graph, Synapse |
 | `internal/spark/keep-warm/route.ts` | GET POST | session-only | ● | ARM, Azure Cache for Redis, Azure Monitor, Cosmos, Resource Graph, Synapse |
-| `internal/topology/register-domain/route.ts` | POST | public |  | Cosmos, Purview |
+| `internal/topology/register-domain/route.ts` | POST | public |  | ARM, Cosmos, Purview |
 
 ## iq
 
@@ -1211,9 +1211,9 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `items/activator/[id]/start/route.ts` | POST | owner-scoped |  | ARM, Azure Monitor, Cosmos, Fabric, Microsoft Graph, Power BI |
 | `items/activator/[id]/stop/route.ts` | POST | owner-scoped |  | ARM, Azure Monitor, Cosmos, Fabric, Microsoft Graph, Power BI |
 | `items/activator/route.ts` | GET POST | owner-scoped |  | ADF, ADLS, ADX, AI Search, ARM, Azure SQL, Azure Storage, Compute, Cosmos, Fabric, Loom service, Microsoft Graph, PostgreSQL, Power BI, Purview, Resource Graph, Synapse |
-| `items/adf-dataset/[id]/route.ts` | GET PUT DELETE | session-only |  | ADF, ARM, Resource Graph |
-| `items/adf-dataset/route.ts` | GET POST | session-only |  | ADF, ARM, Resource Graph |
-| `items/adf-pipeline/[id]/bind/route.ts` | GET POST | owner-scoped |  | ADF, ARM, Cosmos, Microsoft Graph, Resource Graph |
+| `items/adf-dataset/[id]/route.ts` | GET PUT DELETE | owner-scoped |  | ADF, ARM, Cosmos, Microsoft Graph, Resource Graph |
+| `items/adf-dataset/route.ts` | GET POST | owner-scoped |  | ADF, ARM, Cosmos, Microsoft Graph, Resource Graph |
+| `items/adf-pipeline/[id]/bind/route.ts` | GET POST | admin |  | ADF, ARM, Cosmos, Microsoft Graph, Resource Graph |
 | `items/adf-pipeline/[id]/connections/route.ts` | GET | session-only | ● | ADF, ARM, Resource Graph, Synapse |
 | `items/adf-pipeline/[id]/copilot/route.ts` | POST | owner-scoped |  | AAS, ADF, ADLS, ADX, AI Foundry, AI Search, AKS, AML, APIM, ARM, Azure AI Services, Azure Cache for Redis, Azure Monitor, Azure Networking, Azure OpenAI, Azure RBAC, Azure SQL, Azure Storage, Batch, Compute, Container Apps, Cosmos, Cost Management, Databricks, Dataverse, Event Grid, Event Hubs, Event Hubs / Service Bus, Fabric, IoT Hub, Key Vault, Log Analytics, Loom service, Managed Identity, Microsoft Graph, Microsoft Sentinel, PostgreSQL, Power Automate, Power BI, Power Platform, Purview, Resource Graph, Service Bus, Stream Analytics, Synapse, Synapse SQL |
 | `items/adf-pipeline/[id]/debug/route.ts` | POST | owner-scoped |  | ADF, ARM, Cosmos, Microsoft Graph, Resource Graph |
@@ -1222,21 +1222,21 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `items/adf-pipeline/[id]/runs/route.ts` | GET | owner-scoped |  | ADF, ARM, Cosmos, Microsoft Graph, Resource Graph |
 | `items/adf-pipeline/[id]/triggers/route.ts` | GET POST | owner-scoped |  | ADF, ARM, Cosmos, Microsoft Graph, Resource Graph |
 | `items/adf-pipeline/[id]/validate/route.ts` | POST | owner-scoped |  | ADF, ARM, Cosmos, Microsoft Graph, Resource Graph |
-| `items/adf-pipeline/route.ts` | GET POST | session-only |  | ADF, ARM, Resource Graph |
-| `items/adf-trigger/[id]/route.ts` | GET PUT DELETE | session-only |  | ADF, ARM, Resource Graph |
-| `items/adf-trigger/[id]/state/route.ts` | POST | session-only |  | ADF, ARM, Resource Graph |
-| `items/adf-trigger/route.ts` | GET POST | session-only |  | ADF, ARM, Resource Graph |
+| `items/adf-pipeline/route.ts` | GET POST | owner-scoped |  | ADF, ARM, Cosmos, Microsoft Graph, Resource Graph |
+| `items/adf-trigger/[id]/route.ts` | GET PUT DELETE | owner-scoped |  | ADF, ARM, Cosmos, Microsoft Graph, Resource Graph |
+| `items/adf-trigger/[id]/state/route.ts` | POST | owner-scoped |  | ADF, ARM, Cosmos, Microsoft Graph, Resource Graph |
+| `items/adf-trigger/route.ts` | GET POST | owner-scoped |  | ADF, ARM, Cosmos, Microsoft Graph, Resource Graph |
 | `items/agent-flow/[id]/a2a/route.ts` | GET POST | owner-scoped |  | AAS, ADX, AI Foundry, AI Search, AML, ARM, Azure AI Services, Azure Cache for Redis, Azure Monitor, Azure OpenAI, Azure SQL, Container Apps, Cosmos, Dataverse, Fabric, Key Vault, Managed Identity, Microsoft Graph, Microsoft Sentinel, Power BI, Synapse, Synapse SQL |
 | `items/agent-flow/[id]/mcp/route.ts` | GET POST | owner-scoped |  | AAS, ADX, AI Foundry, AI Search, AML, ARM, Azure AI Services, Azure Cache for Redis, Azure Monitor, Azure OpenAI, Azure SQL, Container Apps, Cosmos, Dataverse, Fabric, Key Vault, Managed Identity, Microsoft Graph, Microsoft Sentinel, Power BI, Synapse, Synapse SQL |
 | `items/agent-flow/[id]/publish-mcp/route.ts` | POST DELETE | owner-scoped |  | ARM, Cosmos, Microsoft Graph |
 | `items/agent-flow/[id]/route.ts` | GET PATCH DELETE | owner-scoped |  | AI Search, ARM, Cosmos, Microsoft Graph, Purview |
 | `items/agent-flow/[id]/run/route.ts` | POST | owner-scoped |  | AAS, ADX, AI Foundry, AI Search, AML, ARM, Azure AI Services, Azure Cache for Redis, Azure OpenAI, Azure SQL, Container Apps, Cosmos, Dataverse, Fabric, Key Vault, Managed Identity, Microsoft Graph, Microsoft Sentinel, Power BI, Synapse, Synapse SQL |
 | `items/agent-flow/[id]/runs/route.ts` | GET | owner-scoped |  | ARM, Cosmos, Microsoft Graph |
-| `items/ai-builder-model/[id]/predict/route.ts` | POST | session-only |  | Dataverse, Power Automate, Power Platform |
-| `items/ai-builder-model/[id]/publish/route.ts` | POST | session-only |  | Dataverse, Power Automate, Power Platform |
-| `items/ai-builder-model/[id]/route.ts` | GET | session-only |  | Power Automate, Power Platform |
-| `items/ai-builder-model/[id]/train/route.ts` | POST | session-only |  | Dataverse, Power Automate, Power Platform |
-| `items/ai-builder-model/route.ts` | GET | session-only |  | Power Automate, Power Platform |
+| `items/ai-builder-model/[id]/predict/route.ts` | POST | session-only |  | ARM, Dataverse, Power Automate, Power Platform |
+| `items/ai-builder-model/[id]/publish/route.ts` | POST | session-only |  | ARM, Dataverse, Power Automate, Power Platform |
+| `items/ai-builder-model/[id]/route.ts` | GET | session-only |  | ARM, Power Automate, Power Platform |
+| `items/ai-builder-model/[id]/train/route.ts` | POST | session-only |  | ARM, Dataverse, Power Automate, Power Platform |
+| `items/ai-builder-model/route.ts` | GET | session-only |  | ARM, Power Automate, Power Platform |
 | `items/ai-enrich/[service]/preview/route.ts` | POST | session-only |  | ARM, Azure AI Services |
 | `items/ai-enrichment/[id]/preview/route.ts` | POST | owner-scoped | ● | AML, ARM, Azure AI Services, Azure Monitor, Azure OpenAI, Cosmos, Microsoft Graph |
 | `items/ai-enrichment/[id]/route.ts` | GET PUT DELETE | owner-scoped |  | AI Search, ARM, Cosmos, Microsoft Graph, Purview |
@@ -1247,13 +1247,13 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `items/ai-foundry-project/route.ts` | GET POST | session-only |  | AML, ARM |
 | `items/ai-red-team/[id]/route.ts` | GET PATCH DELETE | owner-scoped |  | AI Search, ARM, Cosmos, Microsoft Graph, Purview |
 | `items/ai-red-team/[id]/run/route.ts` | POST | owner-scoped | ● | AI Search, AML, ARM, Azure AI Services, Azure Cache for Redis, Azure OpenAI, Cosmos, Microsoft Graph |
-| `items/ai-search-index/[id]/analyze/route.ts` | POST | admin |  | AI Search, Cosmos |
-| `items/ai-search-index/[id]/bind/route.ts` | GET POST | admin |  | AI Search, Cosmos |
-| `items/ai-search-index/[id]/indexers/route.ts` | GET POST | admin |  | AI Search, Cosmos |
-| `items/ai-search-index/[id]/route.ts` | GET PUT DELETE | admin |  | AI Search, Cosmos |
-| `items/ai-search-index/[id]/search/route.ts` | POST | admin |  | AI Search, Cosmos |
-| `items/ai-search-index/[id]/stats/route.ts` | GET | admin |  | AI Search, Cosmos |
-| `items/ai-search-index/route.ts` | GET POST | admin |  | AI Search, Cosmos |
+| `items/ai-search-index/[id]/analyze/route.ts` | POST | admin |  | AI Search, ARM, Cosmos |
+| `items/ai-search-index/[id]/bind/route.ts` | GET POST | admin |  | AI Search, ARM, Cosmos |
+| `items/ai-search-index/[id]/indexers/route.ts` | GET POST | admin |  | AI Search, ARM, Cosmos |
+| `items/ai-search-index/[id]/route.ts` | GET PUT DELETE | admin |  | AI Search, ARM, Cosmos |
+| `items/ai-search-index/[id]/search/route.ts` | POST | admin |  | AI Search, ARM, Cosmos |
+| `items/ai-search-index/[id]/stats/route.ts` | GET | admin |  | AI Search, ARM, Cosmos |
+| `items/ai-search-index/route.ts` | GET POST | admin |  | AI Search, ARM, Cosmos |
 | `items/aip-logic/[id]/bind-ontology/route.ts` | GET POST | owner-scoped |  | AI Search, ARM, Cosmos, Microsoft Graph, Purview |
 | `items/aip-logic/[id]/deploy/route.ts` | POST | owner-scoped | ● | AI Foundry, AML, ARM, Azure AI Services, Azure OpenAI, Cosmos, Microsoft Graph |
 | `items/aip-logic/[id]/eval/route.ts` | GET POST | owner-scoped |  | AAS, ADX, AI Search, AML, ARM, Azure AI Services, Azure Cache for Redis, Azure OpenAI, Azure SQL, Container Apps, Cosmos, Managed Identity, Microsoft Graph, Synapse, Synapse SQL |
@@ -1276,8 +1276,8 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `items/apim-api/[id]/spec/route.ts` | GET | session-only |  | APIM, ARM |
 | `items/apim-api/[id]/test-call/route.ts` | POST | session-only |  | APIM, ARM |
 | `items/apim-api/route.ts` | GET POST | session-only | ● | Cosmos |
-| `items/apim-policy/[id]/route.ts` | GET PUT | session-only |  | APIM, ARM |
-| `items/apim-policy/route.ts` | GET PUT | session-only | ● | Cosmos |
+| `items/apim-policy/[id]/route.ts` | GET PUT | admin |  | APIM, ARM, Cosmos |
+| `items/apim-policy/route.ts` | GET PUT | admin | ● | Cosmos |
 | `items/apim-product/[id]/apis/route.ts` | GET POST DELETE | session-only |  | APIM, ARM |
 | `items/apim-product/[id]/route.ts` | GET PUT DELETE | session-only |  | APIM, ARM |
 | `items/apim-product/[id]/subscriptions/route.ts` | GET | session-only |  | APIM, ARM |
@@ -1297,7 +1297,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `items/azure-sql-database/[id]/maintenance-configs/route.ts` | GET | session-only |  | ARM, Azure Maintenance, Azure SQL |
 | `items/azure-sql-database/[id]/mirroring/route.ts` | POST | owner-scoped |  | ADF, ADLS, ARM, Azure Monitor, Azure SQL, Azure Storage, Cosmos, Key Vault, Managed Identity, Microsoft Graph, PostgreSQL, Resource Graph, Synapse, Synapse SQL |
 | `items/azure-sql-database/[id]/performance/route.ts` | POST | owner-scoped |  | ARM, Azure SQL, Cosmos, Microsoft Graph, PostgreSQL, Synapse, Synapse SQL |
-| `items/azure-sql-database/[id]/principal-search/route.ts` | GET | session-only |  | Microsoft Graph |
+| `items/azure-sql-database/[id]/principal-search/route.ts` | GET | session-only |  | ARM, Microsoft Graph |
 | `items/azure-sql-database/[id]/queries/route.ts` | GET POST DELETE | owner-scoped |  | ARM, Cosmos, Microsoft Graph |
 | `items/azure-sql-database/[id]/query/cancel/route.ts` | POST | session-only |  | Cosmos |
 | `items/azure-sql-database/[id]/query/route.ts` | POST | owner-scoped |  | ARM, Azure SQL, Cosmos, Microsoft Graph, PostgreSQL, Synapse, Synapse SQL |
@@ -1324,22 +1324,22 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `items/compute/route.ts` | GET POST | session-only |  | AML, ARM |
 | `items/content-safety/blocklists/items/route.ts` | GET POST DELETE | session-only |  | ARM, Azure AI Services, Cosmos |
 | `items/content-safety/blocklists/route.ts` | GET POST DELETE | session-only |  | ARM, Azure AI Services, Cosmos |
-| `items/content-safety/rai-policies/route.ts` | GET POST DELETE | session-only |  | ARM, Azure AI Services, Cosmos |
+| `items/content-safety/rai-policies/route.ts` | GET POST DELETE | admin |  | ARM, Azure AI Services, Cosmos |
 | `items/content-safety/route.ts` | GET POST | session-only |  | ARM, Azure AI Services, Cosmos |
-| `items/copilot-studio-action/[id]/route.ts` | PATCH DELETE | session-only |  | Cosmos, Power Automate, Power Platform |
-| `items/copilot-studio-action/route.ts` | GET POST | session-only |  | Cosmos, Power Automate, Power Platform |
-| `items/copilot-studio-agent/[id]/directline-token/route.ts` | POST | session-only |  | Cosmos, Direct Line |
-| `items/copilot-studio-agent/[id]/publish/route.ts` | POST | session-only |  | Cosmos, Dataverse, Power Automate, Power Platform |
-| `items/copilot-studio-agent/[id]/route.ts` | GET PATCH DELETE | session-only |  | Cosmos, Power Automate, Power Platform |
-| `items/copilot-studio-agent/route.ts` | GET POST | session-only |  | Cosmos, Power Automate, Power Platform |
-| `items/copilot-studio-analytics/[id]/route.ts` | GET | session-only |  | Cosmos, Power Automate, Power Platform |
-| `items/copilot-studio-channel/[id]/publish/route.ts` | POST | session-only |  | Bot Service, Cosmos, Power Automate, Power Platform |
-| `items/copilot-studio-channel/route.ts` | GET | session-only |  | Cosmos, Power Automate, Power Platform |
-| `items/copilot-studio-knowledge/[id]/route.ts` | DELETE | session-only |  | Cosmos, Power Automate, Power Platform |
-| `items/copilot-studio-knowledge/route.ts` | GET POST | session-only |  | Cosmos, Power Automate, Power Platform |
-| `items/copilot-studio-topic/[id]/route.ts` | GET PATCH DELETE | session-only |  | Cosmos, Power Automate, Power Platform |
-| `items/copilot-studio-topic/route.ts` | GET POST | session-only |  | Cosmos, Power Automate, Power Platform |
-| `items/copilot-template-library/[id]/route.ts` | GET POST DELETE | session-only |  | Cosmos, Power Automate, Power Platform |
+| `items/copilot-studio-action/[id]/route.ts` | PATCH DELETE | session-only |  | ARM, Cosmos, Power Automate, Power Platform |
+| `items/copilot-studio-action/route.ts` | GET POST | session-only |  | ARM, Cosmos, Power Automate, Power Platform |
+| `items/copilot-studio-agent/[id]/directline-token/route.ts` | POST | session-only |  | ARM, Cosmos, Direct Line |
+| `items/copilot-studio-agent/[id]/publish/route.ts` | POST | session-only |  | ARM, Cosmos, Dataverse, Power Automate, Power Platform |
+| `items/copilot-studio-agent/[id]/route.ts` | GET PATCH DELETE | session-only |  | ARM, Cosmos, Power Automate, Power Platform |
+| `items/copilot-studio-agent/route.ts` | GET POST | session-only |  | ARM, Cosmos, Power Automate, Power Platform |
+| `items/copilot-studio-analytics/[id]/route.ts` | GET | session-only |  | ARM, Cosmos, Power Automate, Power Platform |
+| `items/copilot-studio-channel/[id]/publish/route.ts` | POST | session-only |  | ARM, Bot Service, Cosmos, Power Automate, Power Platform |
+| `items/copilot-studio-channel/route.ts` | GET | session-only |  | ARM, Cosmos, Power Automate, Power Platform |
+| `items/copilot-studio-knowledge/[id]/route.ts` | DELETE | session-only |  | ARM, Cosmos, Power Automate, Power Platform |
+| `items/copilot-studio-knowledge/route.ts` | GET POST | session-only |  | ARM, Cosmos, Power Automate, Power Platform |
+| `items/copilot-studio-topic/[id]/route.ts` | GET PATCH DELETE | session-only |  | ARM, Cosmos, Power Automate, Power Platform |
+| `items/copilot-studio-topic/route.ts` | GET POST | session-only |  | ARM, Cosmos, Power Automate, Power Platform |
+| `items/copilot-template-library/[id]/route.ts` | GET POST DELETE | session-only |  | ARM, Cosmos, Power Automate, Power Platform |
 | `items/copilot-template-library/route.ts` | GET POST | session-only |  | Cosmos |
 | `items/copy-job/[id]/route.ts` | GET PUT DELETE | owner-scoped |  | AI Search, ARM, Cosmos, Microsoft Graph, Purview, Synapse |
 | `items/copy-job/[id]/run/route.ts` | POST | owner-scoped | ● | ADF, ARM, Azure SQL, Cosmos, Microsoft Graph, Resource Graph, Synapse, Synapse SQL |
@@ -1358,7 +1358,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `items/dashboard/[id]/route.ts` | GET PUT DELETE | owner-scoped |  | ARM, Cosmos, Fabric, Microsoft Graph, Power BI |
 | `items/dashboard/[id]/tile-embed-token/route.ts` | POST | owner-scoped |  | ARM, Cosmos, Fabric, Microsoft Graph, Power BI |
 | `items/dashboard/[id]/tile-query/route.ts` | POST | owner-scoped | ● | AAS, ADX, AML, ARM, Azure AI Services, Azure Cache for Redis, Azure OpenAI, Cosmos, Fabric, Managed Identity, Microsoft Graph, Power BI |
-| `items/dashboard/route.ts` | GET | session-only |  | Cosmos, Fabric, Power BI |
+| `items/dashboard/route.ts` | GET | session-only |  | ARM, Cosmos, Fabric, Power BI |
 | `items/data-agent/[id]/a2a/route.ts` | GET POST | owner-scoped |  | AAS, ADX, AI Search, AML, ARM, Azure AI Services, Azure Cache for Redis, Azure Monitor, Azure OpenAI, Azure SQL, Container Apps, Cosmos, Managed Identity, Microsoft Graph, Synapse, Synapse SQL |
 | `items/data-agent/[id]/chat/route.ts` | POST | owner-scoped |  | AAS, ADX, AI Search, AML, ARM, Azure AI Services, Azure Cache for Redis, Azure Monitor, Azure OpenAI, Azure SQL, Container Apps, Cosmos, Managed Identity, Microsoft Graph, Synapse, Synapse SQL |
 | `items/data-agent/[id]/conversations/route.ts` | GET POST DELETE | session-only |  | Cosmos |
@@ -1382,7 +1382,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `items/data-pipeline/[id]/debug/route.ts` | POST | owner-scoped |  | ADF, ARM, Cosmos, Microsoft Graph, Resource Graph |
 | `items/data-pipeline/[id]/evaluate/route.ts` | POST | owner-scoped | ● | ADF, ARM, Cosmos, Microsoft Graph, Resource Graph |
 | `items/data-pipeline/[id]/export/route.ts` | GET | owner-scoped | ● | ADF, ARM, Cosmos, Microsoft Graph, Resource Graph |
-| `items/data-pipeline/[id]/integration-runtimes/route.ts` | GET POST DELETE | owner-scoped | ● | ADF, ARM, Cosmos, Microsoft Graph, Resource Graph |
+| `items/data-pipeline/[id]/integration-runtimes/route.ts` | GET POST DELETE | admin | ● | ADF, ARM, Cosmos, Microsoft Graph, Resource Graph |
 | `items/data-pipeline/[id]/jobs/route.ts` | GET | owner-scoped |  | ADF, ARM, Azure Monitor, Cosmos, Microsoft Graph, Purview, Resource Graph |
 | `items/data-pipeline/[id]/output/route.ts` | GET | owner-scoped |  | ADF, ARM, Azure Monitor, Cosmos, Log Analytics, Microsoft Graph, Purview, Resource Graph |
 | `items/data-pipeline/[id]/publish/route.ts` | POST | owner-scoped | ● | ADF, ARM, Cosmos, Fabric, Microsoft Graph, Resource Graph |
@@ -1406,13 +1406,13 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `items/data-quality/[id]/route.ts` | GET PATCH DELETE | owner-scoped |  | AI Search, ARM, Cosmos, Microsoft Graph, Purview |
 | `items/data-quality/[id]/run/route.ts` | GET POST | owner-scoped | ● | ADLS, ADX, AI Search, ARM, Azure Monitor, Azure SQL, Azure Storage, Cosmos, Databricks, Event Hubs / Service Bus, Key Vault, Managed Identity, Microsoft Graph, PostgreSQL, Synapse, Synapse SQL |
 | `items/data-science/home/route.ts` | GET | session-only |  | AML, ARM, Cosmos |
-| `items/databricks-cluster/[id]/events/route.ts` | GET | session-only |  | Azure Monitor, Cosmos |
-| `items/databricks-cluster/[id]/libraries/route.ts` | GET POST DELETE | session-only |  | Azure Monitor, Cosmos |
-| `items/databricks-cluster/[id]/route.ts` | GET PATCH DELETE | session-only |  | Azure Monitor, Cosmos |
-| `items/databricks-cluster/[id]/state/route.ts` | POST | session-only |  | Azure Monitor, Cosmos |
-| `items/databricks-cluster/hygiene/route.ts` | GET POST | admin | ● | Azure Monitor, Cosmos |
-| `items/databricks-cluster/options/route.ts` | GET | session-only |  | Azure Monitor, Cosmos |
-| `items/databricks-cluster/route.ts` | GET POST | session-only |  | Azure Monitor, Cosmos |
+| `items/databricks-cluster/[id]/events/route.ts` | GET | session-only |  | ARM, Azure Monitor, Cosmos |
+| `items/databricks-cluster/[id]/libraries/route.ts` | GET POST DELETE | session-only |  | ARM, Azure Monitor, Cosmos |
+| `items/databricks-cluster/[id]/route.ts` | GET PATCH DELETE | session-only |  | ARM, Azure Monitor, Cosmos |
+| `items/databricks-cluster/[id]/state/route.ts` | POST | session-only |  | ARM, Azure Monitor, Cosmos |
+| `items/databricks-cluster/hygiene/route.ts` | GET POST | admin | ● | ARM, Azure Monitor, Cosmos |
+| `items/databricks-cluster/options/route.ts` | GET | session-only |  | ARM, Azure Monitor, Cosmos |
+| `items/databricks-cluster/route.ts` | GET POST | session-only |  | ARM, Azure Monitor, Cosmos |
 | `items/databricks-job/[id]/route.ts` | GET PUT DELETE | owner-scoped |  | ARM, Azure Monitor, Cosmos, Microsoft Graph |
 | `items/databricks-job/[id]/run-output/route.ts` | GET | owner-scoped |  | ARM, Azure Monitor, Cosmos, Microsoft Graph |
 | `items/databricks-job/[id]/run/route.ts` | POST | owner-scoped |  | ARM, Azure Monitor, Cosmos, Microsoft Graph |
@@ -1426,7 +1426,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `items/databricks-notebook/[id]/runs/route.ts` | GET | owner-scoped |  | ARM, Azure Monitor, Cosmos, Microsoft Graph |
 | `items/databricks-notebook/[id]/schedule/route.ts` | GET POST PATCH DELETE | owner-scoped | ● | ARM, Azure Monitor, Cosmos, Databricks, Microsoft Graph |
 | `items/databricks-notebook/[id]/versions/route.ts` | GET POST | owner-scoped | ● | ARM, Cosmos, Microsoft Graph |
-| `items/databricks-notebook/list/route.ts` | GET | session-only |  | Azure Monitor, Cosmos |
+| `items/databricks-notebook/list/route.ts` | GET | session-only |  | ARM, Azure Monitor, Cosmos |
 | `items/databricks-pipeline/[id]/events/route.ts` | GET | owner-scoped | ● | ARM, Azure Monitor, Cosmos, Microsoft Graph |
 | `items/databricks-pipeline/[id]/pipelines/route.ts` | GET | owner-scoped | ● | ARM, Azure Monitor, Cosmos, Microsoft Graph |
 | `items/databricks-pipeline/[id]/spec/route.ts` | GET POST | owner-scoped | ● | ARM, Azure Monitor, Cosmos, Microsoft Graph |
@@ -1462,14 +1462,14 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `items/dataset/[id]/route.ts` | GET | admin |  | AML, ARM, Cosmos, Microsoft Graph |
 | `items/dataset/browse/route.ts` | GET | session-only |  | ADLS, ARM, Azure Storage, Cosmos, Managed Identity |
 | `items/dataset/route.ts` | GET POST | session-only |  | AML, ARM |
-| `items/dataverse-table/[id]/business-rules/route.ts` | GET | session-only |  | Power Automate, Power Platform |
-| `items/dataverse-table/[id]/columns/route.ts` | POST | session-only | ● | Dataverse, Power Automate, Power Platform |
-| `items/dataverse-table/[id]/keys/route.ts` | GET | session-only |  | Power Automate, Power Platform |
-| `items/dataverse-table/[id]/relationships/route.ts` | GET | session-only |  | Power Automate, Power Platform |
-| `items/dataverse-table/[id]/route.ts` | GET | session-only |  | Power Automate, Power Platform |
-| `items/dataverse-table/[id]/rows/route.ts` | GET | session-only |  | Power Automate, Power Platform |
-| `items/dataverse-table/[id]/views/route.ts` | GET | session-only |  | Power Automate, Power Platform |
-| `items/dataverse-table/route.ts` | GET | session-only |  | Power Automate, Power Platform |
+| `items/dataverse-table/[id]/business-rules/route.ts` | GET | session-only |  | ARM, Power Automate, Power Platform |
+| `items/dataverse-table/[id]/columns/route.ts` | POST | session-only | ● | ARM, Dataverse, Power Automate, Power Platform |
+| `items/dataverse-table/[id]/keys/route.ts` | GET | session-only |  | ARM, Power Automate, Power Platform |
+| `items/dataverse-table/[id]/relationships/route.ts` | GET | session-only |  | ARM, Power Automate, Power Platform |
+| `items/dataverse-table/[id]/route.ts` | GET | session-only |  | ARM, Power Automate, Power Platform |
+| `items/dataverse-table/[id]/rows/route.ts` | GET | session-only |  | ARM, Power Automate, Power Platform |
+| `items/dataverse-table/[id]/views/route.ts` | GET | session-only |  | ARM, Power Automate, Power Platform |
+| `items/dataverse-table/route.ts` | GET | session-only |  | ARM, Power Automate, Power Platform |
 | `items/dbt-job/[id]/generate/route.ts` | GET | owner-scoped |  | ARM, Cosmos, Microsoft Graph |
 | `items/dbt-job/[id]/route.ts` | GET PUT DELETE | owner-scoped |  | AI Search, ARM, Azure Monitor, Cosmos, Microsoft Graph, Purview |
 | `items/dbt-job/[id]/run/route.ts` | POST | owner-scoped | ● | AI Search, ARM, Azure Monitor, Cosmos, Microsoft Graph, Purview |
@@ -1505,7 +1505,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `items/eventstream/[id]/activator/route.ts` | GET POST | owner-scoped | ● | ADF, ADLS, ADX, AI Search, ARM, Azure Monitor, Azure SQL, Azure Storage, Compute, Cosmos, Loom service, Microsoft Graph, PostgreSQL, Purview, Resource Graph, Synapse |
 | `items/eventstream/[id]/asa-sync/route.ts` | POST | owner-scoped |  | ADX, ARM, Azure SQL, Azure Storage, Cosmos, Event Hubs, IoT Hub, PostgreSQL, Service Bus, Stream Analytics |
 | `items/eventstream/[id]/assist/route.ts` | — | public |  | — |
-| `items/eventstream/[id]/business-events/route.ts` | GET POST | owner-scoped | ● | Cosmos, Event Hubs, Event Hubs / Service Bus |
+| `items/eventstream/[id]/business-events/route.ts` | GET POST | owner-scoped | ● | ARM, Cosmos, Event Hubs, Event Hubs / Service Bus |
 | `items/eventstream/[id]/dedicated-hub/route.ts` | GET POST | owner-scoped | ● | ADX, ARM, Azure SQL, Azure Storage, Cosmos, Event Hubs, IoT Hub, Microsoft Graph, PostgreSQL, Service Bus, Stream Analytics |
 | `items/eventstream/[id]/definition/route.ts` | GET | owner-scoped |  | ARM, Cosmos, Fabric |
 | `items/eventstream/[id]/events/route.ts` | GET POST | owner-scoped |  | ADLS, ADX, ARM, Azure Monitor, Azure Storage, Cosmos, Event Hubs, Event Hubs / Service Bus, Managed Identity |
@@ -1521,10 +1521,10 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `items/feature-table/[id]/pit-join/route.ts` | POST | owner-scoped |  | ARM, Azure Monitor, Cosmos, PostgreSQL |
 | `items/feature-table/[id]/route.ts` | GET POST DELETE | owner-scoped | ● | ARM, Azure Monitor, Cosmos, PostgreSQL |
 | `items/feature-table/[id]/serve/route.ts` | POST | owner-scoped |  | AML, ARM, Azure Monitor, Cosmos, PostgreSQL |
-| `items/fine-tuning-job/[id]/deploy/route.ts` | POST | owner-scoped | ● | ARM, Azure AI Services, Azure OpenAI, Cosmos |
-| `items/fine-tuning-job/[id]/events/route.ts` | GET | owner-scoped |  | ARM, Azure AI Services, Cosmos |
-| `items/fine-tuning-job/[id]/route.ts` | GET POST PATCH DELETE | owner-scoped | ● | ARM, Azure AI Services, Azure OpenAI, Cosmos |
-| `items/fine-tuning-job/[id]/safety-eval/route.ts` | POST | owner-scoped | ● | AML, ARM, Azure AI Services, Azure OpenAI, Cosmos |
+| `items/fine-tuning-job/[id]/deploy/route.ts` | POST | admin | ● | ARM, Azure AI Services, Azure OpenAI, Cosmos, Microsoft Graph |
+| `items/fine-tuning-job/[id]/events/route.ts` | GET | owner-scoped |  | ARM, Azure AI Services, Cosmos, Microsoft Graph |
+| `items/fine-tuning-job/[id]/route.ts` | GET POST PATCH DELETE | admin | ● | ARM, Azure AI Services, Azure OpenAI, Cosmos, Microsoft Graph |
+| `items/fine-tuning-job/[id]/safety-eval/route.ts` | POST | owner-scoped | ● | AML, ARM, Azure AI Services, Azure OpenAI, Cosmos, Microsoft Graph |
 | `items/geo-dataset/route.ts` | GET POST | owner-scoped |  | ADF, ADLS, ADX, AI Search, ARM, Azure SQL, Azure Storage, Compute, Cosmos, Loom service, Microsoft Graph, PostgreSQL, Purview, Resource Graph, Synapse |
 | `items/geo-map/route.ts` | GET POST | owner-scoped |  | ADF, ADLS, ADX, AI Search, ARM, Azure SQL, Azure Storage, Compute, Cosmos, Loom service, Microsoft Graph, PostgreSQL, Purview, Resource Graph, Synapse |
 | `items/geo-pipeline/[id]/run/route.ts` | POST | owner-scoped | ● | ADF, ARM, Compute, Cosmos, Microsoft Graph, Resource Graph |
@@ -1607,10 +1607,10 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `items/map/[id]/geocode/route.ts` | POST | owner-scoped | ● | ARM, Azure Maps, Cosmos, Microsoft Graph |
 | `items/map/[id]/map-token/route.ts` | GET | owner-scoped |  | ARM, Azure Maps, Cosmos, Microsoft Graph |
 | `items/map/[id]/route.ts` | GET PATCH DELETE | owner-scoped |  | AI Search, ARM, Cosmos, Microsoft Graph, Purview |
-| `items/mapping-dataflow/[id]/debug/preview/route.ts` | POST | session-only | ● | ADF, ADX, ARM, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics, Resource Graph |
-| `items/mapping-dataflow/[id]/debug/schema/route.ts` | POST | session-only | ● | ADF, ADX, ARM, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics, Resource Graph |
-| `items/mapping-dataflow/[id]/debug/session/route.ts` | POST | session-only | ● | ADF, ADX, ARM, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics, Resource Graph |
-| `items/mapping-dataflow/[id]/debug/stats/route.ts` | POST | session-only | ● | ADF, ADX, ARM, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics, Resource Graph |
+| `items/mapping-dataflow/[id]/debug/preview/route.ts` | POST | owner-scoped | ● | ADF, ADX, ARM, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics, Microsoft Graph, Resource Graph |
+| `items/mapping-dataflow/[id]/debug/schema/route.ts` | POST | owner-scoped | ● | ADF, ADX, ARM, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics, Microsoft Graph, Resource Graph |
+| `items/mapping-dataflow/[id]/debug/session/route.ts` | POST | owner-scoped | ● | ADF, ADX, ARM, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics, Microsoft Graph, Resource Graph |
+| `items/mapping-dataflow/[id]/debug/stats/route.ts` | POST | owner-scoped | ● | ADF, ADX, ARM, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics, Microsoft Graph, Resource Graph |
 | `items/materialized-lake-view/[id]/adf-pipeline/route.ts` | GET POST | owner-scoped | ● | ADF, ADLS, ARM, Azure Storage, Cosmos, Resource Graph |
 | `items/materialized-lake-view/[id]/assist/route.ts` | — | public |  | — |
 | `items/materialized-lake-view/[id]/lineage/route.ts` | GET POST | owner-scoped |  | Cosmos |
@@ -1632,7 +1632,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `items/mirrored-databricks/[id]/catalog/route.ts` | GET | owner-scoped |  | ARM, Azure Monitor, Cosmos, Databricks, Microsoft Graph |
 | `items/mirrored-databricks/[id]/route.ts` | GET PATCH DELETE | owner-scoped |  | ARM, Cosmos, Loom service, Microsoft Graph |
 | `items/mirrored-databricks/[id]/sql-endpoint/route.ts` | GET | owner-scoped |  | ARM, Azure SQL, Cosmos, Microsoft Graph, Synapse SQL |
-| `items/mirrored-databricks/catalogs/route.ts` | GET | session-only |  | Azure Monitor, Cosmos |
+| `items/mirrored-databricks/catalogs/route.ts` | GET | session-only |  | ARM, Azure Monitor, Cosmos |
 | `items/mirrored-databricks/route.ts` | GET POST | owner-scoped | ● | ADF, ADLS, ADX, AI Search, ARM, Azure Monitor, Azure SQL, Azure Storage, Compute, Cosmos, Loom service, Managed Identity, Microsoft Graph, PostgreSQL, Purview, Resource Graph, Synapse, Synapse SQL |
 | `items/ml-experiment/[id]/assist/route.ts` | — | public |  | — |
 | `items/ml-experiment/[id]/register/route.ts` | POST | session-only |  | AML, ARM |
@@ -1656,7 +1656,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `items/model-serving-endpoint/[id]/traffic/route.ts` | POST | owner-scoped |  | AML, ARM, Azure Monitor, Cosmos |
 | `items/mounted-adf/[id]/route.ts` | GET DELETE | owner-scoped |  | ADF, ARM, Cosmos, Loom service, Microsoft Graph, Resource Graph |
 | `items/mounted-adf/[id]/run/route.ts` | POST | owner-scoped |  | ADF, ARM, Cosmos, Microsoft Graph, Resource Graph |
-| `items/mounted-adf/route.ts` | GET POST | owner-scoped |  | Cosmos |
+| `items/mounted-adf/route.ts` | GET POST | admin |  | ARM, Cosmos, Microsoft Graph |
 | `items/notebook/[id]/deploy-app/route.ts` | GET POST | owner-scoped |  | ADF, ADLS, ADX, AI Search, ARM, Azure Cache for Redis, Azure SQL, Azure Storage, Compute, Cosmos, Loom service, Microsoft Graph, PostgreSQL, Purview, Resource Graph, Synapse |
 | `items/notebook/[id]/execute-spark/route.ts` | GET POST | owner-scoped |  | AML, ARM, Azure Storage, Cosmos, Microsoft Graph, Resource Graph, Synapse |
 | `items/notebook/[id]/jobs/route.ts` | GET | owner-scoped |  | ARM, Cosmos, Fabric, Microsoft Graph |
@@ -1665,7 +1665,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `items/notebook/[id]/runs/[runId]/log/route.ts` | GET | owner-scoped |  | AML, ARM, Cosmos, Microsoft Graph, Synapse |
 | `items/notebook/[id]/runs/[runId]/route.ts` | GET DELETE | owner-scoped |  | AML, ARM, Azure Monitor, Cosmos, Microsoft Graph, Synapse |
 | `items/notebook/import/route.ts` | POST | owner-scoped |  | ADF, ADLS, ADX, AI Search, ARM, Azure SQL, Azure Storage, Compute, Cosmos, Loom service, Microsoft Graph, PostgreSQL, Purview, Resource Graph, Synapse |
-| `items/notebook/route.ts` | GET POST | owner-scoped |  | AI Search, Cosmos |
+| `items/notebook/route.ts` | GET POST | owner-scoped |  | AI Search, ARM, Cosmos |
 | `items/notepad/[id]/run-block/route.ts` | POST | owner-scoped | ● | ADX, ARM, Cosmos, Managed Identity, Microsoft Graph |
 | `items/ontology-sdk/[id]/bind-ontology/route.ts` | GET POST | owner-scoped |  | AI Search, ARM, Cosmos, Microsoft Graph, Purview |
 | `items/ontology-sdk/[id]/generate/route.ts` | POST | owner-scoped |  | AI Search, ARM, Cosmos, Microsoft Graph |
@@ -1698,7 +1698,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `items/paginated-report/[id]/render/route.ts` | POST | owner-scoped |  | AAS, ARM, Azure SQL, Cosmos, Fabric, Managed Identity, Power BI, Synapse, Synapse SQL |
 | `items/paginated-report/[id]/route.ts` | GET | owner-scoped |  | ARM, Cosmos, Fabric, Microsoft Graph, Power BI |
 | `items/paginated-report/capabilities/route.ts` | GET | session-only |  | — |
-| `items/paginated-report/route.ts` | GET | session-only |  | Fabric, Power BI |
+| `items/paginated-report/route.ts` | GET | session-only |  | ARM, Fabric, Power BI |
 | `items/plan/[id]/approval-callback/route.ts` | POST | public | ● | AAS, ARM, Cosmos |
 | `items/plan/[id]/approval/route.ts` | GET POST | owner-scoped | ● | AI Search, ARM, Cosmos, Logic Apps, Microsoft Graph |
 | `items/plan/[id]/binding/route.ts` | GET POST | owner-scoped | ● | AI Search, ARM, Azure SQL, Cosmos, Microsoft Graph, Synapse, Synapse SQL |
@@ -1710,17 +1710,17 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `items/postgres-flexible-server/[id]/firewall/route.ts` | GET POST DELETE | owner-scoped |  | ARM, Azure SQL, Cosmos, Microsoft Graph, PostgreSQL, Synapse SQL |
 | `items/postgres-flexible-server/[id]/query/route.ts` | POST | owner-scoped |  | ARM, Azure SQL, Cosmos, Microsoft Graph, PostgreSQL, Synapse SQL |
 | `items/postgres-flexible-server/route.ts` | GET POST | admin | ● | ARM, Cosmos, Key Vault, Microsoft Graph, PostgreSQL |
-| `items/power-app/[id]/publish/route.ts` | POST | owner-scoped |  | Cosmos, Power Automate, Power Platform |
-| `items/power-app/[id]/route.ts` | GET | owner-scoped |  | Cosmos, Power Automate, Power Platform |
+| `items/power-app/[id]/publish/route.ts` | POST | owner-scoped |  | ARM, Cosmos, Power Automate, Power Platform |
+| `items/power-app/[id]/route.ts` | GET | owner-scoped |  | ARM, Cosmos, Power Automate, Power Platform |
 | `items/power-app/[id]/state/route.ts` | GET POST | owner-scoped |  | Cosmos |
-| `items/power-app/route.ts` | GET | session-only |  | Power Automate, Power Platform |
-| `items/power-automate-flow/[id]/definition/route.ts` | GET POST PATCH | session-only | ● | Power Automate, Power Platform |
-| `items/power-automate-flow/[id]/route.ts` | GET | session-only |  | Power Automate, Power Platform |
-| `items/power-automate-flow/[id]/run/route.ts` | POST | session-only |  | Power Automate, Power Platform |
-| `items/power-automate-flow/[id]/runs/route.ts` | GET | session-only |  | Power Automate, Power Platform |
-| `items/power-automate-flow/route.ts` | GET | session-only |  | Power Automate, Power Platform |
-| `items/power-page/[id]/route.ts` | GET | session-only |  | Power Automate, Power Platform |
-| `items/power-page/route.ts` | GET | session-only |  | Power Automate, Power Platform |
+| `items/power-app/route.ts` | GET | session-only |  | ARM, Power Automate, Power Platform |
+| `items/power-automate-flow/[id]/definition/route.ts` | GET POST PATCH | session-only | ● | ARM, Power Automate, Power Platform |
+| `items/power-automate-flow/[id]/route.ts` | GET | session-only |  | ARM, Power Automate, Power Platform |
+| `items/power-automate-flow/[id]/run/route.ts` | POST | session-only |  | ARM, Power Automate, Power Platform |
+| `items/power-automate-flow/[id]/runs/route.ts` | GET | session-only |  | ARM, Power Automate, Power Platform |
+| `items/power-automate-flow/route.ts` | GET | session-only |  | ARM, Power Automate, Power Platform |
+| `items/power-page/[id]/route.ts` | GET | session-only |  | ARM, Power Automate, Power Platform |
+| `items/power-page/route.ts` | GET | session-only |  | ARM, Power Automate, Power Platform |
 | `items/prompt-flow/[id]/route.ts` | GET PUT DELETE | owner-scoped |  | AML, ARM, Cosmos |
 | `items/prompt-flow/[id]/run/route.ts` | POST | owner-scoped |  | AML, ARM, Cosmos, Microsoft Graph |
 | `items/prompt-flow/route.ts` | GET POST | session-only |  | AML, ARM |
@@ -1747,14 +1747,14 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `items/report/[id]/fields/route.ts` | GET | owner-scoped |  | AAS, ADLS, ADX, ARM, Azure Monitor, Azure SQL, Azure Storage, Cosmos, Databricks, Event Hubs / Service Bus, Key Vault, Managed Identity, PostgreSQL, Power BI, Synapse, Synapse SQL |
 | `items/report/[id]/map-token/route.ts` | GET | owner-scoped |  | Azure Maps, Cosmos |
 | `items/report/[id]/native-query/route.ts` | GET | owner-scoped |  | AAS, ADLS, ADX, ARM, Azure Monitor, Azure SQL, Azure Storage, Cosmos, Databricks, Event Hubs / Service Bus, Key Vault, Managed Identity, PostgreSQL, Synapse, Synapse SQL |
-| `items/report/[id]/pages/route.ts` | GET | owner-scoped |  | Cosmos, Fabric, Power BI |
+| `items/report/[id]/pages/route.ts` | GET | owner-scoped |  | ARM, Cosmos, Fabric, Power BI |
 | `items/report/[id]/paginated-embed-token/route.ts` | POST | owner-scoped | ● | ARM, Cosmos, Fabric, Microsoft Graph, Power BI |
 | `items/report/[id]/powerbi-copilot/route.ts` | POST | owner-scoped |  | AAS, ADF, ADLS, ADX, AI Foundry, AI Search, AKS, AML, APIM, ARM, Azure AI Services, Azure Cache for Redis, Azure Monitor, Azure Networking, Azure OpenAI, Azure RBAC, Azure SQL, Azure Storage, Batch, Compute, Container Apps, Cosmos, Cost Management, Databricks, Dataverse, Event Grid, Event Hubs, Event Hubs / Service Bus, Fabric, IoT Hub, Key Vault, Log Analytics, Loom service, Managed Identity, Microsoft Graph, Microsoft Sentinel, PostgreSQL, Power Automate, Power BI, Power Platform, Purview, Resource Graph, Service Bus, Stream Analytics, Synapse, Synapse SQL |
 | `items/report/[id]/profile/route.ts` | GET POST | owner-scoped |  | AAS, ADLS, ADX, ARM, Azure Monitor, Azure SQL, Azure Storage, Cosmos, Databricks, Event Hubs / Service Bus, Key Vault, Managed Identity, PostgreSQL, Synapse, Synapse SQL |
-| `items/report/[id]/publish/route.ts` | POST DELETE | owner-scoped |  | Cosmos, Fabric |
+| `items/report/[id]/publish/route.ts` | POST DELETE | owner-scoped |  | ARM, Cosmos, Fabric |
 | `items/report/[id]/query/route.ts` | POST | owner-scoped |  | AAS, ADLS, ADX, ARM, Azure Cache for Redis, Azure Monitor, Azure SQL, Azure Storage, Cosmos, Databricks, Event Hubs / Service Bus, Fabric, Key Vault, Managed Identity, PostgreSQL, Power BI, Synapse, Synapse SQL |
 | `items/report/[id]/refresh/route.ts` | GET POST | owner-scoped | ● | AAS, ADLS, ADX, AI Search, ARM, Azure Monitor, Azure SQL, Azure Storage, Cosmos, Databricks, Event Hubs / Service Bus, Fabric, Key Vault, Managed Identity, Microsoft Graph, PostgreSQL, Power BI, Resource Graph, Synapse, Synapse SQL |
-| `items/report/[id]/route.ts` | GET | owner-scoped |  | Cosmos, Fabric, Power BI |
+| `items/report/[id]/route.ts` | GET | owner-scoped |  | ARM, Cosmos, Fabric, Power BI |
 | `items/report/[id]/script-visual/route.ts` | POST | owner-scoped |  | AAS, ADLS, ADX, ARM, Azure Monitor, Azure SQL, Azure Storage, Cosmos, Databricks, Event Hubs / Service Bus, Key Vault, Managed Identity, PostgreSQL, Synapse, Synapse SQL |
 | `items/report/[id]/sensitivity/route.ts` | GET PUT | owner-scoped |  | AI Search, ARM, Cosmos, Microsoft Graph |
 | `items/report/[id]/subscriptions/[subId]/logs/route.ts` | GET | owner-scoped |  | Cosmos |
@@ -1763,13 +1763,13 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `items/report/[id]/visual-data/route.ts` | POST | owner-scoped |  | AAS, ADLS, ADX, ARM, Azure Monitor, Azure SQL, Azure Storage, Cosmos, Databricks, Event Hubs / Service Bus, Key Vault, Managed Identity, Microsoft Graph, PostgreSQL, Synapse, Synapse SQL |
 | `items/report/[id]/visual/route.ts` | POST | owner-scoped |  | AI Search, ARM, Cosmos, Microsoft Graph |
 | `items/report/copilot/route.ts` | POST | owner-scoped |  | AAS, ADF, ADLS, ADX, AI Foundry, AI Search, AKS, AML, APIM, ARM, Azure AI Services, Azure Cache for Redis, Azure Monitor, Azure Networking, Azure OpenAI, Azure RBAC, Azure SQL, Azure Storage, Batch, Compute, Container Apps, Cosmos, Cost Management, Databricks, Dataverse, Event Grid, Event Hubs, Event Hubs / Service Bus, Fabric, IoT Hub, Key Vault, Log Analytics, Loom service, Managed Identity, Microsoft Graph, Microsoft Sentinel, PostgreSQL, Power Automate, Power BI, Power Platform, Purview, Resource Graph, Service Bus, Stream Analytics, Synapse, Synapse SQL |
-| `items/report/route.ts` | GET | owner-scoped |  | Cosmos, Fabric, Power BI |
+| `items/report/route.ts` | GET | owner-scoped |  | ARM, Cosmos, Fabric, Power BI |
 | `items/route.ts` | GET | owner-scoped |  | ARM, Cosmos, Microsoft Graph |
 | `items/scorecard/[id]/config/route.ts` | GET PATCH | owner-scoped |  | Cosmos |
 | `items/scorecard/[id]/goals/route.ts` | GET POST DELETE | owner-scoped |  | AI Search, ARM, Cosmos, Microsoft Graph |
 | `items/scorecard/[id]/metric-value/route.ts` | GET | session-only |  | AAS, ARM, Azure SQL, Cosmos, Fabric, Managed Identity, Power BI, Synapse, Synapse SQL |
-| `items/scorecard/[id]/route.ts` | GET POST PUT | owner-scoped |  | Cosmos, Fabric, Power BI |
-| `items/scorecard/route.ts` | GET | owner-scoped |  | Cosmos, Fabric, Power BI |
+| `items/scorecard/[id]/route.ts` | GET POST PUT | owner-scoped |  | ARM, Cosmos, Fabric, Power BI |
+| `items/scorecard/route.ts` | GET | owner-scoped |  | ARM, Cosmos, Fabric, Power BI |
 | `items/semantic-model/[id]/content/route.ts` | GET PUT | owner-scoped |  | AI Search, ARM, Cosmos, Microsoft Graph |
 | `items/semantic-model/[id]/copilot-structure/route.ts` | GET POST | owner-scoped |  | AI Search, AML, ARM, Azure AI Services, Azure Cache for Redis, Azure OpenAI, Cosmos, Microsoft Graph, Power BI |
 | `items/semantic-model/[id]/datasource/route.ts` | GET POST PUT | owner-scoped | ● | AAS, ADX, ARM, Azure SQL, Cosmos, Fabric, Key Vault, Managed Identity, Microsoft Graph, Power BI, Synapse, Synapse SQL |
@@ -1787,17 +1787,17 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `items/semantic-model/[id]/refresh/route.ts` | GET POST | owner-scoped | ● | AAS, ARM, Cosmos, Fabric, Microsoft Graph, Power BI |
 | `items/semantic-model/[id]/refreshes/route.ts` | GET POST | owner-scoped | ● | AAS, ARM, Cosmos, Fabric, Microsoft Graph, Power BI |
 | `items/semantic-model/[id]/roles/route.ts` | GET POST PUT | owner-scoped | ● | AAS, ADLS, AI Search, ARM, Azure Monitor, Azure SQL, Azure Storage, Cosmos, Databricks, Event Hubs / Service Bus, Key Vault, Managed Identity, Microsoft Graph, PostgreSQL, Power BI, Synapse, Synapse SQL |
-| `items/semantic-model/[id]/route.ts` | GET | owner-scoped |  | Cosmos, Fabric, Power BI |
+| `items/semantic-model/[id]/route.ts` | GET | owner-scoped |  | ARM, Cosmos, Fabric, Power BI |
 | `items/semantic-model/[id]/semantic-link/route.ts` | GET POST | owner-scoped |  | AAS, ARM, Azure Cache for Redis, Azure SQL, Cosmos, Managed Identity, Microsoft Graph, Synapse, Synapse SQL |
 | `items/semantic-model/[id]/synonyms/route.ts` | GET PUT | owner-scoped |  | AI Search, ARM, Cosmos, Microsoft Graph |
 | `items/semantic-model/[id]/take-over/route.ts` | POST | owner-scoped |  | ARM, Cosmos, Fabric, Microsoft Graph, Power BI |
 | `items/semantic-model/[id]/verified-queries/route.ts` | GET POST | owner-scoped |  | ARM, Azure Monitor, Cosmos, Microsoft Graph |
 | `items/semantic-model/aas-databases/route.ts` | GET | session-only | ● | AAS, ARM |
-| `items/semantic-model/build/route.ts` | POST | session-only |  | Fabric, Power BI |
-| `items/semantic-model/route.ts` | GET | owner-scoped |  | Cosmos, Fabric, Power BI |
+| `items/semantic-model/build/route.ts` | POST | session-only |  | ARM, Fabric, Power BI |
+| `items/semantic-model/route.ts` | GET | owner-scoped |  | ARM, Cosmos, Fabric, Power BI |
 | `items/semantic-model/scaffold/route.ts` | POST | owner-scoped | ● | ADF, ADLS, ADX, AI Search, ARM, Azure SQL, Azure Storage, Compute, Cosmos, Loom service, Managed Identity, Microsoft Graph, PostgreSQL, Purview, Resource Graph, Synapse, Synapse SQL |
 | `items/semantic-model/workspace-pane/route.ts` | GET POST | owner-scoped | ● | AAS, ARM, Cosmos, Fabric |
-| `items/service-bus-namespace/data-explorer/route.ts` | POST | session-only | ● | Event Hubs / Service Bus, Service Bus |
+| `items/service-bus-namespace/data-explorer/route.ts` | POST | session-only | ● | ARM, Event Hubs / Service Bus, Service Bus |
 | `items/service-bus-namespace/route.ts` | GET POST DELETE | session-only | ● | ARM, Cosmos, Microsoft Graph, Service Bus |
 | `items/slate-app/[id]/generate/route.ts` | POST | owner-scoped |  | AI Search, ARM, Cosmos, Microsoft Graph |
 | `items/slate-app/[id]/publish/route.ts` | POST | owner-scoped |  | AI Search, ARM, App Service, Cosmos, Microsoft Graph |
@@ -1832,7 +1832,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `items/stream-analytics-job/route.ts` | GET | session-only |  | ADX, ARM, Azure SQL, Azure Storage, Cosmos, Event Hubs, IoT Hub, PostgreSQL, Service Bus, Stream Analytics |
 | `items/synapse-dedicated-sql-pool/[id]/cancel/route.ts` | POST | owner-scoped |  | ARM, Azure SQL, Cosmos, Microsoft Graph |
 | `items/synapse-dedicated-sql-pool/[id]/clone/route.ts` | POST | owner-scoped |  | ARM, Azure SQL, Cosmos, Managed Identity, Microsoft Graph, Resource Graph, Synapse, Synapse SQL |
-| `items/synapse-dedicated-sql-pool/[id]/connection/route.ts` | GET | session-only |  | ADLS, Azure Monitor, Azure SQL, Azure Storage, Cosmos, Databricks, Event Hubs / Service Bus, Key Vault, PostgreSQL, Synapse, Synapse SQL |
+| `items/synapse-dedicated-sql-pool/[id]/connection/route.ts` | GET | session-only |  | ADLS, ARM, Azure Monitor, Azure SQL, Azure Storage, Cosmos, Databricks, Event Hubs / Service Bus, Key Vault, PostgreSQL, Synapse, Synapse SQL |
 | `items/synapse-dedicated-sql-pool/[id]/model/route.ts` | — | public |  | — |
 | `items/synapse-dedicated-sql-pool/[id]/query-history/route.ts` | GET | session-only |  | ARM, Azure SQL, Managed Identity, Resource Graph, Synapse, Synapse SQL |
 | `items/synapse-dedicated-sql-pool/[id]/query/route.ts` | POST | owner-scoped |  | ARM, Azure SQL, Cosmos, Managed Identity, Microsoft Graph, Resource Graph, Synapse, Synapse SQL |
@@ -1851,17 +1851,17 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `items/synapse-pipeline/[id]/triggers/route.ts` | GET POST | owner-scoped |  | ARM, Cosmos, Microsoft Graph, Synapse |
 | `items/synapse-pipeline/list/route.ts` | GET | session-only |  | ARM, Synapse |
 | `items/synapse-serverless-sql-pool/[id]/cancel/route.ts` | POST | owner-scoped |  | ARM, Azure SQL, Cosmos, Microsoft Graph |
-| `items/synapse-serverless-sql-pool/[id]/connection/route.ts` | GET | session-only |  | ADLS, Azure Monitor, Azure SQL, Azure Storage, Cosmos, Databricks, Event Hubs / Service Bus, Key Vault, PostgreSQL, Synapse, Synapse SQL |
+| `items/synapse-serverless-sql-pool/[id]/connection/route.ts` | GET | session-only |  | ADLS, ARM, Azure Monitor, Azure SQL, Azure Storage, Cosmos, Databricks, Event Hubs / Service Bus, Key Vault, PostgreSQL, Synapse, Synapse SQL |
 | `items/synapse-serverless-sql-pool/[id]/iqy/route.ts` | POST | session-only |  | — |
 | `items/synapse-serverless-sql-pool/[id]/objects/route.ts` | GET | session-only | ● | ARM, Azure SQL, Managed Identity, Synapse, Synapse SQL |
 | `items/synapse-serverless-sql-pool/[id]/query/route.ts` | POST | admin |  | ADLS, ARM, Azure SQL, Azure Storage, Cosmos, Managed Identity, Microsoft Graph, Synapse, Synapse SQL |
 | `items/synapse-serverless-sql-pool/[id]/schema/route.ts` | GET | session-only |  | ARM, Azure SQL, Managed Identity, Synapse, Synapse SQL |
-| `items/synapse-spark-pool/[id]/auto-pause/route.ts` | POST | session-only |  | ARM, Resource Graph, Synapse |
-| `items/synapse-spark-pool/[id]/config/route.ts` | POST | session-only |  | ARM, Resource Graph, Synapse |
-| `items/synapse-spark-pool/[id]/route.ts` | GET PUT | session-only |  | ARM, Resource Graph, Synapse |
+| `items/synapse-spark-pool/[id]/auto-pause/route.ts` | POST | admin |  | ARM, Cosmos, Microsoft Graph, Resource Graph, Synapse |
+| `items/synapse-spark-pool/[id]/config/route.ts` | POST | admin |  | ARM, Cosmos, Microsoft Graph, Resource Graph, Synapse |
+| `items/synapse-spark-pool/[id]/route.ts` | GET PUT | admin |  | ARM, Cosmos, Microsoft Graph, Resource Graph, Synapse |
 | `items/synapse-spark-pool/[id]/runs/route.ts` | GET | session-only |  | ARM, Cosmos, Synapse |
-| `items/synapse-spark-pool/[id]/scale/route.ts` | POST | session-only |  | ARM, Resource Graph, Synapse |
-| `items/synapse-spark-pool/[id]/state/route.ts` | GET POST | session-only |  | ARM, Resource Graph, Synapse |
+| `items/synapse-spark-pool/[id]/scale/route.ts` | POST | admin |  | ARM, Cosmos, Microsoft Graph, Resource Graph, Synapse |
+| `items/synapse-spark-pool/[id]/state/route.ts` | GET POST | admin |  | ARM, Cosmos, Microsoft Graph, Resource Graph, Synapse |
 | `items/synapse-spark-pool/[id]/submit/route.ts` | POST | session-only |  | ARM, Synapse |
 | `items/synapse-spark-pool/list/route.ts` | GET | session-only |  | ARM, Resource Graph, Synapse |
 | `items/synthetic-data/[id]/catalog/route.ts` | GET | owner-scoped | ● | ARM, Azure Monitor, Cosmos, Microsoft Graph |
@@ -1893,7 +1893,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `items/warehouse/[id]/model/route.ts` | — | public |  | — |
 | `items/warehouse/[id]/query-acceleration/route.ts` | GET POST | session-only | ● | ARM, Azure SQL, Managed Identity, Resource Graph, Synapse, Synapse SQL |
 | `items/warehouse/[id]/query/route.ts` | POST | owner-scoped |  | ARM, Azure SQL, Cosmos, Managed Identity, Microsoft Graph, Resource Graph, Synapse, Synapse SQL |
-| `items/warehouse/[id]/restore-points/route.ts` | GET POST | session-only | ● | ARM, Resource Graph, Synapse |
+| `items/warehouse/[id]/restore-points/route.ts` | GET POST | admin | ● | ARM, Cosmos, Microsoft Graph, Resource Graph, Synapse |
 | `items/warehouse/[id]/schema/route.ts` | GET | owner-scoped |  | ARM, Azure SQL, Cosmos, Managed Identity, Microsoft Graph, Resource Graph, Synapse, Synapse SQL |
 | `items/warehouse/[id]/script-out/route.ts` | GET | owner-scoped |  | ARM, Azure SQL, Cosmos, Managed Identity, Microsoft Graph, Resource Graph, Synapse, Synapse SQL |
 | `items/warehouse/[id]/snapshots/route.ts` | GET POST | session-only | ● | ADLS, ARM, Azure Monitor, Azure Storage, Cosmos, Managed Identity |
@@ -1936,9 +1936,9 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `lakehouse/settings/route.ts` | GET PUT | owner-scoped | ● | ADLS, ARM, Azure Monitor, Azure Storage, Cosmos, Managed Identity, Microsoft Graph |
 | `lakehouse/shortcuts/adls-scope/route.ts` | GET | owner-scoped |  | ADLS, ARM, Azure Storage, Cosmos, Microsoft Graph |
 | `lakehouse/shortcuts/browse/route.ts` | GET | owner-scoped | ● | ADLS, ARM, Azure Monitor, Azure Storage, Cosmos, Key Vault, Managed Identity, Microsoft Graph |
-| `lakehouse/shortcuts/credentials/route.ts` | POST | session-only | ● | Cosmos, Key Vault |
+| `lakehouse/shortcuts/credentials/route.ts` | POST | session-only | ● | ARM, Cosmos, Key Vault |
 | `lakehouse/shortcuts/route.ts` | GET POST DELETE | owner-scoped |  | ADLS, ARM, Azure Monitor, Azure SQL, Azure Storage, Cosmos, Key Vault, Managed Identity, Microsoft Graph, Synapse, Synapse SQL |
-| `lakehouse/shortcuts/sharepoint/route.ts` | GET | session-only | ● | Microsoft Graph |
+| `lakehouse/shortcuts/sharepoint/route.ts` | GET | session-only | ● | ARM, Microsoft Graph |
 | `lakehouse/shortcuts/test/route.ts` | POST | owner-scoped | ● | ADLS, ARM, Azure Monitor, Azure SQL, Azure Storage, Cosmos, Key Vault, Managed Identity, Microsoft Graph, Synapse, Synapse SQL |
 | `lakehouse/table-stats/route.ts` | GET | owner-scoped | ● | ADLS, ARM, Azure Storage, Cosmos, Managed Identity, Microsoft Graph, Resource Graph, Synapse |
 | `lakehouse/tables/route.ts` | GET | owner-scoped |  | ADLS, ARM, Azure SQL, Azure Storage, Cosmos, Managed Identity, Microsoft Graph, Synapse, Synapse SQL |
@@ -1966,8 +1966,8 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 
 | Route | Methods | Auth scope | Gated | Backends |
 | --- | --- | --- | :---: | --- |
-| `lineage/openlineage/export/route.ts` | GET | session-only |  | Azure Monitor, Cosmos, Purview |
-| `lineage/openlineage/route.ts` | POST | public |  | Azure Monitor, Cosmos, Purview |
+| `lineage/openlineage/export/route.ts` | GET | session-only |  | ARM, Azure Monitor, Cosmos, Purview |
+| `lineage/openlineage/route.ts` | POST | public |  | ARM, Azure Monitor, Cosmos, Purview |
 
 ## loom
 
@@ -1975,7 +1975,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | --- | --- | --- | :---: | --- |
 | `loom/capacities/route.ts` | GET | session-only |  | ARM, Fabric |
 | `loom/compute-targets/[id]/[verb]/route.ts` | POST | session-only |  | ARM, Azure Monitor, Cosmos, Resource Graph, Synapse |
-| `loom/compute-targets/databricks-options/route.ts` | GET | session-only |  | Azure Monitor, Cosmos |
+| `loom/compute-targets/databricks-options/route.ts` | GET | session-only |  | ARM, Azure Monitor, Cosmos |
 | `loom/compute-targets/route.ts` | GET POST | session-only |  | AML, ARM, Azure Monitor, Cosmos, Resource Graph, Synapse |
 | `loom/model-serving/endpoints/route.ts` | GET | session-only | ● | AML, ARM, Azure Monitor, Cosmos |
 | `loom/shir/route.ts` | GET POST | session-only | ● | ARM, Compute |
@@ -2000,16 +2000,16 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `marketplace/products/[id]/route.ts` | GET | session-only |  | Cosmos |
 | `marketplace/products/[id]/subscribe/route.ts` | POST | session-only |  | Cosmos |
 | `marketplace/products/route.ts` | GET POST | session-only |  | ADX, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics |
-| `marketplace/sharing/catalogs/route.ts` | GET DELETE | session-only |  | Azure Monitor, Cosmos |
+| `marketplace/sharing/catalogs/route.ts` | GET DELETE | session-only |  | ARM, Azure Monitor, Cosmos |
 | `marketplace/sharing/manifest/route.ts` | GET | admin |  | Cosmos |
-| `marketplace/sharing/providers/[name]/route.ts` | GET POST DELETE | session-only |  | Azure Monitor, Cosmos |
-| `marketplace/sharing/providers/route.ts` | GET POST | session-only | ● | Azure Monitor, Cosmos, Key Vault |
+| `marketplace/sharing/providers/[name]/route.ts` | GET POST DELETE | session-only |  | ARM, Azure Monitor, Cosmos |
+| `marketplace/sharing/providers/route.ts` | GET POST | session-only | ● | ARM, Azure Monitor, Cosmos, Key Vault |
 | `marketplace/sharing/publishable-tables/route.ts` | GET | admin |  | ADLS, ARM, Azure SQL, Azure Storage, Cosmos, Managed Identity, Synapse, Synapse SQL |
-| `marketplace/sharing/query/route.ts` | POST | session-only | ● | Azure Monitor, Cosmos |
-| `marketplace/sharing/recipients/[name]/route.ts` | GET PATCH DELETE | admin |  | Azure Monitor, Cosmos |
-| `marketplace/sharing/recipients/route.ts` | GET POST | admin |  | Azure Monitor, Cosmos |
-| `marketplace/sharing/shares/[name]/route.ts` | GET PATCH DELETE | admin |  | Azure Monitor, Cosmos |
-| `marketplace/sharing/shares/route.ts` | GET POST | admin |  | Azure Monitor, Cosmos |
+| `marketplace/sharing/query/route.ts` | POST | session-only | ● | ARM, Azure Monitor, Cosmos |
+| `marketplace/sharing/recipients/[name]/route.ts` | GET PATCH DELETE | admin |  | ARM, Azure Monitor, Cosmos |
+| `marketplace/sharing/recipients/route.ts` | GET POST | admin |  | ARM, Azure Monitor, Cosmos |
+| `marketplace/sharing/shares/[name]/route.ts` | GET PATCH DELETE | admin |  | ARM, Azure Monitor, Cosmos |
+| `marketplace/sharing/shares/route.ts` | GET POST | admin |  | ARM, Azure Monitor, Cosmos |
 | `marketplace/subscriptions/[sid]/keys/regenerate/route.ts` | POST | session-only |  | APIM, ARM |
 | `marketplace/subscriptions/[sid]/keys/route.ts` | POST | session-only |  | APIM, ARM |
 | `marketplace/subscriptions/[sid]/route.ts` | PATCH DELETE | session-only |  | APIM, ARM |
@@ -2019,10 +2019,10 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 
 | Route | Methods | Auth scope | Gated | Backends |
 | --- | --- | --- | :---: | --- |
-| `mdm/golden-records/route.ts` | GET | session-only | ● | ADLS, Azure Monitor, Azure SQL, Azure Storage, Cosmos, Databricks, Event Hubs / Service Bus, Key Vault, PostgreSQL, Synapse, Synapse SQL |
+| `mdm/golden-records/route.ts` | GET | session-only | ● | ADLS, ARM, Azure Monitor, Azure SQL, Azure Storage, Cosmos, Databricks, Event Hubs / Service Bus, Key Vault, PostgreSQL, Synapse, Synapse SQL |
 | `mdm/match/approve/route.ts` | GET POST DELETE | session-only |  | Cosmos |
-| `mdm/match/route.ts` | POST | session-only | ● | ADLS, Azure Monitor, Azure SQL, Azure Storage, Cosmos, Databricks, Event Hubs / Service Bus, Key Vault, PostgreSQL, Synapse, Synapse SQL |
-| `mdm/merge/route.ts` | POST | session-only | ● | ADLS, Azure Monitor, Azure SQL, Azure Storage, Cosmos, Databricks, Event Hubs / Service Bus, Key Vault, PostgreSQL, Synapse, Synapse SQL |
+| `mdm/match/route.ts` | POST | session-only | ● | ADLS, ARM, Azure Monitor, Azure SQL, Azure Storage, Cosmos, Databricks, Event Hubs / Service Bus, Key Vault, PostgreSQL, Synapse, Synapse SQL |
+| `mdm/merge/route.ts` | POST | session-only | ● | ADLS, ARM, Azure Monitor, Azure SQL, Azure Storage, Cosmos, Databricks, Event Hubs / Service Bus, Key Vault, PostgreSQL, Synapse, Synapse SQL |
 | `mdm/models/route.ts` | GET POST DELETE | session-only |  | Cosmos |
 | `mdm/reference-data/route.ts` | GET POST DELETE | session-only |  | Cosmos |
 
@@ -2067,14 +2067,14 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 
 | Route | Methods | Auth scope | Gated | Backends |
 | --- | --- | --- | :---: | --- |
-| `monitor/action-groups/route.ts` | GET POST | session-only | ● | ARM, Azure Cache for Redis, Azure Monitor, Cosmos |
+| `monitor/action-groups/route.ts` | GET POST | admin | ● | ARM, Azure Cache for Redis, Azure Monitor, Cosmos |
 | `monitor/activities/route.ts` | GET | session-only |  | ARM, Azure Cache for Redis, Azure Monitor, Cosmos, Log Analytics |
 | `monitor/activity/route.ts` | GET | session-only |  | ARM, Azure Cache for Redis, Azure Monitor, Cosmos |
 | `monitor/alerts/route.ts` | GET POST | session-only | ● | ARM, Azure Cache for Redis, Azure Monitor, Cosmos |
 | `monitor/cost/route.ts` | GET | session-only |  | ARM, Azure Cache for Redis, Cosmos, Cost Management |
-| `monitor/defender/remediate/route.ts` | POST | session-only |  | ARM, Azure Policy, Azure RBAC |
+| `monitor/defender/remediate/route.ts` | POST | admin |  | ARM, Azure Policy, Azure RBAC, Cosmos |
 | `monitor/defender/route.ts` | GET | session-only |  | ARM, Azure Cache for Redis, Cosmos, Defender for Cloud |
-| `monitor/diagnostics/route.ts` | GET POST | session-only |  | ARM, Azure Cache for Redis, Cosmos |
+| `monitor/diagnostics/route.ts` | GET POST | admin |  | ARM, Azure Cache for Redis, Cosmos |
 | `monitor/health/route.ts` | GET | session-only |  | ARM, Azure Cache for Redis, Cosmos, Resource Graph, Resource Health |
 | `monitor/inventory/route.ts` | GET | session-only |  | ARM, Azure Cache for Redis, Cosmos |
 | `monitor/logic-app-callback/route.ts` | POST | session-only |  | AAS, ARM, Azure SQL, Azure Storage, Cosmos, Logic Apps, Power BI |
@@ -2117,7 +2117,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 
 | Route | Methods | Auth scope | Gated | Backends |
 | --- | --- | --- | :---: | --- |
-| `observability/incidents/[id]/route.ts` | GET | admin |  | Azure Cache for Redis, Azure Monitor, Cosmos, Purview |
+| `observability/incidents/[id]/route.ts` | GET | admin |  | ARM, Azure Cache for Redis, Azure Monitor, Cosmos, Purview |
 | `observability/incidents/[id]/transition/route.ts` | POST | admin |  | Azure Cache for Redis, Azure Monitor, Cosmos |
 | `observability/incidents/route.ts` | GET POST | admin |  | ARM, Azure Cache for Redis, Azure Monitor, Cosmos |
 | `observability/monitors/[id]/observe/route.ts` | POST | admin |  | ARM, Azure Cache for Redis, Azure Monitor, Cosmos |
@@ -2128,12 +2128,12 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | Route | Methods | Auth scope | Gated | Backends |
 | --- | --- | --- | :---: | --- |
 | `onelake/[itemId]/route.ts` | DELETE | owner-scoped |  | ADLS, AI Search, ARM, Azure Storage, Cosmos, Managed Identity, Microsoft Graph |
-| `onelake/catalog/route.ts` | GET | session-only | ● | AI Search, Cosmos, Fabric, Power BI |
-| `onelake/governance/route.ts` | GET | session-only |  | Cosmos, Purview |
+| `onelake/catalog/route.ts` | GET | session-only | ● | AI Search, ARM, Cosmos, Fabric, Power BI |
+| `onelake/governance/route.ts` | GET | session-only |  | ARM, Cosmos, Purview |
 | `onelake/lifecycle/route.ts` | GET PUT | admin |  | ADLS, ARM, Azure Storage, Cosmos, Managed Identity, Microsoft Graph |
 | `onelake/paths/route.ts` | GET | session-only |  | ADLS, Azure Storage |
 | `onelake/recycle/route.ts` | GET POST DELETE | owner-scoped |  | ADLS, AI Search, ARM, Azure Storage, Cosmos, Loom service, Managed Identity, Microsoft Graph, Purview |
-| `onelake/resolve/route.ts` | GET POST | session-only |  | Loom service |
+| `onelake/resolve/route.ts` | GET POST | session-only |  | ARM, Loom service |
 | `onelake/security/route.ts` | GET POST DELETE | admin |  | ADLS, ARM, Azure Monitor, Azure RBAC, Azure Storage, Cosmos, Managed Identity, Microsoft Graph, Resource Graph |
 | `onelake/storage/route.ts` | GET | session-only | ● | ADLS, ARM, Azure Storage, Cosmos, Managed Identity |
 | `onelake/tier/route.ts` | GET PUT | admin |  | ADLS, ARM, Azure Storage, Cosmos, Managed Identity, Microsoft Graph |
@@ -2161,25 +2161,25 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 
 | Route | Methods | Auth scope | Gated | Backends |
 | --- | --- | --- | :---: | --- |
-| `powerbi/[group]/route.ts` | GET POST DELETE | session-only | ● | Fabric, Power BI |
-| `powerbi/access/route.ts` | GET POST PUT DELETE | session-only | ● | Fabric, Power BI |
-| `powerbi/datasources/route.ts` | GET POST | session-only | ● | Fabric, Power BI |
-| `powerbi/endorsement/route.ts` | GET PUT | session-only | ● | Fabric, Power BI |
-| `powerbi/pipelines/route.ts` | GET POST | session-only |  | Fabric, Power BI |
-| `powerbi/workspaces/route.ts` | GET | session-only |  | Fabric, Power BI |
+| `powerbi/[group]/route.ts` | GET POST DELETE | session-only | ● | ARM, Fabric, Power BI |
+| `powerbi/access/route.ts` | GET POST PUT DELETE | session-only | ● | ARM, Fabric, Power BI |
+| `powerbi/datasources/route.ts` | GET POST | session-only | ● | ARM, Fabric, Power BI |
+| `powerbi/endorsement/route.ts` | GET PUT | session-only | ● | ARM, Fabric, Power BI |
+| `powerbi/pipelines/route.ts` | GET POST | session-only |  | ARM, Fabric, Power BI |
+| `powerbi/workspaces/route.ts` | GET | session-only |  | ARM, Fabric, Power BI |
 
 ## powerplatform
 
 | Route | Methods | Auth scope | Gated | Backends |
 | --- | --- | --- | :---: | --- |
-| `powerplatform/apps/route.ts` | GET DELETE | session-only | ● | Power Automate, Power Platform |
-| `powerplatform/connections/route.ts` | GET DELETE | session-only | ● | Power Automate, Power Platform |
-| `powerplatform/connectors/route.ts` | GET | session-only | ● | Power Automate, Power Platform |
-| `powerplatform/environments/operation/route.ts` | GET | session-only | ● | Power Automate, Power Platform |
-| `powerplatform/environments/route.ts` | GET POST PATCH DELETE | session-only | ● | Power Automate, Power Platform |
-| `powerplatform/flows/route.ts` | GET POST DELETE | session-only | ● | Power Automate, Power Platform |
-| `powerplatform/solutions/route.ts` | GET POST DELETE | session-only | ● | Cosmos, Power Automate, Power Platform |
-| `powerplatform/tables/route.ts` | GET POST | session-only | ● | Dataverse, Power Automate, Power Platform |
+| `powerplatform/apps/route.ts` | GET DELETE | session-only | ● | ARM, Power Automate, Power Platform |
+| `powerplatform/connections/route.ts` | GET DELETE | session-only | ● | ARM, Power Automate, Power Platform |
+| `powerplatform/connectors/route.ts` | GET | session-only | ● | ARM, Power Automate, Power Platform |
+| `powerplatform/environments/operation/route.ts` | GET | session-only | ● | ARM, Power Automate, Power Platform |
+| `powerplatform/environments/route.ts` | GET POST PATCH DELETE | session-only | ● | ARM, Power Automate, Power Platform |
+| `powerplatform/flows/route.ts` | GET POST DELETE | session-only | ● | ARM, Power Automate, Power Platform |
+| `powerplatform/solutions/route.ts` | GET POST DELETE | session-only | ● | ARM, Cosmos, Power Automate, Power Platform |
+| `powerplatform/tables/route.ts` | GET POST | session-only | ● | ARM, Dataverse, Power Automate, Power Platform |
 
 ## pub
 
@@ -2200,11 +2200,11 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `realtime-hub/connect-source/route.ts` | POST | owner-scoped |  | ADF, ADLS, ADX, AI Search, ARM, Azure SQL, Azure Storage, Compute, Cosmos, Fabric, Key Vault, Loom service, Microsoft Graph, PostgreSQL, Purview, Resource Graph, Synapse |
 | `realtime-hub/databases/route.ts` | GET | session-only | ● | ADX, ARM, Managed Identity |
 | `realtime-hub/endpoints/route.ts` | GET | owner-scoped |  | ARM, Cosmos, Fabric, Microsoft Graph |
-| `realtime-hub/http-source/route.ts` | POST | session-only |  | Event Hubs, Event Hubs / Service Bus |
-| `realtime-hub/keyvault-certificates/route.ts` | GET | session-only | ● | Key Vault |
+| `realtime-hub/http-source/route.ts` | POST | session-only |  | ARM, Event Hubs, Event Hubs / Service Bus |
+| `realtime-hub/keyvault-certificates/route.ts` | GET | session-only | ● | ARM, Key Vault |
 | `realtime-hub/options/route.ts` | GET | session-only | ● | ARM, Cosmos, Event Hubs, IoT Hub, Resource Graph |
 | `realtime-hub/preview/route.ts` | POST | owner-scoped |  | ADX, ARM, Cosmos, Managed Identity, Microsoft Graph |
-| `realtime-hub/provision/route.ts` | POST | session-only |  | ARM, Cosmos, Event Hubs, IoT Hub |
+| `realtime-hub/provision/route.ts` | POST | admin |  | ARM, Cosmos, Event Hubs, IoT Hub |
 | `realtime-hub/streams/route.ts` | GET | owner-scoped |  | ARM, Cosmos, Fabric, Microsoft Graph |
 
 ## rti-hub
@@ -2235,10 +2235,10 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 
 | Route | Methods | Auth scope | Gated | Backends |
 | --- | --- | --- | :---: | --- |
-| `scheduler/[id]/route.ts` | GET PATCH DELETE | session-only | ● | Cosmos |
-| `scheduler/[id]/run/route.ts` | POST | session-only | ● | ADF, ADLS, ADX, AML, ARM, Azure SQL, Azure Storage, Cosmos, Managed Identity, PostgreSQL, Purview, Resource Graph, Synapse |
+| `scheduler/[id]/route.ts` | GET PATCH DELETE | owner-scoped | ● | ARM, Cosmos, Microsoft Graph |
+| `scheduler/[id]/run/route.ts` | POST | owner-scoped | ● | ADF, ADLS, ADX, AML, ARM, Azure SQL, Azure Storage, Cosmos, Managed Identity, Microsoft Graph, PostgreSQL, Purview, Resource Graph, Synapse |
 | `scheduler/[id]/runs/route.ts` | GET | session-only | ● | Cosmos |
-| `scheduler/route.ts` | GET POST | session-only | ● | Cosmos |
+| `scheduler/route.ts` | GET POST | owner-scoped | ● | ARM, Cosmos, Microsoft Graph |
 
 ## scim
 
@@ -2255,13 +2255,13 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 
 | Route | Methods | Auth scope | Gated | Backends |
 | --- | --- | --- | :---: | --- |
-| `search/items/route.ts` | POST | session-only |  | AI Search, Cosmos |
+| `search/items/route.ts` | POST | session-only |  | AI Search, ARM, Cosmos |
 
 ## search-indexes
 
 | Route | Methods | Auth scope | Gated | Backends |
 | --- | --- | --- | :---: | --- |
-| `search-indexes/status/route.ts` | GET | session-only |  | AI Search, Cosmos |
+| `search-indexes/status/route.ts` | GET | session-only |  | AI Search, ARM, Cosmos |
 
 ## semantic-model
 
@@ -2315,7 +2315,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 
 | Route | Methods | Auth scope | Gated | Backends |
 | --- | --- | --- | :---: | --- |
-| `sql/trino/route.ts` | POST | admin | ● | ADX, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics |
+| `sql/trino/route.ts` | POST | admin | ● | ADX, ARM, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics |
 
 ## sqldb
 
@@ -2354,17 +2354,17 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 
 | Route | Methods | Auth scope | Gated | Backends |
 | --- | --- | --- | :---: | --- |
-| `synapse/dataflows/route.ts` | GET POST DELETE | session-only | ● | Synapse |
-| `synapse/datasets/[name]/route.ts` | GET | session-only | ● | Synapse |
-| `synapse/datasets/route.ts` | GET POST DELETE | session-only | ● | Synapse |
-| `synapse/environments/route.ts` | GET | session-only |  | Synapse |
+| `synapse/dataflows/route.ts` | GET POST DELETE | session-only | ● | ARM, Synapse |
+| `synapse/datasets/[name]/route.ts` | GET | session-only | ● | ARM, Synapse |
+| `synapse/datasets/route.ts` | GET POST DELETE | session-only | ● | ARM, Synapse |
+| `synapse/environments/route.ts` | GET | session-only |  | ARM, Synapse |
 | `synapse/integration-runtimes/route.ts` | GET POST DELETE | session-only | ● | ARM, Resource Graph, Synapse |
 | `synapse/kqlscripts/[name]/route.ts` | GET PUT DELETE | session-only | ● | ARM, Resource Graph, Synapse |
-| `synapse/kqlscripts/[name]/run/route.ts` | POST | session-only | ● | ADX, Synapse |
+| `synapse/kqlscripts/[name]/run/route.ts` | POST | session-only | ● | ADX, ARM, Synapse |
 | `synapse/kqlscripts/route.ts` | GET POST DELETE | session-only | ● | ARM, Resource Graph, Synapse |
-| `synapse/linkedservices/[name]/route.ts` | GET | session-only | ● | Synapse |
-| `synapse/linkedservices/route.ts` | GET POST DELETE | session-only | ● | Synapse |
-| `synapse/linkedservices/test/route.ts` | POST | session-only | ● | Synapse |
+| `synapse/linkedservices/[name]/route.ts` | GET | session-only | ● | ARM, Synapse |
+| `synapse/linkedservices/route.ts` | GET POST DELETE | session-only | ● | ARM, Synapse |
+| `synapse/linkedservices/test/route.ts` | POST | session-only | ● | ARM, Synapse |
 | `synapse/notebooks/[name]/route.ts` | GET PUT DELETE | owner-scoped | ● | ADLS, ARM, Azure Storage, Cosmos, Managed Identity, Microsoft Graph, Synapse |
 | `synapse/notebooks/[name]/run-cell/route.ts` | GET POST | session-only | ● | ARM, Cosmos, Resource Graph, Synapse |
 | `synapse/notebooks/route.ts` | GET POST DELETE | owner-scoped | ● | ARM, Cosmos, Microsoft Graph, Synapse |
@@ -2373,7 +2373,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `synapse/sparkjobdefinitions/[name]/route.ts` | GET PUT DELETE | session-only | ● | ARM, Resource Graph, Synapse |
 | `synapse/sparkjobdefinitions/[name]/run/route.ts` | GET POST | session-only | ● | ARM, Cosmos, Synapse |
 | `synapse/sparkjobdefinitions/route.ts` | GET POST DELETE | session-only | ● | ARM, Resource Graph, Synapse |
-| `synapse/sqlscripts/route.ts` | GET POST DELETE | session-only | ● | Synapse |
+| `synapse/sqlscripts/route.ts` | GET POST DELETE | session-only | ● | ARM, Synapse |
 | `synapse/triggers/route.ts` | GET POST DELETE | session-only | ● | ARM, Synapse |
 
 ## tabs
@@ -2470,7 +2470,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `workspaces/[id]/folders/route.ts` | GET POST PATCH DELETE | admin |  | Cosmos |
 | `workspaces/[id]/image/route.ts` | GET POST DELETE | owner-scoped |  | ARM, Cosmos, Microsoft Graph |
 | `workspaces/[id]/import/route.ts` | POST | admin |  | ADF, AI Search, ARM, Azure Cache for Redis, Azure Monitor, Cosmos, Loom service, Microsoft Graph |
-| `workspaces/[id]/items/[itemId]/route.ts` | PATCH DELETE | owner-scoped |  | AI Search, Cosmos, Loom service, Purview |
+| `workspaces/[id]/items/[itemId]/route.ts` | PATCH DELETE | owner-scoped |  | AI Search, ARM, Cosmos, Loom service, Purview |
 | `workspaces/[id]/items/route.ts` | GET POST | admin |  | ADF, AI Search, ARM, Cosmos, Loom service, Microsoft Graph |
 | `workspaces/[id]/permissions/route.ts` | GET POST DELETE | owner-scoped |  | ARM, Cosmos, Microsoft Graph |
 | `workspaces/[id]/powerbi-mapping/route.ts` | GET PUT | admin | ● | ARM, Cosmos, Microsoft Graph |
@@ -2488,7 +2488,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 
 ## Authorization resolvers (derived)
 
-228 function(s) across 108 module(s) reach an owner / workspace-ACL
+235 function(s) across 112 module(s) reach an owner / workspace-ACL
 decision. Derived by `scripts/ci/_route-auth-scope.mjs` from the seeds above —
 nothing here is hand-maintained. A change to this list in a diff means the
 authorization surface moved.
@@ -2545,12 +2545,14 @@ authorization surface moved.
 | `apps/fiab-console/lib/activation/run-service.ts` | `executeActivationRun` |
 | `apps/fiab-console/lib/admin/service-probes.ts` | `getExerciseRunState`, `startExerciseRun` |
 | `apps/fiab-console/lib/api-gateway/cost-centers/service.ts` | `removeMember` |
+| `apps/fiab-console/lib/api/adf-access.ts` | `denyAdfAccess`, `withAdfAccess` |
 | `apps/fiab-console/lib/api/route-toolkit.ts` | `withWorkspaceOwner` |
 | `apps/fiab-console/lib/api/sql-refusal.ts` | `denyWorkspaceEdit` |
 | `apps/fiab-console/lib/assets/asset-registry.ts` | `getAssetRegistry` |
 | `apps/fiab-console/lib/assets/materialize.ts` | `materializeActivationSync`, `materializeAsset`, `materializeTransform` |
 | `apps/fiab-console/lib/auth/item-access.ts` | `resolveItemAccessByOid` |
 | `apps/fiab-console/lib/auth/pat.ts` | `revokePatToken` |
+| `apps/fiab-console/lib/auth/pipeline-access.ts` | `adfItemAccess`, `pipelineRunAccess` |
 | `apps/fiab-console/lib/auth/workspace-access.ts` | `ambientAccessOptsFor`, `ambientCallerTid`, `effectiveCallerTid`, `resolveWorkspaceAccessByOid` |
 | `apps/fiab-console/lib/auth/workspace-guard.ts` | `authorizeItemWorkspace`, `authorizeWorkspace`, `requireWorkspace`, `resolveAdminWorkspace` |
 | `apps/fiab-console/lib/auth/workspace-list-access.ts` | `authorizeWorkspaceList` |
@@ -2590,7 +2592,7 @@ authorization surface moved.
 | `apps/fiab-console/lib/copilot/activator-tools.ts` | `buildActivatorTools`, `resolveRuleOwner` |
 | `apps/fiab-console/lib/copilot/dax-tools.ts` | `getModelState`, `handleDescribeModel`, `handleSaveDescriptions` |
 | `apps/fiab-console/lib/copilot/governance-tools.ts` | `resolveVisible` |
-| `apps/fiab-console/lib/copilot/knowledge-tools.ts` | `askerIsTenantAdmin`, `registerKnowledgeTools` |
+| `apps/fiab-console/lib/copilot/shared-service-tool-access.ts` | `factoryChangeRefusal`, `runPipelineTool` |
 | `apps/fiab-console/lib/dataproducts/certification-dq.ts` | `measureCertificationDq`, `resolveEntitledDqTarget` |
 | `apps/fiab-console/lib/dataproducts/contract-gate.ts` | `evaluateContractGate` |
 | `apps/fiab-console/lib/dataproducts/discoverability.ts` | `resolveDiscoveryAccess` |
@@ -2599,6 +2601,8 @@ authorization surface moved.
 | `apps/fiab-console/lib/governance/inventory.ts` | `resolveVisible` |
 | `apps/fiab-console/lib/insights/digest-store.ts` | `getDigest`, `requestRunNow` |
 | `apps/fiab-console/lib/notebook/synapse-notebook-write.ts` | `authorizeNotebookWrite` |
+| `apps/fiab-console/lib/scheduler/run-adapters.ts` | `runAdf`, `triggerRun` |
+| `apps/fiab-console/lib/scheduler/schedule-access.ts` | `scheduleSaveRefusal` |
 | `apps/fiab-console/lib/semantic-model/calc-objects.ts` | `persistCalcToCosmos` |
 | `apps/fiab-console/lib/semantic-model/model-context.ts` | `contextFromContentItem`, `loadModelContext` |
 | `apps/fiab-console/lib/semantic-model/modeling-objects.ts` | `handleCalculatedTablePost`, `handleDateTableMarkPost`, `handleMeasurePost`, `handleWhatIfPost`, `readLoomModelState` |
@@ -2621,7 +2625,7 @@ silently downgrading the route.
 
 ## Backend signals (derived)
 
-491 module(s) ORIGINATE a backend label — the derivation read an
+492 module(s) ORIGINATE a backend label — the derivation read an
 Azure identifier out of them. Every other route/module below inherits through the
 call graph. Nothing in this section is a Loom module name someone typed: the
 modules are derived, and only the Microsoft-owned identifier vocabulary is seeded.
@@ -3069,6 +3073,7 @@ caps the NUMBER of cuts at three; it does not bound what one cut can hide.
 | `apps/fiab-console/lib/azure/eventstream-standup.ts` | ADX, Event Hubs, Stream Analytics |
 | `apps/fiab-console/lib/azure/fabric-client.ts` | Fabric |
 | `apps/fiab-console/lib/azure/fine-tuning-client.ts` | Azure OpenAI |
+| `apps/fiab-console/lib/azure/foundry-account-selection.ts` | Azure AI Services |
 | `apps/fiab-console/lib/azure/foundry-agent-client.ts` | AI Foundry |
 | `apps/fiab-console/lib/azure/foundry-client.ts` | AML |
 | `apps/fiab-console/lib/azure/foundry-compute-gate.ts` | AML |
