@@ -27,83 +27,16 @@
  * server-assigned alert id from the live response, satisfying the acceptance
  * gate ("receipt shows the created alert id from the live response").
  *
- * ═══════════════════════════════════════════════════════════════════════════
- * GHSA-v8r7-c2p5-mjf2 — THE HOLE THIS FILE USED TO BE
- * ═══════════════════════════════════════════════════════════════════════════
- *
- * ALL FOUR VERBS took `_ctx` — the underscore is the original author's own
- * signal that the route params were deliberately unread — and `getSession()` was
- * the entire authorization on each. `alertId` came off the QUERY STRING on PATCH
- * and DELETE and went straight to `updateDbxAlert` / `trashDbxAlert` (Commercial
- * / GCC) or `deleteScheduledQueryRule` (Gov).
- *
- * So any authenticated session could LIST, CREATE, MODIFY and — the one that
- * matters most — DELETE alert rules by id, as the Console identity. Deleting a
- * monitoring rule is a durable, cross-tenant effect and the hardest of this
- * advisory's findings to notice after the fact: nothing fails, an alert simply
- * never fires again. It is also the only entry in this family that carries WRITE
- * and DELETE rather than disclosure alone.
- *
- * WHY NO CONTROL SAW IT — and why the allowlist entry is DELETED rather than
- * reworded. `check-route-guards.mjs` carried this path with
- *
- *     "analytics alerts over a shared Azure backend resolved by item type"
- *
- * Nothing here is resolved by item type. The backend split is
- * `isGovCloud()` — an ENVIRONMENT read — and the alert the request acts on is
- * named by `?alertId=`. The reason described a mechanism the file does not
- * contain, and it survived because it reads like the four sentences either side
- * of it in the same allowlist block. Rewording would have preserved exactly that
- * failure, so the entry is gone and the route now passes CHECK 2 on a real guard
- * signal.
- *
- * ── WHAT IS AND IS NOT CLOSED ───────────────────────────────────────────────
- *
- * LAYER 1 — OWN THE ROUTE ITEM, on every verb. `guardSynapseItemRequest` is the
- *   backend-agnostic Layer-1 guard the two siblings in this directory
- *   (`[id]/optimize`, `[id]/statistics`) adopted for GHSA-v2g8-gp3r-rg4r:
- *   session → the canonical `authorizeItemWorkspace` ladder (owner →
- *   tenant-admin → shared-ACL) resolved FROM THE ITEM → a fail-closed item load.
- *   404-not-403. The GET is read-scoped (`allowReadRoles`); POST, PATCH and
- *   DELETE are write-scoped, so a read-only Viewer of a shared workspace can see
- *   the alert list and cannot touch it.
- *
- * LAYER 3 — NOT PRESENT, and named rather than implied. `alertId` stays
- *   caller-named because no item→alert binding exists in this tree: neither
- *   `createDbxAlert` nor `upsertScheduledQueryRule` stamps the owning Loom item
- *   onto the resource it creates, and nothing persists the returned id to item
- *   state. Both backends ARE bounded to Loom's own estate by construction —
- *   `dbxFetch` targets `LOOM_DATABRICKS_HOSTNAME`, and every Monitor call is
- *   composed against `LOOM_ALERT_RG || LOOM_ADMIN_RG` inside
- *   `monitor-client.ts` (`:1391`, and it THROWS when neither is set) — so no
- *   other subscription or resource group is reachable; what survives is
- *   within-estate, cross-tenant.
- *
- *   RESIDUAL, RECORDED: after this change an authenticated caller who owns ANY
- *   item of the route's `[type]` can still list and delete any alert in this
- *   deployment. LAYER 1 IS A FLOOR HERE, NOT A BOUND — the same ledger entry
- *   `[id]/optimize` and `[id]/statistics` carry — AND THE FLOOR IS SELF-SERVICE:
- *   `createOwnedItem` (`_lib/item-crud.ts:423`) lets any session holder create a
- *   qualifying item in a workspace they own, so the reachable attacker
- *   population goes from "any authenticated session" to "any authenticated
- *   session, plus one POST". Attributable and refused for a read-only member of
- *   someone else's workspace, yes; meaningfully smaller, no.
- *
- *   Closing it needs the server-attested ownership marker
- *   `_lib/databricks-resource-binding.ts` already models for jobs and DLT
- *   pipelines (`settings.tags['loom_item_id']`), extended to SQL alerts and to
- *   Monitor rule tags, PLUS an adoption path for every alert created before that
- *   marker existed. It specifically CANNOT be an item-state binding: that same
- *   module's header (`:12-27`) records that `PATCH /api/cosmos-items/[type]/[id]`
- *   replaces `state` WHOLESALE from the request body, so a state-anchored
- *   binding is writable by the caller it is meant to bound. That is a design
- *   change with a brownfield migration and is deliberately not improvised inside
- *   a security fix — the advisory's own remediation note warns against exactly
- *   that ("a scope-narrowing fix is only as strong as the write path into the
- *   scope").
+ * Access: listing needs read access to the item, everything else write access.
+ * PATCH and DELETE change an alert that an item the caller can edit created here;
+ * any other alert needs the Scale role or a tenant admin, whose PATCH also gives
+ * an alert that no item records to this item.
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { withSession } from '@/lib/api/route-toolkit';
+import { adoptUnowned, createForItem, denyUnlessOwnOrScale } from '@/lib/api/recorded-object-access';
+import { forgetObject, NameInUseError, objectRef, recordCreatedObject } from '@/lib/azure/created-objects';
+import type { WorkspaceItem } from '@/lib/types/workspace';
 import { guardSynapseItemRequest, UNSAVED_ITEM_ID } from '../../../_lib/synapse-item-scope';
 import { isGovCloud } from '@/lib/azure/cloud-endpoints';
 import {
@@ -120,6 +53,7 @@ import {
 import {
   upsertScheduledQueryRule,
   listScheduledQueryRules,
+  scheduledQueryRuleExists,
   deleteScheduledQueryRule,
   MonitorNotConfiguredError,
   MonitorError,
@@ -231,7 +165,7 @@ function unsavedItemGate(): NextResponse {
 }
 
 /** Authorized to proceed, or the response to return verbatim. */
-type Authorized = { ok: true } | { ok: false; res: NextResponse };
+type Authorized = { ok: true; item: WorkspaceItem } | { ok: false; res: NextResponse };
 
 /**
  * LAYER 1 (ownership) for every verb. LAYER 0 (authentication) is the
@@ -255,8 +189,14 @@ async function authorizeAlertsRequest(
     ...(opts.read ? { allowReadRoles: true } : {}),
   });
   if (guard.res) return { ok: false, res: guard.res };
-  return { ok: true };
+  return { ok: true, item: guard.ctx.item };
 }
+
+/** The record of an alert: the rule name on Azure Monitor, the alert id on Databricks. */
+const alertRef = (alertId: string) => objectRef(isGovCloud() ? 'alert' : 'dbx-alert', alertId);
+
+/** Azure Monitor's rules for a rule name. */
+const RULE_NAME_RE = /^[^*#&+:<>?@%{}\\/|]{0,259}[^*#&+:<>?@%{}\\/|.]$/;
 
 // ============================================================
 // GET — list alerts for the active cloud boundary
@@ -342,7 +282,7 @@ export const GET = withSession<{ type: string; id: string }>(async (_req: NextRe
 // ============================================================
 // POST — create an alert (returns the live alert id in the receipt)
 // ============================================================
-export const POST = withSession<{ type: string; id: string }>(async (req: NextRequest, { params }) => {
+export const POST = withSession<{ type: string; id: string }>(async (req: NextRequest, { session, params }) => {
   // CREATES a real alert rule — write-scoped, no allowReadRoles.
   const auth = await authorizeAlertsRequest(params);
   if (!auth.ok) return auth.res;
@@ -363,8 +303,11 @@ export const POST = withSession<{ type: string; id: string }>(async (req: NextRe
     if (!operator) {
       return NextResponse.json({ ok: false, error: `operator '${op}' is not supported by Azure Monitor scheduled query rules` }, { status: 400 });
     }
+    if (!RULE_NAME_RE.test(name)) {
+      return NextResponse.json({ ok: false, error: 'An alert name cannot contain * # & + : < > ? @ % { } \\ / |' }, { status: 400 });
+    }
     try {
-      const ruleId = await upsertScheduledQueryRule({
+      const ruleId = await createForItem(session, auth.item, alertRef(name), 'alert', name, () => scheduledQueryRuleExists(name), () => upsertScheduledQueryRule({
         name,
         query: sql,
         operator,
@@ -373,9 +316,10 @@ export const POST = withSession<{ type: string; id: string }>(async (req: NextRe
         evaluationFrequency: body.frequency || 'PT5M',
         windowSize: body.window || 'PT5M',
         actionGroupIds: body.actionGroupId ? [String(body.actionGroupId)] : undefined,
-      });
+      }));
       return NextResponse.json({ ok: true, backend: 'azure-monitor', alertId: ruleId, name });
     } catch (e) {
+      if (e instanceof NameInUseError) return NextResponse.json({ ok: false, code: e.code, error: e.message }, { status: e.status });
       return monitorGate(e, monitorGateBodies) || NextResponse.json({ ok: false, error: (e as Error)?.message || String(e) }, { status: 502 });
     }
   }
@@ -409,21 +353,29 @@ export const POST = withSession<{ type: string; id: string }>(async (req: NextRe
     const query = await createDbxQuery(`${name} — alert query`, sql, warehouseId);
     if (!query?.id) throw new Error('Databricks did not return a query id');
     const alert = await createDbxAlert({ display_name: name, query_id: query.id, condition, schedule });
+    await recordCreatedObject(auth.item, alertRef(alert.id));
     return NextResponse.json({ ok: true, backend: 'databricks', alertId: alert.id, queryId: query.id, name });
   } catch (e) {
     return NextResponse.json({ ok: false, error: (e as Error)?.message || String(e) }, { status: 502 });
   }
 });
 
+/** What a save adds to its answer when another request held the record of the alert's owner. */
+const ownerNote = (recorded: boolean) => (recorded ? {} : {
+  ownerRecorded: false,
+  message: 'The alert was saved, but Loom did not record which item owns it because another request was changing that. Save it again; it can take up to 10 minutes before that works.',
+});
+
 // ============================================================
 // PATCH — update an existing alert
 // ============================================================
-export const PATCH = withSession<{ type: string; id: string }>(async (req: NextRequest, { params }) => {
+export const PATCH = withSession<{ type: string; id: string }>(async (req: NextRequest, { session, params }) => {
   // MODIFIES a real alert rule — write-scoped, no allowReadRoles.
   const auth = await authorizeAlertsRequest(params);
   if (!auth.ok) return auth.res;
   const alertId = req.nextUrl.searchParams.get('alertId');
   if (!alertId) return NextResponse.json({ ok: false, error: 'alertId required' }, { status: 400 });
+  const denied = await denyUnlessOwnOrScale(session, alertRef(alertId), 'alert', alertId); if (denied) return denied;
 
   const body = (await req.json().catch(() => ({}))) as AlertBody;
   const op = String(body.op || 'GREATER_THAN');
@@ -431,7 +383,10 @@ export const PATCH = withSession<{ type: string; id: string }>(async (req: NextR
 
   // ── Government boundary → idempotent PUT re-drives the rule ──
   if (isGovCloud()) {
-    const name = String(body.name || alertId).trim();
+    const name = alertId;
+    if (body.name && String(body.name).trim().toLowerCase() !== name.toLowerCase()) {
+      return NextResponse.json({ ok: false, error: 'An Azure Monitor alert cannot be renamed. Create one with the new name and delete this one.' }, { status: 400 });
+    }
     const sql = String(body.sql || '').trim();
     const operator = MONITOR_OP[op];
     if (!sql) return NextResponse.json({ ok: false, error: 'query (sql) required' }, { status: 400 });
@@ -445,7 +400,8 @@ export const PATCH = withSession<{ type: string; id: string }>(async (req: NextR
         windowSize: body.window || 'PT5M',
         actionGroupIds: body.actionGroupId ? [String(body.actionGroupId)] : undefined,
       });
-      return NextResponse.json({ ok: true, backend: 'azure-monitor', alertId: ruleId, name });
+      const recorded = await adoptUnowned(auth.item, alertRef(name));
+      return NextResponse.json({ ok: true, backend: 'azure-monitor', alertId: ruleId, name, ...ownerNote(recorded) });
     } catch (e) {
       return monitorGate(e, monitorGateBodies) || NextResponse.json({ ok: false, error: (e as Error)?.message || String(e) }, { status: 502 });
     }
@@ -465,7 +421,8 @@ export const PATCH = withSession<{ type: string; id: string }>(async (req: NextR
   }
   try {
     const alert = await updateDbxAlert(alertId, patch);
-    return NextResponse.json({ ok: true, backend: 'databricks', alertId: alert.id });
+    const recorded = await adoptUnowned(auth.item, alertRef(alertId));
+    return NextResponse.json({ ok: true, backend: 'databricks', alertId: alert.id, ...ownerNote(recorded) });
   } catch (e) {
     return NextResponse.json({ ok: false, error: (e as Error)?.message || String(e) }, { status: 502 });
   }
@@ -474,17 +431,19 @@ export const PATCH = withSession<{ type: string; id: string }>(async (req: NextR
 // ============================================================
 // DELETE — remove / trash an alert
 // ============================================================
-export const DELETE = withSession<{ type: string; id: string }>(async (req: NextRequest, { params }) => {
+export const DELETE = withSession<{ type: string; id: string }>(async (req: NextRequest, { session, params }) => {
   // DELETES a real alert rule — the durable, hardest-to-notice effect in this
   // file. Write-scoped, no allowReadRoles.
   const auth = await authorizeAlertsRequest(params);
   if (!auth.ok) return auth.res;
   const alertId = req.nextUrl.searchParams.get('alertId');
   if (!alertId) return NextResponse.json({ ok: false, error: 'alertId required' }, { status: 400 });
+  const denied = await denyUnlessOwnOrScale(session, alertRef(alertId), 'alert', alertId); if (denied) return denied;
 
   if (isGovCloud()) {
     try {
       await deleteScheduledQueryRule(alertId); // alertId is the rule name on the Gov path
+      await forgetObject(alertRef(alertId));
       return NextResponse.json({ ok: true, backend: 'azure-monitor', deleted: alertId });
     } catch (e) {
       return monitorGate(e, monitorGateBodies) || NextResponse.json({ ok: false, error: (e as Error)?.message || String(e) }, { status: 502 });
@@ -495,6 +454,7 @@ export const DELETE = withSession<{ type: string; id: string }>(async (req: Next
   if (gate) return NextResponse.json({ ok: false, gated: true, error: `Set ${gate.missing}.` }, { status: 200 });
   try {
     await trashDbxAlert(alertId);
+    await forgetObject(alertRef(alertId));
     return NextResponse.json({ ok: true, backend: 'databricks', deleted: alertId });
   } catch (e) {
     return NextResponse.json({ ok: false, error: (e as Error)?.message || String(e) }, { status: 502 });

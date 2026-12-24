@@ -8,13 +8,11 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 
 const getSessionMock = vi.fn(() => ({ claims: { oid: 'oid-1' } } as any));
-vi.mock('@/lib/auth/session', () => ({ getSession: () => getSessionMock() }));
+vi.mock('@/lib/auth/session', async (orig) => ({ ...(await orig<object>()), getSession: () => getSessionMock() }));
 
-const loadOwnedItemMock = vi.fn(async (..._a: any[]) => null as any);
-vi.mock('@/app/api/items/_lib/item-crud', () => ({
-  loadOwnedItem: (...a: any[]) => loadOwnedItemMock(...a),
-  jerr: (error: string, status = 500) =>
-    ({ status, json: async () => ({ ok: false, error }) }) as any,
+const itemMock = vi.fn(async (..._a: any[]) => null as any);
+vi.mock('@/lib/auth/item-access', () => ({
+  resolveItemAccessByOid: async (...a: any[]) => { const item = await itemMock(...a); return item && { item, canWrite: true }; },
 }));
 
 const proxyRestMock = vi.fn(async (..._a: any[]) => ({ status: 200, body: { value: [] }, url: '/api/book' } as any));
@@ -37,7 +35,7 @@ function itemWithEntities(entities: unknown[]) {
 }
 beforeEach(() => {
   getSessionMock.mockReturnValue({ claims: { oid: 'oid-1' } } as any);
-  loadOwnedItemMock.mockClear().mockResolvedValue(null as any);
+  itemMock.mockReset().mockResolvedValue(itemWithEntities([{ name: 'Book' }]));
   proxyRestMock.mockClear();
   (dabRuntimeGate as any).mockReturnValue(null);
 });
@@ -61,7 +59,7 @@ describe('dab preview/rest route', () => {
   });
 
   it('409 honest gate when the DAB config has ZERO entities — never the raw EntityNotFound', async () => {
-    loadOwnedItemMock.mockResolvedValueOnce(itemWithEntities([]));
+    itemMock.mockResolvedValueOnce(itemWithEntities([]));
     const res = await POST(post({ entityPath: '/book' }), PARAMS);
     expect(res.status).toBe(409);
     const j = await res.json();
@@ -74,7 +72,7 @@ describe('dab preview/rest route', () => {
   });
 
   it('passthrough + availableEntities hint when entities exist but the entityPath matches none', async () => {
-    loadOwnedItemMock.mockResolvedValueOnce(itemWithEntities([
+    itemMock.mockResolvedValueOnce(itemWithEntities([
       { name: 'Book', rest: { enabled: true, path: '/book' } },
       { name: 'Author', rest: { enabled: true } },
     ]));
@@ -89,7 +87,7 @@ describe('dab preview/rest route', () => {
   });
 
   it('clean passthrough when the entityPath matches a configured entity', async () => {
-    loadOwnedItemMock.mockResolvedValueOnce(itemWithEntities([
+    itemMock.mockResolvedValueOnce(itemWithEntities([
       { name: 'Book', rest: { enabled: true, path: '/book' } },
     ]));
     const res = await POST(post({ entityPath: '/book', first: 10 }), PARAMS);
@@ -100,11 +98,11 @@ describe('dab preview/rest route', () => {
     expect(proxyRestMock).toHaveBeenCalledOnce();
   });
 
-  it('keeps the raw passthrough when the item/config cannot be read (best-effort gate)', async () => {
-    loadOwnedItemMock.mockRejectedValueOnce(new Error('cosmos down'));
-    const res = await POST(post({ entityPath: '/book' }), PARAMS);
-    const j = await res.json();
-    expect(j.ok).toBe(true);
-    expect(proxyRestMock).toHaveBeenCalledOnce();
+  it('sends nothing to the runtime when the item is not the caller\'s, or cannot be read', async () => {
+    itemMock.mockResolvedValueOnce(null as any);
+    expect((await POST(post({ entityPath: '/book' }), PARAMS)).status).toBe(404);
+    itemMock.mockRejectedValueOnce(new Error('store down'));
+    expect((await POST(post({ entityPath: '/book' }), PARAMS)).status).toBe(500);
+    expect(proxyRestMock).not.toHaveBeenCalled();
   });
 });

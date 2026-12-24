@@ -38,7 +38,6 @@
  *   Same body shape, removes the same privilege set.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import {
   listPermissions, updatePermissions, grantPrivilegesSQL, revokePrivilegesSQL,
   UnityCatalogNotConfiguredError, UnityCatalogError,
@@ -49,7 +48,7 @@ import {
   listWorkspaceUsers, addWorkspaceRoleAssignment, removeWorkspaceRoleAssignment,
   OneLakeError,
 } from '@/lib/azure/onelake-catalog-client';
-import { withSession } from '@/lib/api/route-toolkit';
+import { withSession, withTenantAdmin } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -99,16 +98,15 @@ export const GET = withSession(async (req: NextRequest, { session: s }) => {
   }
 });
 
-export async function POST(req: NextRequest) {
-  return mutate(req, 'add');
-}
-export async function DELETE(req: NextRequest) {
-  return mutate(req, 'remove');
-}
+const GRANTS_ADMIN_ONLY = {
+  reason: 'Grants made here use the deployment\'s own rights on every catalog and workspace, so only a tenant admin can add or remove them.',
+  remediation: 'Ask a tenant admin to make this change.',
+};
+
+export const POST = withTenantAdmin((req: NextRequest) => mutate(req, 'add'), GRANTS_ADMIN_ONLY);
+export const DELETE = withTenantAdmin((req: NextRequest) => mutate(req, 'remove'), GRANTS_ADMIN_ONLY);
 
 async function mutate(req: NextRequest, action: 'add' | 'remove') {
-  const s = getSession();
-  if (!s) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
   let body: any = {};
   try { body = await req.json(); } catch { /* allow empty */ }
 

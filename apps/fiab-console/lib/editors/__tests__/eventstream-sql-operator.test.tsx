@@ -17,8 +17,10 @@ import { makeItem, installFetchMock } from './test-helpers';
 
 describe('EventstreamEditor — SQL operator tab', () => {
   let calls: Array<{ url: string; init?: RequestInit }>;
+  let refuse = false;
 
   beforeEach(() => {
+    refuse = false;
     const m = installFetchMock({
       '/api/loom/workspaces': () => ({ ok: true, workspaces: [{ id: 'ws-1', name: 'Default Workspace' }] }),
       '/api/items/eventstream/es-fixture/sql-operator': (_u, init) => {
@@ -28,6 +30,9 @@ describe('EventstreamEditor — SQL operator tab', () => {
         }
         if (body.action === 'test') {
           return { ok: true, outputAlias: body.outputAlias, status: 'Success', rows: [{ eventType: 'order', amount: 42 }] };
+        }
+        if (body.action === 'apply-sinks' && refuse) {
+          return { ok: false, error: 'forbidden', code: 'admin_only', reason: 'You cannot write to this folder.', remediation: 'Choose a lakehouse.' };
         }
         if (body.action === 'apply-sinks') {
           return { ok: true, asaJobName: 'asa-loom-default-eastus2', outputs: [{ name: 'hot-path', type: 'Microsoft.Kusto/clusters/databases', id: '/arm/hot-path' }] };
@@ -45,6 +50,7 @@ describe('EventstreamEditor — SQL operator tab', () => {
           },
         };
       },
+      '/api/items/eventstream/es-fixture/definition': () => ({ ok: false, error: 'forbidden', code: 'admin_only', reason: 'You cannot read this definition.', remediation: 'Ask its owner.', hint: 'It is in Fabric.' }),
       '/api/items/eventstream/es-fixture': () => ({
         ok: true,
         runtimeStatus: 'config-only',
@@ -97,6 +103,27 @@ describe('EventstreamEditor — SQL operator tab', () => {
       expect(calls.some((c) => c.url.includes('/sql-operator') && c.init?.method === 'POST' && String(c.init?.body).includes('"compile"'))).toBe(true);
     });
     await waitFor(() => { expect(screen.getByText(/query compiled/i)).toBeTruthy(); });
+  });
+
+  it('a refused pull from Fabric shows its reason and what to do', async () => {
+    render(<EventstreamEditor item={makeItem('eventstream', 'Eventstream')} id="es-fixture" />);
+    const pull = await waitFor(() => screen.getAllByRole('button', { name: /pull from fabric/i })[0]);
+    fireEvent.click(pull);
+    // Breaking inputs: show `error`, which is the one word "forbidden"; put the hint in the hidden status line.
+    expect((await screen.findAllByText(/You cannot read this definition\. Ask its owner\. It is in Fabric\./)).length).toBeGreaterThan(0);
+  });
+
+  it('a refusal shows its reason and what to do', async () => {
+    refuse = true;
+    await openSqlTab();
+    const apply = await waitFor(() => {
+      const b = screen.getAllByRole('button', { name: /apply sinks to asa/i }).filter((x) => !(x as HTMLButtonElement).disabled);
+      expect(b.length).toBeGreaterThan(0);
+      return b[0];
+    });
+    fireEvent.click(apply);
+    // Breaking input: show `error`, which is the one word "forbidden".
+    await screen.findByText(/You cannot write to this folder\. Choose a lakehouse\./);
   });
 
   it('Apply sinks POSTs action=apply-sinks and renders the ASA output receipt', async () => {

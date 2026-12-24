@@ -60,7 +60,6 @@ import { POST as DB_QUERY } from '@/app/api/items/kql-database/[id]/query/route'
 import { POST as QUERYSET_RUN } from '@/app/api/items/kql-queryset/[id]/run/route';
 import { POST as SLATE_RUN } from '@/app/api/items/slate-app/[id]/query/run/route';
 import { resetStorageReadCache } from '@/app/api/lakehouse/_lib/storage-read';
-import { buildKqlToolRegistry } from '@/lib/copilot/kql-tools';
 import { triggerRun } from '@/lib/scheduler/run-adapters';
 import { triggerMonitorActivatorRule } from '../activator-monitor';
 import { resetEndpointCache } from '../endpoint-host-policy';
@@ -241,10 +240,6 @@ const RUNNERS: Array<[string, (kql: string) => Promise<any>]> = [
   ['a KQL database', async (kql) => json(await DB_QUERY(req({ kql, database: 'db1' }), ctx))],
   ['a KQL queryset', async (kql) => json(await QUERYSET_RUN(req({ kql, database: 'db1' }), ctx))],
   ['a Slate app', async (kql) => json(await SLATE_RUN(req({ query: { id: 'q', type: 'kql', kql, database: 'db1' } }), ctx))],
-  ['the Copilot tool', async (kql) => {
-    const tool = buildKqlToolRegistry().get('kql_execute')!;
-    return Promise.resolve(tool.handler({ database: 'db1', kql }, {} as any)).catch((e: any) => ({ ok: false, error: e.message }));
-  }],
   ['a schedule, with nobody signed in', async (kql) => {
     h.session = null;
     const r = await triggerRun({ jobKind: 'adx-command', itemRef: { workspaceId: 'mine' }, jobConfig: { database: 'db1', command: kql } } as any, { claims: { oid: 'owner' } } as any);

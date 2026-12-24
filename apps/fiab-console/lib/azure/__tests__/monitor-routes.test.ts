@@ -16,6 +16,10 @@ vi.mock('@/lib/auth/session', () => ({
   getSession: vi.fn(() => ({ claims: { oid: 'oid-test', upn: 'u@t.com' }, exp: Date.now() / 1000 + 3600 })),
 }));
 
+/** The rule records are covered by lib/api/__tests__/item-scope-rules.test.ts; here the caller is a tenant admin. */
+vi.mock('@/lib/azure/created-objects', async (orig) => ({ ...(await orig<object>()), itemsRecording: async () => [], forgetObject: async () => undefined }));
+vi.mock('@/lib/auth/load-domains', () => ({ loadTenantDomains: async () => [] }));
+
 vi.mock('@azure/identity', () => {
   class Cred { async getToken() { return { token: 'tk', expiresOnTimestamp: Date.now() + 3600_000 }; } }
   return { DefaultAzureCredential: Cred, ManagedIdentityCredential: Cred, ChainedTokenCredential: Cred };
@@ -275,7 +279,8 @@ describe('GET /api/monitor/alerts', () => {
 });
 
 describe('POST /api/monitor/alerts (scheduled query rule authoring)', () => {
-  beforeEach(() => { process.env.LOOM_LOG_ANALYTICS_RESOURCE_ID = '/subscriptions/sub-1/resourceGroups/rg-admin/providers/Microsoft.OperationalInsights/workspaces/loom-law'; });
+  afterEach(() => { delete process.env.LOOM_TENANT_ADMIN_OID; });
+  beforeEach(() => { process.env.LOOM_TENANT_ADMIN_OID = 'oid-test'; process.env.LOOM_LOG_ANALYTICS_RESOURCE_ID = '/subscriptions/sub-1/resourceGroups/rg-admin/providers/Microsoft.OperationalInsights/workspaces/loom-law'; });
 
   it('list-scheduled returns the rules', async () => {
     stubFetch(() => ({ body: { value: [{ id: '/x/sq1', name: 'sq1', properties: { enabled: false, criteria: { allOf: [{}] } } }] } }));

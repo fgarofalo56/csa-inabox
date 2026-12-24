@@ -20,6 +20,11 @@
  *   DELETE /api/notebook/[id]/session?pool=&sessionId=
  *     → kill the session (DELETE). 404/already-gone is treated as success.
  *
+ * Creating, polling and ending a session needs edit access to the notebook, and
+ * a session is used only by the user who started it (or a tenant admin): a Livy
+ * session carries a hash of the user's id in its name, and a Databricks context
+ * travels as a handle signed for the notebook, the cluster and the user.
+ *
  * Async by design — the proxy has a ~30s hard timeout and a cold Spark pool can
  * take 60-90s to reach 'idle'; the editor polls GET until idle. Reusing a
  * sessionId keeps the Spark context warm (variables persist across cells).
@@ -40,6 +45,9 @@ import {
   type SparkPoolResolution, type ResolvedSparkPool,
 } from '@/lib/azure/spark-pool-resolver';
 import { withSession } from '@/lib/api/route-toolkit';
+import { mayUseSparkSession, notebookForRun, NOT_YOUR_SPARK_SESSION, ownSparkSessionName } from '@/lib/api/synapse-access';
+import { resolveAuthorizedClusterId } from '../../../items/databricks-notebook/_lib/notebook-exec-scope';
+import { openContext, sealContext } from '../../_lib/cell-context';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -106,7 +114,8 @@ function il5BlocksDatabricks(): NextResponse | null {
   return null;
 }
 
-export const POST = withSession(async (req: NextRequest, { session }) => {
+export const POST = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
+  const nb = await notebookForRun(session, params.id); if ('denied' in nb) return nb.denied;
 
   const body = await req.json().catch(() => ({}));
   const kind = sessionKindFor(normKind(body?.kind));
@@ -122,17 +131,20 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
       );
     }
     if (!cluster) return NextResponse.json({ ok: false, error: 'cluster is required — attach a Databricks cluster' }, { status: 400 });
+    const allowed = await resolveAuthorizedClusterId(cluster);
+    if (!allowed.ok) return NextResponse.json({ ok: false, error: allowed.error, remediation: allowed.remediation }, { status: allowed.status });
     const { createExecutionContext, getExecutionContextStatus } = await import('@/lib/azure/databricks-client');
     try {
-      const existing: string = typeof body?.existingContextId === 'string' ? body.existingContextId : '';
+      const handle = body?.existingContextId;
+      const existing = openContext(session, params.id, cluster, handle);
       if (existing) {
         const st = await getExecutionContextStatus(cluster, existing).catch(() => null);
         if (st && (st.status === 'Running' || st.status === 'Pending')) {
-          return NextResponse.json({ ok: true, backend: 'databricks', sessionId: existing, clusterId: cluster, state: st.status === 'Running' ? 'idle' : 'starting' });
+          return NextResponse.json({ ok: true, backend: 'databricks', sessionId: handle, clusterId: cluster, state: st.status === 'Running' ? 'idle' : 'starting' });
         }
       }
       const ctx = await createExecutionContext(cluster, dbxLang(normKind(body?.kind)));
-      return NextResponse.json({ ok: true, backend: 'databricks', sessionId: ctx.id, clusterId: cluster, state: ctx.status === 'Running' ? 'idle' : 'starting' });
+      return NextResponse.json({ ok: true, backend: 'databricks', sessionId: sealContext(session, params.id, cluster, ctx.id), clusterId: cluster, state: ctx.status === 'Running' ? 'idle' : 'starting' });
     } catch (e: any) {
       return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
     }
@@ -158,7 +170,7 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
     // session id is meaningful only on the pool it was created on.
     if (Number.isFinite(existing) && existing > 0 && (!requestedPool || resolved.source === 'request')) {
       const s = await getLivySession(resolved.pool, existing).catch(() => null);
-      if (s && ALIVE.has(String(s.state)) && !TERMINAL.has(String(s.state))) {
+      if (s && mayUseSparkSession(session, s) && ALIVE.has(String(s.state)) && !TERMINAL.has(String(s.state))) {
         // Protect this reused session from the #1796 stale-session reaper.
         markSessionInUse(resolved.pool, existing);
         return NextResponse.json({
@@ -166,15 +178,15 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
           pool: resolved.pool, poolSource: resolved.source, poolVerified: resolved.verified, poolNote: resolved.note,
         });
       }
-      // dead/terminal/unreachable → fall through and create a fresh session
+      // dead/terminal/unreachable, or another user's → fall through and create a fresh session
     }
     const opts: LivySessionOptions = {
       kind,
-      name: `loom-nb-${Date.now()}`,
       driverMemory: '4g', driverCores: 4,
       executorMemory: '4g', executorCores: 4,
       numExecutors: 2,
       ...configure,
+      name: `${ownSparkSessionName(session)}${Date.now()}`,
     };
     // Proves the resolved pool actually ACCEPTS a Livy session: an established
     // 404 for that pool re-binds once to the next-ranked pool, then fails closed.
@@ -192,7 +204,7 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
   }
 });
 
-export const GET = withSession(async (req: NextRequest, { session }) => {
+export const GET = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
 
   // Backend probe — lets the editor choose the Spark-pool vs Databricks-cluster
   // picker without committing a session. On the Synapse default it ALSO hands
@@ -210,15 +222,18 @@ export const GET = withSession(async (req: NextRequest, { session }) => {
         : { ok: true, backend, pool: null, poolUnresolved: { code: r.code, error: r.error, hint: r.hint } },
     );
   }
+  const nb = await notebookForRun(session, params.id); if ('denied' in nb) return nb.denied;
 
   if (resolveNotebookBackend() === 'databricks') {
     const cluster = req.nextUrl.searchParams.get('cluster')?.trim() || '';
-    const contextId = req.nextUrl.searchParams.get('sessionId')?.trim() || '';
-    if (!cluster || !contextId) return NextResponse.json({ ok: false, error: 'cluster and sessionId required' }, { status: 400 });
+    const handle = req.nextUrl.searchParams.get('sessionId')?.trim() || '';
+    if (!cluster || !handle) return NextResponse.json({ ok: false, error: 'cluster and sessionId required' }, { status: 400 });
+    const contextId = openContext(session, params.id, cluster, handle);
+    if (!contextId) return NextResponse.json(NOT_YOUR_SPARK_SESSION, { status: 403 });
     const { getExecutionContextStatus } = await import('@/lib/azure/databricks-client');
     try {
       const st = await getExecutionContextStatus(cluster, contextId);
-      return NextResponse.json({ ok: true, backend: 'databricks', sessionId: contextId, state: st.status === 'Running' ? 'idle' : (st.status || 'starting') });
+      return NextResponse.json({ ok: true, backend: 'databricks', sessionId: handle, state: st.status === 'Running' ? 'idle' : (st.status || 'starting') });
     } catch (e: any) {
       return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
     }
@@ -239,24 +254,28 @@ export const GET = withSession(async (req: NextRequest, { session }) => {
   const pg = poolGate(resolution); if (pg) return pg;
   const pool = (resolution as ResolvedSparkPool).pool;
   try {
+    const s = await getLivySession(pool, sessionId);
+    if (!mayUseSparkSession(session, s)) return NextResponse.json(NOT_YOUR_SPARK_SESSION, { status: 403 });
     // Fire-and-forget keepalive resets the idle clock; never fail the poll on it.
     await keepaliveLivySession(pool, sessionId).catch(() => {});
     // Heartbeat: this is a live, open notebook — protect its session from the
     // #1796 reaper (the editor polls this every ~4 min while the notebook is open).
     markSessionInUse(pool, sessionId);
-    const s = await getLivySession(pool, sessionId);
     return NextResponse.json({ ok: true, sessionId, state: s.state, appInfo: s.appInfo });
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
 });
 
-export const DELETE = withSession(async (req: NextRequest) => {
+export const DELETE = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
+  const nb = await notebookForRun(session, params.id); if ('denied' in nb) return nb.denied;
 
   if (resolveNotebookBackend() === 'databricks') {
     const cluster = req.nextUrl.searchParams.get('cluster')?.trim() || '';
-    const contextId = req.nextUrl.searchParams.get('sessionId')?.trim() || '';
-    if (!cluster || !contextId) return NextResponse.json({ ok: false, error: 'cluster and sessionId required' }, { status: 400 });
+    const handle = req.nextUrl.searchParams.get('sessionId')?.trim() || '';
+    if (!cluster || !handle) return NextResponse.json({ ok: false, error: 'cluster and sessionId required' }, { status: 400 });
+    const contextId = openContext(session, params.id, cluster, handle);
+    if (!contextId) return NextResponse.json(NOT_YOUR_SPARK_SESSION, { status: 403 });
     const { destroyExecutionContext } = await import('@/lib/azure/databricks-client');
     try {
       await destroyExecutionContext(cluster, contextId);
@@ -280,6 +299,12 @@ export const DELETE = withSession(async (req: NextRequest) => {
   const pg = poolGate(resolution); if (pg) return pg;
   const pool = (resolution as ResolvedSparkPool).pool;
   try {
+    const s = await getLivySession(pool, sessionId).catch((e) => {
+      if (e?.status === 404) return null; // already gone
+      throw e;
+    });
+    if (!s) return NextResponse.json({ ok: true });
+    if (!mayUseSparkSession(session, s)) return NextResponse.json(NOT_YOUR_SPARK_SESSION, { status: 403 });
     await killLivySession(pool, sessionId);
     return NextResponse.json({ ok: true });
   } catch (e: any) {

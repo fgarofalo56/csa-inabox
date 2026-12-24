@@ -24,7 +24,7 @@
  * AUTHORIZATION — A DELIBERATE WIDENING, STATED NOT INHERITED. The sibling
  * `app/api/items/model-serving-endpoint/[id]/route.ts` returns the same
  * `listServingEndpoints()` result, but only after
- * `resolveServingItem(id, session.claims.oid)` — i.e. behind an item-ownership
+ * `resolveServingItem(id, session, 'read')` — i.e. behind an item-ownership
  * precondition. This route drops that precondition on purpose: it is a
  * discovery call for a picker, and a user with no serving-endpoint item yet is
  * exactly the user who needs the list. The consequence is real and is the point

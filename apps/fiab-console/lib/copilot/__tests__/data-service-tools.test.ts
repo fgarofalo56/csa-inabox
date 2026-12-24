@@ -12,14 +12,16 @@ import { NextRequest } from 'next/server';
 const h = vi.hoisted(() => {
   Object.assign(process.env, {
     LOOM_TENANT_ADMIN_GROUP_ID: 'admins', LOOM_SYNAPSE_WORKSPACE: 'syn', LOOM_SYNAPSE_DEDICATED_POOL: 'pool1', LOOM_SUBSCRIPTION_ID: 's', LOOM_DLZ_RG: 'r',
+    LOOM_KUSTO_CLUSTER_URI: 'https://adx1.eastus2.kusto.windows.net',
   });
   delete process.env.LOOM_TENANT_ADMIN_OID;
   const spy = (value: unknown = {}) => vi.fn(async () => value);
   return {
-    oid: 'user', groups: [] as string[], dlz: false, item: null as string | null, mode: 'service',
+    oid: 'user', groups: [] as string[], dlz: false, item: null as string | null, mode: 'service', readOnly: false,
     clients: {
       runPipeline: spy({ runId: 'r1' }), resumePool: spy(), upsertApi: spy(), executeQuery: spy({ columns: [], rows: [], rowCount: 0 }),
       explainQuery: spy('<x/>'), listPaths: spy([]), getMetadata: spy(), uploadFile: spy(), executeStatement: spy({ columns: [], rows: [] }), runNotebook: spy({ run_id: 1 }),
+      executeMgmt: spy({ columns: [], rows: [], rowCount: 0 }),
       executeKql: spy({ columns: [], rows: [], rowCount: 0 }), listWarehouses: spy([]), listJobs: spy([]),
       createNotebook: spy({ id: 'n' }), runFabricNotebook: spy({}), getOperationState: spy({}), listFabricWorkspaces: spy([]),
       triggerRule: spy({}), refreshDataset: spy({}), listWorkspaces: spy([]), listReports: spy([]),
@@ -36,7 +38,7 @@ vi.mock('@/lib/azure/apim-client', async (o) => mix(o as any, 'upsertApi'));
 vi.mock('@/lib/azure/synapse-sql-client', async (o) => mix(o as any, 'executeQuery', 'explainQuery'));
 vi.mock('@/lib/azure/adls-client', async (o) => mix(o as any, 'listPaths', 'getMetadata', 'uploadFile'));
 vi.mock('@/lib/azure/databricks-client', async (o) => mix(o as any, 'executeStatement', 'runNotebook', 'listWarehouses', 'listJobs'));
-vi.mock('@/lib/azure/kusto-client', async (o) => ({ ...(await o<object>()), executeQuery: h.clients.executeKql }));
+vi.mock('@/lib/azure/kusto-client', async (o) => ({ ...(await o<object>()), executeQuery: h.clients.executeKql, executeMgmtCommand: h.clients.executeMgmt }));
 vi.mock('@/lib/azure/fabric-client', async (o) => ({ ...(await mix(o as any, 'createNotebook', 'getOperationState', 'listFabricWorkspaces')), runNotebook: h.clients.runFabricNotebook }));
 vi.mock('@/lib/azure/activator-client', async (o) => mix(o as any, 'triggerRule'));
 vi.mock('@/lib/azure/powerbi-client', async (o) => mix(o as any, 'refreshDataset', 'listWorkspaces', 'listReports'));
@@ -57,8 +59,8 @@ vi.mock('@/lib/auth/workspace-guard', async (o) => {
   const { NextResponse } = await import('next/server');
   return {
     ...(await o<object>()),
-    authorizeItemWorkspace: async (s: any, a: any) =>
-      (s.claims.oid === 'user' && h.items[`${a.itemType}/${a.itemId}`] ? null : NextResponse.json({ ok: false, error: 'item not found' }, { status: 404 })),
+    authorizeItemWorkspace: async (s: any, a: any, opts?: any) =>
+      (s.claims.oid === 'user' && h.items[`${a.itemType}/${a.itemId}`] && (!h.readOnly || opts?.allowReadRoles || a.allowReadRoles) ? null : NextResponse.json({ ok: false, error: 'item not found' }, { status: 404 })),
   };
 });
 vi.mock('@/lib/azure/cosmos-client', async (o) => ({
@@ -92,7 +94,7 @@ const called = () => Object.entries(h.clients).filter(([, f]) => f.mock.calls.le
 
 beforeEach(() => {
   for (const f of Object.values(h.clients)) f.mockClear();
-  Object.assign(h, { oid: 'user', groups: [], dlz: false, item: null, mode: 'service' });
+  Object.assign(h, { oid: 'user', groups: [], dlz: false, item: null, mode: 'service', readOnly: false });
   h.items = {
     'data-pipeline/dp': { sharedObjectsCreated: ['synapse-pipeline:mine'] },
     'apim-api/api1': {}, 'warehouse/wh': {}, 'databricks-sql-warehouse/dbw': {}, 'synapse-serverless-sql-pool/sl': {},
@@ -115,6 +117,8 @@ const TOOLS: [string, Record<string, unknown>, string][] = [
   ['databricks_run_notebook', { path: '/Shared/x', clusterId: 'c' }, 'runNotebook'],
   ['apim_publish_api', { apiId: 'petstore', displayName: 'x', path: 'x' }, 'upsertApi'],
   ['adx_query', { database: 'loomdb', kql: 'T | take 1' }, 'executeKql'],
+  ['kql_execute', { database: 'loomdb', kql: 'T | take 1' }, 'executeKql'],
+  ['kql_execute', { database: 'loomdb', kql: '.show tables' }, 'executeMgmt'],
   ['fabric_create_notebook', { workspaceId: 'w', displayName: 'n', code: 'x' }, 'createNotebook'],
   ['fabric_run_notebook', { workspaceId: 'w', notebookId: 'n' }, 'runFabricNotebook'],
   ['fabric_poll_job', { location: 'https://x.example/operations/1' }, 'getOperationState'],
@@ -171,16 +175,33 @@ describe('the caller\'s own work', () => {
     expect(await invoke('warehouse_run_query', { sql: 'SELECT 1', item: 'warehouse/wh' })).toMatchObject({ code: 'user_identity_mode' });
     expect(called()).toEqual([]);
   });
-  it('KQL runs in the database of the caller\'s item only', async () => {
+  it.each(['adx_query', 'kql_execute'])('%s: KQL runs in the database of the caller\'s item only', async (tool) => {
     // Breaking inputs: run on the database the arguments name; let the text name another one.
     vi.stubEnv('LOOM_KUSTO_CLUSTER_URI', 'https://adx.example');
     h.items['kql-database/kq'] = {};
     const item = 'kql-database/kq';
     for (const args of [{ database: 'payroll', kql: 'T | take 1', item }, { database: '', kql: "database('payroll').T | take 1", item }]) {
-      expect(await invoke('adx_query', args)).toMatchObject({ ok: false });
+      expect(await invoke(tool, args)).toMatchObject({ ok: false });
     }
     expect(called()).toEqual([]);
-    await invoke('adx_query', { database: '', kql: 'T | take 1', item });
+    await invoke(tool, { database: '', kql: 'T | take 1', item });
+    expect(called()).toEqual(['executeKql']);
+  });
+  it('kql_execute: a management command needs edit access, and only the listed ones run', async () => {
+    h.items['kql-database/kq'] = {};
+    const item = 'kql-database/kq';
+    // A comment in front does not turn a command into a query.
+    await invoke('kql_execute', { database: '', kql: '// c\n.show tables', item });
+    expect(called()).toEqual(['executeMgmt']);
+    h.clients.executeMgmt.mockClear();
+    // Breaking inputs: run any command; run one that names another database.
+    for (const kql of ['.show queries', ".add database kq admins ('aaduser=x')", '.drop database payroll ifexists']) {
+      expect(await invoke('kql_execute', { database: '', kql, item }).catch(() => ({ ok: false })) ?? { ok: false }).toMatchObject({ ok: false });
+    }
+    h.readOnly = true;
+    expect(await invoke('kql_execute', { database: '', kql: '// c\n.show tables', item })).toMatchObject({ ok: false });
+    expect(called()).toEqual([]);
+    await invoke('kql_execute', { database: '', kql: 'T | take 1', item });
     expect(called()).toEqual(['executeKql']);
   });
   it.each([

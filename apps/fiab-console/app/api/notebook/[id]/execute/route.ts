@@ -15,6 +15,9 @@
  *     → polls the statement, returns { ok, state, output } where output is the
  *       normalized rich result (text/plain, text/html, df table, image/png).
  *
+ * Running a cell needs edit access to the notebook, in a session the caller
+ * started (see the session route).
+ *
  * The generic /api/notebook/execute (no [id]) stays 501 by design — this [id]
  * route is the real per-cell path. Real Synapse Livy + Databricks Command
  * Execution REST. Honest 503 gate. No mocks.
@@ -33,6 +36,9 @@ import {
 } from '@/lib/azure/synapse-livy-client';
 import { resolveSparkPool, type SparkPoolResolution } from '@/lib/azure/spark-pool-resolver';
 import { withSession } from '@/lib/api/route-toolkit';
+import { mayUseSparkSession, notebookForRun, NOT_YOUR_SPARK_SESSION } from '@/lib/api/synapse-access';
+import { scopeNotebookPath } from '../../_lib/notebook-access';
+import { AML_KERNEL, AML_SESSION, openContext, ownKernelPath, sealContext } from '../../_lib/cell-context';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -88,7 +94,11 @@ function il5BlocksDatabricks(): NextResponse | null {
   return null;
 }
 
-export const POST = withSession(async (req: NextRequest, { session }) => {
+/** `sessionDead` makes the editor start a session of its own on the next run. */
+const notYourSession = () => NextResponse.json({ ...NOT_YOUR_SPARK_SESSION, sessionDead: true }, { status: 403 });
+
+export const POST = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
+  const nb = await notebookForRun(session, params.id); if ('denied' in nb) return nb.denied;
 
   const body = await req.json().catch(() => ({}));
   const code: string = typeof body?.code === 'string' ? body.code : '';
@@ -119,12 +129,14 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
       );
     }
     const cluster: string = typeof body?.cluster === 'string' ? body.cluster.trim() : '';
-    const contextId: string = typeof body?.sessionId === 'string' ? body.sessionId.trim() : '';
-    if (!cluster || !contextId) return NextResponse.json({ ok: false, error: 'cluster and sessionId required' }, { status: 400 });
+    const handle: string = typeof body?.sessionId === 'string' ? body.sessionId.trim() : '';
+    if (!cluster || !handle) return NextResponse.json({ ok: false, error: 'cluster and sessionId required' }, { status: 400 });
+    const contextId = openContext(session, params.id, cluster, handle);
+    if (!contextId) return notYourSession();
     const { executeCommand } = await import('@/lib/azure/databricks-client');
     try {
       const cmd = await executeCommand(cluster, contextId, dbxLang(kind), runCode);
-      return NextResponse.json({ ok: true, backend: 'databricks', sessionId: contextId, stmtId: cmd.id, state: 'running' });
+      return NextResponse.json({ ok: true, backend: 'databricks', sessionId: handle, stmtId: cmd.id, state: 'running' });
     } catch (e: any) {
       return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
     }
@@ -147,16 +159,24 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
     }
     const notebookPath: string = typeof body?.notebookPath === 'string' ? body.notebookPath.trim() : '';
     const kernelName: string = typeof body?.kernelName === 'string' && body.kernelName.trim() ? body.kernelName.trim() : 'python3';
-    let kernelId: string = typeof body?.kernelId === 'string' ? body.kernelId.trim() : '';
-    let amlSessionId: string = typeof body?.sessionId === 'string' ? body.sessionId.trim() : '';
+    const reuse = typeof body?.kernelId === 'string' && !!body.kernelId.trim();
+    let kernelId = reuse ? openContext(session, params.id, AML_KERNEL, body.kernelId) : null;
+    let amlSessionId = reuse ? openContext(session, params.id, AML_SESSION, body?.sessionId) : null;
+    if (reuse && (!kernelId || !amlSessionId)) return notYourSession();
     try {
-      const token = await getNotebookToken();
-      // Allocate a session (and a kernel on a running CI) when one wasn't reused.
+      let path = '';
       if (!kernelId) {
         if (!notebookPath) {
           return NextResponse.json({ ok: false, error: 'notebookPath is required to start a kernel session' }, { status: 400 });
         }
-        const sess = await sessionsCreate(token, notebookPath, kernelName);
+        const scoped = scopeNotebookPath(nb.item ?? ({} as NonNullable<typeof nb.item>), session.claims.oid, notebookPath);
+        if (!scoped.ok) return NextResponse.json({ ok: false, error: scoped.error }, { status: scoped.status });
+        path = ownKernelPath(session, params.id, scoped.path);
+      }
+      const token = await getNotebookToken();
+      // Allocate a session (and a kernel on a running CI) when one wasn't reused.
+      if (!kernelId || !amlSessionId) {
+        const sess = await sessionsCreate(token, path, kernelName);
         kernelId = sess.kernelId;
         amlSessionId = sess.sessionId;
       }
@@ -166,8 +186,8 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
       return NextResponse.json({
         ok: output.status !== 'error',
         backend: 'aml-ci',
-        sessionId: amlSessionId,
-        kernelId,
+        sessionId: sealContext(session, params.id, AML_SESSION, amlSessionId),
+        kernelId: sealContext(session, params.id, AML_KERNEL, kernelId),
         state: output.status === 'error' ? 'error' : 'available',
         output,
       });
@@ -194,6 +214,7 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
 
   try {
     const s = await getLivySession(pool, sessionId);
+    if (!mayUseSparkSession(session, s)) return notYourSession();
     if (['error', 'dead', 'killed', 'shutting_down', 'success'].includes(String(s.state))) {
       return NextResponse.json({ ok: false, error: `Session is ${s.state} — create a new session`, sessionDead: true, ...poolMeta }, { status: 409 });
     }
@@ -230,13 +251,16 @@ function normalizeDbxResults(status: string, results: any): NormalizedOutput | n
   return { status: 'ok', textPlain: results.data != null ? String(results.data) : '' };
 }
 
-export const GET = withSession(async (req: NextRequest) => {
+export const GET = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
+  const nb = await notebookForRun(session, params.id); if ('denied' in nb) return nb.denied;
 
   if (resolveNotebookBackend() === 'databricks') {
     const cluster = req.nextUrl.searchParams.get('cluster')?.trim() || '';
-    const contextId = req.nextUrl.searchParams.get('sessionId')?.trim() || '';
+    const handle = req.nextUrl.searchParams.get('sessionId')?.trim() || '';
     const commandId = req.nextUrl.searchParams.get('stmtId')?.trim() || '';
-    if (!cluster || !contextId || !commandId) return NextResponse.json({ ok: false, error: 'cluster, sessionId, stmtId required' }, { status: 400 });
+    if (!cluster || !handle || !commandId) return NextResponse.json({ ok: false, error: 'cluster, sessionId, stmtId required' }, { status: 400 });
+    const contextId = openContext(session, params.id, cluster, handle);
+    if (!contextId) return NextResponse.json(NOT_YOUR_SPARK_SESSION, { status: 403 });
     const { getCommandStatus } = await import('@/lib/azure/databricks-client');
     try {
       const st = await getCommandStatus(cluster, contextId, commandId);
@@ -261,10 +285,12 @@ export const GET = withSession(async (req: NextRequest) => {
     }
     const sid = req.nextUrl.searchParams.get('sessionId')?.trim() || '';
     if (!sid) return NextResponse.json({ ok: false, error: 'sessionId query param required' }, { status: 400 });
+    const amlSessionId = openContext(session, params.id, AML_SESSION, sid);
+    if (!amlSessionId) return NextResponse.json(NOT_YOUR_SPARK_SESSION, { status: 403 });
     try {
       const token = await getNotebookToken();
-      const s = await sessionsGet(token, sid);
-      return NextResponse.json({ ok: true, backend: 'aml-ci', sessionId: s.sessionId, kernelId: s.kernelId, state: s.state || 'unknown', output: null });
+      const s = await sessionsGet(token, amlSessionId);
+      return NextResponse.json({ ok: true, backend: 'aml-ci', sessionId: sid, kernelId: sealContext(session, params.id, AML_KERNEL, s.kernelId), state: s.state || 'unknown', output: null });
     } catch (e: any) {
       const status = typeof e?.status === 'number' && e.status >= 400 && e.status < 600 ? e.status : 502;
       return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status });
@@ -286,6 +312,9 @@ export const GET = withSession(async (req: NextRequest) => {
   const pg = poolGate(resolution); if (pg) return pg;
   const pool = (resolution as Extract<SparkPoolResolution, { ok: true }>).pool;
   try {
+    if (!mayUseSparkSession(session, await getLivySession(pool, sessionId))) {
+      return NextResponse.json(NOT_YOUR_SPARK_SESSION, { status: 403 });
+    }
     const st = await getLivyStatement(pool, sessionId, stmtId);
     const output = st.output ? normalizeLivyOutput(st.output) : null;
     return NextResponse.json({ ok: true, sessionId, stmtId, state: st.state, output, progress: st.progress });

@@ -19,12 +19,16 @@
  *     'patch', name, enabled → { ok }              (enable/disable in place)
  *     'delete', name    → { ok }                   (delete a rule)
  *
- * Authoring (upsert/patch/delete) requires the Console UAMI to hold
+ * Authoring needs the Scale role or a tenant admin, or edit access to the item
+ * that created the rule. It also requires the Console UAMI to hold
  * "Monitoring Contributor" on LOOM_ALERT_RG — granted by the monitoring.bicep
  * module. A missing grant surfaces an honest 403 gate, never a Fabric gate.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { getSession, type SessionPayload } from '@/lib/auth/session';
+import { withSession } from '@/lib/api/route-toolkit';
+import { denyUnlessOwnOrScale } from '@/lib/api/recorded-object-access';
+import { forgetObject, objectRef } from '@/lib/azure/created-objects';
 import { buildScopedCacheKey, getOrComputeCached } from '@/lib/azure/query-result-cache';
 import {
   listAlertRules,
@@ -65,6 +69,9 @@ function gate(e: unknown): NextResponse | null {
   }
   return null;
 }
+
+/** Who may create, change or delete the rule with this name. */
+const denyRule = (session: SessionPayload, name: string) => denyUnlessOwnOrScale(session, objectRef('alert', name), 'alert rule', name);
 
 function fail(e: unknown, fallbackStatus = 502): NextResponse {
   return gate(e) || NextResponse.json(
@@ -107,9 +114,7 @@ export async function GET(req?: NextRequest) {
   }
 }
 
-export async function POST(req: NextRequest) {
-  const s = getSession();
-  if (!s) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withSession(async (req: NextRequest, { session }) => {
   const body = await req.json().catch(() => ({} as Record<string, unknown>));
   const action = typeof body?._action === 'string' ? body._action : '';
 
@@ -127,6 +132,7 @@ export async function POST(req: NextRequest) {
     if (!name) return NextResponse.json({ ok: false, error: 'name required' }, { status: 400 });
     if (typeof body?.enabled !== 'boolean') return NextResponse.json({ ok: false, error: 'enabled (boolean) required' }, { status: 400 });
     try {
+      const denied = await denyRule(session, name); if (denied) return denied;
       await patchScheduledQueryRule(name, body.enabled);
       return NextResponse.json({ ok: true });
     } catch (e) {
@@ -138,7 +144,9 @@ export async function POST(req: NextRequest) {
     const name = typeof body?.name === 'string' ? body.name.trim() : '';
     if (!name) return NextResponse.json({ ok: false, error: 'name required' }, { status: 400 });
     try {
+      const denied = await denyRule(session, name); if (denied) return denied;
       await deleteScheduledQueryRule(name);
+      await forgetObject(objectRef('alert', name));
       return NextResponse.json({ ok: true });
     } catch (e) {
       return fail(e);
@@ -170,6 +178,7 @@ export async function POST(req: NextRequest) {
       enabled: typeof r?.enabled === 'boolean' ? r.enabled : undefined,
     };
     try {
+      const denied = await denyRule(session, name); if (denied) return denied;
       const id = await upsertScheduledQueryRule(input);
       return NextResponse.json({ ok: true, id });
     } catch (e) {
@@ -178,4 +187,4 @@ export async function POST(req: NextRequest) {
   }
 
   return NextResponse.json({ ok: false, error: `unknown _action '${action}'` }, { status: 400 });
-}
+});

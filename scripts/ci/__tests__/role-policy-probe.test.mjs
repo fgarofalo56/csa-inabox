@@ -275,7 +275,7 @@ test('every access request is sent as the non-admin with random names; no gap is
   const declared = ACCESS_UNMEASURED.length + 1 + lookups.length + PG_UNMEASURED.length
     + RESOURCE_UNMEASURED.length + SHARED_UNMEASURED.length;
   assert.equal(result.rows.filter((r) => r.declared).length, declared);
-  assert.equal(declared, 297);
+  assert.equal(declared, 347);
   assert.ok(summaryTable(result).includes(`${declared} unmeasured (${declared} of them declared gaps)`));
   assert.equal(accessPath({ route: 'ai-search/indexes', query: { service: 'PROBE' } }, 'n1'), '/api/ai-search/indexes?service=n1');
 });
@@ -527,16 +527,16 @@ test('the shared-service lists are the handlers of the named routes', () => {
   const under = listAccessHandlers().filter((h) => SHARED_ROUTES.includes(h.route));
   // Red when a route is dropped from the list, or a handler has no request and no gap.
   assert.deepEqual(under.map(access).sort(), [...SHARED_REQUESTS, ...SHARED_UNMEASURED].map(access).sort());
-  assert.equal(SHARED_ROUTES.length, 86);
-  assert.equal(new Set(SHARED_ROUTES).size, 86);
-  assert.equal(SHARED_REQUESTS.length, 81);
-  assert.equal(SHARED_UNMEASURED.length, 88);
+  assert.equal(SHARED_ROUTES.length, 124);
+  assert.equal(new Set(SHARED_ROUTES).size, 124);
+  assert.equal(SHARED_REQUESTS.length, 118);
+  assert.equal(SHARED_UNMEASURED.length, 123);
   for (const g of SHARED_UNMEASURED) assert.ok(g.reason, access(g));
 });
 
 test('every route that imports a shared-service access rule is listed', () => {
   const rule = new RegExp("from '@/lib/(api/(apim-access|messaging-entity-access|synapse-access|marketplace-access|deployment-scope"
-    + "|page-item-access|recorded-object-access)|scheduler/schedule-access|azure/created-objects)'");
+    + "|page-item-access|recorded-object-access|serving-endpoint-access|compute-instance-access|stream-analytics-access|apim-call-access)|scheduler/schedule-access|azure/created-objects)'");
   const importers = readdirSync(API, { recursive: true, withFileTypes: true })
     .filter((e) => e.isFile() && e.name === 'route.ts')
     .filter((e) => rule.test(readFileSync(join(e.parentPath, e.name), 'utf8')))

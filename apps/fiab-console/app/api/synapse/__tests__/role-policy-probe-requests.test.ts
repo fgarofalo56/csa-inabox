@@ -130,6 +130,9 @@ async function invoke(q: ProbeRequest) {
   });
   req.nextUrl = new URL(url);
   const mod = await import(/* @vite-ignore */ `../../${q.route}/route`);
+  // The Spark session pool lists its pools when its module loads; that is no part of the request.
+  await new Promise((r) => { setTimeout(r, 0); });
+  h.calls = [];
   const segment = q.underscored ? UNDERSCORED : NAME;
   const params = Promise.resolve(Object.fromEntries([...q.route.matchAll(/\[([^\]]+)\]/g)].map((m) => [m[1], segment])));
   const res: Response = await mod[q.method](req, { params });

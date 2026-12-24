@@ -169,7 +169,7 @@ export function MonitorAlertEditor({ open, onOpenChange, rule, onSaved }: Monito
         }),
       });
       const j = await r.json();
-      if (!j.ok) throw new Error(j.gate?.remediation || j.error || `HTTP ${r.status}`);
+      if (!j.ok) throw new Error(j.gate?.remediation || j.reason || j.error || `HTTP ${r.status}`);
       setReceipt({ id: j.id });
       onSaved(j.id);
     } catch (e) {

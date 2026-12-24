@@ -34,7 +34,7 @@ generated KQL and execute it against the real cluster.
 | 3 | Fix | ✅ built | **Fix** button (shown only when the last run errored) → `callAssist('fix')` (mode `fix`); returns corrected KQL → **Apply** → **Run** executes it on the real `/query` path. |
 | 4 | Schema grounding | ✅ built | `buildSchemaContext(db)` issues `.show database <db> schema as json` over the live cluster (`getDatabaseSchemaJson`), trimmed to 8 000 chars, injected into the system prompt. Soft-fails to ungrounded (never blocks) when the cluster is cold. |
 | 5 | Apply / Apply & Run | ✅ built | Suggestion MessageBar → **Apply** (`setKql`) and **Apply & Run** (`setKql` + `run()`), which POSTs to the real ADX `/query` route (`executeQuery`). |
-| — | Cross-item Copilot tools | ✅ built | `kql_list_databases` / `kql_list_tables` / `kql_get_schema` / `kql_execute` registered in `buildDefaultRegistry()` (`lib/copilot/kql-tools.ts`) so the cross-item Copilot can ground + run KQL without leaving the chat. |
+| — | Cross-item Copilot tools | ✅ built | `kql_list_databases` / `kql_list_tables` / `kql_get_schema` / `kql_execute` registered in `buildDefaultRegistry()` (`lib/copilot/kql-tools.ts`) so the cross-item Copilot can ground + run KQL without leaving the chat. `kql_execute` runs in the database of a KQL item: read access for a query, edit access for a management command; any other database needs a tenant admin. |
 | — | AOAI not provisioned | ⚠️ honest-gate | Route returns `503 {code:'no_aoai', hint}`; the editor shows a Fluent `MessageBar intent="error"` naming `LOOM_AOAI_ENDPOINT` + `LOOM_AOAI_DEPLOYMENT` + the Foundry bicep module. The rest of the editor stays fully functional for manual authoring + Run. |
 | — | ADX not provisioned | ⚠️ honest-gate | The KQL tools return `{gated, missing:'LOOM_KUSTO_CLUSTER_URI'}` and schema grounding soft-fails; generation still works ungrounded, Run surfaces the real cluster error. |
 
@@ -76,9 +76,10 @@ the exact infrastructure the KQL Queryset Copilot already ships:
 ## Verification
 
 - `npx tsc --noEmit -p tsconfig.json` — clean (0 errors project-wide).
-- `lib/copilot/__tests__/kql-tools.test.ts` (11 tests): the four tools register;
-  each handler dispatches to the right kusto-client function; `kql_execute` routes
-  dot-commands to `/mgmt` and queries to `/query`; the honest `{gated, missing}`
+- `lib/copilot/__tests__/data-service-tools.test.ts`: `kql_execute` routes
+  dot-commands to `/mgmt` and queries to `/query`, and its access rule.
+- `lib/copilot/__tests__/kql-tools.test.ts`: the four tools register;
+  each handler dispatches to the right kusto-client function; the honest `{gated, missing}`
   shape when `LOOM_KUSTO_CLUSTER_URI` is unset; `buildSchemaContext` soft-fail +
   8 000-char truncation.
 - `lib/azure/__tests__/copilot-personas.test.ts` (8 tests): `allowedTools` ==

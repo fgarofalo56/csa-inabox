@@ -466,7 +466,7 @@ export function NotebookEditor({ item, id }: Props) {
       const startUrl = isAmlCi
         ? `/api/aml/compute-instances/${encodeURIComponent(computeId.slice('aml-ci:'.length))}/start`
         : `/api/loom/compute-targets/${encodeURIComponent(computeId)}/start`;
-      const r = await fetch(startUrl, { method: 'POST' });
+      const r = await clientFetch(startUrl, { method: 'POST' });
       const j = await r.json().catch(() => ({}));
       if (!r.ok || j?.ok === false) {
         setRunMsg(`Could not start compute: ${j?.reason || j?.error || j?.hint || `HTTP ${r.status}`}`);
@@ -498,7 +498,7 @@ export function NotebookEditor({ item, id }: Props) {
       const r = await clientFetch(`/api/aml/compute-instances/${encodeURIComponent(ciName)}/stop`, { method: 'POST' });
       const j = await r.json().catch(() => ({}));
       if (!r.ok || j?.ok === false) {
-        setRunMsg(`Could not stop compute: ${j?.error || j?.hint || `HTTP ${r.status}`}`);
+        setRunMsg(`Could not stop compute: ${j?.reason || j?.error || j?.hint || `HTTP ${r.status}`}`);
         return;
       }
       const startedAt = Date.now();
@@ -531,7 +531,7 @@ export function NotebookEditor({ item, id }: Props) {
       });
       const j = await r.json().catch(() => ({}));
       if (!r.ok || j?.ok === false) {
-        setConfigCiErr(j?.error || j?.hint || `HTTP ${r.status}`);
+        setConfigCiErr(j?.reason || j?.error || j?.hint || `HTTP ${r.status}`);
         return;
       }
       setConfigCiOpen(false);
@@ -562,7 +562,7 @@ export function NotebookEditor({ item, id }: Props) {
       });
       const j = await r.json().catch(() => ({}));
       if ((!r.ok && r.status !== 202) || j?.ok === false) {
-        setNewCiErr(j?.error || j?.hint || `HTTP ${r.status}`);
+        setNewCiErr(j?.reason || j?.error || j?.hint || `HTTP ${r.status}`);
         return;
       }
       setNewCiOpen(false);

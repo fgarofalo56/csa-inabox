@@ -137,7 +137,7 @@ export function EventhouseCapacityPanel({ id }: { id: string }) {
   const [editMaxOps, setEditMaxOps] = useState<number>(512);
   const [editCoreCoeff, setEditCoreCoeff] = useState<number>(0.75);
   const [applying, setApplying] = useState(false);
-  const [applyResult, setApplyResult] = useState<{ ok: boolean; applied?: string; effectivePolicy?: string; error?: string } | null>(null);
+  const [applyResult, setApplyResult] = useState<{ ok: boolean; applied?: string; effectivePolicy?: string; error?: string; reason?: string } | null>(null);
 
   const loadCapacity = useCallback(async () => {
     if (!id || id === 'new') return;
@@ -364,7 +364,7 @@ export function EventhouseCapacityPanel({ id }: { id: string }) {
                     {applyResult.applied}
                     {applyResult.effectivePolicy ? ` → ${applyResult.effectivePolicy.slice(0, 300)}` : ''}
                   </span>
-                : applyResult.error}
+                : applyResult.reason || applyResult.error}
             </MessageBarBody>
           </MessageBar>
         )}

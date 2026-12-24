@@ -32,9 +32,10 @@ function databasesOf(item: WorkspaceItem): string[] {
 
 /**
  * The databases of the KQL items the caller can open. With `only`, the answer is
- * limited to that name, so just the workspaces that own it are checked.
+ * limited to that name, so just the workspaces that own it are checked. `write`
+ * keeps those the caller can edit.
  */
-export async function readableKqlDatabases(session: SessionPayload, only?: string): Promise<Set<string>> {
+export async function readableKqlDatabases(session: SessionPayload, only?: string, write = false): Promise<Set<string>> {
   const container = await itemsContainer();
   const { resources } = await container.items
     .query<WorkspaceItem>({
@@ -58,7 +59,7 @@ export async function readableKqlDatabases(session: SessionPayload, only?: strin
   }
   const readable = new Set<string>();
   for (const [workspaceId, names] of byWorkspace) {
-    if (await authorizeWorkspace(session, workspaceId, { allowReadRoles: true })) continue;
+    if (await authorizeWorkspace(session, workspaceId, { allowReadRoles: !write })) continue;
     for (const n of names) readable.add(n);
   }
   return readable;
@@ -68,11 +69,13 @@ export async function readableKqlDatabases(session: SessionPayload, only?: strin
  * Check the database a caller named, or throw {@link EndpointRefusedError}.
  * `clusterUri` absent means Loom's own cluster. `record` is the connection's
  * `adxTarget`, and `item` the item that runs the query, already authorized for
- * the caller. `kql`, when given, may refer to that database only.
+ * the caller. `kql`, when given, may refer to that database only. `write` is for
+ * a database Loom writes to: the caller must be able to edit the item that owns it.
  */
 export async function admitCallerDatabase(
   target: { database: string; clusterUri?: string; kql?: string; record?: AdxTargetRecord; item?: Pick<WorkspaceItem, 'state'> },
   session: SessionPayload | null = getSession(),
+  { write = false }: { write?: boolean } = {},
 ): Promise<string> {
   const database = target.database.trim();
   if (target.clusterUri && !isLoomKustoCluster(target.clusterUri)) {
@@ -96,7 +99,7 @@ export async function admitCallerDatabase(
     }
     let readable: Set<string>;
     try {
-      readable = await readableKqlDatabases(session, database);
+      readable = await readableKqlDatabases(session, database, write);
     } catch (e) {
       throw new EndpointRefusedError(
         `Loom could not check which item owns the database "${database}" (${e instanceof Error ? e.message : String(e)}), so it was not queried.`,
@@ -105,7 +108,7 @@ export async function admitCallerDatabase(
     }
     if (!readable.has(database)) {
       throw new EndpointRefusedError(
-        `The database "${database}" does not belong to a KQL database or eventhouse item you can open, so it was not queried. `
+        `The database "${database}" does not belong to a KQL database or eventhouse item you can ${write ? 'edit' : 'open'}, so it was not ${write ? 'used' : 'queried'}. `
           + 'Ask for access to the workspace that owns it.',
       );
     }

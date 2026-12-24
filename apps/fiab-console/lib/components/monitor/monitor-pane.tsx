@@ -1281,7 +1281,7 @@ function AlertsTab({ onUnauth }: { onUnauth: () => void }) {
         body: JSON.stringify({ _action: 'patch', name: r.name, enabled: !r.enabled }),
       });
       const j = await resp.json();
-      if (!j.ok) { setSqErr(j.gate?.remediation || j.error || 'Failed to toggle rule'); return; }
+      if (!j.ok) { setSqErr(j.gate?.remediation || j.reason || j.error || 'Failed to toggle rule'); return; }
       setTick((t) => t + 1);
     } catch (e) {
       setSqErr((e as Error)?.message || String(e));
@@ -1299,7 +1299,7 @@ function AlertsTab({ onUnauth }: { onUnauth: () => void }) {
         body: JSON.stringify({ _action: 'delete', name: r.name }),
       });
       const j = await resp.json();
-      if (!j.ok) { setSqErr(j.gate?.remediation || j.error || 'Failed to delete rule'); return; }
+      if (!j.ok) { setSqErr(j.gate?.remediation || j.reason || j.error || 'Failed to delete rule'); return; }
       setConfirmDelete(null);
       setTick((t) => t + 1);
     } catch (e) {

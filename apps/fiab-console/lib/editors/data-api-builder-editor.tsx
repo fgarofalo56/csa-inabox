@@ -1224,7 +1224,7 @@ function PreviewStage({ cfg, id, mutate }: { cfg: DabConfig; id: string; mutate:
         }),
       });
       const j = await r.json();
-      setRestResult(JSON.stringify(j, null, 2));
+      setRestResult(j.reason ? `${j.reason} ${j.remediation || ''}` : JSON.stringify(j, null, 2));
     } catch (e: any) { setRestResult(`Error: ${e?.message || e}`); }
   }, [selEntity, cfg.runtime.rest.path, restFilter, restRole, id]);
 
@@ -1236,7 +1236,7 @@ function PreviewStage({ cfg, id, mutate }: { cfg: DabConfig; id: string; mutate:
         body: JSON.stringify({ graphqlPath: cfg.runtime.graphql.path, query: gqlQuery, role: restRole || undefined }),
       });
       const j = await r.json();
-      setGqlResult(JSON.stringify(j, null, 2));
+      setGqlResult(j.reason ? `${j.reason} ${j.remediation || ''}` : JSON.stringify(j, null, 2));
     } catch (e: any) { setGqlResult(`Error: ${e?.message || e}`); }
   }, [gqlQuery, cfg.runtime.graphql.path, restRole, id]);
 

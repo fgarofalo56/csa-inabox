@@ -611,7 +611,7 @@ export async function listDatastores(): Promise<FoundryDatastore[]> {
 // path is a full ARM path beginning with /subscriptions/...
 // 404 → null. Other non-2xx throws FoundryError.
 
-async function armFetch(
+export async function armFetch(
   fullPath: string,
   // timeoutMs: per-request ceiling override — paged walks pass their REMAINING budget.
   init: RequestInit & { query?: Record<string, string>; apiVersion: string; timeoutMs?: number } = { apiVersion: ML_API },
@@ -704,7 +704,7 @@ function rg(): string {
 function sub(): string {
   return process.env.LOOM_FOUNDRY_SUB || required('LOOM_SUBSCRIPTION_ID');
 }
-function hubName(): string {
+export function hubName(): string {
   return process.env.LOOM_FOUNDRY_HUB_NAME || process.env.LOOM_FOUNDRY_NAME || 'aifoundry-csa-loom-eastus2';
 }
 function hubResourceId(): string {
@@ -2276,7 +2276,7 @@ function shapeDataAsset(raw: any): DataAsset {
   };
 }
 
-function workspaceArmBase(workspaceName?: string): string {
+export function workspaceArmBase(workspaceName?: string): string {
   const ws = workspaceName || hubName();
   return `/subscriptions/${sub()}/resourceGroups/${rg()}/providers/Microsoft.MachineLearningServices/workspaces/${encodeURIComponent(ws)}`;
 }

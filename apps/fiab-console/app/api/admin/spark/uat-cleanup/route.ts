@@ -9,14 +9,13 @@
  * to its pool, matched by the `-uat-<runTag>` suffix (lib/azure/spark-run-marker.ts). A tag that
  * is not a well-formed run tag is refused, so this can never mean "everything on the pool".
  *
- * Disclosed residual: the run tag is printed in the UAT log (UAT_SPARK_CLEANUP line). Anyone who can read
- * that log and holds a session could cancel that run's Spark work during the window; it selects nothing else.
+ * Tenant admins only: the automated test identity is one.
  *
  * Returns ok:false (502) when any cancel or census failed, so a partial clean-up is
  * never reported as a clean one.
  */
 import type { NextRequest } from 'next/server';
-import { withSession } from '@/lib/api/route-toolkit';
+import { withTenantAdmin } from '@/lib/api/route-toolkit';
 import { apiOk, apiError } from '@/lib/api/respond';
 import { parseUatRunTag } from '@/lib/azure/spark-run-marker';
 import { cancelUatRunSparkWork } from '@/lib/azure/spark-run-cleanup';
@@ -25,7 +24,7 @@ import { sparkPoolBackendStatus } from '@/lib/azure/spark-session-pool';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export const POST = withSession(async (req: NextRequest) => {
+export const POST = withTenantAdmin(async (req: NextRequest) => {
   const body = (await req.json().catch(() => ({}))) as { runTag?: unknown };
   const tag = parseUatRunTag(typeof body.runTag === 'string' ? body.runTag : '');
   if (!tag) return apiError('runTag must be 8-32 lowercase letters/digits (the tag the run stamped)', 400);

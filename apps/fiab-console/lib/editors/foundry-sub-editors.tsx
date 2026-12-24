@@ -290,7 +290,7 @@ export function ProjectEditor({ item, id }: { item: FabricItemType; id: string }
     });
     const j = await r.json();
     setCreating(false);
-    if (!j.ok) setSaveMsg(j.error || `HTTP ${r.status}`); else { setSaveMsg(`Created project ${j.project.name}`); reload(); setNewName(''); setNewDisplay(''); setNewDesc(''); }
+    if (!j.ok) setSaveMsg(j.reason || j.error || `HTTP ${r.status}`); else { setSaveMsg(`Created project ${j.project.name}`); reload(); setNewName(''); setNewDisplay(''); setNewDesc(''); }
   };
 
   if (isNew) {
@@ -751,7 +751,7 @@ export function EvaluationEditor({ item, id }: { item: FabricItemType; id: strin
     });
     const j = await r.json();
     setBusy(false);
-    if (!j.ok) setMsg(j.error || `HTTP ${r.status}`); else { setMsg(`Created evaluation`); reload(); }
+    if (!j.ok) setMsg(j.reason || j.error || `HTTP ${r.status}`); else { setMsg(`Created evaluation`); reload(); }
   };
 
   const ribbon = useMemo(() => {
@@ -1062,7 +1062,7 @@ export function ContentSafetyEditor({ item, id }: { item: FabricItemType; id: st
     const j = await postJson('/api/items/content-safety/blocklists', { name: blName.trim(), description: blDesc.trim() || undefined });
     setBlBusy(false);
     if (j.ok) { setBlMsg({ ok: `Saved blocklist "${blName.trim()}".` }); setBlName(''); setBlDesc(''); reloadBlocklists(); }
-    else setBlMsg({ error: j.error, hint: j.hint, notDeployed: j.notDeployed });
+    else setBlMsg({ error: j.reason || j.error, hint: j.hint, notDeployed: j.notDeployed });
   };
 
   const deleteBlocklist = async (name: string) => {
@@ -1071,7 +1071,7 @@ export function ContentSafetyEditor({ item, id }: { item: FabricItemType; id: st
     const j = await r.json();
     setBlBusy(false);
     if (j.ok) { setBlMsg({ ok: `Deleted blocklist "${name}".` }); if (selectedBl === name) setSelectedBl(null); reloadBlocklists(); }
-    else setBlMsg({ error: j.error, hint: j.hint, notDeployed: j.notDeployed });
+    else setBlMsg({ error: j.reason || j.error, hint: j.hint, notDeployed: j.notDeployed });
   };
 
   const addItem = async () => {
@@ -1082,7 +1082,7 @@ export function ContentSafetyEditor({ item, id }: { item: FabricItemType; id: st
     });
     setBlBusy(false);
     if (j.ok) { setItemText(''); setItemDesc(''); setItemRegex(false); loadItems(selectedBl); }
-    else setBlMsg({ error: j.error, hint: j.hint, notDeployed: j.notDeployed });
+    else setBlMsg({ error: j.reason || j.error, hint: j.hint, notDeployed: j.notDeployed });
   };
 
   const removeItem = async (itemId: string) => {
@@ -1092,7 +1092,7 @@ export function ContentSafetyEditor({ item, id }: { item: FabricItemType; id: st
     const j = await r.json();
     setBlBusy(false);
     if (j.ok) loadItems(selectedBl);
-    else setBlMsg({ error: j.error, hint: j.hint, notDeployed: j.notDeployed });
+    else setBlMsg({ error: j.reason || j.error, hint: j.hint, notDeployed: j.notDeployed });
   };
 
   return <Shell item={item} id={id} ribbon={ribbon}>
@@ -3045,13 +3045,13 @@ export function ComputeEditor({ item, id }: { item: FabricItemType; id: string }
     });
     const j = await r.json();
     setBusy(false);
-    if (!j.ok) setMsg(j.error || `HTTP ${r.status}`); else { setMsg('Created'); reload(); }
+    if (!j.ok) setMsg(j.reason || j.error || `HTTP ${r.status}`); else { setMsg('Created'); reload(); }
   };
 
   const power = async (action: 'start' | 'stop', name: string) => {
     const r = await clientFetch(`/api/items/compute/${encodeURIComponent(name)}/${action}`, { method: 'POST' });
     const j = await r.json();
-    if (!j.ok) setMsg(j.error); else { setMsg(`${action} requested`); reload(); reloadDetail(); }
+    if (!j.ok) setMsg(j.reason || j.error); else { setMsg(`${action} requested`); reload(); reloadDetail(); }
   };
 
   // Compute resources are managed inside the Foundry workspace; ai.azure.com's

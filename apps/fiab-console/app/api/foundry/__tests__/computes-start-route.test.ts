@@ -9,7 +9,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 const getSessionMock = vi.fn(() => ({ claims: { oid: 'oid-test', upn: 'u@t.com' }, exp: Date.now() / 1000 + 3600 }) as any);
-vi.mock('@/lib/auth/session', () => ({ getSession: () => getSessionMock() }));
+vi.mock('@/lib/auth/session', async (orig) => ({ ...(await orig<object>()), getSession: () => getSessionMock() }));
+vi.mock('@/lib/auth/load-domains', () => ({ loadTenantDomains: async () => [] }));
 
 vi.mock('@azure/identity', () => {
   class Cred { async getToken() { return { token: 'tk', expiresOnTimestamp: Date.now() + 3600_000 }; } }
@@ -18,6 +19,7 @@ vi.mock('@azure/identity', () => {
 
 beforeEach(() => {
   process.env.LOOM_SUBSCRIPTION_ID = 'sub-1';
+  process.env.LOOM_TENANT_ADMIN_OID = 'oid-test'; // a tenant admin holds the Scale role
   process.env.LOOM_FOUNDRY_RG = 'rg-foundry';
   process.env.LOOM_FOUNDRY_NAME = 'ws-foundry';
   getSessionMock.mockReturnValue({ claims: { oid: 'oid-test', upn: 'u@t.com' }, exp: Date.now() / 1000 + 3600 } as any);

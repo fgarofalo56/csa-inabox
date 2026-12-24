@@ -13,19 +13,16 @@
  * AzureML Compute Operator role, ARM returns 403 and we surface the honest
  * gate. See .claude/rules/no-vaporware.md.
  */
-import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { NextResponse, type NextRequest } from 'next/server';
+import { withDlzAccess } from '@/lib/api/route-toolkit';
 import { startCompute, getCompute, FoundryError } from '@/lib/azure/foundry-client';
 import { computeRoleGate } from '@/lib/azure/foundry-compute-gate';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function POST(_req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-
-  const { id } = await ctx.params;
+export const POST = withDlzAccess<{ id: string }>('scaling', async (_req: NextRequest, { params }) => {
+  const { id } = params;
   const name = (id || '').trim();
   if (!name) return NextResponse.json({ ok: false, error: 'compute name required' }, { status: 400 });
 
@@ -50,4 +47,4 @@ export async function POST(_req: NextRequest, ctx: { params: Promise<{ id: strin
     const status = e instanceof FoundryError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e), body: e?.body }, { status });
   }
-}
+});

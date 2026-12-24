@@ -27,7 +27,7 @@ REST: https://learn.microsoft.com/rest/api/apimanagement/
 | 1 | built ✅ | Import dialog: OpenAPI(JSON link/inline), WSDL link, GraphQL link → PUT with `format`/`value` |
 | 2 | built ✅ | Form fields, PUT `/api/items/apim-api/[id]` |
 | 3 | built ✅ | Operations tab: list + **create/edit/delete authoring** dialog (method, URL template, template/query/header params, declared responses) → real ARM `upsertOperation`/`deleteOperation` (rev.2 — PR #552). Tree branch also lists `/operations`. |
-| 4 | built ✅ | Test console tab → POST `/api/items/apim-api/[id]/test-call` (real gateway call, key resolved server-side from `master` all-access sub) |
+| 4 | built ✅ | Test console tab → POST `/api/items/apim-api/[id]/test-call` (real gateway call, key resolved server-side from `master` all-access sub); needs a subscription to the API, edit access to its item, or tenant admin |
 | 5 | built ✅ | Monaco OpenAPI editor dialog + read-only viewer |
 | 6 | built ✅ | Revisions tab → GET/POST `/api/items/apim-api/[id]/revisions` (create + optional release) |
 | 7 | built ✅ | "Open policy editor" ribbon deep-link (api + operation scope in apim-policy) |

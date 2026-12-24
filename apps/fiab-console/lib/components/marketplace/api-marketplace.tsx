@@ -294,7 +294,7 @@ export function ApiMarketplace() {
         }),
       });
       const j = await r.json().catch(() => ({}));
-      if (!j?.ok) { setTErr(j?.error || `HTTP ${r.status}`); return; }
+      if (!j?.ok) { setTErr(j?.reason || j?.error || `HTTP ${r.status}`); return; }
       setTResp({ status: j.status, statusText: j.statusText, headers: j.headers || {}, body: j.body || '', keySource: j.keySource });
     } catch (e: any) { setTErr(e?.message || String(e)); }
     finally { setTBusy(false); }

@@ -158,6 +158,7 @@ export function WarehouseAlerts({ engine, id, warehouseId, open, onOpenChange }:
   const [agNote, setAgNote] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveErr, setSaveErr] = useState<string | null>(null);
+  const [removeErr, setRemoveErr] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<{ alertId: string; backend: string } | null>(null);
 
   const ops = useMemo(() => (isMonitor ? OPS.filter((o) => o.value !== 'NOT_EQUAL') : OPS), [isMonitor]);
@@ -165,7 +166,7 @@ export function WarehouseAlerts({ engine, id, warehouseId, open, onOpenChange }:
   const refresh = useCallback(async () => {
     setLoading(true);
     try {
-      const r = await fetch(base);
+      const r = await clientFetch(base);
       const j = (await r.json()) as ListResp;
       setList(j);
     } catch (e) {
@@ -225,13 +226,13 @@ export function WarehouseAlerts({ engine, id, warehouseId, open, onOpenChange }:
         payload.cron = cron;
         payload.timezone = timezone;
       }
-      const r = await fetch(base, {
+      const r = await clientFetch(base, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(payload),
       });
       const j = await r.json();
-      if (!j.ok) throw new Error(j.error || `HTTP ${r.status}`);
+      if (!j.ok) throw new Error(j.reason || j.error || `HTTP ${r.status}`);
       setReceipt({ alertId: j.alertId, backend: j.backend });
       await refresh();
     } catch (e) {
@@ -242,10 +243,15 @@ export function WarehouseAlerts({ engine, id, warehouseId, open, onOpenChange }:
   }, [name, sql, column, op, threshold, warehouseId, isMonitor, frequency, windowSize, severity, actionGroupId, cron, timezone, base, refresh]);
 
   const remove = useCallback(async (alertId: string) => {
+    setRemoveErr(null);
     try {
-      await fetch(`${base}?alertId=${encodeURIComponent(alertId)}`, { method: 'DELETE' });
+      const r = await clientFetch(`${base}?alertId=${encodeURIComponent(alertId)}`, { method: 'DELETE' });
+      const j = await r.json();
+      if (!j.ok) throw new Error(j.reason || j.error || `HTTP ${r.status}`);
       await refresh();
-    } catch { /* surfaced on next refresh */ }
+    } catch (e) {
+      setRemoveErr((e as Error)?.message || String(e));
+    }
   }, [base, refresh]);
 
   const canSave = !!name.trim() && !!sql.trim() && Number.isFinite(Number(threshold))
@@ -292,6 +298,15 @@ export function WarehouseAlerts({ engine, id, warehouseId, open, onOpenChange }:
                 <span className={s.spacer} />
                 {loading && <Spinner size="tiny" label="Loading…" labelPosition="after" />}
               </div>
+
+              {removeErr && (
+                <MessageBar intent="error">
+                  <MessageBarBody>
+                    <MessageBarTitle>The alert was not deleted</MessageBarTitle>
+                    {removeErr}
+                  </MessageBarBody>
+                </MessageBar>
+              )}
 
               {list?.gated && (
                 <MessageBar intent="warning">

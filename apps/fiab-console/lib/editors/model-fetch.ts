@@ -19,6 +19,7 @@ export interface ModelJsonResult<T = any> {
   code?: string;
   /** A human-readable error when the response was not ok or not JSON. */
   error?: string;
+  reason?: string;
 }
 
 export async function safeModelJson<T = any>(res: Response): Promise<ModelJsonResult<T>> {

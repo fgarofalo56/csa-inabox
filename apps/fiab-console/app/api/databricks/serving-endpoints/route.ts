@@ -21,6 +21,7 @@ import {
   listServingEndpoints, createServingEndpoint, deleteServingEndpoint,
 } from '@/lib/azure/databricks-client';
 import { withDlzAccess, withSession } from '@/lib/api/route-toolkit';
+import { forgetObject, objectRef } from '@/lib/azure/created-objects';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -75,6 +76,7 @@ export const DELETE = withDlzAccess('scaling', async (req: NextRequest) => {
   if (!name) return NextResponse.json({ ok: false, error: 'name is required' }, { status: 400 });
   try {
     await deleteServingEndpoint(name);
+    await forgetObject(objectRef('dbx-endpoint', name));
     return NextResponse.json({ ok: true });
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: e?.status || 502 });

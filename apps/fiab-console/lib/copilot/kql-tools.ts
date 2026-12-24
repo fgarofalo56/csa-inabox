@@ -19,12 +19,8 @@
 
 import { LoomToolRegistry, type ToolDef } from '@/lib/azure/copilot-orchestrator';
 import { contextlessDatabaseRefusal } from '@/lib/azure/kql-workspace-db';
-import { otherDatabaseReference } from '@/lib/azure/kql-database-reference';
-import { isKqlCommand } from '@/lib/azure/kql-external-sources';
-import { admitCallerCommand } from '@/lib/azure/kql-source-guard';
+import { ITEM_PARAM, kqlExecuteTool } from './data-service-tools';
 import {
-  executeQuery,
-  executeMgmtCommand,
   listDatabases,
   listTables,
   getDatabaseSchemaJson,
@@ -109,7 +105,7 @@ export function buildKqlToolRegistry(): LoomToolRegistry {
       name: 'kql_execute',
       service: 'ADX',
       description:
-        'Execute a KQL query or management command against an ADX database. Queries (no ' +
+        'Execute a KQL query or management command against the ADX database of a KQL item. Queries (no ' +
         'leading dot) run via /v1/rest/query; commands starting with "." run via /v1/rest/mgmt. ' +
         'Returns {columns, columnTypes, rows, rowCount, ...}. Use this to validate that ' +
         'generated KQL returns real rows.',
@@ -117,22 +113,14 @@ export function buildKqlToolRegistry(): LoomToolRegistry {
         {
           database: { ...S_STRING, description: 'ADX database name' },
           kql: { ...S_STRING, description: 'KQL query or management command to execute' },
+          item: ITEM_PARAM,
         },
         ['database', 'kql'],
       ),
-      handler: async ({ database, kql }: { database: string; kql: string }) => {
+      handler: async ({ database, kql, item }: { database: string; kql: string; item?: string }, ctx) => {
         const g = gate();
         if (g) return { gated: true, missing: g.missing };
-        const text = String(kql);
-        const refused = contextlessDatabaseRefusal(database);
-        if (refused) return { ok: false, error: refused };
-        const other = otherDatabaseReference(text, String(database));
-        if (other) return { ok: false, error: `The KQL refers to ${other}, which is not the database it runs against ("${database}").` };
-        await admitCallerCommand(text);
-        const isMgmt = isKqlCommand(text);
-        return isMgmt
-          ? executeMgmtCommand(String(database), text)
-          : executeQuery(String(database), text);
+        return kqlExecuteTool({ database, kql, item }, ctx);
       },
     },
   ];
