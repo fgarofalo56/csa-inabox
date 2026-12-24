@@ -4760,6 +4760,28 @@ const CENSUS_VERDICTS = new Set(['NARROWS', 'ORG-WIDE', 'UNRESOLVED']);
 
 const ADMIN_SHAPE_UNSCOPED = new Map([
   [
+    'app/api/dab/_lib/dab-preview-access.ts:dabPreviewRole',
+    {
+      verdict: 'ORG-WIDE',
+      requires: ['isTenantAdmin(', 'preview.canWrite', 'definedElsewhere('],
+      why:
+        'ORG-WIDE. `isTenantAdmin` decides whether the caller may choose the role of a preview on the one Data API ' +
+        'runtime of the deployment. The item check comes first, the same for everyone: `dabPreviewItem` through ' +
+        '`resolveItemAccessByOid` (the tenant boundary); an admin gets no item that way that they could not open.',
+    },
+  ],
+  [
+    'lib/api/apim-call-access.ts:denyApiCall',
+    {
+      verdict: 'ORG-WIDE',
+      requires: ['isTenantAdmin(', 'mayCall(', 'versionServed('],
+      why:
+        'ORG-WIDE. `isTenantAdmin` decides whether the caller may call any API of the API Management service that ' +
+        'every workspace shares. The function opens no workspace or item document itself; item access goes through ' +
+        '`mayCall`, whose `denyApimObject` and `mayUseRecordedObject` ask `resolveItemAccessByOid`.',
+    },
+  ],
+  [
     'app/api/duckdb/query/route.ts:POST',
     {
       verdict: 'ORG-WIDE',

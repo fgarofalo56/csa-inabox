@@ -105,20 +105,32 @@ may use them. "Scale role" is the DLZ pane rule above (tenant admin or domain ad
 | Create a Databricks job, pipeline, notebook, experiment, model, schema, table, view or volume | edit access to the open Databricks item, which then owns it; a metric view can also be created from a semantic model |
 | Run, change, tag or delete one | edit access to the item that owns it, or tenant admin |
 | Create a pipeline over an existing notebook or file, or load a file through a volume | edit access to the item that owns that notebook, file or volume, or tenant admin |
-| Clusters, cluster libraries and serving endpoints; create or delete a SQL warehouse from the workspace navigator | Scale role (tenant or domain admin) |
+| Clusters, cluster libraries, and serving endpoints on the Databricks page; create or delete a SQL warehouse from the workspace navigator | Scale role (tenant or domain admin) |
 | Edit, start, stop or delete a SQL warehouse from its item | edit access to the item linked to that warehouse, or the Scale role |
 | Catalogs, bindings, connections, clean rooms, external locations, storage credentials and tokens, policies, governed tags, functions, Git folders | tenant admin |
 | Choose a storage location; change the owner or name of a schema or table; delete a schema or folder with its contents | tenant admin |
 | Change the inputs, outputs or query of a Stream Analytics job, or test a query on it | edit access to the item that created it, or tenant admin |
 | Start or stop a Stream Analytics job | the same, or the Scale role |
 | Read or write an event hub from a Stream Analytics job | the hubs the open item may use, or tenant admin; an input or output with its own access key uses that key |
+| Read or write storage from a Stream Analytics job with the deployment's identity | a folder of a lakehouse you can open (edit access for an output), or tenant admin |
+| Write to a KQL database from a Stream Analytics job | a database of a KQL item you can edit, or tenant admin |
+| Connect a job to IoT Hub, Service Bus, SQL, Table storage or Power BI | anyone who may change the job, with the key, password or sign-in of that service; without one, tenant admin |
 | Create or delete a business event type or topic | tenant admin |
 | Run Copilot code | edit access to the data agent, or tenant admin |
+| Run notebook cells; start, reuse or stop their session | edit access to the saved notebook, or tenant admin; a session belongs to the user who started it |
 | Warm a Spark session | edit access to the open Synapse item, or tenant admin |
 | Poll or reuse a notebook cell's Spark session | the user who started it, or tenant admin |
-| Copilot: run KQL | read access to a KQL item, on its own database, or tenant admin |
+| Copilot: run KQL | read access to a KQL item, on its own database, or tenant admin; a management command needs edit access |
 | Copilot: create or run a Fabric notebook, poll a Fabric job, trigger an Activator rule, refresh a Power BI dataset | tenant admin |
 | API Management tier | tenant admin |
+| Change or delete an alert | edit access to the item that created it, the Scale role, or tenant admin |
+| Call, change, split traffic on or delete a model serving endpoint from an item | edit access to the item that created it, the Scale role, or tenant admin |
+| Create a compute target, compute instance or evaluation; start, stop or delete a compute target; the capacity policy of the Data Explorer cluster; the size of the integration runtime host | Scale role |
+| Start, stop or set the idle shutdown of a compute instance | the user it is assigned to, or the Scale role |
+| AI Foundry projects, content safety blocklists, governance domains, catalog domains and catalog grants | tenant admin |
+| Preview a Data API | read access to its item, as `anonymous` |
+| Preview a Data API under another role | REST: edit access to the item, for an entity that only this item defines and a role the entity grants; GraphQL, or anything else: tenant admin |
+| Send a test call to an API | an active subscription of yours to the API or one of its products, edit access to the item that published it, or tenant admin. When versions share a path, this applies to the version the request asks for |
 | Subscribe again to a product or API after a tenant admin suspended, cancelled or rejected a subscription of yours to it | tenant admin approval |
 | Name an IoT hub, event hub, Service Bus namespace or resource group in a request | resources in the deployment inventory; any other: tenant admin |
 | Metrics, utilization, diagnostics and capacity size | only resources in the deployment inventory |
@@ -126,14 +138,18 @@ may use them. "Scale role" is the DLZ pane rule above (tenant admin or domain ad
 An item connected to a different factory before this rule applied opens again
 after a tenant admin selects the factory and binds it, or mounts it again.
 
-Loom records on an item each event hub, queue, topic, Synapse object and
-installed notebook that the item creates. That record is what "owns" means
+Loom records on an item each event hub, queue, topic, Synapse object, installed
+notebook, alert and serving endpoint that the item creates. That record is what "owns" means
 above. Creating one under a name that is in use is refused with a 409, except
 for a tenant admin; an installed pipeline or notebook then gets a name of its
 own. Deleting an item deletes the objects it recorded and keeps the others.
+Its alerts and serving endpoints also stay, for people with the Scale role.
 
 Objects from before Loom kept this record belong to no item:
 
+- An alert or a model serving endpoint can be used by a tenant admin or someone
+  with the Scale role. When one of them saves the alert, or binds the endpoint
+  to a model serving item, it becomes that item's own and its editors can use it.
 - An eventstream's dedicated hub keeps streaming, and its editors can still use
   it when the provisioning receipt names it. A tenant admin deletes it.
 - A Synapse pipeline or notebook named by the item's provisioning receipt stays

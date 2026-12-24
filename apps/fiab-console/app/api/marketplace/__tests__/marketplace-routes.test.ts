@@ -33,11 +33,15 @@ vi.mock('@/lib/azure/apim-client', async () => {
   };
 });
 
+// Which APIs a caller may call is covered by lib/api/__tests__/item-scope-rules.test.ts.
+vi.mock('@/lib/api/apim-call-access', () => ({ denyApiCall: vi.fn() }));
+
 import { GET as catalogGET } from '../catalog/route';
 import { GET as subsGET, POST as subsPOST } from '../subscriptions/route';
 import { POST as keysPOST } from '../subscriptions/[sid]/keys/route';
 import { POST as testCallPOST } from '../../items/apim-api/[id]/test-call/route';
 import { ownSubscriptionId } from '@/lib/api/marketplace-access';
+import { denyApiCall } from '@/lib/api/apim-call-access';
 import { getSession } from '@/lib/auth/session';
 import {
   listProducts, listProductApis, listApis, getServiceInfo,
@@ -257,6 +261,7 @@ describe('POST /api/items/apim-api/[id]/test-call (Try console)', () => {
   beforeEach(() => {
     (getSession as any).mockReturnValue({ claims: { oid: 'u' } });
     (getApi as any).mockResolvedValue({ id: '/a/orders', name: 'orders', path: 'orders' });
+    (denyApiCall as any).mockResolvedValue(null);
   });
 
   it('401 without a session', async () => {
@@ -288,6 +293,13 @@ describe('POST /api/items/apim-api/[id]/test-call (Try console)', () => {
     (testApiCall as any).mockResolvedValue({ status: 200, statusText: 'OK', headers: {}, body: '', gatewayUrl: 'https://gw', keySource: 'provided' });
     await testCallPOST(bodyReq({ method: 'GET', subscriptionKey: 'PASTED-KEY' }), idCtx('orders'));
     expect(testApiCall).toHaveBeenCalledWith(expect.objectContaining({ subscriptionKey: 'PASTED-KEY' }));
+  });
+
+  it('a refused API is not called', async () => {
+    (denyApiCall as any).mockResolvedValue(Response.json({ ok: false }, { status: 403 }));
+    expect((await testCallPOST(bodyReq({ method: 'GET', urlTemplate: '/x', headers: { 'Api-Version': 'v2' }, query: { a: '1' } }), idCtx('orders'))).status).toBe(403);
+    expect(denyApiCall).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ name: 'orders' }), '/x', { headers: { 'Api-Version': 'v2' }, query: { a: '1' } });
+    expect(testApiCall).not.toHaveBeenCalled();
   });
 
   it('omits blank subscriptionId/subscriptionKey', async () => {

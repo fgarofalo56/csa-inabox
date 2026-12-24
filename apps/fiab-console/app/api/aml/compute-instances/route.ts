@@ -8,7 +8,7 @@
  *        LOOM_AML_DEFAULT_COMPUTE so the editor can auto-select the bicep
  *        default CI once it exists.
  *
- * POST — Creates a Compute Instance. Body { name, vmSize, idleTtl? }. Real ARM:
+ * POST — Creates a Compute Instance (Scale role; `/mine` creates your own). Body { name, vmSize, idleTtl? }. Real ARM:
  *          PUT .../workspaces/{ws}/computes/{name}?api-version=2024-10-01
  *
  * Honest gate: when the AML workspace env isn't configured we return 200 with
@@ -17,7 +17,7 @@
  * Azure-native default — no Fabric dependency.
  */
 import { NextResponse } from 'next/server';
-import { withSession } from '@/lib/api/route-toolkit';
+import { withDlzAccess, withSession } from '@/lib/api/route-toolkit';
 import { listCIs, createCI, ciIsRunning, ciIsStopped, amlIsConfigured, amlConfig, AmlNotConfiguredError, AmlError } from '@/lib/azure/aml-client';
 import { computeRoleGate } from '@/lib/azure/foundry-compute-gate';
 
@@ -75,7 +75,7 @@ const CI_NAME_RE = /^[a-zA-Z][a-zA-Z0-9-]{2,23}$/;
 /** ISO-8601 idle-TTL durations the UI offers (dropdown only — no freeform). */
 const ALLOWED_TTL = new Set(['PT15M', 'PT30M', 'PT1H', 'PT2H', 'PT3H', 'PT4H']);
 
-export const POST = withSession(async (req) => {
+export const POST = withDlzAccess('scaling', async (req) => {
   const body = await req.json().catch(() => ({} as any));
   const name = String(body?.name || '').trim();
   const vmSize = String(body?.vmSize || '').trim();

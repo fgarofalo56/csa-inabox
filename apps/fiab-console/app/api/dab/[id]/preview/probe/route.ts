@@ -2,19 +2,22 @@
  * GET /api/dab/[id]/preview/probe
  *   → probe the configured DAB runtime's /health. Honest-gates when
  *     LOOM_DAB_PREVIEW_URL is unset (the full builder still renders).
+ *   Needs access to the item.
  */
 
 import { NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
-import { jerr } from '../../../../items/_lib/item-crud';
+import { withSession } from '@/lib/api/route-toolkit';
+import { dabPreviewItem } from '../../../_lib/dab-preview-access';
 import { dabRuntimeGate, dabRuntimeTarget, probeRuntime } from '../../../_lib/dab-runtime';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function GET() {
-  const session = getSession();
-  if (!session) return jerr('unauthenticated', 401);
+export const GET = withSession<{ id: string }>(async (_req, { session, params }) => {
+  // The builder also probes from the page of a new, unsaved item.
+  if (params.id !== 'new') {
+    const found = await dabPreviewItem(session, params.id); if ('denied' in found) return found.denied;
+  }
   const gate = dabRuntimeGate();
   if (gate) {
     return NextResponse.json(
@@ -24,4 +27,4 @@ export async function GET() {
   }
   const probe = await probeRuntime();
   return NextResponse.json({ ok: true, baseUrl: dabRuntimeTarget()?.baseUrl, probe });
-}
+});

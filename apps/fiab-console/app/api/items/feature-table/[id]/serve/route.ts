@@ -11,11 +11,12 @@
  *   4. return the looked-up features + the model response + round-trip latency.
  *
  * Owner-scoped via resolveFeatureTableItem(id, session.claims.oid). The serving
- * endpoint is a shared Azure backend resolved by name (same class as the
- * model-serving invoke route).
+ * endpoint follows the same rule as the model-serving invoke route
+ * (`lib/api/serving-endpoint-access`).
  */
 import { NextRequest } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { withSession } from '@/lib/api/route-toolkit';
+import { denyServingEndpoint } from '@/lib/api/serving-endpoint-access';
 import { apiOk, apiError, apiServerError, apiHonestError } from '@/lib/api/respond';
 import { resolveFeatureTableItem, featureTableItemErrorResponse } from '@/lib/azure/feature-store-item';
 import {
@@ -28,10 +29,8 @@ import {
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return apiError('unauthenticated', 401);
-  const { id } = await ctx.params;
+export const POST = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
+  const { id } = params;
 
   let spec;
   try {
@@ -51,6 +50,12 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   const entityKeys = (body?.entityKeys && typeof body.entityKeys === 'object') ? body.entityKeys as Record<string, unknown> : {};
   if (!endpoint) return apiError('A serving endpoint name is required.', 400);
   if (!Object.keys(entityKeys).length) return apiError('entityKeys (the entity id values to look up) are required.', 400);
+
+  try {
+    const denied = await denyServingEndpoint(session, endpoint); if (denied) return denied;
+  } catch (e: any) {
+    return apiServerError(e, 'Loom could not check your access to the serving endpoint.', 'endpoint_access_unverified');
+  }
 
   // 1) online feature lookup at inference.
   let lookup;
@@ -92,4 +97,4 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     if (e instanceof ServingError) return apiHonestError(e, e.status);
     return apiServerError(e, 'Serving invocation failed.', 'serving_invoke_failed');
   }
-}
+});

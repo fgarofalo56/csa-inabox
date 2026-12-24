@@ -197,7 +197,7 @@ function MlModelEditorBody({ item, id }: { item: FabricItemType; id: string }) {
         : `${apiBase}/bind`;
       const res = await fetch(url);
       const j = await safeModelJson(res);
-      if (!j.ok) { setBindError(j.error || `HTTP ${j.status}`); return; }
+      if (!j.ok) { setBindError(j.reason || j.error || `HTTP ${j.status}`); return; }
       setBound(j.data?.bound || null);
       setWorkspaces(j.data?.workspaces || []);
       setModels(j.data?.models || []);
@@ -218,7 +218,7 @@ function MlModelEditorBody({ item, id }: { item: FabricItemType; id: string }) {
       if (!j.ok) {
         // 412 unbound is expected before binding — handled by the bind UI, not
         // an error banner.
-        if (j.code !== 'unbound') setError(j.error || `HTTP ${j.status}`);
+        if (j.code !== 'unbound') setError(j.reason || j.error || `HTTP ${j.status}`);
         setModel(null); setVersions([]);
         return;
       }
@@ -259,7 +259,7 @@ function MlModelEditorBody({ item, id }: { item: FabricItemType; id: string }) {
     try {
       const res = await fetch(`${apiBase}/endpoint`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ endpointName: trafficEp, traffic }) });
       const j = await safeModelJson(res);
-      setEndpointMsg({ intent: j.ok ? 'success' : 'error', text: j.ok ? `Traffic: ${JSON.stringify(traffic)}` : (j.error || `HTTP ${j.status}`) });
+      setEndpointMsg({ intent: j.ok ? 'success' : 'error', text: j.ok ? `Traffic: ${JSON.stringify(traffic)}` : (j.reason || j.error || `HTTP ${j.status}`) });
       if (j.ok) { setTrafficEp(null); loadEndpoints(); }
     } catch (e: any) { setEndpointMsg({ intent: 'error', text: e?.message || String(e) }); }
     finally { setOpBusy(null); }
@@ -270,7 +270,7 @@ function MlModelEditorBody({ item, id }: { item: FabricItemType; id: string }) {
     try {
       const res = await fetch(`${apiBase}/endpoint?endpoint=${encodeURIComponent(name)}`, { method: 'DELETE' });
       const j = await safeModelJson(res);
-      setEndpointMsg({ intent: j.ok ? 'success' : 'error', text: j.ok ? `Endpoint ${name} deletion started.` : (j.error || `HTTP ${j.status}`) });
+      setEndpointMsg({ intent: j.ok ? 'success' : 'error', text: j.ok ? `Endpoint ${name} deletion started.` : (j.reason || j.error || `HTTP ${j.status}`) });
       if (j.ok) loadEndpoints();
     } catch (e: any) { setEndpointMsg({ intent: 'error', text: e?.message || String(e) }); }
     finally { setOpBusy(null); }
@@ -290,7 +290,7 @@ function MlModelEditorBody({ item, id }: { item: FabricItemType; id: string }) {
         body: JSON.stringify({ modelName: pickModel, workspaceName: pickWs || undefined }),
       });
       const j = await safeModelJson(res);
-      if (!j.ok) { setBindError(j.error || `HTTP ${j.status}`); return; }
+      if (!j.ok) { setBindError(j.reason || j.error || `HTTP ${j.status}`); return; }
       setBound(j.data?.bound || { modelName: pickModel, workspaceName: pickWs || undefined });
     } catch (e: any) { setBindError(e?.message || String(e)); }
     finally { setBindBusy(false); }
@@ -306,7 +306,7 @@ function MlModelEditorBody({ item, id }: { item: FabricItemType; id: string }) {
         body: JSON.stringify({ version: selected || undefined, instanceType, instanceCount: Number(instanceCount) || 1 }),
       });
       const j = await safeModelJson(res);
-      if (!j.ok) { setEndpointMsg({ intent: 'error', text: j.error || `HTTP ${j.status}` }); return; }
+      if (!j.ok) { setEndpointMsg({ intent: 'error', text: j.reason || j.error || `HTTP ${j.status}` }); return; }
       setEndpointMsg({ intent: 'success', text: j.data?.message || `Endpoint ${j.data?.endpoint?.name} provisioning.` });
       loadEndpoints();
     } catch (e: any) { setEndpointMsg({ intent: 'error', text: e?.message || String(e) }); }
@@ -329,7 +329,7 @@ function MlModelEditorBody({ item, id }: { item: FabricItemType; id: string }) {
       const j = await safeModelJson(res);
       if (!j.ok) {
         const hint = j.data?.hint ? ` — ${j.data.hint}` : '';
-        setRegMsg({ intent: 'error', text: `${j.error || `HTTP ${j.status}`}${hint}` });
+        setRegMsg({ intent: 'error', text: `${j.reason || j.error || `HTTP ${j.status}`}${hint}` });
         return;
       }
       const lineage = j.data?.version?.runId || j.data?.lineage?.runId;
@@ -366,7 +366,7 @@ function MlModelEditorBody({ item, id }: { item: FabricItemType; id: string }) {
       const j = await safeModelJson(res);
       if (!j.ok) {
         const hint = j.data?.hint ? ` — ${j.data.hint}` : '';
-        setStageMsg({ intent: 'error', text: `${j.error || `HTTP ${j.status}`}${hint}` });
+        setStageMsg({ intent: 'error', text: `${j.reason || j.error || `HTTP ${j.status}`}${hint}` });
         return;
       }
       const receipt = j.data?.receipt ?? j.data?.modelVersion;

@@ -144,7 +144,7 @@ function ServingBody({ item, id }: { item: FabricItemType; id: string }) {
     try {
       const res = await fetch(apiBase);
       const j = await res.json();
-      if (!j.ok) { setError(j.error || `HTTP ${res.status}`); return; }
+      if (!j.ok) { setError(j.reason || j.error || `HTTP ${res.status}`); return; }
       setBackend(j.backend || 'aml');
       setGate(j.gate || null);
       setEndpoints(j.endpoints || []);
@@ -187,7 +187,7 @@ function ServingBody({ item, id }: { item: FabricItemType; id: string }) {
         }),
       });
       const j = await res.json();
-      if (!j.ok) { setCreateMsg({ intent: 'error', text: j.error || `HTTP ${res.status}` }); return; }
+      if (!j.ok) { setCreateMsg({ intent: 'error', text: j.reason || j.error || `HTTP ${res.status}` }); return; }
       setCreateMsg({ intent: 'success', text: j.message || `Endpoint ${cName} provisioning.` });
       setBound(cName.trim()); setSelected(cName.trim());
       load();
@@ -218,7 +218,7 @@ function ServingBody({ item, id }: { item: FabricItemType; id: string }) {
         body: JSON.stringify({ endpoint: trafficEp, traffic: trafficMap }),
       });
       const j = await res.json();
-      if (!j.ok) { setTrafficMsg({ intent: 'error', text: j.error || `HTTP ${res.status}` }); return; }
+      if (!j.ok) { setTrafficMsg({ intent: 'error', text: j.reason || j.error || `HTTP ${res.status}` }); return; }
       setTrafficMsg({ intent: 'success', text: 'Traffic split applied.' });
       setTrafficEp(null); load();
     } catch (e: any) { setTrafficMsg({ intent: 'error', text: e?.message || String(e) }); }
@@ -234,7 +234,7 @@ function ServingBody({ item, id }: { item: FabricItemType; id: string }) {
         body: JSON.stringify({ endpoint: selected, payload: invPayload }),
       });
       const j = await res.json();
-      if (!j.ok && j.error) { setInvError(j.error); return; }
+      if (!j.ok && j.error) { setInvError(j.reason || j.error); return; }
       setInvResult({ status: j.status, latencyMs: j.latencyMs, body: j.result });
     } catch (e: any) { setInvError(e?.message || String(e)); }
     finally { setInvBusy(false); }
@@ -244,8 +244,10 @@ function ServingBody({ item, id }: { item: FabricItemType; id: string }) {
     try {
       const res = await fetch(`${apiBase}?endpoint=${encodeURIComponent(name)}`, { method: 'DELETE' });
       const j = await res.json();
-      if (j.ok) { if (bound === name) setBound(null); load(); }
-    } catch { /* surfaced on reload */ }
+      if (!j.ok) { setError(j.reason || j.error || `HTTP ${res.status}`); return; }
+      if (bound === name) setBound(null);
+      load();
+    } catch (e: any) { setError(e?.message || String(e)); }
   }, [apiBase, bound, load]);
 
   const ribbon: RibbonTab[] = useMemo(() => [

@@ -46,7 +46,7 @@ import {
   type AsaOutputCreateSpec,
 } from '@/lib/azure/stream-analytics-client';
 import { withSession } from '@/lib/api/route-toolkit';
-import { denySinkHubs } from '@/lib/api/messaging-entity-access';
+import { denyAsaTargets } from '@/lib/api/stream-analytics-access';
 import { asaJobNameForItem } from '@/lib/azure/asa-job-name';
 import { SaqlScopeError, scopeUserQuery, LOOM_SCOPED_ALIAS, EVENTSTREAM_ASA_INPUT_ALIAS } from '@/lib/azure/eventstream-saql-scope';
 import { eventstreamIsShared, eventstreamAsaProvisioned, pushEventstreamQuery } from '@/lib/azure/eventstream-asa-query';
@@ -358,7 +358,7 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
         if ('error' in mapped) return NextResponse.json({ ok: false, error: mapped.error }, { status: 400 });
         specs.push(mapped.spec);
       }
-      const denied = await denySinkHubs(session, item, specs); if (denied) return denied;
+      const denied = await denyAsaTargets(session, item, specs, 'write'); if (denied) return denied;
       const created: Array<{ name: string; type: string; id: string }> = [];
       for (const spec of specs) {
         const out = await createOrUpdateOutput(asaJobName, spec);

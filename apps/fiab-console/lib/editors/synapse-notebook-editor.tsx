@@ -856,7 +856,7 @@ function SynapseNotebookAuthoring({ item, id }: { item: FabricItemType; id: stri
       await new Promise((r) => setTimeout(r, 2000));
       const r = await clientFetch(`/api/notebook/${encodeURIComponent(id)}/execute?${computeParam(sess, stmt, computeOverride)}`);
       const j = await r.json();
-      if (!j?.ok) { clearProgress(cid); patchCell(cid, { running: false, output: { status: 'error', text: j?.error || 'poll failed' } }); return; }
+      if (!j?.ok) { clearProgress(cid); patchCell(cid, { running: false, output: { status: 'error', text: refusalText(j, r.status) } }); return; }
       // R4-SYN-5 — surface the real Livy statement progress (0..1) as a live bar.
       // Livy exposes fractional progress, not stage/task counts, so we show the
       // honest percentage + the Spark UI drill-down (never fabricated counts).
@@ -898,7 +898,7 @@ function SynapseNotebookAuthoring({ item, id }: { item: FabricItemType; id: stri
         body: JSON.stringify({ pool: poolInUse ?? undefined, cluster: attachedCluster, sessionId: sessionId ?? undefined, code: cell.source, kind: cell.lang }),
       });
       const j = await r.json();
-      if (!j?.ok) { patchCell(cid, { running: false, output: { status: 'error', text: j?.error || '%%configure invalid' } }); return; }
+      if (!j?.ok) { patchCell(cid, { running: false, output: { status: 'error', text: refusalText(j, r.status) } }); return; }
       setSessionConfig(j.configureOptions || {});
       setSessionId(null); setSessionState('none'); liveSessionRef.current = null;
       patchCell(cid, { running: false, output: { status: 'ok', text: '%%configure applied. The session was reset; the next run starts a session with these settings.' } });
@@ -946,7 +946,7 @@ function SynapseNotebookAuthoring({ item, id }: { item: FabricItemType; id: stri
           }),
         });
         const sj = await sr.json();
-        if (!sj?.ok) { patchCell(cid, { running: false, output: { status: 'error', text: sj?.error || 'session failed' } }); return; }
+        if (!sj?.ok) { patchCell(cid, { running: false, output: { status: 'error', text: refusalText(sj, sr.status) } }); return; }
         // Adopt whatever pool the server actually bound — auto-bind on a fresh
         // notebook, or a re-bind off a stale name (#3171).
         if (backend === 'synapse' && typeof sj.pool === 'string' && sj.pool) {
@@ -966,6 +966,7 @@ function SynapseNotebookAuthoring({ item, id }: { item: FabricItemType; id: stri
           await new Promise((r2) => setTimeout(r2, 3000));
           const gr = await clientFetch(`/api/notebook/${encodeURIComponent(id)}/session?${computeParam(sess!, undefined, backend === 'synapse' ? poolInUse : undefined)}`);
           const gj = await gr.json();
+          if (gr.status === 403) { patchCell(cid, { running: false, output: { status: 'error', text: refusalText(gj, gr.status) } }); return; }
           if (gj?.ok) { setSessionState(gj.state); sess = gj.sessionId ?? sess; if (gj.appInfo?.sparkUiUrl) setSparkUiUrl(gj.appInfo.sparkUiUrl); }
           if (gj?.state === 'idle') break;
           continue;
@@ -985,7 +986,7 @@ function SynapseNotebookAuthoring({ item, id }: { item: FabricItemType; id: stri
       const ej = await er.json();
       if (!ej?.ok) {
         if (ej?.sessionDead) { setSessionId(null); setSessionState('none'); liveSessionRef.current = null; }
-        patchCell(cid, { running: false, output: { status: 'error', text: ej?.error || 'run failed' } });
+        patchCell(cid, { running: false, output: { status: 'error', text: refusalText(ej, er.status) } });
         return;
       }
       if (ej.configureApplied) { setSessionConfig(ej.configureOptions || {}); patchCell(cid, { running: false, output: { status: 'ok', text: '%%configure applied.' } }); return; }
@@ -1165,7 +1166,7 @@ function SynapseNotebookAuthoring({ item, id }: { item: FabricItemType; id: stri
         }),
       });
       const sj = await sr.json();
-      if (!sj?.ok) throw new Error(sj?.error || 'Spark session failed to start.');
+      if (!sj?.ok) throw new Error(refusalText(sj, sr.status));
       if (backend === 'synapse' && typeof sj.pool === 'string' && sj.pool) {
         poolInUse = sj.pool;
         setAttachedPool((cur) => (cur === sj.pool ? cur : sj.pool));
@@ -1176,6 +1177,7 @@ function SynapseNotebookAuthoring({ item, id }: { item: FabricItemType; id: stri
         await new Promise((r) => setTimeout(r, 3000));
         const gr = await clientFetch(`/api/notebook/${encodeURIComponent(id)}/session?${computeParam(sess!, undefined, backend === 'synapse' ? poolInUse : undefined)}`);
         const gj = await gr.json();
+        if (gr.status === 403) throw new Error(refusalText(gj, gr.status));
         if (gj?.ok) { setSessionState(gj.state); sess = gj.sessionId ?? sess; }
         if (gj?.state === 'idle') break;
         continue;
@@ -1194,7 +1196,7 @@ function SynapseNotebookAuthoring({ item, id }: { item: FabricItemType; id: stri
     const ej = await er.json();
     if (!ej?.ok) {
       if (ej?.sessionDead) { setSessionId(null); setSessionState('none'); liveSessionRef.current = null; }
-      throw new Error(ej?.error || 'Variable inspection failed to dispatch.');
+      throw new Error(refusalText(ej, er.status));
     }
     if (ej.stmtId == null) throw new Error('The kernel did not accept the inspection statement — try again once the session is warm.');
 
@@ -1204,7 +1206,7 @@ function SynapseNotebookAuthoring({ item, id }: { item: FabricItemType; id: stri
       await new Promise((r) => setTimeout(r, 1500));
       const r = await clientFetch(`/api/notebook/${encodeURIComponent(id)}/execute?${computeParam(sess, ej.stmtId, backend === 'synapse' ? poolInUse : undefined)}`);
       const j = await r.json();
-      if (!j?.ok) throw new Error(j?.error || 'Polling the inspection statement failed.');
+      if (!j?.ok) throw new Error(refusalText(j, r.status));
       const st = String(j.state);
       if (st === 'available') {
         setSessionState('idle');
@@ -1880,4 +1882,3 @@ function SynapseCellOutput({ out, cellId, notebookId, progress, sparkUiUrl }: { 
     </>
   );
 }
-

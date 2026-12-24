@@ -12,8 +12,10 @@
  *
  * Notebooks have their own rule (`lib/notebook/synapse-notebook-write`).
  */
+import { createHash } from 'node:crypto';
 import { NextResponse, type NextRequest } from 'next/server';
 import type { SessionPayload } from '@/lib/auth/session';
+import type { ItemAccess } from '@/lib/auth/item-access';
 import { isTenantAdmin, requireTenantAdmin } from '@/lib/auth/feature-gate';
 import type { LoomItemRef } from '@/lib/api/loom-item-header';
 import { pageItemAccess, refItemAccess } from '@/lib/api/page-item-access';
@@ -75,6 +77,38 @@ export async function denySynapseWork(req: NextRequest, session: SessionPayload)
   if (isTenantAdmin(session)) return null;
   return (await pageItemAccess(req, session, SYNAPSE_ITEM_TYPES))?.canWrite ? null : requireTenantAdmin(session, ITEM_WRITE_NEEDED);
 }
+
+/** Items whose cells run through `/api/notebook/[id]`. */
+const CELL_ITEM_TYPES: readonly string[] = ['notebook', 'synapse-notebook'];
+
+/** The notebook a cell runs in: write access to it, or a tenant admin (who may have none, `item: null`). */
+export async function notebookForRun(
+  session: SessionPayload, id: string,
+): Promise<{ item: ItemAccess['item'] | null } | { denied: NextResponse }> {
+  for (const type of CELL_ITEM_TYPES) {
+    const access = await refItemAccess(session, { type, id }, new Set([type]));
+    if (access?.canWrite) return { item: access.item };
+  }
+  const denied = requireTenantAdmin(session, {
+    reason: 'Running cells needs edit access to a saved notebook.',
+    remediation: 'Save the notebook first, or ask its owner for edit access.',
+  });
+  return denied ? { denied } : { item: null };
+}
+
+/** The start of the name of every interactive Spark session that runs the user's cells. */
+export const ownSparkSessionName = (session: SessionPayload): string =>
+  `loom-cell-${createHash('sha256').update(session.claims.oid.trim().toLowerCase()).digest('hex').slice(0, 24)}-`;
+
+/** A Spark session belongs to the user who started it. May this user use the one with this name? */
+export const mayUseSparkSession = (session: SessionPayload, livy: { name?: string | null } | null): boolean =>
+  isTenantAdmin(session) || !!livy?.name?.startsWith(ownSparkSessionName(session));
+
+export const NOT_YOUR_SPARK_SESSION = {
+  ok: false,
+  code: 'not_your_session',
+  error: 'This Spark session was started by another user. Run the cell again to start your own.',
+} as const;
 
 /** The same rule for a job that names its item in stored configuration. */
 export async function maySendSynapseWork(session: SessionPayload, ref: LoomItemRef | null | undefined): Promise<boolean> {

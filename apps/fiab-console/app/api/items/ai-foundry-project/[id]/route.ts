@@ -11,10 +11,15 @@
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { getProject, deleteProject, FoundryError, NotDeployedError } from '@/lib/azure/foundry-client';
-import { withSession } from '@/lib/api/route-toolkit';
+import { withSession, withTenantAdmin } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+
+const PROJECT_ADMIN_ONLY = {
+  reason: 'AI Foundry projects belong to the hub the whole deployment shares, so only a tenant admin can create or delete them.',
+  remediation: 'Ask a tenant admin to do this.',
+};
 
 function err(e: any) {
   if (e instanceof NotDeployedError) {
@@ -66,9 +71,9 @@ export const GET = withSession<{ id: string }>(async (_req: NextRequest, { param
   } catch (e: any) { return err(e); }
 });
 
-export const DELETE = withSession<{ id: string }>(async (_req: NextRequest, { params }) => {
+export const DELETE = withTenantAdmin<{ id: string }>(async (_req: NextRequest, { params }) => {
   try {
     await deleteProject(params.id);
     return NextResponse.json({ ok: true });
   } catch (e: any) { return err(e); }
-});
+}, PROJECT_ADMIN_ONLY);

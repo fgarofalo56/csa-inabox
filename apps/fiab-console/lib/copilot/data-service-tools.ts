@@ -23,6 +23,8 @@ import { dedicatedTarget, executeQuery, serverlessTarget, type SynapseTarget } f
 import { normalizeAccessMode, resolveAccessMode } from '@/lib/azure/sql-access-mode';
 import * as kusto from '@/lib/azure/kusto-client';
 import { contextlessKqlError } from '@/lib/azure/kql-database-reference';
+import { isKqlCommand } from '@/lib/azure/kql-external-sources';
+import { admitCallerCommand } from '@/lib/azure/kql-source-guard';
 
 export const ITEM_PARAM = {
   type: 'string',
@@ -74,24 +76,42 @@ export const withFabricObject = <T>(ctx: ToolContext | undefined, run: () => Pro
 
 const KQL_ITEM_TYPES: ReadonlySet<string> = new Set(['kql-database', 'kql-queryset', 'kql-dashboard', 'eventhouse']);
 
+type KqlArgs = { database: string; kql: string; item?: string };
+type KqlResult = Awaited<ReturnType<typeof kusto.executeQuery>> | { ok: false; error: string };
+type RunKql = (database: string, kql: string) => Promise<KqlResult>;
+
 /** KQL, as the KQL query route: the databases of the caller's item, except for a tenant admin. */
-export const adxQueryTool = ({ database, kql, item }: { database: string; kql: string; item?: string }, ctx: ToolContext | undefined) =>
-  byRole<Awaited<ReturnType<typeof kusto.executeQuery>> | { ok: false; error: string }>(
-    ctx, async () => contextlessKqlError(database, kql) ?? kusto.executeQuery(database, kql), async () => {
-      const ref = toolItem(item);
-      if (!ref || !KQL_ITEM_TYPES.has(ref.type)) return needItem('Running KQL', 'KQL database');
-      const { guardAdxItemRequest } = await import('@/app/api/items/_lib/adx-item-scope');
-      const { scopeRequestedDatabase, refuseOtherDatabaseKql } = await import('@/app/api/items/_lib/adx-item-db');
-      const guard = await guardAdxItemRequest({
-        itemId: ref.id, itemType: ref.type, notFound: 'item not found', allowReadRoles: !String(kql).trimStart().startsWith('.'),
-      });
-      if (guard.res) return toolRefusal(guard.res);
-      if (normalizeAccessMode((guard.ctx.item.state as Record<string, unknown> | undefined)?.accessMode) === 'user') return OWN_IDENTITY;
-      const scoped = await scopeRequestedDatabase(guard.ctx, database);
-      if (scoped.res) return toolRefusal(scoped.res);
-      const other = refuseOtherDatabaseKql(kql, scoped.database);
-      return other ? toolRefusal(other) : kusto.executeQuery(scoped.database, kql);
+const kqlInItem = ({ database, kql, item }: KqlArgs, ctx: ToolContext | undefined, asAdmin: RunKql, run: RunKql) =>
+  byRole<KqlResult>(ctx, () => asAdmin(database, kql), async () => {
+    const ref = toolItem(item);
+    if (!ref || !KQL_ITEM_TYPES.has(ref.type)) return needItem('Running KQL', 'KQL database');
+    const { guardAdxItemRequest } = await import('@/app/api/items/_lib/adx-item-scope');
+    const { scopeRequestedDatabase, refuseOtherDatabaseKql } = await import('@/app/api/items/_lib/adx-item-db');
+    const guard = await guardAdxItemRequest({
+      itemId: ref.id, itemType: ref.type, notFound: 'item not found', allowReadRoles: !isKqlCommand(kql),
     });
+    if (guard.res) return toolRefusal(guard.res);
+    if (normalizeAccessMode((guard.ctx.item.state as Record<string, unknown> | undefined)?.accessMode) === 'user') return OWN_IDENTITY;
+    const scoped = await scopeRequestedDatabase(guard.ctx, database);
+    if (scoped.res) return toolRefusal(scoped.res);
+    const other = refuseOtherDatabaseKql(kql, scoped.database);
+    return other ? toolRefusal(other) : run(scoped.database, kql);
+  });
+
+export const adxQueryTool = (args: KqlArgs, ctx: ToolContext | undefined) => kqlInItem(
+  args, ctx,
+  async (database, kql) => contextlessKqlError(database, kql) ?? kusto.executeQuery(database, kql),
+  (database, kql) => kusto.executeQuery(database, kql),
+);
+
+/** `adxQueryTool` that also runs management commands, which need edit access to the item. */
+export function kqlExecuteTool(args: KqlArgs, ctx: ToolContext | undefined) {
+  const run: RunKql = async (database, kql) => {
+    await admitCallerCommand(kql, askerSession(ctx));
+    return isKqlCommand(kql) ? kusto.executeMgmtCommand(database, kql) : kusto.executeQuery(database, kql);
+  };
+  return kqlInItem({ ...args, kql: String(args.kql) }, ctx, async (database, kql) => contextlessKqlError(database, kql) ?? run(database, kql), run);
+}
 
 /** Changing or running a Synapse object, as its route. */
 export const withSynapseObject = <T>(ctx: ToolContext | undefined, kind: SynapseKind, name: unknown, run: () => Promise<T>) =>

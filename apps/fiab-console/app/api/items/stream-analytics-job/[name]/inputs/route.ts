@@ -10,7 +10,7 @@
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { withSession } from '@/lib/api/route-toolkit';
-import { denyAsaHub, denyAsaJob } from '@/lib/api/stream-analytics-access';
+import { denyAsaJob, denyAsaTarget } from '@/lib/api/stream-analytics-access';
 import {
   createOrUpdateInput,
   deleteInput,
@@ -60,7 +60,7 @@ export const PUT = withSession<{ name: string }>(async (req: NextRequest, { sess
   if (refusal) return NextResponse.json({ ok: false, ...refusal }, { status: 409 });
 
   try {
-    const denied = (await denyAsaJob(session, jobName)) ?? (await denyAsaHub(req, session, { ...spec, namespace: spec.serviceBusNamespace }, 'read'));
+    const denied = (await denyAsaJob(session, jobName)) ?? (await denyAsaTarget(req, session, spec, 'read'));
     if (denied) return denied;
     const created = await createOrUpdateInput(jobName, spec);
     return NextResponse.json({ ok: true, input: created });

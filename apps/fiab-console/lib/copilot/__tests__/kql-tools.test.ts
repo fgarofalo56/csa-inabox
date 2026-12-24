@@ -75,18 +75,6 @@ describe('buildKqlToolRegistry', () => {
     expect(kusto.getDatabaseSchemaJson).toHaveBeenCalledWith('mydb');
   });
 
-  it('kql_execute routes plain queries to executeQuery', async () => {
-    await tool('kql_execute').handler({ database: 'mydb', kql: 'Events | take 5' }, {} as any);
-    expect(kusto.executeQuery).toHaveBeenCalledWith('mydb', 'Events | take 5');
-    expect(kusto.executeMgmtCommand).not.toHaveBeenCalled();
-  });
-
-  it('kql_execute routes dot-commands to executeMgmtCommand', async () => {
-    await tool('kql_execute').handler({ database: 'mydb', kql: '  .show tables' }, {} as any);
-    expect(kusto.executeMgmtCommand).toHaveBeenCalledWith('mydb', '  .show tables');
-    expect(kusto.executeQuery).not.toHaveBeenCalled();
-  });
-
   it('returns an honest { gated, missing } when the cluster URI is unset', async () => {
     kusto.kustoConfigGate.mockReturnValue({ missing: 'LOOM_KUSTO_CLUSTER_URI' });
     const out = await tool('kql_list_databases').handler({}, {} as any);

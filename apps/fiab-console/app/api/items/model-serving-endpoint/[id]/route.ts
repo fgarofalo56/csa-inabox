@@ -6,13 +6,13 @@
  *   PATCH  /api/items/model-serving-endpoint/[id]           → bind an EXISTING endpoint to this item
  *   DELETE /api/items/model-serving-endpoint/[id]?endpoint= → delete a serving endpoint
  *
- * `[id]` is the Loom Cosmos GUID (tenant-scoped by session.claims.oid), NEVER a
- * serving-endpoint name. Real backends: Azure ML managed online endpoints
+ * `[id]` is the Loom Cosmos GUID, NEVER a serving-endpoint name. GET needs read
+ * access to the item, the rest edit access; an endpoint follows
+ * `lib/api/serving-endpoint-access`. Real backends: Azure ML managed online endpoints
  * (default) or Databricks Mosaic serving (opt-in). Honest gate via
  * servingConfigGate when no serving backend is configured (no-vaporware.md).
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import {
   resolveServingBackend, servingConfigGate,
   listServingEndpoints, getServingEndpoint, createServingEndpoint, deleteServingEndpoint,
@@ -21,18 +21,22 @@ import {
 import {
   resolveServingItem, persistServingItem, servingItemErrorResponse,
 } from '@/lib/azure/model-serving-item';
+import {
+  createServingFor, deleteEndpointAndRecord, denyServingEndpoint, servingEndpointRef,
+} from '@/lib/api/serving-endpoint-access';
+import { adoptUnowned } from '@/lib/api/recorded-object-access';
+import { NameInUseError, ObjectBusyError } from '@/lib/azure/created-objects';
 import { listModels } from '@/lib/azure/foundry-client';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const { id } = await ctx.params;
+export const GET = withSession<{ id: string }>(async (_req: NextRequest, { session, params }) => {
+  const { id } = params;
   let binding;
   try {
-    binding = await resolveServingItem(id, session.claims.oid);
+    binding = await resolveServingItem(id, session, 'read');
   } catch (e) {
     const { status, body } = servingItemErrorResponse(e);
     return NextResponse.json(body, { status });
@@ -61,14 +65,13 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string
     const status = e instanceof ServingError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status });
   }
-}
+});
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const { id } = await ctx.params;
+export const POST = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
+  const { id } = params;
+  let binding;
   try {
-    await resolveServingItem(id, session.claims.oid);
+    binding = await resolveServingItem(id, session, 'write');
   } catch (e) {
     const { status, body } = servingItemErrorResponse(e);
     return NextResponse.json(body, { status });
@@ -98,23 +101,23 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     authMode: body?.authMode === 'AMLToken' ? 'AMLToken' : 'Key',
   };
   try {
-    const endpoint = await createServingEndpoint(spec);
-    await persistServingItem(id, session.claims.oid, {
+    const endpoint = await createServingFor(session, binding.item, name, () => createServingEndpoint(spec));
+    await persistServingItem(id, session, {
       endpointName: name, modelName, modelVersion, backend: resolveServingBackend(),
     });
     return NextResponse.json({ ok: true, endpoint, message: `Serving endpoint "${name}" provisioning ${modelName}:${modelVersion}.` });
   } catch (e: any) {
+    if (e instanceof NameInUseError) return NextResponse.json({ ok: false, code: e.code, error: e.message }, { status: e.status });
     const status = e instanceof ServingError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e), body: e?.body }, { status });
   }
-}
+});
 
-export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const { id } = await ctx.params;
+export const PATCH = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
+  const { id } = params;
+  let binding;
   try {
-    await resolveServingItem(id, session.claims.oid);
+    binding = await resolveServingItem(id, session, 'write');
   } catch (e) {
     const { status, body } = servingItemErrorResponse(e);
     return NextResponse.json(body, { status });
@@ -123,21 +126,26 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
   try { body = await req.json(); } catch { return NextResponse.json({ ok: false, error: 'invalid JSON body' }, { status: 400 }); }
   const endpointName = String(body?.endpointName || '').trim();
   if (!endpointName) return NextResponse.json({ ok: false, error: 'endpointName is required' }, { status: 400 });
+  const gate = servingConfigGate();
+  if (gate) return NextResponse.json({ ok: false, code: 'not_configured', gate, error: gate.hint }, { status: 503 });
   try {
-    await persistServingItem(id, session.claims.oid, { endpointName, backend: resolveServingBackend() });
+    const denied = await denyServingEndpoint(session, endpointName); if (denied) return denied;
+    if (!(await adoptUnowned(binding.item, servingEndpointRef(endpointName)))) {
+      const busy = new ObjectBusyError('serving endpoint', endpointName);
+      return NextResponse.json({ ok: false, code: busy.code, error: busy.message }, { status: busy.status });
+    }
+    await persistServingItem(id, session, { endpointName, backend: resolveServingBackend() });
     return NextResponse.json({ ok: true, message: `Bound to serving endpoint "${endpointName}".` });
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
-}
+});
 
-export async function DELETE(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const { id } = await ctx.params;
+export const DELETE = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
+  const { id } = params;
   let binding;
   try {
-    binding = await resolveServingItem(id, session.claims.oid);
+    binding = await resolveServingItem(id, session, 'write');
   } catch (e) {
     const { status, body } = servingItemErrorResponse(e);
     return NextResponse.json(body, { status });
@@ -145,11 +153,12 @@ export async function DELETE(req: NextRequest, ctx: { params: Promise<{ id: stri
   const name = req.nextUrl.searchParams.get('endpoint')?.trim();
   if (!name) return NextResponse.json({ ok: false, error: 'endpoint query param is required' }, { status: 400 });
   try {
-    await deleteServingEndpoint(name);
-    if (binding.endpointName === name) await persistServingItem(id, session.claims.oid, { endpointName: '' });
+    const denied = await denyServingEndpoint(session, name); if (denied) return denied;
+    await deleteEndpointAndRecord(servingEndpointRef(name), () => deleteServingEndpoint(name));
+    if (binding.endpointName === name) await persistServingItem(id, session, { endpointName: '' });
     return NextResponse.json({ ok: true, message: `Endpoint "${name}" deletion started.` });
   } catch (e: any) {
     const status = e instanceof ServingError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status });
   }
-}
+});

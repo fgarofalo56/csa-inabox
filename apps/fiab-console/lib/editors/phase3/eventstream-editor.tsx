@@ -586,8 +586,8 @@ export function EventstreamEditor({ item, id }: { item: FabricItemType; id: stri
       const r = await clientFetch(`/api/items/eventstream/${id}/definition${qs}`);
       const j = await r.json();
       if (!j.ok) {
-        setSaveErr(j.error || `HTTP ${r.status}`);
-        setSaveMsg(j.hint ? `${j.error} — ${j.hint}` : (j.error || 'pull failed'));
+        setSaveMsg(null); // Hidden while an error shows, so the hint goes with the error.
+        setSaveErr([refusalText(j, r.status), j.hint].filter(Boolean).join(' '));
         return;
       }
       setCfgText(JSON.stringify(j.config, null, 2));
@@ -1487,7 +1487,7 @@ function EventstreamSqlOperatorTab({
         body: JSON.stringify({ action: 'save', query, sinks, asaJobName: asaJobName.trim() || undefined }),
       });
       const j = await r.json();
-      if (!j.ok) { setSaveErr(j.error || `HTTP ${r.status}`); setSaveHint(j.hint || null); return; }
+      if (!j.ok) { setSaveErr(refusalText(j, r.status)); setSaveHint(j.hint || null); return; }
       setDirty(false);
       setSaveMsg(j.asaPushed
         ? `Saved and pushed the transformation to ASA job "${asaJobName.trim()}".`
@@ -1505,7 +1505,7 @@ function EventstreamSqlOperatorTab({
         body: JSON.stringify({ action: 'compile', query }),
       });
       const j = await r.json();
-      if (!j.ok) { setCompileErr(j.error || `HTTP ${r.status}`); setCompileHint(j.hint || null); return; }
+      if (!j.ok) { setCompileErr(refusalText(j, r.status)); setCompileHint(j.hint || null); return; }
       setCompileResult({ valid: !!j.valid, errors: j.errors || [], warnings: j.warnings || [], outputs: j.outputs || [] });
     } catch (e: any) {
       setCompileErr(e?.message || String(e));
@@ -1522,7 +1522,7 @@ function EventstreamSqlOperatorTab({
         body: JSON.stringify({ action: 'apply-sinks', asaJobName: asaJobName.trim(), sinks }),
       });
       const j = await r.json();
-      if (!j.ok) { setApplyErr(j.error || `HTTP ${r.status}`); setApplyHint(j.hint || null); return; }
+      if (!j.ok) { setApplyErr(refusalText(j, r.status)); setApplyHint(j.hint || null); return; }
       const n = (j.outputs || []).length;
       setApplyMsg(`Created/updated ${n} ASA output${n === 1 ? '' : 's'} on job "${j.asaJobName}". Start the job in the Stream Analytics editor to land events.`);
     } catch (e: any) {
@@ -1547,7 +1547,7 @@ function EventstreamSqlOperatorTab({
         body: JSON.stringify({ action: 'test', query, outputAlias: testAlias.trim(), asaJobName: asaJobName.trim() || undefined, sampleInput }),
       });
       const j = await r.json();
-      if (!j.ok) { setTestErr(j.error || `HTTP ${r.status}`); setTestHint(j.hint || null); return; }
+      if (!j.ok) { setTestErr(refusalText(j, r.status)); setTestHint(j.hint || null); return; }
       setTestResult({ outputAlias: j.outputAlias, status: j.status, rows: j.rows || [], outputUri: j.outputUri, errors: j.errors });
     } catch (e: any) {
       setTestErr(e?.message || String(e));
@@ -1882,7 +1882,7 @@ function EventstreamOperatorsTab({
         body: JSON.stringify({ action: 'compile', query: compiledSaql }),
       });
       const j = await r.json();
-      if (!j.ok) { setValidateErr(j.error || `HTTP ${r.status}`); setValidateHint(j.hint || null); return; }
+      if (!j.ok) { setValidateErr(refusalText(j, r.status)); setValidateHint(j.hint || null); return; }
       setValidateResult({ valid: !!j.valid, errors: j.errors || [], warnings: j.warnings || [], outputs: j.outputs || [] });
     } catch (e: any) {
       setValidateErr(e?.message || String(e));
@@ -1898,7 +1898,7 @@ function EventstreamOperatorsTab({
         body: JSON.stringify({ action: 'save', query: compiledSaql, asaJobName: asaJobName.trim() }),
       });
       const j = await r.json();
-      if (!j.ok) { setApplyErr(j.error || `HTTP ${r.status}`); setApplyHint(j.hint || null); return; }
+      if (!j.ok) { setApplyErr(refusalText(j, r.status)); setApplyHint(j.hint || null); return; }
       setApplyMsg(j.asaPushed
         ? `Pushed the operator chain to ASA job "${asaJobName.trim()}" (live transformation updated). Start the job in the Stream Analytics editor to land events.`
         : (j.hint || 'Saved the operator chain.'));

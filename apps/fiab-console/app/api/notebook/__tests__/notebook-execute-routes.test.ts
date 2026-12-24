@@ -10,7 +10,9 @@
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
-vi.mock('@/lib/auth/session', () => ({ getSession: vi.fn() }));
+vi.mock('@/lib/auth/session', async (orig) => ({ ...(await orig<object>()), getSession: vi.fn() }));
+const access = vi.hoisted(() => ({ resolve: vi.fn() }));
+vi.mock('@/lib/auth/item-access', () => ({ resolveItemAccessByOid: access.resolve }));
 // #3171 — the routes now AUTO-BIND the Spark pool from the workspace's real ARM
 // bigDataPools list, so that boundary is mocked too.
 vi.mock('@/lib/azure/synapse-dev-client', async () => {
@@ -39,6 +41,12 @@ import {
 } from '@/lib/azure/synapse-livy-client';
 import { listSparkPools } from '@/lib/azure/synapse-dev-client';
 import { resetSparkPoolListCache } from '@/lib/azure/spark-pool-resolver';
+import { ownSparkSessionName } from '@/lib/api/synapse-access';
+
+const SESSION = { claims: { oid: 'u1' }, exp: 9e9 } as any;
+/** A Livy session of the signed-in user carries their name. */
+const name = `${ownSparkSessionName(SESSION)}1`;
+const ctx = { params: Promise.resolve({ id: 'nb1' }) };
 
 function postReq(body: any) { return { json: async () => body } as any; }
 function getReq(qs: string) { return { nextUrl: new URL(`http://x/api/notebook/nb1/execute?${qs}`) } as any; }
@@ -47,7 +55,10 @@ const armPool = (name: string) => ({ name, id: `/x/bigDataPools/${name}`, proper
 beforeEach(() => {
   vi.resetAllMocks();
   resetSparkPoolListCache();
-  (getSession as any).mockReturnValue({ userId: 'u1' });
+  (getSession as any).mockReturnValue(SESSION);
+  access.resolve.mockImplementation(async (_s: any, id: string, type: string) => (
+    id === 'nb1' && type === 'notebook' ? { item: { id, itemType: type, workspaceId: 'w', state: {} }, canWrite: true } : null));
+  (getLivySession as any).mockResolvedValue({ id: 5, name, state: 'idle' });
   process.env.LOOM_SYNAPSE_WORKSPACE = 'syn-test';
   delete process.env.LOOM_NOTEBOOK_BACKEND;
   delete process.env.LOOM_CLOUD_TIER;
@@ -61,21 +72,21 @@ beforeEach(() => {
 describe('POST /api/notebook/[id]/execute', () => {
   it('returns 401 when unauthenticated', async () => {
     (getSession as any).mockReturnValue(null);
-    const res = await executePost(postReq({ pool: 'p', sessionId: 1, code: 'x' }));
+    const res = await executePost(postReq({ pool: 'p', sessionId: 1, code: 'x' }), ctx);
     expect(res.status).toBe(401);
   });
 
   it('returns 503 when LOOM_SYNAPSE_WORKSPACE unset', async () => {
     delete process.env.LOOM_SYNAPSE_WORKSPACE;
-    const res = await executePost(postReq({ pool: 'p', sessionId: 1, code: 'print(1)' }));
+    const res = await executePost(postReq({ pool: 'p', sessionId: 1, code: 'print(1)' }), ctx);
     expect(res.status).toBe(503);
     expect((await res.json()).missing).toBe('LOOM_SYNAPSE_WORKSPACE');
   });
 
   it('strips %%sql magic and submits with kind sql', async () => {
-    (getLivySession as any).mockResolvedValue({ id: 5, state: 'idle' });
+    (getLivySession as any).mockResolvedValue({ id: 5, name, state: 'idle' });
     (submitLivyStatement as any).mockResolvedValue({ id: 9, state: 'running' });
-    const res = await executePost(postReq({ pool: 'pool1', sessionId: 5, code: '%%sql\nSELECT 1' }));
+    const res = await executePost(postReq({ pool: 'pool1', sessionId: 5, code: '%%sql\nSELECT 1' }), ctx);
     const j = await res.json();
     expect(j.ok).toBe(true);
     expect(j.stmtId).toBe(9);
@@ -83,14 +94,14 @@ describe('POST /api/notebook/[id]/execute', () => {
   });
 
   it('strips %%pyspark magic and submits with kind pyspark', async () => {
-    (getLivySession as any).mockResolvedValue({ id: 5, state: 'idle' });
+    (getLivySession as any).mockResolvedValue({ id: 5, name, state: 'idle' });
     (submitLivyStatement as any).mockResolvedValue({ id: 1, state: 'running' });
-    await executePost(postReq({ pool: 'pool1', sessionId: 5, code: '%%pyspark\ndisplay(spark.range(5))' }));
+    await executePost(postReq({ pool: 'pool1', sessionId: 5, code: '%%pyspark\ndisplay(spark.range(5))' }), ctx);
     expect(submitLivyStatement).toHaveBeenCalledWith('pool1', 5, 'display(spark.range(5))', 'pyspark');
   });
 
   it('intercepts a %%configure cell without submitting a statement', async () => {
-    const res = await executePost(postReq({ pool: 'p', sessionId: 5, code: '%%configure\n{ "numExecutors": 4 }' }));
+    const res = await executePost(postReq({ pool: 'p', sessionId: 5, code: '%%configure\n{ "numExecutors": 4 }' }), ctx);
     const j = await res.json();
     expect(j.configureApplied).toBe(true);
     expect(j.configureOptions.numExecutors).toBe(4);
@@ -98,13 +109,13 @@ describe('POST /api/notebook/[id]/execute', () => {
   });
 
   it('rejects a %%configure cell with malformed JSON (400)', async () => {
-    const res = await executePost(postReq({ pool: 'p', sessionId: 5, code: '%%configure\n{ not json' }));
+    const res = await executePost(postReq({ pool: 'p', sessionId: 5, code: '%%configure\n{ not json' }), ctx);
     expect(res.status).toBe(400);
   });
 
   it('returns sessionWarming when the session is not idle', async () => {
-    (getLivySession as any).mockResolvedValue({ id: 5, state: 'starting' });
-    const res = await executePost(postReq({ pool: 'p', sessionId: 5, code: 'print(1)' }));
+    (getLivySession as any).mockResolvedValue({ id: 5, name, state: 'starting' });
+    const res = await executePost(postReq({ pool: 'p', sessionId: 5, code: 'print(1)' }), ctx);
     const j = await res.json();
     expect(j.ok).toBe(true);
     expect(j.sessionWarming).toBe(true);
@@ -113,17 +124,17 @@ describe('POST /api/notebook/[id]/execute', () => {
   });
 
   it('returns 409 sessionDead when the session is terminal', async () => {
-    (getLivySession as any).mockResolvedValue({ id: 5, state: 'dead' });
-    const res = await executePost(postReq({ pool: 'p', sessionId: 5, code: 'print(1)' }));
+    (getLivySession as any).mockResolvedValue({ id: 5, name, state: 'dead' });
+    const res = await executePost(postReq({ pool: 'p', sessionId: 5, code: 'print(1)' }), ctx);
     expect(res.status).toBe(409);
     expect((await res.json()).sessionDead).toBe(true);
   });
 
   // ── #3171 ──
   it('AUTO-BINDS the pool when the body carries none (was 400 "pool is required")', async () => {
-    (getLivySession as any).mockResolvedValue({ id: 5, state: 'idle' });
+    (getLivySession as any).mockResolvedValue({ id: 5, name, state: 'idle' });
     (submitLivyStatement as any).mockResolvedValue({ id: 3, state: 'running' });
-    const res = await executePost(postReq({ sessionId: 5, code: 'print(1)' }));
+    const res = await executePost(postReq({ sessionId: 5, code: 'print(1)' }), ctx);
     const j = await res.json();
     expect(res.status).toBe(200);
     expect(j.pool).toBe('loompool2');
@@ -131,9 +142,9 @@ describe('POST /api/notebook/[id]/execute', () => {
   });
 
   it('honours an already-bound pool verbatim without an ARM round-trip', async () => {
-    (getLivySession as any).mockResolvedValue({ id: 5, state: 'idle' });
+    (getLivySession as any).mockResolvedValue({ id: 5, name, state: 'idle' });
     (submitLivyStatement as any).mockResolvedValue({ id: 4, state: 'running' });
-    await executePost(postReq({ pool: 'already-bound', sessionId: 5, code: 'print(1)' }));
+    await executePost(postReq({ pool: 'already-bound', sessionId: 5, code: 'print(1)' }), ctx);
     expect(submitLivyStatement).toHaveBeenCalledWith('already-bound', 5, 'print(1)', 'pyspark');
     expect(listSparkPools).not.toHaveBeenCalled();
   });
@@ -142,7 +153,7 @@ describe('POST /api/notebook/[id]/execute', () => {
 describe('GET /api/notebook/[id]/execute', () => {
   it('normalizes text/plain output', async () => {
     (getLivyStatement as any).mockResolvedValue({ id: 9, state: 'available', output: { status: 'ok', data: { 'text/plain': 'res0: Long = 5' } } });
-    const res = await executeGet(getReq('pool=p&sessionId=5&stmtId=9'));
+    const res = await executeGet(getReq('pool=p&sessionId=5&stmtId=9'), ctx);
     const j = await res.json();
     expect(j.state).toBe('available');
     expect(j.output.textPlain).toBe('res0: Long = 5');
@@ -153,7 +164,7 @@ describe('GET /api/notebook/[id]/execute', () => {
       id: 9, state: 'available',
       output: { status: 'ok', data: { 'application/json': { schema: { fields: [{ name: 'id' }] }, data: [['0'], ['1']] } } },
     });
-    const res = await executeGet(getReq('pool=p&sessionId=5&stmtId=9'));
+    const res = await executeGet(getReq('pool=p&sessionId=5&stmtId=9'), ctx);
     const j = await res.json();
     expect(j.output.tableColumns).toEqual(['id']);
     expect(j.output.tableRows.length).toBe(2);
@@ -161,7 +172,7 @@ describe('GET /api/notebook/[id]/execute', () => {
 
   it('polls without a pool query param — the server resolves it (#3171)', async () => {
     (getLivyStatement as any).mockResolvedValue({ id: 9, state: 'available', output: { status: 'ok', data: { 'text/plain': 'ok' } } });
-    const res = await executeGet(getReq('sessionId=5&stmtId=9'));
+    const res = await executeGet(getReq('sessionId=5&stmtId=9'), ctx);
     expect(res.status).toBe(200);
     expect(getLivyStatement).toHaveBeenCalledWith('loompool2', 5, 9);
   });
@@ -171,7 +182,7 @@ describe('GET /api/notebook/[id]/execute', () => {
       id: 9, state: 'error',
       output: { status: 'error', ename: 'AnalysisException', evalue: 'bad', traceback: ['line1'] },
     });
-    const res = await executeGet(getReq('pool=p&sessionId=5&stmtId=9'));
+    const res = await executeGet(getReq('pool=p&sessionId=5&stmtId=9'), ctx);
     const j = await res.json();
     expect(j.output.status).toBe('error');
     expect(j.output.ename).toBe('AnalysisException');
@@ -182,7 +193,7 @@ describe('GET /api/notebook/[id]/execute', () => {
 describe('POST /api/notebook/[id]/session', () => {
   it('creates a new session when no existingSessionId', async () => {
     (createLivySession as any).mockResolvedValue({ id: 7, state: 'starting' });
-    const res = await sessionPost(postReq({ pool: 'pool1' }));
+    const res = await sessionPost(postReq({ pool: 'pool1' }), ctx);
     const j = await res.json();
     expect(j.ok).toBe(true);
     expect(j.sessionId).toBe(7);
@@ -193,8 +204,8 @@ describe('POST /api/notebook/[id]/session', () => {
     // The saved pool must exist in the workspace for the binding to survive —
     // a name ARM does not report is re-bound instead (see the stale-pool test).
     (listSparkPools as any).mockResolvedValue([armPool('pool1')]);
-    (getLivySession as any).mockResolvedValue({ id: 7, state: 'idle' });
-    const res = await sessionPost(postReq({ pool: 'pool1', existingSessionId: 7 }));
+    (getLivySession as any).mockResolvedValue({ id: 7, name, state: 'idle' });
+    const res = await sessionPost(postReq({ pool: 'pool1', existingSessionId: 7 }), ctx);
     const j = await res.json();
     expect(j.sessionId).toBe(7);
     expect(createLivySession).not.toHaveBeenCalled();
@@ -203,9 +214,9 @@ describe('POST /api/notebook/[id]/session', () => {
   it('creates a fresh session when the existing one is dead', async () => {
     // Pool exists — so this exercises the DEAD-session path, not a re-bind.
     (listSparkPools as any).mockResolvedValue([armPool('pool1')]);
-    (getLivySession as any).mockResolvedValue({ id: 7, state: 'dead' });
+    (getLivySession as any).mockResolvedValue({ id: 7, name, state: 'dead' });
     (createLivySession as any).mockResolvedValue({ id: 8, state: 'starting' });
-    const res = await sessionPost(postReq({ pool: 'pool1', existingSessionId: 7 }));
+    const res = await sessionPost(postReq({ pool: 'pool1', existingSessionId: 7 }), ctx);
     const j = await res.json();
     expect(j.sessionId).toBe(8);
     expect(createLivySession).toHaveBeenCalled();
@@ -215,7 +226,7 @@ describe('POST /api/notebook/[id]/session', () => {
   //    the editor sends no pool at all; the platform must bind one, not 400. ──
   it('AUTO-BINDS the workspace pool when the request carries none (was 400)', async () => {
     (createLivySession as any).mockResolvedValue({ id: 11, state: 'starting' });
-    const res = await sessionPost(postReq({}));
+    const res = await sessionPost(postReq({}), ctx);
     const j = await res.json();
     expect(res.status).toBe(200);
     expect(j.ok).toBe(true);
@@ -226,7 +237,7 @@ describe('POST /api/notebook/[id]/session', () => {
 
   it('re-binds a STALE saved pool to the pool that actually exists', async () => {
     (createLivySession as any).mockResolvedValue({ id: 12, state: 'starting' });
-    const res = await sessionPost(postReq({ pool: 'loompool' }));   // the dead pre-incident name
+    const res = await sessionPost(postReq({ pool: 'loompool' }), ctx);   // the dead pre-incident name
     const j = await res.json();
     expect(j.pool).toBe('loompool2');
     expect(j.poolNote).toContain('Requested Spark pool "loompool" is not in workspace');
@@ -235,7 +246,7 @@ describe('POST /api/notebook/[id]/session', () => {
 
   it('does NOT reuse a session id across a re-bind to a different pool', async () => {
     (createLivySession as any).mockResolvedValue({ id: 13, state: 'starting' });
-    const res = await sessionPost(postReq({ pool: 'loompool', existingSessionId: 7 }));
+    const res = await sessionPost(postReq({ pool: 'loompool', existingSessionId: 7 }), ctx);
     expect((await res.json()).sessionId).toBe(13);
     expect(getLivySession).not.toHaveBeenCalled();
     expect(createLivySession).toHaveBeenCalled();
@@ -246,7 +257,7 @@ describe('POST /api/notebook/[id]/session', () => {
     (createLivySession as any)
       .mockRejectedValueOnce(new Error('createLivySession(loompool) failed 404: pool not found'))
       .mockResolvedValueOnce({ id: 14, state: 'starting' });
-    const res = await sessionPost(postReq({ pool: 'loompool' }));
+    const res = await sessionPost(postReq({ pool: 'loompool' }), ctx);
     const j = await res.json();
     expect(j.ok).toBe(true);
     expect(j.pool).toBe('loompool2');
@@ -255,7 +266,7 @@ describe('POST /api/notebook/[id]/session', () => {
 
   it('503s with the EMPTY-list truth when the workspace really has no pools', async () => {
     (listSparkPools as any).mockResolvedValue([]);
-    const res = await sessionPost(postReq({}));
+    const res = await sessionPost(postReq({}), ctx);
     expect(res.status).toBe(503);
     const j = await res.json();
     expect(j.code).toBe('no_spark_pool');
@@ -265,7 +276,7 @@ describe('POST /api/notebook/[id]/session', () => {
 
   it('502s saying it does not KNOW when the pool list is unreadable and no hint is set', async () => {
     (listSparkPools as any).mockRejectedValue(new Error('listSparkPools failed 403: Forbidden'));
-    const res = await sessionPost(postReq({}));
+    const res = await sessionPost(postReq({}), ctx);
     expect(res.status).toBe(502);
     const j = await res.json();
     expect(j.code).toBe('pool_unresolved');
@@ -276,7 +287,7 @@ describe('POST /api/notebook/[id]/session', () => {
 
 describe('GET /api/notebook/[id]/session', () => {
   it('probe returns the backend AND the auto-bound pool (#3171)', async () => {
-    const res = await sessionGet({ nextUrl: new URL('http://x/api/notebook/nb1/session?probe=1') } as any);
+    const res = await sessionGet({ nextUrl: new URL('http://x/api/notebook/nb1/session?probe=1') } as any, ctx);
     const j = await res.json();
     expect(j.backend).toBe('synapse');
     // The editor adopts this so a freshly created notebook opens ATTACHED.
@@ -286,8 +297,8 @@ describe('GET /api/notebook/[id]/session', () => {
 
   it('keepalives and returns state', async () => {
     (keepaliveLivySession as any).mockResolvedValue(undefined);
-    (getLivySession as any).mockResolvedValue({ id: 5, state: 'idle' });
-    const res = await sessionGet({ nextUrl: new URL('http://x/api/notebook/nb1/session?pool=p&sessionId=5') } as any);
+    (getLivySession as any).mockResolvedValue({ id: 5, name, state: 'idle' });
+    const res = await sessionGet({ nextUrl: new URL('http://x/api/notebook/nb1/session?pool=p&sessionId=5') } as any, ctx);
     const j = await res.json();
     expect(keepaliveLivySession).toHaveBeenCalledWith('p', 5);
     expect(j.state).toBe('idle');
@@ -297,7 +308,7 @@ describe('GET /api/notebook/[id]/session', () => {
 describe('DELETE /api/notebook/[id]/session', () => {
   it('kills the session', async () => {
     (killLivySession as any).mockResolvedValue(undefined);
-    const res = await sessionDelete({ nextUrl: new URL('http://x/api/notebook/nb1/session?pool=p&sessionId=5') } as any);
+    const res = await sessionDelete({ nextUrl: new URL('http://x/api/notebook/nb1/session?pool=p&sessionId=5') } as any, ctx);
     const j = await res.json();
     expect(j.ok).toBe(true);
     expect(killLivySession).toHaveBeenCalledWith('p', 5);

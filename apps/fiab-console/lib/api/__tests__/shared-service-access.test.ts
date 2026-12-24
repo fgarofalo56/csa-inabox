@@ -460,7 +460,7 @@ describe('marketplace subscriptions', () => {
     ['rename', { mod: ONE, verb: 'PATCH', params: { sid }, body: { displayName: 'x' } }],
     ['suspend', { mod: ONE, verb: 'PATCH', params: { sid }, body: { state: 'suspended' } }],
     ['delete', { mod: ONE, verb: 'DELETE', params: { sid } }],
-    ['test call', { mod: () => import('@/app/api/items/apim-api/[id]/test-call/route'), verb: 'POST', params: { id: 'orders' }, body: { subscriptionId: sid } }],
+    ['test call', { mod: () => import('@/app/api/items/apim-api/[id]/test-call/route'), verb: 'POST', params: { id: 'api1' }, body: { subscriptionId: sid } }],
   ];
 
   it('a subscriber manages only their own; a tenant admin manages all', async () => {
@@ -541,7 +541,8 @@ describe('marketplace subscriptions', () => {
     expect((await run(set('active'))).status).toBe(403);
   });
   it('a test call uses the all-access key for a tenant admin only', async () => {
-    const call: Call = { mod: () => import('@/app/api/items/apim-api/[id]/test-call/route'), verb: 'POST', params: { id: 'orders' }, body: {} };
+    const call: Call = { mod: () => import('@/app/api/items/apim-api/[id]/test-call/route'), verb: 'POST', params: { id: 'api1' }, body: {} };
+    h.exists.add('api1');
     const master = () => sent.filter((s) => s.includes('/subscriptions/master/'));
     await reaches(call);
     expect(master()).toEqual([]);
@@ -1290,7 +1291,7 @@ describe('Stream Analytics jobs', () => {
   const ASA: [string, (name: string) => Call][] = [
     ['input save', (name) => ({ mod: JOB('inputs'), verb: 'PUT', params: { name }, body: { ...hub('es-own'), sharedAccessPolicyKey: 'own-key' } })],
     ['input delete', (name) => ({ mod: JOB('inputs'), verb: 'DELETE', params: { name }, query: 'inputName=i' })],
-    ['output save', (name) => ({ mod: JOB('outputs'), verb: 'PUT', params: { name }, body: { name: 'o', datasourceType: 'Microsoft.Storage/Blob', storageAccount: 'a', container: 'c' } })],
+    ['output save', (name) => ({ mod: JOB('outputs'), verb: 'PUT', params: { name }, body: { name: 'o', datasourceType: 'Microsoft.Storage/Blob', storageAccount: 'acct1', storageAccountKey: 'own-key', container: 'c' } })],
     ['output delete', (name) => ({ mod: JOB('outputs'), verb: 'DELETE', params: { name }, query: 'outputName=o' })],
     ['query save', (name) => ({ mod: JOB('query'), verb: 'PUT', params: { name }, body: { query: 'SELECT 1' } })],
     ['query test', (name) => ({ mod: JOB('test'), verb: 'POST', params: { name }, body: { mode: 'run', query: 'SELECT 1', sampleInput: [] } })],

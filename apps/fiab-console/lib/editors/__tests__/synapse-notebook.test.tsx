@@ -80,6 +80,32 @@ describe('SynapseNotebookEditor (F15 authoring)', () => {
     expect(input!.getAttribute('accept')).toContain('.ipynb');
   });
 
+  it.each(['session', 'execute'] as const)('a refused cell shows the reason and what to do (%s)', async (step) => {
+    const refusal = { ok: false, error: 'forbidden', code: 'admin_only', reason: 'You need edit access here.', remediation: 'Save the notebook first.' };
+    const ID = '3f2a9c1e-7b4d-4e8a-9f10-1234567890ab';
+    const cells = [{ cell_type: 'code', source: ['1+1'], metadata: {}, outputs: [] }];
+    log = installFetchMock({
+      '/api/synapse/notebooks': () => ({ ok: true, notebooks: [{ name: 'nb' }] }),
+      '/api/items/synapse-spark-pool/list': () => ({ ok: true, pools: [] }),
+      '/api/synapse/environments': () => ({ ok: true, environments: [] }),
+      '/api/cosmos-items/synapse-notebook/': () => ({ id: ID, displayName: 'Sales nb', workspaceId: 'ws1' }),
+      '/api/items/synapse-notebook/': () => ({ ok: true, notebook: { name: 'nb', properties: { cells, bigDataPool: { referenceName: 'p1' } } } }),
+      '/api/synapse/notebooks/': () => ({ ok: true, notebook: { name: 'nb', properties: { cells, bigDataPool: { referenceName: 'p1' } } } }),
+      [`/api/notebook/${ID}/session`]: (_u, init) => (init?.method === 'POST' ? (step === 'session' ? refusal : { ok: true, sessionId: 1, state: 'idle' }) : { ok: true, backend: 'synapse' }),
+      [`/api/notebook/${ID}/execute`]: () => refusal,
+    });
+    render(<SynapseNotebookEditor item={makeItem('synapse-notebook', 'Synapse notebook')} id={ID} />);
+    fireEvent.click(await screen.findByText('nb', undefined, { timeout: 5000 }));
+    const runAll = await waitFor(() => {
+      const b = screen.getAllByRole('button', { name: /run all/i }).find((el) => !(el as HTMLButtonElement).disabled);
+      expect(b).toBeTruthy();
+      return b!;
+    });
+    fireEvent.click(runAll);
+    // Breaking input: show `error`, which is the one word "forbidden".
+    await screen.findByText(/You need edit access here\. Save the notebook first\./, undefined, { timeout: 8000 });
+  }, 20_000);
+
   it('#4619: an empty Create publishes the item-bound name WITH the item id, and Save and Delete send ?itemId=', async () => {
     // The write routes accept a non-admin only for a name bound to the item
     // they name. Breaks if: Create stays disabled with an empty input (no POST

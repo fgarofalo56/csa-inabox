@@ -25,8 +25,8 @@
  * Real backend, no mocks. Per .claude/rules/no-vaporware.md.
  */
 
-import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { NextResponse, type NextRequest } from 'next/server';
+import { withDlzAccess, withSession } from '@/lib/api/route-toolkit';
 import {
   showClusterCapacityPolicy,
   showCapacitySlots,
@@ -69,10 +69,7 @@ function kustoClusterArmId(): { id: string | null; missing: string[] } {
   };
 }
 
-export async function GET(_req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-
+export const GET = withSession(async (_req: NextRequest) => {
   // Honest data-plane gate: ADX cluster URI not configured at all.
   const gate = kustoConfigGate();
   if (gate) {
@@ -138,12 +135,9 @@ export async function GET(_req: NextRequest) {
     const status = e instanceof KustoError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e), body: e?.body }, { status });
   }
-}
+});
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-
+export const POST = withDlzAccess('scaling', async (req: NextRequest) => {
   const body = await req.json().catch(() => ({}));
   const patch = body?.patch;
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
@@ -190,4 +184,4 @@ export async function POST(req: NextRequest) {
     const status = e instanceof KustoError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e), body: e?.body }, { status });
   }
-}
+});

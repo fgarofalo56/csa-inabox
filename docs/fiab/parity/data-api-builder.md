@@ -108,8 +108,8 @@ Legend: built ✅ · partial ⚠️ · honest-gate ⚠️ · MISSING ❌
 | F3 | View full config (live JSON) | ✅ built | Config stage |
 | F4 | Save config to the Loom config store | ✅ built | Save → `…/[id]/config` (Cosmos) |
 | F5 | **Probe** a running DAB runtime | ✅ built / ⚠️ gate | `…/preview/probe`; honest gate names `LOOM_DAB_PREVIEW_URL` |
-| F6 | **REST tester** (entity, role, filter → live request) | ✅ built / ⚠️ gate | `…/preview/rest` (live when runtime set) |
-| F7 | **GraphQL tester** (query, role → live request) | ✅ built / ⚠️ gate | `…/preview/graphql` |
+| F6 | **REST tester** (entity, role, filter → live request) | ✅ built / ⚠️ gate | `…/preview/rest` (live when runtime set). A role other than `anonymous` needs edit access and an entity that only this item defines and that grants the role |
+| F7 | **GraphQL tester** (query, role → live request) | ✅ built / ⚠️ gate | `…/preview/graphql`. A role other than `anonymous` needs a tenant admin |
 | F8 | **Publish through APIM** (apiId, path) | ✅ built / ⚠️ gate | `…/[id]/publish` |
 | F9 | `dab validate` line-level error mapping into the editor | ⚠️ partial | validation result shown; not inline-annotated per field |
 

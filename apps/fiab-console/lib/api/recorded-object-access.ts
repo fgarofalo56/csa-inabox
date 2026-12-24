@@ -1,7 +1,11 @@
 /** Access to a shared object through the item that Loom recorded as its creator. */
+import type { NextResponse } from 'next/server';
 import type { SessionPayload } from '@/lib/auth/session';
+import { denyIfNoDlzAccess } from '@/lib/auth/dlz-gate';
+import { requireTenantAdmin } from '@/lib/auth/feature-gate';
 import { resolveItemAccessByOid } from '@/lib/auth/item-access';
-import { itemsRecording } from '@/lib/azure/created-objects';
+import { itemsRecording, NameInUseError, ObjectBusyError, recordCreatedObject, type OwnerItem } from '@/lib/azure/created-objects';
+import { withObjectClaim } from '@/lib/azure/object-claims';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 
 /** True when `session` can read (or write) one of `items`. */
@@ -16,4 +20,63 @@ export async function canUseAnItem(session: SessionPayload, items: readonly Work
 /** True when `session` can read (or write) an item that records creating `ref`. */
 export async function mayUseRecordedObject(session: SessionPayload, ref: string, mode: 'read' | 'write'): Promise<boolean> {
   return canUseAnItem(session, await itemsRecording(ref), mode);
+}
+
+/** An editor of an item that records `ref`, or the Scale role (which tenant admins hold). */
+const mayManage = async (session: SessionPayload, ref: string): Promise<boolean> =>
+  (await mayUseRecordedObject(session, ref, 'write')) || !(await denyIfNoDlzAccess(session, 'scaling'));
+
+/** A refusal, or null when `session` may change or run the object. `what` names its kind in the message. */
+export async function denyUnlessOwnOrScale(session: SessionPayload, ref: string, what: string, name: string): Promise<NextResponse | null> {
+  if (await mayManage(session, ref)) return null;
+  return requireTenantAdmin(session, {
+    reason: `Loom has no record that an item you can edit created the ${what} "${name}", so only a tenant admin or someone with the Scale role can use it here.`,
+    remediation: `Ask for edit access to the item that created the ${what}, or ask a tenant admin.`,
+  });
+}
+
+const recordIfUnowned = async (item: OwnerItem, ref: string): Promise<void> => {
+  if (!(await itemsRecording(ref)).length) await recordCreatedObject(item, ref);
+};
+
+/**
+ * Record `ref` on `item` when no item records it. For a caller who was allowed
+ * to change the object. False when another request holds the object, so nothing
+ * was recorded.
+ */
+export async function adoptUnowned(item: OwnerItem, ref: string): Promise<boolean> {
+  return !(await withObjectClaim(ref, () => recordIfUnowned(item, ref))).busy;
+}
+
+/** Databricks answers a name in use with 400 and this code, the others with 409. */
+const nameConflict = (e: unknown): boolean =>
+  (e as { status?: number })?.status === 409 || /RESOURCE_ALREADY_EXISTS|already exists/i.test(String((e as Error)?.message ?? e));
+
+/**
+ * Create the object for `item` and record it there. The Azure call would also
+ * update an existing one, so a name in use is refused unless `session` may
+ * change that object. `exists` looks the name up; when that fails, nothing is
+ * created. Two requests for one name do not overlap: the second is refused.
+ */
+export async function createForItem<T>(
+  session: SessionPayload, item: OwnerItem, ref: string, what: string, name: string,
+  exists: () => Promise<boolean>, create: () => Promise<T>,
+): Promise<T> {
+  const claimed = await withObjectClaim(ref, async () => {
+    const taken = await exists();
+    if (taken && !(await mayManage(session, ref))) throw new NameInUseError(what, name);
+    try {
+      const made = await create();
+      if (taken) await recordIfUnowned(item, ref);
+      else await recordCreatedObject(item, ref);
+      return made;
+    } catch (e) {
+      // A create in two steps can fail after the first: the object is still this item's. Not after a
+      // conflict: then someone else created it since the lookup.
+      if (!taken && !nameConflict(e) && (await exists().catch(() => false))) await recordIfUnowned(item, ref);
+      throw e;
+    }
+  });
+  if (claimed.busy) throw new ObjectBusyError(what, name);
+  return claimed.value;
 }

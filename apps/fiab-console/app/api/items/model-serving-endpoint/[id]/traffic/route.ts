@@ -5,19 +5,18 @@
  * update-config PUT (Databricks). Percentages must total 100 (validated).
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import { setServingTraffic, ServingError } from '@/lib/azure/model-serving-client';
+import { denyServingEndpoint } from '@/lib/api/serving-endpoint-access';
 import { resolveServingItem, servingItemErrorResponse } from '@/lib/azure/model-serving-item';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const { id } = await ctx.params;
+export const POST = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
+  const { id } = params;
   try {
-    await resolveServingItem(id, session.claims.oid);
+    await resolveServingItem(id, session, 'write');
   } catch (e) {
     const { status, body } = servingItemErrorResponse(e);
     return NextResponse.json(body, { status });
@@ -30,10 +29,11 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     return NextResponse.json({ ok: false, error: 'endpoint + traffic map are required' }, { status: 400 });
   }
   try {
+    const denied = await denyServingEndpoint(session, endpoint); if (denied) return denied;
     const updated = await setServingTraffic(endpoint, traffic as Record<string, number>);
     return NextResponse.json({ ok: true, endpoint: updated, message: 'Traffic split updated.' });
   } catch (e: any) {
     const status = e instanceof ServingError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status });
   }
-}
+});

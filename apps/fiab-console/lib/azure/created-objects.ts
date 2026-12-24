@@ -1,7 +1,7 @@
 /**
  * Which Loom item created an object on a service the deployment shares: event
- * hubs, queues, topics, published APIs, Stream Analytics jobs and the objects of
- * the Synapse and Databricks workspaces.
+ * hubs, queues, topics, published APIs, Stream Analytics jobs, alerts, model
+ * serving endpoints and the objects of the Synapse and Databricks workspaces.
  *
  * The record is server-owned item state: one `<kind>:<name>` entry for each
  * object the item created. An item uses the objects it created. A hub or
@@ -19,7 +19,7 @@ export type ObjectKind =
   | 'hub' | 'bus' | 'api'
   | 'synapse-pipeline' | 'synapse-dataset' | 'synapse-dataflow' | 'synapse-linkedservice' | 'synapse-trigger'
   | 'synapse-notebook' | 'synapse-runtime' | 'synapse-sqlscript' | 'synapse-kqlscript' | 'synapse-sparkjob'
-  | 'asa'
+  | 'asa' | 'alert' | 'dbx-alert' | 'aml-endpoint' | 'dbx-endpoint'
   | 'dbx-job' | 'dbx-pipeline' | 'dbx-path' | 'dbx-experiment' | 'dbx-model' | 'dbx-schema' | 'dbx-table' | 'dbx-volume';
 
 /** Names that differ only in case are different objects for these kinds. */
@@ -123,6 +123,15 @@ export class NameInUseError extends Error {
       + 'Choose another name, or ask a tenant admin.',
     );
     this.name = 'NameInUseError';
+  }
+}
+
+/** Another request is creating or recording the object at this moment. */
+export class ObjectBusyError extends NameInUseError {
+  constructor(what: string, name: string) {
+    super(what, name);
+    this.message = `Another request is creating or changing the owner of the ${what} "${name}" right now, so nothing was done. Try again shortly; it can take up to 10 minutes.`;
+    this.name = 'ObjectBusyError';
   }
 }
 

@@ -15,7 +15,6 @@ import { pageItemAccess } from '@/lib/api/page-item-access';
 import { mayUseRecordedObject } from '@/lib/api/recorded-object-access';
 import { isSharedWorkspaceHubName } from '@/lib/azure/backing-name';
 import { forgetObject, itemMayUseHub, objectRef, recordCreatedObject, type OwnerItem } from '@/lib/azure/created-objects';
-import type { AsaOutputCreateSpec } from '@/lib/azure/stream-analytics-client';
 
 /** Queues and topics share one set of names, so they are one kind. */
 export type EntityKind = 'hub' | 'bus';
@@ -90,18 +89,6 @@ export async function denyMirrorSource(session: SessionPayload, mirrorId: string
     ok: false,
     error: 'The mirrored database selected on this source was not found, or you do not have access to it. Select one you can open, or ask its owner for access.',
   }, { status: 403 });
-}
-
-/** `denyItemHub` for the event hubs a Stream Analytics job would write to with the deployment's own identity. */
-export async function denySinkHubs(
-  session: SessionPayload, item: OwnerItem, outputs: readonly AsaOutputCreateSpec[],
-): Promise<NextResponse | null> {
-  for (const o of outputs) {
-    if (o.datasourceType !== 'Microsoft.EventHub/EventHub' || o.sharedAccessPolicyKey) continue;
-    const denied = await denyItemHub(session, item, o.eventHubName ?? '', 'write', o.namespace?.split('.')[0]);
-    if (denied) return denied;
-  }
-  return null;
 }
 
 /**

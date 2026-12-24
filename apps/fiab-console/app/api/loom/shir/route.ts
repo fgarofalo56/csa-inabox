@@ -11,8 +11,8 @@
  * deployed in this environment) returns ok:false + code:'not_configured' naming
  * the env var so the UI renders a MessageBar, not a blank tile.
  */
-import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { NextResponse, type NextRequest } from 'next/server';
+import { withDlzAccess, withSession } from '@/lib/api/route-toolkit';
 import { shirVmssConfig, getVmssStatus, scaleVmss, VmssError } from '@/lib/azure/vmss-client';
 
 export const runtime = 'nodejs';
@@ -33,9 +33,7 @@ function gate() {
   );
 }
 
-export async function GET() {
-  const s = getSession();
-  if (!s) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(async (_req) => {
   const cfg = shirVmssConfig();
   if (!cfg) return gate();
   try {
@@ -58,11 +56,9 @@ export async function GET() {
       { status: status === 401 || status === 403 ? 200 : status },
     );
   }
-}
+});
 
-export async function POST(req: NextRequest) {
-  const s = getSession();
-  if (!s) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withDlzAccess('scaling', async (req: NextRequest) => {
   const cfg = shirVmssConfig();
   if (!cfg) return gate();
   const body = (await req.json().catch(() => ({}))) as { capacity?: number };
@@ -76,4 +72,4 @@ export async function POST(req: NextRequest) {
     const status = e instanceof VmssError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: status === 400 ? 400 : 502 });
   }
-}
+});

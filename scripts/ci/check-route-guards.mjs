@@ -404,6 +404,8 @@ const STRONG_OWNERSHIP_SIGNALS = [
     // workspace ACL → per-item grant under the tid boundary (lib/auth/item-access.ts),
     // so a route threading it is fully authorized (not a bare session).
     'resolveItemAccessByOid', 'resolveWorkspaceAccessByOid',
+    // Loads a model serving item through resolveItemAccessByOid, or throws.
+    'resolveServingItem\\s*\\(',
     // C22 round 2 (#3122): `tenantScopeId(session)` IS the caller's tenant —
     // `session.claims.tid || session.claims.oid` (lib/auth/session.ts), verified
     // structurally by assertGuardWrappersAreReal(). It is exactly as strong as
@@ -519,12 +521,6 @@ const GETSESSION_RE = /getSession\s*\(|with(?:Session|WorkspaceOwner|BackendGate
 // ── Allowlist: routes that legitimately need no per-resource authorization.
 // Repo-relative POSIX paths. Each MUST carry a reason.
 const ALLOWLIST = new Map([
-  // #5691 UAT Spark clean-up: cancels only Livy sessions/batches whose NAME ends in a
-  // caller-supplied 8-32 char run tag that an automated run stamped on its own requests
-  // (lib/azure/spark-run-marker.ts). The tag is a 64-bit random the run generated, a
-  // malformed tag selects nothing (400), and the automation identity is not a tenant admin,
-  // so an admin gate would break the one caller. It cannot select a person's session.
-  ['apps/fiab-console/app/api/admin/spark/uat-cleanup/route.ts', 'cancels only Livy work carrying the caller-held random run tag; a malformed/absent tag selects nothing; the automation caller is not a tenant admin'],
   // N3 Flight SQL connect payload: returns DEPLOYMENT-WIDE connection guidance
   // only — the Flight endpoint's exposure, the audited ticket-mint URL on the
   // caller's own origin, and static client snippets that reference the reader's

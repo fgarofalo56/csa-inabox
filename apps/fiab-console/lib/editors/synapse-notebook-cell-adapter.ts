@@ -108,7 +108,8 @@ export function toSharedCell(cell: EditorCell): NotebookCell {
     sharedOutput = {
       status: 'error',
       ename: out.ename,
-      evalue: out.evalue,
+      // A message from Loom (a refusal, a failed session) has only `text`.
+      evalue: out.evalue ?? (out.traceback ? undefined : out.text),
       traceback: out.traceback,
       textPlain: out.text,
     };

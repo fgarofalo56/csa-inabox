@@ -30,10 +30,7 @@
  *   https://learn.microsoft.com/rest/api/synapse/data-plane/spark-session/get-spark-statement
  */
 
-import { createHash } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
-import { isTenantAdmin } from '@/lib/auth/feature-gate';
-import type { SessionPayload } from '@/lib/auth/session';
 import { synapseConfigGate } from '@/lib/azure/synapse-artifacts-client';
 import {
   createLivySessionAsync, getLivySession, submitLivyStatement, getLivyStatement,
@@ -43,7 +40,7 @@ import {
   type SparkPoolResolution, type ResolvedSparkPool,
 } from '@/lib/azure/spark-pool-resolver';
 import { withSession } from '@/lib/api/route-toolkit';
-import { denySynapseWork } from '@/lib/api/synapse-access';
+import { denySynapseWork, mayUseSparkSession, NOT_YOUR_SPARK_SESSION, ownSparkSessionName } from '@/lib/api/synapse-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -90,14 +87,6 @@ function sessionKindFor(stmt: Kind): Kind {
   return stmt === 'sparkr' ? 'sparkr' : 'pyspark';
 }
 
-/** The start of the name of every session this route makes for the user. */
-const ownSessionName = (session: SessionPayload) =>
-  `loom-cell-${createHash('sha256').update(session.claims.oid.trim().toLowerCase()).digest('hex').slice(0, 24)}-`;
-
-/** May the user use the Livy session with this name? */
-const mayUseSession = (session: SessionPayload, livy: { name?: string } | null): boolean =>
-  isTenantAdmin(session) || !!livy?.name?.startsWith(ownSessionName(session));
-
 export const POST = withSession(async (req: NextRequest, { session }) => {
   const denied = await denySynapseWork(req, session); if (denied) return denied;
   const g = gate(); if (g) return g;
@@ -124,7 +113,7 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
     // — a session id means nothing on a different pool.
     if (Number.isFinite(existing) && existing > 0 && (!requestedPool || resolved.source === 'request')) {
       const s = await getLivySession(pool, existing).catch(() => null);
-      if (s && mayUseSession(session, s) && !['error', 'dead', 'killed', 'shutting_down', 'success'].includes(String(s.state))) {
+      if (s && mayUseSparkSession(session, s) && !['error', 'dead', 'killed', 'shutting_down', 'success'].includes(String(s.state))) {
         sessionId = existing;
       }
     }
@@ -132,7 +121,7 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
       // Proves the resolved pool ACCEPTS a Livy session: an established 404 for
       // that pool re-binds once to the next-ranked pool, then fails closed.
       const created = await createSessionOnResolvedPool(resolved, (p) =>
-        createLivySessionAsync(p, sessionKindFor(stmtKind), `${ownSessionName(session)}${Date.now()}`));
+        createLivySessionAsync(p, sessionKindFor(stmtKind), `${ownSparkSessionName(session)}${Date.now()}`));
       sessionId = created.session.id;
       pool = created.pool;
       poolNote = created.note;
@@ -174,8 +163,8 @@ export const GET = withSession(async (req: NextRequest, { session }) => {
 
   try {
     const s = await getLivySession(pool, sessionId);
-    if (!mayUseSession(session, s)) {
-      return NextResponse.json({ ok: false, code: 'not_your_session', error: 'This Spark session was started by another user. Run the cell again to start your own.' }, { status: 403 });
+    if (!mayUseSparkSession(session, s)) {
+      return NextResponse.json(NOT_YOUR_SPARK_SESSION, { status: 403 });
     }
     // No stmt → caller is polling for the session to become idle.
     if (stmtParam == null || stmtParam === '') {

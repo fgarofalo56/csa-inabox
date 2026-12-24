@@ -30,8 +30,8 @@
  * account cannot perform. They stay honestly gated (PurviewUnifiedCatalogGateError
  * → 501 + hint) per .claude/rules/no-vaporware.md — no fabricated success.
  */
-import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { NextResponse, type NextRequest } from 'next/server';
+import { withSession, withTenantAdmin } from '@/lib/api/route-toolkit';
 import {
   listCollections, listGlossaryTerms, listBusinessDomains,
   createBusinessDomain, deleteBusinessDomain,
@@ -41,6 +41,11 @@ import {
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+
+const DOMAIN_ADMIN_ONLY = {
+  reason: 'Domains belong to the whole deployment and are mirrored to Microsoft Purview, so only a tenant admin can add or delete them.',
+  remediation: 'Ask a tenant admin to do this.',
+};
 
 /**
  * Neutral INFO note (not an error): on the classic Data Map account a Loom
@@ -61,9 +66,7 @@ const CLASSIC_DOMAIN_NOTE = {
   doc: 'https://github.com/fgarofalo56/csa-inabox/blob/main/docs/fiab/purview-setup.md',
 };
 
-export async function GET() {
-  const s = getSession();
-  if (!s) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(async (_req) => {
   try {
     // Classic Data Map data plane. listBusinessDomains() returns the account's
     // collections projected as domains (purview-client maps domain ⇄ collection).
@@ -89,11 +92,9 @@ export async function GET() {
     const status = e instanceof PurviewError ? e.status : 500;
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status });
   }
-}
+});
 
-export async function POST(req: NextRequest) {
-  const s = getSession();
-  if (!s) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withTenantAdmin(async (req: NextRequest) => {
   try {
     const body = await req.json();
     if (!body?.name) return NextResponse.json({ ok: false, error: 'name is required' }, { status: 400 });
@@ -108,11 +109,9 @@ export async function POST(req: NextRequest) {
     const status = e instanceof PurviewError ? e.status : 500;
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status });
   }
-}
+}, DOMAIN_ADMIN_ONLY);
 
-export async function DELETE(req: NextRequest) {
-  const s = getSession();
-  if (!s) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const DELETE = withTenantAdmin(async (req: NextRequest) => {
   const id = req.nextUrl.searchParams.get('id');
   if (!id) return NextResponse.json({ ok: false, error: 'id query param required' }, { status: 400 });
   try {
@@ -126,4 +125,4 @@ export async function DELETE(req: NextRequest) {
     const status = e instanceof PurviewError ? e.status : 500;
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status });
   }
-}
+}, DOMAIN_ADMIN_ONLY);

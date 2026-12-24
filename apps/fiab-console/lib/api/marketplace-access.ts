@@ -120,6 +120,18 @@ export async function mayActivate(sid: string, asked: Target): Promise<boolean> 
   return true;
 }
 
+/** True when an active subscription of the user covers the API, directly or through a product. */
+export async function hasActiveSubscriptionTo(session: SessionPayload, api: string): Promise<boolean> {
+  const prefix = ownPrefix(session);
+  if (!prefix) return false;
+  for (const s of (await listSubscriptionsWithPrefix(prefix)).filter((x) => x.state === 'active')) {
+    const t = targetOf(s.scope);
+    if (same(t.api, api)) return true;
+    if (t.product && (await listProductApis(t.product)).some((a) => same(a.name, api))) return true;
+  }
+  return false;
+}
+
 /** May a subscriber give their own subscription this state, or delete it? Other changes need a tenant admin. */
 export async function subscriberMaySet(sid: string, state: 'active' | 'suspended' | 'cancelled' | 'deleted'): Promise<boolean> {
   const sub = await getSubscription(sid);

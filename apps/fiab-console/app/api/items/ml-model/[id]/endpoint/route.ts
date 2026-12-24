@@ -11,10 +11,11 @@
  *   2. PUT onlineEndpoints/{name}/deployments/blue with model=azureml:<name>:<ver>
  *
  * Body (POST): { version?: string, instanceType?: string, endpointName?: string }
+ * Changing or deleting an endpoint follows `lib/api/serving-endpoint-access`.
+ *
  *   412 { ok:false, code:'unbound' } when the item isn't bound yet.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import {
   getModel,
   listModelVersions,
@@ -27,8 +28,13 @@ import {
   FoundryError,
 } from '@/lib/azure/foundry-client';
 import {
+  amlEndpointRef, createAmlEndpointFor, deleteEndpointAndRecord, denyServingEndpoint,
+} from '@/lib/api/serving-endpoint-access';
+import { NameInUseError } from '@/lib/azure/created-objects';
+import {
   resolveModelBinding, modelBindingErrorResponse, ML_MODEL_ITEM_TYPE,
 } from '@/lib/azure/model-binding';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -38,10 +44,8 @@ function endpointNameFor(model: string): string {
   return `${base}-${Date.now().toString(36).slice(-4)}`;
 }
 
-export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const { id } = await ctx.params;
+export const GET = withSession<{ id: string }>(async (_req: NextRequest, { session, params }) => {
+  const { id } = params;
   let binding;
   try {
     binding = await resolveModelBinding(id, ML_MODEL_ITEM_TYPE, session.claims.oid);
@@ -60,12 +64,10 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string
     const status = e instanceof FoundryError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e), body: e?.body }, { status });
   }
-}
+});
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const { id } = await ctx.params;
+export const POST = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
+  const { id } = params;
   let binding;
   try {
     binding = await resolveModelBinding(id, ML_MODEL_ITEM_TYPE, session.claims.oid);
@@ -75,6 +77,10 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   }
   try {
     const body = await req.json().catch(() => ({}));
+    if (body?.endpointName && body?.deploymentName) {
+      const existing = String(body.endpointName);
+      const denied = await denyServingEndpoint(session, existing, amlEndpointRef(existing, binding.workspaceName)); if (denied) return denied;
+    }
     const model = await getModel(binding.modelName, binding.workspaceName);
     if (!model) return NextResponse.json({ ok: false, error: `model ${binding.modelName} not found` }, { status: 404 });
     const versions = await listModelVersions(binding.modelName, binding.workspaceName).catch(() => []);
@@ -91,51 +97,53 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     }
 
     const endpointName = String(body?.endpointName || endpointNameFor(binding.modelName));
-    const endpoint = await createOnlineEndpoint(endpointName, { authMode: 'Key', workspaceName: binding.workspaceName });
+    const endpoint = await createAmlEndpointFor(session, binding.item, endpointName, binding.workspaceName,
+      () => createOnlineEndpoint(endpointName, { authMode: 'Key', workspaceName: binding.workspaceName }));
     const deployment = await createOnlineDeployment(endpointName, 'blue', {
       modelId: `azureml:${binding.modelName}:${version}`, instanceType, instanceCount, workspaceName: binding.workspaceName,
     });
     return NextResponse.json({ ok: true, endpoint, deployment, message: `Real-time endpoint "${endpointName}" provisioning with ${binding.modelName}:${version}.` });
   } catch (e: any) {
+    if (e instanceof NameInUseError) return NextResponse.json({ ok: false, code: e.code, error: e.message }, { status: e.status });
     const status = e instanceof FoundryError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e), body: e?.body }, { status });
   }
-}
+});
 
 /** Blue-green traffic split: { endpointName, traffic: { blue: 80, green: 20 } }. Real ARM PUT. */
-export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const { id } = await ctx.params;
+export const PATCH = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
+  const { id } = params;
   let binding;
   try { binding = await resolveModelBinding(id, ML_MODEL_ITEM_TYPE, session.claims.oid); }
   catch (e) { const { status, body } = modelBindingErrorResponse(e); return NextResponse.json(body, { status }); }
   try {
     const body = await req.json().catch(() => ({}));
     if (!body?.endpointName || !body?.traffic) return NextResponse.json({ ok: false, error: 'endpointName + traffic required' }, { status: 400 });
-    const endpoint = await setEndpointTraffic(String(body.endpointName), body.traffic as Record<string, number>, binding.workspaceName);
+    const name = String(body.endpointName);
+    const denied = await denyServingEndpoint(session, name, amlEndpointRef(name, binding.workspaceName)); if (denied) return denied;
+    const endpoint = await setEndpointTraffic(name, body.traffic as Record<string, number>, binding.workspaceName);
     return NextResponse.json({ ok: true, endpoint, message: 'Traffic split updated.' });
   } catch (e: any) {
     const status = e instanceof FoundryError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e), body: e?.body }, { status });
   }
-}
+});
 
 /** Delete a managed online endpoint: ?endpoint=<name>. Real ARM DELETE. */
-export async function DELETE(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const { id } = await ctx.params;
+export const DELETE = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
+  const { id } = params;
   let binding;
   try { binding = await resolveModelBinding(id, ML_MODEL_ITEM_TYPE, session.claims.oid); }
   catch (e) { const { status, body } = modelBindingErrorResponse(e); return NextResponse.json(body, { status }); }
   const name = req.nextUrl.searchParams.get('endpoint');
   if (!name) return NextResponse.json({ ok: false, error: 'endpoint query param required' }, { status: 400 });
   try {
-    await deleteOnlineEndpoint(name, binding.workspaceName);
+    const ref = amlEndpointRef(name, binding.workspaceName);
+    const denied = await denyServingEndpoint(session, name, ref); if (denied) return denied;
+    await deleteEndpointAndRecord(ref, () => deleteOnlineEndpoint(name, binding.workspaceName));
     return NextResponse.json({ ok: true, message: `Endpoint "${name}" deletion started.` });
   } catch (e: any) {
     const status = e instanceof FoundryError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e), body: e?.body }, { status });
   }
-}
+});

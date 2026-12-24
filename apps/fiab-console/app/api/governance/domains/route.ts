@@ -1,6 +1,6 @@
 /**
  * GET  /api/governance/domains — list domains for the tenant
- * POST /api/governance/domains — create a domain
+ * POST /api/governance/domains — create a domain (tenant admin)
  *
  * DEFAULT:  Cosmos governance-domains + best-effort Purview classic-collection
  *           mirror. Works with NO Fabric workspace and NO Purview account.
@@ -14,10 +14,15 @@ import { getDomainsStore, DomainsBackendGateError } from '@/lib/azure/domains-cl
 import { governanceDomainsContainer } from '@/lib/azure/cosmos-client';
 import { writeDomainAudit } from '@/lib/governance/domain-audit';
 import { apiServerError } from '@/lib/api/respond';
-import { withSession } from '@/lib/api/route-toolkit';
+import { withSession, withTenantAdmin } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+
+const DOMAIN_ADMIN_ONLY = {
+  reason: 'Domains belong to the whole deployment and are mirrored to Microsoft Purview, so only a tenant admin can add or delete them.',
+  remediation: 'Ask a tenant admin to do this.',
+};
 
 /**
  * Deploy-readiness (#229): copy the GLOBAL default domain taxonomy (seeded at
@@ -89,7 +94,7 @@ export const GET = withSession(async (_req, { session: s }) => {
   }
 });
 
-export const POST = withSession(async (req: NextRequest, { session: s }) => {
+export const POST = withTenantAdmin(async (req: NextRequest, { session: s }) => {
   const tenantId = s.claims.oid;
   const who = s.claims.upn || tenantId;
   const body = await req.json().catch(() => ({}));
@@ -136,4 +141,4 @@ export const POST = withSession(async (req: NextRequest, { session: s }) => {
       return NextResponse.json({ ok: false, error: e.message, gate: e.backend }, { status: 501 });
     return apiServerError(e);
   }
-});
+}, DOMAIN_ADMIN_ONLY);

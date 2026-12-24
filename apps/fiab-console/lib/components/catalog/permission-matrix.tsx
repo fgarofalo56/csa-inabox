@@ -137,7 +137,7 @@ export function PermissionMatrix() {
         ts: new Date().toISOString(),
         ok: !!j.ok,
         action: `${action === 'POST' ? 'GRANT' : 'REVOKE'} ${role} on ${source === 'unity-catalog' ? `${secType} ${securable}` : `workspace ${workspaceId}`} to ${principal}`,
-        detail: j.ok ? `mode=${j.mode}${j.role ? ` role=${j.role}` : ''}` : j.error,
+        detail: j.ok ? `mode=${j.mode}${j.role ? ` role=${j.role}` : ''}` : j.reason || j.error,
       }, ...prev].slice(0, 50));
     } catch (e: any) {
       setLog((prev) => [{

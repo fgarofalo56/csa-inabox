@@ -1838,6 +1838,18 @@ export async function listScheduledQueryRules(): Promise<ScheduledQueryRule[]> {
   return (await listScheduledQueryRulesPaged()).rules;
 }
 
+/** True when the alert resource group has a rule of this name. Any answer but found or 404 throws. */
+export async function scheduledQueryRuleExists(name: string): Promise<boolean> {
+  const subscriptionId = process.env.LOOM_SUBSCRIPTION_ID || '';
+  if (!subscriptionId) throw new MonitorNotConfiguredError(['LOOM_SUBSCRIPTION_ID']);
+  return armGet(
+    `/subscriptions/${subscriptionId}/resourceGroups/${alertResourceGroup()}/providers/Microsoft.Insights/scheduledQueryRules/${encodeURIComponent(name)}?api-version=${SCHEDULED_QUERY_RULES_API}`,
+  ).then(() => true, (e) => {
+    if (e instanceof MonitorError && e.status === 404) return false;
+    throw e;
+  });
+}
+
 /**
  * Delete a scheduled query alert rule by name from the alert resource group.
  *   DELETE .../scheduledQueryRules/{name}?api-version=2023-12-01

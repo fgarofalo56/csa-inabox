@@ -14,6 +14,7 @@
  */
 import { NextResponse } from 'next/server';
 import { withSession } from '@/lib/api/route-toolkit';
+import { denyComputeInstance } from '@/lib/api/compute-instance-access';
 import { updateCiIdleShutdown, amlIsConfigured, AmlNotConfiguredError, AmlError } from '@/lib/azure/aml-client';
 import { computeRoleGate } from '@/lib/azure/foundry-compute-gate';
 
@@ -23,7 +24,7 @@ export const dynamic = 'force-dynamic';
 /** ISO-8601 idle-TTL durations the UI offers (dropdown only — no freeform). */
 const ALLOWED_TTL = new Set(['PT15M', 'PT30M', 'PT1H', 'PT2H', 'PT3H', 'PT4H']);
 
-export const POST = withSession<{ name: string }>(async (req, { params }) => {
+export const POST = withSession<{ name: string }>(async (req, { session, params }) => {
   const name = decodeURIComponent(params.name);
   if (!name) return NextResponse.json({ ok: false, error: 'compute instance name required' }, { status: 400 });
 
@@ -42,6 +43,7 @@ export const POST = withSession<{ name: string }>(async (req, { params }) => {
   }
 
   try {
+    const denied = await denyComputeInstance(session, name); if (denied) return denied;
     await updateCiIdleShutdown(name, idleTtl);
     return NextResponse.json({ ok: true, name, idleTimeBeforeShutdown: idleTtl });
   } catch (e: any) {

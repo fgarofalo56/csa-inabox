@@ -22,8 +22,12 @@
  * the ownership check, and `/new` gets an honest gate rather than the red 404
  * that would otherwise land four clicks from a create page.
  *
- * WHAT IT DOES NOT PROVE, because it is not true: that `catalog`,
- * `warehouseId` or `alertId` is BOUND to the item. None has an item binding in
+ * Which alerts an item may change is covered by
+ * `lib/api/__tests__/item-scope-rules.test.ts`; here the record of created
+ * objects says the item made alert `a-1`.
+ *
+ * WHAT IT DOES NOT PROVE, because it is not true: that `catalog` or
+ * `warehouseId` is BOUND to the item. Neither has an item binding in
  * this tree. Layer 1 is a FLOOR on these routes, not a bound, and the residual
  * is ASSERTED at the bottom of this file rather than left to be inferred from a
  * green suite — the same shape `ghsa-shared-backend-dispatchers.test.ts` uses
@@ -133,6 +137,16 @@ const synapse = vi.hoisted(() => ({
 vi.mock('@/lib/azure/synapse-sql-client', () => synapse);
 vi.mock('@/lib/azure/synapse-artifacts-client', () => ({ synapseConfigGate: vi.fn(() => null) }));
 vi.mock('@/lib/azure/synapse-pool-arm', () => ({ getPoolState: vi.fn(async () => ({ state: 'Online', sku: 'DW100c' })) }));
+
+const alertRule = vi.hoisted(() => ({
+  denyUnlessOwnOrScale: vi.fn(async (_s: unknown, _ref: unknown, _what: string, name: string) => (
+    name === 'a-1' ? null : Response.json({ ok: false, error: 'forbidden' }, { status: 403 }))),
+}));
+vi.mock('@/lib/api/recorded-object-access', async (orig) => ({ ...(await orig<object>()), ...alertRule }));
+vi.mock('@/lib/azure/object-claims', () => ({ withObjectClaim: async (_ref: string, work: () => Promise<unknown>) => ({ busy: false, value: await work() }) }));
+vi.mock('@/lib/azure/created-objects', async (orig) => ({
+  ...(await orig<object>()), itemsRecording: async () => [], recordCreatedObject: async () => undefined, forgetObject: async () => undefined,
+}));
 
 import { GET as secGET, POST as secPOST } from '../security/route';
 import {
@@ -617,6 +631,11 @@ describe('a legitimate owner still succeeds', () => {
     expect((await alertsPATCH(req({ name: 'x' }, { alertId: 'a-1' }), ctx(DBX))).status).toBe(200);
     expect((await alertsDELETE(req({}, { alertId: 'a-1' }), ctx(DBX))).status).toBe(200);
     expect(dbx.trashDbxAlert).toHaveBeenCalledWith('a-1');
+
+    vi.clearAllMocks();
+    expect((await alertsPATCH(req({ name: 'x' }, { alertId: 'a-2' }), ctx(DBX))).status).toBe(403);
+    expect((await alertsDELETE(req({}, { alertId: 'a-2' }), ctx(DBX))).status).toBe(403);
+    noBackendRan();
   });
 
   it('monitoring returns the real Databricks timeline for an owner', async () => {
@@ -641,8 +660,8 @@ describe('a legitimate owner still succeeds', () => {
 describe('RESIDUAL: the backend coordinates are NOT bound to the item', () => {
   /**
    * Made visible on purpose, exactly as `ghsa-shared-backend-dispatchers.test.ts`
-   * does for the round-3 routes. If a later change binds `catalog`,
-   * `warehouseId` or `alertId` to the item, THESE are the tests that must fail,
+   * does for the round-3 routes. If a later change binds `catalog` or
+   * `warehouseId` to the item, THESE are the tests that must fail,
    * and their replacements are the receipt. A green suite that silently stopped
    * covering the gap is the failure mode this advisory is about.
    */
@@ -662,10 +681,5 @@ describe('RESIDUAL: the backend coordinates are NOT bound to the item', () => {
     expect(dbx.listQueryHistory).toHaveBeenCalledWith({
       warehouseId: 'someone-elses-warehouse', maxResults: 50,
     });
-  });
-
-  it('an authorized owner can still delete an alert this item never created', async () => {
-    await alertsDELETE(req({}, { alertId: 'someone-elses-alert' }), ctx(DBX));
-    expect(dbx.trashDbxAlert).toHaveBeenCalledWith('someone-elses-alert');
   });
 });

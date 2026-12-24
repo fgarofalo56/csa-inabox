@@ -11,12 +11,13 @@
  */
 import { NextResponse } from 'next/server';
 import { withSession } from '@/lib/api/route-toolkit';
+import { denyComputeInstance } from '@/lib/api/compute-instance-access';
 import { startCI, getCI, amlIsConfigured, AmlNotConfiguredError, AmlError } from '@/lib/azure/aml-client';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export const POST = withSession<{ name: string }>(async (_req, { params }) => {
+export const POST = withSession<{ name: string }>(async (_req, { session, params }) => {
   const name = decodeURIComponent(params.name);
   if (!name) return NextResponse.json({ ok: false, error: 'compute instance name required' }, { status: 400 });
 
@@ -26,6 +27,7 @@ export const POST = withSession<{ name: string }>(async (_req, { params }) => {
   }
 
   try {
+    const denied = await denyComputeInstance(session, name); if (denied) return denied;
     await startCI(name);
     // Best-effort state probe — the start is async (202), so this typically
     // reports 'Starting'. The editor polls /compute-instances afterwards.
