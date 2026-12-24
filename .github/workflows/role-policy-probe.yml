@@ -4,7 +4,8 @@ name: role-policy-probe
 # non-admin is refused by the Cosmos navigator, AI Search, vector store and graph
 # query handlers (PostgreSQL handlers are asked too and report UNMEASURED when a
 # lookup answers first), the handlers that act on a named Azure resource, storage
-# path or Kusto cluster apply their access rules, and a write naming the Loom
+# path or Kusto cluster, or on a shared Event Hubs, Service Bus, API Management or
+# Synapse object, apply their access rules, and a write naming the Loom
 # database is refused. Handlers that cannot be asked safely are listed as UNMEASURED. Script and rules:
 # scripts/ci/role-policy-probe.mjs (exit 0 pass, 1 defect, 2 unmeasured).
 #
@@ -21,7 +22,7 @@ on:
         required: true
         options: [Commercial, GCC-High]
       expected_sha:
-        description: 'Optional: full 40-hex commit the console runs. The probe runs from that commit.'
+        description: 'Optional: full 40-hex commit the console runs. The probe runs from that commit, so it must contain the probe.'
         type: string
         default: ''
 
@@ -57,13 +58,14 @@ jobs:
         if: inputs.expected_sha != ''
         run: git merge-base --is-ancestor HEAD origin/main
 
-      # The rows expect the rules of 95cdb32c7 (which contains 52599953b and
-      # 7120467e6), and an older probe would skip route families.
+      # The rows expect the rules of 079f8d86f (which contains 95cdb32c7, 52599953b
+      # and 7120467e6), and an older probe would skip route families. The probe runs
+      # from the commit the console runs, so that version must contain it.
       - name: Refuse a commit without the current rules and route families
         if: inputs.expected_sha != ''
         run: |
-          if ! git merge-base --is-ancestor 95cdb32c7 HEAD || ! grep -q '^export const RESOURCE_ROUTES' scripts/ci/role-policy-probe.mjs; then
-            echo "::error::expected_sha is refused: it must contain 95cdb32c7 (access rules for Azure resources, storage paths and Kusto clusters) and a probe with the resource routes; nothing was probed."
+          if ! git merge-base --is-ancestor 079f8d86f HEAD || ! grep -q '^export const SHARED_ROUTES' scripts/ci/role-policy-probe.mjs; then
+            echo "::error::expected_sha is refused: the version the console runs must itself contain this probe (scripts/ci/role-policy-probe.mjs with SHARED_ROUTES) and the access rules of 079f8d86f. Deploy a commit of main that has both, then run again with that commit; nothing was probed."
             exit 1
           fi
 
@@ -162,13 +164,14 @@ jobs:
         if: inputs.expected_sha != ''
         run: git merge-base --is-ancestor HEAD origin/main
 
-      # The rows expect the rules of 95cdb32c7 (which contains 52599953b and
-      # 7120467e6), and an older probe would skip route families.
+      # The rows expect the rules of 079f8d86f (which contains 95cdb32c7, 52599953b
+      # and 7120467e6), and an older probe would skip route families. The probe runs
+      # from the commit the console runs, so that version must contain it.
       - name: Refuse a commit without the current rules and route families
         if: inputs.expected_sha != ''
         run: |
-          if ! git merge-base --is-ancestor 95cdb32c7 HEAD || ! grep -q '^export const RESOURCE_ROUTES' scripts/ci/role-policy-probe.mjs; then
-            echo "::error::expected_sha is refused: it must contain 95cdb32c7 (access rules for Azure resources, storage paths and Kusto clusters) and a probe with the resource routes; nothing was probed."
+          if ! git merge-base --is-ancestor 079f8d86f HEAD || ! grep -q '^export const SHARED_ROUTES' scripts/ci/role-policy-probe.mjs; then
+            echo "::error::expected_sha is refused: the version the console runs must itself contain this probe (scripts/ci/role-policy-probe.mjs with SHARED_ROUTES) and the access rules of 079f8d86f. Deploy a commit of main that has both, then run again with that commit; nothing was probed."
             exit 1
           fi
 

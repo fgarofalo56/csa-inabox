@@ -12,7 +12,8 @@ import { fileURLToPath } from 'node:url';
 import { decodeLoomSessionCookie } from '../../../apps/fiab-console/e2e/auth/mint-cookie.mjs';
 import {
   ACCESS_REQUESTS, ACCESS_UNMEASURED, DOMAIN_REQUESTS, FAMILY_CONTROLS, PG_REQUESTS, PG_ROOTS, PG_ROUTES, PG_UNMEASURED,
-  PROBE_REQUESTS, RESOURCE_REQUESTS, RESOURCE_ROUTES, RESOURCE_UNMEASURED, accessBody, accessPath, adminWriteRequest, listAccessHandlers, listHandlers, mintSessions, navigatorSharesLoomAccount, runProbe, sourceCommit, summaryTable,
+  PROBE_REQUESTS, RESOURCE_REQUESTS, RESOURCE_ROUTES, RESOURCE_UNMEASURED, SHARED_REQUESTS, SHARED_ROUTES, SHARED_UNMEASURED,
+  accessBody, accessPath, adminWriteRequest, listAccessHandlers, listHandlers, mintSessions, navigatorSharesLoomAccount, runProbe, sourceCommit, summaryTable,
 } from '../role-policy-probe.mjs';
 
 const SHA = 'a1b2c3d4e5f6a7b8c9d0a1b2c3d4e5f6a7b8c9d0';
@@ -26,15 +27,15 @@ const sessions = { nonAdmin: 'user-cookie', admin: 'admin-cookie', domainAdmin: 
 const itemGated = (pathname, method) => method === 'GET' && /^\/api\/items\/ai-search-index\/[^/]+$/.test(pathname);
 
 const rowKey = (q) => `${q.method} ${accessPath(q, 'X').split('?')[0]}`;
-const lookups = [...PG_REQUESTS, ...RESOURCE_REQUESTS].filter((q) => q.refusal === 'lookup');
+const lookups = [...PG_REQUESTS, ...RESOURCE_REQUESTS, ...SHARED_REQUESTS].filter((q) => q.refusal === 'lookup');
 const lookupRows = new Set(lookups.map(rowKey));
 /** The answer of each resource rule that is not `admin_only` or a lookup. */
-const resourceAnswers = new Map(RESOURCE_REQUESTS.filter((q) => q.refusal && q.refusal !== 'lookup').map((q) => [
+const resourceAnswers = new Map([...RESOURCE_REQUESTS, ...SHARED_REQUESTS].filter((q) => q.refusal && q.refusal !== 'lookup').map((q) => [
   rowKey(q),
   q.refusal === 'forbidden' ? [403, { ok: false, error: 'forbidden' }]
     : [q.refusal.status, { ok: false, code: q.refusal.code, error: q.refusal.error ?? 'refused' }],
 ]));
-const shape = (method, pathname) => `${method} ${pathname.replace(/role-policy-probe-[0-9a-f]{8}/g, 'X')}`;
+const shape = (method, pathname) => `${method} ${pathname.replace(/role[-_]policy[-_]probe[-_][0-9a-f]{8}/g, 'X')}`;
 
 const RESTRICTED = { restricted: 'tenant admins only' };
 
@@ -47,7 +48,7 @@ function fakeConsole(override = () => undefined, log = []) {
     const who = cookie.endsWith('=admin-cookie') ? 'admin'
       : cookie.endsWith('=domain-cookie') ? 'domain' : cookie ? 'user' : 'anon';
     const body = init.body ? JSON.parse(init.body) : undefined;
-    log.push({ pathname, method, who, body });
+    log.push({ pathname, method, who, body, item: init.headers?.['x-loom-item'] });
     const answer = override({ pathname, method, who, body }) ?? (() => {
       if (pathname === '/build-marker.txt') return [200, `loom-build-marker sha=${SHA} stamp=x`];
       if (pathname === '/api/me') return [200, { authenticated: who !== 'anon', isTenantAdmin: who === 'admin' }];
@@ -245,7 +246,7 @@ test('every handler under the access roots has a request or a declared gap', () 
   assert.deepEqual(
     listAccessHandlers().map(access).sort(),
     [...ACCESS_REQUESTS, ...ACCESS_UNMEASURED, ...PG_REQUESTS, ...PG_UNMEASURED,
-      ...RESOURCE_REQUESTS, ...RESOURCE_UNMEASURED].map(access).sort(),
+      ...RESOURCE_REQUESTS, ...RESOURCE_UNMEASURED, ...SHARED_REQUESTS, ...SHARED_UNMEASURED].map(access).sort(),
   );
   assert.equal(ACCESS_REQUESTS.length, 46);
   assert.equal(ACCESS_UNMEASURED.length, 16);
@@ -268,12 +269,13 @@ test('every access request is sent as the non-admin with random names; no gap is
   const sent = log.filter((c) => c.who === 'user' && c.pathname !== '/api/me' && !c.pathname.startsWith('/api/cosmos/'));
   assert.deepEqual(
     sent.map((c) => shape(c.method, c.pathname)).sort(),
-    [...ACCESS_REQUESTS, ...PG_REQUESTS, ...RESOURCE_REQUESTS].map(rowKey).sort(),
+    [...ACCESS_REQUESTS, ...PG_REQUESTS, ...RESOURCE_REQUESTS, ...SHARED_REQUESTS].map(rowKey).sort(),
   );
   // Declared gaps stay visible in the table without failing the run.
-  const declared = ACCESS_UNMEASURED.length + 1 + lookups.length + PG_UNMEASURED.length + RESOURCE_UNMEASURED.length;
+  const declared = ACCESS_UNMEASURED.length + 1 + lookups.length + PG_UNMEASURED.length
+    + RESOURCE_UNMEASURED.length + SHARED_UNMEASURED.length;
   assert.equal(result.rows.filter((r) => r.declared).length, declared);
-  assert.equal(declared, 174);
+  assert.equal(declared, 289);
   assert.ok(summaryTable(result).includes(`${declared} unmeasured (${declared} of them declared gaps)`));
   assert.equal(accessPath({ route: 'ai-search/indexes', query: { service: 'PROBE' } }, 'n1'), '/api/ai-search/indexes?service=n1');
 });
@@ -450,10 +452,10 @@ test('the resource lists are the handlers of the named routes', () => {
   const under = listAccessHandlers().filter((h) => RESOURCE_ROUTES.includes(h.route));
   // Red when a route is dropped from the list, or a handler has no request and no gap.
   assert.deepEqual(under.map(access).sort(), [...RESOURCE_REQUESTS, ...RESOURCE_UNMEASURED].map(access).sort());
-  assert.equal(RESOURCE_ROUTES.length, 102);
-  assert.equal(new Set(RESOURCE_ROUTES).size, 102);
+  assert.equal(RESOURCE_ROUTES.length, 101);
+  assert.equal(new Set(RESOURCE_ROUTES).size, 101);
   assert.equal(RESOURCE_REQUESTS.length, 155);
-  assert.equal(RESOURCE_UNMEASURED.length, 29);
+  assert.equal(RESOURCE_UNMEASURED.length, 28);
   for (const g of RESOURCE_UNMEASURED) assert.ok(g.reason, access(g));
 });
 
@@ -519,6 +521,86 @@ test('a resource handler with the plain role rules is judged like the others', a
   }
 });
 
+// ── Shared messaging, gateway and Synapse objects ──────────────────────────
+
+test('the shared-service lists are the handlers of the named routes', () => {
+  const under = listAccessHandlers().filter((h) => SHARED_ROUTES.includes(h.route));
+  // Red when a route is dropped from the list, or a handler has no request and no gap.
+  assert.deepEqual(under.map(access).sort(), [...SHARED_REQUESTS, ...SHARED_UNMEASURED].map(access).sort());
+  assert.equal(SHARED_ROUTES.length, 78);
+  assert.equal(new Set(SHARED_ROUTES).size, 78);
+  assert.equal(SHARED_REQUESTS.length, 72);
+  assert.equal(SHARED_UNMEASURED.length, 83);
+  for (const g of SHARED_UNMEASURED) assert.ok(g.reason, access(g));
+});
+
+test('every route that imports a shared-service access rule is listed', () => {
+  const rule = new RegExp("from '@/lib/(api/(apim-access|messaging-entity-access|synapse-access|marketplace-access|deployment-scope"
+    + "|page-item-access|recorded-object-access)|scheduler/schedule-access|azure/created-objects)'");
+  const importers = readdirSync(API, { recursive: true, withFileTypes: true })
+    .filter((e) => e.isFile() && e.name === 'route.ts')
+    .filter((e) => rule.test(readFileSync(join(e.parentPath, e.name), 'utf8')))
+    .map((e) => relative(API, e.parentPath).split(sep).join('/'));
+  // Red when a new route imports one of these rules and no list has it.
+  const listed = new Set(listAccessHandlers().map((h) => h.route));
+  assert.ok(importers.length >= 70, `only ${importers.length} importers found`);
+  assert.deepEqual(importers.filter((r) => !listed.has(r)), []);
+});
+
+test('a new method on a shared-service route is a defect', async () => {
+  const added = { route: 'apim/backends', method: 'PATCH' };
+  const result = await run(undefined, { accessHandlers: [...listAccessHandlers(), added] });
+  assert.equal(result.exitCode, 1);
+  assert.deepEqual(verdicts(result, 'DEFECT'), ['non-admin PATCH /api/apim/backends']);
+});
+
+test('the open item goes in x-loom-item with a random id, only where the rule reads it', async () => {
+  const log = [];
+  await runProbe({ baseUrl: BASE, sessions, env: ENV, sourceSha: SHA, fetchImpl: fakeConsole(undefined, log) });
+  const named = log.filter((c) => c.item);
+  // Red when the header is dropped, sent on another request, or carries a fixed id.
+  assert.deepEqual(named.map((c) => `${shape(c.method, c.pathname)} ${c.item.split('/')[0]}`), [
+    'POST /api/synapse/linkedservices/test linked-service',
+    'POST /api/synapse/notebooks/X/run-cell notebook',
+    'POST /api/items/synapse-spark-pool/X/submit synapse-spark-pool',
+  ]);
+  for (const c of named) assert.match(c.item, /^[a-z-]+\/role-policy-probe-[0-9a-f]{8}$/);
+  assert.equal(new Set(named.map((c) => c.item.split('/')[1])).size, 3);
+});
+
+test('a Synapse object is named without a dash, which its handlers answer 400 to', () => {
+  const q = SHARED_REQUESTS.find((x) => x.route === 'synapse/sparkjobdefinitions/[name]/run');
+  assert.equal(accessPath(q, 'a-b-1'), '/api/synapse/sparkjobdefinitions/a_b_1/run');
+  const keys = SHARED_REQUESTS.find((x) => x.route === 'synapse/integration-runtimes');
+  assert.deepEqual(accessBody(keys, 'a-b-1'), { name: 'a_b_1', action: 'authKeys' });
+});
+
+test('a missing setting is unmeasured where it can answer before the rule, and any other answer is a defect', async () => {
+  const verdictOf = async (q, status, body) => {
+    const result = await run(({ pathname, method, who }) =>
+      (who === 'user' && shape(method, pathname) === rowKey(q) ? [status, body] : undefined));
+    const row = result.rows.find((r) => r.as === 'non-admin' && r.method === q.method && r.route === `/api/${q.route}`);
+    return [row.verdict, row.declared];
+  };
+  const early = SHARED_REQUESTS.filter((q) => q.gated);
+  assert.equal(early.length, 16);
+  for (const q of early) {
+    for (const [status, body, want] of [
+      [503, { ok: false, code: 'not_configured' }, 'UNMEASURED'],
+      [503, { ok: false, gated: true }, 'UNMEASURED'],
+      [200, { ok: false, gate: { missing: 'LOOM_X' } }, 'UNMEASURED'],
+      // What a request that got past the rule would answer, paused resource or not.
+      [200, { ok: true }, 'DEFECT'],
+      [400, { ok: false }, 'DEFECT'],
+      [502, { ok: false, error: 'other' }, 'DEFECT'],
+      [503, { ok: false, error: 'other' }, 'DEFECT'],
+    ]) assert.deepEqual(await verdictOf(q, status, body), [want, false], `${access(q)} ${status} ${JSON.stringify(body)}`);
+  }
+  // Where the role rule runs first, nothing may answer before it.
+  const first = SHARED_REQUESTS.find((q) => q.route === 'apim/backends' && q.method === 'POST');
+  assert.deepEqual(await verdictOf(first, 503, { ok: false, code: 'not_configured' }), ['DEFECT', false]);
+});
+
 // ── admin controls ─────────────────────────────────────────────────────────
 
 const controls = [
@@ -527,7 +609,7 @@ const controls = [
 ];
 
 test('an admin control passes only on 2xx or the status it is written for', async () => {
-  assert.deepEqual(controls.map((c) => c[2]), [[], [404], [404], [], [400], ...Array(9).fill([400]), [404]]);
+  assert.deepEqual(controls.map((c) => c[2]), [[], [404], [404], [], [400], ...Array(16).fill([400]), [404]]);
   for (const [label, path, accepted] of controls) {
     for (const status of [200, 400, 404, 409, 429, 500, 502, 503]) {
       const result = await run(({ pathname, method, who }) =>
@@ -558,7 +640,7 @@ test('expected_sha without the current rules or route families stops both jobs',
   )].map((m) => m[1].replace(/^ {10}/gm, ''));
   assert.equal(steps.length, 2);
   assert.equal(steps[0], steps[1]);
-  assert.match(steps[0], /merge-base --is-ancestor 95cdb32c7 HEAD/);
+  assert.match(steps[0], /merge-base --is-ancestor 079f8d86f HEAD/);
 
   const root = mkdtempSync(join(tmpdir(), 'role-probe-step-'));
   try {
@@ -566,14 +648,14 @@ test('expected_sha without the current rules or route families stops both jobs',
       '-c', 'core.hooksPath=', '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8' }).trim();
     mkdirSync(join(root, 'scripts/ci'), { recursive: true });
     const probe = join(root, 'scripts/ci/role-policy-probe.mjs');
-    writeFileSync(probe, "export const RESOURCE_ROUTES = ['adf/cdc'];\n");
+    writeFileSync(probe, "export const SHARED_ROUTES = ['apim/apis'];\n");
     git('init', '-q');
     git('add', '.');
     git('commit', '-qm', 'x');
     const base = git('rev-parse', 'HEAD');
     const runStep = (commit) => {
       try {
-        execFileSync('bash', ['-c', steps[0].replace('95cdb32c7', commit)], { cwd: root, encoding: 'utf8', stdio: 'pipe' });
+        execFileSync('bash', ['-c', steps[0].replace('079f8d86f', commit)], { cwd: root, encoding: 'utf8', stdio: 'pipe' });
         return { code: 0, out: '' };
       } catch (e) {
         return { code: e.status, out: e.stdout };
@@ -582,8 +664,9 @@ test('expected_sha without the current rules or route families stops both jobs',
     assert.equal(runStep(base).code, 0);
     const absent = runStep('f'.repeat(40));
     assert.equal(absent.code, 1);
-    assert.match(absent.out, /::error::expected_sha is refused: .*nothing was probed/);
-    writeFileSync(probe, "export const PG_ROOTS = ['items/lakebase-postgres'];\n");
+    // Red when the text stops saying which side has to change: the version the console runs.
+    assert.match(absent.out, /::error::expected_sha is refused: the version the console runs must itself contain this probe .*nothing was probed/);
+    writeFileSync(probe, "export const RESOURCE_ROUTES = ['adf/cdc'];\n");
     assert.equal(runStep(base).code, 1);
   } finally {
     rmSync(root, { recursive: true, force: true });
