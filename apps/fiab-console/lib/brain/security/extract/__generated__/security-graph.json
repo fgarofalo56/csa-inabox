@@ -14359,7 +14359,7 @@
             "returnsVerdictUnion": true,
             "pathsToPrivilegedSink": 0,
             "pathsConsumingAsRefusal": 0,
-            "consumption": "ignored",
+            "consumption": "returned",
             "allowlisted": true,
             "allowlistPremiseTested": false,
             "sinkPrivileged": false,
