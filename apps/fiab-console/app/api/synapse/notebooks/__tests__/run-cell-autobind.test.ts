@@ -27,14 +27,16 @@ import {
 } from '@/lib/azure/synapse-dev-client';
 import { resetSparkPoolListCache } from '@/lib/azure/spark-pool-resolver';
 
-const postReq = (body: any) => ({ json: async () => body }) as any;
+const postReq = (body: any) => ({ nextUrl: new URL('http://x/api/synapse/notebooks/nb/run-cell'), json: async () => body }) as any;
 const getReq = (qs: string) => ({ nextUrl: new URL(`http://x/api/synapse/notebooks/nb/run-cell?${qs}`) }) as any;
 const armPool = (name: string) => ({ name, id: `/x/bigDataPools/${name}`, properties: { provisioningState: 'Succeeded' } });
 
 beforeEach(() => {
   vi.resetAllMocks();
   resetSparkPoolListCache();
-  (getSession as any).mockReturnValue({ userId: 'u1' });
+  // A tenant admin: these cases are about the pool, not the role.
+  vi.stubEnv('LOOM_TENANT_ADMIN_OID', 'admin-oid');
+  (getSession as any).mockReturnValue({ claims: { oid: 'admin-oid' } });
   process.env.LOOM_SYNAPSE_WORKSPACE = 'syn-test';
   delete process.env.LOOM_SYNAPSE_SPARK_POOL;
   delete process.env.LOOM_SPARK_POOL;

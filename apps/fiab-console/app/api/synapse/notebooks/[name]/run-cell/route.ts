@@ -37,6 +37,7 @@ import {
   type SparkPoolResolution, type ResolvedSparkPool,
 } from '@/lib/azure/spark-pool-resolver';
 import { withSession } from '@/lib/api/route-toolkit';
+import { denySynapseWork } from '@/lib/api/synapse-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -84,6 +85,7 @@ function sessionKindFor(stmt: Kind): Kind {
 }
 
 export const POST = withSession(async (req: NextRequest, { session }) => {
+  const denied = await denySynapseWork(req, session); if (denied) return denied;
   const g = gate(); if (g) return g;
 
   const body = await req.json().catch(() => ({}));

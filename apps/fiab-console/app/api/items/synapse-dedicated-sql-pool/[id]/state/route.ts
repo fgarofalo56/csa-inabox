@@ -6,6 +6,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth/session';
+import { withDlzAccess } from '@/lib/api/route-toolkit';
 import { getPoolState, pausePool } from '@/lib/azure/synapse-pool-arm';
 
 export const runtime = 'nodejs';
@@ -22,9 +23,7 @@ export async function GET() {
   }
 }
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ error: 'unauthenticated' }, { status: 401 });
+export const POST = withDlzAccess('scaling', async (req: NextRequest) => {
   const body = await req.json().catch(() => ({}));
   if (body?.action !== 'pause') return NextResponse.json({ error: 'unsupported action' }, { status: 400 });
   try {
@@ -33,4 +32,4 @@ export async function POST(req: NextRequest) {
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
-}
+});

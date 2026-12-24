@@ -26,6 +26,7 @@ const deleteServingEndpoint = vi.fn(async (..._a: any[]) => undefined);
 const deleteIndex = vi.fn(async (..._a: any[]) => undefined);
 const synapseDeleteNotebook = vi.fn(async (..._a: any[]) => undefined);
 
+vi.mock('@/lib/azure/cosmos-client', () => ({ itemsContainer: async () => ({ items: { query: () => ({ fetchAll: async () => ({ resources: [] }) }) } }) }));
 vi.mock('@/lib/azure/adls-client', () => ({ deletePath: (...a: any[]) => deletePath(...a) }));
 vi.mock('@/lib/azure/synapse-dev-client', () => ({
   deleteDedicatedSqlPool: vi.fn(),
@@ -110,7 +111,7 @@ describe('user-editable top-level state is never a delete target', () => {
   it('eventstream transportHub: NEGATIVE edited hub ignored / POSITIVE recorded hub deleted', async () => {
     await cascade(mk('eventstream', { transportHub: 'other-ws-hub' }));
     expect(deleteEventHub).not.toHaveBeenCalled();
-    await cascade(mk('eventstream', { transportHub: 'other-ws-hub', ...prov({ eventHub: 'mine' }) }));
+    await cascade(mk('eventstream', { transportHub: 'other-ws-hub', sharedObjectsCreated: ['hub:mine'], ...prov({ eventHub: 'mine' }) }));
     expect(deleteEventHub).toHaveBeenCalledTimes(1);
     expect(deleteEventHub).toHaveBeenCalledWith('mine');
   });
@@ -141,12 +142,12 @@ describe('user-editable top-level state is never a delete target', () => {
       mk('data-pipeline', { pipelineName: 'victim' }));
     expect(synapseDeletePipeline).not.toHaveBeenCalled();
     expect(adfDeletePipeline).not.toHaveBeenCalled();
-    await cascade(mk('synapse-pipeline', { pipelineName: 'victim', ...prov({ pipelineName: 'mine' }) }));
+    await cascade(mk('synapse-pipeline', { pipelineName: 'victim', ...prov({ backend: 'synapse', pipelineName: 'mine' }) }));
     expect(synapseDeletePipeline).toHaveBeenCalledTimes(1);
     expect(synapseDeletePipeline).toHaveBeenCalledWith('mine');
   });
-  it('data-pipeline routing ignores user-editable state.backend (receipt records none: synapse default)', async () => {
-    await cascade(mk('data-pipeline', { backend: 'adf', ...prov({ pipelineName: 'mine' }) }));
+  it('data-pipeline routing ignores user-editable state.backend (the receipt records Synapse)', async () => {
+    await cascade(mk('data-pipeline', { backend: 'adf', ...prov({ backend: 'synapse', pipelineName: 'mine' }) }));
     expect(synapseDeletePipeline).toHaveBeenCalledWith('mine');
     expect(adfDeletePipeline).not.toHaveBeenCalled();
   });

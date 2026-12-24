@@ -13,14 +13,15 @@
  * a step with zero runnable items is skipped. Progress is written to the Cosmos
  * `task-flow-runs` container so the UI can poll it.
  *
- * Owner-scoped: the caller must own the workspace (tenantId == session.oid) —
- * identical to the sibling task-flows routes. Loom-native; no Fabric dependency.
+ * Running a flow needs write access to the workspace, and each launched item is
+ * checked for the caller. Reading runs needs read access. Loom-native; no Fabric dependency.
  * Fabric task flows cannot be executed at all, so real execution EXCEEDS Fabric.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { getSession, type SessionPayload } from '@/lib/auth/session';
 import { randomUUID } from 'node:crypto';
-import { workspacesContainer, itemsContainer } from '@/lib/azure/cosmos-client';
+import { authorizeWorkspace } from '@/lib/auth/workspace-guard';
+import { itemsContainer } from '@/lib/azure/cosmos-client';
 import { dbGetTaskFlow } from '@/lib/clients/taskflow-client';
 import {
   dbCreateFlowRun, dbSaveFlowRun, dbGetFlowRun, dbListFlowRuns,
@@ -55,18 +56,7 @@ const safeLog = (v: unknown): string => logSafe(v);
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
-async function assertOwnedWorkspace(id: string, tenantId: string): Promise<boolean> {
-  const ws = await workspacesContainer();
-  try {
-    const { resource } = await ws.item(id, tenantId).read<any>();
-    return !!resource && resource.tenantId === tenantId;
-  } catch (e: any) {
-    if (e?.code === 404) return false;
-    throw e;
-  }
-}
-
-/** Point-read a workspace item (owner already verified at the workspace). */
+/** Point-read a workspace item (the caller is already authorized on the workspace). */
 async function loadItem(itemId: string, workspaceId: string): Promise<WorkspaceItem | null> {
   const items = await itemsContainer();
   try {
@@ -85,8 +75,8 @@ export async function POST(
   const params = await props.params;
   const s = getSession();
   if (!s) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  if (!(await assertOwnedWorkspace(params.id, s.claims.oid)))
-    return NextResponse.json({ ok: false, error: 'workspace not found' }, { status: 404 });
+  const denied = await authorizeWorkspace(s, params.id);
+  if (denied) return denied;
 
   try {
     const flow = await dbGetTaskFlow(params.id, params.flowId);
@@ -128,7 +118,7 @@ export async function POST(
 
     // Floating driver — advances steps sequentially, items within a step in
     // parallel. Errors are captured onto the doc (never thrown past here).
-    void driveFlowRun(doc, params.id, s.claims.oid).catch((e) => {
+    void driveFlowRun(doc, params.id, s).catch((e) => {
       // eslint-disable-next-line no-console
       console.error('[taskflow-run] driver crashed:', safeLog(e?.message || e));
     });
@@ -143,7 +133,7 @@ export async function POST(
  * Drive one flow run to completion. Loads + launches each step's runnable items
  * in parallel, polls them to terminal, persists progress after each transition.
  */
-async function driveFlowRun(doc: FlowRunDoc, workspaceId: string, oid: string): Promise<void> {
+async function driveFlowRun(doc: FlowRunDoc, workspaceId: string, session: SessionPayload): Promise<void> {
   const persist = async () => {
     try {
       await dbSaveFlowRun(doc);
@@ -171,7 +161,7 @@ async function driveFlowRun(doc: FlowRunDoc, workspaceId: string, oid: string): 
         try {
           const item2 = await loadItem(item.itemId, workspaceId);
           if (!item2) throw new Error('linked item not found in this workspace');
-          const run = await launchItemRun(item2, oid);
+          const run = await launchItemRun(item2, session);
           item.runId = run.runId;
           item.detail = run.detail;
           item.status = 'running';
@@ -234,8 +224,8 @@ export async function GET(
   const params = await props.params;
   const s = getSession();
   if (!s) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  if (!(await assertOwnedWorkspace(params.id, s.claims.oid)))
-    return NextResponse.json({ ok: false, error: 'workspace not found' }, { status: 404 });
+  const denied = await authorizeWorkspace(s, params.id, { allowReadRoles: true });
+  if (denied) return denied;
   try {
     const runId = req.nextUrl.searchParams.get('runId');
     if (runId) {

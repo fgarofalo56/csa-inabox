@@ -5,6 +5,8 @@
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
+// A tenant admin sends to any hub; shared-service-access.test.ts covers everyone else.
+process.env.LOOM_TENANT_ADMIN_OID = 'u1';
 vi.mock('@/lib/auth/session', () => ({ getSession: vi.fn() }));
 
 vi.mock('@/lib/azure/eventhubs-data-client', () => {

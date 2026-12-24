@@ -17,12 +17,13 @@
  * LOOM_SYNAPSE_WORKSPACE unset. No mocks.
  */
 
-import { NextResponse } from 'next/server';
-import { withSession } from '@/lib/api/route-toolkit';
+import { NextRequest, NextResponse } from 'next/server';
+import { denySynapseObject } from '@/lib/api/synapse-access';
 import { EndpointRefusedError } from '@/lib/azure/endpoint-host-policy';
 import {
   synapseConfigGate, getKqlScript, runKqlOnPool,
 } from '@/lib/azure/synapse-artifacts-client';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -40,10 +41,11 @@ function gate() {
   return null;
 }
 
-export const POST = withSession<{ name: string }>(async (req, { params }) => {
+export const POST = withSession<{ name: string }>(async (req: NextRequest, { session, params }) => {
   const g = gate(); if (g) return g;
   const name = decodeURIComponent(params.name).trim();
   if (!NAME_RE.test(name)) return NextResponse.json({ ok: false, error: 'invalid KQL script name' }, { status: 400 });
+  const denied = await denySynapseObject(session, 'kqlscript', name); if (denied) return denied;
 
   const body = await req.json().catch(() => ({}));
   let query: string = typeof body?.query === 'string' ? body.query : '';

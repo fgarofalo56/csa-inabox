@@ -79,7 +79,7 @@
 import {
   EVENT_HUB_NAME_RULES,
   sanitizeBackingName,
-  safePipelineName,
+  safePipelineName, suffixedArtifactName,
   safeAdlsRelPath,
   lakehouseItemRootPath,
   lakehouseContainerOrder,
@@ -371,20 +371,33 @@ export const synapsePipelineAutoBind: AutoBindProvider = {
     return { ok: true, coords: { workspace: process.env.LOOM_SYNAPSE_WORKSPACE || '' } };
   },
 
-  probe: async (name) => {
+  alternateNameFor: (ctx) => ({
+    name: suffixedArtifactName(safePipelineName(ctx.displayName, 'loom-synapse-pipeline'), ctx.itemId),
+    sanitized: true,
+  }),
+
+  probe: async (name, _coords, ctx) => {
     const { getPipeline } = await import('./synapse-dev-client');
     try {
       await getPipeline(name);
-      return true;
     } catch (e) {
       if (isNotFound(e)) return false;
       throw e;
     }
+    // The pipeline the item is already bound to opens as it is; `isEmpty` and
+    // the routes decide whether it may be changed.
+    if (stateString(ctx, 'pipelineName') === name) return true;
+    // A pipeline this item did not create is neither attached nor seeded.
+    const { itemOwnsSynapseArtifact, NameInUseError } = await import('./created-objects');
+    if (!(await itemOwnsSynapseArtifact(ownerOf(ctx), 'synapse-pipeline', name))) throw new NameInUseError('Synapse pipeline', name);
+    return true;
   },
 
-  create: async (name) => {
+  create: async (name, _coords, ctx) => {
     const { upsertPipeline } = await import('./synapse-dev-client');
     await upsertPipeline(name, { name, properties: { activities: [] } } as never);
+    const { objectRef, recordCreatedObject } = await import('./created-objects');
+    await recordCreatedObject(ownerOf(ctx), objectRef('synapse-pipeline', name));
   },
 
   /** #3549 — see the ADF twin above. */
@@ -393,10 +406,12 @@ export const synapsePipelineAutoBind: AutoBindProvider = {
     return seedPipelineFromContent('synapse', name, ctx);
   },
 
-  /** #3549 (review BLOCKER 3) — see the ADF twin. Fails CLOSED. */
-  isEmpty: async (name) => {
+  /** #3549 (review BLOCKER 3) — see the ADF twin. Fails CLOSED, also for a pipeline that is not the item's. */
+  isEmpty: async (name, _coords, ctx) => {
     const { getPipeline } = await import('./synapse-dev-client');
+    const { itemOwnsSynapseArtifact } = await import('./created-objects');
     try {
+      if (!(await itemOwnsSynapseArtifact(ownerOf(ctx), 'synapse-pipeline', name))) return false;
       const p: any = await getPipeline(name);
       const activities = p?.properties?.activities;
       return Array.isArray(activities) && activities.length === 0;
@@ -421,6 +436,9 @@ export const synapsePipelineAutoBind: AutoBindProvider = {
 // (#5614, `.claude/rules/shared-by-default.md`); an own hub only on the
 // dedicated opt-in or for a legacy item that already has one.
 // ===========================================================================
+
+/** The item, as `./created-objects` reads it. */
+const ownerOf = (ctx: AutoBindContext) => ({ id: ctx.itemId, workspaceId: ctx.workspaceId, state: ctx.state });
 
 /** The placement the provider and the stand-up share (one pure decision in `./backing-name`). */
 function eventstreamPlacement(ctx: AutoBindContext) {
@@ -507,7 +525,14 @@ export const eventstreamAutoBind: AutoBindProvider = {
     const cfg = { namespace: coords.namespace, subscriptionId: coords.subscriptionId, resourceGroup: coords.resourceGroup };
     const hubs = await listEventHubsIn(cfg);
     if (!hubs.some((h) => h.name.toLowerCase() === name.toLowerCase())) return false;
-    if (!isThisWorkspacesSharedHub(name, ctx)) return true;
+    if (!isThisWorkspacesSharedHub(name, ctx)) {
+      // The hub the item is already bound to opens as it is, with no receipt;
+      // the routes decide whether it may be used.
+      if (stateString(ctx, 'transportHub') === name) return true;
+      const { itemMayUseHub, NameInUseError } = await import('./created-objects');
+      if (!(await itemMayUseHub(ownerOf(ctx), name, cfg.namespace))) throw new NameInUseError('event hub', name);
+      return true;
+    }
     const have = new Set((await listConsumerGroupsIn(cfg, name)).map((c) => (c.name || '').toLowerCase()));
     return eventstreamSlice(ctx).every((cg) => have.has(cg.toLowerCase()));
   },
@@ -520,8 +545,8 @@ export const eventstreamAutoBind: AutoBindProvider = {
       await ensureSharedHubSlice(cfg, name, eventstreamSlice(ctx));
       return;
     }
-    const { ensureEventHub } = await import('./eventhubs-client');
-    await ensureEventHub(cfg, { name });
+    const { ensureItemHub } = await import('./created-objects');
+    await ensureItemHub(ownerOf(ctx), cfg, { name });
   },
 
   /**

@@ -26,8 +26,7 @@
  */
 import {
   eventhubsConfigGate,
-  createEventHubIn,
-  listEventHubsIn,
+  ensureEventHubReport,
   createConsumerGroupIn,
   listConsumerGroupsIn,
   listNamespaceKeys,
@@ -55,6 +54,7 @@ import {
   type EventstreamHubPlacement,
 } from './backing-name';
 import { ensureSharedHubSlice } from './eventstream-shared-hub';
+import { ensureItemHub, itemsRecording, NameInUseError, objectRef } from './created-objects';
 import { saqlStringLiteral, LOOM_ITEM_ID_PROPERTY } from './eventstream-item-events';
 import { assertReadsOnlyLoomScoped, loomScopedStep, LOOM_SCOPED_ALIAS } from './eventstream-saql-scope';
 
@@ -138,6 +138,8 @@ export interface EsPlacementInput {
   workspaceId: string;
   /** The item's current state (recorded hub + the server-owned dedicated opt-in). */
   state?: Record<string, unknown> | null;
+  /** A tenant admin asked: an own hub with no record of its creator is stood up again and recorded for the item. */
+  allowUnrecordedHub?: boolean;
 }
 
 /**
@@ -355,25 +357,20 @@ export async function standUpEventstreamAzure(
   // The slice is computed from the TOPOLOGY being stood up (authoritative here).
   const consumerGroups = shared ? eventstreamItemConsumerGroups(id, sinks.map((s) => s?.name || '')) : [];
 
-  let existingHubs = new Set<string>();
+  const ownItem = { id, workspaceId: placement.workspaceId, state: placement.state };
   let existingCgs = new Set<string>();
   if (shared) {
     // ── Shared workspace hub: create once, then this item's slice ───────
     await ensureSharedHubSlice(ehCfg, transportHub, consumerGroups, log);
     existingCgs = new Set(consumerGroups.map((c) => c.toLowerCase()));
   } else {
-    // ── Own hub (dedicated opt-in or legacy): the pre-#5614 path ────────
-    try {
-      const hubs = await listEventHubsIn(ehCfg);
-      existingHubs = new Set(hubs.map((h) => (h.name || '').toLowerCase()));
-    } catch { /* RBAC/list miss — create will surface a real error */ }
-
-    if (!existingHubs.has(transportHub.toLowerCase())) {
-      await createEventHubIn(ehCfg, { name: transportHub, partitionCount: 4, messageRetentionInDays: 1 });
-      log.push(`Created Event Hub '${transportHub}' (4 partitions, 1-day retention).`);
-    } else {
-      log.push(`Event Hub '${transportHub}' already exists; reusing.`);
-    }
+    // ── Own hub (dedicated opt-in or legacy). A hub that is not this item's is refused. ──
+    const { created } = await ensureItemHub(
+      ownItem, ehCfg, { name: transportHub, partitionCount: 4, messageRetentionInDays: 1 }, placement.allowUnrecordedHub ? 'adopt' : 'refuse',
+    );
+    log.push(created
+      ? `Created Event Hub '${transportHub}' (4 partitions, 1-day retention).`
+      : `Event Hub '${transportHub}' already exists; reusing.`);
 
     // One consumer group per destination (each downstream reads independently).
     try {
@@ -484,17 +481,17 @@ export async function standUpEventstreamAzure(
     // Sink Event Hub entity (idempotent), then ASA EH output. Shared: the ONE
     // workspace sink hub (never per item); own hub: its historical `-out` hub.
     const sinkHub = shared ? sinkHubForSharedHub(transportHub) : safeHubName(`${transportHub}-out`);
-    if (shared) {
-      try {
-        const hubs = await listEventHubsIn(ehCfg);
-        existingHubs = new Set(hubs.map((h) => (h.name || '').toLowerCase()));
-      } catch { /* create will surface a real error */ }
-    }
-    if (!existingHubs.has(sinkHub.toLowerCase())) {
-      try {
-        await createEventHubIn(ehCfg, { name: sinkHub, partitionCount: 2, messageRetentionInDays: 1 });
-        log.push(`Created sink Event Hub '${sinkHub}'.`);
-      } catch (e: any) { log.push(`Could not create sink hub '${sinkHub}': ${e?.message || e}`); }
+    // An own hub from before Loom recorded its creator keeps the sink it already has.
+    const keepExisting = !shared && !(await itemsRecording(objectRef('hub', transportHub, ehCfg.namespace))).length;
+    try {
+      const sinkSpec = { name: sinkHub, partitionCount: 2, messageRetentionInDays: 1 };
+      const { created } = shared
+        ? await ensureEventHubReport(ehCfg, sinkSpec)
+        : await ensureItemHub(ownItem, ehCfg, sinkSpec, placement.allowUnrecordedHub ? 'adopt' : keepExisting ? 'keep' : 'refuse');
+      if (created) log.push(`Created sink Event Hub '${sinkHub}'.`);
+    } catch (e: any) {
+      if (e instanceof NameInUseError) throw e;
+      log.push(`Could not create sink hub '${sinkHub}': ${e?.message || e}`);
     }
     await createOrUpdateOutput(jobName, {
       name: 'output-eh',

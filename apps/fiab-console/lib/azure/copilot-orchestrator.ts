@@ -42,7 +42,6 @@
  */
 
 import { contextlessKqlError } from '@/lib/azure/kql-database-reference';
-import { lakeWriteRefusal } from '@/lib/azure/delta-log-check';
 import { fetchWithTimeout, LLM_FETCH_TIMEOUT_MS, FetchTimeoutError } from '@/lib/azure/fetch-with-timeout';
 import { PagingDeadlineError, type PagingTruncation } from '@/lib/azure/paging-budget';
 import { NoAoaiDeploymentError, aoaiDiscoveryTimeout, aoaiDiscoveryIncomplete } from '@/lib/azure/aoai-errors';
@@ -81,6 +80,7 @@ import * as synapseDev from './synapse-dev-client';
 import * as synapsePool from './synapse-pool-arm';
 import { isEstatePausedError } from '@/lib/estate/estate-wake-guard';
 import { registerWarehouseTools } from '../copilot/sql-tools';
+import * as dataTools from '../copilot/data-service-tools';
 import * as databricks from './databricks-client';
 import * as apim from './apim-client';
 import * as adf from './adf-client';
@@ -496,6 +496,10 @@ function auditToMarkdown(report: AuditReport): string {
 
 // ---------- Build the default registry ----------
 
+const { ITEM_PARAM } = dataTools;
+/** Query rows as a table; a refusal unchanged. */
+const tableOf = (r: any, source: string) => (r?.ok === false ? r : asTable(r, source));
+
 export function buildDefaultRegistry(): LoomToolRegistry {
   const r = new LoomToolRegistry();
 
@@ -504,15 +508,18 @@ export function buildDefaultRegistry(): LoomToolRegistry {
     name: 'synapse_serverless_query',
     service: 'Synapse',
     description: 'Run a T-SQL query against the Synapse serverless SQL pool (read-only ad-hoc analytics over ADLS).',
-    parameters: obj({ sql: S_STRING, database: S_STRING }, ['sql']),
-    handler: async ({ sql, database }) => asTable(await synapseExecute(serverlessTarget(database || 'master'), sql), 'synapse_serverless'),
+    parameters: obj({ sql: S_STRING, database: S_STRING, item: ITEM_PARAM }, ['sql']),
+    handler: async (args, ctx) => tableOf(await dataTools.serverlessQueryTool(args, ctx), 'synapse_serverless'),
   });
   r.register({
     name: 'synapse_dedicated_query',
     service: 'Synapse',
     description: 'Run a T-SQL query against the Synapse dedicated SQL pool (provisioned MPP warehouse).',
-    parameters: obj({ sql: S_STRING }, ['sql']),
-    handler: async ({ sql }) => asTable(await synapseExecute(dedicatedTarget(), sql), 'synapse_dedicated'),
+    parameters: obj({ sql: S_STRING, item: ITEM_PARAM }, ['sql']),
+    handler: async ({ sql, item }, ctx) => {
+      const on = await dataTools.dedicatedToolTarget(item, ctx);
+      return 'target' in on ? asTable(await synapseExecute(on.target, sql), 'synapse_dedicated') : on;
+    },
   });
   r.register({
     name: 'synapse_pool_state',
@@ -526,7 +533,7 @@ export function buildDefaultRegistry(): LoomToolRegistry {
     service: 'Synapse',
     description: 'Resume the dedicated SQL pool (idempotent if already Online).',
     parameters: obj({}),
-    handler: async () => {
+    handler: async (_args, ctx) => dataTools.withScaleRole(ctx, async () => {
       try {
         await synapsePool.resumePool();
         return { ok: true };
@@ -536,7 +543,7 @@ export function buildDefaultRegistry(): LoomToolRegistry {
         if (isEstatePausedError(e)) return { ok: false, error: e.message, estatePaused: true };
         throw e;
       }
-    },
+    }),
   });
   r.register({
     name: 'synapse_list_pipelines',
@@ -550,7 +557,7 @@ export function buildDefaultRegistry(): LoomToolRegistry {
     service: 'Synapse',
     description: 'Trigger a Synapse pipeline run.',
     parameters: obj({ name: S_STRING, parameters: S_OBJECT }, ['name']),
-    handler: async ({ name, parameters }) => synapseDev.runPipeline(name, parameters),
+    handler: dataTools.runSynapsePipelineTool,
   });
 
   // -------- Lakehouse / ADLS --------
@@ -558,31 +565,25 @@ export function buildDefaultRegistry(): LoomToolRegistry {
     name: 'lakehouse_list',
     service: 'Lakehouse',
     description: 'List files / folders under an ADLS Gen2 container path.',
-    parameters: obj({ container: S_STRING, prefix: S_STRING }, ['container']),
-    handler: async ({ container, prefix }) => adls.listPaths(container, prefix || ''),
+    parameters: obj({ container: S_STRING, prefix: S_STRING, item: ITEM_PARAM }, ['container']),
+    handler: dataTools.listLakeTool,
   });
   r.register({
     name: 'lakehouse_read',
     service: 'Lakehouse',
     description: 'Get metadata (size, last-modified, content-type) for a path in ADLS Gen2.',
-    parameters: obj({ container: S_STRING, path: S_STRING }, ['container', 'path']),
-    handler: async ({ container, path }) => adls.getMetadata(container, path),
+    parameters: obj({ container: S_STRING, path: S_STRING, item: ITEM_PARAM }, ['container', 'path']),
+    handler: dataTools.readLakeTool,
   });
   r.register({
     name: 'lakehouse_write',
     service: 'Lakehouse',
     description: 'Upload a UTF-8 text or base64 binary file to ADLS Gen2.',
     parameters: obj(
-      { container: S_STRING, path: S_STRING, content: S_STRING, contentBase64: { type: 'boolean' } },
+      { container: S_STRING, path: S_STRING, content: S_STRING, contentBase64: { type: 'boolean' }, item: ITEM_PARAM },
       ['container', 'path', 'content'],
     ),
-    handler: async ({ container, path, content, contentBase64 }) => {
-      const refusal = lakeWriteRefusal(container, path);
-      if (refusal) return { ok: false, error: refusal };
-      const buf = contentBase64 ? Buffer.from(content, 'base64') : Buffer.from(content, 'utf-8');
-      await adls.uploadFile(container, path, buf, contentBase64 ? 'application/octet-stream' : 'text/plain; charset=utf-8');
-      return { ok: true, bytes: buf.length, url: adls.pathToHttpsUrl(container, path) };
-    },
+    handler: dataTools.writeLakeTool,
   });
 
   // -------- Databricks --------
@@ -590,20 +591,18 @@ export function buildDefaultRegistry(): LoomToolRegistry {
     name: 'databricks_run_warehouse_query',
     service: 'Databricks',
     description: 'Execute a SQL statement on a Databricks SQL warehouse.',
-    parameters: obj({ warehouseId: S_STRING, sql: S_STRING, catalog: S_STRING, schema: S_STRING }, ['warehouseId', 'sql']),
-    handler: async ({ warehouseId, sql, catalog, schema }) =>
-      asTable(await databricks.executeStatement(warehouseId, sql, catalog, schema), 'databricks_warehouse'),
+    parameters: obj({ warehouseId: S_STRING, sql: S_STRING, catalog: S_STRING, schema: S_STRING, item: ITEM_PARAM }, ['warehouseId', 'sql']),
+    handler: async (args, ctx) => tableOf(await dataTools.databricksQueryTool(args, ctx), 'databricks_warehouse'),
   });
   r.register({
     name: 'databricks_run_notebook',
     service: 'Databricks',
     description: 'Submit a one-time Databricks notebook run against an existing cluster.',
     parameters: obj(
-      { path: S_STRING, clusterId: S_STRING, parameters: S_OBJECT, runName: S_STRING },
+      { path: S_STRING, clusterId: S_STRING, parameters: S_OBJECT, runName: S_STRING, item: ITEM_PARAM },
       ['path', 'clusterId'],
     ),
-    handler: async ({ path, clusterId, parameters, runName }) =>
-      databricks.runNotebook(path, clusterId, parameters || {}, runName),
+    handler: dataTools.databricksNotebookTool,
   });
   r.register({
     name: 'databricks_list_warehouses',
@@ -636,13 +635,7 @@ export function buildDefaultRegistry(): LoomToolRegistry {
       { apiId: S_STRING, displayName: S_STRING, path: S_STRING, openapiSpec: S_STRING, protocols: { type: 'array', items: S_STRING } },
       ['apiId', 'displayName', 'path'],
     ),
-    handler: async ({ apiId, displayName, path, openapiSpec, protocols }) =>
-      apim.upsertApi(apiId, {
-        displayName,
-        path,
-        protocols: protocols || ['https'],
-        ...(openapiSpec ? { value: openapiSpec, format: 'openapi+json' } : {}),
-      }),
+    handler: dataTools.publishApiTool,
   });
   r.register({
     name: 'apim_list_products',
@@ -1000,7 +993,9 @@ export function buildDefaultRegistry(): LoomToolRegistry {
     service: 'Loom',
     description: "Apply a runtime-safe healer fix by its fixId (from loom_self_audit results, e.g. 'ensure-cosmos'). Only fixes the Console identity can safely apply at runtime are executed; deploy-time issues (env vars / RBAC grants) return guidance to apply + redeploy instead of pretending to fix. Restricted to tenant admins.",
     parameters: obj({ fixId: S_STRING }, ['fixId']),
-    handler: async ({ fixId }, ctx) => adminToolRefusal(ctx, 'Applying a fix') ?? applyFix(String(fixId)),
+    handler: async ({ fixId }, ctx) =>
+      adminToolRefusal(ctx, 'Applying a fix')
+      ?? dataTools.withAdminRole(ctx, 'Applying a fix changes the deployment, so it is restricted to tenant admins.', () => applyFix(String(fixId))),
   });
 
   // -------- Gate registry (G2) — discover / explain / resolve config gates ----

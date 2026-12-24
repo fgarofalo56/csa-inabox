@@ -26,6 +26,7 @@ import {
   type SparkBatchRequest,
 } from '@/lib/azure/synapse-dev-client';
 import { withSession } from '@/lib/api/route-toolkit';
+import { denySynapseObject } from '@/lib/api/synapse-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -43,10 +44,11 @@ function gate() {
   return null;
 }
 
-export const POST = withSession<{ name: string }>(async (_req: NextRequest, { session, params }) => {
+export const POST = withSession<{ name: string }>(async (req: NextRequest, { session, params }) => {
   const g = gate(); if (g) return g;
   const name = decodeURIComponent(params.name).trim();
   if (!NAME_RE.test(name)) return NextResponse.json({ ok: false, error: 'invalid Spark job definition name' }, { status: 400 });
+  const denied = await denySynapseObject(session, 'sparkjob', name); if (denied) return denied;
 
   try {
     const def = await getSparkJobDefinition(name);

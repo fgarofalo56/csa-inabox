@@ -5,26 +5,31 @@
  *                     subscriptionId?, subscriptionKey? }
  *   The route resolves the API's path + the gateway URL server-side, then
  *   attaches an Ocp-Apim-Subscription-Key chosen by precedence:
- *     subscriptionKey (manual) → subscriptionId (resolved via listSecrets) →
- *     the all-access "master" subscription (last resort).
+ *     subscriptionKey (manual) → subscriptionId (one the caller manages,
+ *     resolved via listSecrets) → for a tenant admin, the all-access "master"
+ *     subscription (last resort); for everyone else, no key.
  *   The browser never has to hold a key for the selected-subscription path.
  *   Returns { ok, status, statusText, headers, body, keySource }.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { withSession } from '@/lib/api/route-toolkit';
+import { isTenantAdmin } from '@/lib/auth/feature-gate';
+import { denySubscriptionAccess } from '@/lib/api/marketplace-access';
 import { getApi, testApiCall, ApimError } from '@/lib/azure/apim-client';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const id = (await ctx.params).id;
+export const POST = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
+  const id = params.id;
   const b = await req.json().catch(() => ({}));
   const method = String(b?.method || 'GET').toUpperCase();
   const urlTemplate = String(b?.urlTemplate || '');
+  const subscriptionId = typeof b?.subscriptionId === 'string' ? b.subscriptionId.trim() : '';
   try {
+    if (subscriptionId) {
+      const denied = denySubscriptionAccess(session, subscriptionId); if (denied) return denied;
+    }
     const api = await getApi(id);
     if (!api) return NextResponse.json({ ok: false, error: 'API not found' }, { status: 404 });
     const result = await testApiCall({
@@ -34,12 +39,13 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       headers: (b?.headers && typeof b.headers === 'object') ? b.headers : undefined,
       query: (b?.query && typeof b.query === 'object') ? b.query : undefined,
       body: typeof b?.body === 'string' ? b.body : undefined,
-      subscriptionId: typeof b?.subscriptionId === 'string' && b.subscriptionId.trim() ? b.subscriptionId.trim() : undefined,
+      subscriptionId: subscriptionId || undefined,
       subscriptionKey: typeof b?.subscriptionKey === 'string' && b.subscriptionKey.trim() ? b.subscriptionKey.trim() : undefined,
+      masterKey: isTenantAdmin(session),
     });
     return NextResponse.json({ ok: true, ...result });
   } catch (e: any) {
     const status = e instanceof ApimError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e), status }, { status });
   }
-}
+});

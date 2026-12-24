@@ -69,7 +69,7 @@ function fetchComputesShared(force = false): Promise<ComputeTarget[]> {
   _computesInFlight = clientFetch('/api/loom/compute-targets')
     .then(r => r.json())
     .then(j => {
-      if (!j.ok) throw new Error(j.error || 'failed');
+      if (!j.ok) throw new Error(j?.reason || j?.error || 'failed');
       const all = (j.computes || []) as ComputeTarget[];
       _computesCache = { at: Date.now(), data: all };
       return all;
@@ -231,7 +231,7 @@ function NewClusterDialog({
     clientFetch('/api/loom/compute-targets/databricks-options')
       .then(r => r.json())
       .then(j => {
-        if (!j.ok) { setOptError(j.error || 'Databricks not configured'); return; }
+        if (!j.ok) { setOptError(j?.reason || j?.error || 'Databricks not configured'); return; }
         const nt = (j.nodeTypes || []) as NodeTypeOption[];
         const vs = (j.sparkVersions || []) as SparkVersionOption[];
         setNodeTypes(nt); setVersions(vs);
@@ -268,7 +268,7 @@ function NewClusterDialog({
         }),
       });
       const j = await r.json();
-      if (!j.ok) { setCreateError(j.error || 'create failed'); return; }
+      if (!j.ok) { setCreateError(j?.reason || j?.error || 'create failed'); return; }
       onCreated(j.created?.id || '');
       onOpenChange(false);
     } catch (e: any) { setCreateError(e?.message || String(e)); }
@@ -443,7 +443,7 @@ export function ComputePicker({ value, onChange, filter, label, showLifecycle = 
     try {
       const r = await clientFetch(`/api/loom/compute-targets/${encodeURIComponent(selected.id)}/${verb}`, { method: 'POST' });
       const j = await r.json();
-      if (!j.ok) setActionMsg(j.error || `${verb} failed`);
+      if (!j.ok) setActionMsg(j?.reason || j?.error || `${verb} failed`);
       else { setActionMsg(`${verb} requested — state will update shortly`); reload(); }
     } catch (e: any) { setActionMsg(e?.message || String(e)); }
     finally { setActionBusy(null); }

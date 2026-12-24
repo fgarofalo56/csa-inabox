@@ -41,6 +41,9 @@ vi.mock('@/lib/azure/kusto-client', () => ({
 
 import { enforceAccessGrant } from '@/lib/azure/access-policy-client';
 import { warehouseProvisioner } from '@/lib/install/provisioners/warehouse';
+// The caller holds the Scale role.
+vi.mock('@/lib/auth/session', async (orig) => ({ ...(await orig<object>()), getSession: () => ({ claims: { oid: 'o', tid: 't' }, exp: 9e9 }) }));
+vi.mock('@/lib/auth/dlz-gate', async (orig) => ({ ...(await orig<object>()), denyIfNoDlzAccess: async () => null }));
 import { buildDefaultRegistry } from '@/lib/azure/copilot-orchestrator';
 
 beforeEach(() => {
@@ -121,7 +124,7 @@ describe('Copilot tool synapse_pool_resume', () => {
 
   // Breaks if: the refusal escapes as a generic tool failure (the user never sees who/when/where).
   it('returns the refusal message to the user as the tool result, ok:false', async () => {
-    const out = await tool().handler({} as never, {} as never) as { ok: boolean; error?: string; estatePaused?: boolean };
+    const out = await tool().handler({} as never, { userOid: 'o' } as never) as { ok: boolean; error?: string; estatePaused?: boolean };
     expect(out.ok).toBe(false);
     expect(out.estatePaused).toBe(true);
     expect(out.error).toBe(REFUSAL.message);
@@ -130,8 +133,8 @@ describe('Copilot tool synapse_pool_resume', () => {
   // Positive pair / breaks if: every resume now reports a refusal.
   it('still returns ok:true when the resume is accepted, and rethrows non-estate errors', async () => {
     resumePool.mockImplementation((async () => undefined) as never);
-    expect(await tool().handler({} as never, {} as never)).toEqual({ ok: true });
+    expect(await tool().handler({} as never, { userOid: 'o' } as never)).toEqual({ ok: true });
     resumePool.mockImplementation(async () => { throw new Error('ARM 500'); });
-    await expect(tool().handler({} as never, {} as never)).rejects.toThrow('ARM 500');
+    await expect(tool().handler({} as never, { userOid: 'o' } as never)).rejects.toThrow('ARM 500');
   });
 });

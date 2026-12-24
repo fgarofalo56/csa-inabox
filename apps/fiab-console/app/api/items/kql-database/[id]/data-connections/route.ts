@@ -55,7 +55,10 @@ import {
   readEventHubsConfig, eventhubsConfigGate, listEventHubs, listConsumerGroups,
   EventHubsArmError,
 } from '@/lib/azure/eventhubs-client';
+import { denyForeignResource } from '@/lib/api/deployment-scope';
+import { denyItemHub } from '@/lib/api/messaging-entity-access';
 import { withSession } from '@/lib/api/route-toolkit';
+import type { SessionPayload } from '@/lib/auth/session';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -264,7 +267,7 @@ export const GET = withSession<{ id: string }>(async (req: NextRequest, { sessio
 });
 
 /** IoT Hub data connection (source-picker wizard). */
-async function handleIotHub(database: string, body: any): Promise<NextResponse> {
+async function handleIotHub(session: SessionPayload, database: string, body: any): Promise<NextResponse> {
   const iotHubResourceId = String(body?.iotHubResourceId || '').trim();
   const sharedAccessPolicyName = String(body?.sharedAccessPolicyName || '').trim();
   const consumerGroup = String(body?.consumerGroup || '').trim() || '$Default';
@@ -291,6 +294,8 @@ async function handleIotHub(database: string, body: any): Promise<NextResponse> 
   // IoT Hub does not support RAW; reject it explicitly (EH allows it).
   if (dataFormat === 'RAW' || !VALID_FORMATS.has(dataFormat)) return NextResponse.json({ ok: false, error: `unsupported dataFormat '${dataFormat}' (IoT Hub does not support RAW)` }, { status: 400 });
 
+  const denied = await denyForeignResource(session, iotHubResourceId); if (denied) return denied;
+
   const connName = connectionName(tableName, 'iot', lastSegment(iotHubResourceId));
   const connection = await createIotHubDataConnection(database, connName, {
     iotHubResourceId, sharedAccessPolicyName, consumerGroup, dataFormat: dataFormat as any, tableName, mappingRuleName,
@@ -305,13 +310,20 @@ async function handleIotHub(database: string, body: any): Promise<NextResponse> 
   });
 }
 
+/** The Event Hubs namespace this deployment is configured with, when there is one. */
+function configuredNamespaceId(): string | undefined {
+  if (eventhubsConfigGate()) return undefined;
+  const c = readEventHubsConfig();
+  return `/subscriptions/${c.subscriptionId}/resourceGroups/${c.resourceGroup}/providers/Microsoft.EventHub/namespaces/${c.namespace}`;
+}
+
 /**
  * Event Hub data connection. Two body shapes:
  *   • explicit  : { kind:'eventhub', eventHubResourceId, consumerGroup, dataFormat, tableName, mappingRuleName? }
  *   • env-pinned: { eventHubName, consumerGroup, tableName?, mappingRuleName?, dataFormat?, compression?, name? }
  * Both create an EventHub data connection authenticated by the cluster MI.
  */
-async function handleEventHub(database: string, workspaceId: string, body: any, explicit: boolean): Promise<NextResponse> {
+async function handleEventHub(session: SessionPayload, database: string, item: KustoItem, body: any, explicit: boolean): Promise<NextResponse> {
   const armCfg = readKustoArmConfig();
   const consumerGroup = String(body?.consumerGroup || '').trim() || '$Default';
   const tableName = String(body?.tableName || '').trim();
@@ -333,17 +345,16 @@ async function handleEventHub(database: string, workspaceId: string, body: any, 
       return NextResponse.json({ ok: false, error: 'eventHubResourceId is not a valid Microsoft.EventHub/namespaces/.../eventhubs/... id' }, { status: 400 });
     }
     if (!tableName || !validKustoIdent(tableName)) return NextResponse.json({ ok: false, error: 'a valid target tableName is required' }, { status: 400 });
+    const denied = await denyForeignResource(session, eventHubResourceId, configuredNamespaceId()); if (denied) return denied;
     name = connectionName(tableName, 'eh', lastSegment(eventHubResourceId));
   } else {
     // env-pinned namespace wizard: compose the resource id from EH config.
     const ehGate = eventhubsConfigGate();
     if (ehGate) return NextResponse.json({ ok: false, code: 'not_configured', missing: ehGate.missing }, { status: 503 });
-    const ehCfg = readEventHubsConfig();
     const eventHubName = String(body?.eventHubName || '').trim();
     if (!eventHubName) return NextResponse.json({ ok: false, error: 'eventHubName is required' }, { status: 400 });
-    eventHubResourceId =
-      `/subscriptions/${ehCfg.subscriptionId}/resourceGroups/${ehCfg.resourceGroup}` +
-      `/providers/Microsoft.EventHub/namespaces/${ehCfg.namespace}/eventhubs/${eventHubName}`;
+    if (!/^[A-Za-z0-9._-]{1,256}$/.test(eventHubName)) return NextResponse.json({ ok: false, error: 'eventHubName may contain letters, digits, dots, dashes and underscores only' }, { status: 400 });
+    eventHubResourceId = `${configuredNamespaceId()}/eventhubs/${eventHubName}`;
     name = String(body?.name || '').trim();
     if (!name) name = `loom-dc-${eventHubName}-${Date.now()}`.slice(0, 40).replace(/[^A-Za-z0-9_-]/g, '-');
     if (!validConnectionName(name)) {
@@ -351,8 +362,12 @@ async function handleEventHub(database: string, workspaceId: string, body: any, 
     }
   }
 
-  const refused = await sharedHubRefusal(eventHubResourceId, workspaceId);
+  const refused = await sharedHubRefusal(eventHubResourceId, item.workspaceId);
   if (refused) return refused;
+  const hubDenied = await denyItemHub(
+    session, item, lastSegment(eventHubResourceId), 'read', /\/namespaces\/([^/]+)\//i.exec(eventHubResourceId)?.[1],
+  );
+  if (hubDenied) return hubDenied;
 
   // ADX authenticates to Event Hubs via the cluster's system-assigned MI.
   const clusterResourceId =
@@ -390,10 +405,10 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
   const kind = String(body?.kind || '').toLowerCase();
   try {
     const { database, item } = await resolveDbItem(params.id, session.claims.oid);
-    if (kind === 'iothub') return await handleIotHub(database, body);
-    if (kind === 'eventhub') return await handleEventHub(database, item.workspaceId, body, true);
+    if (kind === 'iothub') return await handleIotHub(session, database, body);
+    if (kind === 'eventhub') return await handleEventHub(session, database, item, body, true);
     // No `kind` → the env-pinned Event Hubs wizard.
-    return await handleEventHub(database, item.workspaceId, body, false);
+    return await handleEventHub(session, database, item, body, false);
   } catch (e) {
     return armError(e);
   }

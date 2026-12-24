@@ -12,6 +12,7 @@ import { slugify } from '@/lib/util/trim';
 import { NextRequest, NextResponse } from 'next/server';
 import { apimConfigGate, listProducts, upsertProduct, deleteProduct, ApimError } from '@/lib/azure/apim-client';
 import { apiHonestGateError } from '@/lib/api/gate-envelope';
+import { denyApimObjectAccess } from '@/lib/api/apim-access';
 import { withSession } from '@/lib/api/route-toolkit';
 import { scopeRoute } from '@/lib/api-gateway/registry/resolve-gateway';
 
@@ -47,11 +48,12 @@ const GET_h = withSession(async () => {
   } catch (e: any) { return fail(e); }
 });
 
-const POST_h = withSession(async (req: NextRequest) => {
+const POST_h = withSession(async (req: NextRequest, { session }) => {
   const g = gate(); if (g) return g;
   const body = await req.json().catch(() => ({}));
   if (!body?.displayName) return NextResponse.json({ ok: false, error: 'displayName is required' }, { status: 400 });
   const id = (body.id && String(body.id)) || slug(body.displayName);
+  const denied = await denyApimObjectAccess(req, session, 'product', id); if (denied) return denied;
   try {
     const product = await upsertProduct(id, {
       displayName: String(body.displayName),
@@ -64,10 +66,11 @@ const POST_h = withSession(async (req: NextRequest) => {
   } catch (e: any) { return fail(e); }
 });
 
-const DELETE_h = withSession(async (req: NextRequest) => {
+const DELETE_h = withSession(async (req: NextRequest, { session }) => {
   const g = gate(); if (g) return g;
   const id = req.nextUrl.searchParams.get('id')?.trim();
   if (!id) return NextResponse.json({ ok: false, error: 'id is required' }, { status: 400 });
+  const denied = await denyApimObjectAccess(req, session, 'product', id); if (denied) return denied;
   try {
     await deleteProduct(id);
     return NextResponse.json({ ok: true });

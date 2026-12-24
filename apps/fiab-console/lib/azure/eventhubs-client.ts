@@ -271,6 +271,14 @@ export async function listEventHubs(): Promise<EventHubEntity[]> {
   return listEventHubsIn(readEventHubsConfig());
 }
 
+/** Whether the deployment's namespace has a hub of this name. Any answer but found or 404 throws. */
+export async function eventHubExists(name: string): Promise<boolean> {
+  const r = await callArm(`${nsUrl(readEventHubsConfig())}/eventhubs/${encodeURIComponent(name.trim())}?api-version=${EH_API}`);
+  if (r.ok) return true;
+  if (r.status === 404) return false;
+  throw new EventHubsArmError(r.status, await r.text(), `Looking up event hub "${name}" failed ${r.status}`);
+}
+
 export interface CreateEventHubSpec {
   name: string;
   partitionCount?: number;        // 1–32 (standard); higher on premium/dedicated
@@ -309,13 +317,20 @@ export async function createEventHub(spec: CreateEventHubSpec): Promise<EventHub
  * settings are preserved rather than reset to defaults.
  */
 export async function ensureEventHub(cfg: EventHubsConfig, spec: CreateEventHubSpec): Promise<EventHubEntity> {
+  return (await ensureEventHubReport(cfg, spec)).hub;
+}
+
+/** {@link ensureEventHub}, also saying whether this call created the hub. */
+export async function ensureEventHubReport(
+  cfg: EventHubsConfig, spec: CreateEventHubSpec,
+): Promise<{ hub: EventHubEntity; created: boolean }> {
   const name = spec.name.trim();
   const probe = await callArm(`${nsUrl(cfg)}/eventhubs/${encodeURIComponent(name)}?api-version=${EH_API}`);
-  if (probe.ok) return shapeEventHub(await probe.json());
+  if (probe.ok) return { hub: shapeEventHub(await probe.json()), created: false };
   if (probe.status !== 404) {
     throw new EventHubsArmError(probe.status, await probe.text(), `ensureEventHub probe failed ${probe.status}`);
   }
-  return createEventHubIn(cfg, spec);
+  return { hub: await createEventHubIn(cfg, spec), created: true };
 }
 
 export async function deleteEventHub(name: string): Promise<void> {

@@ -6,10 +6,7 @@
  * tenant sits on, not a per-user resource, so there is no ownership to scope
  * against. They were reachable by ANY signed-in session.
  *
- * The precedent for the fix is in-repo: /api/ai-search/service already gates the
- * equivalent surface with `denyIfNoDlzAccess` and states the reason in a comment
- * — "a getSession-only gate would let any authenticated user read admin keys +
- * rescale the shared service."
+ * They need a tenant admin.
  *
  * These tests pin the SPLIT, which is the part most likely to regress: the
  * non-credential actions on this same route stay open to ordinary users. A fix
@@ -19,7 +16,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 vi.mock('@/lib/auth/session', () => ({ getSession: vi.fn() }));
-vi.mock('@/lib/auth/dlz-gate', () => ({ denyIfNoDlzAccess: vi.fn() }));
+
 vi.mock('@/lib/azure/servicebus-client', () => ({
   servicebusConfigGate: vi.fn(() => null),
   getNamespaceProperties: vi.fn(async () => ({})),
@@ -45,13 +42,13 @@ vi.mock('@/lib/azure/servicebus-client', () => ({
   iso8601Duration: vi.fn(() => undefined),
 }));
 
-import { NextResponse } from 'next/server';
-import { POST } from '../route';
+
+import { GET, POST } from '../route';
 import { getSession } from '@/lib/auth/session';
-import { denyIfNoDlzAccess } from '@/lib/auth/dlz-gate';
+
 import { listNamespaceKeys, regenerateNamespaceKeys } from '@/lib/azure/servicebus-client';
 
-const FORBIDDEN = () => NextResponse.json({ ok: false, error: 'forbidden' }, { status: 403 });
+
 
 function post(body: unknown) {
   return { json: async () => body, nextUrl: { searchParams: new URLSearchParams() } } as any;
@@ -59,12 +56,12 @@ function post(body: unknown) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.unstubAllEnvs();
   (getSession as any).mockReturnValue({ claims: { oid: 'user-1' } });
 });
 
 describe('service-bus-namespace — credential actions require authorization', () => {
   it('403s list-keys for a signed-in NON-admin', async () => {
-    (denyIfNoDlzAccess as any).mockResolvedValue(FORBIDDEN());
     const res = await POST(post({ action: 'list-keys', rule: 'RootManageSharedAccessKey' }));
     expect(res.status).toBe(403);
     // The key fetch must not have run at all — a 403 body with the keys already
@@ -73,25 +70,21 @@ describe('service-bus-namespace — credential actions require authorization', (
   });
 
   it('403s regenerate-keys for a signed-in NON-admin', async () => {
-    (denyIfNoDlzAccess as any).mockResolvedValue(FORBIDDEN());
     const res = await POST(post({ action: 'regenerate-keys', rule: 'RootManageSharedAccessKey' }));
     expect(res.status).toBe(403);
     expect(regenerateNamespaceKeys).not.toHaveBeenCalled();
   });
 
-  it('allows list-keys for an admin', async () => {
-    (denyIfNoDlzAccess as any).mockResolvedValue(null);
+  it('allows list-keys for a tenant admin', async () => {
+    vi.stubEnv('LOOM_TENANT_ADMIN_OID', 'user-1');
     const res = await POST(post({ action: 'list-keys', rule: 'RootManageSharedAccessKey' }));
     expect(res.status).toBe(200);
     expect(listNamespaceKeys).toHaveBeenCalledWith('RootManageSharedAccessKey');
   });
 
-  it('leaves NON-credential actions open to ordinary users', async () => {
-    // The blast-radius half. Gating the whole route would break the navigator
-    // for every non-admin; only the key-bearing actions are privileged.
-    (denyIfNoDlzAccess as any).mockResolvedValue(FORBIDDEN());
-    const res = await POST(post({ action: 'create-queue', name: 'q1' }));
+  it('lists queues for any signed-in user', async () => {
+    // Breaking input: withTenantAdmin on the whole route.
+    const res = await GET({ nextUrl: { searchParams: new URLSearchParams() } } as any);
     expect(res.status).toBe(200);
-    expect(denyIfNoDlzAccess).not.toHaveBeenCalled();
   });
 });

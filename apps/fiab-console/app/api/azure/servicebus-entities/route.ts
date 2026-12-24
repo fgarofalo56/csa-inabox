@@ -43,9 +43,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
   listQueuesIn, listTopicsIn, parseNamespaceId, resolveNamespaceByName,
-  type NamespaceRef,
+  serviceBusNamespaceResourceId, servicebusConfigGate, type NamespaceRef,
 } from '@/lib/azure/servicebus-client';
+import { denyForeignResource, deploymentResourceId } from '@/lib/api/deployment-scope';
 import { withSession } from '@/lib/api/route-toolkit';
+import { isTenantAdmin } from '@/lib/auth/feature-gate';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -63,7 +65,12 @@ function statusOf(e: any): number {
   return m ? Number(m[1]) : 502;
 }
 
-export const GET = withSession(async (req: NextRequest) => {
+/** The namespace this deployment is configured with, when there is one. */
+function configuredNamespaceId(): string | undefined {
+  return servicebusConfigGate() ? undefined : serviceBusNamespaceResourceId();
+}
+
+export const GET = withSession(async (req: NextRequest, { session }) => {
   const sp = req.nextUrl.searchParams;
   const namespaceId = (sp.get('namespaceId') || '').trim();
   const namespaceName = (sp.get('namespace') || '').trim();
@@ -88,9 +95,23 @@ export const GET = withSession(async (req: NextRequest) => {
           hint: 'Expected /subscriptions/<sub>/resourceGroups/<rg>/providers/Microsoft.ServiceBus/namespaces/<name>.',
         }, { status: 400 });
       }
+      const denied = await denyForeignResource(session, namespaceId, configuredNamespaceId()); if (denied) return denied;
       ref = parsed;
-    } else {
+    } else if (isTenantAdmin(session)) {
       ref = await resolveNamespaceByName(namespaceName, subscriptionId);
+    } else {
+      const own = configuredNamespaceId();
+      const id = own && own.split('/').pop()!.toLowerCase() === namespaceName.toLowerCase()
+        ? own : await deploymentResourceId('Microsoft.ServiceBus/namespaces', namespaceName);
+      const found = parseNamespaceId(id);
+      if (!found) {
+        return NextResponse.json({
+          ok: false,
+          code: 'not_deployment_resource',
+          error: `No Service Bus namespace named '${namespaceName}' is in this deployment's inventory. Pick one from the list, or ask a tenant admin to use a namespace outside this deployment.`,
+        }, { status: 403 });
+      }
+      ref = found;
     }
   } catch (e: any) {
     // Resolution failed for a reason the client stated precisely — pass it

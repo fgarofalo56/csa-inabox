@@ -292,6 +292,7 @@ export const SERVER_DERIVED_SCOPE_KEYS: readonly string[] = [
   // The Data Factory a tenant admin connected the item to (or auto-bind found):
   // written only by the bind and mount routes and auto-bind, direct replaces.
   'adfFactoryBinding',
+  'sharedObjectsCreated',
   // The fine-tuning job started or bound for the item: written only by the
   // fine-tuning routes through `persistFineTuningItem`, a direct replace.
   'fineTuningJob',
@@ -371,6 +372,10 @@ const SCOPE_REFUSAL_REASON: Record<string, string> = {
     'It records which Data Factory a tenant admin connected this item to, so it is written only by the '
     + 'item\'s bind action. If the binding changed while you were editing this item, reload it and reapply '
     + 'your change.',
+  sharedObjectsCreated:
+    'It lists the event hubs, queues, topics and Synapse objects this item created, which changing, running and reading '
+    + 'them is checked against, so it is recorded by the server. If one was created or deleted while you '
+    + 'were editing this item, reload it and reapply your change.',
   fineTuningJob:
     'It records which fine-tuning job Loom started for this item, so only the item\'s fine-tuning actions '
     + 'write it. If it changed while you were editing this item, reload it and reapply your change.',
@@ -427,6 +432,9 @@ const SCOPE_REFUSAL_ON_CREATE: Record<string, string> = {
   adfFactoryBinding:
     'It records which Data Factory a tenant admin connected an item to, and Loom records it when that '
     + 'happens. Create the item without it.',
+  sharedObjectsCreated:
+    'It lists the event hubs, queues, topics and Synapse objects an item created, and Loom records it when one is created. '
+    + 'Create the item without it.',
   fineTuningJob:
     'It records which fine-tuning job Loom started for an item, and Loom records it when that happens. '
     + 'Create the item without it.',

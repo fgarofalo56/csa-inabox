@@ -36,6 +36,8 @@ import { EventHubsCapacityUnreadableError } from '@/lib/azure/eventhubs-allocato
 import { mergeProvisioningReceipt, flattenReceipt } from '@/lib/azure/auto-bind';
 import { decodeIdList } from '@/lib/install/secondary-id-list';
 import { SaqlScopeError } from '@/lib/azure/eventstream-saql-scope';
+import { NameInUseError } from '@/lib/azure/created-objects';
+import { isTenantAdmin } from '@/lib/auth/feature-gate';
 import {
   standUpEventstreamAzure,
   EventstreamConfigGateError,
@@ -110,6 +112,7 @@ export const POST = withSession<{ id: string }>(async (_req: NextRequest, { sess
     const result = await standUpEventstreamAzure(item.displayName, id, topology, undefined, {
       workspaceId: item.workspaceId,
       state: item.state as Record<string, unknown> | undefined,
+      allowUnrecordedHub: isTenantAdmin(session),
     });
     const priorReceipt = (item.state as Record<string, unknown> | undefined)?.provisioning;
 
@@ -162,7 +165,7 @@ export const POST = withSession<{ id: string }>(async (_req: NextRequest, { sess
     if (e instanceof SaqlScopeError) {
       return NextResponse.json({ ok: false, code: e.code, error: e.message }, { status: 400 });
     }
-    if (e instanceof EventHubConsumerGroupCapError) {
+    if (e instanceof EventHubConsumerGroupCapError || e instanceof NameInUseError) {
       return NextResponse.json({ ok: false, code: e.code, error: e.message }, { status: 409 });
     }
     // #5614 item 5: capacity could not be READ - not a "full" claim, distinct code.

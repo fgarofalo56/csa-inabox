@@ -47,6 +47,7 @@ import {
   INTERACTIVE_SIGN_IN_REQUIRED_REASON,
 } from '../device-code-policy';
 import { denyIfNoDlzAccess } from '../dlz-gate';
+import { requireTenantAdmin } from '../feature-gate';
 import { middleware, config as middlewareConfig } from '@/middleware';
 import { codeOnly } from '../../../../../scripts/ci/_code-only.mjs';
 
@@ -162,10 +163,13 @@ const PRIMITIVE_RE = new RegExp(`\\b(?:${PRIMITIVES.join('|')})\\s*\\(`);
 /** Covered by the DLZ admin-tier gate (lib/auth/dlz-gate.ts refuses device-code sessions). */
 const DLZ_GATED = new Set([
   'app/api/ai-search/service/route.ts',
-  'app/api/eventhubs/authrules/[rule]/keys/route.ts',
-  'app/api/eventhubs/authrules/[rule]/keys/regenerate/route.ts',
   'app/api/items/cosmos-db/[id]/keys/route.ts',
   'app/api/items/event-grid-topic/route.ts',
+]);
+/** Covered by the tenant-admin check (lib/auth/feature-gate.ts refuses device-code sessions). */
+const ADMIN_GATED = new Set([
+  'app/api/eventhubs/authrules/[rule]/keys/route.ts',
+  'app/api/eventhubs/authrules/[rule]/keys/regenerate/route.ts',
   'app/api/items/service-bus-namespace/route.ts',
 ]);
 /** Only part of the answer is durable, so the route withholds that part itself. */
@@ -275,6 +279,10 @@ describe('#4805 (d) discovery: no minting route is left uncovered', () => {
       expect(src, 'a DLZ_GATED file no longer calls the DLZ gate').toMatch(/\b(?:denyIfNoDlzAccess|withDlzAccess)\s*[<(]/);
       return;
     }
+    if (ADMIN_GATED.has(f)) {
+      expect(src, 'an ADMIN_GATED file no longer calls the tenant-admin check').toMatch(/\b(?:requireTenantAdmin|withTenantAdmin)\s*[<(]/);
+      return;
+    }
     if (IN_ROUTE.has(f)) {
       expect(src, 'an IN_ROUTE file no longer checks the device-code marker').toMatch(/\bisDeviceCodeSession\s*\(/);
       return;
@@ -307,6 +315,12 @@ describe('#4805 (d) discovery: no minting route is left uncovered', () => {
 // ---- 5. the DLZ gate and the in-route withholds ----------------------------
 
 describe('#4805 the DLZ admin-tier gate (service access keys) refuses device code', () => {
+  it('so does the tenant-admin check', async () => {
+    const denied = requireTenantAdmin(deviceCode());
+    expect(denied?.status).toBe(403);
+    expect((await denied!.json()).code).toBe('interactive_sign_in_required');
+    expect(requireTenantAdmin(browser())).toBeNull();
+  });
   it('device code gets the admin refusal before any domain lookup; the browser tenant admin passes', async () => {
     const refused = await denyIfNoDlzAccess(deviceCode(), 'scaling');
     expect(refused?.status).toBe(403);

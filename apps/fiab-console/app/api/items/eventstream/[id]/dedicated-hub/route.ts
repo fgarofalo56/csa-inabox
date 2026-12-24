@@ -29,6 +29,7 @@ import {
   EventstreamConfigGateError,
   type EsTopology,
 } from '@/lib/azure/eventstream-standup';
+import { NameInUseError } from '@/lib/azure/created-objects';
 import { setDedicatedEventHub, dedicatedHubStatus, type DedicatedHubItem } from '@/lib/azure/eventstream-dedicated-hub';
 import { DEDICATED_EVENT_HUB_COST_NOTE } from '@/lib/gates/registry/azure-services';
 
@@ -110,7 +111,7 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
     if (e instanceof EventstreamConfigGateError) {
       return NextResponse.json({ ok: false, code: 'not_configured', error: `Azure Event Hubs namespace is not configured (${e.missing}).` }, { status: 503 });
     }
-    if (e instanceof EventHubConsumerGroupCapError) {
+    if (e instanceof EventHubConsumerGroupCapError || e instanceof NameInUseError) {
       return NextResponse.json({ ok: false, code: e.code, error: e.message }, { status: 409 });
     }
     if (e instanceof EventHubsArmError && (e.status === 401 || e.status === 403)) {

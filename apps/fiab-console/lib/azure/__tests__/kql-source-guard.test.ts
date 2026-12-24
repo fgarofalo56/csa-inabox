@@ -24,6 +24,8 @@ vi.mock('@/lib/auth/session', async (orig) => ({ ...(await orig<any>()), getSess
 vi.mock('@/lib/azure/workspace-credential-factory', async (orig) => ({ ...(await orig<any>()), workspaceScopedCredential: () => ({ getToken: h.token }) }));
 vi.mock('@/lib/azure/arm-counted-fetch', async (orig) => ({ ...(await orig<any>()), armCountedFetch: h.net }));
 vi.mock('@/lib/azure/endpoint-host-inventory', () => ({ listEndpointHosts: async () => ({ hosts: ['https://listed.eastus2.kusto.windows.net'], incomplete: '' }) }));
+// Who may run a schedule is covered by lib/api/__tests__/shared-service-callers.test.ts; here its owner may, so the command reaches the KQL rule.
+vi.mock('@/lib/scheduler/schedule-access', async (orig) => ({ ...(await orig<any>()), mayRunJob: async () => true }));
 vi.mock('@/lib/azure/rate-limiter', () => ({ enforceRateLimit: async () => null }));
 vi.mock('@/lib/auth/item-access', async (orig) => ({
   ...(await orig<any>()),
@@ -243,7 +245,13 @@ const RUNNERS: Array<[string, (kql: string) => Promise<any>]> = [
     const tool = buildKqlToolRegistry().get('kql_execute')!;
     return Promise.resolve(tool.handler({ database: 'db1', kql }, {} as any)).catch((e: any) => ({ ok: false, error: e.message }));
   }],
-  ['a schedule, with nobody signed in', async (kql) => { h.session = null; return triggerRun({ jobKind: 'adx-command', itemRef: { workspaceId: 'mine' }, jobConfig: { database: 'db1', command: kql } } as any); }],
+  ['a schedule, with nobody signed in', async (kql) => {
+    h.session = null;
+    const r = await triggerRun({ jobKind: 'adx-command', itemRef: { workspaceId: 'mine' }, jobConfig: { database: 'db1', command: kql } } as any, { claims: { oid: 'owner' } } as any);
+    // `denied` would mean the owner check stopped the run before the KQL rule.
+    expect(r.denied).toBeUndefined();
+    return r;
+  }],
 ];
 
 describe.each(RUNNERS)('a command from %s', (name, run) => {

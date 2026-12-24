@@ -46,6 +46,7 @@ import {
   type AsaOutputCreateSpec,
 } from '@/lib/azure/stream-analytics-client';
 import { withSession } from '@/lib/api/route-toolkit';
+import { denySinkHubs } from '@/lib/api/messaging-entity-access';
 import { asaJobNameForItem } from '@/lib/azure/asa-job-name';
 import { SaqlScopeError, scopeUserQuery, LOOM_SCOPED_ALIAS, EVENTSTREAM_ASA_INPUT_ALIAS } from '@/lib/azure/eventstream-saql-scope';
 import { eventstreamIsShared, eventstreamAsaProvisioned, pushEventstreamQuery } from '@/lib/azure/eventstream-asa-query';
@@ -351,12 +352,17 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
       if (!sinks.length) {
         return NextResponse.json({ ok: false, error: 'No named sinks defined. Add at least one sink.' }, { status: 400 });
       }
-      const created: Array<{ name: string; type: string; id: string }> = [];
+      const specs: AsaOutputCreateSpec[] = [];
       for (let i = 0; i < sinks.length; i++) {
         const mapped = sinkToOutputSpec(sinks[i], i);
         if ('error' in mapped) return NextResponse.json({ ok: false, error: mapped.error }, { status: 400 });
-        const out = await createOrUpdateOutput(asaJobName, mapped.spec);
-        created.push({ name: mapped.spec.name, type: mapped.spec.datasourceType, id: out.id });
+        specs.push(mapped.spec);
+      }
+      const denied = await denySinkHubs(session, item, specs); if (denied) return denied;
+      const created: Array<{ name: string; type: string; id: string }> = [];
+      for (const spec of specs) {
+        const out = await createOrUpdateOutput(asaJobName, spec);
+        created.push({ name: spec.name, type: spec.datasourceType, id: out.id });
       }
       return NextResponse.json({ ok: true, asaJobName, outputs: created });
     }

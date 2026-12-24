@@ -603,8 +603,8 @@ export interface PathMetadata {
   isDirectory: boolean;
 }
 
-export async function getMetadata(container: string, path: string): Promise<PathMetadata> {
-  const fs = getFileSystem(container);
+export async function getMetadata(container: string, path: string, account?: string): Promise<PathMetadata> {
+  const fs = getFileSystem(container, account);
   const file = fs.getFileClient(path);
   try {
     const props = await file.getProperties();

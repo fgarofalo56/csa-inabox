@@ -1,6 +1,7 @@
 'use client';
 
 import { clientFetch } from '@/lib/client-fetch';
+import { refusalText } from '@/lib/util/admin-refusal';
 import { useConfirm } from '@/lib/components/confirm-dialog';
 /**
  * ApiMarketplace — the consumer/catalog view over the tenant's Azure API
@@ -320,7 +321,7 @@ export function ApiMarketplace() {
         method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
       });
       const j = await r.json().catch(() => ({}));
-      if (!j?.ok) { setSubMsg({ intent: 'error', text: j?.error || `HTTP ${r.status}` }); return; }
+      if (!j?.ok) { setSubMsg({ intent: 'error', text: refusalText(j, r.status) }); return; }
       const st = j.subscription?.state || (wantActive ? 'active' : 'submitted');
       setSubMsg({
         intent: 'success',
@@ -338,7 +339,7 @@ export function ApiMarketplace() {
       const r = await clientFetch(`/api/marketplace/subscriptions/${encodeURIComponent(sid)}/keys`, { method: 'POST' });
       const j = await r.json().catch(() => ({}));
       if (j?.ok) setKeyCache((p) => ({ ...p, [sid]: { primaryKey: j.primaryKey, secondaryKey: j.secondaryKey } }));
-      else setKeyCache((p) => ({ ...p, [sid]: { primaryKey: `(error: ${j?.error || r.status})` } }));
+      else setKeyCache((p) => ({ ...p, [sid]: { primaryKey: `(error: ${refusalText(j, r.status)})` } }));
     } catch (e: any) { setKeyCache((p) => ({ ...p, [sid]: { primaryKey: `(error: ${e?.message})` } })); }
   }, []);
 
@@ -368,7 +369,7 @@ export function ApiMarketplace() {
         body: JSON.stringify({ displayName: renameValue.trim() }),
       });
       const j = await r.json().catch(() => ({}));
-      if (!j?.ok) { setSubActionMsg({ intent: 'error', text: j?.error || `HTTP ${r.status}` }); return; }
+      if (!j?.ok) { setSubActionMsg({ intent: 'error', text: refusalText(j, r.status) }); return; }
       setRenameOpen(false); setSubActionMsg({ intent: 'success', text: 'Subscription renamed.' }); loadSubscriptions();
     } catch (e: any) { setSubActionMsg({ intent: 'error', text: e?.message || String(e) }); }
   }, [renameTarget, renameValue, loadSubscriptions]);
@@ -380,7 +381,7 @@ export function ApiMarketplace() {
         method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ state }),
       });
       const j = await r.json().catch(() => ({}));
-      if (!j?.ok) { setSubActionMsg({ intent: 'error', text: j?.error || `HTTP ${r.status}` }); return; }
+      if (!j?.ok) { setSubActionMsg({ intent: 'error', text: refusalText(j, r.status) }); return; }
       setSubActionMsg({ intent: 'success', text: `Subscription ${state}.` }); loadSubscriptions();
     } catch (e: any) { setSubActionMsg({ intent: 'error', text: e?.message || String(e) }); }
   }, [loadSubscriptions]);
@@ -396,7 +397,7 @@ export function ApiMarketplace() {
     try {
       const r = await clientFetch(`/api/marketplace/subscriptions/${encodeURIComponent(sub.name)}`, { method: 'DELETE' });
       const j = await r.json().catch(() => ({}));
-      if (!j?.ok) { setSubActionMsg({ intent: 'error', text: j?.error || `HTTP ${r.status}` }); return; }
+      if (!j?.ok) { setSubActionMsg({ intent: 'error', text: refusalText(j, r.status) }); return; }
       setSubActionMsg({ intent: 'success', text: 'Subscription deleted.' }); loadSubscriptions();
     } catch (e: any) { setSubActionMsg({ intent: 'error', text: e?.message || String(e) }); }
   }, [loadSubscriptions]);
@@ -406,7 +407,7 @@ export function ApiMarketplace() {
     try {
       const r = await clientFetch(`/api/marketplace/subscriptions/${encodeURIComponent(sub.name)}/keys/regenerate?which=${which}`, { method: 'POST' });
       const j = await r.json().catch(() => ({}));
-      if (!j?.ok) { setSubActionMsg({ intent: 'error', text: j?.error || `HTTP ${r.status}` }); return; }
+      if (!j?.ok) { setSubActionMsg({ intent: 'error', text: refusalText(j, r.status) }); return; }
       setKeyCache((p) => ({ ...p, [sub.name]: { primaryKey: j.primaryKey, secondaryKey: j.secondaryKey } }));
       if (useSub?.name === sub.name) setUseKeys({ primaryKey: j.primaryKey, secondaryKey: j.secondaryKey });
       setSubActionMsg({ intent: 'success', text: `${which === 'primary' ? 'Primary' : 'Secondary'} key regenerated.` });

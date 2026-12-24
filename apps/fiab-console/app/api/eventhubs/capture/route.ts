@@ -14,11 +14,13 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { requireTenantAdmin } from '@/lib/auth/feature-gate';
+import { NAMESPACE_ADMIN_ONLY } from '@/lib/api/messaging-entity-access';
 import {
   eventhubsConfigGate, getEventHubCapture, updateEventHubCapture,
   type CaptureSpec,
 } from '@/lib/azure/eventhubs-client';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -34,9 +36,7 @@ function gate() {
   return null;
 }
 
-export async function GET(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(async (req: NextRequest, { session }) => {
   const g = gate(); if (g) return g;
   const hub = req.nextUrl.searchParams.get('hub')?.trim();
   if (!hub) return NextResponse.json({ ok: false, error: 'hub query param is required' }, { status: 400 });
@@ -46,11 +46,10 @@ export async function GET(req: NextRequest) {
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
-}
+});
 
-export async function PUT(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const PUT = withSession(async (req: NextRequest, { session }) => {
+  const denied = requireTenantAdmin(session, NAMESPACE_ADMIN_ONLY); if (denied) return denied;
   const g = gate(); if (g) return g;
   const body = await req.json().catch(() => ({}));
   const hub: string = typeof body?.hub === 'string' ? body.hub.trim() : '';
@@ -75,4 +74,4 @@ export async function PUT(req: NextRequest) {
     const armBody = typeof e?.body === 'string' ? e.body.slice(0, 800) : undefined;
     return NextResponse.json({ ok: false, error: e?.message || String(e), armError: armBody }, { status });
   }
-}
+});

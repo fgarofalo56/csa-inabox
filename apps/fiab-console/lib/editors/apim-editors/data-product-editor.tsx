@@ -203,7 +203,7 @@ export function DataProductEditor({ item, id }: { item: FabricItemType; id: stri
       body: JSON.stringify(patch),
     });
     const j = await r.json().catch(() => ({}));
-    if (!r.ok || j?.ok === false) throw new Error(j?.error || `HTTP ${r.status}`);
+    if (!r.ok || j?.ok === false) throw new Error(j?.reason || j?.error || `HTTP ${r.status}`);
     return { method: 'PATCH', url, requestBody: patch, status: r.status, response: j, at: new Date().toISOString() };
   }, [id]);
 
@@ -226,7 +226,7 @@ export function DataProductEditor({ item, id }: { item: FabricItemType; id: stri
         const itemState = (j?.state ?? j?.item?.state) as Record<string, unknown> | undefined;
         if (j?.ok === false) {
           // 404 on fresh items is expected; show empty form rather than error.
-          if (r.status !== 404) setLoadErr(j.error || `HTTP ${r.status}`);
+          if (r.status !== 404) setLoadErr(j?.reason || j?.error || `HTTP ${r.status}`);
         } else if (itemState) {
           setState({ ...DP_EMPTY, ...projectDataProductContent(itemState) });
           setDirty(false);
@@ -258,7 +258,7 @@ export function DataProductEditor({ item, id }: { item: FabricItemType; id: stri
           body: JSON.stringify({ workspaceId, displayName, state: snapshot }),
         });
         const j = await r.json();
-        if (!j.ok || !j.item?.id) { setStatus({ kind: 'err', msg: j.error || `HTTP ${r.status}` }); return; }
+        if (!j.ok || !j.item?.id) { setStatus({ kind: 'err', msg: j?.reason || j?.error || `HTTP ${r.status}` }); return; }
         setDirty(false);
         router.push(`/items/data-product/${encodeURIComponent(j.item.id)}`);
         return;
@@ -274,7 +274,7 @@ export function DataProductEditor({ item, id }: { item: FabricItemType; id: stri
       // an error and never cleared `dirty` over a write that had landed. The
       // POST above is a DIFFERENT route (`/api/cosmos-items/<type>`) that does
       // wrap as `{ok, item}`, which is why it correctly reads `j.ok`.
-      if (!r.ok || j?.ok === false) { setStatus({ kind: 'err', msg: j?.error || `HTTP ${r.status}` }); return; }
+      if (!r.ok || j?.ok === false) { setStatus({ kind: 'err', msg: j?.reason || j?.error || `HTTP ${r.status}` }); return; }
       setDirty(false);
       setStatus({ kind: 'ok', msg: snapshot.purviewDataProductId
         ? 'Saved to Cosmos. Re-register with Purview to propagate edits to the Unified Catalog.'
@@ -303,7 +303,7 @@ export function DataProductEditor({ item, id }: { item: FabricItemType; id: stri
         }),
       });
       const j = await r.json();
-      if (!j.ok) { setStatus({ kind: 'err', msg: j.error || `HTTP ${r.status}` }); return; }
+      if (!j.ok) { setStatus({ kind: 'err', msg: j?.reason || j?.error || `HTTP ${r.status}` }); return; }
       // Stamp apimPublished on the item so the F8 Manage-policies dialog gates
       // editing while Published (Purview parity). Persist it durably to Cosmos.
       setState((prev) => ({ ...prev, apimPublished: true }));
@@ -339,10 +339,10 @@ export function DataProductEditor({ item, id }: { item: FabricItemType; id: stri
       });
       const j = await r.json();
       if (r.status === 503 && j?.gated) {
-        setPublishApiGate({ hint: j.hint || j.error || 'APIM not configured', missing: j.missing, bicepModule: j.bicepModule });
+        setPublishApiGate({ hint: j.hint || j?.reason || j?.error || 'APIM not configured', missing: j.missing, bicepModule: j.bicepModule });
         return;
       }
-      if (!j.ok) { setPublishApiErr(j.error || `HTTP ${r.status}`); return; }
+      if (!j.ok) { setPublishApiErr(j?.reason || j?.error || `HTTP ${r.status}`); return; }
       // Hydrate the Cosmos-persisted refs from the receipt (no reload needed).
       setState((prev) => ({
         ...prev,
@@ -384,7 +384,7 @@ export function DataProductEditor({ item, id }: { item: FabricItemType; id: stri
       }
       if (!j.ok) {
         const detail = j.hint?.followUp ? ` Hint: ${j.hint.followUp}` : (j.hint ? ` Hint: ${j.hint}` : '');
-        setStatus({ kind: 'err', msg: `${j.error || `HTTP ${r.status}`}${detail}` });
+        setStatus({ kind: 'err', msg: `${j?.reason || j?.error || `HTTP ${r.status}`}${detail}` });
         return;
       }
       // Success — hydrate the local state with the returned id + timestamp
@@ -448,7 +448,7 @@ export function DataProductEditor({ item, id }: { item: FabricItemType; id: stri
         setLifecycleMsg({ intent: 'error', text: j.preconditionFailed.message });
         return;
       }
-      if (!j?.ok) { setLifecycleMsg({ intent: 'error', text: j?.error || `HTTP ${r.status}` }); return; }
+      if (!j?.ok) { setLifecycleMsg({ intent: 'error', text: j?.reason || j?.error || `HTTP ${r.status}` }); return; }
       setState((prev) => ({ ...prev, lifecycleStatus: next, lifecycleStatusAt: j.lifecycleStatusAt }));
       const label = next === 'PUBLISHED' ? 'Published' : next === 'EXPIRED' ? 'set to expired' : 'set to draft';
       setLifecycleMsg({
@@ -487,7 +487,7 @@ export function DataProductEditor({ item, id }: { item: FabricItemType; id: stri
       });
       const j = await r.json();
       if (r.status === 501) { setDsMsg({ intent: 'error', text: 'Purview not provisioned in this deployment — set LOOM_PURVIEW_ACCOUNT to register datasets.' }); return; }
-      if (!j.ok) { setDsMsg({ intent: 'error', text: j.error || `HTTP ${r.status}` }); return; }
+      if (!j.ok) { setDsMsg({ intent: 'error', text: j?.reason || j?.error || `HTTP ${r.status}` }); return; }
       const ds: DataProductDataset = { name: dsName.trim(), typeName: dsType, qualifiedName: dsQName.trim(), classifications, guid: j.guid || j.primaryGuid };
       setState((prev) => ({ ...prev, datasets: [...(prev.datasets || []), ds] }));
       setDirty(true);
@@ -513,7 +513,7 @@ export function DataProductEditor({ item, id }: { item: FabricItemType; id: stri
       });
       const j = await r.json();
       if (r.status === 501) { setGlMsg({ intent: 'error', text: 'Purview not provisioned — set LOOM_PURVIEW_ACCOUNT to manage glossary terms.' }); return; }
-      if (!j.ok) { setGlMsg({ intent: 'error', text: j.error || `HTTP ${r.status}` }); return; }
+      if (!j.ok) { setGlMsg({ intent: 'error', text: j?.reason || j?.error || `HTTP ${r.status}` }); return; }
       const link: DataProductGlossaryLink = { name: j.term?.name || glName.trim(), guid: j.term?.guid };
       setState((prev) => ({ ...prev, glossaryLinks: [...(prev.glossaryLinks || []), link] }));
       setDirty(true);
@@ -546,7 +546,7 @@ export function DataProductEditor({ item, id }: { item: FabricItemType; id: stri
     try {
       const r = await clientFetch(`/api/data-products/${encodeURIComponent(id)}/assets`);
       const j = await r.json();
-      if (!j.ok) { setAssetsErr(j.error || `HTTP ${r.status}`); return; }
+      if (!j.ok) { setAssetsErr(j?.reason || j?.error || `HTTP ${r.status}`); return; }
       const list: DataAssetWithFlags[] = j.assets || [];
       setAssets(list);
       syncAssetRefs(list);
@@ -573,7 +573,7 @@ export function DataProductEditor({ item, id }: { item: FabricItemType; id: stri
       );
       const j = await r.json();
       if (!j.ok) {
-        setAssetMsg({ intent: 'error', text: j.blocked ? `Blocked: ${j.error}` : (j.error || `HTTP ${r.status}`) });
+        setAssetMsg({ intent: 'error', text: j.blocked ? `Blocked: ${j.error}` : (j?.reason || j?.error || `HTTP ${r.status}`) });
         return;
       }
       syncAssetRefs(j.dataAssets || []);
@@ -595,7 +595,7 @@ export function DataProductEditor({ item, id }: { item: FabricItemType; id: stri
       const r = await clientFetch(`/api/catalog/lineage?source=purview&id=${encodeURIComponent(guid)}`);
       const j = await r.json();
       if (r.status === 501) { setLineageErr('Purview not provisioned — lineage requires LOOM_PURVIEW_ACCOUNT.'); return; }
-      if (!j.ok) { setLineageErr(j.error || `HTTP ${r.status}`); return; }
+      if (!j.ok) { setLineageErr(j?.reason || j?.error || `HTTP ${r.status}`); return; }
       setLineage({ nodes: j.nodes || [], edges: j.edges || [] });
     } catch (e: any) { setLineageErr(e?.message || String(e)); }
     finally { setLineageBusy(false); }

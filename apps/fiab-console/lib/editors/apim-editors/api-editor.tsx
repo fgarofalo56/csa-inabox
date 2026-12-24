@@ -211,7 +211,7 @@ export function ApimApiEditor({ item, id }: { item: FabricItemType; id: string }
     try {
       const r = await clientFetch(`/api/items/apim-api/${encodeURIComponent(id)}`);
       const j = await r.json();
-      if (!j.ok) { setApi({ loading: false, data: null, error: j.error || 'Failed to load' }); return; }
+      if (!j.ok) { setApi({ loading: false, data: null, error: j?.reason || j?.error || 'Failed to load' }); return; }
       setApi({ loading: false, data: j.api });
       setDisplayName(j.api.displayName || '');
       setPath(j.api.path || '');
@@ -275,7 +275,7 @@ export function ApimApiEditor({ item, id }: { item: FabricItemType; id: string }
         body: JSON.stringify(body),
       });
       const j = await r.json();
-      if (!j.ok) { setStatus({ kind: 'err', msg: j.error || `HTTP ${r.status}` }); return; }
+      if (!j.ok) { setStatus({ kind: 'err', msg: j?.reason || j?.error || `HTTP ${r.status}` }); return; }
       setStatus({ kind: 'ok', msg: `${j.api.displayName} (${j.api.name}) at ${new Date().toLocaleTimeString()}` });
       setApi({ loading: false, data: j.api });
       setDirty(false);
@@ -333,7 +333,7 @@ export function ApimApiEditor({ item, id }: { item: FabricItemType; id: string }
         }),
       });
       const j = await r.json();
-      if (!j.ok) throw new Error(j.error || `HTTP ${r.status}`);
+      if (!j.ok) throw new Error(j?.reason || j?.error || `HTTP ${r.status}`);
       setSpecEditorOpen(false);
       setApi({ loading: false, data: j.api });
       setStatus({ kind: 'ok', msg: `OpenAPI spec saved at ${new Date().toLocaleTimeString()}` });
@@ -372,7 +372,7 @@ export function ApimApiEditor({ item, id }: { item: FabricItemType; id: string }
         }),
       });
       const j = await r.json();
-      if (!j.ok) throw new Error(j.error || `HTTP ${r.status}`);
+      if (!j.ok) throw new Error(j?.reason || j?.error || `HTTP ${r.status}`);
       setImportOpen(false); setImportValue('');
       setApi({ loading: false, data: j.api });
       setStatus({ kind: 'ok', msg: `Imported ${importKind} at ${new Date().toLocaleTimeString()}` });
@@ -419,8 +419,8 @@ export function ApimApiEditor({ item, id }: { item: FabricItemType; id: string }
         }),
       });
       const j = await r.json();
-      if (r.status === 503 && j?.code === 'not_configured') { setOasGate(j.missing || j.error || 'APIM not configured'); return; }
-      if (!j.ok) { setOasErr(j.error || `HTTP ${r.status}`); return; }
+      if (r.status === 503 && j?.code === 'not_configured') { setOasGate(j.missing || j?.reason || j?.error || 'APIM not configured'); return; }
+      if (!j.ok) { setOasErr(j?.reason || j?.error || `HTTP ${r.status}`); return; }
       setOasOpen(false);
       setStatus({ kind: 'ok', msg: `Imported ${j.api.displayName || j.api.name} (${j.api.name}) at path /${j.api.path}` });
       // Navigate to the created/updated API so its operations + spec render.
@@ -448,7 +448,7 @@ export function ApimApiEditor({ item, id }: { item: FabricItemType; id: string }
         body: JSON.stringify({ method: testMethod, urlTemplate: testTemplate, headers, body: testBody || undefined }),
       });
       const j = await r.json();
-      if (!j.ok) { setTestErr(j.error || `HTTP ${r.status}`); return; }
+      if (!j.ok) { setTestErr(j?.reason || j?.error || `HTTP ${r.status}`); return; }
       setTestResp({ status: j.status, statusText: j.statusText, headers: j.headers, body: j.body, keySource: j.keySource });
     } catch (e: any) { setTestErr(e?.message || String(e)); }
     finally { setTestBusy(false); }
@@ -477,7 +477,7 @@ export function ApimApiEditor({ item, id }: { item: FabricItemType; id: string }
     try {
       const r = await clientFetch(`/api/items/apim-api/${encodeURIComponent(id)}/operations?operationId=${encodeURIComponent(operationName)}`);
       const j = await r.json();
-      if (!j.ok) { setOpErr(j.error || `HTTP ${r.status}`); return; }
+      if (!j.ok) { setOpErr(j?.reason || j?.error || `HTTP ${r.status}`); return; }
       const o: ApimOperation = j.operation;
       setOpDraft({
         operationId: o.name, isNew: false,
@@ -520,7 +520,7 @@ export function ApimApiEditor({ item, id }: { item: FabricItemType; id: string }
         body: JSON.stringify(payload),
       });
       const j = await r.json();
-      if (!j.ok) { setOpErr(j.error || `HTTP ${r.status}`); return; }
+      if (!j.ok) { setOpErr(j?.reason || j?.error || `HTTP ${r.status}`); return; }
       setOpDialogOpen(false);
       setOpMsg({ intent: 'success', text: `${opDraft.isNew ? 'Created' : 'Updated'} operation ${j.operation.displayName} (${j.operation.method} ${j.operation.urlTemplate}).` });
       loadOps();
@@ -534,7 +534,7 @@ export function ApimApiEditor({ item, id }: { item: FabricItemType; id: string }
     try {
       const r = await clientFetch(`/api/items/apim-api/${encodeURIComponent(id)}/operations?operationId=${encodeURIComponent(operationName)}`, { method: 'DELETE' });
       const j = await r.json();
-      if (!j.ok) { setOpMsg({ intent: 'error', text: j.error || `HTTP ${r.status}` }); return; }
+      if (!j.ok) { setOpMsg({ intent: 'error', text: j?.reason || j?.error || `HTTP ${r.status}` }); return; }
       setOpMsg({ intent: 'success', text: `Deleted operation ${label}.` });
       loadOps();
     } catch (e: any) { setOpMsg({ intent: 'error', text: e?.message || String(e) }); }
@@ -570,7 +570,7 @@ export function ApimApiEditor({ item, id }: { item: FabricItemType; id: string }
         body: JSON.stringify({ apiRevision: newRev.trim(), description: newRevDesc || undefined, release: newRevRelease, notes: newRevDesc || undefined }),
       });
       const j = await r.json();
-      if (!j.ok) { setRevMsg({ intent: 'error', text: j.error || `HTTP ${r.status}` }); return; }
+      if (!j.ok) { setRevMsg({ intent: 'error', text: j?.reason || j?.error || `HTTP ${r.status}` }); return; }
       setRevMsg({ intent: 'success', text: `Created revision ${newRev}${newRevRelease ? ' and released (now current)' : ''}.` });
       setNewRev(''); setNewRevDesc('');
       loadRevs();

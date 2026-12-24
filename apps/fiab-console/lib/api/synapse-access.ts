@@ -1,0 +1,158 @@
+/**
+ * The access rule of everything that changes or runs an object in the shared
+ * Synapse workspace, in one place. Reads are open to any signed-in user.
+ *
+ * An object (pipeline, dataset, data flow, linked service, trigger, integration
+ * runtime, script or Spark job definition) belongs to the item that Loom
+ * recorded as its creator: write access to that item is needed to overwrite,
+ * run or delete it. A pipeline also belongs to the item whose provisioning
+ * receipt names it. Every other object needs a tenant admin, and so do
+ * integration runtime keys. A new object needs write access to the item it is
+ * created from, which then owns it.
+ *
+ * Notebooks have their own rule (`lib/notebook/synapse-notebook-write`).
+ */
+import { NextResponse, type NextRequest } from 'next/server';
+import type { SessionPayload } from '@/lib/auth/session';
+import { isTenantAdmin, requireTenantAdmin } from '@/lib/auth/feature-gate';
+import type { LoomItemRef } from '@/lib/api/loom-item-header';
+import { pageItemAccess, refItemAccess } from '@/lib/api/page-item-access';
+import { canUseAnItem } from '@/lib/api/recorded-object-access';
+import {
+  forgetObject, itemsRecording, itemsWithPipelineReceipt, objectRef, recordCreatedObject, type OwnerItem,
+} from '@/lib/azure/created-objects';
+import { synapseArtifactExists } from '@/lib/azure/synapse-artifacts-client';
+import { getSynapseIntegrationRuntimeStatus } from '@/lib/azure/synapse-dev-client';
+
+/** Each kind with its name in messages and its collection on the workspace. */
+const KINDS = {
+  pipeline: ['pipeline', 'pipelines'],
+  dataset: ['dataset', 'datasets'],
+  dataflow: ['data flow', 'dataflows'],
+  linkedservice: ['linked service', 'linkedservices'],
+  trigger: ['trigger', 'triggers'],
+  runtime: ['integration runtime', ''],
+  sqlscript: ['SQL script', 'sqlScripts'],
+  kqlscript: ['KQL script', 'kqlScripts'],
+  sparkjob: ['Spark job definition', 'sparkJobDefinitions'],
+} as const;
+export type SynapseKind = keyof typeof KINDS;
+
+/** Items whose editors author objects in the shared Synapse workspace. */
+const SYNAPSE_ITEM_TYPES: ReadonlySet<string> = new Set([
+  'synapse-pipeline', 'data-pipeline', 'adf-pipeline', 'mapping-dataflow', 'dataflow', 'copy-job',
+  'linked-service', 'integration-runtime', 'synapse-notebook', 'notebook', 'spark-job-definition',
+  'synapse-spark-pool',
+]);
+
+export const RUNTIME_KEYS_ADMIN_ONLY = {
+  reason: 'Synapse integration runtime keys are restricted to tenant admins.',
+  remediation: 'Ask a tenant admin to do this.',
+};
+const ITEM_WRITE_NEEDED = {
+  reason: 'Creating or running objects in the shared Synapse workspace needs edit access to the item you are working in.',
+  remediation: 'Open a saved item you can edit and try again, or ask a tenant admin.',
+};
+
+const refOf = (kind: SynapseKind, name: string) => objectRef(`synapse-${kind}`, name);
+
+async function owners(kind: SynapseKind, name: string) {
+  const recorded = await itemsRecording(refOf(kind, name));
+  return recorded.length || kind !== 'pipeline' ? recorded : itemsWithPipelineReceipt(name);
+}
+
+/** Any answer but found or 404 throws. */
+async function exists(kind: SynapseKind, name: string): Promise<boolean> {
+  if (kind !== 'runtime') return synapseArtifactExists(KINDS[kind][1], name);
+  return getSynapseIntegrationRuntimeStatus(name).then(() => true, (e) => {
+    if ((e as { status?: number })?.status === 404) return false;
+    throw e;
+  });
+}
+
+/** A refusal, or null when the request comes from an item `session` can edit (for a new object, or a run that names none). */
+export async function denySynapseWork(req: NextRequest, session: SessionPayload): Promise<NextResponse | null> {
+  if (isTenantAdmin(session)) return null;
+  return (await pageItemAccess(req, session, SYNAPSE_ITEM_TYPES))?.canWrite ? null : requireTenantAdmin(session, ITEM_WRITE_NEEDED);
+}
+
+/** The same rule for a job that names its item in stored configuration. */
+export async function maySendSynapseWork(session: SessionPayload, ref: LoomItemRef | null | undefined): Promise<boolean> {
+  if (isTenantAdmin(session)) return true;
+  return !!(await refItemAccess(session, ref, SYNAPSE_ITEM_TYPES))?.canWrite;
+}
+
+/** True for a tenant admin, and for write access to an item that owns the object. */
+async function mayChange(session: SessionPayload, kind: SynapseKind, name: string): Promise<boolean> {
+  if (isTenantAdmin(session)) return true;
+  return canUseAnItem(session, await owners(kind, name), 'write');
+}
+
+/** A refusal, or null when `session` may overwrite, run or delete the object. */
+export async function denySynapseObject(session: SessionPayload, kind: SynapseKind, name: string): Promise<NextResponse | null> {
+  if (await mayChange(session, kind, name)) return null;
+  return requireTenantAdmin(session, {
+    reason: `Loom has no record that an item you can edit created the Synapse ${KINDS[kind][0]} "${name}", so only a tenant admin can change or run it.`,
+    remediation: kind === 'pipeline'
+      ? 'Ask a tenant admin to bind this pipeline to your item, which gives the item\'s editors access to it.'
+      : `Create your own ${KINDS[kind][0]} under another name, or ask a tenant admin.`,
+  });
+}
+
+/** Pipelines named anywhere in `spec` (a trigger starts them, an Execute Pipeline activity runs them). */
+function pipelinesIn(spec: unknown, found = new Set<string>()): Set<string> {
+  if (!spec || typeof spec !== 'object') return found;
+  const o = spec as Record<string, unknown>;
+  if (o.type === 'PipelineReference' && typeof o.referenceName === 'string') found.add(o.referenceName);
+  for (const v of Object.values(o)) pipelinesIn(v, found);
+  return found;
+}
+
+/**
+ * Create or overwrite an object. A new one is recorded on `item`; an existing
+ * one follows `denySynapseObject`. The PUT replaces what it finds, so the name
+ * is looked up first, and nothing is written when that fails.
+ */
+export async function saveSynapseObjectFor<T>(
+  session: SessionPayload, item: OwnerItem | null, kind: SynapseKind, name: string, spec: unknown, put: () => Promise<T>,
+): Promise<{ saved: T } | { denied: NextResponse }> {
+  const mine = await mayChange(session, kind, name);
+  if (!mine && !item) return { denied: requireTenantAdmin(session, ITEM_WRITE_NEEDED)! };
+  for (const ref of pipelinesIn(spec)) {
+    if (kind === 'pipeline' && ref.toLowerCase() === name.toLowerCase()) continue;
+    const denied = await denySynapseObject(session, 'pipeline', ref);
+    if (denied) return { denied };
+  }
+  const taken = await exists(kind, name);
+  if (taken && !mine) {
+    return {
+      denied: NextResponse.json({
+        ok: false,
+        code: 'already_exists',
+        error: `A Synapse ${KINDS[kind][0]} named "${name}" already exists and Loom has no record that an item you can edit created it. Choose another name, or ask a tenant admin.`,
+      }, { status: 409 }),
+    };
+  }
+  const saved = await put();
+  if (!taken && item) await recordCreatedObject(item, refOf(kind, name));
+  return { saved };
+}
+
+/** `saveSynapseObjectFor` with the item the request names. */
+export async function saveSynapseObject<T>(
+  req: NextRequest, session: SessionPayload, kind: SynapseKind, name: string, spec: unknown, put: () => Promise<T>,
+): Promise<{ saved: T } | { denied: NextResponse }> {
+  const access = await pageItemAccess(req, session, SYNAPSE_ITEM_TYPES);
+  return saveSynapseObjectFor(session, access?.canWrite ? access.item : null, kind, name, spec, put);
+}
+
+/** Delete an object, then drop its records. */
+export async function deleteSynapseObject(kind: SynapseKind, name: string, remove: () => Promise<void>): Promise<void> {
+  await remove();
+  await forgetObject(refOf(kind, name));
+}
+
+/** Give a pipeline that no item owns to `item`. For a tenant admin who binds it there. */
+export async function assignUnownedPipeline(item: OwnerItem, name: string): Promise<void> {
+  if (!(await owners('pipeline', name)).length) await recordCreatedObject(item, refOf('pipeline', name));
+}

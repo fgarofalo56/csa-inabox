@@ -832,6 +832,8 @@ export interface ApimSubscriptionSummary {
   displayName?: string;
   scope?: string;
   state?: string;
+  /** Why the state last changed, as whoever changed it wrote it. */
+  stateComment?: string;
   createdDate?: string;
 }
 
@@ -843,6 +845,7 @@ function shapeSubscription(raw: any): ApimSubscriptionSummary {
     displayName: p.displayName,
     scope: p.scope,
     state: p.state,
+    stateComment: p.stateComment,
     createdDate: p.createdDate,
   };
 }
@@ -939,11 +942,12 @@ export async function deleteSubscription(sid: string): Promise<void> {
  */
 export async function updateSubscription(
   sid: string,
-  patch: { displayName?: string; state?: 'active' | 'suspended' | 'cancelled' },
+  patch: { displayName?: string; state?: 'active' | 'suspended' | 'cancelled'; stateComment?: string },
 ): Promise<ApimSubscriptionSummary> {
   const properties: any = {};
   if (patch.displayName) properties.displayName = patch.displayName;
   if (patch.state) properties.state = patch.state;
+  if (patch.stateComment) properties.stateComment = patch.stateComment;
   const res = await apimFetch(`/subscriptions/${encodeURIComponent(sid)}`, {
     method: 'PATCH',
     headers: { 'If-Match': '*' },
@@ -1133,7 +1137,8 @@ export type TestCallKeySource = 'provided' | 'subscription' | 'master' | 'none';
  *   2. `subscriptionId`   — resolve the active subscription's primary key
  *                           server-side via listSecrets (the key never leaves
  *                           Azure until revealed to the authenticated session).
- *   3. `master`           — the all-access subscription, last-resort only.
+ *   3. `master`           — the all-access subscription, last-resort only and
+ *                           only when the route passes `masterKey: true`.
  * The chosen source is returned as `keySource` so the UI can show which key the
  * gateway saw (and prompt the user to pick/enter one when none was usable).
  */
@@ -1148,6 +1153,8 @@ export async function testApiCall(args: {
   subscriptionId?: string;
   /** A raw subscription key supplied by the caller (manual entry). Wins over id. */
   subscriptionKey?: string;
+  /** Allow the all-access key as the last resort. It opens every API. */
+  masterKey: boolean;
 }): Promise<{
   status: number; statusText: string; headers: Record<string, string>;
   body: string; gatewayUrl: string; keySource: TestCallKeySource;
@@ -1168,9 +1175,9 @@ export async function testApiCall(args: {
     try {
       const keys = await getSubscriptionKeys(args.subscriptionId);
       if (keys.primaryKey) { key = keys.primaryKey; keySource = 'subscription'; }
-    } catch { /* fall through to master */ }
+    } catch { /* fall through */ }
   }
-  if (!key) {
+  if (!key && args.masterKey) {
     // The built-in all-access subscription is named "master".
     try {
       const keys = await getSubscriptionKeys('master');

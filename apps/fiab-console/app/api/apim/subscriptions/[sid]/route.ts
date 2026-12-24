@@ -14,7 +14,8 @@ import {
   apimConfigGate, updateSubscription, deleteSubscription, ApimError,
 } from '@/lib/azure/apim-client';
 import { apiHonestGateError } from '@/lib/api/gate-envelope';
-import { withSession } from '@/lib/api/route-toolkit';
+import { GATEWAY_ADMIN_ONLY } from '@/lib/api/apim-access';
+import { withTenantAdmin } from '@/lib/api/route-toolkit';
 import { scopeRoute } from '@/lib/api-gateway/registry/resolve-gateway';
 
 export const runtime = 'nodejs';
@@ -41,7 +42,7 @@ function fail(e: any) {
 }
 
 // WS-D1: session-only routes adopted onto `withSession` (params resolved by the wrapper).
-const PATCH_h = withSession<{ sid: string }>(async (req, { params }) => {
+const PATCH_h = withTenantAdmin<{ sid: string }>(async (req, { params }) => {
   const g = gate(); if (g) return g;
   const sid = params.sid;
   const body = await req.json().catch(() => ({}));
@@ -60,15 +61,15 @@ const PATCH_h = withSession<{ sid: string }>(async (req, { params }) => {
     const subscription = await updateSubscription(sid, { state: state as SubState | undefined, displayName });
     return NextResponse.json({ ok: true, subscription });
   } catch (e: any) { return fail(e); }
-});
+}, GATEWAY_ADMIN_ONLY);
 
-const DELETE_h = withSession<{ sid: string }>(async (_req, { params }) => {
+const DELETE_h = withTenantAdmin<{ sid: string }>(async (_req, { params }) => {
   const g = gate(); if (g) return g;
   try {
     await deleteSubscription(params.sid);
     return NextResponse.json({ ok: true });
   } catch (e: any) { return fail(e); }
-});
+}, GATEWAY_ADMIN_ONLY);
 
 // `?gateway=<id>` retargets the handler at a registered gateway; absent = unchanged.
 export const PATCH = scopeRoute(PATCH_h);

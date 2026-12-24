@@ -4820,6 +4820,111 @@ const ADMIN_SHAPE_UNSCOPED = new Map([
     },
   ],
   [
+    'lib/copilot/data-service-tools.ts:byRole',
+    {
+      verdict: 'ORG-WIDE',
+      requires: ['isTenantAdmin(', 'askerSession('],
+      why:
+        'ORG-WIDE. `isTenantAdmin` decides who may use the shared Synapse, lake and Databricks ' +
+        'services without an item, as in the matching routes. The admin branch reads no workspace ' +
+        'or item document. Every other caller works in an item, through the guard of that route.',
+    },
+  ],
+  [
+    'lib/api/synapse-access.ts:mayChange',
+    {
+      verdict: 'ORG-WIDE',
+      requires: ['isTenantAdmin(', 'canUseAnItem(', 'owners('],
+      why:
+        'ORG-WIDE (the admin branch only). `isTenantAdmin` decides who may change an object in the ' +
+        'Synapse workspace, a resource of the deployment; it returns before any item document is ' +
+        'read. Every other caller is judged on the items that record the object, through ' +
+        '`canUseAnItem` (-> `resolveItemAccessByOid`, which carries the tenant boundary).',
+    },
+  ],
+  [
+    'lib/api/synapse-access.ts:denySynapseWork',
+    {
+      verdict: 'ORG-WIDE',
+      requires: ['isTenantAdmin(', 'pageItemAccess(', '?.canWrite'],
+      why:
+        'ORG-WIDE (the admin branch only). `isTenantAdmin` decides who may change the Synapse ' +
+        'workspace, a resource of the deployment; it returns before any item document is read. ' +
+        'Every other caller is judged on `pageItemAccess` (-> `resolveItemAccessByOid`, which ' +
+        'carries the tenant boundary).',
+    },
+  ],
+  [
+    'lib/api/synapse-access.ts:maySendSynapseWork',
+    {
+      verdict: 'ORG-WIDE',
+      requires: ['isTenantAdmin(', 'refItemAccess(', '?.canWrite'],
+      why:
+        'ORG-WIDE (the admin branch only). `isTenantAdmin` decides who may schedule Spark code on ' +
+        'the deployment\'s Spark service; it returns before any item document is read. Every other ' +
+        'caller is judged on `refItemAccess` (-> `resolveItemAccessByOid`, which carries the ' +
+        'tenant boundary).',
+    },
+  ],
+  [
+    'lib/scheduler/schedule-access.ts:mayRunOnAdx',
+    {
+      verdict: 'ORG-WIDE',
+      requires: ['isTenantAdmin(', 'resolveItemAccessByOid(', '!access?.canWrite', 'workspaceAdxScope('],
+      why:
+        'ORG-WIDE (the admin branch only). `isTenantAdmin` decides who may schedule a command on ' +
+        'the deployment\'s ADX cluster; it returns before any item document is read. Every other ' +
+        'caller is judged on `resolveItemAccessByOid`, which carries the tenant boundary, and on ' +
+        'the databases of that item.',
+    },
+  ],
+  [
+    'lib/api/apim-access.ts:denyApimObject',
+    {
+      verdict: 'ORG-WIDE',
+      requires: ['isTenantAdmin(', 'resolveItemAccessByOid(', '?.canWrite'],
+      why:
+        'ORG-WIDE (the admin branch only). `isTenantAdmin` decides who may change the API ' +
+        'Management service, a resource of the deployment; it returns before any item document is ' +
+        'read. Every other caller is judged on `resolveItemAccessByOid`, which carries the tenant ' +
+        'boundary.',
+    },
+  ],
+  [
+    'lib/api/messaging-entity-access.ts:denyRecordedEntity',
+    {
+      verdict: 'ORG-WIDE',
+      requires: ['isTenantAdmin(', 'mayUseRecordedObject('],
+      why:
+        'ORG-WIDE (the admin branch only). `isTenantAdmin` decides who may use an event hub, queue ' +
+        'or topic of the deployment\'s own namespaces; it returns before any item document is read. ' +
+        'Every other caller is judged on `mayUseRecordedObject` (-> `resolveItemAccessByOid`, ' +
+        'which carries the tenant boundary).',
+    },
+  ],
+  [
+    'lib/api/messaging-entity-access.ts:createEntityForItem',
+    {
+      verdict: 'ORG-WIDE',
+      requires: ['isTenantAdmin(', 'pageItemAccess(', '!admin && !access?.canWrite', 'if (!taken && access?.canWrite)'],
+      why:
+        'ORG-WIDE. An admin may create an event hub, queue or topic on the deployment\'s own ' +
+        'namespaces without an item. The item document is read for every caller, through ' +
+        '`pageItemAccess` (-> `resolveItemAccessByOid`, which carries the tenant boundary), and ' +
+        'written only when that access has `canWrite`.',
+    },
+  ],
+  [
+    'lib/api/deployment-scope.ts:denyForeignResource',
+    {
+      verdict: 'ORG-WIDE',
+      requires: ['isTenantAdmin(', 'parseArmResourceId(', 'denyUnlessDeploymentResource('],
+      why:
+        'ORG-WIDE. `isTenantAdmin` decides who may name an Azure resource outside the deployment ' +
+        'inventory. No workspace or item document is read.',
+    },
+  ],
+  [
     'lib/azure/connections-store.ts:consoleIdentityTargetFor',
     {
       verdict: 'ORG-WIDE',

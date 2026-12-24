@@ -8,6 +8,7 @@
  */
 
 import type { LoomToolRegistry } from '../azure/copilot-orchestrator';
+import { dedicatedToolTarget, ITEM_PARAM } from './data-service-tools';
 import {
   dedicatedTarget,
   executeQuery,
@@ -120,12 +121,14 @@ export function registerWarehouseTools(registry: LoomToolRegistry): void {
       'Run EXPLAIN WITH_RECOMMENDATIONS on a T-SQL query against the Synapse Dedicated SQL pool. Returns the distributed-query-plan XML (compiled, not executed) plus a human-readable summary of its data-movement steps. Use this before suggesting query optimizations.',
     parameters: {
       type: 'object',
-      properties: { sql: { type: 'string' } },
+      properties: { sql: { type: 'string' }, item: ITEM_PARAM },
       required: ['sql'],
       additionalProperties: false,
     },
-    handler: async ({ sql }: { sql: string }) => {
-      const xml = await explainQuery(dedicatedTarget(), String(sql), true);
+    handler: async ({ sql, item }: { sql: string; item?: string }, ctx) => {
+      const on = await dedicatedToolTarget(item, ctx);
+      if (!('target' in on)) return on;
+      const xml = await explainQuery(on.target, String(sql), true);
       return { xml: xml.slice(0, 8000), summary: summarizeExplainXml(xml) };
     },
   });
@@ -136,12 +139,14 @@ export function registerWarehouseTools(registry: LoomToolRegistry): void {
       'Execute a T-SQL statement on the Synapse Dedicated SQL pool and return real rows (capped at 100 for Copilot use). The pool must be Online.',
     parameters: {
       type: 'object',
-      properties: { sql: { type: 'string' } },
+      properties: { sql: { type: 'string' }, item: ITEM_PARAM },
       required: ['sql'],
       additionalProperties: false,
     },
-    handler: async ({ sql }: { sql: string }) => {
-      const r = await executeQuery(dedicatedTarget(), String(sql), 30_000);
+    handler: async ({ sql, item }: { sql: string; item?: string }, ctx) => {
+      const on = await dedicatedToolTarget(item, ctx);
+      if (!('target' in on)) return on;
+      const r = await executeQuery(on.target, String(sql), 30_000);
       return {
         columns: r.columns,
         rows: r.rows.slice(0, 100),

@@ -2008,6 +2008,21 @@ const META = {
  * PR may modify a baselined file WITHOUT fixing its sites.
  */
 export const TOUCH_EXEMPT = new Map([
+  // Two pipeline and Spark surfaces: touched only to send the open item with
+  // each request and to show the reason of a refusal. No input changed.
+  [
+    'apps/fiab-console/lib/components/pipeline/integration-runtime-manager.tsx',
+    'sends the open item with each request; the one site is a self-hosted runtime password box, unchanged here',
+  ],
+  [
+    'apps/fiab-console/lib/editors/synapse-spark-editor.tsx',
+    'sends the open item with each request; the four abfss:// file fields need the lake picker and are unchanged here',
+  ],
+  // connect-source-dialog.tsx: touched only to show the reason of a refusal.
+  [
+    'apps/fiab-console/lib/components/realtime-hub/connect-source-dialog.tsx',
+    'shows the reason when a request is refused; its text inputs are unchanged here',
+  ],
   // manage-panel.tsx: touched only to send its requests through `clientFetch`,
   // which adds the item id the Data Factory routes read. Its 14 sites describe
   // the linked service the user is authoring and are unchanged.

@@ -1,5 +1,6 @@
 'use client';
 
+import { refusalText } from '@/lib/util/admin-refusal';
 import { clientFetch } from '@/lib/client-fetch';
 /**
  * Synapse Dedicated + Serverless SQL editors — fully wired against the
@@ -718,7 +719,9 @@ export function SynapseDedicatedSqlPoolEditor({ item, id }: { item: FabricItemTy
   const resume = useCallback(async () => {
     setResuming(true);
     try {
-      await clientFetch(`/api/items/synapse-dedicated-sql-pool/${id}/resume`, { method: 'POST' });
+      const r = await clientFetch(`/api/items/synapse-dedicated-sql-pool/${id}/resume`, { method: 'POST' });
+      const j = await r.json().catch(() => null);
+      if (!r.ok) throw new Error(`The pool was not resumed. ${refusalText(j, r.status)}`);
       startPolling();
     } catch (e: any) {
       setResult({ ok: false, error: e?.message || String(e) });
@@ -727,11 +730,12 @@ export function SynapseDedicatedSqlPoolEditor({ item, id }: { item: FabricItemTy
   }, [id, startPolling]);
 
   const pause = useCallback(async () => {
-    await clientFetch(`/api/items/synapse-dedicated-sql-pool/${id}/state`, {
+    const r = await clientFetch(`/api/items/synapse-dedicated-sql-pool/${id}/state`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ action: 'pause' }),
     });
+    if (!r.ok) setResult({ ok: false, error: `The pool was not paused. ${refusalText(await r.json().catch(() => null), r.status)}` });
     refreshState();
   }, [id, refreshState]);
 

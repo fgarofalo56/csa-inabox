@@ -34,6 +34,7 @@
 import { createNotebook, listNotebooks, updateNotebookDefinition, FabricError, fabricHint } from '@/lib/azure/fabric-client';
 import {
   synapseConfigGate,
+  synapseArtifactExists,
   upsertNotebook as upsertSynapseNotebook,
   type SynapseNotebook,
 } from '@/lib/azure/synapse-artifacts-client';
@@ -42,7 +43,8 @@ import {
   importNotebook as importDatabricksNotebook,
   mkdirsWorkspace as mkdirsDatabricksWorkspace,
 } from '@/lib/azure/databricks-client';
-import type { Provisioner, ProvisionResult } from './types';
+import { loadOwner, objectRef, ownSynapseArtifactName, recordCreatedObject } from '@/lib/azure/created-objects';
+import type { Provisioner, ProvisionerInput, ProvisionResult } from './types';
 import { resolveInfraResidual } from './types';
 import { trimEdges } from '@/lib/util/trim';
 
@@ -325,7 +327,7 @@ function buildDatabricksSource(content: any, displayName: string): { source: str
  * (caller emits the combined remediation gate).
  */
 async function provisionAzureNative(
-  input: { content: unknown; displayName: string; appId: string },
+  input: Pick<ProvisionerInput, 'content' | 'displayName' | 'appId' | 'cosmosItemId' | 'workspaceId'>,
   steps: string[],
 ): Promise<ProvisionResult | null> {
   // #3530 — the artifact that lands in Synapse / Databricks carries the
@@ -354,11 +356,18 @@ async function provisionAzureNative(
     steps.push(`No Fabric workspace bound — importing into Synapse workspace '${ws}'.`);
     // Synapse artifact names disallow spaces and several punctuation chars;
     // normalize to a safe artifact name while keeping it human-readable.
-    const safeName = trimEdges(input.displayName.replace(/[^A-Za-z0-9_]+/g, '_'), '_') || 'loom_notebook';
-    const artifact = buildSynapseNotebook(content, safeName, input.appId);
-    steps.push(`Built Synapse notebook artifact '${safeName}' with ${cellCount} cells.`);
+    const base = trimEdges(input.displayName.replace(/[^A-Za-z0-9_]+/g, '_'), '_') || 'loom_notebook';
     try {
+      // The PUT replaces a notebook of the same name, so take a name that is
+      // free or already this item's.
+      const owner = await loadOwner(input.cosmosItemId, input.workspaceId);
+      const own = await ownSynapseArtifactName(owner, 'synapse-notebook', base, (n) => synapseArtifactExists('notebooks', n));
+      const safeName = own.name;
+      if (safeName !== base) steps.push(`'${base}' is another notebook's name, so this notebook is '${safeName}'.`);
+      const artifact = buildSynapseNotebook(content, safeName, input.appId);
+      steps.push(`Built Synapse notebook artifact '${safeName}' with ${cellCount} cells.`);
       const saved = await upsertSynapseNotebook(safeName, artifact);
+      if (own.isNew) await recordCreatedObject(owner, objectRef('synapse-notebook', safeName));
       steps.push('PUT /notebooks accepted (Synapse Studio artifact created).');
       return {
         status: 'created',
@@ -464,7 +473,7 @@ export const notebookProvisioner: Provisioner = async (input): Promise<Provision
 
   if (!useFabric) {
     const fallback = await provisionAzureNative(
-      { content: input.content, displayName: input.displayName, appId: input.appId },
+      input,
       steps,
     );
     if (fallback) return fallback;

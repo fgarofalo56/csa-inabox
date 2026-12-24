@@ -74,6 +74,14 @@ failed with the reason, the failure notification is sent, and the schedule
 stays enabled. Someone who has the right can save it again to take it over.
 The pipeline runs in the factory the item is connected to.
 
+## Who may run a Spark or ADX job
+
+The same checks apply at the same moments. A Spark job (`aml-spark`,
+`synapse-livy`) needs edit access to the notebook, pipeline or Spark item set as
+the schedule's item. An `adx-command` job needs edit access to the schedule's KQL
+database, eventhouse or queryset, and a database of that item. A tenant admin may
+run all of them.
+
 ## Env / bicep
 
 - No new bicep param (256-param ceiling respected). No new **emitted** env var —

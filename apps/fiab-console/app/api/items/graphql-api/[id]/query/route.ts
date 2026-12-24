@@ -64,6 +64,7 @@ export const POST = withWorkspaceOwner(ITEM_TYPE, { allowReadRoles: true }, asyn
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ query, variables: b?.variables || {} }),
+      masterKey: true, // only this item's own API is called
     });
     // HONEST GATE: a synthetic GraphQL API with NO field resolver policies and
     // no backend service URL answers every query with "Resolvers are not

@@ -1,0 +1,180 @@
+/**
+ * Which Loom item created an object on a service the deployment shares: event
+ * hubs, queues, topics, published APIs and the objects of the Synapse workspace.
+ *
+ * The record is server-owned item state: one `<kind>:<name>` entry for each
+ * object the item created. An item uses the objects it created. A hub or
+ * pipeline from before this record existed also counts for the item whose
+ * provisioning receipt names it, unless another item records creating it.
+ */
+import { itemsContainer } from './cosmos-client';
+import { eventstreamRecordedNamespace, sharedWorkspaceHubOrdinal, suffixedArtifactName } from './backing-name';
+import { ensureEventHubReport, eventhubsConfigGate, readEventHubsConfig, type CreateEventHubSpec, type EventHubsConfig } from './eventhubs-client';
+import { saveItemState } from './kusto-client';
+import type { WorkspaceItem } from '@/lib/types/workspace';
+
+/** Queues and topics share one set of names, so they are one kind. */
+export type ObjectKind =
+  | 'hub' | 'bus' | 'api'
+  | 'synapse-pipeline' | 'synapse-dataset' | 'synapse-dataflow' | 'synapse-linkedservice' | 'synapse-trigger'
+  | 'synapse-notebook' | 'synapse-runtime' | 'synapse-sqlscript' | 'synapse-kqlscript' | 'synapse-sparkjob';
+
+/** Server-owned item state holding the record. */
+export const CREATED_OBJECTS_KEY = 'sharedObjectsCreated';
+
+export type OwnerItem = Pick<WorkspaceItem, 'id' | 'workspaceId'> & { state?: Record<string, any> | null };
+
+/** The deployment's main Event Hubs namespace, '' when none is configured. */
+const mainNamespace = () => (eventhubsConfigGate() ? '' : readEventHubsConfig().namespace.toLowerCase());
+
+/** A hub on a spill namespace is recorded with its namespace; every other object by name alone. */
+export function objectRef(kind: ObjectKind, name: string, namespace?: string): string {
+  const n = name.trim().toLowerCase();
+  const spill = kind === 'hub' && namespace && namespace.toLowerCase() !== mainNamespace();
+  return spill ? `${kind}:${namespace.toLowerCase()}/${n}` : `${kind}:${n}`;
+}
+
+function recordOf(item: OwnerItem): string[] {
+  const raw = item.state?.[CREATED_OBJECTS_KEY];
+  return Array.isArray(raw) ? raw.filter((e): e is string => typeof e === 'string') : [];
+}
+
+/** True when the item itself records creating `ref`. */
+export const itemRecords = (item: OwnerItem, ref: string): boolean => recordOf(item).includes(ref);
+
+/** The items that record creating `ref`. */
+export async function itemsRecording(ref: string): Promise<WorkspaceItem[]> {
+  const items = await itemsContainer();
+  const { resources } = await items.items
+    .query<WorkspaceItem>({
+      query: `SELECT * FROM c WHERE ARRAY_CONTAINS(c.state.${CREATED_OBJECTS_KEY}, @e)`,
+      parameters: [{ name: '@e', value: ref }],
+    })
+    .fetchAll();
+  return resources;
+}
+
+/** The stored item, for a caller that holds only its ids. */
+export async function loadOwner(id: string, workspaceId: string): Promise<OwnerItem> {
+  const { resource } = await (await itemsContainer()).item(id, workspaceId).read<WorkspaceItem>();
+  return resource ?? { id, workspaceId };
+}
+
+/** Drop `ref` from every item that records it. */
+export async function forgetObject(ref: string): Promise<void> {
+  for (const item of await itemsRecording(ref)) {
+    await saveItemState(item as any, { [CREATED_OBJECTS_KEY]: recordOf(item).filter((e) => e !== ref) });
+  }
+}
+
+/** Record that `item` created the object. Older records of the name are dropped first. */
+export async function recordCreatedObject(item: OwnerItem, ref: string): Promise<void> {
+  await forgetObject(ref);
+  const items = await itemsContainer();
+  const { resource } = await items.item(item.id, item.workspaceId).read<WorkspaceItem>();
+  const current = recordOf((resource ?? item) as OwnerItem);
+  await saveItemState(item as any, { [CREATED_OBJECTS_KEY]: [...new Set([...current, ref])] });
+}
+
+/** Hub names Loom derives from the whole item id, so they can only be this item's. */
+function isDerivedHubName(itemId: string, hub: string): boolean {
+  const id = itemId.toLowerCase();
+  if (id.length < 32) return false;
+  return hub === `custom-${id}` || hub.startsWith(`loom-cdc-${id}-`) || hub.startsWith(`loom-mirrorcdf-${id}`.slice(0, 50));
+}
+
+/** True when the item may stream through `hub`: its own hub, or the hub its workspace shares. `namespace` defaults to the main one. */
+export async function itemMayUseHub(item: OwnerItem, hub: string, namespace?: string): Promise<boolean> {
+  const name = hub.trim().toLowerCase();
+  if (!name) return false;
+  if (sharedWorkspaceHubOrdinal(name.replace(/-out$/, ''), item.workspaceId) !== null) return true;
+  const owners = await itemsRecording(objectRef('hub', name, namespace));
+  if (owners.length) return owners.some((o) => o.id === item.id);
+  if (isDerivedHubName(item.id, name)) return true;
+  const ids = item.state?.provisioning?.secondaryIds;
+  if (typeof ids?.eventHub !== 'string' || ids.eventHub.trim().toLowerCase() !== name) return false;
+  const recorded = /\/namespaces\/([^/]+)\//i.exec(String(ids.ehId ?? ''))?.[1]
+    ?? eventstreamRecordedNamespace({ provisioning: item.state?.provisioning })
+    ?? mainNamespace();
+  return recorded.toLowerCase() === (namespace?.toLowerCase() ?? mainNamespace());
+}
+
+/** The name is in use by an object this item did not create. */
+export class NameInUseError extends Error {
+  readonly status = 409;
+  readonly code = 'name_in_use';
+  constructor(what: string, name: string) {
+    super(
+      `${/^[aeiou]/i.test(what) ? 'An' : 'A'} ${what} named "${name}" already exists and Loom has no record that this item created it, so it was not used. `
+      + 'Choose another name, or ask a tenant admin.',
+    );
+    this.name = 'NameInUseError';
+  }
+}
+
+/**
+ * Get or create the item's own hub. A new hub is recorded on the item; an
+ * existing one keeps its settings, and is refused when it is not the item's.
+ * `existing` is for a hub nothing links to the item: `keep` uses it as it is,
+ * and `adopt` (a tenant admin asked) also records it for the item, unless
+ * another item records creating it.
+ */
+export async function ensureItemHub(
+  item: OwnerItem, cfg: EventHubsConfig, spec: CreateEventHubSpec, existing: 'refuse' | 'keep' | 'adopt' = 'refuse',
+): Promise<{ created: boolean }> {
+  const ref = objectRef('hub', spec.name, cfg.namespace);
+  const { created } = await ensureEventHubReport(cfg, spec);
+  if (created) await recordCreatedObject(item, ref);
+  else if (existing !== 'keep' && !(await itemMayUseHub(item, spec.name, cfg.namespace))) {
+    if (existing === 'refuse') throw new NameInUseError('event hub', spec.name);
+    if (!(await itemsRecording(ref)).length) await recordCreatedObject(item, ref);
+  }
+  return { created };
+}
+
+/** Synapse artifacts that provisioning also names in its receipt: message label and receipt key. */
+const RECEIPT_ARTIFACTS = {
+  'synapse-pipeline': ['Synapse pipeline', 'pipelineName'],
+  'synapse-notebook': ['Synapse notebook', 'synapseNotebook'],
+} as const;
+type ReceiptArtifact = keyof typeof RECEIPT_ARTIFACTS;
+
+/** True when the pipeline or notebook in the Synapse workspace is the item's own. */
+export async function itemOwnsSynapseArtifact(item: OwnerItem, kind: ReceiptArtifact, name: string): Promise<boolean> {
+  const owners = await itemsRecording(objectRef(kind, name));
+  if (owners.length) return owners.some((o) => o.id === item.id);
+  return receiptNamesArtifact(item, kind, name);
+}
+
+/**
+ * The name an item's pipeline or notebook is authored under, and whether it is new: `name`
+ * when it is free or already the item's, else the item's own suffixed name.
+ */
+export async function ownSynapseArtifactName(
+  item: OwnerItem, kind: ReceiptArtifact, name: string, exists: (name: string) => Promise<boolean>,
+): Promise<{ name: string; isNew: boolean }> {
+  for (const candidate of [name, suffixedArtifactName(name, item.id)]) {
+    if (!(await exists(candidate))) return { name: candidate, isNew: true };
+    if (await itemOwnsSynapseArtifact(item, kind, candidate)) return { name: candidate, isNew: false };
+  }
+  throw new NameInUseError(RECEIPT_ARTIFACTS[kind][0], name);
+}
+
+function receiptNamesArtifact(item: OwnerItem, kind: ReceiptArtifact, name: string): boolean {
+  const ids = item.state?.provisioning?.secondaryIds;
+  const recorded = ids?.[RECEIPT_ARTIFACTS[kind][1]];
+  return ids?.backend === 'synapse' && typeof recorded === 'string'
+    && recorded.trim().toLowerCase() === name.trim().toLowerCase();
+}
+
+/** Items whose provisioning receipt names the Synapse pipeline. */
+export async function itemsWithPipelineReceipt(pipeline: string): Promise<WorkspaceItem[]> {
+  const items = await itemsContainer();
+  const { resources } = await items.items
+    .query<WorkspaceItem>({
+      query: "SELECT * FROM c WHERE c.state.provisioning.secondaryIds.backend = 'synapse' AND LOWER(c.state.provisioning.secondaryIds.pipelineName) = @p",
+      parameters: [{ name: '@p', value: pipeline.trim().toLowerCase() }],
+    })
+    .fetchAll();
+  return resources.filter((i) => receiptNamesArtifact(i, 'synapse-pipeline', pipeline));
+}

@@ -44,7 +44,8 @@ function notProvisioned() {
   delete process.env.LOOM_SUBSCRIPTION_ID;
 }
 
-beforeEach(() => { vi.resetAllMocks(); provisioned(); });
+// A tenant admin: these cases are about validation and delegation, not the role.
+beforeEach(() => { vi.resetAllMocks(); provisioned(); vi.stubEnv('LOOM_TENANT_ADMIN_OID', 'admin-oid'); });
 afterEach(() => {
   if (ORIG.name) process.env.LOOM_APIM_NAME = ORIG.name; else delete process.env.LOOM_APIM_NAME;
   if (ORIG.sub) process.env.LOOM_SUBSCRIPTION_ID = ORIG.sub; else delete process.env.LOOM_SUBSCRIPTION_ID;
@@ -58,7 +59,7 @@ describe('GET /api/apim/developer-portal', () => {
   });
 
   it('503 not_configured (naming the missing env var) when APIM is unset', async () => {
-    (getSession as any).mockReturnValue({ claims: { oid: 'u' } });
+    (getSession as any).mockReturnValue({ claims: { oid: 'admin-oid' } });
     notProvisioned();
     const res = await portalGET();
     expect(res.status).toBe(503);
@@ -72,14 +73,14 @@ describe('GET /api/apim/developer-portal', () => {
   });
 
   it('404 when the service is not found at the configured scope', async () => {
-    (getSession as any).mockReturnValue({ claims: { oid: 'u' } });
+    (getSession as any).mockReturnValue({ claims: { oid: 'admin-oid' } });
     (getServiceInfo as any).mockResolvedValue(null);
     const res = await portalGET();
     expect(res.status).toBe(404);
   });
 
   it('returns portal URLs + revisions on the happy path', async () => {
-    (getSession as any).mockReturnValue({ claims: { oid: 'u' } });
+    (getSession as any).mockReturnValue({ claims: { oid: 'admin-oid' } });
     (getServiceInfo as any).mockResolvedValue({
       name: 'apim1',
       developerPortalUrl: 'https://apim1.developer.azure-api.net',
@@ -99,7 +100,7 @@ describe('GET /api/apim/developer-portal', () => {
   });
 
   it('treats a never-published portal (revisions 404) as an empty list, not an error', async () => {
-    (getSession as any).mockReturnValue({ claims: { oid: 'u' } });
+    (getSession as any).mockReturnValue({ claims: { oid: 'admin-oid' } });
     (getServiceInfo as any).mockResolvedValue({ name: 'apim1', developerPortalUrl: 'https://x' });
     (listPortalRevisions as any).mockRejectedValue(new ApimError(404, null, 'not found'));
     const res = await portalGET();
@@ -118,7 +119,7 @@ describe('POST /api/apim/developer-portal', () => {
   });
 
   it('publishes (isCurrent defaults true) on the happy path', async () => {
-    (getSession as any).mockReturnValue({ claims: { oid: 'u' } });
+    (getSession as any).mockReturnValue({ claims: { oid: 'admin-oid' } });
     (publishPortalRevision as any).mockResolvedValue({ id: 'rev-x', name: 'rev-x', status: 'publishing', isCurrent: true });
     const res = await portalPOST(bodyReq({ description: 'added orders API' }));
     expect(res.status).toBe(200);

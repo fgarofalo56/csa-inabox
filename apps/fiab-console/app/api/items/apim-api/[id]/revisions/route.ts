@@ -5,10 +5,11 @@
  *        When release=true, the new revision is immediately released (made current).
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { denyApimObjectAccess } from '@/lib/api/apim-access';
 import {
   listApiRevisions, createApiRevision, listApiReleases, createApiRelease, ApimError,
 } from '@/lib/azure/apim-client';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -18,20 +19,17 @@ function handleErr(e: any) {
   return NextResponse.json({ ok: false, error: e?.message || String(e), body: e?.body, status }, { status });
 }
 
-export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const id = (await ctx.params).id;
+export const GET = withSession<{ id: string }>(async (_req: NextRequest, { session, params }) => {
+  const id = params.id;
   try {
     const [revisions, releases] = await Promise.all([listApiRevisions(id), listApiReleases(id)]);
     return NextResponse.json({ ok: true, revisions, releases });
   } catch (e: any) { return handleErr(e); }
-}
+});
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const id = (await ctx.params).id;
+export const POST = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
+  const denied = await denyApimObjectAccess(req, session, 'api', params.id); if (denied) return denied;
+  const id = params.id;
   const body = await req.json().catch(() => ({}));
   const apiRevision = String(body?.apiRevision || '').trim();
   if (!apiRevision) return NextResponse.json({ ok: false, error: 'apiRevision is required' }, { status: 400 });
@@ -46,4 +44,4 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     }
     return NextResponse.json({ ok: true, api, release });
   } catch (e: any) { return handleErr(e); }
-}
+});

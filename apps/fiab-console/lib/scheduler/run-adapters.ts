@@ -28,14 +28,14 @@ import { isKqlCommand } from '@/lib/azure/kql-external-sources';
 import { otherDatabaseReference } from '@/lib/azure/kql-database-reference';
 import type { SessionPayload } from '@/lib/auth/session';
 import type { JobKind, ScheduleDoc } from '@/lib/azure/scheduler-store';
-import { OWNER_NOT_CONFIRMED } from '@/lib/scheduler/schedule-access';
+import { mayRunJob, ownerNotConfirmed } from '@/lib/scheduler/schedule-access';
 
 export interface TriggerResult {
   status: 'running' | 'succeeded' | 'failed';
   runId?: string;
   exitValue?: string;
   error?: string;
-  /** The runner may not start this pipeline; nothing was sent. */
+  /** The runner may not start this job; nothing was sent. */
   denied?: true;
 }
 
@@ -103,7 +103,7 @@ async function runAdf(s: ScheduleDoc, runner: SessionPayload | null): Promise<Tr
   try {
     const { pipelineRunAccess } = await import('@/lib/auth/pipeline-access');
     const right = runner ? await pipelineRunAccess(runner, s.itemRef, name) : null;
-    if (!right?.allowed) return { status: 'failed', denied: true, error: OWNER_NOT_CONFIRMED };
+    if (!right?.allowed) return { status: 'failed', denied: true, error: ownerNotConfirmed(s) };
     const { withFactoryOverride } = await import('@/lib/azure/adf-factory-context');
     return await withFactoryOverride(right.factory, () => startAdfRun(s, name));
   } catch (e) {
@@ -244,15 +244,19 @@ async function runSynapseLivy(s: ScheduleDoc): Promise<TriggerResult> {
  * Trigger the REAL backend run for a schedule. The caller (run-now route or the
  * tick evaluator) records the returned {@link TriggerResult} as a run history
  * doc — no mock arrays, no placeholder returns. `runner` is who the run acts for:
- * the caller, or the schedule's owner on a tick. A pipeline needs their run right.
+ * the caller, or the schedule's owner on a tick. The job needs their run right.
  */
 export async function triggerRun(schedule: ScheduleDoc, runner: SessionPayload | null = null): Promise<TriggerResult> {
   // `governance-scan` (GES W4). The JobKind union lives in scheduler-store.ts (outside this
   // PRP's Owns), so it is matched as a string until that union is widened by its owner.
   if ((schedule.jobKind as string) === GOVERNANCE_SCAN_KIND) return runGovernanceScan(schedule);
+  if (schedule.jobKind === 'adf-pipeline') return runAdf(schedule, runner);
+  try {
+    if (!runner || !(await mayRunJob(runner, schedule))) return { status: 'failed', denied: true, error: ownerNotConfirmed(schedule) };
+  } catch (e) {
+    return { status: 'failed', error: safeMessage(e, 'The job was not started: its access check failed') };
+  }
   switch (schedule.jobKind) {
-    case 'adf-pipeline':
-      return runAdf(schedule, runner);
     case 'adx-command':
       return runAdx(schedule);
     case 'aml-spark':

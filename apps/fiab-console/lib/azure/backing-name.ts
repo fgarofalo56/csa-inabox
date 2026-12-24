@@ -526,6 +526,11 @@ export function safePipelineName(displayName: string, fallback: string): string 
   return sanitizeBackingName(displayName, { ...PIPELINE_NAME_RULES, fallback }).name;
 }
 
+/** The name an item's pipeline or notebook gets when another object has the plain one. */
+export function suffixedArtifactName(name: string, itemId: string): string {
+  return `${name.slice(0, 131)}-${itemId.replace(/[^A-Za-z0-9]/g, '').slice(0, 8)}`;
+}
+
 /** ADX database name for a Loom displayName (kql-db provisioner's mapping). */
 export function safeAdxDatabaseName(displayName: string): string {
   return sanitizeBackingName(displayName, ADX_DATABASE_NAME_RULES).name;

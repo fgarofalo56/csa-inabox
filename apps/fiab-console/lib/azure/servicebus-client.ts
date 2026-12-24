@@ -18,7 +18,7 @@
  * Docs: https://learn.microsoft.com/rest/api/servicebus/
  */
 
-import { armGet, armPut, armPost, armDelete } from './arm-client';
+import { armExists, armGet, armPut, armPost, armDelete } from './arm-client';
 
 // Control-plane api-version with queues/topics/subscriptions/rules CRUD,
 // authorizationRules (SAS), networkRuleSets and privateEndpointConnections.
@@ -259,6 +259,15 @@ export async function listQueues(): Promise<QueueEntity[]> {
   const cfg = readServiceBusConfig();
   const body = await armGet<any>(`${nsPath(cfg)}/queues?api-version=${SB_API}`);
   return Array.isArray(body?.value) ? body.value.map(shapeQueue) : [];
+}
+
+/** Whether the namespace has a queue or topic of this name (they share one set of names). Any answer but found or 404 throws. */
+export async function busEntityExists(name: string): Promise<boolean> {
+  const cfg = readServiceBusConfig();
+  for (const collection of ['queues', 'topics']) {
+    if (await armExists(`${nsPath(cfg)}/${collection}/${encodeURIComponent(name.trim())}?api-version=${SB_API}`)) return true;
+  }
+  return false;
 }
 
 /**

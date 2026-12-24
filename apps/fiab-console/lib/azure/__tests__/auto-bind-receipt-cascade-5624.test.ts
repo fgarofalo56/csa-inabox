@@ -26,11 +26,24 @@ const deletePath = vi.fn(async (..._a: any[]) => undefined);
 
 const nf = () => Object.assign(new Error('404 not found'), { status: 404 });
 
+/** What `recordCreatedObject` saved on the item under test. */
+const saved = vi.hoisted(() => ({ id: '', state: {} as Record<string, any> }));
+vi.mock('@/lib/azure/cosmos-client', () => ({
+  itemsContainer: async () => ({
+    items: { query: (q: any) => ({ fetchAll: async () => ({ resources: saved.state.sharedObjectsCreated?.includes(q.parameters[0].value) ? [{ id: saved.id, state: saved.state }] : [] }) }) },
+    item: (id: string) => ({ read: async () => { saved.id = id; return { resource: { id, state: saved.state } }; } }),
+  }),
+}));
 vi.mock('@/lib/azure/eventhubs-client', () => ({
   eventhubsConfigGate: () => null,
   readEventHubsConfig: () => ({ namespace: 'ns', subscriptionId: 's', resourceGroup: 'rg' }),
   listEventHubsIn: async () => [...live.hubs].map((name) => ({ name })),
   ensureEventHub: async (_c: any, o: { name: string }) => { live.hubs.add(o.name); },
+  ensureEventHubReport: async (_c: any, o: { name: string }) => {
+    const created = !live.hubs.has(o.name);
+    live.hubs.add(o.name);
+    return { hub: { name: o.name }, created };
+  },
   deleteEventHub: (...a: any[]) => deleteEventHub(...a),
   // #5614 - the shared workspace hub path (ensureSharedHubSlice) + slice teardown.
   EVENT_HUBS_STANDARD_MAX_CONSUMER_GROUPS_PER_HUB: 20,
@@ -46,6 +59,7 @@ vi.mock('@/lib/azure/eventhubs-client', () => ({
   deleteConsumerGroup: (...a: any[]) => deleteConsumerGroup(...a),
 }));
 vi.mock('@/lib/azure/kusto-client', () => ({
+  saveItemState: async (_i: any, patch: object) => { Object.assign(saved.state, patch); },
   kustoConfigGate: () => null,
   listDatabases: async () => [...live.dbs].map((name) => ({ name })),
   createDatabase: async (name: string) => { live.dbs.add(name); return { provisioningState: 'Succeeded', created: true }; },
@@ -102,13 +116,14 @@ const item = (itemType: string, state: Record<string, unknown> = {}, id = 'item-
 async function bindThenCascade(it: any, provider: any, slugHint?: string) {
   const out = await ensureAutoBinding(autoBindContextFromItem(it, slugHint), { providers: [provider] });
   if (out.status !== 'bound') throw new Error(`not bound: ${JSON.stringify(out)}`);
-  it.state = { ...it.state, ...out.statePatch };
+  it.state = { ...it.state, ...out.statePatch, ...saved.state };
   await teardownWorkspaceBackends([it], 't');
   return out;
 }
 
 beforeEach(() => {
   vi.clearAllMocks();
+  saved.state = {};
   live.hubs.clear(); live.dbs.clear(); live.pipes.clear(); live.roots.clear(); live.cgs.clear();
 });
 
@@ -154,10 +169,19 @@ describe('auto-bound items: created object is recorded and cascade-deleted', () 
 });
 
 describe('auto-bound items: an ADOPTED object gets no receipt and is never deleted', () => {
-  it('eventstream (dedicated opt-in): hub already existed (another workspace\'s) -> attached -> not deleted', async () => {
+  it('eventstream (dedicated opt-in): a hub of that name already exists -> refused, nothing recorded or deleted', async () => {
     live.hubs.add('sales');
-    const out: any = await bindThenCascade(item('eventstream', { ...DEDICATED }), eventstreamAutoBind);
-    expect(out.record.via).toBe('attached');
+    const it = item('eventstream', { ...DEDICATED });
+    const out: any = await ensureAutoBinding(autoBindContextFromItem(it), { providers: [eventstreamAutoBind] });
+    expect(out.status).toBe('unavailable');
+    expect(out.statePatch).toBeUndefined();
+    await teardownWorkspaceBackends([it], 't');
+    expect(deleteEventHub).not.toHaveBeenCalled();
+  });
+  it('eventstream: a hub named in editable state opens as it is, with no receipt -> not deleted', async () => {
+    live.hubs.add('sales');
+    const out: any = await bindThenCascade(item('eventstream', { ...DEDICATED, transportHub: 'sales' }), eventstreamAutoBind);
+    expect(out.record.via).toBe('existing');
     expect(out.statePatch.provisioning).toBeUndefined();
     expect(deleteEventHub).not.toHaveBeenCalled();
   });
@@ -170,11 +194,15 @@ describe('auto-bound items: an ADOPTED object gets no receipt and is never delet
     expect(out.statePatch).toBeUndefined();
     expect(deleteKustoDatabase).not.toHaveBeenCalled();
   });
-  it('pipelines (synapse + adf): pipeline already existed -> not deleted', async () => {
+  it('synapse pipeline: the name is another object\'s -> the item gets its own suffixed pipeline, and only that is deleted', async () => {
     live.pipes.add('Sales');
-    await bindThenCascade(item('data-pipeline'), synapsePipelineAutoBind);
+    const out: any = await bindThenCascade(item('data-pipeline'), synapsePipelineAutoBind);
+    expect(out.record.backingName).toBe('Sales-item1');
+    expect(synapseDeletePipeline.mock.calls).toEqual([['Sales-item1']]);
+  });
+  it('adf pipeline already existed -> not deleted', async () => {
+    live.pipes.add('Sales');
     await bindThenCascade(item('data-pipeline'), adfPipelineAutoBind);
-    expect(synapseDeletePipeline).not.toHaveBeenCalled();
     expect(adfDeletePipeline).not.toHaveBeenCalled();
   });
   it('lakehouse: a legacy name-only root (state.lakehouseRoot, not this item\'s id root) -> not deleted', async () => {

@@ -19,6 +19,7 @@
  * MessageBars — never fake data. No mocks.
  */
 
+import { clientFetch } from '@/lib/client-fetch';
 import { useCallback, useEffect, useState } from 'react';
 import {
   Button, Input, Field, Caption1, Badge, Spinner, Dropdown, Option,
@@ -184,7 +185,7 @@ function CaptureTab({ hub, onSaved }: { hub: string; onSaved?: () => void }) {
     try {
       const j = await readJson(await fetch(`${CAPTURE_ROUTE}?hub=${encodeURIComponent(hub)}`));
       if (j.code === 'not_configured') { setGate(j.missing || 'LOOM_EVENTHUB_NAMESPACE'); return; }
-      if (!j.ok) { setErr(j.error || 'failed to read capture config'); return; }
+      if (!j.ok) { setErr(j?.reason || j?.error || 'failed to read capture config'); return; }
       const c = j.capture;
       if (c) {
         setEnabled(!!c.enabled);
@@ -219,11 +220,11 @@ function CaptureTab({ hub, onSaved }: { hub: string; onSaved?: () => void }) {
         payload.skipEmptyArchives = skipEmpty;
         payload.destination = destination;
       }
-      const j = await readJson(await fetch(CAPTURE_ROUTE, {
+      const j = await readJson(await clientFetch(CAPTURE_ROUTE, {
         method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload),
-      }));
+      }, 60_000));
       if (j.code === 'not_configured') { setGate(j.missing || 'LOOM_EVENTHUB_NAMESPACE'); return; }
-      if (!j.ok) { setErr(j.error || 'failed to save capture config'); return; }
+      if (!j.ok) { setErr(j?.reason || j?.error || 'failed to save capture config'); return; }
       setMsg(enabled ? `Capture enabled on ${hub} (Avro → ${destination === 'DataLake' ? 'ADLS Gen2' : 'Blob Storage'}).` : `Capture disabled on ${hub}.`);
       onSaved?.();
     } catch (e: any) { setErr(e?.message || String(e)); }
@@ -334,7 +335,7 @@ function GeoDrTab({ onSaved }: { onSaved?: () => void }) {
     try {
       const j = await readJson(await fetch(GEODR_ROUTE));
       if (j.code === 'not_configured') { setGate(j.missing || 'LOOM_EVENTHUB_NAMESPACE'); return; }
-      if (!j.ok) { setErr(j.error || 'failed to list Geo-DR configs'); return; }
+      if (!j.ok) { setErr(j?.reason || j?.error || 'failed to list Geo-DR configs'); return; }
       setRows(j.configs || []);
     } catch (e: any) { setErr(e?.message || String(e)); }
     finally { setLoading(false); }
@@ -347,11 +348,11 @@ function GeoDrTab({ onSaved }: { onSaved?: () => void }) {
     if (!partnerId.trim()) { setErr('Secondary namespace ARM resource ID is required.'); return; }
     setBusy(true); setErr(null); setMsg(null);
     try {
-      const j = await readJson(await fetch(GEODR_ACTIONS_ROUTE, {
+      const j = await readJson(await clientFetch(GEODR_ACTIONS_ROUTE, {
         method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ action: 'create', alias: alias.trim(), partnerNamespaceId: partnerId.trim() }),
-      }));
-      if (!j.ok) { setErr(j.error || 'failed to create pairing'); return; }
+      }, 60_000));
+      if (!j.ok) { setErr(j?.reason || j?.error || 'failed to create pairing'); return; }
       setMsg(`Geo-DR pairing "${alias.trim()}" created.`);
       setShowCreate(false); setAlias(''); setPartnerId('');
       await load(); onSaved?.();
@@ -363,11 +364,11 @@ function GeoDrTab({ onSaved }: { onSaved?: () => void }) {
     if (!confirm) return;
     setBusy(true); setErr(null); setMsg(null);
     try {
-      const j = await readJson(await fetch(GEODR_ACTIONS_ROUTE, {
+      const j = await readJson(await clientFetch(GEODR_ACTIONS_ROUTE, {
         method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ action: confirm.action, alias: confirm.alias }),
-      }));
-      if (!j.ok) { setErr(j.error || `failed to ${confirm.action} pairing`); return; }
+      }, 60_000));
+      if (!j.ok) { setErr(j?.reason || j?.error || `failed to ${confirm.action} pairing`); return; }
       setMsg(confirm.action === 'delete'
         ? `Geo-DR pairing "${confirm.alias}" broken.`
         : (j.warn || `Failover initiated on "${confirm.alias}".`));
@@ -508,7 +509,7 @@ function SasTab({ hub, onSaved }: { hub: string; onSaved?: () => void }) {
         : AUTH_ROUTE;
       const j = await readJson(await fetch(url));
       if (j.code === 'not_configured') { setGate(j.missing || 'LOOM_EVENTHUB_NAMESPACE'); return; }
-      if (!j.ok) { setErr(j.error || 'failed to list SAS rules'); return; }
+      if (!j.ok) { setErr(j?.reason || j?.error || 'failed to list SAS rules'); return; }
       setRules(j.rules || []);
     } catch (e: any) { setErr(e?.message || String(e)); }
     finally { setLoading(false); }
@@ -523,8 +524,8 @@ function SasTab({ hub, onSaved }: { hub: string; onSaved?: () => void }) {
   const reveal = useCallback(async (rule: string) => {
     setBusy(true); setErr(null);
     try {
-      const j = await readJson(await fetch(`${AUTH_ROUTE}/${encodeURIComponent(rule)}/keys?${scopeQs()}`, { method: 'POST' }));
-      if (!j.ok) { setErr(j.error || 'failed to reveal keys'); return; }
+      const j = await readJson(await clientFetch(`${AUTH_ROUTE}/${encodeURIComponent(rule)}/keys?${scopeQs()}`, { method: 'POST' }, 60_000));
+      if (!j.ok) { setErr(j?.reason || j?.error || 'failed to reveal keys'); return; }
       setRevealed((m) => ({ ...m, [rule]: j.keys || {} }));
     } catch (e: any) { setErr(e?.message || String(e)); }
     finally { setBusy(false); }
@@ -534,8 +535,8 @@ function SasTab({ hub, onSaved }: { hub: string; onSaved?: () => void }) {
     if (!confirm) return;
     setBusy(true); setErr(null);
     try {
-      const j = await readJson(await fetch(`${AUTH_ROUTE}/${encodeURIComponent(confirm.rule)}/keys/regenerate?keyType=${confirm.keyType}&${scopeQs()}`, { method: 'POST' }));
-      if (!j.ok) { setErr(j.error || 'failed to rotate key'); return; }
+      const j = await readJson(await clientFetch(`${AUTH_ROUTE}/${encodeURIComponent(confirm.rule)}/keys/regenerate?keyType=${confirm.keyType}&${scopeQs()}`, { method: 'POST' }, 60_000));
+      if (!j.ok) { setErr(j?.reason || j?.error || 'failed to rotate key'); return; }
       setRevealed((m) => ({ ...m, [confirm.rule]: j.keys || {} }));
       setConfirm(null);
       onSaved?.();
@@ -674,7 +675,7 @@ function PrivateEndpointsTab({ onSaved }: { onSaved?: () => void }) {
     try {
       const j = await readJson(await fetch(PE_ROUTE));
       if (j.code === 'not_configured') { setGate(j.missing || 'LOOM_EVENTHUB_NAMESPACE'); return; }
-      if (!j.ok) { setErr(j.error || 'failed to list private endpoint connections'); return; }
+      if (!j.ok) { setErr(j?.reason || j?.error || 'failed to list private endpoint connections'); return; }
       setRows(j.connections || []);
     } catch (e: any) { setErr(e?.message || String(e)); }
     finally { setLoading(false); }
@@ -685,10 +686,10 @@ function PrivateEndpointsTab({ onSaved }: { onSaved?: () => void }) {
   const act = useCallback(async (name: string, action: 'approve' | 'reject') => {
     setBusy(true); setErr(null); setMsg(null);
     try {
-      const j = await readJson(await fetch(PE_ROUTE, {
+      const j = await readJson(await clientFetch(PE_ROUTE, {
         method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, action }),
-      }));
-      if (!j.ok) { setErr(j.error || `failed to ${action} connection`); return; }
+      }, 60_000));
+      if (!j.ok) { setErr(j?.reason || j?.error || `failed to ${action} connection`); return; }
       setMsg(`Connection "${name}" ${action === 'approve' ? 'approved' : 'rejected'}.`);
       await load(); onSaved?.();
     } catch (e: any) { setErr(e?.message || String(e)); }
@@ -775,7 +776,7 @@ function NetworkingTab({ onSaved }: { onSaved?: () => void }) {
     try {
       const j = await readJson(await fetch(NETWORK_ROUTE));
       if (j.code === 'not_configured') { setGate(j.missing || 'LOOM_EVENTHUB_NAMESPACE'); return; }
-      if (!j.ok) { setErr(j.error || 'failed to read network rules'); return; }
+      if (!j.ok) { setErr(j?.reason || j?.error || 'failed to read network rules'); return; }
       const n: NetworkRules = j.network || { ipRules: [], vnetRules: [] };
       setDefaultAction(n.defaultAction === 'Deny' ? 'Deny' : 'Allow');
       setPublicAccess((n.publicNetworkAccess as any) || 'Enabled');
@@ -804,12 +805,12 @@ function NetworkingTab({ onSaved }: { onSaved?: () => void }) {
   const save = useCallback(async () => {
     setSaving(true); setErr(null); setMsg(null);
     try {
-      const j = await readJson(await fetch(NETWORK_ROUTE, {
+      const j = await readJson(await clientFetch(NETWORK_ROUTE, {
         method: 'PUT', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ defaultAction, publicNetworkAccess: publicAccess, trustedServiceAccessEnabled: trustedServices, ipRules, vnetRules }),
-      }));
+      }, 60_000));
       if (j.code === 'not_configured') { setGate(j.missing || 'LOOM_EVENTHUB_NAMESPACE'); return; }
-      if (!j.ok) { setErr(j.error || 'failed to save network rules'); return; }
+      if (!j.ok) { setErr(j?.reason || j?.error || 'failed to save network rules'); return; }
       const n: NetworkRules = j.network || { ipRules: [], vnetRules: [] };
       setIpRules(Array.isArray(n.ipRules) ? n.ipRules : []);
       setVnetRules(Array.isArray(n.vnetRules) ? n.vnetRules : []);

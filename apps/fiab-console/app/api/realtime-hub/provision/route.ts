@@ -24,11 +24,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { withSession } from '@/lib/api/route-toolkit';
 import { requireTenantAdmin } from '@/lib/auth/feature-gate';
+import { createEntityForItem, denyEntityAccess } from '@/lib/api/messaging-entity-access';
 import { enforceRateLimit } from '@/lib/azure/rate-limiter';
 import {
   ensureEventHub,
   ensureConsumerGroup,
   ensureNamespace,
+  eventHubExists,
   readEventHubsConfig,
   EventHubsArmError,
   type EventHubsConfig,
@@ -59,8 +61,9 @@ function readScope(body: any): EventHubsConfig | null {
 
 /**
  * True for an event hub or consumer group in the deployment's own Event Hubs
- * namespace, or a consumer group on an IoT hub in its own resource group.
- * Anything else, and creating a namespace, is a tenant-admin action.
+ * namespace: those follow the rule in lib/api/messaging-entity-access. Anything
+ * else, a consumer group on a shared IoT hub, and creating a namespace are
+ * tenant-admin actions.
  */
 function isDeploymentTarget(kind: string, body: any): boolean {
   const same = (a: unknown, b: string | undefined) => String(a || '').trim().toLowerCase() === (b || '').trim().toLowerCase();
@@ -69,11 +72,6 @@ function isDeploymentTarget(kind: string, body: any): boolean {
     let own: EventHubsConfig;
     try { own = readEventHubsConfig(); } catch { return false; }
     return same(body.subscriptionId, own.subscriptionId) && same(body.resourceGroup, own.resourceGroup) && same(body.namespace, own.namespace);
-  }
-  if (kind === 'iotConsumerGroup') {
-    const env = process.env;
-    return (!body.subscriptionId || same(body.subscriptionId, env.LOOM_IOTHUB_SUB || env.LOOM_SUBSCRIPTION_ID))
-      && (!body.resourceGroup || same(body.resourceGroup, env.LOOM_IOTHUB_RG || env.LOOM_DLZ_RG));
   }
   return false;
 }
@@ -92,9 +90,13 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
   }
 
   const kind = String(body.kind || '').trim();
-  if (!isDeploymentTarget(kind, body)) {
+  const ownNamespace = isDeploymentTarget(kind, body);
+  if (!ownNamespace) {
     const denied = requireTenantAdmin(session, {
-      reason: 'Creating a namespace, or adding to one this deployment does not own, is restricted to tenant admins.',
+      reason: kind === 'iotConsumerGroup'
+        ? 'IoT hubs are shared across the deployment, so only a tenant admin can add a consumer group to one.'
+        : 'Creating a namespace, or adding to one this deployment does not own, is restricted to tenant admins.',
+      remediation: 'Ask a tenant admin to create it, or choose one that exists.',
     });
     if (denied) return denied;
   }
@@ -118,7 +120,12 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
       if (!eventHub) return NextResponse.json({ ok: false, error: 'eventHub (name) is required.' }, { status: 400 });
       const partitionCount = Number.isFinite(+body.partitionCount) ? Math.max(1, Math.min(32, Math.trunc(+body.partitionCount))) : undefined;
       const messageRetentionInDays = Number.isFinite(+body.retentionDays) ? Math.max(1, Math.min(7, Math.trunc(+body.retentionDays))) : undefined;
-      const eh = await ensureEventHub(scope, { name: eventHub, partitionCount, messageRetentionInDays });
+      const create = () => ensureEventHub(scope, { name: eventHub, partitionCount, messageRetentionInDays });
+      const made = ownNamespace
+        ? await createEntityForItem(req, session, 'hub', eventHub, () => eventHubExists(eventHub), create)
+        : { created: await create() };
+      if ('denied' in made) return made.denied;
+      const eh = made.created;
       return NextResponse.json({ ok: true, kind, created: { name: eh.name, partitionCount: eh.partitionCount, messageRetentionInDays: eh.messageRetentionInDays } });
     }
 
@@ -129,6 +136,9 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
       const consumerGroup = String(body.consumerGroup || '').trim();
       if (!eventHub) return NextResponse.json({ ok: false, error: 'eventHub is required.' }, { status: 400 });
       if (!consumerGroup) return NextResponse.json({ ok: false, error: 'consumerGroup (name) is required.' }, { status: 400 });
+      if (ownNamespace) {
+        const denied = await denyEntityAccess(req, session, 'hub', eventHub, 'addReader'); if (denied) return denied;
+      }
       const cg = await ensureConsumerGroup(scope, eventHub, consumerGroup);
       return NextResponse.json({ ok: true, kind, created: { name: cg.name } });
     }

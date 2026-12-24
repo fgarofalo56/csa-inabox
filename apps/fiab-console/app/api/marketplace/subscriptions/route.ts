@@ -1,21 +1,27 @@
 /**
- * GET  /api/marketplace/subscriptions   — list the tenant's APIM subscriptions
+ * GET  /api/marketplace/subscriptions   — the caller's own subscriptions; all of
+ *     them for a tenant admin
  * POST /api/marketplace/subscriptions   — subscribe / request access
  *     body: { displayName?, product?, api?, allApis?, sid?, state? }
- *     exactly one of { product, api, allApis } is required.
+ *     exactly one of { product, api, allApis } is required. `sid`, `allApis`
+ *     and `state` are for tenant admins: everyone else's id and state are
+ *     decided here.
  *
- * Mirrors the APIM developer-portal "Subscribe" button. A product with
- * approvalRequired=true yields a subscription in 'submitted' (pending) state
- * until an administrator approves it; the route surfaces that state verbatim.
+ * Mirrors the APIM developer-portal "Subscribe" button. A target that needs
+ * approval yields a subscription in 'submitted' (pending) state until an
+ * administrator approves it, whatever state the request asks for; the route
+ * surfaces that state verbatim. See lib/api/marketplace-access.
  *
  * Real Azure REST:
  *   GET .../subscriptions                 (listSubscriptions)
  *   PUT .../subscriptions/{sid}           (createSubscription)
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { withSession } from '@/lib/api/route-toolkit';
+import { isTenantAdmin, requireTenantAdmin } from '@/lib/auth/feature-gate';
+import { ALL_APIS_ADMIN_ONLY, isOwnSubscription, needsNoApproval, ownSubscriptionId } from '@/lib/api/marketplace-access';
 import {
-  listSubscriptions, createSubscription, ApimError,
+  listSubscriptions, createSubscription, getSubscription, ApimError,
 } from '@/lib/azure/apim-client';
 import { apimGate, gateResponse } from '../_gate';
 
@@ -27,20 +33,17 @@ function handleErr(e: any) {
   return NextResponse.json({ ok: false, error: e?.message || String(e), body: e?.body }, { status });
 }
 
-export async function GET() {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(async (_req: NextRequest, { session }) => {
   const gated = gateResponse(apimGate());
   if (gated) return gated;
   try {
-    const subscriptions = await listSubscriptions();
+    const all = await listSubscriptions();
+    const subscriptions = isTenantAdmin(session) ? all : all.filter((s) => isOwnSubscription(session, s.name));
     return NextResponse.json({ ok: true, subscriptions });
   } catch (e: any) { return handleErr(e); }
-}
+});
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withSession(async (req: NextRequest, { session }) => {
   const gated = gateResponse(apimGate());
   if (gated) return gated;
 
@@ -63,14 +66,32 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  if (allApis) {
+    const denied = requireTenantAdmin(session, ALL_APIS_ADMIN_ONLY);
+    if (denied) return denied;
+  }
+
   const displayName = String(
     body?.displayName || product || api || 'all-apis',
   ).slice(0, 100);
-  const state = body?.state === 'active' ? 'active' : undefined; // default → submitted
 
   try {
+    const admin = isTenantAdmin(session);
+    const chosen = admin && body?.sid ? String(body.sid) : '';
+    const sid = chosen || ownSubscriptionId(session, displayName);
+    // The APIM call also updates an existing subscription, so a taken name is refused.
+    if (!chosen && (await getSubscription(sid))) {
+      return NextResponse.json({
+        ok: false,
+        code: 'already_exists',
+        error: `You already have a subscription named "${displayName}". Manage it under My subscriptions, or choose another name.`,
+      }, { status: 409 });
+    }
+    // Default → submitted.
+    const active = admin ? body?.state === 'active' : await needsNoApproval({ product, api });
+    const state = active ? 'active' : undefined;
     const subscription = await createSubscription({
-      sid: body?.sid ? String(body.sid) : undefined,
+      sid,
       displayName,
       product,
       api,
@@ -79,4 +100,4 @@ export async function POST(req: NextRequest) {
     });
     return NextResponse.json({ ok: true, subscription }, { status: 201 });
   } catch (e: any) { return handleErr(e); }
-}
+});

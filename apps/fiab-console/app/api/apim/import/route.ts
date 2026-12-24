@@ -17,6 +17,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { apimConfigGate, importApiFromOpenApi, ApimError } from '@/lib/azure/apim-client';
 import { apiHonestGateError } from '@/lib/api/gate-envelope';
+import { denyApimObjectAccess } from '@/lib/api/apim-access';
 import { withSession } from '@/lib/api/route-toolkit';
 import { scopeRoute } from '@/lib/api-gateway/registry/resolve-gateway';
 
@@ -43,7 +44,7 @@ function fail(e: any) {
   return NextResponse.json({ ok: false, error: e?.message || String(e), body: e?.body }, { status });
 }
 
-const POST_h = withSession(async (req: NextRequest) => {
+const POST_h = withSession(async (req: NextRequest, { session }) => {
   const g = gate(); if (g) return g;
   const body = await req.json().catch(() => ({}));
   const apiId = body?.apiId && String(body.apiId).trim();
@@ -52,6 +53,7 @@ const POST_h = withSession(async (req: NextRequest) => {
   if (!apiId) return NextResponse.json({ ok: false, error: 'apiId is required' }, { status: 400 });
   if (!path) return NextResponse.json({ ok: false, error: 'path is required' }, { status: 400 });
   if (!value) return NextResponse.json({ ok: false, error: 'value is required' }, { status: 400 });
+  const denied = await denyApimObjectAccess(req, session, 'api', apiId); if (denied) return denied;
   const format: ImportFormat = FORMATS.includes(body?.format) ? body.format : 'openapi+json';
   try {
     const api = await importApiFromOpenApi({

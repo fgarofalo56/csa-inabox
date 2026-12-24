@@ -14,6 +14,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { debugPipeline, getPipeline } from '@/lib/azure/synapse-dev-client';
 import { resolveBinding, bindingErrorResponse } from '@/lib/azure/pipeline-binding';
 import { withSession } from '@/lib/api/route-toolkit';
+import { denySynapseObject } from '@/lib/api/synapse-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -54,6 +55,8 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
     }
     // Other errors (auth/network) fall through to the debug attempt below.
   }
+  const denied = await denySynapseObject(session, 'pipeline', pipelineName);
+  if (denied) return denied;
   try {
     const res = await debugPipeline(pipelineName, body?.params || {}, {
       // U13 — recovery reruns from the in-canvas overlay ("Rerun from

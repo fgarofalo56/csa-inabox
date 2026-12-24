@@ -31,14 +31,14 @@
 
 import { slugify } from '@/lib/util/trim';
 import { NextRequest, NextResponse } from 'next/server';
-import { loadKustoItem, saveItemState, KustoError } from '@/lib/azure/kusto-client';
+import { loadKustoItem, saveItemState, KustoError, type KustoItem } from '@/lib/azure/kusto-client';
 import {
   eventhubsConfigGate,
-  createEventHubIn,
-  ensureEventHub,
+
   createEventHubAuthRule,
   listEventHubKeys,
   EventHubsArmError,
+  type EventHubsConfig,
 } from '@/lib/azure/eventhubs-client';
 import { readEventHubsDataConfig } from '@/lib/azure/eventhubs-data-client';
 import { allocateEventstreamHub, eventHubsConfigForItem, isClassifiedEventHubsPlacementError } from '@/lib/azure/eventhubs-allocator';
@@ -52,6 +52,10 @@ import {
   type AdfPipeline,
 } from '@/lib/azure/adf-client';
 import { provisionMirrorCdf } from '@/lib/azure/mirror-cdf-producer';
+import { denyForeignResource } from '@/lib/api/deployment-scope';
+import { denyItemHub, denyMirrorSource } from '@/lib/api/messaging-entity-access';
+import { ensureItemHub, NameInUseError } from '@/lib/azure/created-objects';
+import type { SessionPayload } from '@/lib/auth/session';
 import { withSession } from '@/lib/api/route-toolkit';
 import { isDeviceCodeSession } from '@/lib/auth/device-code-policy';
 import { resolveEventstreamHubPlacement } from '@/lib/azure/backing-name';
@@ -230,6 +234,20 @@ function cdcSourceLinkedService(name: string, cfg: SourceConfig): AdfLinkedServi
   }
 }
 
+/**
+ * Get or create the hub a source uses. A new hub is recorded on the item; an
+ * existing one keeps its settings and is used only when `denyItemHub` allows it.
+ */
+async function sourceHub(session: SessionPayload, item: KustoItem, cfg: EventHubsConfig, name: string): Promise<NextResponse | null> {
+  try {
+    await ensureItemHub(item, cfg, { name, partitionCount: 4, messageRetentionInDays: 1 });
+    return null;
+  } catch (e) {
+    if (!(e instanceof NameInUseError)) throw e;
+    return denyItemHub(session, item, name, 'write', cfg.namespace);
+  }
+}
+
 export const POST = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
 
   const body = await req.json().catch(() => ({} as any));
@@ -285,9 +303,7 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
       // resolved-but-nonexistent hub made every send/preview 404 while the
       // inspector claimed a live ingest endpoint. ensureEventHub is get-or-
       // create: an existing hub keeps its partition/retention settings.
-      await ensureEventHub(itemEh, {
-        name: entityPath, partitionCount: 4, messageRetentionInDays: 1,
-      });
+      const denied = await sourceHub(session, item, itemEh, entityPath); if (denied) return denied;
       endpoint = {
         fqdn, entityPath,
         kafkaBootstrap: `${fqdn}:9093`,
@@ -300,6 +316,17 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
       if (!cfg.iotHub) {
         return NextResponse.json({ ok: false, error: 'IoT Hub name is required for an IoT Hub source.' }, { status: 422 });
       }
+      const own = {
+        sub: process.env.LOOM_IOTHUB_SUB || process.env.LOOM_SUBSCRIPTION_ID || '',
+        rg: process.env.LOOM_IOTHUB_RG || process.env.LOOM_DLZ_RG || '',
+      };
+      const hubId = (sub: string, rg: string) => `/subscriptions/${sub}/resourceGroups/${rg}/providers/Microsoft.Devices/IotHubs/${cfg.iotHub}`;
+      const denied = await denyForeignResource(
+        session,
+        hubId(cfg.iotHubSubscriptionId?.trim() || own.sub, cfg.iotHubResourceGroup?.trim() || own.rg),
+        hubId(own.sub, own.rg),
+      );
+      if (denied) return denied;
       const eh = await getIoTHubEhEndpoint(cfg.iotHub, {
         subscriptionId: cfg.iotHubSubscriptionId,
         resourceGroup: cfg.iotHubResourceGroup,
@@ -317,9 +344,7 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
       }
       // Kafka topics on Event Hubs ARE Event Hub entities — same ensure-exists
       // contract as the eventhub branch.
-      await ensureEventHub(itemEh, {
-        name: topic, partitionCount: 4, messageRetentionInDays: 1,
-      });
+      const denied = await sourceHub(session, item, itemEh, topic); if (denied) return denied;
       endpoint = {
         fqdn, entityPath: topic,
         kafkaBootstrap: `${fqdn}:9093`,
@@ -339,9 +364,9 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
       const fqdn = nsFqdn(itemEh.namespace);
       const tableSafe = safeName(cfg.cdcTable, 'table');
       const sinkHub = safeName(`loom-cdc-${id}-${tableSafe}`, `loom-cdc-${tableSafe}`).slice(0, 50);
-      // 1) Provision the EH sink hub (idempotent) — this IS the real ingest
-      //    endpoint downstream operators read; it exists regardless of pipeline state.
-      await createEventHubIn(itemEh, { name: sinkHub, partitionCount: 4, messageRetentionInDays: 1 });
+      // 1) Get or create the EH sink hub — this IS the real ingest endpoint
+      //    downstream operators read; it exists regardless of pipeline state.
+      const denied = await sourceHub(session, item, itemEh, sinkHub); if (denied) return denied;
       endpoint = { fqdn, entityPath: sinkHub, kafkaBootstrap: `${fqdn}:9093`, auth: 'entra', connectionString: null };
       // 2-4) Build + start the ADF copy pipeline (source DB → EH sink). The
       //    linked services + pipeline are real ARM mutations; if the run can't
@@ -408,9 +433,9 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
         ? alloc.hub
         : safeName(cfg.eventHubName || cfg.name || '', '') || safeName(cfg.name || `custom-${id}`, `custom-${id}`);
       // 1) The ingest Event Hub: the shared hub + this item's slice (created
-      //    once per workspace), or the item's own per-source hub (idempotent PUT).
+      //    once per workspace), or the item's own per-source hub.
       if (shared) await ensureSharedHubSlice(ehCfg, hubName, placement.consumerGroups);
-      else await createEventHubIn(ehCfg, { name: hubName, partitionCount: 4, messageRetentionInDays: 1 });
+      else { const denied = await sourceHub(session, item, ehCfg, hubName); if (denied) return denied; }
       // Record where the shared hub landed BEFORE anything reads it back, so a
       // later stand-up / send / peek uses this namespace (never re-placed).
       if (alloc && !alloc.sticky) await saveItemState(item, { transportHub: hubName, eventHubNamespace: ehCfg.namespace });
@@ -457,6 +482,8 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
       if (!tables.length) {
         return NextResponse.json({ ok: false, error: 'Select at least one mirror table for the change feed.' }, { status: 422 });
       }
+      const denied = await denyMirrorSource(session, String(cfg.mirrorItemId), String(cfg.mirrorWorkspaceId));
+      if (denied) return denied;
       const prov = await provisionMirrorCdf({
         eventstreamId: id,
         nodeIdx: nodeIdx >= 0 ? nodeIdx : 0,

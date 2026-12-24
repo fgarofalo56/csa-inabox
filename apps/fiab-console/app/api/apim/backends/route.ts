@@ -20,7 +20,8 @@ import {
   type ApimBackendCredentials, type ApimBackendTls,
 } from '@/lib/azure/apim-client';
 import { apiHonestGateError } from '@/lib/api/gate-envelope';
-import { withSession } from '@/lib/api/route-toolkit';
+import { GATEWAY_ADMIN_ONLY } from '@/lib/api/apim-access';
+import { withSession, withTenantAdmin } from '@/lib/api/route-toolkit';
 import { scopeRoute } from '@/lib/api-gateway/registry/resolve-gateway';
 
 export const runtime = 'nodejs';
@@ -55,7 +56,7 @@ const GET_h = withSession(async () => {
   } catch (e: any) { return fail(e); }
 });
 
-const POST_h = withSession(async (req: NextRequest) => {
+const POST_h = withTenantAdmin(async (req: NextRequest) => {
   const g = gate(); if (g) return g;
   const body = await req.json().catch(() => ({}));
   const url = body?.url ? String(body.url) : '';
@@ -95,9 +96,9 @@ const POST_h = withSession(async (req: NextRequest) => {
     });
     return NextResponse.json({ ok: true, backend });
   } catch (e: any) { return fail(e); }
-});
+}, GATEWAY_ADMIN_ONLY);
 
-const DELETE_h = withSession(async (req: NextRequest) => {
+const DELETE_h = withTenantAdmin(async (req: NextRequest) => {
   const g = gate(); if (g) return g;
   const id = req.nextUrl.searchParams.get('id')?.trim();
   if (!id) return NextResponse.json({ ok: false, error: 'id is required' }, { status: 400 });
@@ -105,7 +106,7 @@ const DELETE_h = withSession(async (req: NextRequest) => {
     await deleteBackend(id);
     return NextResponse.json({ ok: true });
   } catch (e: any) { return fail(e); }
-});
+}, GATEWAY_ADMIN_ONLY);
 
 // `?gateway=<id>` retargets the handler at a registered gateway; absent = unchanged.
 export const GET = scopeRoute(GET_h);

@@ -101,8 +101,8 @@ function DatasetsTab({ engine }: { engine: LinkedServiceEngine }) {
     try {
       const r = await clientFetch(datasetRoute(engine), { cache: 'no-store' });
       const j = await r.json().catch(() => ({}));
-      if (r.status === 503 && (j?.code === 'not_configured' || j?.missing)) { setGate(String(j.error || 'Backend not configured.')); setRows([]); return; }
-      if (!r.ok || !j?.ok) { setErr(String(j?.error || `HTTP ${r.status}`)); setRows([]); return; }
+      if (r.status === 503 && (j?.code === 'not_configured' || j?.missing)) { setGate(String(j?.reason || j?.error || 'Backend not configured.')); setRows([]); return; }
+      if (!r.ok || !j?.ok) { setErr(String(j?.reason || j?.error || `HTTP ${r.status}`)); setRows([]); return; }
       const list: DatasetRow[] = Array.isArray(j.datasets)
         ? j.datasets.map((d: any) => ({
             name: d.name,
@@ -122,7 +122,7 @@ function DatasetsTab({ engine }: { engine: LinkedServiceEngine }) {
     try {
       const r = await clientFetch(`${datasetRoute(engine)}?name=${encodeURIComponent(name)}`, { method: 'DELETE' }, 30000);
       const j = await r.json().catch(() => ({}));
-      if (!r.ok || !j?.ok) { setErr(String(j?.error || `HTTP ${r.status}`)); return; }
+      if (!r.ok || !j?.ok) { setErr(String(j?.reason || j?.error || `HTTP ${r.status}`)); return; }
       await load();
     } catch (e: any) { setErr(e?.message || String(e)); }
     finally { setBusyName(null); }

@@ -12,7 +12,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { deleteSynapseObject, denySynapseObject, saveSynapseObjectFor } from '@/lib/api/synapse-access';
 import {
   listTriggersForPipeline,
   upsertTrigger,
@@ -22,6 +22,7 @@ import {
   type SynapseTrigger,
 } from '@/lib/azure/synapse-dev-client';
 import { resolveBinding, bindingErrorResponse } from '@/lib/azure/pipeline-binding';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -30,10 +31,8 @@ export const dynamic = 'force-dynamic';
 // see pipeline-binding.ts loadPipelineItem for why.
 const ACCEPTED_TYPES = ['synapse-pipeline', 'data-pipeline'];
 
-export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const { id } = await ctx.params;
+export const GET = withSession<{ id: string }>(async (_req: NextRequest, { session, params }) => {
+  const { id } = params;
   let pipelineName: string;
   try {
     ({ pipelineName } = await resolveBinding(id, ACCEPTED_TYPES, session.claims.oid));
@@ -47,19 +46,18 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
-}
+});
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const { id } = await ctx.params;
-  let pipelineName: string;
+export const POST = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
+  const { id } = params;
+  let binding: Awaited<ReturnType<typeof resolveBinding>>;
   try {
-    ({ pipelineName } = await resolveBinding(id, ACCEPTED_TYPES, session.claims.oid));
+    binding = await resolveBinding(id, ACCEPTED_TYPES, session.claims.oid);
   } catch (e) {
     const { status, body } = bindingErrorResponse(e);
     return NextResponse.json(body, { status });
   }
+  const { pipelineName, item } = binding;
 
   const body = await req.json().catch(() => ({}));
   const name = typeof body?.name === 'string' ? body.name : '';
@@ -67,6 +65,10 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
 
   const action = typeof body?.action === 'string' ? body.action : undefined;
   try {
+    if (action === 'start' || action === 'stop' || action === 'delete') {
+      const denied = await denySynapseObject(session, 'trigger', name);
+      if (denied) return denied;
+    }
     if (action === 'start') {
       await startTrigger(name);
       return NextResponse.json({ ok: true, action: 'started', name });
@@ -76,7 +78,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       return NextResponse.json({ ok: true, action: 'stopped', name });
     }
     if (action === 'delete') {
-      await deleteTrigger(name);
+      await deleteSynapseObject('trigger', name, () => deleteTrigger(name));
       return NextResponse.json({ ok: true, action: 'deleted', name });
     }
     // Upsert path — requires properties.type + typeProperties; we wire the
@@ -94,9 +96,10 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       ];
     }
     const spec: SynapseTrigger = { name, properties: props };
-    const trigger = await upsertTrigger(name, spec);
-    return NextResponse.json({ ok: true, trigger });
+    const r = await saveSynapseObjectFor(session, item, 'trigger', name, props, () => upsertTrigger(name, spec));
+    if ('denied' in r) return r.denied;
+    return NextResponse.json({ ok: true, trigger: r.saved });
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
-}
+});

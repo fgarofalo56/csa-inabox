@@ -14,6 +14,8 @@ vi.mock('@azure/identity', async (orig) => {
   class Fake { getToken = h.token; }
   return { ...(await orig<any>()), DefaultAzureCredential: Fake, ManagedIdentityCredential: Fake, ChainedTokenCredential: Fake };
 });
+// Who may run a script is covered by lib/api/__tests__/shared-service-access.test.ts; here the caller may.
+vi.mock('@/lib/api/synapse-access', async (orig) => ({ ...(await orig<any>()), denySynapseObject: async () => null }));
 vi.mock('@/lib/azure/fetch-with-timeout', async (orig) => ({ ...(await orig<any>()), fetchWithTimeout: h.net }));
 
 import { POST } from '../route';

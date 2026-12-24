@@ -12726,6 +12726,37 @@
           }
         },
         {
+          "id": "sec:authorizer:apps/fiab-console/app/api/apim/subscriptions/[sid]/keys/route.ts#GET",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "GET /api/apim/subscriptions/[sid]/keys",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "GET /api/apim/subscriptions/[sid]/keys",
+            "params": [
+              "sid"
+            ],
+            "resourceScoped": true,
+            "callerNamedResourceInputs": [
+              "sid"
+            ],
+            "allowPaths": [
+              {
+                "id": "get:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
+          }
+        },
+        {
           "id": "sec:authorizer:apps/fiab-console/app/api/approval-policies/[id]/route.ts#GET",
           "kind": "authorizer",
           "provenance": "declared",
@@ -12987,6 +13018,79 @@
             "pathsConsumingAsRefusal": 0,
             "consumption": "returned",
             "allowlisted": false,
+            "allowlistPremiseTested": false,
+            "sinkPrivileged": false,
+            "sinkKind": "none"
+          }
+        },
+        {
+          "id": "sec:authorizer:apps/fiab-console/app/api/azure/servicebus-entities/route.ts#GET",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "GET /api/azure/servicebus-entities",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "GET /api/azure/servicebus-entities",
+            "params": [],
+            "resourceScoped": false,
+            "callerNamedResourceInputs": [],
+            "allowPaths": [
+              {
+                "id": "get:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
+          }
+        },
+        {
+          "id": "sec:authorizer:apps/fiab-console/app/api/business-events/publish/route.ts#POST",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "POST /api/business-events/publish",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "POST /api/business-events/publish",
+            "params": [],
+            "resourceScoped": false,
+            "callerNamedResourceInputs": [],
+            "allowPaths": [
+              {
+                "id": "post:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
+          }
+        },
+        {
+          "id": "sec:verdict-call:apps/fiab-console/app/api/business-events/publish/route.ts#POST:requireTenantAdmin:47",
+          "kind": "verdict-call",
+          "provenance": "declared",
+          "label": "POST /api/business-events/publish -> requireTenantAdmin",
+          "facet": {
+            "kind": "verdict-call",
+            "callSite": "POST /api/business-events/publish:47",
+            "symbol": "requireTenantAdmin",
+            "returnsVerdictUnion": true,
+            "pathsToPrivilegedSink": 0,
+            "pathsConsumingAsRefusal": 0,
+            "consumption": "returned",
+            "allowlisted": true,
             "allowlistPremiseTested": false,
             "sinkPrivileged": false,
             "sinkKind": "none"
@@ -13918,6 +14022,37 @@
           }
         },
         {
+          "id": "sec:authorizer:apps/fiab-console/app/api/dab/[id]/publish/route.ts#POST",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "POST /api/dab/[id]/publish",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "POST /api/dab/[id]/publish",
+            "params": [
+              "id"
+            ],
+            "resourceScoped": true,
+            "callerNamedResourceInputs": [
+              "id"
+            ],
+            "allowPaths": [
+              {
+                "id": "post:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": true,
+                "ownsResolver": "withWorkspaceOwner"
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
+          }
+        },
+        {
           "id": "sec:authorizer:apps/fiab-console/app/api/dab/deploy-source/route.ts#GET",
           "kind": "authorizer",
           "provenance": "declared",
@@ -14230,14 +14365,130 @@
           }
         },
         {
-          "id": "sec:verdict-call:apps/fiab-console/app/api/eventhubs/authrules/[rule]/keys/regenerate/route.ts#POST:withDlzAccess:1",
+          "id": "sec:authorizer:apps/fiab-console/app/api/eventhubs/authrules/[rule]/keys/regenerate/route.ts#POST",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "POST /api/eventhubs/authrules/[rule]/keys/regenerate",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "POST /api/eventhubs/authrules/[rule]/keys/regenerate",
+            "params": [
+              "rule"
+            ],
+            "resourceScoped": true,
+            "callerNamedResourceInputs": [
+              "rule"
+            ],
+            "allowPaths": [
+              {
+                "id": "post:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
+          }
+        },
+        {
+          "id": "sec:authorizer:apps/fiab-console/app/api/eventhubs/authrules/[rule]/keys/route.ts#POST",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "POST /api/eventhubs/authrules/[rule]/keys",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "POST /api/eventhubs/authrules/[rule]/keys",
+            "params": [
+              "rule"
+            ],
+            "resourceScoped": true,
+            "callerNamedResourceInputs": [
+              "rule"
+            ],
+            "allowPaths": [
+              {
+                "id": "post:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
+          }
+        },
+        {
+          "id": "sec:authorizer:apps/fiab-console/app/api/eventhubs/authrules/route.ts#GET",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "GET /api/eventhubs/authrules",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "GET /api/eventhubs/authrules",
+            "params": [],
+            "resourceScoped": false,
+            "callerNamedResourceInputs": [],
+            "allowPaths": [
+              {
+                "id": "get:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
+          }
+        },
+        {
+          "id": "sec:authorizer:apps/fiab-console/app/api/eventhubs/capture/route.ts#PUT",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "PUT /api/eventhubs/capture",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "PUT /api/eventhubs/capture",
+            "params": [],
+            "resourceScoped": false,
+            "callerNamedResourceInputs": [],
+            "allowPaths": [
+              {
+                "id": "put:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
+          }
+        },
+        {
+          "id": "sec:verdict-call:apps/fiab-console/app/api/eventhubs/capture/route.ts#PUT:requireTenantAdmin:2",
           "kind": "verdict-call",
           "provenance": "declared",
-          "label": "POST /api/eventhubs/authrules/[rule]/keys/regenerate -> withDlzAccess",
+          "label": "PUT /api/eventhubs/capture -> requireTenantAdmin",
           "facet": {
             "kind": "verdict-call",
-            "callSite": "POST /api/eventhubs/authrules/[rule]/keys/regenerate:1",
-            "symbol": "withDlzAccess",
+            "callSite": "PUT /api/eventhubs/capture:2",
+            "symbol": "requireTenantAdmin",
             "returnsVerdictUnion": true,
             "pathsToPrivilegedSink": 0,
             "pathsConsumingAsRefusal": 0,
@@ -14249,14 +14500,41 @@
           }
         },
         {
-          "id": "sec:verdict-call:apps/fiab-console/app/api/eventhubs/authrules/[rule]/keys/route.ts#POST:withDlzAccess:1",
+          "id": "sec:authorizer:apps/fiab-console/app/api/eventhubs/geodr-actions/route.ts#POST",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "POST /api/eventhubs/geodr-actions",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "POST /api/eventhubs/geodr-actions",
+            "params": [],
+            "resourceScoped": false,
+            "callerNamedResourceInputs": [],
+            "allowPaths": [
+              {
+                "id": "post:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
+          }
+        },
+        {
+          "id": "sec:verdict-call:apps/fiab-console/app/api/eventhubs/geodr-actions/route.ts#POST:requireTenantAdmin:2",
           "kind": "verdict-call",
           "provenance": "declared",
-          "label": "POST /api/eventhubs/authrules/[rule]/keys -> withDlzAccess",
+          "label": "POST /api/eventhubs/geodr-actions -> requireTenantAdmin",
           "facet": {
             "kind": "verdict-call",
-            "callSite": "POST /api/eventhubs/authrules/[rule]/keys:1",
-            "symbol": "withDlzAccess",
+            "callSite": "POST /api/eventhubs/geodr-actions:2",
+            "symbol": "requireTenantAdmin",
             "returnsVerdictUnion": true,
             "pathsToPrivilegedSink": 0,
             "pathsConsumingAsRefusal": 0,
@@ -14295,13 +14573,151 @@
           }
         },
         {
-          "id": "sec:authorizer:apps/fiab-console/app/api/eventhubs/hubs/route.ts#DELETE",
+          "id": "sec:authorizer:apps/fiab-console/app/api/eventhubs/network/route.ts#PUT",
           "kind": "authorizer",
           "provenance": "declared",
-          "label": "DELETE /api/eventhubs/hubs",
+          "label": "PUT /api/eventhubs/network",
           "facet": {
             "kind": "authorizer",
-            "fnName": "DELETE /api/eventhubs/hubs",
+            "fnName": "PUT /api/eventhubs/network",
+            "params": [],
+            "resourceScoped": false,
+            "callerNamedResourceInputs": [],
+            "allowPaths": [
+              {
+                "id": "put:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
+          }
+        },
+        {
+          "id": "sec:verdict-call:apps/fiab-console/app/api/eventhubs/network/route.ts#PUT:requireTenantAdmin:2",
+          "kind": "verdict-call",
+          "provenance": "declared",
+          "label": "PUT /api/eventhubs/network -> requireTenantAdmin",
+          "facet": {
+            "kind": "verdict-call",
+            "callSite": "PUT /api/eventhubs/network:2",
+            "symbol": "requireTenantAdmin",
+            "returnsVerdictUnion": true,
+            "pathsToPrivilegedSink": 0,
+            "pathsConsumingAsRefusal": 0,
+            "consumption": "returned",
+            "allowlisted": true,
+            "allowlistPremiseTested": false,
+            "sinkPrivileged": false,
+            "sinkKind": "none"
+          }
+        },
+        {
+          "id": "sec:authorizer:apps/fiab-console/app/api/eventhubs/private-endpoints/route.ts#POST",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "POST /api/eventhubs/private-endpoints",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "POST /api/eventhubs/private-endpoints",
+            "params": [],
+            "resourceScoped": false,
+            "callerNamedResourceInputs": [],
+            "allowPaths": [
+              {
+                "id": "post:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
+          }
+        },
+        {
+          "id": "sec:verdict-call:apps/fiab-console/app/api/eventhubs/private-endpoints/route.ts#POST:requireTenantAdmin:2",
+          "kind": "verdict-call",
+          "provenance": "declared",
+          "label": "POST /api/eventhubs/private-endpoints -> requireTenantAdmin",
+          "facet": {
+            "kind": "verdict-call",
+            "callSite": "POST /api/eventhubs/private-endpoints:2",
+            "symbol": "requireTenantAdmin",
+            "returnsVerdictUnion": true,
+            "pathsToPrivilegedSink": 0,
+            "pathsConsumingAsRefusal": 0,
+            "consumption": "returned",
+            "allowlisted": true,
+            "allowlistPremiseTested": false,
+            "sinkPrivileged": false,
+            "sinkKind": "none"
+          }
+        },
+        {
+          "id": "sec:authorizer:apps/fiab-console/app/api/eventhubs/schemagroups/route.ts#POST",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "POST /api/eventhubs/schemagroups",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "POST /api/eventhubs/schemagroups",
+            "params": [],
+            "resourceScoped": false,
+            "callerNamedResourceInputs": [],
+            "allowPaths": [
+              {
+                "id": "post:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
+          }
+        },
+        {
+          "id": "sec:verdict-call:apps/fiab-console/app/api/eventhubs/schemagroups/route.ts#POST:requireTenantAdmin:2",
+          "kind": "verdict-call",
+          "provenance": "declared",
+          "label": "POST /api/eventhubs/schemagroups -> requireTenantAdmin",
+          "facet": {
+            "kind": "verdict-call",
+            "callSite": "POST /api/eventhubs/schemagroups:2",
+            "symbol": "requireTenantAdmin",
+            "returnsVerdictUnion": true,
+            "pathsToPrivilegedSink": 0,
+            "pathsConsumingAsRefusal": 0,
+            "consumption": "returned",
+            "allowlisted": true,
+            "allowlistPremiseTested": false,
+            "sinkPrivileged": false,
+            "sinkKind": "none"
+          }
+        },
+        {
+          "id": "sec:authorizer:apps/fiab-console/app/api/eventhubs/schemagroups/route.ts#DELETE",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "DELETE /api/eventhubs/schemagroups",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "DELETE /api/eventhubs/schemagroups",
             "params": [],
             "resourceScoped": false,
             "callerNamedResourceInputs": [],
@@ -14319,6 +14735,25 @@
             ],
             "reachesPrivilegedSink": false,
             "privilegedSinkKinds": []
+          }
+        },
+        {
+          "id": "sec:verdict-call:apps/fiab-console/app/api/eventhubs/schemagroups/route.ts#DELETE:requireTenantAdmin:2",
+          "kind": "verdict-call",
+          "provenance": "declared",
+          "label": "DELETE /api/eventhubs/schemagroups -> requireTenantAdmin",
+          "facet": {
+            "kind": "verdict-call",
+            "callSite": "DELETE /api/eventhubs/schemagroups:2",
+            "symbol": "requireTenantAdmin",
+            "returnsVerdictUnion": true,
+            "pathsToPrivilegedSink": 0,
+            "pathsConsumingAsRefusal": 0,
+            "consumption": "returned",
+            "allowlisted": true,
+            "allowlistPremiseTested": false,
+            "sinkPrivileged": false,
+            "sinkKind": "none"
           }
         },
         {
@@ -16845,6 +17280,37 @@
           }
         },
         {
+          "id": "sec:authorizer:apps/fiab-console/app/api/items/apim-api/[id]/test-call/route.ts#POST",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "POST /api/items/apim-api/[id]/test-call",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "POST /api/items/apim-api/[id]/test-call",
+            "params": [
+              "id"
+            ],
+            "resourceScoped": true,
+            "callerNamedResourceInputs": [
+              "id"
+            ],
+            "allowPaths": [
+              {
+                "id": "post:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
+          }
+        },
+        {
           "id": "sec:authorizer:apps/fiab-console/app/api/items/apim-policy/[id]/route.ts#PUT",
           "kind": "authorizer",
           "provenance": "declared",
@@ -18361,6 +18827,37 @@
             "allowlistPremiseTested": false,
             "sinkPrivileged": true,
             "sinkKind": "cosmos-cross-partition-read"
+          }
+        },
+        {
+          "id": "sec:authorizer:apps/fiab-console/app/api/items/eventstream/[id]/provision/route.ts#POST",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "POST /api/items/eventstream/[id]/provision",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "POST /api/items/eventstream/[id]/provision",
+            "params": [
+              "id"
+            ],
+            "resourceScoped": true,
+            "callerNamedResourceInputs": [
+              "id"
+            ],
+            "allowPaths": [
+              {
+                "id": "post:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
           }
         },
         {
@@ -19960,14 +20457,41 @@
           }
         },
         {
-          "id": "sec:verdict-call:apps/fiab-console/app/api/items/service-bus-namespace/route.ts#POST:denyIfNoDlzAccess:89",
+          "id": "sec:authorizer:apps/fiab-console/app/api/items/service-bus-namespace/route.ts#GET",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "GET /api/items/service-bus-namespace",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "GET /api/items/service-bus-namespace",
+            "params": [],
+            "resourceScoped": false,
+            "callerNamedResourceInputs": [],
+            "allowPaths": [
+              {
+                "id": "get:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
+          }
+        },
+        {
+          "id": "sec:verdict-call:apps/fiab-console/app/api/items/service-bus-namespace/route.ts#GET:requireTenantAdmin:21",
           "kind": "verdict-call",
           "provenance": "declared",
-          "label": "POST /api/items/service-bus-namespace -> denyIfNoDlzAccess",
+          "label": "GET /api/items/service-bus-namespace -> requireTenantAdmin",
           "facet": {
             "kind": "verdict-call",
-            "callSite": "POST /api/items/service-bus-namespace:89",
-            "symbol": "denyIfNoDlzAccess",
+            "callSite": "GET /api/items/service-bus-namespace:21",
+            "symbol": "requireTenantAdmin",
             "returnsVerdictUnion": true,
             "pathsToPrivilegedSink": 0,
             "pathsConsumingAsRefusal": 0,
@@ -19979,18 +20503,129 @@
           }
         },
         {
-          "id": "sec:verdict-call:apps/fiab-console/app/api/items/service-bus-namespace/route.ts#POST:denyIfNoDlzAccess:102",
+          "id": "sec:authorizer:apps/fiab-console/app/api/items/service-bus-namespace/route.ts#POST",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "POST /api/items/service-bus-namespace",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "POST /api/items/service-bus-namespace",
+            "params": [],
+            "resourceScoped": false,
+            "callerNamedResourceInputs": [],
+            "allowPaths": [
+              {
+                "id": "post:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
+          }
+        },
+        {
+          "id": "sec:verdict-call:apps/fiab-console/app/api/items/service-bus-namespace/route.ts#POST:requireTenantAdmin:85",
           "kind": "verdict-call",
           "provenance": "declared",
-          "label": "POST /api/items/service-bus-namespace -> denyIfNoDlzAccess",
+          "label": "POST /api/items/service-bus-namespace -> requireTenantAdmin",
           "facet": {
             "kind": "verdict-call",
-            "callSite": "POST /api/items/service-bus-namespace:102",
-            "symbol": "denyIfNoDlzAccess",
+            "callSite": "POST /api/items/service-bus-namespace:85",
+            "symbol": "requireTenantAdmin",
             "returnsVerdictUnion": true,
             "pathsToPrivilegedSink": 0,
             "pathsConsumingAsRefusal": 0,
             "consumption": "returned",
+            "allowlisted": false,
+            "allowlistPremiseTested": false,
+            "sinkPrivileged": false,
+            "sinkKind": "none"
+          }
+        },
+        {
+          "id": "sec:verdict-call:apps/fiab-console/app/api/items/service-bus-namespace/route.ts#POST:requireTenantAdmin:91",
+          "kind": "verdict-call",
+          "provenance": "declared",
+          "label": "POST /api/items/service-bus-namespace -> requireTenantAdmin",
+          "facet": {
+            "kind": "verdict-call",
+            "callSite": "POST /api/items/service-bus-namespace:91",
+            "symbol": "requireTenantAdmin",
+            "returnsVerdictUnion": true,
+            "pathsToPrivilegedSink": 0,
+            "pathsConsumingAsRefusal": 0,
+            "consumption": "returned",
+            "allowlisted": false,
+            "allowlistPremiseTested": false,
+            "sinkPrivileged": false,
+            "sinkKind": "none"
+          }
+        },
+        {
+          "id": "sec:verdict-call:apps/fiab-console/app/api/items/service-bus-namespace/route.ts#POST:requireTenantAdmin:99",
+          "kind": "verdict-call",
+          "provenance": "declared",
+          "label": "POST /api/items/service-bus-namespace -> requireTenantAdmin",
+          "facet": {
+            "kind": "verdict-call",
+            "callSite": "POST /api/items/service-bus-namespace:99",
+            "symbol": "requireTenantAdmin",
+            "returnsVerdictUnion": true,
+            "pathsToPrivilegedSink": 0,
+            "pathsConsumingAsRefusal": 0,
+            "consumption": "returned",
+            "allowlisted": false,
+            "allowlistPremiseTested": false,
+            "sinkPrivileged": false,
+            "sinkKind": "none"
+          }
+        },
+        {
+          "id": "sec:authorizer:apps/fiab-console/app/api/items/service-bus-namespace/route.ts#DELETE",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "DELETE /api/items/service-bus-namespace",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "DELETE /api/items/service-bus-namespace",
+            "params": [],
+            "resourceScoped": false,
+            "callerNamedResourceInputs": [],
+            "allowPaths": [
+              {
+                "id": "delete:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
+          }
+        },
+        {
+          "id": "sec:verdict-call:apps/fiab-console/app/api/items/service-bus-namespace/route.ts#DELETE:requireTenantAdmin:16",
+          "kind": "verdict-call",
+          "provenance": "declared",
+          "label": "DELETE /api/items/service-bus-namespace -> requireTenantAdmin",
+          "facet": {
+            "kind": "verdict-call",
+            "callSite": "DELETE /api/items/service-bus-namespace:16",
+            "symbol": "requireTenantAdmin",
+            "returnsVerdictUnion": true,
+            "pathsToPrivilegedSink": 0,
+            "pathsConsumingAsRefusal": 0,
+            "consumption": "ignored",
             "allowlisted": false,
             "allowlistPremiseTested": false,
             "sinkPrivileged": false,
@@ -20074,6 +20709,44 @@
           }
         },
         {
+          "id": "sec:verdict-call:apps/fiab-console/app/api/items/synapse-dedicated-sql-pool/[id]/resume/route.ts#POST:withDlzAccess:1",
+          "kind": "verdict-call",
+          "provenance": "declared",
+          "label": "POST /api/items/synapse-dedicated-sql-pool/[id]/resume -> withDlzAccess",
+          "facet": {
+            "kind": "verdict-call",
+            "callSite": "POST /api/items/synapse-dedicated-sql-pool/[id]/resume:1",
+            "symbol": "withDlzAccess",
+            "returnsVerdictUnion": true,
+            "pathsToPrivilegedSink": 0,
+            "pathsConsumingAsRefusal": 0,
+            "consumption": "returned",
+            "allowlisted": false,
+            "allowlistPremiseTested": false,
+            "sinkPrivileged": false,
+            "sinkKind": "none"
+          }
+        },
+        {
+          "id": "sec:verdict-call:apps/fiab-console/app/api/items/synapse-dedicated-sql-pool/[id]/state/route.ts#POST:withDlzAccess:1",
+          "kind": "verdict-call",
+          "provenance": "declared",
+          "label": "POST /api/items/synapse-dedicated-sql-pool/[id]/state -> withDlzAccess",
+          "facet": {
+            "kind": "verdict-call",
+            "callSite": "POST /api/items/synapse-dedicated-sql-pool/[id]/state:1",
+            "symbol": "withDlzAccess",
+            "returnsVerdictUnion": true,
+            "pathsToPrivilegedSink": 0,
+            "pathsConsumingAsRefusal": 0,
+            "consumption": "returned",
+            "allowlisted": false,
+            "allowlistPremiseTested": false,
+            "sinkPrivileged": false,
+            "sinkKind": "none"
+          }
+        },
+        {
           "id": "sec:verdict-call:apps/fiab-console/app/api/items/synapse-notebook/[id]/route.ts#GET:authorizeItemWorkspace:9",
           "kind": "verdict-call",
           "provenance": "declared",
@@ -20090,6 +20763,37 @@
             "allowlistPremiseTested": false,
             "sinkPrivileged": true,
             "sinkKind": "cosmos-cross-partition-read"
+          }
+        },
+        {
+          "id": "sec:authorizer:apps/fiab-console/app/api/items/synapse-pipeline/[id]/bind/route.ts#POST",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "POST /api/items/synapse-pipeline/[id]/bind",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "POST /api/items/synapse-pipeline/[id]/bind",
+            "params": [
+              "id"
+            ],
+            "resourceScoped": true,
+            "callerNamedResourceInputs": [
+              "id"
+            ],
+            "allowPaths": [
+              {
+                "id": "post:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
           }
         },
         {
@@ -21196,6 +21900,129 @@
           }
         },
         {
+          "id": "sec:authorizer:apps/fiab-console/app/api/marketplace/subscriptions/[sid]/route.ts#PATCH",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "PATCH /api/marketplace/subscriptions/[sid]",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "PATCH /api/marketplace/subscriptions/[sid]",
+            "params": [
+              "sid"
+            ],
+            "resourceScoped": true,
+            "callerNamedResourceInputs": [
+              "sid"
+            ],
+            "allowPaths": [
+              {
+                "id": "patch:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
+          }
+        },
+        {
+          "id": "sec:verdict-call:apps/fiab-console/app/api/marketplace/subscriptions/[sid]/route.ts#PATCH:requireTenantAdmin:15",
+          "kind": "verdict-call",
+          "provenance": "declared",
+          "label": "PATCH /api/marketplace/subscriptions/[sid] -> requireTenantAdmin",
+          "facet": {
+            "kind": "verdict-call",
+            "callSite": "PATCH /api/marketplace/subscriptions/[sid]:15",
+            "symbol": "requireTenantAdmin",
+            "returnsVerdictUnion": true,
+            "pathsToPrivilegedSink": 0,
+            "pathsConsumingAsRefusal": 0,
+            "consumption": "returned",
+            "allowlisted": false,
+            "allowlistPremiseTested": false,
+            "sinkPrivileged": false,
+            "sinkKind": "none"
+          }
+        },
+        {
+          "id": "sec:authorizer:apps/fiab-console/app/api/marketplace/subscriptions/route.ts#GET",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "GET /api/marketplace/subscriptions",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "GET /api/marketplace/subscriptions",
+            "params": [],
+            "resourceScoped": false,
+            "callerNamedResourceInputs": [],
+            "allowPaths": [
+              {
+                "id": "get:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
+          }
+        },
+        {
+          "id": "sec:authorizer:apps/fiab-console/app/api/marketplace/subscriptions/route.ts#POST",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "POST /api/marketplace/subscriptions",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "POST /api/marketplace/subscriptions",
+            "params": [],
+            "resourceScoped": false,
+            "callerNamedResourceInputs": [],
+            "allowPaths": [
+              {
+                "id": "post:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
+          }
+        },
+        {
+          "id": "sec:verdict-call:apps/fiab-console/app/api/marketplace/subscriptions/route.ts#POST:requireTenantAdmin:25",
+          "kind": "verdict-call",
+          "provenance": "declared",
+          "label": "POST /api/marketplace/subscriptions -> requireTenantAdmin",
+          "facet": {
+            "kind": "verdict-call",
+            "callSite": "POST /api/marketplace/subscriptions:25",
+            "symbol": "requireTenantAdmin",
+            "returnsVerdictUnion": true,
+            "pathsToPrivilegedSink": 0,
+            "pathsConsumingAsRefusal": 0,
+            "consumption": "returned",
+            "allowlisted": false,
+            "allowlistPremiseTested": false,
+            "sinkPrivileged": false,
+            "sinkKind": "none"
+          }
+        },
+        {
           "id": "sec:authorizer:apps/fiab-console/app/api/me/route.ts#GET",
           "kind": "authorizer",
           "provenance": "declared",
@@ -22000,13 +22827,13 @@
           }
         },
         {
-          "id": "sec:verdict-call:apps/fiab-console/app/api/realtime-hub/provision/route.ts#POST:requireTenantAdmin:16",
+          "id": "sec:verdict-call:apps/fiab-console/app/api/realtime-hub/provision/route.ts#POST:requireTenantAdmin:17",
           "kind": "verdict-call",
           "provenance": "declared",
           "label": "POST /api/realtime-hub/provision -> requireTenantAdmin",
           "facet": {
             "kind": "verdict-call",
-            "callSite": "POST /api/realtime-hub/provision:16",
+            "callSite": "POST /api/realtime-hub/provision:17",
             "symbol": "requireTenantAdmin",
             "returnsVerdictUnion": true,
             "pathsToPrivilegedSink": 0,
@@ -22157,6 +22984,52 @@
             ],
             "reachesPrivilegedSink": false,
             "privilegedSinkKinds": []
+          }
+        },
+        {
+          "id": "sec:authorizer:apps/fiab-console/app/api/synapse/integration-runtimes/route.ts#POST",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "POST /api/synapse/integration-runtimes",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "POST /api/synapse/integration-runtimes",
+            "params": [],
+            "resourceScoped": false,
+            "callerNamedResourceInputs": [],
+            "allowPaths": [
+              {
+                "id": "post:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
+          }
+        },
+        {
+          "id": "sec:verdict-call:apps/fiab-console/app/api/synapse/integration-runtimes/route.ts#POST:requireTenantAdmin:15",
+          "kind": "verdict-call",
+          "provenance": "declared",
+          "label": "POST /api/synapse/integration-runtimes -> requireTenantAdmin",
+          "facet": {
+            "kind": "verdict-call",
+            "callSite": "POST /api/synapse/integration-runtimes:15",
+            "symbol": "requireTenantAdmin",
+            "returnsVerdictUnion": true,
+            "pathsToPrivilegedSink": 0,
+            "pathsConsumingAsRefusal": 0,
+            "consumption": "returned",
+            "allowlisted": true,
+            "allowlistPremiseTested": false,
+            "sinkPrivileged": false,
+            "sinkKind": "none"
           }
         },
         {
@@ -22550,6 +23423,44 @@
             "allowlistPremiseTested": false,
             "sinkPrivileged": true,
             "sinkKind": "cosmos-cross-partition-read"
+          }
+        },
+        {
+          "id": "sec:verdict-call:apps/fiab-console/app/api/workspaces/[id]/task-flows/[flowid]/run/route.ts#POST:authorizeWorkspace:8",
+          "kind": "verdict-call",
+          "provenance": "declared",
+          "label": "POST /api/workspaces/[id]/task-flows/[flowId]/run -> authorizeWorkspace",
+          "facet": {
+            "kind": "verdict-call",
+            "callSite": "POST /api/workspaces/[id]/task-flows/[flowId]/run:8",
+            "symbol": "authorizeWorkspace",
+            "returnsVerdictUnion": true,
+            "pathsToPrivilegedSink": 0,
+            "pathsConsumingAsRefusal": 0,
+            "consumption": "returned",
+            "allowlisted": false,
+            "allowlistPremiseTested": false,
+            "sinkPrivileged": false,
+            "sinkKind": "none"
+          }
+        },
+        {
+          "id": "sec:verdict-call:apps/fiab-console/app/api/workspaces/[id]/task-flows/[flowid]/run/route.ts#GET:authorizeWorkspace:8",
+          "kind": "verdict-call",
+          "provenance": "declared",
+          "label": "GET /api/workspaces/[id]/task-flows/[flowId]/run -> authorizeWorkspace",
+          "facet": {
+            "kind": "verdict-call",
+            "callSite": "GET /api/workspaces/[id]/task-flows/[flowId]/run:8",
+            "symbol": "authorizeWorkspace",
+            "returnsVerdictUnion": true,
+            "pathsToPrivilegedSink": 0,
+            "pathsConsumingAsRefusal": 0,
+            "consumption": "returned",
+            "allowlisted": false,
+            "allowlistPremiseTested": false,
+            "sinkPrivileged": false,
+            "sinkKind": "none"
           }
         },
         {
@@ -36327,7 +37238,7 @@
             "declaredSinkCount": 23,
             "sinks": [
               {
-                "id": "console:member:3004",
+                "id": "console:member:3019",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -36337,7 +37248,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3012",
+                "id": "console:member:3027",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -36347,7 +37258,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3029",
+                "id": "console:member:3044",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -36357,7 +37268,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3048",
+                "id": "console:member:3063",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -36367,7 +37278,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3053",
+                "id": "console:member:3068",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -36377,37 +37288,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3060",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:3067",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:3071",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:3077",
+                "id": "console:member:3075",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -36427,7 +37308,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3095",
+                "id": "console:member:3086",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -36437,7 +37318,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3122",
+                "id": "console:member:3092",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -36447,7 +37328,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3123",
+                "id": "console:member:3097",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -36457,7 +37338,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3126",
+                "id": "console:member:3110",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -36467,7 +37348,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3154",
+                "id": "console:member:3137",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -36477,7 +37358,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3155",
+                "id": "console:member:3138",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -36487,37 +37368,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3164",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:3166",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:3167",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:3168",
+                "id": "console:member:3141",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -36547,7 +37398,67 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3171",
+                "id": "console:member:3179",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:3181",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:3182",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:3183",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:3184",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:3185",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:3186",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -42004,7 +42915,7 @@
             "declaredSinkCount": 25,
             "sinks": [
               {
-                "id": "console:member:7045",
+                "id": "console:member:7150",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -42014,7 +42925,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:7164",
+                "id": "console:member:7269",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -42024,7 +42935,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:7168",
+                "id": "console:member:7273",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -42034,117 +42945,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:7175",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:7182",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:7188",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:7196",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:7206",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:7217",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:7227",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:7254",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:7258",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:7260",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:7268",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:7277",
+                "id": "console:member:7280",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -42164,37 +42965,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:7294",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:7295",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:7299",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:7300",
+                "id": "console:member:7293",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -42214,7 +42985,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:7302",
+                "id": "console:member:7311",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -42224,7 +42995,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:7303",
+                "id": "console:member:7322",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -42234,7 +43005,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:7304",
+                "id": "console:member:7332",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -42244,7 +43015,147 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:7308",
+                "id": "console:member:7359",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:7363",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:7365",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:7373",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:7382",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:7392",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:7399",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:7400",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:7404",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:7405",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:7406",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:7407",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:7408",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:7409",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:7413",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -55079,6 +55990,13 @@
           "provenance": "declared"
         },
         {
+          "id": "sec-edge:calls:sec:authorizer:apps/fiab-console/app/api/business-events/publish/route.ts#POST->sec:verdict-call:apps/fiab-console/app/api/business-events/publish/route.ts#POST:requireTenantAdmin:47",
+          "from": "sec:authorizer:apps/fiab-console/app/api/business-events/publish/route.ts#POST",
+          "to": "sec:verdict-call:apps/fiab-console/app/api/business-events/publish/route.ts#POST:requireTenantAdmin:47",
+          "kind": "calls",
+          "provenance": "declared"
+        },
+        {
           "id": "sec-edge:calls:sec:authorizer:apps/fiab-console/app/api/capacity/admit/route.ts#POST->sec:verdict-call:apps/fiab-console/app/api/capacity/admit/route.ts#POST:requireTenantAdmin:4",
           "from": "sec:authorizer:apps/fiab-console/app/api/capacity/admit/route.ts#POST",
           "to": "sec:verdict-call:apps/fiab-console/app/api/capacity/admit/route.ts#POST:requireTenantAdmin:4",
@@ -55110,6 +56028,48 @@
           "id": "sec-edge:calls:sec:authorizer:apps/fiab-console/app/api/databricks/unity-catalog/grants/route.ts#PATCH->sec:verdict-call:apps/fiab-console/app/api/databricks/unity-catalog/grants/route.ts#PATCH:requireTenantAdmin:7",
           "from": "sec:authorizer:apps/fiab-console/app/api/databricks/unity-catalog/grants/route.ts#PATCH",
           "to": "sec:verdict-call:apps/fiab-console/app/api/databricks/unity-catalog/grants/route.ts#PATCH:requireTenantAdmin:7",
+          "kind": "calls",
+          "provenance": "declared"
+        },
+        {
+          "id": "sec-edge:calls:sec:authorizer:apps/fiab-console/app/api/eventhubs/capture/route.ts#PUT->sec:verdict-call:apps/fiab-console/app/api/eventhubs/capture/route.ts#PUT:requireTenantAdmin:2",
+          "from": "sec:authorizer:apps/fiab-console/app/api/eventhubs/capture/route.ts#PUT",
+          "to": "sec:verdict-call:apps/fiab-console/app/api/eventhubs/capture/route.ts#PUT:requireTenantAdmin:2",
+          "kind": "calls",
+          "provenance": "declared"
+        },
+        {
+          "id": "sec-edge:calls:sec:authorizer:apps/fiab-console/app/api/eventhubs/geodr-actions/route.ts#POST->sec:verdict-call:apps/fiab-console/app/api/eventhubs/geodr-actions/route.ts#POST:requireTenantAdmin:2",
+          "from": "sec:authorizer:apps/fiab-console/app/api/eventhubs/geodr-actions/route.ts#POST",
+          "to": "sec:verdict-call:apps/fiab-console/app/api/eventhubs/geodr-actions/route.ts#POST:requireTenantAdmin:2",
+          "kind": "calls",
+          "provenance": "declared"
+        },
+        {
+          "id": "sec-edge:calls:sec:authorizer:apps/fiab-console/app/api/eventhubs/network/route.ts#PUT->sec:verdict-call:apps/fiab-console/app/api/eventhubs/network/route.ts#PUT:requireTenantAdmin:2",
+          "from": "sec:authorizer:apps/fiab-console/app/api/eventhubs/network/route.ts#PUT",
+          "to": "sec:verdict-call:apps/fiab-console/app/api/eventhubs/network/route.ts#PUT:requireTenantAdmin:2",
+          "kind": "calls",
+          "provenance": "declared"
+        },
+        {
+          "id": "sec-edge:calls:sec:authorizer:apps/fiab-console/app/api/eventhubs/private-endpoints/route.ts#POST->sec:verdict-call:apps/fiab-console/app/api/eventhubs/private-endpoints/route.ts#POST:requireTenantAdmin:2",
+          "from": "sec:authorizer:apps/fiab-console/app/api/eventhubs/private-endpoints/route.ts#POST",
+          "to": "sec:verdict-call:apps/fiab-console/app/api/eventhubs/private-endpoints/route.ts#POST:requireTenantAdmin:2",
+          "kind": "calls",
+          "provenance": "declared"
+        },
+        {
+          "id": "sec-edge:calls:sec:authorizer:apps/fiab-console/app/api/eventhubs/schemagroups/route.ts#POST->sec:verdict-call:apps/fiab-console/app/api/eventhubs/schemagroups/route.ts#POST:requireTenantAdmin:2",
+          "from": "sec:authorizer:apps/fiab-console/app/api/eventhubs/schemagroups/route.ts#POST",
+          "to": "sec:verdict-call:apps/fiab-console/app/api/eventhubs/schemagroups/route.ts#POST:requireTenantAdmin:2",
+          "kind": "calls",
+          "provenance": "declared"
+        },
+        {
+          "id": "sec-edge:calls:sec:authorizer:apps/fiab-console/app/api/eventhubs/schemagroups/route.ts#DELETE->sec:verdict-call:apps/fiab-console/app/api/eventhubs/schemagroups/route.ts#DELETE:requireTenantAdmin:2",
+          "from": "sec:authorizer:apps/fiab-console/app/api/eventhubs/schemagroups/route.ts#DELETE",
+          "to": "sec:verdict-call:apps/fiab-console/app/api/eventhubs/schemagroups/route.ts#DELETE:requireTenantAdmin:2",
           "kind": "calls",
           "provenance": "declared"
         },
@@ -55317,6 +56277,41 @@
           "provenance": "declared"
         },
         {
+          "id": "sec-edge:calls:sec:authorizer:apps/fiab-console/app/api/items/service-bus-namespace/route.ts#GET->sec:verdict-call:apps/fiab-console/app/api/items/service-bus-namespace/route.ts#GET:requireTenantAdmin:21",
+          "from": "sec:authorizer:apps/fiab-console/app/api/items/service-bus-namespace/route.ts#GET",
+          "to": "sec:verdict-call:apps/fiab-console/app/api/items/service-bus-namespace/route.ts#GET:requireTenantAdmin:21",
+          "kind": "calls",
+          "provenance": "declared"
+        },
+        {
+          "id": "sec-edge:calls:sec:authorizer:apps/fiab-console/app/api/items/service-bus-namespace/route.ts#POST->sec:verdict-call:apps/fiab-console/app/api/items/service-bus-namespace/route.ts#POST:requireTenantAdmin:85",
+          "from": "sec:authorizer:apps/fiab-console/app/api/items/service-bus-namespace/route.ts#POST",
+          "to": "sec:verdict-call:apps/fiab-console/app/api/items/service-bus-namespace/route.ts#POST:requireTenantAdmin:85",
+          "kind": "calls",
+          "provenance": "declared"
+        },
+        {
+          "id": "sec-edge:calls:sec:authorizer:apps/fiab-console/app/api/items/service-bus-namespace/route.ts#POST->sec:verdict-call:apps/fiab-console/app/api/items/service-bus-namespace/route.ts#POST:requireTenantAdmin:91",
+          "from": "sec:authorizer:apps/fiab-console/app/api/items/service-bus-namespace/route.ts#POST",
+          "to": "sec:verdict-call:apps/fiab-console/app/api/items/service-bus-namespace/route.ts#POST:requireTenantAdmin:91",
+          "kind": "calls",
+          "provenance": "declared"
+        },
+        {
+          "id": "sec-edge:calls:sec:authorizer:apps/fiab-console/app/api/items/service-bus-namespace/route.ts#POST->sec:verdict-call:apps/fiab-console/app/api/items/service-bus-namespace/route.ts#POST:requireTenantAdmin:99",
+          "from": "sec:authorizer:apps/fiab-console/app/api/items/service-bus-namespace/route.ts#POST",
+          "to": "sec:verdict-call:apps/fiab-console/app/api/items/service-bus-namespace/route.ts#POST:requireTenantAdmin:99",
+          "kind": "calls",
+          "provenance": "declared"
+        },
+        {
+          "id": "sec-edge:calls:sec:authorizer:apps/fiab-console/app/api/items/service-bus-namespace/route.ts#DELETE->sec:verdict-call:apps/fiab-console/app/api/items/service-bus-namespace/route.ts#DELETE:requireTenantAdmin:16",
+          "from": "sec:authorizer:apps/fiab-console/app/api/items/service-bus-namespace/route.ts#DELETE",
+          "to": "sec:verdict-call:apps/fiab-console/app/api/items/service-bus-namespace/route.ts#DELETE:requireTenantAdmin:16",
+          "kind": "calls",
+          "provenance": "declared"
+        },
+        {
           "id": "sec-edge:calls:sec:authorizer:apps/fiab-console/app/api/keyvault/secret-names/route.ts#GET->sec:verdict-call:apps/fiab-console/app/api/keyvault/secret-names/route.ts#GET:requireTenantAdmin:11",
           "from": "sec:authorizer:apps/fiab-console/app/api/keyvault/secret-names/route.ts#GET",
           "to": "sec:verdict-call:apps/fiab-console/app/api/keyvault/secret-names/route.ts#GET:requireTenantAdmin:11",
@@ -55327,6 +56322,20 @@
           "id": "sec-edge:calls:sec:authorizer:apps/fiab-console/app/api/lakehouse/permissions/rls-test/route.ts#POST->sec:verdict-call:apps/fiab-console/app/api/lakehouse/permissions/rls-test/route.ts#POST:requireTenantAdmin:2",
           "from": "sec:authorizer:apps/fiab-console/app/api/lakehouse/permissions/rls-test/route.ts#POST",
           "to": "sec:verdict-call:apps/fiab-console/app/api/lakehouse/permissions/rls-test/route.ts#POST:requireTenantAdmin:2",
+          "kind": "calls",
+          "provenance": "declared"
+        },
+        {
+          "id": "sec-edge:calls:sec:authorizer:apps/fiab-console/app/api/marketplace/subscriptions/[sid]/route.ts#PATCH->sec:verdict-call:apps/fiab-console/app/api/marketplace/subscriptions/[sid]/route.ts#PATCH:requireTenantAdmin:15",
+          "from": "sec:authorizer:apps/fiab-console/app/api/marketplace/subscriptions/[sid]/route.ts#PATCH",
+          "to": "sec:verdict-call:apps/fiab-console/app/api/marketplace/subscriptions/[sid]/route.ts#PATCH:requireTenantAdmin:15",
+          "kind": "calls",
+          "provenance": "declared"
+        },
+        {
+          "id": "sec-edge:calls:sec:authorizer:apps/fiab-console/app/api/marketplace/subscriptions/route.ts#POST->sec:verdict-call:apps/fiab-console/app/api/marketplace/subscriptions/route.ts#POST:requireTenantAdmin:25",
+          "from": "sec:authorizer:apps/fiab-console/app/api/marketplace/subscriptions/route.ts#POST",
+          "to": "sec:verdict-call:apps/fiab-console/app/api/marketplace/subscriptions/route.ts#POST:requireTenantAdmin:25",
           "kind": "calls",
           "provenance": "declared"
         },
@@ -55352,9 +56361,16 @@
           "provenance": "declared"
         },
         {
-          "id": "sec-edge:calls:sec:authorizer:apps/fiab-console/app/api/realtime-hub/provision/route.ts#POST->sec:verdict-call:apps/fiab-console/app/api/realtime-hub/provision/route.ts#POST:requireTenantAdmin:16",
+          "id": "sec-edge:calls:sec:authorizer:apps/fiab-console/app/api/realtime-hub/provision/route.ts#POST->sec:verdict-call:apps/fiab-console/app/api/realtime-hub/provision/route.ts#POST:requireTenantAdmin:17",
           "from": "sec:authorizer:apps/fiab-console/app/api/realtime-hub/provision/route.ts#POST",
-          "to": "sec:verdict-call:apps/fiab-console/app/api/realtime-hub/provision/route.ts#POST:requireTenantAdmin:16",
+          "to": "sec:verdict-call:apps/fiab-console/app/api/realtime-hub/provision/route.ts#POST:requireTenantAdmin:17",
+          "kind": "calls",
+          "provenance": "declared"
+        },
+        {
+          "id": "sec-edge:calls:sec:authorizer:apps/fiab-console/app/api/synapse/integration-runtimes/route.ts#POST->sec:verdict-call:apps/fiab-console/app/api/synapse/integration-runtimes/route.ts#POST:requireTenantAdmin:15",
+          "from": "sec:authorizer:apps/fiab-console/app/api/synapse/integration-runtimes/route.ts#POST",
+          "to": "sec:verdict-call:apps/fiab-console/app/api/synapse/integration-runtimes/route.ts#POST:requireTenantAdmin:15",
           "kind": "calls",
           "provenance": "declared"
         },
@@ -58076,6 +59092,11 @@
           "deployedAs": "loom-console"
         },
         {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/apim/subscriptions/[sid]/keys/route.ts#GET",
+          "codeModuleId": "code:apps/fiab-console/app/api/apim/subscriptions/[sid]/keys/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
           "nodeId": "sec:authorizer:apps/fiab-console/app/api/approval-policies/[id]/route.ts#GET",
           "codeModuleId": "code:apps/fiab-console/app/api/approval-policies/[id]/route.ts",
           "deployedAs": "loom-console"
@@ -58128,6 +59149,21 @@
         {
           "nodeId": "sec:verdict-call:apps/fiab-console/app/api/apps/supercharge/seed/route.ts#POST:authorizeWorkspace:11",
           "codeModuleId": "code:apps/fiab-console/app/api/apps/supercharge/seed/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/azure/servicebus-entities/route.ts#GET",
+          "codeModuleId": "code:apps/fiab-console/app/api/azure/servicebus-entities/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/business-events/publish/route.ts#POST",
+          "codeModuleId": "code:apps/fiab-console/app/api/business-events/publish/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/business-events/publish/route.ts#POST:requireTenantAdmin:47",
+          "codeModuleId": "code:apps/fiab-console/app/api/business-events/publish/route.ts",
           "deployedAs": "loom-console"
         },
         {
@@ -58306,6 +59342,11 @@
           "deployedAs": "loom-console"
         },
         {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/dab/[id]/publish/route.ts#POST",
+          "codeModuleId": "code:apps/fiab-console/app/api/dab/[id]/publish/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
           "nodeId": "sec:authorizer:apps/fiab-console/app/api/dab/deploy-source/route.ts#GET",
           "codeModuleId": "code:apps/fiab-console/app/api/dab/deploy-source/route.ts",
           "deployedAs": "loom-console"
@@ -58366,13 +59407,38 @@
           "deployedAs": "loom-console"
         },
         {
-          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/eventhubs/authrules/[rule]/keys/regenerate/route.ts#POST:withDlzAccess:1",
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/eventhubs/authrules/[rule]/keys/regenerate/route.ts#POST",
           "codeModuleId": "code:apps/fiab-console/app/api/eventhubs/authrules/[rule]/keys/regenerate/route.ts",
           "deployedAs": "loom-console"
         },
         {
-          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/eventhubs/authrules/[rule]/keys/route.ts#POST:withDlzAccess:1",
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/eventhubs/authrules/[rule]/keys/route.ts#POST",
           "codeModuleId": "code:apps/fiab-console/app/api/eventhubs/authrules/[rule]/keys/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/eventhubs/authrules/route.ts#GET",
+          "codeModuleId": "code:apps/fiab-console/app/api/eventhubs/authrules/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/eventhubs/capture/route.ts#PUT",
+          "codeModuleId": "code:apps/fiab-console/app/api/eventhubs/capture/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/eventhubs/capture/route.ts#PUT:requireTenantAdmin:2",
+          "codeModuleId": "code:apps/fiab-console/app/api/eventhubs/capture/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/eventhubs/geodr-actions/route.ts#POST",
+          "codeModuleId": "code:apps/fiab-console/app/api/eventhubs/geodr-actions/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/eventhubs/geodr-actions/route.ts#POST:requireTenantAdmin:2",
+          "codeModuleId": "code:apps/fiab-console/app/api/eventhubs/geodr-actions/route.ts",
           "deployedAs": "loom-console"
         },
         {
@@ -58381,8 +59447,43 @@
           "deployedAs": "loom-console"
         },
         {
-          "nodeId": "sec:authorizer:apps/fiab-console/app/api/eventhubs/hubs/route.ts#DELETE",
-          "codeModuleId": "code:apps/fiab-console/app/api/eventhubs/hubs/route.ts",
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/eventhubs/network/route.ts#PUT",
+          "codeModuleId": "code:apps/fiab-console/app/api/eventhubs/network/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/eventhubs/network/route.ts#PUT:requireTenantAdmin:2",
+          "codeModuleId": "code:apps/fiab-console/app/api/eventhubs/network/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/eventhubs/private-endpoints/route.ts#POST",
+          "codeModuleId": "code:apps/fiab-console/app/api/eventhubs/private-endpoints/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/eventhubs/private-endpoints/route.ts#POST:requireTenantAdmin:2",
+          "codeModuleId": "code:apps/fiab-console/app/api/eventhubs/private-endpoints/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/eventhubs/schemagroups/route.ts#POST",
+          "codeModuleId": "code:apps/fiab-console/app/api/eventhubs/schemagroups/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/eventhubs/schemagroups/route.ts#POST:requireTenantAdmin:2",
+          "codeModuleId": "code:apps/fiab-console/app/api/eventhubs/schemagroups/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/eventhubs/schemagroups/route.ts#DELETE",
+          "codeModuleId": "code:apps/fiab-console/app/api/eventhubs/schemagroups/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/eventhubs/schemagroups/route.ts#DELETE:requireTenantAdmin:2",
+          "codeModuleId": "code:apps/fiab-console/app/api/eventhubs/schemagroups/route.ts",
           "deployedAs": "loom-console"
         },
         {
@@ -58911,6 +60012,11 @@
           "deployedAs": "loom-console"
         },
         {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/items/apim-api/[id]/test-call/route.ts#POST",
+          "codeModuleId": "code:apps/fiab-console/app/api/items/apim-api/[id]/test-call/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
           "nodeId": "sec:authorizer:apps/fiab-console/app/api/items/apim-policy/[id]/route.ts#PUT",
           "codeModuleId": "code:apps/fiab-console/app/api/items/apim-policy/[id]/route.ts",
           "deployedAs": "loom-console"
@@ -59258,6 +60364,11 @@
         {
           "nodeId": "sec:verdict-call:apps/fiab-console/app/api/items/event-schema-set/[id]/versions/route.ts#POST:authorizeItemWorkspace:9",
           "codeModuleId": "code:apps/fiab-console/app/api/items/event-schema-set/[id]/versions/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/items/eventstream/[id]/provision/route.ts#POST",
+          "codeModuleId": "code:apps/fiab-console/app/api/items/eventstream/[id]/provision/route.ts",
           "deployedAs": "loom-console"
         },
         {
@@ -59646,12 +60757,42 @@
           "deployedAs": "loom-console"
         },
         {
-          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/items/service-bus-namespace/route.ts#POST:denyIfNoDlzAccess:89",
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/items/service-bus-namespace/route.ts#GET",
           "codeModuleId": "code:apps/fiab-console/app/api/items/service-bus-namespace/route.ts",
           "deployedAs": "loom-console"
         },
         {
-          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/items/service-bus-namespace/route.ts#POST:denyIfNoDlzAccess:102",
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/items/service-bus-namespace/route.ts#GET:requireTenantAdmin:21",
+          "codeModuleId": "code:apps/fiab-console/app/api/items/service-bus-namespace/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/items/service-bus-namespace/route.ts#POST",
+          "codeModuleId": "code:apps/fiab-console/app/api/items/service-bus-namespace/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/items/service-bus-namespace/route.ts#POST:requireTenantAdmin:85",
+          "codeModuleId": "code:apps/fiab-console/app/api/items/service-bus-namespace/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/items/service-bus-namespace/route.ts#POST:requireTenantAdmin:91",
+          "codeModuleId": "code:apps/fiab-console/app/api/items/service-bus-namespace/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/items/service-bus-namespace/route.ts#POST:requireTenantAdmin:99",
+          "codeModuleId": "code:apps/fiab-console/app/api/items/service-bus-namespace/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/items/service-bus-namespace/route.ts#DELETE",
+          "codeModuleId": "code:apps/fiab-console/app/api/items/service-bus-namespace/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/items/service-bus-namespace/route.ts#DELETE:requireTenantAdmin:16",
           "codeModuleId": "code:apps/fiab-console/app/api/items/service-bus-namespace/route.ts",
           "deployedAs": "loom-console"
         },
@@ -59676,8 +60817,23 @@
           "deployedAs": "loom-console"
         },
         {
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/items/synapse-dedicated-sql-pool/[id]/resume/route.ts#POST:withDlzAccess:1",
+          "codeModuleId": "code:apps/fiab-console/app/api/items/synapse-dedicated-sql-pool/[id]/resume/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/items/synapse-dedicated-sql-pool/[id]/state/route.ts#POST:withDlzAccess:1",
+          "codeModuleId": "code:apps/fiab-console/app/api/items/synapse-dedicated-sql-pool/[id]/state/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
           "nodeId": "sec:verdict-call:apps/fiab-console/app/api/items/synapse-notebook/[id]/route.ts#GET:authorizeItemWorkspace:9",
           "codeModuleId": "code:apps/fiab-console/app/api/items/synapse-notebook/[id]/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/items/synapse-pipeline/[id]/bind/route.ts#POST",
+          "codeModuleId": "code:apps/fiab-console/app/api/items/synapse-pipeline/[id]/bind/route.ts",
           "deployedAs": "loom-console"
         },
         {
@@ -59901,6 +61057,31 @@
           "deployedAs": "loom-console"
         },
         {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/marketplace/subscriptions/[sid]/route.ts#PATCH",
+          "codeModuleId": "code:apps/fiab-console/app/api/marketplace/subscriptions/[sid]/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/marketplace/subscriptions/[sid]/route.ts#PATCH:requireTenantAdmin:15",
+          "codeModuleId": "code:apps/fiab-console/app/api/marketplace/subscriptions/[sid]/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/marketplace/subscriptions/route.ts#GET",
+          "codeModuleId": "code:apps/fiab-console/app/api/marketplace/subscriptions/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/marketplace/subscriptions/route.ts#POST",
+          "codeModuleId": "code:apps/fiab-console/app/api/marketplace/subscriptions/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/marketplace/subscriptions/route.ts#POST:requireTenantAdmin:25",
+          "codeModuleId": "code:apps/fiab-console/app/api/marketplace/subscriptions/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
           "nodeId": "sec:authorizer:apps/fiab-console/app/api/me/route.ts#GET",
           "codeModuleId": "code:apps/fiab-console/app/api/me/route.ts",
           "deployedAs": "loom-console"
@@ -60051,7 +61232,7 @@
           "deployedAs": "loom-console"
         },
         {
-          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/realtime-hub/provision/route.ts#POST:requireTenantAdmin:16",
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/realtime-hub/provision/route.ts#POST:requireTenantAdmin:17",
           "codeModuleId": "code:apps/fiab-console/app/api/realtime-hub/provision/route.ts",
           "deployedAs": "loom-console"
         },
@@ -60088,6 +61269,16 @@
         {
           "nodeId": "sec:authorizer:apps/fiab-console/app/api/sql/trino/route.ts#POST",
           "codeModuleId": "code:apps/fiab-console/app/api/sql/trino/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/synapse/integration-runtimes/route.ts#POST",
+          "codeModuleId": "code:apps/fiab-console/app/api/synapse/integration-runtimes/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/synapse/integration-runtimes/route.ts#POST:requireTenantAdmin:15",
+          "codeModuleId": "code:apps/fiab-console/app/api/synapse/integration-runtimes/route.ts",
           "deployedAs": "loom-console"
         },
         {
@@ -60163,6 +61354,16 @@
         {
           "nodeId": "sec:verdict-call:apps/fiab-console/app/api/workspaces/[id]/scm/route.ts#DELETE:authorizeWorkspace:9",
           "codeModuleId": "code:apps/fiab-console/app/api/workspaces/[id]/scm/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/workspaces/[id]/task-flows/[flowid]/run/route.ts#POST:authorizeWorkspace:8",
+          "codeModuleId": "code:apps/fiab-console/app/api/workspaces/[id]/task-flows/[flowid]/run/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/workspaces/[id]/task-flows/[flowid]/run/route.ts#GET:authorizeWorkspace:8",
+          "codeModuleId": "code:apps/fiab-console/app/api/workspaces/[id]/task-flows/[flowid]/run/route.ts",
           "deployedAs": "loom-console"
         },
         {

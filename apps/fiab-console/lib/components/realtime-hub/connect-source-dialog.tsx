@@ -1,6 +1,7 @@
 'use client';
 
 import { clientFetch } from '@/lib/client-fetch';
+import { refusalText } from '@/lib/util/admin-refusal';
 /**
  * ConnectSourceDialog — Fabric Real-Time Hub "Get events" / "Connect data
  * source" wizard. Three panes, one-for-one with Fabric:
@@ -403,7 +404,7 @@ export function ConnectSourceDialog({
         method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
       });
       const j = await res.json().catch(() => ({}));
-      if (!res.ok || !j.ok) { setCreateErr(j.error || `Create failed (HTTP ${res.status}).`); return; }
+      if (!res.ok || !j.ok) { setCreateErr(refusalText(j, res.status)); return; }
       const created = String(j?.created?.name || name);
       // Refresh the list so the new resource appears, then select it.
       setOptCache((c) => { const n = { ...c }; delete n[f.key]; return n; });

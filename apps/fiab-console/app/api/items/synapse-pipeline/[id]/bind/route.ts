@@ -29,6 +29,8 @@ import {
 } from '@/lib/azure/pipeline-binding';
 import { autoBindOnOpen, autoBindWireStatus } from '@/lib/azure/auto-bind';
 import { withSession } from '@/lib/api/route-toolkit';
+import { isTenantAdmin } from '@/lib/auth/feature-gate';
+import { assignUnownedPipeline, denySynapseObject, saveSynapseObjectFor } from '@/lib/api/synapse-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -93,8 +95,18 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
     return NextResponse.json({ ok: false, error: 'pipelineName must be 1-140 chars: letters, digits, _ or -' }, { status: 400 });
   }
   try {
+    const target = await loadPipelineItem(id, ACCEPTED_TYPES, session.claims.oid);
+    if (!target) throw new ItemNotFoundError(ITEM_TYPE, id);
     if (create) {
-      await upsertPipeline(pipelineName, { name: pipelineName, properties: { activities: [] } });
+      const properties = { activities: [] };
+      const r = await saveSynapseObjectFor(session, target, 'pipeline', pipelineName, properties,
+        () => upsertPipeline(pipelineName, { name: pipelineName, properties }));
+      if ('denied' in r) return r.denied;
+    } else {
+      const denied = await denySynapseObject(session, 'pipeline', pipelineName);
+      if (denied) return denied;
+      // A tenant admin who binds a pipeline no item owns gives it to this item.
+      if (isTenantAdmin(session)) await assignUnownedPipeline(target, pipelineName);
     }
     const item = await persistBinding(id, ACCEPTED_TYPES, session.claims.oid, { pipelineName });
     return NextResponse.json({ ok: true, bound: pipelineName, created: create, item });

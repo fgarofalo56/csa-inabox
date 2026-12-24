@@ -26,6 +26,7 @@
  * a Drawer overlay by the pipeline editor.
  */
 
+import { clientFetch } from '@/lib/client-fetch';
 import {
   Drawer, DrawerHeader, DrawerHeaderTitle, DrawerBody,
   Button, Dropdown, Option, Input, Textarea, Field, Caption1, Badge, Spinner,
@@ -138,7 +139,7 @@ export function SynapseSparkEditor({ name, onClose }: SynapseSparkEditorProps) {
     setLoading(true); setError(null);
     try {
       const body = await fetch(base).then(readJson);
-      if (!body.ok) { setError(body.error || 'failed to load Spark job definition'); setLoading(false); return; }
+      if (!body.ok) { setError(body?.reason || body?.error || 'failed to load Spark job definition'); setLoading(false); return; }
       const props = body.sparkJobDefinition?.properties as SjdProps | undefined;
       const jp = props?.jobProperties || {};
       setPool(props?.targetBigDataPool?.referenceName || '');
@@ -196,11 +197,11 @@ export function SynapseSparkEditor({ name, onClose }: SynapseSparkEditorProps) {
     if (!pool) { setError('Pick a Spark pool before saving.'); return; }
     setSaving(true); setError(null); setSavedNote(null);
     try {
-      const body = await fetch(base, {
+      const body = await clientFetch(base, {
         method: 'PUT', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ properties: buildProperties() }),
-      }).then(readJson);
-      if (!body.ok) { setError(body.error || 'save failed'); setSaving(false); return; }
+      }, 60_000).then(readJson);
+      if (!body.ok) { setError(body?.reason || body?.error || 'save failed'); setSaving(false); return; }
       setDirty(false); setSavedNote('Saved');
       setTimeout(() => setSavedNote(null), 2500);
     } catch (e: any) { setError(e?.message || String(e)); }
@@ -212,10 +213,10 @@ export function SynapseSparkEditor({ name, onClose }: SynapseSparkEditorProps) {
     try {
       // Save first so the run uses the latest definition.
       if (dirty) await save();
-      const body = await fetch(`${base}/run`, { method: 'POST' }).then(readJson);
+      const body = await clientFetch(`${base}/run`, { method: 'POST' }, 60_000).then(readJson);
       if (!body.ok) {
         if (body.code === 'no_pool' || body.code === 'no_file') setSubmitGate(body.error);
-        else setSubmitMsg(body.error || 'submit failed');
+        else setSubmitMsg(body?.reason || body?.error || 'submit failed');
         setSubmitting(false);
         return;
       }

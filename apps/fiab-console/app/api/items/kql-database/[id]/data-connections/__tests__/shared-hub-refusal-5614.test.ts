@@ -34,7 +34,10 @@ vi.mock('@/lib/azure/kusto-arm-client', () => {
     KustoNotConfiguredError,
     readKustoArmConfig: () => ({ subscriptionId: 'sub-1', resourceGroup: 'rg-1', clusterName: 'adx1' }),
     listDataConnections: async () => [],
-    createIotHubDataConnection: async () => ({}),
+    createIotHubDataConnection: async (_db: string, name: string, spec: any) => {
+      created.push({ name, spec });
+      return { name, properties: {} };
+    },
     deleteDataConnection: async () => undefined,
     createOrUpdateDataConnection: async (_db: string, name: string, spec: any) => {
       created.push({ name, spec });
@@ -63,9 +66,18 @@ vi.mock('@/lib/azure/kusto-client', () => {
 });
 vi.mock('@/lib/azure/cosmos-client', () => ({
   itemsContainer: async () => ({
-    items: { query: () => ({ fetchAll: async () => ({ resources: eventstreams }) }) },
+    // No item records creating a hub (the ARRAY_CONTAINS lookup).
+    items: { query: (q: { query: string }) => ({ fetchAll: async () => ({ resources: q.query.includes('ARRAY_CONTAINS') ? [] : eventstreams }) }) },
   }),
 }));
+/** The deployment inventory: a second namespace, for the hub that is not Loom's. */
+vi.mock('@/lib/azure/monitor-client', () => {
+  const resources = [
+    { id: '/subscriptions/sub-1/resourceGroups/rg-1/providers/Microsoft.EventHub/namespaces/customer-ns' },
+    { id: '/subscriptions/sub-1/resourceGroups/rg-1/providers/Microsoft.Devices/IotHubs/iot-1' },
+  ];
+  return { listResources: async () => resources, readResourceInventory: async () => ({ resources, complete: true }) };
+});
 let cookieValue: string | undefined;
 vi.mock('next/headers', () => ({
   cookies: () => ({ get: (name: string) => (cookieValue ? { name, value: cookieValue } : undefined) }),
@@ -88,6 +100,7 @@ const dedicatedEs = { id: 'es-mine-2', workspaceId: WS, itemType: 'eventstream',
 const legacyEs = { id: 'es-old-3', workspaceId: WS, itemType: 'eventstream', displayName: 'Old', state: { transportHub: 'old-hub' } };
 
 beforeEach(() => {
+  vi.unstubAllEnvs();
   created = [];
   eventstreams = [sharedEs, dedicatedEs, legacyEs];
   cookieValue = encodeSessionCookie({ claims: { ...claims }, exp: Math.floor(Date.now() / 1000) + 600 });
@@ -126,7 +139,15 @@ describe('#5614 ADX data connection from a shared eventstream hub', () => {
     expect(created).toHaveLength(0);
   });
 
-  it('positive control: a dedicated hub and a legacy hub still create the connection', async () => {
+  it('refuses a hub that no item the caller can open recorded', async () => {
+    // Breaking input: drop the denyItemHub call in the route.
+    const res = await post(explicit(hubId('mine')));
+    expect(res.status).toBe(403);
+    expect(created).toHaveLength(0);
+  });
+
+  it('positive control: a tenant admin still connects a dedicated hub and a legacy hub', async () => {
+    vi.stubEnv('LOOM_TENANT_ADMIN_OID', claims.oid);
     const d = await post(explicit(hubId('mine')));
     expect(d.status).toBe(200);
     expect((await d.json()).ok).toBe(true);
@@ -136,8 +157,27 @@ describe('#5614 ADX data connection from a shared eventstream hub', () => {
   });
 
   it('a hub in a namespace that is not Loom\'s is not judged as Loom\'s shared hub', async () => {
+    vi.stubEnv('LOOM_TENANT_ADMIN_OID', claims.oid);
     const res = await post(explicit(hubId('loom-ws-ws-1', 'customer-ns')));
     expect(res.status).toBe(200);
+    expect(created).toHaveLength(1);
+  });
+});
+
+/** Breaking input: remove either `denyForeignResource` call in the route. */
+describe('the source must be a resource of this deployment', () => {
+  const iot = (name: string) => ({
+    kind: 'iothub', iotHubResourceId: `/subscriptions/sub-1/resourceGroups/rg-1/providers/Microsoft.Devices/IotHubs/${name}`,
+    sharedAccessPolicyName: 'service', dataFormat: 'JSON', tableName: 'raw',
+  });
+  it('refuses an Event Hub and an IoT hub outside the inventory, and accepts an IoT hub in it', async () => {
+    for (const body of [explicit(hubId('h', 'other-ns')), iot('iot-2')]) {
+      const res = await post(body);
+      expect(res.status).toBe(403);
+      expect((await res.json()).code).toBe('not_deployment_resource');
+    }
+    expect(created).toHaveLength(0);
+    expect((await post(iot('iot-1'))).status).toBe(200);
     expect(created).toHaveLength(1);
   });
 });

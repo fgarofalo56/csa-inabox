@@ -2,6 +2,7 @@
  * POST /api/realtime-hub/http-source
  *
  * Loom-native HTTP source ingester (FGC-14) — Azure-native, no Microsoft Fabric.
+ * Needs write access to the item that created the event hub, or a tenant admin.
  * Lands events in an Event Hub over the REAL HTTPS data-plane REST
  * (eventhubs-data-client.sendEvents), so it works today with no AMQP dependency.
  *
@@ -18,7 +19,8 @@
  * a fake success.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { withSession } from '@/lib/api/route-toolkit';
+import { denyEntityAccess } from '@/lib/api/messaging-entity-access';
 import { sendEvents, EventHubsDataError, type SendEvent } from '@/lib/azure/eventhubs-data-client';
 import { generateSampleEvents, sampleStreamById } from '@/lib/components/realtime-hub/sample-streams';
 import { apiServerError } from '@/lib/api/respond';
@@ -26,10 +28,7 @@ import { apiServerError } from '@/lib/api/respond';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-
+export const POST = withSession(async (req: NextRequest, { session }) => {
   const ct = req.headers.get('content-type') || '';
   if (!ct.includes('application/json')) {
     return NextResponse.json({ ok: false, error: 'Content-Type must be application/json' }, { status: 415 });
@@ -43,6 +42,8 @@ export async function POST(req: NextRequest) {
   if (!eventHubName) {
     return NextResponse.json({ ok: false, error: 'eventHubName is required.', hint: 'Name the Event Hub received/generated events should land in.' }, { status: 400 });
   }
+
+  const denied = await denyEntityAccess(req, session, 'hub', eventHubName, 'write'); if (denied) return denied;
 
   // Build the events: either a curated sample stream, or the caller's webhook payload.
   let events: SendEvent[];
@@ -83,4 +84,4 @@ export async function POST(req: NextRequest) {
     }
     return apiServerError(e);
   }
-}
+});

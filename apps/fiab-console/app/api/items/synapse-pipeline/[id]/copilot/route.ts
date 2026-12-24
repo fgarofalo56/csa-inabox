@@ -38,8 +38,9 @@ export const POST = withSession(async (req: NextRequest, { session, params }) =>
   const { id } = params;
 
   let pipelineName: string;
+  let item: Awaited<ReturnType<typeof resolveBinding>>['item'];
   try {
-    ({ pipelineName } = await resolveBinding(id, ACCEPTED_TYPES, session.claims.oid));
+    ({ pipelineName, item } = await resolveBinding(id, ACCEPTED_TYPES, session.claims.oid));
   } catch (e) {
     const { status, body } = bindingErrorResponse(e);
     return NextResponse.json(body, { status });
@@ -62,7 +63,7 @@ export const POST = withSession(async (req: NextRequest, { session, params }) =>
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
 
-  const registry = buildPipelineRegistry(BACKEND, pipelineName, aoaiTarget, session.claims.oid);
+  const registry = buildPipelineRegistry(BACKEND, pipelineName, aoaiTarget, session.claims.oid, item);
   const userOid = session.claims.oid;
 
   const encoder = new TextEncoder();

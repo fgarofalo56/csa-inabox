@@ -18,9 +18,9 @@
  */
 import {
   createConsumerGroupIn,
-  createEventHubIn,
+  ensureEventHubReport,
   listConsumerGroupsIn,
-  listEventHubsIn,
+
   EventHubConsumerGroupCapError,
   EVENT_HUBS_STANDARD_MAX_CONSUMER_GROUPS_PER_HUB,
   SHARED_WORKSPACE_HUB_SPEC,
@@ -110,7 +110,7 @@ export interface SharedHubSliceResult {
 
 /**
  * Make sure the shared hub exists (created ONCE per workspace - a later item
- * finds it in the list and never PUTs it again) and that every one of this
+ * finds it by name and never PUTs it again) and that every one of this
  * item's consumer groups exists on it.
  *
  * Capacity: a Standard hub holds 20 consumer groups ($Default included). When
@@ -124,15 +124,10 @@ export async function ensureSharedHubSlice(
   consumerGroups: readonly string[],
   steps?: string[],
 ): Promise<SharedHubSliceResult> {
-  const hubs = await listEventHubsIn(cfg);
-  let hubCreated = false;
-  if (!hubs.some((h) => (h.name || '').toLowerCase() === hub.toLowerCase())) {
-    await createEventHubIn(cfg, { name: hub, ...SHARED_WORKSPACE_HUB_SPEC });
-    hubCreated = true;
-    steps?.push(`Created the shared workspace Event Hub '${hub}' (${SHARED_WORKSPACE_HUB_SPEC.partitionCount} partitions).`);
-  } else {
-    steps?.push(`Shared workspace Event Hub '${hub}' already exists; reusing it.`);
-  }
+  const { created: hubCreated } = await ensureEventHubReport(cfg, { name: hub, ...SHARED_WORKSPACE_HUB_SPEC });
+  steps?.push(hubCreated
+    ? `Created the shared workspace Event Hub '${hub}' (${SHARED_WORKSPACE_HUB_SPEC.partitionCount} partitions).`
+    : `Shared workspace Event Hub '${hub}' already exists; reusing it.`);
 
   const existing = await listConsumerGroupsIn(cfg, hub);
   const have = new Set(existing.map((c) => (c.name || '').toLowerCase()));

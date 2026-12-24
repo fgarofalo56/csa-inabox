@@ -1,6 +1,7 @@
 'use client';
 
 import { clientFetch } from '@/lib/client-fetch';
+import { refusalText } from '@/lib/util/admin-refusal';
 /**
  * BusinessEventsView — Activator structured-signals / "business events"
  * publishing surface, Azure-native (Event Grid custom topics + Event Hubs).
@@ -516,7 +517,7 @@ function PublishDialog({ type, onPublished }: { type: EventType; onPublished: ()
 
       const anyOk = status.some((c) => c.ok) || res.ok;
       if (status.length === 0 && (!res.ok || !j?.ok)) {
-        setErr(j?.error || `Publish failed (${res.status})`); return;
+        setErr(refusalText(j, res.status)); return;
       }
       if (anyOk) {
         const okParts = status.filter((c) => c.ok).map((c) => (c.channel === 'eventgrid' ? 'Event Grid' : 'Event Hubs'));

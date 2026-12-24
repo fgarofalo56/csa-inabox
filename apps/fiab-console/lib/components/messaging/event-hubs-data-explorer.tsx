@@ -97,7 +97,7 @@ export function EventHubsDataExplorer({ hubs }: Props) {
         body: JSON.stringify({ op: 'send', hub, events: [{ body: payload }], partitionKey: partitionKey.trim() || undefined }),
       });
       const j = await r.json();
-      if (!j.ok) { setSendMsg({ intent: 'error', text: j.error || `send failed (${r.status})` }); return; }
+      if (!j.ok) { setSendMsg({ intent: 'error', text: j?.reason || j?.error || `send failed (${r.status})` }); return; }
       setSendMsg({ intent: 'success', text: `Sent ${j.sent ?? 1} event to "${hub}" (HTTP ${j.status}).` });
     } catch (e: any) {
       setSendMsg({ intent: 'error', text: e?.message || String(e) });
@@ -121,9 +121,9 @@ export function EventHubsDataExplorer({ hubs }: Props) {
       const j = await r.json();
       if (!j.ok) {
         if (j.code === 'receive_unavailable') {
-          setPeekGate({ title: 'Viewing events not enabled', body: `${j.error || ''}${j.hint ? ` ${j.hint}` : ''}`.trim() });
+          setPeekGate({ title: 'Viewing events not enabled', body: `${j?.reason || j?.error || ''}${j.hint ? ` ${j.hint}` : ''}`.trim() });
         } else {
-          setPeekError(j.error || `peek failed (${r.status})`);
+          setPeekError(j?.reason || j?.error || `peek failed (${r.status})`);
         }
         return;
       }

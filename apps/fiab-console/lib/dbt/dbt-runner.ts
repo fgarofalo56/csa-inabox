@@ -116,6 +116,21 @@ export function buildWorkspaceDbtJobSpec(
 }
 
 /**
+ * `claimed` when that job is the one Loom created for this dbt item, else
+ * undefined. The id comes from editable state, so the job's name decides.
+ */
+export async function ownDbtJobId(itemId: string, claimed: unknown): Promise<number | undefined> {
+  const jobId = Number(claimed);
+  if (!claimed || !Number.isSafeInteger(jobId)) return undefined;
+  try {
+    return (await getJob(jobId)).settings?.name === `loom-dbt-${itemId}` ? jobId : undefined;
+  } catch (e) {
+    if ((e as { status?: number })?.status === 404) return undefined;
+    throw e;
+  }
+}
+
+/**
  * Materialize (create or re-sync) the Databricks Job for a workspace-sourced
  * dbt project and trigger run-now. Returns the job id + run id.
  *
@@ -138,25 +153,13 @@ export async function runDbtOnDatabricks(opts: {
   session?: SessionPayload;
 }): Promise<{ jobId: number; runId: number }> {
   const spec = buildWorkspaceDbtJobSpec(opts.itemId, opts.projectDir, opts.clusterId, opts.commands);
-  let jobId = opts.existingJobId;
-  if (jobId) {
-    try {
-      await getJob(jobId);
-      await updateJob(jobId, spec);
-    } catch (e: any) {
-      if (e?.status === 404) {
-        jobId = (await createJob(spec)).job_id;
-      } else {
-        throw e;
-      }
-    }
-  } else {
-    jobId = (await createJob(spec)).job_id;
-  }
-  const run = await runJob(jobId!);
+  let jobId = await ownDbtJobId(opts.itemId, opts.existingJobId);
+  if (jobId) await updateJob(jobId, spec);
+  else jobId = (await createJob(spec)).job_id;
+  const run = await runJob(jobId);
   // Fire-and-forget L6 lineage emit (never blocks / never throws into the run).
   void emitDatabricksManifestLineage(opts.projectDir, resolveEmitSession(opts.session));
-  return { jobId: jobId!, runId: run.run_id };
+  return { jobId, runId: run.run_id };
 }
 
 /**

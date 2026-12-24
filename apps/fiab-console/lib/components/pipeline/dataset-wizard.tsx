@@ -418,8 +418,8 @@ export function LinkedServicePicker({
     try {
       const r = await clientFetch(routes.linkedServices, { cache: 'no-store' });
       const j = await r.json().catch(() => ({}));
-      if (r.status === 503 && j?.code === 'not_configured') { setLoadErr(String(j.error || 'Not configured.')); return; }
-      if (!r.ok || !j?.ok) { setLoadErr(String(j?.error || `HTTP ${r.status}`)); return; }
+      if (r.status === 503 && j?.code === 'not_configured') { setLoadErr(String(j?.reason || j?.error || 'Not configured.')); return; }
+      if (!r.ok || !j?.ok) { setLoadErr(String(j?.reason || j?.error || `HTTP ${r.status}`)); return; }
       const list: LinkedServiceRow[] = Array.isArray(j.linkedServices)
         ? j.linkedServices.map((l: any) => ({ name: l.name, type: l.properties?.type ?? l.type }))
         : [];
@@ -468,7 +468,7 @@ export function LinkedServicePicker({
         body: JSON.stringify({ name, properties }),
       });
       const j = await r.json().catch(() => ({}));
-      if (!r.ok || !j?.ok) { setCreateErr(String(j?.error || `HTTP ${r.status}`)); return; }
+      if (!r.ok || !j?.ok) { setCreateErr(String(j?.reason || j?.error || `HTTP ${r.status}`)); return; }
       const created = String(j?.linkedService?.name || name);
       await load();
       onChange(created);
@@ -648,7 +648,7 @@ export function DatasetWizard({ open, onClose, provider = 'adf', onCreated, edit
         const r = await clientFetch(routes.linkedServices, { cache: 'no-store' });
         const j = await r.json().catch(() => ({}));
         if (!alive) return;
-        if (r.status === 503 && j?.code === 'not_configured') setLsGate(String(j.error || 'Not configured.'));
+        if (r.status === 503 && j?.code === 'not_configured') setLsGate(String(j?.reason || j?.error || 'Not configured.'));
         else setLsGate(null);
       } catch { /* leave gate null; the picker surfaces its own load error */ }
     })();
@@ -675,7 +675,7 @@ export function DatasetWizard({ open, onClose, provider = 'adf', onCreated, edit
         const r = await clientFetch(`${routes.datasets}/${encodeURIComponent(edit.name)}`, { cache: 'no-store' });
         const j = await r.json().catch(() => ({}));
         if (!alive) return;
-        if (!r.ok || !j?.ok) { setErr(String(j?.error || `HTTP ${r.status}`)); setEditLoading(false); return; }
+        if (!r.ok || !j?.ok) { setErr(String(j?.reason || j?.error || `HTTP ${r.status}`)); setEditLoading(false); return; }
         const props = (j.dataset?.properties || {}) as AdfDataset['properties'];
         const dsType = String(props.type || '');
         const conn = CONNECTORS.find((c) => c.datasetTypes.some((dt) => dt.type === dsType)) || null;
@@ -792,7 +792,7 @@ export function DatasetWizard({ open, onClose, provider = 'adf', onCreated, edit
         body: JSON.stringify({ name, properties }),
       });
       const j = await r.json().catch(() => ({}));
-      if (!r.ok || !j?.ok) { setErr(String(j?.error || `HTTP ${r.status}`)); return; }
+      if (!r.ok || !j?.ok) { setErr(String(j?.reason || j?.error || `HTTP ${r.status}`)); return; }
       const saved = String(j?.dataset?.name || name);
       if (isEdit) onSaved?.(saved); else onCreated?.(saved);
       reset();
@@ -1101,8 +1101,8 @@ export function DatasetPicker({
     try {
       const r = await clientFetch(routes.datasets, { cache: 'no-store' });
       const j = await r.json().catch(() => ({}));
-      if (r.status === 503 && j?.code === 'not_configured') { setGateError(String(j.error || 'Not configured.')); return; }
-      if (!r.ok || !j?.ok) { setGateError(String(j?.error || `HTTP ${r.status}`)); return; }
+      if (r.status === 503 && j?.code === 'not_configured') { setGateError(String(j?.reason || j?.error || 'Not configured.')); return; }
+      if (!r.ok || !j?.ok) { setGateError(String(j?.reason || j?.error || `HTTP ${r.status}`)); return; }
       const list = Array.isArray(j.datasets)
         ? j.datasets.map((d: any) => ({
             name: d.name,

@@ -19,10 +19,12 @@
  * Console UAMI must hold Contributor on the namespace. Azure-native — no Fabric.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
-import { denyIfNoDlzAccess } from '@/lib/auth/dlz-gate';
+import { getSession, type SessionPayload } from '@/lib/auth/session';
+import { createEntityForItem, deleteEntityAndRecord, denyEntityAccess, NAMESPACE_ADMIN_ONLY } from '@/lib/api/messaging-entity-access';
+import { requireTenantAdmin } from '@/lib/auth/feature-gate';
 import {
   servicebusConfigGate,
+  busEntityExists,
   getNamespaceProperties,
   listQueues,
   createQueue,
@@ -76,8 +78,21 @@ function num(v: unknown): number | undefined {
   return Number.isFinite(n) ? n : undefined;
 }
 
+
+/** Forwarding sends to another entity, so it needs the same access as sending there. */
+async function denyForwardTargets(req: NextRequest, session: SessionPayload, body: any): Promise<NextResponse | null> {
+  for (const target of [body?.forwardTo, body?.forwardDeadLetteredMessagesTo]) {
+    const name = target ? String(target).trim() : '';
+    if (!name) continue;
+    const denied = await denyEntityAccess(req, session, 'bus', name, 'write');
+    if (denied) return denied;
+  }
+  return null;
+}
+
 export async function GET(req: NextRequest) {
-  if (!getSession()) return unauth();
+  const session = getSession();
+  if (!session) return unauth();
   const g = gate(); if (g) return g;
   const sp = req.nextUrl.searchParams;
   const topic = sp.get('topic')?.trim();
@@ -95,6 +110,7 @@ export async function GET(req: NextRequest) {
     }
     // Namespace SAS policies
     if (sp.get('authRules')) {
+      const denied = requireTenantAdmin(session, NAMESPACE_ADMIN_ONLY); if (denied) return denied;
       const authorizationRules = await listNamespaceAuthRules();
       return NextResponse.json({ ok: true, authorizationRules });
     }
@@ -119,7 +135,8 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  if (!getSession()) return unauth();
+  const session = getSession();
+  if (!session) return unauth();
   const g = gate(); if (g) return g;
   const body = await req.json().catch(() => ({}));
   const action = String(body?.action || '');
@@ -127,7 +144,8 @@ export async function POST(req: NextRequest) {
     if (action === 'create-queue') {
       const name = String(body?.name || '').trim();
       if (!name) return NextResponse.json({ ok: false, error: 'name is required' }, { status: 400 });
-      const queue = await createQueue({
+      const forwardDenied = await denyForwardTargets(req, session, body); if (forwardDenied) return forwardDenied;
+      const made = await createEntityForItem(req, session, 'bus', name, () => busEntityExists(name), () => createQueue({
         name,
         maxSizeInMegabytes: num(body?.maxSizeInMegabytes),
         requiresSession: !!body?.requiresSession,
@@ -140,14 +158,14 @@ export async function POST(req: NextRequest) {
         duplicateDetectionHistoryTimeWindow: iso8601Duration(num(body?.dupDetectionWindowMinutes), 'M'),
         forwardTo: body?.forwardTo ? String(body.forwardTo) : undefined,
         forwardDeadLetteredMessagesTo: body?.forwardDeadLetteredMessagesTo ? String(body.forwardDeadLetteredMessagesTo) : undefined,
-      });
-      return NextResponse.json({ ok: true, queue });
+      }));
+      return 'denied' in made ? made.denied : NextResponse.json({ ok: true, queue: made.created });
     }
 
     if (action === 'create-topic') {
       const name = String(body?.name || '').trim();
       if (!name) return NextResponse.json({ ok: false, error: 'name is required' }, { status: 400 });
-      const topic = await createTopic({
+      const made = await createEntityForItem(req, session, 'bus', name, () => busEntityExists(name), () => createTopic({
         name,
         maxSizeInMegabytes: num(body?.maxSizeInMegabytes),
         requiresDuplicateDetection: !!body?.requiresDuplicateDetection,
@@ -155,14 +173,16 @@ export async function POST(req: NextRequest) {
         supportOrdering: body?.supportOrdering == null ? undefined : !!body.supportOrdering,
         defaultMessageTimeToLive: iso8601Duration(num(body?.messageTtlDays), 'D'),
         duplicateDetectionHistoryTimeWindow: iso8601Duration(num(body?.dupDetectionWindowMinutes), 'M'),
-      });
-      return NextResponse.json({ ok: true, topic });
+      }));
+      return 'denied' in made ? made.denied : NextResponse.json({ ok: true, topic: made.created });
     }
 
     if (action === 'create-subscription') {
       const topic = String(body?.topic || '').trim();
       const name = String(body?.name || '').trim();
       if (!topic || !name) return NextResponse.json({ ok: false, error: 'topic and name are required' }, { status: 400 });
+      const denied = await denyEntityAccess(req, session, 'bus', topic, 'write'); if (denied) return denied;
+      const forwardDenied = await denyForwardTargets(req, session, body); if (forwardDenied) return forwardDenied;
       const subscription = await createSubscription({
         topic, name,
         requiresSession: !!body?.requiresSession,
@@ -183,6 +203,7 @@ export async function POST(req: NextRequest) {
       const name = String(body?.name || '').trim();
       const filterType = body?.filterType === 'CorrelationFilter' ? 'CorrelationFilter' : 'SqlFilter';
       if (!topic || !sub || !name) return NextResponse.json({ ok: false, error: 'topic, subscription and name are required' }, { status: 400 });
+      const denied = await denyEntityAccess(req, session, 'bus', topic, 'write'); if (denied) return denied;
       const rule = await createRule({
         topic, subscription: sub, name, filterType,
         sqlExpression: body?.sqlExpression ? String(body.sqlExpression) : undefined,
@@ -197,17 +218,13 @@ export async function POST(req: NextRequest) {
       const rights = Array.isArray(body?.rights) ? (body.rights as SasRight[]) : [];
       if (!name) return NextResponse.json({ ok: false, error: 'name is required' }, { status: 400 });
       if (!rights.length) return NextResponse.json({ ok: false, error: 'at least one right (Listen/Send/Manage) is required' }, { status: 400 });
+      const denied = requireTenantAdmin(session, NAMESPACE_ADMIN_ONLY); if (denied) return denied;
       const authorizationRule = await createNamespaceAuthRule(name, rights);
       return NextResponse.json({ ok: true, authorizationRule });
     }
 
     if (action === 'list-keys') {
-      // SAS keys for the SHARED, env-pinned namespace: tenant-admin /
-      // domain-admin only (same gate as /api/ai-search/service).
-      const s2 = getSession();
-      if (!s2) return unauth();
-      const denied = await denyIfNoDlzAccess(s2, 'scaling');
-      if (denied) return denied;
+      const denied = requireTenantAdmin(session, NAMESPACE_ADMIN_ONLY); if (denied) return denied;
       const rule = String(body?.rule || '').trim();
       if (!rule) return NextResponse.json({ ok: false, error: 'rule is required' }, { status: 400 });
       const keys = await listNamespaceKeys(rule);
@@ -215,12 +232,7 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === 'regenerate-keys') {
-      // SAS keys for the SHARED, env-pinned namespace: tenant-admin /
-      // domain-admin only (same gate as /api/ai-search/service).
-      const s2 = getSession();
-      if (!s2) return unauth();
-      const denied = await denyIfNoDlzAccess(s2, 'scaling');
-      if (denied) return denied;
+      const denied = requireTenantAdmin(session, NAMESPACE_ADMIN_ONLY); if (denied) return denied;
       const rule = String(body?.rule || '').trim();
       const keyType = (body?.keyType === 'SecondaryKey' ? 'SecondaryKey' : 'PrimaryKey') as RegenerateKeyType;
       if (!rule) return NextResponse.json({ ok: false, error: 'rule is required' }, { status: 400 });
@@ -235,7 +247,8 @@ export async function POST(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
-  if (!getSession()) return unauth();
+  const session = getSession();
+  if (!session) return unauth();
   const g = gate(); if (g) return g;
   const sp = req.nextUrl.searchParams;
   const queue = sp.get('queue')?.trim();
@@ -246,6 +259,11 @@ export async function DELETE(req: NextRequest) {
   if (!queue && !topic && !authRule) {
     return NextResponse.json({ ok: false, error: 'queue, topic or authRule query param is required' }, { status: 400 });
   }
+  // The same order as below: a SAS policy, then the topic or queue named.
+  const denied = authRule
+    ? requireTenantAdmin(session, NAMESPACE_ADMIN_ONLY)
+    : await denyEntityAccess(req, session, 'bus', (topic && subscription ? topic : queue || topic)!, 'write');
+  if (denied) return denied;
   try {
     if (authRule) {
       await deleteNamespaceAuthRule(authRule);
@@ -254,9 +272,9 @@ export async function DELETE(req: NextRequest) {
     } else if (topic && subscription) {
       await deleteSubscription(topic, subscription);
     } else if (queue) {
-      await deleteQueue(queue);
+      await deleteEntityAndRecord('bus', queue, () => deleteQueue(queue));
     } else if (topic) {
-      await deleteTopic(topic);
+      await deleteEntityAndRecord('bus', topic, () => deleteTopic(topic));
     }
     return NextResponse.json({ ok: true });
   } catch (e: any) {

@@ -9,7 +9,7 @@
  *   1. Translate the bundle's { cluster, tasks[] } content into a Jobs 2.1
  *      JobSpec with ONE shared job cluster (job_clusters[]) and the chained
  *      notebook tasks (depends_on enforcing serial bronze → silver → gold).
- *      Idempotent: reuse the existing job by name (reset its settings) or
+ *      Idempotent: reuse the item's own job of that name (reset its settings) or
  *      create a new one (api/2.1/jobs/create | reset).
  *   2. Prove it's real by triggering run-now (api/2.1/jobs/run-now) and
  *      short-polling the run to surface its run id + life-cycle. Settle, don't
@@ -41,7 +41,7 @@ import {
   type JobRun,
 } from '@/lib/azure/databricks-client';
 import { buildDatabricksSource } from './_seed-databricks';
-import { withOwnerTag } from '@/app/api/items/databricks-job/_lib/job-scope';
+import { jobOwnerMarker, withOwnerTag } from '@/app/api/items/databricks-job/_lib/job-scope';
 import type { Provisioner, ProvisionResult } from './types';
 import { resolveInfraResidual } from './types';
 
@@ -296,11 +296,12 @@ export const databricksJobProvisioner: Provisioner = async (input): Promise<Prov
   // would sit in the adoptable-unmarked state that only pre-#2997 jobs need.
   const spec = withOwnerTag(buildJobSpec(content, jobName, notebookPaths), input.cosmosItemId);
 
-  // Idempotency: reuse the existing job by name, else create.
+  // Idempotency: reuse this item's own job (by its owner tag), else create.
   let jobId: number;
   try {
     const existing = await listJobs(100);
-    const match = existing.find((j) => (j.settings?.name || '').toLowerCase() === jobName.toLowerCase());
+    const own = jobOwnerMarker(spec);
+    const match = existing.find((j) => (j.settings?.name || '').toLowerCase() === jobName.toLowerCase() && jobOwnerMarker(j.settings) === own);
     if (match) {
       await updateJob(match.job_id, spec);
       jobId = match.job_id;

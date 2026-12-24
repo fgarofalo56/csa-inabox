@@ -103,6 +103,14 @@ async function jsonOrThrow<T = any>(res: Response, label: string): Promise<T> {
   return (text ? JSON.parse(text) : {}) as T;
 }
 
+/** Whether an ARM resource exists. Any answer but found or 404 throws. */
+export async function armExists(path: string): Promise<boolean> {
+  const res = await armFetch(path);
+  if (res.status === 404) return false;
+  await jsonOrThrow(res, `GET ${path}`);
+  return true;
+}
+
 /** GET an ARM resource by bare path (api-version included by the caller). */
 export async function armGet<T = any>(path: string, timeoutMs?: number): Promise<T> {
   return jsonOrThrow<T>(await armFetch(path, undefined, timeoutMs), `GET ${path}`);
