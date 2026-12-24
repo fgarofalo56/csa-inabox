@@ -25,6 +25,14 @@ This file is maintained automatically by
 [Conventional Commits](https://www.conventionalcommits.org/). See
 [RELEASE.md](RELEASE.md) for the release process.
 
+## [0.129.2](https://github.com/fgarofalo56/csa-inabox/compare/csa-inabox-v0.129.1...csa-inabox-v0.129.2) (2026-12-24)
+
+
+### Bug Fixes
+
+* **console:** access rules for the lake and federated query engines ([#5991](https://github.com/fgarofalo56/csa-inabox/issues/5991)) ([e09ec18](https://github.com/fgarofalo56/csa-inabox/commit/e09ec189406c305eb493af783c7f8684175bbd8e))
+* **console:** apply the item and role rules to notebook, alert, serving, Data API and compute routes ([#5994](https://github.com/fgarofalo56/csa-inabox/issues/5994)) ([bb98bc6](https://github.com/fgarofalo56/csa-inabox/commit/bb98bc6eafbefdac98e756a0356137d9c9e55ddd))
+
 ## [0.129.1](https://github.com/fgarofalo56/csa-inabox/compare/csa-inabox-v0.129.0...csa-inabox-v0.129.1) (2026-12-24)
 
 
