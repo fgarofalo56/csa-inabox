@@ -17,6 +17,7 @@
  */
 
 import { useCallback, useState } from 'react';
+import { clientFetch } from '@/lib/client-fetch';
 import {
   Body1, Caption1, Subtitle2, Badge, Button, Textarea, Tooltip,
   Accordion, AccordionHeader, AccordionItem, AccordionPanel,
@@ -157,11 +158,12 @@ function ToolRow({ tool }: { tool: Tool }) {
     }
     setBusy(true); setError(null); setResult(null);
     try {
-      const r = await fetch(`/api/copilot/tools/${encodeURIComponent(tool.name)}/invoke`, {
+      // `clientFetch` names the open item. A tool may run a query, so it gets minutes, not seconds.
+      const r = await clientFetch(`/api/copilot/tools/${encodeURIComponent(tool.name)}/invoke`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ args: parsed }),
-      });
+      }, 240_000);
       const ct = r.headers.get('content-type') || '';
       const j = ct.includes('application/json') ? await r.json() : { ok: false, error: `HTTP ${r.status}` };
       if (j.ok) setResult(j);

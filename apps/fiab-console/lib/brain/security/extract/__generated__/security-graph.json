@@ -37122,10 +37122,10 @@
           "facet": {
             "kind": "publication",
             "module": "scripts/ci/check-no-bare-client-fetch.mjs",
-            "declaredSinkCount": 11,
+            "declaredSinkCount": 15,
             "sinks": [
               {
-                "id": "console:member:119",
+                "id": "console:member:196",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -37135,7 +37135,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:120",
+                "id": "console:member:197",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -37145,7 +37145,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:131",
+                "id": "console:member:208",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -37155,7 +37155,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:132",
+                "id": "console:member:209",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -37165,7 +37165,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:133",
+                "id": "console:member:210",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -37175,7 +37175,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:135",
+                "id": "console:member:213",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -37185,7 +37185,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:136",
+                "id": "console:member:215",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -37195,7 +37195,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:137",
+                "id": "console:member:216",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -37205,7 +37205,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:138",
+                "id": "console:member:217",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -37215,7 +37215,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:139",
+                "id": "console:member:221",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -37225,7 +37225,47 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:142",
+                "id": "console:member:222",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:223",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:224",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:225",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:228",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -63541,7 +63581,7 @@
         },
         {
           "subject": "scripts/ci/check-no-bare-client-fetch.mjs",
-          "reason": "module declares no PUBLICATION-SINKS marker, so C4's declared-count drift check is INERT for it (declaredSinkCount is set to the observed 11). Recorded so the inertness is countable rather than invisible — a check that cannot fail must not be mistaken for a check that passed."
+          "reason": "module declares no PUBLICATION-SINKS marker, so C4's declared-count drift check is INERT for it (declaredSinkCount is set to the observed 15). Recorded so the inertness is countable rather than invisible — a check that cannot fail must not be mistaken for a check that passed."
         },
         {
           "subject": "scripts/ci/check-no-freeform.mjs",

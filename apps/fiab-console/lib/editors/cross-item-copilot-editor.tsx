@@ -508,14 +508,15 @@ export function CopilotConsoleView({ embedded = false, contextSlug = 'default', 
     setTopError(null);
 
     try {
-      const res = await fetch('/api/copilot/orchestrate', {
+      // `clientFetch` names the open item; its limit covers the wait for the first byte, not the stream.
+      const res = await clientFetch('/api/copilot/orchestrate', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         // forceAgent:'build' — the full console IS the build agent surface the
         // user navigated to deliberately; the unified router's docs-vs-build
         // classification applies only to the global launcher window.
         body: JSON.stringify({ prompt: p, sessionId: activeSessionId || undefined, contextSlug, forceAgent: 'build' }),
-      });
+      }, 240_000);
 
       if (res.status === 503) {
         const j = await res.json().catch(() => ({}));
