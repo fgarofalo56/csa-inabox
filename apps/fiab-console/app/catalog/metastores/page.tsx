@@ -18,6 +18,9 @@
  */
 
 import { clientFetch } from '@/lib/client-fetch';
+import { useIsTenantAdmin } from '@/lib/components/session-context';
+import { METASTORE_REGISTER_ADMIN_ONLY } from '@/lib/util/admin-only-copy';
+import { refusalText } from '@/lib/util/admin-refusal';
 import { useCallback, useEffect, useState } from 'react';
 import { CatalogShell } from '@/lib/components/catalog/catalog-shell';
 import { Section } from '@/lib/components/ui/section';
@@ -45,7 +48,7 @@ interface AccountMetastore { metastore_id: string; name: string; region?: string
 interface Registration {
   id: string; workspaceUrl: string; workspaceName?: string; metastoreId?: string;
   ucAttached: boolean; purviewRegistered: boolean; purviewScanned: boolean;
-  purviewSourceName?: string; lastScanRunId?: string; registeredAt: string;
+  purviewSourceName?: string; lastScanRunId?: string; registeredAt: string; adminRegistered?: boolean;
 }
 interface AccountAdminGate {
   title: string; detail: string;
@@ -150,6 +153,7 @@ const useStyles = makeStyles({
 
 export default function MetastoresPage() {
   const s = useStyles();
+  const isTenantAdmin = useIsTenantAdmin();
   const [data, setData] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -219,7 +223,7 @@ export default function MetastoresPage() {
         }),
       });
       const j = await r.json();
-      if (!j.ok) { setProbeError(j.error || 'registration failed'); setProbeResult(j); return; }
+      if (!j.ok) { setProbeError(refusalText(j, r.status)); setProbeResult(j); return; }
       setProbeResult(j);
       // Refresh the persisted list so the new row + badges appear.
       load();
@@ -239,6 +243,11 @@ export default function MetastoresPage() {
         <div className={s.cellStack}>
           <strong>{r.workspaceName || r.workspaceUrl}</strong>
           <Caption1 className={s.muted}>{r.workspaceUrl}</Caption1>
+          {r.adminRegistered === false && (
+            <Badge appearance="tint" color="warning" title="This workspace is not included in the federated catalog until a tenant admin registers it again below.">
+              Admin save needed
+            </Badge>
+          )}
         </div>
       ),
     },
@@ -469,6 +478,15 @@ export default function MetastoresPage() {
               it in Purview.
             </Body1>
 
+            {!isTenantAdmin && (
+              <MessageBar intent="info" className={s.mb}>
+                <MessageBarBody>
+                  <MessageBarTitle>Tenant admins only</MessageBarTitle>
+                  {METASTORE_REGISTER_ADMIN_ONLY.reason} {METASTORE_REGISTER_ADMIN_ONLY.remediation}
+                </MessageBarBody>
+              </MessageBar>
+            )}
+
             {data.discoveryError && (
               <MessageBar intent="info" className={s.mb}>
                 <MessageBarBody>
@@ -517,7 +535,7 @@ export default function MetastoresPage() {
                 appearance="primary"
                 icon={<Add24Regular />}
                 onClick={register}
-                disabled={registering || (manualMode ? !manualHost.trim() : !selectedWs)}
+                disabled={!isTenantAdmin || registering || (manualMode ? !manualHost.trim() : !selectedWs)}
               >
                 {registering ? 'Registering…' : 'Register'}
               </Button>

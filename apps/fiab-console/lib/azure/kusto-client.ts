@@ -23,12 +23,14 @@ import { kqlEscapeDouble, kqlEscapeSingle, kqlVerbatimSingle } from '@/lib/azure
 import { armCountedFetch } from '@/lib/azure/arm-counted-fetch';
 import { workspaceScopedCredential } from '@/lib/azure/workspace-credential-factory';
 import { itemsContainer, workspacesContainer } from './cosmos-client';
-import { armBase, armScope, isGovCloud, kustoClusterUri } from './cloud-endpoints';
+import { armBase, armScope, isGovCloud, kustoClusterUri, kustoSuffix } from './cloud-endpoints';
+import { admitKustoCluster, endpointHost, EndpointRefusedError, loomKustoClusterUri } from './endpoint-host-policy';
+import { assertKqlSources, assertOwnDatabase } from './kql-source-guard';
 import { buildCreateMaterializedViewCommand } from './kusto-mv-command';
 import { recordCacheHit, recordCacheMiss } from '@/lib/perf/cache-counters';
 import { buildScopedCacheKey, getOrComputeCached } from './query-result-cache';
 
-const CLUSTER_URI = process.env.LOOM_KUSTO_CLUSTER_URI || kustoClusterUri('adx-csa-loom-shared', 'eastus2');
+const CLUSTER_URI = loomKustoClusterUri();
 // #5614 (Gotcha 9): bicep emits LOOM_KUSTO_DEFAULT_DB = 'loomdb_default'
 // (underscore; ADX names are [A-Za-z0-9_]) - the old 'loomdb-default' hyphen
 // default named a database that never exists.
@@ -217,29 +219,49 @@ export function laConfigGate(): { missing: string } | null {
 }
 
 /**
- * Normalise + validate a caller-supplied ADX cluster URI override. Only a
- * bare `https://<host>` Kusto/Trident engine host is accepted — never a path,
- * query, or non-https scheme — so a preview against a *discovered* ADX cluster
- * (RTI hub catalog) targets that cluster, not the env-pinned default. Returns
- * the trimmed `https://host` origin, or `null` when the input is absent/invalid
- * (callers fall back to the configured CLUSTER_URI).
+ * Normalise a caller-supplied cluster URI to its `https://host` origin, or `null`
+ * when the input is absent, not https, or not under one of this cloud's Kusto
+ * suffixes. It checks the name only: {@link admitCluster} decides whether the
+ * Console signs in to the cluster.
  */
 export function normalizeClusterUri(raw: string | undefined | null): string | null {
-  const s = (raw || '').trim();
-  if (!s) return null;
-  let u: URL;
-  try { u = new URL(s); } catch { return null; }
-  if (u.protocol !== 'https:') return null;
-  // ADX engine hosts: <name>.<region>.kusto.windows.net / kusto.<sovereign>,
-  // the Trident/Fabric Eventhouse query host, or the Azure Monitor ADX proxy.
-  if (!/\.(kusto\.|kustomfa\.|playfab\.|monitor\.azure\.)/i.test(u.host) &&
-      !/\.kusto\.(windows\.net|usgovcloudapi\.net|chinacloudapi\.cn|core\.windows\.net)$/i.test(u.host) &&
-      !/\.z\d+\.kusto\.fabric\.microsoft\.com$/i.test(u.host) &&
-      !/\.kusto\.azuresynapse\./i.test(u.host)) {
-    // Accept any *.kusto.* host defensively (covers regional + sovereign forms).
-    if (!/\bkusto\b/i.test(u.host) && !/\badx\.monitor\./i.test(u.host)) return null;
+  const text = (raw || '').trim();
+  const host = text.includes('://') ? endpointHost(text) : '';
+  if (!host) return null;
+  const suffixes = isGovCloud()
+    ? [kustoSuffix(), 'kusto.azuresynapse.us']
+    : [kustoSuffix(), 'kusto.azuresynapse.net', 'kusto.fabric.microsoft.com'];
+  const proxy = isGovCloud() ? 'adx.monitor.azure.us' : 'adx.monitor.azure.com';
+  return host === proxy || suffixes.some((s) => host.endsWith(`.${s}`)) ? `https://${host}` : null;
+}
+
+/** Run a check, and report its refusal as a {@link KustoError}. */
+async function checked<T>(check: () => T | Promise<T>): Promise<T> {
+  try {
+    return await check();
+  } catch (e) {
+    if (e instanceof EndpointRefusedError) throw new KustoError(e.message, e.status, { code: e.code });
+    throw e;
   }
-  return `${u.protocol}//${u.host}`;
+}
+
+/** The cluster to connect to, checked before a token is requested. */
+async function admitCluster(uri: string | undefined): Promise<string> {
+  return !uri || uri === CLUSTER_URI ? CLUSTER_URI : checked(() => admitKustoCluster(uri));
+}
+
+/** The storage address of an external table, for a location the caller may read (or write to, for an export). */
+async function admitTableLocation(uri: string, write = false): Promise<string> {
+  const { admitStorageRead } = await import('@/app/api/lakehouse/_lib/storage-read');
+  return (await checked(() => admitStorageRead(uri, undefined, { write }))).abfss;
+}
+
+/** `;managed_identity=...` for the cluster's own identity or a user-assigned one. */
+function managedIdentityOption(objectId?: string): string {
+  if (objectId && !/^[0-9a-f-]{36}$/i.test(objectId)) {
+    throw new KustoError('miObjectId must be the object ID of a managed identity', 400);
+  }
+  return `;managed_identity=${objectId || 'system'}`;
 }
 
 async function getToken(clusterUri?: string): Promise<string> {
@@ -249,8 +271,9 @@ async function getToken(clusterUri?: string): Promise<string> {
   return t.token;
 }
 
-async function postRest(path: '/v1/rest/query' | '/v1/rest/mgmt', db: string, csl: string, clusterUri?: string, userToken?: string): Promise<any> {
-  const base = clusterUri || CLUSTER_URI;
+async function postRest(path: '/v1/rest/query' | '/v1/rest/mgmt', db: string, kql: string, clusterUri?: string, userToken?: string): Promise<any> {
+  const base = await admitCluster(clusterUri);
+  const csl = await checked(() => assertKqlSources(kql, path === '/v1/rest/mgmt' ? 'mgmt' : 'query'));
   // EH-P1-OBO (#1800): when the caller resolved a per-user delegated token
   // (data-access mode 'user'), the request runs AS THE USER — their own ADX
   // RBAC. Otherwise the shared service credential, byte-identical to before.
@@ -284,7 +307,8 @@ async function postRest(path: '/v1/rest/query' | '/v1/rest/mgmt', db: string, cs
  * token scope stays the cluster URI's `.default` (the DM endpoint accepts the
  * same audience). Grounded in Microsoft Learn (Data purge).
  */
-async function postMgmtDm(db: string, csl: string): Promise<any> {
+async function postMgmtDm(db: string, kql: string): Promise<any> {
+  const csl = await checked(() => assertKqlSources(kql, 'mgmt'));
   const token = await getToken();
   const url = `${DM_URI}/v1/rest/mgmt`;
   const res = await armCountedFetch(url, {
@@ -528,13 +552,15 @@ export async function executeQuery(database: string, kql: string, opts?: Execute
  */
 export async function executeQueryCached(
   database: string,
-  kql: string,
+  text: string,
   opts?: ExecuteQueryOptions,
 ): Promise<KustoQueryResult> {
   const db = database || DEFAULT_DB;
   const cluster = opts?.clusterUri || CLUSTER_URI;
   // OBO / per-user results are identity-scoped — bypass the shared cache.
-  if (opts?.userToken) return executeQuery(db, kql, opts);
+  if (opts?.userToken) return executeQuery(db, text, opts);
+  // A cached result is shared, so the caller is checked before the cache is read.
+  const kql = await checked(() => assertKqlSources(text, 'query'));
   const key = buildScopedCacheKey('adx-query', {
     cluster,
     db,
@@ -964,19 +990,31 @@ export interface KustoExternalTable {
   folder?: string;
   docString?: string;
   properties?: string; // raw JSON properties blob
+  /** Where the table's data is, as Kusto reports it. */
+  connectionStrings?: string[];
+}
+
+function stringList(v: unknown): string[] {
+  let list = v;
+  if (typeof v === 'string') {
+    try { list = JSON.parse(v); } catch { list = [v]; }
+  }
+  return Array.isArray(list) ? list.map(String).filter(Boolean) : [];
 }
 
 /** `.show external tables` — list every external table in a database. */
-export async function listExternalTables(db: string): Promise<KustoExternalTable[]> {
-  const r = await executeMgmtCommand(db, '.show external tables');
+export async function listExternalTables(db: string, opts?: { clusterUri?: string }): Promise<KustoExternalTable[]> {
+  const r = await executeMgmtCommand(db, '.show external tables', opts);
   const idx = (c: string) => r.columns.indexOf(c);
   const nameIdx = idx('TableName');
   const typeIdx = idx('TableType');
   const folderIdx = idx('Folder');
   const docIdx = idx('DocString');
   const propIdx = idx('Properties');
+  const connIdx = idx('ConnectionStrings');
   return r.rows.map((row) => ({
     name: String(row[nameIdx >= 0 ? nameIdx : 0]),
+    ...(connIdx >= 0 ? { connectionStrings: stringList(row[connIdx]) } : {}),
     tableType: typeIdx >= 0 ? (row[typeIdx] as string) || undefined : undefined,
     folder: folderIdx >= 0 ? (row[folderIdx] as string) || undefined : undefined,
     docString: docIdx >= 0 ? (row[docIdx] as string) || undefined : undefined,
@@ -1009,8 +1047,8 @@ export async function createExternalDeltaTable(
   if (!uri || !/^abfss:\/\//i.test(uri)) {
     throw new KustoError('createExternalDeltaTable: abfssUri must be an abfss:// URI', 400);
   }
-  const auth = opts?.miObjectId ? `;managed_identity=${opts.miObjectId}` : ';managed_identity=system';
-  const connStr = `h@'${kqlVerbatimSingle(uri)}${auth}'`;
+  const auth = managedIdentityOption(opts?.miObjectId);
+  const connStr = `h@'${kqlVerbatimSingle(await admitTableLocation(uri))}${auth}'`;
   const withParts: string[] = [];
   if (opts?.folder) withParts.push(`folder = "${kqlEscapeDouble(opts.folder)}"`);
   if (opts?.docString) withParts.push(`docstring = "${kqlEscapeDouble(opts.docString)}"`);
@@ -1129,8 +1167,8 @@ export async function createExternalStorageTable(
   if (!(KUSTO_EXTERNAL_TABLE_FORMATS as readonly string[]).includes(dataFormat)) {
     throw new KustoError(`createExternalStorageTable: dataFormat must be one of ${KUSTO_EXTERNAL_TABLE_FORMATS.join(', ')}`, 400);
   }
-  const auth = opts?.miObjectId ? `;managed_identity=${opts.miObjectId}` : ';managed_identity=system';
-  const connStr = `h@'${kqlVerbatimSingle(uri)}${auth}'`;
+  const auth = managedIdentityOption(opts?.miObjectId);
+  const connStr = `h@'${kqlVerbatimSingle(await admitTableLocation(uri))}${auth}'`;
   const withParts: string[] = [];
   if (opts?.folder) withParts.push(`folder = "${kqlEscapeDouble(opts.folder)}"`);
   if (opts?.docString) withParts.push(`docstring = "${kqlEscapeDouble(opts.docString)}"`);
@@ -1476,6 +1514,7 @@ export async function setTableUpdatePolicy(
   // was parsed as raw ADX management-command text. `/api/adx/policies` passes
   // `body.query` straight through, so this was reachable. Verbatim literals
   // escape by DOUBLING the quote.
+  await checked(() => assertOwnDatabase(db, ...policies.map((p) => p.Query)));
   const escaped = kqlVerbatimSingle(JSON.stringify(policies));
   return executeMgmtCommand(
     db,
@@ -1694,6 +1733,7 @@ export async function alterTableRlsPolicy(
   if (enabled && !q) {
     throw new KustoError('alterTableRlsPolicy: a KQL predicate query is required to enable RLS', 400);
   }
+  await checked(() => assertOwnDatabase(db, q));
   // The query is embedded in a double-quoted KQL string literal; escape any
   // embedded backslashes + double-quotes.
   const escaped = q.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
@@ -1756,6 +1796,7 @@ export async function createFunction(
 ): Promise<KustoQueryResult> {
   const b = body.trim();
   if (!b) throw new KustoError('createFunction: body is required', 400);
+  await checked(() => assertOwnDatabase(db, `${name}(${args}) { ${b} }`));
   return executeMgmtCommand(
     db,
     `.create-or-alter function with (folder = "Loom", docstring = "Created via CSA Loom") ${name}(${args.trim()}) { ${b} }`,
@@ -1790,6 +1831,7 @@ export async function createMaterializedView(
   if (!sourceTable.trim() || !query.trim()) {
     throw new KustoError('createMaterializedView: source table and query are required', 400);
   }
+  await checked(() => assertOwnDatabase(db, query));
   return executeMgmtCommand(db, buildCreateMaterializedViewCommand(name, sourceTable, query, opts));
 }
 
@@ -1882,7 +1924,8 @@ export async function createOrAlterExternalTableDelta(
   // h@'…' is a VERBATIM literal: backslash is a plain char and the ONLY escape
   // is doubling the quote. The old \' escape left the backslash literal and
   // the quote LIVE — a quote in the URI broke out of the literal.
-  const escaped = kqlVerbatimSingle(abfssUri);
+  // The table is an export target, so the caller must be able to edit its lakehouse.
+  const escaped = kqlVerbatimSingle(await admitTableLocation(abfssUri, true));
   const cmd = `.create-or-alter external table ${qName(extName)} kind=delta (h@'${escaped};impersonate')`;
   return executeMgmtCommand(db, cmd);
 }
@@ -1928,6 +1971,7 @@ export async function createOrAlterContinuousExport(
   if (!/^\d+[smhd]$/.test(interval.trim())) {
     throw new KustoError(`createOrAlterContinuousExport: invalid interval "${interval}" — use KQL timespan e.g. 5m, 1h, 24h`, 400);
   }
+  await checked(() => assertOwnDatabase(db, opts?.query));
   const exportQuery = opts?.query && opts.query.trim() ? opts.query.trim() : qName(sourceTable);
   const cmd = [
     `.create-or-alter continuous-export ${qName(exportName)}`,

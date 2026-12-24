@@ -33,7 +33,8 @@ and redeem.
    **not deployed**. When the endpoint is internal the tab says so rather than
    printing the `*.internal.*` container FQDN — that hostname would not resolve
    for the reader, so printing it would be a lie dressed as help.
-3. **Click Generate ticket.** The BFF mints a ticket **only from a verified
+3. **Click Generate ticket** (tenant admins only, because a ticket runs free SQL
+   on the engine). The BFF mints a ticket **only from a verified
    Entra session**. The ticket carries the caller's Entra identity (object id,
    UPN, tenant), the granted scope, a ticket id, and an expiry in minutes
    (default 5, hard-capped at 60). It is HMAC-SHA256 signed with a

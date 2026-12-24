@@ -18,6 +18,8 @@ import type { NextRequest } from 'next/server';
 import { withWorkspaceOwner } from '@/lib/api/route-toolkit';
 import { apiOk, apiError } from '@/lib/api/respond';
 import { runtimeFlag } from '@/lib/admin/runtime-flags';
+import { admitStorageRead } from '@/app/api/lakehouse/_lib/storage-read';
+import { EndpointRefusedError } from '@/lib/azure/endpoint-host-policy';
 import { computeDataDiff, DataDiffError, type DiffSide } from '@/lib/azure/dq-data-diff';
 import { buildDqFinding } from '@/lib/azure/dq-finding-model';
 import { writeDqFindings } from '@/lib/azure/dq-finding-store';
@@ -59,6 +61,12 @@ export const POST = withWorkspaceOwner(ITEM_TYPE, async (req: NextRequest, { ses
   const limit = typeof body.limit === 'number' ? body.limit : undefined;
 
   try {
+    // Both tables are in a lakehouse the caller can open.
+    for (const side of [a, b]) {
+      const read = await admitStorageRead(`${side.container}/${side.path}`, session);
+      side.container = read.container;
+      side.path = read.path;
+    }
     const diff = await computeDataDiff({ a, b, keyColumns, limit });
 
     if (body.emitFinding === true && (diff.counts.changed || diff.counts.added || diff.counts.removed)) {
@@ -91,7 +99,7 @@ export const POST = withWorkspaceOwner(ITEM_TYPE, async (req: NextRequest, { ses
 
     return apiOk({ diff, findingEmitted: false });
   } catch (e) {
-    if (e instanceof DataDiffError) return apiError(e.message, e.status);
+    if (e instanceof DataDiffError || e instanceof EndpointRefusedError) return apiError(e.message, e.status);
     return apiError((e as Error)?.message || String(e), 502);
   }
 });

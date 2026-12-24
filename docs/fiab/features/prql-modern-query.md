@@ -3,6 +3,7 @@
 > **Surface:** SQL Lab editor (`/items/sql-lab/<id>`) — the modern-query language toggle
 > **Backend:** none of its own. PRQL is transpiled to SQL in the console and runs on the **same DuckDB engine** SQL Lab already uses (with the honest Synapse Serverless fallback).
 > **Kill-switch flag:** `n8-modern-query-prql` (default ON)
+> **Who can use it:** tenant admins on the DuckDB and Serverless engines, the same rule as free SQL in SQL Lab
 > **Honest gate:** none — but an unsupported construct is an honest error, never a guessed query
 
 **Preview.** Write [PRQL](https://prql-lang.org/) (Pipelined Relational Query

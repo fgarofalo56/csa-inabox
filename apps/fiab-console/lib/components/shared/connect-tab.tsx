@@ -90,6 +90,8 @@ interface ConnectPayload {
   ok: true;
   endpoint: { uri: string; exposure: 'published' | 'in-vnet' | 'not-deployed'; note: string };
   ticketMintUrl: string;
+  /** Only a tenant admin can create a ticket. */
+  canMint?: boolean;
   snippets: ConnectSnippet[];
   arrowThreshold: number;
   loomTransportNote: string;
@@ -272,7 +274,7 @@ export function ConnectTab({ surface, sampleSql, scope, itemId }: ConnectTabProp
           <Button
             appearance="primary"
             icon={minting ? <Spinner size="tiny" /> : <Key20Regular />}
-            disabled={minting}
+            disabled={minting || data.canMint === false}
             onClick={() => void mint()}
           >
             Generate ticket
@@ -289,6 +291,14 @@ export function ConnectTab({ surface, sampleSql, scope, itemId }: ConnectTabProp
             </>
           )}
         </div>
+        {data.canMint === false && (
+          <MessageBar intent="info" layout="multiline">
+            <MessageBarBody>
+              A ticket runs free SQL on the engine, so only a tenant admin can create one. Ask a tenant admin, or read
+              the tables you can open in SQL Lab.
+            </MessageBarBody>
+          </MessageBar>
+        )}
         {ticket?.signingNote && (
           <MessageBar intent="info" layout="multiline">
             <MessageBarBody>{ticket.signingNote}</MessageBarBody>

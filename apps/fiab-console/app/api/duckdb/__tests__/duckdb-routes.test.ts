@@ -11,7 +11,10 @@
  *      is sent, carrying the principal, the statement and the engine.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { confinedDeltaScan } from '@/lib/azure/duckdb-client';
 
+const ADMIN = { claims: { oid: 'oid-1', upn: 'analyst@contoso.com', tid: 'tid-1' }, exp: Date.now() / 1000 + 3600 };
+const MEMBER = { claims: { oid: 'oid-2', upn: 'member@contoso.com', tid: 'tid-1' }, exp: Date.now() / 1000 + 3600 };
 let sessionValue: any = {
   claims: { oid: 'oid-1', upn: 'analyst@contoso.com', tid: 'tid-1' },
   exp: Date.now() / 1000 + 3600,
@@ -49,6 +52,21 @@ vi.mock('@/lib/azure/synapse-sql-client', () => ({
 // Lake account resolution (the route builds the scan SQL server-side).
 vi.mock('@/lib/azure/adls-client', () => ({ getAccountName: () => 'stloom' }));
 
+// Which lake folders a member may read.
+const h = vi.hoisted(() => ({ admitted: [] as string[] }));
+vi.mock('@/app/api/lakehouse/_lib/storage-read', () => {
+  return {
+    admitStorageRead: async (raw: string, session: any) => {
+      // Imported per call: `resetModules` gives each test its own class.
+      const { EndpointRefusedError } = await import('@/lib/azure/endpoint-host-policy');
+      h.admitted.push(raw);
+      const [container, ...rest] = raw.split('/');
+      if (session.claims.oid !== 'oid-1' && !raw.startsWith('gold/lakehouses/mine/')) throw new EndpointRefusedError('not a lakehouse you can open', 403);
+      return { container, path: rest.join('/'), account: 'stloom' };
+    },
+  };
+});
+
 const BASE = 'https://loom-duckdb.internal.example.net';
 
 function req(url: string, init: RequestInit = {}) {
@@ -66,12 +84,15 @@ beforeEach(() => {
   upstream.length = 0;
   auditRows.length = 0;
   synapseQueries.length = 0;
-  sessionValue = { claims: { oid: 'oid-1', upn: 'analyst@contoso.com', tid: 'tid-1' }, exp: Date.now() / 1000 + 3600 };
+  h.admitted.length = 0;
+  sessionValue = ADMIN;
+  process.env.LOOM_TENANT_ADMIN_OID = 'oid-1';
   delete process.env.LOOM_DUCKDB_URL;
   respond = () => new Response(JSON.stringify({ ok: true }), { status: 200 });
 });
 
 afterEach(() => {
+  delete process.env.LOOM_TENANT_ADMIN_OID;
   delete process.env.LOOM_DUCKDB_URL;
   vi.resetModules();
 });
@@ -240,7 +261,7 @@ describe('POST /api/duckdb/query — lake coordinates instead of SQL', () => {
 
     const forwarded = JSON.parse(String(upstream[0].init.body));
     expect(forwarded.sql).toBe(
-      "SELECT * FROM delta_scan('abfss://gold@stloom.dfs.core.windows.net/Tables/sales') LIMIT 500",
+      `SELECT * FROM ${confinedDeltaScan('abfss://gold@stloom.dfs.core.windows.net/Tables/sales')} LIMIT 500`,
     );
   });
 
@@ -254,6 +275,65 @@ describe('POST /api/duckdb/query — lake coordinates instead of SQL', () => {
     expect(res.status).toBe(400);
     expect((await res.json()).code).toBe('invalid_source');
     expect(upstream).toHaveLength(0);
+  });
+});
+
+describe('POST /api/duckdb/query — a caller who is not a tenant admin', () => {
+  const post = async (body: unknown, qs = '') => {
+    const { POST } = await import('../query/route');
+    return POST(req(`https://loom.test/api/duckdb/query${qs}`, { method: 'POST', body: JSON.stringify(body) }), {} as any);
+  };
+  const nothingRan = () => { expect(upstream).toHaveLength(0); expect(synapseQueries).toHaveLength(0); };
+  const MINE = { container: 'gold', path: 'lakehouses/mine/Tables/sales' };
+  beforeEach(() => { sessionValue = MEMBER; });
+
+  // Each breaks if the admin check is dropped, or runs on only one of the legs.
+  it.each([
+    ['DuckDB', BASE, ''], ['Arrow', BASE, '?format=arrow'], ['Serverless', '', ''],
+  ])('does not run free SQL: %s', async (_n, url, qs) => {
+    if (url) process.env.LOOM_DUCKDB_URL = url;
+    for (const body of [{ sql: 'SELECT 1' }, { sql: "FROM 'x.csv'", source: MINE }]) {
+      const res = await post(body, qs);
+      expect(res.status).toBe(403);
+      expect((await res.json()).code).toBe('free_sql_admin_only');
+    }
+    nothingRan();
+  });
+
+  it('reads a table of a lakehouse the caller can open, and no other', async () => {
+    process.env.LOOM_DUCKDB_URL = BASE;
+    expect((await post({ source: MINE })).status).toBe(200);
+    expect(JSON.parse(String(upstream[0].init.body)).sql).toBe(
+      `SELECT * FROM ${confinedDeltaScan('abfss://gold@stloom.dfs.core.windows.net/lakehouses/mine/Tables/sales')} LIMIT 100000`,
+    );
+    upstream.length = 0;
+    // Breaks if the source is built without `admitStorageRead`.
+    const res = await post({ source: { ...MINE, path: 'lakehouses/theirs/Tables/sales' } });
+    expect(res.status).toBe(403);
+    expect(h.admitted.at(-1)).toBe('gold/lakehouses/theirs/Tables/sales');
+    nothingRan();
+  });
+
+  it('does not read Iceberg, and refuses a format it does not know', async () => {
+    process.env.LOOM_DUCKDB_URL = BASE;
+    expect((await post({ source: { ...MINE, format: 'iceberg' } })).status).toBe(403);
+    for (const format of ['constructor', 'json']) expect((await post({ source: { ...MINE, format } })).status).toBe(400);
+    nothingRan();
+  });
+
+  it('reads the table on Serverless, in its own syntax, when the tier is unset', async () => {
+    expect((await post({ source: { ...MINE, limit: 50 } })).status).toBe(200);
+    expect(synapseQueries).toEqual([
+      "SELECT TOP 50 * FROM OPENROWSET(BULK 'https://stloom.dfs.core.windows.net/gold/lakehouses/mine/Tables/sales', FORMAT = 'DELTA') AS r",
+    ]);
+  });
+
+  it('is told so by the capabilities route', async () => {
+    for (const [session, freeSql] of [[MEMBER, false], [ADMIN, true]] as const) {
+      sessionValue = session;
+      const { GET } = await import('../capabilities/route');
+      expect((await (await GET(req('https://loom.test/api/duckdb/capabilities'), {} as any)).json()).freeSql).toBe(freeSql);
+    }
   });
 });
 

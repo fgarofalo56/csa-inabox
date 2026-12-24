@@ -9,17 +9,17 @@
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { isFabricId } from '@/lib/azure/fabric-path';
-import { withSession } from '@/lib/api/route-toolkit';
 import { purviewPortalAssetLink } from '@/lib/azure/purview-endpoints';
 import {
   getAssetDetail, getLineageSubgraph,
   PurviewNotConfiguredError, PurviewError,
 } from '@/lib/azure/purview-client';
 import {
-  getTable, getTableLineage,
+  assertUcHost, getTable, getTableLineage,
   UnityCatalogNotConfiguredError, UnityCatalogError,
 } from '@/lib/azure/unity-catalog-client';
 import { getFabricItem, listOneLakeShortcuts, FabricError } from '@/lib/azure/fabric-client';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -27,7 +27,7 @@ export const dynamic = 'force-dynamic';
 export const GET = withSession<{ id: string }>(async (req: NextRequest, { params }) => {
   const id = decodeURIComponent(params.id);
   const source = req.nextUrl.searchParams.get('source') || '';
-  const host = req.nextUrl.searchParams.get('host') || '';
+  let host = req.nextUrl.searchParams.get('host') || '';
 
   try {
     if (source === 'purview') {
@@ -50,6 +50,8 @@ export const GET = withSession<{ id: string }>(async (req: NextRequest, { params
     }
     if (source === 'unity-catalog') {
       if (!host) return NextResponse.json({ ok: false, error: 'host required' }, { status: 400 });
+      // The reads below treat a failure as "no data", so a refused host is answered here.
+      host = await assertUcHost(host);
       const [table, lineageEdges] = await Promise.all([
         getTable(host, id).catch(() => null),
         getTableLineage(host, id).catch(() => []),

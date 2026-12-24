@@ -39,6 +39,13 @@ vi.mock('@/lib/azure/fabric-client', async () => {
   };
 });
 
+// Which databases the caller may name is covered with the real check in
+// lib/azure/__tests__/report-source-scope.test.ts.
+vi.mock('@/app/api/items/_lib/adx-caller-databases', () => ({
+  admitCallerDatabase: vi.fn(async (t: any) => t.database),
+  readableKqlDatabases: vi.fn(async () => new Set(['loomdb', 'telemetry'])),
+}));
+
 vi.mock('@/lib/azure/kusto-client', async () => {
   const actual: any = await vi.importActual('@/lib/azure/kusto-client');
   return {
@@ -285,14 +292,14 @@ describe('POST /api/realtime-hub/connect-source', () => {
 describe('GET /api/realtime-hub/databases', () => {
   it('401 when unauthenticated', async () => {
     (getSession as any).mockReturnValue(null);
-    const res = await DATABASES({ nextUrl: new URL('https://x/api/realtime-hub/databases') } as any);
+    const res = await DATABASES({ nextUrl: new URL('https://x/api/realtime-hub/databases') } as any, {} as any);
     expect(res.status).toBe(401);
   });
 
   it('lists databases via .show databases (no database param)', async () => {
     (getSession as any).mockReturnValue(AUTH);
     (listDatabases as any).mockResolvedValue([{ name: 'loomdb' }, { name: 'telemetry' }]);
-    const res = await DATABASES({ nextUrl: new URL('https://x/api/realtime-hub/databases') } as any);
+    const res = await DATABASES({ nextUrl: new URL('https://x/api/realtime-hub/databases') } as any, {} as any);
     const j = await res.json();
     expect(j.ok).toBe(true);
     expect(j.databases.map((d: any) => d.name)).toEqual(['loomdb', 'telemetry']);
@@ -302,7 +309,7 @@ describe('GET /api/realtime-hub/databases', () => {
   it('lists tables for a given database via .show tables', async () => {
     (getSession as any).mockReturnValue(AUTH);
     (listTables as any).mockResolvedValue([{ name: 'Events' }, { name: 'Audit' }]);
-    const res = await DATABASES({ nextUrl: new URL('https://x/api/realtime-hub/databases?database=telemetry') } as any);
+    const res = await DATABASES({ nextUrl: new URL('https://x/api/realtime-hub/databases?database=telemetry') } as any, {} as any);
     const j = await res.json();
     expect(j.ok).toBe(true);
     expect(j.database).toBe('telemetry');
@@ -312,7 +319,7 @@ describe('GET /api/realtime-hub/databases', () => {
 
   it('400 on an invalid clusterUri override', async () => {
     (getSession as any).mockReturnValue(AUTH);
-    const res = await DATABASES({ nextUrl: new URL('https://x/api/realtime-hub/databases?clusterUri=ftp%3A%2F%2Fbad') } as any);
+    const res = await DATABASES({ nextUrl: new URL('https://x/api/realtime-hub/databases?clusterUri=ftp%3A%2F%2Fbad') } as any, {} as any);
     expect(res.status).toBe(400);
   });
 });

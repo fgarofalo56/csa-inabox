@@ -24,6 +24,7 @@
  */
 
 import { isForeignWorkspaceDatabase, isMonitorDatabase } from '@/lib/azure/kql-workspace-db';
+import { isKqlCommand } from '@/lib/azure/kql-external-sources';
 import { otherDatabaseReference } from '@/lib/azure/kql-database-reference';
 import type { SessionPayload } from '@/lib/auth/session';
 import type { JobKind, ScheduleDoc } from '@/lib/azure/scheduler-store';
@@ -145,7 +146,9 @@ async function runAdx(s: ScheduleDoc): Promise<TriggerResult> {
   const otherRef = otherDatabaseReference(cmd, db);
   if (otherRef) return { status: 'failed', error: `The command refers to ${otherRef}, which is not the job's database ("${db}").` };
   try {
-    const isMgmt = cmd.startsWith('.');
+    const { admitCallerCommand } = await import('@/lib/azure/kql-source-guard');
+    await admitCallerCommand(cmd);
+    const isMgmt = isKqlCommand(cmd);
     const result = isMgmt ? await executeMgmtCommand(db, cmd) : await executeQuery(db, cmd);
     return {
       status: 'succeeded',

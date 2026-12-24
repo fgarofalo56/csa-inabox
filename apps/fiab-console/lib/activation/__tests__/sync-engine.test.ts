@@ -56,6 +56,7 @@ describe('sync-engine — FULL run to Dataverse', () => {
     const deps = baseDeps({
       runDuckSql: async (sql) => {
         expect(sql).toContain('delta_scan');
+        expect(sql).toContain('an entry that is not a file inside its folder'); // breaks if the plain scan is used
         return { columns: [{ name: 'email' }, { name: 'name' }], rows: [['a@b.com', 'A'], ['c@d.com', 'C']] };
       },
       writeDataverse: async (_c, rows) => { captured = rows; return { upserts: rows.length, deletes: 0, errors: 0 }; },

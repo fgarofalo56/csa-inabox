@@ -56,6 +56,7 @@ the same dialect SQL Lab already exposes — so it is one surface for a user to 
 | --- | --- | --- | --- |
 | B1 | No long-lived secret anywhere in the flow | ✅ the only credential is a ticket minted per session | `mintFlightTicket` |
 | B2 | Minted only from a verified Entra session | ✅ `withSession` (401 first); the claims are copied from the session, never from the body | `POST /api/flightsql/session` |
+| B2a | Tenant admins only | ✅ a ticket runs free SQL on the engine, so it follows the SQL Lab rule; the tab says so to other users | `isTenantAdmin` in `POST /api/flightsql/session` |
 | B3 | Short expiry, clamped | ✅ default 300 s, hard-capped at 3600 s, floor 30 s | `mintFlightTicket` |
 | B4 | Scoped | ✅ the caller's requested scope is recorded in the ticket and in the audit row | claims `scope` |
 | B5 | Single audience | ✅ `aud: loom-flightsql`; a ticket cannot be replayed elsewhere | verifier refuses another audience |

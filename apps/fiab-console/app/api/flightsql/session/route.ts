@@ -4,6 +4,8 @@
  * This is the ONLY way to obtain a Flight SQL credential for the Loom serving
  * tier. The ticket:
  *   • is minted ONLY from a verified Entra session (withSession — 401 first),
+ *   • is for tenant admins: a ticket runs free SQL on the engine, which reads the
+ *     lake with its own identity (the rule of /api/duckdb/query),
  *   • carries the caller's Entra oid / upn / tid and the scope they asked for,
  *   • expires in minutes (default 300s, hard-capped at 3600s by the minter),
  *   • is HMAC-signed with a Key-Vault-injected key that never leaves the
@@ -23,9 +25,11 @@
  * 200 → { ok:true, ticket, ticketId, expiresAt, ttlSeconds, signed, endpoint }
  * 400 → bad request (unusable ttl / scope)
  * 401 → unauthenticated
+ * 403 → not a tenant admin
  */
 import { apiError, apiOk } from '@/lib/api/respond';
 import { withSession } from '@/lib/api/route-toolkit';
+import { isTenantAdmin } from '@/lib/auth/feature-gate';
 import {
   logFlightAccess,
   mintFlightTicket,
@@ -42,6 +46,9 @@ interface Body {
 }
 
 export const POST = withSession(async (req, { session }) => {
+  if (!isTenantAdmin(session)) {
+    return apiError('A Flight SQL ticket runs free SQL on the engine, so only a tenant admin can create one.', 403, { code: 'free_sql_admin_only' });
+  }
   const body = (await req.json().catch(() => ({}))) as Body;
 
   let ttlSeconds: number | undefined;

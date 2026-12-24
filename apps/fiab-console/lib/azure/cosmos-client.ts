@@ -735,7 +735,8 @@ export interface ReportDeliveryLog {
  */
 export interface MetastoreRegistration {
   id: string;                       // == workspaceUrl (host, no scheme)
-  tenantId: string;                 // partition key — registrant oid
+  tenantId: string;                 // partition key — Entra tenant id (older rows: registrant oid)
+  adminRecord?: import('./metastore-registrations').MetastoreAdminRecord; // set only by a tenant admin's registration
   workspaceUrl: string;             // adb-….azuredatabricks.net (host, no scheme)
   workspaceName?: string;           // friendly ARM name when registered from the picker
   workspaceArmId?: string;          // ARM resource id (when known)

@@ -42,6 +42,7 @@
  */
 
 import { contextlessKqlError } from '@/lib/azure/kql-database-reference';
+import { lakeWriteRefusal } from '@/lib/azure/delta-log-check';
 import { fetchWithTimeout, LLM_FETCH_TIMEOUT_MS, FetchTimeoutError } from '@/lib/azure/fetch-with-timeout';
 import { PagingDeadlineError, type PagingTruncation } from '@/lib/azure/paging-budget';
 import { NoAoaiDeploymentError, aoaiDiscoveryTimeout, aoaiDiscoveryIncomplete } from '@/lib/azure/aoai-errors';
@@ -96,8 +97,7 @@ import { copilotSessionsContainer } from './cosmos-client';
 // tools below). Safe despite the kql-tools → orchestrator import cycle:
 // LoomToolRegistry is only referenced at call time inside buildKqlToolRegistry.
 import { buildKqlToolRegistry } from '@/lib/copilot/kql-tools';
-import { runSelfAudit, applyFix } from '@/lib/admin/self-audit';
-import type { AuditReport } from '@/lib/admin/self-audit';
+import { runSelfAudit, applyFix, type AuditReport } from '@/lib/admin/self-audit';
 import { FABRIC_ITEM_TYPES } from '@/lib/catalog/fabric-item-types';
 import { buildTabularReadTools } from '@/lib/copilot/tabular-read-tool';
 import { asTable, asSummary } from '@/lib/components/copilot-result-tagger';
@@ -577,9 +577,10 @@ export function buildDefaultRegistry(): LoomToolRegistry {
       ['container', 'path', 'content'],
     ),
     handler: async ({ container, path, content, contentBase64 }) => {
+      const refusal = lakeWriteRefusal(container, path);
+      if (refusal) return { ok: false, error: refusal };
       const buf = contentBase64 ? Buffer.from(content, 'base64') : Buffer.from(content, 'utf-8');
-      const ct = contentBase64 ? 'application/octet-stream' : 'text/plain; charset=utf-8';
-      await adls.uploadFile(container, path, buf, ct);
+      await adls.uploadFile(container, path, buf, contentBase64 ? 'application/octet-stream' : 'text/plain; charset=utf-8');
       return { ok: true, bytes: buf.length, url: adls.pathToHttpsUrl(container, path) };
     },
   });

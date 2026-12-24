@@ -114,6 +114,39 @@ describe('SqlLabEditor — DuckDB tier wired', () => {
   });
 });
 
+describe('SqlLabEditor — a user who does not write SQL', () => {
+  // Breaks if the editor still shows the SQL box, or sends `sql` instead of the picked table.
+  it('picks a table of a lakehouse and reads its rows', async () => {
+    const { calls } = installFetchMock({
+      '/api/duckdb/capabilities': () => ({ ...CONFIGURED_CAPS, freeSql: false }),
+      '/api/items/by-type': () => ({ ok: true, items: [{ id: 'lh1', displayName: 'Sales', workspaceId: 'w1' }] }),
+      '/api/lakehouse/tables': () => ({ ok: true, tables: [
+        { name: 'orders', adlsPath: 'gold/lh/Sales/Tables/orders', format: 'delta' },
+        { name: 'raw', adlsPath: 'gold/lh/Sales/Tables/raw', format: 'parquet' },
+        { name: 'odd', adlsPath: 'gold/lh/Sales/Tables/odd', format: 'unknown' },
+      ] }),
+      '/api/duckdb/query': () => DUCKDB_RESULT,
+    });
+    renderWithProviders(<SqlLabEditor item={ITEM} id="lab-1" />);
+
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Lakehouse' })).toBeEnabled());
+    expect(screen.queryByLabelText('SQL Lab query editor')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Run' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('combobox', { name: 'Lakehouse' }));
+    fireEvent.click(await screen.findByRole('option', { name: 'Sales' }));
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Table' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('combobox', { name: 'Table' }));
+    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['orders', 'raw']);
+    fireEvent.click(screen.getByRole('option', { name: 'raw' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Run' }));
+
+    await waitFor(() => expect(screen.getByText('2 rows · 12 ms engine · 48 ms round-trip · duckdb')).toBeInTheDocument());
+    const body = JSON.parse(String(calls.find((c) => c.url.includes('/api/duckdb/query'))!.init!.body));
+    expect(body.source).toMatchObject({ container: 'gold', path: 'lh/Sales/Tables/raw/*.parquet', format: 'parquet' });
+    expect(body).not.toHaveProperty('sql');
+  });
+});
+
 describe('SqlLabEditor — tier not deployed (honest fallback)', () => {
   it('renders the full surface, names Synapse Serverless, and offers the Fix-it gate', async () => {
     installFetchMock({ '/api/duckdb/capabilities': () => FALLBACK_CAPS });

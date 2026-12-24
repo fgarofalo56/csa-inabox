@@ -123,6 +123,19 @@ describe('upload — item form (lakehouseId)', () => {
     expect(uploads()).toEqual([]);
   });
 
+  // Breaks if the log check is dropped, or runs on one of the two forms only.
+  it('does not write in a Delta log folder, for a member or in the admin storage form', async () => {
+    const log = `${ROOT}/Tables/t/_Delta_Log/00000000000000000000.json`;
+    const asMember = await POST(req({ lakehouseId: LH, container: CONTAINER, path: log }));
+    (getSession as any).mockReturnValue({ claims: { oid: ADMIN_OID, tid: 't', upn: 'a' } });
+    const asAdmin = await POST(req({ container: CONTAINER, path: log }));
+    for (const res of [asMember, asAdmin]) {
+      expect(res.status).toBe(400);
+      expect((await res.json()).error).toContain('_delta_log');
+    }
+    expect(uploads()).toEqual([]);
+  });
+
   it('confines the target to the item container (403 for another container)', async () => {
     const res = await POST(req({ lakehouseId: LH, container: 'gold', path: INSIDE }));
     expect(res.status).toBe(403);

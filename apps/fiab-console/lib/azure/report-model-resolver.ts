@@ -86,6 +86,9 @@ import { withResolvedWarehouse } from '@/lib/azure/databricks-sql-warehouse';
 import { executePostgresQuery, postgresQueryGate } from '@/lib/azure/postgres-flex-client';
 import { assertCosmosReadTarget, queryItems } from '@/lib/azure/cosmos-data-client';
 import { LoomOwnStoreError } from '@/lib/azure/loom-own-store';
+import { EndpointRefusedError } from '@/lib/azure/endpoint-host-policy';
+import { admitStorageRead } from '@/app/api/lakehouse/_lib/storage-read';
+import { admitCallerDatabase } from '@/app/api/items/_lib/adx-caller-databases';
 import {
   executeQuery as kustoExecuteQuery,
   defaultDatabase as kustoDefaultDatabase,
@@ -93,7 +96,7 @@ import {
   kustoConfigGate,
 } from '@/lib/azure/kusto-client';
 import { buildKqlFromVisual, kqlIdent, type KqlSourceColumn } from '@/lib/azure/wells-to-kql';
-import { pathToHttpsUrl, downloadFile } from '@/lib/azure/adls-client';
+import { getAccountName, downloadFile } from '@/lib/azure/adls-client';
 import { parseDeltaSchema } from '@/lib/azure/delta-schema-parse';
 import { resolveMlvDeltaUrl } from '@/lib/azure/materialized-lake-view-engine';
 import { safeSegment, type MlvSpec } from '@/lib/azure/materialized-lake-view-model';
@@ -1492,48 +1495,17 @@ function makeAdxExecutor(db: string, ref: ReportObjectRef, clusterUri?: string):
 
 // ── ADLS / file executor (Synapse serverless OPENROWSET) ────────────────────
 
-/** Resolve a Get-Data file source to an https BULK URL (+container/path when
- *  known, for delta-log schema reads). Converts abfss → https. */
-function resolveFileTarget(
+/** Resolve a Get-Data file source to the https BULK URL of a file the caller may
+ *  read (`admitStorageRead`; throws `EndpointRefusedError`), or null when it names
+ *  no path. `container` is set only on the primary account, for delta-log reads. */
+async function resolveFileTarget(
   source: FileUploadDataSource | AdlsFileDataSource | { containerPath: string; format: string },
-): { url: string; container?: string; path?: string; format: string } | null {
-  let raw: string;
-  let format: string;
-  let container: string | undefined;
-  let path: string | undefined;
-
-  if ('kind' in source && source.kind === 'adls-file') {
-    container = source.container;
-    path = source.path;
-    format = source.format;
-    return { url: pathToHttpsUrl(source.container, source.path), container, path, format };
-  }
-  raw = ('kind' in source && source.kind === 'file-upload') ? source.containerPath : (source as { containerPath: string }).containerPath;
-  format = ('kind' in source && source.kind === 'file-upload') ? source.format : (source as { format: string }).format;
-  raw = (raw || '').trim();
+): Promise<{ url: string; container?: string; path: string; format: string } | null> {
+  const raw = 'container' in source ? `${source.container}/${source.path}` : (source.containerPath || '').trim();
   if (!raw) return null;
-
-  let url: string;
-  if (/^abfss:\/\//i.test(raw)) {
-    // abfss://<container>@<host>/<path> → https://<host>/<container>/<path>
-    const m = /^abfss:\/\/([^@]+)@([^/]+)\/(.*)$/i.exec(raw);
-    if (!m) return null;
-    container = m[1]; path = m[3];
-    url = `https://${m[2]}/${m[1]}/${m[3]}`;
-  } else if (/^https?:\/\//i.test(raw)) {
-    url = raw.replace(/^http:/i, 'https:');
-    const m = /^https:\/\/[^/]+\/([^/]+)\/(.*)$/i.exec(url);
-    if (m) { container = m[1]; path = m[2]; }
-  } else {
-    // container-relative "container/path…"
-    const clean = raw.replace(/^\/+/, '');
-    const slash = clean.indexOf('/');
-    if (slash <= 0) return null;
-    container = clean.slice(0, slash);
-    path = clean.slice(slash + 1);
-    url = pathToHttpsUrl(container, path);
-  }
-  return { url, container, path, format };
+  const t = await admitStorageRead(raw);
+  const primary = t.account === getAccountName().toLowerCase();
+  return { url: t.bulkUrl, container: primary ? t.container : undefined, path: t.path, format: source.format };
 }
 
 /** OPENROWSET source clause for a serverless read (delta/parquet/csv). */
@@ -1750,13 +1722,14 @@ function connGate(error: string, missing?: string): { backend: 'unbound'; gate: 
 export async function buildConnectionExecutor(
   source: ConnectionDataSource | FileUploadDataSource | AdlsFileDataSource,
   tenantId: string,
+  item?: Pick<WorkspaceItem, 'state'>, // the report that reads it, for its Azure Data Explorer records
 ): Promise<
   | { backend: 'connection'; connType: ReportConnType; executor: ConnectionExecutor; source: ReportDataSource }
   | { backend: 'unbound'; gate: ReportModelGate }
 > {
   // ── File sources (no connection): Synapse serverless OPENROWSET via Console MI.
   if (source.kind === 'file-upload' || source.kind === 'adls-file') {
-    const target = resolveFileTarget(source);
+    const target = await resolveFileTarget(source);
     if (!target) {
       return connGate(
         'The file data source has no resolvable path. Re-pick the file or ADLS path in the report\'s Data source panel.',
@@ -1931,7 +1904,7 @@ export async function buildConnectionExecutor(
             'format',
           );
         }
-        const target = resolveFileTarget({ containerPath: ref.containerPath, format: ref.format });
+        const target = await resolveFileTarget({ containerPath: ref.containerPath, format: ref.format });
         if (!target) {
           return connGate('The ADLS file path could not be resolved. Re-pick the file in the connection.', 'objectRef');
         }
@@ -1975,7 +1948,12 @@ export async function buildConnectionExecutor(
         if ((ref.mode === 'table' && !ref.table.trim()) || (ref.mode === 'kql' && !ref.kql.trim())) {
           return connGate('Pick a Kusto table — or enter a KQL query — for this Azure Data Explorer report source.', 'objectRef');
         }
-        const adxDb = conn.database || kustoDefaultDatabase();
+        const adxDb = await admitCallerDatabase({
+          database: conn.database || kustoDefaultDatabase(),
+          clusterUri: cluster || undefined,
+          record: conn.adxTarget, item,
+          kql: ref.mode === 'kql' ? ref.kql : undefined,
+        });
         return {
           backend: 'connection',
           connType: 'adx',
@@ -1995,7 +1973,7 @@ export async function buildConnectionExecutor(
   } catch (e: any) {
     // Config-time failure (KV secret read, gate construction) → honest gate,
     // never a crash. Runtime query failures surface from the executor methods.
-    if (e instanceof LoomOwnStoreError) throw e; // a refusal, not a config gap
+    if (e instanceof LoomOwnStoreError || e instanceof EndpointRefusedError) throw e; // a refusal, not a config gap
     return connGate(
       `The connection "${conn.name}" could not be prepared as a report source: ${e?.message || String(e)}.`,
       'connection',
@@ -2082,7 +2060,7 @@ export async function resolveReportModel(
     case 'adls-file':
       // Get Data (WAVE 1): the resolver owns ALL backend knowledge; the executor
       // wires the real Azure data-plane client (or returns an honest gate).
-      return buildConnectionExecutor(source, tenantId);
+      return buildConnectionExecutor(source, tenantId, reportItem);
     default: {
       // Exhaustiveness guard — a new kind must add a branch above.
       const _never: never = source;

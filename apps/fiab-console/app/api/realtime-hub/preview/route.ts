@@ -27,7 +27,8 @@
  * surface verbatim with a 502.
  */
 
-import { contextlessDatabaseRefusal } from '@/lib/azure/kql-workspace-db';
+import { ownStoreResponse } from '@/lib/api/loom-own-store-response';
+import { admitCallerDatabase } from '@/app/api/items/_lib/adx-caller-databases';
 import { kqlEscapeDouble } from '@/lib/azure/kql-escape';
 import { NextRequest, NextResponse } from 'next/server';
 import { executeQuery, defaultDatabase, normalizeClusterUri, clusterUri as configuredClusterUri, KustoError } from '@/lib/azure/kusto-client';
@@ -84,11 +85,15 @@ export const POST = withSession(async (req: NextRequest) => {
   let database: string;
   if (discovered) {
     // A discovered (external) cluster holds none of this workspace's data: the
-    // named database is read from THAT cluster. Workspace/platform names are
-    // still not queried (no workspace context to check them against).
-    database = String(body.database || '').trim() || defaultDatabase();
-    const dbRefused = contextlessDatabaseRefusal(database);
-    if (dbRefused) return NextResponse.json({ ok: false, error: dbRefused }, { status: 403 });
+    // named database is read from THAT cluster, which needs a tenant admin.
+    // Workspace and platform names are not queried there.
+    try {
+      database = await admitCallerDatabase({ database: String(body.database || '').trim() || defaultDatabase(), clusterUri });
+    } catch (e) {
+      const refused = ownStoreResponse(e);
+      if (refused) return refused;
+      throw e;
+    }
   } else {
     // #5614: on the Loom cluster the database comes from the caller's
     // authorized KQL item, never from the request. A request-supplied name

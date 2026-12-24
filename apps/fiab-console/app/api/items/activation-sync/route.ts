@@ -12,7 +12,9 @@ import { NextResponse } from 'next/server';
 import { createOwnedItem, jerr, listOwnedItems } from '../_lib/item-crud';
 import { apiServerError } from '@/lib/api/respond';
 import { withSession } from '@/lib/api/route-toolkit';
+import { authorizeActivation, saveSourceAuthorization } from '@/lib/activation/source-authorization';
 import { coerceSpec } from '@/lib/activation/types';
+import { ownStoreResponse } from '@/lib/api/loom-own-store-response';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -33,10 +35,13 @@ export const POST = withSession(async (req, { session }) => {
   try {
     // Coerce any provided state so no freeform config leaks into the item.
     const create = { ...body, ...(body?.state ? { state: coerceSpec(body.state) } : {}) };
+    await authorizeActivation(session, { id: '' }, body?.state); // refused before anything is created
     const r = await createOwnedItem(session, ITEM_TYPE, create);
     if (!r.ok) return jerr(r.error, r.status);
+    const authorization = await authorizeActivation(session, r.item, body?.state);
+    if (authorization) await saveSourceAuthorization(r.item, authorization);
     return NextResponse.json({ ok: true, item: r.item }, { status: 201 });
   } catch (e: any) {
-    return apiServerError(e);
+    return ownStoreResponse(e) ?? apiServerError(e);
   }
 });

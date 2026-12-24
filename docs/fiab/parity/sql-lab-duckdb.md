@@ -80,6 +80,7 @@ No comparator ships this: Databricks SQL, Fabric and Athena all re-query the ser
 
 | # | Capability | Loom coverage | Backend per control |
 | --- | --- | --- | --- |
+| D0 | Who can run what | ✅ free SQL and Iceberg reads: tenant admins. Everyone else picks a Delta or Parquet table of a lakehouse they can open, and Loom writes the statement. The engine reads the lake with one identity and SQL text can name files in many ways, so the text is not used to decide access | `isTenantAdmin`, `admitStorageRead` in `POST /api/duckdb/query` |
 | D1 | No anonymous path | ✅ `withSession` on every route (401 before anything else) | route toolkit |
 | D2 | Every execution audited | ✅ `_auditLog` row + SIEM fan-out on success AND failure, awaited before the response | `logDuckDbAccess` |
 | D3 | No keys / secrets | ✅ `CREDENTIAL_CHAIN` managed-identity Azure secret; nothing else configured | `duckdb-aca.bicep` |

@@ -28,6 +28,7 @@
  * route can return a 501 with an actionable hint instead of pretending to
  * deploy. (See .claude/rules/no-vaporware.md.)
  */
+import { admitServiceEndpoint, EndpointRefusedError } from './endpoint-host-policy';
 import { fetchWithTimeout } from '@/lib/azure/fetch-with-timeout';
 import {
   DefaultAzureCredential,
@@ -120,6 +121,14 @@ async function agentFetch(
   override?: FoundryAgentConfigOverride,
 ): Promise<Response> {
   const { endpoint, apiVersion } = requireConfig(override);
+  // A workspace or tenant setting; the deployment's own endpoint is configured by the operator.
+  if (override?.projectEndpoint) {
+    try {
+      await admitServiceEndpoint('foundry', override.projectEndpoint);
+    } catch (e) {
+      throw new FoundryAgentError(e instanceof EndpointRefusedError ? e.status : 502, { code: 'endpoint_refused' }, (e as Error).message);
+    }
+  }
   const token = await credential.getToken(AGENT_SCOPE);
   if (!token?.token) throw new Error('Failed to acquire token for Foundry Agent Service');
   const sep = path.includes('?') ? '&' : '?';

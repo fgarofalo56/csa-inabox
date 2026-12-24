@@ -58,3 +58,9 @@ Source UI:
 - `pnpm vitest run mip-file-inject purview-mip-client` → 21 green (ZIP round-trip + MSIP props present + re-stamp idempotency + PDF length-invariant + honest gates + Purview extraction/GUID-resolution paths).
 - `az bicep build` of catalog.bicep + main.bicep → clean.
 - Live walk (operator): folder drag-drop preserves tree in ADLS; `Download with label` on a .docx → reopen in Word shows the sensitivity bar; with `LOOM_PURVIEW_ACCOUNT` unset, plain Download succeeds and the "MIP label lookup unavailable" MessageBar names `LOOM_PURVIEW_ACCOUNT` + the grant script.
+
+## Files Loom does not write
+
+Loom's file routes do not add, change or delete anything in a `_delta_log` folder. The engine that writes the table writes its log. Upload the data files and create the table from them, or delete the whole table.
+
+A Delta table is read only when every data file its log names is inside the table's folder. This holds for Synapse Serverless (`OPENROWSET ... FORMAT = 'DELTA'` with a full address), for the statements Loom writes for DuckDB, and for data diffs.

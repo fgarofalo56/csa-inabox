@@ -52,6 +52,9 @@ import { uamiArmCredential } from '@/lib/azure/arm-credential';
 import { armBase, armScope } from '@/lib/azure/cloud-endpoints';
 import { guardAdxItemRequest, scopeAdxDatabase } from '../../../_lib/adx-item-scope';
 import type { WorkspaceItem } from '@/lib/types/workspace';
+import type { SessionPayload } from '@/lib/auth/session';
+import { ownStoreResponse } from '@/lib/api/loom-own-store-response';
+import { admitKustoAddress } from '@/app/api/lakehouse/_lib/storage-read';
 import { armCountedRawFetch } from '@/lib/util/arm-counted-raw-fetch';
 import { sharedHubDataConnectionRefusal } from '@/lib/azure/eventstream-shared-hub';
 
@@ -281,7 +284,7 @@ async function handleEventHub(item: WorkspaceItem, body: any): Promise<NextRespo
   });
 }
 
-async function handleOneLake(item: WorkspaceItem, body: any): Promise<NextResponse> {
+async function handleOneLake(session: SessionPayload, item: WorkspaceItem, body: any): Promise<NextResponse> {
   const requested = sanitizeId(body?.database);
   const table = sanitizeId(body?.table);
   const path = String(body?.oneLakePath || '').trim();
@@ -294,13 +297,20 @@ async function handleOneLake(item: WorkspaceItem, body: any): Promise<NextRespon
   if (!/^(abfss|https):\/\//i.test(path)) {
     return NextResponse.json({ ok: false, error: 'oneLakePath must be abfss:// or https:// URL' }, { status: 400 });
   }
-  // LAYER 2 — the ingest target. (The `h'<url>'` source is fetched by the
-  // CLUSTER's managed identity and is still caller-supplied; that is a separate,
-  // pre-existing SSRF-shaped surface which this change does NOT close — it is
-  // recorded in the PR rather than implied fixed.)
+  // LAYER 2 — the ingest target.
   const scoped = await scopeAdxDatabase(item, requested);
   if (!scoped.ok) return NextResponse.json({ ok: false, error: scoped.error }, { status: scoped.status });
   const database = scoped.database;
+  // The source is read by the cluster's identity, so it must be a path the
+  // caller may read; a SAS URL carries its own grant.
+  let source: string;
+  try {
+    source = await admitKustoAddress(path, session);
+  } catch (e) {
+    const refused = ownStoreResponse(e);
+    if (refused) return refused;
+    throw e;
+  }
   // Optional explicit format from the wizard's Format dropdown. 'auto' (or
   // unset) lets ADX infer from the URL extension; a recognized format is
   // emitted as a `with (format=...)` clause.
@@ -309,7 +319,7 @@ async function handleOneLake(item: WorkspaceItem, body: any): Promise<NextRespon
   // .ingest into table T (h'<url>') ; storage authn is via the cluster's
   // managed identity. If the cluster's MI doesn't have RBAC on the path,
   // ADX will return a clear error which we surface.
-  const command = `.ingest into table ["${table}"] (h'${kqlEscapeSingle(path)}')${formatClause}`;
+  const command = `.ingest into table ["${table}"] (h'${kqlEscapeSingle(source)}')${formatClause}`;
   try {
     const result = await executeMgmtCommand(database, command);
     return NextResponse.json({
@@ -343,6 +353,6 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   const body = await req.json().catch(() => ({}));
   const kind = String(body?.kind || '').toLowerCase();
   if (kind === 'eventhub') return handleEventHub(item, body);
-  if (kind === 'onelake') return handleOneLake(item, body);
+  if (kind === 'onelake') return handleOneLake(guard.ctx.session, item, body);
   return NextResponse.json({ ok: false, error: 'unknown ingest kind; expected file / eventhub / onelake' }, { status: 400 });
 }

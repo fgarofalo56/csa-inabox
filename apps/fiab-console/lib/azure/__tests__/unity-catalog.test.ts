@@ -45,13 +45,14 @@ function mockFetch(handler: (url: string, init?: RequestInit) => any) {
 
 beforeEach(() => {
   delete process.env.LOOM_DATABRICKS_HOSTNAMES;
-  delete process.env.LOOM_DATABRICKS_HOSTNAME;
+  process.env.LOOM_DATABRICKS_HOSTNAME = 'h.x'; // the host these client calls name
 });
 
 afterEach(() => { global.fetch = realFetch; });
 
 describe('listWorkspaceHostnames', () => {
   it('throws NotConfigured when no env var is set', () => {
+    delete process.env.LOOM_DATABRICKS_HOSTNAME;
     expect(() => listWorkspaceHostnames()).toThrowError(UnityCatalogNotConfiguredError);
   });
 

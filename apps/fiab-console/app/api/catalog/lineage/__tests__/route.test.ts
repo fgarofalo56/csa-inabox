@@ -49,6 +49,7 @@ vi.mock('@/lib/azure/purview-client', () => ({
   PurviewError: H.PurviewError,
 }));
 vi.mock('@/lib/azure/unity-catalog-client', () => ({
+  assertUcHost: vi.fn(async (h: string) => h),
   getTableLineage: vi.fn(),
   getTableLineageSystemTables: vi.fn(),
   getColumnLineageSystemTables: vi.fn(),
@@ -82,7 +83,7 @@ import {
 
 function call(qs: string) {
   const url = `http://x/api/catalog/lineage?${qs}`;
-  return GET({ nextUrl: new URL(url), url } as any);
+  return GET({ nextUrl: new URL(url), url } as any, {} as any);
 }
 
 beforeEach(() => {

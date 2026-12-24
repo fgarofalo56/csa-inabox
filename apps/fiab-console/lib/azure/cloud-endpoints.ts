@@ -257,6 +257,23 @@ export function serviceBusFqdn(namespace: string): string {
   return namespace.includes('.') ? namespace : `${namespace}.${serviceBusSuffix()}`;
 }
 
+/** Host suffixes of Event Grid topics and namespaces. */
+export function eventGridSuffixes(): string[] {
+  return [isGovCloud() ? 'eventgrid.azure.us' : 'eventgrid.azure.net'];
+}
+
+/** Host suffixes of Dataverse organizations. A GCC organization uses crm9.dynamics.com. */
+export function dataverseSuffixes(): string[] {
+  return isGovCloud() ? ['crm.microsoftdynamics.us', 'crm.appsplatform.us'] : ['dynamics.com'];
+}
+
+/** Host suffixes of Microsoft Foundry project endpoints. */
+export function foundryProjectSuffixes(): string[] {
+  return isGovCloud()
+    ? ['services.ai.azure.us', 'cognitiveservices.azure.us', 'api.ml.azure.us']
+    : ['services.ai.azure.com', 'cognitiveservices.azure.com', 'api.azureml.ms'];
+}
+
 // ---------------------------------------------------------------------------
 // ADLS Gen2 (DFS data plane)
 // ---------------------------------------------------------------------------
@@ -369,6 +386,11 @@ export function batchScope(): string {
 /** ADX cluster hostname suffix (no leading dot). */
 export function kustoSuffix(): string {
   return isGovCloud() ? 'kusto.usgovcloudapi.net' : 'kusto.windows.net';
+}
+
+/** Azure Databricks workspace hostname suffix (no leading dot). */
+export function databricksSuffix(): string {
+  return isGovCloud() ? 'databricks.azure.us' : 'azuredatabricks.net';
 }
 
 /** Build a cluster URI from `name` + `region` (e.g. `adx-loom`, `eastus2`). */
@@ -1237,10 +1259,10 @@ export function parseAasServer(
   const s = (raw || '').trim();
   if (!s) return null;
   // XMLA URI form: asazure://<region>.asazure.{windows|usgovcloudapi}.net/<serverName>
-  const xmla = s.match(/^asazure:\/\/([^.]+)\.asazure\.(?:windows|usgovcloudapi)\.net\/(.+)$/i);
+  const xmla = s.match(/^asazure:\/\/([a-z0-9-]+)\.asazure\.(?:windows|usgovcloudapi)\.net\/(.+)$/i);
   if (xmla) return { region: xmla[1], serverName: xmla[2] };
   // FQDN form: <serverName>.<region>.asazure.{windows|usgovcloudapi}.net
-  const fqdn = s.match(/^([^.]+)\.([^.]+)\.asazure\.(?:windows|usgovcloudapi)\.net$/i);
+  const fqdn = s.match(/^([^.]+)\.([a-z0-9-]+)\.asazure\.(?:windows|usgovcloudapi)\.net$/i);
   if (fqdn) return { serverName: fqdn[1], region: fqdn[2] };
   // Bare name — region unknown.
   return null;

@@ -72,6 +72,14 @@ describe('ConnectTab — published endpoint', () => {
     expect(screen.getByText(/LOOM_FLIGHT_TICKET/)).toBeInTheDocument();
   });
 
+  // Breaks if the button ignores `canMint`.
+  it('tells someone who is not a tenant admin who can create a ticket', async () => {
+    installFetchMock({ '/api/flightsql/connect': () => ({ ...PUBLISHED, canMint: false }) });
+    renderWithProviders(<ConnectTab surface="SQL Lab" />);
+    await waitFor(() => expect(screen.getByText(/only a tenant admin can create one/)).toBeInTheDocument());
+    expect(screen.getByRole('button', { name: 'Generate ticket' })).toBeDisabled();
+  });
+
   it('mints a ticket through the audited route and discloses its expiry', async () => {
     const expiresAt = new Date(Date.now() + 300_000).toISOString();
     const { calls } = installFetchMock({

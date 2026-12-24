@@ -65,6 +65,8 @@ import {
   buildCreateTableFormatDdl, type UcTableFormatSpec,
 } from '@/lib/sql/uc-table-format-builders';
 import { describeWorkspaceFailure } from '@/lib/azure/unity-workspace-failure';
+import { admitDatabricksHost, callerTenantId, EndpointRefusedError } from './endpoint-host-policy';
+import { adminRegisteredHosts } from './metastore-registrations';
 
 // Re-export the tag-pair type so API routes can import it from this client
 // module (the canonical UC surface) rather than reaching into the SQL builders.
@@ -150,18 +152,12 @@ export function listWorkspaceHostnames(): string[] {
 }
 
 /**
- * Resolve the full federation hostname set: the env-configured hosts UNIONed
- * with every workspace persisted in the `metastore-registrations` Cosmos
- * container. This is what makes a registration **survive a Console reload**
- * without a bicep flip of `LOOM_DATABRICKS_HOSTNAMES` — the operator registers
- * a workspace, it lands in Cosmos, and every subsequent federation read picks
- * it up automatically.
+ * Every workspace the catalog federates over: the env-configured hosts, plus the
+ * workspaces a tenant admin registered for the caller's Entra tenant
+ * (`metastore-registrations.ts`), so a registration needs no redeploy.
  *
- * The Cosmos read is best-effort: if Cosmos is unreachable (or the env var that
- * names it is unset), we silently fall back to the env hosts so a Cosmos outage
- * degrades gracefully rather than blanking the catalog. Likewise, if neither
- * env hosts NOR persisted rows exist, the env-only `listWorkspaceHostnames()`
- * throws the structured NotConfigured gate.
+ * When the registrations cannot be read, the env hosts still apply. With neither,
+ * `listWorkspaceHostnames()`'s NotConfigured error is thrown.
  */
 export async function resolveWorkspaceHostnames(): Promise<string[]> {
   // OSS Unity Catalog is a single server, not a set of federated Databricks
@@ -178,24 +174,35 @@ export async function resolveWorkspaceHostnames(): Promise<string[]> {
   try {
     for (const h of listWorkspaceHostnames()) set.add(h);
   } catch (e) {
-    // Defer the NotConfigured throw until we know Cosmos has nothing either.
+    // Defer the NotConfigured throw until we know there is no registration either.
     envError = e;
   }
   try {
-    const { metastoreRegistrationsContainer } = await import('./cosmos-client');
-    const c = await metastoreRegistrationsContainer();
-    const { resources } = await c.items
-      .query<{ workspaceUrl?: string }>('SELECT c.workspaceUrl FROM c')
-      .fetchAll();
-    for (const r of resources) {
-      const h = (r?.workspaceUrl || '').replace(/^https?:\/\//, '').replace(/\/$/, '');
-      if (h) set.add(h);
-    }
+    for (const h of await adminRegisteredHosts(callerTenantId())) set.add(h);
   } catch {
     // Cosmos unreachable / not configured — env hosts still apply.
   }
   if (set.size === 0 && envError) throw envError;
   return Array.from(set);
+}
+
+/** The checked workspace host, with a refusal in this client's error type. */
+async function admittedHost(host: string, registering?: boolean): Promise<string> {
+  try {
+    return await admitDatabricksHost(host, { registering });
+  } catch (e) {
+    if (e instanceof EndpointRefusedError) throw new UnityCatalogError(e.message, e.status, { code: e.code });
+    throw e;
+  }
+}
+
+/**
+ * For a route that takes the workspace host from the request. Resolves with the
+ * host to use, or throws `UnityCatalogError` (400 / 403 / 503). The OSS backend
+ * has one server, so there the value is only a display key.
+ */
+export async function assertUcHost(host: string): Promise<string> {
+  return isOssUc() ? host : admittedHost(host);
 }
 
 async function dbxToken(): Promise<string> {
@@ -218,7 +225,11 @@ async function dbxToken(): Promise<string> {
 async function ucFetch<T = any>(
   host: string,
   path: string,
-  init?: { method?: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE'; body?: unknown; query?: Record<string, string> },
+  init?: {
+    method?: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE'; body?: unknown; query?: Record<string, string>;
+    /** A tenant admin is registering this workspace. */
+    registering?: boolean;
+  },
 ): Promise<T> {
   // Backend switch: Databricks Unity Catalog (Commercial default) or the
   // self-hosted OSS Unity Catalog server (loom-unity, the Azure-Government
@@ -275,8 +286,10 @@ async function ucFetch<T = any>(
         throw e;
       }
     } else {
+      // Checked before the token is requested; the checked host is the one used.
+      const workspace = await admittedHost(host, init?.registering);
       const token = await dbxToken();
-      url = `https://${host}${path}`;
+      url = `https://${workspace}${path}`;
       authHeaders.authorization = `Bearer ${token}`;
     }
     if (init?.query) {
@@ -489,8 +502,8 @@ export async function listAllMetastores(): Promise<UCMetastore[]> {
 // Catalogs / schemas / tables / volumes
 // ============================================================
 
-export async function listCatalogs(host: string): Promise<UCCatalog[]> {
-  const j = await ucFetch<{ catalogs?: UCCatalog[] }>(host, '/api/2.1/unity-catalog/catalogs');
+export async function listCatalogs(host: string, opts: { registering?: boolean } = {}): Promise<UCCatalog[]> {
+  const j = await ucFetch<{ catalogs?: UCCatalog[] }>(host, '/api/2.1/unity-catalog/catalogs', opts);
   return (j.catalogs || []).map((c) => ({ ...c, workspace_hostname: host }));
 }
 

@@ -41,6 +41,7 @@ import { TeachingBanner } from '@/lib/components/shared/teaching-toast';
 import { ToolbarCrossLinks } from '@/lib/components/shared/item-tab-strip';
 import { MonacoTextarea } from '@/lib/components/editor/monaco-textarea';
 import { EventHubsNamespaceTree } from '@/lib/components/eventhubs/eventhubs-tree';
+import { AdxConnectNotice } from '@/lib/components/shared/adx-connect-notice';
 import { AzureBackedField } from '@/lib/components/azure/azure-backed-field';
 import { NewItemCreateGate } from '../new-item-gate';
 import { openCopilotWithPersona } from '@/lib/components/copilot-pane';
@@ -963,6 +964,7 @@ export function ActivatorEditor({ item, id }: { item: FabricItemType; id: string
                                   />
                                 </div>
                               </div>
+                              <AdxConnectNotice itemType="activator" itemId={selectedId} cluster={adxCluster.trim()} database={adxDatabase} ask="open this rule and connect it" />
                               {adxGate && (
                                 <MessageBar intent="warning">
                                   <MessageBarBody>

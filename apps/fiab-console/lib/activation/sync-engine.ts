@@ -28,6 +28,9 @@ import { planCdfRange, type CdfFileRef } from './cdf-planner';
 import type { DataverseSinkResult, DataverseWriteRow } from './dataverse-sink';
 import type { ActivationOutRow, DestinationResult } from './destinations';
 import { trimSlashes } from '@/lib/util/trim';
+import { isInsideTable } from '@/lib/azure/delta-log-check';
+import { confinedDeltaScan } from '@/lib/azure/duckdb-client';
+import { escapeSqlLiteral } from '@/lib/sql/quoting';
 
 /** A source row read from the lake (column name → value), plus its CDF change type. */
 export interface EngineRow {
@@ -91,17 +94,17 @@ export function buildAbfssUri(account: string, suffix: string, container: string
   return `abfss://${container}@${account}.${suffix}/${path}`;
 }
 
-/** Reject a lake file path that could break out of a single-quoted SQL literal. */
+/** A file path inside its table's folder that is also safe in a single-quoted SQL literal. */
 export function isSafeFilePath(p: string): boolean {
-  return typeof p === 'string' && p.length > 0 && !p.includes("'") && /^[A-Za-z0-9._\-/=%+ ]+$/.test(p);
+  return typeof p === 'string' && /^[A-Za-z0-9._\-/=%+ ]+$/.test(p) && isInsideTable(p);
 }
 
-/** SELECT full source rows via delta_scan. */
+/** SELECT full source rows, from files inside the table's folder only. */
 export async function readFullRows(
   deps: SyncEngineDeps, container: string, tablePath: string,
 ): Promise<EngineRow[]> {
   const uri = buildAbfssUri(deps.account(), deps.dfsSuffix(), container, tablePath);
-  const sql = `SELECT * FROM delta_scan('${uri}') LIMIT ${READ_CAP}`;
+  const sql = `SELECT * FROM ${confinedDeltaScan(escapeSqlLiteral(uri))} LIMIT ${READ_CAP}`;
   const res = await deps.runDuckSql(sql, READ_CAP);
   return rowsToObjects(res).map((data) => ({ data }));
 }

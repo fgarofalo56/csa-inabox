@@ -17,6 +17,7 @@ import { connectionsContainer, itemsContainer } from './cosmos-client';
 import { putKeyVaultSecret, deleteKeyVaultSecret, kvSecretsConfigGate } from './kv-secrets-client';
 import type { ConnectedServer } from './postgres-connection-record';
 import type { SessionPayload } from '@/lib/auth/session';
+import { adxTargetRecord, type AdxTargetRecord } from './adx-target-record';
 import { isTenantAdmin } from '@/lib/auth/feature-gate';
 import { SqlHostRefusedError } from './sql-host-policy';
 import {
@@ -100,6 +101,8 @@ export interface LoomConnection {
   /** 'existing' = imported from an Azure resource the user can reach; 'manual' = hand-entered. */
   origin?: 'manual' | 'existing';
   description?: string;
+  /** The cluster and database a tenant admin saved this connection for. Written by the server only. */
+  adxTarget?: AdxTargetRecord;
   createdBy?: string;
   /** The SQL target a tenant admin allowed this connection to reach as the Console identity. */
   consoleIdentityTarget?: RecordedSqlTarget;
@@ -232,6 +235,7 @@ export async function createConnection(session: SessionPayload, input: CreateCon
     location: input.location?.trim() || undefined,
     origin: input.origin || (input.armResourceId ? 'existing' : 'manual'),
     secretRef,
+    ...(input.type === 'adx' ? { adxTarget: adxTargetRecord(session, input.host, input.database) } : {}),
     ...(consoleIdentityTarget ? { consoleIdentityTarget } : {}),
     ...(postgresTarget ? { postgresTarget } : {}),
     createdBy: session.claims.upn || session.claims.email || tenantId,

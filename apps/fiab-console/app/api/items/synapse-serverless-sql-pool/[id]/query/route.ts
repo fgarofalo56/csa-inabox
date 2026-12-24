@@ -31,6 +31,7 @@
  * scope above applies in both modes.
  */
 
+import { ownStoreResponse } from '@/lib/api/loom-own-store-response';
 import { NextRequest, NextResponse } from 'next/server';
 import { tenantScopeId } from '@/lib/auth/session';
 import { withSession } from '@/lib/api/route-toolkit';
@@ -130,6 +131,8 @@ export const POST = withSession(async (req: NextRequest, { session, params }) =>
       executedBy: session.claims.upn,
     });
   } catch (e: any) {
+    const refused = ownStoreResponse(e);
+    if (refused) return refused;
     const canceled = /cancel/i.test(e?.message || '') || e?.code === 'ECANCEL';
     return NextResponse.json(
       {

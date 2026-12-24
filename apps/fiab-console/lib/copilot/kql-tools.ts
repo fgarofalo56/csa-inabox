@@ -20,6 +20,8 @@
 import { LoomToolRegistry, type ToolDef } from '@/lib/azure/copilot-orchestrator';
 import { contextlessDatabaseRefusal } from '@/lib/azure/kql-workspace-db';
 import { otherDatabaseReference } from '@/lib/azure/kql-database-reference';
+import { isKqlCommand } from '@/lib/azure/kql-external-sources';
+import { admitCallerCommand } from '@/lib/azure/kql-source-guard';
 import {
   executeQuery,
   executeMgmtCommand,
@@ -126,7 +128,8 @@ export function buildKqlToolRegistry(): LoomToolRegistry {
         if (refused) return { ok: false, error: refused };
         const other = otherDatabaseReference(text, String(database));
         if (other) return { ok: false, error: `The KQL refers to ${other}, which is not the database it runs against ("${database}").` };
-        const isMgmt = text.trimStart().startsWith('.');
+        await admitCallerCommand(text);
+        const isMgmt = isKqlCommand(text);
         return isMgmt
           ? executeMgmtCommand(String(database), text)
           : executeQuery(String(database), text);

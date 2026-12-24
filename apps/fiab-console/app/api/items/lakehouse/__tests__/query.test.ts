@@ -97,6 +97,15 @@ describe('POST /api/items/lakehouse/[id]/query', () => {
     expect(executeQuery).toHaveBeenCalledTimes(1);
   });
 
+  // Breaks if the refusal is read as a gateway error, or as a cold start because its text has "cold" in it.
+  it('a refused table keeps its status and reason', async () => {
+    (getSession as any).mockReturnValue({ claims: { upn: 'u' } });
+    (executeQuery as any).mockRejectedValue(Object.assign(new Error('The log of the Delta table gold/cold/t has an entry'), { code: 'endpoint_refused', status: 403 }));
+    const res = await POST(req({ sql: 'SELECT 1' }), ctx);
+    expect(res.status).toBe(403);
+    expect(await res.json()).toMatchObject({ ok: false, code: 'endpoint_refused', error: expect.stringContaining('gold/cold/t') });
+  });
+
   it('502 with structured error when backend throws', async () => {
     (getSession as any).mockReturnValue({ claims: { upn: 'u' } });
     (executeQuery as any).mockRejectedValue(Object.assign(new Error('TDS boom'), { code: 'ELOGIN' }));

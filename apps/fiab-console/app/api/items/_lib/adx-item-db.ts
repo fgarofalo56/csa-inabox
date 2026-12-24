@@ -14,7 +14,10 @@
  * reference to any database other than the resolved one is refused.
  */
 import { NextResponse } from 'next/server';
+import { ownStoreResponse } from '@/lib/api/loom-own-store-response';
+import type { SessionPayload } from '@/lib/auth/session';
 import { otherDatabaseReference } from '@/lib/azure/kql-database-reference';
+import { admitCallerCommand } from '@/lib/azure/kql-source-guard';
 import { scopeAdxDatabase, type AdxItemContext, type AdxScopedDatabase } from './adx-item-scope';
 
 /**
@@ -75,4 +78,19 @@ export function refuseOtherDatabaseKql(kql: string, allowed: string | Iterable<s
     },
     { status: 403 },
   );
+}
+
+/**
+ * The refusal for a management command the caller wrote, or null when it may
+ * run (query text always passes). See `kql-source-guard.ts`.
+ */
+export async function refuseCallerCommand(kql: string, session: SessionPayload): Promise<NextResponse | null> {
+  try {
+    await admitCallerCommand(kql, session);
+    return null;
+  } catch (e) {
+    const refused = ownStoreResponse(e);
+    if (refused) return refused;
+    throw e;
+  }
 }

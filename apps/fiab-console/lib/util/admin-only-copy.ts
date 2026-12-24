@@ -60,3 +60,10 @@ export const WORKSPACE_STORAGE_ADMIN_ONLY: AdminOnlyCopy = {
     'Create the workspace on the deployment default storage, then ask a tenant admin to set '
     + 'the storage account.',
 };
+
+/** Registering a Databricks workspace (POST /api/catalog/metastores). */
+export const METASTORE_REGISTER_ADMIN_ONLY: AdminOnlyCopy = {
+  reason:
+    'Loom signs in to a registered Databricks workspace with its own identity, so only a tenant admin can register one.',
+  remediation: 'Ask a tenant admin to register the workspace under Catalog > Metastores.',
+};

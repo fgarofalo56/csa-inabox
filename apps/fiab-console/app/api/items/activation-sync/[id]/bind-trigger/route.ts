@@ -17,7 +17,9 @@ import { saveAssetPolicy } from '@/lib/assets/asset-store';
 import { getAccountName } from '@/lib/azure/adls-client';
 import { dfsSuffix } from '@/lib/azure/cloud-endpoints';
 import { buildAbfssUri } from '@/lib/activation/sync-engine';
+import { authorizeActivation, saveSourceAuthorization } from '@/lib/activation/source-authorization';
 import { coerceSpec } from '@/lib/activation/types';
+import { ownStoreResponse } from '@/lib/api/loom-own-store-response';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -30,6 +32,9 @@ export const POST = withWorkspaceOwner('activation-sync', async (_req, { session
   }
 
   try {
+    // A data-change run has no signed-in user, so record who authorized this configuration.
+    const authorization = await authorizeActivation(session, item, spec);
+    if (authorization) await saveSourceAuthorization(item, authorization);
     // Canonical lake asset key (path:<abfss uri>) — account resolved server-side.
     const uri = buildAbfssUri(getAccountName(), dfsSuffix(), spec.source.container, spec.source.path);
     const assetKey = `path:${uri}`;
@@ -44,6 +49,6 @@ export const POST = withWorkspaceOwner('activation-sync', async (_req, { session
     });
     return NextResponse.json({ ok: true, assetKey, materializer: doc.materializer });
   } catch (e: any) {
-    return jerr(e?.message || String(e), 502);
+    return ownStoreResponse(e) ?? jerr(e?.message || String(e), 502);
   }
 });

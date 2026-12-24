@@ -39,7 +39,12 @@ Three tabs, all backed by real routes:
    `/items/sql-lab/<id>`. The toolbar badge names the engine that will answer —
    `DuckDB <version>` when the serving tier is deployed, `Synapse Serverless`
    otherwise — and a second badge lists the DuckDB extensions actually loaded.
-2. **Write a read-only statement.** The Query tab opens with a starter buffer
+2. **Choose what to read.** If you are not a tenant admin, the Query tab shows a
+   **Lakehouse** and a **Table** list instead of an editor: pick a table of a
+   lakehouse you can open and go to step 3. The free SQL and PRQL below, Iceberg
+   reads and connection tickets are for tenant admins.
+
+   **Write a read-only statement.** The Query tab opens with a starter buffer
    that shows the three lake-scan idioms:
    ```sql
    SELECT * FROM delta_scan('abfss://gold@<account>.dfs.core.windows.net/sales') LIMIT 100;

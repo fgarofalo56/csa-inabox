@@ -284,6 +284,7 @@ export const HOST_SUFFIX_BACKEND = new Map([
   ['flow.microsoft.com', 'Power Automate'],
   ['copilotstudio.microsoft.com', 'Copilot Studio'],
   ['crm.dynamics.com', 'Dataverse'],
+  ['dynamics.com', 'Dataverse'], // every region: org.crm4.dynamics.com
   // Monitor family
   ['monitor.azure.com', 'Azure Monitor'],
   ['monitor.azure.us', 'Azure Monitor'],

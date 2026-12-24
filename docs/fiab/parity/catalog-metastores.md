@@ -80,7 +80,7 @@ OneLake, Purview) anchors to each Section.
 | 6 | Define scan | ✅ (MI-first) / ⚠️ honest-gate (no HTTP path) | `defineDatabricksUnityCatalogScan()` → `PUT /scan/datasources/{ds}/scans/{scan}`. **MI-first DEFAULT** kind `AzureDatabricksUnityCatalogMsi` (no Key Vault — uses the Purview account's system-assigned MI); alternative kind `AzureDatabricksUnityCatalogAccessToken` when a Key-Vault PAT credential is supplied. Per current Learn, MI / PAT / service-principal are all supported auth methods (the prior "MI not supported" claim was outdated). Gates only when no SQL Warehouse HTTP path is provided. |
 | 7 | Trigger scan run | ✅ (when HTTP path supplied) | `triggerScanRun(ds, scan)` → `PUT …/runs/{runId}` |
 | 8 | Scan-run status | ✅ | `listScanRuns(ds, scan)` (existing) |
-| — | **Persist the registration** (survives reload, no bicep flip) | ✅ | `cosmos-client.metastoreRegistrationsContainer()` — one doc per workspaceUrl, PK `/tenantId`. Unioned into federation by `resolveWorkspaceHostnames()`. |
+| — | **Persist the registration** (survives reload, no bicep flip) | ✅ | `cosmos-client.metastoreRegistrationsContainer()` — one doc per workspaceUrl, PK `/tenantId`, saved by a tenant admin. Unioned into federation by `resolveWorkspaceHostnames()`. |
 
 Zero ❌. The default scan path (MI-first) needs **no Key Vault** — only a running SQL
 Warehouse + its HTTP path, plus a one-time Databricks-admin step (register the Purview
@@ -94,7 +94,7 @@ requires the `system.access` schema enabled in Unity Catalog (per Learn prerequi
 `POST /api/catalog/metastores` upserts a `MetastoreRegistration` doc to Cosmos
 (`metastore-registrations`, PK `/tenantId`, id = workspaceUrl). The UC federation reader
 (`resolveWorkspaceHostnames()`) **unions** `LOOM_DATABRICKS_HOSTNAMES` (env) with the
-persisted `workspaceUrl`s, so a registered workspace is picked up on every subsequent
+`workspaceUrl`s that a tenant admin of the caller's tenant registered, so a registered workspace is picked up on every subsequent
 load with **no bicep flip and no redeploy** — the gap the previous probe-only POST left
 open.
 

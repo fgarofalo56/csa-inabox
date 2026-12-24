@@ -8,8 +8,9 @@
  *
  * Body: { maxRows?: number }
  */
-import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { ownStoreResponse } from '@/lib/api/loom-own-store-response';
+import { withSession } from '@/lib/api/route-toolkit';
+import { NextResponse } from 'next/server';
 import { loadMlvItem, specFromItem } from '../../_lib/load';
 import {
   serverlessTarget,
@@ -30,11 +31,8 @@ function abfssToHttps(abfss: string): string | null {
   return `https://${host}/${container}/${path}`;
 }
 
-export async function POST(req: NextRequest, props: { params: Promise<{ id: string }> }) {
-  const { id } = await props.params;
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
-
+export const POST = withSession<{ id: string }>(async (req, { session, params }) => {
+  const { id } = params;
   const item = await loadMlvItem(id, session.claims.oid).catch(() => null);
   if (!item) return NextResponse.json({ ok: false, error: 'MLV not found' }, { status: 404 });
 
@@ -80,6 +78,8 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
       endpoint: `${process.env.LOOM_SYNAPSE_WORKSPACE}-ondemand.${getSynapseSqlSuffix()}`,
     });
   } catch (e: any) {
+    const refused = ownStoreResponse(e);
+    if (refused) return refused;
     const raw = (e?.message || String(e)).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
     // A "not found" / path-empty error means the refresh hasn't written the Delta yet.
     if (/cannot bulk load|does not exist|external file|path|0 files/i.test(raw)) {
@@ -90,4 +90,4 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
     }
     return NextResponse.json({ ok: false, error: raw.slice(0, 400) }, { status: 502 });
   }
-}
+});

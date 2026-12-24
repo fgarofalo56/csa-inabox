@@ -1,6 +1,6 @@
 /**
  * GENERATED — do not edit by hand. TYPE-ONLY (no runtime import is emitted).
- * Source: apps/fiab-console/app/api/**\/route.ts   (1754 routes)
+ * Source: apps/fiab-console/app/api/**\/route.ts   (1755 routes)
  * Regenerate: node scripts/ci/generate-client-route-map.mjs
  * Drift gate:  node scripts/ci/generate-client-route-map.mjs --check
  *
@@ -1077,6 +1077,7 @@ export type DynamicApiRoute =
   | `/api/internal/copilot/tools/${string}/invoke`
   | `/api/items/${string}/${string}`
   | `/api/items/${string}/${string}/access-mode`
+  | `/api/items/${string}/${string}/adx-connection`
   | `/api/items/${string}/${string}/ai-function`
   | `/api/items/${string}/${string}/alerts`
   | `/api/items/${string}/${string}/assist`

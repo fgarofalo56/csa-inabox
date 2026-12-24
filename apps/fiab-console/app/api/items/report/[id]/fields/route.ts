@@ -382,7 +382,7 @@ async function resolveReportModel(item: WorkspaceItem, oid: string): Promise<Res
   // — or an honest 'unbound' gate naming the exact connection / role / env. No
   // new credential code, no mock data, no Fabric/Power BI on this path.
   if (ds.kind === 'connection' || ds.kind === 'file-upload' || ds.kind === 'adls-file') {
-    const built = await buildConnectionExecutor(ds, oid);
+    const built = await buildConnectionExecutor(ds, oid, item);
     if (built.backend === 'unbound') {
       return { backend: 'unbound', gate: built.gate.error };
     }

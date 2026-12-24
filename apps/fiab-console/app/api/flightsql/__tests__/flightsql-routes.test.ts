@@ -50,9 +50,11 @@ beforeEach(() => {
   auditRows.length = 0;
   sessionValue = { claims: { oid: 'oid-1', upn: 'analyst@contoso.com', tid: 'tid-1' }, exp: Date.now() / 1000 + 3600 };
   process.env.LOOM_FLIGHT_TICKET_SECRET = 'unit-test-signing-key';
+  process.env.LOOM_TENANT_ADMIN_OID = 'oid-1';
 });
 
 afterEach(() => {
+  delete process.env.LOOM_TENANT_ADMIN_OID;
   delete process.env.LOOM_FLIGHT_TICKET_SECRET;
   delete process.env.LOOM_FLIGHTSQL_URL;
   delete process.env.LOOM_FLIGHTSQL_PUBLIC_URL;
@@ -66,6 +68,21 @@ describe('POST /api/flightsql/session', () => {
     const res = await POST(req('https://loom.test/api/flightsql/session', { method: 'POST' }), {} as any);
     expect(res.status).toBe(401);
     expect(auditRows).toHaveLength(0);
+  });
+
+  it('is for tenant admins, and the connect tab is told so', async () => {
+    // Breaks if either route stops asking isTenantAdmin.
+    process.env.LOOM_TENANT_ADMIN_OID = 'someone-else';
+    const { POST } = await import('../session/route');
+    const res = await POST(req('https://loom.test/api/flightsql/session', { method: 'POST' }), {} as any);
+    expect(res.status).toBe(403);
+    expect(await res.json()).not.toHaveProperty('ticket');
+    expect(auditRows).toHaveLength(0);
+    const { GET } = await import('../connect/route');
+    const canMint = async () => (await (await GET(req('https://loom.test/api/flightsql/connect'), {} as any)).json()).canMint;
+    expect(await canMint()).toBe(false);
+    process.env.LOOM_TENANT_ADMIN_OID = 'oid-1';
+    expect(await canMint()).toBe(true);
   });
 
   it('mints a short-lived, scoped ticket and AUDITS the issuance', async () => {

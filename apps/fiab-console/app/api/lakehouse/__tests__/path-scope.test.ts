@@ -435,3 +435,18 @@ describe('POST /api/lakehouse/path — scope', () => {
     expect((createDirectory as any).mock.calls).toEqual([]);
   });
 });
+
+describe('a Delta log folder', () => {
+  // Breaks if either verb stops checking; the last lines show the table itself can go.
+  it('is not created or deleted, and nothing in it is; its table can be deleted', async () => {
+    for (const path of [`${ROOT}/Tables/t/_delta_log`, `${ROOT}/Tables/t/_DELTA_LOG/0.json`]) {
+      const qs = `lakehouseId=${LH}&container=${CONTAINER}&path=${path}`;
+      expect((await del(qs)).status).toBe(400);
+      expect((await post(qs)).status).toBe(400);
+    }
+    expect((deletePath as any).mock.calls).toEqual([]);
+    expect((createDirectory as any).mock.calls).toEqual([]);
+    expect((await del(`lakehouseId=${LH}&container=${CONTAINER}&path=${ROOT}/Tables/t`)).status).toBe(200);
+    expect((deletePath as any).mock.calls).toHaveLength(1);
+  });
+});

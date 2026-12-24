@@ -28,12 +28,13 @@ import {
   resolveFlightEndpoint,
   snippetIsSecretFree,
 } from '@/lib/azure/flight-sql-client';
+import { isTenantAdmin } from '@/lib/auth/feature-gate';
 import { arrowRowThreshold } from '@/lib/arrow/transport-policy';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export const GET = withSession(async (req) => {
+export const GET = withSession(async (req, { session }) => {
   const endpoint = resolveFlightEndpoint();
   const sampleSql = (req.nextUrl.searchParams.get('sql') || '').trim().slice(0, 500);
   // The audited mint route, on the ORIGIN the caller actually reached us on —
@@ -58,6 +59,7 @@ export const GET = withSession(async (req) => {
   return apiOk({
     endpoint,
     ticketMintUrl,
+    canMint: isTenantAdmin(session),
     snippets,
     arrowThreshold: arrowRowThreshold(process.env.LOOM_FLIGHT_ROW_THRESHOLD),
     // What Loom itself does with the same Arrow batches, so the tab can explain

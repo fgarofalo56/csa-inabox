@@ -20,12 +20,11 @@
  * Returns: { ok, nodes: LineageNode[], edges: LineageEdge[], source, columnEdges? }
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import {
   getLineageSubgraph, PurviewNotConfiguredError, PurviewError,
 } from '@/lib/azure/purview-client';
 import {
-  getTableLineage, getColumnLineageSystemTables, lineageWarehouseId,
+  assertUcHost, getTableLineage, getColumnLineageSystemTables, lineageWarehouseId,
   UnityCatalogNotConfiguredError, UnityCatalogError,
 } from '@/lib/azure/unity-catalog-client';
 import { synthesizeColumnGraph, type ColumnGraphMember } from '@/lib/azure/unified-lineage';
@@ -34,6 +33,7 @@ import {
   getWorkspaceLineage, OneLakeError, OneLakeLineageNotSupportedError,
 } from '@/lib/azure/onelake-catalog-client';
 import { annotateDeletedLoomNodes } from '@/lib/azure/lineage-gc';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -59,12 +59,10 @@ export interface LineageEdge {
   type?: string;
 }
 
-export async function GET(req: NextRequest) {
-  const s = getSession();
-  if (!s) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(async (req: NextRequest) => {
   const source = req.nextUrl.searchParams.get('source');
   const id = req.nextUrl.searchParams.get('id') || '';
-  const host = req.nextUrl.searchParams.get('host') || '';
+  let host = req.nextUrl.searchParams.get('host') || '';
   const workspaceId = req.nextUrl.searchParams.get('workspaceId') || '';
   // L1 column facet — opt-in ONLY. When absent the response payload stays
   // byte-identical to the pre-L1 shape (no columnEdges key, no columns badges).
@@ -93,6 +91,7 @@ export async function GET(req: NextRequest) {
     }
     if (source === 'unity-catalog') {
       if (!host) return NextResponse.json({ ok: false, error: 'host required' }, { status: 400 });
+      host = await assertUcHost(host);
       const ucEdges = await getTableLineage(host, id);
       const seen = new Set<string>();
       const nodes: LineageNode[] = [];
@@ -174,4 +173,4 @@ export async function GET(req: NextRequest) {
     const status = e instanceof PurviewError || e instanceof UnityCatalogError || e instanceof OneLakeError ? e.status : 500;
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: status || 500 });
   }
-}
+});

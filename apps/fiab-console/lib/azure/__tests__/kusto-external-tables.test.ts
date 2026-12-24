@@ -23,6 +23,10 @@ vi.mock('@azure/identity', () => {
   };
 });
 vi.mock('../cosmos-client', () => ({ itemsContainer: vi.fn(), workspacesContainer: vi.fn() }));
+// The storage rule has its own test, `kql-source-guard.test.ts`; here every path is readable.
+vi.mock('@/app/api/lakehouse/_lib/storage-read', () => ({
+  admitKustoAddress: async (u: string) => u, admitStorageRead: async (u: string) => ({ abfss: u }),
+}));
 
 import {
   createExternalStorageTable, dropExternalTable, KUSTO_EXTERNAL_TABLE_FORMATS,
